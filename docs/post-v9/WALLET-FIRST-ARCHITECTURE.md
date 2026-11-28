@@ -480,7 +480,7 @@ through the current operator inbox during installed reconciliation.
 
 No legacy compatibility executor or old callback replay. Only current
 fresh-schema journals and registered adapters authorize effects. The
-consolidated schema and numbered SQL are described in [fresh installation](FRESH-INSTALL.md).
+canonical current schema are described in [fresh installation](FRESH-INSTALL.md).
 Keep financial/service/Native/Telegram evidence separate and use private
 reason/correlation logs. Local once-only funding does not prove remote
 exactly-once or remote quiescence.

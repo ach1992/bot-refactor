@@ -14,6 +14,8 @@ from datetime import datetime
 import json
 from pathlib import Path
 import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import provider_storage_fixture as storage
 import operational_report_fixture as reports
@@ -69,12 +71,18 @@ def call(work,env,stage,**spec):
     return json.loads(proc.stdout)
 
 
-def wizard(work,env,stage,days,volume,update=500,message=50):
-    for spec in [dict(kind='callback',update_id=update,message_id=message,text='giftToUser2'),
+def prepare_wizard(work,env,stage,days,update=500,message=50,actor=9001,sid=2,require_volume=True):
+    for spec in [dict(kind='callback',update_id=update,message_id=message,text='giftToUser'+str(sid)),
                  dict(kind='message',update_id=update+1,message_id=message+1,text='fixture-user'),
                  dict(kind='message',update_id=update+2,message_id=message+2,text=str(days))]:
-        call(work,env,stage,**spec)
-    return call(work,env,stage,kind='message',update_id=update+3,message_id=message+3,text=str(volume))
+        call(work,env,stage,actor=actor,**spec)
+    step=direct.q(work,env,'SELECT step FROM users WHERE userid='+str(actor))
+    if require_volume:assert step.startswith('achbotDirectGiftVolume:'),step
+    return dict(kind='message',actor=actor,update_id=update+3,message_id=message+3)
+
+def wizard(work,env,stage,days,volume,update=500,message=50):
+    final=prepare_wizard(work,env,stage,days,update,message,require_volume=False)
+    return call(work,env,stage,text=str(volume),**final)
 
 
 def zero_expiry_case(work,env,stage,server,url_pg,checks,observations):
@@ -101,6 +109,153 @@ def zero_expiry_case(work,env,stage,server,url_pg,checks,observations):
     observations.append(dict(scenario=name+'_replay',passed=ok,actual=dict(writes=server.write_count)))
     if ok:checks.append(name+'_replay')
 
+
+def claim_safety_cases(work,env,stage,server,url_pg,checks,observations):
+    """Exercise actual Native route with independent PHP and MariaDB sessions."""
+    q=lambda sql:direct.q(work,env,sql)
+    source=lambda:direct.rows(work,env,'SOURCE')
+    account=lambda:direct.rows(work,env,'ACCOUNT')
+    created='2026-10-26T05:00:00.123456Z'
+    def seed(alias=False):
+        q("DELETE FROM payment_followup_attempts; DELETE FROM payment_followup_intents; "
+          "DELETE FROM setting WHERE type='ACHBOT_SERVICE_ORIGIN:92'; "
+          "UPDATE orders_list SET userid=1001,notif=1 WHERE id=91")
+        direct.reset(work,env)
+        q('DELETE FROM service_effects')
+        q(storage.connection(2,1,url_pg))
+        q("INSERT INTO setting(type,value) SELECT 'ADMIN_ROLE_9002','manager' WHERE NOT EXISTS "
+          "(SELECT 1 FROM setting WHERE type='ADMIN_ROLE_9002')")
+        server.user=copy.deepcopy(pg.USER);server.user.update(username='fixture-user',expire=direct.OLD_EXPIRY)
+        server.trace=[];server.write_count=0;server.mode='ok'
+        q(storage.identity(1,91,1,url_pg,17,created,'fixture-user',pg.MARKER,
+            dict(data_limit=2147483648,expire=direct.OLD_EXPIRY,group_ids=[2,5],status='active')))
+        if alias:
+            q("INSERT INTO server_info(id,title,ucount,remark,flag,active,state) VALUES(4,'Alias',5,'fixture','',1,1) "
+              "ON DUPLICATE KEY UPDATE active=1,state=1")
+            q(storage.connection(4,1,url_pg))
+            q("INSERT INTO orders_list(id,userid,token,transid,fileid,server_id,remark,uuid,expire_date,link,amount,status,date,"
+              "provider_effect_id,provider_remote_user_id,provider_remote_created_at) "
+              "SELECT 92,userid,'alias-token','alias',0,4,remark,'alias-uuid',expire_date,link,0,1,date,"
+              "provider_effect_id,provider_remote_user_id,provider_remote_created_at FROM orders_list WHERE id=91")
+            # Persist the current external-import reference contract, not a
+            # migration or a second originating physical account.
+            origin=dict(version=1,kind='external_import',order_id=92,owner_userid=1001,
+                actor_userid=9002,provider='pasarguard',server_id=4,remark='fixture-user',
+                proof_sha256='c'*64,native_identity=dict(remote_user_id=17,
+                    remote_created_at=created,remote_username='fixture-user'),
+                capacity_reserved=False,provider_account_id=1)
+            q("INSERT INTO setting(type,value) VALUES('ACHBOT_SERVICE_ORIGIN:92',"+
+              storage.text(json.dumps(origin,separators=(',',':')))+")")
+    def passed(name):
+        checks.append(name);observations.append(dict(scenario=name,passed=True))
+    def money():
+        return q('SELECT userid,wallet FROM users ORDER BY id; SELECT * FROM pays ORDER BY id; SELECT * FROM wallet_entries ORDER BY id')
+    def prepare(actor=9001,sid=2,update=500,message=50):
+        return prepare_wizard(work,env,stage,0,update,message,actor,sid)
+    def finish(spec,**extra):
+        return call(work,env,stage,**spec,text='1024',**extra)
+    def wait_for(predicate,why,timeout=12):
+        deadline=time.monotonic()+timeout
+        while time.monotonic()<deadline:
+            if predicate():return
+            time.sleep(.02)
+        raise AssertionError(why)
+    def row_lock_wait():
+        for sql in ['SELECT COUNT(*) FROM information_schema.INNODB_LOCK_WAITS',
+                    "SELECT COUNT(*) FROM information_schema.INNODB_TRX WHERE trx_state='LOCK WAIT'",
+                    "SHOW GLOBAL STATUS LIKE 'Innodb_row_lock_current_waits'"]:
+            try:
+                raw=q(sql).split()
+                if raw and raw[-1].isdigit() and int(raw[-1])>0:return True
+            except RuntimeError:continue
+        return False
+    def race(first_spec,second_spec,alias):
+        gates={k:stage/('current-claim-'+k) for k in
+               ['pause_ready','release_commit','post_commit_ready','release_effect','second_begin']}
+        for path in gates.values():path.unlink(missing_ok=True)
+        first_step=q('SELECT step FROM users WHERE userid=9001')
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            try:
+                first=pool.submit(finish,first_spec,mode='pause_claim_commit',**{k:str(v) for k,v in gates.items()})
+                wait_for(gates['pause_ready'].exists,'claim did not reach pre-commit gate')
+                assert not source() and not account() and server.write_count==0
+                second_extra=dict(mode='probe_second_started',second_begin=str(gates['second_begin']))
+                if not alias:second_extra['stale_step']=first_step
+                second=pool.submit(finish,second_spec,**second_extra)
+                wait_for(gates['second_begin'].exists,'second PHP transaction did not start')
+                wait_for(row_lock_wait,'no real InnoDB row-lock wait observed')
+                gates['release_commit'].write_text('go')
+                wait_for(gates['post_commit_ready'].exists,'first claim did not commit')
+                loser=second.result(timeout=25)
+                assert len(source())==len(account())==1 and source()[0]['state']=='pending'
+                assert server.write_count==0
+                if alias:
+                    assert any('انتظار' in event for event in loser['events']),loser
+                    assert q('SELECT step FROM users WHERE userid=9002')=='none'
+                gates['release_effect'].write_text('go')
+                winner=first.result(timeout=25)
+                assert len(source())==len(account())==1 and source()[0]['state']=='completed'
+                assert account()[0]['state']=='completed' and server.write_count==1,winner
+                if alias:assert source()[0]['reference_ids']==[91,92]
+            finally:
+                gates['release_commit'].write_text('go');gates['release_effect'].write_text('go')
+
+    seed();initial=money();final=prepare()
+    q('UPDATE orders_list SET userid=9002 WHERE id=91')
+    rejected=finish(final)
+    assert not source() and not account() and server.write_count==0
+    assert not any('✅' in e for e in rejected['events']) and money()==initial
+    passed('changed_recipient_before_current_claim_no_effect')
+
+    seed();initial=money();final=prepare()
+    race(final,final,False)
+    assert money()==initial
+    passed('same_authenticated_source_concurrent_current_claim_one_native_effect')
+
+    for isolation in ('REPEATABLE READ','READ COMMITTED'):
+        q('SET GLOBAL TRANSACTION ISOLATION LEVEL '+isolation)
+        try:
+            seed(alias=True);initial=money()
+            assert q('SELECT @@tx_isolation').replace('-',' ')==isolation
+            first=prepare();second=prepare(9002,4,600,60)
+            race(first,second,True)
+            assert money()==initial
+            passed('aliased_admin_claim_lockwait_'+isolation.lower().replace(' ','_'))
+        finally:q('SET GLOBAL TRANSACTION ISOLATION LEVEL REPEATABLE READ')
+
+    seed(alias=True);initial=money()
+    first=prepare();second=prepare(9002,4,600,60)
+    server.mode='write_lost'
+    finish(first)
+    assert len(source())==len(account())==1 and account()[0]['state']=='review'
+    count=server.write_count
+    held=finish(second)
+    assert count==1 and server.write_count==count and len(source())==len(account())==1
+    assert account()[0]['state']=='review' and money()==initial
+    assert not any('✅' in e for e in held['events'])
+    passed('unresolved_native_write_hold_blocks_other_logical_order_admin')
+
+    seed();initial=money();first=prepare();finish(first)
+    assert server.write_count==1 and account()[0]['state']=='completed'
+    finish(first)
+    assert server.write_count==1 and len(source())==1
+    second=prepare(update=600,message=60);finish(second)
+    assert server.write_count==2 and len(source())==2 and len(account())==1
+    assert all(row['state']=='completed' for row in source()) and money()==initial
+    passed('completed_marker_reusable_only_after_distinct_authorized_wizard')
+
+    for name,table,operation in [('step','users','UPDATE'),('journal','setting','INSERT')]:
+        seed();initial=money();final=prepare()
+        before=q('SELECT step FROM users WHERE userid=9001')
+        q("CREATE TRIGGER fixture_direct_abort BEFORE "+operation+" ON "+table+
+          " FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture claim abort'")
+        try:
+            rejected=finish(final)
+            assert not source() and not account() and server.write_count==0
+            assert q('SELECT step FROM users WHERE userid=9001')==before and money()==initial
+            assert not any('✅' in e for e in rejected['events'])
+        finally:q('DROP TRIGGER fixture_direct_abort')
+        passed('direct_gift_'+name+'_sql_failure_atomic_no_native_dispatch')
 
 def main():
     p=argparse.ArgumentParser();p.add_argument('--run-disposable',action='store_true',required=True)
@@ -184,6 +339,7 @@ def main():
                     observations.append(dict(scenario=scenario+'_new_source_hold',passed=hold_ok,actual=dict(writes=hold_writes)))
                     if hold_ok:checks.append(scenario+'_new_source_hold')
         zero_expiry_case(work,env,stage,server,url_pg,checks,observations)
+        claim_safety_cases(work,env,stage,server,url_pg,checks,observations)
     report=dict(complete=len(checks)==len(observations),cases=len(checks),scenarios=checks,
         observations=observations,actual_bot_route=True,actual_native_adapters=True,
         owned_mariadb_only=True,loopback_only=True,real_provider_requests=0,production_operations=0,

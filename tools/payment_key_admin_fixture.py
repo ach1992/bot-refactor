@@ -21,6 +21,8 @@ $connection=new mysqli('localhost','root','',$dbname,0,$socket);
 $connection->set_charset('utf8mb4');
 if (($spec['isolation']??'')==='READ-COMMITTED')
     $connection->query('SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED');
+elseif (($spec['isolation']??'')==='REPEATABLE-READ')
+    $connection->query('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
 $from_id=(int)($spec['actor']??9002);
 $admin=9001;
 $chat_id=(int)($spec['chat']??$from_id);

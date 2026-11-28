@@ -18,6 +18,16 @@ CANCEL_COPY=json.loads(subprocess.check_output(
                  'JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);')],
     cwd=ROOT, text=True))
 
+# The live route uses the message catalog rather than the older fixture's
+# synthetic SAVED sentinel. Use the actual approved copy in assertions.
+def message(key):
+    return json.loads(subprocess.check_output(
+        ['php','-r','require "messages/loader.php";echo json_encode(achbotMessage($argv[1]),JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);',key],
+        cwd=ROOT,text=True))
+
+SAVED_COPY=message('legacy_messages.saved_successfuly')
+CHAIN_HINT=message('payment_settings.payment_key_admin.payment_key_admin_input_hint.label.ac73e2af02')
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--run-disposable',required=True,action='store_true')
@@ -95,7 +105,7 @@ def main():
                 (w/'api-admin.log').read_text()[-1500:] if (w/'api-admin.log').exists() else '')
             return json.loads(p.stdout)
         def editor(field,value=None,actor=9002,**extra):
-            opened=call(data='changePaymentKeys'+field,actor=actor)
+            opened=call(data='changePaymentKeys'+field,actor=actor,**extra)
             assert keys.step(w,env,actor).startswith('achbotPaymentKey|'+field+'|'),opened
             if value is None: return opened
             result=call(kind='message',text=value,actor=actor,**extra)
@@ -106,7 +116,7 @@ def main():
         def toggle(flag,**extra):
             return call(kind='menu_callback',data='changeGateWays'+flag,**extra)
         def no_save(result):
-            assert not any(x[0]=='send' and x[1]=='SAVED' for x in result['events']),result
+            assert not any(x[0]=='send' and x[1]==SAVED_COPY for x in result['events']),result
 
         # Verify the real production button text, not the pre-refactor
         # synthetic $buttonValues labels in the isolated menu harness.
@@ -366,6 +376,68 @@ def main():
         assert values()==before and keys.step(w,env)=='none'
         assert keys.sql(w,env,'SELECT COUNT(*) FROM pays')=='0'
         checks.append('malformed_or_duplicate_revisions_denied_missing_legacy_map_supported')
+        # The current editor must preserve the complete document, wizard and
+        # source watermark on invalid destinations and actual SQL failure.
+        def financial_state():
+            return keys.sql(w,env,'SELECT * FROM pays ORDER BY id; SELECT userid,wallet FROM users ORDER BY id; SELECT * FROM wallet_entries ORDER BY id')
+        money=financial_state()
+        for field, replacement in (
+            ('manualUsdtWalletBEP20','0x'+'12'*20),
+            ('manualUsdtWalletERC20','0x'+'34'*20),
+            ('manualUsdtWalletTRC20','TJRabPrwbZy45sbavfcjinPJC18kjpRTv8'),
+            ('manualTrxWallet','TNPeeaaFB7K9cmo4uQpcU32zGK8G1NYqeL')):
+            editor(field)
+            previous=values(); revision=keys.marker(w,env); pending=keys.step(w,env)
+            invalids=['invalid-chain-address']
+            if field in ('manualUsdtWalletTRC20','manualTrxWallet'):
+                original=previous[field]
+                invalids.append(original[:-1]+('1' if original[-1]!='1' else '2'))
+            for invalid in invalids:
+                result=call(kind='message',text=invalid)
+                no_save(result)
+                assert any(x[0]=='send' and x[1]==CHAIN_HINT for x in result['events']),result
+                assert values()==previous and keys.marker(w,env)==revision and keys.step(w,env)==pending
+                assert financial_state()==money
+            saved=call(kind='message',text=replacement)
+            assert any(x[0]=='send' and x[1]==SAVED_COPY for x in saved['events']),saved
+            assert values()==(previous | {field:replacement}) and keys.step(w,env)=='none'
+            editor(field)
+            cleared=call(kind='message',text='/clear')
+            assert values()==(previous | {field:''}) and keys.step(w,env)=='none',cleared
+            assert any(x[0]=='send' and x[1]==SAVED_COPY for x in cleared['events'])
+            assert financial_state()==money
+            checks.append('chain_destination_validation_and_clear_'+field)
+
+        editor('bankAccount')
+        previous=values(); revision=keys.marker(w,env); pending=keys.step(w,env)
+        keys.sql(w,env,"CREATE TRIGGER fixture_payment_write_failure BEFORE UPDATE ON setting FOR EACH ROW "
+            "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture payment write abort'")
+        try:
+            failed=call(kind='message',text='fixture-new-bank')
+            no_save(failed)
+            assert values()==previous and keys.marker(w,env)==revision and keys.step(w,env)==pending
+            assert financial_state()==money
+        finally:
+            keys.sql(w,env,'DROP TRIGGER fixture_payment_write_failure')
+        checks.append('payment_document_sql_failure_atomic_rollback')
+        saved=call(kind='message',text='fixture-new-bank')
+        assert values()==(previous | {'bankAccount':'fixture-new-bank'}) and keys.step(w,env)=='none'
+        assert any(x[0]=='send' and x[1]==SAVED_COPY for x in saved['events'])
+        assert financial_state()==money
+        checks.append('payment_document_authentic_retry_after_rollback')
+
+        for isolation in ('READ-COMMITTED','REPEATABLE-READ'):
+            previous=values()
+            editor('bankAccount',actor=9002,isolation=isolation)
+            editor('holderName',actor=9003,isolation=isolation)
+            first=call(kind='message',actor=9003,text='Fixture '+isolation,isolation=isolation)
+            second=call(kind='message',actor=9002,text='bank-'+isolation,isolation=isolation)
+            assert all(any(x[0]=='send' and x[1]==SAVED_COPY for x in r['events']) for r in (first,second))
+            assert values()==(previous | {'bankAccount':'bank-'+isolation,'holderName':'Fixture '+isolation})
+            assert keys.step(w,env,9002)==keys.step(w,env,9003)=='none'
+            assert financial_state()==money
+            checks.append('independent_payment_fields_'+isolation.lower())
+
 
     report={'status':'PASS','checks':checks,'scenarios':checks,'cases':len(checks),'evidence_module':str(evidence),
             'evidence_sha256':evidence_sha256}
