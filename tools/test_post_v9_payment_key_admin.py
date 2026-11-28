@@ -146,7 +146,7 @@ def sql(w,e,q):
 
 def setup(w,e):
     fixture.init(w,e,'http://127.0.0.1:9')
-    assert len(sql(w,e,'SHOW TABLES').splitlines())==23
+    assert len(sql(w,e,'SHOW TABLES').splitlines())==35
     flags={k:'on' for k in ('nowPaymentOther','nowPaymentWallet','walletState',
           'cartToCartState','giftCardState','manualUsdtState','sellState',
           'botState','nextpay','zarinpal')}
