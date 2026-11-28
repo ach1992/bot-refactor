@@ -15,7 +15,7 @@ import subprocess
 import threading
 
 import database_fixture as owned
-import test_post_v9_api_payment_evidence as evidence
+import payment_evidence_fixture as evidence
 
 ROOT = Path(__file__).resolve().parents[1]
 DB = owned.NAMES[1]

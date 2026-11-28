@@ -43,10 +43,8 @@ Before any authorized installation, capture the real currently served source ide
 
 Use a target-specific maintenance window for a source replacement when required. Deploy **only** the exact verified release runtime members; do not extract the whole Git checkout or replay historical migrations. Manage retired paths by exact inventory, never wildcard deletion. Coordinate active PHP-FPM/OPcache and the existing service/financial Cron lease. After changing the installed source, repeat the manifest disk check, confirm actual web-SAPI source resolution, read-only DB readiness, subscription-link views and the normal scheduled job logs. Do not create a second active Cron task. Real customer/financial/Native operation tests require separately authorized controlled test subjects and effects.
 
-Wallet-first is not a source-only upgrade of the previous schema. Follow the
-[controlled manual cutover](WALLET-FIRST-ARCHITECTURE.md#cutover-decision--controlled-manual-database-transfer-owner-2026-11-24).
-Restore the matching old source/database/config only while the verified
-pre-activation rollback boundary remains valid. After new live financial
+Preserve the current schema and matching source/config. Restore a previous
+verified source/database/config only when its recovery boundary is still valid. After new live financial
 or Native effects, a blind file downgrade or stale SQL restore can discard
 authentic new state; reconcile exact journals and use an approved
 roll-forward or proven recovery plan.

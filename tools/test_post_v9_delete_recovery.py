@@ -30,10 +30,6 @@ def current_delete_sandbox():
     # journal. Install these only in the disposable database.
     with api.sandbox() as fixture:
         sql=fixture[0]
-        for name in ('023_scoped_payment_lock_indexes.sql','024_wallet_entries.sql',
-                     '025_wallet_receipt_credit.sql','026_service_operations.sql','033_checkout_commands.sql','035_service_resolution.sql'):
-            sql((ROOT / 'migrations/post-v9' / name).read_text())
-        reports.install(sql,has_service_schema=True)
         assert 'idx_pays_order_ref_v1' in sql('SHOW INDEX FROM pays')
         assert 'idx_pays_type_ref_v1' in sql('SHOW INDEX FROM pays')
         yield fixture
@@ -745,9 +741,9 @@ def case_shared_historical_reference():
         sql('UPDATE service_effects SET provider_snapshot='+api.quote_sql(encoded)+
             ',request_sha256='+api.quote_sql(digest)+' WHERE id=1')
         sql("INSERT INTO orders_list (id,userid,token,transid,fileid,server_id,"
-            "inbound_id,remark,uuid,expire_date,link,amount,status,date,autoRenew,"
+            "remark,uuid,expire_date,link,amount,status,date,autoRenew,"
             "provider_effect_id,provider_remote_user_id,provider_remote_created_at) VALUES "
-            "(42,1001,'second-local-token','',7,2,0,'fixture_user',"
+            "(42,1001,'second-local-token','',7,2,'fixture_user',"
             "'second-proxy',0,'[]',1200,1,'fixture','off',1,17,"+
             api.quote_sql(CREATED)+")")
         first=driver(run,'yesDeleteUserConfig41',9001)

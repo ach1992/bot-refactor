@@ -12,7 +12,7 @@ import json
 import subprocess
 from pathlib import Path
 
-import test_post_v9_pg_cutover_runtime as historical
+import test_current_native_provenance as historical
 import native_identity_fixture as fixtures
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -121,9 +121,9 @@ def run() -> list[str]:
         sql("INSERT INTO add_link(remark,token,added_by) VALUES (" +
             fixtures.quote_sql(USERNAME) + ",'new-token',9001)")
         sql("INSERT INTO orders_list "
-            "(id,userid,token,transid,fileid,server_id,inbound_id,remark,uuid,"
+            "(id,userid,token,transid,fileid,server_id,remark,uuid,"
             "expire_date,link,amount,status,date,autoRenew) VALUES "
-            "(201,1001,'new-token','',0,2,0," + fixtures.quote_sql(USERNAME) +
+            "(201,1001,'new-token','',0,2," + fixtures.quote_sql(USERNAME) +
             ",'',0,'[]',0,1,'fixture','off')")
         native = {
             "id": NEW_ID, "username": USERNAME, "created_at": NEW_CREATED,
@@ -173,10 +173,10 @@ def run() -> list[str]:
         # A deleted old Native account with an outstanding active local order
         # still creates ambiguous same-name routing; do not attach yet.
         sql("INSERT INTO orders_list "
-            "(id,userid,token,transid,fileid,server_id,inbound_id,remark,uuid,"
+            "(id,userid,token,transid,fileid,server_id,remark,uuid,"
             "expire_date,link,amount,status,date,autoRenew,provider_effect_id,"
             "provider_remote_user_id,provider_remote_created_at) VALUES "
-            "(102,1001,'old-token','',7,2,0," + fixtures.quote_sql(USERNAME) +
+            "(102,1001,'old-token','',7,2," + fixtures.quote_sql(USERNAME) +
             ",'old-native-uuid',0,'[]',20000,1,'fixture','off'," +
             str(old_effect) + ",72," + fixtures.quote_sql(historical.CREATED) + ")")
         conflicting = php_case("new_incarnation")

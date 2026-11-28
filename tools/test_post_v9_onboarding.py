@@ -259,11 +259,11 @@ def main() -> None:
             last_case.clear()
             last_case.update({'spec':kwargs,'result':response})
             return response
+        native.sql(w,env,'SET FOREIGN_KEY_CHECKS=0; DROP TABLE wallet_entries; SET FOREIGN_KEY_CHECKS=1',DB)
         r=run(actor=2399,text='/start 1001',reward=150)
         yes(not r['rows'] and int(r['inviter_wallet'])==50000,
             "registration_requires_transactional_shared_ledger")
-        native.sql(w,env,(ROOT/'migrations/post-v9/024_wallet_entries.sql').read_text(),DB)
-        native.sql(w,env,owned.current_wallet_report_ddl(),DB)
+        native.sql(w,env,owned.current_table_ddl("wallet_entries"),DB)
         r=run(actor=1001,mode='forbidden_wallet_set')
         yes(int(r['inviter_wallet'])==50000 and r['events']==[
             {'kind':'denied','reason':'wallet_requires_monetary_command'}],
@@ -365,6 +365,7 @@ def main() -> None:
         r=run(actor=2412,mode='helper',sender=9999)
         yes(r['rows']==[] and r['registered'] is None,
             "different_sender_cannot_claim_actor")
+        native.sql(w,env,"ALTER TABLE users DROP INDEX idx_users_userid_v1, ADD KEY idx_users_userid_v1(userid)",DB)
         native.sql(w,env,"INSERT INTO users(userid,name,username,refcode,wallet,date) VALUES "
                        "(2413,'first','first','0',0,'1700000000'),"
                        "(2413,'second','second','0',0,'1700000000')",DB)
@@ -375,6 +376,7 @@ def main() -> None:
         yes("achbot_start_registration_unverified actor=2413 stage=identity" in log and
             "class=RuntimeException" in log and "fixture_user" not in log,
             "ambiguous_registration_retains_actor_stage_and_safe_error_diagnostics")
+        native.sql(w,env,"DELETE FROM users WHERE userid=2413; ALTER TABLE users DROP INDEX idx_users_userid_v1, ADD UNIQUE KEY idx_users_userid_v1(userid)",DB)
         native.sql(w,env,"INSERT INTO users(userid,name,username,refcode,wallet,date) VALUES "
                        "(2414,'prior','prior','0',0,'1700000000')",DB)
         native.sql(w,env,"DELETE FROM users WHERE userid=2414",DB)

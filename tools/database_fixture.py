@@ -1,8 +1,7 @@
 """Shared private socket-only MariaDB fixture for current source tests.
 
-The optional legacy seed is only for partial-schema/provenance tests. It
-never executes a historical bot, requires no historical test driver and
-never connects to an installed database.
+All ordinary fixtures load the canonical current schema. Negative tests
+explicitly damage only their own disposable database.
 """
 from __future__ import annotations
 import contextlib
@@ -26,23 +25,24 @@ INSERT INTO chats (id,user_id,create_date,title,category,state,rate) VALUES(7,10
 INSERT INTO chats_info (id,chat_id,sent_date,msg_type,text) VALUES (70,7,1700000000,'USER','Existing message');
 """
 
-def current_wallet_report_ddl():
-    # Partial route fixtures keep their historical negative-schema checks,
-    # then install the exact current report dependencies, not mock DDL.
+def current_table_ddl(name):
+    """Exact canonical table definition for a deliberately partial fixture."""
     import re
     source=(ROOT/'database/current-schema.sql').read_text()
-    return "\n".join(re.search(r"CREATE TABLE `"+name+r"` \(.*?\n\) ENGINE=.*?;",source,re.S)[0]
-                      for name in ("service_operations","payment_followup_intents","payment_followup_attempts"))
+    match=re.search(r"CREATE TABLE `"+re.escape(name)+r"` \(.*?\n\) ENGINE=.*?;",source,re.S)
+    if match is None:
+        raise ValueError('Unknown current table: '+name)
+    return match.group()
 
 
 @contextlib.contextmanager
-def owned_database(schema_path=ROOT/'database/legacy-schema.sql'):
+def owned_database(schema_path=ROOT/'database/current-schema.sql'):
     for tool in ['mariadb-install-db','mariadbd','mariadb','php']:
         if not shutil.which(tool):raise RuntimeError('Missing existing prerequisite: '+tool)
     env={'PATH':os.environ.get('PATH','/usr/bin:/bin'),'LANG':'C.UTF-8','HOME':'/nonexistent'}
     with tempfile.TemporaryDirectory(prefix='achbot-access-native-') as tmp:
         d=Path(tmp);(d/'data').mkdir();(d/'tmp').mkdir()
-        (d/'.achbot-access-db').write_text('achbot-v4-fixture-only\n')
+        (d/'.achbot-access-db').write_text('achbot-current-fixture-only\n')
         # Bootstrap runs alongside other disposable MariaDB fixtures. The
         # server receives a private --tmpdir below; its bootstrap needs the
         # same isolation or concurrent mysql.tmp_* DDL may collide in /tmp.
@@ -104,30 +104,41 @@ DBS=tuple(NAMES)
 SIDE=DBS
 sql=sql_command
 
-def seed(work,env,port):
+def restore_empty_fixture(work,env,db):
+    """Recreate only an owned fixture schema after deliberate DDL damage."""
+    if db not in NAMES or not (work/'.achbot-access-db').is_file():
+        raise ValueError('Not an owned fixture database')
+    sql(work,env,'DROP DATABASE '+db+'; CREATE DATABASE '+db+' CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
+    cli=['mariadb','--no-defaults','--protocol=SOCKET','--socket='+str(work/'mysql.sock'),'-uroot',db]
+    p=subprocess.run(cli,input=(ROOT/'database/current-schema.sql').read_bytes()+SEED.encode(),
+                     env=env,capture_output=True,timeout=30)
+    if p.returncode:raise RuntimeError(p.stderr.decode(errors='replace')[:600])
+
+
+def seed(work,env,url):
     for db in DBS:
-        sql(work,env,'DELETE FROM server_config WHERE id IN (2,3,4); DELETE FROM server_plans WHERE id=7; DELETE FROM orders_list WHERE id=91;',db)
-        for id,typ in [(2,'marzban'),(3,'sanaei'),(4,'alireza')]:
-            safe=port.replace("'","''")
-            sql(work,env,f"INSERT INTO server_config (id,panel_url,ip,sni,header_type,request_header,response_header,security,tlsSettings,type,username,password,sub_links) VALUES ({id},'{safe}','127.0.0.1','','none','','','none','{{}}','{typ}','fixture-admin','fixture-password','');",db)
-        sql(work,env,"INSERT INTO server_plans (id,fileid,catid,server_id,acount,title,protocol,days,volume,type,price,descr,pic,active,step,date,custom_sni) VALUES (7,'7',1,3,1,'Fixture','vless',30,2,'normal',100,'description','',1,0,'fixture','{\"inbounds\":{\"vless\":[\"inbound\"]}}');",db)
-        sql(work,env,"INSERT INTO orders_list (id,userid,token,transid,fileid,server_id,inbound_id,remark,uuid,protocol,expire_date,link,amount,status,date) VALUES (91,1001,REPEAT('a',30),'fixture',7,3,7,'fixture-user','fixture-uuid','vless',1800000100,'[\"vless://fixture\"]',100,1,'fixture');",db)
+        sql(work,env,'DELETE FROM orders_list WHERE id=91; DELETE FROM server_config WHERE id IN (2,3,4); DELETE FROM server_plans WHERE id=7;',db)
+        for ident,typ in [(2,'pasarguard'),(3,'sanaei'),(4,'alireza')]:
+            safe=url.replace("'","''")
+            sql(work,env,f"INSERT INTO server_config (id,panel_url,type,username,password,sub_links) VALUES ({ident},'{safe}','{typ}','fixture-admin','fixture-password','');",db)
+        sql(work,env,"INSERT INTO server_plans (id,catid,server_id,title,days,volume,price,descr,active,date,provider_group_ids) VALUES (7,1,3,'Fixture',30,2,100,'description',1,'fixture','[2,5]');",db)
+        sql(work,env,"INSERT INTO orders_list (id,userid,token,transid,fileid,server_id,remark,uuid,expire_date,link,amount,status,date) VALUES (91,1001,REPEAT('a',30),'fixture',7,3,'fixture-user','fixture-uuid',1800000100,'[\"vless://fixture\"]',100,1,'fixture');",db)
 
 def init(work:Path,env:dict,url:str):
     for db in SIDE:
-        sql(work,env,'DELETE FROM orders_list; DELETE FROM pays; DELETE FROM server_plans; DELETE FROM server_info; DELETE FROM server_categories; UPDATE users SET step=\'none\', freetrial=NULL, temp=NULL, wallet=50000, is_agent=0, discount_percent=NULL;',db)
+        # All tables are fixture-owned; delete dependents before their sources.
+        sql(work,env,'SET FOREIGN_KEY_CHECKS=0; DELETE FROM payment_followup_attempts; DELETE FROM payment_followup_intents; DELETE FROM payment_delivery_attempts; DELETE FROM payment_delivery_parts; DELETE FROM payment_delivery_intents; DELETE FROM payment_message_refs; DELETE FROM payment_transactions; DELETE FROM payment_attempts; DELETE FROM referral_awards; DELETE FROM service_mutations; DELETE FROM service_effects; DELETE FROM service_operations; DELETE FROM wallet_adjustments; DELETE FROM wallet_entries; DELETE FROM orders_list; DELETE FROM pays; DELETE FROM server_plans; DELETE FROM server_info; DELETE FROM server_categories; SET FOREIGN_KEY_CHECKS=1; UPDATE users SET step=\'none\', freetrial=NULL, temp=NULL, wallet=50000, is_agent=0, discount_percent=NULL;',db)
     seed(work,env,url)
     sqls="""
 DELETE FROM orders_list;
 INSERT INTO server_info (id,title,ucount,remark,flag,active,state)
  VALUES (2,'Fixture purchase server','10','buyfixture','',1,1);
-INSERT INTO server_categories (id,server_id,title,parent,step,active)
- VALUES (1,'2','Fixture category',0,4,1);
-UPDATE server_plans SET server_id=2,inbound_id=0,acount=6,catid=1,price=100,
- protocol='vless',days=30,volume=2,type='normal',active=1,
- custom_sni='{"inbounds":{"vless":["inbound"]}}' WHERE id=7;
-INSERT INTO server_plans (id,fileid,catid,server_id,inbound_id,acount,title,protocol,days,volume,type,price,descr,pic,active,step,date,custom_sni)
- VALUES (8,'8',1,2,0,6,'Free fixture','vless',30,2,'normal',0,'fixture-free','',1,0,'fixture','{"inbounds":{"vless":["inbound"]}}');
+INSERT INTO server_categories (id,title,parent,active)
+ VALUES (1,'Fixture category',0,1);
+UPDATE server_plans SET server_id=2,catid=1,price=100,
+ days=30,volume=2,active=1,provider_group_ids='[2,5]' WHERE id=7;
+INSERT INTO server_plans (id,catid,server_id,title,days,volume,price,descr,active,date,provider_group_ids)
+ VALUES (8,1,2,'Free fixture',30,2,0,'fixture-free',1,'fixture','[2,5]');
 UPDATE users SET is_agent=1, discount_percent='{"normal":10,"plans":{},"servers":{}}', wallet=50000 WHERE userid=9002;
 """
     for db in SIDE:sql(work,env,sqls,db)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Actual post-V9 wallet transfer safety on isolated original-schema MariaDB.
+"""Actual post-V9 wallet transfer safety on isolated current-schema MariaDB.
 
 Uses current route bytes, two real PHP/mysqli workers, owned Unix-socket DB,
 and synthetic Telegram functions only. No live customer/provider access.
@@ -100,13 +100,7 @@ def seed_flow(work, env, actor, step):
 def prepare(work, env, sender=50000, recipient=50000,
             step="achbotTransferAmount:9002:8000:70:7900:69"):
 
-    query(work,env,"DROP TABLE IF EXISTS payment_followup_attempts; DROP TABLE IF EXISTS payment_followup_intents; DROP TABLE IF EXISTS service_operations;")
     purchase.init(work, env, "http://127.0.0.1:9")
-    query(work, env, "DROP TABLE IF EXISTS wallet_adjustments")
-    query(work, env, (ROOT / 'migrations/post-v9/005_wallet_adjustments.sql').read_text())
-    query(work, env, "DROP TABLE IF EXISTS wallet_entries")
-    query(work, env, (ROOT / 'migrations/post-v9/024_wallet_entries.sql').read_text())
-    query(work,env,owned.current_wallet_report_ddl())
     query(work, env, "UPDATE users SET wallet={},step='{}' WHERE userid=1001;".format(sender, step))
     query(work, env, "UPDATE users SET wallet={},step='none' WHERE userid=9002;".format(recipient))
     query(work,env,"DELETE FROM setting WHERE type LIKE 'ACHBOT_WALLET_TRANSFER_%'")
@@ -215,26 +209,12 @@ def race(work, env, workers, label):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--run-disposable", action="store_true", required=True)
-    parser.add_argument("--current-only", action="store_true",
-                        help="Current Stable CI; do not execute historical RED source")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     reports = []
     with owned.owned_database() as (work, env):
         stage = work / "current-wallet"
         stage_mod.stage_source(stage)
-        if not args.current_only:
-            baseline_stage = work / "baseline-wallet"
-            stage_mod.stage_source(baseline_stage)
-            (baseline_stage / "src/Finance/Routes/WalletTransfer.php").write_bytes(
-                subprocess.check_output(["git","-C",str(ROOT),"show",
-                    "ea6834cb0612b5fa687ec492fbd9c6e1fd0b6a50:src/Finance/Routes/WalletTransfer.php"]))
-            prepare(work, env, step="tranfserUserAmount9002")
-            assert_events(execute(work, env, baseline_stage, "300"),True)
-            if balances(work, env) != [(1001,49700,"none"),(9002,50300,"none")] or query(
-                    work, env,"SELECT COUNT(*) FROM wallet_adjustments").strip() != "0":
-                raise RuntimeError("Baseline no longer reproduces unjournaled transfer")
-            reports.append("transfer_baseline_red_money_moves_without_journal")
         prepare(work, env)
         expected = [(1001, 49700, "none"), (9002, 50300, "none")]
         first = execute(work, env, stage, "300")
@@ -301,16 +281,18 @@ def main():
             assert_events(execute(work, env, stage, "300"),False)
             if balances(work, env) != before:
                 raise RuntimeError("Incompatible journal permitted transfer: "+drift)
+            owned.restore_empty_fixture(work,env,DB)
         reports.append("transfer_missing_or_incompatible_journal_fails_closed")
-        for drift in ("DROP TABLE payment_followup_attempts; DROP TABLE payment_followup_intents; DROP TABLE service_operations; DROP TABLE wallet_entries",
+        for drift in ("SET FOREIGN_KEY_CHECKS=0; DROP TABLE wallet_entries; SET FOREIGN_KEY_CHECKS=1",
                       "ALTER TABLE wallet_entries DROP INDEX uq_wallet_entry_source",
-                      "DROP TABLE payment_followup_attempts; DROP TABLE payment_followup_intents; DROP TABLE service_operations; ALTER TABLE wallet_entries ENGINE=MyISAM"):
+                      "ALTER TABLE payment_attempts DROP FOREIGN KEY fk_wallet_credit_entry; ALTER TABLE payment_followup_intents DROP FOREIGN KEY fk_followup_wallet; ALTER TABLE referral_awards DROP FOREIGN KEY fk_referral_wallet_entry; ALTER TABLE service_operations DROP FOREIGN KEY fk_service_debit, DROP FOREIGN KEY fk_service_refund; ALTER TABLE wallet_entries ENGINE=MyISAM"):
             prepare(work,env)
             before=balances(work,env)
             query(work,env,drift)
             assert_events(execute(work,env,stage,"300"),False)
             assert balances(work,env)==before,drift
             assert query(work,env,"SELECT COUNT(*) FROM wallet_adjustments").strip()=="0"
+            owned.restore_empty_fixture(work,env,DB)
         reports.append("transfer_shared_journal_schema_drift_fails_closed")
 
         prepare(work,env)
@@ -485,9 +467,10 @@ def main():
             raise RuntimeError("Unknown recipient mutated wallet")
         reports.append("transfer_unknown_recipient")
 
-        # userid has a non-unique index in the immutable original schema.
+        # Deliberately weaken the current unique index to simulate corrupt storage.
         # If there are duplicates, SELECT ... FOR UPDATE must inspect ALL rows
         # and both wallets/steps must stay unchanged after fail-closed rejection.
+        query(work,env,"ALTER TABLE users DROP INDEX idx_users_userid_v1, ADD KEY idx_users_userid_v1(userid)")
         def all_accounts():
             raw = query(work, env,
                         "SELECT id,userid,wallet,step FROM users ORDER BY id")
@@ -536,9 +519,8 @@ def main():
         finally:
             query(work, env, "DELETE FROM users WHERE name='Collision' AND userid=9002")
 
-        # Two workers execute the same check-then-insert registration shape
-        # against the original schema. Both pass the check before either
-        # inserts, demonstrating why the route may NOT assume userid unique.
+        # Two workers execute check-then-insert against deliberately corrupt
+        # nonunique storage. Preserve the fail-closed defense in depth.
         registration_barrier = work / "achbot-synthetic-registration-release"
         php_registration = (
             "$db=new mysqli('localhost','root','','" + DB + "',0,$argv[1]);"
@@ -588,7 +570,7 @@ def main():
                 if p.poll() is None:
                     p.kill()
                     p.wait(timeout=5)
-            query(work, env, "DELETE FROM users WHERE userid=77777")
+            query(work, env, "DELETE FROM users WHERE userid=77777; ALTER TABLE users DROP INDEX idx_users_userid_v1, ADD UNIQUE KEY idx_users_userid_v1(userid)")
 
         # This fixture calls a REAL MariaDB COMMIT and then loses the client
         # acknowledgement. A subsequent successful rollback API call must
@@ -716,7 +698,7 @@ def main():
 
     result = {"complete": True, "cases": len(reports), "scenarios": reports,
               "original_mariadb_socket_only": True, "external_requests": 0,
-              "active_schema_migration": False, "baseline_red": not args.current_only}
+              "active_schema_migration": False}
     if args.report:
         args.report.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
     print(json.dumps(result, ensure_ascii=False))

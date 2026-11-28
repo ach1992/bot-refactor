@@ -20,8 +20,8 @@ matrices or claim that a previous run proves a changed candidate.
   independent delivery. Include original once-only effects, uncertain
   response/commit, concurrency, historical workflow retirement and
   registered test-only extensions. Do not require retired executor drivers.
-- Compare the consolidated empty schema to all tracked numbered
-  construction SQL on disposable fixtures; verify current mandatory
+- Initialize disposable fixtures directly from the canonical current schema;
+  verify the current table roster and mandatory
   indexes/constraints, omitted tables/columns, strict/nonthrowing
   MySQLi modes and current settings defaults. Readiness tests bind the
   exact manifest/installed source and structural prerequisites, not
@@ -32,6 +32,14 @@ matrices or claim that a previous run proves a changed candidate.
   admin/customer route behavior, browser output and Telegram projection.
   Preserve exact approved Persian catalog/Telegram wire behavior with
   explicit current amendments and negative parity controls.
+- Preserve named current regressions for direct-gift claim serialization,
+  physical-alias holds and atomic SQL failure; scheduled-gift frozen membership,
+  restart/hold, bounded chunks and concurrent worker completion; automatic
+  database backup dump validation, native ZIP, private files and credentials,
+  failed delivery/retry scheduling and process locks; and payment editor
+  chain-address validation, atomic failure/retry and independent field writes.
+  Use the real current PHP routes/workers on disposable canonical-schema
+  databases, with loopback Native/Telegram fixtures where needed.
 - Build and verify the clean exact-head runtime ZIP, manifest and
   SHA256SUMS with `tools/package_current.py`; publish CI report and
   runtime artifact for that commit. Successful tests without required

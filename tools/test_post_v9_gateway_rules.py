@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 import database_fixture as owned
 from database_fixture import sql_command
-import test_post_v9_gateway_admin_source as gateway_source
+import gateway_admin_fixture as gateway_source
 
 ROOT=Path(__file__).resolve().parents[1]
 DB=gateway_source.DB

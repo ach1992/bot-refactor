@@ -20,7 +20,6 @@ from urllib.parse import unquote
 
 import database_fixture as owned
 import import_occupancy_fixture as imports
-from test_wallet_first_cutover import LEGACY_RESERVE_PHP
 
 ROOT=Path(__file__).resolve().parents[1]
 DB=owned.NAMES[1]
@@ -220,7 +219,7 @@ if (isset($x['menu_state'])) {
     $GLOBALS['from_id']=1001;$GLOBALS['userInfo']=['isAdmin'=>0,'is_agent'=>0,'freetrial'=>'used'];
 }
 $GLOBALS['paymentKeys']=['bankAccount'=>'fixture-bank','holderName'=>'fixture-holder'];
-''' + LEGACY_RESERVE_PHP + imports.PHP_IMPORT + r'''
+''' + imports.PHP_IMPORT + r'''
 try {
     $presentation=['bot_state'=>[],'bot_url'=>'https://bot.fixture.invalid','bot_username'=>'fixture_bot'];
     if ($x['op']==='import_occupancy') $r=fixtureImportOccupancy($db,$x);
@@ -276,14 +275,6 @@ try {
         $r=achbotDeliveryPartRedriveToken($d,$p,$x['actor']);
     }
     elseif ($x['op']==='maintain_delivery') $r=achbotDeliveryMaintainPending($db,$x['limit'],10.0);
-    elseif (in_array($x['op'],['cutover_snapshot','cutover_open','cutover_adopt','legacy_reserve'],true)) {
-        require_once $argv[1].'/tools/wallet_first_cutover.php';
-        $r=match($x['op']) {
-            'cutover_snapshot'=>walletFirstCutoverSnapshot($db),
-            'cutover_open'=>walletFirstCutoverOpen($db,$x['expected']),
-            'legacy_reserve'=>fixtureLegacyReserve($db,$x['pay'])
-        };
-    }
     elseif (in_array($x['op'],['telegram_wallet','telegram_approval'],true)) {
         $from_id=(int)($x['sender']??($x['op']==='telegram_approval'?9001:1001));$chat_id=$from_id;$callbackId='fixture-callback';
         $userInfo=achbotProviderRow($db,'SELECT * FROM users WHERE userid=?','i',[$from_id]);
@@ -1371,21 +1362,43 @@ def main():
             # actual debit/capacity evidence for separate manual reconciliation.
             cases.extend(mode+'_current_schema_source_execution_without_migrations' for mode in ('strict','off'))
             historical={}
-            for mode in ('strict','off'):
+            endpoint=hashlib.sha256(base.encode()).hexdigest()
+            snapshot=json.dumps(dict(provider='pasarguard',panel_id=2,instance_key='a'*32,
+                endpoint_sha256=endpoint,group_ids=[1,2]),separators=(',',':'))
+            for mode,uid in (('strict',5101),('off',5102)):
                 ref=mode+'-prepaid-custom'
-                sql(f"""INSERT INTO pays(hash_id,user_id,type,price,request_date,state,server_id,plan_id,day,volume,agent_count,description)
-                    VALUES ('{ref}',1001,'BUY_SUB',100,UNIX_TIMESTAMP(),'pending',2,7,17,5,1,'{ref}')""")
+                # Persist the original financial projection (1000 less the
+                # already-paid 100) and its opening evidence. No old writer.
+                sql(f"""INSERT INTO users(userid,name,username,refcode,wallet,date)
+                    VALUES ({uid},'Historical owner','historical-{uid}','0',900,'0');
+                    INSERT INTO wallet_entries(source_kind,source_ref,leg,user_row_id,userid,
+                    delta_toman,balance_before,balance_after,actor_userid,created_at)
+                    SELECT 'opening',CAST(id AS CHAR),0,id,userid,wallet,0,wallet,0,UTC_TIMESTAMP(6)
+                    FROM users WHERE userid={uid};
+                    INSERT INTO pays(hash_id,user_id,type,price,request_date,state,server_id,plan_id,day,volume,agent_count,description,provider_snapshot)
+                    VALUES ('{ref}',{uid},'BUY_SUB',100,UNIX_TIMESTAMP(),'processing_wallet',2,7,17,5,1,'{ref}','{snapshot}')""")
                 pid=int(sql(f"SELECT id FROM pays WHERE hash_id='{ref}'"))
-                assert php(mode,'legacy_reserve',pay=pid)
-                historical[mode]=pid
-            snap=php('strict','cutover_snapshot')
-            php('strict','cutover_open',expected=snap['sha256'])
+                capacity=int(sql('SELECT ucount FROM server_info WHERE id=2'))
+                assert capacity>0
+                sql('UPDATE server_info SET ucount=ucount-1 WHERE id=2')
+                assert int(sql('SELECT ucount FROM server_info WHERE id=2'))==capacity-1
+                digest=hashlib.sha256(json.dumps(['wallet_hold',pid,1,7,2,None,endpoint],separators=(',',':')).encode()).hexdigest()
+                sql(f"""INSERT INTO service_effects(pay_row_id,ordinal,reserved_count,operation_id,effect_kind,
+                    target_server_id,target_key,endpoint_sha256,plan_id,remote_username,requested_expire,
+                    requested_bytes,request_sha256,state)
+                    VALUES ({pid},0,1,MD5('{ref}'),'wallet_hold',2,'pg:{'a'*32}','{endpoint}',7,
+                    '#wallet_hold_{pid}',0,0,'{digest}','reserved')""")
+                historical[mode]=(pid,uid)
             before=finance();n=len(requests)
-            for mode,pid in historical.items():
+            for mode,(pid,uid) in historical.items():
                 ref=mode+'-prepaid-custom'
-                assert php(mode,'checkout_wallet',hash=ref,expect_error='checkout_draft_unavailable')
+                pay_before=sql(f"SELECT * FROM pays WHERE id={pid}")
+                effect_before=sql(f"SELECT * FROM service_effects WHERE pay_row_id={pid}")
+                assert php(mode,'checkout_wallet',hash=ref,actor=uid,expect_error='checkout_draft_unavailable')
                 assert sql(f"SELECT CONCAT(state,':',checkout_operation_id IS NULL) FROM pays WHERE id={pid}")=='processing_wallet:1'
                 assert sql(f"SELECT state FROM service_effects WHERE pay_row_id={pid}")=='reserved'
+                assert sql(f"SELECT * FROM pays WHERE id={pid}")==pay_before
+                assert sql(f"SELECT * FROM service_effects WHERE pay_row_id={pid}")==effect_before
                 assert finance()==before and len(requests)==n
                 cases.append(mode+'_historical_prepaid_claim_no_adoption_or_new_effect')
             for mode in (() if args.payment_actions_only or args.delivery_identity_only or args.report_revisions_only or args.resolution_only or args.referral_agent_only or args.plan_recovery_only or args.bulk_report_only or args.zero_commercial_only or args.name_collision_only else ('strict','off')):

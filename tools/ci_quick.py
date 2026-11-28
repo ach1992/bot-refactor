@@ -25,13 +25,13 @@ ROOT = Path(__file__).resolve().parents[1]
 # Each native suite asserts against current PHP source using its own fixtures.
 NATIVE_TESTS = (
     ("wallet_first_ledger", "test_wallet_first_ledger.py"),
-    ("wallet_first_cutover_openings", "test_wallet_first_cutover.py"),
     ("wallet_first_credit", "test_wallet_first_credit.py"),
     ("wallet_first_funding", "test_wallet_first_funding.py"),
     ("wallet_first_retirement", "test_wallet_first_retirement.py"),
     ("wallet_first_fresh_schema", "test_wallet_first_fresh_schema.py"),
     ("current_database_isolation", "test_current_database_isolation.py"),
-    ("current_storage_transfer", "test_current_storage_transfer.py"),
+    ("current_storage_integrity", "test_current_storage_integrity.py"),
+    ("current_automatic_backup", "test_current_automatic_backup.py"),
     ("current_payment_readiness", "test_post_v9_payment_readiness.py"),
     ("current_sales_discount", "test_current_sales_discount.py"),
     ("current_customer_routes", "test_current_customer_routes.py"),
@@ -68,9 +68,10 @@ NATIVE_TESTS = (
 )
 
 OTHER_TESTS = (
+    ("current_native_provenance", ("python3", "tools/test_current_native_provenance.py"), "stdout"),
     ("simple_server_display", ("php", "tools/test_simple_server_display.php"), "stdout"),
     ("wallet_transfer", ("python3", "tools/test_post_v9_wallet_transfer.py",
-        "--run-disposable", "--current-only"), "report"),
+        "--run-disposable"), "report"),
     ("evidence_http_privacy", ("python3", "tools/test_post_v9_evidence_http_diagnostics.py"), "report"),
     ("cron_runner", ("python3", "tools/test_post_v9_cron_runner.py"), "report"),
     ("payment_reference", ("python3", "tools/test_post_v9_payment_identity.py"), "stdout"),
@@ -100,8 +101,9 @@ OTHER_TESTS = (
 # Replaced execution families must be covered by affirmative named cases,
 # not merely removed from the roster. See docs/post-v9/CI-VALIDATION.md.
 REQUIRED_CURRENT_CASES = {
+    "wallet_first_ledger": ("persisted_signed_openings_immutable_and_current_credit",),
     "wallet_first_fresh_schema": ("direct_addon_business_edits_generated_scope_and_conflict_isolation",),
-    "current_storage_transfer": ("current_groups_and_original_sealed_identity",),
+    "current_storage_integrity": ("current_groups_and_original_sealed_identity",),
     "current_database_isolation": (
         "bot_states_cross_db_same_db","payment_keys_cross_db_same_db","panel_groups_cross_db_same_db",
         "server_display_cross_db_same_db","start_cross_db_same_db","writer_failure_release",
@@ -316,16 +318,70 @@ REQUIRED_CURRENT_CASES = {
 
 # These suites expose single-scenario evidence rather than strict/off pairs.
 REQUIRED_SCENARIOS = {
-    "current_storage_transfer": ("unmapped_nonzero_inbound_refused","group_collision_and_dangling_membership_refused",
-        "complete_source_dump_restores_original_evidence","all_table_common_values_and_generated_columns_preserved",
-        "ambiguous_or_malformed_payment_setting_refused","identity_allocation_counters_preserved",
-        "exact_retired_payment_key_projection_preserves_current_and_unclassified_history",
-        "all_declared_foreign_key_relationships_verified"),
+    "current_native_provenance": ("full_schema_shared_legacy_refs_and_native_identity",
+        "historical_marzban_import_origin_survives_transfer","foreign_provider_origin_refused",
+        "unlisted_historical_reference_denied","new_pasarguard_attachment_allowed_but_migration_anchor_immutable",
+        "changed_owner_denied","tampered_historical_provenance_denied"),
+    "current_storage_integrity": ("complete_source_dump_restores_original_evidence",
+        "all_current_table_values_and_generated_columns_preserved",
+        "identity_allocation_counters_preserved","all_declared_foreign_key_relationships_verified"),
+
+    "current_automatic_backup": (
+        "invalid_dump_junk_no_delivery_no_timestamp_advance",
+        "invalid_dump_truncated_no_delivery_no_timestamp_advance",
+        "invalid_dump_trailing_no_delivery_no_timestamp_advance",
+        "invalid_dump_bad_hour_no_delivery_no_timestamp_advance",
+        "invalid_dump_bad_minute_no_delivery_no_timestamp_advance",
+        "invalid_dump_no_header_no_delivery_no_timestamp_advance",
+        "invalid_dump_empty_no_delivery_no_timestamp_advance",
+        "invalid_dump_failure_no_delivery_no_timestamp_advance",
+        "current_native_archive_private_success",
+        "current_space_hour_archive_private_success",
+        "failed_delivery_no_advance_and_private_retry_cooldown",
+        "future_schedule_no_early_send",
+        "independent_scheduler_lock_and_successful_resume",
+        "negative_control_detects_bypassed_validator",
+        "negative_control_detects_bypassed_delivery",
+    ),
+    "direct_gift_native": (
+        "changed_recipient_before_current_claim_no_effect",
+        "same_authenticated_source_concurrent_current_claim_one_native_effect",
+        "aliased_admin_claim_lockwait_repeatable_read",
+        "aliased_admin_claim_lockwait_read_committed",
+        "unresolved_native_write_hold_blocks_other_logical_order_admin",
+        "completed_marker_reusable_only_after_distinct_authorized_wizard",
+        "direct_gift_step_sql_failure_atomic_no_native_dispatch",
+        "direct_gift_journal_sql_failure_atomic_no_native_dispatch",
+    ),
+    "scheduled_gift_native": (
+        "r1a_interrupt_after_first_commit_durable_username_cursor",
+        "r1a_insert_prepend_only_original_pending_username_edited",
+        "r1a_late_added_user_explicitly_excluded",
+        "r1a_reordered_final_cleanup_no_replay_and_no_orphans",
+        "r1a_reorder_without_insertion_exactly_once_per_username",
+        "r1a_deleted_pending_member_holds_without_substitution",
+        "r1a_deleted_member_return_requires_operator_reconciliation",
+        "r1a_legacy_cursor_reset_detected_by_independent_roster_progress",
+        "r1a_legacy_inflight_without_snapshot_fails_closed",
+        "r1a_ambiguous_provider_usernames_never_edited",
+        "r1a_corrupt_roster_chunk_digest_no_external_replay",
+        "r1a_large_roster_bounded_chunks_preserve_all_original_members",
+        "r1a_parallel_cron_workers_one_remote_increment",
+        "r1a_parallel_completion_lifecycle_consistent",
+    ),
 
     "payment_api_admin": (
         "historical_revisions_all_current_fields_start_cancel_save_preserve_peers",
         "historical_revisions_preserve_aba_and_authenticated_source_watermark",
         "malformed_or_duplicate_revisions_denied_missing_legacy_map_supported",
+        "chain_destination_validation_and_clear_manualUsdtWalletBEP20",
+        "chain_destination_validation_and_clear_manualUsdtWalletERC20",
+        "chain_destination_validation_and_clear_manualUsdtWalletTRC20",
+        "chain_destination_validation_and_clear_manualTrxWallet",
+        "payment_document_sql_failure_atomic_rollback",
+        "payment_document_authentic_retry_after_rollback",
+        "independent_payment_fields_read-committed",
+        "independent_payment_fields_repeatable-read",
     ),
 
     "broadcast_delivery": (

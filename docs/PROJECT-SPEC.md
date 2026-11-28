@@ -13,7 +13,7 @@ verified account incarnations, active entitlements, identity, signed Wallet
 balances, original invoices and financial/Native evidence. Use existing
 authorized provider APIs only, without modifying provider internals. The
 [architecture](post-v9/WALLET-FIRST-ARCHITECTURE.md) owns shared technical
-invariants and controlled manual transfer. Historical Marzban-targeted
+invariants and current persisted-data integrity. Historical Marzban-targeted
 unfinished work may be retired without replay, never by discarding
 authentic funds/evidence or treating a migrated PasarGuard account as retired.
 
@@ -193,14 +193,13 @@ Use the [fresh installation](post-v9/FRESH-INSTALL.md) requirements and
 [CI contract](post-v9/CI-VALIDATION.md). One per-bot Cron coordinator owns
 its four ordered child jobs and private lock. No live-effect smoke by
 accident. The first-install schema is not an automatic upgrade. Existing
-instances need separately approved manual transfer and reconciliation;
-never rerun the old Hell/Vivan PasarGuard cutover.
+instances continue from the current Stable schema and require separate
+approval for any future schema change.
 
 Source, review, integration, publication, file transfer, database
 preparation, installation, Cron/webhook activation and real acceptance
 are distinct gates. Preserve actual financial/Native state, verify
-backup/restore and source identity before any authorized change. Historical
-version tests and documentation remain evidence, not current requirements.
+backup/restore and source identity before any authorized change. Historical implementation evidence remains in Git history, not the active setup or CI contract.
 The [contributor rules](../AGENTS.md), [security](SECURITY.md),
 [Issues](https://github.com/ach1992/bot-refactor/issues) and
 [Releases](https://github.com/ach1992/bot-refactor/releases) own engineering,

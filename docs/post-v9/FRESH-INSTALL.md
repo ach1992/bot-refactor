@@ -1,8 +1,9 @@
 # AChBot fresh installation
 
-This guide is for a **new bot with a new, empty database**. An existing bot, a copied live database or a partly migrated database is not a fresh installation. Use the exact installed release for diagnosis and the separately authorized Wallet-first manual data-transfer contract for a cutover. There is no browser installer or automatic schema upgrade.
-
-**Version boundary:** This guide describes Wallet-first. Select an explicitly published Wallet-first release from [GitHub Releases](https://github.com/ach1992/bot-refactor/releases), and use its exact tagged runtime manifest and release-matched setup source. If the latest published release predates Wallet-first, follow that release's own guide instead. The Wallet-first runtime uses one current schema, one monetary ledger and one service engine. It does not upgrade or resume an earlier installation. Existing instances require a separately authorized manual database transfer and reconciliation; see [architecture](WALLET-FIRST-ARCHITECTURE.md#cutover-decision--controlled-manual-database-transfer-owner-2026-11-24).
+This guide is for a **new bot with a new, empty database**. Select a published
+Stable release and its exact tagged runtime manifest and setup source.
+Existing instances continue on their current database; this guide is not
+an upgrade or data repair procedure. There is no automatic schema upgrade.
 
 ## 1. Prepare the installation
 
@@ -24,7 +25,7 @@ python3 tools/package_current.py verify \
   --manifest /private/setup/runtime.zip.manifest.json
 ```
 
-Expected: `verified:true`, the intended candidate/tree and the runtime member count declared by that exact source manifest (do not rely on a historical fixed count). Verify every extracted runtime member against the same manifest using the [installed-runtime verifier](INSTALL-DIAGNOSTICS.md), not just a file count. The runtime ZIP has no `baseInfo.php` or database installer. CI migration sidecars are source files, not instructions to run every attached SQL against an existing tenant.
+Expected: `verified:true`, the intended candidate/tree and the runtime member count declared by that exact source manifest (do not rely on a historical fixed count). Verify every extracted runtime member against the same manifest using the [installed-runtime verifier](INSTALL-DIAGNOSTICS.md), not just a file count. The runtime ZIP has no `baseInfo.php` or database installer.
 
 ## 3. Initialize only the new empty database
 
@@ -42,37 +43,17 @@ It contains the complete current InnoDB schema, excluding five
 unused historical tables (`admins`, `black_list`, `servers`,
 `bank_buy_invoice_claims`, `automatic_renewal_attempts`). Never apply it to an existing database.
 The disposable [fresh-schema proof](../../tools/test_wallet_first_fresh_schema.py)
-constructs a reference from `database/legacy-schema.sql` and all tracked numbered
-`migrations/post-v9/[0-9][0-9][0-9]_*.sql` files in sorted order.
-The Wallet-first baseline has 52 numbered scripts ending at
-`056_current_storage_hygiene.sql`, including 044-045 (retired plan/category
-fields) and 046-047 (category reference and physical username indexes).
-The support identity construction adds nullable original chat/message and
-content-kind fields to existing history, plus scoped queue/history indexes.
-It never fabricates an identity for historical messages. Existing installations
-require a separately approved, verified schema transfer preserving all ticket
-rows and historical photo payloads; obsolete unfinished support editors and
-callback keyboards are not replayed.
-It compares all 35 retained empty table definitions, verifies the omitted
-tables, thirteen retired payment execution/review/projection columns, 30 obsolete Native,
-plan, category, order and gift cursor columns, and four retired payment-only delivery
-columns. The exact selected release's tracked roster and consolidated schema
-remain authoritative; the construction sequence is a disposable test, not
-an installation or upgrade procedure. The proof also verifies mandatory current multipart
-source/part identities, rejection of historical delivery rows and customer invoice references before any construction-only
-column removal, and current money,
-identity, delivery and service schema prerequisites. No X-UI transport or local port settings are required; the Native provider owns connection configuration. Bot and gateway settings menus work on empty and partially configured documents without creating settings rows; payment methods remain off until configured.
+validates the exact 35-table current schema, mandatory money, identity, delivery,
+service constraints and current settings defaults. Support history permits
+nullable original chat/message and content-kind fields without fabricating
+missing identity. Bot and gateway settings menus work on empty or partially
+configured documents; payment methods remain off until configured. Native
+connection configuration belongs to the provider adapter.
 
-See [current storage and isolation](CURRENT-STORAGE-HYGIENE.md) for the
-explicit 056 mapping and verified source-archive requirement.
-
-No legacy migration sequence, opening-balance import or prior invoice
-compatibility step is needed for a new empty bot. Its new users and new
-requests are created by the current runtime. Existing-instance migration
-and the historical SQL files are reference/maintenance material outside
-the runtime ZIP. Do not run old migrations after installing this schema,
-use `--force`, or replay a partly completed import. Investigate the actual
-failed statement and prepare a clean empty database if necessary.
+See [current storage and isolation](CURRENT-STORAGE-HYGIENE.md) for retained
+evidence and database isolation. New users and requests are created by the
+current runtime. Investigate a failed initialization statement and prepare a
+clean empty database; never use force or replay partly completed imports.
 
 ## 4. Create private per-bot configuration
 
@@ -174,6 +155,6 @@ private configuration and real operational acceptance separately. See the
 
 On the selected isolated bot, verify Owner access, ordinary-user restrictions, current server/config display, explicit QR actions, cancellation and safe invalid-input behavior. Observe the actual scheduler's private logs and absence of overlapping batches. Use a separately authorized representative provider/payment acceptance plan with controlled accounts and funds; this source guide does not execute or approve live tests. A successful browser payment return is not settlement proof; never automatically retry a transaction or provider mutation after an ambiguous result.
 
-Keep a private installation record: release/source/tree, manifest/checksum, database migration results, PHP web/CLI identities, webhook URL (no token/secret), Cron user/command/lock path, verification results and recovery location. Real source/config/database backups need protected storage and a rehearsed restore; do not publish them in GitHub.
+Keep a private installation record: release/source/tree, manifest/checksum, database initialization results, PHP web/CLI identities, webhook URL (no token/secret), Cron user/command/lock path, verification results and recovery location. Real source/config/database backups need protected storage and a rehearsed restore; do not publish them in GitHub.
 
-Existing installations must preserve financial/native history and private configuration during the separately approved manual transfer. Old open requests and workflow steps are not resumed. Resolve actual money, capacity holds and Native effects before activation; never run a fresh schema against an existing database.
+Existing installations preserve financial/native history and private configuration. Do not replay old open workflows. Reconcile actual money, capacity holds and Native effects separately; never run a fresh schema against an existing database.

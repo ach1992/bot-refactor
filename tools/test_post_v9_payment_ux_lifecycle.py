@@ -217,20 +217,19 @@ def main():
     cases=[]
     with owned.owned_database() as (w,e):
         purchase.init(w,e,'http://127.0.0.1:9')
-        assert len(sql(w,e,'SHOW TABLES').splitlines())==23
+        sql(w,e,'SET FOREIGN_KEY_CHECKS=0; DROP TABLE payment_attempts; SET FOREIGN_KEY_CHECKS=1')
+        sql(w,e,'SET FOREIGN_KEY_CHECKS=0; DROP TABLE payment_message_refs; SET FOREIGN_KEY_CHECKS=1')
         missing=add(w,e,'missing-003',sealed=False)
         assert run(w,e,dict(action='expire',id=missing,clock=1800000000))['result'] is False
         assert state(w,e,'missing-003')=='pending'
         cases.append('missing_003_fails_closed_and_preserves_draft')
-        sql(w,e,(ROOT/'migrations/post-v9/003_payment_attempts.sql').read_text())
-        assert len(sql(w,e,'SHOW TABLES').splitlines())==25
+        sql(w,e,owned.current_table_ddl("payment_attempts"))
         assert run(w,e,dict(action='track',id=missing,message_id=101))['result'] is False
         assert sql(w,e,f"SELECT message_id FROM pays WHERE id={missing}").strip() in ('NULL','')
         cases.append('uninstalled_006_cannot_overwrite_manual_receipt_id')
-        sql(w,e,(ROOT/'migrations/post-v9/006_payment_message_refs.sql').read_text())
-        assert len(sql(w,e,'SHOW TABLES').splitlines())==26
+        sql(w,e,owned.current_table_ddl("payment_message_refs"))
         # A partial 003 ledger must not permit historical draft expiry.
-        sql(w,e,'DROP TABLE payment_transactions')
+        sql(w,e,'SET FOREIGN_KEY_CHECKS=0; DROP TABLE payment_transactions; SET FOREIGN_KEY_CHECKS=1')
         assert run(w,e,dict(action='expire',id=missing,clock=1800000000))['result'] is False
         assert state(w,e,'missing-003')=='pending'
         cases.append('incomplete_003_schema_blocks_expiry')

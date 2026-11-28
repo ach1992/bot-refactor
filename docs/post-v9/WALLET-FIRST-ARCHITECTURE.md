@@ -4,54 +4,28 @@ Current implementation contract. Receipt proof credits one Wallet ledger;
 funded services and transport effects have separate durable identities.
 PasarGuard is the only shipped Native adapter, not an architectural
 restriction. The [product contract](../PROJECT-SPEC.md) governs business
-policy and permissions. Source integration, release and live cutover are
+policy and permissions. Source integration, release and production installation are
 separate gates; see [Issue #204](https://github.com/ach1992/bot-refactor/issues/204).
 
-## Cutover decision — controlled manual database transfer (Owner, 2026-11-24)
+## Current baseline and retained evidence
 
-The runtime is a clean replacement requiring the new schema. Automated
-historical migration/import, dual-write, old-schema mode, and old financial
-executors are **not** product requirements. The owner approved manual transfer
-from each old installation into a separately prepared new-schema database.
-Existing offline rehearsal/audit helpers are not part of the runtime and do
-not authorize production actions.
+Development continues from the current published Stable release and
+database/current-schema.sql. Historical migration executors, dual-write,
+old-schema mode and historical workflow replay are not product requirements.
 
-Before a separately approved transfer, stop all old writers and schedulers,
-take and restore-test a full backup, snapshot every user's exact integer
-balance and active Native identity/entitlement, preserve configuration,
-orders, receipts, and pending/unknown/terminal evidence. Close old
-interactive workflows, stale requests and unissued drafts. They must not
-become executable current commands. Before activation, verify that historical
-unfinished broadcast/forward (`send_list`) and message-action (`bc_jobs`) jobs
-are not executable in the replacement; retain history in the protected archive.
-Reconcile actual funds, already charged
-orders, reserved capacity and uncertain Native effects explicitly in the
-separate manual transfer; retain the evidence in the protected source archive.
-Never invent proof, replay a terminal operation, or charge an already
-debited operation again. Unknown claims stay isolated and documented until
-reconciled. Verify
-per-user balances (including zero and debt), unique user identity, original
-payment references, Native ownership and reserved capacity before activating
-the new runtime. Retain the old database read-only; rollback is only safe
-before new live effects, otherwise reconcile and roll forward.
-
-The [Owner's fresh-runtime decision](https://github.com/ach1992/bot-refactor/issues/204#issuecomment-7133896850)
-retires old callbacks, pending-invoice execution and automated historical
-adoption. The current draft version marker and immutable issued-receipt pin
-are mandatory. Historical NULL/unsealed rows are evidence, not executable
-commands. A funded current paid service uses its own original Wallet debit.
-
-An opening ledger entry represents each reconciled existing user's exact
-balance, including zero or intentional debt. Verify unique user identity and
-individual balances, not merely aggregate totals. Do not replay old movements
-to derive that opening balance or merge different identities. Any unresolved
-historical payment, reserved capacity or Native effect is reconciled outside
-the new executor. Follow [financial reconciliation #26](https://github.com/ach1992/bot-refactor/issues/26)
-and [Vivan historical evidence #157](https://github.com/ach1992/bot-refactor/issues/157).
-The [installed acceptance work item #183](https://github.com/ach1992/bot-refactor/issues/183)
-owns the actual per-bot cutover, backup/restore evidence, activation and smoke
-approval. Check retrievability of authentic merchant evidence received during
-maintenance; never run old and new writers concurrently.
+The current draft version marker and immutable issued-receipt pin are
+mandatory. Historical NULL/unsealed rows are evidence, not executable commands.
+A funded current paid service uses its own original Wallet debit. A persisted
+opening ledger entry represents the reconciled owner's exact balance, including
+zero or intentional debt. Preserve authentic original references, capacity,
+Native identity and entitlement. Never invent proof, repeat a terminal effect,
+merge distinct identities or charge an already debited operation again.
+Unknown claims stay isolated until reconciled. Actual financial exceptions
+remain in [#26](https://github.com/ach1992/bot-refactor/issues/26) and
+[#157](https://github.com/ach1992/bot-refactor/issues/157).
+Installed acceptance and current baseline are recorded in
+[#183](https://github.com/ach1992/bot-refactor/issues/183).
+Any future live change requires its own authorization and verified recovery.
 
 ## Domain ownership and extension boundaries
 
@@ -305,7 +279,7 @@ over legitimate later mutations. Record any residual limitation of the
 existing API and the actual recovery behavior in final independent review
 and Owner acceptance. Absence of a stronger remote API is not a blanket
 development or release prerequisite; unresolved material correctness defects
-must still be disclosed and resolved or explicitly accepted before cutover.
+must still be disclosed and resolved or explicitly accepted before any authorized affected live operation.
 [PasarGuard reviewed source](https://github.com/PasarGuard/panel/blob/eba70d68eaa5a89e34ffebb47c8fd5ce054d0e43/app/db/crud/user.py#L1254-L1317);
 [Koinon external-effect contract](https://github.com/AChWorks/koinon/blob/main/docs/contracts/external-effect-safety.md).
 Do not version-gate adapters based on the reviewed reference commit.
@@ -365,18 +339,12 @@ exact terminal edit; a later send projects the already committed outcome.
 Older pending customer admission notices are superseded by a terminal
 outcome, without pretending an earlier unknown send was never delivered.
 
-**Installed transfer gate:** No new columns or parallel receipt queue are
-needed. Before activating this version, stop previous workers and inspect
-all payment attempts with legacy receiving state, pending/unknown receipt
-delivery evidence, and actionable old keyboards. Preserve the existing
-receipt payloads, claim fields and exact known chat/message references.
-Reconcile any legacy receiving attempt under an explicitly authorized
-installed-data plan; do not infer admission or Telegram success from an
-expired lease or blindly resend a previous unknown send. Previously sealed
-service-completion receipt edits remain valid only for their original source
-and proven target; new terminal receipt edits belong to the financial
-decision. Do not transfer until unresolved legacy receiving rows have a
-recorded disposition.
+Existing receipt payloads, claim fields and known chat/message references
+remain original evidence. Reconcile unresolved receiving attempts under a
+separately authorized current-data plan; never infer admission or Telegram
+success from an expired lease or resend an unknown send blindly. Previously
+sealed completion edits remain valid only for their original source and proven
+target; new terminal receipt edits belong to the financial decision.
 
 Configured receipt cooldowns are evaluated on current admitted manual
 receipts and actual manual credit basis. They do not turn historical
@@ -457,18 +425,14 @@ a configured channel username must match the returned chat username before
 pinning its numeric identity. A success without matching message identity is
 unknown, not an automatic resend. An explicit identical-edit rejection can
 acknowledge only an exact numeric chat/message target. The sealed intent
-target and previous attempt evidence remain unchanged. During installed-data
-transfer, preserve old intents, attempts and original ACK evidence in an
-explicit, separately authorized transfer/reconciliation. Map proven fixed
-wire actions/targets from original intents; never guess missing message IDs
-or replay historical delivery. Prior customer ACKs without proven message
+target and previous attempt evidence remain unchanged. Preserve original intents, attempts and ACK evidence; never guess missing
+message IDs or replay historical delivery. Prior customer ACKs without proven message
 identity remain historical ACK evidence; new customer ACKs require exact
 recipient and positive returned message id, including QR parts. Superseded legacy funded-credit/separate
 delivery-notice presentations are not active runtime alternatives. A verified
 prior logical summary ACK may anchor a current revision only after exact source,
 recipient and message reconciliation; otherwise retain audit evidence without
-inventing a target. The fresh construction script 053 refuses any existing
-followup evidence before DDL. Large bulk and
+inventing a target. Large bulk and
 partial-retained reports use bounded sealed continuation pages; compaction can
 only replace untouched packets, never an attempted message. Interrupted
 compaction leaves the individual verified creation reports deliverable.
@@ -516,7 +480,7 @@ through the current operator inbox during installed reconciliation.
 
 No legacy compatibility executor or old callback replay. Only current
 fresh-schema journals and registered adapters authorize effects. The
-consolidated schema and numbered SQL are described in [fresh installation](FRESH-INSTALL.md).
+canonical current schema are described in [fresh installation](FRESH-INSTALL.md).
 Keep financial/service/Native/Telegram evidence separate and use private
 reason/correlation logs. Local once-only funding does not prove remote
 exactly-once or remote quiescence.
@@ -549,16 +513,11 @@ Welcome and agency notices are source-specific original user events in
 the existing sealed operational followup journal, bound to the actual
 user row and, for an application, the original request generation.
 They share classified independent-recipient dispatch/recovery, not the
-payment/service mutation state machine. No new schema beyond the existing
-055 construction is required by these changes. Transfer planning must
-inventory unresolved agency applications and preserve their actual state;
-old decision buttons are not current executable commands. Any pending
-historical application without a current original event needs an explicit
-authorized current re-entry or separately approved reconciliation before
-activation. Previously sent historical welcome/report states are not replayed.
+payment/service mutation state machine. Unresolved agency applications retain their actual state; old decision
+buttons are not current executable commands. Any pending historical application
+without a current original event needs authorized current re-entry or
+separately approved reconciliation. Previously sent historical welcome/report states are not replayed.
 
 ### Current storage and database isolation
 
-The [current storage contract](CURRENT-STORAGE-HYGIENE.md) owns the 056
-source-to-target projection, database-scoped writer leases, retained original
-evidence and the separately authorized transfer boundary.
+The [current storage contract](CURRENT-STORAGE-HYGIENE.md) owns the canonical current schema, database-scoped writer leases and retained original evidence.
