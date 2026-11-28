@@ -20,8 +20,8 @@ matrices or claim that a previous run proves a changed candidate.
   independent delivery. Include original once-only effects, uncertain
   response/commit, concurrency, historical workflow retirement and
   registered test-only extensions. Do not require retired executor drivers.
-- Compare the consolidated empty schema to all tracked numbered
-  construction SQL on disposable fixtures; verify current mandatory
+- Initialize disposable fixtures directly from the canonical current schema;
+  verify the current table roster and mandatory
   indexes/constraints, omitted tables/columns, strict/nonthrowing
   MySQLi modes and current settings defaults. Readiness tests bind the
   exact manifest/installed source and structural prerequisites, not

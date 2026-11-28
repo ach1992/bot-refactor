@@ -1,7 +1,6 @@
 """Disposable Native identity fixture used by current import and DELETE tests.
 
-Only socket MariaDB and local HTTP. The deliberately partial historical
-schema exercises retained account provenance; no historical payment
+Only socket MariaDB and local HTTP. The current schema exercises retained account provenance; no historical payment
 executor, live provider or payment evidence API is started.
 """
 from __future__ import annotations
@@ -163,23 +162,6 @@ def sandbox(*, imported_empty=False):
         def sql(statement):
             return owned.sql(work, env, statement, DB).strip()
 
-        for name in (
-            "001_marzban_panel_group_id.sql",
-            "003_payment_attempts.sql",
-            "022_gateway_review_archive.sql",
-            "006_payment_message_refs.sql",
-            "007_service_effects.sql",
-            "008_referral_awards.sql",
-            "009_bank_buy_invoice_claims.sql",
-            "011_provider_identity.sql",
-            "012_shared_provider_storage.sql",
-            "014_api_payment_evidence.sql",
-            "018_payment_delivery_intents.sql",
-            "015_scoped_addons.sql",
-            "057_derived_addon_scope.sql",
-        ):
-            sql((ROOT / "migrations/post-v9" / name).read_text())
-
         def mutation_claimed():
             return sql(
                 "SELECT COUNT(*) FROM service_effects WHERE id=1 "
@@ -209,22 +191,19 @@ def sandbox(*, imported_empty=False):
             # Current PG native access is explicit on each plan, never
             # inherited from a server-level default.
             sql("UPDATE server_plans SET provider_group_ids='[2,5]' WHERE id IN (7,8)")
-            for migration in ("016_remove_pasarguard_server_groups.sql",
-                              "017_shared_plan_changes.sql"):
-                sql((ROOT / "migrations/post-v9" / migration).read_text())
             if imported_empty:
                 sql("INSERT INTO add_link(remark,token,added_by) "
                     "VALUES ('fixture_user','fixture-import-token',1001)")
                 sql("INSERT INTO orders_list "
-                    "(id,userid,token,transid,fileid,server_id,inbound_id,remark,"
+                    "(id,userid,token,transid,fileid,server_id,remark,"
                     "uuid,expire_date,link,amount,status,date,autoRenew) VALUES "
-                    f"(41,1001,'fixture-import-token','',0,2,0,'fixture_user',"
+                    f"(41,1001,'fixture-import-token','',0,2,'fixture_user',"
                     f"'fixture-native-uuid',{epoch},'[]',0,1,'fixture','off')")
             else:
                 sql("INSERT INTO orders_list "
-                    "(id,userid,token,transid,fileid,server_id,inbound_id,remark,"
+                    "(id,userid,token,transid,fileid,server_id,remark,"
                     "uuid,expire_date,link,amount,status,date) VALUES "
-                    f"(41,1001,'fixture-token','',7,2,0,'fixture_user',"
+                    f"(41,1001,'fixture-token','',7,2,'fixture_user',"
                     f"'fixture-native-uuid',{epoch},'[]',100,1,'fixture')")
                 sql("INSERT INTO service_effects "
                     "(id,source_kind,source_ref,actor_userid,ordinal,operation_id,"

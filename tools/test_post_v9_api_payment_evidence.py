@@ -336,7 +336,6 @@ def run(module):
         # timezone for CLI writes as well as the PHP driver, independent of
         # the AI Dev Server's host timezone.
         def sql(q):return native.sql(work,env,"SET time_zone='+00:00';"+q,DB).strip()
-        sql((ROOT/'migrations/post-v9/003_payment_attempts.sql').read_text())
         def dbcheck():sql('SET innodb_lock_wait_timeout=1; UPDATE payment_attempts SET last_checked_at=NOW()')
         server=Server(dbcheck);thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
         base='http://127.0.0.1:'+str(server.server_port)
@@ -397,8 +396,6 @@ def run(module):
             if p.returncode:raise RuntimeError('owned PHP failed: '+repr((p.returncode,p.stderr)))
             return json.loads(p.stdout)['result']
         try:
-            assert php('ready') is False
-            sql((ROOT/'migrations/post-v9/014_api_payment_evidence.sql').read_text())
             assert php('ready') is True
             sql('ALTER TABLE payment_transactions DROP INDEX uq_payment_evidence_operation')
             assert php('ready') is False

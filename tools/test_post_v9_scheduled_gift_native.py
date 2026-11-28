@@ -74,7 +74,6 @@ def main():
     checks=[]
     with owned.owned_database() as (work,env),pg.panel() as (server,url):
         stage=direct.setup(work,env)
-        native.migration_setup(work,env)
         direct.reset(work,env)
         q=lambda sql:direct.q(work,env,sql)
         q(storage.connection(2,1,url))

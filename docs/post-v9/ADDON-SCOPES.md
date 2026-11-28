@@ -142,18 +142,10 @@ reprice, or blindly replay a remote mutation.
 ## Installation and verification
 
 The mandatory current schema contains both generated scope keys and scoped
-unique indexes. Partial or incompatible schema is rejected. No optional
-migration or old schema mode is supported. Fresh-install construction
-includes 057_derived_addon_scope.sql; it is not run from the bot. For an
-already-current v0.12.1 installation, separately authorize the controlled
-schema transition and rehearse it on a restore-tested backup before
-activation. Audit both tables for actual business scopes, invalid/duplicate
-quantities and affected original quotes, then convert only the redundant
-derived key, preserving IDs, editable fields and all original financial
-snapshots. Do not replay the historical migration chain. Record any changed
-scope interpretation (including old stale hash evidence) before rollout;
-a generated index collision must be reconciled explicitly, not by deleting
-rows or guessing prices. Retain the protected original backup. The current CI suites include wallet_first_funding,
+unique indexes. Partial or incompatible schema is rejected. The current schema owns the
+generated keys. Preserve IDs, editable fields and original financial
+snapshots during any separately authorized future change. Reconcile collisions
+explicitly, not by deleting rows or guessing prices. The current CI suites include wallet_first_funding,
 wallet_first_service_execution, wallet_first_fresh_schema and
 current_payment_readiness; see [CI validation](CI-VALIDATION.md). Source
 acceptance does not authorize live installation, data transfer, or provider

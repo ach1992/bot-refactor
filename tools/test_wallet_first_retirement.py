@@ -87,8 +87,6 @@ def main():
         cli=['mariadb','--no-defaults','--protocol=SOCKET','--socket='+str(work/'mysql.sock'),'-uroot','--batch','--skip-column-names',db]
         def sql(q):
             return subprocess.run(cli,input=q,text=True,env=env,capture_output=True,timeout=20,check=True).stdout.strip()
-        def migrate(name):
-            sql((ROOT/'migrations/post-v9'/name).read_text())
         driver=work/'retirement.php';driver.write_text(PHP)
         def run(expect,ledger='current'):
             before=sql('SELECT userid,wallet FROM users ORDER BY id; SELECT COUNT(*) FROM pays')
@@ -99,28 +97,20 @@ def main():
                 assert p.returncode==0 and not p.stderr,(p.returncode,p.stdout,p.stderr)
                 checks.extend(mode+':'+expect+':'+n for n in json.loads(p.stdout))
             assert sql('SELECT userid,wallet FROM users ORDER BY id; SELECT COUNT(*) FROM pays')==before
-        run('checkout_command_schema_missing','missing')
-        for m in ('001_marzban_panel_group_id.sql','003_payment_attempts.sql','004_automatic_renewal_attempts.sql',
-                  '007_service_effects.sql','011_provider_identity.sql','012_shared_provider_storage.sql',
-                  '014_api_payment_evidence.sql','022_gateway_review_archive.sql','023_scoped_payment_lock_indexes.sql',
-                  '024_wallet_entries.sql','025_wallet_receipt_credit.sql','026_service_operations.sql','035_service_resolution.sql'):
-            migrate(m)
+        run('accepted')
+        # Damage only the disposable current schema; exercise actual fail-closed gates.
+        sql('ALTER TABLE pays DROP FOREIGN KEY fk_checkout_operation, DROP INDEX uq_checkout_operation, DROP COLUMN checkout_operation_id')
         run('checkout_command_schema_missing')
-        # Exercise each auto-committing 033 DDL boundary, not merely a mock.
-        ddl='\n'.join(line for line in (ROOT/'migrations/post-v9/033_checkout_commands.sql').read_text().splitlines() if not line.lstrip().startswith('--'))
-        statements=[part.strip()+';' for part in ddl.split(';') if part.strip() and not all(
-            not line.strip() or line.lstrip().startswith('--') for line in part.splitlines())]
-        for i,statement in enumerate(statements):
-            sql(statement)
-            if i==0:
-                # The first ALTER owns the FK/index/context, but not merchant timestamps.
-                run('checkout_command_schema_partial')
+        sql('SET FOREIGN_KEY_CHECKS=0; DROP TABLE service_operations; SET FOREIGN_KEY_CHECKS=1')
+        run('checkout_command_schema_missing','missing')
+        sql(owned.current_table_ddl('service_operations'))
+        sql('ALTER TABLE pays ADD COLUMN checkout_operation_id bigint(20) unsigned DEFAULT NULL, ADD UNIQUE KEY uq_checkout_operation(checkout_operation_id), ADD CONSTRAINT fk_checkout_operation FOREIGN KEY(checkout_operation_id) REFERENCES service_operations(id)')
+        sql('ALTER TABLE payment_transactions DROP INDEX idx_merchant_due, DROP COLUMN merchant_checked_at')
+        run('checkout_command_schema_partial')
+        sql('ALTER TABLE payment_transactions ADD COLUMN merchant_checked_at datetime(6) DEFAULT NULL, ADD KEY idx_merchant_due(provider,merchant_verified_at,merchant_checked_at,id)')
+        sql('ALTER TABLE pays DROP INDEX idx_pays_draft_deadline, DROP COLUMN draft_expires_at')
         run('checkout_deadline_schema_missing')
-        deadline_ddl=(ROOT/'migrations/post-v9/049_invoice_deadlines.sql').read_text()
-        deadline_ddl='\n'.join(line for line in deadline_ddl.splitlines() if not line.lstrip().startswith('--'))
-        for i,statement in enumerate(part.strip() for part in deadline_ddl.split(';') if part.strip()):
-            sql(statement)
-            if i==0: run('checkout_deadline_schema_missing')
+        sql('ALTER TABLE pays ADD COLUMN draft_expires_at bigint(20) unsigned DEFAULT NULL, ADD KEY idx_pays_draft_deadline(state,draft_expires_at,id)')
         run('accepted')
         sql('ALTER TABLE pays ADD INDEX fixture_checkout_fk(checkout_operation_id); ALTER TABLE pays DROP INDEX uq_checkout_operation, ADD INDEX uq_checkout_operation(checkout_operation_id)')
         run('checkout_command_schema_invalid')

@@ -57,18 +57,17 @@ foreach ([
 $buttonValues=achbotMessages('legacy_buttons');
 $removeKeyboard=json_encode(['remove_keyboard'=>true]);$cancelKey=json_encode(['keyboard'=>[[$buttonValues['cancel']]]]);
 $admin=9001;$from_id=$chat_id=9001;$message_id=10;
-$connection->query('ALTER TABLE server_info ADD panel_group_id INT NULL');
 $connection->query("INSERT INTO server_info(id,title,ucount,remark,flag,active,state) VALUES
     (1,'Marzban',10,'mb','F',1,1),(2,'PG <title>',20,'pg','G',1,1),(3,'Retired',5,'old','',1,1)");
-$connection->query("INSERT INTO server_config(id,panel_url,ip,sni,header_type,request_header,response_header,security,tlsSettings,type,username,password,reality) VALUES
-    (1,'https://marzban.invalid','','','none','','','none','','marzban','user','secret','true'),
-    (2,'https://pg.invalid','','','none','','','none','','pasarguard','','','true'),
-    (3,'https://retired.invalid','','','none','','','none','','retired','','','true')");
-$connection->query("INSERT INTO server_plans(id,fileid,catid,server_id,inbound_id,acount,limitip,title,protocol,days,volume,type,price,descr,pic,active,step,date,rahgozar) VALUES
-    (41,'',0,1,0,0,1,'MB plan','',30,20,'ws',1000,'Description','',1,10,'1700000000',1),
-    (42,'',0,2,0,0,1,'PG plan','',40,30,'ws',2000,'Description','',1,10,'1700000000',1),
-    (43,'',0,3,0,0,1,'Old plan','',40,30,'ws',2000,'Description','',1,10,'1700000000',1),
-    (44,'',0,1,5,0,1,'Old inbound plan','',40,30,'ws',2000,'Description','',1,10,'1700000000',1)");
+$connection->query("INSERT INTO server_config(id,panel_url,type,username,password) VALUES
+    (1,'https://marzban.invalid','marzban','user','secret'),
+    (2,'https://pg.invalid','pasarguard','',''),
+    (3,'https://retired.invalid','retired','','')");
+$connection->query("INSERT INTO server_plans(id,catid,server_id,title,days,volume,price,descr,active,date) VALUES
+    (41,0,1,'MB plan',30,20,1000,'Description',1,'1700000000'),
+    (42,0,2,'PG plan',40,30,2000,'Description',1,'1700000000'),
+    (43,0,3,'Old plan',40,30,2000,'Description',1,'1700000000'),
+    (44,0,1,'Other retired plan',40,30,2000,'Description',1,'1700000000')");
 $list=callbacks(getServerListKeys());
 yes(count(array_filter($list,static fn($value)=>$value==='addManagedServer'))===1,'one common server entry');
 noCallbacks($list,'/^(?:addNewMarzbanPanel|pgConnections|pgAddConnection)$/','no connection hierarchy in main list');

@@ -141,14 +141,11 @@ A real authenticated stored API proof supports the automatic local actor; actor0
 
 Capture authenticated provider and native add-on eligibility outside SQL transactions, then compare the relevant local quote, connection and incarnation before and after the observation and under the financial claim. A stale local expiry cannot authorize an expired native volume add-on. Unknown/ineligible observations retain truthful review without a new native dispatch. A sealed, verified effect recovers locally without requiring a new native read or repeating its mutation.
 
-## Migration, cutover and recovery boundary
+## Current data and recovery boundary
 
-For this replacement use the empty consolidated schema and the separately
-authorized manual transfer/reconciliation contract in
-[the architecture](WALLET-FIRST-ARCHITECTURE.md#cutover-decision--controlled-manual-database-transfer-owner-2026-11-24).
-Migration 014 and RC19–RC21 upgrade procedures are historical release
-evidence only. Do not replay old SQL, clear a claim or activate old/new
-writers together.
+Use the current schema and preserve original payment evidence as defined by
+[the architecture](WALLET-FIRST-ARCHITECTURE.md). Do not clear an authentic
+claim or activate conflicting writers.
 
 Turning an API switch OFF affects new issuance; it is not settlement rollback and does not remove the responsibility to finish/reconcile earlier pinned invoices. After API issuance, consumption, new gift journals or other new writes, an old runtime/database can ignore recovery state or erase newer truth. Keep source, database, private secret and operation evidence paired. Prefer a reviewed roll-forward; a downgrade/restore needs its own explicit current-state plan and must never erase later financial/native evidence or replay an uncertain effect. Do not rotate the webhook secret during this transition: it is also required to decrypt saved API profiles/codes.
 

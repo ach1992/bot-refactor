@@ -20,7 +20,6 @@ from urllib.parse import unquote
 
 import database_fixture as owned
 import import_occupancy_fixture as imports
-from test_wallet_first_cutover import LEGACY_RESERVE_PHP
 
 ROOT=Path(__file__).resolve().parents[1]
 DB=owned.NAMES[1]
@@ -220,7 +219,7 @@ if (isset($x['menu_state'])) {
     $GLOBALS['from_id']=1001;$GLOBALS['userInfo']=['isAdmin'=>0,'is_agent'=>0,'freetrial'=>'used'];
 }
 $GLOBALS['paymentKeys']=['bankAccount'=>'fixture-bank','holderName'=>'fixture-holder'];
-''' + LEGACY_RESERVE_PHP + imports.PHP_IMPORT + r'''
+''' + imports.PHP_IMPORT + r'''
 try {
     $presentation=['bot_state'=>[],'bot_url'=>'https://bot.fixture.invalid','bot_username'=>'fixture_bot'];
     if ($x['op']==='import_occupancy') $r=fixtureImportOccupancy($db,$x);
@@ -276,14 +275,6 @@ try {
         $r=achbotDeliveryPartRedriveToken($d,$p,$x['actor']);
     }
     elseif ($x['op']==='maintain_delivery') $r=achbotDeliveryMaintainPending($db,$x['limit'],10.0);
-    elseif (in_array($x['op'],['cutover_snapshot','cutover_open','cutover_adopt','legacy_reserve'],true)) {
-        require_once $argv[1].'/tools/wallet_first_cutover.php';
-        $r=match($x['op']) {
-            'cutover_snapshot'=>walletFirstCutoverSnapshot($db),
-            'cutover_open'=>walletFirstCutoverOpen($db,$x['expected']),
-            'legacy_reserve'=>fixtureLegacyReserve($db,$x['pay'])
-        };
-    }
     elseif (in_array($x['op'],['telegram_wallet','telegram_approval'],true)) {
         $from_id=(int)($x['sender']??($x['op']==='telegram_approval'?9001:1001));$chat_id=$from_id;$callbackId='fixture-callback';
         $userInfo=achbotProviderRow($db,'SELECT * FROM users WHERE userid=?','i',[$from_id]);
@@ -1374,12 +1365,15 @@ def main():
             for mode in ('strict','off'):
                 ref=mode+'-prepaid-custom'
                 sql(f"""INSERT INTO pays(hash_id,user_id,type,price,request_date,state,server_id,plan_id,day,volume,agent_count,description)
-                    VALUES ('{ref}',1001,'BUY_SUB',100,UNIX_TIMESTAMP(),'pending',2,7,17,5,1,'{ref}')""")
+                    VALUES ('{ref}',1001,'BUY_SUB',100,UNIX_TIMESTAMP(),'processing_wallet',2,7,17,5,1,'{ref}')""")
                 pid=int(sql(f"SELECT id FROM pays WHERE hash_id='{ref}'"))
-                assert php(mode,'legacy_reserve',pay=pid)
+                # Model the persisted claim, not its retired executor.
+                sql(f"""INSERT INTO service_effects(pay_row_id,ordinal,reserved_count,operation_id,effect_kind,
+                    target_server_id,target_key,endpoint_sha256,plan_id,remote_username,requested_expire,
+                    requested_bytes,request_sha256,state)
+                    VALUES ({pid},1,1,MD5('{ref}'),'wallet_hold',2,'fixture',REPEAT('a',64),7,
+                    '{ref}',0,0,REPEAT('b',64),'reserved')""")
                 historical[mode]=pid
-            snap=php('strict','cutover_snapshot')
-            php('strict','cutover_open',expected=snap['sha256'])
             before=finance();n=len(requests)
             for mode,pid in historical.items():
                 ref=mode+'-prepaid-custom'

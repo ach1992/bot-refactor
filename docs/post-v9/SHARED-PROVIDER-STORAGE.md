@@ -57,11 +57,9 @@ local order/server cannot cascade away its operation/payment evidence.
 ## Fresh installation and existing-instance boundary
 
 Use the single consolidated [current schema](FRESH-INSTALL.md), including the
-current provider and service-operation identities. The historical migrations
-012/013 describe how older source once changed its tables; they are not an
-installation or upgrade procedure for the Wallet-first replacement. Existing
-instances require the separately authorized manual transfer/reconciliation in
-[the architecture](WALLET-FIRST-ARCHITECTURE.md#cutover-decision--controlled-manual-database-transfer-owner-2026-11-24).
+current provider and service-operation identities. Historical Native identity remains data, not an executable provider or old
+schema mode. Preserve original provenance and actual current ownership under
+[the architecture](WALLET-FIRST-ARCHITECTURE.md).
 Never replay historical effects or replace real provenance with a guessed
 mapping. The read-only readiness check is
 [the current preflight](PAYMENT-READINESS-PREFLIGHT.md).

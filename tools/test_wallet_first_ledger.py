@@ -82,8 +82,25 @@ def main():
         def entry(user, kind, ref, delta, leg=0, actor=0, debt=False):
             return [user,kind,ref,leg,delta,actor,debt]
 
-        sql((ROOT/'migrations/post-v9/024_wallet_entries.sql').read_text())
-        assert count()==0 and balance(1001)==50000
+        # Persisted opening evidence is valid signed data; the live command
+        # cannot create another opening or overwrite a reconciled balance.
+        sql("""INSERT INTO users(userid,name,username,refcode,wallet,date) VALUES
+            (5001,'positive','opening-pos','0',100,'0'),
+            (5002,'zero','opening-zero','0',0,'0'),
+            (5003,'debt','opening-debt','0',-100,'0');
+            INSERT INTO wallet_entries(source_kind,source_ref,leg,user_row_id,userid,
+                delta_toman,balance_before,balance_after,actor_userid)
+            SELECT 'opening',CONCAT('fixture-opening:',userid),0,id,userid,wallet,0,wallet,9001
+            FROM users WHERE userid BETWEEN 5001 AND 5003;""")
+        for mode in ('strict','off'):
+            for user in (5001,5002,5003):
+                reject('new_opening_forbidden',[entry(user,'opening','new-opening',1)],mode,'wallet_entry_invalid')
+                previous=balance(user)
+                assert run([entry(user,'payment_credit',mode+':opening-credit:'+str(user),25)],mode)['ok']
+                assert balance(user)==previous+25
+            assert sql("SELECT GROUP_CONCAT(delta_toman ORDER BY userid) FROM wallet_entries WHERE source_kind='opening'")=='100,0,-100'
+            cases.append('persisted_signed_openings_immutable_and_current_credit_'+mode)
+        assert count()==9 and balance(1001)==50000
         for mode in ('strict','off'):
             prefix=mode+'-'
             old=balance(1001)
@@ -147,11 +164,19 @@ def main():
             finally:
                 sql('DROP TRIGGER fixture_reject_projection')
             # Ambiguous local identities must never select an arbitrary row.
+            # Current unique owner contract rejects duplicates in storage.
+            try:
+                sql("INSERT INTO users (userid,name,username,refcode,wallet,date) VALUES (1001,'Duplicate','fixturedup','0',7,'0')")
+            except subprocess.CalledProcessError:
+                pass
+            else:
+                raise AssertionError('current unique owner index accepted duplicate')
+            sql("ALTER TABLE users DROP INDEX idx_users_userid_v1, ADD KEY idx_users_userid_v1(userid)")
             sql("INSERT INTO users (userid,name,username,refcode,wallet,date) VALUES (1001,'Duplicate','fixturedup','0',7,'0')")
             try:
                 reject('duplicate_user',[entry(1001,'payment_credit',prefix+'dupe',7)],mode,'wallet_owner_not_unique')
             finally:
-                sql("DELETE FROM users WHERE username='fixturedup'")
+                sql("DELETE FROM users WHERE username='fixturedup'; ALTER TABLE users DROP INDEX idx_users_userid_v1, ADD UNIQUE KEY idx_users_userid_v1(userid)")
             # Real concurrent duplicate callbacks share an original source.
             old=balance(1001);n=count()
             x=entry(1001,'payment_credit',prefix+'race',100)

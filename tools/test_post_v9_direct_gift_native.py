@@ -69,14 +69,6 @@ def call(work,env,stage,**spec):
     return json.loads(proc.stdout)
 
 
-def migration_setup(work,env):
-    for name in ['001_marzban_panel_group_id.sql','004_automatic_renewal_attempts.sql',
-                 '003_payment_attempts.sql','007_service_effects.sql','011_provider_identity.sql','012_shared_provider_storage.sql',
-                 '017_shared_plan_changes.sql','014_api_payment_evidence.sql','022_gateway_review_archive.sql','023_scoped_payment_lock_indexes.sql','024_wallet_entries.sql','025_wallet_receipt_credit.sql','026_service_operations.sql','035_service_resolution.sql']:
-        direct.q(work,env,(ROOT/'migrations/post-v9'/name).read_text())
-    reports.install(lambda statement: direct.q(work,env,statement),has_service_schema=True)
-
-
 def wizard(work,env,stage,days,volume,update=500,message=50):
     for spec in [dict(kind='callback',update_id=update,message_id=message,text='giftToUser2'),
                  dict(kind='message',update_id=update+1,message_id=message+1,text='fixture-user'),
@@ -117,7 +109,6 @@ def main():
     with owned.owned_database() as (work,env),pg.panel() as (server,url_pg):
         stage=direct.setup(work,env);native_driver(stage)
         for provider in ['pasarguard']:
-            if provider=='pasarguard':migration_setup(work,env)
             cases=[
                 ('combined',2,1024,0),('days_only',2,0,0),('volume_only',0,1024,0),
                 ('volume_stale_local_future',0,1024,100),

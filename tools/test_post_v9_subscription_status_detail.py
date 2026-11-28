@@ -40,11 +40,10 @@ def main() -> None:
             return native.sql(work, env, query, db)
 
         sql("INSERT INTO orders_list("
-            "id,userid,token,transid,fileid,server_id,inbound_id,remark,"
-            "uuid,protocol,expire_date,link,amount,status,date)"
-            " VALUES(91,1001,'fixture','','7',2,0,'fixture_user',"
-            "'fixture','vless',1900000000,'[]',100,1,'1700000000')")
-        sql((ROOT / "migrations/post-v9/013_remove_obsolete_order_columns.sql").read_text())
+            "id,userid,token,transid,fileid,server_id,remark,"
+            "uuid,expire_date,link,amount,status,date)"
+            " VALUES(91,1001,'fixture','','7',2,'fixture_user',"
+            "'fixture',1900000000,'[]',100,1,'1700000000')")
         original = sql("SELECT * FROM orders_list WHERE id=91")
         expected = {"active": "🟢 فعال", "disabled": "🔴 غیرفعال"}
         for provider in ("pasarguard",):

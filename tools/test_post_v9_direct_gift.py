@@ -372,7 +372,7 @@ def reset(work: Path, env: dict) -> None:
     q(work,env,"DELETE FROM server_plans WHERE id=987")
     q(work,env,"UPDATE users SET step='none',isAdmin=CASE WHEN userid=9002 THEN 1 ELSE 0 END "
       "WHERE userid IN (9001,9002,1001)")
-    q(work,env,"UPDATE orders_list SET server_id=2,inbound_id=0,remark='fixture-user',"
+    q(work,env,"UPDATE orders_list SET server_id=2,remark='fixture-user',"
       "status=1,expire_date=1800000100 WHERE id=91")
     q(work,env,"INSERT INTO server_info (id,title,ucount,remark,flag,active,state) "
       "VALUES(2,'Fixture',5,'fixture','','1',1) "

@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Single empty install, retained schema equivalence, and current runtime gates."""
+"""Canonical empty install, current table contract and runtime gates."""
 import argparse
 import json
 from pathlib import Path
-import re
 import subprocess
 
 import database_fixture as owned
@@ -155,7 +154,6 @@ def main():
     parser.add_argument('--run-disposable',action='store_true',required=True)
     parser.add_argument('--report',type=Path)
     args=parser.parse_args()
-    migrations=sorted((ROOT/'migrations/post-v9').glob('[0-9][0-9][0-9]_*.sql'))
     checks=[]
     with owned.owned_database() as (work,env):
         cli=['mariadb','--no-defaults','--protocol=SOCKET','--socket='+str(work/'mysql.sock'),
@@ -163,101 +161,24 @@ def main():
         def sql(db,q):
             return subprocess.run(cli+([db] if db else []),input=q,text=True,env=env,
                 capture_output=True,check=True,timeout=30).stdout.strip()
-        sql(None,'CREATE DATABASE fresh_chain CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; CREATE DATABASE fresh_single CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
-        sql('fresh_chain',(ROOT/'database/legacy-schema.sql').read_text())
-        for migration in migrations:
-            if migration.name=='043_current_only_delivery.sql':
-                # Historical transport evidence is not migrated by a fresh
-                # install. The construction DDL must fail before dropping it.
-                sql('fresh_chain', '''INSERT INTO pays(hash_id,user_id,type,price,request_date,state)
-                    VALUES ('old-delivery-fixture',1001,'INCREASE_WALLET',100,1700000000,'paid');
-                    INSERT INTO payment_attempts(pay_row_id,provider,order_hash,quote_amount,quote_currency,local_amount_toman,stage)
-                    SELECT id,'nextpay',hash_id,price,'toman',price,'done' FROM pays WHERE hash_id='old-delivery-fixture';
-                    INSERT INTO payment_delivery_intents(pay_row_id,ordinal,attempt_id,user_id,pay_type,pay_fingerprint,source_digest,sealed_payload,payload_sha256,state)
-                    SELECT p.id,1,a.id,p.user_id,p.type,REPEAT('a',64),REPEAT('b',64),'original-packet',REPEAT('c',64),'unknown'
-                    FROM pays p JOIN payment_attempts a ON a.pay_row_id=p.id WHERE p.hash_id='old-delivery-fixture';''')
-                before=sql('fresh_chain','SELECT * FROM payment_delivery_intents')
-                preflight=migration.read_text().split(';',1)[0]+';'
-                rejected=subprocess.run(cli+['fresh_chain'],input=preflight,text=True,env=env,capture_output=True,timeout=30)
-                assert rejected.returncode!=0 and 'ck_delivery_no_historical_rows' in rejected.stderr,rejected.stderr
-                assert sql('fresh_chain','SELECT * FROM payment_delivery_intents')==before
-                checks.append('construction_refuses_historical_delivery_without_mutating_evidence')
-                sql('fresh_chain','DELETE FROM payment_delivery_intents; DELETE FROM payment_attempts; DELETE FROM pays')
-            if migration.name=='051_payment_message_ownership.sql':
-                sql('fresh_chain', """INSERT INTO pays(hash_id,user_id,type,price,request_date,state)
-                    VALUES ('old-message-fixture',1001,'INCREASE_WALLET',100,1700000000,'paid');
-                    INSERT INTO payment_message_refs(pay_row_id,chat_id,message_id,kind)
-                    SELECT id,user_id,123,'text' FROM pays WHERE hash_id='old-message-fixture';
-                    INSERT INTO payment_attempts(pay_row_id,provider,order_hash,quote_amount,quote_currency,local_amount_toman,stage,evidence_invoice_chat_id,evidence_invoice_message_id,evidence_invoice_digest)
-                    SELECT id,'bank_transfer',hash_id,price,'toman',price,'done',user_id,123,REPEAT('a',64) FROM pays WHERE hash_id='old-message-fixture';""")
-                before_ref=sql('fresh_chain','SELECT * FROM payment_message_refs')
-                before_attempt=sql('fresh_chain','SELECT * FROM payment_attempts')
-                # Execute the complete construction script against each
-                # forbidden source independently. Neither rows nor schema
-                # may change, even if only the second source blocks it.
-                before_defs={table:sql('fresh_chain','SHOW CREATE TABLE '+table)
-                    for table in ('payment_message_refs','payment_attempts')}
-                rejected=subprocess.run(cli+['fresh_chain'],input=migration.read_text(),text=True,env=env,capture_output=True,timeout=30)
-                assert rejected.returncode!=0 and 'existing message references require transfer' in rejected.stderr,rejected.stderr
-                assert sql('fresh_chain','SELECT * FROM payment_message_refs')==before_ref
-                assert sql('fresh_chain','SELECT * FROM payment_attempts')==before_attempt
-                assert all(sql('fresh_chain','SHOW CREATE TABLE '+table)==definition for table,definition in before_defs.items())
-                sql('fresh_chain','DELETE FROM payment_message_refs')
-                rejected=subprocess.run(cli+['fresh_chain'],input=migration.read_text(),text=True,env=env,capture_output=True,timeout=30)
-                assert rejected.returncode!=0 and 'existing API invoice references require transfer' in rejected.stderr,rejected.stderr
-                assert sql('fresh_chain','SELECT * FROM payment_attempts')==before_attempt
-                assert all(sql('fresh_chain','SHOW CREATE TABLE '+table)==definition for table,definition in before_defs.items())
-                checks.append('construction_refuses_historical_invoice_references_without_mutation')
-                sql('fresh_chain','DELETE FROM payment_message_refs; DELETE FROM payment_attempts; DELETE FROM pays')
-            if migration.name=='053_logical_report_attempts.sql':
-                sql('fresh_chain',"INSERT INTO payment_followup_intents(operational_ref,intent_key,stage,kind,role,recipient,pay_fingerprint,sealed_payload,payload_sha256,state) VALUES ('fixture:1',REPEAT('a',64),'operational_report','send','service_admin','9001',REPEAT('b',64),'fixture',REPEAT('c',64),'pending')")
-                before=sql('fresh_chain','SELECT * FROM payment_followup_intents')
-                defs={table:sql('fresh_chain','SHOW CREATE TABLE '+table) for table in ('payment_followup_intents','payment_followup_attempts')}
-                rejected=subprocess.run(cli+['fresh_chain'],input=migration.read_text(),text=True,env=env,capture_output=True,timeout=30)
-                assert rejected.returncode!=0 and 'existing followup evidence requires explicit transfer' in rejected.stderr,rejected.stderr
-                assert sql('fresh_chain','SELECT * FROM payment_followup_intents')==before
-                assert all(sql('fresh_chain','SHOW CREATE TABLE '+table)==definition for table,definition in defs.items())
-                sql('fresh_chain','DELETE FROM payment_followup_intents')
-                checks.append('construction_refuses_existing_report_evidence_without_mutation')
-            if migration.name=='056_current_storage_hygiene.sql':
-                sql('fresh_chain',"INSERT INTO setting(type,value) VALUES('ACHBOT_MARZBAN_PANEL_GROUP','historical physical group')")
-                before=sql('fresh_chain','SELECT * FROM setting')
-                defs={table:sql('fresh_chain','SHOW CREATE TABLE '+table) for table in
-                      ('orders_list','server_plans','increase_order','payment_attempts','server_config')}
-                rejected=subprocess.run(cli+['fresh_chain'],input=migration.read_text(),text=True,env=env,capture_output=True,timeout=30)
-                assert rejected.returncode!=0 and 'requires a controlled data transfer' in rejected.stderr,rejected.stderr
-                assert sql('fresh_chain','SELECT * FROM setting')==before
-                assert all(sql('fresh_chain','SHOW CREATE TABLE '+t)==d for t,d in defs.items())
-                sql('fresh_chain',"DELETE FROM setting WHERE type='ACHBOT_MARZBAN_PANEL_GROUP'")
-                checks.append('construction_refuses_populated_hygiene_source')
-            if migration.name=='057_derived_addon_scope.sql':
-                sql('fresh_chain', "INSERT INTO increase_plan(id,volume,price,server_id,group_ids,scope_hash) VALUES (4,50,250000,NULL,NULL,SHA2('P:16:1,2',256)),(7,200,850000,NULL,NULL,SHA2('S:16',256)); INSERT INTO increase_day(id,volume,price,server_id,group_ids,scope_hash) VALUES(3,30,100000,18,'[2,5]',SHA2('G',256)); INSERT INTO pays(hash_id,user_id,type,price,request_date,state,addon_scope_snapshot) VALUES('fixture-original',1001,'INCREASE_DAY_1_3',100000,1700000000,'paid','original snapshot');")
-                before=sql('fresh_chain','SELECT id,volume,price,server_id,group_ids FROM increase_plan ORDER BY id; SELECT id,volume,price,server_id,group_ids FROM increase_day ORDER BY id; SELECT * FROM pays')
-            try:
-                sql('fresh_chain',migration.read_text())
-            except subprocess.CalledProcessError as error:
-                raise AssertionError((migration.name,error.stderr)) from error
-            if migration.name=='057_derived_addon_scope.sql':
-                assert sql('fresh_chain','SELECT id,volume,price,server_id,group_ids FROM increase_plan ORDER BY id; SELECT id,volume,price,server_id,group_ids FROM increase_day ORDER BY id; SELECT * FROM pays')==before
-                assert sql('fresh_chain',"SELECT COUNT(*) FROM increase_plan WHERE scope_hash=SHA2('G',256)")=='2'
-                assert sql('fresh_chain',"SELECT COUNT(*) FROM increase_day WHERE scope_hash=SHA2('P:18:2,5',256)")=='1'
-                sql('fresh_chain','DELETE FROM increase_plan; DELETE FROM increase_day; DELETE FROM pays')
-                checks.append('derived_scope_conversion_preserves_business_fields_and_original_financial_evidence')
+        sql(None,'CREATE DATABASE fresh_single CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
         sql('fresh_single',(ROOT/'database/current-schema.sql').read_text())
-        old=set(sql('fresh_chain','SHOW TABLES').splitlines())
         new=set(sql('fresh_single','SHOW TABLES').splitlines())
-        assert RETIRED<=old and new==old-RETIRED,(old-new,new-old)
-        checks.append('only_retired_tables_omitted')
-        for db in ('fresh_chain','fresh_single'):
-            assert sql(db,"SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND ((TABLE_NAME='bc_jobs' AND COLUMN_NAME='offset') OR (TABLE_NAME='bc_messages' AND COLUMN_NAME='id')) ORDER BY TABLE_NAME").splitlines()==['bigint(20) unsigned']*2
-            assert sql(db,"SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND ((TABLE_NAME='send_list' AND COLUMN_NAME='offset') OR (TABLE_NAME='users' AND COLUMN_NAME='id')) ORDER BY TABLE_NAME").splitlines()==['int(11)']*2
+        expected={'add_link', 'bc_jobs', 'bc_messages', 'chats', 'chats_info', 'discounts', 'gift_list', 'increase_day', 'increase_order', 'increase_plan', 'needed_sofwares', 'orders_list', 'payment_attempts', 'payment_delivery_attempts', 'payment_delivery_intents', 'payment_delivery_parts', 'payment_followup_attempts', 'payment_followup_intents', 'payment_message_refs', 'payment_transactions', 'pays', 'referral_awards', 'send_list', 'server_categories', 'server_config', 'server_info', 'server_plans', 'service_effects', 'service_mutations', 'service_operations', 'service_plan_changes', 'setting', 'users', 'wallet_adjustments', 'wallet_entries'}
+        assert new==expected and not (new & RETIRED),(new-expected,expected-new)
+        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()")=='473'
+        assert sql('fresh_single',"SELECT COUNT(*) FROM (SELECT TABLE_NAME,INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() GROUP BY TABLE_NAME,INDEX_NAME) AS indexes")=='140'
+        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_TYPE='CHECK'")=='25'
+        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE()")=='24'
+        checks.append('current_schema_structure_counts')
+        checks.append('exact_current_table_set')
+        db='fresh_single'
+        assert sql(db,"SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND ((TABLE_NAME='bc_jobs' AND COLUMN_NAME='offset') OR (TABLE_NAME='bc_messages' AND COLUMN_NAME='id')) ORDER BY TABLE_NAME").splitlines()==['bigint(20) unsigned']*2
+        assert sql(db,"SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND ((TABLE_NAME='send_list' AND COLUMN_NAME='offset') OR (TABLE_NAME='users' AND COLUMN_NAME='id')) ORDER BY TABLE_NAME").splitlines()==['int(11)']*2
         checks.append('message_action_cursor_matches_full_unsigned_message_identity')
         for table in sorted(new):
-            def definition(db):
-                return re.sub(r' AUTO_INCREMENT=[0-9]+','',sql(db,'SHOW CREATE TABLE `'+table+'`'))
-            assert definition('fresh_chain')==definition('fresh_single'),table
             assert sql('fresh_single','SELECT COUNT(*) FROM `'+table+'`')=='0',table
-            checks.append('empty_and_exact:'+table)
+            checks.append('empty:'+table)
         assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='service_operations' AND COLUMN_NAME='historical_pay_id'")=='0'
         assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='payment_followup_attempts' AND COLUMN_NAME IN ('ack_chat_id','ack_message_id')")=='2'
         assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='payment_followup_attempts' AND CONSTRAINT_NAME='ck_followup_attempt_ack_identity'")=='1'
@@ -356,7 +277,7 @@ def main():
             assert p.returncode==0 and p.stdout=='REJECTED' and not p.stderr,(p.stdout,p.stderr)
             checks.append(mode+':missing_followup_ack_column_denied')
     result=dict(complete=True,status='PASS',cases=len(checks),tables=len(new),
-                migrations=len(migrations),checks=checks,external_requests=0)
+                checks=checks,external_requests=0)
     if args.report:args.report.write_text(json.dumps(result,indent=2)+'\n')
     print(json.dumps(result))
 if __name__=='__main__':main()

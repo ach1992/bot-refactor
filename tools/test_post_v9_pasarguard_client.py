@@ -295,10 +295,9 @@ def storage_checks(work,env):
     db=purchase.SIDE[1]
     purchase.init(work,env,'https://panel.example.invalid')
     cases=[]
+    native.sql(work,env,'SET FOREIGN_KEY_CHECKS=0; DROP TABLE service_effects; SET FOREIGN_KEY_CHECKS=1',db)
     r=php(script,ROOT,work/'mysql.sock',db,json.dumps({'op':'missing'}));cases+=r['cases']
-    for name in ['001_marzban_panel_group_id.sql','007_service_effects.sql','011_provider_identity.sql','012_shared_provider_storage.sql']:
-        native.sql(work,env,(ROOT/'migrations/post-v9'/name).read_text(),db)
-    native.sql(work,env,'ALTER TABLE service_effects'+(ROOT/'migrations/post-v9/035_service_resolution.sql').read_text().split('ALTER TABLE service_effects',1)[1],db)
+    native.sql(work,env,owned.current_table_ddl('service_effects'),db)
     snap=dict(provider='pasarguard',panel_id=1,instance_key='b'*32,
         endpoint_sha256=__import__('hashlib').sha256(b'https://panel.example.invalid').hexdigest(),group_ids=[2,5])
     quoted=json.dumps(snap,separators=(',',':'))
@@ -312,17 +311,21 @@ INSERT INTO service_effects (id,source_kind,source_ref,actor_userid,ordinal,oper
  VALUES(1,'trial','fixture-trial',1001,1,REPEAT('a',32),2,'pg:fixture',
  SHA2('https://panel.example.invalid',256),7,'fixture_user',2000000000,2147483648,
  REPEAT('c',64),'"""+quoted+"""');
-INSERT INTO orders_list(id,userid,token,transid,fileid,server_id,inbound_id,remark,
- uuid,protocol,expire_date,link,amount,status,date)
- VALUES(91,1001,'fixture-token','',7,2,0,'fixture_user','native-placeholder','vless',2000000000,'[]',100,1,'fixture');
+INSERT INTO orders_list(id,userid,token,transid,fileid,server_id,remark,
+ uuid,expire_date,link,amount,status,date)
+ VALUES(91,1001,'fixture-token','',7,2,'fixture_user','native-placeholder',2000000000,'[]',100,1,'fixture');
 """,db)
-    # Test retired test-era server defaults and durable physical plan journal.
-    for name in ['016_remove_pasarguard_server_groups.sql','017_shared_plan_changes.sql']:
-        native.sql(work,env,(ROOT/'migrations/post-v9'/name).read_text(),db)
     assert not native.sql(work,env,"SHOW COLUMNS FROM server_info LIKE 'provider_group_ids'",db)
     # Deliberately construct incompatible storage in this disposable DB only;
     # the real FK otherwise prevents converting the payment/effect pair.
-    native.sql(work,env,'ALTER TABLE service_effects DROP FOREIGN KEY fk_effect_pay',db)
+    fk_tables=['service_effects','users','pays','orders_list','server_info','server_plans','server_config','setting']
+    fk_rows=native.sql(work,env,"SELECT TABLE_NAME,CONSTRAINT_NAME FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND (TABLE_NAME IN ("+','.join(repr(t) for t in fk_tables)+") OR REFERENCED_TABLE_NAME IN ("+','.join(repr(t) for t in fk_tables)+"))",db).splitlines()
+    restore_fks=[]
+    for row in fk_rows:
+        table,name=row.split('\t')
+        definition=next(line.strip().rstrip(',') for line in owned.current_table_ddl(table).splitlines() if 'CONSTRAINT '+chr(96)+name+chr(96) in line)
+        native.sql(work,env,'ALTER TABLE '+table+' DROP FOREIGN KEY '+name,db)
+        restore_fks.append('ALTER TABLE '+table+' ADD '+definition)
     # Aria cannot index a VIRTUAL generated column; keep the same expression
     # as PERSISTENT for the negative engine fixture only.
     def generated(storage):
@@ -341,7 +344,7 @@ INSERT INTO orders_list(id,userid,token,transid,fileid,server_id,inbound_id,rema
         finally:
             native.sql(work,env,'ALTER TABLE '+table+' ENGINE=InnoDB',db)
     generated('VIRTUAL')
-    native.sql(work,env,'ALTER TABLE service_effects ADD CONSTRAINT fk_effect_pay FOREIGN KEY(pay_row_id) REFERENCES pays(id) ON DELETE RESTRICT ON UPDATE RESTRICT',db)
+    for statement in restore_fks:native.sql(work,env,statement,db)
     # Replace the two retired-table engine cases with actual shared-storage
     # shape refusal at the same no-dispatch boundary.
     for broken,restore,label in [

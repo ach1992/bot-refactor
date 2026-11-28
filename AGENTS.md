@@ -2,7 +2,7 @@
 
 Read [the product contract](docs/PROJECT-SPEC.md) and the relevant current
 guide from [README](README.md). The [Wallet-first architecture](docs/post-v9/WALLET-FIRST-ARCHITECTURE.md)
-owns the shared engines and controlled data-transfer boundary. Source,
+owns the shared engines and current persisted-data contract. Source,
 Issues, CI, published tags and installed state are different authorities.
 
 ## Implementation
@@ -48,9 +48,8 @@ Issues, CI, published tags and installed state are different authorities.
   remove an active lock or change schedules/webhooks without authority.
 - Before authorized schema/financial/Native/deployment changes, establish
   exact target, current state, concurrency, verified recovery and evidence.
-  Fresh installs use the consolidated schema only; existing installs use
-  separately approved manual transfer. Never rerun historical construction
-  SQL or the completed Hell/Vivan PasarGuard cutover.
+  Fresh installs use the consolidated schema only. Existing instances preserve
+  current data and require separate authorization for any deployment/schema change.
 - Keep durable product/engineering rules in docs, actual unresolved work
   in Issues, reviewed source in PR/Git, results in CI and chronology in
   Releases. Close only genuinely resolved/superseded work. Remove

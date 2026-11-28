@@ -35,11 +35,11 @@ installation or activation.
    and [read-only readiness checks](docs/post-v9/PAYMENT-READINESS-PREFLIGHT.md).
    Source checks do not prove live customer, merchant or Native acceptance.
 
-**Existing bots:** this is not an in-place upgrade. Use the separately approved
-[manual transfer and reconciliation contract](docs/post-v9/WALLET-FIRST-ARCHITECTURE.md#cutover-decision--controlled-manual-database-transfer-owner-2026-11-24).
-Preserve actual balances, identities, credentials, entitlements and original
-evidence. Never apply construction SQL to an existing database, replay
-historical pending workflows or overwrite a live bot merely because a ZIP exists.
+**Existing bots:** continue from the published Stable baseline using the matching
+current schema. Preserve actual balances, identities, credentials, entitlements
+and original evidence. Verify source identity and recovery before any separately
+authorized deployment or schema change. Never apply fresh-install SQL to an
+existing database or replay historical pending workflows.
 
 ## Documentation
 

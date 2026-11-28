@@ -16,8 +16,6 @@ import database_fixture as native
 
 ROOT = Path(__file__).resolve().parents[1]
 DB = "achbot_v4_new"
-MIGRATION = ROOT / "migrations/post-v9/005_wallet_adjustments.sql"
-WALLET_MIGRATION = ROOT / "migrations/post-v9/024_wallet_entries.sql"
 
 PHP = r"""<?php
 if (PHP_SAPI!=='cli' || !extension_loaded('mysqli')) exit(3);
@@ -284,7 +282,9 @@ def main():
         cwd=ROOT, text=True))
     with owned.owned_database() as (work,env):
         (work/'owned-wallet-driver.php').write_text(PHP)
-        # Migration is deliberately absent on legacy installation.
+        # Deliberate missing-journal negative fixture.
+        sql(work,env,"SET FOREIGN_KEY_CHECKS=0; DROP TABLE wallet_adjustments; SET FOREIGN_KEY_CHECKS=1")
+        sql(work,env,"SET FOREIGN_KEY_CHECKS=0; DROP TABLE wallet_entries; SET FOREIGN_KEY_CHECKS=1")
         before=balance(work,env)
         out=execute(work,env,data='increaseUserWallet')
         assert step(work,env)=='none' and balance(work,env)==before
@@ -297,7 +297,7 @@ def main():
         assert any('مشخص نیست' in m for m in messages(out))
         cases.append('missing_005_fails_closed_at_commit')
 
-        sql(work,env,MIGRATION.read_text())
+        sql(work,env,owned.current_table_ddl("wallet_adjustments"))
         assert nledger(work,env)==0
         move_to_reason(work,env,'credit',17)
         before=balance(work,env)
@@ -305,8 +305,7 @@ def main():
         assert balance(work,env)==before and nledger(work,env)==0
         assert not any('✅' in m for m in messages(blocked))
         cases.append('missing_024_fails_closed_without_legacy_balance_fallback')
-        sql(work,env,WALLET_MIGRATION.read_text())
-        sql(work,env,owned.current_wallet_report_ddl())
+        sql(work,env,owned.current_table_ddl("wallet_entries"))
 
         # F1 regression uses real UpdateBindings.php, NOT a fabricated
         # $text independent of the Telegram update. Old inline bot text
@@ -583,8 +582,8 @@ def main():
         cases.append('schema_nontransactional_engine_fails_closed')
         sql(work,env,'ALTER TABLE wallet_adjustments ENGINE=InnoDB')
 
-        # The frozen original users.userid index is not UNIQUE. A duplicated
-        # Telegram identity is unsafe even when the balances differ.
+        # Deliberately weaken the current unique index for corrupt-storage cases.
+        sql(work,env,"ALTER TABLE users DROP INDEX idx_users_userid_v1, ADD KEY idx_users_userid_v1(userid)")
         sql(work,env,"INSERT INTO users (userid,name,username,refcode,wallet,date) "
             "VALUES (1001,'Fixture duplicate','ambiguous-target','0',99,'1700000000')")
         setstep(work,env,9001,'increaseUserWallet')
@@ -610,6 +609,7 @@ def main():
         assert any('معتبر نیست' in m for m in messages(result))
         sql(work,env,"DELETE FROM users WHERE username='ambiguous-admin'")
         cases.append('duplicate_operator_rejected_before_financial_change')
+        sql(work,env,"ALTER TABLE users DROP INDEX idx_users_userid_v1, ADD UNIQUE KEY idx_users_userid_v1(userid)")
 
         move_to_reason(work,env,'credit',10,target=9001)
         result=execute(work,env,text='self-credit',update_id=763)
