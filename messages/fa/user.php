@@ -546,6 +546,7 @@ return [
         'payment_lifecycle.status_update_unconfirmed' => 'به‌روزرسانی پیام هنوز تأیید نشده است؛ لطفاً دوباره وضعیت سفارش را بررسی کنید.',
         'payment_lifecycle.receipt_instruction_retired' => '🧾 اطلاعات پرداخت قبلی دیگر قابل استفاده نیست. وضعیت سفارش را از پیام ثبت رسید بررسی کنید.',
         'payment_lifecycle.invoice_deadline' => ['text'=>'⏳ مهلت پرداخت: {deadline}','parameters'=>['deadline']],
+        'payment_lifecycle.cancelled_recovery' => 'پرداخت را تکرار نکنید. فقط اگر قبلاً وجهی پرداخت کرده‌اید، از گزینه بررسی پرداخت قبلی استفاده کنید.',
         'payment_lifecycle.previous_payment_review' => '🔎 بررسی پرداخت قبلی',
         'payment_lifecycle.pay_ux_status_text.text.90290d6783' => 'مهلت پرداخت این درخواست پایان یافته است. اگر قبلاً پرداخت کرده‌اید، پرداخت را تکرار نکنید و وضعیت همان فاکتور را پیگیری کنید. مبلغ تأییدشده پس از بسته‌شدن درخواست به کیف پول شما اضافه می‌شود.',
         'payment_lifecycle.pay_ux_status_text.text.4bca689fc3' => 'درخواست ارسال رسید ثبت شد. تصویر معتبر را در گفت‌وگوی ربات بفرستید؛ زدن دکمه به معنی ثبت پرداخت نیست.',

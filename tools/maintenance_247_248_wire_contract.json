@@ -1,0 +1,22 @@
+{
+  "baseline": "0a8bc2bfd999a2f6924d3582da41c22771708ad0",
+  "added": [
+    "src/Backup/Multipart.php"
+  ],
+  "changes": {
+    "src/Finance/ManualCheckoutPresentation.php": {
+      "reason": "Send or edit only the current cancellation/recovery presentation; acknowledge after committing cancellation.",
+      "before_count": 10,
+      "after_count": 13,
+      "before_sha256": "29e0a9862e41d6f0756b4376f909d97ad49cb23530d48e1a03632c7bc3be04b3",
+      "after_sha256": "21e08d8b3797c601c7232a5c7de0d4210664591d6b418480e186ce8e677abdaf"
+    },
+    "src/Finance/Routes/ManualCheckout.php": {
+      "reason": "Reject stale receipt actions; acknowledge current receipt/recovery actions and route current cancel through transactional owner.",
+      "before_count": 11,
+      "after_count": 11,
+      "before_sha256": "5e3af448232f5bed2d5ca21f94ca9d2753bfc8f89a4b4b2302cc456d2bd82f01",
+      "after_sha256": "2e0414d7029761de413587295516ce5a94322aac63c80049dc20111c6a852fe1"
+    }
+  }
+}

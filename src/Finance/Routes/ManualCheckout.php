@@ -7,29 +7,54 @@ require_once __DIR__.'/../ManualCheckoutPresentation.php';
 $action=(string)($data??'');
 $receiptStep=(string)($userInfo['step']??'');
 $receipt=achbotReceiptStep($receiptStep);
-$reserved=preg_match('/\A(?:pm_|mc_|mcm_|rs_|rc_|dc_)/D',$action)===1;
+$reserved=preg_match('/\A(?:pm_|mc_|mcm_|rs_|rv_|rc_|dc_)/D',$action)===1;
 if ($reserved) {
     $source=\AchBot\Telegram\Conversation\source($update??null,(int)$from_id,true);
     if (!$source || $source->message_id!==(int)$message_id ||
         ($update->callback_query->data??null)!==$action) return;
 }
-if (preg_match('/\A(pm_([bg])|rs|rc|dc)_([A-Za-z0-9_-]{1,50})\z/D',$action,$manual)) {
+if (preg_match('/\A(pm_([bg])|rs|rv|rc|dc)_([A-Za-z0-9_-]{1,50})\z/D',$action,$manual)) {
     $actor=(int)$from_id;$hash=$manual[3];
     try {
-        $pay=achbotProviderRow($connection,'SELECT * FROM pays WHERE hash_id=? AND user_id=?','si',[$hash,$actor]);
+        $recovery=$manual[1]==='rv';
+        if ($recovery && !preg_match('/\A[1-9][0-9]{0,18}\z/D',$hash)) return;
+        $pay=$recovery?achbotProviderRow($connection,"SELECT p.* FROM pays p JOIN payment_message_refs r ON r.pay_row_id=p.id
+            WHERE r.id=? AND r.chat_id=? AND p.user_id=? AND r.purpose IN ('cancelled','cancel_keys')",
+            'iii',[(int)$hash,$actor,$actor]):
+            achbotProviderRow($connection,'SELECT * FROM pays WHERE hash_id=? AND user_id=?','si',[$hash,$actor]);
         if (!$pay) {alert(achbotMessage('payment.checkout.alert.d06bc731eb'),true);return;}
-        if ($manual[1]==='rs') {
-            $ref=achbotPayUxRecoveryRef($connection,(int)$pay['id'],$actor,(int)$message_id,$update);
-            if (!$ref || !in_array($ref['purpose'],['invoice','status','receipt'],true)) return;
-            achbotReceiptOpenPrompt($connection,$pay,$actor,$receiptStep,$update);
+        if (in_array($manual[1],['rs','rv'],true)) {
+            achbotPayUxWithLease($connection,(int)$pay['id'],static function() use ($connection,$pay,$actor,$message_id,$update,$receiptStep,$recovery,$hash): void {
+                $marker=achbotPayUxReceiptCancellation($connection,(int)$pay['id']);
+                $cancelled=$marker!==null;
+                if ($cancelled!==$recovery || ($recovery && $marker!==(int)$hash)) {
+                    // A previously issued button may still exist in Telegram
+                    // after a refused/unknown cleanup; it can never reopen.
+                    if ($cancelled && !$recovery) {
+                        $old=achbotPayUxRef($connection,(int)$pay['id'],$actor,(int)$message_id);
+                        if (!$old && \AchBot\Telegram\Conversation\verifiedCallback($update,$actor,(int)$message_id))
+                            bot('editMessageReplyMarkup',['chat_id'=>$actor,'message_id'=>(int)$message_id,'reply_markup'=>inlineKeyboard([])]);
+                        else achbotPayUxSyncMessages($connection,(int)$pay['id']);
+                    }
+                    answerCallbackQuery((string)($GLOBALS['callbackId']??''));
+                    return;
+                }
+                $ref=$recovery?achbotPayUxRef($connection,(int)$pay['id'],$actor,(int)$message_id):
+                    achbotPayUxRecoveryRef($connection,(int)$pay['id'],$actor,(int)$message_id,$update);
+                // A lost recovery-menu ACK may be recovered ONLY from the
+                // authenticated new button tied to the current cancel marker.
+                if ($recovery && !$ref && \AchBot\Telegram\Conversation\verifiedCallback($update,$actor,(int)$message_id) &&
+                    achbotPayUxRegister($connection,(int)$pay['id'],$actor,(int)$message_id,'recovery'))
+                    $ref=achbotPayUxRef($connection,(int)$pay['id'],$actor,(int)$message_id);
+                if (!$ref || $ref['retired_reason']!==null ||
+                    !in_array($ref['purpose'],$recovery?['recovery']:['invoice','status','receipt'],true)) return;
+                achbotReceiptOpenPrompt($connection,$pay,$actor,$receiptStep,$update);
+            });
         } elseif ($manual[1]==='rc') {
-            // Only this current prompt owns cancellation, not the invoice.
+            // Only this exact current prompt owns cancellation.
             if ($receipt===null || $receipt['hash']!==$hash ||
-                $receipt['prompt']!==(int)$message_id ||
-                !achbotReceiptStepChange($connection,$actor,$receiptStep,'none')) return;
-            answerCallbackQuery($callbackId);
-            \AchBot\Telegram\Conversation\replaceTransient($actor,(int)$message_id,
-                achbotMessage('legacy_messages.operation_canceled')."\n\n".achbotCurrentMessage('reached_main_menu'),getMainKeys());
+                $receipt['prompt']!==(int)$message_id) return;
+            achbotReceiptCancel($connection,(int)$pay['id'],$actor,$userInfo,$update);
         } elseif ($manual[1]==='dc') {
             // Retire before the transport, under the same lease as Cron.
             // Even an unknown edit response cannot let Cron rewrite Home.

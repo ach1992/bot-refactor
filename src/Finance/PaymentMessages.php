@@ -12,7 +12,7 @@ require_once __DIR__.'/GatewayClient.php';
  */
 function achbotPayUxRegister(mysqli $db,int $payId,int $actor,int $message,string $purpose,string $kind='text'): bool {
     if ($payId<=0 || $actor<=0 || $message<=0 ||
-        !in_array($purpose,['selector','invoice','status','receipt','receipt_view'],true) ||
+        !in_array($purpose,['selector','invoice','status','receipt','receipt_view','recovery'],true) ||
         !in_array($kind,['text','media'],true)) return false;
     if (!achbotPayUxTable($db,'payment_message_refs')) return false;
     try {
@@ -91,10 +91,34 @@ function achbotPayUxRef(mysqli $db,int $payId,int $actor,int $message): ?array {
     return $row?:null;
 }
 
+/** Cancellation is presentation ownership, not a financial state. Keep
+ * the original message tombstone even after successful Telegram cleanup. */
+function achbotPayUxReceiptCancellation(mysqli $db,int $payId): ?int {
+    $row=achbotProviderRow($db,"SELECT id FROM payment_message_refs
+        WHERE pay_row_id=? AND purpose IN ('cancelled','cancel_keys') ORDER BY id DESC LIMIT 1",'i',[$payId]);
+    return $row?(int)$row['id']:null;
+}
+function achbotPayUxReceiptCancelled(mysqli $db,int $payId): bool {
+    return achbotPayUxReceiptCancellation($db,$payId)!==null;
+}
+
+/** Called with owner/invoice locks and the original payment lease held.
+ * Known disposable instructions are retired by the common projector;
+ * unproven historical receipt references can lose controls but not text. */
+function achbotPayUxCancelInstructionsLocked(mysqli $db,int $payId,int $actor): bool {
+    $s=achbotProviderStatement($db,"UPDATE payment_message_refs SET
+        purpose=CASE WHEN purpose='receipt' THEN 'cancel_keys' ELSE 'cancelled' END,
+        synced_digest=NULL,updated_at=GREATEST(updated_at,NOW(6))
+        WHERE pay_row_id=? AND chat_id=? AND purpose IN ('selector','invoice','status','receipt','recovery')",
+        'ii',[$payId,$actor]);$s->close();
+    return achbotPayUxReceiptCancelled($db,$payId);
+}
+
 /** Recover a failed registration only from an actual, current bot-authored
  * private callback carrying this exact action. Never infer ownership of an
  * arbitrary clicked message or revive an already retired identity. */
 function achbotPayUxSelectorRef(mysqli $db,int $payId,int $actor,int $message,$update): ?array {
+    if (achbotPayUxReceiptCancelled($db,$payId)) return null;
     $row=achbotPayUxRef($db,$payId,$actor,$message);
     if ($row!==null) return $row['retired_reason']===null && $row['purpose']==='selector'?$row:null;
     if (\AchBot\Telegram\Conversation\verifiedCallback($update,$actor,$message) &&
@@ -107,6 +131,15 @@ function achbotPayUxSelectorRef(mysqli $db,int $payId,int $actor,int $message,$u
  * when its original presentation is not known. */
 function achbotPayUxRecoveryRef(mysqli $db,int $payId,int $actor,int $message,$update): ?array {
     $row=achbotPayUxRef($db,$payId,$actor,$message);
+    if (achbotPayUxReceiptCancelled($db,$payId)) {
+        if ($row && in_array($row['purpose'],['cancelled','cancel_keys'],true)) return null;
+        require_once __DIR__.'/ReceiptHelpers.php';
+        $facts=achbotPayUxProjectionSource($db,$payId);
+        if (!$facts || !empty($facts[0]['projection_unknown']) || !$facts[1] ||
+            achbotManualReceiptEligible($facts[0],$facts[1],(string)$facts[1]['provider'])) return null;
+        // Once the original proof is admitted, a verified retained status
+        // callback may recover its delivery ACK just as before cancellation.
+    }
     if ($row) return $row['retired_reason']===null?$row:null;
     if (!\AchBot\Telegram\Conversation\verifiedCallback($update,$actor,$message) ||
         !achbotPayUxRegister($db,$payId,$actor,$message,'receipt')) return null;
@@ -275,6 +308,7 @@ function achbotPayUxProjectionSource(mysqli $db,int $payId): ?array {
         $s=$db->prepare('SELECT * FROM payment_attempts WHERE pay_row_id=?');
         $s->bind_param('i',$payId);$s->execute();$attempt=$s->get_result()->fetch_assoc()?:null;$s->close();
         $pay['superseded']=achbotPayUxHasNewer($db,$pay);
+        $pay['receipt_cancelled']=achbotPayUxReceiptCancelled($db,$payId);
         if ($attempt && achbotPayUxHostedProvider((string)$attempt['provider']) &&
             !empty($attempt['payment_id'])) {
             $q=achbotProviderStatement($db,'SELECT payment_id,observed_status FROM payment_transactions
@@ -327,6 +361,14 @@ function achbotPayUxProjection(mysqli $db,array $pay,?array $attempt,string $pur
     $state=achbotPayUxState($pay,$attempt);
     $keys=achbotPayUxStatusKeyboard((string)$pay['hash_id'],$pay,$attempt);
     $body=achbotPayUxStatusText($pay,$attempt);
+    if ($purpose==='recovery') {
+        // The separately issued recovery entry is a payment-owned notice;
+        // leave it alone while original proof can still be supplied.
+        require_once __DIR__.'/ReceiptHelpers.php';
+        if (!empty($pay['projection_unknown']) ||
+            ($attempt && achbotManualReceiptEligible($pay,$attempt,(string)$attempt['provider']))) return null;
+        return [$body,$keys,false];
+    }
     if ($purpose==='receipt') return ['', $keys, true];
     if ($purpose==='receipt_view') return [$body,$keys,false];
     if ($purpose==='invoice') {
@@ -338,7 +380,7 @@ function achbotPayUxProjection(mysqli $db,array $pay,?array $attempt,string $pur
         require_once __DIR__.'/ReceiptHelpers.php';
         $open=$pay['state']==='pending' && !($pay['superseded']??false) &&
             achbotPayUxInvoiceOpen($attempt) && $attempt['stage']==='pending';
-        if (!$open) return [$body,$keys,false];
+        if (!$open || !empty($pay['receipt_cancelled'])) return [$body,$keys,false];
         $invoice=achbotManualInvoiceText($pay,$attempt);
         if ($invoice==='') return null;
         return [$invoice,achbotManualReceiptKeyboard($pay,$attempt),false];
@@ -352,22 +394,32 @@ function achbotPayUxProjection(mysqli $db,array $pay,?array $attempt,string $pur
  * unacknowledged deletion may be sanitized on the same exact target,
  * respecting rate limits; no new message is sent. */
 function achbotPayUxRetireObsoleteInstruction(mysqli $db,array $ref): string {
+    $cancel=in_array($ref['purpose'],['cancelled','cancel_keys'],true);
+    $reason=$cancel?'cancelled':'receipt_replaced';
+    if ($ref['purpose']==='cancel_keys') {
+        $result=achbotPayUxApplyProjection($db,$ref,'',inlineKeyboard([]),true);
+        if (in_array($result,['acknowledged','unchanged'],true))
+            return achbotPayUxRetire($db,$ref,$reason)?'retired':'deferred';
+        return $result;
+    }
     try {$reply=delMessage((int)$ref['message_id'],(int)$ref['chat_id']);}
     catch (Throwable $ignored) {$reply=null;}
     if (is_object($reply) && ($reply->ok??null)===true && ($reply->result??null)===true)
-        return achbotPayUxRetire($db,$ref,'receipt_replaced')?'retired':'deferred';
+        return achbotPayUxRetire($db,$ref,$reason)?'retired':'deferred';
     $outcome=\AchBot\Telegram\Response\deliveryOutcome($reply);
     if ($outcome['code']===400 && str_contains(strtolower((string)$reply->description),'message to delete not found'))
-        return achbotPayUxRetire($db,$ref,'receipt_replaced')?'retired':'deferred';
+        return achbotPayUxRetire($db,$ref,$reason)?'retired':'deferred';
     if ($outcome['code']===429) {
         $s=achbotProviderStatement($db,'UPDATE payment_message_refs SET updated_at=DATE_ADD(NOW(6),INTERVAL ? SECOND) WHERE id=? AND retired_reason IS NULL',
             'ii',[$outcome['retry_after']??180,(int)$ref['id']]);$s->close();
         return 'deferred';
     }
-    $result=achbotPayUxApplyProjection($db,$ref,achbotMessage('payment.payment_lifecycle.receipt_instruction_retired'),
-        inlineKeyboard([]));
+    // When Telegram refuses deletion, clearing the inline controls is
+    // sufficient and can succeed even when its body cannot be edited.
+    $result=$cancel?achbotPayUxApplyProjection($db,$ref,'',inlineKeyboard([]),true):
+        achbotPayUxApplyProjection($db,$ref,achbotMessage('payment.payment_lifecycle.receipt_instruction_retired'),inlineKeyboard([]));
     if (in_array($result,['acknowledged','unchanged'],true))
-        return achbotPayUxRetire($db,$ref,'receipt_replaced')?'retired':'deferred';
+        return achbotPayUxRetire($db,$ref,$reason)?'retired':'deferred';
     return $result;
 }
 
@@ -395,8 +447,12 @@ function achbotPayUxSyncMessages(mysqli $db,int $payId): int {
                     achbotPayUxRetire($db,$ref,'invalid_owner');continue;
                 }
                 $purpose=$ref['purpose'];
+                if (in_array($purpose,['cancelled','cancel_keys'],true)) {
+                    if (achbotPayUxRetireObsoleteInstruction($db,$ref)==='retired') ++$changed;
+                    --$budget;continue;
+                }
                 if ((int)$ref['id']===$receiptId) $purpose='receipt_view';
-                elseif ($receiptView && in_array($purpose,['selector','invoice','status','receipt_view'],true)) {
+                elseif ($receiptView && in_array($purpose,['selector','invoice','status','receipt_view','recovery'],true)) {
                     $result=achbotPayUxRetireObsoleteInstruction($db,$ref);
                     if ($result==='retired') ++$changed;
                     --$budget;

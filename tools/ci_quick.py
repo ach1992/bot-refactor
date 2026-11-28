@@ -340,6 +340,16 @@ REQUIRED_SCENARIOS = {
         "failed_delivery_no_advance_and_private_retry_cooldown",
         "future_schedule_no_early_send",
         "independent_scheduler_lock_and_successful_resume",
+        "public_upload_boundary_and_unbounded_archive_plan",
+        "multipart_actual_dump_reconstructs_exact_verified_zip",
+        "multipart_partial_unknown_wrong_ack_and_rate_limit_resume_same_part",
+        "multipart_complete_only_after_all_parts_acknowledged_and_private_cleanup",
+        "multipart_destination_change_never_redirects_pending_archive",
+        "multipart_same_size_corruption_never_acknowledged",
+        "multipart_missing_archive_rebuilt_without_mixing_ids",
+        "multipart_interrupted_staging_rebuilt_without_old_delivery",
+        "multipart_unsafe_spool_rejected_without_outside_mutation",
+        "multipart_actual_zip_above_50mb_default_limit_and_reconstruction",
         "negative_control_detects_bypassed_validator",
         "negative_control_detects_bypassed_delivery",
     ),
@@ -479,6 +489,12 @@ REQUIRED_SCENARIOS = {
         "operator_amount_mode_cross_mode_cas_independent_methods_and_zero_clear",
         "operator_amount_mode_invalid_field_repair_preserves_other_policies",
     ),
+    "payment_ux": tuple(
+        f"cancel_receipt_{mode}_{method}_{api}_actual_route"
+        for mode in ("standard","custom","renew","day","volume","topup")
+        for method,api in (("bank_transfer",0),("bank_transfer",1),
+                           ("gift_card",0),("gift_card",1),("manual_usdt",0),("manual_trx",0))
+    ),
     "manual_checkout_conversation": (
         "committed_topup_selector_recovery_exact_owner_no_second_draft",
         "completed_topup_is_not_cancelled_editor",
@@ -497,6 +513,11 @@ REQUIRED_SCENARIOS = {
         "status_send_unknown_replay_fenced_and_new_click_recovers",
         "contradictory_credit_keeps_original_recovery_and_never_reissues",
         "navigation_orders_after_concurrent_browser_admission",
+        "cancelled_invoice_all_refs_stale_and_unknown_callbacks_fenced",
+        "invoice_cancel_before_receipt_entry_fences_old_controls",
+        "cancel_delete_rate_limit_and_unknown_markup_retry_never_revive",
+        "cancel_recovery_unknown_ack_current_generation_and_stale_home_fenced",
+        "cancel_and_original_receipt_admission_race_preserves_committed_winner",
     ),
     "current_customer_routes": (
         "actual_public_content_namespace_exact_and_no_private_values",

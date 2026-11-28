@@ -1,11 +1,13 @@
 <?php
 /**
  * AChBot automatic database-backup boundary.
- * Dump and archive are private, short-lived files outside the application tree.
+ * Dump and archive are private files outside the application tree.
+ * One incomplete multipart archive may persist until its delivery completes.
  * No real backup is attempted until the existing scheduled rewardReport.php calls it.
  */
 namespace AchBot\Backup\Database;
 require_once __DIR__ . '/../../messages/loader.php'; // ACHBOT_TEXT_CATALOG
+require_once __DIR__ . '/Multipart.php';
 
 
 if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
@@ -126,19 +128,22 @@ function send($connection, $dbUserName, $dbPassword, $dbName, $channelId, callab
         reportFailure('recipient_missing');
         return false;
     }
-    $binary = dumpBinary();
-    if (!$binary) return false;
-    if (!function_exists('exec')) { reportFailure('exec_disabled'); return false; }
-    if (!class_exists('ZipArchive')) { reportFailure('zip_extension_missing'); return false; }
-    if (!is_string($dbName) || $dbName === '' || $dbName[0] === '-' ||
-        strpos($dbName, "\0") !== false || strpos($dbName, "\n") !== false) {
-        reportFailure('database_name_invalid');
-        return false;
-    }
-
     $previousUmask = umask(0077);
     $work = null;
     try {
+        $pending=multipartPath($applicationRoot);
+        $resumed=resumeMultipart($pending,$deliver,$channelId);
+        if ($resumed!==null) return $resumed;
+        $binary = dumpBinary();
+        if (!$binary) return false;
+        if (!function_exists('exec')) { reportFailure('exec_disabled'); return false; }
+        if (!class_exists('ZipArchive')) { reportFailure('zip_extension_missing'); return false; }
+        if (!is_string($dbName) || $dbName === '' || $dbName[0] === '-' ||
+            strpos($dbName, "\0") !== false || strpos($dbName, "\n") !== false) {
+            reportFailure('database_name_invalid');
+            return false;
+        }
+
         $base = privateTempBase($applicationRoot);
         $work = $base . '/achbot-backup-' . bin2hex(random_bytes(12));
         if (!mkdir($work, 0700)) throw new \RuntimeException('private_directory_create_failed');
@@ -218,15 +223,28 @@ function send($connection, $dbUserName, $dbPassword, $dbName, $channelId, callab
             reportFailure('zip_build_failed');
             return false;
         }
+        $bytes=filesize($zipPath);
+        if ($bytes===false) throw new \RuntimeException('backup_archive_size_unavailable');
+        $plan=uploadPlan($bytes);
+        safeRemove($sql);safeRemove($errors);
+        if ($plan['count']>1) {
+            $state=stageMultipart($pending,$zipPath,$bytes,$plan,$caption,(string)$channelId);
+            // SQL/credentials are still removed by the existing finally.
+            return deliverMultipart($pending,$state,$deliver,$channelId);
+        }
         // Never report success on a failed Telegram response.
-        if (!$deliver($zipPath, $caption, $channelId)) {
+        $result=backupDeliveryResult($deliver($zipPath,$caption,$channelId),(string)$channelId);
+        if ($result!==true) {
             reportFailure('telegram_upload_failed');
-            return false;
+            return $result;
         }
         return true;
     } catch (\Throwable $error) {
         // Do not leak exception messages: DB clients/transport may include secrets.
-        reportFailure('backup_exception_' . get_class($error));
+        $reason=$error->getMessage();
+        reportFailure($error instanceof \RuntimeException &&
+            preg_match('/\Abackup_(?:multipart|part|archive|upload)_[a-z_]+\z/D',$reason)
+            ?$reason:'backup_exception_'.get_class($error));
         return false;
     } finally {
         if ($work !== null) {
@@ -294,10 +312,12 @@ function schedule($connection, $channelId, callable $sendBackup, $applicationRoo
             $stmt->close();
             if (time() < $lastBackupTime) return true; // No backup due.
             if (time() < $retryAt) return false; // Recoverable cooldown.
-            if (!$sendBackup($channelId)) {
+            $result=$sendBackup($channelId);
+            if ($result!==true) {
+                $delay=is_array($result)?max(60,(int)($result['retry_after']??0)):60;
                 rewind($lock);
                 ftruncate($lock, 0);
-                fwrite($lock, (string)(time() + 60));
+                fwrite($lock, (string)(time() + $delay));
                 fflush($lock);
                 return false;
             }

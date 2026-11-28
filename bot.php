@@ -234,6 +234,14 @@ if (($isStart??false) || (!isset($update->callback_query) && ($text==='/start' |
     $menuActor=(int)$from_id;
     require_once __DIR__.'/src/Telegram/Conversation.php';
     if (!\AchBot\Telegram\Conversation\source($update,$menuActor,isset($update->callback_query))) return;
+    require_once __DIR__.'/src/Finance/ManualCheckoutPresentation.php';
+    $receiptCancelled=achbotReceiptCancelNavigation($connection,$menuActor,$userInfo,$update,$paymentHomeMatch[1]??null);
+    if ($receiptCancelled!==null) {
+        if (!$receiptCancelled || $customerShortcut===null) return;
+        // A deliberate shortcut still opens its requested destination.
+        $userInfo['step']='none';$userInfo['temp']=null;
+    }
+
     if (!isset($update->callback_query) && str_starts_with((string)($userInfo['step']??''),'achbotDirectGift')) {
         // Only a fresh authenticated typed navigation may abandon an unsubmitted gift.
         // A claimed/committed gift no longer has this wizard step.
@@ -1680,6 +1688,8 @@ if($data == 'reciveApplications') {
 // Final ordinary-editor cancellation (specialized workflows own theirs).
 if ($text===\achbotMessage('legacy_buttons.cancel') &&
     \AchBot\Telegram\Conversation\source($update,(int)$from_id,false)) {
+    require_once __DIR__.'/src/Finance/ManualCheckoutPresentation.php';
+    if (achbotReceiptCancelNavigation($connection,(int)$from_id,$userInfo,$update)!==null) return;
     $closed=\AchBot\Telegram\Conversation\transitionEditor($connection,(int)$from_id,$userInfo,update:$update);
     if ($closed===null) return;
     $abandoned=\AchBot\Telegram\Conversation\abandonedEditorPresentation($closed,(int)$from_id);

@@ -513,7 +513,7 @@ function achbotManualInvoiceText(array $pay,array $attempt): string {
 function achbotManualReceiptAction(array $pay,array $attempt): ?array {
     require_once __DIR__.'/CheckoutAdmission.php';
     $method=(string)($attempt['provider']??'');
-    if (!achbotManualReceiptEligible($pay,$attempt,$method) ||
+    if (!empty($pay['receipt_cancelled']) || !achbotManualReceiptEligible($pay,$attempt,$method) ||
         achbotCheckoutMode($pay)===null) return null;
     $late=$pay['state']!=='pending' || !achbotPayUxInvoiceOpen($attempt);
     $label=$late?achbotMessage('payment.payment_lifecycle.previous_payment_review'):match($method) {

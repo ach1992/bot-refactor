@@ -169,7 +169,7 @@ function requestOnce($botToken,$runtimeDir,$method,$datas=[]) {
     return $decoded;
 }
 
-function sendFileOnce($botToken,$runtimeDir,$method,$datas=[]) {
+function sendFileOnce($botToken,$runtimeDir,$method,$datas=[],int $timeout=20) {
     $url="https://api.telegram.org/bot".$botToken."/".$method;
     if (isset($datas['reply_markup'])&&is_array($datas['reply_markup']))
         $datas['reply_markup']=json_encode($datas['reply_markup'],JSON_UNESCAPED_UNICODE);
@@ -178,7 +178,7 @@ function sendFileOnce($botToken,$runtimeDir,$method,$datas=[]) {
     curl_setopt($ch,CURLOPT_POST,true);
     curl_setopt($ch,CURLOPT_RETURNTRANSFER,true);
     curl_setopt($ch,CURLOPT_POSTFIELDS,$datas);
-    curl_setopt($ch,CURLOPT_TIMEOUT,20);
+    curl_setopt($ch,CURLOPT_TIMEOUT,$timeout);
     curl_setopt($ch,CURLOPT_CONNECTTIMEOUT,8);
     curl_setopt($ch,CURLOPT_HTTPHEADER,['Expect:']);
     curl_setopt($ch,CURLOPT_HTTP_VERSION,CURL_HTTP_VERSION_1_1);
@@ -224,11 +224,11 @@ function request($botToken,$runtimeDir,$method,$datas=[]) {
 }
 
 /** Multipart requests use the same opt-in presentation and fallback rules. */
-function sendFile($botToken,$runtimeDir,$method,$datas=[]) {
-    if (!is_array($datas)) return sendFileOnce($botToken,$runtimeDir,$method,$datas);
+function sendFile($botToken,$runtimeDir,$method,$datas=[],int $timeout=20) {
+    if (!is_array($datas)) return sendFileOnce($botToken,$runtimeDir,$method,$datas,$timeout);
     require_once __DIR__ . '/Presentation.php';
     return \AchBot\Telegram\Presentation\dispatch(
         $method, $datas,
-        static fn(array $payload) => sendFileOnce($botToken,$runtimeDir,$method,$payload)
+        static fn(array $payload) => sendFileOnce($botToken,$runtimeDir,$method,$payload,$timeout)
     );
 }

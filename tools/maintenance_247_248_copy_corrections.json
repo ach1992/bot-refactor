@@ -1,0 +1,15 @@
+{
+  "baseline": "0a8bc2bfd999a2f6924d3582da41c22771708ad0",
+  "additions": {
+    "payment.payment_lifecycle.cancelled_recovery": "پرداخت را تکرار نکنید. فقط اگر قبلاً وجهی پرداخت کرده‌اید، از گزینه بررسی پرداخت قبلی استفاده کنید.",
+    "backup.database.multipart_part": {
+      "text": "🔖 شناسه بکاپ: {id}\n📦 بخش: {part} از {total}\nSHA-256: {sha256}\nهمه بخش‌ها را به ترتیب نام فایل به هم متصل کنید؛ سپس SHA-256 فایل ZIP را بررسی کنید.",
+      "parameters": [
+        "id",
+        "part",
+        "total",
+        "sha256"
+      ]
+    }
+  }
+}

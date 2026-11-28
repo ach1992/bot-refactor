@@ -974,7 +974,7 @@ function achbotPayUxMaintain(mysqli $db, int $maxRows=45): array {
                 $stmt=$db->prepare(
                     "SELECT r.pay_row_id FROM payment_message_refs r
                      JOIN pays p ON p.id=r.pay_row_id
-                     WHERE r.purpose<>'staff' AND r.retired_reason IS NULL AND r.updated_at<=NOW(6) AND r.synced_digest IS NULL
+                     WHERE r.purpose NOT IN ('staff','recovery') AND r.retired_reason IS NULL AND r.updated_at<=NOW(6) AND r.synced_digest IS NULL
                        AND p.state IN ('approved','paid','auto_cart_approved','paid_with_wallet')
                      GROUP BY r.pay_row_id ORDER BY MAX(r.id) DESC LIMIT {$priorityLimit}"
                 );
@@ -987,7 +987,7 @@ function achbotPayUxMaintain(mysqli $db, int $maxRows=45): array {
             // under sustained unsynced traffic, without a cursor/migration.
             $stmt=$db->prepare(
                 "SELECT pay_row_id FROM payment_message_refs
-                 WHERE purpose<>'staff' AND retired_reason IS NULL AND updated_at<=NOW(6) AND synced_digest IS NULL
+                 WHERE purpose NOT IN ('staff','recovery') AND retired_reason IS NULL AND updated_at<=NOW(6) AND synced_digest IS NULL
                  GROUP BY pay_row_id ORDER BY MIN(updated_at) ASC LIMIT {$messageBatch}"
             );
             $stmt->execute();

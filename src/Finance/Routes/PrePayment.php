@@ -12,6 +12,7 @@ if (preg_match('/\Aps_([A-Za-z0-9_-]{1,50})\z/D',(string)$data,$match)) {
         $id=(int)$locator['id'];
         $summary=achbotPayUxWithLease($connection,$id,static function() use ($connection,$id,$actor,$message,$update): ?string {
             $ref=achbotPayUxRef($connection,$id,$actor,$message);
+            if ($ref && in_array($ref['purpose'],['cancelled','cancel_keys'],true)) return null;
             if ($ref && $ref['retired_reason']!==null) {
                 if (!in_array($ref['retired_reason'],['message_missing','message_not_editable','receipt_replaced'],true) ||
                     !\AchBot\Telegram\Conversation\verifiedCallback($update,$actor,$message)) return null;

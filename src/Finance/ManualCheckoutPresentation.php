@@ -41,6 +41,135 @@ function achbotReceiptStep(string $step): ?array {
     return ['hash'=>$m[1],'generation'=>$m[2],'prompt'=>(int)$m[3]];
 }
 
+/** Close the exact unsubmitted receipt interaction, not the invoice or its
+ * financial evidence. The owner lock also orders against receipt admission.
+ * The lease orders against old clicks and the common message projector. */
+function achbotReceiptCancel(mysqli $db,int $payId,int $actor,array $cached,$update,
+    ?int $sourceMessage=null): bool {
+    $done=achbotPayUxWithLease($db,$payId,static function() use ($db,$payId,$actor,$cached,$update,$sourceMessage): bool {
+        $begun=false;
+        try {
+            if (!$db->begin_transaction()) return false;
+            $begun=true;
+            $editor=\AchBot\Telegram\Conversation\lockEditor($db,$actor,$cached);
+            [$pay,$attempt]=achbotCreditInvoiceLocked($db,$payId,$actor);
+            $receipt=achbotReceiptStep((string)$editor['step']);
+            $eligible=achbotManualReceiptEligible($pay,$attempt,(string)$attempt['provider']);
+            // An issued Wallet top-up may still own its committed selector
+            // marker. Permit only the exact same persisted invoice.
+            $committedTopup=$pay['type']==='INCREASE_WALLET' &&
+                preg_match('/\AachbotWalletTopup:committed:[1-9][0-9]*:([1-9][0-9]*):[1-9][0-9]*\z/D',
+                    (string)$editor['step'],$topup)===1 && (int)$topup[1]===$payId;
+
+            if (($receipt && $receipt['hash']!==$pay['hash_id']) ||
+                (!$receipt && ((!in_array($editor['step'],['','none'],true) && !$committedTopup) || !$eligible))) {
+                $db->rollback();return false;
+            }
+            if ($sourceMessage!==null) {
+                // Explicit invoice Cancel before opening an editor. Never
+                // interpret a retained status/Home or a foreign source as it.
+                $ref=achbotPayUxRef($db,$payId,$actor,$sourceMessage);
+                if (!$ref && !achbotPayUxReceiptCancelled($db,$payId) &&
+                    \AchBot\Telegram\Conversation\verifiedCallback($update,$actor,$sourceMessage) &&
+                    achbotPayUxRegister($db,$payId,$actor,$sourceMessage,'invoice'))
+                    $ref=achbotPayUxRef($db,$payId,$actor,$sourceMessage);
+                if (!$ref || $ref['purpose']!=='invoice' || $ref['retired_reason']!==null) {
+                    $db->rollback();return false;
+                }
+            }
+            // If an external settlement already closed this exact editor's
+            // invoice, navigation is still possible without retiring evidence.
+            if ($eligible && !achbotPayUxCancelInstructionsLocked($db,$payId,$actor)) {
+                $db->rollback();return false;
+            }
+            \AchBot\Telegram\Conversation\writeEditorLocked($db,$editor,'none',null,$update);
+            if (!$db->commit()) throw new RuntimeException('receipt_cancel_commit_unconfirmed');
+            $begun=false;
+        } catch (Throwable $error) {
+            if ($begun) try {$db->rollback();} catch (Throwable $ignored) {}
+            if (!($error instanceof DomainException))
+                error_log('achbot_receipt_cancel_deferred pay_id='.$payId.' class='.get_class($error));
+            return false;
+        }
+        // Logical revocation is already committed even if Telegram fails.
+        try {
+            if (isset($update->callback_query)) answerCallbackQuery((string)($GLOBALS['callbackId']??''));
+            $body=achbotMessage('legacy_messages.operation_canceled')."\n\n".achbotCurrentMessage('reached_main_menu');
+            $keys=getMainKeys();
+            if ($eligible) {
+                // Keep this payment-owned notice separate from the shared
+                // Home keyboard. Later receipt projection must not edit a
+                // catalogue, account screen or other repurposed Home view.
+                $body=achbotMessage('legacy_messages.operation_canceled')."\n\n".
+                    achbotPayUxReference($pay).achbotMessage('payment.payment_lifecycle.cancelled_recovery');
+                $keys=inlineKeyboard([[['text'=>achbotMessage('payment.payment_lifecycle.previous_payment_review'),
+                    'callback_data'=>'rv_'.achbotPayUxReceiptCancellation($db,$payId)]]]);
+            }
+            $prompt=(int)($receipt['prompt']??0);
+            // The current prompt, unlike a registered invoice, is a transient
+            // bot-owned screen. Acknowledged replacement owns the NEW entry.
+            $message=$prompt>0?\AchBot\Telegram\Conversation\replaceTransient($actor,$prompt,$body,$keys):
+                \AchBot\Telegram\Conversation\acknowledgedMessage(sendMessage($body,$keys,'HTML',$actor),$actor);
+            if ($eligible && $message!==null && !achbotPayUxRegister($db,$payId,$actor,$message,'recovery'))
+                error_log('achbot_receipt_cancel_recovery_registration_deferred pay_id='.$payId);
+            if ($eligible) sendMessage(achbotCurrentMessage('reached_main_menu'),getMainKeys(),'HTML',$actor);
+        } catch (Throwable $error) {
+            error_log('achbot_receipt_cancel_presentation_deferred pay_id='.$payId.' class='.get_class($error));
+        }
+        // Retain exact targets for the existing bounded projection sweep.
+        achbotPayUxSyncMessages($db,$payId);
+        return true;
+    },false);
+    if (!$done) alert(achbotMessage('payment.checkout.alert.1a885aaca4'),true);
+    return $done;
+}
+
+/** Explicit navigation may abandon an active editor, or the invoice's
+ * own Cancel. Return null for ordinary navigation on retained evidence.
+ * A stale payment-specific button cannot clear an unrelated editor. */
+function achbotReceiptCancelNavigation(mysqli $db,int $actor,array $cached,$update,?string $paymentHash=null): ?bool {
+    try { return achbotReceiptCancelNavigationChecked($db,$actor,$cached,$update,$paymentHash); }
+    catch (Throwable $error) {
+        error_log('achbot_receipt_cancel_navigation_deferred actor='.$actor.' class='.get_class($error));
+        return false;
+    }
+}
+function achbotReceiptCancelNavigationChecked(mysqli $db,int $actor,array $cached,$update,?string $paymentHash): ?bool {
+    $receipt=achbotReceiptStep((string)($cached['step']??''));
+    $pay=null;$source=null;$ref=null;
+    if ($paymentHash!==null) {
+        if ($receipt && $receipt['hash']!==$paymentHash) return false;
+        $pay=achbotPayUxOwnedReference($db,$paymentHash,$actor);
+        if (!$pay) return $receipt?false:null;
+        $source=\AchBot\Telegram\Conversation\source($update,$actor,true);
+        if (!$source) return false;
+        $ref=achbotPayUxRef($db,(int)$pay['id'],$actor,$source->message_id);
+        if (achbotPayUxReceiptCancelled($db,(int)$pay['id']) &&
+            (!$ref || in_array($ref['purpose'],['cancelled','cancel_keys'],true))) return false;
+    }
+    if ($receipt) {
+        $pay=$pay??achbotPayUxOwnedReference($db,$receipt['hash'],$actor);
+        if (!$pay) return false;
+        return achbotReceiptCancel($db,(int)$pay['id'],$actor,$cached,$update);
+    }
+    if ($paymentHash===null || !$pay || !$source) return null;
+    if ($ref && ($ref['purpose']!=='invoice' || $ref['retired_reason']!==null)) return null;
+    if (!$ref) {
+        if (!\AchBot\Telegram\Conversation\verifiedCallback($update,$actor,$source->message_id)) return null;
+        $receiptAction=false;
+        foreach ($source->reply_markup->inline_keyboard??[] as $row) foreach ($row as $button) {
+            if (($button->callback_data??null)==='ps_'.$paymentHash) return null;
+            if (($button->callback_data??null)==='rs_'.$paymentHash) $receiptAction=true;
+        }
+        if (!$receiptAction) return null;
+    }
+    $facts=achbotPayUxProjectionSource($db,(int)$pay['id']);
+    if (!$facts || !$facts[1] || !empty($facts[0]['projection_unknown']) ||
+        !achbotManualReceiptEligible($facts[0],$facts[1],(string)$facts[1]['provider'])) return null;
+    if (achbotPayUxReceiptCancelled($db,(int)$pay['id'])) return false;
+    return achbotReceiptCancel($db,(int)$pay['id'],$actor,$cached,$update,$source->message_id);
+}
+
 /** Issue once through the financial coordinator, then convert the positively
  * identified selector in place. Replays reconcile the same invoice instead
  * of issuing another Telegram send. */

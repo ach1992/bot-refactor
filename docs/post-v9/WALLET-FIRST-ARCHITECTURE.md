@@ -478,6 +478,16 @@ unrelated conversation before admission. Old subject-specific callbacks are not
 accepted. Existing actionable receipt buttons must be reprojected or reopened
 through the current operator inbox during installed reconciliation.
 
+Manual receipt cancellation retires the exact owner's issued instruction and
+status controls under the current editor/invoice transaction and payment lease.
+Cancelled message references remain tombstones even when Telegram deletes them;
+the existing bounded projector removes obsolete instructions or disables their
+keyboards without reviving them. Cancellation is not a refund, rejection or
+financial settlement. A separate, current-generation previous-payment review
+action can admit genuine original payment evidence; old receipt and status
+callbacks cannot reopen the cancelled interaction. Already-admitted receipt
+records and independent actual money settlement remain authoritative.
+
 No legacy compatibility executor or old callback replay. Only current
 fresh-schema journals and registered adapters authorize effects. The
 canonical current schema are described in [fresh installation](FRESH-INSTALL.md).

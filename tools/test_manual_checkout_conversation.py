@@ -111,11 +111,29 @@ def main():
         r=run(callback='rc_'+h,message_id=204)
         assert r['user']['step']==step and not any(e[0] in ('send','edit','delete') for e in r['events']),r
         cases.append('chronological_evidence_feedback_exact_ack_retires_only_previous_prompt')
+        # The cancelled interaction and every old instruction are fenced.
+        sql(f"INSERT INTO payment_message_refs(pay_row_id,chat_id,message_id,purpose) VALUES ({pid},2001,206,'status')")
+        original=sql(f"SELECT checkout_url,wallet_invoice_sha256,invoice_expires_at,receipt_started_at FROM payment_attempts WHERE pay_row_id={pid}")
         r=run(callback='rc_'+h,message_id=208)
-        assert r['user']['step']=='none',r
+        assert r['user']['step']=='none' and ['delete',201,2001] in r['events'] and ['delete',206,2001] in r['events'],r
         assert sql(f"SELECT state FROM pays WHERE id={pid}")=='pending'
+        assert sql(f"SELECT checkout_url,wallet_invoice_sha256,invoice_expires_at,receipt_started_at FROM payment_attempts WHERE pay_row_id={pid}")==original
+        recovery=next(cb for cb in callbacks(r) if cb.startswith('rv_'))
+        notice=next(e for e in r['events'] if e[0]=='edit' and recovery in (e[2] or ''))
+        assert [b['callback_data'] for row in json.loads(notice[2])['inline_keyboard'] for b in row]==[recovery]
+        assert any(e[0]=='send' and 'increaseMyWallet' in (e[2] or '') and recovery not in (e[2] or '') for e in r['events']),r
+
+        assert sql(f"SELECT COUNT(*) FROM payment_message_refs WHERE pay_row_id={pid} AND purpose='cancelled' AND retired_reason='cancelled'")=='2'
+        for mid in (201,206,299):
+            stale=run(callback='rs_'+h,message_id=mid,sent_id=209)
+            assert stale['user']['step']=='none' and not any(e[0]=='send' for e in stale['events']),stale
+        stale=run('payment_status',callback='ps_'+h,message_id=206)
+        assert not any(e[0] in ('send','edit') for e in stale['events']),stale
+        assert not run('projection',pay=int(pid))['events'][0][1]
+        assert run(photo='late-unsubmitted',message_id=209)['user']['step']=='none'
         cases.append('prompt_reuse_and_exact_cancel_no_financial_cancellation')
-        r=run(callback='rs_'+h,message_id=201,sent_id=209)
+        cases.append('cancelled_invoice_all_refs_stale_and_unknown_callbacks_fenced')
+        r=run(callback=recovery,message_id=208,sent_id=209)
         assert r['user']['step'].endswith(':209'),r
         r=run(photo='fixture-photo',message_id=210,sent_id=215)
         assert r['user']['step']=='none' and any(e[0]=='photo' and e[4]==9001 for e in r['events']),r
@@ -145,9 +163,9 @@ def main():
         sql(f"UPDATE payment_attempts SET evidence_state=NULL WHERE id={aid}")
         cases.append('staff_monitoring_actions_and_original_evidence_negative_fence')
 
-        assert ['delete',201,2001] in r['events'],r
+        assert ['delete',208,2001] in r['events'],r
         assert sql(f"SELECT purpose FROM payment_message_refs WHERE pay_row_id={pid} AND message_id=215")=='receipt_view'
-        assert sql(f"SELECT retired_reason FROM payment_message_refs WHERE pay_row_id={pid} AND message_id=201")=='receipt_replaced'
+        assert sql(f"SELECT retired_reason FROM payment_message_refs WHERE pay_row_id={pid} AND message_id=201")=='cancelled'
         assert not any(e[0]=='edit' and e[4]==215 for e in r['events']),r
         current=run('payment_status',callback='ps_'+h,message_id=215,update_id=2000)
         assert not any(e[0] in ('edit','send') for e in current['events']),current
@@ -365,6 +383,77 @@ def main():
         cases.append('navigation_orders_after_concurrent_browser_admission')
 
 
+        # Failure modes and races on an actual issued top-up with
+        # independent actors; no fixture rewrites of financial state.
+        def new_invoice(actor,mid):
+            sql(f"INSERT INTO users(userid,name,username,refcode,wallet,date,first_start) VALUES ({actor},'Fixture','fixture','0',0,'1700000000',1)")
+            sql(f"UPDATE users SET step='achbotWalletTopup:amount:{mid}:81:{int(time.time())}' WHERE userid={actor}")
+            r=run('topup',actor=actor,sent_id=mid,update_id=mid+1)
+            assert ['topup','created'] in r['events'],r
+            pid,h=sql(f"SELECT id,hash_id FROM pays WHERE user_id={actor}").split('	')
+            r=run(actor=actor,callback='pm_b_'+h,message_id=mid)
+            assert 'rs_'+h in callbacks(r),r
+            return pid,h
+        pid,h=new_invoice(3001,701)
+        r=run('shortcut',actor=3001,callback='ph_'+h,message_id=701,sent_id=702,record_delete=True)
+        assert r['user']['step']=='none' and ['delete',701,3001] in r['events'] and any(cb.startswith('rv_') for cb in callbacks(r)),r
+        assert not any(e[0]=='send' for e in run(actor=3001,callback='rs_'+h,message_id=701)['events'])
+        cases.append('invoice_cancel_before_receipt_entry_fences_old_controls')
+
+        pid,h=new_invoice(3002,711)
+        r=run(actor=3002,callback='rs_'+h,message_id=711,sent_id=712)
+        limit={'ok':False,'error_code':429,'description':'Too Many Requests','parameters':{'retry_after':90}}
+        r=run(actor=3002,callback='rc_'+h,message_id=712,delete_result=limit)
+        assert r['user']['step']=='none' and ['delete',711,3002] in r['events'],r
+        assert sql(f"SELECT CONCAT(purpose,':',retired_reason IS NULL) FROM payment_message_refs WHERE pay_row_id={pid} AND message_id=711")=='cancelled:1'
+        assert int(sql(f"SELECT TIMESTAMPDIFF(SECOND,NOW(6),updated_at) FROM payment_message_refs WHERE pay_row_id={pid} AND message_id=711"))>=85
+        r=run(actor=3002,callback='rs_'+h,message_id=711)
+        assert r['user']['step']=='none' and not any(e[0] in ('send','delete','edit','markup') for e in r['events']),r
+        sql(f"UPDATE payment_message_refs SET updated_at=NOW(6)-INTERVAL 1 SECOND WHERE pay_row_id={pid} AND message_id=711")
+        r=run('projection',actor=3002,pay=int(pid),delete_result=None,markup_result=None,record_delete=True)
+        assert ['delete',711,3002] in r['events'] and ['markup',711,'{"inline_keyboard":[]}'] in r['events'],r
+        assert sql(f"SELECT retired_reason IS NULL FROM payment_message_refs WHERE pay_row_id={pid} AND message_id=711")=='1'
+        sql(f"UPDATE payment_message_refs SET updated_at=NOW(6)-INTERVAL 1 SECOND WHERE pay_row_id={pid} AND message_id=711")
+        r=run('projection',actor=3002,pay=int(pid),delete_result={'ok':False,'error_code':400,'description':"Bad Request: message can't be deleted"},record_delete=True)
+        assert any(e[0]=='markup' and e[1]==711 for e in r['events']),r
+        assert sql(f"SELECT retired_reason FROM payment_message_refs WHERE pay_row_id={pid} AND message_id=711")=='cancelled'
+        cases.append('cancel_delete_rate_limit_and_unknown_markup_retry_never_revive')
+
+        pid,h=new_invoice(3003,721)
+        run(actor=3003,callback='rs_'+h,message_id=721,sent_id=722)
+        r=run(actor=3003,callback='rc_'+h,message_id=722,edit_result=None)
+        old_recovery=next(cb for cb in callbacks(r) if cb.startswith('rv_'))
+        assert r['user']['step']=='none' and sql(f"SELECT COUNT(*) FROM payment_message_refs WHERE pay_row_id={pid} AND purpose='recovery'")=='0'
+        assert run(actor=3003,callback=old_recovery,message_id=722,unproven_button=True)['user']['step']=='none'
+        r=run(actor=3003,callback=old_recovery,message_id=722,sent_id=723)
+        assert r['user']['step'].endswith(':723'),r
+        r=run(actor=3003,callback='rc_'+h,message_id=723)
+        fresh=next(cb for cb in callbacks(r) if cb.startswith('rv_'))
+        assert fresh!=old_recovery
+        assert run(actor=3003,callback=old_recovery,message_id=722)['user']['step']=='none'
+        assert run(actor=3003,callback=old_recovery,message_id=725)['user']['step']=='none'
+        sql("UPDATE users SET step='someNewEditor' WHERE userid=3003")
+        assert run('shortcut',actor=3003,callback='ph_'+h,message_id=721)['user']['step']=='someNewEditor'
+        cases.append('cancel_recovery_unknown_ack_current_generation_and_stale_home_fenced')
+
+        pid,h=new_invoice(3004,731)
+        run(actor=3004,callback='rs_'+h,message_id=731,sent_id=732)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            a=pool.submit(run,actor=3004,callback='rc_'+h,message_id=732,update_id=801)
+            b=pool.submit(run,actor=3004,photo='race-original-photo',message_id=733,sent_id=734,update_id=802)
+            raced=[a.result(),b.result()]
+        actual=sql(f"SELECT state FROM pays WHERE id={pid}")
+        assert actual in ('pending','have_sent'),raced
+        marker=sql(f"SELECT COUNT(*) FROM payment_message_refs WHERE pay_row_id={pid} AND purpose='cancelled'")
+        if actual=='pending':
+            assert marker=='1' and sql(f"SELECT stage FROM payment_attempts WHERE pay_row_id={pid}")=='pending'
+            assert sql(f"SELECT COUNT(*) FROM payment_followup_intents WHERE pay_row_id={pid}")== '0'
+        else:
+            assert marker=='0' and sql(f"SELECT stage FROM payment_attempts WHERE pay_row_id={pid}")=='review'
+            assert sql(f"SELECT COUNT(*) FROM payment_followup_intents WHERE pay_row_id={pid} AND stage='receipt_admitted'")!='0'
+        assert sql("SELECT step FROM users WHERE userid=3004")=='none'
+        assert sql("SELECT COUNT(*) FROM wallet_entries WHERE userid=3004")=='0'
+        cases.append('cancel_and_original_receipt_admission_race_preserves_committed_winner')
     result={'complete':True,'status':'PASS','cases':len(cases),'scenarios':cases,'production_mutations':0,'external_requests':0}
     if args.report:args.report.write_text(json.dumps(result))
     print(json.dumps(result))
