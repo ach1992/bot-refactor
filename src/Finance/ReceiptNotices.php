@@ -10,7 +10,7 @@ require_once __DIR__.'/FollowupOutbox.php';
  * No staff/customer transport result is a financial admission prerequisite. */
 function achbotManualAdmitReceipt(mysqli $db,array $original,string $method,int $actor,
     string $evidence,string $caption,string $keys,
-    ?string $expectedMode=null,?string $expectedStep=null,?array $screen=null): bool {
+    ?string $expectedMode=null,?string $expectedStep=null,?array $screen=null,$update=null): bool {
     $id=(int)$original['id'];
     $opened=false;
     try {
@@ -24,8 +24,9 @@ function achbotManualAdmitReceipt(mysqli $db,array $original,string $method,int 
             !achbotManualReceiptEligible($pay,$a,$method))
             throw new DomainException('receipt_admission_stale');
         if ($expectedStep!==null) {
-            $current=achbotProviderRow($db,'SELECT step FROM users WHERE userid=? FOR UPDATE','i',[$actor]);
-            if (($current['step']??null)!==$expectedStep)
+            $current=achbotProviderRow($db,'SELECT step,temp FROM users WHERE userid=? FOR UPDATE','i',[$actor]);
+            if (($current['step']??null)!==$expectedStep ||
+                ($update!==null && !\AchBot\Telegram\Conversation\editorAcceptsUpdate($current,$actor,$update)))
                 throw new DomainException('receipt_admission_step_changed');
         }
         $typed=achbotManualTypedGiftAttempt($a);

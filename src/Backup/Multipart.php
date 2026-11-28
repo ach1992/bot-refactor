@@ -79,10 +79,19 @@ function writeMultipartManifest(string $dir,array $state): void {
         !rename($tmp,$path)) throw new \RuntimeException('backup_multipart_checkpoint_failed');
 }
 
+final class InvalidMultipartManifest extends \RuntimeException {}
+
 function readMultipartManifest(string $dir): array {
     if (!privateMultipartDirectory($dir) || !privateMultipartFile($dir.'/manifest.json'))
         throw new \RuntimeException('backup_multipart_manifest_unsafe');
-    $state=json_decode(file_get_contents($dir.'/manifest.json'),true,32,JSON_THROW_ON_ERROR);
+    $path=$dir.'/manifest.json';
+    $size=filesize($path);
+    $raw=@file_get_contents($path);
+    clearstatcache(true,$path);
+    if ($raw===false || $size===false || strlen($raw)!==$size || filesize($path)!==$size)
+        throw new \RuntimeException('backup_multipart_manifest_read_failed');
+    try {$state=json_decode($raw,true,32,JSON_THROW_ON_ERROR);}
+    catch (\JsonException $e) {throw new InvalidMultipartManifest('backup_multipart_manifest_invalid');}
     $hex=static fn($v)=>is_string($v) && preg_match('/\A[a-f0-9]{64}\z/D',$v)===1;
     if (!is_array($state) || ($state['version']??null)!==1 ||
         !is_string($state['id']??null) || !preg_match('/\A[a-f0-9]{24}\z/D',$state['id']) ||
@@ -93,9 +102,9 @@ function readMultipartManifest(string $dir): array {
         !array_is_list($state['digests']) || count($state['digests'])!==intdiv($state['bytes']-1,$state['part_bytes'])+1 ||
         !$hex($state['sha256']??null) || !is_int($state['next']??null) || $state['next']<0 ||
         $state['next']>count($state['digests']))
-        throw new \RuntimeException('backup_multipart_manifest_invalid');
+        throw new InvalidMultipartManifest('backup_multipart_manifest_invalid');
     foreach ($state['digests'] as $hash) if (!$hex($hash))
-        throw new \RuntimeException('backup_multipart_digest_invalid');
+        throw new InvalidMultipartManifest('backup_multipart_digest_invalid');
     return $state;
 }
 
@@ -203,7 +212,14 @@ function resumeMultipart(string $dir,callable $deliver,$channelId): bool|array|n
         if (!removeMultipart($dir)) throw new \RuntimeException('backup_multipart_stage_cleanup_failed');
         return null;
     }
-    $state=readMultipartManifest($dir);
+    try {$state=readMultipartManifest($dir);}
+    catch (InvalidMultipartManifest $error) {
+        // No reliable progress remains. Retire only the verified owned
+        // spool; never guess an ACK or mix parts with a new backup ID.
+        if (!removeMultipart($dir)) throw new \RuntimeException('backup_multipart_manifest_cleanup_failed');
+        reportFailure($error->getMessage());
+        return null;
+    }
     if ($state['recipient']!==(string)$channelId) {
         // Never send an older recipient's pending snapshot to a new channel.
         if (!removeMultipart($dir)) throw new \RuntimeException('backup_multipart_recipient_cleanup_failed');

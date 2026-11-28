@@ -775,7 +775,10 @@ def main():
         route=w/'current-cancel-routes.php';route.write_text(CONVERSATION_DRIVER.replace('Synthetic_Current_Routes_2026','owned_receipt_projection_secret_2026'))
         sql(w,e,"DELETE FROM setting WHERE type IN ('BOT_STATES','PAYMENT_KEYS'); INSERT INTO setting(type,value) VALUES ('BOT_STATES','{}'),('PAYMENT_KEYS','{}')")
         cancel_label=subprocess.check_output(['php','-r',"require 'messages/loader.php';echo achbotMessage('legacy_buttons.cancel');"],cwd=ROOT,text=True)
+        from itertools import count as sequence_counter
+        update_ids=sequence_counter(100001)
         def route_call(actor,op='manual_checkout',**kw):
+            kw.setdefault('update_id',next(update_ids))
             command=['php','-d','allow_url_fopen=0','-d','disable_functions=curl_exec,fsockopen,pfsockopen,stream_socket_client,mail,exec,shell_exec,system,passthru,popen,proc_open',
                 str(route),str(ROOT),str(w/'mysql.sock'),DB,json.dumps(dict(op=op,actor=actor,record_delete=True,**kw))]
             child=subprocess.run(command,env=e,capture_output=True,text=True,timeout=20)
@@ -819,6 +822,25 @@ def main():
                 assert original==sql(w,e,f"SELECT state,checkout_operation_id FROM pays WHERE id={pid}")+sql(w,e,f"SELECT stage,checkout_url,wallet_invoice_sha256,receipt_started_at,invoice_expires_at FROM payment_attempts WHERE pay_row_id={pid}")
                 assert count(w,e,'wallet_entries',f"userid={actor}")==0
                 cases.append(f'cancel_receipt_{mode}_{method}_{int(api)}_actual_route')
+        # R1: delayed typed API gift evidence cannot enter a new editor,
+        # even when Telegram did not acknowledge that editor's prompt.
+        actor=9790;h='delayed-typed-gift'
+        sql(w,e,f"INSERT INTO users(userid,name,username,refcode,date,first_start) VALUES ({actor},'Fixture','fixture','0','1700000000',1)")
+        pid=quote(h,'gift_card',actor,api=True)
+        assert run(w,e,dict(action='track',id=pid,chat_id=actor,message_id=7201,purpose='invoice'))['result'] is True
+        opened=route_call(actor,callback='rs_'+h,message_id=7201,sent_id=7202,update_id=3700001)
+        closed=route_call(actor,callback='rcg_'+opened['user']['step'].split(':')[2],message_id=7202,update_id=3700003)
+        rv=next(cb for cb in route_buttons(closed) if cb.startswith('rv_'))
+        recovered=route_call(actor,callback=rv,message_id=7202,send_result=None,update_id=3700004)
+        assert recovered['user']['step'].endswith(':0') and recovered['user']['step'].split(':')[3]=='3700004',recovered
+        facts=sql(w,e,f"SELECT * FROM payment_attempts WHERE pay_row_id={pid}")
+        stale=route_call(actor,text='AG2-FIXTURE-'+'A'*84,message_id=7203,update_id=3700002)
+        assert stale['user']['step']==recovered['user']['step'],stale
+        assert not any(ev[0] in ('send','edit','delete') for ev in stale['events']),stale
+        assert facts==sql(w,e,f"SELECT * FROM payment_attempts WHERE pay_row_id={pid}")
+        assert count(w,e,'payment_followup_intents',f"pay_row_id={pid}")==0
+        assert count(w,e,'wallet_entries',f"userid={actor}")==0
+        cases.append('delayed_typed_gift_unknown_ack_new_generation_fenced')
     result={'complete':True,'cases':len(cases),'scenarios':cases,
             'source_real_php':True,'original_schema_unchanged':True,
             'production_mutations':0,'external_provider_requests':0}

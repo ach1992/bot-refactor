@@ -63,8 +63,23 @@ if (preg_match('/\A(pm_([bg])|rs|rv|rc|dc)_([A-Za-z0-9_-]{1,50})\z/D',$action,$m
                 if ($recovery && !$ref && \AchBot\Telegram\Conversation\verifiedCallback($update,$actor,(int)$message_id) &&
                     achbotPayUxRegister($connection,(int)$pay['id'],$actor,(int)$message_id,'recovery'))
                     $ref=achbotPayUxRef($connection,(int)$pay['id'],$actor,(int)$message_id);
+                if ($recovery && $ref && $ref['purpose']==='recover_edit' && $ref['retired_reason']===null &&
+                    \AchBot\Telegram\Conversation\verifiedCallback($update,$actor,(int)$message_id)) {
+                    $s=achbotProviderStatement($connection,"UPDATE payment_message_refs SET purpose='recovery',synced_digest=NULL
+                        WHERE id=? AND purpose='recover_edit' AND retired_reason IS NULL",'i',[(int)$ref['id']]);$s->close();
+                    $ref=achbotPayUxRef($connection,(int)$pay['id'],$actor,(int)$message_id);
+                }
                 if (!$ref || $ref['retired_reason']!==null ||
                     !in_array($ref['purpose'],$recovery?['recovery']:['invoice','status','receipt'],true)) return;
+                if ($recovery) {
+                    // A previous-payment review is deliberate. It cannot
+                    // replace an unrelated active editor; the current marker
+                    // records each consumed authenticated recovery update.
+                    $previous=achbotReceiptStep($receiptStep);
+                    if (!in_array($receiptStep,['','none'],true) && ($previous['hash']??null)!==$pay['hash_id']) return;
+                    $event=$update->update_id??null;
+                    if (!is_int($event) || !achbotPayUxClaimRecoveryRequest($connection,$marker,$event)) return;
+                }
                 achbotReceiptOpenPrompt($connection,$pay,$actor,$receiptStep,$update);
             });
         } elseif ($manual[1]==='rc') {
@@ -77,12 +92,13 @@ if (preg_match('/\A(pm_([bg])|rs|rv|rc|dc)_([A-Za-z0-9_-]{1,50})\z/D',$action,$m
             // Even an unknown edit response cannot let Cron rewrite Home.
             $done=achbotPayUxWithLease($connection,(int)$pay['id'],static function() use ($connection,$pay,$actor,$message_id,$update,$receipt,$receiptStep,$hash): bool {
                 $ref=achbotPayUxSelectorRef($connection,(int)$pay['id'],$actor,(int)$message_id,$update);
-                if (!$ref || !achbotPayUxRetireNavigation($connection,$ref)) return false;
+                if (!$ref || !achbotPayUxCancelDraft($connection,$ref)) return false;
                 $body=achbotMessage('legacy_messages.operation_canceled')."\n\n".achbotCurrentMessage('reached_main_menu');
                 \AchBot\Telegram\Conversation\replaceTransient($actor,(int)$message_id,$body,getMainKeys());
-                if (($receipt['hash']??null)===$hash && achbotReceiptStepChange($connection,$actor,$receiptStep,'none') &&
+                if (($receipt['hash']??null)===$hash && achbotReceiptStepChange($connection,$actor,$receiptStep,'none',$update) &&
                     $receipt['prompt']>0 && $receipt['prompt']!==(int)$message_id)
                     delMessage($receipt['prompt'],$actor);
+                achbotPayUxSyncMessages($connection,(int)$pay['id']);
                 return true;
             },false);
             if ($done) answerCallbackQuery($callbackId);

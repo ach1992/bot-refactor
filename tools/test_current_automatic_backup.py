@@ -19,6 +19,33 @@ DB=owned.DBS[0]
 PASSWORD='synthetic_backup_\\_"_!#;%'
 USER='fixture_backup'
 DRIVER=r'''<?php
+namespace AchBot\Backup\Database {
+    function file_get_contents($path,...$args) {
+        $fault=getenv('FIXTURE_FAULT');
+        if (basename($path)==='manifest.json' && $fault==='manifest_read') return false;
+        $data=\file_get_contents($path,...$args);
+        return basename($path)==='manifest.json' && $fault==='manifest_short' && is_string($data)?substr($data,0,-1):$data;
+    }
+    function file_put_contents($path,...$args) {
+        if (getenv('FIXTURE_FAULT')==='checkpoint_write' && basename($path)==='manifest.tmp' &&
+            is_file(dirname($path).'/manifest.json')) return false;
+        return \file_put_contents($path,...$args);
+    }
+    function rename($from,$to,...$args) {
+        if (getenv('FIXTURE_FAULT')==='checkpoint_rename' && basename($from)==='manifest.tmp' &&
+            basename($to)==='manifest.json' && is_file($to)) return false;
+        return \rename($from,$to,...$args);
+    }
+    function stream_copy_to_stream($from,$to,...$args) {
+        if (getenv('FIXTURE_FAULT')==='part_write') return false;
+        return \stream_copy_to_stream($from,$to,...$args);
+    }
+    function hash_file($algo,$path,...$args) {
+        if (getenv('FIXTURE_FAULT')==='part_read' && str_contains(basename($path),'.zip.part')) return false;
+        return \hash_file($algo,$path,...$args);
+    }
+}
+namespace {
 require $argv[1].'/src/Backup/Database.php';
 use AchBot\Backup\Database as Backup;
 $app=$argv[2];$mode=$argv[3];$archive=$argv[4];
@@ -67,6 +94,7 @@ if ($mode==='delivery_failure' || $mode==='invalid_dump') {
 $report=['result'=>$result,'attempts'=>$attempts,'deliveries'=>$deliveries];
 if (str_starts_with($mode,'multipart')) $report['parts']=$parts;
 echo json_encode($report,JSON_THROW_ON_ERROR);
+}
 '''
 
 def main():
@@ -119,17 +147,17 @@ sys.stdout.buffer.write(raw)
             sql("DELETE FROM setting WHERE type='LAST_BACKUP_TIME'")
             if value is not None:sql("INSERT INTO setting(type,value) VALUES('LAST_BACKUP_TIME','"+str(value)+"')")
         def timestamp():return sql("SELECT value FROM setting WHERE type='LAST_BACKUP_TIME'")
-        def invoke(app,mode='success',dump='real',source=ROOT,part_limit=None,recipient='fixture-channel'):
+        def invoke(app,mode='success',dump='real',source=ROOT,part_limit=None,recipient='fixture-channel',fault=''):
             multipart=mode.startswith('multipart')
             archive=work/(app.name+('-parts' if multipart else '.zip'))
             if not multipart:archive.unlink(missing_ok=True)
             cmd=['php',str(driver),str(source),str(app),mode,str(archive)]
             child_env={**e,'ACHBOT_MYSQLDUMP_BIN':real if dump=='real' else str(fake),
-                'FIXTURE_DUMP_MODE':dump,'FIXTURE_CHANNEL':recipient}
+                'FIXTURE_DUMP_MODE':dump,'FIXTURE_CHANNEL':recipient,'FIXTURE_FAULT':fault}
             child_env.pop('ACHBOT_BACKUP_PART_BYTES',None)
             if part_limit is not None:child_env['ACHBOT_BACKUP_PART_BYTES']=str(part_limit)
             result=subprocess.run(cmd,env=child_env,cwd=app,capture_output=True,text=True,timeout=45)
-            assert result.returncode==0 and PASSWORD not in result.stderr and 'fixture archive/privacy contract failed' not in result.stderr,(mode,dump,result.returncode,result.stderr[-600:])
+            assert result.returncode==0 and PASSWORD not in result.stderr and 'PRIVATE_MANIFEST_SENTINEL' not in result.stderr and 'fixture archive/privacy contract failed' not in result.stderr,(mode,dump,result.returncode,result.stderr[-600:])
             assert not list(temp.glob('achbot-backup-[0-9a-f]*')), 'private SQL/ZIP/credential residue'
             return json.loads(result.stdout),archive
         def app(name):
@@ -202,8 +230,8 @@ sys.stdout.buffer.write(raw)
             assert all(p.stat().st_mode&0o777==0o600 for p in pending.iterdir())
             assert {p.name for p in pending.iterdir()}=={'archive.zip','manifest.json'}
             return json.loads((pending/'manifest.json').read_text())
-        def multipart_call(application,mode='multipart_success',recipient='@fixture-channel',dump='real'):
-            return invoke(application,mode,dump,part_limit=2048,recipient=recipient)
+        def multipart_call(application,mode='multipart_success',recipient='@fixture-channel',dump='real',fault=''):
+            return invoke(application,mode,dump,part_limit=2048,recipient=recipient,fault=fault)
         prior=int(time.time())-60;due(prior)
         large=app('multipart-resume')
         first,parts=multipart_call(large)
@@ -297,6 +325,84 @@ sys.stdout.buffer.write(raw)
         assert not rejected['result'] and rejected['deliveries']==0 and (outside/'sentinel').read_text()=='preserve'
         pending.unlink()
         checks.append('multipart_unsafe_spool_rejected_without_outside_mutation')
+        # R4: the actual scheduler must retire only confirmed-invalid owned
+        # checkpoints, preserve uncertain I/O, and complete a verified new or
+        # resumed snapshot without advancing the due timestamp prematurely.
+        def finish_snapshot(application,part_dir,state,result):
+            while not result['result']:
+                assert timestamp()==str(prior)
+                release_cooldown(application)
+                result,_=multipart_call(application,dump='failure')
+                assert result['deliveries']==1,result
+            assert int(timestamp())>time.time() and not spool(application).exists()
+            names=sorted(p for p in part_dir.iterdir() if state['id'] in p.name)
+            assert len(names)==len(state['digests'])
+            assert [hashlib.sha256(p.read_bytes()).hexdigest() for p in names]==state['digests']
+            restored=work/(application.name+'-restored.zip')
+            restored.write_bytes(b''.join(p.read_bytes() for p in names))
+            assert hashlib.sha256(restored.read_bytes()).hexdigest()==state['sha256']
+            check_archive(restored)
+
+        for fault in ('invalid_json','invalid_structure','invalid_progress'):
+            due(prior);application=app('manifest-'+fault)
+            first,parts=multipart_call(application);old=manifest(application)
+            pending=spool(application);checkpoint=pending/'manifest.json'
+            if fault=='invalid_json':
+                checkpoint.write_text('{"private":"PRIVATE_MANIFEST_SENTINEL"')
+            elif fault=='invalid_structure':
+                checkpoint.write_text(json.dumps({**old,'digests':['PRIVATE_MANIFEST_SENTINEL']}))
+            else:
+                checkpoint.write_text(json.dumps({**old,'next':len(old['digests'])+1}))
+            release_cooldown(application)
+            rejected,_=multipart_call(application,dump='failure')
+            assert rejected['deliveries']==0 and not rejected['result'] and timestamp()==str(prior),rejected
+            assert not pending.exists()
+            release_cooldown(application)
+            fresh,_=multipart_call(application);new=manifest(application)
+            assert new['id']!=old['id'] and new['next']==1 and fresh['deliveries']==1
+            assert all(old['id'] not in part['name'] for part in fresh['parts'])
+            finish_snapshot(application,parts,new,fresh)
+            checks.append('multipart_manifest_'+fault+'_rebuilds_and_completes')
+
+        for fault in ('manifest_read','manifest_short','checkpoint_write','checkpoint_rename','part_write','part_read'):
+            due(prior);application=app('fault-'+fault)
+            first,parts=multipart_call(application);state=manifest(application)
+            pending=spool(application);checkpoint=pending/'manifest.json'
+            original=checkpoint.read_bytes();original_archive=(pending/'archive.zip').read_bytes()
+            release_cooldown(application)
+            failed,_=multipart_call(application,dump='failure',fault=fault)
+            acknowledged_before_checkpoint=fault.startswith('checkpoint_')
+            assert not failed['result'] and failed['deliveries']==int(acknowledged_before_checkpoint),failed
+            assert timestamp()==str(prior) and checkpoint.read_bytes()==original
+            assert (pending/'archive.zip').read_bytes()==original_archive
+            assert not list(pending.glob('backup-*.zip.part*'))
+            release_cooldown(application)
+            resumed,_=multipart_call(application,dump='failure')
+            assert resumed['deliveries']==1
+            assert resumed['parts'][0]['sha256']==state['digests'][state['next']]
+            assert state['id'] in resumed['parts'][0]['name']
+            if acknowledged_before_checkpoint: assert failed['parts']==resumed['parts']
+            finish_snapshot(application,parts,state,resumed)
+            checks.append('multipart_'+fault+'_preserves_checkpoint_and_completes')
+
+        # Invalid content does not grant authority to delete an unknown child.
+        due(prior);application=app('manifest-unknown-child')
+        first,parts=multipart_call(application);old=manifest(application)
+        pending=spool(application);checkpoint=pending/'manifest.json'
+        checkpoint.write_text('{"private":"PRIVATE_MANIFEST_SENTINEL"')
+        sentinel=pending/'unowned.txt';sentinel.write_text('preserve');sentinel.chmod(0o600)
+        old_archive=(pending/'archive.zip').read_bytes()
+        release_cooldown(application)
+        rejected,_=multipart_call(application,dump='failure')
+        assert not rejected['result'] and rejected['deliveries']==0 and timestamp()==str(prior)
+        assert sentinel.read_text()=='preserve' and (pending/'archive.zip').read_bytes()==old_archive
+        assert checkpoint.read_text()=='{"private":"PRIVATE_MANIFEST_SENTINEL"'
+        sentinel.unlink() # authorized disposable fixture correction only
+        release_cooldown(application)
+        fresh,_=multipart_call(application);new=manifest(application)
+        assert new['id']!=old['id']
+        finish_snapshot(application,parts,new,fresh)
+        checks.append('multipart_invalid_manifest_unsafe_child_preserved_until_resolution')
         # Exercise actual default-sized parts, not merely a scaled limit.
         boundary=work/'boundary';boundary.mkdir(mode=0o700)
         payload=boundary/'fixture.dat'

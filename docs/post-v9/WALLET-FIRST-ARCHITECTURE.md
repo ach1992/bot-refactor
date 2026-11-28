@@ -487,6 +487,16 @@ financial settlement. A separate, current-generation previous-payment review
 action can admit genuine original payment evidence; old receipt and status
 callbacks cannot reopen the cancelled interaction. Already-admitted receipt
 records and independent actual money settlement remain authoritative.
+Receipt editors persist the authenticated opening update and time separately
+from the prompt acknowledgement. Delayed input and cancellation cannot consume
+a newer generation, and a previous-payment review consumes its current marker's
+update sequence without replacing an unrelated active editor. Failed recovery
+notice edits remain exact, restart-safe projection targets; a new ordinary
+Home action (including /start) can rediscover a missing notice after a failed
+or uncertain send. Cron does not blindly resend unknown sends. Explicit draft
+Cancel closes the entire still-unadmitted draft under its admission lock and
+fences duplicate selectors; ordinary catalogue Back retires only its own view.
+Previously admitted financial evidence is never invalidated by draft cancellation.
 
 No legacy compatibility executor or old callback replay. Only current
 fresh-schema journals and registered adapters authorize effects. The

@@ -87,11 +87,22 @@ function referralSettingEditor(string $step): ?array {
     if (preg_match('/^(editInviteAmount|editInviteBannerText)_([1-9][0-9]*)$/D',$step,$m)!==1) return null;
     return ['action'=>$m[1],'source'=>(int)$m[2]];
 }
+/** Current receipt steps carry the opening sequence independently of the
+ * prompt ACK. The installed four-field format remains readable. */
+function receiptEditor(string $step): ?array {
+    if (!preg_match('/\Areceipt:([A-Za-z0-9_-]{1,50}):([a-f0-9]{16}):(?:(\d+):(\d+):)?([0-9]+)\z/D',$step,$m)) return null;
+    return ['hash'=>$m[1],'generation'=>$m[2],'prompt'=>(int)$m[5],
+        'update'=>(int)$m[3],'opened_at'=>(int)$m[4]];
+}
+
 /** The editor generation records the authenticated opening update and its
  * local admission time. A delayed older update may see the NEW actor row,
  * so a row CAS alone does not establish input ownership. */
 function editorOpeningGeneration(array $cached): ?array {
     $step=(string)($cached['step']??'');
+    $receipt=receiptEditor($step);
+    if ($receipt && $receipt['update']>0 && $receipt['opened_at']>0)
+        return ['update'=>$receipt['update'],'opened_at'=>$receipt['opened_at']];
     if (!referralSettingEditor($step) && !preg_match('/\A(?:bc_edit_[1-9][0-9]*|s2a_msg_[1-9][0-9]*|s2a_title_(?:all|has|none|agents))\z/D',$step)) return null;
     if (preg_match('/^([1-9][0-9]*):([1-9][0-9]*)$/D',(string)($cached['temp']??''),$m)!==1)
         return null;

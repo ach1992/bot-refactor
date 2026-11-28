@@ -300,6 +300,8 @@ if (($isStart??false) || (!isset($update->callback_query) && ($text==='/start' |
             sendMessage($home,getMainKeys(),'HTML');
     }
 
+    if ($customerShortcut===null && !$paymentHome)
+        achbotPayUxRecoverMissingNotices($connection,$menuActor,$update);
     if ($customerShortcut!==null) {
         $userInfo['step']='none';$text='';
         $data=$customerShortcut==='buy'?'buySubscription':(!empty($userInfo['is_agent'])?'agentConfigsList':'mySubscriptions');

@@ -46,6 +46,8 @@ function achbotCheckoutPaymentKeyboard(string $mode,string $hash,int $amount,arr
 
 function achbotRenderCheckoutDraft(mysqli $db,array $view,string $botUrl,bool $offerDiscount,bool $discountRejectionAlreadyShown=false): bool {
     $pay=$view['pay'];$q=$view['quote'];$plan=$view['plan'];$mode=$view['mode'];
+    if (achbotPayUxReceiptCancelled($db,(int)$pay['id'])) return false;
+
     $hash_id=$pay['hash_id'];$actor=(int)$pay['user_id'];$amount=(int)$pay['price'];
     $renew=$mode==='renew';
     $price=$amount===0?($renew?achbotMessage('labels.free_price'):achbotMessage('labels.free_price')):

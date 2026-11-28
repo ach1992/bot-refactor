@@ -159,7 +159,14 @@ retry interval and Telegram retry_after respected. A backup is recorded
 successful only after all parts are acknowledged. An uncertain acknowledgement
 may cause a duplicate identical part; the same ID and file name identify it.
 A lost/corrupt archive or changed destination starts a new ID, never mixing
-snapshots. A slow upload may extend a Cron run and delay the next batch.
+snapshots. A confirmed malformed manifest or invalid checkpoint structure is
+retired with its verified owned spool, then a new backup ID is staged. An
+uncertain/short read or failed checkpoint write preserves the existing archive
+and last durable progress; after acknowledgement uncertainty the identical part
+may be repeated. Unknown children, symlinks or unsafe ownership block cleanup
+without deleting them. Inspect the private reason logs and resolve the specific
+ownership/path issue before retry; never manually advance the due timestamp.
+A slow upload may extend a Cron run and delay the next batch.
 The backup upload timeout defaults to 20 seconds plus one second per 512 KiB
 of transmitted file size (rounded up); `ACHBOT_BACKUP_UPLOAD_TIMEOUT_SECONDS`
 overrides it for slow hosts. Ordinary Telegram request timeouts are unchanged.
