@@ -89,8 +89,8 @@ def main():
             (5002,'zero','opening-zero','0',0,'0'),
             (5003,'debt','opening-debt','0',-100,'0');
             INSERT INTO wallet_entries(source_kind,source_ref,leg,user_row_id,userid,
-                delta_toman,balance_before,balance_after,actor_userid)
-            SELECT 'opening',CONCAT('fixture-opening:',userid),0,id,userid,wallet,0,wallet,9001
+                delta_toman,balance_before,balance_after,actor_userid,created_at)
+            SELECT 'opening',CAST(id AS CHAR),0,id,userid,wallet,0,wallet,0,UTC_TIMESTAMP(6)
             FROM users WHERE userid BETWEEN 5001 AND 5003;""")
         for mode in ('strict','off'):
             for user in (5001,5002,5003):
@@ -99,7 +99,7 @@ def main():
                 assert run([entry(user,'payment_credit',mode+':opening-credit:'+str(user),25)],mode)['ok']
                 assert balance(user)==previous+25
             assert sql("SELECT GROUP_CONCAT(delta_toman ORDER BY userid) FROM wallet_entries WHERE source_kind='opening'")=='100,0,-100'
-            cases.append('persisted_signed_openings_immutable_and_current_credit_'+mode)
+            cases.append(mode+'_persisted_signed_openings_immutable_and_current_credit')
         assert count()==9 and balance(1001)==50000
         for mode in ('strict','off'):
             prefix=mode+'-'
@@ -190,7 +190,7 @@ def main():
         assert sql('SELECT COUNT(*) FROM wallet_entries WHERE balance_after<>balance_before+delta_toman')=='0'
     report={'complete':True,'cases':len(cases),'native_php_mysqli':True,
             'owned_socket_only':True,'production_effects':0,
-            'cases_detail':cases}
+            'cases_detail':cases,'checks':cases}
     if args.report:
         args.report.write_text(json.dumps(report,indent=2)+'\n')
     print(json.dumps(report))
