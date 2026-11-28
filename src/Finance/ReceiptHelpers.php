@@ -541,9 +541,9 @@ function achbotManualReceiptKeyboard(array $pay,array $attempt): string {
     return inlineKeyboard([$row,[['text'=>achbotMessage('legacy_buttons.cancel'),
         'callback_data'=>$action['cancel']]]]);
 }
-function kbOnlyCancel(array $pay): string {
+function kbOnlyCancel(string $generation): string {
     return inlineKeyboard([[['text'=>achbotMessage('legacy_buttons.cancel'),
-        'callback_data'=>'rc_'.$pay['hash_id']]]]);
+        'callback_data'=>'rcg_'.$generation]]]);
 }
 
 function extractPhotoFileId($update): ?string {

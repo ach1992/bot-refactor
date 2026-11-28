@@ -130,7 +130,7 @@ if ($action==='expire') {
     $before=[
         'initial'=>json_decode(achbotManualReceiptKeyboard($pay,$attempt),true),
         'status'=>json_decode(achbotPayUxStatusKeyboard($hash,$pay,$attempt),true),
-        'cancel'=>json_decode(kbOnlyCancel($pay),true),
+        'cancel'=>json_decode(kbOnlyCancel("0123456789abcdef"),true),
         'prompt'=>achbotManualEvidencePrompt($connection,$pay,$method),
         'photo'=>achbotManualEvidenceInput($photo,$connection,$pay,$method),
         'code'=>achbotManualEvidenceInput($text,$connection,$pay,$method),
@@ -530,7 +530,7 @@ def main():
                 initial=result['initial']['inline_keyboard']
                 status=result['status']['inline_keyboard']
                 assert initial[0][0]==status[0][0]==expected,result
-                assert initial[-1][0]['callback_data']==cancel and result['cancel']['inline_keyboard'][0][0]['callback_data']=='rc_'+h,result
+                assert initial[-1][0]['callback_data']==cancel and result['cancel']['inline_keyboard'][0][0]['callback_data']=='rcg_0123456789abcdef',result
                 if method=='gift_card':
                     assert initial[0][1]['url']=='https://example.org/gift-card'
                 else:
@@ -796,14 +796,15 @@ def main():
                 for mid,purpose in ((7101,'invoice'),(7102,'status')):
                     assert run(w,e,dict(action='track',id=pid,chat_id=actor,message_id=mid,purpose=purpose))['result'] is True
                 opened=route_call(actor,callback='rs_'+h,message_id=7101,sent_id=7103)
-                assert opened['user']['step'].endswith(':7103') and 'rc_'+h in route_buttons(opened),(h,opened)
+                cancel_action='rcg_'+opened['user']['step'].split(':')[2]
+                assert opened['user']['step'].endswith(':7103') and cancel_action in route_buttons(opened),(h,opened)
                 original=sql(w,e,f"SELECT state,checkout_operation_id FROM pays WHERE id={pid}")+sql(w,e,f"SELECT stage,checkout_url,wallet_invoice_sha256,receipt_started_at,invoice_expires_at FROM payment_attempts WHERE pay_row_id={pid}")
                 # Exercise inline Cancel, typed Cancel, explicit invoice
                 # Cancel and navigation from the current editor.
                 if idx%4==0:
                     closed=route_call(actor,'cancel_idle',text=cancel_label,message_id=7104)
                 elif idx%4==1:
-                    closed=route_call(actor,callback='rc_'+h,message_id=7103)
+                    closed=route_call(actor,callback=cancel_action,message_id=7103)
                 elif idx%4==2:
                     closed=route_call(actor,'shortcut',callback='ph_'+h,message_id=7101)
                 else:

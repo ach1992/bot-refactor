@@ -167,7 +167,9 @@ function deliverMultipart(string $dir,array $state,callable $deliver,$channelId)
             stream_copy_to_stream($in,$out,$length)!==$length || !fflush($out))
             throw new \RuntimeException('backup_multipart_part_write_failed');
         fclose($out);$out=null;
-        if (hash_file('sha256',$part)!==$state['digests'][$next])
+        $actual=hash_file('sha256',$part);
+        if ($actual===false) throw new \RuntimeException('backup_multipart_part_hash_read_failed');
+        if ($actual!==$state['digests'][$next])
             throw new \RuntimeException('backup_multipart_part_integrity_failed');
         $caption=$state['caption']."\n".\achbotMessage('backup.database.multipart_part',[
             'id'=>$state['id'],'part'=>$next+1,'total'=>$total,'sha256'=>$state['sha256']]);
@@ -211,9 +213,10 @@ function resumeMultipart(string $dir,callable $deliver,$channelId): bool|array|n
     // A private archive removed by temporary-file cleanup or demonstrably
     // truncated cannot finish this ID. Rebuild instead of wedging every tick.
     $archive=$dir.'/archive.zip';
+    $archiveSize=privateMultipartFile($archive)?filesize($archive):false;
     if ($state['next']<count($state['digests']) &&
         ((!file_exists($archive) && !is_link($archive)) ||
-         (privateMultipartFile($archive) && filesize($archive)!==$state['bytes']))) {
+         ($archiveSize!==false && $archiveSize!==$state['bytes']))) {
         if (!removeMultipart($dir)) throw new \RuntimeException('backup_multipart_archive_cleanup_failed');
         reportFailure('multipart_archive_lost_or_truncated');
         return null;

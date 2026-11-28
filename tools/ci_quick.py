@@ -518,6 +518,7 @@ REQUIRED_SCENARIOS = {
         "cancel_delete_rate_limit_and_unknown_markup_retry_never_revive",
         "cancel_recovery_unknown_ack_current_generation_and_stale_home_fenced",
         "cancel_and_original_receipt_admission_race_preserves_committed_winner",
+        "cancel_current_generation_after_unknown_prompt_ack",
     ),
     "current_customer_routes": (
         "actual_public_content_namespace_exact_and_no_private_values",

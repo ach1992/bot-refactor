@@ -7,11 +7,28 @@ require_once __DIR__.'/../ManualCheckoutPresentation.php';
 $action=(string)($data??'');
 $receiptStep=(string)($userInfo['step']??'');
 $receipt=achbotReceiptStep($receiptStep);
-$reserved=preg_match('/\A(?:pm_|mc_|mcm_|rs_|rv_|rc_|dc_)/D',$action)===1;
+$reserved=preg_match('/\A(?:pm_|mc_|mcm_|rs_|rv_|rcg_|rc_|dc_)/D',$action)===1;
 if ($reserved) {
     $source=\AchBot\Telegram\Conversation\source($update??null,(int)$from_id,true);
     if (!$source || $source->message_id!==(int)$message_id ||
         ($update->callback_query->data??null)!==$action) return;
+}
+// Bind a newly sent prompt to its opening generation, including the
+// uncertain send-ACK case. Legacy installed buttons below still require
+// their exact acknowledged current message ID.
+if (preg_match('/\Arcg_([a-f0-9]{16})\z/D',$action,$generation)) {
+    if (!$receipt || !hash_equals($receipt['generation'],$generation[1])) return;
+    $actor=(int)$from_id;$message=(int)$message_id;
+    if ($receipt['prompt']>0 ? $receipt['prompt']!==$message :
+        !\AchBot\Telegram\Conversation\verifiedCallback($update,$actor,$message)) return;
+    try {
+        $pay=achbotPayUxOwnedReference($connection,$receipt['hash'],$actor);
+        if ($pay) achbotReceiptCancel($connection,(int)$pay['id'],$actor,$userInfo,$update,null,$message);
+    } catch (Throwable $error) {
+        error_log('achbot_receipt_cancel_generation_deferred actor='.$actor.' class='.get_class($error));
+        alert(achbotMessage('payment.checkout.alert.1a885aaca4'),true);
+    }
+    return;
 }
 if (preg_match('/\A(pm_([bg])|rs|rv|rc|dc)_([A-Za-z0-9_-]{1,50})\z/D',$action,$manual)) {
     $actor=(int)$from_id;$hash=$manual[3];
