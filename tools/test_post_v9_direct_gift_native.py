@@ -18,7 +18,7 @@ import subprocess
 import provider_storage_fixture as storage
 import operational_report_fixture as reports
 import database_fixture as owned
-import test_post_v9_direct_gift as direct
+import direct_gift_fixture as direct
 import retired_panel_http_fixture as physical
 import test_post_v9_pasarguard_client as pg
 

@@ -6,7 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
-import test_post_v9_payment_key_admin as keys
+import payment_key_admin_fixture as keys
 import database_fixture as owned
 
 ROOT=Path(__file__).resolve().parents[1]

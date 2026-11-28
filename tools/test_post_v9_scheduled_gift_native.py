@@ -12,10 +12,10 @@ from pathlib import Path
 import notification_fixture
 import provider_storage_fixture as storage
 import database_fixture as owned
-import test_post_v9_direct_gift as direct
+import direct_gift_fixture as direct
 import test_post_v9_direct_gift_native as native
 import test_post_v9_pasarguard_client as pg
-import test_post_v9_gift_worker as worker
+import scheduled_gift_fixture as worker
 
 ROOT=Path(__file__).resolve().parents[1]
 CONFIG=r'''<?php
