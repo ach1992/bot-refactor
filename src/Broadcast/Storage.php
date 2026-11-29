@@ -54,8 +54,17 @@ function achbotBroadcastDraftSnapshot(array $job): ?array {
         !in_array($s['kind']??null,['builtin','segment'],true)) throw new RuntimeException('broadcast_snapshot_invalid');
     return $s;
 }
-function achbotBroadcastConfirmToken(array $snapshot): string {
-    return substr(hash('sha256',achbotBroadcastSnapshotJson($snapshot)),0,24);
+/** Bind approval to the exact draft, reviewed content, actor and audience.
+ * Membership may change before admission; the approved definition may not.
+ * The digest is not authentication: each entry point must verify its actor
+ * and the command rechecks current permission inside the transaction. */
+function achbotBroadcastConfirmToken(array $job,array $snapshot,int $actor): string {
+    $content=[];
+    foreach (['type','title','text','text_html','file_id','chat_id','message_id','target_group'] as $key)
+        $content[$key]=$job[$key]??null;
+    return substr(hash('sha256',achbotBroadcastSnapshotJson([
+        'job'=>(int)$job['id'],'actor'=>$actor,'content'=>$content,'audience'=>$snapshot
+    ])),0,24);
 }
 function achbotBroadcastSnapshotGroup(array $snapshot): string {
     return $snapshot['kind']==='segment'?'seg_'.(int)$snapshot['id']:(string)$snapshot['group'];
@@ -68,6 +77,16 @@ function achbotBroadcastConfirm(mysqli $db,int $actor,int $primary,int $id,?stri
     $expectedAction='yesSend2All'.$id.($token===null?'':'_'.$token);
     if ($id<=0 || !\AchBot\Telegram\Conversation\source($update,$actor,true) ||
         ($update->callback_query->data??null)!==$expectedAction) return 'denied';
+    return achbotBroadcastConfirmDraft($db,$actor,$primary,$id,$token,$token===null);
+}
+
+/** Shared admission command for an authenticated application actor. The
+ * caller must establish provenance. Only the existing Telegram adapter
+ * may request the original no-preview path for pre-upgrade built-in drafts.
+ * New consumers must present an actor/content/definition-bound preview. */
+function achbotBroadcastConfirmDraft(mysqli $db,int $actor,int $primary,int $id,?string $token,
+    bool $originalUnpreviewed=false): string {
+    if ($id<=0 || $actor<=0 || $primary<=0) return 'denied';
     $begun=false;
     try {
         if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==0 ||
@@ -85,14 +104,13 @@ function achbotBroadcastConfirm(mysqli $db,int $actor,int $primary,int $id,?stri
         $group=$snapshot===null?($job['target_group']??'all'):achbotBroadcastSnapshotGroup($snapshot);
         $current=achbotBroadcastSnapshot($db,$group,$now,true);
         if ($current===null) {$db->rollback();return 'unavailable';}
-        $expected=achbotBroadcastConfirmToken($current);
-        // Existing unconfirmed built-in drafts have no snapshot. Their
-        // original explicit confirmation still has its original meaning.
-        // A named group always requires the token of the exact preview.
+        $expected=achbotBroadcastConfirmToken($job,$current,$actor);
+        // The no-token exception is for the already-installed original
+        // built-in confirmation route, never a new or named-group draft.
         if (($snapshot!==null && ($token===null ||
-                !hash_equals(achbotBroadcastConfirmToken($snapshot),$token) ||
+                !hash_equals(achbotBroadcastConfirmToken($job,$snapshot,$actor),$token) ||
                 !hash_equals($expected,$token))) ||
-            ($snapshot===null && ($current['kind']!=='builtin' || $token!==null && !hash_equals($expected,$token)))) {
+            ($snapshot===null && (!$originalUnpreviewed || $token!==null || $current['kind']!=='builtin'))) {
             $db->rollback();return 'stale';
         }
         [$where,$params]=achbotAudienceCompile($current['definition'],$now);
@@ -119,13 +137,22 @@ function achbotBroadcastConfirm(mysqli $db,int $actor,int $primary,int $id,?stri
  * the new exact preview and token; confirmation remains a separate action. */
 function achbotBroadcastPreview(mysqli $db,int $actor,int $primary,int $id,$update): ?array {
     if ($id<=0 || !\AchBot\Telegram\Conversation\source($update,$actor,isset($update->callback_query))) return null;
+    return achbotBroadcastPreviewDraft($db,$actor,$primary,$id);
+}
+
+/** Shared read/preview command; no Telegram update, callback or message
+ * required. Captures the exact business definition under current role. */
+function achbotBroadcastPreviewDraft(mysqli $db,int $actor,int $primary,int $id): ?array {
+    if ($id<=0 || $actor<=0 || $primary<=0) return null;
     $begun=false;
     try {
         if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==0 || !$db->begin_transaction()) return null;
         $begun=true;
         if (!achbotAdminCanLocked($db,$actor,$primary,'operations')) throw new DomainException('broadcast_preview_unauthorized');
         $job=achbotProviderRow($db,'SELECT * FROM send_list WHERE id=? AND state=0 FOR UPDATE','i',[$id]);
-        if (!$job || $job['type']==='draft') throw new DomainException('broadcast_preview_unavailable');
+        if (!$job || $job['type']==='draft' ||
+            ($job['type']!=='forwardall' && $job['text_html']===null))
+            throw new DomainException('broadcast_preview_unavailable');
         $snapshot=achbotBroadcastDraftSnapshot($job);
         $group=$snapshot===null?($job['target_group']??'all'):achbotBroadcastSnapshotGroup($snapshot);
         $now=time();
@@ -135,7 +162,7 @@ function achbotBroadcastPreview(mysqli $db,int $actor,int $primary,int $id,$upda
         $q=achbotProviderStatement($db,'UPDATE send_list SET audience_snapshot=? WHERE id=? AND state=0',
             'si',[achbotBroadcastSnapshotJson($snapshot),$id]);$q->close();
         if (!$db->commit()) throw new RuntimeException('broadcast_preview_commit_unconfirmed');
-        return ['count'=>$count,'snapshot'=>$snapshot,'token'=>achbotBroadcastConfirmToken($snapshot)];
+        return ['count'=>$count,'snapshot'=>$snapshot,'token'=>achbotBroadcastConfirmToken($job,$snapshot,$actor)];
     } catch (Throwable $error) {
         if ($begun) try {$db->rollback();} catch (Throwable $ignored) {}
         if (!($error instanceof DomainException)) error_log('achbot_broadcast_preview_unconfirmed broadcast_id='.$id.' class='.get_class($error));

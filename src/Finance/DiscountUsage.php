@@ -84,7 +84,14 @@ function achbotDiscountInteger(mixed $value,int $min,int $max): ?int {
 function achbotDiscountTerms(array $rule): ?array {
     $type=$rule['type']??null;
     if (!in_array($type,['percent','amount'],true)) return null;
-    $amount=achbotDiscountInteger($rule['amount']??null,($rule['rule_mode']??'coupon')==='campaign'?0:1,$type==='percent'?100:2147483647);
+    // Unextended installed coupons retain the original positive monetary
+    // contract. Expanded zero-money rules require a validated unit effect.
+    $allowsZero=($rule['rule_mode']??'coupon')==='campaign';
+    if (!$allowsZero && is_string($rule['rule_config']??null)) {
+        $config=json_decode($rule['rule_config'],true);
+        $allowsZero=is_array($config) && (isset($config['volume']) || isset($config['days']));
+    }
+    $amount=achbotDiscountInteger($rule['amount']??null,$allowsZero?0:1,$type==='percent'?100:2147483647);
     $min=achbotDiscountInteger($rule['min_price']??0,0,2147483647);
     $max=achbotDiscountInteger($rule['max_discount']??0,0,2147483647);
     $expires=achbotDiscountInteger($rule['expire_date']??null,0,2147483647);
@@ -95,11 +102,6 @@ function achbotDiscountTerms(array $rule): ?array {
         'audience'=>(string)($rule['audience_type']??'all'),'audience_user'=>(int)($rule['audience_user_id']??0),
         'target'=>(string)($rule['target_type']??'all'),'target_id'=>(int)($rule['target_id']??0),
         'code'=>(string)$rule['hash_id']];
-}
-
-function achbotDiscountSaving(array $terms,int $price): int {
-    if ($price<=0) return 0;
-    return achbotPromotionPriceSaving($price,$terms['type'],$terms['amount'],$terms['min'],$terms['max']);
 }
 
 /** Legacy entries are accounting allowance evidence only, never attributed
@@ -158,8 +160,17 @@ function achbotDiscountQuoteFacts(array $quote): array {
     foreach ($facts as $f) {
         if (!is_array($f) || !is_int($f['id']??null) || $f['id']<=0 ||
             !is_int($f['base']??null) || !is_int($f['saving']??null) ||
-            $f['saving']<=0 || $f['base']<$f['saving'] || !is_array($f['terms']??null) ||
+            $f['saving']<0 || $f['base']<$f['saving'] || !is_array($f['terms']??null) ||
             ($f['terms']['mode']??'coupon')!=='coupon')
+            throw new RuntimeException('discount_quote_invalid');
+        $units=achbotPromotionComposeUnits([$f]);
+        if ($units!==null && (($f['terms']['mode']??null)!=='coupon' ||
+            !is_array($f['terms']['config']??null) ||
+            !(isset($f['terms']['config']['days']) || isset($f['terms']['config']['volume'])) ||
+            !is_string($f['route']??null) || !is_array($f['segments']??null)))
+            throw new RuntimeException('discount_quote_invalid');
+        if ($f['saving']===0 && ($units===null ||
+            ($units['days']===$units['base_days'] && $units['volume']===$units['base_volume'])))
             throw new RuntimeException('discount_quote_invalid');
     }
     if (isset($policy['campaign'])) {

@@ -455,6 +455,75 @@ def main():
 
 
 
+        # Expanded #252: both rules use original purchased units. A coupon
+        # replacement/removal cannot retain the preceding coupon's grant.
+        sql("UPDATE discounts SET is_active=0 WHERE rule_mode='campaign'")
+        both=campaign('combined-units-fixture',rule_config(['standard'],stack=True,
+            volume=dict(kind='ratio',numerator=1,denominator=1),
+            days=dict(kind='fixed',value=5)),amount=20,kind='percent')
+        sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('gift-code','amount',10,0,4,-1),('gift-replace','amount',10,0,4,-1)")
+        gift=int(sql("SELECT id FROM discounts WHERE hash_id='gift-code'"))
+        replacement=int(sql("SELECT id FROM discounts WHERE hash_id='gift-replace'"))
+        r=open_edit('coupon',gift)
+        r=field(r,'stack','yes');r=field(r,'volume','50%');r=field(r,'days','+7')
+        r=field(r,'money','0');r=save(r)
+        assert sql(f"SELECT amount FROM discounts WHERE id={gift}")=='0',r
+        cfg=rule_config(['standard'],stack=True,volume=dict(kind='fixed',value=3))
+        sql(f"UPDATE discounts SET rule_config='{cfg}' WHERE id={replacement}")
+        # Distinct customer avoids test fixture dependence on earlier drafts.
+        uid=2020
+        sql(f"INSERT INTO users(userid,name,username,refcode,wallet,date,is_agent,first_start) VALUES ({uid},'Fixture','fixture','0',1000000,'1700000000',0,'sent')")
+        _,p,h,price=draft(uid)
+        assert price==80
+        run('discount',actor=uid,callback='dsc_'+h)
+        applied=run('discount',actor=uid,text='gift-code')
+        _,h,price=latest(uid)
+        f=policy(p)['discounts'][0]
+        assert (price,f['saving'],f['base_volume'],f['volume'],f['base_days'],f['days'])==(80,0,2,3,30,37),(applied,f)
+        assert any('42' in e[1] and '5' in e[1] for e in applied['events'] if e[0]=='send'),applied
+        assert sql(f"SELECT COUNT(*) FROM discount_redemptions WHERE discount_id={gift}")=='0'
+        run('discount',actor=uid,callback='dsc_'+h)
+        applied=run('discount',actor=uid,text='gift-replace')
+        _,h,price=latest(uid)
+        f=policy(p)['discounts'][0]
+        assert (price,f['base_volume'],f['volume'],f['days'])==(70,2,5,30),applied
+        removed=run('discount',actor=uid,callback='dsr_'+h)
+        _,h,price=latest(uid)
+        assert price==80 and 'discounts' not in policy(p),removed
+        assert policy(p)['campaign']['volume']==4 and policy(p)['campaign']['days']==35
+        run('discount',actor=uid,callback='dsc_'+h)
+        run('discount',actor=uid,text='gift-code')
+        _,h,_=latest(uid)
+        r=fund(h,uid)[1]
+        assert r['status']=='funded',r
+        op=r['operation'];req=q(op)
+        assert (req['price'],req['days'],req['volume'])==(80,42,5),req
+        assert sql(f"SELECT GROUP_CONCAT(state ORDER BY discount_id) FROM discount_redemptions WHERE service_operation_id={op}")=='consumed,consumed'
+        assert fund(h,uid)[1]['status']=='already_funded'
+        rep=run('promotion_report',rule=gift)['events'][0][1]
+        assert (rep['funded'],rep['saving'],rep['volume'],rep['days'],rep['unknown'])==(1,0,1,7,0),rep
+        cases.append('coupon_unit_grants_independent_base_replace_remove_funding_and_report')
+
+        # A valid zero-price commercial order remains eligible for an
+        # explicitly compatible extra-unit coupon; no fake debit.
+        sql(f"UPDATE discounts SET amount=100 WHERE id={both}")
+        uid=2021
+        sql(f"INSERT INTO users(userid,name,username,refcode,wallet,date,is_agent,first_start) VALUES ({uid},'Fixture','fixture','0',1000000,'1700000000',0,'sent')")
+        r,p,h,price=draft(uid)
+        assert price==0 and 'dsc_'+h in buttons(r),r
+        run('discount',actor=uid,callback='dsc_'+h)
+        applied=run('discount',actor=uid,text='gift-code')
+        _,h,price=latest(uid)
+        assert price==0 and policy(p)['discounts'][0]['saving']==0,applied
+        wallet=sql(f"SELECT wallet FROM users WHERE userid={uid}")
+        result=fund(h,uid)[1]
+        assert result['status']=='funded',result
+        op=result['operation'];req=q(op)
+        assert (req['price'],req['days'],req['volume'])==(0,42,5),req
+        assert sql(f"SELECT wallet FROM users WHERE userid={uid}")==wallet
+        assert sql(f"SELECT debit_entry_id IS NULL FROM service_operations WHERE id={op}")=='1'
+        cases.append('compatible_unit_coupon_on_zero_commercial_quote_no_debit')
+
     result=dict(status='PASS',complete=True,cases=len(cases),scenarios=cases,external_requests=0,production_mutations=0)
     if args.report:args.report.write_text(json.dumps(result))
     print(json.dumps(result))

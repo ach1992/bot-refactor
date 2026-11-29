@@ -137,7 +137,9 @@ function achbotPromotionEditorFields(string $mode): array {
         'plans'=>achbotMessage('payment.promotions.plans'),'segments'=>achbotMessage('payment.promotions.segments'),
         'audience'=>achbotMessage('payment.promotions.audience')];
     if ($mode==='segment') return ['title'=>achbotMessage('payment.promotions.title'),'definition'=>achbotMessage('payment.promotions.audience')];
-    if ($mode==='coupon') return $scope;
+    if ($mode==='coupon') return ['money'=>achbotMessage('payment.promotions.money'),
+        'volume'=>achbotMessage('payment.promotions.volume'),'days'=>achbotMessage('payment.promotions.days'),
+        'min'=>achbotMessage('payment.promotions.min'),'cap'=>achbotMessage('payment.promotions.cap')]+$scope;
     return ['title'=>achbotMessage('payment.promotions.title'),'start'=>achbotMessage('payment.promotions.start'),
         'end'=>achbotMessage('payment.promotions.end'),'money'=>achbotMessage('payment.promotions.money'),
         'volume'=>achbotMessage('payment.promotions.volume'),'days'=>achbotMessage('payment.promotions.days'),
@@ -272,9 +274,7 @@ function achbotPromotionDraftSummary(array $draft): string {
 function achbotPromotionSample(mysqli $db,array $row,array $config,int $now): string {
     $terms=achbotPromotionTerms($row,$now);
     if ($terms===null) throw new DomainException('promotion_policy_invalid');
-    $effects=['min_price'=>$terms['min']];
-    if ($terms['amount']>0) $effects['price']=['type'=>$terms['type'],'amount'=>$terms['amount'],'cap'=>$terms['max']];
-    foreach (['days','volume'] as $f) if (isset($config[$f])) $effects[$f]=$config[$f];
+    $effects=achbotPromotionEffects($terms,$config);
     // Find a real enabled catalogue plan compatible with the configured
     // scope; this is a non-agent, one-item example, not an issued quote.
     // Do not make remote calls or claim eligibility for a specific user.

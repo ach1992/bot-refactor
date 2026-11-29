@@ -43,6 +43,27 @@ source-owned registries select actual adapters; no dynamic code loading or
 second financial/service runtime. Keep the shared dependencies explicit and
 do not add parallel orchestration layers.
 
+### Application interfaces and future Mini App
+
+The bot is one product with one business model. Keep transport provenance,
+message ownership, conversation state and rendering in interface adapters;
+pass authenticated actor, instance, typed command input and expected revision
+to checked domain owners. Permission and concurrency checks stay inside the
+same owned transactions as durable changes. Reports expose structured facts,
+not values parsed from UI text. Existing Telegram adapters retain their
+source and message-ownership checks. Broadcast preview/confirmation already
+use the same commands with an explicit actor without requiring a Telegram
+update; confirmation binds the job, actor, content and audience definition.
+
+Apply this boundary to the changed sales, audience, catalogue, advertising
+and reporting surfaces (#252); do not eagerly rewrite unrelated modules.
+No second checkout, ledger, evaluator, scheduler or authorization model.
+Do not build an unused HTTP API, web session store, Mini App frontend or
+server for a hypothetical consumer. A future Mini App must validate
+Telegram WebApp initData server-side, resolve the existing identity/instance,
+and enforce the same authorization and replay rules. Transport/auth integration
+and frontend delivery remain future separately authorized work.
+
 ### Provider and payment-method extension boundaries
 
 Owner clarification (2026-11-24): adding a future Native panel, payment gateway

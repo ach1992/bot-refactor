@@ -105,6 +105,37 @@ function achbotPromotionUnitBonus(int $base,?array $effect,int $maxTotal): int {
     return $delta;
 }
 
+/** Combine independent, sealed extra units on the SAME original units.
+ * Use intrinsic storage bounds here, not today's time-dependent admission
+ * window, so later reads of issued facts cannot expire their entitlements.
+ * The first admission still validates the current actual service limits. */
+function achbotPromotionComposeUnits(array $facts,?array $original=null): ?array {
+    $base=$original===null?null:['days'=>$original['days'],'volume'=>$original['volume']];
+    $extra=['days'=>0,'volume'=>0];
+    $hasUnits=false;
+    foreach ($facts as $fact) {
+        $present=array_intersect(['base_days','base_volume','days','volume'],array_keys($fact));
+        if (!$present) continue;
+        if (count($present)!==4) throw new DomainException('promotion_quote_units_invalid');
+        $hasUnits=true;
+        $units=['days'=>$fact['base_days'],'volume'=>$fact['base_volume']];
+        if ($base===null) $base=$units;
+        if ($base!==$units) throw new DomainException('promotion_base_units_changed');
+        foreach (['days','volume'] as $field) {
+            $max=$field==='days'?achbotServiceDaysMax(0):achbotServiceVolumeMax();
+            $b=$base[$field];$v=$fact[$field];
+            if (!is_int($b) || !is_int($v) || $b<0 || $v<$b || $v>$max ||
+                $v-$b>$max-$b-$extra[$field])
+                throw new DomainException('promotion_combined_units_invalid');
+            $extra[$field]+=$v-$b;
+        }
+    }
+    if ($base===null) return null;
+    return ['base_days'=>$base['days'],'base_volume'=>$base['volume'],
+        'days'=>$base['days']+$extra['days'],'volume'=>$base['volume']+$extra['volume'],
+        'has_unit_facts'=>$hasUnits];
+}
+
 /** This route matrix is derived from current service operation dimensions.
  * Cross-dimensional add-ons require an actual combined Native grant
  * contract; never advertise one and silently drop it. */

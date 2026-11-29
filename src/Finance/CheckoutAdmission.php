@@ -384,8 +384,8 @@ function achbotCheckoutDraftRequestLocked(mysqli $db,array $pay,array $states): 
     $context=json_decode((string)$pay['checkout_draft_context'],true,32,JSON_THROW_ON_ERROR);
     if (($context['discount_applied']??false)===true) throw new DomainException('discount_legacy_draft_requires_requote');
     if (isset($context['discounts'])) $q['policy']['discounts']=$context['discounts'];
-    if (isset($context['campaign'])) $q=achbotPromotionApplyCampaign($q,$context['campaign']);
-    return achbotServiceQuoteRequest($q);
+    if (isset($context['campaign'])) $q['policy']['campaign']=$context['campaign'];
+    return achbotServiceQuoteRequest(achbotPromotionApplyQuoteUnits($q));
 }
 
 /** One amount + audience decision for method display and first admission.

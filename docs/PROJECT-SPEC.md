@@ -126,6 +126,11 @@ authentic funds/evidence or treating a migrated PasarGuard account as retired.
   older unknown attribution stays unknown. Issued work retains its
   original sealed terms. Price caps are per checkout, quota uses are per
   original operation, and extra whole GB/days are per purchased item.
+  Campaigns and coupons share the same monetary and unit benefit engine.
+  Each compatible rule calculates additional units from the original
+  purchased units; combine grants additively, not multiplicatively.
+  A coupon with zero monetary saving must grant actual positive units.
+  Replacement/removal recalculates the draft from the original units.
   Automatic renewal is explicitly selected; add-ons can benefit only
   their purchased dimension. Free trials, top-ups and noncommercial
   provisioning are not campaign sales. A campaign cannot activate a
@@ -146,8 +151,9 @@ authentic funds/evidence or treating a migrated PasarGuard account as retired.
 - Saved customer segments own a validated typed definition, stable identity
   and content-bound revision. Authorized edits use a current-revision
   check; archiving does not destroy historical evidence. Confirmation
-  of a broadcast revalidates the previewed revision and atomically records
-  the recipient identities. Future segment edits or membership changes do
+  of a broadcast binds the exact previewed job, authenticated actor,
+  content and audience definition/revision and atomically records the
+  recipient identities. Future segment edits or membership changes do
   not expand or shrink that confirmed audience. At dispatch, the current
   operator authorization and recipient identity/moderation are checked.
   Counts of selected, processed and acknowledged recipients are distinct.

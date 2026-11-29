@@ -148,7 +148,7 @@ function achbotRenderCheckoutDraft(mysqli $db,array $view,string $botUrl,bool $o
             ['text'=>achbotMessage('payment.discounts.change_code'),'callback_data'=>'dsc_'.$hash_id],
             ['text'=>achbotMessage('payment.discounts.remove_code'),'callback_data'=>'dsr_'.$hash_id]
         ];
-    } elseif (($offerDiscount || $noMethod || $discountRejectionAlreadyShown) && $amount>0 && ($campaign===null || ($campaign['terms']['config']['stack']??false)===true))
+    } elseif (($offerDiscount || $noMethod || $discountRejectionAlreadyShown) && ($campaign===null || ($campaign['terms']['config']['stack']??false)===true))
         $keyboard[]=[['text'=>achbotMessage('purchase.catalogue.button.05c3a1e3f4'),'callback_data'=>'dsc_'.$hash_id]];
     if ($mode==='standard') {
         $buyType=(int)$pay['agent_bought']===1?((int)$pay['agent_count']>0?'much':'one'):'none';
@@ -193,8 +193,21 @@ function achbotRenderCheckoutDraft(mysqli $db,array $view,string $botUrl,bool $o
             $msg.="\n".achbotMessageHtml('payment.discounts.campaign_days',[
                 'base'=>$campaign['base_days'],'bonus'=>$campaign['days']-$campaign['base_days'],'total'=>$campaign['days']]);
     }
-    if ($discount!==null) $msg.="\n\n".achbotMessageHtml('payment.discounts.quote_summary',[
-        'base'=>number_format($discount['base']),'saving'=>number_format($discount['saving']),'final'=>number_format($amount)]);
+    if ($discount!==null) {
+        $hasGift=isset($discount['base_days'],$discount['base_volume']) &&
+            ($discount['days']>$discount['base_days'] || $discount['volume']>$discount['base_volume']);
+        if (!$hasGift || $discount['saving']>0)
+            $msg.="\n\n".achbotMessageHtml('payment.discounts.quote_summary',[
+                'base'=>number_format($discount['base']),'saving'=>number_format($discount['saving']),'final'=>number_format($amount)]);
+        if ($hasGift) {
+            $msg.="\n\n".achbotMessageHtml('payment.discounts.code_benefit_summary',['code'=>$discount['terms']['code']]);
+            foreach (['volume','days'] as $field) {
+                $bonus=$discount[$field]-$discount['base_'.$field];
+                if ($bonus>0) $msg.="\n".achbotMessageHtml($field==='volume'?'payment.discounts.campaign_volume':'payment.discounts.campaign_days',[
+                    'base'=>$q[$field]-$bonus,'bonus'=>$bonus,'total'=>$q[$field]]);
+            }
+        }
+    }
     if ($noMethod && !$renew && !$addon && !$discountRejectionAlreadyShown) $msg.="\n\n".$notice;
     return achbotCheckoutPublishSelector($db,$pay,$msg,json_encode(['inline_keyboard'=>$keyboard]),$preferredSelector,$appendAfterInput);
 }

@@ -35,14 +35,17 @@ function achbotPromotionAdminDraft(?array $row,string $mode,int $now): array {
 }
 
 /** Synthesize a validation row, not a second persistence model. Coupon
- * extension editing changes only its route/extra scope/stack settings. */
+ * extensions preserve the original code, eligibility and quota fields. */
 function achbotPromotionAdminValidationRow(array $draft,?array $current=null): array {
     $mode=$draft['mode'];
     if (!in_array($mode,['coupon','campaign'],true)) throw new InvalidArgumentException('promotion_editor_kind');
     $config=json_encode($draft['config'],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
     if ($mode==='coupon') {
         if (!$current || $current['rule_mode']!=='coupon') throw new DomainException('promotion_editor_closed');
+        foreach (['amount','min','cap'] as $key) achbotAudienceInt($draft[$key],0,2147483647);
         $row=$current;$row['rule_config']=$config;
+        $row['type']=$draft['type'];$row['amount']=$draft['amount'];
+        $row['min_price']=$draft['min'];$row['max_discount']=$draft['cap'];
         return $row;
     }
     $title=trim($draft['title']);
@@ -129,8 +132,8 @@ function achbotPromotionAdminSaveLocked(mysqli $db,int $actor,int $primary,array
                 $candidate['can_use'],$candidate['starts_at'],$candidate['ends_at'],$candidate['priority'],$revision]);
         $id=(int)$db->insert_id;
     } elseif ($mode==='coupon') {
-        $q=achbotProviderStatement($db,"UPDATE discounts SET rule_config=?,admin_state_token=? WHERE id=? AND rule_mode='coupon'",
-            'ssi',[$candidate['rule_config'],$revision,$id]);
+        $q=achbotProviderStatement($db,"UPDATE discounts SET rule_config=?,type=?,amount=?,min_price=?,max_discount=?,admin_state_token=? WHERE id=? AND rule_mode='coupon'",
+            'ssiiisi',[$candidate['rule_config'],$candidate['type'],$candidate['amount'],$candidate['min_price'],$candidate['max_discount'],$revision,$id]);
     } else {
         $remaining=achbotPromotionAdminRemainingLocked($db,$current,$draft,$actor,$source,$input);
         $q=achbotProviderStatement($db,"UPDATE discounts SET title=?,rule_config=?,type=?,amount=?,min_price=?,max_discount=?,

@@ -37,7 +37,7 @@
     },
     "broadcast.routes.preview_stale": {
       "before": null,
-      "after": "⚠️ تعریف گروه تغییر کرده است. پیش‌نمایش را بروزرسانی و دوباره تأیید کنید."
+      "after": "⚠️ تأیید قبلی معتبر نیست. محتوا و مخاطبان را دوباره بررسی و تأیید کنید."
     },
     "broadcast.routes.preview_unavailable": {
       "before": null,
@@ -512,6 +512,29 @@
     "payment.promotions.yes": {
       "before": null,
       "after": "بله"
+    },
+    "payment.discounts.benefit_code_applied": {
+      "before": null,
+      "after": "✅ کد تخفیف اعمال شد. مزایای نهایی در کارت سفارش نمایش داده می‌شوند."
+    },
+    "payment.discounts.code_benefit_summary": {
+      "before": null,
+      "after": {
+        "text": "🎁 هدیه کد {code}",
+        "parameters": [
+          "code"
+        ]
+      }
+    },
+    "operational_reports.discount_unit_benefits": {
+      "before": null,
+      "after": {
+        "text": "هدیه هر سرویس از کد: {volume} گیگابایت، {days} روز",
+        "parameters": [
+          "volume",
+          "days"
+        ]
+      }
     }
   }
 }

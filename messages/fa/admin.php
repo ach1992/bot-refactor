@@ -16,6 +16,7 @@ return [
         'campaign_funded' => ['text'=>'🎁 کمپین {name} (#{id}) | تخفیف {saving} تومان | هدیه هر سرویس: {volume} گیگابایت، {days} روز','parameters'=>['name','id','saving','volume','days']],
         'campaign_restored' => ['text'=>'↩️ سهمیه کمپین {name} (#{id}) بازگردانده شد | تخفیف اولیه {saving} تومان | هدیه اولیه هر سرویس: {volume} گیگابایت، {days} روز','parameters'=>['name','id','saving','volume','days']],
         'discount_funded' => ['text'=>"🎁 تخفیف مصرف‌شده: {saving} تومان | کد: <code>{code}</code> | شناسه: {id}",'parameters'=>['saving','code','id']],
+        'discount_unit_benefits' => ['text'=>'هدیه هر سرویس از کد: {volume} گیگابایت، {days} روز','parameters'=>['volume','days']],
         'discount_restored' => ['text'=>"🎁 تخفیف اولیه: {saving} تومان | کد: <code>{code}</code> | شناسه: {id} | سهمیه بازگردانده شد",'parameters'=>['saving','code','id']],
         'funded_title' => '<b>💳 ثبت پرداخت و تأمین مالی سرویس</b>',
         'service_zero_title' => '<b>🧾 ثبت درخواست سرویس</b>',
@@ -1661,7 +1662,7 @@ return [
         'routes.preview_audience' => ['text' => '👥 گروه: {group}' . "\n" . 'تعداد برآوردی گیرندگان: {count}' . "\n\n" . 'در تأیید، گیرندگان مطابق همین تعریف و وضعیت جاری ثبت می‌شوند. ارسال آغاز شود؟', 'parameters' => ['group','count']],
         'routes.refresh_preview' => '🔄 بروزرسانی پیش‌نمایش',
         'routes.preview_unavailable' => '⚠️ پیش‌نمایش یا تأیید ارسال در دسترس نیست. هیچ ارسال جدیدی تأیید نشد.',
-        'routes.preview_stale' => '⚠️ تعریف گروه تغییر کرده است. پیش‌نمایش را بروزرسانی و دوباره تأیید کنید.',
+        'routes.preview_stale' => '⚠️ تأیید قبلی معتبر نیست. محتوا و مخاطبان را دوباره بررسی و تأیید کنید.',
         'routes.authorization_revoked' => '⚠️ مجوز مدیر تأییدکننده تغییر کرده است؛ ادامه ارسال لغو شد.',
         // routes.message2_all
         'routes.message2_all.text.e92414445c' => 'فوروارد همگانی',

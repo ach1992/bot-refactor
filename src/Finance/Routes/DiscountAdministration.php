@@ -9,7 +9,7 @@ require_once __DIR__ . '/../../../messages/loader.php'; // ACHBOT_TEXT_CATALOG
 require_once __DIR__ . '/../../Admin/Access.php';
 require_once __DIR__.'/../../Telegram/Conversation.php';
 require_once __DIR__.'/../../Panel/ProviderStorage.php';
-require_once __DIR__.'/../DiscountUsage.php';
+require_once __DIR__.'/../PromotionRules.php';
 require_once __DIR__.'/../../Services/Funding.php';
 if (!achbotAdminRequestAllowed(is_string($data??null)?$data:null,is_string($text??null)?$text:null,(string)($userInfo['step']??''))) {achbotAdminDeny();return;}
 
@@ -1365,7 +1365,7 @@ if(preg_match('/^toggleDiscount(\d+)_([01])_([a-f0-9]{16})$/D',$data,$m) && achb
         if (!achbotAdminCanLocked($connection,$actor,(int)$admin,'operations')) throw new DomainException('discount_editor_role_changed');
         $rule=achbotProviderRow($connection,"SELECT * FROM discounts WHERE id=? AND rule_mode='coupon' AND archived_at IS NULL FOR UPDATE",'i',[$id]);
         if (!$rule || (int)$rule['is_active']!==$expected || !hash_equals($rule['admin_state_token'],$revision) ||
-            (!$expected && achbotDiscountTerms($rule)===null)) throw new DomainException('discount_editor_target_changed');
+            (!$expected && achbotPromotionTerms($rule,time())===null)) throw new DomainException('discount_editor_target_changed');
         $q=achbotProviderStatement($connection,'UPDATE discounts SET is_active=?,admin_state_token=? WHERE id=?','isi',[1-$expected,bin2hex(random_bytes(8)),$id]);$q->close();
         if (!$connection->commit()) throw new RuntimeException('discount_admin_commit');
         $begun=false;

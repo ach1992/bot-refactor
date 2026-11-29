@@ -170,6 +170,10 @@ function achbotServiceReportDiscountFacts(array $quote,array $states=[]): string
         } else {
             $text.="\n".achbotMessageHtml($restored?'operational_reports.discount_restored':'operational_reports.discount_funded',[
                 'saving'=>number_format($discount['saving']),'code'=>$discount['terms']['code'],'id'=>$discount['id']]);
+            $days=($discount['days']??0)-($discount['base_days']??0);
+            $volume=($discount['volume']??0)-($discount['base_volume']??0);
+            if ($days>0 || $volume>0) $text.="\n".achbotMessageHtml('operational_reports.discount_unit_benefits',[
+                'volume'=>$volume,'days'=>$days]);
         }
     }
     return $text;

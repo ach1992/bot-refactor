@@ -42,8 +42,10 @@ pausing is never a modification of an issued invoice or funded service.
 - Combination defaults off. Both the selected automatic campaign and
   entered coupon must permit stacking. Existing coupons retain their
   monetary rules and original standard/custom/renew routes until edited;
-  use advanced targeting to enable other routes. Coupon auto-renewal and
-  coupon unit benefits are not part of this contract.
+  use advanced targeting to enable other routes. The advanced coupon
+  editor uses the shared monetary, volume and time effects, including a
+  zero monetary amount when actual positive units are granted. Coupon
+  auto-renewal is not part of this contract.
 
 The preview captures the definition and named-segment revisions once for
 its estimated audience and activation token. Activation revalidates those
@@ -53,7 +55,12 @@ one-item non-agent sample; for custom/add-on or absent compatible plan,
 it uses a clearly labelled arithmetic example. A preview is not a promise
 of individual eligibility, Native availability, capacity or delivery.
 Actual checkout calculates the base/agency amount, campaign savings and
-effective units, then any allowed coupon. The displayed quote is sealed
+then any allowed coupon on the campaign-adjusted price. Both rules calculate
+unit grants on the original purchased dimensions, not on each other's
+grants. Validate the combined total against the actual intrinsic limits.
+A zero monetary saving alone never consumes a use; a positive actual unit
+grant is sufficient. Changing/removing a coupon recalculates the effective
+units without retaining an earlier grant. The displayed quote is sealed
 and revalidated at first admission, including the current effective base
 amount calculated by the same standard/custom/agency/managed pricing policy
 and current scope, rule revisions, audience, time and capacity. A changed
@@ -93,8 +100,11 @@ issued original commercial buys conclusively closed without funding or
 service effects. Waiting, uncertain, funded or delivered originals are not
 abandoned. The same predicate serves individual and set-based selection.
 
-Existing broadcast administration accepts the saved group. Preview and
-explicit confirmation freeze the recipient identities for that job.
+Existing broadcast administration accepts the saved group. Preview produces
+a token bound to the job, authenticated actor, content and audience
+definition. Explicit confirmation revalidates those facts and freezes the
+recipient identities for that job. Membership can change between preview
+and confirmation, but policy or content changes require a new preview.
 Definition edits or changing membership do not alter that frozen set;
 dispatch rechecks operator authorization, recipient identity and current
 moderation. Existing cursor/ACK recovery governs actual sends. No campaign

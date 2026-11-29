@@ -128,6 +128,8 @@ if (str_starts_with($mode,'admit:')) {
             $spec['payload']??['type'=>'text','text'=>$body,'html'=>$html],$update),
         'preview'=>achbotBroadcastPreview($connection,$actor,9001,(int)$spec['id'],$update),
         'confirm'=>achbotBroadcastConfirm($connection,$actor,9001,(int)$spec['id'],$spec['token']??null,$update),
+        'domain_preview'=>achbotBroadcastPreviewDraft($connection,$actor,9001,(int)$spec['id']),
+        'domain_confirm'=>achbotBroadcastConfirmDraft($connection,$actor,9001,(int)$spec['id'],$spec['token']??null),
         default=>achbotBroadcastQueueAction($connection,$actor,9001,8,$action,$cached,$update,$body,$html),
     };
     echo json_encode($result,JSON_THROW_ON_ERROR);
@@ -334,6 +336,32 @@ def main():
         assert sql(f"SELECT CONCAT(type,':',state) FROM send_list WHERE id={bid}")=='draft:4'
         assert sql("SELECT step FROM users WHERE userid=9001")==f's2a_msg_{bid}'
         cases.append('broadcast_original_media_forward_and_cancelled_draft_preserved')
+        # Exercise the same commands independently of Telegram, and mix
+        # the two entry points. Approval is scoped to the original actor,
+        # job, content and definition, not merely to a matching audience.
+        seed()
+        sql("UPDATE send_list SET state=0 WHERE id=8; UPDATE users SET isAdmin=1 WHERE userid=9002")
+        assert admit(op='domain_confirm',id=8)=='stale'
+        assert admit(op='domain_preview',id=8,actor=1001) is None
+        preview=admit(op='domain_preview',id=8)
+        assert preview['count']==3 and len(preview['token'])==24
+        assert admit(op='preview',id=8)['token']==preview['token']
+        assert admit(op='domain_confirm',id=8,actor=9002,token=preview['token'])=='stale'
+        sql("UPDATE send_list SET text='changed',text_html='changed' WHERE id=8")
+        assert admit(op='confirm',id=8,token=preview['token'])=='stale'
+        assert sql('SELECT COUNT(*) FROM broadcast_recipients')=='0'
+        preview=admit(op='preview',id=8,actor=9002)
+        sql("INSERT INTO send_list(id,type,state,title,text,text_html,file_id,chat_id,message_id,target_group,audience_snapshot) SELECT 9,type,state,title,text,text_html,file_id,chat_id,message_id,target_group,audience_snapshot FROM send_list WHERE id=8")
+        assert admit(op='domain_confirm',id=9,actor=9002,token=preview['token'])=='stale'
+        sql("DELETE FROM setting WHERE type='ADMIN_ROLE_9002'; INSERT INTO setting(type,value) VALUES ('ADMIN_ROLE_9002','support')")
+        assert admit(op='domain_confirm',id=8,actor=9002,token=preview['token'])=='denied'
+        sql("DELETE FROM setting WHERE type='ADMIN_ROLE_9002'")
+        assert admit(op='domain_confirm',id=8,actor=9002,token=preview['token'])=='confirmed'
+        assert admit(op='domain_confirm',id=8,actor=9002,token=preview['token'])=='state'
+        assert sql('SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id=8')=='3'
+        assert sql('SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id=9')=='0'
+        assert events()==[]
+        cases.append('broadcast_shared_command_actor_content_job_bound_approval')
         # Real worker uses the frozen identity set and rechecks moderation.
         seed()
         sql("UPDATE send_list SET state=0 WHERE id=8; UPDATE users SET is_agent=0; "

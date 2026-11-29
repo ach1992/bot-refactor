@@ -511,6 +511,8 @@ return [
         'discounts.campaign_summary' => ['text'=>"🎁 کمپین {name}\nمبلغ قبل از کمپین: {base} تومان\nتخفیف کمپین: {saving} تومان\nمبلغ پس از کمپین: {final} تومان",'parameters'=>['name','base','saving','final']],
         'discounts.campaign_volume' => ['text'=>'حجم هر اشتراک: {base} + {bonus} = {total} گیگابایت','parameters'=>['base','bonus','total']],
         'discounts.campaign_days' => ['text'=>'مدت هر اشتراک: {base} + {bonus} = {total} روز','parameters'=>['base','bonus','total']],
+        'discounts.benefit_code_applied' => '✅ کد تخفیف اعمال شد. مزایای نهایی در کارت سفارش نمایش داده می‌شوند.',
+        'discounts.code_benefit_summary' => ['text'=>'🎁 هدیه کد {code}','parameters'=>['code']],
         'discounts.change_code' => 'تغییر کد تخفیف',
         'discounts.remove_code' => 'حذف کد تخفیف',
         'discounts.quote_changed' => '⚠️ شرایط تخفیف یا سفارش تغییر کرده است. لطفاً سفارش را از ابتدا بررسی کنید یا کد تخفیف را تغییر دهید یا حذف کنید.',
