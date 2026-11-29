@@ -1564,11 +1564,12 @@ def main():
         pid,h,price,_=latest(2001)
         sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('nomoneyfull','percent',100,0,1,-1)")
         state(walletState='off')
+        mid=selector(2001,pid)
         run('discount',callback='dsc_'+h)
         r=run('discount',text='nomoneyfull')
         h=latest(2001)[1]
         assert 'pw_'+h in callbacks(r),r
-        assert [e[0] for e in r['events']]==['send','edit'] and r['events'][-1][-1]==selector(2001,pid),r
+        assert [e[0] for e in r['events']]==['send','edit'] and r['events'][-1][-1]==mid,r
         assert any(b.get('text')=='📥 دریافت رایگان' for e in r['events'] if e[0]=='edit' and e[2] for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row),r
         assert sql(f"SELECT price FROM pays WHERE id={pid}")=='0'
         before=sql("SELECT COUNT(*) FROM wallet_entries")
@@ -1666,8 +1667,9 @@ def main():
         r=reject_partial(2001,r,'nomoneyrenewpartial')
         before=sql("SELECT COUNT(*) FROM wallet_entries")
         before_wallet=sql("SELECT wallet FROM users WHERE userid=2001")
+        mid=selector(2001,pid)
         r=redeem(2001,r,'nomoneyrenew','renew','mainMenu',0,zero=True)
-        assert [e[0] for e in r['events']]==['send','edit'] and r['events'][-1][-1]==selector(2001,pid),r
+        assert [e[0] for e in r['events']]==['send','edit'] and r['events'][-1][-1]==mid,r
         assert any(b.get('text')=='✅ تمدید رایگان' for e in r['events'] if e[0]=='edit' and e[2] for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row),r
         assert sql("SELECT COUNT(*) FROM wallet_entries")==before
         assert sql("SELECT wallet FROM users WHERE userid=2001")==before_wallet
