@@ -1,6 +1,10 @@
 {
   "baseline": "a29efb2fecf6d5f46ad9b3d79996cab94e0478e1",
   "changes": {
+    "addon_scopes.duplicate_scope": {
+      "before": null,
+      "after": "⚠️ پلنی با همین مقدار در همین دامنه (سرور یا گروه) وجود دارد."
+    },
     "broadcast.routes.authorization_revoked": {
       "before": null,
       "after": "⚠️ مجوز مدیر تأییدکننده تغییر کرده است؛ ادامه ارسال لغو شد."
@@ -259,7 +263,7 @@
     },
     "payment.promotions.input_report_filter": {
       "before": null,
-      "after": "فیلترها را با فاصله بنویسید. نمونه: last=30 route=standard server=2 plan=7 . هر فیلتر اختیاری است؛ last تعداد روز از زمان رزرو سفارش است. route یکی از standard/custom/renew/volume/day/auto_renew است. all یعنی همه."
+      "after": "فیلترها را با فاصله بنویسید. نمونه: last=30 route=standard server=2 plan=7 audience=3 . هر فیلتر اختیاری است؛ last تعداد روز از زمان رزرو سفارش است. route یکی از standard/custom/renew/volume/day/auto_renew است. audience شناسه گروه یا unknown (نامشخص)، unsegmented (بدون گروه)، inline (شرط اختصاصی)، all، user، agents، non_agents، buyers، non_buyers، has_active_order یا no_active_order است. all به‌تنهایی یعنی همه."
     },
     "payment.promotions.input_routes": {
       "before": null,
@@ -358,10 +362,12 @@
     "payment.promotions.report": {
       "before": null,
       "after": {
-        "text": "📊 گزارش قانون {name}\nسهمیه قابل رزرو: {available}\nرزرو فعال: {held} | مصرف جاری: {consumed}\nآزادشده: {released} | بازگردانده‌شده: {restored}\nسفارش تأمین‌وجه‌شده: {funded} | مشتری یکتا: {unique}\nعملیات تکمیل‌شده: {completed}\nتحویل محلی ثبت‌شده: {recorded} | تأیید ارسال: {acknowledged}\nمبلغ پایه مرحله قانون: {base} تومان\nتخفیف ثبت‌شده: {saving} تومان\nمبلغ پرداختی سفارش‌ها: {paid} تومان\nبازپرداخت: {refunded} تومان | خالص: {net} تومان\nهدیه تعهدشده حجم: {volume} گیگابایت | زمان: {days} روز\nهدیه تحویل محلی: {recorded_volume} گیگابایت | {recorded_days} روز\nسوابق نیازمند بررسی: {unknown}\nگزارش هر قانون مستقل است؛ سفارش دارای دو قانون را در جمع گزارش‌ها دوباره نشمارید. فقط سوابق مرتبط با عملیات در این گزارش آمده‌اند. تحویل محلی، وضعیت زنده پنل نیست.",
+        "text": "📊 گزارش قانون {name}\nسهمیه باقی‌مانده: {remaining} | قابل رزرو: {available}\nسقف مصرف هر کاربر: {user_limit}\nرزرو فعال: {held} | مصرف جاری: {consumed}\nآزادشده: {released} | بازگردانده‌شده: {restored}\nسفارش تأمین‌وجه‌شده: {funded} | مشتری یکتا: {unique}\nعملیات تکمیل‌شده: {completed}\nتحویل محلی ثبت‌شده: {recorded} | تأیید ارسال: {acknowledged}\nمبلغ پایه مرحله قانون: {base} تومان\nتخفیف ثبت‌شده: {saving} تومان\nمبلغ پرداختی سفارش‌ها: {paid} تومان\nبازپرداخت: {refunded} تومان | خالص: {net} تومان\nهدیه تعهدشده حجم: {volume} گیگابایت | زمان: {days} روز\nهدیه تحویل محلی: {recorded_volume} گیگابایت | {recorded_days} روز\nسوابق نیازمند بررسی: {unknown} | انتساب مخاطب نامشخص: {audience_unknown}\nگزارش هر قانون مستقل است؛ سفارش دارای دو قانون یا عضو چند گروه را در جمع گزارش‌ها دوباره نشمارید. فقط سوابق مرتبط با عملیات در این گزارش آمده‌اند. تحویل محلی، وضعیت زنده پنل نیست.",
         "parameters": [
           "name",
+          "remaining",
           "available",
+          "user_limit",
           "held",
           "consumed",
           "released",
@@ -380,7 +386,8 @@
           "days",
           "recorded_volume",
           "recorded_days",
-          "unknown"
+          "unknown",
+          "audience_unknown"
         ]
       }
     },
@@ -391,7 +398,7 @@
     "payment.promotions.report_filter_active": {
       "before": null,
       "after": {
-        "text": "فیلترهای گزارش: {filter} (سهمیه قابل رزرو، مقدار جاری کل قانون است.)",
+        "text": "فیلترهای گزارش: {filter} (سهمیه و محدودیت هر کاربر مربوط به کل قانون هستند.)",
         "parameters": [
           "filter"
         ]

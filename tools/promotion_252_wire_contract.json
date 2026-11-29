@@ -33,6 +33,20 @@
       "after_count": 4,
       "before_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
       "after_sha256": "182b9062820e2dfa6b8354d3fe1b4e4d63f5d9f6a45dc83d9f126c5c5bc75a7b"
+    },
+    "src/Plans/Intervals.php": {
+      "reason": "Owner-approved truthful duplicate-scope error; preserve other notices, keyboard, mode and write/uniqueness behavior.",
+      "before_count": 16,
+      "after_count": 16,
+      "before_sha256": "5e1543464f5935144cfd20ccb150bee2dc5fb551cab80cebf42b2a196160301b",
+      "after_sha256": "42904599a706a4d325be48fb492c7b6542179ed2e8727c3e48b0ddd90ea30def"
+    },
+    "src/Purchase/CheckoutPresentation.php": {
+      "reason": "Owner-approved ACK-first typed coupon publication. Retain old card for exact edit fallback; ordinary edit-target replacement keeps its separate existing path. No extra temporary message.",
+      "before_count": 2,
+      "after_count": 3,
+      "before_sha256": "a92ee1fb9a7780bee3cc36fa051b449af54aec555c4f3c7cf3301d01cc6a1700",
+      "after_sha256": "a4bc40d51a61ed2df8230d0217c47234fce61578132c516207cc935099c8bd6c"
     }
   }
 }
