@@ -723,6 +723,7 @@ return [
         'promotions.guide_date_input' => 'تاریخ میلادی به وقت تهران را وارد کنید؛ مانند 2026-12-01 09:00.',
         'promotions.guide_text_input' => 'متن را وارد کنید.',
         'promotions.guide_numeric_input' => 'عدد را با ارقام فارسی یا انگلیسی وارد کنید.',
+        'promotions.guide_separator' => '، ',
         'promotions.guide_code' => 'کد تخفیف',
         'promotions.guide_code_input' => 'کد تخفیف را با حروف انگلیسی، عدد یا زیرخط وارد کنید (حداکثر ۱۰۰ کاراکتر).',
         'promotions.editor' => 'تنظیمات را تکمیل کنید. برای تغییر هر مورد روی آن بزنید. پیش‌نمایش، فعال‌سازی نیست.',

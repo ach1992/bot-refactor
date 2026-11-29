@@ -71,12 +71,12 @@ function achbotPromoGuideScopeName(mysqli $db,string $field,?array $ids): string
     $q=achbotProviderStatement($db,"SELECT $name AS label FROM $table WHERE $id IN (".implode(',',array_fill(0,count($ids),'?')).") AND ($where) ORDER BY $id LIMIT 4",
         str_repeat('i',count($ids)),$ids);
     $r=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
-    return achbotMessage('payment.promotions.guide_selected_count',['count'=>count($ids)]).($r?': '.implode('، ',array_column($r,'label')):'');
+    return achbotMessage('payment.promotions.guide_selected_count',['count'=>count($ids)]).($r?': '.implode(achbotMessage('payment.promotions.guide_separator'),array_column($r,'label')):'');
 }
 function achbotPromoGuideValue(mysqli $db,array $d,string $f): string {
     if (in_array($f,['servers','categories','plans','segments'],true)) return strip_tags(achbotPromoGuideScopeName($db,$f,achbotPromoGuideScopeIds($d,$f)));
     if ($f==='routes') {
-        $labels=achbotPromoGuideRoutes();return implode('، ',array_map(fn($r)=>$labels[$r]??$r,$d['config']['routes']))?:achbotMessage('payment.promotions.guide_no_selection');
+        $labels=achbotPromoGuideRoutes();return implode(achbotMessage('payment.promotions.guide_separator'),array_map(fn($r)=>$labels[$r]??$r,$d['config']['routes']))?:achbotMessage('payment.promotions.guide_no_selection');
     }
     if ($f==='stack') return achbotMessage($d['config']['stack']?'payment.promotions.guide_on':'payment.promotions.guide_off');
     if ($f==='title' && trim($d['title'])==='') return achbotMessage('payment.promotions.draft_untitled');

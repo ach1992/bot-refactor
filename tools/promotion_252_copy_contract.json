@@ -1609,6 +1609,10 @@
     "payment.promotions.guide_code_input": {
       "before": null,
       "after": "کد تخفیف را با حروف انگلیسی، عدد یا زیرخط وارد کنید (حداکثر ۱۰۰ کاراکتر)."
+    },
+    "payment.promotions.guide_separator": {
+      "before": null,
+      "after": "، "
     }
   }
 }
