@@ -813,6 +813,18 @@ def main():
         run('discount_admin',actor=9001,text='6',update_id=count_input,message_id=count_input)
         assert adjustments()==before and sql(f"SELECT expire_count FROM discounts WHERE id={rid2}")=='4'
         cases.append('discount_admin_remaining_edit_replay_after_intervening_consumption')
+        # A consumed count input must never become a fixed-amount edit to
+        # another rule, including after a Telegram update-ID reset.
+        other=int(sql("SELECT id FROM discounts WHERE hash_id='historicgrant'"))
+        r=run('discount_admin',actor=9001,callback=f'editD_{other}_amount',update_id=5,callback_id='other-rule-rollover')
+        assert r['user']['step']==f'editDiscountAmount{other}',r
+        r=run('discount_admin',actor=9001,text='6',update_id=count_input,message_id=count_input)
+        assert r['user']['step']==f'editDiscountAmount{other}',r
+        assert sql(f"SELECT CONCAT(type,':',amount) FROM discounts WHERE id={other}")=='percent:20'
+        run('discount_admin',actor=9001,text='20%',update_id=6,message_id=count_input+2000000)
+        assert sql(f"SELECT CONCAT(type,':',amount) FROM discounts WHERE id={other}")=='percent:20'
+        cases.append('discount_admin_consumed_input_cannot_modify_other_rule')
+
         # Actual rendered toggle token is single-use even after ABA;
         # archive confirmation is owned by the precise warning generation.
         def toggle():

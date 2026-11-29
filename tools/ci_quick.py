@@ -568,6 +568,7 @@ REQUIRED_SCENARIOS = {
         'discount_historical_allowance_grant_replay_and_insufficient_wallet_rollback',
         'discount_admin_exact_open_and_input_replay_concurrency_rollover_and_revocation',
         'discount_admin_remaining_edit_replay_after_intervening_consumption',
+        'discount_admin_consumed_input_cannot_modify_other_rule',
         'discount_admin_toggle_aba_and_archive_confirmation_ownership',
         'discount_admin_edit_overlaps_hold_then_concurrent_consume_release',
         'discount_concurrent_same_user_allowance_across_distinct_families',
