@@ -110,8 +110,8 @@ function achbotBroadcastCleanupConfirm(mysqli $db,int $actor,int $primary,int $m
             achbotBroadcastQuery($db,'UPDATE send_list SET history_summary=? WHERE id=? AND history_summary IS NULL',
                 [achbotBroadcastSnapshotJson($item['report']),$id]);
             if ($db->warning_count!==0) throw new RuntimeException('broadcast_cleanup_summary_warning');
-            achbotBroadcastQuery($db,'INSERT INTO broadcast_history_cleanup(broadcast_id,mode,actor,planned_recipients,planned_messages)
-                VALUES (?,?,?,?,?)',[$id,$mode,$actor,$item['recipients'],$item['messages']]);
+            achbotBroadcastQuery($db,'INSERT INTO broadcast_history_cleanup(broadcast_id,mode,actor,planned_recipients,planned_messages,requested_at)
+                VALUES (?,?,?,?,?,UTC_TIMESTAMP(6))',[$id,$mode,$actor,$item['recipients'],$item['messages']]);
             if ($db->affected_rows!==1 || $db->warning_count!==0) throw new RuntimeException('broadcast_cleanup_queue');
         }
         if (!$db->commit()) throw new RuntimeException('broadcast_cleanup_commit');
