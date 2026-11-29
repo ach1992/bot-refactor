@@ -68,7 +68,7 @@ function achbotWalletReportContextLocked(mysqli $db,array $e): array {
         case 'wallet_gift':
         case 'wallet_topup_bonus':
             require_once __DIR__.'/WalletPromotions.php';
-            if ($delta<=0 || (int)$e['leg']!==0 || !ctype_digit((string)$e['source_ref']))
+            if ($delta<=0 || (int)$e['leg']!==0 || preg_match('/^[1-9][0-9]*$/D',(string)$e['source_ref'])!==1)
                 throw new RuntimeException('wallet_report_promotion_invalid');
             $claim=achbotProviderRow($db,'SELECT * FROM discount_redemptions WHERE id=? AND wallet_entry_id=? FOR UPDATE',
                 'ii',[(int)$e['source_ref'],(int)$e['id']]);

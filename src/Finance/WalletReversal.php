@@ -21,12 +21,46 @@ function achbotWalletReversalAuthority(mysqli $db,int $actor,int $primary): void
         throw new DomainException('wallet_reversal_actor_denied');
 }
 
-/** Pay owner and original invoice serialize all corrections. This is
- * historical evidence, not a second balance/settlement owner. */
+/** Shared exact links for reversal totals and read-only reporting.
+ * Aliases are internal constants, not request-provided SQL. */
+function achbotWalletReversalJoinSql(): string {
+    return " FROM wallet_payment_reversals v
+        LEFT JOIN pays vp ON vp.id=v.pay_row_id
+        LEFT JOIN payment_attempts va ON va.pay_row_id=v.pay_row_id
+        LEFT JOIN wallet_entries vc ON vc.id=va.wallet_credit_entry_id
+        LEFT JOIN wallet_entries vl ON vl.id=v.principal_entry_id
+        LEFT JOIN wallet_entries vb ON vb.id=v.bonus_entry_id";
+}
+function achbotWalletReversalValidSql(): string {
+    $ref="CONCAT(v.pay_row_id,':',SHA2(v.evidence_ref,256))";
+    return "COALESCE(vp.type='INCREASE_WALLET' AND vp.state='paid' AND va.stage='done'
+        AND va.wallet_funding_result='wallet_only' AND va.service_operation_id IS NULL
+        AND va.wallet_invoice_sha256=v.invoice_sha256
+        AND vc.source_kind='payment_credit' AND vc.source_ref=CAST(v.pay_row_id AS CHAR)
+        AND vc.leg=0 AND vc.userid=vp.user_id AND vc.delta_toman=vp.price
+        AND vl.source_kind='wallet_payment_reversal' AND vl.source_ref=$ref AND vl.leg=1
+        AND vl.userid=vc.userid AND vl.user_row_id=vc.user_row_id AND vl.actor_userid=v.actor_userid
+        AND vl.delta_toman=-CAST(v.principal_toman AS SIGNED)
+        AND vl.balance_after-vl.balance_before=vl.delta_toman
+        AND ((v.bonus_debit_toman=0 AND v.bonus_entry_id IS NULL AND v.debt_confirmed=(vl.balance_after<0))
+            OR (v.bonus_debit_toman>0 AND vb.source_kind='wallet_payment_reversal'
+                AND vb.source_ref=$ref AND vb.leg=2 AND vb.userid=vc.userid
+                AND vb.user_row_id=vc.user_row_id AND vb.actor_userid=v.actor_userid
+                AND vb.delta_toman=-CAST(v.bonus_debit_toman AS SIGNED)
+                AND vb.balance_before=vl.balance_after
+                AND vb.balance_after-vb.balance_before=vb.delta_toman
+                AND v.debt_confirmed=(vb.balance_after<0))),0)";
+}
+
+/** Pay owner and original invoice serialize all corrections. Reject
+ * contradictory prior ledger evidence rather than subtracting its totals. */
 function achbotWalletReversalTotals(mysqli $db,int $payId,bool $locked=true): array {
-    $r=achbotProviderRow($db,"SELECT COALESCE(SUM(principal_toman),0) AS principal,
-        COALESCE(SUM(bonus_debit_toman),0) AS debit,COALESCE(SUM(bonus_withheld_toman),0) AS withheld
-        FROM wallet_payment_reversals WHERE pay_row_id=?".($locked?" FOR UPDATE":""),'i',[$payId]);
+    $valid=achbotWalletReversalValidSql();
+    $r=achbotProviderRow($db,"SELECT COALESCE(SUM(v.principal_toman),0) AS principal,
+        COALESCE(SUM(v.bonus_debit_toman),0) AS debit,COALESCE(SUM(v.bonus_withheld_toman),0) AS withheld,
+        COALESCE(SUM(NOT $valid),0) AS invalid".achbotWalletReversalJoinSql().
+        " WHERE v.pay_row_id=?".($locked?" FOR UPDATE":""),'i',[$payId]);
+    if ((int)$r['invalid']!==0) throw new RuntimeException('wallet_reversal_prior_evidence_conflict');
     return ['principal'=>(int)$r['principal'],'debit'=>(int)$r['debit'],'withheld'=>(int)$r['withheld']];
 }
 function achbotWalletReversalEntryRef(int $payId,string $reference): string {
