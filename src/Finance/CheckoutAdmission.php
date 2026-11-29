@@ -196,7 +196,11 @@ function achbotCheckoutZeroAuthorizedLocked(mysqli $db,array $pay,array $context
             throw new DomainException('checkout_zero_managed_changed');
         return true;
     }
-    if (($context['discount_applied']??false)===true) return true;
+    if (isset($context['discounts'])) {
+        require_once __DIR__.'/DiscountUsage.php';
+        $facts=achbotDiscountQuoteFacts(['request'=>['policy'=>['discounts'=>$context['discounts']]]]);
+        if (count($facts)===1 && $facts[0]['base']===$facts[0]['saving']) return true;
+    }
     throw new DomainException('checkout_zero_unverified');
 }
 
@@ -336,6 +340,9 @@ function achbotCheckoutDraftRequestLocked(mysqli $db,array $pay,array $states): 
         }
     }
     if ($q['days']===null || $q['volume']===null) throw new DomainException('checkout_units_invalid');
+    $context=json_decode((string)$pay['checkout_draft_context'],true,32,JSON_THROW_ON_ERROR);
+    if (($context['discount_applied']??false)===true) throw new DomainException('discount_legacy_draft_requires_requote');
+    if (isset($context['discounts'])) $q['policy']['discounts']=$context['discounts'];
     return achbotServiceQuoteRequest($q);
 }
 
@@ -537,7 +544,10 @@ function achbotCheckoutAdmitDraftLocked(mysqli $db,array $pay,?array $attempt,
     if (!isset($adapter['service_checkout_pin']) ||
         !($adapter['service_checkout_pin'])($pay,$target,$q))
         throw new DomainException('checkout_original_target_changed');
+    require_once __DIR__.'/Discounts.php';
+    $facts=achbotDiscountRevalidateLocked($db,$pay,$q);
     $operation=achbotServiceIssueLocked($db,$uid,'checkout',(string)$id,$q);
+    achbotDiscountHoldLocked($db,$operation,$uid,$facts);
     $s=achbotProviderStatement($db,'UPDATE pays SET checkout_operation_id=? WHERE id=? AND checkout_operation_id IS NULL','ii',[$operation,$id]);
     $n=$s->affected_rows;$s->close();
     if ($n!==1) throw new RuntimeException('checkout_command_bind_failed');

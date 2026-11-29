@@ -141,7 +141,7 @@ function achbotHostedReceiptBindLocked(mysqli $db,int $payId,int $userId,array $
         'invoice_expires_at'=>achbotPayUxInvoiceDeadline($a)];
 }
 function achbotHostedReceiptIssue(mysqli $db,int $payId,int $userId,string $method,?int $operationId,
-    ?array $quote,?array $paymentKeys,string $botUrl,string $description,?array $draftStates=null,?string $ipnSecret=null): array {
+    ?array $quote,?array $paymentKeys,string $botUrl,string $description,?array $draftStates=null,?string $ipnSecret=null,?string $expectedHash=null): array {
     achbotPaymentEvidenceRequireAutocommit($db);
     $def=achbotHostedReceiptDefinition($method);
     if ($def===null) throw new DomainException('hosted_method_unavailable');
@@ -156,6 +156,8 @@ function achbotHostedReceiptIssue(mysqli $db,int $payId,int $userId,string $meth
             require_once __DIR__.'/CheckoutAdmission.php';
             achbotCheckoutRequireSchema($db);
             $pay=achbotCheckoutPayLocked($db,$payId,$userId);
+            if ($expectedHash!==null && !hash_equals($expectedHash,(string)$pay['hash_id']))
+                throw new DomainException('discount_quote_changed');
             if (achbotPayUxHasNewer($db,$pay,true)) throw new DomainException('checkout_draft_unavailable');
             $a=achbotProviderRow($db,'SELECT * FROM payment_attempts WHERE pay_row_id=? FOR UPDATE','i',[$payId]);
             if ($a!==null && !achbotCheckoutMethodAllowedLocked($db,$method,$userId,

@@ -207,6 +207,29 @@ case 'manual_claim':
     $pay=achbotProviderRow($connection,'SELECT * FROM pays WHERE id=?','i',[(int)$spec['pay']]);
     $events[]=['claim',achbotManualClaim($connection,$pay,$spec['method'],$from_id,$spec['network']??null,$spec['mode']??'standard')];
     break;
+case 'discount_issue_fixture':
+    require_once $root.'/src/Finance/ManualReceipt.php';
+    try {
+        $events[]=['issue',achbotManualReceiptIssue($connection,(int)$spec['pay'],$from_id,
+            'bank_transfer',null,null,$botState,'standard',$spec['hash'])['status']];
+    } catch (DomainException $e) {$events[]=['denied',$e->getMessage()];}
+    catch (mysqli_sql_exception $e) {
+        if (!in_array((int)$e->getCode(),[1205,1213,1020],true)) throw $e;
+        $events[]=['contention',(int)$e->getCode()];
+    }
+    break;
+case 'discount_expire_fixture':
+    $events[]=['expire',achbotPayUxExpireInvoice($connection,(int)$spec['pay'],(int)$spec['clock'])];break;
+case 'discount_evidence_fixture':
+    require_once $root.'/src/Finance/ReceiptNotices.php';
+    $pay=achbotProviderRow($connection,'SELECT * FROM pays WHERE id=?','i',[(int)$spec['pay']]);
+    $events[]=['admit',achbotManualAdmitReceipt($connection,$pay,'bank_transfer',$from_id,
+        'fixture_discount_receipt','fixture',json_encode(['inline_keyboard'=>[[['text'=>'approve','callback_data'=>achbotManualApprovalCallbackData($pay)]]]]),'standard')];break;
+case 'discount_refund_fixture':
+    require_once $root.'/src/Services/Resolution.php';
+    $id=(int)$spec['operation'];
+    $plan=achbotServiceResolutionPreview($connection,$id,9001,9001);
+    $events[]=['refund',achbotServiceResolve($connection,$id,9001,9001,'refunded',achbotServiceResolutionToken($plan,9001,'refunded'))];break;
 case 'settle_fixture':
     require_once $root.'/src/Finance/FundingCheckout.php';
     $events[]=['settle',achbotCheckoutSettleReceipt($connection,(int)$spec['pay'],$from_id,'manual',[],9001,9001)];
@@ -256,7 +279,9 @@ def main():
     with owned.owned_database(ROOT/'database/current-schema.sql') as (w,env):
         def sql(q):return sql_command(w,env,q,DB).strip()
         driver=w/'customer-routes.php';driver.write_text(DRIVER)
+        event_sequence=iter(range(100001,200001))
         def run(op,**kw):
+            if op in ('discount','discount_admin') and 'update_id' not in kw: kw['update_id']=next(event_sequence)
             args=['php','-d','allow_url_fopen=0','-d','disable_functions=curl_exec,fsockopen,pfsockopen,stream_socket_client,mail,exec,shell_exec,system,passthru,popen,proc_open',str(driver),str(ROOT),str(w/'mysql.sock'),DB,json.dumps(dict(op=op,**kw))]
             r=subprocess.run(args,env=env,capture_output=True,text=True,timeout=20)
             assert r.returncode==0,(op,kw,r.returncode,r.stdout[-1200:],r.stderr[-1600:])
@@ -395,7 +420,7 @@ def main():
         assert sql('SELECT amount FROM discounts WHERE id=990')=='25'
         # Concurrent creation with the same code across two authorized editors.
         draft='addDiscountMaxDiscount'+json.dumps(dict(hash_id='audit_concurrent',type='percent',amount=10,date=0,count=20,can_use=1,audience_type='all',target_type='all',min_price=0),separators=(',',':'))
-        sql("UPDATE users SET step='"+draft+"' WHERE userid IN (9001,2003)")
+        sql("UPDATE users SET step='"+draft+"',temp='{"+chr(34)+"update"+chr(34)+":1,"+chr(34)+"opened_at"+chr(34)+":1700000000}' WHERE userid IN (9001,2003)")
         with ThreadPoolExecutor(max_workers=2) as pool:
             runs=[pool.submit(run,'discount_admin',actor=actor,text='0') for actor in (9001,2003)]
             rr=[f.result() for f in runs]
@@ -464,20 +489,25 @@ def main():
             return sql(f'SELECT id,hash_id,price,agent_count FROM pays WHERE user_id={uid} ORDER BY id DESC LIMIT 1').split('\t')
         def redeem(uid,r,code,mode,back,amount,quantity=1,zero=False,**configuration):
             pid,h,oldprice,count=latest(uid)
-            assert 'haveDiscountCheckout_'+pid in callbacks(r),r
-            r=run('discount',actor=uid,callback='haveDiscountCheckout_'+pid)
+            assert 'dsc_'+h in callbacks(r),r
+            r=run('discount',actor=uid,callback='dsc_'+h)
             assert r['user']['step']=='discountCheckout_'+pid,r
             sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{code}','percent',{100 if zero else 20},0,2,-1)")
             r=run('discount',actor=uid,text=code,**configuration)
+            old_hash=h
+            h=latest(uid)[1]
+            assert h!=old_hash
             cb=callbacks(r)
             assert 'pw_'+h in cb and (('dc_'+h if back=='mainMenu' else back) in cb),r
             assert int(latest(uid)[2])==amount and max(1,int(count))==quantity,(r,latest(uid))
-            assert sql(f"SELECT expire_count FROM discounts WHERE hash_id='{code}'")=='1'
-            # A replayed button cannot reopen a second redemption.
-            rr=run('discount',actor=uid,callback='haveDiscountCheckout_'+pid)
-            assert rr['user']['step']=='none' and sql(f"SELECT expire_count FROM discounts WHERE hash_id='{code}'")=='1',rr
+            assert sql(f"SELECT expire_count FROM discounts WHERE hash_id='{code}'")=='2'
+            # An old selector cannot reopen or authorize the changed quote.
+            rr=run('discount',actor=uid,callback='dsc_'+old_hash)
+            assert rr['user']['step']=='none' and sql(f"SELECT expire_count FROM discounts WHERE hash_id='{code}'")=='2',rr
             funded=run('wallet',actor=uid,hash=h)['events'][0][1]
             assert funded['status']=='funded',funded
+            assert sql(f"SELECT expire_count FROM discounts WHERE hash_id='{code}'")=='1'
+            assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id={funded['operation']}")=='consumed'
             before=sql(f"SELECT COUNT(*) FROM wallet_entries WHERE source_kind='service_debit' AND source_ref='{funded['operation']}'")
             progress=run('projection',actor=uid,pay=int(pid))
             assert any(e[0]=='edit' and 'در حال انجام درخواست شما هستیم' in e[1] for e in progress['events']),progress
@@ -519,17 +549,72 @@ def main():
         redeem(2001,run('standard',callback='selectPlan7_1_none'),'zero','standard','selectCategory1_2_none',0,zero=True)
         cases.append('actual_full_discount_zero_price_wallet_admission_and_no_replay')
         r=run('standard',callback='selectPlan7_1_none');pid,h,_,_=latest(2001)
-        run('discount',callback='haveDiscountCheckout_'+pid)
+        run('discount',callback='dsc_'+h)
         r=run('discount',text='missing-code')
         assert 'pw_'+h in callbacks(r) and latest(2001)[2]=='100',r
         r=run('standard',callback='selectPlan7_1_none');pid,h,_,_=latest(2001)
-        run('discount',callback='haveDiscountCheckout_'+pid)
+        run('discount',callback='dsc_'+h)
         sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('stale','percent',20,0,2,-1)")
         sql('UPDATE server_info SET state=0 WHERE id=2')
         r=run('discount',text='stale')
         assert not callbacks(r) and latest(2001)[2]=='100' and sql("SELECT expire_count FROM discounts WHERE hash_id='stale'")=='2',r
         sql('UPDATE server_info SET state=1 WHERE id=2')
         cases.append('actual_invalid_discount_preserves_card_and_stale_target_consumes_nothing')
+        # No external transport: actual manual issuance, terminal expiry,
+        # admitted receipt and settlement against the original operation.
+        state(cartToCartState='on')
+        sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('lifecycle','percent',20,0,1,1)")
+        def applied(uid,code):
+            run('standard',actor=uid,callback='selectPlan7_1_none')
+            pid,old,_,_=latest(uid)
+            run('discount',actor=uid,callback='dsc_'+old)
+            r=run('discount',actor=uid,text=code)
+            h=latest(uid)[1]
+            assert h!=old and 'pw_'+h in callbacks(r),r
+            return int(pid),old,h
+        a,old,ha=applied(2001,'lifecycle')
+        b,_,hb=applied(2002,'lifecycle')
+        def issue(pid,uid,h):
+            return run('discount_issue_fixture',actor=uid,pay=pid,hash=h)['events'][0]
+        assert issue(a,2001,old)==['denied','discount_quote_changed']
+        assert sql("SELECT COUNT(*) FROM discount_redemptions r JOIN discounts d ON d.id=r.discount_id WHERE d.hash_id='lifecycle'")=='0'
+        assert issue(a,2001,ha)==['issue','issued']
+        assert issue(a,2001,ha)==['issue','issued']
+        assert issue(b,2002,hb)==['denied','discount_quote_changed']
+        assert sql("SELECT expire_count FROM discounts WHERE hash_id='lifecycle'")=='1'
+        assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id=(SELECT checkout_operation_id FROM pays WHERE id={a})")=='held'
+        clock=int(sql(f"SELECT invoice_expires_at FROM payment_attempts WHERE pay_row_id={a}"))+3600
+        assert run('discount_expire_fixture',pay=a,clock=clock)['events'][0]==['expire',True]
+        assert run('discount_expire_fixture',pay=a,clock=clock)['events'][0]==['expire',False]
+        assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id=(SELECT checkout_operation_id FROM pays WHERE id={a})")=='released'
+        assert issue(b,2002,hb)==['issue','issued']
+        assert run('discount_evidence_fixture',actor=2002,pay=b)['events'][0]==['admit',True]
+        rr=run('settle_fixture',actor=2002,pay=b)['events'][0][1]
+        assert rr['funding']=='funded',rr
+        assert run('settle_fixture',actor=2002,pay=b)['events'][0][1]['credit']['replayed']
+        op=rr['operation']
+        assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id={op}")=='consumed'
+        assert sql("SELECT expire_count FROM discounts WHERE hash_id='lifecycle'")=='0'
+        # No Native execution occurred; original terminal full refund is
+        # sufficient positive no-delivery evidence, not merely a timeout.
+        rr=run('discount_refund_fixture',operation=op)['events'][0][1]
+        assert rr['status']=='refunded' and rr['retained']==0,rr
+        assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id={op}")=='restored'
+        assert sql("SELECT expire_count FROM discounts WHERE hash_id='lifecycle'")=='1'
+        cases.append('discount_actual_hold_expiry_settlement_replay_and_full_unfulfilled_restore')
+        # Invalid replacement retains the exact previous quote; removing the
+        # applied code recovers the original base and invalidates old buttons.
+        a,old,ha=applied(2001,'lifecycle')
+        run('discount',actor=2001,callback='dsc_'+ha)
+        rr=run('discount',actor=2001,text='missing-replacement')
+        assert latest(2001)[1]==ha and latest(2001)[2]=='80',rr
+        rr=run('discount',actor=2001,callback='dsr_'+ha)
+        current=latest(2001)[1]
+        assert current!=ha and latest(2001)[2]=='100' and 'pw_'+current in callbacks(rr),rr
+        assert run('wallet',hash=ha,expect_denied=True)['events'][0][0]=='denied'
+        cases.append('discount_invalid_replacement_remove_and_old_quote_denial')
+        state()
+
         for method in ('walletState','zarinpal','cartToCartState'):
             state(walletState='off',**{method:'on'}) if method!='walletState' else state()
             assert 'selectServer2_none' in callbacks(run('shortcut',text='/buy')),method
@@ -854,8 +939,9 @@ def main():
         pid,h,price,_=latest(2001)
         sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('nomoneyfull','percent',100,0,1,-1)")
         state(walletState='off')
-        run('discount',callback=f'haveDiscountCheckout_{pid}')
+        run('discount',callback='dsc_'+h)
         r=run('discount',text='nomoneyfull')
+        h=latest(2001)[1]
         assert 'pw_'+h in callbacks(r),r
         assert any(b.get('text')=='📥 دریافت رایگان' for e in r['events'] if e[0]=='send' and e[2] for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row),r
         assert sql(f"SELECT price FROM pays WHERE id={pid}")=='0'
@@ -872,13 +958,13 @@ def main():
                 for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row]
         def no_money_card(r,pid):
             cb=callbacks(r)
-            assert 'haveDiscountCheckout_'+str(pid) in cb,r
+            assert 'dsc_'+sql(f'SELECT hash_id FROM pays WHERE id={pid}') in cb,r
             assert not any(b.get('url') or b.get('callback_data','').startswith(('payBuyWith','payCustomWith','payRenewWith','pm_','mcm_')) for b in buttons(r)),r
             assert sum(no_method_notice in e[1] for e in r['events'] if e[0]=='send')==1,r
         def reject_partial(uid,r,tag,discount_type='percent',amount=20,maximum=None,stale_state=None,stale_keys=None,**configuration):
             pid,h,price,_=latest(uid)
             no_money_card(r,pid)
-            run('discount',actor=uid,callback='haveDiscountCheckout_'+pid)
+            run('discount',actor=uid,callback='dsc_'+h)
             max_value='NULL' if maximum is None else str(maximum)
             sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use,max_discount) VALUES ('{tag}','{discount_type}',{amount},0,2,-1,{max_value})")
             queries=[f"SELECT * FROM pays WHERE id={pid}",f"SELECT * FROM discounts WHERE hash_id='{tag}'",
@@ -926,7 +1012,7 @@ def main():
             assert sql(f"SELECT wallet,freetrial FROM users WHERE userid={uid}")==before
             assert sql("SELECT COUNT(*) FROM wallet_entries")==ledger
             assert sql(f"SELECT COUNT(*) FROM payment_attempts WHERE pay_row_id={pid}")=='0'
-            assert run('wallet',actor=uid,hash=h)['events'][0][1]['status']=='already_funded'
+            assert run('wallet',actor=uid,hash=latest(uid)[1])['events'][0][1]['status']=='already_funded'
         cases.append('fresh_ordinary_agent_bulk_custom_discount_only_routes_atomic_partial_refusal')
         # A configured but audience-denied method is not available.
         state(gatewayAudience={'wallet':'agents'})
@@ -949,7 +1035,7 @@ def main():
         # Existing service renewal also supports discount-only checkout.
         r=run('renew',callback=f'renewAccount{oid}')
         pid,h,price,_=latest(2001)
-        assert int(price)>0 and 'haveDiscountCheckout_'+pid in callbacks(r),r
+        assert int(price)>0 and 'dsc_'+h in callbacks(r),r
         assert 'pw_'+h not in callbacks(r),r
         r=reject_partial(2001,r,'nomoneyrenewpartial')
         before=sql("SELECT COUNT(*) FROM wallet_entries")
@@ -959,6 +1045,7 @@ def main():
         assert sql("SELECT COUNT(*) FROM wallet_entries")==before
         assert sql("SELECT wallet FROM users WHERE userid=2001")==before_wallet
         assert sql(f"SELECT COUNT(*) FROM payment_attempts WHERE pay_row_id={pid}")=='0'
+        h=latest(2001)[1]
         op=run('wallet',hash=h)['events'][0][1]
         assert op['status']=='already_funded' and sql(f"SELECT debit_entry_id IS NULL FROM service_operations WHERE id={op['operation']}")=='1'
         cases.append('fresh_renewal_full_discount_without_monetary_methods')
@@ -1023,10 +1110,11 @@ def main():
             no_money_card(r,pid)
             code='methodpositive'+str(index)
             sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{code}','percent',20,0,2,-1)")
-            run('discount',callback='haveDiscountCheckout_'+pid)
+            run('discount',callback='dsc_'+h)
             rr=run('discount',text=code)
+            h=latest(2001)[1]
             assert method_visible(rr) and latest(2001)[2]=='80',(method,rr)
-            assert sql(f"SELECT expire_count FROM discounts WHERE hash_id='{code}'")=='1'
+            assert sql(f"SELECT expire_count FROM discounts WHERE hash_id='{code}'")=='2'
             assert not any(no_method_notice in e[1] for e in rr['events'] if e[0]=='send'),rr
         # TRX-only configuration must not become usable via the USDT audience.
         state(walletState='off',manualUsdtState='on',gatewayAudience={'manual_trx':'off','manual_usdt':'all'})
@@ -1069,8 +1157,9 @@ def main():
         pid,h,price,_=latest(2001)
         assert int(price)==100 and 'pw_'+h not in callbacks(r),r
         sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('fallbackroute20','percent',20,0,2,-1)")
-        run('discount',callback='haveDiscountCheckout_'+pid)
+        run('discount',callback='dsc_'+h)
         rr=run('discount',text='fallbackroute20')
+        h=latest(2001)[1]
         assert latest(2001)[2]=='80' and 'pw_'+h in callbacks(rr),rr
         state(**{**fallback,'gatewayMaxAmountToman':{'wallet':79}})
         before=tuple(sql(q) for q in ('SELECT COUNT(*) FROM service_operations',
@@ -1134,7 +1223,7 @@ def main():
             assert actual==expected and 'dc_'+h in callbacks(rr),(expected,actual,rr)
             if not expected:
                 assert any('هیچ روش پرداختی' in e[1] for e in rr['events'] if e[0]=='send'),rr
-            assert not any(x.startswith('haveDiscountCheckout_') for x in callbacks(rr)),rr
+            assert not any(x.startswith('dsc_') for x in callbacks(rr)),rr
         for flag,method,keys,_ in methods:
             sql("UPDATE setting SET value='"+json.dumps(base_keys|keys)+"' WHERE type='PAYMENT_KEYS'")
             state(walletState='off',**{flag:'on'}) if flag!='walletState' else state()
@@ -1251,15 +1340,16 @@ def main():
             assert any('?nowpayment&hash_id='+h in b.get('url','') for b in buttons(r)),r
             code='npvalid'+str(i)
             sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{code}','percent',20,0,2,-1)")
-            run('discount',callback='haveDiscountCheckout_'+pid)
+            run('discount',callback='dsc_'+h)
             rr=run('discount',text=code,**config)
+            h=latest(2001)[1]
             assert latest(2001)[2]=='80' and any('?nowpayment&hash_id='+h in b.get('url','') for b in buttons(rr)),rr
-            assert sql(f"SELECT expire_count FROM discounts WHERE hash_id='{code}'")=='1'
+            assert sql(f"SELECT expire_count FROM discounts WHERE hash_id='{code}'")=='2'
         # Valid initial configuration may become invalid before redemption.
         # Re-evaluate the residual quote at consumption, not only at preview.
         r=run('standard',callback='selectPlan7_1_none')
         pid,h,_,_=latest(2001)
-        run('discount',callback='haveDiscountCheckout_'+pid)
+        run('discount',callback='dsc_'+h)
         sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('npchanged','percent',20,0,2,-1)")
         before=sql(f"SELECT price,checkout_draft_context FROM pays WHERE id={pid}")
         rr=run('discount',text='npchanged',settlement_policy=None)

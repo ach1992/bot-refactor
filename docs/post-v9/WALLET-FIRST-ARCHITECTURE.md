@@ -194,6 +194,37 @@ this refactor. For an invalidated/cancelled request keep the received value
 available according to accepted cancellation policy, never silently fund a
 different plan. Use immutable original amount for any subsequent debit.
 
+## Discount quote and operation-bound allowance
+
+The discount draft records rule identity, exact terms, pre-discount price
+(after agency pricing), saving and final amount. Application is not
+redemption. First admission locks the current owner, original draft,
+target, policy and rule; a stale or unavailable quote cannot authorize a
+different charge. The original service policy seals the facts. The
+`discount_redemptions` journal has one identity per rule and service
+operation, independent of payment method or UI.
+
+External invoice admission holds capacity before issuance. Wallet and
+zero-effective confirmation hold and consume in the funding transaction.
+The rule row serializes allowance writes. A finite remaining count includes
+unfunded holds: available capacity is remaining minus holds; a funding
+transition decrements remaining exactly once, release does not increment
+it, and a verified eligible restoration increments it once. Unlimited
+(-1) is explicit. Per-user capacity includes historical baseline, held
+and consumed uses less explicit grants. Restored/released rows remain
+durable evidence. A stale UI or presentation-only cancellation cannot
+release an unresolved external claim. Late money for an invalidated
+original service retains the existing Wallet-only recovery path.
+
+A full terminal refund is not itself proof of non-delivery. Only the
+original service resolution with positive no-effect evidence and no
+retained service can restore quota. No restoration on partial delivery,
+uncertain Native evidence or non-refund closure. Original consumption,
+resolution and timestamps remain inspectable. Archived rules retain
+identity for original operations. Admin adjustments are journaled rather
+than deleting historical uses; code and receipt secrets are not copied
+into diagnostic events.
+
 ## Native execution and recovery
 
 All operations use the same coordinator and typed Adapter outcomes:

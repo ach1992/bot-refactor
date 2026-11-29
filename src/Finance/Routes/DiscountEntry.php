@@ -5,16 +5,30 @@ require_once __DIR__.'/../../Purchase/CheckoutPresentation.php';
 require_once __DIR__.'/../Discounts.php';
 require_once __DIR__.'/../../Telegram/Conversation.php';
 
-if (preg_match('/\AhaveDiscountCheckout_([1-9][0-9]*)\z/D',(string)$data,$match)) {
-    if (!\AchBot\Telegram\Conversation\source($update,(int)$from_id,true)) return null;
-    $view=achbotCheckoutDraftView($connection,(int)$match[1],(int)$from_id,$botState);
-    if ($view===null || (int)$view['pay']['price']<=0 || !empty($view['context']['discount_applied'])) {
-        alert(achbotMessage('legacy_messages.not_valid_discount_code'),true);
+if (preg_match('/\A(dsc|dsr)_([A-Za-z0-9_-]{1,50})\z/D',(string)$data,$match)) {
+    $actor=(int)$from_id;
+    if (!\AchBot\Telegram\Conversation\source($update,$actor,true)) return null;
+    $pay=achbotPayUxOwnedReference($connection,$match[2],$actor);
+    $view=$pay?achbotCheckoutDraftView($connection,(int)$pay['id'],$actor,$botState):null;
+    if ($view===null || $view['pay']['hash_id']!==$match[2] ||
+        (int)($view['context']['discounts'][0]['base']??$view['pay']['price'])<=0) {
+        alert(achbotMessage('payment.discounts.quote_changed'),true);
         return null;
     }
-    if (!\AchBot\Telegram\Conversation\transitionEditor($connection,(int)$from_id,$userInfo,'discountCheckout_'.$match[1],update:$update)) return null;
+    $id=(int)$pay['id'];
+    if ($match[1]==='dsr') {
+        $fresh=achbotDiscountRemove($connection,$id,$actor,$botState,$match[2]);
+        if (!$fresh) {alert(achbotMessage('payment.discounts.quote_changed'),true);return null;}
+        achbotRenderCheckoutDraft($connection,$fresh,$botUrl,true);
+        return null;
+    }
+    $event=$update->update_id??null;
+    if (!is_int($event) || $event<=0) return null;
+    $token=achbotServiceJson(['hash'=>$match[2],'update'=>$event,'opened_at'=>time()]);
+    if (!\AchBot\Telegram\Conversation\transitionEditor($connection,$actor,$userInfo,
+        'discountCheckout_'.$id,$token,update:$update)) return null;
     $prompt=sendMessage(achbotMessage('legacy_messages.insert_discount_code'),$cancelKey,'HTML');
-    if (\AchBot\Telegram\Conversation\acknowledgedMessage($prompt,(int)$from_id)!==null)
+    if (\AchBot\Telegram\Conversation\acknowledgedMessage($prompt,$actor)!==null)
         try {delMessage();}catch(Throwable $ignored) {}
     return null;
 }
@@ -23,7 +37,11 @@ if (preg_match('/\AdiscountCheckout_([1-9][0-9]*)\z/D',(string)($userInfo['step'
     $text!==achbotMessage('legacy_buttons.cancel')) {
     $id=(int)$match[1];$actor=(int)$from_id;
     if (!\AchBot\Telegram\Conversation\source($update,$actor,false)) return null;
-    $result=achbotDiscountRedeem($connection,$id,$text,$actor,$botState,$userInfo);
+    $token=json_decode((string)($userInfo['temp']??''),true);
+    $hash=$token['hash']??null;
+    if (\AchBot\Telegram\Conversation\editorOpeningGeneration($userInfo)===null) return null;
+    if (!is_string($hash) || !preg_match('/\A[A-Za-z0-9_-]{1,50}\z/D',$hash)) return null;
+    $result=achbotDiscountApplyCode($connection,$id,$text,$actor,$botState,$userInfo,$hash,$update);
     $reason=$result['reason'];
     if ($reason==='stale_editor') return null;
     if ($reason==='unconfirmed') {
@@ -33,7 +51,7 @@ if (preg_match('/\AdiscountCheckout_([1-9][0-9]*)\z/D',(string)($userInfo['step'
     $unit=achbotMessage('labels.currency_toman_suffix');
     $discountText=$result['success']?number_format($result['discount_value']).$unit:'';
     $notice=match($reason) {
-        'redeemed'=>strtr(achbotMessage('legacy_messages.valid_discount_code'),['AMOUNT'=>$discountText]),
+        'applied'=>strtr(achbotMessage('legacy_messages.valid_discount_code'),['AMOUNT'=>$discountText]),
         'discount_not_found'=>achbotMessage('legacy_messages.discount_not_found'),
         'discount_not_for_user'=>achbotMessage('legacy_messages.discount_not_for_user'),
         'discount_not_for_service'=>achbotMessage('legacy_messages.discount_not_for_service'),
@@ -45,17 +63,6 @@ if (preg_match('/\AdiscountCheckout_([1-9][0-9]*)\z/D',(string)($userInfo['step'
     };
     \AchBot\Telegram\Conversation\removeReplyKeyboard($notice);
     if ($result['view']!==null)
-        achbotRenderCheckoutDraft($connection,$result['view'],$botUrl,false,$reason==='discount_no_monetary_method');
-    if ($result['success']) {
-        $safe=static fn($v)=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
-        $msg=strtr(achbotMessage('legacy_messages.used_discount_code'),[
-            'USERID'=>(string)$actor,'USERNAME'=>$safe($username),'NAME'=>$safe($first_name),
-            'AMOUNT'=>$discountText,'DISCOUNTCODE'=>$safe($text)]);
-        $keys=json_encode(['inline_keyboard'=>[[[
-            'text'=>achbotMessage('payment.discounts.apply_discount_to_pay.button.16e81418a3'),
-            'callback_data'=>'wizwizch']]]],JSON_THROW_ON_ERROR);
-        try {achbotNotifyAdmins('sendMessage',['text'=>$msg,'reply_markup'=>$keys],['report_parse_mode'=>'html']);}
-        catch (Throwable $error) {error_log('achbot_discount_report_deferred pay_id='.$id.' class='.get_class($error));}
-    }
+        achbotRenderCheckoutDraft($connection,$result['view'],$botUrl,true,$reason==='discount_no_monetary_method');
     return null;
 }

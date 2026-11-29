@@ -25,7 +25,7 @@ provide a remote compare-and-swap. The Native delayed-write counterexample
 remains an acknowledged limitation of the provider contract; a passing
 characterization test is not proof that it has been solved.
 
-The 35 current tables belong to the following state owners. Preserve
+The 37 current tables belong to the following state owners. Preserve
 their current columns, primary/unique identities, indexes, constraints,
 generated columns, JSON state and current reader/writer contracts.
 
@@ -33,6 +33,7 @@ generated columns, JSON state and current reader/writer contracts.
 | --- | --- |
 | Account, configuration and catalogue | users, setting, server_info, server_config, server_categories, server_plans, add_link, needed_sofwares |
 | Subscriptions and entitlements | orders_list, increase_order, increase_day, increase_plan, gift_list, discounts |
+| Discount allowance and operation history | discount_redemptions, discount_allowance_adjustments |
 | Original money and attribution | pays, payment_attempts, payment_transactions, wallet_entries, wallet_adjustments, referral_awards |
 | Payment delivery, receipts and projections | payment_delivery_intents, payment_delivery_attempts, payment_delivery_parts, payment_followup_intents, payment_followup_attempts, payment_message_refs |
 | Native lifecycle and evidence | service_operations, service_effects, service_mutations, service_plan_changes |
@@ -44,6 +45,16 @@ Unknown settings, unclassified history or unresolved business states
 are not permission to delete or reinterpret them.
 
 ## Current persisted data and integrity
+
+- Discount rule identity is preserved on archival. Existing `used_by`
+  values remain frozen historical allowance evidence; do not infer
+  completed purchases or manufacture operation links. New uses are
+  operation-bound, with separate durable adjustment and terminal history.
+  Existing-instance activation of the new schema requires a separately
+  authorized migration and preflight; never reset counters or rewrite
+  already admitted quotes. Unadmitted legacy discount drafts without
+  verifiable rule identity require a fresh quote.
+
 
 - Physical panel groups use the ACHBOT_PANEL_GROUP discriminator and actual
   setting row ID. Retain server_info.panel_group_id and the group membership.

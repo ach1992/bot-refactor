@@ -426,7 +426,7 @@ try {
     }
     elseif ($x['op']==='checkout_discount') {
         require_once $argv[1].'/src/Finance/Discounts.php';
-        $r=achbotDiscountRedeem($db,(int)$x['pay'],$x['code'],(int)($x['actor']??1001),[]);
+        $r=achbotDiscountApplyCode($db,(int)$x['pay'],$x['code'],(int)($x['actor']??1001),[]);
     }
     elseif ($x['op']==='checkout_wallet') {
         require_once $argv[1].'/src/Finance/CheckoutAdmission.php';
@@ -2445,11 +2445,15 @@ DELIMITER ;
                 r=php(mode,'checkout_discount',pay=pid,code=code)
                 assert r['success'] and r['price']==80,r
                 assert sql(f"SELECT price FROM pays WHERE id={pid}")=='80'
-                assert sql(f"SELECT expire_count FROM discounts WHERE hash_id='{code}'")=='1'
-                assert not php(mode,'checkout_discount',pay=pid,code=code)['success']
-                assert sql(f"SELECT expire_count FROM discounts WHERE hash_id='{code}'")=='1'
+                assert sql(f"SELECT expire_count FROM discounts WHERE hash_id='{code}'")=='2'
+                h=sql(f"SELECT hash_id FROM pays WHERE id={pid}")
+                assert php(mode,'checkout_discount',pay=pid,code=code)['success']
+                assert sql(f"SELECT expire_count FROM discounts WHERE hash_id='{code}'")=='2'
+                h=sql(f"SELECT hash_id FROM pays WHERE id={pid}")
                 r=php(mode,'checkout_wallet',hash=h)
                 assert r['status']=='funded',r
+                assert sql(f"SELECT expire_count FROM discounts WHERE hash_id='{code}'")=='1'
+                assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id={r['operation']}")=='consumed'
                 for stage in ('applied','completed'):step(mode,r['operation'],stage)
                 cases.append(mode+'_discount_counter_and_quote_atomic_and_owner_bound')
                 sales_before=php(mode,'sales_snapshot')
@@ -3133,6 +3137,7 @@ DELIMITER ;
                         r=php(mode,'checkout_discount',pay=pid,code=code,actor=actor)
                         assert r['success'] and r['price']==sum(expected),r
                         before_wallet=int(sql(f"SELECT wallet FROM users WHERE userid={actor}"))
+                        h=sql(f'SELECT hash_id FROM pays WHERE id={pid}')
                         op=php(mode,'checkout_wallet',hash=h,actor=actor)['operation']
                         for j in range(quantity):
                             step(mode,op,'applied')

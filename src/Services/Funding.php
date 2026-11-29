@@ -6,6 +6,7 @@ require_once __DIR__.'/../Wallet/Ledger.php';
 require_once __DIR__.'/../Purchase/Core.php';
 require_once __DIR__.'/../Panel/ProviderStorage.php';
 require_once __DIR__.'/Ownership.php';
+require_once __DIR__.'/../Finance/DiscountUsage.php';
 
 /**
  * Local quote admission and Wallet funding only. The trusted business adapter
@@ -169,6 +170,7 @@ function achbotServiceFundLocked(mysqli $db,int $userId,int $operationId): strin
     if ($op['resolution_kind']!==null || $op['stage']==='cancelled') return 'request_invalidated';
     if (in_array($op['stage'],['funded','prepared','dispatching','applied','completed'],true)) {
         achbotServiceVerifyFundingLocked($db,$op,$owner);
+        achbotDiscountVerifyStateLocked($db,$op,$quote,'consumed');
         return 'already_funded';
     }
     if ($op['stage']!=='awaiting_funds' || $op['debit_entry_id']!==null ||
@@ -199,6 +201,7 @@ function achbotServiceFundLocked(mysqli $db,int $userId,int $operationId): strin
         WHERE id=? AND stage='awaiting_funds'",'iii',[$debit,$count,$operationId]);
     $n=$s->affected_rows;$s->close();
     if ($n!==1) throw new RuntimeException('service_funding_write');
+    achbotDiscountTransitionLocked($db,$op,$quote,'consumed');
     return 'funded';
 }
 
@@ -213,10 +216,11 @@ function achbotServiceFundingRefusedLocked(mysqli $db,int $operationId,string $r
 /** Cancellation of an uncharged original command; no compensation or capacity
  * change. Funded/uncertain operations require their own proven disposition. */
 function achbotServiceCancelUnfundedLocked(mysqli $db,int $userId,int $operationId): void {
-    [$op]=achbotServiceReadLocked($db,$userId,$operationId);
+    [$op,$quote]=achbotServiceReadLocked($db,$userId,$operationId);
     if ($op['stage']==='cancelled') {
         if ($op['debit_entry_id']!==null || (int)$op['reserved_count']!==0)
             throw new RuntimeException('service_cancel_has_funding');
+        achbotDiscountVerifyStateLocked($db,$op,$quote,'released');
         return;
     }
     if ($op['stage']!=='awaiting_funds') throw new RuntimeException('service_cancel_has_funding');
@@ -225,4 +229,5 @@ function achbotServiceCancelUnfundedLocked(mysqli $db,int $userId,int $operation
         'i',[$operationId]);
     $n=$s->affected_rows;$s->close();
     if ($n!==1) throw new RuntimeException('service_cancel_write');
+    achbotDiscountTransitionLocked($db,$op,$quote,'released','service_cancelled');
 }

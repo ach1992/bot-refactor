@@ -109,7 +109,9 @@ CREATE TABLE `discounts` (
   `min_price` int(11) NOT NULL DEFAULT 0,
   `max_discount` int(11) DEFAULT NULL,
   `is_active` tinyint(1) NOT NULL DEFAULT 1,
-  PRIMARY KEY (`id`)
+  `archived_at` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_discount_code` (`hash_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
@@ -744,6 +746,43 @@ CREATE TABLE `service_operations` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8mb4 */;
+CREATE TABLE `discount_redemptions` (
+  `discount_id` int(11) NOT NULL,
+  `service_operation_id` bigint(20) unsigned NOT NULL,
+  `userid` bigint(20) NOT NULL,
+  `state` enum('held','consumed','released','restored') NOT NULL,
+  `held_at` datetime(6) NOT NULL,
+  `consumed_at` datetime(6) DEFAULT NULL,
+  `released_at` datetime(6) DEFAULT NULL,
+  `restored_at` datetime(6) DEFAULT NULL,
+  `terminal_reason` varchar(64) DEFAULT NULL,
+  PRIMARY KEY (`discount_id`,`service_operation_id`),
+  KEY `idx_discount_operation` (`service_operation_id`,`discount_id`),
+  KEY `idx_discount_quota` (`discount_id`,`state`,`userid`),
+  KEY `idx_discount_user_quota` (`discount_id`,`userid`,`state`),
+  CONSTRAINT `fk_discount_redemption_rule` FOREIGN KEY (`discount_id`) REFERENCES `discounts` (`id`),
+  CONSTRAINT `fk_discount_redemption_service` FOREIGN KEY (`service_operation_id`) REFERENCES `service_operations` (`id`),
+  CONSTRAINT `ck_discount_redemption_state` CHECK (
+    (`state`='held' AND `consumed_at` IS NULL AND `released_at` IS NULL AND `restored_at` IS NULL AND `terminal_reason` IS NULL)
+    OR (`state`='consumed' AND `consumed_at` IS NOT NULL AND `released_at` IS NULL AND `restored_at` IS NULL AND `terminal_reason` IS NULL)
+    OR (`state`='released' AND `consumed_at` IS NULL AND `released_at` IS NOT NULL AND `restored_at` IS NULL AND `terminal_reason` IS NOT NULL)
+    OR (`state`='restored' AND `consumed_at` IS NOT NULL AND `released_at` IS NULL AND `restored_at` IS NOT NULL AND `terminal_reason` IS NOT NULL))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `discount_allowance_adjustments` (
+  `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  `discount_id` int(11) NOT NULL,
+  `userid` bigint(20) DEFAULT NULL,
+  `actor_userid` bigint(20) NOT NULL,
+  `kind` enum('user_grant','remaining_edit') NOT NULL,
+  `amount` bigint(20) NOT NULL,
+  `created_at` datetime(6) NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_discount_allowance_user` (`discount_id`,`userid`,`kind`),
+  CONSTRAINT `fk_discount_allowance_rule` FOREIGN KEY (`discount_id`) REFERENCES `discounts` (`id`),
+  CONSTRAINT `ck_discount_allowance_kind` CHECK ((`kind`='user_grant' AND `userid` IS NOT NULL AND `amount`>0) OR (`kind`='remaining_edit' AND `userid` IS NULL AND `amount`>=-1))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE `service_plan_changes` (
   `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
   `lock_key` varchar(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,

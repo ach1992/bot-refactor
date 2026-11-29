@@ -182,6 +182,9 @@ function achbotServiceStageFundingReportLocked(mysqli $db,array $op,array $quote
             achbotMessage('bulk_reporting.bulk_subject'):$q['remark']).
         achbotServiceReportFundingFacts($funding)."\n".achbotMessage($q['price']===0?
             'operational_reports.service_zero_pending':'operational_reports.service_funding_pending');
+    foreach (achbotDiscountQuoteFacts($quote) as $discount)
+        $text.="\n".achbotMessageHtml('operational_reports.discount_funded',[
+            'saving'=>number_format($discount['saving']),'code'=>$discount['terms']['code'],'id'=>$discount['id']]);
     achbotFollowupStageAdminReportLocked($db,null,$id,'service_funded',$funding['fingerprint'],
         (int)($GLOBALS['admin']??0),(string)($GLOBALS['botState']['rewardChannel']??''),
         ['text'=>$text,'keys'=>null,'mode'=>'HTML'],$funding['actor']);

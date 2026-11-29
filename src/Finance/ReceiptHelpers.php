@@ -202,9 +202,10 @@ function achbotManualClaim(mysqli $connection, array $payInfo, string $method, i
         achbotCheckoutRequireSchema($connection);
         require_once __DIR__.'/ManualReceipt.php';
         $result=achbotManualReceiptIssue($connection,(int)$payInfo['id'],$userId,$method,
-            null,$chosenNetwork,(array)($GLOBALS['botState']??[]),$expectedMode);
+            null,$chosenNetwork,(array)($GLOBALS['botState']??[]),$expectedMode,(string)$payInfo['hash_id']);
         return $result['status']==='issued';
     } catch (Throwable $e) {
+        if ($e instanceof DomainException && str_starts_with($e->getMessage(),'discount_')) throw $e;
         achbotDiagnosticEvent('achbot.finance.checkout_manual_admission_deferred',[
             'pay_id'=>(int)$payInfo['id'],'actor_id'=>$userId,'method'=>$method
         ]+achbotDiagnosticLocalFailure($e),'warning');

@@ -89,12 +89,12 @@ authentic funds/evidence or treating a migrated PasarGuard account as retired.
   recovery contract.
 - During open sales, payment-method availability cannot hide eligible
   standard/custom/representative catalogues or the existing discount
-  route. A valid redeemed discount producing zero, or another legitimately
+  route. A valid discount quote producing zero, or another legitimately
   authorized zero-effective commercial command, offers the existing free
   confirmation/navigation without Wallet debit, external invoice or
   monetary-method audience gate. It is not a free trial.
 - A positive residual needs a current enabled, configured, audience-
-  eligible monetary option at the locked discount-redemption boundary.
+  eligible monetary option at the locked discount-application boundary.
   Without one, retain the exact original draft and usage counters and
   show the approved discount-only explanation. Shared current method
   eligibility and one payment keyboard govern checkout, add-ons, renewal,
@@ -104,6 +104,15 @@ authentic funds/evidence or treating a migrated PasarGuard account as retired.
   local quote rules, without a merchant probe. Issued quotes retain their
   original terms. Eligibility is not a guarantee of funds or external
   merchant acceptance.
+- Applying a code is a non-consuming draft quote. Replacement/removal changes
+  the draft checkout identity; stale payment buttons cannot authorize its
+  new price. First admission revalidates the rule, its exact terms and
+  available capacity. The immutable original service operation owns any
+  resulting hold. Durable funding consumes it exactly once; proven
+  terminal no-funding releases it. Full refund restores an entitlement
+  only with affirmative evidence of no delivered service or Native effect.
+  Partial/uncertain outcomes do not restore quota. Historical unlinked
+  usage is retained as an allowance baseline, not counted as verified sales.
 - Agency pricing requires `agencyState=on` and `users.is_agent=1`.
   Apply one configured percentage policy, with the accepted plan/server
   overrides, to ordinary/single/bulk/custom purchase, manual/automatic

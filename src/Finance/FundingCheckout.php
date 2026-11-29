@@ -76,6 +76,11 @@ function achbotCheckoutSettleReceiptLocked(mysqli $db,int $payId,int $userId,str
             $result=achbotServiceFundLocked($db,$userId,$operation);
         }
     }
+    if ($operation!==null && !in_array($result,['funded','already_funded'],true)) {
+        [$original,$quote]=achbotServiceReadLocked($db,$userId,$operation);
+        if (achbotDiscountQuoteFacts($quote) && $original['stage']==='awaiting_funds')
+            achbotServiceCancelUnfundedLocked($db,$userId,$operation);
+    }
     $s=achbotProviderStatement($db,'UPDATE payment_attempts SET wallet_funding_result=?
         WHERE id=? AND wallet_credit_entry_id=? AND wallet_funding_result IS NULL',
         'sii',[$result,(int)$attempt['id'],$entry['id']]);
