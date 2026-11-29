@@ -69,6 +69,7 @@ def main():
         empty=invoke(3)
         assert before=="0" and sql("SELECT COUNT(*) FROM setting")=="0"
         assert has(empty,"consolidated_schema","PASS") and has(empty,"method_selection","BLOCK")
+        assert has(empty,"achbotDiscountStorageReady","PASS")
         assert empty["source_file_count"]==len(metadata["files"])
         cases.append("fresh_empty_structure_ready_not_payment_configured")
         # Actual SELECT-only account cannot write; do not depend on the
@@ -192,6 +193,18 @@ def main():
         sql("ALTER TABLE payment_delivery_attempts ADD CONSTRAINT fk_delivery_attempt_part FOREIGN KEY (intent_id,part_no) REFERENCES payment_delivery_parts(intent_id,part_no)")
         assert invoke(0)["structure_ready"]
         cases.append("missing_check_nonunique_command_and_missing_foreign_key_block")
+        # The SELECT-only account must see the actual journal constraints.
+        sql("ALTER TABLE discount_redemptions DROP FOREIGN KEY fk_discount_redemption_service")
+        r=invoke(2)
+        assert "constraint:fk_discount_redemption_service" in r["schema"]["discount_redemptions"]
+        sql("ALTER TABLE discount_redemptions ADD CONSTRAINT fk_discount_redemption_service FOREIGN KEY (service_operation_id) REFERENCES service_operations(id)")
+        sql("ALTER TABLE discount_allowance_adjustments DROP INDEX uq_discount_allowance_source, ADD INDEX uq_discount_allowance_source(source_ref)")
+        r=invoke(2)
+        assert "index:uq_discount_allowance_source" in r["schema"]["discount_allowance_adjustments"]
+        sql("ALTER TABLE discount_allowance_adjustments DROP INDEX uq_discount_allowance_source, ADD UNIQUE INDEX uq_discount_allowance_source(source_ref)")
+        assert has(invoke(0),"achbotDiscountStorageReady","PASS")
+        cases.append("read_only_discount_storage_and_missing_journal_constraints")
+
         # No DB connection is allowed after an identity failure. A deliberately
         # invalid account proves this is the source gate, not a DB failure.
         bad_env={"ACHBOT_PREFLIGHT_DB_NAME":"absent"}

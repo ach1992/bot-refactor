@@ -45,16 +45,25 @@ function achbotDiscountStorageReady(mysqli $db): bool {
                 if (array_values($idx['fields'])!==$fields) return false;
             }
         }
-        $s=achbotProviderStatement($db,"SELECT TABLE_NAME,CONSTRAINT_NAME,CONSTRAINT_TYPE
-            FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE()
-            AND TABLE_NAME IN ('discount_redemptions','discount_allowance_adjustments')");
-        $constraints=[];
-        foreach ($s->get_result() as $row) $constraints[$row['CONSTRAINT_NAME']]=$row['CONSTRAINT_TYPE'];
-        $s->close();
-        foreach (['fk_discount_redemption_rule'=>'FOREIGN KEY','fk_discount_redemption_service'=>'FOREIGN KEY',
-            'fk_discount_allowance_rule'=>'FOREIGN KEY','ck_discount_redemption_state'=>'CHECK',
-            'ck_discount_allowance_kind'=>'CHECK'] as $name=>$type)
-            if (($constraints[$name]??null)!==$type) return false;
+        // SHOW CREATE TABLE is available with the existing SELECT-only
+        // preflight privilege. MariaDB can hide TABLE_CONSTRAINTS rows
+        // from that same principal. Verify both named checks and exact
+        // foreign-key endpoints, without emitting raw DDL.
+        $constraints=[
+            'discount_redemptions'=>[
+                'ck_discount_redemption_state'=>'CHECK\s*\(',
+                'fk_discount_redemption_rule'=>'FOREIGN KEY\s*\(`discount_id`\) REFERENCES `discounts`\s*\(`id`\)',
+                'fk_discount_redemption_service'=>'FOREIGN KEY\s*\(`service_operation_id`\) REFERENCES `service_operations`\s*\(`id`\)'],
+            'discount_allowance_adjustments'=>[
+                'ck_discount_allowance_kind'=>'CHECK\s*\(',
+                'fk_discount_allowance_rule'=>'FOREIGN KEY\s*\(`discount_id`\) REFERENCES `discounts`\s*\(`id`\)']
+        ];
+        foreach ($constraints as $table=>$expected) {
+            $ddl=achbotProviderRow($db,'SHOW CREATE TABLE '.$table)['Create Table']??'';
+            foreach ($expected as $name=>$definition)
+                if (preg_match('/^\s*CONSTRAINT `'.preg_quote($name,'/').'` '.$definition.'/mi',$ddl)!==1)
+                    return false;
+        }
         return true;
     } catch (Throwable $e) {return false;}
 }

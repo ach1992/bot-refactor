@@ -25,6 +25,12 @@ INSERT INTO chats (id,user_id,create_date,title,category,state,rate) VALUES(7,10
 INSERT INTO chats_info (id,chat_id,sent_date,msg_type,text) VALUES (70,7,1700000000,'USER','Existing message');
 """
 
+def current_schema_tables() -> set[str]:
+    """Use the exact canonical DDL projection, never a copied table count."""
+    from payment_readiness_preflight import schema_contract
+    return set(schema_contract())
+
+
 def current_table_ddl(name):
     """Exact canonical table definition for a deliberately partial fixture."""
     import re
