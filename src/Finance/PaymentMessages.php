@@ -52,6 +52,10 @@ function achbotPayUxRecordReceiptAck(mysqli $db,int $payId,int $actor,int $messa
     return true;
 }
 
+function achbotPayUxSelectorPurpose(string $purpose): bool {
+    return in_array($purpose,['selector','replace_wait'],true);
+}
+
 function achbotPayUxProjectionDigest(string $kind,string $body,string $keys): string {
     return hash('sha256',$kind."\n".$body."\n".$keys);
 }
@@ -109,7 +113,7 @@ function achbotPayUxCancelInstructionsLocked(mysqli $db,int $payId,int $actor): 
     $s=achbotProviderStatement($db,"UPDATE payment_message_refs SET
         purpose=CASE WHEN purpose='receipt' THEN 'cancel_keys' ELSE 'cancelled' END,
         synced_digest=NULL,updated_at=GREATEST(updated_at,NOW(6))
-        WHERE pay_row_id=? AND chat_id=? AND purpose IN ('selector','invoice','status','receipt','recovery','recover_edit')",
+        WHERE pay_row_id=? AND chat_id=? AND purpose IN ('selector','replace_wait','invoice','status','receipt','recovery','recover_edit')",
         'ii',[$payId,$actor]);$s->close();
     return achbotPayUxReceiptCancelled($db,$payId);
 }
@@ -225,56 +229,99 @@ function achbotPayUxRecoverMissingNotices(mysqli $db,int $actor,$update): void {
 function achbotPayUxSelectorRef(mysqli $db,int $payId,int $actor,int $message,$update): ?array {
     if (achbotPayUxReceiptCancelled($db,$payId)) return null;
     $row=achbotPayUxRef($db,$payId,$actor,$message);
-    if ($row!==null && ($row['retired_reason']!==null || $row['purpose']!=='selector')) return null;
+    if ($row!==null && ($row['retired_reason']!==null || !achbotPayUxSelectorPurpose($row['purpose']))) return null;
     $verified=\AchBot\Telegram\Conversation\verifiedCallback($update,$actor,$message);
     if ($row===null && (!$verified || !achbotPayUxRegister($db,$payId,$actor,$message,'selector'))) return null;
-    // A lost replacement ACK may be recovered by its actual bot-authored
-    // current-hash callback. Never clear the dispatch claim from an old
-    // tombstone, an unproven callback or a different payment.
-    if ($verified) {
+    $row??=achbotPayUxRef($db,$payId,$actor,$message);
+    // An old selector remains usable during an uncertain replacement.
+    // Even a same-hash no-op coupon must NOT resolve the send claim from
+    // that old message. Only a proven newer delivered selector can do so.
+    $marker=achbotPayUxSelectorReplacement($db,$payId,$actor);
+    if ($verified && $row && $marker && (int)$row['id']>(int)$marker['id'] &&
+        $message>(int)$marker['message_id']) {
         $pay=achbotProviderRow($db,'SELECT hash_id FROM pays WHERE id=? AND user_id=?','ii',[$payId,$actor]);
         $action=(string)($update->callback_query->data??'');
-        if ($pay && str_ends_with($action,'_'.$pay['hash_id']))
+        if ($pay && str_ends_with($action,'_'.$pay['hash_id'])) {
             achbotPayUxClearSelectorReplacement($db,$payId,$actor);
+            achbotPayUxCleanupSelectors($db,$payId,$actor,$message);
+        }
     }
-    return $row??achbotPayUxRef($db,$payId,$actor,$message);
+    return $row;
 }
 
-/** Reuse the real retired selector as a durable replacement dispatch marker.
- * Its original retirement reason and exact Telegram identity are retained.
- * No invented message ID, financial mutation, new schema or second lease. */
+/** Pin a replacement dispatch to the newest existing exact selector,
+ * active or definitively retired. Its identity, retirement and digest
+ * are independent of the send claim. No new row, fake message or schema. */
+function achbotPayUxSelectorReplacement(mysqli $db,int $payId,int $actor): ?array {
+    return achbotProviderRow($db,"SELECT id,message_id FROM payment_message_refs WHERE pay_row_id=? AND chat_id=?
+        AND purpose='replace_wait' ORDER BY id DESC LIMIT 1",'ii',[$payId,$actor]);
+}
 function achbotPayUxSelectorReplacementPending(mysqli $db,int $payId,int $actor): bool {
-    return achbotProviderRow($db,"SELECT id FROM payment_message_refs WHERE pay_row_id=? AND chat_id=?
-        AND purpose='replace_wait' AND retired_reason IS NOT NULL LIMIT 1",'ii',[$payId,$actor])!==null;
+    return achbotPayUxSelectorReplacement($db,$payId,$actor)!==null;
 }
 function achbotPayUxClaimSelectorReplacement(mysqli $db,int $payId,int $actor): bool {
-    // A fresh draft's very first publication has no previous message. The
-    // existing route creates that draft once. Replacements always have a
-    // real retired selector on which to pin the dispatch.
+    if (achbotPayUxSelectorReplacementPending($db,$payId,$actor)) return false;
+    // Initial draft creation still owns its first publication. Replacements
+    // always have a real reference on which to persist the dispatch fence.
     $ref=achbotProviderRow($db,"SELECT id FROM payment_message_refs WHERE pay_row_id=? AND chat_id=?
-        AND purpose='selector' AND retired_reason IN ('quote_replaced','message_missing') ORDER BY id DESC LIMIT 1",
-        'ii',[$payId,$actor]);
+        AND purpose='selector' AND (retired_reason IS NULL OR retired_reason IN ('quote_replaced','message_missing'))
+        ORDER BY id DESC LIMIT 1",'ii',[$payId,$actor]);
     if (!$ref) return true;
     $s=achbotProviderStatement($db,"UPDATE payment_message_refs SET purpose='replace_wait'
-        WHERE id=? AND purpose='selector' AND retired_reason IS NOT NULL",'i',[(int)$ref['id']]);
+        WHERE id=? AND purpose='selector'",'i',[(int)$ref['id']]);
     $ok=$s->affected_rows===1;$s->close();return $ok;
 }
 function achbotPayUxClearSelectorReplacement(mysqli $db,int $payId,int $actor): void {
     $s=achbotProviderStatement($db,"UPDATE payment_message_refs SET purpose='selector'
-        WHERE pay_row_id=? AND chat_id=? AND purpose='replace_wait' AND retired_reason IS NOT NULL",
+        WHERE pay_row_id=? AND chat_id=? AND purpose='replace_wait'",
         'ii',[$payId,$actor]);$s->close();
 }
 
-/** Record the exact current acknowledged selector. Its digest also
- * identifies the canonical target on a later stale duplicate click. */
+/** Record the exact current acknowledged selector. A safe edit of an old
+ * card does not establish delivery of a different, uncertain send. */
 function achbotPayUxSelectorPublished(mysqli $db,int $payId,int $actor,int $message,string $body,string $keys): bool {
     $ref=achbotPayUxRef($db,$payId,$actor,$message);
-    if (!$ref || $ref['purpose']!=='selector' || $ref['retired_reason']!==null) return false;
+    if (!$ref || !achbotPayUxSelectorPurpose($ref['purpose']) || $ref['retired_reason']!==null) return false;
     $digest=achbotPayUxProjectionDigest('text',$body,$keys);
     $s=achbotProviderStatement($db,"UPDATE payment_message_refs SET synced_digest=?,updated_at=NOW(6)
-        WHERE id=? AND purpose='selector' AND retired_reason IS NULL",'si',[$digest,(int)$ref['id']]);$s->close();
-    achbotPayUxClearSelectorReplacement($db,$payId,$actor);
+        WHERE id=? AND purpose IN ('selector','replace_wait') AND retired_reason IS NULL",'si',[$digest,(int)$ref['id']]);$s->close();
+    $marker=achbotPayUxSelectorReplacement($db,$payId,$actor);
+    if ($marker && (int)$ref['id']>(int)$marker['id']) achbotPayUxClearSelectorReplacement($db,$payId,$actor);
     return true;
+}
+
+/** Delete only an exact registered, unadmitted bot-owned selector.
+ * Retirement requires a definite deletion or missing response. */
+function achbotCheckoutDeleteSelector(mysqli $db,array $ref): bool {
+    $id=(int)$ref['pay_row_id'];$actor=(int)$ref['chat_id'];$message=(int)$ref['message_id'];
+    $fresh=achbotPayUxRef($db,$id,$actor,$message);
+    if (!$fresh || (int)$fresh['id']!==(int)$ref['id'] ||
+        !achbotPayUxSelectorPurpose($fresh['purpose']) || $fresh['retired_reason']!==null ||
+        !achbotPayUxDraftWithoutEvidence($db,$id,$actor)) return false;
+    try {$reply=delMessage($message,$actor);} catch (Throwable $ignored) {$reply=null;}
+    $outcome=\AchBot\Telegram\Response\deliveryOutcome($reply);
+    $deleted=$outcome['result']==='acknowledged' && !array_key_exists('error_code',(array)$reply) && ($reply->result??null)===true;
+    $missing=$outcome['result']==='rejected' && $outcome['code']===400 &&
+        str_contains(strtolower((string)($reply->description??'')),'message to delete not found');
+    return ($deleted || $missing) && achbotPayUxRetire($db,$ref,'quote_replaced');
+}
+
+/** The surviving exact selector has been acknowledged or verified by its
+ * real current callback. Never clean up on an unresolved send or after
+ * an admission. A refused cleanup cannot initiate another send. */
+function achbotPayUxCleanupSelectors(mysqli $db,int $id,int $actor,int $message): void {
+    if (achbotPayUxSelectorReplacementPending($db,$id,$actor) ||
+        !achbotPayUxDraftWithoutEvidence($db,$id,$actor)) return;
+    $keep=achbotPayUxRef($db,$id,$actor,$message);
+    if (!$keep || !achbotPayUxSelectorPurpose($keep['purpose']) || $keep['retired_reason']!==null) return;
+    $q=achbotProviderStatement($db,"SELECT * FROM payment_message_refs
+        WHERE pay_row_id=? AND chat_id=? AND purpose='selector' AND retired_reason IS NULL AND message_id<>?
+        ORDER BY id",'iii',[$id,$actor,$message]);
+    $refs=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
+    foreach ($refs as $ref)
+        if (!achbotCheckoutDeleteSelector($db,$ref))
+            achbotDiagnosticEvent('achbot.finance.checkout_selector_cleanup_deferred',
+                ['pay_id'=>$id,'actor_id'=>$actor,'operational_ref'=>'selector:'.(int)$ref['id'],'reason'=>'checkout_selector_cleanup_unconfirmed'],'warning');
 }
 
 /** The source of a recovery click is retained rather than overwritten
@@ -340,7 +387,7 @@ function achbotPayUxWithLease(mysqli $db,int $payId,callable $action,$busy=null)
  * rather than losing its last projection on a stale Back/Cancel. */
 function achbotPayUxRetireNavigation(mysqli $db,array $ref): bool {
     $pay=(int)$ref['pay_row_id'];$actor=(int)$ref['chat_id'];
-    if ($ref['purpose']!=='selector' || $ref['retired_reason']!==null) return false;
+    if (!achbotPayUxSelectorPurpose($ref['purpose']) || $ref['retired_reason']!==null) return false;
     // Browser admission uses the original pay row lock, even without a
     // Telegram session lease. Classify and retire atomically against it.
     if (!$db->begin_transaction()) return false;
@@ -367,7 +414,7 @@ function achbotPayUxRetireNavigation(mysqli $db,array $ref): bool {
  * Ordinary catalogue navigation deliberately retains its old narrower rule. */
 function achbotPayUxCancelDraft(mysqli $db,array $ref,?string $expectedHash=null): bool {
     $pay=(int)$ref['pay_row_id'];$actor=(int)$ref['chat_id'];
-    if ($ref['purpose']!=='selector' || $ref['retired_reason']!==null) return false;
+    if (!achbotPayUxSelectorPurpose($ref['purpose']) || $ref['retired_reason']!==null) return false;
     if (!$db->begin_transaction()) return false;
     try {
         $locked=achbotProviderRow($db,'SELECT id FROM pays WHERE id=? AND user_id=? FOR UPDATE','ii',[$pay,$actor]);
@@ -387,7 +434,7 @@ function achbotPayUxCancelDraft(mysqli $db,array $ref,?string $expectedHash=null
         $s=achbotProviderStatement($db,"UPDATE payment_message_refs SET purpose='cancelled',synced_digest=NULL,
             retired_reason=CASE WHEN id=? THEN 'cancelled' ELSE NULL END,
             updated_at=GREATEST(updated_at,NOW(6))
-            WHERE pay_row_id=? AND chat_id=? AND purpose='selector' AND retired_reason IS NULL",
+            WHERE pay_row_id=? AND chat_id=? AND purpose IN ('selector','replace_wait') AND retired_reason IS NULL",
             'iii',[(int)$ref['id'],$pay,$actor]);
         $changed=$s->affected_rows;$s->close();
         if ($changed<1 || !achbotPayUxReceiptCancelled($db,$pay))
@@ -408,10 +455,10 @@ function achbotPayUxRetire(mysqli $db,array $ref,string $reason): bool {
 }
 
 function achbotPayUxChangePurpose(mysqli $db,array $ref,string $purpose): bool {
-    if (!in_array($purpose,['invoice','status'],true) || $ref['purpose']!=='selector') return false;
+    if (!in_array($purpose,['invoice','status'],true) || !achbotPayUxSelectorPurpose($ref['purpose'])) return false;
     $id=(int)$ref['id'];$pay=(int)$ref['pay_row_id'];
     $s=$db->prepare("UPDATE payment_message_refs SET purpose=?,synced_digest=NULL,updated_at=GREATEST(updated_at,NOW(6))
-        WHERE id=? AND pay_row_id=? AND purpose='selector' AND retired_reason IS NULL");
+        WHERE id=? AND pay_row_id=? AND purpose IN ('selector','replace_wait') AND retired_reason IS NULL");
     $s->bind_param('sii',$purpose,$id,$pay);$ok=$s->execute() && $s->affected_rows===1;$s->close();
     return $ok;
 }
@@ -634,7 +681,7 @@ function achbotPayUxSyncMessages(mysqli $db,int $payId): int {
                 if ((int)$ref['chat_id']!==(int)$pay['user_id'] || (int)$ref['message_id']<=0) {
                     achbotPayUxRetire($db,$ref,'invalid_owner');continue;
                 }
-                $purpose=$ref['purpose'];
+                $purpose=achbotPayUxSelectorPurpose($ref['purpose'])?'selector':$ref['purpose'];
                 if (in_array($purpose,['cancelled','cancel_keys'],true)) {
                     if (achbotPayUxRetireObsoleteInstruction($db,$ref)==='retired') ++$changed;
                     --$budget;continue;
@@ -708,7 +755,7 @@ function achbotPayUxNavigateBack(mysqli $db,int $actor,int $message,string $body
                     editText($message,$body,$keys,'HTML',$actor);
                 return;
             }
-            if ($ref['retired_reason']!==null || $ref['purpose']!=='selector') return;
+            if ($ref['retired_reason']!==null || !achbotPayUxSelectorPurpose($ref['purpose'])) return;
             // The same message can be reused for ordinary category navigation.
             // It is permanently removed from payment projection ownership.
             if (achbotPayUxRetireNavigation($db,$ref))

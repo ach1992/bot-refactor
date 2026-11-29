@@ -415,7 +415,7 @@ def main():
             if op=='discount' and kw.get('callback','').startswith(('dsc_','dsr_')) and 'message_id' not in kw:
                 ref=kw['callback'][4:]
                 assert all(c in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-' for c in ref)
-                mid=sql(f"SELECT r.message_id FROM payment_message_refs r JOIN pays p ON p.id=r.pay_row_id WHERE p.hash_id='{ref}' AND p.user_id={int(kw.get('actor',2001))} AND r.purpose='selector' AND r.retired_reason IS NULL ORDER BY r.id DESC LIMIT 1")
+                mid=sql(f"SELECT r.message_id FROM payment_message_refs r JOIN pays p ON p.id=r.pay_row_id WHERE p.hash_id='{ref}' AND p.user_id={int(kw.get('actor',2001))} AND r.purpose IN ('selector','replace_wait') AND r.retired_reason IS NULL ORDER BY r.id DESC LIMIT 1")
                 if mid:kw['message_id']=int(mid)
 
             # Match the existing hosted fixture: never load the real SOAP
@@ -434,11 +434,11 @@ def main():
                 assert line.startswith('[AChBot] '),(op,line)
                 diagnostic=json.loads(line[len('[AChBot] '):])
                 assert (op=='discount_admin' and diagnostic['event']=='achbot.finance.discount_history_invalid'
-                    and diagnostic.get('discount_id')==990 and diagnostic.get('reason')=='discount_history_invalid') or (op=='addon_admin' and diagnostic['event']=='achbot.addon.admin_scope_deferred') or (
+                    and diagnostic.get('discount_id')==990 and diagnostic.get('reason')=='discount_history_invalid') or (op=='addon_admin' and diagnostic['event']=='achbot.addon.admin_scope_deferred') or (op=='addon_admin' and kw.get('expected_addon_conflict') and diagnostic['event']=='achbot.addon.admin_write_deferred' and diagnostic['reason']=='addon_admin_duplicate_scope') or (
                     op=='extensions' and diagnostic['event']=='achbot.addon.route_deferred' and
                     diagnostic.get('action') in ('day_list','day_quote','volume_list','volume_quote') and
                     isinstance(diagnostic.get('order_id'),int) and isinstance(diagnostic.get('server_id'),int)) or (op in ('manual_claim','manual_checkout') and diagnostic['event']=='achbot.finance.checkout_manual_admission_deferred') or (
-                    op=='discount' and kw.get('delete_result')=={'ok':False} and
+                    op=='discount' and 'delete_result' in kw and
                     diagnostic['event']=='achbot.finance.checkout_selector_cleanup_deferred' and
                     diagnostic['reason']=='checkout_selector_cleanup_unconfirmed') or (
                     op=='discount' and 'typed_publication_fault' in kw and
@@ -511,8 +511,27 @@ def main():
             r=run('addon_admin',actor=9001,callback=next(k for k in callbacks(r) if k.startswith('addonScopeGlobal_')),update_id=208)
             r=run('addon_admin',actor=9001,text='20-90000',update_id=209)
             assert r['user']['step']=='none' and sql(f"SELECT COUNT(*) FROM {table} WHERE volume=20 AND price=90000")=='1',r
+            sql(f"INSERT INTO {table}(id,volume,price,server_id,group_ids) VALUES(81,30,700000,3,NULL),(82,20,480000,3,NULL),(83,20,90000,11,NULL)")
+            unit_prefix='change'+kind+'Plan'+kind
+            r=run('addon_admin',actor=9001,callback=menu,update_id=210)
+            unit=next(k for k in callbacks(r) if k.startswith(unit_prefix+'81_'))
+            r=run('addon_admin',actor=9001,callback=unit,update_id=211)
+            assert r['user']['step']==unit,r
+            r=run('addon_admin',actor=9001,text='20',update_id=212,expected_addon_conflict=True)
+            assert r['user']['step']==unit and sql(f"SELECT volume FROM {table} WHERE id=81")=='30',r
+            duplicate_notice=subprocess.check_output(['php','-r','require "messages/loader.php"; echo achbotMessage("addon_scopes.duplicate_scope");'],cwd=ROOT,text=True)
+            assert r['events'][0][0]=='send' and r['events'][0][1]==duplicate_notice,r
+            assert json.loads(r['events'][0][2]).get('keyboard'),r
+            r=run('addon_admin',actor=9001,text='30',update_id=213)
+            assert r['user']['step']=='none' and sql(f"SELECT volume FROM {table} WHERE id=81")=='30',r
+            r=run('addon_admin',actor=9001,callback=menu,update_id=214)
+            unit=next(k for k in callbacks(r) if k.startswith(unit_prefix+'83_'))
+            run('addon_admin',actor=9001,callback=unit,update_id=215)
+            r=run('addon_admin',actor=9001,text='30',update_id=216)
+            assert r['user']['step']=='none' and sql(f"SELECT volume FROM {table} WHERE id=83")=='30',r
             sql(f'DELETE FROM {table}')
         cases.append('actual_addon_admin_repair_direct_edit_noop_and_create')
+        cases.append('actual_addon_admin_day_volume_edit_exact_scope_conflict_and_distinct_scope')
         # Two administrators may open category creation independently. Neither
         # draft creates or deletes shared catalogue rows; typed submission
         # consumes only its own locked step, exactly once.
@@ -653,9 +672,9 @@ def main():
             sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{code}','percent',{100 if zero else 20},0,2,-1)")
             old_mid=int(sql(f"SELECT message_id FROM payment_message_refs WHERE pay_row_id={pid} AND purpose='selector' AND retired_reason IS NULL"))
             r=run('discount',actor=uid,text=code,record_delete=True,**configuration)
-            assert [e[0] for e in r['events']]==['send','delete','send'],r
+            assert [e[0] for e in r['events']]==['send','send','delete'],r
             assert json.loads(r['events'][0][2]).get('remove_keyboard') is True
-            assert r['events'][1][1:]==[old_mid,uid] and json.loads(r['events'][-1][2]).get('inline_keyboard'),r
+            assert r['events'][-1][1:]==[old_mid,uid] and json.loads(r['events'][1][2]).get('inline_keyboard'),r
             assert sql(f"SELECT retired_reason FROM payment_message_refs WHERE pay_row_id={pid} AND message_id={old_mid}")=='quote_replaced'
             assert sql(f"SELECT COUNT(*) FROM payment_message_refs WHERE pay_row_id={pid} AND purpose='selector' AND retired_reason IS NULL AND message_id<>{old_mid}")=='1'
             old_hash=h
@@ -830,7 +849,7 @@ def main():
         cases.append('discount_archive_single_parent_back_empty_populated_and_paginated')
         # Actual replacement, exact source ownership, and error outcomes.
         def selector(uid,pid):
-            return int(sql(f"SELECT message_id FROM payment_message_refs WHERE pay_row_id={pid} AND chat_id={uid} AND purpose='selector' AND retired_reason IS NULL ORDER BY id DESC LIMIT 1"))
+            return int(sql(f"SELECT message_id FROM payment_message_refs WHERE pay_row_id={pid} AND chat_id={uid} AND purpose IN ('selector','replace_wait') AND retired_reason IS NULL ORDER BY id DESC LIMIT 1"))
         sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('selector-fixture','percent',20,0,-1,-1)")
         pid,_,h=applied(2001,'selector-fixture')
         mid=selector(2001,pid)
@@ -967,7 +986,7 @@ def main():
         run('discount',callback='dsc_'+h,message_id=mid)
         r=run('discount',text='selector-change',record_delete=True)
         current=latest(2001)[1]
-        assert [e[0] for e in r['events']]==['send','delete','delete','send'],r
+        assert [e[0] for e in r['events']]==['send','send','delete','delete'],r
         assert set(e[1] for e in r['events'] if e[0]=='delete')=={mid,other}
         assert json.loads(r['events'][0][2]).get('remove_keyboard') is True and 'pw_'+current in callbacks(r)
         assert current!=h and latest(2001)[2]=='50'
@@ -976,46 +995,92 @@ def main():
         old=selector(2001,pid)
         run('discount',callback='dsc_'+current,message_id=old)
         r=run('discount',text='selector-change',record_delete=True)
-        assert [e[0] for e in r['events']]==['send','delete','send'] and r['events'][1][1:]==[old,2001],r
+        assert [e[0] for e in r['events']]==['send','send','delete'] and r['events'][-1][1:]==[old,2001],r
         assert selector(2001,pid)!=old and latest(2001)[1]==current and latest(2001)[2]=='50'
         # No new usage or admission is caused by presentation.
         assert sql(f"SELECT COUNT(*) FROM service_operations WHERE command_kind='checkout' AND command_ref='{pid}'")=='0'
         cases.append('discount_typed_success_appends_new_card_retires_all_old_selectors')
 
+        # New card ACK precedes all cleanup; unknown/rejected deletion
+        # cannot initiate a duplicate send. A stale old click refreshes
+        # the canonical NEW card and can reconcile the exact old target.
         for failure in ({'ok':True},rejected('Too Many Requests',429),rejected("Bad Request: message can't be deleted")):
             pid,_,h=applied(2001,'selector-fixture');mid=selector(2001,pid)
             run('discount',callback='dsc_'+h,message_id=mid)
             r=run('discount',text='selector-change',record_delete=True,delete_result=failure,typed_publication_fault=True)
-            current=latest(2001)[1]
+            current=latest(2001)[1];new=selector(2001,pid)
             assert current!=h and latest(2001)[2]=='50'
-            assert [e[0] for e in r['events']]==['send','delete'] and selector(2001,pid)==mid,r
+            assert [e[0] for e in r['events']]==['send','send','delete'] and new!=mid,r
+            assert sql(f"SELECT COUNT(*) FROM payment_message_refs WHERE pay_row_id={pid} AND retired_reason IS NULL")=='2'
             assert sql(f"SELECT COUNT(*) FROM payment_message_refs WHERE pay_row_id={pid} AND purpose='replace_wait'")=='0'
-            # Retained old button is only a fresh-presentation recovery.
-            r=run('discount',callback='dsc_'+h,message_id=mid)
-            assert [e[0] for e in r['events']]==['alert','edit'] and 'pw_'+current in callbacks(r),r
-            assert latest(2001)[1]==current and selector(2001,pid)==mid
+            r=run('discount',callback='dsc_'+h,message_id=mid,record_delete=True)
+            assert [e[0] for e in r['events']]==['alert','edit','delete'] and r['events'][1][-1]==new and 'pw_'+current in callbacks(r),r
+            assert latest(2001)[1]==current and selector(2001,pid)==new
         cases.append('discount_typed_delete_unknown_or_rejected_retains_exact_recovery_target')
 
-        for failure in ({'ok':True},rejected('Forbidden',403)):
+        # Changed code AND valid no-op: a rejected replacement must retain
+        # the exact old card; edit it in place (no additional message).
+        # A rejected edit still leaves the production discount button as
+        # a real customer recovery path for the same pay/hash/amount.
+        for code in ('selector-change','selector-fixture'):
+            for edit_fails in (False,True):
+                pid,_,h=applied(2001,'selector-fixture');mid=selector(2001,pid)
+                run('discount',callback='dsc_'+h,message_id=mid)
+                amount='50' if code=='selector-change' else '80'
+                opts={'edit_result':{'ok':True}} if edit_fails else {}
+                r=run('discount',text=code,record_delete=True,
+                    send_results=[{'ok':True,'result':{'chat':{'id':2001},'message_id':mid+1}},rejected('Forbidden',403)],
+                    typed_publication_fault=True,**opts)
+                current=latest(2001)[1]
+                assert (current!=h)==(code=='selector-change') and latest(2001)[2]==amount
+                assert [e[0] for e in r['events']]==['send','send','edit'],r
+                assert selector(2001,pid)==mid and sql(f"SELECT COUNT(*) FROM payment_message_refs WHERE pay_row_id={pid} AND purpose='replace_wait'")=='0'
+                if edit_fails:
+                    # A same-hash no-op already has the correct original
+                    # payment actions. A changed hash refreshes from the
+                    # actual old discount callback, not a test-only helper.
+                    if current!=h:
+                        r=run('discount',callback='dsc_'+h,message_id=mid,record_delete=True)
+                        assert [e[0] for e in r['events']]==['alert','edit'] and 'pw_'+current in callbacks(r),r
+                    else:
+                        r=run('discount',callback='dsc_'+current,message_id=mid)
+                        assert r['user']['step']=='discountCheckout_'+str(pid),r
+                        r=run('discount',text='missing-replacement')
+                        assert [e[0] for e in r['events']]==['send','edit'] and 'pw_'+current in callbacks(r),r
+                else:assert 'pw_'+current in callbacks(r),r
+                assert latest(2001)[1:3]==[current,amount] and selector(2001,pid)==mid
+                assert sql(f"SELECT COUNT(*) FROM service_operations WHERE command_kind='checkout' AND command_ref='{pid}'")=='0'
+        cases.append('discount_typed_definite_send_rejection_retains_actual_same_draft_recovery')
+
+        # Unknown ACK: old card remains usable, but old clicks including a
+        # same-hash no-op never clear the replacement claim. The actual
+        # delivered current-hash callback is the proof of a newer card.
+        for code in ('selector-change','selector-fixture'):
             pid,_,h=applied(2001,'selector-fixture');mid=selector(2001,pid)
             run('discount',callback='dsc_'+h,message_id=mid)
-            r=run('discount',text='selector-change',record_delete=True,
-                delete_result=rejected('Bad Request: message to delete not found'),
-                send_results=[{'ok':True,'result':{'chat':{'id':2001},'message_id':mid+1}},failure],typed_publication_fault=True)
-            assert [e[0] for e in r['events']]==['send','delete','send'],r
-            current=latest(2001)[1]
-            assert current!=h and sql(f"SELECT COUNT(*) FROM payment_message_refs WHERE pay_row_id={pid} AND retired_reason IS NULL")=='0'
-            assert sql(f"SELECT retired_reason FROM payment_message_refs WHERE pay_row_id={pid} AND message_id={mid}")=='quote_replaced'
-            if failure.get('ok') is True:
-                assert sql(f"SELECT COUNT(*) FROM payment_message_refs WHERE pay_row_id={pid} AND purpose='replace_wait'")=='1'
-                assert run('selector_recover',pay=pid)['events']==[['recover',False]]
-                delivered=int(sql('SELECT MAX(message_id)+10000 FROM payment_message_refs WHERE chat_id=2001'))
-                r=run('discount',callback='dsc_'+current,message_id=delivered)
-                assert r['user']['step']=='discountCheckout_'+str(pid) and selector(2001,pid)==delivered
-            else:
-                assert sql(f"SELECT COUNT(*) FROM payment_message_refs WHERE pay_row_id={pid} AND purpose='replace_wait'")=='0'
-                r=run('selector_recover',pay=pid)
-                assert r['events'][-1]==['recover',True] and selector(2001,pid)!=mid
+            r=run('discount',text=code,record_delete=True,
+                send_results=[{'ok':True,'result':{'chat':{'id':2001},'message_id':mid+1}},{'ok':True}],typed_publication_fault=True)
+            current=latest(2001)[1];amount=latest(2001)[2]
+            assert [e[0] for e in r['events']]==['send','send'] and selector(2001,pid)==mid,r
+            assert (current!=h)==(code=='selector-change')
+            assert sql(f"SELECT COUNT(*) FROM payment_message_refs WHERE pay_row_id={pid} AND purpose='replace_wait' AND retired_reason IS NULL")=='1'
+            r=run('discount',callback='dsc_'+h,message_id=mid,record_delete=True)
+            if h!=current:
+                assert [e[0] for e in r['events']]==['alert','edit'] and 'pw_'+current in callbacks(r),r
+                r=run('discount',callback='dsc_'+current,message_id=mid)
+            assert r['user']['step']=='discountCheckout_'+str(pid),r
+            r=run('discount',text=code,record_delete=True)
+            assert [e[0] for e in r['events']]==['send','edit'] and selector(2001,pid)==mid,r
+            assert sql(f"SELECT COUNT(*) FROM payment_message_refs WHERE pay_row_id={pid} AND purpose='replace_wait'")=='1'
+            delivered=int(sql('SELECT MAX(message_id)+10000 FROM payment_message_refs WHERE chat_id=2001'))
+            run('discount',callback='dsc_'+current,message_id=delivered,unproven_button=True)
+            assert sql(f"SELECT COUNT(*) FROM payment_message_refs WHERE pay_row_id={pid} AND purpose='replace_wait'")=='1'
+            r=run('discount',callback='dsc_'+current,message_id=delivered,record_delete=True)
+            assert r['user']['step']=='discountCheckout_'+str(pid) and selector(2001,pid)==delivered,r
+            assert [e[0] for e in r['events']]==['delete','send'] and r['events'][0][1:]==[mid,2001],r
+            assert sql(f"SELECT COUNT(*) FROM payment_message_refs WHERE pay_row_id={pid} AND purpose='replace_wait'")=='0'
+            assert latest(2001)[1:3]==[current,amount]
+            run('discount',text='missing-replacement')
         cases.append('discount_typed_send_uncertainty_uses_existing_durable_replacement_fence')
 
         # Actual browser controller interleaved with actual discount route
@@ -1128,7 +1193,7 @@ def main():
                 finally:release_gate(key)
                 rr=job.result()
             active=selector(2001,pid)
-            assert [e[0] for e in rr['events']]==['send','delete','send'] and active!=mid,rr
+            assert [e[0] for e in rr['events']]==['send','send','delete'] and active!=mid,rr
             assert_browser_projection(pid,active,current,50,browser(pid,current))
         cases.append('discount_browser_admission_overlaps_typed_selector_replacement')
         sql("UPDATE setting SET value='"+before_keys+"' WHERE type='PAYMENT_KEYS'")
@@ -1680,7 +1745,7 @@ def main():
         r=run('discount',text='nomoneyfull',record_delete=True)
         h=latest(2001)[1]
         assert 'pw_'+h in callbacks(r),r
-        assert [e[0] for e in r['events']]==['send','delete','send'] and r['events'][1][1:]==[mid,2001] and selector(2001,pid)!=mid,r
+        assert [e[0] for e in r['events']]==['send','send','delete'] and r['events'][-1][1:]==[mid,2001] and selector(2001,pid)!=mid,r
         assert any(b.get('text')=='📥 دریافت رایگان' for e in r['events'] if e[0]=='send' and e[2] for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row),r
         assert sql(f"SELECT price FROM pays WHERE id={pid}")=='0'
         before=sql("SELECT COUNT(*) FROM wallet_entries")
@@ -1780,7 +1845,7 @@ def main():
         before_wallet=sql("SELECT wallet FROM users WHERE userid=2001")
         mid=selector(2001,pid)
         r=redeem(2001,r,'nomoneyrenew','renew','mainMenu',0,zero=True)
-        assert [e[0] for e in r['events']]==['send','delete','send'] and r['events'][1][1:]==[mid,2001],r
+        assert [e[0] for e in r['events']]==['send','send','delete'] and r['events'][-1][1:]==[mid,2001],r
         assert any(b.get('text')=='✅ تمدید رایگان' for e in r['events'] if e[0]=='send' and e[2] for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row),r
         assert sql("SELECT COUNT(*) FROM wallet_entries")==before
         assert sql("SELECT wallet FROM users WHERE userid=2001")==before_wallet

@@ -47,13 +47,13 @@ if (preg_match('/\Aps_([A-Za-z0-9_-]{1,50})\z/D',(string)$data,$match)) {
             } else $purpose=$ref['purpose'];
             // Recover a committed manual invoice before converting any
             // selector into a generic status view.
-            if ($purpose==='selector' && $attempt!==null) {
+            if (achbotPayUxSelectorPurpose($purpose) && $attempt!==null) {
                 achbotPayUxSyncMessages($connection,$id);
                 $ref=achbotPayUxRef($connection,$id,$actor,(int)$ref['message_id']);
-                if (!$ref || $ref['retired_reason']!==null || $ref['purpose']==='selector') return $deferred;
+                if (!$ref || $ref['retired_reason']!==null || achbotPayUxSelectorPurpose($ref['purpose'])) return $deferred;
                 $purpose=$ref['purpose'];
             }
-            if ($purpose==='selector') {
+            if (achbotPayUxSelectorPurpose($purpose)) {
                 if (!achbotPayUxChangePurpose($connection,$ref,'status')) return $deferred;
                 $ref['purpose']=$purpose='status';$ref['synced_digest']=null;
             }

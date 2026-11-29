@@ -17,7 +17,7 @@ if (preg_match('/\A(dsc|dsr)_([A-Za-z0-9_-]{1,50})\z/D',(string)$data,$match)) {
         // interpreting the stale action as a monetary/discount mutation.
         alert(achbotMessage('payment.discounts.quote_changed'),true);
         $ref=achbotProviderRow($connection,"SELECT pay_row_id FROM payment_message_refs
-            WHERE chat_id=? AND message_id=? AND purpose='selector' AND retired_reason IS NULL",'ii',[$actor,$message]);
+            WHERE chat_id=? AND message_id=? AND purpose IN ('selector','replace_wait') AND retired_reason IS NULL",'ii',[$actor,$message]);
         if ($ref && \AchBot\Telegram\Conversation\verifiedCallback($update,$actor,$message)) {
             $fresh=achbotCheckoutDraftView($connection,(int)$ref['pay_row_id'],$actor,$botState);
             if ($fresh) achbotRenderCheckoutDraft($connection,$fresh,$botUrl,true);

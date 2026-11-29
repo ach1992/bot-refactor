@@ -1843,6 +1843,7 @@ return [
         'scope_global' => '🌐 Global',
         'scope_server' => ['text' => '🖥 Server {server}', 'parameters' => ['server']],
         'scope_groups' => ['text' => '👥 Server {server} · Groups {groups}', 'parameters' => ['server','groups']],
+        'duplicate_scope' => '⚠️ پلنی با همین مقدار در همین دامنه (سرور یا گروه) وجود دارد.',
         'offer_saved' => '✅ پیشنهاد تمدید و محدودهٔ آن ثبت شد.',
         'unavailable' => '⚠️ ذخیره یا بررسی دامنه تأیید نشد؛ تغییر مالی اعمال نشده است. وضعیت را بررسی کرده و دوباره تلاش کنید.',
     ],

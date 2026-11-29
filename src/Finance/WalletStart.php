@@ -176,7 +176,7 @@ function achbotWalletTopupPresentSelector(mysqli $db,int $draftId,int $actor,str
             $prompt=$context['topup_prompt']??null;
             if (!is_int($prompt) || $prompt<=0) return 'stale';
             $known=achbotProviderRow($db,"SELECT id FROM payment_message_refs
-                WHERE pay_row_id=? AND chat_id=? AND purpose='selector' AND retired_reason IS NULL LIMIT 1",'ii',[$draftId,$actor]);
+                WHERE pay_row_id=? AND chat_id=? AND purpose IN ('selector','replace_wait') AND retired_reason IS NULL LIMIT 1",'ii',[$draftId,$actor]);
             if ($known) return 'created';
             require_once __DIR__.'/../Purchase/CheckoutPresentation.php';
             $amount=(int)$pay['price'];$hash=(string)$pay['hash_id'];

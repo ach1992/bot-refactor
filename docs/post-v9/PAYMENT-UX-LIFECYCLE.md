@@ -73,34 +73,37 @@ not entry of the coupon.
 
 The archived discount list has one Back to the active list; the active
 list links to the archive and has one Back to the shared sales-promotion
-hub. A successful typed coupon entry retires exact obsolete unadmitted
-selectors before publishing one replacement below the success notice.
+hub. A successful typed coupon entry publishes and records one acknowledged
+replacement below the success notice before retiring exact obsolete
+unadmitted selectors.
 Removing a coupon edits the exact owned current selector (body and controls).
 Only definite loss of every eligible registered edit target permits a new
 card. A lost preferred target is replaced by another exact registered
 selector before any send. Unknown edit/delete acknowledgements and rate
-limits stop the attempt. Before a replacement send, its last retired
-selector records a durable dispatch marker (`replace_wait`); an unknown
-send cannot authorize another send or refresh. A definite nonapplication,
-exact acknowledged new selector, or verified current-hash callback from
-the actual delivered selector resolves that marker. The original
-retirement reason and identity remain intact.
+limits stop the attempt. Before a replacement send, its newest existing selector (active or
+definitively retired) records a durable dispatch marker (`replace_wait`).
+An unknown send cannot authorize another send or retirement of the last
+known active selector. A definite nonapplication, acknowledged distinct
+new selector, or verified current-hash callback from the actual newer
+delivered selector resolves that marker. The original selector's identity
+and retirement evidence remain independent of the send claim. A safe
+edit or same-hash no-op click on a pre-existing card cannot clear it.
 
 Enter/change-code prompts retain their reply-keyboard interaction.
 Opening the editor does not rotate or close the current quote. Keep its
 existing selector as the exact payment projection owner during input.
 A saved browser link can therefore be admitted without losing its last
 editable target. After a successful committed typed application (including
-a valid change), send the existing reply-keyboard removal/savings notice,
-retire every exact old unadmitted selector on definite deletion or missing
-evidence, then send and register one current card at the end of the chat.
-Do not edit the old card above the typed input on this successful path.
-Invalid replacement retains the current quote and ordinary exact-target
-edit/recovery behavior. Do not treat an ordinary reply-keyboard prompt or
-customer message as a disposable payment message. If deletion is unknown
-or refused, stop rather than create a duplicate; a retained verified
-selector permits the existing deliberate refresh. The durable replacement
-send fence also applies when all old targets were explicitly deleted.
+a valid change or no-op), send the existing reply-keyboard removal/savings
+notice, then send and register one current card at the end of the chat.
+Only after the new card is acknowledged retire exact previous unadmitted
+selectors. Definite replacement nonapplication permits editing a retained
+old card to the current quote; uncertain send keeps the original target
+and prohibits further sends until reconciled. Rate limits do not cause
+immediate fallback transport. No extra recovery notice or control is
+introduced. Invalid replacement retains the current quote and ordinary
+exact-target edit/recovery behavior. Do not treat an ordinary reply-keyboard
+prompt or customer message as a disposable payment message.
 On ordinary edits, known redundant selectors are cleaned only after a
 current card is acknowledged; its acknowledged digest takes precedence
 on a stale refresh. A stale discount click on a verified registered
