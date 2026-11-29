@@ -355,10 +355,10 @@ function getDiscountCodeKeys($page = 1,bool $archived=false){
     if (!$archived) $keys[] = [
         ['text'=>\achbotMessage('payment.discounts.get_discount_code_keys.button.87e5644bfa'), 'callback_data'=>"addDiscountCode"]
     ];
-    $keys[]=[['text'=>achbotMessage($archived?'legacy_buttons.back_button':'payment.discounts.admin_archived'),
-        'callback_data'=>$archived?'discount_codes':'discount_codes_archived']];
+    if (!$archived) $keys[]=[['text'=>achbotMessage('payment.discounts.admin_archived'),
+        'callback_data'=>'discount_codes_archived']];
     $keys[] = [
-        ['text'=>\achbotMessage('legacy_buttons.back_button'),'callback_data'=>"managePanel"]
+        ['text'=>\achbotMessage('legacy_buttons.back_button'),'callback_data'=>$archived?'discount_codes':'managePanel']
     ];
 
     return json_encode(['inline_keyboard'=>$keys]);

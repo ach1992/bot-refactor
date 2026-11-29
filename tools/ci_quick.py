@@ -564,6 +564,10 @@ REQUIRED_SCENARIOS = {
     "current_customer_routes": (
         'discount_actual_hold_expiry_settlement_replay_and_full_unfulfilled_restore',
         'discount_invalid_replacement_remove_and_old_quote_denial',
+        'discount_archive_single_parent_back_empty_populated_and_paginated',
+        'discount_remove_edits_same_owned_selector_and_retires_duplicates',
+        'discount_remove_replacement_requires_definite_old_target_loss',
+        'discount_change_reuses_selector_after_unconfirmed_prompt_cleanup',
         'discount_concurrent_last_slot_one_original_hold',
         'discount_historical_allowance_grant_replay_and_insufficient_wallet_rollback',
         'discount_admin_exact_open_and_input_replay_concurrency_rollover_and_revocation',
@@ -715,6 +719,9 @@ def validate_proof(name: str, raw: str) -> dict:
                 raise ValueError(f"{name}: missing {case}")
     if name == "wallet_first_fresh_schema" and "discount_additive_upgrade_preserves_legacy_rows_and_drafts" not in proof.get("checks", []):
         raise ValueError(f"{name}: missing discount additive upgrade rehearsal")
+    if name == "wallet_first_fresh_schema" and not {"collation_normalization_preserves_v0125_bytes_and_exact_schema",
+            "collation_normalization_preserves_v0126_bytes_and_exact_schema"} <= set(proof.get("checks", [])):
+        raise ValueError(f"{name}: missing exact collation transition rehearsals")
     cases = proof.get("cases")
     if type(cases) is int and cases <= 0:
         raise ValueError(f"{name}: empty test cases")

@@ -256,6 +256,49 @@ def main():
             # appended after the existing last rule field.
             assert fresh==migrated,(table,fresh,migrated)
         checks.append('discount_additive_upgrade_preserves_legacy_rows_and_drafts')
+        # Normalize both previously deployed shapes. Use the exact prior
+        # tagged schemas and the actual different database default, without
+        # exporting any production data. Verify byte identity and metadata.
+        import re
+        from storage_collation_plan import statements as collation_statements
+        def table_definitions(database):
+            return {table:re.sub(r" AUTO_INCREMENT=\d+",'',sql(database,"SHOW CREATE TABLE "+table))
+                    for table in sql(database,'SHOW TABLES').splitlines()}
+        canonical=table_definitions('fresh_single')
+        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_COLLATION<>'utf8mb4_unicode_ci'")=='0'
+        assert sql('fresh_single',"SELECT COLLATION_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='add_link' AND COLUMN_NAME='token'")=='utf8mb4_bin'
+        for tag,source in [('v0125',old_schema),('v0126',subprocess.check_output(['git','show','cd5914368bba43e85df824595677f733e2fbd92a:database/current-schema.sql'],cwd=ROOT,text=True))]:
+            legacy='collation_'+tag
+            sql(None,'CREATE DATABASE '+legacy+' CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci')
+            sql(legacy,source)
+            sql(legacy,"INSERT INTO add_link(id,remark,token,added_by) VALUES (1,'کاربر😀','AbC',42),(2,'کاربر😀','abc',42),(3,'Straße','opaque-é',43)")
+            sql(legacy,"INSERT INTO bc_jobs(id,broadcast_id,action,new_text,new_html) VALUES (1,19,'edit','متن فارسی😀','<b>نمونه</b>'),(2,19,'pin',NULL,NULL)")
+            sql(legacy,"INSERT INTO bc_messages(id,broadcast_id,userid,message_id) VALUES (1,19,42,88),(2,19,43,89)")
+            def rows_bytes():
+                return [sql(legacy,q) for q in (
+                    "SELECT id,HEX(remark),HEX(token),added_by,created_at FROM add_link ORDER BY id",
+                    "SELECT id,broadcast_id,action,HEX(new_text),HEX(new_html),state,created_at,updated_at FROM bc_jobs ORDER BY id",
+                    "SELECT * FROM bc_messages ORDER BY id",
+                )]
+            before_bytes=rows_bytes()
+            before_unchanged=table_definitions(legacy)
+            if tag=='v0125':
+                for statement in statements():sql(legacy,statement)
+            for statement in collation_statements(legacy):sql(legacy,statement)
+            assert rows_bytes()==before_bytes
+            assert sql(legacy,"SELECT DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME=DATABASE()")=='utf8mb4_unicode_ci'
+            assert sql(legacy,"SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_COLLATION<>'utf8mb4_unicode_ci'")=='0'
+            assert sql(legacy,"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND COLLATION_NAME='utf8mb4_general_ci'")=='0'
+            assert sql(legacy,"SELECT COUNT(*) FROM add_link WHERE added_by=42 AND BINARY token=BINARY 'AbC'")=='1'
+            assert sql(legacy,"SELECT COUNT(*) FROM add_link WHERE added_by=42 AND token='AbC'")=='1'
+            assert sql(legacy,"SELECT COUNT(*) FROM bc_jobs WHERE action='EDIT'")=='1'
+            actual=table_definitions(legacy)
+            assert actual==canonical,[(name,actual[name],canonical[name]) for name in actual if actual[name]!=canonical[name]]
+            for name in before_unchanged:
+                if name not in ('add_link','bc_jobs','bc_messages','discounts') or (name=='discounts' and tag=='v0126'):
+                    assert before_unchanged[name]==actual[name],name
+            checks.append('collation_normalization_preserves_'+tag+'_bytes_and_exact_schema')
+
         for name,drop,restore in (
             ('discount_adjustment_unique','ALTER TABLE discount_allowance_adjustments DROP INDEX uq_discount_allowance_source','ALTER TABLE discount_allowance_adjustments ADD UNIQUE INDEX uq_discount_allowance_source(source_ref)'),
             ('discount_adjustment_input_unique','ALTER TABLE discount_allowance_adjustments DROP INDEX uq_discount_allowance_input','ALTER TABLE discount_allowance_adjustments ADD UNIQUE INDEX uq_discount_allowance_input(input_ref)'),

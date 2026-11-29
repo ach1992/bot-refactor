@@ -71,6 +71,21 @@ amount. After admission the original invoice terms and service-operation
 identity remain unchanged. Financial reporting follows durable funding,
 not entry of the coupon.
 
+The archived discount list has one Back to the active list; the active
+list links to the archive and has one Back to the admin panel. Removing
+a coupon edits the exact owned current selector (body and controls).
+Only a definite missing or successfully deleted edit target permits a
+new card; unknown acknowledgements and rate limits do not trigger a
+resend. Enter/change-code prompts retain their reply-keyboard interaction;
+a confirmed deleted selector is retired, and an existing selector whose
+deletion was unconfirmed is reused at the result instead of leaving an
+extra card. Known redundant selectors are cleaned only after a current
+card is acknowledged. A stale discount click on a verified registered
+selector may refresh the current draft but must never mutate its quote.
+If Telegram refuses or cannot confirm cleanup, report/defer it rather
+than claim that the old message vanished. Keep the original payment
+lease and evidence checks; no transaction spans Telegram transport.
+
 ## Message ownership and recovery
 
 `payment_message_refs` is the shared payment projection registry, with an explicit

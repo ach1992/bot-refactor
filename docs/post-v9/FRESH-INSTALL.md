@@ -29,7 +29,7 @@ Expected: `verified:true`, the intended candidate/tree and the runtime member co
 
 ## 3. Initialize only the new empty database
 
-From the **matching private setup checkout**, have the database administrator create a dedicated empty database with utf8mb4 support. Use an account scoped to that database; schema preparation needs DDL privileges. Do not use a global database administrator credential in the bot's runtime configuration.
+From the **matching private setup checkout**, have the database administrator create a dedicated empty database with CHARACTER SET `utf8mb4` and COLLATE `utf8mb4_unicode_ci`. The schema uses that default for every table; explicit binary/ASCII columns preserve exact identity semantics. Use an account scoped to that database; schema preparation needs DDL privileges. Do not use a global database administrator credential in the bot's runtime configuration.
 
 Import **only** `database/current-schema.sql` once into the new empty database:
 
@@ -43,7 +43,7 @@ It contains the complete current InnoDB schema, excluding five
 unused historical tables (`admins`, `black_list`, `servers`,
 `bank_buy_invoice_claims`, `automatic_renewal_attempts`). Never apply it to an existing database.
 The disposable [fresh-schema proof](../../tools/test_wallet_first_fresh_schema.py)
-validates the exact 35-table current schema, mandatory money, identity, delivery,
+validates the exact current schema, mandatory money, identity, delivery,
 service constraints and current settings defaults. Support history permits
 nullable original chat/message and content-kind fields without fabricating
 missing identity. Bot and gateway settings menus work on empty or partially

@@ -306,6 +306,14 @@ def main():
         event_sequence=iter(range(100001,200001))
         def run(op,**kw):
             if op in ('discount','discount_admin') and 'update_id' not in kw: kw['update_id']=next(event_sequence)
+            # Discount callbacks must target the actual current selector
+            # recorded by the prior acknowledged send, not a reused fake ID.
+            if op=='discount' and kw.get('callback','').startswith(('dsc_','dsr_')) and 'message_id' not in kw:
+                ref=kw['callback'][4:]
+                assert all(c in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-' for c in ref)
+                mid=sql(f"SELECT r.message_id FROM payment_message_refs r JOIN pays p ON p.id=r.pay_row_id WHERE p.hash_id='{ref}' AND p.user_id={int(kw.get('actor',2001))} AND r.purpose='selector' AND r.retired_reason IS NULL ORDER BY r.id DESC LIMIT 1")
+                if mid:kw['message_id']=int(mid)
+
             args=['php','-d','allow_url_fopen=0','-d','disable_functions=curl_exec,fsockopen,pfsockopen,stream_socket_client,mail,exec,shell_exec,system,passthru,popen,proc_open',str(driver),str(ROOT),str(w/'mysql.sock'),DB,json.dumps(dict(op=op,**kw))]
             r=subprocess.run(args,env=env,capture_output=True,text=True,timeout=20)
             assert r.returncode==0,(op,kw,r.returncode,r.stdout[-1200:],r.stderr[-1600:])
@@ -664,6 +672,95 @@ def main():
         assert current!=ha and latest(2001)[2]=='100' and 'pw_'+current in callbacks(rr),rr
         assert run('wallet',hash=ha,expect_denied=True)['events'][0][0]=='denied'
         cases.append('discount_invalid_replacement_remove_and_old_quote_denial')
+        # Archived navigation, including empty vs populated and pagination,
+        # has exactly one parent Back. Active list retains archive + panel.
+        # Use actual archived rows (the lifecycle test already archived one).
+        def archive_navigation():
+            result=run('discount_admin',actor=9001,callback='discount_codes_archived')
+            c=callbacks(result)
+            assert c.count('discount_codes')==1 and 'managePanel' not in c and 'discount_codes_archived' not in c,result
+            active=callbacks(run('discount_admin',actor=9001,callback='discount_codes'))
+            assert active.count('managePanel')==1 and active.count('discount_codes_archived')==1,active
+            return c
+        assert any(c.startswith('editDiscount') for c in archive_navigation())
+        # Temporarily restore the fixture's archived rows in the transaction
+        # state only; preserve original fixture history for later cases.
+        archived=sql("SELECT id FROM discounts WHERE archived_at IS NOT NULL ORDER BY id").splitlines()
+        assert archived
+        sql("UPDATE discounts SET archived_at=NULL WHERE archived_at IS NOT NULL")
+        assert not any(c.startswith('editDiscount') for c in archive_navigation())
+        sql("UPDATE discounts SET archived_at=NOW() WHERE id IN ("+','.join(archived)+")")
+        for i in range(21):
+            sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use,archived_at) VALUES ('navfixture{i}','percent',20,0,1,1,NOW())")
+        c=archive_navigation();assert 'discount_codes_archived_2' in c,c
+        c=callbacks(run('discount_admin',actor=9001,callback='discount_codes_archived_2'))
+        assert c.count('discount_codes')==1 and 'managePanel' not in c and 'discount_codes_archived_1' in c,c
+        sql("DELETE FROM discounts WHERE hash_id LIKE 'navfixture%'")
+        cases.append('discount_archive_single_parent_back_empty_populated_and_paginated')
+        # Actual replacement, exact source ownership, and error outcomes.
+        def selector(uid,pid):
+            return int(sql(f"SELECT message_id FROM payment_message_refs WHERE pay_row_id={pid} AND chat_id={uid} AND purpose='selector' AND retired_reason IS NULL ORDER BY id DESC LIMIT 1"))
+        sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('selector-fixture','percent',20,0,-1,-1)")
+        pid,_,h=applied(2001,'selector-fixture')
+        mid=selector(2001,pid)
+        # A different actor or an unregistered, unproven callback is inert.
+        for spec in ({'actor':2002,'message_id':mid},{'actor':2001,'message_id':99999,'unproven_button':True}):
+            r=run('discount',callback='dsr_'+h,**spec)
+            assert latest(2001)[1]==h and all(e[0]=='alert' for e in r['events']),r
+        # Two exact old selector refs simulate cards created by v0.12.6.
+        duplicate=mid+10000
+        sql(f"INSERT INTO payment_message_refs(pay_row_id,chat_id,message_id,purpose) VALUES ({pid},2001,{duplicate},'selector')")
+        r=run('discount',actor=2001,callback='dsr_'+h,message_id=mid,record_delete=True)
+        current=latest(2001)[1]
+        assert current!=h and latest(2001)[2]=='100'
+        assert [e[0] for e in r['events']]==['edit','delete'] and r['events'][0][-1]==mid and r['events'][1][1:]==[duplicate,2001],r
+        assert 'pw_'+current in callbacks(r) and 'dsr_'+h not in callbacks(r)
+        assert sql(f"SELECT retired_reason FROM payment_message_refs WHERE chat_id=2001 AND message_id={duplicate}")=='quote_replaced'
+        assert selector(2001,pid)==mid
+        # Replay of the stale hash can refresh the same card, never change
+        # its current hash/price or open an editor / send another selector.
+        r=run('discount',actor=2001,callback='dsr_'+h,message_id=mid,record_delete=True)
+        assert latest(2001)[1]==current and [e[0] for e in r['events']]==['alert','edit'],r
+        assert run('wallet',hash=h,expect_denied=True)['events'][0][0]=='denied'
+        cases.append('discount_remove_edits_same_owned_selector_and_retires_duplicates')
+        def rejected(description,code=400):
+            return dict(ok=False,error_code=code,description=description)
+        for label,outcome,delete,expect in [
+            ('missing',rejected('Bad Request: message to edit not found'),None,['edit','send']),
+            ('uneditable',rejected("Bad Request: message can't be edited"),dict(ok=True,result=True),['edit','delete','send']),
+            ('delete_unknown',rejected("Bad Request: message can't be edited"),{'ok':False},['edit','delete','alert']),
+            ('rate_limit',rejected('Too Many Requests: retry after 30',429),None,['edit','alert']),
+            ('ambiguous',{'ok':True},None,['edit','alert']),
+        ]:
+            pid,_,h=applied(2001,'selector-fixture')
+            mid=selector(2001,pid)
+            opts={'edit_result':outcome,'record_delete':True}
+            if delete is not None:opts['delete_result']=delete
+            r=run('discount',callback='dsr_'+h,message_id=mid,**opts)
+            assert [e[0] for e in r['events']]==expect,(label,r)
+            current=latest(2001)[1]
+            assert current!=h and latest(2001)[2]=='100'
+            if 'send' in expect:
+                assert selector(2001,pid)!=mid and 'pw_'+current in callbacks(r),r
+                assert sql(f"SELECT COUNT(*) FROM payment_message_refs WHERE pay_row_id={pid} AND retired_reason IS NULL")=='1'
+            else:
+                assert selector(2001,pid)==mid
+                # A later explicit retry recovers the committed presentation
+                # without executing the old coupon removal again.
+                r=run('discount',callback='dsr_'+h,message_id=mid)
+                assert [e[0] for e in r['events']]==['alert','edit'] and latest(2001)[1]==current,r
+        cases.append('discount_remove_replacement_requires_definite_old_target_loss')
+        # If the initial prompt's deletion was uncertain, typed replacement
+        # edits the still-owned card rather than creating another card.
+        pid,_,h=applied(2001,'selector-fixture')
+        mid=selector(2001,pid)
+        r=run('discount',callback='dsc_'+h,message_id=mid,delete_result={'ok':False},record_delete=True)
+        assert [e[0] for e in r['events']]==['send','delete'] and selector(2001,pid)==mid,r
+        r=run('discount',text='missing-replacement')
+        assert [e[0] for e in r['events']]==['send','edit'] and r['events'][-1][-1]==mid,r
+        assert latest(2001)[1]==h and latest(2001)[2]=='80'
+        cases.append('discount_change_reuses_selector_after_unconfirmed_prompt_cleanup')
+
         sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('presentation-only','percent',20,0,1,1)")
         pa,_,ha=applied(2001,'presentation-only')
         mid=int(sql(f"SELECT message_id FROM payment_message_refs WHERE pay_row_id={pa} AND retired_reason IS NULL ORDER BY id DESC LIMIT 1"))
