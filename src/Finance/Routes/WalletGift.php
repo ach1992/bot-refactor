@@ -39,29 +39,40 @@ if (!$giftMessage || $giftMessage->message_id<=(int)$giftGeneration[3] ||
     !\AchBot\Telegram\Conversation\editorAcceptsUpdate($userInfo,$giftActor,$update)) return;
 require_once __DIR__.'/../WalletPromotions.php';
 $committed=false;
-try {
-    if (!$connection->begin_transaction()) throw new RuntimeException('wallet_gift_begin');
-    $row=\AchBot\Telegram\Conversation\lockEditor($connection,$giftActor,$userInfo);
-    if (!\AchBot\Telegram\Conversation\editorAcceptsUpdate($row,$giftActor,$update)) throw new DomainException('conversation_editor_update_stale');
-    $result=achbotWalletGiftRedeemLocked($connection,$giftActor,$giftMessage->message_id,$giftMessage->text,time(),(int)$admin);
-    \AchBot\Telegram\Conversation\writeEditorLocked($connection,$row,'none',null,$update);
-    if (!$connection->commit()) throw new RuntimeException('wallet_gift_commit');
-    $committed=true;
-    $intent=achbotProviderRow($connection,"SELECT id FROM payment_followup_intents WHERE wallet_entry_id=? AND stage='wallet_movement' AND role='customer' AND recipient=?",'is',[$result['entry']['id'],(string)$giftActor]);
-    if ($intent) achbotFollowupDispatchOne($connection,(int)$intent['id']);
-} catch (Throwable $e) {
-    if (!$committed) try {$connection->rollback();} catch(Throwable $ignored){}
-    if (!$committed && $e instanceof DomainException) {
-        $body=match($e->getMessage()) {
-            'discount_user_limit'=>achbotMessage('wallet_promotion.gift_used'),
-            'discount_not_for_user'=>achbotMessage('wallet_promotion.gift_ineligible'),
-            'wallet_promotion_balance_overflow'=>achbotMessage('wallet_promotion.gift_overflow'),
-            'discount_not_found'=>achbotMessage('wallet_promotion.gift_invalid'),
-            default=>achbotMessage('wallet_promotion.gift_pending')};
-        sendMessage($body,null,'HTML');
-    } else {
-        error_log('achbot_wallet_gift_deferred actor='.$giftActor.' class='.get_class($e));
-        if (!$committed) sendMessage(achbotMessage('wallet_promotion.gift_pending'),null,'HTML');
+// The complete local transaction may retry a database-confirmed deadlock or snapshot conflict.
+// Never retry an ambiguous commit or a post-commit delivery.
+for ($attempt=0;$attempt<2;$attempt++) {
+    $commitStarted=false;
+    try {
+        if (!$connection->begin_transaction()) throw new RuntimeException('wallet_gift_begin');
+        $row=\AchBot\Telegram\Conversation\lockEditor($connection,$giftActor,$userInfo);
+        if (!\AchBot\Telegram\Conversation\editorAcceptsUpdate($row,$giftActor,$update)) throw new DomainException('conversation_editor_update_stale');
+        $result=achbotWalletGiftRedeemLocked($connection,$giftActor,$giftMessage->message_id,$giftMessage->text,time(),(int)$admin);
+        \AchBot\Telegram\Conversation\writeEditorLocked($connection,$row,'none',null,$update);
+        $commitStarted=true;
+        if (!$connection->commit()) throw new RuntimeException('wallet_gift_commit');
+        $committed=true;
+        $intent=achbotProviderRow($connection,"SELECT id FROM payment_followup_intents WHERE wallet_entry_id=? AND stage='wallet_movement' AND role='customer' AND recipient=?",'is',[$result['entry']['id'],(string)$giftActor]);
+        if ($intent) achbotFollowupDispatchOne($connection,(int)$intent['id']);
+    } catch (Throwable $e) {
+        $rolledBack=false;
+        if (!$committed) try {$rolledBack=$connection->rollback();} catch(Throwable $ignored){}
+        $errno=$e instanceof AchbotProviderStorageException?$e->sqlErrno:
+            ($e instanceof mysqli_sql_exception?(int)$e->getCode():0);
+        if (!$commitStarted && $rolledBack && in_array($errno,[1213,1020],true) && $attempt===0) continue;
+        if (!$committed && $e instanceof DomainException) {
+            $body=match($e->getMessage()) {
+                'discount_user_limit'=>achbotMessage('wallet_promotion.gift_used'),
+                'discount_not_for_user'=>achbotMessage('wallet_promotion.gift_ineligible'),
+                'wallet_promotion_balance_overflow'=>achbotMessage('wallet_promotion.gift_overflow'),
+                'discount_not_found'=>achbotMessage('wallet_promotion.gift_invalid'),
+                default=>achbotMessage('wallet_promotion.gift_pending')};
+            sendMessage($body,null,'HTML');
+        } else {
+            error_log('achbot_wallet_gift_deferred actor='.$giftActor.' class='.get_class($e).' sql_errno='.$errno);
+            if (!$committed) sendMessage(achbotMessage('wallet_promotion.gift_pending'),null,'HTML');
+        }
     }
+    break;
 }
 return;
