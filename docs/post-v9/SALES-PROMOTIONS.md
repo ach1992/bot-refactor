@@ -137,6 +137,37 @@ gain retrospective marketing classification. An unconfirmed legacy draft
 requires the new purpose-bound preview before any admission.
 
 
+## Explicit history storage management
+
+Advertising history offers Smart (recommended) and Deep cleanup of an
+individual terminal dispatch or dispatches created before the specified
+Gregorian date at midnight Tehran time. Preview gives eligible jobs,
+removable recipient/message rows, excluded jobs, and an approximate
+allocated-space estimate (unknown if table statistics are unavailable).
+Confirmation re-evaluates the same actor/mode/scope-bound plan under locks;
+a stale plan requires a new preview. It commits the outcome summary and
+durable per-dispatch cleanup request together, before deleting anything.
+No remote messages are deleted. Legacy unknown denominators remain
+unknown. Smart removes obsolete known recipient details and keeps ACK
+message IDs. Deep additionally relinquishes management of removed IDs;
+subsequent edit/pin/delete admission cannot falsely operate on the
+incomplete set. Active dispatches, current message jobs, sending claims,
+contradictory evidence and unresolved recipient rows are excluded or
+retained. Wallet, order, refund and consent originals are untouched.
+
+The existing broadcast Cron worker processes bounded transactions, each
+committing deletion and progress together. A crash rolls back the
+uncommitted batch; permission revocation stops remaining work and allows
+a fresh authorized preview. The request history preserves actor, UTC
+timestamps, mode, planned and removed row counts and terminal state.
+Reports read the sealed summary rather than recount compacted rows.
+The pending automation and advertising-attribution implementation must
+extend the actual dependency checks for its retention windows, episode
+dedupe and original conversion evidence before the full v0.13.0 package
+is accepted. Do not enable compaction that would erase still-required
+tracked or automated dispatch evidence. No automatic history deletion
+or physical file rebuild is part of the feature.
+
 ## Reports and operational boundaries
 
 Search campaign/group/report lists by literal name. Per-rule report
@@ -206,3 +237,32 @@ automation benchmark. The job ID is `1795981269500205931`. The fixture
 can be rerun at other sizes; no hard cap, automatic history deletion or
 separate data service follows from these measurements. Preserve active
 recipient evidence, ACK history and message-management identities.
+
+
+### Two-mode compaction measurement
+
+The same disposable fixture was extended with `--cleanup` and run
+against the initial compaction implementation in job
+`1795982103397941257`. It used 50,003 synthetic users, 10 historical
+dispatches, one active dispatch, and 400 locally acknowledged active
+recipients. Known historical recipients were 400,030; 100,000 uncertain
+historical recipient rows were deliberately protected. Both modes
+executed the actual preview, confirmation and chunked cleanup owners.
+
+| Measurement | Before | Smart | Deep (after Smart) |
+|---|---:|---:|---:|
+| Recipient rows | 550,033 | 150,003 | 150,003 |
+| Message rows | 400,430 | 400,430 | 400 |
+| Gzip backup bytes | 6,135,767 | 4,043,666 | 1,097,363 |
+| Cleanup processing seconds (continuous fixture) | — | 13.135 | 29.468 |
+| Median batch transaction ms | — | 30.224 | 67.580 |
+
+All historical outcome summaries matched exactly; the active dispatch
+and 100,000 unknown recipient records were unchanged. Final backup
+restore (4.538 s) verified row counts and checksums across the five
+measured tables. Physical recipient/message .ibd allocations stayed
+88/64 MiB: reclaimed space is internally reusable, not a guarantee of
+OS-level disk shrink. Continuous processing times are not production
+wall-clock promises; the real worker yields between maintenance slices.
+No Telegram requests or production modifications occurred. Rerun:
+`python3 tools/benchmark_broadcast_storage.py --run-disposable --users 50000 --jobs 10 --cleanup`.

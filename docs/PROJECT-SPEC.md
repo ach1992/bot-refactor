@@ -164,6 +164,15 @@ authentic funds/evidence or treating a migrated PasarGuard account as retired.
   frozen membership have unknown totals, not invented denominators.
   Counts of selected, pending, accepted, rejected, unknown and cancelled
   recipients are distinct.
+  Explicit Smart/Deep history compaction operates only on eligible
+  terminal dispatches after a fresh actor/scope-bound preview. Capture
+  truthful immutable outcome totals before deleting redundant recipient
+  details. Smart retains message-management IDs; Deep may discard them
+  with explicit warning and then rejects incomplete message management.
+  Neither mode sends or deletes Telegram messages. Preserve unresolved
+  evidence, active work, essential attribution/dedupe dependencies and
+  financial originals. Audit and resume bounded local deletion batches
+  through the existing Cron owner; no automatic purge or implicit DDL.
   Campaign policy may consume these facts but must not grant messaging
   authorization or automatically schedule an advertisement.
 - Agency pricing requires `agencyState=on` and `users.is_agent=1`.
