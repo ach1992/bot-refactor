@@ -210,6 +210,35 @@ def exercise(root):
         step=r['user']['step'].split(':')
         run('topup_receipt_cancel','manual_checkout',callback='rcg_'+step[2],message_id=int(step[-1]))
         run('topup_status','payment_status',callback='ps_'+h,message_id=mid)
+        # Compare verified settlement, receipt replay and the actual durable
+        # customer success packet, not just the bank invoice's first screen.
+        r=run('topup_receipt_admission','discount_evidence_fixture',pay=pid,mode='topup')
+        assert r['events'][0]==['admit',True],r
+        b=int(sql('SELECT wallet FROM users WHERE userid=2001'))
+        r=run('topup_settlement','settle_fixture',pay=pid)
+        assert r['events'][0][1]['funding']=='wallet_only',r
+        assert int(sql('SELECT wallet FROM users WHERE userid=2001'))==b+100000
+        assert run('topup_settlement_replay','settle_fixture',pay=pid)['events'][0][1]['credit']['replayed']
+        intent=int(sql(f"SELECT id FROM payment_followup_intents WHERE pay_row_id={pid} AND role='customer' AND stage='wallet_credit' AND kind='send'"))
+        run('topup_success_delivery','dispatch_fixture',intent=intent)
+        assert sql(f'SELECT state FROM payment_followup_intents WHERE id={intent}')=='acknowledged'
+        # Exercise the actual standard Gift Card method selection with no
+        # promotional rule, including verified settlement and replay.
+        r=run('gift_topup_menu','wallet_recharge',callback='increaseMyWallet',expect='increaseWallet_100000')
+        mid=int(r['user']['step'].split(':')[3])
+        run('gift_topup_amount','wallet_recharge',callback='increaseWallet_100000',message_id=mid)
+        pid,h=latest();mid=current_message(pid)
+        run('gift_topup_invoice','manual_checkout',callback='pm_g_'+h,message_id=mid)
+        assert sql(f'SELECT provider FROM payment_attempts WHERE pay_row_id={pid}')=='gift_card'
+        assert run('gift_topup_receipt_admission','discount_evidence_fixture',pay=pid,mode='topup',method='gift_card')['events'][0]==['admit',True]
+        b=int(sql('SELECT wallet FROM users WHERE userid=2001'))
+        assert run('gift_topup_settlement','settle_fixture',pay=pid)['events'][0][1]['funding']=='wallet_only'
+        assert run('gift_topup_replay','settle_fixture',pay=pid)['events'][0][1]['credit']['replayed']
+        assert int(sql('SELECT wallet FROM users WHERE userid=2001'))==b+100000
+        intent=int(sql(f"SELECT id FROM payment_followup_intents WHERE pay_row_id={pid} AND role='customer' AND stage='wallet_credit' AND kind='send'"))
+        run('gift_topup_success_delivery','dispatch_fixture',intent=intent)
+        assert sql(f'SELECT state FROM payment_followup_intents WHERE id={intent}')=='acknowledged'
+
         run('transfer_start','wallet_transfer',callback='transferMyWallet')
         run('transfer_recipient','wallet_transfer',text='2002')
         run('transfer_amount','wallet_transfer',text='300')

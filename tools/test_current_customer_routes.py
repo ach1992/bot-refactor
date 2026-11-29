@@ -301,6 +301,10 @@ case 'wallet_reversal_apply_fixture':
         } else $r=achbotWalletReversalApply(...[...$args,(bool)$spec['debt'],$spec['token']]);
         $events[]=['reversal',$r];
     } catch (DomainException $e) {$events[]=['denied',$e->getMessage()];}
+    catch (RuntimeException $e) {
+        if (($spec['expected_conflict']??null)!==$e->getMessage()) throw $e;
+        $events[]=['conflict',$e->getMessage()];
+    }
     break;
 case 'wallet_bonus_recovery_fixture':
     require_once $root.'/src/Finance/WalletPromotions.php';

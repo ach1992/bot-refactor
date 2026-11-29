@@ -179,6 +179,44 @@ def exercise():
         assert balance(2005)==-130000
         assert apply(proof,plan)[1]['status']=='already_applied'
         cases.append('explicit signed-debt confirmation for original payer only')
+        # A fully reversed, not-yet-awarded claim releases its allowance,
+        # and an intervening wallet movement invalidates the old preview.
+        sql("INSERT INTO users(userid,name,username,refcode,wallet,date,isAdmin,is_agent,discount_percent,first_start) VALUES (2006,'PendingFull','fixture','0',2147373647,'1700000000',0,0,'{}','sent')")
+        pid,h,_=draft(2006)
+        assert run('discount_issue_fixture',actor=2006,pay=pid,hash=h,mode='topup')['events'][0]==['issue','issued']
+        assert run('discount_evidence_fixture',actor=2006,pay=pid,mode='topup')['events'][0]==['admit',True]
+        run('settle_fixture',actor=2006,pay=pid)
+        assert sql(f"SELECT state FROM discount_redemptions WHERE wallet_pay_id={pid}")=='held'
+        proof,(kind,plan)=reversal(pid,'pending-full',100000,uid=2006)
+        assert kind=='reversal' and plan['release'] and plan['bonus_withheld']==30000,plan
+        run('wallet_transfer',actor=2006,callback='transferMyWallet')
+        run('wallet_transfer',actor=2006,text='2002')
+        run('wallet_transfer',actor=2006,text='1000')
+        before=balance(2006);remaining=sql(f"SELECT expire_count FROM discounts WHERE id={t2}")
+        assert apply(proof,plan)==['denied','wallet_reversal_confirmation_changed']
+        assert balance(2006)==before and sql(f'SELECT COUNT(*) FROM wallet_payment_reversals WHERE pay_row_id={pid}')=='0'
+        proof,(kind,plan)=reversal(pid,'pending-full',100000,uid=2006)
+        assert kind=='reversal' and apply(proof,plan)[1]['status']=='applied'
+        assert balance(2006)==before-100000
+        assert sql(f"SELECT CONCAT(state,':',terminal_reason) FROM discount_redemptions WHERE wallet_pay_id={pid}")=='released:principal_reversed'
+        assert sql(f"SELECT expire_count FROM discounts WHERE id={t2}")==remaining
+        assert run('wallet_bonus_recovery_fixture')['events']==[['recovered',0]]
+        cases.append('full unawarded reversal releases capacity, stale balance confirmation denied')
+
+        # A deliberate fixture-only corruption must not appear as valid net
+        # proceeds or authorize another adjustment; restoring it restores facts.
+        rid=int(sql("SELECT id FROM wallet_payment_reversals WHERE evidence_ref='part-a'"))
+        original=int(sql(f'SELECT actor_userid FROM wallet_payment_reversals WHERE id={rid}'))
+        payid=int(sql(f'SELECT pay_row_id FROM wallet_payment_reversals WHERE id={rid}'))
+        old=report(t)
+        sql(f"UPDATE wallet_payment_reversals SET actor_userid=9002 WHERE id={rid}")
+        assert report(t)['unknown']==old['unknown']+1
+        proof,out=reversal(payid,'bad-prior',1,expected_conflict='wallet_reversal_prior_evidence_conflict')
+        assert out==['conflict','wallet_reversal_prior_evidence_conflict'],out
+        sql(f"UPDATE wallet_payment_reversals SET actor_userid={original} WHERE id={rid}")
+        assert report(t)==old
+        cases.append('contradictory prior reversal evidence excluded and mutation denied')
+
 
         # Every registered manual method uses the original admitted nominal
         # amount, not the displayed bank suffix or converted asset.
