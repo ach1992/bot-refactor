@@ -210,7 +210,7 @@ The rule row serializes allowance writes. A finite remaining count includes
 unfunded holds: available capacity is remaining minus holds; a funding
 transition decrements remaining exactly once, release does not increment
 it, and a verified eligible restoration increments it once. Unlimited
-(-1) is explicit. Per-user capacity includes historical baseline, held
+(-1) is explicit; zero is a finite exhausted allowance. Per-user capacity includes historical baseline, held
 and consumed uses less explicit grants. Restored/released rows remain
 durable evidence. A stale UI or presentation-only cancellation cannot
 release an unresolved external claim. Late money for an invalidated
@@ -221,8 +221,8 @@ original service resolution with positive no-effect evidence and no
 retained service can restore quota. No restoration on partial delivery,
 uncertain Native evidence or non-refund closure. Original consumption,
 resolution and timestamps remain inspectable. Archived rules retain
-identity for original operations. Admin adjustments are journaled rather
-than deleting historical uses; code and receipt secrets are not copied
+identity for original operations. Admin adjustments record original editor identity and before/after remaining
+capacity (or explicit per-user grant) rather than deleting historical uses; code and receipt secrets are not copied
 into diagnostic events.
 
 ## Native execution and recovery

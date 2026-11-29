@@ -16,6 +16,15 @@ if (!achbotAdminRequestAllowed(is_string($data??null)?$data:null,is_string($text
 
 // All discount administration is private; other route includes remain independent.
 if (!\AchBot\Telegram\Conversation\source($update,(int)$from_id,isset($update->callback_query))) return true;
+if ((preg_match('/\A(?:discount_codes|addDiscount|editDiscount|delDiscount|editD|setDiscount|toggleDiscount|copyHash)/',(string)$data) ||
+    preg_match('/\A(?:addDiscount|editDiscount|discountAudience|discountTarget|discountArchive|grantDiscountUser)/',(string)$userInfo['step'])) &&
+    !achbotDiscountStorageReady($connection)) {
+    achbotDiagnosticEvent('achbot.finance.discount_storage_unavailable',['actor_id'=>(int)$from_id,'reason'=>'discount_schema_invalid'],'error');
+    if (isset($update->callback_query)) alert(achbotMessage('bot.bootstrap.unavailable'),true);
+    else sendMessage(achbotMessage('bot.bootstrap.unavailable'),null,'HTML');
+    return;
+}
+
 
 // BEGIN Manage discount
 if(preg_match('/^discount_codes(_(\d+))?$/', $data, $m) && achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'operations')){
@@ -124,13 +133,12 @@ if(isset($update->message->text) && !isset($update->callback_query) && preg_matc
 
 // تعداد کل استفاده از کد
 if(isset($update->message->text) && !isset($update->callback_query) && preg_match('/^addDiscountCount(.*)/',$userInfo['step'],$match) && $text != \achbotMessage('legacy_buttons.cancel') && achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'operations')){
-    if(achbotDiscountInteger(trim($text),0,2147483647)!==null){
+    if(achbotDiscountInteger(trim($text),-1,2147483647)!==null){
         $dInfo = json_decode($match[1],true); 
         if(!is_array($dInfo)) $dInfo = array();
 
         $count = (int)$text;
-        // 0 یا کمتر = نامحدود → -1
-        $dInfo['count'] = $count > 0 ? $count : -1; 
+        $dInfo['count'] = $count;
          
         if (!achbotDiscountCreationStep('addDiscountCanUse' . json_encode($dInfo,JSON_UNESCAPED_UNICODE))) return;
         sendMessage(\achbotMessage('payment.discount_administration.add_discount_code.message.4359ee21ce'), $cancelKey, 'HTML');
@@ -141,12 +149,12 @@ if(isset($update->message->text) && !isset($update->callback_query) && preg_matc
 
 // تعداد استفاده برای هر کاربر → بعدش انتخاب نوع کاربر (audience_type)
 if(isset($update->message->text) && !isset($update->callback_query) && preg_match('/^addDiscountCanUse(.*)/',$userInfo['step'],$match) && $text != \achbotMessage('legacy_buttons.cancel') && achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'operations')){
-    if(achbotDiscountInteger(trim($text),0,2147483647)!==null){
+    if(achbotDiscountInteger(trim($text),-1,2147483647)!==null){
         $dInfo = json_decode($match[1],true); 
         if(!is_array($dInfo)) $dInfo = array();
 
         $perUser = (int)$text;
-        $dInfo['can_use'] = $perUser > 0 ? $perUser : -1; 
+        $dInfo['can_use'] = $perUser;
 
         // رفتن به مرحله انتخاب نوع کاربران هدف
         if (!achbotDiscountCreationStep('addDiscountAudience' . json_encode($dInfo, JSON_UNESCAPED_UNICODE))) return;
@@ -799,6 +807,11 @@ function achbotDiscountAdminCurrentLocked(mysqli $db,int $actor,int $primary,arr
         throw new DomainException('discount_editor_target_changed');
     return [$rule,$token['field']];
 }
+function achbotDiscountAdjustmentRef(array $editor,int $actor): string {
+    $token=json_decode((string)$editor['temp'],true,32,JSON_THROW_ON_ERROR);
+    return hash('sha256',achbotServiceJson([$actor,$editor['step'],$token]));
+}
+
 function achbotDiscountAdminWrite(mysqli $db,int $actor,int $primary,array $editor,int $id,
     string $sql,string $types,array $values): bool {
     $reason=null;
@@ -816,8 +829,9 @@ function achbotDiscountAdminWrite(mysqli $db,int $actor,int $primary,array $edit
                     if ($remaining!==-1 && $remaining>2147483647-(int)achbotProviderRow($db,"SELECT COUNT(*) AS n FROM discount_redemptions WHERE discount_id=? AND state='consumed' FOR UPDATE",'i',[$id])['n'])
                         throw new DomainException('discount_capacity_restore_headroom');
                     $a=achbotProviderStatement($db,"INSERT INTO discount_allowance_adjustments
-                        (discount_id,userid,actor_userid,kind,amount,created_at) VALUES (?,NULL,?,'remaining_edit',?,NOW(6))",
-                        'iii',[$id,$actor,$remaining]);$a->close();
+                        (discount_id,userid,actor_userid,kind,source_ref,amount,previous_remaining,created_at)
+                        VALUES (?,NULL,?,'remaining_edit',?,?,?,NOW(6))",
+                        'iisii',[$id,$actor,achbotDiscountAdjustmentRef($owned,$actor),$remaining,(int)$rule['expire_count']]);$a->close();
                 }
                 $q=achbotProviderStatement($db,$sql,$types,$values);$q->close();
             } catch (Throwable $e) {
@@ -936,13 +950,13 @@ if(preg_match('/^editD_(\d+)_canuse$/', $data, $m) && achbotAdminCanFor($connect
 if(isset($update->message->text) && !isset($update->callback_query) && preg_match('/^editDiscountCanUse(\d+)$/', $userInfo['step'], $m) && $text != \achbotMessage('legacy_buttons.cancel') && achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'operations')){
     $discountId = (int)$m[1];
 
-    if(achbotDiscountInteger(trim($text),0,2147483647)===null){
+    if(achbotDiscountInteger(trim($text),-1,2147483647)===null){
         sendMessage(\achbotMessage('payment.discount_administration.add_discount_code.message.50cd9cde9a'), null, 'HTML');
         return;
     }
 
     $v = (int)$text;
-    $newVal = $v > 0 ? $v : -1;
+    $newVal = $v;
 
     if (!achbotDiscountAdminWrite($connection,(int)$from_id,(int)$admin,$userInfo,$discountId,
         'UPDATE `discounts` SET `can_use` = ? WHERE `id` = ?','ii',[$newVal, $discountId])) return;
@@ -1079,7 +1093,6 @@ if(preg_match('/^editDT_(\d+)_(.+)$/', $data, $m) && achbotAdminCanFor($connecti
 
         sendMessage(\achbotMessage('payment.discount_administration.add_discount_code.message.d0ed7fc76f'), null, 'HTML');
         achbotDiscountAdminShow($connection,$discountId,isset($update->callback_query)?(int)$message_id:null);
-    return;
         return;
     }
 
@@ -1277,8 +1290,9 @@ if (isset($update->message->text) && !isset($update->callback_query) &&
             [, $field]=achbotDiscountAdminCurrentLocked($db,$actor,(int)$admin,$owned,$id);
             if ($field!=='grant') throw new DomainException('discount_editor_target_changed');
             $q=achbotProviderStatement($db,"INSERT INTO discount_allowance_adjustments
-                (discount_id,userid,actor_userid,kind,amount,created_at) VALUES (?,?,?,'user_grant',?,NOW(6))",
-                'iiii',[$id,$uid,$actor,$grant]);$q->close();
+                (discount_id,userid,actor_userid,kind,source_ref,amount,created_at)
+                VALUES (?,?,?,'user_grant',?,?,NOW(6))",
+                'iiisi',[$id,$uid,$actor,achbotDiscountAdjustmentRef($owned,$actor),$grant]);$q->close();
         },$update);
     if (!$done) {sendMessage(achbotMessage('payment.discounts.admin_changed'),null,'HTML');return;}
     sendMessage(achbotMessage('payment.discounts.admin_granted',['user'=>$uid,'count'=>$grant]),$removeKeyboard,'HTML');

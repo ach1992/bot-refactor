@@ -181,6 +181,7 @@ function achbotCheckoutZeroManagedLocked(mysqli $db,array $pay): ?string {
  * may use it; never a zero wallet recharge or an unsealed arbitrary price. */
 function achbotCheckoutZeroAuthorizedLocked(mysqli $db,array $pay,array $context): bool {
     if ((int)$pay['price']!==0 || $pay['type']==='INCREASE_WALLET') return false;
+    if (($context['discount_applied']??false)===true) throw new DomainException('discount_legacy_draft_requires_requote');
     if (isset($context['zero_commercial'])) {
         if (achbotCheckoutZeroCommercialLocked($db,$pay)!==$context['zero_commercial'])
             throw new DomainException('checkout_zero_commercial_changed');
@@ -493,7 +494,10 @@ function achbotCheckoutAdmitDraftLocked(mysqli $db,array $pay,?array $attempt,
             !is_string($attempt['wallet_invoice_sha256']??null) ||
             (int)($attempt['service_operation_id']??0)!==(int)($pay['checkout_operation_id']??0))
             throw new DomainException('checkout_original_attempt_conflict');
-        if ($pay['checkout_operation_id']!==null) achbotCheckoutOriginalCommandLocked($db,$pay);
+        if ($pay['checkout_operation_id']!==null) {
+            [$original,$quote]=achbotCheckoutOriginalCommandLocked($db,$pay);
+            if ($original['stage']==='awaiting_funds') achbotDiscountVerifyStateLocked($db,$original,$quote,'held');
+        }
         elseif ($pay['type']!=='INCREASE_WALLET') throw new DomainException('checkout_original_command_missing');
         return $pay['checkout_operation_id']===null?null:(int)$pay['checkout_operation_id'];
     }

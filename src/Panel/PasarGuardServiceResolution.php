@@ -17,17 +17,16 @@ function achbotPgServiceResolutionCheck(mysqli $db,array $op,array $quote,array 
         if (!$plan['unlinked']) return ['status'=>'ok','discount_restore_safe'=>$plan['retained']===0];
         try {[, $panel]=achbotPasarGuardBuySnapshot($db,$quote);}
         catch (Throwable $e) {return ['status'=>'ok'];}
-        $noEffect=$plan['retained']===0;
         foreach ($plan['unlinked'] as $e) {
             $r=achbotPgUserResult(achbotPgRequest($panel,'GET','/api/user/by-username/'.rawurlencode($e['username'])));
             if ($r['success'] && (achbotPgIdentityMatches($r['user'],[
                 'remote_user_id'=>$r['user']['id'],'remote_created_at'=>$r['user']['created_at'],
                 'operation_marker'=>$e['marker']]) || ($e['remote_id']!==null && (int)$e['remote_id']===$r['user']['id'])))
                 return ['status'=>'account_exists','username'=>$e['username']];
-            if ($e['state']!=='dispatching' || $r['success'] || ($r['http']??null)!==404 ||
-                ($r['reason']??null)!=='pg_not_found') $noEffect=false;
         }
-        return ['status'=>'ok','discount_restore_safe'=>$noEffect];
+        // A 404 cannot fence a delayed remote write or prove that a previously
+        // dispatched account was never delivered. Preserve consumed quota.
+        return ['status'=>'ok','discount_restore_safe'=>false];
     }
     $intent=null;
     // A locally prepared but never dispatched edit has no Native effect.

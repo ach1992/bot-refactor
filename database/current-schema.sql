@@ -762,11 +762,7 @@ CREATE TABLE `discount_redemptions` (
   KEY `idx_discount_user_quota` (`discount_id`,`userid`,`state`),
   CONSTRAINT `fk_discount_redemption_rule` FOREIGN KEY (`discount_id`) REFERENCES `discounts` (`id`),
   CONSTRAINT `fk_discount_redemption_service` FOREIGN KEY (`service_operation_id`) REFERENCES `service_operations` (`id`),
-  CONSTRAINT `ck_discount_redemption_state` CHECK (
-    (`state`='held' AND `consumed_at` IS NULL AND `released_at` IS NULL AND `restored_at` IS NULL AND `terminal_reason` IS NULL)
-    OR (`state`='consumed' AND `consumed_at` IS NOT NULL AND `released_at` IS NULL AND `restored_at` IS NULL AND `terminal_reason` IS NULL)
-    OR (`state`='released' AND `consumed_at` IS NULL AND `released_at` IS NOT NULL AND `restored_at` IS NULL AND `terminal_reason` IS NOT NULL)
-    OR (`state`='restored' AND `consumed_at` IS NOT NULL AND `released_at` IS NULL AND `restored_at` IS NOT NULL AND `terminal_reason` IS NOT NULL))
+  CONSTRAINT `ck_discount_redemption_state` CHECK ( (`state`='held' AND `consumed_at` IS NULL AND `released_at` IS NULL AND `restored_at` IS NULL AND `terminal_reason` IS NULL) OR (`state`='consumed' AND `consumed_at` IS NOT NULL AND `released_at` IS NULL AND `restored_at` IS NULL AND `terminal_reason` IS NULL) OR (`state`='released' AND `consumed_at` IS NULL AND `released_at` IS NOT NULL AND `restored_at` IS NULL AND `terminal_reason` IS NOT NULL) OR (`state`='restored' AND `consumed_at` IS NOT NULL AND `released_at` IS NULL AND `restored_at` IS NOT NULL AND `terminal_reason` IS NOT NULL))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE `discount_allowance_adjustments` (
@@ -775,12 +771,15 @@ CREATE TABLE `discount_allowance_adjustments` (
   `userid` bigint(20) DEFAULT NULL,
   `actor_userid` bigint(20) NOT NULL,
   `kind` enum('user_grant','remaining_edit') NOT NULL,
+  `source_ref` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   `amount` bigint(20) NOT NULL,
+  `previous_remaining` int(11) DEFAULT NULL,
   `created_at` datetime(6) NOT NULL,
   PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_discount_allowance_source` (`source_ref`),
   KEY `idx_discount_allowance_user` (`discount_id`,`userid`,`kind`),
   CONSTRAINT `fk_discount_allowance_rule` FOREIGN KEY (`discount_id`) REFERENCES `discounts` (`id`),
-  CONSTRAINT `ck_discount_allowance_kind` CHECK ((`kind`='user_grant' AND `userid` IS NOT NULL AND `amount`>0) OR (`kind`='remaining_edit' AND `userid` IS NULL AND `amount`>=-1))
+  CONSTRAINT `ck_discount_allowance_kind` CHECK ((`kind`='user_grant' AND `userid` IS NOT NULL AND `amount`>0 AND `previous_remaining` IS NULL) OR (`kind`='remaining_edit' AND `userid` IS NULL AND `amount`>=-1 AND `previous_remaining` IS NOT NULL))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE `service_plan_changes` (
