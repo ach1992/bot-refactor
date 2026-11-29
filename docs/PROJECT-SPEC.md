@@ -117,9 +117,13 @@ authentic funds/evidence or treating a migrated PasarGuard account as retired.
   invoices and status. Promote a selector in place, retain receipt evidence,
   retire obsolete navigation before editing, and never blindly resend on
   an unknown transport outcome. Service progress and delivery use the
-  original durable evidence, not a payment state alone. See
+  original durable evidence, not a payment state alone. Explicit Cancel
+  revokes the whole unadmitted draft or current issued receipt interaction;
+  old actions cannot reopen it. Preserve actual original invoice and
+  financial evidence, admitted receipts and genuine late-payment review
+  through the separate authorized recovery action. Ordinary Back remains
+  navigation, not financial cancellation. See
   [payment message lifecycle](post-v9/PAYMENT-UX-LIFECYCLE.md).
-
 
 - Receipt proof and Wallet credit are separate from funded service
   completion and message delivery. All methods enter the same original
@@ -157,7 +161,9 @@ authentic funds/evidence or treating a migrated PasarGuard account as retired.
   manage other staff in the bot. Report receiving does not grant authority.
   All genuinely authorized staff retain approved manual receipt review.
   Preserve incoming human-authored Telegram messages, regardless of role,
-  and retain issued invoices, receipts, reports and valuable history.
+  and retain issued invoice evidence, admitted receipts, reports and valuable
+  history. Retire only exact obsolete bot-owned payment instructions/controls
+  after committed cancellation or receipt admission.
 - Two [audience catalogs](../messages/README.md) own static Persian copy;
   per-instance branding, welcome, purchase text, channels and settings
   remain persisted. First-start welcome and menu are one message when they
