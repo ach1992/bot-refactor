@@ -9,7 +9,7 @@ require_once __DIR__ . '/../Telegram/Response.php';
 
 require_once __DIR__.'/../Broadcast/Storage.php';
 
-function achbotBroadcastSend(mysqli $connection,string $botUsername): void {
+function achbotBroadcastSend(mysqli $connection,string $botUsername,int $primary): void {
     $batchLimit=400;
     $sleepUs=80000;
     // The existing minute-based, sequential Cron has other business jobs.
@@ -32,7 +32,6 @@ function achbotBroadcastSend(mysqli $connection,string $botUsername): void {
         $chat_id=$info['chat_id'];
         $text=$info['text_html'];
         $message_id=$info['message_id'];
-        $group=$info['target_group']??'all';
         if ($offset===0 && $info['first_updated_at']===null) {
             $msg=$type==='forwardall'?achbotMessage('jobs.broadcast_send.text.5168e99d1c'):
                 achbotMessage('jobs.broadcast_send.text.afcd1bb579');
@@ -43,9 +42,7 @@ function achbotBroadcastSend(mysqli $connection,string $botUsername): void {
             'text'=>achbotMessage('legacy_buttons.start_bot'),
             'url'=>"https://t.me/$botUsername?start=mainMenu"
         ]]]]);
-        $audience=achbotBroadcastAudienceSql($group);
-        $usersList=achbotBroadcastQuery($connection,"SELECT u.id,u.userid FROM users u
-            WHERE u.id>? AND $audience ORDER BY u.id LIMIT $batchLimit",[$offset]);
+        $usersList=achbotBroadcastJobRecipients($connection,$info,$offset,$batchLimit);
 
         if ($usersList->num_rows===0) {
             $usersList->free();
@@ -75,6 +72,14 @@ function achbotBroadcastSend(mysqli $connection,string $botUsername): void {
             if (hrtime(true)>=$sliceUntil) break;
             $next=(int)$user['id'];
             $uid=(int)$user['userid'];
+            $authorized=achbotBroadcastDispatchAuthorized($connection,$info,$primary);
+            if ($authorized===null) throw new RuntimeException('broadcast_permission_unconfirmed');
+            if (!$authorized) {
+                achbotBroadcastQuery($connection,"UPDATE send_list SET state=4 WHERE id=? AND state=2",[$sendId]);
+                $claimed=false;
+                achbotJobNotice('broadcast',$sendId,'cancelled',achbotMessage('broadcast.routes.authorization_revoked'));
+                return;
+            }
             if (!achbotJobClaim($connection,$claim)) {
                 if (isCancelled($connection,'send_list',$sendId)) {
                     $claimed=false;
@@ -84,6 +89,9 @@ function achbotBroadcastSend(mysqli $connection,string $botUsername): void {
                 return;
             }
             $offset=$next;
+            // Moderation/identity is checked again just before the external
+            // send. A newly blocked or replaced user is not replayed.
+            if (!achbotBroadcastRecipientCurrent($connection,$next,$uid)) continue;
 
             // Exceptions, rejections and missing ACKs are per-recipient
             // outcomes, not reasons to discard or restart the whole batch.
@@ -178,4 +186,4 @@ function achbotBroadcastSend(mysqli $connection,string $botUsername): void {
     }
 }
 
-achbotBroadcastSend($connection,$botUsername);
+achbotBroadcastSend($connection,$botUsername,(int)($admin??$GLOBALS['admin']??0));

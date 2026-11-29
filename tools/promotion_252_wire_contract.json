@@ -1,0 +1,52 @@
+{
+  "baseline": "a29efb2fecf6d5f46ad9b3d79996cab94e0478e1",
+  "added": [
+    "src/Customers/Audience.php",
+    "src/Customers/Segments.php",
+    "src/Finance/PromotionAdministration.php",
+    "src/Finance/PromotionBenefits.php",
+    "src/Finance/PromotionEditor.php",
+    "src/Finance/PromotionReports.php",
+    "src/Finance/PromotionRules.php"
+  ],
+  "added_with_direct_send": [
+    "src/Finance/Routes/PromotionAdministration.php"
+  ],
+  "changes": {
+    "src/Broadcast/Routes.php": {
+      "reason": "Owner-approved saved audience selection, current-revision preview and confirmation; old duplicate confirmation flows replaced with one shared renderer.",
+      "before_count": 44,
+      "after_count": 47,
+      "before_sha256": "e093f54677008863a9c9a999391c68bbebe7f1b11799d6d2f18f3be3b8a31fa2",
+      "after_sha256": "c56b1cd74b0473e9dce59248a75aa4d2666b5f218a0fab6ae2c9cf0d6d8cde37"
+    },
+    "src/Finance/Routes/Extensions.php": {
+      "reason": "Approved add-on coupon/campaign scope; replace independent selector sends with the existing checkout selector renderer.",
+      "before_count": 7,
+      "after_count": 5,
+      "before_sha256": "2de90cc83196bf951f337375651809bd57c6b7699aa5e2a9f660d0453179cd46",
+      "after_sha256": "bedd6c8770ff492719e0ea2c6d47a4da9783d478ea562a4319eaae4bc26b7aba"
+    },
+    "src/Finance/Routes/PromotionAdministration.php": {
+      "reason": "Approved promotion hub, field editing, preview, state and filtered report routes; private operator responses through existing conversation/send contract.",
+      "before_count": 0,
+      "after_count": 4,
+      "before_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "after_sha256": "182b9062820e2dfa6b8354d3fe1b4e4d63f5d9f6a45dc83d9f126c5c5bc75a7b"
+    },
+    "src/Plans/Intervals.php": {
+      "reason": "Owner-approved truthful duplicate-scope error; preserve other notices, keyboard, mode and write/uniqueness behavior.",
+      "before_count": 16,
+      "after_count": 17,
+      "before_sha256": "5e1543464f5935144cfd20ccb150bee2dc5fb551cab80cebf42b2a196160301b",
+      "after_sha256": "fc34cbfcc745586f6047a604ed9cdbf7acf180668a791c4ef646ac30363d5401"
+    },
+    "src/Purchase/CheckoutPresentation.php": {
+      "reason": "Owner-approved ACK-first typed coupon publication. Retain old card for exact edit fallback; ordinary edit-target replacement keeps its separate existing path. No extra temporary message.",
+      "before_count": 2,
+      "after_count": 3,
+      "before_sha256": "a92ee1fb9a7780bee3cc36fa051b449af54aec555c4f3c7cf3301d01cc6a1700",
+      "after_sha256": "a4bc40d51a61ed2df8230d0217c47234fce61578132c516207cc935099c8bd6c"
+    }
+  }
+}

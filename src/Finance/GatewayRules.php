@@ -9,7 +9,7 @@ if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
     exit;
 }
 require_once __DIR__ . '/../../messages/loader.php'; // ACHBOT_TEXT_CATALOG
-require_once __DIR__.'/ServiceHistory.php';
+require_once __DIR__.'/../Customers/Audience.php';
 
 function achbotGatewayRuleCategories(): array {
     return array_diff_key(achbotPayUxAudienceModes(),['off'=>true]);
@@ -133,26 +133,8 @@ function achbotGatewayRuleMatchesUser(mysqli $db,int $userId,array $rule,
         $conditions[]=($date!==false &&
             $now-$date >= $rule['registration_age_days']*86400);
     }
-    if ($category==='agents' && (int)$user['is_agent']!==1) return false;
-    if ($category==='non_agents' && (int)$user['is_agent']===1) return false;
-    if ($category==='has_active_order' || $category==='no_active_order') {
-        $sql='SELECT id FROM orders_list'.
-            ($final?' FORCE INDEX (idx_orders_userid_v1)':'').
-            ' WHERE userid=? AND status=1 AND (expire_date=0 OR expire_date>?) LIMIT 1'.
-            ($final?' FOR UPDATE':'');
-        $stmt=$db->prepare($sql);
-        if (!$stmt) throw new RuntimeException('rule_order_prepare');
-        $stmt->bind_param('ii',$userId,$now);
-        if (!$stmt->execute()) throw new RuntimeException('rule_order_read');
-        $has=$stmt->get_result()->fetch_assoc()!==null;$stmt->close();
-        if ($has!==($category==='has_active_order')) return false;
-    }
-    if ($category==='buyers' || $category==='non_buyers') {
-        $purchased=achbotCustomerHistoryCount(
-            $db,$userId,'buy',0,'older',$final,$now);
-        if ($purchased===null ||
-            ($purchased>0)!==($category==='buyers')) return false;
-    }
+    if ($category!=='all' &&
+        !achbotAudienceMatches($db,$userId,achbotAudienceCategory($category,true),$now,$final)) return false;
     foreach ($rule['metrics'] as $key=>$value) {
         if ($value['count']===0 && $value['days']===0) continue;
         $found=achbotCustomerHistoryCount($db,$userId,$key,

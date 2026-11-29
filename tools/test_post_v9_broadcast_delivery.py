@@ -29,7 +29,7 @@ if (str_starts_with($mode,'off:')) {
 }
 $actionMode=str_starts_with($mode,'action:');
 if ($actionMode) $mode=substr($mode,7);
-$botUsername='fixture';
+$botUsername='fixture';$admin=9001;
 require $root.'/src/Jobs/Checkpoint.php';
 require_once $root.'/src/Telegram/Messages.php';
 function achbotNotifyAdmins($method,$payload,$options) {
@@ -111,16 +111,23 @@ if (str_starts_with($mode,'admit:')) {
         'chat'=>(object)['id'=>$actor,'type'=>'private'],'message_id'=>222,'date'=>time()];
     $update=(object)['update_id'=>$spec['update']??2001];
     $op=$spec['op']??'action';
-    if ($op==='open' || ($op==='action' && $action!=='edit'))
-        $update->callback_query=(object)['from'=>$frame->from,'message'=>$frame,'data'=>$op==='open'?'chooseSendGroup_all':'jobCreate_'.$action.'_8'];
+    $group=$spec['group']??'all';
+    if (in_array($op,['open','preview','confirm'],true) || ($op==='action' && $action!=='edit'))
+        $update->callback_query=(object)['from'=>$frame->from,'message'=>$frame,'data'=>match($op) {
+            'open'=>'chooseSendGroup_'.$group,
+            'preview'=>'broadcastPreview_'.($spec['id']??8),
+            'confirm'=>'yesSend2All'.($spec['id']??8).(isset($spec['token'])?'_'.$spec['token']:''),
+            default=>'jobCreate_'.$action.'_8'}];
     else $update->message=$frame;
     $body=$spec['body']??'fixture & edited';
     $html=htmlspecialchars($body,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
     $result=match($op) {
-        'open'=>achbotBroadcastOpenEditor($connection,$actor,9001,$cached,'s2a_title_all',$update),
-        'draft'=>achbotBroadcastCreateDraft($connection,$actor,9001,$cached,'all','Fixture title',$update),
+        'open'=>achbotBroadcastOpenEditor($connection,$actor,9001,$cached,'s2a_title_'.$group,$update),
+        'draft'=>achbotBroadcastCreateDraft($connection,$actor,9001,$cached,$group,'Fixture title',$update),
         'submit'=>achbotBroadcastSubmitDraft($connection,$actor,9001,$cached,(int)$spec['id'],
             $spec['payload']??['type'=>'text','text'=>$body,'html'=>$html],$update),
+        'preview'=>achbotBroadcastPreview($connection,$actor,9001,(int)$spec['id'],$update),
+        'confirm'=>achbotBroadcastConfirm($connection,$actor,9001,(int)$spec['id'],$spec['token']??null,$update),
         default=>achbotBroadcastQueueAction($connection,$actor,9001,8,$action,$cached,$update,$body,$html),
     };
     echo json_encode($result,JSON_THROW_ON_ERROR);
@@ -164,7 +171,7 @@ def main():
         def seed(kind='text'):
             trace.write_text('')
             notices.write_text('')
-            sql("DELETE FROM bc_jobs; DELETE FROM bc_messages; DELETE FROM send_list; UPDATE users SET step='none'; "
+            sql("DELETE FROM bc_jobs; DELETE FROM bc_messages; DELETE FROM broadcast_recipients; DELETE FROM send_list; UPDATE users SET step='none'; "
                 "INSERT INTO send_list(id,type,state,text,text_html,file_id,chat_id,message_id) VALUES "
                 "(7,'text',1,'historical pending',NULL,NULL,NULL,NULL),"
                 f"(8,'{kind}',1,'literal <b> &','<b>سلام</b> &amp; &lt;tag&gt;','fixture-photo',9001,42)")
@@ -327,6 +334,60 @@ def main():
         assert sql(f"SELECT CONCAT(type,':',state) FROM send_list WHERE id={bid}")=='draft:4'
         assert sql("SELECT step FROM users WHERE userid=9001")==f's2a_msg_{bid}'
         cases.append('broadcast_original_media_forward_and_cancelled_draft_preserved')
+        # Real worker uses the frozen identity set and rechecks moderation.
+        seed()
+        sql("UPDATE send_list SET state=0 WHERE id=8; UPDATE users SET is_agent=0; "
+            "UPDATE users SET is_agent=1 WHERE userid IN (1001,9002); "
+            "INSERT INTO customer_segments(id,title,definition,revision) VALUES "
+            "(17,'Fixture agent group','{\"kind\":\"agent\",\"value\":true}',REPEAT('a',32))")
+        # A saved audience uses the same actual editor generation and title
+        # admission as built-ins, including denial of an older update.
+        assert admit(op='open',group='seg_17',update=3100) is True
+        assert admit(op='draft',group='seg_17',update=3099)==0
+        named=admit(op='draft',group='seg_17',update=3101)
+        assert named>0
+        assert sql(f"SELECT CONCAT(target_group,':',JSON_VALUE(audience_snapshot,'$.id')) FROM send_list WHERE id={named}")=='segment:17'
+        assert admit(op='submit',id=named,update=3102) is True
+        assert admit(op='preview',id=named)['count']==2
+        cases.append('broadcast_named_group_editor_generation_and_preview')
+        snap=json.dumps(dict(kind='segment',id=17,title='Fixture agent group',revision='placeholder',
+            definition=dict(kind='agent',value=True)),separators=(',',':'))
+        sql("UPDATE send_list SET target_group='segment',audience_snapshot='"+snap+"' WHERE id=8")
+        preview=admit(op='preview',id=8)
+        assert preview['count']==2 and preview['snapshot']['id']==17,preview
+        sql("UPDATE customer_segments SET definition='{\"kind\":\"everyone\"}' WHERE id=17")
+        assert admit(op='confirm',id=8,token=preview['token'])=='stale'
+        assert sql('SELECT COUNT(*) FROM broadcast_recipients')=='0'
+        sql("UPDATE customer_segments SET definition='{\"kind\":\"agent\",\"value\":true}',revision=REPEAT('b',32) WHERE id=17")
+        preview=admit(op='preview',id=8)
+        assert preview['count']==2
+        assert admit(op='confirm',id=8,token=preview['token'],actor=1001)=='denied'
+        assert admit(op='confirm',id=8,token=preview['token'])=='confirmed'
+        assert admit(op='confirm',id=8,token=preview['token'])=='state'
+        assert sql('SELECT userid FROM broadcast_recipients WHERE broadcast_id=8 ORDER BY userid')=='1001\n9002'
+        sql("UPDATE customer_segments SET archived_at=NOW(6) WHERE id=17; "
+            "UPDATE users SET is_agent=1 WHERE userid=9001; "
+            "UPDATE users SET is_agent=0 WHERE userid=1001; "
+            "UPDATE users SET step='banned' WHERE userid=9002")
+        run()
+        run()
+        assert [x['uid'] for x in events()]==[1001],events()
+        completed(1)
+        cases.append('broadcast_named_group_revision_frozen_identity_and_current_moderation')
+        # No external request after the confirming staff role is revoked.
+        seed()
+        sql("UPDATE send_list SET state=0 WHERE id=8; UPDATE users SET isAdmin=1 WHERE userid=9002; "
+            "DELETE FROM setting WHERE type='ADMIN_ROLE_9002'; "
+            "INSERT INTO setting(type,value) VALUES ('ADMIN_ROLE_9002','operator')")
+        preview=admit(op='preview',id=8,actor=9002)
+        assert admit(op='confirm',id=8,token=preview['token'],actor=9002)=='confirmed'
+        sql("UPDATE setting SET value='support' WHERE type='ADMIN_ROLE_9002'")
+        run()
+        assert events()==[] and sql('SELECT state FROM send_list WHERE id=8')=='4'
+        sql("DELETE FROM setting WHERE type='ADMIN_ROLE_9002'")
+        cases.append('broadcast_confirmation_authority_revoked_before_dispatch')
+        sql("UPDATE users SET is_agent=0,step='none'; DELETE FROM customer_segments")
+
 
 
 

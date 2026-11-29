@@ -507,9 +507,13 @@ return [
         // discounts.apply_discount_to_pay
         'select_method' => '💳 لطفاً روش پرداخت را انتخاب کنید:',
         'no_available_method' => '⚠️ در حال حاضر هیچ روش پرداختی برای این درخواست در دسترس نیست.',
+        'discounts.campaign_incompatible' => '⚠️ این کد با کمپین فعلی قابل ترکیب نیست. مزایای کمپین همچنان حفظ می‌شوند.',
+        'discounts.campaign_summary' => ['text'=>"🎁 کمپین {name}\nمبلغ قبل از کمپین: {base} تومان\nتخفیف کمپین: {saving} تومان\nمبلغ پس از کمپین: {final} تومان",'parameters'=>['name','base','saving','final']],
+        'discounts.campaign_volume' => ['text'=>'حجم هر اشتراک: {base} + {bonus} = {total} گیگابایت','parameters'=>['base','bonus','total']],
+        'discounts.campaign_days' => ['text'=>'مدت هر اشتراک: {base} + {bonus} = {total} روز','parameters'=>['base','bonus','total']],
         'discounts.change_code' => 'تغییر کد تخفیف',
         'discounts.remove_code' => 'حذف کد تخفیف',
-        'discounts.quote_changed' => '⚠️ شرایط تخفیف یا سفارش تغییر کرده است. لطفاً قیمت را دوباره بررسی کنید و کد تخفیف را تغییر دهید یا حذف کنید.',
+        'discounts.quote_changed' => '⚠️ شرایط تخفیف یا سفارش تغییر کرده است. لطفاً سفارش را از ابتدا بررسی کنید یا کد تخفیف را تغییر دهید یا حذف کنید.',
         'discounts.quote_summary' => ['text'=>"💵 مبلغ اولیه: {base} تومان\n🎁 تخفیف: {saving} تومان\n💳 مبلغ نهایی: {final} تومان",'parameters'=>['base','saving','final']],
         'discounts.no_monetary_method' => '⚠️ هیچ روش پرداختی برای مبلغ فعلی در دسترس نیست. کد تخفیف در صورتی قابل استفاده است که مبلغ نهایی صفر شود یا یکی از روش‌های پرداخت برای مبلغ جدید در دسترس باشد.',
         // payment_lifecycle.pay_ux_reference

@@ -103,13 +103,13 @@ function editorOpeningGeneration(array $cached): ?array {
     $receipt=receiptEditor($step);
     if ($receipt && $receipt['update']>0 && $receipt['opened_at']>0)
         return ['update'=>$receipt['update'],'opened_at'=>$receipt['opened_at']];
-    if (preg_match('/\A(?:discountCheckout_[1-9][0-9]*|editDiscount[A-Za-z]+[1-9][0-9]*|discount(?:Audience|Target|Archive)[1-9][0-9]*|grantDiscountUser[1-9][0-9]*|addDiscount[A-Za-z]+(?:\{.*\})?)\z/D',$step)) {
+    if (preg_match('/\A(?:promoEdit|discountCheckout_[1-9][0-9]*|editDiscount[A-Za-z]+[1-9][0-9]*|discount(?:Audience|Target|Archive)[1-9][0-9]*|grantDiscountUser[1-9][0-9]*|addDiscount[A-Za-z]+(?:\{.*\})?)\z/D',$step)) {
         $token=json_decode((string)($cached['temp']??''),true);
         if (is_int($token['update']??null) && $token['update']>0 &&
             is_int($token['opened_at']??null) && $token['opened_at']>0)
             return ['update'=>$token['update'],'opened_at'=>$token['opened_at']];
     }
-    if (!referralSettingEditor($step) && !preg_match('/\A(?:bc_edit_[1-9][0-9]*|s2a_msg_[1-9][0-9]*|s2a_title_(?:all|has|none|agents))\z/D',$step)) return null;
+    if (!referralSettingEditor($step) && !preg_match('/\A(?:bc_edit_[1-9][0-9]*|s2a_msg_[1-9][0-9]*|s2a_title_(?:all|has|none|agents|seg_[1-9][0-9]*))\z/D',$step)) return null;
     if (preg_match('/^([1-9][0-9]*):([1-9][0-9]*)$/D',(string)($cached['temp']??''),$m)!==1)
         return null;
     return ['update'=>(int)$m[1],'opened_at'=>(int)$m[2]];

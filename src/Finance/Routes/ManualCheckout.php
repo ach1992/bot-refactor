@@ -168,7 +168,7 @@ if ($isMenu || $isPick) {
                 achbotMessage('manual_payment.manual_crypto.text.ee4ae4b0c7');
             $keys=json_encode(['inline_keyboard'=>$keyboard],JSON_UNESCAPED_UNICODE);
             $result=achbotPayUxApplyProjection($connection,$ref,$body,$keys);
-            if ($result==='retired') {
+            if ($result==='retired' && !achbotPayUxSelectorReplacementPending($connection,$payId,$actor)) {
                 $sent=sendMessage($body,$keys,'HTML',$actor);
                 achbotPayUxTrackMessage($connection,$payId,$actor,$sent,'selector');
             }

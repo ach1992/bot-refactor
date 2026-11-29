@@ -286,7 +286,7 @@ function achbotAddonQuote(array $order,array $context,string $kind,array $offer,
         JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
 }
 /** Local quote and catalog checks: no provider HTTP; safe inside a locked SQL claim. */
-function achbotAddonCurrentLocked(mysqli $db,array $pay,array $order,bool $matchBasePrice=false): bool {
+function achbotAddonCurrentLocked(mysqli $db,array $pay,array $order,bool $matchBasePrice=false,?int &$currentBasePrice=null): bool {
     $type=(string)($pay['type']??'');
     if (preg_match('/^INCREASE_(DAY|VOLUME)_([1-9][0-9]*)_([1-9][0-9]*)$/D',$type,$parts)!==1)
         return false;
@@ -300,13 +300,16 @@ function achbotAddonCurrentLocked(mysqli $db,array $pay,array $order,bool $match
     if (!is_string($snapshot) || strlen($snapshot)>4096) return false;
     try {$s=json_decode($snapshot,true,32,JSON_THROW_ON_ERROR);}
     catch(Throwable $error){return false;}
+    require_once __DIR__.'/../Finance/PromotionRules.php';
+    $draft=json_decode((string)($pay['checkout_draft_context']??''),true);
+    $originalPrice=achbotPromotionBasePrice(is_array($draft)?$draft:[],(int)$pay['price']);
     if (!is_array($s) || ($s['version']??null)!==1 ||
         ($s['kind']??null)!==$kind || ($s['offer_id']??null)!==$offerId ||
         ($s['order_id']??null)!==(int)$order['id'] ||
         ($s['server_id']??null)!==(int)$order['server_id'] ||
         ($s['remark']??null)!==($order['remark']??null) ||
         ($s['units']??null)!==$units ||
-        ($s['final_price']??null)!==(int)$pay['price'] ||
+        ($s['final_price']??null)!==$originalPrice ||
         !is_int($s['base_price']??null) ||
         !is_string($s['scope_hash']??null) ||
         ($s['provider']??null)!=='pasarguard' ||
@@ -327,10 +330,12 @@ function achbotAddonCurrentLocked(mysqli $db,array $pay,array $order,bool $match
     $offers=achbotAddonCatalog($db,$kind,$context,achbotAddonQuantityRowsLocked($db,$kind,$units));
     if (count($offers)!==1) return false;
     $chosen=$offers[0];
-    return $chosen['id']===$offerId &&
+    $matches=$chosen['id']===$offerId &&
         hash_equals($chosen['scope_hash'],$s['scope_hash']) &&
         $chosen['volume']===$units &&
         (!$matchBasePrice || $chosen['price']===$s['base_price']);
+    if ($matches) $currentBasePrice=$chosen['price'];
+    return $matches;
 }
 /** New draft creation verifies the displayed base price as well as scope.
  * First admission reuses the same locked selection without repricing. */

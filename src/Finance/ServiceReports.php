@@ -74,7 +74,7 @@ function achbotServiceAutoRenewStageReportsLocked(mysqli $db,array $op,array $qu
     $fingerprint=achbotServiceReportFingerprintLocked($db,$op,$quote,$stage);
     $values=achbotServiceAutoRenewNoticeValues($db,$op,$quote);
     $content=['text'=>achbotMessageHtml('renewal.automatic_renewal.success_report',
-        ['user_id'=>(string)$op['userid']]+$values)."\n".achbotMessageHtml('operational_reports.service_order',['order'=>$quote['request']['order_id']])."\n".achbotMessageHtml('operational_reports.source_reference',['reference'=>'svc_'.$id]),'keys'=>null,'mode'=>'HTML'];
+        ['user_id'=>(string)$op['userid']]+$values)."\n".achbotMessageHtml('operational_reports.service_order',['order'=>$quote['request']['order_id']])."\n".achbotMessageHtml('operational_reports.source_reference',['reference'=>'svc_'.$id]).achbotServiceReportDiscountFacts($quote),'keys'=>null,'mode'=>'HTML'];
     achbotFollowupStageAdminReportLocked($db,null,$id,$stage,$fingerprint,$owner,$channel,$content);
 }
 
@@ -161,10 +161,17 @@ function achbotServiceReportFundingFacts(array $funding): string {
  * may describe restoration, based on the locked journal, not refund amount. */
 function achbotServiceReportDiscountFacts(array $quote,array $states=[]): string {
     $text='';
-    foreach (achbotDiscountQuoteFacts($quote) as $discount)
-        $text.="\n".achbotMessageHtml(($states[$discount['id']]??'consumed')==='restored'?
-            'operational_reports.discount_restored':'operational_reports.discount_funded',[
-            'saving'=>number_format($discount['saving']),'code'=>$discount['terms']['code'],'id'=>$discount['id']]);
+    foreach (achbotDiscountQuoteFacts($quote) as $discount) {
+        $restored=($states[$discount['id']]??'consumed')==='restored';
+        if (($discount['terms']['mode']??'coupon')==='campaign') {
+            $text.="\n".achbotMessageHtml($restored?'operational_reports.campaign_restored':'operational_reports.campaign_funded',[
+                'saving'=>number_format($discount['saving']),'name'=>$discount['terms']['title'],'id'=>$discount['id'],
+                'volume'=>$discount['volume']-$discount['base_volume'],'days'=>$discount['days']-$discount['base_days']]);
+        } else {
+            $text.="\n".achbotMessageHtml($restored?'operational_reports.discount_restored':'operational_reports.discount_funded',[
+                'saving'=>number_format($discount['saving']),'code'=>$discount['terms']['code'],'id'=>$discount['id']]);
+        }
+    }
     return $text;
 }
 

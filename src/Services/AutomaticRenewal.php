@@ -5,6 +5,7 @@ require_once __DIR__.'/Funding.php';
 require_once __DIR__.'/Ownership.php';
 require_once __DIR__.'/../Panel/ServiceLifecycle.php';
 require_once __DIR__.'/../Purchase/AgentPricing.php';
+require_once __DIR__.'/../Finance/PromotionRules.php';
 
 /** Same existing cycle and discount policy; no payment invoice or second
  * renewal executor. The scheduler receives a durable service operation ID. */
@@ -87,6 +88,13 @@ function achbotServiceAutoRenewAdmit(mysqli $db,int $orderId,int $userId,array $
             'days'=>$days,'volume'=>$volume,'remark'=>$o['remark'],'uuid'=>(string)$o['uuid'],
             'policy'=>['automatic_renewal'=>['cycle'=>$cycle,'reference'=>'rn_'.bin2hex(random_bytes(16)),
                 'wallet_before'=>$owner['wallet'],'wallet_after'=>$owner['wallet']-$amount]]]);
+        $campaign=achbotPromotionChooseLocked($db,$userId,$q,$p,time(),true);
+        if ($campaign!==null) {
+            $q=achbotPromotionApplyCampaign($q,$campaign);
+            $amount-=$campaign['saving'];$q['price']=$amount;
+            $q['policy']['automatic_renewal']['wallet_after']=$owner['wallet']-$amount;
+        }
+        $facts=achbotPromotionRevalidateLocked($db,$userId,$q,$p,true);
         $local=achbotServiceLocalTargetLocked($db,$userId,$q,true);
         // A stale observation must never authorize a different account.
         if ($local['identity']!==$live['target'] ||
@@ -106,7 +114,15 @@ function achbotServiceAutoRenewAdmit(mysqli $db,int $orderId,int $userId,array $
             // Do not consume the funded-cycle identity: a later deliberate
             // re-enable can renew the same subscription when balance suffices.
             $ref=$cycle.':'.$q['policy']['automatic_renewal']['reference'];
-            $refusal=achbotServiceIssueLocked($db,$userId,'automatic_renewal_refusal',$ref,$q);
+            $refusedQuote=$q;
+            if ($campaign!==null) {
+                // No quota is held for a refusal. Record the exact attempted
+                // benefit as informational evidence, not an admitted grant.
+                $refusedQuote['days']=$campaign['base_days'];$refusedQuote['volume']=$campaign['base_volume'];
+                unset($refusedQuote['policy']['campaign']);
+                $refusedQuote['policy']['promotion_refusal']=$campaign;
+            }
+            $refusal=achbotServiceIssueLocked($db,$userId,'automatic_renewal_refusal',$ref,$refusedQuote);
             achbotServiceCancelUnfundedLocked($db,$userId,$refusal);
             $s=achbotProviderStatement($db,"UPDATE service_operations SET failure_code='wallet_balance_insufficient'
                 WHERE id=? AND stage='cancelled'",'i',[$refusal]);$n=$s->affected_rows;$s->close();
@@ -122,6 +138,7 @@ function achbotServiceAutoRenewAdmit(mysqli $db,int $orderId,int $userId,array $
                 'amount'=>$amount,'wallet'=>$owner['wallet']];
         }
         $id=achbotServiceIssueLocked($db,$userId,'automatic_renewal',$cycle,$q);
+        achbotDiscountHoldLocked($db,$id,$userId,$facts);
         if (achbotServiceFundLocked($db,$userId,$id)!=='funded')
             throw new RuntimeException('service_auto_funding_refused');
         [$op,$quote]=achbotServiceReadLocked($db,$userId,$id);

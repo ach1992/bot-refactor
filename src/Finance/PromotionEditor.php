@@ -1,0 +1,367 @@
+<?php
+declare(strict_types=1);
+if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
+require_once __DIR__.'/PromotionAdministration.php';
+require_once __DIR__.'/../../messages/loader.php';
+
+function achbotPromotionInputInt(string $v,int $min=0,int $max=PHP_INT_MAX): int {
+    $n=preg_match('/\A(?:0|-?[1-9][0-9]*)\z/D',$v)?filter_var($v,FILTER_VALIDATE_INT,['options'=>['min_range'=>$min,'max_range'=>$max]]):false;
+    if ($n===false) throw new InvalidArgumentException('promotion_integer');
+    return $n;
+}
+function achbotPromotionInputIds(string $v): array {
+    return achbotAudienceIds(array_map(static fn($n)=>achbotPromotionInputInt(trim($n),1),explode(',',$v)));
+}
+function achbotPromotionInputTime(string $v,int $now): int {
+    if ($v==='now') return $now;
+    $zone=new DateTimeZone('Asia/Tehran');
+    $d=DateTimeImmutable::createFromFormat('!Y-m-d H:i',$v,$zone);
+    if (!$d || $d->format('Y-m-d H:i')!==$v || $d->getTimestamp()<0)
+        throw new InvalidArgumentException('promotion_datetime');
+    return $d->getTimestamp();
+}
+function achbotPromotionInputEnd(string $v,int $start,int $now): ?int {
+    if ($v==='none') return null;
+    if (preg_match('/^([1-9][0-9]*)(h|d)$/D',$v,$m)) {
+        $factor=$m[2]==='h'?3600:86400;
+        return $start+achbotPromotionInputInt($m[1],1,intdiv(PHP_INT_MAX-$start,$factor))*$factor;
+    }
+    return achbotPromotionInputTime($v,$now);
+}
+function achbotPromotionInputUnit(string $v): ?array {
+    if ($v==='0') return null;
+    if (!preg_match('/^([+]?[0-9]+(?:[.][0-9]+)?)([%x]?)(?: +([0-9]+))?$/D',$v,$m))
+        throw new InvalidArgumentException('promotion_unit');
+    $raw=$m[1];$type=$m[2];$cap=isset($m[3])?achbotPromotionInputInt($m[3]):0;
+    if ($type==='') $effect=['kind'=>'fixed','value'=>achbotPromotionInputInt(ltrim($raw,'+'),1)];
+    else {
+        if (str_starts_with($raw,'+')) throw new InvalidArgumentException('promotion_unit');
+        $pieces=explode('.',$raw,2);$decimal=rtrim($pieces[1]??'','0');
+        $den=1;
+        foreach (str_split($decimal) as $_) {
+            if ($den>intdiv(PHP_INT_MAX,10)) throw new InvalidArgumentException('promotion_ratio');
+            $den*=10;
+        }
+        $n=achbotPromotionInputInt(ltrim($pieces[0].$decimal,'0')?:'0',1);
+        if ($type==='x') {
+            if ($n<=$den) throw new InvalidArgumentException('promotion_multiplier');
+            $n-=$den;
+        } else {
+            if ($den>intdiv(PHP_INT_MAX,100)) throw new InvalidArgumentException('promotion_ratio');
+            $den*=100;
+        }
+        $a=$n;$b=$den;while ($b!==0) {[$a,$b]=[$b,$a%$b];}
+        $effect=['kind'=>'ratio','numerator'=>intdiv($n,$a),'denominator'=>intdiv($den,$a)];
+    }
+    if ($cap>0) $effect['cap']=$cap;
+    return $effect;
+}
+/** A small typed input language, not JSON or SQL. A line is one predicate;
+ * ALL/ANY and END delimit nested groups. Every resulting node goes through
+ * the same canonical audience compiler before any save or estimate. */
+function achbotPromotionInputAudience(string $v,int $now): array {
+    $lines=preg_split('/\R/u',trim($v));
+    $stack=[];$root=[];
+    foreach ($lines as $line) {
+        $line=trim($line);if ($line==='') continue;
+        if (in_array(strtoupper($line),['ALL','ANY'],true)) {
+            $stack[]=['kind'=>strtolower($line),'conditions'=>[]];continue;
+        }
+        if (strtoupper($line)==='END') {
+            if (!$stack) throw new InvalidArgumentException('promotion_group_end');
+            $node=array_pop($stack);
+        } else {
+            $p=preg_split('/\s+/u',$line);$key=array_shift($p);
+            $compare=['>='=>'at_least','<='=>'at_most','='=>'exactly'];
+            if (in_array($key,['everyone','agents','non_agents'],true) && !$p)
+                $node=$key==='everyone'?['kind'=>'everyone']:achbotAudienceCategory($key);
+            elseif ($key==='trial' && !$p) $node=['kind'=>'trial_received'];
+            elseif ($key==='users' && count($p)===1) $node=['kind'=>'users','ids'=>achbotPromotionInputIds($p[0])];
+            elseif ($key==='referred' && count($p)<=1) {
+                $node=['kind'=>'referred'];if ($p) $node['referrer']=achbotPromotionInputInt($p[0],1);
+            } elseif ($key==='abandoned' && count($p)<=1) {
+                $node=['kind'=>'abandoned_buy'];if ($p) $node['days']=achbotPromotionInputInt($p[0]);
+            } elseif ($key==='subscription' && $p) {
+                $node=['kind'=>'subscription','status'=>array_shift($p)];
+                if ($node['status']==='expiring') $node['days']=achbotPromotionInputInt(array_shift($p)??'',1);
+                foreach ($p as $scope) {
+                    $pair=explode('=',$scope,2);
+                    if (count($pair)!==2 || !in_array($pair[0],['servers','plans','categories'],true) || isset($node['scope'][$pair[0]]))
+                        throw new InvalidArgumentException('promotion_scope');
+                    $node['scope'][$pair[0]]=achbotPromotionInputIds($pair[1]);
+                }
+            } elseif (isset($compare[$p[0]??'']) && count($p)>=2 && count($p)<=3) {
+                $op=$compare[$p[0]];
+                $value=achbotPromotionInputInt($p[1],$key==='wallet'?-2147483648:0);
+                if ($key==='age' && count($p)===2) $node=['kind'=>'registered','operator'=>$op,'days'=>$value];
+                elseif ($key==='wallet' && count($p)===2) $node=['kind'=>'wallet','operator'=>$op,'amount'=>$value];
+                elseif ($key==='net') $node=['kind'=>'net_spend','operator'=>$op,'amount'=>$value];
+                elseif (in_array($key,['buy','renew','volume','time','topup'],true))
+                    $node=['kind'=>'history','metric'=>$key,'operator'=>$op,'count'=>$value];
+                else throw new InvalidArgumentException('promotion_condition');
+                if (isset($p[2])) $node['days']=achbotPromotionInputInt($p[2]);
+            } else throw new InvalidArgumentException('promotion_condition');
+        }
+        if ($stack) $stack[array_key_last($stack)]['conditions'][]=$node;
+        else $root[]=$node;
+    }
+    if ($stack || !$root) throw new InvalidArgumentException('promotion_group_unclosed');
+    $definition=count($root)===1?$root[0]:['kind'=>'all','conditions'=>$root];
+    achbotAudienceCompile($definition,$now);
+    return $definition;
+}
+function achbotPromotionAudienceInputText(array $d): string {
+    $kind=$d['kind'];
+    if (in_array($kind,['all','any'],true))
+        return strtoupper($kind)."\n".implode("\n",array_map('achbotPromotionAudienceInputText',$d['conditions']))."\nEND";
+    $cmp=['at_least'=>'>=','at_most'=>'<=','exactly'=>'='];
+    $op=$cmp[$d['operator']??'']??'';
+    return match($kind) {
+        'everyone'=>'everyone','agent'=>$d['value']?'agents':'non_agents',
+        'users'=>'users '.implode(',',$d['ids']),
+        'registered'=>'age '.$op.' '.$d['days'],
+        'history'=>$d['metric'].' '.$op.' '.$d['count'].(isset($d['days'])?' '.$d['days']:''),
+        'wallet'=>'wallet '.$op.' '.$d['amount'],
+        'net_spend'=>'net '.$op.' '.$d['amount'].(isset($d['days'])?' '.$d['days']:''),
+        'trial_received'=>'trial','abandoned_buy'=>'abandoned'.(isset($d['days'])?' '.$d['days']:''),
+        'referred'=>'referred'.(isset($d['referrer'])?' '.$d['referrer']:''),
+        'subscription'=>'subscription '.$d['status'].(isset($d['days'])?' '.$d['days']:'').
+            implode('',array_map(static fn($k,$ids)=>' '.$k.'='.implode(',',$ids),array_keys($d['scope']??[]),array_values($d['scope']??[]))),
+        default=>throw new InvalidArgumentException('promotion_condition')
+    };
+}
+function achbotPromotionEditorFields(string $mode): array {
+    $scope=[
+        'routes'=>achbotMessage('payment.promotions.routes'),'stack'=>achbotMessage('payment.promotions.stack'),
+        'servers'=>achbotMessage('payment.promotions.servers'),'categories'=>achbotMessage('payment.promotions.categories'),
+        'plans'=>achbotMessage('payment.promotions.plans'),'segments'=>achbotMessage('payment.promotions.segments'),
+        'audience'=>achbotMessage('payment.promotions.audience')];
+    if ($mode==='segment') return ['title'=>achbotMessage('payment.promotions.title'),'definition'=>achbotMessage('payment.promotions.audience')];
+    if ($mode==='coupon') return $scope;
+    return ['title'=>achbotMessage('payment.promotions.title'),'start'=>achbotMessage('payment.promotions.start'),
+        'end'=>achbotMessage('payment.promotions.end'),'money'=>achbotMessage('payment.promotions.money'),
+        'volume'=>achbotMessage('payment.promotions.volume'),'days'=>achbotMessage('payment.promotions.days'),
+        'min'=>achbotMessage('payment.promotions.min'),'cap'=>achbotMessage('payment.promotions.cap'),
+        'priority'=>achbotMessage('payment.promotions.priority'),'remaining'=>achbotMessage('payment.promotions.remaining'),
+        'limit'=>achbotMessage('payment.promotions.limit')]+$scope;
+}
+function achbotPromotionEditorPrompt(string $field): string {
+    return match($field) {
+        'title'=>achbotMessage('payment.promotions.input_title'),
+        'start'=>achbotMessage('payment.promotions.input_start'),
+        'end'=>achbotMessage('payment.promotions.input_end'),
+        'money'=>achbotMessage('payment.promotions.input_money'),
+        'volume','days'=>achbotMessage('payment.promotions.input_unit'),
+        'routes'=>achbotMessage('payment.promotions.input_routes'),
+        'stack'=>achbotMessage('payment.promotions.input_stack'),
+        'servers','categories','plans','segments'=>achbotMessage('payment.promotions.input_scope'),
+        'definition','audience'=>achbotMessage('payment.promotions.input_audience'),
+        'remaining','limit'=>achbotMessage('payment.promotions.input_quota'),
+        'priority'=>achbotMessage('payment.promotions.input_priority'),
+        'min','cap'=>achbotMessage('payment.promotions.input_amount'),
+        default=>throw new InvalidArgumentException('promotion_field')
+    };
+}
+function achbotPromotionEditorApply(array $draft,string $field,string $input,int $now): array {
+    $v=trim($input);
+    if (!isset(achbotPromotionEditorFields($draft['mode'])[$field])) throw new InvalidArgumentException('promotion_field');
+    if ($field==='title') {
+        if ($v==='' || mb_strlen($v)>255) throw new InvalidArgumentException('promotion_title');
+        $draft['title']=$v;return $draft;
+    }
+    // Normalize Unicode decimal digits, not the surrounding rule syntax.
+    $v=strtr($v,array_combine(
+        preg_split('//u',"\u{06F0}\u{06F1}\u{06F2}\u{06F3}\u{06F4}\u{06F5}\u{06F6}\u{06F7}\u{06F8}\u{06F9}\u{0660}\u{0661}\u{0662}\u{0663}\u{0664}\u{0665}\u{0666}\u{0667}\u{0668}\u{0669}",-1,PREG_SPLIT_NO_EMPTY),
+        str_split('01234567890123456789')));
+    if ($field==='definition') {$draft['definition']=achbotPromotionInputAudience($v,$now);return $draft;}
+    $c=$draft['config'];
+    switch ($field) {
+        case 'routes':
+            $routes=achbotPromotionRoutes();
+            if ($draft['mode']==='coupon') $routes=array_values(array_diff($routes,['auto_renew']));
+            $selected=$v==='all'?$routes:array_values(array_unique(preg_split('/[\s,]+/',$v,-1,PREG_SPLIT_NO_EMPTY)));
+            if (!$selected || array_diff($selected,$routes)) throw new InvalidArgumentException('promotion_routes');
+            $c['routes']=array_values(array_intersect($routes,$selected));break;
+        case 'stack':
+            if (!in_array($v,['yes','no'],true)) throw new InvalidArgumentException('promotion_stack');
+            $c['stack']=$v==='yes';break;
+        case 'servers':case 'categories':case 'plans':
+            if ($v==='all') unset($c['scope'][$field]);else $c['scope'][$field]=achbotPromotionInputIds($v);
+            if (empty($c['scope'])) unset($c['scope']);break;
+        case 'segments':
+            if ($v==='all') unset($c['segments']);else $c['segments']=achbotPromotionInputIds($v);break;
+        case 'audience':
+            if ($v==='everyone') unset($c['audience']);else $c['audience']=achbotPromotionInputAudience($v,$now);break;
+        case 'volume':case 'days':
+            $effect=achbotPromotionInputUnit($v);if ($effect===null) unset($c[$field]);else $c[$field]=$effect;break;
+        case 'money':
+            $percent=str_ends_with($v,'%');$draft['type']=$percent?'percent':'amount';
+            $draft['amount']=achbotPromotionInputInt($percent?substr($v,0,-1):$v,0,$percent?100:2147483647);break;
+        case 'start':$draft['start']=achbotPromotionInputTime($v,$now);break;
+        case 'end':$draft['end']=achbotPromotionInputEnd($v,$draft['start'],$now);break;
+        case 'priority':$draft[$field]=achbotPromotionInputInt($v,-2147483648,2147483647);break;
+        case 'remaining':case 'limit':
+            $draft[$field]=achbotPromotionInputInt($v,-1,2147483647);
+            if ($field==='remaining') $draft['remaining_changed']=$draft['remaining']!==$draft['original_remaining'];break;
+        case 'min':case 'cap':$draft[$field]=achbotPromotionInputInt($v,0,2147483647);break;
+        default:throw new InvalidArgumentException('promotion_field');
+    }
+    $draft['config']=$c;
+    return $draft;
+}
+function achbotPromotionEditorValue(array $d,string $field): string {
+    $c=$d['config']??[];
+    $all=achbotMessage('payment.promotions.all');
+    $none=achbotMessage('payment.promotions.none');
+    $date=static fn($v)=>$v===null?$none:(new DateTimeImmutable('@'.$v))->setTimezone(new DateTimeZone('Asia/Tehran'))->format('Y-m-d H:i');
+    return match($field) {
+        'start','end'=>$date($d[$field]),
+        'money'=>(string)$d['amount'].($d['type']==='percent'?'%':''),
+        'routes'=>implode(', ',$c['routes']),
+        'stack'=>$c['stack']?achbotMessage('payment.promotions.yes'):achbotMessage('payment.promotions.no'),
+        'servers','plans','categories'=>isset($c['scope'][$field])?implode(', ',$c['scope'][$field]):$all,
+        'segments'=>isset($c['segments'])?implode(', ',$c['segments']):$all,
+        'audience'=>isset($c['audience'])?achbotPromotionAudienceInputText($c['audience']):$all,
+        'definition'=>achbotPromotionAudienceInputText($d['definition']),
+        'volume','days'=>isset($c[$field])?($c[$field]['kind']==='fixed'?'+'.$c[$field]['value']:
+            '+'.$c[$field]['numerator'].'/'.$c[$field]['denominator'].' × base').
+            (isset($c[$field]['cap'])?' / cap='.$c[$field]['cap']:''):$none,
+        'remaining','limit'=>$d[$field]===-1?$none:(string)$d[$field],
+        default=>(string)($d[$field]??'')
+    };
+}
+/** Values are bounded for display only, not saved policy. Each field is
+ * editable separately, including definitions too large for a button label. */
+function achbotPromotionEditorLabel(string $s,int $length=55): string {
+    $s=preg_replace('/\s+/u',' ',trim($s))??'';
+    return mb_strlen($s)>$length?mb_substr($s,0,$length-1).'…':$s;
+}
+function achbotPromotionKeyboard(array $rows): string {
+    return json_encode(['inline_keyboard'=>$rows],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
+}
+function achbotPromotionButton(string $text,string $data): array {
+    if (strlen($data)>64) throw new LogicException('promotion_callback_length');
+    return ['text'=>$text,'callback_data'=>$data];
+}
+function achbotPromotionEditorView(array $e): array {
+    $d=$e['draft'];$prefix='promoE_'.$e['token'].'_';$rows=[];
+    foreach (achbotPromotionEditorFields($d['mode']) as $field=>$label) {
+        $value=achbotPromotionEditorLabel(achbotPromotionEditorValue($d,$field),40);
+        $rows[]=[achbotPromotionButton(achbotPromotionEditorLabel($label.': '.$value,64),$prefix.$field)];
+    }
+    $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.preview'),$prefix.'preview'),
+        achbotPromotionButton(achbotMessage('payment.promotions.save'),$prefix.'save')];
+    $rows[]=[achbotPromotionButton(achbotMessage('legacy_buttons.back_button'),'promoHome')];
+    return [achbotMessage('payment.promotions.editor'),achbotPromotionKeyboard($rows)];
+}
+
+function achbotPromotionStatusLabel(string $s): string {
+    return match($s) {
+        'draft'=>achbotMessage('payment.promotions.draft'),'scheduled'=>achbotMessage('payment.promotions.scheduled'),
+        'active'=>achbotMessage('payment.promotions.active'),'paused'=>achbotMessage('payment.promotions.paused'),
+        'ended'=>achbotMessage('payment.promotions.ended'),'archived'=>achbotMessage('payment.promotions.archived'),
+        default=>throw new LogicException('promotion_status')
+    };
+}
+function achbotPromotionDraftSummary(array $draft): string {
+    $lines=[];
+    foreach (achbotPromotionEditorFields($draft['mode']) as $field=>$label)
+        $lines[]=$label.': '.achbotPromotionEditorLabel(achbotPromotionEditorValue($draft,$field),120);
+    return htmlspecialchars(implode("\n",$lines),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+}
+function achbotPromotionSample(mysqli $db,array $row,array $config,int $now): string {
+    $terms=achbotPromotionTerms($row,$now);
+    if ($terms===null) throw new DomainException('promotion_policy_invalid');
+    $effects=['min_price'=>$terms['min']];
+    if ($terms['amount']>0) $effects['price']=['type'=>$terms['type'],'amount'=>$terms['amount'],'cap'=>$terms['max']];
+    foreach (['days','volume'] as $f) if (isset($config[$f])) $effects[$f]=$config[$f];
+    // Find a real enabled catalogue plan compatible with the configured
+    // scope; this is a non-agent, one-item example, not an issued quote.
+    // Do not make remote calls or claim eligibility for a specific user.
+    require_once __DIR__.'/../Panel/ProviderRuntime.php';
+    $cursor=0;
+    do {
+        $q=achbotProviderStatement($db,'SELECT p.*,s.ucount AS capacity FROM server_plans p JOIN server_info s ON s.id=p.server_id
+            JOIN server_categories c ON c.id=p.catid
+            WHERE p.active=1 AND p.price>0 AND s.active=1 AND c.active=1 AND c.parent=0 AND p.id>? ORDER BY p.id LIMIT 200','i',[$cursor]);
+        $plans=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
+        foreach ($plans as $plan) {
+            $cursor=(int)$plan['id'];
+            if (!achbotPromotionTargetAllowed($row,['plan_id'=>$cursor,'server_id'=>(int)$plan['server_id']],$plan,$config)) continue;
+            $routes=array_values(array_intersect($config['routes'],['standard','renew','auto_renew']));
+            if (!$routes) break 2;
+            $days=achbotWholeServiceUnits($plan['days'],achbotServiceDaysMax());
+            $volume=achbotWholeServiceUnits($plan['volume'],achbotServiceVolumeMax(),true);
+            $price=achbotDiscountInteger($plan['price'],0,2147483647);
+            if ($days===null || $volume===null || $price===null) continue;
+            $route=null;
+            foreach ($routes as $candidate) {
+                $standard=$candidate==='standard';
+                if (($standard && ($volume===0 || (int)$plan['capacity']<=0)) ||
+                    !achbotServerCommerceAvailable($db,(int)$plan['server_id'],$standard) ||
+                    !achbotSupportsPlan($db,$cursor,(int)$plan['server_id'])) continue;
+                $route=$candidate;break;
+            }
+            if ($route===null) continue;
+            $base=['price'=>$price,'days'=>$days,'volume'=>$volume];
+            try {$v=achbotPromotionBenefits($base,$effects,achbotServiceDaysMax(),achbotServiceVolumeMax());}
+            catch (DomainException $e) {continue;}
+            if ($v['saving']===0 && $v['bonus_days']===0 && $v['bonus_volume']===0) continue;
+            return achbotMessageHtml('payment.promotions.plan_sample',[
+                'route'=>$route,'plan'=>'#'.$cursor.' '.$plan['title'],'base'=>number_format($base['price']),
+                'final'=>number_format($v['price']),'volume'=>$base['volume'].' → '.$v['volume'],
+                'days'=>$base['days'].' → '.$v['days']]);
+        }
+    } while (count($plans)===200);
+    // Custom quantities and Native-dependent add-on offers vary with the
+    // actual order. A labelled arithmetic example must never masquerade
+    // as an applicable catalogue price or a provider grant guarantee.
+    $route=$config['routes'][0];
+    $base=['price'=>max(100000,$terms['min']),'days'=>$route==='volume'?0:30,'volume'=>$route==='day'?0:10];
+    try {$v=achbotPromotionBenefits($base,$effects,achbotServiceDaysMax(),achbotServiceVolumeMax());}
+    catch (DomainException $e) {return achbotMessage('payment.promotions.sample_unavailable');}
+    return achbotMessageHtml('payment.promotions.sample',[
+        'route'=>$route,'base'=>number_format($base['price']),'final'=>number_format($v['price']),
+        'volume'=>$base['volume'].' → '.$v['volume'],'days'=>$base['days'].' → '.$v['days']]);
+}
+function achbotPromotionPreviewDraft(mysqli $db,array $draft,int $now): string {
+    if ($draft['mode']==='segment') {
+        $count=achbotAudienceCount($db,$draft['definition'],$now);
+        return achbotPromotionDraftSummary($draft)."\n\n".achbotMessageHtml('payment.promotions.estimate',['count'=>number_format($count)]);
+    }
+    $current=$draft['id']===null?null:achbotPromotionAdminRule($db,$draft['id'],$draft['mode']);
+    $row=achbotPromotionAdminValidationRow($draft,$current);
+    $preview=achbotPromotionAdminPreview($db,$row,$now);
+    if ($preview===null) throw new DomainException('promotion_group_unavailable');
+    return achbotPromotionCapturedPreviewText($db,$draft,$row,$preview,$now);
+}
+
+/** Both the rendered count and the enable token originate in the one
+ * captured policy. Rendering never resolves named groups a second time. */
+function achbotPromotionCapturedPreviewText(mysqli $db,array $draft,array $row,array $preview,int $now): string {
+    achbotPromotionAdminTargets($db,$preview['config'],false);
+    return achbotPromotionDraftSummary($draft)."\n\n".achbotMessageHtml('payment.promotions.estimate',[
+        'count'=>number_format($preview['count'])])."\n\n".achbotPromotionSample($db,$row,$preview['config'],$now).
+        ($draft['mode']==='coupon'?"\n".achbotMessage('payment.promotions.coupon_scope_note'):'');
+}
+
+function achbotPromotionInputReportFilter(string $input,int $now): array {
+    $input=trim($input);if ($input==='all') return [];
+    $out=[];
+    foreach (preg_split('/\s+/',$input,-1,PREG_SPLIT_NO_EMPTY) as $part) {
+        $p=explode('=',$part,2);
+        if (count($p)!==2) throw new InvalidArgumentException('promotion_report_filter');
+        $k=$p[0];$v=$p[1];
+        if ($k==='last') {
+            if (isset($out['since'])) throw new InvalidArgumentException('promotion_report_filter');
+            $days=achbotPromotionInputInt($v,1,intdiv(PHP_INT_MAX,86400));
+            $out['since']=max(0,$now-$days*86400);
+        } elseif (in_array($k,['server','plan'],true) && !isset($out[$k])) $out[$k]=achbotPromotionInputInt($v,1);
+        elseif ($k==='route' && !isset($out[$k]) && in_array($v,achbotPromotionRoutes(),true)) $out[$k]=$v;
+        elseif ($k==='audience' && !isset($out[$k]))
+            $out[$k]=in_array($v,achbotPromotionReportAudienceFilters(),true)?$v:achbotPromotionInputInt($v,1);
+        else throw new InvalidArgumentException('promotion_report_filter');
+    }
+    if (!$out) throw new InvalidArgumentException('promotion_report_filter');
+    return $out;
+}

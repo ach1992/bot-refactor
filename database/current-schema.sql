@@ -93,6 +93,19 @@ CREATE TABLE `chats_info` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8mb4 */;
+CREATE TABLE `customer_segments` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `title` varchar(255) NOT NULL,
+  `definition` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  `revision` char(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `archived_at` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_segment_active` (`archived_at`,`id`),
+  CONSTRAINT `ck_segment_definition_json` CHECK (json_valid(`definition`))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8mb4 */;
 CREATE TABLE `discounts` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `hash_id` varchar(100) NOT NULL,
@@ -111,8 +124,20 @@ CREATE TABLE `discounts` (
   `is_active` tinyint(1) NOT NULL DEFAULT 1,
   `archived_at` datetime(6) DEFAULT NULL,
   `admin_state_token` char(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '0000000000000000',
+  `rule_mode` varchar(10) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'coupon',
+  `title` varchar(255) DEFAULT NULL,
+  `rule_config` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
+  `starts_at` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `ends_at` bigint(20) unsigned DEFAULT NULL,
+  `priority` int(11) NOT NULL DEFAULT 0,
+  `enabled_at` datetime(6) DEFAULT NULL,
+  `ended_at` datetime(6) DEFAULT NULL,
   PRIMARY KEY (`id`),
-  KEY `idx_discount_code` (`hash_id`)
+  KEY `idx_discount_code` (`hash_id`),
+  KEY `idx_discount_mode_active` (`rule_mode`,`is_active`,`archived_at`,`id`),
+  CONSTRAINT `ck_discount_mode` CHECK (`rule_mode` IN ('coupon','campaign')),
+  CONSTRAINT `ck_discount_rule_config` CHECK (`rule_config` IS NULL OR json_valid(`rule_config`)),
+  CONSTRAINT `ck_discount_schedule` CHECK (`ends_at` IS NULL OR `ends_at`>`starts_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
@@ -546,14 +571,29 @@ CREATE TABLE `send_list` (
   `updated_at` datetime DEFAULT NULL,
   `sample_userid` bigint(20) DEFAULT NULL,
   `sample_message_id` int(11) DEFAULT NULL,
+  `audience_snapshot` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
+  `audience_frozen_at` datetime(6) DEFAULT NULL,
+  `confirmed_by` bigint(20) DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `idx_state_id` (`state`,`id`),
   KEY `idx_state_created` (`state`,`created_at`),
   KEY `idx_state_target` (`state`,`target_group`),
   KEY `idx_state` (`state`),
   KEY `idx_updated_at` (`updated_at`),
-  KEY `idx_state_updated_id` (`state`,`updated_at`,`id`)
+  KEY `idx_state_updated_id` (`state`,`updated_at`,`id`),
+  CONSTRAINT `ck_broadcast_snapshot_json` CHECK (`audience_snapshot` IS NULL OR json_valid(`audience_snapshot`)),
+  CONSTRAINT `ck_broadcast_frozen_owner` CHECK ((`audience_frozen_at` IS NULL AND `confirmed_by` IS NULL) OR (`audience_frozen_at` IS NOT NULL AND `audience_snapshot` IS NOT NULL AND `confirmed_by` IS NOT NULL AND `confirmed_by`>0))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `broadcast_recipients` (
+  `broadcast_id` int(11) NOT NULL,
+  `user_row_id` int(11) NOT NULL,
+  `userid` bigint(20) NOT NULL,
+  PRIMARY KEY (`broadcast_id`,`user_row_id`),
+  UNIQUE KEY `uq_broadcast_recipient` (`broadcast_id`,`userid`),
+  CONSTRAINT `fk_broadcast_recipient_job` FOREIGN KEY (`broadcast_id`) REFERENCES `send_list` (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8mb4 */;

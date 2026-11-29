@@ -188,16 +188,11 @@ if(isset($update->message->text) && \AchBot\Telegram\Conversation\source($update
     $sid=$respd['server_id'];
     $volume=achbotWholeServiceUnits($volume,achbotServiceVolumeMax());
     $days=achbotWholeServiceUnits($days,achbotServiceDaysMax());
-    [$gbPrice]=achbotAgencyPrice($userInfo,$botState,(int)$id,(int)$sid,(int)$botState['gbPrice']);
-    [$dayPrice]=achbotAgencyPrice($userInfo,$botState,(int)$id,(int)$sid,(int)$botState['dayPrice']);
     $agentBought=$match['buyType']!=='none';
-    $gbPrice=(int)$gbPrice;$dayPrice=(int)$dayPrice;
-    if ($volume===null || $days===null || $gbPrice<0 || $dayPrice<0 ||
-        $gbPrice>intdiv(2147483647,$volume) ||
-        $dayPrice>intdiv(2147483647-$volume*$gbPrice,$days)) {
+    $price=$volume===null || $days===null?null:achbotCustomPurchasePrice($userInfo,$botState,(int)$id,(int)$sid,$volume,$days);
+    if ($price===null) {
         alert(achbotMessage('purchase.catalogue.alert.201380d8bf'),true);return;
     }
-    $price=$volume*$gbPrice+$days*$dayPrice;
         $hash_id = RandomString(); 
 
          

@@ -204,6 +204,19 @@ different charge. The original service policy seals the facts. The
 `discount_redemptions` journal has one identity per rule and service
 operation, independent of payment method or UI.
 
+Automatic promotions extend the same rule/journal contract. The sealed
+draft retains an independent campaign fact and optional coupon fact:
+the base after agency pricing, actual monetary saving, exact purchased
+and effective units, configured scope, schedule, and matched group
+snapshots. Both rules must explicitly permit stacking. Lock rule rows in
+ascending ID order when admitting multiple rules. Current eligibility and
+exact selected facts are rechecked before any effect; execution and
+recovery use the original pinned effective units. One bulk command
+consumes one allowance per rule while granting the bonus per item.
+Automatic renewal uses the same issue/fund/hold path and an opt-in route;
+insufficient-funds refusal does not reserve or consume a campaign.
+No separate financial or Native job exists. See [sales promotions](SALES-PROMOTIONS.md).
+
 External invoice admission holds capacity before issuance. Wallet and
 zero-effective confirmation hold and consume in the funding transaction.
 The rule row serializes allowance writes. A finite remaining count includes

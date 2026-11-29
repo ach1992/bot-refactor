@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""Generate the additive schema plan for the separately authorized upgrade.
+No connection to, or modification of, any database.
+"""
+from pathlib import Path
+import re
+
+ROOT = Path(__file__).resolve().parents[1]
+
+def statements() -> list[str]:
+    source = (ROOT / "database/current-schema.sql").read_text()
+    def table(name: str) -> str:
+        m = re.search(r"^CREATE TABLE `" + re.escape(name) + r"` \(\n.*?^\) ENGINE=.*?;", source, re.M | re.S)
+        if not m:
+            raise ValueError("missing canonical table: " + name)
+        return m.group()
+    def additions(table_name, names):
+        ddl=table(table_name)
+        clauses=[]
+        for name in names:
+            m=re.search(r"^  ((?:(?:CONSTRAINT|KEY) )?`"+name+r"` [^\n]+?)(?:,)?$", ddl, re.M)
+            if not m:
+                raise ValueError("missing canonical addition: "+name)
+            clauses.append("ADD " + ("" if m[1].startswith(("CONSTRAINT ","KEY ")) else "COLUMN ") + m[1])
+        return "ALTER TABLE `"+table_name+"` "+", ".join(clauses)+";"
+    return [
+        table("customer_segments"),
+        additions("discounts",["rule_mode","title","rule_config","starts_at","ends_at","priority","enabled_at","ended_at",
+            "idx_discount_mode_active","ck_discount_mode","ck_discount_rule_config","ck_discount_schedule"]),
+        additions("send_list",["audience_snapshot","audience_frozen_at","confirmed_by",
+            "ck_broadcast_snapshot_json","ck_broadcast_frozen_owner"]),
+        table("broadcast_recipients"),
+    ]
+
+if __name__=="__main__":
+    print("-- Review only; separately authorized migration from verified v0.12.7.")
+    print("\n\n".join(statements()))

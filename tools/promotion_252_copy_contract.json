@@ -1,0 +1,517 @@
+{
+  "baseline": "a29efb2fecf6d5f46ad9b3d79996cab94e0478e1",
+  "changes": {
+    "addon_scopes.duplicate_scope": {
+      "before": null,
+      "after": "⚠️ پلنی با همین مقدار در همین دامنه (سرور یا گروه) وجود دارد."
+    },
+    "broadcast.routes.authorization_revoked": {
+      "before": null,
+      "after": "⚠️ مجوز مدیر تأییدکننده تغییر کرده است؛ ادامه ارسال لغو شد."
+    },
+    "broadcast.routes.broadcast_start.message.a3919d081e": {
+      "before": "برای گروه انتخاب‌شده فوروارد کنم؟",
+      "after": null
+    },
+    "broadcast.routes.broadcast_start.message.f041aa9600": {
+      "before": "برای گروه انتخاب‌شده ارسال کنم؟",
+      "after": null
+    },
+    "broadcast.routes.first_segments": {
+      "before": null,
+      "after": "صفحه اول"
+    },
+    "broadcast.routes.next_segments": {
+      "before": null,
+      "after": "صفحه بعد"
+    },
+    "broadcast.routes.preview_audience": {
+      "before": null,
+      "after": {
+        "text": "👥 گروه: {group}\nتعداد برآوردی گیرندگان: {count}\n\nدر تأیید، گیرندگان مطابق همین تعریف و وضعیت جاری ثبت می‌شوند. ارسال آغاز شود؟",
+        "parameters": [
+          "group",
+          "count"
+        ]
+      }
+    },
+    "broadcast.routes.preview_stale": {
+      "before": null,
+      "after": "⚠️ تعریف گروه تغییر کرده است. پیش‌نمایش را بروزرسانی و دوباره تأیید کنید."
+    },
+    "broadcast.routes.preview_unavailable": {
+      "before": null,
+      "after": "⚠️ پیش‌نمایش یا تأیید ارسال در دسترس نیست. هیچ ارسال جدیدی تأیید نشد."
+    },
+    "broadcast.routes.refresh_preview": {
+      "before": null,
+      "after": "🔄 بروزرسانی پیش‌نمایش"
+    },
+    "broadcast.routes.saved_segments": {
+      "before": null,
+      "after": "👥 گروه‌های مشتریان"
+    },
+    "legacy_buttons.discount_settings": {
+      "before": "🎁 مدیریت تخفیف ها",
+      "after": "🎁 تخفیف‌ها و کمپین‌های فروش"
+    },
+    "operational_reports.campaign_funded": {
+      "before": null,
+      "after": {
+        "text": "🎁 کمپین {name} (#{id}) | تخفیف {saving} تومان | هدیه هر سرویس: {volume} گیگابایت، {days} روز",
+        "parameters": [
+          "name",
+          "id",
+          "saving",
+          "volume",
+          "days"
+        ]
+      }
+    },
+    "operational_reports.campaign_restored": {
+      "before": null,
+      "after": {
+        "text": "↩️ سهمیه کمپین {name} (#{id}) بازگردانده شد | تخفیف اولیه {saving} تومان | هدیه اولیه هر سرویس: {volume} گیگابایت، {days} روز",
+        "parameters": [
+          "name",
+          "id",
+          "saving",
+          "volume",
+          "days"
+        ]
+      }
+    },
+    "payment.discounts.campaign_days": {
+      "before": null,
+      "after": {
+        "text": "مدت هر اشتراک: {base} + {bonus} = {total} روز",
+        "parameters": [
+          "base",
+          "bonus",
+          "total"
+        ]
+      }
+    },
+    "payment.discounts.campaign_incompatible": {
+      "before": null,
+      "after": "⚠️ این کد با کمپین فعلی قابل ترکیب نیست. مزایای کمپین همچنان حفظ می‌شوند."
+    },
+    "payment.discounts.campaign_summary": {
+      "before": null,
+      "after": {
+        "text": "🎁 کمپین {name}\nمبلغ قبل از کمپین: {base} تومان\nتخفیف کمپین: {saving} تومان\nمبلغ پس از کمپین: {final} تومان",
+        "parameters": [
+          "name",
+          "base",
+          "saving",
+          "final"
+        ]
+      }
+    },
+    "payment.discounts.campaign_volume": {
+      "before": null,
+      "after": {
+        "text": "حجم هر اشتراک: {base} + {bonus} = {total} گیگابایت",
+        "parameters": [
+          "base",
+          "bonus",
+          "total"
+        ]
+      }
+    },
+    "payment.discounts.quote_changed": {
+      "before": "⚠️ شرایط تخفیف یا سفارش تغییر کرده است. لطفاً قیمت را دوباره بررسی کنید و کد تخفیف را تغییر دهید یا حذف کنید.",
+      "after": "⚠️ شرایط تخفیف یا سفارش تغییر کرده است. لطفاً سفارش را از ابتدا بررسی کنید یا کد تخفیف را تغییر دهید یا حذف کنید."
+    },
+    "payment.promotions.active": {
+      "before": null,
+      "after": "فعال"
+    },
+    "payment.promotions.advanced": {
+      "before": null,
+      "after": "🎯 شرایط و مسیرهای پیشرفته"
+    },
+    "payment.promotions.all": {
+      "before": null,
+      "after": "همه"
+    },
+    "payment.promotions.archive": {
+      "before": null,
+      "after": "🗃 بایگانی"
+    },
+    "payment.promotions.archived": {
+      "before": null,
+      "after": "بایگانی‌شده"
+    },
+    "payment.promotions.audience": {
+      "before": null,
+      "after": "شرط مشتری"
+    },
+    "payment.promotions.campaigns": {
+      "before": null,
+      "after": "🎁 کمپین‌های فروش"
+    },
+    "payment.promotions.cap": {
+      "before": null,
+      "after": "سقف تخفیف (تومان)"
+    },
+    "payment.promotions.categories": {
+      "before": null,
+      "after": "دسته‌ها"
+    },
+    "payment.promotions.confirm": {
+      "before": null,
+      "after": "تأیید"
+    },
+    "payment.promotions.confirm_permanent": {
+      "before": null,
+      "after": "این اقدام دائمی است. سوابق سفارش‌ها و سهمیه‌ها باقی می‌مانند. تأیید می‌کنید؟"
+    },
+    "payment.promotions.coupon_scope_note": {
+      "before": null,
+      "after": "شرایط پیشرفته با مخاطب و هدف اصلی کد به صورت AND اعمال می‌شوند."
+    },
+    "payment.promotions.coupons": {
+      "before": null,
+      "after": "🎟 کدهای تخفیف"
+    },
+    "payment.promotions.create": {
+      "before": null,
+      "after": "➕ افزودن"
+    },
+    "payment.promotions.current_value": {
+      "before": null,
+      "after": {
+        "text": "مقدار فعلی: {value}",
+        "parameters": [
+          "value"
+        ]
+      }
+    },
+    "payment.promotions.days": {
+      "before": null,
+      "after": "هدیه زمان (روز)"
+    },
+    "payment.promotions.draft": {
+      "before": null,
+      "after": "پیش‌نویس"
+    },
+    "payment.promotions.edit": {
+      "before": null,
+      "after": "✏️ ویرایش"
+    },
+    "payment.promotions.editor": {
+      "before": null,
+      "after": "تنظیمات را تکمیل کنید. برای تغییر هر مورد روی آن بزنید. پیش‌نمایش، فعال‌سازی نیست."
+    },
+    "payment.promotions.enable": {
+      "before": null,
+      "after": "▶️ فعال‌سازی / ادامه"
+    },
+    "payment.promotions.end": {
+      "before": null,
+      "after": "پایان (تهران)"
+    },
+    "payment.promotions.end_now": {
+      "before": null,
+      "after": "⏹ پایان قطعی"
+    },
+    "payment.promotions.ended": {
+      "before": null,
+      "after": "پایان‌یافته"
+    },
+    "payment.promotions.estimate": {
+      "before": null,
+      "after": {
+        "text": "👥 تعداد مشتریان مطابق شروط در این لحظه: {count}\nاین برآورد است، نه تعداد سفارش قطعی.",
+        "parameters": [
+          "count"
+        ]
+      }
+    },
+    "payment.promotions.first": {
+      "before": null,
+      "after": "صفحه اول"
+    },
+    "payment.promotions.groups": {
+      "before": null,
+      "after": "👥 گروه‌های مشتریان"
+    },
+    "payment.promotions.input_amount": {
+      "before": null,
+      "after": "مبلغ صحیح به تومان. 0 یعنی بدون شرط حداقل / سقف."
+    },
+    "payment.promotions.input_audience": {
+      "before": null,
+      "after": "هر شرط در یک خط. به‌صورت پیش‌فرض همه شرط‌ها (AND)؛ برای OR از ANY و END و برای گروه AND از ALL و END استفاده کنید.\nمثال‌ها:\n everyone (همه)، agents، non_agents\n users 123,456 (شناسه تلگرام)\n buy >= 1 30 (تعداد خرید در ۳۰ روز)\n renew = 0 90 (بدون تمدید در ۹۰ روز)\n volume >= 2، time >= 1، topup >= 1\n net >= 50000 30 (خالص خرید به تومان)\n wallet >= 10000، age >= 30\n trial، abandoned 7، referred، referred 123\n subscription valid، subscription no_valid، subscription stored، subscription no_stored، subscription expired، subscription expired_without_valid، subscription expiring 7\n دامنه اختیاری اشتراک: subscription valid servers=2,3 plans=4 categories=5\nبرای شمارش/مبلغ بدون پنجره زمانی، عدد روز را حذف کنید.\nمثال ترکیبی:\nALL\nbuy >= 1\nANY\nsubscription expired\nwallet >= 50000\nEND\nEND"
+    },
+    "payment.promotions.input_end": {
+      "before": null,
+      "after": "پایان: مدت از شروع مانند 10h یا 3d، تاریخ میلادی به وقت تهران مانند 2026-12-03 20:00 یا none برای بدون پایان."
+    },
+    "payment.promotions.input_money": {
+      "before": null,
+      "after": "درصد مانند 20% یا مبلغ ثابت به تومان مانند 50000. برای بدون تخفیف قیمت، 0."
+    },
+    "payment.promotions.input_priority": {
+      "before": null,
+      "after": "عدد صحیح اولویت را وارد کنید. اولویت بالاتر ابتدا بررسی می‌شود؛ در تساوی شناسه قدیمی‌تر مقدم است."
+    },
+    "payment.promotions.input_quota": {
+      "before": null,
+      "after": "تعداد مجاز را وارد کنید: -1 برای نامحدود، 0 برای عدم پذیرش، یا عدد مثبت. سهمیه به ازای سفارش، نه تعداد اشتراک‌های خرید گروهی است."
+    },
+    "payment.promotions.input_report_filter": {
+      "before": null,
+      "after": "فیلترها را با فاصله بنویسید. نمونه: last=30 route=standard server=2 plan=7 audience=3 . هر فیلتر اختیاری است؛ last تعداد روز از زمان رزرو سفارش است. route یکی از standard/custom/renew/volume/day/auto_renew است. audience شناسه گروه یا unknown (نامشخص)، unsegmented (بدون گروه)، inline (شرط اختصاصی)، all، user، agents، non_agents، buyers، non_buyers، has_active_order یا no_active_order است. all به‌تنهایی یعنی همه."
+    },
+    "payment.promotions.input_routes": {
+      "before": null,
+      "after": "یک یا چند مسیر را با فاصله انتخاب کنید:\nstandard = خرید آماده\ncustom = خرید سفارشی\nrenew = تمدید دستی\nvolume = افزایش حجم\nday = افزایش زمان\nauto_renew = تمدید خودکار (فقط کمپین)\nall = همه مسیرهای مجاز. هدیه حجم برای افزایش زمان و هدیه زمان برای افزایش حجم مجاز نیست."
+    },
+    "payment.promotions.input_saved": {
+      "before": null,
+      "after": "✅ مقدار ثبت شد."
+    },
+    "payment.promotions.input_scope": {
+      "before": null,
+      "after": "شناسه‌های انتخابی با ویرگول، مانند 2,4,7 یا all برای همه. دسته فقط خود دسته است. بین ابعاد مختلف AND، داخل هر فهرست OR اعمال می‌شود."
+    },
+    "payment.promotions.input_stack": {
+      "before": null,
+      "after": "yes برای اجازه ترکیب یا no برای عدم ترکیب. هر دو قانون باید اجازه ترکیب داشته باشند."
+    },
+    "payment.promotions.input_start": {
+      "before": null,
+      "after": "زمان شروع: now برای اکنون یا تاریخ میلادی به وقت تهران، مانند 2026-12-01 09:00."
+    },
+    "payment.promotions.input_title": {
+      "before": null,
+      "after": "نام دلخواه را وارد کنید."
+    },
+    "payment.promotions.input_unit": {
+      "before": null,
+      "after": "مقدار اضافه مانند +10، درصد اضافه مانند 50%، یا ضریب مقدار نهایی مانند 2x. سقف اختیاری هدیه را با فاصله بنویسید: 50% 20. برای حذف هدیه، 0. هدیه هر اشتراک جدا محاسبه می‌شود."
+    },
+    "payment.promotions.invalid": {
+      "before": null,
+      "after": "⚠️ تنظیمات نامعتبر است، داده‌ها تغییر کرده‌اند یا عملیات تأیید نشد. مقادیر و شرایط را بررسی کنید و دوباره تلاش کنید."
+    },
+    "payment.promotions.limit": {
+      "before": null,
+      "after": "سهمیه هر مشتری"
+    },
+    "payment.promotions.min": {
+      "before": null,
+      "after": "حداقل مبلغ سفارش (تومان)"
+    },
+    "payment.promotions.money": {
+      "before": null,
+      "after": "تخفیف قیمت"
+    },
+    "payment.promotions.next": {
+      "before": null,
+      "after": "صفحه بعد"
+    },
+    "payment.promotions.no": {
+      "before": null,
+      "after": "خیر"
+    },
+    "payment.promotions.none": {
+      "before": null,
+      "after": "بدون محدودیت"
+    },
+    "payment.promotions.pause": {
+      "before": null,
+      "after": "⏸ توقف موقت"
+    },
+    "payment.promotions.paused": {
+      "before": null,
+      "after": "متوقف"
+    },
+    "payment.promotions.plan_sample": {
+      "before": null,
+      "after": {
+        "text": "نمونه پلن {plan} (مسیر {route}، یک سفارش عادی):\nقیمت: {base} → {final} تومان\nحجم: {volume} گیگابایت\nزمان: {days} روز\nشرایط مشتری و ظرفیت در سفارش واقعی بررسی می‌شوند.",
+        "parameters": [
+          "route",
+          "plan",
+          "base",
+          "final",
+          "volume",
+          "days"
+        ]
+      }
+    },
+    "payment.promotions.plans": {
+      "before": null,
+      "after": "پلن‌ها"
+    },
+    "payment.promotions.preview": {
+      "before": null,
+      "after": "👁 پیش‌نمایش"
+    },
+    "payment.promotions.priority": {
+      "before": null,
+      "after": "اولویت (بالاتر، مقدم)"
+    },
+    "payment.promotions.remaining": {
+      "before": null,
+      "after": "سهمیه باقی‌مانده"
+    },
+    "payment.promotions.report": {
+      "before": null,
+      "after": {
+        "text": "📊 گزارش قانون {name}\nسهمیه باقی‌مانده: {remaining} | قابل رزرو: {available}\nسقف مصرف هر کاربر: {user_limit}\nرزرو فعال: {held} | مصرف جاری: {consumed}\nآزادشده: {released} | بازگردانده‌شده: {restored}\nسفارش تأمین‌وجه‌شده: {funded} | مشتری یکتا: {unique}\nعملیات تکمیل‌شده: {completed}\nتحویل محلی ثبت‌شده: {recorded} | تأیید ارسال: {acknowledged}\nمبلغ پایه مرحله قانون: {base} تومان\nتخفیف ثبت‌شده: {saving} تومان\nمبلغ پرداختی سفارش‌ها: {paid} تومان\nبازپرداخت: {refunded} تومان | خالص: {net} تومان\nهدیه تعهدشده حجم: {volume} گیگابایت | زمان: {days} روز\nهدیه تحویل محلی: {recorded_volume} گیگابایت | {recorded_days} روز\nسوابق نیازمند بررسی: {unknown} | انتساب مخاطب نامشخص: {audience_unknown}\nگزارش هر قانون مستقل است؛ سفارش دارای دو قانون یا عضو چند گروه را در جمع گزارش‌ها دوباره نشمارید. فقط سوابق مرتبط با عملیات در این گزارش آمده‌اند. تحویل محلی، وضعیت زنده پنل نیست.",
+        "parameters": [
+          "name",
+          "remaining",
+          "available",
+          "user_limit",
+          "held",
+          "consumed",
+          "released",
+          "restored",
+          "funded",
+          "unique",
+          "completed",
+          "recorded",
+          "acknowledged",
+          "base",
+          "saving",
+          "paid",
+          "refunded",
+          "net",
+          "volume",
+          "days",
+          "recorded_volume",
+          "recorded_days",
+          "unknown",
+          "audience_unknown"
+        ]
+      }
+    },
+    "payment.promotions.report_filter": {
+      "before": null,
+      "after": "🎯 فیلتر گزارش"
+    },
+    "payment.promotions.report_filter_active": {
+      "before": null,
+      "after": {
+        "text": "فیلترهای گزارش: {filter} (سهمیه و محدودیت هر کاربر مربوط به کل قانون هستند.)",
+        "parameters": [
+          "filter"
+        ]
+      }
+    },
+    "payment.promotions.report_reset": {
+      "before": null,
+      "after": "همه سفارش‌ها"
+    },
+    "payment.promotions.reports": {
+      "before": null,
+      "after": "📊 آمار و گزارش‌ها"
+    },
+    "payment.promotions.routes": {
+      "before": null,
+      "after": "مسیرهای خرید"
+    },
+    "payment.promotions.sample": {
+      "before": null,
+      "after": {
+        "text": "نمونه محاسباتی ({route}، نه قیمت واقعی پلن):\nقیمت پس از تخفیف همکاری: {base} → {final} تومان\nحجم: {volume} گیگابایت\nزمان: {days} روز",
+        "parameters": [
+          "route",
+          "base",
+          "final",
+          "volume",
+          "days"
+        ]
+      }
+    },
+    "payment.promotions.sample_unavailable": {
+      "before": null,
+      "after": "نمونه با این واحدها قابل محاسبه نیست. سازگاری سفارش واقعی هنگام انتخاب بررسی می‌شود."
+    },
+    "payment.promotions.save": {
+      "before": null,
+      "after": "✅ ذخیره"
+    },
+    "payment.promotions.saved": {
+      "before": null,
+      "after": "✅ تنظیمات ذخیره شد."
+    },
+    "payment.promotions.scheduled": {
+      "before": null,
+      "after": "زمان‌بندی‌شده"
+    },
+    "payment.promotions.scope_examples": {
+      "before": null,
+      "after": {
+        "text": "نمونه شناسه‌های فعال (۲۰ مورد نخست؛ هر شناسه معتبر دیگری نیز قابل ورود است):\n{items}",
+        "parameters": [
+          "items"
+        ]
+      }
+    },
+    "payment.promotions.search": {
+      "before": null,
+      "after": "🔎 جستجو"
+    },
+    "payment.promotions.search_prompt": {
+      "before": null,
+      "after": "نام یا بخشی از نام را وارد کنید."
+    },
+    "payment.promotions.search_reset": {
+      "before": null,
+      "after": "نمایش همه"
+    },
+    "payment.promotions.search_results": {
+      "before": null,
+      "after": {
+        "text": "نتیجه جستجو: {query}",
+        "parameters": [
+          "query"
+        ]
+      }
+    },
+    "payment.promotions.segments": {
+      "before": null,
+      "after": "گروه‌ها"
+    },
+    "payment.promotions.servers": {
+      "before": null,
+      "after": "سرورها"
+    },
+    "payment.promotions.stack": {
+      "before": null,
+      "after": "ترکیب با کد یا کمپین"
+    },
+    "payment.promotions.start": {
+      "before": null,
+      "after": "شروع (تهران)"
+    },
+    "payment.promotions.status": {
+      "before": null,
+      "after": {
+        "text": "کمپین: {name}\nوضعیت: {state}",
+        "parameters": [
+          "name",
+          "state"
+        ]
+      }
+    },
+    "payment.promotions.title": {
+      "before": null,
+      "after": "نام"
+    },
+    "payment.promotions.volume": {
+      "before": null,
+      "after": "هدیه حجم (گیگابایت)"
+    },
+    "payment.promotions.yes": {
+      "before": null,
+      "after": "بله"
+    }
+  }
+}

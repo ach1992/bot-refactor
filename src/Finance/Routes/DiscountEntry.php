@@ -17,7 +17,7 @@ if (preg_match('/\A(dsc|dsr)_([A-Za-z0-9_-]{1,50})\z/D',(string)$data,$match)) {
         // interpreting the stale action as a monetary/discount mutation.
         alert(achbotMessage('payment.discounts.quote_changed'),true);
         $ref=achbotProviderRow($connection,"SELECT pay_row_id FROM payment_message_refs
-            WHERE chat_id=? AND message_id=? AND purpose='selector' AND retired_reason IS NULL",'ii',[$actor,$message]);
+            WHERE chat_id=? AND message_id=? AND purpose IN ('selector','replace_wait') AND retired_reason IS NULL",'ii',[$actor,$message]);
         if ($ref && \AchBot\Telegram\Conversation\verifiedCallback($update,$actor,$message)) {
             $fresh=achbotCheckoutDraftView($connection,(int)$ref['pay_row_id'],$actor,$botState);
             if ($fresh) achbotRenderCheckoutDraft($connection,$fresh,$botUrl,true);
@@ -42,7 +42,7 @@ if (preg_match('/\A(dsc|dsr)_([A-Za-z0-9_-]{1,50})\z/D',(string)$data,$match)) {
             return false;
         }
         if ($view['pay']['hash_id']!==$match[2] ||
-            (int)($view['context']['discounts'][0]['base']??$view['pay']['price'])<=0) return false;
+            achbotPromotionCouponBase($view['context'],(int)$view['pay']['price'])<=0) return false;
         $ref=achbotPayUxSelectorRef($connection,$id,$actor,$message,$update);
         if (!$ref) return false;
         if ($match[1]==='dsr') {
@@ -57,7 +57,8 @@ if (preg_match('/\A(dsc|dsr)_([A-Za-z0-9_-]{1,50})\z/D',(string)$data,$match)) {
             'discountCheckout_'.$id,$token,update:$update)) return false;
         // Opening an editor does not rotate or close this quote. Its
         // original selector is still the payment projection owner, not
-        // disposable history. Keep it until the result edits/replaces it;
+        // disposable history. Keep it until the typed result preserves
+        // or definitively retires/replaces it;
         // a saved browser link can otherwise admit a payment with no
         // editable target. The reply-keyboard prompt/notice is unchanged.
         sendMessage(achbotMessage('legacy_messages.insert_discount_code'),$cancelKey,'HTML');
@@ -92,10 +93,12 @@ if (preg_match('/\AdiscountCheckout_([1-9][0-9]*)\z/D',(string)($userInfo['step'
                 ['MINPRICE'=>number_format($result['minimum']).$unit]),
             'discount_user_limit'=>achbotMessage('legacy_messages.discount_user_limit'),
             'discount_no_monetary_method'=>achbotMessage('payment.discounts.no_monetary_method'),
+            'discount_campaign_incompatible'=>achbotMessage('payment.discounts.campaign_incompatible'),
             default=>achbotMessage('legacy_messages.not_valid_discount_code'),
         };
         \AchBot\Telegram\Conversation\removeReplyKeyboard($notice);
-        if ($result['view']!==null && !achbotRenderCheckoutDraft($connection,$result['view'],$botUrl,true,$reason==='discount_no_monetary_method'))
+        if ($result['view']!==null && !achbotRenderCheckoutDraft($connection,$result['view'],$botUrl,true,
+            $reason==='discount_no_monetary_method',appendAfterInput:$result['success']))
             achbotDiagnosticEvent('achbot.finance.checkout_selector_deferred',['pay_id'=>$id,'actor_id'=>$actor,'reason'=>'checkout_selector_unconfirmed'],'warning');
         return true;
     },false);

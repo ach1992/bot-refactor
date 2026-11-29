@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
-require_once __DIR__.'/../Purchase/AgentPricing.php';
+require_once __DIR__.'/PromotionBenefits.php';
 require_once __DIR__.'/../Panel/ProviderStorage.php';
 
 /** Validate the transactional storage needed by the discount owner. Do not
@@ -10,8 +10,8 @@ require_once __DIR__.'/../Panel/ProviderStorage.php';
 function achbotDiscountStorageReady(mysqli $db): bool {
     try {
         $tables=[
-            'discounts'=>['id,hash_id,type,amount,expire_date,expire_count,used_by,can_use,audience_type,audience_user_id,target_type,target_id,min_price,max_discount,is_active,archived_at,admin_state_token',
-                ['PRIMARY'=>[true,['id']],'idx_discount_code'=>[false,['hash_id']]]],
+            'discounts'=>['id,hash_id,type,amount,expire_date,expire_count,used_by,can_use,audience_type,audience_user_id,target_type,target_id,min_price,max_discount,is_active,archived_at,admin_state_token,rule_mode,title,rule_config,starts_at,ends_at,priority,enabled_at,ended_at',
+                ['PRIMARY'=>[true,['id']],'idx_discount_code'=>[false,['hash_id']],'idx_discount_mode_active'=>[false,['rule_mode','is_active','archived_at','id']]]],
             'discount_redemptions'=>['discount_id,service_operation_id,userid,state,held_at,consumed_at,released_at,restored_at,terminal_reason',
                 ['PRIMARY'=>[true,['discount_id','service_operation_id']],
                  'idx_discount_operation'=>[false,['service_operation_id','discount_id']],
@@ -51,6 +51,7 @@ function achbotDiscountStorageReady(mysqli $db): bool {
         // from that same principal. Verify both named checks and exact
         // foreign-key endpoints, without emitting raw DDL.
         $constraints=[
+            'discounts'=>['ck_discount_mode'=>'CHECK\s*\(','ck_discount_rule_config'=>'CHECK\s*\(','ck_discount_schedule'=>'CHECK\s*\('],
             'discount_redemptions'=>[
                 'ck_discount_redemption_state'=>'CHECK\s*\(',
                 'fk_discount_redemption_rule'=>'FOREIGN KEY\s*\(`discount_id`\) REFERENCES `discounts`\s*\(`id`\)',
@@ -83,7 +84,7 @@ function achbotDiscountInteger(mixed $value,int $min,int $max): ?int {
 function achbotDiscountTerms(array $rule): ?array {
     $type=$rule['type']??null;
     if (!in_array($type,['percent','amount'],true)) return null;
-    $amount=achbotDiscountInteger($rule['amount']??null,1,$type==='percent'?100:2147483647);
+    $amount=achbotDiscountInteger($rule['amount']??null,($rule['rule_mode']??'coupon')==='campaign'?0:1,$type==='percent'?100:2147483647);
     $min=achbotDiscountInteger($rule['min_price']??0,0,2147483647);
     $max=achbotDiscountInteger($rule['max_discount']??0,0,2147483647);
     $expires=achbotDiscountInteger($rule['expire_date']??null,0,2147483647);
@@ -97,10 +98,8 @@ function achbotDiscountTerms(array $rule): ?array {
 }
 
 function achbotDiscountSaving(array $terms,int $price): int {
-    if ($price<=0 || $price<$terms['min']) return 0;
-    $saving=$terms['type']==='percent'?achbotPercentageAmount($price,$terms['amount']):$terms['amount'];
-    if ($terms['max']>0) $saving=min($saving,$terms['max']);
-    return min($price,$saving);
+    if ($price<=0) return 0;
+    return achbotPromotionPriceSaving($price,$terms['type'],$terms['amount'],$terms['min'],$terms['max']);
 }
 
 /** Legacy entries are accounting allowance evidence only, never attributed
@@ -152,16 +151,25 @@ function achbotDiscountCapacityLocked(mysqli $db,array $rule,int $uid): ?string 
 /** The quote policy is immutable and operation-bound, including for later
  * scheduled commerce without a pay row. No hold state lives in the quote. */
 function achbotDiscountQuoteFacts(array $quote): array {
-    $facts=$quote['request']['policy']['discounts']??[];
-    if (!is_array($facts) || !array_is_list($facts)) throw new RuntimeException('discount_quote_invalid');
-    $last=0;
+    $policy=$quote['request']['policy']??[];
+    $facts=$policy['discounts']??[];
+    if (!is_array($facts) || !array_is_list($facts) || count($facts)>1)
+        throw new RuntimeException('discount_quote_invalid');
     foreach ($facts as $f) {
-        if (!is_array($f) || !is_int($f['id']??null) || $f['id']<=$last ||
+        if (!is_array($f) || !is_int($f['id']??null) || $f['id']<=0 ||
             !is_int($f['base']??null) || !is_int($f['saving']??null) ||
-            $f['saving']<=0 || $f['base']<$f['saving'] || !is_array($f['terms']??null))
+            $f['saving']<=0 || $f['base']<$f['saving'] || !is_array($f['terms']??null) ||
+            ($f['terms']['mode']??'coupon')!=='coupon')
             throw new RuntimeException('discount_quote_invalid');
-        $last=$f['id'];
     }
+    if (isset($policy['campaign'])) {
+        require_once __DIR__.'/PromotionRules.php';
+        $campaign=achbotPromotionCampaignFact($policy['campaign']);
+        if (isset($facts[0]) && $facts[0]['id']===$campaign['id'])
+            throw new RuntimeException('discount_quote_duplicate_rule');
+        $facts[]=$campaign;
+    }
+    usort($facts,static fn($a,$b)=>$a['id']<=>$b['id']);
     return $facts;
 }
 
@@ -232,4 +240,18 @@ function achbotDiscountTransitionLocked(mysqli $db,array $op,array $quote,string
             throw $error;
         }
     }
+}
+
+/** One durable adjustment writer, used by both coupon and campaign editors.
+ * The caller has already locked the actor and rule and checked the domain. */
+function achbotDiscountAdjustmentWriteLocked(mysqli $db,int $id,int $actor,string $kind,
+    ?int $uid,int $amount,?int $previous,string $source,string $input): void {
+    if (!preg_match('/\A[a-f0-9]{64}\z/D',$source) || !preg_match('/\A[a-f0-9]{64}\z/D',$input) ||
+        achbotProviderRow($db,'SELECT id FROM discount_allowance_adjustments WHERE source_ref=? OR input_ref=?','ss',[$source,$input]))
+        throw new DomainException('discount_editor_already_consumed');
+    $q=achbotProviderStatement($db,"INSERT INTO discount_allowance_adjustments
+        (discount_id,userid,actor_userid,kind,source_ref,input_ref,amount,previous_remaining,created_at)
+        VALUES (?,?,?,?,?,?,?,?,NOW(6))",'iiisssii',[$id,$uid,$actor,$kind,$source,$input,$amount,$previous]);
+    $n=$q->affected_rows;$q->close();
+    if ($n!==1) throw new RuntimeException('discount_adjustment_write');
 }

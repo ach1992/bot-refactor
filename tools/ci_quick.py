@@ -34,6 +34,8 @@ NATIVE_TESTS = (
     ("current_automatic_backup", "test_current_automatic_backup.py"),
     ("current_payment_readiness", "test_post_v9_payment_readiness.py"),
     ("current_sales_discount", "test_current_sales_discount.py"),
+    ("current_promotion_commerce", "test_current_promotion_commerce.py"),
+    ("current_audience_promotions", "test_current_audience_promotions.py"),
     ("current_customer_routes", "test_current_customer_routes.py"),
     ("current_support", "test_current_support.py"),
     ("current_referral_settings", "test_current_referral_settings.py"),
@@ -160,6 +162,10 @@ REQUIRED_CURRENT_CASES = {
         "panel_terminal_cleanup_exact_actor_and_idle_truth",
     ),
     "wallet_first_service_execution": (
+        "campaign_bulk_native_entitlements_once_and_pinned_after_pause",
+        "campaign_manual_renewal_and_addons_native_units",
+        "promotion_managed_current_base_price_before_admission",
+        "campaign_auto_renewal_uses_same_funding_and_native_pipeline",
         'discount_terminal_report_before_first_send',
         'discount_report_funded_completion_delivery_same_message_retry',
         'discount_bulk_terminal_report',
@@ -334,6 +340,38 @@ REQUIRED_CURRENT_CASES = {
 
 # These suites expose single-scenario evidence rather than strict/off pairs.
 REQUIRED_SCENARIOS = {
+    "current_promotion_commerce": (
+        "actual_admin_group_builder_nested_conditions_and_permissions",
+        "actual_admin_campaign_draft_preview_explicit_enable_and_stale_editor",
+        "actual_checkout_stacked_coupon_campaign_one_funding_and_report",
+        "campaign_last_slot_concurrent_hold_and_pause_preserves_issued",
+        "campaign_priority_schedule_capacity_scope_and_no_silent_reprice",
+        "campaign_full_saving_zero_money_commercial_order",
+        "campaign_actual_report_filters",
+        "campaign_custom_agent_price_stage_and_route_exclusion",
+        "campaign_search_literal_term_and_current_editor",
+        "campaign_full_refund_restores_both_rules_and_remaining_edit",
+        "campaign_segment_revision_resume_end_archive_and_original_expiry",
+        "promotion_first_admission_rechecks_standard_agency_bulk_custom_and_methods",
+        "promotion_preview_revision_race_and_trial_only_fallback",
+        "promotion_original_audience_attribution_overlap_history_limits_and_actual_report",
+        "abandoned_purchase_original_terminal_nonfunding_and_shared_membership",
+    ),
+    "current_audience_promotions": (
+        "individual_locked_and_set_selection_same_facts_and_keyset",
+        "count_zero_window_unknown_and_registration_composition",
+        "stored_local_valid_expiring_unlimited_and_exact_multi_scope",
+        "net_sales_excludes_topups_and_unknown_windows",
+        "reserved_trial_not_delivered_and_only_proven_abandoned",
+        "recipient_moderation_independent_from_financial_membership",
+        "malformed_policy_never_broadens_audience",
+        "named_segment_authorized_cas_direct_edit_and_archive",
+        "current_indexed_history_lock_serializes_only_relevant_customer",
+        "integer_ratio_matches_unbounded_arithmetic_and_overflow",
+        "combined_money_volume_days_exact_and_per_item",
+        "explicit_caps_zero_unlimited_and_real_native_bound",
+        "authoritative_commercial_routes_and_native_dimension_matrix",
+    ),
     "current_native_provenance": ("full_schema_shared_legacy_refs_and_native_identity",
         "historical_marzban_import_origin_survives_transfer","foreign_provider_origin_refused",
         "unlisted_historical_reference_denied","new_pasarguard_attachment_allowed_but_migration_anchor_immutable",
@@ -429,6 +467,9 @@ REQUIRED_SCENARIOS = {
         "broadcast_title_and_exact_message_editor_commit_or_rollback_together",
         "broadcast_initial_content_and_editor_commit_or_rollback_together",
         "broadcast_original_media_forward_and_cancelled_draft_preserved",
+        "broadcast_named_group_editor_generation_and_preview",
+        "broadcast_named_group_revision_frozen_identity_and_current_moderation",
+        "broadcast_confirmation_authority_revoked_before_dispatch",
         "killed_after_outbound_before_ack_never_replays_recipient",
         "actual_html_text_and_raw_history_unchanged",
         "actual_media_caption_unknown_ack_not_retried_and_logged",
@@ -573,6 +614,14 @@ REQUIRED_SCENARIOS = {
         'discount_browser_admission_first_original_receipt_and_projection',
         'discount_browser_prompt_first_preserves_exact_projection',
         'discount_browser_admission_overlaps_edit_send_and_redundant_cleanup',
+        'discount_typed_success_appends_new_card_retires_all_old_selectors',
+        'discount_typed_delete_unknown_or_rejected_retains_exact_recovery_target',
+        'discount_typed_definite_send_rejection_retains_actual_same_draft_recovery',
+        'discount_typed_rate_limit_preserves_actual_selector_without_immediate_transport',
+        'discount_typed_send_uncertainty_uses_existing_durable_replacement_fence',
+        'actual_addon_admin_day_volume_edit_exact_scope_conflict_and_distinct_scope',
+        'discount_browser_admission_overlaps_typed_selector_replacement',
+        'discount_browser_admission_after_typed_unknown_ack_preserves_original_projection',
         'discount_concurrent_last_slot_one_original_hold',
         'discount_historical_allowance_grant_replay_and_insufficient_wallet_rollback',
         'discount_admin_exact_open_and_input_replay_concurrency_rollover_and_revocation',
@@ -724,6 +773,8 @@ def validate_proof(name: str, raw: str) -> dict:
         for case in REQUIRED_SCENARIOS[name]:
             if case not in reported:
                 raise ValueError(f"{name}: missing {case}")
+    if name == "wallet_first_fresh_schema" and "promotion_additive_upgrade_preserves_original_broadcast_and_coupon_evidence" not in proof.get("checks", []):
+        raise ValueError(f"{name}: missing promotion additive upgrade rehearsal")
     if name == "wallet_first_fresh_schema" and "discount_additive_upgrade_preserves_legacy_rows_and_drafts" not in proof.get("checks", []):
         raise ValueError(f"{name}: missing discount additive upgrade rehearsal")
     if name == "wallet_first_fresh_schema" and not {"collation_normalization_preserves_v0125_bytes_and_exact_schema",

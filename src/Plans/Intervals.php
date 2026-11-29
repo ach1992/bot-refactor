@@ -104,6 +104,7 @@ function achbotIntervalWrite(mysqli $db,string $sql,string $types,array $params,
                              ?array $flow=null,bool $requireAffected=false,?array $offerChange=null): bool {
     global $from_id,$admin,$userInfo,$update;
     $actor=(int)$from_id;$GLOBALS['achbotIntervalWriteUncertain']=false;
+    $GLOBALS['achbotIntervalWriteConflict']=false;
     try {
         if (!($offerChange===null?$db->begin_transaction():achbotAddonBeginRangeTransaction($db)))
             throw new RuntimeException('interval_write_begin');
@@ -184,6 +185,7 @@ function achbotIntervalWrite(mysqli $db,string $sql,string $types,array $params,
     } catch (Throwable $error) {
         try {$db->rollback();} catch (Throwable $ignored) {}
         $GLOBALS['achbotIntervalWriteUncertain']=$error instanceof RuntimeException && $error->getMessage()==='interval_write_commit_unknown';
+        $GLOBALS['achbotIntervalWriteConflict']=$error instanceof RuntimeException && $error->getMessage()==='addon_admin_duplicate_scope';
         achbotDiagnosticEvent('achbot.addon.admin_write_deferred',[
             'actor_id'=>$actor,'operational_ref'=>'telegram_update:'.(int)($update->update_id??0)]+achbotDiagnosticLocalFailure($error),'warning');
         return false;
@@ -192,6 +194,10 @@ function achbotIntervalWrite(mysqli $db,string $sql,string $types,array $params,
 
 function achbotIntervalWriteNotice(): void {
     global $cancelKey;
+    if (($GLOBALS['achbotIntervalWriteConflict']??false) && !($GLOBALS['achbotIntervalWriteUncertain']??false)) {
+        sendMessage(\achbotMessage('addon_scopes.duplicate_scope'),$cancelKey,'HTML');
+        return;
+    }
     sendMessage(($GLOBALS['achbotIntervalWriteUncertain']??false)?
         \achbotMessage('admin_settings.management.review_required'):
         \achbotMessage('admin_settings.management.management_stale'),$cancelKey, 'HTML');

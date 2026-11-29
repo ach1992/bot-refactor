@@ -1,0 +1,193 @@
+<?php
+declare(strict_types=1);
+if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
+require_once __DIR__.'/PromotionRules.php';
+require_once __DIR__.'/../Admin/Access.php';
+require_once __DIR__.'/../Telegram/Conversation.php';
+
+/** Policy revision includes directly editable business values, not
+ * counters that change as customers fund existing checkouts. */
+function achbotPromotionRuleRevision(array $row): string {
+    $keys=['id','hash_id','rule_mode','title','rule_config','type','amount','min_price','max_discount',
+        'expire_date','can_use','audience_type','audience_user_id','target_type','target_id',
+        'starts_at','ends_at','priority','is_active','enabled_at','ended_at','archived_at','admin_state_token'];
+    return hash('sha256',json_encode(array_intersect_key($row,array_flip($keys)),JSON_THROW_ON_ERROR));
+}
+function achbotPromotionAdminRule(mysqli $db,int $id,string $mode,bool $locked=false): ?array {
+    return achbotProviderRow($db,'SELECT * FROM discounts WHERE id=? AND rule_mode=?'.
+        ($locked?' FOR UPDATE':''),'is',[$id,$mode]);
+}
+function achbotPromotionAdminDraft(?array $row,string $mode,int $now): array {
+    if (!in_array($mode,['campaign','coupon'],true) || ($row===null && $mode!=='campaign'))
+        throw new InvalidArgumentException('promotion_editor_kind');
+    if ($row!==null && ($row['rule_mode']!==$mode || $row['archived_at']!==null || $row['ended_at']!==null || ($mode==='campaign' && achbotPromotionAdminStatus($row,$now)==='ended')))
+        throw new DomainException('promotion_editor_closed');
+    $config=$row===null?['routes'=>['standard','custom','renew'],'stack'=>false]:achbotPromotionRuleConfig($row,$now);
+    return ['id'=>$row===null?null:(int)$row['id'],'mode'=>$mode,'revision'=>$row===null?null:achbotPromotionRuleRevision($row),
+        'title'=>(string)($row['title']??$row['hash_id']??''),'config'=>$config,
+        'type'=>$row['type']??'amount','amount'=>(int)($row['amount']??0),
+        'min'=>(int)($row['min_price']??0),'cap'=>(int)($row['max_discount']??0),
+        'start'=>(int)($row['starts_at']??$now),'end'=>isset($row['ends_at'])?(int)$row['ends_at']:null,
+        'priority'=>(int)($row['priority']??0),'remaining'=>(int)($row['expire_count']??-1),
+        'original_remaining'=>(int)($row['expire_count']??-1),'remaining_changed'=>false,'limit'=>(int)($row['can_use']??-1),
+        'audience_type'=>$row['audience_type']??'all','audience_user_id'=>(int)($row['audience_user_id']??0),
+        'target_type'=>$row['target_type']??'all','target_id'=>(int)($row['target_id']??0)];
+}
+
+/** Synthesize a validation row, not a second persistence model. Coupon
+ * extension editing changes only its route/extra scope/stack settings. */
+function achbotPromotionAdminValidationRow(array $draft,?array $current=null): array {
+    $mode=$draft['mode'];
+    if (!in_array($mode,['coupon','campaign'],true)) throw new InvalidArgumentException('promotion_editor_kind');
+    $config=json_encode($draft['config'],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
+    if ($mode==='coupon') {
+        if (!$current || $current['rule_mode']!=='coupon') throw new DomainException('promotion_editor_closed');
+        $row=$current;$row['rule_config']=$config;
+        return $row;
+    }
+    $title=trim($draft['title']);
+    if ($title==='' || !mb_check_encoding($title,'UTF-8') || mb_strlen($title,'UTF-8')>255)
+        throw new InvalidArgumentException('promotion_title');
+    foreach (['amount','min','cap'] as $key) achbotAudienceInt($draft[$key],0,2147483647);
+    foreach (['remaining','limit'] as $key) achbotAudienceInt($draft[$key],-1,2147483647);
+    achbotAudienceInt($draft['priority'],-2147483648,2147483647);
+    achbotAudienceInt($draft['start']);
+    if ($draft['end']!==null && (!is_int($draft['end']) || $draft['end']<=$draft['start']))
+        throw new InvalidArgumentException('promotion_schedule');
+    $row=['rule_mode'=>'campaign','title'=>$title,'rule_config'=>$config,
+        'starts_at'=>$draft['start'],'ends_at'=>$draft['end'],'priority'=>$draft['priority'],
+        'type'=>$draft['type'],'amount'=>$draft['amount'],'min_price'=>$draft['min'],'max_discount'=>$draft['cap'],
+        'expire_date'=>0,'expire_count'=>$draft['remaining'],'can_use'=>$draft['limit'],'used_by'=>null,
+        'audience_type'=>'all','audience_user_id'=>null,'target_type'=>'all','target_id'=>null,
+        'hash_id'=>$current['hash_id']??'draft','is_active'=>$current['is_active']??0,
+        'archived_at'=>null,'ended_at'=>null];
+    return $row;
+}
+/** Validate selected target identities at authoring/activation, before
+ * locking the rule (checkout locks plan before rule). The actual quote
+ * still evaluates the exact target and current commercial capability. */
+function achbotPromotionAdminTargets(mysqli $db,array $config,bool $locked): void {
+    foreach (['servers'=>'server_info','categories'=>'server_categories','plans'=>'server_plans'] as $key=>$table) {
+        $ids=$config['scope'][$key]??[];
+        sort($ids,SORT_NUMERIC);
+        foreach ($ids as $id)
+            if (!achbotProviderRow($db,"SELECT id FROM $table WHERE id=? AND active=1".($locked?' FOR UPDATE':''),'i',[$id]))
+                throw new DomainException('promotion_target_unavailable');
+    }
+}
+/** Same quota domain and journal as the existing coupon owner. Do not
+ * overwrite a remaining count that changed while an editor was open. */
+function achbotPromotionAdminRemainingLocked(mysqli $db,array $row,array $draft,int $actor,string $source,string $input): int {
+    $id=(int)$row['id'];$current=(int)$row['expire_count'];
+    if (!$draft['remaining_changed']) return $current;
+    if ($current!==$draft['original_remaining']) throw new DomainException('promotion_capacity_changed');
+    $remaining=$draft['remaining'];
+    if ($remaining!==-1) {
+        $held=achbotDiscountHeldLocked($db,$id);
+        $consumed=(int)achbotProviderRow($db,"SELECT COUNT(*) AS n FROM discount_redemptions FORCE INDEX (idx_discount_quota)
+            WHERE discount_id=? AND state='consumed' FOR UPDATE",'i',[$id])['n'];
+        if ($remaining<$held || $remaining>2147483647-$consumed)
+            throw new DomainException('promotion_capacity_below_holds_or_restore');
+    }
+    if ($remaining===$current) return $current;
+    achbotDiscountAdjustmentWriteLocked($db,$id,$actor,'remaining_edit',null,$remaining,$current,$source,$input);
+    return $remaining;
+}
+function achbotPromotionAdminRequireActor(mysqli $db,int $actor,int $primary): void {
+    if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==1 ||
+        !achbotAdminCanLocked($db,$actor,$primary,'operations'))
+        throw new DomainException('promotion_admin_unauthorized');
+}
+function achbotPromotionAdminSaveLocked(mysqli $db,int $actor,int $primary,array $draft,int $now,string $source,string $input): int {
+    achbotPromotionAdminRequireActor($db,$actor,$primary);
+    achbotDiscountRequireStorage($db);
+    $id=$draft['id'];$mode=$draft['mode'];
+    $current=$id===null?null:achbotPromotionAdminRule($db,$id,$mode);
+    $candidate=achbotPromotionAdminValidationRow($draft,$current);
+    $terms=achbotPromotionTerms($candidate,$now);
+    if ($terms===null) throw new DomainException('promotion_policy_invalid');
+    $config=achbotPromotionRuleConfig($candidate,$now);
+    achbotPromotionAdminTargets($db,$config,true);
+    if ($id!==null) {
+        $current=achbotPromotionAdminRule($db,$id,$mode,true);
+        if (!$current || $current['archived_at']!==null || $current['ended_at']!==null || ($mode==='campaign' && achbotPromotionAdminStatus($current,$now)==='ended') ||
+            !hash_equals(achbotPromotionRuleRevision($current),(string)$draft['revision']))
+            throw new DomainException('promotion_editor_stale');
+        $candidate=achbotPromotionAdminValidationRow($draft,$current);
+        if (achbotPromotionTerms($candidate,$now)===null) throw new DomainException('promotion_policy_invalid');
+    }
+    if (achbotPromotionAudienceDefinition($db,$candidate,$config,$now,true)===null)
+        throw new DomainException('promotion_group_unavailable');
+    $revision=bin2hex(random_bytes(8));
+    if ($id===null) {
+        if ($mode!=='campaign') throw new DomainException('promotion_editor_kind');
+        $q=achbotProviderStatement($db,"INSERT INTO discounts(hash_id,rule_mode,title,rule_config,type,amount,
+            min_price,max_discount,expire_date,expire_count,can_use,is_active,starts_at,ends_at,priority,admin_state_token)
+            VALUES (?,'campaign',?,?,?,?,?,?,0,?,?,0,?,?,?,?)",'ssssiiiiiiiis',[
+                'campaign:'.bin2hex(random_bytes(16)),$candidate['title'],$candidate['rule_config'],$candidate['type'],
+                $candidate['amount'],$candidate['min_price'],$candidate['max_discount'],$candidate['expire_count'],
+                $candidate['can_use'],$candidate['starts_at'],$candidate['ends_at'],$candidate['priority'],$revision]);
+        $id=(int)$db->insert_id;
+    } elseif ($mode==='coupon') {
+        $q=achbotProviderStatement($db,"UPDATE discounts SET rule_config=?,admin_state_token=? WHERE id=? AND rule_mode='coupon'",
+            'ssi',[$candidate['rule_config'],$revision,$id]);
+    } else {
+        $remaining=achbotPromotionAdminRemainingLocked($db,$current,$draft,$actor,$source,$input);
+        $q=achbotProviderStatement($db,"UPDATE discounts SET title=?,rule_config=?,type=?,amount=?,min_price=?,max_discount=?,
+            expire_count=?,can_use=?,starts_at=?,ends_at=?,priority=?,admin_state_token=? WHERE id=? AND rule_mode='campaign'",
+            'sssiiiiiiiisi',[$candidate['title'],$candidate['rule_config'],$candidate['type'],$candidate['amount'],
+                $candidate['min_price'],$candidate['max_discount'],$remaining,$candidate['can_use'],$candidate['starts_at'],
+                $candidate['ends_at'],$candidate['priority'],$revision,$id]);
+    }
+    $n=$q->affected_rows;$q->close();
+    if ($id<=0 || $n!==1 || $db->warning_count!==0) throw new RuntimeException('promotion_admin_write');
+    return $id;
+}
+function achbotPromotionAdminStatus(array $r,int $now): string {
+    if ($r['archived_at']!==null) return 'archived';
+    if ($r['ended_at']!==null || ((int)$r['expire_date']>0 && (int)$r['expire_date']<=$now) ||
+        ($r['ends_at']!==null && (int)$r['ends_at']<=$now)) return 'ended';
+    if (!(int)$r['is_active']) return $r['enabled_at']===null?'draft':'paused';
+    if ((int)$r['starts_at']>$now) return 'scheduled';
+    return 'active';
+}
+/** Revision-bound operator preview; include referenced group revisions so
+ * a changed definition cannot be implicitly enabled from an older screen. */
+function achbotPromotionAdminPreview(mysqli $db,array $r,int $now,bool $locked=false): ?array {
+    $terms=achbotPromotionTerms($r,$now);
+    if ($terms===null) return null;
+    $config=achbotPromotionRuleConfig($r,$now);
+    $aud=achbotPromotionAudienceDefinition($db,$r,$config,$now,$locked);
+    if ($aud===null) return null;
+    $token=substr(hash('sha256',json_encode([achbotPromotionRuleRevision($r),$aud['segments']],JSON_THROW_ON_ERROR)),0,24);
+    return ['token'=>$token,'count'=>$locked?null:achbotAudienceCount($db,$aud['definition'],$now),'terms'=>$terms,'config'=>$config];
+}
+function achbotPromotionAdminStateLocked(mysqli $db,int $actor,int $primary,int $id,string $action,string $expected,int $now): void {
+    achbotPromotionAdminRequireActor($db,$actor,$primary);
+    $before=achbotPromotionAdminRule($db,$id,'campaign');
+    if (!$before || $before['archived_at']!==null) throw new DomainException('promotion_editor_closed');
+    if ($action==='enable') achbotPromotionAdminTargets($db,achbotPromotionRuleConfig($before,$now),true);
+    $r=achbotPromotionAdminRule($db,$id,'campaign',true);
+    if (!$r || $r['archived_at']!==null || achbotPromotionRuleRevision($before)!==achbotPromotionRuleRevision($r))
+        throw new DomainException('promotion_editor_stale');
+    $status=achbotPromotionAdminStatus($r,$now);
+    if ($action==='enable') {
+        $preview=achbotPromotionAdminPreview($db,$r,$now,true);
+        if ($preview===null || $status==='ended' || !hash_equals($preview['token'],$expected))
+            throw new DomainException('promotion_preview_stale');
+        $set='is_active=1,enabled_at=COALESCE(enabled_at,UTC_TIMESTAMP(6))';
+    } else {
+        if (!hash_equals(substr(achbotPromotionRuleRevision($r),0,24),$expected))
+            throw new DomainException('promotion_editor_stale');
+        $set=match($action) {
+            'pause'=>$status==='ended'?throw new DomainException('promotion_editor_closed'):'is_active=0',
+            'end'=>$status==='ended'?throw new DomainException('promotion_editor_closed'):'is_active=0,ended_at=UTC_TIMESTAMP(6)',
+            'archive'=>$status!=='ended'?throw new DomainException('promotion_editor_closed'):'is_active=0,archived_at=UTC_TIMESTAMP(6)',
+            default=>throw new InvalidArgumentException('promotion_admin_action')
+        };
+    }
+    $q=achbotProviderStatement($db,"UPDATE discounts SET $set,admin_state_token=? WHERE id=? AND rule_mode='campaign'",
+        'si',[bin2hex(random_bytes(8)),$id]);
+    $n=$q->affected_rows;$q->close();
+    if ($n!==1) throw new RuntimeException('promotion_admin_state');
+}

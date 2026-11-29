@@ -92,8 +92,16 @@ function achbotServiceLocalTargetLocked(mysqli $db,int $userId,array $q,bool $is
             throw new DomainException('service_plan_target_changed');
         // Only at quote creation compare standard plan units. Afterwards use
         // the pinned units even when the commercial plan is repriced.
+        $campaign=$q['policy']['campaign']??null;
+        if ($campaign!==null) {
+            require_once __DIR__.'/../Finance/PromotionRules.php';
+            $campaign=achbotPromotionCampaignFact($campaign);
+            if ($q['days']!==$campaign['days'] || $q['volume']!==$campaign['volume'])
+                throw new DomainException('promotion_effective_units_changed');
+        }
         if ($issuing && (($buy && $q['variant']==='standard') || $q['kind']==='RENEW') &&
-            ((float)$p['days']!==(float)$q['days'] || (float)$p['volume']!==(float)$q['volume']))
+            ((float)$p['days']!==(float)($campaign['base_days']??$q['days']) ||
+             (float)$p['volume']!==(float)($campaign['base_volume']??$q['volume'])))
             throw new DomainException('service_plan_units_changed');
     }
     // The source-owned adapter validates its supported operation, physical

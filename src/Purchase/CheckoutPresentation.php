@@ -44,29 +44,12 @@ function achbotCheckoutPaymentKeyboard(string $mode,string $hash,int $amount,arr
     return $keyboard;
 }
 
-/** Delete only an exact registered, unadmitted bot-owned selector.
- * A tombstone is written only after a definite deletion/missing result.
- * An ambiguous response never authorizes sending a second card. */
-function achbotCheckoutDeleteSelector(mysqli $db,array $ref): bool {
-    $id=(int)$ref['pay_row_id'];$actor=(int)$ref['chat_id'];$message=(int)$ref['message_id'];
-    $fresh=achbotPayUxRef($db,$id,$actor,$message);
-    if (!$fresh || (int)$fresh['id']!==(int)$ref['id'] ||
-        $fresh['purpose']!=='selector' || $fresh['retired_reason']!==null ||
-        !achbotPayUxDraftWithoutEvidence($db,$id,$actor)) return false;
-    try {$reply=delMessage($message,$actor);} catch (Throwable $ignored) {$reply=null;}
-    $outcome=\AchBot\Telegram\Response\deliveryOutcome($reply);
-    $deleted=$outcome['result']==='acknowledged' && !array_key_exists('error_code',(array)$reply) && ($reply->result??null)===true;
-    $missing=$outcome['result']==='rejected' && $outcome['code']===400 &&
-        str_contains(strtolower((string)($reply->description??'')),'message to delete not found');
-    return ($deleted || $missing) && achbotPayUxRetire($db,$ref,'quote_replaced');
-}
-
-/** Prefer an exact current selector edit. Only a definite missing or
- * successfully deleted target warrants sending a replacement. */
-function achbotCheckoutPublishSelector(mysqli $db,array $pay,string $body,string $keys,?int $preferred): bool {
+/** Publish a typed coupon replacement only after preserving its current
+ * projection owner. Normal navigation still prefers an exact target edit. */
+function achbotCheckoutPublishSelector(mysqli $db,array $pay,string $body,string $keys,?int $preferred,bool $appendAfterInput=false): bool {
     $id=(int)$pay['id'];$actor=(int)$pay['user_id'];$hash=(string)$pay['hash_id'];
     try {
-        return achbotPayUxWithLease($db,$id,static function() use ($db,$id,$actor,$hash,$body,$keys,$preferred): bool {
+        return achbotPayUxWithLease($db,$id,static function() use ($db,$id,$actor,$hash,$body,$keys,$preferred,$appendAfterInput): bool {
             $current=achbotProviderRow($db,'SELECT * FROM pays WHERE id=? AND user_id=?','ii',[$id,$actor]);
             if (!$current || !hash_equals((string)$current['hash_id'],$hash) ||
                 !achbotPayUxCurrentDraft($current) || !achbotPayUxUnclaimedDraftUsable($db,$current) ||
@@ -74,62 +57,70 @@ function achbotCheckoutPublishSelector(mysqli $db,array $pay,string $body,string
                 achbotPayUxSyncMessages($db,$id);
                 return false;
             }
-            // A replacement whose send acknowledgement is unknown owns the
-            // next publication until an exact current callback recovers it.
-            if (achbotPayUxSelectorReplacementPending($db,$id,$actor)) return false;
+            $pending=achbotPayUxSelectorReplacementPending($db,$id,$actor);
             $digest=achbotPayUxProjectionDigest('text',$body,$keys);
             $q=achbotProviderStatement($db,"SELECT * FROM payment_message_refs
-                WHERE pay_row_id=? AND chat_id=? AND purpose='selector' AND retired_reason IS NULL
+                WHERE pay_row_id=? AND chat_id=? AND purpose IN ('selector','replace_wait') AND retired_reason IS NULL
                 ORDER BY (message_id=?) DESC,(synced_digest<=>?) DESC,updated_at DESC,id DESC",
                 'iiis',[$id,$actor,$preferred??0,$digest]);
             $refs=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
             if ($preferred!==null && (!$refs || (int)$refs[0]['message_id']!==$preferred)) return false;
-            $message=null;$retired=[];
-            // Exhaust proven registered targets before any non-idempotent send.
-            // An ambiguous edit/delete stops the walk; the same exact target
-            // remains available for a later explicit recovery.
+            $message=null;
+            // For successful typed entry send the full new card FIRST.
+            // Retain the old verified target(s) through any transport failure.
+            // With an unresolved send, only an exact safe edit is permitted.
+            $editOnly=$pending;
+            if ($appendAfterInput && !$pending) {
+                if (!$refs || !achbotPayUxClaimSelectorReplacement($db,$id,$actor)) return false;
+                try {$sent=sendMessage($body,$keys,'HTML',$actor);} catch (Throwable $ignored) {$sent=null;}
+                $outcome=\AchBot\Telegram\Response\messageDeliveryOutcome($sent,(string)$actor);
+                $message=$outcome['ack']['message_id']??null;
+                if ($message!==null) {
+                    // A non-idempotent send must produce a distinct new ID.
+                    foreach ($refs as $ref) if ((int)$ref['message_id']===$message) return false;
+                    if (!achbotPayUxRegister($db,$id,$actor,$message,'selector') ||
+                        !achbotPayUxSelectorPublished($db,$id,$actor,$message,$body,$keys)) return false;
+                    achbotPayUxCleanupSelectors($db,$id,$actor,$message);
+                    return true;
+                }
+                // Definitive nonapplication permits an exact old-card edit,
+                // not another immediate send. Rate-limits keep that card
+                // available for a later explicit recovery. Unknown ACK
+                // leaves the claim intact and no last target is destroyed.
+                if ($outcome['result']!=='rejected') return false;
+                achbotPayUxClearSelectorReplacement($db,$id,$actor);
+                if ($outcome['code']===429) return false;
+                $editOnly=true;
+            }
             foreach ($refs as $target) {
                 $mid=(int)$target['message_id'];
-                // Persist the exact attempted target before transport, without
-                // claiming an acknowledgement. If its edit ACK is lost, a
-                // later stale click prefers retrying it over switching cards.
                 $touch=achbotProviderStatement($db,"UPDATE payment_message_refs
-                    SET updated_at=NOW(6) WHERE id=? AND purpose='selector' AND retired_reason IS NULL",
+                    SET updated_at=NOW(6) WHERE id=? AND purpose IN ('selector','replace_wait') AND retired_reason IS NULL",
                     'i',[(int)$target['id']]);$touch->close();
                 try {$response=editText($mid,$body,$keys,'HTML',$actor);} catch (Throwable $ignored) {$response=null;}
                 if (achbotPayUxEditAccepted($response,$actor,$mid)) {$message=$mid;break;}
                 $failure=\AchBot\Telegram\Response\editTargetFailure($response);
                 if ($failure==='followup_edit_target_missing') {
                     if (!achbotPayUxRetire($db,$target,'message_missing')) return false;
-                } elseif ($failure==='followup_edit_target_uneditable') {
+                } elseif ($failure==='followup_edit_target_uneditable' && !$editOnly) {
                     if (!achbotCheckoutDeleteSelector($db,$target)) return false;
                 } else return false;
-                $retired[(int)$target['id']]=true;
             }
             if ($message===null) {
+                if ($editOnly) return false;
                 if (!achbotPayUxDraftWithoutEvidence($db,$id,$actor)) {achbotPayUxSyncMessages($db,$id);return false;}
                 if (!achbotPayUxClaimSelectorReplacement($db,$id,$actor)) return false;
                 try {$sent=sendMessage($body,$keys,'HTML',$actor);} catch (Throwable $ignored) {$sent=null;}
                 $outcome=\AchBot\Telegram\Response\messageDeliveryOutcome($sent,(string)$actor);
                 $message=$outcome['ack']['message_id']??null;
                 if ($message===null) {
-                    // Only definite nonapplication permits a later deliberate
-                    // attempt. Lost/contradictory ACKs retain the durable claim.
-                    if ($outcome['result']==='rejected')
-                        achbotPayUxClearSelectorReplacement($db,$id,$actor);
+                    if ($outcome['result']==='rejected') achbotPayUxClearSelectorReplacement($db,$id,$actor);
                     return false;
                 }
                 if (!achbotPayUxRegister($db,$id,$actor,$message,'selector')) return false;
             }
             if (!achbotPayUxSelectorPublished($db,$id,$actor,$message,$body,$keys)) return false;
-            // The acknowledged current card is canonical. Never refresh a
-            // failed redundant old target just because it was clicked later.
-            foreach ($refs as $ref) {
-                if ((int)$ref['message_id']===$message || isset($retired[(int)$ref['id']])) continue;
-                if (!achbotCheckoutDeleteSelector($db,$ref))
-                    achbotDiagnosticEvent('achbot.finance.checkout_selector_cleanup_deferred',
-                        ['pay_id'=>$id,'actor_id'=>$actor,'operational_ref'=>'selector:'.(int)$ref['id'],'reason'=>'checkout_selector_cleanup_unconfirmed'],'warning');
-            }
+            achbotPayUxCleanupSelectors($db,$id,$actor,$message);
             return true;
         },false);
     } catch (Throwable $error) {
@@ -139,24 +130,25 @@ function achbotCheckoutPublishSelector(mysqli $db,array $pay,string $body,string
     }
 }
 
-function achbotRenderCheckoutDraft(mysqli $db,array $view,string $botUrl,bool $offerDiscount,bool $discountRejectionAlreadyShown=false,?int $preferredSelector=null): bool {
+function achbotRenderCheckoutDraft(mysqli $db,array $view,string $botUrl,bool $offerDiscount,bool $discountRejectionAlreadyShown=false,?int $preferredSelector=null,bool $appendAfterInput=false): bool {
     $pay=$view['pay'];$q=$view['quote'];$plan=$view['plan'];$mode=$view['mode'];
     if (achbotPayUxReceiptCancelled($db,(int)$pay['id'])) return false;
 
     $hash_id=$pay['hash_id'];$actor=(int)$pay['user_id'];$amount=(int)$pay['price'];
-    $renew=$mode==='renew';
+    $renew=$mode==='renew';$addon=in_array($mode,['day','volume'],true);
     $price=$amount===0?($renew?achbotMessage('labels.free_price'):achbotMessage('labels.free_price')):
         number_format($amount).($renew?achbotMessage('labels.currency_toman_suffix'):achbotMessage('purchase.catalogue.text.bfb7221456'));
     $methods=$view['payment_methods'];
     $keyboard=achbotCheckoutPaymentKeyboard($mode,$hash_id,$amount,$methods,$botUrl);
     $noMethod=$amount>0 && !$keyboard;
     $discount=$view['context']['discounts'][0]??null;
+    $campaign=$view['context']['campaign']??null;
     if ($discount!==null) {
         $keyboard[]=[
             ['text'=>achbotMessage('payment.discounts.change_code'),'callback_data'=>'dsc_'.$hash_id],
             ['text'=>achbotMessage('payment.discounts.remove_code'),'callback_data'=>'dsr_'.$hash_id]
         ];
-    } elseif (($offerDiscount || $noMethod || $discountRejectionAlreadyShown) && $amount>0)
+    } elseif (($offerDiscount || $noMethod || $discountRejectionAlreadyShown) && $amount>0 && ($campaign===null || ($campaign['terms']['config']['stack']??false)===true))
         $keyboard[]=[['text'=>achbotMessage('purchase.catalogue.button.05c3a1e3f4'),'callback_data'=>'dsc_'.$hash_id]];
     if ($mode==='standard') {
         $buyType=(int)$pay['agent_bought']===1?((int)$pay['agent_count']>0?'much':'one'):'none';
@@ -168,6 +160,9 @@ function achbotRenderCheckoutDraft(mysqli $db,array $view,string $botUrl,bool $o
     $notice=achbotMessage('payment.discounts.no_monetary_method');
     if ($renew) $msg=$amount===0?achbotMessage('renewal.free_confirmation.prompt'):
         (achbotMessageHtml('renewal.renewal_checkout.message.24ae8c4399',['amount'=>number_format($amount)]) . ($noMethod && !$discountRejectionAlreadyShown?"\n\n".$notice:''));
+    elseif ($addon) $msg=$amount===0?achbotMessage('renewal.free_confirmation.prompt'):
+        achbotMessageHtml('renewal.extensions.amount',['amount'=>number_format($amount)])."\n\n".
+        achbotMessage($noMethod?'payment.no_available_method':'payment.select_method');
     else {
         // Catalog titles and descriptions are literal stored data, not HTML
         // templates. Preserve the separately authored instance note and
@@ -187,10 +182,21 @@ function achbotRenderCheckoutDraft(mysqli $db,array $view,string $botUrl,bool $o
         $msg=rtrim(strtr($template,$values))."\n\n".
             achbotInstanceMessage((array)($GLOBALS['botState']??[]),'purchase_note',$actor);
     }
+    if ($campaign!==null) {
+        $msg.="\n\n".achbotMessageHtml('payment.discounts.campaign_summary',[
+            'name'=>$campaign['terms']['title'],'base'=>number_format($campaign['base']),
+            'saving'=>number_format($campaign['saving']),'final'=>number_format($campaign['base']-$campaign['saving'])]);
+        if ($campaign['volume']>$campaign['base_volume'])
+            $msg.="\n".achbotMessageHtml('payment.discounts.campaign_volume',[
+                'base'=>$campaign['base_volume'],'bonus'=>$campaign['volume']-$campaign['base_volume'],'total'=>$campaign['volume']]);
+        if ($campaign['days']>$campaign['base_days'])
+            $msg.="\n".achbotMessageHtml('payment.discounts.campaign_days',[
+                'base'=>$campaign['base_days'],'bonus'=>$campaign['days']-$campaign['base_days'],'total'=>$campaign['days']]);
+    }
     if ($discount!==null) $msg.="\n\n".achbotMessageHtml('payment.discounts.quote_summary',[
         'base'=>number_format($discount['base']),'saving'=>number_format($discount['saving']),'final'=>number_format($amount)]);
-    if ($noMethod && !$renew && !$discountRejectionAlreadyShown) $msg.="\n\n".$notice;
-    return achbotCheckoutPublishSelector($db,$pay,$msg,json_encode(['inline_keyboard'=>$keyboard]),$preferredSelector);
+    if ($noMethod && !$renew && !$addon && !$discountRejectionAlreadyShown) $msg.="\n\n".$notice;
+    return achbotCheckoutPublishSelector($db,$pay,$msg,json_encode(['inline_keyboard'=>$keyboard]),$preferredSelector,$appendAfterInput);
 }
 
 function achbotRenderNewCheckoutDraft(mysqli $db,int $id,int $actor,array $states,string $botUrl): bool {

@@ -329,7 +329,7 @@ function getAdminKeys(){
         [['manage_order_database','manageorderdatabase']],
         [['server_settings','serversSetting']],
         [['categories_settings','categoriesSetting'],['plan_settings','backplan']],
-        [['discount_settings','discount_codes'],['main_button_settings','mainMenuButtons']],
+        [['discount_settings','promoHome'],['main_button_settings','mainMenuButtons']],
         [['tickets_list','ticketsList'],['message_to_all','message2All']],
         [['agent_list','agentsList'],['pin_manage_all','pinManageAll']],
         [['admins_list','adminsList']],

@@ -118,16 +118,25 @@ def main() -> None:
             del expected[name]
         else:
             expected[name]=change["after"]
+    promotion=json.loads((ROOT / "tools/promotion_252_copy_contract.json").read_text())
+    promotion_base=at_revision(promotion["baseline"])
+    check(expected==promotion_base,"promotion_copy_baseline_mismatch")
+    for name,change in promotion["changes"].items():
+        check(expected.get(name)==change["before"],"promotion_copy_before_mismatch:"+name)
+        if change["after"] is None:
+            del expected[name]
+        else:
+            expected[name]=change["after"]
     check(new==expected, "current_copy_bytes_changed_outside_explicit_mapping")
     ux_retired = {k for k, change in ux["changes"].items() if change["after"] is None}
-    retired = sorted(set(prior_retired)|set(mapping["equal"])|set(mapping["dead"])|ux_retired|set(semantic)|{k for k,v in chili["changes"].items() if v["after"] is None}|{k for k,v in discount["changes"].items() if v["after"] is None})
+    retired = sorted(set(prior_retired)|set(mapping["equal"])|set(mapping["dead"])|ux_retired|set(semantic)|{k for k,v in chili["changes"].items() if v["after"] is None}|{k for k,v in discount["changes"].items() if v["after"] is None}|{k for k,v in promotion["changes"].items() if v["after"] is None})
     sources = {p:(ROOT/p).read_text() for p in package_current.members()
                if p.endswith(".php") and p not in owner.AUDIENCES}
     restored = {topic:dict(entries) for topic,entries in owner.loaded_catalog().items()}
     for name in retired:
         topic,key=name.split(".",1)
         restored.setdefault(topic,{})[key]=(semantic_values[name] if name in semantic_values else
-            discount_base[name] if name in discount["changes"] else ux_base[name] if name in ux_retired else chili_base[name] if name in chili["changes"] else previous[name] if name in previous else old[name])
+            promotion_base[name] if name in promotion["changes"] else discount_base[name] if name in discount["changes"] else ux_base[name] if name in ux_retired else chili_base[name] if name in chili["changes"] else previous[name] if name in previous else old[name])
     check(owner.unresolved_copy_orphans(restored,sources)==retired,"retired_copy_has_live_consumer")
     check(not owner.unresolved_copy_orphans(owner.loaded_catalog(),sources),"unresolved_current_copy")
     print(json.dumps({"complete":True,"status":"PASS","baseline":stable,
