@@ -57,7 +57,8 @@ if (preg_match('/\A(dsc|dsr)_([A-Za-z0-9_-]{1,50})\z/D',(string)$data,$match)) {
             'discountCheckout_'.$id,$token,update:$update)) return false;
         // Opening an editor does not rotate or close this quote. Its
         // original selector is still the payment projection owner, not
-        // disposable history. Keep it until the result edits/replaces it;
+        // disposable history. Keep it until the typed result preserves
+        // or definitively retires/replaces it;
         // a saved browser link can otherwise admit a payment with no
         // editable target. The reply-keyboard prompt/notice is unchanged.
         sendMessage(achbotMessage('legacy_messages.insert_discount_code'),$cancelKey,'HTML');
@@ -95,7 +96,8 @@ if (preg_match('/\AdiscountCheckout_([1-9][0-9]*)\z/D',(string)($userInfo['step'
             default=>achbotMessage('legacy_messages.not_valid_discount_code'),
         };
         \AchBot\Telegram\Conversation\removeReplyKeyboard($notice);
-        if ($result['view']!==null && !achbotRenderCheckoutDraft($connection,$result['view'],$botUrl,true,$reason==='discount_no_monetary_method'))
+        if ($result['view']!==null && !achbotRenderCheckoutDraft($connection,$result['view'],$botUrl,true,
+            $reason==='discount_no_monetary_method',appendAfterInput:$result['success']))
             achbotDiagnosticEvent('achbot.finance.checkout_selector_deferred',['pay_id'=>$id,'actor_id'=>$actor,'reason'=>'checkout_selector_unconfirmed'],'warning');
         return true;
     },false);

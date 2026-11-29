@@ -86,11 +86,20 @@ retirement reason and identity remain intact.
 
 Enter/change-code prompts retain their reply-keyboard interaction.
 Opening the editor does not rotate or close the current quote. Keep its
-existing selector as the exact payment projection owner until the typed
-result edits it or its definite loss warrants replacement. A saved browser
-link can therefore be admitted without losing its last editable target.
-Do not treat an ordinary reply-keyboard prompt as a proven editable
-payment message. Known redundant selectors are cleaned only after a
+existing selector as the exact payment projection owner during input.
+A saved browser link can therefore be admitted without losing its last
+editable target. After a successful committed typed application (including
+a valid change), send the existing reply-keyboard removal/savings notice,
+retire every exact old unadmitted selector on definite deletion or missing
+evidence, then send and register one current card at the end of the chat.
+Do not edit the old card above the typed input on this successful path.
+Invalid replacement retains the current quote and ordinary exact-target
+edit/recovery behavior. Do not treat an ordinary reply-keyboard prompt or
+customer message as a disposable payment message. If deletion is unknown
+or refused, stop rather than create a duplicate; a retained verified
+selector permits the existing deliberate refresh. The durable replacement
+send fence also applies when all old targets were explicitly deleted.
+On ordinary edits, known redundant selectors are cleaned only after a
 current card is acknowledged; its acknowledged digest takes precedence
 on a stale refresh. A stale discount click on a verified registered
 selector may refresh the current draft but must never mutate its quote.

@@ -61,12 +61,14 @@ function achbotCheckoutDeleteSelector(mysqli $db,array $ref): bool {
     return ($deleted || $missing) && achbotPayUxRetire($db,$ref,'quote_replaced');
 }
 
-/** Prefer an exact current selector edit. Only a definite missing or
- * successfully deleted target warrants sending a replacement. */
-function achbotCheckoutPublishSelector(mysqli $db,array $pay,string $body,string $keys,?int $preferred): bool {
+/** Prefer an exact current selector edit for callback navigation. A
+ * committed successful typed coupon input instead appends its new card
+ * after the keyboard-removal notice. Both modes use the same ownership,
+ * retirement, replacement-ACK and payment-lease boundary. */
+function achbotCheckoutPublishSelector(mysqli $db,array $pay,string $body,string $keys,?int $preferred,bool $appendAfterInput=false): bool {
     $id=(int)$pay['id'];$actor=(int)$pay['user_id'];$hash=(string)$pay['hash_id'];
     try {
-        return achbotPayUxWithLease($db,$id,static function() use ($db,$id,$actor,$hash,$body,$keys,$preferred): bool {
+        return achbotPayUxWithLease($db,$id,static function() use ($db,$id,$actor,$hash,$body,$keys,$preferred,$appendAfterInput): bool {
             $current=achbotProviderRow($db,'SELECT * FROM pays WHERE id=? AND user_id=?','ii',[$id,$actor]);
             if (!$current || !hash_equals((string)$current['hash_id'],$hash) ||
                 !achbotPayUxCurrentDraft($current) || !achbotPayUxUnclaimedDraftUsable($db,$current) ||
@@ -89,6 +91,15 @@ function achbotCheckoutPublishSelector(mysqli $db,array $pay,string $body,string
             // An ambiguous edit/delete stops the walk; the same exact target
             // remains available for a later explicit recovery.
             foreach ($refs as $target) {
+                if ($appendAfterInput) {
+                    // The old selector sits above the customer's typed
+                    // input and success notice. Retire every exact old
+                    // target before a single new send, never lose an
+                    // admitted projection or infer deletion from silence.
+                    if (!achbotCheckoutDeleteSelector($db,$target)) return false;
+                    $retired[(int)$target['id']]=true;
+                    continue;
+                }
                 $mid=(int)$target['message_id'];
                 // Persist the exact attempted target before transport, without
                 // claiming an acknowledgement. If its edit ACK is lost, a
@@ -139,7 +150,7 @@ function achbotCheckoutPublishSelector(mysqli $db,array $pay,string $body,string
     }
 }
 
-function achbotRenderCheckoutDraft(mysqli $db,array $view,string $botUrl,bool $offerDiscount,bool $discountRejectionAlreadyShown=false,?int $preferredSelector=null): bool {
+function achbotRenderCheckoutDraft(mysqli $db,array $view,string $botUrl,bool $offerDiscount,bool $discountRejectionAlreadyShown=false,?int $preferredSelector=null,bool $appendAfterInput=false): bool {
     $pay=$view['pay'];$q=$view['quote'];$plan=$view['plan'];$mode=$view['mode'];
     if (achbotPayUxReceiptCancelled($db,(int)$pay['id'])) return false;
 
@@ -190,7 +201,7 @@ function achbotRenderCheckoutDraft(mysqli $db,array $view,string $botUrl,bool $o
     if ($discount!==null) $msg.="\n\n".achbotMessageHtml('payment.discounts.quote_summary',[
         'base'=>number_format($discount['base']),'saving'=>number_format($discount['saving']),'final'=>number_format($amount)]);
     if ($noMethod && !$renew && !$discountRejectionAlreadyShown) $msg.="\n\n".$notice;
-    return achbotCheckoutPublishSelector($db,$pay,$msg,json_encode(['inline_keyboard'=>$keyboard]),$preferredSelector);
+    return achbotCheckoutPublishSelector($db,$pay,$msg,json_encode(['inline_keyboard'=>$keyboard]),$preferredSelector,$appendAfterInput);
 }
 
 function achbotRenderNewCheckoutDraft(mysqli $db,int $id,int $actor,array $states,string $botUrl): bool {
