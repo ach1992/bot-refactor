@@ -146,7 +146,7 @@ register_shutdown_function(static function(){
     $u=achbotProviderRow($connection,'SELECT step,wallet,first_start FROM users WHERE userid=?','i',[$from_id]);
     $out=['events'=>$events,'user'=>$u];
     if (($GLOBALS['spec']['op']??'')==='browser_issue') {
-        $out['http']=http_response_code()?:200;$out['page_bytes']=strlen(ob_get_clean());
+        $out['http']=http_response_code()?:200;$out['page_bytes']=ob_get_level()>0?strlen(ob_get_clean()):0;
     }
     echo json_encode($out,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
 });
@@ -351,6 +351,7 @@ case 'browser_issue':
     // Actual public checkout controller, no external merchant transport.
     // The SOAP seam records the exact reserved amount and returns a
     // deterministic synthetic authority, never a live provider request.
+    if (class_exists('SoapClient',false)) throw new RuntimeException('fixture_real_soap_must_not_load');
     class SoapClient {
         function __construct($wsdl,$opts) {
             if ($wsdl!=='https://www.zarinpal.com/pg/services/WebGate/wsdl')
@@ -411,7 +412,14 @@ def main():
                 mid=sql(f"SELECT r.message_id FROM payment_message_refs r JOIN pays p ON p.id=r.pay_row_id WHERE p.hash_id='{ref}' AND p.user_id={int(kw.get('actor',2001))} AND r.purpose='selector' AND r.retired_reason IS NULL ORDER BY r.id DESC LIMIT 1")
                 if mid:kw['message_id']=int(mid)
 
-            args=['php','-d','allow_url_fopen=0','-d','disable_functions=curl_exec,fsockopen,pfsockopen,stream_socket_client,mail,exec,shell_exec,system,passthru,popen,proc_open',str(driver),str(ROOT),str(w/'mysql.sock'),DB,json.dumps(dict(op=op,**kw))]
+            # Match the existing hosted fixture: never load the real SOAP
+            # extension in the process that supplies the merchant double.
+            # Other route tests retain their normal PHP configuration.
+            php=['php']
+            if op=='browser_issue':
+                php+=['-n']+[arg for extension in ('mysqlnd','mysqli','mbstring','ctype','iconv','tokenizer')
+                    for arg in ('-d','extension='+extension)]
+            args=php+['-d','allow_url_fopen=0','-d','disable_functions=curl_exec,fsockopen,pfsockopen,stream_socket_client,mail,exec,shell_exec,system,passthru,popen,proc_open',str(driver),str(ROOT),str(w/'mysql.sock'),DB,json.dumps(dict(op=op,**kw))]
             r=subprocess.run(args,env=env,capture_output=True,text=True,timeout=20)
             assert r.returncode==0,(op,kw,r.returncode,r.stdout[-1200:],r.stderr[-1600:])
             for line in r.stderr.splitlines():
