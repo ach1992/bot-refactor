@@ -234,7 +234,7 @@ case 'legacy_discount_receipt_fixture':
     $st=achbotProviderStatement($connection,'UPDATE pays SET price=80 WHERE id=?','i',[$id]);$st->close();
     $p=achbotProviderRow($connection,'SELECT * FROM pays WHERE id=? FOR UPDATE','i',[$id]);
     $q=achbotCheckoutDraftRequestLocked($connection,$p,$botState);
-    $st=achbotProviderStatement($connection,"UPDATE pays SET checkout_draft_context=JSON_SET(checkout_draft_context,'$.discount_applied',TRUE) WHERE id=?",'i',[$id]);$st->close();
+    $st=achbotProviderStatement($connection,"UPDATE pays SET checkout_draft_context=JSON_SET(checkout_draft_context,'$.discount_applied',JSON_EXTRACT('true','$')) WHERE id=?",'i',[$id]);$st->close();
     $p=achbotProviderRow($connection,'SELECT * FROM pays WHERE id=? FOR UPDATE','i',[$id]);
     $q['policy']['checkout']['fingerprint']=achbotCheckoutDraftFingerprint($p);
     $op=achbotServiceIssueLocked($connection,$from_id,'checkout',(string)$id,$q);
@@ -667,14 +667,14 @@ def main():
         sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('presentation-only','percent',20,0,1,1)")
         pa,_,ha=applied(2001,'presentation-only')
         mid=int(sql(f"SELECT message_id FROM payment_message_refs WHERE pay_row_id={pa} AND retired_reason IS NULL ORDER BY id DESC LIMIT 1"))
-        r=run('manual_checkout',callback='pm_b_'+ha,message_id=mid)
+        r=run('manual_checkout',callback='pm_b_'+ha,message_id=mid,update_id=next(event_sequence))
         assert 'rs_'+ha in callbacks(r),r
-        r=run('manual_checkout',callback='rs_'+ha,message_id=mid,sent_id=mid+1)
+        r=run('manual_checkout',callback='rs_'+ha,message_id=mid,sent_id=mid+1,update_id=next(event_sequence))
         prompt=r['user']['step'].split(':')
         assert len(prompt)>=3,prompt
         cancel='rcg_'+prompt[2]
         # The fixture assigns the actual acknowledged prompt ID.
-        r=run('manual_checkout',callback=cancel,message_id=int(prompt[-1]))
+        r=run('manual_checkout',callback=cancel,message_id=int(prompt[-1]),update_id=next(event_sequence))
         assert r['user']['step']=='none',r
         assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id=(SELECT checkout_operation_id FROM pays WHERE id={pa})")=='held'
         assert sql("SELECT expire_count FROM discounts WHERE hash_id='presentation-only'")=='1'
@@ -1718,6 +1718,7 @@ def main():
         run('standard',callback='selectPlan7_1_none')
         pid,h,_,_=latest(2001);pid=int(pid)
         assert run('legacy_discount_receipt_fixture',pay=pid)['events'][0]==['legacy_issue','issued']
+        assert sql(f"SELECT JSON_TYPE(JSON_EXTRACT(checkout_draft_context,'$.discount_applied')) FROM pays WHERE id={pid}")=='BOOLEAN'
         assert issue(pid,2001,h)==['issue','issued']
         assert run('discount_evidence_fixture',pay=pid)['events'][0]==['admit',True]
         r=run('settle_fixture',pay=pid)['events'][0][1]
