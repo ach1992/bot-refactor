@@ -19,11 +19,17 @@ function achbotPromotionHomeView(): array {
         [achbotPromotionButton(achbotMessage('legacy_buttons.back_button'),'managePanel')]
     ])];
 }
-function achbotPromotionListView(mysqli $db,string $mode,int $after): array {
+function achbotPromotionListView(mysqli $db,string $mode,int $after,?string $search=null,?string $token=null): array {
     $segment=$mode==='segment';$report=$mode==='report';
-    $sql=$segment?'SELECT id,title FROM customer_segments WHERE id>? AND archived_at IS NULL ORDER BY id LIMIT 21':
-        ("SELECT * FROM discounts WHERE id>?".($report?'':" AND rule_mode='campaign' AND archived_at IS NULL")." ORDER BY id LIMIT 21");
-    $q=achbotProviderStatement($db,$sql,'i',[$after]);$list=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
+    $sql=$segment?'SELECT id,title FROM customer_segments WHERE id>? AND archived_at IS NULL':
+        ("SELECT * FROM discounts WHERE id>?".($report?'':" AND rule_mode='campaign' AND archived_at IS NULL"));
+    $types='i';$params=[$after];
+    if ($search!==null) {
+        $sql.=($segment?" AND title LIKE ? ESCAPE '!'":" AND COALESCE(title,hash_id) LIKE ? ESCAPE '!'");
+        $types.='s';$params[]='%'.strtr($search,['!'=>'!!','%'=>'!%','_'=>'!_']).'%';
+    }
+    $sql.=' ORDER BY id LIMIT 21';
+    $q=achbotProviderStatement($db,$sql,$types,$params);$list=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
     $more=count($list)>20;if ($more) array_pop($list);
     $keys=[];
     foreach ($list as $row) {
@@ -32,11 +38,15 @@ function achbotPromotionListView(mysqli $db,string $mode,int $after): array {
         $keys[]=[achbotPromotionButton(achbotPromotionEditorLabel('#'.$id.' '.$label,64),
             $report?'promoReport_'.$id:'promoView_'.$mode.'_'.$id)];
     }
-    if ($more) $keys[]=[achbotPromotionButton(achbotMessage('payment.promotions.next'),'promoList_'.$mode.'_'.$id)];
-    if ($after>0) $keys[]=[achbotPromotionButton(achbotMessage('payment.promotions.first'),'promoList_'.$mode.'_0')];
+    $prefix=$search!==null?'promoSearchPage_'.$token.'_':'promoList_'.$mode.'_';
+    if ($more) $keys[]=[achbotPromotionButton(achbotMessage('payment.promotions.next'),$prefix.$id)];
+    if ($after>0) $keys[]=[achbotPromotionButton(achbotMessage('payment.promotions.first'),$prefix.'0')];
+    $keys[]=[achbotPromotionButton(achbotMessage('payment.promotions.search'),'promoSearch_'.$mode)];
+    if ($search!==null) $keys[]=[achbotPromotionButton(achbotMessage('payment.promotions.search_reset'),'promoList_'.$mode.'_0')];
     if (!$report) $keys[]=[achbotPromotionButton(achbotMessage('payment.promotions.create'),'promoEdit_'.$mode.'_0')];
     $keys[]=[achbotPromotionButton(achbotMessage('legacy_buttons.back_button'),'promoHome')];
     $title=$segment?achbotMessage('payment.promotions.groups'):($report?achbotMessage('payment.promotions.reports'):achbotMessage('payment.promotions.campaigns'));
+    if ($search!==null) $title.="\n".achbotMessageHtml('payment.promotions.search_results',['query'=>$search]);
     return [$title,achbotPromotionKeyboard($keys)];
 }
 function achbotPromotionDetailView(mysqli $db,string $mode,int $id): array {
@@ -122,6 +132,20 @@ try {
         if ($promoStep && !achbotPromotionEditorTransition($userInfo,null)) throw new DomainException('promotion_editor_stale');
         achbotPromotionEmit(achbotPromotionListView($connection,$m[1],achbotPromotionInputInt($m[2])),true);return;
     }
+    if ($promoCallback && preg_match('/^promoSearch_(campaign|segment|report)$/D',$data,$m)) {
+        $e=['token'=>bin2hex(random_bytes(8)),'draft'=>['mode'=>'search','list_mode'=>$m[1]],'field'=>'query'];
+        if (!achbotPromotionEditorTransition($userInfo,$e)) throw new DomainException('promotion_editor_stale');
+        achbotPromotionEmit([achbotMessage('payment.promotions.search_prompt'),achbotPromotionKeyboard([
+            [achbotPromotionButton(achbotMessage('legacy_buttons.back_button'),'promoList_'.$m[1].'_0')]
+        ])],true);return;
+    }
+    if ($promoCallback && preg_match('/^promoSearchPage_([a-f0-9]{16})_([0-9]+)$/D',$data,$m)) {
+        if (!$promoStep || ($promoEditor['draft']['mode']??null)!=='search' ||
+            !hash_equals($promoEditor['token'],$m[1]) || !is_string($promoEditor['draft']['query']??null))
+            throw new DomainException('promotion_editor_stale');
+        achbotPromotionEmit(achbotPromotionListView($connection,$promoEditor['draft']['list_mode'],achbotPromotionInputInt($m[2]),
+            $promoEditor['draft']['query'],$promoEditor['token']),true);return;
+    }
     if ($promoCallback && preg_match('/^promoView_(campaign|segment)_([1-9][0-9]*)$/D',$data,$m)) {
         achbotPromotionEmit(achbotPromotionDetailView($connection,$m[1],achbotPromotionInputInt($m[2],1)),true);return;
     }
@@ -178,6 +202,14 @@ try {
     if (!$promoStep || !is_array($promoEditor) || !is_array($promoEditor['draft']??null))
         throw new DomainException('promotion_editor_stale');
     $draft=$promoEditor['draft'];
+    if (!$promoCallback && $draft['mode']==='search' && $promoEditor['field']==='query') {
+        $query=trim($text);
+        if ($query==='' || !mb_check_encoding($query,'UTF-8')) throw new InvalidArgumentException('promotion_search');
+        $promoEditor['draft']['query']=$query;$promoEditor['field']=null;
+        $promoEditor['token']=bin2hex(random_bytes(8));
+        if (!achbotPromotionEditorTransition($userInfo,$promoEditor)) throw new DomainException('promotion_editor_stale');
+        achbotPromotionEmit(achbotPromotionListView($connection,$draft['list_mode'],0,$query,$promoEditor['token']),false);return;
+    }
     if (!$promoCallback && $draft['mode']==='report' && $promoEditor['field']==='filter') {
         $filter=achbotPromotionInputReportFilter($text,$promoNow);
         $view=achbotPromotionReportView($connection,$draft['id'],$filter);
@@ -199,8 +231,8 @@ try {
                     $s=achbotSegmentWriteLocked($db,$promoActor,$promoPrimary,$draft['id'],$draft['revision'],$draft['title'],$draft['definition'],$promoNow);
                     $id=$s['id'];
                 } else {
-                    $source=hash('sha256','promotion:'.$promoActor.':'.$promoEditor['token']);
-                    $input=hash('sha256','promotion:'.$promoActor.':'.$update->update_id);
+                    $source=$promoEditor['allowance_source']??'';
+                    $input=$promoEditor['allowance_input']??'';
                     $id=achbotPromotionAdminSaveLocked($db,$promoActor,$promoPrimary,$draft,$promoNow,$source,$input);
                 }
             })) throw new DomainException('promotion_editor_stale');
@@ -213,6 +245,13 @@ try {
         }
         if (!isset(achbotPromotionEditorFields($draft['mode'])[$field])) throw new DomainException('promotion_editor_stale');
         $promoEditor['field']=$field;$promoEditor['token']=bin2hex(random_bytes(8));
+        if ($field==='remaining') {
+            $callback=$update->callback_query->id??null;
+            if (!is_string($callback) || $callback==='') throw new DomainException('promotion_editor_stale');
+            $promoEditor['allowance_source']=hash('sha256',achbotServiceJson([
+                'promotion_allowance_open',$promoActor,$draft['id'],$callback]));
+            unset($promoEditor['allowance_input']);
+        }
         if (!achbotPromotionEditorTransition($userInfo,$promoEditor)) throw new DomainException('promotion_editor_stale');
         $prompt=achbotPromotionEditorPrompt($field)."\n\n".achbotMessageHtml('payment.promotions.current_value',[
             'value'=>achbotPromotionEditorLabel(achbotPromotionEditorValue($draft,$field),600)]);
@@ -227,8 +266,16 @@ try {
     }
     if (!$promoCallback && is_string($promoEditor['field']??null)) {
         $promoEditor['draft']=achbotPromotionEditorApply($draft,$promoEditor['field'],$text,$promoNow);
+        $input=hash('sha256',achbotServiceJson(['discount_admin_input',$promoActor,
+            \AchBot\Telegram\Conversation\source($update,$promoActor,false)->message_id]));
+        if ($promoEditor['field']==='remaining') $promoEditor['allowance_input']=$input;
         $promoEditor['field']=null;$promoEditor['token']=bin2hex(random_bytes(8));
-        if (!achbotPromotionEditorTransition($userInfo,$promoEditor)) throw new DomainException('promotion_editor_stale');
+        if (!achbotPromotionEditorTransition($userInfo,$promoEditor,static function(mysqli $db) use($input,$promoEditor):void {
+            if (achbotProviderRow($db,'SELECT id FROM discount_allowance_adjustments WHERE input_ref=?','s',[$input]) ||
+                (isset($promoEditor['allowance_source']) &&
+                 achbotProviderRow($db,'SELECT id FROM discount_allowance_adjustments WHERE source_ref=?','s',[$promoEditor['allowance_source']])))
+                throw new DomainException('discount_editor_already_consumed');
+        })) throw new DomainException('promotion_editor_stale');
         \AchBot\Telegram\Conversation\removeReplyKeyboard(achbotMessage('payment.promotions.input_saved'),$promoActor);
         achbotPromotionEmit(achbotPromotionEditorView($promoEditor),false);return;
     }

@@ -59,7 +59,7 @@ $update->update_id=(int)($spec['update_id']??100001);
 if (isset($update->callback_query)) $update->callback_query->id=(string)($spec['callback_id']??('fixture-'.$from_id.'-'.$update->update_id));
 if (isset($update->message)) {
     $update->message->date=(int)($spec['message_date']??time());
-    if ($spec['op']==='discount_admin' && !isset($spec['message_id'])) $update->message->message_id=$update->update_id;
+    if (in_array($spec['op'],['discount_admin','promotion_admin'],true) && !isset($spec['message_id'])) $update->message->message_id=$update->update_id;
 }
 
 if (!empty($spec['unproven_button']) && isset($update->callback_query)) unset($update->callback_query->message->reply_markup);

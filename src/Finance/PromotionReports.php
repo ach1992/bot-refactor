@@ -7,6 +7,20 @@ require_once __DIR__.'/PromotionAdministration.php';
  * sealed quote, debit and refund, and durable service/delivery evidence.
  * A held or inconsistent row is never counted as earned revenue. */
 function achbotPromotionReport(mysqli $db,int $id,?int $since=null,?int $until=null,?string $route=null,?int $server=null,?int $plan=null): array {
+    if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==0)
+        throw new LogicException('promotion_report_requires_read_snapshot');
+    if (!$db->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ') ||
+        !$db->begin_transaction(MYSQLI_TRANS_START_READ_ONLY|MYSQLI_TRANS_START_WITH_CONSISTENT_SNAPSHOT))
+        throw new RuntimeException('promotion_report_snapshot');
+    try {
+        $result=achbotPromotionReportSnapshot($db,$id,$since,$until,$route,$server,$plan);
+        if (!$db->commit()) throw new RuntimeException('promotion_report_snapshot');
+        return $result;
+    } catch (Throwable $e) {
+        $db->rollback();throw $e;
+    }
+}
+function achbotPromotionReportSnapshot(mysqli $db,int $id,?int $since,?int $until,?string $route,?int $server,?int $plan): array {
     $rule=achbotProviderRow($db,'SELECT * FROM discounts WHERE id=?','i',[$id]);
     if (!$rule) throw new DomainException('promotion_missing');
     $where=['r.discount_id=?'];$types='i';$params=[$id];
@@ -19,7 +33,7 @@ function achbotPromotionReport(mysqli $db,int $id,?int $since=null,?int $until=n
         $where[]="(CASE o.kind WHEN 'BUY' THEN JSON_VALUE(o.quote_payload,'$.request.variant') WHEN 'RENEW' THEN IF(o.command_kind='automatic_renewal','auto_renew','renew') WHEN 'ADD_VOLUME' THEN 'volume' WHEN 'ADD_TIME' THEN 'day' END)=?";
         $types.='s';$params[]=$route;
     }
-    $q=achbotProviderStatement($db,"SELECT r.state AS usage_state,r.userid AS redemption_uid,o.*,
+    $query="SELECT r.state AS usage_state,r.userid AS redemption_uid,o.*,
         d.id AS debit_id,d.source_kind AS debit_kind,d.source_ref AS debit_ref,d.leg AS debit_leg,
         d.user_row_id AS debit_owner,d.userid AS debit_uid,d.delta_toman AS debit_delta,
         f.id AS refund_id,f.source_kind AS refund_kind,f.source_ref AS refund_ref,f.leg AS refund_leg,
@@ -31,13 +45,18 @@ function achbotPromotionReport(mysqli $db,int $id,?int $since=null,?int $until=n
             AND i.state='acknowledged' AND i.acknowledged_at IS NOT NULL) AS acknowledged
         FROM discount_redemptions r JOIN service_operations o ON o.id=r.service_operation_id
         LEFT JOIN wallet_entries d ON d.id=o.debit_entry_id LEFT JOIN wallet_entries f ON f.id=o.refund_entry_id
-        WHERE ".implode(' AND ',$where).' ORDER BY o.id',$types,$params);
+        WHERE ".implode(' AND ',$where).' AND r.service_operation_id>? ORDER BY r.service_operation_id LIMIT 500';
     $result=['held'=>0,'consumed'=>0,'released'=>0,'restored'=>0,'unknown'=>0,'funded'=>0,'completed'=>0,
         'recorded'=>0,'acknowledged'=>0,'base'=>0,'saving'=>0,'paid'=>0,'refunded'=>0,'net'=>0,
         'volume'=>0,'days'=>0,'recorded_volume'=>0,'recorded_days'=>0,'unique'=>0];
     $customers=[];
-    try {
+    $cursor=0;
+    do {
+        $q=achbotProviderStatement($db,$query,$types.'i',[...$params,$cursor]);
+        $seen=0;
+        try {
         foreach ($q->get_result() as $row) {
+            $cursor=(int)$row['id'];++$seen;
             ++$result[$row['usage_state']];
             try {
                 if ((int)$row['redemption_uid']!==(int)$row['userid'] || !hash_equals($row['quote_sha256'],hash('sha256',$row['quote_payload'])))
@@ -85,7 +104,8 @@ function achbotPromotionReport(mysqli $db,int $id,?int $since=null,?int $until=n
                 ++$result['unknown'];
             }
         }
-    } finally {$q->close();}
+        } finally {$q->close();}
+    } while ($seen===500);
     $result['unique']=count($customers);
     $result['remaining']=(int)$rule['expire_count'];
     $result['available']=$result['remaining']===-1?-1:max(0,$result['remaining']-(int)achbotProviderRow($db,

@@ -130,6 +130,26 @@ def main():
         assert (rep['funded'],rep['paid'],rep['saving'],rep['recorded'],rep['unknown'])==(1,70,20,0,0),rep
         assert rep['volume']==2 and rep['days']==5
         cases.append('actual_checkout_stacked_coupon_campaign_one_funding_and_report')
+        rv=admin(callback=f'promoReport_{rid}')
+        assert any(b==f'promoReportFilter_{rid}' for b in buttons(rv)),rv
+        admin(callback=f'promoReportFilter_{rid}')
+        rv=admin(text='route=standard server=2 plan=7 last=7')
+        assert rv['user']['step']=='none' and any(b==f'promoReportFilter_{rid}' for b in buttons(rv)),rv
+        cases.append('campaign_actual_report_filters')
+        # Original no-effect resolution restores both rule allocations once.
+        rr=run('discount_refund_fixture',operation=op)['events'][0][1]
+        assert rr['status']=='refunded' and rr['retained']==0,rr
+        assert sql(f"SELECT GROUP_CONCAT(state ORDER BY discount_id) FROM discount_redemptions WHERE service_operation_id={op}")=='restored,restored'
+        assert sql(f"SELECT expire_count FROM discounts WHERE id={rid}")=='2'
+        rep=run('promotion_report',rule=rid)['events'][0][1]
+        assert (rep['restored'],rep['refunded'],rep['net'],rep['unknown'])==(1,70,0,0),rep
+        # Set the remaining count through the actual CAS editor so the last
+        # slot test below still has precisely one reservation available.
+        r=open_edit('campaign',rid);r=field(r,'remaining','1');r=save(r)
+        assert sql(f"SELECT expire_count FROM discounts WHERE id={rid}")=='1',r
+        assert sql(f"SELECT CONCAT(kind,':',amount,':',previous_remaining) FROM discount_allowance_adjustments WHERE discount_id={rid}")=='remaining_edit:1:2'
+        cases.append('campaign_full_refund_restores_both_rules_and_remaining_edit')
+
         # Last slot: two actors see the quote but only one original holds it.
         a=draft(2001);b=draft(2002,'selectPlan7_1_one')
         assert a[3]==b[3]==80,(a,b)
@@ -145,6 +165,29 @@ def main():
         assert sql(f"SELECT is_active FROM discounts WHERE id={rid}")=='0'
         assert issue(winner,uid)==['issue','issued']
         cases.append('campaign_last_slot_concurrent_hold_and_pause_preserves_issued')
+        # Changing the group revision invalidates an old enable button,
+        # even if the new definition happens to admit the same people.
+        preview=admin(callback=f'promoView_campaign_{rid}')
+        enable_cb=next(x for x in buttons(preview) if x.startswith('promoState_enable_'))
+        r=open_edit('segment',sid);r=field(r,'title','Updated customers');save(r)
+        admin(callback=enable_cb)
+        assert sql(f"SELECT is_active FROM discounts WHERE id={rid}")=='0'
+        r=admin(callback=f'promoView_campaign_{rid}');enable(r)
+        assert sql(f"SELECT is_active FROM discounts WHERE id={rid}")=='1'
+        r=admin(callback=f'promoView_campaign_{rid}')
+        r=admin(callback=next(x for x in buttons(r) if x.startswith('promoAsk_campaign_end_')))
+        r=admin(callback=next(x for x in buttons(r) if x.startswith('promoState_end_')))
+        assert sql(f"SELECT ended_at IS NOT NULL AND is_active=0 FROM discounts WHERE id={rid}")=='1'
+        r=admin(callback=next(x for x in buttons(r) if x.startswith('promoAsk_campaign_archive_')))
+        r=admin(callback=next(x for x in buttons(r) if x.startswith('promoState_archive_')))
+        assert sql(f"SELECT archived_at IS NOT NULL FROM discounts WHERE id={rid}")=='1'
+        # Archiving never destroys an already issued reservation.
+        assert issue(winner,uid)==['issue','issued']
+        clock=int(sql(f"SELECT invoice_expires_at FROM payment_attempts WHERE pay_row_id={winner[1]}"))+3600
+        assert run('discount_expire_fixture',pay=winner[1],clock=clock)['events'][0]==['expire',True]
+        assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id=(SELECT checkout_operation_id FROM pays WHERE id={winner[1]}) AND discount_id={rid}")=='released'
+        cases.append('campaign_segment_revision_resume_end_archive_and_original_expiry')
+
         # Expired, future, exhausted and higher-priority ineligible candidates
         # cannot suppress the next eligible one. Stable equal priority ID tie.
         config=rule_config(['standard'],volume={'kind':'fixed','value':1})
@@ -167,6 +210,30 @@ def main():
         assert q(op)['price']==0 and sql(f"SELECT debit_entry_id IS NULL FROM service_operations WHERE id={op}")=='1'
         assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id={op} AND discount_id={z}")=='consumed'
         cases.append('campaign_full_saving_zero_money_commercial_order')
+        sql("UPDATE discounts SET is_active=0 WHERE rule_mode='campaign'")
+        custom=campaign('custom-only',rule_config(['custom'],days={'kind':'fixed','value':2},volume={'kind':'fixed','value':3}),amount=20,kind='percent')
+        sql("""UPDATE users SET discount_percent='{"normal":25}' WHERE userid=2002""")
+        sql("UPDATE users SET step='enterCustomPlanName7_1_2_3_one' WHERE userid=2002")
+        r=run('catalogue',actor=2002,text='campaign12345')
+        pid,h,price=latest(2002);assert price==49,(price,r)
+        assert policy(pid)['campaign']['base']==61 and policy(pid)['campaign']['id']==custom
+        op=fund(h,2002)[1]['operation']
+        assert (q(op)['price'],q(op)['volume'],q(op)['days'],q(op)['variant'])==(49,5,5,'custom')
+        assert draft()[3]==100
+        cases.append('campaign_custom_agent_price_stage_and_route_exclusion')
+        r=admin(callback='promoSearch_campaign')
+        assert r['user']['step']=='promoEdit'
+        r=admin(text='custom-only')
+        found=[b for b in buttons(r) if b.startswith('promoView_campaign_')]
+        assert found==[f'promoView_campaign_{custom}'],found
+        admin(callback='promoSearch_campaign')
+        r=admin(text='%')
+        assert not any(b.startswith('promoView_campaign_') for b in buttons(r)),r
+        r=admin(callback='promoList_campaign_0')
+        assert r['user']['step']=='none'
+        cases.append('campaign_search_literal_term_and_current_editor')
+
+
     result=dict(status='PASS',complete=True,cases=len(cases),scenarios=cases,external_requests=0,production_mutations=0)
     if args.report:args.report.write_text(json.dumps(result))
     print(json.dumps(result))

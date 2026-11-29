@@ -269,14 +269,46 @@ function achbotPromotionDraftSummary(array $draft): string {
         $lines[]=$label.': '.achbotPromotionEditorLabel(achbotPromotionEditorValue($draft,$field),120);
     return htmlspecialchars(implode("\n",$lines),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
 }
-function achbotPromotionSample(array $row,array $config): string {
-    $terms=achbotPromotionTerms($row,time());
+function achbotPromotionSample(mysqli $db,array $row,array $config,int $now): string {
+    $terms=achbotPromotionTerms($row,$now);
     if ($terms===null) throw new DomainException('promotion_policy_invalid');
-    $route=$config['routes'][0];
-    $base=['price'=>max(100000,$terms['min']),'days'=>$route==='volume'?0:30,'volume'=>$route==='day'?0:10];
     $effects=['min_price'=>$terms['min']];
     if ($terms['amount']>0) $effects['price']=['type'=>$terms['type'],'amount'=>$terms['amount'],'cap'=>$terms['max']];
     foreach (['days','volume'] as $f) if (isset($config[$f])) $effects[$f]=$config[$f];
+    // Find a real enabled catalogue plan compatible with the configured
+    // scope; this is a non-agent, one-item example, not an issued quote.
+    // Do not make remote calls or claim eligibility for a specific user.
+    $cursor=0;
+    do {
+        $q=achbotProviderStatement($db,'SELECT p.* FROM server_plans p JOIN server_info s ON s.id=p.server_id
+            WHERE p.active=1 AND s.active=1 AND p.id>? ORDER BY p.id LIMIT 200','i',[$cursor]);
+        $plans=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
+        foreach ($plans as $plan) {
+            $cursor=(int)$plan['id'];
+            if (!achbotPromotionTargetAllowed($row,['plan_id'=>$cursor,'server_id'=>(int)$plan['server_id']],$plan,$config)) continue;
+            $routes=array_values(array_intersect($config['routes'],['standard','renew','auto_renew']));
+            if (!$routes) break 2;
+            $days=achbotWholeServiceUnits($plan['days'],achbotServiceDaysMax());
+            $volume=achbotWholeServiceUnits($plan['volume'],achbotServiceVolumeMax(),true);
+            $price=achbotDiscountInteger($plan['price'],0,2147483647);
+            if ($days===null || $volume===null || $price===null) continue;
+            $route=$routes[0];
+            if ($route==='standard' && $volume===0) continue;
+            $base=['price'=>$price,'days'=>$days,'volume'=>$volume];
+            try {$v=achbotPromotionBenefits($base,$effects,achbotServiceDaysMax(),achbotServiceVolumeMax());}
+            catch (DomainException $e) {continue;}
+            if ($v['saving']===0 && $v['bonus_days']===0 && $v['bonus_volume']===0) continue;
+            return achbotMessageHtml('payment.promotions.plan_sample',[
+                'route'=>$route,'plan'=>'#'.$cursor.' '.$plan['title'],'base'=>number_format($base['price']),
+                'final'=>number_format($v['price']),'volume'=>$base['volume'].' → '.$v['volume'],
+                'days'=>$base['days'].' → '.$v['days']]);
+        }
+    } while (count($plans)===200);
+    // Custom quantities and Native-dependent add-on offers vary with the
+    // actual order. A labelled arithmetic example must never masquerade
+    // as an applicable catalogue price or a provider grant guarantee.
+    $route=$config['routes'][0];
+    $base=['price'=>max(100000,$terms['min']),'days'=>$route==='volume'?0:30,'volume'=>$route==='day'?0:10];
     try {$v=achbotPromotionBenefits($base,$effects,achbotServiceDaysMax(),achbotServiceVolumeMax());}
     catch (DomainException $e) {return achbotMessage('payment.promotions.sample_unavailable');}
     return achbotMessageHtml('payment.promotions.sample',[
@@ -295,7 +327,7 @@ function achbotPromotionPreviewDraft(mysqli $db,array $draft,int $now): string {
     $aud=achbotPromotionAudienceDefinition($db,$row,$config,$now);
     if ($aud===null) throw new DomainException('promotion_group_unavailable');
     return achbotPromotionDraftSummary($draft)."\n\n".achbotMessageHtml('payment.promotions.estimate',[
-        'count'=>number_format(achbotAudienceCount($db,$aud['definition'],$now))])."\n\n".achbotPromotionSample($row,$config).
+        'count'=>number_format(achbotAudienceCount($db,$aud['definition'],$now))])."\n\n".achbotPromotionSample($db,$row,$config,$now).
         ($draft['mode']==='coupon'?"\n".achbotMessage('payment.promotions.coupon_scope_note'):'');
 }
 

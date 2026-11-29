@@ -346,6 +346,11 @@ REQUIRED_SCENARIOS = {
         "campaign_last_slot_concurrent_hold_and_pause_preserves_issued",
         "campaign_priority_schedule_capacity_scope_and_no_silent_reprice",
         "campaign_full_saving_zero_money_commercial_order",
+        "campaign_actual_report_filters",
+        "campaign_custom_agent_price_stage_and_route_exclusion",
+        "campaign_search_literal_term_and_current_editor",
+        "campaign_full_refund_restores_both_rules_and_remaining_edit",
+        "campaign_segment_revision_resume_end_archive_and_original_expiry",
     ),
     "current_audience_promotions": (
         "individual_locked_and_set_selection_same_facts_and_keyset",

@@ -325,6 +325,20 @@
       "before": null,
       "after": "متوقف"
     },
+    "payment.promotions.plan_sample": {
+      "before": null,
+      "after": {
+        "text": "نمونه پلن {plan} (مسیر {route}، یک سفارش عادی):\nقیمت: {base} → {final} تومان\nحجم: {volume} گیگابایت\nزمان: {days} روز\nشرایط مشتری و ظرفیت در سفارش واقعی بررسی می‌شوند.",
+        "parameters": [
+          "route",
+          "plan",
+          "base",
+          "final",
+          "volume",
+          "days"
+        ]
+      }
+    },
     "payment.promotions.plans": {
       "before": null,
       "after": "پلن‌ها"
@@ -344,7 +358,7 @@
     "payment.promotions.report": {
       "before": null,
       "after": {
-        "text": "📊 گزارش قانون {name}\nسهمیه قابل رزرو: {available}\nرزرو فعال: {held} | مصرف جاری: {consumed}\nآزادشده: {released} | بازگردانده‌شده: {restored}\nسفارش تأمین‌وجه‌شده: {funded} | مشتری یکتا: {unique}\nعملیات تکمیل‌شده: {completed}\nتحویل محلی ثبت‌شده: {recorded} | تأیید ارسال: {acknowledged}\nمبلغ پایه مرحله قانون: {base} تومان\nتخفیف ثبت‌شده: {saving} تومان\nمبلغ پرداختی سفارش‌ها: {paid} تومان\nبازپرداخت: {refunded} تومان | خالص: {net} تومان\nهدیه تعهدشده حجم: {volume} گیگابایت | زمان: {days} روز\nهدیه تحویل محلی: {recorded_volume} گیگابایت | {recorded_days} روز\nسوابق نیازمند بررسی: {unknown}\nگزارش هر قانون مستقل است؛ سفارش دارای دو قانون را در جمع گزارش‌ها دوباره نشمارید. تحویل محلی، وضعیت زنده پنل نیست.",
+        "text": "📊 گزارش قانون {name}\nسهمیه قابل رزرو: {available}\nرزرو فعال: {held} | مصرف جاری: {consumed}\nآزادشده: {released} | بازگردانده‌شده: {restored}\nسفارش تأمین‌وجه‌شده: {funded} | مشتری یکتا: {unique}\nعملیات تکمیل‌شده: {completed}\nتحویل محلی ثبت‌شده: {recorded} | تأیید ارسال: {acknowledged}\nمبلغ پایه مرحله قانون: {base} تومان\nتخفیف ثبت‌شده: {saving} تومان\nمبلغ پرداختی سفارش‌ها: {paid} تومان\nبازپرداخت: {refunded} تومان | خالص: {net} تومان\nهدیه تعهدشده حجم: {volume} گیگابایت | زمان: {days} روز\nهدیه تحویل محلی: {recorded_volume} گیگابایت | {recorded_days} روز\nسوابق نیازمند بررسی: {unknown}\nگزارش هر قانون مستقل است؛ سفارش دارای دو قانون را در جمع گزارش‌ها دوباره نشمارید. فقط سوابق مرتبط با عملیات در این گزارش آمده‌اند. تحویل محلی، وضعیت زنده پنل نیست.",
         "parameters": [
           "name",
           "available",
@@ -427,9 +441,30 @@
     "payment.promotions.scope_examples": {
       "before": null,
       "after": {
-        "text": "نمونه شناسه‌های فعال (۲۰ مورد نخست):\n{items}",
+        "text": "نمونه شناسه‌های فعال (۲۰ مورد نخست؛ هر شناسه معتبر دیگری نیز قابل ورود است):\n{items}",
         "parameters": [
           "items"
+        ]
+      }
+    },
+    "payment.promotions.search": {
+      "before": null,
+      "after": "🔎 جستجو"
+    },
+    "payment.promotions.search_prompt": {
+      "before": null,
+      "after": "نام یا بخشی از نام را وارد کنید."
+    },
+    "payment.promotions.search_reset": {
+      "before": null,
+      "after": "نمایش همه"
+    },
+    "payment.promotions.search_results": {
+      "before": null,
+      "after": {
+        "text": "نتیجه جستجو: {query}",
+        "parameters": [
+          "query"
         ]
       }
     },

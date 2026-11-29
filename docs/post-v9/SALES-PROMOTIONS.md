@@ -1,0 +1,125 @@
+# Sales promotions and customer groups
+
+The current source extends the existing discount and Wallet-first contracts
+([product specification](../PROJECT-SPEC.md), #252 and #236). Use the
+administrative hub «تخفیف‌ها و کمپین‌های فروش» with coupons, campaigns,
+customer groups and reports. Authorized operators create a campaign as a
+disabled draft, edit and preview its policy, then explicitly enable it.
+An active or scheduled campaign can be paused, resumed within its existing
+window, ended permanently and archived. Archive retains rule identities,
+original operations, reservations and adjustment evidence. Editing or
+pausing is never a modification of an issued invoice or funded service.
+
+## Configure a campaign
+
+- Title, start and end are independent. Enter `now` or a Gregorian date
+  `YYYY-MM-DD HH:MM` in Asia/Tehran; end accepts an exact date, a duration
+  from start such as `10h` or `3d`, or `none` for no end. Schedule instants
+  are epoch seconds; eligibility is start-inclusive, end-exclusive, without
+  relying on Cron.
+- Monetary benefit: enter e.g. `20%` or `50000` Toman, optional minimum and
+  monetary cap; zero means no configured effect or cap. Additional whole
+  GB/days: `+10`, `50%` (extra), `2x` (total multiplier), optional
+  space-separated cap on the extra units (e.g. `50% 20`). Fractional
+  results round downward. Unsupported or overflowing grants are ineligible;
+  unlimited dimensions are not converted to finite allowances.
+- Routes: `standard`, `custom`, `renew`, `volume`, `day`, `auto_renew`
+  (campaign only); comma/space separated or `all`. Standard covers
+  ordinary and representative single/bulk buys. Volume add-ons may grant
+  volume only, day add-ons may grant days only; price benefits may apply
+  to either. An incompatible route/benefit combination cannot be saved.
+- Higher priority wins; smaller rule ID breaks ties. Exhausted or
+  ineligible candidates are skipped when creating a draft. One original
+  checkout consumes one use, including bulk. Remaining and per-user
+  limits accept -1 for unlimited or nonnegative counts. Price caps apply
+  to the entire checkout; bonuses are per acquired subscription.
+- Scope: use valid server/category/plan/segment IDs separated by commas,
+  or `all`. Dimensions combine with AND, values inside each list with OR.
+  Categories are exact. Named segment definitions and any inline condition
+  must both match. Scope examples in the editor show the first 20
+  available IDs, not a selection limit. Current target and group identities
+  are checked during authoring and admission.
+- Combination defaults off. Both the selected automatic campaign and
+  entered coupon must permit stacking. Existing coupons retain their
+  monetary rules and original standard/custom/renew routes until edited;
+  use advanced targeting to enable other routes. Coupon auto-renewal and
+  coupon unit benefits are not part of this contract.
+
+The preview includes the definition and estimated current audience.
+Where an applicable configured catalogue plan is available, it displays a
+one-item non-agent sample; for custom/add-on or absent compatible plan,
+it uses a clearly labelled arithmetic example. A preview is not a promise
+of individual eligibility, Native availability, capacity or delivery.
+Actual checkout calculates the base/agency amount, campaign savings and
+effective units, then any allowed coupon. The displayed quote is sealed
+and revalidated at first admission. No silent substitution or repricing.
+A zero-price legitimate commercial confirmation does not create a fake
+debit. Wallet recharge, trials, manual grants and unrelated operations
+are not automatically promoted.
+
+## Build reusable audiences
+
+Create a named group with a typed definition; the guided Telegram field
+editor accepts one condition per line. `ALL` / `ANY` start a group and
+`END` closes it. Top-level conditions default to AND. Examples:
+
+    ALL
+    age >= 30
+    buy >= 1
+    buy = 0 45
+    ANY
+    subscription valid
+    wallet >= 100000
+    END
+    END
+
+Available facts include everyone/agents/non_agents, explicit Telegram user
+IDs, completed buy/renew/volume/time counts, top-up history, net service
+spend, Wallet, registration age, trial evidence, abandoned purchases,
+referrals and local subscription states. Optional days after a
+history/spend condition define a rolling time window. The in-bot prompt
+lists the accepted syntax, status values and scope options. Unknown
+evidence is not a proven zero. A locally date/status-valid subscription
+is not a live provider-quota claim. Saved definitions have content-bound
+revisions and stale edits are rejected. Existing audience meanings in
+coupons, gateway eligibility and broadcasts are preserved.
+
+Existing broadcast administration accepts the saved group. Preview and
+explicit confirmation freeze the recipient identities for that job.
+Definition edits or changing membership do not alter that frozen set;
+dispatch rechecks operator authorization, recipient identity and current
+moderation. Existing cursor/ACK recovery governs actual sends. No campaign
+activation automatically sends marketing.
+
+## Reports and operational boundaries
+
+Search campaign/group/report lists by literal name. Per-rule report
+filters accept e.g. `last=30 route=standard server=2 plan=7` in any
+combination, or `all`. The time filter concerns reservation time. Current
+available capacity always refers to the whole rule. Reports use the
+original redemption journal, sealed service quote, matching debit/refund
+ledger entries and local delivery/ACK evidence. Held, consumed, released,
+restored, funded, completed, unique customer, recorded service and
+acknowledged counts have distinct meanings. Historical coupon use arrays
+are allowance baseline evidence, not attributed sales. Do not sum the
+full order amounts across stacked rules; the same sale can appear in both
+per-rule reports. Local delivery is not a current remote entitlement
+check. Inconsistent evidence is counted separately. Do not infer causal
+marketing uplift from the estimate or Telegram acknowledgements.
+
+An issued original service can fund/recover after a campaign is paused or
+archived. Definitive nonfunding releases a hold; verified full refund with
+no retained service/no Native effect restores consumed capacity. Partial
+or uncertain outcomes do not restore it.
+
+## Upgrade and validation
+
+The consolidated fresh schema is canonical. Existing v0.12.7 instances
+require the separately approved additive transition printed by
+`python3 tools/promotion_252_schema_plan.py`. It does not connect to or
+modify any database. Follow [storage hygiene](CURRENT-STORAGE-HYGIENE.md)
+and exact installed readiness/backup/restore proof. Do not install this
+candidate or execute DDL without explicit Owner authorization.
+The disposable PHP/MariaDB/loopback-provider suites test the original
+command path, policy and delivery; [CI](CI-VALIDATION.md) and independent
+review remain mandatory before integration.

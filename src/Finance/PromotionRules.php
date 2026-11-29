@@ -112,12 +112,12 @@ function achbotPromotionEvaluateLocked(mysqli $db,array $rule,int $uid,array $q,
     if ($terms===null || !achbotPromotionRuleActive($rule,$terms,$now)) return null;
     $config=$terms['config']??['routes'=>['standard','custom','renew'],'stack'=>false];
     $route=achbotPromotionRoute($q,$automatic);
-    $segments=achbotPromotionAudienceLocked($db,$rule,$config,$uid,$now);
-    if ($segments===null) {$reason='discount_not_for_user';return null;}
     if (!in_array($route,$config['routes'],true) || !achbotPromotionTargetAllowed($rule,$q,$plan,$config)) {
         $reason='discount_not_for_service';return null;
     }
     if ($q['price']<$terms['min']) {$reason='discount_min_price';return null;}
+    $segments=achbotPromotionAudienceLocked($db,$rule,$config,$uid,$now);
+    if ($segments===null) {$reason='discount_not_for_user';return null;}
     if (($capacity=achbotDiscountCapacityLocked($db,$rule,$uid))!==null) {$reason=$capacity;return null;}
     $mode=$rule['rule_mode']??'coupon';
     if ($mode==='coupon') {
@@ -141,12 +141,19 @@ function achbotPromotionEvaluateLocked(mysqli $db,array $rule,int $uid,array $q,
  * fields. Lock in ID order (same order as multi-rule hold/consume), then
  * evaluate in explicit priority order. No arbitrary count limit. */
 function achbotPromotionChooseLocked(mysqli $db,int $uid,array $q,array $plan,int $now,bool $automatic=false): ?array {
-    $s=achbotProviderStatement($db,"SELECT id FROM discounts WHERE rule_mode='campaign' AND is_active=1
+    $s=achbotProviderStatement($db,"SELECT * FROM discounts WHERE rule_mode='campaign' AND is_active=1
         AND archived_at IS NULL AND ended_at IS NULL AND starts_at<=? AND (ends_at IS NULL OR ends_at>?) ORDER BY id",'ii',[$now,$now]);
-    $ids=$s->get_result()->fetch_all(MYSQLI_ASSOC);$s->close();
-    $rules=[];
-    foreach ($ids as $id) {
-        $r=achbotProviderRow($db,"SELECT * FROM discounts WHERE id=? AND rule_mode='campaign' FOR UPDATE",'i',[(int)$id['id']]);
+    $candidates=$s->get_result()->fetch_all(MYSQLI_ASSOC);$s->close();
+    $rules=[];$route=achbotPromotionRoute($q,$automatic);
+    // Narrow by the source-owned commercial route/target before acquiring
+    // rule locks. The locked evaluation still checks the current policy,
+    // audience, exact units and capacity; no customer predicate is cached.
+    foreach ($candidates as $candidate) {
+        $terms=achbotPromotionTerms($candidate,$now);
+        if ($terms===null || $q['price']<$terms['min'] ||
+            !in_array($route,$terms['config']['routes'],true) ||
+            !achbotPromotionTargetAllowed($candidate,$q,$plan,$terms['config'])) continue;
+        $r=achbotProviderRow($db,"SELECT * FROM discounts WHERE id=? AND rule_mode='campaign' FOR UPDATE",'i',[(int)$candidate['id']]);
         if ($r) $rules[]=$r;
     }
     usort($rules,static fn($a,$b)=>((int)$b['priority']<=>(int)$a['priority'])?:((int)$a['id']<=>(int)$b['id']));

@@ -113,6 +113,19 @@ authentic funds/evidence or treating a migrated PasarGuard account as retired.
   only with affirmative evidence of no delivered service or Native effect.
   Partial/uncertain outcomes do not restore quota. Historical unlinked
   usage is retained as an allowance baseline, not counted as verified sales.
+- Sales promotions share the original discount rule identity, allowance
+  journal and Wallet-first command. One automatic campaign is selected by
+  priority (ascending ID breaks ties) after agency pricing; the optional
+  coupon is applied to the campaign-adjusted price only if both policies
+  allow combination. New draft admission verifies the pinned rule and
+  named-group revisions, current target, audience, time and capacity; it
+  never silently substitutes another campaign. Issued work retains its
+  original sealed terms. Price caps are per checkout, quota uses are per
+  original operation, and extra whole GB/days are per purchased item.
+  Automatic renewal is explicitly selected; add-ons can benefit only
+  their purchased dimension. Free trials, top-ups and noncommercial
+  provisioning are not campaign sales. A campaign cannot activate a
+  broadcast. See [sales promotion administration](post-v9/SALES-PROMOTIONS.md).
 - Customer audience facts are shared by coupon, payment-method and broadcast
   eligibility. A stored order and a locally date/status-valid subscription
   remain different predicates; neither claims a live Native quota check.

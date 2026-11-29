@@ -72,8 +72,10 @@ identity remain unchanged. Financial reporting follows durable funding,
 not entry of the coupon.
 
 The archived discount list has one Back to the active list; the active
-list links to the archive and has one Back to the admin panel. Removing
-a coupon edits the exact owned current selector (body and controls).
+list links to the archive and has one Back to the shared sales-promotion
+hub. A successful typed coupon entry retires exact obsolete unadmitted
+selectors before publishing one replacement below the success notice.
+Removing a coupon edits the exact owned current selector (body and controls).
 Only definite loss of every eligible registered edit target permits a new
 card. A lost preferred target is replaced by another exact registered
 selector before any send. Unknown edit/delete acknowledgements and rate

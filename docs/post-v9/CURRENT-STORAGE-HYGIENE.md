@@ -178,14 +178,19 @@ See [CI validation](CI-VALIDATION.md) and
 [Wallet-first architecture](WALLET-FIRST-ARCHITECTURE.md).
 
 
-## Saved segment and confirmed audience foundation (#252)
+## Sales promotion rules, saved segments and confirmed audiences (#252)
 
 The additive plan in `python3 tools/promotion_252_schema_plan.py` is
 generated from current canonical schema declarations. It adds
-`customer_segments`, the audience snapshot fields on `send_list`, and
+`customer_segments`, campaign/schedule/scope fields and an active-rule
+index on the existing `discounts` table, audience snapshot fields on
+`send_list`, and
 `broadcast_recipients` with unique job/recipient identity. It never
 connects to a database. Existing v0.12.7 coupon rules, usage journals and
-broadcast payloads remain intact. Existing jobs have no invented audience
+broadcast payloads remain intact. Existing rules default to coupon mode
+with their original commercial routes and no campaign stacking; the
+existing redemption and allowance-adjustment journals remain authoritative.
+Existing jobs have no invented audience
 snapshot: retain their original cursor and admission semantics, without
 replaying a recipient. New confirmations pin the actual definition and
 recipient set. The fresh-schema test rehearses the additive change on
