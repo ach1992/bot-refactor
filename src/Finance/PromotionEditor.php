@@ -278,10 +278,12 @@ function achbotPromotionSample(mysqli $db,array $row,array $config,int $now): st
     // Find a real enabled catalogue plan compatible with the configured
     // scope; this is a non-agent, one-item example, not an issued quote.
     // Do not make remote calls or claim eligibility for a specific user.
+    require_once __DIR__.'/../Panel/ProviderRuntime.php';
     $cursor=0;
     do {
-        $q=achbotProviderStatement($db,'SELECT p.* FROM server_plans p JOIN server_info s ON s.id=p.server_id
-            WHERE p.active=1 AND s.active=1 AND p.id>? ORDER BY p.id LIMIT 200','i',[$cursor]);
+        $q=achbotProviderStatement($db,'SELECT p.*,s.ucount AS capacity FROM server_plans p JOIN server_info s ON s.id=p.server_id
+            JOIN server_categories c ON c.id=p.catid
+            WHERE p.active=1 AND p.price>0 AND s.active=1 AND c.active=1 AND c.parent=0 AND p.id>? ORDER BY p.id LIMIT 200','i',[$cursor]);
         $plans=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
         foreach ($plans as $plan) {
             $cursor=(int)$plan['id'];
@@ -292,8 +294,15 @@ function achbotPromotionSample(mysqli $db,array $row,array $config,int $now): st
             $volume=achbotWholeServiceUnits($plan['volume'],achbotServiceVolumeMax(),true);
             $price=achbotDiscountInteger($plan['price'],0,2147483647);
             if ($days===null || $volume===null || $price===null) continue;
-            $route=$routes[0];
-            if ($route==='standard' && $volume===0) continue;
+            $route=null;
+            foreach ($routes as $candidate) {
+                $standard=$candidate==='standard';
+                if (($standard && ($volume===0 || (int)$plan['capacity']<=0)) ||
+                    !achbotServerCommerceAvailable($db,(int)$plan['server_id'],$standard) ||
+                    !achbotSupportsPlan($db,$cursor,(int)$plan['server_id'])) continue;
+                $route=$candidate;break;
+            }
+            if ($route===null) continue;
             $base=['price'=>$price,'days'=>$days,'volume'=>$volume];
             try {$v=achbotPromotionBenefits($base,$effects,achbotServiceDaysMax(),achbotServiceVolumeMax());}
             catch (DomainException $e) {continue;}
@@ -322,12 +331,17 @@ function achbotPromotionPreviewDraft(mysqli $db,array $draft,int $now): string {
     }
     $current=$draft['id']===null?null:achbotPromotionAdminRule($db,$draft['id'],$draft['mode']);
     $row=achbotPromotionAdminValidationRow($draft,$current);
-    if (achbotPromotionTerms($row,$now)===null) throw new DomainException('promotion_policy_invalid');
-    $config=achbotPromotionRuleConfig($row,$now);achbotPromotionAdminTargets($db,$config,false);
-    $aud=achbotPromotionAudienceDefinition($db,$row,$config,$now);
-    if ($aud===null) throw new DomainException('promotion_group_unavailable');
+    $preview=achbotPromotionAdminPreview($db,$row,$now);
+    if ($preview===null) throw new DomainException('promotion_group_unavailable');
+    return achbotPromotionCapturedPreviewText($db,$draft,$row,$preview,$now);
+}
+
+/** Both the rendered count and the enable token originate in the one
+ * captured policy. Rendering never resolves named groups a second time. */
+function achbotPromotionCapturedPreviewText(mysqli $db,array $draft,array $row,array $preview,int $now): string {
+    achbotPromotionAdminTargets($db,$preview['config'],false);
     return achbotPromotionDraftSummary($draft)."\n\n".achbotMessageHtml('payment.promotions.estimate',[
-        'count'=>number_format(achbotAudienceCount($db,$aud['definition'],$now))])."\n\n".achbotPromotionSample($db,$row,$config,$now).
+        'count'=>number_format($preview['count'])])."\n\n".achbotPromotionSample($db,$row,$preview['config'],$now).
         ($draft['mode']==='coupon'?"\n".achbotMessage('payment.promotions.coupon_scope_note'):'');
 }
 
@@ -344,6 +358,8 @@ function achbotPromotionInputReportFilter(string $input,int $now): array {
             $out['since']=max(0,$now-$days*86400);
         } elseif (in_array($k,['server','plan'],true) && !isset($out[$k])) $out[$k]=achbotPromotionInputInt($v,1);
         elseif ($k==='route' && !isset($out[$k]) && in_array($v,achbotPromotionRoutes(),true)) $out[$k]=$v;
+        elseif ($k==='audience' && !isset($out[$k]))
+            $out[$k]=in_array($v,achbotPromotionReportAudienceFilters(),true)?$v:achbotPromotionInputInt($v,1);
         else throw new InvalidArgumentException('promotion_report_filter');
     }
     if (!$out) throw new InvalidArgumentException('promotion_report_filter');

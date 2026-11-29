@@ -67,3 +67,28 @@ function achbotCustomRatesAreZero(array $owner,array $states,int $planId,int $se
     }
     return true;
 }
+
+/** Standard commercial pricing applies agency rounding to the whole
+ * checkout, not to each item. Primary-admin free purchases stay explicit. */
+function achbotStandardPurchasePrice(array $user,array $state,int $planId,int $serverId,
+    int $cataloguePrice,int $quantity,int $actor,int $primary): ?int {
+    if ($cataloguePrice<=0 || $quantity<=0 || $quantity>intdiv(PHP_INT_MAX,$cataloguePrice)) return null;
+    [$price]=achbotAgencyPrice($user,$state,$planId,$serverId,$cataloguePrice*$quantity);
+    if ($primary>0 && $actor===$primary) $price=0;
+    return $price<=2147483647?$price:null;
+}
+
+/** Custom pricing rounds each configured per-unit rate before multiplying.
+ * Preserve the route's independent GB/day arithmetic and persisted domain. */
+function achbotCustomPurchasePrice(array $user,array $state,int $planId,int $serverId,int $volume,int $days): ?int {
+    if ($volume<=0 || $days<=0) return null;
+    $rates=[];
+    foreach (['gbPrice','dayPrice'] as $key) {
+        $rate=filter_var($state[$key]??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
+        if ($rate===false) return null;
+        $rates[]=achbotAgencyPrice($user,$state,$planId,$serverId,$rate)[0];
+    }
+    [$gb,$day]=$rates;
+    if ($gb>intdiv(2147483647,$volume) || $day>intdiv(2147483647-$volume*$gb,$days)) return null;
+    return $volume*$gb+$days*$day;
+}

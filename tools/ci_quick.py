@@ -164,6 +164,7 @@ REQUIRED_CURRENT_CASES = {
     "wallet_first_service_execution": (
         "campaign_bulk_native_entitlements_once_and_pinned_after_pause",
         "campaign_manual_renewal_and_addons_native_units",
+        "promotion_managed_current_base_price_before_admission",
         "campaign_auto_renewal_uses_same_funding_and_native_pipeline",
         'discount_terminal_report_before_first_send',
         'discount_report_funded_completion_delivery_same_message_retry',
@@ -351,6 +352,10 @@ REQUIRED_SCENARIOS = {
         "campaign_search_literal_term_and_current_editor",
         "campaign_full_refund_restores_both_rules_and_remaining_edit",
         "campaign_segment_revision_resume_end_archive_and_original_expiry",
+        "promotion_first_admission_rechecks_standard_agency_bulk_custom_and_methods",
+        "promotion_preview_revision_race_and_trial_only_fallback",
+        "promotion_original_audience_attribution_overlap_history_limits_and_actual_report",
+        "abandoned_purchase_original_terminal_nonfunding_and_shared_membership",
     ),
     "current_audience_promotions": (
         "individual_locked_and_set_selection_same_facts_and_keyset",

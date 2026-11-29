@@ -3392,6 +3392,16 @@ DELIMITER ;
                         assert r['messages'],r
                         h,pid,price=sql("SELECT hash_id,id,price FROM pays WHERE user_id=9002 ORDER BY id DESC LIMIT 1").split('\t')
                         assert price=='80',(route,r)
+                        # The actual managed quote must refuse a changed
+                        # commercial price before any original is admitted.
+                        table={'renew':'server_plans','day':'increase_day','volume':'increase_plan'}[route]
+                        offer=7 if route=='renew' else int(callback.rsplit('_',1)[1])
+                        before=sql(f"SELECT CONCAT((SELECT COUNT(*) FROM service_operations),':',(SELECT COUNT(*) FROM wallet_entries),':',(SELECT COUNT(*) FROM discount_redemptions),':',(SELECT COUNT(*) FROM payment_attempts),':',(SELECT COUNT(*) FROM service_effects))")
+                        sql(f"UPDATE {table} SET price=200 WHERE id={offer}")
+                        assert php(mode,'checkout_wallet',hash=h,actor=9002,expect_error='discount_quote_changed')
+                        assert sql("SELECT CONCAT((SELECT COUNT(*) FROM service_operations),':',(SELECT COUNT(*) FROM wallet_entries),':',(SELECT COUNT(*) FROM discount_redemptions),':',(SELECT COUNT(*) FROM payment_attempts),':',(SELECT COUNT(*) FROM service_effects))")==before
+                        assert sql(f"SELECT price FROM pays WHERE id={pid}")=='80'
+                        sql(f"UPDATE {table} SET price=100 WHERE id={offer}")
                         op=php(mode,'checkout_wallet',hash=h,actor=9002)['operation']
                         q=promo_quote(op)
                         expected={'renew':(3,33),'day':(0,99),'volume':(100,0)}[route]
@@ -3402,6 +3412,7 @@ DELIMITER ;
                         else:assert promo_epoch(native(target)['expire'])==expiry+99*86400,(expiry,native(target)['expire'])
                         assert php(mode,'checkout_wallet',hash=h,actor=9002)['status']=='already_funded'
                     cases.append(mode+'_campaign_manual_renewal_and_addons_native_units')
+                    cases.append(mode+'_promotion_managed_current_base_price_before_admission')
                     rid=promo_rule('auto',['auto_renew'],{'volume':{'kind':'fixed','value':2},'days':{'kind':'fixed','value':4}})
                     sql(f"UPDATE orders_list SET notif=1,autoRenew='on' WHERE id={target}")
                     native(target)['used_traffic']=native(target)['data_limit']

@@ -65,8 +65,9 @@ function achbotPromotionDetailView(mysqli $db,string $mode,int $id): array {
         if (!in_array($status,['ended','archived'],true)) {
             try {
                 $draft=achbotPromotionAdminDraft($r,'campaign',$now);
-                $body.="\n\n".achbotPromotionPreviewDraft($db,$draft,$now);
                 $preview=achbotPromotionAdminPreview($db,$r,$now);
+                if ($preview===null) throw new DomainException('promotion_group_unavailable');
+                $body.="\n\n".achbotPromotionCapturedPreviewText($db,$draft,$r,$preview,$now);
                 if ($preview && !(int)$r['is_active'])
                     $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.enable'),'promoState_enable_'.$id.'_'.$preview['token'])];
             } catch (DomainException|InvalidArgumentException|JsonException $e) {
@@ -87,7 +88,7 @@ function achbotPromotionDetailView(mysqli $db,string $mode,int $id): array {
 function achbotPromotionReportView(mysqli $db,int $id,array $filter=[]): array {
     $r=achbotProviderRow($db,'SELECT title,hash_id FROM discounts WHERE id=?','i',[$id]);if (!$r) throw new DomainException('promotion_missing');
     $v=achbotPromotionReport($db,$id,...$filter);$args=['name'=>$r['title']??$r['hash_id']];
-    foreach ($v as $key=>$value) if ($key!=='remaining') $args[$key]=$value===-1?achbotMessage('payment.promotions.none'):number_format($value);
+    foreach ($v as $key=>$value) $args[$key]=$value===-1?achbotMessage('payment.promotions.none'):number_format($value);
     return [achbotMessageHtml('payment.promotions.report',$args).($filter?"\n\n".achbotMessageHtml('payment.promotions.report_filter_active',['filter'=>implode(', ',array_map(static fn($k,$v)=>$k.'='.$v,array_keys($filter),array_values($filter))) ]):''),achbotPromotionKeyboard([
         [achbotPromotionButton(achbotMessage('payment.promotions.report_filter'),'promoReportFilter_'.$id),
          achbotPromotionButton(achbotMessage('payment.promotions.report_reset'),'promoReport_'.$id)],

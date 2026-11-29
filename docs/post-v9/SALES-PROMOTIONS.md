@@ -45,14 +45,19 @@ pausing is never a modification of an issued invoice or funded service.
   use advanced targeting to enable other routes. Coupon auto-renewal and
   coupon unit benefits are not part of this contract.
 
-The preview includes the definition and estimated current audience.
-Where an applicable configured catalogue plan is available, it displays a
+The preview captures the definition and named-segment revisions once for
+its estimated audience and activation token. Activation revalidates those
+revisions; membership may change without changing the definition.
+Where an applicable paid commercial catalogue plan is available, it displays a
 one-item non-agent sample; for custom/add-on or absent compatible plan,
 it uses a clearly labelled arithmetic example. A preview is not a promise
 of individual eligibility, Native availability, capacity or delivery.
 Actual checkout calculates the base/agency amount, campaign savings and
 effective units, then any allowed coupon. The displayed quote is sealed
-and revalidated at first admission. No silent substitution or repricing.
+and revalidated at first admission, including the current effective base
+amount calculated by the same standard/custom/agency/managed pricing policy
+and current scope, rule revisions, audience, time and capacity. A changed
+amount denies admission; no silent substitution or repricing.
 A zero-price legitimate commercial confirmation does not create a fake
 debit. Wallet recharge, trials, manual grants and unrelated operations
 are not automatically promoted.
@@ -82,7 +87,11 @@ lists the accepted syntax, status values and scope options. Unknown
 evidence is not a proven zero. A locally date/status-valid subscription
 is not a live provider-quota claim. Saved definitions have content-bound
 revisions and stale edits are rejected. Existing audience meanings in
-coupons, gateway eligibility and broadcasts are preserved.
+coupons, gateway eligibility and broadcasts are preserved. Abandoned
+purchase includes expired or explicitly cancelled unadmitted drafts and
+issued original commercial buys conclusively closed without funding or
+service effects. Waiting, uncertain, funded or delivered originals are not
+abandoned. The same predicate serves individual and set-based selection.
 
 Existing broadcast administration accepts the saved group. Preview and
 explicit confirmation freeze the recipient identities for that job.
@@ -94,9 +103,14 @@ activation automatically sends marketing.
 ## Reports and operational boundaries
 
 Search campaign/group/report lists by literal name. Per-rule report
-filters accept e.g. `last=30 route=standard server=2 plan=7` in any
-combination, or `all`. The time filter concerns reservation time. Current
-available capacity always refers to the whole rule. Reports use the
+filters accept e.g. `last=30 route=standard server=2 plan=7 audience=12`
+in any combination, or `all`. The time filter concerns reservation time.
+Audience attribution uses the exact matching segment IDs and revisions
+sealed at first admission, not present membership or all configured groups.
+Use `audience=unknown` for older unattributed originals, or the supported
+classification/inline/unsegmented filter. An original may match multiple
+segments. Current remaining allowance, per-user limit and available
+capacity refer to the whole rule, not the filtered set. Reports use the
 original redemption journal, sealed service quote, matching debit/refund
 ledger entries and local delivery/ACK evidence. Held, consumed, released,
 restored, funded, completed, unique customer, recorded service and

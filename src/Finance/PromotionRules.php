@@ -85,6 +85,7 @@ function achbotPromotionAudienceDefinition(mysqli $db,array $rule,array $config,
         try {$parts[]=achbotAudienceCategory($mode);} catch (InvalidArgumentException $e) {return null;}
     }
     if (isset($config['audience'])) $parts[]=$config['audience'];
+    $required=$parts?['kind'=>'all','conditions'=>$parts]:['kind'=>'everyone'];
     $snapshots=[];
     if (isset($config['segments'])) {
         $ids=$config['segments'];sort($ids,SORT_NUMERIC);$groups=[];
@@ -95,18 +96,30 @@ function achbotPromotionAudienceDefinition(mysqli $db,array $rule,array $config,
         }
         $parts[]=['kind'=>'any','conditions'=>$groups];
     }
-    return ['definition'=>$parts?['kind'=>'all','conditions'=>$parts]:['kind'=>'everyone'],'segments'=>$snapshots];
+    return ['definition'=>$parts?['kind'=>'all','conditions'=>$parts]:['kind'=>'everyone'],'segments'=>$snapshots,'required'=>$required];
 }
 
-/** Match exactly the same combined definition that the preview counts. */
-function achbotPromotionAudienceLocked(mysqli $db,array $rule,array $config,int $uid,int $now): ?array {
+/** Evaluate the required AND policy and the named OR group using the
+ * captured revisions. At admission evaluate every group, not just the
+ * first positive match; this evidence belongs to the original operation. */
+function achbotPromotionAudienceLocked(mysqli $db,array $rule,array $config,int $uid,int $now,?array &$attribution=null,bool $capture=false): ?array {
     $policy=achbotPromotionAudienceDefinition($db,$rule,$config,$now,true);
-    if ($policy===null || !achbotAudienceMatches($db,$uid,$policy['definition'],$now,true)) return null;
+    if ($policy===null) return null;
+    if (!$capture)
+        return achbotAudienceMatches($db,$uid,$policy['definition'],$now,true)?$policy['segments']:null;
+    if (!achbotAudienceMatches($db,$uid,$policy['required'],$now,true)) return null;
+    $matched=[];
+    foreach ($policy['segments'] as $segment)
+        if (achbotAudienceMatches($db,$uid,$segment['definition'],$now,true))
+            $matched[]=['id'=>$segment['id'],'revision'=>$segment['revision']];
+    if ($policy['segments'] && !$matched) return null;
+    $attribution=['rule_id'=>(int)$rule['id'],'classification'=>$rule['audience_type']?:'all',
+        'inline'=>isset($config['audience']),'segments'=>$matched];
     return $policy['segments'];
 }
 /** Same rule evaluation for campaign selection and definitive admission.
  * One quote is the base stage, not the mutable displayed final amount. */
-function achbotPromotionEvaluateLocked(mysqli $db,array $rule,int $uid,array $q,array $plan,int $now,bool $automatic=false,?string &$reason=null): ?array {
+function achbotPromotionEvaluateLocked(mysqli $db,array $rule,int $uid,array $q,array $plan,int $now,bool $automatic=false,?string &$reason=null,?array &$attribution=null,bool $capture=false): ?array {
     $reason='discount_not_found';
     $terms=achbotPromotionTerms($rule,$now);
     if ($terms===null || !achbotPromotionRuleActive($rule,$terms,$now)) return null;
@@ -116,7 +129,7 @@ function achbotPromotionEvaluateLocked(mysqli $db,array $rule,int $uid,array $q,
         $reason='discount_not_for_service';return null;
     }
     if ($q['price']<$terms['min']) {$reason='discount_min_price';return null;}
-    $segments=achbotPromotionAudienceLocked($db,$rule,$config,$uid,$now);
+    $segments=achbotPromotionAudienceLocked($db,$rule,$config,$uid,$now,$attribution,$capture);
     if ($segments===null) {$reason='discount_not_for_user';return null;}
     if (($capacity=achbotDiscountCapacityLocked($db,$rule,$uid))!==null) {$reason=$capacity;return null;}
     $mode=$rule['rule_mode']??'coupon';
@@ -199,7 +212,7 @@ function achbotPromotionApplyCampaign(array $q,array $fact): array {
     $q['policy']['campaign']=$f;
     return $q;
 }
-function achbotPromotionRevalidateLocked(mysqli $db,int $uid,array $q,array $plan,bool $automatic=false): array {
+function achbotPromotionRevalidateLocked(mysqli $db,int $uid,array &$q,array $plan,bool $automatic=false): array {
     $facts=achbotDiscountQuoteFacts(['request'=>$q]);
     if (!$facts) return [];
     achbotDiscountRequireStorage($db);
@@ -210,25 +223,28 @@ function achbotPromotionRevalidateLocked(mysqli $db,int $uid,array $q,array $pla
         $rules[$f['id']]=$rule;
     }
     $campaign=$q['policy']['campaign']??null;$coupon=$q['policy']['discounts'][0]??null;
-    $base=$q;
+    $base=$q;$attributions=[];$reason=null;$audience=null;
     if ($campaign!==null) {
         $f=achbotPromotionCampaignFact($campaign);
         if ($q['days']!==$f['days'] || $q['volume']!==$f['volume'])
             throw new DomainException('discount_quote_changed');
         $base['price']=$f['base'];$base['days']=$f['base_days'];$base['volume']=$f['base_volume'];
-        $actual=achbotPromotionEvaluateLocked($db,$rules[$f['id']],$uid,$base,$plan,$now,$automatic);
+        $actual=achbotPromotionEvaluateLocked($db,$rules[$f['id']],$uid,$base,$plan,$now,$automatic,$reason,$audience,true);
         if ($actual!==$f) throw new DomainException('discount_quote_changed');
+        $attributions[]=$audience;
         $base['price']-=$f['saving'];
     } elseif ($coupon!==null) $base['price']=$coupon['base'];
     if ($coupon!==null) {
         if ($automatic || ($rules[$coupon['id']]['rule_mode']??null)!=='coupon' ||
             ($campaign!==null && !achbotPromotionCanStack($campaign,$coupon['terms'])))
             throw new DomainException('discount_quote_changed');
-        $actual=achbotPromotionEvaluateLocked($db,$rules[$coupon['id']],$uid,$base,$plan,$now);
+        $actual=achbotPromotionEvaluateLocked($db,$rules[$coupon['id']],$uid,$base,$plan,$now,false,$reason,$audience,true);
         if ($actual!==$coupon) throw new DomainException('discount_quote_changed');
+        $attributions[]=$audience;
         $base['price']-=$coupon['saving'];
     }
     if ($base['price']!==$q['price']) throw new DomainException('discount_quote_changed');
+    $q['policy']['promotion_audience']=$attributions;
     return $facts;
 }
 

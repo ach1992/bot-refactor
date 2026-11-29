@@ -170,7 +170,7 @@ case 'promotion_admin':
     require $root.'/src/Finance/Routes/PromotionAdministration.php';break;
 case 'promotion_report':
     require_once $root.'/src/Finance/PromotionReports.php';
-    $events[]=['report',achbotPromotionReport($connection,(int)$spec['rule'])];break;
+    $events[]=['report',achbotPromotionReport($connection,(int)$spec['rule'],...($spec['filter']??[]))];break;
 case 'discount_admin':
     require_once $root.'/settings/jdf.php';
     require_once $root.'/src/Finance/Discounts.php';
@@ -645,7 +645,7 @@ def main():
         # the emitted discount button is then consumed by the real route.
         def latest(uid):
             return sql(f'SELECT id,hash_id,price,agent_count FROM pays WHERE user_id={uid} ORDER BY id DESC LIMIT 1').split('\t')
-        def redeem(uid,r,code,mode,back,amount,quantity=1,zero=False,**configuration):
+        def redeem(uid,r,code,mode,back,amount,quantity=1,zero=False,expect_stale=False,**configuration):
             pid,h,oldprice,count=latest(uid)
             assert 'dsc_'+h in callbacks(r),r
             r=run('discount',actor=uid,callback='dsc_'+h)
@@ -668,6 +668,14 @@ def main():
             # An old selector cannot reopen or authorize the changed quote.
             rr=run('discount',actor=uid,callback='dsc_'+old_hash)
             assert rr['user']['step']=='none' and sql(f"SELECT expire_count FROM discounts WHERE hash_id='{code}'")=='2',rr
+            if expect_stale:
+                wallet=sql(f'SELECT wallet FROM users WHERE userid={uid}')
+                before=tuple(sql(f'SELECT COUNT(*) FROM {table}') for table in ('service_operations','wallet_entries','payment_attempts','discount_redemptions','service_effects'))
+                assert run('wallet',actor=uid,hash=h,expect_denied=True)['events'][0]==['denied','discount_quote_changed']
+                assert tuple(sql(f'SELECT COUNT(*) FROM {table}') for table in ('service_operations','wallet_entries','payment_attempts','discount_redemptions','service_effects'))==before
+                assert sql(f'SELECT wallet FROM users WHERE userid={uid}')==wallet
+                assert latest(uid)[1:3]==[h,str(amount)]
+                return r
             funded=run('wallet',actor=uid,hash=h)['events'][0][1]
             assert funded['status']=='funded',funded
             assert sql(f"SELECT expire_count FROM discounts WHERE hash_id='{code}'")=='1'
@@ -683,7 +691,7 @@ def main():
         original=run('standard',callback='selectPlan7_1_none')
         original_id=latest(2001)[0]
         sql('UPDATE server_plans SET price=250 WHERE id=7')
-        redeem(2001,original,'standard','standard','selectCategory1_2_none',80)
+        redeem(2001,original,'standard','standard','selectCategory1_2_none',80,expect_stale=True)
         original_context=json.loads(sql(f"SELECT checkout_draft_context FROM pays WHERE id={original_id}"))
         assert (original_context['days'],original_context['volume'])==(30,2),original_context
         sql('UPDATE server_plans SET days=31,volume=3 WHERE id=7')

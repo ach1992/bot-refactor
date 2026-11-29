@@ -74,19 +74,10 @@ if(($planSelectionCallback ||
 	$call_id = $match[2]; 
     alert(\achbotMessage('legacy_messages.receving_information'));
     $sid=(int)$respd['server_id'];
-    $price=(int)$respd['price'];
-    if (isset($accountCount)) {
-        if ($price<0 || $price>0 && $accountCount>intdiv(PHP_INT_MAX,$price)) {
-            alert(\achbotMessage('legacy_messages.send_only_number')); return;
-        }
-        $price*=$accountCount;
-    }
-     
-    [$price]=achbotAgencyPrice($userInfo,$botState,(int)$id,$sid,$price);
+    $price=achbotStandardPurchasePrice($userInfo,$botState,(int)$id,$sid,(int)$respd['price'],
+        $accountCount??1,(int)$from_id,(int)$admin);
     $agentBought=$match['buyType']!=='none';
-    $price=(int)$price;
-    if ((int)$from_id===(int)$admin) $price=0;
-    if ($price<0 || $price>2147483647) return;
+    if ($price===null) return;
     $hash_id=RandomString();$time=time();
     if (isset($accountCount)) {
         $stmt=$connection->prepare("INSERT INTO pays(hash_id,user_id,type,plan_id,server_id,volume,day,price,request_date,state,agent_bought,agent_count)

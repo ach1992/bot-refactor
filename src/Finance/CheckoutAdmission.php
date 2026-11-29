@@ -206,6 +206,34 @@ function achbotCheckoutZeroAuthorizedLocked(mysqli $db,array $pay,array $context
     throw new DomainException('checkout_zero_unverified');
 }
 
+/** Re-read the original commercial amount for a discounted first
+ * admission. The actual route owns arithmetic; the immutable displayed
+ * quote remains unchanged. Call only with current subject/plan locks. */
+function achbotCheckoutPromotionBaseLocked(mysqli $db,array $pay,array $q,array $plan): void {
+    $uid=(int)$pay['user_id'];$pid=$q['plan_id'];$sid=$q['server_id'];
+    $owner=achbotProviderRow($db,'SELECT is_agent,discount_percent FROM users FORCE INDEX (idx_users_userid_v1) WHERE userid=? FOR UPDATE','i',[$uid]);
+    $states=achbotPayUxCurrentStatesLocked($db);
+    if (!$owner || !$states) throw new DomainException('discount_quote_changed');
+    $context=json_decode((string)$pay['checkout_draft_context'],true,32,JSON_THROW_ON_ERROR);
+    if ($q['kind']==='BUY') {
+        $current=$q['variant']==='standard'?
+            achbotStandardPurchasePrice($owner,$states,$pid,$sid,(int)$plan['price'],$q['quantity'],$uid,(int)($GLOBALS['admin']??0)):
+            achbotCustomPurchasePrice($owner,$states,$pid,$sid,(int)$pay['volume'],(int)$pay['day']);
+    } else {
+        $order=achbotProviderRow($db,'SELECT * FROM orders_list WHERE id=? FOR UPDATE','i',[$q['order_id']]);
+        if (!$order || (int)$order['userid']!==$uid) throw new DomainException('discount_quote_changed');
+        if ($q['kind']==='RENEW') $base=(int)$plan['price'];
+        else {
+            $base=null;
+            if (!achbotAddonCurrentLocked($db,$pay,$order,false,$base) || $base===null)
+                throw new DomainException('discount_quote_changed');
+        }
+        $current=achbotExistingServicePrice($owner,$states,$order,$base);
+    }
+    if ($current===null || $current!==achbotPromotionBasePrice($context,(int)$pay['price']))
+        throw new DomainException('discount_quote_changed');
+}
+
 /** Seal the entitlement and naming policy before the customer sees a standard
  * purchase/renewal quote. NULL is never permission to rebuild a stale quote. */
 function achbotCheckoutSealDraftLocked(mysqli $db,int $id,array $pay,array $display,array $states): void {

@@ -286,7 +286,7 @@ function achbotAddonQuote(array $order,array $context,string $kind,array $offer,
         JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
 }
 /** Local quote and catalog checks: no provider HTTP; safe inside a locked SQL claim. */
-function achbotAddonCurrentLocked(mysqli $db,array $pay,array $order,bool $matchBasePrice=false): bool {
+function achbotAddonCurrentLocked(mysqli $db,array $pay,array $order,bool $matchBasePrice=false,?int &$currentBasePrice=null): bool {
     $type=(string)($pay['type']??'');
     if (preg_match('/^INCREASE_(DAY|VOLUME)_([1-9][0-9]*)_([1-9][0-9]*)$/D',$type,$parts)!==1)
         return false;
@@ -330,10 +330,12 @@ function achbotAddonCurrentLocked(mysqli $db,array $pay,array $order,bool $match
     $offers=achbotAddonCatalog($db,$kind,$context,achbotAddonQuantityRowsLocked($db,$kind,$units));
     if (count($offers)!==1) return false;
     $chosen=$offers[0];
-    return $chosen['id']===$offerId &&
+    $matches=$chosen['id']===$offerId &&
         hash_equals($chosen['scope_hash'],$s['scope_hash']) &&
         $chosen['volume']===$units &&
         (!$matchBasePrice || $chosen['price']===$s['base_price']);
+    if ($matches) $currentBasePrice=$chosen['price'];
+    return $matches;
 }
 /** New draft creation verifies the displayed base price as well as scope.
  * First admission reuses the same locked selection without repricing. */

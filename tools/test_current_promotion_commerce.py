@@ -10,6 +10,65 @@ from concurrent.futures import ThreadPoolExecutor
 import database_fixture as owned
 from test_current_customer_routes import DRIVER
 
+# Test-only seam: commit B using a second SQL session after the actual
+# route has compiled the count from segment revision A.
+DRIVER=DRIVER.replace("$connection=new mysqli('localhost','root','',$dbName,0,$argv[2]);",r'''
+class PromotionPreviewRaceConnection extends mysqli {
+    private bool $edited=false;
+    public function prepare(string $query): mysqli_stmt|false {
+        $edit=$GLOBALS['spec']['preview_segment_edit']??null;
+        if (!$this->edited && $edit && str_starts_with($query,'SELECT COUNT(*) AS n FROM users u WHERE')) {
+            $this->edited=true;
+            $other=new mysqli('localhost','root','',$GLOBALS['dbName'],0,$GLOBALS['argv'][2]);
+            $s=$other->prepare('UPDATE customer_segments SET definition=? WHERE id=?');
+            $definition=json_encode($edit['definition'],JSON_THROW_ON_ERROR);$id=(int)$edit['id'];
+            $s->bind_param('si',$definition,$id);$s->execute();
+            if ($s->affected_rows!==1) throw new RuntimeException('fixture_preview_edit_not_committed');
+            $s->close();$other->close();
+        }
+        return parent::prepare($query);
+    }
+}
+$connection=new PromotionPreviewRaceConnection('localhost','root','',$dbName,0,$argv[2]);
+''',1)
+DRIVER=DRIVER.replace("case 'promotion_report':",r'''
+case 'abandoned_audience':
+    require_once $root.'/src/Customers/Audience.php';
+    $d=['kind'=>'all','conditions'=>[['kind'=>'users','ids'=>$spec['ids']],['kind'=>'abandoned_buy','days'=>$spec['days']??0]]];
+    $clock=(int)($spec['clock']??time());
+    $set=array_map(static fn($r)=>(int)$r['userid'],achbotAudienceSelect($connection,$d,$clock,0,100,true));
+    $individual=[];
+    foreach ($spec['ids'] as $id) {
+        $connection->begin_transaction();
+        if (achbotAudienceMatches($connection,$id,$d,$clock,true)) $individual[]=$id;
+        $connection->rollback();
+    }
+    sort($set);sort($individual);
+    $events[]=['audience',['set'=>$set,'individual'=>$individual,'count'=>achbotAudienceCount($connection,$d,$clock,0,true)]];
+    break;
+case 'freeze_abandoned_fixture':
+    require_once $root.'/src/Broadcast/Storage.php';
+    $id=(int)$spec['broadcast'];
+    $result=achbotBroadcastConfirm($connection,$from_id,9001,$id,$spec['token'],$update);
+    $events[]=['freeze',$result];break;
+case 'preview_abandoned_fixture':
+    require_once $root.'/src/Broadcast/Storage.php';
+    $preview=achbotBroadcastPreview($connection,$from_id,9001,(int)$spec['broadcast'],$update);
+    $events[]=['preview',$preview];break;
+case 'expire_draft_fixture':
+    $events[]=['expire',achbotPayUxExpireDraft($connection,(int)$spec['pay'],(int)$spec['clock'])];break;
+case 'cancel_draft_fixture':
+    $ref=achbotProviderRow($connection,"SELECT * FROM payment_message_refs WHERE pay_row_id=? AND purpose='selector' AND retired_reason IS NULL LIMIT 1",'i',[(int)$spec['pay']]);
+    $events[]=['cancel',achbotPayUxCancelDraft($connection,$ref,$spec['hash'])];break;
+case 'reject_original_fixture':
+    require_once $root.'/src/Finance/CheckoutRoutes.php';
+    $connection->begin_transaction();
+    $r=achbotCheckoutRejectReceiptLocked($connection,(int)$spec['pay'],(int)$spec['uid'],9001,9001,$spec['hash']);
+    $connection->commit();
+    $events[]=['reject',$r['state']];break;
+case 'promotion_report':
+''',1)
+
 ROOT=Path(__file__).resolve().parents[1]
 DB=owned.NAMES[1]
 
@@ -29,7 +88,11 @@ def main():
                 assert all(c in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-' for c in h)
                 mid=sql(f"SELECT r.message_id FROM payment_message_refs r JOIN pays p ON p.id=r.pay_row_id WHERE p.hash_id='{h}' AND p.user_id={int(kw.get('actor',2001))} AND r.purpose='selector' AND r.retired_reason IS NULL ORDER BY r.id DESC LIMIT 1")
                 if mid:kw['message_id']=int(mid)
-            result=subprocess.run(['php','-d','allow_url_fopen=0','-d','disable_functions=curl_exec,fsockopen,pfsockopen,stream_socket_client,mail,exec,shell_exec,system,passthru,popen,proc_open',str(driver),str(ROOT),str(w/'mysql.sock'),DB,json.dumps(dict(op=op,**kw))],env=env,text=True,capture_output=True,timeout=25)
+            php=['php']
+            if op=='browser_issue':
+                php+=['-n']+[arg for extension in ('mysqlnd','mysqli','mbstring','ctype','iconv','tokenizer')
+                    for arg in ('-d','extension='+extension)]
+            result=subprocess.run(php+['-d','allow_url_fopen=0','-d','disable_functions=curl_exec,fsockopen,pfsockopen,stream_socket_client,mail,exec,shell_exec,system,passthru,popen,proc_open',str(driver),str(ROOT),str(w/'mysql.sock'),DB,json.dumps(dict(op=op,**kw))],env=env,text=True,capture_output=True,timeout=25)
             assert result.returncode==0,(op,kw,result.stdout[-3000:],result.stderr[-3000:])
             return json.loads(result.stdout)
         def buttons(r):
@@ -232,6 +295,164 @@ def main():
         r=admin(callback='promoList_campaign_0')
         assert r['user']['step']=='none'
         cases.append('campaign_search_literal_term_and_current_editor')
+        # F1: current commercial pricing, all first payment owners, no new
+        # journal or remote merchant call for stale displayed prices.
+        sql("UPDATE discounts SET is_active=0 WHERE rule_mode='campaign'")
+        stale_rule=campaign('stale-base',rule_config(['standard','custom']),amount=20,kind='percent')
+        before_keys=json.loads(sql("SELECT value FROM setting WHERE type='PAYMENT_KEYS'"))
+        sql("UPDATE setting SET value='"+json.dumps(before_keys|{'zarinpal':'fixture-merchant'})+"' WHERE type='PAYMENT_KEYS'")
+        state['zarinpal']='on'
+        def save_state():sql("UPDATE setting SET value='"+json.dumps(state)+"' WHERE type='BOT_STATES'")
+        save_state()
+        def totals():
+            return tuple(sql('SELECT COUNT(*) FROM '+table) for table in ('service_operations','wallet_entries','payment_attempts','discount_redemptions','service_effects'))
+        for method in ('wallet','manual','hosted'):
+            sql("UPDATE server_plans SET price=100 WHERE id=7")
+            _,p,h,price=draft()
+            assert price==80
+            before=totals()
+            sql("UPDATE server_plans SET price=200 WHERE id=7")
+            if method=='wallet': assert fund(h,expect_denied=True)==['denied','discount_quote_changed']
+            elif method=='manual': assert run('discount_issue_fixture',pay=p,hash=h)['events'][0]==['denied','discount_quote_changed']
+            else:
+                refused=run('browser_issue',pay=p,hash=h)
+                assert refused['http']!=302 and not any(e[0]=='merchant' for e in refused['events']),refused
+            assert totals()==before and sql(f"SELECT price FROM pays WHERE id={p}")=='80'
+        sql("UPDATE server_plans SET price=100 WHERE id=7")
+        sql("""UPDATE users SET discount_percent='{"normal":25}' WHERE userid=2002""")
+        _,p,h,price=draft(2002,'selectPlan7_1_one')
+        assert price==60
+        before=totals()
+        sql("""UPDATE users SET discount_percent='{"normal":35}' WHERE userid=2002""")
+        assert fund(h,2002,expect_denied=True)==['denied','discount_quote_changed'] and totals()==before
+        sql("""UPDATE users SET discount_percent='{"normal":25}',step='selectPlan7_1_much' WHERE userid=2002""")
+        run('standard',actor=2002,text='3');p,h,price=latest(2002)
+        assert price==180 and policy(p)['campaign']['base']==225
+        before=totals()
+        sql("UPDATE server_plans SET price=101 WHERE id=7")
+        assert fund(h,2002,expect_denied=True)==['denied','discount_quote_changed'] and totals()==before
+        sql("UPDATE server_plans SET price=100 WHERE id=7")
+        sql("UPDATE users SET step='enterCustomPlanName7_1_2_3_one' WHERE userid=2002")
+        run('catalogue',actor=2002,text='campaign54321');p,h,price=latest(2002)
+        assert price==49
+        before=totals();state['gbPrice']=11;save_state()
+        assert fund(h,2002,expect_denied=True)==['denied','discount_quote_changed'] and totals()==before
+        state['gbPrice']=10;save_state()
+        _,p,h,price=draft()
+        assert run('discount_issue_fixture',pay=p,hash=h)['events'][0]==['issue','issued']
+        op=int(sql(f"SELECT checkout_operation_id FROM pays WHERE id={p}"));original=q(op)
+        sql("UPDATE server_plans SET price=200 WHERE id=7")
+        assert run('discount_issue_fixture',pay=p,hash=h)['events'][0]==['issue','issued'] and q(op)==original
+        sql("UPDATE server_plans SET price=100 WHERE id=7")
+        cases.append('promotion_first_admission_rechecks_standard_agency_bulk_custom_and_methods')
+
+        # F2: count is derived from A, while B commits in another session.
+        sql("UPDATE discounts SET is_active=0 WHERE rule_mode='campaign'")
+        sql("INSERT INTO customer_segments(title,definition,revision) VALUES ('race-group','{\"kind\":\"users\",\"ids\":[2001,2002]}',REPEAT('b',32))")
+        group=int(sql("SELECT id FROM customer_segments WHERE title='race-group'"))
+        rr=campaign('race-preview',rule_config(['standard'],segments=[group],volume={'kind':'fixed','value':1}),active=0)
+        old=admin(callback=f'promoView_campaign_{rr}',preview_segment_edit={'id':group,'definition':{'kind':'users','ids':[2002]}})
+        assert 'مطابق شروط در این لحظه: 2' in old['events'][-1][1],old
+        enable(old)
+        assert sql(f"SELECT is_active FROM discounts WHERE id={rr}")=='0'
+        fresh=admin(callback=f'promoView_campaign_{rr}')
+        assert 'مطابق شروط در این لحظه: 1' in fresh['events'][-1][1],fresh
+        sql("UPDATE server_plans SET price=0 WHERE id=7")
+        trial=admin(callback=f'promoView_campaign_{rr}')
+        assert 'نمونه محاسباتی' in trial['events'][-1][1] and 'نمونه پلن' not in trial['events'][-1][1],trial
+        sql("UPDATE server_plans SET price=100 WHERE id=7")
+        enable(fresh)
+        assert sql(f"SELECT is_active FROM discounts WHERE id={rr}")=='1'
+        # Ordinary changes in membership, unlike a definition edit, do not
+        # invalidate an activation token for the same captured definition.
+        sql(f"UPDATE discounts SET is_active=0 WHERE id={rr}")
+        sql(f'''UPDATE customer_segments SET definition='{{"kind":"agent","value":true}}' WHERE id={group}''')
+        dynamic=admin(callback=f'promoView_campaign_{rr}')
+        assert 'مطابق شروط در این لحظه: 1' in dynamic['events'][-1][1],dynamic
+        sql("UPDATE users SET is_agent=0 WHERE userid=2002")
+        enable(dynamic)
+        assert sql(f"SELECT is_active FROM discounts WHERE id={rr}")=='1'
+        sql("UPDATE users SET is_agent=1 WHERE userid=2002")
+        cases.append('promotion_preview_revision_race_and_trial_only_fallback')
+
+        # F5: distinguish overlapping actually matched groups from all
+        # configured groups, and never recompute historical membership.
+        sql("UPDATE discounts SET is_active=0 WHERE rule_mode='campaign'")
+        sql("INSERT INTO customer_segments(title,definition,revision) VALUES ('overlap','{\"kind\":\"users\",\"ids\":[2001,2002]}',REPEAT('c',32))")
+        other=int(sql("SELECT id FROM customer_segments WHERE title='overlap'"))
+        sql(f'''UPDATE customer_segments SET definition='{{"kind":"agent","value":true}}' WHERE id={group}''')
+        attrib=campaign('attribution',rule_config(['standard'],segments=[group,other]),amount=20,kind='percent',remaining=8,limit=3)
+        for uid,mode in ((2001,'none'),(2002,'one')):
+            _,p,h,price=draft(uid,'selectPlan7_1_'+mode)
+            op=fund(h,uid)[1]['operation']
+            evidence=q(op)['policy']['promotion_audience'][0]
+            assert evidence['rule_id']==attrib and {x['id'] for x in evidence['segments']}==({other} if uid==2001 else {group,other})
+            assert all(len(x['revision'])==64 for x in evidence['segments'])
+        def report(**f):return run('promotion_report',rule=attrib,filter=f)['events'][0][1]
+        assert report(audience=group)['funded']==1 and report(audience=other)['funded']==2
+        assert report(audience=group,route='standard',server=2,plan=7,since=1)['unique']==1
+        sql("UPDATE users SET is_agent=0 WHERE userid=2002")
+        assert report(audience=group)['funded']==1 and report(audience=other)['funded']==2
+        sql(f"""UPDATE customer_segments SET definition='{{"kind":"users","ids":[2001]}}' WHERE id={group}""")
+        assert report(audience=group)['funded']==1 and report(audience=other)['funded']==2
+        assert (report()['remaining'],report()['available'],report()['user_limit'],report()['audience_unknown'])==(6,6,3,0)
+        admin(callback=f'promoReportFilter_{attrib}')
+        view=admin(text=f'audience={group} route=standard server=2 plan=7 last=7')
+        assert 'سقف مصرف هر کاربر: 3' in view['events'][-1][1] and 'سفارش تأمین‌وجه‌شده: 1' in view['events'][-1][1],view
+        # Simulate pre-attribution immutable evidence ONLY in the fixture.
+        sql(f"UPDATE service_operations SET quote_payload=JSON_REMOVE(quote_payload,'$.request.policy.promotion_audience'),quote_sha256=SHA2(JSON_REMOVE(quote_payload,'$.request.policy.promotion_audience'),256) WHERE id={op}")
+        assert report(audience='unknown')['funded']==1 and report(audience=group)['funded']==0
+        assert report()['audience_unknown']==1
+        cases.append('promotion_original_audience_attribution_overlap_history_limits_and_actual_report')
+
+        # F4: actual canonical cancellation, expiry and rejection, including
+        # contradictory later evidence and the request-time recency boundary.
+        sql("UPDATE discounts SET is_active=0 WHERE rule_mode='campaign'")
+        actors=list(range(2010,2016))
+        for uid in actors:
+            sql(f"INSERT INTO users(userid,name,username,refcode,wallet,date,is_agent,first_start) VALUES ({uid},'Fixture','fixture','0',1000000,'1700000000',0,'sent')")
+        drafts={uid:draft(uid)[1:] for uid in actors}
+        def issue_actor(uid):
+            p,h,_=drafts[uid]
+            assert run('discount_issue_fixture',actor=uid,pay=p,hash=h)['events'][0]==['issue','issued']
+        p,h,_=drafts[2010]
+        assert run('expire_draft_fixture',pay=p,clock=int(sql(f"SELECT draft_expires_at FROM pays WHERE id={p}"))+1)['events'][0]==['expire',True]
+        p,h,_=drafts[2011]
+        assert run('cancel_draft_fixture',actor=2011,pay=p,hash=h)['events'][0]==['cancel',True]
+        issue_actor(2012)
+        p,h,_=drafts[2012]
+        clock=int(sql(f"SELECT invoice_expires_at FROM payment_attempts WHERE pay_row_id={p}"))+3600
+        assert run('discount_expire_fixture',pay=p,clock=clock)['events'][0]==['expire',True]
+        issue_actor(2013)
+        p,h,_=drafts[2013]
+        assert run('discount_evidence_fixture',actor=2013,pay=p)['events'][0]==['admit',True]
+        assert run('reject_original_fixture',pay=p,uid=2013,hash=h)['events'][0]==['reject','declined']
+        issue_actor(2014)
+        p,h,_=drafts[2015]
+        assert fund(h,2015)[1]['status']=='funded'
+        def cohort(**kw):return run('abandoned_audience',ids=actors,**kw)['events'][0][1]
+        assert cohort()=={'set':[2010,2011,2012,2013],'individual':[2010,2011,2012,2013],'count':4},cohort()
+        p,h,_=drafts[2012]
+        sql(f"UPDATE payment_attempts SET evidence_state='uncertain' WHERE pay_row_id={p}")
+        assert cohort()['set']==[2010,2011,2013]
+        sql(f"UPDATE pays SET request_date=1 WHERE id={drafts[2010][0]}")
+        assert cohort(days=1)['set']==[2011,2013]
+        # The actual broadcast confirmation freezes the same shared set.
+        definition=json.dumps(dict(kind='all',conditions=[dict(kind='users',ids=actors),dict(kind='abandoned_buy',days=1)]))
+        sql("INSERT INTO customer_segments(title,definition,revision) VALUES ('abandoned-cohort','"+definition+"',REPEAT('d',32))")
+        segment=int(sql("SELECT id FROM customer_segments WHERE title='abandoned-cohort'"))
+        snapshot=json.dumps(dict(kind='segment',id=segment,definition=json.loads(definition)))
+        sql("INSERT INTO send_list(type,text,text_html,state,target_group,audience_snapshot) VALUES ('text','fixture','fixture',0,'segment','"+snapshot+"')")
+        job=int(sql("SELECT MAX(id) FROM send_list"))
+        preview=run('preview_abandoned_fixture',actor=9001,broadcast=job,callback=f'fixturePreview{job}')['events'][0][1]
+        assert preview['count']==2,preview
+        token=preview['token']
+        assert run('freeze_abandoned_fixture',actor=9001,broadcast=job,token=token,callback=f'yesSend2All{job}_{token}')['events'][0]==['freeze','confirmed']
+        assert sql(f"SELECT userid FROM broadcast_recipients WHERE broadcast_id={job} ORDER BY userid")=='2011\n2013'
+        sql(f"UPDATE customer_segments SET definition='{{\"kind\":\"everyone\"}}' WHERE id={segment}")
+        assert sql(f"SELECT userid FROM broadcast_recipients WHERE broadcast_id={job} ORDER BY userid")=='2011\n2013'
+        cases.append('abandoned_purchase_original_terminal_nonfunding_and_shared_membership')
+
 
 
     result=dict(status='PASS',complete=True,cases=len(cases),scenarios=cases,external_requests=0,production_mutations=0)

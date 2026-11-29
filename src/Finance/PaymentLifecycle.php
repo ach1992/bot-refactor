@@ -421,6 +421,12 @@ function achbotPayUxCloseInvoiceLocked(mysqli $db,array &$pay,array $a,?int $clo
     if ($operation>0) {
         require_once __DIR__.'/../Services/Funding.php';
         [$op]=achbotServiceReadLocked($db,(int)$pay['user_id'],$operation);
+        if ($op['command_kind']==='checkout') {
+            require_once __DIR__.'/CheckoutAdmission.php';
+            if ((int)$pay['checkout_operation_id']!==$operation)
+                throw new RuntimeException('invoice_deadline_original_command_changed');
+            achbotCheckoutOriginalCommandLocked($db,$pay);
+        }
         if (!in_array($op['stage'],['awaiting_funds','cancelled'],true)) return false;
         achbotServiceCancelUnfundedLocked($db,(int)$pay['user_id'],$operation);
     }
@@ -645,21 +651,85 @@ require_once __DIR__.'/PaymentMessages.php';
  * and original payment coordinate financial admission; presentation must
  * not treat contradictory journal/receipt evidence as a disposable screen.
  * The fixed alias p is the original pays row in the caller's SQL statement. */
-function achbotPayUxDraftWithoutEvidenceSql(): string {
+function achbotPayUxDraftWithoutEvidenceSql(bool $locked=false): string {
+    $lock=$locked?' LIMIT 1 FOR UPDATE':'';
     return "p.state IN ('pending','send','expired')
         AND p.checkout_operation_id IS NULL
         AND (p.payid IS NULL OR p.payid='')
         AND COALESCE(p.message_id,0)=0 AND COALESCE(p.chat_id,'')=''
         AND COALESCE(p.admins_messages,'') IN ('','[]')
         AND COALESCE(p.approved_by,0)=0
-        AND NOT EXISTS (SELECT 1 FROM payment_attempts a WHERE a.pay_row_id=p.id)
-        AND NOT EXISTS (SELECT 1 FROM service_effects e WHERE e.pay_row_id=p.id)
+        AND NOT EXISTS (SELECT 1 FROM payment_attempts a WHERE a.pay_row_id=p.id$lock)
+        AND NOT EXISTS (SELECT 1 FROM service_effects e WHERE e.pay_row_id=p.id$lock)
         AND NOT EXISTS (SELECT 1 FROM service_operations o
-            WHERE o.command_kind='checkout' AND o.command_ref=CAST(p.id AS CHAR))
+            WHERE o.command_kind='checkout' AND o.command_ref=CAST(p.id AS CHAR)$lock)
         AND NOT EXISTS (SELECT 1 FROM wallet_entries w
-            WHERE w.source_kind='payment_credit' AND w.source_ref=CAST(p.id AS CHAR))
-        AND NOT EXISTS (SELECT 1 FROM referral_awards r WHERE r.pay_row_id=p.id)
-        AND NOT EXISTS (SELECT 1 FROM payment_followup_intents f WHERE f.pay_row_id=p.id)";
+            WHERE w.source_kind='payment_credit' AND w.source_ref=CAST(p.id AS CHAR)$lock)
+        AND NOT EXISTS (SELECT 1 FROM referral_awards r WHERE r.pay_row_id=p.id$lock)
+        AND NOT EXISTS (SELECT 1 FROM payment_followup_intents f WHERE f.pay_row_id=p.id$lock)";
+}
+
+/** Current terminal nonfunding of an original BUY. The canonical
+ * expiry/rejection transactions seal the original cancellation; all
+ * retained money, uncertain receipt and Native evidence take precedence.
+ * Fixed aliases p (purchase) and u (current owner) belong to the audience
+ * compiler. Neither today's catalogue nor a receipt label proves closure. */
+function achbotPayUxAbandonedBuySql(bool $locked=false): string {
+    $lock=$locked?' LIMIT 1 FOR UPDATE':'';
+    require_once __DIR__.'/ReceiptMethods.php';
+    $manual=achbotCreditMethodSqlList('manual_quote');
+    $hosted=achbotCreditMethodSqlList('hosted');
+    $draft=achbotPayUxDraftWithoutEvidenceSql($locked);
+    return "p.type='BUY_SUB' AND JSON_VALUE(p.checkout_draft_context,'$.version')='1'
+        AND ((p.state='expired' AND ($draft)) OR EXISTS (
+            SELECT 1 FROM service_operations o JOIN payment_attempts a
+                ON a.service_operation_id=o.id AND a.pay_row_id=p.id
+            WHERE o.id=p.checkout_operation_id AND o.command_kind='checkout'
+                AND o.command_ref=CAST(p.id AS CHAR) AND o.userid=p.user_id AND o.user_row_id=u.id
+                AND o.kind='BUY' AND o.stage='cancelled' AND o.resolution_kind IS NULL
+                AND o.debit_entry_id IS NULL AND o.refund_entry_id IS NULL AND o.reserved_count=0
+                AND o.cancelled_count=0 AND o.attempt_count=0 AND o.claim_token IS NULL
+                AND o.price_toman=p.price AND p.price>0 AND o.subject_order_id=0 AND o.target_server_id=p.server_id
+                AND SHA2(o.quote_payload,256)=o.quote_sha256
+                AND JSON_VALUE(o.quote_payload,'$.request.kind')='BUY'
+                AND JSON_VALUE(o.quote_payload,'$.request.price')=p.price
+                AND JSON_VALUE(o.quote_payload,'$.request.plan_id')=p.plan_id
+                AND BINARY JSON_VALUE(o.quote_payload,'$.request.policy.checkout.hash')=BINARY p.hash_id
+                AND JSON_VALUE(o.quote_payload,'$.request.policy.checkout.type')=p.type
+                AND JSON_VALUE(o.quote_payload,'$.request.policy.checkout.fingerprint') REGEXP '^[a-f0-9]{64}$'
+                AND BINARY a.order_hash=BINARY p.hash_id AND a.local_amount_toman=p.price
+                AND a.wallet_invoice_sha256 REGEXP '^[a-f0-9]{64}$' AND a.invoice_expires_at>0
+                AND a.wallet_credit_entry_id IS NULL AND a.wallet_credit_transaction_id IS NULL
+                AND a.evidence_claim_token IS NULL
+                AND COALESCE(a.evidence_state,'') NOT IN ('reserved','dispatched','uncertain','proven')
+                AND ((p.state='expired' AND COALESCE(p.approved_by,0)=0 AND
+                    ((a.provider IN ($manual) AND a.stage='pending'
+                        AND COALESCE(a.provider_status,'') IN ('','receipt_started')
+                        AND COALESCE(p.message_id,0)=0 AND a.review_notice_claim_token IS NULL
+                        AND COALESCE(a.evidence_code,'')='' AND JSON_VALID(a.checkout_url)
+                        AND COALESCE(JSON_VALUE(a.checkout_url,'$.receipt_file_id'),'')='')
+                     OR (a.provider IN ($hosted) AND a.stage IN ('pending','review')
+                        AND COALESCE(a.provider_status,'') IN ('','waiting','pending','failed','expired'))))
+                    OR (p.state='declined' AND p.approved_by>0 AND a.stage='done'
+                        AND a.provider IN ($manual,$hosted) AND a.provider_status='operator_rejected'))
+                AND NOT EXISTS (SELECT 1 FROM payment_transactions t WHERE t.attempt_id=a.id
+                    AND (t.evidence_operation IS NOT NULL OR t.evidence_payload IS NOT NULL
+                        OR t.evidence_dispatched_at IS NOT NULL OR t.evidence_proven_at IS NOT NULL
+                        OR t.merchant_verified_at IS NOT NULL
+                        OR COALESCE(t.observed_status,'') NOT IN ('waiting','pending','failed','expired','refunded'))$lock)
+                AND NOT EXISTS (SELECT 1 FROM wallet_entries w WHERE
+                    w.source_kind='payment_credit' AND w.source_ref=CAST(p.id AS CHAR)$lock)
+                AND NOT EXISTS (SELECT 1 FROM wallet_entries w WHERE
+                    w.source_kind IN ('service_debit','service_refund') AND w.source_ref=CAST(o.id AS CHAR)$lock)
+                AND NOT EXISTS (SELECT 1 FROM service_effects e WHERE e.pay_row_id=p.id$lock)
+                AND NOT EXISTS (SELECT 1 FROM service_effects e WHERE
+                    e.source_kind='service_operation' AND e.source_ref=CAST(o.id AS CHAR)$lock)
+                AND NOT EXISTS (SELECT 1 FROM service_mutations m WHERE m.service_operation_id=o.id$lock)
+                AND NOT EXISTS (SELECT 1 FROM payment_delivery_intents i WHERE i.service_operation_id=o.id$lock)
+                AND NOT EXISTS (SELECT 1 FROM discount_redemptions r WHERE r.service_operation_id=o.id
+                    AND (r.userid<>p.user_id OR r.state<>'released')$lock)
+                AND NOT EXISTS (SELECT 1 FROM referral_awards r WHERE r.pay_row_id=p.id$lock)
+        $lock))";
 }
 
 /** An absent row is not proof. Read errors propagate to the caller's

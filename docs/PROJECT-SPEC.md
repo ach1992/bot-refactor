@@ -118,8 +118,12 @@ authentic funds/evidence or treating a migrated PasarGuard account as retired.
   priority (ascending ID breaks ties) after agency pricing; the optional
   coupon is applied to the campaign-adjusted price only if both policies
   allow combination. New draft admission verifies the pinned rule and
-  named-group revisions, current target, audience, time and capacity; it
-  never silently substitutes another campaign. Issued work retains its
+  named-group revisions, current effective commercial base amount, target,
+  audience, time and capacity; it never silently substitutes another
+  campaign or reprices an existing draft. Preview and activation token share
+  one captured definition/revision snapshot. First admission seals actually
+  matched segment identities/revisions for historical report filtering;
+  older unknown attribution stays unknown. Issued work retains its
   original sealed terms. Price caps are per checkout, quota uses are per
   original operation, and extra whole GB/days are per purchased item.
   Automatic renewal is explicitly selected; add-ons can benefit only
@@ -134,7 +138,10 @@ authentic funds/evidence or treating a migrated PasarGuard account as retired.
   compiler supports explicit AND/OR, exact multi-target scopes, counts and
   windows (including proven zero), with parameterized individual locked
   reads and set-based count/keyset selection. Unknown dated evidence cannot
-  silently satisfy a zero-in-window condition. Advertising moderation is
+  silently satisfy a zero-in-window condition. Abandoned commercial buys
+  require conclusive unadmitted expiry/cancellation or an admitted original
+  closed without funding/service effects; uncertainty and funded originals
+  are excluded. Advertising moderation is
   separate from financial eligibility.
 - Saved customer segments own a validated typed definition, stable identity
   and content-bound revision. Authorized edits use a current-revision

@@ -161,10 +161,11 @@ function achbotDiscountRemove(mysqli $db,int $id,int $uid,array $states,string $
 
 /** Definitive check after current subject/plan locks, before a new command
  * can issue. A previously issued original never re-enters this path. */
-function achbotDiscountRevalidateLocked(mysqli $db,array $pay,array $q): array {
+function achbotDiscountRevalidateLocked(mysqli $db,array $pay,array &$q): array {
     if (!achbotDiscountQuoteFacts(['request'=>$q])) return [];
     $plan=achbotProviderRow($db,'SELECT * FROM server_plans WHERE id=? FOR UPDATE','i',[$q['plan_id']]);
     if (!$plan) throw new DomainException('discount_quote_changed');
+    achbotCheckoutPromotionBaseLocked($db,$pay,$q,$plan);
     return achbotPromotionRevalidateLocked($db,(int)$pay['user_id'],$q,$plan);
 }
 

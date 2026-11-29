@@ -203,11 +203,9 @@ function achbotAudienceCompile(array $node,int $now,bool $final=false): array {
             achbotAudienceFields($node,['kind'],['days']);
             require_once __DIR__.'/../Finance/PaymentLifecycle.php';
             $days=achbotAudienceDays($node['days']??0);
-            // Positive absence of a funded/issued original is mandatory.
-            // Old ambiguous receipt states and merely waiting drafts do
-            // not count. The exact canonical unadmitted fence owns this.
-            $where="p.user_id=u.userid AND p.type='BUY_SUB' AND p.state='expired'
-                AND JSON_VALUE(p.checkout_draft_context,'$.version')='1' AND ".achbotPayUxDraftWithoutEvidenceSql();
+            // Payment lifecycle owns positive unadmitted absence and
+            // authoritative terminal nonfunding of admitted originals.
+            $where="p.user_id=u.userid AND ".achbotPayUxAbandonedBuySql($final);
             $params=[];
             if ($days>0) {
                 $where.=" AND p.request_date>0 AND p.request_date<=? AND p.request_date>=?";
