@@ -1574,6 +1574,14 @@ return [
 
     // ── پیام همگانی ──
     'broadcast' => [
+        'routes.saved_segments' => '👥 گروه‌های مشتریان',
+        'routes.next_segments' => 'صفحه بعد',
+        'routes.first_segments' => 'صفحه اول',
+        'routes.preview_audience' => ['text' => '👥 گروه: {group}' . "\n" . 'تعداد برآوردی گیرندگان: {count}' . "\n\n" . 'در تأیید، گیرندگان مطابق همین تعریف و وضعیت جاری ثبت می‌شوند. ارسال آغاز شود؟', 'parameters' => ['group','count']],
+        'routes.refresh_preview' => '🔄 بروزرسانی پیش‌نمایش',
+        'routes.preview_unavailable' => '⚠️ پیش‌نمایش یا تأیید ارسال در دسترس نیست. هیچ ارسال جدیدی تأیید نشد.',
+        'routes.preview_stale' => '⚠️ تعریف گروه تغییر کرده است. پیش‌نمایش را بروزرسانی و دوباره تأیید کنید.',
+        'routes.authorization_revoked' => '⚠️ مجوز مدیر تأییدکننده تغییر کرده است؛ ادامه ارسال لغو شد.',
         // routes.message2_all
         'routes.message2_all.text.e92414445c' => 'فوروارد همگانی',
         'routes.message2_all.text.a8b7952c88' => 'ارسال پیام همگانی',

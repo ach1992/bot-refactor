@@ -343,6 +343,7 @@ REQUIRED_SCENARIOS = {
         "reserved_trial_not_delivered_and_only_proven_abandoned",
         "recipient_moderation_independent_from_financial_membership",
         "malformed_policy_never_broadens_audience",
+        "named_segment_authorized_cas_direct_edit_and_archive",
         "current_indexed_history_lock_serializes_only_relevant_customer",
         "integer_ratio_matches_unbounded_arithmetic_and_overflow",
         "combined_money_volume_days_exact_and_per_item",
@@ -444,6 +445,9 @@ REQUIRED_SCENARIOS = {
         "broadcast_title_and_exact_message_editor_commit_or_rollback_together",
         "broadcast_initial_content_and_editor_commit_or_rollback_together",
         "broadcast_original_media_forward_and_cancelled_draft_preserved",
+        "broadcast_named_group_editor_generation_and_preview",
+        "broadcast_named_group_revision_frozen_identity_and_current_moderation",
+        "broadcast_confirmation_authority_revoked_before_dispatch",
         "killed_after_outbound_before_ack_never_replays_recipient",
         "actual_html_text_and_raw_history_unchanged",
         "actual_media_caption_unknown_ack_not_retried_and_logged",
@@ -743,6 +747,8 @@ def validate_proof(name: str, raw: str) -> dict:
         for case in REQUIRED_SCENARIOS[name]:
             if case not in reported:
                 raise ValueError(f"{name}: missing {case}")
+    if name == "wallet_first_fresh_schema" and "promotion_additive_upgrade_preserves_original_broadcast_and_coupon_evidence" not in proof.get("checks", []):
+        raise ValueError(f"{name}: missing promotion additive upgrade rehearsal")
     if name == "wallet_first_fresh_schema" and "discount_additive_upgrade_preserves_legacy_rows_and_drafts" not in proof.get("checks", []):
         raise ValueError(f"{name}: missing discount additive upgrade rehearsal")
     if name == "wallet_first_fresh_schema" and not {"collation_normalization_preserves_v0125_bytes_and_exact_schema",

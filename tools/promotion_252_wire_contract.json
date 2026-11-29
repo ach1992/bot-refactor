@@ -1,0 +1,17 @@
+{
+  "baseline": "a29efb2fecf6d5f46ad9b3d79996cab94e0478e1",
+  "added": [
+    "src/Customers/Audience.php",
+    "src/Customers/Segments.php",
+    "src/Finance/PromotionBenefits.php"
+  ],
+  "changes": {
+    "src/Broadcast/Routes.php": {
+      "reason": "Owner-approved saved audience selection, current-revision preview and confirmation; old duplicate confirmation flows replaced with one shared renderer.",
+      "before_count": 44,
+      "after_count": 47,
+      "before_sha256": "e093f54677008863a9c9a999391c68bbebe7f1b11799d6d2f18f3be3b8a31fa2",
+      "after_sha256": "c56b1cd74b0473e9dce59248a75aa4d2666b5f218a0fab6ae2c9cf0d6d8cde37"
+    }
+  }
+}

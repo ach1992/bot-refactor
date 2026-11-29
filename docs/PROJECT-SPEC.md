@@ -123,6 +123,16 @@ authentic funds/evidence or treating a migrated PasarGuard account as retired.
   reads and set-based count/keyset selection. Unknown dated evidence cannot
   silently satisfy a zero-in-window condition. Advertising moderation is
   separate from financial eligibility.
+- Saved customer segments own a validated typed definition, stable identity
+  and content-bound revision. Authorized edits use a current-revision
+  check; archiving does not destroy historical evidence. Confirmation
+  of a broadcast revalidates the previewed revision and atomically records
+  the recipient identities. Future segment edits or membership changes do
+  not expand or shrink that confirmed audience. At dispatch, the current
+  operator authorization and recipient identity/moderation are checked.
+  Counts of selected, processed and acknowledged recipients are distinct.
+  Campaign policy may consume these facts but must not grant messaging
+  authorization or automatically schedule an advertisement.
 - Agency pricing requires `agencyState=on` and `users.is_agent=1`.
   Apply one configured percentage policy, with the accepted plan/server
   overrides, to ordinary/single/bulk/custom purchase, manual/automatic

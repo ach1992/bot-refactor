@@ -247,6 +247,8 @@ DISCOUNT=json.loads((ROOT / "tools/discount_251_wire_contract.json").read_text()
 
 CHECKOUT=json.loads((ROOT / "tools/checkout_254_wire_contract.json").read_text())
 
+PROMOTION=json.loads((ROOT / "tools/promotion_252_wire_contract.json").read_text())
+
 def compare_discount(before,after,contract_set=DISCOUNT):
     assert not before.keys()-after.keys()
     assert sorted(after.keys()-before.keys())==contract_set["added"]
@@ -304,11 +306,17 @@ def main():
         ["git","show",DISCOUNT["baseline"]+":"+name],cwd=ROOT,text=True)
         for name in discount_names})
     compare_maintenance(maintenance_base,discount_base)
-    checkout_base=canonical({name:subprocess.check_output(
-        ["git","show",CHECKOUT["baseline"]+":"+name],cwd=ROOT,text=True)
-        for name in now})
+    def at_revision(revision):
+        names=subprocess.check_output(
+            ["git","ls-tree","-r","--name-only",revision],cwd=ROOT,text=True).splitlines()
+        return canonical({name:subprocess.check_output(
+            ["git","show",revision+":"+name],cwd=ROOT,text=True)
+            for name in names if accepted(name)})
+    checkout_base=at_revision(CHECKOUT["baseline"])
     compare_discount(discount_base,checkout_base)
-    total=compare_discount(checkout_base,current,CHECKOUT)
+    promotion_base=at_revision(PROMOTION["baseline"])
+    compare_discount(checkout_base,promotion_base,CHECKOUT)
+    total=compare_discount(promotion_base,current,PROMOTION)
 
     # Mutate an actual current call, not a hand-written parser fixture.
     bot = now["bot.php"]
@@ -327,14 +335,14 @@ def main():
         assert replacement != bot
         mutation = dict(now, **{"bot.php": replacement})
         try:
-            compare_discount(checkout_base, canonical(mutation), CHECKOUT)
+            compare_discount(promotion_base, canonical(mutation), PROMOTION)
         except AssertionError:
             pass
         else:
             raise AssertionError("wire_mutation_not_detected")
     mutation = dict(now, **{"bot.php": bot.replace(
         "<?php", "<?php\n// sendMessage('inactive comment');", 1)})
-    assert compare_discount(checkout_base, canonical(mutation), CHECKOUT) == total
+    assert compare_discount(promotion_base, canonical(mutation), PROMOTION) == total
     print(json.dumps({"complete": True, "status": "PASS", "baseline": BASE,
         "calls": total, "cases": sum(total.values()),
         "exact_unchanged_paths_and_pinned_deltas": True,

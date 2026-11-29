@@ -24,6 +24,7 @@ $db=new mysqli('localhost','root','',$argv[3],0,$argv[2]);
 $db->set_charset('utf8mb4');
 require_once $root.'/src/Customers/Audience.php';
 require_once $root.'/src/Finance/PromotionBenefits.php';
+require_once $root.'/src/Customers/Segments.php';
 require_once $root.'/src/Finance/Discounts.php';
 require_once $root.'/src/Broadcast/Storage.php';
 $x=json_decode($argv[4],true,512,JSON_THROW_ON_ERROR);
@@ -66,6 +67,16 @@ if ($x['op']==='sets') {
         try {achbotAudienceCompile($definition,$now);$result[]=false;}
         catch (InvalidArgumentException|TypeError|DomainException $e) {$result[]=true;}
     }
+} elseif ($x['op']==='segment') {
+    $db->begin_transaction();
+    try {
+        $result=achbotSegmentWriteLocked($db,$x['actor'],9001,$x['id']??null,$x['expected']??null,
+            $x['title'],$x['definition'],$now,$x['archive']??false);
+        $db->commit();
+    } catch (DomainException $e) {$db->rollback();$result=['denied'=>$e->getMessage()];}
+    catch (InvalidArgumentException $e) {$db->rollback();$result=['denied'=>$e->getMessage()];}
+} elseif ($x['op']==='segment_read') {
+    $result=achbotSegmentRead($db,$x['id'],$now);
 } elseif ($x['op']==='ratio') {
     $result=[];
     foreach ($x['cases'] as $case) $result[]=achbotPromotionRatio(...$case);
@@ -184,6 +195,22 @@ def main():
             release.touch();out,err=proc.communicate(timeout=20)
         assert proc.returncode==0,(out,err)
         cases.append('current_indexed_history_lock_serializes_only_relevant_customer')
+        definition=dict(kind='all',conditions=[dict(kind='agent',value=True),h('buy','at_least',1)])
+        assert run('segment',actor=1001,title='Unauthorized',definition=definition)=={'denied':'segment_editor_unauthorized'}
+        segment=run('segment',actor=9001,title='Fixture agents',definition=definition)
+        sid=segment['id']
+        assert segment['definition']==definition and run('segment_read',id=sid)==segment
+        assert run('segment',actor=9001,id=sid,expected='stale',title='Unconfirmed',definition=definition)=={'denied':'segment_editor_stale'}
+        sql(f"UPDATE customer_segments SET title='Direct edit' WHERE id={sid}")
+        current=run('segment_read',id=sid)
+        assert current['revision']!=segment['revision']
+        assert run('segment',actor=9001,id=sid,expected=segment['revision'],title='Unconfirmed',definition=definition)=={'denied':'segment_editor_stale'}
+        edited=run('segment',actor=9001,id=sid,expected=current['revision'],title='Updated',definition=dict(kind='everyone'))
+        assert edited['revision']!=current['revision'] and edited['definition']=={'kind':'everyone'}
+        archived=run('segment',actor=9001,id=sid,expected=edited['revision'],title=edited['title'],
+            definition=edited['definition'],archive=True)
+        assert archived['revision']!=edited['revision'] and run('segment_read',id=sid) is None
+        cases.append('named_segment_authorized_cas_direct_edit_and_archive')
         maxint=2**63-1
         rng=random.Random(252)
         ratios=[[a,b,d,limit] for a,b,d,limit in [
