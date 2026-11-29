@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Actual wallet promotion routes and financial settlement, isolated MariaDB."""
-import argparse, json, subprocess, time
+import argparse, hashlib, json, subprocess, time
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from test_customer_release_parity import seed, ROOT, DB, DRIVER, owned
@@ -73,6 +73,30 @@ def exercise():
         rep=report(t)
         assert (rep['bonus'],rep['principal'],rep['paid_count'],rep['unknown'])==(20000,100000,1,0),rep
         cases.append('separate paid and promotional reporting')
+        def reversal(pid,reference,amount,uid=2001,**extra):
+            proof=dict(pay=pid,actor=uid,reference=reference,amount=amount,
+                       sha256=hashlib.sha256(f'fixture:{pid}:{reference}:{amount}'.encode()).hexdigest(),**extra)
+            preview=run('wallet_reversal_preview_fixture',**proof)['events'][0]
+            return proof,preview
+        def apply(proof,preview,**override):
+            args={**proof,'token':preview['token'],'debt':preview['debt_required'],**override}
+            return run('wallet_reversal_apply_fixture',**args)['events'][0]
+        initial=balance()
+        for ref,amount,expected in [('part-a',3,0),('part-b',3,1),('part-c',99994,19999)]:
+            proof,(kind,plan)=reversal(pid,ref,amount)
+            assert kind=='reversal' and plan['bonus_debit']==expected and not plan['debt_required'],plan
+            assert apply(proof,plan)[1]['status']=='applied'
+            assert apply(proof,plan)[1]['status']=='already_applied'
+            assert run('wallet_reversal_preview_fixture',**{**proof,'reference':ref+'-alias'})['events'][0]==['denied','wallet_reversal_evidence_conflict']
+        assert balance()==initial-120000
+        assert reversal(pid,'excess',1)[1]==['denied','wallet_reversal_exceeds_principal']
+        rep=report(t)
+        assert (rep['principal'],rep['bonus'],rep['reversed_principal'],rep['reversed_bonus'],rep['withheld_bonus'])==(100000,20000,100000,20000,0),rep
+        assert run('settle_fixture',pay=pid)['events'][0][1]['credit']['replayed'] and balance()==initial-120000
+        cases.append('partial cumulative-floor reversal, exact replay, artifact alias and original settlement replay')
+        proof,denied=reversal(pid,'unauthorized',1,operator=2002)
+        assert denied==['denied','wallet_reversal_actor_denied'],denied
+
         # Stale terms require a new quote, not an invoice for a different bonus.
         pid,h,_=draft()
         sql(f"UPDATE discounts SET amount=30 WHERE id={t}")
@@ -120,6 +144,60 @@ def exercise():
         assert run('wallet_bonus_recovery_fixture')['events']==[['recovered',0]]
         assert report(t2)['pending']==0 and report(t2)['bonus']==30000
         cases.append('principal survives overflow, fungible transfer, exact pending recovery')
+        sql("INSERT INTO users(userid,name,username,refcode,wallet,date,isAdmin,is_agent,discount_percent,first_start) VALUES (2004,'Pending','fixture','0',2147373647,'1700000000',0,0,'{}','sent')")
+        pid,h,_=draft(2004)
+        assert run('discount_issue_fixture',actor=2004,pay=pid,hash=h,mode='topup')['events'][0]==['issue','issued']
+        assert run('discount_evidence_fixture',actor=2004,pay=pid,mode='topup')['events'][0]==['admit',True]
+        run('settle_fixture',actor=2004,pay=pid)
+        assert sql(f"SELECT state FROM discount_redemptions WHERE wallet_pay_id={pid}")=='held'
+        proof,(kind,plan)=reversal(pid,'pending-part',50000,uid=2004)
+        assert kind=='reversal' and plan['bonus_withheld']==15000 and plan['bonus_debit']==0,plan
+        assert apply(proof,plan)[1]['status']=='applied'
+        assert run('wallet_bonus_recovery_fixture')['events']==[['recovered',1]]
+        assert sql(f"SELECT w.delta_toman FROM discount_redemptions r JOIN wallet_entries w ON w.id=r.wallet_entry_id WHERE r.wallet_pay_id={pid}")=='15000'
+        proof,(kind,plan)=reversal(pid,'pending-rest',50000,uid=2004)
+        assert plan['bonus_debit']==15000 and plan['bonus_withheld']==0,plan
+        assert apply(proof,plan)[1]['status']=='applied'
+        assert balance(2004)==2147373647
+        cases.append('pending bonus withheld proportionally, remaining award recovered then corrected')
+        # Signed debt needs an exact separately confirmed plan; stale balance
+        # and ordinary debit confirmation cannot create or deepen debt.
+        sql("INSERT INTO users(userid,name,username,refcode,wallet,date,isAdmin,is_agent,discount_percent,first_start) VALUES (2005,'Debt','fixture','0',0,'1700000000',0,0,'{}','sent')")
+        pid,h,_=draft(2005)
+        assert run('discount_issue_fixture',actor=2005,pay=pid,hash=h,mode='topup')['events'][0]==['issue','issued']
+        assert run('discount_evidence_fixture',actor=2005,pay=pid,mode='topup')['events'][0]==['admit',True]
+        run('settle_fixture',actor=2005,pay=pid)
+        run('wallet_transfer',actor=2005,callback='transferMyWallet')
+        run('wallet_transfer',actor=2005,text='2002')
+        run('wallet_transfer',actor=2005,text='130000')
+        assert balance(2005)==0
+        proof,(kind,plan)=reversal(pid,'debt-full',100000,uid=2005)
+        assert kind=='reversal' and plan['debt_required'] and plan['after']==-130000,plan
+        assert apply(proof,plan,debt=False)==['denied','wallet_reversal_confirmation_changed']
+        assert balance(2005)==0
+        assert apply(proof,plan)[1]['balance']==-130000
+        assert balance(2005)==-130000
+        assert apply(proof,plan)[1]['status']=='already_applied'
+        cases.append('explicit signed-debt confirmation for original payer only')
+
+        # Every registered manual method uses the original admitted nominal
+        # amount, not the displayed bank suffix or converted asset.
+        sql(f"UPDATE discounts SET is_active=0 WHERE id={t2}")
+        manual=rule('topup','topup:manual-all',10,'percent',-1,-1)
+        sql("UPDATE setting SET value=JSON_SET(value,'$.manualTrxWallet','TJRabPrwbZy45sbavfcjinPJC18kjpRTv8','$.manualTrxRateToman',1000) WHERE type='PAYMENT_KEYS'")
+        for method,network in [('gift_card',None),('manual_usdt','BEP20'),('manual_trx','TRON')]:
+            pid,h,_=draft()
+            r=run('discount_issue_fixture',pay=pid,hash=h,mode='topup',method=method,network=network)
+            assert r['events'][0]==['issue','issued'],(method,r)
+            assert sql(f"SELECT state FROM discount_redemptions WHERE wallet_pay_id={pid}")=='held'
+            assert run('discount_evidence_fixture',pay=pid,mode='topup',method=method)['events'][0]==['admit',True]
+            a=balance()
+            assert run('settle_fixture',pay=pid)['events'][0][1]['funding']=='wallet_only'
+            assert balance()==a+110000
+            assert run('settle_fixture',pay=pid)['events'][0][1]['credit']['replayed'] and balance()==a+110000
+            assert sql(f"SELECT CONCAT(r.state,':',w.delta_toman) FROM discount_redemptions r JOIN wallet_entries w ON w.id=r.wallet_entry_id WHERE r.wallet_pay_id={pid}")=='consumed:10000'
+        sql(f"UPDATE discounts SET is_active=0 WHERE id={manual}")
+        cases.append('all registered manual methods preserve nominal reward and original replay')
         # Unknown prompt delivery cannot arm a typed gift redemption.
         g2=rule('gift','NEXTGIFT',1500,quota=1,limit=-1)
         run('wallet_gift',callback='walletGift',edit_result={})

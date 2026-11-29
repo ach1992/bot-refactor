@@ -300,6 +300,11 @@ REQUIRED_CURRENT_CASES = {
         "typed_gift_lost_receipt_ack_recovery",
     ),
     "wallet_first_hosted": (
+        "wallet_bonus_hosted_nextpay_verified_replay",
+        "wallet_bonus_hosted_zarinpal_verified_replay",
+        "wallet_bonus_hosted_nowpayments_verified_replay",
+        "wallet_bonus_hosted_late_principal_only",
+        "wallet_bonus_hosted_uncertain_retains_claim",
         'discount_hosted_nextpay_funded_original_replay',
         'discount_hosted_zarinpal_funded_original_replay',
         'discount_hosted_nowpayments_funded_original_replay',
@@ -344,6 +349,10 @@ REQUIRED_CURRENT_CASES = {
 # These suites expose single-scenario evidence rather than strict/off pairs.
 REQUIRED_SCENARIOS = {
     "current_wallet_promotions": (
+        "partial cumulative-floor reversal, exact replay, artifact alias and original settlement replay",
+        "pending bonus withheld proportionally, remaining award recovered then corrected",
+        "explicit signed-debt confirmation for original payer only",
+        "all registered manual methods preserve nominal reward and original replay",
         "direct gift, no fictitious payment/service, replay allowance and outbox",
         "top-up preview, exact admission, original receipt, principal+bonus and replay",
         "separate paid and promotional reporting",
@@ -810,6 +819,8 @@ def validate_proof(name: str, raw: str) -> dict:
         for case in REQUIRED_SCENARIOS[name]:
             if case not in reported:
                 raise ValueError(f"{name}: missing {case}")
+    if name == "wallet_first_fresh_schema" and "promotion_populated_migration_dump_restore_exact" not in proof.get("checks", []):
+        raise ValueError("Missing populated migration restore proof")
     if name == "wallet_first_fresh_schema" and "promotion_additive_upgrade_preserves_original_broadcast_and_coupon_evidence" not in proof.get("checks", []):
         raise ValueError(f"{name}: missing promotion additive upgrade rehearsal")
     if name == "wallet_first_fresh_schema" and "discount_additive_upgrade_preserves_legacy_rows_and_drafts" not in proof.get("checks", []):

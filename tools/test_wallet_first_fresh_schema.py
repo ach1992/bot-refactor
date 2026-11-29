@@ -170,12 +170,12 @@ def main():
         sql(None,'CREATE DATABASE fresh_single CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
         sql('fresh_single',(ROOT/'database/current-schema.sql').read_text())
         new=set(sql('fresh_single','SHOW TABLES').splitlines())
-        expected={'broadcast_automations','broadcast_automation_members','broadcast_ad_entries','broadcast_ad_attributions','promotion_admin_drafts', 'customer_segments', 'broadcast_recipients', 'broadcast_history_cleanup', 'add_link', 'bc_jobs', 'bc_messages', 'chats', 'chats_info', 'discounts', 'discount_redemptions', 'discount_allowance_adjustments', 'gift_list', 'increase_day', 'increase_order', 'increase_plan', 'needed_sofwares', 'orders_list', 'payment_attempts', 'payment_delivery_attempts', 'payment_delivery_intents', 'payment_delivery_parts', 'payment_followup_attempts', 'payment_followup_intents', 'payment_message_refs', 'payment_transactions', 'pays', 'referral_awards', 'send_list', 'server_categories', 'server_config', 'server_info', 'server_plans', 'service_effects', 'service_mutations', 'service_operations', 'service_plan_changes', 'setting', 'users', 'wallet_adjustments', 'wallet_entries'}
+        expected={'wallet_payment_reversals','broadcast_automations','broadcast_automation_members','broadcast_ad_entries','broadcast_ad_attributions','promotion_admin_drafts', 'customer_segments', 'broadcast_recipients', 'broadcast_history_cleanup', 'add_link', 'bc_jobs', 'bc_messages', 'chats', 'chats_info', 'discounts', 'discount_redemptions', 'discount_allowance_adjustments', 'gift_list', 'increase_day', 'increase_order', 'increase_plan', 'needed_sofwares', 'orders_list', 'payment_attempts', 'payment_delivery_attempts', 'payment_delivery_intents', 'payment_delivery_parts', 'payment_followup_attempts', 'payment_followup_intents', 'payment_message_refs', 'payment_transactions', 'pays', 'referral_awards', 'send_list', 'server_categories', 'server_config', 'server_info', 'server_plans', 'service_effects', 'service_mutations', 'service_operations', 'service_plan_changes', 'setting', 'users', 'wallet_adjustments', 'wallet_entries'}
         assert new==expected and not (new & RETIRED),(new-expected,expected-new)
-        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()")=='594'
-        assert sql('fresh_single',"SELECT COUNT(*) FROM (SELECT TABLE_NAME,INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() GROUP BY TABLE_NAME,INDEX_NAME) AS indexes")=='174'
-        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_TYPE='CHECK'")=='49'
-        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE()")=='37'
+        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()")=='607'
+        assert sql('fresh_single',"SELECT COUNT(*) FROM (SELECT TABLE_NAME,INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() GROUP BY TABLE_NAME,INDEX_NAME) AS indexes")=='179'
+        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_TYPE='CHECK'")=='50'
+        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE()")=='40'
         checks.append('current_schema_structure_counts')
         checks.append('exact_current_table_set')
         db='fresh_single'
@@ -322,13 +322,29 @@ def main():
             "(83,'draft',0,0,'پیش‌نویس','','', 'agents')")
         sql(upgrade,"INSERT INTO discounts(id,hash_id,type,amount,expire_date,expire_count,can_use,used_by) VALUES (90,'existing-code','percent',25,0,3,1,'[1001]')")
         sql(upgrade,"INSERT INTO users(userid,name,username,refcode,date,wallet) VALUES (1001,'fixture','fixture','fixture','1700000000',12345)")
-        old_rows=lambda:[sql(upgrade,q) for q in (
+        # Actual historical service-bound redemptions, including active holds
+        # and terminal evidence, must survive the primary-key transition.
+        for op in range(101,105):
+            payload=json.dumps({'request':{'order_id':0,'server_id':2}})
+            import hashlib
+            sql(upgrade,f"INSERT INTO service_operations(id,command_kind,command_ref,user_row_id,userid,kind,quote_payload,quote_sha256,price_toman,stage,created_at,updated_at) VALUES ({op},'checkout','fixture-{op}',1,1001,'BUY','{payload}','{hashlib.sha256(payload.encode()).hexdigest()}',0,'cancelled',NOW(6),NOW(6))")
+        sql(upgrade,"INSERT INTO discount_redemptions(discount_id,service_operation_id,userid,state,held_at,consumed_at,released_at,restored_at,terminal_reason) VALUES "
+            "(90,101,1001,'held','2026-01-01',NULL,NULL,NULL,NULL),"
+            "(90,102,1001,'consumed','2026-01-01','2026-01-02',NULL,NULL,NULL),"
+            "(90,103,1001,'released','2026-01-01',NULL,'2026-01-03',NULL,'unfunded'),"
+            "(90,104,1001,'restored','2026-01-01','2026-01-02',NULL,'2026-01-04','verified_refund')")
+        old_rows=lambda database=upgrade:[sql(database,q) for q in (
             "SELECT id,type,state,`offset`,HEX(title),HEX(text),HEX(text_html),target_group FROM send_list ORDER BY id",
             "SELECT id,userid,HEX(name),HEX(username),HEX(refcode),date,wallet FROM users ORDER BY id",
-            "SELECT id,hash_id,type,amount,expire_date,expire_count,used_by,can_use,audience_type,audience_user_id,target_type,target_id,min_price,max_discount,is_active,archived_at,admin_state_token FROM discounts ORDER BY id")]
+            "SELECT id,hash_id,type,amount,expire_date,expire_count,used_by,can_use,audience_type,audience_user_id,target_type,target_id,min_price,max_discount,is_active,archived_at,admin_state_token FROM discounts ORDER BY id",
+            "SELECT discount_id,service_operation_id,userid,state,held_at,consumed_at,released_at,restored_at,terminal_reason FROM discount_redemptions ORDER BY service_operation_id",
+            "SELECT id,command_kind,command_ref,user_row_id,userid,quote_sha256,stage FROM service_operations ORDER BY id")]
         before=old_rows()
         for stmt in promotion_statements():sql(upgrade,stmt)
         assert old_rows()==before
+        assert sql(upgrade,"SELECT COUNT(*) FROM discount_redemptions WHERE id>0 AND wallet_pay_id IS NULL AND gift_message_id IS NULL AND wallet_owner_row_id IS NULL AND wallet_facts IS NULL AND wallet_entry_id IS NULL")=='4'
+        assert sql(upgrade,"SELECT COUNT(DISTINCT id) FROM discount_redemptions")=='4'
+        assert sql(upgrade,"SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='discount_redemptions'")=='4'
         assert sql(upgrade,"SELECT COUNT(*) FROM send_list WHERE audience_snapshot IS NULL AND audience_frozen_at IS NULL AND confirmed_by IS NULL")=='3'
         assert sql(upgrade,"SELECT COUNT(*) FROM users WHERE marketing_consent IS NULL AND marketing_revision=0 AND marketing_changed_at IS NULL")=='1'
         assert sql(upgrade,"SELECT COUNT(*) FROM send_list WHERE delivery_purpose IS NULL")=='3'
@@ -341,6 +357,18 @@ def main():
         assert sql(upgrade,"SELECT COUNT(*) FROM send_list WHERE history_summary IS NULL")=='3'
         assert table_definitions(upgrade)==table_definitions('fresh_single')
         checks.append('promotion_additive_upgrade_preserves_original_broadcast_and_coupon_evidence')
+        restored='promotion_restore_fixture'
+        snapshot=subprocess.run(['mariadb-dump','--no-defaults','--protocol=SOCKET',
+            '--socket='+str(work/'mysql.sock'),'-uroot','--single-transaction',
+            '--skip-lock-tables','--default-character-set=utf8mb4',upgrade],
+            env=env,capture_output=True,encoding='utf-8',timeout=30,check=True).stdout
+        sql(None,'CREATE DATABASE '+restored+' CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
+        sql(restored,snapshot)
+        assert old_rows(restored)==before
+        assert sql(restored,'SELECT * FROM discount_redemptions ORDER BY id')==sql(upgrade,'SELECT * FROM discount_redemptions ORDER BY id')
+        assert table_definitions(restored)==table_definitions(upgrade)
+        checks.append('promotion_populated_migration_dump_restore_exact')
+
 
 
         for name,drop,restore in (

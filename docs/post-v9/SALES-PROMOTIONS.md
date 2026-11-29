@@ -307,14 +307,28 @@ reservation; later verified principal is credited without the expired
 reward. Balance overflow retains a paid reward claim for local recovery
 rather than losing it or rejecting otherwise valid principal. There is
 no automatic deduction from unverified reversal signals. A proven
-external reversal requires authorized correction; source-linked
-proportional/cumulative reversal acceptance is still pending.
+external reversal requires separately inspected evidence and explicit
+operator authorization. The typed reversal command checks the original
+settled top-up, both payment and operations permissions, and an exact
+balance-bound confirmation. Partial reversals use the cumulative floor
+of the original reward; a not-yet-awarded reward is reduced instead of
+debited. Full reversal of an unawarded reward releases its claim.
+Each correction records the evidence reference and artifact SHA-256,
+invoice fingerprint and immutable principal/reward ledger links.
+The source is not a machine-verified refund API: the trusted operator
+must establish the actual external refund and nominal amount. A provider
+status alone does not authorize a debit. Negative balance needs distinct
+explicit confirmation; transferred funds are not clawed back from a
+recipient. No public endpoint, autonomous debit or new operator UI is
+included. The operator evidence-entry and confirmation adapter remains
+subject to separate UX approval before operational enablement.
 
 The existing discount redemption journal now permits service, recharge,
 or authenticated gift-message sources, preserving unique original
 service identity and linking actual wallet credit. No separate balance
 or allowance engine is introduced. Gift and recharge reports distinguish
-verified principal, awarded and pending reward, and unique recipients.
+verified principal, awarded and pending reward, corrections and net totals,
+and unique recipients.
 
 ## Upgrade and validation
 

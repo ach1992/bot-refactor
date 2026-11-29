@@ -1064,6 +1064,30 @@ CREATE TABLE `wallet_entries` (
   CONSTRAINT `ck_wallet_entry_nonzero` CHECK (`delta_toman` <> 0 or `source_kind` = 'opening')
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
+CREATE TABLE `wallet_payment_reversals` (
+  `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  `pay_row_id` int(11) NOT NULL,
+  `evidence_ref` varbinary(128) NOT NULL,
+  `evidence_sha256` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `invoice_sha256` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `principal_toman` int(10) unsigned NOT NULL,
+  `bonus_debit_toman` bigint(20) unsigned NOT NULL,
+  `bonus_withheld_toman` bigint(20) unsigned NOT NULL,
+  `principal_entry_id` bigint(20) unsigned NOT NULL,
+  `bonus_entry_id` bigint(20) unsigned DEFAULT NULL,
+  `actor_userid` bigint(20) NOT NULL,
+  `debt_confirmed` tinyint(1) NOT NULL,
+  `created_at` datetime(6) NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_wallet_reversal_evidence` (`pay_row_id`,`evidence_ref`),
+  UNIQUE KEY `uq_wallet_reversal_artifact` (`pay_row_id`,`evidence_sha256`),
+  UNIQUE KEY `uq_wallet_reversal_principal` (`principal_entry_id`),
+  UNIQUE KEY `uq_wallet_reversal_bonus` (`bonus_entry_id`),
+  CONSTRAINT `fk_wallet_reversal_pay` FOREIGN KEY (`pay_row_id`) REFERENCES `pays` (`id`),
+  CONSTRAINT `fk_wallet_reversal_principal` FOREIGN KEY (`principal_entry_id`) REFERENCES `wallet_entries` (`id`),
+  CONSTRAINT `fk_wallet_reversal_bonus` FOREIGN KEY (`bonus_entry_id`) REFERENCES `wallet_entries` (`id`),
+  CONSTRAINT `ck_wallet_reversal_amounts` CHECK (`principal_toman`>0 AND `actor_userid`>0 AND `debt_confirmed` IN (0,1) AND ((`bonus_debit_toman`=0 AND `bonus_entry_id` IS NULL) OR (`bonus_debit_toman`>0 AND `bonus_entry_id` IS NOT NULL)) AND (`bonus_debit_toman`=0 OR `bonus_withheld_toman`=0))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 /*!40103 SET TIME_ZONE=@OLD_TIME_ZONE */;
 
 /*!40101 SET SQL_MODE=@OLD_SQL_MODE */;

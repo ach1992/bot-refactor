@@ -100,10 +100,23 @@ function achbotWalletPromotionReadLocked(mysqli $db,int $uid,array $owner,string
     return [$rule,$row,achbotWalletPromotionFact($row)];
 }
 
+/** The advertised terms never change. A separately authorized reversal
+ * before actual award may reduce only the outstanding entitlement. */
+function achbotWalletPromotionCreditAmount(mysqli $db,array $row,array $fact,bool $locked=true): int {
+    if ($fact['mode']==='gift') return $fact['bonus'];
+    require_once __DIR__.'/WalletReversal.php';
+    $t=achbotWalletReversalTotals($db,(int)$row['wallet_pay_id'],$locked);
+    if ($t['withheld']<0 || $t['withheld']>$fact['bonus'] ||
+        $t['debit']<0 || $t['debit']>$fact['bonus']-$t['withheld'] ||
+        $t['principal']<0 || $t['principal']>$fact['principal'])
+        throw new RuntimeException('wallet_promotion_reversal_conflict');
+    return $fact['bonus']-$t['withheld'];
+}
+
 /** Grant one exact, already-held entitlement. A paid principal can remain
  * committed with a held bonus if the current signed balance cannot fit it. */
 function achbotWalletPromotionCreditLocked(mysqli $db,array $rule,array $row,array $fact,array $owner,int $actor,int $primary): array {
-    $uid=(int)$row['userid'];$id=(int)$row['id'];$bonus=$fact['bonus'];
+    $uid=(int)$row['userid'];$id=(int)$row['id'];$bonus=achbotWalletPromotionCreditAmount($db,$row,$fact);
     $kind=$fact['mode']==='gift'?'wallet_gift':'wallet_topup_bonus';
     if ($row['state']==='released') return ['status'=>'released','bonus'=>$bonus];
     if ($row['state']==='consumed') {
@@ -111,7 +124,7 @@ function achbotWalletPromotionCreditLocked(mysqli $db,array $rule,array $row,arr
         if (!$entry || $entry['id']!==(int)$row['wallet_entry_id']) throw new RuntimeException('wallet_promotion_credit_conflict');
         return ['status'=>'credited','bonus'=>$bonus,'entry'=>$entry];
     }
-    if ($row['state']!=='held' || $row['wallet_entry_id']!==null) throw new RuntimeException('wallet_promotion_state_conflict');
+    if ($bonus<=0 || $row['state']!=='held' || $row['wallet_entry_id']!==null) throw new RuntimeException('wallet_promotion_state_conflict');
     // Read after principal/other movement in this same transaction.
     $owner=achbotWalletLockOwnerLocked($db,$uid);
     if ($bonus>2147483647-$owner['wallet']) {
@@ -239,13 +252,13 @@ function achbotWalletTopupResultTextLocked(mysqli $db,array $pay): ?string {
     $claim=achbotWalletPromotionReadLocked($db,$uid,$owner,'topup',(int)$pay['id']);
     if (!$claim) return null;
     [, $row,$fact]=$claim;
-    $principal=number_format($fact['principal']);$bonus=number_format($fact['bonus']);
+    $principal=number_format($fact['principal']);$awarded=achbotWalletPromotionCreditAmount($db,$row,$fact);$bonus=number_format($awarded);
     if ($row['state']==='released') return achbotMessageHtml('wallet_promotion.topup_released',['principal'=>$principal]);
     if ($row['state']==='held') return achbotMessageHtml('wallet_promotion.topup_pending',['principal'=>$principal,'bonus'=>$bonus]);
-    $entry=achbotWalletFindEntryLocked($db,$owner['id'],$uid,'wallet_topup_bonus',(string)$row['id'],0,$fact['bonus']);
+    $entry=achbotWalletFindEntryLocked($db,$owner['id'],$uid,'wallet_topup_bonus',(string)$row['id'],0,$awarded);
     if (!$entry || $entry['id']!==(int)$row['wallet_entry_id']) throw new RuntimeException('wallet_promotion_credit_conflict');
     return achbotMessageHtml('wallet_promotion.topup_credited',['principal'=>$principal,'bonus'=>$bonus,
-        'total'=>number_format($fact['principal']+$fact['bonus']),'balance'=>number_format($entry['after'])]);
+        'total'=>number_format($fact['principal']+$awarded),'balance'=>number_format($entry['after'])]);
 }
 
 /** Use the existing local payment maintenance tick. Only already verified
@@ -257,7 +270,7 @@ function achbotWalletTopupRecoverBatch(mysqli $db,int $primary,int $limit): int 
         JOIN payment_attempts a ON a.pay_row_id=r.wallet_pay_id
         JOIN users u ON u.id=r.wallet_owner_row_id AND u.userid=r.userid
         WHERE r.state='held' AND a.wallet_funding_result='wallet_only' AND a.wallet_credit_entry_id IS NOT NULL
-          AND CAST(JSON_VALUE(r.wallet_facts,'$.bonus') AS SIGNED)<=2147483647-u.wallet
+          AND CAST(JSON_VALUE(r.wallet_facts,'$.bonus') AS SIGNED)-COALESCE((SELECT SUM(v.bonus_withheld_toman) FROM wallet_payment_reversals v WHERE v.pay_row_id=r.wallet_pay_id),0)<=2147483647-u.wallet
         ORDER BY r.id LIMIT $limit",'',[]);
     $rows=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
     foreach ($rows as $row) {

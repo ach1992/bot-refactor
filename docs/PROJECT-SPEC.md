@@ -149,6 +149,11 @@ authentic funds/evidence or treating a migrated PasarGuard account as retired.
   verified principal and reward are separate ledger movements. Terminal
   nonpayment releases allowance; late verified principal still credits
   normally. A reward that cannot fit the balance remains recoverable.
+  A separately authorized, evidence-bound external recharge reversal
+  corrects the original payer through the same Wallet ledger, with
+  cumulative proportional reward correction and explicit debt consent.
+  No automatic debit on provider status; the operator adapter requires
+  separate UX approval.
   A campaign cannot activate a broadcast. See [sales promotion administration](post-v9/SALES-PROMOTIONS.md).
 - Customer audience facts are shared by coupon, payment-method and broadcast
   eligibility. A stored order and a locally date/status-valid subscription

@@ -17,7 +17,8 @@
     "src/Broadcast/AutomationRoutes.php",
     "src/Finance/ServiceConversionFacts.php",
     "src/Finance/PromotionGuidedEditor.php",
-    "src/Finance/WalletPromotions.php"
+    "src/Finance/WalletPromotions.php",
+    "src/Finance/WalletReversal.php"
   ],
   "added_with_direct_send": [
     "src/Finance/Routes/PromotionAdministration.php",

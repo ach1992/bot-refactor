@@ -21,6 +21,12 @@ function achbotDiscountStorageReady(mysqli $db): bool {
                  'idx_discount_operation'=>[false,['service_operation_id','discount_id']],
                  'idx_discount_quota'=>[false,['discount_id','state','userid']],
                  'idx_discount_user_quota'=>[false,['discount_id','userid','state']]]],
+            'wallet_payment_reversals'=>['id,pay_row_id,evidence_ref,evidence_sha256,invoice_sha256,principal_toman,bonus_debit_toman,bonus_withheld_toman,principal_entry_id,bonus_entry_id,actor_userid,debt_confirmed,created_at',
+                ['PRIMARY'=>[true,['id']],
+                 'uq_wallet_reversal_evidence'=>[true,['pay_row_id','evidence_ref']],
+                 'uq_wallet_reversal_artifact'=>[true,['pay_row_id','evidence_sha256']],
+                 'uq_wallet_reversal_principal'=>[true,['principal_entry_id']],
+                 'uq_wallet_reversal_bonus'=>[true,['bonus_entry_id']]]],
             'discount_allowance_adjustments'=>['id,discount_id,userid,actor_userid,kind,source_ref,input_ref,amount,previous_remaining,created_at',
                 ['PRIMARY'=>[true,['id']],'uq_discount_allowance_source'=>[true,['source_ref']],
                  'uq_discount_allowance_input'=>[true,['input_ref']],
@@ -28,7 +34,7 @@ function achbotDiscountStorageReady(mysqli $db): bool {
         ];
         $engines=[];
         $r=$db->query("SELECT TABLE_NAME,ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
-            AND TABLE_NAME IN ('discounts','discount_redemptions','discount_allowance_adjustments','service_operations')");
+            AND TABLE_NAME IN ('discounts','discount_redemptions','discount_allowance_adjustments','service_operations','wallet_payment_reversals')");
         if (!$r) return false;
         foreach ($r as $row) $engines[$row['TABLE_NAME']]=strtoupper((string)$row['ENGINE']);
         $r->free();
