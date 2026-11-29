@@ -1735,6 +1735,7 @@ return [
     // ── پشتیبان‌گیری ──
     'backup' => [
         // database.send
+        'database.multipart_part' => ['text'=>'🔖 شناسه بکاپ: {id}' . "\n" . '📦 بخش: {part} از {total}' . "\n" . 'SHA-256: {sha256}' . "\n" . 'همه بخش‌ها را به ترتیب نام فایل به هم متصل کنید؛ سپس SHA-256 فایل ZIP را بررسی کنید.', 'parameters'=>['id','part','total','sha256']],
         'database.send.bot__database__backup__time_now.f5b56afb9a' => ['text' => '' . "\n" . '📦 نسخه پشتیبان دیتابیس ربات' . "\n" . '' . "\n" . '📅 زمان: {now}' . "\n" . '👤 کاربران: {userCount}' . "\n" . '📋 اشتراک‌ها: {orderCount}' . "\n" . '', 'parameters' => ['now', 'userCount', 'orderCount']],
     ],
     'gifts' => [

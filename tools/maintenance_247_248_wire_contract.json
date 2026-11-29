@@ -1,0 +1,29 @@
+{
+  "baseline": "0a8bc2bfd999a2f6924d3582da41c22771708ad0",
+  "added": [
+    "src/Backup/Multipart.php"
+  ],
+  "changes": {
+    "src/Finance/ManualCheckoutPresentation.php": {
+      "reason": "Send or edit only the current cancellation/recovery presentation; acknowledge after committing cancellation.",
+      "before_count": 10,
+      "after_count": 13,
+      "before_sha256": "29e0a9862e41d6f0756b4376f909d97ad49cb23530d48e1a03632c7bc3be04b3",
+      "after_sha256": "9df3012fd85633a9084ce8883a863eb693e946e2ad79bf10f7a2d099ee5c3b86"
+    },
+    "src/Finance/Routes/ManualCheckout.php": {
+      "reason": "Reject stale receipt actions; acknowledge current receipt/recovery actions and route current cancel through transactional owner.",
+      "before_count": 11,
+      "after_count": 11,
+      "before_sha256": "5e3af448232f5bed2d5ca21f94ca9d2753bfc8f89a4b4b2302cc456d2bd82f01",
+      "after_sha256": "2e0414d7029761de413587295516ce5a94322aac63c80049dc20111c6a852fe1"
+    },
+    "src/Finance/PaymentMessages.php": {
+      "reason": "Send the same approved recovery notice once on cancellation or deliberate Home rediscovery.",
+      "before_count": 1,
+      "after_count": 2,
+      "before_sha256": "862968c544df36cd12ad4321926e5e99eecda5090674c0600bfe9c0e4b7ff1ec",
+      "after_sha256": "07cefbd181f0834a0334b8d12b06ddead40bc72bd24cdf5252789fc09a85ab9e"
+    }
+  }
+}

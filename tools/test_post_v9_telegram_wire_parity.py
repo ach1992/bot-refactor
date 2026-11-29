@@ -223,6 +223,26 @@ def compare_amount_mode(before, after):
     assert seen==1,seen
     return dict(Counter(method for rows in after.values() for method,_ in rows))
 
+MAINTENANCE=json.loads((ROOT / "tools/maintenance_247_248_wire_contract.json").read_text())
+
+def compare_maintenance(before,after):
+    assert not before.keys()-after.keys()
+    assert sorted(after.keys()-before.keys())==MAINTENANCE["added"]
+    assert all(not after[name] for name in MAINTENANCE["added"])
+    changes=set()
+    for name in sorted(before):
+        previous,current=before[name],after[name]
+        if previous==current:
+            continue
+        changes.add(name)
+        contract=MAINTENANCE["changes"].get(name)
+        assert contract is not None,("unapproved_maintenance_wire_delta",name)
+        assert contract["reason"] and (len(previous),len(current),digest(previous),digest(current))==(
+            contract["before_count"],contract["after_count"],
+            contract["before_sha256"],contract["after_sha256"]),("exact_maintenance_wire_delta_changed",name)
+    assert changes==set(MAINTENANCE["changes"]),"missing_declared_maintenance_wire_delta"
+    return dict(Counter(method for rows in after.values() for method,_ in rows))
+
 def main():
     def accepted(name):
         return (name.endswith(".php") and not name.startswith("messages/fa/")
@@ -244,19 +264,25 @@ def main():
         ["git","show",HYGIENE["baseline"]+":"+name],cwd=ROOT,text=True)
         for name in integrated_names if accepted(name)})
     compare_accepted(previous,integrated)
+    baseline_names = [name for name in subprocess.check_output(
+        ["git","ls-tree","-r","--name-only",MAINTENANCE["baseline"]],cwd=ROOT,text=True).splitlines() if accepted(name)]
     hygiene = canonical({name:subprocess.check_output(
         ["git","show",UX["baseline"]+":"+name],cwd=ROOT,text=True)
-        for name in current})
+        for name in baseline_names})
     compare_hygiene(integrated,hygiene)
     chili = canonical({name:subprocess.check_output(
         ["git","show",CHILI_BASE+":"+name],cwd=ROOT,text=True)
-        for name in current})
+        for name in baseline_names})
     compare_ux(hygiene,chili)
     amount_base=canonical({name:subprocess.check_output(
         ["git","show",AMOUNT_MODE_BASE+":"+name],cwd=ROOT,text=True)
-        for name in current})
+        for name in baseline_names})
     compare_chili(chili,amount_base)
-    total = compare_amount_mode(amount_base,current)
+    maintenance_base=canonical({name:subprocess.check_output(
+        ["git","show",MAINTENANCE["baseline"]+":"+name],cwd=ROOT,text=True)
+        for name in baseline_names})
+    compare_amount_mode(amount_base,maintenance_base)
+    total=compare_maintenance(maintenance_base,current)
 
     # Mutate an actual current call, not a hand-written parser fixture.
     bot = now["bot.php"]
@@ -275,14 +301,14 @@ def main():
         assert replacement != bot
         mutation = dict(now, **{"bot.php": replacement})
         try:
-            compare_amount_mode(amount_base, canonical(mutation))
+            compare_maintenance(maintenance_base, canonical(mutation))
         except AssertionError:
             pass
         else:
             raise AssertionError("wire_mutation_not_detected")
     mutation = dict(now, **{"bot.php": bot.replace(
         "<?php", "<?php\n// sendMessage('inactive comment');", 1)})
-    assert compare_amount_mode(amount_base, canonical(mutation)) == total
+    assert compare_maintenance(maintenance_base, canonical(mutation)) == total
     print(json.dumps({"complete": True, "status": "PASS", "baseline": BASE,
         "calls": total, "cases": sum(total.values()),
         "exact_unchanged_paths_and_pinned_deltas": True,

@@ -144,6 +144,8 @@ try {
                 $runtime,'sendMessage',$payload)
             : \AchBot\Telegram\Transport\sendFile('PRIVATE-BOT-TOKEN-SENTINEL',
                 $runtime,'sendDocument',$payload);
+        if ($kind==='file' && ($GLOBALS['owned_curl_options'][CURLOPT_TIMEOUT]??null)!==20)
+            throw new RuntimeException('Ordinary file timeout changed');
         // Let libcurl select a working address family on IPv4-only and dual-stack hosts.
         if (array_key_exists(CURLOPT_IPRESOLVE, $GLOBALS['owned_curl_options'])) {
             throw new RuntimeException('Telegram transport forced an IP family: '.$mode);
@@ -238,6 +240,15 @@ try {
         }
         $passed++;
     }
+    $GLOBALS['owned_curl_mode']='success';
+    $GLOBALS['achbotTelegramDiagnosticContext']=null;
+    \AchBot\Telegram\Transport\sendFile('PRIVATE-BOT-TOKEN-SENTINEL',$runtime,'sendDocument',$payload,150);
+    if (($GLOBALS['owned_curl_options'][CURLOPT_TIMEOUT]??null)!==150)
+        throw new RuntimeException('Backup-specific timeout not applied to multipart');
+    \AchBot\Telegram\Transport\sendFile('PRIVATE-BOT-TOKEN-SENTINEL',$runtime,'sendDocument',$payload);
+    if (($GLOBALS['owned_curl_options'][CURLOPT_TIMEOUT]??null)!==20)
+        throw new RuntimeException('Backup timeout leaked into ordinary uploads');
+    $passed+=2;
 } finally {
     unset($GLOBALS['achbotTelegramDiagnosticContext']);
     ini_set('error_log',(string)$oldErrorLog);

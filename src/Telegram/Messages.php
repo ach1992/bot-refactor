@@ -37,17 +37,18 @@ function sendMessage(callable $request, $from_id, $txt, $key = null, $parse ="HT
 }
 
 function sendDocument(callable $fileRequest, $from_id, $filePath, $caption = "", $ci = null){
+    $response=sendDocumentResult($fileRequest,$from_id,$filePath,$caption,$ci);
+    return is_array($response) && isset($response['ok']) && $response['ok'] === true;
+}
+
+function sendDocumentResult(callable $fileRequest,$from_id,$filePath,$caption="",$ci=null) {
     $ci = $ci ?? $from_id;
-
     if (!file_exists($filePath)) return false;
-
-    $response = $fileRequest('sendDocument', [
+    return $fileRequest('sendDocument', [
         'chat_id' => $ci,
         'caption' => $caption,
         'document' => new CURLFile(realpath($filePath))
     ]);
-
-    return is_array($response) && isset($response['ok']) && $response['ok'] === true;
 }
 
 function answerCallbackQuery(callable $request, $callbackId, $text = "", $show_alert = false) {

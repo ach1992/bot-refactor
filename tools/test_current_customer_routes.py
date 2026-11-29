@@ -58,19 +58,37 @@ $update=$data!==''?(object)['callback_query'=>(object)['from'=>$sender,'data'=>$
 $update->update_id=(int)($spec['update_id']??100001);
 if (!empty($spec['unproven_button']) && isset($update->callback_query)) unset($update->callback_query->message->reply_markup);
 if (isset($spec['photo']) && isset($update->message)) $update->message->photo=[(object)['file_id'=>$spec['photo']]];
+// Explicit fixture-only barrier AFTER reading the actor's current row.
+// Independent PHP requests overlap; one can be released after the other
+// commits, proving both orders without depending on thread scheduling.
+if (isset($spec['hold_after_cache'])) {
+    $gate='achbot_fixture_'.(string)$spec['hold_after_cache'];
+    if (!preg_match('/^achbot_fixture_[a-z0-9_]+$/D',$gate)) throw new RuntimeException('fixture_gate_invalid');
+    file_put_contents(dirname($argv[2]).'/'.$gate.'.ready','cached');
+    $locked=achbotProviderRow($connection,'SELECT GET_LOCK(?,15) AS acquired','s',[$gate]);
+    if ((int)($locked['acquired']??0)!==1) throw new RuntimeException('fixture_gate_not_acquired');
+    achbotProviderRow($connection,'SELECT RELEASE_LOCK(?) AS released','s',[$gate]);
+}
+
 function sendMessage($text,$keys=null,$mode=null,$uid=null){
     $GLOBALS['events'][]=['send',$text,$keys,$mode];
+    $ordinal=($GLOBALS['fixture_send_ordinal']??0);
+    $GLOBALS['fixture_send_ordinal']=$ordinal+1;
+    if (array_key_exists($ordinal,$GLOBALS['spec']['send_results']??[]))
+        return json_decode(json_encode($GLOBALS['spec']['send_results'][$ordinal]));
     if (array_key_exists('send_result',$GLOBALS['spec'])) return json_decode(json_encode($GLOBALS['spec']['send_result']));
     $chat=(int)($uid??$GLOBALS['from_id']);
     $next=(int)achbotProviderRow($GLOBALS['connection'],'SELECT COALESCE(MAX(message_id),100) AS n FROM payment_message_refs WHERE chat_id=?','i',[$chat])['n'];
-    return (object)['ok'=>true,'result'=>(object)['message_id'=>(int)($GLOBALS['spec']['sent_id']??$next+count($GLOBALS['events'])),'chat'=>(object)['id'=>$chat]]];
+    return (object)['ok'=>true,'result'=>(object)['message_id'=>(int)($GLOBALS['spec']['sent_ids'][$ordinal]??$GLOBALS['spec']['sent_id']??$next+count($GLOBALS['events'])),'chat'=>(object)['id'=>$chat]]];
 }
 function editText($id,$text,$keys=null,$mode=null){$GLOBALS['events'][]=['edit',$text,$keys,$mode,$id];
     if (array_key_exists('edit_result',$GLOBALS['spec'])) return json_decode(json_encode($GLOBALS['spec']['edit_result']));
     return (object)['ok'=>true,'result'=>(object)['message_id'=>(int)$id,'chat'=>(object)['id'=>(int)$GLOBALS['from_id']]]];}
 function bot($method,$data=[]){
     if ($method==='editMessageText') return editText($data['message_id'],$data['text'],$data['reply_markup']??null,$data['parse_mode']??null);
-    if ($method==='editMessageReplyMarkup') {$GLOBALS['events'][]=['markup',$data['message_id'],$data['reply_markup']??null];return (object)['ok'=>true,'result'=>(object)['message_id'=>(int)$data['message_id'],'chat'=>(object)['id'=>(int)$data['chat_id']]]];}
+    if ($method==='editMessageReplyMarkup') {$GLOBALS['events'][]=['markup',$data['message_id'],$data['reply_markup']??null];
+        if (array_key_exists('markup_result',$GLOBALS['spec'])) return json_decode(json_encode($GLOBALS['spec']['markup_result']));
+        return (object)['ok'=>true,'result'=>(object)['message_id'=>(int)$data['message_id'],'chat'=>(object)['id'=>(int)$data['chat_id']]]];}
     throw new RuntimeException('unexpected fixture bot method '.$method);
 }
 function delMessage(...$a){if (($GLOBALS['spec']['op']??'')==='manual_checkout' || !empty($GLOBALS['spec']['record_delete'])) $GLOBALS['events'][]=['delete',...$a];return array_key_exists('delete_result',$GLOBALS['spec'])?json_decode(json_encode($GLOBALS['spec']['delete_result'])):(object)['ok'=>true,'result'=>true];}
@@ -200,6 +218,8 @@ case 'dispatch_fixture':
 case 'staff_notice':
     require_once $root.'/src/Finance/ApiPayments.php';
     $events[]=['staff_notice',achbotApiPaymentNotice($connection,(int)$spec['pay'])];break;
+case 'catalogue_back':
+    $events[]=['catalogue_back',achbotPayUxNavigateBack($connection,$from_id,$message_id,'fixture catalogue',json_encode(['inline_keyboard'=>[]]))];break;
 case 'projection':
     $events[]=['projection',achbotPayUxSyncMessages($connection,(int)$spec['pay'])];break;
 case 'payment_status':

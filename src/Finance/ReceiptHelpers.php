@@ -513,7 +513,7 @@ function achbotManualInvoiceText(array $pay,array $attempt): string {
 function achbotManualReceiptAction(array $pay,array $attempt): ?array {
     require_once __DIR__.'/CheckoutAdmission.php';
     $method=(string)($attempt['provider']??'');
-    if (!achbotManualReceiptEligible($pay,$attempt,$method) ||
+    if (!empty($pay['receipt_cancelled']) || !achbotManualReceiptEligible($pay,$attempt,$method) ||
         achbotCheckoutMode($pay)===null) return null;
     $late=$pay['state']!=='pending' || !achbotPayUxInvoiceOpen($attempt);
     $label=$late?achbotMessage('payment.payment_lifecycle.previous_payment_review'):match($method) {
@@ -541,9 +541,9 @@ function achbotManualReceiptKeyboard(array $pay,array $attempt): string {
     return inlineKeyboard([$row,[['text'=>achbotMessage('legacy_buttons.cancel'),
         'callback_data'=>$action['cancel']]]]);
 }
-function kbOnlyCancel(array $pay): string {
+function kbOnlyCancel(string $generation): string {
     return inlineKeyboard([[['text'=>achbotMessage('legacy_buttons.cancel'),
-        'callback_data'=>'rc_'.$pay['hash_id']]]]);
+        'callback_data'=>'rcg_'.$generation]]]);
 }
 
 function extractPhotoFileId($update): ?string {

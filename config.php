@@ -40,10 +40,10 @@ function bot($method, $datas = []) {
     return \AchBot\Telegram\Transport\request($botToken, __DIR__, $method, $datas);
 }
 
-function sendFileToTelegram($method, $datas = []) {
+function sendFileToTelegram($method, $datas = [], int $timeout=20) {
     global $botToken;
     require_once __DIR__ . '/src/Telegram/Transport.php';
-    return \AchBot\Telegram\Transport\sendFile($botToken, __DIR__, $method, $datas);
+    return \AchBot\Telegram\Transport\sendFile($botToken, __DIR__, $method, $datas, $timeout);
 }
 
 function sendMessage($txt, $key = null, $parse ="HTML", $ci= null, $msg = null){
@@ -55,9 +55,12 @@ function sendMessage($txt, $key = null, $parse ="HTML", $ci= null, $msg = null){
 function sendDatabaseBackup($channelId) {
     global $connection, $dbUserName, $dbPassword, $dbName;
     require_once __DIR__ . '/src/Backup/Database.php';
+    require_once __DIR__ . '/src/Telegram/Messages.php';
     return \AchBot\Backup\Database\send(
         $connection, $dbUserName, $dbPassword, $dbName, $channelId,
-        'sendDocument', __DIR__
+        static fn($path,$caption,$recipient)=>\AchBot\Telegram\Messages\sendDocumentResult(
+            static fn($method,$data)=>sendFileToTelegram($method,$data,\AchBot\Backup\Database\uploadTimeout($path)),
+            $recipient,$path,$caption,$recipient), __DIR__
     );
 }
 

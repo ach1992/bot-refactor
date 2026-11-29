@@ -173,7 +173,7 @@ def write_runtime(w: Path) -> None:
             "if ((require __DIR__.'/src/Finance/Routes/ManualCheckout.php')"),
     }
     for file,body in files.items():
-        (w/file).write_text(body.replace('achbotCurrentMessage(', 'fixtureCurrentMessage(').replace("__DIR__ . '/src/Telegram/UserProfile.php'","$root . '/src/Telegram/UserProfile.php'").replace("__DIR__.'/src/Telegram/UserProfile.php'","$root.'/src/Telegram/UserProfile.php'").replace("__DIR__.'/src/Subscription/Presentation.php'","$root.'/src/Subscription/Presentation.php'").replace("__DIR__.'/src/Telegram/Conversation.php'","$root.'/src/Telegram/Conversation.php'").replace("__DIR__.'/src/Telegram/UserEvents.php'","$root.'/src/Telegram/UserEvents.php'"),encoding="utf-8")
+        (w/file).write_text(body.replace('achbotCurrentMessage(', 'fixtureCurrentMessage(').replace("__DIR__ . '/src/Telegram/UserProfile.php'","$root . '/src/Telegram/UserProfile.php'").replace("__DIR__.'/src/Telegram/UserProfile.php'","$root.'/src/Telegram/UserProfile.php'").replace("__DIR__.'/src/Subscription/Presentation.php'","$root.'/src/Subscription/Presentation.php'").replace("__DIR__.'/src/Telegram/Conversation.php'","$root.'/src/Telegram/Conversation.php'").replace("__DIR__.'/src/Finance/ManualCheckoutPresentation.php'","$root.'/src/Finance/ManualCheckoutPresentation.php'").replace("__DIR__.'/src/Telegram/UserEvents.php'","$root.'/src/Telegram/UserEvents.php'"),encoding="utf-8")
     for f in ("src/Telegram/UserProfile.php","src/Presentation/Text.php","src/Wallet/Ledger.php"):
         to=w/f;to.parent.mkdir(parents=True,exist_ok=True)
         shutil.copyfile(ROOT/f,to)

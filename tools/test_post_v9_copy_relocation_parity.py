@@ -104,6 +104,11 @@ def main() -> None:
             del expected[name]
         else:
             expected[name]=change["after"]
+    maintenance=json.loads((ROOT / "tools/maintenance_247_248_copy_corrections.json").read_text())
+    check(expected==at_revision(maintenance["baseline"]), "maintenance_copy_baseline_mismatch")
+    for name,value in maintenance["additions"].items():
+        check(name not in expected,"maintenance_copy_not_new:"+name)
+        expected[name]=value
     check(new==expected, "current_copy_bytes_changed_outside_explicit_mapping")
     ux_retired = {k for k, change in ux["changes"].items() if change["after"] is None}
     retired = sorted(set(prior_retired)|set(mapping["equal"])|set(mapping["dead"])|ux_retired|set(semantic)|{k for k,v in chili["changes"].items() if v["after"] is None})

@@ -130,7 +130,7 @@ if ($action==='expire') {
     $before=[
         'initial'=>json_decode(achbotManualReceiptKeyboard($pay,$attempt),true),
         'status'=>json_decode(achbotPayUxStatusKeyboard($hash,$pay,$attempt),true),
-        'cancel'=>json_decode(kbOnlyCancel($pay),true),
+        'cancel'=>json_decode(kbOnlyCancel("0123456789abcdef"),true),
         'prompt'=>achbotManualEvidencePrompt($connection,$pay,$method),
         'photo'=>achbotManualEvidenceInput($photo,$connection,$pay,$method),
         'code'=>achbotManualEvidenceInput($text,$connection,$pay,$method),
@@ -530,7 +530,7 @@ def main():
                 initial=result['initial']['inline_keyboard']
                 status=result['status']['inline_keyboard']
                 assert initial[0][0]==status[0][0]==expected,result
-                assert initial[-1][0]['callback_data']==cancel and result['cancel']['inline_keyboard'][0][0]['callback_data']=='rc_'+h,result
+                assert initial[-1][0]['callback_data']==cancel and result['cancel']['inline_keyboard'][0][0]['callback_data']=='rcg_0123456789abcdef',result
                 if method=='gift_card':
                     assert initial[0][1]['url']=='https://example.org/gift-card'
                 else:
@@ -769,6 +769,78 @@ def main():
         assert 6490 in busy_edits and len(busy_edits)==8,(busy,busy_edits)
         assert count(w,e,'payment_message_refs',f'pay_row_id={stale} AND synced_digest IS NOT NULL')==1
         cases.append('continuous_unacked_backlog_keeps_full_scan_lane_for_changed_acked_originals')
+        # All six checkout families x all six receipt variants traverse
+        # the actual shared webhook handlers, not just keyboard rendering.
+        from test_current_customer_routes import DRIVER as CONVERSATION_DRIVER
+        route=w/'current-cancel-routes.php';route.write_text(CONVERSATION_DRIVER.replace('Synthetic_Current_Routes_2026','owned_receipt_projection_secret_2026'))
+        sql(w,e,"DELETE FROM setting WHERE type IN ('BOT_STATES','PAYMENT_KEYS'); INSERT INTO setting(type,value) VALUES ('BOT_STATES','{}'),('PAYMENT_KEYS','{}')")
+        cancel_label=subprocess.check_output(['php','-r',"require 'messages/loader.php';echo achbotMessage('legacy_buttons.cancel');"],cwd=ROOT,text=True)
+        from itertools import count as sequence_counter
+        update_ids=sequence_counter(100001)
+        def route_call(actor,op='manual_checkout',**kw):
+            kw.setdefault('update_id',next(update_ids))
+            command=['php','-d','allow_url_fopen=0','-d','disable_functions=curl_exec,fsockopen,pfsockopen,stream_socket_client,mail,exec,shell_exec,system,passthru,popen,proc_open',
+                str(route),str(ROOT),str(w/'mysql.sock'),DB,json.dumps(dict(op=op,actor=actor,record_delete=True,**kw))]
+            child=subprocess.run(command,env=e,capture_output=True,text=True,timeout=20)
+            assert child.returncode==0,(kw,child.returncode,child.stdout[-500:],child.stderr[-800:])
+            return json.loads(child.stdout)
+        def route_buttons(result):
+            return [b.get('callback_data','') for event in result['events'] if event[0] in ('send','edit') and event[2]
+                for row in json.loads(event[2]).get('inline_keyboard',[]) for b in row]
+        idx=0
+        for mode,kind,custom in families:
+            for method,api,label in methods:
+                idx+=1;actor=9600+idx
+                sql(w,e,f"INSERT INTO users(userid,name,username,refcode,date,first_start) VALUES ({actor},'Fixture','fixture','0','1700000000',1)")
+                h=f'cancel-{mode}-{method}-{int(api)}'
+                pid=quote(h,method,actor,kind=kind,custom=custom,api=api)
+                if mode=='standard' and idx%2==0:
+                    sql(w,e,f"UPDATE pays SET agent_bought=1,agent_count=3 WHERE id={pid}")
+                for mid,purpose in ((7101,'invoice'),(7102,'status')):
+                    assert run(w,e,dict(action='track',id=pid,chat_id=actor,message_id=mid,purpose=purpose))['result'] is True
+                opened=route_call(actor,callback='rs_'+h,message_id=7101,sent_id=7103)
+                cancel_action='rcg_'+opened['user']['step'].split(':')[2]
+                assert opened['user']['step'].endswith(':7103') and cancel_action in route_buttons(opened),(h,opened)
+                original=sql(w,e,f"SELECT state,checkout_operation_id FROM pays WHERE id={pid}")+sql(w,e,f"SELECT stage,checkout_url,wallet_invoice_sha256,receipt_started_at,invoice_expires_at FROM payment_attempts WHERE pay_row_id={pid}")
+                # Exercise inline Cancel, typed Cancel, explicit invoice
+                # Cancel and navigation from the current editor.
+                if idx%4==0:
+                    closed=route_call(actor,'cancel_idle',text=cancel_label,message_id=7104)
+                elif idx%4==1:
+                    closed=route_call(actor,callback=cancel_action,message_id=7103)
+                elif idx%4==2:
+                    closed=route_call(actor,'shortcut',callback='ph_'+h,message_id=7101)
+                else:
+                    closed=route_call(actor,'shortcut',callback='mainMenu',message_id=7105)
+                assert closed['user']['step']=='none' and ['delete',7101,actor] in closed['events'] and ['delete',7102,actor] in closed['events'],(h,closed)
+                assert len([cb for cb in route_buttons(closed) if cb.startswith('rv_')])==1,(h,closed)
+                assert count(w,e,'payment_message_refs',f"pay_row_id={pid} AND purpose='cancelled' AND retired_reason='cancelled'")==2
+                stale=route_call(actor,callback='rs_'+h,message_id=7101,sent_id=7106)
+                assert stale['user']['step']=='none' and not any(event[0]=='send' for event in stale['events']),(h,stale)
+                refreshed=route_call(actor,'projection',pay=pid)
+                assert not any(event[0] in ('edit','send','markup') for event in refreshed['events']),(h,refreshed)
+                assert original==sql(w,e,f"SELECT state,checkout_operation_id FROM pays WHERE id={pid}")+sql(w,e,f"SELECT stage,checkout_url,wallet_invoice_sha256,receipt_started_at,invoice_expires_at FROM payment_attempts WHERE pay_row_id={pid}")
+                assert count(w,e,'wallet_entries',f"userid={actor}")==0
+                cases.append(f'cancel_receipt_{mode}_{method}_{int(api)}_actual_route')
+        # R1: delayed typed API gift evidence cannot enter a new editor,
+        # even when Telegram did not acknowledge that editor's prompt.
+        actor=9790;h='delayed-typed-gift'
+        sql(w,e,f"INSERT INTO users(userid,name,username,refcode,date,first_start) VALUES ({actor},'Fixture','fixture','0','1700000000',1)")
+        pid=quote(h,'gift_card',actor,api=True)
+        assert run(w,e,dict(action='track',id=pid,chat_id=actor,message_id=7201,purpose='invoice'))['result'] is True
+        opened=route_call(actor,callback='rs_'+h,message_id=7201,sent_id=7202,update_id=3700001)
+        closed=route_call(actor,callback='rcg_'+opened['user']['step'].split(':')[2],message_id=7202,update_id=3700003)
+        rv=next(cb for cb in route_buttons(closed) if cb.startswith('rv_'))
+        recovered=route_call(actor,callback=rv,message_id=7202,send_result=None,update_id=3700004)
+        assert recovered['user']['step'].endswith(':0') and recovered['user']['step'].split(':')[3]=='3700004',recovered
+        facts=sql(w,e,f"SELECT * FROM payment_attempts WHERE pay_row_id={pid}")
+        stale=route_call(actor,text='AG2-FIXTURE-'+'A'*84,message_id=7203,update_id=3700002)
+        assert stale['user']['step']==recovered['user']['step'],stale
+        assert not any(ev[0] in ('send','edit','delete') for ev in stale['events']),stale
+        assert facts==sql(w,e,f"SELECT * FROM payment_attempts WHERE pay_row_id={pid}")
+        assert count(w,e,'payment_followup_intents',f"pay_row_id={pid}")==0
+        assert count(w,e,'wallet_entries',f"userid={actor}")==0
+        cases.append('delayed_typed_gift_unknown_ack_new_generation_fenced')
     result={'complete':True,'cases':len(cases),'scenarios':cases,
             'source_real_php':True,'original_schema_unchanged':True,
             'production_mutations':0,'external_provider_requests':0}

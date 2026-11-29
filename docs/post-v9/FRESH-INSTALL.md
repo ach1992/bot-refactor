@@ -140,6 +140,51 @@ The coordinator runs four separate processes, in order: `gift2all.php`, admitted
 
 **Multiple bots:** same server + same effective OS user may share one private lock directory. Each canonical absolute bot directory hashes to its own `achbot-cron-<hash>.lock`, so bots do not block each other's Cron. Different OS users need separate owned directories. On a new server the coordinator creates missing paths when its OS user has permission. An overlapping invocation of the same bot is skipped, not queued. Never delete, rotate or recreate its lock file while any coordinator/child is active. Moving an active installation or changing its lock directory requires a coordinated stop/cutover so old and new paths cannot run together. The lease prevents overlapping batches, not every duplicate financial effect after an uncertain partial operation.
 
+### Telegram database backup delivery
+
+The existing backup worker sends a verified ZIP to the configured backup chat.
+The public Telegram Bot API supports uploads up to 50 MB; ZIPs up to 50,000,000
+bytes remain single-file backups. Larger archives are split into 45,000,000-byte
+parts by default, with the same backup ID, sequence and complete ZIP SHA-256 in
+each caption. Set `ACHBOT_BACKUP_PART_BYTES` in the Cron environment to a smaller
+positive byte limit if necessary (for example 19,000,000 for bot-based retrieval
+under the separate 20 MB public getFile limit). This is a part-size limit, not
+a total backup-size limit.
+
+The worker keeps at most one incomplete archive and its progress manifest in
+the installation's private backup-state directory, outside the served paths
+(directory 0700, files 0600). SQL and dump credentials are not retained there.
+One part is attempted per existing Cron invocation, with a minimum 60-second
+retry interval and Telegram retry_after respected. A backup is recorded
+successful only after all parts are acknowledged. An uncertain acknowledgement
+may cause a duplicate identical part; the same ID and file name identify it.
+A lost/corrupt archive or changed destination starts a new ID, never mixing
+snapshots. A confirmed malformed manifest or invalid checkpoint structure is
+retired with its verified owned spool, then a new backup ID is staged. An
+uncertain/short read or failed checkpoint write preserves the existing archive
+and last durable progress; after acknowledgement uncertainty the identical part
+may be repeated. Unknown children, symlinks or unsafe ownership block cleanup
+without deleting them. Inspect the private reason logs and resolve the specific
+ownership/path issue before retry; never manually advance the due timestamp.
+A slow upload may extend a Cron run and delay the next batch.
+The backup upload timeout defaults to 20 seconds plus one second per 512 KiB
+of transmitted file size (rounded up); `ACHBOT_BACKUP_UPLOAD_TIMEOUT_SECONDS`
+overrides it for slow hosts. Ordinary Telegram request timeouts are unchanged.
+
+Restore only a complete set of parts with one matching ID. Download them with
+their original names, order by the zero-padded part number, discard identical
+duplicates, concatenate and verify the caption's complete SHA-256 before
+extracting (replace ID with the actual backup ID):
+
+```sh
+cat backup-ID.zip.part* > backup.zip
+sha256sum backup.zip
+unzip -t backup.zip
+```
+
+Never restore a partial set or a mismatched checksum. Actual DB restoration
+must first be rehearsed on an isolated database.
+
 ## 7. Verify before customer use
 
 Confirm the exact runtime/manifest, expected schema and intended settings with the

@@ -36,7 +36,10 @@ matrices or claim that a previous run proves a changed candidate.
   physical-alias holds and atomic SQL failure; scheduled-gift frozen membership,
   restart/hold, bounded chunks and concurrent worker completion; automatic
   database backup dump validation, native ZIP, private files and credentials,
-  failed delivery/retry scheduling and process locks; and payment editor
+  failed delivery/retry scheduling and process locks, real default-size multipart
+  reconstruction, stable partial-progress recovery, destination isolation, invalid-manifest retirement, uncertain read/write and checkpoint retry;
+  manual receipt cancellation across all six checkout families and six receipt
+  variants, delayed photo/typed input, opening-generation ownership, recovery notice restart, duplicate draft selectors, transport failures and both ordered overlapping admission/cancellation outcomes; and payment editor
   chain-address validation, atomic failure/retry and independent field writes.
   Use the real current PHP routes/workers on disposable canonical-schema
   databases, with loopback Native/Telegram fixtures where needed.
