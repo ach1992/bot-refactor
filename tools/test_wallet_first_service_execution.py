@@ -3336,6 +3336,9 @@ DELIMITER ;
                     sql("UPDATE users SET is_agent=0 WHERE userid=9002")
                     # Campaigns flow through the existing native executor and the
                     # original financial/entitlement journal, never a gift job.
+                    from datetime import datetime
+                    def promo_epoch(value):
+                        return int(datetime.fromisoformat(value.replace('Z','+00:00')).timestamp()) if isinstance(value,str) else int(value)
                     def promo_rule(label,routes,benefits,amount=20):
                         name=mode+'-promo-'+label
                         cfg=json.dumps(dict(routes=routes,stack=False,**benefits),separators=(',',':'))
@@ -3366,7 +3369,7 @@ DELIMITER ;
                         step(mode,op,'completed' if j==2 else 'progressed')
                     ids=[int(x) for x in sql(f"SELECT order_id FROM service_effects WHERE source_kind='service_operation' AND source_ref='{op}' ORDER BY ordinal").splitlines()]
                     assert len(ids)==3 and all(native(i)['data_limit']==4*1073741824 for i in ids),ids
-                    assert all(abs(native(i)['expire']-int(time.time())-35*86400)<180 for i in ids),ids
+                    assert all(abs(promo_epoch(native(i)['expire'])-int(time.time())-35*86400)<180 for i in ids),ids
                     assert int(sql("SELECT wallet FROM users WHERE userid=9002"))==before-240
                     promo_one_usage(rid,op)
                     assert sql(f"SELECT expire_count FROM discounts WHERE id={rid}")=='3'
@@ -3384,7 +3387,7 @@ DELIMITER ;
                         ('volume',f'increaseVolumePlan{target}_'+sql("SELECT id FROM increase_plan WHERE volume=97 AND server_id IS NULL"),{'volume':{'kind':'fixed','value':3}}),
                     ]:
                         rid=promo_rule(route,[route],bonus)
-                        quota=native(target)['data_limit'];expiry=native(target)['expire']
+                        quota=native(target)['data_limit'];expiry=promo_epoch(native(target)['expire'])
                         r=php(mode,'telegram_addon_quote',actor=9002,callback=callback)
                         assert r['messages'],r
                         h,pid,price=sql("SELECT hash_id,id,price FROM pays WHERE user_id=9002 ORDER BY id DESC LIMIT 1").split('\t')
@@ -3396,7 +3399,7 @@ DELIMITER ;
                         promo_pause(rid);promo_complete(op);promo_one_usage(rid,op)
                         if route=='renew':assert native(target)['data_limit']==3*1073741824
                         elif route=='volume':assert native(target)['data_limit']==quota+100*1073741824
-                        else:assert native(target)['expire']==expiry+99*86400,(expiry,native(target)['expire'])
+                        else:assert promo_epoch(native(target)['expire'])==expiry+99*86400,(expiry,native(target)['expire'])
                         assert php(mode,'checkout_wallet',hash=h,actor=9002)['status']=='already_funded'
                     cases.append(mode+'_campaign_manual_renewal_and_addons_native_units')
                     rid=promo_rule('auto',['auto_renew'],{'volume':{'kind':'fixed','value':2},'days':{'kind':'fixed','value':4}})

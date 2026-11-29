@@ -169,8 +169,10 @@ function achbotPromotionEditorApply(array $draft,string $field,string $input,int
         if ($v==='' || mb_strlen($v)>255) throw new InvalidArgumentException('promotion_title');
         $draft['title']=$v;return $draft;
     }
-    $v=strtr($v,array_combine(preg_split('//u','۰۱۲۳۴۵۶۷۸۹',-1,PREG_SPLIT_NO_EMPTY),str_split('0123456789'))+
-        array_combine(preg_split('//u','٠١٢٣٤٥٦٧٨٩',-1,PREG_SPLIT_NO_EMPTY),str_split('0123456789')));
+    // Normalize Unicode decimal digits, not the surrounding rule syntax.
+    $v=strtr($v,array_combine(
+        preg_split('//u',"\u{06F0}\u{06F1}\u{06F2}\u{06F3}\u{06F4}\u{06F5}\u{06F6}\u{06F7}\u{06F8}\u{06F9}\u{0660}\u{0661}\u{0662}\u{0663}\u{0664}\u{0665}\u{0666}\u{0667}\u{0668}\u{0669}",-1,PREG_SPLIT_NO_EMPTY),
+        str_split('01234567890123456789')));
     if ($field==='definition') {$draft['definition']=achbotPromotionInputAudience($v,$now);return $draft;}
     $c=$draft['config'];
     switch ($field) {

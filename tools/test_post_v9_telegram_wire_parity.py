@@ -251,12 +251,14 @@ PROMOTION=json.loads((ROOT / "tools/promotion_252_wire_contract.json").read_text
 
 def compare_discount(before,after,contract_set=DISCOUNT):
     assert not before.keys()-after.keys()
-    assert sorted(after.keys()-before.keys())==contract_set["added"]
+    direct=contract_set.get("added_with_direct_send",[])
+    assert sorted(after.keys()-before.keys())==sorted(contract_set["added"]+direct)
     assert all(not after[name] for name in contract_set["added"])
-    changed={name for name in before if before[name]!=after[name]}
+    assert all(after[name] for name in direct)
+    changed={name for name in before if before[name]!=after[name]}|set(direct)
     assert changed==set(contract_set["changes"]),("unapproved_wire_paths",changed)
     for name in changed:
-        a,b=before[name],after[name];contract=contract_set["changes"][name]
+        a,b=before.get(name,[]),after[name];contract=contract_set["changes"][name]
         assert contract["reason"] and (len(a),len(b),digest(a),digest(b))==(
             contract["before_count"],contract["after_count"],contract["before_sha256"],contract["after_sha256"]),("exact_wire_delta_changed",name)
     return dict(Counter(method for rows in after.values() for method,_ in rows))

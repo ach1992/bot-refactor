@@ -18,6 +18,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = (
+    "src/Finance/Routes/PromotionAdministration.php",
     "src/Finance/Routes/DiscountAdministration.php",
     "src/Plans/Intervals.php",
     "src/Plans/Administration.php",
@@ -110,6 +111,7 @@ PLAIN = re.compile(r"""\Anull\Z""", re.I)
 # then use --print-audit to propose the new digest for an independent review.
 # A changed count, key order, parsed argument, or literal catalog text fails CI.
 AUDITED = {
+    "src/Finance/Routes/PromotionAdministration.php": (1, "4e3082702c2aaaa2156c5bd9c8d012245c96b240032bda2db18ddcf5fd252d9c"),
     'src/Finance/Routes/DiscountAdministration.php': (61, '274a166e314c50cb1e5f3a8c6c1e36421ebc4e1da07a19c92d5b5e1096ceb2dc'),
     'src/Plans/Intervals.php': (13, '4191a9da5d5ed7c5cdce5714f770834c80f9ae4345ab3904a38e46fef015d81f'),
     'src/Plans/Administration.php': (13, 'ca9721526e4152fd04ddca631db4c92f613a8bf620df73502a28ab41c4060007'),

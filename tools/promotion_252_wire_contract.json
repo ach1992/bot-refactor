@@ -3,7 +3,14 @@
   "added": [
     "src/Customers/Audience.php",
     "src/Customers/Segments.php",
-    "src/Finance/PromotionBenefits.php"
+    "src/Finance/PromotionAdministration.php",
+    "src/Finance/PromotionBenefits.php",
+    "src/Finance/PromotionEditor.php",
+    "src/Finance/PromotionReports.php",
+    "src/Finance/PromotionRules.php"
+  ],
+  "added_with_direct_send": [
+    "src/Finance/Routes/PromotionAdministration.php"
   ],
   "changes": {
     "src/Broadcast/Routes.php": {
@@ -12,6 +19,20 @@
       "after_count": 47,
       "before_sha256": "e093f54677008863a9c9a999391c68bbebe7f1b11799d6d2f18f3be3b8a31fa2",
       "after_sha256": "c56b1cd74b0473e9dce59248a75aa4d2666b5f218a0fab6ae2c9cf0d6d8cde37"
+    },
+    "src/Finance/Routes/Extensions.php": {
+      "reason": "Approved add-on coupon/campaign scope; replace independent selector sends with the existing checkout selector renderer.",
+      "before_count": 7,
+      "after_count": 5,
+      "before_sha256": "2de90cc83196bf951f337375651809bd57c6b7699aa5e2a9f660d0453179cd46",
+      "after_sha256": "bedd6c8770ff492719e0ea2c6d47a4da9783d478ea562a4319eaae4bc26b7aba"
+    },
+    "src/Finance/Routes/PromotionAdministration.php": {
+      "reason": "Approved promotion hub, field editing, preview, state and filtered report routes; private operator responses through existing conversation/send contract.",
+      "before_count": 0,
+      "after_count": 4,
+      "before_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "after_sha256": "182b9062820e2dfa6b8354d3fe1b4e4d63f5d9f6a45dc83d9f126c5c5bc75a7b"
     }
   }
 }
