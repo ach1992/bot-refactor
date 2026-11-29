@@ -77,8 +77,8 @@ Fallback does not mutate saved content, nor retroactively edit messages.
 ## Message ownership
 
 The transport renderer is not authority to delete history. Preserve all
-human-authored input and retained evidence, including issued invoices,
-receipts, subscription information, support conversations and reports.
+human-authored input and retained evidence, including original invoice facts,
+admitted receipts, subscription information, support conversations and reports.
 After committed explicit cancellation, or once a customer receipt status is
 acknowledged, exact obsolete bot-owned payment instructions can be retired
 without removing actual financial evidence. Old controls remain revoked even

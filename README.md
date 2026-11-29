@@ -41,7 +41,9 @@ and original evidence. Verify source identity and recovery before any separately
 authorized deployment or schema change. Never apply fresh-install SQL to an
 existing database or replay historical pending workflows.
 
-For scheduled Telegram backups, see [multipart delivery and verified restore](docs/post-v9/FRESH-INSTALL.md#telegram-database-backup-delivery). For cancellation and genuine original-payment recovery, see [payment checkout and message lifecycle](docs/post-v9/PAYMENT-UX-LIFECYCLE.md).
+For scheduled Telegram backups, see [multipart delivery and verified restore](docs/post-v9/FRESH-INSTALL.md#telegram-database-backup-delivery).
+For cancellation and genuine original-payment recovery, see
+[payment checkout and message lifecycle](docs/post-v9/PAYMENT-UX-LIFECYCLE.md).
 
 ## Documentation
 

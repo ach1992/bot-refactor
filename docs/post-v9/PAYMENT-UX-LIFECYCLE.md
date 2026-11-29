@@ -83,8 +83,9 @@ prevents replay and preserves unrelated active editors.
 A Wallet top-up draft and its committed editor reference are written in the same
 transaction. Telegram delivery is a separate acknowledged fact. A fresh private
 menu action or matching old amount callback can recover that exact unissued draft
-without inserting a second one, unless that draft was explicitly cancelled;
-the same update cannot retry an unknown send.
+without inserting a second one. Explicitly cancelled drafts cannot be
+recovered through old actions; a genuinely new checkout is required. The
+same update cannot retry an unknown send.
 The original exact prompt is retired only after a new selector is acknowledged.
 A completed editor is not a cancellation. A selector with no eligible payment
 method states that fact rather than inviting an impossible choice.
