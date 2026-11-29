@@ -1022,11 +1022,12 @@ def main():
                     return sql(f"SELECT CONCAT(r.state,':',d.expire_count) FROM discount_redemptions r JOIN discounts d ON d.id=r.discount_id WHERE r.service_operation_id={op}")
                 def funded(label,quantity=1,percent=10):
                     code=mode+'-coupon-'+label
-                    pid=php(mode,'checkout_insert',hash=code,type='BUY_SUB',price=100,quantity=quantity)
+                    base=100*quantity
+                    pid=php(mode,'checkout_insert',hash=code,type='BUY_SUB',price=base,quantity=quantity)
                     assert pid>0,pid
                     sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{code}','percent',{percent},0,1,1)")
                     r=php(mode,'checkout_discount',pay=pid,code=code)
-                    assert r['success'] and r['price']==100-percent,r
+                    assert r['success'] and r['price']==base-base*percent//100,r
                     h=sql(f"SELECT hash_id FROM pays WHERE id={pid}")
                     r=php(mode,'checkout_wallet',hash=h)
                     assert r['status']=='funded',r
@@ -1105,7 +1106,7 @@ def main():
                 op,code=funded('partial',quantity=3)
                 step(mode,op,'applied');step(mode,op,'progressed')
                 faults.append('get_unavailable');step(mode,op,'pending','pg_vendor_unavailable')
-                resolve(op,code,60,1,False)
+                resolve(op,code,180,1,False)
                 cases.append(mode+'_discount_partial_refund_keeps_consumption')
                 op,code=funded('uncertain')
                 faults.append('lost_response');step(mode,op,'pending','pg_vendor_unavailable')
