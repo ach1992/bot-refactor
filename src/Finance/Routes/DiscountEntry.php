@@ -21,6 +21,7 @@ if (preg_match('/\A(dsc|dsr)_([A-Za-z0-9_-]{1,50})\z/D',(string)$data,$match)) {
         if ($ref && \AchBot\Telegram\Conversation\verifiedCallback($update,$actor,$message)) {
             $fresh=achbotCheckoutDraftView($connection,(int)$ref['pay_row_id'],$actor,$botState);
             if ($fresh) achbotRenderCheckoutDraft($connection,$fresh,$botUrl,true);
+            else achbotPayUxSyncMessages($connection,(int)$ref['pay_row_id']);
         }
         return null;
     }
@@ -28,7 +29,19 @@ if (preg_match('/\A(dsc|dsr)_([A-Za-z0-9_-]{1,50})\z/D',(string)$data,$match)) {
     $handled=achbotPayUxWithLease($connection,$id,static function() use (
         $connection,$id,$actor,$message,$match,$botState,$botUrl,$update,$userInfo,$cancelKey): bool {
         $view=achbotCheckoutDraftView($connection,$id,$actor,$botState);
-        if ($view===null || $view['pay']['hash_id']!==$match[2] ||
+        if ($view===null) {
+            // A browser may have admitted the exact current quote before
+            // this callback took the common lease. Recover its projection,
+            // never reopen the coupon editor or delete any admitted target.
+            $current=achbotProviderRow($connection,'SELECT hash_id FROM pays WHERE id=? AND user_id=?','ii',[$id,$actor]);
+            if ($current && hash_equals($current['hash_id'],$match[2]) &&
+                !achbotPayUxDraftWithoutEvidence($connection,$id,$actor)) {
+                achbotPayUxSelectorRef($connection,$id,$actor,$message,$update);
+                achbotPayUxSyncMessages($connection,$id);
+            }
+            return false;
+        }
+        if ($view['pay']['hash_id']!==$match[2] ||
             (int)($view['context']['discounts'][0]['base']??$view['pay']['price'])<=0) return false;
         $ref=achbotPayUxSelectorRef($connection,$id,$actor,$message,$update);
         if (!$ref) return false;
@@ -42,9 +55,12 @@ if (preg_match('/\A(dsc|dsr)_([A-Za-z0-9_-]{1,50})\z/D',(string)$data,$match)) {
         $token=achbotServiceJson(['hash'=>$match[2],'update'=>$event,'opened_at'=>time()]);
         if (!\AchBot\Telegram\Conversation\transitionEditor($connection,$actor,$userInfo,
             'discountCheckout_'.$id,$token,update:$update)) return false;
-        $prompt=sendMessage(achbotMessage('legacy_messages.insert_discount_code'),$cancelKey,'HTML');
-        if (\AchBot\Telegram\Conversation\acknowledgedMessage($prompt,$actor)!==null)
-            achbotCheckoutDeleteSelector($connection,$ref);
+        // Opening an editor does not rotate or close this quote. Its
+        // original selector is still the payment projection owner, not
+        // disposable history. Keep it until the result edits/replaces it;
+        // a saved browser link can otherwise admit a payment with no
+        // editable target. The reply-keyboard prompt/notice is unchanged.
+        sendMessage(achbotMessage('legacy_messages.insert_discount_code'),$cancelKey,'HTML');
         return true;
     },false);
     if (!$handled) alert(achbotMessage('payment.discounts.quote_changed'),true);

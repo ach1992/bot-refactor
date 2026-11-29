@@ -105,12 +105,11 @@ if(mysqli_num_rows($payInfo)==0){
         $r=achbotHostedReceiptIssue($connection,(int)$payParam['id'],(int)$payParam['user_id'],
             $checkoutMethod,null,null,null,$botUrl,payTypeToDescription($payParam['type']),
             $botState,is_string($nowpaymentsIpnSecret??null)?$nowpaymentsIpnSecret:null,(string)$payParam['hash_id']);
+        // Even a durable but uncertain issuance owns the original payment.
+        // The common projector recovers its exact selector.
+        if ($r['status']!=='admission_busy')
+            achbotPayUxSyncMessages($connection,(int)$payParam['id']);
         if ($r['status']==='issued' && is_string($r['url']??null) && $r['url']!=='') {
-            if (!empty($r['newly_issued'])) {
-                // Every issued hosted method projects its pinned deadline and
-                // original link to already tracked customer checkout messages.
-                achbotPayUxSyncMessages($connection,(int)$payParam['id']);
-            }
             header('Location: '.$r['url'],true,302);
             exit;
         }

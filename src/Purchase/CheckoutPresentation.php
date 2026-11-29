@@ -49,7 +49,9 @@ function achbotCheckoutPaymentKeyboard(string $mode,string $hash,int $amount,arr
  * An ambiguous response never authorizes sending a second card. */
 function achbotCheckoutDeleteSelector(mysqli $db,array $ref): bool {
     $id=(int)$ref['pay_row_id'];$actor=(int)$ref['chat_id'];$message=(int)$ref['message_id'];
-    if ($ref['purpose']!=='selector' || $ref['retired_reason']!==null ||
+    $fresh=achbotPayUxRef($db,$id,$actor,$message);
+    if (!$fresh || (int)$fresh['id']!==(int)$ref['id'] ||
+        $fresh['purpose']!=='selector' || $fresh['retired_reason']!==null ||
         !achbotPayUxDraftWithoutEvidence($db,$id,$actor)) return false;
     try {$reply=delMessage($message,$actor);} catch (Throwable $ignored) {$reply=null;}
     $outcome=\AchBot\Telegram\Response\deliveryOutcome($reply);
@@ -72,35 +74,58 @@ function achbotCheckoutPublishSelector(mysqli $db,array $pay,string $body,string
                 achbotPayUxSyncMessages($db,$id);
                 return false;
             }
+            // A replacement whose send acknowledgement is unknown owns the
+            // next publication until an exact current callback recovers it.
+            if (achbotPayUxSelectorReplacementPending($db,$id,$actor)) return false;
+            $digest=achbotPayUxProjectionDigest('text',$body,$keys);
             $q=achbotProviderStatement($db,"SELECT * FROM payment_message_refs
                 WHERE pay_row_id=? AND chat_id=? AND purpose='selector' AND retired_reason IS NULL
-                ORDER BY (message_id=?) DESC,id DESC",'iii',[$id,$actor,$preferred??0]);
+                ORDER BY (message_id=?) DESC,(synced_digest<=>?) DESC,updated_at DESC,id DESC",
+                'iiis',[$id,$actor,$preferred??0,$digest]);
             $refs=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
             if ($preferred!==null && (!$refs || (int)$refs[0]['message_id']!==$preferred)) return false;
-            $target=$refs[0]??null;$message=null;
-            if ($target) {
+            $message=null;$retired=[];
+            // Exhaust proven registered targets before any non-idempotent send.
+            // An ambiguous edit/delete stops the walk; the same exact target
+            // remains available for a later explicit recovery.
+            foreach ($refs as $target) {
                 $mid=(int)$target['message_id'];
+                // Persist the exact attempted target before transport, without
+                // claiming an acknowledgement. If its edit ACK is lost, a
+                // later stale click prefers retrying it over switching cards.
+                $touch=achbotProviderStatement($db,"UPDATE payment_message_refs
+                    SET updated_at=NOW(6) WHERE id=? AND purpose='selector' AND retired_reason IS NULL",
+                    'i',[(int)$target['id']]);$touch->close();
                 try {$response=editText($mid,$body,$keys,'HTML',$actor);} catch (Throwable $ignored) {$response=null;}
-                if (achbotPayUxEditAccepted($response,$actor,$mid)) $message=$mid;
-                else {
-                    $failure=\AchBot\Telegram\Response\editTargetFailure($response);
-                    if ($failure==='followup_edit_target_missing') {
-                        if (!achbotPayUxRetire($db,$target,'message_missing')) return false;
-                    } elseif ($failure==='followup_edit_target_uneditable') {
-                        if (!achbotCheckoutDeleteSelector($db,$target)) return false;
-                    } else return false; // No blind resend on rate limit or ambiguity.
-                }
+                if (achbotPayUxEditAccepted($response,$actor,$mid)) {$message=$mid;break;}
+                $failure=\AchBot\Telegram\Response\editTargetFailure($response);
+                if ($failure==='followup_edit_target_missing') {
+                    if (!achbotPayUxRetire($db,$target,'message_missing')) return false;
+                } elseif ($failure==='followup_edit_target_uneditable') {
+                    if (!achbotCheckoutDeleteSelector($db,$target)) return false;
+                } else return false;
+                $retired[(int)$target['id']]=true;
             }
             if ($message===null) {
                 if (!achbotPayUxDraftWithoutEvidence($db,$id,$actor)) {achbotPayUxSyncMessages($db,$id);return false;}
-                $sent=sendMessage($body,$keys,'HTML',$actor);
-                $message=\AchBot\Telegram\Conversation\acknowledgedMessage($sent,$actor);
-                if ($message===null || !achbotPayUxRegister($db,$id,$actor,$message,'selector')) return false;
+                if (!achbotPayUxClaimSelectorReplacement($db,$id,$actor)) return false;
+                try {$sent=sendMessage($body,$keys,'HTML',$actor);} catch (Throwable $ignored) {$sent=null;}
+                $outcome=\AchBot\Telegram\Response\messageDeliveryOutcome($sent,(string)$actor);
+                $message=$outcome['ack']['message_id']??null;
+                if ($message===null) {
+                    // Only definite nonapplication permits a later deliberate
+                    // attempt. Lost/contradictory ACKs retain the durable claim.
+                    if ($outcome['result']==='rejected')
+                        achbotPayUxClearSelectorReplacement($db,$id,$actor);
+                    return false;
+                }
+                if (!achbotPayUxRegister($db,$id,$actor,$message,'selector')) return false;
             }
-            // Clean redundant historical selectors only after a current
-            // card is acknowledged. Never touch an invoice/status/receipt.
+            if (!achbotPayUxSelectorPublished($db,$id,$actor,$message,$body,$keys)) return false;
+            // The acknowledged current card is canonical. Never refresh a
+            // failed redundant old target just because it was clicked later.
             foreach ($refs as $ref) {
-                if ((int)$ref['message_id']===$message || ($target && (int)$ref['id']===(int)$target['id'])) continue;
+                if ((int)$ref['message_id']===$message || isset($retired[(int)$ref['id']])) continue;
                 if (!achbotCheckoutDeleteSelector($db,$ref))
                     achbotDiagnosticEvent('achbot.finance.checkout_selector_cleanup_deferred',
                         ['pay_id'=>$id,'actor_id'=>$actor,'operational_ref'=>'selector:'.(int)$ref['id'],'reason'=>'checkout_selector_cleanup_unconfirmed'],'warning');

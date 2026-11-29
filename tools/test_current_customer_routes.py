@@ -76,8 +76,33 @@ if (isset($spec['hold_after_cache'])) {
     achbotProviderRow($connection,'SELECT RELEASE_LOCK(?) AS released','s',[$gate]);
 }
 
+/** Deterministic barrier in real route transport, never a SQL transaction.
+ * Python holds the other connection until the exact interleaving is proven. */
+function fixtureTransportGate(string $action): void {
+    $spec=$GLOBALS['spec'];$db=$GLOBALS['connection'];
+    if (($spec['transport_gate']??null)!==$action) return;
+    if (!empty($GLOBALS['fixture_gate_entered'])) return;
+    $GLOBALS['fixture_gate_entered']=true;
+    $key=(string)($spec['gate_id']??'');
+    if (!preg_match('/^[a-z0-9_]+$/D',$key)) throw new RuntimeException('fixture_transport_gate_invalid');
+    if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS tx')['tx']!==0)
+        throw new RuntimeException('fixture_transport_in_sql_transaction');
+    $pay=(int)$spec['gate_pay'];
+    $lock=achbotProviderRow($db,'SELECT IS_USED_LOCK(?) AS holder,CONNECTION_ID() AS self','s',[achbotHostedWorkerLockName($db,$pay)]);
+    if ($action==='merchant') {
+        if ($lock['holder']!==null || !achbotProviderRow($db,"SELECT id FROM payment_attempts WHERE pay_row_id=? AND stage='creating'",'i',[$pay]))
+            throw new RuntimeException('fixture_merchant_before_reservation_or_lease_release');
+    } elseif ((int)$lock['holder']!==(int)$lock['self'])
+        throw new RuntimeException('fixture_selector_without_original_lease');
+    $path=dirname($GLOBALS['argv'][2]).'/gate_'.$key;
+    file_put_contents($path.'.ready','ready');
+    $until=microtime(true)+14;
+    while (!is_file($path.'.go') && microtime(true)<$until) usleep(20000);
+    if (!is_file($path.'.go')) throw new RuntimeException('fixture_transport_gate_timeout');
+}
 function sendMessage($text,$keys=null,$mode=null,$uid=null){
     $GLOBALS['events'][]=['send',$text,$keys,$mode];
+    fixtureTransportGate('send');
     $ordinal=($GLOBALS['fixture_send_ordinal']??0);
     $GLOBALS['fixture_send_ordinal']=$ordinal+1;
     if (array_key_exists($ordinal,$GLOBALS['spec']['send_results']??[]))
@@ -88,6 +113,10 @@ function sendMessage($text,$keys=null,$mode=null,$uid=null){
     return (object)['ok'=>true,'result'=>(object)['message_id'=>(int)($GLOBALS['spec']['sent_ids'][$ordinal]??$GLOBALS['spec']['sent_id']??$next+count($GLOBALS['events'])),'chat'=>(object)['id'=>$chat]]];
 }
 function editText($id,$text,$keys=null,$mode=null){$GLOBALS['events'][]=['edit',$text,$keys,$mode,$id];
+    fixtureTransportGate('edit');
+    $ordinal=($GLOBALS['fixture_edit_ordinal']??0);$GLOBALS['fixture_edit_ordinal']=$ordinal+1;
+    if (array_key_exists($ordinal,$GLOBALS['spec']['edit_results']??[]))
+        return json_decode(json_encode($GLOBALS['spec']['edit_results'][$ordinal]));
     if (array_key_exists('edit_result',$GLOBALS['spec'])) return json_decode(json_encode($GLOBALS['spec']['edit_result']));
     return (object)['ok'=>true,'result'=>(object)['message_id'=>(int)$id,'chat'=>(object)['id'=>(int)$GLOBALS['from_id']]]];}
 function bot($method,$data=[]){
@@ -97,7 +126,9 @@ function bot($method,$data=[]){
         return (object)['ok'=>true,'result'=>(object)['message_id'=>(int)$data['message_id'],'chat'=>(object)['id'=>(int)$data['chat_id']]]];}
     throw new RuntimeException('unexpected fixture bot method '.$method);
 }
-function delMessage(...$a){if (($GLOBALS['spec']['op']??'')==='manual_checkout' || !empty($GLOBALS['spec']['record_delete'])) $GLOBALS['events'][]=['delete',...$a];return array_key_exists('delete_result',$GLOBALS['spec'])?json_decode(json_encode($GLOBALS['spec']['delete_result'])):(object)['ok'=>true,'result'=>true];}
+function delMessage(...$a){if (($GLOBALS['spec']['op']??'')==='manual_checkout' || !empty($GLOBALS['spec']['record_delete'])) $GLOBALS['events'][]=['delete',...$a];
+    fixtureTransportGate('delete');
+    return array_key_exists('delete_result',$GLOBALS['spec'])?json_decode(json_encode($GLOBALS['spec']['delete_result'])):(object)['ok'=>true,'result'=>true];}
 function sendPhoto($file,$text,$keys=null,$mode=null,$uid=null){$GLOBALS['events'][]=['photo',$text,$keys,$mode,$uid,$file];return (object)['ok'=>true,'result'=>(object)['message_id'=>333,'chat'=>(object)['id'=>(int)$uid]]];}
 function sendToAllAdmins(...$a){}
 function alert(...$a){$GLOBALS['events'][]=['alert',...$a];}
@@ -113,7 +144,11 @@ function fixtureSection($start,$end){
 register_shutdown_function(static function(){
     global $events,$connection,$from_id;
     $u=achbotProviderRow($connection,'SELECT step,wallet,first_start FROM users WHERE userid=?','i',[$from_id]);
-    echo json_encode(['events'=>$events,'user'=>$u],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+    $out=['events'=>$events,'user'=>$u];
+    if (($GLOBALS['spec']['op']??'')==='browser_issue') {
+        $out['http']=http_response_code()?:200;$out['page_bytes']=strlen(ob_get_clean());
+    }
+    echo json_encode($out,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
 });
 if (!achbotAdminRequestAllowed($data,$text,(string)($userInfo['step']??''))) {achbotAdminDeny();return;}
 switch($spec['op']){
@@ -312,6 +347,31 @@ case 'renew':
     require $root.'/src/Finance/Routes/RenewalCheckout.php';break;
 case 'discount':
     require $root.'/src/Finance/Routes/DiscountEntry.php';break;
+case 'browser_issue':
+    // Actual public checkout controller, no external merchant transport.
+    // The SOAP seam records the exact reserved amount and returns a
+    // deterministic synthetic authority, never a live provider request.
+    class SoapClient {
+        function __construct($wsdl,$opts) {
+            if ($wsdl!=='https://www.zarinpal.com/pg/services/WebGate/wsdl')
+                throw new RuntimeException('fixture_browser_merchant_endpoint');
+        }
+        function PaymentRequest($args) {
+            $db=$GLOBALS['connection'];
+            if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS tx')['tx']!==0)
+                throw new RuntimeException('fixture_browser_merchant_in_transaction');
+            $GLOBALS['events'][]=['merchant',(int)$args['Amount']];
+            fixtureTransportGate('merchant');
+            return (object)['Status'=>100,'Authority'=>'fixture-browser-'.$GLOBALS['spec']['pay']];
+        }
+    }
+    $_GET=['zarinpal'=>'','hash_id'=>$spec['hash']];
+    ob_start();
+    require $root.'/pay/checkout.php';break;
+case 'selector_recover':
+    require_once $root.'/src/Purchase/CheckoutPresentation.php';
+    $events[]=['recover',achbotRenderNewCheckoutDraft($connection,(int)$spec['pay'],$from_id,$botState,$botUrl)];
+    break;
 case 'wallet':
     try {$events[]=['wallet',achbotCheckoutWallet($connection,$spec['hash'],$from_id, $botState)];}
     catch (DomainException $e) {if (empty($spec['expect_denied'])) throw $e; $events[]=['denied',$e->getMessage()];}
@@ -364,6 +424,9 @@ def main():
                     op=='extensions' and diagnostic['event']=='achbot.addon.route_deferred' and
                     diagnostic.get('action') in ('day_list','day_quote','volume_list','volume_quote') and
                     isinstance(diagnostic.get('order_id'),int) and isinstance(diagnostic.get('server_id'),int)) or (op in ('manual_claim','manual_checkout') and diagnostic['event']=='achbot.finance.checkout_manual_admission_deferred') or (
+                    op=='discount' and kw.get('delete_result')=={'ok':False} and
+                    diagnostic['event']=='achbot.finance.checkout_selector_cleanup_deferred' and
+                    diagnostic['reason']=='checkout_selector_cleanup_unconfirmed') or (
                     op=='shortcut' and diagnostic['event']=='achbot.delivery.followup_result' and
                     diagnostic.get('operational_ref','').startswith('welcome:') and diagnostic.get('result')=='acknowledged'),(op,diagnostic)
             return json.loads(r.stdout)
@@ -787,16 +850,178 @@ def main():
                 r=run('discount',callback='dsr_'+h,message_id=mid)
                 assert [e[0] for e in r['events']]==['alert','edit'] and latest(2001)[1]==current,r
         cases.append('discount_remove_replacement_requires_definite_old_target_loss')
-        # If the initial prompt's deletion was uncertain, typed replacement
-        # edits the still-owned card rather than creating another card.
+        # Opening a code editor must retain the still-valid original
+        # selector. The typed result reuses it and does not send a second card.
         pid,_,h=applied(2001,'selector-fixture')
         mid=selector(2001,pid)
-        r=run('discount',callback='dsc_'+h,message_id=mid,delete_result={'ok':False},record_delete=True)
-        assert [e[0] for e in r['events']]==['send','delete'] and selector(2001,pid)==mid,r
+        r=run('discount',callback='dsc_'+h,message_id=mid,record_delete=True)
+        assert [e[0] for e in r['events']]==['send'] and selector(2001,pid)==mid,r
         r=run('discount',text='missing-replacement')
         assert [e[0] for e in r['events']]==['send','edit'] and r['events'][-1][-1]==mid,r
         assert latest(2001)[1]==h and latest(2001)[2]=='80'
-        cases.append('discount_change_reuses_selector_after_unconfirmed_prompt_cleanup')
+        cases.append('discount_change_preserves_live_selector_until_result')
+
+        def duplicate_selector(pid,mid):
+            duplicate=int(sql('SELECT MAX(message_id)+10000 FROM payment_message_refs WHERE chat_id=2001'))
+            sql(f"INSERT INTO payment_message_refs(pay_row_id,chat_id,message_id,purpose) VALUES ({pid},2001,{duplicate},'selector')")
+            return duplicate
+        # Preferred target lost: a second registered target is tried before
+        # any new send, even when the preferred card required deletion.
+        for failure in ('missing','uneditable'):
+            pid,_,h=applied(2001,'selector-fixture')
+            mid=selector(2001,pid);other=duplicate_selector(pid,mid)
+            first=rejected('Bad Request: message to edit not found' if failure=='missing' else "Bad Request: message can't be edited")
+            r=run('discount',callback='dsr_'+h,message_id=mid,record_delete=True,edit_results=[first])
+            assert [e[0] for e in r['events']]==(['edit','edit'] if failure=='missing' else ['edit','delete','edit']),r
+            assert r['events'][-1][-1]==other and selector(2001,pid)==other,r
+            assert sql(f"SELECT retired_reason FROM payment_message_refs WHERE pay_row_id={pid} AND message_id={mid}")==('message_missing' if failure=='missing' else 'quote_replaced')
+            assert sql(f"SELECT COUNT(*) FROM payment_message_refs WHERE pay_row_id={pid} AND retired_reason IS NULL")=='1'
+            assert 'pw_'+latest(2001)[1] in callbacks(r) and latest(2001)[1]!=h
+        # A failed redundant delete must not switch the canonical current
+        # card to the stale duplicate on a later click.
+        pid,_,h=applied(2001,'selector-fixture')
+        mid=selector(2001,pid);other=duplicate_selector(pid,mid)
+        r=run('discount',callback='dsr_'+h,message_id=mid,record_delete=True,delete_result={'ok':False})
+        current=latest(2001)[1]
+        assert [e[0] for e in r['events']]==['edit','delete'] and r['events'][0][-1]==mid,r
+        assert sql(f"SELECT COUNT(*) FROM payment_message_refs WHERE pay_row_id={pid} AND retired_reason IS NULL")=='2'
+        r=run('discount',callback='dsr_'+h,message_id=other,record_delete=True)
+        assert [e[0] for e in r['events']]==['alert','edit','delete'] and r['events'][1][-1]==mid,r
+        assert r['events'][2][1]==other and latest(2001)[1]==current and selector(2001,pid)==mid
+        # Unknown or rate limited preferred edit must not walk to the
+        # second known target or send a replacement.
+        for outcome in ({'ok':True},rejected('Too Many Requests',429)):
+            pid,_,h=applied(2001,'selector-fixture')
+            mid=selector(2001,pid);other=duplicate_selector(pid,mid)
+            r=run('discount',callback='dsr_'+h,message_id=mid,edit_results=[outcome],record_delete=True)
+            assert [e[0] for e in r['events']]==['edit','alert'],r
+            assert sql(f"SELECT COUNT(*) FROM payment_message_refs WHERE pay_row_id={pid} AND retired_reason IS NULL")=='2'
+            current=latest(2001)[1]
+            r=run('discount',callback='dsr_'+h,message_id=other,record_delete=True)
+            assert [e[0] for e in r['events']]==['alert','edit','delete'] and r['events'][1][-1]==mid,r
+            assert r['events'][2][1]==other and selector(2001,pid)==mid and latest(2001)[1]==current
+        cases.append('discount_reuses_all_registered_targets_and_preserves_canonical_after_cleanup_failure')
+
+        # All old targets definitely lost. An unknown replacement send
+        # pins a dispatch marker on the real tombstone, not a fake message.
+        pid,_,h=applied(2001,'selector-fixture')
+        mid=selector(2001,pid);other=duplicate_selector(pid,mid)
+        missing=rejected('Bad Request: message to edit not found')
+        r=run('discount',callback='dsr_'+h,message_id=mid,edit_results=[missing,missing],send_result={'ok':True})
+        current=latest(2001)[1]
+        assert [e[0] for e in r['events']]==['edit','edit','send','alert'],r
+        assert sql(f"SELECT COUNT(*) FROM payment_message_refs WHERE pay_row_id={pid} AND purpose='replace_wait' AND retired_reason='message_missing'")=='1'
+        assert sql(f"SELECT COUNT(*) FROM payment_message_refs WHERE pay_row_id={pid} AND retired_reason IS NULL")=='0'
+        for stale in (mid,other):
+            r=run('discount',callback='dsr_'+h,message_id=stale,record_delete=True)
+            assert [e[0] for e in r['events']]==['alert'],r
+        assert run('selector_recover',pay=int(pid))['events']==[['recover',False]]
+        delivered=int(sql('SELECT MAX(message_id)+10000 FROM payment_message_refs WHERE chat_id=2001'))
+        assert not callbacks(run('discount',callback='dsc_'+current,message_id=delivered,unproven_button=True))
+        assert sql(f"SELECT COUNT(*) FROM payment_message_refs WHERE pay_row_id={pid} AND purpose='replace_wait'")=='1'
+        r=run('discount',callback='dsc_'+current,message_id=delivered)
+        assert r['user']['step']=='discountCheckout_'+str(pid) and [e[0] for e in r['events']]==['send'],r
+        assert sql(f"SELECT COUNT(*) FROM payment_message_refs WHERE pay_row_id={pid} AND purpose='replace_wait'")=='0'
+        r=run('discount',text='missing-replacement')
+        assert [e[0] for e in r['events']]==['send','edit'] and r['events'][-1][-1]==delivered,r
+        assert latest(2001)[1]==current and selector(2001,pid)==delivered
+        cases.append('discount_unknown_replacement_send_restart_fence_and_exact_callback_recovery')
+
+        # Actual browser controller interleaved with actual discount route
+        # using separate PHP/SQL sessions. The merchant double is local.
+        before_keys=sql("SELECT value FROM setting WHERE type='PAYMENT_KEYS'")
+        browser_keys=json.loads(before_keys)|{'zarinpal':'fixture-merchant'}
+        sql("UPDATE setting SET value='"+json.dumps(browser_keys)+"' WHERE type='PAYMENT_KEYS'")
+        state(cartToCartState='on',zarinpal='on')
+        def browser(pid,h,**opts):
+            return run('browser_issue',pay=int(pid),hash=h,**opts)
+        def facts(pid):
+            return sql(f"SELECT p.hash_id,p.price,COALESCE(p.checkout_operation_id,0),COALESCE(a.id,0),COALESCE(a.stage,''),COALESCE(a.local_amount_toman,0) FROM pays p LEFT JOIN payment_attempts a ON a.pay_row_id=p.id WHERE p.id={pid}").split('\t')
+        def wait_gate(key,job):
+            path=w/('gate_'+key+'.ready')
+            until=time.monotonic()+10
+            while not path.exists() and time.monotonic()<until:
+                if job.done():raise AssertionError(('gate did not reach transport',key,job.result()))
+                time.sleep(.02)
+            assert path.exists(),key
+        def release_gate(key):
+            (w/('gate_'+key+'.go')).write_text('go')
+        def assert_browser_projection(pid,mid,h,price,result):
+            assert result['http']==302 and ['merchant',price] in result['events'],result
+            f=facts(pid)
+            assert f[:2]==[h,str(price)] and int(f[2])>0 and int(f[3])>0 and f[4:] == ['pending',str(price)],f
+            assert sql(f"SELECT purpose,COALESCE(retired_reason,'active') FROM payment_message_refs WHERE pay_row_id={pid} AND message_id={mid}")=='status\tactive'
+            assert any(e[0]=='edit' and e[-1]==mid for e in result['events']),result
+            assert sql(f"SELECT COUNT(*) FROM service_operations WHERE command_kind='checkout' AND command_ref='{pid}'")=='1'
+            return f
+        # Admission wins while merchant HTTP is still outstanding. A coupon
+        # callback must not open/delete/overwrite the admitted selector.
+        pid,_,h=applied(2001,'selector-fixture');mid=selector(2001,pid)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            job=pool.submit(browser,pid,h,transport_gate='merchant',gate_id='admission_first',gate_pay=int(pid))
+            try:
+                wait_gate('admission_first',job)
+                f=facts(pid);assert f[4]=='creating' and f[1]=='80' and int(f[2])>0
+                r=run('discount',callback='dsc_'+h,message_id=mid,record_delete=True)
+                assert not any(e[0] in ('send','delete') for e in r['events']) and r['user']['step']=='none',r
+                assert facts(pid)==f
+            finally:release_gate('admission_first')
+            result=job.result()
+        f=assert_browser_projection(pid,mid,h,80,result)
+        again=browser(pid,h)
+        assert again['http']==302 and not any(e[0]=='merchant' for e in again['events']) and facts(pid)==f,again
+        cases.append('discount_browser_admission_first_original_receipt_and_projection')
+
+        # Prompt opening keeps the original payment selector. Browser
+        # admission overlapping the prompt transport must defer, then
+        # reopen the original link and promote that exact selector.
+        pid,_,h=applied(2001,'selector-fixture');mid=selector(2001,pid)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            job=pool.submit(run,'discount',callback='dsc_'+h,message_id=mid,record_delete=True,
+                transport_gate='send',gate_id='prompt_first',gate_pay=int(pid),update_id=next(event_sequence))
+            try:
+                wait_gate('prompt_first',job)
+                busy=browser(pid,h)
+                assert busy['http']!=302 and not busy['events'] and facts(pid)[2:]==['0','0','','0'],busy
+            finally:release_gate('prompt_first')
+            r=job.result()
+        assert [e[0] for e in r['events']]==['send'] and selector(2001,pid)==mid,r
+        f=assert_browser_projection(pid,mid,h,80,browser(pid,h))
+        r=run('discount',text='missing-replacement')
+        assert facts(pid)==f and not callbacks(r),r
+        cases.append('discount_browser_prompt_first_preserves_exact_projection')
+
+        # Edit, replacement send and redundant deletion each overlap first
+        # browser admission of the newly committed hash. A busy browser may
+        # retry only the same quote; no reservation or HTTP occurs early.
+        for stage in ('edit','send','delete'):
+            pid,_,h=applied(2001,'selector-fixture');mid=selector(2001,pid)
+            opts={}
+            if stage=='send':opts['edit_results']=[missing]
+            if stage=='delete':other=duplicate_selector(pid,mid)
+            key='selector_'+stage
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                job=pool.submit(run,'discount',callback='dsr_'+h,message_id=mid,record_delete=True,
+                    transport_gate=stage,gate_id=key,gate_pay=int(pid),update_id=next(event_sequence),**opts)
+                try:
+                    wait_gate(key,job)
+                    current=facts(pid)[0]
+                    assert current!=h and facts(pid)[1:]==['100','0','0','','0']
+                    busy=browser(pid,current)
+                    assert busy['http']!=302 and not busy['events'] and facts(pid)[2:]==['0','0','','0'],busy
+                    assert browser(pid,h)['http']!=302
+                finally:release_gate(key)
+                rr=job.result()
+            active=selector(2001,pid)
+            assert active==mid if stage!='send' else active!=mid
+            if stage=='delete':
+                assert sql(f"SELECT retired_reason FROM payment_message_refs WHERE pay_row_id={pid} AND message_id={other}")=='quote_replaced'
+            f=assert_browser_projection(pid,active,current,100,browser(pid,current))
+            assert sql(f"SELECT COUNT(*) FROM payment_message_refs WHERE pay_row_id={pid} AND retired_reason IS NULL")=='1'
+            assert facts(pid)==f
+        cases.append('discount_browser_admission_overlaps_edit_send_and_redundant_cleanup')
+        sql("UPDATE setting SET value='"+before_keys+"' WHERE type='PAYMENT_KEYS'")
+        state(cartToCartState='on')
 
         sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('presentation-only','percent',20,0,1,1)")
         pa,_,ha=applied(2001,'presentation-only')
