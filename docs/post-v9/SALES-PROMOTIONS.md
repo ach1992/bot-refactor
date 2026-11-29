@@ -121,6 +121,22 @@ is independent of later edit/pin/delete, and an unprovable legacy
 denominator remains unknown. No campaign
 activation automatically sends marketing.
 
+New broadcasts explicitly preview and confirm either promotional or
+necessary service notice purpose. Promotional recipient eligibility adds
+a current affirmative customer preference, independently of the shared
+financial audience definition. Missing preference remains unknown (not
+consent). The same purpose is bound into approval and checked again just
+before dispatch. A customer's private notification settings and the
+opt-out button on supported marketing messages write the same actor-owned,
+revisioned preference; forwarding cannot supply that button. This
+preference does not affect ordinary payment/service notifications.
+Switching purpose requires a new matching preview and confirmation;
+necessary service notices are not an advertising bypass. Already admitted
+legacy jobs preserve their original identity/authorization and do not
+gain retrospective marketing classification. An unconfirmed legacy draft
+requires the new purpose-bound preview before any admission.
+
+
 ## Reports and operational boundaries
 
 Search campaign/group/report lists by literal name. Per-rule report

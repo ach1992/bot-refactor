@@ -321,13 +321,17 @@ def main():
             "(82,'text',3,91,'ارسال تمام','نمونه','نمونه','all'),"
             "(83,'draft',0,0,'پیش‌نویس','','', 'agents')")
         sql(upgrade,"INSERT INTO discounts(id,hash_id,type,amount,expire_date,expire_count,can_use,used_by) VALUES (90,'existing-code','percent',25,0,3,1,'[1001]')")
+        sql(upgrade,"INSERT INTO users(userid,name,username,refcode,date,wallet) VALUES (1001,'fixture','fixture','fixture','1700000000',12345)")
         old_rows=lambda:[sql(upgrade,q) for q in (
             "SELECT id,type,state,`offset`,HEX(title),HEX(text),HEX(text_html),target_group FROM send_list ORDER BY id",
+            "SELECT id,userid,HEX(name),HEX(username),HEX(refcode),date,wallet FROM users ORDER BY id",
             "SELECT id,hash_id,type,amount,expire_date,expire_count,used_by,can_use,audience_type,audience_user_id,target_type,target_id,min_price,max_discount,is_active,archived_at,admin_state_token FROM discounts ORDER BY id")]
         before=old_rows()
         for stmt in promotion_statements():sql(upgrade,stmt)
         assert old_rows()==before
         assert sql(upgrade,"SELECT COUNT(*) FROM send_list WHERE audience_snapshot IS NULL AND audience_frozen_at IS NULL AND confirmed_by IS NULL")=='3'
+        assert sql(upgrade,"SELECT COUNT(*) FROM users WHERE marketing_consent IS NULL AND marketing_revision=0 AND marketing_changed_at IS NULL")=='1'
+        assert sql(upgrade,"SELECT COUNT(*) FROM send_list WHERE delivery_purpose IS NULL")=='3'
         assert sql(upgrade,"SELECT COUNT(*) FROM customer_segments")=='0'
         assert sql(upgrade,"SELECT COUNT(*) FROM broadcast_recipients")=='0'
         assert table_definitions(upgrade)==table_definitions('fresh_single')

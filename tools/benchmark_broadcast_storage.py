@@ -88,6 +88,9 @@ def main():
         def measure(fn):
             t=time.monotonic();v=fn();return v,round(time.monotonic()-t,3)
         sql(f"INSERT INTO users(userid,name,username,refcode,wallet,date,first_start) SELECT 1000000+seq,'Synthetic','synthetic','0',0,'1700000000','sent' FROM seq_1_to_{args.users}")
+        # Synthetic worst-case fully opted-in cohort. Never infer consent
+        # from installed membership; this database is fixture-owned.
+        sql("UPDATE users SET marketing_consent=1,marketing_revision=1,marketing_changed_at=UTC_TIMESTAMP(6)")
         driver=w/'benchmark.php';driver.write_text(DRIVER)
         result=command(['php',str(driver),str(ROOT),str(w/'mysql.sock'),DB,str(args.jobs)],capture_output=True,text=True)
         report=json.loads(result.stdout)
