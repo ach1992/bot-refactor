@@ -1613,6 +1613,16 @@
     "payment.promotions.guide_separator": {
       "before": null,
       "after": "، "
+    },
+    "purchase.catalogue.offer_public_heading": {
+      "before": null,
+      "after": {
+        "text": "<b>🎁 {title}</b> | {plans}",
+        "parameters": [
+          "title",
+          "plans"
+        ]
+      }
     }
   }
 }

@@ -93,6 +93,13 @@
       "after_count": 80,
       "before_sha256": "8e07457a37a0ab847d8dc02925654c1daea676b8022a82faeee081a384c757f1",
       "after_sha256": "1b75ab8a25975724236eb16fcb8d43287ecd330cc2afd742ee48b5c1766e6050"
+    },
+    "src/Purchase/Catalogue.php": {
+      "reason": "Approved public catalogue description on definite eligible offers; existing owned message navigation retained.",
+      "before_count": 16,
+      "after_count": 16,
+      "before_sha256": "521907425c2f71e804b16d258f86c953dd62c7440e630a69848f7ec7b20a8804",
+      "after_sha256": "e55cb8a59d93f6219e9251e0c1e0382b12193649d58f1c50786989089fed12a4"
     }
   }
 }

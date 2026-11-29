@@ -231,6 +231,7 @@ return [
     // ── ساخت و خرید اشتراک ──
     'purchase' => [
         // catalogue.text
+        'catalogue.offer_public_heading' => ['text'=>'<b>🎁 {title}</b> | {plans}','parameters'=>['title','plans']],
         'catalogue.offer_label' => ['text'=>'🎁 {name} | {benefits}','parameters'=>['name','benefits']],
         'catalogue.offer_price' => ['text'=>'پایه: {base} | اکنون: {final}','parameters'=>['base','final']],
         'catalogue.offer_volume' => ['text'=>'+{volume} گیگابایت هدیه','parameters'=>['volume']],

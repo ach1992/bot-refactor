@@ -61,9 +61,9 @@ if(preg_match('/\AselectCategory(?<categoryId>[1-9][0-9]*)_(?<serverId>[1-9][0-9
         $keyboard[] = ['text' => \achbotMessage('legacy_buttons.back_to_main'), 'callback_data' => "selectServer{$sid}_{$match['buyType']}"];
         $keyboard = array_chunk($keyboard,1);
         $keys=json_encode(['inline_keyboard'=>$keyboard]);
-        if (!achbotPayUxNavigateBack($connection,(int)$from_id,(int)$message_id,
-            \achbotMessage('legacy_messages.buy_sub_select_plan'),$keys))
-            editText($message_id,\achbotMessage('legacy_messages.buy_sub_select_plan'),$keys);
+        $body=achbotCatalogueOfferText(\achbotMessage('legacy_messages.buy_sub_select_plan'),$offers,$respd);
+        if (!achbotPayUxNavigateBack($connection,(int)$from_id,(int)$message_id,$body,$keys))
+            editText($message_id,$body,$keys);
     }
 
 }

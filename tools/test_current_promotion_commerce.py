@@ -303,6 +303,9 @@ def main():
         def plan_label(result,cb):
             return next(b['text'] for e in result['events'] if e[0] in ('send','edit') and e[2] for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row if b.get('callback_data')==cb)
         label=plan_label(cat,'selectPlan7_1_none')
+        catalogue_copy=' '.join(e[1] for e in cat['events'] if e[0] in ('send','edit'))
+        assert 'Public &lt;winter&gt;' in catalogue_copy and 'Public &amp; welcome' in catalogue_copy and 'Winter gift' not in catalogue_copy,catalogue_copy
+
         assert '80' in label and '100' in label and '+2' in label and '+5' in label,label
         label=plan_label(run('catalogue',actor=2002,callback='selectCategory1_2_much'),'selectPlan7_1_much')
         assert 'پیشنهاد وابسته به سفارش' in label and '80' not in label,label

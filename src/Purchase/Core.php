@@ -398,6 +398,38 @@ function achbotCatalogueOfferLabel(string $name,int $price,?array $offer): strin
     return achbotMessage('purchase.catalogue.offer_label',['name'=>$name,'benefits'=>implode(' | ',$parts)]);
 }
 
+/** Render only definite catalogue offers, using the same calculated fact
+ * already used for the corresponding price/bonus button. Conditional
+ * quantity-dependent candidates never claim a specific public campaign. */
+function achbotCatalogueOfferText(string $base,array $offers,array $plans): string {
+    $titles=[];
+    foreach ($plans as $p) $titles[(int)$p['id']]=(string)$p['title'];
+    $groups=[];
+    foreach ($offers as $id=>$offer) {
+        if (($offer['conditional']??true) || !isset($titles[$id])) continue;
+        $fact=$offer['fact'];$c=$fact['terms']['config'];
+        $title=$c['public_title']??'';$description=$c['public_description']??'';
+        if ($title==='' && $description==='') continue;
+        $key=$fact['id'];
+        if (!isset($groups[$key])) $groups[$key]=['title'=>$title,'description'=>$description,'plans'=>[]];
+        $groups[$key]['plans'][]=$titles[$id];
+    }
+    $plain=static function(string $v,int $max): string {
+        $v=trim(preg_replace('/\s+/u',' ',$v)??'');
+        return mb_strlen($v,'UTF-8')>$max?mb_substr($v,0,$max-1,'UTF-8').'…':$v;
+    };
+    $esc=static fn(string $v)=>htmlspecialchars($v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+    foreach ($groups as $group) {
+        $name=$group['title']!==''?$plain($group['title'],100):achbotMessage('payment.discounts.public_offer');
+        $label=achbotMessageHtml('purchase.catalogue.offer_public_heading',['title'=>$name,'plans'=>$plain(implode(', ',$group['plans']),240)]);
+        $description=$plain($group['description'],220);
+        $part="\n\n".$label.($description!==''?"\n".$esc($description):'');
+        if (mb_strlen(html_entity_decode(strip_tags($base.$part),ENT_QUOTES|ENT_HTML5,'UTF-8'),'UTF-8')>4080) break;
+        $base.=$part;
+    }
+    return $base;
+}
+
 function achbotCustomerPurchasePlans(mysqli $db,array $user,array $states,string $mode,int $actor,int $primary,?int $server=null,?int $category=null): array {
     if (!achbotCustomerSaleAllowed($states,$actor,$primary) || !achbotPurchaseModeAllowed($user,$states,$mode)) return [];
     return achbotSaleablePlans($db,$server,$category);
