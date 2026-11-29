@@ -160,10 +160,13 @@ def main():
     checks=[]
     with owned.owned_database() as (work,env):
         cli=['mariadb','--no-defaults','--protocol=SOCKET','--socket='+str(work/'mysql.sock'),
-             '-uroot','--batch','--skip-column-names']
+             '-uroot','--default-character-set=utf8mb4','--batch','--skip-column-names']
         def sql(db,q):
-            return subprocess.run(cli+([db] if db else []),input=q,text=True,env=env,
-                capture_output=True,check=True,timeout=30).stdout.strip()
+            result=subprocess.run(cli+([db] if db else []),input=q,encoding='utf-8',env=env,
+                capture_output=True,timeout=30)
+            if result.returncode:
+                raise RuntimeError('Isolated schema SQL failed: '+result.stderr[:600])
+            return result.stdout.strip()
         sql(None,'CREATE DATABASE fresh_single CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
         sql('fresh_single',(ROOT/'database/current-schema.sql').read_text())
         new=set(sql('fresh_single','SHOW TABLES').splitlines())
@@ -281,6 +284,10 @@ def main():
                     "SELECT * FROM bc_messages ORDER BY id",
                 )]
             before_bytes=rows_bytes()
+            # Verify the source fixtures contain the intended UTF-8 bytes,
+            # not merely that a misdecoded client string survives conversion.
+            assert sql(legacy,"SELECT HEX(remark) FROM add_link WHERE id=1")=='کاربر😀'.encode('utf-8').hex().upper()
+            assert sql(legacy,"SELECT HEX(new_text) FROM bc_jobs WHERE id=1")=='متن فارسی😀'.encode('utf-8').hex().upper()
             before_unchanged=table_definitions(legacy)
             if tag=='v0125':
                 for statement in statements():sql(legacy,statement)
