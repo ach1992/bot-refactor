@@ -131,22 +131,22 @@ function achbotDiscountLegacyCount(array $rule,int $userid): int {
 
 /** Caller holds the rule row. Locking reads avoid stale repeatable-read
  * snapshots; all quota changes serialize on that same rule identity. */
-function achbotDiscountHeldLocked(mysqli $db,int $rule): int {
+function achbotDiscountHeldLocked(mysqli $db,int $rule,bool $locked=true): int {
     return (int)achbotProviderRow($db,"SELECT COUNT(*) AS n FROM discount_redemptions FORCE INDEX (idx_discount_quota)
-        WHERE discount_id=? AND state='held' FOR UPDATE",'i',[$rule])['n'];
+        WHERE discount_id=? AND state='held'".($locked?' FOR UPDATE':''),'i',[$rule])['n'];
 }
-function achbotDiscountUserGrantLocked(mysqli $db,int $rule,int $uid): int {
+function achbotDiscountUserGrantLocked(mysqli $db,int $rule,int $uid,bool $locked=true): int {
     return (int)achbotProviderRow($db,"SELECT COALESCE(SUM(amount),0) AS n FROM discount_allowance_adjustments FORCE INDEX (idx_discount_allowance_user)
-        WHERE discount_id=? AND userid=? AND kind='user_grant' FOR UPDATE",'ii',[$rule,$uid])['n'];
+        WHERE discount_id=? AND userid=? AND kind='user_grant'".($locked?' FOR UPDATE':''),'ii',[$rule,$uid])['n'];
 }
-function achbotDiscountCapacityLocked(mysqli $db,array $rule,int $uid): ?string {
+function achbotDiscountCapacityLocked(mysqli $db,array $rule,int $uid,bool $locked=true): ?string {
     $id=(int)$rule['id'];$remaining=(int)$rule['expire_count'];$limit=(int)$rule['can_use'];
-    if ($remaining!==-1 && $remaining<=achbotDiscountHeldLocked($db,$id)) return 'discount_not_found';
+    if ($remaining!==-1 && $remaining<=achbotDiscountHeldLocked($db,$id,$locked)) return 'discount_not_found';
     if ($limit===-1) return null;
     $used=(int)achbotProviderRow($db,"SELECT COUNT(*) AS n FROM discount_redemptions FORCE INDEX (idx_discount_user_quota)
-        WHERE discount_id=? AND userid=? AND state IN ('held','consumed') FOR UPDATE",'ii',[$id,$uid])['n'];
+        WHERE discount_id=? AND userid=? AND state IN ('held','consumed')".($locked?' FOR UPDATE':''),'ii',[$id,$uid])['n'];
     $used+=achbotDiscountLegacyCount($rule,$uid);
-    $grant=achbotDiscountUserGrantLocked($db,$id,$uid);
+    $grant=achbotDiscountUserGrantLocked($db,$id,$uid,$locked);
     return $used>=$limit && $used-$limit>=$grant?'discount_user_limit':null;
 }
 

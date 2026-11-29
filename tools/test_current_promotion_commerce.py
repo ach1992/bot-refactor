@@ -153,6 +153,8 @@ def main():
         original_editor=sql("SELECT temp FROM users WHERE userid=9001")
         stale=admin(callback=old)
         assert sql("SELECT temp FROM users WHERE userid=9001")==original_editor,stale
+        r=field(r,'publictitle','Public <winter>')
+        r=field(r,'publicdescription','Public & welcome')
         r=field(r,'money','20%')
         r=field(r,'volume','2x')
         r=field(r,'days','+5')
@@ -168,9 +170,23 @@ def main():
         assert any(b.startswith('promoState_enable_') for b in buttons(r)),r
         r=enable(r);assert sql(f"SELECT is_active,enabled_at IS NOT NULL FROM discounts WHERE id={rid}")=='1\t1',r
         cases.append('actual_admin_campaign_draft_preview_explicit_enable_and_stale_editor')
+        before=sql('SELECT COUNT(*) FROM pays')
+        cat=run('catalogue',callback='selectCategory1_2_none')
+        def plan_label(result,cb):
+            return next(b['text'] for e in result['events'] if e[0] in ('send','edit') and e[2] for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row if b.get('callback_data')==cb)
+        label=plan_label(cat,'selectPlan7_1_none')
+        assert '80' in label and '100' in label and '+2' in label and '+5' in label,label
+        label=plan_label(run('catalogue',actor=2002,callback='selectCategory1_2_much'),'selectPlan7_1_much')
+        assert 'پیشنهاد وابسته به سفارش' in label and '80' not in label,label
+        label=plan_label(run('catalogue',actor=2003,callback='selectCategory1_2_none'),'selectPlan7_1_none')
+        assert '🎁' not in label,label
+        assert sql('SELECT COUNT(*) FROM pays')==before and sql('SELECT COUNT(*) FROM discount_redemptions')=='0'
         r,pid,h,price=draft()
         assert price==80 and policy(pid)['campaign']['id']==rid and policy(pid)['campaign']['volume']==4 and policy(pid)['campaign']['days']==35,(r,policy(pid))
-        assert 'Winter gift' in r['events'][-1][1] and '35' in r['events'][-1][1],r
+        body=r['events'][-1][1]
+        assert 'Public &lt;winter&gt;' in body and 'Public &amp; welcome' in body and 'Winter gift' not in body and '35' in body,r
+        assert body.count('مبلغ قابل پرداخت:')==1 and 'مبلغ قابل پرداخت: 80 تومان' in body and '2 + 2 = 4' in body,body
+        cases.append('catalogue_shared_eligible_projection_conditional_and_public_copy_without_holds')
         sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('stack-code','amount',10,0,3,-1)")
         cid=int(sql("SELECT id FROM discounts WHERE hash_id='stack-code'"))
         run('discount',callback='dsc_'+h)
@@ -523,6 +539,37 @@ def main():
         assert sql(f"SELECT wallet FROM users WHERE userid={uid}")==wallet
         assert sql(f"SELECT debit_entry_id IS NULL FROM service_operations WHERE id={op}")=='1'
         cases.append('compatible_unit_coupon_on_zero_commercial_quote_no_debit')
+        # Actual custom checkout and cancellation through the Telegram
+        # adapter. The retired clicked selector never becomes Cron-owned
+        # Home or a target of a replayed payment/cancel callback.
+        sql("UPDATE discounts SET is_active=0 WHERE rule_mode='campaign'")
+        for uid,opts,expected in [
+            (2022,{},['edit','ack']),
+            (2023,{'edit_result':None},['edit','alert']),
+            (2024,{'edit_result':{'ok':False,'error_code':400,'description':'Bad Request: can not parse entities'}},['edit','markup','alert']),
+            (2025,{'edit_result':{'ok':False,'error_code':400,'description':"Bad Request: message can't be edited"},'delete_result':None},['edit','send','delete','markup','ack']),
+            (2026,{'edit_result':{'ok':False,'error_code':429,'description':'Too Many Requests','parameters':{'retry_after':10}}},['edit','alert']),
+        ]:
+            sql(f"INSERT INTO users(userid,name,username,refcode,wallet,date,is_agent,first_start,step) VALUES ({uid},'Fixture','fixture','0',1000000,'1700000000',0,'sent','enterCustomPlanName7_1_2_3_none')")
+            r=run('catalogue',actor=uid,text=f'cancel{uid}')
+            p,h,price=latest(uid)
+            assert 'dc_'+h in buttons(r),r
+            mid=int(sql(f"SELECT message_id FROM payment_message_refs WHERE pay_row_id={p} AND purpose='selector' AND retired_reason IS NULL"))
+            r=run('manual_checkout',actor=uid,callback='dc_'+h,message_id=mid,**opts)
+            assert [e[0] for e in r['events']]==expected,(uid,r)
+            assert sql(f"SELECT state FROM pays WHERE id={p}")=='expired'
+            assert sql(f"SELECT CONCAT(purpose,':',retired_reason) FROM payment_message_refs WHERE pay_row_id={p} AND message_id={mid}")=='cancelled:cancelled'
+            for callback in ['dc_'+h,'pm_b_'+h]:
+                repeat=run('manual_checkout',actor=uid,callback=callback,message_id=mid)
+                assert [e[0] for e in repeat['events']]==['alert'],repeat
+                assert 'لغو شده' in repeat['events'][0][1],repeat
+            repeat=run('discount',actor=uid,callback='dsc_'+h,message_id=mid)
+            assert [e[0] for e in repeat['events']]==['alert'] and 'لغو شده' in repeat['events'][0][1],repeat
+            assert sql(f"SELECT COUNT(*) FROM payment_attempts WHERE pay_row_id={p}")=='0'
+            assert sql(f"SELECT checkout_operation_id IS NULL FROM pays WHERE id={p}")=='1'
+            assert sql(f"SELECT wallet FROM users WHERE userid={uid}")=='1000000'
+        cases.append('cancelled_custom_draft_exact_cleanup_unknown_ack_and_truthful_replay')
+
 
     result=dict(status='PASS',complete=True,cases=len(cases),scenarios=cases,external_requests=0,production_mutations=0)
     if args.report:args.report.write_text(json.dumps(result))

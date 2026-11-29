@@ -95,7 +95,8 @@ function bot($method,$payload) {
         return (object)['ok'=>true,'result'=>str_starts_with($method,'editMessage')
             ?(object)['message_id'=>$payload['message_id']]:true];
     }
-    return (object)['ok'=>true,'result'=>(object)['message_id'=>$uid+10000]];
+    return (object)['ok'=>true,'result'=>(object)['message_id'=>$uid+10000,
+        'chat'=>(object)['id'=>$mode==='wrong_recipient_ack' && $uid===1001?9002:$uid]]];
 }
 function pinOne($uid,$mid) {return \AchBot\Telegram\Messages\pinOne('bot',$uid,$mid);}
 function unpinOne($uid,$mid) {return \AchBot\Telegram\Messages\unpinOne('bot',$uid,$mid);}
@@ -133,6 +134,10 @@ if (str_starts_with($mode,'admit:')) {
         default=>achbotBroadcastQueueAction($connection,$actor,9001,8,$action,$cached,$update,$body,$html),
     };
     echo json_encode($result,JSON_THROW_ON_ERROR);
+    return;
+}
+if ($mode==='outcomes') {
+    echo json_encode(achbotBroadcastOutcomeCounts($connection,8),JSON_THROW_ON_ERROR);
     return;
 }
 if ($mode==='progress') {
@@ -203,6 +208,15 @@ def main():
             result=subprocess.run(command('progress'),env=env,capture_output=True,text=True,timeout=10)
             assert result.returncode==0 and not result.stderr,result.stderr
             return json.loads(result.stdout)
+        def outcomes():
+            result=subprocess.run(command('outcomes'),env=env,capture_output=True,text=True,timeout=10)
+            assert result.returncode==0 and not result.stderr,result.stderr
+            return json.loads(result.stdout)
+        def freeze():
+            sql("UPDATE send_list SET state=0 WHERE id=8")
+            preview=admit(op='preview',id=8)
+            assert preview['count']==3,preview
+            assert admit(op='confirm',id=8,token=preview['token'])=='confirmed'
         def completed(count,kind='text'):
             finished=[json.loads(line) for line in notices.read_text().splitlines()
                       if json.loads(line)['phase']=='completed']
@@ -439,6 +453,7 @@ def main():
         assert sql('SELECT state FROM send_list WHERE id=8') == '3'
         completed(2)
         assert sql('SELECT state FROM send_list WHERE id=7') == '1'
+        assert outcomes()['counts']['unknown']==1 and outcomes()['total'] is None
         cases.append('killed_after_outbound_before_ack_never_replays_recipient')
         assert all(e['payload']['text']=='<b>سلام</b> &amp; &lt;tag&gt;' and e['payload']['parse_mode']=='HTML' for e in events())
         assert sql('SELECT text FROM send_list WHERE id=8') == 'literal <b> &'
@@ -496,7 +511,7 @@ def main():
         assert sql('SELECT step FROM users WHERE userid=1001')=='none'
         completed(2)
         cases.append('only_actual_blocked_user_marked_without_erasing_protected_steps')
-        for mode in ('exception','malformed_ack','malformed_id'):
+        for mode in ('exception','malformed_ack','malformed_id','wrong_recipient_ack'):
             seed()
             log=run(mode);run()
             completed(2)
@@ -533,22 +548,45 @@ def main():
         assert [e['uid'] for e in events()]==[1001]
         assert sql('SELECT `offset` FROM send_list WHERE id=9')=='0'
         no_completion()
-        # Simulate the passage of the provider's waiting interval, not a
-        # restart or a retry of the already claimed rejected recipient.
+        # Retry only the exact definitely rejected recipient after the
+        # provider wait. Legacy jobs have no reconstructable total.
+        assert outcomes()['total'] is None and outcomes()['counts']['deferred']==1
         sql('UPDATE send_list SET updated_at=NOW() WHERE id=8')
         run();run()
-        completed(2)
-        assert [e['uid'] for e in events()]==users
+        completed(3)
+        assert [e['uid'] for e in events()]==[1001]+users
+        assert outcomes()['counts']['acknowledged']==3
         assert sql('SELECT state FROM send_list WHERE id=9')=='1'
-        cases.append('rate_limit_checkpoint_survives_ticks_and_resumes_fifo_without_replay')
-        seed()
+        cases.append('rate_limit_checkpoint_survives_ticks_and_retries_exact_recipient')
+        seed();freeze()
         log=run('rate_without_wait')
         assert 'rate_deferred broadcast_id=8 user_id=1001 retry_after=0' in log
         assert [e['uid'] for e in events()]==[1001]
+        assert outcomes()=={'total':3,'counts':dict(pending=2,sending=0,deferred=1,acknowledged=0,rejected=0,unknown=0,skipped=0,cancelled=0)}
         run();run()
-        completed(2)
+        completed(3)
+        assert [e['uid'] for e in events()]==[1001]+users
+        assert outcomes()['counts']['acknowledged']==3
+        sql("UPDATE bc_messages SET deleted=1 WHERE broadcast_id=8")
+        assert outcomes()['counts']['acknowledged']==3
+        cases.append('explicit_rate_limit_without_wait_yields_one_tick_and_retries')
+        seed();freeze()
+        run('mixed');run()
+        assert outcomes()=={'total':3,'counts':dict(pending=0,sending=0,deferred=0,acknowledged=1,rejected=2,unknown=0,skipped=0,cancelled=0)}
+        assert sql("SELECT error_code FROM broadcast_recipients WHERE broadcast_id=8 AND userid=1001")=='403'
+        cases.append('frozen_broadcast_truthful_ack_and_rejection_counts')
+        seed();freeze()
+        run('cancel_during_send');run()
+        assert outcomes()=={'total':3,'counts':dict(pending=0,sending=0,deferred=0,acknowledged=1,rejected=0,unknown=0,skipped=0,cancelled=2)}
+        assert [e['uid'] for e in events()]==[1001]
+        cases.append('frozen_cancel_preserves_ack_and_classifies_unsent_recipients')
+        seed();freeze()
+        run('rate_limited')
+        sql("UPDATE users SET step='banned' WHERE userid=1001; UPDATE send_list SET updated_at=NOW() WHERE id=8")
+        run();run()
         assert [e['uid'] for e in events()]==users
-        cases.append('explicit_rate_limit_without_wait_yields_one_tick_not_entire_job')
+        assert outcomes()=={'total':3,'counts':dict(pending=0,sending=0,deferred=0,acknowledged=2,rejected=0,unknown=0,skipped=1,cancelled=0)}
+        cases.append('deferred_recipient_moderation_rechecked_before_retry')
         for mode in ('normal','off:normal'):
             seed()
             # SQL-local ACK write fails for one recipient. The REAL storage

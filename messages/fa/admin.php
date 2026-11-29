@@ -669,6 +669,9 @@ return [
         'promotions.invalid' => '⚠️ تنظیمات نامعتبر است، داده‌ها تغییر کرده‌اند یا عملیات تأیید نشد. مقادیر و شرایط را بررسی کنید و دوباره تلاش کنید.',
         'promotions.sample_unavailable' => 'نمونه با این واحدها قابل محاسبه نیست. سازگاری سفارش واقعی هنگام انتخاب بررسی می‌شود.',
         'promotions.coupon_scope_note' => 'شرایط پیشرفته با مخاطب و هدف اصلی کد به صورت AND اعمال می‌شوند.',
+        'promotions.public_title' => 'عنوان نمایشی مشتری',
+        'promotions.public_description' => 'توضیحات برای مشتری',
+        'promotions.input_public_text' => 'متن نمایشی دلخواه را وارد کنید؛ برای حذف متن اختیاری، علامت - را بفرستید.',
         'promotions.input_title' => 'نام دلخواه را وارد کنید.',
         'promotions.input_start' => 'زمان شروع: now برای اکنون یا تاریخ میلادی به وقت تهران، مانند 2026-12-01 09:00.',
         'promotions.input_end' => 'پایان: مدت از شروع مانند 10h یا 3d، تاریخ میلادی به وقت تهران مانند 2026-12-03 20:00 یا none برای بدون پایان.',
@@ -1656,6 +1659,18 @@ return [
 
     // ── پیام همگانی ──
     'broadcast' => [
+        'routes.outcome_summary' => ['text'=>'👥 گیرندگان ثبت‌شده: {total}
+✅ پذیرش تلگرام: {acknowledged}
+⏳ در صف: {pending} | در حال ارسال: {sending}
+🔄 تأخیر برای تلاش مجدد: {deferred}
+❌ رد قطعی: {rejected}
+⚠️ نتیجه نامعلوم: {unknown}
+ردشده از شرایط جاری: {skipped}
+لغوشده قبل از ارسال: {cancelled}
+پذیرش تلگرام به معنی خوانده‌شدن پیام نیست.','parameters'=>['total','acknowledged','pending','sending','deferred','rejected','unknown','skipped','cancelled']],
+        'routes.outcome_total_unknown' => 'نامعلوم',
+        'routes.outcome_legacy_note' => 'آمار ارسال قدیمی کامل نیست؛ فقط نتایج ثبت‌شده نمایش داده می‌شوند.',
+        'routes.outcome_detail' => ['text'=>'📊 #{id} | {title}','parameters'=>['id','title']],
         'routes.saved_segments' => '👥 گروه‌های مشتریان',
         'routes.next_segments' => 'صفحه بعد',
         'routes.first_segments' => 'صفحه اول',
@@ -1670,10 +1685,6 @@ return [
         'routes.message2_all.text.b00aae4551' => ['text' => '🏷 عنوان: {title}' . "\n" . '', 'parameters' => ['title']],
         'routes.message2_all.status_text.0f1b386506' => ['text' => '❗️یک {kind} در صف/حال ارسال است...' . "\n" . '' . "\n" . '', 'parameters' => ['kind']],
         'routes.message2_all.text.a22c91864d' => '👥 گروه: ',
-        'routes.message2_all.text.d9e95941c1' => ['text' => '🔰 تعداد کاربران: {usersCount}' . "\n" . '', 'parameters' => ['usersCount']],
-        'routes.message2_all.text.e082dd3b03' => ['text' => '✅ ارسال موفق: {sentCount}' . "\n" . '', 'parameters' => ['sentCount']],
-        'routes.message2_all.text.6a89c76a24' => ['text' => '📣 باقیمانده: {left}' . "\n" . '', 'parameters' => ['left']],
-        'routes.message2_all.text.c57348613a' => ['text' => '🧩 آخرین شناسه پردازش‌شده: {lastUserIdProcessed}', 'parameters' => ['lastUserIdProcessed']],
         'routes.message2_all.button.bf542d764e' => '⛔️ لغو ادامه ارسال',
         'routes.message2_all.button.0bb9320093' => '📚 تاریخچه ارسال‌ها',
         'routes.message2_all.message.3c4afc11a6' => '📍لطفا انتخاب کنید:',
@@ -1700,7 +1711,6 @@ return [
         'routes.state_sending' => '⏳ ارسال پیام همگانی در حال انجام است.',
         'routes.state_finished' => '✅ پردازش ارسال پیام همگانی پایان یافته است.',
         'routes.state_missing' => '⚠️ وضعیت این درخواست ارسال قابل تأیید نیست.',
-        'routes.state_ack_count' => ['text'=>'تعداد ارسال‌های تأییدشده: {count}','parameters'=>['count']],
         'routes.broadcast_start.text.bddb5c40d4' => 'بدون عنوان',
         'routes.broadcast_start.text.0dc38e658c' => 'فوروارد',
         'routes.broadcast_start.text.f910f3eee6' => 'ارسال',

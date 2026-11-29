@@ -589,8 +589,14 @@ CREATE TABLE `broadcast_recipients` (
   `broadcast_id` int(11) NOT NULL,
   `user_row_id` int(11) NOT NULL,
   `userid` bigint(20) NOT NULL,
+  `delivery_state` varchar(16) NOT NULL DEFAULT 'pending',
+  `attempted_at` datetime(6) DEFAULT NULL,
+  `resolved_at` datetime(6) DEFAULT NULL,
+  `error_code` int(11) DEFAULT NULL,
   PRIMARY KEY (`broadcast_id`,`user_row_id`),
   UNIQUE KEY `uq_broadcast_recipient` (`broadcast_id`,`userid`),
+  KEY `idx_broadcast_delivery_state` (`delivery_state`,`broadcast_id`,`user_row_id`),
+  CONSTRAINT `ck_broadcast_delivery_state` CHECK ((`delivery_state`='pending' AND `attempted_at` IS NULL AND `resolved_at` IS NULL AND `error_code` IS NULL) OR (`delivery_state`='sending' AND `attempted_at` IS NOT NULL AND `resolved_at` IS NULL AND `error_code` IS NULL) OR (`delivery_state` IN ('acknowledged','unknown','skipped') AND `attempted_at` IS NOT NULL AND `resolved_at` IS NOT NULL AND `error_code` IS NULL) OR (`delivery_state`='rejected' AND `attempted_at` IS NOT NULL AND `resolved_at` IS NOT NULL AND `error_code`>0 AND `error_code`<>429) OR (`delivery_state`='deferred' AND `attempted_at` IS NOT NULL AND `resolved_at` IS NOT NULL AND `error_code`=429)),
   CONSTRAINT `fk_broadcast_recipient_job` FOREIGN KEY (`broadcast_id`) REFERENCES `send_list` (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

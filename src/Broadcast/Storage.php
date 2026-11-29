@@ -170,21 +170,145 @@ function achbotBroadcastPreviewDraft(mysqli $db,int $actor,int $primary,int $id)
     }
 }
 
-/** An already-confirmed audience is immutable. Original in-flight jobs
- * admitted before this release retain their actual stored group semantics;
- * this is a data boundary, not a second dispatcher or replay executor. */
+/** Frozen jobs select the original rows. Previously admitted installed
+ * jobs have no historical recipient set: journal new claims only, retaining
+ * the original cursor and remaining live-audience semantics. A definite
+ * 429 is the only state eligible for a second external attempt. */
 function achbotBroadcastJobRecipients(mysqli $db,array $job,int $after,int $limit): mysqli_result {
+    $id=(int)$job['id'];
     if ($job['audience_frozen_at']!==null)
-        return achbotBroadcastQuery($db,'SELECT r.user_row_id AS id,r.userid FROM broadcast_recipients r
-            WHERE r.broadcast_id=? AND r.user_row_id>? ORDER BY r.user_row_id LIMIT ?',[(int)$job['id'],$after,$limit]);
+        return achbotBroadcastQuery($db,"SELECT r.user_row_id AS id,r.userid FROM broadcast_recipients r
+            WHERE r.broadcast_id=? AND ((r.user_row_id>? AND r.delivery_state='pending')
+                OR r.delivery_state='deferred') ORDER BY r.user_row_id LIMIT ?",[$id,$after,$limit]);
     $audience=achbotBroadcastAudienceSql($job['target_group']??'all');
-    return achbotBroadcastQuery($db,"SELECT u.id,u.userid FROM users u WHERE u.id>? AND $audience ORDER BY u.id LIMIT ?",[$after,$limit]);
+    return achbotBroadcastQuery($db,"SELECT id,userid FROM (
+        (SELECT r.user_row_id AS id,r.userid FROM broadcast_recipients r
+            WHERE r.broadcast_id=? AND r.delivery_state='deferred' ORDER BY r.user_row_id LIMIT ?)
+        UNION ALL
+        (SELECT u.id,u.userid FROM users u WHERE u.id>? AND $audience
+            AND NOT EXISTS (SELECT 1 FROM bc_messages m WHERE m.broadcast_id=? AND m.userid=u.userid AND m.message_id>0)
+            ORDER BY u.id LIMIT ?)
+        ) AS candidates ORDER BY id LIMIT ?",[$id,$limit,$after,$id,$limit,$limit]);
 }
-function achbotBroadcastJobCount(mysqli $db,array $job,int $after=0): int {
-    if ($job['audience_frozen_at']===null)
-        return achbotBroadcastAudienceCount($db,$job['target_group']??'all',$after);
-    return (int)achbotProviderRow($db,'SELECT COUNT(*) AS n FROM broadcast_recipients WHERE broadcast_id=? AND user_row_id>?',
-        'ii',[(int)$job['id'],$after])['n'];
+
+/** Only the exclusive canonical Cron lease may recover interrupted
+ * attempts. A committed claim without final evidence is UNKNOWN, not a
+ * retryable rejection; also covers a job cancelled during a dead worker. */
+function achbotBroadcastRecoverInterrupted(mysqli $db): void {
+    achbotBroadcastQuery($db,"UPDATE broadcast_recipients SET delivery_state='unknown',resolved_at=UTC_TIMESTAMP(6)
+        WHERE delivery_state='sending'");
+}
+
+/** One transaction owns both the monotonically increasing original
+ * cursor and the precise recipient claim. A due definite rejection may
+ * be reclaimed at the existing cursor, never rewind it. No I/O in tx. */
+function achbotBroadcastClaimRecipient(mysqli $db,array $job,int $offset,int $row,int $uid): bool {
+    $id=(int)$job['id'];$begun=false;
+    try {
+        if (!$db->begin_transaction()) throw new RuntimeException('broadcast_claim_begin');
+        $begun=true;
+        $current=achbotProviderRow($db,'SELECT state,`offset`,audience_frozen_at FROM send_list WHERE id=? FOR UPDATE','i',[$id]);
+        if (!$current || (int)$current['state']!==2 || (int)$current['offset']!==$offset) {
+            $db->rollback();return false;
+        }
+        $frozen=$current['audience_frozen_at']!==null;
+        if ($frozen!==($job['audience_frozen_at']!==null) || $row<=0 || $uid<=0)
+            throw new RuntimeException('broadcast_claim_identity');
+        if (!$frozen && $row>$offset) {
+            achbotBroadcastQuery($db,'INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid) VALUES (?,?,?)',[$id,$row,$uid]);
+            if ($db->affected_rows!==1 || $db->warning_count!==0) throw new RuntimeException('broadcast_claim_insert');
+        }
+        $state=$row>$offset?'pending':'deferred';
+        if ($state==='deferred' && $row!==$offset) throw new RuntimeException('broadcast_retry_cursor');
+        achbotBroadcastQuery($db,"UPDATE broadcast_recipients SET delivery_state='sending',
+            attempted_at=UTC_TIMESTAMP(6),resolved_at=NULL,error_code=NULL
+            WHERE broadcast_id=? AND user_row_id=? AND userid=? AND delivery_state=?",[$id,$row,$uid,$state]);
+        if ($db->affected_rows!==1 || $db->warning_count!==0) throw new RuntimeException('broadcast_recipient_claim_unconfirmed');
+        if ($row>$offset) {
+            achbotBroadcastQuery($db,'UPDATE send_list SET `offset`=?,updated_at=NOW() WHERE id=? AND state=2 AND `offset`=?',[$row,$id,$offset]);
+            if ($db->affected_rows!==1 || $db->warning_count!==0) throw new RuntimeException('broadcast_cursor_claim_unconfirmed');
+        }
+        if (!$db->commit()) throw new RuntimeException('broadcast_claim_commit');
+        return true;
+    } catch (Throwable $error) {
+        if ($begun) try {$db->rollback();} catch (Throwable $ignored) {}
+        throw $error;
+    }
+}
+
+/** Atomically record terminal evidence and a manageable ACK identity,
+ * or the definite 429 and its next eligible time. Even a cancellation
+ * during the request cannot erase the resulting evidence or revive a job. */
+function achbotBroadcastResolveRecipient(mysqli $db,int $id,int $row,int $uid,string $state,
+    ?int $code=null,?int $message=null,int $delay=0): void {
+    if (!in_array($state,['acknowledged','unknown','skipped','rejected','deferred'],true) ||
+        ($state==='acknowledged')!==($message!==null) ||
+        ($state==='deferred' && $code!==429) || $delay<0)
+        throw new InvalidArgumentException('broadcast_resolution_invalid');
+    $begun=false;
+    try {
+        if (!$db->begin_transaction()) throw new RuntimeException('broadcast_resolution_begin');
+        $begun=true;
+        $job=achbotProviderRow($db,'SELECT state FROM send_list WHERE id=? FOR UPDATE','i',[$id]);
+        if (!$job || !in_array((int)$job['state'],[2,4],true)) throw new RuntimeException('broadcast_resolution_job_changed');
+        if ($message!==null) achbotBroadcastRecordAck($db,$id,$uid,$message);
+        achbotBroadcastQuery($db,"UPDATE broadcast_recipients SET delivery_state=?,resolved_at=UTC_TIMESTAMP(6),error_code=?
+            WHERE broadcast_id=? AND user_row_id=? AND userid=? AND delivery_state='sending'",[$state,$code,$id,$row,$uid]);
+        if ($db->affected_rows!==1 || $db->warning_count!==0) throw new RuntimeException('broadcast_resolution_unconfirmed');
+        if ($state==='deferred' && (int)$job['state']===2) {
+            achbotBroadcastQuery($db,"UPDATE send_list SET state=1,updated_at=DATE_ADD(NOW(),INTERVAL ? SECOND)
+                WHERE id=? AND state=2",[$delay,$id]);
+            if ($db->affected_rows!==1 || $db->warning_count!==0) throw new RuntimeException('broadcast_retry_checkpoint');
+        }
+        if (!$db->commit()) throw new RuntimeException('broadcast_resolution_commit');
+    } catch (Throwable $error) {
+        if ($begun) try {$db->rollback();} catch (Throwable $ignored) {}
+        throw $error;
+    }
+}
+
+/** Structured report, not derived from an offset or present audience.
+ * Legacy jobs have no historical denominator; do not invent it.
+ * Cancelled unattempted/retryable rows are projected, not mass rewritten. */
+function achbotBroadcastOutcomeCounts(mysqli $db,int $id): array {
+    $counts=array_fill_keys(['pending','sending','deferred','acknowledged','rejected','unknown','skipped','cancelled'],0);
+    $columns=[];
+    foreach (array_keys($counts) as $state)
+        $columns[]="COALESCE(SUM(r.delivery_state='$state'),0) AS `$state`";
+    // One statement reads state, frozen denominator and outcome counts at
+    // the same snapshot, including immutable historical message evidence.
+    $job=achbotProviderRow($db,"SELECT s.state,s.audience_frozen_at,COUNT(r.user_row_id) AS total,
+        (SELECT COUNT(*) FROM bc_messages m WHERE m.broadcast_id=s.id AND m.message_id>0) AS historic_ack,
+        ".implode(',',$columns)." FROM send_list s LEFT JOIN broadcast_recipients r ON r.broadcast_id=s.id
+        WHERE s.id=? GROUP BY s.id,s.state,s.audience_frozen_at",'i',[$id]);
+    if (!$job) throw new DomainException('broadcast_report_missing');
+    foreach ($counts as $state=>$_) $counts[$state]=(int)$job[$state];
+    if (array_sum($counts)!==(int)$job['total']) throw new RuntimeException('broadcast_outcome_invalid');
+    $total=$job['audience_frozen_at']!==null?(int)$job['total']:null;
+    if ((int)$job['state']===4) {
+        $counts['cancelled']=$counts['pending']+$counts['deferred'];
+        $counts['pending']=$counts['deferred']=0;
+    }
+    if ($total===null) {
+        // Some old ACKs were recorded without a recipient journal. They
+        // are valid historical accepted-message evidence, but not a cohort.
+        $counts['acknowledged']=(int)$job['historic_ack'];
+    }
+    return ['total'=>$total,'counts'=>$counts];
+}
+/** Telegram report renders structured facts. Legacy totals are unknown,
+ * not the current user count. Known categories do not imply completeness. */
+function achbotBroadcastOutcomeText(array $report): string {
+    $c=$report['counts'];
+    $total=$report['total']===null?achbotMessage('broadcast.routes.outcome_total_unknown'):number_format($report['total']);
+    $text=achbotMessage('broadcast.routes.outcome_summary',[
+        'total'=>$total,'acknowledged'=>number_format($c['acknowledged']),
+        'pending'=>number_format($c['pending']),'sending'=>number_format($c['sending']),
+        'deferred'=>number_format($c['deferred']),'rejected'=>number_format($c['rejected']),
+        'unknown'=>number_format($c['unknown']),'skipped'=>number_format($c['skipped']),
+        'cancelled'=>number_format($c['cancelled'])]);
+    if ($report['total']===null) $text.="\n".achbotMessage('broadcast.routes.outcome_legacy_note');
+    return $text;
 }
 function achbotBroadcastJobLabel(array $job): string {
     $s=achbotBroadcastDraftSnapshot($job);
@@ -225,7 +349,7 @@ function achbotBroadcastStateText(mysqli $db,int $id): string {
         default=>achbotMessage('broadcast.routes.state_missing')
     };
     if (in_array($state,[1,2,3,4],true))
-        $text.="\n".achbotMessageHtml('broadcast.routes.state_ack_count',['count'=>achbotBroadcastAckCount($db,$id)]);
+        $text.="\n\n".achbotBroadcastOutcomeText(achbotBroadcastOutcomeCounts($db,$id));
     return $text;
 }
 
@@ -369,8 +493,9 @@ function achbotBroadcastRecordAck(mysqli $db,int $id,int $uid,int $messageId): v
     if ($id<=0 || $uid<=0 || $messageId<=0)
         throw new InvalidArgumentException('broadcast_ack_identity_invalid');
     achbotBroadcastQuery($db,"INSERT INTO bc_messages(broadcast_id,userid,message_id)
-        VALUES (?,?,?) ON DUPLICATE KEY UPDATE message_id=VALUES(message_id),
-        deleted=0,deleted_at=NULL",[$id,$uid,$messageId]);
+        VALUES (?,?,?)",[$id,$uid,$messageId]);
+    if ($db->affected_rows!==1 || $db->warning_count!==0)
+        throw new RuntimeException('broadcast_ack_write_unconfirmed');
 }
 
 

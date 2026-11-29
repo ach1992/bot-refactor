@@ -40,6 +40,10 @@ if (preg_match('/\A(pm_([bg])|rs|rv|rc|dc)_([A-Za-z0-9_-]{1,50})\z/D',$action,$m
             'iii',[(int)$hash,$actor,$actor]):
             achbotProviderRow($connection,'SELECT * FROM pays WHERE hash_id=? AND user_id=?','si',[$hash,$actor]);
         if (!$pay) {alert(achbotMessage('payment.checkout.alert.d06bc731eb'),true);return;}
+        if (!$recovery && achbotPayUxWithLease($connection,(int)$pay['id'],
+            static fn()=>achbotPayUxCancelledDraftCallback($connection,(int)$pay['id'],$actor,(int)$message_id,$hash,$update),false)) {
+            alert(achbotMessage('payment.checkout.draft_cancelled'),true);return;
+        }
         if (in_array($manual[1],['rs','rv'],true)) {
             achbotPayUxWithLease($connection,(int)$pay['id'],static function() use ($connection,$pay,$actor,$message_id,$update,$receiptStep,$recovery,$hash): void {
                 $marker=achbotPayUxReceiptCancellation($connection,(int)$pay['id']);
@@ -94,14 +98,17 @@ if (preg_match('/\A(pm_([bg])|rs|rv|rc|dc)_([A-Za-z0-9_-]{1,50})\z/D',$action,$m
                 $ref=achbotPayUxSelectorRef($connection,(int)$pay['id'],$actor,(int)$message_id,$update);
                 if (!$ref || !achbotPayUxCancelDraft($connection,$ref,$hash)) return false;
                 $body=achbotMessage('legacy_messages.operation_canceled')."\n\n".achbotCurrentMessage('reached_main_menu');
-                \AchBot\Telegram\Conversation\replaceTransient($actor,(int)$message_id,$body,getMainKeys());
+                $presented=\AchBot\Telegram\Conversation\replaceTransient($actor,(int)$message_id,$body,getMainKeys(),
+                    \AchBot\Telegram\Conversation\verifiedCallback($update,$actor,(int)$message_id));
                 if (($receipt['hash']??null)===$hash && achbotReceiptStepChange($connection,$actor,$receiptStep,'none',$update) &&
                     $receipt['prompt']>0 && $receipt['prompt']!==(int)$message_id)
                     delMessage($receipt['prompt'],$actor);
                 achbotPayUxSyncMessages($connection,(int)$pay['id']);
+                if ($presented===null) alert(achbotMessage('payment.checkout.draft_cancelled'),true);
+                else answerCallbackQuery((string)($GLOBALS['callbackId']??''));
                 return true;
             },false);
-            if ($done) answerCallbackQuery($callbackId);
+            if (!$done) alert(achbotMessage('payment.checkout.alert.1a885aaca4'),true);
         } else {
             achbotManualPresentInvoice($connection,$pay,$actor,$manual[2]==='b'?'bank_transfer':'gift_card',null,(int)$message_id);
         }
@@ -126,6 +133,9 @@ if ($isMenu || $isPick) {
         }
         $payId=(int)$locator['id'];
         $done=achbotPayUxWithLease($connection,$payId,static function() use ($connection,$payId,$actor,$messageId,$update,$isMenu,$hashId,$pickMatch,$callbackId): bool {
+            if (achbotPayUxCancelledDraftCallback($connection,$payId,$actor,$messageId,$hashId,$update)) {
+                answerCallbackQuery($callbackId,achbotMessage('payment.checkout.draft_cancelled'),true);return true;
+            }
             $ref=achbotPayUxRef($connection,$payId,$actor,$messageId);
             if ($ref && $ref['retired_reason']===null && in_array($ref['purpose'],['invoice','status'],true)) {
                 achbotPayUxSyncMessages($connection,$payId);

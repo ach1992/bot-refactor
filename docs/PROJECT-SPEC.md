@@ -156,7 +156,14 @@ authentic funds/evidence or treating a migrated PasarGuard account as retired.
   recipient identities. Future segment edits or membership changes do
   not expand or shrink that confirmed audience. At dispatch, the current
   operator authorization and recipient identity/moderation are checked.
-  Counts of selected, processed and acknowledged recipients are distinct.
+  Each newly admitted recipient has an independent durable dispatch state.
+  Claim the recipient and cursor atomically; a definite 429 defers the exact
+  recipient and queue together, while a lost/uncertain response is never
+  replayed. Accepted message identity must match the original chat.
+  Historical acceptance survives message deletion. Legacy cohorts without
+  frozen membership have unknown totals, not invented denominators.
+  Counts of selected, pending, accepted, rejected, unknown and cancelled
+  recipients are distinct.
   Campaign policy may consume these facts but must not grant messaging
   authorization or automatically schedule an advertisement.
 - Agency pricing requires `agencyState=on` and `users.is_agent=1`.

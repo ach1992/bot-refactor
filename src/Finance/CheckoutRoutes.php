@@ -178,6 +178,8 @@ function achbotCheckoutWalletCallback(mysqli $db,string $hash,int $actor,array $
         if (!$original || !$frame || $frame->message_id!==(int)($GLOBALS['message_id']??0)) return;
         $payId=(int)$original['id'];$message=$frame->message_id;
         $r=achbotPayUxWithLease($db,$payId,static function() use ($db,$payId,$actor,$message,$hash,$states): ?array {
+            if (achbotPayUxCancelledDraftCallback($db,$payId,$actor,$message,$hash,$GLOBALS['update']??null))
+                return ['status'=>'cancelled_draft'];
             $ref=achbotPayUxRef($db,$payId,$actor,$message);
             if ($ref && $ref['purpose']==='status' && $ref['retired_reason']===null) {
                 // Only an already-funded original may replay a stale wallet click.
@@ -187,6 +189,7 @@ function achbotCheckoutWalletCallback(mysqli $db,string $hash,int $actor,array $
             return achbotCheckoutWallet($db,$hash,$actor,$states);
         });
         if ($r===null) {alert(achbotMessage('wallet.wallet_settlement.process_wallet_payment.alert.978c658074'),true);return;}
+        if ($r['status']==='cancelled_draft') {alert(achbotMessage('payment.checkout.draft_cancelled'),true);return;}
         if ($r['status']==='insufficient_funds') {
             $wallet=$r['wallet'];$need=$r['price']-$wallet;
             if (in_array($r['mode'],['standard','custom'],true))

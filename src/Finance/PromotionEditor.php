@@ -140,7 +140,8 @@ function achbotPromotionEditorFields(string $mode): array {
     if ($mode==='coupon') return ['money'=>achbotMessage('payment.promotions.money'),
         'volume'=>achbotMessage('payment.promotions.volume'),'days'=>achbotMessage('payment.promotions.days'),
         'min'=>achbotMessage('payment.promotions.min'),'cap'=>achbotMessage('payment.promotions.cap')]+$scope;
-    return ['title'=>achbotMessage('payment.promotions.title'),'start'=>achbotMessage('payment.promotions.start'),
+    return ['title'=>achbotMessage('payment.promotions.title'),'publictitle'=>achbotMessage('payment.promotions.public_title'),
+        'publicdescription'=>achbotMessage('payment.promotions.public_description'),'start'=>achbotMessage('payment.promotions.start'),
         'end'=>achbotMessage('payment.promotions.end'),'money'=>achbotMessage('payment.promotions.money'),
         'volume'=>achbotMessage('payment.promotions.volume'),'days'=>achbotMessage('payment.promotions.days'),
         'min'=>achbotMessage('payment.promotions.min'),'cap'=>achbotMessage('payment.promotions.cap'),
@@ -150,6 +151,7 @@ function achbotPromotionEditorFields(string $mode): array {
 function achbotPromotionEditorPrompt(string $field): string {
     return match($field) {
         'title'=>achbotMessage('payment.promotions.input_title'),
+        'publictitle','publicdescription'=>achbotMessage('payment.promotions.input_public_text'),
         'start'=>achbotMessage('payment.promotions.input_start'),
         'end'=>achbotMessage('payment.promotions.input_end'),
         'money'=>achbotMessage('payment.promotions.input_money'),
@@ -170,6 +172,16 @@ function achbotPromotionEditorApply(array $draft,string $field,string $input,int
     if ($field==='title') {
         if ($v==='' || mb_strlen($v)>255) throw new InvalidArgumentException('promotion_title');
         $draft['title']=$v;return $draft;
+    }
+    if (in_array($field,['publictitle','publicdescription'],true)) {
+        $key=$field==='publictitle'?'public_title':'public_description';
+        if ($v==='-') unset($draft['config'][$key]);
+        else {
+            if ($v==='' || !mb_check_encoding($v,'UTF-8') || mb_strlen($v)>($field==='publictitle'?255:4096))
+                throw new InvalidArgumentException('promotion_public_text');
+            $draft['config'][$key]=$v;
+        }
+        return $draft;
     }
     // Normalize Unicode decimal digits, not the surrounding rule syntax.
     $v=strtr($v,array_combine(
@@ -218,6 +230,8 @@ function achbotPromotionEditorValue(array $d,string $field): string {
     $date=static fn($v)=>$v===null?$none:(new DateTimeImmutable('@'.$v))->setTimezone(new DateTimeZone('Asia/Tehran'))->format('Y-m-d H:i');
     return match($field) {
         'start','end'=>$date($d[$field]),
+        'publictitle'=>$c['public_title']??$none,
+        'publicdescription'=>$c['public_description']??$none,
         'money'=>(string)$d['amount'].($d['type']==='percent'?'%':''),
         'routes'=>implode(', ',$c['routes']),
         'stack'=>$c['stack']?achbotMessage('payment.promotions.yes'):achbotMessage('payment.promotions.no'),

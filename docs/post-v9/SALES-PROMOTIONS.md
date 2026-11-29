@@ -12,6 +12,12 @@ pausing is never a modification of an issued invoice or funded service.
 
 ## Configure a campaign
 
+- The administrative title is private; optional public title and description
+  are displayed as literal customer copy for eligible offers. Catalogue
+  previews use the same campaign calculation and batched membership/capacity
+  reads without holds; custom/bulk previews are conditional until the
+  actual quantity is known. Promoted checkout presents a single final
+  payable amount and combined effective units from the original quote.
 - Title, start and end are independent. Enter `now` or a Gregorian date
   `YYYY-MM-DD HH:MM` in Asia/Tehran; end accepts an exact date, a duration
   from start such as `10h` or `3d`, or `none` for no end. Schedule instants
@@ -107,7 +113,12 @@ recipient identities for that job. Membership can change between preview
 and confirmation, but policy or content changes require a new preview.
 Definition edits or changing membership do not alter that frozen set;
 dispatch rechecks operator authorization, recipient identity and current
-moderation. Existing cursor/ACK recovery governs actual sends. No campaign
+moderation. The original queue and recipient journal atomically claim
+each dispatch and retain acknowledged/rejected/unknown/skipped/deferred
+outcomes. A definite Telegram 429 checkpoints the original recipient
+and due time; ambiguous results never replay. Historical acceptance
+is independent of later edit/pin/delete, and an unprovable legacy
+denominator remains unknown. No campaign
 activation automatically sends marketing.
 
 ## Reports and operational boundaries

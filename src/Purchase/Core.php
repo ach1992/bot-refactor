@@ -383,6 +383,21 @@ function achbotCustomerCustomPlans(mysqli $db,array $user,array $states,string $
 /** Discover eligible commercial offerings even with no monetary method:
  * a valid discount can make the final command free. Admission still owns
  * sales policy, identity, capacity, quote and actual funding. */
+function achbotCatalogueOfferLabel(string $name,int $price,?array $offer): string {
+    $money=static fn(int $value)=>$value===0?achbotMessage('labels.free_price'):
+        number_format($value).achbotMessage('purchase.catalogue.text.bfb7221456');
+    $base=$name.' - '.$money($price);
+    if ($offer===null) return $base;
+    if ($offer['conditional']) return achbotMessage('purchase.catalogue.conditional_offer',['name'=>$base]);
+    $f=$offer['fact'];
+    $parts=[];
+    if ($f['saving']>0) $parts[]=achbotMessage('purchase.catalogue.offer_price',['base'=>$money($f['base']),'final'=>$money($f['base']-$f['saving'])]);
+    else $parts[]=$money($price);
+    if ($f['volume']>$f['base_volume']) $parts[]=achbotMessage('purchase.catalogue.offer_volume',['volume'=>$f['volume']-$f['base_volume']]);
+    if ($f['days']>$f['base_days']) $parts[]=achbotMessage('purchase.catalogue.offer_days',['days'=>$f['days']-$f['base_days']]);
+    return achbotMessage('purchase.catalogue.offer_label',['name'=>$name,'benefits'=>implode(' | ',$parts)]);
+}
+
 function achbotCustomerPurchasePlans(mysqli $db,array $user,array $states,string $mode,int $actor,int $primary,?int $server=null,?int $category=null): array {
     if (!achbotCustomerSaleAllowed($states,$actor,$primary) || !achbotPurchaseModeAllowed($user,$states,$mode)) return [];
     return achbotSaleablePlans($db,$server,$category);
