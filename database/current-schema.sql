@@ -13,13 +13,13 @@
 CREATE TABLE `add_link` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `remark` varchar(100) NOT NULL,
-  `token` varchar(255) NOT NULL,
+  `token` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
   `added_by` bigint(20) NOT NULL,
   `created_at` datetime DEFAULT current_timestamp(),
   PRIMARY KEY (`id`),
   KEY `added_by_idx` (`added_by`),
   KEY `remark_idx` (`remark`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8mb4 */;
@@ -39,7 +39,7 @@ CREATE TABLE `bc_jobs` (
   KEY `idx_state` (`state`),
   KEY `idx_broadcast_action` (`broadcast_id`,`action`),
   KEY `idx_bc_state_updated_id` (`state`,`updated_at`,`id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8mb4 */;
@@ -57,7 +57,7 @@ CREATE TABLE `bc_messages` (
   UNIQUE KEY `uniq_broadcast_user` (`broadcast_id`,`userid`),
   KEY `idx_broadcast` (`broadcast_id`),
   KEY `idx_userid` (`userid`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8mb4 */;

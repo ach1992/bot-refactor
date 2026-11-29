@@ -225,11 +225,56 @@ function achbotPayUxRecoverMissingNotices(mysqli $db,int $actor,$update): void {
 function achbotPayUxSelectorRef(mysqli $db,int $payId,int $actor,int $message,$update): ?array {
     if (achbotPayUxReceiptCancelled($db,$payId)) return null;
     $row=achbotPayUxRef($db,$payId,$actor,$message);
-    if ($row!==null) return $row['retired_reason']===null && $row['purpose']==='selector'?$row:null;
-    if (\AchBot\Telegram\Conversation\verifiedCallback($update,$actor,$message) &&
-        achbotPayUxRegister($db,$payId,$actor,$message,'selector'))
-        return achbotPayUxRef($db,$payId,$actor,$message);
-    return null;
+    if ($row!==null && ($row['retired_reason']!==null || $row['purpose']!=='selector')) return null;
+    $verified=\AchBot\Telegram\Conversation\verifiedCallback($update,$actor,$message);
+    if ($row===null && (!$verified || !achbotPayUxRegister($db,$payId,$actor,$message,'selector'))) return null;
+    // A lost replacement ACK may be recovered by its actual bot-authored
+    // current-hash callback. Never clear the dispatch claim from an old
+    // tombstone, an unproven callback or a different payment.
+    if ($verified) {
+        $pay=achbotProviderRow($db,'SELECT hash_id FROM pays WHERE id=? AND user_id=?','ii',[$payId,$actor]);
+        $action=(string)($update->callback_query->data??'');
+        if ($pay && str_ends_with($action,'_'.$pay['hash_id']))
+            achbotPayUxClearSelectorReplacement($db,$payId,$actor);
+    }
+    return $row??achbotPayUxRef($db,$payId,$actor,$message);
+}
+
+/** Reuse the real retired selector as a durable replacement dispatch marker.
+ * Its original retirement reason and exact Telegram identity are retained.
+ * No invented message ID, financial mutation, new schema or second lease. */
+function achbotPayUxSelectorReplacementPending(mysqli $db,int $payId,int $actor): bool {
+    return achbotProviderRow($db,"SELECT id FROM payment_message_refs WHERE pay_row_id=? AND chat_id=?
+        AND purpose='replace_wait' AND retired_reason IS NOT NULL LIMIT 1",'ii',[$payId,$actor])!==null;
+}
+function achbotPayUxClaimSelectorReplacement(mysqli $db,int $payId,int $actor): bool {
+    // A fresh draft's very first publication has no previous message. The
+    // existing route creates that draft once. Replacements always have a
+    // real retired selector on which to pin the dispatch.
+    $ref=achbotProviderRow($db,"SELECT id FROM payment_message_refs WHERE pay_row_id=? AND chat_id=?
+        AND purpose='selector' AND retired_reason IN ('quote_replaced','message_missing') ORDER BY id DESC LIMIT 1",
+        'ii',[$payId,$actor]);
+    if (!$ref) return true;
+    $s=achbotProviderStatement($db,"UPDATE payment_message_refs SET purpose='replace_wait'
+        WHERE id=? AND purpose='selector' AND retired_reason IS NOT NULL",'i',[(int)$ref['id']]);
+    $ok=$s->affected_rows===1;$s->close();return $ok;
+}
+function achbotPayUxClearSelectorReplacement(mysqli $db,int $payId,int $actor): void {
+    $s=achbotProviderStatement($db,"UPDATE payment_message_refs SET purpose='selector'
+        WHERE pay_row_id=? AND chat_id=? AND purpose='replace_wait' AND retired_reason IS NOT NULL",
+        'ii',[$payId,$actor]);$s->close();
+}
+
+/** Record the exact current acknowledged selector. Its digest also
+ * identifies the canonical target on a later stale duplicate click. */
+function achbotPayUxSelectorPublished(mysqli $db,int $payId,int $actor,int $message,string $body,string $keys): bool {
+    $ref=achbotPayUxRef($db,$payId,$actor,$message);
+    if (!$ref || $ref['purpose']!=='selector' || $ref['retired_reason']!==null) return false;
+    $digest=achbotPayUxProjectionDigest('text',$body,$keys);
+    $s=achbotProviderStatement($db,"UPDATE payment_message_refs SET synced_digest=?,updated_at=NOW(6)
+        WHERE id=? AND purpose='selector' AND retired_reason IS NULL",'si',[$digest,(int)$ref['id']]);$s->close();
+    achbotPayUxClearSelectorReplacement($db,$payId,$actor);
+    return true;
 }
 
 /** The source of a recovery click is retained rather than overwritten

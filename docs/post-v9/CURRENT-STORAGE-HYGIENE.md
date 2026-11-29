@@ -98,6 +98,45 @@ previous Stable schema, verifies table definitions and preservation of
 historical records, and rejects missing journal identity/constraints.
 No live migration is authorized by passing this suite.
 
+## Collation normalization (#254)
+
+The dedicated database and every table use `utf8mb4 / utf8mb4_unicode_ci`
+defaults. Explicit `utf8mb4_bin` and `ascii_bin` columns retain their exact
+identity semantics. `add_link.token` is explicitly binary: both existing
+credential lookups already compare its bytes with `BINARY`. The
+`add_link.remark` comparison remains case-insensitive, now with Unicode
+rather than legacy general weights. No unique character index or character
+foreign key is changed on the three affected tables.
+
+For an independently approved existing v0.12.5/v0.12.6 installation, verify
+the installed manifest/schema and actual database default and per-column
+collations. A different database default is not a failed discount upgrade:
+restore rehearsal must reproduce the **actual** source default first.
+For v0.12.5, complete the verified #251 additive transition before applying
+this separate collation plan. For v0.12.6, do not reapply #251 or clear journals.
+Quiesce the selected instance's writers, retain and actually restore its
+protected backup in a separate socket-only database. Use the exact
+reviewed release's private setup checkout:
+
+    python3 tools/storage_collation_plan.py --database ACTUAL_DB_NAME
+
+This generator only prints DDL. Review the four statements against actual
+metadata. It changes the database default and only the three legacy table
+defaults; explicit MODIFY clauses are restricted to the five inherited
+text/enum columns. It does not CONVERT all table columns or reset any
+financial/operation/identity data. `bc_messages` has no text columns; only
+its default changes. Test the exact statements against the restored data,
+compare original values byte-for-byte (including NULL), original IDs,
+column types/defaults, indexes and constraints, and all sealed financial
+and Native evidence. Check the effect of Unicode weights on legitimate
+credential remarks and broadcast actions before activation. MariaDB DDL
+auto-commits; inspect actual metadata on interruption, complete only
+missing intended changes. No automatic migration, drop or historical
+replay. Do not overwrite live schema with the fresh-install dump. Verify
+the final canonical collation metadata and readiness, preserve the
+original Cron/webhook/config and restore service. Recovery material is
+retained until separately authorized cleanup.
+
 ## Current persisted data and integrity
 
 - Discount rule identity is preserved on archival. Existing `used_by`

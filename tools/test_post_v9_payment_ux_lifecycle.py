@@ -49,6 +49,9 @@ function bot($method,$data=[]) {
 }
 function sendMessage($text,$keys=null,$mode='HTML',$chat=null) {
     $GLOBALS['events'][]=['method'=>'sendMessage','text'=>$text,'keyboard'=>$keys,'mode'=>$mode];
+    if (($GLOBALS['spec']['action']??null)==='render_checkout')
+        return (object)['ok'=>true,'result'=>(object)['message_id'=>77+(int)$GLOBALS['spec']['view']['pay']['id'],
+            'chat'=>(object)['id'=>(int)$chat]]];
     return (object)['ok'=>true,'result'=>(object)['message_id'=>77]];
 }
 function payTypeToDescription($type){return $type==='INCREASE_WALLET'?'شارژ کیف پول':'خرید اشتراک';}
@@ -61,8 +64,7 @@ if ($action==='expire') {
     $before=achbotPayUxExpireDraft($connection,$id,$spec['clock']??null);
 } elseif ($action==='render_checkout') {
     require_once $argv[1].'/src/Purchase/CheckoutPresentation.php';
-    achbotRenderCheckoutDraft($connection,$spec['view'],$botUrl,false);
-    $before=true;
+    $before=achbotRenderCheckoutDraft($connection,$spec['view'],$botUrl,false);
 } elseif ($action==='selectable') {
     $connection->begin_transaction();
     $stmt=$connection->prepare('SELECT * FROM pays WHERE id=? FOR UPDATE');
@@ -239,18 +241,28 @@ def main():
         # The real checkout producer escapes literal stored data, preserves
         # valid trusted instance HTML, and never re-expands embedded tokens.
         for checkout_mode,agents in [('standard',0),('custom',0),('standard',2)]:
-            view=dict(pay=dict(hash_id='literal-checkout',user_id=1001,price=100,id=0,agent_bought=int(bool(agents)),agent_count=agents),
+            # The producer now requires a current, persisted original
+            # selector owner and a Telegram ACK with its exact chat identity.
+            h=f'literal-checkout-{checkout_mode}-{agents}'
+            pid=add(w,e,h,old=int(time.time()))
+            context=json.dumps({'version':1})
+            sql(w,e,f"UPDATE pays SET checkout_draft_context='{context}',agent_bought={int(bool(agents))},agent_count={agents} WHERE id={pid}")
+            view=dict(pay=dict(hash_id=h,user_id=1001,price=100,id=pid,agent_bought=int(bool(agents)),agent_count=agents),
                       quote=dict(server_id=2,quantity=2,days=30,volume=3),plan=dict(title='<b>PRICE &</b>',descr='سلام <tag> DESCRIPTION &'),
                       category=dict(title='🔥 PLAN-NAME'),mode=checkout_mode,payment_methods=['wallet'],context=dict(category_id=1))
             note='<a href="https://t.me/PRICE_support?x=PLAN-NAME&amp;y=DESCRIPTION">SUPPORTID</a> <b>PRICE VOLUME DAYS ACCOUNT-COUNT TOTAL-PRICE</b> userid'
             result=run(w,e,dict(action='render_checkout',view=view,
                 states=dict(supportID='@PRICE_support',instanceMessages=dict(purchase_note=dict(format='html',text=note)))))
+            assert result['result'] is True and len(result['events'])==1,result
+            assert count(w,e,'payment_message_refs',f"pay_row_id={pid} AND chat_id=1001 AND purpose='selector' AND retired_reason IS NULL")==1
             rendered=result['events'][0]
             assert rendered['mode']=='HTML'
             assert '🔥 PLAN-NAME &lt;b&gt;PRICE &amp;&lt;/b&gt;' in rendered['text'],rendered
             assert 'سلام &lt;tag&gt; DESCRIPTION &amp;' in rendered['text'],rendered
             assert rendered['text'].endswith('\n\n<a href="https://t.me/PRICE_support?x=PLAN-NAME&amp;y=DESCRIPTION">@PRICE_support</a> <b>PRICE VOLUME DAYS ACCOUNT-COUNT TOTAL-PRICE</b> 1001'),rendered
         cases.append('actual_checkout_literal_data_one_pass_trusted_instance_html')
+    # A separate empty current fixture preserves the original lifecycle counts.
+    with owned.owned_database(ROOT/'database/current-schema.sql') as (w,e):
         older=add(w,e,'original-draft')
         newer=add(w,e,'replacement-draft',old=1700000020)
         assert run(w,e,dict(action='expire',id=older,clock=1700000040))['result'] is True

@@ -71,14 +71,44 @@ amount. After admission the original invoice terms and service-operation
 identity remain unchanged. Financial reporting follows durable funding,
 not entry of the coupon.
 
+The archived discount list has one Back to the active list; the active
+list links to the archive and has one Back to the admin panel. Removing
+a coupon edits the exact owned current selector (body and controls).
+Only definite loss of every eligible registered edit target permits a new
+card. A lost preferred target is replaced by another exact registered
+selector before any send. Unknown edit/delete acknowledgements and rate
+limits stop the attempt. Before a replacement send, its last retired
+selector records a durable dispatch marker (`replace_wait`); an unknown
+send cannot authorize another send or refresh. A definite nonapplication,
+exact acknowledged new selector, or verified current-hash callback from
+the actual delivered selector resolves that marker. The original
+retirement reason and identity remain intact.
+
+Enter/change-code prompts retain their reply-keyboard interaction.
+Opening the editor does not rotate or close the current quote. Keep its
+existing selector as the exact payment projection owner until the typed
+result edits it or its definite loss warrants replacement. A saved browser
+link can therefore be admitted without losing its last editable target.
+Do not treat an ordinary reply-keyboard prompt as a proven editable
+payment message. Known redundant selectors are cleaned only after a
+current card is acknowledged; its acknowledged digest takes precedence
+on a stale refresh. A stale discount click on a verified registered
+selector may refresh the current draft but must never mutate its quote.
+If Telegram refuses or cannot confirm cleanup, report/defer it rather
+than claim that the old message vanished. Keep the original payment
+lease and evidence checks; no transaction spans Telegram transport.
+
 ## Message ownership and recovery
 
 `payment_message_refs` is the shared payment projection registry, with an explicit
-semantic purpose (selector, invoice, status, receipt, receipt_view, staff,
-cancelled, cancel_keys, recovery, recover_edit) and exact owned chat/message
-identity. The existing payment session lease serializes message promotion,
-navigation retirement, explicit cancellation and projection. No database
-transaction is held across a Telegram edit. Explicit draft cancellation
+semantic purpose (selector, replace_wait, invoice, status,
+receipt, receipt_view, staff, cancelled, cancel_keys, recovery, recover_edit)
+and exact owned chat/message identity. The existing payment session lease
+serializes first hosted reservation with selector publication, deletion,
+message promotion, navigation retirement, explicit cancellation and
+projection. The first reservation commits before releasing its lease;
+merchant issuance occurs outside that reservation and SQL transaction.
+No database transaction is held across Telegram or merchant transport. Explicit draft cancellation
 checks positive absence of original financial evidence and commits closure
 under the same original pay row lock as browser admission. Ordinary navigation
 does not cancel an external invoice or change its payment state.

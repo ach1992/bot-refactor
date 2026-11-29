@@ -242,6 +242,8 @@ if (!function_exists('achbotImportedOrderOrigin')) {
                 (int)$effect['order_id']===$id &&
                 (int)$op['userid']===(int)$order['userid'];
         }
+        if ($effect['source_kind']===null)
+            return achbotServiceRecordedPaidCreate($db,$order,$effect,$lock);
         if (!in_array($effect['source_kind'],['legacy_migration','admin_bulk'],true)) return false;
         if ($effect['source_kind']==='admin_bulk' &&
             ((int)$effect['order_id']!==$id || (int)$effect['actor_userid']!==(int)$order['userid'])) return false;
@@ -336,8 +338,10 @@ function achbotPaidPlanForOrder(\mysqli $db,array $order,int $planId,bool $lock=
         !achbotOrderMayUsePaidPlan($db,$order,$lock)) return null;
     return achbotValidPlanForOrder($db,$order,$planId,$lock,$sameLogicalServer,$allowCurrentInactive,$allowUnlimitedVolume);
 }
-function achbotSelectedPaidPlan(\mysqli $db,array $order,bool $lock=false,bool $allowUnlimitedVolume=false): ?array {
-    return achbotPaidPlanForOrder($db,$order,(int)($order['fileid']??0),$lock,false,true,$allowUnlimitedVolume);
+/** A selected existing plan may retain unlimited volume. Individual
+ * operations still validate their actual Native entitlement and units. */
+function achbotSelectedPaidPlan(\mysqli $db,array $order,bool $lock=false): ?array {
+    return achbotPaidPlanForOrder($db,$order,(int)($order['fileid']??0),$lock,false,true,true);
 }
 
 /** One operation-policy switch used by both presentation and new admission.
@@ -360,5 +364,5 @@ function achbotManagedServicePlan(mysqli $db,array $order,string $kind,array $st
         $owner=achbotProviderRow($db,'SELECT step FROM users FORCE INDEX (idx_users_userid_v1) WHERE userid=? FOR UPDATE','i',[(int)$order['userid']]);
         if (!$owner || $owner['step']==='banned') return null;
     }
-    return achbotSelectedPaidPlan($db,$order,$lock,$automatic);
+    return achbotSelectedPaidPlan($db,$order,$lock);
 }

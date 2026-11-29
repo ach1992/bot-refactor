@@ -54,6 +54,23 @@ or malformed evidence is not unlimited, and finite zero remaining quota
 is not unknown. Tehran Jalali dates retain ASCII digits. Display native
 subscription/config bytes exactly; see [presentation](SUBSCRIPTION-PRESENTATION.md).
 
+A previously fulfilled commercial subscription remains a commercial
+subject after changing its current plan, price or representative role.
+In addition to current completed BUY journal lines and verified imported/
+migrated origins, retain the pre-Wallet-first paid CREATE relationship:
+an exact linked local order/Native account, a recorded CREATE ordinal,
+and its own settled original BUY_SUB row with the same original owner,
+plan and target. NULL source_kind alone is not a purchase; inconsistent,
+unsettled, trial and foreign evidence must not grant it. This is read-only
+origin validation of an existing entitlement, never execution or replay of
+a historical purchase, fabricated adoption, or financial migration.
+
+The existing selected finite-day plan may have unlimited volume (zero).
+Manual renewal, automatic consent/renewal and eligible time extensions
+share that plan rule. Actual Native entitlement controls add-on admission;
+zero-volume new catalogue purchase and zero incremental units remain
+invalid. No volume extension is allowed against unlimited actual quota.
+
 Planless imports can use supported management actions and a later plan
 selection; new automatic renewal requires an eligible paid plan. Existing
 consent remains withdrawable when a plan/global setting or provider

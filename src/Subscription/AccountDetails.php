@@ -127,7 +127,7 @@ function orderPlanActions(\mysqli $db,array $order): array {
         $mayChoose=(int)($order['status']??0)===1 &&
             achbotServerCommerceAvailable($db,(int)$order['server_id'],false) &&
             achbotOrderMayUsePaidPlan($db,$order);
-        $paid=$mayChoose?achbotValidPlanForOrder($db,$order,(int)$order['fileid'],false,false,true):null;
+        $paid=$mayChoose?achbotValidPlanForOrder($db,$order,(int)$order['fileid'],false,false,true,true):null;
         return ['certain'=>true,'choose'=>$mayChoose,'paid'=>$paid];
     } catch (\Throwable $error) {
         error_log('achbot_order_plan_actions_unverified order_id='.(int)($order['id']??0));
