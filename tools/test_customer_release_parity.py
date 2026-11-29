@@ -123,7 +123,18 @@ def exercise(root):
             cmd=['php','-d','allow_url_fopen=0','-d','disable_functions=curl_exec,fsockopen,pfsockopen,stream_socket_client,mail,exec,shell_exec,system,passthru,popen,proc_open',
                  str(driver),str(root),str(w/'mysql.sock'),DB,json.dumps(spec)]
             result=subprocess.run(cmd,env=env,capture_output=True,text=True,timeout=20)
-            if result.returncode or result.stderr:
+            # The real outbox records a confirmed synthetic transport result.
+            # Only that exact informational event is expected here; never
+            # hide warnings, failures, or an unconfirmed dispatch.
+            logs=[]
+            for line in result.stderr.splitlines():
+                if not line.startswith('[AChBot] '): break
+                event=json.loads(line[9:])
+                if (op!='dispatch_fixture' or event.get('event')!='achbot.delivery.followup_result' or
+                    event.get('level')!='info' or event.get('state')!='acknowledged' or
+                    event.get('result')!='acknowledged' or event.get('followup_id')!=spec['intent']): break
+                logs.append(line)
+            if result.returncode or len(logs)!=len(result.stderr.splitlines()):
                 raise RuntimeError(f'{label}: {result.returncode}: {result.stderr[-1600:]} {result.stdout[-1000:]}')
             data=json.loads(result.stdout)
             if expect is not None:
