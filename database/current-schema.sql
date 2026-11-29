@@ -574,6 +574,7 @@ CREATE TABLE `send_list` (
   `audience_snapshot` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
   `audience_frozen_at` datetime(6) DEFAULT NULL,
   `confirmed_by` bigint(20) DEFAULT NULL,
+  `delivery_purpose` varchar(16) DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `idx_state_id` (`state`,`id`),
   KEY `idx_state_created` (`state`,`created_at`),
@@ -581,6 +582,7 @@ CREATE TABLE `send_list` (
   KEY `idx_state` (`state`),
   KEY `idx_updated_at` (`updated_at`),
   KEY `idx_state_updated_id` (`state`,`updated_at`,`id`),
+  CONSTRAINT `ck_broadcast_delivery_purpose` CHECK (`delivery_purpose` IS NULL OR `delivery_purpose` IN ('marketing','service')),
   CONSTRAINT `ck_broadcast_snapshot_json` CHECK (`audience_snapshot` IS NULL OR json_valid(`audience_snapshot`)),
   CONSTRAINT `ck_broadcast_frozen_owner` CHECK ((`audience_frozen_at` IS NULL AND `confirmed_by` IS NULL) OR (`audience_frozen_at` IS NOT NULL AND `audience_snapshot` IS NOT NULL AND `confirmed_by` IS NOT NULL AND `confirmed_by`>0))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -877,12 +879,16 @@ CREATE TABLE `users` (
   `discount_percent` varchar(1000) DEFAULT NULL,
   `agent_date` int(11) NOT NULL DEFAULT 0,
   `spam_info` varchar(500) DEFAULT NULL,
+  `marketing_consent` tinyint(1) DEFAULT NULL,
+  `marketing_revision` bigint(20) NOT NULL DEFAULT 0,
+  `marketing_changed_at` datetime(6) DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `idx_users_userid_v1` (`userid`),
   KEY `idx_users_is_agent_v1` (`is_agent`),
   KEY `idx_users_date_v1` (`date`),
   KEY `idx_users_refered_by_v1` (`refered_by`),
-  KEY `idx_users_wallet_v1` (`wallet`)
+  KEY `idx_users_wallet_v1` (`wallet`),
+  CONSTRAINT `ck_users_marketing_preference` CHECK ((`marketing_consent` IS NULL AND `marketing_revision`=0 AND `marketing_changed_at` IS NULL) OR (`marketing_consent` IS NOT NULL AND `marketing_consent` IN (0,1) AND `marketing_revision`>0 AND `marketing_changed_at` IS NOT NULL))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;

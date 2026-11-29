@@ -453,6 +453,8 @@ def main():
         assert cohort()['set']==[2010,2011,2013]
         sql(f"UPDATE pays SET request_date=1 WHERE id={drafts[2010][0]}")
         assert cohort(days=1)['set']==[2011,2013]
+        # Synthetic users explicitly consented; no installed users are opted in.
+        sql("UPDATE users SET marketing_consent=1,marketing_revision=1,marketing_changed_at=UTC_TIMESTAMP(6) WHERE userid IN (2011,2013)")
         # The actual broadcast confirmation freezes the same shared set.
         definition=json.dumps(dict(kind='all',conditions=[dict(kind='users',ids=actors),dict(kind='abandoned_buy',days=1)]))
         sql("INSERT INTO customer_segments(title,definition,revision) VALUES ('abandoned-cohort','"+definition+"',REPEAT('d',32))")

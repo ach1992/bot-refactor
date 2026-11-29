@@ -180,12 +180,26 @@ if(isset($update->message) && !isset($update->callback_query) && preg_match('/^s
 function achbotBroadcastShowPreview(int $id,array $preview): void {
     $snapshot=$preview['snapshot'];
     $group=$snapshot['kind']==='segment'?$snapshot['title']:groupFa($snapshot['group']);
-    sendMessage(achbotMessageHtml('broadcast.routes.preview_audience',['group'=>$group,'count'=>$preview['count']]),
+    $marketing=$preview['purpose']==='marketing';
+    $purpose=achbotMessage($marketing?'broadcast.routes.purpose_marketing':'broadcast.routes.purpose_service');
+    sendMessage(achbotMessageHtml('broadcast.routes.preview_audience',['group'=>$group,'count'=>$preview['count']])."\n\n".$purpose,
         json_encode(['inline_keyboard'=>[
             [['text'=>achbotMessage('broadcast.routes.broadcast_start.button.8157c7d122'),'callback_data'=>'yesSend2All'.$id.'_'.$preview['token']],
              ['text'=>achbotMessage('broadcast.routes.broadcast_start.button.5734fc6a07'),'callback_data'=>'noDontSend2all'.$id]],
-            [['text'=>achbotMessage('broadcast.routes.refresh_preview'),'callback_data'=>'broadcastPreview_'.$id]]
+            [['text'=>achbotMessage('broadcast.routes.refresh_preview'),'callback_data'=>'broadcastPreview_'.$id]],
+            [['text'=>achbotMessage($marketing?'broadcast.routes.switch_service':'broadcast.routes.switch_marketing'),
+              'callback_data'=>'broadcastPurpose_'.($marketing?'service':'marketing').'_'.$id]]
         ]]),'HTML');
+}
+
+if (preg_match('/^broadcastPurpose_(marketing|service)_([1-9][0-9]*)$/D',(string)$data,$m) &&
+    achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'operations')) {
+    $id=(int)$m[2];
+    if (!\AchBot\Telegram\Conversation\verifiedCallback($update,(int)$from_id,(int)$message_id)) return;
+    $preview=achbotBroadcastPreview($connection,(int)$from_id,(int)$admin,$id,$update,$m[1]);
+    if ($preview!==null) achbotBroadcastShowPreview($id,$preview);
+    else sendMessage(achbotMessage('broadcast.routes.preview_unavailable'),null,'HTML');
+    return;
 }
 
 if (preg_match('/^broadcastPreview_([1-9][0-9]*)$/D',(string)$data,$m) &&

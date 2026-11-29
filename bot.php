@@ -32,6 +32,8 @@ require_once 'config.php';
 require_once __DIR__.'/src/Purchase/Core.php';
 require_once __DIR__.'/src/Telegram/Conversation.php';
 check();
+require_once __DIR__.'/src/Customers/MarketingRoutes.php';
+if (achbotMarketingHandlePreference($connection,(int)$from_id,$update)) return;
 $robotState = $botState['botState']??"on";
 $inviteReward = achbotInviteReward($connection);
 if (!achbotAdminRequestAllowed(is_string($data??null)?$data:null,is_string($text??null)?$text:null,(string)($userInfo['step']??''))) {achbotAdminDeny();return;}
@@ -947,6 +949,7 @@ if($data=="myInfo"){
             ['text'=>\achbotMessage('bot.bot.my_info.button.3d0ddff816'),'callback_data'=>"increaseMyWallet"],
             ['text'=>\achbotMessage('bot.bot.my_info.button.2aa445c2af'),'callback_data'=>"transferMyWallet"]
         ],
+        [['text'=>achbotMessage('customer_marketing.menu'),'callback_data'=>'mksettings']],
         [
             ['text'=>\achbotMessage('legacy_buttons.back_button'),'callback_data'=>"mainMenu"]
             ]

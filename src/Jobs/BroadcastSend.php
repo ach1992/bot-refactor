@@ -38,10 +38,11 @@ function achbotBroadcastSend(mysqli $connection,string $botUsername,int $primary
             achbotJobNotice('broadcast',$sendId,'started',$msg);
         }
 
-        $keys=json_encode(['inline_keyboard'=>[[[
-            'text'=>achbotMessage('legacy_buttons.start_bot'),
-            'url'=>"https://t.me/$botUsername?start=mainMenu"
-        ]]]]);
+        $buttons=[[['text'=>achbotMessage('legacy_buttons.start_bot'),
+            'url'=>"https://t.me/$botUsername?start=mainMenu"]]];
+        if (($info['delivery_purpose']??null)==='marketing')
+            $buttons[]=[['text'=>achbotMessage('customer_marketing.unsubscribe'),'callback_data'=>'mkoff']];
+        $keys=json_encode(['inline_keyboard'=>$buttons]);
         $usersList=achbotBroadcastJobRecipients($connection,$info,$offset,$batchLimit);
 
         if ($usersList->num_rows===0) {
@@ -90,7 +91,7 @@ function achbotBroadcastSend(mysqli $connection,string $botUsername,int $primary
             $offset=max($offset,$next);
             // Moderation/identity is checked again just before the external
             // send. A newly blocked or replaced user is not replayed.
-            if (!achbotBroadcastRecipientCurrent($connection,$next,$uid)) {
+            if (!achbotBroadcastRecipientCurrent($connection,$next,$uid,$info['delivery_purpose']??null)) {
                 achbotBroadcastResolveRecipient($connection,$sendId,$next,$uid,'skipped');
                 continue;
             }

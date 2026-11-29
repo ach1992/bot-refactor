@@ -13,6 +13,7 @@ function achbotBroadcastQuery(mysqli $db,string $sql,array $params=[]): mysqli_r
 }
 
 require_once __DIR__.'/../Customers/Segments.php';
+require_once __DIR__.'/../Customers/MarketingPreference.php';
 require_once __DIR__.'/../Telegram/Conversation.php';
 
 /** Keep the installed broadcast group meanings; only the shared fact
@@ -60,7 +61,7 @@ function achbotBroadcastDraftSnapshot(array $job): ?array {
  * and the command rechecks current permission inside the transaction. */
 function achbotBroadcastConfirmToken(array $job,array $snapshot,int $actor): string {
     $content=[];
-    foreach (['type','title','text','text_html','file_id','chat_id','message_id','target_group'] as $key)
+    foreach (['type','title','text','text_html','file_id','chat_id','message_id','target_group','delivery_purpose'] as $key)
         $content[$key]=$job[$key]??null;
     return substr(hash('sha256',achbotBroadcastSnapshotJson([
         'job'=>(int)$job['id'],'actor'=>$actor,'content'=>$content,'audience'=>$snapshot
@@ -77,15 +78,13 @@ function achbotBroadcastConfirm(mysqli $db,int $actor,int $primary,int $id,?stri
     $expectedAction='yesSend2All'.$id.($token===null?'':'_'.$token);
     if ($id<=0 || !\AchBot\Telegram\Conversation\source($update,$actor,true) ||
         ($update->callback_query->data??null)!==$expectedAction) return 'denied';
-    return achbotBroadcastConfirmDraft($db,$actor,$primary,$id,$token,$token===null);
+    return achbotBroadcastConfirmDraft($db,$actor,$primary,$id,$token);
 }
 
 /** Shared admission command for an authenticated application actor. The
- * caller must establish provenance. Only the existing Telegram adapter
- * may request the original no-preview path for pre-upgrade built-in drafts.
- * New consumers must present an actor/content/definition-bound preview. */
-function achbotBroadcastConfirmDraft(mysqli $db,int $actor,int $primary,int $id,?string $token,
-    bool $originalUnpreviewed=false): string {
+ * caller must establish provenance. Every new admission requires a
+ * reviewed purpose and an actor/content/definition-bound preview. */
+function achbotBroadcastConfirmDraft(mysqli $db,int $actor,int $primary,int $id,?string $token): string {
     if ($id<=0 || $actor<=0 || $primary<=0) return 'denied';
     $begun=false;
     try {
@@ -104,20 +103,17 @@ function achbotBroadcastConfirmDraft(mysqli $db,int $actor,int $primary,int $id,
         $group=$snapshot===null?($job['target_group']??'all'):achbotBroadcastSnapshotGroup($snapshot);
         $current=achbotBroadcastSnapshot($db,$group,$now,true);
         if ($current===null) {$db->rollback();return 'unavailable';}
-        $expected=achbotBroadcastConfirmToken($job,$current,$actor);
-        // The no-token exception is for the already-installed original
-        // built-in confirmation route, never a new or named-group draft.
-        if (($snapshot!==null && ($token===null ||
-                !hash_equals(achbotBroadcastConfirmToken($job,$snapshot,$actor),$token) ||
-                !hash_equals($expected,$token))) ||
-            ($snapshot===null && (!$originalUnpreviewed || $token!==null || $current['kind']!=='builtin'))) {
+        $purpose=$job['delivery_purpose'];
+        if (!in_array($purpose,['marketing','service'],true) || $snapshot===null || $token===null ||
+            !hash_equals(achbotBroadcastConfirmToken($job,$snapshot,$actor),$token) ||
+            !hash_equals(achbotBroadcastConfirmToken($job,$current,$actor),$token)) {
             $db->rollback();return 'stale';
         }
         [$where,$params]=achbotAudienceCompile($current['definition'],$now);
         // Preserve row identity as well as Telegram ID. Recreated/removed
         // users cannot be mistaken for a different confirmed recipient.
         $q=achbotProviderStatement($db,'INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid)
-            SELECT ?,u.id,u.userid FROM users u WHERE ('.$where.') AND '.achbotAudienceRecipientPredicate(),
+            SELECT ?,u.id,u.userid FROM users u WHERE ('.$where.') AND '.achbotBroadcastRecipientPredicate($purpose),
             str_repeat('i',1+count($params)),array_merge([$id],$params));
         $q->close();
         if ($db->warning_count!==0) throw new RuntimeException('broadcast_snapshot_write_warning');
@@ -135,15 +131,15 @@ function achbotBroadcastConfirmDraft(mysqli $db,int $actor,int $primary,int $id,
 
 /** Refreshing an unconfirmed draft is an explicit operator action. Return
  * the new exact preview and token; confirmation remains a separate action. */
-function achbotBroadcastPreview(mysqli $db,int $actor,int $primary,int $id,$update): ?array {
+function achbotBroadcastPreview(mysqli $db,int $actor,int $primary,int $id,$update,?string $purpose=null): ?array {
     if ($id<=0 || !\AchBot\Telegram\Conversation\source($update,$actor,isset($update->callback_query))) return null;
-    return achbotBroadcastPreviewDraft($db,$actor,$primary,$id);
+    return achbotBroadcastPreviewDraft($db,$actor,$primary,$id,$purpose);
 }
 
 /** Shared read/preview command; no Telegram update, callback or message
  * required. Captures the exact business definition under current role. */
-function achbotBroadcastPreviewDraft(mysqli $db,int $actor,int $primary,int $id): ?array {
-    if ($id<=0 || $actor<=0 || $primary<=0) return null;
+function achbotBroadcastPreviewDraft(mysqli $db,int $actor,int $primary,int $id,?string $purpose=null): ?array {
+    if ($id<=0 || $actor<=0 || $primary<=0 || ($purpose!==null && !in_array($purpose,['marketing','service'],true))) return null;
     $begun=false;
     try {
         if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==0 || !$db->begin_transaction()) return null;
@@ -158,11 +154,17 @@ function achbotBroadcastPreviewDraft(mysqli $db,int $actor,int $primary,int $id)
         $now=time();
         $snapshot=achbotBroadcastSnapshot($db,$group,$now,true);
         if ($snapshot===null) throw new DomainException('broadcast_group_unavailable');
-        $count=achbotAudienceCount($db,$snapshot['definition'],$now,0,true);
-        $q=achbotProviderStatement($db,'UPDATE send_list SET audience_snapshot=? WHERE id=? AND state=0',
-            'si',[achbotBroadcastSnapshotJson($snapshot),$id]);$q->close();
+        $purpose=$purpose??$job['delivery_purpose']??'marketing';
+        $job['delivery_purpose']=$purpose;
+        [$where,$params]=achbotAudienceCompile($snapshot['definition'],$now);
+        $r=achbotProviderRow($db,'SELECT COUNT(*) AS n FROM users u WHERE ('.$where.') AND '.achbotBroadcastRecipientPredicate($purpose),
+            str_repeat('i',count($params)),$params);
+        if (!$r) throw new RuntimeException('broadcast_count_unknown');
+        $count=(int)$r['n'];
+        $q=achbotProviderStatement($db,'UPDATE send_list SET audience_snapshot=?,delivery_purpose=? WHERE id=? AND state=0',
+            'ssi',[achbotBroadcastSnapshotJson($snapshot),$purpose,$id]);$q->close();
         if (!$db->commit()) throw new RuntimeException('broadcast_preview_commit_unconfirmed');
-        return ['count'=>$count,'snapshot'=>$snapshot,'token'=>achbotBroadcastConfirmToken($job,$snapshot,$actor)];
+        return ['count'=>$count,'snapshot'=>$snapshot,'purpose'=>$purpose,'token'=>achbotBroadcastConfirmToken($job,$snapshot,$actor)];
     } catch (Throwable $error) {
         if ($begun) try {$db->rollback();} catch (Throwable $ignored) {}
         if (!($error instanceof DomainException)) error_log('achbot_broadcast_preview_unconfirmed broadcast_id='.$id.' class='.get_class($error));
@@ -314,8 +316,15 @@ function achbotBroadcastJobLabel(array $job): string {
     $s=achbotBroadcastDraftSnapshot($job);
     return ($s['kind']??null)==='segment'?(string)$s['title']:groupFa($job['target_group']??'all');
 }
-function achbotBroadcastRecipientCurrent(mysqli $db,int $row,int $uid): bool {
-    return achbotProviderRow($db,'SELECT u.id FROM users u WHERE u.id=? AND u.userid=? AND '.achbotAudienceRecipientPredicate(),
+/** Consent is a delivery condition only, never a financial predicate.
+ * NULL purpose is retained for already-admitted installed legacy jobs. */
+function achbotBroadcastRecipientPredicate(?string $purpose): string {
+    if ($purpose!==null && !in_array($purpose,['marketing','service'],true))
+        throw new DomainException('broadcast_purpose_invalid');
+    return achbotAudienceRecipientPredicate().($purpose==='marketing'?' AND u.marketing_consent=1':'');
+}
+function achbotBroadcastRecipientCurrent(mysqli $db,int $row,int $uid,?string $purpose=null): bool {
+    return achbotProviderRow($db,'SELECT u.id FROM users u WHERE u.id=? AND u.userid=? AND '.achbotBroadcastRecipientPredicate($purpose),
         'ii',[$row,$uid])!==null;
 }
 function achbotBroadcastDispatchAuthorized(mysqli $db,array $job,int $primary): ?bool {
@@ -386,8 +395,8 @@ function achbotBroadcastCreateDraft(mysqli $db,int $actor,int $primary,array $ca
             !achbotAdminCanLocked($db,$actor,$primary,'operations')) throw new DomainException('broadcast_draft_stale');
         $snapshot=achbotBroadcastSnapshot($db,$group,time(),true);
         if ($snapshot===null) throw new DomainException('broadcast_group_unavailable');
-        achbotBroadcastQuery($db,"INSERT INTO send_list (type,title,text,target_group,state,audience_snapshot)
-            VALUES ('draft',?,'',?,0,?)",[$title,$snapshot['kind']==='segment'?'segment':$group,achbotBroadcastSnapshotJson($snapshot)]);
+        achbotBroadcastQuery($db,"INSERT INTO send_list (type,title,text,target_group,state,audience_snapshot,delivery_purpose)
+            VALUES ('draft',?,'',?,0,?,'marketing')",[$title,$snapshot['kind']==='segment'?'segment':$group,achbotBroadcastSnapshotJson($snapshot)]);
         $id=(int)$db->insert_id;
         if ($id<=0 || $db->affected_rows!==1) throw new RuntimeException('broadcast_draft_insert_unconfirmed');
         \AchBot\Telegram\Conversation\writeEditorLocked($db,$row,'s2a_msg_'.$id,$event.':'.time(),$update);

@@ -120,6 +120,20 @@ if (str_starts_with($mode,'admit:')) {
             'confirm'=>'yesSend2All'.($spec['id']??8).(isset($spec['token'])?'_'.$spec['token']:''),
             default=>'jobCreate_'.$action.'_8'}];
     else $update->message=$frame;
+    if ($op==='preference_route') {
+        require_once $root.'/src/Customers/MarketingRoutes.php';
+        $GLOBALS['botToken']='999999:fixture-only';
+        $action=$spec['callback'];
+        $frame->from=(object)['id'=>999999,'is_bot'=>true];
+        $frame->reply_markup=(object)['inline_keyboard'=>[[(object)['callback_data'=>($spec['keyboard']??$action)]]]];
+        $update=(object)['callback_query'=>(object)['from'=>(object)['id'=>$spec['sender']??$actor,'is_bot'=>false],
+            'message'=>$frame,'data'=>$action]];
+        function alert($message,$show=false) {}
+        function editText($message,$text,$keys,$mode='HTML',$uid=9001) {}
+        echo json_encode(['handled'=>achbotMarketingHandlePreference($connection,$actor,$update),
+            'preference'=>achbotMarketingPreference($connection,$actor)],JSON_THROW_ON_ERROR);
+        return;
+    }
     $body=$spec['body']??'fixture & edited';
     $html=htmlspecialchars($body,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
     $result=match($op) {
@@ -129,8 +143,10 @@ if (str_starts_with($mode,'admit:')) {
             $spec['payload']??['type'=>'text','text'=>$body,'html'=>$html],$update),
         'preview'=>achbotBroadcastPreview($connection,$actor,9001,(int)$spec['id'],$update),
         'confirm'=>achbotBroadcastConfirm($connection,$actor,9001,(int)$spec['id'],$spec['token']??null,$update),
-        'domain_preview'=>achbotBroadcastPreviewDraft($connection,$actor,9001,(int)$spec['id']),
+        'domain_preview'=>achbotBroadcastPreviewDraft($connection,$actor,9001,(int)$spec['id'],$spec['purpose']??null),
         'domain_confirm'=>achbotBroadcastConfirmDraft($connection,$actor,9001,(int)$spec['id'],$spec['token']??null),
+        'preference'=>achbotMarketingPreference($connection,$actor),
+        'set_preference'=>achbotMarketingSetPreference($connection,$actor,$spec['enabled'],$spec['expected']??null),
         default=>achbotBroadcastQueueAction($connection,$actor,9001,8,$action,$cached,$update,$body,$html),
     };
     echo json_encode($result,JSON_THROW_ON_ERROR);
@@ -178,7 +194,7 @@ def main():
         def seed(kind='text'):
             trace.write_text('')
             notices.write_text('')
-            sql("DELETE FROM bc_jobs; DELETE FROM bc_messages; DELETE FROM broadcast_recipients; DELETE FROM send_list; UPDATE users SET step='none'; "
+            sql("DELETE FROM bc_jobs; DELETE FROM bc_messages; DELETE FROM broadcast_recipients; DELETE FROM send_list; UPDATE users SET step='none',marketing_consent=1,marketing_revision=1,marketing_changed_at=UTC_TIMESTAMP(6); "
                 "INSERT INTO send_list(id,type,state,text,text_html,file_id,chat_id,message_id) VALUES "
                 "(7,'text',1,'historical pending',NULL,NULL,NULL,NULL),"
                 f"(8,'{kind}',1,'literal <b> &','<b>سلام</b> &amp; &lt;tag&gt;','fixture-photo',9001,42)")
@@ -376,6 +392,49 @@ def main():
         assert sql('SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id=9')=='0'
         assert events()==[]
         cases.append('broadcast_shared_command_actor_content_job_bound_approval')
+        seed()
+        sql("UPDATE send_list SET state=0 WHERE id=8; UPDATE users SET marketing_consent=NULL,marketing_revision=0,marketing_changed_at=NULL")
+        assert admit(op='preference',actor=1001)['enabled'] is None
+        assert admit(op='set_preference',actor=1001,enabled=True) is None
+        assert admit(op='preference_route',actor=1001,callback='mkpref_0_1',sender=9001)['preference']['enabled'] is None
+        assert admit(op='preference_route',actor=1001,callback='mkpref_0_1',keyboard='wrong')['preference']['enabled'] is None
+        assert admit(op='preference_route',actor=1001,callback='mkpref_0_1')['preference']['enabled'] is True
+        assert admit(op='preference_route',actor=1001,callback='mkoff')['preference']['enabled'] is False
+        assert admit(op='preference_route',actor=1001,callback='mkpref_0_1')['preference']['enabled'] is False
+        assert admit(op='set_preference',actor=9002,enabled=True,expected=0)['enabled'] is True
+        assert admit(op='confirm',id=8)=='stale'
+        marketing=admit(op='domain_preview',id=8)
+        assert marketing['count']==1 and marketing['purpose']=='marketing'
+        service=admit(op='domain_preview',id=8,purpose='service')
+        assert service['count']==3 and service['purpose']=='service'
+        assert admit(op='domain_confirm',id=8,token=marketing['token'])=='stale'
+        marketing=admit(op='domain_preview',id=8,purpose='marketing')
+        assert admit(op='domain_confirm',id=8,token=service['token'])=='stale'
+        assert admit(op='domain_confirm',id=8,token=marketing['token'])=='confirmed'
+        assert sql("SELECT userid FROM broadcast_recipients WHERE broadcast_id=8")=='9002'
+        assert admit(op='preference_route',actor=9002,callback='mkoff')['preference']['enabled'] is False
+        assert admit(op='set_preference',actor=9001,enabled=True,expected=0)['enabled'] is True
+        run()
+        assert events()==[],events()
+        assert sql("SELECT delivery_state FROM broadcast_recipients WHERE broadcast_id=8")=='skipped'
+        cases.append('broadcast_marketing_consent_exact_actor_cas_purpose_and_dispatch_recheck')
+        seed()
+        sql("UPDATE send_list SET state=0 WHERE id=8; UPDATE users SET marketing_consent=0")
+        service=admit(op='domain_preview',id=8,purpose='service')
+        assert service['count']==3
+        assert admit(op='domain_confirm',id=8,token=service['token'])=='confirmed'
+        run()
+        assert len(events())==3
+        assert all('mkoff' not in str(e['payload']) for e in events())
+        cases.append('broadcast_service_notice_independent_of_marketing_preference')
+        seed()
+        sql("UPDATE send_list SET state=0 WHERE id=8")
+        marketing=admit(op='domain_preview',id=8)
+        assert admit(op='domain_confirm',id=8,token=marketing['token'])=='confirmed'
+        run()
+        assert len(events())==3
+        assert all('mkoff' in str(e['payload']) for e in events())
+        cases.append('broadcast_marketing_text_includes_optout_control')
         # Real worker uses the frozen identity set and rechecks moderation.
         seed()
         sql("UPDATE send_list SET state=0 WHERE id=8; UPDATE users SET is_agent=0; "
