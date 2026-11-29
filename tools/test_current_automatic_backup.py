@@ -105,7 +105,8 @@ def main():
     checks=[]
     with owned.owned_database() as (work,env):
         sql=lambda q:owned.sql(work,env,q,DB).strip()
-        assert len(sql('SHOW TABLES').splitlines())==35
+        expected_tables=owned.current_schema_tables()
+        assert set(sql('SHOW TABLES').splitlines())==expected_tables
         escaped=PASSWORD.replace('\\','\\\\').replace("'","''")
         sql("CREATE USER '"+USER+"'@'localhost' IDENTIFIED BY '"+escaped+"'; GRANT ALL PRIVILEGES ON `"+DB+"`.* TO '"+USER+"'@'localhost'")
         real=shutil.which('mariadb-dump',path=env['PATH'])
@@ -167,7 +168,8 @@ sys.stdout.buffer.write(raw)
                 assert z.testzip() is None and z.namelist()==['bot_backup.sql']
                 raw=z.read('bot_backup.sql')
                 assert len(raw)>1000 and PASSWORD.encode() not in raw
-                assert len(re.findall(rb'CREATE TABLE `[^\x60]+`',raw))==35
+                tables=re.findall(rb'^CREATE TABLE `([^\x60]+)`',raw,re.M)
+                assert sorted(t.decode('ascii') for t in tables)==sorted(expected_tables)
                 assert b'-- Dump completed on' in raw
         for name in ('junk','truncated','trailing','bad_hour','bad_minute','no_header','empty','failure'):
             prior=int(time.time())-60;due(prior)

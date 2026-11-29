@@ -17,6 +17,9 @@ require_once $argv[1].'/src/Finance/ServiceDelivery.php';
 require_once $argv[1].'/src/Finance/FollowupOutbox.php';
 require_once $argv[1].'/src/Services/EditFinalization.php';
 $db=new mysqli('localhost','root','','fresh_single',0,$argv[2]);
+if (($argv[4]??'')==='discount_contract') {
+    echo achbotDiscountStorageReady($db)?'READY':'REJECTED';exit;
+}
 if (($argv[4]??'')==='missing_delivery_contract') {
     echo achbotServiceDeliverySchemaReady($db)?'UNSAFE':'REJECTED';exit;
 }
@@ -143,7 +146,7 @@ if (($argv[4]??'')==='settings_menu') {
 achbotCheckoutRequireSchema($db);
 achbotProviderRequireSchema($db);
 foreach (['achbotWalletLedgerReady','achbotPaymentEvidenceSchemaReady','achbotServiceDeliverySchemaReady',
-    'achbotFollowupSchemaReady','achbotServiceMutationSchemaReady','achbotAddonSchema'] as $check) {
+    'achbotFollowupSchemaReady','achbotServiceMutationSchemaReady','achbotAddonSchema','achbotDiscountStorageReady'] as $check) {
     if (!$check($db)) throw new RuntimeException($check);
 }
 echo 'PASS';
@@ -164,12 +167,12 @@ def main():
         sql(None,'CREATE DATABASE fresh_single CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
         sql('fresh_single',(ROOT/'database/current-schema.sql').read_text())
         new=set(sql('fresh_single','SHOW TABLES').splitlines())
-        expected={'add_link', 'bc_jobs', 'bc_messages', 'chats', 'chats_info', 'discounts', 'gift_list', 'increase_day', 'increase_order', 'increase_plan', 'needed_sofwares', 'orders_list', 'payment_attempts', 'payment_delivery_attempts', 'payment_delivery_intents', 'payment_delivery_parts', 'payment_followup_attempts', 'payment_followup_intents', 'payment_message_refs', 'payment_transactions', 'pays', 'referral_awards', 'send_list', 'server_categories', 'server_config', 'server_info', 'server_plans', 'service_effects', 'service_mutations', 'service_operations', 'service_plan_changes', 'setting', 'users', 'wallet_adjustments', 'wallet_entries'}
+        expected={'add_link', 'bc_jobs', 'bc_messages', 'chats', 'chats_info', 'discounts', 'discount_redemptions', 'discount_allowance_adjustments', 'gift_list', 'increase_day', 'increase_order', 'increase_plan', 'needed_sofwares', 'orders_list', 'payment_attempts', 'payment_delivery_attempts', 'payment_delivery_intents', 'payment_delivery_parts', 'payment_followup_attempts', 'payment_followup_intents', 'payment_message_refs', 'payment_transactions', 'pays', 'referral_awards', 'send_list', 'server_categories', 'server_config', 'server_info', 'server_plans', 'service_effects', 'service_mutations', 'service_operations', 'service_plan_changes', 'setting', 'users', 'wallet_adjustments', 'wallet_entries'}
         assert new==expected and not (new & RETIRED),(new-expected,expected-new)
-        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()")=='473'
-        assert sql('fresh_single',"SELECT COUNT(*) FROM (SELECT TABLE_NAME,INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() GROUP BY TABLE_NAME,INDEX_NAME) AS indexes")=='140'
-        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_TYPE='CHECK'")=='25'
-        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE()")=='24'
+        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()")=='494'
+        assert sql('fresh_single',"SELECT COUNT(*) FROM (SELECT TABLE_NAME,INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() GROUP BY TABLE_NAME,INDEX_NAME) AS indexes")=='149'
+        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_TYPE='CHECK'")=='27'
+        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE()")=='27'
         checks.append('current_schema_structure_counts')
         checks.append('exact_current_table_set')
         db='fresh_single'
@@ -227,6 +230,44 @@ def main():
             assert len(diagnostics)==6 and all(x['event']=='achbot.addon.catalog_deferred' for x in diagnostics),p.stderr
             assert {x['reason'] for x in diagnostics}=={'addon_catalog_ambiguous','addon_scope_groups_invalid'},diagnostics
             checks.append(mode+':direct_addon_business_edits_generated_scope_and_conflict_isolation')
+        # Rehearse the exact additive operator plan on the actual previous
+        # Stable schema. No legacy executor or production data is loaded.
+        from discount_251_schema_plan import statements
+        old_schema=subprocess.check_output(['git','show','1f9d8282920b51669e05ba48d09a3440cad18c52:database/current-schema.sql'],cwd=ROOT,text=True)
+        old_db='discount_upgrade_fixture'
+        sql(None,'CREATE DATABASE '+old_db+' CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
+        sql(old_db,old_schema)
+        sql(old_db,"INSERT INTO discounts(id,hash_id,type,amount,expire_date,expire_count,can_use,used_by) VALUES (10,'fixture-old','percent',25,0,3,1,'[1001,1002]'),(11,'fixture-old','amount',50,0,-1,-1,NULL)")
+        def original_rule_rows():
+            return sql(old_db,"SELECT id,hash_id,type,amount,expire_date,expire_count,can_use,used_by FROM discounts ORDER BY id")
+        before=original_rule_rows()
+        # A boolean-only draft is intentionally not guessed or recounted.
+        sql(old_db,"INSERT INTO pays(id,hash_id,user_id,type,price,request_date,state,checkout_draft_context) VALUES (81,'old-draft',1001,'BUY_SUB',75,1700000000,'pending','{\"version\":1,\"discount_applied\":true}')")
+        before_draft=sql(old_db,"SELECT id,hash_id,price,state,checkout_draft_context FROM pays WHERE id=81")
+        for statement in statements():sql(old_db,statement)
+        assert original_rule_rows()==before
+        assert sql(old_db,"SELECT id,hash_id,price,state,checkout_draft_context FROM pays WHERE id=81")==before_draft
+        assert sql(old_db,"SELECT COUNT(*) FROM discount_redemptions")=='0'
+        assert sql(old_db,"SELECT COUNT(*) FROM discount_allowance_adjustments")=='0'
+        for table in ('discounts','discount_redemptions','discount_allowance_adjustments'):
+            fresh=sql('fresh_single','SHOW CREATE TABLE '+table).split(' ENGINE=')[0]
+            migrated=sql(old_db,'SHOW CREATE TABLE '+table).split(' ENGINE=')[0]
+            # Column ordering is not a contract; the operator addition is
+            # appended after the existing last rule field.
+            assert fresh==migrated,(table,fresh,migrated)
+        checks.append('discount_additive_upgrade_preserves_legacy_rows_and_drafts')
+        for name,drop,restore in (
+            ('discount_adjustment_unique','ALTER TABLE discount_allowance_adjustments DROP INDEX uq_discount_allowance_source','ALTER TABLE discount_allowance_adjustments ADD UNIQUE INDEX uq_discount_allowance_source(source_ref)'),
+            ('discount_adjustment_input_unique','ALTER TABLE discount_allowance_adjustments DROP INDEX uq_discount_allowance_input','ALTER TABLE discount_allowance_adjustments ADD UNIQUE INDEX uq_discount_allowance_input(input_ref)'),
+            ('discount_redemption_check','ALTER TABLE discount_redemptions DROP CONSTRAINT ck_discount_redemption_state',None),
+        ):
+            sql('fresh_single',drop)
+            for mode in ('strict','off'):
+                p=subprocess.run(['php',str(path),str(ROOT),str(work/'mysql.sock'),mode,'discount_contract'],
+                    env=env,capture_output=True,text=True,timeout=20)
+                assert p.returncode==0 and p.stdout=='REJECTED' and not p.stderr,(p.stdout,p.stderr)
+                checks.append(mode+':missing_'+name+'_denied')
+            if restore:sql('fresh_single',restore)
         for table,key,columns in (
             ('payment_delivery_intents','uq_delivery_effect','effect_id'),
             ('payment_delivery_intents','uq_delivery_service_ordinal','service_operation_id,ordinal'),

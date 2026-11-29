@@ -28,12 +28,12 @@ NUMERIC = re.compile(
     r"[^']+)',\['uid'=>\$uid\]\)\Z"
 )
 NUMERIC_KEY = PREFIX + "12c329225f"
-AUDITED_COUNT = 10
-EXPECTED_SHA256 = "371c4da8b98ab3d88b4ecb167f7010f992c9cfbca4b23eaa51c34a5a28ebaa4f"
-# Independent of the ten sendMessage call-site fingerprints: executable PHP
+AUDITED_COUNT = 8
+EXPECTED_SHA256 = "f4d7af7483034b83f05c87ddfdf8e049f6ccd14ed6b1162d112fb6fb5065d3b2"
+# Independent of the eight sendMessage call-site fingerprints: executable PHP
 # tokens from the owning conditional through the send retain reviewed control
 # flow. Whitespace/comments are deliberately ignored.
-EXPECTED_UID_PATH_SHA256 = "85b35946e2f94b133dff8089e75404a2dfd782c18d867711f43f5585bc45c011"
+EXPECTED_UID_PATH_SHA256 = "475be9ae3e67b324729a33a227eaecba3e4cb705232534a6853c70714fd83814"
 
 
 
@@ -411,7 +411,7 @@ def main() -> None:
         "composed": sum(row["kind"] == "composed" for row in rows),
         "integer": sum(row["kind"] == "integer" for row in rows)
     }
-    if len(rows) != AUDITED_COUNT or counts != {"composed": 9, "integer": 1}:
+    if len(rows) != AUDITED_COUNT or counts != {"composed": 7, "integer": 1}:
         raise AssertionError("discount catalog composition inventory drift")
     sample_count = verify_rendered_text(rows, catalog)
     verify_mutation_detection(src, rows, catalog)

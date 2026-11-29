@@ -228,7 +228,9 @@ def main():
         sql("UPDATE users SET is_agent=2 WHERE userid=1003")
         events,gen=run(1003,'requestAgency')
         check('historical_pending_explicit_current_application',outgoing(events,9001)==1 and field(1003,'is_agent')=='2')
-        report={'complete':True,'cases':len(checks),'checks':checks,'schema_tables':35,'production_mutations':0,'external_requests':0}
+        tables=set(sql('SHOW TABLES').splitlines())
+        assert tables==owned.current_schema_tables()
+        report={'complete':True,'cases':len(checks),'checks':checks,'schema_tables':len(tables),'production_mutations':0,'external_requests':0}
     if a.report:a.report.write_text(json.dumps(report))
     print(json.dumps(report))
 if __name__=='__main__':main()

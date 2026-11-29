@@ -385,7 +385,7 @@ try {
         $gates=['achbotCheckoutRequireSchema','achbotProviderRequireSchema',
             'achbotWalletLedgerReady','achbotPaymentEvidenceSchemaReady',
             'achbotServiceDeliveryStorageReady','achbotFollowupStorageReady',
-            'achbotServiceMutationSchemaReady','achbotAddonSchema','achbotWalletTransferFlowReady'];
+            'achbotServiceMutationSchemaReady','achbotAddonSchema','achbotWalletTransferFlowReady','achbotDiscountStorageReady'];
         foreach ($gates as $gate) {
             try {$valid=$gate($db)!==false;} catch (Throwable $e) {$valid=false;}
             finding($gate,$valid?'PASS':'BLOCK',$valid?'current_runtime_storage_ready':'current_runtime_storage_incompatible');

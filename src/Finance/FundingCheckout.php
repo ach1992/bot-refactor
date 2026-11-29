@@ -58,6 +58,14 @@ function achbotCheckoutSettleReceiptLocked(mysqli $db,int $payId,int $userId,str
     if ($entry['replayed']) {
         if ($attempt['wallet_funding_result']===null)
             throw new RuntimeException('checkout_funding_finality_missing');
+        if ($operation!==null) {
+            [$original,$quote]=achbotServiceReadLocked($db,$userId,$operation);
+            $funded=in_array($attempt['wallet_funding_result'],['funded','already_funded'],true);
+            // Restored is a later terminal disposition; it cannot turn the
+            // original receipt's funding result into a second admission.
+            $states=$funded?($original['resolution_kind']==='refunded'?['consumed','restored']:['consumed']):['released'];
+            achbotDiscountVerifyStateLocked($db,$original,$quote,$states);
+        }
         return ['credit'=>$entry,'operation'=>$operation,'funding'=>$attempt['wallet_funding_result']];
     }
     $result='wallet_only';
@@ -75,6 +83,11 @@ function achbotCheckoutSettleReceiptLocked(mysqli $db,int $payId,int $userId,str
             }
             $result=achbotServiceFundLocked($db,$userId,$operation);
         }
+    }
+    if ($operation!==null && !in_array($result,['funded','already_funded'],true)) {
+        [$original,$quote]=achbotServiceReadLocked($db,$userId,$operation);
+        if (achbotDiscountQuoteFacts($quote) && $original['stage']==='awaiting_funds')
+            achbotServiceCancelUnfundedLocked($db,$userId,$operation);
     }
     $s=achbotProviderStatement($db,'UPDATE payment_attempts SET wallet_funding_result=?
         WHERE id=? AND wallet_credit_entry_id=? AND wallet_funding_result IS NULL',

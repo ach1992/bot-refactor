@@ -92,7 +92,7 @@ if (preg_match('/\A(pm_([bg])|rs|rv|rc|dc)_([A-Za-z0-9_-]{1,50})\z/D',$action,$m
             // Even an unknown edit response cannot let Cron rewrite Home.
             $done=achbotPayUxWithLease($connection,(int)$pay['id'],static function() use ($connection,$pay,$actor,$message_id,$update,$receipt,$receiptStep,$hash): bool {
                 $ref=achbotPayUxSelectorRef($connection,(int)$pay['id'],$actor,(int)$message_id,$update);
-                if (!$ref || !achbotPayUxCancelDraft($connection,$ref)) return false;
+                if (!$ref || !achbotPayUxCancelDraft($connection,$ref,$hash)) return false;
                 $body=achbotMessage('legacy_messages.operation_canceled')."\n\n".achbotCurrentMessage('reached_main_menu');
                 \AchBot\Telegram\Conversation\replaceTransient($actor,(int)$message_id,$body,getMainKeys());
                 if (($receipt['hash']??null)===$hash && achbotReceiptStepChange($connection,$actor,$receiptStep,'none',$update) &&
@@ -106,6 +106,7 @@ if (preg_match('/\A(pm_([bg])|rs|rv|rc|dc)_([A-Za-z0-9_-]{1,50})\z/D',$action,$m
             achbotManualPresentInvoice($connection,$pay,$actor,$manual[2]==='b'?'bank_transfer':'gift_card',null,(int)$message_id);
         }
     } catch (Throwable $error) {
+        if ($error instanceof DomainException && str_starts_with($error->getMessage(),'discount_')) {alert(achbotMessage('payment.discounts.quote_changed'),true);return;}
         achbotDiagnosticEvent('achbot.finance.manual_checkout_presentation_deferred',
             ['actor_id'=>$actor]+achbotDiagnosticLocalFailure($error),'warning');
         alert(achbotMessage('payment.checkout.alert.1a885aaca4'),true);
@@ -136,6 +137,7 @@ if ($isMenu || $isPick) {
             $facts=achbotPayUxProjectionSource($connection,$payId);
             if (!$facts) return false;
             [$pay,$attempt]=$facts;
+            if (!hash_equals($hashId,(string)$pay['hash_id'])) throw new DomainException('discount_quote_changed');
             if ($attempt!==null || (int)($pay['checkout_operation_id']??0)>0 ||
                 achbotPayUxState($pay,$attempt)!=='awaiting_payment') {
                 achbotPayUxSyncMessages($connection,$payId);
@@ -176,6 +178,7 @@ if ($isMenu || $isPick) {
         if (!$done) answerCallbackQuery($callbackId,achbotMessage('manual_payment.manual_crypto.alert.d0d07ef447'),true);
         return;
     } catch (Throwable $error) {
+        if ($error instanceof DomainException && str_starts_with($error->getMessage(),'discount_')) {answerCallbackQuery($callbackId,achbotMessage('payment.discounts.quote_changed'),true);return;}
         answerCallbackQuery($callbackId, \achbotMessage('manual_payment.manual_crypto.alert.5216f25f85'), true);
         return;
     }

@@ -96,11 +96,24 @@ function achbotServiceSubjectWorkSettledLocked(mysqli $db,array $peers,bool $ret
             achbotServiceOriginalBuy($db,$e,true)['stage']!=='completed') return false;
     }
     if ($retire) {
-        $s=achbotProviderStatement($db,"UPDATE service_operations FORCE INDEX(idx_service_subject_stage)
-            SET stage='cancelled',failure_code='service_subject_superseded',updated_at=NOW(6)
+        require_once __DIR__.'/../Finance/DiscountUsage.php';
+        $s=achbotProviderStatement($db,"SELECT * FROM service_operations FORCE INDEX(idx_service_subject_stage)
             WHERE subject_order_id IN ($list) AND stage='awaiting_funds'
-                AND debit_entry_id IS NULL AND reserved_count=0");
-        $s->close();
+                AND debit_entry_id IS NULL AND reserved_count=0 ORDER BY id FOR UPDATE");
+        $retired=$s->get_result()->fetch_all(MYSQLI_ASSOC);$s->close();
+        foreach ($retired as $op) {
+            $payload=(string)$op['quote_payload'];
+            if (!hash_equals($op['quote_sha256'],hash('sha256',$payload)))
+                throw new RuntimeException('service_quote_integrity');
+            $quote=json_decode($payload,true,512,JSON_THROW_ON_ERROR);
+            $s=achbotProviderStatement($db,"UPDATE service_operations SET stage='cancelled',
+                failure_code='service_subject_superseded',updated_at=NOW(6)
+                WHERE id=? AND stage='awaiting_funds' AND debit_entry_id IS NULL AND reserved_count=0",
+                'i',[(int)$op['id']]);
+            $n=$s->affected_rows;$s->close();
+            if ($n!==1) throw new RuntimeException('service_subject_retirement_unconfirmed');
+            achbotDiscountTransitionLocked($db,$op,$quote,'released','subject_superseded');
+        }
         // The financial receipt and its proof remain intact. Invalidating an
         // unpaid service quote never rejects money or prevents late credit.
         require_once __DIR__.'/../Finance/PaymentLifecycle.php';

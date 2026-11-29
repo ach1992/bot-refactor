@@ -187,8 +187,8 @@ function achbotReceiptCancelNavigationChecked(mysqli $db,int $actor,array $cache
  * identified selector in place. Replays reconcile the same invoice instead
  * of issuing another Telegram send. */
 function achbotManualPresentInvoice(mysqli $db,array $pay,int $actor,string $method,?string $network,int $source): void {
-    $id=(int)$pay['id'];
-    $done=achbotPayUxWithLease($db,$id,static function() use ($db,$actor,$method,$network,$source,$id): bool {
+    $id=(int)$pay['id'];$expectedHash=(string)$pay['hash_id'];
+    $done=achbotPayUxWithLease($db,$id,static function() use ($db,$actor,$method,$network,$source,$id,$expectedHash): bool {
         $ref=achbotPayUxRef($db,$id,$actor,$source);
         if ($ref && in_array($ref['purpose'],['invoice','status'],true) && $ref['retired_reason']===null) {
             achbotPayUxSyncMessages($db,$id);return true;
@@ -198,6 +198,7 @@ function achbotManualPresentInvoice(mysqli $db,array $pay,int $actor,string $met
         $facts=achbotPayUxProjectionSource($db,$id);
         if (!$facts) return false;
         [$current,$attempt]=$facts;
+        if (!hash_equals($expectedHash,(string)$current['hash_id'])) throw new DomainException('discount_quote_changed');
         if ($attempt!==null || (int)($current['checkout_operation_id']??0)>0 ||
             achbotPayUxState($current,$attempt)!=='awaiting_payment') {
             achbotPayUxSyncMessages($db,$id);return true;

@@ -320,7 +320,7 @@ function achbotPayUxRetireNavigation(mysqli $db,array $ref): bool {
 /** Explicit Cancel closes the unissued draft, not just one presentation.
  * The original pay row serializes every admission (including browser/wallet).
  * Ordinary catalogue navigation deliberately retains its old narrower rule. */
-function achbotPayUxCancelDraft(mysqli $db,array $ref): bool {
+function achbotPayUxCancelDraft(mysqli $db,array $ref,?string $expectedHash=null): bool {
     $pay=(int)$ref['pay_row_id'];$actor=(int)$ref['chat_id'];
     if ($ref['purpose']!=='selector' || $ref['retired_reason']!==null) return false;
     if (!$db->begin_transaction()) return false;
@@ -330,7 +330,8 @@ function achbotPayUxCancelDraft(mysqli $db,array $ref): bool {
             $db->rollback();achbotPayUxSyncMessages($db,$pay);return false;
         }
         $current=achbotProviderRow($db,'SELECT * FROM pays WHERE id=?','i',[$pay]);
-        if (!$current || !achbotPayUxCurrentDraft($current) || !in_array($current['state'],['pending','send'],true)) {
+        if (!$current || ($expectedHash!==null && !hash_equals($expectedHash,(string)$current['hash_id'])) ||
+            !achbotPayUxCurrentDraft($current) || !in_array($current['state'],['pending','send'],true)) {
             $db->rollback();return false;
         }
         $s=achbotProviderStatement($db,"UPDATE pays SET state='expired',updated_at=NOW() WHERE id=? AND state IN ('pending','send')",'i',[$pay]);

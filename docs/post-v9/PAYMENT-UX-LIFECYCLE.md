@@ -58,6 +58,19 @@ checkout/message projection and the merchant configuration workflow.
   for API evidence and original-receipt recovery. Keep user-facing changes
   within the approved product contract.
 
+## Coupon draft interaction
+
+An accepted code displays the saving and original/final amount, but does
+not consume a use. Invalid replacement retains the original quote and
+allows retry. Change or remove the code only before admission; either
+change invalidates the previous payment identity. Admission must recheck
+the exact quote, current eligibility and capacity. A stale quote requires
+a fresh customer action, not a silent price change. The existing free
+confirmation and payment-method availability rules apply to the final
+amount. After admission the original invoice terms and service-operation
+identity remain unchanged. Financial reporting follows durable funding,
+not entry of the coupon.
+
 ## Message ownership and recovery
 
 `payment_message_refs` is the shared payment projection registry, with an explicit

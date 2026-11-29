@@ -207,6 +207,9 @@ function achbotCheckoutWalletCallback(mysqli $db,string $hash,int $actor,array $
             achbotCheckoutAdvance($db,(int)$r['operation'],$payId);
         } else alert(achbotMessage('wallet.wallet_settlement.process_wallet_payment.alert.978c658074'),true);
     } catch (Throwable $e) {
+        if ($e instanceof DomainException && str_starts_with($e->getMessage(),'discount_')) {
+            alert(achbotMessage('payment.discounts.quote_changed'),true);return;
+        }
         achbotDiagnosticEvent('achbot.finance.checkout_wallet_deferred',[
             'actor_id'=>$actor]+achbotDiagnosticLocalFailure($e),'warning');
         alert(achbotMessage('wallet.wallet_settlement.process_wallet_payment.alert.978c658074'),true);

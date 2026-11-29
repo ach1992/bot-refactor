@@ -37,7 +37,7 @@ function achbotDiagnosticLocalFailure(Throwable $error): array {
     if ($error instanceof mysqli_sql_exception) {
         $context['reason']='internal_database_exception';
     } elseif (($error instanceof RuntimeException || $error instanceof DomainException) &&
-        preg_match('/\A(?:checkout|draft|addon|service|provider|wallet|manual|payment|pg)_[a-z0-9_]{2,88}\z/D',$error->getMessage())===1) {
+        preg_match('/\A(?:checkout|draft|addon|service|provider|wallet|manual|payment|pg|discount)_[a-z0-9_]{2,88}\z/D',$error->getMessage())===1) {
         $context['reason']=$error->getMessage();
     }
     for ($cause=$error;$cause!==null;$cause=$cause->getPrevious()) {
@@ -73,7 +73,7 @@ function achbotDiagnosticEvent(string $name,array $context=[],string $level='inf
             'instance'=>preg_replace('/[^A-Za-z0-9_-]/','_',
                 basename(dirname(__DIR__,2)))
         ];
-        $numeric=['pay_id','attempt_id','effect_id','order_id','server_id','service_operation_id',
+        $numeric=['pay_id','discount_id','attempt_id','effect_id','order_id','server_id','service_operation_id',
             'actor_id','ordinal','http_status','curl_errno','retry_after',
             'page','checked','selected','projected','deferred','due_unchecked',
             'elapsed_ms','batch_ms','message_count','candidate_count',
@@ -108,7 +108,7 @@ function achbotDiagnosticEvent(string $name,array $context=[],string $level='inf
                     !in_array($value,['pending','unknown','settled',
                         'review','unavailable','monitoring','recipient_ineligible',
                         'projection_deferred','soap_result_unconfirmed','sweep_deferred'],true) &&
-                    preg_match('/\A(?:achbot|pg|provider|payment|wallet|manual|delivery|followup|addon|native|http|response|claim|check|schema|invoice|original|dispatch|maintenance|worker|batch|source|identity|service|recovery|transport|receipt|upstream|internal|already|operation|remote|awaiting|lease|checkout|draft)_[a-z0-9_]{2,88}\z/D',$value)!==1)
+                    preg_match('/\A(?:achbot|pg|provider|payment|wallet|manual|delivery|followup|addon|native|http|response|claim|check|schema|invoice|original|dispatch|maintenance|worker|batch|source|identity|service|recovery|transport|receipt|upstream|internal|already|operation|remote|awaiting|lease|checkout|draft|discount)_[a-z0-9_]{2,88}\z/D',$value)!==1)
                     continue;
                 // The sink must not trust syntactically valid but arbitrary
                 // upstream response content, even from future call sites.

@@ -25,6 +25,12 @@ INSERT INTO chats (id,user_id,create_date,title,category,state,rate) VALUES(7,10
 INSERT INTO chats_info (id,chat_id,sent_date,msg_type,text) VALUES (70,7,1700000000,'USER','Existing message');
 """
 
+def current_schema_tables() -> set[str]:
+    """Use the exact canonical DDL projection, never a copied table count."""
+    from payment_readiness_preflight import schema_contract
+    return set(schema_contract())
+
+
 def current_table_ddl(name):
     """Exact canonical table definition for a deliberately partial fixture."""
     import re
@@ -127,7 +133,7 @@ def seed(work,env,url):
 def init(work:Path,env:dict,url:str):
     for db in SIDE:
         # All tables are fixture-owned; delete dependents before their sources.
-        sql(work,env,'SET FOREIGN_KEY_CHECKS=0; DELETE FROM payment_followup_attempts; DELETE FROM payment_followup_intents; DELETE FROM payment_delivery_attempts; DELETE FROM payment_delivery_parts; DELETE FROM payment_delivery_intents; DELETE FROM payment_message_refs; DELETE FROM payment_transactions; DELETE FROM payment_attempts; DELETE FROM referral_awards; DELETE FROM service_mutations; DELETE FROM service_effects; DELETE FROM service_operations; DELETE FROM wallet_adjustments; DELETE FROM wallet_entries; DELETE FROM orders_list; DELETE FROM pays; DELETE FROM server_plans; DELETE FROM server_info; DELETE FROM server_categories; SET FOREIGN_KEY_CHECKS=1; UPDATE users SET step=\'none\', freetrial=NULL, temp=NULL, wallet=50000, is_agent=0, discount_percent=NULL;',db)
+        sql(work,env,'SET FOREIGN_KEY_CHECKS=0; DELETE FROM payment_followup_attempts; DELETE FROM payment_followup_intents; DELETE FROM payment_delivery_attempts; DELETE FROM payment_delivery_parts; DELETE FROM payment_delivery_intents; DELETE FROM payment_message_refs; DELETE FROM payment_transactions; DELETE FROM payment_attempts; DELETE FROM referral_awards; DELETE FROM service_mutations; DELETE FROM service_effects; DELETE FROM discount_redemptions; DELETE FROM discount_allowance_adjustments; DELETE FROM service_operations; DELETE FROM wallet_adjustments; DELETE FROM wallet_entries; DELETE FROM orders_list; DELETE FROM pays; DELETE FROM server_plans; DELETE FROM server_info; DELETE FROM server_categories; SET FOREIGN_KEY_CHECKS=1; UPDATE users SET step=\'none\', freetrial=NULL, temp=NULL, wallet=50000, is_agent=0, discount_percent=NULL;',db)
     seed(work,env,url)
     sqls="""
 DELETE FROM orders_list;

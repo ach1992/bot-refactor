@@ -55,8 +55,14 @@ function achbotRenderCheckoutDraft(mysqli $db,array $view,string $botUrl,bool $o
     $methods=$view['payment_methods'];
     $keyboard=achbotCheckoutPaymentKeyboard($mode,$hash_id,$amount,$methods,$botUrl);
     $noMethod=$amount>0 && !$keyboard;
-    if (($offerDiscount || $noMethod || $discountRejectionAlreadyShown) && $amount>0 && empty($view['context']['discount_applied']))
-        $keyboard[]=[['text'=>achbotMessage('purchase.catalogue.button.05c3a1e3f4'),'callback_data'=>'haveDiscountCheckout_'.$pay['id']]];
+    $discount=$view['context']['discounts'][0]??null;
+    if ($discount!==null) {
+        $keyboard[]=[
+            ['text'=>achbotMessage('payment.discounts.change_code'),'callback_data'=>'dsc_'.$hash_id],
+            ['text'=>achbotMessage('payment.discounts.remove_code'),'callback_data'=>'dsr_'.$hash_id]
+        ];
+    } elseif (($offerDiscount || $noMethod || $discountRejectionAlreadyShown) && $amount>0)
+        $keyboard[]=[['text'=>achbotMessage('purchase.catalogue.button.05c3a1e3f4'),'callback_data'=>'dsc_'.$hash_id]];
     if ($mode==='standard') {
         $buyType=(int)$pay['agent_bought']===1?((int)$pay['agent_count']>0?'much':'one'):'none';
         $back='selectCategory'.$view['context']['category_id'].'_'.$q['server_id'].'_'.$buyType;
@@ -86,6 +92,8 @@ function achbotRenderCheckoutDraft(mysqli $db,array $view,string $botUrl,bool $o
         $msg=rtrim(strtr($template,$values))."\n\n".
             achbotInstanceMessage((array)($GLOBALS['botState']??[]),'purchase_note',$actor);
     }
+    if ($discount!==null) $msg.="\n\n".achbotMessageHtml('payment.discounts.quote_summary',[
+        'base'=>number_format($discount['base']),'saving'=>number_format($discount['saving']),'final'=>number_format($amount)]);
     if ($noMethod && !$renew && !$discountRejectionAlreadyShown) $msg.="\n\n".$notice;
     $sent=sendMessage($msg,json_encode(['inline_keyboard'=>$keyboard]),'HTML');
     achbotPayUxTrackByHash($db,(string)$hash_id,$actor,$sent,'selector');

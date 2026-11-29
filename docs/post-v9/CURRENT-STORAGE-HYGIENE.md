@@ -25,7 +25,7 @@ provide a remote compare-and-swap. The Native delayed-write counterexample
 remains an acknowledged limitation of the provider contract; a passing
 characterization test is not proof that it has been solved.
 
-The 35 current tables belong to the following state owners. Preserve
+The 37 current tables belong to the following state owners. Preserve
 their current columns, primary/unique identities, indexes, constraints,
 generated columns, JSON state and current reader/writer contracts.
 
@@ -33,6 +33,7 @@ generated columns, JSON state and current reader/writer contracts.
 | --- | --- |
 | Account, configuration and catalogue | users, setting, server_info, server_config, server_categories, server_plans, add_link, needed_sofwares |
 | Subscriptions and entitlements | orders_list, increase_order, increase_day, increase_plan, gift_list, discounts |
+| Discount allowance and operation history | discount_redemptions, discount_allowance_adjustments |
 | Original money and attribution | pays, payment_attempts, payment_transactions, wallet_entries, wallet_adjustments, referral_awards |
 | Payment delivery, receipts and projections | payment_delivery_intents, payment_delivery_attempts, payment_delivery_parts, payment_followup_intents, payment_followup_attempts, payment_message_refs |
 | Native lifecycle and evidence | service_operations, service_effects, service_mutations, service_plan_changes |
@@ -43,7 +44,71 @@ and original Native evidence are data, not old runtime dependencies.
 Unknown settings, unclassified history or unresolved business states
 are not permission to delete or reinterpret them.
 
+## Discount allowance upgrade from v0.12.5 (#251)
+
+This is an **operator-only preparation contract**, not an installation
+hook. For a separately authorized upgrade of an existing instance:
+
+1. Verify the exact installed source/package, selected database, source
+   schema and business state with the existing release-bound read-only
+   preflight at the installed revision. Inspect duplicate discount code
+   identities with the existing database collation, invalid numeric
+   terms/audience/target, malformed or non-list historical usage, and
+   boolean-only old discount drafts. Report counts and rule IDs, not raw
+   payment secrets or customer usage lists. Duplicate rules need an
+   explicit operator resolution; the new lookup denies ambiguous active
+   names instead of guessing. A damaged historical usage value is not an
+   empty allowance. Do not repair/reset historical data by inference.
+2. Prepare a protected backup of the exact selected instance, test restore
+   in an isolated database and record original table counts, rule IDs,
+   remaining/usage values and financial/operation integrity evidence.
+   Reconcile existing in-flight checkout/funding work and quiesce writers
+   during the approved schema/runtime transition. Never run the new DDL
+   while an incompatible old writer can append legacy uses.
+3. Generate the three reviewed additive statements with
+   `python3 tools/discount_251_schema_plan.py` from the exact approved
+   candidate. The generator only prints canonical DDL; it does not
+   connect to a database. Confirm all three additions are absent before
+   starting (archive timestamp, admin state token, code index and the two journal tables).
+   Apply the reviewed statements in order in the selected database;
+   MariaDB DDL auto-commits. If interrupted, inspect actual metadata and
+   complete only the missing additions against the exact plan; do not
+   blindly re-run DDL or drop an existing journal. Run the new release
+   preflight and discount storage gate before enabling new discount work.
+4. Existing rule IDs, counters, used_by and original sealed operations,
+   invoices/receipts are unchanged. New journals start empty. Historical
+   boolean-only unadmitted quotes are refused at admission, including
+   zero-price quotes; create a fresh quote instead. Do not rewrite old
+   hashes, delete payment evidence or claim back ambiguous legacy uses.
+   Previously issued operations without new coupon facts keep their
+   original receipt/funding path. No artificial linkage or backfill.
+5. Verify unchanged source rows and metadata against the backup/transfer
+   evidence, then perform separately authorized staged smoke tests:
+   quote/replacement, one hold, funding or terminal release, historical
+   receipt replay, admin adjustment and report. If activation fails
+   before any new discounted transaction, keep the old runtime inactive
+   until the additive schema is complete or a verified recovery is chosen.
+   Once a new hold/consumption exists, old coupon writers are incompatible;
+   do not downgrade the runtime against this journal. Prefer roll-forward;
+   restoring an earlier snapshot requires explicit recovery authority and
+   reconciliation of any later money/service events.
+
+The disposable fresh-schema suite rehearses the exact generated DDL on the
+previous Stable schema, verifies table definitions and preservation of
+historical records, and rejects missing journal identity/constraints.
+No live migration is authorized by passing this suite.
+
 ## Current persisted data and integrity
+
+- Discount rule identity is preserved on archival. Existing `used_by`
+  values remain frozen historical allowance evidence; do not infer
+  completed purchases or manufacture operation links. New uses are
+  operation-bound, with separate durable adjustment and terminal history.
+  Existing-instance activation of the new schema requires a separately
+  authorized migration and preflight; never reset counters or rewrite
+  already admitted quotes. Unadmitted legacy discount drafts without
+  verifiable rule identity require a fresh quote.
+
 
 - Physical panel groups use the ACHBOT_PANEL_GROUP discriminator and actual
   setting row ID. Retain server_info.panel_group_id and the group membership.

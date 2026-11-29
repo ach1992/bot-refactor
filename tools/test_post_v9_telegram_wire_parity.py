@@ -243,6 +243,20 @@ def compare_maintenance(before,after):
     assert changes==set(MAINTENANCE["changes"]),"missing_declared_maintenance_wire_delta"
     return dict(Counter(method for rows in after.values() for method,_ in rows))
 
+DISCOUNT=json.loads((ROOT / "tools/discount_251_wire_contract.json").read_text())
+
+def compare_discount(before,after):
+    assert not before.keys()-after.keys()
+    assert sorted(after.keys()-before.keys())==DISCOUNT["added"]
+    assert all(not after[name] for name in DISCOUNT["added"])
+    changed={name for name in before if before[name]!=after[name]}
+    assert changed==set(DISCOUNT["changes"]),("unapproved_discount_wire_paths",changed)
+    for name in changed:
+        a,b=before[name],after[name];contract=DISCOUNT["changes"][name]
+        assert contract["reason"] and (len(a),len(b),digest(a),digest(b))==(
+            contract["before_count"],contract["after_count"],contract["before_sha256"],contract["after_sha256"]),("exact_discount_wire_delta_changed",name)
+    return dict(Counter(method for rows in after.values() for method,_ in rows))
+
 def main():
     def accepted(name):
         return (name.endswith(".php") and not name.startswith("messages/fa/")
@@ -282,7 +296,13 @@ def main():
         ["git","show",MAINTENANCE["baseline"]+":"+name],cwd=ROOT,text=True)
         for name in baseline_names})
     compare_amount_mode(amount_base,maintenance_base)
-    total=compare_maintenance(maintenance_base,current)
+    discount_names=[name for name in subprocess.check_output(
+        ["git","ls-tree","-r","--name-only",DISCOUNT["baseline"]],cwd=ROOT,text=True).splitlines() if accepted(name)]
+    discount_base=canonical({name:subprocess.check_output(
+        ["git","show",DISCOUNT["baseline"]+":"+name],cwd=ROOT,text=True)
+        for name in discount_names})
+    compare_maintenance(maintenance_base,discount_base)
+    total=compare_discount(discount_base,current)
 
     # Mutate an actual current call, not a hand-written parser fixture.
     bot = now["bot.php"]
@@ -301,14 +321,14 @@ def main():
         assert replacement != bot
         mutation = dict(now, **{"bot.php": replacement})
         try:
-            compare_maintenance(maintenance_base, canonical(mutation))
+            compare_discount(discount_base, canonical(mutation))
         except AssertionError:
             pass
         else:
             raise AssertionError("wire_mutation_not_detected")
     mutation = dict(now, **{"bot.php": bot.replace(
         "<?php", "<?php\n// sendMessage('inactive comment');", 1)})
-    assert compare_maintenance(maintenance_base, canonical(mutation)) == total
+    assert compare_discount(discount_base, canonical(mutation)) == total
     print(json.dumps({"complete": True, "status": "PASS", "baseline": BASE,
         "calls": total, "cases": sum(total.values()),
         "exact_unchanged_paths_and_pinned_deltas": True,

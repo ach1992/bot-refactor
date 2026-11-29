@@ -64,7 +64,7 @@ if ($x['op']==='report') {
     $connection->commit();$r=true;
 } elseif ($x['op']==='discount') {
     $from_id=$x['owner'];
-    $r=achbotDiscountRedeem($connection,$x['pay'],$x['code'],$from_id,$botState,$x['editor']??null);
+    $r=achbotDiscountApplyCode($connection,$x['pay'],$x['code'],$from_id,$botState,$x['editor']??null);
 } elseif ($x['op']==='history') {
     $r=achbotCustomerHistoryCount($connection,$x['owner'],'buy',0,'older',false,time());
 } else throw new RuntimeException('unknown fixture operation');
@@ -206,7 +206,7 @@ def main():
                 wanted=(uid in buyers)==(audience=='buyers')
                 assert result['success']==wanted,(uid,audience,result)
                 assert sql(f"SELECT price FROM pays WHERE id={pid}")==('80' if wanted else '100')
-                assert sql(f"SELECT expire_count FROM discounts WHERE hash_id='{code}'")==('1' if wanted else '2')
+                assert sql(f"SELECT expire_count FROM discounts WHERE hash_id='{code}'")=='2'
         cases.append('actual_discount_buyer_inverse_matches_completed_history_and_no_ineligible_consumption')
         for target,target_id,wanted in [('server',2,True),('server',3,False),
                 ('category',1,True),('category',99,False),('plan',7,True),('plan',8,False)]:
@@ -216,8 +216,49 @@ def main():
             result=invoke('discount',owner=2011,pay=pid,code=code)
             assert result['success']==wanted,(target,target_id,result)
             assert sql(f"SELECT price FROM pays WHERE id={pid}")==('80' if wanted else '100')
-            assert sql(f"SELECT expire_count FROM discounts WHERE hash_id='{code}'")==('1' if wanted else '2')
+            assert sql(f"SELECT expire_count FROM discounts WHERE hash_id='{code}'")=='2'
         cases.append('actual_discount_target_policy_preserved_at_consumption')
+        # Every boundary runs through the actual application route, not a
+        # pure arithmetic helper. Neither success nor rejection consumes.
+        matrix=[
+            ('percent-cap','percent',50,100,0,20,2,1,None,80),
+            ('fixed-cap','amount',50,100,0,20,2,1,None,80),
+            ('percent-no-cap','percent',10,100,0,20,2,1,None,90),
+            ('min-exact','amount',10,100,100,0,2,1,None,90),
+            ('min-below','amount',10,100,101,0,2,1,None,None),
+            ('fixed-over-price','amount',150,100,0,0,2,1,None,0),
+            ('full-with-cap','percent',100,100,0,20,2,1,None,80),
+            ('null-cap','percent',20,100,0,None,2,1,None,80),
+            ('zero-cap','percent',20,100,0,0,2,1,None,80),
+            ('exhausted','amount',10,100,0,0,0,1,None,None),
+            ('per-user-exhausted','amount',10,100,0,0,2,1,'[2011]',None),
+            ('per-user-open','amount',10,100,0,0,2,2,'[2011]',90),
+            ('unlimited','percent',20,100,0,0,-1,-1,None,80),
+            ('zero-fixed','amount',0,100,0,0,2,1,None,None),
+            ('negative-fixed','amount',-1,100,0,0,2,1,None,None),
+            ('zero-percent','percent',0,100,0,0,2,1,None,None),
+            ('invalid-percent','percent',150,100,0,0,2,1,None,None),
+            ('negative-cap','percent',20,100,0,-1,2,1,None,None),
+            ('rounded-zero','percent',1,1,0,0,2,1,None,None),
+            ('zero-user-limit','amount',10,100,0,0,2,0,None,None),
+            ('malformed-type','unknown',10,100,0,0,2,1,None,None),
+        ]
+        for label,typ,amount,price,minimum,cap,remaining,limit,history,want in matrix:
+            code='boundary-'+label
+            pid=pay(2011,'quote-'+code,price,'pending',context={'version':1})
+            cap_sql='NULL' if cap is None else str(cap)
+            history_sql='NULL' if history is None else literal(history)
+            sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use,min_price,max_discount,used_by) VALUES ('{code}','{typ}',{amount},0,{remaining},{limit},{minimum},{cap_sql},{history_sql})")
+            before=sql(f"SELECT expire_count,COALESCE(used_by,'NULL') FROM discounts WHERE hash_id='{code}'")
+            before_draft=sql(f"SELECT hash_id,price,checkout_draft_context FROM pays WHERE id={pid}")
+            result=invoke('discount',owner=2011,pay=pid,code=code)
+            assert result['success']==(want is not None),(label,result)
+            assert sql(f"SELECT price FROM pays WHERE id={pid}")==str(price if want is None else want),(label,result)
+            assert sql(f"SELECT expire_count,COALESCE(used_by,'NULL') FROM discounts WHERE hash_id='{code}'")==before,label
+            assert sql(f"SELECT COUNT(*) FROM discount_redemptions r JOIN discounts d ON d.id=r.discount_id WHERE d.hash_id='{code}'")=='0',label
+            if want is None: assert sql(f"SELECT hash_id,price,checkout_draft_context FROM pays WHERE id={pid}")==before_draft,label
+            cases.append('boundary:'+label)
+
 
         # The owner-lock handoff makes the initially valid non-buyer code
         # invalid before consumption, while the draft itself is unchanged.
@@ -281,8 +322,8 @@ def main():
             out,err=second.communicate(timeout=15)
             assert second.returncode==0 and not err and json.loads(out)['result']['success'],(out,err)
             assert sql(f"SELECT SUM(price) FROM pays WHERE id IN ({a},{b})")=='160'
-            assert sql("SELECT expire_count FROM discounts WHERE hash_id='shared-code'")=='0'
-            assert set(map(int,json.loads(sql("SELECT used_by FROM discounts WHERE hash_id='shared-code'"))))=={2010,2011}
+            assert sql("SELECT expire_count FROM discounts WHERE hash_id='shared-code'")=='2'
+            assert sql("SELECT used_by IS NULL FROM discounts WHERE hash_id='shared-code'")=="1"
         finally:
             release.touch()
             out,err=first.communicate(timeout=10)
@@ -311,7 +352,7 @@ def main():
         finally:sql("DROP TRIGGER reject_editor_close")
         assert invoke('discount',owner=2010,pay=pid,code='editor-code',editor=editor)['success']
         assert sql(f"SELECT price FROM pays WHERE id={pid}")=='80'
-        assert sql("SELECT expire_count FROM discounts WHERE hash_id='editor-code'")=='1'
+        assert sql("SELECT expire_count FROM discounts WHERE hash_id='editor-code'")=='2'
         assert sql("SELECT step FROM users WHERE userid=2010")=='none'
         cases.append('actual_discount_editor_stale_and_atomic_rollback')
 

@@ -1,0 +1,22 @@
+{
+  "baseline": "1f9d8282920b51669e05ba48d09a3440cad18c52",
+  "added": [
+    "src/Finance/DiscountUsage.php"
+  ],
+  "changes": {
+    "src/Finance/Routes/DiscountAdministration.php": {
+      "reason": "Approved archive, strict editor, capacity and auditable grants interaction; no obsolete destructive usage-removal route.",
+      "before_count": 73,
+      "after_count": 79,
+      "before_sha256": "61691c8a309b0f78ca73dfe00b258598443f2b5e387cb9ee44cd694ec2fa67e0",
+      "after_sha256": "8e07457a37a0ab847d8dc02925654c1daea676b8022a82faeee081a384c757f1"
+    },
+    "src/Finance/Routes/ManualCheckout.php": {
+      "reason": "Explicit changed-quote denial for current manual/crypto selection.",
+      "before_count": 11,
+      "after_count": 12,
+      "before_sha256": "2e0414d7029761de413587295516ce5a94322aac63c80049dc20111c6a852fe1",
+      "after_sha256": "6c3ad0d44df603071987dc01fcb2325801ea0112627496a9c70e070dfd5988f5"
+    }
+  }
+}

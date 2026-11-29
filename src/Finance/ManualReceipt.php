@@ -10,7 +10,7 @@ require_once __DIR__.'/ReceiptHelpers.php';
  * An optional verified-evidence API profile is snapshotted on the same commit,
  * without a Native subject preflight or a duplicate service-money owner. */
 function achbotManualReceiptIssue(mysqli $db,int $payId,int $userId,string $method,
-    ?int $operationId,?string $network=null,?array $draftStates=null,?string $expectedMode=null): array {
+    ?int $operationId,?string $network=null,?array $draftStates=null,?string $expectedMode=null,?string $expectedHash=null): array {
     achbotPaymentEvidenceRequireAutocommit($db);
     $def=achbotCreditMethodDefinition($method);
     if (!$def || !isset($def['manual_quote']))
@@ -20,6 +20,8 @@ function achbotManualReceiptIssue(mysqli $db,int $payId,int $userId,string $meth
         throw new RuntimeException('manual_issue_begin');
     try {
         $pay=achbotCheckoutPayLocked($db,$payId,$userId);
+        if ($expectedHash!==null && !hash_equals($expectedHash,(string)$pay['hash_id']))
+            throw new DomainException('discount_quote_changed');
         $a=achbotProviderRow($db,'SELECT * FROM payment_attempts WHERE pay_row_id=? FOR UPDATE','i',[$payId]);
         if ($draftStates!==null) {
             require_once __DIR__.'/CheckoutAdmission.php';

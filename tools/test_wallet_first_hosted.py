@@ -92,6 +92,19 @@ require $argv[1].'/src/Finance/GatewayReturn.php';
 require_once $argv[1].'/src/Finance/GatewayReview.php';
 try {
     $id=(int)($c['id']??0);$owner=(int)($c['owner']??1001);
+    if ($c['op']==='discount_draft') {
+        require_once $argv[1].'/src/Finance/CheckoutAdmission.php';
+        require_once $argv[1].'/src/Finance/Discounts.php';
+        $db->begin_transaction();
+        achbotProviderPinPayment($db,$id);
+        $p=achbotProviderRow($db,'SELECT * FROM pays WHERE id=? FOR UPDATE','i',[$id]);
+        $plan=achbotProviderRow($db,'SELECT days,volume FROM server_plans WHERE id=?','i',[(int)$p['plan_id']]);
+        achbotCheckoutSealDraftLocked($db,$id,$p,$plan,['remark'=>'digits']);
+        $db->commit();
+        $result=achbotDiscountApplyCode($db,$id,$c['code'],$owner,$botState);
+        echo json_encode(['ok'=>true,'result'=>$result],JSON_THROW_ON_ERROR);
+        exit;
+    }
     if ($c['op']==='fund') $db->begin_transaction();
     $r=match ($c['op']) {
         'fund'=>achbotServiceFundLocked($db,$owner,(int)$c['service']),
@@ -135,7 +148,8 @@ def main():
         def sql(q):
             p=subprocess.run(cli,input=q,text=True,env=env,capture_output=True,timeout=20,check=True)
             return p.stdout.strip()
-        sql("""INSERT INTO server_config(id,panel_url,type,username,password)
+        sql("""INSERT INTO server_categories(id,title,parent,active) VALUES(1,'Fixture',0,1);
+            INSERT INTO server_config(id,panel_url,type,username,password)
             VALUES (2,'https://fixture.invalid','pasarguard','fixture','fixture');
             INSERT INTO server_info(id,title,ucount,remark,flag,active,state) VALUES(2,'Fixture','100','fixture','',1,1);
             UPDATE server_config SET provider_connection_id=2,provider_instance_key=REPEAT('a',32),provider_version='5.5.1',provider_enabled=1 WHERE id=2;
@@ -564,6 +578,85 @@ $id=achbotServiceIssueLocked($db,1001,'fixture',$argv[4],$q);$db->commit();echo 
                 case('actual_browser_current_config_not_request_snapshot_and_original_receipt')
 
 
+            # Coupon-specific evidence uses the same real hosted issuer and
+            # provider verification, not a synthetic journal write.
+            sql("DELETE FROM setting WHERE type IN ('BOT_STATES','PAYMENT_KEYS'); INSERT INTO setting(type,value) VALUES ('BOT_STATES','{\"sellState\":\"on\",\"walletState\":\"on\",\"nextpay\":\"on\",\"zarinpal\":\"on\",\"nowPaymentOther\":\"on\",\"nowPaymentWallet\":\"on\"}'),('PAYMENT_KEYS','{\"nextpay\":\"next-original\",\"zarinpal\":\"zarin-original\",\"nowpayment\":\"np-original\",\"manualUsdtRateToman\":100}')")
+            for mode in ('strict','off'):
+                def draft(label):
+                    name=mode+'-coupon-'+label
+                    pid=seed(name,kind='BUY_SUB')
+                    sql(f"UPDATE pays SET server_id=2,plan_id=7,checkout_draft_context=NULL,draft_expires_at=NULL WHERE id={pid}")
+                    sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{name}','percent',20,0,1,1)")
+                    applied=result(mode,'discount_draft',id=pid,code=name)
+                    assert applied['success'] and applied['price']==80,applied
+                    h=sql(f'SELECT hash_id FROM pays WHERE id={pid}')
+                    assert h!=name
+                    return name,pid,h
+                def journal(pid):
+                    return sql(f"SELECT r.state,d.expire_count FROM discount_redemptions r JOIN discounts d ON d.id=r.discount_id JOIN pays p ON p.checkout_operation_id=r.service_operation_id WHERE p.id={pid}")
+                for method,flag in [('nextpay','nextpay'),('zarinpal','zarinpal'),('nowpayments','nowpayment')]:
+                    code,pid,h=draft(method)
+                    b=bal();count=len(calls);ref=code+'-ref';child=ref+'-child'
+                    if method=='nextpay':
+                        responses['/next/issue']=(200,dict(code=-1,trans_id=ref))
+                        responses['/next/verify']=(200,dict(code=0))
+                    elif method=='zarinpal':
+                        responses['/soap/issue']=(200,dict(Status=100,Authority=ref))
+                        responses['/soap/verify']=(200,dict(Status=100,RefID=123))
+                    else:
+                        responses['/np/issue']=(200,dict(id=ref,invoice_url='https://nowpayments.io/payment/'+ref))
+                    # The old quote URL cannot start a merchant operation.
+                    assert result(mode,'browser_issue',flag=flag,hash=code)['status']!=302
+                    assert len(calls)==count and not journal(pid)
+                    assert result(mode,'browser_issue',flag=flag,hash=h)['status']==302
+                    assert journal(pid)=='held\t1' and len(calls)==count+1 and bal()==b
+                    sql(f"UPDATE discounts SET amount=99,is_active=0 WHERE hash_id='{code}'")
+                    assert result(mode,'browser_issue',flag=flag,hash=h)['status']==302
+                    assert journal(pid)=='held\t1' and len(calls)==count+1
+                    if method=='nowpayments':
+                        payload=dict(payment_id=child,invoice_id=ref,order_id=h,price_amount='0.8',price_currency='usd',payment_status='finished')
+                        assert result(mode,'ipn',**sign(payload))==200
+                        responses['/np/payment/'+child]=(200,payload)
+                        ref=child
+                    r=verify(mode,pid,method,ref)
+                    assert r['funding']=='funded' and journal(pid)=='consumed\t0' and bal()==b,r
+                    assert verify(mode,pid,method,ref)['credit']['replayed']
+                    assert journal(pid)=='consumed\t0'
+                    checks.append(mode+':discount_hosted_'+method+'_funded_original_replay')
+                for label in ('late','refused','uncertain','rejected'):
+                    code,pid,h=draft(label)
+                    b=bal();count=len(calls);ref=code+'-ref'
+                    responses['/next/issue']=(503 if label=='uncertain' else 200,dict(code=-1,trans_id=ref))
+                    r=issue(mode,pid,'nextpay',draft_states={})
+                    assert r['status']==('issuance_uncertain' if label=='uncertain' else 'issued'),r
+                    assert journal(pid)=='held\t1' and bal()==b and len(calls)==count+1
+                    if label=='uncertain':
+                        assert issue(mode,pid,'nextpay',draft_states={})['status']=='issuance_uncertain'
+                        assert journal(pid)=='held\t1' and len(calls)==count+1
+                        checks.append(mode+':discount_hosted_uncertain_hold_and_no_reissue')
+                        continue
+                    sql(f"UPDATE discounts SET amount=99,is_active=0 WHERE hash_id='{code}'")
+                    assert issue(mode,pid,'nextpay',draft_states={})['status']=='issued'
+                    assert len(calls)==count+1 and journal(pid)=='held\t1'
+                    if label=='late':
+                        clock=int(sql(f"SELECT invoice_expires_at FROM payment_attempts WHERE pay_row_id={pid}"))+1
+                        assert result(mode,'expire',id=pid,clock=clock) is True
+                        assert journal(pid)=='released\t1'
+                    elif label=='refused':
+                        sql('UPDATE server_info SET active=0 WHERE id=2')
+                    else:
+                        responses['/next/verify']=(503,dict(code=0))
+                        assert verify(mode,pid,'nextpay',ref)['status']=='unavailable'
+                        aid=int(sql(f'SELECT id FROM payment_attempts WHERE pay_row_id={pid}'))
+                        assert result(mode,'review',attempt=aid,decision='reject')['status']=='rejected'
+                        assert journal(pid)=='released\t1'
+                    responses['/next/verify']=(200,dict(code=0))
+                    r=verify(mode,pid,'nextpay',ref)
+                    assert r['funding']=='request_invalidated' and journal(pid)=='released\t1' and bal()==b+80,r
+                    assert verify(mode,pid,'nextpay',ref)['credit']['replayed']
+                    assert journal(pid)=='released\t1'
+                    sql('UPDATE server_info SET active=1 WHERE id=2')
+                    checks.append(mode+':discount_hosted_'+label+'_original_replay')
             assert not errors,errors
         finally:server.shutdown();server.server_close();thread.join(timeout=5)
     report=dict(complete=True,cases=len(checks),checks=checks,owned_loopback_requests=len(calls),

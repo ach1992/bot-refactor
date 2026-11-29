@@ -52,6 +52,13 @@ matrices or claim that a previous run proves a changed candidate.
   (including AGENTS.md) run the normal gate. No obsolete tests are
   revived merely to preserve historic compatibility.
 
+Discount changes require disposable current-schema route and funding
+coverage: non-consuming application, last-slot contention, insufficient
+Wallet, external hold/reopen/expiry, late settlement and replay, full
+refund with no delivery, partial/uncertain resolution, stale controls,
+admin allowance changes, and preservation of historical usage. Source
+validation does not authorize a live migration or production test.
+
 ## Local use
 
 From a clean exact-source checkout with PHP 8.5, matching extensions,

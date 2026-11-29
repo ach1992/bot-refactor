@@ -21,7 +21,7 @@ function achbotServiceExecutionOwnsLock(mysqli $db,string $name): bool {
 function achbotServiceExecutionReason(Throwable $e): string {
     $reason=$e->getMessage();
     return ($e instanceof RuntimeException || $e instanceof DomainException) &&
-        preg_match('/\A(?:service|provider|pg)_[a-z0-9_]{1,86}\z/D',$reason)
+        preg_match('/\A(?:service|provider|pg|discount)_[a-z0-9_]{1,86}\z/D',$reason)
         ?$reason:'service_local_execution_failed';
 }
 

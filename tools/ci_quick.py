@@ -102,7 +102,8 @@ OTHER_TESTS = (
 # not merely removed from the roster. See docs/post-v9/CI-VALIDATION.md.
 REQUIRED_CURRENT_CASES = {
     "wallet_first_ledger": ("persisted_signed_openings_immutable_and_current_credit",),
-    "wallet_first_fresh_schema": ("direct_addon_business_edits_generated_scope_and_conflict_isolation",),
+    "wallet_first_fresh_schema": ("direct_addon_business_edits_generated_scope_and_conflict_isolation",
+        "missing_discount_adjustment_input_unique_denied"),
     "current_storage_integrity": ("current_groups_and_original_sealed_identity",),
     "current_database_isolation": (
         "bot_states_cross_db_same_db","payment_keys_cross_db_same_db","panel_groups_cross_db_same_db",
@@ -159,6 +160,14 @@ REQUIRED_CURRENT_CASES = {
         "panel_terminal_cleanup_exact_actor_and_idle_truth",
     ),
     "wallet_first_service_execution": (
+        'discount_terminal_report_before_first_send',
+        'discount_report_funded_completion_delivery_same_message_retry',
+        'discount_bulk_terminal_report',
+        'discount_full_refund_restores_and_revises_report',
+        'discount_zero_price_full_no_effect_restoration',
+        'discount_partial_refund_keeps_consumption',
+        'discount_uncertain_then_404_keeps_consumption',
+        'discount_subject_supersession_releases_original_hold',
         "missing_current_report_attempt_no_legacy_fallback",
         "actual_long_checkout_and_auto_renew_storage_bound",
         "current_schema_source_execution_without_migrations",
@@ -282,6 +291,13 @@ REQUIRED_CURRENT_CASES = {
         "typed_gift_lost_receipt_ack_recovery",
     ),
     "wallet_first_hosted": (
+        'discount_hosted_nextpay_funded_original_replay',
+        'discount_hosted_zarinpal_funded_original_replay',
+        'discount_hosted_nowpayments_funded_original_replay',
+        'discount_hosted_late_original_replay',
+        'discount_hosted_refused_original_replay',
+        'discount_hosted_rejected_original_replay',
+        'discount_hosted_uncertain_hold_and_no_reissue',
         "hosted_rejection_shared_outbox_late_verified_credit_no_service",
         "hosted_rejection_actual_actor_owner_channel",
         "hosted_rejection_preserves_independently_funded_service",
@@ -546,6 +562,22 @@ REQUIRED_SCENARIOS = {
         "overlapping_receipt_admission_first",
     ),
     "current_customer_routes": (
+        'discount_actual_hold_expiry_settlement_replay_and_full_unfulfilled_restore',
+        'discount_invalid_replacement_remove_and_old_quote_denial',
+        'discount_concurrent_last_slot_one_original_hold',
+        'discount_historical_allowance_grant_replay_and_insufficient_wallet_rollback',
+        'discount_admin_exact_open_and_input_replay_concurrency_rollover_and_revocation',
+        'discount_admin_remaining_edit_replay_after_intervening_consumption',
+        'discount_admin_consumed_input_cannot_modify_other_rule',
+        'discount_admin_toggle_aba_and_archive_confirmation_ownership',
+        'discount_admin_edit_overlaps_hold_then_concurrent_consume_release',
+        'discount_concurrent_same_user_allowance_across_distinct_families',
+        'discount_presentation_cancel_does_not_release_hold',
+        'discount_legacy_issued_receipt_without_facts_no_duplicate_accounting',
+        'discount_manual_bank_transfer_shared_journal',
+        'discount_manual_gift_card_shared_journal',
+        'discount_manual_manual_usdt_shared_journal',
+        'discount_manual_manual_trx_shared_journal',
         "actual_public_content_namespace_exact_and_no_private_values",
         "actual_content_deletion_scope_and_staff_capability",
         "actual_category_actor_owned_drafts_concurrent_submit_and_revocation",
@@ -596,6 +628,27 @@ REQUIRED_SCENARIOS = {
         "topup_manual_cap_uses_invoice_amount_and_preserves_admitted_receipt",
     ),
     "current_sales_discount": (
+        'boundary:percent-cap',
+        'boundary:fixed-cap',
+        'boundary:percent-no-cap',
+        'boundary:min-exact',
+        'boundary:min-below',
+        'boundary:fixed-over-price',
+        'boundary:full-with-cap',
+        'boundary:null-cap',
+        'boundary:zero-cap',
+        'boundary:exhausted',
+        'boundary:per-user-exhausted',
+        'boundary:per-user-open',
+        'boundary:unlimited',
+        'boundary:zero-fixed',
+        'boundary:negative-fixed',
+        'boundary:zero-percent',
+        'boundary:invalid-percent',
+        'boundary:negative-cap',
+        'boundary:rounded-zero',
+        'boundary:zero-user-limit',
+        'boundary:malformed-type',
         "actual_sales_keyboard_net_completed_value_wallet_origin_and_original_windows",
         "actual_payment_reports_preserve_incoming_receipts",
         "actual_custom_date_sales_and_receipt_count_are_distinct",
@@ -660,6 +713,8 @@ def validate_proof(name: str, raw: str) -> dict:
         for case in REQUIRED_SCENARIOS[name]:
             if case not in reported:
                 raise ValueError(f"{name}: missing {case}")
+    if name == "wallet_first_fresh_schema" and "discount_additive_upgrade_preserves_legacy_rows_and_drafts" not in proof.get("checks", []):
+        raise ValueError(f"{name}: missing discount additive upgrade rehearsal")
     cases = proof.get("cases")
     if type(cases) is int and cases <= 0:
         raise ValueError(f"{name}: empty test cases")
