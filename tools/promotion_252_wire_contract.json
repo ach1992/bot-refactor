@@ -7,18 +7,20 @@
     "src/Finance/PromotionBenefits.php",
     "src/Finance/PromotionEditor.php",
     "src/Finance/PromotionReports.php",
-    "src/Finance/PromotionRules.php"
+    "src/Finance/PromotionRules.php",
+    "src/Customers/MarketingPreference.php"
   ],
   "added_with_direct_send": [
-    "src/Finance/Routes/PromotionAdministration.php"
+    "src/Finance/Routes/PromotionAdministration.php",
+    "src/Customers/MarketingRoutes.php"
   ],
   "changes": {
     "src/Broadcast/Routes.php": {
-      "reason": "Owner-approved saved audience selection, current-revision preview and confirmation; old duplicate confirmation flows replaced with one shared renderer.",
+      "reason": "Owner-approved per-recipient outcome drilldown, purpose choice and revision-bound preview; no send to customer during preview.",
       "before_count": 44,
-      "after_count": 47,
+      "after_count": 49,
       "before_sha256": "e093f54677008863a9c9a999391c68bbebe7f1b11799d6d2f18f3be3b8a31fa2",
-      "after_sha256": "c56b1cd74b0473e9dce59248a75aa4d2666b5f218a0fab6ae2c9cf0d6d8cde37"
+      "after_sha256": "886d86256c0ac109eab184970f5408088402e5c98d3f1e13cb9de79069e8a674"
     },
     "src/Finance/Routes/Extensions.php": {
       "reason": "Approved add-on coupon/campaign scope; replace independent selector sends with the existing checkout selector renderer.",
@@ -47,6 +49,20 @@
       "after_count": 3,
       "before_sha256": "a92ee1fb9a7780bee3cc36fa051b449af54aec555c4f3c7cf3301d01cc6a1700",
       "after_sha256": "a4bc40d51a61ed2df8230d0217c47234fce61578132c516207cc935099c8bd6c"
+    },
+    "src/Customers/MarketingRoutes.php": {
+      "reason": "Owner-approved customer notification preference controls and authenticated private callback adapter; only current actor, never changes service eligibility.",
+      "before_count": 0,
+      "after_count": 2,
+      "before_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "after_sha256": "bf3c59e9931a301e4d8af73503674c5b4b21478f172716bf5339a995c84b704f"
+    },
+    "src/Finance/Routes/ManualCheckout.php": {
+      "reason": "Owner-approved exact cancelled selector convergence and truthful repeated stale cancellation feedback; no financial effect.",
+      "before_count": 12,
+      "after_count": 13,
+      "before_sha256": "6c3ad0d44df603071987dc01fcb2325801ea0112627496a9c70e070dfd5988f5",
+      "after_sha256": "cce3519765650bb841c51281f88153707f8a8fdd66bf5fdcd76ba10669b613b9"
     }
   }
 }

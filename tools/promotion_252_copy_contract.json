@@ -21,80 +21,9 @@
       "before": null,
       "after": "صفحه اول"
     },
-    "broadcast.routes.message2_all.text.6a89c76a24": {
-      "before": {
-        "text": "📣 باقیمانده: {left}\n",
-        "parameters": [
-          "left"
-        ]
-      },
-      "after": null
-    },
-    "broadcast.routes.message2_all.text.c57348613a": {
-      "before": {
-        "text": "🧩 آخرین شناسه پردازش‌شده: {lastUserIdProcessed}",
-        "parameters": [
-          "lastUserIdProcessed"
-        ]
-      },
-      "after": null
-    },
-    "broadcast.routes.message2_all.text.d9e95941c1": {
-      "before": {
-        "text": "🔰 تعداد کاربران: {usersCount}\n",
-        "parameters": [
-          "usersCount"
-        ]
-      },
-      "after": null
-    },
-    "broadcast.routes.message2_all.text.e082dd3b03": {
-      "before": {
-        "text": "✅ ارسال موفق: {sentCount}\n",
-        "parameters": [
-          "sentCount"
-        ]
-      },
-      "after": null
-    },
     "broadcast.routes.next_segments": {
       "before": null,
       "after": "صفحه بعد"
-    },
-    "broadcast.routes.outcome_detail": {
-      "before": null,
-      "after": {
-        "text": "📊 #{id} | {title}",
-        "parameters": [
-          "id",
-          "title"
-        ]
-      }
-    },
-    "broadcast.routes.outcome_legacy_note": {
-      "before": null,
-      "after": "آمار ارسال قدیمی کامل نیست؛ فقط نتایج ثبت‌شده نمایش داده می‌شوند."
-    },
-    "broadcast.routes.outcome_summary": {
-      "before": null,
-      "after": {
-        "text": "👥 گیرندگان ثبت‌شده: {total}\n✅ پذیرش تلگرام: {acknowledged}\n⏳ در صف: {pending} | در حال ارسال: {sending}\n🔄 تأخیر برای تلاش مجدد: {deferred}\n❌ رد قطعی: {rejected}\n⚠️ نتیجه نامعلوم: {unknown}\nردشده از شرایط جاری: {skipped}\nلغوشده قبل از ارسال: {cancelled}\nپذیرش تلگرام به معنی خوانده‌شدن پیام نیست.",
-        "parameters": [
-          "total",
-          "acknowledged",
-          "pending",
-          "sending",
-          "deferred",
-          "rejected",
-          "unknown",
-          "skipped",
-          "cancelled"
-        ]
-      }
-    },
-    "broadcast.routes.outcome_total_unknown": {
-      "before": null,
-      "after": "نامعلوم"
     },
     "broadcast.routes.preview_audience": {
       "before": null,
@@ -114,14 +43,6 @@
       "before": null,
       "after": "⚠️ پیش‌نمایش یا تأیید ارسال در دسترس نیست. هیچ ارسال جدیدی تأیید نشد."
     },
-    "broadcast.routes.purpose_marketing": {
-      "before": null,
-      "after": "🎯 نوع ارسال: تبلیغاتی\nفقط کاربران دارای رضایت فعال در این ارسال قرار می‌گیرند."
-    },
-    "broadcast.routes.purpose_service": {
-      "before": null,
-      "after": "🔔 نوع ارسال: اطلاع‌رسانی ضروری\nاین گزینه فقط برای پیام ضروری مرتبط با خدمات است، نه تبلیغات، پیشنهاد فروش یا تخفیف."
-    },
     "broadcast.routes.refresh_preview": {
       "before": null,
       "after": "🔄 بروزرسانی پیش‌نمایش"
@@ -129,64 +50,6 @@
     "broadcast.routes.saved_segments": {
       "before": null,
       "after": "👥 گروه‌های مشتریان"
-    },
-    "broadcast.routes.state_ack_count": {
-      "before": {
-        "text": "تعداد ارسال‌های تأییدشده: {count}",
-        "parameters": [
-          "count"
-        ]
-      },
-      "after": null
-    },
-    "broadcast.routes.switch_marketing": {
-      "before": null,
-      "after": "🎯 انتخاب ارسال تبلیغاتی"
-    },
-    "broadcast.routes.switch_service": {
-      "before": null,
-      "after": "🔔 انتخاب اطلاع‌رسانی ضروری"
-    },
-    "customer_marketing.disable": {
-      "before": null,
-      "after": "غیرفعال‌کردن تبلیغات"
-    },
-    "customer_marketing.disabled": {
-      "before": null,
-      "after": "غیرفعال"
-    },
-    "customer_marketing.enable": {
-      "before": null,
-      "after": "فعال‌کردن تبلیغات"
-    },
-    "customer_marketing.enabled": {
-      "before": null,
-      "after": "فعال"
-    },
-    "customer_marketing.menu": {
-      "before": null,
-      "after": "🔔 تنظیمات اطلاع‌رسانی"
-    },
-    "customer_marketing.opted_out": {
-      "before": null,
-      "after": "✅ دریافت پیام‌های تبلیغاتی غیرفعال شد."
-    },
-    "customer_marketing.save_failed": {
-      "before": null,
-      "after": "⚠️ تنظیم ذخیره نشد یا تغییر کرده است. دوباره بررسی کنید."
-    },
-    "customer_marketing.settings": {
-      "before": null,
-      "after": {
-        "text": "<b>🔔 تنظیمات اطلاع‌رسانی</b>\n\nدریافت پیشنهادها و پیام‌های تبلیغاتی: {status}\n\nتا زمانی که خودتان فعال نکنید، پیام تبلیغاتی جدید دریافت نمی‌کنید. پیام‌های ضروری مربوط به حساب، سرویس و پرداخت مستقل از این تنظیم هستند.",
-        "parameters": [
-          "status"
-        ]
-      }
-    },
-    "customer_marketing.unsubscribe": {
-      "before": null,
-      "after": "لغو دریافت تبلیغات"
     },
     "legacy_buttons.discount_settings": {
       "before": "🎁 مدیریت تخفیف ها",
@@ -218,24 +81,6 @@
         ]
       }
     },
-    "operational_reports.discount_unit_benefits": {
-      "before": null,
-      "after": {
-        "text": "هدیه هر سرویس از کد: {volume} گیگابایت، {days} روز",
-        "parameters": [
-          "volume",
-          "days"
-        ]
-      }
-    },
-    "payment.checkout.draft_cancelled": {
-      "before": null,
-      "after": "این سفارش لغو شده است. برای خرید یا پرداخت، سفارش جدیدی ایجاد کنید."
-    },
-    "payment.discounts.benefit_code_applied": {
-      "before": null,
-      "after": "✅ کد تخفیف اعمال شد. مزایای نهایی در کارت سفارش نمایش داده می‌شوند."
-    },
     "payment.discounts.campaign_days": {
       "before": null,
       "after": {
@@ -262,118 +107,9 @@
         ]
       }
     },
-    "payment.discounts.card_base": {
-      "before": null,
-      "after": {
-        "text": "مبلغ اولیه: {base} تومان",
-        "parameters": [
-          "base"
-        ]
-      }
-    },
-    "payment.discounts.card_base_days": {
-      "before": null,
-      "after": {
-        "text": "مدت هر اشتراک: {total} روز",
-        "parameters": [
-          "total"
-        ]
-      }
-    },
-    "payment.discounts.card_base_volume": {
-      "before": null,
-      "after": {
-        "text": "حجم هر اشتراک: {total} گیگابایت",
-        "parameters": [
-          "total"
-        ]
-      }
-    },
-    "payment.discounts.card_buy": {
-      "before": null,
-      "after": "خرید اشتراک"
-    },
-    "payment.discounts.card_campaign": {
-      "before": null,
-      "after": {
-        "text": "🎁 {name} | تخفیف: {saving} تومان",
-        "parameters": [
-          "name",
-          "saving"
-        ]
-      }
-    },
-    "payment.discounts.card_confirm": {
-      "before": null,
-      "after": "برای انجام این سفارش، دکمه تأیید را انتخاب کنید."
-    },
-    "payment.discounts.card_coupon": {
-      "before": null,
-      "after": {
-        "text": "کد تخفیف {code} | تخفیف: {saving} تومان",
-        "parameters": [
-          "code",
-          "saving"
-        ]
-      }
-    },
-    "payment.discounts.card_day": {
-      "before": null,
-      "after": "افزایش زمان"
-    },
-    "payment.discounts.card_final": {
-      "before": null,
-      "after": {
-        "text": "<b>مبلغ قابل پرداخت: {final} تومان</b>",
-        "parameters": [
-          "final"
-        ]
-      }
-    },
-    "payment.discounts.card_plan": {
-      "before": null,
-      "after": {
-        "text": "پلن: {plan}",
-        "parameters": [
-          "plan"
-        ]
-      }
-    },
-    "payment.discounts.card_quantity": {
-      "before": null,
-      "after": {
-        "text": "تعداد اشتراک: {count}",
-        "parameters": [
-          "count"
-        ]
-      }
-    },
-    "payment.discounts.card_renew": {
-      "before": null,
-      "after": "تمدید اشتراک"
-    },
-    "payment.discounts.card_volume": {
-      "before": null,
-      "after": "افزایش حجم"
-    },
-    "payment.discounts.public_offer": {
-      "before": null,
-      "after": "پیشنهاد ویژه"
-    },
     "payment.discounts.quote_changed": {
       "before": "⚠️ شرایط تخفیف یا سفارش تغییر کرده است. لطفاً قیمت را دوباره بررسی کنید و کد تخفیف را تغییر دهید یا حذف کنید.",
       "after": "⚠️ شرایط تخفیف یا سفارش تغییر کرده است. لطفاً سفارش را از ابتدا بررسی کنید یا کد تخفیف را تغییر دهید یا حذف کنید."
-    },
-    "payment.discounts.quote_summary": {
-      "before": {
-        "text": "💵 مبلغ اولیه: {base} تومان\n🎁 تخفیف: {saving} تومان\n💳 مبلغ نهایی: {final} تومان",
-        "parameters": [
-          "base",
-          "saving",
-          "final"
-        ]
-      },
-      "after": null
     },
     "payment.promotions.active": {
       "before": null,
@@ -509,10 +245,6 @@
       "before": null,
       "after": "عدد صحیح اولویت را وارد کنید. اولویت بالاتر ابتدا بررسی می‌شود؛ در تساوی شناسه قدیمی‌تر مقدم است."
     },
-    "payment.promotions.input_public_text": {
-      "before": null,
-      "after": "متن نمایشی دلخواه را وارد کنید؛ برای حذف متن اختیاری، علامت - را بفرستید."
-    },
     "payment.promotions.input_quota": {
       "before": null,
       "after": "تعداد مجاز را وارد کنید: -1 برای نامحدود، 0 برای عدم پذیرش، یا عدد مثبت. سهمیه به ازای سفارش، نه تعداد اشتراک‌های خرید گروهی است."
@@ -610,14 +342,6 @@
     "payment.promotions.priority": {
       "before": null,
       "after": "اولویت (بالاتر، مقدم)"
-    },
-    "payment.promotions.public_description": {
-      "before": null,
-      "after": "توضیحات برای مشتری"
-    },
-    "payment.promotions.public_title": {
-      "before": null,
-      "after": "عنوان نمایشی مشتری"
     },
     "payment.promotions.remaining": {
       "before": null,
@@ -777,20 +501,16 @@
       "before": null,
       "after": "بله"
     },
-    "purchase.catalogue.conditional_offer": {
+    "payment.discounts.benefit_code_applied": {
       "before": null,
-      "after": {
-        "text": "🎁 {name} | پیشنهاد وابسته به سفارش",
-        "parameters": [
-          "name"
-        ]
-      }
+      "after": "✅ کد تخفیف اعمال شد. مزایای نهایی در کارت سفارش نمایش داده می‌شوند."
     },
-    "purchase.catalogue.offer_days": {
+    "operational_reports.discount_unit_benefits": {
       "before": null,
       "after": {
-        "text": "+{days} روز هدیه",
+        "text": "هدیه هر سرویس از کد: {volume} گیگابایت، {days} روز",
         "parameters": [
+          "volume",
           "days"
         ]
       }
@@ -823,6 +543,286 @@
           "volume"
         ]
       }
+    },
+    "purchase.catalogue.offer_days": {
+      "before": null,
+      "after": {
+        "text": "+{days} روز هدیه",
+        "parameters": [
+          "days"
+        ]
+      }
+    },
+    "purchase.catalogue.conditional_offer": {
+      "before": null,
+      "after": {
+        "text": "🎁 {name} | پیشنهاد وابسته به سفارش",
+        "parameters": [
+          "name"
+        ]
+      }
+    },
+    "payment.discounts.public_offer": {
+      "before": null,
+      "after": "پیشنهاد ویژه"
+    },
+    "payment.promotions.public_title": {
+      "before": null,
+      "after": "عنوان نمایشی مشتری"
+    },
+    "payment.promotions.public_description": {
+      "before": null,
+      "after": "توضیحات برای مشتری"
+    },
+    "payment.promotions.input_public_text": {
+      "before": null,
+      "after": "متن نمایشی دلخواه را وارد کنید؛ برای حذف متن اختیاری، علامت - را بفرستید."
+    },
+    "broadcast.routes.message2_all.text.d9e95941c1": {
+      "before": {
+        "text": "🔰 تعداد کاربران: {usersCount}\n",
+        "parameters": [
+          "usersCount"
+        ]
+      },
+      "after": null
+    },
+    "broadcast.routes.message2_all.text.e082dd3b03": {
+      "before": {
+        "text": "✅ ارسال موفق: {sentCount}\n",
+        "parameters": [
+          "sentCount"
+        ]
+      },
+      "after": null
+    },
+    "broadcast.routes.message2_all.text.6a89c76a24": {
+      "before": {
+        "text": "📣 باقیمانده: {left}\n",
+        "parameters": [
+          "left"
+        ]
+      },
+      "after": null
+    },
+    "broadcast.routes.message2_all.text.c57348613a": {
+      "before": {
+        "text": "🧩 آخرین شناسه پردازش‌شده: {lastUserIdProcessed}",
+        "parameters": [
+          "lastUserIdProcessed"
+        ]
+      },
+      "after": null
+    },
+    "broadcast.routes.state_ack_count": {
+      "before": {
+        "text": "تعداد ارسال‌های تأییدشده: {count}",
+        "parameters": [
+          "count"
+        ]
+      },
+      "after": null
+    },
+    "broadcast.routes.outcome_summary": {
+      "before": null,
+      "after": {
+        "text": "👥 گیرندگان ثبت‌شده: {total}\n✅ پذیرش تلگرام: {acknowledged}\n⏳ در صف: {pending} | در حال ارسال: {sending}\n🔄 تأخیر برای تلاش مجدد: {deferred}\n❌ رد قطعی: {rejected}\n⚠️ نتیجه نامعلوم: {unknown}\nردشده از شرایط جاری: {skipped}\nلغوشده قبل از ارسال: {cancelled}\nپذیرش تلگرام به معنی خوانده‌شدن پیام نیست.",
+        "parameters": [
+          "total",
+          "acknowledged",
+          "pending",
+          "sending",
+          "deferred",
+          "rejected",
+          "unknown",
+          "skipped",
+          "cancelled"
+        ]
+      }
+    },
+    "broadcast.routes.outcome_total_unknown": {
+      "before": null,
+      "after": "نامعلوم"
+    },
+    "broadcast.routes.outcome_legacy_note": {
+      "before": null,
+      "after": "آمار ارسال قدیمی کامل نیست؛ فقط نتایج ثبت‌شده نمایش داده می‌شوند."
+    },
+    "broadcast.routes.outcome_detail": {
+      "before": null,
+      "after": {
+        "text": "📊 #{id} | {title}",
+        "parameters": [
+          "id",
+          "title"
+        ]
+      }
+    },
+    "payment.checkout.draft_cancelled": {
+      "before": null,
+      "after": "این سفارش لغو شده است. برای خرید یا پرداخت، سفارش جدیدی ایجاد کنید."
+    },
+    "payment.discounts.quote_summary": {
+      "before": {
+        "text": "💵 مبلغ اولیه: {base} تومان\n🎁 تخفیف: {saving} تومان\n💳 مبلغ نهایی: {final} تومان",
+        "parameters": [
+          "base",
+          "saving",
+          "final"
+        ]
+      },
+      "after": null
+    },
+    "payment.discounts.card_buy": {
+      "before": null,
+      "after": "خرید اشتراک"
+    },
+    "payment.discounts.card_renew": {
+      "before": null,
+      "after": "تمدید اشتراک"
+    },
+    "payment.discounts.card_volume": {
+      "before": null,
+      "after": "افزایش حجم"
+    },
+    "payment.discounts.card_day": {
+      "before": null,
+      "after": "افزایش زمان"
+    },
+    "payment.discounts.card_plan": {
+      "before": null,
+      "after": {
+        "text": "پلن: {plan}",
+        "parameters": [
+          "plan"
+        ]
+      }
+    },
+    "payment.discounts.card_quantity": {
+      "before": null,
+      "after": {
+        "text": "تعداد اشتراک: {count}",
+        "parameters": [
+          "count"
+        ]
+      }
+    },
+    "payment.discounts.card_base_volume": {
+      "before": null,
+      "after": {
+        "text": "حجم هر اشتراک: {total} گیگابایت",
+        "parameters": [
+          "total"
+        ]
+      }
+    },
+    "payment.discounts.card_base_days": {
+      "before": null,
+      "after": {
+        "text": "مدت هر اشتراک: {total} روز",
+        "parameters": [
+          "total"
+        ]
+      }
+    },
+    "payment.discounts.card_base": {
+      "before": null,
+      "after": {
+        "text": "مبلغ اولیه: {base} تومان",
+        "parameters": [
+          "base"
+        ]
+      }
+    },
+    "payment.discounts.card_campaign": {
+      "before": null,
+      "after": {
+        "text": "🎁 {name} | تخفیف: {saving} تومان",
+        "parameters": [
+          "name",
+          "saving"
+        ]
+      }
+    },
+    "payment.discounts.card_coupon": {
+      "before": null,
+      "after": {
+        "text": "کد تخفیف {code} | تخفیف: {saving} تومان",
+        "parameters": [
+          "code",
+          "saving"
+        ]
+      }
+    },
+    "payment.discounts.card_final": {
+      "before": null,
+      "after": {
+        "text": "<b>مبلغ قابل پرداخت: {final} تومان</b>",
+        "parameters": [
+          "final"
+        ]
+      }
+    },
+    "payment.discounts.card_confirm": {
+      "before": null,
+      "after": "برای انجام این سفارش، دکمه تأیید را انتخاب کنید."
+    },
+    "broadcast.routes.purpose_marketing": {
+      "before": null,
+      "after": "🎯 نوع ارسال: تبلیغاتی\nفقط کاربران دارای رضایت فعال در این ارسال قرار می‌گیرند."
+    },
+    "broadcast.routes.purpose_service": {
+      "before": null,
+      "after": "🔔 نوع ارسال: اطلاع‌رسانی ضروری\nاین گزینه فقط برای پیام ضروری مرتبط با خدمات است، نه تبلیغات، پیشنهاد فروش یا تخفیف."
+    },
+    "broadcast.routes.switch_marketing": {
+      "before": null,
+      "after": "🎯 انتخاب ارسال تبلیغاتی"
+    },
+    "broadcast.routes.switch_service": {
+      "before": null,
+      "after": "🔔 انتخاب اطلاع‌رسانی ضروری"
+    },
+    "customer_marketing.disable": {
+      "before": null,
+      "after": "غیرفعال‌کردن تبلیغات"
+    },
+    "customer_marketing.disabled": {
+      "before": null,
+      "after": "غیرفعال"
+    },
+    "customer_marketing.enable": {
+      "before": null,
+      "after": "فعال‌کردن تبلیغات"
+    },
+    "customer_marketing.enabled": {
+      "before": null,
+      "after": "فعال"
+    },
+    "customer_marketing.menu": {
+      "before": null,
+      "after": "🔔 تنظیمات اطلاع‌رسانی"
+    },
+    "customer_marketing.opted_out": {
+      "before": null,
+      "after": "✅ دریافت پیام‌های تبلیغاتی غیرفعال شد."
+    },
+    "customer_marketing.save_failed": {
+      "before": null,
+      "after": "⚠️ تنظیم ذخیره نشد یا تغییر کرده است. دوباره بررسی کنید."
+    },
+    "customer_marketing.settings": {
+      "before": null,
+      "after": {
+        "text": "<b>🔔 تنظیمات اطلاع‌رسانی</b>\n\nدریافت پیشنهادها و پیام‌های تبلیغاتی: {status}\n\nتا زمانی که خودتان فعال نکنید، پیام تبلیغاتی جدید دریافت نمی‌کنید. پیام‌های ضروری مربوط به حساب، سرویس و پرداخت مستقل از این تنظیم هستند.",
+        "parameters": [
+          "status"
+        ]
+      }
+    },
+    "customer_marketing.unsubscribe": {
+      "before": null,
+      "after": "لغو دریافت تبلیغات"
     }
   }
 }
