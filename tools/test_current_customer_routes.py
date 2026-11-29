@@ -1568,7 +1568,8 @@ def main():
         r=run('discount',text='nomoneyfull')
         h=latest(2001)[1]
         assert 'pw_'+h in callbacks(r),r
-        assert any(b.get('text')=='📥 دریافت رایگان' for e in r['events'] if e[0]=='send' and e[2] for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row),r
+        assert [e[0] for e in r['events']]==['send','edit'] and r['events'][-1][-1]==selector(2001,pid),r
+        assert any(b.get('text')=='📥 دریافت رایگان' for e in r['events'] if e[0]=='edit' and e[2] for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row),r
         assert sql(f"SELECT price FROM pays WHERE id={pid}")=='0'
         before=sql("SELECT COUNT(*) FROM wallet_entries")
         op=run('wallet',hash=h)['events'][0][1]
@@ -1585,7 +1586,7 @@ def main():
             cb=callbacks(r)
             assert 'dsc_'+sql(f'SELECT hash_id FROM pays WHERE id={pid}') in cb,r
             assert not any(b.get('url') or b.get('callback_data','').startswith(('payBuyWith','payCustomWith','payRenewWith','pm_','mcm_')) for b in buttons(r)),r
-            assert sum(no_method_notice in e[1] for e in r['events'] if e[0]=='send')==1,r
+            assert sum(no_method_notice in e[1] for e in r['events'] if e[0] in ('send','edit'))==1,r
         def reject_partial(uid,r,tag,discount_type='percent',amount=20,maximum=None,stale_state=None,stale_keys=None,**configuration):
             pid,h,price,_=latest(uid)
             no_money_card(r,pid)
@@ -1666,7 +1667,8 @@ def main():
         before=sql("SELECT COUNT(*) FROM wallet_entries")
         before_wallet=sql("SELECT wallet FROM users WHERE userid=2001")
         r=redeem(2001,r,'nomoneyrenew','renew','mainMenu',0,zero=True)
-        assert any(b.get('text')=='✅ تمدید رایگان' for e in r['events'] if e[0]=='send' and e[2] for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row),r
+        assert [e[0] for e in r['events']]==['send','edit'] and r['events'][-1][-1]==selector(2001,pid),r
+        assert any(b.get('text')=='✅ تمدید رایگان' for e in r['events'] if e[0]=='edit' and e[2] for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row),r
         assert sql("SELECT COUNT(*) FROM wallet_entries")==before
         assert sql("SELECT wallet FROM users WHERE userid=2001")==before_wallet
         assert sql(f"SELECT COUNT(*) FROM payment_attempts WHERE pay_row_id={pid}")=='0'
@@ -1757,7 +1759,7 @@ def main():
             h=latest(2001)[1]
             assert method_visible(rr) and latest(2001)[2]=='80',(method,rr)
             assert sql(f"SELECT expire_count FROM discounts WHERE hash_id='{code}'")=='2'
-            assert not any(no_method_notice in e[1] for e in rr['events'] if e[0]=='send'),rr
+            assert not any(no_method_notice in e[1] for e in rr['events'] if e[0] in ('send','edit')),rr
         # TRX-only configuration must not become usable via the USDT audience.
         state(walletState='off',manualUsdtState='on',gatewayAudience={'manual_trx':'off','manual_usdt':'all'})
         sql("UPDATE setting SET value='"+json.dumps(base_keys|methods[4][2])+"' WHERE type='PAYMENT_KEYS'")
