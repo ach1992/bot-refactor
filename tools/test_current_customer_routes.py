@@ -35,6 +35,8 @@ eval(achbotExtractFunction($root.'/bot.php','achbotWebhookIngressAuthenticated')
 $telegramWebhookSecret='Synthetic_Current_Routes_2026';
 $_SERVER['REQUEST_METHOD']='POST';$_SERVER['HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN']=$telegramWebhookSecret;
 $spec=json_decode($argv[4],true,512,JSON_THROW_ON_ERROR);
+// Only the isolated recording fixture seeds the non-secret bank quote suffix.
+if (isset($spec['fixture_mt_seed'])) mt_srand((int)$spec['fixture_mt_seed']);
 $from_id=(int)($spec['actor']??2001);$admin=9001;$chat_id=$from_id;
 $botToken='999999:fixture-only';$botUsername='fixture_bot';$callbackId='fixture';$message_id=(int)($spec['message_id']??81);$username='fixture';$first_name='Fixture';
 $userInfo=achbotProviderRow($connection,'SELECT * FROM users WHERE userid=?','i',[$from_id])??[];
@@ -198,6 +200,10 @@ case 'ticket':
     achbotSupportRoute($connection,$from_id,$update,$userInfo,$cancelKey,$removeKeyboard);break;
 case 'menu':
     $events[]=['menu',achbotMainMenuForContext($connection,$userInfo,$from_id,$admin,$botState)];break;
+case 'profile':
+    eval(fixtureSection('if($data=="myInfo"){', "if ((\$achbotV8Result = require __DIR__ . '/src/Finance/Routes/WalletTransfer.php')"));break;
+case 'wallet_transfer':
+    require $root.'/src/Finance/Routes/WalletTransfer.php';break;
 case 'capacity':
     eval(fixtureSection('if($data=="availableServers2"', "if ((require __DIR__ . '/src/Agent/Applications.php'"));break;
 case 'entry':
