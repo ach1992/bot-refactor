@@ -18,7 +18,7 @@ function achbotPromotionRuleConfig(array $rule,int $now): array {
     if (!is_array($c)) throw new InvalidArgumentException('promotion_rule_config');
     achbotAudienceFields($c,['routes','stack'],['scope','audience','segments','volume','days','public_title','public_description']);
     foreach (['public_title','public_description'] as $key) if (array_key_exists($key,$c)) {
-        if ($mode!=='campaign' || !is_string($c[$key]) || !mb_check_encoding($c[$key],'UTF-8') ||
+        if (!is_string($c[$key]) || !mb_check_encoding($c[$key],'UTF-8') ||
             trim($c[$key])==='' || mb_strlen($c[$key],'UTF-8')>($key==='public_title'?255:4096))
             throw new InvalidArgumentException('promotion_public_text');
     }

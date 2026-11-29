@@ -1749,6 +1749,17 @@
     "payment.promotions.report_inline": {
       "before": null,
       "after": "شرط اختصاصی"
+    },
+    "payment.discounts.card_coupon_named": {
+      "before": null,
+      "after": {
+        "text": "کد تخفیف {code} ({name}) | تخفیف: {saving} تومان",
+        "parameters": [
+          "code",
+          "name",
+          "saving"
+        ]
+      }
     }
   }
 }

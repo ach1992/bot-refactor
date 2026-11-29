@@ -138,7 +138,8 @@ function achbotPromotionEditorFields(string $mode,bool $newCoupon=false): array 
         'audience'=>achbotMessage('payment.promotions.audience')];
     if ($mode==='segment') return ['title'=>achbotMessage('payment.promotions.title'),'definition'=>achbotMessage('payment.promotions.audience')];
     if ($mode==='coupon') return ($newCoupon?['code'=>achbotMessage('payment.promotions.guide_code')]:[])+
-        ['title'=>achbotMessage('payment.promotions.title'),'start'=>achbotMessage('payment.promotions.start'),'end'=>achbotMessage('payment.promotions.end'),
+        ['title'=>achbotMessage('payment.promotions.title'),'publictitle'=>achbotMessage('payment.promotions.public_title'),
+        'publicdescription'=>achbotMessage('payment.promotions.public_description'),'start'=>achbotMessage('payment.promotions.start'),'end'=>achbotMessage('payment.promotions.end'),
         'remaining'=>achbotMessage('payment.promotions.remaining'),'limit'=>achbotMessage('payment.promotions.limit'),
         'money'=>achbotMessage('payment.promotions.money'),'volume'=>achbotMessage('payment.promotions.volume'),
         'days'=>achbotMessage('payment.promotions.days'),'min'=>achbotMessage('payment.promotions.min'),'cap'=>achbotMessage('payment.promotions.cap')]+$scope+

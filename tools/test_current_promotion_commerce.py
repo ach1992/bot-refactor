@@ -399,12 +399,17 @@ def main():
         denied=run('discount',text='stack-code')
         assert latest()[2]==80 and policy(pid).get('discounts') is None,denied
         # Configure the same coupon using its actual advanced editor.
-        r=open_edit('coupon',cid);r=field(r,'stack','yes');r=save(r)
+        r=open_edit('coupon',cid);r=field(r,'stack','yes');r=field(r,'publictitle','Coupon <offer>')
+        r=field(r,'publicdescription','Coupon & public');r=field(r,'title','Private coupon title');r=save(r)
         assert json.loads(sql(f"SELECT rule_config FROM discounts WHERE id={cid}"))['stack'] is True,r
         run('discount',callback='dsc_'+h)
         applied=run('discount',text='stack-code')
         _,h,price=latest()
         assert price==70 and 'pw_'+h in buttons(applied),applied
+        body=' '.join(e[1] for e in applied['events'] if e[0] in ('send','edit'))
+        assert 'Coupon &lt;offer&gt;' in body and 'Coupon &amp; public' in body and 'Private coupon title' not in body,body
+        browsing=run('catalogue',actor=2001,callback='selectCategory1_2_none')
+        assert 'Coupon &lt;offer&gt;' not in str(browsing['events']) and 'Coupon &amp; public' not in str(browsing['events']),browsing
         assert sql("SELECT COUNT(*) FROM discount_redemptions")=='0'
         result=fund(h)[1];assert result['status']=='funded',result;op=result['operation']
         assert (q(op)['price'],q(op)['days'],q(op)['volume'])==(70,35,4),q(op)
@@ -435,11 +440,19 @@ def main():
         rv=report_click(rv,'filters');rv=report_click(rv,'field_time');rv=report_click(rv,'clear')
         rv=report_click(rv,'result')
         assert 'since' not in json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['draft']['filter']
-        # Search list context survives opening/closing a report.
-        rv=admin(callback='promoSearch_report');rv=admin(text='Winter')
+        # Back preserves filter and list context, with and without search.
+        original_filter=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['draft']['filter']
+        rv=report_click(rv,'list')
+        rv=admin(callback=next(b for b in buttons(rv) if b.startswith(f'promoReport_{rid}_')))
+        assert json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['draft']['filter']==original_filter
+        rv=report_click(rv,'list');rv=admin(callback='promoSearch_report');rv=admin(text='Winter')
         search_back=next(b for b in buttons(rv) if b.startswith(f'promoReport_{rid}_'))
         rv=admin(callback=search_back);rv=report_click(rv,'list')
         assert any(b.startswith(f'promoReport_{rid}_') for b in buttons(rv)),rv
+        rv=admin(callback=next(b for b in buttons(rv) if b.startswith(f'promoReport_{rid}_')))
+        assert json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['draft']['filter']==original_filter
+        rv=report_click(rv,'reset')
+        assert json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['draft']['filter']==[]
         cases.append('campaign_actual_report_filters')
         # Original no-effect resolution restores both rule allocations once.
         rr=run('discount_refund_fixture',operation=op)['events'][0][1]

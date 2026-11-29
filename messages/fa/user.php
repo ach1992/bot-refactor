@@ -540,6 +540,7 @@ return [
         'discounts.card_base' => ['text'=>'مبلغ اولیه: {base} تومان','parameters'=>['base']],
         'discounts.card_campaign' => ['text'=>'🎁 {name} | تخفیف: {saving} تومان','parameters'=>['name', 'saving']],
         'discounts.card_coupon' => ['text'=>'کد تخفیف {code} | تخفیف: {saving} تومان','parameters'=>['code', 'saving']],
+        'discounts.card_coupon_named' => ['text'=>'کد تخفیف {code} ({name}) | تخفیف: {saving} تومان','parameters'=>['code', 'name', 'saving']],
         'discounts.card_final' => ['text'=>'<b>مبلغ قابل پرداخت: {final} تومان</b>','parameters'=>['final']],
         'discounts.card_confirm' => 'برای انجام این سفارش، دکمه تأیید را انتخاب کنید.',
         'discounts.campaign_volume' => ['text'=>'حجم هر اشتراک: {base} + {bonus} = {total} گیگابایت','parameters'=>['base','bonus','total']],

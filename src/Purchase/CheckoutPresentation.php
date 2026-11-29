@@ -161,15 +161,20 @@ function achbotCheckoutBenefitCard(array $view,bool $noMethod,bool $rejectionSho
         $msg.="\n".achbotMessageHtml('payment.discounts.card_campaign',[
             'name'=>$campaign['terms']['config']['public_title']??achbotMessage('payment.discounts.public_offer'),
             'saving'=>number_format($campaign['saving'])]);
-    if ($coupon!==null)
-        $msg.="\n".achbotMessageHtml('payment.discounts.card_coupon',['code'=>$coupon['terms']['code'],'saving'=>number_format($coupon['saving'])]);
+    if ($coupon!==null) {
+        $args=['code'=>$coupon['terms']['code'],'saving'=>number_format($coupon['saving'])];
+        $name=$coupon['terms']['config']['public_title']??null;
+        if ($name!==null) $args['name']=$name;
+        $msg.="\n".achbotMessageHtml($name===null?'payment.discounts.card_coupon':'payment.discounts.card_coupon_named',$args);
+    }
     $msg.="\n".achbotMessageHtml('payment.discounts.card_final',['final'=>number_format((int)$pay['price'])]);
     $prompt=(int)$pay['price']===0?achbotMessage('payment.discounts.card_confirm'):
         ($noMethod?($rejectionShown?achbotMessage('payment.no_available_method'):achbotMessage('payment.discounts.no_monetary_method')):achbotMessage('payment.select_method'));
     if ($buy && !$noMethod && (int)$pay['price']>0)
         $prompt.="\n\n".achbotInstanceMessage((array)($GLOBALS['botState']??[]),'purchase_note',(int)$pay['user_id']);
     $description=$campaign['terms']['config']['public_description']??'';
-    $details=trim(implode("\n",array_filter([$buy?(string)$plan['descr']:'',$description],static fn($v)=>$v!=='')));
+    $couponDescription=$coupon['terms']['config']['public_description']??'';
+    $details=trim(implode("\n",array_filter([$buy?(string)$plan['descr']:'',$description,$couponDescription],static fn($v)=>$v!=='')));
     // Telegram has a finite message budget. Keep the entire financial
     // summary and action instructions, trim optional descriptions only.
     $room=max(0,4096-mb_strlen(html_entity_decode(strip_tags($msg."\n\n".$prompt),ENT_QUOTES|ENT_HTML5,'UTF-8'),'UTF-8')-8);

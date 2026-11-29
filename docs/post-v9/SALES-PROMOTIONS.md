@@ -66,7 +66,10 @@ pausing is never a modification of an issued invoice or funded service.
   monetary rules and original standard/custom/renew routes until edited;
   select other routes explicitly to enable them. The shared coupon
   editor uses the shared monetary, volume and time effects, including a
-  zero monetary amount when actual positive units are granted. Coupon
+  zero monetary amount when actual positive units are granted. Optional
+  coupon public title and description render only after a valid applied
+  coupon in the existing checkout summary; they do not advertise a code
+  in browsing, expose the private title, or affect price or eligibility. Coupon
   auto-renewal is not part of this contract. New coupon creation starts
   a durable draft; enter its code and choose the intended benefits, schedule,
   limits and scope. Confirming the exact preview creates the coupon once;
@@ -258,7 +261,8 @@ Search campaign/group/report lists by literal name. Per-rule report
 filters combine named route, server, plan and historical audience choices
 with preset or custom time windows. Archived entities remain selectable.
 Filter edits preserve the other choices; return to the originating
-search/page from the report. Optional advanced input accepts e.g.
+search/page from the report, retaining the selected filters when reopening
+a report or selecting another rule in that list context. Optional advanced input accepts e.g.
 `last=30 route=standard server=2 plan=7 audience=12` or `all`.
 The time filter concerns reservation time.
 Audience attribution uses the exact matching segment IDs and revisions
