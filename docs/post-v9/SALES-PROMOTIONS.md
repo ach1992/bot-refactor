@@ -158,3 +158,35 @@ candidate or execute DDL without explicit Owner authorization.
 The disposable PHP/MariaDB/loopback-provider suites test the original
 command path, policy and delivery; [CI](CI-VALIDATION.md) and independent
 review remain mandatory before integration.
+
+
+### Disposable broadcast storage measurement (2026-11-29)
+
+At checkpoint `dc2f3daa9a895361c93b8ae15ac824e7cd0b765a`, the source-backed
+`tools/benchmark_broadcast_storage.py --run-disposable --users 50000 --jobs 10`
+fixture used MariaDB 11.8.6, a 32 MiB InnoDB buffer pool, and no customer data
+or network requests. It froze 50,003 synthetic recipients in each of 10
+historical jobs and one active job, seeded mixed historical outcomes, and
+exercised 400 actual local claim/ACK transactions for the active job.
+
+| Measurement | Result |
+|---|---:|
+| Recipient rows | 550,033 |
+| Acknowledged message rows | 400,430 |
+| Recipient table physical | 88 MiB |
+| Message table physical | 64 MiB |
+| Preview median / p95 | 33.198 / 44.910 ms |
+| Freeze median / p95 | 605.584 / 1184.442 ms |
+| Report median / p95 | 198.022 / 372.861 ms |
+| Batch select (400) | 1.367 ms |
+| Claim + ACK median / p95 | 1.429 / 9.127 ms |
+| Full SQL / gzip backup | 80,552,239 / 6,128,822 bytes |
+| Dump / compression / restore | 3.201 / 3.396 / 28.439 s |
+
+All four measured tables had identical row counts and checksums after
+restoration. This is a local synthetic-storage result, not a production
+throughput claim, retention guarantee, Telegram send rate or completed
+automation benchmark. The job ID is `1795981269500205931`. The fixture
+can be rerun at other sizes; no hard cap, automatic history deletion or
+separate data service follows from these measurements. Preserve active
+recipient evidence, ACK history and message-management identities.
