@@ -279,11 +279,12 @@ function achbotBroadcastOutcomeCounts(mysqli $db,int $id): array {
         $columns[]="COALESCE(SUM(r.delivery_state='$state'),0) AS `$state`";
     // One statement reads state, frozen denominator and outcome counts at
     // the same snapshot, including immutable historical message evidence.
-    $job=achbotProviderRow($db,"SELECT s.state,s.audience_frozen_at,COUNT(r.user_row_id) AS total,
-        (SELECT COUNT(*) FROM bc_messages m WHERE m.broadcast_id=s.id AND m.message_id>0) AS historic_ack,
-        ".implode(',',$columns)." FROM send_list s LEFT JOIN broadcast_recipients r ON r.broadcast_id=s.id
-        WHERE s.id=? GROUP BY s.id,s.state,s.audience_frozen_at",'i',[$id]);
+    $job=achbotProviderRow($db,"SELECT s.state,s.audience_frozen_at,s.history_summary,COUNT(r.user_row_id) AS total,
+        IF(s.history_summary IS NULL,(SELECT COUNT(*) FROM bc_messages m WHERE m.broadcast_id=s.id AND m.message_id>0),0) AS historic_ack,
+        ".implode(',',$columns)." FROM send_list s LEFT JOIN broadcast_recipients r ON r.broadcast_id=s.id AND s.history_summary IS NULL
+        WHERE s.id=? GROUP BY s.id,s.state,s.audience_frozen_at,s.history_summary",'i',[$id]);
     if (!$job) throw new DomainException('broadcast_report_missing');
+    if ($job['history_summary']!==null) return achbotBroadcastReadHistorySummary($job['history_summary']);
     foreach ($counts as $state=>$_) $counts[$state]=(int)$job[$state];
     if (array_sum($counts)!==(int)$job['total']) throw new RuntimeException('broadcast_outcome_invalid');
     $total=$job['audience_frozen_at']!==null?(int)$job['total']:null;
@@ -298,6 +299,29 @@ function achbotBroadcastOutcomeCounts(mysqli $db,int $id): array {
     }
     return ['total'=>$total,'counts'=>$counts];
 }
+/** Archived aggregate is authoritative only after terminal cleanup admission.
+ * Reject malformed or incomplete snapshots rather than manufacture counts. */
+function achbotBroadcastReadHistorySummary(string $json): array {
+    $report=json_decode($json,true,32,JSON_THROW_ON_ERROR);
+    $keys=['pending','sending','deferred','acknowledged','rejected','unknown','skipped','cancelled'];
+    if (!is_array($report) || !array_key_exists('total',$report) ||
+        !is_array($report['counts']??null) || array_keys($report['counts'])!==$keys ||
+        ($report['total']!==null && (!is_int($report['total']) || $report['total']<0)))
+        throw new RuntimeException('broadcast_history_summary_invalid');
+    foreach ($report['counts'] as $n)
+        if (!is_int($n) || $n<0) throw new RuntimeException('broadcast_history_summary_invalid');
+    if ($report['total']!==null && array_sum($report['counts'])!==$report['total'])
+        throw new RuntimeException('broadcast_history_total_invalid');
+    return $report;
+}
+
+/** Pending compaction temporarily excludes competing message jobs. Deep
+ * cleanup permanently relinquishes management once any IDs were removed. */
+function achbotBroadcastHistoryManagementBlocked(mysqli $db,int $id): bool {
+    return achbotProviderRow($db,"SELECT id FROM broadcast_history_cleanup WHERE broadcast_id=? AND
+        (state='queued' OR (mode=2 AND removed_messages>0)) LIMIT 1",'i',[$id])!==null;
+}
+
 /** Telegram report renders structured facts. Legacy totals are unknown,
  * not the current user count. Known categories do not imply completeness. */
 function achbotBroadcastOutcomeText(array $report): string {
@@ -463,6 +487,7 @@ function achbotBroadcastQueueAction(mysqli $db,int $actor,int $primary,int $id,s
         $row=$q->fetch_assoc();$q->free();
         $status='created';$job=0;
         if (!$row || (int)$row['state']!==3) $status='missing';
+        elseif (achbotBroadcastHistoryManagementBlocked($db,$id)) $status='history_compacted';
         elseif ($edit && $row['type']==='forwardall') $status='forwarded';
         elseif ($edit && mb_strlen($input,'UTF-8')>($row['type']==='text'?4096:1024)) $status='too_long';
         else {

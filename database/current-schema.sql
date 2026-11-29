@@ -575,6 +575,7 @@ CREATE TABLE `send_list` (
   `audience_frozen_at` datetime(6) DEFAULT NULL,
   `confirmed_by` bigint(20) DEFAULT NULL,
   `delivery_purpose` varchar(16) DEFAULT NULL,
+  `history_summary` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `idx_state_id` (`state`,`id`),
   KEY `idx_state_created` (`state`,`created_at`),
@@ -583,8 +584,28 @@ CREATE TABLE `send_list` (
   KEY `idx_updated_at` (`updated_at`),
   KEY `idx_state_updated_id` (`state`,`updated_at`,`id`),
   CONSTRAINT `ck_broadcast_delivery_purpose` CHECK (`delivery_purpose` IS NULL OR `delivery_purpose` IN ('marketing','service')),
+  CONSTRAINT `ck_broadcast_history_summary` CHECK (`history_summary` IS NULL OR (`state` IN (3,4) AND json_valid(`history_summary`))),
   CONSTRAINT `ck_broadcast_snapshot_json` CHECK (`audience_snapshot` IS NULL OR json_valid(`audience_snapshot`)),
   CONSTRAINT `ck_broadcast_frozen_owner` CHECK ((`audience_frozen_at` IS NULL AND `confirmed_by` IS NULL) OR (`audience_frozen_at` IS NOT NULL AND `audience_snapshot` IS NOT NULL AND `confirmed_by` IS NOT NULL AND `confirmed_by`>0))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `broadcast_history_cleanup` (
+  `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  `broadcast_id` int(11) NOT NULL,
+  `mode` tinyint(3) unsigned NOT NULL,
+  `actor` bigint(20) NOT NULL,
+  `state` varchar(12) NOT NULL DEFAULT 'queued',
+  `requested_at` datetime(6) NOT NULL DEFAULT current_timestamp(6),
+  `finished_at` datetime(6) DEFAULT NULL,
+  `planned_recipients` bigint(20) unsigned NOT NULL,
+  `planned_messages` bigint(20) unsigned NOT NULL,
+  `removed_recipients` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `removed_messages` bigint(20) unsigned NOT NULL DEFAULT 0,
+  PRIMARY KEY (`id`),
+  KEY `idx_broadcast_cleanup_job` (`broadcast_id`,`state`,`id`),
+  KEY `idx_broadcast_cleanup_queue` (`state`,`id`),
+  CONSTRAINT `fk_broadcast_cleanup_job` FOREIGN KEY (`broadcast_id`) REFERENCES `send_list` (`id`),
+  CONSTRAINT `ck_broadcast_cleanup_state` CHECK (`mode` IN (1,2) AND `actor`>0 AND `removed_recipients`<=`planned_recipients` AND `removed_messages`<=`planned_messages` AND (`mode`=2 OR `planned_messages`=0) AND (`planned_recipients`>0 OR `planned_messages`>0) AND ((`state`='queued' AND `finished_at` IS NULL) OR (`state`='revoked' AND `finished_at` IS NOT NULL) OR (`state`='done' AND `finished_at` IS NOT NULL AND `removed_recipients`=`planned_recipients` AND `removed_messages`=`planned_messages`)))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE `broadcast_recipients` (
@@ -598,7 +619,7 @@ CREATE TABLE `broadcast_recipients` (
   PRIMARY KEY (`broadcast_id`,`user_row_id`),
   UNIQUE KEY `uq_broadcast_recipient` (`broadcast_id`,`userid`),
   KEY `idx_broadcast_delivery_state` (`delivery_state`,`broadcast_id`,`user_row_id`),
-  CONSTRAINT `ck_broadcast_delivery_state` CHECK ((`delivery_state`='pending' AND `attempted_at` IS NULL AND `resolved_at` IS NULL AND `error_code` IS NULL) OR (`delivery_state`='sending' AND `attempted_at` IS NOT NULL AND `resolved_at` IS NULL AND `error_code` IS NULL) OR (`delivery_state` IN ('acknowledged','unknown','skipped') AND `attempted_at` IS NOT NULL AND `resolved_at` IS NOT NULL AND `error_code` IS NULL) OR (`delivery_state`='rejected' AND `attempted_at` IS NOT NULL AND `resolved_at` IS NOT NULL AND `error_code`>0 AND `error_code`<>429) OR (`delivery_state`='deferred' AND `attempted_at` IS NOT NULL AND `resolved_at` IS NOT NULL AND `error_code`=429)),
+  CONSTRAINT `ck_broadcast_delivery_state` CHECK ((`delivery_state`='pending' AND `attempted_at` IS NULL AND `resolved_at` IS NULL AND `error_code` IS NULL) OR (`delivery_state`='sending' AND `attempted_at` IS NOT NULL AND `resolved_at` IS NULL AND `error_code` IS NULL) OR (`delivery_state` IN ('acknowledged','unknown','skipped') AND `attempted_at` IS NOT NULL AND `resolved_at` IS NOT NULL AND `error_code` IS NULL) OR (`delivery_state`='rejected' AND `attempted_at` IS NOT NULL AND `resolved_at` IS NOT NULL AND `error_code` IS NOT NULL AND `error_code`>0 AND `error_code`<>429) OR (`delivery_state`='deferred' AND `attempted_at` IS NOT NULL AND `resolved_at` IS NOT NULL AND `error_code` IS NOT NULL AND `error_code`=429)),
   CONSTRAINT `fk_broadcast_recipient_job` FOREIGN KEY (`broadcast_id`) REFERENCES `send_list` (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

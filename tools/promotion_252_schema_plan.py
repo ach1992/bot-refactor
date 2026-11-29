@@ -27,9 +27,10 @@ def statements() -> list[str]:
         table("customer_segments"),
         additions("discounts",["rule_mode","title","rule_config","starts_at","ends_at","priority","enabled_at","ended_at",
             "idx_discount_mode_active","ck_discount_mode","ck_discount_rule_config","ck_discount_schedule"]),
-        additions("send_list",["audience_snapshot","audience_frozen_at","confirmed_by","delivery_purpose","ck_broadcast_delivery_purpose",
+        additions("send_list",["audience_snapshot","audience_frozen_at","confirmed_by","delivery_purpose","history_summary","ck_broadcast_delivery_purpose","ck_broadcast_history_summary",
             "ck_broadcast_snapshot_json","ck_broadcast_frozen_owner"]),
         table("broadcast_recipients"),
+        table("broadcast_history_cleanup"),
         additions("users",["marketing_consent","marketing_revision","marketing_changed_at","ck_users_marketing_preference"]),
     ]
 

@@ -67,6 +67,7 @@ NATIVE_TESTS = (
     ("api_staff_permissions", "test_post_v9_api_staff_digest.py"),
     ("browser_feedback", "test_post_v9_browser_feedback.py"),
     ("broadcast_delivery", "test_post_v9_broadcast_delivery.py"),
+    ("broadcast_history_cleanup", "test_broadcast_history_cleanup.py"),
 )
 
 OTHER_TESTS = (
@@ -462,6 +463,16 @@ REQUIRED_SCENARIOS = {
         "independent_payment_fields_repeatable-read",
     ),
 
+    "broadcast_history_cleanup": (
+        "smart_compaction_snapshot_exact_scope_and_restart_safe_preserved_management",
+        "deep_compaction_preserves_report_and_unknown_exact_action_rejection",
+        "cutoff_excludes_active_inflight_conflicting_and_newer_jobs",
+        "private_telegram_preview_confirmation_and_cancelled_cohort_preservation",
+        "cutoff_editor_validates_date_and_preserves_generation",
+        "legacy_acknowledgement_kept_without_invented_denominator",
+        "permission_revocation_stops_remaining_deletion_and_owner_reconfirms",
+        "delete_and_progress_atomic_failure_recovery_no_financial_mutation",
+    ),
     "broadcast_delivery": (
         "broadcast_edit_stale_or_replayed_generation_never_queues",
         "broadcast_edit_job_content_and_editor_commit_or_rollback_together",

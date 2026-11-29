@@ -202,6 +202,16 @@ try {
     $broadcastFailed=true;
     error_log('achbot_broadcast_worker_failed class='.get_class($error).' code='.(int)$error->getCode());
 }
+try {
+    require_once __DIR__ . '/../src/Broadcast/HistoryCleanup.php';
+    // Yield after a small maintenance slice; never monopolize the shared
+    // coordinator. Batch commits allow large jobs without a total cap.
+    $cleanupDeadline=hrtime(true)+3_000_000_000;
+    while (hrtime(true)<$cleanupDeadline && achbotBroadcastCleanupSlice($connection,(int)($admin??0))) {}
+} catch (Throwable $error) {
+    $broadcastFailed=true;
+    error_log('achbot_history_cleanup_worker_failed class='.get_class($error).' code='.(int)$error->getCode());
+}
         exit($broadcastFailed?1:0);
     }
     if ($workerMode==='services') {

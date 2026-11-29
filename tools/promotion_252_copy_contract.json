@@ -823,6 +823,162 @@
     "customer_marketing.unsubscribe": {
       "before": null,
       "after": "لغو دریافت تبلیغات"
+    },
+    "broadcast.routes.cleanup_menu": {
+      "before": null,
+      "after": "🗄 مدیریت فضای ذخیره‌سازی"
+    },
+    "broadcast.routes.cleanup_smart": {
+      "before": null,
+      "after": "پاک‌سازی هوشمند (پیشنهادی)"
+    },
+    "broadcast.routes.cleanup_deep": {
+      "before": null,
+      "after": "پاک‌سازی عمیق"
+    },
+    "broadcast.routes.cleanup_intro": {
+      "before": null,
+      "after": "<b>مدیریت فضای ذخیره‌سازی</b>\n\nهوشمند: حذف جزئیات غیرضروری ارسال‌های پایان‌یافته، با حفظ آمار و شناسه‌های مدیریت پیام.\nعمیق: علاوه بر جزئیات، حذف شناسه‌های بی‌نیاز پیام؛ مدیریت پیام‌های پاک‌سازی‌شده از ربات دیگر ممکن نیست.\nهیچ پیامی در تلگرام حذف نمی‌شود. سوابق مالی، ارسال‌های فعال و شواهد نامعلوم حفظ می‌شوند."
+    },
+    "broadcast.routes.cleanup_date_prompt": {
+      "before": null,
+      "after": "تاریخ میلادی را به شکل YYYY-MM-DD وارد کنید (به وقت تهران). فقط ارسال‌های پایان‌یافته یا لغوشده که پیش از شروع این روز ساخته شده‌اند بررسی می‌شوند."
+    },
+    "broadcast.routes.cleanup_invalid_date": {
+      "before": null,
+      "after": "⚠️ تاریخ معتبر میلادی مانند 2026-11-29 وارد کنید."
+    },
+    "broadcast.routes.cleanup_scope_date": {
+      "before": null,
+      "after": {
+        "text": "قبل از {date} (تهران)",
+        "parameters": [
+          "date"
+        ]
+      }
+    },
+    "broadcast.routes.cleanup_scope_job": {
+      "before": null,
+      "after": {
+        "text": "ارسال #{id}",
+        "parameters": [
+          "id"
+        ]
+      }
+    },
+    "broadcast.routes.cleanup_preview": {
+      "before": null,
+      "after": {
+        "text": "<b>{mode}</b>\nدامنه: {scope}\nارسال قابل پاک‌سازی: {jobs}\nرکورد گیرنده قابل حذف: {recipients}\nرکورد پیام قابل حذف: {messages}\nارسال کنارگذاشته‌شده به دلیل وابستگی یا وضعیت نامعتبر: {blocked}\nارسال بدون داده قابل حذف: {empty}\nبرآورد فضای قابل استفاده مجدد: {size}\n\nآمار تاریخی و شواهد ضروری حفظ می‌شوند. این برآورد تضمین کاهش حجم فایل دیتابیس نیست.",
+        "parameters": [
+          "mode",
+          "scope",
+          "jobs",
+          "recipients",
+          "messages",
+          "blocked",
+          "empty",
+          "size"
+        ]
+      }
+    },
+    "broadcast.routes.cleanup_deep_warning": {
+      "before": null,
+      "after": "⚠️ با پاک‌سازی عمیق، امکان مدیریت پیام‌های این ارسال از طریق ربات از دست می‌رود. پیام‌های تلگرام حذف نمی‌شوند."
+    },
+    "broadcast.routes.cleanup_confirm": {
+      "before": null,
+      "after": "تأیید و صف پاک‌سازی"
+    },
+    "broadcast.routes.cleanup_queued": {
+      "before": null,
+      "after": {
+        "text": "✅ درخواست پاک‌سازی برای {count} ارسال ثبت شد. حذف مرحله‌ای انجام می‌شود؛ ثبت درخواست به معنی تکمیل حذف نیست.",
+        "parameters": [
+          "count"
+        ]
+      }
+    },
+    "broadcast.routes.cleanup_stale": {
+      "before": null,
+      "after": "⚠️ وضعیت یا دامنه پاک‌سازی تغییر کرده است. پیش‌نمایش جدید بگیرید."
+    },
+    "broadcast.routes.cleanup_unavailable": {
+      "before": null,
+      "after": "⚠️ اطلاعات پاک‌سازی در دسترس نیست؛ درخواست جدیدی ثبت نشد."
+    },
+    "broadcast.routes.cleanup_no_data": {
+      "before": null,
+      "after": "داده‌ای برای پاک‌سازی در این دامنه وجود ندارد."
+    },
+    "broadcast.routes.cleanup_management_blocked": {
+      "before": null,
+      "after": "⚠️ مدیریت پیام‌های این ارسال به دلیل پاک‌سازی در حال انجام یا عمیق در دسترس نیست."
+    },
+    "broadcast.routes.cleanup_status": {
+      "before": null,
+      "after": {
+        "text": "پاک‌سازی {mode} | {state}\nرکورد گیرنده: {removed_r} از {planned_r}\nرکورد پیام: {removed_m} از {planned_m}",
+        "parameters": [
+          "mode",
+          "state",
+          "removed_r",
+          "planned_r",
+          "removed_m",
+          "planned_m"
+        ]
+      }
+    },
+    "broadcast.routes.cleanup_state_queued": {
+      "before": null,
+      "after": "در صف / در حال اجرا"
+    },
+    "broadcast.routes.cleanup_state_done": {
+      "before": null,
+      "after": "تکمیل‌شده"
+    },
+    "broadcast.routes.cleanup_state_revoked": {
+      "before": null,
+      "after": "متوقف؛ مجوز مدیر تغییر کرده است"
+    },
+    "broadcast.routes.cleanup_unknown_size": {
+      "before": null,
+      "after": "نامشخص"
+    },
+    "broadcast.routes.cleanup_size": {
+      "before": null,
+      "after": {
+        "text": "حدود {mib} MiB",
+        "parameters": [
+          "mib"
+        ]
+      }
+    },
+    "broadcast.routes.cleanup_refresh": {
+      "before": null,
+      "after": "🔄 پیش‌نمایش جدید"
+    },
+    "broadcast.routes.cleanup_requests": {
+      "before": null,
+      "after": "درخواست‌های پاک‌سازی"
+    },
+    "broadcast.routes.cleanup_requests_empty": {
+      "before": null,
+      "after": "درخواستی برای پاک‌سازی ثبت نشده است."
+    },
+    "broadcast.routes.cleanup_requests_title": {
+      "before": null,
+      "after": "<b>درخواست‌های پاک‌سازی تاریخچه</b>"
+    },
+    "broadcast.routes.cleanup_requests_row": {
+      "before": null,
+      "after": {
+        "text": "ارسال #{id} | {title}",
+        "parameters": [
+          "id",
+          "title"
+        ]
+      }
     }
   }
 }

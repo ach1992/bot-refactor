@@ -45,7 +45,7 @@ for ($i=0;$i<$n;$i++) {
     achbotBroadcastQuery($db,'UPDATE send_list SET state=3 WHERE id=?',[$id]);
     $r=timed(fn()=>achbotBroadcastOutcomeCounts($db,$id));
     if ($r['value']['total']!==$p['value']['count']) throw new RuntimeException('cohort drift');
-    $samples[]=['preview_ms'=>$p['ms'],'freeze_ms'=>$c['ms'],'report_ms'=>$r['ms'],'recipients'=>$p['value']['count']];
+    $samples[]=['id'=>$id,'preview_ms'=>$p['ms'],'freeze_ms'=>$c['ms'],'report_ms'=>$r['ms'],'recipients'=>$p['value']['count']];
 }
 achbotBroadcastQuery($db,"INSERT INTO send_list(type,title,text,text_html,state,target_group)
     VALUES ('text','Synthetic active','Synthetic','Synthetic',0,'all')");
@@ -68,14 +68,51 @@ foreach ($select['value'] as $row) {
     $times[]=$c['ms']+$r['ms'];
 }
 echo json_encode(['historical'=>$samples,'batch_select_ms'=>$select['ms'],'claim_ack_ms'=>$times,
-    'active'=>achbotBroadcastOutcomeCounts($db,$id)],JSON_THROW_ON_ERROR);
+    'active_id'=>$id,'active'=>achbotBroadcastOutcomeCounts($db,$id)],JSON_THROW_ON_ERROR);
 '''
+
+CLEANUP_DRIVER = r"""<?php
+declare(strict_types=1);
+$root=$argv[1];$db=new mysqli('localhost','root','',$argv[3],0,$argv[2]);
+$db->set_charset('utf8mb4');
+require_once $root.'/src/Broadcast/HistoryCleanup.php';
+$mode=(int)$argv[4];$scope='d'.(new DateTimeImmutable('tomorrow',new DateTimeZone('Asia/Tehran')))->format('Ymd');
+$reports=[];
+$rows=achbotBroadcastQuery($db,'SELECT id FROM send_list WHERE state=3 ORDER BY id');
+foreach ($rows as $row) $reports[(int)$row['id']]=achbotBroadcastOutcomeCounts($db,(int)$row['id']);
+$rows->free();
+$start=hrtime(true);$p=achbotBroadcastCleanupPreview($db,9001,9001,$mode,$scope);
+$preview=(hrtime(true)-$start)/1e6;
+if (!$p || count($p['jobs'])!==count($reports)) throw new RuntimeException('cleanup preview mismatch');
+$start=hrtime(true);$c=achbotBroadcastCleanupConfirm($db,9001,9001,$mode,$scope,$p['token']);
+$confirm=(hrtime(true)-$start)/1e6;
+if ($c['status']!=='queued') throw new RuntimeException('cleanup confirmation failed');
+$times=[];$start=hrtime(true);
+while (true) {
+    $t=hrtime(true);
+    if (!achbotBroadcastCleanupSlice($db,9001)) break;
+    $times[]=(hrtime(true)-$t)/1e6;
+}
+$seconds=(hrtime(true)-$start)/1e9;
+$reportTimes=[];
+foreach ($reports as $id=>$original) {
+    $t=hrtime(true);
+    if (achbotBroadcastOutcomeCounts($db,$id)!==$original) throw new RuntimeException('cleanup report drift');
+    $reportTimes[]=(hrtime(true)-$t)/1e6;
+    $status=achbotBroadcastCleanupStatus($db,$id);
+    if ($status['state']!=='done') throw new RuntimeException('cleanup not complete');
+}
+echo json_encode(['mode'=>$mode,'preview_ms'=>$preview,'confirm_ms'=>$confirm,'processing_seconds'=>$seconds,
+    'transaction_ms'=>$times,'report_ms'=>$reportTimes,'removed_recipients'=>$p['recipients'],'removed_messages'=>$p['messages'],
+    'all_reports_preserved'=>true],JSON_THROW_ON_ERROR);
+"""
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--run-disposable',action='store_true',required=True)
     p.add_argument('--users',type=int,default=50000)
     p.add_argument('--jobs',type=int,default=10)
+    p.add_argument('--cleanup',action='store_true',help='also measure both explicit cleanup modes and verify restored final state')
     p.add_argument('--report',type=Path)
     args=p.parse_args()
     # Workload knobs are benchmark resource controls, not product limits.
@@ -96,39 +133,49 @@ def main():
         report=json.loads(result.stdout)
         assert len(report['claim_ack_ms'])==400
         assert report['active']['counts']['acknowledged']==400
-        for table in ['users','send_list','broadcast_recipients','bc_messages']:
-            sql('ANALYZE TABLE '+table)
-        tables=['users','send_list','broadcast_recipients','bc_messages']
-        rows={}
-        for table in tables:
-            count=int(sql('SELECT COUNT(*) FROM '+table))
-            data,index=map(int,sql("SELECT DATA_LENGTH,INDEX_LENGTH FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='"+table+"'").split('\t'))
-            rows[table]={'rows':count,'data_bytes':data,'index_bytes':index,'physical_ibd_bytes':(w/'data'/DB/(table+'.ibd')).stat().st_size}
+        tables=['users','send_list','broadcast_recipients','bc_messages','broadcast_history_cleanup']
+        def snapshot():
+            rows={}
+            for table in tables:
+                sql('ANALYZE TABLE '+table)
+                count=int(sql('SELECT COUNT(*) FROM '+table))
+                data,index=map(int,sql("SELECT DATA_LENGTH,INDEX_LENGTH FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='"+table+"'").split('\t'))
+                rows[table]={'rows':count,'data_bytes':data,'index_bytes':index,
+                    'physical_ibd_bytes':(w/'data'/DB/(table+'.ibd')).stat().st_size}
+            return rows
+        def backup(rows,verify=False):
+            dump=w/'backup.sql'
+            with dump.open('wb') as out:
+                _,dump_s=measure(lambda:command(['mariadb-dump','--no-defaults','--protocol=SOCKET','--socket='+str(w/'mysql.sock'),'-uroot','--single-transaction',DB],stdout=out))
+            gz=w/'backup.sql.gz'
+            def compress():
+                with dump.open('rb') as src,gzip.open(gz,'wb') as dest:
+                    while chunk:=src.read(1024*1024):dest.write(chunk)
+            _,compress_s=measure(compress)
+            info={'sql_bytes':dump.stat().st_size,'gzip_bytes':gz.stat().st_size,'dump_seconds':dump_s,'compression_seconds':compress_s}
+            if verify:
+                restored='broadcast_restore_fixture'
+                sql('CREATE DATABASE '+restored+' CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci',None)
+                def restore():
+                    with gzip.open(gz,'rb') as src:
+                        proc=subprocess.Popen(client+[restored],env=env,stdin=subprocess.PIPE)
+                        try:
+                            while chunk:=src.read(1024*1024):proc.stdin.write(chunk)
+                            proc.stdin.close()
+                            if proc.wait(timeout=600)!=0:raise RuntimeError('restore failed')
+                        finally:
+                            if proc.poll() is None:proc.kill();proc.wait()
+                _,restore_s=measure(restore)
+                for table in tables:
+                    assert int(sql('SELECT COUNT(*) FROM '+table,restored))==rows[table]['rows'],table
+                    assert sql('CHECKSUM TABLE '+table).split('\t')[-1]==sql('CHECKSUM TABLE '+table,restored).split('\t')[-1],table
+                info.update(restore_seconds=restore_s,checksums_verified=True)
+                sql('DROP DATABASE '+restored,None)
+            return info
+        rows=snapshot()
         expected=(args.users+3)*(args.jobs+1)
         assert rows['broadcast_recipients']['rows']==expected
-        dump=w/'backup.sql'
-        with dump.open('wb') as out:
-            _,dump_s=measure(lambda:command(['mariadb-dump','--no-defaults','--protocol=SOCKET','--socket='+str(w/'mysql.sock'),'-uroot','--single-transaction',DB],stdout=out))
-        gz=w/'backup.sql.gz'
-        def compress():
-            with dump.open('rb') as src,gzip.open(gz,'wb') as dest:
-                while chunk:=src.read(1024*1024):dest.write(chunk)
-        _,compress_s=measure(compress)
-        restored='broadcast_restore_fixture'
-        sql('CREATE DATABASE '+restored+' CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci',None)
-        def restore():
-            with gzip.open(gz,'rb') as src:
-                proc=subprocess.Popen(client+[restored],env=env,stdin=subprocess.PIPE)
-                try:
-                    while chunk:=src.read(1024*1024):proc.stdin.write(chunk)
-                    proc.stdin.close()
-                    if proc.wait(timeout=600)!=0:raise RuntimeError('restore failed')
-                finally:
-                    if proc.poll() is None:proc.kill();proc.wait()
-        _,restore_s=measure(restore)
-        for table in tables:
-            assert int(sql('SELECT COUNT(*) FROM '+table,restored))==rows[table]['rows'],table
-            assert sql('CHECKSUM TABLE '+table).split('\t')[-1]==sql('CHECKSUM TABLE '+table,restored).split('\t')[-1],table
+        initial_backup=backup(rows,verify=not args.cleanup)
         def metric(values):
             v=sorted(values)
             return {'min':round(v[0],3),'median':round(statistics.median(v),3),'p95':round(v[(len(v)*95+99)//100-1],3),'max':round(v[-1],3)}
@@ -136,8 +183,36 @@ def main():
              'historical_jobs':args.jobs,'recipient_rows':expected,'tables':rows,
              'timings_ms':{k:metric([h[k] for h in report['historical']]) for k in ['preview_ms','freeze_ms','report_ms']},
              'batch_select_ms':round(report['batch_select_ms'],3),'claim_and_ack_ms':metric(report['claim_ack_ms']),
-             'backup':{'sql_bytes':dump.stat().st_size,'gzip_bytes':gz.stat().st_size,'dump_seconds':dump_s,'compression_seconds':compress_s,'restore_seconds':restore_s,'checksums_verified':True},
+             'backup':initial_backup,
              'active':report['active'],'network_requests':0,'production_mutations':0,'buffer_pool_bytes':int(sql('SELECT @@innodb_buffer_pool_size'))}
+        if args.cleanup:
+            cleanup_driver=w/'cleanup.php';cleanup_driver.write_text(CLEANUP_DRIVER)
+            results={}
+            # Every active recipient/ACK and every uncertain historical
+            # recipient is an independent protected dependency.
+            active_id=report['active_id']
+            active_before=[sql(f'SELECT COUNT(*) FROM {table} WHERE broadcast_id={active_id}')
+                for table in ['broadcast_recipients','bc_messages']]
+            unknown_before=int(sql("SELECT COUNT(*) FROM broadcast_recipients WHERE delivery_state='unknown'"))
+            before_rows=rows
+            for mode,label in [(1,'smart'),(2,'deep')]:
+                p=command(['php',str(cleanup_driver),str(ROOT),str(w/'mysql.sock'),DB,str(mode)],capture_output=True,text=True)
+                r=json.loads(p.stdout)
+                after_rows=snapshot()
+                assert before_rows['broadcast_recipients']['rows']-after_rows['broadcast_recipients']['rows']==r['removed_recipients']
+                assert before_rows['bc_messages']['rows']-after_rows['bc_messages']['rows']==r['removed_messages']
+                assert int(sql("SELECT COUNT(*) FROM broadcast_recipients WHERE delivery_state='unknown'"))==unknown_before
+                assert [sql(f'SELECT COUNT(*) FROM {table} WHERE broadcast_id={active_id}')
+                    for table in ['broadcast_recipients','bc_messages']]==active_before
+                r['transaction_ms']=metric(r['transaction_ms'])
+                r['report_ms']=metric(r['report_ms'])
+                r['tables']=after_rows
+                r['backup']=backup(after_rows,verify=mode==2)
+                results[label]=r
+                before_rows=after_rows
+            out['cleanup']=results
+            out['protected_unknown_rows']=unknown_before
+            out['active_unchanged']=True
         text=json.dumps(out,ensure_ascii=False,indent=2)
         if args.report:args.report.write_text(text+'\n')
         print(text)
