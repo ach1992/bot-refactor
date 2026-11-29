@@ -428,6 +428,10 @@ try {
         require_once $argv[1].'/src/Finance/Discounts.php';
         $r=achbotDiscountApplyCode($db,(int)$x['pay'],$x['code'],(int)($x['actor']??1001),[]);
     }
+    elseif ($x['op']==='promotion_report') {
+        require_once $argv[1].'/src/Finance/PromotionReports.php';
+        $r=achbotPromotionReport($db,(int)$x['rule']);
+    }
     elseif ($x['op']==='checkout_wallet') {
         require_once $argv[1].'/src/Finance/CheckoutAdmission.php';
         $r=achbotCheckoutWallet($db,$x['hash'],(int)($x['actor']??1001),['remark'=>'digits']);
@@ -3013,11 +3017,12 @@ DELIMITER ;
                             h,price=sql("SELECT hash_id,price FROM pays WHERE user_id=9002 ORDER BY id DESC LIMIT 1").split('\t')
                             assert price=='100',rr
                             assert 'مبلغ: 100 تومان' in rr['messages'][-1]['text'],rr
-                            actual=set();cancel=False
+                            actual=set();cancel=False;coupon=False
                             for row in rr['messages'][-1]['keys']['inline_keyboard']:
                                 for b in row:
                                     cb=b.get('callback_data','');url=b.get('url','')
                                     if cb=='dc_'+h:cancel=True
+                                    elif cb=='dsc_'+h:coupon=True
                                     elif cb=='pw_'+h:actual.add('wallet')
                                     elif cb=='pm_b_'+h:actual.add('bank_transfer')
                                     elif cb=='pm_g_'+h:actual.add('gift_card')
@@ -3026,7 +3031,7 @@ DELIMITER ;
                                         urls={f'https://bot.fixture.invalid/pay/checkout.php?{flag}&hash_id={h}':m for flag,m in [('nowpayment','nowpayments'),('zarinpal','zarinpal'),('nextpay','nextpay')]}
                                         assert url in urls,(b,rr)
                                         actual.add(urls[url])
-                            assert cancel and actual==expected,(mode,route,expected,actual,rr)
+                            assert cancel and coupon and actual==expected,(mode,route,expected,actual,rr)
                             assert sql(f"SELECT COUNT(*) FROM payment_message_refs r JOIN pays p ON p.id=r.pay_row_id WHERE p.hash_id='{h}' AND r.chat_id=9002 AND r.purpose='selector' AND r.retired_reason IS NULL")=='1'
                             assert finance()==before
                             assert sql("SELECT COUNT(*) FROM payment_attempts")==attempts and sql("SELECT COUNT(*) FROM service_operations")==operations
@@ -3329,6 +3334,82 @@ DELIMITER ;
                     for stage in ('progressed','applied','completed'):step(mode,aid,stage)
                     cases.append(mode+'_actual_auto_renew_current_agency_policy')
                     sql("UPDATE users SET is_agent=0 WHERE userid=9002")
+                    # Campaigns flow through the existing native executor and the
+                    # original financial/entitlement journal, never a gift job.
+                    def promo_rule(label,routes,benefits,amount=20):
+                        name=mode+'-promo-'+label
+                        cfg=json.dumps(dict(routes=routes,stack=False,**benefits),separators=(',',':'))
+                        sql(f"INSERT INTO discounts(hash_id,rule_mode,title,rule_config,type,amount,expire_date,expire_count,can_use) VALUES ('{name}','campaign','{name}','{cfg}','percent',{amount},0,4,-1)")
+                        return int(sql(f"SELECT id FROM discounts WHERE hash_id='{name}'"))
+                    def promo_complete(op):
+                        for i in range(6):
+                            result=php(mode,'step',id=op)
+                            assert result['status'] in ('progressed','applied','completed'),result
+                            if result['status']=='completed':return
+                        raise AssertionError(('promotion_not_completed',op))
+                    def promo_quote(op):
+                        return json.loads(sql(f"SELECT quote_payload FROM service_operations WHERE id={op}"))['request']
+                    def promo_one_usage(rule,op):
+                        assert sql(f"SELECT state FROM discount_redemptions WHERE discount_id={rule} AND service_operation_id={op}")=='consumed'
+                    def promo_pause(rule):sql(f"UPDATE discounts SET is_active=0 WHERE id={rule}")
+                    rid=promo_rule('bulk',['standard'],{'volume':{'kind':'fixed','value':2},'days':{'kind':'fixed','value':5}})
+                    sql("""UPDATE users SET is_agent=1,discount_percent='{"normal":0}' WHERE userid=9002""")
+                    h=mode+'-promo-bulk-buy'
+                    pid=php(mode,'checkout_insert',hash=h,type='BUY_SUB',price=300,actor=9002,quantity=3,agent_bought=1)
+                    assert pid>0 and sql(f"SELECT price FROM pays WHERE id={pid}")=='240'
+                    before=int(sql("SELECT wallet FROM users WHERE userid=9002"))
+                    op=php(mode,'checkout_wallet',hash=h,actor=9002)['operation']
+                    promo_pause(rid)
+                    assert (promo_quote(op)['price'],promo_quote(op)['volume'],promo_quote(op)['days'])==(240,4,35)
+                    for j in range(3):
+                        step(mode,op,'applied')
+                        step(mode,op,'completed' if j==2 else 'progressed')
+                    ids=[int(x) for x in sql(f"SELECT order_id FROM service_effects WHERE source_kind='service_operation' AND source_ref='{op}' ORDER BY ordinal").splitlines()]
+                    assert len(ids)==3 and all(native(i)['data_limit']==4*1073741824 for i in ids),ids
+                    assert all(abs(native(i)['expire']-int(time.time())-35*86400)<180 for i in ids),ids
+                    assert int(sql("SELECT wallet FROM users WHERE userid=9002"))==before-240
+                    promo_one_usage(rid,op)
+                    assert sql(f"SELECT expire_count FROM discounts WHERE id={rid}")=='3'
+                    assert php(mode,'checkout_wallet',hash=h,actor=9002)['status']=='already_funded'
+                    report=php(mode,'promotion_report',rule=rid)
+                    assert (report['funded'],report['completed'],report['paid'],report['recorded'],report['recorded_volume'],report['recorded_days'],report['unknown'])==(1,1,240,3,6,15,0),report
+                    cases.append(mode+'_campaign_bulk_native_entitlements_once_and_pinned_after_pause')
+                    sql("UPDATE users SET is_agent=0 WHERE userid=9002")
+                    target=ids[0]
+                    # Manual renewal and each add-on use the actual Telegram
+                    # route and deliver the effective, not the catalog units.
+                    for route,callback,bonus in [
+                        ('renew',f'renewAccount{target}',{'volume':{'kind':'fixed','value':1},'days':{'kind':'fixed','value':3}}),
+                        ('day',f'selectPlanDayIncrease{target}_'+sql("SELECT id FROM increase_day WHERE volume=97 AND server_id IS NULL"),{'days':{'kind':'fixed','value':2}}),
+                        ('volume',f'increaseVolumePlan{target}_'+sql("SELECT id FROM increase_plan WHERE volume=97 AND server_id IS NULL"),{'volume':{'kind':'fixed','value':3}}),
+                    ]:
+                        rid=promo_rule(route,[route],bonus)
+                        quota=native(target)['data_limit'];expiry=native(target)['expire']
+                        r=php(mode,'telegram_addon_quote',actor=9002,callback=callback)
+                        assert r['messages'],r
+                        h,pid,price=sql("SELECT hash_id,id,price FROM pays WHERE user_id=9002 ORDER BY id DESC LIMIT 1").split('\t')
+                        assert price=='80',(route,r)
+                        op=php(mode,'checkout_wallet',hash=h,actor=9002)['operation']
+                        q=promo_quote(op)
+                        expected={'renew':(3,33),'day':(0,99),'volume':(100,0)}[route]
+                        assert (q['volume'],q['days'])==expected,q
+                        promo_pause(rid);promo_complete(op);promo_one_usage(rid,op)
+                        if route=='renew':assert native(target)['data_limit']==3*1073741824
+                        elif route=='volume':assert native(target)['data_limit']==quota+100*1073741824
+                        else:assert native(target)['expire']==expiry+99*86400,(expiry,native(target)['expire'])
+                        assert php(mode,'checkout_wallet',hash=h,actor=9002)['status']=='already_funded'
+                    cases.append(mode+'_campaign_manual_renewal_and_addons_native_units')
+                    rid=promo_rule('auto',['auto_renew'],{'volume':{'kind':'fixed','value':2},'days':{'kind':'fixed','value':4}})
+                    sql(f"UPDATE orders_list SET notif=1,autoRenew='on' WHERE id={target}")
+                    native(target)['used_traffic']=native(target)['data_limit']
+                    r=php(mode,'auto',order=target,owner=9002,bot_state={'renewAutoState':'on','agencyState':'off'})
+                    assert r['status']=='funded',r
+                    op=r['id'];q=promo_quote(op)
+                    assert (q['price'],q['volume'],q['days'])==(80,4,34),q
+                    promo_pause(rid);promo_complete(op);promo_one_usage(rid,op)
+                    assert native(target)['data_limit']==4*1073741824
+                    assert sql("SELECT CONCAT(price,':',volume,':',days) FROM server_plans WHERE id=7")=='100:2:30'
+                    cases.append(mode+'_campaign_auto_renewal_uses_same_funding_and_native_pipeline')
                     pid=php(mode,'checkout_insert',hash=mode+'-receipt-labels',type='BUY_SUB',price=100)
                     assert pid>0 and php(mode,'checkout_manual',pay=pid,submit=False)
                     quote=php(mode,'original_receipt_quote',pay=pid,mode='standard')

@@ -103,7 +103,7 @@ function editorOpeningGeneration(array $cached): ?array {
     $receipt=receiptEditor($step);
     if ($receipt && $receipt['update']>0 && $receipt['opened_at']>0)
         return ['update'=>$receipt['update'],'opened_at'=>$receipt['opened_at']];
-    if (preg_match('/\A(?:discountCheckout_[1-9][0-9]*|editDiscount[A-Za-z]+[1-9][0-9]*|discount(?:Audience|Target|Archive)[1-9][0-9]*|grantDiscountUser[1-9][0-9]*|addDiscount[A-Za-z]+(?:\{.*\})?)\z/D',$step)) {
+    if (preg_match('/\A(?:promoEdit|discountCheckout_[1-9][0-9]*|editDiscount[A-Za-z]+[1-9][0-9]*|discount(?:Audience|Target|Archive)[1-9][0-9]*|grantDiscountUser[1-9][0-9]*|addDiscount[A-Za-z]+(?:\{.*\})?)\z/D',$step)) {
         $token=json_decode((string)($cached['temp']??''),true);
         if (is_int($token['update']??null) && $token['update']>0 &&
             is_int($token['opened_at']??null) && $token['opened_at']>0)

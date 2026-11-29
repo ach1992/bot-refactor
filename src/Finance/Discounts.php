@@ -5,7 +5,7 @@ if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
     exit;
 }
 require_once __DIR__ . '/../../messages/loader.php'; // ACHBOT_TEXT_CATALOG
-require_once __DIR__.'/DiscountUsage.php';
+require_once __DIR__.'/PromotionRules.php';
 
 
 /** Definitive redemption uses the current locked audience.
@@ -58,15 +58,15 @@ function achbotDiscountApplyCode(mysqli $db,int $id,string $code,int $actor,arra
         if ($pay && ($expectedHash===null || hash_equals($pay['hash_id'],$expectedHash))) {
             try {$view=achbotCheckoutDraftViewLocked($db,$pay,$actor,$states);}
             catch (DomainException $e) {$view=null;}
-            if ($view!==null && (int)($view['context']['discounts'][0]['base']??$pay['price'])>0 && empty($view['context']['discount_applied'])) {
+            if ($view!==null && achbotPromotionCouponBase($view['context'],(int)$pay['price'])>0 && empty($view['context']['discount_applied'])) {
                 // Resolve all non-archived matches before checking eligibility.
                 // Ambiguous historical names never pick a rule based on status.
                 // Do not lock every row through an unindexed code scan.
-                $q=achbotProviderStatement($db,'SELECT id FROM discounts WHERE hash_id=?
-                    AND archived_at IS NULL LIMIT 2','s',[$code]);
+                $q=achbotProviderStatement($db,"SELECT id FROM discounts WHERE hash_id=? AND rule_mode='coupon'
+                    AND archived_at IS NULL LIMIT 2",'s',[$code]);
                 $locators=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
                 $discount=count($locators)===1?achbotProviderRow($db,
-                    'SELECT * FROM discounts WHERE id=? AND hash_id=? FOR UPDATE','is',
+                    "SELECT * FROM discounts WHERE id=? AND hash_id=? AND rule_mode='coupon' FOR UPDATE",'is',
                     [(int)$locators[0]['id'],$code]):null;
                 $price=(int)$pay['price'];
                 $result=['success'=>false,'reason'=>'discount_not_found','price'=>$price,'view'=>$view];
@@ -98,24 +98,21 @@ function achbotDiscountApplyCode(mysqli $db,int $id,string $code,int $actor,arra
 /** Original owner, quote and discount are already locked. No messaging or
  * independent transaction; evaluate current policy, counters and quote. */
 function achbotDiscountApplyLocked(mysqli $db,array $pay,array $view,array $discount,int $actor): array {
-    $price=(int)($view['context']['discounts'][0]['base']??$pay['price']);
+    $price=achbotPromotionCouponBase($view['context'],(int)$pay['price']);
     $result=['success'=>false,'price'=>(int)$pay['price'],'view'=>$view];
-    $terms=achbotDiscountTerms($discount);
+    $now=time();$terms=achbotPromotionTerms($discount,$now);
     if ($terms===null) return $result+['reason'=>'discount_not_found'];
-    if (!achbotDiscountAudienceAllowed($db,$discount,$actor))
-        return $result+['reason'=>'discount_not_for_user'];
-    if (!achbotDiscountTargetAllowed($discount,$view['plan']))
-        return $result+['reason'=>'discount_not_for_service'];
-    if ($price<$terms['min'])
-        return $result+['reason'=>'discount_min_price','minimum'=>$terms['min']];
-    if (($reason=achbotDiscountCapacityLocked($db,$discount,$actor))!==null)
-        return $result+['reason'=>$reason];
-    $value=achbotDiscountSaving($terms,$price);
-    if ($value<=0) return $result+['reason'=>'discount_not_found'];
-    $newPrice=$price-$value;
+    $campaign=$view['context']['campaign']??null;
+    if ($campaign!==null && !achbotPromotionCanStack($campaign,$terms))
+        return $result+['reason'=>'discount_campaign_incompatible'];
+    $q=$view['quote'];$q['price']=$price;
+    $reason=null;
+    $fact=achbotPromotionEvaluateLocked($db,$discount,$actor,$q,$view['plan'],$now,false,$reason);
+    if ($fact===null) return $result+['reason'=>$reason,'minimum'=>$terms['min']];
+    $value=$fact['saving'];$newPrice=$price-$value;
     $methods=array_keys(achbotCheckoutPaymentOptionsLocked($db,$actor,$pay['type'],$newPrice));
     if ($newPrice>0 && !$methods) return $result+['reason'=>'discount_no_monetary_method'];
-    $facts=[['id'=>(int)$discount['id'],'base'=>$price,'saving'=>$value,'terms'=>$terms]];
+    $facts=[$fact];
     if (($view['context']['discounts']??null)!==$facts) {
         $view['context']['discounts']=$facts;
         $view=achbotDiscountWriteDraftLocked($db,$pay,$view,$newPrice,$methods);
@@ -134,6 +131,8 @@ function achbotDiscountWriteDraftLocked(mysqli $db,array $pay,array $view,int $p
     if ($n!==1) throw new RuntimeException('discount_draft_write');
     $pay['price']=$price;$pay['checkout_draft_context']=$context;$pay['hash_id']=$hash;
     $view['pay']=$pay;$view['quote']['price']=$price;$view['payment_methods']=$methods;
+    if (isset($view['context']['discounts'])) $view['quote']['policy']['discounts']=$view['context']['discounts'];
+    else unset($view['quote']['policy']['discounts']);
     return $view;
 }
 
@@ -163,33 +162,17 @@ function achbotDiscountRemove(mysqli $db,int $id,int $uid,array $states,string $
 /** Definitive check after current subject/plan locks, before a new command
  * can issue. A previously issued original never re-enters this path. */
 function achbotDiscountRevalidateLocked(mysqli $db,array $pay,array $q): array {
-    $facts=achbotDiscountQuoteFacts(['request'=>$q]);
-    if (!$facts) return [];
-    achbotDiscountRequireStorage($db);
-    $uid=(int)$pay['user_id'];
-    $plan=achbotProviderRow($db,'SELECT * FROM server_plans WHERE id=? FOR UPDATE','i',[(int)$pay['plan_id']]);
-    if (!$plan || count($facts)!==1 || !in_array(achbotCheckoutMode($pay),['standard','custom','renew'],true))
-        throw new DomainException('discount_quote_changed');
-    foreach ($facts as $f) {
-        $rule=achbotProviderRow($db,'SELECT * FROM discounts WHERE id=? FOR UPDATE','i',[$f['id']]);
-        if (!$rule || $rule['archived_at']!==null || (int)$rule['is_active']!==1 ||
-            achbotDiscountTerms($rule)!==$f['terms'] ||
-            ($f['terms']['expires']!==0 && $f['terms']['expires']<=time()) ||
-            !achbotDiscountAudienceAllowed($db,$rule,$uid) ||
-            !achbotDiscountTargetAllowed($rule,$plan) ||
-            achbotDiscountCapacityLocked($db,$rule,$uid)!==null ||
-            achbotDiscountSaving($f['terms'],$f['base'])!==$f['saving'] ||
-            $f['base']-$f['saving']!==(int)$pay['price'])
-            throw new DomainException('discount_quote_changed');
-    }
-    return $facts;
+    if (!achbotDiscountQuoteFacts(['request'=>$q])) return [];
+    $plan=achbotProviderRow($db,'SELECT * FROM server_plans WHERE id=? FOR UPDATE','i',[$q['plan_id']]);
+    if (!$plan) throw new DomainException('discount_quote_changed');
+    return achbotPromotionRevalidateLocked($db,(int)$pay['user_id'],$q,$plan);
 }
 
 // END Apply Discount
 function getDiscountCodeKeys($page = 1,bool $archived=false){
     global $connection;
     $perPage = 20;
-    $where=$archived?"archived_at IS NOT NULL":"archived_at IS NULL";
+    $where="rule_mode='coupon' AND ".($archived?"archived_at IS NOT NULL":"archived_at IS NULL");
     $pagePrefix=$archived?"discount_codes_archived_":"discount_codes_";
     if($page < 1) $page = 1;
 
@@ -347,7 +330,7 @@ function getDiscountCodeKeys($page = 1,bool $archived=false){
     if (!$archived) $keys[]=[['text'=>achbotMessage('payment.discounts.admin_archived'),
         'callback_data'=>'discount_codes_archived']];
     $keys[] = [
-        ['text'=>\achbotMessage('legacy_buttons.back_button'),'callback_data'=>$archived?'discount_codes':'managePanel']
+        ['text'=>\achbotMessage('legacy_buttons.back_button'),'callback_data'=>$archived?'discount_codes':'promoHome']
     ];
 
     return json_encode(['inline_keyboard'=>$keys]);

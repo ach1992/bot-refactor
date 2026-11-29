@@ -42,7 +42,7 @@ if (preg_match('/\A(dsc|dsr)_([A-Za-z0-9_-]{1,50})\z/D',(string)$data,$match)) {
             return false;
         }
         if ($view['pay']['hash_id']!==$match[2] ||
-            (int)($view['context']['discounts'][0]['base']??$view['pay']['price'])<=0) return false;
+            achbotPromotionCouponBase($view['context'],(int)$view['pay']['price'])<=0) return false;
         $ref=achbotPayUxSelectorRef($connection,$id,$actor,$message,$update);
         if (!$ref) return false;
         if ($match[1]==='dsr') {
@@ -93,6 +93,7 @@ if (preg_match('/\AdiscountCheckout_([1-9][0-9]*)\z/D',(string)($userInfo['step'
                 ['MINPRICE'=>number_format($result['minimum']).$unit]),
             'discount_user_limit'=>achbotMessage('legacy_messages.discount_user_limit'),
             'discount_no_monetary_method'=>achbotMessage('payment.discounts.no_monetary_method'),
+            'discount_campaign_incompatible'=>achbotMessage('payment.discounts.campaign_incompatible'),
             default=>achbotMessage('legacy_messages.not_valid_discount_code'),
         };
         \AchBot\Telegram\Conversation\removeReplyKeyboard($notice);

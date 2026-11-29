@@ -155,19 +155,20 @@ function achbotRenderCheckoutDraft(mysqli $db,array $view,string $botUrl,bool $o
     if (achbotPayUxReceiptCancelled($db,(int)$pay['id'])) return false;
 
     $hash_id=$pay['hash_id'];$actor=(int)$pay['user_id'];$amount=(int)$pay['price'];
-    $renew=$mode==='renew';
+    $renew=$mode==='renew';$addon=in_array($mode,['day','volume'],true);
     $price=$amount===0?($renew?achbotMessage('labels.free_price'):achbotMessage('labels.free_price')):
         number_format($amount).($renew?achbotMessage('labels.currency_toman_suffix'):achbotMessage('purchase.catalogue.text.bfb7221456'));
     $methods=$view['payment_methods'];
     $keyboard=achbotCheckoutPaymentKeyboard($mode,$hash_id,$amount,$methods,$botUrl);
     $noMethod=$amount>0 && !$keyboard;
     $discount=$view['context']['discounts'][0]??null;
+    $campaign=$view['context']['campaign']??null;
     if ($discount!==null) {
         $keyboard[]=[
             ['text'=>achbotMessage('payment.discounts.change_code'),'callback_data'=>'dsc_'.$hash_id],
             ['text'=>achbotMessage('payment.discounts.remove_code'),'callback_data'=>'dsr_'.$hash_id]
         ];
-    } elseif (($offerDiscount || $noMethod || $discountRejectionAlreadyShown) && $amount>0)
+    } elseif (($offerDiscount || $noMethod || $discountRejectionAlreadyShown) && $amount>0 && ($campaign===null || ($campaign['terms']['config']['stack']??false)===true))
         $keyboard[]=[['text'=>achbotMessage('purchase.catalogue.button.05c3a1e3f4'),'callback_data'=>'dsc_'.$hash_id]];
     if ($mode==='standard') {
         $buyType=(int)$pay['agent_bought']===1?((int)$pay['agent_count']>0?'much':'one'):'none';
@@ -179,6 +180,9 @@ function achbotRenderCheckoutDraft(mysqli $db,array $view,string $botUrl,bool $o
     $notice=achbotMessage('payment.discounts.no_monetary_method');
     if ($renew) $msg=$amount===0?achbotMessage('renewal.free_confirmation.prompt'):
         (achbotMessageHtml('renewal.renewal_checkout.message.24ae8c4399',['amount'=>number_format($amount)]) . ($noMethod && !$discountRejectionAlreadyShown?"\n\n".$notice:''));
+    elseif ($addon) $msg=$amount===0?achbotMessage('renewal.free_confirmation.prompt'):
+        achbotMessageHtml('renewal.extensions.amount',['amount'=>number_format($amount)])."\n\n".
+        achbotMessage($noMethod?'payment.no_available_method':'payment.select_method');
     else {
         // Catalog titles and descriptions are literal stored data, not HTML
         // templates. Preserve the separately authored instance note and
@@ -198,9 +202,20 @@ function achbotRenderCheckoutDraft(mysqli $db,array $view,string $botUrl,bool $o
         $msg=rtrim(strtr($template,$values))."\n\n".
             achbotInstanceMessage((array)($GLOBALS['botState']??[]),'purchase_note',$actor);
     }
+    if ($campaign!==null) {
+        $msg.="\n\n".achbotMessageHtml('payment.discounts.campaign_summary',[
+            'name'=>$campaign['terms']['title'],'base'=>number_format($campaign['base']),
+            'saving'=>number_format($campaign['saving']),'final'=>number_format($campaign['base']-$campaign['saving'])]);
+        if ($campaign['volume']>$campaign['base_volume'])
+            $msg.="\n".achbotMessageHtml('payment.discounts.campaign_volume',[
+                'base'=>$campaign['base_volume'],'bonus'=>$campaign['volume']-$campaign['base_volume'],'total'=>$campaign['volume']]);
+        if ($campaign['days']>$campaign['base_days'])
+            $msg.="\n".achbotMessageHtml('payment.discounts.campaign_days',[
+                'base'=>$campaign['base_days'],'bonus'=>$campaign['days']-$campaign['base_days'],'total'=>$campaign['days']]);
+    }
     if ($discount!==null) $msg.="\n\n".achbotMessageHtml('payment.discounts.quote_summary',[
         'base'=>number_format($discount['base']),'saving'=>number_format($discount['saving']),'final'=>number_format($amount)]);
-    if ($noMethod && !$renew && !$discountRejectionAlreadyShown) $msg.="\n\n".$notice;
+    if ($noMethod && !$renew && !$addon && !$discountRejectionAlreadyShown) $msg.="\n\n".$notice;
     return achbotCheckoutPublishSelector($db,$pay,$msg,json_encode(['inline_keyboard'=>$keyboard]),$preferredSelector,$appendAfterInput);
 }
 

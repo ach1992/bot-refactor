@@ -18,13 +18,15 @@ def statements() -> list[str]:
         ddl=table(table_name)
         clauses=[]
         for name in names:
-            m=re.search(r"^  ((?:CONSTRAINT )?`"+name+r"` [^\n]+?)(?:,)?$", ddl, re.M)
+            m=re.search(r"^  ((?:(?:CONSTRAINT|KEY) )?`"+name+r"` [^\n]+?)(?:,)?$", ddl, re.M)
             if not m:
                 raise ValueError("missing canonical addition: "+name)
-            clauses.append("ADD " + ("" if m[1].startswith("CONSTRAINT ") else "COLUMN ") + m[1])
+            clauses.append("ADD " + ("" if m[1].startswith(("CONSTRAINT ","KEY ")) else "COLUMN ") + m[1])
         return "ALTER TABLE `"+table_name+"` "+", ".join(clauses)+";"
     return [
         table("customer_segments"),
+        additions("discounts",["rule_mode","title","rule_config","starts_at","ends_at","priority","enabled_at","ended_at",
+            "idx_discount_mode_active","ck_discount_mode","ck_discount_rule_config","ck_discount_schedule"]),
         additions("send_list",["audience_snapshot","audience_frozen_at","confirmed_by",
             "ck_broadcast_snapshot_json","ck_broadcast_frozen_owner"]),
         table("broadcast_recipients"),

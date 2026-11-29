@@ -7,6 +7,7 @@ require_once __DIR__.'/ReceiptHelpers.php';
 require_once __DIR__.'/../Plans/Addons.php';
 require_once __DIR__.'/../Services/Ownership.php';
 require_once __DIR__.'/../Purchase/AgentPricing.php';
+require_once __DIR__.'/PromotionRules.php';
 
 /** The final schema owns newly selected payment methods. An error is never
  * interpreted as permission to fall back to a legacy balance writer. */
@@ -197,10 +198,10 @@ function achbotCheckoutZeroAuthorizedLocked(mysqli $db,array $pay,array $context
             throw new DomainException('checkout_zero_managed_changed');
         return true;
     }
-    if (isset($context['discounts'])) {
-        require_once __DIR__.'/DiscountUsage.php';
-        $facts=achbotDiscountQuoteFacts(['request'=>['policy'=>['discounts'=>$context['discounts']]]]);
-        if (count($facts)===1 && $facts[0]['base']===$facts[0]['saving']) return true;
+    $facts=achbotDiscountQuoteFacts(['request'=>['policy'=>$context]]);
+    if ($facts) {
+        $base=achbotPromotionBasePrice($context,0);
+        if ($base>0 && $base===array_sum(array_column($facts,'saving'))) return true;
     }
     throw new DomainException('checkout_zero_unverified');
 }
@@ -256,9 +257,20 @@ function achbotCheckoutSealDraftLocked(mysqli $db,int $id,array $pay,array $disp
         $context+=['days'=>$days,'volume'=>$volume,
             'naming_mode'=>(string)($states['remark']??''),'prefix'=>(string)$server['remark']];
     }
+    $price=(int)$pay['price'];
+    if ($pay['type']!=='INCREASE_WALLET') {
+        $base=achbotPromotionDraftBase($pay,$context);
+        $plan=achbotProviderRow($db,'SELECT * FROM server_plans WHERE id=? FOR UPDATE','i',[$base['plan_id']]);
+        if ($plan!==null) {
+            $campaign=achbotPromotionChooseLocked($db,(int)$pay['user_id'],$base,$plan,time());
+            if ($campaign!==null) {
+                $context['campaign']=$campaign;$price-=$campaign['saving'];
+            }
+        }
+    }
     $context=achbotServiceJson($context);
     $deadline=(int)$pay['request_date']+achbotPayUxDraftDeadlineSeconds(achbotPayUxCurrentStatesLocked($db)??[]);
-    $s=achbotProviderStatement($db,'UPDATE pays SET checkout_draft_context=?,draft_expires_at=? WHERE id=? AND checkout_draft_context IS NULL AND draft_expires_at IS NULL','sii',[$context,$deadline,$id]);
+    $s=achbotProviderStatement($db,'UPDATE pays SET checkout_draft_context=?,draft_expires_at=?,price=? WHERE id=? AND checkout_draft_context IS NULL AND draft_expires_at IS NULL','siii',[$context,$deadline,$price,$id]);
     $n=$s->affected_rows;$s->close();
     if ($n!==1) throw new RuntimeException('checkout_draft_context_bind_failed');
 }
@@ -344,6 +356,7 @@ function achbotCheckoutDraftRequestLocked(mysqli $db,array $pay,array $states): 
     $context=json_decode((string)$pay['checkout_draft_context'],true,32,JSON_THROW_ON_ERROR);
     if (($context['discount_applied']??false)===true) throw new DomainException('discount_legacy_draft_requires_requote');
     if (isset($context['discounts'])) $q['policy']['discounts']=$context['discounts'];
+    if (isset($context['campaign'])) $q=achbotPromotionApplyCampaign($q,$context['campaign']);
     return achbotServiceQuoteRequest($q);
 }
 
@@ -436,7 +449,7 @@ function achbotCheckoutDraftPaymentOptions(mysqli $db,int $id,int $actor): array
 function achbotCheckoutDraftViewLocked(mysqli $db,array $pay,int $actor,array $states): array {
     achbotCheckoutUnclaimedViewLocked($db,$pay,$actor);
     $mode=achbotCheckoutMode($pay);
-    if (!in_array($mode,['standard','custom','renew'],true))
+    if (!in_array($mode,['standard','custom','renew','day','volume'],true))
         throw new DomainException('checkout_view_subject_invalid');
     $q=achbotCheckoutDraftRequestLocked($db,$pay,$states);
     $local=achbotServiceLocalTargetLocked($db,$actor,$q,true);
@@ -450,7 +463,7 @@ function achbotCheckoutDraftViewLocked(mysqli $db,array $pay,int $actor,array $s
     $context=json_decode((string)$pay['checkout_draft_context'],true,32,JSON_THROW_ON_ERROR);
     achbotCheckoutZeroAuthorizedLocked($db,$pay,$context);
     $category=null;
-    if ($mode!=='renew') {
+    if (in_array($mode,['standard','custom'],true)) {
         if (($context['category_id']??null)!==(int)$plan['catid'])
             throw new DomainException('checkout_view_category_changed');
         $category=achbotProviderRow($db,'SELECT title FROM server_categories WHERE id=? AND active=1 FOR UPDATE','i',[(int)$plan['catid']]);

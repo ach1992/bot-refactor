@@ -124,8 +124,20 @@ CREATE TABLE `discounts` (
   `is_active` tinyint(1) NOT NULL DEFAULT 1,
   `archived_at` datetime(6) DEFAULT NULL,
   `admin_state_token` char(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '0000000000000000',
+  `rule_mode` varchar(10) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'coupon',
+  `title` varchar(255) DEFAULT NULL,
+  `rule_config` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
+  `starts_at` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `ends_at` bigint(20) unsigned DEFAULT NULL,
+  `priority` int(11) NOT NULL DEFAULT 0,
+  `enabled_at` datetime(6) DEFAULT NULL,
+  `ended_at` datetime(6) DEFAULT NULL,
   PRIMARY KEY (`id`),
-  KEY `idx_discount_code` (`hash_id`)
+  KEY `idx_discount_code` (`hash_id`),
+  KEY `idx_discount_mode_active` (`rule_mode`,`is_active`,`archived_at`,`id`),
+  CONSTRAINT `ck_discount_mode` CHECK (`rule_mode` IN ('coupon','campaign')),
+  CONSTRAINT `ck_discount_rule_config` CHECK (`rule_config` IS NULL OR json_valid(`rule_config`)),
+  CONSTRAINT `ck_discount_schedule` CHECK (`ends_at` IS NULL OR `ends_at`>`starts_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;

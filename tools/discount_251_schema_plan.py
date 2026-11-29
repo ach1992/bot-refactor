@@ -20,7 +20,7 @@ def statements() -> list[str]:
     rule = table("discounts")
     columns = [re.search(r"^  (`"+name+r"` [^\n]+),$", rule, re.M)
                for name in ("archived_at", "admin_state_token")]
-    index = re.search(r"^  (KEY `idx_discount_code` [^\n]+)$", rule, re.M)
+    index = re.search(r"^  (KEY `idx_discount_code` [^\n]+?)(?:,)?$", rule, re.M)
     if any(column is None for column in columns) or index is None:
         raise ValueError("missing canonical discount addition")
     return ["ALTER TABLE `discounts` " + ", ".join("ADD COLUMN " + column[1] for column in columns) + ", ADD " + index[1] + ";",

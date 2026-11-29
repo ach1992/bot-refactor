@@ -172,9 +172,9 @@ def main():
         new=set(sql('fresh_single','SHOW TABLES').splitlines())
         expected={'customer_segments', 'broadcast_recipients', 'add_link', 'bc_jobs', 'bc_messages', 'chats', 'chats_info', 'discounts', 'discount_redemptions', 'discount_allowance_adjustments', 'gift_list', 'increase_day', 'increase_order', 'increase_plan', 'needed_sofwares', 'orders_list', 'payment_attempts', 'payment_delivery_attempts', 'payment_delivery_intents', 'payment_delivery_parts', 'payment_followup_attempts', 'payment_followup_intents', 'payment_message_refs', 'payment_transactions', 'pays', 'referral_awards', 'send_list', 'server_categories', 'server_config', 'server_info', 'server_plans', 'service_effects', 'service_mutations', 'service_operations', 'service_plan_changes', 'setting', 'users', 'wallet_adjustments', 'wallet_entries'}
         assert new==expected and not (new & RETIRED),(new-expected,expected-new)
-        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()")=='505'
-        assert sql('fresh_single',"SELECT COUNT(*) FROM (SELECT TABLE_NAME,INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() GROUP BY TABLE_NAME,INDEX_NAME) AS indexes")=='153'
-        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_TYPE='CHECK'")=='30'
+        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()")=='513'
+        assert sql('fresh_single',"SELECT COUNT(*) FROM (SELECT TABLE_NAME,INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() GROUP BY TABLE_NAME,INDEX_NAME) AS indexes")=='154'
+        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_TYPE='CHECK'")=='33'
         assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE()")=='28'
         checks.append('current_schema_structure_counts')
         checks.append('exact_current_table_set')
@@ -252,8 +252,10 @@ def main():
         assert sql(old_db,"SELECT id,hash_id,price,state,checkout_draft_context FROM pays WHERE id=81")==before_draft
         assert sql(old_db,"SELECT COUNT(*) FROM discount_redemptions")=='0'
         assert sql(old_db,"SELECT COUNT(*) FROM discount_allowance_adjustments")=='0'
+        sql(None,'CREATE DATABASE discount_reference CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
+        sql('discount_reference',subprocess.check_output(['git','show','a29efb2fecf6d5f46ad9b3d79996cab94e0478e1:database/current-schema.sql'],cwd=ROOT,text=True))
         for table in ('discounts','discount_redemptions','discount_allowance_adjustments'):
-            fresh=sql('fresh_single','SHOW CREATE TABLE '+table).split(' ENGINE=')[0]
+            fresh=sql('discount_reference','SHOW CREATE TABLE '+table).split(' ENGINE=')[0]
             migrated=sql(old_db,'SHOW CREATE TABLE '+table).split(' ENGINE=')[0]
             # Column ordering is not a contract; the operator addition is
             # appended after the existing last rule field.
@@ -321,7 +323,7 @@ def main():
         sql(upgrade,"INSERT INTO discounts(id,hash_id,type,amount,expire_date,expire_count,can_use,used_by) VALUES (90,'existing-code','percent',25,0,3,1,'[1001]')")
         old_rows=lambda:[sql(upgrade,q) for q in (
             "SELECT id,type,state,`offset`,HEX(title),HEX(text),HEX(text_html),target_group FROM send_list ORDER BY id",
-            "SELECT * FROM discounts ORDER BY id")]
+            "SELECT id,hash_id,type,amount,expire_date,expire_count,used_by,can_use,audience_type,audience_user_id,target_type,target_id,min_price,max_discount,is_active,archived_at,admin_state_token FROM discounts ORDER BY id")]
         before=old_rows()
         for stmt in promotion_statements():sql(upgrade,stmt)
         assert old_rows()==before

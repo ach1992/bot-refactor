@@ -300,13 +300,16 @@ function achbotAddonCurrentLocked(mysqli $db,array $pay,array $order,bool $match
     if (!is_string($snapshot) || strlen($snapshot)>4096) return false;
     try {$s=json_decode($snapshot,true,32,JSON_THROW_ON_ERROR);}
     catch(Throwable $error){return false;}
+    require_once __DIR__.'/../Finance/PromotionRules.php';
+    $draft=json_decode((string)($pay['checkout_draft_context']??''),true);
+    $originalPrice=achbotPromotionBasePrice(is_array($draft)?$draft:[],(int)$pay['price']);
     if (!is_array($s) || ($s['version']??null)!==1 ||
         ($s['kind']??null)!==$kind || ($s['offer_id']??null)!==$offerId ||
         ($s['order_id']??null)!==(int)$order['id'] ||
         ($s['server_id']??null)!==(int)$order['server_id'] ||
         ($s['remark']??null)!==($order['remark']??null) ||
         ($s['units']??null)!==$units ||
-        ($s['final_price']??null)!==(int)$pay['price'] ||
+        ($s['final_price']??null)!==$originalPrice ||
         !is_int($s['base_price']??null) ||
         !is_string($s['scope_hash']??null) ||
         ($s['provider']??null)!=='pasarguard' ||

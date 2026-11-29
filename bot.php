@@ -1639,6 +1639,7 @@ if(preg_match('/^wizwizdeleteserver([1-9][0-9]*)$/D',(string)$data,$match)){
 // Confirmed server deletion is handled exclusively by achbotHandleManagementFields()
 // at ingress. Never retain a broader legacy fallback that can bypass the
 // physical-account, payment and journal recovery admission checks.
+if ((require __DIR__ . '/src/Finance/Routes/PromotionAdministration.php') === null) return;
 if (($achbotV8Result = require __DIR__ . '/src/Finance/Routes/DiscountAdministration.php') === null) return;
 if($data == "managePanel" and (($from_id == $admin || $userInfo['isAdmin'] == true))){
 

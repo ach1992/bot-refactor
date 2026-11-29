@@ -109,6 +109,7 @@ function achbotPromotionUnitBonus(int $base,?array $effect,int $maxTotal): int {
  * Cross-dimensional add-ons require an actual combined Native grant
  * contract; never advertise one and silently drop it. */
 function achbotPromotionValidateRoutes(array $routes,?array $volume,?array $days): void {
+    foreach ($routes as $route) if (!is_string($route)) throw new InvalidArgumentException('promotion_routes');
     if (!array_is_list($routes) || !$routes || array_diff($routes,achbotPromotionRoutes()) ||
         count(array_unique($routes))!==count($routes))
         throw new InvalidArgumentException('promotion_routes');

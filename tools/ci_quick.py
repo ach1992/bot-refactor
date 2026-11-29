@@ -34,6 +34,7 @@ NATIVE_TESTS = (
     ("current_automatic_backup", "test_current_automatic_backup.py"),
     ("current_payment_readiness", "test_post_v9_payment_readiness.py"),
     ("current_sales_discount", "test_current_sales_discount.py"),
+    ("current_promotion_commerce", "test_current_promotion_commerce.py"),
     ("current_audience_promotions", "test_current_audience_promotions.py"),
     ("current_customer_routes", "test_current_customer_routes.py"),
     ("current_support", "test_current_support.py"),
@@ -161,6 +162,9 @@ REQUIRED_CURRENT_CASES = {
         "panel_terminal_cleanup_exact_actor_and_idle_truth",
     ),
     "wallet_first_service_execution": (
+        "campaign_bulk_native_entitlements_once_and_pinned_after_pause",
+        "campaign_manual_renewal_and_addons_native_units",
+        "campaign_auto_renewal_uses_same_funding_and_native_pipeline",
         'discount_terminal_report_before_first_send',
         'discount_report_funded_completion_delivery_same_message_retry',
         'discount_bulk_terminal_report',
@@ -335,6 +339,14 @@ REQUIRED_CURRENT_CASES = {
 
 # These suites expose single-scenario evidence rather than strict/off pairs.
 REQUIRED_SCENARIOS = {
+    "current_promotion_commerce": (
+        "actual_admin_group_builder_nested_conditions_and_permissions",
+        "actual_admin_campaign_draft_preview_explicit_enable_and_stale_editor",
+        "actual_checkout_stacked_coupon_campaign_one_funding_and_report",
+        "campaign_last_slot_concurrent_hold_and_pause_preserves_issued",
+        "campaign_priority_schedule_capacity_scope_and_no_silent_reprice",
+        "campaign_full_saving_zero_money_commercial_order",
+    ),
     "current_audience_promotions": (
         "individual_locked_and_set_selection_same_facts_and_keyset",
         "count_zero_window_unknown_and_registration_composition",

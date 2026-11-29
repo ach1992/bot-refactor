@@ -166,6 +166,11 @@ case 'exemption':
     eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php','achbotHandleChannelExemption')));
     achbotHandleChannelExemption($data,$text,$userInfo);
     break;
+case 'promotion_admin':
+    require $root.'/src/Finance/Routes/PromotionAdministration.php';break;
+case 'promotion_report':
+    require_once $root.'/src/Finance/PromotionReports.php';
+    $events[]=['report',achbotPromotionReport($connection,(int)$spec['rule'])];break;
 case 'discount_admin':
     require_once $root.'/settings/jdf.php';
     require_once $root.'/src/Finance/Discounts.php';
@@ -798,7 +803,7 @@ def main():
             c=callbacks(result)
             assert c.count('discount_codes')==1 and 'managePanel' not in c and 'discount_codes_archived' not in c,result
             active=callbacks(run('discount_admin',actor=9001,callback='discount_codes'))
-            assert active.count('managePanel')==1 and active.count('discount_codes_archived')==1,active
+            assert active.count('promoHome')==1 and active.count('discount_codes_archived')==1,active
             return c
         assert any(c.startswith('editDiscount') for c in archive_navigation())
         # Temporarily restore the fixture's archived rows in the transaction
