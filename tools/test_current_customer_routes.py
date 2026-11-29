@@ -1051,6 +1051,18 @@ def main():
                 assert latest(2001)[1:3]==[current,amount] and selector(2001,pid)==mid
                 assert sql(f"SELECT COUNT(*) FROM service_operations WHERE command_kind='checkout' AND command_ref='{pid}'")=='0'
         cases.append('discount_typed_definite_send_rejection_retains_actual_same_draft_recovery')
+        pid,_,h=applied(2001,'selector-fixture');mid=selector(2001,pid)
+        run('discount',callback='dsc_'+h,message_id=mid)
+        r=run('discount',text='selector-change',record_delete=True,
+            send_results=[{'ok':True,'result':{'chat':{'id':2001},'message_id':mid+1}},rejected('Too Many Requests',429)],
+            typed_publication_fault=True)
+        current=latest(2001)[1]
+        assert [e[0] for e in r['events']]==['send','send'] and selector(2001,pid)==mid,r
+        assert sql(f"SELECT COUNT(*) FROM payment_message_refs WHERE pay_row_id={pid} AND purpose='replace_wait'")=='0'
+        r=run('discount',callback='dsc_'+h,message_id=mid)
+        assert [e[0] for e in r['events']]==['alert','edit'] and 'pw_'+current in callbacks(r),r
+        assert latest(2001)[1:3]==[current,'50'] and selector(2001,pid)==mid
+        cases.append('discount_typed_rate_limit_preserves_actual_selector_without_immediate_transport')
 
         # Unknown ACK: old card remains usable, but old clicks including a
         # same-hash no-op never clear the replacement claim. The actual
@@ -1196,6 +1208,25 @@ def main():
             assert [e[0] for e in rr['events']]==['send','send','delete'] and active!=mid,rr
             assert_browser_projection(pid,active,current,50,browser(pid,current))
         cases.append('discount_browser_admission_overlaps_typed_selector_replacement')
+        # Browser can admit the new quote even if Telegram's replacement ACK
+        # was lost. The known original card must become its real status;
+        # a subsequently delivered replacement callback projects that same
+        # original admission and cannot reopen or delete it.
+        for code in ('selector-change','selector-fixture'):
+            pid,_,h=applied(2001,'selector-fixture');mid=selector(2001,pid)
+            run('discount',callback='dsc_'+h,message_id=mid)
+            r=run('discount',text=code,record_delete=True,
+                send_results=[{'ok':True,'result':{'chat':{'id':2001},'message_id':mid+1}},{'ok':True}],typed_publication_fault=True)
+            current=latest(2001)[1];price=int(latest(2001)[2])
+            assert [e[0] for e in r['events']]==['send','send'] and selector(2001,pid)==mid,r
+            assert sql(f"SELECT purpose FROM payment_message_refs WHERE pay_row_id={pid} AND message_id={mid}")=='replace_wait'
+            f=assert_browser_projection(pid,mid,current,price,browser(pid,current))
+            delivered=int(sql('SELECT MAX(message_id)+10000 FROM payment_message_refs WHERE chat_id=2001'))
+            r=run('discount',callback='dsc_'+current,message_id=delivered,record_delete=True)
+            assert r['user']['step']=='none' and not any(e[0] in ('send','delete') for e in r['events']),r
+            assert sql(f"SELECT purpose,COALESCE(retired_reason,'active') FROM payment_message_refs WHERE pay_row_id={pid} AND message_id={delivered}")=='status\tactive'
+            assert facts(pid)==f and sql(f"SELECT COUNT(*) FROM service_operations WHERE command_kind='checkout' AND command_ref='{pid}'")=='1'
+        cases.append('discount_browser_admission_after_typed_unknown_ack_preserves_original_projection')
         sql("UPDATE setting SET value='"+before_keys+"' WHERE type='PAYMENT_KEYS'")
         state(cartToCartState='on')
 
