@@ -113,7 +113,7 @@ PLAIN = re.compile(r"""\Anull\Z""", re.I)
 AUDITED = {
     "src/Finance/Routes/PromotionAdministration.php": (1, "4e3082702c2aaaa2156c5bd9c8d012245c96b240032bda2db18ddcf5fd252d9c"),
     'src/Finance/Routes/DiscountAdministration.php': (61, '274a166e314c50cb1e5f3a8c6c1e36421ebc4e1da07a19c92d5b5e1096ceb2dc'),
-    'src/Plans/Intervals.php': (13, '4191a9da5d5ed7c5cdce5714f770834c80f9ae4345ab3904a38e46fef015d81f'),
+    'src/Plans/Intervals.php': (14, 'a1528ab5ee4baf288c267ae862f7eb07e1af565af254313a52d32020d11338c2'),
     'src/Plans/Administration.php': (13, 'ca9721526e4152fd04ddca631db4c92f613a8bf620df73502a28ab41c4060007'),
     'src/Plans/AddonAdmin.php': (5, '77eb5d7a03d05ab9da955a61f38be342857f3d08f620ec7d0c07b6f1cac1bc22'),
     'src/Plans/Categories.php': (3, 'f5e5f232dab62ecb5bd39adf2a808bf03672d109e5d58f9a8eff2ab1b387f82e'),

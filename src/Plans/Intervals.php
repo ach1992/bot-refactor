@@ -194,11 +194,13 @@ function achbotIntervalWrite(mysqli $db,string $sql,string $types,array $params,
 
 function achbotIntervalWriteNotice(): void {
     global $cancelKey;
-    $notice=($GLOBALS['achbotIntervalWriteUncertain']??false)?
+    if (($GLOBALS['achbotIntervalWriteConflict']??false) && !($GLOBALS['achbotIntervalWriteUncertain']??false)) {
+        sendMessage(\achbotMessage('addon_scopes.duplicate_scope'),$cancelKey,'HTML');
+        return;
+    }
+    sendMessage(($GLOBALS['achbotIntervalWriteUncertain']??false)?
         \achbotMessage('admin_settings.management.review_required'):
-        (($GLOBALS['achbotIntervalWriteConflict']??false)?\achbotMessage('addon_scopes.duplicate_scope'):
-            \achbotMessage('admin_settings.management.management_stale'));
-    sendMessage($notice,$cancelKey,'HTML');
+        \achbotMessage('admin_settings.management.management_stale'),$cancelKey, 'HTML');
 }
 
 function achbotIntervalShow(mysqli $db,string $kind,?int $editMessageId=null): void {

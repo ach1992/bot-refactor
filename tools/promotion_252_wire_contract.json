@@ -37,9 +37,9 @@
     "src/Plans/Intervals.php": {
       "reason": "Owner-approved truthful duplicate-scope error; preserve other notices, keyboard, mode and write/uniqueness behavior.",
       "before_count": 16,
-      "after_count": 16,
+      "after_count": 17,
       "before_sha256": "5e1543464f5935144cfd20ccb150bee2dc5fb551cab80cebf42b2a196160301b",
-      "after_sha256": "42904599a706a4d325be48fb492c7b6542179ed2e8727c3e48b0ddd90ea30def"
+      "after_sha256": "fc34cbfcc745586f6047a604ed9cdbf7acf180668a791c4ef646ac30363d5401"
     },
     "src/Purchase/CheckoutPresentation.php": {
       "reason": "Owner-approved ACK-first typed coupon publication. Retain old card for exact edit fallback; ordinary edit-target replacement keeps its separate existing path. No extra temporary message.",
