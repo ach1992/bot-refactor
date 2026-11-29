@@ -77,10 +77,14 @@ Fallback does not mutate saved content, nor retroactively edit messages.
 ## Message ownership
 
 The transport renderer is not authority to delete history. Preserve all
-human-authored input and retained evidence, including issued invoices,
-receipts, subscription information, support conversations and reports.
-Once a customer receipt status is acknowledged, obsolete payment instructions
-are transient and can be retired without removing actual financial evidence.
+human-authored input and retained evidence, including original invoice facts,
+admitted receipts, subscription information, support conversations and reports.
+After committed explicit cancellation, or once a customer receipt status is
+acknowledged, exact obsolete bot-owned payment instructions can be retired
+without removing actual financial evidence. Old controls remain revoked even
+when Telegram refuses physical cleanup. Genuine original-payment review uses
+its separate notice and recovery path; see [payment checkout and message
+lifecycle](PAYMENT-UX-LIFECYCLE.md).
 Opening a case from staff evidence creates a separate workbench; navigation
 inside that workbench may edit it. Transient bot-owned navigation must be
 retired only by verified identity;

@@ -16,15 +16,20 @@ checkout/message projection and the merchant configuration workflow.
   confirmation and needs no monetary method or external invoice.
 - One manual checkout route handles all six payment subjects. Method selection
   uses pm_b_/pm_g_ and the shared crypto network selector; rs_ starts an
-  original receipt and rc_ cancels its current acknowledged prompt.
+  original receipt. Current rcg_ cancels the exact editor generation;
+  an installed rc_ requires its exact acknowledged current prompt.
   The subject/method come from the owned persisted invoice, not the callback.
-  The receipt step has a generation and exact bot prompt ID; validation
-  sends a new corrective reply below the human input and retires the
-  previous bot prompt only on exact acknowledgement of its replacement.
-  A concurrent changed step cannot authorize evidence.
-  Invoice Home (ph_) preserves the retained invoice. Draft cancellation
-  (dc_) retires a selector, not a financial claim. Hosted methods, including
-  renewal, use the same guarded URL directly.
+  The receipt step records generation, authenticated opening update/time,
+  and exact bot prompt ID when acknowledged. Validation sends a corrective
+  reply below the human input and retires the previous bot prompt only on
+  exact acknowledgement of its replacement. Delayed input or cancellation
+  cannot consume a newer generation; admission rechecks ownership under lock.
+  Explicit invoice Cancel (ph_) or cancellation of the active receipt editor
+  revokes its instructions/status controls, not original financial evidence.
+  A separate current-marker rv_ action permits genuine original-payment
+  review. Explicit draft Cancel (dc_) closes the entire unadmitted draft;
+  ordinary catalogue Back retires only its own selector view. Hosted methods,
+  including renewal, use the same guarded URL directly.
   Initial and status receipt actions share the admitted receipt type. The pinned invoice evidence
   profile, not later method settings, determines gift image versus API gift
   code input. Bank and crypto retain their own approved labels; closed
@@ -56,18 +61,31 @@ checkout/message projection and the merchant configuration workflow.
 ## Message ownership and recovery
 
 `payment_message_refs` is the shared payment projection registry, with an explicit
-semantic purpose (`selector`, `invoice`, `status`, `receipt`, `receipt_view`, `staff`) and exact
-owned chat/message identity. The existing payment session lease serializes
-message promotion, navigation retirement and projection. No database
-transaction is held across a Telegram edit. Selector retirement checks
-positive absence of original financial evidence and commits under the same
-original pay row lock as browser admission. Navigation does not cancel
-an external invoice or change the payment state.
+semantic purpose (selector, invoice, status, receipt, receipt_view, staff,
+cancelled, cancel_keys, recovery, recover_edit) and exact owned chat/message
+identity. The existing payment session lease serializes message promotion,
+navigation retirement, explicit cancellation and projection. No database
+transaction is held across a Telegram edit. Explicit draft cancellation
+checks positive absence of original financial evidence and commits closure
+under the same original pay row lock as browser admission. Ordinary navigation
+does not cancel an external invoice or change its payment state.
+
+Cancelled references remain revocation tombstones even after deletion. The
+projector retires exact obsolete bot-owned instructions or removes controls
+on retained history. A failed edit or delete does not undo committed
+cancellation. Inert controls may remain visible if Telegram refuses cleanup.
+The separate previous-payment review notice is not a shared Home screen.
+A known failed recovery edit remains a restart-safe exact target; ordinary
+Home or /start can rediscover an eligible missing notice after a failed or
+uncertain send. No blind Cron resend; current marker/update ownership
+prevents replay and preserves unrelated active editors.
 
 A Wallet top-up draft and its committed editor reference are written in the same
 transaction. Telegram delivery is a separate acknowledged fact. A fresh private
 menu action or matching old amount callback can recover that exact unissued draft
-without inserting a second one; the same update cannot retry an unknown send.
+without inserting a second one. Explicitly cancelled drafts cannot be
+recovered through old actions; a genuinely new checkout is required. The
+same update cannot retry an unknown send.
 The original exact prompt is retired only after a new selector is acknowledged.
 A completed editor is not a cancellation. A selector with no eligible payment
 method states that fact rather than inviting an impossible choice.
