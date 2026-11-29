@@ -49,9 +49,10 @@ function achbotAutomationDraftView(mysqli $db,int $actor,?int $message,int $id):
     if (!$job) throw new DomainException('automation_draft_stale');
     $r=achbotAutomationDraftRevision($job);$c=achbotAutomationDraftConfig($job);
     $rows=[];$body=achbotMessage('broadcast.auto.choose_mode');
+    $selected=$c===null?'now':($c['mode']==='condition'?'condition':($c['period_seconds']>0?'repeat':'once'));
     foreach (['now'=>achbotMessage('broadcast.auto.immediate'),'once'=>achbotMessage('broadcast.auto.once'),'repeat'=>achbotMessage('broadcast.auto.repeat'),
         'condition'=>achbotMessage('broadcast.auto.condition')] as $mode=>$label)
-        $rows[]=achbotBroadcastCleanupButton($label,'broadcastAutoMode_'.$mode.'_'.$id.'_'.$r);
+        $rows[]=achbotBroadcastCleanupButton(($mode===$selected?'✅ ':'').$label,'broadcastAutoMode_'.$mode.'_'.$id.'_'.$r);
     if ($c!==null) {
         $body=achbotAutomationSummary($job,$c,achbotBroadcastDraftSnapshot($job))."\n\n".$body;
         if ($c['mode']==='schedule') {
@@ -150,7 +151,8 @@ function achbotAdReportView(mysqli $db,int $actor,?int $message,int $id,string $
             'entry_rate'=>$rate($report['entry_rate']),'funded_rate'=>$rate($report['funded_rate']),
             'admitted'=>number_format($c['admitted']),'funded'=>number_format($c['funded']),
             'paid_orders'=>number_format($c['paid_operations']),'zero'=>number_format($c['zero_operations']),
-            'completed'=>number_format($c['completed']),'paid'=>number_format($c['paid']),
+            'completed'=>number_format($c['completed']),'unique_funded'=>number_format($c['unique_funded']),
+            'unique_completed'=>number_format($c['unique_completed']),'paid'=>number_format($c['paid']),
             'refund'=>number_format($c['refunded']),'net'=>number_format($c['net']),'unknown'=>number_format($c['unknown'])]);
         $body.="\n".achbotMessageHtml('broadcast.auto.tracking_on',['track'=>achbotAutomationDuration($report['windows']['track']),
             'attribute'=>achbotAutomationDuration($report['windows']['attribute'])]);

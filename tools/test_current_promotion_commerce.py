@@ -55,7 +55,7 @@ case 'promotion_domain':
     $old=achbotPromotionDraftPreview($db,$actor,$primary,$key,'apply',$now);
     $verify($old['count']===1,'typed_segment_count');
     $verify(achbotPromotionDraftRead($db,$primary,$primary,$key)===null,'typed_other_actor');
-    $verify(achbotPromotionDraftRead($connection,$primary,$primary,$key)===null,'typed_instance_isolation');
+    $verify(achbotPromotionDraftRead($connection,$actor,$primary,$key)===null,'typed_instance_isolation');
     $segment['title']='Typed segment reviewed';
     $tx(fn()=>achbotPromotionDraftWriteLocked($db,$actor,$primary,$key,$rev,$new,$segment));
     $denied(fn()=>$tx(fn()=>achbotPromotionDraftWriteLocked($db,$actor,$primary,$key,$rev,bin2hex(random_bytes(16)),$segment)),'promotion_draft_stale');
@@ -911,8 +911,22 @@ def main():
         r=auto(callback=f'broadcastAutoReview_{rule}');r=auto(callback=cb(r,'broadcastAutoResume_'))
         assert sql(f"SELECT state FROM broadcast_automations WHERE id={rule}")=='active'
         assert sql(f"SELECT COUNT(*) FROM send_list WHERE automation_id={rule}")=='0'
+        assert run('automation_slice',clock=int(saved['start_at']))['events'][0]==['slice',True]
+        occurrence=int(sql(f"SELECT id FROM send_list WHERE automation_id={rule}"))
+        r=auto(callback=f'broadcastAdReport_{occurrence}_r{rule}')
+        r=auto(callback=cb(r,'broadcastAutoStopAsk_'))
+        assert sql(f"SELECT state FROM send_list WHERE id={occurrence}")=='1'
+        stop=cb(r,'broadcastAutoStop_')
+        r=auto(callback=stop)
+        assert sql(f"SELECT state FROM send_list WHERE id={occurrence}")=='4'
+        assert sql(f"SELECT state FROM broadcast_automations WHERE id={rule}")=='active'
+        auto(callback=stop)
+        assert sql(f"SELECT state FROM send_list WHERE id={occurrence}")=='4'
+        cases.append('actual_stop_current_dispatch_preserves_automation_rule')
         r=auto(callback=f'broadcastAdReport_{job}_h0')
         assert 'فروش خالص: 0 تومان' in r['events'][-1][1],r
+        assert 'مشتریان یکتای تأمین مالی‌شده: 1' in r['events'][-1][1],r
+        assert 'مشتریان یکتای دارای سفارش تکمیل‌شده: 0' in r['events'][-1][1],r
         assert 'broadcastHistory_0' in buttons(r),r
         cases.append('actual_automation_draft_buttons_tehran_input_stale_confirm_pause_review_and_report')
         r=auto(callback=f'broadcastAutoRule_{rule}')

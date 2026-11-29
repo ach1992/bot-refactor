@@ -1810,16 +1810,18 @@ return [
 پیام‌های موفق دارای لینک معتبر: {ack}
 گیرندگان با ورود معتبر: {entry}
 نرخ ورود (از گیرندگان دارای لینک): {entry_rate}
-نرخ تأمین مالی (از گیرندگان واردشده): {funded_rate}
+نرخ مشتریان یکتای تأمین‌مالی‌شده (از گیرندگان واردشده): {funded_rate}
 سفارش‌های منتسب ثبت‌شده: {admitted}
-تأمین مالی‌شده: {funded}
+سفارش‌های تأمین مالی‌شده: {funded}
+مشتریان یکتای تأمین مالی‌شده: {unique_funded}
 دارای پرداخت: {paid_orders} | بدون هزینه: {zero}
 اجرای تکمیل‌شده: {completed}
+مشتریان یکتای دارای سفارش تکمیل‌شده: {unique_completed}
 مبلغ پرداخت: {paid} تومان
 بازپرداخت: {refund} تومان
 فروش خالص: {net} تومان
 شواهد مالی نامعلوم: {unknown}
-این آمار انتساب ثبت‌شده است، نه اثبات اثر علّی تبلیغ.','parameters'=>['ack','entry','entry_rate','funded_rate','admitted','funded','paid_orders','zero','completed','paid','refund','net','unknown']],
+این آمار انتساب ثبت‌شده است، نه اثبات اثر علّی تبلیغ.','parameters'=>['ack','entry','entry_rate','funded_rate','admitted','funded','paid_orders','zero','completed','unique_funded','unique_completed','paid','refund','net','unknown']],
         'auto.evidence_incomplete' => '⚠️ شواهد پیگیری کامل نیست؛ نرخ‌های نامعتبر نمایش داده نمی‌شوند.',
         'auto.preview_note' => 'عضویت و رضایت مشتریان در زمان هر نوبت دوباره بررسی می‌شود. نوبت‌های منقضی پس از وقفه بازپخش نمی‌شوند. تأیید این تنظیمات فقط برنامهٔ ارسال‌های آینده را ثبت می‌کند.',
         'auto.activate' => '✅ فعال‌سازی ارسال خودکار',
