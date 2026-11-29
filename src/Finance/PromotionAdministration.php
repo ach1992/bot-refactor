@@ -23,11 +23,13 @@ function achbotPromotionAdminDraft(?array $row,string $mode,int $now): array {
     if ($row!==null && ($row['rule_mode']!==$mode || $row['archived_at']!==null || $row['ended_at']!==null || ($mode==='campaign' && achbotPromotionAdminStatus($row,$now)==='ended')))
         throw new DomainException('promotion_editor_closed');
     $config=$row===null?['routes'=>['standard','custom','renew'],'stack'=>false]:achbotPromotionRuleConfig($row,$now);
+    $end=isset($row['ends_at'])?(int)$row['ends_at']:null;
+    if ($mode==='coupon' && (int)($row['expire_date']??0)>0) $end=$end===null?(int)$row['expire_date']:min($end,(int)$row['expire_date']);
     return ['id'=>$row===null?null:(int)$row['id'],'mode'=>$mode,'revision'=>$row===null?null:achbotPromotionRuleRevision($row),
         'title'=>(string)($row['title']??$row['hash_id']??''),'code'=>$mode==='coupon'?(string)($row['hash_id']??''):'','config'=>$config,
         'type'=>$row['type']??'amount','amount'=>(int)($row['amount']??0),
         'min'=>(int)($row['min_price']??0),'cap'=>(int)($row['max_discount']??0),
-        'start'=>(int)($row['starts_at']??$now),'end'=>isset($row['ends_at'])?(int)$row['ends_at']:null,
+        'start'=>(int)($row['starts_at']??$now),'end'=>$end,'schedule_changed'=>false,
         'priority'=>(int)($row['priority']??0),'remaining'=>(int)($row['expire_count']??-1),
         'original_remaining'=>(int)($row['expire_count']??-1),'remaining_changed'=>false,'limit'=>(int)($row['can_use']??-1),
         'audience_type'=>$row['audience_type']??'all','audience_user_id'=>(int)($row['audience_user_id']??0),
@@ -43,9 +45,28 @@ function achbotPromotionAdminValidationRow(array $draft,?array $current=null): a
     if ($mode==='coupon' && $current!==null) {
         if ($current['rule_mode']!=='coupon') throw new DomainException('promotion_editor_closed');
         foreach (['amount','min','cap'] as $key) achbotAudienceInt($draft[$key],0,2147483647);
+        foreach (['remaining','limit'] as $key) achbotAudienceInt($draft[$key],-1,2147483647);
         $row=$current;$row['rule_config']=$config;
         $row['type']=$draft['type'];$row['amount']=$draft['amount'];
         $row['min_price']=$draft['min'];$row['max_discount']=$draft['cap'];
+        $row['title']=trim($draft['title']);$row['can_use']=$draft['limit'];
+        if ($row['title']==='' || !mb_check_encoding($row['title'],'UTF-8') || mb_strlen($row['title'],'UTF-8')>255)
+            throw new InvalidArgumentException('promotion_title');
+        // Keep the original legacy restrictions unless the operator explicitly
+        // clears one in this draft. Modern scope is additive, never a silent
+        // replacement for legacy plan-server semantics.
+        foreach (['audience'=>['audience_type','audience_user_id'],'target'=>['target_type','target_id']] as [$type,$identity]) {
+            if (($draft[$type]??null)===($current[$type]??null) &&
+                (int)($draft[$identity]??0)===(int)($current[$identity]??0)) continue;
+            if (($draft[$type]??null)==='all' && (int)($draft[$identity]??0)===0) {$row[$type]='all';$row[$identity]=null;}
+            else throw new DomainException('promotion_original_scope');
+        }
+        if (!empty($draft['schedule_changed'])) {
+            achbotAudienceInt($draft['start']);
+            if ($draft['end']!==null && (!is_int($draft['end']) || $draft['end']<=$draft['start']))
+                throw new InvalidArgumentException('promotion_schedule');
+            $row['expire_date']=0;$row['starts_at']=$draft['start'];$row['ends_at']=$draft['end'];
+        }
         return $row;
     }
     $title=trim($draft['title']);
@@ -137,8 +158,13 @@ function achbotPromotionAdminSaveLocked(mysqli $db,int $actor,int $primary,array
                 $candidate['can_use'],$candidate['starts_at'],$candidate['ends_at'],$candidate['priority'],$revision]);
         $id=(int)$db->insert_id;
     } elseif ($mode==='coupon') {
-        $q=achbotProviderStatement($db,"UPDATE discounts SET rule_config=?,type=?,amount=?,min_price=?,max_discount=?,admin_state_token=? WHERE id=? AND rule_mode='coupon'",
-            'ssiiisi',[$candidate['rule_config'],$candidate['type'],$candidate['amount'],$candidate['min_price'],$candidate['max_discount'],$revision,$id]);
+        $remaining=achbotPromotionAdminRemainingLocked($db,$current,$draft,$actor,$source,$input);
+        $q=achbotProviderStatement($db,"UPDATE discounts SET title=?,rule_config=?,type=?,amount=?,min_price=?,max_discount=?,
+            expire_count=?,can_use=?,expire_date=?,starts_at=?,ends_at=?,audience_type=?,audience_user_id=?,target_type=?,target_id=?,admin_state_token=?
+            WHERE id=? AND rule_mode='coupon'",'sssiiiiiiiisisisi',[
+            $candidate['title'],$candidate['rule_config'],$candidate['type'],$candidate['amount'],$candidate['min_price'],$candidate['max_discount'],
+            $remaining,$candidate['can_use'],$candidate['expire_date'],$candidate['starts_at'],$candidate['ends_at'],
+            $candidate['audience_type'],$candidate['audience_user_id'],$candidate['target_type'],$candidate['target_id'],$revision,$id]);
     } else {
         $remaining=achbotPromotionAdminRemainingLocked($db,$current,$draft,$actor,$source,$input);
         $q=achbotProviderStatement($db,"UPDATE discounts SET title=?,rule_config=?,type=?,amount=?,min_price=?,max_discount=?,

@@ -26,6 +26,10 @@ function locked(mysqli $db,callable $action): mixed {
 try {
     $out=match($spec['op']) {
         'draft_preview'=>achbotBroadcastPreviewDraft($db,$actor,$primary,$id,'marketing'),
+        'save_draft'=>locked($db,function() use($db,$actor,$primary,$id,$spec) {
+            $job=achbotAutomationReadDraft($db,$id,true);
+            achbotAutomationSaveDraftLocked($db,$actor,$primary,$id,achbotAutomationDraftRevision($job),$spec['config']);return true;
+        }),
         'preview'=>achbotAutomationPreview($db,$actor,$primary,$id,$spec['config'],$now),
         'confirm'=>achbotAutomationConfirm($db,$actor,$primary,$id,$spec['config'],$spec['token'],$now),
         'immediate'=>achbotBroadcastConfirmDraft($db,$actor,$primary,$id,$spec['token']),
@@ -33,6 +37,7 @@ try {
         'state'=>locked($db,function() use($db,$actor,$primary,$id,$spec,$now) {
             achbotAutomationStateLocked($db,$actor,$primary,$id,$spec['revision'],$spec['action'],$now);return true;
         }),
+        'cancel'=>locked($db,fn()=>achbotBroadcastCancelLocked($db,$actor,$primary,$id)),
         'dispatch_authorized'=>achbotBroadcastDispatchAuthorized($db,achbotProviderRow($db,'SELECT * FROM send_list WHERE id=?','i',[$id]),$primary),
         'cleanup_preview'=>achbotBroadcastCleanupPreview($db,$actor,$primary,2,'j'.$id),
         'cleanup_confirm'=>achbotBroadcastCleanupConfirm($db,$actor,$primary,2,'j'.$id,$spec['token']),
@@ -104,6 +109,16 @@ def main():
         assert call('slice',now=t+120) is False
         assert sql(f'SELECT state FROM broadcast_automations WHERE id={i}')=='finished'
         cases.append('once_exact_preview_owner_concurrency_and_restart')
+        j,p=draft();c=config(start=t+60)
+        assert call('save_draft',id=j,config=c) is True
+        reviewed=call('draft_preview',id=j)
+        assert reviewed['scheduled'] and call('immediate',id=j,token=reviewed['token'])=='stale'
+        assert call('save_draft',id=j,config=None) is True
+        fresh=call('draft_preview',id=j)
+        assert not fresh['scheduled'] and call('immediate',id=j,token=reviewed['token'])=='stale'
+        assert call('immediate',id=j,token=fresh['token'])=='confirmed'
+        assert sql(f'SELECT state FROM send_list WHERE id={j}')=='1'
+        cases.append('explicit_delivery_mode_prevents_immediate_confirmation_of_scheduled_draft')
         # Latest recurring slot, no accumulated missed dispatches.
         i,_=add(config(start=t+100,period=100,grace=15))
         assert call('slice',now=t+415) is True
@@ -169,6 +184,26 @@ def main():
         assert call('slice',now=t+2100) is True and not ids(i)
         assert sql(f'SELECT state FROM broadcast_automations WHERE id={i}')=='review'
         cases.append('direct_policy_change_requires_fresh_approval')
+        i,_=add(config(start=t+2200,period=100))
+        assert call('slice',now=t+2200) is True
+        j=ids(i)[0];old=revision(i)
+        assert 'error' in call('state',actor=1001,id=i,revision=old,action='end')
+        assert 'error' in transition(i,'archive')
+        assert transition(i,'end') is True
+        assert sql(f'SELECT CONCAT(state,":",next_due IS NULL) FROM broadcast_automations WHERE id={i}')=='ended:1'
+        assert sql(f'SELECT state FROM send_list WHERE id={j}')=='1'
+        assert 'error' in call('state',id=i,revision=old,action='pause')
+        assert 'error' in transition(i,'resume')
+        assert call('cancel',id=j,actor=1001).get('error')=='broadcast_cancel_denied'
+        assert call('cancel',id=j) is True
+        assert call('cancel',id=j) is False
+        assert recipients(j)=='1001'
+        assert transition(i,'archive') is True
+        assert sql(f'SELECT state FROM broadcast_automations WHERE id={i}')=='archived'
+        assert call('slice',now=t+2300) is False and ids(i)==[j]
+        assert 'error' in transition(i,'resume')
+        cases.append('permanent_end_archive_and_independent_current_dispatch_stop')
+
     result=dict(status='PASS',complete=True,cases=len(cases),scenarios=cases,external_requests=0)
     if args.report:args.report.write_text(json.dumps(result,indent=2)+'\n')
     print(json.dumps(result,ensure_ascii=False))

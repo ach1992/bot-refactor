@@ -102,16 +102,6 @@ if (preg_match('/^broadcastSegments_([0-9]+)$/D',(string)$data,$m) &&
     return;
 }
 
-if(preg_match('/^cancelBroadcast(\d+)/', $data, $m) && ($from_id == $admin || $userInfo['isAdmin'] == true)){
-    $id = (int)$m[1];
-
-    $stmt = $connection->prepare("UPDATE `send_list` SET `state` = 4 WHERE `id` = ? AND `state` IN (1,2)");
-    $stmt->bind_param("i", $id);
-    $stmt->execute();
-    $stmt->close();
-    editText($message_id,achbotBroadcastStateText($connection,$id),getMainKeys());
-}
-
 if(preg_match('/^chooseSendGroup_(all|has|none|agents|seg_[1-9][0-9]*)$/D', $data, $match) && ($from_id == $admin || $userInfo['isAdmin'] == true)){
     $group = $match[1];
     if (!achbotBroadcastOpenEditor($connection,(int)$from_id,(int)$admin,$userInfo,"s2a_title_$group",$update)) return;
@@ -205,6 +195,10 @@ function achbotBroadcastShowPreview(int $id,array $preview): void {
                 achbotMessageHtml('broadcast.auto.tracking_on',['track'=>achbotAutomationDuration($preview['tracking_seconds']),
                     'attribute'=>achbotAutomationDuration($preview['attribution_seconds'])])));
         array_splice($keys,1,0,[[['text'=>achbotMessage('broadcast.auto.delivery_settings'),'callback_data'=>'broadcastAutoDraft_'.$id]]]);
+    }
+    if ($preview['scheduled']??false) {
+        array_shift($keys);
+        $body.="\n\n".achbotMessage('broadcast.auto.scheduled_review');
     }
     $keys[]=[['text'=>achbotMessage('broadcast.routes.broadcast_start.button.5734fc6a07'),'callback_data'=>'noDontSend2all'.$id]];
     sendMessage($body,json_encode(['inline_keyboard'=>$keys]),'HTML');

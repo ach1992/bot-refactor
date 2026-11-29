@@ -137,7 +137,11 @@ authentic funds/evidence or treating a migrated PasarGuard account as retired.
   mutation and one original financial operation. Ratios apply only to
   original purchased units. Business drafts persist independently of
   Telegram navigation; explicit revision-bound preview/confirmation applies
-  them through the existing rule and segment owners. Free trials, top-ups and noncommercial
+  them through the existing rule and segment owners. All newly opened
+  coupon edits use staged confirmation, preserving legacy scope and
+  expiry unless explicitly changed; quota changes use the allowance
+  journal. Named report filters project the original financial facts.
+  Free trials, top-ups and noncommercial
   provisioning are not campaign sales. A campaign cannot activate a
   broadcast. See [sales promotion administration](post-v9/SALES-PROMOTIONS.md).
 - Customer audience facts are shared by coupon, payment-method and broadcast
@@ -185,7 +189,10 @@ authentic funds/evidence or treating a migrated PasarGuard account as retired.
   Tehran input resolves to UTC; missed schedules admit only the latest
   occurrence within grace. Rule identity, next due, occurrence and
   recipient episode checkpoints commit atomically, and pause stops
-  future admission without cancelling existing jobs. Optional text/photo
+  future admission without cancelling existing jobs. Permanent end/archive
+  are distinct from stopping one admitted dispatch; a scheduled draft
+  cannot be confirmed as immediate without explicitly switching mode.
+  Optional text/photo
   CTA tracking binds an opaque token hash to an exact acknowledged
   recipient; authenticated entry is not a service entitlement. At most
   one valid advertising touch is sealed at first original checkout

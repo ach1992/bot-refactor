@@ -850,7 +850,35 @@ def main():
         assert [e['uid'] for e in events()]==expected_users
         completed(405)
         cases.append('actual_batch_boundary_resumes_all_405_recipients_once')
+        # Optional recipient-specific CTA, only positive exact ACK commits a token.
+        for mode,expected_ack in [('normal',3),('wrong_recipient_ack',2),('unknown',2),('all_rejected',0)]:
+            seed()
+            sql("UPDATE users SET marketing_consent=0 WHERE userid NOT IN (1001,9001,9002); UPDATE send_list SET state=0,delivery_purpose='marketing',tracking_seconds=604800,attribution_seconds=604800 WHERE id=8")
+            p=admit(op='domain_preview',id=8,purpose='marketing')
+            assert p['count']==3 and p['trackable'] and p['tracking_seconds']==604800,p
+            assert admit(op='domain_confirm',id=8,token=p['token'])=='confirmed'
+            log=run(mode)+run('normal')
+            rows=events()
+            assert len(rows)==3,rows
+            tokens={}
+            for e in rows:
+                key=e['payload']['reply_markup']
+                if isinstance(key,str):key=json.loads(key)
+                url=next(b['url'] for row in key['inline_keyboard'] for b in row if 'buy_ad_' in b.get('url',''))
+                token=url.split('buy_ad_',1)[1]
+                assert len(token)==32
+                tokens[e['uid']]=hashlib.sha256(token.encode()).hexdigest()
+            assert len(set(tokens.values()))==3
+            evidence=sql("SELECT CONCAT(userid,':',token_sha256) FROM broadcast_ad_entries WHERE broadcast_id=8 ORDER BY userid").splitlines()
+            assert len(evidence)==expected_ack,(mode,evidence,log,outcomes())
+            for item in evidence:
+                uid,token=item.split(':')
+                assert tokens[int(uid)]==token
+            completed(expected_ack)
+            cases.append('tracked_cta_hash_only_after_positive_ack_'+mode)
+
         # Exercise real unsigned identity boundaries, not audience size.
+        # Keep these last: explicit UINT64_MAX exhausts AUTO_INCREMENT.
         # Explicit IDs let this fixture reach the actual schema maximum
         # without allocating billions of unrelated messages.
         def exact_claims(expected_ids,job=18,start=0):
@@ -936,32 +964,6 @@ def main():
             assert len(events())==1 and events()[0]['method']=='sendMessage'
             assert 'پردازش:18446744073709551615' in events()[0]['payload']['text'],events()
         cases.append('message_action_unsigned_progress_routes_preserve_exact_identity')
-        # Optional recipient-specific CTA, only positive exact ACK commits a token.
-        for mode,expected_ack in [('normal',3),('wrong_recipient_ack',2),('unknown',2),('all_rejected',0)]:
-            seed()
-            sql("UPDATE users SET marketing_consent=0 WHERE userid NOT IN (1001,9001,9002); UPDATE send_list SET state=0,delivery_purpose='marketing',tracking_seconds=604800,attribution_seconds=604800 WHERE id=8")
-            p=admit(op='domain_preview',id=8,purpose='marketing')
-            assert p['count']==3 and p['trackable'] and p['tracking_seconds']==604800,p
-            assert admit(op='domain_confirm',id=8,token=p['token'])=='confirmed'
-            run(mode);run('normal')
-            rows=events()
-            assert len(rows)==3,rows
-            tokens={}
-            for e in rows:
-                key=e['payload']['reply_markup']
-                if isinstance(key,str):key=json.loads(key)
-                url=next(b['url'] for row in key['inline_keyboard'] for b in row if 'buy_ad_' in b.get('url',''))
-                token=url.split('buy_ad_',1)[1]
-                assert len(token)==32
-                tokens[e['uid']]=hashlib.sha256(token.encode()).hexdigest()
-            assert len(set(tokens.values()))==3
-            evidence=sql("SELECT CONCAT(userid,':',token_sha256) FROM broadcast_ad_entries WHERE broadcast_id=8 ORDER BY userid").splitlines()
-            assert len(evidence)==expected_ack,evidence
-            for item in evidence:
-                uid,token=item.split(':')
-                assert tokens[int(uid)]==token
-            completed(expected_ack)
-            cases.append('tracked_cta_hash_only_after_positive_ack_'+mode)
 
     result={'complete':True,'cases':len(cases),'scenarios':cases,'network_requests':0,'production_mutations':0,'source_real_php':True}
     if args.report: args.report.write_text(json.dumps(result, indent=2)+'\n')

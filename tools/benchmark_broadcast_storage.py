@@ -21,20 +21,39 @@ declare(strict_types=1);
 $root=$argv[1];$db=new mysqli('localhost','root','',$argv[3],0,$argv[2]);
 $db->set_charset('utf8mb4');
 require_once $root.'/src/Admin/Access.php';
-require_once $root.'/src/Broadcast/Storage.php';
-$n=(int)$argv[4];$samples=[];
+require_once $root.'/src/Broadcast/Automation.php';
+require_once $root.'/src/Broadcast/AdvertisingReports.php';
+$n=(int)$argv[4];$samples=[];$tracked=($argv[5]??'')==='tracked';$clock=time();$rule=null;
 function timed(callable $fn): array {
     $start=hrtime(true);$v=$fn();
     return ['ms'=>(hrtime(true)-$start)/1e6,'value'=>$v];
 }
+if ($tracked) {
+    achbotBroadcastQuery($db,"INSERT INTO send_list(type,title,text,text_html,state,target_group,delivery_purpose,tracking_seconds,attribution_seconds)
+        VALUES ('text','Synthetic automation','Synthetic','Synthetic',0,'all','marketing',604800,604800)");
+    $template=(int)$db->insert_id;
+    if (!achbotBroadcastPreviewDraft($db,9001,9001,$template)) throw new RuntimeException('template preview');
+    $config=['mode'=>'condition','start_at'=>$clock,'period_seconds'=>0,'grace_seconds'=>0,'cooldown_seconds'=>60];
+    $approval=timed(fn()=>achbotAutomationPreview($db,9001,9001,$template,$config,$clock));
+    $rule=achbotAutomationConfirm($db,9001,9001,$template,$config,$approval['value']['token'],$clock);
+}
 for ($i=0;$i<$n;$i++) {
-    achbotBroadcastQuery($db,"INSERT INTO send_list(type,title,text,text_html,state,target_group)
-        VALUES ('text','Synthetic benchmark','Synthetic','Synthetic',0,'all')");
-    $id=(int)$db->insert_id;
-    $p=timed(fn()=>achbotBroadcastPreviewDraft($db,9001,9001,$id));
-    if (!$p['value']) throw new RuntimeException('preview failed');
-    $c=timed(fn()=>achbotBroadcastConfirmDraft($db,9001,9001,$id,$p['value']['token']));
-    if ($c['value']!=='confirmed') throw new RuntimeException('confirm failed');
+    if ($tracked) {
+        $p=$approval;
+        $c=timed(fn()=>achbotAutomationSlice($db,9001,$clock+$i*60));
+        if (!$c['value']) throw new RuntimeException('automation occurrence failed');
+        $id=(int)achbotProviderRow($db,'SELECT id FROM send_list WHERE automation_id=? AND occurrence_at=?','ii',[$rule,$clock+$i*60])['id'];
+        $recipients=$p['value']['count'];
+    } else {
+        achbotBroadcastQuery($db,"INSERT INTO send_list(type,title,text,text_html,state,target_group)
+            VALUES ('text','Synthetic benchmark','Synthetic','Synthetic',0,'all')");
+        $id=(int)$db->insert_id;
+        $p=timed(fn()=>achbotBroadcastPreviewDraft($db,9001,9001,$id));
+        if (!$p['value']) throw new RuntimeException('preview failed');
+        $c=timed(fn()=>achbotBroadcastConfirmDraft($db,9001,9001,$id,$p['value']['token']));
+        if ($c['value']!=='confirmed') throw new RuntimeException('confirm failed');
+        $recipients=$p['value']['count'];
+    }
     // Mixed synthetic historical outcomes, written set-wise solely to
     // seed volume. Actual dispatch transactions are measured separately.
     achbotBroadcastQuery($db,"INSERT INTO bc_messages(broadcast_id,userid,message_id)
@@ -43,13 +62,22 @@ for ($i=0;$i<$n;$i++) {
     achbotBroadcastQuery($db,"UPDATE broadcast_recipients SET delivery_state=IF(MOD(user_row_id,10)<8,'acknowledged','unknown'),
         attempted_at=UTC_TIMESTAMP(6),resolved_at=UTC_TIMESTAMP(6) WHERE broadcast_id=?",[$id]);
     achbotBroadcastQuery($db,'UPDATE send_list SET state=3 WHERE id=?',[$id]);
-    $r=timed(fn()=>achbotBroadcastOutcomeCounts($db,$id));
-    if ($r['value']['total']!==$p['value']['count']) throw new RuntimeException('cohort drift');
-    $samples[]=['id'=>$id,'preview_ms'=>$p['ms'],'freeze_ms'=>$c['ms'],'report_ms'=>$r['ms'],'recipients'=>$p['value']['count']];
+    if ($tracked) {
+        // Synthetic ACK/touch rows for volume only, not simulated real conversions.
+        // Token hashes are unique deterministic fixture values; no real delivery.
+        achbotBroadcastQuery($db,"INSERT INTO broadcast_ad_entries(broadcast_id,user_row_id,userid,token_sha256,ack_at,track_until,last_touch_at,last_message_id,touch_until)
+            SELECT broadcast_id,user_row_id,userid,SHA2(CONCAT('fixture:',broadcast_id,':',user_row_id),256),?,?+604800,
+            IF(MOD(user_row_id,5)=0,?+1,NULL),IF(MOD(user_row_id,5)=0,user_row_id+20000,NULL),IF(MOD(user_row_id,5)=0,?+604801,NULL)
+            FROM broadcast_recipients WHERE broadcast_id=? AND delivery_state='acknowledged'",[$clock,$clock,$clock,$clock,$id]);
+    }
+    $r=timed(fn()=>achbotAdReport($db,$id));
+    if ($r['value']['outcome']['total']!==$recipients || ($tracked && !$r['value']['evidence_complete'])) throw new RuntimeException('cohort drift');
+    $samples[]=['id'=>$id,'preview_ms'=>$p['ms'],'freeze_ms'=>$c['ms'],'report_ms'=>$r['ms'],'recipients'=>$recipients];
 }
 achbotBroadcastQuery($db,"INSERT INTO send_list(type,title,text,text_html,state,target_group)
     VALUES ('text','Synthetic active','Synthetic','Synthetic',0,'all')");
 $id=(int)$db->insert_id;
+if ($tracked) achbotBroadcastQuery($db,"UPDATE send_list SET delivery_purpose='marketing',tracking_seconds=604800,attribution_seconds=604800 WHERE id=?",[$id]);
 $p=achbotBroadcastPreviewDraft($db,9001,9001,$id);
 if (!$p || achbotBroadcastConfirmDraft($db,9001,9001,$id,$p['token'])!=='confirmed')
     throw new RuntimeException('active confirm failed');
@@ -64,11 +92,11 @@ foreach ($select['value'] as $row) {
     $c=timed(fn()=>achbotBroadcastClaimRecipient($db,$job,$offset,$rowId,$uid));
     if (!$c['value']) throw new RuntimeException('claim failed');
     $offset=$rowId;
-    $r=timed(fn()=>achbotBroadcastResolveRecipient($db,(int)$job['id'],$rowId,$uid,'acknowledged',null,$rowId+10000));
+    $r=timed(fn()=>achbotBroadcastResolveRecipient($db,(int)$job['id'],$rowId,$uid,'acknowledged',null,$rowId+10000,0,$tracked?bin2hex(random_bytes(16)):null));
     $times[]=$c['ms']+$r['ms'];
 }
 echo json_encode(['historical'=>$samples,'batch_select_ms'=>$select['ms'],'claim_ack_ms'=>$times,
-    'active_id'=>$id,'active'=>achbotBroadcastOutcomeCounts($db,$id)],JSON_THROW_ON_ERROR);
+    'active_id'=>$id,'active'=>achbotBroadcastOutcomeCounts($db,$id),'automation_id'=>$rule],JSON_THROW_ON_ERROR);
 '''
 
 CLEANUP_DRIVER = r"""<?php
@@ -76,10 +104,11 @@ declare(strict_types=1);
 $root=$argv[1];$db=new mysqli('localhost','root','',$argv[3],0,$argv[2]);
 $db->set_charset('utf8mb4');
 require_once $root.'/src/Broadcast/HistoryCleanup.php';
+require_once $root.'/src/Broadcast/AdvertisingReports.php';
 $mode=(int)$argv[4];$scope='d'.(new DateTimeImmutable('tomorrow',new DateTimeZone('Asia/Tehran')))->format('Ymd');
 $reports=[];
 $rows=achbotBroadcastQuery($db,'SELECT id FROM send_list WHERE state=3 ORDER BY id');
-foreach ($rows as $row) $reports[(int)$row['id']]=achbotBroadcastOutcomeCounts($db,(int)$row['id']);
+foreach ($rows as $row) $reports[(int)$row['id']]=achbotAdReport($db,(int)$row['id']);
 $rows->free();
 $start=hrtime(true);$p=achbotBroadcastCleanupPreview($db,9001,9001,$mode,$scope);
 $preview=(hrtime(true)-$start)/1e6;
@@ -97,7 +126,7 @@ $seconds=(hrtime(true)-$start)/1e9;
 $reportTimes=[];
 foreach ($reports as $id=>$original) {
     $t=hrtime(true);
-    if (achbotBroadcastOutcomeCounts($db,$id)!==$original) throw new RuntimeException('cleanup report drift');
+    if (achbotAdReport($db,$id)!==$original) throw new RuntimeException('cleanup report drift');
     $reportTimes[]=(hrtime(true)-$t)/1e6;
     $status=achbotBroadcastCleanupStatus($db,$id);
     if ($status['state']!=='done') throw new RuntimeException('cleanup not complete');
@@ -112,6 +141,7 @@ def main():
     p.add_argument('--run-disposable',action='store_true',required=True)
     p.add_argument('--users',type=int,default=50000)
     p.add_argument('--jobs',type=int,default=10)
+    p.add_argument('--tracked-automation',action='store_true',help='measure real conditional admission and retained synthetic ACK/touch evidence')
     p.add_argument('--cleanup',action='store_true',help='also measure both explicit cleanup modes and verify restored final state')
     p.add_argument('--report',type=Path)
     args=p.parse_args()
@@ -129,11 +159,11 @@ def main():
         # from installed membership; this database is fixture-owned.
         sql("UPDATE users SET marketing_consent=1,marketing_revision=1,marketing_changed_at=UTC_TIMESTAMP(6)")
         driver=w/'benchmark.php';driver.write_text(DRIVER)
-        result=command(['php',str(driver),str(ROOT),str(w/'mysql.sock'),DB,str(args.jobs)],capture_output=True,text=True)
+        result=command(['php',str(driver),str(ROOT),str(w/'mysql.sock'),DB,str(args.jobs),'tracked' if args.tracked_automation else 'manual'],capture_output=True,text=True)
         report=json.loads(result.stdout)
         assert len(report['claim_ack_ms'])==400
         assert report['active']['counts']['acknowledged']==400
-        tables=['users','send_list','broadcast_recipients','bc_messages','broadcast_history_cleanup']
+        tables=['users','send_list','broadcast_recipients','bc_messages','broadcast_history_cleanup','broadcast_automations','broadcast_automation_members','broadcast_ad_entries','broadcast_ad_attributions']
         def snapshot():
             rows={}
             for table in tables:
@@ -180,7 +210,7 @@ def main():
             v=sorted(values)
             return {'min':round(v[0],3),'median':round(statistics.median(v),3),'p95':round(v[(len(v)*95+99)//100-1],3),'max':round(v[-1],3)}
         out={'complete':True,'status':'PASS','mariadb':sql('SELECT VERSION()'),'synthetic_users':args.users+3,
-             'historical_jobs':args.jobs,'recipient_rows':expected,'tables':rows,
+             'historical_jobs':args.jobs,'tracked_automation':args.tracked_automation,'recipient_rows':expected,'tables':rows,
              'timings_ms':{k:metric([h[k] for h in report['historical']]) for k in ['preview_ms','freeze_ms','report_ms']},
              'batch_select_ms':round(report['batch_select_ms'],3),'claim_and_ack_ms':metric(report['claim_ack_ms']),
              'backup':initial_backup,
@@ -194,6 +224,10 @@ def main():
             active_before=[sql(f'SELECT COUNT(*) FROM {table} WHERE broadcast_id={active_id}')
                 for table in ['broadcast_recipients','bc_messages']]
             unknown_before=int(sql("SELECT COUNT(*) FROM broadcast_recipients WHERE delivery_state='unknown'"))
+            retained={table:sql('CHECKSUM TABLE '+table).split('\t')[-1] for table in ['broadcast_automations','broadcast_automation_members','broadcast_ad_entries','broadcast_ad_attributions']}
+            if args.tracked_automation:
+                assert rows['broadcast_automation_members']['rows']==args.users+3
+                assert rows['broadcast_ad_entries']['rows']>400
             before_rows=rows
             for mode,label in [(1,'smart'),(2,'deep')]:
                 p=command(['php',str(cleanup_driver),str(ROOT),str(w/'mysql.sock'),DB,str(mode)],capture_output=True,text=True)
@@ -204,6 +238,7 @@ def main():
                 assert int(sql("SELECT COUNT(*) FROM broadcast_recipients WHERE delivery_state='unknown'"))==unknown_before
                 assert [sql(f'SELECT COUNT(*) FROM {table} WHERE broadcast_id={active_id}')
                     for table in ['broadcast_recipients','bc_messages']]==active_before
+                assert all(sql('CHECKSUM TABLE '+table).split('\t')[-1]==checksum for table,checksum in retained.items())
                 r['transaction_ms']=metric(r['transaction_ms'])
                 r['report_ms']=metric(r['report_ms'])
                 r['tables']=after_rows
@@ -213,6 +248,7 @@ def main():
             out['cleanup']=results
             out['protected_unknown_rows']=unknown_before
             out['active_unchanged']=True
+            out['automation_and_attribution_evidence_unchanged']=True
         text=json.dumps(out,ensure_ascii=False,indent=2)
         if args.report:args.report.write_text(text+'\n')
         print(text)

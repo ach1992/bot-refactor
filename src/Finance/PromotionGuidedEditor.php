@@ -11,7 +11,7 @@ function achbotPromoGuideSections(array $d): array {
     $sections=[
         'identity'=>[achbotMessage('payment.promotions.guide_identity'),['title','code','publictitle','publicdescription']],
         'benefit'=>[achbotMessage('payment.promotions.guide_benefits'),['money','volume','days','min','cap']],
-        'scope'=>[achbotMessage('payment.promotions.guide_scope'),['routes','servers','categories','plans','segments','audience','definition']],
+        'scope'=>[achbotMessage('payment.promotions.guide_scope'),['routes','servers','categories','plans','segments','audience','definition','legacyaudience','legacytarget']],
         'schedule'=>[achbotMessage('payment.promotions.guide_schedule'),['start','end']],
         'limits'=>[achbotMessage('payment.promotions.guide_limits'),['remaining','limit','priority','stack']]
     ];
@@ -49,8 +49,9 @@ function achbotPromoGuideScopeSet(array &$d,string $field,?array $ids): void {
         if (empty($d['config']['scope'])) unset($d['config']['scope']);
     }
 }
-function achbotPromoGuideList(mysqli $db,string $field,int $after,string $query,?array $only): array {
+function achbotPromoGuideList(mysqli $db,string $field,int $after,string $query,?array $only,bool $historical=false): array {
     [$table,$id,$name,$where]=achbotPromoGuideListSpec($field);
+    if ($historical && $field!=='users') $where='1=1';
     $types='i';$args=[$after];$where.=" AND $id>?";
     if ($query!=='') {
         $where.=" AND $name LIKE ? ESCAPE '!'";
@@ -71,10 +72,21 @@ function achbotPromoGuideScopeName(mysqli $db,string $field,?array $ids): string
     $q=achbotProviderStatement($db,"SELECT $name AS label FROM $table WHERE $id IN (".implode(',',array_fill(0,count($ids),'?')).") AND ($where) ORDER BY $id LIMIT 4",
         str_repeat('i',count($ids)),$ids);
     $r=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
-    return achbotMessage('payment.promotions.guide_selected_count',['count'=>count($ids)]).($r?': '.implode(achbotMessage('payment.promotions.guide_separator'),array_column($r,'label')):'');
+    return achbotMessage('payment.promotions.guide_selected_count',['count'=>count($ids)]).($r?': '.implode(achbotMessage('payment.promotions.guide_separator'),array_column($r,'label')):': '.achbotMessage('payment.promotions.missing_target'));
 }
 function achbotPromoGuideValue(mysqli $db,array $d,string $f): string {
     if (in_array($f,['servers','categories','plans','segments'],true)) return strip_tags(achbotPromoGuideScopeName($db,$f,achbotPromoGuideScopeIds($d,$f)));
+    if ($f==='legacyaudience') {
+        $type=$d['audience_type']??'all';
+        if ($type==='all') return achbotMessage('payment.promotions.all');
+        if ($type==='user') return achbotPromoGuideScopeName($db,'users',[(int)$d['audience_user_id']]);
+        return achbotPromoGuideNodeLabel(achbotAudienceCategory($type));
+    }
+    if ($f==='legacytarget') {
+        $type=$d['target_type']??'all';
+        return $type==='all'?achbotMessage('payment.promotions.all'):
+            achbotPromoGuideScopeName($db,match($type){'server'=>'servers','category'=>'categories','plan'=>'plans'},[(int)$d['target_id']]);
+    }
     if ($f==='routes') {
         $labels=achbotPromoGuideRoutes();return implode(achbotMessage('payment.promotions.guide_separator'),array_map(fn($r)=>$labels[$r]??$r,$d['config']['routes']))?:achbotMessage('payment.promotions.guide_no_selection');
     }
@@ -142,6 +154,16 @@ function achbotPromoGuideNodeLabel(array $n): string {
     if (isset($n['referrer'])) $s.=' · '.$n['referrer'];
     return strip_tags($s);
 }
+/** Render the same typed expression without requiring the operator to
+ * interpret the advanced DSL. Preview is compact; the editor retains the
+ * complete tree for inspection and revision-bound approval. */
+function achbotPromoGuideTreeSummary(mysqli $db,array $node): string {
+    $label=achbotPromoGuideNodeLabel($node);
+    if (in_array($node['kind'],['all','any'],true))
+        return $label.' ['.implode('; ',array_map(fn($child)=>achbotPromoGuideTreeSummary($db,$child),$node['conditions'])).']';
+    if ($node['kind']==='users') return $label.' · '.achbotPromoGuideScopeName($db,'users',$node['ids']);
+    return $label;
+}
 function achbotPromoGuideView(mysqli $db,array $e): array {
     $d=$e['draft'];$n=$e['guide']??['screen'=>'home'];$screen=$n['screen'];$rows=[];
     $fields=achbotPromotionEditorFields($d['mode'],$d['mode']==='coupon' && $d['id']===null);
@@ -187,6 +209,11 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
         $rows[]=$leaf?[achbotPromotionButton(achbotMessage('payment.promotions.guide_no_selection'),achbotPromoGuideCallback($e,'none'))]:[achbotPromotionButton(achbotMessage('payment.promotions.all'),achbotPromoGuideCallback($e,'all')),achbotPromotionButton(achbotMessage('payment.promotions.guide_no_selection'),achbotPromoGuideCallback($e,'none'))];
         $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.guide_done'),$leaf?'leafdone':'return');
         if ($leaf) $rows[]=achbotPromoGuideRow($e,achbotMessage('legacy_buttons.back_button'),'tree');
+    } elseif ($screen==='legacy_scope') {
+        $f=$n['field'];$title=$fields[$f]."\n".htmlspecialchars(achbotPromoGuideValue($db,$d,$f),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8')."\n\n".achbotMessage('payment.promotions.legacy_note');
+        $key=$f==='legacyaudience'?'audience_type':'target_type';
+        if (($d[$key]??'all')!=='all') $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.clear_legacy'),'clear_legacy');
+        $rows[]=achbotPromoGuideRow($e,achbotMessage('legacy_buttons.back_button'),'return');
     } elseif ($screen==='choice') {
         $f=$n['field'];$title=$fields[$f]."\n".htmlspecialchars(achbotPromoGuideValue($db,$d,$f),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
         $choices=match($f) {
@@ -286,7 +313,8 @@ function achbotPromoGuideAction(mysqli $db,array &$e,string $action,int $now): b
         $n=['screen'=>'section','section'=>$m[1]];
     elseif ($screen==='section' && preg_match('/^field_([a-z]+)$/D',$action,$m) && in_array($m[1],$sections[$n['section']][1],true)) {
         $f=$m[1];$n['field']=$f;
-        if ($f==='stack') {$d['config']['stack']=!$d['config']['stack'];$write=true;}
+        if (in_array($f,['legacyaudience','legacytarget'],true)) $n['screen']='legacy_scope';
+        elseif ($f==='stack') {$d['config']['stack']=!$d['config']['stack'];$write=true;}
         elseif (in_array($f,['servers','plans','categories','segments'],true)) {$n['screen']='scope';$n['after']=0;}
         elseif ($f==='routes') $n['screen']='routes';
         elseif (in_array($f,['audience','definition'],true)) {$n['screen']='tree';$n['path']=[];}
@@ -338,6 +366,10 @@ function achbotPromoGuideAction(mysqli $db,array &$e,string $action,int $now): b
             }
             $write=true;
         } else throw new DomainException('promotion_editor_stale');
+    } elseif ($screen==='legacy_scope' && $action==='clear_legacy') {
+        if ($n['field']==='legacyaudience') {$d['audience_type']='all';$d['audience_user_id']=0;}
+        else {$d['target_type']='all';$d['target_id']=0;}
+        $n=['screen'=>'section','section'=>$n['section']];$write=true;
     } elseif ($screen==='choice' && preg_match('/^choose_([a-z]+)$/D',$action,$m)) {
         $f=$n['field'];$v=$m[1];
         $allowed=match($f) {

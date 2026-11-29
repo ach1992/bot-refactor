@@ -139,6 +139,15 @@ echo "owned fixture success''')
 $trace=getenv('ACHBOT_TEST_ONLY_TRACE');
 if (is_file($trace.'.action-failure')) file_put_contents($trace.'.broadcast-continued',"yes");
 ''')
+    (root/'src/Broadcast').mkdir(parents=True,exist_ok=True)
+    (root/'src/Broadcast/HistoryCleanup.php').write_text(r"""<?php
+function achbotBroadcastCleanupSlice($db,$actor) {
+    $trace=getenv('ACHBOT_TEST_ONLY_TRACE');
+    if (is_file($trace.'.cleanup-failure')) throw new RuntimeException('owned private cleanup failure');
+    file_put_contents($trace.'.cleanup-ran',"yes");
+    return false;
+}
+""")
     (root/'src/Notifications/Warnings.php').write_text(CHILD_PHP.replace('$name = basename(__FILE__);',"$name = 'services';"))
     (root/'src/Finance/AutomaticRenewal.php').write_text('<?php /* owned fixture */')
     (root/'src/Finance/PaymentLifecycle.php').write_text(PAYUX_MAINTENANCE_PHP)
@@ -866,6 +875,17 @@ def main() -> None:
               'owned private action failure' not in failed_action.stderr)
         Path(str(trace)+'.action-failure').unlink()
         Path(str(trace)+'.broadcast-continued').unlink()
+        trace.unlink()
+
+        # Cleanup is a real additional coordinator boundary, not a fifth child.
+        Path(str(trace)+'.cleanup-failure').touch()
+        failed_cleanup=cmd(php,entrypoint,work,env)
+        check('cleanup_failure_does_not_skip_later_cron_jobs',
+              failed_cleanup.returncode==1 and
+              [line.split("|")[0] for line in trace.read_text().splitlines()]==list(JOBS) and
+              'achbot_history_cleanup_worker_failed' in failed_cleanup.stderr and
+              'owned private cleanup failure' not in failed_cleanup.stderr)
+        Path(str(trace)+'.cleanup-failure').unlink()
         trace.unlink()
 
         (entrypoint.parent / JOBS[2]).unlink()

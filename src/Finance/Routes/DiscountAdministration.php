@@ -612,7 +612,8 @@ function achbotDiscountAdminDetails(mysqli $connection,int $discountId): ?array 
     $hashId = $row['hash_id'];
 
     // ساخت خلاصه برای نمایش
-    $dateText  = $row['expire_date'] != 0 ? jdate("Y/n/j H:i", $row['expire_date']) : \achbotMessage('payment.discount_administration.add_discount_code.text.5e6ee5eaa1');
+    $expiry=$row['ends_at']===null?(int)$row['expire_date']:((int)$row['expire_date']>0?min((int)$row['expire_date'],(int)$row['ends_at']):(int)$row['ends_at']);
+    $dateText  = $expiry != 0 ? jdate("Y/n/j H:i", $expiry) : \achbotMessage('payment.discount_administration.add_discount_code.text.5e6ee5eaa1');
     $countText = $row['expire_count'] != -1 ? $row['expire_count'] : \achbotMessage('payment.discount_administration.add_discount_code.text.5e6ee5eaa1');
     $canUse    = $row['can_use'];
     $canUseText = $canUse != -1 ? $canUse : \achbotMessage('payment.discount_administration.add_discount_code.text.5e6ee5eaa1');
@@ -721,23 +722,7 @@ function achbotDiscountAdminDetails(mysqli $connection,int $discountId): ?array 
 
     $keys = [
         'inline_keyboard' => [
-            [
-                ['text' => \achbotMessage('payment.discount_administration.add_discount_code.button.6928c28094'),    'callback_data' => "editD_{$discountId}_amount"],
-                ['text' => \achbotMessage('payment.discount_administration.add_discount_code.button.500a41c19c'),    'callback_data' => "editD_{$discountId}_expire"],
-            ],
-            [
-                ['text' => \achbotMessage('payment.discount_administration.add_discount_code.button.2a9c76274d'),       'callback_data' => "editD_{$discountId}_count"],
-                ['text' => \achbotMessage('payment.discount_administration.add_discount_code.button.aa2cf0b48b'), 'callback_data' => "editD_{$discountId}_canuse"],
-            ],
-            [
-                ['text' => \achbotMessage('payment.discount_administration.add_discount_code.button.de8e46e3ed'),   'callback_data' => "editD_{$discountId}_audience"],
-                ['text' => \achbotMessage('payment.discount_administration.add_discount_code.button.81302c92dd'),      'callback_data' => "editD_{$discountId}_target"],
-            ],
-            [
-                ['text' => \achbotMessage('payment.discount_administration.add_discount_code.button.c74b84ea09'),     'callback_data' => "editD_{$discountId}_minprice"],
-                ['text' => \achbotMessage('payment.discount_administration.add_discount_code.button.39009afb83'),      'callback_data' => "editD_{$discountId}_maxdiscount"],
-            ],
-            [['text'=>achbotMessage('payment.promotions.advanced'),'callback_data'=>'promoEdit_coupon_'.$discountId]],
+            [['text'=>achbotMessage('payment.promotions.coupon_edit'),'callback_data'=>'promoEdit_coupon_'.$discountId]],
             [
                 ['text' => \achbotMessage('payment.discount_administration.add_discount_code.button.e6eabe4b9d'), 'callback_data' => "editDGrantUser{$discountId}"],
             ],

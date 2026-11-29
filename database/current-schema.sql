@@ -659,7 +659,7 @@ CREATE TABLE `broadcast_automations` (
   KEY `idx_broadcast_automation_due` (`state`,`next_due`,`id`),
   CONSTRAINT `fk_broadcast_automation_template` FOREIGN KEY (`template_job_id`) REFERENCES `send_list` (`id`),
   CONSTRAINT `ck_broadcast_automation_mode` CHECK (`actor`>0 AND `actor_row_id`>0 AND `start_at`>0 AND `period_seconds`>=0 AND `grace_seconds`>=0 AND `cooldown_seconds`>=0 AND ((`mode`='schedule' AND `cooldown_seconds`=0) OR (`mode`='condition' AND `period_seconds`=0 AND `grace_seconds`=0))),
-  CONSTRAINT `ck_broadcast_automation_state` CHECK ((`state` IN ('active','paused','review') AND `next_due` IS NOT NULL AND `next_due`>0) OR (`state`='finished' AND `next_due` IS NULL))
+  CONSTRAINT `ck_broadcast_automation_state` CHECK ((`state` IN ('active','paused','review') AND `next_due` IS NOT NULL AND `next_due`>0) OR (`state` IN ('finished','ended','archived') AND `next_due` IS NULL))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE `broadcast_automation_members` (
   `automation_id` int(11) NOT NULL,

@@ -104,15 +104,22 @@ function achbotAutomationStateLocked(mysqli $db,int $actor,int $primary,int $id,
     if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==1 ||
         achbotAutomationActor($db,$actor,$primary,true)===null) throw new DomainException('automation_denied');
     $rule=achbotProviderRow($db,'SELECT * FROM broadcast_automations WHERE id=? FOR UPDATE','i',[$id]);
-    if (!$rule || !hash_equals($rule['revision'],$revision) ||
-        !in_array($action,['pause','resume'],true) ||
-        ($action==='pause'?$rule['state']!=='active':$rule['state']!=='paused'))
+    $state=$rule['state']??null;
+    $next=match($action) {
+        'pause'=>$state==='active'?'paused':null,
+        'resume'=>$state==='paused'?'active':null,
+        'end'=>in_array($state,['active','paused','review'],true)?'ended':null,
+        'archive'=>in_array($state,['finished','ended'],true)?'archived':null,
+        default=>null
+    };
+    if (!$rule || !hash_equals($rule['revision'],$revision) || $next===null)
         throw new DomainException('automation_state_stale');
     if ($action==='resume' && (achbotAutomationTemplate($db,$rule,$now)===null ||
         achbotAutomationActor($db,(int)$rule['actor'],$primary,true)!==(int)$rule['actor_row_id']))
         throw new DomainException('automation_review_required');
-    achbotBroadcastQuery($db,'UPDATE broadcast_automations SET state=?,revision=?,reason=NULL,updated_at=UTC_TIMESTAMP(6) WHERE id=?',
-        [$action==='pause'?'paused':'active',bin2hex(random_bytes(16)),$id]);
+    $due=in_array($next,['ended','archived'],true)?null:(int)$rule['next_due'];
+    achbotBroadcastQuery($db,'UPDATE broadcast_automations SET state=?,next_due=?,revision=?,reason=NULL,updated_at=UTC_TIMESTAMP(6) WHERE id=?',
+        [$next,$due,bin2hex(random_bytes(16)),$id]);
     if ($db->affected_rows!==1) throw new RuntimeException('automation_state_write');
 }
 /** Unknown business facts never create a false -> true episode. Keep a
@@ -222,17 +229,18 @@ function achbotAutomationReadDraft(mysqli $db,int $id,bool $locked=false): ?arra
 function achbotAutomationDraftConfig(array $job): ?array {
     return $job['automation_draft_config']===null?null:json_decode($job['automation_draft_config'],true,32,JSON_THROW_ON_ERROR);
 }
-function achbotAutomationSaveDraftLocked(mysqli $db,int $actor,int $primary,int $id,string $revision,array $config): void {
+function achbotAutomationSaveDraftLocked(mysqli $db,int $actor,int $primary,int $id,string $revision,?array $config): void {
     if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==1 ||
         achbotAutomationActor($db,$actor,$primary,true)===null) throw new DomainException('automation_denied');
     $job=achbotAutomationReadDraft($db,$id,true);
     if (!$job || !hash_equals(achbotAutomationDraftRevision($job),$revision)) throw new DomainException('automation_draft_stale');
     // A not-yet-entered date may be 0 in a draft, never in confirmation.
-    if (($config['start_at']??null)===0 && ($config['mode']??null)==='schedule') {
+    if ($config===null) {}
+    elseif (($config['start_at']??null)===0 && ($config['mode']??null)==='schedule') {
         $config['start_at']=1;$config=achbotAutomationConfig($config);$config['start_at']=0;
     } else $config=achbotAutomationConfig($config);
     achbotBroadcastQuery($db,'UPDATE send_list SET automation_draft_config=? WHERE id=? AND state=0',
-        [achbotBroadcastSnapshotJson($config),$id]);
+        [$config===null?null:achbotBroadcastSnapshotJson($config),$id]);
     if ($db->warning_count!==0) throw new RuntimeException('automation_draft_warning');
 }
 function achbotAutomationRuleConfig(array $rule): array {

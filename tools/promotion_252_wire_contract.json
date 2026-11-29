@@ -25,11 +25,11 @@
   ],
   "changes": {
     "src/Broadcast/Routes.php": {
-      "reason": "Approved automated advertising, drafts, purpose-bound preview, history conversion and retained-history controls; no external sends on preview.",
+      "reason": "Approved automated advertising, drafts, purpose-bound preview, history conversion and retained-history controls; no external sends on preview. Use existing confirmed automation adapter for stopping a dispatch; scheduled drafts cannot present immediate admission.",
       "before_count": 44,
-      "after_count": 50,
+      "after_count": 49,
       "before_sha256": "e093f54677008863a9c9a999391c68bbebe7f1b11799d6d2f18f3be3b8a31fa2",
-      "after_sha256": "4d7f11e12c70c47d6a4558995e5173a1275713012e2613fd8dcea49fb5dc5255"
+      "after_sha256": "c60e8a8346da049bcbee5e0944afa8f7b644c3e49ea79d5ed9e90d6333330aeb"
     },
     "src/Finance/Routes/Extensions.php": {
       "reason": "Approved add-on coupon/campaign scope; replace independent selector sends with the existing checkout selector renderer.",
@@ -39,11 +39,11 @@
       "after_sha256": "bedd6c8770ff492719e0ea2c6d47a4da9783d478ea562a4319eaae4bc26b7aba"
     },
     "src/Finance/Routes/PromotionAdministration.php": {
-      "reason": "Approved staged promotion editor with reusable navigation and guarded original coupon creator.",
+      "reason": "Approved staged promotion editor with reusable navigation and guarded original coupon creator. Guided named financial-report filters share transient renderer and actor/editor CAS; remove raw filter-only send.",
       "before_count": 0,
-      "after_count": 4,
+      "after_count": 3,
       "before_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-      "after_sha256": "182b9062820e2dfa6b8354d3fe1b4e4d63f5d9f6a45dc83d9f126c5c5bc75a7b"
+      "after_sha256": "1fe6ce0c53a50cbe7785a975d3afab37d97abdbcb9d440c58b3f42ca6b3fcdf8"
     },
     "src/Plans/Intervals.php": {
       "reason": "Owner-approved truthful duplicate-scope error; preserve other notices, keyboard, mode and write/uniqueness behavior.",

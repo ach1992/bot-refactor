@@ -3,7 +3,7 @@
 The current source extends the existing discount and Wallet-first contracts
 ([product specification](../PROJECT-SPEC.md), #252 and #236). Use the
 administrative hub «فروش و بازاریابی» with coupons, campaigns, customer groups, advertising,
-reports and saved drafts. Campaign, new coupon, advanced coupon and
+reports and saved drafts. Campaign, new and existing coupon, and
 group editors persist their working definitions in promotion_admin_drafts,
 bound to the current authorized actor and actual user row. Telegram stores
 only navigation and the draft identity/revision. Leaving the editor or
@@ -64,7 +64,7 @@ pausing is never a modification of an issued invoice or funded service.
 - Combination defaults off. Both the selected automatic campaign and
   entered coupon must permit stacking. Existing coupons retain their
   monetary rules and original standard/custom/renew routes until edited;
-  use advanced targeting to enable other routes. The advanced coupon
+  select other routes explicitly to enable them. The shared coupon
   editor uses the shared monetary, volume and time effects, including a
   zero monetary amount when actual positive units are granted. Coupon
   auto-renewal is not part of this contract. New coupon creation starts
@@ -72,8 +72,15 @@ pausing is never a modification of an issued invoice or funded service.
   limits and scope. Confirming the exact preview creates the coupon once;
   saving or leaving the draft creates no live code. The old in-flight wizard
   and existing coupon editor share the same case-insensitive code insertion
-  lease and validation owner. Existing direct basic edit controls retain
-  their established semantics; advanced edits use the durable editor.
+  lease and validation owner. All newly opened coupon edits, including
+  retired basic-edit callbacks on installed Telegram messages, enter the
+  durable editor. Legacy input sessions already in progress can finish
+  through the existing authorized owner; no new direct edit session is
+  opened by the current route. Unrelated edits preserve the original
+  expiry and legacy target/audience restrictions. An explicit change of
+  schedule or clearing a legacy restriction is reviewed with the other
+  draft changes. Remaining allowance uses the original adjustment journal
+  and must not overwrite concurrent consumption or reserved capacity.
 
 The preview captures the definition and named-segment revisions once for
 its estimated audience and activation token. Activation revalidates those
@@ -167,7 +174,9 @@ Marketing draft delivery mode and optional tracking windows are durable.
 Open advertising from the unified hub; the draft list allows resuming
 configuration without dispatch. Immediate delivery uses the original
 confirmation and frozen audience. Scheduled or condition-based activation
-requires its own exact preview and confirmation. The approved source
+requires its own exact preview and confirmation. A scheduled draft cannot
+be admitted immediately: switching explicitly to immediate delivery clears
+the schedule and invalidates the previous approval. The approved source
 becomes a non-sendable template, and each occurrence becomes an ordinary
 broadcast job with a unique (automation, occurrence) identity. No second
 queue or separate sender exists. Preview never sends customer messages.
@@ -182,7 +191,11 @@ cooldown; zero means once per observed continuous episode. Unknown evidence
 does not establish a new eligible episode. The rule cursor, recipient freeze,
 and episode checkpoints commit together; concurrent workers cannot admit a
 duplicate occurrence. Pause prevents future occurrences, not work already
-admitted. Resume requires a new review if the policy/actor has changed,
+admitted. Permanent end prevents all subsequent occurrences; archive
+retains rule identity and history without showing it among active rules.
+Stopping an individual dispatch is a separately confirmed command and
+never ends the recurrence. Occurrence history is paginated. Resume
+requires a new review if the policy/actor has changed,
 without resetting the rule identity or its prior occurrence/member history.
 Each admission verifies current actor identity, operations permission,
 definition revision and marketing preference; dispatch also rechecks the
@@ -242,8 +255,12 @@ or physical file rebuild is part of the feature.
 ## Reports and operational boundaries
 
 Search campaign/group/report lists by literal name. Per-rule report
-filters accept e.g. `last=30 route=standard server=2 plan=7 audience=12`
-in any combination, or `all`. The time filter concerns reservation time.
+filters combine named route, server, plan and historical audience choices
+with preset or custom time windows. Archived entities remain selectable.
+Filter edits preserve the other choices; return to the originating
+search/page from the report. Optional advanced input accepts e.g.
+`last=30 route=standard server=2 plan=7 audience=12` or `all`.
+The time filter concerns reservation time.
 Audience attribution uses the exact matching segment IDs and revisions
 sealed at first admission, not present membership or all configured groups.
 Use `audience=unknown` for older unattributed originals, or the supported
@@ -337,3 +354,31 @@ OS-level disk shrink. Continuous processing times are not production
 wall-clock promises; the real worker yields between maintenance slices.
 No Telegram requests or production modifications occurred. Rerun:
 `python3 tools/benchmark_broadcast_storage.py --run-disposable --users 50000 --jobs 10 --cleanup`.
+
+### Tracked conditional-automation growth rehearsal
+
+The same disposable benchmark supports `--tracked-automation`. In a
+50,003-user cohort with five historical occurrences and one active
+dispatch (300,018 recipients, 200,415 tracking-entry rows, 50,003 episode
+member rows, 32 MiB InnoDB buffer pool on MariaDB 11.8.6), the synthetic
+ACK/touch history was seeded for scale. The condition rule and occurrence
+admissions, and 400 active claims/ACKs, used the actual command owners.
+One preview took 11.253 ms; occurrence admission/freeze p95 was 2,288.284
+ms and report p95 was 276.376 ms. No provider or Telegram requests were made.
+
+| Backup / cleanup | Before | Smart | Deep (after Smart) |
+|---|---:|---:|---:|
+| Gzip backup bytes | 12,890,809 | 11,844,962 | 10,377,601 |
+| Recipient rows removed | — | 200,015 | 0 |
+| Message rows removed | — | 0 | 200,015 |
+| Report p95 ms | 276.376 | 48.796 | 45.465 |
+
+All tested reports, episode/attribution evidence checksums, 50,000
+unknown historical rows and the active dispatch were preserved. The
+final dump restored in 19.268 seconds with verified table checksums.
+This workload contains no attributed service operations; paid/refunded
+conversion continuity is covered by the original commerce tests instead.
+The retained token/entry and episode rows explain the smaller compressed
+reduction than the untracked fixture. It is not a production throughput
+claim or a reason to discard required evidence. Rerun:
+`python3 tools/benchmark_broadcast_storage.py --run-disposable --users 50000 --jobs 5 --tracked-automation --cleanup`.

@@ -120,6 +120,7 @@ function achbotBroadcastConfirmDraft(mysqli $db,int $actor,int $primary,int $id,
             ($job['type']!=='forwardall' && $job['text_html']===null)) {
             $db->rollback();return 'state';
         }
+        if ($job['automation_draft_config']!==null) {$db->rollback();return 'stale';}
         $now=time();
         $snapshot=achbotBroadcastDraftSnapshot($job);
         $group=$snapshot===null?($job['target_group']??'all'):achbotBroadcastSnapshotGroup($snapshot);
@@ -171,18 +172,19 @@ function achbotBroadcastPreviewDraft(mysqli $db,int $actor,int $primary,int $id,
         if ($snapshot===null) throw new DomainException('broadcast_group_unavailable');
         $purpose=$purpose??$job['delivery_purpose']??'marketing';
         $job['delivery_purpose']=$purpose;
-        if ($purpose==='service') {$job['tracking_seconds']=null;$job['attribution_seconds']=null;}
+        if ($purpose==='service') {$job['tracking_seconds']=null;$job['attribution_seconds']=null;$job['automation_draft_config']=null;}
         [$where,$params]=achbotAudienceCompile($snapshot['definition'],$now);
         $r=achbotProviderRow($db,'SELECT COUNT(*) AS n FROM users u WHERE ('.$where.') AND '.achbotBroadcastRecipientPredicate($purpose),
             str_repeat('i',count($params)),$params);
         if (!$r) throw new RuntimeException('broadcast_count_unknown');
         $count=(int)$r['n'];
-        $q=achbotProviderStatement($db,'UPDATE send_list SET audience_snapshot=?,delivery_purpose=?,tracking_seconds=?,attribution_seconds=? WHERE id=? AND state=0',
-            'ssiii',[achbotBroadcastSnapshotJson($snapshot),$purpose,$job['tracking_seconds'],$job['attribution_seconds'],$id]);$q->close();
+        $q=achbotProviderStatement($db,'UPDATE send_list SET audience_snapshot=?,delivery_purpose=?,tracking_seconds=?,attribution_seconds=?,automation_draft_config=? WHERE id=? AND state=0',
+            'ssiisi',[achbotBroadcastSnapshotJson($snapshot),$purpose,$job['tracking_seconds'],$job['attribution_seconds'],$job['automation_draft_config'],$id]);$q->close();
         if (!$db->commit()) throw new RuntimeException('broadcast_preview_commit_unconfirmed');
         return ['count'=>$count,'snapshot'=>$snapshot,'purpose'=>$purpose,'token'=>achbotBroadcastConfirmToken($job,$snapshot,$actor),
             'tracking_seconds'=>$job['tracking_seconds']===null?null:(int)$job['tracking_seconds'],
             'attribution_seconds'=>$job['attribution_seconds']===null?null:(int)$job['attribution_seconds'],
+            'scheduled'=>$job['automation_draft_config']!==null,
             'trackable'=>$job['type']!=='forwardall' && $purpose==='marketing'];
     } catch (Throwable $error) {
         if ($begun) try {$db->rollback();} catch (Throwable $ignored) {}
@@ -255,6 +257,21 @@ function achbotBroadcastClaimRecipient(mysqli $db,array $job,int $offset,int $ro
         if ($begun) try {$db->rollback();} catch (Throwable $ignored) {}
         throw $error;
     }
+}
+
+/** Cancel one concrete dispatch without modifying its automation rule or
+ * discarding any admitted recipient/ACK evidence. Same actor-checked
+ * transaction is callable from either operator adapter. */
+function achbotBroadcastCancelLocked(mysqli $db,int $actor,int $primary,int $id): bool {
+    if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==1 ||
+        !achbotAdminCanLocked($db,$actor,$primary,'operations'))
+        throw new DomainException('broadcast_cancel_denied');
+    $job=achbotProviderRow($db,'SELECT state FROM send_list WHERE id=? FOR UPDATE','i',[$id]);
+    if (!$job) throw new DomainException('broadcast_cancel_missing');
+    if (!in_array((int)$job['state'],[1,2],true)) return false;
+    achbotBroadcastQuery($db,'UPDATE send_list SET state=4 WHERE id=? AND state IN (1,2)',[$id]);
+    if ($db->affected_rows!==1 || $db->warning_count!==0) throw new RuntimeException('broadcast_cancel_write');
+    return true;
 }
 
 /** Atomically record terminal evidence and a manageable ACK identity,

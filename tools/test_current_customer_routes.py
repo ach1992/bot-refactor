@@ -584,7 +584,7 @@ def main():
         r=run('discount_admin',actor=9001,text='25%')
         assert r['user']['step']=='none' and sql('SELECT amount FROM discounts WHERE id=990')=='25',r
         assert any(e[0]=='send' and e[2] and json.loads(e[2]).get('remove_keyboard') for e in r['events']),r
-        assert 'editD_990_amount' in callbacks(r),r
+        assert 'promoEdit_coupon_990' in callbacks(r) and 'editD_990_amount' not in callbacks(r),r
         run('discount_admin',actor=9001,text='25%')
         assert sql('SELECT amount FROM discounts WHERE id=990')=='25'
         # An invalid historical object must not be interpreted as a list,
@@ -592,7 +592,7 @@ def main():
         malformed=json.dumps({'0':2001},separators=(',',':'))
         sql("UPDATE discounts SET used_by='"+malformed+"' WHERE id=990")
         r=run('discount_admin',actor=9001,callback='editDiscount990')
-        assert 'editD_990_amount' in callbacks(r),r
+        assert 'promoEdit_coupon_990' in callbacks(r) and 'editD_990_amount' not in callbacks(r),r
         assert sql("SELECT used_by FROM discounts WHERE id=990")==malformed
         cases.append('discount_malformed_historical_admin_view_preserves_evidence')
         # Concurrent creation with the same code across two authorized editors.

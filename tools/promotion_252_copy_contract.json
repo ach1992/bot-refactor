@@ -115,10 +115,6 @@
       "before": null,
       "after": "فعال"
     },
-    "payment.promotions.advanced": {
-      "before": null,
-      "after": "🎯 شرایط و مسیرهای پیشرفته"
-    },
     "payment.promotions.all": {
       "before": null,
       "after": "همه"
@@ -1623,6 +1619,134 @@
           "plans"
         ]
       }
+    },
+    "broadcast.auto.ended": {
+      "before": null,
+      "after": "پایان‌داده‌شده"
+    },
+    "broadcast.auto.archived": {
+      "before": null,
+      "after": "بایگانی‌شده"
+    },
+    "broadcast.auto.end_rule": {
+      "before": null,
+      "after": "پایان دائمی ارسال‌های آینده"
+    },
+    "broadcast.auto.archive_rule": {
+      "before": null,
+      "after": "بایگانی قانون"
+    },
+    "broadcast.auto.archive_list": {
+      "before": null,
+      "after": "قوانین بایگانی‌شده"
+    },
+    "broadcast.auto.confirm_end": {
+      "before": null,
+      "after": "با پایان دائمی، نوبت جدید ایجاد نمی‌شود و امکان ازسرگیری این قانون وجود ندارد. ارسال‌های قبلاً ثبت‌شده و گزارش‌های آن‌ها حفظ می‌شوند."
+    },
+    "broadcast.auto.confirm_archive": {
+      "before": null,
+      "after": "قانون از فهرست اصلی به بایگانی منتقل می‌شود. گزارش‌ها و سوابق ارسال حذف نمی‌شوند."
+    },
+    "broadcast.auto.confirm_transition": {
+      "before": null,
+      "after": "تأیید"
+    },
+    "broadcast.auto.stop_current": {
+      "before": null,
+      "after": "توقف ارسال فعلی"
+    },
+    "broadcast.auto.confirm_stop": {
+      "before": null,
+      "after": "این ارسال متوقف می‌شود؛ پیام‌های قبلاً ارسال‌شده و گزارش‌های آن حفظ می‌شوند. برنامهٔ ارسال‌های آینده تغییر نمی‌کند."
+    },
+    "broadcast.auto.older_occurrences": {
+      "before": null,
+      "after": "نوبت‌های قدیمی‌تر"
+    },
+    "broadcast.auto.latest_occurrences": {
+      "before": null,
+      "after": "آخرین نوبت‌ها"
+    },
+    "payment.promotions.legacy_audience": {
+      "before": null,
+      "after": "محدودیت اولیه مشتریان"
+    },
+    "payment.promotions.legacy_target": {
+      "before": null,
+      "after": "محدودیت اولیه پلن"
+    },
+    "payment.promotions.clear_legacy": {
+      "before": null,
+      "after": "حذف محدودیت اولیه از پیش‌نویس"
+    },
+    "payment.promotions.legacy_note": {
+      "before": null,
+      "after": "محدودیت اولیهٔ نصب قبلی علاوه بر دامنهٔ انتخاب‌شده اعمال می‌شود. برای تغییر آن، ابتدا آن را از پیش‌نویس حذف کنید و سپس دامنهٔ جدید را انتخاب کنید. تا اعمال تغییرات، قانون فعلی بدون تغییر می‌ماند."
+    },
+    "payment.promotions.coupon_edit": {
+      "before": null,
+      "after": "✏️ ویرایش کد تخفیف"
+    },
+    "payment.promotions.activate_coupon": {
+      "before": null,
+      "after": "✅ فعال‌سازی کد"
+    },
+    "payment.promotions.missing_target": {
+      "before": null,
+      "after": "مورد تاریخی یا غیرفعال"
+    },
+    "broadcast.auto.immediate": {
+      "before": null,
+      "after": "ارسال فوری"
+    },
+    "broadcast.auto.scheduled_review": {
+      "before": null,
+      "after": "برای این پیش‌نویس ارسال زمان‌بندی‌شده انتخاب شده است. برای تأیید برنامه یا تغییر به ارسال فوری وارد تنظیمات ارسال شوید."
+    },
+    "payment.discount_administration.add_discount_code.button.2a9c76274d": {
+      "before": "🔢 تعداد کل",
+      "after": null
+    },
+    "payment.discount_administration.add_discount_code.button.39009afb83": {
+      "before": "⚠️ سقف تخفیف",
+      "after": null
+    },
+    "payment.discount_administration.add_discount_code.button.500a41c19c": {
+      "before": "📅 تاریخ انقضا",
+      "after": null
+    },
+    "payment.discount_administration.add_discount_code.button.6928c28094": {
+      "before": "🎁 مقدار تخفیف",
+      "after": null
+    },
+    "payment.discount_administration.add_discount_code.button.81302c92dd": {
+      "before": "هدف سرویس",
+      "after": null
+    },
+    "payment.discount_administration.add_discount_code.button.aa2cf0b48b": {
+      "before": "محدودیت استفاده",
+      "after": null
+    },
+    "payment.discount_administration.add_discount_code.button.c74b84ea09": {
+      "before": "💰 حداقل مبلغ",
+      "after": null
+    },
+    "payment.discount_administration.add_discount_code.button.de8e46e3ed": {
+      "before": "👥 گروه کاربران",
+      "after": null
+    },
+    "payment.promotions.report_unknown": {
+      "before": null,
+      "after": "انتساب نامشخص"
+    },
+    "payment.promotions.report_unsegmented": {
+      "before": null,
+      "after": "بدون گروه"
+    },
+    "payment.promotions.report_inline": {
+      "before": null,
+      "after": "شرط اختصاصی"
     }
   }
 }
