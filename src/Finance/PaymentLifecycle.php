@@ -630,33 +630,8 @@ function achbotPayUxAudienceAllowedInState(mysqli $db,string $method,int $userId
                 $rules['methods'][$method],$final);
         if ($mode==='off') return false;
         if ($mode==='all') return true;
-        // Definitive current reads must remain indexed by customer, even on
-        // small MariaDB 10.11 tables where a FOR UPDATE ALL scan is legal.
-        // Keep preview queries unchanged; the owner was already locked.
-        $usersIndex=$final ? ' FORCE INDEX (idx_users_userid_v1)' : '';
-        $stmt=$db->prepare('SELECT id,is_agent FROM users'.$usersIndex.' WHERE userid=? LIMIT 2'.
-                          ($final?' FOR UPDATE':''));
-        if (!$stmt) throw new RuntimeException('audience_user_prepare_failed');
-        $stmt->bind_param('i',$userId);
-        if (!$stmt->execute()) throw new RuntimeException('audience_user_lookup');
-        $people=$stmt->get_result()->fetch_all(MYSQLI_ASSOC);$stmt->close();
-        if (count($people)!==1) return false;
-        if ($mode==='agents') return (int)$people[0]['is_agent']===1;
-        if ($mode==='non_agents') return (int)$people[0]['is_agent']!==1;
-        if ($mode==='buyers' || $mode==='non_buyers') {
-            $purchased=achbotCustomerHistoryCount(
-                $db,$userId,'buy',0,'older',$final,time());
-            return $purchased!==null && ($purchased>0)===($mode==='buyers');
-        }
-        $now=time();
-        $ordersIndex=$final ? ' FORCE INDEX (idx_orders_userid_v1)' : '';
-        $stmt=$db->prepare("SELECT id FROM orders_list".$ordersIndex." WHERE userid=?
-            AND status=1 AND (expire_date=0 OR expire_date>?) LIMIT 1".($final?' FOR UPDATE':''));
-        if (!$stmt) throw new RuntimeException('audience_orders_prepare_failed');
-        $stmt->bind_param('ii',$userId,$now);
-        if (!$stmt->execute()) throw new RuntimeException('audience_orders_lookup');
-        $hasOrder=$stmt->get_result()->fetch_assoc()!==null;$stmt->close();
-        return $mode==='has_active_order' ? $hasOrder : !$hasOrder;
+        require_once __DIR__.'/../Customers/Audience.php';
+        return achbotAudienceMatches($db,$userId,achbotAudienceCategory($mode,true),time(),$final);
     } catch (Throwable $error) {
         error_log('achbot_gateway_audience_guard_deferred method='.$method.
             ' code='.(int)$error->getCode().' class='.get_class($error));

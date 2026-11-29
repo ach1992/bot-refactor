@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+"""Shared audience facts, real MariaDB locks and exact benefit arithmetic.
+
+Only synthetic rows in the owned socket-only fixture. Existing Gateway,
+coupon and Broadcast regression suites exercise the integrated consumers.
+"""
+from __future__ import annotations
+import argparse
+import json
+from pathlib import Path
+import random
+import subprocess
+import time
+import database_fixture as owned
+
+ROOT=Path(__file__).resolve().parents[1]
+DB=owned.NAMES[1]
+DRIVER=r'''<?php
+declare(strict_types=1);
+mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
+set_error_handler(static function($n,$s){throw new ErrorException($s,0,$n);});
+$root=$argv[1];
+$db=new mysqli('localhost','root','',$argv[3],0,$argv[2]);
+$db->set_charset('utf8mb4');
+require_once $root.'/src/Customers/Audience.php';
+require_once $root.'/src/Finance/PromotionBenefits.php';
+require_once $root.'/src/Finance/Discounts.php';
+require_once $root.'/src/Broadcast/Storage.php';
+$x=json_decode($argv[4],true,512,JSON_THROW_ON_ERROR);
+$now=$x['now'];
+if ($x['op']==='sets') {
+    $result=[];
+    foreach ($x['definitions'] as $definition) {
+        $ids=[];
+        $after=0;
+        do {
+            $rows=achbotAudienceSelect($db,$definition,$now,$after,2,$x['recipients']);
+            foreach ($rows as $row) {$after=(int)$row['id'];$ids[]=(int)$row['userid'];}
+        } while ($rows);
+        $q=$db->query('SELECT userid,step FROM users ORDER BY id');
+        $matched=[];
+        foreach ($q as $row) {
+            $db->begin_transaction();
+            $allowed=achbotAudienceMatches($db,(int)$row['userid'],$definition,$now,true);
+            $db->rollback();
+            if ($allowed && (!$x['recipients'] || !in_array($row['step'],['Bot_Blocked','banned'],true)))
+                $matched[]=(int)$row['userid'];
+        }
+        $count=achbotAudienceCount($db,$definition,$now,0,$x['recipients']);
+        if ($ids!==$matched || $count!==count($ids)) throw new RuntimeException('audience_individual_set_mismatch');
+        sort($ids);$result[]=$ids;
+    }
+} elseif ($x['op']==='hold') {
+    $db->begin_transaction();
+    $db->query('SELECT id FROM users WHERE userid=1001 FOR UPDATE');
+    if (!achbotAudienceMatches($db,1001,$x['definition'],$now,true))
+        throw new RuntimeException('expected locked match');
+    echo "LOCKED\n";flush();
+    $deadline=microtime(true)+15;
+    while (!is_file($x['release']) && microtime(true)<$deadline) usleep(10000);
+    if (!is_file($x['release'])) throw new RuntimeException('fixture_release_missing');
+    $db->rollback();$result=true;
+} elseif ($x['op']==='invalid') {
+    $result=[];
+    foreach ($x['definitions'] as $definition) {
+        try {achbotAudienceCompile($definition,$now);$result[]=false;}
+        catch (InvalidArgumentException|TypeError|DomainException $e) {$result[]=true;}
+    }
+} elseif ($x['op']==='ratio') {
+    $result=[];
+    foreach ($x['cases'] as $case) $result[]=achbotPromotionRatio(...$case);
+} elseif ($x['op']==='benefits') {
+    $result=[];
+    foreach ($x['cases'] as $case) {
+        try {$result[]=achbotPromotionBenefits(...$case);}
+        catch (DomainException|InvalidArgumentException $e) {$result[]=$e->getMessage();}
+    }
+} elseif ($x['op']==='routes') {
+    $result=[];
+    foreach ($x['cases'] as $case) {
+        try {achbotPromotionValidateRoutes(...$case);$result[]=true;}
+        catch (DomainException|InvalidArgumentException $e) {$result[]=$e->getMessage();}
+    }
+    $result[]=[achbotPromotionRoute(['kind'=>'BUY','variant'=>'standard']),
+        achbotPromotionRoute(['kind'=>'BUY','variant'=>'custom']),
+        achbotPromotionRoute(['kind'=>'RENEW']),achbotPromotionRoute(['kind'=>'RENEW'],true),
+        achbotPromotionRoute(['kind'=>'ADD_VOLUME']),achbotPromotionRoute(['kind'=>'ADD_TIME'])];
+} else throw new RuntimeException('unknown_fixture_op');
+echo json_encode($result,JSON_THROW_ON_ERROR);
+'''
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--run-disposable',action='store_true',required=True)
+    parser.add_argument('--report',type=Path)
+    args=parser.parse_args()
+    cases=[]
+    now=1_790_000_000
+    day=86400
+    with owned.owned_database() as (w,env):
+        def sql(q):return owned.sql_command(w,env,q,DB).strip()
+        driver=w/'audience.php';driver.write_text(DRIVER)
+        base=['php','-d','allow_url_fopen=0','-d','disable_functions=curl_exec,fsockopen,pfsockopen,stream_socket_client,mail,exec,shell_exec,system,passthru,popen,proc_open',str(driver),str(ROOT),str(w/'mysql.sock'),DB]
+        def command(op,**kw):
+            return base+[json.dumps(dict(op=op,now=now,**kw))]
+        def run(op,**kw):
+            p=subprocess.run(command(op,**kw),env=env,capture_output=True,text=True,timeout=35)
+            assert p.returncode==0,(op,p.stdout[-2000:],p.stderr[-3000:])
+            return json.loads(p.stdout)
+        sql("UPDATE users SET date='"+str(now-100*day)+"' WHERE userid=1001")
+        sql(f"""INSERT INTO users(userid,name,username,refcode,wallet,date,is_agent,step,refered_by,freetrial) VALUES
+            (2001,'buyer','buyer','x',90000,'{now-90*day}',0,'none',1001,NULL),
+            (2002,'recent','recent','x',1000,'{now-2*day}',1,'none',NULL,NULL),
+            (2003,'unknown','unknown','x',0,'not-a-date',0,'none',NULL,'used'),
+            (2004,'expired','expired','x',-500,'{now-180*day}',0,'none',NULL,'reserved'),
+            (2005,'blocked','blocked','x',0,'{now-80*day}',1,'banned',NULL,NULL),
+            (2006,'unlimited','unlimited','x',0,'{now-80*day}',0,'none',NULL,NULL),
+            (2007,'legacy','legacy','x',0,'{now-80*day}',0,'none',NULL,NULL),
+            (2008,'funded','funded','x',0,'{now-80*day}',0,'none',NULL,NULL);
+            INSERT INTO pays(hash_id,user_id,type,price,request_date,state,checkout_draft_context) VALUES
+            ('older',1001,'BUY_SUB',1000,{now-90*day},'paid',NULL),
+            ('older2',2001,'BUY_SUB',2000,{now-60*day},'paid',NULL),
+            ('recent1',2002,'BUY_SUB',3000,{now-day},'paid',NULL),
+            ('topup',2001,'INCREASE_WALLET',80000,{now-day},'paid',NULL),
+            ('unknown-date',2007,'BUY_SUB',2000,0,'paid',NULL),
+            ('no-fund',2004,'BUY_SUB',500,{now-day},'expired','{{"version":1}}'),
+            ('merely-waiting',2003,'BUY_SUB',500,{now-day},'pending','{{"version":1}}'),
+            ('uncertain',2003,'BUY_SUB',500,{now-day},'expired_have_sent','{{"version":1}}');
+            INSERT INTO server_plans(id,catid,server_id,title,days,volume,price,descr,active,date,provider_group_ids)
+            VALUES (11,5,2,'Fixture',30,2,100,'',1,'fixture','[2]'),(12,6,3,'Other',30,2,100,'',1,'fixture','[2]');
+            INSERT INTO orders_list(id,userid,token,transid,fileid,server_id,remark,expire_date,link,amount,status,date) VALUES
+            (11,1001,'a','t',11,2,'old',{now-1},'',100,1,'fixture'),
+            (12,2001,'b','t',11,2,'valid',{now+5*day},'',100,1,'fixture'),
+            (13,2004,'c','t',12,3,'expired',{now-1},'',100,0,'fixture'),
+            (14,2005,'d','t',11,2,'blocked',{now+2*day},'',100,1,'fixture'),
+            (15,2006,'e','t',11,2,'unlimited',0,'',100,1,'fixture');
+        """)
+        def h(metric,op,count,days=0):return dict(kind='history',metric=metric,operator=op,count=count,days=days)
+        def sub(status,**kw):return dict(kind='subscription',status=status,**kw)
+        ids=[1001,2001,2002,2003,2004,2005,2006,2007,2008]
+        scope=dict(kind='users',ids=ids)
+        def scoped(definition):return dict(kind='all',conditions=[scope,definition])
+        defs=[
+            h('buy','at_least',1),h('buy','exactly',0,45),
+            dict(kind='all',conditions=[dict(kind='registered',operator='at_least',days=30),
+                h('buy','at_least',1),h('buy','exactly',0,45)]),
+            dict(kind='any',conditions=[dict(kind='agent',value=True),sub('expired_without_valid')]),
+            h('topup','at_least',1,10),
+            sub('stored'),sub('valid'),sub('expired_without_valid'),
+            sub('expiring',days=7),sub('valid',scope={'servers':[2],'categories':[5],'plans':[11]}),
+            dict(kind='wallet',operator='at_most',amount=-1),dict(kind='referred',referrer=1001),
+            dict(kind='trial_received'),dict(kind='abandoned_buy'),
+            dict(kind='net_spend',operator='at_least',amount=2000),
+            dict(kind='net_spend',operator='exactly',amount=0,days=45),
+        ]
+        expected=[[1001,2001,2002,2007],[1001,2001,2003,2004,2005,2006,2008],[1001,2001],
+            [1001,2002,2004,2005],[2001],[1001,2001,2004,2005,2006],[2001,2005,2006],
+            [1001,2004],[2001,2005],[2001,2005,2006],[2004],[2001],[],[2004],
+            [2001,2002,2007],[1001,2001,2003,2004,2005,2006,2008]]
+        result=run('sets',definitions=list(map(scoped,defs)),recipients=False)
+        assert result==expected,(result,expected)
+        assert run('sets',definitions=list(map(scoped,defs)),recipients=True)==[[v for v in group if v!=2005] for group in expected]
+        cases.extend(['individual_locked_and_set_selection_same_facts_and_keyset','count_zero_window_unknown_and_registration_composition',
+            'stored_local_valid_expiring_unlimited_and_exact_multi_scope','net_sales_excludes_topups_and_unknown_windows',
+            'reserved_trial_not_delivered_and_only_proven_abandoned','recipient_moderation_independent_from_financial_membership'])
+        assert run('invalid',definitions=[
+            {'kind':'all','conditions':[]},{'kind':'users','ids':[]},{'kind':'users','ids':['1 OR 1']},
+            {'kind':'history','metric':'buy','operator':'OR 1=1','count':0},
+            {'kind':'subscription','status':'valid','scope':{'servers':[]}},
+            {'kind':'history','metric':'buy','operator':'exactly','count':0,'days':2**63-1},
+            {'kind':'everyone','ignore':True}])==[True]*7
+        cases.append('malformed_policy_never_broadens_audience')
+        release=w/'release-lock'
+        proc=subprocess.Popen(command('hold',definition=h('buy','at_least',1),release=str(release)),
+            env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+        try:
+            assert proc.stdout.readline().strip()=='LOCKED',proc.stderr.read() if proc.poll() is not None else 'missing lock signal'
+            sql("SET innodb_lock_wait_timeout=1; UPDATE pays SET description='unrelated' WHERE hash_id='recent1'")
+            blocked=False
+            try:sql("SET innodb_lock_wait_timeout=1; UPDATE pays SET description='related' WHERE hash_id='older'")
+            except RuntimeError as e:blocked='1205' in str(e) or 'Lock wait timeout' in str(e)
+            assert blocked,'history subquery did not lock actual qualifying rows'
+        finally:
+            release.touch();out,err=proc.communicate(timeout=20)
+        assert proc.returncode==0,(out,err)
+        cases.append('current_indexed_history_lock_serializes_only_relevant_customer')
+        maxint=2**63-1
+        rng=random.Random(252)
+        ratios=[[a,b,d,limit] for a,b,d,limit in [
+            (0,maxint,1,0),(maxint,maxint,maxint,maxint),(maxint,2,1,maxint),
+            (1,maxint,maxint,maxint),(maxint-1,maxint-1,maxint,maxint),
+            (1,1,3,0),(99,1,100,0),(100,1,100,0)]]
+        ratios += [[rng.randrange(maxint),rng.randrange(maxint),rng.randrange(1,maxint),rng.randrange(maxint)] for _ in range(300)]
+        expected_ratio=[a*b//d if a*b//d<=limit else None for a,b,d,limit in ratios]
+        assert run('ratio',cases=ratios)==expected_ratio
+        cases.append('integer_ratio_matches_unbounded_arithmetic_and_overflow')
+        base_quote={'price':54000,'days':30,'volume':50}
+        result=run('benefits',cases=[
+            [base_quote,{'price':{'type':'amount','amount':50000},'volume':{'kind':'ratio','numerator':1,'denominator':1},'days':{'kind':'fixed','value':7}},365,1000],
+            [base_quote,{'price':{'type':'percent','amount':100,'cap':1000},'volume':{'kind':'ratio','numerator':maxint,'denominator':1,'cap':10}},365,1000],
+            [base_quote,{'volume':{'kind':'ratio','numerator':maxint,'denominator':1}},365,1000],
+            [{'price':100,'days':30,'volume':0},{'volume':{'kind':'fixed','value':1}},365,1000],
+            [base_quote,{'volume':{'kind':'ratio','numerator':1,'denominator':1000}},365,1000],
+            [base_quote,{'price':{'type':'percent','amount':100}},365,1000]])
+        assert result==[
+            {'price':4000,'days':37,'volume':100,'saving':50000,'bonus_days':7,'bonus_volume':50},
+            {'price':53000,'days':30,'volume':60,'saving':1000,'bonus_days':0,'bonus_volume':10},
+            'promotion_unit_overflow','promotion_unlimited_or_absent_dimension',
+            {'price':54000,'days':30,'volume':50,'saving':0,'bonus_days':0,'bonus_volume':0},
+            {'price':0,'days':30,'volume':50,'saving':54000,'bonus_days':0,'bonus_volume':0}],result
+        assert run('routes',cases=[
+            [['standard','custom','renew','auto_renew'],{'kind':'fixed','value':1},{'kind':'fixed','value':1}],
+            [['volume'],None,{'kind':'fixed','value':1}],
+            [['day'],{'kind':'fixed','value':1},None],
+            [['volume','day'],None,None]])==[True,'promotion_route_dimension_unavailable','promotion_route_dimension_unavailable',True,['standard','custom','renew','auto_renew','volume','day']]
+        cases.extend(['combined_money_volume_days_exact_and_per_item','explicit_caps_zero_unlimited_and_real_native_bound',
+            'authoritative_commercial_routes_and_native_dimension_matrix'])
+    result={'status':'PASS','complete':True,'cases':len(cases),'scenarios':cases,
+        'external_requests':0,'production_mutations':0}
+    if args.report:args.report.write_text(json.dumps(result))
+    print(json.dumps(result))
+
+if __name__=='__main__':main()

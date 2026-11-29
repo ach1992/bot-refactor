@@ -12,26 +12,25 @@ function achbotBroadcastQuery(mysqli $db,string $sql,array $params=[]): mysqli_r
     return $result;
 }
 
-/** One current eligible-audience predicate for dispatch and progress. */
+require_once __DIR__.'/../Customers/Audience.php';
+
+/** Keep the installed broadcast group meanings; only the shared fact
+ * compiler owns their stored-order and agent predicates. */
+function achbotBroadcastAudienceDefinition(string $group): array {
+    return achbotAudienceCategory(match($group) {
+        'has'=>'has_active_order','none'=>'no_active_order','agents'=>'agents','all'=>'all',
+        default=>throw new InvalidArgumentException('broadcast_audience_invalid')
+    });
+}
 function achbotBroadcastAudienceSql(string $group): string {
-    $scope=match($group) {
-        'has'=>' AND EXISTS (SELECT 1 FROM orders_list o WHERE o.userid=u.userid)',
-        'none'=>' AND NOT EXISTS (SELECT 1 FROM orders_list o WHERE o.userid=u.userid)',
-        'agents'=>' AND u.is_agent=1',
-        default=>'',
-    };
-    return "(u.step IS NULL OR u.step NOT IN ('Bot_Blocked','banned'))".$scope;
+    [$sql,$params]=achbotAudienceCompile(achbotBroadcastAudienceDefinition($group),time());
+    if ($params) throw new LogicException('broadcast_static_audience_parameters');
+    return achbotAudienceRecipientPredicate().' AND ('.$sql.')';
 }
 
 /** Count remaining unclaimed eligible rows, not recipients lacking an ACK. */
 function achbotBroadcastAudienceCount(mysqli $db,string $group,int $after=0): int {
-    $where=achbotBroadcastAudienceSql($group);
-    $result=achbotBroadcastQuery($db,"SELECT COUNT(*) AS c FROM users u
-        WHERE u.id>? AND $where",[$after]);
-    $row=$result->fetch_assoc();
-    $result->free();
-    if (!$row) throw new RuntimeException('broadcast_audience_count_missing');
-    return (int)$row['c'];
+    return achbotAudienceCount($db,achbotBroadcastAudienceDefinition($group),time(),$after,true);
 }
 
 /** The unique (broadcast_id,userid) ledger records successful message IDs. */

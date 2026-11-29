@@ -1,0 +1,264 @@
+<?php
+declare(strict_types=1);
+
+if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
+require_once __DIR__.'/../Finance/ServiceHistory.php';
+
+/**
+ * Product-local customer facts, not payment-method or advertising permission.
+ * The same typed condition compiles for one user, count and keyset selection.
+ * Only source-owned SQL fragments can become query text; every configured
+ * value is a parameter. A SQL NULL represents unknown, not a negative fact.
+ */
+function achbotAudienceFields(array $node,array $required,array $optional=[]): void {
+    if (array_diff($required,array_keys($node)) || array_diff(array_keys($node),array_merge($required,$optional)))
+        throw new InvalidArgumentException('audience_fields');
+}
+function achbotAudienceInt(mixed $n,int $minimum=0,int $maximum=PHP_INT_MAX): int {
+    if (!is_int($n) || $n<$minimum || $n>$maximum)
+        throw new InvalidArgumentException('audience_integer');
+    return $n;
+}
+function achbotAudienceDays(mixed $n): int {
+    return achbotAudienceInt($n,0,intdiv(PHP_INT_MAX,86400));
+}
+function achbotAudienceIds(mixed $ids): array {
+    if (!is_array($ids) || !array_is_list($ids) || !$ids)
+        throw new InvalidArgumentException('audience_ids');
+    foreach ($ids as $id) achbotAudienceInt($id,1);
+    return array_values(array_unique($ids,SORT_REGULAR));
+}
+function achbotAudienceIn(string $column,array $ids): array {
+    $ids=achbotAudienceIds($ids);
+    return [$column.' IN ('.implode(',',array_fill(0,count($ids),'?')).')',$ids];
+}
+function achbotAudienceJoin(string $operator,array $parts): array {
+    if (!$parts) throw new InvalidArgumentException('audience_empty_group');
+    $sql=[];$params=[];
+    foreach ($parts as [$fragment,$values]) {
+        $sql[]='('.$fragment.')';
+        array_push($params,...$values);
+    }
+    return ['('.implode(' '.$operator.' ',$sql).')',$params];
+}
+
+/** Exact optional scope; selected dimensions are AND, values within are OR.
+ * Categories mean the actual current plan category, not implicit descendants. */
+function achbotAudienceOrderScope(array $scope): array {
+    achbotAudienceFields($scope,[],['servers','plans','categories']);
+    $parts=[];
+    foreach (['servers'=>'o.server_id','plans'=>'o.fileid','categories'=>'sp.catid'] as $field=>$column) {
+        if (!array_key_exists($field,$scope)) continue;
+        [$sql,$params]=achbotAudienceIn($column,achbotAudienceIds($scope[$field]));
+        if ($field==='categories')
+            $sql='EXISTS (SELECT 1 FROM server_plans sp WHERE sp.id=o.fileid AND '.$sql.')';
+        $parts[]=[$sql,$params];
+    }
+    return $parts?achbotAudienceJoin('AND',$parts):['1',[]];
+}
+function achbotAudienceOrderExists(string $mode,array $scope,int $now,int $days,bool $final): array {
+    [$where,$params]=achbotAudienceOrderScope($scope);
+    $condition=match($mode) {
+        'stored'=>'1',
+        'valid'=>'o.status=1 AND (o.expire_date=0 OR o.expire_date>?)',
+        'expired'=>'o.expire_date>0 AND o.expire_date<=?',
+        'expiring'=>'o.status=1 AND o.expire_date>? AND o.expire_date<=?',
+        default=>throw new InvalidArgumentException('audience_subscription_status')
+    };
+    if ($mode!=='stored') $params[]=$now;
+    if ($mode==='expiring') {
+        // No arbitrary horizon; clamp only to the representable expiry
+        // timestamp of the actual database field.
+        $remaining=max(0,2147483647-$now);
+        $params[]=$days>intdiv($remaining,86400)?2147483647:$now+$days*86400;
+    }
+    return ['EXISTS (SELECT 1 FROM orders_list o'.($final?' FORCE INDEX (idx_orders_userid_v1)':'').
+        ' WHERE o.userid=u.userid AND '.$where.' AND '.$condition.($final?' LIMIT 1 FOR UPDATE':'').')',$params];
+}
+function achbotAudienceCompare(string $operator): string {
+    return match($operator) {
+        'at_least'=>'>=','at_most'=>'<=','exactly'=>'=',
+        default=>throw new InvalidArgumentException('audience_comparison')
+    };
+}
+
+/** Build a count or sum from the same activity/sales facts used by the
+ * established reports. A windowed predicate is UNKNOWN if a qualifying
+ * original fact has no reliable request instant. All-time retains it.
+ * Each locking subquery reads only its indexed customer range. */
+function achbotAudienceAggregate(array $sources,string $operator,int $threshold,
+    int $days,int $now,bool $final,bool $strictDates=true,bool $money=false): array {
+    $counts=[];$unknown=[];$values=[];$unknownValues=[];
+    foreach ($sources as $source) {
+        $where=$source['owner'].'=u.userid AND '.$source['predicate'];
+        $date=$source['date'];$lock=$final?' FOR UPDATE':'';
+        if ($money && isset($source['unknown'])) {
+            $unknown[]='EXISTS (SELECT 1 FROM '.$source['from'].' WHERE '.$source['owner'].
+                '=u.userid AND '.$source['unknown'].($final?' LIMIT 1 FOR UPDATE':'').')';
+        }
+        if ($days>0) {
+            if ($strictDates) {
+                $unknown[]='EXISTS (SELECT 1 FROM '.$source['from'].' WHERE '.$where.
+                    " AND ($date IS NULL OR $date<=0 OR $date>?)".($final?' LIMIT 1 FOR UPDATE':'').')';
+                $unknownValues[]=$now;
+            }
+            $where.=" AND $date>0 AND $date<=? AND $date>=?";
+            array_push($values,$now,$now-$days*86400);
+        }
+        $aggregate=$money?'COALESCE(SUM('.$source['amount'].'),0)':'COUNT(*)';
+        $counts[]='(SELECT '.$aggregate.' FROM '.$source['from'].' WHERE '.$where.$lock.')';
+    }
+    $comparison='('.implode(' + ',$counts).') '.achbotAudienceCompare($operator).' ?';
+    $values[]=$threshold;
+    if ($unknown)
+        return ['CASE WHEN '.implode(' OR ',$unknown).' THEN NULL ELSE ('.$comparison.') END',array_merge($unknownValues,$values)];
+    return [$comparison,$values];
+}
+
+function achbotAudienceCompile(array $node,int $now,bool $final=false): array {
+    if ($now<=0 || !is_string($node['kind']??null))
+        throw new InvalidArgumentException('audience_kind');
+    switch ($node['kind']) {
+        case 'all':
+        case 'any':
+            achbotAudienceFields($node,['kind','conditions']);
+            if (!is_array($node['conditions']) || !array_is_list($node['conditions']))
+                throw new InvalidArgumentException('audience_conditions');
+            $parts=[];
+            foreach ($node['conditions'] as $condition) {
+                if (!is_array($condition)) throw new InvalidArgumentException('audience_condition');
+                $parts[]=achbotAudienceCompile($condition,$now,$final);
+            }
+            return achbotAudienceJoin($node['kind']==='all'?'AND':'OR',$parts);
+        case 'everyone':
+            achbotAudienceFields($node,['kind']);
+            return ['1',[]];
+        case 'agent':
+            achbotAudienceFields($node,['kind','value']);
+            if (!is_bool($node['value'])) throw new InvalidArgumentException('audience_agent');
+            return [$node['value']?'u.is_agent=1':'u.is_agent<>1',[]];
+        case 'users':
+            achbotAudienceFields($node,['kind','ids']);
+            return achbotAudienceIn('u.userid',achbotAudienceIds($node['ids']));
+        case 'registered':
+            achbotAudienceFields($node,['kind','operator','days']);
+            $op=achbotAudienceCompare($node['operator']);
+            $days=achbotAudienceDays($node['days']);
+            // A malformed or future registration instant is unknown even
+            // for a comparison which would otherwise include a new user.
+            return ["CASE WHEN u.date REGEXP '^[1-9][0-9]*$' THEN
+                CASE WHEN CAST(u.date AS DECIMAL(65,0))<=? THEN
+                (? - CAST(u.date AS DECIMAL(65,0))) $op ? ELSE NULL END
+                ELSE NULL END",[$now,$now,$days*86400]];
+        case 'history':
+            achbotAudienceFields($node,['kind','metric','operator','count'],['days']);
+            $metric=$node['metric'];
+            if (!is_string($metric)) throw new InvalidArgumentException('audience_metric');
+            return achbotAudienceAggregate(achbotCustomerHistorySources($metric,$final),$node['operator'],
+                achbotAudienceInt($node['count']),achbotAudienceDays($node['days']??0),$now,$final);
+        case 'subscription':
+            achbotAudienceFields($node,['kind','status'],['scope','days']);
+            $scope=$node['scope']??[];
+            if (!is_array($scope)) throw new InvalidArgumentException('audience_subscription_scope');
+            $mode=$node['status'];$days=achbotAudienceDays($node['days']??0);
+            if ($mode==='expiring' && $days===0 || $mode!=='expiring' && array_key_exists('days',$node))
+                throw new InvalidArgumentException('audience_subscription_window');
+            if ($mode==='expired_without_valid') {
+                [$valid,$a]=achbotAudienceOrderExists('valid',$scope,$now,0,$final);
+                [$expired,$b]=achbotAudienceOrderExists('expired',$scope,$now,0,$final);
+                return ['(NOT '.$valid.' AND '.$expired.')',array_merge($a,$b)];
+            }
+            $negative=match($mode){'no_stored'=>'stored','no_valid'=>'valid',default=>null};
+            [$sql,$params]=achbotAudienceOrderExists($negative??$mode,$scope,$now,$days,$final);
+            return [$negative===null?$sql:'NOT '.$sql,$params];
+        case 'wallet':
+            achbotAudienceFields($node,['kind','operator','amount']);
+            return ['u.wallet '.achbotAudienceCompare($node['operator']).' ?',[achbotAudienceInt($node['amount'],-2147483648,2147483647)]];
+        case 'referred':
+            achbotAudienceFields($node,['kind'],['referrer']);
+            return array_key_exists('referrer',$node)?
+                ['u.refered_by=?',[achbotAudienceInt($node['referrer'],1)]]:
+                ['COALESCE(u.refered_by,0)>0',[]];
+        case 'trial_received':
+            achbotAudienceFields($node,['kind']);
+            // A reserved/used flag or a plan which is free today is not
+            // proof that the original trial was actually provisioned/delivered.
+            return ["EXISTS (SELECT 1 FROM orders_list o".($final?' FORCE INDEX (idx_orders_userid_v1)':'').
+                " JOIN service_effects e ON e.id=o.provider_effect_id AND e.order_id=o.id
+                JOIN payment_delivery_intents d ON d.effect_id=e.id AND d.order_id=o.id AND d.user_id=o.userid
+                WHERE o.userid=u.userid AND e.actor_userid=u.userid AND e.source_kind='free_trial'
+                AND e.effect_kind='create' AND e.state='local_recorded' AND d.service_operation_id IS NULL AND d.state='acknowledged'".
+                ($final?' LIMIT 1 FOR UPDATE':'').')',[]];
+        case 'net_spend':
+            achbotAudienceFields($node,['kind','operator','amount'],['days']);
+            $sources=achbotServiceSalesSources($final);
+            // Sales reports retain their established historical inclusion.
+            // New commercial segments are expressly about known service types.
+            $sources[0]['predicate'].=' AND ('.implode(' OR ',array_column(achbotServiceHistoryTypes(),0)).')';
+            $sources[0]['unknown']=$sources[0]['predicate'].' AND p.price<0';
+            $sources[0]['predicate'].=' AND p.price>=0';
+            return achbotAudienceAggregate($sources,$node['operator'],achbotAudienceInt($node['amount']),
+                achbotAudienceDays($node['days']??0),$now,$final,true,true);
+        case 'abandoned_buy':
+            achbotAudienceFields($node,['kind'],['days']);
+            require_once __DIR__.'/../Finance/PaymentLifecycle.php';
+            $days=achbotAudienceDays($node['days']??0);
+            // Positive absence of a funded/issued original is mandatory.
+            // Old ambiguous receipt states and merely waiting drafts do
+            // not count. The exact canonical unadmitted fence owns this.
+            $where="p.user_id=u.userid AND p.type='BUY_SUB' AND p.state='expired'
+                AND JSON_VALUE(p.checkout_draft_context,'$.version')='1' AND ".achbotPayUxDraftWithoutEvidenceSql();
+            $params=[];
+            if ($days>0) {
+                $where.=" AND p.request_date>0 AND p.request_date<=? AND p.request_date>=?";
+                $params=[$now,$now-$days*86400];
+            }
+            return ['EXISTS (SELECT 1 FROM pays p'.($final?' FORCE INDEX (idx_pays_user_v1)':'').
+                ' WHERE '.$where.($final?' LIMIT 1 FOR UPDATE':'').')',$params];
+        default:throw new InvalidArgumentException('audience_kind');
+    }
+}
+
+/** Keep existing installed audience meanings explicit. The stored-order
+ * and date/status-valid predicates must never silently become synonyms. */
+function achbotAudienceCategory(string $mode,bool $locallyValid=false): array {
+    return match($mode) {
+        'all'=>['kind'=>'everyone'],
+        'agents','non_agents'=>['kind'=>'agent','value'=>$mode==='agents'],
+        'buyers','non_buyers'=>['kind'=>'history','metric'=>'buy',
+            'operator'=>$mode==='buyers'?'at_least':'exactly','count'=>$mode==='buyers'?1:0],
+        'has_active_order','no_active_order'=>['kind'=>'subscription','status'=>
+            ($mode==='no_active_order'?'no_':'').($locallyValid?'valid':'stored')],
+        default=>throw new InvalidArgumentException('audience_category')
+    };
+}
+function achbotAudienceMatches(mysqli $db,int $userid,array $definition,int $now,bool $final=false): bool {
+    if ($userid<=0) return false;
+    [$sql,$params]=achbotAudienceCompile($definition,$now,$final);
+    $row=achbotProviderRow($db,'SELECT u.id FROM users u'.($final?' FORCE INDEX (idx_users_userid_v1)':'').
+        ' WHERE u.userid=? AND ('.$sql.')'.($final?' FOR UPDATE':''),
+        str_repeat('i',1+count($params)),array_merge([$userid],$params));
+    return $row!==null;
+}
+/** Shared set selection. Advertising moderation is deliberately additional
+ * to segment membership and must also be checked at actual dispatch. */
+function achbotAudienceRecipientPredicate(): string {
+    return "(u.step IS NULL OR u.step NOT IN ('Bot_Blocked','banned'))";
+}
+function achbotAudienceCount(mysqli $db,array $definition,int $now,int $after=0,bool $recipients=false): int {
+    [$sql,$params]=achbotAudienceCompile($definition,$now);
+    $row=achbotProviderRow($db,'SELECT COUNT(*) AS n FROM users u WHERE u.id>? AND ('.$sql.')'.
+        ($recipients?' AND '.achbotAudienceRecipientPredicate():''),
+        str_repeat('i',1+count($params)),array_merge([$after],$params));
+    $count=achbotCustomerHistoryInteger($row['n']??null);
+    if ($count===null) throw new RuntimeException('audience_count_unknown');
+    return $count;
+}
+function achbotAudienceSelect(mysqli $db,array $definition,int $now,int $after,int $pageSize,bool $recipients=false): array {
+    if ($after<0 || $pageSize<=0) throw new InvalidArgumentException('audience_page');
+    [$sql,$params]=achbotAudienceCompile($definition,$now);
+    $stmt=achbotProviderStatement($db,'SELECT u.id,u.userid FROM users u WHERE u.id>? AND ('.$sql.')'.
+        ($recipients?' AND '.achbotAudienceRecipientPredicate():'').' ORDER BY u.id LIMIT ?',
+        str_repeat('i',2+count($params)),array_merge([$after],$params,[$pageSize]));
+    try {return $stmt->get_result()->fetch_all(MYSQLI_ASSOC);} finally {$stmt->close();}
+}

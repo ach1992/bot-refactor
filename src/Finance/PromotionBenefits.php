@@ -1,0 +1,145 @@
+<?php
+declare(strict_types=1);
+if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
+require_once __DIR__.'/../Purchase/AgentPricing.php';
+
+/** Canonical commercial route identity, not a label, recipient role or
+ * caller-supplied Telegram callback. Bulk and agents retain BUY semantics. */
+function achbotPromotionRoute(array $request,bool $automatic=false): string {
+    return match($request['kind']??null) {
+        'BUY'=>match($request['variant']??null) {
+            'standard'=>'standard','custom'=>'custom',default=>throw new InvalidArgumentException('promotion_purchase_variant')
+        },
+        'RENEW'=>$automatic?'auto_renew':'renew',
+        'ADD_VOLUME'=>'volume',
+        'ADD_TIME'=>'day',
+        default=>throw new InvalidArgumentException('promotion_route')
+    };
+}
+function achbotPromotionRoutes(): array {
+    return ['standard','custom','renew','volume','day','auto_renew'];
+}
+
+/** Exact floor(a*b/d), bounded by the actual caller-supplied domain. Return
+ * null only if the mathematically correct answer exceeds that bound.
+ * Binary quotient/remainder accumulation avoids float or integer overflow
+ * and needs no optional PHP extension. No policy limit on multipliers. */
+function achbotPromotionRatio(int $a,int $b,int $d,int $bound): ?int {
+    if ($a<0 || $b<0 || $d<=0 || $bound<0)
+        throw new InvalidArgumentException('promotion_ratio_domain');
+    if ($a===0 || $b===0) return 0;
+    $q=intdiv($a,$d);$r=$a%$d;$whole=0;$rem=0;
+    while ($b>0) {
+        if ($b%2===1) {
+            if ($q>$bound-$whole) return null;
+            $whole+=$q;
+            if ($rem>=$d-$r) {
+                if ($whole===$bound) return null;
+                ++$whole;$rem-=$d-$r;
+            } else $rem+=$r;
+        }
+        $b=intdiv($b,2);
+        if ($b===0) break;
+        $carry=$r>=$d-$r?1:0;
+        if ($bound<$carry || $q>intdiv($bound-$carry,2)) return null;
+        $q=$q*2+$carry;
+        $r=$carry?$r-($d-$r):$r+$r;
+    }
+    return $whole;
+}
+
+/** The installed coupon and automatic campaign use one price-saving
+ * policy: floor percentage of current stage amount, fixed Toman, optional
+ * ceiling. A positive cap is configured policy; 0 explicitly means none. */
+function achbotPromotionPriceSaving(int $price,string $type,int $amount,int $min,int $max): int {
+    if ($price<0 || $min<0 || $max<0 || $amount<0 ||
+        !in_array($type,['percent','amount'],true) || ($type==='percent' && $amount>100))
+        throw new InvalidArgumentException('promotion_price_domain');
+    if ($price===0 || $price<$min || $amount===0) return 0;
+    $saving=$type==='percent'?achbotPercentageAmount($price,$amount):$amount;
+    if ($max>0) $saving=min($saving,$max);
+    return min($price,$saving);
+}
+
+/** Return an extra whole-unit grant, not the total service allowance.
+ * For example ratio 2/1 total is represented as extra ratio 1/1.
+ * Fixed and rational additional units share the same intrinsic bounds.
+ * An explicit cap can limit an intended grant; intrinsic storage/native
+ * limits are not silent caps, and an unsupported grant is rejected. */
+function achbotPromotionUnitBonus(int $base,?array $effect,int $maxTotal): int {
+    if ($base<0 || $maxTotal<0 || $base>$maxTotal)
+        throw new DomainException('promotion_base_units_invalid');
+    if ($effect===null) return 0;
+    $kind=$effect['kind']??null;
+    $allowed=match($kind) {
+        'fixed'=>['kind','value','cap'],
+        'ratio'=>['kind','numerator','denominator','cap'],
+        default=>throw new InvalidArgumentException('promotion_unit_kind')
+    };
+    if (array_diff(array_keys($effect),$allowed))
+        throw new InvalidArgumentException('promotion_unit_fields');
+    $cap=$effect['cap']??0;
+    if (!is_int($cap) || $cap<0) throw new InvalidArgumentException('promotion_unit_cap');
+    // Base zero on a service dimension means absent or unlimited, never
+    // permission to silently convert it into a finite entitlement.
+    if ($base===0) throw new DomainException('promotion_unlimited_or_absent_dimension');
+    $available=$maxTotal-$base;
+    if ($kind==='fixed') {
+        $delta=$effect['value']??null;
+        if (!is_int($delta) || $delta<=0) throw new InvalidArgumentException('promotion_unit_fixed');
+        if ($cap>0) $delta=min($delta,$cap);
+    } else {
+        $n=$effect['numerator']??null;$d=$effect['denominator']??null;
+        if (!is_int($n) || $n<=0 || !is_int($d) || $d<=0)
+            throw new InvalidArgumentException('promotion_unit_ratio');
+        // Compute only as far as the actual valid result, or an explicit
+        // cap that the operator chose. Do not clip to provider capacity.
+        $bound=$cap>0?min($available,$cap):$available;
+        $delta=achbotPromotionRatio($base,$n,$d,$bound);
+        if ($delta===null) {
+            if ($cap>0 && $cap<=$available) $delta=$cap;
+            else throw new DomainException('promotion_unit_overflow');
+        }
+    }
+    if ($delta>$available) throw new DomainException('promotion_unit_overflow');
+    return $delta;
+}
+
+/** This route matrix is derived from current service operation dimensions.
+ * Cross-dimensional add-ons require an actual combined Native grant
+ * contract; never advertise one and silently drop it. */
+function achbotPromotionValidateRoutes(array $routes,?array $volume,?array $days): void {
+    if (!array_is_list($routes) || !$routes || array_diff($routes,achbotPromotionRoutes()) ||
+        count(array_unique($routes))!==count($routes))
+        throw new InvalidArgumentException('promotion_routes');
+    if (($volume!==null && in_array('day',$routes,true)) ||
+        ($days!==null && in_array('volume',$routes,true)))
+        throw new DomainException('promotion_route_dimension_unavailable');
+}
+
+/** Pure effective quote calculation. Pricing is per original checkout;
+ * grants are per acquired subscription. The owner supplies current source
+ * limits and the selected rule, not an independently executable operation. */
+function achbotPromotionBenefits(array $base,array $effects,int $maxDays,int $maxVolume): array {
+    foreach (['price','days','volume'] as $field)
+        if (!is_int($base[$field]??null) || $base[$field]<0)
+            throw new InvalidArgumentException('promotion_quote_base');
+    if (array_diff(array_keys($effects),['price','days','volume','min_price']))
+        throw new InvalidArgumentException('promotion_effect_fields');
+    $min=$effects['min_price']??0;
+    if (!is_int($min) || $min<0) throw new InvalidArgumentException('promotion_min_price');
+    if ($base['price']<$min) return ['price'=>$base['price'],'days'=>$base['days'],'volume'=>$base['volume'],
+        'saving'=>0,'bonus_days'=>0,'bonus_volume'=>0];
+    $money=$effects['price']??null;$saving=0;
+    if ($money!==null) {
+        if (!is_array($money) || array_diff(array_keys($money),['type','amount','cap']) ||
+            !is_string($money['type']??null) || !is_int($money['amount']??null) ||
+            $money['amount']<=0 || !is_int($money['cap']??0))
+            throw new InvalidArgumentException('promotion_money_fields');
+        $saving=achbotPromotionPriceSaving($base['price'],$money['type'],$money['amount'],0,$money['cap']??0);
+    }
+    $days=achbotPromotionUnitBonus($base['days'],$effects['days']??null,$maxDays);
+    $volume=achbotPromotionUnitBonus($base['volume'],$effects['volume']??null,$maxVolume);
+    return ['price'=>$base['price']-$saving,'days'=>$base['days']+$days,
+        'volume'=>$base['volume']+$volume,'saving'=>$saving,'bonus_days'=>$days,'bonus_volume'=>$volume];
+}

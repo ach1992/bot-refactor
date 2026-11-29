@@ -33,52 +33,53 @@ function achbotServiceHistoryAutomaticPredicate(): string {
     return "o.command_kind='automatic_renewal' AND o.kind='RENEW' AND o.stage='completed'";
 }
 
-/** Return a precise per-user count, never a guessed success count. */
+/** Source-owned activity facts. Both single-user locked admission and
+ * set-based customer selection use these exact completed-service predicates.
+ * SQL aliases and fragments are internal, never supplied by configuration. */
+function achbotCustomerHistorySources(string $metric,bool $final=false): array {
+    if ($metric!=='topup' && !isset(achbotServiceHistoryTypes()[$metric]))
+        throw new InvalidArgumentException('service_history_metric');
+    $topup=$metric==='topup';
+    $sources=[[
+        'from'=>'pays p'.($final?' FORCE INDEX (idx_pays_user_v1)':'').
+            ($topup?'':' LEFT JOIN service_operations o ON o.id=p.checkout_operation_id'),
+        'owner'=>'p.user_id',
+        'predicate'=>$topup
+            ?"p.type='INCREASE_WALLET' AND p.state IN ('paid','approved','auto_cart_approved','paid_with_wallet')"
+            :achbotServiceHistoryCheckoutPredicate($metric),
+        'date'=>'p.request_date'
+    ]];
+    if ($metric==='renew') $sources[]=[
+        'from'=>'service_operations o'.($final?' FORCE INDEX (idx_service_owner)':''),
+        'owner'=>'o.userid',
+        'predicate'=>achbotServiceHistoryAutomaticPredicate(),
+        'date'=>'UNIX_TIMESTAMP(o.created_at)'
+    ];
+    return $sources;
+}
+
+/** Return a precise per-user count, never a guessed success count. Retain
+ * installed Gateway window semantics, including inclusive boundaries. */
 function achbotCustomerHistoryCount(mysqli $db,int $userId,string $metric,
                                        int $days,string $direction,
                                        bool $final,int $now): ?int {
-    if ($userId<=0 || ($metric!=='topup' && !isset(achbotServiceHistoryTypes()[$metric]))) return null;
-    $topup=$metric==='topup';
-    // Current checkout completion and the historical unbound fact are shared
-    // with sales reports and discount eligibility. The separate top-up is
-    // an incoming-money fact, not a completed service.
-    $lock=$final?' FOR UPDATE':'';
-    $timeSql='';
-    if ($days>0) {
-        $boundary=$now-$days*86400;
-        $timeSql=' AND p.request_date>0 AND p.request_date<=? AND p.request_date'.
-            ($direction==='recent'?'>=?':'<=?');
+    if ($userId<=0 || $days<0 || $days>intdiv(PHP_INT_MAX,86400) ||
+        ($metric!=='topup' && !isset(achbotServiceHistoryTypes()[$metric]))) return null;
+    $total=0;
+    foreach (achbotCustomerHistorySources($metric,$final) as $source) {
+        $sql='SELECT COUNT(*) AS n FROM '.$source['from'].' WHERE '.$source['owner'].'=? AND '.$source['predicate'];
+        $types='i';$values=[$userId];
+        if ($days>0) {
+            $date=$source['date'];
+            $sql.=" AND $date>0 AND $date<=? AND $date".($direction==='recent'?'>=?':'<=?');
+            $types.='ii';array_push($values,$now,$now-$days*86400);
+        }
+        $row=achbotProviderRow($db,$sql.($final?' FOR UPDATE':''),$types,$values);
+        $count=achbotCustomerHistoryInteger($row['n']??null);
+        if ($count===null || $total>PHP_INT_MAX-$count) return null;
+        $total+=$count;
     }
-    $sql="SELECT COUNT(*) AS n FROM pays p".
-        ($final?" FORCE INDEX (idx_pays_user_v1)":"").
-        ($topup?'':" LEFT JOIN service_operations o ON o.id=p.checkout_operation_id").
-        " WHERE p.user_id=? AND ".($topup?
-            "p.type='INCREASE_WALLET' AND p.state IN ('paid','approved','auto_cart_approved','paid_with_wallet')":
-            achbotServiceHistoryCheckoutPredicate($metric)).$timeSql.
-        $lock;
-    $stmt=$db->prepare($sql);
-    if (!$stmt) throw new RuntimeException('rule_history_prepare');
-    if ($days>0) $stmt->bind_param('iii',$userId,$now,$boundary);
-    else $stmt->bind_param('i',$userId);
-    if (!$stmt->execute()) throw new RuntimeException('rule_history_read');
-    $record=$stmt->get_result()->fetch_assoc();$stmt->close();
-    $count=achbotCustomerHistoryInteger($record['n']??null);
-    if ($count===null || $metric!=='renew') return $count;
-
-    // Automatic renewal no longer creates a pays row. Count only completed
-    // current renewal commands, never refusals/funded/cancelled attempts.
-    $timeSql=$days>0?' AND UNIX_TIMESTAMP(created_at)>0 AND UNIX_TIMESTAMP(created_at)<=?
-        AND UNIX_TIMESTAMP(created_at)'.($direction==='recent'?'>=?':'<=?'):'';
-    $stmt=$db->prepare("SELECT COUNT(*) AS n FROM service_operations o".
-        ($final?' FORCE INDEX (idx_service_owner)':'').
-        " WHERE o.userid=? AND ".achbotServiceHistoryAutomaticPredicate().$timeSql.$lock);
-    if (!$stmt) throw new RuntimeException('rule_renewal_history_prepare');
-    if ($days>0) $stmt->bind_param('iii',$userId,$now,$boundary);
-    else $stmt->bind_param('i',$userId);
-    if (!$stmt->execute()) throw new RuntimeException('rule_renewal_history_read');
-    $record=$stmt->get_result()->fetch_assoc();$stmt->close();
-    $renewals=achbotCustomerHistoryInteger($record['n']??null);
-    return $renewals===null || $count>PHP_INT_MAX-$renewals?null:$count+$renewals;
+    return $total;
 }
 function achbotCustomerHistoryInteger($value): ?int {
     if (!is_int($value) && (!is_string($value) || !preg_match('/\A[0-9]+\z/D',$value)))
@@ -94,7 +95,7 @@ function achbotCustomerHistoryInteger($value): ?int {
  * terminal historical sales remain evidence, not executable operations.
  * Wallet-origin means selected Wallet checkout or scheduled Wallet renewal,
  * not every receipt whose funds pass through the Wallet ledger. */
-function achbotServiceSalesSql(): string {
+function achbotServiceSalesSources(bool $final=false): array {
     $checkout=achbotServiceHistoryCheckoutPredicate();
     $auto=achbotServiceHistoryAutomaticPredicate();
     $ledger=" LEFT JOIN wallet_entries d ON d.id=o.debit_entry_id
@@ -108,22 +109,33 @@ function achbotServiceSalesSql(): string {
     $valid="((o.price_toman=0 AND o.debit_entry_id IS NULL) OR d.id IS NOT NULL)
         AND (o.refund_entry_id IS NULL OR r.id IS NOT NULL)";
     $net="CAST(o.price_toman AS SIGNED)-COALESCE(r.delta_toman,0)";
-    return "SELECT p.user_id,p.server_id,p.plan_id,p.request_date,
-            p.price AS amount,p.state='paid_with_wallet' AS wallet_origin
-        FROM pays p WHERE p.checkout_operation_id IS NULL
-            AND p.type<>'INCREASE_WALLET'
-            AND p.state IN ('paid','approved','auto_cart_approved','paid_with_wallet')
-        UNION ALL
-        SELECT p.user_id,o.target_server_id,
-            CAST(JSON_VALUE(o.quote_payload,'$.request.plan_id') AS UNSIGNED),
-            p.request_date,".$net.",p.state='paid_with_wallet'
-        FROM pays p JOIN service_operations o ON o.id=p.checkout_operation_id
-        ".$ledger." WHERE ".$checkout." AND ".$valid."
-        UNION ALL
-        SELECT o.userid,o.target_server_id,
-            CAST(JSON_VALUE(o.quote_payload,'$.request.plan_id') AS UNSIGNED),
-            FLOOR(UNIX_TIMESTAMP(o.created_at)),".$net.",1
-        FROM service_operations o ".$ledger." WHERE ".$auto." AND ".$valid;
+    $pays='pays p'.($final?' FORCE INDEX (idx_pays_user_v1)':'');
+    return [
+        ['from'=>$pays,'owner'=>'p.user_id','server'=>'p.server_id','plan'=>'p.plan_id',
+            'date'=>'p.request_date','amount'=>'p.price','wallet'=>"p.state='paid_with_wallet'",
+            'predicate'=>"p.checkout_operation_id IS NULL AND p.type<>'INCREASE_WALLET'
+                AND p.state IN ('paid','approved','auto_cart_approved','paid_with_wallet')"],
+        ['from'=>$pays.' JOIN service_operations o ON o.id=p.checkout_operation_id'.$ledger,
+            'owner'=>'p.user_id','server'=>'o.target_server_id',
+            'plan'=>"CAST(JSON_VALUE(o.quote_payload,'$.request.plan_id') AS UNSIGNED)",
+            'date'=>'p.request_date','amount'=>$net,'wallet'=>"p.state='paid_with_wallet'",
+            'predicate'=>$checkout.' AND '.$valid,'unknown'=>$checkout.' AND NOT ('.$valid.')'],
+        ['from'=>'service_operations o'.($final?' FORCE INDEX (idx_service_owner)':'').$ledger,
+            'owner'=>'o.userid','server'=>'o.target_server_id',
+            'plan'=>"CAST(JSON_VALUE(o.quote_payload,'$.request.plan_id') AS UNSIGNED)",
+            'date'=>'FLOOR(UNIX_TIMESTAMP(o.created_at))','amount'=>$net,'wallet'=>'1',
+            'predicate'=>$auto.' AND '.$valid,'unknown'=>$auto.' AND NOT ('.$valid.')']
+    ];
+}
+
+function achbotServiceSalesSql(): string {
+    $selects=[];
+    foreach (achbotServiceSalesSources() as $source)
+        $selects[]='SELECT '.$source['owner'].' AS user_id,'.$source['server'].' AS server_id,'.
+            $source['plan'].' AS plan_id,'.$source['date'].' AS request_date,'.
+            $source['amount'].' AS amount,'.$source['wallet'].' AS wallet_origin FROM '.
+            $source['from'].' WHERE '.$source['predicate'];
+    return implode(' UNION ALL ',$selects);
 }
 
 /** Existing report date windows use request time. All-time includes retained

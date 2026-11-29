@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
-require_once __DIR__.'/../Purchase/AgentPricing.php';
+require_once __DIR__.'/PromotionBenefits.php';
 require_once __DIR__.'/../Panel/ProviderStorage.php';
 
 /** Validate the transactional storage needed by the discount owner. Do not
@@ -97,10 +97,8 @@ function achbotDiscountTerms(array $rule): ?array {
 }
 
 function achbotDiscountSaving(array $terms,int $price): int {
-    if ($price<=0 || $price<$terms['min']) return 0;
-    $saving=$terms['type']==='percent'?achbotPercentageAmount($price,$terms['amount']):$terms['amount'];
-    if ($terms['max']>0) $saving=min($saving,$terms['max']);
-    return min($price,$saving);
+    if ($price<=0) return 0;
+    return achbotPromotionPriceSaving($price,$terms['type'],$terms['amount'],$terms['min'],$terms['max']);
 }
 
 /** Legacy entries are accounting allowance evidence only, never attributed

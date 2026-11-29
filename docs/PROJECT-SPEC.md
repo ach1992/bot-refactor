@@ -113,6 +113,16 @@ authentic funds/evidence or treating a migrated PasarGuard account as retired.
   only with affirmative evidence of no delivered service or Native effect.
   Partial/uncertain outcomes do not restore quota. Historical unlinked
   usage is retained as an allowance baseline, not counted as verified sales.
+- Customer audience facts are shared by coupon, payment-method and broadcast
+  eligibility. A stored order and a locally date/status-valid subscription
+  remain different predicates; neither claims a live Native quota check.
+  Completed commercial activity and net service spend reuse the existing
+  original service-history and ledger facts. The common typed condition
+  compiler supports explicit AND/OR, exact multi-target scopes, counts and
+  windows (including proven zero), with parameterized individual locked
+  reads and set-based count/keyset selection. Unknown dated evidence cannot
+  silently satisfy a zero-in-window condition. Advertising moderation is
+  separate from financial eligibility.
 - Agency pricing requires `agencyState=on` and `users.is_agent=1`.
   Apply one configured percentage policy, with the accepted plan/server
   overrides, to ordinary/single/bulk/custom purchase, manual/automatic

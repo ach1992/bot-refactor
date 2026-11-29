@@ -34,6 +34,7 @@ NATIVE_TESTS = (
     ("current_automatic_backup", "test_current_automatic_backup.py"),
     ("current_payment_readiness", "test_post_v9_payment_readiness.py"),
     ("current_sales_discount", "test_current_sales_discount.py"),
+    ("current_audience_promotions", "test_current_audience_promotions.py"),
     ("current_customer_routes", "test_current_customer_routes.py"),
     ("current_support", "test_current_support.py"),
     ("current_referral_settings", "test_current_referral_settings.py"),
@@ -334,6 +335,20 @@ REQUIRED_CURRENT_CASES = {
 
 # These suites expose single-scenario evidence rather than strict/off pairs.
 REQUIRED_SCENARIOS = {
+    "current_audience_promotions": (
+        "individual_locked_and_set_selection_same_facts_and_keyset",
+        "count_zero_window_unknown_and_registration_composition",
+        "stored_local_valid_expiring_unlimited_and_exact_multi_scope",
+        "net_sales_excludes_topups_and_unknown_windows",
+        "reserved_trial_not_delivered_and_only_proven_abandoned",
+        "recipient_moderation_independent_from_financial_membership",
+        "malformed_policy_never_broadens_audience",
+        "current_indexed_history_lock_serializes_only_relevant_customer",
+        "integer_ratio_matches_unbounded_arithmetic_and_overflow",
+        "combined_money_volume_days_exact_and_per_item",
+        "explicit_caps_zero_unlimited_and_real_native_bound",
+        "authoritative_commercial_routes_and_native_dimension_matrix",
+    ),
     "current_native_provenance": ("full_schema_shared_legacy_refs_and_native_identity",
         "historical_marzban_import_origin_survives_transfer","foreign_provider_origin_refused",
         "unlisted_historical_reference_denied","new_pasarguard_attachment_allowed_but_migration_anchor_immutable",
