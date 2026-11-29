@@ -1,0 +1,51 @@
+{
+  "baseline": "a29efb2fecf6d5f46ad9b3d79996cab94e0478e1",
+  "changes": {
+    "broadcast.routes.authorization_revoked": {
+      "before": null,
+      "after": "⚠️ مجوز مدیر تأییدکننده تغییر کرده است؛ ادامه ارسال لغو شد."
+    },
+    "broadcast.routes.broadcast_start.message.a3919d081e": {
+      "before": "برای گروه انتخاب‌شده فوروارد کنم؟",
+      "after": null
+    },
+    "broadcast.routes.broadcast_start.message.f041aa9600": {
+      "before": "برای گروه انتخاب‌شده ارسال کنم؟",
+      "after": null
+    },
+    "broadcast.routes.first_segments": {
+      "before": null,
+      "after": "صفحه اول"
+    },
+    "broadcast.routes.next_segments": {
+      "before": null,
+      "after": "صفحه بعد"
+    },
+    "broadcast.routes.preview_audience": {
+      "before": null,
+      "after": {
+        "text": "👥 گروه: {group}\nتعداد برآوردی گیرندگان: {count}\n\nدر تأیید، گیرندگان مطابق همین تعریف و وضعیت جاری ثبت می‌شوند. ارسال آغاز شود؟",
+        "parameters": [
+          "group",
+          "count"
+        ]
+      }
+    },
+    "broadcast.routes.preview_stale": {
+      "before": null,
+      "after": "⚠️ تعریف گروه تغییر کرده است. پیش‌نمایش را بروزرسانی و دوباره تأیید کنید."
+    },
+    "broadcast.routes.preview_unavailable": {
+      "before": null,
+      "after": "⚠️ پیش‌نمایش یا تأیید ارسال در دسترس نیست. هیچ ارسال جدیدی تأیید نشد."
+    },
+    "broadcast.routes.refresh_preview": {
+      "before": null,
+      "after": "🔄 بروزرسانی پیش‌نمایش"
+    },
+    "broadcast.routes.saved_segments": {
+      "before": null,
+      "after": "👥 گروه‌های مشتریان"
+    }
+  }
+}
