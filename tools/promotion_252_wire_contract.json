@@ -16,12 +16,14 @@
     "src/Broadcast/Automation.php",
     "src/Broadcast/AutomationRoutes.php",
     "src/Finance/ServiceConversionFacts.php",
-    "src/Finance/PromotionGuidedEditor.php"
+    "src/Finance/PromotionGuidedEditor.php",
+    "src/Finance/WalletPromotions.php"
   ],
   "added_with_direct_send": [
     "src/Finance/Routes/PromotionAdministration.php",
     "src/Customers/MarketingRoutes.php",
-    "src/Broadcast/HistoryCleanupRoutes.php"
+    "src/Broadcast/HistoryCleanupRoutes.php",
+    "src/Finance/Routes/WalletGift.php"
   ],
   "changes": {
     "src/Broadcast/Routes.php": {
@@ -67,11 +69,11 @@
       "after_sha256": "bf3c59e9931a301e4d8af73503674c5b4b21478f172716bf5339a995c84b704f"
     },
     "src/Finance/Routes/ManualCheckout.php": {
-      "reason": "Owner-approved exact cancelled selector convergence and truthful repeated stale cancellation feedback; no financial effect.",
+      "reason": "Owner-approved exact cancelled selector convergence and truthful repeated stale cancellation feedback; no financial effect. Owner-approved wallet recharge stale-quote feedback and explicit reselection, including manual crypto.",
       "before_count": 12,
-      "after_count": 13,
+      "after_count": 16,
       "before_sha256": "6c3ad0d44df603071987dc01fcb2325801ea0112627496a9c70e070dfd5988f5",
-      "after_sha256": "cce3519765650bb841c51281f88153707f8a8fdd66bf5fdcd76ba10669b613b9"
+      "after_sha256": "df8158777a2b20ba65d4993443c8f9c9b9e70a8b8d435f5b02a7553539dd9ecc"
     },
     "src/Broadcast/HistoryCleanupRoutes.php": {
       "reason": "Owner-approved Smart/Deep cleanup management, date/single-dispatch preview, explicit confirmation and durable request status; private admin-only adapter, no external customer effect.",
@@ -100,6 +102,13 @@
       "after_count": 16,
       "before_sha256": "521907425c2f71e804b16d258f86c953dd62c7440e630a69848f7ec7b20a8804",
       "after_sha256": "e55cb8a59d93f6219e9251e0c1e0382b12193649d58f1c50786989089fed12a4"
+    },
+    "src/Finance/Routes/WalletGift.php": {
+      "reason": "Owner-approved authenticated direct gift redemption failure/retry feedback, after local outcome; successful credit notice uses existing durable outbox.",
+      "before_count": 0,
+      "before_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "after_count": 2,
+      "after_sha256": "96b42750b508727a9dac364affa6835aa6f43c45e4b47c1b114b6d101974ee31"
     }
   }
 }

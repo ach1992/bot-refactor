@@ -1781,6 +1781,187 @@
     "payment.promotions.input_number_error": {
       "before": null,
       "after": "⚠️ عدد واردشده معتبر یا در محدودهٔ مجاز نیست. مقدار صحیح را دوباره وارد کنید."
+    },
+    "operational_reports.source_wallet_gift": {
+      "before": null,
+      "after": "کد هدیه کیف پول"
+    },
+    "operational_reports.source_wallet_topup_bonus": {
+      "before": null,
+      "after": "جایزه شارژ کیف پول"
+    },
+    "operational_reports.wallet_promotion_context": {
+      "before": null,
+      "after": {
+        "text": "قانون: <code>{rule}</code> | پرداخت: <code>{pay}</code>",
+        "parameters": [
+          "rule",
+          "pay"
+        ]
+      }
+    },
+    "payment.promotions.wallet_bonus_amount": {
+      "before": null,
+      "after": "جایزه شارژ"
+    },
+    "payment.promotions.wallet_cap": {
+      "before": null,
+      "after": "سقف جایزه (تومان)"
+    },
+    "payment.promotions.wallet_gift_amount": {
+      "before": null,
+      "after": "مبلغ هدیه (تومان)"
+    },
+    "payment.promotions.wallet_gift_sample": {
+      "before": null,
+      "after": {
+        "text": "نمونه: {bonus} تومان اعتبار مستقیم به کیف پول اضافه می‌شود.",
+        "parameters": [
+          "bonus"
+        ]
+      }
+    },
+    "payment.promotions.wallet_gifts": {
+      "before": null,
+      "after": "🎁 کد هدیه کیف پول"
+    },
+    "payment.promotions.wallet_min": {
+      "before": null,
+      "after": "حداقل مبلغ شارژ (تومان)"
+    },
+    "payment.promotions.wallet_report": {
+      "before": null,
+      "after": {
+        "text": "📊 گزارش کیف پول: {name}\nسهمیه باقی‌مانده: {remaining} | قابل رزرو: {available}\nسقف هر کاربر: {user_limit}\nرزرو: {held} | مصرف‌شده: {consumed} | آزادشده: {released}\nشارژ تأییدشده: {paid_count} | اصل پرداخت: {principal} تومان\nاعتبار هدیه ثبت‌شده: {bonus} تومان\nهدیه در انتظار اعتباردهی: {pending} تومان\nدریافت‌کنندگان یکتا: {unique} | نیازمند بررسی: {unknown}",
+        "parameters": [
+          "name",
+          "remaining",
+          "available",
+          "user_limit",
+          "held",
+          "consumed",
+          "released",
+          "paid_count",
+          "principal",
+          "bonus",
+          "pending",
+          "unique",
+          "unknown"
+        ]
+      }
+    },
+    "payment.promotions.wallet_topup_sample": {
+      "before": null,
+      "after": {
+        "text": "نمونه محاسبه: شارژ {principal} تومان، جایزه {bonus} تومان، مجموع {total} تومان.",
+        "parameters": [
+          "principal",
+          "bonus",
+          "total"
+        ]
+      }
+    },
+    "payment.promotions.wallet_topups": {
+      "before": null,
+      "after": "💰 جایزه شارژ کیف پول"
+    },
+    "wallet_promotion.gift_ineligible": {
+      "before": null,
+      "after": "⚠️ این کد برای حساب شما قابل استفاده نیست."
+    },
+    "wallet_promotion.gift_invalid": {
+      "before": null,
+      "after": "⚠️ کد هدیه معتبر یا قابل استفاده نیست. کد دیگری وارد کنید یا بازگردید."
+    },
+    "wallet_promotion.gift_menu": {
+      "before": null,
+      "after": "🎁 دریافت هدیه کیف پول"
+    },
+    "wallet_promotion.gift_overflow": {
+      "before": null,
+      "after": "⚠️ موجودی فعلی ظرفیت دریافت این هدیه را ندارد. بعداً دوباره تلاش کنید."
+    },
+    "wallet_promotion.gift_pending": {
+      "before": null,
+      "after": "⚠️ نتیجه دریافت هدیه هنوز تأیید نشده است. وضعیت موجودی را بررسی کنید."
+    },
+    "wallet_promotion.gift_prompt": {
+      "before": null,
+      "after": "🎁 کد هدیه کیف پول را ارسال کنید. این کد با کد تخفیف خرید و گیفت‌کارت پرداخت متفاوت است."
+    },
+    "wallet_promotion.gift_success": {
+      "before": null,
+      "after": {
+        "text": "✅ هدیه کیف پول: <b>{bonus} تومان</b>\nموجودی پس از دریافت: <b>{balance} تومان</b>",
+        "parameters": [
+          "bonus",
+          "balance"
+        ]
+      }
+    },
+    "wallet_promotion.gift_used": {
+      "before": null,
+      "after": "⚠️ سهمیه استفاده شما از این کد به پایان رسیده است."
+    },
+    "wallet_promotion.topup_bonus_recovered": {
+      "before": null,
+      "after": {
+        "text": "✅ هدیه شارژ: {bonus} تومان\nموجودی پس از ثبت: <b>{balance} تومان</b>",
+        "parameters": [
+          "bonus",
+          "balance"
+        ]
+      }
+    },
+    "wallet_promotion.topup_changed": {
+      "before": null,
+      "after": "⚠️ شرایط جایزه شارژ تغییر کرده است. لطفاً شارژ را دوباره انتخاب کنید."
+    },
+    "wallet_promotion.topup_credited": {
+      "before": null,
+      "after": {
+        "text": "✅ مبلغ شارژ: {principal} تومان\n🎁 هدیه شارژ: {bonus} تومان\nاعتبار دریافت‌شده: {total} تومان\nموجودی پس از ثبت: <b>{balance} تومان</b>",
+        "parameters": [
+          "principal",
+          "bonus",
+          "total",
+          "balance"
+        ]
+      }
+    },
+    "wallet_promotion.topup_pending": {
+      "before": null,
+      "after": {
+        "text": "✅ مبلغ شارژ ثبت شد: {principal} تومان\n🎁 هدیه {bonus} تومانی ثبت شده و در انتظار آزادشدن ظرفیت موجودی است.",
+        "parameters": [
+          "principal",
+          "bonus"
+        ]
+      }
+    },
+    "wallet_promotion.topup_quote": {
+      "before": null,
+      "after": {
+        "text": "مبلغ شارژ: {principal} تومان\n🎁 هدیه شارژ: {bonus} تومان\n<b>اعتبار دریافتی: {total} تومان</b>",
+        "parameters": [
+          "principal",
+          "bonus",
+          "total"
+        ]
+      }
+    },
+    "wallet_promotion.topup_released": {
+      "before": null,
+      "after": {
+        "text": "✅ اصل مبلغ شارژ ثبت شد: {principal} تومان. سهمیه جایزه این پرداخت قبلاً آزاد شده است.",
+        "parameters": [
+          "principal"
+        ]
+      }
+    },
+    "wallet_promotion.topup_terms": {
+      "before": null,
+      "after": "هدیه با تأیید پرداخت همین درخواست و اعتبار سهمیه ثبت می‌شود. پس از پایان مهلت و آزادشدن سهمیه، فقط اصل پرداخت قابل بازیابی است."
     }
   }
 }
