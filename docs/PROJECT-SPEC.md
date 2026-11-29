@@ -131,8 +131,13 @@ authentic funds/evidence or treating a migrated PasarGuard account as retired.
   purchased units; combine grants additively, not multiplicatively.
   A coupon with zero monetary saving must grant actual positive units.
   Replacement/removal recalculates the draft from the original units.
-  Automatic renewal is explicitly selected; add-ons can benefit only
-  their purchased dimension. Free trials, top-ups and noncommercial
+  Automatic renewal is explicitly selected. A compatible paid add-on can
+  grant a fixed bonus in the other dimension after authenticated Native
+  compatibility checks; both absolute entitlements use one verified
+  mutation and one original financial operation. Ratios apply only to
+  original purchased units. Business drafts persist independently of
+  Telegram navigation; explicit revision-bound preview/confirmation applies
+  them through the existing rule and segment owners. Free trials, top-ups and noncommercial
   provisioning are not campaign sales. A campaign cannot activate a
   broadcast. See [sales promotion administration](post-v9/SALES-PROMOTIONS.md).
 - Customer audience facts are shared by coupon, payment-method and broadcast
