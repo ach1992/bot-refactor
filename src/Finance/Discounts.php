@@ -243,12 +243,12 @@ function getDiscountCodeKeys($page = 1,bool $archived=false){
             ]
         ];
 
-        $keys[] = [
+        if (!$archived) $keys[] = [
             ['text' => \achbotMessage('payment.discounts.get_discount_code_keys.button.7f34ceb3ad'),      'callback_data' => "wizwizch"],
             ['text' => \achbotMessage('payment.discounts.get_discount_code_keys.button.70fad032e5'),  'callback_data' => "wizwizch"],
             ['text' => \achbotMessage('labels.status'),  'callback_data' => "wizwizch"],
             ['text' => \achbotMessage('labels.edit'), 'callback_data' => "wizwizch"],
-            ['text' => \achbotMessage('labels.delete'),    'callback_data' => "wizwizch"],
+            ['text' => \achbotMessage('payment.discounts.admin_archive'),    'callback_data' => "wizwizch"],
         ];
 
         while($row = $list->fetch_assoc()){
@@ -306,7 +306,7 @@ function getDiscountCodeKeys($page = 1,bool $archived=false){
                 ],
                 // حذف (با تأیید)
                 [
-                    'text' => \achbotMessage('payment.agent_discounts.get_agent_discounts.button.2b2966a54e'),
+                    'text' => \achbotMessage('payment.discounts.admin_archive_button'),
                     'callback_data' => "delDiscountConfirm" . $id
                 ],
             ];

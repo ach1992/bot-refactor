@@ -697,12 +697,19 @@ function achbotDiscountAdminDetails(mysqli $connection,int $discountId): ?array 
     $usage=achbotProviderRow($connection,"SELECT COALESCE(SUM(state='held'),0) AS held,
         COALESCE(SUM(state IN ('consumed','restored')),0) AS consumed,COALESCE(SUM(state='restored'),0) AS restored
         FROM discount_redemptions WHERE discount_id=?",'i',[$discountId]);
-    $legacy=$row['used_by']===null?[]:json_decode($row['used_by'],true,64,JSON_THROW_ON_ERROR);
+    try {
+        $legacyCount=count(achbotDiscountLegacyUses($row));
+    } catch (RuntimeException $error) {
+        $legacyCount=achbotMessage('payment.discounts.admin_history_invalid');
+        achbotDiagnosticEvent('achbot.finance.discount_history_invalid',[
+            'discount_id'=>$discountId
+        ]+achbotDiagnosticLocalFailure($error),'warning');
+    }
     $text.="\n".achbotMessageHtml('payment.discounts.admin_usage',[
         'available'=>(int)$row['expire_count']===-1?achbotMessage('payment.discount_administration.add_discount_code.text.5e6ee5eaa1'):
             max(0,(int)$row['expire_count']-(int)$usage['held']),
         'held'=>(int)$usage['held'],'consumed'=>(int)$usage['consumed'],'restored'=>(int)$usage['restored'],
-        'legacy'=>count($legacy)]);
+        'legacy'=>$legacyCount]);
     if ($row['archived_at']!==null) return [$text,json_encode(['inline_keyboard'=>[[[
         'text'=>achbotMessage('legacy_buttons.back_button'),'callback_data'=>'discount_codes_archived'
     ]]]],JSON_THROW_ON_ERROR)];
@@ -826,7 +833,7 @@ function achbotDiscountAdminWrite(mysqli $db,int $actor,int $primary,array $edit
                     $remaining=(int)$values[0];
                     if ($remaining!==-1 && $remaining<achbotDiscountHeldLocked($db,$id))
                         throw new DomainException('discount_capacity_below_holds');
-                    if ($remaining!==-1 && $remaining>2147483647-(int)achbotProviderRow($db,"SELECT COUNT(*) AS n FROM discount_redemptions WHERE discount_id=? AND state='consumed' FOR UPDATE",'i',[$id])['n'])
+                    if ($remaining!==-1 && $remaining>2147483647-(int)achbotProviderRow($db,"SELECT COUNT(*) AS n FROM discount_redemptions FORCE INDEX (idx_discount_quota) WHERE discount_id=? AND state='consumed' FOR UPDATE",'i',[$id])['n'])
                         throw new DomainException('discount_capacity_restore_headroom');
                     $a=achbotProviderStatement($db,"INSERT INTO discount_allowance_adjustments
                         (discount_id,userid,actor_userid,kind,source_ref,amount,previous_remaining,created_at)

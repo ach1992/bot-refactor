@@ -291,7 +291,8 @@ def main():
                     continue
                 assert line.startswith('[AChBot] '),(op,line)
                 diagnostic=json.loads(line[len('[AChBot] '):])
-                assert (op=='addon_admin' and diagnostic['event']=='achbot.addon.admin_scope_deferred') or (
+                assert (op=='discount_admin' and diagnostic['event']=='achbot.finance.discount_history_invalid'
+                    and diagnostic.get('discount_id')==990 and diagnostic.get('reason')=='discount_history_invalid') or (op=='addon_admin' and diagnostic['event']=='achbot.addon.admin_scope_deferred') or (
                     op=='extensions' and diagnostic['event']=='achbot.addon.route_deferred' and
                     diagnostic.get('action') in ('day_list','day_quote','volume_list','volume_quote') and
                     isinstance(diagnostic.get('order_id'),int) and isinstance(diagnostic.get('server_id'),int)) or (op in ('manual_claim','manual_checkout') and diagnostic['event']=='achbot.finance.checkout_manual_admission_deferred') or (
@@ -419,6 +420,14 @@ def main():
         assert 'editD_990_amount' in callbacks(r),r
         run('discount_admin',actor=9001,text='25%')
         assert sql('SELECT amount FROM discounts WHERE id=990')=='25'
+        # An invalid historical object must not be interpreted as a list,
+        # erased, or cause the real admin detail view to crash.
+        malformed=json.dumps({'0':2001},separators=(',',':'))
+        sql("UPDATE discounts SET used_by='"+malformed+"' WHERE id=990")
+        r=run('discount_admin',actor=9001,callback='editDiscount990')
+        assert 'editD_990_amount' in callbacks(r),r
+        assert sql("SELECT used_by FROM discounts WHERE id=990")==malformed
+        cases.append('discount_malformed_historical_admin_view_preserves_evidence')
         # Concurrent creation with the same code across two authorized editors.
         draft='addDiscountMaxDiscount'+json.dumps(dict(hash_id='audit_concurrent',type='percent',amount=10,date=0,count=20,can_use=1,audience_type='all',target_type='all',min_price=0),separators=(',',':'))
         sql("UPDATE users SET step='"+draft+"',temp='{"+chr(34)+"update"+chr(34)+":1,"+chr(34)+"opened_at"+chr(34)+":1700000000}' WHERE userid IN (9001,2003)")

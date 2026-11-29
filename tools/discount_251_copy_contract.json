@@ -20,6 +20,14 @@
         ]
       }
     },
+    "payment.discount_administration.add_discount_code.alert.f007c663c6": {
+      "before": "✅ کد تخفیف مورد نظر با موفقیت حذف شد.",
+      "after": "✅ کد تخفیف بایگانی شد."
+    },
+    "payment.discount_administration.add_discount_code.button.689da8336a": {
+      "before": "✅ بله، حذف شود",
+      "after": "✅ بله، بایگانی شود"
+    },
     "payment.discount_administration.add_discount_code.button.e6eabe4b9d": {
       "before": "🗑 حذف کاربر از استفاده کنندگان",
       "after": "➕ اعطای سهمیه مجدد"
@@ -82,6 +90,28 @@
       "before": "❌ کد تخفیف مورد نظر یافت نشد.",
       "after": null
     },
+    "payment.discount_administration.add_discount_code.text.9cd9d5658f": {
+      "before": {
+        "text": "🔢 تعداد کل قابل استفاده: <b>{countText}</b>\n",
+        "parameters": [
+          "countText"
+        ]
+      },
+      "after": {
+        "text": "🔢 سهمیه باقی‌مانده (با احتساب رزروها): <b>{countText}</b>\n",
+        "parameters": [
+          "countText"
+        ]
+      }
+    },
+    "payment.discounts.admin_archive": {
+      "before": null,
+      "after": "بایگانی"
+    },
+    "payment.discounts.admin_archive_button": {
+      "before": null,
+      "after": "📁"
+    },
     "payment.discounts.admin_archived": {
       "before": null,
       "after": "📁 کدهای بایگانی‌شده"
@@ -107,6 +137,10 @@
           "count"
         ]
       }
+    },
+    "payment.discounts.admin_history_invalid": {
+      "before": null,
+      "after": "نامعتبر؛ نیازمند بررسی سابقه"
     },
     "payment.discounts.admin_remaining_prompt": {
       "before": null,

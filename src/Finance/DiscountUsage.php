@@ -95,13 +95,24 @@ function achbotDiscountSaving(array $terms,int $price): int {
 
 /** Legacy entries are accounting allowance evidence only, never attributed
  * to operations. New entries use the indexed operation-bound journal. */
-function achbotDiscountLegacyCount(array $rule,int $userid): int {
-    $uses=$rule['used_by']===null?[]:json_decode($rule['used_by'],true,64,JSON_THROW_ON_ERROR);
+function achbotDiscountLegacyUses(array $rule): array {
+    try {
+        // Decode as JSON arrays, not objects with numeric property names.
+        $uses=$rule['used_by']===null?[]:json_decode($rule['used_by'],false,64,JSON_THROW_ON_ERROR);
+    } catch (JsonException $error) {
+        throw new RuntimeException('discount_history_invalid',0,$error);
+    }
     if (!is_array($uses) || !array_is_list($uses)) throw new RuntimeException('discount_history_invalid');
-    $count=0;
     foreach ($uses as $uid) {
-        if ((!is_int($uid) && !is_string($uid)) || !preg_match('/\\A[1-9][0-9]*\\z/D',(string)$uid))
+        if ((!is_int($uid) && !is_string($uid)) || !preg_match('/\A[1-9][0-9]*\z/D',(string)$uid))
             throw new RuntimeException('discount_history_invalid');
+    }
+    return $uses;
+}
+
+function achbotDiscountLegacyCount(array $rule,int $userid): int {
+    $count=0;
+    foreach (achbotDiscountLegacyUses($rule) as $uid) {
         if ((string)$uid===(string)$userid) ++$count;
     }
     return $count;
@@ -110,18 +121,18 @@ function achbotDiscountLegacyCount(array $rule,int $userid): int {
 /** Caller holds the rule row. Locking reads avoid stale repeatable-read
  * snapshots; all quota changes serialize on that same rule identity. */
 function achbotDiscountHeldLocked(mysqli $db,int $rule): int {
-    return (int)achbotProviderRow($db,"SELECT COUNT(*) AS n FROM discount_redemptions
+    return (int)achbotProviderRow($db,"SELECT COUNT(*) AS n FROM discount_redemptions FORCE INDEX (idx_discount_quota)
         WHERE discount_id=? AND state='held' FOR UPDATE",'i',[$rule])['n'];
 }
 function achbotDiscountUserGrantLocked(mysqli $db,int $rule,int $uid): int {
-    return (int)achbotProviderRow($db,"SELECT COALESCE(SUM(amount),0) AS n FROM discount_allowance_adjustments
+    return (int)achbotProviderRow($db,"SELECT COALESCE(SUM(amount),0) AS n FROM discount_allowance_adjustments FORCE INDEX (idx_discount_allowance_user)
         WHERE discount_id=? AND userid=? AND kind='user_grant' FOR UPDATE",'ii',[$rule,$uid])['n'];
 }
 function achbotDiscountCapacityLocked(mysqli $db,array $rule,int $uid): ?string {
     $id=(int)$rule['id'];$remaining=(int)$rule['expire_count'];$limit=(int)$rule['can_use'];
     if ($remaining!==-1 && $remaining<=achbotDiscountHeldLocked($db,$id)) return 'discount_not_found';
     if ($limit===-1) return null;
-    $used=(int)achbotProviderRow($db,"SELECT COUNT(*) AS n FROM discount_redemptions
+    $used=(int)achbotProviderRow($db,"SELECT COUNT(*) AS n FROM discount_redemptions FORCE INDEX (idx_discount_user_quota)
         WHERE discount_id=? AND userid=? AND state IN ('held','consumed') FOR UPDATE",'ii',[$id,$uid])['n'];
     $used+=achbotDiscountLegacyCount($rule,$uid);
     $grant=achbotDiscountUserGrantLocked($db,$id,$uid);
