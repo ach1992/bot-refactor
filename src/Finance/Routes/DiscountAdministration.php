@@ -520,7 +520,10 @@ if(isset($update->message->text) && !isset($update->callback_query) && preg_matc
     if (\AchBot\Telegram\Conversation\editorOpeningGeneration($userInfo)===null) {
         sendMessage(achbotMessage('payment.discounts.admin_changed'),null,'HTML');return;
     }
-    $lease=achbotDatabaseLockName($connection,'discount-code:'.strtolower($hashId));
+    if (!preg_match('/\A[A-Za-z0-9_]{1,100}\z/D',$hashId)) {
+        sendMessage(achbotMessage('payment.discounts.admin_changed'),null,'HTML');return;
+    }
+    $lease=achbotDiscountCodeLease($connection,$hashId);
     $acquired=achbotProviderRow($connection,'SELECT GET_LOCK(?,0) AS acquired','s',[$lease]);
     if ((int)($acquired['acquired']??0)!==1) {
         sendMessage(achbotMessage('instance_content.save_unavailable'),null,'HTML');
@@ -544,15 +547,10 @@ if(isset($update->message->text) && !isset($update->callback_query) && preg_matc
                     ($audienceType==='user' && $audienceUserId<=0) ||
                     !achbotDiscountAdminTargetLocked($db,$targetType,$targetId))
                     throw new DomainException('discount_configuration_invalid');
-                if (achbotProviderRow($db,"SELECT id FROM discounts WHERE hash_id=? AND rule_mode='coupon' AND archived_at IS NULL LIMIT 1",'s',[$hashId])) {
-                    $duplicate=true;throw new DomainException('discount_code_exists');
+                try {achbotDiscountInsertCouponLocked($db,$candidate);}
+                catch (DomainException $e) {
+                    $duplicate=$e->getMessage()==='discount_code_exists';throw $e;
                 }
-                $q=achbotProviderStatement($db,'INSERT INTO discounts
-                    (hash_id,type,amount,expire_date,expire_count,used_by,can_use,audience_type,
-                    audience_user_id,target_type,target_id,min_price,max_discount)
-                    VALUES (?,?,?,?,?,NULL,?,?,?,?,?,?,?)','ssiiiisisiii',
-                    [$hashId,$type,$amount,$date,$count,$canUse,$audienceType,$audienceUserId,$targetType,$targetId,$minPrice,$maxDiscount]);
-                $q->close();
             },$update);
     } finally {
         try {$q=achbotProviderStatement($connection,'SELECT RELEASE_LOCK(?)','s',[$lease]);$q->close();}

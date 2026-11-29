@@ -339,7 +339,7 @@ function getDiscountCodeKeys($page = 1,bool $archived=false){
 
     // دکمه افزودن + برگشت
     if (!$archived) $keys[] = [
-        ['text'=>\achbotMessage('payment.discounts.get_discount_code_keys.button.87e5644bfa'), 'callback_data'=>"addDiscountCode"]
+        ['text'=>\achbotMessage('payment.discounts.get_discount_code_keys.button.87e5644bfa'), 'callback_data'=>"promoEdit_coupon_0"]
     ];
     if (!$archived) $keys[]=[['text'=>achbotMessage('payment.discounts.admin_archived'),
         'callback_data'=>'discount_codes_archived']];

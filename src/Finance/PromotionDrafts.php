@@ -22,7 +22,7 @@ function achbotPromotionDraftActor(mysqli $db,int $actor,int $primary,bool $lock
 function achbotPromotionDraftIdentity(array $draft): array {
     $mode=$draft['mode']??null;$id=$draft['id']??null;$revision=$draft['revision']??null;
     if (!in_array($mode,['campaign','coupon','segment'],true) ||
-        ($id===null ? $revision!==null || $mode==='coupon' :
+        ($id===null ? $revision!==null :
             !is_int($id) || $id<=0 || !is_string($revision) || !preg_match('/^[a-f0-9]{64}$/D',$revision)))
         throw new InvalidArgumentException('promotion_draft_identity');
     return [$mode,$id,$revision];
@@ -110,12 +110,13 @@ function achbotPromotionDraftFacts(mysqli $db,array $row,int $actor,string $acti
             throw new DomainException('promotion_draft_target_changed');
         if (!$locked) $count=achbotAudienceCount($db,$draft['definition'],$now);
     } else {
-        if (!in_array($action,['apply','activate'],true) || ($action==='activate' && $mode!=='campaign'))
+        if (!in_array($action,['apply','activate'],true) || ($action==='activate' && $mode!=='campaign' && !($mode==='coupon' && $id===null)) || ($mode==='coupon' && $id===null && $action!=='activate'))
             throw new InvalidArgumentException('promotion_draft_action');
         $current=$id===null?null:achbotPromotionAdminRule($db,$id,$mode);
         if ($id!==null && (!$current || !hash_equals(achbotPromotionRuleRevision($current),$revision)))
             throw new DomainException('promotion_draft_target_changed');
         $candidate=achbotPromotionAdminValidationRow($draft,$current);
+        if ($id===null && $mode==='coupon' && achbotProviderRow($db,"SELECT id FROM discounts WHERE hash_id=? AND rule_mode='coupon' AND archived_at IS NULL LIMIT 1",'s',[$candidate['hash_id']])) throw new DomainException('discount_code_exists');
         $config=achbotPromotionRuleConfig($candidate,$now);
         achbotPromotionAdminTargets($db,$config,$locked);
         if ($locked && $id!==null) {
@@ -166,7 +167,7 @@ function achbotPromotionDraftApplyLocked(mysqli $db,int $actor,int $primary,stri
         $source=hash('sha256','promotion_draft_source:'.$key.':'.$row['revision']);
         $input=hash('sha256','promotion_draft_input:'.$key.':'.$row['revision']);
         $id=achbotPromotionAdminSaveLocked($db,$actor,$primary,$draft,$now,$source,$input);
-        if ($action==='activate') {
+        if ($action==='activate' && $draft['mode']==='campaign') {
             $r=achbotPromotionAdminRule($db,$id,'campaign',true);
             $preview=$r?achbotPromotionAdminPreview($db,$r,$now,true):null;
             if (!$preview) throw new DomainException('promotion_preview_stale');

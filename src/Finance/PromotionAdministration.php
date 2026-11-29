@@ -18,13 +18,13 @@ function achbotPromotionAdminRule(mysqli $db,int $id,string $mode,bool $locked=f
         ($locked?' FOR UPDATE':''),'is',[$id,$mode]);
 }
 function achbotPromotionAdminDraft(?array $row,string $mode,int $now): array {
-    if (!in_array($mode,['campaign','coupon'],true) || ($row===null && $mode!=='campaign'))
+    if (!in_array($mode,['campaign','coupon'],true))
         throw new InvalidArgumentException('promotion_editor_kind');
     if ($row!==null && ($row['rule_mode']!==$mode || $row['archived_at']!==null || $row['ended_at']!==null || ($mode==='campaign' && achbotPromotionAdminStatus($row,$now)==='ended')))
         throw new DomainException('promotion_editor_closed');
     $config=$row===null?['routes'=>['standard','custom','renew'],'stack'=>false]:achbotPromotionRuleConfig($row,$now);
     return ['id'=>$row===null?null:(int)$row['id'],'mode'=>$mode,'revision'=>$row===null?null:achbotPromotionRuleRevision($row),
-        'title'=>(string)($row['title']??$row['hash_id']??''),'config'=>$config,
+        'title'=>(string)($row['title']??$row['hash_id']??''),'code'=>$mode==='coupon'?(string)($row['hash_id']??''):'','config'=>$config,
         'type'=>$row['type']??'amount','amount'=>(int)($row['amount']??0),
         'min'=>(int)($row['min_price']??0),'cap'=>(int)($row['max_discount']??0),
         'start'=>(int)($row['starts_at']??$now),'end'=>isset($row['ends_at'])?(int)$row['ends_at']:null,
@@ -40,8 +40,8 @@ function achbotPromotionAdminValidationRow(array $draft,?array $current=null): a
     $mode=$draft['mode'];
     if (!in_array($mode,['coupon','campaign'],true)) throw new InvalidArgumentException('promotion_editor_kind');
     $config=json_encode($draft['config'],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
-    if ($mode==='coupon') {
-        if (!$current || $current['rule_mode']!=='coupon') throw new DomainException('promotion_editor_closed');
+    if ($mode==='coupon' && $current!==null) {
+        if ($current['rule_mode']!=='coupon') throw new DomainException('promotion_editor_closed');
         foreach (['amount','min','cap'] as $key) achbotAudienceInt($draft[$key],0,2147483647);
         $row=$current;$row['rule_config']=$config;
         $row['type']=$draft['type'];$row['amount']=$draft['amount'];
@@ -49,6 +49,10 @@ function achbotPromotionAdminValidationRow(array $draft,?array $current=null): a
         return $row;
     }
     $title=trim($draft['title']);
+    if ($mode==='coupon') {
+        if (!is_string($draft['code']??null) || !preg_match('/\A[A-Za-z0-9_]{1,100}\z/D',$draft['code'])) throw new InvalidArgumentException('discount_code_invalid');
+        if ($title==='') $title=$draft['code'];
+    }
     if ($title==='' || !mb_check_encoding($title,'UTF-8') || mb_strlen($title,'UTF-8')>255)
         throw new InvalidArgumentException('promotion_title');
     foreach (['amount','min','cap'] as $key) achbotAudienceInt($draft[$key],0,2147483647);
@@ -57,12 +61,12 @@ function achbotPromotionAdminValidationRow(array $draft,?array $current=null): a
     achbotAudienceInt($draft['start']);
     if ($draft['end']!==null && (!is_int($draft['end']) || $draft['end']<=$draft['start']))
         throw new InvalidArgumentException('promotion_schedule');
-    $row=['rule_mode'=>'campaign','title'=>$title,'rule_config'=>$config,
+    $row=['rule_mode'=>$mode,'title'=>$title,'rule_config'=>$config,
         'starts_at'=>$draft['start'],'ends_at'=>$draft['end'],'priority'=>$draft['priority'],
         'type'=>$draft['type'],'amount'=>$draft['amount'],'min_price'=>$draft['min'],'max_discount'=>$draft['cap'],
         'expire_date'=>0,'expire_count'=>$draft['remaining'],'can_use'=>$draft['limit'],'used_by'=>null,
         'audience_type'=>'all','audience_user_id'=>null,'target_type'=>'all','target_id'=>null,
-        'hash_id'=>$current['hash_id']??'draft','is_active'=>$current['is_active']??0,
+        'hash_id'=>$mode==='coupon'?$draft['code']:($current['hash_id']??'draft'),'is_active'=>$current['is_active']??($mode==='coupon'?1:0),
         'archived_at'=>null,'ended_at'=>null];
     return $row;
 }
@@ -123,6 +127,7 @@ function achbotPromotionAdminSaveLocked(mysqli $db,int $actor,int $primary,array
         throw new DomainException('promotion_group_unavailable');
     $revision=bin2hex(random_bytes(8));
     if ($id===null) {
+        if ($mode==='coupon') return achbotDiscountInsertCouponLocked($db,$candidate);
         if ($mode!=='campaign') throw new DomainException('promotion_editor_kind');
         $q=achbotProviderStatement($db,"INSERT INTO discounts(hash_id,rule_mode,title,rule_config,type,amount,
             min_price,max_discount,expire_date,expire_count,can_use,is_active,starts_at,ends_at,priority,admin_state_token)

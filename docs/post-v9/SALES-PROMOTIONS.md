@@ -3,14 +3,14 @@
 The current source extends the existing discount and Wallet-first contracts
 ([product specification](../PROJECT-SPEC.md), #252 and #236). Use the
 administrative hub «فروش و بازاریابی» with coupons, campaigns, customer groups, advertising,
-reports and saved drafts. Campaign, advanced coupon and
+reports and saved drafts. Campaign, new coupon, advanced coupon and
 group editors persist their working definitions in promotion_admin_drafts,
 bound to the current authorized actor and actual user row. Telegram stores
 only navigation and the draft identity/revision. Leaving the editor or
 saving does not modify live rules. Resume from the paginated draft list.
 Preview captures the proposed definition and referenced group revisions;
 explicit confirmation atomically applies that exact revision (or activates
-a new campaign). Stale drafts and changed group revisions require a fresh
+a new campaign or coupon). Stale drafts and changed group revisions require a fresh
 preview; an altered original target requires a new draft based on the current
 target. Discard removes only the draft payload after confirmation. Completion
 receipts retain the result identity and prevent duplicate application.
@@ -27,19 +27,19 @@ pausing is never a modification of an issued invoice or funded service.
   reads without holds; custom/bulk previews are conditional until the
   actual quantity is known. Promoted checkout presents a single final
   payable amount and combined effective units from the original quote.
-- Title, start and end are independent. Enter `now` or a Gregorian date
-  `YYYY-MM-DD HH:MM` in Asia/Tehran; end accepts an exact date, a duration
-  from start such as `10h` or `3d`, or `none` for no end. Schedule instants
+- Title, start and end are independent. Select now, an exact Gregorian date
+  `YYYY-MM-DD HH:MM` in Asia/Tehran, a duration in hours/days, or no end as appropriate. Schedule instants
   are epoch seconds; eligibility is start-inclusive, end-exclusive, without
   relying on Cron.
-- Monetary benefit: enter e.g. `20%` or `50000` Toman, optional minimum and
-  monetary cap; zero means no configured effect or cap. Additional whole
-  GB/days: `+10`, `50%` (extra), `2x` (total multiplier), optional
-  space-separated cap on the extra units (e.g. `50% 20`). Fractional
+- Monetary benefit: choose percent or fixed Toman, then enter the value;
+  optional minimum and monetary cap. Additional whole GB/days: choose
+  fixed, extra percent, or total multiplier, with a separate optional cap.
+  No benefit and no cap are explicit choices. Persian and Arabic digits
+  are accepted for numeric entry. Fractional
   results round downward. Unsupported or overflowing grants are ineligible;
   unlimited dimensions are not converted to finite allowances.
 - Routes: `standard`, `custom`, `renew`, `volume`, `day`, `auto_renew`
-  (campaign only); comma/space separated or `all`. Standard covers
+  (campaign only); toggle each route or select all explicitly. Standard covers
   ordinary and representative single/bulk buys. A paid add-on may grant
   a fixed bonus in the other dimension when the original authenticated
   PasarGuard observation establishes finite, representable entitlements.
@@ -55,11 +55,11 @@ pausing is never a modification of an issued invoice or funded service.
   checkout consumes one use, including bulk. Remaining and per-user
   limits accept -1 for unlimited or nonnegative counts. Price caps apply
   to the entire checkout; bonuses are per acquired subscription.
-- Scope: use valid server/category/plan/segment IDs separated by commas,
-  or `all`. Dimensions combine with AND, values inside each list with OR.
+- Scope: choose current server/category/plan/segment names from searchable,
+  paginated lists, or explicitly select all. Dimensions combine with AND, values inside each list with OR.
   Categories are exact. Named segment definitions and any inline condition
-  must both match. Scope examples in the editor show the first 20
-  available IDs, not a selection limit. Current target and group identities
+  must both match. Pagination is not a selection limit. An incomplete empty selection cannot
+  activate a policy and is never silently widened to all. Current target and group identities
   are checked during authoring and admission.
 - Combination defaults off. Both the selected automatic campaign and
   entered coupon must permit stacking. Existing coupons retain their
@@ -67,7 +67,13 @@ pausing is never a modification of an issued invoice or funded service.
   use advanced targeting to enable other routes. The advanced coupon
   editor uses the shared monetary, volume and time effects, including a
   zero monetary amount when actual positive units are granted. Coupon
-  auto-renewal is not part of this contract.
+  auto-renewal is not part of this contract. New coupon creation starts
+  a durable draft; enter its code and choose the intended benefits, schedule,
+  limits and scope. Confirming the exact preview creates the coupon once;
+  saving or leaving the draft creates no live code. The old in-flight wizard
+  and existing coupon editor share the same case-insensitive code insertion
+  lease and validation owner. Existing direct basic edit controls retain
+  their established semantics; advanced edits use the durable editor.
 
 The preview captures the definition and named-segment revisions once for
 its estimated audience and activation token. Activation revalidates those
@@ -93,8 +99,10 @@ are not automatically promoted.
 
 ## Build reusable audiences
 
-Create a named group with a typed definition; the guided Telegram field
-editor accepts one condition per line. `ALL` / `ANY` start a group and
+Create a named group with a typed definition using the nested AND/OR
+condition editor. Add, edit or remove conditions and subgroups; choose
+metrics, comparisons and time windows with buttons and named customer
+selection. The optional advanced text editor accepts one condition per line. `ALL` / `ANY` start a group and
 `END` closes it. Top-level conditions default to AND. Examples:
 
     ALL

@@ -104,6 +104,33 @@ function achbotDiscountTerms(array $rule): ?array {
         'code'=>(string)$rule['hash_id']];
 }
 
+/** Both the installed creator and durable editor serialize the same code.
+ * Caller holds the case-insensitive lease through transaction commit. */
+function achbotDiscountCodeLease(mysqli $db,string $code): string {
+    require_once __DIR__.'/../Database/Lock.php';
+    if (!preg_match('/\A[A-Za-z0-9_]{1,100}\z/D',$code)) throw new InvalidArgumentException('discount_code_invalid');
+    return achbotDatabaseLockName($db,'discount-code:'.strtolower($code));
+}
+function achbotDiscountInsertCouponLocked(mysqli $db,array $c): int {
+    $lease=achbotDiscountCodeLease($db,$c['hash_id']);
+    if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==1 ||
+        (int)(achbotProviderRow($db,'SELECT IS_USED_LOCK(?)=CONNECTION_ID() AS held','s',[$lease])['held']??0)!==1)
+        throw new DomainException('discount_code_lease_required');
+    if (achbotDiscountTerms($c)===null) throw new DomainException('discount_configuration_invalid');
+    if (achbotProviderRow($db,"SELECT id FROM discounts WHERE hash_id=? AND rule_mode='coupon' AND archived_at IS NULL LIMIT 1 FOR UPDATE",'s',[$c['hash_id']]))
+        throw new DomainException('discount_code_exists');
+    $q=achbotProviderStatement($db,"INSERT INTO discounts
+        (hash_id,type,amount,expire_date,expire_count,can_use,audience_type,audience_user_id,target_type,target_id,min_price,max_discount,
+         title,rule_config,starts_at,ends_at,priority,admin_state_token)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",'ssiiiisisiiissiiis',[
+        $c['hash_id'],$c['type'],$c['amount'],$c['expire_date'],$c['expire_count'],$c['can_use'],
+        $c['audience_type'],$c['audience_user_id'],$c['target_type'],$c['target_id'],$c['min_price'],$c['max_discount'],
+        $c['title']??null,$c['rule_config']??null,$c['starts_at']??0,$c['ends_at']??null,$c['priority']??0,bin2hex(random_bytes(8))]);
+    $id=(int)$db->insert_id;$n=$q->affected_rows;$q->close();
+    if ($id<=0 || $n!==1 || $db->warning_count!==0) throw new RuntimeException('discount_insert');
+    return $id;
+}
+
 /** Legacy entries are accounting allowance evidence only, never attributed
  * to operations. New entries use the indexed operation-bound journal. */
 function achbotDiscountLegacyUses(array $rule): array {

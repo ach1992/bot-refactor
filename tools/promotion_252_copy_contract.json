@@ -1315,6 +1315,300 @@
     "broadcast.routes.broadcast_start.button.8157c7d122": {
       "before": "📤 بفرست",
       "after": "🚀 شروع ارسال"
+    },
+    "payment.promotions.guide_identity": {
+      "before": null,
+      "after": "📝 نام و نمایش"
+    },
+    "payment.promotions.guide_benefits": {
+      "before": null,
+      "after": "🎁 مزایا و تخفیف"
+    },
+    "payment.promotions.guide_scope": {
+      "before": null,
+      "after": "🎯 دامنه و مخاطبان"
+    },
+    "payment.promotions.guide_schedule": {
+      "before": null,
+      "after": "📅 زمان‌بندی"
+    },
+    "payment.promotions.guide_limits": {
+      "before": null,
+      "after": "⚙️ سهمیه و ترکیب"
+    },
+    "payment.promotions.guide_overview": {
+      "before": null,
+      "after": "↩️ نمای کلی"
+    },
+    "payment.promotions.guide_draft_status": {
+      "before": null,
+      "after": "پیش‌نویس — هنوز اعمال نشده"
+    },
+    "payment.promotions.guide_standard": {
+      "before": null,
+      "after": "خرید آماده"
+    },
+    "payment.promotions.guide_custom": {
+      "before": null,
+      "after": "خرید سفارشی"
+    },
+    "payment.promotions.guide_renew": {
+      "before": null,
+      "after": "تمدید دستی"
+    },
+    "payment.promotions.guide_volume_route": {
+      "before": null,
+      "after": "افزایش حجم"
+    },
+    "payment.promotions.guide_day_route": {
+      "before": null,
+      "after": "افزایش زمان"
+    },
+    "payment.promotions.guide_auto_renew": {
+      "before": null,
+      "after": "تمدید خودکار"
+    },
+    "payment.promotions.guide_no_selection": {
+      "before": null,
+      "after": "هیچ انتخابی (نیاز به تکمیل)"
+    },
+    "payment.promotions.guide_selected_count": {
+      "before": null,
+      "after": {
+        "text": "{count} انتخاب",
+        "parameters": [
+          "count"
+        ]
+      }
+    },
+    "payment.promotions.guide_on": {
+      "before": null,
+      "after": "فعال"
+    },
+    "payment.promotions.guide_off": {
+      "before": null,
+      "after": "غیرفعال"
+    },
+    "payment.promotions.guide_everyone": {
+      "before": null,
+      "after": "همه مشتریان"
+    },
+    "payment.promotions.guide_agents": {
+      "before": null,
+      "after": "نمایندگان"
+    },
+    "payment.promotions.guide_nonagents": {
+      "before": null,
+      "after": "غیرنمایندگان"
+    },
+    "payment.promotions.guide_users": {
+      "before": null,
+      "after": "انتخاب مشتری"
+    },
+    "payment.promotions.guide_age": {
+      "before": null,
+      "after": "مدت عضویت (روز)"
+    },
+    "payment.promotions.guide_wallet": {
+      "before": null,
+      "after": "موجودی کیف پول (تومان)"
+    },
+    "payment.promotions.guide_buy": {
+      "before": null,
+      "after": "تعداد خرید"
+    },
+    "payment.promotions.guide_topup": {
+      "before": null,
+      "after": "تعداد افزایش موجودی"
+    },
+    "payment.promotions.guide_net": {
+      "before": null,
+      "after": "خالص خرید (تومان)"
+    },
+    "payment.promotions.guide_trial": {
+      "before": null,
+      "after": "دریافت تست رایگان"
+    },
+    "payment.promotions.guide_abandoned": {
+      "before": null,
+      "after": "خرید ناتمام تأییدشده"
+    },
+    "payment.promotions.guide_referred": {
+      "before": null,
+      "after": "معرفی‌شده"
+    },
+    "payment.promotions.guide_subscription": {
+      "before": null,
+      "after": "وضعیت اشتراک (محلی)"
+    },
+    "payment.promotions.guide_at_least": {
+      "before": null,
+      "after": "حداقل"
+    },
+    "payment.promotions.guide_at_most": {
+      "before": null,
+      "after": "حداکثر"
+    },
+    "payment.promotions.guide_exactly": {
+      "before": null,
+      "after": "برابر"
+    },
+    "payment.promotions.guide_stored": {
+      "before": null,
+      "after": "دارای سفارش ثبت‌شده"
+    },
+    "payment.promotions.guide_no_stored": {
+      "before": null,
+      "after": "بدون سفارش ثبت‌شده"
+    },
+    "payment.promotions.guide_valid": {
+      "before": null,
+      "after": "دارای اشتراک معتبر محلی"
+    },
+    "payment.promotions.guide_no_valid": {
+      "before": null,
+      "after": "بدون اشتراک معتبر محلی"
+    },
+    "payment.promotions.guide_expired": {
+      "before": null,
+      "after": "دارای اشتراک منقضی"
+    },
+    "payment.promotions.guide_expired_only": {
+      "before": null,
+      "after": "منقضی و بدون اشتراک معتبر"
+    },
+    "payment.promotions.guide_expiring": {
+      "before": null,
+      "after": "نزدیک انقضا"
+    },
+    "payment.promotions.guide_all_conditions": {
+      "before": null,
+      "after": "تمام شرایط"
+    },
+    "payment.promotions.guide_any_condition": {
+      "before": null,
+      "after": "حداقل یک شرط"
+    },
+    "payment.promotions.guide_window_days": {
+      "before": null,
+      "after": {
+        "text": "در {days} روز گذشته",
+        "parameters": [
+          "days"
+        ]
+      }
+    },
+    "payment.promotions.guide_search": {
+      "before": null,
+      "after": "🔎 جستجو"
+    },
+    "payment.promotions.guide_selected": {
+      "before": null,
+      "after": "انتخاب‌شده‌ها / همه"
+    },
+    "payment.promotions.guide_done": {
+      "before": null,
+      "after": "✅ پایان انتخاب"
+    },
+    "payment.promotions.guide_fixed": {
+      "before": null,
+      "after": "مقدار ثابت"
+    },
+    "payment.promotions.guide_percent": {
+      "before": null,
+      "after": "درصد"
+    },
+    "payment.promotions.guide_multiplier": {
+      "before": null,
+      "after": "ضریب مقدار نهایی"
+    },
+    "payment.promotions.guide_no_discount": {
+      "before": null,
+      "after": "بدون تخفیف قیمت"
+    },
+    "payment.promotions.guide_no_gift": {
+      "before": null,
+      "after": "بدون هدیه"
+    },
+    "payment.promotions.guide_cap": {
+      "before": null,
+      "after": "تنظیم سقف هدیه"
+    },
+    "payment.promotions.guide_no_cap": {
+      "before": null,
+      "after": "بدون سقف"
+    },
+    "payment.promotions.guide_now": {
+      "before": null,
+      "after": "اکنون"
+    },
+    "payment.promotions.guide_exact_date": {
+      "before": null,
+      "after": "تاریخ و ساعت دقیق"
+    },
+    "payment.promotions.guide_hours": {
+      "before": null,
+      "after": "مدت (ساعت)"
+    },
+    "payment.promotions.guide_duration_days": {
+      "before": null,
+      "after": "مدت (روز)"
+    },
+    "payment.promotions.guide_no_expiry": {
+      "before": null,
+      "after": "بدون پایان"
+    },
+    "payment.promotions.guide_number": {
+      "before": null,
+      "after": "تنظیم عدد"
+    },
+    "payment.promotions.guide_clear": {
+      "before": null,
+      "after": "پاک‌کردن متن"
+    },
+    "payment.promotions.guide_add_condition": {
+      "before": null,
+      "after": "➕ افزودن شرط"
+    },
+    "payment.promotions.guide_add_group": {
+      "before": null,
+      "after": "➕ افزودن زیرگروه"
+    },
+    "payment.promotions.guide_remove": {
+      "before": null,
+      "after": "حذف شرط / زیرگروه"
+    },
+    "payment.promotions.guide_advanced": {
+      "before": null,
+      "after": "ویرایش پیشرفتهٔ شرط‌ها (اختیاری)"
+    },
+    "payment.promotions.guide_operator": {
+      "before": null,
+      "after": "نوع مقایسه را انتخاب کنید"
+    },
+    "payment.promotions.guide_window": {
+      "before": null,
+      "after": "پنجرهٔ زمانی را انتخاب کنید"
+    },
+    "payment.promotions.guide_date_input": {
+      "before": null,
+      "after": "تاریخ میلادی به وقت تهران را وارد کنید؛ مانند 2026-12-01 09:00."
+    },
+    "payment.promotions.guide_text_input": {
+      "before": null,
+      "after": "متن را وارد کنید."
+    },
+    "payment.promotions.guide_numeric_input": {
+      "before": null,
+      "after": "عدد را با ارقام فارسی یا انگلیسی وارد کنید."
+    },
+    "payment.promotions.guide_code": {
+      "before": null,
+      "after": "کد تخفیف"
+    },
+    "payment.promotions.guide_code_input": {
+      "before": null,
+      "after": "کد تخفیف را با حروف انگلیسی، عدد یا زیرخط وارد کنید (حداکثر ۱۰۰ کاراکتر)."
     }
   }
 }

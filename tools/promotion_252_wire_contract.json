@@ -15,7 +15,8 @@
     "src/Broadcast/Attribution.php",
     "src/Broadcast/Automation.php",
     "src/Broadcast/AutomationRoutes.php",
-    "src/Finance/ServiceConversionFacts.php"
+    "src/Finance/ServiceConversionFacts.php",
+    "src/Finance/PromotionGuidedEditor.php"
   ],
   "added_with_direct_send": [
     "src/Finance/Routes/PromotionAdministration.php",
@@ -38,7 +39,7 @@
       "after_sha256": "bedd6c8770ff492719e0ea2c6d47a4da9783d478ea562a4319eaae4bc26b7aba"
     },
     "src/Finance/Routes/PromotionAdministration.php": {
-      "reason": "Owner-approved promotion hub, durable draft navigation, explicit revision-bound preview/application and state/report routes; private operator responses through existing conversation/send contract.",
+      "reason": "Approved staged promotion editor with reusable navigation and guarded original coupon creator.",
       "before_count": 0,
       "after_count": 4,
       "before_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -85,6 +86,13 @@
       "after_count": 1,
       "before_sha256": "58db7e0f40e4b01a8053026a0914173c08028ca9c32c463ab6d7c7e2a625e2f3",
       "after_sha256": "45993a90b5ef33cb629667e997b22b4df116370e1a590678d5bc0ddd51282e46"
+    },
+    "src/Finance/Routes/DiscountAdministration.php": {
+      "reason": "Approved staged promotion editor with reusable navigation and guarded original coupon creator.",
+      "before_count": 79,
+      "after_count": 80,
+      "before_sha256": "8e07457a37a0ab847d8dc02925654c1daea676b8022a82faeee081a384c757f1",
+      "after_sha256": "1b75ab8a25975724236eb16fcb8d43287ecd330cc2afd742ee48b5c1766e6050"
     }
   }
 }

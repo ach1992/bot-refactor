@@ -136,12 +136,55 @@ def main():
             return [b['callback_data'] for e in r['events'] if e[0] in ('send','edit') and e[2] for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row if 'callback_data' in b]
         def admin(**kw):return run('promotion_admin',actor=kw.pop('actor',9001),**kw)
         def next_button(r,suffix):return next(x for x in buttons(r) if x.endswith('_'+suffix))
+        def guide(r,tail):
+            target=next((x for x in buttons(r) if x.startswith('promoG_') and x.endswith('_'+tail)),None)
+            assert target is not None,(tail,buttons(r),r)
+            return admin(callback=target)
+        def guide_home(r):
+            return guide(r,'home') if any(x.startswith('promoG_') and x.endswith('_home') for x in buttons(r)) else r
+        def guide_open(r,name):
+            r=guide_home(r)
+            section=next(k for k,fields in {
+                'identity':['title','code','publictitle','publicdescription'],
+                'benefit':['money','volume','days','min','cap'],
+                'scope':['routes','servers','categories','plans','segments','audience','definition'],
+                'schedule':['start','end'],'limits':['remaining','limit','priority','stack']}.items() if name in fields)
+            r=guide(r,'section_'+section)
+            return r,next(x for x in buttons(r) if x.startswith('promoG_') and x.endswith('_field_'+name))
         def field(r,name,value):
-            prompt=admin(callback=next_button(r,name))
-            assert prompt['user']['step']=='promoEdit',prompt
+            r,target=guide_open(r,name);r=admin(callback=target)
+            assert r['user']['step']=='promoEdit',r
+            if name=='stack':return guide_home(r)
+            if name in ('definition','audience'):
+                r=guide(r,'advanced_'+name)
+            elif name in ('segments','plans','servers','categories','routes'):
+                if value=='all':r=guide(r,'all')
+                else:
+                    r=guide(r,'none')
+                    for item in value.split(','):r=guide(r,'toggle_'+item)
+                return guide_home(guide(r,'return'))
+            elif name in ('title','priority','code'):pass
+            elif name in ('publictitle','publicdescription'):
+                r=guide(r,'choose_clear' if value=='-' else 'choose_text')
+                if value=='-':return guide_home(r)
+            elif name in ('money','volume','days'):
+                if value=='0':return guide_home(guide(r,'choose_zero'))
+                option='percent' if value.endswith('%') else 'multiplier' if value.endswith('x') else 'fixed'
+                if option!='fixed':value=value[:-1]
+                value=value.lstrip('+')
+                r=guide(r,'choose_'+option)
+            elif name in ('start','end'):
+                if value in ('now','none'):return guide_home(guide(r,'choose_'+('now' if value=='now' else 'unlimited')))
+                option={'d':'days','h':'hours'}.get(value[-1],'exact')
+                if option!='exact':value=value[:-1]
+                r=guide(r,'choose_'+option)
+            else:
+                if value=='-1':return guide_home(guide(r,'choose_unlimited'))
+                r=guide(r,'choose_number')
             r=admin(text=value)
-            assert any(b.startswith('promoE_') for b in buttons(r)),(name,value,r)
-            return r
+            assert any(b.startswith('promoG_') for b in buttons(r)),(name,value,r)
+            if name in ('definition','audience'):r=guide(r,'return')
+            return guide_home(r)
         def open_edit(mode,id=0):return admin(callback=f'promoEdit_{mode}_{id}')
         def save(r):
             if not any(b.startswith('promoA_') for b in buttons(r)):
@@ -187,9 +230,40 @@ def main():
         sid=int(sql("SELECT id FROM customer_segments WHERE title='Target customers'"))
         assert sid>0 and r['user']['step']=='none',r
         cases.append('actual_admin_group_builder_nested_conditions_and_permissions')
+        r=open_edit('segment');r=field(r,'title','Guided nested group')
+        r,target=guide_open(r,'definition');r=admin(callback=target)
+        r=guide(r,'group_all')
+        r=guide(r,'metric_add');r=guide(r,'pick_agents')
+        r=guide(r,'subgroup');r=guide(r,'group_any')
+        r=guide(r,'metric_add');r=guide(r,'pick_wallet');r=guide(r,'pick_at_least')
+        r=admin(text='۵۰۰۰۰')
+        r=guide(r,'metric_add');r=guide(r,'pick_users');r=guide(r,'search')
+        r=admin(text='2002');r=guide(r,'toggle_2002');r=guide(r,'leafdone')
+        r=guide(r,'parent');r=guide(r,'return');r=guide_home(r)
+        r=save(r)
+        guided=json.loads(sql("SELECT definition FROM customer_segments WHERE title='Guided nested group'"))
+        assert guided=={'kind':'all','conditions':[{'kind':'agent','value':True},{'kind':'any','conditions':[{'kind':'wallet','operator':'at_least','amount':50000},{'kind':'users','ids':[2002]}]}]},guided
+        cases.append('actual_guided_nested_group_named_customer_and_persian_numeric')
+        r=admin(callback='addDiscountCode')
+        r=field(r,'code','Guided_Coupon_252');r=field(r,'volume','+2')
+        r=field(r,'remaining','10');r=field(r,'limit','1')
+        assert sql("SELECT COUNT(*) FROM discounts WHERE hash_id='Guided_Coupon_252'")=='0'
+        nav=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))
+        key=nav['draft_key'];r=admin(callback=next_button(r,'save'))
+        assert sql("SELECT COUNT(*) FROM discounts WHERE hash_id='Guided_Coupon_252'")=='0'
+        r=admin(callback='promoResume_'+key);r=save(r)
+        assert sql("SELECT CONCAT(amount,':',expire_count,':',can_use,':',is_active) FROM discounts WHERE hash_id='Guided_Coupon_252'")=='0:10:1:1',r
+        r=open_edit('coupon');r=field(r,'code','guided_coupon_252');r=field(r,'money','10%')
+        r=admin(callback=next_button(r,'preview'))
+        assert not any(b.startswith('promoA_') for b in buttons(r)),r
+        assert sql("SELECT COUNT(*) FROM discounts WHERE LOWER(hash_id)='guided_coupon_252'")=='1'
+        sql("UPDATE users SET step='none',temp=NULL WHERE userid=9001")
+        cases.append('guided_coupon_creation_unit_only_resume_and_case_insensitive_duplicate')
+
+
         r=open_edit('campaign')
-        old=next_button(r,'title')
-        r=field(r,'title','Winter gift')
+        r,old=guide_open(r,'title')
+        r=admin(callback=old);r=guide_home(admin(text='Winter gift'))
         original_editor=sql("SELECT temp FROM users WHERE userid=9001")
         stale=admin(callback=old)
         assert sql("SELECT temp FROM users WHERE userid=9001")==original_editor,stale

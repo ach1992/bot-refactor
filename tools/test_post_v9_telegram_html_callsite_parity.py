@@ -112,7 +112,7 @@ PLAIN = re.compile(r"""\Anull\Z""", re.I)
 # A changed count, key order, parsed argument, or literal catalog text fails CI.
 AUDITED = {
     "src/Finance/Routes/PromotionAdministration.php": (1, "4e3082702c2aaaa2156c5bd9c8d012245c96b240032bda2db18ddcf5fd252d9c"),
-    'src/Finance/Routes/DiscountAdministration.php': (61, '274a166e314c50cb1e5f3a8c6c1e36421ebc4e1da07a19c92d5b5e1096ceb2dc'),
+    'src/Finance/Routes/DiscountAdministration.php': (62, '5214f5b0b2321abcc15920222f41589cb19d4831ee31cfc79908266751e1593b'),
     'src/Plans/Intervals.php': (14, 'a1528ab5ee4baf288c267ae862f7eb07e1af565af254313a52d32020d11338c2'),
     'src/Plans/Administration.php': (13, 'ca9721526e4152fd04ddca631db4c92f613a8bf620df73502a28ab41c4060007'),
     'src/Plans/AddonAdmin.php': (5, '77eb5d7a03d05ab9da955a61f38be342857f3d08f620ec7d0c07b6f1cac1bc22'),
