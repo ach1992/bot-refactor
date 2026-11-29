@@ -157,7 +157,18 @@ function achbotServiceReportFundingFacts(array $funding): string {
     if ($actor>0) $facts.="\n".achbotMessageHtml('operational_reports.actor',['actor'=>$actor]);
     return $facts;
 }
-function achbotServiceReportContext(array $op,array $quote,array $funding,string $remark): string {
+/** Render immutable original savings in every revision. Resolution alone
+ * may describe restoration, based on the locked journal, not refund amount. */
+function achbotServiceReportDiscountFacts(array $quote,array $states=[]): string {
+    $text='';
+    foreach (achbotDiscountQuoteFacts($quote) as $discount)
+        $text.="\n".achbotMessageHtml(($states[$discount['id']]??'consumed')==='restored'?
+            'operational_reports.discount_restored':'operational_reports.discount_funded',[
+            'saving'=>number_format($discount['saving']),'code'=>$discount['terms']['code'],'id'=>$discount['id']]);
+    return $text;
+}
+
+function achbotServiceReportContext(array $op,array $quote,array $funding,string $remark,array $discountStates=[]): string {
     $q=$quote['request'];$kind=$op['kind'];$receipt=$funding['receipt'];
     $method=$receipt===null?achbotMessage('labels.wallet'):
         achbotReceiptReportMethod($receipt['attempt']).' | '.achbotReceiptReportBasis($receipt['attempt']);
@@ -170,7 +181,7 @@ function achbotServiceReportContext(array $op,array $quote,array $funding,string
             'days'=>number_format($q['days'])]),
         'ADD_TIME'=>achbotMessageHtml('operational_reports.service_added_days',['days'=>$q['days']]),
         'ADD_VOLUME'=>achbotMessageHtml('operational_reports.service_added_volume',['volume'=>$q['volume']])
-    };
+    }.achbotServiceReportDiscountFacts($quote,$discountStates);
 }
 function achbotServiceStageFundingReportLocked(mysqli $db,array $op,array $quote,?array $receipt): void {
     $funding=achbotServiceReportFundingLocked($db,$op,$quote);
@@ -182,9 +193,6 @@ function achbotServiceStageFundingReportLocked(mysqli $db,array $op,array $quote
             achbotMessage('bulk_reporting.bulk_subject'):$q['remark']).
         achbotServiceReportFundingFacts($funding)."\n".achbotMessage($q['price']===0?
             'operational_reports.service_zero_pending':'operational_reports.service_funding_pending');
-    foreach (achbotDiscountQuoteFacts($quote) as $discount)
-        $text.="\n".achbotMessageHtml('operational_reports.discount_funded',[
-            'saving'=>number_format($discount['saving']),'code'=>$discount['terms']['code'],'id'=>$discount['id']]);
     achbotFollowupStageAdminReportLocked($db,null,$id,'service_funded',$funding['fingerprint'],
         (int)($GLOBALS['admin']??0),(string)($GLOBALS['botState']['rewardChannel']??''),
         ['text'=>$text,'keys'=>null,'mode'=>'HTML'],$funding['actor']);
@@ -286,10 +294,14 @@ function achbotServiceResolutionEvidenceLocked(mysqli $db,array $op,array $quote
             throw new RuntimeException('service_resolution_refund_evidence');
     } elseif ($op['refund_entry_id']!==null) throw new RuntimeException('service_resolution_unexpected_credit');
     $funding=achbotServiceReportFundingLocked($db,$op,$quote);
-    $fingerprint=hash('sha256',achbotServiceJson([
-        'funding'=>$funding['fingerprint'],'refund'=>$op['refund_entry_id'],'resolution'=>$kind,
-        'actor'=>$op['resolved_by'],'at'=>$op['resolved_at'],'cancelled'=>$count]));
-    return ['fingerprint'=>$fingerprint,'amount'=>$amount,'retained'=>$retained,'cancelled'=>$count];
+    $states=achbotDiscountVerifyStateLocked($db,$op,$quote,
+        $kind==='refunded' && $retained===0 && $amount===$q['price']?['consumed','restored']:'consumed');
+    $binding=['funding'=>$funding['fingerprint'],'refund'=>$op['refund_entry_id'],'resolution'=>$kind,
+        'actor'=>$op['resolved_by'],'at'=>$op['resolved_at'],'cancelled'=>$count];
+    // Keep existing non-discount fingerprints unchanged.
+    if ($states) $binding['discount_states']=$states;
+    $fingerprint=hash('sha256',achbotServiceJson($binding));
+    return ['fingerprint'=>$fingerprint,'amount'=>$amount,'retained'=>$retained,'cancelled'=>$count,'discount_states'=>$states];
 }
 function achbotServiceStageResolutionReportsLocked(mysqli $db,array $op,array $quote,int $primary): void {
     $e=achbotServiceResolutionEvidenceLocked($db,$op,$quote);
@@ -308,7 +320,7 @@ function achbotServiceStageResolutionReportsLocked(mysqli $db,array $op,array $q
     $content['text'].="\n".achbotMessageHtml('automatic_gateway_review.resolution_admin_context',[
         'user'=>$op['userid'],'actor'=>$op['resolved_by']]);
     $q=$quote['request'];
-    $content['text'].="\n".achbotServiceReportContext($op,$quote,$funding,$q['remark']).achbotServiceReportFundingFacts($funding);
+    $content['text'].="\n".achbotServiceReportContext($op,$quote,$funding,$q['remark'],$e['discount_states']).achbotServiceReportFundingFacts($funding);
     if ($op['kind']!=='BUY')
         $content['text'].="\n".achbotMessageHtml('operational_reports.resolution_subject',['remark'=>$q['remark'],'order'=>$q['order_id']]);
     if ($e['amount']>0) {

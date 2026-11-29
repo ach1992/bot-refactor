@@ -221,9 +221,17 @@ original service resolution with positive no-effect evidence and no
 retained service can restore quota. No restoration on partial delivery,
 uncertain Native evidence or non-refund closure. Original consumption,
 resolution and timestamps remain inspectable. Archived rules retain
-identity for original operations. Admin adjustments record original editor identity and before/after remaining
-capacity (or explicit per-user grant) rather than deleting historical uses; code and receipt secrets are not copied
-into diagnostic events.
+identity for original operations. Admin adjustments record the original
+authenticated callback identity and submitted private message identity,
+both unique within the instance, and before/after remaining capacity (or
+explicit per-user grant). Processing time, mutable rule fingerprints and
+Telegram update-ID sequence are not command identities. An active-state
+token prevents a previously used toggle after an ABA change; archive
+confirmation belongs to its current editor generation. Original savings
+and rule identity remain visible in every operational report revision;
+a terminal report identifies an actual journal restoration separately.
+Historical uses are not deleted, and code and receipt secrets are not
+copied into diagnostic events.
 
 ## Native execution and recovery
 

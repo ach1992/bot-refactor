@@ -69,7 +69,7 @@ hook. For a separately authorized upgrade of an existing instance:
    `python3 tools/discount_251_schema_plan.py` from the exact approved
    candidate. The generator only prints canonical DDL; it does not
    connect to a database. Confirm all three additions are absent before
-   starting (archive column/code index and the two journal tables).
+   starting (archive timestamp, admin state token, code index and the two journal tables).
    Apply the reviewed statements in order in the selected database;
    MariaDB DDL auto-commits. If interrupted, inspect actual metadata and
    complete only the missing additions against the exact plan; do not

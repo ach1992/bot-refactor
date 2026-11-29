@@ -14,6 +14,7 @@ return [
         'import_report' => ['text'=>"📥 ثبت اشتراک موجود\n🎫 کاربر: {user}\n🎈 اشتراک: {remark}\n🎈 شناسهٔ اشتراک: {order}\n🚦 سرور: {server}\n🎫 ثبت‌کننده: {actor}",'parameters'=>['user','remark','order','server','actor']],
         'credit_title' => '<b>💰 افزایش موجودی کیف پول</b>',
         'discount_funded' => ['text'=>"🎁 تخفیف مصرف‌شده: {saving} تومان | کد: <code>{code}</code> | شناسه: {id}",'parameters'=>['saving','code','id']],
+        'discount_restored' => ['text'=>"🎁 تخفیف اولیه: {saving} تومان | کد: <code>{code}</code> | شناسه: {id} | سهمیه بازگردانده شد",'parameters'=>['saving','code','id']],
         'funded_title' => '<b>💳 ثبت پرداخت و تأمین مالی سرویس</b>',
         'service_zero_title' => '<b>🧾 ثبت درخواست سرویس</b>',
         'service_zero_pending' => '⏳ درخواست بدون هزینه ثبت شد؛ نتیجه اجرای سرویس جداگانه بررسی می‌شود.',

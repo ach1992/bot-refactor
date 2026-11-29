@@ -56,6 +56,12 @@ $update=$data!==''?(object)['callback_query'=>(object)['from'=>$sender,'data'=>$
       'reply_markup'=>(object)['inline_keyboard'=>[[(object)['callback_data'=>$data]]]]]]]:
     (object)['message'=>(object)['from'=>$sender,'chat'=>$chat,'message_id'=>(int)($spec['message_id']??82),'text'=>$text]];
 $update->update_id=(int)($spec['update_id']??100001);
+if (isset($update->callback_query)) $update->callback_query->id=(string)($spec['callback_id']??('fixture-'.$from_id.'-'.$update->update_id));
+if (isset($update->message)) {
+    $update->message->date=(int)($spec['message_date']??time());
+    if ($spec['op']==='discount_admin' && !isset($spec['message_id'])) $update->message->message_id=$update->update_id;
+}
+
 if (!empty($spec['unproven_button']) && isset($update->callback_query)) unset($update->callback_query->message->reply_markup);
 if (isset($spec['photo']) && isset($update->message)) $update->message->photo=[(object)['file_id'=>$spec['photo']]];
 // Explicit fixture-only barrier AFTER reading the actor's current row.
@@ -211,7 +217,7 @@ case 'discount_issue_fixture':
     require_once $root.'/src/Finance/ManualReceipt.php';
     try {
         $events[]=['issue',achbotManualReceiptIssue($connection,(int)$spec['pay'],$from_id,
-            'bank_transfer',null,null,$botState,'standard',$spec['hash'])['status']];
+            $spec['method']??'bank_transfer',null,$spec['network']??null,$botState,$spec['mode']??'standard',$spec['hash'])['status']];
     } catch (DomainException $e) {$events[]=['denied',$e->getMessage()];}
     catch (AchbotProviderStorageException|mysqli_sql_exception $e) {
         $errno=$e instanceof AchbotProviderStorageException?$e->sqlErrno:(int)$e->getCode();
@@ -219,13 +225,30 @@ case 'discount_issue_fixture':
         $events[]=['contention',$errno];
     }
     break;
+case 'legacy_discount_receipt_fixture':
+    // Reconstruct only the sealed pre-journal shape, not a legacy writer.
+    require_once $root.'/src/Finance/ManualReceipt.php';
+    $id=(int)$spec['pay'];
+    $connection->begin_transaction();
+    achbotCheckoutPayLocked($connection,$id,$from_id);
+    $st=achbotProviderStatement($connection,'UPDATE pays SET price=80 WHERE id=?','i',[$id]);$st->close();
+    $p=achbotProviderRow($connection,'SELECT * FROM pays WHERE id=? FOR UPDATE','i',[$id]);
+    $q=achbotCheckoutDraftRequestLocked($connection,$p,$botState);
+    $st=achbotProviderStatement($connection,"UPDATE pays SET checkout_draft_context=JSON_SET(checkout_draft_context,'$.discount_applied',TRUE) WHERE id=?",'i',[$id]);$st->close();
+    $p=achbotProviderRow($connection,'SELECT * FROM pays WHERE id=? FOR UPDATE','i',[$id]);
+    $q['policy']['checkout']['fingerprint']=achbotCheckoutDraftFingerprint($p);
+    $op=achbotServiceIssueLocked($connection,$from_id,'checkout',(string)$id,$q);
+    $st=achbotProviderStatement($connection,'UPDATE pays SET checkout_operation_id=? WHERE id=?','ii',[$op,$id]);$st->close();
+    $connection->commit();
+    $events[]=['legacy_issue',achbotManualReceiptIssue($connection,$id,$from_id,'bank_transfer',$op)['status']];
+    break;
 case 'discount_expire_fixture':
     $events[]=['expire',achbotPayUxExpireInvoice($connection,(int)$spec['pay'],(int)$spec['clock'])];break;
 case 'discount_evidence_fixture':
     require_once $root.'/src/Finance/ReceiptNotices.php';
     $pay=achbotProviderRow($connection,'SELECT * FROM pays WHERE id=?','i',[(int)$spec['pay']]);
-    $events[]=['admit',achbotManualAdmitReceipt($connection,$pay,'bank_transfer',$from_id,
-        'fixture_discount_receipt','fixture',json_encode(['inline_keyboard'=>[[['text'=>'approve','callback_data'=>achbotManualApprovalCallbackData($pay)]]]]),'standard')];break;
+    $events[]=['admit',achbotManualAdmitReceipt($connection,$pay,$spec['method']??'bank_transfer',$from_id,
+        'fixture_discount_receipt','fixture',json_encode(['inline_keyboard'=>[[['text'=>'approve','callback_data'=>achbotManualApprovalCallbackData($pay)]]]]),$spec['mode']??'standard')];break;
 case 'discount_refund_fixture':
     require_once $root.'/src/Services/Resolution.php';
     $id=(int)$spec['operation'];
@@ -584,8 +607,8 @@ def main():
             return int(pid),old,h
         a,old,ha=applied(2001,'lifecycle')
         b,_,hb=applied(2002,'lifecycle')
-        def issue(pid,uid,h):
-            return run('discount_issue_fixture',actor=uid,pay=pid,hash=h)['events'][0]
+        def issue(pid,uid,h,**kw):
+            return run('discount_issue_fixture',actor=uid,pay=pid,hash=h,**kw)['events'][0]
         assert issue(a,2001,old)==['denied','discount_quote_changed']
         assert sql("SELECT COUNT(*) FROM discount_redemptions r JOIN discounts d ON d.id=r.discount_id WHERE d.hash_id='lifecycle'")=='0'
         assert issue(a,2001,ha)==['issue','issued']
@@ -619,8 +642,9 @@ def main():
         assert sql("SELECT expire_count FROM discounts WHERE hash_id='lifecycle'")=='0'
         # No Native execution occurred; original terminal full refund is
         # sufficient positive no-delivery evidence, not merely a timeout.
-        run('discount_admin',actor=9001,callback=f'delDiscountConfirm{ruleid}')
-        run('discount_admin',actor=9001,callback=f'delDiscount{ruleid}')
+        r=run('discount_admin',actor=9001,callback=f'delDiscountConfirm{ruleid}')
+        confirm=next(c for c in callbacks(r) if c.startswith(f'delDiscount{ruleid}_'))
+        run('discount_admin',actor=9001,callback=confirm)
         assert sql(f"SELECT archived_at IS NOT NULL AND is_active=0 FROM discounts WHERE id={ruleid}")=='1'
         rr=run('discount_refund_fixture',operation=op)['events'][0][1]
         assert rr['status']=='refunded' and rr['retained']==0,rr
@@ -640,6 +664,22 @@ def main():
         assert current!=ha and latest(2001)[2]=='100' and 'pw_'+current in callbacks(rr),rr
         assert run('wallet',hash=ha,expect_denied=True)['events'][0][0]=='denied'
         cases.append('discount_invalid_replacement_remove_and_old_quote_denial')
+        sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('presentation-only','percent',20,0,1,1)")
+        pa,_,ha=applied(2001,'presentation-only')
+        mid=int(sql(f"SELECT message_id FROM payment_message_refs WHERE pay_row_id={pa} AND retired_reason IS NULL ORDER BY id DESC LIMIT 1"))
+        r=run('manual_checkout',callback='pm_b_'+ha,message_id=mid)
+        assert 'rs_'+ha in callbacks(r),r
+        r=run('manual_checkout',callback='rs_'+ha,message_id=mid,sent_id=mid+1)
+        prompt=r['user']['step'].split(':')
+        assert len(prompt)>=3,prompt
+        cancel='rcg_'+prompt[2]
+        # The fixture assigns the actual acknowledged prompt ID.
+        r=run('manual_checkout',callback=cancel,message_id=int(prompt[-1]))
+        assert r['user']['step']=='none',r
+        assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id=(SELECT checkout_operation_id FROM pays WHERE id={pa})")=='held'
+        assert sql("SELECT expire_count FROM discounts WHERE hash_id='presentation-only'")=='1'
+        cases.append('discount_presentation_cancel_does_not_release_hold')
+
 
         # Both customers can quote the last slot, but only one original invoice may hold it.
         sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('lastslot','percent',20,0,1,1)")
@@ -656,6 +696,31 @@ def main():
                 assert issue(pid,uid,h)==['denied','discount_quote_changed']
         assert sql("SELECT COUNT(*) FROM discount_redemptions r JOIN discounts d ON d.id=r.discount_id WHERE d.hash_id='lastslot' AND r.state='held'")=='1'
         cases.append('discount_concurrent_last_slot_one_original_hold')
+        sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('admin-overlap','percent',20,0,3,1)")
+        overlap=int(sql("SELECT id FROM discounts WHERE hash_id='admin-overlap'"))
+        pa,_,ha=applied(2001,'admin-overlap')
+        pb,_,hb=applied(2002,'admin-overlap')
+        assert issue(pa,2001,ha)==['issue','issued']
+        run('discount_admin',actor=9001,callback=f'editD_{overlap}_count')
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            hjob=pool.submit(issue,pb,2002,hb)
+            ejob=pool.submit(run,'discount_admin',actor=9001,text='2')
+            held=hjob.result();ejob.result()
+        if held[0]=='contention':held=issue(pb,2002,hb)
+        assert held==['issue','issued'],held
+        assert sql(f"SELECT expire_count FROM discounts WHERE id={overlap}")=='2'
+        assert sql(f"SELECT COUNT(*) FROM discount_redemptions WHERE discount_id={overlap} AND state='held'")=='2'
+        assert run('discount_evidence_fixture',actor=2002,pay=pb)['events'][0]==['admit',True]
+        clock=int(sql(f"SELECT invoice_expires_at FROM payment_attempts WHERE pay_row_id={pa}"))+3600
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            x=pool.submit(run,'discount_expire_fixture',pay=pa,clock=clock)
+            y=pool.submit(run,'settle_fixture',actor=2002,pay=pb)
+            assert x.result()['events'][0]==['expire',True]
+            assert y.result()['events'][0][1]['funding']=='funded'
+        assert sql(f"SELECT expire_count FROM discounts WHERE id={overlap}")=='1'
+        assert sql(f"SELECT GROUP_CONCAT(state ORDER BY state) FROM discount_redemptions WHERE discount_id={overlap}")=='consumed,released'
+        cases.append('discount_admin_edit_overlaps_hold_then_concurrent_consume_release')
+
 
         # Historical entries remain intact. A duplicate Telegram delivery cannot
         # grant the same additional allowance twice; zero is not unlimited.
@@ -666,12 +731,21 @@ def main():
         run('discount',callback='dsc_'+h)
         run('discount',text='historicgrant')
         assert latest(2001)[1]==h and latest(2001)[2]=='100'
-        run('discount_admin',actor=9001,callback=f'editDGrantUser{rid}')
-        # Use a fixed newer event and replay exactly that same event.
-        event=next(event_sequence)
-        rr=run('discount_admin',actor=9001,text='2001 1',update_id=event)
+        opening=next(event_sequence);event=next(event_sequence)
+        op=dict(actor=9001,callback=f'editDGrantUser{rid}',update_id=opening,callback_id='grant-opening-one')
+        typed=dict(actor=9001,text='2001 1',update_id=event,message_id=event)
+        run('discount_admin',**op)
+        # Deliberately discard the successful response (commit ACK loss
+        # at the caller); the database is the only authoritative outcome.
+        run('discount_admin',**typed)
+        assert sql("SELECT step FROM users WHERE userid=9001")=='none'
+        run('discount_admin',**typed)
+        # Replay in independent later processes; no wall-clock value is
+        # part of the journal source. Simulate a later processing timestamp
+        # on a still-active editor in a separate case below.
+        rr=run('discount_admin',**op)
         assert rr['user']['step']=='none',rr
-        run('discount_admin',actor=9001,text='2001 1',update_id=event)
+        run('discount_admin',**typed)
         assert sql(f"SELECT COUNT(*) FROM discount_allowance_adjustments WHERE discount_id={rid} AND kind='user_grant'")=='1'
         assert sql(f"SELECT used_by FROM discounts WHERE id={rid}")=='[2001]'
         pid,old,h=applied(2001,'historicgrant')
@@ -684,6 +758,88 @@ def main():
         assert sql(f"SELECT expire_count FROM discounts WHERE id={rid}")=='4'
         sql(f"UPDATE users SET wallet={before} WHERE userid=2001")
         cases.append('discount_historical_allowance_grant_replay_and_insufficient_wallet_rollback')
+        sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use,used_by) VALUES ('admin-replay','percent',20,0,4,1,'[2001]')")
+        rid2=int(sql("SELECT id FROM discounts WHERE hash_id='admin-replay'"))
+        def adjustments():
+            return sql(f"SELECT kind,amount,COALESCE(previous_remaining,-2),source_ref,input_ref FROM discount_allowance_adjustments WHERE discount_id={rid2} ORDER BY id").splitlines()
+        def open_admin(field,**kw):
+            cb=f'editDGrantUser{rid2}' if field=='grant' else f'editD_{rid2}_{field}'
+            return run('discount_admin',actor=kw.pop('actor',9001),callback=cb,**kw)
+        opening2=next(event_sequence);input2=next(event_sequence)
+        assert open_admin('grant',update_id=opening2,callback_id='distinct-grant-1')['user']['step']==f'grantDiscountUser{rid2}'
+        # Change local processing time of the editor without changing the
+        # original event identity (simulates processing in a later process).
+        sql("UPDATE users SET temp=JSON_SET(temp,'$.opened_at',UNIX_TIMESTAMP()-10) WHERE userid=9001")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results=list(pool.map(lambda _:run('discount_admin',actor=9001,text='2001 2',update_id=input2,message_id=input2),range(2)))
+        assert len(adjustments())==1 and adjustments()[0].split('\t')[:3]==['user_grant','2','-2'],results
+        original=adjustments()
+        assert open_admin('grant',update_id=opening2,callback_id='distinct-grant-1')['user']['step']=='none'
+        run('discount_admin',actor=9001,text='2001 2',update_id=input2,message_id=input2)
+        assert adjustments()==original
+        # New callback generation after an update-ID reset; an earlier
+        # consumed input has a higher ID but cannot belong to this editor.
+        assert open_admin('grant',update_id=5,callback_id='distinct-grant-2')['user']['step']==f'grantDiscountUser{rid2}'
+        r=run('discount_admin',actor=9001,text='2001 2',update_id=input2,message_id=input2)
+        assert adjustments()==original and r['user']['step']==f'grantDiscountUser{rid2}',r
+        r=run('discount_admin',actor=9001,text='2001 3',update_id=6,message_id=input2+1000000)
+        assert r['user']['step']=='none' and len(adjustments())==2 and adjustments()[1].split('\t')[:3]==['user_grant','3','-2']
+        assert sql(f"SELECT used_by FROM discounts WHERE id={rid2}")=='[2001]'
+        # Consumed opening must not displace an unrelated newer editor.
+        r=open_admin('amount',callback_id='other-editor')
+        before_editor=sql("SELECT step,temp FROM users WHERE userid=9001")
+        r=open_admin('grant',update_id=next(event_sequence),callback_id='distinct-grant-1')
+        assert sql("SELECT step,temp FROM users WHERE userid=9001")==before_editor
+        run('discount_admin',actor=9001,text='20%')
+        # A delegated editor loses authority before a write.
+        open_admin('grant',actor=2003)
+        sql("UPDATE setting SET value='support' WHERE type='ADMIN_ROLE_2003'")
+        run('discount_admin',actor=2003,text='2001 1')
+        assert len(adjustments())==2
+        sql("UPDATE setting SET value='operator' WHERE type='ADMIN_ROLE_2003'; UPDATE users SET step='none',temp=NULL WHERE userid=2003")
+        cases.append('discount_admin_exact_open_and_input_replay_concurrency_rollover_and_revocation')
+        # Replay an old count edit after a distinct committed edit and after
+        # actual consumption. It must not overwrite the current remaining.
+        count_open=next(event_sequence);count_input=next(event_sequence)
+        open_admin('count',update_id=count_open,callback_id='count-one')
+        run('discount_admin',actor=9001,text='6',update_id=count_input,message_id=count_input)
+        open_admin('count',callback_id='count-two')
+        run('discount_admin',actor=9001,text='5')
+        cp,_,ch=applied(2001,'admin-replay')
+        assert run('wallet',hash=ch)['events'][0][1]['status']=='funded'
+        assert sql(f"SELECT expire_count FROM discounts WHERE id={rid2}")=='4'
+        before=adjustments()
+        open_admin('count',update_id=count_open,callback_id='count-one')
+        run('discount_admin',actor=9001,text='6',update_id=count_input,message_id=count_input)
+        assert adjustments()==before and sql(f"SELECT expire_count FROM discounts WHERE id={rid2}")=='4'
+        cases.append('discount_admin_remaining_edit_replay_after_intervening_consumption')
+        # Actual rendered toggle token is single-use even after ABA;
+        # archive confirmation is owned by the precise warning generation.
+        def toggle():
+            rr=run('discount_admin',actor=9001,callback='discount_codes')
+            return next(c for c in callbacks(rr) if c.startswith(f'toggleDiscount{rid2}_'))
+        first=toggle()
+        run('discount_admin',actor=9001,callback=first)
+        second=toggle()
+        assert first!=second and sql(f"SELECT is_active FROM discounts WHERE id={rid2}")=='0'
+        run('discount_admin',actor=9001,callback=second)
+        run('discount_admin',actor=9001,callback=first)
+        assert sql(f"SELECT is_active FROM discounts WHERE id={rid2}")=='1'
+        def archive():
+            rr=run('discount_admin',actor=9001,callback=f'delDiscountConfirm{rid2}')
+            return next(c for c in callbacks(rr) if c.startswith(f'delDiscount{rid2}_'))
+        stale=archive()
+        run('discount_admin',actor=9001,callback='discount_codes')
+        run('discount_admin',actor=9001,callback=stale)
+        assert sql(f"SELECT archived_at IS NULL FROM discounts WHERE id={rid2}")=='1'
+        current=archive()
+        assert current!=stale
+        run('discount_admin',actor=9001,callback=stale)
+        assert sql(f"SELECT archived_at IS NULL FROM discounts WHERE id={rid2}")=='1'
+        run('discount_admin',actor=9001,callback=current)
+        assert sql(f"SELECT archived_at IS NOT NULL AND is_active=0 FROM discounts WHERE id={rid2}")=='1'
+        cases.append('discount_admin_toggle_aba_and_archive_confirmation_ownership')
+
         state()
 
         for method in ('walletState','zarinpal','cartToCartState'):
@@ -705,6 +861,33 @@ def main():
         r=run('renew',callback=f'renewAccount{oid}')
         redeem(2001,r,'renew','renew','mainMenu',80)
         cases.append('actual_owned_renewal_discount_and_subscription_shortcut')
+        # Same owner can prepare unrelated purchase and renewal quotes, but
+        # the serialized per-user allowance must reject the second hold.
+        state(cartToCartState='on')
+        sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('sameuser-slot','percent',20,0,3,1)")
+        pa,_,ha=applied(2001,'sameuser-slot')
+        run('renew',callback=f'renewAccount{oid}')
+        pb,old,_,_=latest(2001);pb=int(pb)
+        run('discount',callback='dsc_'+old)
+        rr=run('discount',text='sameuser-slot')
+        hb=latest(2001)[1];assert hb!=old and 'pw_'+hb in callbacks(rr),rr
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            jobs=[pool.submit(issue,pa,2001,ha),pool.submit(issue,pb,2001,hb,mode='renew')]
+            results=[j.result() for j in jobs]
+        assert results.count(['issue','issued'])==1,results
+        for i,(pid,h,mode) in enumerate([(pa,ha,'standard'),(pb,hb,'renew')]):
+            if results[i]!=['issue','issued']:
+                assert results[i][0] in ('denied','contention'),results
+                assert issue(pid,2001,h,mode=mode)==['denied','discount_quote_changed']
+        assert sql("SELECT COUNT(*) FROM discount_redemptions r JOIN discounts d ON d.id=r.discount_id WHERE d.hash_id='sameuser-slot' AND r.state='held'")=='1'
+        assert sql("SELECT expire_count FROM discounts WHERE hash_id='sameuser-slot'")=='3'
+        for pid in (pa,pb):
+            if sql(f"SELECT COUNT(*) FROM payment_attempts WHERE pay_row_id={pid}")=='1':
+                clock=int(sql(f"SELECT invoice_expires_at FROM payment_attempts WHERE pay_row_id={pid}"))+3600
+                assert run('discount_expire_fixture',pay=pid,clock=clock)['events'][0]==['expire',True]
+        cases.append('discount_concurrent_same_user_allowance_across_distinct_families')
+        state()
+
         # Deny new commands for an actual trial even if its template or
         # historical amount/agent flag changes. No provider call is permitted.
         sql("INSERT INTO server_plans(id,catid,server_id,title,days,volume,price,descr,active,date,provider_group_ids) SELECT 14,catid,server_id,'Trial fixture',days,volume,0,descr,active,date,provider_group_ids FROM server_plans WHERE id=7")
@@ -1163,6 +1346,23 @@ def main():
             ('nextpay','nextpay',{'nextpay':'fixture-merchant'},'nextpay'),
             ('nowPaymentOther','nowpayments',{'nowpayment':'fixture-merchant','manualUsdtRateToman':'1000'},'nowpayment'),
         ]
+        for flag,method,keys,_ in methods[1:5]:
+            code='manual-discount-'+method
+            sql("UPDATE setting SET value='"+json.dumps(base_keys|keys)+"' WHERE type='PAYMENT_KEYS'")
+            state(**{flag:'on'})
+            sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{code}','percent',20,0,1,1)")
+            pid,_,h=applied(2001,code)
+            network={'manual_usdt':'BEP20','manual_trx':'TRON'}.get(method)
+            assert issue(pid,2001,h,method=method,network=network)==['issue','issued']
+            assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id=(SELECT checkout_operation_id FROM pays WHERE id={pid})")=='held'
+            assert run('discount_evidence_fixture',pay=pid,method=method)['events'][0]==['admit',True]
+            assert run('settle_fixture',pay=pid)['events'][0][1]['funding']=='funded'
+            assert run('settle_fixture',pay=pid)['events'][0][1]['credit']['replayed']
+            assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id=(SELECT checkout_operation_id FROM pays WHERE id={pid})")=='consumed'
+            assert sql(f"SELECT expire_count FROM discounts WHERE hash_id='{code}'")=='0'
+            cases.append('discount_manual_'+method+'_shared_journal')
+        sql("UPDATE setting SET value='"+json.dumps(base_keys)+"' WHERE type='PAYMENT_KEYS'")
+        state()
         for index,(flag,method,keys,prefix) in enumerate(methods):
             sql("UPDATE setting SET value='"+json.dumps(base_keys|keys)+"' WHERE type='PAYMENT_KEYS'")
             state(**({'walletState':'off',flag:'on'} if flag!='walletState' else {'walletState':'on'}))
@@ -1512,6 +1712,21 @@ def main():
         assert sql("SELECT agent_bought FROM orders_list WHERE id=2001")=='1'
         assert sql("SELECT is_agent FROM users WHERE userid=2001")==role
         cases.append('order_agent_callback_namespace_and_idempotent_desired_state')
+        sql("UPDATE setting SET value='"+json.dumps(base_keys)+"' WHERE type='PAYMENT_KEYS'")
+        state(cartToCartState='on')
+        sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use,used_by) VALUES ('legacy-issued','percent',20,0,2,1,'[2001]')")
+        run('standard',callback='selectPlan7_1_none')
+        pid,h,_,_=latest(2001);pid=int(pid)
+        assert run('legacy_discount_receipt_fixture',pay=pid)['events'][0]==['legacy_issue','issued']
+        assert issue(pid,2001,h)==['issue','issued']
+        assert run('discount_evidence_fixture',pay=pid)['events'][0]==['admit',True]
+        r=run('settle_fixture',pay=pid)['events'][0][1]
+        assert r['funding']=='funded',r
+        assert run('settle_fixture',pay=pid)['events'][0][1]['credit']['replayed']
+        assert sql(f"SELECT COUNT(*) FROM discount_redemptions WHERE service_operation_id={r['operation']}")=='0'
+        assert sql("SELECT CONCAT(expire_count,':',used_by) FROM discounts WHERE hash_id='legacy-issued'")=='2:[2001]'
+        cases.append('discount_legacy_issued_receipt_without_facts_no_duplicate_accounting')
+
 
 
         sql("UPDATE setting SET value='"+json.dumps(base_keys)+"' WHERE type='PAYMENT_KEYS'")

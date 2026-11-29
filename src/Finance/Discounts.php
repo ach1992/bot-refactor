@@ -224,7 +224,7 @@ function getDiscountCodeKeys($page = 1,bool $archived=false){
     if($total > 0){
 
         $stmt = $connection->prepare("
-            SELECT `id`,`hash_id`,`type`,`amount`,`is_active`,`expire_date`,`expire_count` 
+            SELECT `id`,`hash_id`,`type`,`amount`,`is_active`,`expire_date`,`expire_count`,`admin_state_token`
             FROM `discounts` WHERE $where
             ORDER BY `id` DESC
             LIMIT ?,?
@@ -297,7 +297,7 @@ function getDiscountCodeKeys($page = 1,bool $archived=false){
                 // وضعیت → برای فعال/غیرفعال کردن
                 [
                     'text' => $statusText,
-                    'callback_data' => "toggleDiscount" . $id . "_" . $isActiveFlag
+                    'callback_data' => "toggleDiscount" . $id . "_" . $isActiveFlag . "_" . $row['admin_state_token']
                 ],
                 // ویرایش
                 [

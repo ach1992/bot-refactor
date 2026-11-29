@@ -1011,6 +1011,108 @@ def main():
                 cases.append(mode+'_logical_report_transport_lease_independent_of_native')
                 complete(op)
 
+            def discount_lifecycle_cases(mode):
+                # All facts come from the real checkout and original service
+                # operation; the provider is the existing owned loopback peer.
+                def quota(op):
+                    return sql(f"SELECT CONCAT(r.state,':',d.expire_count) FROM discount_redemptions r JOIN discounts d ON d.id=r.discount_id WHERE r.service_operation_id={op}")
+                def funded(label,quantity=1,percent=10):
+                    code=mode+'-coupon-'+label
+                    pid=php(mode,'checkout_insert',hash=code,type='BUY_SUB',price=100,quantity=quantity)
+                    assert pid>0,pid
+                    sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{code}','percent',{percent},0,1,1)")
+                    r=php(mode,'checkout_discount',pay=pid,code=code)
+                    assert r['success'] and r['price']==100-percent,r
+                    h=sql(f"SELECT hash_id FROM pays WHERE id={pid}")
+                    r=php(mode,'checkout_wallet',hash=h)
+                    assert r['status']=='funded',r
+                    op=r['operation']
+                    assert quota(op)=='consumed:0'
+                    return op,code
+                def intent(op,stage,role='service_admin'):
+                    return int(sql(f"SELECT id FROM payment_followup_intents WHERE service_operation_id={op} AND stage='{stage}' AND role='{role}'"))
+                def ack(rid):
+                    return int(sql(f"SELECT ack_message_id FROM payment_followup_attempts WHERE intent_id={rid} AND result='acknowledged'"))
+                def body(rid,code,restored=False):
+                    rows=sql(f"SELECT HEX(text) FROM fixture_followup WHERE intent_id={rid} ORDER BY id").splitlines()
+                    assert rows,(rid,code)
+                    for row in rows:
+                        txt=bytes.fromhex(row).decode('utf-8')
+                        assert txt.count('<code>'+code+'</code>')==1,txt
+                        assert ('سهمیه بازگردانده شد' in txt)==restored,txt
+                        if not restored:assert 'تخفیف مصرف‌شده' in txt,txt
+                def complete(op,quantity=1):
+                    for ordinal in range(quantity):
+                        step(mode,op,'applied')
+                        step(mode,op,'completed' if ordinal==quantity-1 else 'progressed')
+                    return [int(v) for v in sql(f"SELECT id FROM payment_delivery_intents WHERE service_operation_id={op} ORDER BY ordinal").splitlines()]
+                def resolve(op,code,refund,retained,restored):
+                    plan=php(mode,'resolution_preview',id=op,decision='refunded')
+                    assert plan and plan['refund']==refund and plan['retained']==retained,plan
+                    r=php(mode,'resolve',id=op,decision='refunded',token=plan['token'])
+                    assert r['status']=='refunded' and r['retained']==retained,r
+                    assert php(mode,'resolve',id=op,decision='refunded',token=plan['token'])['status']=='stale'
+                    assert quota(op)==('restored:1' if restored else 'consumed:0')
+                    rid=intent(op,'service_resolution')
+                    assert php(mode,'followup',id=rid)=='acknowledged'
+                    body(rid,code,restored)
+                    return rid
+                op,code=funded('before-first')
+                f=intent(op,'service_funded')
+                for did in complete(op):assert php(mode,'deliver',id=did)=='acknowledged'
+                c=intent(op,'service_completed');d=intent(op,'service_delivered')
+                assert php(mode,'followup',id=f)=='acknowledged'
+                assert sql(f"SELECT COUNT(*) FROM payment_followup_attempts WHERE intent_id IN ({f},{c})")=='0'
+                body(d,code)
+                cases.append(mode+'_discount_terminal_report_before_first_send')
+                op,code=funded('progress')
+                f=intent(op,'service_funded')
+                assert php(mode,'followup',id=f)=='acknowledged'
+                mid=ack(f);body(f,code)
+                deliveries=complete(op);c=intent(op,'service_completed')
+                assert php(mode,'followup',id=c,unknown_ack=True)=='pending'
+                body(c,code)
+                sql(f"UPDATE payment_followup_intents SET next_attempt_at=NOW(6) WHERE id={c}")
+                assert php(mode,'followup',id=c)=='acknowledged' and ack(c)==mid
+                for did in deliveries:assert php(mode,'deliver',id=did)=='acknowledged'
+                d=intent(op,'service_delivered')
+                assert php(mode,'followup',id=d)=='acknowledged' and ack(d)==mid
+                body(c,code);body(d,code)
+                cases.append(mode+'_discount_report_funded_completion_delivery_same_message_retry')
+                op,code=funded('bulk',quantity=3)
+                f=intent(op,'service_funded')
+                for did in complete(op,3):assert php(mode,'deliver',id=did)=='acknowledged'
+                d=intent(op,'service_delivered')
+                assert php(mode,'followup',id=f)=='acknowledged'
+                body(d,code);assert quota(op)=='consumed:0'
+                cases.append(mode+'_discount_bulk_terminal_report')
+                op,code=funded('full-refund')
+                f=intent(op,'service_funded')
+                assert php(mode,'followup',id=f)=='acknowledged';mid=ack(f);body(f,code)
+                rid=resolve(op,code,90,0,True)
+                assert ack(rid)==mid
+                cases.append(mode+'_discount_full_refund_restores_and_revises_report')
+                op,code=funded('zero-refund',percent=100)
+                assert sql(f"SELECT debit_entry_id IS NULL FROM service_operations WHERE id={op}")=='1'
+                f=intent(op,'service_funded')
+                rid=resolve(op,code,0,0,True)
+                assert sql(f"SELECT COUNT(*) FROM payment_followup_attempts WHERE intent_id={f}")=='0'
+                cases.append(mode+'_discount_zero_price_full_no_effect_restoration')
+                op,code=funded('partial',quantity=3)
+                step(mode,op,'applied');step(mode,op,'progressed')
+                faults.append('get_unavailable');step(mode,op,'pending','pg_vendor_unavailable')
+                resolve(op,code,60,1,False)
+                cases.append(mode+'_discount_partial_refund_keeps_consumption')
+                op,code=funded('uncertain')
+                faults.append('lost_response');step(mode,op,'pending','pg_vendor_unavailable')
+                plan=php(mode,'resolution_preview',id=op,decision='refunded')
+                assert len(plan['unlinked'])==1,plan
+                assert php(mode,'resolve',id=op,decision='refunded',token=plan['token'])['status']=='account_exists'
+                name=rows(op)[0].split('\t')[2]
+                with lock:del users[name]
+                resolve(op,code,90,0,False)
+                cases.append(mode+'_discount_uncertain_then_404_keeps_consumption')
+
             def agent_referral_cases(mode):
                 # Original external receipt funds the actual service and
                 # finalization owns the decision; no simulated award writer.
@@ -2609,8 +2711,14 @@ DELIMITER ;
                 # physical ownership. Supersede its original unpaid quote
                 # on a verified plan change; preserve and credit late proof.
                 h,pid=insert_checkout('plan-unpaid-receipt','RENEW_ACCOUNT',order=order)
+                code=mode+'-supersession-coupon'
+                sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{code}','percent',20,0,1,1)")
+                r=php(mode,'checkout_discount',pay=pid,code=code)
+                assert r['success'] and r['price']==80,r
+                h=sql(f"SELECT hash_id FROM pays WHERE id={pid}")
                 assert php(mode,'checkout_manual',pay=pid,submit=True)
                 prior=int(sql(f"SELECT checkout_operation_id FROM pays WHERE id={pid}"))
+                assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id={prior}")=='held'
                 sql(f"INSERT INTO pays(hash_id,user_id,type,price,request_date,state,server_id,plan_id,order_id) VALUES ('{mode}-historical-bound',1001,'RENEW_ACCOUNT',100,UNIX_TIMESTAMP(),'processing',2,7,{order})")
                 before=finance()
                 markups=int(sql('SELECT COUNT(*) FROM fixture_markup'))
@@ -2630,6 +2738,9 @@ DELIMITER ;
                 assert sql(f"SELECT stage FROM service_operations WHERE id={prior}")=='cancelled'
                 assert sql(f"SELECT COUNT(*) FROM wallet_entries WHERE source_kind='service_debit' AND source_ref='{prior}'")=='0'
                 assert php(mode,'checkout_approve',hash=h)['credit']['replayed']
+                assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id={prior}")=='released'
+                assert sql(f"SELECT expire_count FROM discounts WHERE hash_id='{code}'")=='1'
+                cases.append(mode+'_discount_subject_supersession_releases_original_hold')
                 cases.append(mode+'_physical_change_retires_current_draft_not_historical_receipt')
                 for kind,table in [('day','increase_day'),('volume','increase_plan')]:
                     sql(f"INSERT INTO {table}(volume,price) VALUES (97,100) ON DUPLICATE KEY UPDATE price=100")
@@ -3575,6 +3686,8 @@ DELIMITER ;
                 sql("UPDATE users SET wallet=50000,refered_by=0 WHERE userid=1001; UPDATE server_info SET ucount=100 WHERE id=2")
                 for mode in ('strict','off'):
                     report_revision_cases(mode)
+                    sql("UPDATE users SET step='none',is_agent=0,discount_percent=NULL WHERE userid=1001; UPDATE setting SET value=JSON_SET(value,'$.sellState','on','$.walletState','on') WHERE type='BOT_STATES'; UPDATE server_plans SET days=30,volume=2,price=100,active=1 WHERE id=7; UPDATE server_info SET active=1,state=1 WHERE id=2")
+                    discount_lifecycle_cases(mode)
         finally:
             release.set();server.shutdown();server.server_close();thread.join(5)
     result=dict(complete=True,cases=len(cases),checks=cases,requests=len(requests),posts=posts())

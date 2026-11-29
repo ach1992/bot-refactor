@@ -185,6 +185,17 @@
     "payment.discounts.remove_code": {
       "before": null,
       "after": "حذف کد تخفیف"
+    },
+    "operational_reports.discount_restored": {
+      "before": null,
+      "after": {
+        "text": "🎁 تخفیف اولیه: {saving} تومان | کد: <code>{code}</code> | شناسه: {id} | سهمیه بازگردانده شد",
+        "parameters": [
+          "saving",
+          "code",
+          "id"
+        ]
+      }
     }
   }
 }

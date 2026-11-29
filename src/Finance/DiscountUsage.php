@@ -10,15 +10,16 @@ require_once __DIR__.'/../Panel/ProviderStorage.php';
 function achbotDiscountStorageReady(mysqli $db): bool {
     try {
         $tables=[
-            'discounts'=>['id,hash_id,type,amount,expire_date,expire_count,used_by,can_use,audience_type,audience_user_id,target_type,target_id,min_price,max_discount,is_active,archived_at',
+            'discounts'=>['id,hash_id,type,amount,expire_date,expire_count,used_by,can_use,audience_type,audience_user_id,target_type,target_id,min_price,max_discount,is_active,archived_at,admin_state_token',
                 ['PRIMARY'=>[true,['id']],'idx_discount_code'=>[false,['hash_id']]]],
             'discount_redemptions'=>['discount_id,service_operation_id,userid,state,held_at,consumed_at,released_at,restored_at,terminal_reason',
                 ['PRIMARY'=>[true,['discount_id','service_operation_id']],
                  'idx_discount_operation'=>[false,['service_operation_id','discount_id']],
                  'idx_discount_quota'=>[false,['discount_id','state','userid']],
                  'idx_discount_user_quota'=>[false,['discount_id','userid','state']]]],
-            'discount_allowance_adjustments'=>['id,discount_id,userid,actor_userid,kind,source_ref,amount,previous_remaining,created_at',
+            'discount_allowance_adjustments'=>['id,discount_id,userid,actor_userid,kind,source_ref,input_ref,amount,previous_remaining,created_at',
                 ['PRIMARY'=>[true,['id']],'uq_discount_allowance_source'=>[true,['source_ref']],
+                 'uq_discount_allowance_input'=>[true,['input_ref']],
                  'idx_discount_allowance_user'=>[false,['discount_id','userid','kind']]]]
         ];
         $engines=[];
@@ -176,7 +177,8 @@ function achbotDiscountHoldLocked(mysqli $db,int $operation,int $uid,array $fact
 }
 
 /** Replays verify the same durable accounting evidence, never reconsume. */
-function achbotDiscountVerifyStateLocked(mysqli $db,array $op,array $quote,string|array $state): void {
+function achbotDiscountVerifyStateLocked(mysqli $db,array $op,array $quote,string|array $state): array {
+    $states=[];
     foreach (achbotDiscountQuoteFacts($quote) as $f) {
         if (!achbotProviderRow($db,'SELECT id FROM discounts WHERE id=? FOR UPDATE','i',[$f['id']]))
             throw new RuntimeException('discount_original_rule_missing');
@@ -184,7 +186,9 @@ function achbotDiscountVerifyStateLocked(mysqli $db,array $op,array $quote,strin
             WHERE discount_id=? AND service_operation_id=? FOR UPDATE','ii',[$f['id'],(int)$op['id']]);
         if (!$row || (int)$row['userid']!==(int)$op['userid'] || !in_array($row['state'],(array)$state,true))
             throw new RuntimeException('discount_original_state_conflict');
+        $states[$f['id']]=$row['state'];
     }
+    return $states;
 }
 
 /** Lifecycle changes execute only inside the original service transaction.

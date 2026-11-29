@@ -30,6 +30,8 @@ if ((preg_match('/\A(?:discount_codes|addDiscount|editDiscount|delDiscount|editD
 if(preg_match('/^discount_codes(_(\d+))?$/', $data, $m) && achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'operations')){
     $page = isset($m[2]) ? (int)$m[2] : 1;
     if($page < 1) $page = 1;
+    if (str_starts_with((string)$userInfo['step'],'discountArchive') &&
+        !\AchBot\Telegram\Conversation\transitionEditor($connection,(int)$from_id,$userInfo,'none',null,null,$update)) return;
 
     editText($message_id, \achbotMessage('payment.discount_administration.message.bfaa0cb7fb'), getDiscountCodeKeys($page));
 }
@@ -568,11 +570,12 @@ if(isset($update->message->text) && !isset($update->callback_query) && preg_matc
 if(preg_match('/^delDiscountConfirm(\d+)$/D', $data, $m) && achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'operations')){
     $discountId = (int)$m[1];
 
-    if (!achbotDiscountAdminOpen($discountId,'discountArchive'.$discountId,'archive')) return;
+    $confirmation=achbotDiscountAdminOpen($discountId,'discountArchive'.$discountId,'archive');
+    if ($confirmation===null) return;
     $keys = [
         'inline_keyboard' => [
             [
-                ['text' => \achbotMessage('payment.discount_administration.add_discount_code.button.689da8336a'), 'callback_data' => "delDiscount" . $discountId],
+                ['text' => \achbotMessage('payment.discount_administration.add_discount_code.button.689da8336a'), 'callback_data' => "delDiscount" . $discountId . '_' . $confirmation],
                 ['text' => \achbotMessage('legacy_buttons.back_button'), 'callback_data' => "discount_codes"],
             ]
         ]
@@ -582,10 +585,12 @@ if(preg_match('/^delDiscountConfirm(\d+)$/D', $data, $m) && achbotAdminCanFor($c
 }
 
 // 🗑 حذف نهایی کد تخفیف
-if(preg_match('/^delDiscount(\d+)$/D',$data,$match) && achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'operations')){
+if(preg_match('/^delDiscount(\d+)_([a-f0-9]{24})$/D',$data,$match) && achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'operations')){
     $discountId = (int)$match[1];
 
+    $token=json_decode((string)($userInfo['temp']??''),true);
     if (($userInfo['step']??'')!=='discountArchive'.$discountId ||
+        !is_string($token['confirmation']??null) || !hash_equals($token['confirmation'],$match[2]) ||
         !achbotDiscountAdminWrite($connection,(int)$from_id,(int)$admin,$userInfo,$discountId,
             "UPDATE discounts SET archived_at=NOW(6),is_active=0 WHERE id=?",'i',[$discountId])) return;
     alert(\achbotMessage('payment.discount_administration.add_discount_code.alert.f007c663c6'));
@@ -780,43 +785,83 @@ function achbotDiscountAdminField(array $row,string $field): string {
         'amount'=>['type','amount'],'expire'=>['expire_date'],'count'=>['expire_count'],
         'canuse'=>['can_use'],'audience'=>['audience_type','audience_user_id'],
         'target'=>['target_type','target_id'],'minprice'=>['min_price'],'maxdiscount'=>['max_discount'],
-        'grant'=>['can_use'],'archive'=>['is_active','hash_id'],
+        'grant'=>['can_use'],'archive'=>['is_active','hash_id','admin_state_token'],
         default=>throw new LogicException('discount_admin_field')
     };
     return hash('sha256',achbotServiceJson(array_intersect_key($row,array_flip($keys))));
 }
 
+/** The callback query ID is Telegram's original action identity, not a
+ * processing timestamp or a global monotonic update-ID watermark. */
+function achbotDiscountAdminOpeningRef($update,int $actor,int $id,string $field): ?string {
+    if (!\AchBot\Telegram\Conversation\source($update,$actor,true)) return null;
+    $callback=$update->callback_query->id??null;
+    if (!is_string($callback) || $callback==='') return null;
+    return hash('sha256',achbotServiceJson(['discount_admin_open', $actor,$id,$field,$callback]));
+}
+
 /** Pin the current editable field rather than unrelated counters or a
  * manually maintained revision. Current configuration remains authoritative. */
-function achbotDiscountAdminOpen(int $id,string $step,string $field): bool {
+function achbotDiscountAdminOpen(int $id,string $step,string $field): ?string {
     global $connection,$from_id,$admin,$userInfo,$update;
     $actor=(int)$from_id;
     $row=achbotProviderRow($connection,'SELECT * FROM discounts WHERE id=? AND archived_at IS NULL','i',[$id]);
-    if (!$row) return false;
+    if (!$row) return null;
     $fingerprint=achbotDiscountAdminField($row,$field);
     $event=$update->update_id??null;
-    if (!is_int($event) || $event<=0) return false;
-    $temp=achbotServiceJson(['discount'=>$id,'field'=>$field,'fingerprint'=>$fingerprint,'update'=>$event,'opened_at'=>time()]);
+    $source=achbotDiscountAdminOpeningRef($update,$actor,$id,$field);
+    if (!is_int($event) || $event<=0 || $source===null) return null;
+    $confirmation=$field==='archive'?bin2hex(random_bytes(12)):$source;
+    $temp=achbotServiceJson(['discount'=>$id,'field'=>$field,'fingerprint'=>$fingerprint,'source_ref'=>$source,'confirmation'=>$confirmation,
+        'update'=>$event,'opened_at'=>time()]);
     return \AchBot\Telegram\Conversation\transitionEditor($connection,$actor,$userInfo,$step,$temp,
-        static function(mysqli $db) use($actor,$admin,$id,$field,$fingerprint): void {
+        static function(mysqli $db) use($actor,$admin,$id,$field,$fingerprint,$source): void {
             $current=achbotProviderRow($db,'SELECT * FROM discounts WHERE id=? AND archived_at IS NULL FOR UPDATE','i',[$id]);
             if (!achbotAdminCanLocked($db,$actor,(int)$admin,'operations') ||
                 !$current || achbotDiscountAdminField($current,$field)!==$fingerprint)
                 throw new DomainException('discount_editor_target_changed');
-        },$update)!==null;
+            // Do not let replay of a completed allowance opening replace
+            // a legitimate current editor, even after idle or ID rollover.
+            if (in_array($field,['count','grant'],true) &&
+                achbotProviderRow($db,'SELECT id FROM discount_allowance_adjustments WHERE source_ref=?','s',[$source]))
+                throw new DomainException('discount_editor_already_consumed');
+        },$update)!==null?$confirmation:null;
 }
 function achbotDiscountAdminCurrentLocked(mysqli $db,int $actor,int $primary,array $editor,int $id): array {
     if (!achbotAdminCanLocked($db,$actor,$primary,'operations')) throw new DomainException('discount_editor_role_changed');
     $token=json_decode((string)($editor['temp']??''),true);
     $rule=achbotProviderRow($db,'SELECT * FROM discounts WHERE id=? AND archived_at IS NULL FOR UPDATE','i',[$id]);
     if (!$rule || !is_array($token) || \AchBot\Telegram\Conversation\editorOpeningGeneration($editor)===null || ($token['discount']??null)!==$id ||
-        !is_string($token['field']??null) || achbotDiscountAdminField($rule,$token['field'])!==($token['fingerprint']??null))
+        !is_string($token['field']??null) || !preg_match('/\A[a-f0-9]{64}\z/D',(string)($token['source_ref']??'')) ||
+        achbotDiscountAdminField($rule,$token['field'])!==($token['fingerprint']??null))
         throw new DomainException('discount_editor_target_changed');
     return [$rule,$token['field']];
 }
-function achbotDiscountAdjustmentRef(array $editor,int $actor): string {
+function achbotDiscountAdjustmentRef(array $editor): string {
     $token=json_decode((string)$editor['temp'],true,32,JSON_THROW_ON_ERROR);
-    return hash('sha256',achbotServiceJson([$actor,$editor['step'],$token]));
+    $source=$token['source_ref']??null;
+    if (!is_string($source) || !preg_match('/\A[a-f0-9]{64}\z/D',$source))
+        throw new DomainException('discount_editor_target_changed');
+    return $source;
+}
+
+/** The same typed message must never apply under a different opening.
+ * Telegram message identity is chat-local and independent of update-ID
+ * rollover. Both durable identities commit with the actual adjustment. */
+function achbotDiscountRecordAdjustmentLocked(mysqli $db,array $editor,int $actor,int $id,
+    string $kind,?int $uid,int $amount,?int $previous,$update): void {
+    $message=\AchBot\Telegram\Conversation\source($update,$actor,false);
+    if (!$message) throw new DomainException('discount_editor_target_changed');
+    $source=achbotDiscountAdjustmentRef($editor);
+    $input=hash('sha256',achbotServiceJson(['discount_admin_input',$actor,$message->message_id]));
+    if (achbotProviderRow($db,'SELECT id FROM discount_allowance_adjustments WHERE source_ref=?','s',[$source]) ||
+        achbotProviderRow($db,'SELECT id FROM discount_allowance_adjustments WHERE input_ref=?','s',[$input]))
+        throw new DomainException('discount_editor_already_consumed');
+    $q=achbotProviderStatement($db,"INSERT INTO discount_allowance_adjustments
+        (discount_id,userid,actor_userid,kind,source_ref,input_ref,amount,previous_remaining,created_at)
+        VALUES (?,?,?,?,?,?,?,?,NOW(6))",'iiisssii',[$id,$uid,$actor,$kind,$source,$input,$amount,$previous]);
+    $n=$q->affected_rows;$q->close();
+    if ($n!==1) throw new RuntimeException('discount_adjustment_write');
 }
 
 function achbotDiscountAdminWrite(mysqli $db,int $actor,int $primary,array $editor,int $id,
@@ -835,10 +880,8 @@ function achbotDiscountAdminWrite(mysqli $db,int $actor,int $primary,array $edit
                         throw new DomainException('discount_capacity_below_holds');
                     if ($remaining!==-1 && $remaining>2147483647-(int)achbotProviderRow($db,"SELECT COUNT(*) AS n FROM discount_redemptions FORCE INDEX (idx_discount_quota) WHERE discount_id=? AND state='consumed' FOR UPDATE",'i',[$id])['n'])
                         throw new DomainException('discount_capacity_restore_headroom');
-                    $a=achbotProviderStatement($db,"INSERT INTO discount_allowance_adjustments
-                        (discount_id,userid,actor_userid,kind,source_ref,amount,previous_remaining,created_at)
-                        VALUES (?,NULL,?,'remaining_edit',?,?,?,NOW(6))",
-                        'iisii',[$id,$actor,achbotDiscountAdjustmentRef($owned,$actor),$remaining,(int)$rule['expire_count']]);$a->close();
+                    achbotDiscountRecordAdjustmentLocked($db,$owned,$actor,$id,'remaining_edit',null,
+                        $remaining,(int)$rule['expire_count'],$GLOBALS['update']??null);
                 }
                 $q=achbotProviderStatement($db,$sql,$types,$values);$q->close();
             } catch (Throwable $e) {
@@ -1296,10 +1339,7 @@ if (isset($update->message->text) && !isset($update->callback_query) &&
         static function(mysqli $db,array $owned) use($actor,$admin,$id,$uid,$grant): void {
             [, $field]=achbotDiscountAdminCurrentLocked($db,$actor,(int)$admin,$owned,$id);
             if ($field!=='grant') throw new DomainException('discount_editor_target_changed');
-            $q=achbotProviderStatement($db,"INSERT INTO discount_allowance_adjustments
-                (discount_id,userid,actor_userid,kind,source_ref,amount,created_at)
-                VALUES (?,?,?,'user_grant',?,?,NOW(6))",
-                'iiisi',[$id,$uid,$actor,achbotDiscountAdjustmentRef($owned,$actor),$grant]);$q->close();
+            achbotDiscountRecordAdjustmentLocked($db,$owned,$actor,$id,'user_grant',$uid,$grant,null,$GLOBALS['update']??null);
         },$update);
     if (!$done) {sendMessage(achbotMessage('payment.discounts.admin_changed'),null,'HTML');return;}
     sendMessage(achbotMessage('payment.discounts.admin_granted',['user'=>$uid,'count'=>$grant]),$removeKeyboard,'HTML');
@@ -1308,17 +1348,17 @@ if (isset($update->message->text) && !isset($update->callback_query) &&
 }
 
 // 🔄 فعال / غیرفعال کردن کد تخفیف
-if(preg_match('/^toggleDiscount(\d+)_([01])$/D',$data,$m) && achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'operations')){
-    $id=(int)$m[1];$expected=(int)$m[2];$actor=(int)$from_id;
+if(preg_match('/^toggleDiscount(\d+)_([01])_([a-f0-9]{16})$/D',$data,$m) && achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'operations')){
+    $id=(int)$m[1];$expected=(int)$m[2];$revision=$m[3];$actor=(int)$from_id;
     $begun=false;
     try {
         if (!$connection->begin_transaction()) throw new RuntimeException('discount_admin_begin');
         $begun=true;
         if (!achbotAdminCanLocked($connection,$actor,(int)$admin,'operations')) throw new DomainException('discount_editor_role_changed');
         $rule=achbotProviderRow($connection,'SELECT * FROM discounts WHERE id=? AND archived_at IS NULL FOR UPDATE','i',[$id]);
-        if (!$rule || (int)$rule['is_active']!==$expected ||
+        if (!$rule || (int)$rule['is_active']!==$expected || !hash_equals($rule['admin_state_token'],$revision) ||
             (!$expected && achbotDiscountTerms($rule)===null)) throw new DomainException('discount_editor_target_changed');
-        $q=achbotProviderStatement($connection,'UPDATE discounts SET is_active=? WHERE id=?','ii',[1-$expected,$id]);$q->close();
+        $q=achbotProviderStatement($connection,'UPDATE discounts SET is_active=?,admin_state_token=? WHERE id=?','isi',[1-$expected,bin2hex(random_bytes(8)),$id]);$q->close();
         if (!$connection->commit()) throw new RuntimeException('discount_admin_commit');
         $begun=false;
         alert(achbotMessage($expected?'payment.discount_administration.add_discount_code.alert.979e079c2c':

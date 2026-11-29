@@ -18,11 +18,12 @@ def statements() -> list[str]:
             raise ValueError("missing canonical table: " + name)
         return m.group()
     rule = table("discounts")
-    column = re.search(r"^  (`archived_at` [^\n]+),$", rule, re.M)
+    columns = [re.search(r"^  (`"+name+r"` [^\n]+),$", rule, re.M)
+               for name in ("archived_at", "admin_state_token")]
     index = re.search(r"^  (KEY `idx_discount_code` [^\n]+)$", rule, re.M)
-    if column is None or index is None:
+    if any(column is None for column in columns) or index is None:
         raise ValueError("missing canonical discount addition")
-    return ["ALTER TABLE `discounts` ADD COLUMN " + column[1] + ", ADD " + index[1] + ";",
+    return ["ALTER TABLE `discounts` " + ", ".join("ADD COLUMN " + column[1] for column in columns) + ", ADD " + index[1] + ";",
             table("discount_redemptions"), table("discount_allowance_adjustments")]
 
 

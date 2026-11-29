@@ -110,6 +110,7 @@ CREATE TABLE `discounts` (
   `max_discount` int(11) DEFAULT NULL,
   `is_active` tinyint(1) NOT NULL DEFAULT 1,
   `archived_at` datetime(6) DEFAULT NULL,
+  `admin_state_token` char(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '0000000000000000',
   PRIMARY KEY (`id`),
   KEY `idx_discount_code` (`hash_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -772,11 +773,13 @@ CREATE TABLE `discount_allowance_adjustments` (
   `actor_userid` bigint(20) NOT NULL,
   `kind` enum('user_grant','remaining_edit') NOT NULL,
   `source_ref` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `input_ref` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   `amount` bigint(20) NOT NULL,
   `previous_remaining` int(11) DEFAULT NULL,
   `created_at` datetime(6) NOT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_discount_allowance_source` (`source_ref`),
+  UNIQUE KEY `uq_discount_allowance_input` (`input_ref`),
   KEY `idx_discount_allowance_user` (`discount_id`,`userid`,`kind`),
   CONSTRAINT `fk_discount_allowance_rule` FOREIGN KEY (`discount_id`) REFERENCES `discounts` (`id`),
   CONSTRAINT `ck_discount_allowance_kind` CHECK ((`kind`='user_grant' AND `userid` IS NOT NULL AND `amount`>0 AND `previous_remaining` IS NULL) OR (`kind`='remaining_edit' AND `userid` IS NULL AND `amount`>=-1 AND `previous_remaining` IS NOT NULL))
