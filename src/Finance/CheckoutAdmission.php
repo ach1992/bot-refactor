@@ -560,6 +560,8 @@ function achbotCheckoutAdmitDraftLocked(mysqli $db,array $pay,?array $attempt,
     if ($pay['type']==='INCREASE_WALLET') {
         if ($method==='wallet' || $pay['checkout_operation_id']!==null)
             throw new DomainException('checkout_topup_method_invalid');
+        require_once __DIR__.'/WalletPromotions.php';
+        achbotWalletTopupAdmitLocked($db,$pay,time());
         return null;
     }
     // New service admission must be able to journal and protect its original

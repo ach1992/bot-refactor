@@ -35,6 +35,7 @@ NATIVE_TESTS = (
     ("current_payment_readiness", "test_post_v9_payment_readiness.py"),
     ("current_sales_discount", "test_current_sales_discount.py"),
     ("current_promotion_commerce", "test_current_promotion_commerce.py"),
+    ("current_wallet_promotions", "test_current_wallet_promotions.py"),
     ("current_audience_promotions", "test_current_audience_promotions.py"),
     ("current_customer_routes", "test_current_customer_routes.py"),
     ("current_support", "test_current_support.py"),
@@ -342,6 +343,18 @@ REQUIRED_CURRENT_CASES = {
 
 # These suites expose single-scenario evidence rather than strict/off pairs.
 REQUIRED_SCENARIOS = {
+    "current_wallet_promotions": (
+        "direct gift, no fictitious payment/service, replay allowance and outbox",
+        "top-up preview, exact admission, original receipt, principal+bonus and replay",
+        "separate paid and promotional reporting",
+        "stale quote denial and admitted policy immutability",
+        "expired invoice releases allowance, late verified principal only",
+        "principal survives overflow, fungible transfer, exact pending recovery",
+        "unknown prompt does not arm redemption",
+        "concurrent final gift allowance",
+        "gift guided draft, save/resume, preview, activate, pause, resume, end, archive",
+        "top-up guided preview and activation",
+    ),
     "current_promotion_commerce": (
         "actual_admin_group_builder_nested_conditions_and_permissions",
         "actual_admin_campaign_draft_preview_explicit_enable_and_stale_editor",

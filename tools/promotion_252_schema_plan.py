@@ -28,6 +28,14 @@ def statements() -> list[str]:
         table("promotion_admin_drafts"),
         additions("discounts",["rule_mode","title","rule_config","starts_at","ends_at","priority","enabled_at","ended_at",
             "idx_discount_mode_active","ck_discount_mode","ck_discount_rule_config","ck_discount_schedule"]),
+        # Extend the original service journal without dropping its evidence
+        # or FK. Existing entries get a surrogate identity and keep their
+        # original unique (rule, service) coordinates.
+        "ALTER TABLE `discount_redemptions` MODIFY `service_operation_id` bigint(20) unsigned DEFAULT NULL, "
+        "DROP PRIMARY KEY, ADD COLUMN `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT, ADD PRIMARY KEY (`id`);",
+        additions("discount_redemptions",["wallet_pay_id","gift_message_id","wallet_owner_row_id","wallet_facts","wallet_entry_id",
+            "uq_discount_service","uq_discount_wallet_pay","uq_discount_gift_message","uq_discount_wallet_entry",
+            "fk_discount_redemption_wallet_pay","fk_discount_redemption_wallet_entry","ck_discount_redemption_source"]),
         additions("send_list",["audience_snapshot","audience_frozen_at","confirmed_by","delivery_purpose","history_summary","ck_broadcast_delivery_purpose","ck_broadcast_history_summary",
             "ck_broadcast_snapshot_json","ck_broadcast_frozen_owner"]),
         table("broadcast_automations"),

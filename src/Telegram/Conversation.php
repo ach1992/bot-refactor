@@ -118,6 +118,8 @@ function receiptEditor(string $step): ?array {
  * so a row CAS alone does not establish input ownership. */
 function editorOpeningGeneration(array $cached): ?array {
     $step=(string)($cached['step']??'');
+    if (preg_match('/\AachbotWalletGift(?:Opening)?:([1-9][0-9]*):([1-9][0-9]*):([1-9][0-9]*)\z/D',$step,$gift))
+        return ['update'=>(int)$gift[1],'opened_at'=>(int)$gift[2]];
     $receipt=receiptEditor($step);
     if ($receipt && $receipt['update']>0 && $receipt['opened_at']>0)
         return ['update'=>$receipt['update'],'opened_at'=>$receipt['opened_at']];
@@ -222,6 +224,7 @@ function transitionEditor(\mysqli $db,int $actor,array $cached,string $next='non
 function abandonedEditorPresentation(array $row,int $actor): string {
     $step=(string)($row['step']??'');
     if (in_array($step,['','none'],true) || str_starts_with($step,'achbotWalletTopup:committed:')) return 'idle';
+    if (str_starts_with($step,'achbotWalletGift:') || str_starts_with($step,'achbotWalletGiftOpening:')) return 'inline';
     $prompt=0;$inline=false;
     if (str_starts_with($step,'receipt:')) {
         require_once __DIR__.'/../Finance/ManualCheckoutPresentation.php';

@@ -115,6 +115,7 @@ if(mysqli_num_rows($payInfo)==0){
         }
         showForm(achbotMessage('gateway.gateway_initiation.mark_checkout_uncertain.message.33526fc91c'),'review');
     } catch (Throwable $e) {
+        if ($e instanceof DomainException && $e->getMessage()==='discount_wallet_topup_quote_changed') {showForm(achbotMessage('wallet_promotion.topup_changed'));exit;}
         if ($e instanceof DomainException && str_starts_with($e->getMessage(),'discount_')) {showForm(achbotMessage('payment.discounts.quote_changed'));exit;}
         if ($e instanceof DomainException && $e->getMessage()==='checkout_method_unavailable') {
             showForm(\achbotMessage('gateway.gateway_initiation.mark_checkout_uncertain.message.32573bc25a'));

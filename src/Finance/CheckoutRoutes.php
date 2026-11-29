@@ -266,6 +266,10 @@ function achbotCheckoutRejectUnfundedLocked(mysqli $db,array $pay,array $attempt
     } elseif ($pay['type']!=='INCREASE_WALLET') {
         throw new RuntimeException('manual_reject_original_command_missing');
     }
+    if ($pay['type']==='INCREASE_WALLET') {
+        require_once __DIR__.'/WalletPromotions.php';
+        achbotWalletTopupReleaseLocked($db,$pay,'receipt_rejected');
+    }
     $s=achbotProviderStatement($db,"UPDATE payment_attempts SET stage='done',provider_status='operator_rejected'
         WHERE id=? AND stage='review' AND wallet_credit_entry_id IS NULL",'i',[(int)$attempt['id']]);
     $n=$s->affected_rows;$s->close();

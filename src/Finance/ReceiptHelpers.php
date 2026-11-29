@@ -464,6 +464,9 @@ function achbotManualInvoiceText(array $pay,array $attempt): string {
             !hash_equals($attempt['wallet_invoice_sha256'],achbotCreditInvoiceFingerprint($pay,$attempt))) return '';
         $intent = achbotManualIntentDecode((string)$attempt['checkout_url'], $method);
         if (!$intent) return '';
+        require_once __DIR__.'/WalletPromotions.php';
+        $bonus=achbotWalletTopupQuoteText($pay);
+        $bonus=$bonus===''?'':"\n\n".$bonus;
         if (in_array($method, ['manual_usdt','manual_trx'], true)) {
             $network = (string)($intent['network'] ?? '');
             $wallet = (string)($intent['wallet'] ?? '');
@@ -485,7 +488,7 @@ function achbotManualInvoiceText(array $pay,array $attempt): string {
                 'USDT-WALLET' => htmlspecialchars($wallet, ENT_QUOTES, 'UTF-8'),
                 'PRICE-TRX' => number_format((float)$attempt['quote_amount'], 6, '.', ''),
                 'TRX-WALLET' => htmlspecialchars($wallet, ENT_QUOTES, 'UTF-8'),
-            ]).achbotPayUxDeadlineText($attempt);
+            ]).achbotPayUxDeadlineText($attempt).$bonus;
         }
         if ((string)$attempt['quote_currency'] !== 'toman') return '';
         $amount = (int)$attempt['quote_amount'];
@@ -493,7 +496,7 @@ function achbotManualInvoiceText(array $pay,array $attempt): string {
         if ($method === 'bank_transfer' &&
             (trim((string)($intent['account'] ?? '')) === '' ||
              trim((string)($intent['holder'] ?? '')) === '')) return '';
-        if(achbotManualTypedGiftAttempt($attempt))return achbotMessageHtml('payment.api_payment.gift_invoice',['amount'=>number_format($amount)]).achbotPayUxDeadlineText($attempt);
+        if(achbotManualTypedGiftAttempt($attempt))return achbotMessageHtml('payment.api_payment.gift_invoice',['amount'=>number_format($amount)]).achbotPayUxDeadlineText($attempt).$bonus;
         $template = \achbotMessage('legacy_messages.'.($method === 'gift_card' ?
             'brw_cart_to_cart_gift' : 'brw_cart_to_cart_detail'));
         return strtr($template, [
@@ -503,7 +506,7 @@ function achbotManualInvoiceText(array $pay,array $attempt): string {
             'PRICE-RIAL' => number_format($amount * 10),
             'ACCOUNT-NUMBER' => htmlspecialchars((string)($intent['account'] ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
             'HOLDER-NAME' => htmlspecialchars((string)($intent['holder'] ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
-        ]).($method==='bank_transfer'?'':achbotPayUxDeadlineText($attempt));
+        ]).($method==='bank_transfer'?'':achbotPayUxDeadlineText($attempt)).$bonus;
     } catch (Throwable $error) {
         return '';
     }

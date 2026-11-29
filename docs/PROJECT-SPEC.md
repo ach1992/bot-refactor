@@ -142,8 +142,14 @@ authentic funds/evidence or treating a migrated PasarGuard account as retired.
   expiry unless explicitly changed; quota changes use the allowance
   journal. Named report filters project the original financial facts.
   Free trials, top-ups and noncommercial
-  provisioning are not campaign sales. A campaign cannot activate a
-  broadcast. See [sales promotion administration](post-v9/SALES-PROMOTIONS.md).
+  provisioning are not campaign sales. Wallet-only promotions share rule
+  ownership and allowance but report actual credits separately from sales.
+  Direct gift codes create ordinary transferable Wallet credit without a
+  payment or service. Recharge rewards pin one eligible rule at admission;
+  verified principal and reward are separate ledger movements. Terminal
+  nonpayment releases allowance; late verified principal still credits
+  normally. A reward that cannot fit the balance remains recoverable.
+  A campaign cannot activate a broadcast. See [sales promotion administration](post-v9/SALES-PROMOTIONS.md).
 - Customer audience facts are shared by coupon, payment-method and broadcast
   eligibility. A stored order and a locally date/status-valid subscription
   remain different predicates; neither claims a live Native quota check.

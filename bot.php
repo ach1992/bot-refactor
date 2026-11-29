@@ -937,6 +937,7 @@ if($data=="inviteFriends"){
     }
 }
 
+if ((require __DIR__ . '/src/Finance/Routes/WalletGift.php') === null) return;
 if($data=="myInfo"){
     $stmt = $connection->prepare("SELECT * FROM `orders_list` WHERE `userid` = ?");
     $stmt->bind_param("i", $from_id);
@@ -951,6 +952,7 @@ if($data=="myInfo"){
             ['text'=>\achbotMessage('bot.bot.my_info.button.3d0ddff816'),'callback_data'=>"increaseMyWallet"],
             ['text'=>\achbotMessage('bot.bot.my_info.button.2aa445c2af'),'callback_data'=>"transferMyWallet"]
         ],
+        [['text'=>achbotMessage('wallet_promotion.gift_menu'),'callback_data'=>'walletGift']],
         [['text'=>achbotMessage('customer_marketing.menu'),'callback_data'=>'mksettings']],
         [
             ['text'=>\achbotMessage('legacy_buttons.back_button'),'callback_data'=>"mainMenu"]

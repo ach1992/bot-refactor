@@ -279,7 +279,7 @@ def main():
         assert run('promotion_domain')['events']==[['typed_domain',True]]
         cases.append('typed_promotion_commands_actor_instance_revision_replay_and_role')
         home=admin(callback='promoHome')
-        assert set(buttons(home))=={'discount_codes','promoList_campaign_0','promoList_segment_0','promoList_report_0','promoDrafts_0','managePanel','message2All'},home
+        assert set(buttons(home))=={'discount_codes','promoList_campaign_0','promoList_gift_0','promoList_topup_0','promoList_segment_0','promoList_report_0','promoDrafts_0','managePanel','message2All'},home
         assert not any(b.startswith('promoE_') for b in buttons(admin(actor=2003,callback='promoEdit_campaign_0')))
         # A valid maximum-length public value must remain editable; only its
         # display excerpt is shortened. Search keeps the original predicate.

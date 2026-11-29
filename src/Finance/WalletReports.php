@@ -65,6 +65,26 @@ function achbotWalletReportContextLocked(mysqli $db,array $e): array {
             $label=achbotMessage('operational_reports.source_onboarding');
             $extra=achbotMessageHtml('operational_reports.invited',['user'=>$m[1]]);
             break;
+        case 'wallet_gift':
+        case 'wallet_topup_bonus':
+            require_once __DIR__.'/WalletPromotions.php';
+            if ($delta<=0 || (int)$e['leg']!==0 || !ctype_digit((string)$e['source_ref']))
+                throw new RuntimeException('wallet_report_promotion_invalid');
+            $claim=achbotProviderRow($db,'SELECT * FROM discount_redemptions WHERE id=? AND wallet_entry_id=? FOR UPDATE',
+                'ii',[(int)$e['source_ref'],(int)$e['id']]);
+            if (!$claim || $claim['state']!=='consumed' || (int)$claim['userid']!==(int)$e['userid'] ||
+                (int)$claim['wallet_owner_row_id']!==(int)$e['user_row_id'])
+                throw new RuntimeException('wallet_report_promotion_link');
+            $fact=achbotWalletPromotionFact($claim);
+            $gift=$e['source_kind']==='wallet_gift';
+            if ($fact['bonus']!==$delta || $gift!==($fact['mode']==='gift') ||
+                ($gift && (int)$e['actor_userid']!==0)) throw new RuntimeException('wallet_report_promotion_conflict');
+            $actor=(int)$e['actor_userid'];
+            $label=achbotMessage($gift?'operational_reports.source_wallet_gift':'operational_reports.source_wallet_topup_bonus');
+            $extra=achbotMessageHtml('operational_reports.wallet_promotion_context',[
+                'rule'=>$fact['rule_id'],'pay'=>$claim['wallet_pay_id']??'-']);
+            $pair=hash('sha256',(string)$claim['wallet_facts']);
+            break;
         default: throw new RuntimeException('wallet_report_source_invalid');
     }
     return ['actor'=>$actor,'label'=>$label,'extra'=>$extra,
@@ -86,6 +106,13 @@ function achbotWalletReportValidateLocked(mysqli $db,array $e,array $r): ?array 
     if ($r['stage']!=='wallet_movement' || $r['pay_row_id']!==null || $r['service_operation_id']!==null ||
         (int)$r['wallet_entry_id']!==(int)$e['id']) return null;
     $context=achbotWalletReportContextLocked($db,$e);
-    if (!achbotFollowupAdminReportAllowed($db,$r,$context['actor'],'operations')) return null;
+    if ($r['role']==='customer') {
+        if (!in_array($e['source_kind'],['wallet_gift','wallet_topup_bonus'],true) ||
+            $r['recipient']!==(string)$e['userid'] || $r['kind']!=='send') return null;
+        $u=achbotProviderRow($db,'SELECT id FROM users WHERE userid=? AND id=?','ii',[(int)$e['userid'],(int)$e['user_row_id']]);
+        if (!$u) return null;
+        return achbotFollowupDecodePacket(null,$r,$context['fingerprint']);
+    }
+    if (!achbotFollowupAdminReportAllowed($db,$r,$context['actor'],$e['source_kind']==='wallet_topup_bonus'?'payments':'operations')) return null;
     return achbotFollowupDecodePacket(null,$r,$context['fingerprint']);
 }

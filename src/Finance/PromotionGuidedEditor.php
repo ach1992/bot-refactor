@@ -7,7 +7,7 @@ require_once __DIR__.'/PromotionEditor.php';
  * durable business draft. Use the same parser/typed evaluator and CAS for
  * every field, including optional advanced input. */
 function achbotPromoGuideSections(array $d): array {
-    $available=achbotPromotionEditorFields($d['mode'],$d['mode']==='coupon' && $d['id']===null);
+    $available=achbotPromotionEditorFields($d['mode'],in_array($d['mode'],['coupon','gift'],true) && $d['id']===null);
     $sections=[
         'identity'=>[achbotMessage('payment.promotions.guide_identity'),['title','code','publictitle','publicdescription']],
         'benefit'=>[achbotMessage('payment.promotions.guide_benefits'),['money','volume','days','min','cap']],
@@ -166,11 +166,11 @@ function achbotPromoGuideTreeSummary(mysqli $db,array $node): string {
 }
 function achbotPromoGuideView(mysqli $db,array $e): array {
     $d=$e['draft'];$n=$e['guide']??['screen'=>'home'];$screen=$n['screen'];$rows=[];
-    $fields=achbotPromotionEditorFields($d['mode'],$d['mode']==='coupon' && $d['id']===null);
+    $fields=achbotPromotionEditorFields($d['mode'],in_array($d['mode'],['coupon','gift'],true) && $d['id']===null);
     $sections=achbotPromoGuideSections($d);
     $title=achbotMessage('payment.promotions.editor');
     if ($screen==='home') {
-        $heading=match($d['mode']){'segment'=>achbotMessage('payment.promotions.groups'),'coupon'=>achbotMessage('payment.promotions.coupons'),default=>achbotMessage('payment.promotions.campaigns')};
+        $heading=match($d['mode']){'segment'=>achbotMessage('payment.promotions.groups'),'coupon'=>achbotMessage('payment.promotions.coupons'),'gift'=>achbotMessage('payment.promotions.wallet_gifts'),'topup'=>achbotMessage('payment.promotions.wallet_topups'),default=>achbotMessage('payment.promotions.campaigns')};
         $title='<b>'.htmlspecialchars($heading.' · '.($d['title']?:achbotMessage('payment.promotions.draft_untitled')),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8').'</b>'."\n".achbotMessage('payment.promotions.guide_draft_status')."\n\n".$title;
         foreach ($sections as $key=>[$label,$fs]) {
             $summary=[];
@@ -227,6 +227,7 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
             'publictitle','publicdescription'=>['text'=>achbotMessage('payment.promotions.edit'),'clear'=>achbotMessage('payment.promotions.guide_clear')],
             default=>throw new LogicException('promotion_field')
         };
+        if ($f==='money' && in_array($d['mode'],['gift','topup'],true)) {unset($choices['zero']);if ($d['mode']==='gift') unset($choices['percent']);}
         foreach ($choices as $k=>$v) $rows[]=achbotPromoGuideRow($e,$v,'choose_'.$k);
         $rows[]=achbotPromoGuideRow($e,achbotMessage('legacy_buttons.back_button'),'return');
     } elseif ($screen==='tree') {
@@ -378,6 +379,7 @@ function achbotPromoGuideAction(mysqli $db,array &$e,string $action,int $now): b
             'start'=>['now','exact'],'end'=>['exact','hours','days','unlimited'],'remaining','limit'=>['number','unlimited'],
             'min','cap'=>['number','zero'],'publictitle','publicdescription'=>['text','clear'],default=>[]
         };
+        if ($f==='money' && in_array($d['mode'],['gift','topup'],true)) $allowed=$d['mode']==='gift'?['fixed']:['fixed','percent'];
         if (!in_array($v,$allowed,true)) throw new DomainException('promotion_editor_stale');
         if (in_array($v,['zero','now','unlimited','clear','uncap'],true)) {
             if ($v==='uncap') unset($d['config'][$f]['cap']);

@@ -9,13 +9,19 @@ require_once __DIR__.'/../Customers/Segments.php';
  * An explicit new definition is validated before it becomes usable. */
 function achbotPromotionRuleConfig(array $rule,int $now): array {
     $mode=$rule['rule_mode']??'coupon';
-    if (!in_array($mode,['coupon','campaign'],true)) throw new InvalidArgumentException('promotion_rule_mode');
+    if (!in_array($mode,['coupon','campaign','gift','topup'],true)) throw new InvalidArgumentException('promotion_rule_mode');
     if (($rule['rule_config']??null)===null) {
-        if ($mode==='campaign') throw new InvalidArgumentException('promotion_rule_config_missing');
+        if ($mode!=='coupon') throw new InvalidArgumentException('promotion_rule_config_missing');
         return ['routes'=>['standard','custom','renew'],'stack'=>false];
     }
     $c=json_decode((string)$rule['rule_config'],true,512,JSON_THROW_ON_ERROR);
     if (!is_array($c)) throw new InvalidArgumentException('promotion_rule_config');
+    if (in_array($mode,['gift','topup'],true)) {
+        achbotAudienceFields($c,[],['audience','segments']);
+        if (isset($c['audience'])) achbotAudienceCompile($c['audience'],$now);
+        if (isset($c['segments'])) $c['segments']=achbotAudienceIds($c['segments']);
+        return $c;
+    }
     achbotAudienceFields($c,['routes','stack'],['scope','audience','segments','volume','days','public_title','public_description']);
     foreach (['public_title','public_description'] as $key) if (array_key_exists($key,$c)) {
         if (!is_string($c[$key]) || !mb_check_encoding($c[$key],'UTF-8') ||
@@ -59,6 +65,10 @@ function achbotPromotionTerms(array $rule,int $now): ?array {
         $end=$rule['ends_at']===null?null:achbotDiscountInteger($rule['ends_at'],1,PHP_INT_MAX);
         if ($start===null || ($rule['ends_at']!==null && ($end===null || $end<=$start))) return null;
         $mode=$rule['rule_mode'];
+        if (in_array($mode,['gift','topup'],true) &&
+            ($terms['amount']<=0 || $terms['target']!=='all' || $terms['target_id']!==0 ||
+                ($mode==='gift' && ($terms['type']!=='amount' || $terms['min']!==0 || $terms['max']!==0))))
+            return null;
         if ($terms['amount']===0 && !isset($c['volume']) && !isset($c['days'])) return null;
         return $terms+['mode'=>$mode,'config'=>$c,'title'=>(string)$rule['title'],
             'start'=>$start,'end'=>$end,'priority'=>(int)$rule['priority']];
@@ -137,6 +147,7 @@ function achbotPromotionEvaluateLocked(mysqli $db,array $rule,int $uid,array $q,
     $terms=achbotPromotionTerms($rule,$now);
     if ($terms===null || !achbotPromotionRuleActive($rule,$terms,$now)) return null;
     $config=$terms['config']??['routes'=>['standard','custom','renew'],'stack'=>false];
+    if (in_array($terms['mode']??'coupon',['gift','topup'],true)) return null;
     $route=achbotPromotionRoute($q,$automatic);
     if (!in_array($route,$config['routes'],true) || !achbotPromotionTargetAllowed($rule,$q,$plan,$config)) {
         $reason='discount_not_for_service';return null;

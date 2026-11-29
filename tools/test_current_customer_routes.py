@@ -289,6 +289,12 @@ case 'topup':
     $events[]=['topup',startWalletPayment($connection,$botUrl,$from_id,
         100000,(string)$userInfo['step'],(int)$update->update_id,$message_id)];
     break;
+case 'wallet_bonus_recovery_fixture':
+    require_once $root.'/src/Finance/WalletPromotions.php';
+    require_once $root.'/src/Finance/PaymentCredit.php';
+    $events[]=['recovered',achbotWalletTopupRecoverBatch($connection,9001,45)];break;
+case 'wallet_gift':
+    require $root.'/src/Finance/Routes/WalletGift.php';break;
 case 'wallet_recharge':
     require $root.'/src/Finance/Routes/WalletRecharge.php';break;
 case 'manual_checkout':

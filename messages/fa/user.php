@@ -8,6 +8,23 @@
 if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) { http_response_code(404); exit; }
 
 return [
+    'wallet_promotion' => [
+        'gift_menu' => '🎁 دریافت هدیه کیف پول',
+        'gift_prompt' => '🎁 کد هدیه کیف پول را ارسال کنید. این کد با کد تخفیف خرید و گیفت‌کارت پرداخت متفاوت است.',
+        'gift_invalid' => '⚠️ کد هدیه معتبر یا قابل استفاده نیست. کد دیگری وارد کنید یا بازگردید.',
+        'gift_used' => '⚠️ سهمیه استفاده شما از این کد به پایان رسیده است.',
+        'gift_ineligible' => '⚠️ این کد برای حساب شما قابل استفاده نیست.',
+        'gift_overflow' => '⚠️ موجودی فعلی ظرفیت دریافت این هدیه را ندارد. بعداً دوباره تلاش کنید.',
+        'gift_pending' => '⚠️ نتیجه دریافت هدیه هنوز تأیید نشده است. وضعیت موجودی را بررسی کنید.',
+        'gift_success' => ['text'=>"✅ هدیه کیف پول: <b>{bonus} تومان</b>\nموجودی پس از دریافت: <b>{balance} تومان</b>", 'parameters'=>['bonus','balance']],
+        'topup_quote' => ['text'=>"مبلغ شارژ: {principal} تومان\n🎁 هدیه شارژ: {bonus} تومان\n<b>اعتبار دریافتی: {total} تومان</b>", 'parameters'=>['principal','bonus','total']],
+        'topup_terms' => 'هدیه با تأیید پرداخت همین درخواست و اعتبار سهمیه ثبت می‌شود. پس از پایان مهلت و آزادشدن سهمیه، فقط اصل پرداخت قابل بازیابی است.',
+        'topup_changed' => '⚠️ شرایط جایزه شارژ تغییر کرده است. لطفاً شارژ را دوباره انتخاب کنید.',
+        'topup_credited' => ['text'=>"✅ مبلغ شارژ: {principal} تومان\n🎁 هدیه شارژ: {bonus} تومان\nاعتبار دریافت‌شده: {total} تومان\nموجودی پس از ثبت: <b>{balance} تومان</b>", 'parameters'=>['principal','bonus','total','balance']],
+        'topup_pending' => ['text'=>"✅ مبلغ شارژ ثبت شد: {principal} تومان\n🎁 هدیه {bonus} تومانی ثبت شده و در انتظار آزادشدن ظرفیت موجودی است.", 'parameters'=>['principal','bonus']],
+        'topup_released' => ['text'=>'✅ اصل مبلغ شارژ ثبت شد: {principal} تومان. سهمیه جایزه این پرداخت قبلاً آزاد شده است.', 'parameters'=>['principal']],
+        'topup_bonus_recovered' => ['text'=>"✅ هدیه شارژ: {bonus} تومان\nموجودی پس از ثبت: <b>{balance} تومان</b>", 'parameters'=>['bonus','balance']],
+    ],
     'customer_marketing' => [
         'menu' => '🔔 تنظیمات اطلاع‌رسانی',
         'unsubscribe' => 'لغو دریافت تبلیغات',

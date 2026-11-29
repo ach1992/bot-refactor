@@ -240,10 +240,11 @@ def main():
         markup=json.loads(expected['response']['events'][0][2])
         rows=markup['inline_keyboard']
         assert rows[-1][0]['callback_data']=='mainMenu'
+        rows.insert(-1,[{'text':'🎁 دریافت هدیه کیف پول','callback_data':'walletGift'}])
         rows.insert(-1,[{'text':'🔔 تنظیمات اطلاع‌رسانی','callback_data':'mksettings'}])
         expected['response']['events'][0][2]=json.dumps(markup,ensure_ascii=True,separators=(',',':'))
         if expected==after['profile']:
-            intended['profile']='Issue #252: exact notification-settings row'
+            intended['profile']='Issue #252: exact approved gift and notification-settings rows'
     unexpected={k:v for k,v in differences.items() if k not in intended}
     report={'baseline':BASE,'candidate_head':git('rev-parse','HEAD'),
             'candidate_dirty':bool(git('status','--porcelain')),

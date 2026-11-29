@@ -113,6 +113,11 @@ if (preg_match('/\A(pm_([bg])|rs|rv|rc|dc)_([A-Za-z0-9_-]{1,50})\z/D',$action,$m
             achbotManualPresentInvoice($connection,$pay,$actor,$manual[2]==='b'?'bank_transfer':'gift_card',null,(int)$message_id);
         }
     } catch (Throwable $error) {
+        if ($error instanceof DomainException && $error->getMessage()==='discount_wallet_topup_quote_changed') {
+            alert(achbotMessage('wallet_promotion.topup_changed'),true);
+            sendMessage(achbotMessage('wallet_promotion.topup_changed'),json_encode(['inline_keyboard'=>[[['text'=>achbotMessage('bot.bot.my_info.button.3d0ddff816'),'callback_data'=>'increaseMyWallet']]]],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),'HTML');
+            return;
+        }
         if ($error instanceof DomainException && str_starts_with($error->getMessage(),'discount_')) {alert(achbotMessage('payment.discounts.quote_changed'),true);return;}
         achbotDiagnosticEvent('achbot.finance.manual_checkout_presentation_deferred',
             ['actor_id'=>$actor]+achbotDiagnosticLocalFailure($error),'warning');
@@ -188,6 +193,11 @@ if ($isMenu || $isPick) {
         if (!$done) answerCallbackQuery($callbackId,achbotMessage('manual_payment.manual_crypto.alert.d0d07ef447'),true);
         return;
     } catch (Throwable $error) {
+        if ($error instanceof DomainException && $error->getMessage()==='discount_wallet_topup_quote_changed') {
+            answerCallbackQuery($callbackId,achbotMessage('wallet_promotion.topup_changed'),true);
+            sendMessage(achbotMessage('wallet_promotion.topup_changed'),json_encode(['inline_keyboard'=>[[['text'=>achbotMessage('bot.bot.my_info.button.3d0ddff816'),'callback_data'=>'increaseMyWallet']]]],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),'HTML');
+            return;
+        }
         if ($error instanceof DomainException && str_starts_with($error->getMessage(),'discount_')) {answerCallbackQuery($callbackId,achbotMessage('payment.discounts.quote_changed'),true);return;}
         answerCallbackQuery($callbackId, \achbotMessage('manual_payment.manual_crypto.alert.5216f25f85'), true);
         return;

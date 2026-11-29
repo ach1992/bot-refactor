@@ -127,6 +127,11 @@ function achbotReceiptReportStageLocked(mysqli $db,int $payId,int $userId,string
     $text=achbotMessageHtml('wallet.topup_success',[
         'amount'=>number_format($entry['after']-$entry['before']),
         'supportID'=>(string)($GLOBALS['supportID']??'')]);
+    if ($pay['type']==='INCREASE_WALLET') {
+        require_once __DIR__.'/WalletPromotions.php';
+        $bonus=achbotWalletTopupResultTextLocked($db,$pay);
+        if ($bonus!==null) $text=$bonus;
+    }
     $keys=inlineKeyboard([[
         ['text'=>achbotMessage('legacy_buttons.buy_subscriptions'),'callback_data'=>'shortcutBuy'],
         ['text'=>achbotMessage('legacy_buttons.my_subscriptions'),'callback_data'=>'shortcutMySubs']

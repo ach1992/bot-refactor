@@ -137,6 +137,12 @@ function achbotPromotionEditorFields(string $mode,bool $newCoupon=false): array 
         'plans'=>achbotMessage('payment.promotions.plans'),'segments'=>achbotMessage('payment.promotions.segments'),
         'audience'=>achbotMessage('payment.promotions.audience')];
     if ($mode==='segment') return ['title'=>achbotMessage('payment.promotions.title'),'definition'=>achbotMessage('payment.promotions.audience')];
+    if (in_array($mode,['gift','topup'],true)) return ($mode==='gift' && $newCoupon?['code'=>achbotMessage('payment.promotions.guide_code')]:[])+
+        ['title'=>achbotMessage('payment.promotions.title'),'money'=>achbotMessage($mode==='gift'?'payment.promotions.wallet_gift_amount':'payment.promotions.wallet_bonus_amount'),
+        'start'=>achbotMessage('payment.promotions.start'),'end'=>achbotMessage('payment.promotions.end'),
+        'remaining'=>achbotMessage('payment.promotions.remaining'),'limit'=>achbotMessage('payment.promotions.limit'),
+        'segments'=>achbotMessage('payment.promotions.segments'),'audience'=>achbotMessage('payment.promotions.audience')]+
+        ($mode==='topup'?['min'=>achbotMessage('payment.promotions.wallet_min'),'cap'=>achbotMessage('payment.promotions.wallet_cap'),'priority'=>achbotMessage('payment.promotions.priority')]:[]);
     if ($mode==='coupon') return ($newCoupon?['code'=>achbotMessage('payment.promotions.guide_code')]:[])+
         ['title'=>achbotMessage('payment.promotions.title'),'publictitle'=>achbotMessage('payment.promotions.public_title'),
         'publicdescription'=>achbotMessage('payment.promotions.public_description'),'start'=>achbotMessage('payment.promotions.start'),'end'=>achbotMessage('payment.promotions.end'),
@@ -173,7 +179,7 @@ function achbotPromotionEditorPrompt(string $field): string {
 }
 function achbotPromotionEditorApply(array $draft,string $field,string $input,int $now): array {
     $v=trim($input);
-    if (!isset(achbotPromotionEditorFields($draft['mode'],$draft['mode']==='coupon' && $draft['id']===null)[$field])) throw new InvalidArgumentException('promotion_field');
+    if (!isset(achbotPromotionEditorFields($draft['mode'],in_array($draft['mode'],['coupon','gift'],true) && $draft['id']===null)[$field])) throw new InvalidArgumentException('promotion_field');
     if ($field==='code') {
         if (!preg_match('/\A[A-Za-z0-9_]{1,100}\z/D',$v)) throw new InvalidArgumentException('discount_code_invalid');
         $draft['code']=$v;return $draft;
@@ -218,8 +224,8 @@ function achbotPromotionEditorApply(array $draft,string $field,string $input,int
         case 'volume':case 'days':
             $effect=achbotPromotionInputUnit($v);if ($effect===null) unset($c[$field]);else $c[$field]=$effect;break;
         case 'money':
-            $percent=str_ends_with($v,'%');$draft['type']=$percent?'percent':'amount';
-            $draft['amount']=achbotPromotionInputInt($percent?substr($v,0,-1):$v,0,$percent?100:2147483647);break;
+            $percent=str_ends_with($v,'%');if ($draft['mode']==='gift' && $percent) throw new InvalidArgumentException('promotion_field');$draft['type']=$percent?'percent':'amount';
+            $draft['amount']=achbotPromotionInputInt($percent?substr($v,0,-1):$v,in_array($draft['mode'],['gift','topup'],true)?1:0,$percent && $draft['mode']!=='topup'?100:2147483647);break;
         case 'start':$draft['start']=achbotPromotionInputTime($v,$now);$draft['schedule_changed']=true;break;
         case 'end':$draft['end']=achbotPromotionInputEnd($v,$draft['start']?:$now,$now);$draft['schedule_changed']=true;break;
         case 'priority':$draft[$field]=achbotPromotionInputInt($v,-2147483648,2147483647);break;
@@ -292,13 +298,21 @@ function achbotPromotionStatusLabel(string $s): string {
 function achbotPromotionDraftSummary(mysqli $db,array $draft): string {
     require_once __DIR__.'/PromotionGuidedEditor.php';
     $lines=[];
-    foreach (achbotPromotionEditorFields($draft['mode'],$draft['mode']==='coupon' && $draft['id']===null) as $field=>$label)
+    if ($draft['mode']==='gift' && $draft['id']!==null) $lines[]=achbotMessage('payment.promotions.guide_code').': '.$draft['code'];
+    foreach (achbotPromotionEditorFields($draft['mode'],in_array($draft['mode'],['coupon','gift'],true) && $draft['id']===null) as $field=>$label)
         $lines[]=$label.': '.achbotPromotionEditorLabel(in_array($field,['audience','definition'],true)?achbotPromoGuideTreeSummary($db,achbotPromoGuideRoot($draft,$field)):achbotPromoGuideValue($db,$draft,$field),120);
     return htmlspecialchars(implode("\n",$lines),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
 }
 function achbotPromotionSample(mysqli $db,array $row,array $config,int $now): string {
     $terms=achbotPromotionTerms($row,$now);
     if ($terms===null) throw new DomainException('promotion_policy_invalid');
+    if (in_array($terms['mode']??null,['gift','topup'],true)) {
+        require_once __DIR__.'/WalletPromotions.php';
+        $principal=$terms['mode']==='gift'?0:max(100000,$terms['min']);
+        try {$bonus=achbotWalletPromotionAmount($terms,$principal);} catch (DomainException $e) {return achbotMessage('payment.promotions.sample_unavailable');}
+        return $terms['mode']==='gift'?achbotMessageHtml('payment.promotions.wallet_gift_sample',['bonus'=>number_format($bonus)]):
+            achbotMessageHtml('payment.promotions.wallet_topup_sample',['principal'=>number_format($principal),'bonus'=>number_format($bonus),'total'=>number_format($principal+$bonus)]);
+    }
     $effects=achbotPromotionEffects($terms,$config);
     // Find a real enabled catalogue plan compatible with the configured
     // scope; this is a non-agent, one-item example, not an issued quote.

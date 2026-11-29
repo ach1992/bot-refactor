@@ -12,8 +12,12 @@ function achbotDiscountStorageReady(mysqli $db): bool {
         $tables=[
             'discounts'=>['id,hash_id,type,amount,expire_date,expire_count,used_by,can_use,audience_type,audience_user_id,target_type,target_id,min_price,max_discount,is_active,archived_at,admin_state_token,rule_mode,title,rule_config,starts_at,ends_at,priority,enabled_at,ended_at',
                 ['PRIMARY'=>[true,['id']],'idx_discount_code'=>[false,['hash_id']],'idx_discount_mode_active'=>[false,['rule_mode','is_active','archived_at','id']]]],
-            'discount_redemptions'=>['discount_id,service_operation_id,userid,state,held_at,consumed_at,released_at,restored_at,terminal_reason',
-                ['PRIMARY'=>[true,['discount_id','service_operation_id']],
+            'discount_redemptions'=>['discount_id,service_operation_id,userid,state,held_at,consumed_at,released_at,restored_at,terminal_reason,id,wallet_pay_id,gift_message_id,wallet_owner_row_id,wallet_facts,wallet_entry_id',
+                ['PRIMARY'=>[true,['id']],
+                 'uq_discount_service'=>[true,['discount_id','service_operation_id']],
+                 'uq_discount_wallet_pay'=>[true,['wallet_pay_id']],
+                 'uq_discount_gift_message'=>[true,['wallet_owner_row_id','gift_message_id']],
+                 'uq_discount_wallet_entry'=>[true,['wallet_entry_id']],
                  'idx_discount_operation'=>[false,['service_operation_id','discount_id']],
                  'idx_discount_quota'=>[false,['discount_id','state','userid']],
                  'idx_discount_user_quota'=>[false,['discount_id','userid','state']]]],
@@ -54,6 +58,9 @@ function achbotDiscountStorageReady(mysqli $db): bool {
             'discounts'=>['ck_discount_mode'=>'CHECK\s*\(','ck_discount_rule_config'=>'CHECK\s*\(','ck_discount_schedule'=>'CHECK\s*\('],
             'discount_redemptions'=>[
                 'ck_discount_redemption_state'=>'CHECK\s*\(',
+                'ck_discount_redemption_source'=>'CHECK\s*\(',
+                'fk_discount_redemption_wallet_pay'=>'FOREIGN KEY\s*\(`wallet_pay_id`\) REFERENCES `pays`\s*\(`id`\)',
+                'fk_discount_redemption_wallet_entry'=>'FOREIGN KEY\s*\(`wallet_entry_id`\) REFERENCES `wallet_entries`\s*\(`id`\)',
                 'fk_discount_redemption_rule'=>'FOREIGN KEY\s*\(`discount_id`\) REFERENCES `discounts`\s*\(`id`\)',
                 'fk_discount_redemption_service'=>'FOREIGN KEY\s*\(`service_operation_id`\) REFERENCES `service_operations`\s*\(`id`\)'],
             'discount_allowance_adjustments'=>[
@@ -91,7 +98,7 @@ function achbotDiscountTerms(array $rule): ?array {
         $config=json_decode($rule['rule_config'],true);
         $allowsZero=is_array($config) && (isset($config['volume']) || isset($config['days']));
     }
-    $amount=achbotDiscountInteger($rule['amount']??null,$allowsZero?0:1,$type==='percent'?100:2147483647);
+    $amount=achbotDiscountInteger($rule['amount']??null,$allowsZero?0:1,$type==='percent' && ($rule['rule_mode']??'coupon')!=='topup'?100:2147483647);
     $min=achbotDiscountInteger($rule['min_price']??0,0,2147483647);
     $max=achbotDiscountInteger($rule['max_discount']??0,0,2147483647);
     $expires=achbotDiscountInteger($rule['expire_date']??null,0,2147483647);
@@ -117,7 +124,7 @@ function achbotDiscountInsertCouponLocked(mysqli $db,array $c): int {
         (int)(achbotProviderRow($db,'SELECT IS_USED_LOCK(?)=CONNECTION_ID() AS held','s',[$lease])['held']??0)!==1)
         throw new DomainException('discount_code_lease_required');
     if (achbotDiscountTerms($c)===null) throw new DomainException('discount_configuration_invalid');
-    if (achbotProviderRow($db,"SELECT id FROM discounts WHERE hash_id=? AND rule_mode='coupon' AND archived_at IS NULL LIMIT 1 FOR UPDATE",'s',[$c['hash_id']]))
+    if (achbotProviderRow($db,"SELECT id FROM discounts WHERE hash_id=? AND rule_mode IN ('coupon','gift') AND archived_at IS NULL LIMIT 1 FOR UPDATE",'s',[$c['hash_id']]))
         throw new DomainException('discount_code_exists');
     $q=achbotProviderStatement($db,"INSERT INTO discounts
         (hash_id,type,amount,expire_date,expire_count,can_use,audience_type,audience_user_id,target_type,target_id,min_price,max_discount,
@@ -237,6 +244,19 @@ function achbotDiscountVerifyStateLocked(mysqli $db,array $op,array $quote,strin
     return $states;
 }
 
+/** The rule lock owns allowance for every source (service or Wallet). */
+function achbotDiscountMoveCapacityLocked(mysqli $db,array $rule,string $to): void {
+    $id=(int)$rule['id'];
+    $remaining=(int)$rule['expire_count'];
+    if ($to==='consumed' && $remaining!==-1) {
+        if ($remaining<=0) throw new RuntimeException('discount_held_capacity_conflict');
+        $q=achbotProviderStatement($db,'UPDATE discounts SET expire_count=expire_count-1 WHERE id=?','i',[$id]);$q->close();
+    } elseif ($to==='restored' && $remaining!==-1) {
+        if ($remaining<0 || $remaining>=2147483647) throw new RuntimeException('discount_restore_capacity_overflow');
+        $q=achbotProviderStatement($db,'UPDATE discounts SET expire_count=expire_count+1 WHERE id=?','i',[$id]);$q->close();
+    }
+}
+
 /** Lifecycle changes execute only inside the original service transaction.
  * The caller proves the financial transition, not an arbitrary callback. */
 function achbotDiscountTransitionLocked(mysqli $db,array $op,array $quote,string $to,string $reason=''): void {
@@ -252,14 +272,7 @@ function achbotDiscountTransitionLocked(mysqli $db,array $op,array $quote,string
             if ($row['state']===$to) continue;
             $from=$to==='restored'?'consumed':'held';
             if ($row['state']!==$from) throw new RuntimeException('discount_transition_conflict');
-            $remaining=(int)$rule['expire_count'];
-            if ($to==='consumed' && $remaining!==-1) {
-                if ($remaining<=0) throw new RuntimeException('discount_held_capacity_conflict');
-                $q=achbotProviderStatement($db,'UPDATE discounts SET expire_count=expire_count-1 WHERE id=?','i',[$id]);$q->close();
-            } elseif ($to==='restored' && $remaining!==-1) {
-                if ($remaining<0 || $remaining>=2147483647) throw new RuntimeException('discount_restore_capacity_overflow');
-                $q=achbotProviderStatement($db,'UPDATE discounts SET expire_count=expire_count+1 WHERE id=?','i',[$id]);$q->close();
-            }
+            achbotDiscountMoveCapacityLocked($db,$rule,$to);
             $sql=match($to) {
                 'consumed'=>"state='consumed',consumed_at=NOW(6)",
                 'released'=>"state='released',released_at=NOW(6),terminal_reason=?",

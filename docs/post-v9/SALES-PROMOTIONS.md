@@ -286,12 +286,45 @@ archived. Definitive nonfunding releases a hold; verified full refund with
 no retained service/no Native effect restores consumed capacity. Partial
 or uncertain outcomes do not restore it.
 
+## Wallet-only promotions
+
+The existing marketing editor supports gift codes and recharge rewards as
+separate rule kinds, using the same audience, schedule, revision, priority
+and allowance owners. Gift codes share the coupon namespace, default to
+one redemption per customer, and credit the existing Wallet without
+manufacturing a sale, service or payment. Both credit kinds are fungible.
+A recharge reward uses the original nominal amount (not a bank transfer
+suffix), with either a fixed amount or a floored percentage and optional
+cap. Only one eligible reward is selected by priority; it is not stacked.
+No-reward checkout presentation stays unchanged apart from explicitly
+approved profile navigation.
+
+Admission revalidates the displayed reward and reserves capacity for that
+original payment. Changed quotes require deliberate reselection; issued
+terms survive subsequent policy edits. Verified principal and reward
+have separate ledger sources. Definitive expiry/rejection releases the
+reservation; later verified principal is credited without the expired
+reward. Balance overflow retains a paid reward claim for local recovery
+rather than losing it or rejecting otherwise valid principal. There is
+no automatic deduction from unverified reversal signals. A proven
+external reversal requires authorized correction; source-linked
+proportional/cumulative reversal acceptance is still pending.
+
+The existing discount redemption journal now permits service, recharge,
+or authenticated gift-message sources, preserving unique original
+service identity and linking actual wallet credit. No separate balance
+or allowance engine is introduced. Gift and recharge reports distinguish
+verified principal, awarded and pending reward, and unique recipients.
+
 ## Upgrade and validation
 
 The consolidated fresh schema is canonical. Existing v0.12.7 instances
-require the separately approved additive transition printed by
+require the separately approved schema transition printed by
 `python3 tools/promotion_252_schema_plan.py`. It does not connect to or
-modify any database. Follow [storage hygiene](CURRENT-STORAGE-HYGIENE.md)
+modify any database. The transition changes the redemption primary key
+to a surrogate identity while preserving the original service uniqueness
+and foreign keys; new nullable source links and checks extend the journal.
+Follow [storage hygiene](CURRENT-STORAGE-HYGIENE.md)
 and exact installed readiness/backup/restore proof. Do not install this
 candidate or execute DDL without explicit Owner authorization.
 The disposable PHP/MariaDB/loopback-provider suites test the original
