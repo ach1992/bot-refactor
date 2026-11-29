@@ -600,6 +600,8 @@ REQUIRED_SCENARIOS = {
         "exemption_cancel_consumes_current_nonce_without_policy_change",
         "order_agent_callback_namespace_and_idempotent_desired_state",
         "actual_owned_renewal_discount_and_subscription_shortcut",
+        "recorded_paid_create_exact_origin_all_terminal_states_and_negative_controls",
+        "recorded_paid_create_actual_detail_unlimited_renewal_and_single_wallet_funding",
         "managed_trial_policy_and_revoked_draft_denied_before_effect",
         "actual_trial_only_and_mixed_catalogue_purpose_and_custom_gate",
         "actual_trial_conversion_refuses_existing_unfunded_standard_and_custom_drafts",

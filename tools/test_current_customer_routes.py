@@ -170,12 +170,18 @@ case 'standard':
 case 'seed_order':
     // Disposable Native linkage fixture. Commercial cases exercise the actual
     // issue/fund boundary; no remote creation is simulated as a live result.
-    $trial=(bool)($spec['trial']??false);$plan=$trial?14:7;
-    $price=$trial?0:100;$remark=$trial?'fixture-trial':'fixture-linked';
-    $remote=$trial?12346:12345;
+    $trial=(bool)($spec['trial']??false);$recorded=(bool)($spec['recorded']??false);$plan=$trial?14:7;
+    $price=$trial?0:100;$remark=$recorded?'fixture-recorded':($trial?'fixture-trial':'fixture-linked');
+    $remote=$recorded?12347:($trial?12346:12345);
     $connection->begin_transaction();
-    $op=null;
-    if (!$trial) {
+    $op=null;$oldPay=null;
+    if ($recorded) {
+        // Evidence shape produced by the retired paid CREATE writer, not
+        // a new Wallet operation or fabricated payment settlement.
+        $s=achbotProviderStatement($connection,"INSERT INTO pays(hash_id,user_id,type,plan_id,server_id,volume,day,price,request_date,state,agent_count)
+            VALUES ('fixture-recorded-buy',?,'BUY_SUB',7,2,0,0,100,?,'approved',0)",'ii',[$from_id,time()]);
+        $oldPay=$s->insert_id;$s->close();
+    } elseif (!$trial) {
         $op=achbotServiceIssueLocked($connection,$from_id,'fixture','existing-order-'.$from_id,
             ['kind'=>'BUY','variant'=>'standard','price'=>$price,'server_id'=>2,'plan_id'=>$plan,'order_id'=>0,
                 'quantity'=>1,'days'=>30,'volume'=>2,'remark'=>$remark,'uuid'=>'','naming_mode'=>'manual','explicit_name'=>true]);
@@ -184,20 +190,51 @@ case 'seed_order':
     $snap=achbotProviderSnapshot($connection,2,$plan);
     $json=json_encode($snap,JSON_THROW_ON_ERROR);
     $endpoint=$snap['endpoint_sha256'];$key='pg:'.$snap['instance_key'];
-    $operation=str_repeat($trial?'c':'b',32);$marker='achbot:v1:'.$operation;
+    $operation=str_repeat($recorded?'d':($trial?'c':'b'),32);$marker='achbot:v1:'.$operation;
     $created='2026-01-01T00:00:00Z';$expire=time()+86400;
     $entitlement=json_encode(['group_ids'=>[1],'data_limit'=>2147483648,'expire'=>$expire,'status'=>'active']);
     $s=achbotProviderStatement($connection,"INSERT INTO orders_list (userid,token,transid,fileid,server_id,remark,uuid,expire_date,link,amount,status,date) VALUES (?,'fixture','fixture',?,2,?,'fixture-uuid',?,'fixture',?,1,?)",'iisiis',[$from_id,$plan,$remark,$expire,$price,(string)time()]);
     $oid=$s->insert_id;$s->close();
-    $s=achbotProviderStatement($connection,"INSERT INTO service_effects(source_kind,source_ref,actor_userid,ordinal,operation_id,effect_kind,target_server_id,target_key,endpoint_sha256,plan_id,remote_username,requested_expire,requested_bytes,request_sha256,state,order_id,verified_at,provider_snapshot,provider_reference_id,provider_connection_id,provider_remote_user_id,provider_remote_created_at,provider_operation_marker,provider_entitlement_snapshot,provider_state,provider_verified_at) VALUES (?,?,?,1,?,'create',2,?,?,?, ?,?,2147483648,?,'local_recorded',?,NOW(),?,?,2,?,?,?,?,'linked',NOW())",
-        'ssisssisisisiisss',[$trial?'free_trial':'service_operation',$trial?'trial:'.$from_id:(string)$op,$from_id,$operation,$key,$endpoint,$plan,$remark,$expire,hash('sha256',$json),$oid,$json,$remote,$remote,$created,$marker,$entitlement]);
+    $s=achbotProviderStatement($connection,"INSERT INTO service_effects(pay_row_id,source_kind,source_ref,actor_userid,ordinal,operation_id,effect_kind,target_server_id,target_key,endpoint_sha256,plan_id,remote_username,requested_expire,requested_bytes,request_sha256,state,order_id,verified_at,provider_snapshot,provider_reference_id,provider_connection_id,provider_remote_user_id,provider_remote_created_at,provider_operation_marker,provider_entitlement_snapshot,provider_state,provider_verified_at) VALUES (?,?,?,?,1,?,'create',2,?,?,?, ?,?,2147483648,?,'local_recorded',?,NOW(),?,?,2,?,?,?,?,'linked',NOW())",
+        'ississsisisisiisss',[$oldPay,$recorded?null:($trial?'free_trial':'service_operation'),$recorded?null:($trial?'trial:'.$from_id:(string)$op),$recorded?null:$from_id,$operation,$key,$endpoint,$plan,$remark,$expire,hash('sha256',$json),$oid,$json,$remote,$remote,$created,$marker,$entitlement]);
     $effect=$s->insert_id;$s->close();
     achbotProviderBindOrder($connection,['effect_id'=>(int)$effect,'remote_user_id'=>$remote,'remote_created_at'=>$created],(int)$oid);
-    if (!$trial) {
+    if (!$trial && !$recorded) {
         $s=achbotProviderStatement($connection,"UPDATE service_operations SET stage='completed',next_attempt_at=NULL WHERE id=?",'i',[$op]);$s->close();
     }
     $connection->commit();
     $events[]=['order',$oid];break;
+case 'recorded_eligibility':
+    require_once $root.'/src/Subscription/AccountDetails.php';
+    $o=achbotProviderRow($connection,'SELECT * FROM orders_list WHERE id=?','i',[(int)$spec['order']]);
+    $a=\AchBot\Subscription\AccountDetails\orderPlanActions($connection,$o);
+    $connection->begin_transaction();
+    try {
+        $o=achbotProviderRow($connection,'SELECT * FROM orders_list WHERE id=? FOR UPDATE','i',[(int)$spec['order']]);
+        $eligible=achbotOrderMayUsePaidPlan($connection,$o,true);
+        $managed=[];
+        foreach (['RENEW','ADD_TIME','ADD_VOLUME'] as $kind)
+            $managed[]=achbotManagedServicePlan($connection,$o,$kind,$botState,true)!==null;
+        $managed[]=achbotManagedServicePlan($connection,$o,'RENEW',$botState,true,true)!==null;
+        $connection->rollback();
+    } catch (Throwable $e) {$connection->rollback();throw $e;}
+    $events[]=['eligibility',$eligible,$a['choose'],$a['paid']!==null,$managed];
+    break;
+case 'recorded_detail':
+    require_once $root.'/settings/jdf.php';
+    require_once $root.'/src/Subscription/AccountDetails.php';
+    foreach (['buildSubscriptionPresentation','buildConfigMessage'] as $name)
+        eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php',$name)));
+    $o=achbotProviderRow($connection,'SELECT * FROM orders_list WHERE id=?','i',[(int)$spec['order']]);
+    // Authenticated-read packet seam. No external request is made; render
+    // and commercial/native SQL admission below are real current source.
+    $remote=(object)['username'=>$o['remark'],'status'=>'active','expire'=>time()+86400,
+        'data_limit'=>(int)($spec['quota']??2147483648),'used_traffic'=>10,
+        'subscription_url'=>'https://sub.fixture.invalid/token','links'=>[],
+        'provider_render_proof'=>['provider'=>'pasarguard','server_id'=>(int)$o['server_id'],'username'=>$o['remark']]];
+    $detail=\AchBot\Subscription\AccountDetails\getOrderDetailKeys($from_id,(int)$o['id'],0,$remote);
+    if ($detail!==null) $events[]=['edit',$detail['msg'],$detail['keyboard'],'HTML'];
+    break;
 case 'extensions':
     require $root.'/src/Finance/Routes/Extensions.php';break;
 case 'topup':
@@ -1848,6 +1885,86 @@ def main():
 
 
 
+
+        # The old writer's completed payment-bound CREATE is still an
+        # active commercial subscription, not an executable old payment.
+        state(renewAutoState='on')
+        recorded=run('seed_order',recorded=True)['events'][0][1]
+        effect,original_pay=map(int,sql(f"SELECT id,pay_row_id FROM service_effects WHERE order_id={recorded}").split('\t'))
+        def eligible():
+            return run('recorded_eligibility',order=recorded)['events'][0]
+        yes=['eligibility',True,True,True,[True,True,True,True]]
+        no=['eligibility',False,False,False,[False,False,False,False]]
+        for terminal in ('approved','paid','auto_cart_approved','paid_with_wallet'):
+            sql(f"UPDATE pays SET state='{terminal}' WHERE id={original_pay}")
+            assert eligible()==yes,terminal
+        buttons=callbacks(run('recorded_detail',order=recorded))
+        assert all(f'{prefix}{recorded}' in buttons for prefix in
+            ('renewAccountAsk','toggleAutoRenew','increaseADay','increaseAVolume','changePlan_')),buttons
+        assert not callbacks(run('recorded_detail',order=recorded,actor=2002))
+        # An original bulk line with zero allocated amount and a changed
+        # current plan/agent mode remains a valid commercial origin.
+        sql(f"UPDATE pays SET agent_count=3,price=1,volume=5,day=30 WHERE id={original_pay}; UPDATE service_effects SET ordinal=3 WHERE id={effect}; UPDATE orders_list SET fileid=8,amount=0,agent_bought=1 WHERE id={recorded}")
+        assert eligible()==yes
+        for table,ident,field,bad,good in (
+            ('pays',original_pay,'state',"'pending'","'paid_with_wallet'"),
+            ('pays',original_pay,'state',"'declined'","'paid_with_wallet'"),
+            ('pays',original_pay,'user_id','2002','2001'),
+            ('pays',original_pay,'type',"'INCREASE_WALLET'","'BUY_SUB'"),
+            ('pays',original_pay,'plan_id','8','7'),
+            ('pays',original_pay,'server_id','4','2'),
+            ('pays',original_pay,'agent_count','2','3'),
+            ('service_effects',effect,'source_ref',"'unexpected'","NULL"),
+            ('service_effects',effect,'actor_userid','2001','NULL'),
+            ('service_effects',effect,'effect_kind',"'replacement'","'create'"),
+            ('service_effects',effect,'state',"'verified'","'local_recorded'"),
+            ('service_effects',effect,'provider_operation_marker',"'achbot:v1:"+'e'*32+"'","'achbot:v1:"+'d'*32+"'"),
+            ('service_effects',effect,'pay_row_id','NULL',str(original_pay)),
+        ):
+            sql(f"UPDATE {table} SET {field}={bad} WHERE id={ident}")
+            assert eligible()==no,(table,field,bad,eligible())
+            before=sql("SELECT COUNT(*) FROM pays")
+            assert not callbacks(run('renew',callback=f'renewAccountAsk{recorded}'))
+            assert sql("SELECT COUNT(*) FROM pays")==before
+            sql(f"UPDATE {table} SET {field}={good} WHERE id={ident}")
+            assert eligible()==yes,(table,field)
+        # Trial origin cannot be reclassified from a nonzero amount.
+        sql(f"UPDATE service_effects SET source_kind='free_trial',source_ref='fixture-trial-old',actor_userid=2001,pay_row_id=NULL WHERE id={effect}")
+        assert eligible()==no
+        sql(f"UPDATE service_effects SET source_kind=NULL,source_ref=NULL,actor_userid=NULL,pay_row_id={original_pay} WHERE id={effect}")
+        assert eligible()==yes
+        state(renewAutoState='on',sellState='off')
+        assert eligible()==['eligibility',True,True,True,[False,False,False,True]]
+        state(renewAutoState='on')
+        assert not callbacks(run('renew',actor=2002,callback=f'renewAccountAsk{recorded}'))
+        assert f'confirmChangePlan_{recorded}_7' in callbacks(run('extensions',callback=f'changePlan_{recorded}'))
+        cases.append('recorded_paid_create_exact_origin_all_terminal_states_and_negative_controls')
+        # Existing unlimited volume is supported by the common renewal
+        # engine. Manual/auto/consent must not disagree about its plan.
+        sql("UPDATE server_plans SET volume=0,days=30,price=125,active=0 WHERE id=8")
+        assert eligible()==yes
+        buttons=callbacks(run('recorded_detail',order=recorded,quota=0))
+        assert f'renewAccountAsk{recorded}' in buttons and f'toggleAutoRenew{recorded}' in buttons
+        assert f'increaseADay{recorded}' in buttons and f'increaseAVolume{recorded}' not in buttons,buttons
+        # Real renewal confirmation, draft, wallet admission, and replay.
+        before=sql(f"SELECT * FROM pays WHERE id={original_pay}")
+        original_effect=sql(f"SELECT * FROM service_effects WHERE id={effect}")
+        assert f'renewAccount{recorded}' in callbacks(run('renew',callback=f'renewAccountAsk{recorded}'))
+        r=run('renew',callback=f'renewAccount{recorded}')
+        pid,h,price,_=latest(2001)
+        assert price=='125' and 'pw_'+h in callbacks(r),r
+        assert sql(f"SELECT JSON_VALUE(checkout_draft_context,'$.volume') FROM pays WHERE id={pid}")=='0'
+        balance=int(sql("SELECT wallet FROM users WHERE userid=2001"))
+        funded=run('wallet',hash=h)['events'][0][1]
+        assert funded['status']=='funded',funded
+        op=funded['operation']
+        assert sql(f"SELECT kind,subject_order_id,JSON_VALUE(quote_payload,'$.request.volume') FROM service_operations WHERE id={op}")==f'RENEW\t{recorded}\t0'
+        assert int(sql("SELECT wallet FROM users WHERE userid=2001"))==balance-125
+        assert run('wallet',hash=h)['events'][0][1]['status']=='already_funded'
+        assert int(sql("SELECT wallet FROM users WHERE userid=2001"))==balance-125
+        assert sql(f"SELECT * FROM pays WHERE id={original_pay}")==before
+        assert sql(f"SELECT * FROM service_effects WHERE id={effect}")==original_effect
+        cases.append('recorded_paid_create_actual_detail_unlimited_renewal_and_single_wallet_funding')
 
     result={'status':'PASS','complete':True,'cases':len(cases),'scenarios':cases,'external_requests':0,'production_mutations':0}
     if args.report:args.report.write_text(json.dumps(result))

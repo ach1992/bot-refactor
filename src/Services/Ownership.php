@@ -44,6 +44,42 @@ function achbotServiceOriginalBuy(mysqli $db,array $effect,bool $lock): array {
     return $op;
 }
 
+/**
+ * Retained pre-Wallet-first commercial CREATE evidence is an original
+ * subscription, not an old command to execute. The former writer attached
+ * a paid BUY_SUB row to each Native CREATE ordinal and atomically recorded
+ * its exact local order and account identity. The source_kind/ref/actor
+ * columns are NULL for that writer. Confirm the original relationship,
+ * never infer a purchase from NULL alone or today's plan, price or role.
+ *
+ * Caller has already verified the exact local physical account link and
+ * active order. A locking caller owns the current order/effect transaction.
+ */
+function achbotServiceRecordedPaidCreate(mysqli $db,array $order,array $effect,bool $lock=false): bool {
+    if ($effect['source_kind']!==null || $effect['source_ref']!==null ||
+        $effect['actor_userid']!==null || $effect['effect_kind']!=='create' ||
+        $effect['state']!=='local_recorded' ||
+        (int)$effect['id']!==(int)$order['provider_effect_id'] ||
+        (int)$effect['order_id']!==(int)$order['id'] ||
+        (int)$effect['pay_row_id']<=0 ||
+        !preg_match('/^[a-f0-9]{32}$/D',(string)$effect['operation_id']) ||
+        $effect['provider_operation_marker']!=='achbot:v1:'.$effect['operation_id'])
+        return false;
+    // Read only the original payment. Current subscriptions may have
+    // changed plan/server, been repriced or received a zero allocation.
+    $pay=achbotProviderRow($db,'SELECT id,user_id,type,state,plan_id,server_id,agent_count,checkout_operation_id
+        FROM pays WHERE id=?'.($lock?' FOR UPDATE':''),'i',[(int)$effect['pay_row_id']]);
+    if (!$pay || $pay['type']!=='BUY_SUB' ||
+        !in_array($pay['state'],['approved','paid','auto_cart_approved','paid_with_wallet'],true) ||
+        $pay['checkout_operation_id']!==null ||
+        (int)$pay['user_id']!==(int)$order['userid'] ||
+        (int)$pay['plan_id']<=0 || (int)$pay['plan_id']!==(int)$effect['plan_id'] ||
+        (int)$pay['server_id']<=0 || (int)$pay['server_id']!==(int)$effect['target_server_id'])
+        return false;
+    $count=(int)($pay['agent_count']??0);$ordinal=(int)$effect['ordinal'];
+    return $count>=0 && $ordinal>=1 && $ordinal<=max(1,$count);
+}
+
 /** Current draft references are invalidated by a verified subject change.
  * Historical rows with no sealed draft are accounting evidence only.
  * The canonical order index scopes locking to this subject and its gap. */
