@@ -68,6 +68,7 @@ NATIVE_TESTS = (
     ("browser_feedback", "test_post_v9_browser_feedback.py"),
     ("broadcast_delivery", "test_post_v9_broadcast_delivery.py"),
     ("broadcast_history_cleanup", "test_broadcast_history_cleanup.py"),
+    ("broadcast_automation", "test_broadcast_automation.py"),
 )
 
 OTHER_TESTS = (

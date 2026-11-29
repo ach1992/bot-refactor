@@ -16,6 +16,7 @@ function achbotPromotionHomeView(): array {
         [achbotPromotionButton(achbotMessage('payment.promotions.coupons'),'discount_codes')],
         [achbotPromotionButton(achbotMessage('payment.promotions.campaigns'),'promoList_campaign_0')],
         [achbotPromotionButton(achbotMessage('payment.promotions.groups'),'promoList_segment_0')],
+        [achbotPromotionButton(achbotMessage('broadcast.auto.ads'),'message2All')],
         [achbotPromotionButton(achbotMessage('payment.promotions.reports'),'promoList_report_0')],
         [achbotPromotionButton(achbotMessage('payment.promotions.drafts'),'promoDrafts_0')],
         [achbotPromotionButton(achbotMessage('legacy_buttons.back_button'),'managePanel')]

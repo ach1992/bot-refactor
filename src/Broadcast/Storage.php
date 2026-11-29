@@ -15,6 +15,7 @@ function achbotBroadcastQuery(mysqli $db,string $sql,array $params=[]): mysqli_r
 require_once __DIR__.'/../Customers/Segments.php';
 require_once __DIR__.'/../Customers/MarketingPreference.php';
 require_once __DIR__.'/../Telegram/Conversation.php';
+require_once __DIR__.'/Attribution.php';
 
 /** Keep the installed broadcast group meanings; only the shared fact
  * compiler owns their stored-order and agent predicates. */
@@ -61,7 +62,7 @@ function achbotBroadcastDraftSnapshot(array $job): ?array {
  * and the command rechecks current permission inside the transaction. */
 function achbotBroadcastConfirmToken(array $job,array $snapshot,int $actor): string {
     $content=[];
-    foreach (['type','title','text','text_html','file_id','chat_id','message_id','target_group','delivery_purpose'] as $key)
+    foreach (['type','title','text','text_html','file_id','chat_id','message_id','target_group','delivery_purpose','tracking_seconds','attribution_seconds','automation_draft_config'] as $key)
         $content[$key]=$job[$key]??null;
     return substr(hash('sha256',achbotBroadcastSnapshotJson([
         'job'=>(int)$job['id'],'actor'=>$actor,'content'=>$content,'audience'=>$snapshot
@@ -69,6 +70,27 @@ function achbotBroadcastConfirmToken(array $job,array $snapshot,int $actor): str
 }
 function achbotBroadcastSnapshotGroup(array $snapshot): string {
     return $snapshot['kind']==='segment'?'seg_'.(int)$snapshot['id']:(string)$snapshot['group'];
+}
+
+/** Shared set-based recipient admission. The automation member filter is
+ * source-owned and only selected by the locked automation command. */
+function achbotBroadcastFreezeRecipientsLocked(mysqli $db,int $id,array $snapshot,string $purpose,int $now,
+    ?int $rule=null,int $cooldown=0): int {
+    [$where,$params]=achbotAudienceCompile($snapshot['definition'],$now);
+    $join='';
+    if ($rule!==null) {
+        $join=' JOIN broadcast_automation_members m ON m.automation_id=? AND m.user_row_id=u.id AND m.userid=u.userid';
+        array_unshift($params,$rule);
+        $where.=' AND m.eligible=1 AND (m.sent_in_episode=0 OR ?>0) AND
+            (m.last_admitted_at IS NULL OR ?=0 OR m.last_admitted_at<=?)';
+        array_push($params,$cooldown,$cooldown,$now-$cooldown);
+    }
+    $q=achbotProviderStatement($db,'INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid)
+        SELECT ?,u.id,u.userid FROM users u'.$join.' WHERE ('.$where.') AND '.achbotBroadcastRecipientPredicate($purpose),
+        str_repeat('i',1+count($params)),array_merge([$id],$params));
+    $n=$q->affected_rows;$q->close();
+    if ($n<0 || $db->warning_count!==0) throw new RuntimeException('broadcast_snapshot_write_warning');
+    return $n;
 }
 
 /** Freeze exact recipients in one INSERT SELECT and the original job
@@ -109,14 +131,7 @@ function achbotBroadcastConfirmDraft(mysqli $db,int $actor,int $primary,int $id,
             !hash_equals(achbotBroadcastConfirmToken($job,$current,$actor),$token)) {
             $db->rollback();return 'stale';
         }
-        [$where,$params]=achbotAudienceCompile($current['definition'],$now);
-        // Preserve row identity as well as Telegram ID. Recreated/removed
-        // users cannot be mistaken for a different confirmed recipient.
-        $q=achbotProviderStatement($db,'INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid)
-            SELECT ?,u.id,u.userid FROM users u WHERE ('.$where.') AND '.achbotBroadcastRecipientPredicate($purpose),
-            str_repeat('i',1+count($params)),array_merge([$id],$params));
-        $q->close();
-        if ($db->warning_count!==0) throw new RuntimeException('broadcast_snapshot_write_warning');
+        achbotBroadcastFreezeRecipientsLocked($db,$id,$current,$purpose,$now);
         $q=achbotProviderStatement($db,"UPDATE send_list SET state=1,audience_snapshot=?,audience_frozen_at=UTC_TIMESTAMP(6),
             confirmed_by=? WHERE id=? AND state=0",'sii',[achbotBroadcastSnapshotJson($current),$actor,$id]);
         $n=$q->affected_rows;$q->close();
@@ -156,15 +171,19 @@ function achbotBroadcastPreviewDraft(mysqli $db,int $actor,int $primary,int $id,
         if ($snapshot===null) throw new DomainException('broadcast_group_unavailable');
         $purpose=$purpose??$job['delivery_purpose']??'marketing';
         $job['delivery_purpose']=$purpose;
+        if ($purpose==='service') {$job['tracking_seconds']=null;$job['attribution_seconds']=null;}
         [$where,$params]=achbotAudienceCompile($snapshot['definition'],$now);
         $r=achbotProviderRow($db,'SELECT COUNT(*) AS n FROM users u WHERE ('.$where.') AND '.achbotBroadcastRecipientPredicate($purpose),
             str_repeat('i',count($params)),$params);
         if (!$r) throw new RuntimeException('broadcast_count_unknown');
         $count=(int)$r['n'];
-        $q=achbotProviderStatement($db,'UPDATE send_list SET audience_snapshot=?,delivery_purpose=? WHERE id=? AND state=0',
-            'ssi',[achbotBroadcastSnapshotJson($snapshot),$purpose,$id]);$q->close();
+        $q=achbotProviderStatement($db,'UPDATE send_list SET audience_snapshot=?,delivery_purpose=?,tracking_seconds=?,attribution_seconds=? WHERE id=? AND state=0',
+            'ssiii',[achbotBroadcastSnapshotJson($snapshot),$purpose,$job['tracking_seconds'],$job['attribution_seconds'],$id]);$q->close();
         if (!$db->commit()) throw new RuntimeException('broadcast_preview_commit_unconfirmed');
-        return ['count'=>$count,'snapshot'=>$snapshot,'purpose'=>$purpose,'token'=>achbotBroadcastConfirmToken($job,$snapshot,$actor)];
+        return ['count'=>$count,'snapshot'=>$snapshot,'purpose'=>$purpose,'token'=>achbotBroadcastConfirmToken($job,$snapshot,$actor),
+            'tracking_seconds'=>$job['tracking_seconds']===null?null:(int)$job['tracking_seconds'],
+            'attribution_seconds'=>$job['attribution_seconds']===null?null:(int)$job['attribution_seconds'],
+            'trackable'=>$job['type']!=='forwardall' && $purpose==='marketing'];
     } catch (Throwable $error) {
         if ($begun) try {$db->rollback();} catch (Throwable $ignored) {}
         if (!($error instanceof DomainException)) error_log('achbot_broadcast_preview_unconfirmed broadcast_id='.$id.' class='.get_class($error));
@@ -242,18 +261,21 @@ function achbotBroadcastClaimRecipient(mysqli $db,array $job,int $offset,int $ro
  * or the definite 429 and its next eligible time. Even a cancellation
  * during the request cannot erase the resulting evidence or revive a job. */
 function achbotBroadcastResolveRecipient(mysqli $db,int $id,int $row,int $uid,string $state,
-    ?int $code=null,?int $message=null,int $delay=0): void {
+    ?int $code=null,?int $message=null,int $delay=0,?string $adToken=null,?int $ackAt=null): void {
     if (!in_array($state,['acknowledged','unknown','skipped','rejected','deferred'],true) ||
         ($state==='acknowledged')!==($message!==null) ||
-        ($state==='deferred' && $code!==429) || $delay<0)
+        ($state==='deferred' && $code!==429) || $delay<0 || ($adToken!==null && $message===null))
         throw new InvalidArgumentException('broadcast_resolution_invalid');
     $begun=false;
     try {
         if (!$db->begin_transaction()) throw new RuntimeException('broadcast_resolution_begin');
         $begun=true;
-        $job=achbotProviderRow($db,'SELECT state FROM send_list WHERE id=? FOR UPDATE','i',[$id]);
+        $job=achbotProviderRow($db,'SELECT * FROM send_list WHERE id=? FOR UPDATE','i',[$id]);
         if (!$job || !in_array((int)$job['state'],[2,4],true)) throw new RuntimeException('broadcast_resolution_job_changed');
-        if ($message!==null) achbotBroadcastRecordAck($db,$id,$uid,$message);
+        if ($message!==null) {
+            achbotBroadcastRecordAck($db,$id,$uid,$message);
+            achbotAdRecordAckLocked($db,$job,$row,$uid,$adToken,$ackAt??time());
+        }
         achbotBroadcastQuery($db,"UPDATE broadcast_recipients SET delivery_state=?,resolved_at=UTC_TIMESTAMP(6),error_code=?
             WHERE broadcast_id=? AND user_row_id=? AND userid=? AND delivery_state='sending'",[$state,$code,$id,$row,$uid]);
         if ($db->affected_rows!==1 || $db->warning_count!==0) throw new RuntimeException('broadcast_resolution_unconfirmed');
@@ -356,7 +378,14 @@ function achbotBroadcastDispatchAuthorized(mysqli $db,array $job,int $primary): 
     if ($primary<=0) return null;
     $complete=false;
     $role=achbotAdminLevel((int)$job['confirmed_by'],$db,$primary,false,false,$complete);
-    return $complete?achbotAdminLevelCan($role,'operations'):null;
+    if (!$complete) return null;
+    if (!achbotAdminLevelCan($role,'operations')) return false;
+    if (($job['automation_actor_row_id']??null)!==null) {
+        $r=achbotProviderRow($db,'SELECT id FROM users WHERE id=? AND userid=? AND (step IS NULL OR step<>\'banned\')',
+            'ii',[(int)$job['automation_actor_row_id'],(int)$job['confirmed_by']]);
+        return $r!==null;
+    }
+    return true;
 }
 
 /** The unique (broadcast_id,userid) ledger records successful message IDs. */

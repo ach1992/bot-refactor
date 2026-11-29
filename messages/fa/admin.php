@@ -220,7 +220,7 @@ return [
         'server_settings' => '⚙️ مدیریت و تنظیمات سرورها',
         'categories_settings' => '🗂 مدیریت دسته ها',
         'plan_settings' => '📋 مدیریت پلن ها',
-        'discount_settings' => '🎁 تخفیف‌ها و کمپین‌های فروش',
+        'discount_settings' => '📈 فروش و بازاریابی',
         'main_button_settings' => '⚙️ مدیریت دکمه ها',
         'gateways_settings' => '💳 تنظیمات درگاه و کانال',
         'bot_settings' => '⚙️ تنظیمات ربات',
@@ -1666,6 +1666,82 @@ return [
 
     // ── پیام همگانی ──
     'broadcast' => [
+        'auto.ads' => '📣 تبلیغات',
+        'auto.rules' => '⏱ ارسال‌های خودکار',
+        'auto.drafts' => '📝 پیش‌نویس‌های ارسال',
+        'auto.new_send' => '➕ ارسال جدید',
+        'auto.delivery_settings' => '⏱ زمان‌بندی و تنظیمات پیگیری',
+        'auto.choose_mode' => 'روش ارسال تبلیغاتی را انتخاب کنید. تنظیمات این پیش‌نویس تا تأیید نهایی باعث ارسال پیام نمی‌شود.',
+        'auto.once' => 'یک نوبت',
+        'auto.repeat' => 'ارسال دوره‌ای',
+        'auto.condition' => 'ارسال بر اساس شرایط',
+        'auto.unset' => 'تنظیم نشده',
+        'auto.no_interval' => 'بدون تکرار / صفر',
+        'auto.episode' => 'یک بار در هر دورهٔ پیوستهٔ احراز شرایط',
+        'auto.duration' => ['text'=>'{minutes} دقیقه','parameters'=>['minutes']],
+        'auto.active' => 'فعال',
+        'auto.paused' => 'متوقف',
+        'auto.review_required' => 'نیازمند بررسی مجدد',
+        'auto.finished' => 'پایان‌یافته',
+        'auto.summary' => ['text'=>'<b>تنظیمات ارسال تبلیغاتی</b>
+عنوان: {name}
+مخاطبان: {group}
+روش: {mode}
+شروع (تهران، میلادی): {start}','parameters'=>['name','group','mode','start']],
+        'auto.condition_summary' => ['text'=>'تکرار در صورت استمرار شرایط: {cooldown}','parameters'=>['cooldown']],
+        'auto.schedule_summary' => ['text'=>'تکرار: {period}
+مهلت اجرای هر نوبت: {grace}','parameters'=>['period','grace']],
+        'auto.estimate' => ['text'=>'گیرندگان واجد شرایط فعلی (برآورد): {count}','parameters'=>['count']],
+        'auto.tracking_on' => ['text'=>'پیگیری خرید: فعال
+اعتبار لینک از ارسال موفق: {track}
+مهلت انتساب از آخرین ورود معتبر: {attribute}','parameters'=>['track','attribute']],
+        'auto.tracking_off' => 'پیگیری خرید: غیرفعال',
+        'auto.date' => '📅 تنظیم زمان شروع',
+        'auto.period' => '⏱ فاصلهٔ تکرار',
+        'auto.grace' => '⌛ مهلت اجرای نوبت',
+        'auto.cooldown' => '🔁 فاصلهٔ ارسال دوباره در صورت استمرار شرایط',
+        'auto.preview' => '👁 پیش‌نمایش و بررسی',
+        'auto.enable_tracking' => '➕ فعال‌کردن دکمهٔ خرید و پیگیری',
+        'auto.disable_tracking' => '➖ غیرفعال‌کردن دکمهٔ خرید و پیگیری',
+        'auto.track_window' => 'اعتبار لینک',
+        'auto.attribute_window' => 'مهلت انتساب خرید',
+        'auto.forward_unmeasurable' => 'فوروارد: پیگیری ورود و خرید از این پیام قابل اندازه‌گیری نیست.',
+        'auto.saved_draft' => '💾 پیش‌نویس‌ها (ذخیره شده)',
+        'auto.date_prompt' => 'زمان میلادی به وقت تهران را وارد کنید؛ نمونه: 2026-12-01 18:30',
+        'auto.minutes_optional' => 'تعداد دقیقه را وارد کنید. صفر یعنی بدون مهلت اضافی یا بدون تکرار در همان دورهٔ احراز شرایط.',
+        'auto.minutes_positive' => 'تعداد دقیقهٔ مثبت را وارد کنید.',
+        'auto.empty' => 'موردی وجود ندارد.',
+        'auto.rule_state' => ['text'=>'وضعیت: {state}
+بررسی / نوبت بعدی (تهران): {next}
+نوبت‌های منقضی یا ردشده به دلیل وقفه: {skipped}','parameters'=>['state','next','skipped']],
+        'auto.pause' => '⏸ توقف ارسال‌های آینده',
+        'auto.review_resume' => '👁 بررسی برای ازسرگیری',
+        'auto.report' => '📊 گزارش ارسال و خرید',
+        'auto.unmeasurable' => 'انتساب خرید برای این ارسال قابل اندازه‌گیری نیست. آمار ارسال مستقل از آن گزارش شده است.',
+        'auto.unavailable' => 'نامشخص',
+        'auto.conversion' => ['text'=>'<b>پیگیری ورود و خرید</b>
+پیام‌های موفق دارای لینک معتبر: {ack}
+گیرندگان با ورود معتبر: {entry}
+نرخ ورود (از گیرندگان دارای لینک): {entry_rate}
+نرخ تأمین مالی (از گیرندگان واردشده): {funded_rate}
+سفارش‌های منتسب ثبت‌شده: {admitted}
+تأمین مالی‌شده: {funded}
+دارای پرداخت: {paid_orders} | بدون هزینه: {zero}
+اجرای تکمیل‌شده: {completed}
+مبلغ پرداخت: {paid} تومان
+بازپرداخت: {refund} تومان
+فروش خالص: {net} تومان
+شواهد مالی نامعلوم: {unknown}
+این آمار انتساب ثبت‌شده است، نه اثبات اثر علّی تبلیغ.','parameters'=>['ack','entry','entry_rate','funded_rate','admitted','funded','paid_orders','zero','completed','paid','refund','net','unknown']],
+        'auto.evidence_incomplete' => '⚠️ شواهد پیگیری کامل نیست؛ نرخ‌های نامعتبر نمایش داده نمی‌شوند.',
+        'auto.preview_note' => 'عضویت و رضایت مشتریان در زمان هر نوبت دوباره بررسی می‌شود. نوبت‌های منقضی پس از وقفه بازپخش نمی‌شوند. تأیید این تنظیمات فقط برنامهٔ ارسال‌های آینده را ثبت می‌کند.',
+        'auto.activate' => '✅ فعال‌سازی ارسال خودکار',
+        'auto.register_schedule' => '✅ ثبت زمان‌بندی',
+        'auto.resume' => '▶️ ازسرگیری ارسال‌های آینده',
+        'auto.invalid_or_stale' => '⚠️ این تنظیمات معتبر نیست یا تغییر کرده است. داده‌های قبلی حفظ شده‌اند؛ پیش‌نویس یا صفحهٔ فعلی را دوباره باز کنید.',
+        'auto.cleanup_preserved' => ['text'=>'شواهد مستقل پیگیری {tracked} گیرنده و {automated} ارسال خودکار حفظ می‌شوند.','parameters'=>['tracked','automated']],
+        'auto.content' => ['text'=>'متن / خلاصهٔ محتوا:
+{content}','parameters'=>['content']],
         'routes.cleanup_menu' => '🗄 مدیریت فضای ذخیره‌سازی',
         'routes.cleanup_smart' => 'پاک‌سازی هوشمند (پیشنهادی)',
         'routes.cleanup_deep' => 'پاک‌سازی عمیق',
@@ -1723,7 +1799,7 @@ return [
         'routes.saved_segments' => '👥 گروه‌های مشتریان',
         'routes.next_segments' => 'صفحه بعد',
         'routes.first_segments' => 'صفحه اول',
-        'routes.preview_audience' => ['text' => '👥 گروه: {group}' . "\n" . 'تعداد برآوردی گیرندگان: {count}' . "\n\n" . 'در تأیید، گیرندگان مطابق همین تعریف و وضعیت جاری ثبت می‌شوند. ارسال آغاز شود؟', 'parameters' => ['group','count']],
+        'routes.preview_audience' => ['text' => '👥 گروه: {group}' . "\n" . 'تعداد برآوردی گیرندگان: {count}' . "\n\n" . 'روش ارسال را انتخاب کنید. گیرندگان در زمان تأیید ارسال فوری یا ایجاد هر نوبت خودکار مطابق همین تعریف و وضعیت جاری ثبت می‌شوند.', 'parameters' => ['group','count']],
         'routes.refresh_preview' => '🔄 بروزرسانی پیش‌نمایش',
         'routes.preview_unavailable' => '⚠️ پیش‌نمایش یا تأیید ارسال در دسترس نیست. هیچ ارسال جدیدی تأیید نشد.',
         'routes.purpose_marketing' => '🎯 نوع ارسال: تبلیغاتی' . "\n" . 'فقط کاربران دارای رضایت فعال در این ارسال قرار می‌گیرند.',
@@ -1756,7 +1832,7 @@ return [
         'routes.broadcast_start.message.45cbfc9bc3' => '📜 حالا پیام را ارسال کنید یا پیام موردنظر را فوروارد کنید.',
         'routes.broadcast_start.text.b4935894c8' => '…',
         'routes.broadcast_start.message.e3d28dd838' => '⏳ مرسی از پیامت ...',
-        'routes.broadcast_start.button.8157c7d122' => '📤 بفرست',
+        'routes.broadcast_start.button.8157c7d122' => '🚀 شروع ارسال',
         'routes.broadcast_start.button.5734fc6a07' => '❌ نفرست',
         'routes.broadcast_start.message.372ee64c90' => 'ارسال پیام همگانی لغو شد.',
         'routes.broadcast_start.message.b56da4fdde' => '⏳ ارسال پیام همگانی در صف قرار گرفت.',

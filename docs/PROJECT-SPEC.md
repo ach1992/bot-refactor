@@ -180,6 +180,18 @@ authentic funds/evidence or treating a migrated PasarGuard account as retired.
   through the existing Cron owner; no automatic purge or implicit DDL.
   Campaign policy may consume these facts but must not grant messaging
   authorization or automatically schedule an advertisement.
+  Independently approved advertising rules admit ordinary broadcast jobs
+  once, on a recurring schedule or on observed audience conditions.
+  Tehran input resolves to UTC; missed schedules admit only the latest
+  occurrence within grace. Rule identity, next due, occurrence and
+  recipient episode checkpoints commit atomically, and pause stops
+  future admission without cancelling existing jobs. Optional text/photo
+  CTA tracking binds an opaque token hash to an exact acknowledged
+  recipient; authenticated entry is not a service entitlement. At most
+  one valid advertising touch is sealed at first original checkout
+  admission. Funding, refunds, unknown delivery and cleanup cannot
+  rewrite attribution. Reporting uses original financial and delivery
+  evidence, not inferred conversions or causal claims.
 - Agency pricing requires `agencyState=on` and `users.is_agent=1`.
   Apply one configured percentage policy, with the accepted plan/server
   overrides, to ordinary/single/bulk/custom purchase, manual/automatic

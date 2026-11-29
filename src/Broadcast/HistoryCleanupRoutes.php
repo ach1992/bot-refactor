@@ -42,6 +42,8 @@ function achbotBroadcastCleanupShowPreview(mysqli $db,int $actor,int $primary,?i
             'mode'=>$label,'scope'=>$scopeText,'jobs'=>number_format(count($p['jobs'])),
             'recipients'=>number_format($p['recipients']),'messages'=>number_format($p['messages']),
             'blocked'=>number_format($p['blocked']),'empty'=>number_format($p['empty']),'size'=>$size]);
+        if ($p['tracked_entries'] || $p['automated']) $body.="\n\n".achbotMessageHtml('broadcast.auto.cleanup_preserved',[
+            'tracked'=>number_format($p['tracked_entries']),'automated'=>number_format($p['automated'])]);
         if ($mode===2) $body.="\n\n".achbotMessage('broadcast.routes.cleanup_deep_warning');
         if ($p['jobs']) $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.routes.cleanup_confirm'),
             'broadcastCleanGo_'.$mode.'_'.$scope.'_'.$p['token']);

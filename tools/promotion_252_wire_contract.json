@@ -10,7 +10,12 @@
     "src/Finance/PromotionRules.php",
     "src/Customers/MarketingPreference.php",
     "src/Broadcast/HistoryCleanup.php",
-    "src/Finance/PromotionDrafts.php"
+    "src/Finance/PromotionDrafts.php",
+    "src/Broadcast/AdvertisingReports.php",
+    "src/Broadcast/Attribution.php",
+    "src/Broadcast/Automation.php",
+    "src/Broadcast/AutomationRoutes.php",
+    "src/Finance/ServiceConversionFacts.php"
   ],
   "added_with_direct_send": [
     "src/Finance/Routes/PromotionAdministration.php",
@@ -19,11 +24,11 @@
   ],
   "changes": {
     "src/Broadcast/Routes.php": {
-      "reason": "Owner-approved recipient outcome detail, purpose-bound preview, retained-history controls and precise action rejection after compaction; no customer send during preview/cleanup.",
+      "reason": "Approved automated advertising, drafts, purpose-bound preview, history conversion and retained-history controls; no external sends on preview.",
       "before_count": 44,
       "after_count": 50,
       "before_sha256": "e093f54677008863a9c9a999391c68bbebe7f1b11799d6d2f18f3be3b8a31fa2",
-      "after_sha256": "4e76d6bb9b5e2e085f6795fa6e02c3735e7bdb6ed6509579e012ef81868f03aa"
+      "after_sha256": "4d7f11e12c70c47d6a4558995e5173a1275713012e2613fd8dcea49fb5dc5255"
     },
     "src/Finance/Routes/Extensions.php": {
       "reason": "Approved add-on coupon/campaign scope; replace independent selector sends with the existing checkout selector renderer.",
@@ -73,6 +78,13 @@
       "after_count": 1,
       "before_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
       "after_sha256": "0681c93ff9ea859a0f3d0dd438a2c1af68c10aae23436ef96e55a9e31457bf89"
+    },
+    "src/Jobs/BroadcastSend.php": {
+      "reason": "Approved optional recipient-bound purchase CTA only on actual delivery; existing worker handles dispatch.",
+      "before_count": 1,
+      "after_count": 1,
+      "before_sha256": "58db7e0f40e4b01a8053026a0914173c08028ca9c32c463ab6d7c7e2a625e2f3",
+      "after_sha256": "45993a90b5ef33cb629667e997b22b4df116370e1a590678d5bc0ddd51282e46"
     }
   }
 }

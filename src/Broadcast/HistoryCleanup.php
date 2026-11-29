@@ -18,9 +18,8 @@ function achbotBroadcastCleanupScope(string $scope): ?array {
     return null;
 }
 
-/** Keep unresolved recipient identity/evidence even in Deep mode. Future
- * attribution and automation owners must extend the actual dependency
- * predicates before allowing their tracked/automated dispatches here. */
+/** Keep unresolved recipient identity/evidence even in Deep mode. Automation episode checkpoints and original ad attribution evidence have
+ * independent durable owners; neither table is deleted by history cleanup. */
 function achbotBroadcastCleanupRecipientPredicate(): string {
     return "delivery_state NOT IN ('sending','unknown')";
 }
@@ -36,10 +35,10 @@ function achbotBroadcastCleanupPlan(mysqli $db,int $actor,int $mode,string $scop
     if ($actor<=0 || !in_array($mode,[1,2],true) || $filter===null)
         throw new InvalidArgumentException('broadcast_cleanup_scope');
     $where=isset($filter['id'])?'id=?':'created_at<FROM_UNIXTIME(?)';
-    $q=achbotBroadcastQuery($db,"SELECT id,state,title,history_summary,updated_at FROM send_list WHERE state IN (3,4)
+    $q=achbotBroadcastQuery($db,"SELECT id,state,title,history_summary,updated_at,tracking_seconds,automation_id FROM send_list WHERE state IN (3,4)
         AND $where ORDER BY id".($locked?' FOR UPDATE':''),array_values($filter));
     $jobs=$q->fetch_all(MYSQLI_ASSOC);$q->free();
-    $plan=[];$blocked=0;$empty=0;$recipients=0;$messages=0;
+    $plan=[];$blocked=0;$empty=0;$recipients=0;$messages=0;$tracked=0;$automated=0;
     foreach ($jobs as $job) {
         $id=(int)$job['id'];
         $lock=$locked?' FOR UPDATE':'';
@@ -55,6 +54,8 @@ function achbotBroadcastCleanupPlan(mysqli $db,int $actor,int $mode,string $scop
         // contradictory counts. A prior summary already owns old ACKs.
         if ($job['history_summary']===null && $report['total']!==null &&
             $report['counts']['acknowledged']!==(int)$m['ack']) {$blocked++;continue;}
+        $entries=(int)achbotProviderRow($db,'SELECT COUNT(*) AS n FROM broadcast_ad_entries WHERE broadcast_id=?','i',[$id])['n'];
+        if ($job['tracking_seconds']!==null && $entries!==$report['counts']['acknowledged']) {$blocked++;continue;}
         $r=(int)achbotProviderRow($db,'SELECT COUNT(*) AS n FROM broadcast_recipients WHERE broadcast_id=? AND '.
             achbotBroadcastCleanupRecipientPredicate(),'i',[$id])['n'];
         $d=$mode===2?(int)achbotProviderRow($db,'SELECT COUNT(*) AS n FROM bc_messages WHERE broadcast_id=? AND '.
@@ -63,11 +64,11 @@ function achbotBroadcastCleanupPlan(mysqli $db,int $actor,int $mode,string $scop
         $last=achbotProviderRow($db,'SELECT MAX(id) AS last_id FROM broadcast_history_cleanup WHERE broadcast_id=?','i',[$id]);
         $action=achbotProviderRow($db,'SELECT MAX(id) AS last_id FROM bc_jobs WHERE broadcast_id=?','i',[$id]);
         $plan[]=['id'=>$id,'title'=>$job['title'],'state'=>(int)$job['state'],'updated_at'=>$job['updated_at'],'last_action'=>$action['last_id'],
-            'last_cleanup'=>$last['last_id'],'recipients'=>$r,'messages'=>$d,'report'=>$report];
-        $recipients+=$r;$messages+=$d;
+            'last_cleanup'=>$last['last_id'],'tracked_entries'=>$entries,'automation_id'=>$job['automation_id'],'recipients'=>$r,'messages'=>$d,'report'=>$report];
+        $recipients+=$r;$messages+=$d;$tracked+=$entries;$automated+=(int)($job['automation_id']!==null);
     }
     $token=substr(hash('sha256',achbotBroadcastSnapshotJson(['actor'=>$actor,'mode'=>$mode,'scope'=>$scope,'jobs'=>$plan])),0,24);
-    return ['token'=>$token,'jobs'=>$plan,'blocked'=>$blocked,'empty'=>$empty,'recipients'=>$recipients,'messages'=>$messages];
+    return ['token'=>$token,'jobs'=>$plan,'blocked'=>$blocked,'empty'=>$empty,'recipients'=>$recipients,'messages'=>$messages,'tracked_entries'=>$tracked,'automated'=>$automated];
 }
 function achbotBroadcastCleanupEstimate(mysqli $db,array $plan): ?int {
     $bytes=0;
@@ -137,13 +138,17 @@ function achbotBroadcastCleanupSlice(mysqli $db,int $primary,int $batch=1000): b
         $begun=true;
         $complete=false;$role=achbotAdminLevel((int)$pick['actor'],$db,$primary,true,false,$complete);
         if (!$complete) throw new RuntimeException('broadcast_cleanup_role_unconfirmed');
-        $job=achbotProviderRow($db,'SELECT state,history_summary FROM send_list WHERE id=? FOR UPDATE','i',[$id]);
+        $job=achbotProviderRow($db,'SELECT state,history_summary,tracking_seconds FROM send_list WHERE id=? FOR UPDATE','i',[$id]);
         $row=achbotProviderRow($db,"SELECT * FROM broadcast_history_cleanup WHERE id=CAST(? AS UNSIGNED) AND state='queued' FOR UPDATE",'s',[$request]);
         if (!$row) {$db->rollback();return false;}
         if (!$job || !in_array((int)$job['state'],[3,4],true) || $job['history_summary']===null ||
             (int)$row['actor']!==(int)$pick['actor'] || (int)$row['broadcast_id']!==$id)
             throw new RuntimeException('broadcast_cleanup_identity');
-        achbotBroadcastReadHistorySummary($job['history_summary']);
+        $summary=achbotBroadcastReadHistorySummary($job['history_summary']);
+        if ($job['tracking_seconds']!==null &&
+            (int)achbotProviderRow($db,'SELECT COUNT(*) AS n FROM broadcast_ad_entries WHERE broadcast_id=?','i',[$id])['n']!==$summary['counts']['acknowledged'])
+            throw new RuntimeException('broadcast_cleanup_ad_evidence');
+
         if (!achbotAdminLevelCan($role,'operations')) {
             achbotBroadcastQuery($db,"UPDATE broadcast_history_cleanup SET state='revoked',finished_at=UTC_TIMESTAMP(6)
                 WHERE id=CAST(? AS UNSIGNED) AND state='queued'",[$request]);

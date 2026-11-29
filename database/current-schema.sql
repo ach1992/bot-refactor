@@ -594,17 +594,28 @@ CREATE TABLE `send_list` (
   `confirmed_by` bigint(20) DEFAULT NULL,
   `delivery_purpose` varchar(16) DEFAULT NULL,
   `history_summary` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
+  `automation_id` int(11) DEFAULT NULL,
+  `occurrence_at` bigint(20) DEFAULT NULL,
+  `automation_actor_row_id` int(11) DEFAULT NULL,
+  `automation_draft_config` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
+  `tracking_seconds` bigint(20) DEFAULT NULL,
+  `attribution_seconds` bigint(20) DEFAULT NULL,
   PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_broadcast_occurrence` (`automation_id`,`occurrence_at`),
   KEY `idx_state_id` (`state`,`id`),
   KEY `idx_state_created` (`state`,`created_at`),
   KEY `idx_state_target` (`state`,`target_group`),
   KEY `idx_state` (`state`),
   KEY `idx_updated_at` (`updated_at`),
   KEY `idx_state_updated_id` (`state`,`updated_at`,`id`),
+  CONSTRAINT `fk_broadcast_occurrence_rule` FOREIGN KEY (`automation_id`) REFERENCES `broadcast_automations` (`id`),
   CONSTRAINT `ck_broadcast_delivery_purpose` CHECK (`delivery_purpose` IS NULL OR `delivery_purpose` IN ('marketing','service')),
   CONSTRAINT `ck_broadcast_history_summary` CHECK (`history_summary` IS NULL OR (`state` IN (3,4) AND json_valid(`history_summary`))),
   CONSTRAINT `ck_broadcast_snapshot_json` CHECK (`audience_snapshot` IS NULL OR json_valid(`audience_snapshot`)),
-  CONSTRAINT `ck_broadcast_frozen_owner` CHECK ((`audience_frozen_at` IS NULL AND `confirmed_by` IS NULL) OR (`audience_frozen_at` IS NOT NULL AND `audience_snapshot` IS NOT NULL AND `confirmed_by` IS NOT NULL AND `confirmed_by`>0))
+  CONSTRAINT `ck_broadcast_frozen_owner` CHECK ((`audience_frozen_at` IS NULL AND `confirmed_by` IS NULL) OR (`audience_frozen_at` IS NOT NULL AND `audience_snapshot` IS NOT NULL AND `confirmed_by` IS NOT NULL AND `confirmed_by`>0)),
+  CONSTRAINT `ck_broadcast_automation_draft` CHECK (`automation_draft_config` IS NULL OR json_valid(`automation_draft_config`)),
+  CONSTRAINT `ck_broadcast_tracking` CHECK ((`tracking_seconds` IS NULL AND `attribution_seconds` IS NULL) OR (`tracking_seconds` IS NOT NULL AND `tracking_seconds`>0 AND `attribution_seconds` IS NOT NULL AND `attribution_seconds`>0 AND `delivery_purpose` IS NOT NULL AND `delivery_purpose`='marketing' AND `type` NOT IN ('draft','forwardall'))),
+  CONSTRAINT `ck_broadcast_occurrence` CHECK ((`automation_id` IS NULL AND `occurrence_at` IS NULL AND `automation_actor_row_id` IS NULL) OR (`automation_id` IS NOT NULL AND `automation_actor_row_id` IS NOT NULL AND `automation_actor_row_id`>0 AND `occurrence_at` IS NOT NULL AND `occurrence_at`>0 AND `state` IN (1,2,3,4) AND `delivery_purpose`='marketing' AND `audience_frozen_at` IS NOT NULL))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE `broadcast_history_cleanup` (
@@ -626,6 +637,70 @@ CREATE TABLE `broadcast_history_cleanup` (
   CONSTRAINT `ck_broadcast_cleanup_state` CHECK (`mode` IN (1,2) AND `actor`>0 AND `removed_recipients`<=`planned_recipients` AND `removed_messages`<=`planned_messages` AND (`mode`=2 OR `planned_messages`=0) AND (`planned_recipients`>0 OR `planned_messages`>0) AND ((`state`='queued' AND `finished_at` IS NULL) OR (`state`='revoked' AND `finished_at` IS NOT NULL) OR (`state`='done' AND `finished_at` IS NOT NULL AND `removed_recipients`=`planned_recipients` AND `removed_messages`=`planned_messages`)))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE `broadcast_automations` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `template_job_id` int(11) NOT NULL,
+  `actor` bigint(20) NOT NULL,
+  `actor_row_id` int(11) NOT NULL,
+  `revision` char(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `approval_token` char(24) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `mode` varchar(12) NOT NULL,
+  `start_at` bigint(20) NOT NULL,
+  `period_seconds` bigint(20) NOT NULL,
+  `grace_seconds` bigint(20) NOT NULL,
+  `cooldown_seconds` bigint(20) NOT NULL,
+  `next_due` bigint(20) DEFAULT NULL,
+  `state` varchar(12) NOT NULL DEFAULT 'active',
+  `reason` varchar(64) DEFAULT NULL,
+  `skipped_occurrences` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `updated_at` datetime(6) NOT NULL DEFAULT current_timestamp(6),
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_broadcast_automation_template` (`template_job_id`),
+  KEY `idx_broadcast_automation_due` (`state`,`next_due`,`id`),
+  CONSTRAINT `fk_broadcast_automation_template` FOREIGN KEY (`template_job_id`) REFERENCES `send_list` (`id`),
+  CONSTRAINT `ck_broadcast_automation_mode` CHECK (`actor`>0 AND `actor_row_id`>0 AND `start_at`>0 AND `period_seconds`>=0 AND `grace_seconds`>=0 AND `cooldown_seconds`>=0 AND ((`mode`='schedule' AND `cooldown_seconds`=0) OR (`mode`='condition' AND `period_seconds`=0 AND `grace_seconds`=0))),
+  CONSTRAINT `ck_broadcast_automation_state` CHECK ((`state` IN ('active','paused','review') AND `next_due` IS NOT NULL AND `next_due`>0) OR (`state`='finished' AND `next_due` IS NULL))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+CREATE TABLE `broadcast_automation_members` (
+  `automation_id` int(11) NOT NULL,
+  `user_row_id` int(11) NOT NULL,
+  `userid` bigint(20) NOT NULL,
+  `eligible` tinyint(1) NOT NULL DEFAULT 1,
+  `sent_in_episode` tinyint(1) NOT NULL DEFAULT 0,
+  `last_admitted_at` bigint(20) DEFAULT NULL,
+  PRIMARY KEY (`automation_id`,`user_row_id`),
+  CONSTRAINT `fk_broadcast_automation_member_rule` FOREIGN KEY (`automation_id`) REFERENCES `broadcast_automations` (`id`),
+  CONSTRAINT `ck_broadcast_automation_member` CHECK (`user_row_id`>0 AND `userid`>0 AND `eligible` IN (0,1) AND `sent_in_episode` IN (0,1) AND (`sent_in_episode`=0 OR (`eligible`=1 AND `last_admitted_at` IS NOT NULL)))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+CREATE TABLE `broadcast_ad_entries` (
+  `broadcast_id` int(11) NOT NULL,
+  `user_row_id` int(11) NOT NULL,
+  `userid` bigint(20) NOT NULL,
+  `token_sha256` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `ack_at` bigint(20) NOT NULL,
+  `track_until` bigint(20) NOT NULL,
+  `last_touch_at` bigint(20) DEFAULT NULL,
+  `last_message_id` bigint(20) DEFAULT NULL,
+  `touch_until` bigint(20) DEFAULT NULL,
+  PRIMARY KEY (`broadcast_id`,`user_row_id`),
+  UNIQUE KEY `uq_broadcast_ad_token` (`token_sha256`),
+  KEY `idx_broadcast_ad_user` (`user_row_id`,`userid`,`last_touch_at`,`last_message_id`),
+  CONSTRAINT `fk_broadcast_ad_entry_job` FOREIGN KEY (`broadcast_id`) REFERENCES `send_list` (`id`),
+  CONSTRAINT `ck_broadcast_ad_entry` CHECK (`user_row_id`>0 AND `userid`>0 AND `ack_at`>0 AND `track_until`>`ack_at` AND ((`last_touch_at` IS NULL AND `last_message_id` IS NULL AND `touch_until` IS NULL) OR (`last_touch_at` IS NOT NULL AND `last_touch_at`>=`ack_at` AND `last_touch_at`<`track_until` AND `last_message_id` IS NOT NULL AND `last_message_id`>0 AND `touch_until` IS NOT NULL AND `touch_until`>`last_touch_at`)))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+CREATE TABLE `broadcast_ad_attributions` (
+  `service_operation_id` bigint(20) unsigned NOT NULL,
+  `broadcast_id` int(11) NOT NULL,
+  `user_row_id` int(11) NOT NULL,
+  `touch_at` bigint(20) NOT NULL,
+  `touch_message_id` bigint(20) NOT NULL,
+  `admitted_at` bigint(20) NOT NULL,
+  PRIMARY KEY (`service_operation_id`),
+  KEY `idx_broadcast_ad_conversion` (`broadcast_id`,`user_row_id`,`service_operation_id`),
+  CONSTRAINT `fk_broadcast_ad_operation` FOREIGN KEY (`service_operation_id`) REFERENCES `service_operations` (`id`),
+  CONSTRAINT `fk_broadcast_ad_entry` FOREIGN KEY (`broadcast_id`,`user_row_id`) REFERENCES `broadcast_ad_entries` (`broadcast_id`,`user_row_id`),
+  CONSTRAINT `ck_broadcast_ad_attribution` CHECK (`touch_at`>0 AND `touch_message_id`>0 AND `admitted_at`>=`touch_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE `broadcast_recipients` (
   `broadcast_id` int(11) NOT NULL,
   `user_row_id` int(11) NOT NULL,

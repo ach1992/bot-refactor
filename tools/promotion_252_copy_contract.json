@@ -28,7 +28,7 @@
     "broadcast.routes.preview_audience": {
       "before": null,
       "after": {
-        "text": "👥 گروه: {group}\nتعداد برآوردی گیرندگان: {count}\n\nدر تأیید، گیرندگان مطابق همین تعریف و وضعیت جاری ثبت می‌شوند. ارسال آغاز شود؟",
+        "text": "👥 گروه: {group}\nتعداد برآوردی گیرندگان: {count}\n\nروش ارسال را انتخاب کنید. گیرندگان در زمان تأیید ارسال فوری یا ایجاد هر نوبت خودکار مطابق همین تعریف و وضعیت جاری ثبت می‌شوند.",
         "parameters": [
           "group",
           "count"
@@ -53,7 +53,7 @@
     },
     "legacy_buttons.discount_settings": {
       "before": "🎁 مدیریت تخفیف ها",
-      "after": "🎁 تخفیف‌ها و کمپین‌های فروش"
+      "after": "📈 فروش و بازاریابی"
     },
     "operational_reports.campaign_funded": {
       "before": null,
@@ -1025,6 +1025,296 @@
     "payment.promotions.draft_discard_confirm": {
       "before": null,
       "after": "فقط این پیش‌نویس حذف می‌شود؛ تنظیمات فعال و سوابق دست‌نخورده می‌مانند. تأیید می‌کنید؟"
+    },
+    "broadcast.auto.ads": {
+      "before": null,
+      "after": "📣 تبلیغات"
+    },
+    "broadcast.auto.rules": {
+      "before": null,
+      "after": "⏱ ارسال‌های خودکار"
+    },
+    "broadcast.auto.drafts": {
+      "before": null,
+      "after": "📝 پیش‌نویس‌های ارسال"
+    },
+    "broadcast.auto.new_send": {
+      "before": null,
+      "after": "➕ ارسال جدید"
+    },
+    "broadcast.auto.delivery_settings": {
+      "before": null,
+      "after": "⏱ زمان‌بندی و تنظیمات پیگیری"
+    },
+    "broadcast.auto.choose_mode": {
+      "before": null,
+      "after": "روش ارسال تبلیغاتی را انتخاب کنید. تنظیمات این پیش‌نویس تا تأیید نهایی باعث ارسال پیام نمی‌شود."
+    },
+    "broadcast.auto.once": {
+      "before": null,
+      "after": "یک نوبت"
+    },
+    "broadcast.auto.repeat": {
+      "before": null,
+      "after": "ارسال دوره‌ای"
+    },
+    "broadcast.auto.condition": {
+      "before": null,
+      "after": "ارسال بر اساس شرایط"
+    },
+    "broadcast.auto.unset": {
+      "before": null,
+      "after": "تنظیم نشده"
+    },
+    "broadcast.auto.no_interval": {
+      "before": null,
+      "after": "بدون تکرار / صفر"
+    },
+    "broadcast.auto.episode": {
+      "before": null,
+      "after": "یک بار در هر دورهٔ پیوستهٔ احراز شرایط"
+    },
+    "broadcast.auto.duration": {
+      "before": null,
+      "after": {
+        "text": "{minutes} دقیقه",
+        "parameters": [
+          "minutes"
+        ]
+      }
+    },
+    "broadcast.auto.active": {
+      "before": null,
+      "after": "فعال"
+    },
+    "broadcast.auto.paused": {
+      "before": null,
+      "after": "متوقف"
+    },
+    "broadcast.auto.review_required": {
+      "before": null,
+      "after": "نیازمند بررسی مجدد"
+    },
+    "broadcast.auto.finished": {
+      "before": null,
+      "after": "پایان‌یافته"
+    },
+    "broadcast.auto.summary": {
+      "before": null,
+      "after": {
+        "text": "<b>تنظیمات ارسال تبلیغاتی</b>\nعنوان: {name}\nمخاطبان: {group}\nروش: {mode}\nشروع (تهران، میلادی): {start}",
+        "parameters": [
+          "name",
+          "group",
+          "mode",
+          "start"
+        ]
+      }
+    },
+    "broadcast.auto.condition_summary": {
+      "before": null,
+      "after": {
+        "text": "تکرار در صورت استمرار شرایط: {cooldown}",
+        "parameters": [
+          "cooldown"
+        ]
+      }
+    },
+    "broadcast.auto.schedule_summary": {
+      "before": null,
+      "after": {
+        "text": "تکرار: {period}\nمهلت اجرای هر نوبت: {grace}",
+        "parameters": [
+          "period",
+          "grace"
+        ]
+      }
+    },
+    "broadcast.auto.estimate": {
+      "before": null,
+      "after": {
+        "text": "گیرندگان واجد شرایط فعلی (برآورد): {count}",
+        "parameters": [
+          "count"
+        ]
+      }
+    },
+    "broadcast.auto.tracking_on": {
+      "before": null,
+      "after": {
+        "text": "پیگیری خرید: فعال\nاعتبار لینک از ارسال موفق: {track}\nمهلت انتساب از آخرین ورود معتبر: {attribute}",
+        "parameters": [
+          "track",
+          "attribute"
+        ]
+      }
+    },
+    "broadcast.auto.tracking_off": {
+      "before": null,
+      "after": "پیگیری خرید: غیرفعال"
+    },
+    "broadcast.auto.date": {
+      "before": null,
+      "after": "📅 تنظیم زمان شروع"
+    },
+    "broadcast.auto.period": {
+      "before": null,
+      "after": "⏱ فاصلهٔ تکرار"
+    },
+    "broadcast.auto.grace": {
+      "before": null,
+      "after": "⌛ مهلت اجرای نوبت"
+    },
+    "broadcast.auto.cooldown": {
+      "before": null,
+      "after": "🔁 فاصلهٔ ارسال دوباره در صورت استمرار شرایط"
+    },
+    "broadcast.auto.preview": {
+      "before": null,
+      "after": "👁 پیش‌نمایش و بررسی"
+    },
+    "broadcast.auto.enable_tracking": {
+      "before": null,
+      "after": "➕ فعال‌کردن دکمهٔ خرید و پیگیری"
+    },
+    "broadcast.auto.disable_tracking": {
+      "before": null,
+      "after": "➖ غیرفعال‌کردن دکمهٔ خرید و پیگیری"
+    },
+    "broadcast.auto.track_window": {
+      "before": null,
+      "after": "اعتبار لینک"
+    },
+    "broadcast.auto.attribute_window": {
+      "before": null,
+      "after": "مهلت انتساب خرید"
+    },
+    "broadcast.auto.forward_unmeasurable": {
+      "before": null,
+      "after": "فوروارد: پیگیری ورود و خرید از این پیام قابل اندازه‌گیری نیست."
+    },
+    "broadcast.auto.saved_draft": {
+      "before": null,
+      "after": "💾 پیش‌نویس‌ها (ذخیره شده)"
+    },
+    "broadcast.auto.date_prompt": {
+      "before": null,
+      "after": "زمان میلادی به وقت تهران را وارد کنید؛ نمونه: 2026-12-01 18:30"
+    },
+    "broadcast.auto.minutes_optional": {
+      "before": null,
+      "after": "تعداد دقیقه را وارد کنید. صفر یعنی بدون مهلت اضافی یا بدون تکرار در همان دورهٔ احراز شرایط."
+    },
+    "broadcast.auto.minutes_positive": {
+      "before": null,
+      "after": "تعداد دقیقهٔ مثبت را وارد کنید."
+    },
+    "broadcast.auto.empty": {
+      "before": null,
+      "after": "موردی وجود ندارد."
+    },
+    "broadcast.auto.rule_state": {
+      "before": null,
+      "after": {
+        "text": "وضعیت: {state}\nبررسی / نوبت بعدی (تهران): {next}\nنوبت‌های منقضی یا ردشده به دلیل وقفه: {skipped}",
+        "parameters": [
+          "state",
+          "next",
+          "skipped"
+        ]
+      }
+    },
+    "broadcast.auto.pause": {
+      "before": null,
+      "after": "⏸ توقف ارسال‌های آینده"
+    },
+    "broadcast.auto.review_resume": {
+      "before": null,
+      "after": "👁 بررسی برای ازسرگیری"
+    },
+    "broadcast.auto.report": {
+      "before": null,
+      "after": "📊 گزارش ارسال و خرید"
+    },
+    "broadcast.auto.unmeasurable": {
+      "before": null,
+      "after": "انتساب خرید برای این ارسال قابل اندازه‌گیری نیست. آمار ارسال مستقل از آن گزارش شده است."
+    },
+    "broadcast.auto.unavailable": {
+      "before": null,
+      "after": "نامشخص"
+    },
+    "broadcast.auto.conversion": {
+      "before": null,
+      "after": {
+        "text": "<b>پیگیری ورود و خرید</b>\nپیام‌های موفق دارای لینک معتبر: {ack}\nگیرندگان با ورود معتبر: {entry}\nنرخ ورود (از گیرندگان دارای لینک): {entry_rate}\nنرخ تأمین مالی (از گیرندگان واردشده): {funded_rate}\nسفارش‌های منتسب ثبت‌شده: {admitted}\nتأمین مالی‌شده: {funded}\nدارای پرداخت: {paid_orders} | بدون هزینه: {zero}\nاجرای تکمیل‌شده: {completed}\nمبلغ پرداخت: {paid} تومان\nبازپرداخت: {refund} تومان\nفروش خالص: {net} تومان\nشواهد مالی نامعلوم: {unknown}\nاین آمار انتساب ثبت‌شده است، نه اثبات اثر علّی تبلیغ.",
+        "parameters": [
+          "ack",
+          "entry",
+          "entry_rate",
+          "funded_rate",
+          "admitted",
+          "funded",
+          "paid_orders",
+          "zero",
+          "completed",
+          "paid",
+          "refund",
+          "net",
+          "unknown"
+        ]
+      }
+    },
+    "broadcast.auto.evidence_incomplete": {
+      "before": null,
+      "after": "⚠️ شواهد پیگیری کامل نیست؛ نرخ‌های نامعتبر نمایش داده نمی‌شوند."
+    },
+    "broadcast.auto.preview_note": {
+      "before": null,
+      "after": "عضویت و رضایت مشتریان در زمان هر نوبت دوباره بررسی می‌شود. نوبت‌های منقضی پس از وقفه بازپخش نمی‌شوند. تأیید این تنظیمات فقط برنامهٔ ارسال‌های آینده را ثبت می‌کند."
+    },
+    "broadcast.auto.activate": {
+      "before": null,
+      "after": "✅ فعال‌سازی ارسال خودکار"
+    },
+    "broadcast.auto.register_schedule": {
+      "before": null,
+      "after": "✅ ثبت زمان‌بندی"
+    },
+    "broadcast.auto.resume": {
+      "before": null,
+      "after": "▶️ ازسرگیری ارسال‌های آینده"
+    },
+    "broadcast.auto.invalid_or_stale": {
+      "before": null,
+      "after": "⚠️ این تنظیمات معتبر نیست یا تغییر کرده است. داده‌های قبلی حفظ شده‌اند؛ پیش‌نویس یا صفحهٔ فعلی را دوباره باز کنید."
+    },
+    "broadcast.auto.cleanup_preserved": {
+      "before": null,
+      "after": {
+        "text": "شواهد مستقل پیگیری {tracked} گیرنده و {automated} ارسال خودکار حفظ می‌شوند.",
+        "parameters": [
+          "tracked",
+          "automated"
+        ]
+      }
+    },
+    "broadcast.auto.content": {
+      "before": null,
+      "after": {
+        "text": "متن / خلاصهٔ محتوا:\n{content}",
+        "parameters": [
+          "content"
+        ]
+      }
+    },
+    "customer_marketing.ad_cta": {
+      "before": null,
+      "after": "مشاهده پیشنهاد و خرید سرویس"
+    },
+    "broadcast.routes.broadcast_start.button.8157c7d122": {
+      "before": "📤 بفرست",
+      "after": "🚀 شروع ارسال"
     }
   }
 }

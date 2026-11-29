@@ -83,6 +83,8 @@ if(is_numeric($checkSpam)){
 
 // Interpret genuine private shortcuts as Home navigation before payment-step dispatch.
 require_once __DIR__.'/src/Telegram/UserProfile.php';
+require_once __DIR__.'/src/Broadcast/Attribution.php';
+achbotAdTouchUpdate($connection,(int)$from_id,$update,time());
 if (is_object($update->message??null) && achbotCustomerShortcut($update,(int)$from_id)!==null) $text='/start';
 
 if ((require __DIR__ . '/src/Finance/Routes/PrePayment.php') === null) return;

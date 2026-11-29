@@ -18,10 +18,10 @@ def statements() -> list[str]:
         ddl=table(table_name)
         clauses=[]
         for name in names:
-            m=re.search(r"^  ((?:(?:CONSTRAINT|KEY) )?`"+name+r"` [^\n]+?)(?:,)?$", ddl, re.M)
+            m=re.search(r"^  ((?:(?:CONSTRAINT|UNIQUE KEY|KEY) )?`"+name+r"` [^\n]+?)(?:,)?$", ddl, re.M)
             if not m:
                 raise ValueError("missing canonical addition: "+name)
-            clauses.append("ADD " + ("" if m[1].startswith(("CONSTRAINT ","KEY ")) else "COLUMN ") + m[1])
+            clauses.append("ADD " + ("" if m[1].startswith(("CONSTRAINT ","UNIQUE KEY ","KEY ")) else "COLUMN ") + m[1])
         return "ALTER TABLE `"+table_name+"` "+", ".join(clauses)+";"
     return [
         table("customer_segments"),
@@ -30,6 +30,11 @@ def statements() -> list[str]:
             "idx_discount_mode_active","ck_discount_mode","ck_discount_rule_config","ck_discount_schedule"]),
         additions("send_list",["audience_snapshot","audience_frozen_at","confirmed_by","delivery_purpose","history_summary","ck_broadcast_delivery_purpose","ck_broadcast_history_summary",
             "ck_broadcast_snapshot_json","ck_broadcast_frozen_owner"]),
+        table("broadcast_automations"),
+        table("broadcast_automation_members"),
+        additions("send_list",["automation_id","occurrence_at","automation_actor_row_id","automation_draft_config","ck_broadcast_automation_draft","tracking_seconds","attribution_seconds","ck_broadcast_tracking","uq_broadcast_occurrence","fk_broadcast_occurrence_rule","ck_broadcast_occurrence"]),
+        table("broadcast_ad_entries"),
+        table("broadcast_ad_attributions"),
         table("broadcast_recipients"),
         table("broadcast_history_cleanup"),
         additions("users",["marketing_consent","marketing_revision","marketing_changed_at","ck_users_marketing_preference"]),

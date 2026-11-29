@@ -2,6 +2,7 @@
 declare(strict_types=1);
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/PromotionAdministration.php';
+require_once __DIR__.'/ServiceConversionFacts.php';
 
 /** Historic facts without actual admission attribution stay unknown.
  * A configured OR-group snapshot is not evidence that every group matched. */
@@ -71,18 +72,9 @@ function achbotPromotionReportSnapshot(mysqli $db,int $id,?int $since,?int $unti
         $where[]="(CASE o.kind WHEN 'BUY' THEN JSON_VALUE(o.quote_payload,'$.request.variant') WHEN 'RENEW' THEN IF(o.command_kind='automatic_renewal','auto_renew','renew') WHEN 'ADD_VOLUME' THEN 'volume' WHEN 'ADD_TIME' THEN 'day' END)=?";
         $types.='s';$params[]=$route;
     }
-    $query="SELECT r.state AS usage_state,r.userid AS redemption_uid,o.*,
-        d.id AS debit_id,d.source_kind AS debit_kind,d.source_ref AS debit_ref,d.leg AS debit_leg,
-        d.user_row_id AS debit_owner,d.userid AS debit_uid,d.delta_toman AS debit_delta,
-        f.id AS refund_id,f.source_kind AS refund_kind,f.source_ref AS refund_ref,f.leg AS refund_leg,
-        f.user_row_id AS refund_owner,f.userid AS refund_uid,f.delta_toman AS refund_delta,
-        (SELECT COUNT(*) FROM payment_delivery_intents i WHERE i.service_operation_id=o.id
-            AND i.user_id=o.userid AND i.server_id=o.target_server_id AND SHA2(i.sealed_payload,256)=i.payload_sha256) AS recorded,
-        (SELECT COUNT(*) FROM payment_delivery_intents i WHERE i.service_operation_id=o.id
-            AND i.user_id=o.userid AND i.server_id=o.target_server_id AND SHA2(i.sealed_payload,256)=i.payload_sha256
-            AND i.state='acknowledged' AND i.acknowledged_at IS NOT NULL) AS acknowledged
-        FROM discount_redemptions r JOIN service_operations o ON o.id=r.service_operation_id
-        LEFT JOIN wallet_entries d ON d.id=o.debit_entry_id LEFT JOIN wallet_entries f ON f.id=o.refund_entry_id
+    $query="SELECT r.state AS usage_state,r.userid AS redemption_uid,".achbotServiceConversionColumns()."
+        FROM discount_redemptions r JOIN service_operations o ON o.id=r.service_operation_id".
+        achbotServiceConversionJoins()."
         WHERE ".implode(' AND ',$where).' AND r.service_operation_id>? ORDER BY r.service_operation_id LIMIT 500';
     $result=['held'=>0,'consumed'=>0,'released'=>0,'restored'=>0,'unknown'=>0,'funded'=>0,'completed'=>0,
         'recorded'=>0,'acknowledged'=>0,'base'=>0,'saving'=>0,'paid'=>0,'refunded'=>0,'net'=>0,
@@ -97,9 +89,8 @@ function achbotPromotionReportSnapshot(mysqli $db,int $id,?int $since,?int $unti
             $cursor=(int)$row['id'];++$seen;
             $included=false;
             try {
-                if ((int)$row['redemption_uid']!==(int)$row['userid'] || !hash_equals($row['quote_sha256'],hash('sha256',$row['quote_payload'])))
-                    throw new DomainException('promotion_report_quote');
-                $quote=json_decode($row['quote_payload'],true,512,JSON_THROW_ON_ERROR);
+                if ((int)$row['redemption_uid']!==(int)$row['userid']) throw new DomainException('promotion_report_quote');
+                $quote=achbotServiceConversionQuote($row);
                 $facts=achbotDiscountQuoteFacts($quote);$fact=null;
                 foreach ($facts as $candidate) if ($candidate['id']===$id) $fact=$candidate;
                 if ($fact===null) throw new DomainException('promotion_report_fact');
@@ -109,39 +100,18 @@ function achbotPromotionReportSnapshot(mysqli $db,int $id,?int $since,?int $unti
                 ++$result[$row['usage_state']];
                 if ($attribution===null) ++$result['audience_unknown'];
                 if (!in_array($row['usage_state'],['consumed','restored'],true)) continue;
-                $req=$quote['request'];$price=(int)$row['price_toman'];
-                if (($req['price']??null)!==$price || !in_array($row['command_kind'],['checkout','automatic_renewal'],true) ||
-                    $req['kind']!==$row['kind'] || !is_int($req['quantity']??null) || $req['quantity']<=0)
-                    throw new DomainException('promotion_report_binding');
-                foreach (['debit','refund'] as $leg) {
-                    $ref=$row[$leg.'_entry_id'];
-                    if ($ref===null) {
-                        if ($leg==='debit' && $price!==0) throw new DomainException('promotion_report_debit');
-                        continue;
-                    }
-                    if ($row[$leg.'_id']===null || $row[$leg.'_kind']!=='service_'.$leg ||
-                        $row[$leg.'_ref']!==(string)$row['id'] || (int)$row[$leg.'_leg']!==0 ||
-                        (int)$row[$leg.'_owner']!==(int)$row['user_row_id'] ||
-                        (int)$row[$leg.'_uid']!==(int)$row['userid'])
-                        throw new DomainException('promotion_report_ledger');
-                }
-                $refund=(int)($row['refund_delta']??0);
-                if ((int)($row['debit_delta']??0)!==-$price || $refund<0 || $refund>$price)
-                    throw new DomainException('promotion_report_amount');
-                $count=$req['quantity'];$recorded=(int)$row['recorded'];$ack=(int)$row['acknowledged'];
-                if ($recorded>$count || $ack>$recorded) throw new DomainException('promotion_report_delivery');
+                $original=achbotServiceConversionFacts($row,$quote);
+                if ($original['funded']!==1) throw new DomainException('promotion_report_debit');
+                $count=$quote['request']['quantity'];$recorded=$original['recorded'];
+                unset($original['paid_operations'],$original['zero_operations']);
                 $volume=(int)($fact['volume']??0)-(int)($fact['base_volume']??0);
                 $days=(int)($fact['days']??0)-(int)($fact['base_days']??0);
-                // Checked integer accumulation: no wrap or float approximation.
-                $add=['funded'=>1,'completed'=>$row['stage']==='completed'?1:0,'recorded'=>$recorded,'acknowledged'=>$ack,
-                    'base'=>$fact['base'],'saving'=>$fact['saving'],'paid'=>$price,'refunded'=>$refund,'net'=>$price-$refund,
+                $add=$original+['base'=>$fact['base'],'saving'=>$fact['saving'],
                     'volume'=>achbotPromotionRatio($count,$volume,1,PHP_INT_MAX),
                     'days'=>achbotPromotionRatio($count,$days,1,PHP_INT_MAX),
                     'recorded_volume'=>achbotPromotionRatio($recorded,$volume,1,PHP_INT_MAX),
                     'recorded_days'=>achbotPromotionRatio($recorded,$days,1,PHP_INT_MAX)];
-                foreach ($add as $k=>$v) if (!is_int($v) || $v<0 || $result[$k]>PHP_INT_MAX-$v)
-                    throw new OverflowException('promotion_report_overflow');
-                foreach ($add as $k=>$v) $result[$k]+=$v;
+                achbotServiceConversionAdd($result,$add);
                 $customers[(string)$row['userid']]=true;
             } catch (DomainException|JsonException|InvalidArgumentException|RuntimeException $error) {
                 // Preserve corrupt evidence separately, never attribute it to

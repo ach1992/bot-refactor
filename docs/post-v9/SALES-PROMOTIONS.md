@@ -2,8 +2,8 @@
 
 The current source extends the existing discount and Wallet-first contracts
 ([product specification](../PROJECT-SPEC.md), #252 and #236). Use the
-administrative hub «تخفیف‌ها و کمپین‌های فروش» with coupons, campaigns,
-customer groups, reports and saved drafts. Campaign, advanced coupon and
+administrative hub «فروش و بازاریابی» with coupons, campaigns, customer groups, advertising,
+reports and saved drafts. Campaign, advanced coupon and
 group editors persist their working definitions in promotion_admin_drafts,
 bound to the current authorized actor and actual user row. Telegram stores
 only navigation and the draft identity/revision. Leaving the editor or
@@ -153,6 +153,53 @@ gain retrospective marketing classification. An unconfirmed legacy draft
 requires the new purpose-bound preview before any admission.
 
 
+## Scheduled and conditional advertising
+
+Marketing draft delivery mode and optional tracking windows are durable.
+Open advertising from the unified hub; the draft list allows resuming
+configuration without dispatch. Immediate delivery uses the original
+confirmation and frozen audience. Scheduled or condition-based activation
+requires its own exact preview and confirmation. The approved source
+becomes a non-sendable template, and each occurrence becomes an ordinary
+broadcast job with a unique (automation, occurrence) identity. No second
+queue or separate sender exists. Preview never sends customer messages.
+
+Dates are Gregorian with Tehran local time converted to UTC. A scheduled
+rule supports once or repeating with a positive configurable interval and
+configurable grace (the editor defaults to 24 hours for repetition and
+five minutes of grace). Recovery admits at most the latest due occurrence
+within grace, not a backlog of missed occurrences. A condition rule uses
+the saved audience predicate, observed eligibility episodes, and an optional
+cooldown; zero means once per observed continuous episode. Unknown evidence
+does not establish a new eligible episode. The rule cursor, recipient freeze,
+and episode checkpoints commit together; concurrent workers cannot admit a
+duplicate occurrence. Pause prevents future occurrences, not work already
+admitted. Resume requires a new review if the policy/actor has changed,
+without resetting the rule identity or its prior occurrence/member history.
+Each admission verifies current actor identity, operations permission,
+definition revision and marketing preference; dispatch also rechecks the
+recipient and the original approving actor. This is Cron-observed eligibility,
+not a continuous real-time detector.
+
+### Optional tracked purchase entry
+
+Supported text/photo advertising can include a recipient-specific opaque
+purchase link, with configurable entry validity and attribution windows
+(default seven days each; tracking is off until explicitly enabled).
+Forwarded messages and untracked sends have no measurable conversion rate.
+Only an exact positive ACK for the actual recipient atomically records
+the token hash with accepted delivery evidence. The authenticated private
+entry path checks token, recipient identity, monotonic Telegram message
+and event time, and expiry; it does not grant a purchase entitlement.
+The first original checkout admission seals at most one advertising
+association, selected from the most recent valid touch. Subsequent
+funding, retries, late settlement and refunds retain that association;
+unrelated later operations do not inherit an expired touch. Reports
+separate accepted delivery, verified entry, admitted/funded/completed
+orders, paid and zero orders, refunds and net value. Rates have explicit
+denominators; unknown/unmeasurable is not zero. Attribution is observational,
+not proof of causation.
+
 ## Explicit history storage management
 
 Advertising history offers Smart (recommended) and Deep cleanup of an
@@ -177,11 +224,11 @@ uncommitted batch; permission revocation stops remaining work and allows
 a fresh authorized preview. The request history preserves actor, UTC
 timestamps, mode, planned and removed row counts and terminal state.
 Reports read the sealed summary rather than recount compacted rows.
-The pending automation and advertising-attribution implementation must
-extend the actual dependency checks for its retention windows, episode
-dedupe and original conversion evidence before the full v0.13.0 package
-is accepted. Do not enable compaction that would erase still-required
-tracked or automated dispatch evidence. No automatic history deletion
+Automation episode/member checkpoints and verified advertising entry and
+original operation associations live independently of removable recipient
+and message rows. Cleanup verifies the tracked ACK count against the
+retained entry evidence and refuses inconsistent dispatches. Neither mode
+deletes that evidence, including for late funding or refunds. No automatic history deletion
 or physical file rebuild is part of the feature.
 
 ## Reports and operational boundaries

@@ -8,6 +8,7 @@ require_once __DIR__ . '/../../messages/loader.php'; // ACHBOT_TEXT_CATALOG
 require_once __DIR__ . '/../Telegram/Response.php';
 
 require_once __DIR__.'/../Broadcast/Storage.php';
+require_once __DIR__.'/../Broadcast/Automation.php';
 
 function achbotBroadcastSend(mysqli $connection,string $botUsername,int $primary): void {
     $batchLimit=400;
@@ -18,7 +19,16 @@ function achbotBroadcastSend(mysqli $connection,string $botUsername,int $primary
     $sendId=0;
     $offset=0;
     $delay=0;
-    $claimed=false;
+    $claimed=false;$automationFailed=false;
+    try {
+        // Admission only; the ordinary queue below remains the sole sender.
+        // A bounded slice yields to existing manual and other Cron work.
+        $until=hrtime(true)+3_000_000_000;
+        while (hrtime(true)<$until && achbotAutomationSlice($connection,$primary,time())) {}
+    } catch (Throwable $e) {
+        $automationFailed=true;
+        error_log('achbot_automation_worker_deferred class='.get_class($e).' code='.(int)$e->getCode());
+    }
     try {
         achbotBroadcastRecoverInterrupted($connection);
         $info=achbotJobTake($connection,'send_list');
@@ -42,7 +52,8 @@ function achbotBroadcastSend(mysqli $connection,string $botUsername,int $primary
             'url'=>"https://t.me/$botUsername?start=mainMenu"]]];
         if (($info['delivery_purpose']??null)==='marketing')
             $buttons[]=[['text'=>achbotMessage('customer_marketing.unsubscribe'),'callback_data'=>'mkoff']];
-        $keys=json_encode(['inline_keyboard'=>$buttons]);
+        $tracking=achbotAdWindows($info);
+        $keys=json_encode(['inline_keyboard'=>$buttons],JSON_THROW_ON_ERROR);
         $usersList=achbotBroadcastJobRecipients($connection,$info,$offset,$batchLimit);
 
         if ($usersList->num_rows===0) {
@@ -98,10 +109,17 @@ function achbotBroadcastSend(mysqli $connection,string $botUsername,int $primary
 
             // Exceptions, rejections and missing ACKs are per-recipient
             // outcomes, not reasons to discard or restart the whole batch.
-            $sendRes=null;
+            $sendRes=null;$adToken=null;$recipientKeys=$keys;
+            if ($tracking!==null) {
+                $adToken=bin2hex(random_bytes(16));
+                $adButtons=$buttons;
+                array_unshift($adButtons,[['text'=>achbotMessage('customer_marketing.ad_cta'),
+                    'url'=>"https://t.me/$botUsername?start=buy_ad_$adToken"]]);
+                $recipientKeys=json_encode(['inline_keyboard'=>$adButtons],JSON_THROW_ON_ERROR);
+            }
             try {
                 if ($type==='text') {
-                    $sendRes = sendMessage($text, $keys, 'HTML', $user['userid']);
+                    $sendRes = sendMessage($text, $recipientKeys, 'HTML', $user['userid']);
                 } elseif ($type==='forwardall') {
                     $sendRes=forwardmessage($user['userid'],$chat_id,$message_id);
                 } else {
@@ -111,7 +129,7 @@ function achbotBroadcastSend(mysqli $connection,string $botUsername,int $primary
                     };
                     $sendRes=bot('send'.ucfirst($media),[
                         'chat_id'=>$user['userid'],$media=>$file_id,'caption'=>$text,
-                        'parse_mode'=>'HTML','reply_markup'=>$keys
+                        'parse_mode'=>'HTML','reply_markup'=>$recipientKeys
                     ]);
                 }
             } catch (Throwable $error) {
@@ -148,7 +166,9 @@ function achbotBroadcastSend(mysqli $connection,string $botUsername,int $primary
                 $sentMsgId=$outcome['ack']['message_id'];
                 $recorded=false;
                 try {
-                    achbotBroadcastResolveRecipient($connection,$sendId,$next,$uid,'acknowledged',null,$sentMsgId);
+                    $ackAt=$sendRes->result->date??null;$now=time();
+                    if (!is_int($ackAt) || $ackAt<=0 || $ackAt>$now) $ackAt=$now;
+                    achbotBroadcastResolveRecipient($connection,$sendId,$next,$uid,'acknowledged',null,$sentMsgId,adToken:$adToken,ackAt:$ackAt);
                     $recorded=true;
                 } catch (Throwable $error) {
                     // Keep the actual accepted message ID in private
@@ -190,6 +210,7 @@ function achbotBroadcastSend(mysqli $connection,string $botUsername,int $primary
         throw new RuntimeException('broadcast_worker_deferred',(int)$error->getCode());
     } finally {
         if ($claimed) achbotJobPause($connection,'send_list','broadcast',$sendId,$offset,$delay);
+        if ($automationFailed) throw new RuntimeException('automation_worker_deferred');
     }
 }
 

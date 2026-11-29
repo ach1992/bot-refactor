@@ -1,0 +1,68 @@
+<?php
+declare(strict_types=1);
+if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
+
+/** Both benefit-rule and advertising attribution reports read the same
+ * original service, ledger and durable delivery facts. No receipt amounts
+ * or marketing metadata are a second financial authority. SQL aliases
+ * o,d,f belong to these source-owned reporting queries. */
+function achbotServiceConversionColumns(): string {
+    return "o.*,
+        d.id AS debit_id,d.source_kind AS debit_kind,d.source_ref AS debit_ref,d.leg AS debit_leg,
+        d.user_row_id AS debit_owner,d.userid AS debit_uid,d.delta_toman AS debit_delta,
+        f.id AS refund_id,f.source_kind AS refund_kind,f.source_ref AS refund_ref,f.leg AS refund_leg,
+        f.user_row_id AS refund_owner,f.userid AS refund_uid,f.delta_toman AS refund_delta,
+        (SELECT COUNT(*) FROM payment_delivery_intents i WHERE i.service_operation_id=o.id
+            AND i.user_id=o.userid AND i.server_id=o.target_server_id AND SHA2(i.sealed_payload,256)=i.payload_sha256) AS recorded,
+        (SELECT COUNT(*) FROM payment_delivery_intents i WHERE i.service_operation_id=o.id
+            AND i.user_id=o.userid AND i.server_id=o.target_server_id AND SHA2(i.sealed_payload,256)=i.payload_sha256
+            AND i.state='acknowledged' AND i.acknowledged_at IS NOT NULL) AS acknowledged";
+}
+function achbotServiceConversionJoins(): string {
+    return " LEFT JOIN wallet_entries d ON d.id=o.debit_entry_id LEFT JOIN wallet_entries f ON f.id=o.refund_entry_id ";
+}
+function achbotServiceConversionQuote(array $row): array {
+    if (!is_string($row['quote_payload']??null) || !is_string($row['quote_sha256']??null) ||
+        !hash_equals($row['quote_sha256'],hash('sha256',$row['quote_payload'])))
+        throw new DomainException('service_conversion_quote');
+    $quote=json_decode($row['quote_payload'],true,512,JSON_THROW_ON_ERROR);
+    if (!is_array($quote['request']??null)) throw new DomainException('service_conversion_quote');
+    return $quote;
+}
+/** Funding can happen after admission, expiry of a marketing window or
+ * history compaction. A zero original has no artificial money entry. */
+function achbotServiceConversionFacts(array $row,array $quote): array {
+    $req=$quote['request'];$price=(int)$row['price_toman'];
+    if (($req['price']??null)!==$price || !in_array($row['command_kind'],['checkout','automatic_renewal'],true) ||
+        ($req['kind']??null)!==$row['kind'] || !is_int($req['quantity']??null) || $req['quantity']<=0 || $price<0)
+        throw new DomainException('service_conversion_binding');
+    $funded=in_array($row['stage'],['funded','prepared','dispatching','applied','completed'],true) ||
+        $row['resolution_kind']!==null;
+    foreach (['debit','refund'] as $leg) {
+        $ref=$row[$leg.'_entry_id'];
+        if ($ref===null) continue;
+        if (!$funded || $row[$leg.'_id']===null || (string)$row[$leg.'_id']!==(string)$ref ||
+            $row[$leg.'_kind']!=='service_'.$leg || $row[$leg.'_ref']!==(string)$row['id'] ||
+            (int)$row[$leg.'_leg']!==0 || (int)$row[$leg.'_owner']!==(int)$row['user_row_id'] ||
+            (int)$row[$leg.'_uid']!==(int)$row['userid'])
+            throw new DomainException('service_conversion_ledger');
+    }
+    $paid=$funded?$price:0;
+    $refund=(int)($row['refund_delta']??0);
+    if (($funded && $price>0)!==($row['debit_entry_id']!==null) ||
+        (int)($row['debit_delta']??0)!==-$paid || $refund<0 || $refund>$paid ||
+        ($row['refund_entry_id']!==null && ($refund===0 || $row['resolution_kind']!=='refunded')))
+        throw new DomainException('service_conversion_amount');
+    $count=$req['quantity'];$recorded=(int)$row['recorded'];$ack=(int)$row['acknowledged'];
+    if ($recorded<0 || $ack<0 || $recorded>$count || $ack>$recorded || (!$funded && $recorded>0))
+        throw new DomainException('service_conversion_delivery');
+    return ['funded'=>(int)$funded,'completed'=>$row['stage']==='completed'?1:0,
+        'paid_operations'=>$funded && $price>0?1:0,'zero_operations'=>$funded && $price===0?1:0,
+        'recorded'=>$recorded,'acknowledged'=>$ack,'paid'=>$paid,'refunded'=>$refund,'net'=>$paid-$refund];
+}
+function achbotServiceConversionAdd(array &$result,array $add): void {
+    foreach ($add as $k=>$v)
+        if (!isset($result[$k]) || !is_int($v) || $v<0 || $result[$k]>PHP_INT_MAX-$v)
+            throw new OverflowException('service_conversion_overflow');
+    foreach ($add as $k=>$v) $result[$k]+=$v;
+}

@@ -592,6 +592,8 @@ function achbotCheckoutAdmitDraftLocked(mysqli $db,array $pay,?array $attempt,
     require_once __DIR__.'/Discounts.php';
     $facts=achbotDiscountRevalidateLocked($db,$pay,$q);
     $operation=achbotServiceIssueLocked($db,$uid,'checkout',(string)$id,$q);
+    require_once __DIR__.'/../Broadcast/Attribution.php';
+    achbotAdAttributeLocked($db,$operation,$uid,time());
     achbotDiscountHoldLocked($db,$operation,$uid,$facts);
     $s=achbotProviderStatement($db,'UPDATE pays SET checkout_operation_id=? WHERE id=? AND checkout_operation_id IS NULL','ii',[$operation,$id]);
     $n=$s->affected_rows;$s->close();

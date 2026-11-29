@@ -3,6 +3,7 @@
 No production data, network, or legacy checkout engine."""
 import argparse
 import itertools
+import time
 import json
 from pathlib import Path
 import subprocess
@@ -66,6 +67,42 @@ case 'reject_original_fixture':
     $r=achbotCheckoutRejectReceiptLocked($connection,(int)$spec['pay'],(int)$spec['uid'],9001,9001,$spec['hash']);
     $connection->commit();
     $events[]=['reject',$r['state']];break;
+case 'automation_admin':
+    require_once $root.'/src/Presentation/Labels.php';
+    function groupFa($g) {return \AchBot\Presentation\Labels\audience($g);}
+    require_once $root.'/src/Broadcast/AutomationRoutes.php';
+    achbotAutomationHandle($connection,$from_id,9001,$userInfo,$update);break;
+case 'automation_slice':
+    require_once $root.'/src/Broadcast/Automation.php';
+    $events[]=['slice',achbotAutomationSlice($connection,9001,$spec['clock'])];break;
+case 'ad_fixture_ack':
+    require_once $root.'/src/Broadcast/Storage.php';
+    $id=(int)$spec['broadcast'];$uid=(int)$spec['uid'];
+    $row=(int)achbotProviderRow($connection,'SELECT id FROM users WHERE userid=?','i',[$uid])['id'];
+    $job=achbotProviderRow($connection,'SELECT * FROM send_list WHERE id=?','i',[$id]);
+    if (!achbotBroadcastClaimRecipient($connection,$job,(int)$job['offset'],$row,$uid)) throw new RuntimeException('fixture_claim');
+    achbotBroadcastResolveRecipient($connection,$id,$row,$uid,'acknowledged',null,123456,0,$spec['token'],$spec['clock']);
+    $events[]=['ack',true];break;
+case 'ad_fixture_configure':
+    require_once $root.'/src/Broadcast/Storage.php';
+    $id=(int)$spec['broadcast'];
+    $connection->begin_transaction();
+    achbotAdConfigureLocked($connection,9001,9001,$id,$spec['track'],$spec['attribute'],$spec['clock']);
+    $connection->commit();
+    $p=achbotBroadcastPreviewDraft($connection,9001,9001,$id,'marketing');
+    $events[]=['configure',achbotBroadcastConfirmDraft($connection,9001,9001,$id,$p['token'])];break;
+case 'ad_touch':
+    require_once $root.'/src/Broadcast/Attribution.php';
+    $events[]=['touch',achbotAdTouch($connection,$from_id,$spec['token'],$spec['message'],$spec['clock'],$spec['now'])];break;
+case 'ad_report':
+    require_once $root.'/src/Broadcast/AdvertisingReports.php';
+    $events[]=['report',achbotAdReport($connection,$spec['broadcast'])];break;
+case 'ad_cleanup':
+    require_once $root.'/src/Broadcast/HistoryCleanup.php';
+    $p=achbotBroadcastCleanupPreview($connection,9001,9001,2,'j'.$spec['broadcast']);
+    $c=achbotBroadcastCleanupConfirm($connection,9001,9001,2,'j'.$spec['broadcast'],$p['token']);
+    while(achbotBroadcastCleanupSlice($connection,9001,2)) {}
+    $events[]=['cleanup',$p,$c];break;
 case 'promotion_report':
 ''',1)
 
@@ -139,7 +176,7 @@ def main():
             INSERT INTO server_plans(id,catid,server_id,title,days,volume,price,descr,active,date,provider_group_ids)
             VALUES (7,1,2,'Plan',30,2,100,'description',1,'fixture','[1]');""")
         home=admin(callback='promoHome')
-        assert set(buttons(home))=={'discount_codes','promoList_campaign_0','promoList_segment_0','promoList_report_0','promoDrafts_0','managePanel'},home
+        assert set(buttons(home))=={'discount_codes','promoList_campaign_0','promoList_segment_0','promoList_report_0','promoDrafts_0','managePanel','message2All'},home
         assert not any(b.startswith('promoE_') for b in buttons(admin(actor=2003,callback='promoEdit_campaign_0')))
         r=open_edit('segment')
         r=field(r,'title','Target customers')
@@ -588,6 +625,114 @@ def main():
             assert sql(f"SELECT checkout_operation_id IS NULL FROM pays WHERE id={p}")=='1'
             assert sql(f"SELECT wallet FROM users WHERE userid={uid}")=='1000000'
         cases.append('cancelled_custom_draft_exact_cleanup_unknown_ack_and_truthful_replay')
+
+        # Real ad admission and ACK commands; only synthetic Telegram evidence.
+        uid=2030
+        sql(f"INSERT INTO users(userid,name,username,refcode,wallet,date,first_start,marketing_consent,marketing_revision,marketing_changed_at) VALUES ({uid},'Fixture','fixture','0',1000000,'1700000000','sent',1,1,UTC_TIMESTAMP(6))")
+        definition=json.dumps({'kind':'users','ids':[uid]})
+        sql("INSERT INTO customer_segments(title,definition,revision) VALUES ('ad fixture','"+definition+"',REPEAT('a',32))")
+        seg=int(sql("SELECT MAX(id) FROM customer_segments"))
+        sql(f"INSERT INTO send_list(type,title,text,text_html,state,target_group,delivery_purpose) VALUES ('text','ad','ad','ad',0,'seg_{seg}','marketing')")
+        job=int(sql("SELECT MAX(id) FROM send_list"))
+        clock=int(time.time())-3
+        tok='ab'*16
+        assert run('ad_fixture_configure',broadcast=job,track=3600,attribute=5,clock=clock)['events'][0]==['configure','confirmed']
+        sql(f"UPDATE send_list SET state=2 WHERE id={job}")
+        assert run('ad_fixture_ack',broadcast=job,uid=uid,token=tok,clock=clock)['events'][0]==['ack',True]
+        sql(f"UPDATE send_list SET state=3 WHERE id={job}")
+        def touch(actor,token,mid,event,now):
+            return run('ad_touch',actor=actor,token=token,message=mid,clock=event,now=now)['events'][0][1]
+        def report():return run('ad_report',broadcast=job)['events'][0][1]
+        assert not touch(2001,tok,900,clock+1,clock+1)
+        assert not touch(uid,'cd'*16,900,clock+1,clock+1)
+        assert not touch(uid,tok,900,clock-1,clock+1)
+        now=int(time.time())
+        assert touch(uid,tok,901,now,now)
+        assert not touch(uid,tok,901,now,now+1)
+        assert not touch(uid,tok,902,clock+3600,clock+3600)
+        assert report()['unique_entry']==1 and report()['tracked_ack']==1
+        _,pid,h,price=draft(uid)
+        assert run('discount_issue_fixture',actor=uid,pay=pid,hash=h)['events'][0]==['issue','issued']
+        op=int(sql(f"SELECT checkout_operation_id FROM pays WHERE id={pid}"))
+        assert sql(f"SELECT broadcast_id FROM broadcast_ad_attributions WHERE service_operation_id={op}")==str(job)
+        r=report()['conversion'];assert (r['admitted'],r['funded'],r['paid'])==(1,0,0),r
+        assert run('discount_evidence_fixture',actor=uid,pay=pid)['events'][0]==['admit',True]
+        cleanup=run('ad_cleanup',broadcast=job)['events'][0]
+        assert cleanup[1]['tracked_entries']==1 and cleanup[2]['status']=='queued',cleanup
+        assert sql(f"SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id={job}")=='0'
+        assert sql(f"SELECT COUNT(*) FROM bc_messages WHERE broadcast_id={job}")=='0'
+        assert report()['unique_entry']==1 and report()['conversion']['admitted']==1
+        time.sleep(max(0,now+6-time.time()))
+        assert run('settle_fixture',actor=uid,pay=pid)['events'][0][1]['funding']=='funded'
+        r=report()['conversion'];assert (r['admitted'],r['funded'],r['paid'],r['net'],r['unknown'])==(1,1,price,price,0),r
+        rr=run('discount_refund_fixture',operation=op)['events'][0][1]
+        assert rr['status']=='refunded',rr
+        r=report()['conversion'];assert (r['paid'],r['refunded'],r['net'],r['unknown'])==(price,price,0,0),r
+        assert run('settle_fixture',actor=uid,pay=pid)['events'][0][1]['funding']=='funded'
+        assert report()['conversion']==r
+        _,pid,h,_=draft(uid)
+        assert fund(h,uid)[1]['status']=='funded'
+        assert report()['conversion']==r
+        cases.append('ad_ack_actor_replay_expiry_first_admission_deep_cleanup_late_funding_refund')
+
+        # Telegram adapter: actual buttons, persisted config and stale revisions.
+        sql(f"INSERT INTO send_list(type,title,text,text_html,state,target_group,delivery_purpose) VALUES ('text','Automated draft','fixture','fixture',0,'seg_{seg}','marketing')")
+        j=int(sql('SELECT MAX(id) FROM send_list'))
+        run('preview_abandoned_fixture',actor=9001,broadcast=j,callback=f'broadcastPreview_{j}')
+        def auto(**kw):return run('automation_admin',actor=kw.pop('actor',9001),**kw)
+        def cb(r,prefix):return next(b for b in buttons(r) if b.startswith(prefix))
+        r=auto(callback=f'broadcastAutoDraft_{j}')
+        mode=cb(r,'broadcastAutoMode_repeat_')
+        assert not buttons(auto(actor=2003,callback=mode))
+        assert not buttons(auto(callback=mode,unproven_button=True))
+        r=auto(callback=mode)
+        saved=json.loads(sql(f"SELECT automation_draft_config FROM send_list WHERE id={j}"))
+        assert saved['period_seconds']==86400 and saved['start_at']==0,saved
+        assert not any(b.startswith('broadcastAutoPreview_') for b in buttons(r))
+        auto(callback=cb(r,'broadcastAutoInput_date_'))
+        r=auto(text='2026-02-30 19:00')
+        assert json.loads(sql(f"SELECT automation_draft_config FROM send_list WHERE id={j}"))==saved,r
+        r=auto(text='۲۰۳۰-۰۱-۰۱ ۱۸:۳۰')
+        saved=json.loads(sql(f"SELECT automation_draft_config FROM send_list WHERE id={j}"))
+        assert saved['start_at']>0
+        assert cb(r,'broadcastAutoPreview_')
+        auto(callback=mode) # stale old revision
+        assert json.loads(sql(f"SELECT automation_draft_config FROM send_list WHERE id={j}"))==saved
+        r=auto(callback=f'broadcastAutoDraft_{j}')
+        auto(callback=cb(r,'broadcastAutoInput_period_'))
+        r=auto(text='۱۲۰')
+        assert json.loads(sql(f"SELECT automation_draft_config FROM send_list WHERE id={j}"))['period_seconds']==7200
+        r=auto(callback=cb(r,'broadcastAutoTrack_on_'))
+        assert sql(f"SELECT CONCAT(tracking_seconds,':',attribution_seconds) FROM send_list WHERE id={j}")=='604800:604800'
+        r=auto(callback=cb(r,'broadcastAutoPreview_'));old_go=cb(r,'broadcastAutoGo_')
+        r=auto(callback=f'broadcastAutoDraft_{j}')
+        r=auto(callback=cb(r,'broadcastAutoTrack_off_'))
+        auto(callback=old_go)
+        assert sql(f"SELECT COUNT(*) FROM broadcast_automations WHERE template_job_id={j}")=='0'
+        r=auto(callback=f'broadcastAutoDraft_{j}')
+        r=auto(callback=cb(r,'broadcastAutoPreview_'))
+        go=cb(r,'broadcastAutoGo_');r=auto(callback=go)
+        rule=int(sql(f"SELECT id FROM broadcast_automations WHERE template_job_id={j}"))
+        assert sql(f"SELECT state FROM send_list WHERE id={j}")=='5'
+        assert sql(f"SELECT state FROM broadcast_automations WHERE id={rule}")=='active'
+        auto(callback=go)
+        assert sql(f"SELECT COUNT(*) FROM broadcast_automations WHERE template_job_id={j}")=='1'
+        r=auto(callback=cb(r,'broadcastAutoPause_'))
+        assert sql(f"SELECT state FROM broadcast_automations WHERE id={rule}")=='paused'
+        r=auto(callback=cb(r,'broadcastAutoReview_'));resume=cb(r,'broadcastAutoResume_')
+        # Material group edit invalidates the reapproval; same rule can recover.
+        sql(f"UPDATE customer_segments SET revision=REPEAT('d',32) WHERE id={seg}")
+        auto(callback=resume)
+        assert sql(f"SELECT state FROM broadcast_automations WHERE id={rule}")=='paused'
+        r=auto(callback=f'broadcastAutoReview_{rule}');r=auto(callback=cb(r,'broadcastAutoResume_'))
+        assert sql(f"SELECT state FROM broadcast_automations WHERE id={rule}")=='active'
+        assert sql(f"SELECT COUNT(*) FROM send_list WHERE automation_id={rule}")=='0'
+        r=auto(callback=f'broadcastAdReport_{job}_h0')
+        assert 'فروش خالص: 0 تومان' in r['events'][-1][1],r
+        assert 'broadcastHistory_0' in buttons(r),r
+        cases.append('actual_automation_draft_buttons_tehran_input_stale_confirm_pause_review_and_report')
+
+
 
 
     result=dict(status='PASS',complete=True,cases=len(cases),scenarios=cases,external_requests=0,production_mutations=0)
