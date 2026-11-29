@@ -39,11 +39,11 @@
       "after_sha256": "bedd6c8770ff492719e0ea2c6d47a4da9783d478ea562a4319eaae4bc26b7aba"
     },
     "src/Finance/Routes/PromotionAdministration.php": {
-      "reason": "Approved staged promotion editor with reusable navigation and guarded original coupon creator. Guided named financial-report filters share transient renderer and actor/editor CAS; remove raw filter-only send.",
+      "reason": "Approved staged promotion editor with reusable navigation and guarded original coupon creator. Guided named financial-report filters share transient renderer and actor/editor CAS; remove raw filter-only send. Specific retry guidance for invalid input in approved guided editor.",
       "before_count": 0,
-      "after_count": 3,
+      "after_count": 6,
       "before_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-      "after_sha256": "1fe6ce0c53a50cbe7785a975d3afab37d97abdbcb9d440c58b3f42ca6b3fcdf8"
+      "after_sha256": "41e4c3d82d9dc9324649b62e9916c2f44389f23dbf6024f5f513baf85534c602"
     },
     "src/Plans/Intervals.php": {
       "reason": "Owner-approved truthful duplicate-scope error; preserve other notices, keyboard, mode and write/uniqueness behavior.",

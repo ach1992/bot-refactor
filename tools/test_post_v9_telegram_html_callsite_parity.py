@@ -111,7 +111,7 @@ PLAIN = re.compile(r"""\Anull\Z""", re.I)
 # then use --print-audit to propose the new digest for an independent review.
 # A changed count, key order, parsed argument, or literal catalog text fails CI.
 AUDITED = {
-    "src/Finance/Routes/PromotionAdministration.php": (1, "4e3082702c2aaaa2156c5bd9c8d012245c96b240032bda2db18ddcf5fd252d9c"),
+    "src/Finance/Routes/PromotionAdministration.php": (3, "5161a3ac6d889b71125b06c28058ef6789aace42cea63849b7fc93498d32ae93"),
     'src/Finance/Routes/DiscountAdministration.php': (62, '5214f5b0b2321abcc15920222f41589cb19d4831ee31cfc79908266751e1593b'),
     'src/Plans/Intervals.php': (14, 'a1528ab5ee4baf288c267ae862f7eb07e1af565af254313a52d32020d11338c2'),
     'src/Plans/Administration.php': (13, 'ca9721526e4152fd04ddca631db4c92f613a8bf620df73502a28ab41c4060007'),

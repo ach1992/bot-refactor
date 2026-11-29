@@ -73,7 +73,10 @@ function achbotPromotionListView(mysqli $db,string $mode,int $after,?string $sea
     if (!$report) $keys[]=[achbotPromotionButton(achbotMessage('payment.promotions.create'),'promoEdit_'.$mode.'_0')];
     $keys[]=[achbotPromotionButton(achbotMessage('legacy_buttons.back_button'),'promoHome')];
     $title=$segment?achbotMessage('payment.promotions.groups'):($report?achbotMessage('payment.promotions.reports'):achbotMessage('payment.promotions.campaigns'));
-    if ($search!==null) $title.="\n".achbotMessageHtml('payment.promotions.search_results',['query'=>$search]);
+    if ($search!==null) {
+        $fixed=$title."\n".achbotMessageHtml('payment.promotions.search_results',['query'=>'']);
+        $title.="\n".achbotMessageHtml('payment.promotions.search_results',['query'=>achbotPromotionLiteralExcerpt($search,achbotPromotionMessageRoom($fixed))]);
+    }
     return [$title,achbotPromotionKeyboard($keys)];
 }
 function achbotPromotionDetailView(mysqli $db,string $mode,int $id): array {
@@ -539,6 +542,17 @@ try {
 } catch (Throwable $error) {
     if (!($error instanceof DomainException) && !($error instanceof InvalidArgumentException))
         error_log('achbot_promotion_admin_deferred actor='.$promoActor.' class='.get_class($error));
+    if (!$promoCallback && $error instanceof InvalidArgumentException) {
+        switch ($error->getMessage()) {
+            case 'promotion_title':case 'promotion_public_text':
+                $max=$error->getMessage()==='promotion_title' || ($promoEditor['guide']['field']??$promoEditor['field']??null)==='publictitle'?255:4096;
+                sendMessage(achbotMessageHtml('payment.promotions.input_length_error',['max'=>$max]),null,'HTML');return;
+            case 'promotion_datetime':
+                sendMessage(achbotMessage('payment.promotions.input_date_error'),null,'HTML');return;
+            case 'promotion_integer':
+                sendMessage(achbotMessage('payment.promotions.input_number_error'),null,'HTML');return;
+        }
+    }
     if ($promoCallback) alert(achbotMessage('payment.promotions.invalid'),true);
     else sendMessage(achbotMessage('payment.promotions.invalid'),null,'HTML');
     return;

@@ -236,14 +236,14 @@ function achbotPromotionEditorValue(array $d,string $field): string {
     $c=$d['config']??[];
     $all=achbotMessage('payment.promotions.all');
     $none=achbotMessage('payment.promotions.none');
-    $date=static fn($v)=>$v===null?$none:(new DateTimeImmutable('@'.$v))->setTimezone(new DateTimeZone('Asia/Tehran'))->format('Y-m-d H:i');
+    $date=static fn($v)=>$v===null?achbotMessage('payment.promotions.guide_no_expiry'):(new DateTimeImmutable('@'.$v))->setTimezone(new DateTimeZone('Asia/Tehran'))->format('Y-m-d H:i');
     return match($field) {
         'start'=>$d['start']===0?achbotMessage('payment.promotions.guide_now'):$date($d['start']),
         'end'=>$date($d['end']),
         'legacyaudience'=>$d['audience_type']??'all','legacytarget'=>$d['target_type']??'all',
-        'publictitle'=>$c['public_title']??$none,
-        'publicdescription'=>$c['public_description']??$none,
-        'money'=>(string)$d['amount'].($d['type']==='percent'?'%':''),
+        'publictitle'=>$c['public_title']??achbotMessage('payment.promotions.guide_unset'),
+        'publicdescription'=>$c['public_description']??achbotMessage('payment.promotions.guide_unset'),
+        'money'=>(int)$d['amount']===0?achbotMessage('payment.promotions.guide_no_discount'):(string)$d['amount'].($d['type']==='percent'?'%':''),
         'routes'=>implode(', ',$c['routes']),
         'stack'=>$c['stack']?achbotMessage('payment.promotions.yes'):achbotMessage('payment.promotions.no'),
         'servers','plans','categories'=>isset($c['scope'][$field])?implode(', ',$c['scope'][$field]):$all,
@@ -252,7 +252,8 @@ function achbotPromotionEditorValue(array $d,string $field): string {
         'definition'=>achbotPromotionAudienceInputText($d['definition']),
         'volume','days'=>isset($c[$field])?($c[$field]['kind']==='fixed'?'+'.$c[$field]['value']:
             '+'.$c[$field]['numerator'].'/'.$c[$field]['denominator'].' × base').
-            (isset($c[$field]['cap'])?' / cap='.$c[$field]['cap']:''):$none,
+            (isset($c[$field]['cap'])?' / cap='.$c[$field]['cap']:''):achbotMessage('payment.promotions.guide_no_gift'),
+        'cap'=>(int)$d['cap']===0?achbotMessage('payment.promotions.guide_no_cap'):(string)$d['cap'],
         'remaining','limit'=>$d[$field]===-1?$none:(string)$d[$field],
         default=>(string)($d[$field]??'')
     };
@@ -261,7 +262,17 @@ function achbotPromotionEditorValue(array $d,string $field): string {
  * editable separately, including definitions too large for a button label. */
 function achbotPromotionEditorLabel(string $s,int $length=55): string {
     $s=preg_replace('/\s+/u',' ',trim($s))??'';
+    return achbotPromotionLiteralExcerpt($s,$length);
+}
+/** Fit a literal display value only, before HTML escaping. Stored values,
+ * search predicates and approval revisions always keep the original text. */
+function achbotPromotionLiteralExcerpt(string $s,int $length): string {
+    if ($length<=0) return '';
     return mb_strlen($s)>$length?mb_substr($s,0,$length-1).'…':$s;
+}
+function achbotPromotionMessageRoom(string $fixedHtml): int {
+    // Bot API text limit applies after HTML entity parsing.
+    return max(0,4096-mb_strlen(html_entity_decode(strip_tags($fixedHtml),ENT_QUOTES|ENT_HTML5,'UTF-8')));
 }
 function achbotPromotionKeyboard(array $rows): string {
     return json_encode(['inline_keyboard'=>$rows],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);

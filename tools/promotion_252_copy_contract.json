@@ -1760,6 +1760,27 @@
           "saving"
         ]
       }
+    },
+    "payment.promotions.guide_unset": {
+      "before": null,
+      "after": "تنظیم نشده"
+    },
+    "payment.promotions.input_date_error": {
+      "before": null,
+      "after": "⚠️ تاریخ یا ساعت معتبر نیست. تاریخ میلادی به وقت تهران را مانند 2026-12-01 09:00 دوباره وارد کنید."
+    },
+    "payment.promotions.input_length_error": {
+      "before": null,
+      "after": {
+        "text": "⚠️ متن معتبر وارد کنید؛ حداکثر {max} کاراکتر. مقدار قبلی حفظ شده است.",
+        "parameters": [
+          "max"
+        ]
+      }
+    },
+    "payment.promotions.input_number_error": {
+      "before": null,
+      "after": "⚠️ عدد واردشده معتبر یا در محدودهٔ مجاز نیست. مقدار صحیح را دوباره وارد کنید."
     }
   }
 }

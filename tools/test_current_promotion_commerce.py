@@ -2,6 +2,8 @@
 """Real current Telegram admin/checkout routes, DB and financial journal.
 No production data, network, or legacy checkout engine."""
 import argparse
+import html
+import re
 import itertools
 import time
 import json
@@ -279,6 +281,38 @@ def main():
         home=admin(callback='promoHome')
         assert set(buttons(home))=={'discount_codes','promoList_campaign_0','promoList_segment_0','promoList_report_0','promoDrafts_0','managePanel','message2All'},home
         assert not any(b.startswith('promoE_') for b in buttons(admin(actor=2003,callback='promoEdit_campaign_0')))
+        # A valid maximum-length public value must remain editable; only its
+        # display excerpt is shortened. Search keeps the original predicate.
+        def body(r):
+            return next(e[1] for e in reversed(r['events']) if e[0] in ('send','edit'))
+        def visible(r):
+            return html.unescape(re.sub(r'<[^>]*>','',body(r)))
+        r=open_edit('campaign')
+        assert 'بدون هدیه' in visible(r) and 'بدون پایان' in visible(r) and 'تنظیم نشده' in visible(r),r
+        long=('توضیحات <ویژه> & بستهٔ اینترنت پاییزی. '*200)[:4096]
+        r=field(r,'publicdescription',long)
+        r,target=guide_open(r,'publicdescription');r=admin(callback=target)
+        assert len(visible(r))==4096 and visible(r).endswith('…') and '&lt;ویژه&gt;' in body(r),r
+        nav=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))
+        key=nav['draft_key']
+        def stored():
+            return json.loads(sql(f"SELECT payload FROM promotion_admin_drafts WHERE draft_key='{key}'"))
+        assert stored()['config']['public_description']==long
+        r=guide(r,'choose_text')
+        r=admin(text='x'*4097)
+        assert '4096' in visible(r) and 'مقدار قبلی حفظ شده است' in visible(r),r
+        assert stored()['config']['public_description']==long
+        r=admin(text='توضیحات اصلاح‌شده')
+        assert stored()['config']['public_description']=='توضیحات اصلاح‌شده'
+        r=guide_home(r);r=admin(callback=next_button(r,'discard'))
+        r=admin(callback=next(b for b in buttons(r) if b.startswith('promoD_')))
+        assert sql(f"SELECT state FROM promotion_admin_drafts WHERE draft_key='{key}'")=='discarded'
+        r=admin(callback='promoSearch_campaign')
+        r=admin(text=long)
+        assert len(visible(r))==4096 and visible(r).endswith('…') and '&lt;ویژه&gt;' in body(r),r
+        assert json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['draft']['query']==long
+        admin(callback='promoHome')
+        cases.append('actual_guided_long_text_and_search_display_budget_exact_storage_error_retry')
         r=open_edit('segment')
         r=field(r,'title','Target customers')
         r=field(r,'definition','ANY\nusers 2001,2002\nwallet >= 2000000\nEND')
