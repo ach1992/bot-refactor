@@ -25,6 +25,7 @@ def statements() -> list[str]:
         return "ALTER TABLE `"+table_name+"` "+", ".join(clauses)+";"
     return [
         table("customer_segments"),
+        table("promotion_admin_drafts"),
         additions("discounts",["rule_mode","title","rule_config","starts_at","ends_at","priority","enabled_at","ended_at",
             "idx_discount_mode_active","ck_discount_mode","ck_discount_rule_config","ck_discount_schedule"]),
         additions("send_list",["audience_snapshot","audience_frozen_at","confirmed_by","delivery_purpose","history_summary","ck_broadcast_delivery_purpose","ck_broadcast_history_summary",

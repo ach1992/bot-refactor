@@ -239,7 +239,18 @@ def main():
             [['standard','custom','renew','auto_renew'],{'kind':'fixed','value':1},{'kind':'fixed','value':1}],
             [['volume'],None,{'kind':'fixed','value':1}],
             [['day'],{'kind':'fixed','value':1},None],
-            [['volume','day'],None,None]])==[True,'promotion_route_dimension_unavailable','promotion_route_dimension_unavailable',True,['standard','custom','renew','auto_renew','volume','day']]
+            [['volume'],None,{'kind':'ratio','numerator':1,'denominator':2}],
+            [['day'],{'kind':'ratio','numerator':1,'denominator':2},None],
+            [['volume','day'],None,None]])==[True,True,True,'promotion_route_dimension_unavailable','promotion_route_dimension_unavailable',True,['standard','custom','renew','auto_renew','volume','day']]
+        cross=run('benefits',cases=[
+            [{'kind':'ADD_TIME','price':100,'days':7,'volume':0},{'volume':{'kind':'fixed','value':3}},365,1000],
+            [{'kind':'ADD_VOLUME','price':100,'days':0,'volume':7},{'days':{'kind':'fixed','value':3}},365,1000],
+            [{'kind':'ADD_TIME','price':100,'days':7,'volume':0},{'volume':{'kind':'ratio','numerator':1,'denominator':2}},365,1000]])
+        assert cross==[
+            {'price':100,'days':7,'volume':3,'saving':0,'bonus_days':0,'bonus_volume':3},
+            {'price':100,'days':3,'volume':7,'saving':0,'bonus_days':3,'bonus_volume':0},
+            'promotion_unlimited_or_absent_dimension'],cross
+        cases.append('fixed_cross_addon_arithmetic_without_ratio_on_absent_dimension')
         cases.extend(['combined_money_volume_days_exact_and_per_item','explicit_caps_zero_unlimited_and_real_native_bound',
             'authoritative_commercial_routes_and_native_dimension_matrix'])
     result={'status':'PASS','complete':True,'cases':len(cases),'scenarios':cases,

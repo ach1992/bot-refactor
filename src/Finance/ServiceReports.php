@@ -192,7 +192,9 @@ function achbotServiceReportContext(array $op,array $quote,array $funding,string
             'days'=>number_format($q['days'])]),
         'ADD_TIME'=>achbotMessageHtml('operational_reports.service_added_days',['days'=>$q['days']]),
         'ADD_VOLUME'=>achbotMessageHtml('operational_reports.service_added_volume',['volume'=>$q['volume']])
-    }.achbotServiceReportDiscountFacts($quote,$discountStates);
+    }.($kind==='ADD_TIME' && $q['volume']>0?"\n".achbotMessageHtml('operational_reports.service_added_volume',['volume'=>$q['volume']]):'')
+    .($kind==='ADD_VOLUME' && $q['days']>0?"\n".achbotMessageHtml('operational_reports.service_added_days',['days'=>$q['days']]):'')
+    .achbotServiceReportDiscountFacts($quote,$discountStates);
 }
 function achbotServiceStageFundingReportLocked(mysqli $db,array $op,array $quote,?array $receipt): void {
     $funding=achbotServiceReportFundingLocked($db,$op,$quote);

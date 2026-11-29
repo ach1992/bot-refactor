@@ -13,6 +13,7 @@ set_error_handler(static function($n,$text) {
 });
 define('ACHBOT_PG_TEST_LOOPBACK',true);
 require_once dirname(__DIR__).'/src/Panel/PasarGuard.php';
+require_once dirname(__DIR__).'/src/Panel/ProviderRuntime.php';
 $events=[];
 function probeSave(string $path,array $state): void {
     $tmp=$path.'.next';
@@ -55,6 +56,30 @@ try {
     foreach (['disabled','active'] as $status) {
         $state['phase']='status_'.$status.'_intent';probeSave($argv[2],$state);
         probeResult('status_'.$status,achbotPgModify($panel,$identity,['status'=>$status]));
+    }
+    foreach (['ADD_TIME','ADD_VOLUME'] as $kind) {
+        $status=$kind==='ADD_TIME'?'disabled':'active';
+        probeResult('cross_'.$kind.'_status',achbotPgModify($panel,$identity,['status'=>$status]));
+        $before=probeResult('cross_'.$kind.'_before',achbotPgRead($panel,$identity))['user'];
+        $q=['kind'=>$kind,'days'=>2,'volume'=>3];
+        $op=['kind'=>$kind,'quote_sha256'=>hash('sha256',json_encode($q,JSON_THROW_ON_ERROR))];
+        $intent=achbotPgServiceEditIntent($op,['request'=>$q],$before);
+        if ($intent['changes']!==['data_limit'=>$before['data_limit']+3*1073741824,'expire'=>$before['expire']+2*86400] &&
+            $intent['changes']!==['expire'=>$before['expire']+2*86400,'data_limit'=>$before['data_limit']+3*1073741824])
+            throw new RuntimeException('probe_combined_intent_mismatch');
+        $state['phase']='cross_'.$kind.'_intent';$state['intent']=$intent;probeSave($argv[2],$state);
+        $actual=probeResult('cross_'.$kind.'_combined_write',achbotPgModify($panel,$identity,
+            $intent['changes'],$before['group_ids'],null,achbotPgServiceEditExpectedNative($before,$q)))['user'];
+        $read=probeResult('cross_'.$kind.'_independent_readback',achbotPgRead($panel,$identity))['user'];
+        foreach ([$actual,$read] as $u) {
+            if (achbotPgServiceEditEntitlement($u,$q)!==$intent['target'] ||
+                $u['group_ids']!==$before['group_ids'] || $u['used_traffic']!==$before['used_traffic'])
+                throw new RuntimeException('probe_combined_entitlement_mismatch');
+        }
+        $events[]=['phase'=>'cross_'.$kind.'_verified','success'=>true,
+            'both_dimensions_verified'=>true,'disabled_preserved'=>$status==='disabled',
+            'groups_and_usage_preserved'=>true,'independent_target_readback'=>true];
+        unset($state['intent']);$state['phase']='cross_'.$kind.'_verified';probeSave($argv[2],$state);
     }
     foreach (['reset'=>'achbotPgReset','revoke_proxy_identity'=>'achbotPgRevoke'] as $phase=>$fn) {
         $state['phase']=$phase.'_intent';probeSave($argv[2],$state);

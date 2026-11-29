@@ -35,8 +35,8 @@ function achbotServiceQuoteRequest(array $r): array {
             $q['days']===0 || $q['volume']===0 || ($variant==='custom' && $q['quantity']!==1))) ||
         ($kind==='RENEW' && ($q['plan_id']===0 || $q['days']===0 ||
             $q['order_id']===0)) ||
-        ($kind==='ADD_VOLUME' && ($q['order_id']===0 || $q['days']!==0 || $q['volume']===0)) ||
-        ($kind==='ADD_TIME' && ($q['order_id']===0 || $q['days']===0 || $q['volume']!==0)))
+        ($kind==='ADD_VOLUME' && ($q['order_id']===0 || $q['volume']===0)) ||
+        ($kind==='ADD_TIME' && ($q['order_id']===0 || $q['days']===0)))
         throw new InvalidArgumentException('service_quote_dimensions');
     $q['remark']=$r['remark']??'';
     $q['uuid']=$r['uuid']??'';
@@ -51,6 +51,14 @@ function achbotServiceQuoteRequest(array $r): array {
     // policy inputs here. Never reprice from the mutable menu during funding.
     $q['policy']=$r['policy']??[];
     if (!is_array($q['policy'])) throw new InvalidArgumentException('service_quote_policy');
+    if (in_array($kind,['ADD_TIME','ADD_VOLUME'],true) && $q['days']>0 && $q['volume']>0) {
+        require_once __DIR__.'/../Finance/PromotionRules.php';
+        $original=achbotPromotionOriginalQuoteUnits($q);
+        if (($kind==='ADD_TIME' && ($original['volume']!==0 || $original['days']<=0)) ||
+            ($kind==='ADD_VOLUME' && ($original['days']!==0 || $original['volume']<=0)))
+            throw new InvalidArgumentException('service_quote_dimensions');
+        achbotPromotionRequireCrossAddon($q,$q);
+    }
     return $q;
 }
 

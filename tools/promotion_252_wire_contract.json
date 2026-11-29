@@ -9,7 +9,8 @@
     "src/Finance/PromotionReports.php",
     "src/Finance/PromotionRules.php",
     "src/Customers/MarketingPreference.php",
-    "src/Broadcast/HistoryCleanup.php"
+    "src/Broadcast/HistoryCleanup.php",
+    "src/Finance/PromotionDrafts.php"
   ],
   "added_with_direct_send": [
     "src/Finance/Routes/PromotionAdministration.php",
@@ -32,7 +33,7 @@
       "after_sha256": "bedd6c8770ff492719e0ea2c6d47a4da9783d478ea562a4319eaae4bc26b7aba"
     },
     "src/Finance/Routes/PromotionAdministration.php": {
-      "reason": "Approved promotion hub, field editing, preview, state and filtered report routes; private operator responses through existing conversation/send contract.",
+      "reason": "Owner-approved promotion hub, durable draft navigation, explicit revision-bound preview/application and state/report routes; private operator responses through existing conversation/send contract.",
       "before_count": 0,
       "after_count": 4,
       "before_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",

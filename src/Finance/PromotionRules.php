@@ -153,8 +153,10 @@ function achbotPromotionEvaluateLocked(mysqli $db,array $rule,int $uid,array $q,
 function achbotPromotionEligibleFact(array $rule,array $terms,array $config,string $route,array $q,array $segments,?string &$reason=null): ?array {
     $mode=$rule['rule_mode']??'coupon';
     $effects=achbotPromotionEffects($terms,$config);
-    try {$benefits=achbotPromotionBenefits($q,$effects,achbotServiceDaysMax(),achbotServiceVolumeMax());}
-    catch (DomainException $e) {$reason='discount_not_for_service';return null;}
+    try {
+        $benefits=achbotPromotionBenefits($q,$effects,achbotServiceDaysMax(),achbotServiceVolumeMax());
+        achbotPromotionRequireCrossAddon($q,$benefits,time());
+    } catch (DomainException $e) {$reason='discount_not_for_service';return null;}
     if ($benefits['saving']===0 && $benefits['bonus_days']===0 && $benefits['bonus_volume']===0) return null;
     $fact=['id'=>(int)$rule['id'],'base'=>$q['price'],'saving'=>$benefits['saving'],'terms'=>$terms];
     // Keep the exact shape of previously issued monetary-only coupon facts.
@@ -265,6 +267,28 @@ function achbotPromotionCouponBase(array $context,int $final): int {
 function achbotPromotionCanStack(array $campaign,array $couponTerms): bool {
     return ($campaign['terms']['config']['stack']??false)===true && ($couponTerms['config']['stack']??false)===true;
 }
+/** A paid add-on with two positive dimensions needs an authenticated
+ * finite Native observation from its original scoped quote. The observation
+ * proves offer eligibility, not eventual application; the physical worker
+ * independently computes and verifies both absolute targets before/after PUT.
+ * Older single-dimensional drafts need no new observation. */
+function achbotPromotionRequireCrossAddon(array $q,array $units,?int $now=null): void {
+    if (!in_array($q['kind']??null,['ADD_TIME','ADD_VOLUME'],true) ||
+        $units['days']===0 || $units['volume']===0) return;
+    $scope=$q['policy']['addon_scope']??null;
+    $native=$scope['native_entitlement']??null;
+    if (($scope['provider']??null)!=='pasarguard' || !is_array($native) ||
+        !is_int($native['observed_at']??null) || $native['observed_at']<=0 ||
+        !is_int($native['expire']??null) || $native['expire']<=0 ||
+        !is_int($native['quota']??null) || $native['quota']<=0)
+        throw new DomainException('promotion_cross_addon_native_unavailable');
+    $now=$now??$native['observed_at'];
+    if (($q['kind']==='ADD_VOLUME' && $native['expire']<=$now) ||
+        $units['days']>achbotServiceDaysMax(max($now,$native['expire'])) ||
+        $units['volume']>intdiv(PHP_INT_MAX-$native['quota'],1073741824))
+        throw new DomainException('promotion_cross_addon_native_unavailable');
+}
+
 /** Project effective units from the actual original purchase, never a
  * previous coupon's effective amount. All unit facts use the original
  * purchase dimensions; monetary stages remain independent. */
@@ -274,6 +298,7 @@ function achbotPromotionApplyQuoteUnits(array $q): array {
     if ($units['has_unit_facts'] && ($units['days']>achbotServiceDaysMax() ||
         $units['volume']>achbotServiceVolumeMax()))
         throw new DomainException('promotion_combined_units_invalid');
+    achbotPromotionRequireCrossAddon($q,$units,time());
     $q['days']=$units['days'];$q['volume']=$units['volume'];
     return $q;
 }
@@ -343,6 +368,9 @@ function achbotPromotionDraftBase(array $pay,array $context): array {
         'custom'=>(int)$pay['volume'],'volume'=>achbotPinnedAddonUnits($pay),default=>0
     };
     if (!is_int($days) || !is_int($volume)) throw new DomainException('promotion_base_units_changed');
-    return ['kind'=>$kind,'variant'=>$kind==='BUY'?$mode:'managed','price'=>(int)$pay['price'],
+    $q=['kind'=>$kind,'variant'=>$kind==='BUY'?$mode:'managed','price'=>(int)$pay['price'],
         'server_id'=>(int)$pay['server_id'],'plan_id'=>(int)$pay['plan_id'],'days'=>$days,'volume'=>$volume];
+    if (in_array($kind,['ADD_TIME','ADD_VOLUME'],true) && is_string($pay['addon_scope_snapshot']??null))
+        $q['policy']['addon_scope']=json_decode($pay['addon_scope_snapshot'],true,32,JSON_THROW_ON_ERROR);
+    return $q;
 }

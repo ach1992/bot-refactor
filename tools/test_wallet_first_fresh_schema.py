@@ -333,6 +333,7 @@ def main():
         assert sql(upgrade,"SELECT COUNT(*) FROM users WHERE marketing_consent IS NULL AND marketing_revision=0 AND marketing_changed_at IS NULL")=='1'
         assert sql(upgrade,"SELECT COUNT(*) FROM send_list WHERE delivery_purpose IS NULL")=='3'
         assert sql(upgrade,"SELECT COUNT(*) FROM customer_segments")=='0'
+        assert sql(upgrade,"SELECT COUNT(*) FROM promotion_admin_drafts")=='0'
         assert sql(upgrade,"SELECT COUNT(*) FROM broadcast_recipients")=='0'
         assert sql(upgrade,"SELECT COUNT(*) FROM broadcast_history_cleanup")=='0'
         assert sql(upgrade,"SELECT COUNT(*) FROM send_list WHERE history_summary IS NULL")=='3'

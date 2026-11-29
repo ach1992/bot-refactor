@@ -478,6 +478,8 @@ return [
         'extensions.message.d5b6a4e6e7' => ['text' => '✅ حجم <b>{volume}</b> گیگ به حجم اشتراک <code>{remark}</code> اضافه شد.', 'parameters' => ['volume', 'remark']],
         // extensions.alert
         'extensions.message.2d27ba4eea' => ['text' => '✅ حجم {volume} گیگ به حجم اشتراک شما اضافه شد.', 'parameters' => ['volume']],
+        'extensions.cross_bonus_volume' => ['text' => '🎁 حجم هدیه: {volume} گیگابایت', 'parameters' => ['volume']],
+        'extensions.cross_bonus_days' => ['text' => '🎁 زمان هدیه: {days} روز', 'parameters' => ['days']],
         // extensions.button
         // renewal_checkout.button
         'renewal_checkout.button.faa57a99b5' => '✅ تأیید تمدید',

@@ -267,6 +267,7 @@ function achbotPromotionEditorView(array $e): array {
     }
     $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.preview'),$prefix.'preview'),
         achbotPromotionButton(achbotMessage('payment.promotions.save'),$prefix.'save')];
+    $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.draft_discard'),$prefix.'discard')];
     $rows[]=[achbotPromotionButton(achbotMessage('legacy_buttons.back_button'),'promoHome')];
     return [achbotMessage('payment.promotions.editor'),achbotPromotionKeyboard($rows)];
 }
@@ -331,7 +332,8 @@ function achbotPromotionSample(mysqli $db,array $row,array $config,int $now): st
     // actual order. A labelled arithmetic example must never masquerade
     // as an applicable catalogue price or a provider grant guarantee.
     $route=$config['routes'][0];
-    $base=['price'=>max(100000,$terms['min']),'days'=>$route==='volume'?0:30,'volume'=>$route==='day'?0:10];
+    $base=['kind'=>match($route){'volume'=>'ADD_VOLUME','day'=>'ADD_TIME',default=>'BUY'},
+        'price'=>max(100000,$terms['min']),'days'=>$route==='volume'?0:30,'volume'=>$route==='day'?0:10];
     try {$v=achbotPromotionBenefits($base,$effects,achbotServiceDaysMax(),achbotServiceVolumeMax());}
     catch (DomainException $e) {return achbotMessage('payment.promotions.sample_unavailable');}
     return achbotMessageHtml('payment.promotions.sample',[

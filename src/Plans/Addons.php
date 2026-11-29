@@ -277,13 +277,16 @@ function achbotAddonQuote(array $order,array $context,string $kind,array $offer,
     if ($finalPrice<0 || $finalPrice>2147483647 ||
         $context['server_id']!==(int)$order['server_id'] ||
         $context['order_id']!==(int)$order['id']) throw new RuntimeException('addon_quote_invalid');
-    return json_encode(['version'=>1,'kind'=>$kind,'offer_id'=>$offer['id'],
+    $snapshot=['version'=>1,'kind'=>$kind,'offer_id'=>$offer['id'],
         'order_id'=>(int)$order['id'],'server_id'=>$context['server_id'],
         'provider'=>$context['provider'],'remark'=>$context['remark'],
         'native_identity'=>$context['identity'],'native_groups'=>$context['groups'],
         'scope_hash'=>$offer['scope_hash'],'units'=>$offer['volume'],
-        'base_price'=>$offer['price'],'final_price'=>$finalPrice],
-        JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+        'base_price'=>$offer['price'],'final_price'=>$finalPrice];
+    $native=$context['observation']??null;
+    if (is_array($native) && ($native['verified']??false)===true)
+        $snapshot['native_entitlement']=['expire'=>$native['expire'],'quota'=>$native['quota'],'observed_at'=>time()];
+    return json_encode($snapshot,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
 }
 /** Local quote and catalog checks: no provider HTTP; safe inside a locked SQL claim. */
 function achbotAddonCurrentLocked(mysqli $db,array $pay,array $order,bool $matchBasePrice=false,?int &$currentBasePrice=null): bool {

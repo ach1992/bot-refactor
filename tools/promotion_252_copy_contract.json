@@ -255,7 +255,7 @@
     },
     "payment.promotions.input_routes": {
       "before": null,
-      "after": "یک یا چند مسیر را با فاصله انتخاب کنید:\nstandard = خرید آماده\ncustom = خرید سفارشی\nrenew = تمدید دستی\nvolume = افزایش حجم\nday = افزایش زمان\nauto_renew = تمدید خودکار (فقط کمپین)\nall = همه مسیرهای مجاز. هدیه حجم برای افزایش زمان و هدیه زمان برای افزایش حجم مجاز نیست."
+      "after": "یک یا چند مسیر را با فاصله انتخاب کنید:\nstandard = خرید آماده\ncustom = خرید سفارشی\nrenew = تمدید دستی\nvolume = افزایش حجم\nday = افزایش زمان\nauto_renew = تمدید خودکار (فقط کمپین)\nall = همه مسیرهای مجاز. هدیه بُعد دیگر فقط مقدار ثابت و برای اشتراک سازگار است؛ درصد و ضریب فقط بر مقدار خریداری‌شده اعمال می‌شوند."
     },
     "payment.promotions.input_saved": {
       "before": null,
@@ -423,7 +423,7 @@
     },
     "payment.promotions.save": {
       "before": null,
-      "after": "✅ ذخیره"
+      "after": "💾 ذخیره پیش‌نویس"
     },
     "payment.promotions.saved": {
       "before": null,
@@ -979,6 +979,52 @@
           "title"
         ]
       }
+    },
+    "renewal.extensions.cross_bonus_volume": {
+      "before": null,
+      "after": {
+        "text": "🎁 حجم هدیه: {volume} گیگابایت",
+        "parameters": [
+          "volume"
+        ]
+      }
+    },
+    "renewal.extensions.cross_bonus_days": {
+      "before": null,
+      "after": {
+        "text": "🎁 زمان هدیه: {days} روز",
+        "parameters": [
+          "days"
+        ]
+      }
+    },
+    "payment.promotions.drafts": {
+      "before": null,
+      "after": "📝 پیش‌نویس‌ها"
+    },
+    "payment.promotions.draft_saved": {
+      "before": null,
+      "after": "✅ پیش‌نویس ذخیره شد. تا تأیید نهایی، تنظیمات فعال تغییر نمی‌کند."
+    },
+    "payment.promotions.draft_untitled": {
+      "before": null,
+      "after": "بدون نام"
+    },
+    "payment.promotions.draft_apply": {
+      "before": null,
+      "after": "✅ تأیید و اعمال"
+    },
+    "payment.promotions.draft_activate": {
+      "before": null,
+      "after": "🚀 تأیید و فعال‌سازی"
+    },
+    "payment.promotions.draft_discard": {
+      "before": null,
+      "after": "🗑 حذف پیش‌نویس"
+    },
+    "payment.promotions.draft_discard_confirm": {
+      "before": null,
+      "after": "فقط این پیش‌نویس حذف می‌شود؛ تنظیمات فعال و سوابق دست‌نخورده می‌مانند. تأیید می‌کنید؟"
     }
   }
 }

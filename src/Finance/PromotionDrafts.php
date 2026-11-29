@@ -1,0 +1,192 @@
+<?php
+declare(strict_types=1);
+if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
+require_once __DIR__.'/PromotionAdministration.php';
+require_once __DIR__.'/../Services/Funding.php';
+
+/**
+ * Durable business drafts. The Telegram conversation may reference a draft
+ * and remember a navigation field, but is not the owner of its definition.
+ * Only an authenticated actor with the same current user-row identity can
+ * read or modify it. Application uses the existing rule/segment commands.
+ */
+function achbotPromotionDraftActor(mysqli $db,int $actor,int $primary,bool $locked): int {
+    if ($locked) achbotPromotionAdminRequireActor($db,$actor,$primary);
+    elseif (!achbotAdminCanFor($db,$actor,$primary,'operations'))
+        throw new DomainException('promotion_admin_unauthorized');
+    $q=achbotProviderStatement($db,'SELECT id FROM users WHERE userid=? LIMIT 2'.($locked?' FOR UPDATE':''),'i',[$actor]);
+    $rows=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
+    if (count($rows)!==1 || (int)$rows[0]['id']<=0) throw new DomainException('promotion_draft_actor');
+    return (int)$rows[0]['id'];
+}
+function achbotPromotionDraftIdentity(array $draft): array {
+    $mode=$draft['mode']??null;$id=$draft['id']??null;$revision=$draft['revision']??null;
+    if (!in_array($mode,['campaign','coupon','segment'],true) ||
+        ($id===null ? $revision!==null || $mode==='coupon' :
+            !is_int($id) || $id<=0 || !is_string($revision) || !preg_match('/^[a-f0-9]{64}$/D',$revision)))
+        throw new InvalidArgumentException('promotion_draft_identity');
+    return [$mode,$id,$revision];
+}
+function achbotPromotionDraftKey(string $value): void {
+    if (!preg_match('/^[a-f0-9]{32}$/D',$value)) throw new InvalidArgumentException('promotion_draft_key');
+}
+function achbotPromotionDraftRead(mysqli $db,int $actor,int $primary,string $key,bool $locked=false): ?array {
+    achbotPromotionDraftKey($key);
+    $owner=achbotPromotionDraftActor($db,$actor,$primary,$locked);
+    $row=achbotProviderRow($db,'SELECT * FROM promotion_admin_drafts WHERE draft_key=? AND actor=? AND actor_row_id=?'.
+        ($locked?' FOR UPDATE':''),'sii',[$key,$actor,$owner]);
+    if ($row===null) return null;
+    $row['draft']=$row['payload']===null?null:json_decode($row['payload'],true,512,JSON_THROW_ON_ERROR);
+    if ($row['state']==='open') {
+        if (!is_array($row['draft'])) throw new RuntimeException('promotion_draft_payload');
+        [$mode,$id]=achbotPromotionDraftIdentity($row['draft']);
+        if ($mode!==$row['mode'] || $id!==($row['subject_id']===null?null:(int)$row['subject_id']))
+            throw new RuntimeException('promotion_draft_binding');
+    }
+    unset($row['payload']);
+    return $row;
+}
+function achbotPromotionDraftList(mysqli $db,int $actor,int $primary,?string $after=null): array {
+    $owner=achbotPromotionDraftActor($db,$actor,$primary,false);
+    $sql="SELECT draft_key,revision,mode,subject_id,updated_at,payload
+        FROM promotion_admin_drafts WHERE actor=? AND actor_row_id=? AND state='open'";
+    $types='ii';$params=[$actor,$owner];
+    if ($after!==null) {
+        $cursor=achbotPromotionDraftRead($db,$actor,$primary,$after);
+        if (!$cursor) throw new DomainException('promotion_draft_missing');
+        $sql.=' AND (updated_at<? OR (updated_at=? AND draft_key<?))';
+        $types.='sss';array_push($params,$cursor['updated_at'],$cursor['updated_at'],$after);
+    }
+    $q=achbotProviderStatement($db,$sql.' ORDER BY updated_at DESC,draft_key DESC LIMIT 21',$types,$params);
+    $rows=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
+    foreach ($rows as &$r) {
+        $draft=json_decode($r['payload'],true,512,JSON_THROW_ON_ERROR);
+        $r['title']=(string)($draft['title']??'');unset($r['payload']);
+    }
+    unset($r);
+    return $rows;
+}
+/** Caller owns the existing actor/editor transaction. Keys and revisions
+ * may be generated before the transaction to atomically bind navigation. */
+function achbotPromotionDraftWriteLocked(mysqli $db,int $actor,int $primary,string $key,?string $expected,
+    string $revision,array $draft): void {
+    $owner=achbotPromotionDraftActor($db,$actor,$primary,true);
+    achbotPromotionDraftKey($key);achbotPromotionDraftKey($revision);
+    [$mode,$subject,$targetRevision]=achbotPromotionDraftIdentity($draft);
+    $payload=achbotServiceJson($draft);
+    if ($expected===null) {
+        $q=achbotProviderStatement($db,"INSERT INTO promotion_admin_drafts
+            (draft_key,revision,actor,actor_row_id,mode,subject_id,payload) VALUES (?,?,?,?,?,?,?)",
+            'ssiisis',[$key,$revision,$actor,$owner,$mode,$subject,$payload]);
+    } else {
+        achbotPromotionDraftKey($expected);
+        $row=achbotPromotionDraftRead($db,$actor,$primary,$key,true);
+        if (!$row || $row['state']!=='open' || !hash_equals($row['revision'],$expected) ||
+            achbotPromotionDraftIdentity($row['draft'])!==[$mode,$subject,$targetRevision] ||
+            $revision===$expected)
+            throw new DomainException('promotion_draft_stale');
+        $q=achbotProviderStatement($db,"UPDATE promotion_admin_drafts SET revision=?,payload=?,updated_at=UTC_TIMESTAMP(6)
+            WHERE draft_key=? AND revision=? AND state='open'",'ssss',[$revision,$payload,$key,$expected]);
+    }
+    $n=$q->affected_rows;$q->close();
+    if ($n!==1 || $db->warning_count!==0) throw new RuntimeException('promotion_draft_write');
+}
+/** Validate the proposed business definition against its original revision.
+ * A preview binds the exact draft and all current named-group revisions.
+ * Ordinary membership movement does not change the token. */
+function achbotPromotionDraftFacts(mysqli $db,array $row,int $actor,string $action,int $now,bool $locked): array {
+    if ($row['state']!=='open') throw new DomainException('promotion_draft_stale');
+    $draft=$row['draft'];[$mode,$id,$revision]=achbotPromotionDraftIdentity($draft);
+    $groups=[];$count=null;$candidate=null;$config=null;
+    if ($mode==='segment') {
+        if ($action!=='apply') throw new InvalidArgumentException('promotion_draft_action');
+        if (!is_string($draft['title']??null) || trim($draft['title'])==='' ||
+            !mb_check_encoding($draft['title'],'UTF-8') || mb_strlen(trim($draft['title']),'UTF-8')>255 ||
+            !is_array($draft['definition']??null))
+            throw new InvalidArgumentException('segment_title_invalid');
+        achbotAudienceCompile($draft['definition'],$now);
+        $current=$id===null?null:achbotSegmentRead($db,$id,$now,$locked);
+        if ($id!==null && (!$current || !hash_equals($current['revision'],$revision)))
+            throw new DomainException('promotion_draft_target_changed');
+        if (!$locked) $count=achbotAudienceCount($db,$draft['definition'],$now);
+    } else {
+        if (!in_array($action,['apply','activate'],true) || ($action==='activate' && $mode!=='campaign'))
+            throw new InvalidArgumentException('promotion_draft_action');
+        $current=$id===null?null:achbotPromotionAdminRule($db,$id,$mode);
+        if ($id!==null && (!$current || !hash_equals(achbotPromotionRuleRevision($current),$revision)))
+            throw new DomainException('promotion_draft_target_changed');
+        $candidate=achbotPromotionAdminValidationRow($draft,$current);
+        $config=achbotPromotionRuleConfig($candidate,$now);
+        achbotPromotionAdminTargets($db,$config,$locked);
+        if ($locked && $id!==null) {
+            $current=achbotPromotionAdminRule($db,$id,$mode,true);
+            if (!$current || !hash_equals(achbotPromotionRuleRevision($current),$revision))
+                throw new DomainException('promotion_draft_target_changed');
+            $candidate=achbotPromotionAdminValidationRow($draft,$current);
+        }
+        if ($current && ($current['archived_at']!==null || $current['ended_at']!==null ||
+            ($mode==='campaign' && achbotPromotionAdminStatus($current,$now)==='ended')))
+            throw new DomainException('promotion_editor_closed');
+        if (achbotPromotionTerms($candidate,$now)===null)
+            throw new DomainException('promotion_policy_invalid');
+        $aud=achbotPromotionAudienceDefinition($db,$candidate,$config,$now,$locked);
+        if ($aud===null) throw new DomainException('promotion_group_unavailable');
+        $groups=$aud['segments'];
+        if (!$locked) $count=achbotAudienceCount($db,$aud['definition'],$now);
+    }
+    $token=substr(hash('sha256',achbotServiceJson([$row['draft_key'],$row['revision'],$actor,$action,$draft,$groups])),0,24);
+    return ['token'=>$token,'count'=>$count,'draft'=>$draft,'candidate'=>$candidate,'action'=>$action,'groups'=>$groups,'config'=>$config];
+}
+function achbotPromotionDraftPreview(mysqli $db,int $actor,int $primary,string $key,string $action,int $now): array {
+    if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==0 ||
+        !$db->begin_transaction()) throw new RuntimeException('promotion_draft_preview_begin');
+    try {
+        $row=achbotPromotionDraftRead($db,$actor,$primary,$key);
+        if (!$row) throw new DomainException('promotion_draft_missing');
+        $facts=achbotPromotionDraftFacts($db,$row,$actor,$action,$now,false);
+        if (!$db->commit()) throw new RuntimeException('promotion_draft_preview_commit');
+        return $facts;
+    } catch (Throwable $e) {$db->rollback();throw $e;}
+}
+/** Apply/activate only the exact reviewed revision. The final receipt
+ * stays small; completed draft content is no longer needed. */
+function achbotPromotionDraftApplyLocked(mysqli $db,int $actor,int $primary,string $key,string $action,string $token,int $now): int {
+    $row=achbotPromotionDraftRead($db,$actor,$primary,$key,true);
+    if (!$row) throw new DomainException('promotion_draft_missing');
+    if ($row['state']==='applied' && is_string($row['completion_token']) &&
+        hash_equals($row['completion_token'],$token) && $row['completion_action']===$action)
+        return (int)$row['result_id'];
+    $facts=achbotPromotionDraftFacts($db,$row,$actor,$action,$now,true);
+    if (!hash_equals($facts['token'],$token)) throw new DomainException('promotion_preview_stale');
+    $draft=$facts['draft'];
+    if ($draft['mode']==='segment') {
+        $s=achbotSegmentWriteLocked($db,$actor,$primary,$draft['id'],$draft['revision'],$draft['title'],$draft['definition'],$now);
+        $id=$s['id'];
+    } else {
+        $source=hash('sha256','promotion_draft_source:'.$key.':'.$row['revision']);
+        $input=hash('sha256','promotion_draft_input:'.$key.':'.$row['revision']);
+        $id=achbotPromotionAdminSaveLocked($db,$actor,$primary,$draft,$now,$source,$input);
+        if ($action==='activate') {
+            $r=achbotPromotionAdminRule($db,$id,'campaign',true);
+            $preview=$r?achbotPromotionAdminPreview($db,$r,$now,true):null;
+            if (!$preview) throw new DomainException('promotion_preview_stale');
+            achbotPromotionAdminStateLocked($db,$actor,$primary,$id,'enable',$preview['token'],$now);
+        }
+    }
+    $q=achbotProviderStatement($db,"UPDATE promotion_admin_drafts SET state='applied',payload=NULL,result_id=?,
+        completion_token=?,completion_action=?,updated_at=UTC_TIMESTAMP(6) WHERE draft_key=? AND revision=? AND state='open'",
+        'issss',[$id,$token,$action,$key,$row['revision']]);
+    $n=$q->affected_rows;$q->close();
+    if ($n!==1 || $db->warning_count!==0) throw new RuntimeException('promotion_draft_apply');
+    return $id;
+}
+function achbotPromotionDraftDiscardLocked(mysqli $db,int $actor,int $primary,string $key,string $expected): void {
+    $row=achbotPromotionDraftRead($db,$actor,$primary,$key,true);
+    if (!$row || !hash_equals($row['revision'],$expected)) throw new DomainException('promotion_draft_stale');
+    if ($row['state']==='discarded') return;
+    if ($row['state']!=='open') throw new DomainException('promotion_draft_stale');
+    $q=achbotProviderStatement($db,"UPDATE promotion_admin_drafts SET state='discarded',payload=NULL,updated_at=UTC_TIMESTAMP(6)
+        WHERE draft_key=? AND revision=? AND state='open'",'ss',[$key,$expected]);
+    $n=$q->affected_rows;$q->close();
+    if ($n!==1) throw new RuntimeException('promotion_draft_discard');
+}

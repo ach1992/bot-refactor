@@ -49,7 +49,7 @@ function achbotPgServiceResolutionCheck(mysqli $db,array $op,array $quote,array 
     $r=achbotPgServiceEditRead($ctx,$quote);
     if ($r['success']) {
         if ($intent!==null && $intent['before']!==$intent['target'] &&
-            achbotPgServiceEditEntitlement($r['user'],$op['kind'])===$intent['target'])
+            achbotPgServiceEditEntitlement($r['user'],$quote['request'])===$intent['target'])
             return ['status'=>'service_applied'];
         return ['status'=>'ok','expiry'=>$r['user']['expire'],'discount_restore_safe'=>$noEffect];
     }

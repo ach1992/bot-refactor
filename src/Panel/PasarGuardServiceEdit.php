@@ -97,15 +97,19 @@ function achbotPgServiceEditPrepareLocked(mysqli $db,array $op,array $quote): ?a
 /** Only stable entitlement fields participate in target comparison. Traffic
  * and derived active/expired/limited states can advance normally, but an
  * administrator's disabled state cannot be overwritten by recovery. */
-function achbotPgServiceEditEntitlement(array $u,string $kind): array {
-    return match($kind) {
+function achbotPgServiceEditEntitlement(array $u,array $q): array {
+    if (in_array($q['kind'],['ADD_VOLUME','ADD_TIME'],true) && $q['days']>0 && $q['volume']>0)
+        return ['data_limit'=>$u['data_limit'],'expire'=>$u['expire'],'disabled'=>$u['status']==='disabled'];
+    return match($q['kind']) {
         'ADD_VOLUME'=>['data_limit'=>$u['data_limit']],
         'ADD_TIME'=>['expire'=>$u['expire']],
         'RENEW'=>['data_limit'=>$u['data_limit'],'expire'=>$u['expire'],'disabled'=>$u['status']==='disabled'],
     };
 }
-function achbotPgServiceEditExpectedNative(array $u,string $kind): array {
-    $fields=match($kind) {
+function achbotPgServiceEditExpectedNative(array $u,array $q): array {
+    if (in_array($q['kind'],['ADD_VOLUME','ADD_TIME'],true) && $q['days']>0 && $q['volume']>0)
+        return array_intersect_key($u,array_flip(['data_limit','expire','status']));
+    $fields=match($q['kind']) {
         'ADD_VOLUME'=>['data_limit'],
         'ADD_TIME'=>['expire'],
         'RENEW'=>['data_limit','expire','status'],
@@ -116,8 +120,8 @@ function achbotPgServiceEditIntent(array $op,array $quote,array $u): array {
     $q=$quote['request'];
     $units=match($op['kind']){
         'RENEW'=>['days'=>$q['days'],'volume'=>$q['volume']],
-        'ADD_TIME'=>['plus_day'=>$q['days']],
-        'ADD_VOLUME'=>['plus_volume'=>$q['volume']],
+        'ADD_TIME','ADD_VOLUME'=>array_filter(['plus_day'=>$q['days'],'plus_volume'=>$q['volume']],
+            static fn(int $n): bool=>$n>0),
     };
     $anchor=time();
     if ($op['kind']==='ADD_VOLUME' && ($u['expire']===null || $u['expire']<=$anchor))
@@ -125,12 +129,12 @@ function achbotPgServiceEditIntent(array $op,array $quote,array $u): array {
     $absolute=achbotPgEditChanges($u,$units,$anchor);
     $changes=match($op['kind']){
         'RENEW'=>array_intersect_key($absolute,array_flip(['expire','data_limit','status'])),
-        'ADD_TIME'=>['expire'=>$absolute['expire']],
-        'ADD_VOLUME'=>['data_limit'=>$absolute['data_limit']],
+        'ADD_TIME','ADD_VOLUME'=>array_intersect_key($absolute,array_filter([
+            'expire'=>$q['days']>0,'data_limit'=>$q['volume']>0])),
     };
     // Never explicitly enable an administratively disabled subscription.
-    // ADD only sends its owned entitlement field, not stale unrelated values.
-    $before=achbotPgServiceEditEntitlement($u,$op['kind']);
+    // ADD only sends its owned entitlement field(s), not stale unrelated values.
+    $before=achbotPgServiceEditEntitlement($u,$q);
     $target=array_replace($before,array_intersect_key($changes,array_flip(['expire','data_limit'])));
     return ['version'=>1,'quote_sha256'=>$op['quote_sha256'],'anchor'=>$anchor,
         'before'=>$before,'target'=>$target,'changes'=>$changes];
@@ -179,7 +183,7 @@ function achbotPgServiceEditPerform(mysqli $db,array $op,array $quote,array $row
     }
     $intent=achbotPgServiceEditDecode($op,$row,'intent');
     $first=$row['dispatch_started_at']===null;
-    $current=achbotPgServiceEditEntitlement($u,$op['kind']);
+    $current=achbotPgServiceEditEntitlement($u,$quote['request']);
     if ($first) {
         // A prepared observation is not evidence of an external write.
         // Refresh from current Native state, but never reprice the funded quote.
@@ -223,9 +227,9 @@ function achbotPgServiceEditPerform(mysqli $db,array $op,array $quote,array $row
         // Acknowledged reset and subsequent traffic are different facts.
         // A lost reset ACK may be retried only for this unresolved renewal.
         $r=achbotPgReset($ctx['panel'],$ctx['identity'],
-            achbotPgServiceEditExpectedNative($u,$op['kind']),$beforeWrite);
+            achbotPgServiceEditExpectedNative($u,$quote['request']),$beforeWrite);
         if (!$r['success']) return $r;
-        if (achbotPgServiceEditEntitlement($r['user'],$op['kind'])!==$intent['before'])
+        if (achbotPgServiceEditEntitlement($r['user'],$quote['request'])!==$intent['before'])
             return achbotPgFailure('pg_service_reset_entitlement_changed',true);
         return ['success'=>true,'reset_ack'=>true,'dispatch_row'=>$row];
     }
@@ -235,12 +239,12 @@ function achbotPgServiceEditPerform(mysqli $db,array $op,array $quote,array $row
         return achbotPgFailure('pg_service_edit_entitlement_conflict');
     if ($first || !$target) {
         $r=achbotPgModify($ctx['panel'],$ctx['identity'],$intent['changes'],$scope['groups'],
-            $beforeWrite,achbotPgServiceEditExpectedNative($u,$op['kind']));
+            $beforeWrite,achbotPgServiceEditExpectedNative($u,$quote['request']));
         if (!$r['success']) return $r;
         $u=$r['user'];
     }
     if ($u['username']!==$quote['request']['remark'] ||
-        achbotPgServiceEditEntitlement($u,$op['kind'])!==$intent['target'])
+        achbotPgServiceEditEntitlement($u,$quote['request'])!==$intent['target'])
         return achbotPgFailure('pg_service_edit_target_unconfirmed',true);
     return ['success'=>true,'dispatch_row'=>$row,'result'=>['quote_sha256'=>$op['quote_sha256'],
         'intent_sha256'=>$row['intent_sha256'],'entitlement'=>$intent['target']]];

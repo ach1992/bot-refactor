@@ -56,6 +56,10 @@ function achbotServiceEditCustomerPacketLocked(mysqli $db,array $op,array $quote
             'ADD_VOLUME'=>achbotMessage('renewal.extensions.message.2d27ba4eea',['volume'=>$q['volume']]),
         };
     }
+    if ($kind==='ADD_TIME' && $q['volume']>0)
+        $text.="\n".achbotMessage('renewal.extensions.cross_bonus_volume',['volume'=>$q['volume']]);
+    if ($kind==='ADD_VOLUME' && $q['days']>0)
+        $text.="\n".achbotMessage('renewal.extensions.cross_bonus_days',['days'=>$q['days']]);
     return ['kind'=>'text','text'=>$text,'mode'=>$mode,'uid'=>(int)$op['userid'],'keys'=>$keys];
 }
 /**
@@ -71,7 +75,7 @@ function achbotServiceEditCommitLocalLocked(mysqli $db,array $op,array $quote,ar
         $oid!==$q['order_id'] || (int)$o['userid']!==(int)$op['userid'] ||
         (int)$o['expire_date']!==(int)$row['order_expire_before'])
         throw new RuntimeException('service_edit_local_result_conflict');
-    $expiry=$op['kind']==='ADD_VOLUME'?(int)$o['expire_date']:$verifiedExpiry;
+    $expiry=$q['days']===0?(int)$o['expire_date']:$verifiedExpiry;
     if (!is_int($expiry) || $expiry<0 || $expiry>2147483647)
         throw new RuntimeException('service_edit_local_expiry_invalid');
     // Preserve current local policy: only the original buyer's order is
@@ -81,8 +85,8 @@ function achbotServiceEditCommitLocalLocked(mysqli $db,array $op,array $quote,ar
     $stored=achbotProviderRow($db,'SELECT * FROM orders_list WHERE id=? FOR UPDATE','i',[$oid]);
     if (!$stored || (int)$stored['expire_date']!==$expiry || (int)$stored['notif']!==0)
         throw new RuntimeException('service_edit_local_expiry_unconfirmed');
-    $day=$op['kind']==='ADD_TIME'?$q['days']:null;
-    $volume=$op['kind']==='ADD_VOLUME'?$q['volume']:null;
+    $day=$op['kind']!=='RENEW' && $q['days']>0?$q['days']:null;
+    $volume=$op['kind']!=='RENEW' && $q['volume']>0?$q['volume']:null;
     $s=achbotProviderStatement($db,"INSERT INTO increase_order
         (userid,server_id,remark,amount,date,volume,day) VALUES (?,?,?,?,?,?,?)",
         'iisiiii',[(int)$op['userid'],$q['server_id'],$q['remark'],$q['price'],time(),$volume,$day]);

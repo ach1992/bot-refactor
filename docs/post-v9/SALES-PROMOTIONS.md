@@ -3,8 +3,17 @@
 The current source extends the existing discount and Wallet-first contracts
 ([product specification](../PROJECT-SPEC.md), #252 and #236). Use the
 administrative hub «تخفیف‌ها و کمپین‌های فروش» with coupons, campaigns,
-customer groups and reports. Authorized operators create a campaign as a
-disabled draft, edit and preview its policy, then explicitly enable it.
+customer groups, reports and saved drafts. Campaign, advanced coupon and
+group editors persist their working definitions in promotion_admin_drafts,
+bound to the current authorized actor and actual user row. Telegram stores
+only navigation and the draft identity/revision. Leaving the editor or
+saving does not modify live rules. Resume from the paginated draft list.
+Preview captures the proposed definition and referenced group revisions;
+explicit confirmation atomically applies that exact revision (or activates
+a new campaign). Stale drafts and changed group revisions require a fresh
+preview; an altered original target requires a new draft based on the current
+target. Discard removes only the draft payload after confirmation. Completion
+receipts retain the result identity and prevent duplicate application.
 An active or scheduled campaign can be paused, resumed within its existing
 window, ended permanently and archived. Archive retains rule identities,
 original operations, reservations and adjustment evidence. Editing or
@@ -31,9 +40,16 @@ pausing is never a modification of an issued invoice or funded service.
   unlimited dimensions are not converted to finite allowances.
 - Routes: `standard`, `custom`, `renew`, `volume`, `day`, `auto_renew`
   (campaign only); comma/space separated or `all`. Standard covers
-  ordinary and representative single/bulk buys. Volume add-ons may grant
-  volume only, day add-ons may grant days only; price benefits may apply
-  to either. An incompatible route/benefit combination cannot be saved.
+  ordinary and representative single/bulk buys. A paid add-on may grant
+  a fixed bonus in the other dimension when the original authenticated
+  PasarGuard observation establishes finite, representable entitlements.
+  Ratios apply only to purchased units. A compatible cross grant is
+  sealed in the original operation, rechecked at admission, and applied
+  with both absolute entitlement targets in one provider modification.
+  Recovery checks both targets and never replays a partial effect blindly.
+  Local finalization records both granted units in one audit and reports
+  the combined result. Existing single-dimensional quotes retain their
+  original evidence and behavior.
 - Higher priority wins; smaller rule ID breaks ties. Exhausted or
   ineligible candidates are skipped when creating a draft. One original
   checkout consumes one use, including bulk. Remaining and per-user

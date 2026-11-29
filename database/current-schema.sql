@@ -106,6 +106,24 @@ CREATE TABLE `customer_segments` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8mb4 */;
+CREATE TABLE `promotion_admin_drafts` (
+  `draft_key` char(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `revision` char(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `actor` bigint(20) NOT NULL,
+  `actor_row_id` int(11) NOT NULL,
+  `mode` varchar(10) NOT NULL,
+  `subject_id` int(11) DEFAULT NULL,
+  `state` varchar(12) NOT NULL DEFAULT 'open',
+  `payload` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
+  `result_id` int(11) DEFAULT NULL,
+  `completion_token` char(24) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  `completion_action` varchar(8) DEFAULT NULL,
+  `updated_at` datetime(6) NOT NULL DEFAULT current_timestamp(6),
+  PRIMARY KEY (`draft_key`),
+  KEY `idx_promotion_drafts_actor` (`actor_row_id`,`state`,`updated_at`,`draft_key`),
+  CONSTRAINT `ck_promotion_drafts_identity` CHECK (`actor`>0 AND `actor_row_id`>0 AND `mode` IN ('campaign','coupon','segment') AND (`subject_id` IS NULL OR `subject_id`>0) AND (`mode`<>'coupon' OR `subject_id` IS NOT NULL)),
+  CONSTRAINT `ck_promotion_drafts_state` CHECK ((`state`='open' AND `payload` IS NOT NULL AND json_valid(`payload`) AND `result_id` IS NULL AND `completion_token` IS NULL AND `completion_action` IS NULL) OR (`state`='discarded' AND `payload` IS NULL AND `result_id` IS NULL AND `completion_token` IS NULL AND `completion_action` IS NULL) OR (`state`='applied' AND `payload` IS NULL AND `result_id` IS NOT NULL AND `result_id`>0 AND `completion_token` IS NOT NULL AND `completion_action` IS NOT NULL AND `completion_action` IN ('apply','activate')))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE `discounts` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `hash_id` varchar(100) NOT NULL,

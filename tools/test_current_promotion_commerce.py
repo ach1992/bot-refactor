@@ -106,7 +106,10 @@ def main():
             assert any(b.startswith('promoE_') for b in buttons(r)),(name,value,r)
             return r
         def open_edit(mode,id=0):return admin(callback=f'promoEdit_{mode}_{id}')
-        def save(r):return admin(callback=next_button(r,'save'))
+        def save(r):
+            if not any(b.startswith('promoA_') for b in buttons(r)):
+                r=admin(callback=next_button(r,'preview'))
+            return admin(callback=next(b for b in buttons(r) if b.startswith('promoA_')))
         def enable(r):return admin(callback=next(b for b in buttons(r) if b.startswith('promoState_enable_')))
         def latest(uid=2001):
             pid,h,price=sql(f"SELECT id,hash_id,price FROM pays WHERE user_id={uid} ORDER BY id DESC LIMIT 1").split('\t')
@@ -136,7 +139,7 @@ def main():
             INSERT INTO server_plans(id,catid,server_id,title,days,volume,price,descr,active,date,provider_group_ids)
             VALUES (7,1,2,'Plan',30,2,100,'description',1,'fixture','[1]');""")
         home=admin(callback='promoHome')
-        assert set(buttons(home))=={'discount_codes','promoList_campaign_0','promoList_segment_0','promoList_report_0','managePanel'},home
+        assert set(buttons(home))=={'discount_codes','promoList_campaign_0','promoList_segment_0','promoList_report_0','promoDrafts_0','managePanel'},home
         assert not any(b.startswith('promoE_') for b in buttons(admin(actor=2003,callback='promoEdit_campaign_0')))
         r=open_edit('segment')
         r=field(r,'title','Target customers')
@@ -163,12 +166,26 @@ def main():
         r=field(r,'remaining','2')
         r=field(r,'stack','yes')
         r=field(r,'end','3d')
+        nav=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))
+        assert 'draft' not in nav
+        key=nav['draft_key']
+        r=admin(callback=next_button(r,'save'))
+        assert sql("SELECT COUNT(*) FROM discounts WHERE title='Winter gift'")=='0'
+        assert r['user']['step']=='none' and 'promoResume_'+key in buttons(r),r
+        admin(callback='promoHome')
+        r=admin(callback='promoResume_'+key)
         r=admin(callback=next_button(r,'preview'))
+        old_apply=next(b for b in buttons(r) if b.startswith('promoA_'))
+        sql(f"UPDATE customer_segments SET revision=REPEAT('e',32) WHERE id={sid}")
+        admin(callback=old_apply)
+        assert sql("SELECT COUNT(*) FROM discounts WHERE title='Winter gift'")=='0'
+        r=admin(callback='promoResume_'+key)
         r=save(r)
         rid=int(sql("SELECT id FROM discounts WHERE title='Winter gift'"))
-        assert rid>0 and sql(f"SELECT is_active,enabled_at IS NULL FROM discounts WHERE id={rid}")=='0\t1',r
-        assert any(b.startswith('promoState_enable_') for b in buttons(r)),r
-        r=enable(r);assert sql(f"SELECT is_active,enabled_at IS NOT NULL FROM discounts WHERE id={rid}")=='1\t1',r
+        assert rid>0 and sql(f"SELECT is_active,enabled_at IS NOT NULL FROM discounts WHERE id={rid}")=='1\t1',r
+        assert sql(f"SELECT state FROM promotion_admin_drafts WHERE draft_key='{key}'")=='applied'
+        admin(callback=old_apply)
+        assert sql("SELECT COUNT(*) FROM discounts WHERE title='Winter gift'")=='1'
         cases.append('actual_admin_campaign_draft_preview_explicit_enable_and_stale_editor')
         before=sql('SELECT COUNT(*) FROM pays')
         cat=run('catalogue',callback='selectCategory1_2_none')
