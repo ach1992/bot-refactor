@@ -1964,6 +1964,7 @@ return [
         'routes.broadcast_start.message.372ee64c90' => 'ارسال پیام همگانی لغو شد.',
         'routes.broadcast_start.message.b56da4fdde' => '⏳ ارسال پیام همگانی در صف قرار گرفت.',
         'routes.state_draft' => 'پیش‌نویس پیام همگانی هنوز در صف ارسال قرار نگرفته است.',
+        'routes.state_discarded' => 'پیش‌نویس کنار گذاشته شده است؛ هیچ ارسالی انجام نشده است.',
         'routes.state_sending' => '⏳ ارسال پیام همگانی در حال انجام است.',
         'routes.state_finished' => '✅ پردازش ارسال پیام همگانی پایان یافته است.',
         'routes.state_missing' => '⚠️ وضعیت این درخواست ارسال قابل تأیید نیست.',

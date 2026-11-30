@@ -182,13 +182,18 @@ transition with the shared application command. Other trusted application
 callers use those same actor-authorized transactional commands, not
 Telegram-shaped inputs. Discard can only cancel an unadmitted draft;
 stopping admitted work uses the existing independent dispatch command.
+Known discarded drafts retain their revision and creation identity, but
+are excluded from dispatch history, outcome reports and retention selection.
+Missing admission evidence alone does not classify installed legacy jobs
+as discarded drafts.
 
 Immediate delivery uses the original confirmation and frozen audience.
 Scheduled or condition-based activation requires its own exact preview and
 confirmation. Operator-only preview presents the same original text, media
 or forward transport as dispatch, without a customer keyboard, recipient
 claims, tracking or delivery evidence. An identity-bound positive content
-ACK is required before approval controls; the displayed policy and token
+ACK is required before approval controls; the summary replies to that exact
+acknowledged content message. The displayed policy and token
 come from one captured definition. A scheduled draft cannot be admitted
 immediately: switching explicitly to immediate delivery clears the schedule
 and invalidates the previous approval. The approved source becomes a

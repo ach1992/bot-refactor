@@ -644,6 +644,10 @@
       "before": null,
       "after": "آمار ارسال قدیمی کامل نیست؛ فقط نتایج ثبت‌شده نمایش داده می‌شوند."
     },
+    "broadcast.routes.state_discarded": {
+      "before": null,
+      "after": "پیش‌نویس کنار گذاشته شده است؛ هیچ ارسالی انجام نشده است."
+    },
     "broadcast.routes.outcome_detail": {
       "before": null,
       "after": {

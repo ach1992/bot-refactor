@@ -276,7 +276,8 @@ function achbotBroadcastDiscardLocked(mysqli $db,int $actor,int $primary,int $id
         throw new DomainException('broadcast_discard_denied');
     $job=achbotProviderRow($db,'SELECT * FROM send_list WHERE id=? AND state=0 FOR UPDATE','i',[$id]);
     if (!$job || !hash_equals(achbotBroadcastDiscardToken($job,$actor),$token)) return false;
-    achbotBroadcastQuery($db,'UPDATE send_list SET state=4,edit_automation_id=NULL WHERE id=? AND state=0',[$id]);
+    achbotBroadcastQuery($db,'UPDATE send_list SET state=4,edit_automation_id=NULL,draft_revision=COALESCE(draft_revision,?) WHERE id=? AND state=0',
+        [bin2hex(random_bytes(16)),$id]);
     if ($db->affected_rows!==1 || $db->warning_count!==0) throw new RuntimeException('broadcast_discard_write');
     return true;
 }
@@ -330,6 +331,14 @@ function achbotBroadcastResolveRecipient(mysqli $db,int $id,int $row,int $uid,st
     }
 }
 
+/** A current revision-bearing terminal draft without admission is known
+ * never sent. Older installed cancelled jobs lack that revision evidence;
+ * do not infer their history from a missing frozen denominator alone.
+ * Prefix is a source-owned SQL table alias (including the dot). */
+function achbotBroadcastDiscardedDraftSql(string $prefix=''): string {
+    return "({$prefix}state=4 AND {$prefix}draft_revision IS NOT NULL AND {$prefix}audience_frozen_at IS NULL)";
+}
+
 /** Structured report, not derived from an offset or present audience.
  * Legacy jobs have no historical denominator; do not invent it.
  * Cancelled unattempted/retryable rows are projected, not mass rewritten. */
@@ -343,7 +352,7 @@ function achbotBroadcastOutcomeCounts(mysqli $db,int $id): array {
     $job=achbotProviderRow($db,"SELECT s.state,s.audience_frozen_at,s.history_summary,COUNT(r.user_row_id) AS total,
         IF(s.history_summary IS NULL,(SELECT COUNT(*) FROM bc_messages m WHERE m.broadcast_id=s.id AND m.message_id>0),0) AS historic_ack,
         ".implode(',',$columns)." FROM send_list s LEFT JOIN broadcast_recipients r ON r.broadcast_id=s.id AND s.history_summary IS NULL
-        WHERE s.id=? GROUP BY s.id,s.state,s.audience_frozen_at,s.history_summary",'i',[$id]);
+        WHERE s.id=? AND NOT ".achbotBroadcastDiscardedDraftSql('s.')." GROUP BY s.id,s.state,s.audience_frozen_at,s.history_summary",'i',[$id]);
     if (!$job) throw new DomainException('broadcast_report_missing');
     if ($job['history_summary']!==null) return achbotBroadcastReadHistorySummary($job['history_summary']);
     foreach ($counts as $state=>$_) $counts[$state]=(int)$job[$state];
@@ -437,9 +446,10 @@ function achbotBroadcastAckCount(mysqli $db,int $id): int {
     return (int)$row['c'];
 }
 function achbotBroadcastStateText(mysqli $db,int $id): string {
-    $r=achbotBroadcastQuery($db,'SELECT state FROM send_list WHERE id=?',[$id]);
+    $r=achbotBroadcastQuery($db,'SELECT state,'.achbotBroadcastDiscardedDraftSql().' AS discarded_draft FROM send_list WHERE id=?',[$id]);
     $row=$r->fetch_assoc();$r->free();
     if (!$row) return achbotMessage('broadcast.routes.state_missing');
+    if ((int)$row['discarded_draft']===1) return achbotMessage('broadcast.routes.state_discarded');
     $state=(int)$row['state'];
     $text=match($state) {
         0=>achbotMessage('broadcast.routes.state_draft'),

@@ -36,7 +36,7 @@ function achbotBroadcastCleanupPlan(mysqli $db,int $actor,int $mode,string $scop
         throw new InvalidArgumentException('broadcast_cleanup_scope');
     $where=isset($filter['id'])?'id=?':'created_at<FROM_UNIXTIME(?)';
     $q=achbotBroadcastQuery($db,"SELECT id,state,title,history_summary,updated_at,tracking_seconds,automation_id FROM send_list WHERE state IN (3,4)
-        AND $where ORDER BY id".($locked?' FOR UPDATE':''),array_values($filter));
+        AND NOT ".achbotBroadcastDiscardedDraftSql()." AND $where ORDER BY id".($locked?' FOR UPDATE':''),array_values($filter));
     $jobs=$q->fetch_all(MYSQLI_ASSOC);$q->free();
     $plan=[];$blocked=0;$empty=0;$recipients=0;$messages=0;$tracked=0;$automated=0;
     foreach ($jobs as $job) {

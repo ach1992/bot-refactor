@@ -22,10 +22,10 @@ function achbotBroadcastCleanupStatusText(array $row): string {
 function achbotBroadcastCleanupButton(string $text,string $action): array {
     return [['text'=>$text,'callback_data'=>$action]];
 }
-function achbotBroadcastCleanupEmit(int $actor,?int $message,string $body,array $rows): void {
+function achbotBroadcastCleanupEmit(int $actor,?int $message,string $body,array $rows,?int $replyTo=null): void {
     $keys=json_encode(['inline_keyboard'=>$rows],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
     if ($message!==null) \AchBot\Telegram\Conversation\replaceTransient($actor,$message,$body,$keys);
-    else sendMessage($body,$keys,'HTML',$actor);
+    else sendMessage($body,$keys,'HTML',$actor,$replyTo);
 }
 function achbotBroadcastCleanupShowPreview(mysqli $db,int $actor,int $primary,?int $message,int $mode,string $scope): void {
     $p=achbotBroadcastCleanupPreview($db,$actor,$primary,$mode,$scope);

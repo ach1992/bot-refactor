@@ -37,10 +37,25 @@ $connection=new PromotionPreviewRaceConnection('localhost','root','',$dbName,0,$
 
 # Actual advertising route transport: record explicit destinations and
 # exact method/payload, including unknown or wrong-recipient ACK.
+DRIVER=DRIVER.replace("function sendMessage($text,$keys=null,$mode=null,$uid=null){",
+    "function sendMessage($text,$keys=null,$mode=null,$uid=null,$replyTo=null){",1)
 DRIVER=DRIVER.replace("    $GLOBALS['events'][]=['send',$text,$keys,$mode];",r"""
+    if (($GLOBALS['spec']['op']??'')==='automation_admin' && $replyTo!==null)
+        $GLOBALS['events'][]=['ad_reply',(int)($uid??$GLOBALS['from_id']),$replyTo,$text,$keys];
     $GLOBALS['events'][]=['send',$text,$keys,$mode];
-    if (($GLOBALS['spec']['op']??'')==='automation_admin' && $keys===null)
+    if (($GLOBALS['spec']['op']??'')==='automation_admin' && $keys===null) {
         $GLOBALS['events'][]=['ad_transport','sendMessage',['chat_id'=>(int)($uid??$GLOBALS['from_id']),'text'=>$text,'reply_markup'=>$keys]];
+        // Both content sends can overlap before either approval is emitted.
+        if (isset($GLOBALS['spec']['ad_preview_gate'])) {
+            $key=$GLOBALS['spec']['ad_preview_gate'];
+            if (!in_array($key,['a','b'],true)) throw new RuntimeException('fixture_ad_gate');
+            $path=dirname($GLOBALS['argv'][2]).'/ad_preview_'.$key;
+            file_put_contents($path.'.ready','content');
+            $until=microtime(true)+10;
+            while (!is_file($path.'.go') && microtime(true)<$until) usleep(20000);
+            if (!is_file($path.'.go')) throw new RuntimeException('fixture_ad_gate_timeout');
+        }
+    }
 """,1)
 DRIVER=DRIVER.replace("function bot($method,$data=[]){",r"""
 function forwardmessage($uid,$chat,$message){return bot('forwardMessage',['chat_id'=>$uid,'from_chat_id'=>$chat,'message_id'=>$message]);}
@@ -170,6 +185,7 @@ case 'reject_original_fixture':
 case 'automation_admin':
     require_once $root.'/src/Presentation/Labels.php';
     function groupFa($g) {return \AchBot\Presentation\Labels\audience($g);}
+    function stateFa($s) {return \AchBot\Presentation\Labels\broadcastState($s);}
     require_once $root.'/src/Broadcast/AutomationRoutes.php';
     if (isset($update->message)) {
         $update->message->message_id=$update->update_id;
@@ -997,7 +1013,8 @@ def main():
         assert sql(f"SELECT COUNT(*) FROM broadcast_automations WHERE template_job_id={j}")=='1'
         r=auto(callback=cb(r,'broadcastAutoPause_'))
         assert sql(f"SELECT state FROM broadcast_automations WHERE id={rule}")=='paused'
-        r=auto(callback=cb(r,'broadcastAutoReview_'));resume=cb(r,'broadcastAutoResume_')
+        r=auto(callback=cb(r,'broadcastAutoReview_'),sent_ids=[761,762]);resume=cb(r,'broadcastAutoResume_')
+        assert any(e[0]=='ad_reply' and e[1:3]==[9001,761] and resume in e[4] for e in r['events']),r
         # Material group edit invalidates the reapproval; same rule can recover.
         sql(f"UPDATE customer_segments SET revision=REPEAT('d',32) WHERE id={seg}")
         auto(callback=resume)
@@ -1117,15 +1134,17 @@ def main():
                 assert f'broadcastAutoDraft_{extra}' in buttons(auto(callback='broadcastAutoDrafts_0'))
                 r=auto(callback=f'broadcastAutoDraft_{extra}')
                 assert not any(b.startswith('broadcastAutoMode_') for b in buttons(r))
-                r=auto(callback=cb(r,'broadcastPreview_'))
+                r=auto(callback=cb(r,'broadcastPreview_'),sent_ids=[771,772])
                 assert cb(r,'yesSend2All')
+                assert any(e[0]=='ad_reply' and e[1:3]==[9001,771] and cb(r,'yesSend2All') in e[4] for e in r['events']),r
             else:
                 r=auto(callback=cb(r,'broadcastAutoMode_'+typ+'_'))
                 if typ=='once':
                     auto(callback=cb(r,'broadcastAutoInput_date_'))
                     r=auto(text='۲۰۳۰-۰۱-۰۱ ۱۸:۳۰')
-                r=auto(callback=cb(r,'broadcastAutoPreview_'))
+                r=auto(callback=cb(r,'broadcastAutoPreview_'),sent_ids=[773,774])
                 assert cb(r,'broadcastAutoGo_')
+                assert any(e[0]=='ad_reply' and e[1:3]==[9001,773] and cb(r,'broadcastAutoGo_') in e[4] for e in r['events']),r
             assert any(e[0]=='ad_transport' and e[2].get('chat_id')==9001 and e[2].get('text')=='Extra exact payload' for e in r['events']),r
             r=auto(callback=f'broadcastAutoDraft_{extra}')
             auto(callback=cb(r,'noDontSend2all'))
@@ -1202,6 +1221,78 @@ def main():
         assert 'broadcastAutoDrafts_0' in buttons(failed),failed
         assert not any(b.startswith('yesSend2All') for b in buttons(failed)),failed
         cases.append('actual_database_read_failure_has_safe_recovery_navigation')
+        # Interleave two distinct real private preview requests from the same
+        # actor. Both original contents are sent before either summary.
+        for label in ('A','B'):
+            sql(f"INSERT INTO send_list(type,title,text,text_html,state,target_group,delivery_purpose) VALUES ('text','Overlap {label}','Content {label}','Content {label}',0,'all','marketing')")
+        a,b=map(int,sql("SELECT id FROM send_list WHERE title IN ('Overlap A','Overlap B') ORDER BY id").splitlines())
+        def wait_preview(key,future):
+            deadline=time.monotonic()+8
+            while not (w/f'ad_preview_{key}.ready').exists():
+                assert not future.done(),future.result()
+                assert time.monotonic()<deadline,key
+                time.sleep(.02)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f1=pool.submit(auto,callback=f'broadcastPreview_{a}',sent_ids=[781,783],ad_preview_gate='a')
+            wait_preview('a',f1)
+            f2=pool.submit(auto,callback=f'broadcastPreview_{b}',sent_ids=[782,784],ad_preview_gate='b')
+            wait_preview('b',f2)
+            (w/'ad_preview_a.go').touch()
+            r1=f1.result(timeout=10)
+            assert not f2.done()
+            (w/'ad_preview_b.go').touch()
+            r2=f2.result(timeout=10)
+        for result,ident,label,mid in [(r1,a,'A',781),(r2,b,'B',782)]:
+            token=cb(result,'yesSend2All')
+            assert token.startswith(f'yesSend2All{ident}_'),result
+            reply=[e for e in result['events'] if e[0]=='ad_reply']
+            assert len(reply)==1 and reply[0][1:3]==[9001,mid] and f'Overlap {label}' in reply[0][3] and token in reply[0][4],result
+            assert any(e[0]=='ad_transport' and e[2].get('text')==f'Content {label}' for e in result['events']),result
+        assert sql(f'SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id IN ({a},{b})')=='0'
+        bad=auto(callback=f'broadcastPreview_{a}',send_results=[None])
+        assert not any(e[0]=='ad_reply' for e in bad['events']) and not any(x.startswith('yesSend2All') for x in buttons(bad)),bad
+        cases.append('actual_interleaved_same_actor_preview_approval_replies_exact_content')
+        # Retain both the creation identity and an explicit discarded
+        # revision. Include a previously incomplete legacy draft.
+        sql("INSERT INTO send_list(type,title,text,state,target_group) VALUES ('draft','Old incomplete','',0,'all')")
+        incomplete=int(sql('SELECT MAX(id) FROM send_list'))
+        r=auto(callback=f'broadcastAutoDraft_{incomplete}')
+        auto(callback=cb(r,'noDontSend2all'))
+        assert sql(f'SELECT draft_revision IS NOT NULL FROM send_list WHERE id={incomplete}')=='1'
+        r=auto(callback=f'broadcastAutoRule_{rule}')
+        r=auto(callback=cb(r,'broadcastAutoEdit_'))
+        discarded_stage=int(sql(f'SELECT id FROM send_list WHERE edit_automation_id={rule}'))
+        auto(callback=cb(r,'noDontSend2all'))
+        assert sql(f'SELECT state FROM broadcast_automations WHERE id={rule}')=='active'
+        assert sql(f'SELECT COUNT(*) FROM send_list WHERE edit_automation_id={rule}')=='0'
+        assert sql(f'SELECT text FROM send_list WHERE id={j}')=='Revised advertising content'
+        r=auto(callback=f'broadcastPreview_{a}')
+        old_approval=cb(r,'yesSend2All')
+        auto(callback=cb(r,'noDontSend2all'))
+        r=auto(callback=old_approval)
+        assert 'پیش‌نویس کنار گذاشته شده است؛ هیچ ارسالی انجام نشده است.' in r['events'][-1][1],r
+        sql("INSERT INTO send_list(type,title,text,text_html,state,target_group) VALUES ('text','Legacy cancelled','legacy','legacy',4,'all'),('text','Legacy complete','legacy','legacy',3,'all')")
+        legacy,completed=map(int,sql("SELECT id FROM send_list WHERE title IN ('Legacy cancelled','Legacy complete') ORDER BY id").splitlines())
+        sql(f'INSERT INTO bc_messages(broadcast_id,userid,message_id) VALUES ({legacy},9001,991)')
+        excluded=(a,incomplete,discarded_stage,unicode_id)
+        r=auto(callback='broadcastHistory_0',ad_full_route=True)
+        visible=buttons(r)
+        assert all(f'broadcastOutcome_{ident}_0' not in visible for ident in excluded),r
+        assert all(f'broadcastOutcome_{ident}_0' in visible for ident in (legacy,completed,occurrence,job)),r
+        for ident in excluded:
+            r=auto(callback=f'broadcastOutcome_{ident}_0',ad_full_route=True)
+            assert any(e[0]=='alert' and 'هیچ ارسالی' in e[1] for e in r['events']),r
+            r=auto(callback=f'broadcastAdReport_{ident}_h0')
+            assert 'broadcastHistory_0' in buttons(r) and not any('آمار ارسال قدیمی کامل نیست' in str(e) for e in r['events']),r
+        for ident in (legacy,completed):
+            r=auto(callback=f'broadcastOutcome_{ident}_0',ad_full_route=True)
+            assert 'آمار ارسال قدیمی کامل نیست' in r['events'][-1][1],r
+        for ident in (occurrence,job):
+            r=auto(callback=f'broadcastOutcome_{ident}_0',ad_full_route=True)
+            assert 'آمار ارسال قدیمی کامل نیست' not in r['events'][-1][1],r
+        assert sql(f'SELECT COUNT(*) FROM send_list WHERE id IN ({",".join(map(str,excluded))}) AND state=4 AND draft_revision IS NOT NULL AND audience_frozen_at IS NULL')==str(len(excluded))
+        cases.append('actual_discarded_drafts_excluded_from_history_and_stale_report_links')
+
 
 
 

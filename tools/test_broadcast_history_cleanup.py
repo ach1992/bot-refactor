@@ -206,6 +206,25 @@ def main():
         assert sql('SELECT wallet FROM users WHERE userid=1001')=='50000'
         assert sql('SELECT COUNT(*) FROM send_list WHERE id IN (8,9,10,11,12,13,14,15,16,17)')=='10'
         cases.append('delete_and_progress_atomic_failure_recovery_no_financial_mutation')
+        # New never-admitted terminal drafts have a revision, unlike
+        # genuine legacy cancellation with an unknown frozen denominator.
+        sql("INSERT INTO send_list(id,state,type,title,text,draft_revision,draft_create_key,created_at) VALUES (31,4,'draft','Discarded incomplete','',REPEAT('a',32),REPEAT('b',64),'2025-01-01'),(32,4,'text','Discarded complete','fixture',REPEAT('c',32),NULL,'2025-01-01')")
+        before=preview(mode=2,scope='d20260101')
+        for ident in (31,32):
+            p=preview(id=ident,mode=2)
+            assert p['jobs']==[] and p['empty']==0 and p['blocked']==0,p
+            assert call('report',id=ident)=={'error':'broadcast_report_missing'}
+        job(33,4)
+        sql("INSERT INTO bc_messages(broadcast_id,userid,message_id) VALUES(33,1001,11001)")
+        p=preview(mode=2,scope='d20260101')
+        assert p['empty']==before['empty'] and {j['id'] for j in p['jobs']}=={j['id'] for j in before['jobs']}|{33},p
+        orig=call('report',id=33)
+        assert orig['total'] is None and orig['counts']['acknowledged']==1,orig
+        assert sql("SELECT COUNT(*) FROM send_list WHERE id IN (31,32) AND state=4")== '2'
+        assert sql("SELECT draft_create_key FROM send_list WHERE id=31")=='b'*64
+        assert sql("SELECT COUNT(*) FROM broadcast_history_cleanup WHERE broadcast_id IN (31,32)")=='0'
+        cases.append('discarded_draft_tombstones_excluded_from_retention_preserve_legacy_unknown')
+
     result=dict(status='PASS',complete=True,cases=len(cases),scenarios=cases,external_requests=0,production_mutations=0)
     if args.report:args.report.write_text(json.dumps(result)+'\n')
     print(json.dumps(result))

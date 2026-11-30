@@ -152,7 +152,7 @@ if(preg_match('/^broadcastHistory_(\d+)$/', $data, $m) && ($from_id == $admin ||
 			s.`id`, s.`title`, s.`type`, s.`target_group`, s.`audience_snapshot`, s.`state`, s.`offset`, s.`created_at`,
             s.history_summary, IF(s.history_summary IS NULL,(SELECT COUNT(*) FROM bc_messages m WHERE m.broadcast_id=s.id AND m.message_id>0),0) AS sent_count
         FROM `send_list` s
-		WHERE s.`state` IN (3,4)
+		WHERE s.`state` IN (3,4) AND NOT ".achbotBroadcastDiscardedDraftSql('s.')."
 		ORDER BY s.`id` DESC
 		LIMIT ? OFFSET ?
 	");
@@ -197,8 +197,10 @@ if (preg_match('/^broadcastOutcome_([1-9][0-9]*)_([0-9]+)$/D',(string)$data,$m) 
     achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'operations') &&
     \AchBot\Telegram\Conversation\source($update,(int)$from_id,true)) {
     $id=(int)$m[1];$page=(int)$m[2];
-    $job=achbotProviderRow($connection,'SELECT * FROM send_list WHERE id=?','i',[$id]);
-    if (!$job) {alert(achbotMessage('broadcast.routes.state_missing'),true);return;}
+    $job=achbotProviderRow($connection,'SELECT *,'.achbotBroadcastDiscardedDraftSql().' AS discarded_draft FROM send_list WHERE id=?','i',[$id]);
+    if (!$job || (int)$job['discarded_draft']===1) {
+        alert(achbotMessage($job?'broadcast.routes.state_discarded':'broadcast.routes.state_missing'),true);return;
+    }
     $title=$job['title']?:achbotMessage('broadcast.routes.broadcast_start.text.bddb5c40d4');
     $body=achbotMessage('broadcast.routes.message2_all.text.b00aae4551',['title'=>$title]).
         achbotMessage('broadcast.routes.message2_all.text.a22c91864d').achbotBroadcastJobLabel($job)."\n\n".

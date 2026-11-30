@@ -22,13 +22,13 @@ function achbotBroadcastSendContent(array $job,int $recipient,?string $keys=null
 
 /** A positive identity-bound ACK is required before publishing approval
  * controls. No recipient evidence, tracking token or retry on unknown ACK. */
-function achbotBroadcastPresentContent(array $job,int $actor): bool {
+function achbotBroadcastPresentContent(array $job,int $actor): ?array {
     try {
         $res=achbotBroadcastSendContent($job,$actor);
-        return \AchBot\Telegram\Response\acknowledgedMessageIdentity($res,(string)$actor)!==null;
+        return \AchBot\Telegram\Response\acknowledgedMessageIdentity($res,(string)$actor);
     } catch (Throwable $e) {
         error_log('achbot_broadcast_preview_content_unconfirmed actor='.$actor.' class='.get_class($e));
-        return false;
+        return null;
     }
 }
 

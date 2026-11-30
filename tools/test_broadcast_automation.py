@@ -244,6 +244,7 @@ def main():
         assert call('discard',id=unused,token=token) is True
         assert call('discard',id=unused,token=token) is False
         assert call('create',title='Unused',group='all',key='app:fixture:2')==unused
+        assert call('cleanup_preview',id=unused)['empty']==0 and call('cleanup_preview',id=unused)['jobs']==[]
         cases.append('typed_create_edit_content_revision_discard_confirm_and_management_without_transport')
         # Edit a paused future condition without replacing its earlier episode.
         i,template=add(config('condition',start=t+2400,grace=0))
@@ -264,6 +265,17 @@ def main():
         assert transition(i,'resume') is True
         assert call('slice',now=t+2460) is True and ids(i)==[occurrence]
         cases.append('typed_reviewed_future_condition_edit_preserves_existing_episode_and_occurrence')
+        stage=call('stage',id=i,revision=revision(i))
+        assert isinstance(stage,int),stage
+        assert call('discard',id=stage,token=call('discard_token',id=stage)) is True
+        p=call('cleanup_preview',id=stage)
+        assert p['jobs']==[] and p['empty']==0,p
+        assert sql(f'SELECT COUNT(*) FROM send_list WHERE id={stage} AND state=4 AND draft_revision IS NOT NULL AND audience_frozen_at IS NULL AND edit_automation_id IS NULL')=='1'
+        assert call('stage',id=i,revision=revision(i))!=stage
+        assert sql(f'SELECT text FROM send_list WHERE id={template}')=='future'
+        assert ids(i)==[occurrence]
+        cases.append('discarded_stage_excluded_from_retention_keeps_rule_and_prior_occurrence')
+
 
     result=dict(status='PASS',complete=True,cases=len(cases),scenarios=cases,external_requests=0)
     if args.report:args.report.write_text(json.dumps(result,indent=2)+'\n')
