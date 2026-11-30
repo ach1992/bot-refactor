@@ -47,7 +47,7 @@ function forwardmessage($uid,$chat,$message){return bot('forwardMessage',['chat_
 function bot($method,$data=[]){
     if (($GLOBALS['spec']['op']??'')==='automation_admin' && in_array($method,['sendPhoto','sendVideo','sendVoice','sendAudio','sendDocument','forwardMessage'],true)) {
         $GLOBALS['events'][]=['ad_transport',$method,$data];
-        return json_decode(json_encode($GLOBALS['spec']['ad_ack']??['ok'=>true,'result'=>['chat'=>['id'=>(int)$data['chat_id']],'message_id'=>333]]));
+        return json_decode(json_encode(array_key_exists('ad_ack',$GLOBALS['spec'])?$GLOBALS['spec']['ad_ack']:['ok'=>true,'result'=>['chat'=>['id'=>(int)$data['chat_id']],'message_id'=>333]]));
     }
 """,1)
 # The interleaving is between the initial draft lookup and the authoritative
@@ -55,6 +55,12 @@ function bot($method,$data=[]){
 # tracking, so the schedule equality test cannot accidentally catch it.
 DRIVER=DRIVER.replace("    public function prepare(string $query): mysqli_stmt|false {",r"""
     public function prepare(string $query): mysqli_stmt|false {
+        // Both the first read and the subsequent recovery lookup may be
+        // unavailable. The existing Back-to-drafts path must still render.
+        if (!empty($GLOBALS['spec']['ad_db_unavailable']) &&
+            (str_starts_with($query,'SELECT * FROM send_list WHERE id=? AND state=0') ||
+             str_starts_with($query,'SELECT state,automation_id,edit_automation_id FROM send_list WHERE id=?')))
+            throw new RuntimeException('fixture_ad_read_failed');
         $change=$GLOBALS['spec']['preview_tracking_edit']??null;
         if (!$this->edited && $change && str_starts_with($query,'SELECT id,isAdmin,step FROM users WHERE userid=?')) {
             // Wait until the authoritative automation preview is entered.
@@ -1126,6 +1132,73 @@ def main():
             assert sql(f'SELECT state FROM send_list WHERE id={extra}')=='4'
             assert sql(f'SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id={extra}')=='0'
         cases.append('actual_all_delivery_modes_private_preview_and_resumable_service_incomplete_discard')
+        # Normal Persian half-spaces, decomposed accents and emoji sequences
+        # must work in both original creation and the saved editor.
+        auto(callback='chooseSendGroup_all',ad_full_route=True)
+        invalid='\u200c\u200d'
+        auto(text=invalid,ad_full_route=True)
+        assert sql("SELECT step FROM users WHERE userid=9001")=='s2a_title_all'
+        title='فروش ویژه‌ی اشتراک 👩‍💻 Café'
+        auto(text=title,ad_full_route=True)
+        unicode_id=int(sql('SELECT MAX(id) FROM send_list'))
+        assert sql(f'SELECT HEX(title) FROM send_list WHERE id={unicode_id}')==title.encode().hex().upper()
+        r=auto(callback=f'broadcastAutoDraft_{unicode_id}')
+        auto(callback=cb(r,'broadcastDraftTitle_'))
+        step=sql("SELECT step FROM users WHERE userid=9001")
+        r=auto(text='آ'*256)
+        assert 'عنوان خیلی طولانی است' in r['events'][-1][1],r
+        assert sql("SELECT step FROM users WHERE userid=9001")==step
+        r=auto(text='آ'*255)
+        assert sql(f'SELECT CHAR_LENGTH(title) FROM send_list WHERE id={unicode_id}')=='255'
+        auto(callback=cb(r,'broadcastDraftTitle_'))
+        r=auto(text='پیام‌رسانی 👨‍👩‍👧‍👦')
+        assert sql(f'SELECT title FROM send_list WHERE id={unicode_id}')=='پیام‌رسانی 👨‍👩‍👧‍👦'
+        cases.append('actual_unicode_title_create_edit_storage_boundary_and_retry')
+        # The same original content adapter must handle all supported media
+        # and reject unknown/definite/wrong-chat preview ACKs without admission.
+        for field,method in [('document','sendDocument'),('audio','sendAudio'),('video','sendVideo'),('voice','sendVoice')]:
+            r=auto(callback=f'broadcastAutoDraft_{unicode_id}')
+            auto(callback=cb(r,'broadcastDraftContent_'))
+            r=auto(text='',ad_message={field:{'file_id':'fixture-'+field},'caption':'متن <&> 😀'})
+            assert cb(r,'yesSend2All')
+            assert any(e[0]=='ad_transport' and e[1]==method and e[2][field]=='fixture-'+field and e[2]['caption']=='متن &lt;&amp;&gt; 😀' and e[2]['chat_id']==9001 for e in r['events']),r
+            for ack in (None,dict(ok=False,error_code=429),dict(ok=False,error_code=400),dict(ok=True,result=dict(chat=dict(id=9002),message_id=1))):
+                failed=auto(callback=f'broadcastPreview_{unicode_id}',ad_ack=ack)
+                assert not any(x.startswith('yesSend2All') for x in buttons(failed)),failed
+                assert f'broadcastAutoDraft_{unicode_id}' in buttons(failed),failed
+                assert sql(f'SELECT state FROM send_list WHERE id={unicode_id}')=='0'
+            r=auto(callback=f'broadcastPreview_{unicode_id}')
+            assert cb(r,'yesSend2All')
+        r=auto(callback=f'broadcastAutoDraft_{unicode_id}')
+        auto(callback=cb(r,'broadcastDraftContent_'))
+        r=auto(text='',ad_message=dict(sticker=dict(file_id='fixture-sticker')))
+        assert sql(f'SELECT type FROM send_list WHERE id={unicode_id}')=='voice'
+        assert not any(x.startswith('yesSend2All') for x in buttons(r)),r
+        r=auto(text='Recovered text')
+        assert cb(r,'yesSend2All')
+        r=auto(callback=f'broadcastAutoDraft_{unicode_id}')
+        auto(callback=cb(r,'broadcastAutoMode_repeat_'))
+        r=auto(callback=f'broadcastAutoDraft_{unicode_id}')
+        auto(callback=cb(r,'broadcastAutoInput_date_'))
+        r=auto(text='2030-02-30 10:00')
+        assert '2026-12-01 18:30' in r['events'][-1][1],r
+        r=auto(text='۲۰۳۰-۰۳-۰۱ ۱۰:۰۰')
+        auto(callback=cb(r,'broadcastAutoInput_period_'))
+        r=auto(text='0')
+        assert 'تعداد دقیقهٔ مثبت' in r['events'][-1][1],r
+        r=auto(text='۱۰۰۸۰')
+        assert 'broadcastAutoPreview_' in ' '.join(buttons(r)),r
+        r=auto(callback=f'broadcastAutoDraft_{unicode_id}')
+        auto(callback=cb(r,'noDontSend2all'))
+        assert sql(f'SELECT state FROM send_list WHERE id={unicode_id}')=='4'
+        assert sql(f'SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id={unicode_id}')=='0'
+        cases.append('actual_supported_media_ack_failures_retry_and_schedule_input_recovery')
+        failed=auto(callback=f'broadcastAutoDraft_{unicode_id}',ad_db_unavailable=True)
+        assert 'broadcastAutoDrafts_0' in buttons(failed),failed
+        assert not any(b.startswith('yesSend2All') for b in buttons(failed)),failed
+        cases.append('actual_database_read_failure_has_safe_recovery_navigation')
+
+
 
 
         r=auto(callback=f'broadcastAdReport_{job}_h0')

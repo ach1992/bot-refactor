@@ -76,7 +76,7 @@ def buttons(result):
     return out
 
 
-def exercise(root, recovery_only=False):
+def exercise(root, journey="commerce"):
     with owned.owned_database(root/'database/current-schema.sql') as (w, env), panel() as (native, url):
         def sql(q):
             return owned.sql_command(w, env, q, DB).strip()
@@ -144,7 +144,8 @@ def exercise(root, recovery_only=False):
                 spec['fixture_native_http_enabled']=True
             else:
                 disabled='curl_exec,'+disabled
-            cmd=['php','-d','allow_url_fopen=0','-d','disable_functions='+disabled,
+            php=['php'] if op!='browser_issue' else ['php','-n']+[a for ext in ('mysqlnd','mysqli','mbstring','ctype','iconv','tokenizer') for a in ('-d','extension='+ext)]
+            cmd=php+['-d','allow_url_fopen=0','-d','disable_functions='+disabled,
                  str(driver),str(root),str(w/'mysql.sock'),DB,json.dumps(spec)]
             result=subprocess.run(cmd,env=env,capture_output=True,text=True,timeout=20)
             # The real outbox records a confirmed synthetic transport result.
@@ -213,7 +214,19 @@ def exercise(root, recovery_only=False):
         def current_message(pid):
             return int(sql(f"SELECT message_id FROM payment_message_refs WHERE pay_row_id={pid} AND retired_reason IS NULL ORDER BY id DESC LIMIT 1"))
 
-        if recovery_only:
+        if journey=='hosted':
+            # Use the existing actual browser controller and deterministic
+            # merchant seam. No request leaves the isolated fixture.
+            r=run('hosted_buy','standard',callback='selectPlan7_1_none')
+            pid,h=latest();mid=current_message(pid)
+            r=run('hosted_issue','browser_issue',pay=pid,hash=h)
+            assert r['http']==302 and ['merchant',100] in r['events'],r
+            assert sql(f"SELECT provider,stage FROM payment_attempts WHERE pay_row_id={pid}")=='zarinpal\tpending'
+            r=run('hosted_replay','browser_issue',pay=pid,hash=h)
+            assert r['http']==302 and not any(e[0]=='merchant' for e in r['events']),r
+            run('hosted_status','payment_status',callback='ps_'+h,message_id=mid)
+            return trace,raw,{"requests":len(native.trace),"read_only":all(req[0]=="GET" for req in native.trace)}
+        if journey=='recovery':
             r=run('recovery_topup_menu','wallet_recharge',callback='increaseMyWallet',expect='increaseWallet_100000')
             run('recovery_topup_amount','wallet_recharge',callback='increaseWallet_100000',message_id=int(r['user']['step'].split(':')[3]))
             pid,h=latest();mid=current_message(pid)
@@ -405,11 +418,12 @@ def main():
         # Recovery is an independent customer journey; do not inherit
         # earlier pending invoices from the broad commerce fixture.
         for root,traces,raws,native_counts in ((base,before,raw_before,native_before),(ROOT,after,raw_after,native_after)):
-            more,raw_more,native_more=exercise(root,recovery_only=True)
-            assert not traces.keys() & more.keys()
-            traces.update(more);raws.update(raw_more)
-            native_counts['requests']+=native_more['requests']
-            native_counts['read_only'] &= native_more['read_only']
+            for journey in ('recovery','hosted'):
+                more,raw_more,native_more=exercise(root,journey=journey)
+                assert not traces.keys() & more.keys()
+                traces.update(more);raws.update(raw_more)
+                native_counts['requests']+=native_more['requests']
+                native_counts['read_only'] &= native_more['read_only']
     assert before.keys()==after.keys()
     differences={k:{'before':before[k],'after':after[k]} for k in before if before[k]!=after[k]}
     # Issue #252 explicitly approves the notification-settings row.

@@ -253,9 +253,9 @@ function achbotAutomationHandle(mysqli $db,int $actor,int $primary,array $cached
             if ($preview['scheduled'] || $preview['job']['edit_automation_id']!==null) achbotAutomationDraftView($db,$actor,null,$jobId);
             else achbotBroadcastShowPreview($jobId,$preview,$actor);
         } elseif ($titleInput) {
-            $jobId=(int)$title[1];$rev=$title[2];
+            $jobId=(int)$title[1];$rev=$title[2];$value=achbotBroadcastTitle($text);
             if (\AchBot\Telegram\Conversation\editorOpeningGeneration($cached)===null) throw new DomainException('automation_editor_stale');
-            achbotAutomationTransition($db,$actor,$primary,$cached,$update,static fn(mysqli $db)=>achbotBroadcastEditDraftLocked($db,$actor,$primary,$jobId,$rev,$text));
+            achbotAutomationTransition($db,$actor,$primary,$cached,$update,static fn(mysqli $db)=>achbotBroadcastEditDraftLocked($db,$actor,$primary,$jobId,$rev,$value));
             achbotAutomationDraftView($db,$actor,null,$jobId);
         } elseif ($input) {
             $field=$i[1];$jobId=(int)$i[2];$rev=$i[3];$value=achbotAutomationInputValue($field,$text);
@@ -389,11 +389,11 @@ function achbotAutomationHandle(mysqli $db,int $actor,int $primary,array $cached
             achbotAdReportView($db,$actor,$message,$id,$job['automation_id']===null?'broadcastHistory_0':'broadcastAutoRule_'.$job['automation_id']);
         }
         elseif (preg_match('/^broadcastAutoPause_([1-9][0-9]*)_([a-f0-9]{32})$/D',$action,$m)) {
-            $id=(int)$m[1];$rev=$m[2];
+            $id=(int)$m[1];$back='broadcastAutoRule_'.$id;$rev=$m[2];
             achbotAutomationTransition($db,$actor,$primary,$cached,$update,static fn(mysqli $db)=>achbotAutomationStateLocked($db,$actor,$primary,$id,$rev,'pause',$now));
             achbotAutomationRuleView($db,$actor,$message,$id);
         } elseif (preg_match('/^broadcastAutoReview_([1-9][0-9]*)$/D',$action,$m)) {
-            $id=(int)$m[1];$db->begin_transaction();
+            $id=(int)$m[1];$back='broadcastAutoRule_'.$id;$db->begin_transaction();
             try {$f=achbotAutomationReviewFacts($db,$actor,$primary,$id,$now,false);if (!$db->commit()) throw new RuntimeException('automation_review_commit');}
             catch (Throwable $e) {$db->rollback();throw $e;}
             if (!achbotBroadcastPresentContent($f['job'],$actor)) throw new DomainException('broadcast_preview_content_unconfirmed');
@@ -401,7 +401,7 @@ function achbotAutomationHandle(mysqli $db,int $actor,int $primary,array $cached
                 achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.resume'),'broadcastAutoResume_'.$id.'_'.$f['token']),
                 achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),'broadcastAutoRule_'.$id)]);
         } elseif (preg_match('/^broadcastAutoResume_([1-9][0-9]*)_([a-f0-9]{24})$/D',$action,$m)) {
-            $id=(int)$m[1];$token=$m[2];
+            $id=(int)$m[1];$back='broadcastAutoRule_'.$id;$token=$m[2];
             achbotAutomationTransition($db,$actor,$primary,$cached,$update,static fn(mysqli $db)=>achbotAutomationReapproveLocked($db,$actor,$primary,$id,$token,$now));
             achbotAutomationRuleView($db,$actor,$message,$id);
         } elseif (preg_match('/^broadcastAdReport_([1-9][0-9]*)_(h[0-9]+|r[1-9][0-9]*(?:_[0-9]+)?)$/D',$action,$m))
@@ -409,13 +409,28 @@ function achbotAutomationHandle(mysqli $db,int $actor,int $primary,array $cached
     } catch (Throwable $e) {
         if (!($e instanceof DomainException) && !($e instanceof InvalidArgumentException)) error_log('achbot_automation_route actor='.$actor.' class='.get_class($e));
         if ($jobId!==null) {
-            $current=achbotProviderRow($db,'SELECT state,automation_id,edit_automation_id FROM send_list WHERE id=?','i',[$jobId]);
-            $back=$current&&(int)$current['state']===0?'broadcastAutoDraft_'.$jobId:
-                ($current&&in_array((int)$current['state'],[1,2,3],true)?'broadcastAdReport_'.$jobId.'_'.($current['automation_id']===null?'h0':'r'.$current['automation_id']):'broadcastAutoDrafts_0');
+            // Recovery presentation must not depend on a second successful
+            // database read after the original database/transaction failure.
+            $back='broadcastAutoDrafts_0';
+            try {
+                $current=achbotProviderRow($db,'SELECT state,automation_id,edit_automation_id FROM send_list WHERE id=?','i',[$jobId]);
+                $back=$current&&(int)$current['state']===0?'broadcastAutoDraft_'.$jobId:
+                    ($current&&in_array((int)$current['state'],[1,2,3],true)?'broadcastAdReport_'.$jobId.'_'.($current['automation_id']===null?'h0':'r'.$current['automation_id']):$back);
+            } catch (Throwable $recovery) {
+                error_log('achbot_automation_recovery_lookup actor='.$actor.' draft_id='.$jobId.' class='.get_class($recovery));
+            }
         }
         $error=match($e->getMessage()) {
             'broadcast_preview_unavailable','broadcast_preview_content_unconfirmed'=>achbotMessage('broadcast.routes.preview_unavailable'),
             'broadcast_preview_stale'=>achbotMessage('broadcast.routes.preview_stale'),
+            'broadcast_title_too_long'=>achbotMessage('broadcast.routes.broadcast_start.message.adb061a104'),
+            'broadcast_title_invalid'=>achbotMessage('broadcast.routes.broadcast_start.message.9df7171b87').
+                achbotMessage('broadcast.routes.broadcast_start.message.b6d57f844e'),
+            'broadcast_content_invalid'=>achbotMessage('broadcast.routes.content_unconfirmed'),
+            'automation_date'=>achbotMessage('broadcast.auto.invalid_or_stale')."\n".
+                achbotMessage('broadcast.auto.date_prompt'),
+            'automation_minutes'=>achbotMessage('broadcast.auto.invalid_or_stale')."\n".
+                achbotMessage(in_array($field??null,['grace','cooldown'],true)?'broadcast.auto.minutes_optional':'broadcast.auto.minutes_positive'),
             default=>achbotMessage('broadcast.auto.invalid_or_stale')
         };
         achbotBroadcastCleanupEmit($actor,$message,$error,[

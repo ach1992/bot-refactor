@@ -487,8 +487,12 @@ function achbotBroadcastExpectedDraftLocked(mysqli $db,int $actor,int $primary,i
 }
 function achbotBroadcastTitle(string $title): string {
     $title=trim(preg_replace('/\s+/u',' ',$title)??'');
-    if ($title==='' || mb_strlen($title,'UTF-8')>255 ||
-        !preg_match('/^[\p{L}\p{N}\p{P}\p{S} ]+$/u',$title)) throw new DomainException('broadcast_title_invalid');
+    if (mb_strlen($title,'UTF-8')>255) throw new DomainException('broadcast_title_too_long');
+    // Persian half-space, combining marks and joined emoji are ordinary
+    // title text. Reject control-only or non-text input, not valid script.
+    if (!preg_match('/^[\p{L}\p{N}\p{P}\p{S}\p{M}\x{200C}\x{200D} ]+$/u',$title) ||
+        !preg_match('/[\p{L}\p{N}\p{P}\p{S}]/u',$title))
+        throw new DomainException('broadcast_title_invalid');
     return $title;
 }
 /** Original source-qualified creation identity is supplied by a trusted

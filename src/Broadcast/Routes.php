@@ -114,23 +114,20 @@ if (isset($update->message->text) && !isset($update->callback_query) && preg_mat
     && ($from_id == $admin || $userInfo['isAdmin'] == true)) {
 
     $group = $match[1];
-    $title = trim(preg_replace('/\s+/u', ' ', (string)$text));
-
-    if (mb_strlen($title, 'UTF-8') > 255) {
+    try {
+        $title=achbotBroadcastTitle((string)$text);
+    } catch (DomainException $e) {
         if (\AchBot\Telegram\Conversation\transitionEditor($connection,(int)$from_id,$userInfo,
             "s2a_title_$group",$userInfo['temp']??null,update:$update)===null) return;
-        sendMessage(\achbotMessage('broadcast.routes.broadcast_start.message.adb061a104'), $cancelKey, 'HTML');
-        return;
-    }
-
-    if (!preg_match('/^[\p{L}\p{N}\p{P}\p{S} \-_\+\(\)=\/\\\\!]+$/u', $title)) {
-        if (\AchBot\Telegram\Conversation\transitionEditor($connection,(int)$from_id,$userInfo,
-            "s2a_title_$group",$userInfo['temp']??null,update:$update)===null) return;
-        sendMessage(
-            \achbotMessage('broadcast.routes.broadcast_start.message.9df7171b87').
-            \achbotMessage('broadcast.routes.broadcast_start.message.b6d57f844e'),
-            $cancelKey, 'HTML'
-        );
+        if ($e->getMessage()==='broadcast_title_too_long') {
+            sendMessage(\achbotMessage('broadcast.routes.broadcast_start.message.adb061a104'),$cancelKey,'HTML');
+        } else {
+            sendMessage(
+                \achbotMessage('broadcast.routes.broadcast_start.message.9df7171b87').
+                \achbotMessage('broadcast.routes.broadcast_start.message.b6d57f844e'),
+                $cancelKey,'HTML'
+            );
+        }
         return;
     }
 
