@@ -131,7 +131,7 @@ AUDITED = {
     'src/Admin/ReferralSettings.php': (4, '218431a3e84479d7447a0b44f9101d3de6453eb45bf7a56d90939c4f9a98b8c6'),
     'src/Agent/Applications.php': (3, '1a907e09e672e2ffb39b902e21f32a5f7356b8562cce3a5ab3099f767702c2ec'),
     'src/Agent/Discounts.php': (3, 'f65c70afe55e9fb16b12cf878ced107ce6647f63e999354421621a94c0ab2a78'),
-    'src/Broadcast/Routes.php': (21, '7219bf9f1c1411706787db19cb41af56be14e89cbc46325af60a26a8b7ef5181'),
+    'src/Broadcast/Routes.php': (21, 'df589ec8afe6537e73ad34d1e6b4babfe712d784876e6773d13690a82953aa6a'),
     'src/Broadcast/AutomationRoutes.php': (1, '48710dd42dc9d24ec42709ce09d1477d2df5dee2c6acfcc93737b658360a8fcf'),
     'src/Finance/Discounts.php': (0, '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'),
     'src/Finance/ReceiptHelpers.php': (0, '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'),
