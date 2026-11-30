@@ -1151,8 +1151,13 @@ def main():
         r=auto(text='آ'*255)
         assert sql(f'SELECT CHAR_LENGTH(title) FROM send_list WHERE id={unicode_id}')=='255'
         auto(callback=cb(r,'broadcastDraftTitle_'))
-        r=auto(text='پیام‌رسانی 👨‍👩‍👧‍👦')
-        assert sql(f'SELECT title FROM send_list WHERE id={unicode_id}')=='پیام‌رسانی 👨‍👩‍👧‍👦'
+        revised='پیام‌رسانی 👨‍👩‍👧‍👦'
+        r=auto(text=revised)
+        stored=sql(f'SELECT title FROM send_list WHERE id={unicode_id}')
+        encoded=sql(f'SELECT HEX(title) FROM send_list WHERE id={unicode_id}')
+        assert encoded==revised.encode().hex().upper(),(encoded,revised)
+        assert stored==revised,(stored,revised)
+        assert revised in r['events'][-1][1],r
         cases.append('actual_unicode_title_create_edit_storage_boundary_and_retry')
         # The same original content adapter must handle all supported media
         # and reject unknown/definite/wrong-chat preview ACKs without admission.
