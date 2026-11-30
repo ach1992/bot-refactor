@@ -608,7 +608,6 @@ CREATE TABLE `send_list` (
   UNIQUE KEY `uq_broadcast_draft_create` (`draft_create_key`),
   UNIQUE KEY `uq_broadcast_rule_edit` (`edit_automation_id`),
   CONSTRAINT `fk_broadcast_rule_edit` FOREIGN KEY (`edit_automation_id`) REFERENCES `broadcast_automations` (`id`),
-  CONSTRAINT `ck_broadcast_rule_edit` CHECK (`edit_automation_id` IS NULL OR (`state`=0 AND `automation_id` IS NULL)),
   KEY `idx_state_id` (`state`,`id`),
   KEY `idx_state_created` (`state`,`created_at`),
   KEY `idx_state_target` (`state`,`target_group`),
@@ -622,7 +621,8 @@ CREATE TABLE `send_list` (
   CONSTRAINT `ck_broadcast_frozen_owner` CHECK ((`audience_frozen_at` IS NULL AND `confirmed_by` IS NULL) OR (`audience_frozen_at` IS NOT NULL AND `audience_snapshot` IS NOT NULL AND `confirmed_by` IS NOT NULL AND `confirmed_by`>0)),
   CONSTRAINT `ck_broadcast_automation_draft` CHECK (`automation_draft_config` IS NULL OR json_valid(`automation_draft_config`)),
   CONSTRAINT `ck_broadcast_tracking` CHECK ((`tracking_seconds` IS NULL AND `attribution_seconds` IS NULL) OR (`tracking_seconds` IS NOT NULL AND `tracking_seconds`>0 AND `attribution_seconds` IS NOT NULL AND `attribution_seconds`>0 AND `delivery_purpose` IS NOT NULL AND `delivery_purpose`='marketing' AND `type` NOT IN ('draft','forwardall'))),
-  CONSTRAINT `ck_broadcast_occurrence` CHECK ((`automation_id` IS NULL AND `occurrence_at` IS NULL AND `automation_actor_row_id` IS NULL) OR (`automation_id` IS NOT NULL AND `automation_actor_row_id` IS NOT NULL AND `automation_actor_row_id`>0 AND `occurrence_at` IS NOT NULL AND `occurrence_at`>0 AND `state` IN (1,2,3,4) AND `delivery_purpose`='marketing' AND `audience_frozen_at` IS NOT NULL))
+  CONSTRAINT `ck_broadcast_occurrence` CHECK ((`automation_id` IS NULL AND `occurrence_at` IS NULL AND `automation_actor_row_id` IS NULL) OR (`automation_id` IS NOT NULL AND `automation_actor_row_id` IS NOT NULL AND `automation_actor_row_id`>0 AND `occurrence_at` IS NOT NULL AND `occurrence_at`>0 AND `state` IN (1,2,3,4) AND `delivery_purpose`='marketing' AND `audience_frozen_at` IS NOT NULL)),
+  CONSTRAINT `ck_broadcast_rule_edit` CHECK (`edit_automation_id` IS NULL OR (`state`=0 AND `automation_id` IS NULL))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE `broadcast_history_cleanup` (

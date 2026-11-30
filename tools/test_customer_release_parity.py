@@ -100,7 +100,7 @@ def exercise(root):
         started = int(time.time())
         sequence = 0
 
-        def normalize(value, hashes, receipt, deadlines):
+        def normalize(value, hashes, receipt, deadlines, recovery):
             if isinstance(value, str):
                 for opaque, identity in hashes.items():
                     # These are exact real generated payment hashes from
@@ -108,6 +108,7 @@ def exercise(root):
                     value = value.replace(opaque, identity)
                 for deadline, duration in deadlines.items():
                     value=value.replace(deadline,f'<invoice-deadline:{duration}s>')
+                value=re.sub(r"rv_([0-9]+)(?![0-9])",lambda m: recovery.get(m[1],m[0]),value)
                 if receipt:
                     nonce, clock, payment = receipt
                     value=value.replace('rcg_'+nonce, 'rcg_<receipt:'+payment+'>')
@@ -125,9 +126,9 @@ def exercise(root):
                         value=':'.join(pieces)
                 return value
             if isinstance(value, list):
-                return [normalize(v, hashes, receipt, deadlines) for v in value]
+                return [normalize(v, hashes, receipt, deadlines, recovery) for v in value]
             if isinstance(value, dict):
-                return {k:normalize(v, hashes, receipt, deadlines) for k,v in value.items()}
+                return {k:normalize(v, hashes, receipt, deadlines, recovery) for k,v in value.items()}
             return value
 
         def run(label, op, *, expect=None, native_call=False, **kw):
@@ -197,7 +198,12 @@ def exercise(root):
                 assert f'<code>{payable:,}</code>' in body and f'<code>{payable*10:,}</code>' in body
                 assert any(stamp in body for stamp in deadlines),body
             raw[label]={'response':data,'durable':durable}
-            trace[label]=normalize(raw[label],hashes,receipt,deadlines)
+            recovery={}
+            counts={}
+            for ident,pay in (row.split('\t') for row in sql("SELECT id,pay_row_id FROM payment_message_refs WHERE purpose IN ('cancelled','cancel_keys') ORDER BY pay_row_id,id").splitlines()):
+                counts[pay]=counts.get(pay,0)+1
+                recovery[ident]=f'rv_<receipt-recovery:{pay}:{counts[pay]}>'
+            trace[label]=normalize(raw[label],hashes,receipt,deadlines,recovery)
             return data
 
         def latest(uid=2001):
@@ -360,9 +366,9 @@ def exercise(root):
         run('recovery_bank_invoice','manual_checkout',callback='pm_b_'+h,message_id=mid,expect='rs_'+h)
         r=run('recovery_receipt_open','manual_checkout',callback='rs_'+h,message_id=mid)
         step=r['user']['step'].split(':')
-        r=run('recovery_receipt_cancel','manual_checkout',callback='rcg_'+step[2],message_id=int(step[-1]))
-        r=run('recovery_status','payment_status',callback='ps_'+h,message_id=mid)
-        rv=next(b for b in buttons(r) if b.startswith('rv_'))
+        closed=run('recovery_receipt_cancel','manual_checkout',callback='rcg_'+step[2],message_id=int(step[-1]))
+        rv=next(b for b in buttons(closed) if b.startswith('rv_'))
+        run('recovery_status','payment_status',callback='ps_'+h,message_id=mid)
         recovery_mid=int(sql(f"SELECT message_id FROM payment_message_refs WHERE pay_row_id={pid} AND purpose IN ('recovery','recover_edit') AND retired_reason IS NULL ORDER BY id DESC LIMIT 1"))
         r=run('recovery_receipt_reopen','manual_checkout',callback=rv,message_id=recovery_mid)
         assert r['user']['step'].startswith('receipt:'),r
