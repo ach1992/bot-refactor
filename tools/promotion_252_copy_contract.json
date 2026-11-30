@@ -1959,6 +1959,16 @@
         ]
       }
     },
+    "wallet_promotion.topup_invoice_price": {
+      "before": null,
+      "after": {
+        "text": "<b>مبلغ فاکتور: {amount} {currency}</b>",
+        "parameters": [
+          "amount",
+          "currency"
+        ]
+      }
+    },
     "wallet_promotion.topup_terms": {
       "before": null,
       "after": "هدیه با تأیید پرداخت همین درخواست و اعتبار سهمیه ثبت می‌شود. پس از پایان مهلت و آزادشدن سهمیه، فقط اصل پرداخت قابل بازیابی است."

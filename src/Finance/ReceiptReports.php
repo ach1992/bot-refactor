@@ -181,5 +181,13 @@ function achbotReceiptReportValidateLocked(mysqli $db,array $pay,array $r): ?arr
     } elseif ($r['kind']==='edit') {
         if (!achbotReceiptReportEditAllowed($db,$source,$r)) return null;
     } elseif (!achbotFollowupAdminReportAllowed($db,$r,$source['entry']['actor'])) return null;
-    return achbotFollowupDecodePacket($pay,$r,$source['fingerprint']);
+    $packet=achbotFollowupDecodePacket($pay,$r,$source['fingerprint']);
+    if ($packet && $r['role']==='customer' && $source['pay']['type']==='INCREASE_WALLET') {
+        // The original sealed packet remains immutable. If recovery
+        // preceded dispatch, render its verified current credit result.
+        require_once __DIR__.'/WalletPromotions.php';
+        $bonus=achbotWalletTopupResultTextLocked($db,$source['pay']);
+        if ($bonus!==null) $packet['text']=$bonus;
+    }
+    return $packet;
 }

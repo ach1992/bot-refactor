@@ -231,6 +231,7 @@ def exercise(root):
         assert int(sql('SELECT wallet FROM users WHERE userid=2001'))==b+100000
         assert run('topup_settlement_replay','settle_fixture',pay=pid)['events'][0][1]['credit']['replayed']
         intent=int(sql(f"SELECT id FROM payment_followup_intents WHERE pay_row_id={pid} AND role='customer' AND stage='wallet_credit' AND kind='send'"))
+        run('topup_paid_status','payment_status',callback='ps_'+h,message_id=current_message(pid))
         run('topup_success_delivery','dispatch_fixture',intent=intent)
         assert sql(f'SELECT state FROM payment_followup_intents WHERE id={intent}')=='acknowledged'
         # Exercise the actual standard Gift Card method selection with no
@@ -247,6 +248,7 @@ def exercise(root):
         assert run('gift_topup_replay','settle_fixture',pay=pid)['events'][0][1]['credit']['replayed']
         assert int(sql('SELECT wallet FROM users WHERE userid=2001'))==b+100000
         intent=int(sql(f"SELECT id FROM payment_followup_intents WHERE pay_row_id={pid} AND role='customer' AND stage='wallet_credit' AND kind='send'"))
+        run('gift_topup_paid_status','payment_status',callback='ps_'+h,message_id=current_message(pid))
         run('gift_topup_success_delivery','dispatch_fixture',intent=intent)
         assert sql(f'SELECT state FROM payment_followup_intents WHERE id={intent}')=='acknowledged'
 

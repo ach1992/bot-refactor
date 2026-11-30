@@ -127,6 +127,15 @@ function achbotWalletPromotionCreditLocked(mysqli $db,array $rule,array $row,arr
     if ($n!==1) throw new RuntimeException('wallet_promotion_credit_link');
     achbotWalletReportStageLocked($db,$entry['id'],$primary);
     $notify=$fact['mode']==='gift' || achbotProviderRow($db,"SELECT id FROM payment_attempts WHERE pay_row_id=? AND wallet_funding_result='wallet_only'",'i',[$row['wallet_pay_id']]);
+    if ($notify && $fact['mode']==='topup') {
+        // If the original customer credit notice is still pending, its
+        // existing outbox delivery renders the recovered bonus too.
+        // Owner locking serializes this check with that notice's claim.
+        $notice=achbotProviderRow($db,"SELECT state FROM payment_followup_intents
+            WHERE pay_row_id=? AND stage='wallet_credit' AND role='customer' AND kind='send'
+            AND recipient=? FOR UPDATE",'is',[(int)$row['wallet_pay_id'],(string)$uid]);
+        $notify=($notice['state']??null)!=='pending';
+    }
     if ($notify) {
         $e=achbotWalletReportEntryLocked($db,$entry['id']);
         $context=achbotWalletReportContextLocked($db,$e);
@@ -234,18 +243,35 @@ function achbotWalletTopupQuoteText(array $pay): string {
         'total'=>number_format($fact['principal']+$fact['bonus'])])."\n".achbotMessage('wallet_promotion.topup_terms');
 }
 
-function achbotWalletTopupResultTextLocked(mysqli $db,array $pay): ?string {
+/* The caller verifies the original paid receipt in the same transaction.
+ * Return financial facts independently of the Telegram presentation. */
+function achbotWalletTopupResultLocked(mysqli $db,array $pay): ?array {
     $uid=(int)$pay['user_id'];$owner=achbotWalletLockOwnerLocked($db,$uid);
     $claim=achbotWalletPromotionReadLocked($db,$uid,$owner,'topup',(int)$pay['id']);
+    if (($claim[2]??null)!==achbotWalletTopupDraftFact($pay))
+        throw new RuntimeException('wallet_promotion_original_quote_conflict');
     if (!$claim) return null;
     [, $row,$fact]=$claim;
-    $principal=number_format($fact['principal']);$bonus=number_format($fact['bonus']);
-    if ($row['state']==='released') return achbotMessageHtml('wallet_promotion.topup_released',['principal'=>$principal]);
-    if ($row['state']==='held') return achbotMessageHtml('wallet_promotion.topup_pending',['principal'=>$principal,'bonus'=>$bonus]);
+    $result=['state'=>$row['state'],'principal'=>$fact['principal'],'bonus'=>$fact['bonus']];
+    if (in_array($row['state'],['released','held'],true)) {
+        if ($row['wallet_entry_id']!==null) throw new RuntimeException('wallet_promotion_credit_conflict');
+        return $result;
+    }
+    if ($row['state']!=='consumed') throw new RuntimeException('wallet_promotion_state_conflict');
     $entry=achbotWalletFindEntryLocked($db,$owner['id'],$uid,'wallet_topup_bonus',(string)$row['id'],0,$fact['bonus']);
     if (!$entry || $entry['id']!==(int)$row['wallet_entry_id']) throw new RuntimeException('wallet_promotion_credit_conflict');
+    return $result+['balance'=>$entry['after']];
+}
+function achbotWalletTopupResultText(array $result): string {
+    $principal=number_format($result['principal']);$bonus=number_format($result['bonus']);
+    if ($result['state']==='released') return achbotMessageHtml('wallet_promotion.topup_released',['principal'=>$principal]);
+    if ($result['state']==='held') return achbotMessageHtml('wallet_promotion.topup_pending',['principal'=>$principal,'bonus'=>$bonus]);
     return achbotMessageHtml('wallet_promotion.topup_credited',['principal'=>$principal,'bonus'=>$bonus,
-        'total'=>number_format($fact['principal']+$fact['bonus']),'balance'=>number_format($entry['after'])]);
+        'total'=>number_format($result['principal']+$result['bonus']),'balance'=>number_format($result['balance'])]);
+}
+function achbotWalletTopupResultTextLocked(mysqli $db,array $pay): ?string {
+    $result=achbotWalletTopupResultLocked($db,$pay);
+    return $result===null?null:achbotWalletTopupResultText($result);
 }
 
 /** Use the existing local payment maintenance tick. Only already verified

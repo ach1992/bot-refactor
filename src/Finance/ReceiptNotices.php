@@ -155,7 +155,7 @@ function achbotReceiptNoticeValidateLocked(mysqli $db,array $pay,array $r): ?arr
         // current status, including a decision committed before this send.
         if ($pay['state']==='paid') {
             require_once __DIR__.'/CheckoutRoutes.php';
-            $pay['projection_outcome']=achbotCheckoutReceiptOutcomeLocked($db,(int)$pay['id'],(int)$pay['user_id']);
+            $pay['projection_outcome']=achbotCheckoutReceiptOutcomeLocked($db,(int)$pay['id'],(int)$pay['user_id'],$pay['projection_wallet_promotion']);
         }
         $packet['text']=achbotPayUxStatusText($pay,$a);
         $packet['keys']=achbotPayUxStatusKeyboard((string)$pay['hash_id'],$pay,$a);

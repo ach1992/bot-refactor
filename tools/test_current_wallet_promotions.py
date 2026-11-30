@@ -50,11 +50,23 @@ def exercise():
             assert ['topup','created'] in r['events'],r
             pid,h=sql(f'SELECT id,hash_id FROM pays WHERE user_id={uid} ORDER BY id DESC LIMIT 1').split('\t')
             return int(pid),h,r
+        def current_message(pid):
+            return int(sql(f"SELECT message_id FROM payment_message_refs WHERE pay_row_id={pid} AND retired_reason IS NULL ORDER BY id DESC LIMIT 1"))
+        def body(r):
+            return '\n'.join(e[1] for e in r['events'] if e[0] in ('edit','send'))
+        def status(pid,h,uid=2001):
+            return body(run('payment_status',actor=uid,callback='ps_'+h,message_id=current_message(pid)))
+        def customer_credit(pid):
+            return int(sql(f"SELECT id FROM payment_followup_intents WHERE pay_row_id={pid} AND stage='wallet_credit' AND role='customer' AND kind='send'"))
+        def recovery_notices(pid):
+            return int(sql(f"SELECT COUNT(*) FROM payment_followup_intents f JOIN discount_redemptions r ON r.wallet_entry_id=f.wallet_entry_id WHERE r.wallet_pay_id={pid} AND f.role='customer'"))
         pid,h,r=draft()
         assert '120,000' in str(r),r
         assert sql(f"SELECT COUNT(*) FROM discount_redemptions WHERE discount_id={t}")=='0'
-        r=run('discount_issue_fixture',pay=pid,hash=h,mode='topup')
-        assert r['events'][0]==['issue','issued'],r
+        r=run('manual_checkout',callback='pm_b_'+h,message_id=current_message(pid))
+        invoice=body(r)
+        payable=int(float(sql(f'SELECT quote_amount FROM payment_attempts WHERE pay_row_id={pid}')))
+        assert payable>100000 and f'<code>{payable:,}</code>' in invoice and '120,000' in invoice, r
         assert sql(f"SELECT state FROM discount_redemptions WHERE wallet_pay_id={pid}")=='held'
         r=run('discount_evidence_fixture',pay=pid,mode='topup')
         assert r['events'][0]==['admit',True],r
@@ -65,6 +77,13 @@ def exercise():
         r=run('settle_fixture',pay=pid)
         assert balance()==a+120000 and r['events'][0][1]['credit']['replayed'],r
         assert sql("SELECT COUNT(*) FROM wallet_entries WHERE source_kind='wallet_topup_bonus'")=='1'
+        shown=status(pid,h)
+        assert all(v in shown for v in ('100,000','20,000','120,000',f'{a+120000:,}')),shown
+        # Confirmed notice and delayed receipt-admission notice must agree
+        # with the verified status, and must not claim a second credit.
+        notice=body(run('dispatch_fixture',intent=customer_credit(pid)))
+        assert '120,000' in notice and '20,000' in notice,notice
+        assert recovery_notices(pid)==0
         cases.append('top-up preview, exact admission, original receipt, principal+bonus and replay')
         def report(id):
             return run('promotion_report',rule=id)['events'][0][1]
@@ -100,6 +119,8 @@ def exercise():
         run('settle_fixture',pay=pid)
         assert balance()==a+100000
         assert sql(f"SELECT expire_count FROM discounts WHERE id={t2}")=='5'
+        shown=status(pid,h)
+        assert '100,000' in shown and '30,000' not in shown,shown
         cases.append('expired invoice releases allowance, late verified principal only')
         # New fixture owner starts near the real signed INT balance limit.
         sql("INSERT INTO users(userid,name,username,refcode,wallet,date,isAdmin,is_agent,discount_percent,first_start) VALUES (2003,'Overflow','fixture','0',2147373647,'1700000000',0,0,'{}','sent')")
@@ -110,6 +131,8 @@ def exercise():
         assert balance(2003)==2147473647
         assert sql(f"SELECT state FROM discount_redemptions WHERE wallet_pay_id={pid}")=='held'
         assert report(t2)['pending']==30000
+        shown=status(pid,h,2003)
+        assert '100,000' in shown and '30,000' in shown and '130,000' not in shown,shown
         assert run('wallet_bonus_recovery_fixture')['events']==[['recovered',0]]
         run('wallet_transfer',actor=2003,callback='transferMyWallet')
         run('wallet_transfer',actor=2003,text='2002')
@@ -119,7 +142,33 @@ def exercise():
         assert balance(2003)==2147453647
         assert run('wallet_bonus_recovery_fixture')['events']==[['recovered',0]]
         assert report(t2)['pending']==0 and report(t2)['bonus']==30000
+        shown=status(pid,h,2003)
+        assert '130,000' in shown and '30,000' in shown and '2,147,453,647' in shown,shown
+        # Recovery before the original pending notice is delivered: one
+        # current complete credit notice, not a stale pending + extra notice.
+        assert recovery_notices(pid)==0
+        notice=body(run('dispatch_fixture',actor=2003,intent=customer_credit(pid)))
+        assert '130,000' in notice and '2,147,453,647' in notice,notice
         cases.append('principal survives overflow, fungible transfer, exact pending recovery')
+        # Recovery AFTER the original pending notice was acknowledged must
+        # produce one separate bonus notice through the same outbox.
+        sql("INSERT INTO users(userid,name,username,refcode,wallet,date,isAdmin,is_agent,discount_percent,first_start) VALUES (2004,'Pending','fixture','0',2147373647,'1700000000',0,0,'{}','sent')")
+        pid,h,_=draft(2004)
+        assert run('discount_issue_fixture',actor=2004,pay=pid,hash=h,mode='topup')['events'][0]==['issue','issued']
+        assert run('discount_evidence_fixture',actor=2004,pay=pid,mode='topup')['events'][0]==['admit',True]
+        run('settle_fixture',actor=2004,pay=pid)
+        notice=body(run('dispatch_fixture',actor=2004,intent=customer_credit(pid)))
+        assert '30,000' in notice and '130,000' not in notice,notice
+        run('wallet_transfer',actor=2004,callback='transferMyWallet')
+        run('wallet_transfer',actor=2004,text='2002')
+        run('wallet_transfer',actor=2004,text='50000')
+        assert run('wallet_bonus_recovery_fixture')['events']==[['recovered',1]]
+        assert run('wallet_bonus_recovery_fixture')['events']==[['recovered',0]]
+        assert recovery_notices(pid)==1
+        intent=int(sql(f"SELECT f.id FROM payment_followup_intents f JOIN discount_redemptions r ON r.wallet_entry_id=f.wallet_entry_id WHERE r.wallet_pay_id={pid} AND f.role='customer'"))
+        notice=body(run('dispatch_fixture',actor=2004,intent=intent))
+        assert '30,000' in notice and '2,147,453,647' in notice,notice
+        cases.append('pending and recovered reward status, one truthful credit notice before or after recovery')
         # Every registered manual method uses the original admitted nominal
         # amount, not the displayed bank suffix or converted asset.
         sql(f"UPDATE discounts SET is_active=0 WHERE id={t2}")
@@ -199,11 +248,74 @@ def exercise():
         r=admin(callback='promoEdit_topup_0')
         r=field(r,'identity','title','Wallet Topup')
         r=field(r,'benefit','money','25','percent')
+        r=field(r,'benefit','min','50000','number')
+        r=field(r,'benefit','cap','15000','number')
+        r=field(r,'limits','priority','10')
+        r=field(r,'limits','remaining','2','number')
+        r=field(r,'limits','limit','1','number')
+        r=field(r,'schedule','end','24','hours')
+        r=click(r,'section_scope')
+        assert not any(b.endswith(('_field_routes','_field_servers','_field_categories','_field_plans','_field_stack')) for b in buttons(r)),r
+        for action in ('field_audience','metric_replace','pick_users','toggle_2001','leafdone','return','home'):
+            r=click(r,action)
+        r=click(r,'save')
+        r=admin(callback=next(b for b in buttons(r) if b.startswith('promoResume_')))
         r=click(r,'preview')
         r=admin(callback=next(b for b in buttons(r) if b.startswith('promoA_')))
         tid=int(sql("SELECT id FROM discounts WHERE title='Wallet Topup'"))
-        assert sql(f'SELECT CONCAT(rule_mode,":",type,":",amount,":",is_active) FROM discounts WHERE id={tid}')=='topup:percent:25:1',r
+        assert sql(f'SELECT CONCAT(rule_mode,":",type,":",amount,":",is_active,":",min_price,":",max_discount,":",priority,":",expire_count,":",can_use) FROM discounts WHERE id={tid}')=='topup:percent:25:1:50000:15000:10:2:1',r
         cases.append('top-up guided preview and activation')
+        fallback=rule('topup','topup:fallback',5000,quota=-1,limit=-1)
+        # Real customer drafts must choose exactly one eligible reward.
+        pid,h,r=draft(2002)
+        assert '105,000' in body(r) and '115,000' not in body(r),r
+        pid,h,r=draft()
+        assert '115,000' in body(r) and '125,000' not in body(r),r
+        assert run('discount_issue_fixture',pay=pid,hash=h,mode='topup')['events'][0]==['issue','issued']
+        assert sql(f'SELECT discount_id FROM discount_redemptions WHERE wallet_pay_id={pid}')==str(tid)
+        r=admin(callback='promoView_topup_'+str(tid))
+        r=admin(callback=next(b for b in buttons(r) if b.startswith('promoState_pause_')))
+        assert sql(f'SELECT is_active FROM discounts WHERE id={tid}')=='0'
+        assert run('discount_evidence_fixture',pay=pid,mode='topup')['events'][0]==['admit',True]
+        a=balance()
+        run('settle_fixture',pay=pid)
+        assert balance()==a+115000
+        r=admin(callback=next(b for b in buttons(r) if b.startswith('promoState_enable_')))
+        assert sql(f'SELECT is_active FROM discounts WHERE id={tid}')=='1'
+        _,_,quote=draft()
+        assert '105,000' in body(quote) and '115,000' not in body(quote),quote
+        r=admin(callback=next(b for b in buttons(r) if b.startswith('promoAsk_topup_end_')))
+        r=admin(callback=next(b for b in buttons(r) if b.startswith('promoState_end_')))
+        r=admin(callback=next(b for b in buttons(r) if b.startswith('promoAsk_topup_archive_')))
+        r=admin(callback=next(b for b in buttons(r) if b.startswith('promoState_archive_')))
+        assert sql(f'SELECT archived_at IS NOT NULL FROM discounts WHERE id={tid}')=='1'
+        rep=report(tid)
+        assert (rep['bonus'],rep['principal'],rep['paid_count'])==(15000,100000,1),rep
+        cases.append('guided audience cap priority and limits, pause preserves held invoice, archive preserves report')
+        # Invalid input leaves a usable prompt; a service coupon cannot
+        # masquerade as a wallet gift and overflow never spends allowance.
+        coupon=rule('coupon','SERVICE_ONLY',1000)
+        retry=rule('gift','RETRY_GIFT',1000)
+        overflow=rule('gift','OVERFLOW_GIFT',50000)
+        a=balance()
+        run('wallet_gift',callback='walletGift')
+        for code in ('NO_SUCH_CODE','SERVICE_ONLY'):
+            rr=run('wallet_gift',text=code)
+            assert rr['user']['step'].startswith('achbotWalletGift:'),rr
+            assert balance()==a
+        rr=run('wallet_gift',text='RETRY_GIFT')
+        assert balance()==a+1000 and rr['user']['step']=='none',rr
+        assert sql(f'SELECT expire_count FROM discounts WHERE id={coupon}')=='1'
+        a=balance(2004)
+        rr=gift('OVERFLOW_GIFT',2004)
+        assert balance(2004)==a and rr['user']['step'].startswith('achbotWalletGift:'),rr
+        assert sql(f'SELECT expire_count FROM discounts WHERE id={overflow}')=='1'
+        assert sql(f'SELECT COUNT(*) FROM discount_redemptions WHERE discount_id={overflow}')=='0'
+        rr=run('wallet_gift',actor=2004,callback='myInfo')
+        assert rr['user']['step']=='none',rr
+        run('wallet_gift',actor=2004,text='OVERFLOW_GIFT')
+        assert balance(2004)==a
+        cases.append('invalid gift retry, coupon separation, overflow preserves allowance and back cancels')
         return cases
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('--run-disposable',action='store_true',required=True);p.add_argument('--report',type=Path);args=p.parse_args()

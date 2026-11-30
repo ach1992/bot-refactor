@@ -149,7 +149,11 @@ identities before transfer; never silently merge distinct users.
 
 Movement sources: opening balance, payment credit, service debit, service
 compensation, transfer (two atomic legs), purchase referral, onboarding
-referral, authorized admin adjustment. The `wallet_adjustments` and `referral_awards` domain evidence is retained;
+referral, authorized admin adjustment, direct wallet gifts, and top-up bonuses.
+Wallet promotions use the existing ledger and shared discount redemption lifecycle.
+An admitted reward retains its original rule facts; a held reward is not a second
+balance. External refunds use authorized manual wallet adjustment, not a new
+reversal subsystem. The `wallet_adjustments` and `referral_awards` domain evidence is retained;
 current monetary effects use the common journal; never dual-write balances. Zero-cost service
 is explicitly funded at zero (no fake payment/credit). Credit can reduce
 existing debt; ordinary debit cannot deepen debt. The current authorized

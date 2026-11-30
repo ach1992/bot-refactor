@@ -350,6 +350,7 @@ REQUIRED_CURRENT_CASES = {
 REQUIRED_SCENARIOS = {
     "current_wallet_promotions": (
         "all registered manual methods preserve nominal reward and original replay",
+        "pending and recovered reward status, one truthful credit notice before or after recovery",
         "direct gift, no fictitious payment/service, replay allowance and outbox",
         "top-up preview, exact admission, original receipt, principal+bonus and replay",
         "separate paid and promotional reporting",
@@ -360,6 +361,8 @@ REQUIRED_SCENARIOS = {
         "concurrent final gift allowance",
         "gift guided draft, save/resume, preview, activate, pause, resume, end, archive",
         "top-up guided preview and activation",
+        "guided audience cap priority and limits, pause preserves held invoice, archive preserves report",
+        "invalid gift retry, coupon separation, overflow preserves allowance and back cancels",
     ),
     "current_promotion_commerce": (
         "actual_admin_group_builder_nested_conditions_and_permissions",

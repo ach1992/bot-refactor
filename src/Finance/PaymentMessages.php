@@ -597,7 +597,7 @@ function achbotPayUxProjectionSource(mysqli $db,int $payId): ?array {
         if ($pay['state']==='paid_with_wallet' && $attempt===null && (int)($pay['checkout_operation_id']??0)>0)
             $pay['projection_outcome']=achbotCheckoutWalletOutcome($db,$pay);
         elseif (($attempt['wallet_credit_entry_id']??null)!==null)
-            $pay['projection_outcome']=achbotCheckoutReceiptOutcome($db,$payId);
+            $pay['projection_outcome']=achbotCheckoutReceiptOutcome($db,$payId,$pay['projection_wallet_promotion']);
     }
     return [$pay,$attempt];
 }

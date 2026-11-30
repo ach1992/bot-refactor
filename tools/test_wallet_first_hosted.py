@@ -129,6 +129,11 @@ try {
         'expire'=>achbotPayUxExpireInvoice($db,$id,(int)$c['clock']),
         'review'=>achbotGatewayReviewCommit($db,(int)($c['actor']??9001),(int)$c['attempt'],$c['decision'],9001),
         'outcome'=>achbotCheckoutReceiptOutcome($db,$id),
+        'status_projection'=>(static function() use ($db,$id) {
+            require_once $GLOBALS['argv'][1].'/src/Finance/PaymentMessages.php';
+            [$pay,$attempt]=achbotPayUxProjectionSource($db,$id);
+            return achbotPayUxProjection($db,$pay,$attempt,'status');
+        })(),
         'report'=>(static function() use ($db,$c) {
             require_once $GLOBALS['argv'][1].'/src/Finance/FollowupOutbox.php';
             $status=achbotFollowupDispatchOne($db,(int)$c['report']);
@@ -691,6 +696,12 @@ $id=achbotServiceIssueLocked($db,1001,'fixture',$argv[4],$q);$db->commit();echo 
                     assert result(mode,'browser_issue',flag=flag,hash=name)['status']==302
                     assert len(calls)==start+1 and bal()==b
                     assert sql(f"SELECT state FROM discount_redemptions WHERE wallet_pay_id={pid}")=='held'
+                    body=result(mode,'status_projection',id=pid)[0]
+                    assert all(v in body for v in ('200','50','250')),body
+                    if method=='nowpayments':
+                        assert '2 USD' in body,body
+                    else:
+                        assert 'مبلغ قابل پرداخت: 200 تومان' in body,body
                     # Disable the rule after original admission; pinned facts survive.
                     sql(f"UPDATE discounts SET is_active=0 WHERE hash_id='{rule}'")
                     if method=='nowpayments':
@@ -702,6 +713,12 @@ $id=achbotServiceIssueLocked($db,1001,'fixture',$argv[4],$q);$db->commit();echo 
                     assert r['funding']=='wallet_only' and bal()==b+250,r
                     assert verify(mode,pid,method,ref)['credit']['replayed'] and bal()==b+250
                     assert sql(f"SELECT CONCAT(r.state,':',w.delta_toman) FROM discount_redemptions r JOIN wallet_entries w ON w.id=r.wallet_entry_id WHERE r.wallet_pay_id={pid}")=='consumed:50'
+                    body=result(mode,'status_projection',id=pid)[0]
+                    assert all(v in body for v in ('200','50','250',f'{b+250:,}')),body
+                    iid=int(sql(f"SELECT id FROM payment_followup_intents WHERE pay_row_id={pid} AND stage='wallet_credit' AND role='customer'"))
+                    notice=result(mode,'report',report=iid)
+                    assert notice['status']=='acknowledged' and len(notice['sends'])==1,notice
+                    assert '250' in notice['sends'][0][0] and '50' in notice['sends'][0][0],notice
                     sql(f"UPDATE discounts SET is_active=1 WHERE hash_id='{rule}'")
                     checks.append(mode+':wallet_bonus_hosted_'+method+'_verified_replay')
                 name=mode+'-bonus-late';pid=seed(name,price=200);result(mode,'wallet_bonus_draft',id=pid)
