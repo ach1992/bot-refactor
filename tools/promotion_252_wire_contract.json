@@ -16,7 +16,8 @@
     "src/Broadcast/Automation.php",
     "src/Finance/ServiceConversionFacts.php",
     "src/Finance/PromotionGuidedEditor.php",
-    "src/Finance/WalletPromotions.php"
+    "src/Finance/WalletPromotions.php",
+    "src/Broadcast/PreferenceRoutes.php"
   ],
   "added_with_direct_send": [
     "src/Finance/Routes/PromotionAdministration.php",
@@ -28,11 +29,11 @@
   ],
   "changes": {
     "src/Broadcast/Routes.php": {
-      "reason": "Accepted shared advertising draft lifecycle; move content intake, preview approval, discard and stop to the common private editor adapter. Preserve original creation and history routes.",
+      "reason": "Accepted shared advertising draft lifecycle; move content intake, preview approval, discard and stop to the common private editor adapter. Preserve original creation and history routes. Owner-approved preference management shortcut in both advertising menu states.",
       "before_count": 44,
       "after_count": 39,
       "before_sha256": "e093f54677008863a9c9a999391c68bbebe7f1b11799d6d2f18f3be3b8a31fa2",
-      "after_sha256": "fca86a5359768b29296f3d94072273311f28c923d5e5905f0e707705b3d64aad"
+      "after_sha256": "a344a203adf99b94ceefd87517bf248afecffaab8a722d6f56fb2a90a059ff20"
     },
     "src/Finance/Routes/Extensions.php": {
       "reason": "Approved add-on coupon/campaign scope; replace independent selector sends with the existing checkout selector renderer.",

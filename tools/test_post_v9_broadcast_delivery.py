@@ -122,6 +122,23 @@ if (str_starts_with($mode,'admit:')) {
             'confirm'=>'yesSend2All'.($spec['id']??8).(isset($spec['token'])?'_'.$spec['token']:''),
             default=>'jobCreate_'.$action.'_8'}];
     else $update->message=$frame;
+    if ($op==='preference_admin_route') {
+        require_once $root.'/src/Broadcast/PreferenceRoutes.php';
+        $GLOBALS['botToken']='999999:fixture-only';
+        $action=$spec['callback'];
+        $frame->from=(object)['id'=>999999,'is_bot'=>true];
+        $frame->reply_markup=(object)['inline_keyboard'=>[[(object)['callback_data'=>($spec['keyboard']??$action)]]]];
+        $update=(object)['callback_query'=>(object)['from'=>(object)['id'=>$spec['sender']??$actor,'is_bot'=>false],
+            'message'=>$frame,'data'=>$action]];
+        $GLOBALS['preference_screen']=null;
+        function editText($message,$text,$keys,$mode='HTML',$uid=9001) {
+            $GLOBALS['preference_screen']=['body'=>$text,'keys'=>json_decode($keys,true)];
+            return (object)['ok'=>true,'result'=>(object)['message_id'=>$message,'chat'=>(object)['id'=>$uid]]];
+        }
+        echo json_encode(['handled'=>achbotBroadcastPreferenceHandle($connection,$actor,9001,$update),
+            'screen'=>$GLOBALS['preference_screen']],JSON_THROW_ON_ERROR);
+        return;
+    }
     if ($op==='preference_route') {
         require_once $root.'/src/Customers/MarketingRoutes.php';
         $GLOBALS['botToken']='999999:fixture-only';
@@ -148,6 +165,8 @@ if (str_starts_with($mode,'admit:')) {
         'domain_preview'=>achbotBroadcastPreviewDraft($connection,$actor,9001,(int)$spec['id'],$spec['purpose']??null),
         'domain_confirm'=>achbotBroadcastConfirmDraft($connection,$actor,9001,(int)$spec['id'],$spec['token']??null),
         'preference'=>achbotMarketingPreference($connection,$actor),
+        'preference_preview'=>achbotMarketingGroupPreview($connection,$actor,9001,$spec['scope']??0),
+        'preference_restore'=>achbotMarketingGroupRestore($connection,$actor,9001,$spec['scope']??0,$spec['token']),
         'set_preference'=>achbotMarketingSetPreference($connection,$actor,$spec['enabled'],$spec['expected']??null),
         default=>achbotBroadcastQueueAction($connection,$actor,9001,8,$action,$cached,$update,$body,$html),
     };
@@ -196,7 +215,7 @@ def main():
         def seed(kind='text'):
             trace.write_text('')
             notices.write_text('')
-            sql("DELETE FROM broadcast_ad_attributions; DELETE FROM broadcast_ad_entries; DELETE FROM bc_jobs; DELETE FROM bc_messages; DELETE FROM broadcast_recipients; DELETE FROM send_list; UPDATE users SET step='none',marketing_consent=1,marketing_revision=1,marketing_changed_at=UTC_TIMESTAMP(6); "
+            sql("DELETE FROM broadcast_ad_attributions; DELETE FROM broadcast_ad_entries; DELETE FROM bc_jobs; DELETE FROM bc_messages; DELETE FROM broadcast_recipients; DELETE FROM send_list; UPDATE users SET step='none',marketing_consent=1,marketing_revision=1,marketing_changed_at=UTC_TIMESTAMP(6),marketing_reenabled_by=NULL; "
                 "INSERT INTO send_list(id,type,state,text,text_html,file_id,chat_id,message_id) VALUES "
                 "(7,'text',1,'historical pending',NULL,NULL,NULL,NULL),"
                 f"(8,'{kind}',1,'literal <b> &','<b>سلام</b> &amp; &lt;tag&gt;','fixture-photo',9001,42)")
@@ -396,13 +415,15 @@ def main():
         cases.append('broadcast_shared_command_actor_content_job_bound_approval')
         seed()
         sql("UPDATE send_list SET state=0 WHERE id=8; UPDATE users SET marketing_consent=NULL,marketing_revision=0,marketing_changed_at=NULL")
-        assert admit(op='preference',actor=1001)['enabled'] is None
+        p=admit(op='preference',actor=1001)
+        assert p['enabled'] is True and p['choice'] is None and p['revision']==0
         assert admit(op='set_preference',actor=1001,enabled=True) is None
-        assert admit(op='preference_route',actor=1001,callback='mkpref_0_1',sender=9001)['preference']['enabled'] is None
-        assert admit(op='preference_route',actor=1001,callback='mkpref_0_1',keyboard='wrong')['preference']['enabled'] is None
-        assert admit(op='preference_route',actor=1001,callback='mkpref_0_1')['preference']['enabled'] is True
+        assert admit(op='preference_route',actor=1001,callback='mkpref_0_0',sender=9001)['preference']['choice'] is None
+        assert admit(op='preference_route',actor=1001,callback='mkpref_0_0',keyboard='wrong')['preference']['choice'] is None
+        assert admit(op='preference_route',actor=1001,callback='mkpref_0_0')['preference']['enabled'] is False
         assert admit(op='preference_route',actor=1001,callback='mkoff')['preference']['enabled'] is False
         assert admit(op='preference_route',actor=1001,callback='mkpref_0_1')['preference']['enabled'] is False
+        assert admit(op='set_preference',actor=9001,enabled=False,expected=0)['enabled'] is False
         assert admit(op='set_preference',actor=9002,enabled=True,expected=0)['enabled'] is True
         assert admit(op='confirm',id=8)=='stale'
         marketing=admit(op='domain_preview',id=8)
@@ -415,11 +436,73 @@ def main():
         assert admit(op='domain_confirm',id=8,token=marketing['token'])=='confirmed'
         assert sql("SELECT userid FROM broadcast_recipients WHERE broadcast_id=8")=='9002'
         assert admit(op='preference_route',actor=9002,callback='mkoff')['preference']['enabled'] is False
-        assert admit(op='set_preference',actor=9001,enabled=True,expected=0)['enabled'] is True
+        assert admit(op='set_preference',actor=9001,enabled=True,expected=1)['enabled'] is True
         run()
         assert events()==[],events()
         assert sql("SELECT delivery_state FROM broadcast_recipients WHERE broadcast_id=8")=='skipped'
         cases.append('broadcast_marketing_consent_exact_actor_cas_purpose_and_dispatch_recheck')
+        seed()
+        sql("UPDATE send_list SET state=0 WHERE id=8; UPDATE users SET marketing_consent=0 WHERE userid IN (1001,9002); "
+            "UPDATE users SET marketing_consent=NULL,marketing_revision=0,marketing_changed_at=NULL WHERE userid=9001; "
+            "INSERT INTO users(userid,name,username,refcode,date,step,marketing_consent,marketing_revision,marketing_changed_at) "
+            "VALUES(1002,'Fixture blocked','fixture','0','1700000000','Bot_Blocked',0,1,UTC_TIMESTAMP(6)); "
+            "INSERT INTO orders_list(id,userid,token,transid,fileid,server_id,remark,uuid,expire_date,link,amount,status,date) "
+            "VALUES(891,1001,REPEAT('a',30),'fixture',7,3,'fixture-user','fixture-uuid',0,'[]',100,1,'fixture'); "
+            "INSERT INTO customer_segments(id,title,definition,revision) VALUES "
+            "(891,'No valid service','" + json.dumps(dict(kind='subscription',status='no_valid')) + "',REPEAT('a',32))")
+        group=891
+        def admin_buttons(callback,**kw):
+            r=admit(op='preference_admin_route',callback=callback,**kw)
+            assert r['handled'] and r['screen'],r
+            return [b['callback_data'] for row in r['screen']['keys']['inline_keyboard'] for b in row]
+        assert admin_buttons('broadcastMarketing')==[
+            'broadcastMarketingPreview_0','broadcastMarketingGroups_0','broadcastMarketingStats','message2All']
+        assert f'broadcastMarketingPreview_{group}' in admin_buttons('broadcastMarketingGroups_0')
+        assert admin_buttons('broadcastMarketingStats')==['broadcastMarketing']
+        p=admit(op='preference_preview',scope=group)
+        assert (p['enabled'],p['disabled'],p['excluded'])==(1,1,1),p
+        go=f'broadcastMarketingGo_{group}_{p["token"]}'
+        assert go in admin_buttons(f'broadcastMarketingPreview_{group}')
+        assert admit(op='preference_admin_route',callback=go,sender=9002)['screen'] is None
+        assert admit(op='preference_admin_route',callback=go,keyboard='wrong')['screen'] is None
+        assert admit(op='preference_restore',scope=group,token=p['token'],actor=9002)['status']=='stale'
+        sql("INSERT INTO setting(type,value) VALUES ('ADMIN_ROLE_9002','support')")
+        assert admit(op='preference_preview',scope=group,actor=9002) is None
+        assert admit(op='preference_restore',scope=group,token=p['token'],actor=9002)['status']=='denied'
+        sql("DELETE FROM setting WHERE type='ADMIN_ROLE_9002'")
+        assert admit(op='set_preference',actor=9002,enabled=True,expected=1)['enabled'] is True
+        assert admit(op='set_preference',actor=9002,enabled=False,expected=2)['enabled'] is False
+        assert admit(op='preference_restore',scope=group,token=p['token'])['status']=='stale'
+        p=admit(op='preference_preview',scope=group)
+        assert admit(op='preference_route',actor=9002,callback='mkoff')['preference']['enabled'] is False
+        assert admit(op='preference_restore',scope=group,token=p['token'])['status']=='stale'
+        p=admit(op='preference_preview',scope=group)
+        go=f'broadcastMarketingGo_{group}_{p["token"]}'
+        assert admin_buttons(go)==[f'broadcastMarketingPreview_{group}','broadcastMarketing']
+        v=admit(op='preference',actor=9002)
+        assert v['enabled'] is True and v['choice'] is False and v['reenabled_by']==9001,v
+        assert admit(op='preference',actor=1001)['enabled'] is False
+        assert admit(op='preference',actor=1002)['enabled'] is False
+        assert admit(op='preference_restore',scope=group,token=p['token'])['status']=='stale'
+        assert sql('SELECT COUNT(*) FROM broadcast_recipients')=='0' and sql('SELECT COUNT(*) FROM send_list')=='2'
+        assert events()==[]
+        marketing=admit(op='domain_preview',id=8,purpose='marketing')
+        assert marketing['count']==2,marketing
+        assert admit(op='domain_confirm',id=8,token=marketing['token'])=='confirmed'
+        assert sql("SELECT userid FROM broadcast_recipients WHERE broadcast_id=8 ORDER BY userid")=='9001\n9002'
+        v=admit(op='preference_route',actor=9002,callback='mkoff')['preference']
+        assert v['enabled'] is False and v['choice'] is False and v['reenabled_by'] is None,v
+        assert admit(op='preference_restore',scope=group,token=p['token'])['status']=='stale'
+        run()
+        assert [event['uid'] for event in events()]==[9001],events()
+        assert sql("SELECT delivery_state FROM broadcast_recipients WHERE broadcast_id=8 AND userid=9002")=='skipped'
+        p=admit(op='preference_preview',scope=0)
+        assert (p['enabled'],p['disabled'],p['excluded'])==(1,2,1),p
+        assert admit(op='preference_restore',scope=0,token=p['token'])=={'status':'restored','count':2}
+        assert admit(op='preference',actor=1002)['enabled'] is False
+        sql('DELETE FROM orders_list WHERE id=891; DELETE FROM customer_segments WHERE id=891; DELETE FROM users WHERE userid=1002')
+        cases.append('broadcast_marketing_default_on_scoped_restore_provenance_and_fresh_optout')
+
         seed()
         sql("UPDATE send_list SET state=0 WHERE id=8; UPDATE users SET marketing_consent=0")
         service=admit(op='domain_preview',id=8,purpose='service')

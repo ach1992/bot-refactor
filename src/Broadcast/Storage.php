@@ -410,12 +410,12 @@ function achbotBroadcastJobLabel(array $job): string {
     $s=achbotBroadcastDraftSnapshot($job);
     return ($s['kind']??null)==='segment'?(string)$s['title']:groupFa($job['target_group']??'all');
 }
-/** Consent is a delivery condition only, never a financial predicate.
+/** Marketing preference is a delivery condition only, never a financial predicate.
  * NULL purpose is retained for already-admitted installed legacy jobs. */
 function achbotBroadcastRecipientPredicate(?string $purpose): string {
     if ($purpose!==null && !in_array($purpose,['marketing','service'],true))
         throw new DomainException('broadcast_purpose_invalid');
-    return achbotAudienceRecipientPredicate().($purpose==='marketing'?' AND u.marketing_consent=1':'');
+    return achbotAudienceRecipientPredicate().($purpose==='marketing'?' AND '.achbotMarketingEnabledSql():'');
 }
 function achbotBroadcastRecipientCurrent(mysqli $db,int $row,int $uid,?string $purpose=null): bool {
     return achbotProviderRow($db,'SELECT u.id FROM users u WHERE u.id=? AND u.userid=? AND '.achbotBroadcastRecipientPredicate($purpose),

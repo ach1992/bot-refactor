@@ -1016,13 +1016,15 @@ CREATE TABLE `users` (
   `marketing_consent` tinyint(1) DEFAULT NULL,
   `marketing_revision` bigint(20) NOT NULL DEFAULT 0,
   `marketing_changed_at` datetime(6) DEFAULT NULL,
+  `marketing_reenabled_by` bigint(20) DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `idx_users_userid_v1` (`userid`),
   KEY `idx_users_is_agent_v1` (`is_agent`),
   KEY `idx_users_date_v1` (`date`),
   KEY `idx_users_refered_by_v1` (`refered_by`),
   KEY `idx_users_wallet_v1` (`wallet`),
-  CONSTRAINT `ck_users_marketing_preference` CHECK ((`marketing_consent` IS NULL AND `marketing_revision`=0 AND `marketing_changed_at` IS NULL) OR (`marketing_consent` IS NOT NULL AND `marketing_consent` IN (0,1) AND `marketing_revision`>0 AND `marketing_changed_at` IS NOT NULL))
+  CONSTRAINT `ck_users_marketing_preference` CHECK ((`marketing_consent` IS NULL AND `marketing_revision`=0 AND `marketing_changed_at` IS NULL) OR (`marketing_consent` IS NOT NULL AND `marketing_consent` IN (0,1) AND `marketing_revision`>0 AND `marketing_changed_at` IS NOT NULL)),
+  CONSTRAINT `ck_users_marketing_reenabled` CHECK (`marketing_reenabled_by` IS NULL OR (`marketing_consent` IS NOT NULL AND `marketing_consent`=0 AND `marketing_reenabled_by`>0))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;

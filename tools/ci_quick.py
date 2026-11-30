@@ -511,6 +511,7 @@ REQUIRED_SCENARIOS = {
         "broadcast_named_group_revision_frozen_identity_and_current_moderation",
         "broadcast_shared_command_actor_content_job_bound_approval",
         "broadcast_marketing_consent_exact_actor_cas_purpose_and_dispatch_recheck",
+        "broadcast_marketing_default_on_scoped_restore_provenance_and_fresh_optout",
         "broadcast_service_notice_independent_of_marketing_preference",
         "broadcast_marketing_text_includes_optout_control",
         "broadcast_confirmation_authority_revoked_before_dispatch",
@@ -823,6 +824,8 @@ def validate_proof(name: str, raw: str) -> dict:
                 raise ValueError(f"{name}: missing {case}")
     if name == "wallet_first_fresh_schema" and "promotion_populated_migration_dump_restore_exact" not in proof.get("checks", []):
         raise ValueError("Missing populated migration restore proof")
+    if name == "wallet_first_fresh_schema" and "installed_rc1_preference_addition_preserves_customer_choice_and_wallet" not in proof.get("checks", []):
+        raise ValueError(f"{name}: missing RC1 preference delta rehearsal")
     if name == "wallet_first_fresh_schema" and "promotion_additive_upgrade_preserves_original_broadcast_and_coupon_evidence" not in proof.get("checks", []):
         raise ValueError(f"{name}: missing promotion additive upgrade rehearsal")
     if name == "wallet_first_fresh_schema" and "discount_additive_upgrade_preserves_legacy_rows_and_drafts" not in proof.get("checks", []):

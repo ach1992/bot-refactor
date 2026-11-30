@@ -164,7 +164,10 @@ authentic funds/evidence or treating a migrated PasarGuard account as retired.
   require conclusive unadmitted expiry/cancellation or an admitted original
   closed without funding/service effects; uncertainty and funded originals
   are excluded. Advertising moderation is
-  separate from financial eligibility.
+  separate from financial eligibility. The effective marketing preference
+  defaults to enabled and supports customer withdrawal and explicit scoped
+  administrator restoration with independent provenance and renewed contact
+  permission; see [Sales and promotions](post-v9/SALES-PROMOTIONS.md).
 - Saved customer segments own a validated typed definition, stable identity
   and content-bound revision. Authorized edits use a current-revision
   check; archiving does not destroy historical evidence. Confirmation

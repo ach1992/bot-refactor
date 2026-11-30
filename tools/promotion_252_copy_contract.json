@@ -814,7 +814,7 @@
     "customer_marketing.settings": {
       "before": null,
       "after": {
-        "text": "<b>🔔 تنظیمات اطلاع‌رسانی</b>\n\nدریافت پیشنهادها و پیام‌های تبلیغاتی: {status}\n\nتا زمانی که خودتان فعال نکنید، پیام تبلیغاتی جدید دریافت نمی‌کنید. پیام‌های ضروری مربوط به حساب، سرویس و پرداخت مستقل از این تنظیم هستند.",
+        "text": "<b>🔔 تنظیمات اطلاع‌رسانی</b>\n\nدریافت پیشنهادها و پیام‌های تبلیغاتی: {status}\n\nدریافت تبلیغات به‌صورت پیش‌فرض فعال است. می‌توانید هر زمان آن را غیرفعال کنید. مدیر فقط با اجازهٔ دریافت مجدد می‌تواند آن را فعال کند. پیام‌های ضروری مربوط به حساب، سرویس و پرداخت مستقل از این تنظیم هستند.",
         "parameters": [
           "status"
         ]
@@ -2088,6 +2088,67 @@
     "broadcast.routes.broadcast_start.button.5734fc6a07": {
       "before": "❌ نفرست",
       "after": "❌ کنارگذاشتن پیش‌نویس"
+    },
+    "broadcast.preference.menu": {
+      "before": null,
+      "after": "🔔 مدیریت دریافت تبلیغات"
+    },
+    "broadcast.preference.all": {
+      "before": null,
+      "after": "فعال‌سازی برای همه کاربران"
+    },
+    "broadcast.preference.groups": {
+      "before": null,
+      "after": "فعال‌سازی برای گروه مشتریان"
+    },
+    "broadcast.preference.stats": {
+      "before": null,
+      "after": "📊 آمار وضعیت دریافت تبلیغات"
+    },
+    "broadcast.preference.summary": {
+      "before": null,
+      "after": {
+        "text": "<b>دریافت تبلیغات | {group}</b>\nفعال: {enabled}\nغیرفعال: {disabled}\nمسدود یا محروم: {excluded}",
+        "parameters": [
+          "group",
+          "enabled",
+          "disabled",
+          "excluded"
+        ]
+      }
+    },
+    "broadcast.preference.warning": {
+      "before": null,
+      "after": "فقط در صورتی تأیید کنید که اجازهٔ دریافت مجدد تبلیغات برای تمام کاربران مشمول برقرار است. این عملیات هیچ پیام جدیدی ایجاد نمی‌کند؛ ارسال‌های خودکار فعال از شرایط جاری مخاطبان استفاده می‌کنند."
+    },
+    "broadcast.preference.confirm": {
+      "before": null,
+      "after": "✅ تأیید فعال‌سازی"
+    },
+    "broadcast.preference.done": {
+      "before": null,
+      "after": {
+        "text": "✅ دریافت تبلیغات برای {count} کاربر فعال شد.",
+        "parameters": [
+          "count"
+        ]
+      }
+    },
+    "broadcast.preference.stale": {
+      "before": null,
+      "after": "⚠️ مخاطبان یا وضعیت دریافت تغییر کرده‌اند. پیش‌نمایش را دوباره بررسی کنید."
+    },
+    "broadcast.preference.unavailable": {
+      "before": null,
+      "after": "⚠️ مدیریت دریافت تبلیغات در دسترس نیست؛ تغییر تأییدشده‌ای ثبت نشد."
+    },
+    "broadcast.preference.empty": {
+      "before": null,
+      "after": "کاربر غیرفعال واجد شرایطی در این گروه وجود ندارد."
+    },
+    "customer_marketing.enabled_by_admin": {
+      "before": null,
+      "after": "فعال (توسط مدیر)"
     }
   }
 }

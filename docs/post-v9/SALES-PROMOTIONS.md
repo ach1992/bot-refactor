@@ -157,13 +157,23 @@ activation automatically sends marketing.
 
 New broadcasts explicitly preview and confirm either promotional or
 necessary service notice purpose. Promotional recipient eligibility adds
-a current affirmative customer preference, independently of the shared
-financial audience definition. Missing preference remains unknown (not
-consent). The same purpose is bound into approval and checked again just
-before dispatch. A customer's private notification settings and the
-opt-out button on supported marketing messages write the same actor-owned,
-revisioned preference; forwarding cannot supply that button. This
-preference does not affect ordinary payment/service notifications.
+the current effective marketing preference, independently of the shared
+financial audience definition. Unset preferences default to enabled; this
+is not affirmative consent. Customers can withdraw at any time using
+private settings or supported marketing-message opt-out buttons (forwarded
+messages cannot include that button). Advertising operations can preview
+and explicitly confirm restoring delivery for all users or an existing
+customer segment, only where permission to contact the withdrawn recipients
+has been re-established. The original customer choice remains distinct
+from the restoring administrator, and a subsequent customer action clears
+the restoration. The token binds the affected user identities/revisions
+and segment revision; blocked/banned users are excluded. Restoration
+itself creates no send or job; active approved automation uses its normal
+current eligibility at future occurrences. No one-off bypass, new audience
+engine or time-based override. Notify users of the changed default before
+operational rollout and use marketing only where contact is permitted.
+The same effective preference is checked at preview, admission and
+dispatch. Essential payment/service notices remain independent.
 Switching purpose requires a new matching preview and confirmation;
 necessary service notices are not an advertising bypass. Already admitted
 legacy jobs preserve their original identity/authorization and do not

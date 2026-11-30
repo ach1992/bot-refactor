@@ -12,9 +12,11 @@ require_once __DIR__.'/../Telegram/Conversation.php';
 require_once __DIR__.'/Storage.php';
 require_once __DIR__.'/HistoryCleanupRoutes.php';
 require_once __DIR__.'/AutomationRoutes.php';
+require_once __DIR__.'/PreferenceRoutes.php';
 if (!achbotAdminRequestAllowed(is_string($data??null)?$data:null,is_string($text??null)?$text:null,(string)($userInfo['step']??''))) {achbotAdminDeny();return;}
 
 
+if (achbotBroadcastPreferenceHandle($connection,(int)$from_id,(int)$admin,$update)) return;
 if (achbotBroadcastCleanupHandle($connection,(int)$from_id,(int)$admin,$userInfo,$update)) return;
 if (achbotAutomationHandle($connection,(int)$from_id,(int)$admin,$userInfo,$update)) return;
 
@@ -50,6 +52,7 @@ if($data == 'message2All' && ($from_id == $admin || $userInfo['isAdmin'] == true
                 [['text'=>\achbotMessage('broadcast.routes.message2_all.button.bf542d764e'), 'callback_data'=>"cancelBroadcast".$jobId]],
                 [['text'=>achbotMessage('broadcast.auto.new_send'),'callback_data'=>'broadcastStart']],
                 [['text'=>achbotMessage('broadcast.auto.rules'),'callback_data'=>'broadcastAutoList_0']],
+                [['text'=>achbotMessage('broadcast.preference.menu'),'callback_data'=>'broadcastMarketing']],
                 [['text'=>achbotMessage('broadcast.auto.drafts'),'callback_data'=>'broadcastAutoDrafts_0']],
                 [['text'=>\achbotMessage('broadcast.routes.message2_all.button.0bb9320093'), 'callback_data'=>"broadcastHistory_0"]],
                 [['text'=>\achbotMessage('legacy_buttons.start_bot'), 'callback_data'=>"mainMenu"]],
@@ -60,6 +63,7 @@ if($data == 'message2All' && ($from_id == $admin || $userInfo['isAdmin'] == true
             'inline_keyboard' => [
                 [['text'=>\achbotMessage('broadcast.routes.message2_all.button.7dba3a00f7'), 'callback_data'=>"broadcastStart"]],
                 [['text'=>achbotMessage('broadcast.auto.rules'),'callback_data'=>'broadcastAutoList_0']],
+                [['text'=>achbotMessage('broadcast.preference.menu'),'callback_data'=>'broadcastMarketing']],
                 [['text'=>achbotMessage('broadcast.auto.drafts'),'callback_data'=>'broadcastAutoDrafts_0']],
                 [['text'=>\achbotMessage('broadcast.routes.message2_all.button.0bb9320093'), 'callback_data'=>"broadcastHistory_0"]],
 				[['text'=>\achbotMessage('legacy_buttons.back_button'),'callback_data'=>"mainMenu"]],

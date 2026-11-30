@@ -70,8 +70,8 @@ def main():
             assert p.returncode==0,(p.stdout,p.stderr)
             return json.loads(p.stdout)
         t=1700000000
-        sql("UPDATE users SET step='none'; UPDATE users SET marketing_consent=1,marketing_revision=1,marketing_changed_at=UTC_TIMESTAMP(6) WHERE userid=1001")
-        sql("INSERT INTO users(userid,name,username,refcode,wallet,date,first_start,marketing_consent) VALUES (1002,'Other','fixture','0',50000,'1700000000','sent',NULL)")
+        sql("UPDATE users SET step='none',marketing_consent=0,marketing_revision=1,marketing_changed_at=UTC_TIMESTAMP(6); UPDATE users SET marketing_consent=1 WHERE userid=1001")
+        sql("INSERT INTO users(userid,name,username,refcode,wallet,date,first_start,marketing_consent,marketing_revision,marketing_changed_at) VALUES (1002,'Other','fixture','0',50000,'1700000000','sent',0,1,UTC_TIMESTAMP(6))")
         def draft(group='all'):
             sql(f"INSERT INTO send_list(type,title,text,text_html,state,target_group,delivery_purpose) VALUES ('text','Fixture','fixture','fixture',0,'{group}','marketing')")
             j=int(sql('SELECT MAX(id) FROM send_list'))

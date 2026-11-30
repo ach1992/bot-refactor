@@ -30,7 +30,7 @@ function achbotMarketingHandlePreference(mysqli $db,int $actor,$update): bool {
     }
     if ($pref===null) {alert(achbotMessage('customer_marketing.save_failed'),true);return true;}
     $enabled=$pref['enabled']===true;
-    $status=achbotMessage($enabled?'customer_marketing.enabled':'customer_marketing.disabled');
+    $status=achbotMessage($enabled?($pref['reenabled_by']!==null?'customer_marketing.enabled_by_admin':'customer_marketing.enabled'):'customer_marketing.disabled');
     $keys=json_encode(['inline_keyboard'=>[
         [['text'=>achbotMessage($enabled?'customer_marketing.disable':'customer_marketing.enable'),
           'callback_data'=>'mkpref_'.$pref['revision'].'_'.($enabled?'0':'1')]],

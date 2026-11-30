@@ -7,7 +7,7 @@ import re
 
 ROOT = Path(__file__).resolve().parents[1]
 
-def statements() -> list[str]:
+def statements(from_rc1: bool=False) -> list[str]:
     source = (ROOT / "database/current-schema.sql").read_text()
     def table(name: str) -> str:
         m = re.search(r"^CREATE TABLE `" + re.escape(name) + r"` \(\n.*?^\) ENGINE=.*?;", source, re.M | re.S)
@@ -23,6 +23,8 @@ def statements() -> list[str]:
                 raise ValueError("missing canonical addition: "+name)
             clauses.append("ADD " + ("" if m[1].startswith(("CONSTRAINT ","UNIQUE KEY ","KEY ")) else "COLUMN ") + m[1])
         return "ALTER TABLE `"+table_name+"` "+", ".join(clauses)+";"
+    if from_rc1:
+        return [additions("users",["marketing_reenabled_by","ck_users_marketing_reenabled"])]
     return [
         table("customer_segments"),
         table("promotion_admin_drafts"),
@@ -45,9 +47,14 @@ def statements() -> list[str]:
         table("broadcast_ad_attributions"),
         table("broadcast_recipients"),
         table("broadcast_history_cleanup"),
-        additions("users",["marketing_consent","marketing_revision","marketing_changed_at","ck_users_marketing_preference"]),
+        additions("users",["marketing_consent","marketing_revision","marketing_changed_at","marketing_reenabled_by","ck_users_marketing_preference","ck_users_marketing_reenabled"]),
     ]
 
 if __name__=="__main__":
-    print("-- Review only; separately authorized migration from verified v0.12.7.")
-    print("\n\n".join(statements()))
+    import argparse
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--from-rc1",action="store_true",help="Only the additive preference delta from exact installed b5d82af8 RC1")
+    args=p.parse_args()
+    source="b5d82af8 RC1" if args.from_rc1 else "v0.12.7"
+    print("-- Review only; separately authorized migration from verified "+source+".")
+    print("\n\n".join(statements(args.from_rc1)))

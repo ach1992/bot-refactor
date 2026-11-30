@@ -172,9 +172,9 @@ def main():
         new=set(sql('fresh_single','SHOW TABLES').splitlines())
         expected={'broadcast_automations','broadcast_automation_members','broadcast_ad_entries','broadcast_ad_attributions','promotion_admin_drafts', 'customer_segments', 'broadcast_recipients', 'broadcast_history_cleanup', 'add_link', 'bc_jobs', 'bc_messages', 'chats', 'chats_info', 'discounts', 'discount_redemptions', 'discount_allowance_adjustments', 'gift_list', 'increase_day', 'increase_order', 'increase_plan', 'needed_sofwares', 'orders_list', 'payment_attempts', 'payment_delivery_attempts', 'payment_delivery_intents', 'payment_delivery_parts', 'payment_followup_attempts', 'payment_followup_intents', 'payment_message_refs', 'payment_transactions', 'pays', 'referral_awards', 'send_list', 'server_categories', 'server_config', 'server_info', 'server_plans', 'service_effects', 'service_mutations', 'service_operations', 'service_plan_changes', 'setting', 'users', 'wallet_adjustments', 'wallet_entries'}
         assert new==expected and not (new & RETIRED),(new-expected,expected-new)
-        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()")=='597'
+        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()")=='598'
         assert sql('fresh_single',"SELECT COUNT(*) FROM (SELECT TABLE_NAME,INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() GROUP BY TABLE_NAME,INDEX_NAME) AS indexes")=='176'
-        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_TYPE='CHECK'")=='50'
+        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_TYPE='CHECK'")=='51'
         assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE()")=='38'
         checks.append('current_schema_structure_counts')
         checks.append('exact_current_table_set')
@@ -368,6 +368,24 @@ def main():
         assert sql(restored,'SELECT * FROM discount_redemptions ORDER BY id')==sql(upgrade,'SELECT * FROM discount_redemptions ORDER BY id')
         assert table_definitions(restored)==table_definitions(upgrade)
         checks.append('promotion_populated_migration_dump_restore_exact')
+        rc='promotion_rc1_preference_fixture'
+        rc_schema=subprocess.check_output(['git','show',
+            'b5d82af84f883e0feb4c636d3b34864e2a542b20:database/current-schema.sql'],
+            cwd=ROOT,text=True)
+        sql(None,'CREATE DATABASE '+rc+' CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
+        sql(rc,rc_schema)
+        sql(rc,"INSERT INTO users(userid,name,username,refcode,date,wallet,marketing_consent,marketing_revision,marketing_changed_at) VALUES "
+            "(1001,'Default','fixture','0','1700000000',12345,NULL,0,NULL),"
+            "(1002,'Opted out','fixture','0','1700000000',900,0,1,'2026-01-01'),"
+            "(1003,'Opted in','fixture','0','1700000000',800,1,1,'2026-01-02')")
+        original="SELECT userid,wallet,marketing_consent,marketing_revision,marketing_changed_at FROM users ORDER BY userid"
+        rc_before=sql(rc,original)
+        for stmt in promotion_statements(from_rc1=True):sql(rc,stmt)
+        assert sql(rc,original)==rc_before
+        assert sql(rc,"SELECT COUNT(*) FROM users WHERE marketing_reenabled_by IS NULL")=='3'
+        assert table_definitions(rc)==table_definitions('fresh_single')
+        checks.append('installed_rc1_preference_addition_preserves_customer_choice_and_wallet')
+
 
 
 
