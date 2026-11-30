@@ -2,8 +2,9 @@
 """Comparative synthetic customer task traces against the published v0.12.7.
 
 One common recording driver, exact source/schema per revision, separate
-socket-only databases. This is a focused starting matrix, not full native
-Telegram/Native/provider acceptance. No external requests or live data.
+socket-only databases and owned loopback Native reads. This is a focused
+customer matrix, not full official Telegram or deployed provider acceptance.
+No external requests or live data.
 """
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ import time
 
 import database_fixture as owned
 from test_current_customer_routes import DRIVER, ROOT, DB
+from test_post_v9_pasarguard_client import panel, USER
 
 BASE = "a29efb2fecf6d5f46ad9b3d79996cab94e0478e1"
 BASE_TAG = "v0.12.7"
@@ -71,10 +73,21 @@ def buttons(result):
 
 
 def exercise(root):
-    with owned.owned_database(root/'database/current-schema.sql') as (w, env):
+    with owned.owned_database(root/'database/current-schema.sql') as (w, env), panel() as (native, url):
         def sql(q):
             return owned.sql_command(w, env, q, DB).strip()
         seed(sql)
+        sql(f"UPDATE server_config SET panel_url='{url}',password='fixture-private-key' WHERE id=2")
+        sql("UPDATE setting SET value=JSON_SET(value,'$.renewAutoState','on') WHERE type='BOT_STATES'")
+        sql("INSERT INTO increase_day(id,volume,price) VALUES (11,7,70); INSERT INTO increase_plan(id,volume,price) VALUES (12,3,90)")
+        native.allowed_group_ids=[1];native.available_group_ids=[1]
+        def peer(order,recorded=False):
+            native.user=copy.deepcopy(USER)
+            native.user.update(id=12347 if recorded else 12345,
+                username='fixture-recorded' if recorded else 'fixture-linked',
+                created_at='2026-01-01T00:00:00Z',
+                note='achbot:v1:'+('d' if recorded else 'b')*32,group_ids=[1])
+            assert sql(f"SELECT remark FROM orders_list WHERE id={order}")==native.user['username']
         assert sql("SELECT COUNT(*) FROM discounts") == '0'
         driver = w/'customer-parity.php'
         driver.write_text(DRIVER)
@@ -113,14 +126,20 @@ def exercise(root):
                 return {k:normalize(v, hashes, receipt, deadlines) for k,v in value.items()}
             return value
 
-        def run(label, op, *, expect=None, **kw):
+        def run(label, op, *, expect=None, native_call=False, **kw):
             nonlocal sequence
             sequence += 1
             spec=dict(op=op, update_id=100000+sequence,
                       message_id=200+sequence*10, sent_id=201+sequence*10,
                       record_delete=True, fixture_mt_seed=73021+sequence)
             spec.update(kw)
-            cmd=['php','-d','allow_url_fopen=0','-d','disable_functions=curl_exec,fsockopen,pfsockopen,stream_socket_client,mail,exec,shell_exec,system,passthru,popen,proc_open',
+            disabled='fsockopen,pfsockopen,stream_socket_client,mail,exec,shell_exec,system,passthru,popen,proc_open'
+            spec['fixture_native_loopback']=url
+            if native_call:
+                spec['fixture_native_http_enabled']=True
+            else:
+                disabled='curl_exec,'+disabled
+            cmd=['php','-d','allow_url_fopen=0','-d','disable_functions='+disabled,
                  str(driver),str(root),str(w/'mysql.sock'),DB,json.dumps(spec)]
             result=subprocess.run(cmd,env=env,capture_output=True,text=True,timeout=20)
             # The real outbox records a confirmed synthetic transport result.
@@ -146,6 +165,7 @@ def exercise(root):
                 'pays':sql('SELECT id,user_id,type,plan_id,server_id,order_id,volume,day,price,state,agent_count FROM pays ORDER BY id'),
                 'attempts':sql('SELECT pay_row_id,provider,stage,local_amount_toman,quote_amount,quote_currency,service_operation_id,wallet_credit_entry_id,wallet_funding_result,invoice_expires_at-UNIX_TIMESTAMP(created_at) FROM payment_attempts ORDER BY id'),
                 'operations':sql('SELECT id,userid,kind,stage,price_toman FROM service_operations ORDER BY id'),
+                'orders':sql('SELECT id,userid,fileid,server_id,remark,autoRenew,status FROM orders_list ORDER BY id'),
                 'ledger':sql('SELECT source_kind,source_ref,leg,userid,delta_toman,balance_before,balance_after FROM wallet_entries ORDER BY id'),
             }
             receipt=None
@@ -202,13 +222,36 @@ def exercise(root):
         sql("UPDATE users SET step='enterCustomPlanName7_1_2_3_none' WHERE userid=2001")
         run('custom_quote','catalogue',text='custom12345')
         oid=run('existing_order_fixture','seed_order')['events'][0][1]
+        peer(oid)
         run('subscriptions','shortcut',text='/mysubs',expect=f'orderDetails{oid}')
+        detail=run('native_subscription_detail','native_detail',order=oid,native_call=True)
+        assert {f'{prefix}{oid}' for prefix in ('renewAccountAsk','increaseADay','increaseAVolume','toggleAutoRenew')} <= set(buttons(detail)),detail
+        run('native_auto_renew_enable','native_auto_renew',callback=f'toggleAutoRenew{oid}',native_call=True)
+        assert sql(f"SELECT autoRenew FROM orders_list WHERE id={oid}")=='on'
+        run('native_auto_renew_disable','native_auto_renew',callback=f'toggleAutoRenew{oid}',native_call=True)
+        assert sql(f"SELECT autoRenew FROM orders_list WHERE id={oid}")=='off'
         run('renew_confirm','renew',callback=f'renewAccountAsk{oid}',expect=f'renewAccount{oid}')
         run('renew_quote','renew',callback=f'renewAccount{oid}')
-        # Positive add-on menus need authenticated Native observation.
-        # This recording driver deliberately disables external transport.
-        # Use the separate authorized isolated Native fixture before claiming
-        # positive day/volume task coverage; do not fake a success here.
+        run('day_menu','extensions',callback=f'increaseADay{oid}',expect=f'selectPlanDayIncrease{oid}_11',native_call=True)
+        r=run('day_quote','extensions',callback=f'selectPlanDayIncrease{oid}_11',native_call=True)
+        pid,h=latest();assert 'pw_'+h in buttons(r) and sql(f'SELECT price FROM pays WHERE id={pid}')=='70',r
+        run('volume_menu','extensions',callback=f'increaseAVolume{oid}',expect=f'increaseVolumePlan{oid}_12',native_call=True)
+        r=run('volume_quote','extensions',callback=f'increaseVolumePlan{oid}_12',native_call=True)
+        pid,h=latest();assert 'pw_'+h in buttons(r) and sql(f'SELECT price FROM pays WHERE id={pid}')=='90',r
+        run('volume_wallet_admission','wallet',hash=h,native_call=True)
+        assert sql(f"SELECT state FROM pays WHERE id={pid}")=='paid_with_wallet'
+        run('volume_wallet_replay','wallet',hash=h,native_call=True)
+        # Use a different original subscription so a funded volume operation
+        # does not fence the independent renewal acceptance.
+        oid2=run('renew_existing_order_fixture','seed_order',recorded=True)['events'][0][1]
+        peer(oid2,True)
+        run('renew_confirm_second','renew',callback=f'renewAccountAsk{oid2}',expect=f'renewAccount{oid2}')
+        r=run('renew_quote_second','renew',callback=f'renewAccount{oid2}')
+        pid,h=latest();assert 'pw_'+h in buttons(r),r
+        run('renew_wallet_admission','wallet',hash=h,native_call=True)
+        assert sql(f"SELECT state FROM pays WHERE id={pid}")=='paid_with_wallet'
+        run('renew_wallet_replay','wallet',hash=h,native_call=True)
+        assert native.trace and all(req[0]=='GET' for req in native.trace),native.trace
         r=run('topup_menu','wallet_recharge',callback='increaseMyWallet',expect='increaseWallet_100000')
         mid=int(r['user']['step'].split(':')[3])
         # The common driver binds the callback to the actual ACKed prompt.
@@ -252,11 +295,35 @@ def exercise(root):
         run('gift_topup_success_delivery','dispatch_fixture',intent=intent)
         assert sql(f'SELECT state FROM payment_followup_intents WHERE id={intent}')=='acknowledged'
 
+        # Complete ordinary external crypto method selection and settlement
+        # against the released source as well, including custom amount input.
+        sql("UPDATE setting SET value=JSON_SET(value,'$.manualTrxWallet','T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb','$.manualTrxRateToman',1000) WHERE type='PAYMENT_KEYS'")
+        for method,tag in [('manual_usdt','b'),('manual_trx','t')]:
+            r=run(method+'_topup_menu','wallet_recharge',callback='increaseMyWallet',expect='increaseWalletCustom')
+            mid=int(r['user']['step'].split(':')[3])
+            r=run(method+'_custom_prompt','wallet_recharge',callback='increaseWalletCustom',message_id=mid)
+            before_count=sql('SELECT COUNT(*) FROM pays')
+            bad=run(method+'_custom_amount_invalid','wallet_recharge',text='120000')
+            assert sql('SELECT COUNT(*) FROM pays')==before_count and bad['user']['step'].startswith('achbotWalletTopup:amount:'),bad
+            run(method+'_custom_amount','wallet_recharge',text='150000')
+            pid,h=latest();mid=current_message(pid)
+            assert sql(f'SELECT price FROM pays WHERE id={pid}')=='150000'
+            run(method+'_method_menu','manual_checkout',callback='mcm_'+h,message_id=mid,expect='mc_'+tag+'_'+h)
+            run(method+'_invoice','manual_checkout',callback='mc_'+tag+'_'+h,message_id=mid,expect='rs_'+h)
+            assert sql(f'SELECT provider FROM payment_attempts WHERE pay_row_id={pid}')==method
+            assert run(method+'_receipt_admission','discount_evidence_fixture',pay=pid,mode='topup',method=method)['events'][0]==['admit',True]
+            b=int(sql('SELECT wallet FROM users WHERE userid=2001'))
+            assert run(method+'_settlement','settle_fixture',pay=pid)['events'][0][1]['funding']=='wallet_only'
+            assert run(method+'_settlement_replay','settle_fixture',pay=pid)['events'][0][1]['credit']['replayed']
+            assert int(sql('SELECT wallet FROM users WHERE userid=2001'))==b+150000
+            intent=int(sql(f"SELECT id FROM payment_followup_intents WHERE pay_row_id={pid} AND role='customer' AND stage='wallet_credit' AND kind='send'"))
+            run(method+'_paid_status','payment_status',callback='ps_'+h,message_id=current_message(pid))
+            run(method+'_success_delivery','dispatch_fixture',intent=intent)
         run('transfer_start','wallet_transfer',callback='transferMyWallet')
         run('transfer_recipient','wallet_transfer',text='2002')
         run('transfer_amount','wallet_transfer',text='300')
         assert sql("SELECT COUNT(*) FROM wallet_entries WHERE source_kind='transfer'")=='2'
-        return trace, raw
+        return trace, raw, {"requests":len(native.trace),"read_only":all(req[0]=="GET" for req in native.trace)}
 
 
 def main():
@@ -270,8 +337,8 @@ def main():
         archive=subprocess.check_output(['git','archive','--format=tar',BASE],cwd=ROOT)
         with tarfile.open(fileobj=io.BytesIO(archive),mode='r:') as tar:
             tar.extractall(base,filter='data')
-        before,raw_before=exercise(base)
-        after,raw_after=exercise(ROOT)
+        before,raw_before,native_before=exercise(base)
+        after,raw_after,native_after=exercise(ROOT)
     assert before.keys()==after.keys()
     differences={k:{'before':before[k],'after':after[k]} for k in before if before[k]!=after[k]}
     # Issue #252 explicitly approves the notification-settings row.
@@ -287,18 +354,35 @@ def main():
         expected['response']['events'][0][2]=json.dumps(markup,ensure_ascii=True,separators=(',',':'))
         if expected==after['profile']:
             intended['profile']='Issue #252: exact approved gift and notification-settings rows'
+    # The canonical acceptance explicitly adds coupon eligibility for
+    # paid day/volume add-ons. Require the precise new button and position;
+    # every other event, method, text, and financial effect must match.
+    for name in ('day_quote','volume_quote'):
+        expected=copy.deepcopy(before[name])
+        markup=json.loads(expected['response']['events'][0][2])
+        rows=markup['inline_keyboard']
+        cancel=rows[-1][0]['callback_data']
+        assert re.fullmatch(r'dc_<pay:\d+>',cancel),cancel
+        pay=cancel.removeprefix('dc_')
+        assert all(not b.get('callback_data','').startswith('dsc_') for row in rows for b in row)
+        rows.insert(-1,[{'text':' 🎟 افزودن کد تخفیف ','callback_data':'dsc_'+pay}])
+        expected['response']['events'][0][2]=json.dumps(markup,ensure_ascii=True,separators=(',',':')).replace('/',r'\/')
+        if expected==after[name]:
+            intended[name]='Issue #252: exact approved paid add-on coupon button before Cancel'
     unexpected={k:v for k,v in differences.items() if k not in intended}
+    missing_intended=sorted({'profile','day_quote','volume_quote'}-intended.keys())
     report={'baseline':BASE,'candidate_head':git('rev-parse','HEAD'),
             'candidate_dirty':bool(git('status','--porcelain')),
             'steps':len(before),'equal':len(before)-len(differences),
             'different':list(differences),'differences':differences,
-            'intended':intended,'unexpected':list(unexpected),
+            'intended':intended,'unexpected':list(unexpected),'missing_intended':missing_intended,
+            'native_http':{'baseline':native_before,'candidate':native_after},
             'raw_before':raw_before,'raw_after':raw_after,
-            'transport':'recorded_synthetic','complete_scope':False,
+            'transport':'recorded_telegram_and_owned_native_http','complete_scope':False,
             'external_requests':0,'production_mutations':0}
     args.report.write_text(json.dumps(report,ensure_ascii=False,indent=2))
-    print(json.dumps({k:report[k] for k in ('baseline','candidate_head','candidate_dirty','steps','equal','different','intended','unexpected','complete_scope')}))
-    return int(bool(unexpected))
+    print(json.dumps({k:report[k] for k in ('baseline','candidate_head','candidate_dirty','steps','equal','different','intended','unexpected','missing_intended','native_http','complete_scope')}))
+    return int(bool(unexpected or missing_intended))
 
 
 if __name__=='__main__':

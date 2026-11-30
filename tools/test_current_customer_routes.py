@@ -35,6 +35,16 @@ eval(achbotExtractFunction($root.'/bot.php','achbotWebhookIngressAuthenticated')
 $telegramWebhookSecret='Synthetic_Current_Routes_2026';
 $_SERVER['REQUEST_METHOD']='POST';$_SERVER['HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN']=$telegramWebhookSecret;
 $spec=json_decode($argv[4],true,512,JSON_THROW_ON_ERROR);
+if (isset($spec['fixture_native_loopback'])) {
+    // Comparative route fixture can use the existing owned PasarGuard HTTP
+    // peer only. It never loads any real configuration or credentials.
+    $url=$spec['fixture_native_loopback'];
+    if (!is_string($url) || !preg_match('#^http://127\\.0\\.0\\.1:[1-9][0-9]{0,4}$#D',$url) ||
+        (!empty($spec['fixture_native_http_enabled']) && !in_array($spec['op'],['extensions','wallet','native_detail','native_auto_renew'],true)) ||
+        (int)achbotProviderRow($connection,"SELECT COUNT(*) AS n FROM server_config WHERE panel_url<>?",'s',[$url])['n']!==0)
+        throw new RuntimeException('fixture_native_endpoint');
+    define('ACHBOT_PG_TEST_LOOPBACK',true);
+}
 // Only the isolated recording fixture seeds the non-secret bank quote suffix.
 if (isset($spec['fixture_mt_seed'])) mt_srand((int)$spec['fixture_mt_seed']);
 $from_id=(int)($spec['actor']??2001);$admin=9001;$chat_id=$from_id;
@@ -281,6 +291,24 @@ case 'recorded_detail':
         'provider_render_proof'=>['provider'=>'pasarguard','server_id'=>(int)$o['server_id'],'username'=>$o['remark']]];
     $detail=\AchBot\Subscription\AccountDetails\getOrderDetailKeys($from_id,(int)$o['id'],0,$remote);
     if ($detail!==null) $events[]=['edit',$detail['msg'],$detail['keyboard'],'HTML'];
+    break;
+case 'native_detail':
+case 'native_auto_renew':
+    if (!isset($spec['fixture_native_loopback'])) throw new RuntimeException('fixture_native_required');
+    require_once $root.'/settings/jdf.php';
+    require_once $root.'/src/Subscription/AccountDetails.php';
+    foreach (['buildSubscriptionPresentation','buildConfigMessage','getOrderDetailKeys','getUserOrderDetailKeys'] as $name)
+        eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php',$name)));
+    if ($spec['op']==='native_detail') {
+        $detail=getOrderDetailKeys($from_id,(int)$spec['order']);
+        if ($detail!==null) $events[]=['edit',$detail['msg'],$detail['keyboard'],'HTML'];
+    } else {
+        $source=file_get_contents($root.'/config.php');
+        $a=strpos($source,"if (preg_match('/^(toggleAutoRenew|adminToggleAutoRenew)");
+        $b=$a===false?false:strpos($source,'// END create user and admin get order detail',$a);
+        if ($a===false || $b===false) throw new RuntimeException('fixture_renew_consent_boundary');
+        eval(str_replace('__DIR__',var_export($root,true),substr($source,$a,$b-$a)));
+    }
     break;
 case 'extensions':
     require $root.'/src/Finance/Routes/Extensions.php';break;

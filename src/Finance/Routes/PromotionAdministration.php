@@ -96,7 +96,10 @@ function achbotPromotionDetailView(mysqli $db,string $mode,int $id): array {
     } else {
         $r=achbotPromotionAdminRule($db,$id,$mode);if (!$r) throw new DomainException('promotion_missing');
         $status=achbotPromotionAdminStatus($r,$now);
-        $body=achbotMessageHtml('payment.promotions.status',['name'=>$r['title'],'state'=>achbotPromotionStatusLabel($status)]);
+        $body=in_array($mode,['gift','topup'],true)
+            ?achbotMessageHtml('payment.promotions.wallet_status',['kind'=>achbotMessage($mode==='gift'?'payment.promotions.wallet_gifts':'payment.promotions.wallet_topups'),
+                'name'=>$r['title'],'state'=>achbotPromotionStatusLabel($status)])
+            :achbotMessageHtml('payment.promotions.status',['name'=>$r['title'],'state'=>achbotPromotionStatusLabel($status)]);
         if (!in_array($status,['ended','archived'],true)) {
             try {
                 $draft=achbotPromotionAdminDraft($r,$mode,$now);
@@ -148,14 +151,14 @@ function achbotPromoReportFilterName(mysqli $db,string $field,int|string|null $v
     $items=achbotPromoGuideList($db,$list,0,'',[(int)$value],true);
     return $items?$items[0]['label']:achbotMessage('payment.promotions.missing_target').' #'.$value;
 }
-function achbotPromoReportFilterText(mysqli $db,array $filter): string {
+function achbotPromoReportFilterText(mysqli $db,array $filter,bool $wallet=false): string {
     $lines=[];
     foreach (achbotPromoReportFilterLabels() as $field=>$label) {
         $value=$filter[$field==='time'?'since':$field]??null;
         if ($value!==null) $lines[]=$label.': '.achbotPromoReportFilterName($db,$field,$value);
     }
     return $lines?implode("
-",$lines):achbotMessage('payment.promotions.report_reset');
+",$lines):achbotMessage($wallet?'payment.promotions.wallet_report_reset':'payment.promotions.report_reset');
 }
 function achbotPromoReportButton(array $e,string $label,string $action): array {
     return [achbotPromotionButton(achbotPromotionEditorLabel($label,64),'promoRF_'.$e['token'].'_'.$action)];
@@ -165,22 +168,26 @@ function achbotPromotionReportView(mysqli $db,array $e): array {
     $r=achbotProviderRow($db,'SELECT title,hash_id,rule_mode FROM discounts WHERE id=?','i',[$id]);if (!$r) throw new DomainException('promotion_missing');
     $v=achbotPromotionReport($db,$id,...$filter);$args=['name'=>$r['title']??$r['hash_id']];
     foreach ($v as $key=>$value) $args[$key]=$value===-1?achbotMessage('payment.promotions.none'):number_format($value);
-    return [achbotMessageHtml(in_array($r['rule_mode'],['gift','topup'],true)?'payment.promotions.wallet_report':'payment.promotions.report',$args)."
+    $wallet=in_array($r['rule_mode'],['gift','topup'],true);
+    // Direct gifts have no external recharge or deferred paid reward.
+    if ($r['rule_mode']==='gift') unset($args['paid_count'],$args['principal'],$args['pending']);
+    return [achbotMessageHtml(match($r['rule_mode']){'gift'=>'payment.promotions.wallet_gift_report','topup'=>'payment.promotions.wallet_report',default=>'payment.promotions.report'},$args)."
 
-".achbotMessageHtml('payment.promotions.report_filter_active',['filter'=>achbotPromoReportFilterText($db,$filter)]),achbotPromotionKeyboard([
+".achbotMessageHtml('payment.promotions.report_filter_active',['filter'=>achbotPromoReportFilterText($db,$filter,$wallet)]),achbotPromotionKeyboard([
         achbotPromoReportButton($e,achbotMessage('payment.promotions.report_filter'),'filters'),
-        achbotPromoReportButton($e,achbotMessage('payment.promotions.report_reset'),'reset'),
+        achbotPromoReportButton($e,achbotMessage($wallet?'payment.promotions.wallet_report_reset':'payment.promotions.report_reset'),'reset'),
         achbotPromoReportButton($e,achbotMessage('legacy_buttons.back_button'),'list')
     ])];
 }
 function achbotPromoReportEditorView(mysqli $db,array $e): array {
     $n=$e['report'];$f=$n['field']??null;$filter=$e['draft']['filter'];
+    $wallet=!empty($e['draft']['wallet']);
     $rows=[];$body=achbotMessage('payment.promotions.report_filter');
     if ($n['screen']==='result') return achbotPromotionReportView($db,$e);
     if ($n['screen']==='filters') {
         $body.="
 
-".htmlspecialchars(achbotPromoReportFilterText($db,$filter),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+".htmlspecialchars(achbotPromoReportFilterText($db,$filter,$wallet),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
         foreach (achbotPromoReportFilterLabels() as $k=>$label) {
             if (!empty($e['draft']['wallet']) && in_array($k,['route','server','plan'],true)) continue;
             $rows[]=achbotPromoReportButton($e,$label,'field_'.$k);}
@@ -195,7 +202,7 @@ function achbotPromoReportEditorView(mysqli $db,array $e): array {
         return [$body,achbotPromotionKeyboard($rows)];
     } else {
         $body=achbotPromoReportFilterLabels()[$f];
-        $rows[]=achbotPromoReportButton($e,achbotMessage('payment.promotions.report_reset'),'clear');
+        $rows[]=achbotPromoReportButton($e,achbotMessage($wallet?'payment.promotions.wallet_report_reset':'payment.promotions.report_reset'),'clear');
         if ($f==='time') {
             foreach ([7,30,90] as $days) $rows[]=achbotPromoReportButton($e,achbotMessageHtml('payment.promotions.guide_window_days',['days'=>$days]),'days_'.$days);
             $rows[]=achbotPromoReportButton($e,achbotMessage('payment.promotions.guide_numeric_input'),'custom');
@@ -416,7 +423,7 @@ try {
     if ($promoCallback && preg_match('/^promoAsk_(campaign|gift|topup|segment)_(archive|end)_([1-9][0-9]*)_([a-f0-9]{24})$/D',$data,$m)) {
         $id=achbotPromotionInputInt($m[3],1);
         $action=$m[1]==='segment'?'promoSegmentArchive_'.$id.'_'.$m[4]:'promoState_'.$m[2].'_'.$id.'_'.$m[4];
-        achbotPromotionEmit([achbotMessage('payment.promotions.confirm_permanent'),achbotPromotionKeyboard([
+        achbotPromotionEmit([achbotMessage(in_array($m[1],['gift','topup'],true)?'payment.promotions.wallet_confirm_permanent':'payment.promotions.confirm_permanent'),achbotPromotionKeyboard([
             [achbotPromotionButton(achbotMessage('payment.promotions.confirm'),$action)],
             [achbotPromotionButton(achbotMessage('legacy_buttons.back_button'),'promoView_'.$m[1].'_'.$id)]
         ])],true);return;

@@ -351,6 +351,7 @@ REQUIRED_SCENARIOS = {
     "current_wallet_promotions": (
         "all registered manual methods preserve nominal reward and original replay",
         "pending and recovered reward status, one truthful credit notice before or after recovery",
+        "rate limited reward notice refreshes, unknown original never replays, recovery is separate",
         "direct gift, no fictitious payment/service, replay allowance and outbox",
         "top-up preview, exact admission, original receipt, principal+bonus and replay",
         "separate paid and promotional reporting",
@@ -363,6 +364,7 @@ REQUIRED_SCENARIOS = {
         "top-up guided preview and activation",
         "guided audience cap priority and limits, pause preserves held invoice, archive preserves report",
         "invalid gift retry, coupon separation, overflow preserves allowance and back cancels",
+        "wallet specific report filters, truthful labels and safe unused draft discard",
     ),
     "current_promotion_commerce": (
         "actual_admin_group_builder_nested_conditions_and_permissions",

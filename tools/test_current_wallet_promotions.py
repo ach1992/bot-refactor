@@ -13,15 +13,24 @@ def exercise():
         driver=w/'wallet-promotion.php';driver.write_text(DRIVER)
         seq=100000
         cases=[]
-        def run(op,**kw):
+        def run(op,expected_dispatch=None,**kw):
             nonlocal seq
             seq+=1
             spec=dict(op=op,update_id=seq,message_id=seq,sent_id=seq+1,fixture_mt_seed=seq)
             spec.update(kw)
             cmd=['php','-d','allow_url_fopen=0','-d','disable_functions=curl_exec,fsockopen,pfsockopen,stream_socket_client,mail,exec,shell_exec,system,passthru,popen,proc_open',str(driver),str(ROOT),str(w/'mysql.sock'),DB,json.dumps(spec)]
             p=subprocess.run(cmd,env=env,capture_output=True,text=True,timeout=20)
-            if p.returncode or any(not (line.startswith("[AChBot] ") and json.loads(line[9:]).get("level")=="info") for line in p.stderr.splitlines()):
+            diagnostics=[]
+            for line in p.stderr.splitlines():
+                if not line.startswith('[AChBot] '):
+                    raise RuntimeError(f'{op}: unexpected diagnostic {line}')
+                event=json.loads(line[9:])
+                if event.get('level')!='info':
+                    assert op=='dispatch_fixture' and expected_dispatch is not None and event.get('event')=='achbot.delivery.followup_result' and event.get('followup_id')==spec['intent'] and (event.get('state'),event.get('result'),event.get('telegram_error_code'))==expected_dispatch,event
+                    diagnostics.append(event)
+            if p.returncode:
                 raise RuntimeError(f'{op}: {p.returncode} {p.stderr[-2500:]} {p.stdout[-1000:]}')
+            assert len(diagnostics)==(1 if expected_dispatch else 0),(op,diagnostics)
             return json.loads(p.stdout)
         def rule(mode,code,amount,typ='amount',quota=1,limit=1,priority=0):
             sql(f"INSERT INTO discounts(hash_id,rule_mode,title,rule_config,type,amount,expire_date,expire_count,can_use,is_active,starts_at,priority) VALUES ('{code}','{mode}','{code}','{{}}','{typ}',{amount},0,{quota},{limit},1,0,{priority})")
@@ -169,6 +178,45 @@ def exercise():
         notice=body(run('dispatch_fixture',actor=2004,intent=intent))
         assert '30,000' in notice and '2,147,453,647' in notice,notice
         cases.append('pending and recovered reward status, one truthful credit notice before or after recovery')
+        # A proven 429 may retry the original notice, now with recovered
+        # facts. An ambiguous send must never be automatically replayed.
+        for uid,result,expected in [
+            (2005,{'ok':False,'error_code':429,'description':'Too Many Requests','parameters':{'retry_after':30}},('pending','rejected',429)),
+            (2006,{},('unknown','unknown',None)),
+        ]:
+            sql(f"INSERT INTO users(userid,name,username,refcode,wallet,date,isAdmin,is_agent,discount_percent,first_start) VALUES ({uid},'Pending','fixture','0',2147373647,'1700000000',0,0,'{{}}','sent')")
+            pid,h,_=draft(uid)
+            assert run('discount_issue_fixture',actor=uid,pay=pid,hash=h,mode='topup')['events'][0]==['issue','issued']
+            assert run('discount_evidence_fixture',actor=uid,pay=pid,mode='topup')['events'][0]==['admit',True]
+            run('settle_fixture',actor=uid,pay=pid)
+            original=customer_credit(pid)
+            rr=run('dispatch_fixture',actor=uid,intent=original,send_result=result,expected_dispatch=expected)
+            assert ['dispatch',expected[0]] in rr['events'],rr
+            assert '30,000' in body(rr) and '130,000' not in body(rr),rr
+            assert sql(f"SELECT CONCAT(state,':',attempt_count) FROM payment_followup_intents WHERE id={original}")==expected[0]+':1'
+            run('wallet_transfer',actor=uid,callback='transferMyWallet')
+            run('wallet_transfer',actor=uid,text='2002')
+            run('wallet_transfer',actor=uid,text='50000')
+            assert run('wallet_bonus_recovery_fixture')['events']==[['recovered',1]]
+            assert run('wallet_bonus_recovery_fixture')['events']==[['recovered',0]]
+            assert balance(uid)==2147453647
+            if expected[0]=='pending':
+                assert recovery_notices(pid)==0
+                # Explicit fixture clock advance for a proven retryable 429.
+                sql(f"UPDATE payment_followup_intents SET next_attempt_at=DATE_SUB(NOW(6),INTERVAL 1 SECOND) WHERE id={original}")
+                rr=run('dispatch_fixture',actor=uid,intent=original)
+                assert ['dispatch','acknowledged'] in rr['events'] and '130,000' in body(rr),rr
+                assert sql(f"SELECT CONCAT(state,':',attempt_count) FROM payment_followup_intents WHERE id={original}")=='acknowledged:2'
+            else:
+                assert recovery_notices(pid)==1
+                rr=run('dispatch_fixture',actor=uid,intent=original)
+                assert rr['events']==[['dispatch','unknown']],rr
+                assert sql(f"SELECT CONCAT(state,':',attempt_count) FROM payment_followup_intents WHERE id={original}")=='unknown:1'
+                iid=int(sql(f"SELECT f.id FROM payment_followup_intents f JOIN discount_redemptions r ON r.wallet_entry_id=f.wallet_entry_id WHERE r.wallet_pay_id={pid} AND f.role='customer'"))
+                rr=run('dispatch_fixture',actor=uid,intent=iid)
+                assert ['dispatch','acknowledged'] in rr['events'] and '30,000' in body(rr),rr
+            assert '130,000' in status(pid,h,uid)
+        cases.append('rate limited reward notice refreshes, unknown original never replays, recovery is separate')
         # Every registered manual method uses the original admitted nominal
         # amount, not the displayed bank suffix or converted asset.
         sql(f"UPDATE discounts SET is_active=0 WHERE id={t2}")
@@ -221,6 +269,10 @@ def exercise():
         r=admin(callback='promoHome')
         assert {'promoList_gift_0','promoList_topup_0'}<=set(buttons(r))
         r=admin(callback='promoEdit_gift_0')
+        assert 'مبلغ و شرایط هدیه' in body(r) and 'مزایا و تخفیف' not in body(r),r
+        r=click(r,'section_benefit');r=click(r,'field_money')
+        assert 'تنظیم نشده' in body(r) and not any(b.endswith('_choose_percent') for b in buttons(r)),r
+        r=click(r,'return');r=click(r,'home')
         r=field(r,'identity','code','ADMIN_GIFT')
         r=field(r,'identity','title','Wallet Gift')
         r=field(r,'benefit','money','2500','fixed')
@@ -234,6 +286,7 @@ def exercise():
         gift('ADMIN_GIFT')
         assert balance()==a+2500
         r=admin(callback='promoView_gift_'+str(gid))
+        assert 'کد هدیه کیف پول: Wallet Gift' in body(r) and 'کمپین:' not in body(r),r
         r=admin(callback=next(b for b in buttons(r) if b.startswith('promoState_pause_')))
         assert sql(f'SELECT is_active FROM discounts WHERE id={gid}')=='0'
         r=admin(callback=next(b for b in buttons(r) if b.startswith('promoState_enable_')))
@@ -244,10 +297,21 @@ def exercise():
         r=admin(callback=next(b for b in buttons(r) if b.startswith('promoState_archive_')))
         assert sql(f'SELECT archived_at IS NOT NULL FROM discounts WHERE id={gid}')=='1'
         assert report(gid)['bonus']==2500
+        r=admin(callback='promoReport_'+str(gid))
+        assert 'گزارش کد هدیه کیف پول' in body(r) and '2,500' in body(r) and 'اصل پرداخت' not in body(r) and 'همه سوابق' in body(r),r
+        r=click(r,'filters')
+        assert not any(b.endswith(('_field_route','_field_server','_field_plan','_advanced')) for b in buttons(r)),r
+        r=click(r,'field_time');r=click(r,'days_7');r=click(r,'result')
+        assert '2,500' in body(r) and 'همه سوابق' not in body(r),r
+        r=click(r,'reset');assert 'همه سوابق' in body(r),r
         cases.append('gift guided draft, save/resume, preview, activate, pause, resume, end, archive')
         r=admin(callback='promoEdit_topup_0')
         r=field(r,'identity','title','Wallet Topup')
-        r=field(r,'benefit','money','25','percent')
+        r=click(r,'section_benefit');r=click(r,'field_money')
+        assert 'تنظیم نشده' in body(r) and 'بدون تخفیف قیمت' not in body(r),r
+        r=click(r,'choose_percent')
+        assert 'درصد مبلغ شارژ' in body(r),r
+        r=click(admin(text='25'),'home')
         r=field(r,'benefit','min','50000','number')
         r=field(r,'benefit','cap','15000','number')
         r=field(r,'limits','priority','10')
@@ -261,6 +325,8 @@ def exercise():
         r=click(r,'save')
         r=admin(callback=next(b for b in buttons(r) if b.startswith('promoResume_')))
         r=click(r,'preview')
+        assert 'فقط یک قانون' in body(r) and '15,000' in body(r) and '115,000' in body(r),r
+        assert 'تعداد دریافت قطعی هدیه' in body(r),r
         r=admin(callback=next(b for b in buttons(r) if b.startswith('promoA_')))
         tid=int(sql("SELECT id FROM discounts WHERE title='Wallet Topup'"))
         assert sql(f'SELECT CONCAT(rule_mode,":",type,":",amount,":",is_active,":",min_price,":",max_discount,":",priority,":",expire_count,":",can_use) FROM discounts WHERE id={tid}')=='topup:percent:25:1:50000:15000:10:2:1',r
@@ -291,7 +357,32 @@ def exercise():
         assert sql(f'SELECT archived_at IS NOT NULL FROM discounts WHERE id={tid}')=='1'
         rep=report(tid)
         assert (rep['bonus'],rep['principal'],rep['paid_count'])==(15000,100000,1),rep
+        r=admin(callback='promoReport_'+str(tid))
+        assert 'اصل پرداخت: 100,000 تومان' in body(r) and 'اعتبار هدیه ثبت‌شده: 15,000 تومان' in body(r),r
+        # A typed individual-user condition belongs to the inline
+        # attribution, not the legacy classification called user.
+        r=click(r,'filters');r=click(r,'field_audience');r=click(r,'pick_user');r=click(r,'result')
+        assert 'اعتبار هدیه ثبت‌شده: 0 تومان' in body(r),r
+        r=click(r,'filters');r=click(r,'field_audience');r=click(r,'pick_inline');r=click(r,'result')
+        assert 'اعتبار هدیه ثبت‌شده: 15,000 تومان' in body(r),r
+        r=click(r,'reset');assert 'همه سوابق' in body(r),r
         cases.append('guided audience cap priority and limits, pause preserves held invoice, archive preserves report')
+        # A discarded draft cannot create a rule or erase its already-used target.
+        original=sql(f"SELECT * FROM discounts WHERE id={gid}")
+        before=sql("SELECT COUNT(*) FROM discounts")
+        r=admin(callback='promoEdit_gift_0')
+        r=field(r,'identity','code','DISCARD_ME')
+        r=field(r,'benefit','money','1000','fixed')
+        r=click(r,'discard')
+        cb=next(b for b in buttons(r) if b.startswith('promoD_'))
+        r=admin(callback=cb)
+        assert sql("SELECT COUNT(*) FROM discounts")==before
+        assert sql(f"SELECT * FROM discounts WHERE id={gid}")==original and report(gid)['bonus']==2500
+        assert sql("SELECT COUNT(*) FROM promotion_admin_drafts WHERE mode='gift' AND state='discarded' AND payload IS NULL")=='1'
+        # Replay the confirmed discard button; no effect beyond the original discard.
+        admin(callback=cb)
+        assert sql("SELECT COUNT(*) FROM discounts")==before
+        cases.append('wallet specific report filters, truthful labels and safe unused draft discard')
         # Invalid input leaves a usable prompt; a service coupon cannot
         # masquerade as a wallet gift and overflow never spends allowance.
         coupon=rule('coupon','SERVICE_ONLY',1000)

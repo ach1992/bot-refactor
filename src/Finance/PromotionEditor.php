@@ -249,7 +249,9 @@ function achbotPromotionEditorValue(array $d,string $field): string {
         'legacyaudience'=>$d['audience_type']??'all','legacytarget'=>$d['target_type']??'all',
         'publictitle'=>$c['public_title']??achbotMessage('payment.promotions.guide_unset'),
         'publicdescription'=>$c['public_description']??achbotMessage('payment.promotions.guide_unset'),
-        'money'=>(int)$d['amount']===0?achbotMessage('payment.promotions.guide_no_discount'):(string)$d['amount'].($d['type']==='percent'?'%':''),
+        'money'=>(int)$d['amount']===0?achbotMessage(in_array($d['mode'],['gift','topup'],true)?'payment.promotions.guide_unset':'payment.promotions.guide_no_discount'):
+            (in_array($d['mode'],['gift','topup'],true)?number_format($d['amount']).($d['type']==='percent'?'%':($d['mode']==='topup'?achbotMessage('labels.currency_toman_suffix'):'')):
+                (string)$d['amount'].($d['type']==='percent'?'%':'')),
         'routes'=>implode(', ',$c['routes']),
         'stack'=>$c['stack']?achbotMessage('payment.promotions.yes'):achbotMessage('payment.promotions.no'),
         'servers','plans','categories'=>isset($c['scope'][$field])?implode(', ',$c['scope'][$field]):$all,
@@ -380,9 +382,9 @@ function achbotPromotionPreviewDraft(mysqli $db,array $draft,int $now): string {
  * captured policy. Rendering never resolves named groups a second time. */
 function achbotPromotionCapturedPreviewText(mysqli $db,array $draft,array $row,array $preview,int $now): string {
     achbotPromotionAdminTargets($db,$preview['config'],false);
-    return achbotPromotionDraftSummary($db,$draft)."\n\n".achbotMessageHtml('payment.promotions.estimate',[
+    return achbotPromotionDraftSummary($db,$draft)."\n\n".achbotMessageHtml(in_array($draft['mode'],['gift','topup'],true)?'payment.promotions.wallet_estimate':'payment.promotions.estimate',[
         'count'=>number_format($preview['count'])])."\n\n".achbotPromotionSample($db,$row,$preview['config'],$now).
-        ($draft['mode']==='coupon'?"\n".achbotMessage('payment.promotions.coupon_scope_note'):'');
+        ($draft['mode']==='coupon'?"\n".achbotMessage('payment.promotions.coupon_scope_note'):($draft['mode']==='topup'?"\n".achbotMessage('payment.promotions.wallet_priority_note'):''));
 }
 
 function achbotPromotionInputReportFilter(string $input,int $now): array {

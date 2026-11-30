@@ -1972,6 +1972,76 @@
     "wallet_promotion.topup_terms": {
       "before": null,
       "after": "هدیه با تأیید پرداخت همین درخواست و اعتبار سهمیه ثبت می‌شود. پس از پایان مهلت و آزادشدن سهمیه، فقط اصل پرداخت قابل بازیابی است."
+    },
+    "payment.promotions.wallet_benefits": {
+      "before": null,
+      "after": "🎁 مبلغ و شرایط هدیه"
+    },
+    "payment.promotions.wallet_limits": {
+      "before": null,
+      "after": "⚙️ سهمیه‌ها"
+    },
+    "payment.promotions.wallet_topup_limits": {
+      "before": null,
+      "after": "⚙️ سهمیه و اولویت"
+    },
+    "payment.promotions.wallet_report_reset": {
+      "before": null,
+      "after": "همه سوابق"
+    },
+    "payment.promotions.wallet_fixed": {
+      "before": null,
+      "after": "مبلغ ثابت (تومان)"
+    },
+    "payment.promotions.wallet_percent": {
+      "before": null,
+      "after": "درصد مبلغ شارژ"
+    },
+    "payment.promotions.wallet_priority_note": {
+      "before": null,
+      "after": "از میان پاداش‌های واجد شرایط، فقط یک قانون با اولویت بالاتر انتخاب می‌شود؛ در تساوی، قانون قدیمی‌تر مقدم است."
+    },
+    "payment.promotions.wallet_confirm_permanent": {
+      "before": null,
+      "after": "این اقدام دائمی است. اعتبارهای ثبت‌شده، سهمیه‌های رزروشده و سوابق مالی حفظ می‌شوند. تأیید می‌کنید؟"
+    },
+    "payment.promotions.wallet_status": {
+      "before": null,
+      "after": {
+        "text": "{kind}: {name}\nوضعیت: {state}",
+        "parameters": [
+          "kind",
+          "name",
+          "state"
+        ]
+      }
+    },
+    "payment.promotions.wallet_estimate": {
+      "before": null,
+      "after": {
+        "text": "👥 تعداد مشتریان مطابق شروط در این لحظه: {count}\nاین برآورد مخاطبان است، نه تعداد دریافت قطعی هدیه.",
+        "parameters": [
+          "count"
+        ]
+      }
+    },
+    "payment.promotions.wallet_gift_report": {
+      "before": null,
+      "after": {
+        "text": "📊 گزارش کد هدیه کیف پول: {name}\nسهمیه باقی‌مانده: {remaining} | قابل رزرو: {available}\nسقف هر کاربر: {user_limit}\nرزرو: {held} | مصرف‌شده: {consumed} | آزادشده: {released}\nاعتبار هدیه ثبت‌شده: {bonus} تومان\nدریافت‌کنندگان یکتا: {unique} | نیازمند بررسی: {unknown}",
+        "parameters": [
+          "name",
+          "remaining",
+          "available",
+          "user_limit",
+          "held",
+          "consumed",
+          "released",
+          "bonus",
+          "unique",
+          "unknown"
+        ]
+      }
     }
   }
 }
