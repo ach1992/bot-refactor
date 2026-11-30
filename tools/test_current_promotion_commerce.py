@@ -1091,6 +1091,42 @@ def main():
         auto(callback=cb(r,'broadcastAutoStop_'))
         assert sql(f"SELECT state FROM send_list WHERE id={d}")=='4'
         cases.append('actual_resumable_draft_text_media_forward_and_stale_discard_boundary')
+        # Condition and once modes use the same exact operator-only preview.
+        # Also exercise service-only resume and incomplete discard.
+        for typ in ('condition','once','service','incomplete'):
+            auto(callback='chooseSendGroup_all',ad_full_route=True)
+            auto(text='Extra '+typ,ad_full_route=True)
+            extra=int(sql(f"SELECT id FROM send_list WHERE title='Extra {typ}'"))
+            r=auto(callback=f'broadcastAutoDraft_{extra}')
+            if typ=='incomplete':
+                auto(callback=cb(r,'noDontSend2all'))
+                assert sql(f'SELECT state FROM send_list WHERE id={extra}')=='4'
+                continue
+            auto(callback=cb(r,'broadcastDraftContent_'))
+            r=auto(text='Extra exact payload')
+            r=auto(callback=f'broadcastAutoDraft_{extra}')
+            if typ=='service':
+                r=auto(callback=cb(r,'broadcastPurpose_service_'))
+                assert sql(f'SELECT delivery_purpose FROM send_list WHERE id={extra}')=='service'
+                assert f'broadcastAutoDraft_{extra}' in buttons(auto(callback='broadcastAutoDrafts_0'))
+                r=auto(callback=f'broadcastAutoDraft_{extra}')
+                assert not any(b.startswith('broadcastAutoMode_') for b in buttons(r))
+                r=auto(callback=cb(r,'broadcastPreview_'))
+                assert cb(r,'yesSend2All')
+            else:
+                r=auto(callback=cb(r,'broadcastAutoMode_'+typ+'_'))
+                if typ=='once':
+                    auto(callback=cb(r,'broadcastAutoInput_date_'))
+                    r=auto(text='۲۰۳۰-۰۱-۰۱ ۱۸:۳۰')
+                r=auto(callback=cb(r,'broadcastAutoPreview_'))
+                assert cb(r,'broadcastAutoGo_')
+            assert any(e[0]=='ad_transport' and e[2].get('chat_id')==9001 and e[2].get('text')=='Extra exact payload' for e in r['events']),r
+            r=auto(callback=f'broadcastAutoDraft_{extra}')
+            auto(callback=cb(r,'noDontSend2all'))
+            assert sql(f'SELECT state FROM send_list WHERE id={extra}')=='4'
+            assert sql(f'SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id={extra}')=='0'
+        cases.append('actual_all_delivery_modes_private_preview_and_resumable_service_incomplete_discard')
+
 
         r=auto(callback=f'broadcastAdReport_{job}_h0')
         assert 'فروش خالص: 0 تومان' in r['events'][-1][1],r

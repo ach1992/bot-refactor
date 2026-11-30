@@ -354,6 +354,29 @@ def exercise(root):
         run('legacy_coupon_fund','wallet',hash=h2)
         assert sql(f'SELECT state FROM pays WHERE id={pid}')=='paid_with_wallet'
         run('legacy_coupon_replay','wallet',hash=h2)
+        r=run('recovery_topup_menu','wallet_recharge',callback='increaseMyWallet',expect='increaseWallet_100000')
+        run('recovery_topup_amount','wallet_recharge',callback='increaseWallet_100000',message_id=int(r['user']['step'].split(':')[3]))
+        pid,h=latest();mid=current_message(pid)
+        run('recovery_bank_invoice','manual_checkout',callback='pm_b_'+h,message_id=mid,expect='rs_'+h)
+        r=run('recovery_receipt_open','manual_checkout',callback='rs_'+h,message_id=mid)
+        step=r['user']['step'].split(':')
+        r=run('recovery_receipt_cancel','manual_checkout',callback='rcg_'+step[2],message_id=int(step[-1]))
+        r=run('recovery_status','payment_status',callback='ps_'+h,message_id=mid)
+        rv=next(b for b in buttons(r) if b.startswith('rv_'))
+        recovery_mid=int(sql(f"SELECT message_id FROM payment_message_refs WHERE pay_row_id={pid} AND purpose IN ('recovery','recover_edit') AND retired_reason IS NULL ORDER BY id DESC LIMIT 1"))
+        r=run('recovery_receipt_reopen','manual_checkout',callback=rv,message_id=recovery_mid)
+        assert r['user']['step'].startswith('receipt:'),r
+        step=r['user']['step'].split(':')
+        run('recovery_receipt_recancel','manual_checkout',callback='rcg_'+step[2],message_id=int(step[-1]))
+        # Existing support navigation and cancel (no staff notification).
+        sql("INSERT INTO setting(id,type,value) VALUES (100,'TICKETS_CATEGORY','Fixture support')")
+        run('support_home','ticket',callback='supportSection',expect='usersNewTicket')
+        run('support_categories','ticket',callback='usersNewTicket',expect='supportCat100')
+        run('support_title_prompt','ticket',callback='supportCat100')
+        r=run('support_cancel','ticket',text='❌ لغو عملیات')
+        assert r['user']['step']=='none',r
+        run('support_open','ticket',callback='usersOpenTickets')
+        run('support_all','ticket',callback='userAllTickets')
         return trace, raw, {"requests":len(native.trace),"read_only":all(req[0]=="GET" for req in native.trace)}
 
 
@@ -400,8 +423,22 @@ def main():
         expected['response']['events'][0][2]=json.dumps(markup,ensure_ascii=True,separators=(',',':')).replace('/',r'\/')
         if expected==after[name]:
             intended[name]='Issue #252: exact approved paid add-on coupon button before Cancel'
+    if 'legacy_coupon_applied' in differences:
+        expected=copy.deepcopy(before['legacy_coupon_applied'])
+        events=expected['response']['events']
+        assert len(events)==2 and events[1][0]=='edit'
+        old=events[1][-1]
+        text=('<b>خرید اشتراک</b>\nپلن: Category Plan 7\nحجم هر اشتراک: 2 گیگابایت\n'
+              'مدت هر اشتراک: 30 روز\n\nمبلغ اولیه: 100 تومان\nکد تخفیف legacy_fixture | تخفیف: 20 تومان\n'
+              '<b>مبلغ قابل پرداخت: 80 تومان</b>\n\ndescription\n\n💳 لطفاً روش پرداخت را انتخاب کنید:\n\n'
+              '📝 متن این بخش هنوز تنظیم نشده است.\n'
+              'مدیر ربات می‌تواند آن را از «تنظیمات ربات ← متن‌های ربات» تنظیم کند.\n🎫 شناسه عددی: 2001')
+        events[1]=['send',text,events[1][2],'HTML']
+        events.append(['delete',old,2001])
+        if expected==after['legacy_coupon_applied']:
+            intended['legacy_coupon_applied']='Issue #252 integrated interaction design and #236: exact coherent typed-coupon summary, ACK-first replacement then deletion of old selector; identical keyboard and durable effects'
     unexpected={k:v for k,v in differences.items() if k not in intended}
-    missing_intended=sorted({'profile','day_quote','volume_quote','day_admission_quote'}-intended.keys())
+    missing_intended=sorted({'profile','day_quote','volume_quote','day_admission_quote','legacy_coupon_applied'}-intended.keys())
     report={'baseline':BASE,'candidate_head':git('rev-parse','HEAD'),
             'candidate_dirty':bool(git('status','--porcelain')),
             'steps':len(before),'equal':len(before)-len(differences),
