@@ -1768,6 +1768,19 @@ return [
     'broadcast' => [
         'auto.ads' => '📣 تبلیغات',
         'auto.rules' => '⏱ ارسال‌های خودکار',
+        'auto.draft_details' => ['text'=>'<b>پیش‌نویس ارسال</b>
+عنوان: {name}
+مخاطبان: {group}
+محتوا: {content}','parameters'=>['name','group','content']],
+        'auto.content_saved' => 'ذخیره شده',
+        'auto.content_missing' => 'هنوز وارد نشده',
+        'auto.edit_title' => 'ویرایش عنوان',
+        'auto.edit_content' => 'ویرایش محتوا',
+        'auto.edit_audience' => 'تغییر مخاطبان',
+        'auto.edit_draft' => 'ویرایش پیش‌نویس',
+        'auto.edit_future' => 'ویرایش ارسال‌های آینده',
+        'auto.future_edit_note' => 'این پیش‌نویس فقط برای تغییر ارسال‌های آینده است. تا تأیید نهایی، برنامهٔ فعلی تغییر نمی‌کند.',
+        'auto.apply_future' => '✅ اعمال تغییرات ارسال‌های آینده',
         'auto.drafts' => '📝 پیش‌نویس‌های ارسال',
         'auto.new_send' => '➕ ارسال جدید',
         'auto.delivery_settings' => '⏱ زمان‌بندی و تنظیمات پیگیری',
@@ -1856,8 +1869,6 @@ return [
         'auto.resume' => '▶️ ازسرگیری ارسال‌های آینده',
         'auto.invalid_or_stale' => '⚠️ این تنظیمات معتبر نیست یا تغییر کرده است. داده‌های قبلی حفظ شده‌اند؛ پیش‌نویس یا صفحهٔ فعلی را دوباره باز کنید.',
         'auto.cleanup_preserved' => ['text'=>'شواهد مستقل پیگیری {tracked} گیرنده و {automated} ارسال خودکار حفظ می‌شوند.','parameters'=>['tracked','automated']],
-        'auto.content' => ['text'=>'متن / خلاصهٔ محتوا:
-{content}','parameters'=>['content']],
         'routes.cleanup_menu' => '🗄 مدیریت فضای ذخیره‌سازی',
         'routes.cleanup_smart' => 'پاک‌سازی هوشمند (پیشنهادی)',
         'routes.cleanup_deep' => 'پاک‌سازی عمیق',
@@ -1949,7 +1960,7 @@ return [
         'routes.broadcast_start.text.b4935894c8' => '…',
         'routes.broadcast_start.message.e3d28dd838' => '⏳ مرسی از پیامت ...',
         'routes.broadcast_start.button.8157c7d122' => '🚀 شروع ارسال',
-        'routes.broadcast_start.button.5734fc6a07' => '❌ نفرست',
+        'routes.broadcast_start.button.5734fc6a07' => '❌ کنارگذاشتن پیش‌نویس',
         'routes.broadcast_start.message.372ee64c90' => 'ارسال پیام همگانی لغو شد.',
         'routes.broadcast_start.message.b56da4fdde' => '⏳ ارسال پیام همگانی در صف قرار گرفت.',
         'routes.state_draft' => 'پیش‌نویس پیام همگانی هنوز در صف ارسال قرار نگرفته است.',

@@ -30,8 +30,8 @@ function achbotAdConfigureLocked(mysqli $db,int $actor,int $primary,int $job,?in
     if ($windows!==null) {
         achbotAdWindowEnd($now,$windows['track']);achbotAdWindowEnd($now,$windows['attribute']);
     }
-    $s=achbotProviderStatement($db,'UPDATE send_list SET tracking_seconds=?,attribution_seconds=? WHERE id=? AND state=0',
-        'iii',[$tracking,$attribution,$job]);$s->close();
+    $s=achbotProviderStatement($db,'UPDATE send_list SET tracking_seconds=?,attribution_seconds=?,draft_revision=? WHERE id=? AND state=0',
+        'iisi',[$tracking,$attribution,bin2hex(random_bytes(16)),$job]);$s->close();
     if ($db->warning_count!==0) throw new RuntimeException('ad_config_warning');
 }
 /** A unique random link is prepared before send. No link or raw token is

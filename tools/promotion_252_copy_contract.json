@@ -1297,15 +1297,6 @@
         ]
       }
     },
-    "broadcast.auto.content": {
-      "before": null,
-      "after": {
-        "text": "متن / خلاصهٔ محتوا:\n{content}",
-        "parameters": [
-          "content"
-        ]
-      }
-    },
     "customer_marketing.ad_cta": {
       "before": null,
       "after": "مشاهده پیشنهاد و خرید سرویس"
@@ -2042,6 +2033,57 @@
           "unknown"
         ]
       }
+    },
+    "broadcast.auto.draft_details": {
+      "before": null,
+      "after": {
+        "text": "<b>پیش‌نویس ارسال</b>\nعنوان: {name}\nمخاطبان: {group}\nمحتوا: {content}",
+        "parameters": [
+          "name",
+          "group",
+          "content"
+        ]
+      }
+    },
+    "broadcast.auto.content_saved": {
+      "before": null,
+      "after": "ذخیره شده"
+    },
+    "broadcast.auto.content_missing": {
+      "before": null,
+      "after": "هنوز وارد نشده"
+    },
+    "broadcast.auto.edit_title": {
+      "before": null,
+      "after": "ویرایش عنوان"
+    },
+    "broadcast.auto.edit_content": {
+      "before": null,
+      "after": "ویرایش محتوا"
+    },
+    "broadcast.auto.edit_audience": {
+      "before": null,
+      "after": "تغییر مخاطبان"
+    },
+    "broadcast.auto.edit_draft": {
+      "before": null,
+      "after": "ویرایش پیش‌نویس"
+    },
+    "broadcast.auto.edit_future": {
+      "before": null,
+      "after": "ویرایش ارسال‌های آینده"
+    },
+    "broadcast.auto.future_edit_note": {
+      "before": null,
+      "after": "این پیش‌نویس فقط برای تغییر ارسال‌های آینده است. تا تأیید نهایی، برنامهٔ فعلی تغییر نمی‌کند."
+    },
+    "broadcast.auto.apply_future": {
+      "before": null,
+      "after": "✅ اعمال تغییرات ارسال‌های آینده"
+    },
+    "broadcast.routes.broadcast_start.button.5734fc6a07": {
+      "before": "❌ نفرست",
+      "after": "❌ کنارگذاشتن پیش‌نویس"
     }
   }
 }

@@ -6,6 +6,7 @@ No installed data or real Telegram requests are used.
 from __future__ import annotations
 
 import argparse
+import re
 import hashlib
 import json
 import subprocess
@@ -335,7 +336,7 @@ def main():
         finally:sql('DROP TRIGGER fixture_draft_editor_fail')
         bid=admit(op='draft',update=3001)
         assert bid>0 and sql("SELECT COUNT(*) FROM send_list")=='1'
-        assert sql(f"SELECT CONCAT(step,':',SUBSTRING_INDEX(temp,':',1)) FROM users WHERE userid=9001")==f's2a_msg_{bid}:3001'
+        assert re.fullmatch(rf's2a_msg_{bid}_[a-f0-9]{{16}}:3001',sql(f"SELECT CONCAT(step,':',SUBSTRING_INDEX(temp,':',1)) FROM users WHERE userid=9001"))
         assert admit(op='draft',update=3001)==0
         cases.append('broadcast_title_and_exact_message_editor_commit_or_rollback_together')
         assert admit(op='submit',id=bid,update=3001) is False
@@ -344,7 +345,7 @@ def main():
         try:
             assert admit(op='submit',id=bid,update=3002) is False
             assert sql(f"SELECT type FROM send_list WHERE id={bid}")=='draft'
-            assert sql("SELECT step FROM users WHERE userid=9001")==f's2a_msg_{bid}'
+            assert re.fullmatch(rf's2a_msg_{bid}_[a-f0-9]{{16}}',sql("SELECT step FROM users WHERE userid=9001"))
         finally:sql('DROP TRIGGER fixture_draft_editor_fail')
         assert admit(op='submit',id=bid,update=3002) is True
         assert sql(f"SELECT CONCAT(type,':',text,':',text_html,':',state) FROM send_list WHERE id={bid}")=='text:fixture & edited:fixture &amp; edited:0'
@@ -365,7 +366,7 @@ def main():
         sql(f"UPDATE send_list SET state=4 WHERE id={bid}")
         assert admit(op='submit',id=bid,update=3002) is False
         assert sql(f"SELECT CONCAT(type,':',state) FROM send_list WHERE id={bid}")=='draft:4'
-        assert sql("SELECT step FROM users WHERE userid=9001")==f's2a_msg_{bid}'
+        assert re.fullmatch(rf's2a_msg_{bid}_[a-f0-9]{{16}}',sql("SELECT step FROM users WHERE userid=9001"))
         cases.append('broadcast_original_media_forward_and_cancelled_draft_preserved')
         # Exercise the same commands independently of Telegram, and mix
         # the two entry points. Approval is scoped to the original actor,

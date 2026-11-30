@@ -129,7 +129,7 @@ function editorOpeningGeneration(array $cached): ?array {
             is_int($token['opened_at']??null) && $token['opened_at']>0)
             return ['update'=>$token['update'],'opened_at'=>$token['opened_at']];
     }
-    if (!referralSettingEditor($step) && !preg_match('/\A(?:broadcastCleanupDate_[12]|broadcastAutoInput_(?:date|period|grace|cooldown|track|attribute)_[1-9][0-9]*_[a-f0-9]{16}|bc_edit_[1-9][0-9]*|s2a_msg_[1-9][0-9]*|s2a_title_(?:all|has|none|agents|seg_[1-9][0-9]*))\z/D',$step)) return null;
+    if (!referralSettingEditor($step) && !preg_match('/\A(?:broadcastCleanupDate_[12]|broadcastAutoInput_(?:date|period|grace|cooldown|track|attribute)_[1-9][0-9]*_[a-f0-9]{16}|bc_edit_[1-9][0-9]*|s2a_msg_[1-9][0-9]*(?:_[a-f0-9]{16})?|broadcastDraftTitle_[1-9][0-9]*_[a-f0-9]{16}|s2a_title_(?:all|has|none|agents|seg_[1-9][0-9]*))\z/D',$step)) return null;
     if (preg_match('/^([1-9][0-9]*):([1-9][0-9]*)$/D',(string)($cached['temp']??''),$m)!==1)
         return null;
     return ['update'=>(int)$m[1],'opened_at'=>(int)$m[2]];

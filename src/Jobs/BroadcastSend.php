@@ -9,6 +9,7 @@ require_once __DIR__ . '/../Telegram/Response.php';
 
 require_once __DIR__.'/../Broadcast/Storage.php';
 require_once __DIR__.'/../Broadcast/Automation.php';
+require_once __DIR__.'/../Broadcast/Content.php';
 
 function achbotBroadcastSend(mysqli $connection,string $botUsername,int $primary): void {
     $batchLimit=400;
@@ -38,10 +39,6 @@ function achbotBroadcastSend(mysqli $connection,string $botUsername,int $primary
         $claimed=true;
 
         $type=$info['type'];
-        $file_id=$info['file_id'];
-        $chat_id=$info['chat_id'];
-        $text=$info['text_html'];
-        $message_id=$info['message_id'];
         if ($offset===0 && $info['first_updated_at']===null) {
             $msg=$type==='forwardall'?achbotMessage('jobs.broadcast_send.text.5168e99d1c'):
                 achbotMessage('jobs.broadcast_send.text.afcd1bb579');
@@ -118,20 +115,7 @@ function achbotBroadcastSend(mysqli $connection,string $botUsername,int $primary
                 $recipientKeys=json_encode(['inline_keyboard'=>$adButtons],JSON_THROW_ON_ERROR);
             }
             try {
-                if ($type==='text') {
-                    $sendRes = sendMessage($text, $recipientKeys, 'HTML', $user['userid']);
-                } elseif ($type==='forwardall') {
-                    $sendRes=forwardmessage($user['userid'],$chat_id,$message_id);
-                } else {
-                    $media=match($type) {
-                        'music'=>'audio','video'=>'video','voice'=>'voice','photo'=>'photo',
-                        default=>'document'
-                    };
-                    $sendRes=bot('send'.ucfirst($media),[
-                        'chat_id'=>$user['userid'],$media=>$file_id,'caption'=>$text,
-                        'parse_mode'=>'HTML','reply_markup'=>$recipientKeys
-                    ]);
-                }
+                $sendRes=achbotBroadcastSendContent($info,$uid,$recipientKeys);
             } catch (Throwable $error) {
                 error_log('achbot_broadcast_dispatch_exception broadcast_id='.$sendId.
                     ' user_id='.$uid.' class='.get_class($error).' code='.(int)$error->getCode());

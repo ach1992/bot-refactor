@@ -23,6 +23,10 @@ import time
 
 import database_fixture as owned
 from test_current_customer_routes import DRIVER, ROOT, DB
+
+# A third distinct historical Native identity permits day admission without
+# sharing the outstanding volume/renewal operation. Both revisions use it.
+DRIVER=DRIVER.replace("$remote=$recorded?12347:($trial?12346:12345);", "$extra=(bool)($spec['extra_order']??false);if ($extra) $remark='fixture-extra';$remote=$extra?12348:($recorded?12347:($trial?12346:12345));").replace("VALUES ('fixture-recorded-buy',?,'BUY_SUB'", "VALUES ('{$remark}-buy',?,'BUY_SUB'").replace("str_repeat($recorded?'d':($trial?'c':'b'),32)", "str_repeat($extra?'e':($recorded?'d':($trial?'c':'b')),32)")
 from test_post_v9_pasarguard_client import panel, USER
 
 BASE = "a29efb2fecf6d5f46ad9b3d79996cab94e0478e1"
@@ -81,12 +85,12 @@ def exercise(root):
         sql("UPDATE setting SET value=JSON_SET(value,'$.renewAutoState','on') WHERE type='BOT_STATES'")
         sql("INSERT INTO increase_day(id,volume,price) VALUES (11,7,70); INSERT INTO increase_plan(id,volume,price) VALUES (12,3,90)")
         native.allowed_group_ids=[1];native.available_group_ids=[1]
-        def peer(order,recorded=False):
+        def peer(order,recorded=False,extra=False):
             native.user=copy.deepcopy(USER)
-            native.user.update(id=12347 if recorded else 12345,
-                username='fixture-recorded' if recorded else 'fixture-linked',
+            native.user.update(id=12348 if extra else (12347 if recorded else 12345),
+                username='fixture-extra' if extra else ('fixture-recorded' if recorded else 'fixture-linked'),
                 created_at='2026-01-01T00:00:00Z',
-                note='achbot:v1:'+('d' if recorded else 'b')*32,group_ids=[1])
+                note='achbot:v1:'+('e' if extra else ('d' if recorded else 'b'))*32,group_ids=[1])
             assert sql(f"SELECT remark FROM orders_list WHERE id={order}")==native.user['username']
         assert sql("SELECT COUNT(*) FROM discounts") == '0'
         driver = w/'customer-parity.php'
@@ -323,6 +327,33 @@ def exercise(root):
         run('transfer_recipient','wallet_transfer',text='2002')
         run('transfer_amount','wallet_transfer',text='300')
         assert sql("SELECT COUNT(*) FROM wallet_entries WHERE source_kind='transfer'")=='2'
+        # Remaining materially missing ordinary day admission and historical
+        # entered coupon workflow, including insufficient funds and replay.
+        oid3=run('day_existing_order_fixture','seed_order',recorded=True,extra_order=True)['events'][0][1]
+        peer(oid3,True,True)
+        run('day_admission_menu','extensions',callback=f'increaseADay{oid3}',expect=f'selectPlanDayIncrease{oid3}_11',native_call=True)
+        r=run('day_admission_quote','extensions',callback=f'selectPlanDayIncrease{oid3}_11',native_call=True)
+        pid,h=latest();assert 'pw_'+h in buttons(r),r
+        run('day_wallet_admission','wallet',hash=h,native_call=True)
+        assert sql(f"SELECT state FROM pays WHERE id={pid}")=='paid_with_wallet'
+        run('day_wallet_replay','wallet',hash=h,native_call=True)
+        # Preserve the pre-existing coupon shape rather than a new rule mode.
+        sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('legacy_fixture','percent',20,0,2,-1)")
+        r=run('legacy_coupon_quote','standard',callback='selectPlan7_1_none')
+        pid,h=latest();mid=current_message(pid)
+        run('legacy_coupon_enter','discount',callback='dsc_'+h,message_id=mid)
+        r=run('legacy_coupon_applied','discount',text='legacy_fixture')
+        pid2,h2=latest();assert pid2==pid and h2!=h and 'pw_'+h2 in buttons(r),r
+        assert sql(f'SELECT price FROM pays WHERE id={pid}')=='80'
+        b=int(sql('SELECT wallet FROM users WHERE userid=2001'))
+        sql('UPDATE users SET wallet=0 WHERE userid=2001')
+        r=run('legacy_coupon_insufficient','wallet',hash=h2)
+        assert r['events'][0][1]['status']=='insufficient_funds',r
+        assert sql("SELECT expire_count FROM discounts WHERE hash_id='legacy_fixture'")=='2'
+        sql(f'UPDATE users SET wallet={b} WHERE userid=2001')
+        run('legacy_coupon_fund','wallet',hash=h2)
+        assert sql(f'SELECT state FROM pays WHERE id={pid}')=='paid_with_wallet'
+        run('legacy_coupon_replay','wallet',hash=h2)
         return trace, raw, {"requests":len(native.trace),"read_only":all(req[0]=="GET" for req in native.trace)}
 
 
@@ -357,7 +388,7 @@ def main():
     # The canonical acceptance explicitly adds coupon eligibility for
     # paid day/volume add-ons. Require the precise new button and position;
     # every other event, method, text, and financial effect must match.
-    for name in ('day_quote','volume_quote'):
+    for name in ('day_quote','volume_quote','day_admission_quote'):
         expected=copy.deepcopy(before[name])
         markup=json.loads(expected['response']['events'][0][2])
         rows=markup['inline_keyboard']
@@ -370,7 +401,7 @@ def main():
         if expected==after[name]:
             intended[name]='Issue #252: exact approved paid add-on coupon button before Cancel'
     unexpected={k:v for k,v in differences.items() if k not in intended}
-    missing_intended=sorted({'profile','day_quote','volume_quote'}-intended.keys())
+    missing_intended=sorted({'profile','day_quote','volume_quote','day_admission_quote'}-intended.keys())
     report={'baseline':BASE,'candidate_head':git('rev-parse','HEAD'),
             'candidate_dirty':bool(git('status','--porcelain')),
             'steps':len(before),'equal':len(before)-len(differences),

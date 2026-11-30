@@ -40,7 +40,7 @@ def statements() -> list[str]:
             "ck_broadcast_snapshot_json","ck_broadcast_frozen_owner"]),
         table("broadcast_automations"),
         table("broadcast_automation_members"),
-        additions("send_list",["automation_id","occurrence_at","automation_actor_row_id","automation_draft_config","ck_broadcast_automation_draft","tracking_seconds","attribution_seconds","ck_broadcast_tracking","uq_broadcast_occurrence","fk_broadcast_occurrence_rule","ck_broadcast_occurrence"]),
+        additions("send_list",["automation_id","occurrence_at","automation_actor_row_id","automation_draft_config","draft_revision","draft_create_key","edit_automation_id","uq_broadcast_draft_create","uq_broadcast_rule_edit","fk_broadcast_rule_edit","ck_broadcast_rule_edit","ck_broadcast_automation_draft","tracking_seconds","attribution_seconds","ck_broadcast_tracking","uq_broadcast_occurrence","fk_broadcast_occurrence_rule","ck_broadcast_occurrence"]),
         table("broadcast_ad_entries"),
         table("broadcast_ad_attributions"),
         table("broadcast_recipients"),

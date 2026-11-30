@@ -173,16 +173,37 @@ requires the new purpose-bound preview before any admission.
 
 ## Scheduled and conditional advertising
 
-Marketing draft delivery mode and optional tracking windows are durable.
-Open advertising from the unified hub; the draft list allows resuming
-configuration without dispatch. Immediate delivery uses the original
-confirmation and frozen audience. Scheduled or condition-based activation
-requires its own exact preview and confirmation. A scheduled draft cannot
-be admitted immediately: switching explicitly to immediate delivery clears
-the schedule and invalidates the previous approval. The approved source
-becomes a non-sendable template, and each occurrence becomes an ordinary
-broadcast job with a unique (automation, occurrence) identity. No second
-queue or separate sender exists. Preview never sends customer messages.
+All unadmitted drafts (including incomplete drafts and service notices) can
+be reopened and revised: title, exact original content, audience, and the
+applicable delivery settings. Creation uses a source-qualified request
+identity; edits and discard are bound to the current draft revision. The
+Telegram adapter retains private actor provenance and commits the editor
+transition with the shared application command. Other trusted application
+callers use those same actor-authorized transactional commands, not
+Telegram-shaped inputs. Discard can only cancel an unadmitted draft;
+stopping admitted work uses the existing independent dispatch command.
+
+Immediate delivery uses the original confirmation and frozen audience.
+Scheduled or condition-based activation requires its own exact preview and
+confirmation. Operator-only preview presents the same original text, media
+or forward transport as dispatch, without a customer keyboard, recipient
+claims, tracking or delivery evidence. An identity-bound positive content
+ACK is required before approval controls; the displayed policy and token
+come from one captured definition. A scheduled draft cannot be admitted
+immediately: switching explicitly to immediate delivery clears the schedule
+and invalidates the previous approval. The approved source becomes a
+non-sendable template, and each occurrence becomes an ordinary broadcast
+job with a unique (automation, occurrence) identity. No second queue or
+separate sender exists. Preview never sends customer messages.
+
+An existing active, paused or review-required rule can be edited through
+one durable future-definition draft. Applying its exact reviewed content,
+audience, schedule and tracking settings changes the existing rule/template
+atomically. Active rules stay active; paused or review-required rules stay
+paused until resumed. Earlier admitted occurrences and eligibility episode
+checkpoints remain intact. Timing changes align to future non-duplicate
+slots; content-only changes preserve the existing due cursor. Discarding a
+staged edit does not change the effective rule.
 
 Dates are Gregorian with Tehran local time converted to UTC. A scheduled
 rule supports once or repeating with a positive configurable interval and

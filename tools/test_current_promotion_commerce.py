@@ -34,6 +34,42 @@ class PromotionPreviewRaceConnection extends mysqli {
 }
 $connection=new PromotionPreviewRaceConnection('localhost','root','',$dbName,0,$argv[2]);
 ''',1)
+
+# Actual advertising route transport: record explicit destinations and
+# exact method/payload, including unknown or wrong-recipient ACK.
+DRIVER=DRIVER.replace("    $GLOBALS['events'][]=['send',$text,$keys,$mode];",r"""
+    $GLOBALS['events'][]=['send',$text,$keys,$mode];
+    if (($GLOBALS['spec']['op']??'')==='automation_admin' && $keys===null)
+        $GLOBALS['events'][]=['ad_transport','sendMessage',['chat_id'=>(int)($uid??$GLOBALS['from_id']),'text'=>$text,'reply_markup'=>$keys]];
+""",1)
+DRIVER=DRIVER.replace("function bot($method,$data=[]){",r"""
+function forwardmessage($uid,$chat,$message){return bot('forwardMessage',['chat_id'=>$uid,'from_chat_id'=>$chat,'message_id'=>$message]);}
+function bot($method,$data=[]){
+    if (($GLOBALS['spec']['op']??'')==='automation_admin' && in_array($method,['sendPhoto','sendVideo','sendVoice','sendAudio','sendDocument','forwardMessage'],true)) {
+        $GLOBALS['events'][]=['ad_transport',$method,$data];
+        return json_decode(json_encode($GLOBALS['spec']['ad_ack']??['ok'=>true,'result'=>['chat'=>['id'=>(int)$data['chat_id']],'message_id'=>333]]));
+    }
+""",1)
+# The interleaving is between the initial draft lookup and the authoritative
+# transaction, not inside a held row lock. The second session changes only
+# tracking, so the schedule equality test cannot accidentally catch it.
+DRIVER=DRIVER.replace("    public function prepare(string $query): mysqli_stmt|false {",r"""
+    public function prepare(string $query): mysqli_stmt|false {
+        $change=$GLOBALS['spec']['preview_tracking_edit']??null;
+        if (!$this->edited && $change && str_starts_with($query,'SELECT id,isAdmin,step FROM users WHERE userid=?')) {
+            // Wait until the authoritative automation preview is entered.
+            $frames=debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS);
+            if (in_array('achbotAutomationFacts',array_column($frames,'function'),true)) {
+                $this->edited=true;
+                $other=new mysqli('localhost','root','',$GLOBALS['dbName'],0,$GLOBALS['argv'][2]);
+                require_once $GLOBALS['root'].'/src/Broadcast/Attribution.php';
+                $other->begin_transaction();
+                achbotAdConfigureLocked($other,9001,9001,(int)$change['id'],(int)$change['track'],(int)$change['attribute'],time());
+                $other->commit();$other->close();
+            }
+        }
+""",1)
+
 DRIVER=DRIVER.replace("case 'promotion_report':",r'''
 case 'promotion_domain':
     // Use the paired, independently seeded socket-only fixture instance;
@@ -129,7 +165,12 @@ case 'automation_admin':
     require_once $root.'/src/Presentation/Labels.php';
     function groupFa($g) {return \AchBot\Presentation\Labels\audience($g);}
     require_once $root.'/src/Broadcast/AutomationRoutes.php';
-    achbotAutomationHandle($connection,$from_id,9001,$userInfo,$update);break;
+    if (isset($update->message)) {
+        $update->message->message_id=$update->update_id;
+        foreach (($spec['ad_message']??[]) as $k=>$v) $update->message->$k=json_decode(json_encode($v));
+    }
+    if (!empty($spec['ad_full_route'])) require $root.'/src/Broadcast/Routes.php';
+    else achbotAutomationHandle($connection,$from_id,9001,$userInfo,$update);break;
 case 'automation_slice':
     require_once $root.'/src/Broadcast/Automation.php';
     $events[]=['slice',achbotAutomationSlice($connection,9001,$spec['clock'])];break;
@@ -970,6 +1011,87 @@ def main():
         auto(callback=stop)
         assert sql(f"SELECT state FROM send_list WHERE id={occurrence}")=='4'
         cases.append('actual_stop_current_dispatch_preserves_automation_rule')
+        # Staged edit retains stable rule identity, occurrence and recipient
+        # evidence. A new preview must use exactly the displayed revision.
+        r=auto(callback=f'broadcastAutoRule_{rule}')
+        edit=cb(r,'broadcastAutoEdit_');r=auto(callback=edit)
+        stage=int(sql(f"SELECT id FROM send_list WHERE edit_automation_id={rule}"))
+        assert stage!=j and sql(f"SELECT text FROM send_list WHERE id={j}")=='fixture'
+        old=cb(r,'broadcastDraftContent_')
+        auto(callback=old)
+        r=auto(text='Revised advertising content')
+        assert sql(f"SELECT text FROM send_list WHERE id={stage}")=='Revised advertising content'
+        assert sql(f"SELECT text FROM send_list WHERE id={j}")=='fixture'
+        r=auto(callback=f'broadcastAutoDraft_{stage}')
+        auto(callback=old)
+        assert not sql("SELECT step FROM users WHERE userid=9001").startswith('s2a_msg_')
+        r=auto(callback=cb(r,'broadcastDraftAudience_'))
+        r=auto(callback=next(b for b in buttons(r) if b.startswith('broadcastDraftG_') and b.endswith('_all')))
+        r=auto(callback=cb(r,'broadcastAutoPreview_'))
+        first=cb(r,'broadcastAutoGo_')
+        assert any(e[0]=='ad_transport' and e[1]=='sendMessage' and e[2]['text']=='Revised advertising content' and e[2]['chat_id']==9001 and e[2]['reply_markup'] is None for e in r['events']),r
+        r=auto(callback=f'broadcastAutoDraft_{stage}')
+        auto(callback=cb(r,'broadcastAutoTrack_on_'))
+        auto(callback=first)
+        assert sql(f"SELECT text FROM send_list WHERE id={j}")=='fixture'
+        # Another authorized administrator previews the already saved draft.
+        # A second connection commits a tracking change between route read and
+        # authoritative capture; the displayed windows and token must match.
+        sql("UPDATE users SET isAdmin=1 WHERE userid=9002")
+        r=auto(actor=9002,callback=f'broadcastAutoPreview_{stage}',preview_tracking_edit=dict(id=stage,track=7200,attribute=10800))
+        go2=cb(r,'broadcastAutoGo_')
+        assert any(e[0]=='ad_transport' and e[2]['chat_id']==9002 and e[2].get('text')=='Revised advertising content' for e in r['events']),r
+        assert sql(f"SELECT CONCAT(tracking_seconds,':',attribution_seconds) FROM send_list WHERE id={stage}")=='7200:10800'
+        assert '120 دقیقه' in r['events'][-1][1] and '180 دقیقه' in r['events'][-1][1],r
+        auto(callback=go2)
+        assert sql(f"SELECT text FROM send_list WHERE id={j}")=='fixture'
+        r=auto(actor=9002,callback=go2)
+        assert sql(f"SELECT text FROM send_list WHERE id={j}")=='Revised advertising content',r
+        assert sql(f"SELECT COUNT(*) FROM broadcast_automations WHERE id={rule} AND template_job_id={j}")=='1'
+        assert sql(f"SELECT text FROM send_list WHERE id={occurrence}")=='fixture'
+        assert sql(f"SELECT state FROM send_list WHERE id={occurrence}")=='4'
+        assert sql(f"SELECT COUNT(*) FROM send_list WHERE edit_automation_id={rule}")=='0'
+        assert sql(f"SELECT COUNT(*) FROM broadcast_ad_entries WHERE broadcast_id={stage}")=='0'
+        auto(actor=9002,callback=go2)
+        assert sql(f"SELECT COUNT(*) FROM broadcast_automations WHERE id={rule}")=='1'
+        cases.append('actual_staged_future_edit_and_concurrent_preview_keeps_admitted_occurrence')
+
+        # Actual title editor creates a durable incomplete draft. Leave it,
+        # reopen it, edit content/title/scope and preview the private payload.
+        r=auto(callback='chooseSendGroup_all',ad_full_route=True)
+        r=auto(text='Resumable draft',ad_full_route=True)
+        d=int(sql("SELECT id FROM send_list WHERE title='Resumable draft'"))
+        assert sql(f"SELECT type FROM send_list WHERE id={d}")=='draft'
+        sql("UPDATE users SET step='none',temp=NULL WHERE userid=9001")
+        assert f'broadcastAutoDraft_{d}' in buttons(auto(callback='broadcastAutoDrafts_0'))
+        r=auto(callback=f'broadcastAutoDraft_{d}')
+        auto(callback=cb(r,'broadcastDraftTitle_'))
+        r=auto(text='Revised draft title')
+        assert sql(f"SELECT title FROM send_list WHERE id={d}")=='Revised draft title'
+        auto(callback=cb(r,'broadcastDraftContent_'))
+        r=auto(text='Exact caption',ad_message=dict(photo=[dict(file_id='synthetic-photo')],caption='Exact caption'))
+        approve=cb(r,'yesSend2All')
+        discard=cb(r,'noDontSend2all')
+        assert any(e[0]=='ad_transport' and e[1]=='sendPhoto' and e[2]['photo']=='synthetic-photo' and e[2]['caption']=='Exact caption' and e[2]['chat_id']==9001 and e[2]['reply_markup'] is None for e in r['events']),r
+        assert not any(b.startswith('yesSend2All') for b in buttons(auto(callback=f'broadcastPreview_{d}',ad_ack=dict(ok=True,result=dict(chat=dict(id=2001),message_id=1)))))
+        r=auto(callback=f'broadcastAutoDraft_{d}')
+        auto(callback=cb(r,'broadcastDraftContent_'))
+        r=auto(text='Forwarded fixture',ad_message=dict(forward_origin=dict(type='hidden_user',sender_user_name='Fixture',date=1)))
+        assert any(e[0]=='ad_transport' and e[1]=='forwardMessage' and e[2]['chat_id']==9001 and e[2]['from_chat_id']==9001 for e in r['events']),r
+        auto(callback=approve);auto(callback=discard)
+        assert sql(f"SELECT state FROM send_list WHERE id={d}")=='0'
+        r=auto(callback=f'broadcastPreview_{d}')
+        new_approve=cb(r,'yesSend2All');new_discard=cb(r,'noDontSend2all')
+        auto(callback=new_approve)
+        assert sql(f"SELECT state FROM send_list WHERE id={d}")=='1'
+        auto(callback=new_discard);auto(callback=f'noDontSend2all{d}')
+        assert sql(f"SELECT state FROM send_list WHERE id={d}")=='1'
+        assert sql(f"SELECT COUNT(*) FROM broadcast_ad_entries WHERE broadcast_id={d}")=='0'
+        r=auto(callback=f'broadcastAdReport_{d}_h0');r=auto(callback=cb(r,'broadcastAutoStopAsk_'))
+        auto(callback=cb(r,'broadcastAutoStop_'))
+        assert sql(f"SELECT state FROM send_list WHERE id={d}")=='4'
+        cases.append('actual_resumable_draft_text_media_forward_and_stale_discard_boundary')
+
         r=auto(callback=f'broadcastAdReport_{job}_h0')
         assert 'فروش خالص: 0 تومان' in r['events'][-1][1],r
         assert 'مشتریان یکتای تأمین مالی‌شده: 1' in r['events'][-1][1],r

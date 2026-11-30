@@ -25,6 +25,15 @@ function locked(mysqli $db,callable $action): mixed {
 }
 try {
     $out=match($spec['op']) {
+        'create'=>locked($db,fn()=>achbotBroadcastCreateDraftLocked($db,$actor,$primary,$spec['group'],$spec['title'],$spec['key'])),
+        'read'=>achbotBroadcastReadDraft($db,$id),
+        'draft_revision'=>achbotBroadcastDraftRevision(achbotBroadcastReadDraft($db,$id)),
+        'edit'=>locked($db,function() use($db,$actor,$primary,$id,$spec) {achbotBroadcastEditDraftLocked($db,$actor,$primary,$id,$spec['revision'],$spec['title']??null,$spec['group']??null);return true;}),
+        'content'=>locked($db,function() use($db,$actor,$primary,$id,$spec) {achbotBroadcastWriteContentLocked($db,$actor,$primary,$id,$spec['revision'],$spec['payload']);return true;}),
+        'discard_token'=>achbotBroadcastDiscardToken(achbotBroadcastReadDraft($db,$id),$actor),
+        'discard'=>locked($db,fn()=>achbotBroadcastDiscardLocked($db,$actor,$primary,$id,$spec['token'])),
+        'manage'=>locked($db,fn()=>achbotBroadcastQueueActionLocked($db,$actor,$primary,$id,$spec['action'],$spec['input']??null,$spec['html']??null)),
+        'stage'=>locked($db,fn()=>achbotAutomationStageEditLocked($db,$actor,$primary,$id,$spec['revision'])),
         'draft_preview'=>achbotBroadcastPreviewDraft($db,$actor,$primary,$id,'marketing'),
         'save_draft'=>locked($db,function() use($db,$actor,$primary,$id,$spec) {
             $job=achbotAutomationReadDraft($db,$id,true);
@@ -146,6 +155,7 @@ def main():
         assert call('cleanup_confirm',id=j,token=p['token'])['status']=='queued'
         while call('cleanup_slice') is True:pass
         assert sql(f'SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id={j}')=='0'
+        compacted=j
         assert call('slice',now=t+1060) is True and ids(i)==[j]
         sql('UPDATE users SET wallet=0 WHERE userid=1001')
         assert call('slice',now=t+1120) is True and ids(i)==[j]
@@ -203,6 +213,57 @@ def main():
         assert call('slice',now=t+2300) is False and ids(i)==[j]
         assert 'error' in transition(i,'resume')
         cases.append('permanent_end_archive_and_independent_current_dispatch_stop')
+        # Application commands need no Telegram message, callback or step.
+        create=dict(title='Typed draft',group='all',key='app:fixture:1')
+        assert 'error' in call('create',actor=1001,**create)
+        d=call('create',**create);assert isinstance(d,int),d
+        assert call('create',**create)==d
+        assert call('read',id=d)['type']=='draft'
+        rev=call('draft_revision',id=d);old_discard=call('discard_token',id=d)
+        assert call('edit',id=d,revision=rev,title='New title',group='seg_1') is True
+        assert 'error' in call('edit',id=d,revision=rev,title='Stale')
+        rev=call('draft_revision',id=d)
+        assert 'error' in call('content',id=d,actor=1001,revision=rev,payload=dict(type='text',text='text',html='text'))
+        assert call('content',id=d,revision=rev,payload=dict(type='text',text='content',html='<b>content</b>')) is True
+        assert call('create',**create)==d
+        assert call('read',id=d)['text_html']=='<b>content</b>'
+        assert call('discard',id=d,token=old_discard) is False
+        p=call('draft_preview',id=d);discard=call('discard_token',id=d)
+        assert call('immediate',id=d,token=p['token'],actor=9002)!='confirmed'
+        assert call('immediate',id=d,token=p['token'])=='confirmed'
+        assert call('discard',id=d,token=discard) is False
+        assert recipients(d)=='1001'
+        finish(d)
+        assert 'error' in call('manage',id=d,action='pin',actor=1001)
+        assert call('manage',id=d,action='pin')['status']=='created'
+        assert call('manage',id=d,action='pin')['status']=='active'
+        assert call('manage',id=compacted,action='pin')['status']=='history_compacted'
+        unused=call('create',title='Unused',group='all',key='app:fixture:2')
+        token=call('discard_token',id=unused)
+        assert 'error' in call('discard',id=unused,token=token,actor=1001)
+        assert call('discard',id=unused,token=token) is True
+        assert call('discard',id=unused,token=token) is False
+        assert call('create',title='Unused',group='all',key='app:fixture:2')==unused
+        cases.append('typed_create_edit_content_revision_discard_confirm_and_management_without_transport')
+        # Edit a paused future condition without replacing its earlier episode.
+        i,template=add(config('condition',start=t+2400,grace=0))
+        assert call('slice',now=t+2400) is True
+        occurrence=ids(i)[0];finish(occurrence)
+        assert transition(i,'pause') is True
+        stage=call('stage',id=i,revision=revision(i));assert isinstance(stage,int),stage
+        assert call('stage',id=i,revision=revision(i))==stage
+        rev=call('draft_revision',id=stage)
+        assert call('content',id=stage,revision=rev,payload=dict(type='text',text='future',html='future')) is True
+        c=config('condition',start=t+2400,grace=0)
+        f=call('preview',id=stage,config=c,now=t+2401)
+        assert f['job']['text']=='future',f
+        assert call('confirm',id=stage,config=c,token=f['token'],now=t+2401)==i
+        assert sql(f'SELECT state FROM broadcast_automations WHERE id={i}')=='paused'
+        assert sql(f'SELECT text FROM send_list WHERE id={template}')=='future'
+        assert sql(f'SELECT text FROM send_list WHERE id={occurrence}')=='fixture'
+        assert transition(i,'resume') is True
+        assert call('slice',now=t+2460) is True and ids(i)==[occurrence]
+        cases.append('typed_reviewed_future_condition_edit_preserves_existing_episode_and_occurrence')
 
     result=dict(status='PASS',complete=True,cases=len(cases),scenarios=cases,external_requests=0)
     if args.report:args.report.write_text(json.dumps(result,indent=2)+'\n')
