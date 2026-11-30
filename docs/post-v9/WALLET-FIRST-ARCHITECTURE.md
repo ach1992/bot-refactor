@@ -547,11 +547,18 @@ All receipt and incoming-payment reports share the terminal states paid,
 approved, and auto_cart_approved; declined is a rejected payment,
 not expiry or abandonment. Wallet spending is not another incoming payment.
 Customer Wallet totals/rankings exclude the configured owner and staff,
-not arbitrary early database IDs. New-purchase statistics count original
-successful invoice quantities (retained quantity after partial refund),
-independently of stored references or noncommercial provisioning; actual
-renewal audits have neither add-on unit dimension. Both preserve historical
-evidence without replaying it.
+not arbitrary early database IDs. New-purchase statistics use one combined purchase count: current completed
+BUY operations contribute the original frozen quantity less cancelled
+ordinals, while historical unbound successful BUY invoices contribute the
+recorded requested quantity (at least one). The latter is the accepted
+historical purchase proxy, not independently verified delivery: older
+settlement paths could credit the Wallet instead of provisioning. Retain the
+existing report labels and combined totals, without reconstructing missing
+historical associations or separating historical rows. This reporting
+assumption is not financial or provider-execution evidence. Stored
+references, trials, imports and administrative provisioning do not create
+additional purchase counts. Renewal audits have neither add-on unit
+dimension. Preserve historical evidence without replaying it.
 Abandoned purchase counts distinct users with expired/cancelled BUY requests
 and no completed original purchase.
 
