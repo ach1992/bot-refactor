@@ -77,11 +77,11 @@
       "after_sha256": "df8158777a2b20ba65d4993443c8f9c9b9e70a8b8d435f5b02a7553539dd9ecc"
     },
     "src/Broadcast/HistoryCleanupRoutes.php": {
-      "reason": "Owner-approved Smart/Deep cleanup management, date/single-dispatch preview, explicit confirmation and durable request status; private admin-only adapter, no external customer effect.",
+      "reason": "Owner-approved Smart/Deep cleanup management, date/single-dispatch preview, explicit confirmation and durable request status; private admin-only adapter, no external customer effect. R1: optional exact acknowledged content message reply target on shared private emission; ordinary cleanup retains null reply.",
       "before_count": 0,
       "after_count": 1,
       "before_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-      "after_sha256": "0681c93ff9ea859a0f3d0dd438a2c1af68c10aae23436ef96e55a9e31457bf89"
+      "after_sha256": "8d6ba58d0a3eac7483e07455b2a3333c1998b86a41017a28611695da662fa283"
     },
     "src/Jobs/BroadcastSend.php": {
       "reason": "Delegate exact existing content transport to shared content helper; retain recipient claim, ACK, tracking, retry and durable queue ownership.",
