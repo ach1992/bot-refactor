@@ -70,7 +70,7 @@ def owned_database(schema_path=ROOT/'database/current-schema.sql'):
                 '--innodb-buffer-pool-size=32M','--innodb-log-file-size=8M','--key-buffer-size=8M','--aria-pagecache-buffer-size=8M',
                 '--max-connections=10','--tmpdir='+str(d),'--user='+user]
             server=subprocess.Popen(cmd,env=env,stdout=log,stderr=log)
-            client=['mariadb','--no-defaults','--protocol=SOCKET','--socket='+str(d/'mysql.sock'),'-uroot','--batch']
+            client=['mariadb','--no-defaults','--default-character-set=utf8mb4','--protocol=SOCKET','--socket='+str(d/'mysql.sock'),'-uroot','--batch']
             try:
                 for _ in range(100):
                     if server.poll() is not None:
@@ -95,7 +95,9 @@ def owned_database(schema_path=ROOT/'database/current-schema.sql'):
 
 
 def sql_command(work:Path,env:dict,sql:str,dbname=None):
-    cmd=['mariadb','--no-defaults','--protocol=SOCKET','--socket='+str(work/'mysql.sock'),
+    # Older MariaDB clients may default to utf8mb3 despite a utf8mb4 schema.
+    # Pin the same encoding as the application for both input and readback.
+    cmd=['mariadb','--no-defaults','--default-character-set=utf8mb4','--protocol=SOCKET','--socket='+str(work/'mysql.sock'),
          '-uroot','--batch','--skip-column-names','--raw']
     if dbname:cmd.append(dbname)
     cmd+=['-e',sql]
@@ -115,7 +117,7 @@ def restore_empty_fixture(work,env,db):
     if db not in NAMES or not (work/'.achbot-access-db').is_file():
         raise ValueError('Not an owned fixture database')
     sql(work,env,'DROP DATABASE '+db+'; CREATE DATABASE '+db+' CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
-    cli=['mariadb','--no-defaults','--protocol=SOCKET','--socket='+str(work/'mysql.sock'),'-uroot',db]
+    cli=['mariadb','--no-defaults','--default-character-set=utf8mb4','--protocol=SOCKET','--socket='+str(work/'mysql.sock'),'-uroot',db]
     p=subprocess.run(cli,input=(ROOT/'database/current-schema.sql').read_bytes()+SEED.encode(),
                      env=env,capture_output=True,timeout=30)
     if p.returncode:raise RuntimeError(p.stderr.decode(errors='replace')[:600])

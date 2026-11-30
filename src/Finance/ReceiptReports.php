@@ -127,6 +127,11 @@ function achbotReceiptReportStageLocked(mysqli $db,int $payId,int $userId,string
     $text=achbotMessageHtml('wallet.topup_success',[
         'amount'=>number_format($entry['after']-$entry['before']),
         'supportID'=>(string)($GLOBALS['supportID']??'')]);
+    if ($pay['type']==='INCREASE_WALLET') {
+        require_once __DIR__.'/WalletPromotions.php';
+        $bonus=achbotWalletTopupResultTextLocked($db,$pay);
+        if ($bonus!==null) $text=$bonus;
+    }
     $keys=inlineKeyboard([[
         ['text'=>achbotMessage('legacy_buttons.buy_subscriptions'),'callback_data'=>'shortcutBuy'],
         ['text'=>achbotMessage('legacy_buttons.my_subscriptions'),'callback_data'=>'shortcutMySubs']
@@ -176,5 +181,13 @@ function achbotReceiptReportValidateLocked(mysqli $db,array $pay,array $r): ?arr
     } elseif ($r['kind']==='edit') {
         if (!achbotReceiptReportEditAllowed($db,$source,$r)) return null;
     } elseif (!achbotFollowupAdminReportAllowed($db,$r,$source['entry']['actor'])) return null;
-    return achbotFollowupDecodePacket($pay,$r,$source['fingerprint']);
+    $packet=achbotFollowupDecodePacket($pay,$r,$source['fingerprint']);
+    if ($packet && $r['role']==='customer' && $source['pay']['type']==='INCREASE_WALLET') {
+        // The original sealed packet remains immutable. If recovery
+        // preceded dispatch, render its verified current credit result.
+        require_once __DIR__.'/WalletPromotions.php';
+        $bonus=achbotWalletTopupResultTextLocked($db,$source['pay']);
+        if ($bonus!==null) $packet['text']=$bonus;
+    }
+    return $packet;
 }

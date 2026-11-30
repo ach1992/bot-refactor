@@ -70,7 +70,8 @@ function achbotCheckoutAdvance(mysqli $db,?int $operation,?int $payId=null,bool 
 
 /** One outcome projection for every verified receipt. It never infers
  * a service or delivery result from the fact that money was credited. */
-function achbotCheckoutReceiptOutcome(mysqli $db,int $payId): string {
+function achbotCheckoutReceiptOutcome(mysqli $db,int $payId,?array &$topup=null): string {
+    $topup=null;
     $locator=achbotProviderRow($db,'SELECT p.user_id FROM pays p JOIN payment_attempts a ON a.pay_row_id=p.id
         WHERE p.id=? AND a.wallet_credit_entry_id IS NOT NULL','i',[$payId]);
     if (!$locator) return 'unknown';
@@ -79,10 +80,11 @@ function achbotCheckoutReceiptOutcome(mysqli $db,int $payId): string {
     achbotPaymentEvidenceRequireAutocommit($db);
     if (!$db->begin_transaction()) throw new RuntimeException('payment_outcome_begin');
     try {
-        $status=achbotCheckoutReceiptOutcomeLocked($db,$payId,(int)$locator['user_id']);
+        $status=achbotCheckoutReceiptOutcomeLocked($db,$payId,(int)$locator['user_id'],$topup);
         if (!$db->commit()) throw new RuntimeException('payment_outcome_commit');
         return $status;
     } catch (Throwable $e) {
+        $topup=null;
         $db->rollback();
         $reason=$e->getMessage();
         achbotDiagnosticEvent('achbot.finance.receipt_outcome',['pay_id'=>$payId,'class'=>get_class($e),
@@ -91,10 +93,15 @@ function achbotCheckoutReceiptOutcome(mysqli $db,int $payId): string {
     }
 }
 /** Same verified projection for callers already holding the owner transaction. */
-function achbotCheckoutReceiptOutcomeLocked(mysqli $db,int $payId,int $uid): string {
+function achbotCheckoutReceiptOutcomeLocked(mysqli $db,int $payId,int $uid,?array &$topup=null): string {
+    $topup=null;
     $e=achbotReceiptCreditEvidenceLocked($db,$payId,$uid);
     $a=$e['attempt'];
     $status='wallet_credited';
+    if ($e['pay']['type']==='INCREASE_WALLET' && $a['wallet_funding_result']==='wallet_only') {
+        require_once __DIR__.'/WalletPromotions.php';
+        $topup=achbotWalletTopupResultLocked($db,$e['pay']);
+    }
     if ($a['wallet_funding_result']==='funded') {
         $id=(int)$a['service_operation_id'];
         [$op,$quote,$owner]=achbotServiceReadLocked($db,$uid,$id);
@@ -178,6 +185,8 @@ function achbotCheckoutWalletCallback(mysqli $db,string $hash,int $actor,array $
         if (!$original || !$frame || $frame->message_id!==(int)($GLOBALS['message_id']??0)) return;
         $payId=(int)$original['id'];$message=$frame->message_id;
         $r=achbotPayUxWithLease($db,$payId,static function() use ($db,$payId,$actor,$message,$hash,$states): ?array {
+            if (achbotPayUxCancelledDraftCallback($db,$payId,$actor,$message,$hash,$GLOBALS['update']??null))
+                return ['status'=>'cancelled_draft'];
             $ref=achbotPayUxRef($db,$payId,$actor,$message);
             if ($ref && $ref['purpose']==='status' && $ref['retired_reason']===null) {
                 // Only an already-funded original may replay a stale wallet click.
@@ -187,6 +196,7 @@ function achbotCheckoutWalletCallback(mysqli $db,string $hash,int $actor,array $
             return achbotCheckoutWallet($db,$hash,$actor,$states);
         });
         if ($r===null) {alert(achbotMessage('wallet.wallet_settlement.process_wallet_payment.alert.978c658074'),true);return;}
+        if ($r['status']==='cancelled_draft') {alert(achbotMessage('payment.checkout.draft_cancelled'),true);return;}
         if ($r['status']==='insufficient_funds') {
             $wallet=$r['wallet'];$need=$r['price']-$wallet;
             if (in_array($r['mode'],['standard','custom'],true))
@@ -262,6 +272,10 @@ function achbotCheckoutRejectUnfundedLocked(mysqli $db,array $pay,array $attempt
         else achbotServiceVerifyFundingLocked($db,$op,$owner);
     } elseif ($pay['type']!=='INCREASE_WALLET') {
         throw new RuntimeException('manual_reject_original_command_missing');
+    }
+    if ($pay['type']==='INCREASE_WALLET') {
+        require_once __DIR__.'/WalletPromotions.php';
+        achbotWalletTopupReleaseLocked($db,$pay,'receipt_rejected');
     }
     $s=achbotProviderStatement($db,"UPDATE payment_attempts SET stage='done',provider_status='operator_rejected'
         WHERE id=? AND stage='review' AND wallet_credit_entry_id IS NULL",'i',[(int)$attempt['id']]);

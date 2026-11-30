@@ -12,8 +12,12 @@ function achbotDiscountStorageReady(mysqli $db): bool {
         $tables=[
             'discounts'=>['id,hash_id,type,amount,expire_date,expire_count,used_by,can_use,audience_type,audience_user_id,target_type,target_id,min_price,max_discount,is_active,archived_at,admin_state_token,rule_mode,title,rule_config,starts_at,ends_at,priority,enabled_at,ended_at',
                 ['PRIMARY'=>[true,['id']],'idx_discount_code'=>[false,['hash_id']],'idx_discount_mode_active'=>[false,['rule_mode','is_active','archived_at','id']]]],
-            'discount_redemptions'=>['discount_id,service_operation_id,userid,state,held_at,consumed_at,released_at,restored_at,terminal_reason',
-                ['PRIMARY'=>[true,['discount_id','service_operation_id']],
+            'discount_redemptions'=>['discount_id,service_operation_id,userid,state,held_at,consumed_at,released_at,restored_at,terminal_reason,id,wallet_pay_id,gift_message_id,wallet_owner_row_id,wallet_facts,wallet_entry_id',
+                ['PRIMARY'=>[true,['id']],
+                 'uq_discount_service'=>[true,['discount_id','service_operation_id']],
+                 'uq_discount_wallet_pay'=>[true,['wallet_pay_id']],
+                 'uq_discount_gift_message'=>[true,['wallet_owner_row_id','gift_message_id']],
+                 'uq_discount_wallet_entry'=>[true,['wallet_entry_id']],
                  'idx_discount_operation'=>[false,['service_operation_id','discount_id']],
                  'idx_discount_quota'=>[false,['discount_id','state','userid']],
                  'idx_discount_user_quota'=>[false,['discount_id','userid','state']]]],
@@ -54,6 +58,9 @@ function achbotDiscountStorageReady(mysqli $db): bool {
             'discounts'=>['ck_discount_mode'=>'CHECK\s*\(','ck_discount_rule_config'=>'CHECK\s*\(','ck_discount_schedule'=>'CHECK\s*\('],
             'discount_redemptions'=>[
                 'ck_discount_redemption_state'=>'CHECK\s*\(',
+                'ck_discount_redemption_source'=>'CHECK\s*\(',
+                'fk_discount_redemption_wallet_pay'=>'FOREIGN KEY\s*\(`wallet_pay_id`\) REFERENCES `pays`\s*\(`id`\)',
+                'fk_discount_redemption_wallet_entry'=>'FOREIGN KEY\s*\(`wallet_entry_id`\) REFERENCES `wallet_entries`\s*\(`id`\)',
                 'fk_discount_redemption_rule'=>'FOREIGN KEY\s*\(`discount_id`\) REFERENCES `discounts`\s*\(`id`\)',
                 'fk_discount_redemption_service'=>'FOREIGN KEY\s*\(`service_operation_id`\) REFERENCES `service_operations`\s*\(`id`\)'],
             'discount_allowance_adjustments'=>[
@@ -84,7 +91,14 @@ function achbotDiscountInteger(mixed $value,int $min,int $max): ?int {
 function achbotDiscountTerms(array $rule): ?array {
     $type=$rule['type']??null;
     if (!in_array($type,['percent','amount'],true)) return null;
-    $amount=achbotDiscountInteger($rule['amount']??null,($rule['rule_mode']??'coupon')==='campaign'?0:1,$type==='percent'?100:2147483647);
+    // Unextended installed coupons retain the original positive monetary
+    // contract. Expanded zero-money rules require a validated unit effect.
+    $allowsZero=($rule['rule_mode']??'coupon')==='campaign';
+    if (!$allowsZero && is_string($rule['rule_config']??null)) {
+        $config=json_decode($rule['rule_config'],true);
+        $allowsZero=is_array($config) && (isset($config['volume']) || isset($config['days']));
+    }
+    $amount=achbotDiscountInteger($rule['amount']??null,$allowsZero?0:1,$type==='percent' && ($rule['rule_mode']??'coupon')!=='topup'?100:2147483647);
     $min=achbotDiscountInteger($rule['min_price']??0,0,2147483647);
     $max=achbotDiscountInteger($rule['max_discount']??0,0,2147483647);
     $expires=achbotDiscountInteger($rule['expire_date']??null,0,2147483647);
@@ -97,9 +111,31 @@ function achbotDiscountTerms(array $rule): ?array {
         'code'=>(string)$rule['hash_id']];
 }
 
-function achbotDiscountSaving(array $terms,int $price): int {
-    if ($price<=0) return 0;
-    return achbotPromotionPriceSaving($price,$terms['type'],$terms['amount'],$terms['min'],$terms['max']);
+/** Both the installed creator and durable editor serialize the same code.
+ * Caller holds the case-insensitive lease through transaction commit. */
+function achbotDiscountCodeLease(mysqli $db,string $code): string {
+    require_once __DIR__.'/../Database/Lock.php';
+    if (!preg_match('/\A[A-Za-z0-9_]{1,100}\z/D',$code)) throw new InvalidArgumentException('discount_code_invalid');
+    return achbotDatabaseLockName($db,'discount-code:'.strtolower($code));
+}
+function achbotDiscountInsertCouponLocked(mysqli $db,array $c): int {
+    $lease=achbotDiscountCodeLease($db,$c['hash_id']);
+    if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==1 ||
+        (int)(achbotProviderRow($db,'SELECT IS_USED_LOCK(?)=CONNECTION_ID() AS held','s',[$lease])['held']??0)!==1)
+        throw new DomainException('discount_code_lease_required');
+    if (achbotDiscountTerms($c)===null) throw new DomainException('discount_configuration_invalid');
+    if (achbotProviderRow($db,"SELECT id FROM discounts WHERE hash_id=? AND rule_mode IN ('coupon','gift') AND archived_at IS NULL LIMIT 1 FOR UPDATE",'s',[$c['hash_id']]))
+        throw new DomainException('discount_code_exists');
+    $q=achbotProviderStatement($db,"INSERT INTO discounts
+        (hash_id,type,amount,expire_date,expire_count,can_use,audience_type,audience_user_id,target_type,target_id,min_price,max_discount,
+         title,rule_config,starts_at,ends_at,priority,admin_state_token)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",'ssiiiisisiiissiiis',[
+        $c['hash_id'],$c['type'],$c['amount'],$c['expire_date'],$c['expire_count'],$c['can_use'],
+        $c['audience_type'],$c['audience_user_id'],$c['target_type'],$c['target_id'],$c['min_price'],$c['max_discount'],
+        $c['title']??null,$c['rule_config']??null,$c['starts_at']??0,$c['ends_at']??null,$c['priority']??0,bin2hex(random_bytes(8))]);
+    $id=(int)$db->insert_id;$n=$q->affected_rows;$q->close();
+    if ($id<=0 || $n!==1 || $db->warning_count!==0) throw new RuntimeException('discount_insert');
+    return $id;
 }
 
 /** Legacy entries are accounting allowance evidence only, never attributed
@@ -129,22 +165,22 @@ function achbotDiscountLegacyCount(array $rule,int $userid): int {
 
 /** Caller holds the rule row. Locking reads avoid stale repeatable-read
  * snapshots; all quota changes serialize on that same rule identity. */
-function achbotDiscountHeldLocked(mysqli $db,int $rule): int {
+function achbotDiscountHeldLocked(mysqli $db,int $rule,bool $locked=true): int {
     return (int)achbotProviderRow($db,"SELECT COUNT(*) AS n FROM discount_redemptions FORCE INDEX (idx_discount_quota)
-        WHERE discount_id=? AND state='held' FOR UPDATE",'i',[$rule])['n'];
+        WHERE discount_id=? AND state='held'".($locked?' FOR UPDATE':''),'i',[$rule])['n'];
 }
-function achbotDiscountUserGrantLocked(mysqli $db,int $rule,int $uid): int {
+function achbotDiscountUserGrantLocked(mysqli $db,int $rule,int $uid,bool $locked=true): int {
     return (int)achbotProviderRow($db,"SELECT COALESCE(SUM(amount),0) AS n FROM discount_allowance_adjustments FORCE INDEX (idx_discount_allowance_user)
-        WHERE discount_id=? AND userid=? AND kind='user_grant' FOR UPDATE",'ii',[$rule,$uid])['n'];
+        WHERE discount_id=? AND userid=? AND kind='user_grant'".($locked?' FOR UPDATE':''),'ii',[$rule,$uid])['n'];
 }
-function achbotDiscountCapacityLocked(mysqli $db,array $rule,int $uid): ?string {
+function achbotDiscountCapacityLocked(mysqli $db,array $rule,int $uid,bool $locked=true): ?string {
     $id=(int)$rule['id'];$remaining=(int)$rule['expire_count'];$limit=(int)$rule['can_use'];
-    if ($remaining!==-1 && $remaining<=achbotDiscountHeldLocked($db,$id)) return 'discount_not_found';
+    if ($remaining!==-1 && $remaining<=achbotDiscountHeldLocked($db,$id,$locked)) return 'discount_not_found';
     if ($limit===-1) return null;
     $used=(int)achbotProviderRow($db,"SELECT COUNT(*) AS n FROM discount_redemptions FORCE INDEX (idx_discount_user_quota)
-        WHERE discount_id=? AND userid=? AND state IN ('held','consumed') FOR UPDATE",'ii',[$id,$uid])['n'];
+        WHERE discount_id=? AND userid=? AND state IN ('held','consumed')".($locked?' FOR UPDATE':''),'ii',[$id,$uid])['n'];
     $used+=achbotDiscountLegacyCount($rule,$uid);
-    $grant=achbotDiscountUserGrantLocked($db,$id,$uid);
+    $grant=achbotDiscountUserGrantLocked($db,$id,$uid,$locked);
     return $used>=$limit && $used-$limit>=$grant?'discount_user_limit':null;
 }
 
@@ -158,8 +194,17 @@ function achbotDiscountQuoteFacts(array $quote): array {
     foreach ($facts as $f) {
         if (!is_array($f) || !is_int($f['id']??null) || $f['id']<=0 ||
             !is_int($f['base']??null) || !is_int($f['saving']??null) ||
-            $f['saving']<=0 || $f['base']<$f['saving'] || !is_array($f['terms']??null) ||
+            $f['saving']<0 || $f['base']<$f['saving'] || !is_array($f['terms']??null) ||
             ($f['terms']['mode']??'coupon')!=='coupon')
+            throw new RuntimeException('discount_quote_invalid');
+        $units=achbotPromotionComposeUnits([$f]);
+        if ($units!==null && (($f['terms']['mode']??null)!=='coupon' ||
+            !is_array($f['terms']['config']??null) ||
+            !(isset($f['terms']['config']['days']) || isset($f['terms']['config']['volume'])) ||
+            !is_string($f['route']??null) || !is_array($f['segments']??null)))
+            throw new RuntimeException('discount_quote_invalid');
+        if ($f['saving']===0 && ($units===null ||
+            ($units['days']===$units['base_days'] && $units['volume']===$units['base_volume'])))
             throw new RuntimeException('discount_quote_invalid');
     }
     if (isset($policy['campaign'])) {
@@ -199,6 +244,19 @@ function achbotDiscountVerifyStateLocked(mysqli $db,array $op,array $quote,strin
     return $states;
 }
 
+/** The rule lock owns allowance for every source (service or Wallet). */
+function achbotDiscountMoveCapacityLocked(mysqli $db,array $rule,string $to): void {
+    $id=(int)$rule['id'];
+    $remaining=(int)$rule['expire_count'];
+    if ($to==='consumed' && $remaining!==-1) {
+        if ($remaining<=0) throw new RuntimeException('discount_held_capacity_conflict');
+        $q=achbotProviderStatement($db,'UPDATE discounts SET expire_count=expire_count-1 WHERE id=?','i',[$id]);$q->close();
+    } elseif ($to==='restored' && $remaining!==-1) {
+        if ($remaining<0 || $remaining>=2147483647) throw new RuntimeException('discount_restore_capacity_overflow');
+        $q=achbotProviderStatement($db,'UPDATE discounts SET expire_count=expire_count+1 WHERE id=?','i',[$id]);$q->close();
+    }
+}
+
 /** Lifecycle changes execute only inside the original service transaction.
  * The caller proves the financial transition, not an arbitrary callback. */
 function achbotDiscountTransitionLocked(mysqli $db,array $op,array $quote,string $to,string $reason=''): void {
@@ -214,14 +272,7 @@ function achbotDiscountTransitionLocked(mysqli $db,array $op,array $quote,string
             if ($row['state']===$to) continue;
             $from=$to==='restored'?'consumed':'held';
             if ($row['state']!==$from) throw new RuntimeException('discount_transition_conflict');
-            $remaining=(int)$rule['expire_count'];
-            if ($to==='consumed' && $remaining!==-1) {
-                if ($remaining<=0) throw new RuntimeException('discount_held_capacity_conflict');
-                $q=achbotProviderStatement($db,'UPDATE discounts SET expire_count=expire_count-1 WHERE id=?','i',[$id]);$q->close();
-            } elseif ($to==='restored' && $remaining!==-1) {
-                if ($remaining<0 || $remaining>=2147483647) throw new RuntimeException('discount_restore_capacity_overflow');
-                $q=achbotProviderStatement($db,'UPDATE discounts SET expire_count=expire_count+1 WHERE id=?','i',[$id]);$q->close();
-            }
+            achbotDiscountMoveCapacityLocked($db,$rule,$to);
             $sql=match($to) {
                 'consumed'=>"state='consumed',consumed_at=NOW(6)",
                 'released'=>"state='released',released_at=NOW(6),terminal_reason=?",

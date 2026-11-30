@@ -170,6 +170,10 @@ function achbotServiceReportDiscountFacts(array $quote,array $states=[]): string
         } else {
             $text.="\n".achbotMessageHtml($restored?'operational_reports.discount_restored':'operational_reports.discount_funded',[
                 'saving'=>number_format($discount['saving']),'code'=>$discount['terms']['code'],'id'=>$discount['id']]);
+            $days=($discount['days']??0)-($discount['base_days']??0);
+            $volume=($discount['volume']??0)-($discount['base_volume']??0);
+            if ($days>0 || $volume>0) $text.="\n".achbotMessageHtml('operational_reports.discount_unit_benefits',[
+                'volume'=>$volume,'days'=>$days]);
         }
     }
     return $text;
@@ -188,7 +192,9 @@ function achbotServiceReportContext(array $op,array $quote,array $funding,string
             'days'=>number_format($q['days'])]),
         'ADD_TIME'=>achbotMessageHtml('operational_reports.service_added_days',['days'=>$q['days']]),
         'ADD_VOLUME'=>achbotMessageHtml('operational_reports.service_added_volume',['volume'=>$q['volume']])
-    }.achbotServiceReportDiscountFacts($quote,$discountStates);
+    }.($kind==='ADD_TIME' && $q['volume']>0?"\n".achbotMessageHtml('operational_reports.service_added_volume',['volume'=>$q['volume']]):'')
+    .($kind==='ADD_VOLUME' && $q['days']>0?"\n".achbotMessageHtml('operational_reports.service_added_days',['days'=>$q['days']]):'')
+    .achbotServiceReportDiscountFacts($quote,$discountStates);
 }
 function achbotServiceStageFundingReportLocked(mysqli $db,array $op,array $quote,?array $receipt): void {
     $funding=achbotServiceReportFundingLocked($db,$op,$quote);

@@ -129,12 +129,17 @@ function startWalletPayment(mysqli $connection, $botUrl,
 
         $time = time();
         $deadline=$time+achbotPayUxDraftDeadlineSeconds(achbotPayUxCurrentStatesLocked($connection)??[]);
+        require_once __DIR__.'/WalletPromotions.php';
+        achbotDiscountRequireStorage($connection);
+        $context=['version'=>1,'topup_prompt'=>(int)explode(':',$expectedStep)[3]];
+        $bonus=achbotWalletPromotionChooseLocked($connection,$actor,$amount,$time);
+        if ($bonus!==null) $context['wallet_bonus']=$bonus;
+        $payload=json_encode($context,JSON_THROW_ON_ERROR);
         $stmt = $connection->prepare("INSERT INTO pays
             (hash_id,user_id,type,plan_id,volume,day,price,request_date,state,checkout_draft_context,draft_expires_at)
-            VALUES (?,?,'INCREASE_WALLET','0','0','0',?,?,'pending',JSON_OBJECT('version',1,'topup_prompt',?),?)");
+            VALUES (?,?,'INCREASE_WALLET','0','0','0',?,?,'pending',?,?)");
         if (!$stmt) throw new RuntimeException('topup_insert_unavailable');
-        $promptId=(int)explode(':',$expectedStep)[3];
-        $stmt->bind_param('siiiii', $hash_id, $actor, $amount, $time,$promptId,$deadline);
+        $stmt->bind_param('siiisi', $hash_id, $actor, $amount, $time,$payload,$deadline);
         if (!$stmt->execute()) throw new RuntimeException('topup_insert_failed');
         if ($stmt->affected_rows !== 1) throw new RuntimeException('topup_insert_unconfirmed');
         $draftId=(int)$stmt->insert_id;
@@ -182,7 +187,8 @@ function achbotWalletTopupPresentSelector(mysqli $db,int $draftId,int $actor,str
             $amount=(int)$pay['price'];$hash=(string)$pay['hash_id'];
             $methods=array_keys(achbotCheckoutDraftPaymentOptions($db,$draftId,$actor));
             $keyboard=achbotCheckoutPaymentKeyboard('topup',$hash,$amount,$methods,$botUrl);
-            $body=achbotMessageHtml('wallet.wallet_start.selector_amount',['amount'=>number_format($amount)])."\n\n".
+            require_once __DIR__.'/WalletPromotions.php';
+            $body=(achbotWalletTopupQuoteText($pay)?:achbotMessageHtml('wallet.wallet_start.selector_amount',['amount'=>number_format($amount)]))."\n\n".
                 achbotMessage($keyboard?'payment.select_method':'payment.no_available_method');
             $keyboard[]=[['text'=>achbotMessage('legacy_buttons.cancel'),'callback_data'=>'dc_'.$hash]];
             $reply=sendMessage($body,json_encode(['inline_keyboard'=>$keyboard],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),'HTML',$actor);

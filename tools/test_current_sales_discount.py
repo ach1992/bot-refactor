@@ -29,17 +29,29 @@ require_once $root.'/src/Finance/Discounts.php';
 require_once $root.'/tools/source_scan.php';
 $botState=['walletState'=>'on'];
 $cancelKey=$removeKeyboard='{}';
-$from_id=9001;$events=[];
+$from_id=$admin=9001;$events=[];
 function sendMessage(...$a){$GLOBALS['events'][]=$a;return (object)['ok'=>true];}
+function bot($method,$args=[]) {
+    if ($method!=='getChat') throw new RuntimeException('unexpected_transport');
+    return (object)['ok'=>true,'result'=>(object)['first_name'=>'Fixture','username'=>'fixture']];
+}
 function achbotNotifyAdmins(...$a){$GLOBALS['events'][]=$a;return true;}
 function setSettings(...$a){$GLOBALS['events'][]=$a;return true;}
-foreach (['fetchData','sendChunkedMessages','getBotReportKeys','calculateSalesBetweenDates','getPaymentSumInRange'] as $name)
+require_once $root.'/src/Finance/ReceiptHelpers.php';
+foreach (['fetchData','sendChunkedMessages','getBotReportKeys','calculateSalesBetweenDates','getPaymentSumInRange','getOrderCountInRange','getUserInfoKeys'] as $name)
     eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php',$name)));
 $x=json_decode($argv[4],true,512,JSON_THROW_ON_ERROR);
 if ($x['op']==='report') {
     $r=json_decode(getBotReportKeys('stats_sales'),true,512,JSON_THROW_ON_ERROR);
     if ($r!==json_decode(getBotReportKeys('stats_sales'),true,512,JSON_THROW_ON_ERROR))
         throw new RuntimeException('unstable report');
+} elseif ($x['op']==='receipt_stats') {
+    $r=json_decode(buildAdminKeyboardWithStats($connection,'approve','decline','fixture',$x['owner']),true,512,JSON_THROW_ON_ERROR);
+} elseif ($x['op']==='user_info') {
+    $r=getUserInfoKeys($x['owner']);
+} elseif ($x['op']==='stats_menu') {
+    $keys=getBotReportKeys($x['menu']);
+    $r=$keys===false?$events:json_decode($keys,true,512,JSON_THROW_ON_ERROR);
 } elseif ($x['op']==='range') {
     calculateSalesBetweenDates($x['start'],$x['end']);$r=$events;
 } elseif ($x['op']==='payments') {
@@ -355,6 +367,62 @@ def main():
         assert sql("SELECT expire_count FROM discounts WHERE hash_id='editor-code'")=='2'
         assert sql("SELECT step FROM users WHERE userid=2010")=='none'
         cases.append('actual_discount_editor_stale_and_atomic_rollback')
+
+        # One incoming receipt fact per invoice, regardless of payment era or
+        # method. Wallet spending and unconfirmed requests are not incoming
+        # funds. The receipt and customer report must agree.
+        for tag,state,amount in [
+            ('report-paid','paid',300),('report-approved','approved',500),
+            ('report-auto','auto_cart_approved',700),('report-declined','declined',1100),
+            ('report-wallet','paid_with_wallet',1300),('report-pending','pending',1700),
+            ('report-expired','expired',1900),('report-have-sent','have_sent',2300),
+            ('report-low','low_wallet',2900),('report-superseded','service_superseded',3100),
+            ('report-expired-sent','expired_have_sent',3700),
+        ]:
+            pay(2011,tag,amount,state,typ='INCREASE_WALLET',server=0,plan=0)
+        receipt=invoke('receipt_stats',owner=2011)['inline_keyboard']
+        assert receipt[1][0]['text']=='3 عدد' and receipt[2][0]['text']=='1 عدد',receipt
+        assert receipt[3][0]['text']=='1,500 تومان',receipt
+        empty=invoke('receipt_stats',owner=1001)['inline_keyboard']
+        assert empty[1][0]['text']=='0 عدد' and empty[2][0]['text']=='0 عدد' and empty[3][0]['text']=='0 تومان',empty
+        info=invoke('user_info',owner=2011)['inline_keyboard']
+        labels={row[1]['text']:row[0]['text'] for row in info if len(row)==2}
+        assert int(labels['💳 تعداد پرداخت ها'])==3,info
+        assert labels['💰 جمع کل پرداخت ها']=='1,500 تومان',info
+        assert invoke('payment_sum',owner=2011)=='1,500 تومان'
+        cases.append('receipt_and_user_history_count_legacy_current_success_decline_once')
+
+        # Early ordinary customer IDs are not reserved; exclude actual
+        # primary and delegated staff from customer Wallet rankings.
+        sql("UPDATE users SET wallet=9000000 WHERE userid=1001; UPDATE users SET wallet=8000000 WHERE userid=9001; UPDATE users SET wallet=7000000 WHERE userid=9002")
+        sql(f"INSERT INTO orders_list(userid,token,transid,fileid,server_id,remark,uuid,expire_date,link,amount,status,date) VALUES (1001,'','',0,2,'fixture-import','',0,'[]',0,1,'{now}'),(99999,'','',0,2,'fixture-orphan','',0,'[]',0,1,'{now}')")
+        keys=invoke('stats_menu',menu='stats_users')['inline_keyboard']
+        labels={row[1]['text']:row[0]['text'] for row in keys if len(row)==2}
+        assert int(labels['👥 کاربران دارای اشتراک'])==1,keys
+        assert int(labels['🚫 کاربران بدون اشتراک'])==int(sql("SELECT COUNT(*) FROM users"))-1,keys
+        expected=int(sql("SELECT SUM(wallet) FROM users WHERE isAdmin!=1 AND userid<>9001"))
+        assert f'{expected:,} تومان' in labels['💳 مجموع کیف پول کاربران'],keys
+        wallets=''.join(e[0] for e in invoke('stats_menu',menu='top_50_wallet'))
+        assert '9,000,000' in wallets and '8,000,000' not in wallets and '7,000,000' not in wallets,wallets
+        cases.append('customer_inventory_and_wallet_stats_exclude_staff_not_early_customer_ids')
+
+        # Successful history counts purchased subscriptions, not current
+        # stored references; preserve bulk and partial-refund quantities.
+        historical=pay(2011,'historical-bulk-stats',3000,'auto_cart_approved')
+        sql(f"UPDATE pays SET agent_count=3 WHERE id={historical}")
+        free=pay(2011,'zero-commercial-stats',0,'paid_with_wallet')
+        operation(2011,'zero-commercial-stats',0,'completed',pid=free)
+        sql(f"INSERT INTO increase_order(userid,server_id,remark,amount,date,volume,day) VALUES (1001,2,'renew-old',10,'{now}',NULL,NULL),(1001,2,'renew-new',20,'{now}',0,0),(1001,2,'volume-only',30,'{now}',3,NULL),(1001,2,'day-only',40,'{now}',NULL,2),(1001,2,'cross-addon',50,'{now}',3,2),(1001,2,'future-renew',60,'{now+86400}',NULL,NULL)")
+        keys=invoke('stats_menu',menu='stats_orders')['inline_keyboard']
+        labels={row[1]['text']:row[0]['text'] for row in keys if len(row)==2}
+        # External complete 1 + Wallet complete 1 + retained 1 +
+        # the buyer-race operation completed above 1 + historical bulk 3
+        # + free commercial 1. No import or orphan.
+        assert invoke('history',owner=2009)==1
+        assert 'تعداد: 8 اشتراک'==labels['🛍 تعداد خرید جدید امروز'],keys
+        assert 'تعداد: 9 اشتراک'==labels['🛍 تعداد خرید جدید سه ماه'],keys
+        assert 'تعداد: 2 اشتراک'==labels['🔄 تعداد تمدیدهای امروز'],keys
+        cases.append('purchase_quantities_and_renewal_audits_exclude_noncommercial_and_addon_rows')
 
     report={'status':'PASS','complete':True,'cases':len(cases),'scenarios':cases,
         'external_requests':0,'production_mutations':0}

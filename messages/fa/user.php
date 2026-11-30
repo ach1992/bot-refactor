@@ -8,6 +8,37 @@
 if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) { http_response_code(404); exit; }
 
 return [
+    'wallet_promotion' => [
+        'gift_menu' => '🎁 دریافت هدیه کیف پول',
+        'gift_prompt' => '🎁 کد هدیه کیف پول را ارسال کنید. این کد با کد تخفیف خرید و گیفت‌کارت پرداخت متفاوت است.',
+        'gift_invalid' => '⚠️ کد هدیه معتبر یا قابل استفاده نیست. کد دیگری وارد کنید یا بازگردید.',
+        'gift_used' => '⚠️ سهمیه استفاده شما از این کد به پایان رسیده است.',
+        'gift_ineligible' => '⚠️ این کد برای حساب شما قابل استفاده نیست.',
+        'gift_overflow' => '⚠️ موجودی فعلی ظرفیت دریافت این هدیه را ندارد. بعداً دوباره تلاش کنید.',
+        'gift_pending' => '⚠️ نتیجه دریافت هدیه هنوز تأیید نشده است. وضعیت موجودی را بررسی کنید.',
+        'gift_success' => ['text'=>"✅ هدیه کیف پول: <b>{bonus} تومان</b>\nموجودی پس از دریافت: <b>{balance} تومان</b>", 'parameters'=>['bonus','balance']],
+        'topup_quote' => ['text'=>"مبلغ شارژ: {principal} تومان\n🎁 هدیه شارژ: {bonus} تومان\n<b>اعتبار دریافتی: {total} تومان</b>", 'parameters'=>['principal','bonus','total']],
+        'topup_invoice_price' => ['text'=>'<b>مبلغ فاکتور: {amount} {currency}</b>', 'parameters'=>['amount','currency']],
+        'topup_terms' => 'هدیه با تأیید پرداخت همین درخواست و اعتبار سهمیه ثبت می‌شود. پس از پایان مهلت و آزادشدن سهمیه، فقط اصل پرداخت قابل بازیابی است.',
+        'topup_changed' => '⚠️ شرایط جایزه شارژ تغییر کرده است. لطفاً شارژ را دوباره انتخاب کنید.',
+        'topup_credited' => ['text'=>"✅ مبلغ شارژ: {principal} تومان\n🎁 هدیه شارژ: {bonus} تومان\nاعتبار دریافت‌شده: {total} تومان\nموجودی پس از ثبت: <b>{balance} تومان</b>", 'parameters'=>['principal','bonus','total','balance']],
+        'topup_pending' => ['text'=>"✅ مبلغ شارژ ثبت شد: {principal} تومان\n🎁 هدیه {bonus} تومانی ثبت شده و در انتظار آزادشدن ظرفیت موجودی است.", 'parameters'=>['principal','bonus']],
+        'topup_released' => ['text'=>'✅ اصل مبلغ شارژ ثبت شد: {principal} تومان. سهمیه جایزه این پرداخت قبلاً آزاد شده است.', 'parameters'=>['principal']],
+        'topup_bonus_recovered' => ['text'=>"✅ هدیه شارژ: {bonus} تومان\nموجودی پس از ثبت: <b>{balance} تومان</b>", 'parameters'=>['bonus','balance']],
+    ],
+    'customer_marketing' => [
+        'menu' => '🔔 تنظیمات اطلاع‌رسانی',
+        'unsubscribe' => 'لغو دریافت تبلیغات',
+        'ad_cta' => 'مشاهده پیشنهاد و خرید سرویس',
+        'save_failed' => '⚠️ تنظیم ذخیره نشد یا تغییر کرده است. دوباره بررسی کنید.',
+        'opted_out' => '✅ دریافت پیام‌های تبلیغاتی غیرفعال شد.',
+        'enabled' => 'فعال',
+        'enabled_by_admin' => 'فعال (توسط مدیر)',
+        'disabled' => 'غیرفعال',
+        'enable' => 'فعال‌کردن تبلیغات',
+        'disable' => 'غیرفعال‌کردن تبلیغات',
+        'settings' => ['text'=>'<b>🔔 تنظیمات اطلاع‌رسانی</b>' . "\n" . '' . "\n" . 'دریافت پیشنهادها و پیام‌های تبلیغاتی: {status}' . "\n" . '' . "\n" . 'دریافت تبلیغات به‌صورت پیش‌فرض فعال است. می‌توانید هر زمان آن را غیرفعال کنید. مدیر فقط با اجازهٔ دریافت مجدد می‌تواند آن را فعال کند. پیام‌های ضروری مربوط به حساب، سرویس و پرداخت مستقل از این تنظیم هستند.','parameters'=>['status']],
+    ],
 
     // ── پیام‌های اصلی و متن‌های قابل سفارشی‌سازی قدیمی ──
     'legacy_messages' => [
@@ -219,6 +250,12 @@ return [
     // ── ساخت و خرید اشتراک ──
     'purchase' => [
         // catalogue.text
+        'catalogue.offer_public_heading' => ['text'=>'<b>🎁 {title}</b> | {plans}','parameters'=>['title','plans']],
+        'catalogue.offer_label' => ['text'=>'🎁 {name} | {benefits}','parameters'=>['name','benefits']],
+        'catalogue.offer_price' => ['text'=>'پایه: {base} | اکنون: {final}','parameters'=>['base','final']],
+        'catalogue.offer_volume' => ['text'=>'+{volume} گیگابایت هدیه','parameters'=>['volume']],
+        'catalogue.offer_days' => ['text'=>'+{days} روز هدیه','parameters'=>['days']],
+        'catalogue.conditional_offer' => ['text'=>'🎁 {name} | پیشنهاد وابسته به سفارش','parameters'=>['name']],
         'catalogue.text.bfb7221456' => ' تومان ',
         'catalogue.text.1bc7ba6a31' => '/پلن\\s(\\d+)\\sگیگ\\s/',
         // catalogue.alert
@@ -462,6 +499,8 @@ return [
         'extensions.message.d5b6a4e6e7' => ['text' => '✅ حجم <b>{volume}</b> گیگ به حجم اشتراک <code>{remark}</code> اضافه شد.', 'parameters' => ['volume', 'remark']],
         // extensions.alert
         'extensions.message.2d27ba4eea' => ['text' => '✅ حجم {volume} گیگ به حجم اشتراک شما اضافه شد.', 'parameters' => ['volume']],
+        'extensions.cross_bonus_volume' => ['text' => '🎁 حجم هدیه: {volume} گیگابایت', 'parameters' => ['volume']],
+        'extensions.cross_bonus_days' => ['text' => '🎁 زمان هدیه: {days} روز', 'parameters' => ['days']],
         // extensions.button
         // renewal_checkout.button
         'renewal_checkout.button.faa57a99b5' => '✅ تأیید تمدید',
@@ -508,13 +547,29 @@ return [
         'select_method' => '💳 لطفاً روش پرداخت را انتخاب کنید:',
         'no_available_method' => '⚠️ در حال حاضر هیچ روش پرداختی برای این درخواست در دسترس نیست.',
         'discounts.campaign_incompatible' => '⚠️ این کد با کمپین فعلی قابل ترکیب نیست. مزایای کمپین همچنان حفظ می‌شوند.',
-        'discounts.campaign_summary' => ['text'=>"🎁 کمپین {name}\nمبلغ قبل از کمپین: {base} تومان\nتخفیف کمپین: {saving} تومان\nمبلغ پس از کمپین: {final} تومان",'parameters'=>['name','base','saving','final']],
+        'discounts.public_offer' => 'پیشنهاد ویژه',
+        'discounts.card_buy' => 'خرید اشتراک',
+        'discounts.card_renew' => 'تمدید اشتراک',
+        'discounts.card_volume' => 'افزایش حجم',
+        'discounts.card_day' => 'افزایش زمان',
+        'discounts.card_plan' => ['text'=>'پلن: {plan}','parameters'=>['plan']],
+        'discounts.card_quantity' => ['text'=>'تعداد اشتراک: {count}','parameters'=>['count']],
+        'discounts.card_base_volume' => ['text'=>'حجم هر اشتراک: {total} گیگابایت','parameters'=>['total']],
+        'discounts.card_base_days' => ['text'=>'مدت هر اشتراک: {total} روز','parameters'=>['total']],
+        'discounts.card_base' => ['text'=>'مبلغ اولیه: {base} تومان','parameters'=>['base']],
+        'discounts.card_campaign' => ['text'=>'🎁 {name} | تخفیف: {saving} تومان','parameters'=>['name', 'saving']],
+        'discounts.card_coupon' => ['text'=>'کد تخفیف {code} | تخفیف: {saving} تومان','parameters'=>['code', 'saving']],
+        'discounts.card_coupon_named' => ['text'=>'کد تخفیف {code} ({name}) | تخفیف: {saving} تومان','parameters'=>['code', 'name', 'saving']],
+        'discounts.card_final' => ['text'=>'<b>مبلغ قابل پرداخت: {final} تومان</b>','parameters'=>['final']],
+        'discounts.card_description' => ['text'=>'🔖 توضیحات: {description}','parameters'=>['description']],
+        'discounts.card_purchase_method' => '🔰 لطفا یکی از روش های زیر را انتخاب کنید و روی آن بزنید',
+        'discounts.card_confirm' => 'برای انجام این سفارش، دکمه تأیید را انتخاب کنید.',
         'discounts.campaign_volume' => ['text'=>'حجم هر اشتراک: {base} + {bonus} = {total} گیگابایت','parameters'=>['base','bonus','total']],
         'discounts.campaign_days' => ['text'=>'مدت هر اشتراک: {base} + {bonus} = {total} روز','parameters'=>['base','bonus','total']],
+        'discounts.benefit_code_applied' => '✅ کد تخفیف اعمال شد. مزایای نهایی در کارت سفارش نمایش داده می‌شوند.',
         'discounts.change_code' => 'تغییر کد تخفیف',
         'discounts.remove_code' => 'حذف کد تخفیف',
         'discounts.quote_changed' => '⚠️ شرایط تخفیف یا سفارش تغییر کرده است. لطفاً سفارش را از ابتدا بررسی کنید یا کد تخفیف را تغییر دهید یا حذف کنید.',
-        'discounts.quote_summary' => ['text'=>"💵 مبلغ اولیه: {base} تومان\n🎁 تخفیف: {saving} تومان\n💳 مبلغ نهایی: {final} تومان",'parameters'=>['base','saving','final']],
         'discounts.no_monetary_method' => '⚠️ هیچ روش پرداختی برای مبلغ فعلی در دسترس نیست. کد تخفیف در صورتی قابل استفاده است که مبلغ نهایی صفر شود یا یکی از روش‌های پرداخت برای مبلغ جدید در دسترس باشد.',
         // payment_lifecycle.pay_ux_reference
         'payment_lifecycle.pay_ux_reference.label.edb6e627ea' => '🧾 شناسه سفارش: <code>',
@@ -576,6 +631,7 @@ return [
         'checkout.alert.7f1f245514' => '⛔️ اطلاعات این اشتراک در حال حاضر قابل نمایش نیست.',
         'checkout.alert.bfa5553444' => '⛔️ لینک اشتراک در حال حاضر در دسترس نیست.',
         'checkout.alert.baff5f2488' => '⛔️ کانفیگ قابل نمایش در دسترس نیست.',
+        'checkout.draft_cancelled' => 'این سفارش لغو شده است. برای خرید یا پرداخت، سفارش جدیدی ایجاد کنید.',
         'checkout.alert.1a885aaca4' => '⚠️ پرداخت این سفارش با این روش مجاز نیست یا قبلاً به روش دیگری آغاز شده است.',
         'checkout.alert.d06bc731eb' => '⚠️ این رسید با روش پرداخت انتخاب‌شده مطابقت ندارد یا سفارش در انتظار پرداخت نیست.',
         'checkout.alert.560f05f822' => '⌛️ مهلت شروع ارسال رسید پایان یافته یا فاکتور در حال بررسی است. اگر وجهی فرستاده‌اید با پشتیبانی تماس بگیرید.',

@@ -715,7 +715,10 @@ def main():
                             u['used_traffic']=0
                         else:
                             assert set(body)<={'data_limit','expire','status'}
-                            u.update(body)
+                            if fault=='modify_partial':
+                                assert set(body)=={'data_limit','expire'}
+                                u['data_limit']=body['data_limit']
+                            else:u.update(body)
                         ack=u.copy()
                         if fault=='reset_traffic':
                             u['used_traffic']=123
@@ -3282,7 +3285,8 @@ DELIMITER ;
                         sql("UPDATE setting SET value='"+saved+"' WHERE type='BOT_STATES'")
                     cases.append(mode+'_managed_addon_policy_revocation_blocks_new_funding')
                     # Actual zero-value managed routes with all monetary
-                    # methods disabled; one button plus existing cancel.
+                    # methods disabled; free confirmation plus the approved
+                    # optional unit-coupon entry and existing cancel.
                     sql("""UPDATE users SET is_agent=1,discount_percent='{"normal":100}' WHERE userid=9002""")
                     sql("""UPDATE setting SET value='{"sellState":"on","agencyState":"on","renewAccountState":"on","increaseTimeState":"on","increaseVolumeState":"on","walletState":"off"}' WHERE type='BOT_STATES'""")
                     for kind,callback,label in [
@@ -3296,7 +3300,7 @@ DELIMITER ;
                         assert price=='0'
                         buttons=[b for row in r['messages'][-1]['keys']['inline_keyboard'] for b in row]
                         assert buttons[0]==dict(text=label,callback_data='pw_'+h),buttons
-                        assert len(buttons)==2 and buttons[1]['callback_data']=='dc_'+h,buttons
+                        assert [b['callback_data'] for b in buttons]==['pw_'+h,'dsc_'+h,'dc_'+h],buttons
                         assert r['messages'][-1]['text']=='🧾 مبلغ نهایی این سفارش صفر تومان است. برای انجام عملیات، تأیید کنید.',r
                         before=finance();request_count=len(requests)
                         # Current agency price must still authorize a raw
@@ -3414,6 +3418,62 @@ DELIMITER ;
                         assert php(mode,'checkout_wallet',hash=h,actor=9002)['status']=='already_funded'
                     cases.append(mode+'_campaign_manual_renewal_and_addons_native_units')
                     cases.append(mode+'_promotion_managed_current_base_price_before_admission')
+                    # Cross-dimensional fixed benefits share one original
+                    # checkout, one physical mutation, one audit, one debit.
+                    for route,subject in [('day',ids[1]),('volume',ids[2])]:
+                        offer=sql("SELECT id FROM "+('increase_day' if route=='day' else 'increase_plan')+" WHERE volume=97 AND server_id IS NULL")
+                        callback=(f'selectPlanDayIncrease{subject}_' if route=='day' else f'increaseVolumePlan{subject}_')+offer
+                        rid=promo_rule('cross-'+route,[route],{'days':{'kind':'fixed','value':2},'volume':{'kind':'fixed','value':3}})
+                        n=native(subject);oldquota=n['data_limit'];oldexpiry=promo_epoch(n['expire'])
+                        oldwallet=int(sql("SELECT wallet FROM users WHERE userid=9002"))
+                        r=php(mode,'telegram_addon_quote',actor=9002,callback=callback)
+                        assert r['messages'],r
+                        h,pid,price=sql("SELECT hash_id,id,price FROM pays WHERE user_id=9002 ORDER BY id DESC LIMIT 1").split('\t')
+                        assert price=='80',(route,r)
+                        op=php(mode,'checkout_wallet',hash=h,actor=9002)['operation']
+                        q=promo_quote(op)
+                        days,vol=(99,3) if route=='day' else (2,100)
+                        assert (q['days'],q['volume'],q['price'])==(days,vol,80),q
+                        promo_pause(rid)
+                        start=sum(v[0]=='PUT' for v in requests)
+                        step(mode,op,'progressed')
+                        faults.append('modify_lost')
+                        step(mode,op,'pending','pg_vendor_unavailable')
+                        assert native(subject)['data_limit']==oldquota+vol*1073741824
+                        assert promo_epoch(native(subject)['expire'])==oldexpiry+days*86400
+                        retry(op);step(mode,op,'applied');step(mode,op,'completed')
+                        assert sum(v[0]=='PUT' for v in requests)==start+1
+                        assert [v[1] for v in requests if v[0]=='PUT'][-1].keys()=={'expire','data_limit'}
+                        assert sql(f"SELECT CONCAT(i.day,':',i.volume) FROM increase_order i JOIN service_mutations m ON m.audit_id=i.id WHERE m.service_operation_id={op}")==f'{days}:{vol}'
+                        assert int(sql(f"SELECT expire_date FROM orders_list WHERE id={subject}"))==oldexpiry+days*86400
+                        assert int(sql("SELECT wallet FROM users WHERE userid=9002"))==oldwallet-80
+                        assert php(mode,'checkout_wallet',hash=h,actor=9002)['status']=='already_funded'
+                        promo_one_usage(rid,op)
+                        report=php(mode,'promotion_report',rule=rid)
+                        assert (report['completed'],report['paid'],report['recorded_volume'],report['recorded_days'])==(1,80,3,2),report
+                    cases.append(mode+'_cross_addon_both_routes_lost_ack_one_combined_mutation')
+                    subject=ids[2]
+                    offer=sql("SELECT id FROM increase_day WHERE volume=97 AND server_id IS NULL")
+                    rid=promo_rule('cross-partial',['day'],{'volume':{'kind':'fixed','value':3}})
+                    r=php(mode,'telegram_addon_quote',actor=9002,callback=f'selectPlanDayIncrease{subject}_'+offer)
+                    assert r['messages'],r
+                    h=sql("SELECT hash_id FROM pays WHERE user_id=9002 ORDER BY id DESC LIMIT 1")
+                    op=php(mode,'checkout_wallet',hash=h,actor=9002)['operation']
+                    assert (promo_quote(op)['days'],promo_quote(op)['volume'])==(97,3)
+                    promo_pause(rid)
+                    start=sum(v[0]=='PUT' for v in requests)
+                    oldexpiry=promo_epoch(native(subject)['expire']);oldquota=native(subject)['data_limit']
+                    step(mode,op,'progressed')
+                    faults.append('modify_partial')
+                    step(mode,op,'pending','pg_modify_entitlement_unconfirmed')
+                    assert native(subject)['data_limit']==oldquota+3*1073741824
+                    assert promo_epoch(native(subject)['expire'])==oldexpiry
+                    retry(op);step(mode,op,'pending','pg_service_edit_entitlement_conflict')
+                    assert sum(v[0]=='PUT' for v in requests)==start+1
+                    assert sql(f"SELECT audit_id IS NULL FROM service_mutations WHERE service_operation_id={op}")=='1'
+                    assert sql(f"SELECT COUNT(*) FROM payment_delivery_intents WHERE service_operation_id={op}")=='0'
+                    promo_one_usage(rid,op)
+                    cases.append(mode+'_cross_addon_partial_readback_no_replay_or_false_completion')
                     rid=promo_rule('auto',['auto_renew'],{'volume':{'kind':'fixed','value':2},'days':{'kind':'fixed','value':4}})
                     sql(f"UPDATE orders_list SET notif=1,autoRenew='on' WHERE id={target}")
                     native(target)['used_traffic']=native(target)['data_limit']

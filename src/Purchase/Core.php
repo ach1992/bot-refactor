@@ -383,6 +383,53 @@ function achbotCustomerCustomPlans(mysqli $db,array $user,array $states,string $
 /** Discover eligible commercial offerings even with no monetary method:
  * a valid discount can make the final command free. Admission still owns
  * sales policy, identity, capacity, quote and actual funding. */
+function achbotCatalogueOfferLabel(string $name,int $price,?array $offer): string {
+    $money=static fn(int $value)=>$value===0?achbotMessage('labels.free_price'):
+        number_format($value).achbotMessage('purchase.catalogue.text.bfb7221456');
+    $base=$name.' - '.$money($price);
+    if ($offer===null) return $base;
+    if ($offer['conditional']) return achbotMessage('purchase.catalogue.conditional_offer',['name'=>$base]);
+    $f=$offer['fact'];
+    $parts=[];
+    if ($f['saving']>0) $parts[]=achbotMessage('purchase.catalogue.offer_price',['base'=>$money($f['base']),'final'=>$money($f['base']-$f['saving'])]);
+    else $parts[]=$money($price);
+    if ($f['volume']>$f['base_volume']) $parts[]=achbotMessage('purchase.catalogue.offer_volume',['volume'=>$f['volume']-$f['base_volume']]);
+    if ($f['days']>$f['base_days']) $parts[]=achbotMessage('purchase.catalogue.offer_days',['days'=>$f['days']-$f['base_days']]);
+    return achbotMessage('purchase.catalogue.offer_label',['name'=>$name,'benefits'=>implode(' | ',$parts)]);
+}
+
+/** Render only definite catalogue offers, using the same calculated fact
+ * already used for the corresponding price/bonus button. Conditional
+ * quantity-dependent candidates never claim a specific public campaign. */
+function achbotCatalogueOfferText(string $base,array $offers,array $plans): string {
+    $titles=[];
+    foreach ($plans as $p) $titles[(int)$p['id']]=(string)$p['title'];
+    $groups=[];
+    foreach ($offers as $id=>$offer) {
+        if (($offer['conditional']??true) || !isset($titles[$id])) continue;
+        $fact=$offer['fact'];$c=$fact['terms']['config'];
+        $title=$c['public_title']??'';$description=$c['public_description']??'';
+        if ($title==='' && $description==='') continue;
+        $key=$fact['id'];
+        if (!isset($groups[$key])) $groups[$key]=['title'=>$title,'description'=>$description,'plans'=>[]];
+        $groups[$key]['plans'][]=$titles[$id];
+    }
+    $plain=static function(string $v,int $max): string {
+        $v=trim(preg_replace('/\s+/u',' ',$v)??'');
+        return mb_strlen($v,'UTF-8')>$max?mb_substr($v,0,$max-1,'UTF-8').'…':$v;
+    };
+    $esc=static fn(string $v)=>htmlspecialchars($v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+    foreach ($groups as $group) {
+        $name=$group['title']!==''?$plain($group['title'],100):achbotMessage('payment.discounts.public_offer');
+        $label=achbotMessageHtml('purchase.catalogue.offer_public_heading',['title'=>$name,'plans'=>$plain(implode(', ',$group['plans']),240)]);
+        $description=$plain($group['description'],220);
+        $part="\n\n".$label.($description!==''?"\n".$esc($description):'');
+        if (mb_strlen(html_entity_decode(strip_tags($base.$part),ENT_QUOTES|ENT_HTML5,'UTF-8'),'UTF-8')>4080) break;
+        $base.=$part;
+    }
+    return $base;
+}
+
 function achbotCustomerPurchasePlans(mysqli $db,array $user,array $states,string $mode,int $actor,int $primary,?int $server=null,?int $category=null): array {
     if (!achbotCustomerSaleAllowed($states,$actor,$primary) || !achbotPurchaseModeAllowed($user,$states,$mode)) return [];
     return achbotSaleablePlans($db,$server,$category);

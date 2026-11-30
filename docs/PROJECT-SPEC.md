@@ -126,10 +126,32 @@ authentic funds/evidence or treating a migrated PasarGuard account as retired.
   older unknown attribution stays unknown. Issued work retains its
   original sealed terms. Price caps are per checkout, quota uses are per
   original operation, and extra whole GB/days are per purchased item.
-  Automatic renewal is explicitly selected; add-ons can benefit only
-  their purchased dimension. Free trials, top-ups and noncommercial
-  provisioning are not campaign sales. A campaign cannot activate a
-  broadcast. See [sales promotion administration](post-v9/SALES-PROMOTIONS.md).
+  Campaigns and coupons share the same monetary and unit benefit engine.
+  Each compatible rule calculates additional units from the original
+  purchased units; combine grants additively, not multiplicatively.
+  A coupon with zero monetary saving must grant actual positive units.
+  Replacement/removal recalculates the draft from the original units.
+  Automatic renewal is explicitly selected. A compatible paid add-on can
+  grant a fixed bonus in the other dimension after authenticated Native
+  compatibility checks; both absolute entitlements use one verified
+  mutation and one original financial operation. Ratios apply only to
+  original purchased units. Business drafts persist independently of
+  Telegram navigation; explicit revision-bound preview/confirmation applies
+  them through the existing rule and segment owners. All newly opened
+  coupon edits use staged confirmation, preserving legacy scope and
+  expiry unless explicitly changed; quota changes use the allowance
+  journal. Named report filters project the original financial facts.
+  Free trials, top-ups and noncommercial
+  provisioning are not campaign sales. Wallet-only promotions share rule
+  ownership and allowance but report actual credits separately from sales.
+  Direct gift codes create ordinary transferable Wallet credit without a
+  payment or service. Recharge rewards pin one eligible rule at admission;
+  verified principal and reward are separate ledger movements. Terminal
+  nonpayment releases allowance; late verified principal still credits
+  normally. A reward that cannot fit the balance remains recoverable.
+  External refunds use the existing authorized manual Wallet adjustment;
+  no separate reversal or automatic promotional clawback is introduced.
+  A campaign cannot activate a broadcast. See [sales promotion administration](post-v9/SALES-PROMOTIONS.md).
 - Customer audience facts are shared by coupon, payment-method and broadcast
   eligibility. A stored order and a locally date/status-valid subscription
   remain different predicates; neither claims a live Native quota check.
@@ -142,17 +164,52 @@ authentic funds/evidence or treating a migrated PasarGuard account as retired.
   require conclusive unadmitted expiry/cancellation or an admitted original
   closed without funding/service effects; uncertainty and funded originals
   are excluded. Advertising moderation is
-  separate from financial eligibility.
+  separate from financial eligibility. The effective marketing preference
+  defaults to enabled and supports customer withdrawal and explicit scoped
+  administrator restoration with independent provenance and renewed contact
+  permission; see [Sales and promotions](post-v9/SALES-PROMOTIONS.md).
 - Saved customer segments own a validated typed definition, stable identity
   and content-bound revision. Authorized edits use a current-revision
   check; archiving does not destroy historical evidence. Confirmation
-  of a broadcast revalidates the previewed revision and atomically records
-  the recipient identities. Future segment edits or membership changes do
+  of a broadcast binds the exact previewed job, authenticated actor,
+  content and audience definition/revision and atomically records the
+  recipient identities. Future segment edits or membership changes do
   not expand or shrink that confirmed audience. At dispatch, the current
   operator authorization and recipient identity/moderation are checked.
-  Counts of selected, processed and acknowledged recipients are distinct.
+  Each newly admitted recipient has an independent durable dispatch state.
+  Claim the recipient and cursor atomically; a definite 429 defers the exact
+  recipient and queue together, while a lost/uncertain response is never
+  replayed. Accepted message identity must match the original chat.
+  Historical acceptance survives message deletion. Legacy cohorts without
+  frozen membership have unknown totals, not invented denominators.
+  Counts of selected, pending, accepted, rejected, unknown and cancelled
+  recipients are distinct.
+  Explicit Smart/Deep history compaction operates only on eligible
+  terminal dispatches after a fresh actor/scope-bound preview. Capture
+  truthful immutable outcome totals before deleting redundant recipient
+  details. Smart retains message-management IDs; Deep may discard them
+  with explicit warning and then rejects incomplete message management.
+  Neither mode sends or deletes Telegram messages. Preserve unresolved
+  evidence, active work, essential attribution/dedupe dependencies and
+  financial originals. Audit and resume bounded local deletion batches
+  through the existing Cron owner; no automatic purge or implicit DDL.
   Campaign policy may consume these facts but must not grant messaging
   authorization or automatically schedule an advertisement.
+  Independently approved advertising rules admit ordinary broadcast jobs
+  once, on a recurring schedule or on observed audience conditions.
+  Tehran input resolves to UTC; missed schedules admit only the latest
+  occurrence within grace. Rule identity, next due, occurrence and
+  recipient episode checkpoints commit atomically, and pause stops
+  future admission without cancelling existing jobs. Permanent end/archive
+  are distinct from stopping one admitted dispatch; a scheduled draft
+  cannot be confirmed as immediate without explicitly switching mode.
+  Optional text/photo
+  CTA tracking binds an opaque token hash to an exact acknowledged
+  recipient; authenticated entry is not a service entitlement. At most
+  one valid advertising touch is sealed at first original checkout
+  admission. Funding, refunds, unknown delivery and cleanup cannot
+  rewrite attribution. Reporting uses original financial and delivery
+  evidence, not inferred conversions or causal claims.
 - Agency pricing requires `agencyState=on` and `users.is_agent=1`.
   Apply one configured percentage policy, with the accepted plan/server
   overrides, to ordinary/single/bulk/custom purchase, manual/automatic

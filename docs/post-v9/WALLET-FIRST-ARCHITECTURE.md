@@ -43,6 +43,27 @@ source-owned registries select actual adapters; no dynamic code loading or
 second financial/service runtime. Keep the shared dependencies explicit and
 do not add parallel orchestration layers.
 
+### Application interfaces and future Mini App
+
+The bot is one product with one business model. Keep transport provenance,
+message ownership, conversation state and rendering in interface adapters;
+pass authenticated actor, instance, typed command input and expected revision
+to checked domain owners. Permission and concurrency checks stay inside the
+same owned transactions as durable changes. Reports expose structured facts,
+not values parsed from UI text. Existing Telegram adapters retain their
+source and message-ownership checks. Broadcast preview/confirmation already
+use the same commands with an explicit actor without requiring a Telegram
+update; confirmation binds the job, actor, content and audience definition.
+
+Apply this boundary to the changed sales, audience, catalogue, advertising
+and reporting surfaces (#252); do not eagerly rewrite unrelated modules.
+No second checkout, ledger, evaluator, scheduler or authorization model.
+Do not build an unused HTTP API, web session store, Mini App frontend or
+server for a hypothetical consumer. A future Mini App must validate
+Telegram WebApp initData server-side, resolve the existing identity/instance,
+and enforce the same authorization and replay rules. Transport/auth integration
+and frontend delivery remain future separately authorized work.
+
 ### Provider and payment-method extension boundaries
 
 Owner clarification (2026-11-24): adding a future Native panel, payment gateway
@@ -128,7 +149,11 @@ identities before transfer; never silently merge distinct users.
 
 Movement sources: opening balance, payment credit, service debit, service
 compensation, transfer (two atomic legs), purchase referral, onboarding
-referral, authorized admin adjustment. The `wallet_adjustments` and `referral_awards` domain evidence is retained;
+referral, authorized admin adjustment, direct wallet gifts, and top-up bonuses.
+Wallet promotions use the existing ledger and shared discount redemption lifecycle.
+An admitted reward retains its original rule facts; a held reward is not a second
+balance. External refunds use authorized manual wallet adjustment, not a new
+reversal subsystem. The `wallet_adjustments` and `referral_awards` domain evidence is retained;
 current monetary effects use the common journal; never dual-write balances. Zero-cost service
 is explicitly funded at zero (no fake payment/credit). Credit can reduce
 existing debt; ordinary debit cannot deepen debt. The current authorized
@@ -518,6 +543,22 @@ unbound terminal non-top-up payment evidence retains reporting value but is
 not executable. Wallet-origin sales distinguish direct Wallet checkout/auto
 renewal from externally funded service commands. Incoming payment sums,
 successful payment counts and stored-order inventory remain separate measures.
+All receipt and incoming-payment reports share the terminal states paid,
+approved, and auto_cart_approved; declined is a rejected payment,
+not expiry or abandonment. Wallet spending is not another incoming payment.
+Customer Wallet totals/rankings exclude the configured owner and staff,
+not arbitrary early database IDs. New-purchase statistics use one combined purchase count: current completed
+BUY operations contribute the original frozen quantity less cancelled
+ordinals, while historical unbound successful BUY invoices contribute the
+recorded requested quantity (at least one). The latter is the accepted
+historical purchase proxy, not independently verified delivery: older
+settlement paths could credit the Wallet instead of provisioning. Retain the
+existing report labels and combined totals, without reconstructing missing
+historical associations or separating historical rows. This reporting
+assumption is not financial or provider-execution evidence. Stored
+references, trials, imports and administrative provisioning do not create
+additional purchase counts. Renewal audits have neither add-on unit
+dimension. Preserve historical evidence without replaying it.
 Abandoned purchase counts distinct users with expired/cancelled BUY requests
 and no completed original purchase.
 

@@ -66,7 +66,7 @@ function achbotPromotionPriceSaving(int $price,string $type,int $amount,int $min
  * Fixed and rational additional units share the same intrinsic bounds.
  * An explicit cap can limit an intended grant; intrinsic storage/native
  * limits are not silent caps, and an unsupported grant is rejected. */
-function achbotPromotionUnitBonus(int $base,?array $effect,int $maxTotal): int {
+function achbotPromotionUnitBonus(int $base,?array $effect,int $maxTotal,bool $fixedCrossAddon=false): int {
     if ($base<0 || $maxTotal<0 || $base>$maxTotal)
         throw new DomainException('promotion_base_units_invalid');
     if ($effect===null) return 0;
@@ -80,9 +80,11 @@ function achbotPromotionUnitBonus(int $base,?array $effect,int $maxTotal): int {
         throw new InvalidArgumentException('promotion_unit_fields');
     $cap=$effect['cap']??0;
     if (!is_int($cap) || $cap<0) throw new InvalidArgumentException('promotion_unit_cap');
-    // Base zero on a service dimension means absent or unlimited, never
-    // permission to silently convert it into a finite entitlement.
-    if ($base===0) throw new DomainException('promotion_unlimited_or_absent_dimension');
+    // An add-on's unpurchased dimension is zero, not the existing
+    // entitlement. Only fixed cross-dimensional grants are meaningful;
+    // the caller must separately prove finite Native compatibility.
+    if ($base===0 && !($fixedCrossAddon && $kind==='fixed'))
+        throw new DomainException('promotion_unlimited_or_absent_dimension');
     $available=$maxTotal-$base;
     if ($kind==='fixed') {
         $delta=$effect['value']??null;
@@ -105,16 +107,46 @@ function achbotPromotionUnitBonus(int $base,?array $effect,int $maxTotal): int {
     return $delta;
 }
 
-/** This route matrix is derived from current service operation dimensions.
- * Cross-dimensional add-ons require an actual combined Native grant
- * contract; never advertise one and silently drop it. */
+/** Combine independent, sealed extra units on the SAME original units.
+ * Use intrinsic storage bounds here, not today's time-dependent admission
+ * window, so later reads of issued facts cannot expire their entitlements.
+ * The first admission still validates the current actual service limits. */
+function achbotPromotionComposeUnits(array $facts,?array $original=null): ?array {
+    $base=$original===null?null:['days'=>$original['days'],'volume'=>$original['volume']];
+    $extra=['days'=>0,'volume'=>0];
+    $hasUnits=false;
+    foreach ($facts as $fact) {
+        $present=array_intersect(['base_days','base_volume','days','volume'],array_keys($fact));
+        if (!$present) continue;
+        if (count($present)!==4) throw new DomainException('promotion_quote_units_invalid');
+        $hasUnits=true;
+        $units=['days'=>$fact['base_days'],'volume'=>$fact['base_volume']];
+        if ($base===null) $base=$units;
+        if ($base!==$units) throw new DomainException('promotion_base_units_changed');
+        foreach (['days','volume'] as $field) {
+            $max=$field==='days'?achbotServiceDaysMax(0):achbotServiceVolumeMax();
+            $b=$base[$field];$v=$fact[$field];
+            if (!is_int($b) || !is_int($v) || $b<0 || $v<$b || $v>$max ||
+                $v-$b>$max-$b-$extra[$field])
+                throw new DomainException('promotion_combined_units_invalid');
+            $extra[$field]+=$v-$b;
+        }
+    }
+    if ($base===null) return null;
+    return ['base_days'=>$base['days'],'base_volume'=>$base['volume'],
+        'days'=>$base['days']+$extra['days'],'volume'=>$base['volume']+$extra['volume'],
+        'has_unit_facts'=>$hasUnits];
+}
+
+/** A ratio requires a positive originally purchased dimension. A fixed
+ * cross-dimensional add-on can be offered only with compatible Native facts. */
 function achbotPromotionValidateRoutes(array $routes,?array $volume,?array $days): void {
     foreach ($routes as $route) if (!is_string($route)) throw new InvalidArgumentException('promotion_routes');
     if (!array_is_list($routes) || !$routes || array_diff($routes,achbotPromotionRoutes()) ||
         count(array_unique($routes))!==count($routes))
         throw new InvalidArgumentException('promotion_routes');
-    if (($volume!==null && in_array('day',$routes,true)) ||
-        ($days!==null && in_array('volume',$routes,true)))
+    if ((($volume['kind']??null)==='ratio' && in_array('day',$routes,true)) ||
+        (($days['kind']??null)==='ratio' && in_array('volume',$routes,true)))
         throw new DomainException('promotion_route_dimension_unavailable');
 }
 
@@ -139,8 +171,8 @@ function achbotPromotionBenefits(array $base,array $effects,int $maxDays,int $ma
             throw new InvalidArgumentException('promotion_money_fields');
         $saving=achbotPromotionPriceSaving($base['price'],$money['type'],$money['amount'],0,$money['cap']??0);
     }
-    $days=achbotPromotionUnitBonus($base['days'],$effects['days']??null,$maxDays);
-    $volume=achbotPromotionUnitBonus($base['volume'],$effects['volume']??null,$maxVolume);
+    $days=achbotPromotionUnitBonus($base['days'],$effects['days']??null,$maxDays,($base['kind']??null)==='ADD_VOLUME');
+    $volume=achbotPromotionUnitBonus($base['volume'],$effects['volume']??null,$maxVolume,($base['kind']??null)==='ADD_TIME');
     return ['price'=>$base['price']-$saving,'days'=>$base['days']+$days,
         'volume'=>$base['volume']+$volume,'saving'=>$saving,'bonus_days'=>$days,'bonus_volume'=>$volume];
 }

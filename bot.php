@@ -32,6 +32,8 @@ require_once 'config.php';
 require_once __DIR__.'/src/Purchase/Core.php';
 require_once __DIR__.'/src/Telegram/Conversation.php';
 check();
+require_once __DIR__.'/src/Customers/MarketingRoutes.php';
+if (achbotMarketingHandlePreference($connection,(int)$from_id,$update)) return;
 $robotState = $botState['botState']??"on";
 $inviteReward = achbotInviteReward($connection);
 if (!achbotAdminRequestAllowed(is_string($data??null)?$data:null,is_string($text??null)?$text:null,(string)($userInfo['step']??''))) {achbotAdminDeny();return;}
@@ -81,6 +83,8 @@ if(is_numeric($checkSpam)){
 
 // Interpret genuine private shortcuts as Home navigation before payment-step dispatch.
 require_once __DIR__.'/src/Telegram/UserProfile.php';
+require_once __DIR__.'/src/Broadcast/Attribution.php';
+achbotAdTouchUpdate($connection,(int)$from_id,$update,time());
 if (is_object($update->message??null) && achbotCustomerShortcut($update,(int)$from_id)!==null) $text='/start';
 
 if ((require __DIR__ . '/src/Finance/Routes/PrePayment.php') === null) return;
@@ -933,6 +937,7 @@ if($data=="inviteFriends"){
     }
 }
 
+if ((require __DIR__ . '/src/Finance/Routes/WalletGift.php') === null) return;
 if($data=="myInfo"){
     $stmt = $connection->prepare("SELECT * FROM `orders_list` WHERE `userid` = ?");
     $stmt->bind_param("i", $from_id);
@@ -947,6 +952,8 @@ if($data=="myInfo"){
             ['text'=>\achbotMessage('bot.bot.my_info.button.3d0ddff816'),'callback_data'=>"increaseMyWallet"],
             ['text'=>\achbotMessage('bot.bot.my_info.button.2aa445c2af'),'callback_data'=>"transferMyWallet"]
         ],
+        [['text'=>achbotMessage('wallet_promotion.gift_menu'),'callback_data'=>'walletGift']],
+        [['text'=>achbotMessage('customer_marketing.menu'),'callback_data'=>'mksettings']],
         [
             ['text'=>\achbotMessage('legacy_buttons.back_button'),'callback_data'=>"mainMenu"]
             ]

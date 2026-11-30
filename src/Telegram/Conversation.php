@@ -66,14 +66,32 @@ function acknowledgedMessage($response,int $actor): ?int {
 
 /** Edit the exact caller-classified transient text screen. Unknown outcome,
  * no-op and rate-limit responses do not trigger another send. */
-function replaceTransient(int $actor,int $message,string $text,string $keys): ?int {
+function replaceTransient(int $actor,int $message,string $text,string $keys,bool $retireRejectedControls=false): ?int {
     try {$result=\editText($message,$text,$keys,'HTML',$actor);} catch (\Throwable $ignored) {return null;}
-    if (\AchBot\Telegram\Response\messageDeliveryOutcome($result,(string)$actor,$message)['result']==='acknowledged') return $message;
-    if (!canReplaceRejectedEdit($result)) return null;
-    try {$replacement=\sendMessage($text,$keys,'HTML',$actor);} catch (\Throwable $ignored) {return null;}
-    $id=acknowledgedMessage($replacement,$actor);
-    if ($id===null) return null;
-    try {\delMessage($message,$actor);} catch (\Throwable $ignored) {}
+    $outcome=\AchBot\Telegram\Response\messageDeliveryOutcome($result,(string)$actor,$message);
+    if ($outcome['result']==='acknowledged') return $message;
+    // Only the caller retiring an exact owned original may opt into this
+    // cleanup. Never clear an ambiguously edited message: it may be Home.
+    $clear=$retireRejectedControls && $outcome['result']==='rejected' && $outcome['code']===400 &&
+        ($outcome['reason']??null)!=='followup_edit_target_missing';
+    $id=null;
+    if (canReplaceRejectedEdit($result)) {
+        try {$replacement=\sendMessage($text,$keys,'HTML',$actor);} catch (\Throwable $ignored) {$replacement=null;}
+        $id=acknowledgedMessage($replacement,$actor);
+        if ($id===$message) return null;
+        if (\AchBot\Telegram\Response\deliveryOutcome($replacement)['code']===429) return null;
+        if ($id!==null) {
+            try {$deleted=\delMessage($message,$actor);} catch (\Throwable $ignored) {$deleted=null;}
+            $deletion=\AchBot\Telegram\Response\deliveryOutcome($deleted);
+            if (($deletion['result']==='acknowledged' && ($deleted->result??null)===true) ||
+                ($deletion['code']===400 && str_contains(strtolower((string)$deleted->description),'message to delete not found')) ||
+                $deletion['code']===429) return $id;
+        }
+    }
+    if ($clear) {
+        try {\bot('editMessageReplyMarkup',['chat_id'=>$actor,'message_id'=>$message,'reply_markup'=>\inlineKeyboard([])]);}
+        catch (\Throwable $ignored) {}
+    }
     return $id;
 }
 
@@ -100,6 +118,8 @@ function receiptEditor(string $step): ?array {
  * so a row CAS alone does not establish input ownership. */
 function editorOpeningGeneration(array $cached): ?array {
     $step=(string)($cached['step']??'');
+    if (preg_match('/\AachbotWalletGift(?:Opening)?:([1-9][0-9]*):([1-9][0-9]*):([1-9][0-9]*)\z/D',$step,$gift))
+        return ['update'=>(int)$gift[1],'opened_at'=>(int)$gift[2]];
     $receipt=receiptEditor($step);
     if ($receipt && $receipt['update']>0 && $receipt['opened_at']>0)
         return ['update'=>$receipt['update'],'opened_at'=>$receipt['opened_at']];
@@ -109,7 +129,7 @@ function editorOpeningGeneration(array $cached): ?array {
             is_int($token['opened_at']??null) && $token['opened_at']>0)
             return ['update'=>$token['update'],'opened_at'=>$token['opened_at']];
     }
-    if (!referralSettingEditor($step) && !preg_match('/\A(?:bc_edit_[1-9][0-9]*|s2a_msg_[1-9][0-9]*|s2a_title_(?:all|has|none|agents|seg_[1-9][0-9]*))\z/D',$step)) return null;
+    if (!referralSettingEditor($step) && !preg_match('/\A(?:broadcastCleanupDate_[12]|broadcastAutoInput_(?:date|period|grace|cooldown|track|attribute)_[1-9][0-9]*_[a-f0-9]{16}|bc_edit_[1-9][0-9]*|s2a_msg_[1-9][0-9]*(?:_[a-f0-9]{16})?|broadcastDraftTitle_[1-9][0-9]*_[a-f0-9]{16}|s2a_title_(?:all|has|none|agents|seg_[1-9][0-9]*))\z/D',$step)) return null;
     if (preg_match('/^([1-9][0-9]*):([1-9][0-9]*)$/D',(string)($cached['temp']??''),$m)!==1)
         return null;
     return ['update'=>(int)$m[1],'opened_at'=>(int)$m[2]];
@@ -204,6 +224,7 @@ function transitionEditor(\mysqli $db,int $actor,array $cached,string $next='non
 function abandonedEditorPresentation(array $row,int $actor): string {
     $step=(string)($row['step']??'');
     if (in_array($step,['','none'],true) || str_starts_with($step,'achbotWalletTopup:committed:')) return 'idle';
+    if (str_starts_with($step,'achbotWalletGift:') || str_starts_with($step,'achbotWalletGiftOpening:')) return 'inline';
     $prompt=0;$inline=false;
     if (str_starts_with($step,'receipt:')) {
         require_once __DIR__.'/../Finance/ManualCheckoutPresentation.php';

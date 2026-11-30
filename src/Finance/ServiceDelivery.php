@@ -129,8 +129,8 @@ function achbotServiceEditDeliveryBindingLocked(mysqli $db,array $op,array $quot
     if (!$audit || (int)$audit['userid']!==$owner || (int)$audit['server_id']!==$q['server_id'] ||
         $audit['remark']!==$q['remark'] ||
         (int)$audit['amount']!==$q['price'] ||
-        ($kind==='ADD_TIME'?(int)$audit['day']!==$q['days']:$audit['day']!==null) ||
-        ($kind==='ADD_VOLUME'?(int)$audit['volume']!==$q['volume']:$audit['volume']!==null))
+        ($kind!=='RENEW' && $q['days']>0?(int)$audit['day']!==$q['days']:$audit['day']!==null) ||
+        ($kind!=='RENEW' && $q['volume']>0?(int)$audit['volume']!==$q['volume']:$audit['volume']!==null))
         throw new RuntimeException('service_delivery_edit_audit_invalid');
     return ['v'=>2,'service_id'=>$id,'quote_sha256'=>$op['quote_sha256'],'ordinal'=>1,
         'user_id'=>$owner,'effect_id'=>null,'order_id'=>$q['order_id'],'server_id'=>$q['server_id'],

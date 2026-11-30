@@ -447,6 +447,17 @@ function achbotPayUxCancelDraft(mysqli $db,array $ref,?string $expectedHash=null
     }
 }
 
+/** A cancelled draft is a durable domain outcome; an old callback is not
+ * authority to edit a message which may already be ordinary Home. */
+function achbotPayUxCancelledDraftCallback(mysqli $db,int $payId,int $actor,int $message,string $hash,$update): bool {
+    if (!\AchBot\Telegram\Conversation\verifiedCallback($update,$actor,$message)) return false;
+    $ref=achbotPayUxRef($db,$payId,$actor,$message);
+    if (!$ref || $ref['purpose']!=='cancelled') return false;
+    $pay=achbotProviderRow($db,"SELECT id FROM pays WHERE id=? AND user_id=? AND hash_id=? AND state='expired'",
+        'iis',[$payId,$actor,$hash]);
+    return $pay!==null && achbotPayUxDraftWithoutEvidence($db,$payId,$actor);
+}
+
 function achbotPayUxRetire(mysqli $db,array $ref,string $reason): bool {
     $id=(int)$ref['id'];$pay=(int)$ref['pay_row_id'];
     $s=$db->prepare('UPDATE payment_message_refs SET retired_reason=? WHERE id=? AND pay_row_id=? AND retired_reason IS NULL');
@@ -586,7 +597,7 @@ function achbotPayUxProjectionSource(mysqli $db,int $payId): ?array {
         if ($pay['state']==='paid_with_wallet' && $attempt===null && (int)($pay['checkout_operation_id']??0)>0)
             $pay['projection_outcome']=achbotCheckoutWalletOutcome($db,$pay);
         elseif (($attempt['wallet_credit_entry_id']??null)!==null)
-            $pay['projection_outcome']=achbotCheckoutReceiptOutcome($db,$payId);
+            $pay['projection_outcome']=achbotCheckoutReceiptOutcome($db,$payId,$pay['projection_wallet_promotion']);
     }
     return [$pay,$attempt];
 }

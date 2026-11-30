@@ -18,6 +18,12 @@ function achbotCheckoutValidateOriginalLocked(mysqli $db,array $pay,int $userId,
     if ($operationId===null) {
         if ($pay['type']!=='INCREASE_WALLET')
             throw new DomainException('checkout_service_invoice_missing');
+        require_once __DIR__.'/WalletPromotions.php';
+        $owner=achbotWalletLockOwnerLocked($db,$userId);
+        $claim=achbotWalletPromotionReadLocked($db,$userId,$owner,'topup',(int)$pay['id']);
+        $shown=achbotWalletTopupDraftFact($pay);
+        if (($claim[2]??null)!==$shown || ($claim && $claim[1]['state']!=='held'))
+            throw new DomainException('wallet_promotion_original_claim_conflict');
         return;
     }
     [$op]=achbotServiceReadLocked($db,$userId,$operationId);
@@ -55,6 +61,10 @@ function achbotCheckoutSettleReceiptLocked(mysqli $db,int $payId,int $userId,str
     achbotPayUxCloseInvoiceLocked($db,$pay,$attempt);
     $entry=achbotPaymentCreditLocked($db,$payId,$userId,$basis,$proof,$actor,$primary);
     $operation=$attempt['service_operation_id']===null?null:(int)$attempt['service_operation_id'];
+    if ($pay['type']==='INCREASE_WALLET') {
+        require_once __DIR__.'/WalletPromotions.php';
+        achbotWalletTopupSettleLocked($db,$pay,$entry,$primary?: (int)($GLOBALS['admin']??0));
+    }
     if ($entry['replayed']) {
         if ($attempt['wallet_funding_result']===null)
             throw new RuntimeException('checkout_funding_finality_missing');

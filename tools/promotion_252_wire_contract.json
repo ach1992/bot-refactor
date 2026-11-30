@@ -7,18 +7,33 @@
     "src/Finance/PromotionBenefits.php",
     "src/Finance/PromotionEditor.php",
     "src/Finance/PromotionReports.php",
-    "src/Finance/PromotionRules.php"
+    "src/Finance/PromotionRules.php",
+    "src/Customers/MarketingPreference.php",
+    "src/Broadcast/HistoryCleanup.php",
+    "src/Finance/PromotionDrafts.php",
+    "src/Broadcast/AdvertisingReports.php",
+    "src/Broadcast/Attribution.php",
+    "src/Broadcast/Automation.php",
+    "src/Finance/ServiceConversionFacts.php",
+    "src/Finance/PromotionGuidedEditor.php",
+    "src/Finance/WalletPromotions.php",
+    "src/Broadcast/PreferenceRoutes.php"
   ],
   "added_with_direct_send": [
-    "src/Finance/Routes/PromotionAdministration.php"
+    "src/Finance/Routes/PromotionAdministration.php",
+    "src/Customers/MarketingRoutes.php",
+    "src/Broadcast/HistoryCleanupRoutes.php",
+    "src/Finance/Routes/WalletGift.php",
+    "src/Broadcast/AutomationRoutes.php",
+    "src/Broadcast/Content.php"
   ],
   "changes": {
     "src/Broadcast/Routes.php": {
-      "reason": "Owner-approved saved audience selection, current-revision preview and confirmation; old duplicate confirmation flows replaced with one shared renderer.",
+      "reason": "Accepted shared advertising draft lifecycle; move content intake, preview approval, discard and stop to the common private editor adapter. Preserve original creation and history routes. Owner-approved preference management shortcut in both advertising menu states.",
       "before_count": 44,
-      "after_count": 47,
+      "after_count": 39,
       "before_sha256": "e093f54677008863a9c9a999391c68bbebe7f1b11799d6d2f18f3be3b8a31fa2",
-      "after_sha256": "c56b1cd74b0473e9dce59248a75aa4d2666b5f218a0fab6ae2c9cf0d6d8cde37"
+      "after_sha256": "a344a203adf99b94ceefd87517bf248afecffaab8a722d6f56fb2a90a059ff20"
     },
     "src/Finance/Routes/Extensions.php": {
       "reason": "Approved add-on coupon/campaign scope; replace independent selector sends with the existing checkout selector renderer.",
@@ -28,11 +43,11 @@
       "after_sha256": "bedd6c8770ff492719e0ea2c6d47a4da9783d478ea562a4319eaae4bc26b7aba"
     },
     "src/Finance/Routes/PromotionAdministration.php": {
-      "reason": "Approved promotion hub, field editing, preview, state and filtered report routes; private operator responses through existing conversation/send contract.",
+      "reason": "Approved staged promotion editor with reusable navigation and guarded original coupon creator. Guided named financial-report filters share transient renderer and actor/editor CAS; remove raw filter-only send. Specific retry guidance for invalid input in approved guided editor.",
       "before_count": 0,
-      "after_count": 4,
+      "after_count": 6,
       "before_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-      "after_sha256": "182b9062820e2dfa6b8354d3fe1b4e4d63f5d9f6a45dc83d9f126c5c5bc75a7b"
+      "after_sha256": "41e4c3d82d9dc9324649b62e9916c2f44389f23dbf6024f5f513baf85534c602"
     },
     "src/Plans/Intervals.php": {
       "reason": "Owner-approved truthful duplicate-scope error; preserve other notices, keyboard, mode and write/uniqueness behavior.",
@@ -47,6 +62,69 @@
       "after_count": 3,
       "before_sha256": "a92ee1fb9a7780bee3cc36fa051b449af54aec555c4f3c7cf3301d01cc6a1700",
       "after_sha256": "a4bc40d51a61ed2df8230d0217c47234fce61578132c516207cc935099c8bd6c"
+    },
+    "src/Customers/MarketingRoutes.php": {
+      "reason": "Owner-approved customer notification preference controls and authenticated private callback adapter; only current actor, never changes service eligibility.",
+      "before_count": 0,
+      "after_count": 2,
+      "before_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "after_sha256": "bf3c59e9931a301e4d8af73503674c5b4b21478f172716bf5339a995c84b704f"
+    },
+    "src/Finance/Routes/ManualCheckout.php": {
+      "reason": "Owner-approved exact cancelled selector convergence and truthful repeated stale cancellation feedback; no financial effect. Owner-approved wallet recharge stale-quote feedback and explicit reselection, including manual crypto.",
+      "before_count": 12,
+      "after_count": 16,
+      "before_sha256": "6c3ad0d44df603071987dc01fcb2325801ea0112627496a9c70e070dfd5988f5",
+      "after_sha256": "df8158777a2b20ba65d4993443c8f9c9b9e70a8b8d435f5b02a7553539dd9ecc"
+    },
+    "src/Broadcast/HistoryCleanupRoutes.php": {
+      "reason": "Owner-approved Smart/Deep cleanup management, date/single-dispatch preview, explicit confirmation and durable request status; private admin-only adapter, no external customer effect. R1: optional exact acknowledged content message reply target on shared private emission; ordinary cleanup retains null reply.",
+      "before_count": 0,
+      "after_count": 1,
+      "before_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "after_sha256": "8d6ba58d0a3eac7483e07455b2a3333c1998b86a41017a28611695da662fa283"
+    },
+    "src/Jobs/BroadcastSend.php": {
+      "reason": "Delegate exact existing content transport to shared content helper; retain recipient claim, ACK, tracking, retry and durable queue ownership.",
+      "before_count": 1,
+      "after_count": 0,
+      "before_sha256": "58db7e0f40e4b01a8053026a0914173c08028ca9c32c463ab6d7c7e2a625e2f3",
+      "after_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "src/Finance/Routes/DiscountAdministration.php": {
+      "reason": "Approved staged promotion editor with reusable navigation and guarded original coupon creator.",
+      "before_count": 79,
+      "after_count": 80,
+      "before_sha256": "8e07457a37a0ab847d8dc02925654c1daea676b8022a82faeee081a384c757f1",
+      "after_sha256": "1b75ab8a25975724236eb16fcb8d43287ecd330cc2afd742ee48b5c1766e6050"
+    },
+    "src/Purchase/Catalogue.php": {
+      "reason": "Approved public catalogue description on definite eligible offers; existing owned message navigation retained.",
+      "before_count": 16,
+      "after_count": 16,
+      "before_sha256": "521907425c2f71e804b16d258f86c953dd62c7440e630a69848f7ec7b20a8804",
+      "after_sha256": "e55cb8a59d93f6219e9251e0c1e0382b12193649d58f1c50786989089fed12a4"
+    },
+    "src/Finance/Routes/WalletGift.php": {
+      "reason": "Owner-approved authenticated direct gift redemption failure/retry feedback, after local outcome; successful credit notice uses existing durable outbox.",
+      "before_count": 0,
+      "before_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "after_count": 2,
+      "after_sha256": "96b42750b508727a9dac364affa6835aa6f43c45e4b47c1b114b6d101974ee31"
+    },
+    "src/Broadcast/AutomationRoutes.php": {
+      "reason": "F1-F4: actor-only exact content preview, revision-bound approval and resumable editor, future-only reviewed changes and independent discard/stop.",
+      "before_count": 0,
+      "after_count": 2,
+      "before_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "after_sha256": "426edcf09aad78022958649d8e6e334fcb50039636a31858e36057f50c2903df"
+    },
+    "src/Broadcast/Content.php": {
+      "reason": "Reuse exact original text/media/forward transport for dispatch and operator-only preview. Preview has no recipient keyboard, tracking or dispatch evidence.",
+      "before_count": 0,
+      "after_count": 1,
+      "before_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "after_sha256": "b5ae7d46e5db34a1b4763bfc6c71fc53f0f39b7f84327e9dc8915d6d93824a7d"
     }
   }
 }

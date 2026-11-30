@@ -6,12 +6,13 @@ The fresh-install schema remains the single source of table definitions.
 """
 from pathlib import Path
 import re
+import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def statements() -> list[str]:
-    source = (ROOT / "database/current-schema.sql").read_text()
+    source = subprocess.check_output(["git", "show", "a29efb2fecf6d5f46ad9b3d79996cab94e0478e1:database/current-schema.sql"], cwd=ROOT, text=True)
     def table(name: str) -> str:
         m = re.search(r"^CREATE TABLE `" + re.escape(name) + r"` \(\n.*?^\) ENGINE=.*?;", source, re.M | re.S)
         if not m:

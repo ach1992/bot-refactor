@@ -92,6 +92,18 @@ require $argv[1].'/src/Finance/GatewayReturn.php';
 require_once $argv[1].'/src/Finance/GatewayReview.php';
 try {
     $id=(int)($c['id']??0);$owner=(int)($c['owner']??1001);
+    if ($c['op']==='wallet_bonus_draft') {
+        require_once $argv[1].'/src/Finance/WalletPromotions.php';
+        $db->begin_transaction();
+        $p=achbotCheckoutPayLocked($db,$id,$owner);
+        $f=achbotWalletPromotionChooseLocked($db,$owner,(int)$p['price'],time());
+        if ($f===null) throw new RuntimeException('fixture_missing_bonus');
+        $q=achbotProviderStatement($db,'UPDATE pays SET checkout_draft_context=? WHERE id=?','si',[
+            json_encode(['version'=>1,'topup_prompt'=>101,'wallet_bonus'=>$f],JSON_THROW_ON_ERROR),$id]);$q->close();
+        $db->commit();
+        echo json_encode(['ok'=>true,'result'=>$f],JSON_THROW_ON_ERROR);
+        exit;
+    }
     if ($c['op']==='discount_draft') {
         require_once $argv[1].'/src/Finance/CheckoutAdmission.php';
         require_once $argv[1].'/src/Finance/Discounts.php';
@@ -117,6 +129,11 @@ try {
         'expire'=>achbotPayUxExpireInvoice($db,$id,(int)$c['clock']),
         'review'=>achbotGatewayReviewCommit($db,(int)($c['actor']??9001),(int)$c['attempt'],$c['decision'],9001),
         'outcome'=>achbotCheckoutReceiptOutcome($db,$id),
+        'status_projection'=>(static function() use ($db,$id) {
+            require_once $GLOBALS['argv'][1].'/src/Finance/PaymentMessages.php';
+            [$pay,$attempt]=achbotPayUxProjectionSource($db,$id);
+            return achbotPayUxProjection($db,$pay,$attempt,'status');
+        })(),
         'report'=>(static function() use ($db,$c) {
             require_once $GLOBALS['argv'][1].'/src/Finance/FollowupOutbox.php';
             $status=achbotFollowupDispatchOne($db,(int)$c['report']);
@@ -657,6 +674,70 @@ $id=achbotServiceIssueLocked($db,1001,'fixture',$argv[4],$q);$db->commit();echo 
                     assert journal(pid)=='released\t1'
                     sql('UPDATE server_info SET active=1 WHERE id=2')
                     checks.append(mode+':discount_hosted_'+label+'_original_replay')
+            # Recharge rewards use the same actual browser, loopback merchant
+            # and verified original settlement for every registered hosted method.
+            for mode in ('strict','off'):
+                rule=mode+'-wallet-bonus'
+                sql(f"INSERT INTO discounts(hash_id,rule_mode,title,rule_config,type,amount,expire_date,expire_count,can_use,is_active,starts_at) VALUES ('{rule}','topup','Fixture','{{}}','percent',25,0,-1,-1,1,0)")
+                for method,flag in [('nextpay','nextpay'),('zarinpal','zarinpal'),('nowpayments','nowpayment')]:
+                    name=mode+'-bonus-'+method;pid=seed(name,price=200)
+                    f=result(mode,'wallet_bonus_draft',id=pid)
+                    assert (f['principal'],f['bonus'])==(200,50),f
+                    ref=name+'-ref';child=ref+'-child'
+                    if method=='nextpay':
+                        responses['/next/issue']=(200,dict(code=-1,trans_id=ref))
+                        responses['/next/verify']=(200,dict(code=0))
+                    elif method=='zarinpal':
+                        responses['/soap/issue']=(200,dict(Status=100,Authority=ref))
+                        responses['/soap/verify']=(200,dict(Status=100,RefID=123))
+                    else:
+                        responses['/np/issue']=(200,dict(id=ref,invoice_url='https://nowpayments.io/payment/'+ref))
+                    b=bal();start=len(calls)
+                    assert result(mode,'browser_issue',flag=flag,hash=name)['status']==302
+                    assert len(calls)==start+1 and bal()==b
+                    assert sql(f"SELECT state FROM discount_redemptions WHERE wallet_pay_id={pid}")=='held'
+                    body=result(mode,'status_projection',id=pid)[0]
+                    assert all(v in body for v in ('200','50','250')),body
+                    if method=='nowpayments':
+                        assert '2 USD' in body,body
+                    else:
+                        assert 'مبلغ قابل پرداخت: 200 تومان' in body,body
+                    # Disable the rule after original admission; pinned facts survive.
+                    sql(f"UPDATE discounts SET is_active=0 WHERE hash_id='{rule}'")
+                    if method=='nowpayments':
+                        payload=dict(payment_id=child,invoice_id=ref,order_id=name,price_amount='2.0',price_currency='usd',payment_status='finished')
+                        assert result(mode,'ipn',**sign(payload))==200
+                        responses['/np/payment/'+child]=(200,payload)
+                        ref=child
+                    r=verify(mode,pid,method,ref)
+                    assert r['funding']=='wallet_only' and bal()==b+250,r
+                    assert verify(mode,pid,method,ref)['credit']['replayed'] and bal()==b+250
+                    assert sql(f"SELECT CONCAT(r.state,':',w.delta_toman) FROM discount_redemptions r JOIN wallet_entries w ON w.id=r.wallet_entry_id WHERE r.wallet_pay_id={pid}")=='consumed:50'
+                    body=result(mode,'status_projection',id=pid)[0]
+                    assert all(v in body for v in ('200','50','250',f'{b+250:,}')),body
+                    iid=int(sql(f"SELECT id FROM payment_followup_intents WHERE pay_row_id={pid} AND stage='wallet_credit' AND role='customer'"))
+                    notice=result(mode,'report',report=iid)
+                    assert notice['status']=='acknowledged' and len(notice['sends'])==1,notice
+                    assert '250' in notice['sends'][0][0] and '50' in notice['sends'][0][0],notice
+                    sql(f"UPDATE discounts SET is_active=1 WHERE hash_id='{rule}'")
+                    checks.append(mode+':wallet_bonus_hosted_'+method+'_verified_replay')
+                name=mode+'-bonus-late';pid=seed(name,price=200);result(mode,'wallet_bonus_draft',id=pid)
+                ref=name+'-ref';responses['/next/issue']=(200,dict(code=-1,trans_id=ref))
+                b=bal();assert issue(mode,pid,'nextpay',draft_states={})['status']=='issued'
+                clock=int(sql(f"SELECT invoice_expires_at FROM payment_attempts WHERE pay_row_id={pid}"))+1
+                assert result(mode,'expire',id=pid,clock=clock) is True
+                assert sql(f"SELECT state FROM discount_redemptions WHERE wallet_pay_id={pid}")=='released'
+                responses['/next/verify']=(200,dict(code=0))
+                assert verify(mode,pid,'nextpay',ref)['funding']=='wallet_only' and bal()==b+200
+                assert verify(mode,pid,'nextpay',ref)['credit']['replayed'] and bal()==b+200
+                checks.append(mode+':wallet_bonus_hosted_late_principal_only')
+                name=mode+'-bonus-uncertain';pid=seed(name,price=200);result(mode,'wallet_bonus_draft',id=pid)
+                ref=name+'-ref';responses['/next/issue']=(503,dict(code=-1,trans_id=ref));start=len(calls)
+                assert issue(mode,pid,'nextpay',draft_states={})['status']=='issuance_uncertain'
+                assert issue(mode,pid,'nextpay',draft_states={})['status']=='issuance_uncertain'
+                assert len(calls)==start+1 and sql(f"SELECT state FROM discount_redemptions WHERE wallet_pay_id={pid}")=='held'
+                checks.append(mode+':wallet_bonus_hosted_uncertain_retains_claim')
+                sql(f"UPDATE discounts SET is_active=0 WHERE hash_id='{rule}'")
             assert not errors,errors
         finally:server.shutdown();server.server_close();thread.join(timeout=5)
     report=dict(complete=True,cases=len(checks),checks=checks,owned_loopback_requests=len(calls),

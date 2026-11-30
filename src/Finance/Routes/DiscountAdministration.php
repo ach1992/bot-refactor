@@ -9,7 +9,7 @@ require_once __DIR__ . '/../../../messages/loader.php'; // ACHBOT_TEXT_CATALOG
 require_once __DIR__ . '/../../Admin/Access.php';
 require_once __DIR__.'/../../Telegram/Conversation.php';
 require_once __DIR__.'/../../Panel/ProviderStorage.php';
-require_once __DIR__.'/../DiscountUsage.php';
+require_once __DIR__.'/../PromotionRules.php';
 require_once __DIR__.'/../../Services/Funding.php';
 if (!achbotAdminRequestAllowed(is_string($data??null)?$data:null,is_string($text??null)?$text:null,(string)($userInfo['step']??''))) {achbotAdminDeny();return;}
 
@@ -520,7 +520,10 @@ if(isset($update->message->text) && !isset($update->callback_query) && preg_matc
     if (\AchBot\Telegram\Conversation\editorOpeningGeneration($userInfo)===null) {
         sendMessage(achbotMessage('payment.discounts.admin_changed'),null,'HTML');return;
     }
-    $lease=achbotDatabaseLockName($connection,'discount-code:'.strtolower($hashId));
+    if (!preg_match('/\A[A-Za-z0-9_]{1,100}\z/D',$hashId)) {
+        sendMessage(achbotMessage('payment.discounts.admin_changed'),null,'HTML');return;
+    }
+    $lease=achbotDiscountCodeLease($connection,$hashId);
     $acquired=achbotProviderRow($connection,'SELECT GET_LOCK(?,0) AS acquired','s',[$lease]);
     if ((int)($acquired['acquired']??0)!==1) {
         sendMessage(achbotMessage('instance_content.save_unavailable'),null,'HTML');
@@ -544,15 +547,10 @@ if(isset($update->message->text) && !isset($update->callback_query) && preg_matc
                     ($audienceType==='user' && $audienceUserId<=0) ||
                     !achbotDiscountAdminTargetLocked($db,$targetType,$targetId))
                     throw new DomainException('discount_configuration_invalid');
-                if (achbotProviderRow($db,"SELECT id FROM discounts WHERE hash_id=? AND rule_mode='coupon' AND archived_at IS NULL LIMIT 1",'s',[$hashId])) {
-                    $duplicate=true;throw new DomainException('discount_code_exists');
+                try {achbotDiscountInsertCouponLocked($db,$candidate);}
+                catch (DomainException $e) {
+                    $duplicate=$e->getMessage()==='discount_code_exists';throw $e;
                 }
-                $q=achbotProviderStatement($db,'INSERT INTO discounts
-                    (hash_id,type,amount,expire_date,expire_count,used_by,can_use,audience_type,
-                    audience_user_id,target_type,target_id,min_price,max_discount)
-                    VALUES (?,?,?,?,?,NULL,?,?,?,?,?,?,?)','ssiiiisisiii',
-                    [$hashId,$type,$amount,$date,$count,$canUse,$audienceType,$audienceUserId,$targetType,$targetId,$minPrice,$maxDiscount]);
-                $q->close();
             },$update);
     } finally {
         try {$q=achbotProviderStatement($connection,'SELECT RELEASE_LOCK(?)','s',[$lease]);$q->close();}
@@ -614,7 +612,8 @@ function achbotDiscountAdminDetails(mysqli $connection,int $discountId): ?array 
     $hashId = $row['hash_id'];
 
     // ساخت خلاصه برای نمایش
-    $dateText  = $row['expire_date'] != 0 ? jdate("Y/n/j H:i", $row['expire_date']) : \achbotMessage('payment.discount_administration.add_discount_code.text.5e6ee5eaa1');
+    $expiry=$row['ends_at']===null?(int)$row['expire_date']:((int)$row['expire_date']>0?min((int)$row['expire_date'],(int)$row['ends_at']):(int)$row['ends_at']);
+    $dateText  = $expiry != 0 ? jdate("Y/n/j H:i", $expiry) : \achbotMessage('payment.discount_administration.add_discount_code.text.5e6ee5eaa1');
     $countText = $row['expire_count'] != -1 ? $row['expire_count'] : \achbotMessage('payment.discount_administration.add_discount_code.text.5e6ee5eaa1');
     $canUse    = $row['can_use'];
     $canUseText = $canUse != -1 ? $canUse : \achbotMessage('payment.discount_administration.add_discount_code.text.5e6ee5eaa1');
@@ -723,23 +722,7 @@ function achbotDiscountAdminDetails(mysqli $connection,int $discountId): ?array 
 
     $keys = [
         'inline_keyboard' => [
-            [
-                ['text' => \achbotMessage('payment.discount_administration.add_discount_code.button.6928c28094'),    'callback_data' => "editD_{$discountId}_amount"],
-                ['text' => \achbotMessage('payment.discount_administration.add_discount_code.button.500a41c19c'),    'callback_data' => "editD_{$discountId}_expire"],
-            ],
-            [
-                ['text' => \achbotMessage('payment.discount_administration.add_discount_code.button.2a9c76274d'),       'callback_data' => "editD_{$discountId}_count"],
-                ['text' => \achbotMessage('payment.discount_administration.add_discount_code.button.aa2cf0b48b'), 'callback_data' => "editD_{$discountId}_canuse"],
-            ],
-            [
-                ['text' => \achbotMessage('payment.discount_administration.add_discount_code.button.de8e46e3ed'),   'callback_data' => "editD_{$discountId}_audience"],
-                ['text' => \achbotMessage('payment.discount_administration.add_discount_code.button.81302c92dd'),      'callback_data' => "editD_{$discountId}_target"],
-            ],
-            [
-                ['text' => \achbotMessage('payment.discount_administration.add_discount_code.button.c74b84ea09'),     'callback_data' => "editD_{$discountId}_minprice"],
-                ['text' => \achbotMessage('payment.discount_administration.add_discount_code.button.39009afb83'),      'callback_data' => "editD_{$discountId}_maxdiscount"],
-            ],
-            [['text'=>achbotMessage('payment.promotions.advanced'),'callback_data'=>'promoEdit_coupon_'.$discountId]],
+            [['text'=>achbotMessage('payment.promotions.coupon_edit'),'callback_data'=>'promoEdit_coupon_'.$discountId]],
             [
                 ['text' => \achbotMessage('payment.discount_administration.add_discount_code.button.e6eabe4b9d'), 'callback_data' => "editDGrantUser{$discountId}"],
             ],
@@ -1365,7 +1348,7 @@ if(preg_match('/^toggleDiscount(\d+)_([01])_([a-f0-9]{16})$/D',$data,$m) && achb
         if (!achbotAdminCanLocked($connection,$actor,(int)$admin,'operations')) throw new DomainException('discount_editor_role_changed');
         $rule=achbotProviderRow($connection,"SELECT * FROM discounts WHERE id=? AND rule_mode='coupon' AND archived_at IS NULL FOR UPDATE",'i',[$id]);
         if (!$rule || (int)$rule['is_active']!==$expected || !hash_equals($rule['admin_state_token'],$revision) ||
-            (!$expected && achbotDiscountTerms($rule)===null)) throw new DomainException('discount_editor_target_changed');
+            (!$expected && achbotPromotionTerms($rule,time())===null)) throw new DomainException('discount_editor_target_changed');
         $q=achbotProviderStatement($connection,'UPDATE discounts SET is_active=?,admin_state_token=? WHERE id=?','isi',[1-$expected,bin2hex(random_bytes(8)),$id]);$q->close();
         if (!$connection->commit()) throw new RuntimeException('discount_admin_commit');
         $begun=false;

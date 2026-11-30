@@ -34,14 +34,20 @@ function achbotCreditInvoiceFingerprint(array $pay,array $attempt): string {
     // submitted receipt_file_id), merchant reference and exact quote.
     // A later authenticated child does not change the issued invoice.
     unset($attempt['payment_id']);
-    return hash('sha256',json_encode([
+    $facts=[
         $payId,(int)$pay['user_id'],(string)$pay['hash_id'],(int)$pay['price'],
         achbotPaymentEvidenceQuoteFingerprint($attempt),
         hash('sha256',(string)($attempt['evidence_profile']??'')),
         hash('sha256',(string)($attempt['wallet_merchant_profile']??'')),
         (string)($attempt['minimum_settlement_amount']??'0'),
         (int)($attempt['service_operation_id']??0),
-    ],JSON_THROW_ON_ERROR));
+    ];
+    if ($pay['type']==='INCREASE_WALLET') {
+        require_once __DIR__.'/WalletPromotions.php';
+        $bonus=achbotWalletTopupDraftFact($pay);
+        if ($bonus!==null) $facts[]=$bonus;
+    }
+    return hash('sha256',json_encode($facts,JSON_THROW_ON_ERROR));
 }
 
 /** Owner -> pays -> attempt, in the caller's existing SQL transaction. */

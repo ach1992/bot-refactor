@@ -58,7 +58,7 @@ function achbotDiscountApplyCode(mysqli $db,int $id,string $code,int $actor,arra
         if ($pay && ($expectedHash===null || hash_equals($pay['hash_id'],$expectedHash))) {
             try {$view=achbotCheckoutDraftViewLocked($db,$pay,$actor,$states);}
             catch (DomainException $e) {$view=null;}
-            if ($view!==null && achbotPromotionCouponBase($view['context'],(int)$pay['price'])>0 && empty($view['context']['discount_applied'])) {
+            if ($view!==null && empty($view['context']['discount_applied'])) {
                 // Resolve all non-archived matches before checking eligibility.
                 // Ambiguous historical names never pick a rule based on status.
                 // Do not lock every row through an unindexed code scan.
@@ -105,11 +105,15 @@ function achbotDiscountApplyLocked(mysqli $db,array $pay,array $view,array $disc
     $campaign=$view['context']['campaign']??null;
     if ($campaign!==null && !achbotPromotionCanStack($campaign,$terms))
         return $result+['reason'=>'discount_campaign_incompatible'];
-    $q=$view['quote'];$q['price']=$price;
+    $q=array_replace($view['quote'],achbotPromotionOriginalQuoteUnits($view['quote']));
+    $q['price']=$price;
     $reason=null;
     $fact=achbotPromotionEvaluateLocked($db,$discount,$actor,$q,$view['plan'],$now,false,$reason);
     if ($fact===null) return $result+['reason'=>$reason,'minimum'=>$terms['min']];
     $value=$fact['saving'];$newPrice=$price-$value;
+    $q['policy']['discounts']=[$fact];
+    try {achbotServiceQuoteRequest(achbotPromotionApplyQuoteUnits($q));}
+    catch (DomainException|InvalidArgumentException $e) {return $result+['reason'=>'discount_not_for_service'];}
     $methods=array_keys(achbotCheckoutPaymentOptionsLocked($db,$actor,$pay['type'],$newPrice));
     if ($newPrice>0 && !$methods) return $result+['reason'=>'discount_no_monetary_method'];
     $facts=[$fact];
@@ -117,12 +121,21 @@ function achbotDiscountApplyLocked(mysqli $db,array $pay,array $view,array $disc
         $view['context']['discounts']=$facts;
         $view=achbotDiscountWriteDraftLocked($db,$pay,$view,$newPrice,$methods);
     } else $view['payment_methods']=$methods;
-    return ['success'=>true,'reason'=>'applied','price'=>$newPrice,'view'=>$view,'discount_value'=>$value];
+    return ['success'=>true,'reason'=>'applied','price'=>$newPrice,'view'=>$view,'discount_value'=>$value,
+        'bonus_days'=>($fact['days']??0)-($fact['base_days']??0),
+        'bonus_volume'=>($fact['volume']??0)-($fact['base_volume']??0)];
 }
 
 /** Unadmitted quote replacement rotates its payment reference: old payment
  * callbacks/hosted links cannot silently authorize the changed amount. */
 function achbotDiscountWriteDraftLocked(mysqli $db,array $pay,array $view,int $price,array $methods): array {
+    // Restore the original purchased units before applying the current
+    // rules. Replacing/removing a coupon must not retain its old gift.
+    $quote=array_replace($view['quote'],achbotPromotionOriginalQuoteUnits($view['quote']));
+    $quote['price']=$price;
+    if (isset($view['context']['discounts'])) $quote['policy']['discounts']=$view['context']['discounts'];
+    else unset($quote['policy']['discounts']);
+    $quote=achbotServiceQuoteRequest(achbotPromotionApplyQuoteUnits($quote));
     $context=achbotServiceJson($view['context']);
     $hash=bin2hex(random_bytes(16));
     $q=achbotProviderStatement($db,'UPDATE pays SET price=?,checkout_draft_context=?,hash_id=?
@@ -130,9 +143,9 @@ function achbotDiscountWriteDraftLocked(mysqli $db,array $pay,array $view,int $p
     $n=$q->affected_rows;$q->close();
     if ($n!==1) throw new RuntimeException('discount_draft_write');
     $pay['price']=$price;$pay['checkout_draft_context']=$context;$pay['hash_id']=$hash;
-    $view['pay']=$pay;$view['quote']['price']=$price;$view['payment_methods']=$methods;
-    if (isset($view['context']['discounts'])) $view['quote']['policy']['discounts']=$view['context']['discounts'];
-    else unset($view['quote']['policy']['discounts']);
+    $view['pay']=$pay;$view['quote']=$quote;$view['payment_methods']=$methods;
+    $view['quote']['policy']['checkout']['hash']=$hash;
+    $view['quote']['policy']['checkout']['fingerprint']=achbotCheckoutDraftFingerprint($pay);
     return $view;
 }
 
@@ -326,7 +339,7 @@ function getDiscountCodeKeys($page = 1,bool $archived=false){
 
     // دکمه افزودن + برگشت
     if (!$archived) $keys[] = [
-        ['text'=>\achbotMessage('payment.discounts.get_discount_code_keys.button.87e5644bfa'), 'callback_data'=>"addDiscountCode"]
+        ['text'=>\achbotMessage('payment.discounts.get_discount_code_keys.button.87e5644bfa'), 'callback_data'=>"promoEdit_coupon_0"]
     ];
     if (!$archived) $keys[]=[['text'=>achbotMessage('payment.discounts.admin_archived'),
         'callback_data'=>'discount_codes_archived']];

@@ -35,6 +35,7 @@ NATIVE_TESTS = (
     ("current_payment_readiness", "test_post_v9_payment_readiness.py"),
     ("current_sales_discount", "test_current_sales_discount.py"),
     ("current_promotion_commerce", "test_current_promotion_commerce.py"),
+    ("current_wallet_promotions", "test_current_wallet_promotions.py"),
     ("current_audience_promotions", "test_current_audience_promotions.py"),
     ("current_customer_routes", "test_current_customer_routes.py"),
     ("current_support", "test_current_support.py"),
@@ -67,6 +68,8 @@ NATIVE_TESTS = (
     ("api_staff_permissions", "test_post_v9_api_staff_digest.py"),
     ("browser_feedback", "test_post_v9_browser_feedback.py"),
     ("broadcast_delivery", "test_post_v9_broadcast_delivery.py"),
+    ("broadcast_history_cleanup", "test_broadcast_history_cleanup.py"),
+    ("broadcast_automation", "test_broadcast_automation.py"),
 )
 
 OTHER_TESTS = (
@@ -297,6 +300,11 @@ REQUIRED_CURRENT_CASES = {
         "typed_gift_lost_receipt_ack_recovery",
     ),
     "wallet_first_hosted": (
+        "wallet_bonus_hosted_nextpay_verified_replay",
+        "wallet_bonus_hosted_zarinpal_verified_replay",
+        "wallet_bonus_hosted_nowpayments_verified_replay",
+        "wallet_bonus_hosted_late_principal_only",
+        "wallet_bonus_hosted_uncertain_retains_claim",
         'discount_hosted_nextpay_funded_original_replay',
         'discount_hosted_zarinpal_funded_original_replay',
         'discount_hosted_nowpayments_funded_original_replay',
@@ -340,10 +348,32 @@ REQUIRED_CURRENT_CASES = {
 
 # These suites expose single-scenario evidence rather than strict/off pairs.
 REQUIRED_SCENARIOS = {
+    "current_wallet_promotions": (
+        "all registered manual methods preserve nominal reward and original replay",
+        "pending and recovered reward status, one truthful credit notice before or after recovery",
+        "rate limited reward notice refreshes, unknown original never replays, recovery is separate",
+        "direct gift, no fictitious payment/service, replay allowance and outbox",
+        "top-up preview, exact admission, original receipt, principal+bonus and replay",
+        "separate paid and promotional reporting",
+        "stale quote denial and admitted policy immutability",
+        "expired invoice releases allowance, late verified principal only",
+        "principal survives overflow, fungible transfer, exact pending recovery",
+        "unknown prompt does not arm redemption",
+        "concurrent final gift allowance",
+        "gift guided draft, save/resume, preview, activate, pause, resume, end, archive",
+        "top-up guided preview and activation",
+        "guided audience cap priority and limits, pause preserves held invoice, archive preserves report",
+        "invalid gift retry, coupon separation, overflow preserves allowance and back cancels",
+        "wallet specific report filters, truthful labels and safe unused draft discard",
+    ),
     "current_promotion_commerce": (
         "actual_admin_group_builder_nested_conditions_and_permissions",
         "actual_admin_campaign_draft_preview_explicit_enable_and_stale_editor",
+        "catalogue_shared_eligible_projection_conditional_and_public_copy_without_holds",
         "actual_checkout_stacked_coupon_campaign_one_funding_and_report",
+        "coupon_unit_grants_independent_base_replace_remove_funding_and_report",
+        "compatible_unit_coupon_on_zero_commercial_quote_no_debit",
+        "cancelled_custom_draft_exact_cleanup_unknown_ack_and_truthful_replay",
         "campaign_last_slot_concurrent_hold_and_pause_preserves_issued",
         "campaign_priority_schedule_capacity_scope_and_no_silent_reprice",
         "campaign_full_saving_zero_money_commercial_order",
@@ -458,6 +488,16 @@ REQUIRED_SCENARIOS = {
         "independent_payment_fields_repeatable-read",
     ),
 
+    "broadcast_history_cleanup": (
+        "smart_compaction_snapshot_exact_scope_and_restart_safe_preserved_management",
+        "deep_compaction_preserves_report_and_unknown_exact_action_rejection",
+        "cutoff_excludes_active_inflight_conflicting_and_newer_jobs",
+        "private_telegram_preview_confirmation_and_cancelled_cohort_preservation",
+        "cutoff_editor_validates_date_and_preserves_generation",
+        "legacy_acknowledgement_kept_without_invented_denominator",
+        "permission_revocation_stops_remaining_deletion_and_owner_reconfirms",
+        "delete_and_progress_atomic_failure_recovery_no_financial_mutation",
+    ),
     "broadcast_delivery": (
         "broadcast_edit_stale_or_replayed_generation_never_queues",
         "broadcast_edit_job_content_and_editor_commit_or_rollback_together",
@@ -469,6 +509,11 @@ REQUIRED_SCENARIOS = {
         "broadcast_original_media_forward_and_cancelled_draft_preserved",
         "broadcast_named_group_editor_generation_and_preview",
         "broadcast_named_group_revision_frozen_identity_and_current_moderation",
+        "broadcast_shared_command_actor_content_job_bound_approval",
+        "broadcast_marketing_consent_exact_actor_cas_purpose_and_dispatch_recheck",
+        "broadcast_marketing_default_on_scoped_restore_provenance_and_fresh_optout",
+        "broadcast_service_notice_independent_of_marketing_preference",
+        "broadcast_marketing_text_includes_optout_control",
         "broadcast_confirmation_authority_revoked_before_dispatch",
         "killed_after_outbound_before_ack_never_replays_recipient",
         "actual_html_text_and_raw_history_unchanged",
@@ -481,10 +526,14 @@ REQUIRED_SCENARIOS = {
         "recipient_exception_does_not_interrupt_other_recipients",
         "recipient_malformed_ack_does_not_interrupt_other_recipients",
         "recipient_malformed_id_does_not_interrupt_other_recipients",
+        "recipient_wrong_recipient_ack_does_not_interrupt_other_recipients",
         "admin_notice_exception_cannot_stop_or_reopen_dispatch",
         "cancellation_during_dispatch_preserves_claim_and_no_completion",
-        "rate_limit_checkpoint_survives_ticks_and_resumes_fifo_without_replay",
-        "explicit_rate_limit_without_wait_yields_one_tick_not_entire_job",
+        "rate_limit_checkpoint_survives_ticks_and_retries_exact_recipient",
+        "explicit_rate_limit_without_wait_yields_one_tick_and_retries",
+        "frozen_broadcast_truthful_ack_and_rejection_counts",
+        "frozen_cancel_preserves_ack_and_classifies_unsent_recipients",
+        "deferred_recipient_moderation_rechecked_before_retry",
         "ack_write_failure_isolated_strict",
         "database_claim_failure_recovers_without_unclaimed_send_strict",
         "failed_ack_count_cannot_report_zero_or_replay_strict",
@@ -711,6 +760,9 @@ REQUIRED_SCENARIOS = {
         'boundary:malformed-type',
         "actual_sales_keyboard_net_completed_value_wallet_origin_and_original_windows",
         "actual_payment_reports_preserve_incoming_receipts",
+        "receipt_and_user_history_count_legacy_current_success_decline_once",
+        "customer_inventory_and_wallet_stats_exclude_staff_not_early_customer_ids",
+        "purchase_quantities_and_renewal_audits_exclude_noncommercial_and_addon_rows",
         "actual_custom_date_sales_and_receipt_count_are_distinct",
         "actual_scheduled_sales_report_uses_same_completed_value",
         "actual_discount_buyer_inverse_matches_completed_history_and_no_ineligible_consumption",
@@ -773,6 +825,10 @@ def validate_proof(name: str, raw: str) -> dict:
         for case in REQUIRED_SCENARIOS[name]:
             if case not in reported:
                 raise ValueError(f"{name}: missing {case}")
+    if name == "wallet_first_fresh_schema" and "promotion_populated_migration_dump_restore_exact" not in proof.get("checks", []):
+        raise ValueError("Missing populated migration restore proof")
+    if name == "wallet_first_fresh_schema" and "installed_rc1_preference_addition_preserves_customer_choice_and_wallet" not in proof.get("checks", []):
+        raise ValueError(f"{name}: missing RC1 preference delta rehearsal")
     if name == "wallet_first_fresh_schema" and "promotion_additive_upgrade_preserves_original_broadcast_and_coupon_evidence" not in proof.get("checks", []):
         raise ValueError(f"{name}: missing promotion additive upgrade rehearsal")
     if name == "wallet_first_fresh_schema" and "discount_additive_upgrade_preserves_legacy_rows_and_drafts" not in proof.get("checks", []):

@@ -28,6 +28,9 @@ if (preg_match('/\A(dsc|dsr)_([A-Za-z0-9_-]{1,50})\z/D',(string)$data,$match)) {
     $id=(int)$pay['id'];
     $handled=achbotPayUxWithLease($connection,$id,static function() use (
         $connection,$id,$actor,$message,$match,$botState,$botUrl,$update,$userInfo,$cancelKey): bool {
+        if (achbotPayUxCancelledDraftCallback($connection,$id,$actor,$message,$match[2],$update)) {
+            alert(achbotMessage('payment.checkout.draft_cancelled'),true);return true;
+        }
         $view=achbotCheckoutDraftView($connection,$id,$actor,$botState);
         if ($view===null) {
             // A browser may have admitted the exact current quote before
@@ -41,8 +44,7 @@ if (preg_match('/\A(dsc|dsr)_([A-Za-z0-9_-]{1,50})\z/D',(string)$data,$match)) {
             }
             return false;
         }
-        if ($view['pay']['hash_id']!==$match[2] ||
-            achbotPromotionCouponBase($view['context'],(int)$view['pay']['price'])<=0) return false;
+        if ($view['pay']['hash_id']!==$match[2]) return false;
         $ref=achbotPayUxSelectorRef($connection,$id,$actor,$message,$update);
         if (!$ref) return false;
         if ($match[1]==='dsr') {
@@ -85,7 +87,9 @@ if (preg_match('/\AdiscountCheckout_([1-9][0-9]*)\z/D',(string)($userInfo['step'
         $unit=achbotMessage('labels.currency_toman_suffix');
         $discountText=$result['success']?number_format($result['discount_value']).$unit:'';
         $notice=match($reason) {
-            'applied'=>strtr(achbotMessage('legacy_messages.valid_discount_code'),['AMOUNT'=>$discountText]),
+            'applied'=>($result['bonus_days']>0 || $result['bonus_volume']>0)?
+                achbotMessage('payment.discounts.benefit_code_applied'):
+                strtr(achbotMessage('legacy_messages.valid_discount_code'),['AMOUNT'=>$discountText]),
             'discount_not_found'=>achbotMessage('legacy_messages.discount_not_found'),
             'discount_not_for_user'=>achbotMessage('legacy_messages.discount_not_for_user'),
             'discount_not_for_service'=>achbotMessage('legacy_messages.discount_not_for_service'),

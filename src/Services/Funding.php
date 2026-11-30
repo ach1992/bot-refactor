@@ -35,8 +35,8 @@ function achbotServiceQuoteRequest(array $r): array {
             $q['days']===0 || $q['volume']===0 || ($variant==='custom' && $q['quantity']!==1))) ||
         ($kind==='RENEW' && ($q['plan_id']===0 || $q['days']===0 ||
             $q['order_id']===0)) ||
-        ($kind==='ADD_VOLUME' && ($q['order_id']===0 || $q['days']!==0 || $q['volume']===0)) ||
-        ($kind==='ADD_TIME' && ($q['order_id']===0 || $q['days']===0 || $q['volume']!==0)))
+        ($kind==='ADD_VOLUME' && ($q['order_id']===0 || $q['volume']===0)) ||
+        ($kind==='ADD_TIME' && ($q['order_id']===0 || $q['days']===0)))
         throw new InvalidArgumentException('service_quote_dimensions');
     $q['remark']=$r['remark']??'';
     $q['uuid']=$r['uuid']??'';
@@ -51,6 +51,14 @@ function achbotServiceQuoteRequest(array $r): array {
     // policy inputs here. Never reprice from the mutable menu during funding.
     $q['policy']=$r['policy']??[];
     if (!is_array($q['policy'])) throw new InvalidArgumentException('service_quote_policy');
+    if (in_array($kind,['ADD_TIME','ADD_VOLUME'],true) && $q['days']>0 && $q['volume']>0) {
+        require_once __DIR__.'/../Finance/PromotionRules.php';
+        $original=achbotPromotionOriginalQuoteUnits($q);
+        if (($kind==='ADD_TIME' && ($original['volume']!==0 || $original['days']<=0)) ||
+            ($kind==='ADD_VOLUME' && ($original['days']!==0 || $original['volume']<=0)))
+            throw new InvalidArgumentException('service_quote_dimensions');
+        achbotPromotionRequireCrossAddon($q,$q);
+    }
     return $q;
 }
 
@@ -92,16 +100,11 @@ function achbotServiceLocalTargetLocked(mysqli $db,int $userId,array $q,bool $is
             throw new DomainException('service_plan_target_changed');
         // Only at quote creation compare standard plan units. Afterwards use
         // the pinned units even when the commercial plan is repriced.
-        $campaign=$q['policy']['campaign']??null;
-        if ($campaign!==null) {
-            require_once __DIR__.'/../Finance/PromotionRules.php';
-            $campaign=achbotPromotionCampaignFact($campaign);
-            if ($q['days']!==$campaign['days'] || $q['volume']!==$campaign['volume'])
-                throw new DomainException('promotion_effective_units_changed');
-        }
+        require_once __DIR__.'/../Finance/PromotionRules.php';
+        $original=achbotPromotionOriginalQuoteUnits($q);
         if ($issuing && (($buy && $q['variant']==='standard') || $q['kind']==='RENEW') &&
-            ((float)$p['days']!==(float)($campaign['base_days']??$q['days']) ||
-             (float)$p['volume']!==(float)($campaign['base_volume']??$q['volume'])))
+            ((float)$p['days']!==(float)$original['days'] ||
+             (float)$p['volume']!==(float)$original['volume']))
             throw new DomainException('service_plan_units_changed');
     }
     // The source-owned adapter validates its supported operation, physical

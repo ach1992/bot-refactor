@@ -10,8 +10,15 @@ require_once __DIR__.'/../Admin/Access.php';
 require_once __DIR__.'/../Telegram/Presentation.php';
 require_once __DIR__.'/../Telegram/Conversation.php';
 require_once __DIR__.'/Storage.php';
+require_once __DIR__.'/HistoryCleanupRoutes.php';
+require_once __DIR__.'/AutomationRoutes.php';
+require_once __DIR__.'/PreferenceRoutes.php';
 if (!achbotAdminRequestAllowed(is_string($data??null)?$data:null,is_string($text??null)?$text:null,(string)($userInfo['step']??''))) {achbotAdminDeny();return;}
 
+
+if (achbotBroadcastPreferenceHandle($connection,(int)$from_id,(int)$admin,$update)) return;
+if (achbotBroadcastCleanupHandle($connection,(int)$from_id,(int)$admin,$userInfo,$update)) return;
+if (achbotAutomationHandle($connection,(int)$from_id,(int)$admin,$userInfo,$update)) return;
 
 // BEGIN send to all
 if($data == 'message2All' && ($from_id == $admin || $userInfo['isAdmin'] == true)){
@@ -28,30 +35,25 @@ if($data == 'message2All' && ($from_id == $admin || $userInfo['isAdmin'] == true
         $group  = $sendInfo['target_group'] ?? 'all';
         $type   = $sendInfo['type'] ?? 'text';
         $title  = $sendInfo['title'] ?? '';
-        $offset = (int)($sendInfo['offset'] ?? 0);
-			
-		$usersCount = achbotBroadcastJobCount($connection,$sendInfo);
+        $report=achbotBroadcastOutcomeCounts($connection,$jobId);
+
 		$kind = ($type === 'forwardall') ? \achbotMessage('broadcast.routes.message2_all.text.e92414445c') : \achbotMessage('broadcast.routes.message2_all.text.a8b7952c88');
         $titleLine = $title ? \achbotMessage('broadcast.routes.message2_all.text.b00aae4551', ['title' => $title]) : "";
 
-        $sentCount=achbotBroadcastAckCount($connection,$jobId);
-        $left=achbotBroadcastJobCount($connection,$sendInfo,$offset);
-
-		$lastUserIdProcessed = $offset;
-
-		$statusText =
-			\achbotMessage('broadcast.routes.message2_all.status_text.0f1b386506', ['kind' => $kind]).
-			$titleLine.
-			\achbotMessage('broadcast.routes.message2_all.text.a22c91864d').achbotBroadcastJobLabel($sendInfo)."\n".
-			\achbotMessage('broadcast.routes.message2_all.text.d9e95941c1', ['usersCount' => $usersCount]).
-			\achbotMessage('broadcast.routes.message2_all.text.e082dd3b03', ['sentCount' => $sentCount]).
-			\achbotMessage('broadcast.routes.message2_all.text.6a89c76a24', ['left' => $left]).
-			\achbotMessage('broadcast.routes.message2_all.text.c57348613a', ['lastUserIdProcessed' => $lastUserIdProcessed]);
+        $statusText =
+            achbotMessage('broadcast.routes.message2_all.status_text.0f1b386506',['kind'=>$kind]).
+            $titleLine.
+            achbotMessage('broadcast.routes.message2_all.text.a22c91864d').achbotBroadcastJobLabel($sendInfo)."\n\n".
+            achbotBroadcastOutcomeText($report);
 	
 
         sendMessage(htmlspecialchars($statusText,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'), json_encode([
             'inline_keyboard' => [
                 [['text'=>\achbotMessage('broadcast.routes.message2_all.button.bf542d764e'), 'callback_data'=>"cancelBroadcast".$jobId]],
+                [['text'=>achbotMessage('broadcast.auto.new_send'),'callback_data'=>'broadcastStart']],
+                [['text'=>achbotMessage('broadcast.auto.rules'),'callback_data'=>'broadcastAutoList_0']],
+                [['text'=>achbotMessage('broadcast.preference.menu'),'callback_data'=>'broadcastMarketing']],
+                [['text'=>achbotMessage('broadcast.auto.drafts'),'callback_data'=>'broadcastAutoDrafts_0']],
                 [['text'=>\achbotMessage('broadcast.routes.message2_all.button.0bb9320093'), 'callback_data'=>"broadcastHistory_0"]],
                 [['text'=>\achbotMessage('legacy_buttons.start_bot'), 'callback_data'=>"mainMenu"]],
             ]
@@ -60,6 +62,9 @@ if($data == 'message2All' && ($from_id == $admin || $userInfo['isAdmin'] == true
         sendMessage(\achbotMessage('broadcast.routes.message2_all.message.3c4afc11a6'), json_encode([
             'inline_keyboard' => [
                 [['text'=>\achbotMessage('broadcast.routes.message2_all.button.7dba3a00f7'), 'callback_data'=>"broadcastStart"]],
+                [['text'=>achbotMessage('broadcast.auto.rules'),'callback_data'=>'broadcastAutoList_0']],
+                [['text'=>achbotMessage('broadcast.preference.menu'),'callback_data'=>'broadcastMarketing']],
+                [['text'=>achbotMessage('broadcast.auto.drafts'),'callback_data'=>'broadcastAutoDrafts_0']],
                 [['text'=>\achbotMessage('broadcast.routes.message2_all.button.0bb9320093'), 'callback_data'=>"broadcastHistory_0"]],
 				[['text'=>\achbotMessage('legacy_buttons.back_button'),'callback_data'=>"mainMenu"]],
             ]
@@ -101,16 +106,6 @@ if (preg_match('/^broadcastSegments_([0-9]+)$/D',(string)$data,$m) &&
     return;
 }
 
-if(preg_match('/^cancelBroadcast(\d+)/', $data, $m) && ($from_id == $admin || $userInfo['isAdmin'] == true)){
-    $id = (int)$m[1];
-
-    $stmt = $connection->prepare("UPDATE `send_list` SET `state` = 4 WHERE `id` = ? AND `state` IN (1,2)");
-    $stmt->bind_param("i", $id);
-    $stmt->execute();
-    $stmt->close();
-    editText($message_id,achbotBroadcastStateText($connection,$id),getMainKeys());
-}
-
 if(preg_match('/^chooseSendGroup_(all|has|none|agents|seg_[1-9][0-9]*)$/D', $data, $match) && ($from_id == $admin || $userInfo['isAdmin'] == true)){
     $group = $match[1];
     if (!achbotBroadcastOpenEditor($connection,(int)$from_id,(int)$admin,$userInfo,"s2a_title_$group",$update)) return;
@@ -123,23 +118,20 @@ if (isset($update->message->text) && !isset($update->callback_query) && preg_mat
     && ($from_id == $admin || $userInfo['isAdmin'] == true)) {
 
     $group = $match[1];
-    $title = trim(preg_replace('/\s+/u', ' ', (string)$text));
-
-    if (mb_strlen($title, 'UTF-8') > 255) {
+    try {
+        $title=achbotBroadcastTitle((string)$text);
+    } catch (DomainException $e) {
         if (\AchBot\Telegram\Conversation\transitionEditor($connection,(int)$from_id,$userInfo,
             "s2a_title_$group",$userInfo['temp']??null,update:$update)===null) return;
-        sendMessage(\achbotMessage('broadcast.routes.broadcast_start.message.adb061a104'), $cancelKey, 'HTML');
-        return;
-    }
-
-    if (!preg_match('/^[\p{L}\p{N}\p{P}\p{S} \-_\+\(\)=\/\\\\!]+$/u', $title)) {
-        if (\AchBot\Telegram\Conversation\transitionEditor($connection,(int)$from_id,$userInfo,
-            "s2a_title_$group",$userInfo['temp']??null,update:$update)===null) return;
-        sendMessage(
-            \achbotMessage('broadcast.routes.broadcast_start.message.9df7171b87').
-            \achbotMessage('broadcast.routes.broadcast_start.message.b6d57f844e'),
-            $cancelKey, 'HTML'
-        );
+        if ($e->getMessage()==='broadcast_title_too_long') {
+            sendMessage(\achbotMessage('broadcast.routes.broadcast_start.message.adb061a104'),$cancelKey,'HTML');
+        } else {
+            sendMessage(
+                \achbotMessage('broadcast.routes.broadcast_start.message.9df7171b87').
+                \achbotMessage('broadcast.routes.broadcast_start.message.b6d57f844e'),
+                $cancelKey,'HTML'
+            );
+        }
         return;
     }
 
@@ -149,85 +141,6 @@ if (isset($update->message->text) && !isset($update->callback_query) && preg_mat
         return;
     }
     sendMessage(\achbotMessage('broadcast.routes.broadcast_start.message.45cbfc9bc3'), $cancelKey, 'HTML');
-    return;
-}
-
-if(isset($update->message) && !isset($update->callback_query) && preg_match('/^s2a_msg_(\d+)$/', $userInfo['step'], $match)
-   && $text != \achbotMessage('legacy_buttons.cancel')
-   && ($from_id == $admin || $userInfo['isAdmin'] == true)){
-
-    $sendId = (int)$match[1];
-    $forwarded=isset($update->message) && isForwardedMessageObj($update->message);
-    if ($forwarded) {
-        $preview=trim((string)($update->message->text??$update->message->caption??''));
-        if (mb_strlen($preview,'UTF-8')>300)
-            $preview=mb_substr($preview,0,300,'UTF-8').achbotMessage('broadcast.routes.broadcast_start.text.b4935894c8');
-        $payload=['type'=>'forwardall','text'=>$preview,'chat'=>$chat_id,'message'=>$message_id];
-    } elseif (isset($fileid) && $fileid!==null) {
-        $payload=['type'=>$filetype,'text'=>$caption,'file'=>$fileid,
-            'html'=>\AchBot\Telegram\Presentation\incomingHtml($caption,(array)($update->message->caption_entities??[]))];
-    } else {
-        $payload=['type'=>'text','text'=>$text,
-            'html'=>\AchBot\Telegram\Presentation\incomingHtml($text,(array)($update->message->entities??[]))];
-    }
-    if (!achbotBroadcastSubmitDraft($connection,(int)$from_id,(int)$admin,$userInfo,$sendId,$payload,$update)) {
-        sendMessage(achbotMessage('broadcast.routes.content_unconfirmed'),null,'HTML');
-        return;
-    }
-    sendMessage(achbotMessage('broadcast.routes.broadcast_start.message.e3d28dd838'),$removeKeyboard,'HTML');
-    $preview=achbotBroadcastPreview($connection,(int)$from_id,(int)$admin,$sendId,$update);
-    if ($preview===null) {
-        sendMessage(achbotMessage('broadcast.routes.preview_unavailable'),json_encode(['inline_keyboard'=>[
-            [['text'=>achbotMessage('broadcast.routes.refresh_preview'),'callback_data'=>'broadcastPreview_'.$sendId]],
-            [['text'=>achbotMessage('broadcast.routes.broadcast_start.button.5734fc6a07'),'callback_data'=>'noDontSend2all'.$sendId]]
-        ]]),'HTML');
-        return;
-    }
-    achbotBroadcastShowPreview($sendId,$preview);
-}
-
-function achbotBroadcastShowPreview(int $id,array $preview): void {
-    $snapshot=$preview['snapshot'];
-    $group=$snapshot['kind']==='segment'?$snapshot['title']:groupFa($snapshot['group']);
-    sendMessage(achbotMessageHtml('broadcast.routes.preview_audience',['group'=>$group,'count'=>$preview['count']]),
-        json_encode(['inline_keyboard'=>[
-            [['text'=>achbotMessage('broadcast.routes.broadcast_start.button.8157c7d122'),'callback_data'=>'yesSend2All'.$id.'_'.$preview['token']],
-             ['text'=>achbotMessage('broadcast.routes.broadcast_start.button.5734fc6a07'),'callback_data'=>'noDontSend2all'.$id]],
-            [['text'=>achbotMessage('broadcast.routes.refresh_preview'),'callback_data'=>'broadcastPreview_'.$id]]
-        ]]),'HTML');
-}
-
-if (preg_match('/^broadcastPreview_([1-9][0-9]*)$/D',(string)$data,$m) &&
-    achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'operations')) {
-    $id=(int)$m[1];
-    $preview=achbotBroadcastPreview($connection,(int)$from_id,(int)$admin,$id,$update);
-    if ($preview!==null) achbotBroadcastShowPreview($id,$preview);
-    else sendMessage(achbotMessage('broadcast.routes.preview_unavailable'),null,'HTML');
-    return;
-}
-
-if(preg_match('/^noDontSend2all(\d+)/', $data, $match) && ($from_id == $admin || $userInfo['isAdmin'] == true)){
-    $id = (int)$match[1];
-
-    $stmt = $connection->prepare("UPDATE `send_list` SET `state`=4 WHERE `id`=? AND `state` IN (0,1,2)");
-    $stmt->bind_param("i", $id);
-    $stmt->execute();
-    $stmt->close();
-
-    editText($message_id,achbotBroadcastStateText($connection,$id),getMainKeys());
-}
-
-if (preg_match('/^yesSend2All([1-9][0-9]*)(?:_([a-f0-9]{24}))?$/D',(string)$data,$match) &&
-    achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'operations')) {
-    $id=(int)$match[1];
-    $result=achbotBroadcastConfirm($connection,(int)$from_id,(int)$admin,$id,$match[2]??null,$update);
-    if ($result==='stale') {
-        sendMessage(achbotMessage('broadcast.routes.preview_stale'),json_encode(['inline_keyboard'=>[
-            [['text'=>achbotMessage('broadcast.routes.refresh_preview'),'callback_data'=>'broadcastPreview_'.$id]]
-        ]]),'HTML');
-    } elseif ($result==='confirmed' || $result==='state') {
-        editText($message_id,achbotBroadcastStateText($connection,$id),getMainKeys());
-    } else sendMessage(achbotMessage('broadcast.routes.preview_unavailable'),null,'HTML');
     return;
 }
 
@@ -241,15 +154,9 @@ if(preg_match('/^broadcastHistory_(\d+)$/', $data, $m) && ($from_id == $admin ||
 	$stmt = $connection->prepare("
 		SELECT 
 			s.`id`, s.`title`, s.`type`, s.`target_group`, s.`audience_snapshot`, s.`state`, s.`offset`, s.`created_at`,
-			IFNULL(m.sent, 0) AS sent_count
-		FROM `send_list` s
-		LEFT JOIN (
-			SELECT `broadcast_id`, COUNT(*) AS sent
-			FROM `bc_messages`
-			WHERE `deleted`=0
-			GROUP BY `broadcast_id`
-		) m ON m.`broadcast_id` = s.`id`
-		WHERE s.`state` IN (3,4)
+            s.history_summary, IF(s.history_summary IS NULL,(SELECT COUNT(*) FROM bc_messages m WHERE m.broadcast_id=s.id AND m.message_id>0),0) AS sent_count
+        FROM `send_list` s
+		WHERE s.`state` IN (3,4) AND NOT ".achbotBroadcastDiscardedDraftSql('s.')."
 		ORDER BY s.`id` DESC
 		LIMIT ? OFFSET ?
 	");
@@ -259,17 +166,18 @@ if(preg_match('/^broadcastHistory_(\d+)$/', $data, $m) && ($from_id == $admin ||
     $res = $stmt->get_result();
     $stmt->close();
 
-    $items = [];
+    $items = [];$details=[];
     while($row = $res->fetch_assoc()){
         $id    = (int)$row['id'];
         $title = $row['title'] ?: \achbotMessage('broadcast.routes.broadcast_start.text.bddb5c40d4');
         $type  = ($row['type'] === 'forwardall') ? \achbotMessage('broadcast.routes.broadcast_start.text.0dc38e658c') : \achbotMessage('broadcast.routes.broadcast_start.text.f910f3eee6');
         $group = $row['target_group'] ?? 'all';
         $st    = stateFa((int)$row['state']);
-        $sent = (int)($row['sent_count'] ?? 0);
+        $sent = $row['history_summary']!==null?achbotBroadcastReadHistorySummary($row['history_summary'])['counts']['acknowledged']:(int)$row['sent_count'];
 		$lastId = (int)($row['offset'] ?? 0);
         $dt    = $row['created_at'] ?? '';
 
+        $details[]=[['text'=>achbotMessage('broadcast.routes.outcome_detail',['id'=>$id,'title'=>mb_strimwidth($title,0,48,'…','UTF-8')]),'callback_data'=>'broadcastOutcome_'.$id.'_'.$page]];
         $items[] =
             \achbotMessage('broadcast.routes.broadcast_start.id_type.b95c2c743a', ['id' => $id, 'type' => $type]).achbotBroadcastJobLabel($row).\achbotMessage('broadcast.routes.broadcast_start.text.2af0046efa', ['st' => $st, 'sent' => $sent, 'lastId' => $lastId]).
             \achbotMessage('broadcast.routes.message2_all.text.b00aae4551', ['title' => $title]).
@@ -279,7 +187,8 @@ if(preg_match('/^broadcastHistory_(\d+)$/', $data, $m) && ($from_id == $admin ||
     $out = \achbotMessage('broadcast.routes.broadcast_start.out.661347ab91').($page+1).")\n\n";
     $out .= $items ? implode(\achbotMessage('broadcast.routes.broadcast_start.text.8d78e8b033'), $items) : \achbotMessage('broadcast.routes.broadcast_start.text.dd189f637d');
 
-    $kb = [];
+    $kb = $details;
+    $kb[] = achbotBroadcastCleanupButton(achbotMessage('broadcast.routes.cleanup_menu'),'broadcastCleanup');
     if($page > 0){
         $kb[] = [['text'=>\achbotMessage('broadcast.routes.broadcast_start.button.4210cf7432'), 'callback_data'=>"broadcastHistory_".($page-1)]];
     }
@@ -287,6 +196,29 @@ if(preg_match('/^broadcastHistory_(\d+)$/', $data, $m) && ($from_id == $admin ||
     $kb[] = [['text'=>\achbotMessage('legacy_buttons.back_button'), 'callback_data'=>"message2All"]];
 
     sendMessage(htmlspecialchars($out,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'), json_encode(['inline_keyboard'=>$kb]), 'HTML');
+}
+if (preg_match('/^broadcastOutcome_([1-9][0-9]*)_([0-9]+)$/D',(string)$data,$m) &&
+    achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'operations') &&
+    \AchBot\Telegram\Conversation\source($update,(int)$from_id,true)) {
+    $id=(int)$m[1];$page=(int)$m[2];
+    $job=achbotProviderRow($connection,'SELECT *,'.achbotBroadcastDiscardedDraftSql().' AS discarded_draft FROM send_list WHERE id=?','i',[$id]);
+    if (!$job || (int)$job['discarded_draft']===1) {
+        alert(achbotMessage($job?'broadcast.routes.state_discarded':'broadcast.routes.state_missing'),true);return;
+    }
+    $title=$job['title']?:achbotMessage('broadcast.routes.broadcast_start.text.bddb5c40d4');
+    $body=achbotMessage('broadcast.routes.message2_all.text.b00aae4551',['title'=>$title]).
+        achbotMessage('broadcast.routes.message2_all.text.a22c91864d').achbotBroadcastJobLabel($job)."\n\n".
+        achbotBroadcastOutcomeText(achbotBroadcastOutcomeCounts($connection,$id));
+    $body=htmlspecialchars($body,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+    $cleanup=achbotBroadcastCleanupStatus($connection,$id);
+    if ($cleanup!==null) $body.="\n\n".achbotBroadcastCleanupStatusText($cleanup);
+    $keys=[
+        achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.report'),'broadcastAdReport_'.$id.'_h'.$page),
+        achbotBroadcastCleanupButton(achbotBroadcastCleanupModeLabel(1),'broadcastCleanPreview_1_j'.$id),
+        achbotBroadcastCleanupButton(achbotBroadcastCleanupModeLabel(2),'broadcastCleanPreview_2_j'.$id),
+        achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),'broadcastHistory_'.$page)
+    ];
+    sendMessage($body,json_encode(['inline_keyboard'=>$keys]),'HTML');return;
 }
 // END send to all
 
@@ -468,8 +400,10 @@ if(preg_match('/^pinManageSelect_(\d+)$/', $data, $m) && ($from_id == $admin || 
         \achbotMessage('broadcast.routes.pm_noop.text.4926bd2ec3');
  
     $kb = [];
+    $cleanupBlocked=achbotBroadcastHistoryManagementBlocked($connection,$bid);
+    if ($cleanupBlocked) $out.="\n".achbotMessage('broadcast.routes.cleanup_management_blocked');
 
-    if(!($total > 0 && $deleted >= $total)){
+    if(!$cleanupBlocked && !($total > 0 && $deleted >= $total)){
         $kb[] = [['text'=>\achbotMessage('broadcast.routes.pm_noop.button.83af8b08ef'), 'callback_data'=>"jobCreate_pin_$bid"]];
         $kb[] = [['text'=>\achbotMessage('broadcast.routes.pm_noop.button.e0acd784b7'), 'callback_data'=>"jobCreate_unpin_$bid"]];
 		if(($info['type'] ?? '') !== 'forwardall'){
@@ -477,7 +411,7 @@ if(preg_match('/^pinManageSelect_(\d+)$/', $data, $m) && ($from_id == $admin || 
 		}
     }
 
-    $kb[] = [['text'=>\achbotMessage('broadcast.routes.pm_noop.button.4c694cc9a7'), 'callback_data'=>"jobCreate_delete_$bid"]];
+    if (!$cleanupBlocked) $kb[] = [['text'=>\achbotMessage('broadcast.routes.pm_noop.button.4c694cc9a7'), 'callback_data'=>"jobCreate_delete_$bid"]];
     $kb[] = [['text'=>\achbotMessage('broadcast.routes.pin_manage_all.button.adbdd32809'), 'callback_data'=>"jobsStatusBid_{$bid}_0"]];
     $kb[] = [['text'=>\achbotMessage('legacy_buttons.back_button'), 'callback_data'=>"pinManageAll"]];
 
@@ -575,6 +509,9 @@ if(preg_match('/^editBroadcastAsk_(\d+)$/', $data, $m) && ($from_id == $admin ||
     }
 
     $row = $rr->fetch_assoc();
+    if (achbotBroadcastHistoryManagementBlocked($connection,$bid)) {
+        alert(achbotMessage('broadcast.routes.cleanup_management_blocked'),true);return;
+    }
     if(($row['type'] ?? '') === 'forwardall'){
         editText($message_id, \achbotMessage('broadcast.routes.pm_noop.message.48a8e21213'), json_encode([
             'inline_keyboard'=>[
@@ -607,6 +544,7 @@ if(preg_match('/^jobCreate_(pin|unpin|delete)_(\d+)$/', $data, $m) && ($from_id 
         ]));
         return;
     }
+    if ($status==='history_compacted') {alert(achbotMessage('broadcast.routes.cleanup_management_blocked'),true);return;}
     if ($status==='deleted') {
         editText($message_id, \achbotMessage('broadcast.routes.pm_noop.message.eeefb6dde3'), json_encode([
             'inline_keyboard'=>[
@@ -673,6 +611,7 @@ if(isset($update->message) && !isset($update->callback_query) && preg_match('/^b
         sendMessage(\achbotMessage('broadcast.routes.pm_noop.message.cc3858d5b2'), $removeKeyboard, null);
         return;
     }
+    if ($status==='history_compacted') {sendMessage(achbotMessage('broadcast.routes.cleanup_management_blocked'),$removeKeyboard,null);return;}
     if ($status==='forwarded') {
         sendMessage(\achbotMessage('broadcast.routes.pm_noop.message.48a8e21213'), $removeKeyboard, null);
         return;

@@ -6,6 +6,8 @@ No installed data or real Telegram requests are used.
 from __future__ import annotations
 
 import argparse
+import re
+import hashlib
 import json
 import subprocess
 import time
@@ -95,7 +97,8 @@ function bot($method,$payload) {
         return (object)['ok'=>true,'result'=>str_starts_with($method,'editMessage')
             ?(object)['message_id'=>$payload['message_id']]:true];
     }
-    return (object)['ok'=>true,'result'=>(object)['message_id'=>$uid+10000]];
+    return (object)['ok'=>true,'result'=>(object)['message_id'=>$uid+10000,
+        'chat'=>(object)['id'=>$mode==='wrong_recipient_ack' && $uid===1001?9002:$uid]]];
 }
 function pinOne($uid,$mid) {return \AchBot\Telegram\Messages\pinOne('bot',$uid,$mid);}
 function unpinOne($uid,$mid) {return \AchBot\Telegram\Messages\unpinOne('bot',$uid,$mid);}
@@ -119,6 +122,37 @@ if (str_starts_with($mode,'admit:')) {
             'confirm'=>'yesSend2All'.($spec['id']??8).(isset($spec['token'])?'_'.$spec['token']:''),
             default=>'jobCreate_'.$action.'_8'}];
     else $update->message=$frame;
+    if ($op==='preference_admin_route') {
+        require_once $root.'/src/Broadcast/PreferenceRoutes.php';
+        $GLOBALS['botToken']='999999:fixture-only';
+        $action=$spec['callback'];
+        $frame->from=(object)['id'=>999999,'is_bot'=>true];
+        $frame->reply_markup=(object)['inline_keyboard'=>[[(object)['callback_data'=>($spec['keyboard']??$action)]]]];
+        $update=(object)['callback_query'=>(object)['from'=>(object)['id'=>$spec['sender']??$actor,'is_bot'=>false],
+            'message'=>$frame,'data'=>$action]];
+        $GLOBALS['preference_screen']=null;
+        function editText($message,$text,$keys,$mode='HTML',$uid=9001) {
+            $GLOBALS['preference_screen']=['body'=>$text,'keys'=>json_decode($keys,true)];
+            return (object)['ok'=>true,'result'=>(object)['message_id'=>$message,'chat'=>(object)['id'=>$uid]]];
+        }
+        echo json_encode(['handled'=>achbotBroadcastPreferenceHandle($connection,$actor,9001,$update),
+            'screen'=>$GLOBALS['preference_screen']],JSON_THROW_ON_ERROR);
+        return;
+    }
+    if ($op==='preference_route') {
+        require_once $root.'/src/Customers/MarketingRoutes.php';
+        $GLOBALS['botToken']='999999:fixture-only';
+        $action=$spec['callback'];
+        $frame->from=(object)['id'=>999999,'is_bot'=>true];
+        $frame->reply_markup=(object)['inline_keyboard'=>[[(object)['callback_data'=>($spec['keyboard']??$action)]]]];
+        $update=(object)['callback_query'=>(object)['from'=>(object)['id'=>$spec['sender']??$actor,'is_bot'=>false],
+            'message'=>$frame,'data'=>$action]];
+        function alert($message,$show=false) {}
+        function editText($message,$text,$keys,$mode='HTML',$uid=9001) {}
+        echo json_encode(['handled'=>achbotMarketingHandlePreference($connection,$actor,$update),
+            'preference'=>achbotMarketingPreference($connection,$actor)],JSON_THROW_ON_ERROR);
+        return;
+    }
     $body=$spec['body']??'fixture & edited';
     $html=htmlspecialchars($body,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
     $result=match($op) {
@@ -128,9 +162,19 @@ if (str_starts_with($mode,'admit:')) {
             $spec['payload']??['type'=>'text','text'=>$body,'html'=>$html],$update),
         'preview'=>achbotBroadcastPreview($connection,$actor,9001,(int)$spec['id'],$update),
         'confirm'=>achbotBroadcastConfirm($connection,$actor,9001,(int)$spec['id'],$spec['token']??null,$update),
+        'domain_preview'=>achbotBroadcastPreviewDraft($connection,$actor,9001,(int)$spec['id'],$spec['purpose']??null),
+        'domain_confirm'=>achbotBroadcastConfirmDraft($connection,$actor,9001,(int)$spec['id'],$spec['token']??null),
+        'preference'=>achbotMarketingPreference($connection,$actor),
+        'preference_preview'=>achbotMarketingGroupPreview($connection,$actor,9001,$spec['scope']??0),
+        'preference_restore'=>achbotMarketingGroupRestore($connection,$actor,9001,$spec['scope']??0,$spec['token']),
+        'set_preference'=>achbotMarketingSetPreference($connection,$actor,$spec['enabled'],$spec['expected']??null),
         default=>achbotBroadcastQueueAction($connection,$actor,9001,8,$action,$cached,$update,$body,$html),
     };
     echo json_encode($result,JSON_THROW_ON_ERROR);
+    return;
+}
+if ($mode==='outcomes') {
+    echo json_encode(achbotBroadcastOutcomeCounts($connection,8),JSON_THROW_ON_ERROR);
     return;
 }
 if ($mode==='progress') {
@@ -171,7 +215,7 @@ def main():
         def seed(kind='text'):
             trace.write_text('')
             notices.write_text('')
-            sql("DELETE FROM bc_jobs; DELETE FROM bc_messages; DELETE FROM broadcast_recipients; DELETE FROM send_list; UPDATE users SET step='none'; "
+            sql("DELETE FROM broadcast_ad_attributions; DELETE FROM broadcast_ad_entries; DELETE FROM bc_jobs; DELETE FROM bc_messages; DELETE FROM broadcast_recipients; DELETE FROM send_list; UPDATE users SET step='none',marketing_consent=1,marketing_revision=1,marketing_changed_at=UTC_TIMESTAMP(6),marketing_reenabled_by=NULL; "
                 "INSERT INTO send_list(id,type,state,text,text_html,file_id,chat_id,message_id) VALUES "
                 "(7,'text',1,'historical pending',NULL,NULL,NULL,NULL),"
                 f"(8,'{kind}',1,'literal <b> &','<b>سلام</b> &amp; &lt;tag&gt;','fixture-photo',9001,42)")
@@ -201,6 +245,15 @@ def main():
             result=subprocess.run(command('progress'),env=env,capture_output=True,text=True,timeout=10)
             assert result.returncode==0 and not result.stderr,result.stderr
             return json.loads(result.stdout)
+        def outcomes():
+            result=subprocess.run(command('outcomes'),env=env,capture_output=True,text=True,timeout=10)
+            assert result.returncode==0 and not result.stderr,result.stderr
+            return json.loads(result.stdout)
+        def freeze():
+            sql("UPDATE send_list SET state=0 WHERE id=8")
+            preview=admit(op='preview',id=8)
+            assert preview['count']==3,preview
+            assert admit(op='confirm',id=8,token=preview['token'])=='confirmed'
         def completed(count,kind='text'):
             finished=[json.loads(line) for line in notices.read_text().splitlines()
                       if json.loads(line)['phase']=='completed']
@@ -302,7 +355,7 @@ def main():
         finally:sql('DROP TRIGGER fixture_draft_editor_fail')
         bid=admit(op='draft',update=3001)
         assert bid>0 and sql("SELECT COUNT(*) FROM send_list")=='1'
-        assert sql(f"SELECT CONCAT(step,':',SUBSTRING_INDEX(temp,':',1)) FROM users WHERE userid=9001")==f's2a_msg_{bid}:3001'
+        assert re.fullmatch(rf's2a_msg_{bid}_[a-f0-9]{{16}}:3001',sql(f"SELECT CONCAT(step,':',SUBSTRING_INDEX(temp,':',1)) FROM users WHERE userid=9001"))
         assert admit(op='draft',update=3001)==0
         cases.append('broadcast_title_and_exact_message_editor_commit_or_rollback_together')
         assert admit(op='submit',id=bid,update=3001) is False
@@ -311,7 +364,7 @@ def main():
         try:
             assert admit(op='submit',id=bid,update=3002) is False
             assert sql(f"SELECT type FROM send_list WHERE id={bid}")=='draft'
-            assert sql("SELECT step FROM users WHERE userid=9001")==f's2a_msg_{bid}'
+            assert re.fullmatch(rf's2a_msg_{bid}_[a-f0-9]{{16}}',sql("SELECT step FROM users WHERE userid=9001"))
         finally:sql('DROP TRIGGER fixture_draft_editor_fail')
         assert admit(op='submit',id=bid,update=3002) is True
         assert sql(f"SELECT CONCAT(type,':',text,':',text_html,':',state) FROM send_list WHERE id={bid}")=='text:fixture & edited:fixture &amp; edited:0'
@@ -332,8 +385,141 @@ def main():
         sql(f"UPDATE send_list SET state=4 WHERE id={bid}")
         assert admit(op='submit',id=bid,update=3002) is False
         assert sql(f"SELECT CONCAT(type,':',state) FROM send_list WHERE id={bid}")=='draft:4'
-        assert sql("SELECT step FROM users WHERE userid=9001")==f's2a_msg_{bid}'
+        assert re.fullmatch(rf's2a_msg_{bid}_[a-f0-9]{{16}}',sql("SELECT step FROM users WHERE userid=9001"))
         cases.append('broadcast_original_media_forward_and_cancelled_draft_preserved')
+        # Exercise the same commands independently of Telegram, and mix
+        # the two entry points. Approval is scoped to the original actor,
+        # job, content and definition, not merely to a matching audience.
+        seed()
+        sql("UPDATE send_list SET state=0 WHERE id=8; UPDATE users SET isAdmin=1 WHERE userid=9002")
+        assert admit(op='domain_confirm',id=8)=='stale'
+        assert admit(op='domain_preview',id=8,actor=1001) is None
+        preview=admit(op='domain_preview',id=8)
+        assert preview['count']==3 and len(preview['token'])==24
+        assert admit(op='preview',id=8)['token']==preview['token']
+        assert admit(op='domain_confirm',id=8,actor=9002,token=preview['token'])=='stale'
+        sql("UPDATE send_list SET text='changed',text_html='changed' WHERE id=8")
+        assert admit(op='confirm',id=8,token=preview['token'])=='stale'
+        assert sql('SELECT COUNT(*) FROM broadcast_recipients')=='0'
+        preview=admit(op='preview',id=8,actor=9002)
+        sql("INSERT INTO send_list(id,type,state,title,text,text_html,file_id,chat_id,message_id,target_group,audience_snapshot) SELECT 9,type,state,title,text,text_html,file_id,chat_id,message_id,target_group,audience_snapshot FROM send_list WHERE id=8")
+        assert admit(op='domain_confirm',id=9,actor=9002,token=preview['token'])=='stale'
+        sql("DELETE FROM setting WHERE type='ADMIN_ROLE_9002'; INSERT INTO setting(type,value) VALUES ('ADMIN_ROLE_9002','support')")
+        assert admit(op='domain_confirm',id=8,actor=9002,token=preview['token'])=='denied'
+        sql("DELETE FROM setting WHERE type='ADMIN_ROLE_9002'")
+        assert admit(op='domain_confirm',id=8,actor=9002,token=preview['token'])=='confirmed'
+        assert admit(op='domain_confirm',id=8,actor=9002,token=preview['token'])=='state'
+        assert sql('SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id=8')=='3'
+        assert sql('SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id=9')=='0'
+        assert events()==[]
+        cases.append('broadcast_shared_command_actor_content_job_bound_approval')
+        seed()
+        sql("UPDATE send_list SET state=0 WHERE id=8; UPDATE users SET marketing_consent=NULL,marketing_revision=0,marketing_changed_at=NULL")
+        p=admit(op='preference',actor=1001)
+        assert p['enabled'] is True and p['choice'] is None and p['revision']==0
+        assert admit(op='set_preference',actor=1001,enabled=True) is None
+        assert admit(op='preference_route',actor=1001,callback='mkpref_0_0',sender=9001)['preference']['choice'] is None
+        assert admit(op='preference_route',actor=1001,callback='mkpref_0_0',keyboard='wrong')['preference']['choice'] is None
+        assert admit(op='preference_route',actor=1001,callback='mkpref_0_0')['preference']['enabled'] is False
+        assert admit(op='preference_route',actor=1001,callback='mkoff')['preference']['enabled'] is False
+        assert admit(op='preference_route',actor=1001,callback='mkpref_0_1')['preference']['enabled'] is False
+        assert admit(op='set_preference',actor=9001,enabled=False,expected=0)['enabled'] is False
+        assert admit(op='set_preference',actor=9002,enabled=True,expected=0)['enabled'] is True
+        assert admit(op='confirm',id=8)=='stale'
+        marketing=admit(op='domain_preview',id=8)
+        assert marketing['count']==1 and marketing['purpose']=='marketing'
+        service=admit(op='domain_preview',id=8,purpose='service')
+        assert service['count']==3 and service['purpose']=='service'
+        assert admit(op='domain_confirm',id=8,token=marketing['token'])=='stale'
+        marketing=admit(op='domain_preview',id=8,purpose='marketing')
+        assert admit(op='domain_confirm',id=8,token=service['token'])=='stale'
+        assert admit(op='domain_confirm',id=8,token=marketing['token'])=='confirmed'
+        assert sql("SELECT userid FROM broadcast_recipients WHERE broadcast_id=8")=='9002'
+        assert admit(op='preference_route',actor=9002,callback='mkoff')['preference']['enabled'] is False
+        assert admit(op='set_preference',actor=9001,enabled=True,expected=1)['enabled'] is True
+        run()
+        assert events()==[],events()
+        assert sql("SELECT delivery_state FROM broadcast_recipients WHERE broadcast_id=8")=='skipped'
+        cases.append('broadcast_marketing_consent_exact_actor_cas_purpose_and_dispatch_recheck')
+        seed()
+        sql("UPDATE send_list SET state=0 WHERE id=8; UPDATE users SET marketing_consent=0 WHERE userid IN (1001,9002); "
+            "UPDATE users SET marketing_consent=NULL,marketing_revision=0,marketing_changed_at=NULL WHERE userid=9001; "
+            "INSERT INTO users(userid,name,username,refcode,date,step,marketing_consent,marketing_revision,marketing_changed_at) "
+            "VALUES(1002,'Fixture blocked','fixture','0','1700000000','Bot_Blocked',0,1,UTC_TIMESTAMP(6)); "
+            "INSERT INTO orders_list(id,userid,token,transid,fileid,server_id,remark,uuid,expire_date,link,amount,status,date) "
+            "VALUES(891,1001,REPEAT('a',30),'fixture',7,3,'fixture-user','fixture-uuid',0,'[]',100,1,'fixture'); "
+            "INSERT INTO customer_segments(id,title,definition,revision) VALUES "
+            "(891,'No valid service','" + json.dumps(dict(kind='subscription',status='no_valid')) + "',REPEAT('a',32))")
+        group=891
+        def admin_buttons(callback,**kw):
+            r=admit(op='preference_admin_route',callback=callback,**kw)
+            assert r['handled'] and r['screen'],r
+            return [b['callback_data'] for row in r['screen']['keys']['inline_keyboard'] for b in row]
+        assert admin_buttons('broadcastMarketing')==[
+            'broadcastMarketingPreview_0','broadcastMarketingGroups_0','broadcastMarketingStats','message2All']
+        assert f'broadcastMarketingPreview_{group}' in admin_buttons('broadcastMarketingGroups_0')
+        assert admin_buttons('broadcastMarketingStats')==['broadcastMarketing']
+        p=admit(op='preference_preview',scope=group)
+        assert (p['enabled'],p['disabled'],p['excluded'])==(1,1,1),p
+        go=f'broadcastMarketingGo_{group}_{p["token"]}'
+        assert go in admin_buttons(f'broadcastMarketingPreview_{group}')
+        assert admit(op='preference_admin_route',callback=go,sender=9002)['screen'] is None
+        assert admit(op='preference_admin_route',callback=go,keyboard='wrong')['screen'] is None
+        assert admit(op='preference_restore',scope=group,token=p['token'],actor=9002)['status']=='stale'
+        sql("INSERT INTO setting(type,value) VALUES ('ADMIN_ROLE_9002','support')")
+        assert admit(op='preference_preview',scope=group,actor=9002) is None
+        assert admit(op='preference_restore',scope=group,token=p['token'],actor=9002)['status']=='denied'
+        sql("DELETE FROM setting WHERE type='ADMIN_ROLE_9002'")
+        assert admit(op='set_preference',actor=9002,enabled=True,expected=1)['enabled'] is True
+        assert admit(op='set_preference',actor=9002,enabled=False,expected=2)['enabled'] is False
+        assert admit(op='preference_restore',scope=group,token=p['token'])['status']=='stale'
+        p=admit(op='preference_preview',scope=group)
+        assert admit(op='preference_route',actor=9002,callback='mkoff')['preference']['enabled'] is False
+        assert admit(op='preference_restore',scope=group,token=p['token'])['status']=='stale'
+        p=admit(op='preference_preview',scope=group)
+        go=f'broadcastMarketingGo_{group}_{p["token"]}'
+        assert admin_buttons(go)==[f'broadcastMarketingPreview_{group}','broadcastMarketing']
+        v=admit(op='preference',actor=9002)
+        assert v['enabled'] is True and v['choice'] is False and v['reenabled_by']==9001,v
+        assert admit(op='preference',actor=1001)['enabled'] is False
+        assert admit(op='preference',actor=1002)['enabled'] is False
+        assert admit(op='preference_restore',scope=group,token=p['token'])['status']=='stale'
+        assert sql('SELECT COUNT(*) FROM broadcast_recipients')=='0' and sql('SELECT COUNT(*) FROM send_list')=='2'
+        assert events()==[]
+        marketing=admit(op='domain_preview',id=8,purpose='marketing')
+        assert marketing['count']==2,marketing
+        assert admit(op='domain_confirm',id=8,token=marketing['token'])=='confirmed'
+        assert sql("SELECT userid FROM broadcast_recipients WHERE broadcast_id=8 ORDER BY userid")=='9001\n9002'
+        v=admit(op='preference_route',actor=9002,callback='mkoff')['preference']
+        assert v['enabled'] is False and v['choice'] is False and v['reenabled_by'] is None,v
+        assert admit(op='preference_restore',scope=group,token=p['token'])['status']=='stale'
+        run()
+        assert [event['uid'] for event in events()]==[9001],events()
+        assert sql("SELECT delivery_state FROM broadcast_recipients WHERE broadcast_id=8 AND userid=9002")=='skipped'
+        p=admit(op='preference_preview',scope=0)
+        assert (p['enabled'],p['disabled'],p['excluded'])==(1,2,1),p
+        assert admit(op='preference_restore',scope=0,token=p['token'])=={'status':'restored','count':2}
+        assert admit(op='preference',actor=1002)['enabled'] is False
+        sql('DELETE FROM orders_list WHERE id=891; DELETE FROM customer_segments WHERE id=891; DELETE FROM users WHERE userid=1002')
+        cases.append('broadcast_marketing_default_on_scoped_restore_provenance_and_fresh_optout')
+
+        seed()
+        sql("UPDATE send_list SET state=0 WHERE id=8; UPDATE users SET marketing_consent=0")
+        service=admit(op='domain_preview',id=8,purpose='service')
+        assert service['count']==3
+        assert admit(op='domain_confirm',id=8,token=service['token'])=='confirmed'
+        run()
+        assert len(events())==3
+        assert all('mkoff' not in str(e['payload']) for e in events())
+        cases.append('broadcast_service_notice_independent_of_marketing_preference')
+        seed()
+        sql("UPDATE send_list SET state=0 WHERE id=8")
+        marketing=admit(op='domain_preview',id=8)
+        assert admit(op='domain_confirm',id=8,token=marketing['token'])=='confirmed'
+        run()
+        assert len(events())==3
+        assert all('mkoff' in str(e['payload']) for e in events())
+        cases.append('broadcast_marketing_text_includes_optout_control')
         # Real worker uses the frozen identity set and rechecks moderation.
         seed()
         sql("UPDATE send_list SET state=0 WHERE id=8; UPDATE users SET is_agent=0; "
@@ -411,6 +597,7 @@ def main():
         assert sql('SELECT state FROM send_list WHERE id=8') == '3'
         completed(2)
         assert sql('SELECT state FROM send_list WHERE id=7') == '1'
+        assert outcomes()['counts']['unknown']==1 and outcomes()['total'] is None
         cases.append('killed_after_outbound_before_ack_never_replays_recipient')
         assert all(e['payload']['text']=='<b>سلام</b> &amp; &lt;tag&gt;' and e['payload']['parse_mode']=='HTML' for e in events())
         assert sql('SELECT text FROM send_list WHERE id=8') == 'literal <b> &'
@@ -468,7 +655,7 @@ def main():
         assert sql('SELECT step FROM users WHERE userid=1001')=='none'
         completed(2)
         cases.append('only_actual_blocked_user_marked_without_erasing_protected_steps')
-        for mode in ('exception','malformed_ack','malformed_id'):
+        for mode in ('exception','malformed_ack','malformed_id','wrong_recipient_ack'):
             seed()
             log=run(mode);run()
             completed(2)
@@ -505,22 +692,45 @@ def main():
         assert [e['uid'] for e in events()]==[1001]
         assert sql('SELECT `offset` FROM send_list WHERE id=9')=='0'
         no_completion()
-        # Simulate the passage of the provider's waiting interval, not a
-        # restart or a retry of the already claimed rejected recipient.
+        # Retry only the exact definitely rejected recipient after the
+        # provider wait. Legacy jobs have no reconstructable total.
+        assert outcomes()['total'] is None and outcomes()['counts']['deferred']==1
         sql('UPDATE send_list SET updated_at=NOW() WHERE id=8')
         run();run()
-        completed(2)
-        assert [e['uid'] for e in events()]==users
+        completed(3)
+        assert [e['uid'] for e in events()]==[1001]+users
+        assert outcomes()['counts']['acknowledged']==3
         assert sql('SELECT state FROM send_list WHERE id=9')=='1'
-        cases.append('rate_limit_checkpoint_survives_ticks_and_resumes_fifo_without_replay')
-        seed()
+        cases.append('rate_limit_checkpoint_survives_ticks_and_retries_exact_recipient')
+        seed();freeze()
         log=run('rate_without_wait')
         assert 'rate_deferred broadcast_id=8 user_id=1001 retry_after=0' in log
         assert [e['uid'] for e in events()]==[1001]
+        assert outcomes()=={'total':3,'counts':dict(pending=2,sending=0,deferred=1,acknowledged=0,rejected=0,unknown=0,skipped=0,cancelled=0)}
         run();run()
-        completed(2)
+        completed(3)
+        assert [e['uid'] for e in events()]==[1001]+users
+        assert outcomes()['counts']['acknowledged']==3
+        sql("UPDATE bc_messages SET deleted=1 WHERE broadcast_id=8")
+        assert outcomes()['counts']['acknowledged']==3
+        cases.append('explicit_rate_limit_without_wait_yields_one_tick_and_retries')
+        seed();freeze()
+        run('mixed');run()
+        assert outcomes()=={'total':3,'counts':dict(pending=0,sending=0,deferred=0,acknowledged=1,rejected=2,unknown=0,skipped=0,cancelled=0)}
+        assert sql("SELECT error_code FROM broadcast_recipients WHERE broadcast_id=8 AND userid=1001")=='403'
+        cases.append('frozen_broadcast_truthful_ack_and_rejection_counts')
+        seed();freeze()
+        run('cancel_during_send');run()
+        assert outcomes()=={'total':3,'counts':dict(pending=0,sending=0,deferred=0,acknowledged=1,rejected=0,unknown=0,skipped=0,cancelled=2)}
+        assert [e['uid'] for e in events()]==[1001]
+        cases.append('frozen_cancel_preserves_ack_and_classifies_unsent_recipients')
+        seed();freeze()
+        run('rate_limited')
+        sql("UPDATE users SET step='banned' WHERE userid=1001; UPDATE send_list SET updated_at=NOW() WHERE id=8")
+        run();run()
         assert [e['uid'] for e in events()]==users
-        cases.append('explicit_rate_limit_without_wait_yields_one_tick_not_entire_job')
+        assert outcomes()=={'total':3,'counts':dict(pending=0,sending=0,deferred=0,acknowledged=2,rejected=0,unknown=0,skipped=1,cancelled=0)}
+        cases.append('deferred_recipient_moderation_rechecked_before_retry')
         for mode in ('normal','off:normal'):
             seed()
             # SQL-local ACK write fails for one recipient. The REAL storage
@@ -724,7 +934,35 @@ def main():
         assert [e['uid'] for e in events()]==expected_users
         completed(405)
         cases.append('actual_batch_boundary_resumes_all_405_recipients_once')
+        # Optional recipient-specific CTA, only positive exact ACK commits a token.
+        for mode,expected_ack in [('normal',3),('wrong_recipient_ack',2),('unknown',2),('all_rejected',0)]:
+            seed()
+            sql("UPDATE users SET marketing_consent=0 WHERE userid NOT IN (1001,9001,9002); UPDATE send_list SET state=0,delivery_purpose='marketing',tracking_seconds=604800,attribution_seconds=604800 WHERE id=8")
+            p=admit(op='domain_preview',id=8,purpose='marketing')
+            assert p['count']==3 and p['trackable'] and p['tracking_seconds']==604800,p
+            assert admit(op='domain_confirm',id=8,token=p['token'])=='confirmed'
+            log=run(mode)+run('normal')
+            rows=events()
+            assert len(rows)==3,rows
+            tokens={}
+            for e in rows:
+                key=e['payload']['reply_markup']
+                if isinstance(key,str):key=json.loads(key)
+                url=next(b['url'] for row in key['inline_keyboard'] for b in row if 'buy_ad_' in b.get('url',''))
+                token=url.split('buy_ad_',1)[1]
+                assert len(token)==32
+                tokens[e['uid']]=hashlib.sha256(token.encode()).hexdigest()
+            assert len(set(tokens.values()))==3
+            evidence=sql("SELECT CONCAT(userid,':',token_sha256) FROM broadcast_ad_entries WHERE broadcast_id=8 ORDER BY userid").splitlines()
+            assert len(evidence)==expected_ack,(mode,evidence,log,outcomes())
+            for item in evidence:
+                uid,token=item.split(':')
+                assert tokens[int(uid)]==token
+            completed(expected_ack)
+            cases.append('tracked_cta_hash_only_after_positive_ack_'+mode)
+
         # Exercise real unsigned identity boundaries, not audience size.
+        # Keep these last: explicit UINT64_MAX exhausts AUTO_INCREMENT.
         # Explicit IDs let this fixture reach the actual schema maximum
         # without allocating billions of unrelated messages.
         def exact_claims(expected_ids,job=18,start=0):
@@ -810,6 +1048,7 @@ def main():
             assert len(events())==1 and events()[0]['method']=='sendMessage'
             assert 'پردازش:18446744073709551615' in events()[0]['payload']['text'],events()
         cases.append('message_action_unsigned_progress_routes_preserve_exact_identity')
+
     result={'complete':True,'cases':len(cases),'scenarios':cases,'network_requests':0,'production_mutations':0,'source_real_php':True}
     if args.report: args.report.write_text(json.dumps(result, indent=2)+'\n')
     print(json.dumps(result))

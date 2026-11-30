@@ -1231,7 +1231,8 @@ function sendChunkedMessages($data, $messageType) {
 }
 
 function getBotReportKeys($data = null) {
-    global $connection, $from_id;
+    global $connection, $from_id, $admin;
+    require_once __DIR__.'/src/Finance/ServiceHistory.php';
 
     // منوی اصلی آمار
     if ($data == null || $data == 'show_stats_menu') {
@@ -1245,13 +1246,13 @@ function getBotReportKeys($data = null) {
 
     // بررسی دکمه‌ها
     $queries = [
-        'top_50_wallet' => "SELECT userid, wallet FROM users WHERE isAdmin != 1 AND id > 4 ORDER BY wallet DESC LIMIT 50",
+        'top_50_wallet' => "SELECT userid, wallet FROM users WHERE isAdmin != 1 AND userid<>? ORDER BY wallet DESC LIMIT 50",
         'top_50_orders' => "SELECT userid, COUNT(*) as total_orders FROM orders_list GROUP BY userid ORDER BY total_orders DESC LIMIT 50",
-        'top_50_users_pays' => "SELECT user_id, SUM(price) as total_paid FROM pays WHERE state IN ('paid', 'approved', 'auto_cart_approved') GROUP BY user_id ORDER BY total_paid DESC LIMIT 50"
+        'top_50_users_pays' => "SELECT user_id, SUM(price) as total_paid FROM pays WHERE ".achbotIncomingPaymentPredicate()." GROUP BY user_id ORDER BY total_paid DESC LIMIT 50"
     ];
 
     if (isset($queries[$data])) {
-        $result = fetchData($queries[$data]);
+        $result = fetchData($queries[$data],$data==='top_50_wallet'?['i',(int)$admin]:[]);
         if ($result->num_rows > 0) {
             $users = [];
             while ($row = $result->fetch_assoc()) {
@@ -1274,7 +1275,7 @@ function getBotReportKeys($data = null) {
 
     // بررسی دکمه 'agent_users_list'
     if ($data == 'agent_users_list') {
-        $sql = "SELECT userid, agent_date FROM users WHERE is_agent = 1 AND userid > 4";
+        $sql = "SELECT userid, agent_date FROM users WHERE is_agent = 1";
         $result = fetchData($sql);
 
         if ($result->num_rows > 0) {
@@ -1295,8 +1296,7 @@ function getBotReportKeys($data = null) {
                     $totalOrders = $orderResult['total_orders'];
 
                     // مجموع مبلغ پرداخت‌ها
-                    $paymentResult = fetchData("SELECT SUM(price) as total_paid FROM pays WHERE user_id = ? AND state IN ('paid', 'approved', 'auto_cart_approved')", ["i", $userId])->fetch_assoc();
-                    $totalPaid = number_format($paymentResult['total_paid']);
+                    $totalPaid=number_format(achbotIncomingPaymentSummary($connection,(int)$userId)['approved_total']);
 
                     // افزودن اطلاعات به متن پیام
                     $text .= \achbotMessage('admin_settings.config.send_chunked_messages.text.833406bb32', ['userId' => $userId]);
@@ -1314,11 +1314,11 @@ function getBotReportKeys($data = null) {
 
     // بررسی دکمه 'stats_users'
     if ($data == 'stats_users') {
-        $allUsers = fetchData("SELECT * FROM `users`")->num_rows;
-        $allOrders = fetchData("SELECT * FROM `orders_list`")->num_rows;
-        $usersWithOrders = fetchData("SELECT COUNT(DISTINCT userid) as total FROM `orders_list`")->fetch_assoc()['total'];
+        $allUsers = fetchData("SELECT COUNT(*) AS total FROM users")->fetch_assoc()['total'];
+        $allOrders = fetchData("SELECT COUNT(*) AS total FROM orders_list")->fetch_assoc()['total'];
+        $usersWithOrders = fetchData("SELECT COUNT(*) AS total FROM users u WHERE EXISTS (SELECT 1 FROM orders_list o WHERE o.userid=u.userid)")->fetch_assoc()['total'];
         $usersWithoutOrders = $allUsers - $usersWithOrders;
-        $walletSum = number_format(fetchData("SELECT SUM(wallet) as total FROM users WHERE isAdmin != 1 AND id > 4")->fetch_assoc()['total']);
+        $walletSum=number_format(fetchData("SELECT COALESCE(SUM(wallet),0) AS total FROM users WHERE isAdmin != 1 AND userid<>?",['i',(int)$admin])->fetch_assoc()['total']);
         $agentUsers = fetchData("SELECT COUNT(*) as total FROM users WHERE is_agent = 1")->fetch_assoc()['total'];
         
         $dayStart = strtotime("today");
@@ -1403,17 +1403,19 @@ function getBotReportKeys($data = null) {
 		$monthStart = strtotime("-30 days");
 		$threeMonthStart = strtotime("-90 days");
 		
+        $reportNow=time();
         // تعداد خرید جدید در بازه زمانی مختلف
-        $ordersToday = fetchData("SELECT COUNT(*) as total FROM orders_list WHERE date >= ?", ["i", $todayStart])->fetch_assoc()['total'];
-        $ordersWeek = fetchData("SELECT COUNT(*) as total FROM orders_list WHERE date >= ?", ["i", $weekStart])->fetch_assoc()['total'];
-        $ordersMonth = fetchData("SELECT COUNT(*) as total FROM orders_list WHERE date >= ?", ["i", $monthStart])->fetch_assoc()['total'];
-        $ordersThreeMonth = fetchData("SELECT COUNT(*) as total FROM orders_list WHERE date >= ?", ["i", $threeMonthStart])->fetch_assoc()['total'];
+        $ordersToday = achbotServicePurchaseCount($connection,$todayStart,$reportNow);
+        $ordersWeek = achbotServicePurchaseCount($connection,$weekStart,$reportNow);
+        $ordersMonth = achbotServicePurchaseCount($connection,$monthStart,$reportNow);
+        $ordersThreeMonth = achbotServicePurchaseCount($connection,$threeMonthStart,$reportNow);
 
-        // تعداد تمدیدها در بازه زمانی مختلف
-        $renewalsToday = fetchData("SELECT COUNT(*) as total FROM increase_order WHERE date >= ?", ["i", $todayStart])->fetch_assoc()['total'];
-        $renewalsWeek = fetchData("SELECT COUNT(*) as total FROM increase_order WHERE date >= ?", ["i", $weekStart])->fetch_assoc()['total'];
-        $renewalsMonth = fetchData("SELECT COUNT(*) as total FROM increase_order WHERE date >= ?", ["i", $monthStart])->fetch_assoc()['total'];
-        $renewalsThreeMonth = fetchData("SELECT COUNT(*) as total FROM increase_order WHERE date >= ?", ["i", $threeMonthStart])->fetch_assoc()['total'];
+        // Renewal audits have neither add-on dimension, even for renewal
+        // campaigns. A cross-dimensional add-on records positive units.
+        $renewalsToday = achbotServiceRenewalCount($connection,$todayStart,$reportNow);
+        $renewalsWeek = achbotServiceRenewalCount($connection,$weekStart,$reportNow);
+        $renewalsMonth = achbotServiceRenewalCount($connection,$monthStart,$reportNow);
+        $renewalsThreeMonth = achbotServiceRenewalCount($connection,$threeMonthStart,$reportNow);
 
         // تعداد اشتراک‌های سرور
         $servers = fetchData("SELECT id, title FROM server_info")->fetch_all(MYSQLI_ASSOC);
@@ -1461,7 +1463,7 @@ function getBotReportKeys($data = null) {
 		$endTimestamp = time();
 		$params = [];
 		$title = \achbotMessage('admin_settings.config.get_bot_report_keys.title.cbbecc9fa5');
-		$sql = "SELECT price, user_id, request_date FROM pays WHERE state IN ('paid', 'approved', 'auto_cart_approved')";
+		$sql = "SELECT price, user_id, request_date FROM pays WHERE ".achbotIncomingPaymentPredicate();
 
 		if ($data == 'top_50_pays_month') {
 			$startTimestamp = strtotime('-30 days');
@@ -1522,7 +1524,6 @@ function getBotReportKeys($data = null) {
 		$sixMonthStart = strtotime("-180 days");
 		$oneYearStart = strtotime("-365 days");
 		
-        require_once __DIR__.'/src/Finance/ServiceHistory.php';
         $sales=achbotServiceSalesSummary($connection,[
             'today'=>$todayStart,'week'=>$weekStart,'month'=>$monthStart,
             'three'=>$threeMonthStart,'six'=>$sixMonthStart,'year'=>$oneYearStart
@@ -1728,10 +1729,7 @@ function calculateSalesBetweenDates($startDate, $endDate,?array $editor=null): b
     require_once __DIR__.'/src/Finance/ServiceHistory.php';
     try {
         $totalSales=achbotServiceSalesTotal($connection,$startTimestamp,$endTimestamp);
-        $row=achbotProviderRow($connection,"SELECT COUNT(*) AS totalPayments FROM pays
-            WHERE state IN ('paid','approved','auto_cart_approved')
-            AND request_date BETWEEN ? AND ?",'ii',[$startTimestamp,$endTimestamp]);
-        $totalPayments=(int)$row['totalPayments'];
+        $totalPayments=achbotIncomingPaymentSummary($connection,null,$startTimestamp,$endTimestamp)['approved_count'];
     } catch (Throwable $e) {
         sendMessage(\achbotMessage('admin_settings.config.calculate_sales_between_dates.message.85858f5676'), $cancelKey, "HTML");
         error_log('achbot_sales_range_deferred class='.get_class($e));
@@ -1835,24 +1833,11 @@ function getUserInfoKeys($userId) {
             ? trim(($userDetail->first_name ?? '') . ' ' . ($userDetail->last_name ?? ''))
             : html_entity_decode((string)($userInfos['name'] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8');
  
-        // Incoming paid funds only: wallet spending was already funded by a
-        // top-up and must not be counted again as another customer payment.
-        // The three external-success states remain current; pending/review,
-        // failed/expired and paid_with_wallet are deliberately excluded.
-        $stmt = $connection->prepare("SELECT COUNT(*) as approvedPayments FROM pays WHERE user_id = ? AND state IN ('approved', 'paid', 'auto_cart_approved')"); 
-        $stmt->bind_param("i", $userId); 
-        $stmt->execute(); 
-        $approvedPayments = $stmt->get_result()->fetch_assoc()['approvedPayments'] ?? 0; 
-        $stmt->close(); 
- 
-        // مجموع پرداخت تأیید شده 
-        $stmt = $connection->prepare("SELECT SUM(price) as totalApprovedPayments FROM pays WHERE user_id = ? AND state IN ('approved', 'paid', 'auto_cart_approved')"); 
-        $stmt->bind_param("i", $userId); 
-        $stmt->execute(); 
-        $val = $stmt->get_result()->fetch_assoc()['totalApprovedPayments'] ?? 0; 
-        $totalApprovedPayments = number_format($val) . \achbotMessage('labels.currency_toman_suffix');
-        $stmt->close(); 
- 
+        require_once __DIR__.'/src/Finance/ServiceHistory.php';
+        $paymentStats=achbotIncomingPaymentSummary($connection,(int)$userId);
+        $approvedPayments=$paymentStats['approved_count'];
+        $totalApprovedPayments=number_format($paymentStats['approved_total']) . \achbotMessage('labels.currency_toman_suffix');
+
         // محاسبه بازه های زمانی 
         $currentTimestamp = time(); 
         $weekAgo = $currentTimestamp - 7 * 24 * 60 * 60; 
@@ -2010,15 +1995,12 @@ function getUserInfoKeys($userId) {
 } 
  
 // توابع کمکی برای خوانایی بیشتر 
-function getPaymentSumInRange($connection, $userId, $fromDate) { 
-    $stmt = $connection->prepare("SELECT SUM(price) as total FROM pays WHERE user_id = ? AND state IN ('approved', 'paid', 'auto_cart_approved') AND request_date >= ?"); 
-    $stmt->bind_param("ii", $userId, $fromDate); 
-    $stmt->execute(); 
-    $result = $stmt->get_result()->fetch_assoc()['total'] ?? 0; 
-    $stmt->close(); 
-    return number_format($result) . \achbotMessage('labels.currency_toman_suffix');
-} 
- 
+function getPaymentSumInRange($connection, $userId, $fromDate) {
+    require_once __DIR__.'/src/Finance/ServiceHistory.php';
+    $stats=achbotIncomingPaymentSummary($connection,(int)$userId,(int)$fromDate,time());
+    return number_format($stats['approved_total']) . \achbotMessage('labels.currency_toman_suffix');
+}
+
 function getOrderCountInRange($connection, $userId, $fromDate) { 
     $stmt = $connection->prepare("SELECT COUNT(*) as count FROM orders_list WHERE userid = ? AND date >= ?"); 
     $stmt->bind_param("ii", $userId, $fromDate); 

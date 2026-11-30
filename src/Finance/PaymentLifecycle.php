@@ -430,6 +430,10 @@ function achbotPayUxCloseInvoiceLocked(mysqli $db,array &$pay,array $a,?int $clo
         if (!in_array($op['stage'],['awaiting_funds','cancelled'],true)) return false;
         achbotServiceCancelUnfundedLocked($db,(int)$pay['user_id'],$operation);
     }
+    if ($pay['type']==='INCREASE_WALLET') {
+        require_once __DIR__.'/WalletPromotions.php';
+        achbotWalletTopupReleaseLocked($db,$pay,'invoice_expired');
+    }
     $q=achbotProviderStatement($db,"UPDATE pays SET state='expired',updated_at=NOW() WHERE id=? AND state='pending'",
         'i',[(int)$pay['id']]);
     $n=$q->affected_rows;$q->close();
@@ -916,8 +920,28 @@ function achbotPayUxStatusText(array $pay, ?array $attempt): string {
     if ($attempt!==null && (str_starts_with($state,'receipt_') || $state==='needs_review') &&
         in_array($pay['state']??null,['expired','service_superseded'],true))
         $next.="\n".achbotMessage('payment.payment_lifecycle.pay_ux_status_text.service_superseded_next');
+    $details=achbotMessage('payment.payment_lifecycle.pay_ux_status_text.text.20714482be',['amount'=>$amount]).$safe($next);
+    if ($state==='payment_recorded' && $outcome==='wallet_credited' && isset($pay['projection_wallet_promotion'])) {
+        require_once __DIR__.'/WalletPromotions.php';
+        $details="\n\n".achbotWalletTopupResultText($pay['projection_wallet_promotion']);
+    } elseif (($pay['type']??null)==='INCREASE_WALLET' && $attempt!==null && $state==='awaiting_payment' &&
+        achbotPayUxHostedLinkOpen($pay,$attempt)) {
+        require_once __DIR__.'/WalletPromotions.php';
+        require_once __DIR__.'/PaymentCredit.php';
+        $quote=achbotWalletTopupQuoteText($pay);
+        if ($quote!=='' && hash_equals($attempt['wallet_invoice_sha256'],achbotCreditInvoiceFingerprint($pay,$attempt))) {
+            // A USD invoice is the merchant's quoted price, not a promise
+            // about the crypto asset/network/fees chosen at the gateway.
+            $invoiceAmount=(string)$attempt['quote_amount'];
+            if (str_contains($invoiceAmount,'.')) $invoiceAmount=rtrim(rtrim($invoiceAmount,'0'),'.');
+            $payable=strtolower($attempt['quote_currency'])==='toman'
+                ?achbotMessageHtml('payment.discounts.card_final',['final'=>number_format((int)$attempt['quote_amount'])])
+                :achbotMessageHtml('wallet_promotion.topup_invoice_price',['amount'=>$invoiceAmount,'currency'=>strtoupper($attempt['quote_currency'])]);
+            $details="\n\n".$quote."\n".$payable."\n\n".$safe($next);
+        }
+    }
     return "<b>".$safe($title)."</b>\n".achbotPayUxReference($pay)
-        .\achbotMessage('payment.payment_lifecycle.pay_ux_status_text.text.d251ffde03').$safe($subject).\achbotMessage('payment.payment_lifecycle.pay_ux_status_text.text.20714482be', ['amount' => $amount]).$safe($next).
+        .achbotMessage('payment.payment_lifecycle.pay_ux_status_text.text.d251ffde03').$safe($subject).$details.
         ($attempt!==null && achbotCreditMethodDefinition((string)($attempt['provider']??''))!==null
             ?achbotMessage('payment.pre_payment.text.c8886e46d5').$safe(achbotCreditMethodLabel($attempt['provider'])):'').
         (in_array($state,['awaiting_payment','awaiting_receipt'],true) && achbotPayUxInvoiceOpen($attempt??[]) ? achbotPayUxDeadlineText($attempt??[]) : '');
@@ -1079,5 +1103,9 @@ function achbotPayUxMaintain(mysqli $db, int $maxRows=45): array {
             error_log('achbot_payment_message_batch_deferred');
         }
     }
+    try {
+        require_once __DIR__.'/WalletPromotions.php';
+        if (achbotDiscountStorageReady($db)) achbotWalletTopupRecoverBatch($db,(int)($GLOBALS['admin']??0),$maxRows);
+    } catch (Throwable $ignored) {error_log('achbot_wallet_bonus_recovery_batch_deferred');}
     return ['expired'=>$expired,'edited'=>$updated];
 }

@@ -384,8 +384,8 @@ function achbotCheckoutDraftRequestLocked(mysqli $db,array $pay,array $states): 
     $context=json_decode((string)$pay['checkout_draft_context'],true,32,JSON_THROW_ON_ERROR);
     if (($context['discount_applied']??false)===true) throw new DomainException('discount_legacy_draft_requires_requote');
     if (isset($context['discounts'])) $q['policy']['discounts']=$context['discounts'];
-    if (isset($context['campaign'])) $q=achbotPromotionApplyCampaign($q,$context['campaign']);
-    return achbotServiceQuoteRequest($q);
+    if (isset($context['campaign'])) $q['policy']['campaign']=$context['campaign'];
+    return achbotServiceQuoteRequest(achbotPromotionApplyQuoteUnits($q));
 }
 
 /** One amount + audience decision for method display and first admission.
@@ -560,6 +560,8 @@ function achbotCheckoutAdmitDraftLocked(mysqli $db,array $pay,?array $attempt,
     if ($pay['type']==='INCREASE_WALLET') {
         if ($method==='wallet' || $pay['checkout_operation_id']!==null)
             throw new DomainException('checkout_topup_method_invalid');
+        require_once __DIR__.'/WalletPromotions.php';
+        achbotWalletTopupAdmitLocked($db,$pay,time());
         return null;
     }
     // New service admission must be able to journal and protect its original
@@ -592,6 +594,8 @@ function achbotCheckoutAdmitDraftLocked(mysqli $db,array $pay,?array $attempt,
     require_once __DIR__.'/Discounts.php';
     $facts=achbotDiscountRevalidateLocked($db,$pay,$q);
     $operation=achbotServiceIssueLocked($db,$uid,'checkout',(string)$id,$q);
+    require_once __DIR__.'/../Broadcast/Attribution.php';
+    achbotAdAttributeLocked($db,$operation,$uid,time());
     achbotDiscountHoldLocked($db,$operation,$uid,$facts);
     $s=achbotProviderStatement($db,'UPDATE pays SET checkout_operation_id=? WHERE id=? AND checkout_operation_id IS NULL','ii',[$operation,$id]);
     $n=$s->affected_rows;$s->close();

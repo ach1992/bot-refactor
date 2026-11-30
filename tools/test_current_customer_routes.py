@@ -35,6 +35,18 @@ eval(achbotExtractFunction($root.'/bot.php','achbotWebhookIngressAuthenticated')
 $telegramWebhookSecret='Synthetic_Current_Routes_2026';
 $_SERVER['REQUEST_METHOD']='POST';$_SERVER['HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN']=$telegramWebhookSecret;
 $spec=json_decode($argv[4],true,512,JSON_THROW_ON_ERROR);
+if (isset($spec['fixture_native_loopback'])) {
+    // Comparative route fixture can use the existing owned PasarGuard HTTP
+    // peer only. It never loads any real configuration or credentials.
+    $url=$spec['fixture_native_loopback'];
+    if (!is_string($url) || !preg_match('#^http://127\\.0\\.0\\.1:[1-9][0-9]{0,4}$#D',$url) ||
+        (!empty($spec['fixture_native_http_enabled']) && !in_array($spec['op'],['extensions','wallet','native_detail','native_auto_renew'],true)) ||
+        (int)achbotProviderRow($connection,"SELECT COUNT(*) AS n FROM server_config WHERE panel_url<>?",'s',[$url])['n']!==0)
+        throw new RuntimeException('fixture_native_endpoint');
+    define('ACHBOT_PG_TEST_LOOPBACK',true);
+}
+// Only the isolated recording fixture seeds the non-secret bank quote suffix.
+if (isset($spec['fixture_mt_seed'])) mt_srand((int)$spec['fixture_mt_seed']);
 $from_id=(int)($spec['actor']??2001);$admin=9001;$chat_id=$from_id;
 $botToken='999999:fixture-only';$botUsername='fixture_bot';$callbackId='fixture';$message_id=(int)($spec['message_id']??81);$username='fixture';$first_name='Fixture';
 $userInfo=achbotProviderRow($connection,'SELECT * FROM users WHERE userid=?','i',[$from_id])??[];
@@ -198,6 +210,10 @@ case 'ticket':
     achbotSupportRoute($connection,$from_id,$update,$userInfo,$cancelKey,$removeKeyboard);break;
 case 'menu':
     $events[]=['menu',achbotMainMenuForContext($connection,$userInfo,$from_id,$admin,$botState)];break;
+case 'profile':
+    eval(fixtureSection('if($data=="myInfo"){', "if ((\$achbotV8Result = require __DIR__ . '/src/Finance/Routes/WalletTransfer.php')"));break;
+case 'wallet_transfer':
+    require $root.'/src/Finance/Routes/WalletTransfer.php';break;
 case 'capacity':
     eval(fixtureSection('if($data=="availableServers2"', "if ((require __DIR__ . '/src/Agent/Applications.php'"));break;
 case 'entry':
@@ -276,6 +292,24 @@ case 'recorded_detail':
     $detail=\AchBot\Subscription\AccountDetails\getOrderDetailKeys($from_id,(int)$o['id'],0,$remote);
     if ($detail!==null) $events[]=['edit',$detail['msg'],$detail['keyboard'],'HTML'];
     break;
+case 'native_detail':
+case 'native_auto_renew':
+    if (!isset($spec['fixture_native_loopback'])) throw new RuntimeException('fixture_native_required');
+    require_once $root.'/settings/jdf.php';
+    require_once $root.'/src/Subscription/AccountDetails.php';
+    foreach (['buildSubscriptionPresentation','buildConfigMessage','getOrderDetailKeys','getUserOrderDetailKeys'] as $name)
+        eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php',$name)));
+    if ($spec['op']==='native_detail') {
+        $detail=getOrderDetailKeys($from_id,(int)$spec['order']);
+        if ($detail!==null) $events[]=['edit',$detail['msg'],$detail['keyboard'],'HTML'];
+    } else {
+        $source=file_get_contents($root.'/config.php');
+        $a=strpos($source,"if (preg_match('/^(toggleAutoRenew|adminToggleAutoRenew)");
+        $b=$a===false?false:strpos($source,'// END create user and admin get order detail',$a);
+        if ($a===false || $b===false) throw new RuntimeException('fixture_renew_consent_boundary');
+        eval(str_replace('__DIR__',var_export($root,true),substr($source,$a,$b-$a)));
+    }
+    break;
 case 'extensions':
     require $root.'/src/Finance/Routes/Extensions.php';break;
 case 'topup':
@@ -283,6 +317,12 @@ case 'topup':
     $events[]=['topup',startWalletPayment($connection,$botUrl,$from_id,
         100000,(string)$userInfo['step'],(int)$update->update_id,$message_id)];
     break;
+case 'wallet_bonus_recovery_fixture':
+    require_once $root.'/src/Finance/WalletPromotions.php';
+    require_once $root.'/src/Finance/PaymentCredit.php';
+    $events[]=['recovered',achbotWalletTopupRecoverBatch($connection,9001,45)];break;
+case 'wallet_gift':
+    require $root.'/src/Finance/Routes/WalletGift.php';break;
 case 'wallet_recharge':
     require $root.'/src/Finance/Routes/WalletRecharge.php';break;
 case 'manual_checkout':
@@ -584,7 +624,7 @@ def main():
         r=run('discount_admin',actor=9001,text='25%')
         assert r['user']['step']=='none' and sql('SELECT amount FROM discounts WHERE id=990')=='25',r
         assert any(e[0]=='send' and e[2] and json.loads(e[2]).get('remove_keyboard') for e in r['events']),r
-        assert 'editD_990_amount' in callbacks(r),r
+        assert 'promoEdit_coupon_990' in callbacks(r) and 'editD_990_amount' not in callbacks(r),r
         run('discount_admin',actor=9001,text='25%')
         assert sql('SELECT amount FROM discounts WHERE id=990')=='25'
         # An invalid historical object must not be interpreted as a list,
@@ -592,7 +632,7 @@ def main():
         malformed=json.dumps({'0':2001},separators=(',',':'))
         sql("UPDATE discounts SET used_by='"+malformed+"' WHERE id=990")
         r=run('discount_admin',actor=9001,callback='editDiscount990')
-        assert 'editD_990_amount' in callbacks(r),r
+        assert 'promoEdit_coupon_990' in callbacks(r) and 'editD_990_amount' not in callbacks(r),r
         assert sql("SELECT used_by FROM discounts WHERE id=990")==malformed
         cases.append('discount_malformed_historical_admin_view_preserves_evidence')
         # Concurrent creation with the same code across two authorized editors.

@@ -9,16 +9,27 @@ require_once __DIR__.'/../Customers/Segments.php';
  * An explicit new definition is validated before it becomes usable. */
 function achbotPromotionRuleConfig(array $rule,int $now): array {
     $mode=$rule['rule_mode']??'coupon';
-    if (!in_array($mode,['coupon','campaign'],true)) throw new InvalidArgumentException('promotion_rule_mode');
+    if (!in_array($mode,['coupon','campaign','gift','topup'],true)) throw new InvalidArgumentException('promotion_rule_mode');
     if (($rule['rule_config']??null)===null) {
-        if ($mode==='campaign') throw new InvalidArgumentException('promotion_rule_config_missing');
+        if ($mode!=='coupon') throw new InvalidArgumentException('promotion_rule_config_missing');
         return ['routes'=>['standard','custom','renew'],'stack'=>false];
     }
     $c=json_decode((string)$rule['rule_config'],true,512,JSON_THROW_ON_ERROR);
     if (!is_array($c)) throw new InvalidArgumentException('promotion_rule_config');
-    achbotAudienceFields($c,['routes','stack'],['scope','audience','segments','volume','days']);
+    if (in_array($mode,['gift','topup'],true)) {
+        achbotAudienceFields($c,[],['audience','segments']);
+        if (isset($c['audience'])) achbotAudienceCompile($c['audience'],$now);
+        if (isset($c['segments'])) $c['segments']=achbotAudienceIds($c['segments']);
+        return $c;
+    }
+    achbotAudienceFields($c,['routes','stack'],['scope','audience','segments','volume','days','public_title','public_description']);
+    foreach (['public_title','public_description'] as $key) if (array_key_exists($key,$c)) {
+        if (!is_string($c[$key]) || !mb_check_encoding($c[$key],'UTF-8') ||
+            trim($c[$key])==='' || mb_strlen($c[$key],'UTF-8')>($key==='public_title'?255:4096))
+            throw new InvalidArgumentException('promotion_public_text');
+    }
     if (!is_array($c['routes']) || !is_bool($c['stack']) ||
-        ($mode==='coupon' && (in_array('auto_renew',$c['routes'],true) || isset($c['volume']) || isset($c['days']))))
+        ($mode==='coupon' && in_array('auto_renew',$c['routes'],true)))
         throw new InvalidArgumentException('promotion_rule_routes');
     achbotPromotionValidateRoutes($c['routes'],$c['volume']??null,$c['days']??null);
     if (array_key_exists('scope',$c)) achbotAudienceOrderScope($c['scope']);
@@ -54,7 +65,11 @@ function achbotPromotionTerms(array $rule,int $now): ?array {
         $end=$rule['ends_at']===null?null:achbotDiscountInteger($rule['ends_at'],1,PHP_INT_MAX);
         if ($start===null || ($rule['ends_at']!==null && ($end===null || $end<=$start))) return null;
         $mode=$rule['rule_mode'];
-        if ($mode==='campaign' && ($terms['amount']===0 && !isset($c['volume']) && !isset($c['days']))) return null;
+        if (in_array($mode,['gift','topup'],true) &&
+            ($terms['amount']<=0 || $terms['target']!=='all' || $terms['target_id']!==0 ||
+                ($mode==='gift' && ($terms['type']!=='amount' || $terms['min']!==0 || $terms['max']!==0))))
+            return null;
+        if ($terms['amount']===0 && !isset($c['volume']) && !isset($c['days'])) return null;
         return $terms+['mode'=>$mode,'config'=>$c,'title'=>(string)$rule['title'],
             'start'=>$start,'end'=>$end,'priority'=>(int)$rule['priority']];
     } catch (InvalidArgumentException|TypeError|JsonException|DomainException $e) {return null;}
@@ -117,6 +132,14 @@ function achbotPromotionAudienceLocked(mysqli $db,array $rule,array $config,int 
         'inline'=>isset($config['audience']),'segments'=>$matched];
     return $policy['segments'];
 }
+/** Shared effect definition for preview, campaign and coupon calculation. */
+function achbotPromotionEffects(array $terms,array $config): array {
+    $effects=['min_price'=>$terms['min']];
+    if ($terms['amount']>0) $effects['price']=['type'=>$terms['type'],'amount'=>$terms['amount'],'cap'=>$terms['max']];
+    foreach (['days','volume'] as $key) if (isset($config[$key])) $effects[$key]=$config[$key];
+    return $effects;
+}
+
 /** Same rule evaluation for campaign selection and definitive admission.
  * One quote is the base stage, not the mutable displayed final amount. */
 function achbotPromotionEvaluateLocked(mysqli $db,array $rule,int $uid,array $q,array $plan,int $now,bool $automatic=false,?string &$reason=null,?array &$attribution=null,bool $capture=false): ?array {
@@ -124,6 +147,7 @@ function achbotPromotionEvaluateLocked(mysqli $db,array $rule,int $uid,array $q,
     $terms=achbotPromotionTerms($rule,$now);
     if ($terms===null || !achbotPromotionRuleActive($rule,$terms,$now)) return null;
     $config=$terms['config']??['routes'=>['standard','custom','renew'],'stack'=>false];
+    if (in_array($terms['mode']??'coupon',['gift','topup'],true)) return null;
     $route=achbotPromotionRoute($q,$automatic);
     if (!in_array($route,$config['routes'],true) || !achbotPromotionTargetAllowed($rule,$q,$plan,$config)) {
         $reason='discount_not_for_service';return null;
@@ -132,31 +156,41 @@ function achbotPromotionEvaluateLocked(mysqli $db,array $rule,int $uid,array $q,
     $segments=achbotPromotionAudienceLocked($db,$rule,$config,$uid,$now,$attribution,$capture);
     if ($segments===null) {$reason='discount_not_for_user';return null;}
     if (($capacity=achbotDiscountCapacityLocked($db,$rule,$uid))!==null) {$reason=$capacity;return null;}
+    return achbotPromotionEligibleFact($rule,$terms,$config,$route,$q,$segments,$reason);
+}
+
+/** Pure shared fact composition after the same target, audience and
+ * capacity policy is established. Browsing never reserves allowance. */
+function achbotPromotionEligibleFact(array $rule,array $terms,array $config,string $route,array $q,array $segments,?string &$reason=null): ?array {
     $mode=$rule['rule_mode']??'coupon';
-    if ($mode==='coupon') {
-        $saving=achbotDiscountSaving($terms,$q['price']);
-        if ($saving<=0) return null;
-        $fact=['id'=>(int)$rule['id'],'base'=>$q['price'],'saving'=>$saving,'terms'=>$terms];
-        if (isset($terms['config'])) $fact+=['route'=>$route,'segments'=>$segments];
-        return $fact;
-    }
-    $effects=['min_price'=>$terms['min']];
-    if ($terms['amount']>0) $effects['price']=['type'=>$terms['type'],'amount'=>$terms['amount'],'cap'=>$terms['max']];
-    foreach (['days','volume'] as $key) if (isset($config[$key])) $effects[$key]=$config[$key];
-    try {$benefits=achbotPromotionBenefits($q,$effects,achbotServiceDaysMax(),achbotServiceVolumeMax());}
-    catch (DomainException $e) {return null;} // particular plan has no compatible finite grant
+    $effects=achbotPromotionEffects($terms,$config);
+    try {
+        $benefits=achbotPromotionBenefits($q,$effects,achbotServiceDaysMax(),achbotServiceVolumeMax());
+        achbotPromotionRequireCrossAddon($q,$benefits,time());
+    } catch (DomainException $e) {$reason='discount_not_for_service';return null;}
     if ($benefits['saving']===0 && $benefits['bonus_days']===0 && $benefits['bonus_volume']===0) return null;
-    return ['id'=>(int)$rule['id'],'base'=>$q['price'],'saving'=>$benefits['saving'],'terms'=>$terms,
-        'route'=>$route,'segments'=>$segments,'base_days'=>$q['days'],'base_volume'=>$q['volume'],
-        'days'=>$benefits['days'],'volume'=>$benefits['volume']];
+    $fact=['id'=>(int)$rule['id'],'base'=>$q['price'],'saving'=>$benefits['saving'],'terms'=>$terms];
+    // Keep the exact shape of previously issued monetary-only coupon facts.
+    if ($mode==='campaign' || isset($terms['config'])) $fact+=['route'=>$route,'segments'=>$segments];
+    if ($mode==='campaign' || isset($config['days']) || isset($config['volume']))
+        $fact+=['base_days'=>$q['days'],'base_volume'=>$q['volume'],
+            'days'=>$benefits['days'],'volume'=>$benefits['volume']];
+    return $fact;
 }
 /** Locate currently enabled campaign candidates using indexed mode/active
  * fields. Lock in ID order (same order as multi-rule hold/consume), then
  * evaluate in explicit priority order. No arbitrary count limit. */
-function achbotPromotionChooseLocked(mysqli $db,int $uid,array $q,array $plan,int $now,bool $automatic=false): ?array {
+function achbotPromotionActiveCandidates(mysqli $db,int $now): array {
     $s=achbotProviderStatement($db,"SELECT * FROM discounts WHERE rule_mode='campaign' AND is_active=1
         AND archived_at IS NULL AND ended_at IS NULL AND starts_at<=? AND (ends_at IS NULL OR ends_at>?) ORDER BY id",'ii',[$now,$now]);
     $candidates=$s->get_result()->fetch_all(MYSQLI_ASSOC);$s->close();
+    return $candidates;
+}
+function achbotPromotionPriorityCompare(array $a,array $b): int {
+    return ((int)$b['priority']<=>(int)$a['priority'])?:((int)$a['id']<=>(int)$b['id']);
+}
+function achbotPromotionChooseLocked(mysqli $db,int $uid,array $q,array $plan,int $now,bool $automatic=false): ?array {
+    $candidates=achbotPromotionActiveCandidates($db,$now);
     $rules=[];$route=achbotPromotionRoute($q,$automatic);
     // Narrow by the source-owned commercial route/target before acquiring
     // rule locks. The locked evaluation still checks the current policy,
@@ -169,12 +203,54 @@ function achbotPromotionChooseLocked(mysqli $db,int $uid,array $q,array $plan,in
         $r=achbotProviderRow($db,"SELECT * FROM discounts WHERE id=? AND rule_mode='campaign' FOR UPDATE",'i',[(int)$candidate['id']]);
         if ($r) $rules[]=$r;
     }
-    usort($rules,static fn($a,$b)=>((int)$b['priority']<=>(int)$a['priority'])?:((int)$a['id']<=>(int)$b['id']));
+    usort($rules,'achbotPromotionPriorityCompare');
     foreach ($rules as $rule) {
         $fact=achbotPromotionEvaluateLocked($db,$rule,$uid,$q,$plan,$now,$automatic);
         if ($fact!==null) return $fact;
     }
     return null;
+}
+/** Batch catalogue projection over actual saleable local plan rows.
+ * Each applicable rule's audience/capacity is read once per customer,
+ * regardless of plan count. Unknown bulk/custom amounts are conditional.
+ * No writes, reservation, new operation or provider request.
+ * Admission still locks and verifies the exact actual rule and price. */
+function achbotPromotionCatalogue(mysqli $db,int $uid,int $primary,array $user,array $states,array $plans,string $mode,string $variant,int $now): array {
+    if ($uid<=0 || !in_array($variant,['standard','custom'],true) ||
+        !in_array($mode,['none','one','much'],true) || ($variant==='custom' && $mode==='much') ||
+        !achbotCustomerSaleAllowed($states,$uid,$primary) || !achbotPurchaseModeAllowed($user,$states,$mode)) return [];
+    $conditional=$variant==='custom'||$mode==='much';$pending=[];$results=[];
+    foreach ($plans as $p) {
+        $id=(int)$p['id'];$sid=(int)$p['server_id'];
+        $price=achbotStandardPurchasePrice($user,$states,$id,$sid,(int)$p['price'],1,$uid,$primary);
+        $days=achbotWholeServiceUnits($p['days'],achbotServiceDaysMax());
+        $volume=achbotWholeServiceUnits($p['volume'],achbotServiceVolumeMax());
+        if ($price===null || (!$conditional && ($days===null || $volume===null))) continue;
+        $pending[$id]=['plan'=>$p,'quote'=>['kind'=>'BUY','variant'=>$variant,'plan_id'=>$id,
+            'server_id'=>$sid,'price'=>$price,'days'=>$days,'volume'=>$volume]];
+    }
+    $rules=achbotPromotionActiveCandidates($db,$now);usort($rules,'achbotPromotionPriorityCompare');
+    foreach ($rules as $rule) {
+        if (!$pending) break;
+        $terms=achbotPromotionTerms($rule,$now);
+        if ($terms===null || !achbotPromotionRuleActive($rule,$terms,$now) ||
+            !in_array($variant,$terms['config']['routes'],true)) continue;
+        $config=$terms['config'];$matching=[];
+        foreach ($pending as $id=>$p) if (achbotPromotionTargetAllowed($rule,$p['quote'],$p['plan'],$config) &&
+            ($conditional || $p['quote']['price']>=$terms['min'])) $matching[]=$id;
+        if (!$matching) continue;
+        $aud=achbotPromotionAudienceDefinition($db,$rule,$config,$now);
+        if ($aud===null || !achbotAudienceMatches($db,$uid,$aud['definition'],$now) ||
+            achbotDiscountCapacityLocked($db,$rule,$uid,false)!==null) continue;
+        foreach ($matching as $id) {
+            $q=$pending[$id]['quote'];
+            $fact=$conditional?null:achbotPromotionEligibleFact($rule,$terms,$config,$variant,$q,$aud['segments']);
+            if (!$conditional && $fact===null) continue;
+            $results[$id]=['conditional'=>$conditional,'fact'=>$fact];
+            unset($pending[$id]);
+        }
+    }
+    return $results;
 }
 function achbotPromotionCampaignFact(array $f): array {
     if (!is_int($f['id']??null) || $f['id']<=0 || !is_array($f['terms']??null) ||
@@ -202,15 +278,55 @@ function achbotPromotionCouponBase(array $context,int $final): int {
 function achbotPromotionCanStack(array $campaign,array $couponTerms): bool {
     return ($campaign['terms']['config']['stack']??false)===true && ($couponTerms['config']['stack']??false)===true;
 }
-/** The selected campaign's grants are the request's effective units. The
- * original units remain sealed and separately validated against the plan. */
-function achbotPromotionApplyCampaign(array $q,array $fact): array {
-    $f=achbotPromotionCampaignFact($fact);
-    if ($q['days']!==$f['base_days'] || $q['volume']!==$f['base_volume'])
-        throw new DomainException('promotion_base_units_changed');
-    $q['days']=$f['days'];$q['volume']=$f['volume'];
-    $q['policy']['campaign']=$f;
+/** A paid add-on with two positive dimensions needs an authenticated
+ * finite Native observation from its original scoped quote. The observation
+ * proves offer eligibility, not eventual application; the physical worker
+ * independently computes and verifies both absolute targets before/after PUT.
+ * Older single-dimensional drafts need no new observation. */
+function achbotPromotionRequireCrossAddon(array $q,array $units,?int $now=null): void {
+    if (!in_array($q['kind']??null,['ADD_TIME','ADD_VOLUME'],true) ||
+        $units['days']===0 || $units['volume']===0) return;
+    $scope=$q['policy']['addon_scope']??null;
+    $native=$scope['native_entitlement']??null;
+    if (($scope['provider']??null)!=='pasarguard' || !is_array($native) ||
+        !is_int($native['observed_at']??null) || $native['observed_at']<=0 ||
+        !is_int($native['expire']??null) || $native['expire']<=0 ||
+        !is_int($native['quota']??null) || $native['quota']<=0)
+        throw new DomainException('promotion_cross_addon_native_unavailable');
+    $now=$now??$native['observed_at'];
+    if (($q['kind']==='ADD_VOLUME' && $native['expire']<=$now) ||
+        $units['days']>achbotServiceDaysMax(max($now,$native['expire'])) ||
+        $units['volume']>intdiv(PHP_INT_MAX-$native['quota'],1073741824))
+        throw new DomainException('promotion_cross_addon_native_unavailable');
+}
+
+/** Project effective units from the actual original purchase, never a
+ * previous coupon's effective amount. All unit facts use the original
+ * purchase dimensions; monetary stages remain independent. */
+function achbotPromotionApplyQuoteUnits(array $q): array {
+    $facts=achbotDiscountQuoteFacts(['request'=>$q]);
+    $units=achbotPromotionComposeUnits($facts,$q);
+    if ($units['has_unit_facts'] && ($units['days']>achbotServiceDaysMax() ||
+        $units['volume']>achbotServiceVolumeMax()))
+        throw new DomainException('promotion_combined_units_invalid');
+    achbotPromotionRequireCrossAddon($q,$units,time());
+    $q['days']=$units['days'];$q['volume']=$units['volume'];
     return $q;
+}
+
+/** Verify the pinned effective dimensions and recover the original units
+ * for plan validation/re-evaluation. Do not consult mutable rule state. */
+function achbotPromotionOriginalQuoteUnits(array $q): array {
+    $units=achbotPromotionComposeUnits(achbotDiscountQuoteFacts(['request'=>$q]));
+    if ($units===null) return ['days'=>$q['days'],'volume'=>$q['volume']];
+    if ($q['days']!==$units['days'] || $q['volume']!==$units['volume'])
+        throw new DomainException('promotion_effective_units_changed');
+    return ['days'=>$units['base_days'],'volume'=>$units['base_volume']];
+}
+
+function achbotPromotionApplyCampaign(array $q,array $fact): array {
+    $q['policy']['campaign']=achbotPromotionCampaignFact($fact);
+    return achbotPromotionApplyQuoteUnits($q);
 }
 function achbotPromotionRevalidateLocked(mysqli $db,int $uid,array &$q,array $plan,bool $automatic=false): array {
     $facts=achbotDiscountQuoteFacts(['request'=>$q]);
@@ -223,12 +339,11 @@ function achbotPromotionRevalidateLocked(mysqli $db,int $uid,array &$q,array $pl
         $rules[$f['id']]=$rule;
     }
     $campaign=$q['policy']['campaign']??null;$coupon=$q['policy']['discounts'][0]??null;
-    $base=$q;$attributions=[];$reason=null;$audience=null;
+    $base=array_replace($q,achbotPromotionOriginalQuoteUnits($q));
+    $attributions=[];$reason=null;$audience=null;
     if ($campaign!==null) {
         $f=achbotPromotionCampaignFact($campaign);
-        if ($q['days']!==$f['days'] || $q['volume']!==$f['volume'])
-            throw new DomainException('discount_quote_changed');
-        $base['price']=$f['base'];$base['days']=$f['base_days'];$base['volume']=$f['base_volume'];
+        $base['price']=$f['base'];
         $actual=achbotPromotionEvaluateLocked($db,$rules[$f['id']],$uid,$base,$plan,$now,$automatic,$reason,$audience,true);
         if ($actual!==$f) throw new DomainException('discount_quote_changed');
         $attributions[]=$audience;
@@ -243,7 +358,9 @@ function achbotPromotionRevalidateLocked(mysqli $db,int $uid,array &$q,array $pl
         $attributions[]=$audience;
         $base['price']-=$coupon['saving'];
     }
-    if ($base['price']!==$q['price']) throw new DomainException('discount_quote_changed');
+    $projected=achbotPromotionApplyQuoteUnits($base);
+    if ($base['price']!==$q['price'] || $projected['days']!==$q['days'] || $projected['volume']!==$q['volume'])
+        throw new DomainException('discount_quote_changed');
     $q['policy']['promotion_audience']=$attributions;
     return $facts;
 }
@@ -262,6 +379,9 @@ function achbotPromotionDraftBase(array $pay,array $context): array {
         'custom'=>(int)$pay['volume'],'volume'=>achbotPinnedAddonUnits($pay),default=>0
     };
     if (!is_int($days) || !is_int($volume)) throw new DomainException('promotion_base_units_changed');
-    return ['kind'=>$kind,'variant'=>$kind==='BUY'?$mode:'managed','price'=>(int)$pay['price'],
+    $q=['kind'=>$kind,'variant'=>$kind==='BUY'?$mode:'managed','price'=>(int)$pay['price'],
         'server_id'=>(int)$pay['server_id'],'plan_id'=>(int)$pay['plan_id'],'days'=>$days,'volume'=>$volume];
+    if (in_array($kind,['ADD_TIME','ADD_VOLUME'],true) && is_string($pay['addon_scope_snapshot']??null))
+        $q['policy']['addon_scope']=json_decode($pay['addon_scope_snapshot'],true,32,JSON_THROW_ON_ERROR);
+    return $q;
 }
