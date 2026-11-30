@@ -76,7 +76,7 @@ def buttons(result):
     return out
 
 
-def exercise(root):
+def exercise(root, recovery_only=False):
     with owned.owned_database(root/'database/current-schema.sql') as (w, env), panel() as (native, url):
         def sql(q):
             return owned.sql_command(w, env, q, DB).strip()
@@ -212,6 +212,32 @@ def exercise(root):
 
         def current_message(pid):
             return int(sql(f"SELECT message_id FROM payment_message_refs WHERE pay_row_id={pid} AND retired_reason IS NULL ORDER BY id DESC LIMIT 1"))
+
+        if recovery_only:
+            r=run('recovery_topup_menu','wallet_recharge',callback='increaseMyWallet',expect='increaseWallet_100000')
+            run('recovery_topup_amount','wallet_recharge',callback='increaseWallet_100000',message_id=int(r['user']['step'].split(':')[3]))
+            pid,h=latest();mid=current_message(pid)
+            run('recovery_bank_invoice','manual_checkout',callback='pm_b_'+h,message_id=mid,expect='rs_'+h)
+            r=run('recovery_receipt_open','manual_checkout',callback='rs_'+h,message_id=mid)
+            step=r['user']['step'].split(':')
+            closed=run('recovery_receipt_cancel','manual_checkout',callback='rcg_'+step[2],message_id=int(step[-1]))
+            rv=next(b for b in buttons(closed) if b.startswith('rv_'))
+            run('recovery_status','payment_status',callback='ps_'+h,message_id=mid)
+            recovery_mid=int(sql(f"SELECT message_id FROM payment_message_refs WHERE pay_row_id={pid} AND purpose IN ('recovery','recover_edit') AND retired_reason IS NULL ORDER BY id DESC LIMIT 1"))
+            r=run('recovery_receipt_reopen','manual_checkout',callback=rv,message_id=recovery_mid)
+            assert r['user']['step'].startswith('receipt:'),r
+            step=r['user']['step'].split(':')
+            run('recovery_receipt_recancel','manual_checkout',callback='rcg_'+step[2],message_id=int(step[-1]))
+            # Existing support navigation and cancel (no staff notification).
+            sql("INSERT INTO setting(id,type,value) VALUES (100,'TICKETS_CATEGORY','Fixture support')")
+            run('support_home','ticket',callback='supportSection',expect='usersNewTicket')
+            run('support_categories','ticket',callback='usersNewTicket',expect='supportCat100')
+            run('support_title_prompt','ticket',callback='supportCat100')
+            r=run('support_cancel','ticket',text='❌ لغو عملیات')
+            assert r['user']['step']=='none',r
+            run('support_open','ticket',callback='usersOpenTickets')
+            run('support_all','ticket',callback='userAllTickets')
+            return trace, raw, {"requests":len(native.trace),"read_only":all(req[0]=="GET" for req in native.trace)}
 
         run('home','menu',expect='buySubscription')
         run('agent_home','menu',actor=2002,expect='agentOneBuy')
@@ -360,29 +386,6 @@ def exercise(root):
         run('legacy_coupon_fund','wallet',hash=h2)
         assert sql(f'SELECT state FROM pays WHERE id={pid}')=='paid_with_wallet'
         run('legacy_coupon_replay','wallet',hash=h2)
-        r=run('recovery_topup_menu','wallet_recharge',callback='increaseMyWallet',expect='increaseWallet_100000')
-        run('recovery_topup_amount','wallet_recharge',callback='increaseWallet_100000',message_id=int(r['user']['step'].split(':')[3]))
-        pid,h=latest();mid=current_message(pid)
-        run('recovery_bank_invoice','manual_checkout',callback='pm_b_'+h,message_id=mid,expect='rs_'+h)
-        r=run('recovery_receipt_open','manual_checkout',callback='rs_'+h,message_id=mid)
-        step=r['user']['step'].split(':')
-        closed=run('recovery_receipt_cancel','manual_checkout',callback='rcg_'+step[2],message_id=int(step[-1]))
-        rv=next(b for b in buttons(closed) if b.startswith('rv_'))
-        run('recovery_status','payment_status',callback='ps_'+h,message_id=mid)
-        recovery_mid=int(sql(f"SELECT message_id FROM payment_message_refs WHERE pay_row_id={pid} AND purpose IN ('recovery','recover_edit') AND retired_reason IS NULL ORDER BY id DESC LIMIT 1"))
-        r=run('recovery_receipt_reopen','manual_checkout',callback=rv,message_id=recovery_mid)
-        assert r['user']['step'].startswith('receipt:'),r
-        step=r['user']['step'].split(':')
-        run('recovery_receipt_recancel','manual_checkout',callback='rcg_'+step[2],message_id=int(step[-1]))
-        # Existing support navigation and cancel (no staff notification).
-        sql("INSERT INTO setting(id,type,value) VALUES (100,'TICKETS_CATEGORY','Fixture support')")
-        run('support_home','ticket',callback='supportSection',expect='usersNewTicket')
-        run('support_categories','ticket',callback='usersNewTicket',expect='supportCat100')
-        run('support_title_prompt','ticket',callback='supportCat100')
-        r=run('support_cancel','ticket',text='❌ لغو عملیات')
-        assert r['user']['step']=='none',r
-        run('support_open','ticket',callback='usersOpenTickets')
-        run('support_all','ticket',callback='userAllTickets')
         return trace, raw, {"requests":len(native.trace),"read_only":all(req[0]=="GET" for req in native.trace)}
 
 
@@ -399,6 +402,14 @@ def main():
             tar.extractall(base,filter='data')
         before,raw_before,native_before=exercise(base)
         after,raw_after,native_after=exercise(ROOT)
+        # Recovery is an independent customer journey; do not inherit
+        # earlier pending invoices from the broad commerce fixture.
+        for root,traces,raws,native_counts in ((base,before,raw_before,native_before),(ROOT,after,raw_after,native_after)):
+            more,raw_more,native_more=exercise(root,recovery_only=True)
+            assert not traces.keys() & more.keys()
+            traces.update(more);raws.update(raw_more)
+            native_counts['requests']+=native_more['requests']
+            native_counts['read_only'] &= native_more['read_only']
     assert before.keys()==after.keys()
     differences={k:{'before':before[k],'after':after[k]} for k in before if before[k]!=after[k]}
     # Issue #252 explicitly approves the notification-settings row.
