@@ -169,7 +169,7 @@ function achbotCheckoutBenefitCard(array $view,bool $noMethod,bool $rejectionSho
     }
     $msg.="\n".achbotMessageHtml('payment.discounts.card_final',['final'=>number_format((int)$pay['price'])]);
     $prompt=(int)$pay['price']===0?achbotMessage('payment.discounts.card_confirm'):
-        ($noMethod?($rejectionShown?achbotMessage('payment.no_available_method'):achbotMessage('payment.discounts.no_monetary_method')):achbotMessage('payment.select_method'));
+        ($noMethod?($rejectionShown?achbotMessage('payment.no_available_method'):achbotMessage('payment.discounts.no_monetary_method')):achbotMessage($buy?'payment.discounts.card_purchase_method':'payment.select_method'));
     if ($buy && !$noMethod && (int)$pay['price']>0)
         $prompt.="\n\n".achbotInstanceMessage((array)($GLOBALS['botState']??[]),'purchase_note',(int)$pay['user_id']);
     $description=$campaign['terms']['config']['public_description']??'';
@@ -178,11 +178,14 @@ function achbotCheckoutBenefitCard(array $view,bool $noMethod,bool $rejectionSho
     // Telegram has a finite message budget. Keep the entire financial
     // summary and action instructions, trim optional descriptions only.
     $room=max(0,4096-mb_strlen(html_entity_decode(strip_tags($msg."\n\n".$prompt),ENT_QUOTES|ENT_HTML5,'UTF-8'),'UTF-8')-8);
-    if ($details!=='' && $room>1) {
+    if ($buy) $room-=mb_strlen(achbotMessage('payment.discounts.card_description',['description'=>'']),'UTF-8');
+    $shown=$details!=='' && $room>1;
+    if ($shown) {
         $details=mb_strlen($details,'UTF-8')>$room?mb_substr($details,0,$room-1,'UTF-8').'…':$details;
-        $msg.="\n\n".htmlspecialchars($details,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+        $msg.="\n\n".($buy?achbotMessageHtml('payment.discounts.card_description',['description'=>$details]):
+            htmlspecialchars($details,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'));
     }
-    return $msg."\n\n".$prompt;
+    return $msg.($shown && $buy && !$noMethod && (int)$pay['price']>0?"\n":"\n\n").$prompt;
 }
 
 function achbotRenderCheckoutDraft(mysqli $db,array $view,string $botUrl,bool $offerDiscount,bool $discountRejectionAlreadyShown=false,?int $preferredSelector=null,bool $appendAfterInput=false): bool {

@@ -606,29 +606,6 @@ function duplicateReceiptGuard(mysqli $connection, array $payInfo, int $nowTs): 
     return null;
 }
 
-function countUserPaysByState(mysqli $connection, int $userId, string $state): int {
-    $stmt = $connection->prepare("SELECT COUNT(*) AS c FROM `pays` WHERE `user_id`=? AND `state`=?");
-    $stmt->bind_param("is", $userId, $state);
-    $stmt->execute();
-    $row = $stmt->get_result()->fetch_assoc();
-    $stmt->close();
-    return (int)($row['c'] ?? 0);
-}
-
-function sumUserPaysByState(mysqli $connection, int $userId, string $state): int {
-    $stmt = $connection->prepare(
-        "SELECT COALESCE(SUM(`price`), 0) AS total
-         FROM `pays`
-         WHERE `user_id`=? AND `state`=?"
-    );
-    $stmt->bind_param("is", $userId, $state);
-    $stmt->execute();
-    $row = $stmt->get_result()->fetch_assoc();
-    $stmt->close();
-
-    return (int)($row['total'] ?? 0);
-}
-
 function buildAdminKeyboardWithStats(
     mysqli $connection,
     string $approveCb,
@@ -637,9 +614,11 @@ function buildAdminKeyboardWithStats(
     int $userId
 ): string {
 
-    $approvedCount = countUserPaysByState($connection, $userId, 'paid');
-    $declinedCount = countUserPaysByState($connection, $userId, 'declined');
-    $approvedSum   = sumUserPaysByState($connection, $userId, 'paid');
+    require_once __DIR__.'/ServiceHistory.php';
+    $stats=achbotIncomingPaymentSummary($connection,$userId);
+    $approvedCount=$stats['approved_count'];
+    $declinedCount=$stats['declined_count'];
+    $approvedSum=$stats['approved_total'];
 
     return inlineKeyboard([
         [

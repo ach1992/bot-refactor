@@ -561,6 +561,8 @@ return [
         'discounts.card_coupon' => ['text'=>'کد تخفیف {code} | تخفیف: {saving} تومان','parameters'=>['code', 'saving']],
         'discounts.card_coupon_named' => ['text'=>'کد تخفیف {code} ({name}) | تخفیف: {saving} تومان','parameters'=>['code', 'name', 'saving']],
         'discounts.card_final' => ['text'=>'<b>مبلغ قابل پرداخت: {final} تومان</b>','parameters'=>['final']],
+        'discounts.card_description' => ['text'=>'🔖 توضیحات: {description}','parameters'=>['description']],
+        'discounts.card_purchase_method' => '🔰 لطفا یکی از روش های زیر را انتخاب کنید و روی آن بزنید',
         'discounts.card_confirm' => 'برای انجام این سفارش، دکمه تأیید را انتخاب کنید.',
         'discounts.campaign_volume' => ['text'=>'حجم هر اشتراک: {base} + {bonus} = {total} گیگابایت','parameters'=>['base','bonus','total']],
         'discounts.campaign_days' => ['text'=>'مدت هر اشتراک: {base} + {bonus} = {total} روز','parameters'=>['base','bonus','total']],

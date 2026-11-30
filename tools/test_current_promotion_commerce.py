@@ -489,6 +489,9 @@ def main():
         body=r['events'][-1][1]
         assert 'Public &lt;winter&gt;' in body and 'Public &amp; welcome' in body and 'Winter gift' not in body and '35' in body,r
         assert body.count('مبلغ قابل پرداخت:')==1 and 'مبلغ قابل پرداخت: 80 تومان' in body and '2 + 2 = 4' in body,body
+        purchase_prompt='🔰 لطفا یکی از روش های زیر را انتخاب کنید و روی آن بزنید'
+        assert '🔖 توضیحات: description\nPublic &amp; welcome\n'+purchase_prompt in body,body
+        assert body.count(purchase_prompt)==1,body
         cases.append('catalogue_shared_eligible_projection_conditional_and_public_copy_without_holds')
         sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('stack-code','amount',10,0,3,-1)")
         cid=int(sql("SELECT id FROM discounts WHERE hash_id='stack-code'"))
@@ -505,6 +508,7 @@ def main():
         assert price==70 and 'pw_'+h in buttons(applied),applied
         body=' '.join(e[1] for e in applied['events'] if e[0] in ('send','edit'))
         assert 'Coupon &lt;offer&gt;' in body and 'Coupon &amp; public' in body and 'Private coupon title' not in body,body
+        assert '🔖 توضیحات: description\nPublic &amp; welcome\nCoupon &amp; public\n'+purchase_prompt in body,body
         browsing=run('catalogue',actor=2001,callback='selectCategory1_2_none')
         assert 'Coupon &lt;offer&gt;' not in str(browsing['events']) and 'Coupon &amp; public' not in str(browsing['events']),browsing
         assert sql("SELECT COUNT(*) FROM discount_redemptions")=='0'
@@ -621,6 +625,9 @@ def main():
         z=campaign('free-campaign',rule_config(['standard']),amount=100,remaining=1)
         r,pid,h,price=draft()
         assert price==0 and 'pw_'+h in buttons(r),r
+        free_body=r['events'][-1][1]
+        assert '🔖 توضیحات: description' in free_body and purchase_prompt not in free_body,free_body
+        assert 'برای انجام این سفارش، دکمه تأیید را انتخاب کنید.' in free_body,free_body
         op=fund(h)[1]['operation']
         assert q(op)['price']==0 and sql(f"SELECT debit_entry_id IS NULL FROM service_operations WHERE id={op}")=='1'
         assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id={op} AND discount_id={z}")=='consumed'

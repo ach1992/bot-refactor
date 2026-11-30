@@ -2149,6 +2149,19 @@
     "customer_marketing.enabled_by_admin": {
       "before": null,
       "after": "فعال (توسط مدیر)"
+    },
+    "payment.discounts.card_description": {
+      "before": null,
+      "after": {
+        "text": "🔖 توضیحات: {description}",
+        "parameters": [
+          "description"
+        ]
+      }
+    },
+    "payment.discounts.card_purchase_method": {
+      "before": null,
+      "after": "🔰 لطفا یکی از روش های زیر را انتخاب کنید و روی آن بزنید"
     }
   }
 }

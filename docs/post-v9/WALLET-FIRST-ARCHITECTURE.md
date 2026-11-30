@@ -543,6 +543,15 @@ unbound terminal non-top-up payment evidence retains reporting value but is
 not executable. Wallet-origin sales distinguish direct Wallet checkout/auto
 renewal from externally funded service commands. Incoming payment sums,
 successful payment counts and stored-order inventory remain separate measures.
+All receipt and incoming-payment reports share the terminal states paid,
+approved, and auto_cart_approved; declined is a rejected payment,
+not expiry or abandonment. Wallet spending is not another incoming payment.
+Customer Wallet totals/rankings exclude the configured owner and staff,
+not arbitrary early database IDs. New-purchase statistics count original
+successful invoice quantities (retained quantity after partial refund),
+independently of stored references or noncommercial provisioning; actual
+renewal audits have neither add-on unit dimension. Both preserve historical
+evidence without replaying it.
 Abandoned purchase counts distinct users with expired/cancelled BUY requests
 and no completed original purchase.
 

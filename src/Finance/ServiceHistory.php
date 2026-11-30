@@ -3,6 +3,49 @@ declare(strict_types=1);
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/../Panel/ProviderStorage.php';
 
+/** Incoming money, not spending a previously credited Wallet balance.
+ * Historical terminal receipt states remain reportable without executing
+ * any historical settlement workflow. One invoice contributes once. */
+function achbotIncomingPaymentPredicate(): string {
+    return "state IN ('paid','approved','auto_cart_approved')";
+}
+function achbotIncomingPaymentSummary(mysqli $db,?int $userId=null,?int $from=null,?int $to=null): array {
+    $paid=achbotIncomingPaymentPredicate();
+    $sql="SELECT COUNT(CASE WHEN $paid THEN 1 END) AS approved_count,
+        COUNT(CASE WHEN state='declined' THEN 1 END) AS declined_count,
+        COALESCE(SUM(CASE WHEN $paid THEN price ELSE 0 END),0) AS approved_total
+        FROM pays WHERE ($paid OR state='declined')";
+    $types='';$values=[];
+    if ($userId!==null) {$sql.=' AND user_id=?';$types.='i';$values[]=$userId;}
+    if ($from!==null) {$sql.=' AND request_date>=?';$types.='i';$values[]=$from;}
+    if ($to!==null) {$sql.=' AND request_date<=?';$types.='i';$values[]=$to;}
+    return array_map('intval',achbotProviderRow($db,$sql,$types,$values));
+}
+
+/** Original successful purchase quantities, including retained historical
+ * invoices even after their local order references have been removed.
+ * A completed partial refund contributes only its retained ordinals.
+ * Trials/imports/admin provisioning are not purchase invoices. */
+function achbotServicePurchaseCount(mysqli $db,int $from,int $to): int {
+    $row=achbotProviderRow($db,"SELECT COALESCE(SUM(CASE
+        WHEN p.checkout_operation_id IS NULL THEN GREATEST(p.agent_count,1)
+        ELSE GREATEST(CAST(JSON_VALUE(o.quote_payload,'$.request.quantity') AS SIGNED)-CAST(o.cancelled_count AS SIGNED),0)
+        END),0) AS total FROM pays p
+        LEFT JOIN service_operations o ON o.id=p.checkout_operation_id
+        WHERE ".achbotServiceHistoryCheckoutPredicate('buy')."
+        AND p.request_date BETWEEN ? AND ?",'ii',[$from,$to]);
+    return (int)$row['total'];
+}
+
+/** Renewal audits record neither add-on dimension, even for renewal
+ * campaigns. A cross-dimensional add-on records positive units. */
+function achbotServiceRenewalCount(mysqli $db,int $from,int $to): int {
+    $row=achbotProviderRow($db,"SELECT COUNT(*) AS total FROM increase_order
+        WHERE COALESCE(day,0)=0 AND COALESCE(volume,0)=0
+        AND date BETWEEN ? AND ?",'ii',[$from,$to]);
+    return (int)$row['total'];
+}
+
 /** Original invoice types and shared service history. SQL aliases p/o are
  * fixed internal names; no callback, setting or user value becomes SQL. */
 function achbotServiceHistoryTypes(): array {
