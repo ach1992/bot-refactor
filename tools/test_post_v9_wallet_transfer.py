@@ -285,7 +285,7 @@ def main():
         reports.append("transfer_missing_or_incompatible_journal_fails_closed")
         for drift in ("SET FOREIGN_KEY_CHECKS=0; DROP TABLE wallet_entries; SET FOREIGN_KEY_CHECKS=1",
                       "ALTER TABLE wallet_entries DROP INDEX uq_wallet_entry_source",
-                      "ALTER TABLE payment_attempts DROP FOREIGN KEY fk_wallet_credit_entry; ALTER TABLE payment_followup_intents DROP FOREIGN KEY fk_followup_wallet; ALTER TABLE referral_awards DROP FOREIGN KEY fk_referral_wallet_entry; ALTER TABLE service_operations DROP FOREIGN KEY fk_service_debit, DROP FOREIGN KEY fk_service_refund; ALTER TABLE discount_redemptions DROP FOREIGN KEY fk_discount_redemption_wallet_entry; ALTER TABLE wallet_payment_reversals DROP FOREIGN KEY fk_wallet_reversal_principal, DROP FOREIGN KEY fk_wallet_reversal_bonus; ALTER TABLE wallet_entries ENGINE=MyISAM"):
+                      "ALTER TABLE payment_attempts DROP FOREIGN KEY fk_wallet_credit_entry; ALTER TABLE payment_followup_intents DROP FOREIGN KEY fk_followup_wallet; ALTER TABLE referral_awards DROP FOREIGN KEY fk_referral_wallet_entry; ALTER TABLE service_operations DROP FOREIGN KEY fk_service_debit, DROP FOREIGN KEY fk_service_refund; ALTER TABLE discount_redemptions DROP FOREIGN KEY fk_discount_redemption_wallet_entry; ALTER TABLE wallet_entries ENGINE=MyISAM"):
             prepare(work,env)
             before=balances(work,env)
             query(work,env,drift)

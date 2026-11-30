@@ -138,7 +138,6 @@ function achbotPromotionReportSnapshot(mysqli $db,int $id,?int $since,?int $unti
  * Never count promotional money as external recharge or service revenue. */
 function achbotWalletPromotionReportSnapshot(mysqli $db,array $rule,?int $since,?int $until,?string $route,?int $server,?int $plan,int|string|null $audience): array {
     require_once __DIR__.'/WalletPromotions.php';
-    require_once __DIR__.'/WalletReversal.php';
     if ($route!==null || $server!==null || $plan!==null) throw new InvalidArgumentException('promotion_wallet_filter');
     $id=(int)$rule['id'];$where=['r.discount_id=?'];$types='i';$args=[$id];
     if ($since!==null) {$where[]='r.held_at>=FROM_UNIXTIME(?)';$types.='i';$args[]=$since;}
@@ -148,17 +147,13 @@ function achbotWalletPromotionReportSnapshot(mysqli $db,array $rule,?int $since,
             a.wallet_credit_entry_id AS principal_id,c.source_kind AS principal_kind,c.source_ref AS principal_ref,
             c.userid AS principal_user,c.user_row_id AS principal_owner,c.delta_toman AS principal_delta,c.leg AS principal_leg,
             w.source_kind AS bonus_kind,w.source_ref AS bonus_ref,w.userid AS bonus_user,w.user_row_id AS bonus_owner,
-            w.delta_toman AS bonus_delta,w.leg AS bonus_leg,
-            COALESCE((SELECT SUM(v.principal_toman) FROM wallet_payment_reversals v WHERE v.pay_row_id=r.wallet_pay_id),0) AS reversed_principal,
-            COALESCE((SELECT SUM(v.bonus_debit_toman) FROM wallet_payment_reversals v WHERE v.pay_row_id=r.wallet_pay_id),0) AS reversed_bonus,
-            COALESCE((SELECT SUM(v.bonus_withheld_toman) FROM wallet_payment_reversals v WHERE v.pay_row_id=r.wallet_pay_id),0) AS withheld_bonus,
-            EXISTS(SELECT 1".achbotWalletReversalJoinSql()." WHERE v.pay_row_id=r.wallet_pay_id AND NOT ".achbotWalletReversalValidSql().") AS invalid_reversal
+            w.delta_toman AS bonus_delta,w.leg AS bonus_leg
         FROM discount_redemptions r LEFT JOIN pays p ON p.id=r.wallet_pay_id
         LEFT JOIN payment_attempts a ON a.pay_row_id=p.id
         LEFT JOIN wallet_entries c ON c.id=a.wallet_credit_entry_id
         LEFT JOIN wallet_entries w ON w.id=r.wallet_entry_id
         WHERE ".implode(' AND ',$where).' AND r.id>? ORDER BY r.id LIMIT 500';
-    $result=['held'=>0,'consumed'=>0,'released'=>0,'unknown'=>0,'paid_count'=>0,'principal'=>0,'bonus'=>0,'pending'=>0,'unique'=>0,'reversed_principal'=>0,'reversed_bonus'=>0,'withheld_bonus'=>0];
+    $result=['held'=>0,'consumed'=>0,'released'=>0,'unknown'=>0,'paid_count'=>0,'principal'=>0,'bonus'=>0,'pending'=>0,'unique'=>0];
     $cursor=0;$customers=[];
     do {
         $q=achbotProviderStatement($db,$base,$types.'i',[...$args,$cursor]);$n=0;
@@ -185,23 +180,16 @@ function achbotWalletPromotionReportSnapshot(mysqli $db,array $rule,?int $since,
                             $paid=true;
                         }
                     }
-                    $reversed=(int)$row['reversed_principal'];$debit=(int)$row['reversed_bonus'];$withheld=(int)$row['withheld_bonus'];
-                    if ((int)$row['invalid_reversal']!==0 || $reversed<0 || $reversed>$f['principal'] || $debit<0 || $withheld<0 ||
-                        $debit+$withheld>$f['bonus'] || (!$paid && ($reversed || $debit || $withheld)) ||
-                        ($row['state']!=='consumed' && $debit!==0))
-                        throw new DomainException('wallet_report_reversal');
-                    $awarded=$f['bonus']-$withheld;
                     if ($row['state']==='consumed') {
                         if (($f['mode']==='topup' && !$paid) || $row['bonus_kind']!==($f['mode']==='gift'?'wallet_gift':'wallet_topup_bonus') ||
                             $row['bonus_ref']!==(string)$row['id'] || (int)$row['bonus_leg']!==0 ||
-                            (int)$row['bonus_user']!==$uid || (int)$row['bonus_owner']!==$owner || (int)$row['bonus_delta']!==$awarded)
+                            (int)$row['bonus_user']!==$uid || (int)$row['bonus_owner']!==$owner || (int)$row['bonus_delta']!==$f['bonus'])
                             throw new DomainException('wallet_report_credit');
                     }
                     ++$result[$row['state']];
                     if ($paid) {++$result['paid_count'];$result['principal']+=$f['principal'];}
-                    $result['reversed_principal']+=$reversed;$result['reversed_bonus']+=$debit;$result['withheld_bonus']+=$withheld;
-                    if ($row['state']==='consumed') {$result['bonus']+=$awarded;$customers[$uid]=true;}
-                    elseif ($row['state']==='held' && $paid) $result['pending']+=$awarded;
+                    if ($row['state']==='consumed') {$result['bonus']+=$f['bonus'];$customers[$uid]=true;}
+                    elseif ($row['state']==='held' && $paid) $result['pending']+=$f['bonus'];
                 } catch (DomainException|JsonException|InvalidArgumentException|RuntimeException $e) {
                     if ($audience===null || $audience==='unknown') ++$result['unknown'];
                 }

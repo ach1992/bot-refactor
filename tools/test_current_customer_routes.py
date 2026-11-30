@@ -289,23 +289,6 @@ case 'topup':
     $events[]=['topup',startWalletPayment($connection,$botUrl,$from_id,
         100000,(string)$userInfo['step'],(int)$update->update_id,$message_id)];
     break;
-case 'wallet_reversal_preview_fixture':
-case 'wallet_reversal_apply_fixture':
-    require_once $root.'/src/Finance/WalletReversal.php';
-    try {
-        $args=[$connection,(int)$spec['pay'],$from_id,(int)($spec['operator']??9001),9001,
-            $spec['reference'],$spec['sha256'],(int)$spec['amount']];
-        if ($spec['op']==='wallet_reversal_preview_fixture') {
-            $r=achbotWalletReversalPreview(...$args);
-            if ($r['status']==='preview') $r['token']=achbotWalletReversalToken($r,(int)($spec['operator']??9001),$r['debt_required']);
-        } else $r=achbotWalletReversalApply(...[...$args,(bool)$spec['debt'],$spec['token']]);
-        $events[]=['reversal',$r];
-    } catch (DomainException $e) {$events[]=['denied',$e->getMessage()];}
-    catch (RuntimeException $e) {
-        if (($spec['expected_conflict']??null)!==$e->getMessage()) throw $e;
-        $events[]=['conflict',$e->getMessage()];
-    }
-    break;
 case 'wallet_bonus_recovery_fixture':
     require_once $root.'/src/Finance/WalletPromotions.php';
     require_once $root.'/src/Finance/PaymentCredit.php';

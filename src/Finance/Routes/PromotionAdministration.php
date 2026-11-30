@@ -165,16 +165,7 @@ function achbotPromotionReportView(mysqli $db,array $e): array {
     $r=achbotProviderRow($db,'SELECT title,hash_id,rule_mode FROM discounts WHERE id=?','i',[$id]);if (!$r) throw new DomainException('promotion_missing');
     $v=achbotPromotionReport($db,$id,...$filter);$args=['name'=>$r['title']??$r['hash_id']];
     foreach ($v as $key=>$value) $args[$key]=$value===-1?achbotMessage('payment.promotions.none'):number_format($value);
-    $corrections='';
-    if (in_array($r['rule_mode'],['gift','topup'],true)) {
-        $fields=['reversed_principal','reversed_bonus','withheld_bonus'];
-        if ($v['reversed_principal']>0) $corrections="\n".achbotMessageHtml('payment.promotions.wallet_reversal_report',[
-            'reversed_principal'=>$args['reversed_principal'],'reversed_bonus'=>$args['reversed_bonus'],'withheld_bonus'=>$args['withheld_bonus'],
-            'net_principal'=>number_format($v['principal']-$v['reversed_principal']),
-            'net_bonus'=>number_format($v['bonus']-$v['reversed_bonus'])]);
-        foreach ($fields as $field) unset($args[$field]);
-    }
-    return [achbotMessageHtml(in_array($r['rule_mode'],['gift','topup'],true)?'payment.promotions.wallet_report':'payment.promotions.report',$args).$corrections."
+    return [achbotMessageHtml(in_array($r['rule_mode'],['gift','topup'],true)?'payment.promotions.wallet_report':'payment.promotions.report',$args)."
 
 ".achbotMessageHtml('payment.promotions.report_filter_active',['filter'=>achbotPromoReportFilterText($db,$filter)]),achbotPromotionKeyboard([
         achbotPromoReportButton($e,achbotMessage('payment.promotions.report_filter'),'filters'),

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Actual wallet promotion routes and financial settlement, isolated MariaDB."""
-import argparse, hashlib, json, subprocess, time
+import argparse, json, subprocess, time
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from test_customer_release_parity import seed, ROOT, DB, DRIVER, owned
@@ -73,30 +73,6 @@ def exercise():
         rep=report(t)
         assert (rep['bonus'],rep['principal'],rep['paid_count'],rep['unknown'])==(20000,100000,1,0),rep
         cases.append('separate paid and promotional reporting')
-        def reversal(pid,reference,amount,uid=2001,**extra):
-            proof=dict(pay=pid,actor=uid,reference=reference,amount=amount,
-                       sha256=hashlib.sha256(f'fixture:{pid}:{reference}:{amount}'.encode()).hexdigest(),**extra)
-            preview=run('wallet_reversal_preview_fixture',**proof)['events'][0]
-            return proof,preview
-        def apply(proof,preview,**override):
-            args={**proof,'token':preview['token'],'debt':preview['debt_required'],**override}
-            return run('wallet_reversal_apply_fixture',**args)['events'][0]
-        initial=balance()
-        for ref,amount,expected in [('part-a',3,0),('part-b',3,1),('part-c',99994,19999)]:
-            proof,(kind,plan)=reversal(pid,ref,amount)
-            assert kind=='reversal' and plan['bonus_debit']==expected and not plan['debt_required'],plan
-            assert apply(proof,plan)[1]['status']=='applied'
-            assert apply(proof,plan)[1]['status']=='already_applied'
-            assert run('wallet_reversal_preview_fixture',**{**proof,'reference':ref+'-alias'})['events'][0]==['denied','wallet_reversal_evidence_conflict']
-        assert balance()==initial-120000
-        assert reversal(pid,'excess',1)[1]==['denied','wallet_reversal_exceeds_principal']
-        rep=report(t)
-        assert (rep['principal'],rep['bonus'],rep['reversed_principal'],rep['reversed_bonus'],rep['withheld_bonus'])==(100000,20000,100000,20000,0),rep
-        assert run('settle_fixture',pay=pid)['events'][0][1]['credit']['replayed'] and balance()==initial-120000
-        cases.append('partial cumulative-floor reversal, exact replay, artifact alias and original settlement replay')
-        proof,denied=reversal(pid,'unauthorized',1,operator=2002)
-        assert denied==['denied','wallet_reversal_actor_denied'],denied
-
         # Stale terms require a new quote, not an invoice for a different bonus.
         pid,h,_=draft()
         sql(f"UPDATE discounts SET amount=30 WHERE id={t}")
@@ -144,80 +120,6 @@ def exercise():
         assert run('wallet_bonus_recovery_fixture')['events']==[['recovered',0]]
         assert report(t2)['pending']==0 and report(t2)['bonus']==30000
         cases.append('principal survives overflow, fungible transfer, exact pending recovery')
-        sql("INSERT INTO users(userid,name,username,refcode,wallet,date,isAdmin,is_agent,discount_percent,first_start) VALUES (2004,'Pending','fixture','0',2147373647,'1700000000',0,0,'{}','sent')")
-        pid,h,_=draft(2004)
-        assert run('discount_issue_fixture',actor=2004,pay=pid,hash=h,mode='topup')['events'][0]==['issue','issued']
-        assert run('discount_evidence_fixture',actor=2004,pay=pid,mode='topup')['events'][0]==['admit',True]
-        run('settle_fixture',actor=2004,pay=pid)
-        assert sql(f"SELECT state FROM discount_redemptions WHERE wallet_pay_id={pid}")=='held'
-        proof,(kind,plan)=reversal(pid,'pending-part',50000,uid=2004)
-        assert kind=='reversal' and plan['bonus_withheld']==15000 and plan['bonus_debit']==0,plan
-        assert apply(proof,plan)[1]['status']=='applied'
-        assert run('wallet_bonus_recovery_fixture')['events']==[['recovered',1]]
-        assert sql(f"SELECT w.delta_toman FROM discount_redemptions r JOIN wallet_entries w ON w.id=r.wallet_entry_id WHERE r.wallet_pay_id={pid}")=='15000'
-        proof,(kind,plan)=reversal(pid,'pending-rest',50000,uid=2004)
-        assert plan['bonus_debit']==15000 and plan['bonus_withheld']==0,plan
-        assert apply(proof,plan)[1]['status']=='applied'
-        assert balance(2004)==2147373647
-        cases.append('pending bonus withheld proportionally, remaining award recovered then corrected')
-        # Signed debt needs an exact separately confirmed plan; stale balance
-        # and ordinary debit confirmation cannot create or deepen debt.
-        sql("INSERT INTO users(userid,name,username,refcode,wallet,date,isAdmin,is_agent,discount_percent,first_start) VALUES (2005,'Debt','fixture','0',0,'1700000000',0,0,'{}','sent')")
-        pid,h,_=draft(2005)
-        assert run('discount_issue_fixture',actor=2005,pay=pid,hash=h,mode='topup')['events'][0]==['issue','issued']
-        assert run('discount_evidence_fixture',actor=2005,pay=pid,mode='topup')['events'][0]==['admit',True]
-        run('settle_fixture',actor=2005,pay=pid)
-        run('wallet_transfer',actor=2005,callback='transferMyWallet')
-        run('wallet_transfer',actor=2005,text='2002')
-        run('wallet_transfer',actor=2005,text='130000')
-        assert balance(2005)==0
-        proof,(kind,plan)=reversal(pid,'debt-full',100000,uid=2005)
-        assert kind=='reversal' and plan['debt_required'] and plan['after']==-130000,plan
-        assert apply(proof,plan,debt=False)==['denied','wallet_reversal_confirmation_changed']
-        assert balance(2005)==0
-        assert apply(proof,plan)[1]['balance']==-130000
-        assert balance(2005)==-130000
-        assert apply(proof,plan)[1]['status']=='already_applied'
-        cases.append('explicit signed-debt confirmation for original payer only')
-        # A fully reversed, not-yet-awarded claim releases its allowance,
-        # and an intervening wallet movement invalidates the old preview.
-        sql("INSERT INTO users(userid,name,username,refcode,wallet,date,isAdmin,is_agent,discount_percent,first_start) VALUES (2006,'PendingFull','fixture','0',2147373647,'1700000000',0,0,'{}','sent')")
-        pid,h,_=draft(2006)
-        assert run('discount_issue_fixture',actor=2006,pay=pid,hash=h,mode='topup')['events'][0]==['issue','issued']
-        assert run('discount_evidence_fixture',actor=2006,pay=pid,mode='topup')['events'][0]==['admit',True]
-        run('settle_fixture',actor=2006,pay=pid)
-        assert sql(f"SELECT state FROM discount_redemptions WHERE wallet_pay_id={pid}")=='held'
-        proof,(kind,plan)=reversal(pid,'pending-full',100000,uid=2006)
-        assert kind=='reversal' and plan['release'] and plan['bonus_withheld']==30000,plan
-        run('wallet_transfer',actor=2006,callback='transferMyWallet')
-        run('wallet_transfer',actor=2006,text='2002')
-        run('wallet_transfer',actor=2006,text='1000')
-        before=balance(2006);remaining=sql(f"SELECT expire_count FROM discounts WHERE id={t2}")
-        assert apply(proof,plan)==['denied','wallet_reversal_confirmation_changed']
-        assert balance(2006)==before and sql(f'SELECT COUNT(*) FROM wallet_payment_reversals WHERE pay_row_id={pid}')=='0'
-        proof,(kind,plan)=reversal(pid,'pending-full',100000,uid=2006)
-        assert kind=='reversal' and apply(proof,plan)[1]['status']=='applied'
-        assert balance(2006)==before-100000
-        assert sql(f"SELECT CONCAT(state,':',terminal_reason) FROM discount_redemptions WHERE wallet_pay_id={pid}")=='released:principal_reversed'
-        assert sql(f"SELECT expire_count FROM discounts WHERE id={t2}")==remaining
-        assert run('wallet_bonus_recovery_fixture')['events']==[['recovered',0]]
-        cases.append('full unawarded reversal releases capacity, stale balance confirmation denied')
-
-        # A deliberate fixture-only corruption must not appear as valid net
-        # proceeds or authorize another adjustment; restoring it restores facts.
-        rid=int(sql("SELECT id FROM wallet_payment_reversals WHERE evidence_ref='part-a'"))
-        original=int(sql(f'SELECT actor_userid FROM wallet_payment_reversals WHERE id={rid}'))
-        payid=int(sql(f'SELECT pay_row_id FROM wallet_payment_reversals WHERE id={rid}'))
-        old=report(t)
-        sql(f"UPDATE wallet_payment_reversals SET actor_userid=9002 WHERE id={rid}")
-        assert report(t)['unknown']==old['unknown']+1
-        proof,out=reversal(payid,'bad-prior',1,expected_conflict='wallet_reversal_prior_evidence_conflict')
-        assert out==['conflict','wallet_reversal_prior_evidence_conflict'],out
-        sql(f"UPDATE wallet_payment_reversals SET actor_userid={original} WHERE id={rid}")
-        assert report(t)==old
-        cases.append('contradictory prior reversal evidence excluded and mutation denied')
-
-
         # Every registered manual method uses the original admitted nominal
         # amount, not the displayed bank suffix or converted asset.
         sql(f"UPDATE discounts SET is_active=0 WHERE id={t2}")

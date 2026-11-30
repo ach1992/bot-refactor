@@ -1962,37 +1962,6 @@
     "wallet_promotion.topup_terms": {
       "before": null,
       "after": "هدیه با تأیید پرداخت همین درخواست و اعتبار سهمیه ثبت می‌شود. پس از پایان مهلت و آزادشدن سهمیه، فقط اصل پرداخت قابل بازیابی است."
-    },
-    "operational_reports.source_wallet_bonus_reversal": {
-      "before": null,
-      "after": "اصلاح جایزه پرداخت برگشتی کیف پول"
-    },
-    "operational_reports.source_wallet_payment_reversal": {
-      "before": null,
-      "after": "اصلاح اصل پرداخت برگشتی کیف پول"
-    },
-    "operational_reports.wallet_reversal_context": {
-      "before": null,
-      "after": {
-        "text": "پرداخت: <code>{pay}</code> | اصلاح مالی: <code>{reversal}</code>",
-        "parameters": [
-          "pay",
-          "reversal"
-        ]
-      }
-    },
-    "payment.promotions.wallet_reversal_report": {
-      "before": null,
-      "after": {
-        "text": "اصل پرداخت برگشتی: {reversed_principal} تومان | اصل خالص: {net_principal} تومان\nجایزه کسرشده: {reversed_bonus} تومان | جایزه خالص: {net_bonus} تومان\nکاهش جایزه در انتظار: {withheld_bonus} تومان",
-        "parameters": [
-          "reversed_principal",
-          "net_principal",
-          "reversed_bonus",
-          "net_bonus",
-          "withheld_bonus"
-        ]
-      }
     }
   }
 }

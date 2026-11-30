@@ -77,36 +77,13 @@ function achbotWalletReportContextLocked(mysqli $db,array $e): array {
                 throw new RuntimeException('wallet_report_promotion_link');
             $fact=achbotWalletPromotionFact($claim);
             $gift=$e['source_kind']==='wallet_gift';
-            if (achbotWalletPromotionCreditAmount($db,$claim,$fact,false)!==$delta || $gift!==($fact['mode']==='gift') ||
+            if ($fact['bonus']!==$delta || $gift!==($fact['mode']==='gift') ||
                 ($gift && (int)$e['actor_userid']!==0)) throw new RuntimeException('wallet_report_promotion_conflict');
             $actor=(int)$e['actor_userid'];
             $label=achbotMessage($gift?'operational_reports.source_wallet_gift':'operational_reports.source_wallet_topup_bonus');
             $extra=achbotMessageHtml('operational_reports.wallet_promotion_context',[
                 'rule'=>$fact['rule_id'],'pay'=>$claim['wallet_pay_id']??'-']);
             $pair=hash('sha256',(string)$claim['wallet_facts']);
-            break;
-        case 'wallet_payment_reversal':
-            require_once __DIR__.'/WalletReversal.php';
-            $leg=(int)$e['leg'];
-            if ($delta>=0 || !in_array($leg,[1,2],true) || (int)$e['actor_userid']<=0)
-                throw new RuntimeException('wallet_report_reversal_invalid');
-            $column=$leg===1?'principal_entry_id':'bonus_entry_id';
-            $v=achbotProviderRow($db,"SELECT * FROM wallet_payment_reversals WHERE $column=?",'i',[(int)$e['id']]);
-            if (!$v || (int)$v['actor_userid']!==(int)$e['actor_userid'] ||
-                $e['source_ref']!==achbotWalletReversalEntryRef((int)$v['pay_row_id'],$v['evidence_ref']) ||
-                $delta!==-(int)$v[$leg===1?'principal_toman':'bonus_debit_toman'])
-                throw new RuntimeException('wallet_report_reversal_link');
-            $p=achbotProviderRow($db,"SELECT p.user_id,p.type,a.wallet_invoice_sha256,a.wallet_funding_result,w.user_row_id
-                FROM pays p JOIN payment_attempts a ON a.pay_row_id=p.id
-                JOIN wallet_entries w ON w.id=a.wallet_credit_entry_id WHERE p.id=?",'i',[(int)$v['pay_row_id']]);
-            if (!$p || $p['type']!=='INCREASE_WALLET' || $p['wallet_funding_result']!=='wallet_only' ||
-                (int)$p['user_id']!==(int)$e['userid'] || (int)$p['user_row_id']!==(int)$e['user_row_id'] ||
-                !hash_equals($v['invoice_sha256'],$p['wallet_invoice_sha256']))
-                throw new RuntimeException('wallet_report_reversal_source');
-            $actor=(int)$v['actor_userid'];
-            $label=achbotMessage($leg===1?'operational_reports.source_wallet_payment_reversal':'operational_reports.source_wallet_bonus_reversal');
-            $extra=achbotMessageHtml('operational_reports.wallet_reversal_context',['pay'=>$v['pay_row_id'],'reversal'=>$v['id']]);
-            $pair=hash('sha256',json_encode($v,JSON_THROW_ON_ERROR));
             break;
         default: throw new RuntimeException('wallet_report_source_invalid');
     }
@@ -136,6 +113,6 @@ function achbotWalletReportValidateLocked(mysqli $db,array $e,array $r): ?array 
         if (!$u) return null;
         return achbotFollowupDecodePacket(null,$r,$context['fingerprint']);
     }
-    if (!achbotFollowupAdminReportAllowed($db,$r,$context['actor'],in_array($e['source_kind'],['wallet_topup_bonus','wallet_payment_reversal'],true)?'payments':'operations')) return null;
+    if (!achbotFollowupAdminReportAllowed($db,$r,$context['actor'],$e['source_kind']==='wallet_topup_bonus'?'payments':'operations')) return null;
     return achbotFollowupDecodePacket(null,$r,$context['fingerprint']);
 }

@@ -349,11 +349,6 @@ REQUIRED_CURRENT_CASES = {
 # These suites expose single-scenario evidence rather than strict/off pairs.
 REQUIRED_SCENARIOS = {
     "current_wallet_promotions": (
-        "full unawarded reversal releases capacity, stale balance confirmation denied",
-        "contradictory prior reversal evidence excluded and mutation denied",
-        "partial cumulative-floor reversal, exact replay, artifact alias and original settlement replay",
-        "pending bonus withheld proportionally, remaining award recovered then corrected",
-        "explicit signed-debt confirmation for original payer only",
         "all registered manual methods preserve nominal reward and original replay",
         "direct gift, no fictitious payment/service, replay allowance and outbox",
         "top-up preview, exact admission, original receipt, principal+bonus and replay",
