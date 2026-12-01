@@ -11,6 +11,16 @@ $admin = 0;
 $botUsername = 'REPLACE_WITH_BOT_USERNAME';
 $joinLink = 'https://t.me/REPLACE_WITH_PRIVATE_CHANNEL';
 
+// Optional per-installation Telegram Bot API routing; omit for Telegram's
+// normal hosted API and its existing webhook source ranges. Use only a trusted
+// server; the bot's token and messages are sent to this endpoint.
+// $achbotTelegramTransport = [
+//     'api_base_url' => 'http://127.0.0.1:18790',
+//     'test_network' => false,
+//     'webhook_source_cidrs' => ['127.0.0.1/32'],
+// ];
+// The private webhook secret remains required regardless of endpoint.
+
 // Optional presentation policy, isolated per bot. No visible change by default.
 // Use valid Custom Emoji IDs only after checking bot eligibility and Telegram.
 $achbotTelegramPresentation = [

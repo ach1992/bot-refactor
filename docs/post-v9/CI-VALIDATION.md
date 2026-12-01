@@ -83,6 +83,147 @@ supported by actual evidence and retain the original outcome. Review and
 validation bind an exact source identity; docs-only deltas do not change
 reviewed functional blobs.
 
+## Optional real Telegram functional acceptance
+
+The opt-in [Telethon driver](../../tools/telegram_e2e.py) tests text and
+keyboard behavior through real user messages and callbacks, not fabricated
+webhook updates. It complements the existing deterministic PHP/MariaDB
+fixtures; it does not run on a live merchant/provider, replace the
+ledger assertions or certify visual layout. Normal CI runs its offline
+driver regressions without Telethon, credentials or network calls.
+
+Use a dedicated, operator-owned, authorized test user and isolated bot
+with a fresh disposable canonical-schema database, synthetic providers,
+known actor roles and test plans, and no other concurrent chat activity.
+The official [Telegram bot testing guide](https://core.telegram.org/bots/features#testing-your-bot)
+describes a separate test bot in the main network and the isolated Test
+Network. The latter requires an authenticated test-network user and bot,
+plus verification of AChBot's environment-specific method/file transport.
+Do not point the runner at Chili, Hell or Vivan as a substitute for that
+isolated setup; any controlled installed acceptance is a distinct
+Owner-approved operation.
+
+Install the pinned test-only dependencies in an isolated Python 3.11+
+environment; no runtime ZIP or database migration changes:
+
+~~~sh
+python3 -m venv .test-results/telegram-e2e-venv
+.test-results/telegram-e2e-venv/bin/python -m pip install -r tools/telegram_e2e_requirements.txt
+.test-results/telegram-e2e-venv/bin/python tools/test_telegram_e2e.py
+python3 tools/telegram_e2e.py --validate-only tools/fixtures/telegram_e2e_admin_draft.json
+~~~
+
+The runner deliberately does not register or authenticate an account.
+The operator supplies an already authorized Telethon session and its app
+configuration through a private, operator-controlled local environment:
+`ACHBOT_E2E_SESSION` (absolute existing .session file outside checkout,
+0600), `ACHBOT_E2E_API_ID`, `ACHBOT_E2E_API_HASH`,
+`ACHBOT_E2E_ACTOR_ID`, `ACHBOT_E2E_BOT_ID`, and `ACHBOT_E2E_BOT` (the
+dedicated bot username). Do not paste credentials or session data into
+chat, put them in commands/history/CI artifacts, or commit them. Protect
+the containing directory and session sidecars; revoke the dedicated
+session when no longer needed. A Web/Desktop login is not itself a
+Telethon session.
+
+Once the independently authorized test instance and actor exist:
+
+~~~sh
+.test-results/telegram-e2e-venv/bin/python tools/telegram_e2e.py tools/fixtures/telegram_e2e_admin_draft.json
+.test-results/telegram-e2e-venv/bin/python tools/telegram_e2e.py tools/fixtures/telegram_e2e_customer_home.json
+~~~
+
+The first scenario requires a fresh operator draft fixture and tests
+navigation, title, save and resume without activation; the second
+requires a nonstaff, nonagent customer with ordinary onboarding
+completed. Use separate actor configurations. Start with a clean fixture
+for each replay; do not rerun a timed-out or partially applied journey
+until its actual bot/database state has been reconciled.
+
+Each scenario is an ordered JSON array of `action` (send/click),
+`value` (literal text or exact visible button label) and `expect`
+(contains/buttons, optional mode new/edit/either/callback).
+The driver pins actor and bot identity, distinguishes fresh replies
+from changes to the current message, checks expected text and buttons,
+and reports an uncertain transport acknowledgement separately from
+observed readback. It does not replay a failed action. Configure timeout
+and poll interval for the actual test environment; explicit Telegram
+rate-limit responses stop the journey rather than being hidden.
+Output is structured step/message identity and text digest, not raw
+chat, credentials or payment data.
+
+The committed scenarios are initial functional probes, not proof of
+the full campaign, commerce or reporting matrix. A successful runner
+result is only the Telegram expectation result; correlate with the
+existing source-owned database/ledger assertions, actual installed
+version, Native observations and role-specific state before accepting
+each business case. Extend only for real remaining scenarios, including
+media/receipt and multi-actor flows; they can first be qualified in the isolated simulator.
+Keep deterministic recovery/interleaving tests in their existing owners.
+
+## Optional stateful Telegram simulator acceptance
+
+Use [tgfake v1.6.0](https://github.com/EvilFreelancer/tgfake/tree/v1.6.0)
+as the current qualified offline interaction backend for AChBot's existing
+journeys. It preserves chat/message state,
+supports real HTTP Bot API calls and webhook delivery with a secret, file
+bytes, exact-label callbacks, and targeted response faults, including a
+disconnect after the effect has been applied. No phone number, Telegram
+account, BotFather token or real Telegram network is needed.
+
+Obtain the versioned Linux binary from its publisher and verify the
+archive against the release checksums. The evaluated linux-amd64 archive
+SHA256 is `edb40e4e3a23119d5c46c0716da4ebf3befc1a128ec8bbaf86929943e82767d7`.
+Use an owned isolated environment with PHP 8.5, its required extensions,
+Python 3 and the MariaDB fixture toolchain. The simulator is not shipped
+in the bot runtime ZIP and is not a mandatory normal-CI dependency.
+
+```sh
+python3 tools/test_telegram_simulator_e2e.py --run-disposable --simulator-binary /path/to/tgfake
+```
+
+The harness creates fresh socket-only canonical-schema databases and an
+ephemeral runtime with synthetic configuration. Both HTTP listeners bind
+to loopback. It registers a secret-authenticated webhook and exercises
+actual `bot.php`, `config.php`, Telegram transport and database state;
+the same JSON journey definitions are shared with Telethon. The initial
+qualification covers customer navigation (two steps), admin draft save/
+resume (eleven steps), actual ingress and webhook configuration, financial
+state invariants, multipart upload and byte-exact file retrieval. The expanded
+qualification also exercises two independent administrator identities, exact
+original operation-detail messages, manual approval/rejection and ledger
+invariants through authenticated webhooks. These are seeded receipt journeys,
+not full customer checkout acceptance. Processes
+and disposable fixtures are cleaned up after the run. No real customer,
+provider, merchant, Telegram identity or production configuration belongs
+in this environment. Keep the simulator control API private.
+
+The simulator does not prove Telegram's actual rendering, HTML parser,
+rate limits, network delivery, client semantics or provider behavior.
+At v1.6.0 it does not implement `pinChatMessage`/`unpinChatMessage`;
+preserve the existing deterministic broadcast regressions and do not
+substitute generic success for missing API behavior. Use the simulator to
+extend functional journeys, and keep real-network/installed acceptance
+and existing deterministic ledger, concurrency and recovery tests separate.
+
+### Acceptance evidence boundary
+
+General-purpose Telegram tooling evaluation belongs outside AChBot. Keep
+this guide limited to the bot's reproducible tests and their evidence.
+The canonical [#252 continuation](https://github.com/ach1992/bot-refactor/issues/252#issuecomment-7267806084)
+records current AChBot qualification, run identities and remaining bot-specific
+acceptance. No additional normal-CI dependency or duplicate journey suite is
+required. Pin/unpin and targeted fault recovery remain separate qualifications.
+
+Distinguish the [official dedicated Test Network](https://core.telegram.org/bots/features#dedicated-test-environment)
+(real Telegram test infrastructure, separate account/bot, test endpoint)
+from the [official Local Bot API Server](https://core.telegram.org/bots/api#using-a-local-bot-api-server)
+(real Telegram transport, not an offline simulator). Local Bot API
+absolute file paths are not qualified by the current AChBot transport.
+Telethon/real-client acceptance requires an independently authorized
+test identity. Neither it nor a personal Telegram account is a
+prerequisite for offline functional testing. Keep real Telegram,
+installed Chili, simulator and R3 Native evidence separate.
+
 ## Package and operational boundary
 
 From the clean committed source at the intended release commit, choose a

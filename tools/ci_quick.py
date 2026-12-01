@@ -73,6 +73,8 @@ NATIVE_TESTS = (
 )
 
 OTHER_TESTS = (
+    ("telegram_e2e_driver", ("python3", "tools/test_telegram_e2e.py"), "stdout"),
+    ("telegram_endpoint", ("php", "tools/test_telegram_endpoint.php"), "stdout"),
     ("current_native_provenance", ("python3", "tools/test_current_native_provenance.py"), "stdout"),
     ("simple_server_display", ("php", "tools/test_simple_server_display.php"), "stdout"),
     ("wallet_transfer", ("python3", "tools/test_post_v9_wallet_transfer.py",
@@ -254,6 +256,10 @@ REQUIRED_CURRENT_CASES = {
         "referral_actual_funding_actor_common_audience",
     ),
     "wallet_first_manual": (
+        "attention_navigation_generation_replay_and_unknown_ack",
+        "attention_publication_interleave_and_evidence_send_replay",
+        "attention_cross_case_definite_rejection_keeps_active_projection",
+        "attention_restored_admin_reopens_with_new_tracked_card",
         "bank_transfer_actual_issue_and_manual_approval",
         "actual_approver_owner_channel_reports_without_duplicate_money",
         "report_channel_malformed_financial_finality",

@@ -137,6 +137,7 @@ function achbotGatewayReviewCommit(mysqli $db,int $actor,int $attemptId,
                 if (!$db->commit()) throw new RuntimeException('gateway_review_commit');
             } catch (Throwable $e) {$db->rollback();throw $e;}
             if ($decision==='reject') {
+                achbotPayUxSyncMessages($db,$id);
                 try {achbotFollowupDispatchPending($db,$id,'manual_reject');}
                 catch (Throwable $e) {
                     achbotDiagnosticEvent('achbot.finance.gateway_review_report',

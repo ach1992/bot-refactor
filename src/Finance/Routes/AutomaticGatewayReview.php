@@ -9,56 +9,7 @@ require_once __DIR__.'/../../Admin/Access.php';
 require_once __DIR__.'/../../Telegram/Conversation.php';
 require_once __DIR__.'/../../../messages/loader.php';
 
-/** Telegram's 4096-character text limit applies after HTML parsing.
- * Conservatively count UTF-16 units so astral emojis cannot overflow.
- */
-$gatewayTextLength=static function(string $html): int {
-    $plain=html_entity_decode(strip_tags($html),ENT_QUOTES|ENT_HTML5,'UTF-8');
-    $characters=preg_match_all('/./us',$plain);
-    $astral=preg_match_all('/[\x{10000}-\x{10FFFF}]/u',$plain);
-    return $characters===false || $astral===false
-        ? PHP_INT_MAX : $characters+$astral;
-};
-
-/** Protect payment/provider/Native facts and buttons; fit only display-only
- * text (including a 5000-character legacy description) into the remainder.
- * Raw persisted facts remain unchanged for all subsequent validations.
- */
-$gatewayFitCase=static function(string $core,array $optional,string $footer) use ($gatewayTextLength): string {
-    $notice="\n".achbotMessage('automatic_gateway_review.truncated');
-    // Reserve a notice even when it turns out unnecessary. This keeps the
-    // budget exact for both editMessageText and fallback sendMessage.
-    $budget=4096-$gatewayTextLength($notice);
-    if ($gatewayTextLength($core.$footer)>$budget)
-        throw new RuntimeException('gateway_review_essential_text_over_limit');
-    $added='';$trimmed=false;
-    foreach ($optional as [$key,$param,$value]) {
-        $value=(string)$value;
-        if ($value==='') continue;
-        $line=static fn(string $v): string =>
-            "\n".achbotMessageHtml($key,[$param=>$v]);
-        $complete=$line($value);
-        if ($gatewayTextLength($core.$added.$complete.$footer)<=$budget) {
-            $added.=$complete;
-            continue;
-        }
-        $trimmed=true;
-        $low=0;$high=mb_strlen($value,'UTF-8');
-        while ($low<$high) {
-            $mid=intdiv($low+$high+1,2);
-            $partial=$line(mb_substr($value,0,$mid,'UTF-8').'…');
-            if ($gatewayTextLength($core.$added.$partial.$footer)<=$budget)
-                $low=$mid;
-            else $high=$mid-1;
-        }
-        if ($low>0)
-            $added.=$line(mb_substr($value,0,$low,'UTF-8').'…');
-    }
-    $result=$core.$added.($trimmed?$notice:'').$footer;
-    if ($gatewayTextLength($result)>4096)
-        throw new RuntimeException('gateway_review_message_budget_invalid');
-    return $result;
-};
+require_once __DIR__.'/../AttentionMessages.php';
 
 // One current service operation and its immutable delivery/followup packets.
 require_once __DIR__.'/../CheckoutRoutes.php';
@@ -85,7 +36,7 @@ if (preg_match('/^attentionReceipt_([1-9][0-9]{0,17})$/D',(string)($data??''),$r
         !achbotAdminCanFor($connection,$actor,(int)$admin,'payments')) {
         answerCallbackQuery($callbackId,achbotMessage('automatic_gateway_review.denied'),true);return;
     }
-    $intent=achbotReceiptRequestView($connection,$payId,$actor,$updateId);
+    $intent=achbotReceiptRequestView($connection,$payId,$actor,$updateId,$source->message_id);
     if ($intent===null) {
         answerCallbackQuery($callbackId,achbotMessage('automatic_gateway_review.unavailable'),true);return;
     }
@@ -250,24 +201,7 @@ if (preg_match('/^attention(?:Inbox(?:_[1-9][0-9]{0,17})?|(?:Open)?Case_[1-9][0-
                 }
         } catch (Throwable $ignored) {$openEvidence=true;}
     }
-    $send=static function(string $message,array $rows) use ($message_id,$from_id,$openEvidence): void {
-        $markup=json_encode(['inline_keyboard'=>$rows],
-            JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
-        if ($openEvidence) sendMessage($message,$markup,'HTML',(int)$from_id);
-        else \AchBot\Telegram\Conversation\replaceTransient((int)$from_id,(int)$message_id,$message,$markup);
-    };
-    $labels=[
-        'nowpayments'=>achbotMessage('automatic_gateway_review.provider_nowpayments'),
-        'zarinpal'=>achbotMessage('automatic_gateway_review.provider_zarinpal'),
-        'nextpay'=>achbotMessage('automatic_gateway_review.provider_nextpay'),
-        'bank_transfer'=>achbotMessage('automatic_gateway_review.provider_bank_transfer'),
-        'gift_card'=>achbotMessage('manual_payment.receipt_helpers.manual_label.text.3904ef0f3d'),
-        'manual_usdt'=>achbotManualLabel('manual_usdt'),
-        'manual_trx'=>achbotManualLabel('manual_trx'),
-        'wallet'=>achbotMessage('labels.wallet'),
-    ];
-    $safe=static fn($v) => htmlspecialchars(mb_substr((string)($v??''),0,180,'UTF-8'),
-        ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+    $labels=achbotAttentionProviderLabels();
     try {
         $rows=[];
         if ($isInbox) {
@@ -334,238 +268,12 @@ if (preg_match('/^attention(?:Inbox(?:_[1-9][0-9]{0,17})?|(?:Open)?Case_[1-9][0-
             if (!$items) $body.="\n".achbotMessage('automatic_gateway_review.empty');
         } else {
             $payId=(int)$case[1];
-            $q=$connection->prepare("SELECT p.id,p.user_id,p.hash_id,p.type,p.price,p.state,
-                p.checkout_operation_id,p.plan_id,p.order_id,p.server_id,p.day,p.volume,p.description,\n                p.agent_count,p.request_date,p.approved_by,
-                a.id AS attempt_id,COALESCE(a.provider,'wallet') AS provider,a.order_hash,a.provider_reference,
-                a.payment_id,a.quote_amount,a.quote_currency,a.stage,a.provider_status,
-                a.created_at,a.updated_at,a.last_checked_at,(".achbotGatewayAttentionReceiptScope().") AS financial_review
-                FROM pays p LEFT JOIN payment_attempts a ON a.pay_row_id=p.id
-                WHERE p.id=? AND $scope LIMIT 1");
-            $q->bind_param('i',$payId);$q->execute();
-            $item=$q->get_result()->fetch_assoc();$q->close();
-            if (!$item) {
-                $send(achbotMessage('automatic_gateway_review.resolved'),
-                    [[['text'=>achbotMessage('automatic_gateway_review.back_list'),
-                        'callback_data'=>'attentionInbox']]]);
-                answerCallbackQuery($callbackId);
-                return;
-            }
-            // Customer-facing display names are context, never authorization.
-            $name='';
-            $handle='';
-            $q=$connection->prepare('SELECT name,username FROM users WHERE userid=? LIMIT 1');
-            $uid=(int)$item['user_id'];$q->bind_param('i',$uid);$q->execute();
-            $person=$q->get_result()->fetch_assoc();$q->close();
-            if ($person) {
-                $name=(string)($person['name']??'');
-                $handle=(string)($person['username']??'');
-            }
-            // Recorded merchant observations, not new network verification.
-            $latest=[];
-            $q=$connection->prepare('SELECT payment_id,observed_status,received_at
-                FROM payment_transactions WHERE attempt_id=? AND provider=?
-                ORDER BY id DESC LIMIT 2');
-            $attempt=(int)$item['attempt_id'];$provider=(string)$item['provider'];
-            $q->bind_param('is',$attempt,$provider);$q->execute();
-            $latest=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
-            $type=(string)$item['type'];
-            $walletCase=(string)$item['provider']==='wallet';
-            $subject=match(true) {
-                $type==='BUY_SUB' => achbotMessage('labels.labels.payment_type.label.e6343571a4'),
-                $type==='RENEW_ACCOUNT' =>
-                    achbotMessage('labels.labels.payment_type.label.df1c62b99e'),
-                $type==='INCREASE_WALLET' => achbotMessage('automatic_gateway_review.wallet'),
-                str_starts_with($type,'INCREASE_DAY_') =>
-                    achbotMessage('automatic_gateway_review.days'),
-                str_starts_with($type,'INCREASE_VOLUME_') =>
-                    achbotMessage('labels.labels.payment_type.label.160a34aa6d'),
-                default => $safe($type),
-            };
-            $orderId=(int)($item['order_id']??0);
-            $orderName='';
-            if ($orderId>0) {
-                $q=$connection->prepare('SELECT remark FROM orders_list
-                    WHERE id=? AND userid=? LIMIT 1');
-                $user=(int)$item['user_id'];
-                $q->bind_param('ii',$orderId,$user);
-                $q->execute();$r=$q->get_result()->fetch_assoc();$q->close();
-                $orderName=(string)($r['remark']??'');
-            }
-            $planTitle='';
-            if ((int)$item['plan_id']>0) {
-                $q=$connection->prepare('SELECT title FROM server_plans WHERE id=? LIMIT 1');
-                $pid=(int)$item['plan_id'];$q->bind_param('i',$pid);$q->execute();
-                $r=$q->get_result()->fetch_assoc();$q->close();
-                $planTitle=(string)($r['title']??'');
-            }
-            $opId=(int)$item['checkout_operation_id'];
-            $operation=$opId>0?achbotProviderRow($connection,'SELECT * FROM service_operations WHERE id=?','i',[$opId]):null;
-            $native=[];$nativeTotal=0;
-            if ($operation && $type==='BUY_SUB') {
-                $nativeTotal=(int)achbotProviderRow($connection,
-                    "SELECT COUNT(*) AS total FROM service_effects WHERE source_kind='service_operation' AND source_ref=?",
-                    's',[(string)$opId])['total'];
-                $q=achbotProviderStatement($connection,"SELECT id,ordinal,state,operation_id,remote_username,target_server_id,order_id,provider_state
-                    FROM service_effects WHERE source_kind='service_operation' AND source_ref=? ORDER BY ordinal LIMIT 5",
-                    's',[(string)$opId]);
-                $native=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
-            }
-            $requested=(int)$item['request_date']>0
-                ?(new DateTimeImmutable('@'.(int)$item['request_date']))
-                    ->setTimezone(new DateTimeZone('Asia/Tehran'))->format('Y-m-d H:i:s')
-                : (string)$item['created_at'];
-            $status=(string)($operation['failure_code']??$item['provider_status']??'');
-            $optional=[
-                ['automatic_gateway_review.plan','plan',$planTitle],
-                ['automatic_gateway_review.name','name',$name],
-                ['automatic_gateway_review.handle','handle',$handle],
-                ['automatic_gateway_review.description','description',
-                    (string)($item['description']??'')],
-            ];
-            $body=achbotMessage('automatic_gateway_review.case_title').
-                "\n\n".achbotMessageHtml('automatic_gateway_review.customer',['id'=>$item['user_id']]).
-                "\n".achbotMessageHtml('automatic_gateway_review.amount',[
-                    'amount'=>number_format((int)$item['price'])]).
-                "\n".achbotMessageHtml('automatic_gateway_review.gateway',[
-                    'provider'=>$labels[$item['provider']]??$item['provider']]).
-                "\n".achbotMessageHtml('automatic_gateway_review.subject',['subject'=>$subject]).
-                ($orderName!==''?"\n".achbotMessageHtml('automatic_gateway_review.username',
-                    ['username'=>$orderName]):'').
-                ($orderId>0?"\n".achbotMessageHtml('automatic_gateway_review.order',
-                    ['id'=>$orderId]):'').
-                (($type==='BUY_SUB' && (int)$item['agent_count']>1)
-                    ?"\n".achbotMessageHtml('automatic_gateway_review.quantity',
-                        ['quantity'=>$item['agent_count']]):'').
-                ($type==='BUY_SUB'
-                    && (int)$item['day']>0?"\n".achbotMessageHtml(
-                        'automatic_gateway_review.duration',['days'=>$item['day']]):'').
-                ($type==='BUY_SUB'
-                    && (int)$item['volume']>0?"\n".achbotMessageHtml(
-                        'automatic_gateway_review.quota',['gb'=>$item['volume']]):'').
-                "\n".achbotMessageHtml('automatic_gateway_review.request_time',
-                    ['date'=>$requested]).
-                ($walletCase?'':(
-                    "\n".achbotMessageHtml(
-                        in_array($item['provider'],['bank_transfer','gift_card'],true)
-                            ?'automatic_gateway_review.api_quote'
-                            :'automatic_gateway_review.merchant_quote',[
-                        'amount'=>$item['quote_amount'],'currency'=>$item['quote_currency']]).
-                    "\n".achbotMessageHtml('automatic_gateway_review.invoice',
-                        ['reference'=>$item['provider_reference']]).
-                    "\n".achbotMessageHtml('automatic_gateway_review.payment',
-                        ['reference'=>$item['payment_id']?:
-                            achbotMessage('automatic_gateway_review.unknown')]))).
-                "\n".achbotMessageHtml('automatic_gateway_review.reference',
-                    ['hash'=>$item['hash_id']]).
-                "\n".achbotMessageHtml('automatic_gateway_review.status',[
-                    'stage'=>$item['state'].' / '.($operation['stage']??$item['stage']??
-                        achbotMessage('automatic_gateway_review.unknown')),
-                    'status'=>$status!==''?$status:
-                        achbotMessage('automatic_gateway_review.unknown')]).
-                "\n".achbotMessageHtml('automatic_gateway_review.updated',[
-                    'date'=>$item['updated_at']??$requested]);
-            foreach ($latest as $observed) {
-                $body.="\n".achbotMessageHtml('automatic_gateway_review.merchant_observation',[
-                    'payment'=>$observed['payment_id'],
-                    'status'=>$observed['observed_status'],
-                    'date'=>$observed['received_at']]);
-            }
-            $method=achbotCreditMethodDefinition((string)$item['provider']);
-            $manualCase=isset($method['manual_quote']);
-            $apiAttempt=$manualCase?achbotApiPaymentAttempt($connection,$payId):null;
-            $apiCase=$manualCase && isset($method['api_checker']) && !empty($apiAttempt['evidence_profile']);
-            if ($apiCase) {
-                $item['evidence_state']=$apiAttempt['evidence_state']??null;
-                $body.="\n".achbotMessageHtml('automatic_gateway_review.api_status',[
-                    'evidence'=>$item['evidence_state']?:achbotMessage('automatic_gateway_review.unknown'),
-                    'fulfillment'=>($operation['stage']??null)?:achbotMessage('automatic_gateway_review.unknown')]);
-            }
-            if ($type==='BUY_SUB') {
-                $body.="\n".achbotMessageHtml('automatic_gateway_review.native_count',[
-                    'count'=>$nativeTotal]);
-                foreach ($native as $effect) {
-                    $body.="\n".achbotMessageHtml('automatic_gateway_review.native_effect',[
-                        'id'=>$effect['id'],'ordinal'=>$effect['ordinal'],
-                        'username'=>$effect['remote_username']?:achbotMessage('automatic_gateway_review.unknown'),
-                        'state'=>$effect['state'],
-                        'provider_state'=>$effect['provider_state']?:achbotMessage('automatic_gateway_review.unknown'),
-                        'operation'=>$effect['operation_id'],
-                        'server'=>$effect['target_server_id'],
-                        'order'=>$effect['order_id']?:achbotMessage('automatic_gateway_review.unknown')]);
-                }
-                if ($nativeTotal>count($native))
-                    $body.="\n".achbotMessageHtml('automatic_gateway_review.native_more',[
-                        'remaining'=>$nativeTotal-count($native)]);
-                if ($nativeTotal>0)
-                    $body.="\n".achbotMessage('automatic_gateway_review.native_errors');
-            }
-            $footer="\n\n".achbotMessage($walletCase
-                ?'automatic_gateway_review.wallet_review_warning'
-                :($apiCase?'automatic_gateway_review.api_warning'
-                  :($manualCase?'automatic_gateway_review.manual_warning'
-                               :'automatic_gateway_review.warning')));
-            $attempt=(int)$item['attempt_id'];
-            $actions=[];$recover=false;
-            if (!$manualCase && !$walletCase) {
-                // Hosted human Approve/Reject keep their original eligibility
-                // and the same one-shot settlement coordinator.
-                if (achbotGatewayReviewEligible($connection,$attempt,'approve'))
-                    $actions[]=['text'=>achbotMessage('automatic_gateway_review.approve'),
-                        'callback_data'=>'gatewayReview_A_'.$attempt];
-                if (achbotGatewayReviewEligible($connection,$attempt,'reject'))
-                    $actions[]=['text'=>achbotMessage('automatic_gateway_review.reject'),
-                        'callback_data'=>'gatewayReview_R_'.$attempt];
-                if (isset($method['hosted']) && (int)$item['financial_review']===1 &&
-                    !empty($method['hosted']['child_transactions']?$item['payment_id']:$item['provider_reference']))
-                    $recover=['text'=>achbotMessage('automatic_gateway_review.recover'),
-                        'callback_data'=>'gatewayReview_V_'.$attempt];
-            } elseif ($apiCase) {
-                $item['attempt']=$apiAttempt;
-                $proof=achbotPaymentEvidenceGetProof($connection,$payId);
-                $eligible=achbotApiPaymentCanResume($connection,$item);
-                $terminalDelivery=achbotApiPaymentTerminal($item) &&
-                    ($proof['mode']??null)==='settle';
-                if ($eligible || $terminalDelivery)
-                    // A final payment/native effect only needs a delivery
-                    // status check. Do not promise to rerun an operation that
-                    // has already completed or has an UNKNOWN Telegram ACK.
-                    $recover=['text'=>achbotMessage($terminalDelivery
-                        ?'automatic_gateway_review.open_case'
-                        :'automatic_gateway_review.service_action'),
-                        'callback_data'=>'apiEvidenceResume_'.$payId];
-            }
-            if ($manualCase && (int)$item['financial_review']===1 &&
-                in_array($item['state'],['have_sent','service_superseded'],true) && $item['stage']==='review' &&
-                (!$apiCase || !achbotPaymentEvidenceGetProof($connection,$payId))) {
-                $actions[]=['text'=>achbotMessage('legacy_buttons.approve'),
-                    'callback_data'=>achbotManualApprovalCallbackData($item)];
-                $actions[]=['text'=>achbotMessage('legacy_buttons.decline'),'callback_data'=>'declineAction_'.$item['hash_id']];
-            }
-            if ($manualCase && (int)$item['financial_review']===1 &&
-                $item['stage']==='review') {
-                $rows[]=[['text'=>achbotMessage('automatic_gateway_review.view_receipt'),
-                    'callback_data'=>'attentionReceipt_'.$payId]];
-            }
-            if ($actions) $rows[]=$actions;
-            if ($recover) $rows[]=[$recover];
-            if ($opId>0 && achbotServiceAttentionCaseOpen($connection,$opId))
-                $rows[]=[['text'=>achbotMessage('automatic_gateway_review.service_open'),
-                    'callback_data'=>'attentionService_'.$opId]];
-            $q=achbotProviderStatement($connection,"SELECT id FROM payment_followup_intents
-                WHERE pay_row_id=? AND service_operation_id IS NULL AND stage IN ('wallet_credit','manual_reject','receipt_admitted')
-                    AND state IN ('unknown','rejected') ORDER BY id",'i',[$payId]);
-            foreach ($q->get_result()->fetch_all(MYSQLI_ASSOC) as $report)
-                $rows[]=[['text'=>achbotMessage('automatic_gateway_review.wallet_report_action').' #'.$report['id'],
-                    'callback_data'=>'attentionReportC_'.$report['id']]];
-            $q->close();
-            if (!$actions && !$recover)
-                $footer.="\n".achbotMessage('automatic_gateway_review.manual_hold');
-            $body=$gatewayFitCase($body,$optional,$footer);
-            $rows[]=[['text'=>achbotMessage('automatic_gateway_review.back_list'),
-                'callback_data'=>'attentionInbox']];
+            answerCallbackQuery($callbackId);
+            achbotAttentionOpenCase($connection,$payId,(int)$from_id,(int)$message_id,$openEvidence);
+            return;
         }
         answerCallbackQuery($callbackId);
-        $send($body,$rows);
+        \AchBot\Telegram\Conversation\replaceTransient((int)$from_id,(int)$message_id,$body,inlineKeyboard($rows));
     } catch (Throwable $error) {
         $cause=$error->getPrevious()??$error;
         error_log('achbot_automatic_gateway_inbox_unavailable class='.get_class($error).
@@ -611,12 +319,16 @@ if (preg_match('/^gatewayReview_([ARV])_([1-9][0-9]{0,17})$/D',
             'unsupported'=>achbotMessage('automatic_gateway_review.status_unsupported'),
             default=>achbotMessage('automatic_gateway_review.status_unavailable'),
         };
+        $original=achbotProviderRow($connection,'SELECT pay_row_id FROM payment_attempts WHERE id=?','i',[$attempt]);
+        if ($original && achbotAttentionDecisionHandled($connection,(int)$original['pay_row_id'],(int)$from_id,(int)$message_id)) return;
         $body=achbotMessageHtml('automatic_gateway_review.result',['result'=>$text]);
         \AchBot\Telegram\Conversation\replaceTransient((int)$from_id,(int)$message_id,$body,$keys);
     } catch(Throwable $error) {
         error_log('achbot_gateway_review_callback_error class='.get_class($error));
         $body=achbotMessage('automatic_gateway_review.unavailable');
         try {
+            $ref=achbotAttentionTarget($connection,(int)$from_id,(int)$message_id);
+            if ($ref && $ref['purpose']==='attention') return;
             \AchBot\Telegram\Conversation\replaceTransient((int)$from_id,(int)$message_id,$body,$keys);
         } catch(Throwable $ignored) {}
     }

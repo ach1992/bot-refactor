@@ -388,6 +388,10 @@
         ]
       }
     },
+    "payment.promotions.report_clear_filters": {
+      "before": null,
+      "after": "حذف فیلترها"
+    },
     "payment.promotions.report_reset": {
       "before": null,
       "after": "همه سفارش‌ها"

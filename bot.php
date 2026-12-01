@@ -31,7 +31,6 @@ define('ACHBOT_VERIFIED_WEBHOOK_ENTRYPOINT', true);
 require_once 'config.php';
 require_once __DIR__.'/src/Purchase/Core.php';
 require_once __DIR__.'/src/Telegram/Conversation.php';
-check();
 require_once __DIR__.'/src/Customers/MarketingRoutes.php';
 if (achbotMarketingHandlePreference($connection,(int)$from_id,$update)) return;
 $robotState = $botState['botState']??"on";

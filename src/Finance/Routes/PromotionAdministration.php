@@ -171,13 +171,13 @@ function achbotPromotionReportView(mysqli $db,array $e): array {
     $wallet=in_array($r['rule_mode'],['gift','topup'],true);
     // Direct gifts have no external recharge or deferred paid reward.
     if ($r['rule_mode']==='gift') unset($args['paid_count'],$args['principal'],$args['pending']);
+    $rows=[achbotPromoReportButton($e,achbotMessage('payment.promotions.report_filter'),'filters')];
+    if ($wallet || array_filter($filter,static fn($value)=>$value!==null))
+        $rows[]=achbotPromoReportButton($e,achbotMessage($wallet?'payment.promotions.wallet_report_reset':'payment.promotions.report_clear_filters'),'reset');
+    $rows[]=achbotPromoReportButton($e,achbotMessage('legacy_buttons.back_button'),'list');
     return [achbotMessageHtml(match($r['rule_mode']){'gift'=>'payment.promotions.wallet_gift_report','topup'=>'payment.promotions.wallet_report',default=>'payment.promotions.report'},$args)."
 
-".achbotMessageHtml('payment.promotions.report_filter_active',['filter'=>achbotPromoReportFilterText($db,$filter,$wallet)]),achbotPromotionKeyboard([
-        achbotPromoReportButton($e,achbotMessage('payment.promotions.report_filter'),'filters'),
-        achbotPromoReportButton($e,achbotMessage($wallet?'payment.promotions.wallet_report_reset':'payment.promotions.report_reset'),'reset'),
-        achbotPromoReportButton($e,achbotMessage('legacy_buttons.back_button'),'list')
-    ])];
+".achbotMessageHtml('payment.promotions.report_filter_active',['filter'=>achbotPromoReportFilterText($db,$filter,$wallet)]),achbotPromotionKeyboard($rows)];
 }
 function achbotPromoReportEditorView(mysqli $db,array $e): array {
     $n=$e['report'];$f=$n['field']??null;$filter=$e['draft']['filter'];

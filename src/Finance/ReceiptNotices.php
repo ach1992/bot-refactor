@@ -205,7 +205,7 @@ function achbotReceiptNoticeFinishLocked(mysqli $db,array $pay,array $r,array $o
 
 /** An explicit authenticated private request may show a fresh evidence copy.
  * Replaying the same Telegram update never generates another send intent. */
-function achbotReceiptRequestView(mysqli $db,int $id,int $actor,int $updateId): ?int {
+function achbotReceiptRequestView(mysqli $db,int $id,int $actor,int $updateId,int $messageId=0): ?int {
     if ($id<=0 || $actor<=0 || $updateId<=0) return null;
     $opened=false;
     try {
@@ -215,9 +215,17 @@ function achbotReceiptRequestView(mysqli $db,int $id,int $actor,int $updateId): 
             return null;
         $opened=true;
         [$pay,$a]=achbotCreditInvoiceLocked($db,$id,(int)$owner['user_id']);
-        if (!achbotFollowupStaffAllowed($db,$actor,(int)($GLOBALS['admin']??0),'payments') ||
-            !in_array($pay['state'],['have_sent','service_superseded'],true))
+        if (!achbotFollowupStaffAllowed($db,$actor,(int)($GLOBALS['admin']??0),'payments'))
             throw new DomainException('receipt_view_ineligible');
+        if (!in_array($pay['state'],['have_sent','service_superseded'],true)) {
+            // Preserve the valid original evidence link on this retained
+            // detail; do not grant a new arbitrary historical lookup.
+            $ref=achbotProviderRow($db,"SELECT id FROM payment_message_refs
+                WHERE pay_row_id=? AND chat_id=? AND message_id=? AND purpose='attention' AND retired_reason IS NULL",
+                'iii',[$id,$actor,$messageId]);
+            if (!$ref || !in_array($pay['state'],['paid','declined'],true))
+                throw new DomainException('receipt_view_ineligible');
+        }
         $proof=achbotManualAdmittedEvidence($pay,$a);
         if (!$proof) throw new DomainException('receipt_view_evidence_invalid');
         $role='view_'.$updateId;

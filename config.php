@@ -10,6 +10,24 @@ require_once __DIR__ . '/messages/loader.php'; // ACHBOT_TEXT_CATALOG
 include_once 'settings/jdf.php';
 require_once 'baseInfo.php';
 
+require_once __DIR__ . '/src/Telegram/Transport.php';
+
+// Validate the installation-local endpoint before any database or remote
+// action, including in non-webhook workers. No automatic fallback.
+try {
+    \AchBot\Telegram\Transport\endpointSettings();
+} catch (InvalidArgumentException $ignored) {
+    error_log('AChBot bootstrap_unavailable stage=telegram_endpoint');
+    http_response_code(503);
+    header('Content-Type: text/plain; charset=utf-8');
+    echo \achbotMessage('bot.bootstrap.unavailable');
+    exit(1);
+}
+// bot.php has already verified the installation-local secret. Check the
+// actual socket peer before connecting to the DB or running any routes.
+if (defined('ACHBOT_VERIFIED_WEBHOOK_ENTRYPOINT')) check();
+
+
 // Fail closed before any query or outgoing request; diagnostics contain no inputs.
 $bootstrapStage = 'connection';
 try {
@@ -35,9 +53,15 @@ require_once __DIR__.'/src/Admin/Access.php';
 require_once __DIR__.'/src/Presentation/MainMenu.php';
 
 function bot($method, $datas = []) {
-    global $botToken;
+    global $botToken,$connection;
     require_once __DIR__ . '/src/Telegram/Transport.php';
-    return \AchBot\Telegram\Transport\request($botToken, __DIR__, $method, $datas);
+    $send=static fn()=>\AchBot\Telegram\Transport\request($botToken,__DIR__,$method,$datas);
+    if (defined('ACHBOT_VERIFIED_WEBHOOK_ENTRYPOINT') && $connection instanceof mysqli &&
+        is_array($datas) && in_array($method,['editMessageText','editMessageCaption','editMessageReplyMarkup','editMessageMedia','deleteMessage'],true)) {
+        require_once __DIR__.'/src/Finance/AttentionMessages.php';
+        return achbotAttentionCallbackMutation($connection,$method,$datas,$send);
+    }
+    return $send();
 }
 
 function sendFileToTelegram($method, $datas = [], int $timeout=20) {
@@ -158,49 +182,14 @@ function alert($txt, $type = false, $callid = null){
     return \AchBot\Telegram\Messages\alert('bot', $callbackId, $txt, $type, $callid);
 }
 
-$range = [
-    '149.154.160.0/20',
-    '91.108.4.0/22',
-    '91.108.8.0/22',
-    '91.108.12.0/22',
-    '91.108.16.0/22',
-    '91.108.20.0/22',
-    '91.108.56.0/22',
-    '91.105.192.0/23',
-    '185.76.151.0/24',
-];
-	
 function check($return = false){
-    global $range;
-    foreach ($range as $rg) {
-        if (ip_in_range($_SERVER['REMOTE_ADDR'], $rg)) {
-            return true;
-        }
-    }
-    if ($return == true) {
-        return false;
-    }
-
+    if (\AchBot\Telegram\Transport\webhookSourceAllowed($_SERVER['REMOTE_ADDR']??null))
+        return true;
+    if ($return == true) return false;
+    http_response_code(403);
     die(\achbotMessage('admin_settings.config.check.you_do_not_have_access.816f78fb2c'));
-
 }
 
-function ip_in_range($ip, $range){
-    if (strpos($range, '/') == false) {
-        $range .= '/32';
-    }
-    // $range is in IP/CIDR format eg 127.0.0.1/24
-    list($range, $netmask) = explode('/', $range, 2);
-    $range_decimal = ip2long($range);
-    $ip_decimal = ip2long($ip);
-    $wildcard_decimal = pow(2, (32 - $netmask)) - 1;
-    $netmask_decimal = ~$wildcard_decimal;
-    return (($ip_decimal & $netmask_decimal) == ($range_decimal & $netmask_decimal));
-}
-
-// bot.php has already verified the Telegram webhook-secret header.
-// Apply the existing IP allowlist before any configuration-time callback.
-if (defined('ACHBOT_VERIFIED_WEBHOOK_ENTRYPOINT')) check();
 $time = time();
 // Other includes (payment return pages / Cron) are not Telegram webhooks.
 // Their arbitrary request bodies must never become privileged bot callbacks.
