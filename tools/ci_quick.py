@@ -888,16 +888,64 @@ def impact_plan(base=None):
         sources=sources, full=base is None, base=base, head=head)
 
 
+def aggregate_reports(plan, reports, tree):
+    """Attest every planned shard exactly once, with disjoint complete checks."""
+    expected = {shard["id"]: shard for shard in plan["shards"]}
+    by_id = {}
+    checks = {}
+    for report in reports:
+        sid = report.get("shard")
+        if sid not in expected or sid in by_id:
+            raise ValueError("unexpected or duplicate shard evidence")
+        shard = expected[sid]
+        if (report.get("head") != plan["head"] or report.get("tree") != tree
+                or report.get("coverage") != plan or report.get("status") != "PASS"):
+            raise ValueError("shard identity, plan or status mismatch")
+        if shard["requires_php"] and not 80500 <= (report.get("php_version_id") or 0) < 80600:
+            raise ValueError("shard PHP version mismatch")
+        wanted = set(shard["selected"])
+        if shard["lint_files"]:
+            wanted.add("current_source_syntax")
+        rows = report.get("checks", [])
+        if len(rows) != len(wanted) or {row["name"] for row in rows} != wanted:
+            raise ValueError("shard check roster mismatch")
+        for row in rows:
+            if row["status"] != "PASS" or row["name"] in checks:
+                raise ValueError("failed or duplicate check")
+            checks[row["name"]] = row
+        by_id[sid] = report
+    if set(by_id) != set(expected):
+        raise ValueError("missing shard evidence")
+    names = (["current_source_syntax"] if plan["lint_files"] else []) + plan["selected"]
+    if set(checks) != set(names):
+        raise ValueError("incomplete aggregate coverage")
+    versions = {row["php_version_id"] for row in reports if row.get("php_version_id")}
+    if len(versions) > 1:
+        raise ValueError("inconsistent PHP versions across shards")
+    return {
+        "mode": "stable-current-functional" if plan["mode"] == "full" else plan["mode"] + "-current-functional",
+        "coverage": plan, "head": plan["head"], "tree": tree, "status": "PASS",
+        "pre_stable_execution": False, "exhaustive_suite_claim": False,
+        "php_version_id": next(iter(versions), None),
+        "elapsed_seconds": max((row["elapsed_seconds"] for row in reports), default=0),
+        "shard_elapsed_seconds": {sid: row["elapsed_seconds"] for sid, row in by_id.items()},
+        "checks": [checks[name] for name in names],
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--report", type=Path)
+    action.add_argument("--aggregate", type=Path, help="Verify collected shard reports and write the combined report")
+    parser.add_argument("--shard", help="Run a single planned shard")
+    parser.add_argument("--shard-reports", type=Path, help="Directory of collected shard reports")
     action.add_argument("--plan", type=Path, help="Write the exact change-impact plan without executing tests")
     parser.add_argument("--base", help="Exact comparison commit; omit to run the full current roster")
     args = parser.parse_args()
     if git("status", "--porcelain"):
         raise RuntimeError("CI requires the exact committed, clean checkout")
-    output = args.plan or args.report
+    output = args.plan or args.report or args.aggregate
     if output.resolve().is_relative_to(ROOT):
         raise ValueError("Evidence must live outside source checkout")
 
@@ -909,9 +957,28 @@ def main() -> int:
                                                 "requires_mariadb", "package")}))
         return 0
 
+    if args.aggregate:
+        if args.shard or args.shard_reports is None:
+            parser.error("aggregation requires --shard-reports, without --shard")
+        reports = [json.loads(path.read_text(encoding="utf-8"))
+                   for path in sorted(args.shard_reports.rglob("ci-shard.json"))]
+        data = aggregate_reports(plan, reports, git("rev-parse", "HEAD^{tree}"))
+        output.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(json.dumps({"status": data["status"], "mode": data["mode"],
+                          "elapsed_seconds": data["elapsed_seconds"],
+                          "checks": len(data["checks"]), "shards": len(reports)}), flush=True)
+        return 0
+
+    scope = plan
+    if args.shard is not None:
+        matches = [shard for shard in plan["shards"] if shard["id"] == args.shard]
+        if len(matches) != 1:
+            parser.error("unknown shard for the exact impact plan")
+        scope = matches[0]
+
     started = time.monotonic()
     php_id = None
-    if plan["requires_php"]:
+    if scope["requires_php"]:
         php_id = int(subprocess.check_output(
             ["php", "-r", "echo PHP_VERSION_ID;"], text=True))
         if not 80500 <= php_id < 80600:
@@ -922,9 +989,9 @@ def main() -> int:
         raise ValueError("ACHBOT_CI_WORKERS must be positive")
 
     results = []
-    if plan["lint_files"]:
-        results.append(check_source_syntax(workers, plan["lint_files"]))
-    tests = [spec for spec in roster() if spec[0] in plan["selected"]]
+    if scope["lint_files"]:
+        results.append(check_source_syntax(workers, scope["lint_files"]))
+    tests = [spec for spec in roster() if spec[0] in scope["selected"]]
     if tests and all(item["status"] == "PASS" for item in results):
         temp_base = Path(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir())
         with tempfile.TemporaryDirectory(prefix="achbot-ci-stable-", dir=temp_base) as folder:
@@ -935,14 +1002,15 @@ def main() -> int:
                             for x in [task.result()]}
             results.extend(executed[spec[0]] for spec in tests)
 
-    expected = set(plan["selected"])
-    if plan["lint_files"]:
+    expected = set(scope["selected"])
+    if scope["lint_files"]:
         expected.add("current_source_syntax")
     success = ({item["name"] for item in results} == expected and
                all(item["status"] == "PASS" for item in results))
     data = {
         "mode": "stable-current-functional" if plan["mode"] == "full" else plan["mode"] + "-current-functional",
         "coverage": plan,
+        "shard": args.shard,
         "pre_stable_execution": False,
         "exhaustive_suite_claim": False,
         "head": plan["head"],

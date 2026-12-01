@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Positive and negative controls for the current change-impact planner."""
+import copy
 import json
 from pathlib import Path
 import unittest
@@ -107,6 +108,57 @@ class ImpactTests(unittest.TestCase):
             self.assertEqual(set(plan["selected"]) | set(plan["skipped"]), names)
             self.assertFalse(set(plan["selected"]) & set(plan["skipped"]))
             self.assertTrue(plan["package"])
+
+    def test_adaptive_partition_is_exact(self):
+        full = self.plan(full=True)
+        self.assertGreater(len(full["shards"]), 1)
+        self.assertEqual(self.plan(("M", "README.md"))["shards"], [])
+        self.assertEqual(len(self.plan(("M", "src/Support/Tickets.php"))["shards"]), 1)
+        for plan in (full, self.plan(("M", "src/Support/Tickets.php")),
+                     self.plan(("M", "tools/telegram_e2e.py"))):
+            selected = [n for shard in plan["shards"] for n in shard["selected"]]
+            lint = [n for shard in plan["shards"] for n in shard["lint_files"]]
+            self.assertCountEqual(selected, plan["selected"])
+            self.assertCountEqual(lint, plan["lint_files"])
+            self.assertEqual(any(s["requires_php"] for s in plan["shards"]), plan["requires_php"])
+            self.assertEqual(any(s["requires_mariadb"] for s in plan["shards"]), plan["requires_mariadb"])
+
+    def test_aggregate_exact_reports_and_failures(self):
+        # Explicit synthetic proof records for the aggregator itself.
+        plan = self.plan(full=True)
+        plan["head"] = "a" * 40
+        tree = "b" * 40
+        reports = []
+        for shard in plan["shards"]:
+            names = list(shard["selected"])
+            if shard["lint_files"]:
+                names.append("current_source_syntax")
+            reports.append({"head": plan["head"], "tree": tree, "coverage": plan,
+                            "shard": shard["id"], "status": "PASS",
+                            "php_version_id": 80500 if shard["requires_php"] else None,
+                            "elapsed_seconds": 1,
+                            "checks": [{"name": name, "status": "PASS"} for name in names]})
+        combined = ci_quick.aggregate_reports(plan, reports, tree)
+        self.assertEqual(len(combined["checks"]), len(plan["selected"]) + 1)
+        self.assertEqual(combined["status"], "PASS")
+        for bad in (reports[:-1], reports + reports[:1]):
+            with self.assertRaises(ValueError):
+                ci_quick.aggregate_reports(plan, bad, tree)
+        for field, value in (("head", "c" * 40), ("tree", "d" * 40),
+                             ("status", "FAIL"), ("coverage", {}),
+                             ("php_version_id", 80400), ("checks", [])):
+            bad = copy.deepcopy(reports)
+            bad[0][field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                ci_quick.aggregate_reports(plan, bad, tree)
+        bad = copy.deepcopy(reports)
+        bad[0]["checks"][0]["status"] = "FAIL"
+        with self.assertRaises(ValueError):
+            ci_quick.aggregate_reports(plan, bad, tree)
+        empty = self.plan(("M", "README.md"))
+        self.assertEqual(ci_quick.aggregate_reports(empty, [], tree)["checks"], [])
+        with self.assertRaises(ValueError):
+            ci_quick.aggregate_reports(empty, reports, tree)
 
 
 if __name__ == "__main__":

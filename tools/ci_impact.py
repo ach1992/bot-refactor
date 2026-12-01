@@ -115,6 +115,44 @@ NO_PHP = {"telegram_e2e_driver", "ci_impact", "installed_runtime_verification"}
 OTHER_DB = {"wallet_transfer", "current_native_provenance"}
 
 
+# Scheduling hints from the observed PR #259 run 46763994822 (seconds).
+# They affect partitioning only, never inclusion or acceptance.
+TIMING_HINTS = {
+    "wallet_first_service_execution": 386, "current_customer_routes": 220,
+    "delete_reconfirmation": 168, "current_promotion_commerce": 158,
+    "wallet_first_manual": 101, "current_referral_settings": 91,
+    "broadcast_delivery": 81, "payment_ux": 74, "gateway_rules": 59,
+    "current_wallet_promotions": 47, "manual_checkout_conversation": 47,
+    "wallet_first_hosted": 38, "current_sales_discount": 25,
+}
+
+
+def partition(selected, lint, native):
+    """Balanced independent runners for broad changes; one for small plans."""
+    if not selected and not lint:
+        return []
+    native = set(native) | OTHER_DB
+    weights = {name: TIMING_HINTS.get(name, 15 if name in native else 3)
+               for name in selected}
+    # Measured suite-seconds on a four-worker hosted runner. Aim for a
+    # materially shorter critical path without spinning up extra small jobs.
+    # This is only a scheduling preference, not a test or usage restriction.
+    count = min(3, max(1, (sum(weights.values()) + 649) // 650), max(1, len(selected)))
+    bins = [[] for _ in range(count)]
+    loads = [0] * count
+    for name in sorted(selected, key=lambda name: -weights[name]):
+        pos = min(range(count), key=lambda index: (loads[index], index))
+        bins[pos].append(name)
+        loads[pos] += weights[name]
+    return [
+        {"id": str(index + 1), "selected": [name for name in selected if name in members],
+         "lint_files": list(lint) if index == 0 else [],
+         "requires_php": bool((lint if index == 0 else []) or set(members) - NO_PHP),
+         "requires_mariadb": bool(set(members) & native)}
+        for index, members in enumerate(bins)
+    ]
+
+
 def matches(path, patterns):
     return any(fnmatchcase(path, pattern) for pattern in patterns)
 
@@ -281,5 +319,6 @@ def make_plan(*, roster, native, runtime, changed, sources, full=False, base=Non
             "selected": selected,
             "skipped": [name for name, _, _ in roster if name not in selected],
             "lint_files": sorted(lint), "package": package,
+            "shards": partition(selected, sorted(lint), native),
             "requires_php": bool(lint or set(selected) - NO_PHP),
             "requires_mariadb": bool(set(selected) & (set(native) | OTHER_DB))}

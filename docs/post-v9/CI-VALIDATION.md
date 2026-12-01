@@ -27,6 +27,13 @@ The plan records both selected and skipped checks and affected lint files.
   admission, shared Telegram transport and catalogs), added/deleted runtime
   files, unknown paths/base, and CI machinery changes fall back to the full
   current roster. Manual workflow dispatch always runs the full gate.
+- Broad plans partition the selected suites across independent hosted
+  runners using observed suite-duration hints; small plans use one test
+  runner and empty plans use none. The final `php85-validation` job
+  verifies every planned shard's exact head/tree, plan, successful status,
+  disjoint complete roster and compatible PHP evidence, then packages
+  once. Scheduling hints never affect test inclusion. The aggregate
+  report records each shard duration and the longest shard elapsed time.
 - All executed source-real tests use disposable socket-only databases and
   owned loopback peers. No live merchant, Telegram, provider or customer
   database. Selection is conservative semantic ownership, not measured
