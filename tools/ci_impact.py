@@ -27,7 +27,7 @@ SHARED = (
     "src/Finance/PaymentLifecycle.php", "src/Wallet/Ledger.php",
     "src/Services/Ownership.php", "src/Services/Funding.php",
     ".github/*", "tools/ci_quick.py", "tools/ci_impact.py",
-    "tools/test_ci_impact.py", "tools/package_current.py", ".gitignore",
+    "tools/ci_content.py", "tools/ci_previous.py", "tools/package_current.py", ".gitignore",
     ".gitattributes",
 )
 
@@ -105,12 +105,11 @@ GROUPS = (
 
 # Cheap cross-cutting source assertions detect changed direct calls, literal
 # copy ownership and HTML call-site regressions even in an unexpected module.
-SOURCE_AUDITS = {"current_copy_ownership", "telegram_wire_parity",
-                 "telegram_html_callsite_parity"}
+SOURCE_AUDITS = {"current_copy_ownership", "telegram_html_callsite_parity"}
 # The catalogs contain shared copy consumed by many real routes. Structural
 # or value changes must not be treated as documentation changes.
 CATALOG = "messages/fa/*"
-NO_PHP = {"telegram_e2e_driver", "ci_impact", "installed_runtime_verification"}
+NO_PHP = {"telegram_e2e_driver", "installed_runtime_verification"}
 # Only the listed non-native checks actually use a MariaDB fixture.
 OTHER_DB = {"wallet_transfer", "current_native_provenance"}
 
@@ -249,11 +248,18 @@ def prepare_dependencies(roster, sources):
         roots = [arg for arg in command if arg in sources]
         if not roots:
             raise ValueError("suite has no tracked test driver: " + name)
-        dependencies[name] = closure(roots, graph)
+        # Planner unit tests import the registry to inspect the roster, not
+        # to execute its suite drivers. Those are not its test dependencies.
+        if name == "ci_impact":
+            dependencies[name] = set(roots) | {
+                "tools/ci_quick.py", "tools/ci_impact.py", "tools/ci_content.py",
+                "tools/ci_previous.py", "tools/package_current.py", "tools/catalog_fixture.py"}
+        else:
+            dependencies[name] = closure(roots, graph)
     return dependencies
 
 
-def make_plan(*, roster, native, runtime, changed, sources, full=False, base=None, head=None, dependencies=None):
+def make_plan(*, roster, native, runtime, changed, sources, full=False, base=None, head=None, dependencies=None, inert=None, copy=None, input_labels=(), presentation=None):
     """Pure planner, with no test execution or service dependencies."""
     names = {name for name, _, _ in roster}
     groups = [(patterns.split(), set(owners.split())) for patterns, owners in GROUPS]
@@ -263,6 +269,8 @@ def make_plan(*, roster, native, runtime, changed, sources, full=False, base=Non
     if dependencies is None:
         dependencies = prepare_dependencies(roster, sources)
     runtime = set(runtime)
+    inert = inert or {}
+    copy = copy or {}
     selected = set()
     lint = set()
     package = False
@@ -272,6 +280,16 @@ def make_plan(*, roster, native, runtime, changed, sources, full=False, base=Non
     else:
         for status, path in changed:
             if docs_only(path):
+                continue
+            if path in inert:
+                package = package or path in runtime
+                continue
+            if path in copy:
+                package = True
+                if set(copy[path]) & set(input_labels):
+                    selected.update({"current_customer_routes", "current_support",
+                                     "management_menu_context", "manual_checkout_conversation"})
+                    lint.add(path)
                 continue
             if matches(path, SHARED) or matches(path, (CATALOG,)):
                 reason = "shared_contract:" + path
@@ -292,7 +310,8 @@ def make_plan(*, roster, native, runtime, changed, sources, full=False, base=Non
                 if not owners and not direct:
                     reason = "unmapped_runtime:" + path
                     break
-                selected.update(owners | direct | SOURCE_AUDITS)
+                audits = SOURCE_AUDITS if presentation is None or path in presentation else set()
+                selected.update((owners | direct) - SOURCE_AUDITS | audits)
                 lint.add(path)
                 package = True
                 continue
@@ -310,13 +329,14 @@ def make_plan(*, roster, native, runtime, changed, sources, full=False, base=Non
         package = True
         mode = "full"
     else:
-        mode = "affected" if selected or lint or package else "none"
+        mode = "affected" if selected or lint else "none"
         if mode == "none":
-            reason = "no_runtime_or_test_change"
+            reason = "nonbehavioral_runtime_change" if package else "no_runtime_or_test_change"
     selected = [name for name, _, _ in roster if name in selected]
     return {"mode": mode, "reason": reason, "base": base, "head": head,
             "changed_paths": None if changed is None else [list(row) for row in changed],
             "selected": selected,
+            "nonbehavioral_paths": inert, "copy_keys": copy,
             "skipped": [name for name, _, _ in roster if name not in selected],
             "lint_files": sorted(lint), "package": package,
             "shards": partition(selected, sorted(lint), native),

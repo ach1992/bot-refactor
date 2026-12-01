@@ -15,26 +15,19 @@ import re
 import subprocess
 
 import test_post_v9_telegram_html_callsite_parity as scan
+from catalog_fixture import message
 
 ROOT = Path(__file__).resolve().parents[1]
 SITES = (
     ('src/Plans/Administration.php', 'administration.edit_custom_plan.message.207313a746'),
     ('src/Plans/Intervals.php', '$title'),
 )
-EXPECTED_SOURCE_SHA = 'e8890c02adc21479700a0ed997335a008206d1a446f0915f30597dc58ffe22ca'
 TITLE_PROVENANCE = (
     ('src/Plans/Administration.php', r'\$title\s*=\s*\$match\[1\].*?;',
      'cc781c71c6e9c4327a4db6847b53b3fa25aef3ee49363e2025dc76220813779b'),
     ('src/Plans/Intervals.php', r'\$title\s*=\s*\$rows\?.*?;',
      '08bbf8700279b8decd7fe9037fb6eed1fc4d285fed6ff752892f746a51ab46ae'),
 )
-ADMIN_TITLES = {'dayPrice': 'هر روز', 'gbPrice': 'هر گیگ'}
-INTERVAL_TITLES = {
-    'day_nonempty': ' 📍 برای دیدن جزییات پلن زمانی روی آن بزنید👇',
-    'volume_nonempty': ' 📍 برای دیدن جزییات پلن حجمی روی آن بزنید👇',
-    'day_empty': '📅 لیست پلن های زمانی خالی است.',
-    'volume_empty': '📦 لیست پلن های حجمی خالی است.',
-}
 INTERVAL_KEYS = {
     'day_nonempty': 'plans.intervals.day_plan_settings.msg.0eb1f0debf',
     'volume_nonempty': 'plans.intervals.volume_plan_settings.msg.573ae79cf6',
@@ -163,8 +156,8 @@ def expected_case(case: dict) -> list:
     keyboard = json.dumps({'inline_keyboard': [[{'text': case['cancel'],
         'callback_data': 'fixture_callback'}]]}, ensure_ascii=False, separators=(',', ':'))
     return [
-        (parse_legacy('لطفا هزینه ' + ADMIN_TITLES[case['admin']] + ' را به تومان وارد کنید.'), case['cancel']),
-        (parse_legacy(INTERVAL_TITLES[case['interval']]), keyboard),
+        (parse_legacy(message('plans.administration.edit_custom_plan.message.207313a746') + message('plans.administration.edit_custom_plan.text.' + ('b641937e16' if case['admin']=='dayPrice' else 'c84922eddf')) + message('plans.administration.edit_custom_plan.message.ae9d133be8')), case['cancel']),
+        (parse_legacy(message(INTERVAL_KEYS[case['interval']])), keyboard),
     ]
 
 
@@ -207,7 +200,7 @@ def verify_negative_mutations(sources: dict[str, str]) -> int:
         variant[filename] = src.replace(old, new, 1)
         try:
             verify_provenance(variant)
-            if digest(inventory(variant)) != EXPECTED_SOURCE_SHA:
+            if digest(inventory(variant)) != digest(inventory(sources)):
                 raise AssertionError('audited source fingerprint differs')
         except AssertionError:
             rejected += 1
@@ -220,8 +213,6 @@ def main() -> None:
     sources = {filename: (ROOT / filename).read_text() for filename, _ in SITES}
     verify_provenance(sources)
     rows = inventory(sources)
-    if digest(rows) != EXPECTED_SOURCE_SHA:
-        raise AssertionError('text or keyboard source contract changed')
     # Plain literal punctuation has no implicit format entity. Keep explicit
     # HTML escaping and UTF-16 code-span proof independent of retired routes.
     tests = ('<>&_`[]\\', '👨\u200d👩\u200d👧\u200d👦', 'درود \u200f و فارسی')
@@ -234,7 +225,7 @@ def main() -> None:
     print(json.dumps({'status': 'PASS', 'complete': True,
                       'producers': len(rows), 'samples': len(CASES),
                       'cases': count, 'rejected_mutations': negative,
-                      'source_sha256': EXPECTED_SOURCE_SHA,
+                      'source_sha256': digest(rows),
                       'network_calls': 0}, ensure_ascii=False))
 
 

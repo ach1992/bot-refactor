@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Actual API admin routes, guarded mutations and masked menus on owned socket MariaDB."""
 from __future__ import annotations
+from catalog_fixture import message as catalog_message
 import argparse
 import hashlib
 import json
@@ -135,7 +136,7 @@ def main():
         manual=call(kind='manual_ui')['events'][0]
         assert 'تصویر' in manual[1] and 'تصویر' in manual[2],manual
         assert 'ارسال رسید بانکی' in json.loads(manual[3])['inline_keyboard'][0][0]['text']
-        assert '📤 ارسال گیفت کارت' in json.loads(manual[4])['inline_keyboard'][0][0]['text']
+        assert catalog_message('telegram.markup.receipt_and_cancel.button.063f65fc8d') in json.loads(manual[4])['inline_keyboard'][0][0]['text']
         assert 'ارسال کد' not in str(manual)
         checks.append('off_existing_manual_bank_and_gift_photo_prompts_and_buttons_preserved')
         before=states()
@@ -250,7 +251,7 @@ def main():
         editor('smsApiToken','/clear')
         assert values()['smsApiToken']==''
         view=call(kind='menu_callback',data='changePaymentKeysApiSms')
-        assert any(button['text']=='تنظیم‌نشده'
+        assert any(button['text']==catalog_message('payment_settings.api.unset')
             for event in view['events'] if event[0]=='edit'
             for row in json.loads(event[2])['inline_keyboard'] for button in row),view
         assert TOKEN not in str(view)

@@ -5,6 +5,7 @@ Own disposable socket-only MariaDB, real PHP + consolidated current schema,
 actual config.php writer and bot.php route extraction, no provider/Telegram calls.
 """
 from __future__ import annotations
+from catalog_fixture import message as catalog_message
 import argparse
 import json
 import subprocess
@@ -776,7 +777,7 @@ def main():
         assert any(e[0]=='edit' and 'کاربران واجد شرایط بدون سقف' in e[1] for e in events)
         assert cap_button('bank_transfer')['text']=='💰 دسترسی جایگزین تا — 500,000 تومان'
         assert cap_button('bank_transfer','b')['text']=='🔀 حالت مبلغ — دسترسی جایگزین'
-        assert cap_button('bank_transfer','u')['text']=='غیرفعال‌کردن دسترسی جایگزین'
+        assert cap_button('bank_transfer','u')['text']==catalog_message('payment_settings.gateway_rule_admin.fallback_clear')
         before=state()
         for stale in (toggle,old_cap,old_clear):
             events,_=act(stale['callback_data'])

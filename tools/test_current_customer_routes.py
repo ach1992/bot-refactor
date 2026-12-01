@@ -4,6 +4,7 @@
 All actual route source is used against disposable MariaDB. The Telegram
 transport is an in-process recording double; no external network or secrets.
 """
+from catalog_fixture import message as catalog_message
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -1600,12 +1601,12 @@ def main():
         assert 'selectCustomePlan7_1_none' in mixed and 'selectCustomePlan81_1_none' not in mixed,mixed
         assert 'selectServer8_much' not in callbacks(run('entry',actor=2002,callback='agentMuchBuy'))
         stock=run('capacity',callback='availableServers2')
-        assert stock['events'][0][1]=='📊 موجودی سرویس‌ها:',stock
+        assert stock['events'][0][1]==catalog_message('bot.bot.process_callback_query.message.e8f25aae49'),stock
         rows=json.loads(stock['events'][0][2])['inline_keyboard']
         assert len(rows[0])==3 and rows[1][1]['text']=='Plan 7' and rows[1][2]['text']=='Server 2',rows
         assert 'Trial only' not in json.dumps(stock) and 'Mixed trial' not in json.dumps(stock),stock
         menu=run('menu')
-        assert any(b['text']=='📊 موجودی سرویس‌ها' and b.get('callback_data')=='availableServers2' for row in json.loads(menu['events'][0][1])['inline_keyboard'] for b in row),menu
+        assert any(b['text']==catalog_message('legacy_buttons.individual_existence') and b.get('callback_data')=='availableServers2' for row in json.loads(menu['events'][0][1])['inline_keyboard'] for b in row),menu
         assert 'availableServers' not in callbacks(menu)
         state(individualExistence='off')
         assert 'availableServers2' not in callbacks(run('menu'))
@@ -1817,7 +1818,7 @@ def main():
         h=latest(2001)[1]
         assert 'pw_'+h in callbacks(r),r
         assert [e[0] for e in r['events']]==['send','send','delete'] and r['events'][-1][1:]==[mid,2001] and selector(2001,pid)!=mid,r
-        assert any(b.get('text')=='📥 دریافت رایگان' for e in r['events'] if e[0]=='send' and e[2] for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row),r
+        assert any(b.get('text')==catalog_message('purchase.select_plan.button.8719396e1e') for e in r['events'] if e[0]=='send' and e[2] for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row),r
         assert sql(f"SELECT price FROM pays WHERE id={pid}")=='0'
         before=sql("SELECT COUNT(*) FROM wallet_entries")
         op=run('wallet',hash=h)['events'][0][1]
@@ -1917,7 +1918,7 @@ def main():
         mid=selector(2001,pid)
         r=redeem(2001,r,'nomoneyrenew','renew','mainMenu',0,zero=True)
         assert [e[0] for e in r['events']]==['send','send','delete'] and r['events'][-1][1:]==[mid,2001],r
-        assert any(b.get('text')=='✅ تمدید رایگان' for e in r['events'] if e[0]=='send' and e[2] for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row),r
+        assert any(b.get('text')==catalog_message('renewal.free_confirmation.renew') for e in r['events'] if e[0]=='send' and e[2] for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row),r
         assert sql("SELECT COUNT(*) FROM wallet_entries")==before
         assert sql("SELECT wallet FROM users WHERE userid=2001")==before_wallet
         assert sql(f"SELECT COUNT(*) FROM payment_attempts WHERE pay_row_id={pid}")=='0'

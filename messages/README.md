@@ -34,22 +34,19 @@ achbotMessageTopics(); // Logical sections; independent of physical filenames.
 
 Substitution is explicit and one-pass. Missing/extra parameters and unknown keys are programming errors. Existing callers retain escaping and dynamic expressions. `achbotMessageHtml` escapes every supplied value and is suitable only when all parameters are untrusted; already escaped display values use `achbotMessage` to avoid double escaping. The loader performs no automatic emoji, digit or customer-content rewrite.
 
-The accepted current presentation contract is
-[`tools/current_presentation_contract.json`](../tools/current_presentation_contract.json).
-It records canonical SHA256 fingerprints for current catalog keys and
-direct Telegram wire calls. The historic relocation inventory and
-individual amendment chains remain in immutable Git history; recurring
-CI does not replay those historical implementations. Update fingerprints
-only for specifically approved presentation changes. Independent current
-ownership, parameter, audience, orphan, literal and negative parity checks
-remain required.
+Wording approval is recorded in the reviewed source diff and Owner decisions,
+not in a second catalog of text hashes. CI classifies declarative value-only
+edits with unchanged keys, placeholder signatures and markup/URL structure
+as nonbehavioral, so they do not run functional suites. Syntax and shape are
+checked during impact classification. Text-command labels are exceptions:
+their values participate in incoming text routing. Changes to those labels
+exercise the relevant conversation routes. Runtime artifacts still bind
+the exact changed source.
 
-Use `python3 tools/test_post_v9_current_copy_ownership.py`,
-`python3 tools/test_post_v9_copy_relocation_parity.py`,
-`python3 tools/test_post_v9_telegram_wire_parity.py` and
-`python3 tools/test_post_v9_web_copy_parity.py` for current presentation
-validation, following the affected or full CI plan. Source tests cannot
-certify live Telegram rendering or installed operator behavior.
+Current source ownership and behavioral checks validate key references,
+parameter contracts, actual keyboard callback identity, rendering and
+escaping. Historical relocation proofs and approved wording remain in Git
+history; they are not repeated in CI.
 
 ## Current Stable source ownership audit
 
@@ -58,24 +55,12 @@ runtime membership from `tools/package_current.py`, validates
 source-literal catalog references, duplicate declared keys, both legacy
 array bindings and dynamic-key prefixes, and rejects uncatalogued Persian
 PHP literals in the bot and finance runtime (except two explicitly classified
-non-copy locale/protocol constants). It also rejects retired plan editor
-callbacks and current catalog entries while preserving the current PasarGuard capability
-contract and authentic historical Native evidence. Negative fixtures prove that new literals and retired
-routes cannot silently pass. It runs in current `php85-validation` CI.
+non-copy locale/protocol constants). It verifies current PasarGuard selector and actual catalog ownership. Negative fixtures verify detection of missing keys and unowned literals. It runs in current `php85-validation` CI.
 
-The standalone `index.php` web-login page uses the `web_login` topic in
-the same `user.php` file. Its previous five PHP response strings, HTML
-text/placeholder labels and JavaScript page copy are now source-owned by the
-same catalog; runtime HTML/JSON/JavaScript rendering remains unchanged.
-`python3 tools/test_post_v9_web_copy_parity.py` compares six GET/POST
-request outcomes against the accepted current-Stable source, including
-exact HTML bytes, JSON response bytes and interpreted JavaScript strings.
-`tools/test_post_v9_current_copy_ownership.py` also asserts no noncatalog
-Persian text remains in the root web-login PHP/HTML/JS source.
-The current fingerprint contract pins the accepted current key set and
-values, while ownership checks reject missing or unused keys. Use the
-current test output rather than a historical fixed catalog count.
-Two more dead keys are retired: the unused subscription-status fallback `legacy_messages.config_doesnt_exist` and the unreachable QR-link button fallback `subscription.buy_helpers.build_links_and_send_qr.start.e4bb9f1ece`. The active subscription status/Start labels remain unchanged.
+The standalone `index.php` web-login page uses the `web_login` topic.
+Its current test checks forms, CSRF and JSON response status and message
+identity, resolving expected wording from the live catalog rather than
+executing an older page or pinning its output bytes.
 
 The global "$mainValues" and "$buttonValues" mutable runtime bindings are
 removed. Static source lookups use achbotMessage() with the original
@@ -87,9 +72,7 @@ catalog API without legacy array copies. A pure local-array formatter in
 src/Presentation/Text.php remains for template interpolation, not as a global
 message store.
 
-Both live subscription status labels legacy_buttons.active/deactive remain
-byte-identical and sourced directly from the catalog in the status renderer.
-The other three obsolete R1 keys remain retired. Token-based source audits
+The subscription status test resolves current catalog labels and exercises actual customer and administrator detail routes. Token-based source audits
 reject undeclared copy, new orphaned keys, unrelated quoted-name impostors,
 missing direct bindings and unbounded new dynamic producers. Source-real
 context, subscription, finance and static HTML contracts verify behavior.

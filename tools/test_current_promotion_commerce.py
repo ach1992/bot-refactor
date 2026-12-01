@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Real current Telegram admin/checkout routes, DB and financial journal.
 No production data, network, or legacy checkout engine."""
+from catalog_fixture import message as catalog_message
 import argparse
 import html
 import re
@@ -351,7 +352,7 @@ def main():
         def visible(r):
             return html.unescape(re.sub(r'<[^>]*>','',body(r)))
         r=open_edit('campaign')
-        assert 'بدون هدیه' in visible(r) and 'بدون پایان' in visible(r) and 'تنظیم نشده' in visible(r),r
+        assert catalog_message('payment.promotions.guide_no_gift') in visible(r) and catalog_message('payment.promotions.guide_no_expiry') in visible(r) and 'تنظیم نشده' in visible(r),r
         long=('توضیحات <ویژه> & بستهٔ اینترنت پاییزی. '*200)[:4096]
         r=field(r,'publicdescription',long)
         r,target=guide_open(r,'publicdescription');r=admin(callback=target)
@@ -531,7 +532,7 @@ def main():
                     if b.get('callback_data','').startswith('promoRF_') and b['callback_data'].endswith('_reset')]
         rv=admin(callback=f'promoReport_{rid}')
         assert not report_reset_labels(rv),rv
-        assert 'همه سفارش‌ها' in rv['events'][-1][1],rv
+        assert catalog_message('payment.promotions.report_reset') in rv['events'][-1][1],rv
         rv=report_click(rv,'filters')
         stale=next(b for b in buttons(rv) if b.endswith('_field_route'))
         rv=report_click(rv,'field_route');rv=report_click(rv,'pick_standard')
@@ -540,7 +541,7 @@ def main():
         rv=report_click(rv,'field_time');rv=report_click(rv,'days_7')
         rv=report_click(rv,'result')
         assert 'سفارش تأمین‌وجه‌شده: 1' in rv['events'][-1][1],rv
-        assert report_reset_labels(rv)==['حذف فیلترها'],rv
+        assert report_reset_labels(rv)==[catalog_message('payment.promotions.report_clear_filters')],rv
         nav=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))
         assert nav['draft']['filter']['route']=='standard' and nav['draft']['filter']['server']==2 and nav['draft']['filter']['plan']==7,nav
         admin(callback=stale)
@@ -561,7 +562,7 @@ def main():
         assert json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['draft']['filter']==original_filter
         rv=report_click(rv,'reset')
         assert json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['draft']['filter']==[]
-        assert not report_reset_labels(rv) and 'همه سفارش‌ها' in rv['events'][-1][1],rv
+        assert not report_reset_labels(rv) and catalog_message('payment.promotions.report_reset') in rv['events'][-1][1],rv
         cases.append('campaign_actual_report_filters')
         # Original no-effect resolution restores both rule allocations once.
         rr=run('discount_refund_fixture',operation=op)['events'][0][1]
@@ -635,7 +636,7 @@ def main():
         assert price==0 and 'pw_'+h in buttons(r),r
         free_body=r['events'][-1][1]
         assert '🔖 توضیحات: description' in free_body and purchase_prompt not in free_body,free_body
-        assert 'برای انجام این سفارش، دکمه تأیید را انتخاب کنید.' in free_body,free_body
+        assert catalog_message('payment.discounts.card_confirm') in free_body,free_body
         op=fund(h)[1]['operation']
         assert q(op)['price']==0 and sql(f"SELECT debit_entry_id IS NULL FROM service_operations WHERE id={op}")=='1'
         assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id={op} AND discount_id={z}")=='consumed'
@@ -1293,7 +1294,7 @@ def main():
         old_approval=cb(r,'yesSend2All')
         auto(callback=cb(r,'noDontSend2all'))
         r=auto(callback=old_approval)
-        assert 'پیش‌نویس کنار گذاشته شده است؛ هیچ ارسالی انجام نشده است.' in r['events'][-1][1],r
+        assert catalog_message('broadcast.routes.state_discarded') in r['events'][-1][1],r
         sql("INSERT INTO send_list(type,title,text,text_html,state,target_group) VALUES ('text','Legacy cancelled','legacy','legacy',4,'all'),('text','Legacy complete','legacy','legacy',3,'all')")
         legacy,completed=map(int,sql("SELECT id FROM send_list WHERE title IN ('Legacy cancelled','Legacy complete') ORDER BY id").splitlines())
         sql(f'INSERT INTO bc_messages(broadcast_id,userid,message_id) VALUES ({legacy},9001,991)')

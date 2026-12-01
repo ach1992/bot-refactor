@@ -1,0 +1,255 @@
+"""Classify PHP trivia and declarative catalog changes without running application code."""
+from __future__ import annotations
+
+from collections import Counter
+import json
+import re
+import subprocess
+
+CATALOGS = ("messages/fa/user.php", "messages/fa/admin.php")
+
+# PHP tokenization parses input, never executes it. In CI the runner's
+# preinstalled PHP is enough for this inspection. Missing parser / unfamiliar
+# syntax means normal validation, not a successful skip.
+TOKENIZER = r"""
+$files=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR);
+$result=[];
+foreach($files as $name=>$source){
+    try {
+        $rows=[];
+        foreach(token_get_all($source,TOKEN_PARSE) as $t){
+            if(is_array($t)){
+                if(in_array($t[0],[T_WHITESPACE,T_COMMENT,T_DOC_COMMENT],true))continue;
+                $rows[]=[token_name($t[0]),$t[0]===T_OPEN_TAG?trim($t[1]):$t[1]];
+            }else $rows[]=['punct',$t];
+        }
+        $result[$name]=$rows;
+    }catch(ParseError $e){$result[$name]=null;}
+}
+echo json_encode($result,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
+"""
+
+
+def tokenize(sources):
+    if not sources:
+        return {}
+    try:
+        raw = subprocess.check_output(["php", "-r", TOKENIZER],
+                                      input=json.dumps(sources).encode(),
+                                      stderr=subprocess.DEVNULL, timeout=30)
+        return json.loads(raw)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {name: None for name in sources}
+
+
+def decode(token):
+    kind, raw = token
+    if kind != "T_CONSTANT_ENCAPSED_STRING":
+        raise ValueError("not a literal string")
+    quote, value = raw[0], raw[1:-1]
+    if quote == "'":
+        return re.sub(r"\\(['\\])", lambda m: m[1], value)
+    if quote != '"':
+        raise ValueError("unknown PHP string syntax")
+    # The current declarative files use literal strings, escapes and
+    # concatenation. Do not guess about unfamiliar escape syntax.
+    simple = {"n": "\n", "r": "\r", "t": "\t", "v": "\v", "e": "\x1b",
+              "f": "\f", '"': '"', "\\": "\\", "$": "$"}
+    def unescape(m):
+        char = m[1]
+        if char in simple:
+            return simple[char]
+        if char in "01234567xu":
+            raise ValueError("unhandled escape")
+        return m[0]  # PHP preserves a backslash before other characters.
+    return re.sub(r"\\(.)", unescape, value, flags=re.S)
+
+
+def catalog(tokens):
+    """Parse only the constant return array after an unchanged ingress guard.
+
+    Returns a strict shape and decoded values. Duplicate keys, expressions,
+    interpolation and extra executable statements are not classified as copy.
+    """
+    if not tokens:
+        raise ValueError("PHP source could not be parsed")
+    start = next(i for i, t in enumerate(tokens) if t == ["T_RETURN", "return"])
+    prefix = tokens[:start]
+    index = start + 1
+    def take():
+        nonlocal index
+        value = tokens[index]
+        index += 1
+        return value
+    def peek():
+        return tokens[index][1]
+    def expect(text):
+        if take()[1] != text:
+            raise ValueError("unexpected catalog token")
+    def expression():
+        nonlocal index
+        if peek() != "[":
+            value = decode(take())
+            while peek() == ".":
+                take()
+                value += decode(take())
+            return value
+        expect("[")
+        entries = []
+        keyed = None
+        while peek() != "]":
+            value = expression()
+            if peek() == "=>":
+                take()
+                if not isinstance(value, str) or keyed is False:
+                    raise ValueError("unexpected map key")
+                keyed = True
+                if any(key == value for key, _ in entries):
+                    raise ValueError("duplicate catalog key")
+                entries.append((value, expression()))
+            else:
+                if keyed:
+                    raise ValueError("mixed catalog list")
+                keyed = False
+                entries.append(value)
+            if peek() == "]":
+                break
+            expect(",")
+        expect("]")
+        return dict(entries) if keyed else entries
+    groups = expression()
+    expect(";")
+    if index != len(tokens) or not isinstance(groups, dict):
+        raise ValueError("extra executable catalog content")
+    entries = {}
+    for topic, group in groups.items():
+        if not isinstance(group, dict):
+            raise ValueError("invalid catalog topic")
+        for key, entry in group.items():
+            if isinstance(entry, str):
+                text, params = entry, None
+            elif (isinstance(entry, dict) and set(entry) == {"text", "parameters"}
+                  and isinstance(entry["text"], str) and isinstance(entry["parameters"], list)
+                  and all(isinstance(p, str) for p in entry["parameters"])):
+                text, params = entry["text"], entry["parameters"]
+            else:
+                raise ValueError("invalid catalog entry")
+            name = topic + "." + key
+            if name in entries:
+                raise ValueError("duplicate qualified key")
+            entries[name] = (text, params)
+    return prefix, entries
+
+
+# Preserve placeholder count and markup/URL structure, not the wording.
+# Old source uses upper-case replacement tokens as well as named slots.
+PLACEHOLDER = re.compile(r"\{[A-Za-z_][A-Za-z_0-9.-]*\}|(?<![\w-])(?:[A-Z][A-Z0-9_]+(?:-[A-Z0-9_]+)*|userid)(?![\w-])")
+MARKUP = re.compile(r"<[^<>]*>|&(?:#[0-9]+|#x[0-9A-Fa-f]+|[a-zA-Z][a-zA-Z0-9]+);|https?://[^\s<>]+|tg://[^\s<>]+")
+SPECIAL = re.compile(r"[<>&{}`*\\\[\]]|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def structure(entry):
+    text, params = entry
+    # Preserve visible literal markers that carry routing/data/HTML syntax.
+    # Do not demand a particular human language, spelling or button caption.
+    plain = MARKUP.sub("", text)
+    plain = PLACEHOLDER.sub("", plain)
+    return (params, Counter(PLACEHOLDER.findall(text)),
+            tuple(MARKUP.findall(text)), Counter(SPECIAL.findall(plain)),
+            bool(text.strip()))
+
+
+def compare_catalog(before, after):
+    try:
+        old_prefix, old = catalog(before)
+        new_prefix, new = catalog(after)
+        if old_prefix != new_prefix or list(old) != list(new):
+            return None
+        changed = []
+        for key, entry in old.items():
+            if entry == new[key]:
+                continue
+            if structure(entry) != structure(new[key]):
+                return None
+            changed.append(key)
+        return sorted(changed)
+    except (ValueError, IndexError, StopIteration, TypeError):
+        return None
+
+
+# A few labels are also input commands or business selectors. Treat their
+# text changes as behavioral (targeted relevant tests), not translation-only.
+# Discover direct text comparisons in executable tokens, excluding comments.
+def input_keys(sources):
+    result = {"legacy_buttons.cancel", "legacy_buttons.back_to_main"}
+    # Direct comparisons against $text, including null coalescing and casts.
+    for source in sources.values():
+        for match in re.finditer(r"\$text\b[^;{}]{0,100}?(?:===|!==|==|!=)\s*\(?\s*\\?achbotMessage\(\s*['\"]([^'\"]+)['\"]", source):
+            result.add(match[1])
+        for match in re.finditer(r"\\?achbotMessage\(\s*['\"]([^'\"]+)['\"]\s*\)\s*\)?\s*(?:===|!==|==|!=)[^;{}]{0,100}?\$text\b", source):
+            result.add(match[1])
+    return result
+
+
+def presentation_signature(tokens):
+    """Conservative signature of catalog/Telegram call expressions and UI literals.
+
+    Changes outside these expressions still run their behavioral owner suites.
+    They do not need to repeat the independent whole-catalog source audits.
+    """
+    calls = {"achbotmessage", "achbotmessagehtml", "achbotcurrentmessage",
+             "achbotmessages", "achbotmessagetopics", "sendmessage", "sendphoto",
+             "editmessagetext", "editmessagecaption", "answercallbackquery"}
+    signature = []
+    for i, (kind, raw) in enumerate(tokens):
+        if kind in {"T_CONSTANT_ENCAPSED_STRING", "T_ENCAPSED_AND_WHITESPACE"}:
+            if (re.search(r"[\u0600-\u06ff]", raw) or
+                re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+", raw[1:-1])
+                or raw.strip("'\"").lower() in {"html", "markdown", "markdownv2", "callback_data", "text"}):
+                signature.append((kind, raw))
+        if raw.lstrip("\\").lower() not in calls or i+1 >= len(tokens) or tokens[i+1][1] != "(":
+            continue
+        depth = 0
+        for j in range(i+1, len(tokens)):
+            if tokens[j] == ["punct", "("]:
+                depth += 1
+            elif tokens[j] == ["punct", ")"]:
+                depth -= 1
+                if depth == 0:
+                    signature.append(tokens[i:j+1])
+                    break
+    return signature
+
+
+def classify(changed, get_before, get_after, runtime):
+    """Return proven inert edits and catalog-only literal changes.
+
+    New/deleted files, parse failures or changed structure remain normal
+    impact changes. No application PHP is evaluated by the classifier.
+    """
+    candidates = [(status, p) for status, p in changed or []
+                  if status == "M" and p in runtime and p.endswith(".php")]
+    if not candidates:
+        return {}, {}, set()
+    payload = {}
+    for _, p in candidates:
+        payload["old:" + p] = get_before(p)
+        payload["new:" + p] = get_after(p)
+    tokens = tokenize(payload)
+    inert = {}
+    copy = {}
+    presentation = set()
+    for _, p in candidates:
+        old, new = tokens.get("old:" + p), tokens.get("new:" + p)
+        if old is None or new is None:
+            presentation.add(p)
+            continue
+        if old == new and not any(t[0] == "T_LINE" for t in old):
+            inert[p] = "php_trivia"
+        elif p in CATALOGS:
+            keys = compare_catalog(old, new)
+            if keys is not None:
+                copy[p] = keys
+        elif presentation_signature(old) != presentation_signature(new):
+            presentation.add(p)
+    return inert, copy, presentation

@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 import subprocess
 
+from catalog_fixture import message
 import database_fixture as owned
 import subscription_status_fixture as existing
 import database_fixture as native
@@ -45,7 +46,7 @@ def main() -> None:
             " VALUES(91,1001,'fixture','','7',2,'fixture_user',"
             "'fixture',1900000000,'[]',100,1,'1700000000')")
         original = sql("SELECT * FROM orders_list WHERE id=91")
-        expected = {"active": "🟢 فعال", "disabled": "🔴 غیرفعال"}
+        expected = {"active": message("legacy_buttons.active"), "disabled": message("legacy_buttons.deactive")}
         for provider in ("pasarguard",):
             sql("UPDATE server_config SET type='" + provider + "' WHERE id=2")
             for status, label in expected.items():

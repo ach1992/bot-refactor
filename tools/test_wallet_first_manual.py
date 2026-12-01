@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Manual issuer and actual API evidence acquisition -> common Wallet owner."""
 from __future__ import annotations
+from catalog_fixture import message as catalog_message
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -303,8 +304,8 @@ def main():
                     "💬 پشتیبانی: @fixture_support")
                 assert args[0]==expected and args[2]=='HTML' and int(args[3])==1001,r
                 assert json.loads(args[1])=={'inline_keyboard':[[
-                    {'text':'🛍 خرید اشتراک جدید','callback_data':'shortcutBuy'},
-                    {'text':'🔄 مشاهده اشتراک‌ها','callback_data':'shortcutMySubs'}]]},r
+                    {'text':catalog_message('legacy_buttons.buy_subscriptions'),'callback_data':'shortcutBuy'},
+                    {'text':catalog_message('legacy_buttons.my_subscriptions'),'callback_data':'shortcutMySubs'}]]},r
             def assert_same_view(mode,pid,view,r):
                 message,digest=view
                 assert not any(e['kind'] in ('message','photo','editMessageText') for e in r['sends']),r

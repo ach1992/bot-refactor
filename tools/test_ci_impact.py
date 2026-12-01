@@ -6,6 +6,8 @@ from pathlib import Path
 import unittest
 
 import ci_impact
+import ci_content
+import ci_previous
 import ci_quick
 import package_current
 
@@ -159,6 +161,105 @@ class ImpactTests(unittest.TestCase):
         self.assertEqual(ci_quick.aggregate_reports(empty, [], tree)["checks"], [])
         with self.assertRaises(ValueError):
             ci_quick.aggregate_reports(empty, reports, tree)
+
+
+    def test_content_classification(self):
+        path = "messages/fa/user.php"
+        original = "<?php return ['legacy_buttons'=>['cancel'=>'Cancel','next'=>'Next'], 'test'=>['m'=>['text'=>'<b>{amount}</b> old','parameters'=>['amount']]]];"
+        def plan(after, file=path, before=original):
+            inert, copy_keys, presentation = ci_content.classify(
+                [("M", file)], lambda p: before, lambda p: after, {file})
+            return ci_impact.make_plan(roster=self.roster,native=self.native,
+                runtime=self.runtime,changed=[("M",file)],sources=self.sources,
+                dependencies=self.dependencies,inert=inert,copy=copy_keys,
+                input_labels=ci_content.input_keys({}),presentation=presentation)
+        for after in (original.replace("Next","ادامه"), original.replace(" old"," new"),
+                      original.replace("return","/* comment */ return")):
+            result=plan(after)
+            self.assertEqual(result["selected"],[])
+            self.assertTrue(result["package"])
+            self.assertFalse(result["requires_php"] or result["requires_mariadb"])
+        for after in (original.replace("{amount}","{price}"),
+                      original.replace("<b>","<i>"),
+                      original.replace("'next'=>'Next'","'next'=>'Next','new'=>'New'"),
+                      original.replace("'next'=>'Next'","'next'=>strtoupper('Next')"),
+                      original.replace("'next'=>'Next'","'next'=>'Next','next'=>'Other'")):
+            self.assertEqual(plan(after)["mode"],"full")
+        command=plan(original.replace("Cancel","انصراف"))
+        self.assertEqual(command["mode"],"affected")
+        self.assertIn("current_customer_routes",command["selected"])
+        before="<?php function f(){return 12;}"
+        self.assertEqual(plan(before.replace("return","// comment\nreturn"),"bot.php",before)["selected"],[])
+        self.assertEqual(plan(before.replace("12","13"),"bot.php",before)["mode"],"full")
+        scoped=plan(before.replace("12","13"),"src/Support/Tickets.php",before)
+        self.assertIn("current_support",scoped["selected"])
+        self.assertNotIn("current_copy_ownership",scoped["selected"])
+        display=plan("<?php sendMessage(achbotMessage('test.new'),null,'HTML');",
+                     "src/Support/Tickets.php",before)
+        self.assertIn("current_copy_ownership",display["selected"])
+
+    def test_actual_catalog_parser_agrees_with_php(self):
+        from catalog_fixture import catalog
+        loaded={}
+        for path in ci_content.CATALOGS:
+            source=(ROOT/path).read_text()
+            tokens=ci_content.tokenize({path:source})[path]
+            _,entries=ci_content.catalog(tokens)
+            for key,(value,params) in entries.items():
+                self.assertNotIn(key,loaded)
+                loaded[key]=value if params is None else {"text":value,"parameters":params}
+        actual={topic+"."+key:value for topic,entries in catalog().items() for key,value in entries.items()}
+        self.assertEqual(loaded,actual)
+
+    def test_previous_validation_receipt(self):
+        old,new,base,tree=("a"*40,"b"*40,"c"*40,"d"*40)
+        repo={"id":12}
+        pr={"number":9,"base":{"ref":"main","sha":base,"repo":repo},
+            "head":{"ref":"topic","sha":new,"repo":repo}}
+        past_pr=copy.deepcopy(pr);past_pr["head"]["sha"]=old
+        past_run={"id":21,"run_attempt":1,"workflow_id":8,"path":ci_previous.WORKFLOW,
+                  "event":"pull_request","head_sha":old,"repository":repo,
+                  "head_repository":repo,"status":"completed","conclusion":"success",
+                  "pull_requests":[past_pr]}
+        current_run={**past_run,"head_sha":new,"id":22,"status":"in_progress","conclusion":None}
+        job={"name":ci_previous.REQUIRED_JOB,"head_sha":old,"run_id":21,"run_attempt":1,
+             "status":"completed","conclusion":"success"}
+        report={"head":old,"tree":tree,"status":"PASS","coverage":{
+                "schema":2,"base":base,"head":old,"tree":tree,"mode":"affected",
+                "selected":["current_support"],"skipped":["current_automatic_backup"],
+                "lint_files":[],"package":True,"previous":None},
+                "checks":[{"name":"current_support","status":"PASS"}]}
+        responses={
+            "actions/workflows/8/runs?event=pull_request&status=success&per_page=100&branch=topic":{"workflow_runs":[past_run]},
+            "actions/workflows/8/runs?event=pull_request&status=success&per_page=100&head_sha="+old:{"workflow_runs":[past_run]},
+            "actions/runs/21":past_run,
+            "actions/runs/21/attempts/1/jobs?per_page=100":{"total_count":1,"jobs":[job]},
+            "actions/runs/21/artifacts?per_page=100":{"artifacts":[{"id":31,"name":"achbot-current-"+old,"expired":False}]},
+            "commits/"+new+"/pulls?per_page=100":[{**past_pr,"merged_at":"2026-12-01T00:00:00Z","merge_commit_sha":new}],
+        }
+        def find(**overrides):
+            arguments=dict(event_name="pull_request",event={"repository":repo,"pull_request":pr},
+                current_run=current_run,api=lambda key:responses[key],read_artifact=lambda _:report,
+                current_head=new,base=base,tree=tree,is_ancestor=lambda a,b:True,
+                validator_equal=lambda a,b:True,source_tree=lambda _:tree)
+            return ci_previous.find_previous(**{**arguments,**overrides})
+        self.assertEqual(find()["kind"],"previous_pr_ancestor")
+        self.assertIsNone(find(validator_equal=lambda a,b:False))
+        self.assertIsNone(find(is_ancestor=lambda a,b:False))
+        self.assertIsNone(find(base="e"*40))
+        self.assertIsNone(find(read_artifact=lambda _:{"status":"PASS"}))
+        self.assertIsNone(find(read_artifact=lambda _:{**report,"checks":[]}))
+        job["conclusion"]="failure";self.assertIsNone(find());job["conclusion"]="success"
+        push={"repository":repo,"ref":"refs/heads/main","after":new}
+        push_run={**current_run,"event":"push"}
+        self.assertEqual(find(event_name="push",event=push,current_run=push_run)["kind"],"merged_identical_tree")
+        self.assertIsNone(find(event_name="push",event=push,current_run=push_run,source_tree=lambda _:"e"*40))
+        # A fork, wrong workflow, and a report on a different original base
+        # are not equivalent evidence, even when the reported tests passed.
+        fork=copy.deepcopy(pr);fork["head"]["repo"]={"id":99}
+        self.assertIsNone(find(event={"repository":repo,"pull_request":fork}))
+        self.assertIsNone(find(current_run={**current_run,"path":"other.yml"}))
+        self.assertIsNone(find(read_artifact=lambda _:{**report,"coverage":{**report["coverage"],"base":"e"*40}}))
 
 
 if __name__ == "__main__":

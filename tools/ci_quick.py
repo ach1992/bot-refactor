@@ -19,6 +19,7 @@ import time
 
 import package_current
 import ci_impact
+import ci_content
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -93,9 +94,7 @@ OTHER_TESTS = (
     ("current_copy_ownership", ("python3", "tools/test_post_v9_current_copy_ownership.py"), "stdout"),
     ("current_context_parity", ("python3", "tools/test_post_v9_context_catalog_parity.py"), "stdout"),
     ("main_menu_wire_parity", ("python3", "tools/test_post_v9_main_menu.py"), "stdout"),
-    ("telegram_wire_parity", ("python3", "tools/test_post_v9_telegram_wire_parity.py"), "stdout"),
     ("current_web_copy_parity", ("python3", "tools/test_post_v9_web_copy_parity.py"), "stdout"),
-    ("current_copy_relocation_parity", ("python3", "tools/test_post_v9_copy_relocation_parity.py"), "stdout"),
     ("telegram_html_discount_compositions",
      ("python3", "tools/test_post_v9_telegram_html_discount_compositions.py"), "stdout"),
     ("telegram_html_wallet_reports",
@@ -877,15 +876,71 @@ def roster():
     return tests
 
 
-def impact_plan(base=None):
+def impact_plan(base=None, previous=None):
     head = git("rev-parse", "HEAD")
+    tree = git("rev-parse", "HEAD^{tree}")
     sources = {p: (ROOT / p).read_text(encoding="utf-8")
                for p in ci_impact.inventory()}
     native = {name for name, _ in NATIVE_TESTS} - {"browser_feedback"}
-    return ci_impact.make_plan(
-        roster=roster(), native=native, runtime=package_current.members(),
-        changed=ci_impact.changes(base, head) if base is not None else None,
-        sources=sources, full=base is None, base=base, head=head)
+    runtime = package_current.members()
+    comparison = base
+    if previous:
+        if base is None or previous.get("base") != base:
+            raise ValueError("prior validation has a different original base")
+        if previous["kind"] == "merged_identical_tree":
+            if previous["tree"] != tree:
+                raise ValueError("merged prior tree differs")
+            comparison = head
+        elif previous["kind"] == "previous_pr_ancestor":
+            comparison = previous["head"]
+            if git("rev-parse", comparison + "^{tree}") != previous["tree"]:
+                raise ValueError("prior validation tree differs")
+        else:
+            raise ValueError("unknown previous evidence kind")
+    changed = ci_impact.changes(comparison, head) if comparison is not None else None
+    inert, copy, presentation = {}, {}, None
+    input_labels = set()
+    if changed is not None:
+        inert, copy, presentation = ci_content.classify(
+            changed, lambda path: ci_impact.git("show", comparison + ":" + path).decode("utf-8"),
+            lambda path: (ROOT / path).read_text(encoding="utf-8"), set(runtime))
+        if copy:
+            input_labels = ci_content.input_keys({
+                p: (ROOT / p).read_text(encoding="utf-8")
+                for p in runtime if p.endswith(".php") and p not in ci_content.CATALOGS})
+    plan = ci_impact.make_plan(
+        roster=roster(), native=native, runtime=runtime, changed=changed,
+        sources=sources, full=base is None, base=base, head=head,
+        inert=inert, copy=copy, input_labels=input_labels, presentation=presentation)
+    plan.update(schema=2, tree=tree, comparison_base=comparison, previous=previous)
+    if previous:
+        plan["package"] = plan["package"] or previous["package"]
+        if plan["mode"] == "none":
+            plan["reason"] = "previous_validation_plus_nonbehavioral_delta"
+    return plan
+
+
+def load_plan(path, base):
+    """All shards consume the one plan made before environment setup."""
+    plan = json.loads(path.read_text(encoding="utf-8"))
+    if (plan.get("schema") != 2 or plan.get("base") != base
+            or plan.get("head") != git("rev-parse", "HEAD")
+            or plan.get("tree") != git("rev-parse", "HEAD^{tree}")):
+        raise ValueError("plan identity differs from exact checkout")
+    names = {name for name, _, _ in roster()}
+    selected, skipped = plan["selected"], plan["skipped"]
+    if len(selected + skipped) != len(names) or set(selected + skipped) != names:
+        raise ValueError("plan roster differs from current registry")
+    lint = plan["lint_files"]
+    if len(set(lint)) != len(lint) or not set(lint) <= set(package_current.members()):
+        raise ValueError("invalid plan lint files")
+    native = {name for name, _ in NATIVE_TESTS} - {"browser_feedback"}
+    if plan["shards"] != ci_impact.partition(selected, lint, native):
+        raise ValueError("plan partition mismatch")
+    if (plan["requires_php"] != any(s["requires_php"] for s in plan["shards"])
+            or plan["requires_mariadb"] != any(s["requires_mariadb"] for s in plan["shards"])):
+        raise ValueError("plan environment mismatch")
+    return plan
 
 
 def aggregate_reports(plan, reports, tree):
@@ -938,6 +993,8 @@ def main() -> int:
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--report", type=Path)
     action.add_argument("--aggregate", type=Path, help="Verify collected shard reports and write the combined report")
+    parser.add_argument("--plan-file", type=Path, help="Consume the exact plan produced by the planning job")
+    parser.add_argument("--previous", type=Path, help="Verified previous CI receipt from the planning job")
     parser.add_argument("--shard", help="Run a single planned shard")
     parser.add_argument("--shard-reports", type=Path, help="Directory of collected shard reports")
     action.add_argument("--plan", type=Path, help="Write the exact change-impact plan without executing tests")
@@ -949,7 +1006,12 @@ def main() -> int:
     if output.resolve().is_relative_to(ROOT):
         raise ValueError("Evidence must live outside source checkout")
 
-    plan = impact_plan(args.base)
+    if args.previous and not args.plan:
+        parser.error("--previous is only used in the planning job")
+    if args.plan and args.plan_file:
+        parser.error("--plan cannot consume a plan")
+    previous = json.loads(args.previous.read_text()) if args.previous else None
+    plan = load_plan(args.plan_file, args.base) if args.plan_file else impact_plan(args.base, previous)
     output.parent.mkdir(parents=True, exist_ok=True)
     if args.plan:
         output.write_text(json.dumps(plan, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

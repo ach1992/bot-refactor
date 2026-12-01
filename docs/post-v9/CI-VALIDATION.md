@@ -6,7 +6,7 @@ the current source, not an installed bot. The executable check roster,
 required case names and invocation details are owned by
 [`tools/ci_quick.py`](../../tools/ci_quick.py); actual results and timings
 belong to the exact Actions run. Do not maintain duplicate historical test
-matrices or claim that a previous run proves a changed candidate.
+matrices or rerun previously validated unaffected behavior. Reused evidence must be explicitly linked and verified.
 
 ## Required gate
 
@@ -18,15 +18,31 @@ local imports and named fixture references. Runtime paths also select
 directly referencing suites and lightweight presentation/source audits.
 The plan records both selected and skipped checks and affected lint files.
 
-- Documentation-only changes and identical trees execute no runtime tests,
-  install no PHP/MariaDB toolchain, and build no runtime ZIP.
-- Known leaf/runtime and test-tool changes run affected suites, with PHP and
+- Documentation-only changes and identical trees execute no runtime tests.
+  PHP token-equivalent comment/formatting changes and declarative catalog
+  value-only edits with the same keys, parameters and markup/URL structure
+  also execute no functional suites. A runtime edit still builds and
+  verifies the exact candidate ZIP.
+- The content classifier in `tools/ci_content.py` parses PHP tokens without
+  executing the application. Text-command labels, structural catalog edits,
+  executable changes and unrecognized syntax are not classified as harmless.
+- Known runtime and test-tool changes run affected suites, with PHP and
   the SHA256-verified MariaDB fixture toolchain prepared only if required.
-  Runtime changes still build and verify the exact candidate ZIP.
-- Shared contracts (including database schema, bootstrap, ledger, checkout
-  admission, shared Telegram transport and catalogs), added/deleted runtime
-  files, unknown paths/base, and CI machinery changes fall back to the full
-  current roster. Manual workflow dispatch always runs the full gate.
+  Whole-catalog/source audits are selected for relevant presentation
+  expressions, not every unrelated database or service change.
+- `tools/ci_previous.py` verifies a prior successful same-repository PR run,
+  its required final job, exact source/tree, original comparison base,
+  validator identity and report artifact. On the same PR, an ancestor's
+  evidence is reused and only its delta is planned. On main, a merged PR's
+  evidence is reused only when the resulting Git tree is identical and
+  the original base matches the push's before SHA. Missing or mismatched
+  evidence falls back to ordinary selection. Reuse is not a claim that
+  skipped suites ran on the new commit.
+- Shared contracts (database schema, bootstrap, ledger, checkout admission,
+  shared Telegram transport and structural catalog changes), added/deleted
+  runtime files, unknown paths/base and CI machinery changes fall back
+  to the full current roster. Manual workflow dispatch requests full
+  validation explicitly.
 - Broad plans partition the selected suites across independent hosted
   runners using observed suite-duration hints; small plans use one test
   runner and empty plans use none. The final `php85-validation` job
@@ -56,8 +72,9 @@ The plan records both selected and skipped checks and affected lint files.
   deletion, scoped access/plan changes, lifecycle, wallet adjustments/
   transfers, staff and actor permissions, reporting, Cron isolation,
   admin/customer route behavior, browser output and Telegram projection.
-  Preserve exact approved Persian catalog/Telegram wire behavior with
-  explicit current amendments and negative parity controls.
+  Validate current catalog bindings, callback identities, escaping and
+  semantic outcomes. Wording approval belongs to source review; do not
+  assert historic rendered bytes or exact source-expression snapshots.
 - Preserve named current regressions for direct-gift claim serialization,
   physical-alias holds and atomic SQL failure; scheduled-gift frozen membership,
   restart/hold, bounded chunks and concurrent worker completion; automatic
@@ -77,9 +94,9 @@ The plan records both selected and skipped checks and affected lint files.
   and populated restore rehearsal for still-deployed source schemas.
   Completed v0.12.5/v0.12.6/RC1 migration evidence and the old Native
   counterexample belong to immutable Git history, not recurring CI.
-  Historical presentation amendment chains are replaced by a fingerprint
-  contract of the accepted current catalog and wire calls; independent
-  current ownership and negative controls remain active.
+  Historical presentation hashes, prior source execution, retired-handler
+  text inventories and duplicated fixture checks are not recurring gates.
+  Current behavioral and source ownership checks remain active.
 
 Discount changes require disposable current-schema route and funding
 coverage: non-consuming application, last-slot contention, insufficient

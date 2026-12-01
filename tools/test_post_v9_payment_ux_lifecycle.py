@@ -4,6 +4,7 @@
 No real Telegram, providers, customer database, deployment or financial transfer.
 """
 from __future__ import annotations
+from catalog_fixture import message as catalog_message
 
 import argparse
 import json
@@ -565,7 +566,7 @@ def main():
                 assert run(w,e,dict(action='invoice_expire',id=pid,clock=started+900))['result'] is True
                 late=run(w,e,spec)['result']
                 assert late['initial']==late['status']
-                assert late['status']['inline_keyboard'][0][0]==dict(text='🔎 بررسی پرداخت قبلی',callback_data=callback),late
+                assert late['status']['inline_keyboard'][0][0]==dict(text=catalog_message('payment.payment_lifecycle.previous_payment_review'),callback_data=callback),late
                 assert late['photo']==result['photo'] and late['code']==result['code'] and late['owner'] is True
                 assert not any('url' in b for row in late['status']['inline_keyboard'] for b in row)
                 cases.append(f'original_receipt_{mode}_{method}_{int(api)}_initial_status_and_late')

@@ -5,6 +5,7 @@ The peer models PasarGuard's existing authenticated, unique-name CREATE and
 readback contract. It does not certify a deployed provider or Telegram delivery.
 """
 from __future__ import annotations
+from catalog_fixture import message as catalog_message
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -3301,7 +3302,7 @@ DELIMITER ;
                         buttons=[b for row in r['messages'][-1]['keys']['inline_keyboard'] for b in row]
                         assert buttons[0]==dict(text=label,callback_data='pw_'+h),buttons
                         assert [b['callback_data'] for b in buttons]==['pw_'+h,'dsc_'+h,'dc_'+h],buttons
-                        assert r['messages'][-1]['text']=='🧾 مبلغ نهایی این سفارش صفر تومان است. برای انجام عملیات، تأیید کنید.',r
+                        assert r['messages'][-1]['text']==catalog_message('renewal.free_confirmation.prompt'),r
                         before=finance();request_count=len(requests)
                         # Current agency price must still authorize a raw
                         # zero; loss of agency discount is not a free grant.

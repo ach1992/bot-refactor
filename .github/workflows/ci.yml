@@ -8,6 +8,8 @@ on:
 
 permissions:
   contents: read
+  actions: read
+  pull-requests: read
 
 concurrency:
   group: achbot-ci-${{ github.ref }}
@@ -33,6 +35,7 @@ jobs:
       - name: Plan exact change impact
         id: impact
         env:
+          GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
@@ -41,7 +44,8 @@ jobs:
           if [[ "$EVENT_NAME" != workflow_dispatch ]]; then
             args+=(--base "$BASE_SHA")
           fi
-          python3 tools/ci_quick.py --plan "$RUNNER_TEMP/ci-plan.json" "${args[@]}"
+          python3 tools/ci_previous.py --base "$BASE_SHA" --output "$RUNNER_TEMP/ci-previous.json"
+          python3 tools/ci_quick.py --plan "$RUNNER_TEMP/ci-plan.json" --previous "$RUNNER_TEMP/ci-previous.json" "${args[@]}"
           python3 - <<'PY'
           import json, os
           plan=json.load(open(os.environ["RUNNER_TEMP"]+"/ci-plan.json"))
@@ -127,6 +131,7 @@ jobs:
       - name: Execute this planned regression shard
         env:
           SHARD: ${{ matrix.id }}
+          PLAN: ${{ needs.plan.outputs.plan }}
           TMPDIR: ${{ runner.temp }}
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -136,7 +141,8 @@ jobs:
           if [[ "$EVENT_NAME" != workflow_dispatch ]]; then
             args+=(--base "$BASE_SHA")
           fi
-          python3 tools/ci_quick.py --shard "$SHARD" --report "$RUNNER_TEMP/ci-shard.json" "${args[@]}"
+          printf '%s\n' "$PLAN" > "$RUNNER_TEMP/ci-plan.json"
+          python3 tools/ci_quick.py --plan-file "$RUNNER_TEMP/ci-plan.json" --shard "$SHARD" --report "$RUNNER_TEMP/ci-shard.json" "${args[@]}"
 
       - name: Publish shard evidence
         if: always()
@@ -204,7 +210,7 @@ jobs:
             args+=(--base "$BASE_SHA")
           fi
           mkdir -p "$RUNNER_TEMP/achbot-shards"
-          python3 tools/ci_quick.py --aggregate "$RUNNER_TEMP/ci-quick.json" --shard-reports "$RUNNER_TEMP/achbot-shards" "${args[@]}"
+          python3 tools/ci_quick.py --plan-file "$RUNNER_TEMP/ci-plan.json" --aggregate "$RUNNER_TEMP/ci-quick.json" --shard-reports "$RUNNER_TEMP/achbot-shards" "${args[@]}"
           python3 - <<'PY'
           import json, os
           root=os.environ["RUNNER_TEMP"]
@@ -258,6 +264,11 @@ jobs:
                   plan=json.loads((root/"ci-plan.json").read_text())
                   f.write("Mode: "+plan["mode"]+"\n\nReason: "+plan["reason"]+"\n\n")
                   f.write("Selected: "+str(len(plan["selected"]))+"; skipped: "+str(len(plan["skipped"]))+"\n\n")
+                  if plan.get("previous"):
+                      prior=plan["previous"]
+                      f.write("Reused validation: "+prior["kind"]+"; run "+str(prior["run_id"])+"; source "+prior["head"]+"\n\n")
+                  if plan.get("copy_keys"):
+                      f.write("Catalog-only edits: "+str(sum(len(v) for v in plan["copy_keys"].values()))+" keys\n\n")
                   if plan["skipped"]:
                       f.write("Skipped (not tested): "+", ".join(plan["skipped"])+"\n\n")
                   if (root/"ci-quick.json").is_file():
