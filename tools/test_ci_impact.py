@@ -249,12 +249,23 @@ class ImpactTests(unittest.TestCase):
                 validator_equal=lambda a,b:True,source_tree=lambda _:tree)
             return ci_previous.find_previous(**{**arguments,**overrides})
         self.assertEqual(find()["kind"],"previous_pr_ancestor")
+        # Actual Actions API behavior: prior runs retain their immutable
+        # head_sha, but the PR association follows the PR's current head.
+        past_pr["head"]["sha"]=new
+        self.assertEqual(find()["head"],old)
+        past_pr["number"]=10
+        self.assertIsNone(find())
+        past_pr["number"]=9
+        job["head_sha"]=new
+        self.assertIsNone(find())
+        job["head_sha"]=old
         self.assertIsNone(find(validator_equal=lambda a,b:False))
         self.assertIsNone(find(is_ancestor=lambda a,b:False))
         self.assertIsNone(find(base="e"*40))
         self.assertIsNone(find(read_artifact=lambda _:{"status":"PASS"}))
         self.assertIsNone(find(read_artifact=lambda _:{**report,"checks":[]}))
         job["conclusion"]="failure";self.assertIsNone(find());job["conclusion"]="success"
+        past_pr["head"]["sha"]=old
         push={"repository":repo,"ref":"refs/heads/main","after":new}
         push_run={**current_run,"event":"push"}
         self.assertEqual(find(event_name="push",event=push,current_run=push_run)["kind"],"merged_identical_tree")

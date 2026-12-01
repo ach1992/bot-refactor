@@ -97,10 +97,13 @@ def run_valid(run, *, source, repo, workflow, pr, require_pr):
             and type(run.get("run_attempt")) is int, "run_identity")
     associations = run.get("pull_requests") or []
     if require_pr or associations:
+        # GitHub projects the current PR head/base into pull_requests even
+        # for an older run. This association identifies the PR, not its
+        # historical source. The immutable run/job head and the report
+        # head/tree/original base bind the exact validated revision.
         require(any(p.get("number") == pr
                     and p.get("base", {}).get("ref") == "main"
                     and repo_id(p.get("base", {}).get("repo")) == repo
-                    and p.get("head", {}).get("sha") == source
                     and repo_id(p.get("head", {}).get("repo")) == repo
                     for p in associations), "run_pr_mismatch")
 
