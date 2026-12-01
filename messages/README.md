@@ -34,13 +34,22 @@ achbotMessageTopics(); // Logical sections; independent of physical filenames.
 
 Substitution is explicit and one-pass. Missing/extra parameters and unknown keys are programming errors. Existing callers retain escaping and dynamic expressions. `achbotMessageHtml` escapes every supplied value and is suitable only when all parameters are untrusted; already escaped display values use `achbotMessage` to avoid double escaping. The loader performs no automatic emoji, digit or customer-content rewrite.
 
-The original relocation inventory remains immutable evidence. Owner revision 4 permits this two-file layout and controlled style/privacy changes. `tools/text_catalog_style_amendments.json` pins each changed value against `7faac9b`, separates the retired implementation-only parser matchers, and explicitly records privacy parameter/diagnostic exceptions. Runtime parser matchers belong in implementation code, not editable copy.
+The accepted current presentation contract is
+[`tools/current_presentation_contract.json`](../tools/current_presentation_contract.json).
+It records canonical SHA256 fingerprints for current catalog keys and
+direct Telegram wire calls. The historic relocation inventory and
+individual amendment chains remain in immutable Git history; recurring
+CI does not replay those historical implementations. Update fingerprints
+only for specifically approved presentation changes. Independent current
+ownership, parameter, audience, orphan, literal and negative parity checks
+remain required.
 
-For current Stable source run `python3 tools/test_post_v9_current_copy_ownership.py`, `python3 tools/test_post_v9_copy_relocation_parity.py` and `python3 tools/test_post_v9_web_copy_parity.py`, followed by the current `php85-validation` gate. The older `test_text_catalog_style.py` / `test_next_text_catalog.py` scripts are historical baseline proofs tied to earlier package contracts and are not current-Stable CI acceptance. Source tests cannot certify live Telegram rendering or installed operator behavior.
-
-The retained relocation/source proof is pinned to released RC12 `ecd30ba`; current source still receives live unknown-key/orphan, UI-literal, audience, digits and parameter checks. The shared-USDT-rate Owner amendment retires exactly three obsolete agent-rate help/label/fallback entries, recorded separately in `retired_feature_keys`; the 23 historical parser retirements and original relocation inventory remain unchanged.
-
-The unified-management amendment pins the additional admin/customer templates against RC13 in `tools/text_catalog_management_amendment.json`; prior catalog values remain unchanged. Current binding checks parse and execute only the two declarative catalog assignments in `config.php` and `health.php`, without application bootstrap, private configuration, database or network access. The deleted RC13 facade and relocated runtime source paths are exercised only from their immutable Git versions.
+Use `python3 tools/test_post_v9_current_copy_ownership.py`,
+`python3 tools/test_post_v9_copy_relocation_parity.py`,
+`python3 tools/test_post_v9_telegram_wire_parity.py` and
+`python3 tools/test_post_v9_web_copy_parity.py` for current presentation
+validation, following the affected or full CI plan. Source tests cannot
+certify live Telegram rendering or installed operator behavior.
 
 ## Current Stable source ownership audit
 
@@ -63,10 +72,9 @@ request outcomes against the accepted current-Stable source, including
 exact HTML bytes, JSON response bytes and interpreted JavaScript strings.
 `tools/test_post_v9_current_copy_ownership.py` also asserts no noncatalog
 Persian text remains in the root web-login PHP/HTML/JS source.
-The relocation proof and its exact correction manifest pin retained,
-changed, added and retired keys. The current #236 checkpoint removes 22
-unused keys and changes or adds 15 approved keys relative to v0.11.0;
-use the current test output rather than a historical fixed catalog count.
+The current fingerprint contract pins the accepted current key set and
+values, while ownership checks reject missing or unused keys. Use the
+current test output rather than a historical fixed catalog count.
 Two more dead keys are retired: the unused subscription-status fallback `legacy_messages.config_doesnt_exist` and the unreachable QR-link button fallback `subscription.buy_helpers.build_links_and_send_qr.start.e4bb9f1ece`. The active subscription status/Start labels remain unchanged.
 
 The global "$mainValues" and "$buttonValues" mutable runtime bindings are

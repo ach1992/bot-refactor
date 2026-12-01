@@ -1,0 +1,285 @@
+"""Current-source change impact, separate from regression execution.
+
+Path ownership covers semantic cross-module dependencies; imported fixture
+and literal file dependencies supplement it. Unknown changes, shared
+bootstrap/storage contracts, and CI machinery changes use the full roster.
+A selected run never claims full acceptance.
+"""
+from __future__ import annotations
+
+import ast
+from fnmatch import fnmatchcase
+from pathlib import Path, PurePosixPath
+import re
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+
+# Modules that define the shared runtime contract rather than a leaf feature.
+SHARED = (
+    "bot.php", "config.php", "baseInfo.example.php", "database/*",
+    "src/Database/*", "src/Admin/Access.php", "messages/loader.php",
+    "src/Telegram/UpdateBindings.php", "src/Telegram/Conversation.php",
+    "src/Telegram/UserProfile.php", "src/Telegram/Transport.php",
+    "src/Telegram/Response.php", "src/Telegram/Messages.php",
+    "src/Telegram/Markup.php", "src/Panel/ProviderStorage.php",
+    "src/Purchase/Core.php", "src/Finance/CheckoutAdmission.php",
+    "src/Finance/PaymentLifecycle.php", "src/Wallet/Ledger.php",
+    "src/Services/Ownership.php", "src/Services/Funding.php",
+    ".github/*", "tools/ci_quick.py", "tools/ci_impact.py",
+    "tools/test_ci_impact.py", "tools/package_current.py", ".gitignore",
+    ".gitattributes",
+)
+
+# Each row is a semantic owner or a cross-cutting dependency boundary,
+# not a list of changed-file exclusions. Overlap is intentional.
+# Names refer to the existing runner roster, checked on every plan.
+GROUPS = (
+    ("src/Backup/*",
+     "current_automatic_backup"),
+    ("src/Support/*",
+     "current_support"),
+    ("src/Admin/ReferralSettings.php src/Finance/ReferralReward.php src/Finance/ServicePurchaseReferral.php",
+     "current_referral_settings wallet_first_service_execution current_sales_discount current_customer_routes"),
+    ("src/Admin/ManagementFlow.php src/Admin/ServerWizard.php src/Admin/IntentSafety.php src/Admin/Roles.php src/Admin/Bans.php src/Admin/Unban.php",
+     "management_menu_context agency_current current_support onboarding admin_wallet payment_api_admin current_referral_settings"),
+    ("src/Admin/InstanceContent.php src/Presentation/* src/Telegram/Presentation.php src/Telegram/UserEvents.php",
+     "current_context_parity main_menu_wire_parity telegram_presentation telegram_html_composed_notices current_customer_routes current_subscription_actions onboarding management_menu_context agency_current subscription_status_copy current_support"),
+    ("src/Agent/* src/Purchase/AgentPricing.php src/Finance/AgentDiscounts.php",
+     "agency_current current_customer_routes current_promotion_commerce wallet_first_service_execution gateway_rules current_sales_discount current_referral_settings main_menu_wire_parity nonpaid_trial_bulk"),
+    ("src/Customers/Audience.php src/Customers/Segments.php",
+     "current_audience_promotions current_promotion_commerce current_customer_routes current_wallet_promotions gateway_rules broadcast_delivery broadcast_automation current_sales_discount wallet_first_service_execution"),
+    ("src/Customers/Marketing* src/Broadcast/PreferenceRoutes.php",
+     "current_promotion_commerce current_audience_promotions broadcast_delivery broadcast_automation onboarding"),
+    ("src/Broadcast/* src/Jobs/BroadcastSend.php src/Jobs/MessageActions.php",
+     "broadcast_delivery broadcast_history_cleanup broadcast_automation current_promotion_commerce"),
+    ("src/Broadcast/Attribution.php src/Broadcast/AdvertisingReports.php src/Finance/ServiceConversionFacts.php",
+     "current_promotion_commerce current_sales_discount current_customer_routes wallet_first_service_execution"),
+    ("src/Jobs/Checkpoint.php settings/cronRunner.php src/Notifications/Warnings.php",
+     "cron_runner broadcast_delivery broadcast_automation broadcast_history_cleanup scheduled_gift_native delete_reconfirmation wallet_first_service_execution current_automatic_backup"),
+    ("settings/rewardReport.php src/Finance/ServiceHistory.php src/Finance/ServiceReports.php src/Finance/PromotionReports.php",
+     "current_sales_discount wallet_first_service_execution current_promotion_commerce current_referral_settings"),
+    ("src/Finance/PromotionAdministration.php src/Finance/PromotionDrafts.php src/Finance/PromotionEditor.php src/Finance/PromotionGuidedEditor.php src/Finance/Routes/PromotionAdministration.php",
+     "current_promotion_commerce current_audience_promotions"),
+    ("src/Finance/PromotionRules.php src/Finance/PromotionBenefits.php src/Finance/Discount* src/Finance/Routes/Discount*",
+     "current_sales_discount current_promotion_commerce current_customer_routes current_audience_promotions current_wallet_promotions wallet_first_service_execution wallet_first_funding wallet_first_manual wallet_first_hosted telegram_html_discount_compositions"),
+    ("src/Finance/WalletPromotions.php src/Finance/Routes/WalletGift.php src/Finance/Routes/WalletRecharge.php src/Finance/WalletStart.php",
+     "current_wallet_promotions wallet_first_credit wallet_first_funding wallet_first_manual wallet_first_hosted current_customer_routes gateway_rules manual_checkout_conversation current_promotion_commerce admin_wallet"),
+    ("src/Finance/WalletAdjustments.php src/Finance/WalletReports.php src/Finance/Routes/AdminWallet.php src/Finance/WalletTransferFlow.php src/Finance/Routes/WalletTransfer.php",
+     "wallet_first_ledger wallet_first_credit admin_wallet wallet_transfer current_wallet_promotions operational_report_outbox wallet_first_service_execution telegram_html_wallet_reports"),
+    ("src/Finance/PaymentCredit.php src/Finance/FundingCheckout.php src/Finance/ServiceEffects.php src/Finance/PaymentEvidence.php",
+     "wallet_first_credit wallet_first_funding wallet_first_manual wallet_first_hosted wallet_first_service_execution current_wallet_promotions current_customer_routes current_promotion_commerce manual_checkout_conversation evidence_http_privacy payment_ux indexed_payment_locks"),
+    ("src/Finance/Manual* src/Finance/Receipt* src/Finance/AttentionMessages.php src/Finance/PaymentMessages.php src/Finance/Routes/Manual* src/Finance/Routes/PaymentActions.php src/Finance/Routes/PrePayment.php",
+     "wallet_first_manual manual_checkout_conversation payment_ux wallet_first_funding wallet_first_hosted wallet_first_service_execution current_customer_routes current_promotion_commerce indexed_payment_locks api_staff_permissions wallet_callback_dispatch payment_reference operational_report_outbox telegram_html_composed_notices"),
+    ("src/Finance/ApiPayment* src/Finance/PaymentApiAdmin.php src/Finance/PaymentKeyAdmin.php src/Finance/Gateway* src/Finance/Hosted* src/Finance/Routes/AutomaticGatewayReview.php pay/*",
+     "gateway_rules payment_api_admin api_staff_permissions wallet_first_hosted wallet_first_manual wallet_first_funding current_customer_routes current_promotion_commerce payment_ux wallet_first_service_execution current_payment_readiness evidence_http_privacy browser_feedback"),
+    ("src/Finance/PaymentPage.php index.php",
+     "browser_feedback current_web_copy_parity"),
+    ("src/Finance/CheckoutRoutes.php src/Finance/Routes/Checkout.php src/Finance/Routes/RenewalCheckout.php src/Finance/Routes/Extensions.php src/Purchase/* src/Plans/*",
+     "current_customer_routes current_promotion_commerce current_sales_discount wallet_first_service_execution wallet_first_funding wallet_first_manual wallet_first_hosted gateway_rules payment_ux manual_checkout_conversation nonpaid_trial_bulk wallet_first_retirement wallet_first_fresh_schema management_menu_context telegram_html_plan_prompts"),
+    ("src/Finance/Routes/ServiceAttention.php",
+     "wallet_first_service_execution wallet_first_manual operational_report_outbox api_staff_permissions"),
+    ("src/Finance/AutomaticRenewal.php src/Services/AutomaticRenewal.php",
+     "wallet_first_service_execution current_customer_routes current_promotion_commerce current_sales_discount cron_runner delete_reconfirmation"),
+    ("src/Services/* src/Panel/* src/Subscription/PhysicalService.php",
+     "wallet_first_service_execution current_subscription_actions current_native_provenance current_storage_integrity current_database_isolation pasarguard_http native_import_name_reuse native_import_alias_duplicate nonpaid_trial_bulk direct_gift_native scheduled_gift_native delete_reconfirmation subscription_status_copy"),
+    ("src/Subscription/AccountDeletion.php",
+     "delete_reconfirmation wallet_first_service_execution current_subscription_actions"),
+    ("src/Subscription/AccountDetails.php src/Subscription/CustomerRoutes.php src/Subscription/ConfigRefresh.php src/Subscription/LinkActions.php src/Subscription/Presentation.php src/Subscription/Search.php src/Subscription/ServerDisplaySettings.php src/Subscription/SubLinkSettings.php",
+     "current_subscription_actions current_customer_routes subscription_status_copy simple_server_display management_menu_context"),
+    ("src/Subscription/AccountTransfers.php src/Subscription/OrderManagement.php src/Subscription/ManualAccounts.php src/Subscription/ExternalAccounts.php",
+     "current_subscription_actions current_customer_routes wallet_first_service_execution native_import_name_reuse native_import_alias_duplicate nonpaid_trial_bulk"),
+    ("src/Subscription/DirectGift.php src/Subscription/GiftBatch.php settings/gift2all.php",
+     "direct_gift_native scheduled_gift_native current_storage_integrity wallet_first_service_execution telegram_html_management_gift"),
+    ("src/Subscription/Delivery.php src/Finance/Delivery* src/Finance/ServiceDelivery.php src/Finance/Followup* src/Finance/OperationalReports.php",
+     "wallet_first_service_execution operational_report_fanout operational_report_outbox wallet_first_credit wallet_first_funding wallet_first_manual wallet_first_hosted current_wallet_promotions direct_gift_native scheduled_gift_native delete_reconfirmation nonpaid_trial_bulk admin_wallet current_support current_payment_readiness"),
+    ("src/Diagnostics/*",
+     "evidence_http_privacy telegram_log_privacy wallet_first_service_execution wallet_first_manual wallet_first_hosted current_payment_readiness"),
+    ("phpqrcode/*",
+     "telegram_presentation subscription_status_copy wallet_first_service_execution nonpaid_trial_bulk direct_gift_native"),
+    ("settings/jdf.php",
+     "current_context_parity current_sales_discount current_referral_settings current_promotion_commerce"),
+    ("health.php",
+     "current_payment_readiness public_health"),
+)
+
+# Cheap cross-cutting source assertions detect changed direct calls, literal
+# copy ownership and HTML call-site regressions even in an unexpected module.
+SOURCE_AUDITS = {"current_copy_ownership", "telegram_wire_parity",
+                 "telegram_html_callsite_parity"}
+# The catalogs contain shared copy consumed by many real routes. Structural
+# or value changes must not be treated as documentation changes.
+CATALOG = "messages/fa/*"
+NO_PHP = {"telegram_e2e_driver", "ci_impact", "installed_runtime_verification"}
+# Only the listed non-native checks actually use a MariaDB fixture.
+OTHER_DB = {"wallet_transfer", "current_native_provenance"}
+
+
+def matches(path, patterns):
+    return any(fnmatchcase(path, pattern) for pattern in patterns)
+
+
+def docs_only(path):
+    return (path in {"README.md", "AGENTS.md", "messages/README.md"}
+            or path.startswith("docs/") and path.endswith(".md"))
+
+
+def runtime_path(path):
+    return path.endswith(".php") and (path in {
+        "bot.php", "config.php", "baseInfo.example.php", "index.php", "health.php"}
+        or path.startswith(("src/", "pay/", "settings/", "messages/", "phpqrcode/")))
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=ROOT)
+
+
+def changes(base, head):
+    if not re.fullmatch(r"[0-9a-f]{40}", base or "") or base == "0" * 40:
+        return None
+    try:
+        # A rename is a deletion plus an addition; both paths matter.
+        git("cat-file", "-e", base + "^{commit}")
+        raw = git("diff", "--name-status", "--no-renames", "-z", base, head, "--")
+        fields = raw.decode("utf-8").split("\0")[:-1]
+        if len(fields) % 2:
+            return None
+        result = [(status, path) for status, path in zip(fields[::2], fields[1::2])]
+        if any(status not in {"A", "M", "D"} or not path or
+               PurePosixPath(path).is_absolute() or ".." in PurePosixPath(path).parts
+               for status, path in result):
+            return None
+        return result
+    except (subprocess.CalledProcessError, UnicodeError):
+        return None
+
+
+def inventory():
+    # Read only committed files. A dirty checkout is rejected by the runner.
+    paths = git("ls-files", "-z").decode("utf-8").split("\0")
+    return sorted(p for p in paths if p.startswith("tools/") and
+                  p.endswith((".py", ".php", ".json", ".txt")))
+
+
+def tool_dependencies(paths, sources):
+    """Transitive helper dependencies for test-only changes.
+
+    Python local imports plus literal file references cover the current
+    fixture conventions, including subprocess drivers and JSON contracts.
+    Unknown tool paths fall back to full rather than silently skipping.
+    """
+    modules = {p.removeprefix("tools/").removesuffix(".py").replace("/", "."): p
+               for p in paths if p.endswith(".py")}
+    basenames = {}
+    for p in paths:
+        basenames.setdefault(PurePosixPath(p).name, []).append(p)
+    graph = {}
+    for path, source in sources.items():
+        direct = {p for name, candidates in basenames.items() if name in source
+                  for p in candidates if p != path}
+        if path.endswith(".py"):
+            for node in ast.walk(ast.parse(source, filename=path)):
+                names = []
+                if isinstance(node, ast.Import):
+                    names = [n.name for n in node.names]
+                elif isinstance(node, ast.ImportFrom):
+                    names = [node.module or ""]
+                    names += [(node.module or "") + "." + n.name for n in node.names]
+                for name in names:
+                    name = name.removeprefix("tools.")
+                    if name in modules and modules[name] != path:
+                        direct.add(modules[name])
+        graph[path] = direct
+    return graph
+
+
+def closure(start, graph):
+    pending = list(start)
+    seen = set()
+    while pending:
+        item = pending.pop()
+        if item not in seen:
+            seen.add(item)
+            pending.extend(graph.get(item, ()))
+    return seen
+
+
+def prepare_dependencies(roster, sources):
+    graph = tool_dependencies(sources.keys(), sources)
+    dependencies = {}
+    for name, command, _ in roster:
+        roots = [arg for arg in command if arg in sources]
+        if not roots:
+            raise ValueError("suite has no tracked test driver: " + name)
+        dependencies[name] = closure(roots, graph)
+    return dependencies
+
+
+def make_plan(*, roster, native, runtime, changed, sources, full=False, base=None, head=None, dependencies=None):
+    """Pure planner, with no test execution or service dependencies."""
+    names = {name for name, _, _ in roster}
+    groups = [(patterns.split(), set(owners.split())) for patterns, owners in GROUPS]
+    known = set().union(*(owners for _, owners in groups), SOURCE_AUDITS)
+    if not known <= names:
+        raise ValueError("impact references unregistered suites: " + repr(sorted(known - names)))
+    if dependencies is None:
+        dependencies = prepare_dependencies(roster, sources)
+    runtime = set(runtime)
+    selected = set()
+    lint = set()
+    package = False
+    reason = "affected"
+    if full or changed is None:
+        reason = "explicit_full" if full else "base_unavailable"
+    else:
+        for status, path in changed:
+            if docs_only(path):
+                continue
+            if matches(path, SHARED) or matches(path, (CATALOG,)):
+                reason = "shared_contract:" + path
+                break
+            if runtime_path(path):
+                if status != "M" or path not in runtime:
+                    reason = "runtime_membership_changed:" + path
+                    break
+                owners = set().union(*(owners for patterns, owners in groups
+                                       if matches(path, patterns)))
+                # Literal references in the actual suite driver supplement
+                # the semantic ownership map. Transitive helper references
+                # are for *test-file* changes: a shared helper may contain
+                # routes or preflight probes that this suite never executes.
+                direct = {name for name, command, _ in roster
+                          if name not in NO_PHP and
+                          any(path in sources[p] for p in command if p in sources)}
+                if not owners and not direct:
+                    reason = "unmapped_runtime:" + path
+                    break
+                selected.update(owners | direct | SOURCE_AUDITS)
+                lint.add(path)
+                package = True
+                continue
+            if path.startswith("tools/"):
+                affected = {name for name, deps in dependencies.items() if path in deps}
+                if affected:
+                    selected.update(affected)
+                    continue
+            reason = "unmapped_change:" + path
+            break
+
+    if reason != "affected":
+        selected = names
+        lint = runtime
+        package = True
+        mode = "full"
+    else:
+        mode = "affected" if selected or lint or package else "none"
+        if mode == "none":
+            reason = "no_runtime_or_test_change"
+    selected = [name for name, _, _ in roster if name in selected]
+    return {"mode": mode, "reason": reason, "base": base, "head": head,
+            "changed_paths": None if changed is None else [list(row) for row in changed],
+            "selected": selected,
+            "skipped": [name for name, _, _ in roster if name not in selected],
+            "lint_files": sorted(lint), "package": package,
+            "requires_php": bool(lint or set(selected) - NO_PHP),
+            "requires_mariadb": bool(set(selected) & (set(native) | OTHER_DB))}

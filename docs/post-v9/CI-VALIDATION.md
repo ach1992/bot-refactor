@@ -10,10 +10,29 @@ matrices or claim that a previous run proves a changed candidate.
 
 ## Required gate
 
-- Check out the exact candidate commit. One PHP 8.5 runner and a
-  SHA256-verified MariaDB fixture toolchain run source-real tests using
-  disposable socket-only databases and owned loopback peers. No live
-  merchant, Telegram, provider or customer database.
+The workflow plans impact from the exact PR base/candidate or main push
+before/after commit, using Git rather than commit-message claims.
+[`tools/ci_impact.py`](../../tools/ci_impact.py) owns the semantic module
+and cross-module suite associations. Test-only changes follow transitive
+local imports and named fixture references. Runtime paths also select
+directly referencing suites and lightweight presentation/source audits.
+The plan records both selected and skipped checks and affected lint files.
+
+- Documentation-only changes and identical trees execute no runtime tests,
+  install no PHP/MariaDB toolchain, and build no runtime ZIP.
+- Known leaf/runtime and test-tool changes run affected suites, with PHP and
+  the SHA256-verified MariaDB fixture toolchain prepared only if required.
+  Runtime changes still build and verify the exact candidate ZIP.
+- Shared contracts (including database schema, bootstrap, ledger, checkout
+  admission, shared Telegram transport and catalogs), added/deleted runtime
+  files, unknown paths/base, and CI machinery changes fall back to the full
+  current roster. Manual workflow dispatch always runs the full gate.
+- All executed source-real tests use disposable socket-only databases and
+  owned loopback peers. No live merchant, Telegram, provider or customer
+  database. Selection is conservative semantic ownership, not measured
+  execution coverage; maintain affected associations when moving behavior.
+- Full validation covers the current roster below; selected runs explicitly
+  report their narrower scope. No skipped test is reported as passed.
 - Exercise current ledger, opening balances, receipt credit/funding,
   hosted/manual/SMS/gift evidence, immutable quotes, discounts/eligibility,
   shared Native/service operations, original identity, recovery and
@@ -47,10 +66,13 @@ matrices or claim that a previous run proves a changed candidate.
   SHA256SUMS with `tools/package_current.py`; publish CI report and
   runtime artifact for that commit. Successful tests without required
   packaging are not a successful full gate.
-- Only the workflow's proven `README.md` and `docs/**/*.md` documentation-only
-  diff can skip runtime checks. Unknown changes and other paths
-  (including AGENTS.md) run the normal gate. No obsolete tests are
-  revived merely to preserve historic compatibility.
+- Retain current regressions, including the v0.12.7-to-current migration
+  and populated restore rehearsal for still-deployed source schemas.
+  Completed v0.12.5/v0.12.6/RC1 migration evidence and the old Native
+  counterexample belong to immutable Git history, not recurring CI.
+  Historical presentation amendment chains are replaced by a fingerprint
+  contract of the accepted current catalog and wire calls; independent
+  current ownership and negative controls remain active.
 
 Discount changes require disposable current-schema route and funding
 coverage: non-consuming application, last-slot contention, insufficient
@@ -67,6 +89,17 @@ MariaDB fixture binaries and Python 3:
 ```sh
 python3 tools/ci_quick.py --report /tmp/achbot-ci-quick.json
 ```
+
+To inspect or execute the exact affected plan from a known base commit:
+
+```sh
+python3 tools/ci_quick.py --base "$BASE_SHA" --plan /tmp/achbot-ci-plan.json
+python3 tools/ci_quick.py --base "$BASE_SHA" --report /tmp/achbot-ci-quick.json
+```
+
+Use full validation for release readiness and when the impacted scope
+cannot be established. The artifact and workflow summary distinguish a
+full current roster from an affected or no-runtime-change plan.
 
 For a targeted high-risk or failing scenario, run its actual current
 fixture and inspect its real output. Example:

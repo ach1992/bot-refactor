@@ -244,4 +244,7 @@ class InstalledSourceVerifierTests(unittest.TestCase):
         self.assertNotIn("SECRET_MARKER", json.dumps(report))
 
 if __name__ == "__main__":
-    unittest.main()
+    result = unittest.main(exit=False).result
+    if not result.wasSuccessful():
+        raise SystemExit(1)
+    print(json.dumps({"complete": True, "status": "PASS", "cases": result.testsRun}))

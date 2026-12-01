@@ -3,7 +3,7 @@
 import argparse, json, subprocess, time
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
-from test_customer_release_parity import seed, ROOT, DB, DRIVER, owned
+from customer_route_fixture import seed, ROOT, DB, DRIVER, owned
 
 def exercise():
     with owned.owned_database(ROOT/'database/current-schema.sql') as (w, env):

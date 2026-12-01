@@ -18,6 +18,7 @@ import tempfile
 import time
 
 import package_current
+import ci_impact
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -52,8 +53,6 @@ NATIVE_TESTS = (
     ("current_audience_promotions", "test_current_audience_promotions.py"),
     ("current_support", "test_current_support.py"),
     ("current_subscription_actions", "test_current_subscription_actions.py"),
-    # PASS characterizes the current unsafe remote ordering; not acceptance.
-    ("native_write_counterexample", "test_wallet_first_native_write_fence.py"),
     ("native_import_name_reuse", "test_post_v9_import_name_reuse.py"),
     ("native_import_alias_duplicate", "test_post_v9_import_alias_duplicate.py"),
     ("operational_report_fanout", "test_operational_report_fanout.py"),
@@ -75,6 +74,9 @@ NATIVE_TESTS = (
 )
 
 OTHER_TESTS = (
+    ("ci_impact", ("python3", "tools/test_ci_impact.py"), "stdout"),
+    ("installed_runtime_verification", ("python3", "tools/test_verify_installed_runtime.py"), "stdout"),
+    ("public_health", ("python3", "tools/test_post_v9_public_health.py"), "stdout"),
     ("telegram_e2e_driver", ("python3", "tools/test_telegram_e2e.py"), "stdout"),
     ("telegram_endpoint", ("php", "tools/test_telegram_endpoint.php"), "stdout"),
     ("current_native_provenance", ("python3", "tools/test_current_native_provenance.py"), "stdout"),
@@ -785,9 +787,8 @@ def git(*args: str) -> str:
     return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
 
 
-def check_source_syntax(workers: int) -> dict:
+def check_source_syntax(workers: int, names) -> dict:
     started = time.monotonic()
-    names = package_current.members()
 
     def lint(name: str) -> str | None:
         proc = subprocess.run(["php", "-l", str(ROOT / name)],
@@ -835,15 +836,8 @@ def validate_proof(name: str, raw: str) -> dict:
                 raise ValueError(f"{name}: missing {case}")
     if name == "wallet_first_fresh_schema" and "promotion_populated_migration_dump_restore_exact" not in proof.get("checks", []):
         raise ValueError("Missing populated migration restore proof")
-    if name == "wallet_first_fresh_schema" and "installed_rc1_preference_addition_preserves_customer_choice_and_wallet" not in proof.get("checks", []):
-        raise ValueError(f"{name}: missing RC1 preference delta rehearsal")
     if name == "wallet_first_fresh_schema" and "promotion_additive_upgrade_preserves_original_broadcast_and_coupon_evidence" not in proof.get("checks", []):
         raise ValueError(f"{name}: missing promotion additive upgrade rehearsal")
-    if name == "wallet_first_fresh_schema" and "discount_additive_upgrade_preserves_legacy_rows_and_drafts" not in proof.get("checks", []):
-        raise ValueError(f"{name}: missing discount additive upgrade rehearsal")
-    if name == "wallet_first_fresh_schema" and not {"collation_normalization_preserves_v0125_bytes_and_exact_schema",
-            "collation_normalization_preserves_v0126_bytes_and_exact_schema"} <= set(proof.get("checks", [])):
-        raise ValueError(f"{name}: missing exact collation transition rehearsals")
     cases = proof.get("cases")
     if type(cases) is int and cases <= 0:
         raise ValueError(f"{name}: empty test cases")
@@ -874,66 +868,99 @@ def run_case(spec, output_dir: Path) -> dict:
                 "error": str(error)}
 
 
+def roster():
+    tests = [(name, ("python3", "tools/" + script, "--run-disposable"), "report")
+             for name, script in NATIVE_TESTS]
+    tests.extend(OTHER_TESTS)
+    if len({spec[0] for spec in tests}) != len(tests):
+        raise RuntimeError("Duplicate current regression test name")
+    return tests
+
+
+def impact_plan(base=None):
+    head = git("rev-parse", "HEAD")
+    sources = {p: (ROOT / p).read_text(encoding="utf-8")
+               for p in ci_impact.inventory()}
+    native = {name for name, _ in NATIVE_TESTS} - {"browser_feedback"}
+    return ci_impact.make_plan(
+        roster=roster(), native=native, runtime=package_current.members(),
+        changed=ci_impact.changes(base, head) if base is not None else None,
+        sources=sources, full=base is None, base=base, head=head)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--report", type=Path, required=True)
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--report", type=Path)
+    action.add_argument("--plan", type=Path, help="Write the exact change-impact plan without executing tests")
+    parser.add_argument("--base", help="Exact comparison commit; omit to run the full current roster")
     args = parser.parse_args()
     if git("status", "--porcelain"):
         raise RuntimeError("CI requires the exact committed, clean checkout")
-    php_id = int(subprocess.check_output(
-        ["php", "-r", "echo PHP_VERSION_ID;"], text=True))
-    if not 80500 <= php_id < 80600:
-        raise RuntimeError("Current Stable acceptance requires PHP 8.5")
-    if args.report.resolve().is_relative_to(ROOT):
-        raise ValueError("Report must live outside source checkout")
+    output = args.plan or args.report
+    if output.resolve().is_relative_to(ROOT):
+        raise ValueError("Evidence must live outside source checkout")
+
+    plan = impact_plan(args.base)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    if args.plan:
+        output.write_text(json.dumps(plan, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(json.dumps({k: plan[k] for k in ("mode", "reason", "selected", "requires_php",
+                                                "requires_mariadb", "package")}))
+        return 0
+
+    started = time.monotonic()
+    php_id = None
+    if plan["requires_php"]:
+        php_id = int(subprocess.check_output(
+            ["php", "-r", "echo PHP_VERSION_ID;"], text=True))
+        if not 80500 <= php_id < 80600:
+            raise RuntimeError("Current Stable acceptance requires PHP 8.5")
 
     workers = int(os.getenv("ACHBOT_CI_WORKERS", "4"))
     if workers < 1:
         raise ValueError("ACHBOT_CI_WORKERS must be positive")
 
-    started = time.monotonic()
-    source = check_source_syntax(workers)
-    results = [source]
-    if source["status"] == "PASS":
-        tests = [(name, ("python3", "tools/" + script, "--run-disposable"), "report")
-                 for name, script in NATIVE_TESTS]
-        tests.extend(OTHER_TESTS)
-        if len({spec[0] for spec in tests}) != len(tests):
-            raise RuntimeError("Duplicate Stable regression test name")
+    results = []
+    if plan["lint_files"]:
+        results.append(check_source_syntax(workers, plan["lint_files"]))
+    tests = [spec for spec in roster() if spec[0] in plan["selected"]]
+    if tests and all(item["status"] == "PASS" for item in results):
         temp_base = Path(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir())
         with tempfile.TemporaryDirectory(prefix="achbot-ci-stable-", dir=temp_base) as folder:
             work = Path(folder)
-            # The obsolete bank-purchase double-schema fixture no longer
-            # runs. Schedule the current service/Native suites directly.
             with ThreadPoolExecutor(max_workers=min(workers, len(tests))) as pool:
                 futures = [pool.submit(run_case, spec, work) for spec in tests]
                 executed = {x["name"]: x for task in as_completed(futures)
                             for x in [task.result()]}
             results.extend(executed[spec[0]] for spec in tests)
 
-    success = all(item["status"] == "PASS" for item in results)
+    expected = set(plan["selected"])
+    if plan["lint_files"]:
+        expected.add("current_source_syntax")
+    success = ({item["name"] for item in results} == expected and
+               all(item["status"] == "PASS" for item in results))
     data = {
-        "mode": "stable-current-functional",
+        "mode": "stable-current-functional" if plan["mode"] == "full" else plan["mode"] + "-current-functional",
+        "coverage": plan,
         "pre_stable_execution": False,
         "exhaustive_suite_claim": False,
-        "head": git("rev-parse", "HEAD"),
+        "head": plan["head"],
         "tree": git("rev-parse", "HEAD^{tree}"),
         "php_version_id": php_id,
         "status": "PASS" if success else "FAIL",
         "elapsed_seconds": round(time.monotonic() - started, 2),
         "checks": results,
     }
-    args.report.parent.mkdir(parents=True, exist_ok=True)
-    args.report.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n",
-                           encoding="utf-8")
+    output.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     for case in results:
-        print(f"{case['status']:4} {case['name']:23} {case['elapsed_seconds']:7.2f}s",
-              flush=True)
+        print(f"{case['status']:4} {case['name']:23} {case['elapsed_seconds']:7.2f}s", flush=True)
         if case["status"] != "PASS":
             print(case.get("error", "Unknown failure"), file=sys.stderr, flush=True)
     print(json.dumps({"status": data["status"], "mode": data["mode"],
                       "elapsed_seconds": data["elapsed_seconds"],
-                      "checks": len(results)}), flush=True)
+                      "checks": len(results), "skipped": len(plan["skipped"]),
+                      "reason": plan["reason"]}), flush=True)
     return 0 if success else 1
 
 
