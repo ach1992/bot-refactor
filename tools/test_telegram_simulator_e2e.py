@@ -120,7 +120,7 @@ def views(transcript):
             html.unescape(re.sub(r"<[^>]*>", "", m.get("text") or m.get("caption") or "")),
             tuple(tuple((b["text"], "inline" if "callback_data" in b else "other",
                          b.get("callback_data")) for b in row)
-                  for row in (m.get("keyboard") or [])),
+                  for row in (m.get("keyboard") or []) if row),
         )
         for m in (transcript.get("messages") or [])
         if m.get("from") == "bot" and not m.get("deleted")
