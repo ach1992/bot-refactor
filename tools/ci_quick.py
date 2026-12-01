@@ -74,6 +74,7 @@ NATIVE_TESTS = (
 
 OTHER_TESTS = (
     ("telegram_e2e_driver", ("python3", "tools/test_telegram_e2e.py"), "stdout"),
+    ("telegram_endpoint", ("php", "tools/test_telegram_endpoint.php"), "stdout"),
     ("current_native_provenance", ("python3", "tools/test_current_native_provenance.py"), "stdout"),
     ("simple_server_display", ("php", "tools/test_simple_server_display.php"), "stdout"),
     ("wallet_transfer", ("python3", "tools/test_post_v9_wallet_transfer.py",

@@ -9,6 +9,7 @@ use CURLFile;
 
 require_once __DIR__ . '/Response.php';
 require_once __DIR__ . '/Markup.php';
+require_once __DIR__ . '/Transport.php';
 
 function sendMessage(callable $request, $from_id, $txt, $key = null, $parse ="HTML", $ci= null, $msg = null){
     $ci = $ci ?? $from_id;
@@ -173,7 +174,7 @@ function getFileUrl(callable $request, $botToken, $fileid){
     $filePath = $r->result->file_path ?? null;
     if(!$filePath) return null;
 
-    return "https://api.telegram.org/file/bot{$botToken}/{$filePath}";
+    return \AchBot\Telegram\Transport\endpointUrl($botToken,$filePath,true);
 }
 
 function alert(callable $request, $callbackId, $txt, $type = false, $callid = null){

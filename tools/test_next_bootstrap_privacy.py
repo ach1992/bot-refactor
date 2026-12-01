@@ -51,6 +51,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='achbot-bootstrap-privacy-') as directory:
         work=Path(directory)
         shutil.copytree(ROOT/'messages',work/'messages')
+        shutil.copytree(ROOT/'src/Telegram',work/'src/Telegram')
         (work/'settings').mkdir()
         shutil.copyfile(ROOT/'settings/jdf.php',work/'settings/jdf.php')
         # Only the archived RED bootstrap consumes its own pinned facade.

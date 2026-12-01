@@ -11,6 +11,83 @@ use CURLFile;
 
 require_once __DIR__ . '/Response.php';
 
+/** Installation-local routing. No request, DB setting or environment
+ * variable may select the trusted Telegram endpoint or ingress source.
+ * Validate at bootstrap as well as at direct transport entry points. */
+function endpointSettings(): array {
+    $defaults=[
+        'api_base_url'=>'https://api.telegram.org',
+        'test_network'=>false,
+        'webhook_source_cidrs'=>[
+            '149.154.160.0/20','91.108.4.0/22','91.108.8.0/22',
+            '91.108.12.0/22','91.108.16.0/22','91.108.20.0/22',
+            '91.108.56.0/22','91.105.192.0/23','185.76.151.0/24',
+        ],
+    ];
+    $local=array_key_exists('achbotTelegramTransport',$GLOBALS)
+        ?$GLOBALS['achbotTelegramTransport']:[];
+    if (!is_array($local) || array_diff_key($local,$defaults))
+        throw new \InvalidArgumentException('telegram_endpoint_settings_invalid');
+    $settings=array_replace($defaults,$local);
+    $base=$settings['api_base_url'];
+    $parts=is_string($base)?parse_url($base):false;
+    if (!is_string($base) || preg_match('/[\x00-\x20\x7f\\\\]/',$base) ||
+        filter_var($base,FILTER_VALIDATE_URL)===false || !is_array($parts) ||
+        !in_array(strtolower($parts['scheme']??''),['http','https'],true) ||
+        empty($parts['host']) ||
+        array_intersect_key($parts,array_flip(['user','pass','query','fragment'])))
+        throw new \InvalidArgumentException('telegram_api_base_url_invalid');
+    if (!is_bool($settings['test_network']))
+        throw new \InvalidArgumentException('telegram_test_network_invalid');
+    $cidrs=$settings['webhook_source_cidrs'];
+    if (!is_array($cidrs) || !array_is_list($cidrs))
+        throw new \InvalidArgumentException('telegram_webhook_sources_invalid');
+    foreach ($cidrs as $cidr) parseSourceCidr($cidr);
+    $settings['api_base_url']=rtrim($base,'/');
+    return $settings;
+}
+
+/** Exact addresses and IPv4/IPv6 CIDRs, without coercing invalid inputs. */
+function parseSourceCidr(mixed $cidr): array {
+    if (!is_string($cidr))
+        throw new \InvalidArgumentException('telegram_webhook_source_invalid');
+    $parts=explode('/',$cidr);
+    $address=@inet_pton($parts[0]);
+    if ($address===false || count($parts)>2)
+        throw new \InvalidArgumentException('telegram_webhook_source_invalid');
+    $bits=strlen($address)*8;
+    if (isset($parts[1])) {
+        if (!preg_match('/\A[0-9]+\z/D',$parts[1]) || (int)$parts[1]>$bits)
+            throw new \InvalidArgumentException('telegram_webhook_source_invalid');
+        $bits=(int)$parts[1];
+    }
+    return [$address,$bits];
+}
+
+function webhookSourceAllowed(mixed $source): bool {
+    $settings=endpointSettings();
+    $address=is_string($source)?@inet_pton($source):false;
+    if ($address===false) return false;
+    foreach ($settings['webhook_source_cidrs'] as $cidr) {
+        [$network,$bits]=parseSourceCidr($cidr);
+        if (strlen($address)!==strlen($network)) continue;
+        $whole=intdiv($bits,8);
+        $remaining=$bits%8;
+        if (substr($address,0,$whole)!==substr($network,0,$whole)) continue;
+        if ($remaining===0 ||
+            ((ord($address[$whole])^ord($network[$whole])) & (0xff << (8-$remaining)))===0)
+            return true;
+    }
+    return false;
+}
+
+function endpointUrl($botToken,string $path,bool $file=false): string {
+    $settings=endpointSettings();
+    return $settings['api_base_url'].($file?'/file/bot':'/bot').$botToken.
+        ($settings['test_network']?'/test':'').'/'.$path;
+}
+
+
 /** Safe correlation is set by the ORIGINAL financial delivery worker only. */
 function diagnosticContext(): array {
     $source=$GLOBALS['achbotTelegramDiagnosticContext']??null;
@@ -123,7 +200,7 @@ function knownPreSendFailure(int $errno,int $http,mixed $requestBytes,mixed $upl
 }
 
 function requestOnce($botToken,$runtimeDir,$method,$datas=[]) {
-    $url="https://api.telegram.org/bot".$botToken."/".$method;
+    $url=endpointUrl($botToken,$method);
     $ch=curl_init();
     curl_setopt($ch,CURLOPT_URL,$url);
     curl_setopt($ch,CURLOPT_POST,true);
@@ -170,7 +247,7 @@ function requestOnce($botToken,$runtimeDir,$method,$datas=[]) {
 }
 
 function sendFileOnce($botToken,$runtimeDir,$method,$datas=[],int $timeout=20) {
-    $url="https://api.telegram.org/bot".$botToken."/".$method;
+    $url=endpointUrl($botToken,$method);
     if (isset($datas['reply_markup'])&&is_array($datas['reply_markup']))
         $datas['reply_markup']=json_encode($datas['reply_markup'],JSON_UNESCAPED_UNICODE);
     $ch=curl_init();
