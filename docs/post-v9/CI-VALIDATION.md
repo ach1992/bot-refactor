@@ -30,6 +30,11 @@ The plan records both selected and skipped checks and affected lint files.
   the SHA256-verified MariaDB fixture toolchain prepared only if required.
   Whole-catalog/source audits are selected for relevant presentation
   expressions, not every unrelated database or service change.
+  Edits to unregistered standalone test drivers with no active suite
+  dependency do not trigger product suites. A display-only label can change
+  language, ordinary acronyms and literal punctuation without a functional
+  test; labels consumed as input commands and actual template substitution
+  markers are different behavioral dependencies.
 - `tools/ci_previous.py` verifies a prior successful same-repository PR run,
   its required final job, exact source/tree, original comparison base,
   validator identity and report artifact. On the same PR, an ancestor's
