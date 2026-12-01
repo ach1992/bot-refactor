@@ -53,9 +53,15 @@ require_once __DIR__.'/src/Admin/Access.php';
 require_once __DIR__.'/src/Presentation/MainMenu.php';
 
 function bot($method, $datas = []) {
-    global $botToken;
+    global $botToken,$connection;
     require_once __DIR__ . '/src/Telegram/Transport.php';
-    return \AchBot\Telegram\Transport\request($botToken, __DIR__, $method, $datas);
+    $send=static fn()=>\AchBot\Telegram\Transport\request($botToken,__DIR__,$method,$datas);
+    if (defined('ACHBOT_VERIFIED_WEBHOOK_ENTRYPOINT') && $connection instanceof mysqli &&
+        is_array($datas) && in_array($method,['editMessageText','editMessageCaption','editMessageReplyMarkup','editMessageMedia','deleteMessage'],true)) {
+        require_once __DIR__.'/src/Finance/AttentionMessages.php';
+        return achbotAttentionCallbackMutation($connection,$method,$datas,$send);
+    }
+    return $send();
 }
 
 function sendFileToTelegram($method, $datas = [], int $timeout=20) {

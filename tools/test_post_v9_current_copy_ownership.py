@@ -302,7 +302,7 @@ def source_call_inventory(sources: dict[str, str]) -> dict[str, dict]:
         ("messages/loader.php", "$key"),
         ("src/Finance/ReceiptHelpers.php", "$codeKey"),
         ("src/Finance/ReceiptHelpers.php", "$key"),
-        ("src/Finance/Routes/AutomaticGatewayReview.php", "$key"),
+        ("src/Finance/AttentionMessages.php", "$key"),
         ("src/Subscription/AccountDeletion.php", "$key"),
         ("src/Subscription/OrderManagement.php", "$key"),
     }
@@ -357,7 +357,7 @@ def finite_indirect_qualified_keys(scans: dict[str, dict]) -> set[str]:
     check(producer is not None, "qualified_management_producer_changed")
     result.update(QUALIFIED.findall(producer.group()))
 
-    gateway = scans["src/Finance/Routes/AutomaticGatewayReview.php"]["clean"]
+    gateway = scans["src/Finance/AttentionMessages.php"]["clean"]
     check("foreach ($optional as [$key,$param,$value])" in gateway and
           "achbotMessageHtml($key," in gateway and
           "$gatewayFitCase($body,$optional,$footer)" in gateway,

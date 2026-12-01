@@ -89,7 +89,7 @@ function achbotPayUxTrackByHash(mysqli $db,string $hash,int $actor,$response,str
 function achbotPayUxRef(mysqli $db,int $payId,int $actor,int $message): ?array {
     if ($payId<=0 || $actor<=0 || $message<=0) return null;
     $s=$db->prepare('SELECT r.*,r.updated_at<=NOW(6) AS due FROM payment_message_refs r JOIN pays p ON p.id=r.pay_row_id
-        WHERE r.pay_row_id=? AND r.chat_id=? AND r.message_id=? AND p.user_id=? AND r.purpose<>\'staff\'');
+        WHERE r.pay_row_id=? AND r.chat_id=? AND r.message_id=? AND p.user_id=? AND r.purpose NOT IN (\'staff\',\'attention\')');
     $s->bind_param('iiii',$payId,$actor,$message,$actor);
     $s->execute();$row=$s->get_result()->fetch_assoc();$s->close();
     return $row?:null;
@@ -689,6 +689,18 @@ function achbotPayUxSyncMessages(mysqli $db,int $payId): int {
                 WHERE pay_row_id=? AND purpose='invoice' AND retired_reason IS NULL LIMIT 1",'i',[$payId]);
             while ($ref=$rows->fetch_assoc()) {
                 if ($budget<=0) break;
+                if ($ref['purpose']==='attention') {
+                    try {
+                        require_once __DIR__.'/AttentionMessages.php';
+                        $projections['attention']??=achbotAttentionCaseView($db,$payId,true);
+                        $result=achbotAttentionSyncRef($db,$ref,$projections['attention']);
+                        if ($result==='acknowledged') ++$changed;
+                        if ($result!=='unchanged') --$budget;
+                    } catch (Throwable $error) {
+                        error_log('achbot_attention_projection_deferred pay_id='.$payId.' ref_id='.(int)$ref['id'].' class='.get_class($error));
+                    }
+                    continue;
+                }
                 if ((int)$ref['chat_id']!==(int)$pay['user_id'] || (int)$ref['message_id']<=0) {
                     achbotPayUxRetire($db,$ref,'invalid_owner');continue;
                 }
@@ -753,7 +765,7 @@ function achbotPayUxSyncMessages(mysqli $db,int $payId): int {
  * action, so Catalogue cannot overwrite an issued/retired record. */
 function achbotPayUxNavigateBack(mysqli $db,int $actor,int $message,string $body,string $keys): bool {
     try {
-        $locator=achbotProviderRow($db,"SELECT pay_row_id FROM payment_message_refs WHERE chat_id=? AND message_id=? AND purpose<>'staff'",'ii',[$actor,$message]);
+        $locator=achbotProviderRow($db,"SELECT pay_row_id FROM payment_message_refs WHERE chat_id=? AND message_id=? AND purpose NOT IN ('staff','attention')",'ii',[$actor,$message]);
         if (!$locator) return false; // an ordinary non-payment catalogue
         $id=(int)$locator['pay_row_id'];
         achbotPayUxWithLease($db,$id,static function() use ($db,$id,$actor,$message,$body,$keys): void {

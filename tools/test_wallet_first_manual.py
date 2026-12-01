@@ -53,8 +53,17 @@ function editKeys(...$args) {
     return (object)['ok'=>true];
 }
 function editText(...$args) {
-    $GLOBALS['review_sends'][]=['kind'=>'edit','args'=>$args];
-    return (object)['ok'=>true];
+    $send=static function() use ($args) {
+        $GLOBALS['review_sends'][]=['kind'=>'edit','args'=>$args];
+        if ($GLOBALS['spec']['attention_ack']??false) return fixtureMessageAck($args[4],(int)$args[0]);
+        return (object)['ok'=>true];
+    };
+    if ($GLOBALS['spec']['attention_ack']??false) {
+        require_once dirname($GLOBALS['argv'][1]).'/AttentionMessages.php';
+        return achbotAttentionCallbackMutation($GLOBALS['connection'],'editMessageText',
+            ['chat_id'=>$args[4],'message_id'=>$args[0]],$send);
+    }
+    return $send();
 }
 // Exact message-identity acknowledgements for the real automatic
 // projection and the actual customer status callback. No Telegram network.
@@ -62,6 +71,10 @@ function bot($method,$payload) {
     if (!in_array($method,['editMessageText','editMessageReplyMarkup'],true))
         throw new RuntimeException('unexpected fixture projection '.$method);
     $GLOBALS['review_sends'][]=['kind'=>$method,'args'=>$payload];
+    $spec=$GLOBALS['spec'];
+    if (($spec['fault_actor']??null)===(int)$payload['chat_id'] &&
+        ($spec['fault_message']??null)===(int)$payload['message_id'] && array_key_exists('fault_reply',$spec))
+        return json_decode(json_encode($spec['fault_reply']));
     return fixtureMessageAck($payload['chat_id'],(int)$payload['message_id']);
 }
 function fixtureCustomerStatus(mysqli $db,array $pay,array $spec): array {
@@ -88,7 +101,7 @@ function fixtureProjection(mysqli $db,int $id,bool $check): array {
 }
 function fixtureReview(mysqli $db,array $spec): array {
     $connection=$db;$admin=9001;$from_id=(int)($spec['actor']??9001);
-    $chat_id=(int)($spec['chat']??$from_id);$message_id=111;$callbackId='test-review';
+    $chat_id=(int)($spec['chat']??$from_id);$message_id=(int)($spec['message_id']??111);$callbackId='test-review';
     $data=$spec['callback'];$text=$spec['text']??'';
     $userInfo=achbotProviderRow($db,'SELECT * FROM users WHERE userid=?','i',[$from_id])??['step'=>'none'];
     if (isset($spec['step'])) $userInfo['step']=$spec['step'];
@@ -101,7 +114,10 @@ function fixtureReview(mysqli $db,array $spec): array {
         'chat'=>(object)['id'=>$chat_id,'type'=>$chat_id===$from_id?'private':'group']]];
     $GLOBALS['from_id']=$from_id;$GLOBALS['chat_id']=$chat_id;$GLOBALS['data']=$data;$GLOBALS['callbackId']=$callbackId;
     $GLOBALS['review_sends']=[];$GLOBALS['review_alerts']=[];
-    require dirname($GLOBALS['argv'][1]).'/Routes/ManualReceipts.php';
+    if ($spec['attention_ack']??false) {
+        $GLOBALS['update']=$update;$GLOBALS['userInfo']=$userInfo;
+    }
+    require dirname($GLOBALS['argv'][1]).'/Routes/'.(str_starts_with($data,'pa_')?'PaymentActions.php':'ManualReceipts.php');
     return ['sends'=>$GLOBALS['review_sends'],'alerts'=>$GLOBALS['review_alerts']];
 }
 
@@ -186,7 +202,7 @@ def main():
         base='http://127.0.0.1:'+str(server.server_port)
         try:
             def run(mode,op,pid=0,**kw):
-                p=subprocess.run(['php','-n','-d','extension=mysqlnd','-d','extension=mysqli','-d','extension=curl',
+                p=subprocess.run(['php','-n','-d','extension=mysqlnd','-d','extension=mysqli','-d','extension=curl','-d','extension=mbstring',
                     '-d','allow_url_fopen=0','-d','disable_functions=exec,shell_exec,system,passthru,popen,proc_open,mail',
                     str(driver),str(ROOT/'src/Finance/PaymentEvidence.php'),str(work/'mysql.sock'),DB,
                     json.dumps(dict(op=op,pay_id=pid,base=base,**kw)),mode],
@@ -382,6 +398,49 @@ def main():
                     assert int(sql(f"SELECT COUNT(*) FROM payment_followup_intents WHERE pay_row_id={pid} AND stage='manual_reject' AND kind='send'"))==len(targets)
                     case('manual_rejection_dedup_owner_actor_channel_'+str(actor))
                 sql("DELETE FROM setting WHERE type='ADMIN_NOTIFY_9002'")
+                # Real attention detail route: two staff message identities,
+                # same-message convergence and retry without a second credit.
+                for method in ('bank_transfer','gift_card','manual_usdt','manual_trx'):
+                    h=mode+'-attention-'+method
+                    pid=seed(h)
+                    result(mode,'issue',pid,method=method)
+                    submit(mode,pid,method,'fixture-attention-photo')
+                    mids={9001:710000+pid,9002:810000+pid}
+                    def attention_click(actor,callback,update_id=42001):
+                        return result(mode,'review',pid,actor=actor,callback=callback,
+                                      message_id=mids[actor],update_id=update_id,attention_ack=True)
+                    def callbacks(keys):
+                        return {b.get('callback_data') for row in json.loads(keys)['inline_keyboard'] for b in row}
+                    for actor,mid in mids.items():
+                        opened=attention_click(actor,f'attentionCase_{pid}')
+                        edits=[e['args'] for e in opened['sends'] if e['kind']=='edit']
+                        assert len(edits)==1 and edits[0][0]==mid,opened
+                        assert {'pa_'+h,'declineAction_'+h,f'attentionReceipt_{pid}','attentionInbox'} <= callbacks(edits[0][2]),opened
+                    assert sql(f"SELECT COUNT(*) FROM payment_message_refs WHERE pay_row_id={pid} AND purpose='attention' AND retired_reason IS NULL")=='2'
+                    b=balance()
+                    decision=result(mode,'approve',pid,actor=9002)
+                    assert decision['funding']=='wallet_only' and balance()==b+1000,decision
+                    fault=dict(fault_actor=9002,fault_message=mids[9002],fault_reply=None)
+                    projected=result(mode,'project',pid,**fault)
+                    edits=[e['args'] for e in projected['sends'] if e['kind']=='editMessageText' and e['args']['message_id'] in mids.values()]
+                    assert {e['chat_id'] for e in edits}==set(mids),projected
+                    for e in edits:
+                        keys=callbacks(e['reply_markup'])
+                        assert not {'pa_'+h,'declineAction_'+h}&keys and {f'attentionReceipt_{pid}','attentionInbox'}<=keys,e
+                        assert 'وجه به کیف پول کاربر اضافه شد' in e['text'],e
+                    assert sql(f"SELECT COUNT(*) FROM payment_message_refs WHERE pay_row_id={pid} AND purpose='attention' AND updated_at>NOW(6)")=='1'
+                    sql(f"UPDATE payment_message_refs SET updated_at=NOW(6) WHERE pay_row_id={pid} AND purpose='attention'")
+                    retried=result(mode,'project',pid)
+                    edits=[e['args'] for e in retried['sends'] if e['kind']=='editMessageText' and e['args']['message_id'] in mids.values()]
+                    assert len(edits)==1 and edits[0]['message_id']==mids[9002],retried
+                    assert result(mode,'approve',pid)['credit']['replayed'] and balance()==b+1000
+                    evidence_view=attention_click(9001,f'attentionReceipt_{pid}',42002)
+                    assert any(e['kind']=='photo' for e in evidence_view['sends']),evidence_view
+                    attention_click(9001,'attentionInbox',42003)
+                    assert sql(f"SELECT retired_reason FROM payment_message_refs WHERE chat_id=9001 AND message_id={mids[9001]}")=='navigation'
+                    assert not [e for e in result(mode,'project',pid)['sends'] if e['kind']=='editMessageText' and e['args']['message_id']==mids[9001]]
+                    assert balance()==b+1000
+                    case('attention_detail_multi_admin_unknown_ack_retry_navigation_'+method)
                 # Original admission commits without Telegram. Lost ACK never
                 # causes auto-resend, changes evidence, or gates money.
                 for method in ('bank_transfer','gift_card','manual_usdt','manual_trx'):

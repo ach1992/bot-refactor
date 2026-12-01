@@ -82,6 +82,8 @@ if (preg_match('/^apiEvidenceResume_([1-9][0-9]{0,17})$/D',
                 'callback_data'=>'attentionCase_'.$payId]]);
         $buttons=json_encode(['inline_keyboard'=>$rows],
             JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
+        require_once __DIR__.'/../AttentionMessages.php';
+        if (achbotAttentionDecisionHandled($connection,$payId,(int)$from_id,(int)$message_id)) return;
         $text=achbotMessageHtml('manual_receipt_final.result',['result'=>$result]);
         \AchBot\Telegram\Conversation\replaceTransient((int)$from_id,(int)$message_id,$text,$buttons);
     } catch(Throwable $error) {

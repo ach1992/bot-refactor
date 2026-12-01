@@ -25,7 +25,8 @@
     "src/Broadcast/HistoryCleanupRoutes.php",
     "src/Finance/Routes/WalletGift.php",
     "src/Broadcast/AutomationRoutes.php",
-    "src/Broadcast/Content.php"
+    "src/Broadcast/Content.php",
+    "src/Finance/AttentionMessages.php"
   ],
   "changes": {
     "src/Broadcast/Routes.php": {
@@ -125,6 +126,20 @@
       "after_count": 1,
       "before_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
       "after_sha256": "b5ae7d46e5db34a1b4763bfc6c71fc53f0f39b7f84327e9dc8915d6d93824a7d"
+    },
+    "src/Finance/Routes/AutomaticGatewayReview.php": {
+      "before_count": 18,
+      "after_count": 17,
+      "before_sha256": "4c7f6307c2c98b04cbdffdc68a03a1f3a2551c8f64139daa90665f0ddd24db28",
+      "after_sha256": "30a9196df0d4d011ff3ad3e1af12065cb90336d7ab4b696e159b690b932d0be9",
+      "reason": "#236: preserve exact original evidence; move detail sends to shared tracked attention-card publisher; inbox only edits its transient screen."
+    },
+    "src/Finance/AttentionMessages.php": {
+      "before_count": 0,
+      "after_count": 1,
+      "before_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "after_sha256": "0681c93ff9ea859a0f3d0dd438a2c1af68c10aae23436ef96e55a9e31457bf89",
+      "reason": "#236: preserve exact original evidence; move detail sends to shared tracked attention-card publisher; inbox only edits its transient screen."
     }
   }
 }
