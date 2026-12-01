@@ -402,6 +402,12 @@ function achbotAttentionClaim(mysqli $db,?array $ref,int $payId,int $actor,int $
     return achbotAttentionTarget($db,$actor,$message);
 }
 
+/** Definitive target/access tombstones must never be rebound in place. */
+function achbotAttentionRebindable(array $ref): bool {
+    return $ref['purpose']==='attention' &&
+        in_array($ref['retired_reason'],[null,'navigation','navigation_unknown'],true);
+}
+
 function achbotAttentionRecord(mysqli $db,int $payId,int $actor,int $message,string $body,string $keys,
                                int $updateId,bool $new): void {
     $digest=achbotPayUxProjectionDigest('text',$body,$keys);
@@ -415,8 +421,7 @@ function achbotAttentionRecord(mysqli $db,int $payId,int $actor,int $message,str
         return;
     }
     $ref=achbotAttentionTarget($db,$actor,$message);
-    if (!$ref || $ref['purpose']!=='attention' || (int)$ref['last_status_update_id']!==$updateId ||
-        !in_array($ref['retired_reason'],[null,'navigation','navigation_unknown'],true))
+    if (!$ref || !achbotAttentionRebindable($ref) || (int)$ref['last_status_update_id']!==$updateId)
         throw new RuntimeException('attention_message_ownership_conflict');
     $q=achbotProviderStatement($db,"UPDATE payment_message_refs SET pay_row_id=?,retired_reason=NULL,
         synced_digest=?,updated_at=NOW(6) WHERE id=? AND purpose='attention'",
@@ -425,7 +430,7 @@ function achbotAttentionRecord(mysqli $db,int $payId,int $actor,int $message,str
 
 /** Change projection ownership without resetting the consumed generation. */
 function achbotAttentionNavigationState(mysqli $db,array $ref,?string $reason): void {
-    $q=achbotProviderStatement($db,"UPDATE payment_message_refs SET retired_reason=?
+    $q=achbotProviderStatement($db,"UPDATE payment_message_refs SET retired_reason=?,updated_at=updated_at
         WHERE id=? AND purpose='attention'
             AND (retired_reason IS NULL OR retired_reason IN ('navigation','navigation_unknown'))",
         'si',[$reason,(int)$ref['id']]);$q->close();
@@ -442,22 +447,42 @@ function achbotAttentionOpenCase(mysqli $db,int $payId,int $actor,int $message,b
             achbotAttentionWithTarget($db,$actor,$message,static function() use ($db,$payId,$actor,$message,$openEvidence,$updateId): void {
                 $ref=achbotAttentionTarget($db,$actor,$message);
                 if (!achbotAttentionFresh($ref,$updateId)) return;
-                $retained=$ref && $ref['purpose']==='attention' &&
-                    $ref['retired_reason']===null && (int)$ref['pay_row_id']===$payId;
+                $active=$ref && $ref['purpose']==='attention' && $ref['retired_reason']===null;
+                $retained=$active && (int)$ref['pay_row_id']===$payId;
                 [$body,$rows,$track]=achbotAttentionCaseView($db,$payId,(bool)$retained);
                 $keys=inlineKeyboard($rows);
-                $separate=$openEvidence || ($ref && $ref['purpose']!=='attention');
+                // An evidence source or definitive tombstone cannot receive
+                // a new in-place actionable card. Register a fresh exact ACK.
+                $separate=$openEvidence || ($ref && !achbotAttentionRebindable($ref));
                 $ref=achbotAttentionClaim($db,$ref,$payId,$actor,$message,$updateId,$separate);
                 if (!$ref) return;
-                if (!$separate && $ref['purpose']==='attention' && $ref['retired_reason']===null && !$retained)
-                    achbotAttentionNavigationState($db,$ref,'navigation_unknown');
-                if ($separate) $id=\AchBot\Telegram\Conversation\acknowledgedMessage(sendMessage($body,$keys,'HTML',$actor),$actor);
-                else $id=\AchBot\Telegram\Conversation\replaceTransient($actor,$message,$body,$keys);
-                if (!$separate && $ref['purpose']==='attention' && ($id!==$message || (!$track && !$retained))) {
-                    // A lost ACK reopening the SAME view still belongs to
-                    // its projector. Other navigation remains retired.
-                    if ($id!==null || !$retained)
-                        achbotAttentionNavigationState($db,$ref,$id===null?'navigation_unknown':'navigation');
+                if ($separate) {
+                    $id=\AchBot\Telegram\Conversation\acknowledgedMessage(sendMessage($body,$keys,'HTML',$actor),$actor);
+                } else {
+                    if ($active && !$retained)
+                        achbotAttentionNavigationState($db,$ref,'navigation_unknown');
+                    $replacement=\AchBot\Telegram\Conversation\replaceTransientResult($actor,$message,$body,$keys);
+                    $id=$replacement['message_id'];
+                    $edit=$replacement['edit_outcome'];
+                    $retirement=match ($edit['reason']??null) {
+                        'followup_edit_target_missing'=>'message_missing',
+                        'followup_edit_target_uneditable'=>'message_not_editable',
+                        default=>null,
+                    };
+                    if ($retirement!==null) {
+                        // Original target is definitively lost even if the
+                        // replacement send was not acknowledged.
+                        achbotAttentionNavigationState($db,$ref,$retirement);
+                    } elseif ($id===$message && !$track && !$retained) {
+                        achbotAttentionNavigationState($db,$ref,'navigation');
+                    } elseif ($active && !$retained && in_array($edit['result'],['rejected','local_failed'],true)) {
+                        // The previous card is still visible. Restore only
+                        // projection ownership, never the consumed update or
+                        // its original digest/retry schedule.
+                        achbotAttentionNavigationState($db,$ref,null);
+                    }
+                    // Unknown cross-case edit remains fenced; same-case
+                    // refresh still belongs to the original projector.
                 }
                 if ($id===null || (!$track && !$retained) || ($separate && $id===$message)) return;
                 achbotAttentionRecord($db,$payId,$actor,$id,$body,$keys,$updateId,$id!==$message);

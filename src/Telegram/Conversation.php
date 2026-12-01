@@ -67,9 +67,22 @@ function acknowledgedMessage($response,int $actor): ?int {
 /** Edit the exact caller-classified transient text screen. Unknown outcome,
  * no-op and rate-limit responses do not trigger another send. */
 function replaceTransient(int $actor,int $message,string $text,string $keys,bool $retireRejectedControls=false): ?int {
-    try {$result=\editText($message,$text,$keys,'HTML',$actor);} catch (\Throwable $ignored) {return null;}
+    return replaceTransientResult($actor,$message,$text,$keys,$retireRejectedControls)['message_id'];
+}
+
+/** Preserve the original edit outcome even when replacement delivery is
+ * unknown. Ownership-sensitive callers must distinguish proven nonapplication
+ * from uncertainty; other callers retain the existing nullable-ID contract.
+ * @return array{message_id:?int,edit_outcome:array}
+ */
+function replaceTransientResult(int $actor,int $message,string $text,string $keys,bool $retireRejectedControls=false): array {
+    try {$result=\editText($message,$text,$keys,'HTML',$actor);} catch (\Throwable $ignored) {$result=null;}
     $outcome=\AchBot\Telegram\Response\messageDeliveryOutcome($result,(string)$actor,$message);
-    if ($outcome['result']==='acknowledged') return $message;
+    $report=['message_id'=>null,'edit_outcome'=>$outcome];
+    if ($outcome['result']==='acknowledged') {
+        $report['message_id']=$message;
+        return $report;
+    }
     // Only the caller retiring an exact owned original may opt into this
     // cleanup. Never clear an ambiguously edited message: it may be Home.
     $clear=$retireRejectedControls && $outcome['result']==='rejected' && $outcome['code']===400 &&
@@ -78,21 +91,25 @@ function replaceTransient(int $actor,int $message,string $text,string $keys,bool
     if (canReplaceRejectedEdit($result)) {
         try {$replacement=\sendMessage($text,$keys,'HTML',$actor);} catch (\Throwable $ignored) {$replacement=null;}
         $id=acknowledgedMessage($replacement,$actor);
-        if ($id===$message) return null;
-        if (\AchBot\Telegram\Response\deliveryOutcome($replacement)['code']===429) return null;
+        if ($id===$message) return $report;
+        if (\AchBot\Telegram\Response\deliveryOutcome($replacement)['code']===429) return $report;
         if ($id!==null) {
             try {$deleted=\delMessage($message,$actor);} catch (\Throwable $ignored) {$deleted=null;}
             $deletion=\AchBot\Telegram\Response\deliveryOutcome($deleted);
             if (($deletion['result']==='acknowledged' && ($deleted->result??null)===true) ||
                 ($deletion['code']===400 && str_contains(strtolower((string)$deleted->description),'message to delete not found')) ||
-                $deletion['code']===429) return $id;
+                $deletion['code']===429) {
+                $report['message_id']=$id;
+                return $report;
+            }
         }
     }
     if ($clear) {
         try {\bot('editMessageReplyMarkup',['chat_id'=>$actor,'message_id'=>$message,'reply_markup'=>\inlineKeyboard([])]);}
         catch (\Throwable $ignored) {}
     }
-    return $id;
+    $report['message_id']=$id;
+    return $report;
 }
 
 /** Only target-specific rejection warrants a new transient screen.

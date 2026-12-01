@@ -516,7 +516,7 @@ def main():
                             if e['kind']=='editMessageText' and e['args']['message_id']==mid]
                 # A new epoch may restart the update sequence. A definite
                 # target loss is not an ordinary navigation tombstone.
-                sql(f"UPDATE payment_message_refs SET last_status_requested_at=DATE_SUB(NOW(6),INTERVAL 8 DAY),retired_reason='message_missing' WHERE chat_id={actor} AND message_id={mid}")
+                sql(f"UPDATE payment_message_refs SET last_status_requested_at=DATE_SUB(NOW(6),INTERVAL 8 DAY) WHERE chat_id={actor} AND message_id={mid}")
                 replacement=mid+1000000
                 reopened=open_case(mid,101,attention_edit_reply={'ok':False,'error_code':400,'description':'Bad Request: message to edit not found'},attention_send_mid=replacement,attention_interleave=True)
                 assert [e['kind'] for e in reopened['sends']]==['edit','message'],reopened
@@ -549,6 +549,98 @@ def main():
                 assert any(e['kind']=='editMessageText' and e['args']['message_id']==third for e in changed),changed
                 assert not [e for e in changed if e['kind']=='editMessageText' and e['args']['message_id']==first]
                 case('attention_publication_interleave_and_evidence_send_replay')
+                # Cross-case navigation must distinguish a definite rejection
+                # from an unknown edit. The previous card remains visible
+                # after a complete 429 or other non-target rejection.
+                first_case=seed(mode+'-attention-rejected-switch')
+                next_case=seed(mode+'-attention-rejected-switch-next')
+                for pay_id in (first_case,next_case):
+                    result(mode,'issue',pay_id,method='bank_transfer')
+                    submit(mode,pay_id,'bank_transfer','fixture-switch-photo')
+                def click_case(pay_id,actor,mid,update_id,**kw):
+                    return result(mode,'review',pay_id,actor=actor,callback=f'attentionCase_{pay_id}',
+                                  message_id=mid,update_id=update_id,attention_ack=True,**kw)
+                def ownership(actor,mid):
+                    return sql(f"SELECT CONCAT(pay_row_id,':',IFNULL(retired_reason,'active'),':',last_status_update_id) FROM payment_message_refs WHERE chat_id={actor} AND message_id={mid}")
+                rejection_cases=[
+                    {'ok':False,'error_code':429,'description':'Too Many Requests','parameters':{'retry_after':60}},
+                    {'ok':False,'error_code':400,'description':'Bad Request: can not parse entities'},
+                    None,
+                ]
+                targets=[2100000+first_case*10+i for i in range(len(rejection_cases))]
+                for mid in targets:
+                    assert [e['kind'] for e in click_case(first_case,9001,mid,52001)['sends']]==['edit']
+                for mid,reply in zip(targets,rejection_cases):
+                    before_ref=sql(f"SELECT CONCAT(synced_digest,':',updated_at) FROM payment_message_refs WHERE chat_id=9001 AND message_id={mid}")
+                    switched=click_case(next_case,9001,mid,52002,attention_edit_reply=reply)
+                    assert [e['kind'] for e in switched['sends']]==['edit'],switched
+                    expected='navigation_unknown' if reply is None else 'active'
+                    assert ownership(9001,mid)==f'{first_case}:{expected}:52002',(reply,ownership(9001,mid))
+                    if reply is not None:
+                        assert sql(f"SELECT CONCAT(synced_digest,':',updated_at) FROM payment_message_refs WHERE chat_id=9001 AND message_id={mid}")==before_ref
+                    assert not click_case(next_case,9001,mid,52002)['sends']
+                # A proven uneditable target is retired even when its
+                # replacement send has an unknown result. Replaying the
+                # opening cannot publish another replacement.
+                lost=targets[-1]+1
+                new_lost=lost+100000
+                assert click_case(first_case,9001,lost,52001)['sends']
+                failed=click_case(next_case,9001,lost,52002,
+                    attention_edit_reply={'ok':False,'error_code':400,'description':"Bad Request: message can't be edited"},
+                    attention_send_mid=new_lost,attention_send_unknown=True)
+                assert [e['kind'] for e in failed['sends']]==['edit','message'],failed
+                assert ownership(9001,lost)==f'{first_case}:message_not_editable:52002'
+                assert not ownership(9001,new_lost)
+                assert not click_case(next_case,9001,lost,52002,attention_send_mid=new_lost+1)['sends']
+                b=balance()
+                assert result(mode,'approve',first_case,actor=9002)['funding']=='wallet_only'
+                assert balance()==b+1000
+                changes=result(mode,'project',first_case)['sends']
+                edits=[e['args'] for e in changes if e['kind']=='editMessageText' and e['args']['message_id'] in targets+[lost]]
+                assert {e['message_id'] for e in edits}==set(targets[:2]),changes
+                h=sql(f"SELECT hash_id FROM pays WHERE id={first_case}")
+                for e in edits:
+                    assert not {'pa_'+h,'declineAction_'+h}&callbacks(e['reply_markup']),e
+                assert result(mode,'approve',first_case)['credit']['replayed'] and balance()==b+1000
+                assert sql(f"SELECT state FROM pays WHERE id={next_case}")=='have_sent'
+                case('attention_cross_case_definite_rejection_keeps_active_projection')
+                # The same physically editable card may have been retired
+                # permanently after a permission change. Preserve its
+                # tombstone while publishing and registering a new card.
+                actor=9002
+                old=2200000+next_case*10
+                fresh=old+1
+                receipt_before=sql(f"SELECT payid,message_id,chat_id,admins_messages FROM pays WHERE id={next_case}")
+                assert [e['kind'] for e in click_case(next_case,actor,old,53001)['sends']]==['edit']
+                sql(f"UPDATE users SET isAdmin=0 WHERE userid={actor}")
+                try:
+                    result(mode,'project',next_case)
+                    assert ownership(actor,old)==f'{next_case}:access_revoked:53001'
+                    assert not click_case(next_case,actor,old,53002)['sends']
+                finally:
+                    sql(f"UPDATE users SET isAdmin=1 WHERE userid={actor}")
+                inbox=result(mode,'review',next_case,actor=actor,callback='attentionInbox',
+                             message_id=old,update_id=53003,attention_ack=True)
+                assert [e['kind'] for e in inbox['sends']]==['edit'],inbox
+                assert ownership(actor,old)==f'{next_case}:access_revoked:53003'
+                b=balance()
+                reopened=click_case(next_case,actor,old,53004,attention_send_mid=fresh,attention_interleave=True)
+                assert [e['kind'] for e in reopened['sends']]==['message'],reopened
+                assert ownership(actor,old)==f'{next_case}:access_revoked:53004'
+                assert ownership(actor,fresh)==f'{next_case}:active:53004'
+                assert not click_case(next_case,actor,old,53004,attention_send_mid=fresh+1)['sends']
+                assert sql(f"SELECT payid,message_id,chat_id,admins_messages FROM pays WHERE id={next_case}")==receipt_before
+                assert balance()==b
+                assert result(mode,'approve',next_case,actor=9001)['funding']=='wallet_only'
+                assert balance()==b+1000
+                changes=result(mode,'project',next_case)['sends']
+                edits=[e['args'] for e in changes if e['kind']=='editMessageText' and e['args']['message_id'] in (old,fresh)]
+                assert [e['message_id'] for e in edits]==[fresh],changes
+                h=sql(f"SELECT hash_id FROM pays WHERE id={next_case}")
+                assert not {'pa_'+h,'declineAction_'+h}&callbacks(edits[0]['reply_markup']),edits
+                assert ownership(actor,old)==f'{next_case}:access_revoked:53004'
+                assert result(mode,'approve',next_case)['credit']['replayed'] and balance()==b+1000
+                case('attention_restored_admin_reopens_with_new_tracked_card')
                 # Original admission commits without Telegram. Lost ACK never
                 # causes auto-resend, changes evidence, or gates money.
                 for method in ('bank_transfer','gift_card','manual_usdt','manual_trx'):

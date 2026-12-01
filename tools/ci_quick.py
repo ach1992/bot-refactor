@@ -258,6 +258,8 @@ REQUIRED_CURRENT_CASES = {
     "wallet_first_manual": (
         "attention_navigation_generation_replay_and_unknown_ack",
         "attention_publication_interleave_and_evidence_send_replay",
+        "attention_cross_case_definite_rejection_keeps_active_projection",
+        "attention_restored_admin_reopens_with_new_tracked_card",
         "bank_transfer_actual_issue_and_manual_approval",
         "actual_approver_owner_channel_reports_without_duplicate_money",
         "report_channel_malformed_financial_finality",
