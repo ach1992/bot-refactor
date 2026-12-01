@@ -342,9 +342,22 @@ function achbotAttentionUpdateId(): int {
 }
 
 function achbotAttentionFresh(?array $ref,int $updateId): bool {
-    return !$ref || $ref['purpose']!=='attention' ||
-        $ref['last_status_update_id']===null || (int)$ref['old_generation']===1 ||
-        $updateId>=(int)$ref['last_status_update_id'];
+    return $updateId>0 && (!$ref || $ref['last_status_update_id']===null ||
+        (int)$ref['old_generation']===1 || $updateId>(int)$ref['last_status_update_id']);
+}
+
+/** A publication lease closes the interval when a sent message is visible
+ * but its exact ACK has not been recorded. Unregistered callback targets
+ * must pass the same chat-local gate before they can be repurposed. */
+function achbotAttentionWithPublication(mysqli $db,int $actor,callable $action,$busy=null) {
+    if ($actor<=0) return $busy;
+    $name=achbotDatabaseLockName($db,'attention_publish:'.$actor);
+    $locked=achbotProviderRow($db,'SELECT GET_LOCK(?,0) AS acquired','s',[$name]);
+    if ((int)($locked['acquired']??0)!==1) return $busy;
+    try {return $action();}
+    finally {
+        $q=achbotProviderStatement($db,'SELECT RELEASE_LOCK(?)','s',[$name]);$q->close();
+    }
 }
 
 /** All mutations of a known transient card use the same destination lease.
@@ -365,59 +378,90 @@ function achbotAttentionWithTarget(mysqli $db,int $actor,int $message,callable $
     }
 }
 
-function achbotAttentionRecord(mysqli $db,int $payId,int $actor,int $message,string $body,string $keys,int $updateId): void {
-    $ref=achbotAttentionTarget($db,$actor,$message);
-    $digest=achbotPayUxProjectionDigest('text',$body,$keys);
+/** Consume the authenticated source update before any Telegram effect.
+ * Existing evidence refs keep their purpose; an unregistered evidence
+ * source gets the excluded staff marker, never a transient projection. */
+function achbotAttentionClaim(mysqli $db,?array $ref,int $payId,int $actor,int $message,
+                              int $updateId,bool $separate): ?array {
+    if (!achbotAttentionFresh($ref,$updateId)) return null;
+    achbotPaymentEvidenceRequireAutocommit($db);
     if (!$ref) {
+        $purpose=$separate?'staff':'attention';
+        $reason=$separate?null:'navigation_unknown';
+        $q=achbotProviderStatement($db,"INSERT INTO payment_message_refs
+            (pay_row_id,chat_id,message_id,kind,purpose,retired_reason,last_status_update_id,last_status_requested_at)
+            SELECT id,?,?,'text',?,?,?,NOW(6) FROM pays WHERE id=?",
+            'iissii',[$actor,$message,$purpose,$reason,$updateId,$payId]);
+        $inserted=$q->affected_rows===1;$q->close();
+        if (!$inserted) return null;
+    } else {
+        $q=achbotProviderStatement($db,"UPDATE payment_message_refs SET last_status_update_id=?,
+            last_status_requested_at=NOW(6),updated_at=updated_at WHERE id=?",
+            'ii',[$updateId,(int)$ref['id']]);$q->close();
+    }
+    return achbotAttentionTarget($db,$actor,$message);
+}
+
+function achbotAttentionRecord(mysqli $db,int $payId,int $actor,int $message,string $body,string $keys,
+                               int $updateId,bool $new): void {
+    $digest=achbotPayUxProjectionDigest('text',$body,$keys);
+    if ($new) {
+        // Publication owns unregistered destinations until this exact ACK
+        // is inserted. Do not try a second, lossy destination lease.
         $q=achbotProviderStatement($db,"INSERT INTO payment_message_refs
             (pay_row_id,chat_id,message_id,kind,purpose,synced_digest,last_status_update_id,last_status_requested_at)
-            VALUES (?,?,?,'text','attention',?,NULLIF(?,0),NOW(6))",
+            VALUES (?,?,?,'text','attention',?,?,NOW(6))",
             'iiisi',[$payId,$actor,$message,$digest,$updateId]);$q->close();
         return;
     }
-    if ($ref['purpose']!=='attention' || !achbotAttentionFresh($ref,$updateId) ||
+    $ref=achbotAttentionTarget($db,$actor,$message);
+    if (!$ref || $ref['purpose']!=='attention' || (int)$ref['last_status_update_id']!==$updateId ||
         !in_array($ref['retired_reason'],[null,'navigation','navigation_unknown'],true))
         throw new RuntimeException('attention_message_ownership_conflict');
     $q=achbotProviderStatement($db,"UPDATE payment_message_refs SET pay_row_id=?,retired_reason=NULL,
-        synced_digest=?,last_status_update_id=NULLIF(?,0),last_status_requested_at=NOW(6),updated_at=NOW(6)
-        WHERE id=? AND purpose='attention'",
-        'isii',[$payId,$digest,$updateId,(int)$ref['id']]);$q->close();
+        synced_digest=?,updated_at=NOW(6) WHERE id=? AND purpose='attention'",
+        'isi',[$payId,$digest,(int)$ref['id']]);$q->close();
 }
 
-function achbotAttentionRetireNavigation(mysqli $db,array $ref,int $updateId,string $reason): void {
-    $q=achbotProviderStatement($db,"UPDATE payment_message_refs SET retired_reason=?,
-        last_status_update_id=COALESCE(NULLIF(?,0),last_status_update_id),
-        last_status_requested_at=NOW(6)
-        WHERE id=? AND purpose='attention' AND retired_reason IS NULL",
-        'sii',[$reason,$updateId,(int)$ref['id']]);$q->close();
+/** Change projection ownership without resetting the consumed generation. */
+function achbotAttentionNavigationState(mysqli $db,array $ref,?string $reason): void {
+    $q=achbotProviderStatement($db,"UPDATE payment_message_refs SET retired_reason=?
+        WHERE id=? AND purpose='attention'
+            AND (retired_reason IS NULL OR retired_reason IN ('navigation','navigation_unknown'))",
+        'si',[$reason,(int)$ref['id']]);$q->close();
 }
 
 /** Publication binds only an exact ACK. Never guess a message ID after an
  * uncertain send or reinterpret an original receipt as a transient card. */
 function achbotAttentionOpenCase(mysqli $db,int $payId,int $actor,int $message,bool $openEvidence): void {
+    $source=\AchBot\Telegram\Conversation\source($GLOBALS['update']??null,$actor,true);
+    if (!$source || $source->message_id!==$message) return;
     achbotPayUxWithLease($db,$payId,static function() use ($db,$payId,$actor,$message,$openEvidence): void {
-        $updateId=achbotAttentionUpdateId();
-        achbotAttentionWithTarget($db,$actor,$message,static function() use ($db,$payId,$actor,$message,$openEvidence,$updateId): void {
-            $ref=achbotAttentionTarget($db,$actor,$message);
-            if (!achbotAttentionFresh($ref,$updateId)) return;
-            $retained=$ref && $ref['purpose']==='attention' &&
-                $ref['retired_reason']===null && (int)$ref['pay_row_id']===$payId;
-            [$body,$rows,$track]=achbotAttentionCaseView($db,$payId,(bool)$retained);
-            $keys=inlineKeyboard($rows);
-            $separate=$openEvidence || ($ref && $ref['purpose']!=='attention');
-            if ($separate) $id=\AchBot\Telegram\Conversation\acknowledgedMessage(sendMessage($body,$keys,'HTML',$actor),$actor);
-            else $id=\AchBot\Telegram\Conversation\replaceTransient($actor,$message,$body,$keys);
-            if (!$separate && $ref && $ref['purpose']==='attention' && $ref['retired_reason']===null &&
-                ($id!==$message || (!$track && !$retained))) {
-                // A lost ACK while reopening the SAME view still belongs to
-                // the original projector. A different navigation may not.
-                if ($id!==null || !$retained)
-                    achbotAttentionRetireNavigation($db,$ref,$updateId,$id===null?'navigation_unknown':'navigation');
-            }
-            if ($id===null || (!$track && !$retained)) return;
-            if ($id===$message) achbotAttentionRecord($db,$payId,$actor,$id,$body,$keys,$updateId);
-            else achbotAttentionWithTarget($db,$actor,$id,
-                static fn()=>achbotAttentionRecord($db,$payId,$actor,$id,$body,$keys,$updateId));
+        achbotAttentionWithPublication($db,$actor,static function() use ($db,$payId,$actor,$message,$openEvidence): void {
+            $updateId=achbotAttentionUpdateId();
+            achbotAttentionWithTarget($db,$actor,$message,static function() use ($db,$payId,$actor,$message,$openEvidence,$updateId): void {
+                $ref=achbotAttentionTarget($db,$actor,$message);
+                if (!achbotAttentionFresh($ref,$updateId)) return;
+                $retained=$ref && $ref['purpose']==='attention' &&
+                    $ref['retired_reason']===null && (int)$ref['pay_row_id']===$payId;
+                [$body,$rows,$track]=achbotAttentionCaseView($db,$payId,(bool)$retained);
+                $keys=inlineKeyboard($rows);
+                $separate=$openEvidence || ($ref && $ref['purpose']!=='attention');
+                $ref=achbotAttentionClaim($db,$ref,$payId,$actor,$message,$updateId,$separate);
+                if (!$ref) return;
+                if (!$separate && $ref['purpose']==='attention' && $ref['retired_reason']===null && !$retained)
+                    achbotAttentionNavigationState($db,$ref,'navigation_unknown');
+                if ($separate) $id=\AchBot\Telegram\Conversation\acknowledgedMessage(sendMessage($body,$keys,'HTML',$actor),$actor);
+                else $id=\AchBot\Telegram\Conversation\replaceTransient($actor,$message,$body,$keys);
+                if (!$separate && $ref['purpose']==='attention' && ($id!==$message || (!$track && !$retained))) {
+                    // A lost ACK reopening the SAME view still belongs to
+                    // its projector. Other navigation remains retired.
+                    if ($id!==null || !$retained)
+                        achbotAttentionNavigationState($db,$ref,$id===null?'navigation_unknown':'navigation');
+                }
+                if ($id===null || (!$track && !$retained) || ($separate && $id===$message)) return;
+                achbotAttentionRecord($db,$payId,$actor,$id,$body,$keys,$updateId,$id!==$message);
+            });
         });
     });
 }
@@ -463,25 +507,59 @@ function achbotAttentionCallbackMutation(mysqli $db,string $method,array $payloa
         ($GLOBALS['achbotAttentionTargetContext']??null)===[$db,$actor,$message]) return $send();
     $ref=achbotAttentionTarget($db,$actor,$message);
     $staff=$actor===(int)($GLOBALS['admin']??0) || (int)($GLOBALS['userInfo']['isAdmin']??0)===1;
-    if (!$staff && (!$ref || $ref['purpose']!=='attention')) return $send();
-    return achbotAttentionWithTarget($db,$actor,$message,static function() use ($db,$method,$send,$actor,$message) {
-        $ref=achbotAttentionTarget($db,$actor,$message);
-        $updateId=achbotAttentionUpdateId();
-        if (!achbotAttentionFresh($ref,$updateId)) return null;
-        $tracked=$ref && $ref['purpose']==='attention' && $ref['retired_reason']===null;
-        if ($tracked) achbotPaymentEvidenceRequireAutocommit($db);
-        $reply=$send();
-        if (!$tracked) return $reply;
-        $outcome=$method==='deleteMessage'?\AchBot\Telegram\Response\deliveryOutcome($reply):
-            \AchBot\Telegram\Response\messageDeliveryOutcome($reply,(string)$actor,$message);
-        if ($method==='deleteMessage' && $outcome['result']==='acknowledged' && ($reply->result??null)!==true)
-            $outcome['result']='unknown';
-        if ($outcome['result']==='acknowledged')
-            achbotAttentionRetireNavigation($db,$ref,$updateId,'navigation');
-        elseif ($outcome['result']==='unknown')
-            achbotAttentionRetireNavigation($db,$ref,$updateId,'navigation_unknown');
-        elseif (($reason=\AchBot\Telegram\Response\editTargetFailure($reply))!==null)
-            achbotPayUxRetire($db,$ref,$reason==='followup_edit_target_missing'?'message_missing':'message_not_editable');
-        return $reply;
+    $mutate=static function() use ($db,$method,$send,$actor,$message) {
+        return achbotAttentionWithTarget($db,$actor,$message,static function() use ($db,$method,$send,$actor,$message) {
+            $ref=achbotAttentionTarget($db,$actor,$message);
+            if (!$ref || $ref['purpose']!=='attention') return $send();
+            $updateId=achbotAttentionUpdateId();
+            // More than one transport mutation within the same request is
+            // legitimate. A separately delivered replay is not.
+            $claimKey=spl_object_id($db).':'.$actor.':'.$message;
+            $sameRequest=($GLOBALS['achbotAttentionNavigationClaims'][$claimKey]??null)===($GLOBALS['update']??null) &&
+                (int)$ref['last_status_update_id']===$updateId && $updateId>0;
+            if (!$sameRequest) {
+                $ref=achbotAttentionClaim($db,$ref,(int)$ref['pay_row_id'],$actor,$message,$updateId,false);
+                if (!$ref) return null;
+                $GLOBALS['achbotAttentionNavigationClaims'][$claimKey]=$GLOBALS['update'];
+            }
+            $tracked=$ref['retired_reason']===null;
+            if ($tracked) {
+                achbotPaymentEvidenceRequireAutocommit($db);
+                // A process can die after applying the edit but before its
+                // ACK. Fence projection ownership before crossing the wire.
+                achbotAttentionNavigationState($db,$ref,'navigation_unknown');
+            }
+            $reply=$send();
+            $outcome=$method==='deleteMessage'?\AchBot\Telegram\Response\deliveryOutcome($reply):
+                \AchBot\Telegram\Response\messageDeliveryOutcome($reply,(string)$actor,$message);
+            if ($method==='deleteMessage' && $outcome['result']==='acknowledged' && ($reply->result??null)!==true)
+                $outcome['result']='unknown';
+            if ($tracked) {
+                if ($outcome['result']==='acknowledged')
+                    achbotAttentionNavigationState($db,$ref,'navigation');
+                elseif (($reason=\AchBot\Telegram\Response\editTargetFailure($reply))!==null)
+                    achbotAttentionNavigationState($db,$ref,$reason==='followup_edit_target_missing'?'message_missing':'message_not_editable');
+                elseif (in_array($outcome['result'],['rejected','local_failed'],true))
+                    achbotAttentionNavigationState($db,$ref,null);
+            } elseif ($ref['retired_reason']==='navigation_unknown' && $outcome['result']==='acknowledged') {
+                achbotAttentionNavigationState($db,$ref,'navigation');
+            }
+            return $reply;
+        });
+    };
+    if ($ref) return ($staff || $ref['purpose']==='attention')?$mutate():$send();
+    // An ACK may be in flight even if the recipient's staff role was just
+    // revoked. Re-read under the publication gate before an unknown target
+    // is edited. Nonstaff unrelated navigation releases that gate before
+    // transport, so ordinary customer messages are not serialized by it.
+    $untrackedCustomer=false;
+    $result=achbotAttentionWithPublication($db,$actor,static function() use ($db,$actor,$message,$staff,$mutate,&$untrackedCustomer) {
+        $current=achbotAttentionTarget($db,$actor,$message);
+        if (!$staff && (!$current || $current['purpose']!=='attention')) {
+            $untrackedCustomer=true;
+            return null;
+        }
+        return $mutate();
     });
+    return $untrackedCustomer?$send():$result;
 }

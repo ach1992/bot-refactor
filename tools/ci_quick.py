@@ -256,6 +256,8 @@ REQUIRED_CURRENT_CASES = {
         "referral_actual_funding_actor_common_audience",
     ),
     "wallet_first_manual": (
+        "attention_navigation_generation_replay_and_unknown_ack",
+        "attention_publication_interleave_and_evidence_send_replay",
         "bank_transfer_actual_issue_and_manual_approval",
         "actual_approver_owner_channel_reports_without_duplicate_money",
         "report_channel_malformed_financial_finality",

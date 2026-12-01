@@ -40,6 +40,26 @@ function sendMessage(...$args) {
         if (array_key_exists('response',$GLOBALS['spec'])) return json_decode(json_encode($GLOBALS['spec']['response']));
         if (!($GLOBALS['spec']['fail_send']??false)) return fixtureMessageAck($args[3],((int)$args[3]===9001 && str_contains($args[0],'AG2-'))?222:null);
     }
+    if (isset($GLOBALS['spec']['attention_send_mid'])) {
+        $mid=(int)$GLOBALS['spec']['attention_send_mid'];
+        if ($GLOBALS['spec']['attention_interleave']??false) {
+            $other=new mysqli('localhost','root','',$GLOBALS['argv'][3],0,$GLOBALS['argv'][2]);
+            $other->set_charset('utf8mb4');
+            $saved=$GLOBALS['update'];
+            $actor=(int)$args[3];
+            $GLOBALS['update']=(object)['update_id'=>$saved->update_id+1,'callback_query'=>(object)[
+                'data'=>'attentionInbox','from'=>(object)['id'=>$actor],
+                'message'=>(object)['message_id'=>$mid,'chat'=>(object)['id'=>$actor,'type'=>'private']]]];
+            try {
+                achbotAttentionCallbackMutation($other,'editMessageText',['chat_id'=>$actor,'message_id'=>$mid],
+                    static function() use ($actor,$mid) {
+                        $GLOBALS['review_sends'][]=['kind'=>'interleaved_edit','args'=>[$actor,$mid]];
+                        return fixtureMessageAck($actor,$mid);
+                    });
+            } finally {$GLOBALS['update']=$saved;$other->close();}
+        }
+        return ($GLOBALS['spec']['attention_send_unknown']??false)?null:fixtureMessageAck($args[3],$mid);
+    }
     return (object)['ok'=>!($GLOBALS['spec']['fail_send']??false),'result'=>(object)['message_id'=>333]];
 }
 function answerCallbackQuery(...$args) {$GLOBALS['review_alerts'][]=$args;}
@@ -55,6 +75,8 @@ function editKeys(...$args) {
 function editText(...$args) {
     $send=static function() use ($args) {
         $GLOBALS['review_sends'][]=['kind'=>'edit','args'=>$args];
+        if (array_key_exists('attention_edit_reply',$GLOBALS['spec']))
+            return json_decode(json_encode($GLOBALS['spec']['attention_edit_reply']));
         if ($GLOBALS['spec']['attention_ack']??false) return fixtureMessageAck($args[4],(int)$args[0]);
         return (object)['ok'=>true];
     };
@@ -98,6 +120,23 @@ function fixtureProjection(mysqli $db,int $id,bool $check): array {
         achbotPayUxSyncMessages($db,$id);
     }
     return ['status'=>$status,'sends'=>$GLOBALS['review_sends']];
+}
+function fixtureAttentionNavigation(mysqli $db,array $spec): array {
+    require_once dirname($GLOBALS['argv'][1]).'/AttentionMessages.php';
+    $actor=(int)$spec['actor'];$mid=(int)$spec['message_id'];
+    $GLOBALS['update']=(object)['update_id'=>(int)$spec['update_id'],'callback_query'=>(object)[
+        'data'=>'managePanel','from'=>(object)['id'=>$actor],
+        'message'=>(object)['message_id'=>$mid,'chat'=>(object)['id'=>$actor,'type'=>'private']]]];
+    $GLOBALS['userInfo']=achbotProviderRow($db,'SELECT * FROM users WHERE userid=?','i',[$actor]);
+    $GLOBALS['review_sends']=[];
+    $send=static function() use ($actor,$mid,$spec) {
+        $GLOBALS['review_sends'][]=['kind'=>'ordinary_navigation','args'=>[$actor,$mid]];
+        return array_key_exists('navigation_reply',$spec)?json_decode(json_encode($spec['navigation_reply'])):
+            fixtureMessageAck($actor,$mid);
+    };
+    for ($i=0;$i<(int)($spec['same_request_edits']??1);$i++)
+        achbotAttentionCallbackMutation($db,'editMessageText',['chat_id'=>$actor,'message_id'=>$mid],$send);
+    return ['sends'=>$GLOBALS['review_sends']];
 }
 function fixtureReview(mysqli $db,array $spec): array {
     $connection=$db;$admin=9001;$from_id=(int)($spec['actor']??9001);
@@ -148,6 +187,7 @@ try {
         })(),
         'outcome'=>achbotCheckoutReceiptOutcome($db,$id),
         'review'=>fixtureReview($db,$spec),
+        'attention_navigation'=>fixtureAttentionNavigation($db,$spec),
         'report'=>(static function() use ($db,$spec) {
             require_once dirname($GLOBALS['argv'][1]).'/FollowupOutbox.php';
             $GLOBALS['review_sends']=[];
@@ -441,6 +481,74 @@ def main():
                     assert not [e for e in result(mode,'project',pid)['sends'] if e['kind']=='editMessageText' and e['args']['message_id']==mids[9001]]
                     assert balance()==b+1000
                     case('attention_detail_multi_admin_unknown_ack_retry_navigation_'+method)
+                # Exercise real attention open/inbox routes plus the common
+                # transport mutation boundary. Interleave on a second SQL
+                # session while the first send exposes its new message.
+                pid=seed(mode+'-attention-generation')
+                result(mode,'issue',pid,method='bank_transfer')
+                submit(mode,pid,'bank_transfer','fixture-generation-photo')
+                other_pid=seed(mode+'-attention-generation-other')
+                result(mode,'issue',other_pid,method='bank_transfer')
+                submit(mode,other_pid,'bank_transfer','fixture-generation-other-photo')
+                actor=9001
+                mid=910000+pid
+                def open_case(source,update_id,case_id=pid,evidence=False,**kw):
+                    return result(mode,'review',case_id,actor=actor,
+                        callback=('attentionOpenCase_' if evidence else 'attentionCase_')+str(case_id),
+                        message_id=source,update_id=update_id,attention_ack=True,**kw)
+                def navigate(source,update_id,**kw):
+                    return result(mode,'attention_navigation',pid,actor=actor,
+                                  message_id=source,update_id=update_id,**kw)
+                assert len(open_case(mid,50001)['sends'])==1
+                result(mode,'review',pid,actor=actor,callback='attentionInbox',
+                       message_id=mid,update_id=50003,attention_ack=True)
+                assert len(navigate(mid,50005,same_request_edits=2)['sends'])==2
+                assert not navigate(mid,50005)['sends']
+                assert not open_case(mid,50004,case_id=other_pid)['sends']
+                assert sql(f"SELECT CONCAT(pay_row_id,':',last_status_update_id,':',retired_reason) FROM payment_message_refs WHERE chat_id={actor} AND message_id={mid}")==f'{pid}:50005:navigation'
+                # Fresh deliberate reopen remains usable. Unknown navigation
+                # consumes the update and fences the projector.
+                assert open_case(mid,50006,case_id=other_pid)['sends']
+                assert len(navigate(mid,50007,navigation_reply=None)['sends'])==1
+                assert not open_case(mid,50007,case_id=pid)['sends']
+                assert sql(f"SELECT CONCAT(pay_row_id,':',last_status_update_id,':',retired_reason) FROM payment_message_refs WHERE chat_id={actor} AND message_id={mid}")==f'{other_pid}:50007:navigation_unknown'
+                assert not [e for e in result(mode,'project',other_pid)['sends']
+                            if e['kind']=='editMessageText' and e['args']['message_id']==mid]
+                # A new epoch may restart the update sequence. A definite
+                # target loss is not an ordinary navigation tombstone.
+                sql(f"UPDATE payment_message_refs SET last_status_requested_at=DATE_SUB(NOW(6),INTERVAL 8 DAY),retired_reason='message_missing' WHERE chat_id={actor} AND message_id={mid}")
+                replacement=mid+1000000
+                reopened=open_case(mid,101,attention_edit_reply={'ok':False,'error_code':400,'description':'Bad Request: message to edit not found'},attention_send_mid=replacement,attention_interleave=True)
+                assert [e['kind'] for e in reopened['sends']]==['edit','message'],reopened
+                assert sql(f"SELECT CONCAT(last_status_update_id,':',retired_reason) FROM payment_message_refs WHERE chat_id={actor} AND message_id={mid}")=='101:message_missing'
+                assert sql(f"SELECT COUNT(*) FROM payment_message_refs WHERE chat_id={actor} AND message_id={replacement} AND purpose='attention' AND retired_reason IS NULL")=='1'
+                assert not open_case(mid,101,attention_send_mid=replacement+1)['sends']
+                case('attention_navigation_generation_replay_and_unknown_ack')
+                # An acknowledged separate send cannot be navigated before
+                # registration. A fresh action afterwards can retire it.
+                origin=920000+pid
+                first=930000+pid
+                second=940000+pid
+                third=950000+pid
+                opened=open_case(origin,51001,evidence=True,attention_send_mid=first,attention_interleave=True)
+                assert [e['kind'] for e in opened['sends']]==['message'],opened
+                assert sql(f"SELECT COUNT(*) FROM payment_message_refs WHERE chat_id={actor} AND message_id={first} AND pay_row_id={pid} AND purpose='attention' AND retired_reason IS NULL")=='1'
+                assert sql(f"SELECT CONCAT(purpose,':',last_status_update_id) FROM payment_message_refs WHERE chat_id={actor} AND message_id={origin}")=='staff:51001'
+                assert not open_case(origin,51001,evidence=True,attention_send_mid=second)['sends']
+                unknown=open_case(origin,51003,evidence=True,attention_send_mid=second,attention_send_unknown=True)
+                assert [e['kind'] for e in unknown['sends']]==['message'],unknown
+                assert not open_case(origin,51003,evidence=True,attention_send_mid=third)['sends']
+                assert sql(f"SELECT COUNT(*) FROM payment_message_refs WHERE chat_id={actor} AND message_id={second}")=='0'
+                assert open_case(origin,51005,evidence=True,attention_send_mid=third)['sends']
+                assert len(navigate(first,51006)['sends'])==1
+                assert sql(f"SELECT retired_reason FROM payment_message_refs WHERE chat_id={actor} AND message_id={first}")=='navigation'
+                before=balance()
+                assert result(mode,'approve',pid)['funding']=='wallet_only'
+                assert balance()==before+1000
+                changed=result(mode,'project',pid)['sends']
+                assert any(e['kind']=='editMessageText' and e['args']['message_id']==third for e in changed),changed
+                assert not [e for e in changed if e['kind']=='editMessageText' and e['args']['message_id']==first]
+                case('attention_publication_interleave_and_evidence_send_replay')
                 # Original admission commits without Telegram. Lost ACK never
                 # causes auto-resend, changes evidence, or gates money.
                 for method in ('bank_transfer','gift_card','manual_usdt','manual_trx'):
