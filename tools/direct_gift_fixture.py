@@ -289,8 +289,16 @@ def setup(work: Path, env: dict) -> Path:
     (stage/'legacy-set-user.php').write_text('<?php\n'+config[set_start:set_end])
     guard_start=bot.index('// ACHBOT_WEBHOOK_INGRESS_BEGIN')
     guard_end=bot.index('if (!achbotWebhookIngressAuthenticated())',guard_start)
-    ensure(guard_start<guard_end<bot.index("require_once 'config.php';") and
-           bot.index('check();')<bot.index('if (handleToggleCallbacks(') and
+    # The secret is verified in bot.php. The included config now owns
+    # actual socket-peer validation *before* DB bootstrap or request
+    # binding; the endpoint tests exercise this path on real HTTP.
+    verified=bot.index("define('ACHBOT_VERIFIED_WEBHOOK_ENTRYPOINT', true);")
+    config_include=bot.index("require_once 'config.php';")
+    peer_guard=config.index("if (defined('ACHBOT_VERIFIED_WEBHOOK_ENTRYPOINT')) check();")
+    ensure(guard_start<guard_end<verified<config_include<bot.index('if (handleToggleCallbacks(') and
+           "return;" in bot[guard_end:verified] and
+           config.index('Transport\\endpointSettings();')<peer_guard<
+               config.index('new mysqli(')<config.index('$update = defined(') and
            'handleToggleCallbacks($data, $chat_id, $message_id);' not in config,
            'Moderation can run before HTTP provenance/IP checks')
     (stage/'ingress-source.php').write_text('<?php\n'+bot[guard_start:guard_end])
@@ -313,8 +321,8 @@ def setup(work: Path, env: dict) -> Path:
            "defined('ACHBOT_VERIFIED_WEBHOOK_ENTRYPOINT')" in membership_section and
            "bot('getChatMember'" in membership_section,
            'Exemption still mutates during config.php bootstrap')
-    ensure(bot.index('check();')<bot.index('if (achbotHandleChannelExemption('),
-           'Exemption route precedes IP check')
+    ensure(config_include<bot.index('if (achbotHandleChannelExemption('),
+           'Exemption route precedes the guarded config include')
     (stage/'exemption-route.php').write_text(
         '<?php\n'+config[exemption_start:moderation_start])
     menu_start=bot.index("$paymentHomeMatch=[];")
