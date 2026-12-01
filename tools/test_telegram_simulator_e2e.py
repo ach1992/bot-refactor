@@ -8,6 +8,7 @@ production configuration, customer database or external webhook.
 from __future__ import annotations
 
 import argparse
+import base64
 import contextlib
 import html
 import json
@@ -187,6 +188,102 @@ def run_journey(base, actor, scenario, timeout):
     return matched
 
 
+
+def exercise_attention(base, sql, php_cmd, runtime, env, work, timeout):
+    """Seed two admitted originals through the real financial owner, then
+    drive actual staff decisions via secret-authenticated Telegram webhooks.
+    The fixture setup is not a claim that customer checkout is qualified.
+    """
+    photo = work / "receipt.png"
+    photo.write_bytes(base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jG1sAAAAASUVORK5CYII="))
+    sql("UPDATE setting SET value='{\"bankAccount\":\"fixture-bank\",\"holderName\":\"Fixture Holder\"}' WHERE type='PAYMENT_KEYS'")
+    script = r"""require 'config.php';
+require_once 'src/Finance/ManualReceipt.php';
+require_once 'src/Finance/ReceiptNotices.php';
+$r=\AchBot\Telegram\Transport\sendFileOnce($botToken,__DIR__,'sendPhoto',
+    ['chat_id'=>9910,'photo'=>new CURLFile($argv[1],'image/png','receipt.png')]);
+if (($r['ok']??false)!==true) throw new RuntimeException('fixture_photo_upload');
+$file=$r['result']['photo'][0]['file_id'];
+foreach (['approve','reject'] as $decision) {
+    $hash='sim-attention-'.$decision;
+    $q=achbotProviderStatement($connection,"INSERT INTO pays(hash_id,user_id,type,price,request_date,state)
+      VALUES (?,1001,'INCREASE_WALLET',1000,UNIX_TIMESTAMP()-1,'pending')",'s',[$hash]);
+    $pid=(int)$q->insert_id;$q->close();
+    $issue=achbotManualReceiptIssue($connection,$pid,1001,'bank_transfer',null);
+    if ($issue['status']!=='issued') throw new RuntimeException('fixture_invoice');
+    $pay=achbotProviderRow($connection,'SELECT * FROM pays WHERE id=?','i',[$pid]);
+    if (!achbotManualAdmitReceipt($connection,$pay,'bank_transfer',1001,$file,
+        'Fixture original receipt',inlineKeyboard([[['text'=>'approve','callback_data'=>achbotManualApprovalCallbackData($pay)]]])))
+        throw new RuntimeException('fixture_admission');
+}
+"""
+    proc = subprocess.run(php_cmd + ["-r", script, str(photo)], env=env,
+                          cwd=runtime, capture_output=True, timeout=20)
+    require(proc.returncode == 0, "attention_fixture_admission:" + proc.stderr.decode(errors="replace")[-1800:])
+    def wait_for(predicate, label):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            value = predicate()
+            if value and api(base, "getWebhookInfo")["pending_update_count"] == 0:
+                return value
+            time.sleep(.1)
+        raise AssertionError(label)
+    def state(actor):
+        return views(json_call(base, f"/sim/chat/{actor}"))
+    def keys(view):
+        return {b[2] for row in view.keys for b in row}
+    def click(actor, mid, action):
+        current = state(actor)[mid]
+        labels = [b[0] for row in current.keys for b in row if b[2] == action]
+        require(len(labels) == 1, "attention_missing_action:" + action)
+        json_call(base, "/sim/callback", {"user_id":actor,"chat_id":actor,
+                  "message_id":mid,"label":labels[0]})
+    checks = []
+    for decision in ("approve", "reject"):
+        h = "sim-attention-" + decision
+        pid = int(sql(f"SELECT id FROM pays WHERE hash_id='{h}'"))
+        mids = {}
+        for actor in (OWNER, 9002):
+            entry = api(base, "sendMessage", {"chat_id":actor,"text":"Fixture attention entry",
+                "reply_markup":{"inline_keyboard":[[{"text":"Review","callback_data":"attentionInbox"}]]}})
+            mid = entry["message_id"]
+            mids[actor] = mid
+            click(actor, mid, "attentionInbox")
+            wait_for(lambda: f"attentionCase_{pid}" in keys(state(actor)[mid]), "attention_inbox_missing")
+            click(actor, mid, f"attentionCase_{pid}")
+            wait_for(lambda: {"pa_"+h,"declineAction_"+h,f"attentionReceipt_{pid}"} <= keys(state(actor)[mid]),
+                     "attention_review_missing")
+        require(sql(f"SELECT COUNT(*) FROM payment_message_refs WHERE pay_row_id={pid} AND purpose='attention' AND retired_reason IS NULL") == "2",
+                "attention_exact_registry")
+        before = int(sql("SELECT wallet FROM users WHERE userid=1001"))
+        ledger = int(sql("SELECT COUNT(*) FROM wallet_entries"))
+        if decision == "approve":
+            click(9002, mids[9002], "pa_"+h)
+            expected = "paid"
+        else:
+            click(9002, mids[9002], "declineAction_"+h)
+            wait_for(lambda: sql("SELECT step FROM users WHERE userid=9002").startswith("declineActionReason_"), "attention_reason_editor")
+            json_call(base, "/sim/message", {"user_id":9002,"chat_id":9002,"text":"Fixture rejection reason"})
+            expected = "declined"
+        wait_for(lambda: sql(f"SELECT state FROM pays WHERE id={pid}") == expected, "attention_decision_not_committed")
+        for actor, mid in mids.items():
+            def converged():
+                view=state(actor).get(mid)
+                return view and not ({"pa_"+h,"declineAction_"+h} & keys(view)) and {"attentionInbox",f"attentionReceipt_{pid}"} <= keys(view)
+            wait_for(converged, "attention_original_card_not_converged")
+        delta = 1000 if decision == "approve" else 0
+        require(int(sql("SELECT wallet FROM users WHERE userid=1001")) == before + delta, "attention_wallet_delta")
+        require(int(sql("SELECT COUNT(*) FROM wallet_entries")) == ledger + bool(delta), "attention_ledger_once")
+        # The previous inbox message is not a different/new decision card.
+        click(OWNER,mids[OWNER],"attentionInbox")
+        wait_for(lambda: "managePanel" in keys(state(OWNER)[mids[OWNER]]), "attention_back_not_inbox")
+        require(sql(f"SELECT retired_reason FROM payment_message_refs WHERE chat_id={OWNER} AND message_id={mids[OWNER]}")=="navigation",
+                "attention_navigation_not_retired")
+        checks.append("actual_webhook_multi_admin_attention_"+decision)
+    return checks
+
+
 def exercise(args):
     with owned.owned_database() as (work, env):
         runtime = work / "runtime"
@@ -277,6 +374,7 @@ echo file_get_contents($url);"""
                                           env=env, cwd=runtime, capture_output=True, timeout=20, check=True)
                     require(proc.stdout == sample.read_bytes(), "file_download_byte_mismatch")
                     checks.append("real_php_multipart_getfile_download")
+                    checks.extend(exercise_attention(base,sql,php_cmd,runtime,env,work,args.timeout))
                     require(api(base, "getWebhookInfo")["pending_update_count"] == 0, "undelivered_updates")
                 except Exception:
                     # Logs contain only synthetic fixtures. Return bounded
