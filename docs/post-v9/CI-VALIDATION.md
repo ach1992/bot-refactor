@@ -83,6 +83,83 @@ supported by actual evidence and retain the original outcome. Review and
 validation bind an exact source identity; docs-only deltas do not change
 reviewed functional blobs.
 
+## Optional real Telegram functional acceptance
+
+The opt-in [Telethon driver](../../tools/telegram_e2e.py) tests text and
+keyboard behavior through real user messages and callbacks, not fabricated
+webhook updates. It complements the existing deterministic PHP/MariaDB
+fixtures; it does not run on a live merchant/provider, replace the
+ledger assertions or certify visual layout. Normal CI runs its offline
+driver regressions without Telethon, credentials or network calls.
+
+Use a dedicated, operator-owned, authorized test user and isolated bot
+with a fresh disposable canonical-schema database, synthetic providers,
+known actor roles and test plans, and no other concurrent chat activity.
+The official [Telegram bot testing guide](https://core.telegram.org/bots/features#testing-your-bot)
+describes a separate test bot in the main network and the isolated Test
+Network. The latter requires an authenticated test-network user and bot,
+plus verification of AChBot's environment-specific method/file transport.
+Do not point the runner at Chili, Hell or Vivan as a substitute for that
+isolated setup; any controlled installed acceptance is a distinct
+Owner-approved operation.
+
+Install the pinned test-only dependencies in an isolated Python 3.11+
+environment; no runtime ZIP or database migration changes:
+
+~~~sh
+python3 -m venv .test-results/telegram-e2e-venv
+.test-results/telegram-e2e-venv/bin/python -m pip install -r tools/telegram_e2e_requirements.txt
+.test-results/telegram-e2e-venv/bin/python tools/test_telegram_e2e.py
+python3 tools/telegram_e2e.py --validate-only tools/fixtures/telegram_e2e_admin_draft.json
+~~~
+
+The runner deliberately does not register or authenticate an account.
+The operator supplies an already authorized Telethon session and its app
+configuration through a private, operator-controlled local environment:
+`ACHBOT_E2E_SESSION` (absolute existing .session file outside checkout,
+0600), `ACHBOT_E2E_API_ID`, `ACHBOT_E2E_API_HASH`,
+`ACHBOT_E2E_ACTOR_ID`, `ACHBOT_E2E_BOT_ID`, and `ACHBOT_E2E_BOT` (the
+dedicated bot username). Do not paste credentials or session data into
+chat, put them in commands/history/CI artifacts, or commit them. Protect
+the containing directory and session sidecars; revoke the dedicated
+session when no longer needed. A Web/Desktop login is not itself a
+Telethon session.
+
+Once the independently authorized test instance and actor exist:
+
+~~~sh
+.test-results/telegram-e2e-venv/bin/python tools/telegram_e2e.py tools/fixtures/telegram_e2e_admin_draft.json
+.test-results/telegram-e2e-venv/bin/python tools/telegram_e2e.py tools/fixtures/telegram_e2e_customer_home.json
+~~~
+
+The first scenario requires a fresh operator draft fixture and tests
+navigation, title, save and resume without activation; the second
+requires a nonstaff, nonagent customer with ordinary onboarding
+completed. Use separate actor configurations. Start with a clean fixture
+for each replay; do not rerun a timed-out or partially applied journey
+until its actual bot/database state has been reconciled.
+
+Each scenario is an ordered JSON array of `action` (send/click),
+`value` (literal text or exact visible button label) and `expect`
+(contains/buttons, optional mode new/edit/either/callback).
+The driver pins actor and bot identity, distinguishes fresh replies
+from changes to the current message, checks expected text and buttons,
+and reports an uncertain transport acknowledgement separately from
+observed readback. It does not replay a failed action. Configure timeout
+and poll interval for the actual test environment; explicit Telegram
+rate-limit responses stop the journey rather than being hidden.
+Output is structured step/message identity and text digest, not raw
+chat, credentials or payment data.
+
+The committed scenarios are initial functional probes, not proof of
+the full campaign, commerce or reporting matrix. A successful runner
+result is only the Telegram expectation result; correlate with the
+existing source-owned database/ledger assertions, actual installed
+version, Native observations and role-specific state before accepting
+each business case. Extend only for real remaining scenarios, including
+media/receipt and multi-actor flows, once authenticated E2E is qualified.
+Keep deterministic recovery/interleaving tests in their existing owners.
+
 ## Package and operational boundary
 
 From the clean committed source at the intended release commit, choose a

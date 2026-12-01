@@ -28,3 +28,9 @@
 __pycache__/
 *.pyc
 /.test-results/
+
+# Private Telethon test-account sessions (keep outside the checkout)
+*.session
+*.session-journal
+*.session-wal
+*.session-shm

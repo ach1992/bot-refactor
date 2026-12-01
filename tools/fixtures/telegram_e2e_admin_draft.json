@@ -1,0 +1,123 @@
+[
+  {
+    "action": "send",
+    "value": "/start",
+    "expect": {
+      "mode": "new",
+      "buttons": [
+        "⚙️ مدیریت ربات"
+      ]
+    }
+  },
+  {
+    "action": "click",
+    "value": "⚙️ مدیریت ربات",
+    "expect": {
+      "buttons": [
+        "📈 فروش و بازاریابی"
+      ]
+    }
+  },
+  {
+    "action": "click",
+    "value": "📈 فروش و بازاریابی",
+    "expect": {
+      "buttons": [
+        "🎁 کمپین‌های فروش",
+        "📝 پیش‌نویس‌ها"
+      ]
+    }
+  },
+  {
+    "action": "click",
+    "value": "🎁 کمپین‌های فروش",
+    "expect": {
+      "contains": [
+        "کمپین‌های فروش"
+      ],
+      "buttons": [
+        "➕ افزودن"
+      ]
+    }
+  },
+  {
+    "action": "click",
+    "value": "➕ افزودن",
+    "expect": {
+      "contains": [
+        "پیش‌نویس — هنوز اعمال نشده"
+      ],
+      "buttons": [
+        "📝 نام و نمایش",
+        "💾 ذخیره پیش‌نویس"
+      ]
+    }
+  },
+  {
+    "action": "click",
+    "value": "📝 نام و نمایش",
+    "expect": {
+      "buttons": [
+        "نام:",
+        "↩️ نمای کلی"
+      ]
+    }
+  },
+  {
+    "action": "click",
+    "value": "نام:",
+    "expect": {
+      "contains": [
+        "متن را وارد کنید."
+      ]
+    }
+  },
+  {
+    "action": "send",
+    "value": "ACCEPT-E2E-DRAFT",
+    "expect": {
+      "mode": "new",
+      "buttons": [
+        "نام: ACCEPT-E2E-DRAFT",
+        "↩️ نمای کلی"
+      ]
+    }
+  },
+  {
+    "action": "click",
+    "value": "↩️ نمای کلی",
+    "expect": {
+      "contains": [
+        "ACCEPT-E2E-DRAFT"
+      ],
+      "buttons": [
+        "💾 ذخیره پیش‌نویس"
+      ]
+    }
+  },
+  {
+    "action": "click",
+    "value": "💾 ذخیره پیش‌نویس",
+    "expect": {
+      "contains": [
+        "پیش‌نویس ذخیره شد"
+      ],
+      "buttons": [
+        "🎁 کمپین‌های فروش · ACCEPT-E2E-DRAFT"
+      ]
+    }
+  },
+  {
+    "action": "click",
+    "value": "🎁 کمپین‌های فروش · ACCEPT-E2E-DRAFT",
+    "expect": {
+      "contains": [
+        "ACCEPT-E2E-DRAFT",
+        "پیش‌نویس — هنوز اعمال نشده"
+      ],
+      "buttons": [
+        "💾 ذخیره پیش‌نویس"
+      ]
+    }
+  }
+]
