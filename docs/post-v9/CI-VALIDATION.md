@@ -163,7 +163,8 @@ Keep deterministic recovery/interleaving tests in their existing owners.
 ## Optional stateful Telegram simulator acceptance
 
 Use [tgfake v1.6.0](https://github.com/EvilFreelancer/tgfake/tree/v1.6.0)
-as the primary offline interaction backend. It preserves chat/message state,
+as the current primary offline interaction backend. Complementary tool selection
+remains provisional pending their acceptance and measured benefit. It preserves chat/message state,
 supports real HTTP Bot API calls and webhook delivery with a secret, file
 bytes, exact-label callbacks, and targeted response faults, including a
 disconnect after the effect has been applied. No phone number, Telegram
@@ -187,7 +188,11 @@ actual `bot.php`, `config.php`, Telegram transport and database state;
 the same JSON journey definitions are shared with Telethon. The initial
 qualification covers customer navigation (two steps), admin draft save/
 resume (eleven steps), actual ingress and webhook configuration, financial
-state invariants, multipart upload and byte-exact file retrieval. Processes
+state invariants, multipart upload and byte-exact file retrieval. The expanded
+qualification also exercises two independent administrator identities, exact
+original operation-detail messages, manual approval/rejection and ledger
+invariants through authenticated webhooks. These are seeded receipt journeys,
+not full customer checkout acceptance. Processes
 and disposable fixtures are cleaned up after the run. No real customer,
 provider, merchant, Telegram identity or production configuration belongs
 in this environment. Keep the simulator control API private.
@@ -200,16 +205,40 @@ substitute generic success for missing API behavior. Use the simulator to
 extend functional journeys, and keep real-network/installed acceptance
 and existing deterministic ledger, concurrency and recovery tests separate.
 
-Alternatives evaluated against published source: [Simula v0.1.2](https://github.com/laraXgram/Simula/tree/v0.1.2)
-is a visual/stateful candidate but its pin handlers operate on non-private
-chats in that release; private-chat pin behavior is not qualified.
-[telegym v0.11.0](https://github.com/kolomiichenko/telegym/tree/v0.11.0)
-is a candidate for separate k6 load testing; generic method responses do
-not establish equivalent stateful effects.
-[tg-mock v0.2.2](https://github.com/watzon/tg-mock/tree/v0.2.2)
-is suited to generated responses and API contracts rather than primary
-stateful journeys. Do not install additional simulators without a concrete
-coverage need. Only tgfake has been exercised with this harness.
+### Complementary tools and evidence boundary
+
+Pinned source and release comparison (2026-12-01):
+
+| Tool | Verified source behavior | Practical qualification and role |
+| --- | --- | --- |
+| [tgfake v1.6.0](https://github.com/EvilFreelancer/tgfake/tree/v1.6.0) (89fc22be) | Explicit stateful method handlers; unsupported methods rejected; secret-authenticated webhooks, media/file bytes, targeted response faults including after-apply disconnect. No pin/unpin. | AChBot 19/19 at c5b6b03f. Primary functional backend; targeted after-apply fault still needs an end-to-end AChBot test. |
+| [Simula v0.1.2](https://github.com/laraXgram/Simula/tree/v0.1.2) (19627df4; pre-release) | Rust API, SQLite state, React client, secret header delivery and retry; pin handlers update non-private chat state. No deterministic after-apply fault mechanism established. | Publisher binary smoke: two private users, send/edit/delete, edit after delete and unknown method rejected; valid private pin rejected (400). Candidate for complementary browser and group-chat testing, not a replacement for tgfake. |
+| [telegym v0.11.0](https://github.com/kolomiichenko/telegym/tree/v0.11.0) (25a2a1b7) | Stateful explicit handlers and secret webhooks; k6, metrics, configurable rate limits/latency and random faults. [Generic dispatcher](https://github.com/kolomiichenko/telegym/blob/v0.11.0/pkg/mock/dispatcher.go) returns generic successes without store mutations. | Publisher binary smoke: nonexistent pin and unknown method return success; nonexistent forward returns a fabricated message ID absent from the message store. Use only qualified explicit methods for load tests if a workload justifies it. |
+| [telegram-sandbox](https://github.com/Cookiebot-Team/telegram-sandbox/tree/a405a6867b9ab43d7b0b70ea24602a388827be28) | Its webhook registration returns success but intentionally does not deliver webhooks; polling-only. | Source only; incompatible with current AChBot webhook acceptance without adaptation. |
+| [tg-mock v0.2.2](https://github.com/watzon/tg-mock/tree/v0.2.2) | Generated API responses and contracts. | Source only; no demonstrated advantage for these stateful journeys. |
+
+The published Simula and telegym archives were SHA256-verified. Both
+smokes used fresh loopback-only processes, synthetic users and disposable
+state; neither establishes complete AChBot acceptance. Raw smoke results
+are retained in the dedicated simulator guest at
+`/home/achbot-sim/runtime/comparison/{simula,telegym}-smoke.json`.
+The canonical execution state and run identities are in
+[#252 continuation](https://github.com/ach1992/bot-refactor/issues/252#issuecomment-7267806084).
+No additional normal-CI dependencies, runtime frameworks or duplicate
+journey suites are required. Browser fidelity, comparative load/resource
+benchmarks, complete method/side-effect coverage and additional fault
+recovery remain open. Pin/unpin in actual private chats still requires
+separate genuine Telegram acceptance or deterministic focused coverage.
+
+Distinguish the [official dedicated Test Network](https://core.telegram.org/bots/features#dedicated-test-environment)
+(real Telegram test infrastructure, separate account/bot, test endpoint)
+from the [official Local Bot API Server](https://core.telegram.org/bots/api#using-a-local-bot-api-server)
+(real Telegram transport, not an offline simulator). Local Bot API
+absolute file paths are not qualified by the current AChBot transport.
+Telethon/real-client acceptance requires an independently authorized
+test identity. Neither it nor a personal Telegram account is a
+prerequisite for offline functional testing. Keep real Telegram,
+installed Chili, simulator and R3 Native evidence separate.
 
 ## Package and operational boundary
 
