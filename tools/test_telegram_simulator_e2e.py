@@ -238,7 +238,7 @@ foreach (['approve','reject'] as $decision) {
         labels = [b[0] for row in current.keys for b in row if b[2] == action]
         require(len(labels) == 1, "attention_missing_action:" + action)
         json_call(base, "/sim/callback", {"user_id":actor,"chat_id":actor,
-                  "message_id":mid,"label":labels[0]})
+                  "message_id":mid,"data":action})
     checks = []
     for decision in ("approve", "reject"):
         h = "sim-attention-" + decision
