@@ -965,18 +965,11 @@ def main():
         assert sql(f"SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id={job}")=='0'
         assert sql(f"SELECT COUNT(*) FROM bc_messages WHERE broadcast_id={job}")=='0'
         assert report()['unique_entry']==1 and report()['conversion']['admitted']==1
-        time.sleep(max(0,now+61-time.time()))
-        assert run('settle_fixture',actor=uid,pay=pid)['events'][0][1]['funding']=='funded'
-        r=report()['conversion'];assert (r['admitted'],r['funded'],r['paid'],r['net'],r['unknown'])==(1,1,price,price,0),r
-        rr=run('discount_refund_fixture',operation=op)['events'][0][1]
-        assert rr['status']=='refunded',rr
-        r=report()['conversion'];assert (r['paid'],r['refunded'],r['net'],r['unknown'])==(price,price,0,0),r
-        assert run('settle_fixture',actor=uid,pay=pid)['events'][0][1]['funding']=='funded'
-        assert report()['conversion']==r
-        _,pid,h,_=draft(uid)
-        assert fund(h,uid)[1]['status']=='funded'
-        assert report()['conversion']==r
-        cases.append('ad_ack_actor_replay_expiry_first_admission_deep_cleanup_late_funding_refund')
+        # Keep the actual 60-second attribution window and original admitted
+        # operation intact. Exercise independent admin routes while it elapses,
+        # then settle the original receipt after the real deadline.
+        late_funding_at=now+61
+
 
         # Telegram adapter: actual buttons, persisted config and stale revisions.
         sql(f"INSERT INTO send_list(type,title,text,text_html,state,target_group,delivery_purpose) VALUES ('text','Automated draft','fixture','fixture',0,'seg_{seg}','marketing')")
@@ -1267,6 +1260,21 @@ def main():
         bad=auto(callback=f'broadcastPreview_{a}',send_results=[None])
         assert not any(e[0]=='ad_reply' for e in bad['events']) and not any(x.startswith('yesSend2All') for x in buttons(bad)),bad
         cases.append('actual_interleaved_same_actor_preview_approval_replies_exact_content')
+        # Finish the original advertising journey after the actual window.
+        time.sleep(max(0,late_funding_at-time.time()))
+        assert time.time()>=late_funding_at
+        assert run('settle_fixture',actor=uid,pay=pid)['events'][0][1]['funding']=='funded'
+        r=report()['conversion'];assert (r['admitted'],r['funded'],r['paid'],r['net'],r['unknown'])==(1,1,price,price,0),r
+        rr=run('discount_refund_fixture',operation=op)['events'][0][1]
+        assert rr['status']=='refunded',rr
+        r=report()['conversion'];assert (r['paid'],r['refunded'],r['net'],r['unknown'])==(price,price,0,0),r
+        assert run('settle_fixture',actor=uid,pay=pid)['events'][0][1]['funding']=='funded'
+        assert report()['conversion']==r
+        _,pid,h,_=draft(uid)
+        assert fund(h,uid)[1]['status']=='funded'
+        assert report()['conversion']==r
+        cases.append('ad_ack_actor_replay_expiry_first_admission_deep_cleanup_late_funding_refund')
+
         # Retain both the creation identity and an explicit discarded
         # revision. Include a previously incomplete legacy draft.
         sql("INSERT INTO send_list(type,title,text,state,target_group) VALUES ('draft','Old incomplete','',0,'all')")

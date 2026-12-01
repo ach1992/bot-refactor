@@ -21,9 +21,25 @@ import package_current
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# Expensive cases go first to minimize the tail of a finite parallel pool.
-# Each native suite asserts against current PHP source using its own fixtures.
+# Schedule long-running suites first (observed current CI runtimes), then the
+# remaining suites. This is a priority order, not a dependency or selection
+# rule: every suite still runs on its own disposable fixtures.
 NATIVE_TESTS = (
+    ("wallet_first_service_execution", "test_wallet_first_service_execution.py"),
+    ("current_customer_routes", "test_current_customer_routes.py"),
+    ("current_promotion_commerce", "test_current_promotion_commerce.py"),
+    ("delete_reconfirmation", "test_post_v9_delete_recovery.py"),
+    ("wallet_first_manual", "test_wallet_first_manual.py"),
+    ("current_referral_settings", "test_current_referral_settings.py"),
+    ("broadcast_delivery", "test_post_v9_broadcast_delivery.py"),
+    ("payment_ux", "test_post_v9_payment_ux_lifecycle.py"),
+    ("current_wallet_promotions", "test_current_wallet_promotions.py"),
+    ("gateway_rules", "test_post_v9_gateway_rules.py"),
+    ("manual_checkout_conversation", "test_manual_checkout_conversation.py"),
+    ("wallet_first_hosted", "test_wallet_first_hosted.py"),
+    ("current_sales_discount", "test_current_sales_discount.py"),
+    ("pasarguard_http", "test_post_v9_pasarguard_client.py"),
+
     ("wallet_first_ledger", "test_wallet_first_ledger.py"),
     ("wallet_first_credit", "test_wallet_first_credit.py"),
     ("wallet_first_funding", "test_wallet_first_funding.py"),
@@ -33,32 +49,19 @@ NATIVE_TESTS = (
     ("current_storage_integrity", "test_current_storage_integrity.py"),
     ("current_automatic_backup", "test_current_automatic_backup.py"),
     ("current_payment_readiness", "test_post_v9_payment_readiness.py"),
-    ("current_sales_discount", "test_current_sales_discount.py"),
-    ("current_promotion_commerce", "test_current_promotion_commerce.py"),
-    ("current_wallet_promotions", "test_current_wallet_promotions.py"),
     ("current_audience_promotions", "test_current_audience_promotions.py"),
-    ("current_customer_routes", "test_current_customer_routes.py"),
     ("current_support", "test_current_support.py"),
-    ("current_referral_settings", "test_current_referral_settings.py"),
     ("current_subscription_actions", "test_current_subscription_actions.py"),
-    ("manual_checkout_conversation", "test_manual_checkout_conversation.py"),
-    ("wallet_first_hosted", "test_wallet_first_hosted.py"),
-    ("wallet_first_manual", "test_wallet_first_manual.py"),
-    ("wallet_first_service_execution", "test_wallet_first_service_execution.py"),
     # PASS characterizes the current unsafe remote ordering; not acceptance.
     ("native_write_counterexample", "test_wallet_first_native_write_fence.py"),
     ("native_import_name_reuse", "test_post_v9_import_name_reuse.py"),
     ("native_import_alias_duplicate", "test_post_v9_import_alias_duplicate.py"),
-    ("delete_reconfirmation", "test_post_v9_delete_recovery.py"),
     ("operational_report_fanout", "test_operational_report_fanout.py"),
     ("operational_report_outbox", "test_operational_report_outbox.py"),
     ("direct_gift_native", "test_post_v9_direct_gift_native.py"),
     ("scheduled_gift_native", "test_post_v9_scheduled_gift_native.py"),
-    ("gateway_rules", "test_post_v9_gateway_rules.py"),
     ("indexed_payment_locks", "test_post_v9_payment_lock_scope.py"),
-    ("pasarguard_http", "test_post_v9_pasarguard_client.py"),
     ("admin_wallet", "test_post_v9_admin_wallet.py"),
-    ("payment_ux", "test_post_v9_payment_ux_lifecycle.py"),
     ("nonpaid_trial_bulk", "test_post_v9_nonpaid_routes.py"),
     ("subscription_status_copy", "test_post_v9_subscription_status_detail.py"),
     ("management_menu_context", "test_unified_management_menus.py"),
@@ -67,7 +70,6 @@ NATIVE_TESTS = (
     ("agency_current", "test_post_v9_agency.py"),
     ("api_staff_permissions", "test_post_v9_api_staff_digest.py"),
     ("browser_feedback", "test_post_v9_browser_feedback.py"),
-    ("broadcast_delivery", "test_post_v9_broadcast_delivery.py"),
     ("broadcast_history_cleanup", "test_broadcast_history_cleanup.py"),
     ("broadcast_automation", "test_broadcast_automation.py"),
 )
