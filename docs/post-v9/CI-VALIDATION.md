@@ -157,8 +157,59 @@ result is only the Telegram expectation result; correlate with the
 existing source-owned database/ledger assertions, actual installed
 version, Native observations and role-specific state before accepting
 each business case. Extend only for real remaining scenarios, including
-media/receipt and multi-actor flows, once authenticated E2E is qualified.
+media/receipt and multi-actor flows; they can first be qualified in the isolated simulator.
 Keep deterministic recovery/interleaving tests in their existing owners.
+
+## Optional stateful Telegram simulator acceptance
+
+Use [tgfake v1.6.0](https://github.com/EvilFreelancer/tgfake/tree/v1.6.0)
+as the primary offline interaction backend. It preserves chat/message state,
+supports real HTTP Bot API calls and webhook delivery with a secret, file
+bytes, exact-label callbacks, and targeted response faults, including a
+disconnect after the effect has been applied. No phone number, Telegram
+account, BotFather token or real Telegram network is needed.
+
+Obtain the versioned Linux binary from its publisher and verify the
+archive against the release checksums. The evaluated linux-amd64 archive
+SHA256 is `edb40e4e3a23119d5c46c0716da4ebf3befc1a128ec8bbaf86929943e82767d7`.
+Use an owned isolated environment with PHP 8.5, its required extensions,
+Python 3 and the MariaDB fixture toolchain. The simulator is not shipped
+in the bot runtime ZIP and is not a mandatory normal-CI dependency.
+
+```sh
+python3 tools/test_telegram_simulator_e2e.py --run-disposable --simulator-binary /path/to/tgfake
+```
+
+The harness creates fresh socket-only canonical-schema databases and an
+ephemeral runtime with synthetic configuration. Both HTTP listeners bind
+to loopback. It registers a secret-authenticated webhook and exercises
+actual `bot.php`, `config.php`, Telegram transport and database state;
+the same JSON journey definitions are shared with Telethon. The initial
+qualification covers customer navigation (two steps), admin draft save/
+resume (eleven steps), actual ingress and webhook configuration, financial
+state invariants, multipart upload and byte-exact file retrieval. Processes
+and disposable fixtures are cleaned up after the run. No real customer,
+provider, merchant, Telegram identity or production configuration belongs
+in this environment. Keep the simulator control API private.
+
+The simulator does not prove Telegram's actual rendering, HTML parser,
+rate limits, network delivery, client semantics or provider behavior.
+At v1.6.0 it does not implement `pinChatMessage`/`unpinChatMessage`;
+preserve the existing deterministic broadcast regressions and do not
+substitute generic success for missing API behavior. Use the simulator to
+extend functional journeys, and keep real-network/installed acceptance
+and existing deterministic ledger, concurrency and recovery tests separate.
+
+Alternatives evaluated against published source: [Simula v0.1.2](https://github.com/laraXgram/Simula/tree/v0.1.2)
+is a visual/stateful candidate but its pin handlers operate on non-private
+chats in that release; private-chat pin behavior is not qualified.
+[telegym v0.11.0](https://github.com/kolomiichenko/telegym/tree/v0.11.0)
+is a candidate for separate k6 load testing; generic method responses do
+not establish equivalent stateful effects.
+[tg-mock v0.2.2](https://github.com/watzon/tg-mock/tree/v0.2.2)
+is suited to generated responses and API contracts rather than primary
+stateful journeys. Do not install additional simulators without a concrete
+coverage need. Only tgfake has been exercised with this harness.
 
 ## Package and operational boundary
 

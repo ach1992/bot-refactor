@@ -78,6 +78,41 @@ The placeholder is not usable. AChBot requires 16–256 ASCII letters, digits, `
 
 Only primary `$admin` belongs in private staff configuration; use the administrator list for other staff. Use the gateway/channel UI for destinations, credentials and rates. `$joinLink` is an optional private-channel join fallback; do not leave the example's fake link as a configured destination. Private `$inviteReward` is ignored: configure invitation gifts after Wallet in gateway/channel settings; unset/invalid/zero disables future gifts.
 
+### Optional Telegram transport routing
+
+No change is required for ordinary Telegram installations. The optional
+private `$achbotTelegramTransport` array in `baseInfo.php` controls the
+Bot API origin (methods, multipart uploads and relative file downloads),
+the Telegram test-network path, and the trusted webhook source addresses.
+
+For example, **only in an isolated simulator installation** using synthetic
+bot identities and its own database:
+
+```php
+$achbotTelegramTransport = [
+    'api_base_url' => 'http://127.0.0.1:18790',
+    'test_network' => false,
+    'webhook_source_cidrs' => ['127.0.0.1/32'],
+];
+```
+
+Omitting these settings preserves the existing official API origin and
+Telegram source ranges. An explicit source list replaces, rather than
+extends, the default ranges. Use the actual trusted sender address or CIDR
+(IPv4 or IPv6); the application does not trust caller-supplied forwarding
+headers. The per-installation webhook secret remains mandatory. Malformed
+configuration fails before database initialization; it never silently
+falls back to the production endpoint. Configure only a trusted API server:
+it receives the bot token and message payloads. Use HTTPS for remote
+connections, and isolate synthetic simulator endpoints from real bots.
+
+`test_network: true` inserts the test-network path segment in method and
+file URLs. URL construction is regression-tested; authenticated real
+Telegram Test Network acceptance is separate. The current file contract
+uses relative downloadable file paths; an absolute filesystem path from
+Telegram's local-server `--local` mode has not been qualified. Do not
+interpret configurable routing as a completed Local Bot API Server migration.
+
 ## 5. Register the webhook and configure the bot
 
 Using a trusted private Bot API client, call Telegram [`setWebhook`](https://core.telegram.org/bots/api#setwebhook) for this exact bot:
@@ -87,7 +122,7 @@ Using a trusted private Bot API client, call Telegram [`setWebhook`](https://cor
 | `url` | `https://YOUR_HOST/YOUR_BOT_DIRECTORY/bot.php` |
 | `secret_token` | Exactly the private `$telegramWebhookSecret` value |
 
-Telegram sends HTTPS POST updates with `X-Telegram-Bot-Api-Secret-Token`. AChBot checks that header before database initialization. Keep the HTTP header intact through any proxy and preserve the actual Telegram source IP for the existing ingress allowlist; do not disable authentication/IP checks to make a proxy work. Ensure delivery includes `message` and `callback_query` updates. Do not casually drop pending updates or share this bot token with another running deployment.
+Telegram sends HTTPS POST updates with `X-Telegram-Bot-Api-Secret-Token`. AChBot checks that header before database initialization. Keep the HTTP header intact through any proxy and preserve the actual trusted sender IP for the configured ingress allowlist (Telegram's existing ranges by default); do not disable authentication/IP checks to make a proxy work. Ensure delivery includes `message` and `callback_query` updates. Do not casually drop pending updates or share this bot token with another running deployment.
 
 Expected: `setWebhook` succeeds; private `getWebhookInfo` reports the exact intended URL and no continuing delivery error; Owner sends `/start` and receives the ordinary menu. A browser GET or a request without the secret should return 403, not a setup page. If delivery fails, inspect the actual web PHP handler, file provenance and private logs using [installation diagnostics](INSTALL-DIAGNOSTICS.md). Never post token-bearing API URLs or secrets in an Issue.
 
