@@ -644,6 +644,7 @@ return [
         'promotions.report_inline' => 'شرط اختصاصی',
         'promotions.report_filter' => '🎯 فیلتر گزارش',
         'promotions.report_reset' => 'همه سفارش‌ها',
+        'promotions.report_clear_filters' => 'حذف فیلترها',
         'promotions.input_report_filter' => 'فیلترها را با فاصله بنویسید. نمونه: last=30 route=standard server=2 plan=7 audience=3 . هر فیلتر اختیاری است؛ last تعداد روز از زمان رزرو سفارش است. route یکی از standard/custom/renew/volume/day/auto_renew است. audience شناسه گروه یا unknown (نامشخص)، unsegmented (بدون گروه)، inline (شرط اختصاصی)، all، user، agents، non_agents، buyers، non_buyers، has_active_order یا no_active_order است. all به‌تنهایی یعنی همه.',
         'promotions.report_filter_active' => ['text'=>'فیلترهای گزارش: {filter} (سهمیه و محدودیت هر کاربر مربوط به کل قانون هستند.)','parameters'=>['filter']],
 

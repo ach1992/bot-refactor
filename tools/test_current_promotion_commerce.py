@@ -525,7 +525,13 @@ def main():
             target=next((b for b in buttons(r) if b.startswith('promoRF_') and b.endswith('_'+tail)),None)
             assert target,(tail,r)
             return admin(callback=target)
+        def report_reset_labels(r):
+            return [b['text'] for e in r['events'] if e[0] in ('send','edit') and e[2]
+                    for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row
+                    if b.get('callback_data','').startswith('promoRF_') and b['callback_data'].endswith('_reset')]
         rv=admin(callback=f'promoReport_{rid}')
+        assert not report_reset_labels(rv),rv
+        assert 'همه سفارش‌ها' in rv['events'][-1][1],rv
         rv=report_click(rv,'filters')
         stale=next(b for b in buttons(rv) if b.endswith('_field_route'))
         rv=report_click(rv,'field_route');rv=report_click(rv,'pick_standard')
@@ -534,6 +540,7 @@ def main():
         rv=report_click(rv,'field_time');rv=report_click(rv,'days_7')
         rv=report_click(rv,'result')
         assert 'سفارش تأمین‌وجه‌شده: 1' in rv['events'][-1][1],rv
+        assert report_reset_labels(rv)==['حذف فیلترها'],rv
         nav=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))
         assert nav['draft']['filter']['route']=='standard' and nav['draft']['filter']['server']==2 and nav['draft']['filter']['plan']==7,nav
         admin(callback=stale)
@@ -554,6 +561,7 @@ def main():
         assert json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['draft']['filter']==original_filter
         rv=report_click(rv,'reset')
         assert json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['draft']['filter']==[]
+        assert not report_reset_labels(rv) and 'همه سفارش‌ها' in rv['events'][-1][1],rv
         cases.append('campaign_actual_report_filters')
         # Original no-effect resolution restores both rule allocations once.
         rr=run('discount_refund_fixture',operation=op)['events'][0][1]
