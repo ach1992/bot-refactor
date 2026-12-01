@@ -5,6 +5,7 @@ Executes the actual current post-V9 PHP route; fake Telegram functions and
 local PHP/MariaDB worker processes only. No live account, payment, or provider.
 """
 from __future__ import annotations
+from catalog_fixture import message as catalog_message
 import argparse
 import json
 import subprocess
@@ -288,7 +289,7 @@ def main():
         before=balance(work,env)
         out=execute(work,env,data='increaseUserWallet')
         assert step(work,env)=='none' and balance(work,env)==before
-        assert any('آماده نیست' in m for m in messages(out))
+        assert any(catalog_message('wallet.admin_wallet.admin_wallet_report_result.message.7f5443f0df').strip() in m for m in messages(out))
         cases.append('missing_005_fails_closed_at_ui')
 
         move_to_reason(work,env,'credit',300)
@@ -398,7 +399,7 @@ def main():
         move_to_reason(work,env,'debit',50351)
         out=execute(work,env,text='routine debit',update_id=702)
         assert_state(work,env,50350,1)
-        assert any('تأیید' in m and 'هنوز مبلغی اعمال نشده' in m for m in messages(out))
+        assert any('تأیید' in m and catalog_message('wallet.admin_wallet.admin_wallet_report_result.text.bacd083a7f').strip() in m for m in messages(out))
         assert step(work,env).startswith('achbotWalletDebt:1001:50351:50350:')
         cases.append('routine_debit_cannot_create_debt')
 
@@ -589,7 +590,7 @@ def main():
         setstep(work,env,9001,'increaseUserWallet')
         selection=execute(work,env,text='1001',update_id=760)
         assert step(work,env,9001)=='none'
-        assert any('چند رکورد' in m for m in messages(selection))
+        assert any(catalog_message('wallet.admin_wallet.admin_wallet_report_result.message.840dca2362').strip() in m for m in messages(selection))
         cases.append('duplicate_target_refused_at_selection')
 
         move_to_reason(work,env,'credit',10)

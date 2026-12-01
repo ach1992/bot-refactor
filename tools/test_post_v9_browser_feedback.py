@@ -208,13 +208,13 @@ def exercise():
                             "YOUR_BOT_NAME", "CHANGE_ME"):
             _, content = page("پیگیری سفارش", bot=placeholder)
             assert 'href=' not in content, placeholder
-            assert "از داخل ربات" in content, placeholder
+            assert catalog_message('gateway.payment_page.browser_text.911c66993a').strip() in content, placeholder
         cases.append("documented_and_known_unconfigured_bot_placeholders_blocked")
 
         for invalid in ("x", "ACh!bot", "ab/evil", "aaa?redirect=x", ""):
             _, content = page("منتظر نتیجه بمانید.", bot=invalid)
             assert 'href=' not in content, invalid
-            assert "از داخل ربات" in content
+            assert catalog_message('gateway.payment_page.browser_text.911c66993a').strip() in content
         cases.append("invalid_or_missing_bot_username_has_safe_no_dead_link")
 
         _, content = page("در حال پردازش؛ لطفاً منتظر بمانید.")

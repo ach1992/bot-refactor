@@ -766,7 +766,7 @@ def main():
         rows=json.loads(events[0][2])['inline_keyboard']
         i=next(i for i,row in enumerate(rows) if row[0]['callback_data']==old_cap['callback_data'])
         assert rows[i+1]==[toggle],rows
-        assert 'سقف مبلغ برای همه' in events[0][1],events
+        assert catalog_message('payment_settings.gateway_rule_admin.mode_cap_summary').strip() in events[0][1],events
         before=state()
         for who,invalid in ((1001,None),(9001,'token'),(9001,'group'),(9001,'chat')):
             act(toggle['callback_data'],who=who,invalid=invalid)
@@ -774,7 +774,7 @@ def main():
         events,_=act(toggle['callback_data'])
         assert state()['gatewayAmountMode']=={'bank_transfer':'fallback'}
         assert state()['gatewayMaxAmountToman']==before['gatewayMaxAmountToman']
-        assert any(e[0]=='edit' and 'کاربران واجد شرایط بدون سقف' in e[1] for e in events)
+        assert any(e[0]=='edit' and catalog_message('payment_settings.gateway_rule_admin.mode_fallback_summary').strip() in e[1] for e in events)
         assert cap_button('bank_transfer')['text']=='💰 دسترسی جایگزین تا — 500,000 تومان'
         assert cap_button('bank_transfer','b')['text']=='🔀 حالت مبلغ — دسترسی جایگزین'
         assert cap_button('bank_transfer','u')['text']==catalog_message('payment_settings.gateway_rule_admin.fallback_clear')
@@ -794,7 +794,7 @@ def main():
         events,_=act('gr|s|'+str(nonce))
         assert state()['gatewayMaxAmountToman']['bank_transfer']==600000
         assert state()['gatewayAmountMode']=={'bank_transfer':'fallback'}
-        assert any(e[0]=='edit' and 'مبلغ دسترسی جایگزین ذخیره شد' in e[1] for e in events)
+        assert any(e[0]=='edit' and catalog_message('payment_settings.gateway_rule_admin.fallback_saved').strip() in e[1] for e in events)
         cases.append('operator_amount_mode_toggle_actual_copy_preserves_amount_and_stale_buttons')
         # Cross-mode edits are one CAS field; another method is independent.
         act(cap_button('bank_transfer')['callback_data'],who=9001)
@@ -909,7 +909,7 @@ def main():
         events,_=act(text='1001, 1002\n1200 1001'+' '*2+'   1001'+' '*65,message=True)
         assert state()['gatewayRuleExemptUsers']=={'wallet':[1001,1002,1200]}
         assert sql(w,e,'SELECT step FROM users WHERE userid=9001')=='none'
-        assert len(events)==2 and 'به‌روزرسانی شدند' in events[0][1],events
+        assert len(events)==2 and catalog_message('payment_settings.gateway_rule_admin.exempt_saved').strip() in events[0][1],events
         assert json.loads(events[0][2])=={'remove_keyboard':True}
         assert events[1][0]=='send' and any(
             button['callback_data']=='gr|e|wallet'
@@ -932,7 +932,7 @@ def main():
         events,_=act(text='❌ لغو عملیات',message=True)
         assert json.dumps(state(),sort_keys=True)==cancelled
         assert sql(w,e,'SELECT step FROM users WHERE userid=9001')=='none'
-        assert not any(e[0]=='send' and 'به‌روزرسانی شدند' in e[1] for e in events)
+        assert not any(e[0]=='send' and catalog_message('payment_settings.gateway_rule_admin.exempt_saved').strip() in e[1] for e in events)
         assert len(events)==2 and json.loads(events[0][2])=={'remove_keyboard':True}
         assert 'لغو شد' in events[0][1]
         assert any(button['callback_data']=='gr|e|wallet'
@@ -972,7 +972,7 @@ def main():
         events,_=act('gr|r|wallet|non_agents')
         keyboard=json.loads([e for e in events if e[0]=='edit'][-1][2])['inline_keyboard']
         assert keyboard[-4][0]['callback_data'].startswith('gr|h|wallet|non_agents|')
-        assert 'اعمال همزمان قوانین' in keyboard[-4][1]['text']
+        assert catalog_message('payment_settings.gateway_rule_admin.combine_label').strip() in keyboard[-4][1]['text']
         assert keyboard[-4][1]['callback_data']==keyboard[-4][0]['callback_data']
         old_toggle=button('gr|h|wallet|non_agents')
         events,_=act(old_toggle)
@@ -1100,9 +1100,9 @@ def main():
             source_after=json.loads(sql(w,e,
                 "SELECT value FROM setting WHERE type='ACHBOT_ADMIN_GATEWAY_SOURCE'"))
             assert source_before==source_after,'rejected stale edit advanced source marker'
-            assert any(x[0]=='deny' and 'نسخهٔ قبلی' in x[1] for x in events),events
+            assert any(x[0]=='deny' and catalog_message('bot.bot.gateway_audience_settings.alert.ce46e4b2e2').strip() in x[1] for x in events),events
             refreshed=[x for x in events if x[0]=='edit']
-            assert refreshed and 'وضعیت فعلی' in refreshed[-1][1],events
+            assert refreshed and catalog_message('bot.bot.gateway_audience_settings.message.553d718ccf').strip() in refreshed[-1][1],events
             assert refreshed[-1][2] and 'inline_keyboard' in refreshed[-1][2]
         clear_old=button('gr|c|wallet|non_agents|buy',who=9001)
         events,_=act(button('gr|n|wallet|non_agents|buy|count',who=9002),who=9002)

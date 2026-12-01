@@ -173,7 +173,7 @@ class ImpactTests(unittest.TestCase):
                 runtime=self.runtime,changed=[("M",file)],sources=self.sources,
                 dependencies=self.dependencies,inert=inert,copy=copy_keys,
                 input_labels=ci_content.input_keys({}),presentation=presentation)
-        for after in (original.replace("Next","ادامه"), original.replace(" old"," new"),
+        for after in (original.replace("Next","ادامه"), original.replace("Next","API [v2] *"), original.replace(" old"," new"),
                       original.replace("return","/* comment */ return")):
             result=plan(after)
             self.assertEqual(result["selected"],[])
@@ -185,6 +185,11 @@ class ImpactTests(unittest.TestCase):
                       original.replace("'next'=>'Next'","'next'=>strtoupper('Next')"),
                       original.replace("'next'=>'Next'","'next'=>'Next','next'=>'Other'")):
             self.assertEqual(plan(after)["mode"],"full")
+        marker=original.replace(" old"," PRICE-TOMAN")
+        self.assertEqual(plan(marker)["mode"],"full")
+        optional=self.plan(("M","tools/test_telegram_simulator_e2e.py"))
+        self.assertEqual(optional["selected"],[])
+        self.assertFalse(optional["package"])
         command=plan(original.replace("Cancel","انصراف"))
         self.assertEqual(command["mode"],"affected")
         self.assertIn("current_customer_routes",command["selected"])

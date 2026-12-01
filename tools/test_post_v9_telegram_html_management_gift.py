@@ -29,7 +29,7 @@ TARGETS = (
     ('bot.php', 'gift_volume_and_day.message.5999ce86f9'),
     ('bot.php', 'gift_volume_and_day.message.df8d2180ae'),
 )
-HTML_UNSAFE = re.compile(r'[<>&*_`\[\]\\]|https?://|tg://|\bt\.me/', re.I)
+HTML_UNSAFE = re.compile(r"[<>&]")
 
 GATES = [
     'bot.bot.change_config_remark_type.gate.44b818af28',

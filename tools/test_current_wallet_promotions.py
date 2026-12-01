@@ -270,7 +270,7 @@ def exercise():
         r=admin(callback='promoHome')
         assert {'promoList_gift_0','promoList_topup_0'}<=set(buttons(r))
         r=admin(callback='promoEdit_gift_0')
-        assert 'مبلغ و شرایط هدیه' in body(r) and 'مزایا و تخفیف' not in body(r),r
+        assert catalog_message('payment.promotions.wallet_benefits').strip() in body(r) and catalog_message('payment.promotions.guide_benefits').strip() not in body(r),r
         r=click(r,'section_benefit');r=click(r,'field_money')
         assert 'تنظیم نشده' in body(r) and not any(b.endswith('_choose_percent') for b in buttons(r)),r
         r=click(r,'return');r=click(r,'home')
@@ -326,7 +326,7 @@ def exercise():
         r=click(r,'save')
         r=admin(callback=next(b for b in buttons(r) if b.startswith('promoResume_')))
         r=click(r,'preview')
-        assert 'فقط یک قانون' in body(r) and '15,000' in body(r) and '115,000' in body(r),r
+        assert catalog_message('payment.promotions.wallet_priority_note').strip() in body(r) and '15,000' in body(r) and '115,000' in body(r),r
         assert 'تعداد دریافت قطعی هدیه' in body(r),r
         r=admin(callback=next(b for b in buttons(r) if b.startswith('promoA_')))
         tid=int(sql("SELECT id FROM discounts WHERE title='Wallet Topup'"))

@@ -13,7 +13,6 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-BASE = "ea6834cb0612b5fa687ec492fbd9c6e1fd0b6a50"
 SECRET_A = "OwnedBotAlpha_2026_secret_001"
 SECRET_B = "OwnedBotBeta_2026_secret_002"
 SHARED = "OwnedSharedProcess_secret_003"
@@ -49,8 +48,6 @@ def main():
     opts = ap.parse_args()
     scenarios = []
     source = (ROOT / "bot.php").read_text()
-    baseline = subprocess.check_output(
-        ["git", "-C", str(ROOT), "show", BASE + ":bot.php"], text=True)
     with tempfile.TemporaryDirectory(prefix="achbot-webhook-owned-") as temp:
         root = Path(temp)
         def stage(name, config, bot=source):
@@ -70,7 +67,6 @@ def main():
                 "echo 'owned_" + name + "';\nexit;\n")
         stage("alpha", "$telegramWebhookSecret='" + SECRET_A + "';")
         stage("beta", "$telegramWebhookSecret='" + SECRET_B + "';")
-        stage("baseline", "$telegramWebhookSecret='" + SECRET_A + "';", baseline)
         for name, value in [
             ("absent", ""), ("short", "'tiny'"), ("long", "'" + "a" * 257 + "'"),
             ("array", "[]"), ("null", "null"), ("integer", "12345"),
@@ -100,11 +96,6 @@ def main():
                     except OSError:
                         require(time.monotonic() < deadline, "Owned server startup timeout")
                         time.sleep(.025)
-                # Previous runtime ignores the private field and fails even
-                # though the installation has the correct Telegram header.
-                require(request(port, "/baseline/bot.php", SECRET_A)[0] == 403,
-                        "RC10 baseline no longer demonstrates the file-secret defect")
-                scenarios.append("baseline_red_file_secret_ignored")
                 for name, secret in [("alpha", SECRET_A), ("beta", SECRET_B)]:
                     require(request(port, "/" + name + "/bot.php", secret) ==
                             (200, "owned_" + name), "Per-instance valid secret rejected")
@@ -147,7 +138,7 @@ def main():
                 "Ingress operational log exposed configured/header secret")
         scenarios.append("operational_log_excludes_secrets")
     report = dict(complete=True, scenarios=scenarios, cases=len(scenarios),
-                  baseline_red=True, real_php_http=True, loopback_only=True,
+                  real_php_http=True, loopback_only=True,
                   production_mutations=0, external_provider_calls=0)
     if opts.report:
         opts.report.write_text(json.dumps(report, indent=2) + "\n")

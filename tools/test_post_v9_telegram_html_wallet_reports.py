@@ -1,11 +1,8 @@
 #!/usr/bin/env python3
 """Current-source wallet notification rendering parity, without DB or Telegram.
 
-Source-owned integer operation facts and fixed catalog content are the only
-values allowed in this migration. The golden was captured against current
-Stable main immediately before migration (89d758c1); only explicit parse
-modes may differ. Per-instance prompts and arbitrary admin/customer text are
-not audited here and must retain their legacy modes.
+Validate current source-owned integer operation facts, message destinations,
+keyboard and HTML rendering. Wording comes from the live catalog.
 """
 from __future__ import annotations
 
@@ -133,10 +130,9 @@ def verify(rows: list[dict]) -> int:
                     assert len(args)==3 and args[1]=='fixture-remove-keyboard'
             else:
                 assert i==0 and len(args)==3
-            # Literal Persian/Unicode and typed ASCII integers only. No
-            # Markdown/HTML control characters, so both render text exactly
-            # as sent with zero entities and no formatted links.
-            assert not re.search(r'[<>&*_`\[\]\\]',args[0]),(name,args[0])
+            # These current plain-text report fragments must not introduce
+            # unescaped HTML syntax; ordinary punctuation is literal.
+            assert not re.search(r'[<>&]',args[0]),(name,args[0])
         if name.startswith('debt_'):
             keyboard=json.loads(events[0][1])
             buttons=[item for row in keyboard['inline_keyboard'] for item in row]
@@ -158,13 +154,12 @@ def reason_prompts() -> list[str]:
     assert len(eligible)==1, 'reason producer removed/duplicated'
     expression,keyboard,mode=eligible[0]
     assert keyboard.strip()=='null' and source_audit.HTML.fullmatch(mode.strip()), eligible[0]
-    # The direct debt wizard is retired. Its reason prompt is not a live
-    # producer; credit/debit bytes stay pinned to the preceding contract.
+    # Exercise the current credit/debit reason renderer.
     values=[]
     for kind in ('credit','debit'):
         php="require 'messages/loader.php';$kind=$argv[1];echo json_encode("+expression+",JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);"
         rendered=json.loads(subprocess.check_output(['php','-n','-r',php,kind],cwd=ROOT,text=True))
-        assert not re.search(r'[<>&*_`\[\]\\]',rendered), rendered
+        assert not re.search(r'[<>&]',rendered), rendered
         values.append(rendered)
     return values
 

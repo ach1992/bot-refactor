@@ -692,7 +692,7 @@ def main():
         sql("INSERT INTO server_categories(id,title,parent,active) VALUES (90,'Referenced',0,1),(91,'Empty',0,1)")
         sql("UPDATE server_plans SET catid=90 WHERE id=8")
         r=run('plan_category',actor=9001,callback='wizwizcategorydelete90_0')
-        assert r['events'][0][0]=='send' and 'دارای پلن' in r['events'][0][1],r
+        assert r['events'][0][0]=='send' and catalog_message('admin_settings.management.category_referenced').strip() in r['events'][0][1],r
         assert sql("SELECT COUNT(*) FROM server_categories WHERE id=90")=='1'
         run('plan_category',actor=9001,callback='wizwizcategorydelete91_0')
         assert sql("SELECT COUNT(*) FROM server_categories WHERE id=91")=='0'
@@ -742,7 +742,7 @@ def main():
             assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id={funded['operation']}")=='consumed'
             before=sql(f"SELECT COUNT(*) FROM wallet_entries WHERE source_kind='service_debit' AND source_ref='{funded['operation']}'")
             progress=run('projection',actor=uid,pay=int(pid))
-            assert any(e[0]=='edit' and 'در حال انجام درخواست شما هستیم' in e[1] for e in progress['events']),progress
+            assert any(e[0]=='edit' and catalog_message('payment.payment_lifecycle.progress_pending').strip() in e[1] for e in progress['events']),progress
             assert sql(f"SELECT COUNT(*) FROM wallet_entries WHERE source_kind='service_debit' AND source_ref='{funded['operation']}'")==before
             quote=json.loads(sql(f"SELECT quote_payload FROM service_operations WHERE id={funded['operation']}"))['request']
             assert quote['price']==amount and quote['plan_id']==7 and quote['quantity']==quantity,quote
@@ -2312,7 +2312,7 @@ def main():
         mid=int(sql(f'SELECT message_id FROM payment_message_refs WHERE pay_row_id={pid} AND retired_reason IS NULL ORDER BY id DESC LIMIT 1'))
         r=run('payment_status',callback='ps_'+h,message_id=mid)
         edits=[e for e in r['events'] if e[0]=='edit']
-        assert len(edits)==1 and 'مهلت انتخاب روش پرداخت پایان یافت' in edits[0][1],r
+        assert len(edits)==1 and catalog_message('payment.payment_lifecycle.draft_closed').strip() in edits[0][1],r
         assert callbacks(r)==['mainMenu'],r
         assert sql(f"SELECT state,COALESCE(checkout_operation_id,0),COALESCE(payid,'') FROM pays WHERE id={pid}")==before
         r=run('payment_status',actor=2002,callback='ps_'+h)
@@ -2321,7 +2321,7 @@ def main():
         sql(f"UPDATE pays SET payid='fixture-unknown-provider' WHERE id={pid}")
         r=run('payment_status',callback='ps_'+h,message_id=mid)
         assert 'ps_'+h in callbacks(r),r
-        assert not any('مهلت انتخاب روش پرداخت پایان یافت' in e[1] for e in r['events'] if e[0]=='edit'),r
+        assert not any(catalog_message('payment.payment_lifecycle.draft_closed').strip() in e[1] for e in r['events'] if e[0]=='edit'),r
         cases.append('expired_unadmitted_current_draft_only_home_and_uncertain_retains_recovery')
         # Same numeric identity in two distinct namespaces must not cross-mutate.
         sql("INSERT INTO orders_list(id,userid,token,transid,fileid,server_id,remark,expire_date,link,amount,status,date,agent_bought) VALUES(2001,2002,'fixture','fixture',7,2,'collision-fixture',2000000000,'fixture',100,1,'fixture',0)")

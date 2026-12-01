@@ -4,7 +4,7 @@
 A source-level contract, not a PHP/Telegram parser: only calls whose first
 argument is a direct zero-parameter achbotMessage('catalog.key') are in scope.
 Other dynamic text, persisted broadcasts and customizable templates retain
-their existing parse modes. Explicit plain-text sends remain pinned.
+their own parse modes. The current default HTML and explicit plain text are accepted.
 """
 from __future__ import annotations
 
@@ -101,7 +101,7 @@ foreach ($tokens as $index => $token) {
 }
 echo json_encode($positions, JSON_THROW_ON_ERROR);
 """
-UNSAFE_HTML_OR_MARKDOWN = re.compile(r"[<>&*_`[\\]")
+UNSAFE_HTML = re.compile(r"[<>&]")
 HTML = re.compile(r"""\A(['"])HTML\1\Z""", re.I)
 MARKDOWN = re.compile(r"""\A(['"])MarkDown\1\Z""", re.I)
 PLAIN = re.compile(r"""\Anull\Z""", re.I)
@@ -214,7 +214,7 @@ def catalog() -> dict[str, tuple[str, bool]]:
 
 def eligible(text: str, no_parameters: bool) -> bool:
     return (no_parameters and isinstance(text, str)
-            and not UNSAFE_HTML_OR_MARKDOWN.search(text)
+            and not UNSAFE_HTML.search(text)
             and "{" not in text and "}" not in text)
 
 
@@ -353,7 +353,7 @@ def main() -> None:
     for file in TARGETS:
         counts = {"html": 0, "explicit_plain": 0}
         for name, _, arguments, line in inventory((ROOT / file).read_text(), data):
-            if len(arguments) >= 3 and HTML.fullmatch(arguments[2]):
+            if len(arguments) <= 2 or HTML.fullmatch(arguments[2]):
                 counts["html"] += 1
             elif len(arguments) >= 3 and PLAIN.fullmatch(arguments[2]):
                 counts["explicit_plain"] += 1

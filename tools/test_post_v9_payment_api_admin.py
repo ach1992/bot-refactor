@@ -135,7 +135,7 @@ def main():
         assert 'cartToCartAutoAcceptState' not in str(keyboard)
         manual=call(kind='manual_ui')['events'][0]
         assert 'تصویر' in manual[1] and 'تصویر' in manual[2],manual
-        assert 'ارسال رسید بانکی' in json.loads(manual[3])['inline_keyboard'][0][0]['text']
+        assert catalog_message('telegram.markup.receipt_and_cancel.button.ae15b282fd').strip() in json.loads(manual[3])['inline_keyboard'][0][0]['text']
         assert catalog_message('telegram.markup.receipt_and_cancel.button.063f65fc8d') in json.loads(manual[4])['inline_keyboard'][0][0]['text']
         assert 'ارسال کد' not in str(manual)
         checks.append('off_existing_manual_bank_and_gift_photo_prompts_and_buttons_preserved')

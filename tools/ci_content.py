@@ -143,9 +143,26 @@ def catalog(tokens):
 
 # Preserve placeholder count and markup/URL structure, not the wording.
 # Old source uses upper-case replacement tokens as well as named slots.
-PLACEHOLDER = re.compile(r"\{[A-Za-z_][A-Za-z_0-9.-]*\}|(?<![\w-])(?:[A-Z][A-Z0-9_]+(?:-[A-Z0-9_]+)*|userid)(?![\w-])")
+# Legacy markers are the actual replacement names used by the current
+# callers. Ordinary acronyms such as API, QR, JSON and USDT are wording.
+LEGACY_PLACEHOLDERS = (
+    "ACCOUNT-COUNT", "ACCOUNT-NUMBER", "AGENT-NAME", "AMOUNT", "CHANNEL-ID",
+    "CONNECT-LINK", "COOPERATIONURL", "DAY-PRICE", "DAYS", "DESCRIPTION",
+    "FULLNAME", "HELPCHANNEL", "HOLDER-NAME", "INCREASE", "INVITE_AMOUNT",
+    "INVITE_REWARD", "LINK", "LOCKCHANNEL", "MINPRICE", "NAME",
+    "PAYMENT-DEADLINE", "PLAN-NAME", "PRICE", "PRICE-RIAL", "PRICE-TOMAN",
+    "PRICE-TOMAN-ROUND", "PRICE-TRX", "PRICE-USDT", "REMARK", "SERVERNAME",
+    "STATE", "SUB-LINK", "SUPPORTID", "TOTAL-PRICE", "TRX-WALLET", "TYPE",
+    "USDT-NETWORK", "USDT-WALLET", "USER-ID", "USERID", "USERNAME", "VOLUME",
+    "VOLUME-PRICE", "userid",
+)
+PLACEHOLDER = re.compile(
+    r"\{[A-Za-z_][A-Za-z_0-9.-]*\}|(?<![\w-])(?:"
+    + "|".join(re.escape(x) for x in sorted(LEGACY_PLACEHOLDERS,key=len,reverse=True))
+    + r")(?![\w-])"
+)
 MARKUP = re.compile(r"<[^<>]*>|&(?:#[0-9]+|#x[0-9A-Fa-f]+|[a-zA-Z][a-zA-Z0-9]+);|https?://[^\s<>]+|tg://[^\s<>]+")
-SPECIAL = re.compile(r"[<>&{}`*\\\[\]]|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+SPECIAL = re.compile(r"[<>&{}]|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
 def structure(entry):

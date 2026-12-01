@@ -320,6 +320,12 @@ def make_plan(*, roster, native, runtime, changed, sources, full=False, base=Non
                 if affected:
                     selected.update(affected)
                     continue
+                if (status in {"A", "M"} and path.startswith("tools/test_")
+                        and path.endswith((".py", ".php")) and path in sources):
+                    # Standalone operator/optional test drivers do not change
+                    # the application or any registered regression suite.
+                    inert[path] = "unregistered_test_only"
+                    continue
             reason = "unmapped_change:" + path
             break
 

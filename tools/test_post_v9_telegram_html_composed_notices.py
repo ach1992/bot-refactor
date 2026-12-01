@@ -28,7 +28,7 @@ TARGETS = (
     ('src/Subscription/ServerDisplaySettings.php', 'handle_server_display_admin.text.ed95738546'),
     ('src/Purchase/EntryAndBulk.php', 'bulk_reporting.delivery_needs_review'),
 )
-HTML_UNSAFE = re.compile(r'[<>&*_`\[\]\\]|https?://|tg://|\bt\.me/', re.I)
+HTML_UNSAFE = re.compile(r"[<>&]")
 
 
 

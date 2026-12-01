@@ -1174,7 +1174,7 @@ def main():
         auto(callback=cb(r,'broadcastDraftTitle_'))
         step=sql("SELECT step FROM users WHERE userid=9001")
         r=auto(text='آ'*256)
-        assert 'عنوان خیلی طولانی است' in r['events'][-1][1],r
+        assert catalog_message('broadcast.routes.broadcast_start.message.adb061a104').strip() in r['events'][-1][1],r
         assert sql("SELECT step FROM users WHERE userid=9001")==step
         r=auto(text='آ'*255)
         assert sql(f'SELECT CHAR_LENGTH(title) FROM send_list WHERE id={unicode_id}')=='255'
@@ -1218,7 +1218,7 @@ def main():
         r=auto(text='۲۰۳۰-۰۳-۰۱ ۱۰:۰۰')
         auto(callback=cb(r,'broadcastAutoInput_period_'))
         r=auto(text='0')
-        assert 'تعداد دقیقهٔ مثبت' in r['events'][-1][1],r
+        assert catalog_message('broadcast.auto.minutes_positive').strip() in r['events'][-1][1],r
         r=auto(text='۱۰۰۸۰')
         assert 'broadcastAutoPreview_' in ' '.join(buttons(r)),r
         r=auto(callback=f'broadcastAutoDraft_{unicode_id}')
@@ -1305,15 +1305,15 @@ def main():
         assert all(f'broadcastOutcome_{ident}_0' in visible for ident in (legacy,completed,occurrence,job)),r
         for ident in excluded:
             r=auto(callback=f'broadcastOutcome_{ident}_0',ad_full_route=True)
-            assert any(e[0]=='alert' and 'هیچ ارسالی' in e[1] for e in r['events']),r
+            assert any(e[0]=='alert' and catalog_message('broadcast.routes.state_discarded').strip() in e[1] for e in r['events']),r
             r=auto(callback=f'broadcastAdReport_{ident}_h0')
-            assert 'broadcastHistory_0' in buttons(r) and not any('آمار ارسال قدیمی کامل نیست' in str(e) for e in r['events']),r
+            assert 'broadcastHistory_0' in buttons(r) and not any(catalog_message('broadcast.routes.outcome_legacy_note').strip() in str(e) for e in r['events']),r
         for ident in (legacy,completed):
             r=auto(callback=f'broadcastOutcome_{ident}_0',ad_full_route=True)
-            assert 'آمار ارسال قدیمی کامل نیست' in r['events'][-1][1],r
+            assert catalog_message('broadcast.routes.outcome_legacy_note').strip() in r['events'][-1][1],r
         for ident in (occurrence,job):
             r=auto(callback=f'broadcastOutcome_{ident}_0',ad_full_route=True)
-            assert 'آمار ارسال قدیمی کامل نیست' not in r['events'][-1][1],r
+            assert catalog_message('broadcast.routes.outcome_legacy_note').strip() not in r['events'][-1][1],r
         assert sql(f'SELECT COUNT(*) FROM send_list WHERE id IN ({",".join(map(str,excluded))}) AND state=4 AND draft_revision IS NOT NULL AND audience_frozen_at IS NULL')==str(len(excluded))
         cases.append('actual_discarded_drafts_excluded_from_history_and_stale_report_links')
 
