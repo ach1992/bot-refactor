@@ -14,6 +14,15 @@ For an installed earlier stable version, use its exact tag-matched
 documentation. Release publication is not installation or activation. See
 the [product contract](docs/PROJECT-SPEC.md) for the support boundary.
 
+## License
+
+AChBot's project-owned work is licensed under [AGPL-3.0-only](LICENSE).
+Third-party components remain subject to their applicable original licenses;
+see [third-party notices](THIRD-PARTY-NOTICES.md). Users and redistributors
+are responsible for observing the applicable terms. The license does not
+change existing third-party rights or earlier lawful grants. Obtain the
+corresponding source from the exact release revision, not a moving branch.
+
 ## Requirements
 
 - Linux, HTTPS, PHP web/CLI with mysqli/mysqlnd, curl, zip, gd, mbstring and OpenSSL (source CI: PHP 8.5). Enable SOAP for Zarinpal if used; see [installation prerequisites](docs/FRESH-INSTALL.md#1-prepare-the-installation).

@@ -25,7 +25,7 @@ python3 tools/package_current.py verify \
   --manifest /private/setup/runtime.zip.manifest.json
 ```
 
-Expected: `verified:true`, the intended candidate/tree and the runtime member count declared by that exact source manifest (do not rely on a historical fixed count). Verify every extracted runtime member against the same manifest using the [installed-runtime verifier](INSTALL-DIAGNOSTICS.md), not just a file count. The runtime ZIP has no `baseInfo.php` or database installer.
+Expected: `verified:true`, the intended candidate/tree and the archive member count declared by that exact source manifest (do not rely on a historical fixed count). Verify every extracted member against the same manifest using the [installed-runtime verifier](INSTALL-DIAGNOSTICS.md), not just a file count. Keep the accompanying license and copyright notices. The runtime ZIP has no `baseInfo.php` or database installer. The matching source revision includes the editable third-party source and build materials; retain it separately from the served runtime.
 
 ## 3. Initialize only the new empty database
 

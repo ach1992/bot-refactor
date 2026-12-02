@@ -113,7 +113,7 @@ def main() -> int:
         # Reject arbitrary paths before opening even one installed file.
         if (head != metadata["candidate"] or tree != metadata["tree"] or
                 metadata.get("schema_migration_included") is not False or
-                set(metadata["files"]) != set(package_current.members())):
+                set(metadata["files"]) != set(package_current.package_members())):
             raise ValueError("not the exact current source inventory")
         for path in (ROOT, args.runtime_dir):
             verified = verify_install(path, metadata, head)
