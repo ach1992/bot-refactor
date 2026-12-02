@@ -1,5 +1,5 @@
 <?php
-/** AChBot V7: immutable V6.1 purchase or plan route. */
+/** Current administrator plan catalogue, metadata and management routes. */
 if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
     http_response_code(404);
     exit;
@@ -33,13 +33,7 @@ if($data == 'backplan' and achbotAdminCanFor($connection,(int)$from_id,(int)$adm
 
     $msg = \achbotMessage('plans.administration.backplan.msg.20bb3eca34');
 
-    if(isset($data) and $data=='backplan') {
-        editText($message_id, $msg, json_encode(['inline_keyboard'=>$keyboard]));
-    }else { sendAction('typing');
-        sendmessage($msg, json_encode(['inline_keyboard'=>$keyboard]),'HTML');
-    }
-
-
+    editText($message_id, $msg, json_encode(['inline_keyboard'=>$keyboard]));
     exit;
 }
 if(($data=="editCustomPlan" || (isset($update->message->text) && !isset($update->callback_query) && preg_match('/^editCustom(gbPrice|dayPrice)$/D',$userInfo['step'],$match))) && achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'plans') && $text != \achbotMessage('legacy_buttons.cancel')){
@@ -231,82 +225,46 @@ if(preg_match('/^confirmDeletePlan([1-9][0-9]*)_([a-f0-9]{16})$/D',(string)$data
     }
     return;
 }
-if(preg_match('/^wizwizplanname(\d+)/',$data) and achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'plans') && $text != \achbotMessage('legacy_buttons.cancel')){
+if(preg_match('/^wizwizplan(name|editdes|rial)(\d+)/',$data,$planMetadataMatch) &&
+    achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'plans') && $text != \achbotMessage('legacy_buttons.cancel')){
     if (!setUser($data)) return;
     try {delMessage();} catch(Throwable $ignored){}
-    sendMessage(\achbotMessage('plans.administration.edit_custom_plan.message.0253b1982e'),$cancelKey, 'HTML');exit;
+    match ($planMetadataMatch[1]) {
+        'name'=>sendMessage(\achbotMessage('plans.administration.edit_custom_plan.message.0253b1982e'),$cancelKey, 'HTML'),
+        'editdes'=>sendMessage(\achbotMessage('plans.administration.edit_custom_plan.message.090fe8ddfd'),$cancelKey, 'HTML'),
+        'rial'=>sendMessage(\achbotMessage('plans.administration.edit_custom_plan.message.031fdf541a'),$cancelKey, 'HTML'),
+    };
+    exit;
 }
-if(isset($update->message->text) && !isset($update->callback_query) && preg_match('/^wizwizplanname(\d+)/',$userInfo['step'], $match) && $text != \achbotMessage('legacy_buttons.cancel') && achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'plans')){
-    $closed=\AchBot\Telegram\Conversation\transitionEditor($connection,(int)$from_id,$userInfo,'none',null,
-        static function(mysqli $db) use($from_id,$admin,$match,$text): void {
-            if (!achbotAdminCanLocked($db,(int)$from_id,(int)$admin,'plans') ||
-                !achbotProviderRow($db,'SELECT id FROM server_plans WHERE id=? FOR UPDATE','i',[(int)$match[1]]))
-                throw new DomainException('plan_editor_target_changed');
-            $q=achbotProviderStatement($db,'UPDATE server_plans SET title=? WHERE id=?','si',[$text,(int)$match[1]]);$q->close();
-        });
-    if (!$closed) return;
-
-    sendMessage(\achbotMessage('plans.administration.edit_custom_plan.message.43afd491f6'), $removeKeyboard, 'HTML');
-
-
-    $keys = getPlanDetailsKeys($match[1]);
-    if($keys == null){
-        alert(\achbotMessage('plans.administration.edit_custom_plan.alert.756c3005d3'));
-        exit;
-    }else sendMessage(\achbotMessage('plans.administration.edit_custom_plan.message.06d5c646c1'), $keys, 'HTML');
-}
-if(preg_match('/^wizwizplaneditdes(\d+)/',$data) and achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'plans') && $text != \achbotMessage('legacy_buttons.cancel')){
-    if (!setUser($data)) return;
-    try {delMessage();} catch(Throwable $ignored){}
-    sendMessage(\achbotMessage('plans.administration.edit_custom_plan.message.090fe8ddfd'),$cancelKey, 'HTML');exit;
-}
-if(isset($update->message->text) && !isset($update->callback_query) && preg_match('/^wizwizplaneditdes(\d+)/',$userInfo['step'], $match) && achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'plans') && $text != \achbotMessage('legacy_buttons.cancel')){
-    $closed=\AchBot\Telegram\Conversation\transitionEditor($connection,(int)$from_id,$userInfo,'none',null,
-        static function(mysqli $db) use($from_id,$admin,$match,$text): void {
-            if (!achbotAdminCanLocked($db,(int)$from_id,(int)$admin,'plans') ||
-                !achbotProviderRow($db,'SELECT id FROM server_plans WHERE id=? FOR UPDATE','i',[(int)$match[1]]))
-                throw new DomainException('plan_editor_target_changed');
-            $q=achbotProviderStatement($db,'UPDATE server_plans SET descr=? WHERE id=?','si',[$text,(int)$match[1]]);$q->close();
-        });
-    if (!$closed) return;
-
-
-    sendMessage(\achbotMessage('plans.administration.edit_custom_plan.message.43afd491f6'), $removeKeyboard, 'HTML');
-
-
-    $keys = getPlanDetailsKeys($match[1]);
-    if($keys == null){
-        alert(\achbotMessage('plans.administration.edit_custom_plan.alert.756c3005d3'));
-        exit;
-    }else sendMessage(\achbotMessage('plans.administration.edit_custom_plan.message.06d5c646c1'), $keys, "HTML");
-}
-if(preg_match('/^wizwizplanrial(\d+)/',$data) and achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'plans') && $text != \achbotMessage('legacy_buttons.cancel')){
-    if (!setUser($data)) return;
-    try {delMessage();} catch(Throwable $ignored){}
-    sendMessage(\achbotMessage('plans.administration.edit_custom_plan.message.031fdf541a'),$cancelKey, 'HTML');exit;
-}
-if(isset($update->message->text) && !isset($update->callback_query) && preg_match('/^wizwizplanrial(\d+)/',$userInfo['step'], $match) && achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'plans')&& $text != \achbotMessage('legacy_buttons.cancel')){
-    if(is_numeric($text)){
+// All three typed metadata editors use the existing actor/target lock and
+// conversation transition. Opening callbacks above retain their wire contract.
+if(isset($update->message->text) && !isset($update->callback_query) &&
+    preg_match('/^wizwizplan(name|editdes|rial)(\d+)/',$userInfo['step'],$planMetadataMatch) &&
+    $text != \achbotMessage('legacy_buttons.cancel') && achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'plans')){
+    $planMetadataField=$planMetadataMatch[1];
+    $planMetadataId=$planMetadataMatch[2];
+    if ($planMetadataField==='rial' && !is_numeric($text)) {
+        sendMessage(\achbotMessage('plans.administration.edit_custom_plan.message.923b819fc4'), null, 'HTML');
+    } else {
         $closed=\AchBot\Telegram\Conversation\transitionEditor($connection,(int)$from_id,$userInfo,'none',null,
-            static function(mysqli $db) use($from_id,$admin,$match,$text): void {
+            static function(mysqli $db) use($from_id,$admin,$planMetadataId,$planMetadataField,$text): void {
                 if (!achbotAdminCanLocked($db,(int)$from_id,(int)$admin,'plans') ||
-                    !achbotProviderRow($db,'SELECT id FROM server_plans WHERE id=? FOR UPDATE','i',[(int)$match[1]]))
+                    !achbotProviderRow($db,'SELECT id FROM server_plans WHERE id=? FOR UPDATE','i',[(int)$planMetadataId]))
                     throw new DomainException('plan_editor_target_changed');
-                $q=achbotProviderStatement($db,'UPDATE server_plans SET price=? WHERE id=?','ii',[(int)$text,(int)$match[1]]);$q->close();
+                [$sql,$types,$value]=match($planMetadataField) {
+                    'name'=>['UPDATE server_plans SET title=? WHERE id=?','si',$text],
+                    'editdes'=>['UPDATE server_plans SET descr=? WHERE id=?','si',$text],
+                    'rial'=>['UPDATE server_plans SET price=? WHERE id=?','ii',(int)$text],
+                };
+                $q=achbotProviderStatement($db,$sql,$types,[$value,(int)$planMetadataId]);$q->close();
             });
         if (!$closed) return;
 
         sendMessage(\achbotMessage('plans.administration.edit_custom_plan.message.43afd491f6'), $removeKeyboard, 'HTML');
-
-
-        $keys = getPlanDetailsKeys($match[1]);
+        $keys = getPlanDetailsKeys($planMetadataId);
         if($keys == null){
             alert(\achbotMessage('plans.administration.edit_custom_plan.alert.756c3005d3'));
             exit;
-        }else sendMessage(\achbotMessage('plans.administration.edit_custom_plan.message.06d5c646c1'), $keys, "HTML");
-    }else{
-        sendMessage(\achbotMessage('plans.administration.edit_custom_plan.message.923b819fc4'), null, 'HTML');
+        }else sendMessage(\achbotMessage('plans.administration.edit_custom_plan.message.06d5c646c1'), $keys, 'HTML');
     }
 }
-
-// ✅ تابع کمکی کیبورد لغو برای حالت "یافت نشد"
