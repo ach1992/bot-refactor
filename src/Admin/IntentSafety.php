@@ -91,31 +91,10 @@ function achbotAdminIntentIssue(mysqli $db,int $actor,int $primary,string $kind,
         throw $e;
     }
 }
-/** Must be called inside the same locked SQL transaction as the local DELETE. */
-function achbotAdminIntentConsumeLocked(mysqli $db,int $actor,int $primary,string $kind,
-    int $id,string $nonce,$update,string $data): void {
-    $frame=achbotAdminIntentFrame($update,$actor,$data);
-    $u=achbotAdminIntentActor($db,$actor,$primary,$kind==='server'?'servers':'plans');
-    if (!in_array((string)$u['step'],['none',''],true))throw new RuntimeException('management_other_flow');
-    $key='ACHBOT_ADMIN_DELETE_INTENT:'.$actor;
-    $rows=achbotAdminIntentSettingRows($db,$key,true);
-    $intent=$rows?json_decode((string)$rows[0]['value'],true):null;
-    if (!is_array($intent) || ($intent['version']??null)!==1 ||
-        ($intent['actor']??null)!==$actor || ($intent['kind']??null)!==$kind ||
-        ($intent['id']??null)!==$id || !is_string($intent['nonce']??null) ||
-        !hash_equals($intent['nonce'],$nonce) || ($intent['message']??null)!==$frame['message'] ||
-        $frame['source']<=(int)($intent['source']??PHP_INT_MAX) ||
-        !is_int($intent['issued']??null) || time()<$intent['issued'] || time()-$intent['issued']>600)
-        throw new RuntimeException('management_stale');
-    $digest=achbotAdminIntentEntityDigest($db,$kind,$id,true);
-    if ($digest===null || !hash_equals((string)($intent['digest']??''),$digest))
-        throw new RuntimeException('management_stale');
-    // Consumed atomically with the destructive SQL write; replay is denied.
-    achbotAdminIntentWrite($db,$key,'{}',$rows);
-}
-/** Cancel an issued warning on Back, without exposing the old destructive button. */
-function achbotAdminIntentCancelLocked(mysqli $db,int $actor,int $primary,string $kind,
-    int $id,string $nonce,$update,string $data): void {
+/** Resolve the same bound warning under the caller's existing transaction.
+ * Cancellation intentionally does not require a current entity or expiry. */
+function achbotAdminIntentMatchingLocked(mysqli $db,int $actor,int $primary,string $kind,
+    int $id,string $nonce,$update,string $data): array {
     $frame=achbotAdminIntentFrame($update,$actor,$data);
     $u=achbotAdminIntentActor($db,$actor,$primary,$kind==='server'?'servers':'plans');
     if (!in_array((string)$u['step'],['none',''],true))throw new RuntimeException('management_other_flow');
@@ -128,6 +107,24 @@ function achbotAdminIntentCancelLocked(mysqli $db,int $actor,int $primary,string
         !hash_equals($intent['nonce'],$nonce) || ($intent['message']??null)!==$frame['message'] ||
         $frame['source']<=(int)($intent['source']??PHP_INT_MAX))
         throw new RuntimeException('management_stale');
+    return [$key,$rows,$intent];
+}
+/** Must be called inside the same locked SQL transaction as the local DELETE. */
+function achbotAdminIntentConsumeLocked(mysqli $db,int $actor,int $primary,string $kind,
+    int $id,string $nonce,$update,string $data): void {
+    [$key,$rows,$intent]=achbotAdminIntentMatchingLocked($db,$actor,$primary,$kind,$id,$nonce,$update,$data);
+    if (!is_int($intent['issued']??null) || time()<$intent['issued'] || time()-$intent['issued']>600)
+        throw new RuntimeException('management_stale');
+    $digest=achbotAdminIntentEntityDigest($db,$kind,$id,true);
+    if ($digest===null || !hash_equals((string)($intent['digest']??''),$digest))
+        throw new RuntimeException('management_stale');
+    // Consumed atomically with the destructive SQL write; replay is denied.
+    achbotAdminIntentWrite($db,$key,'{}',$rows);
+}
+/** Cancel an issued warning on Back, without exposing the old destructive button. */
+function achbotAdminIntentCancelLocked(mysqli $db,int $actor,int $primary,string $kind,
+    int $id,string $nonce,$update,string $data): void {
+    [$key,$rows]=achbotAdminIntentMatchingLocked($db,$actor,$primary,$kind,$id,$nonce,$update,$data);
     achbotAdminIntentWrite($db,$key,'{}',$rows);
 }
 /** Initial token is valid only before the first successful state mutation. */

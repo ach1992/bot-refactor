@@ -199,18 +199,8 @@ function knownPreSendFailure(int $errno,int $http,mixed $requestBytes,mixed $upl
     return new \AchBot\Telegram\Response\PreSendFailure($errno);
 }
 
-function requestOnce($botToken,$runtimeDir,$method,$datas=[]) {
-    $url=endpointUrl($botToken,$method);
-    $ch=curl_init();
-    curl_setopt($ch,CURLOPT_URL,$url);
-    curl_setopt($ch,CURLOPT_POST,true);
-    $hasFile=false;
-    if (is_array($datas))
-        foreach ($datas as $v) if ($v instanceof CURLFile) {$hasFile=true;break;}
-    curl_setopt($ch,CURLOPT_POSTFIELDS,$hasFile?$datas:http_build_query($datas,'','&'));
-    curl_setopt($ch,CURLOPT_RETURNTRANSFER,true);
-    curl_setopt($ch,CURLOPT_TIMEOUT,10);
-    curl_setopt($ch,CURLOPT_CONNECTTIMEOUT,5);
+/** The form and multipart contracts share only their common cURL policy. */
+function configurePostTransport($ch): void {
     curl_setopt($ch,CURLOPT_HTTPHEADER,['Expect:']);
     curl_setopt($ch,CURLOPT_HTTP_VERSION,CURL_HTTP_VERSION_1_1);
     curl_setopt($ch,CURLOPT_NOSIGNAL,true);
@@ -223,7 +213,10 @@ function requestOnce($botToken,$runtimeDir,$method,$datas=[]) {
         curl_setopt($ch,CURLOPT_TCP_KEEPIDLE,30);
     if (defined('CURLOPT_TCP_KEEPINTVL'))
         curl_setopt($ch,CURLOPT_TCP_KEEPINTVL,15);
+}
 
+/** Capture the same last-operation counters before releasing the handle. */
+function executePostTransport($ch): array {
     $begin=hrtime(true);
     $res=curl_exec($ch);
     $elapsed=(hrtime(true)-$begin)/1_000_000;
@@ -233,6 +226,24 @@ function requestOnce($botToken,$runtimeDir,$method,$datas=[]) {
     $ctx=diagnosticContext();
     $notSent=isset($ctx['followup_id']) || isset($ctx['delivery_part'])
         ?knownPreSendFailure($errno,$http,curl_getinfo($ch,CURLINFO_REQUEST_SIZE),curl_getinfo($ch,CURLINFO_SIZE_UPLOAD)):null;
+    return [$res,$elapsed,$errno,$http,$timing,$notSent];
+}
+
+function requestOnce($botToken,$runtimeDir,$method,$datas=[]) {
+    $url=endpointUrl($botToken,$method);
+    $ch=curl_init();
+    curl_setopt($ch,CURLOPT_URL,$url);
+    curl_setopt($ch,CURLOPT_POST,true);
+    $hasFile=false;
+    if (is_array($datas))
+        foreach ($datas as $v) if ($v instanceof CURLFile) {$hasFile=true;break;}
+    curl_setopt($ch,CURLOPT_POSTFIELDS,$hasFile?$datas:http_build_query($datas,'','&'));
+    curl_setopt($ch,CURLOPT_RETURNTRANSFER,true);
+    curl_setopt($ch,CURLOPT_TIMEOUT,10);
+    curl_setopt($ch,CURLOPT_CONNECTTIMEOUT,5);
+    configurePostTransport($ch);
+
+    [$res,$elapsed,$errno,$http,$timing,$notSent]=executePostTransport($ch);
     unset($ch); // PHP 8.5: curl_close() is deprecated and has no effect.
     $decoded=is_string($res)&&$res!==''?json_decode($res):null;
     logResult($runtimeDir,$method,$timing,$http,$errno,$elapsed,$decoded,$hasFile);
@@ -257,27 +268,8 @@ function sendFileOnce($botToken,$runtimeDir,$method,$datas=[],int $timeout=20) {
     curl_setopt($ch,CURLOPT_POSTFIELDS,$datas);
     curl_setopt($ch,CURLOPT_TIMEOUT,$timeout);
     curl_setopt($ch,CURLOPT_CONNECTTIMEOUT,8);
-    curl_setopt($ch,CURLOPT_HTTPHEADER,['Expect:']);
-    curl_setopt($ch,CURLOPT_HTTP_VERSION,CURL_HTTP_VERSION_1_1);
-    curl_setopt($ch,CURLOPT_NOSIGNAL,true);
-    curl_setopt($ch,CURLOPT_DNS_CACHE_TIMEOUT,300);
-    if (defined('CURLOPT_DNS_SERVERS'))
-        curl_setopt($ch,CURLOPT_DNS_SERVERS,'1.1.1.1,9.9.9.9,8.8.8.8');
-    if (defined('CURLOPT_TCP_KEEPALIVE'))
-        curl_setopt($ch,CURLOPT_TCP_KEEPALIVE,1);
-    if (defined('CURLOPT_TCP_KEEPIDLE'))
-        curl_setopt($ch,CURLOPT_TCP_KEEPIDLE,30);
-    if (defined('CURLOPT_TCP_KEEPINTVL'))
-        curl_setopt($ch,CURLOPT_TCP_KEEPINTVL,15);
-    $begin=hrtime(true);
-    $res=curl_exec($ch);
-    $elapsed=(hrtime(true)-$begin)/1_000_000;
-    $errno=curl_errno($ch);
-    $http=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);
-    $timing=timings($ch);
-    $ctx=diagnosticContext();
-    $notSent=isset($ctx['followup_id']) || isset($ctx['delivery_part'])
-        ?knownPreSendFailure($errno,$http,curl_getinfo($ch,CURLINFO_REQUEST_SIZE),curl_getinfo($ch,CURLINFO_SIZE_UPLOAD)):null;
+    configurePostTransport($ch);
+    [$res,$elapsed,$errno,$http,$timing,$notSent]=executePostTransport($ch);
     unset($ch); // PHP 8.5: curl_close() is deprecated and has no effect.
     $decoded=is_string($res)&&$res!==''?json_decode($res,true):null;
     logResult($runtimeDir,$method,$timing,$http,$errno,$elapsed,$decoded,true);
