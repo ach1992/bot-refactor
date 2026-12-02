@@ -511,18 +511,25 @@ class ImpactTests(unittest.TestCase):
         marker = "// Final ordinary-editor cancellation"
         original = (ROOT / path).read_text()
         self.assertIn(marker, self.sources["tools/customer_route_driver.py"])
-        changed = original.replace(marker, "// Ordinary editor cancellation", 1)
-        inert, copy, presentation = ci_content.classify(
-            [("M", path)], lambda _: original, lambda _: changed, {path},
-            fixture_sources=self.sources)
-        self.assertNotIn(path, inert)
-        self.assertFalse(copy)
-        result = ci_impact.make_plan(roster=self.roster, native=self.native,
-            runtime=self.runtime, changed=[("M",path)], sources=self.sources,
-            dependencies=self.dependencies, inert=inert, copy=copy,
-            presentation=presentation)
-        self.assertIn("current_referral_settings", result["selected"])
-        self.assertIn("current_customer_routes", result["selected"])
+        # Unanchored literal boundaries have the same lexical-context
+        # requirement. Wrapping the actual comment leaves a stray closing
+        # delimiter in a fixture starting at the original marker.
+        line = next(line for line in original.splitlines() if line.startswith(marker))
+        for name, changed in (
+                ("rename", original.replace(marker, "// Ordinary editor cancellation", 1)),
+                ("wrap", original.replace(line, "/*\n"+line+"\n*/", 1))):
+            with self.subTest(change=name):
+                inert, copy, presentation = ci_content.classify(
+                    [("M", path)], lambda _: original, lambda _: changed, {path},
+                    fixture_sources=self.sources)
+                self.assertNotIn(path, inert)
+                self.assertFalse(copy)
+                result = ci_impact.make_plan(roster=self.roster, native=self.native,
+                    runtime=self.runtime, changed=[("M",path)], sources=self.sources,
+                    dependencies=self.dependencies, inert=inert, copy=copy,
+                    presentation=presentation)
+                self.assertIn("current_referral_settings", result["selected"])
+                self.assertIn("current_customer_routes", result["selected"])
         # Unreferenced explanatory text and an edit preserving the boundary
         # are still inert, with no product-suite execution.
         for changed in (original.replace(marker, marker+" note", 1),
@@ -559,9 +566,33 @@ class ImpactTests(unittest.TestCase):
                     dependencies=self.dependencies, inert=inert, copy=copy,
                     presentation=presentation)
                 self.assertTrue({"direct_gift_native","scheduled_gift_native"} <= set(plan["selected"]))
+        # The exact literal and executable-token position can survive while
+        # the lexical context changes. The real slice then ends inside an
+        # unterminated comment, despite the full PHP file remaining valid.
+        wrapped = original.replace(marker, "\n/*"+marker+"\n*/", 1)
+        self.assertEqual(wrapped.count(marker), 1)
+        for source, fragment_valid in ((original, True), (wrapped, False)):
+            fragment = "<?php\n" + source[start:source.index(marker, start)]
+            self.assertEqual(subprocess.run(["php", "-l"], input=source,
+                text=True, capture_output=True).returncode, 0)
+            self.assertEqual(subprocess.run(["php", "-l"], input=fragment,
+                text=True, capture_output=True).returncode == 0, fragment_valid)
+        inert, copy, presentation = ci_content.classify(
+            [("M",path)], lambda _:original, lambda _:wrapped, {path},
+            fixture_sources=self.sources)
+        self.assertNotIn(path, inert)
+        self.assertFalse(copy)
+        plan = ci_impact.make_plan(roster=self.roster, native=self.native,
+            runtime=self.runtime, changed=[("M",path)], sources=self.sources,
+            dependencies=self.dependencies, inert=inert, copy=copy,
+            presentation=presentation)
+        self.assertTrue({"direct_gift_native","scheduled_gift_native"} <= set(plan["selected"]))
         # Same boundary at the same code position, ordinary prose/blank-line
         # edits elsewhere and edits after the matched prefix remain inert.
         for changed in (original.replace(marker, "\n"+marker, 1),
+                        # Build the unconsumed comment without declaring a
+                        # new literal boundary in the tracked fixture source.
+                        original.replace(marker, "\n/"+"* Ordinary note */"+marker, 1),
                         original.replace(marker, marker+" explanatory note", 1),
                         original.replace("<?php", "<?php\n// Ordinary explanatory note", 1)):
             self.assertIn(marker, changed)

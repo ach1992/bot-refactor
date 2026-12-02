@@ -273,16 +273,25 @@ def comment_marker_signature(tokens, markers):
     for kind, value in tokens:
         if kind in COMMENT_KINDS:
             for marker in ordered:
-                # Whitespace and opening-tag bytes are retained for this
-                # check: an anchored marker can span the preceding token.
-                # Count each actual occurrence, including within a comment.
+                # A fixture slices raw source, not just executable tokens.
+                # Distinguish a boundary at the start of a comment token
+                # from the same literal embedded in a surrounding comment.
+                # Anchored markers can span preceding whitespace/open tags.
+                comment = marker.lstrip("\n \t")
+                prefix = marker[:len(marker) - len(comment)]
                 count = value.count(marker)
-                if marker.startswith("\n"):
-                    comment = marker.lstrip("\n \t")
-                    prefix = marker[:len(marker) - len(comment)]
-                    if previous.endswith(prefix) and value.startswith(comment):
-                        count += 1
-                result.extend([(position, marker)] * count)
+                if value.startswith(comment) and previous.endswith(prefix):
+                    # A line-comment prefix may retain harmless trailing prose.
+                    # A consumed block comment has its own lexical extent.
+                    result.append((position, marker, kind, "start",
+                                   value if value.startswith("/*") else None))
+                    if not prefix:
+                        count -= 1
+                # Embedded occurrences are unusual. Retain their actual
+                # enclosing token, since a raw slice can start or end inside
+                # that comment even when the executable position is unchanged.
+                if count:
+                    result.append((position, marker, kind, "embedded", count, value))
         elif kind != "T_WHITESPACE":
             position += 1
         previous = value

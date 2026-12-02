@@ -45,8 +45,9 @@ The plan records both selected and skipped checks and affected lint files.
   executing the application. Text-command labels, structural catalog edits,
   executable changes and unrecognized syntax are not classified as harmless.
   Comment boundaries literally referenced by current fixtures retain normal
-  validation if their presence, code-relative position or required literal
-  newline prefix changes.
+  validation if their presence, code-relative position, required literal
+  newline prefix or lexical context changes (for example, a standalone
+  boundary moved inside a block comment).
 - Known runtime and test-tool changes run affected suites, with PHP and
   the SHA256-verified MariaDB fixture toolchain prepared only if required.
   Whole-catalog/source audits are selected for relevant presentation
