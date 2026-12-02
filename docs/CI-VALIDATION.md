@@ -33,7 +33,10 @@ The plan records both selected and skipped checks and affected lint files.
   skip functional checks and packaging when exact non-comment text, AST
   including positions and type comments, file mode, and literal fixture-name
   dependencies are unchanged. Shebang, encoding and directive-like changes
-  retain ordinary validation. PHP token-equivalent comment/formatting
+  retain ordinary validation. Existing Python test and fixture tools can also
+  skip ordinary comment-only edits (including inserted/deleted comment lines
+  and inline comments) when masked source, AST, mode and dependencies agree.
+  PHP token-equivalent comment/formatting
   changes and declarative catalog display-only value edits with the same keys, parameters and markup/URL
   structure also execute no functional suites. A runtime-byte change still builds
   and verifies the exact candidate ZIP. A docs-only PR follow-up with
@@ -104,9 +107,14 @@ The plan records both selected and skipped checks and affected lint files.
   CI verifies each section's exact named multiset. Actual timeout cases
   remain; lost-ACK-only cases use real interrupted loopback responses.
 - Customer, checkout and promotion scenarios share a separate route driver
-  (not another suite's scenario file). Extract the required PHP functions
-  once from the current checkout per fixture; each request still runs in
-  an isolated PHP process and executes the actual current route.
+  (not another suite's scenario file). Those scenarios and the referral,
+  sales-discount and subscription-action fixtures use the same exact-source
+  extraction helper. Extract required PHP functions once per fixture; each
+  request still runs in an isolated PHP process on the real current route.
+- Existing loopback bootstrap/privacy, per-install webhook authorization and
+  direct backup-module denial checks are registered without database setup.
+  Current subscription presentation covers the active provider, native
+  parser/opaque auxiliary URL invariants and retired-provider denial.
 - All executed source-real tests use disposable socket-only databases and
   owned loopback peers. No live merchant, Telegram, provider or customer
   database. Selection is conservative semantic ownership, not measured
