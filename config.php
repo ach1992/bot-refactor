@@ -688,51 +688,30 @@ function getAgentDetails($userId){
     $stmt->close();
 
 
-    $today = strtotime("today");
-    $yesterday = strtotime("yesterday");
-    $lastWeek = strtotime("last week");
-    $lastMonth = strtotime("last month");
-
+    $periods = [
+        [strtotime("today"), static fn()=>\achbotMessage('admin_settings.config.get_agent_details.button.5a788e64cb')],
+        [strtotime("yesterday"), static fn()=>\achbotMessage('admin_settings.config.get_agent_details.button.4ad1c24edd')],
+        [strtotime("last week"), static fn()=>\achbotMessage('admin_settings.config.get_agent_details.button.b939f33fef')],
+        [strtotime("last month"), static fn()=>\achbotMessage('admin_settings.config.get_agent_details.button.12c33cffe7')],
+    ];
     $stmt = $connection->prepare("SELECT COUNT(`id`) AS `count`, SUM(`amount`) AS `total` FROM `orders_list` WHERE `date` >= ? AND `agent_bought` = 1 AND `userid` = ?");
-    
-    $stmt->bind_param("ii", $today, $userId);
-    $stmt->execute();
-    $todayIncome = $stmt->get_result()->fetch_assoc();
-    
-    $stmt->bind_param("ii", $yesterday, $userId);
-    $stmt->execute();
-    $yesterdayIncome = $stmt->get_result()->fetch_assoc();
-    
-    $stmt->bind_param("ii", $lastWeek, $userId);
-    $stmt->execute();
-    $lastWeekIncome = $stmt->get_result()->fetch_assoc();
-    
-    $stmt->bind_param("ii", $lastMonth, $userId);
-    $stmt->execute();
-    $lastMonthIncome = $stmt->get_result()->fetch_assoc();
-    
+    $income = [];
+    foreach ($periods as [$since, $renderLabel]) {
+        $stmt->bind_param("ii", $since, $userId);
+        $stmt->execute();
+        $income[] = [$stmt->get_result()->fetch_assoc(), $renderLabel];
+    }
     $stmt->close();
-    
-    
-    return json_encode(['inline_keyboard'=>[
-        [
-            ['text'=>"(" . $todayIncome['count'] . ") " . number_format($todayIncome['total']),'callback_data'=>'wizwizch'],
-            ['text'=>\achbotMessage('admin_settings.config.get_agent_details.button.5a788e64cb'),'callback_data'=>'wizwizch']
-            ],
-        [
-            ['text'=>"(" . $yesterdayIncome['count'] . ") " . number_format($yesterdayIncome['total']),'callback_data'=>"wizwizch"],
-            ['text'=>\achbotMessage('admin_settings.config.get_agent_details.button.4ad1c24edd'),'callback_data'=>"wizwizch"]
-            ],
-        [
-            ['text'=>"(" . $lastWeekIncome['count'] . ") " . number_format($lastWeekIncome['total']),'callback_data'=>"wizwizch"],
-            ['text'=>\achbotMessage('admin_settings.config.get_agent_details.button.b939f33fef'),'callback_data'=>"wizwizch"]
-            ],
-        [
-            ['text'=>"(" . $lastMonthIncome['count'] . ") " . number_format($lastMonthIncome['total']),'callback_data'=>"wizwizch"],
-            ['text'=>\achbotMessage('admin_settings.config.get_agent_details.button.12c33cffe7'),'callback_data'=>"wizwizch"]
-            ],
-        [['text' => \achbotMessage('legacy_buttons.back_button'), 'callback_data' => "agentsList"]]
-        ]]);
+
+    $keys = [];
+    foreach ($income as [$row, $renderLabel]) {
+        $keys[] = [
+            ['text'=>"(" . $row['count'] . ") " . number_format($row['total']),'callback_data'=>'wizwizch'],
+            ['text'=>$renderLabel(),'callback_data'=>'wizwizch'],
+        ];
+    }
+    $keys[] = [['text' => \achbotMessage('legacy_buttons.back_button'), 'callback_data' => "agentsList"]];
+    return json_encode(['inline_keyboard'=>$keys]);
 }
 function checkSpam(){
     global $connection, $from_id, $userInfo, $admin;

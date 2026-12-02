@@ -65,12 +65,6 @@ function delMessage(...$args){}
 function setUser(...$args){throw new RuntimeException('unexpected_state_write');}
 try {
  switch($spec['op']) {
- case 'admission':
-  function achbotManualEnabled($method){return in_array($method,$GLOBALS['spec']['manual']??[],true);}
-  function achbotManualCryptoEnabled($actor=null){return (bool)array_intersect($GLOBALS['spec']['manual']??[],['manual_usdt','manual_trx']);}
-  function achbotUsdtRateForUser($db,$actor){return $GLOBALS['spec']['rate']??null;}
-  require $root.'/src/Purchase/EntryAndBulk.php';
-  $out=achbotCustomerHasPaymentMethod($connection,$from_id,$spec['state']??[]);break;
  case 'catalogue':
   require $root.'/src/Purchase/Catalogue.php';$out=$GLOBALS['events'];break;
  case 'trial':

@@ -3,6 +3,7 @@
 from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 import itertools
 import json
 from pathlib import Path
@@ -29,6 +30,16 @@ $update=$data!==''?(object)['update_id'=>$spec['update'],'callback_query'=>(obje
     'from'=>$sender,'data'=>$data,'message'=>(object)['message_id'=>$message_id,'chat'=>$chat,'text'=>$text]]]:
     (object)['update_id'=>$spec['update'],'message'=>(object)['from'=>$sender,'chat'=>$chat,'message_id'=>$message_id,'text'=>$text]];
 $callbackId=$update->callback_query->id??null;
+if (!empty($spec['agent_report'])) {
+    // Load the actual reporting implementation without bootstrapping the bot.
+    require_once $root.'/tools/source_scan.php';
+    eval(achbotExtractFunction($root.'/config.php','getAgentDetails'));
+    function bot($method,$args) {
+        if ($method!=='getChat') throw new RuntimeException('unexpected_report_telegram_method');
+        $GLOBALS['events'][]=['getChat',$args];
+        return (object)['result'=>(object)['username'=>'fixture','first_name'=>'Fixture','last_name'=>'Agent']];
+    }
+}
 function getAgentKeys(){return '{}';}
 function getAgentDiscounts($id){return '{}';}
 function getAgentsList(){return '{}';}
@@ -67,11 +78,12 @@ def main():
         script=w/'agency.php';script.write_text(PHP)
         counter=itertools.count(1000);lock=threading.Lock()
         def sql(q):return owned.sql(w,env,q,DB)
-        def run(actor,data='',text='',**spec):
+        def run(actor,data='',text='',*,php_timezone=None,**spec):
             with lock:seq=next(counter)
             spec=dict(actor=actor,data=data,text=text,update=seq,**spec)
             if 'fixed_update' in spec:spec['update']=spec.pop('fixed_update')
-            proc=subprocess.run(['php','-d','allow_url_fopen=0','-d','disable_functions=curl_exec,fsockopen,pfsockopen,stream_socket_client,stream_socket_server',
+            php=['php']+(['-d','date.timezone='+php_timezone] if php_timezone else [])
+            proc=subprocess.run(php+['-d','allow_url_fopen=0','-d','disable_functions=curl_exec,fsockopen,pfsockopen,stream_socket_client,stream_socket_server',
                 '-d','log_errors=1','-d','error_log='+str(w/'agency-errors.log'),str(script),str(ROOT),str(w/'mysql.sock'),DB,json.dumps(spec)],
                 capture_output=True,text=True,timeout=25)
             assert proc.returncode==0,(proc.stdout,proc.stderr,(w/'agency-errors.log').read_text()[-2000:] if (w/'agency-errors.log').exists() else '')
@@ -150,6 +162,49 @@ def main():
             events,_=run(1003,data,route='discount')
             check('discount_selection_denied:'+data,not any(e[0]=='editText' for e in events))
         check('discount_selection_read_only',discount_state()==original)
+        # The report periods are cumulative, not disjoint buckets. Keep the
+        # original date predicates, agent_bought filter, inactive-order behavior,
+        # signed amounts, exact catalog labels, Telegram wire and read-only state.
+        # Choose an isolated timezone away from midnight so fixture seeding
+        # and the actual report cannot straddle a calendar-day rollover.
+        report_timezone='UTC' if 6<=datetime.now(timezone.utc).hour<18 else 'Etc/GMT-12'
+        periods=json.loads(subprocess.check_output(['php','-d','date.timezone='+report_timezone,'-r',
+            'echo json_encode(array_map("strtotime",["today","yesterday","last week","last month","tomorrow"]));'],text=True))
+        today,yesterday,week,month,tomorrow=periods
+        sales=[(1001,tomorrow+3600,1234,1,1),
+            (1001,(today+yesterday)//2,2345,1,0),
+            (1001,(yesterday+week)//2,3456,1,1),
+            (1001,(week+month)//2,-456,1,1),
+            (1001,month-86400,9999,1,1),
+            (1001,tomorrow+3600,9999,0,1),
+            (1003,tomorrow+3600,9999,1,1)]
+        sql("INSERT INTO orders_list(userid,token,transid,fileid,server_id,remark,expire_date,link,amount,status,date,agent_bought) VALUES "+
+            ','.join(f"({uid},'fixture','',1,1,'report-{i}',1900000000,'[]',{amount},{status},'{when}',{agent})"
+                for i,(uid,when,amount,agent,status) in enumerate(sales)))
+        report_labels=json.loads(subprocess.check_output(['php','-r',
+            'require '+json.dumps(str(ROOT/'messages/loader.php'))+';echo json_encode(['
+            'str_replace("AGENT-NAME","Fixture Agent",achbotMessage("legacy_messages.agent_details")),'
+            'achbotMessage("admin_settings.config.get_agent_details.button.5a788e64cb"),'
+            'achbotMessage("admin_settings.config.get_agent_details.button.4ad1c24edd"),'
+            'achbotMessage("admin_settings.config.get_agent_details.button.b939f33fef"),'
+            'achbotMessage("admin_settings.config.get_agent_details.button.12c33cffe7")]);'],text=True))
+        report_body,*period_labels=report_labels
+        counts_and_totals=[(1,1234),(2,3579),(3,7035),(4,6579)]
+        report_keys=[[key(f'({count}) {total:,}','wizwizch'),key(label,'wizwizch')]
+            for (count,total),label in zip(counts_and_totals,period_labels)]
+        report_keys.append([key(back,'agentsList')])
+        report_json=json.dumps({'inline_keyboard':report_keys},ensure_ascii=True,separators=(',',':')).replace('/','\\/')
+        before_orders=sql('SELECT * FROM orders_list ORDER BY id')
+        before_users=sql('SELECT * FROM users ORDER BY id')
+        for actor,strict in ((9001,True),(9002,False)):
+            events,_=run(actor,'agentDetails1001',route='discount',agent_report=True,strict=strict,php_timezone=report_timezone)
+            check('agent_report_cumulative_periods:'+str(actor),events==[
+                ['getChat',{'chat_id':'1001'}],['editText',[77,report_body,report_json]]])
+        events,_=run(1003,'agentDetails1001',route='discount',agent_report=True,php_timezone=report_timezone)
+        check('agent_report_permission',not any(e[0] in ('editText','getChat') for e in events))
+        check('agent_report_read_only',sql('SELECT * FROM orders_list ORDER BY id')==before_orders and
+            sql('SELECT * FROM users ORDER BY id')==before_users)
+        sql('DELETE FROM orders_list')
         sql("DELETE FROM server_plans;DELETE FROM server_info;DELETE FROM server_categories;"
             "UPDATE users SET is_agent=0,discount_percent=NULL WHERE userid=1001")
         for strict in (True,False):
