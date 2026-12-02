@@ -688,51 +688,30 @@ function getAgentDetails($userId){
     $stmt->close();
 
 
-    $today = strtotime("today");
-    $yesterday = strtotime("yesterday");
-    $lastWeek = strtotime("last week");
-    $lastMonth = strtotime("last month");
-
+    $periods = [
+        [strtotime("today"), static fn()=>\achbotMessage('admin_settings.config.get_agent_details.button.5a788e64cb')],
+        [strtotime("yesterday"), static fn()=>\achbotMessage('admin_settings.config.get_agent_details.button.4ad1c24edd')],
+        [strtotime("last week"), static fn()=>\achbotMessage('admin_settings.config.get_agent_details.button.b939f33fef')],
+        [strtotime("last month"), static fn()=>\achbotMessage('admin_settings.config.get_agent_details.button.12c33cffe7')],
+    ];
     $stmt = $connection->prepare("SELECT COUNT(`id`) AS `count`, SUM(`amount`) AS `total` FROM `orders_list` WHERE `date` >= ? AND `agent_bought` = 1 AND `userid` = ?");
-    
-    $stmt->bind_param("ii", $today, $userId);
-    $stmt->execute();
-    $todayIncome = $stmt->get_result()->fetch_assoc();
-    
-    $stmt->bind_param("ii", $yesterday, $userId);
-    $stmt->execute();
-    $yesterdayIncome = $stmt->get_result()->fetch_assoc();
-    
-    $stmt->bind_param("ii", $lastWeek, $userId);
-    $stmt->execute();
-    $lastWeekIncome = $stmt->get_result()->fetch_assoc();
-    
-    $stmt->bind_param("ii", $lastMonth, $userId);
-    $stmt->execute();
-    $lastMonthIncome = $stmt->get_result()->fetch_assoc();
-    
+    $income = [];
+    foreach ($periods as [$since, $renderLabel]) {
+        $stmt->bind_param("ii", $since, $userId);
+        $stmt->execute();
+        $income[] = [$stmt->get_result()->fetch_assoc(), $renderLabel];
+    }
     $stmt->close();
-    
-    
-    return json_encode(['inline_keyboard'=>[
-        [
-            ['text'=>"(" . $todayIncome['count'] . ") " . number_format($todayIncome['total']),'callback_data'=>'wizwizch'],
-            ['text'=>\achbotMessage('admin_settings.config.get_agent_details.button.5a788e64cb'),'callback_data'=>'wizwizch']
-            ],
-        [
-            ['text'=>"(" . $yesterdayIncome['count'] . ") " . number_format($yesterdayIncome['total']),'callback_data'=>"wizwizch"],
-            ['text'=>\achbotMessage('admin_settings.config.get_agent_details.button.4ad1c24edd'),'callback_data'=>"wizwizch"]
-            ],
-        [
-            ['text'=>"(" . $lastWeekIncome['count'] . ") " . number_format($lastWeekIncome['total']),'callback_data'=>"wizwizch"],
-            ['text'=>\achbotMessage('admin_settings.config.get_agent_details.button.b939f33fef'),'callback_data'=>"wizwizch"]
-            ],
-        [
-            ['text'=>"(" . $lastMonthIncome['count'] . ") " . number_format($lastMonthIncome['total']),'callback_data'=>"wizwizch"],
-            ['text'=>\achbotMessage('admin_settings.config.get_agent_details.button.12c33cffe7'),'callback_data'=>"wizwizch"]
-            ],
-        [['text' => \achbotMessage('legacy_buttons.back_button'), 'callback_data' => "agentsList"]]
-        ]]);
+
+    $keys = [];
+    foreach ($income as [$row, $renderLabel]) {
+        $keys[] = [
+            ['text'=>"(" . $row['count'] . ") " . number_format($row['total']),'callback_data'=>'wizwizch'],
+            ['text'=>$renderLabel(),'callback_data'=>'wizwizch'],
+        ];
+    }
+    $keys[] = [['text' => \achbotMessage('legacy_buttons.back_button'), 'callback_data' => "agentsList"]];
+    return json_encode(['inline_keyboard'=>$keys]);
 }
 function checkSpam(){
     global $connection, $from_id, $userInfo, $admin;
@@ -2922,6 +2901,9 @@ function setUser($value = 'none', $field = 'step'){
         require_once __DIR__.'/src/Telegram/Conversation.php';
         return \AchBot\Telegram\Conversation\transitionEditor($connection,(int)$from_id,$userInfo??[],(string)$value,update:$update??null)!==null;
     }
+    // Only phone registration still uses this internal non-editor path.
+    // Role, agency, trial, and other user fields have their own owning commands.
+    if ($field != 'phone') throw new LogicException('unsupported_user_field');
 
     $stmt = $connection->prepare("SELECT * FROM `users` WHERE `userid`=?");
     $stmt->bind_param("i", $from_id);
@@ -2939,22 +2921,8 @@ function setUser($value = 'none', $field = 'step'){
         $stmt->close();
     }
     
-    if($field == "phone") $stmt = $connection->prepare("UPDATE `users` SET `phone` = ? WHERE `userid` = ?");
-    elseif($field == "refered_by") $stmt = $connection->prepare("UPDATE `users` SET `refered_by` = ? WHERE `userid` = ?");
-    // The guarded direct-gift wizard exclusively owns its active nonce step.
-    // Generic legacy routes have neither a verified ban/unban source nor
-    // ownership of an active direct-gift generation. Only the dedicated
-    // authorized unban endpoints may consume 'banned'.
-    // Other legacy routes use cached userInfo and must not overwrite it.
-    elseif($field == "freetrial") $stmt = $connection->prepare("UPDATE `users` SET `freetrial` = ? WHERE `userid` = ?");
-    elseif($field == "isAdmin") $stmt = $connection->prepare("UPDATE `users` SET `isAdmin` = ? WHERE `userid` = ?");
-    elseif($field == "first_start") $stmt = $connection->prepare("UPDATE `users` SET `first_start` = ? WHERE `userid` = ?");
-    elseif($field == "temp") $stmt = $connection->prepare("UPDATE `users` SET `temp` = ? WHERE `userid` = ?");
-    elseif($field == "is_agent") $stmt = $connection->prepare("UPDATE `users` SET `is_agent` = ? WHERE `userid` = ?");
-    elseif($field == "discount_percent") $stmt = $connection->prepare("UPDATE `users` SET `discount_percent` = ? WHERE `userid` = ?");
-    elseif($field == "agent_date") $stmt = $connection->prepare("UPDATE `users` SET `agent_date` = ? WHERE `userid` = ?");
-    elseif($field == "spam_info") $stmt = $connection->prepare("UPDATE `users` SET `spam_info` = ? WHERE `userid` = ?");
-    
+    $stmt = $connection->prepare("UPDATE `users` SET `phone` = ? WHERE `userid` = ?");
+
     $stmt->bind_param("si", $value, $from_id);
     $stmt->execute();
     $stmt->close();

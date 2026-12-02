@@ -135,6 +135,11 @@ if(($spec['mode']??'flow')==='dispatch') {
 } elseif(($spec['mode']??'flow')==='forbidden_wallet_set') {
   try {setUser(999999,'wallet');}
   catch(LogicException $e) {$GLOBALS['events'][]=['kind'=>'denied','reason'=>$e->getMessage()];}
+} elseif(($spec['mode']??'flow')==='set_phone') {
+  $GLOBALS['events'][]=['kind'=>'phone_set','result'=>setUser($spec['phone'],'phone')];
+} elseif(($spec['mode']??'flow')==='retired_profile_set') {
+  try {setUser('1','isAdmin');}
+  catch(LogicException $e) {$GLOBALS['events'][]=['kind'=>'denied','reason'=>$e->getMessage()];}
 } elseif(($spec['mode']??'flow')==='helper') {
   $registration=achbotRegisterStartUser($connection,$update,$actor,
       (int)($spec['inviter']??0),(int)($spec['reward']??0));
@@ -270,6 +275,32 @@ def main() -> None:
             "generic_profile_setter_cannot_write_wallet")
         r=run(actor=2397,mode='forbidden_wallet_set')
         yes(not r['rows'],"forbidden_wallet_set_cannot_create_user")
+        # The only non-editor field used by current runtime callers is phone.
+        # Preserve its exact legacy write and missing-row fallback, without
+        # changing the existing wallet or any unrelated user columns.
+        phone='+000000000001'
+        columns=[row.split('\t',1)[0] for row in native.sql(w,env,'SHOW COLUMNS FROM users',DB).splitlines()]
+        projection=','.join('`'+col+'`' for col in columns if col!='phone')
+        before=native.sql(w,env,'SELECT '+projection+' FROM users WHERE userid=1001',DB)
+        r=run(actor=1001,mode='set_phone',phone=phone)
+        yes(r['events']==[{'kind':'phone_set','result':None}] and
+            native.sql(w,env,'SELECT phone FROM users WHERE userid=1001',DB).strip()==phone and
+            native.sql(w,env,'SELECT '+projection+' FROM users WHERE userid=1001',DB)==before,
+            'phone_set_preserves_existing_user_fields')
+        r=run(actor=2396,mode='set_phone',phone=phone)
+        yes(r['events']==[{'kind':'phone_set','result':None}] and
+            native.sql(w,env,'SELECT userid,name,username,refcode,wallet,phone FROM users WHERE userid=2396',DB).strip()==
+            '2396\tFixture\tfixture_user\t0\t0\t'+phone,
+            'phone_set_preserves_missing_row_fallback')
+        native.sql(w,env,'UPDATE users SET phone=NULL WHERE userid=1001; DELETE FROM users WHERE userid=2396',DB)
+        # A retired internal field must not silently alias the phone write or
+        # fall through to the legacy missing-row insertion.
+        before=native.sql(w,env,'SELECT * FROM users WHERE userid=1001',DB)
+        denied=run(actor=1001,mode='retired_profile_set')
+        missing=run(actor=2396,mode='retired_profile_set')
+        yes(denied['events']==missing['events']==[{'kind':'denied','reason':'unsupported_user_field'}] and
+            native.sql(w,env,'SELECT * FROM users WHERE userid=1001',DB)==before and not missing['rows'],
+            'retired_profile_set_has_no_user_write')
         r=run(actor=2401)
         yes(len(r['rows'])==1 and
             [e['text'] for e in r['events'] if e['kind']=='send']==['WELCOME\n\nHOME'],

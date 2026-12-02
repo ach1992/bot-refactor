@@ -3,6 +3,7 @@
 from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 import itertools
 import json
 from pathlib import Path
@@ -29,6 +30,16 @@ $update=$data!==''?(object)['update_id'=>$spec['update'],'callback_query'=>(obje
     'from'=>$sender,'data'=>$data,'message'=>(object)['message_id'=>$message_id,'chat'=>$chat,'text'=>$text]]]:
     (object)['update_id'=>$spec['update'],'message'=>(object)['from'=>$sender,'chat'=>$chat,'message_id'=>$message_id,'text'=>$text]];
 $callbackId=$update->callback_query->id??null;
+if (!empty($spec['agent_report'])) {
+    // Load the actual reporting implementation without bootstrapping the bot.
+    require_once $root.'/tools/source_scan.php';
+    eval(achbotExtractFunction($root.'/config.php','getAgentDetails'));
+    function bot($method,$args) {
+        if ($method!=='getChat') throw new RuntimeException('unexpected_report_telegram_method');
+        $GLOBALS['events'][]=['getChat',$args];
+        return (object)['result'=>(object)['username'=>'fixture','first_name'=>'Fixture','last_name'=>'Agent']];
+    }
+}
 function getAgentKeys(){return '{}';}
 function getAgentDiscounts($id){return '{}';}
 function getAgentsList(){return '{}';}
@@ -67,11 +78,12 @@ def main():
         script=w/'agency.php';script.write_text(PHP)
         counter=itertools.count(1000);lock=threading.Lock()
         def sql(q):return owned.sql(w,env,q,DB)
-        def run(actor,data='',text='',**spec):
+        def run(actor,data='',text='',*,php_timezone=None,**spec):
             with lock:seq=next(counter)
             spec=dict(actor=actor,data=data,text=text,update=seq,**spec)
             if 'fixed_update' in spec:spec['update']=spec.pop('fixed_update')
-            proc=subprocess.run(['php','-d','allow_url_fopen=0','-d','disable_functions=curl_exec,fsockopen,pfsockopen,stream_socket_client,stream_socket_server',
+            php=['php']+(['-d','date.timezone='+php_timezone] if php_timezone else [])
+            proc=subprocess.run(php+['-d','allow_url_fopen=0','-d','disable_functions=curl_exec,fsockopen,pfsockopen,stream_socket_client,stream_socket_server',
                 '-d','log_errors=1','-d','error_log='+str(w/'agency-errors.log'),str(script),str(ROOT),str(w/'mysql.sock'),DB,json.dumps(spec)],
                 capture_output=True,text=True,timeout=25)
             assert proc.returncode==0,(proc.stdout,proc.stderr,(w/'agency-errors.log').read_text()[-2000:] if (w/'agency-errors.log').exists() else '')
@@ -96,6 +108,105 @@ def main():
             code='$c=new mysqli("localhost","root","",$argv[1],0,$argv[2]);$c->query($argv[3]);'
             subprocess.run(['php','-r',code,DB,str(w/'mysql.sock'),ddl],check=True,capture_output=True,timeout=10)
         sql("INSERT INTO users(userid,name,username,refcode,wallet,date,isAdmin,first_start) VALUES(1003,'Other','other','0',0,'1700000000',0,'sent')")
+        # Initial selection and historical pagination callbacks share the same
+        # catalog, exclusions, original navigation payloads and read-only state.
+        labels=json.loads(subprocess.check_output(['php','-r',
+            'require '+json.dumps(str(ROOT/'messages/loader.php'))+';echo json_encode(['
+            'achbotMessage("agent.discounts.agents_list.message.3c0d01e71b",["userName"=>"Fixture"]),'
+            'achbotMessage("agent.discounts.agents_list.button.a38a46edb9"),'
+            'achbotMessage("agent.discounts.agents_list.button.8f9628264c"),'
+            'achbotMessage("legacy_buttons.back_button"),'
+            'achbotMessage("agent.discounts.agents_list.alert.75b2cb38d6")]);'],text=True))
+        body,previous,next_page,back,empty=labels
+        sql("INSERT INTO server_categories(id,title,active) VALUES (1,'Category',1);"
+            "INSERT INTO server_info(id,title,ucount,remark,flag) VALUES (1,'Server One','0','',''),(2,'Server Two','0','','');"
+            "INSERT INTO server_plans(id,catid,server_id,title,days,volume,price,descr,active,date) VALUES "+
+            ','.join(f"({i},1,1,'Plan {i}',30,2,100,'fixture',{i%2},'fixture')" for i in range(1,46)))
+        sql("""UPDATE users SET is_agent=1,discount_percent='{"normal":"12","plans":{"2":"5","4":"6"},"servers":{"1":"8"}}' WHERE userid=1001""")
+        def discount_state():
+            return sql("SELECT userid,is_agent,step,discount_percent,wallet FROM users ORDER BY userid")
+        original=discount_state()
+        eligible=[i for i in range(1,46) if i not in (2,4)]
+        def key(text,callback):
+            return {'text':text,'callback_data':callback}
+        def edit(rows):
+            # Match the original PHP JSON serialization and Telegram argument bytes.
+            keyboard=json.dumps({'inline_keyboard':rows},ensure_ascii=True,separators=(',',':')).replace('/','\\/')
+            return [['editText',[77,body,keyboard]]]
+        def plan_page(offset,agent='1001'):
+            page=eligible[offset:offset+20]
+            if not page:return [['alert',empty]]
+            rows=[[key(f'Plan {i} Category',f'editAgentDiscountPlan{agent}_{i}')] for i in page]
+            nav=[]
+            if offset:nav.append(key(previous,f'nextAgentDiscountPlan{agent}_{offset-20}'))
+            if len(page)==20:nav.append(key(next_page,f'nextAgentDiscountPlan{agent}_{offset+20}'))
+            if nav:rows.append(nav)
+            rows.append([key(back,f'agentPercentDetails{agent}')])
+            return edit(rows)
+        for data,offset,agent in (
+            ('addDiscountPlanAgent1001',0,'1001'),
+            ('nextAgentDiscountPlan1001_0',0,'1001'),
+            ('nextAgentDiscountPlan1001_20',20,'1001'),
+            ('nextAgentDiscountPlan1001_40',40,'1001'),
+            ('nextAgentDiscountPlan1001_60',60,'1001'),
+            ('nextAgentDiscountPlan1001_1',1,'1001'),
+            ('nextAgentDiscountPlan01001_020',20,'01001'),
+            ('addDiscountPlanAgent01001',0,'01001'),
+        ):
+            events,_=run(9001,data,route='discount')
+            check('discount_selection:'+data,events==plan_page(offset,agent))
+        events,_=run(9002,'addDiscountServerAgent1001',route='discount',strict=False)
+        check('discount_server_selection',events==edit([[key('Server Two','editAgentDiscountServer1001_2')],
+            [key(back,'agentPercentDetails1001')]]))
+        for data in ('addDiscountPlanAgent1001','nextAgentDiscountPlan1001_20','addDiscountServerAgent1001'):
+            events,_=run(1003,data,route='discount')
+            check('discount_selection_denied:'+data,not any(e[0]=='editText' for e in events))
+        check('discount_selection_read_only',discount_state()==original)
+        # The report periods are cumulative, not disjoint buckets. Keep the
+        # original date predicates, agent_bought filter, inactive-order behavior,
+        # signed amounts, exact catalog labels, Telegram wire and read-only state.
+        # Choose an isolated timezone away from midnight so fixture seeding
+        # and the actual report cannot straddle a calendar-day rollover.
+        report_timezone='UTC' if 6<=datetime.now(timezone.utc).hour<18 else 'Etc/GMT-12'
+        periods=json.loads(subprocess.check_output(['php','-d','date.timezone='+report_timezone,'-r',
+            'echo json_encode(array_map("strtotime",["today","yesterday","last week","last month","tomorrow"]));'],text=True))
+        today,yesterday,week,month,tomorrow=periods
+        sales=[(1001,tomorrow+3600,1234,1,1),
+            (1001,(today+yesterday)//2,2345,1,0),
+            (1001,(yesterday+week)//2,3456,1,1),
+            (1001,(week+month)//2,-456,1,1),
+            (1001,month-86400,9999,1,1),
+            (1001,tomorrow+3600,9999,0,1),
+            (1003,tomorrow+3600,9999,1,1)]
+        sql("INSERT INTO orders_list(userid,token,transid,fileid,server_id,remark,expire_date,link,amount,status,date,agent_bought) VALUES "+
+            ','.join(f"({uid},'fixture','',1,1,'report-{i}',1900000000,'[]',{amount},{status},'{when}',{agent})"
+                for i,(uid,when,amount,agent,status) in enumerate(sales)))
+        report_labels=json.loads(subprocess.check_output(['php','-r',
+            'require '+json.dumps(str(ROOT/'messages/loader.php'))+';echo json_encode(['
+            'str_replace("AGENT-NAME","Fixture Agent",achbotMessage("legacy_messages.agent_details")),'
+            'achbotMessage("admin_settings.config.get_agent_details.button.5a788e64cb"),'
+            'achbotMessage("admin_settings.config.get_agent_details.button.4ad1c24edd"),'
+            'achbotMessage("admin_settings.config.get_agent_details.button.b939f33fef"),'
+            'achbotMessage("admin_settings.config.get_agent_details.button.12c33cffe7")]);'],text=True))
+        report_body,*period_labels=report_labels
+        counts_and_totals=[(1,1234),(2,3579),(3,7035),(4,6579)]
+        report_keys=[[key(f'({count}) {total:,}','wizwizch'),key(label,'wizwizch')]
+            for (count,total),label in zip(counts_and_totals,period_labels)]
+        report_keys.append([key(back,'agentsList')])
+        report_json=json.dumps({'inline_keyboard':report_keys},ensure_ascii=True,separators=(',',':')).replace('/','\\/')
+        before_orders=sql('SELECT * FROM orders_list ORDER BY id')
+        before_users=sql('SELECT * FROM users ORDER BY id')
+        for actor,strict in ((9001,True),(9002,False)):
+            events,_=run(actor,'agentDetails1001',route='discount',agent_report=True,strict=strict,php_timezone=report_timezone)
+            check('agent_report_cumulative_periods:'+str(actor),events==[
+                ['getChat',{'chat_id':'1001'}],['editText',[77,report_body,report_json]]])
+        events,_=run(1003,'agentDetails1001',route='discount',agent_report=True,php_timezone=report_timezone)
+        check('agent_report_permission',not any(e[0] in ('editText','getChat') for e in events))
+        check('agent_report_read_only',sql('SELECT * FROM orders_list ORDER BY id')==before_orders and
+            sql('SELECT * FROM users ORDER BY id')==before_users)
+        sql('DELETE FROM orders_list')
+        sql("DELETE FROM server_plans;DELETE FROM server_info;DELETE FROM server_categories;"
+            "UPDATE users SET is_agent=0,discount_percent=NULL WHERE userid=1001")
         for strict in (True,False):
             tag='strict' if strict else 'off'
             reset()
