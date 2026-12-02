@@ -79,6 +79,9 @@ OTHER_TESTS = (
     ("ci_impact", ("python3", "tools/test_ci_impact.py"), "stdout"),
     ("installed_runtime_verification", ("python3", "tools/test_verify_installed_runtime.py"), "stdout"),
     ("public_health", ("python3", "tools/test_post_v9_public_health.py"), "stdout"),
+    ("bootstrap_privacy", ("python3", "tools/test_next_bootstrap_privacy.py"), "stdout"),
+    ("webhook_config", ("python3", "tools/test_post_v9_webhook_config.py", "--run-disposable"), "stdout"),
+    ("backup_http_privacy", ("python3", "tools/test_backup_hotfix_http.py"), "stdout"),
     ("telegram_e2e_driver", ("python3", "tools/test_telegram_e2e.py"), "stdout"),
     ("telegram_endpoint", ("php", "tools/test_telegram_endpoint.php"), "stdout"),
     ("current_native_provenance", ("python3", "tools/test_current_native_provenance.py"), "stdout"),
@@ -422,6 +425,14 @@ REQUIRED_CURRENT_CASES = {
 
 # These suites expose single-scenario evidence rather than strict/off pairs.
 REQUIRED_SCENARIOS = {
+    "webhook_config": (
+        "alpha_own_file_secret_global_config_pass",
+        "beta_own_file_secret_global_config_pass",
+        "cross_bot_shared_env_missing_wrong_denied_before_config",
+        "non_post_denied_before_config",
+        "invalid_or_absent_local_secret_fails_closed",
+        "operational_log_excludes_secrets",
+    ),
     "current_web_copy_parity": tuple(
         kind + ":" + case
         for kind in ("current", "synthetic")
@@ -944,6 +955,17 @@ def validate_proof(name: str, raw: str) -> dict:
             if len(reported) != proof.get("cases") or any(not isinstance(case,str) for case in reported):
                 raise ValueError(f"{name}: invalid named scenario evidence")
             return {"cases": len(reported), "case_names": reported}
+    if name == "bootstrap_privacy" and (
+            proof.get("cases") != 14 or proof.get("actual_bootstrap_prefix") is not True
+            or proof.get("exception_and_nonthrowing_connection_charset") is not True
+            or proof.get("owned_http_only") is not True
+            or proof.get("real_database_or_provider_calls") != 0):
+        raise ValueError(f"{name}: incomplete bootstrap privacy evidence")
+    if name == "backup_http_privacy" and (
+            proof.get("cases") != 1 or proof.get("direct_backup_php_status") != 404
+            or proof.get("private_module_guard") is not True
+            or proof.get("loopback_only") is not True):
+        raise ValueError(f"{name}: incomplete direct-access denial evidence")
     if name == "wallet_first_fresh_schema" and "promotion_populated_migration_dump_restore_exact" not in proof.get("checks", []):
         raise ValueError("Missing populated migration restore proof")
     if name == "wallet_first_fresh_schema" and "promotion_additive_upgrade_preserves_original_broadcast_and_coupon_evidence" not in proof.get("checks", []):
@@ -1025,8 +1047,8 @@ def impact_plan(base=None, previous=None):
         def after(path):
             return (ROOT / path).read_text(encoding="utf-8")
 
-        inert, copy, presentation = ci_content.classify(changed, before, after, set(runtime))
-        inert.update(ci_impact.python_ci_comment_changes(
+        inert, copy, presentation = ci_content.classify(changed, before, after, set(runtime), fixture_sources=sources)
+        inert.update(ci_impact.python_comment_changes(
             changed, before, lambda path: ci_impact.git("show", head + ":" + path).decode("utf-8"),
             sources, same_mode=lambda path: ci_impact.same_regular_git_mode(comparison, head, path)))
         if copy:

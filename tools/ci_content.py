@@ -19,8 +19,8 @@ foreach($files as $name=>$source){
         $rows=[];
         foreach(token_get_all($source,TOKEN_PARSE) as $t){
             if(is_array($t)){
-                if(in_array($t[0],[T_WHITESPACE,T_COMMENT,T_DOC_COMMENT],true))continue;
-                $rows[]=[token_name($t[0]),$t[0]===T_OPEN_TAG?trim($t[1]):$t[1]];
+                if($argv[1]!=='comments' && in_array($t[0],[T_WHITESPACE,T_COMMENT,T_DOC_COMMENT],true))continue;
+                $rows[]=[token_name($t[0]),$argv[1]!=='comments' && $t[0]===T_OPEN_TAG?trim($t[1]):$t[1]];
             }else $rows[]=['punct',$t];
         }
         $result[$name]=$rows;
@@ -30,11 +30,11 @@ echo json_encode($result,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
 """
 
 
-def tokenize(sources):
+def tokenize(sources, *, comments=False):
     if not sources:
         return {}
     try:
-        raw = subprocess.check_output(["php", "-r", TOKENIZER],
+        raw = subprocess.check_output(["php", "-r", TOKENIZER, "comments" if comments else "code"],
                                       input=json.dumps(sources).encode(),
                                       stderr=subprocess.DEVNULL, timeout=30)
         return json.loads(raw)
@@ -239,7 +239,72 @@ def presentation_signature(tokens):
     return signature
 
 
-def classify(changed, get_before, get_after, runtime):
+COMMENT_KINDS = {"T_COMMENT", "T_DOC_COMMENT"}
+
+
+def fixture_markers(sources):
+    """Find literal, single-line PHP comment boundaries read by test tools.
+
+    Current fixtures use quoted comment prefixes for route slicing. A
+    marker's presence and position relative to code are part of that
+    fixture contract, unlike ordinary explanatory prose. Only current
+    tracked tool source is inspected; no application code is executed.
+    """
+    pattern = re.compile(r"""([\x27\x22])((?:\\n[ \t]*)?(?://|/\*)[^\r\n]*?)\1""")
+    markers = set()
+    for source in sources.values():
+        for match in pattern.finditer(source):
+            marker = match.group(2)
+            # Existing fixture literals may require a newline immediately
+            # before the comment (including an exact indentation, if any).
+            # Decode only this observed prefix, not arbitrary source escapes.
+            marker = re.sub(r"^\\n", "\n", marker)
+            comment = marker.lstrip("\n \t")
+            if comment[2:].strip():
+                markers.add(marker)
+    return markers
+
+
+def comment_marker_signature(tokens, markers):
+    result = []
+    position = 0
+    previous = ""
+    ordered = sorted(markers)
+    for kind, value in tokens:
+        if kind in COMMENT_KINDS:
+            for marker in ordered:
+                # A fixture slices raw source, not just executable tokens.
+                # Distinguish a boundary at the start of a comment token
+                # from the same literal embedded in a surrounding comment.
+                # Anchored markers can span preceding whitespace/open tags.
+                comment = marker.lstrip("\n \t")
+                prefix = marker[:len(marker) - len(comment)]
+                count = value.count(marker)
+                if value.startswith(comment) and previous.endswith(prefix):
+                    # A line-comment prefix may retain harmless trailing prose.
+                    # A consumed block comment has its own lexical extent.
+                    result.append((position, marker, kind, "start",
+                                   value if value.startswith("/*") else None))
+                    if not prefix:
+                        count -= 1
+                # Embedded occurrences are unusual. Retain their actual
+                # enclosing token, since a raw slice can start or end inside
+                # that comment even when the executable position is unchanged.
+                if count:
+                    result.append((position, marker, kind, "embedded", count, value))
+        elif kind != "T_WHITESPACE":
+            position += 1
+        previous = value
+    return result
+
+
+def executable_tokens(tokens):
+    return [[kind, value.strip(" \t\n\r\0\x0b") if kind == "T_OPEN_TAG" else value]
+            for kind, value in tokens
+            if kind not in COMMENT_KINDS and kind != "T_WHITESPACE"]
+
+
+def classify(changed, get_before, get_after, runtime, *, fixture_sources=None):
     """Return proven inert edits and catalog-only literal changes.
 
     New/deleted files, parse failures or changed structure remain normal
@@ -253,7 +318,8 @@ def classify(changed, get_before, get_after, runtime):
     for _, p in candidates:
         payload["old:" + p] = get_before(p)
         payload["new:" + p] = get_after(p)
-    tokens = tokenize(payload)
+    markers = fixture_markers(fixture_sources or {})
+    tokens = tokenize(payload, comments=bool(markers))
     inert = {}
     copy = {}
     presentation = set()
@@ -262,9 +328,12 @@ def classify(changed, get_before, get_after, runtime):
         if old is None or new is None:
             presentation.add(p)
             continue
-        if old == new and not any(t[0] == "T_LINE" for t in old):
+        marker_changed = comment_marker_signature(old, markers) != comment_marker_signature(new, markers)
+        old = executable_tokens(old)
+        new = executable_tokens(new)
+        if old == new and not marker_changed and not any(t[0] == "T_LINE" for t in old):
             inert[p] = "php_trivia"
-        elif p in CATALOGS:
+        elif p in CATALOGS and not marker_changed:
             keys = compare_catalog(old, new)
             if keys is not None:
                 copy[p] = keys

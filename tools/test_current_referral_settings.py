@@ -11,6 +11,7 @@ import threading
 import time
 
 import database_fixture as owned
+from source_fixture import write_extracted_driver
 
 ROOT=Path(__file__).resolve().parents[1]
 DB=owned.NAMES[1]
@@ -355,7 +356,11 @@ def main():
     p=argparse.ArgumentParser();p.add_argument('--run-disposable',action='store_true',required=True);p.add_argument('--report',type=Path)
     a=p.parse_args();checks=[]
     with owned.owned_database(databases=(DB,)) as (w,env):
-        driver=w/'referral-settings.php';driver.write_text(PHP)
+        driver=w/'referral-settings.php';write_extracted_driver(driver, PHP, ROOT, {
+            'config.php': ['setUser','achbotBotToggleDefinitions','achbotMutateBotStates','setSettings','getGateWaysKeys'],
+            'bot.php': ['achbotWebhookIngressAuthenticated'],
+            'src/Finance/Routes/AdminWallet.php': ['achbotAdminWalletIsPendingStep'],
+        })
         counter=itertools.count(1000);lock=threading.Lock()
         def sql(q):return owned.sql(w,env,q,DB).strip()
         def run(mode,actor=9001,**spec):

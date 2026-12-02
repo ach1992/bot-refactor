@@ -89,6 +89,10 @@ SHARED = (
 GROUPS = (
     ("src/Backup/*",
      "current_automatic_backup"),
+    ("src/Backup/Database.php src/Backup/Multipart.php",
+     "backup_http_privacy"),
+    ("settings/jdf.php",
+     "bootstrap_privacy"),
     ("src/Support/*",
      "current_support"),
     ("src/Support/Routes.php",
@@ -290,12 +294,14 @@ def changes(base, head):
         return None
 
 
-def python_comment_equivalent(before, after, tool_paths):
-    """Prove an existing ordinary full-line comment edit, not code equivalence.
+def python_comment_equivalent(before, after, tool_paths, *, preserve_positions=True):
+    """Prove ordinary Python comments changed, not general code equivalence.
 
-    Preserve line/column locations, encoding/shebang, type comments, other
-    directives and literal fixture-name dependencies used by this planner.
-    Unknown syntax or any non-comment text change retains normal coverage.
+    Shared validators keep their original strict position-preserving proof.
+    Ordinary test/fixture tools also allow inserted/deleted full-line and
+    inline comments: exact non-comment text, AST and raw dependency names
+    must still agree. Encoding/shebang, type comments and directives stay
+    exact. Python string literals (including embedded PHP) are not comments.
     """
     if before == after:
         return False
@@ -305,7 +311,7 @@ def python_comment_equivalent(before, after, tool_paths):
         for token in tokenize.generate_tokens(io.StringIO(source).readline):
             row, col = token.start
             if (token.type == tokenize.COMMENT and row > 2
-                    and not lines[row - 1][:col].strip()
+                    and (not preserve_positions or not lines[row - 1][:col].strip())
                     and token.string.startswith("# ")):
                 # Current tooling consumes Python source and type comments,
                 # not arbitrary lint pragmas. Keep directive-like lines exact.
@@ -315,15 +321,20 @@ def python_comment_equivalent(before, after, tool_paths):
                         r"pyright\b|fmt\b|isort\b|flake8\b|coverage\b|coding\b|[\w.-]+\s*[:=])",
                         content, re.I):
                     continue
-                lines[row - 1] = (lines[row - 1][:col] + "#"
-                                  + lines[row - 1][token.end[1]:])
+                prefix, suffix = lines[row - 1][:col], lines[row - 1][token.end[1]:]
+                if preserve_positions:
+                    lines[row - 1] = prefix + "#" + suffix
+                elif prefix.strip():
+                    lines[row - 1] = prefix.rstrip(" \t") + suffix
+                else:
+                    lines[row - 1] = ""
         return "".join(lines)
 
     try:
         if masked(before) != masked(after):
             return False
-        if ast.dump(ast.parse(before, type_comments=True), include_attributes=True) != ast.dump(
-                ast.parse(after, type_comments=True), include_attributes=True):
+        if ast.dump(ast.parse(before, type_comments=True), include_attributes=preserve_positions) != ast.dump(
+                ast.parse(after, type_comments=True), include_attributes=preserve_positions):
             return False
         # The existing dependency graph also scans literal tool basenames
         # in raw source, so equivalent syntax alone is not sufficient.
@@ -333,17 +344,18 @@ def python_comment_equivalent(before, after, tool_paths):
         return False
 
 
-def python_ci_comment_changes(changed, before, after, sources, *, same_mode):
-    """Only existing regular shared Python CI files are eligible."""
+def python_comment_changes(changed, before, after, sources, *, same_mode):
+    """Existing regular Python tools only; shared validators retain strict proof."""
     result = {}
     for status, path in changed or ():
         if (status != "M" or path not in sources or not path.startswith("tools/")
-                or not path.endswith(".py") or not matches(path, SHARED)):
+                or not path.endswith(".py")):
             continue
         try:
+            strict = matches(path, SHARED)
             if (same_mode(path) and python_comment_equivalent(
-                    before(path), after(path), sources)):
-                result[path] = "python_ci_comments"
+                    before(path), after(path), sources, preserve_positions=strict)):
+                result[path] = "python_ci_comments" if strict else "python_comments"
         except (OSError, UnicodeError, subprocess.SubprocessError):
             pass
     return result
@@ -427,7 +439,8 @@ def prepare_dependencies(roster, sources):
         if name == "ci_impact":
             dependencies[name] = set(roots) | {
                 "tools/ci_quick.py", "tools/ci_impact.py", "tools/ci_content.py",
-                "tools/ci_previous.py", "tools/package_current.py", "tools/catalog_fixture.py", TIMING_DATA}
+                "tools/ci_previous.py", "tools/package_current.py", "tools/catalog_fixture.py",
+                "tools/source_fixture.py", "tools/source_scan.php", TIMING_DATA}
         else:
             dependencies[name] = closure(roots, graph)
     return dependencies

@@ -127,6 +127,48 @@ equal(AchBot\Subscription\Presentation\nativeLinks(["vless://bad.invalid/\xFF"])
 equal(AchBot\Subscription\Presentation\subscriptionUrl("https://bad.invalid/\xFF"),'','invalid_UTF8_subscription_omitted');
 try {messageParts("invalid\xFF");$denied=false;}catch(UnexpectedValueException $e){$denied=true;}
 verify($denied,'invalid_UTF8_text_never_certifies_empty_delivery');
+// Active native parsing and opaque auxiliary URL invariants.
+$one='vless://native.invalid:443?security=tls&type=ws#Fast';
+$two='trojan://native.invalid:443#Backup';
+$four='future+native://native.invalid:443#Fourth';
+$vmess = 'vmess://' . base64_encode(json_encode(['ps' => 'Native vmess', 'add' => 'native.invalid']));
+equal(\AchBot\Subscription\Presentation\nativeLinks([$vmess])[0]['name'], 'Native vmess', 'vmess_native_name_extraction_only');
+equal(\AchBot\Subscription\Presentation\nativeLinks([$vmess])[0]['uri'], $vmess, 'vmess_uri_not_regenerated');
+equal(\AchBot\Subscription\Presentation\nativeLinks(' ' . base64_encode($one . "\r\n" . $two) . ' '),
+    \AchBot\Subscription\Presentation\nativeLinks([$one, $two]), 'native_links_base64_supported');
+equal(\AchBot\Subscription\Presentation\nativeLinks($one . "\r" . $two), \AchBot\Subscription\Presentation\nativeLinks([$one, $two]), 'native_line_format');
+equal(\AchBot\Subscription\Presentation\nativeLinks([null, false, 14, [], (object)['uri' => []], 'bad', 'vless://',
+    "vless://bad.invalid/\0oops", 'vless://bad.invalid/<b>']), [],
+    'malformed_native_links_omitted_without_warnings');
+equal(\AchBot\Subscription\Presentation\nativeLinks('not valid base64!!'), [], 'malformed_base64_omitted');
+equal(\AchBot\Subscription\Presentation\nativeLinks([$four])[0]['uri'], $four, 'native_unknown_protocol_opaque_preserved');
+// Alternate origins retain all opaque native URL bytes and are display-only.
+$opaqueSub='https://native.invalid/deployment/sub/token%2D%3D?client=x%2By&flag=1#format';
+$opaqueSuffix='/deployment/sub/token%2D%3D?client=x%2By&flag=1#format';
+equal(\AchBot\Subscription\Presentation\subscriptionAliases($opaqueSub,
+    'https://backup.invalid, https://backup.invalid/, https://backup.invalid/deployment'),
+    ['https://backup.invalid'.$opaqueSuffix], 'auxiliary_origins_deduplicated_without_opaque_rewrite');
+equal(\AchBot\Subscription\Presentation\subscriptionAliases($opaqueSub,
+    'https://backup.invalid/custom'), ['https://backup.invalid/custom'.$opaqueSuffix],
+    'auxiliary_explicit_prefix_retains_native_path');
+equal(\AchBot\Subscription\Presentation\subscriptionAliases($opaqueSub,
+    'https://backup.invalid:8443'), ['https://backup.invalid:8443'.$opaqueSuffix],
+    'auxiliary_explicit_port_preserved');
+foreach (['', 'javascript://bad.invalid', 'https://user:secret@bad.invalid',
+    'https://bad.invalid/?other=token', 'https://bad.invalid/#other',
+    'https://bad.invalid/<tag>', 'https://*.bad.invalid'] as $invalidBase) {
+    equal(\AchBot\Subscription\Presentation\subscriptionAliases($opaqueSub,$invalidBase),
+        [], 'invalid_or_unset_auxiliary_origin_omitted');
+}
+equal(\AchBot\Subscription\Presentation\subscriptionAliases('/sub/untrusted',
+    'https://backup.invalid'), [], 'relative_native_url_cannot_fabricate_auxiliary');
+equal(\AchBot\Subscription\Presentation\subscriptionAliases([], 'https://backup.invalid'),
+    [], 'non_string_native_auxiliary_input_safe');
+
+foreach (['https://', '/sub/path', 'javascript://host', "https://bad.invalid/\nleak",
+    'https://user:secret@native.invalid/sub', 'https://bad.invalid/<tag>', []] as $badUrl) {
+    equal(\AchBot\Subscription\Presentation\subscriptionUrl($badUrl),'','invalid_subscription_url_omitted');
+}
 // The current configuration template and its removable section are two
 // catalog entries with an exact-text dependency. Exercise real rendering
 // with the actual template, not a historical Persian caption.

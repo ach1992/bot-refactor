@@ -12,6 +12,7 @@ import subprocess
 import time
 
 import database_fixture as owned
+from source_fixture import write_extracted_driver
 from database_fixture import sql_command
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -107,7 +108,10 @@ def main():
     now=int(time.time())
     with owned.owned_database(databases=(DB,)) as (w,e):
         def sql(q):return sql_command(w,e,"SET time_zone='+03:30'; "+q,DB).strip()
-        driver=w/'sales-discount.php';driver.write_text(DRIVER)
+        driver=w/'sales-discount.php';write_extracted_driver(driver, DRIVER, ROOT, {
+            'config.php': ['fetchData','sendChunkedMessages','getBotReportKeys','calculateSalesBetweenDates',
+                           'getPaymentSumInRange','getOrderCountInRange','getUserInfoKeys'],
+        })
         def command(spec):
             return ['php','-n','-d','extension=mysqlnd','-d','extension=mysqli','-d','extension=tokenizer',
                 '-d','allow_url_fopen=0','-d','disable_functions=exec,shell_exec,system,passthru,popen,proc_open,mail',

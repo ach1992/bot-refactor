@@ -117,7 +117,7 @@ class ImpactTests(unittest.TestCase):
         ]
         for after, equivalent in cases:
             with self.subTest(after=after):
-                inert = ci_impact.python_ci_comment_changes(
+                inert = ci_impact.python_comment_changes(
                     [("M", path)], lambda p: original, lambda p: after,
                     self.sources, same_mode=lambda p: True)
                 self.assertEqual(inert, {path: "python_ci_comments"} if equivalent else {})
@@ -127,8 +127,8 @@ class ImpactTests(unittest.TestCase):
                 self.assertEqual(plan["mode"], "none" if equivalent else "full")
                 self.assertEqual(plan["package"], not equivalent)
         for status, file, same_mode in (("A",path,True), ("D",path,True),
-                ("M",path,False), ("M","tools/test_ci_impact.py",True)):
-            self.assertEqual(ci_impact.python_ci_comment_changes(
+                ("M",path,False)):
+            self.assertEqual(ci_impact.python_comment_changes(
                 [(status,file)],lambda p: original,lambda p: current,
                 self.sources,same_mode=lambda p: same_mode),{})
         self.assertFalse(ci_impact.python_comment_equivalent(
@@ -144,6 +144,74 @@ class ImpactTests(unittest.TestCase):
             inert={path:"python_ci_comments"})
         self.assertEqual(mixed["selected"],self.plan(("M","src/Support/Tickets.php"))["selected"])
         self.assertTrue(mixed["package"])
+
+    def test_test_fixture_python_comments(self):
+        path = "tools/test_current_referral_settings.py"
+        original = "#!/usr/bin/env python3\n# coding: utf-8\nvalue = 1\n# Existing note\nresult = value\n"
+        for after in (original.replace("Existing note","Updated note"),
+                      original.replace("# Existing note\n",""),
+                      original.replace("result = value","# Another ordinary note\nresult = value"),
+                      original.replace("result = value","result = value # Ordinary note")):
+            inert = ci_impact.python_comment_changes(
+                [("M",path)], lambda p: original, lambda p: after,
+                self.sources,same_mode=lambda p: True)
+            self.assertEqual(inert,{path:"python_comments"})
+            result=ci_impact.make_plan(roster=self.roster,native=self.native,
+                runtime=self.runtime,changed=[("M",path)],sources=self.sources,
+                dependencies=self.dependencies,inert=inert)
+            self.assertEqual(result["mode"],"none")
+            self.assertFalse(result["package"] or result["requires_php"] or result["requires_mariadb"])
+        for after in (original.replace("value = 1","value = 2"),
+                      original.replace("# Existing note","# type: ignore"),
+                      original.replace("# Existing note","# noqa: F841"),
+                      original.replace("# Existing note","# See source_fixture.py"),
+                      original.replace("utf-8","latin-1"),
+                      original.replace("result = value","result = (")):
+            self.assertEqual(ci_impact.python_comment_changes(
+                [("M",path)],lambda p: original,lambda p: after,
+                self.sources,same_mode=lambda p: True),{})
+        self.assertFalse(ci_impact.python_comment_equivalent(
+            'x = """\n# literal\n"""\n', 'x = """\n# changed\n"""\n',
+            self.sources,preserve_positions=False))
+        self.assertEqual(self.plan(("M",path))["selected"],["current_referral_settings"])
+        mixed=ci_impact.make_plan(roster=self.roster,native=self.native,
+            runtime=self.runtime,changed=[("M",path),("M","src/Support/Tickets.php")],
+            sources=self.sources,dependencies=self.dependencies,inert={path:"python_comments"})
+        self.assertEqual(mixed["selected"],self.plan(("M","src/Support/Tickets.php"))["selected"])
+
+    def test_extracted_fixture_exact_source_and_missing_functions(self):
+        from source_fixture import write_extracted_driver
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            (root/"tools").mkdir()
+            (root/"tools/source_scan.php").write_bytes((ROOT/"tools/source_scan.php").read_bytes())
+            (root/"src").mkdir()
+            origin=root/"src/probe.php"
+            body="<?php\nfunction example() { return 'one'; }\n"
+            origin.write_text(body)
+            driver=root/"driver.php"
+            script=("<?php $root=$argv[1]; require_once $root.'/tools/source_scan.php';"
+                    "echo achbotExtractFunction($root.'/src/probe.php','example');")
+            def compiled():
+                write_extracted_driver(driver,script,root,{"src/probe.php":["example"]})
+                direct=subprocess.check_output(["php","-r",
+                    "require $argv[1].'/tools/source_scan.php';echo achbotExtractFunction($argv[1].'/src/probe.php','example');",
+                    str(root)])
+                return subprocess.check_output(["php",str(driver),str(root)]),direct
+            first, direct=compiled()
+            self.assertEqual(first,direct)
+            self.assertIn(b"'one'",first)
+            origin.write_text(body.replace("'one'","'two'"))
+            second,direct=compiled()
+            self.assertEqual(second,direct)
+            self.assertNotEqual(first,second)
+            with self.assertRaises(RuntimeError):
+                write_extracted_driver(driver,script,root,{"src/probe.php":["missing"]})
+            bad=script.replace("'example'","'missing'")
+            write_extracted_driver(driver,bad,root,{"src/probe.php":["example"]})
+            failed=subprocess.run(["php",str(driver),str(root)],capture_output=True)
+            self.assertNotEqual(failed.returncode,0)
+            self.assertIn(b"Unknown route fixture function",failed.stderr)
 
     def test_previous_validator_comment_identity(self):
         # Exercise the actual Git blobs/modes, not a mocked equality verdict.
@@ -198,8 +266,24 @@ class ImpactTests(unittest.TestCase):
     def test_backup_is_not_commerce(self):
         plan = self.plan(("M", "src/Backup/Multipart.php"))
         self.assertIn("current_automatic_backup", plan["selected"])
+        self.assertIn("backup_http_privacy", plan["selected"])
         self.assertFalse(set(ci_impact.SERVICE_VARIANTS) & set(plan["selected"]))
         self.assertNotIn("current_support", plan["selected"])
+
+    def test_lightweight_security_scope_and_proof(self):
+        for file, name in (
+            ("tools/test_next_bootstrap_privacy.py", "bootstrap_privacy"),
+            ("tools/test_post_v9_webhook_config.py", "webhook_config"),
+            ("tools/test_backup_hotfix_http.py", "backup_http_privacy"),
+        ):
+            plan = self.plan(("M", file))
+            self.assertEqual(plan["selected"], [name])
+            self.assertTrue(plan["requires_php"])
+            self.assertFalse(plan["requires_mariadb"] or plan["package"])
+        self.assertIn("bootstrap_privacy", self.plan(("M","settings/jdf.php"))["selected"])
+        for name in ("bootstrap_privacy", "backup_http_privacy", "webhook_config"):
+            with self.assertRaises(ValueError):
+                ci_quick.validate_proof(name, '{"complete":true,"cases":1}')
 
     def test_public_browser_excludes_service_execution(self):
         plan = self.plan(("M", "index.php"))
@@ -421,6 +505,100 @@ class ImpactTests(unittest.TestCase):
         display=plan("<?php sendMessage(achbotMessage('test.new'),null,'HTML');",
                      "src/Support/Tickets.php",before)
         self.assertIn("current_copy_ownership",display["selected"])
+
+    def test_php_fixture_comment_boundaries_are_not_inert(self):
+        path = "bot.php"
+        marker = "// Final ordinary-editor cancellation"
+        original = (ROOT / path).read_text()
+        self.assertIn(marker, self.sources["tools/customer_route_driver.py"])
+        # Unanchored literal boundaries have the same lexical-context
+        # requirement. Wrapping the actual comment leaves a stray closing
+        # delimiter in a fixture starting at the original marker.
+        line = next(line for line in original.splitlines() if line.startswith(marker))
+        for name, changed in (
+                ("rename", original.replace(marker, "// Ordinary editor cancellation", 1)),
+                ("wrap", original.replace(line, "/*\n"+line+"\n*/", 1))):
+            with self.subTest(change=name):
+                inert, copy, presentation = ci_content.classify(
+                    [("M", path)], lambda _: original, lambda _: changed, {path},
+                    fixture_sources=self.sources)
+                self.assertNotIn(path, inert)
+                self.assertFalse(copy)
+                result = ci_impact.make_plan(roster=self.roster, native=self.native,
+                    runtime=self.runtime, changed=[("M",path)], sources=self.sources,
+                    dependencies=self.dependencies, inert=inert, copy=copy,
+                    presentation=presentation)
+                self.assertIn("current_referral_settings", result["selected"])
+                self.assertIn("current_customer_routes", result["selected"])
+        # Unreferenced explanatory text and an edit preserving the boundary
+        # are still inert, with no product-suite execution.
+        for changed in (original.replace(marker, marker+" note", 1),
+                        original.replace("<?php", "<?php\n// Ordinary explanatory note", 1)):
+            inert, _, _ = ci_content.classify([("M",path)],
+                lambda _:original, lambda _:changed,{path},fixture_sources=self.sources)
+            self.assertEqual(inert, {path:"php_trivia"})
+
+    def test_moderation_fixture_newline_boundary(self):
+        path = "config.php"
+        original = (ROOT / path).read_text()
+        marker = "\n//---"
+        self.assertIn(r"\n//---", self.sources["tools/direct_gift_fixture.py"])
+        self.assertIn(marker, ci_content.fixture_markers({
+            "tools/direct_gift_fixture.py": self.sources["tools/direct_gift_fixture.py"]}))
+        self.assertEqual(original.count(marker), 1)
+        start = original.index("function handleToggleCallbacks(")
+        end = original.index(marker, start)
+        self.assertGreater(end, start)
+        # Renaming/removal and moving the comment away from its required
+        # raw newline invalidate the actual extraction, even if PHP tokens
+        # and the code-relative comment position have not changed.
+        for replacement in ("\n// Ordinary moderation note", "\n", "\n    //---", " //---"):
+            changed = original.replace(marker, replacement, 1)
+            self.assertNotIn(marker, changed[start:])
+            with self.subTest(replacement=replacement):
+                inert, copy, presentation = ci_content.classify(
+                    [("M",path)], lambda _:original, lambda _:changed, {path},
+                    fixture_sources=self.sources)
+                self.assertNotIn(path, inert)
+                self.assertFalse(copy)
+                plan = ci_impact.make_plan(roster=self.roster, native=self.native,
+                    runtime=self.runtime, changed=[("M",path)], sources=self.sources,
+                    dependencies=self.dependencies, inert=inert, copy=copy,
+                    presentation=presentation)
+                self.assertTrue({"direct_gift_native","scheduled_gift_native"} <= set(plan["selected"]))
+        # The exact literal and executable-token position can survive while
+        # the lexical context changes. The real slice then ends inside an
+        # unterminated comment, despite the full PHP file remaining valid.
+        wrapped = original.replace(marker, "\n/*"+marker+"\n*/", 1)
+        self.assertEqual(wrapped.count(marker), 1)
+        for source, fragment_valid in ((original, True), (wrapped, False)):
+            fragment = "<?php\n" + source[start:source.index(marker, start)]
+            self.assertEqual(subprocess.run(["php", "-l"], input=source,
+                text=True, capture_output=True).returncode, 0)
+            self.assertEqual(subprocess.run(["php", "-l"], input=fragment,
+                text=True, capture_output=True).returncode == 0, fragment_valid)
+        inert, copy, presentation = ci_content.classify(
+            [("M",path)], lambda _:original, lambda _:wrapped, {path},
+            fixture_sources=self.sources)
+        self.assertNotIn(path, inert)
+        self.assertFalse(copy)
+        plan = ci_impact.make_plan(roster=self.roster, native=self.native,
+            runtime=self.runtime, changed=[("M",path)], sources=self.sources,
+            dependencies=self.dependencies, inert=inert, copy=copy,
+            presentation=presentation)
+        self.assertTrue({"direct_gift_native","scheduled_gift_native"} <= set(plan["selected"]))
+        # Same boundary at the same code position, ordinary prose/blank-line
+        # edits elsewhere and edits after the matched prefix remain inert.
+        for changed in (original.replace(marker, "\n"+marker, 1),
+                        # Build the unconsumed comment without declaring a
+                        # new literal boundary in the tracked fixture source.
+                        original.replace(marker, "\n/"+"* Ordinary note */"+marker, 1),
+                        original.replace(marker, marker+" explanatory note", 1),
+                        original.replace("<?php", "<?php\n// Ordinary explanatory note", 1)):
+            self.assertIn(marker, changed)
+            inert, _, _ = ci_content.classify([("M",path)], lambda _:original,
+                lambda _:changed, {path}, fixture_sources=self.sources)
+            self.assertEqual(inert, {path:"php_trivia"})
 
     def test_current_config_section_catalog_relationship(self):
         path="messages/fa/user.php"

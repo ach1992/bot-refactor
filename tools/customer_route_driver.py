@@ -1,8 +1,7 @@
 """Shared source-real customer-route fixture, independent of scenario suites."""
-import json
 from pathlib import Path
-import subprocess
 import database_fixture as owned
+from source_fixture import write_extracted_driver
 
 ROOT=Path(__file__).resolve().parents[1]
 DB=owned.NAMES[1]
@@ -432,41 +431,10 @@ default:throw new RuntimeException('unknown fixture route');
 '''
 
 def write_route_driver(path, source=DRIVER):
-    """Compile exact fixture source once; keep each request in its own PHP process.
-
-    The generated function strings are not a checked-in snapshot or runtime
-    cache. They are extracted from this checkout with the same token scanner
-    before any route runs. Each request still evaluates only its original
-    selected functions and executes the real current route.
-    """
-    functions = {
+    return write_extracted_driver(path, source, ROOT, {
         'config.php': ['setUser', 'getMainKeys', 'getMainMenuButtonsKeys',
                        'getCategoriesKeys', 'RandomString', 'achbotHandleChannelExemption',
                        'buildSubscriptionPresentation', 'buildConfigMessage',
                        'getOrderDetailKeys', 'getUserOrderDetailKeys', 'getPlanDetailsKeys', 'achbotSupportsPanel'],
         'bot.php': ['achbotWebhookIngressAuthenticated'],
-    }
-    extract = r'''
-require $argv[1].'/tools/source_scan.php';
-$result=[];
-foreach (json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR) as $file=>$names)
-    $result[$file]=achbotExtractFunctions($argv[1].'/'.$file,$names);
-echo var_export($result,true);
-'''
-    bundle = subprocess.run(['php', '-r', extract, str(ROOT)],
-                            input=json.dumps(functions), text=True,
-                            capture_output=True, check=True, timeout=20).stdout
-    anchor = "require_once $root.'/tools/source_scan.php';"
-    if source.count(anchor) != 1:
-        raise RuntimeError('Missing unique current route fixture source boundary')
-    compiled = r'''
-function fixtureExtractFunction(string $path,string $name): string {
-    static $functions=__FIXTURE_FUNCTIONS__;
-    $file=basename($path);
-    if ($path!==$GLOBALS['root'].'/'.$file || !isset($functions[$file][$name]))
-        throw new RuntimeException('Unknown route fixture function: '.$name);
-    return $functions[$file][$name];
-}
-'''.replace('__FIXTURE_FUNCTIONS__',bundle)
-    path.write_text(source.replace('achbotExtractFunction(', 'fixtureExtractFunction(')
-                    .replace(anchor,compiled))
+    })

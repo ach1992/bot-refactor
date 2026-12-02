@@ -9,6 +9,7 @@ import subprocess
 
 from catalog_fixture import message as catalog_message
 import database_fixture as owned
+from source_fixture import write_extracted_driver
 import provider_storage_fixture as storage
 from test_post_v9_pasarguard_client import panel, USER, MARKER
 
@@ -217,7 +218,10 @@ def main():
     p=argparse.ArgumentParser();p.add_argument('--run-disposable',required=True,action='store_true');p.add_argument('--report',type=Path)
     a=p.parse_args();checks=[]
     with owned.owned_database(ROOT/'database/current-schema.sql') as (w,env), panel() as (server,url):
-        script=w/'current_subscription.php';script.write_text(PHP)
+        script=w/'current_subscription.php';write_extracted_driver(script, PHP, ROOT, {
+            'config.php': ['achbotSupportsPanel','buildSubscriptionPresentation','buildConfigMessage',
+                           'getOrderDetailKeys','getUserOrderDetailKeys'],
+        })
         def sql(q):return owned.sql(w,env,q,DB)
         def call(op,*,database=DB,**spec):
             proc=subprocess.run(['php',str(script),str(ROOT),str(w/'mysql.sock'),database,json.dumps(dict(op=op,**spec))],capture_output=True,text=True,timeout=35)

@@ -60,7 +60,7 @@ def same_validator(before, after):
     if changed is None:
         return False
     validators = [(status, path) for status, path in changed if path in VALIDATOR]
-    inert = ci_impact.python_ci_comment_changes(
+    inert = ci_impact.python_comment_changes(
         validators,
         lambda path: ci_impact.git("show", before + ":" + path).decode("utf-8"),
         lambda path: ci_impact.git("show", after + ":" + path).decode("utf-8"),
