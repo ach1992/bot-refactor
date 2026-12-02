@@ -531,6 +531,44 @@ class ImpactTests(unittest.TestCase):
                 lambda _:original, lambda _:changed,{path},fixture_sources=self.sources)
             self.assertEqual(inert, {path:"php_trivia"})
 
+    def test_moderation_fixture_newline_boundary(self):
+        path = "config.php"
+        original = (ROOT / path).read_text()
+        marker = "\n//---"
+        self.assertIn(r"\n//---", self.sources["tools/direct_gift_fixture.py"])
+        self.assertIn(marker, ci_content.fixture_markers({
+            "tools/direct_gift_fixture.py": self.sources["tools/direct_gift_fixture.py"]}))
+        self.assertEqual(original.count(marker), 1)
+        start = original.index("function handleToggleCallbacks(")
+        end = original.index(marker, start)
+        self.assertGreater(end, start)
+        # Renaming/removal and moving the comment away from its required
+        # raw newline invalidate the actual extraction, even if PHP tokens
+        # and the code-relative comment position have not changed.
+        for replacement in ("\n// Ordinary moderation note", "\n", "\n    //---", " //---"):
+            changed = original.replace(marker, replacement, 1)
+            self.assertNotIn(marker, changed[start:])
+            with self.subTest(replacement=replacement):
+                inert, copy, presentation = ci_content.classify(
+                    [("M",path)], lambda _:original, lambda _:changed, {path},
+                    fixture_sources=self.sources)
+                self.assertNotIn(path, inert)
+                self.assertFalse(copy)
+                plan = ci_impact.make_plan(roster=self.roster, native=self.native,
+                    runtime=self.runtime, changed=[("M",path)], sources=self.sources,
+                    dependencies=self.dependencies, inert=inert, copy=copy,
+                    presentation=presentation)
+                self.assertTrue({"direct_gift_native","scheduled_gift_native"} <= set(plan["selected"]))
+        # Same boundary at the same code position, ordinary prose/blank-line
+        # edits elsewhere and edits after the matched prefix remain inert.
+        for changed in (original.replace(marker, "\n"+marker, 1),
+                        original.replace(marker, marker+" explanatory note", 1),
+                        original.replace("<?php", "<?php\n// Ordinary explanatory note", 1)):
+            self.assertIn(marker, changed)
+            inert, _, _ = ci_content.classify([("M",path)], lambda _:original,
+                lambda _:changed, {path}, fixture_sources=self.sources)
+            self.assertEqual(inert, {path:"php_trivia"})
+
     def test_current_config_section_catalog_relationship(self):
         path="messages/fa/user.php"
         source=(ROOT/path).read_text()

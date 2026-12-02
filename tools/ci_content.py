@@ -19,8 +19,8 @@ foreach($files as $name=>$source){
         $rows=[];
         foreach(token_get_all($source,TOKEN_PARSE) as $t){
             if(is_array($t)){
-                if($t[0]===T_WHITESPACE || ($argv[1]!=='comments' && in_array($t[0],[T_COMMENT,T_DOC_COMMENT],true)))continue;
-                $rows[]=[token_name($t[0]),$t[0]===T_OPEN_TAG?trim($t[1]):$t[1]];
+                if($argv[1]!=='comments' && in_array($t[0],[T_WHITESPACE,T_COMMENT,T_DOC_COMMENT],true))continue;
+                $rows[]=[token_name($t[0]),$argv[1]!=='comments' && $t[0]===T_OPEN_TAG?trim($t[1]):$t[1]];
             }else $rows[]=['punct',$t];
         }
         $result[$name]=$rows;
@@ -250,21 +250,49 @@ def fixture_markers(sources):
     fixture contract, unlike ordinary explanatory prose. Only current
     tracked tool source is inspected; no application code is executed.
     """
-    pattern = re.compile(r"""([\x27\x22])((?://|/\*)[^\r\n]*?)\1""")
-    return {match.group(2) for source in sources.values()
-            for match in pattern.finditer(source) if match.group(2)[2:].strip()}
+    pattern = re.compile(r"""([\x27\x22])((?:\\n[ \t]*)?(?://|/\*)[^\r\n]*?)\1""")
+    markers = set()
+    for source in sources.values():
+        for match in pattern.finditer(source):
+            marker = match.group(2)
+            # Existing fixture literals may require a newline immediately
+            # before the comment (including an exact indentation, if any).
+            # Decode only this observed prefix, not arbitrary source escapes.
+            marker = re.sub(r"^\\n", "\n", marker)
+            comment = marker.lstrip("\n \t")
+            if comment[2:].strip():
+                markers.add(marker)
+    return markers
 
 
 def comment_marker_signature(tokens, markers):
     result = []
     position = 0
+    previous = ""
+    ordered = sorted(markers)
     for kind, value in tokens:
         if kind in COMMENT_KINDS:
-            result.extend((position, marker) for marker in sorted(markers)
-                          if marker in value)
-        else:
+            for marker in ordered:
+                # Whitespace and opening-tag bytes are retained for this
+                # check: an anchored marker can span the preceding token.
+                # Count each actual occurrence, including within a comment.
+                count = value.count(marker)
+                if marker.startswith("\n"):
+                    comment = marker.lstrip("\n \t")
+                    prefix = marker[:len(marker) - len(comment)]
+                    if previous.endswith(prefix) and value.startswith(comment):
+                        count += 1
+                result.extend([(position, marker)] * count)
+        elif kind != "T_WHITESPACE":
             position += 1
+        previous = value
     return result
+
+
+def executable_tokens(tokens):
+    return [[kind, value.strip(" \t\n\r\0\x0b") if kind == "T_OPEN_TAG" else value]
+            for kind, value in tokens
+            if kind not in COMMENT_KINDS and kind != "T_WHITESPACE"]
 
 
 def classify(changed, get_before, get_after, runtime, *, fixture_sources=None):
@@ -292,8 +320,8 @@ def classify(changed, get_before, get_after, runtime, *, fixture_sources=None):
             presentation.add(p)
             continue
         marker_changed = comment_marker_signature(old, markers) != comment_marker_signature(new, markers)
-        old = [t for t in old if t[0] not in COMMENT_KINDS]
-        new = [t for t in new if t[0] not in COMMENT_KINDS]
+        old = executable_tokens(old)
+        new = executable_tokens(new)
         if old == new and not marker_changed and not any(t[0] == "T_LINE" for t in old):
             inert[p] = "php_trivia"
         elif p in CATALOGS and not marker_changed:
