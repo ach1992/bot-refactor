@@ -1,10 +1,10 @@
 # Current source validation (PHP 8.5)
 
 The project requires the GitHub Actions status `php85-validation` in
-[.github/workflows/ci.yml](../../.github/workflows/ci.yml). It validates
+[.github/workflows/ci.yml](../.github/workflows/ci.yml). It validates
 the current source, not an installed bot. The executable check roster,
 required case names and invocation details are owned by
-[`tools/ci_quick.py`](../../tools/ci_quick.py); actual results and timings
+[`tools/ci_quick.py`](../tools/ci_quick.py); actual results and timings
 belong to the exact Actions run. Do not maintain duplicate historical test
 matrices or rerun previously validated unaffected behavior. Reused evidence must be explicitly linked and verified.
 
@@ -22,7 +22,7 @@ tree; otherwise the actual main change receives ordinary validation.
 
 The workflow plans impact from the exact PR base/candidate or main push
 before/after commit, using Git rather than commit-message claims.
-[`tools/ci_impact.py`](../../tools/ci_impact.py) owns the semantic module
+[`tools/ci_impact.py`](../tools/ci_impact.py) owns the semantic module
 and cross-module suite associations. Test-only changes follow transitive
 local imports and named fixture references. Runtime paths also select
 directly referencing suites and lightweight presentation/source audits.
@@ -73,7 +73,7 @@ The plan records both selected and skipped checks and affected lint files.
   runner and empty plans use none. The final `php85-validation` job
   verifies every planned shard's exact head/tree, plan, successful status,
   disjoint complete roster and compatible PHP evidence, then packages
-  when required. [Measured scheduling weights](../../tools/ci_timings.json)
+  when required. [Measured scheduling weights](../tools/ci_timings.json)
   are declarative: changing only these weights runs the planner tests, not
   the functional roster or package build. Their shape, registered suite
   identities and exact partition are checked. The planner needs history
@@ -198,7 +198,7 @@ reviewed functional blobs.
 
 ## Optional real Telegram functional acceptance
 
-The opt-in [Telethon driver](../../tools/telegram_e2e.py) tests text and
+The opt-in [Telethon driver](../tools/telegram_e2e.py) tests text and
 keyboard behavior through real user messages and callbacks, not fabricated
 webhook updates. It complements the existing deterministic PHP/MariaDB
 fixtures; it does not run on a live merchant/provider, replace the

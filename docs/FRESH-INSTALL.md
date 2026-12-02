@@ -42,7 +42,7 @@ credentials, migrations, import decisions or automatic upgrade code.
 It contains the complete current InnoDB schema, excluding five
 unused historical tables (`admins`, `black_list`, `servers`,
 `bank_buy_invoice_claims`, `automatic_renewal_attempts`). Never apply it to an existing database.
-The disposable [fresh-schema proof](../../tools/test_wallet_first_fresh_schema.py)
+The disposable [fresh-schema proof](../tools/test_wallet_first_fresh_schema.py)
 validates the exact current schema, mandatory money, identity, delivery,
 service constraints and current settings defaults. Support history permits
 nullable original chat/message and content-kind fields without fabricating

@@ -1,6 +1,6 @@
 # API-assisted manual payments
 
-This is the current optional authenticated bank-SMS and gift-card receipt contract. [Wallet-first architecture](WALLET-FIRST-ARCHITECTURE.md) owns credit, funding and service recovery; the [operator inbox](AUTOMATIC-GATEWAY-REVIEW.md) owns manual decisions. Verify installed API scope and configuration separately.
+This is the current optional authenticated bank-SMS and gift-card receipt contract. [Wallet-first architecture](WALLET-FIRST-ARCHITECTURE.md) owns credit, funding and service recovery; the [operator inbox](OPERATIONS-INBOX.md) owns manual decisions. Verify installed API scope and configuration separately.
 
 ## Scope and existing contracts
 
@@ -78,7 +78,7 @@ The shared payment policy pins the transfer window from 180 seconds before origi
 
 ## Current operator exceptions
 
-The original API receipt links to the shared operations-attention detail when genuinely unresolved. Manual receipt decisions and authenticated API recovery share the original receipt-credit transaction and session lease. Reject an unverified receipt only if no uncertain or consumed API evidence prevents it. Never discard genuine proof or re-consume an item after an unknown response. Funded operations use the same three service decisions regardless of payment method; Telegram delivery remains independently recoverable. There is no archive action or state. See [shared operator contract](AUTOMATIC-GATEWAY-REVIEW.md).
+The original API receipt links to the shared operations-attention detail when genuinely unresolved. Manual receipt decisions and authenticated API recovery share the original receipt-credit transaction and session lease. Reject an unverified receipt only if no uncertain or consumed API evidence prevents it. Never discard genuine proof or re-consume an item after an unknown response. Funded operations use the same three service decisions regardless of payment method; Telegram delivery remains independently recoverable. There is no archive action or state. See [shared operator contract](OPERATIONS-INBOX.md).
 
 Same-amount SMS uniqueness now scans **all** possible originally issued
 local quotes in small ordered locked pages. The page size limits memory

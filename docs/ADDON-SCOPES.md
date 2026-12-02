@@ -1,4 +1,4 @@
-# Scoped day and volume extension offers (Issue #107)
+# Scoped day and volume extension offers
 
 Current Wallet-first contract. The scoped offer columns and unique indexes are mandatory parts of the consolidated current schema. Use [fresh installation](FRESH-INSTALL.md) and [current readiness](PAYMENT-READINESS-PREFLIGHT.md). Historical schema transitions are not runtime prerequisites.
 
@@ -73,7 +73,7 @@ price. The existing authenticated SQL transaction locks and checks actual
 row values before any write; deleted or changed rows are rejected, not
 silently reinterpreted. Fresh lists use current edited data; a no-op
 confirmed save is successful. A malformed scope remains editable using the
-existing scope picker, without hiding the other offers. Unbound historical callbacks are refused; no pre-015 runtime fallback remains. All callback payloads stay inside Telegram's 64-byte limit.
+existing scope picker, without hiding the other offers. Unbound historical callbacks are refused; no obsolete runtime fallback. All callback payloads stay inside Telegram's 64-byte limit.
 
 New steps retain the existing role, private Telegram frame and update-ID
 fences. Incorrect or stale input does not change pricing.
@@ -149,4 +149,4 @@ explicitly, not by deleting rows or guessing prices. The current CI suites inclu
 wallet_first_service_execution, wallet_first_fresh_schema and
 current_payment_readiness; see [CI validation](CI-VALIDATION.md). Source
 acceptance does not authorize live installation, data transfer, or provider
-operations. Historical SQL and test evidence are available in Git history.
+operations.

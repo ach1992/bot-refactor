@@ -45,7 +45,7 @@ actual original enqueue actor rather than inventing an administrator.
 
 Use [fresh installation](FRESH-INSTALL.md) for authenticated webhook and
 current schema requirements, [CI validation](CI-VALIDATION.md) for direct/
-scheduled gift regressions, and the [operator inbox](AUTOMATIC-GATEWAY-REVIEW.md)
+scheduled gift regressions, and the [operator inbox](OPERATIONS-INBOX.md)
 for recovery. No live effect or historical gift replay is authorized by
-source validation. The old request69/screenshots never established the
-actual Native outcome; do not replay that uncertain historical gift.
+source validation. Screenshots alone do not prove an original Native
+outcome; reconcile uncertain gifts without replay.

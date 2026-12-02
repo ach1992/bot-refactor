@@ -1,7 +1,7 @@
 # AChBot contributor and agent rules
 
 Read [the product contract](docs/PROJECT-SPEC.md) and the relevant current
-guide from [README](README.md). The [Wallet-first architecture](docs/post-v9/WALLET-FIRST-ARCHITECTURE.md)
+guide from [README](README.md). The [Wallet-first architecture](docs/WALLET-FIRST-ARCHITECTURE.md)
 owns the shared engines and current persisted-data contract. Source,
 Issues, CI, published tags and installed state are different authorities.
 
@@ -35,7 +35,7 @@ Issues, CI, published tags and installed state are different authorities.
 ## Verification and delivery
 
 - Current source validation is PHP 8.5 and required `php85-validation`.
-  Use the [CI contract](docs/post-v9/CI-VALIDATION.md) and relevant isolated
+  Use the [CI contract](docs/CI-VALIDATION.md) and relevant isolated
   current-source cases; do not revive retired version tests as acceptance.
 - Independent author-separated review, exact candidate/base, Owner
   integration approval, release publication, deployment and live acceptance

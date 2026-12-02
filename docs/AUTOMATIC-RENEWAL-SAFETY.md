@@ -1,10 +1,9 @@
 # Automatic renewal — current Wallet-first contract
 
-Scope: the Wallet-first replacement in Issue #204 / PR #234. This is the
-current source contract, not authorization to change production schedules,
-reconcile historical claims or perform a live renewal. For older installed
-releases use their exact tagged documentation. Earlier separate renewal
-journal and payment-executor designs are retained in Git history only.
+This is the current Wallet-first renewal contract, not authorization to
+change production schedules, reconcile historical claims or perform a live
+renewal. For an installed earlier stable release use its exact tagged
+documentation.
 
 ## Admission and scheduling
 
@@ -61,7 +60,7 @@ acknowledgements; no payment or renewal is repeated merely to resend a
 message. Original wallet before/after values and service reference come
 from the frozen command and its ledger entry.
 
-The [shared exception inbox](AUTOMATIC-GATEWAY-REVIEW.md) permits the approved
+The [shared exception inbox](OPERATIONS-INBOX.md) permits the approved
 continue, close without refund (where eligible), or cancel/refund decisions.
 A refund releases the original owned work, uses the common wallet journal
 and disables automatic renewal until deliberately enabled again. Do not

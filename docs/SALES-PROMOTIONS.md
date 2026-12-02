@@ -1,7 +1,7 @@
 # Sales promotions and customer groups
 
 The current source extends the existing discount and Wallet-first contracts
-([product specification](../PROJECT-SPEC.md), #252 and #236). Use the
+([product specification](PROJECT-SPEC.md), #252 and #236). Use the
 administrative hub «فروش و بازاریابی» with coupons, campaigns, customer groups, advertising,
 reports and saved drafts. Campaign, new and existing coupon, and
 group editors persist their working definitions in promotion_admin_drafts,

@@ -50,7 +50,7 @@ Group IDs are per-plan (`server_plans.provider_group_ids`), not inherited
 server defaults, and are separate from administrator physical Panel Groups.
 CREATE requires a valid nonempty group set. A genuine existing imported
 account can retain an authenticated empty set for appropriate server/global
-offers. [Scoped offers](ADDON-SCOPES.md) and [plan changes](SHARED-SERVICE-TRANSFER.md)
+offers. [Scoped offers](ADDON-SCOPES.md) and [plan changes](UNIFIED-SERVICE-MANAGEMENT.md#physical-service-transfer-and-plan-access)
 define actual eligibility and final readback.
 
 ## Durable persistence, deletion and import

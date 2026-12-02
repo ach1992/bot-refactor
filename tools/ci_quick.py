@@ -110,7 +110,7 @@ OTHER_TESTS = (
 
 
 # Replaced execution families must be covered by affirmative named cases,
-# not merely removed from the roster. See docs/post-v9/CI-VALIDATION.md.
+# not merely removed from the roster. See docs/CI-VALIDATION.md.
 SERVICE_REQUIRED_CASES = {
     'core': (
         'discount_subject_supersession_releases_original_hold',

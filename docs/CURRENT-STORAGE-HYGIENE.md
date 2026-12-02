@@ -1,7 +1,6 @@
 # Current storage and isolation contract
 
-Scope: current Stable product and storage contract ([#236](https://github.com/ach1992/bot-refactor/issues/236)). The runtime
-targets only the current schema. PasarGuard is the current physical provider;
+The runtime targets only the current schema. PasarGuard is the current physical provider;
 historical Native evidence is not an executable legacy provider.
 
 ## Database resources and state ownership
@@ -25,7 +24,7 @@ provide a remote compare-and-swap. The Native delayed-write counterexample
 remains an acknowledged limitation of the provider contract; a passing
 characterization test is not proof that it has been solved.
 
-The [canonical schema](../../database/current-schema.sql) defines the
+The [canonical schema](../database/current-schema.sql) defines the
 current table roster, columns, identities, constraints and indexes.
 The following state owners explain the important ownership boundaries;
 preserve their current reader/writer contracts.
@@ -46,10 +45,10 @@ and original Native evidence are data, not old runtime dependencies.
 Unknown settings, unclassified history or unresolved business states
 are not permission to delete or reinterpret them.
 
-## Completed historical migrations (#251, #254)
+## Schema transitions and installed recovery
 
-The discount-allowance additions and collation normalization were delivered
-through v0.12.7. Their actual installed and recovery evidence belongs to
+Discount-allowance additions and collation normalization delivered through
+v0.12.7 must not be replayed. Installed and recovery evidence belongs to
 [#183](https://github.com/ach1992/bot-refactor/issues/183). The historical
 [operator procedure](https://github.com/ach1992/bot-refactor/blob/a29efb2fecf6d5f46ad9b3d79996cab94e0478e1/docs/post-v9/CURRENT-STORAGE-HYGIENE.md)
 and exact [discount DDL generator](https://github.com/ach1992/bot-refactor/blob/a29efb2fecf6d5f46ad9b3d79996cab94e0478e1/tools/discount_251_schema_plan.py)
@@ -59,7 +58,7 @@ evidence, not current upgrade commands. Do not replay completed DDL or
 reactivate an incompatible earlier writer. Unknown historical allowance,
 receipt and operation evidence must not be reset or inferred.
 
-The current database and table defaults are `utf8mb4 / utf8mb4_unicode_ci`.
+The database and table defaults are `utf8mb4 / utf8mb4_unicode_ci`.
 Explicit `utf8mb4_bin` and `ascii_bin` identity columns retain their
 semantics; `add_link.token` is binary and `add_link.remark` remains
 case-insensitive. The current supported additive upgrade from the installed
