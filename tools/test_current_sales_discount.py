@@ -105,7 +105,7 @@ def main():
     args=parser.parse_args()
     cases=[]
     now=int(time.time())
-    with owned.owned_database(ROOT/'database/current-schema.sql') as (w,e):
+    with owned.owned_database(databases=(DB,)) as (w,e):
         def sql(q):return sql_command(w,e,"SET time_zone='+03:30'; "+q,DB).strip()
         driver=w/'sales-discount.php';driver.write_text(DRIVER)
         def command(spec):

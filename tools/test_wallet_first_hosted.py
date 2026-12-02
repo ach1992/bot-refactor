@@ -161,7 +161,7 @@ def main():
     parser.add_argument('--report',type=Path)
     args=parser.parse_args()
     checks=[]
-    with owned.owned_database(ROOT/'database/current-schema.sql') as (work,env):
+    with owned.owned_database(databases=(DB,)) as (work,env):
         cli=['mariadb','--no-defaults','--protocol=SOCKET','--socket='+str(work/'mysql.sock'),'-uroot','--batch','--skip-column-names',DB]
         def sql(q):
             p=subprocess.run(cli,input=q,text=True,env=env,capture_output=True,timeout=20,check=True)

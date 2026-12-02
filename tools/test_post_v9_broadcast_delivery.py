@@ -205,7 +205,7 @@ def main():
     p.add_argument('--report', type=Path)
     args = p.parse_args()
     cases = []
-    with owned.owned_database(ROOT/'database/current-schema.sql') as (work, env):
+    with owned.owned_database(databases=(DB,)) as (work, env):
         driver = work/'broadcast-driver.php'
         driver.write_text(DRIVER)
         trace = work/'broadcast-trace.jsonl'

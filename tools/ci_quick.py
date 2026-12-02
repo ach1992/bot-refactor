@@ -880,6 +880,10 @@ def validate_proof(name: str, raw: str) -> dict:
         raise ValueError(f"{name}: missing/invalid JSON test evidence") from error
     if not isinstance(proof, dict) or not proof:
         raise ValueError(f"{name}: empty test evidence")
+    if (proof.get("complete") is False or proof.get("pass") is False
+            or proof.get("status") in ("FAIL", "ERROR")
+            or proof.get("result") in ("FAIL", "ERROR")):
+        raise ValueError(f"{name}: explicit unsuccessful test evidence")
     if (proof.get("complete") is not True and proof.get("pass") is not True and
             proof.get("status") != "PASS" and proof.get("result") != "PASS"):
         raise ValueError(f"{name}: no affirmative current functional test result")
@@ -1018,11 +1022,19 @@ def impact_plan(base=None, previous=None):
         sources=sources, full=base is None, base=base, head=head,
         inert=inert, copy=copy, input_labels=input_labels, presentation=presentation)
     plan.update(schema=2, tree=tree, comparison_base=comparison, previous=previous)
-    if previous:
-        plan["package"] = plan["package"] or previous["package"]
-        if plan["mode"] == "none":
-            plan["reason"] = "previous_validation_plus_nonbehavioral_delta"
+    apply_package_obligation(plan, previous)
+    if previous and plan["mode"] == "none":
+        plan["reason"] = "previous_validation_plus_nonbehavioral_delta"
     return plan
+
+
+def apply_package_obligation(plan, previous):
+    """Separate the current build from the original integration obligation."""
+    plan["package_on_integration"] = plan["package"]
+    if previous:
+        plan["package_on_integration"] |= previous["package_on_integration"]
+        if previous["kind"] == "merged_identical_tree":
+            plan["package"] = plan["package_on_integration"]
 
 
 def load_plan(path, base):
@@ -1032,6 +1044,10 @@ def load_plan(path, base):
             or plan.get("head") != git("rev-parse", "HEAD")
             or plan.get("tree") != git("rev-parse", "HEAD^{tree}")):
         raise ValueError("plan identity differs from exact checkout")
+    if (type(plan.get("package")) is not bool
+            or type(plan.get("package_on_integration")) is not bool
+            or (plan["package"] and not plan["package_on_integration"])):
+        raise ValueError("plan package obligation mismatch")
     names = {name for name, _, _ in roster()}
     selected, skipped = plan["selected"], plan["skipped"]
     if len(selected + skipped) != len(names) or set(selected + skipped) != names:

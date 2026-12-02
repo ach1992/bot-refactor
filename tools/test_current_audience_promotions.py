@@ -108,7 +108,7 @@ def main():
     cases=[]
     now=1_790_000_000
     day=86400
-    with owned.owned_database() as (w,env):
+    with owned.owned_database(databases=(DB,)) as (w,env):
         def sql(q):return owned.sql_command(w,env,q,DB).strip()
         driver=w/'audience.php';driver.write_text(DRIVER)
         base=['php','-d','allow_url_fopen=0','-d','disable_functions=curl_exec,fsockopen,pfsockopen,stream_socket_client,mail,exec,shell_exec,system,passthru,popen,proc_open',str(driver),str(ROOT),str(w/'mysql.sock'),DB]

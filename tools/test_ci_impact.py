@@ -183,6 +183,49 @@ class ImpactTests(unittest.TestCase):
             self.assertEqual(any(s["requires_php"] for s in plan["shards"]), plan["requires_php"])
             self.assertEqual(any(s["requires_mariadb"] for s in plan["shards"]), plan["requires_mariadb"])
 
+    def test_timing_only_and_history_dependencies(self):
+        plan = self.plan(("M",ci_impact.TIMING_DATA))
+        self.assertEqual(plan["selected"], ["ci_impact"])
+        self.assertFalse(plan["requires_mariadb"] or plan["package"])
+        full = self.plan(full=True)
+        self.assertEqual(sum(s["requires_history"] for s in full["shards"]), 1)
+        for shard in full["shards"]:
+            self.assertEqual(shard["requires_history"],
+                             "wallet_first_fresh_schema" in shard["selected"])
+        for raw in ('[]','{"ci_impact":0}','{"ci_impact":true}'):
+            with self.assertRaises(ValueError):
+                ci_impact.timing_hints(raw)
+
+    def test_package_obligation_survives_without_duplicate_build(self):
+        original = {"package_on_integration":True,"kind":"previous_pr_ancestor"}
+        plan = self.plan(("M","README.md"))
+        ci_quick.apply_package_obligation(plan,original)
+        self.assertFalse(plan["package"])
+        self.assertTrue(plan["package_on_integration"])
+        next_plan=self.plan(("M", "docs/example.md"))
+        ci_quick.apply_package_obligation(next_plan,{"kind":"previous_pr_ancestor",
+            "package_on_integration":plan["package_on_integration"]})
+        self.assertFalse(next_plan["package"])
+        self.assertTrue(next_plan["package_on_integration"])
+        merged=self.plan()
+        ci_quick.apply_package_obligation(merged,{"kind":"merged_identical_tree",
+            "package_on_integration":next_plan["package_on_integration"]})
+        self.assertTrue(merged["package"])
+        self.assertFalse(merged["selected"])
+        docs=self.plan(("M","README.md"))
+        ci_quick.apply_package_obligation(docs,{"kind":"merged_identical_tree",
+            "package_on_integration":False})
+        self.assertFalse(docs["package"])
+
+    def test_explicit_failure_cannot_be_affirmative_proof(self):
+        for false_flag in ({"complete":False},{"pass":False},
+                           {"status":"FAIL"},{"result":"ERROR"}):
+            with self.assertRaises(ValueError):
+                ci_quick.validate_proof("ci_impact",json.dumps(
+                    {"complete":True,"pass":True,"status":"PASS",**false_flag}))
+        self.assertEqual(ci_quick.validate_proof("ci_impact",
+            '{"complete":true,"cases":1}'),{"cases":1})
+
     def test_aggregate_exact_reports_and_failures(self):
         # Explicit synthetic proof records for the aggregator itself.
         plan = self.plan(full=True)
@@ -310,6 +353,12 @@ class ImpactTests(unittest.TestCase):
                 validator_equal=lambda a,b:True,source_tree=lambda _:tree)
             return ci_previous.find_previous(**{**arguments,**overrides})
         self.assertEqual(find()["kind"],"previous_pr_ancestor")
+        self.assertTrue(find()["package_on_integration"])
+        inherited={**report,"coverage":{**report["coverage"],"package":False,
+            "package_on_integration":True}}
+        self.assertTrue(find(read_artifact=lambda _:inherited)["package_on_integration"])
+        self.assertIsNone(find(read_artifact=lambda _: {**report,"coverage":{
+            **report["coverage"],"package_on_integration":False}}))
         # Actual Actions API behavior: prior runs retain their immutable
         # head_sha, but the PR association follows the PR's current head.
         past_pr["head"]["sha"]=new

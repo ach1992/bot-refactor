@@ -25,117 +25,45 @@ provide a remote compare-and-swap. The Native delayed-write counterexample
 remains an acknowledged limitation of the provider contract; a passing
 characterization test is not proof that it has been solved.
 
-The 37 current tables belong to the following state owners. Preserve
-their current columns, primary/unique identities, indexes, constraints,
-generated columns, JSON state and current reader/writer contracts.
+The [canonical schema](../../database/current-schema.sql) defines the
+current table roster, columns, identities, constraints and indexes.
+The following state owners explain the important ownership boundaries;
+preserve their current reader/writer contracts.
 
 | Owner | Tables |
 | --- | --- |
 | Account, configuration and catalogue | users, setting, server_info, server_config, server_categories, server_plans, add_link, needed_sofwares |
 | Subscriptions and entitlements | orders_list, increase_order, increase_day, increase_plan, gift_list, discounts |
-| Discount allowance and operation history | discount_redemptions, discount_allowance_adjustments |
+| Promotions, audience and original discount allowance | customer_segments, promotion_admin_drafts, discount_redemptions, discount_allowance_adjustments |
 | Original money and attribution | pays, payment_attempts, payment_transactions, wallet_entries, wallet_adjustments, referral_awards |
 | Payment delivery, receipts and projections | payment_delivery_intents, payment_delivery_attempts, payment_delivery_parts, payment_followup_intents, payment_followup_attempts, payment_message_refs |
 | Native lifecycle and evidence | service_operations, service_effects, service_mutations, service_plan_changes |
 | Support and communication | chats, chats_info, send_list, bc_jobs, bc_messages |
+| Broadcast recipients, cleanup, automation and advertising evidence | broadcast_recipients, broadcast_history_cleanup, broadcast_automations, broadcast_automation_members, broadcast_ad_entries, broadcast_ad_attributions |
 
 Current support history, chat/message identities, historical receipt text
 and original Native evidence are data, not old runtime dependencies.
 Unknown settings, unclassified history or unresolved business states
 are not permission to delete or reinterpret them.
 
-## Discount allowance upgrade from v0.12.5 (#251)
+## Completed historical migrations (#251, #254)
 
-This is an **operator-only preparation contract**, not an installation
-hook. For a separately authorized upgrade of an existing instance:
+The discount-allowance additions and collation normalization were delivered
+through v0.12.7. Their actual installed and recovery evidence belongs to
+[#183](https://github.com/ach1992/bot-refactor/issues/183). The historical
+[operator procedure](https://github.com/ach1992/bot-refactor/blob/a29efb2fecf6d5f46ad9b3d79996cab94e0478e1/docs/post-v9/CURRENT-STORAGE-HYGIENE.md)
+and exact [discount DDL generator](https://github.com/ach1992/bot-refactor/blob/a29efb2fecf6d5f46ad9b3d79996cab94e0478e1/tools/discount_251_schema_plan.py)
+and [collation DDL generator](https://github.com/ach1992/bot-refactor/blob/a29efb2fecf6d5f46ad9b3d79996cab94e0478e1/tools/storage_collation_plan.py)
+remain available in the immutable v0.12.7 source. They are historical
+evidence, not current upgrade commands. Do not replay completed DDL or
+reactivate an incompatible earlier writer. Unknown historical allowance,
+receipt and operation evidence must not be reset or inferred.
 
-1. Verify the exact installed source/package, selected database, source
-   schema and business state with the existing release-bound read-only
-   preflight at the installed revision. Inspect duplicate discount code
-   identities with the existing database collation, invalid numeric
-   terms/audience/target, malformed or non-list historical usage, and
-   boolean-only old discount drafts. Report counts and rule IDs, not raw
-   payment secrets or customer usage lists. Duplicate rules need an
-   explicit operator resolution; the new lookup denies ambiguous active
-   names instead of guessing. A damaged historical usage value is not an
-   empty allowance. Do not repair/reset historical data by inference.
-2. Prepare a protected backup of the exact selected instance, test restore
-   in an isolated database and record original table counts, rule IDs,
-   remaining/usage values and financial/operation integrity evidence.
-   Reconcile existing in-flight checkout/funding work and quiesce writers
-   during the approved schema/runtime transition. Never run the new DDL
-   while an incompatible old writer can append legacy uses.
-3. Generate the three reviewed additive statements with
-   `python3 tools/discount_251_schema_plan.py` from the exact approved
-   candidate. The generator only prints canonical DDL; it does not
-   connect to a database. Confirm all three additions are absent before
-   starting (archive timestamp, admin state token, code index and the two journal tables).
-   Apply the reviewed statements in order in the selected database;
-   MariaDB DDL auto-commits. If interrupted, inspect actual metadata and
-   complete only the missing additions against the exact plan; do not
-   blindly re-run DDL or drop an existing journal. Run the new release
-   preflight and discount storage gate before enabling new discount work.
-4. Existing rule IDs, counters, used_by and original sealed operations,
-   invoices/receipts are unchanged. New journals start empty. Historical
-   boolean-only unadmitted quotes are refused at admission, including
-   zero-price quotes; create a fresh quote instead. Do not rewrite old
-   hashes, delete payment evidence or claim back ambiguous legacy uses.
-   Previously issued operations without new coupon facts keep their
-   original receipt/funding path. No artificial linkage or backfill.
-5. Verify unchanged source rows and metadata against the backup/transfer
-   evidence, then perform separately authorized staged smoke tests:
-   quote/replacement, one hold, funding or terminal release, historical
-   receipt replay, admin adjustment and report. If activation fails
-   before any new discounted transaction, keep the old runtime inactive
-   until the additive schema is complete or a verified recovery is chosen.
-   Once a new hold/consumption exists, old coupon writers are incompatible;
-   do not downgrade the runtime against this journal. Prefer roll-forward;
-   restoring an earlier snapshot requires explicit recovery authority and
-   reconciliation of any later money/service events.
-
-The disposable fresh-schema suite rehearses the exact generated DDL on the
-previous Stable schema, verifies table definitions and preservation of
-historical records, and rejects missing journal identity/constraints.
-No live migration is authorized by passing this suite.
-
-## Collation normalization (#254)
-
-The dedicated database and every table use `utf8mb4 / utf8mb4_unicode_ci`
-defaults. Explicit `utf8mb4_bin` and `ascii_bin` columns retain their exact
-identity semantics. `add_link.token` is explicitly binary: both existing
-credential lookups already compare its bytes with `BINARY`. The
-`add_link.remark` comparison remains case-insensitive, now with Unicode
-rather than legacy general weights. No unique character index or character
-foreign key is changed on the three affected tables.
-
-For an independently approved existing v0.12.5/v0.12.6 installation, verify
-the installed manifest/schema and actual database default and per-column
-collations. A different database default is not a failed discount upgrade:
-restore rehearsal must reproduce the **actual** source default first.
-For v0.12.5, complete the verified #251 additive transition before applying
-this separate collation plan. For v0.12.6, do not reapply #251 or clear journals.
-Quiesce the selected instance's writers, retain and actually restore its
-protected backup in a separate socket-only database. Use the exact
-reviewed release's private setup checkout:
-
-    python3 tools/storage_collation_plan.py --database ACTUAL_DB_NAME
-
-This generator only prints DDL. Review the four statements against actual
-metadata. It changes the database default and only the three legacy table
-defaults; explicit MODIFY clauses are restricted to the five inherited
-text/enum columns. It does not CONVERT all table columns or reset any
-financial/operation/identity data. `bc_messages` has no text columns; only
-its default changes. Test the exact statements against the restored data,
-compare original values byte-for-byte (including NULL), original IDs,
-column types/defaults, indexes and constraints, and all sealed financial
-and Native evidence. Check the effect of Unicode weights on legitimate
-credential remarks and broadcast actions before activation. MariaDB DDL
-auto-commits; inspect actual metadata on interruption, complete only
-missing intended changes. No automatic migration, drop or historical
-replay. Do not overwrite live schema with the fresh-install dump. Verify
-the final canonical collation metadata and readiness, preserve the
-original Cron/webhook/config and restore service. Recovery material is
-retained until separately authorized cleanup.
+The current database and table defaults are `utf8mb4 / utf8mb4_unicode_ci`.
+Explicit `utf8mb4_bin` and `ascii_bin` identity columns retain their
+semantics; `add_link.token` is binary and `add_link.remark` remains
+case-insensitive. The current supported additive upgrade from the installed
+v0.12.7 baseline is described below.
 
 ## Current persisted data and integrity
 

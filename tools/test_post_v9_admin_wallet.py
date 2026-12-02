@@ -281,7 +281,7 @@ def main():
           '"increase"=>achbotMessage("legacy_messages.enter_increase_amount")'
           '],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);')],
         cwd=ROOT, text=True))
-    with owned.owned_database() as (work,env):
+    with owned.owned_database(databases=(DB,)) as (work,env):
         (work/'owned-wallet-driver.php').write_text(PHP)
         # Deliberate missing-journal negative fixture.
         sql(work,env,"SET FOREIGN_KEY_CHECKS=0; DROP TABLE wallet_adjustments; SET FOREIGN_KEY_CHECKS=1")

@@ -20,7 +20,7 @@ def main():
     parser.add_argument('--report',type=Path)
     args=parser.parse_args()
     cases=[]
-    with owned.owned_database(ROOT/'database/current-schema.sql') as (w,env):
+    with owned.owned_database(databases=(DB,)) as (w,env):
         def sql(q):return sql_command(w,env,q,DB).strip()
         driver=w/'manual-conversation.php';write_route_driver(driver, DRIVER)
         updates=count(100010)

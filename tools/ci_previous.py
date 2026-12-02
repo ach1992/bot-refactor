@@ -77,6 +77,11 @@ def verify_report(report, *, source, tree, base):
     require(mode in ("full", "affected", "none")
             and (mode != "none" or not wanted)
             and (mode != "full" or not skipped), "report_mode")
+    # A docs-only PR follow-up need not rebuild an unchanged runtime. Preserve
+    # the original package obligation for the eventual exact-main artifact.
+    integration_package = plan.get("package_on_integration", plan.get("package"))
+    require(type(plan.get("package")) is bool and type(integration_package) is bool
+            and (not plan["package"] or integration_package), "report_package")
     prior = plan.get("previous")
     # Reuse chains are authorized by the previous successful final gate.
     # The receipt records that run's original base, not just its last delta.
@@ -195,7 +200,8 @@ def find_previous(*, event_name, event, current_run, api, read_artifact,
             return {"kind": "merged_identical_tree" if is_push else "previous_pr_ancestor",
                     "head": candidate, "tree": previous_tree, "base": base,
                     "pr": number, "run_id": run_id, "attempt": run["run_attempt"],
-                    "artifact_id": artifact["id"], "package": bool(plan.get("package"))}
+                    "artifact_id": artifact["id"],
+                    "package_on_integration": plan.get("package_on_integration", plan["package"])}
         except (Unavailable, KeyError, TypeError, ValueError, subprocess.SubprocessError, OSError):
             continue
     return None

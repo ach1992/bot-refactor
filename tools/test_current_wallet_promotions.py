@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from customer_route_fixture import seed, ROOT, DB, DRIVER, owned, write_route_driver
 
 def exercise():
-    with owned.owned_database(ROOT/'database/current-schema.sql') as (w, env):
+    with owned.owned_database(databases=(DB,)) as (w, env):
         def sql(q):
             return owned.sql_command(w,env,q,DB).strip()
         seed(sql)

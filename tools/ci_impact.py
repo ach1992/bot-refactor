@@ -8,6 +8,7 @@ A selected run never claims full acceptance.
 from __future__ import annotations
 
 import ast
+import json
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 import re
@@ -175,43 +176,23 @@ NO_PHP = {"telegram_e2e_driver", "installed_runtime_verification"}
 OTHER_DB = {"wallet_transfer", "current_native_provenance"}
 
 
-# Scheduling hints from hosted run 46780542885 (rounded seconds).
-# Keep explicit measured weights for the expensive units and existing hints;
-# defaults cover the other small suites. Selection is independent of weights.
-TIMING_HINTS = {
-    "service_execution_core_strict": 108,
-    "service_execution_core_off": 108,
-    "service_execution_commerce": 69,
-    "service_execution_names": 15,
-    "service_execution_reports": 37,
-    "service_execution_payment_actions": 29,
-    "service_execution_delivery": 11,
-    "service_execution_bulk_report": 9,
-    "current_customer_routes": 98,
-    "current_promotion_commerce": 105,
-    "delete_reconfirmation_callback": 36,
-    "delete_reconfirmation_recovery": 16,
-    "delete_reconfirmation_claims": 18,
-    "delete_reconfirmation_cron": 30,
-    "wallet_first_manual": 75,
-    "current_referral_settings": 66,
-    "broadcast_delivery": 71,
-    "payment_ux": 70,
-    "current_wallet_promotions": 24,
-    "gateway_rules": 75,
-    "manual_checkout_conversation": 36,
-    "wallet_first_hosted": 29,
-    "current_sales_discount": 18,
-    "pasarguard_http": 17,
-    "current_automatic_backup": 17,
-    "current_support": 19,
-    "direct_gift_native": 20,
-    "management_menu_context": 2,
-    "payment_api_admin": 19,
-    "browser_feedback": 1,
-    "current_native_provenance": 3,
-    "wallet_transfer": 16,
-}
+# Declarative scheduling weights do not change test selection or proof
+# semantics. Only the planner test consumes a timing-data-only change.
+TIMING_DATA = "tools/ci_timings.json"
+HISTORY_SUITES = {"wallet_first_fresh_schema"}
+
+
+def timing_hints(raw):
+    values = json.loads(raw)
+    if not isinstance(values, dict) or any(
+            not isinstance(name, str) or type(value) is not int or value < 1
+            for name, value in values.items()):
+        raise ValueError("Invalid CI scheduling weights")
+    return values
+
+
+TIMING_HINTS = timing_hints((ROOT / TIMING_DATA).read_text(encoding="utf-8"))
+
 
 def suite_weight(name, native):
     return TIMING_HINTS.get(name, 15 if name in native or name in OTHER_DB else 3)
@@ -237,7 +218,8 @@ def partition(selected, lint, native):
         {"id": str(index + 1), "selected": [name for name in selected if name in members],
          "lint_files": list(lint) if index == 0 else [],
          "requires_php": bool((lint if index == 0 else []) or set(members) - NO_PHP),
-         "requires_mariadb": bool(set(members) & native)}
+         "requires_mariadb": bool(set(members) & native),
+         "requires_history": bool(set(members) & HISTORY_SUITES)}
         for index, members in enumerate(bins)
     ]
 
@@ -343,7 +325,7 @@ def prepare_dependencies(roster, sources):
         if name == "ci_impact":
             dependencies[name] = set(roots) | {
                 "tools/ci_quick.py", "tools/ci_impact.py", "tools/ci_content.py",
-                "tools/ci_previous.py", "tools/package_current.py", "tools/catalog_fixture.py"}
+                "tools/ci_previous.py", "tools/package_current.py", "tools/catalog_fixture.py", TIMING_DATA}
         else:
             dependencies[name] = closure(roots, graph)
     return dependencies
@@ -356,6 +338,8 @@ def make_plan(*, roster, native, runtime, changed, sources, full=False, base=Non
     known = set().union(*(owners for _, owners in groups), SOURCE_AUDITS)
     if not known <= names:
         raise ValueError("impact references unregistered suites: " + repr(sorted(known - names)))
+    if not TIMING_HINTS.keys() <= names or not HISTORY_SUITES <= names:
+        raise ValueError("CI scheduling/history data references an unregistered suite")
     if dependencies is None:
         dependencies = prepare_dependencies(roster, sources)
     runtime = set(runtime)

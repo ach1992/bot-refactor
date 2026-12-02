@@ -21,8 +21,9 @@ The plan records both selected and skipped checks and affected lint files.
 - Documentation-only changes and identical trees execute no runtime tests.
   PHP token-equivalent comment/formatting changes and declarative catalog
   value-only edits with the same keys, parameters and markup/URL structure
-  also execute no functional suites. A runtime edit still builds and
-  verifies the exact candidate ZIP.
+  also execute no functional suites. A runtime-byte change still builds
+  and verifies the exact candidate ZIP. A docs-only PR follow-up with
+  verified earlier evidence does not rebuild that unchanged runtime.
 - The content classifier in `tools/ci_content.py` parses PHP tokens without
   executing the application. Text-command labels, structural catalog edits,
   executable changes and unrecognized syntax are not classified as harmless.
@@ -44,7 +45,10 @@ The plan records both selected and skipped checks and affected lint files.
   evidence falls back to ordinary selection. The run and job head SHAs
   and artifact report bind historical source identity; GitHub may update
   the PR association to its latest head. Reuse is not a claim that
-  skipped suites ran on the new commit.
+  skipped suites ran on the new commit. The plan separates the current
+  package build from the inherited package obligation on main
+  (`package_on_integration`); a skipped PR package must not erase that
+  obligation when the identical tree is integrated.
 - Shared contracts (database schema, bootstrap, ledger, checkout admission,
   shared Telegram transport and structural catalog changes), added/deleted
   runtime files, unknown paths/base and CI machinery changes fall back
@@ -55,8 +59,14 @@ The plan records both selected and skipped checks and affected lint files.
   runner and empty plans use none. The final `php85-validation` job
   verifies every planned shard's exact head/tree, plan, successful status,
   disjoint complete roster and compatible PHP evidence, then packages
-  once. Scheduling hints never affect test inclusion. The aggregate
-  report records each shard duration and the longest shard elapsed time.
+  when required. [Measured scheduling weights](../../tools/ci_timings.json)
+  are declarative: changing only these weights runs the planner tests, not
+  the functional roster or package build. Their shape, registered suite
+  identities and exact partition are checked. The planner needs history
+  for comparison and prior evidence; only the schema-migration shard
+  needs historical Git objects for execution. Other shards and the final
+  gate use shallow exact-HEAD checkouts. The aggregate report records
+  each shard duration and the longest shard elapsed time.
 - Service execution is a semantic family with independent current-core
   (strict/nonthrowing MySQLi), commerce, name occupancy, original-payment
   actions, delivery identity, report revisions and large-report units.
