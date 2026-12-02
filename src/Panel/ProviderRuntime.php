@@ -1216,11 +1216,6 @@ function achbotProviderRegistryEntryValid($type,$adapter): bool {
         if (!is_string($adapter[$operation]) || !is_callable($adapter[$operation])) return false;
     return true;
 }
-function achbotProviderRegistryValid(array $registry): bool {
-    if (!$registry) return false;
-    foreach ($registry as $type=>$adapter) if (!achbotProviderRegistryEntryValid($type,$adapter)) return false;
-    return true;
-}
 function achbotProviderDefinition($type): ?array {
     if (!is_string($type)) return null;
     $adapter=achbotProviderRegistry()[$type]??null;

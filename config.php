@@ -134,11 +134,6 @@ function forwardmessage($tochatId, $fromchatId, $message_id){
     return \AchBot\Telegram\Messages\forwardMessage('bot', $tochatId, $fromchatId, $message_id);
 }
 
-function isForwardedMessageObj($msg){
-    require_once __DIR__ . '/src/Telegram/Response.php';
-    return \AchBot\Telegram\Response\isForwardedMessage($msg);
-}
-
 function groupFa($g){
     require_once __DIR__ . '/src/Presentation/Labels.php';
     return \AchBot\Presentation\Labels\audience($g);

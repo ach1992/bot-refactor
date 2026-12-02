@@ -115,10 +115,9 @@ if (str_starts_with($mode,'admit:')) {
     $update=(object)['update_id'=>$spec['update']??2001];
     $op=$spec['op']??'action';
     $group=$spec['group']??'all';
-    if (in_array($op,['open','preview','confirm'],true) || ($op==='action' && $action!=='edit'))
+    if (in_array($op,['open','confirm'],true) || ($op==='action' && $action!=='edit'))
         $update->callback_query=(object)['from'=>$frame->from,'message'=>$frame,'data'=>match($op) {
             'open'=>'chooseSendGroup_'.$group,
-            'preview'=>'broadcastPreview_'.($spec['id']??8),
             'confirm'=>'yesSend2All'.($spec['id']??8).(isset($spec['token'])?'_'.$spec['token']:''),
             default=>'jobCreate_'.$action.'_8'}];
     else $update->message=$frame;
@@ -160,7 +159,6 @@ if (str_starts_with($mode,'admit:')) {
         'draft'=>achbotBroadcastCreateDraft($connection,$actor,9001,$cached,$group,'Fixture title',$update),
         'submit'=>achbotBroadcastSubmitDraft($connection,$actor,9001,$cached,(int)$spec['id'],
             $spec['payload']??['type'=>'text','text'=>$body,'html'=>$html],$update),
-        'preview'=>achbotBroadcastPreview($connection,$actor,9001,(int)$spec['id'],$update),
         'confirm'=>achbotBroadcastConfirm($connection,$actor,9001,(int)$spec['id'],$spec['token']??null,$update),
         'domain_preview'=>achbotBroadcastPreviewDraft($connection,$actor,9001,(int)$spec['id'],$spec['purpose']??null),
         'domain_confirm'=>achbotBroadcastConfirmDraft($connection,$actor,9001,(int)$spec['id'],$spec['token']??null),
@@ -179,8 +177,9 @@ if ($mode==='outcomes') {
 }
 if ($mode==='progress') {
     $row=$connection->query('SELECT target_group,`offset` FROM send_list WHERE id=8')->fetch_assoc();
-    echo json_encode(['total'=>achbotBroadcastAudienceCount($connection,$row['target_group']),
-        'left'=>achbotBroadcastAudienceCount($connection,$row['target_group'],(int)$row['offset']),
+    $definition=achbotBroadcastAudienceDefinition($row['target_group']);$now=time();
+    echo json_encode(['total'=>achbotAudienceCount($connection,$definition,$now,0,true),
+        'left'=>achbotAudienceCount($connection,$definition,$now,(int)$row['offset'],true),
         'ack'=>achbotBroadcastAckCount($connection,8)],JSON_THROW_ON_ERROR);
     return;
 }
@@ -251,7 +250,7 @@ def main():
             return json.loads(result.stdout)
         def freeze():
             sql("UPDATE send_list SET state=0 WHERE id=8")
-            preview=admit(op='preview',id=8)
+            preview=admit(op='domain_preview',id=8)
             assert preview['count']==3,preview
             assert admit(op='confirm',id=8,token=preview['token'])=='confirmed'
         def completed(count,kind='text'):
@@ -396,12 +395,12 @@ def main():
         assert admit(op='domain_preview',id=8,actor=1001) is None
         preview=admit(op='domain_preview',id=8)
         assert preview['count']==3 and len(preview['token'])==24
-        assert admit(op='preview',id=8)['token']==preview['token']
+        assert admit(op='domain_preview',id=8)['token']==preview['token']
         assert admit(op='domain_confirm',id=8,actor=9002,token=preview['token'])=='stale'
         sql("UPDATE send_list SET text='changed',text_html='changed' WHERE id=8")
         assert admit(op='confirm',id=8,token=preview['token'])=='stale'
         assert sql('SELECT COUNT(*) FROM broadcast_recipients')=='0'
-        preview=admit(op='preview',id=8,actor=9002)
+        preview=admit(op='domain_preview',id=8,actor=9002)
         sql("INSERT INTO send_list(id,type,state,title,text,text_html,file_id,chat_id,message_id,target_group,audience_snapshot) SELECT 9,type,state,title,text,text_html,file_id,chat_id,message_id,target_group,audience_snapshot FROM send_list WHERE id=8")
         assert admit(op='domain_confirm',id=9,actor=9002,token=preview['token'])=='stale'
         sql("DELETE FROM setting WHERE type='ADMIN_ROLE_9002'; INSERT INTO setting(type,value) VALUES ('ADMIN_ROLE_9002','support')")
@@ -534,18 +533,18 @@ def main():
         assert named>0
         assert sql(f"SELECT CONCAT(target_group,':',JSON_VALUE(audience_snapshot,'$.id')) FROM send_list WHERE id={named}")=='segment:17'
         assert admit(op='submit',id=named,update=3102) is True
-        assert admit(op='preview',id=named)['count']==2
+        assert admit(op='domain_preview',id=named)['count']==2
         cases.append('broadcast_named_group_editor_generation_and_preview')
         snap=json.dumps(dict(kind='segment',id=17,title='Fixture agent group',revision='placeholder',
             definition=dict(kind='agent',value=True)),separators=(',',':'))
         sql("UPDATE send_list SET target_group='segment',audience_snapshot='"+snap+"' WHERE id=8")
-        preview=admit(op='preview',id=8)
+        preview=admit(op='domain_preview',id=8)
         assert preview['count']==2 and preview['snapshot']['id']==17,preview
         sql("UPDATE customer_segments SET definition='{\"kind\":\"everyone\"}' WHERE id=17")
         assert admit(op='confirm',id=8,token=preview['token'])=='stale'
         assert sql('SELECT COUNT(*) FROM broadcast_recipients')=='0'
         sql("UPDATE customer_segments SET definition='{\"kind\":\"agent\",\"value\":true}',revision=REPEAT('b',32) WHERE id=17")
-        preview=admit(op='preview',id=8)
+        preview=admit(op='domain_preview',id=8)
         assert preview['count']==2
         assert admit(op='confirm',id=8,token=preview['token'],actor=1001)=='denied'
         assert admit(op='confirm',id=8,token=preview['token'])=='confirmed'
@@ -565,7 +564,7 @@ def main():
         sql("UPDATE send_list SET state=0 WHERE id=8; UPDATE users SET isAdmin=1 WHERE userid=9002; "
             "DELETE FROM setting WHERE type='ADMIN_ROLE_9002'; "
             "INSERT INTO setting(type,value) VALUES ('ADMIN_ROLE_9002','operator')")
-        preview=admit(op='preview',id=8,actor=9002)
+        preview=admit(op='domain_preview',id=8,actor=9002)
         assert admit(op='confirm',id=8,token=preview['token'],actor=9002)=='confirmed'
         sql("UPDATE setting SET value='support' WHERE type='ADMIN_ROLE_9002'")
         run()

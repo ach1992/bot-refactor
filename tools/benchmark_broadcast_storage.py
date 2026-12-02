@@ -35,7 +35,11 @@ if ($tracked) {
     if (!achbotBroadcastPreviewDraft($db,9001,9001,$template)) throw new RuntimeException('template preview');
     $config=['mode'=>'condition','start_at'=>$clock,'period_seconds'=>0,'grace_seconds'=>0,'cooldown_seconds'=>60];
     $approval=timed(fn()=>achbotAutomationPreview($db,9001,9001,$template,$config,$clock));
-    $rule=achbotAutomationConfirm($db,9001,9001,$template,$config,$approval['value']['token'],$clock);
+    if (!$db->begin_transaction()) throw new RuntimeException('benchmark_confirm_begin');
+    try {
+        $rule=achbotAutomationConfirmLocked($db,9001,9001,$template,$config,$approval['value']['token'],$clock);
+        if (!$db->commit()) throw new RuntimeException('benchmark_confirm_commit');
+    } catch (Throwable $error) {$db->rollback();throw $error;}
 }
 for ($i=0;$i<$n;$i++) {
     if ($tracked) {

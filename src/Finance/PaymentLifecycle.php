@@ -561,25 +561,6 @@ function achbotPayUxMethodFlag(string $method,?string $subjectType): ?string {
     };
 }
 
-/**
- * $final is permitted only inside an already-open owner-locked financial
- * transaction. It uses CURRENT locking reads of BOT_STATES and the cohort.
- * Request-global $botState is deliberately only a menu/preview snapshot.
- * A missing/duplicate/malformed persisted policy fails closed at issuance.
- */
-function achbotPayUxAudienceAllowed(mysqli $db, string $method, int $userId,
-                                     bool $final = false,
-                                     ?string $subjectType = null): bool {
-    try {
-        $states=$final?achbotPayUxCurrentStatesLocked($db):($GLOBALS['botState']??[]);
-        return is_array($states) && achbotPayUxAudienceAllowedInState($db,$method,$userId,$states,$final,$subjectType);
-    } catch (Throwable $error) {
-        error_log('achbot_gateway_audience_guard_deferred method='.$method.
-            ' code='.(int)$error->getCode().' class='.get_class($error));
-        return false;
-    }
-}
-
 /** A shared snapshot is supplied only by a caller owning the current
  * settings lock when $final is true; never pass request state for admission.
  * $amountFallback is an independently satisfied, positive invoice threshold

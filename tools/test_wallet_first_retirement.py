@@ -28,7 +28,7 @@ check(achbotCatalogServiceUnits('16777218',achbotServiceVolumeMax())===16777218,
 check(achbotWholeServiceUnits('1.5',achbotServiceDaysMax())===null,'fractional_day_rejected');
 check(achbotWholeServiceUnits('1e1',achbotServiceDaysMax())===10,'exact_numeric_input_normalized');
 $registry=achbotProviderRegistry();
-check(achbotProviderRegistryValid($registry) && array_keys($registry)===['pasarguard'],'single_current_provider');
+check(array_keys($registry)===['pasarguard'] && achbotProviderRegistryEntryValid('pasarguard',$registry['pasarguard']),'single_current_provider');
 check(!achbotSupportsProviderType('marzban') && !achbotSupportsProviderType('xui'),'retired_and_unknown_provider_denied');
 foreach (achbotProviderRequiredOperations() as $op) {
     $bad=$registry['pasarguard'];unset($bad[$op]);

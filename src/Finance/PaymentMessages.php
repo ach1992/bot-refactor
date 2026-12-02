@@ -81,11 +81,6 @@ function achbotPayUxTrackMessage(mysqli $db,int $payId,int $actor,$response,stri
     return $id!==null && achbotPayUxRegister($db,$payId,$actor,$id,$purpose,$kind);
 }
 
-function achbotPayUxTrackByHash(mysqli $db,string $hash,int $actor,$response,string $purpose): void {
-    $pay=achbotPayUxOwnedReference($db,$hash,$actor);
-    if ($pay) achbotPayUxTrackMessage($db,(int)$pay['id'],$actor,$response,$purpose);
-}
-
 function achbotPayUxRef(mysqli $db,int $payId,int $actor,int $message): ?array {
     if ($payId<=0 || $actor<=0 || $message<=0) return null;
     $s=$db->prepare('SELECT r.*,r.updated_at<=NOW(6) AS due FROM payment_message_refs r JOIN pays p ON p.id=r.pay_row_id
