@@ -68,7 +68,6 @@ try {
  case 'admission':
   function achbotManualEnabled($method){return in_array($method,$GLOBALS['spec']['manual']??[],true);}
   function achbotManualCryptoEnabled($actor=null){return (bool)array_intersect($GLOBALS['spec']['manual']??[],['manual_usdt','manual_trx']);}
-  function achbotPayUxAudienceAllowed($db,$method,$actor,...$rest){return !in_array($method,$GLOBALS['spec']['denied']??[],true);}
   function achbotUsdtRateForUser($db,$actor){return $GLOBALS['spec']['rate']??null;}
   require $root.'/src/Purchase/EntryAndBulk.php';
   $out=achbotCustomerHasPaymentMethod($connection,$from_id,$spec['state']??[]);break;

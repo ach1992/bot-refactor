@@ -31,11 +31,6 @@ function achbotBroadcastAudienceSql(string $group): string {
     return achbotAudienceRecipientPredicate().' AND ('.$sql.')';
 }
 
-/** Count remaining unclaimed eligible rows, not recipients lacking an ACK. */
-function achbotBroadcastAudienceCount(mysqli $db,string $group,int $after=0): int {
-    return achbotAudienceCount($db,achbotBroadcastAudienceDefinition($group),time(),$after,true);
-}
-
 /** Resolve the selected group to one exact, previewable definition. */
 function achbotBroadcastSnapshot(mysqli $db,string $group,int $now,bool $locked=false): ?array {
     if (preg_match('/^seg_([1-9][0-9]*)$/D',$group,$m)) {
@@ -143,13 +138,6 @@ function achbotBroadcastConfirmDraft(mysqli $db,int $actor,int $primary,int $id,
         if (!($error instanceof DomainException)) error_log('achbot_broadcast_confirm_unconfirmed broadcast_id='.$id.' class='.get_class($error));
         return 'denied';
     }
-}
-
-/** Refreshing an unconfirmed draft is an explicit operator action. Return
- * the new exact preview and token; confirmation remains a separate action. */
-function achbotBroadcastPreview(mysqli $db,int $actor,int $primary,int $id,$update,?string $purpose=null): ?array {
-    if ($id<=0 || !\AchBot\Telegram\Conversation\source($update,$actor,isset($update->callback_query))) return null;
-    return achbotBroadcastPreviewDraft($db,$actor,$primary,$id,$purpose);
 }
 
 /** Shared read/preview command; no Telegram update, callback or message

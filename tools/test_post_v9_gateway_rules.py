@@ -48,8 +48,11 @@ try {
     if (array_key_exists('amount',$spec)) {
         $allowed=achbotCheckoutMethodAllowedLocked($connection,$spec['method'],(int)$spec['actor'],
             achbotPayUxCurrentStatesLocked($connection)??[],$spec['subject'],(int)$spec['amount']);
-    } else $allowed=achbotPayUxAudienceAllowed($connection,
-        $spec['method'],(int)$spec['actor'],(bool)$spec['final'],$spec['subject']);
+    } else {
+        $states=$spec['final']?achbotPayUxCurrentStatesLocked($connection):$botState;
+        $allowed=is_array($states) && achbotPayUxAudienceAllowedInState($connection,
+            $spec['method'],(int)$spec['actor'],$states,(bool)$spec['final'],$spec['subject']);
+    }
 } catch (Throwable $e) { $allowed=false; }
 if ($spec['final']) $connection->rollback();
 echo json_encode(['allowed'=>$allowed],JSON_THROW_ON_ERROR);

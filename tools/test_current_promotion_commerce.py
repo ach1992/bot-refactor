@@ -168,9 +168,9 @@ case 'freeze_abandoned_fixture':
     $id=(int)$spec['broadcast'];
     $result=achbotBroadcastConfirm($connection,$from_id,9001,$id,$spec['token'],$update);
     $events[]=['freeze',$result];break;
-case 'preview_abandoned_fixture':
+case 'preview_broadcast_fixture':
     require_once $root.'/src/Broadcast/Storage.php';
-    $preview=achbotBroadcastPreview($connection,$from_id,9001,(int)$spec['broadcast'],$update);
+    $preview=achbotBroadcastPreviewDraft($connection,$from_id,9001,(int)$spec['broadcast']);
     $events[]=['preview',$preview];break;
 case 'expire_draft_fixture':
     $events[]=['expire',achbotPayUxExpireDraft($connection,(int)$spec['pay'],(int)$spec['clock'])];break;
@@ -820,7 +820,7 @@ def main():
         snapshot=json.dumps(dict(kind='segment',id=segment,definition=json.loads(definition)))
         sql("INSERT INTO send_list(type,text,text_html,state,target_group,audience_snapshot) VALUES ('text','fixture','fixture',0,'segment','"+snapshot+"')")
         job=int(sql("SELECT MAX(id) FROM send_list"))
-        preview=run('preview_abandoned_fixture',actor=9001,broadcast=job,callback=f'fixturePreview{job}')['events'][0][1]
+        preview=run('preview_broadcast_fixture',actor=9001,broadcast=job,callback=f'fixturePreview{job}')['events'][0][1]
         assert preview['count']==2,preview
         token=preview['token']
         assert run('freeze_abandoned_fixture',actor=9001,broadcast=job,token=token,callback=f'yesSend2All{job}_{token}')['events'][0]==['freeze','confirmed']
@@ -975,7 +975,7 @@ def main():
         # Telegram adapter: actual buttons, persisted config and stale revisions.
         sql(f"INSERT INTO send_list(type,title,text,text_html,state,target_group,delivery_purpose) VALUES ('text','Automated draft','fixture','fixture',0,'seg_{seg}','marketing')")
         j=int(sql('SELECT MAX(id) FROM send_list'))
-        run('preview_abandoned_fixture',actor=9001,broadcast=j,callback=f'broadcastPreview_{j}')
+        run('preview_broadcast_fixture',actor=9001,broadcast=j,callback=f'broadcastPreview_{j}')
         def auto(**kw):return run('automation_admin',actor=kw.pop('actor',9001),**kw)
         def cb(r,prefix):return next(b for b in buttons(r) if b.startswith(prefix))
         r=auto(callback=f'broadcastAutoDraft_{j}')
@@ -1114,6 +1114,8 @@ def main():
         assert sql(f"SELECT state FROM send_list WHERE id={d}")=='0'
         r=auto(callback=f'broadcastPreview_{d}')
         new_approve=cb(r,'yesSend2All');new_discard=cb(r,'noDontSend2all')
+        domain_preview=run('preview_broadcast_fixture',actor=9001,broadcast=d)['events'][0][1]
+        assert new_approve==f"yesSend2All{d}_{domain_preview['token']}"
         auto(callback=new_approve)
         assert sql(f"SELECT state FROM send_list WHERE id={d}")=='1'
         auto(callback=new_discard);auto(callback=f'noDontSend2all{d}')

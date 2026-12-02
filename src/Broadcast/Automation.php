@@ -91,15 +91,6 @@ function achbotAutomationConfirmLocked(mysqli $db,int $actor,int $primary,int $d
     if ($db->affected_rows!==1) throw new RuntimeException('automation_template_claim');
     return $id;
 }
-function achbotAutomationConfirm(mysqli $db,int $actor,int $primary,int $draft,array $config,string $token,int $now): int {
-    if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==0 ||
-        !$db->begin_transaction()) throw new RuntimeException('automation_confirm_begin');
-    try {
-        $id=achbotAutomationConfirmLocked($db,$actor,$primary,$draft,$config,$token,$now);
-        if (!$db->commit()) throw new RuntimeException('automation_confirm_commit');
-        return $id;
-    } catch (Throwable $e) {$db->rollback();throw $e;}
-}
 /** Create or resume one future-definition draft for a stable automation.
  * The effective template, schedule, current dispatches and membership
  * checkpoints remain unchanged while an operator edits. */
