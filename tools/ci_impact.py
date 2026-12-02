@@ -89,6 +89,8 @@ GROUPS = (
      "current_automatic_backup"),
     ("src/Support/*",
      "current_support"),
+    ("src/Support/Routes.php",
+     "current_customer_routes"),
     ("src/Admin/ReferralSettings.php src/Finance/ReferralReward.php src/Finance/ServicePurchaseReferral.php",
      "current_referral_settings wallet_first_service_execution current_sales_discount current_customer_routes"),
     ("src/Admin/ManagementFlow.php src/Admin/ServerWizard.php src/Admin/IntentSafety.php src/Admin/Roles.php src/Admin/Bans.php src/Admin/Unban.php",
@@ -113,6 +115,18 @@ GROUPS = (
      "delete_reconfirmation_cron"),
     ("settings/rewardReport.php src/Finance/ServiceHistory.php src/Finance/ServiceReports.php src/Finance/PromotionReports.php",
      "current_sales_discount wallet_first_service_execution current_promotion_commerce current_referral_settings"),
+    # Actual operations of the shared customer-route driver. A path used
+    # by one switch branch is not a dependency of every driver consumer.
+    ("src/Finance/PromotionReports.php src/Finance/Routes/PromotionAdministration.php",
+     "current_promotion_commerce current_wallet_promotions"),
+    ("src/Finance/Routes/ManualCheckout.php src/Finance/Routes/PrePayment.php src/Finance/ManualReceipt.php src/Finance/ReceiptNotices.php src/Finance/FundingCheckout.php",
+     "current_wallet_promotions"),
+    ("src/Services/Resolution.php",
+     "current_customer_routes current_promotion_commerce"),
+    ("src/Finance/FollowupOutbox.php",
+     "current_customer_routes current_promotion_commerce manual_checkout_conversation"),
+    ("src/Finance/ApiPayments.php",
+     "manual_checkout_conversation"),
     ("src/Finance/PromotionAdministration.php src/Finance/PromotionDrafts.php src/Finance/PromotionEditor.php src/Finance/PromotionGuidedEditor.php src/Finance/Routes/PromotionAdministration.php",
      "current_promotion_commerce current_audience_promotions"),
     ("src/Finance/PromotionRules.php src/Finance/PromotionBenefits.php src/Finance/Discount* src/Finance/Routes/Discount*",
@@ -152,7 +166,7 @@ GROUPS = (
     ("phpqrcode/*",
      "telegram_presentation subscription_status_copy wallet_first_service_execution nonpaid_trial_bulk direct_gift_native"),
     ("settings/jdf.php",
-     "current_context_parity current_sales_discount current_referral_settings current_promotion_commerce"),
+     "current_context_parity current_sales_discount current_referral_settings current_promotion_commerce current_customer_routes"),
     ("health.php",
      "current_payment_readiness public_health"),
 )
@@ -161,15 +175,26 @@ GROUPS = (
 # copy ownership and HTML call-site regressions even in an unexpected module.
 SOURCE_AUDITS = {"current_copy_ownership", "telegram_html_callsite_parity"}
 # The catalogs contain shared copy consumed by many real routes. Structural
-# or value changes must not be treated as documentation changes.
+# or behavioral value changes must not be treated as documentation changes.
 CATALOG = "messages/fa/*"
-INPUT_COMMAND_SUITES = {
+# These catalog values participate in actual behavior. Cancellation is
+# shared by customer, financial, operator and broadcast editors; the two
+# config-message entries must agree on the removable CONNECT-LINK section.
+BEHAVIORAL_CATALOG_SUITES = {
     "legacy_buttons.cancel": {"current_customer_routes", "current_support",
         "management_menu_context", "manual_checkout_conversation", "payment_ux",
         "current_referral_settings", "current_subscription_actions",
-        "service_execution_commerce", "payment_api_admin"},
+        "service_execution_commerce", "payment_api_admin", "gateway_rules",
+        "current_promotion_commerce", "current_wallet_promotions",
+        "wallet_transfer", "admin_wallet", "agency_current",
+        "broadcast_history_cleanup", "broadcast_delivery", "nonpaid_trial_bulk",
+        "wallet_callback_dispatch"},
     "legacy_buttons.back_to_main": {"current_customer_routes", "current_support",
-        "management_menu_context", "manual_checkout_conversation"},
+        "management_menu_context", "manual_checkout_conversation", "payment_ux"},
+    "legacy_messages.config_details_message": {
+        "simple_server_display", "current_customer_routes", "subscription_status_copy"},
+    "subscription.presentation.config_message.text.2953f9a4ad": {
+        "simple_server_display", "current_customer_routes", "subscription_status_copy"},
 }
 NO_PHP = {"telegram_e2e_driver", "installed_runtime_verification"}
 # Only the listed non-native checks actually use a MariaDB fixture.
@@ -267,7 +292,7 @@ def inventory():
     # Read only committed files. A dirty checkout is rejected by the runner.
     paths = git("ls-files", "-z").decode("utf-8").split("\0")
     return sorted(p for p in paths if p.startswith("tools/") and
-                  p.endswith((".py", ".php", ".json", ".txt")))
+                  p.endswith((".py", ".php", ".js", ".json", ".txt")))
 
 
 def tool_dependencies(paths, sources):
@@ -336,6 +361,7 @@ def make_plan(*, roster, native, runtime, changed, sources, full=False, base=Non
     names = {name for name, _, _ in roster}
     groups = [(patterns.split(), expand_families(set(owners.split()))) for patterns, owners in GROUPS]
     known = set().union(*(owners for _, owners in groups), SOURCE_AUDITS)
+    known.update(set().union(*BEHAVIORAL_CATALOG_SUITES.values()))
     if not known <= names:
         raise ValueError("impact references unregistered suites: " + repr(sorted(known - names)))
     if not TIMING_HINTS.keys() <= names or not HISTORY_SUITES <= names:
@@ -360,12 +386,12 @@ def make_plan(*, roster, native, runtime, changed, sources, full=False, base=Non
                 continue
             if path in copy:
                 package = True
-                commands = set(copy[path]) & set(input_labels)
-                if commands:
-                    if not commands <= INPUT_COMMAND_SUITES.keys():
+                behavioral = set(copy[path]) & (set(input_labels) | BEHAVIORAL_CATALOG_SUITES.keys())
+                if behavioral:
+                    if not behavioral <= BEHAVIORAL_CATALOG_SUITES.keys():
                         reason = "unmapped_input_command:" + path
                         break
-                    selected.update(set().union(*(INPUT_COMMAND_SUITES[key] for key in commands)))
+                    selected.update(set().union(*(BEHAVIORAL_CATALOG_SUITES[key] for key in behavioral)))
                     lint.add(path)
                 continue
             if matches(path, SHARED) or matches(path, (CATALOG,)):
@@ -385,8 +411,6 @@ def make_plan(*, roster, native, runtime, changed, sources, full=False, base=Non
                           if name not in NO_PHP and name != "ci_impact" and
                           (name != "cron_runner" or path in CRON_FIXTURE_RUNTIME) and
                           any(path in sources[p] for p in command if p in sources)}
-                if path in sources.get("tools/customer_route_driver.py", ""):
-                    direct.add("current_customer_routes")
                 if not owners and not direct:
                     reason = "unmapped_runtime:" + path
                     break

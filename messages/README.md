@@ -40,7 +40,12 @@ edits with unchanged keys, placeholder signatures and markup/URL structure
 as nonbehavioral, so they do not run functional suites. Syntax and shape are
 checked during impact classification. Text-command labels are exceptions:
 their values participate in incoming text routing. Changes to those labels
-exercise the relevant conversation routes. Runtime artifacts still bind
+exercise the relevant conversation routes. The exact removable section in
+`legacy_messages.config_details_message` and
+`subscription.presentation.config_message.text.2953f9a4ad` must stay in
+agreement; edit the matching section in both values together. These are
+behavioral catalog dependencies, not ordinary display-only copy.
+Runtime artifacts still bind
 the exact changed source.
 
 Current source ownership and behavioral checks validate key references,
@@ -58,9 +63,12 @@ PHP literals in the bot and finance runtime (except two explicitly classified
 non-copy locale/protocol constants). It verifies current PasarGuard selector and actual catalog ownership. Negative fixtures verify detection of missing keys and unowned literals. It runs in current `php85-validation` CI.
 
 The standalone `index.php` web-login page uses the `web_login` topic.
-Its current test checks forms, CSRF and JSON response status and message
-identity, resolving expected wording from the live catalog rather than
-executing an older page or pinning its output bytes.
+Its current test checks forms, CSRF and JSON response semantics, then
+executes the actual rendered script against current form markup using an
+isolated Node.js fixture. It verifies tab/link navigation, password
+visibility, AJAX submission, literal feedback, recovery and HTML/JS
+escaping with current and synthetic special-character catalog values,
+without executing an older page or pinning output bytes.
 
 The global "$mainValues" and "$buttonValues" mutable runtime bindings are
 removed. Static source lookups use achbotMessage() with the original

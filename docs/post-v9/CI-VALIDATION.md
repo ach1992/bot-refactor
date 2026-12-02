@@ -30,8 +30,8 @@ The plan records both selected and skipped checks and affected lint files.
 
 - Documentation-only changes and identical trees execute no runtime tests.
   PHP token-equivalent comment/formatting changes and declarative catalog
-  value-only edits with the same keys, parameters and markup/URL structure
-  also execute no functional suites. A runtime-byte change still builds
+  display-only value edits with the same keys, parameters and markup/URL
+  structure also execute no functional suites. A runtime-byte change still builds
   and verifies the exact candidate ZIP. A docs-only PR follow-up with
   verified earlier evidence does not rebuild that unchanged runtime.
 - The content classifier in `tools/ci_content.py` parses PHP tokens without
@@ -45,7 +45,11 @@ The plan records both selected and skipped checks and affected lint files.
   dependency do not trigger product suites. A display-only label can change
   language, ordinary acronyms and literal punctuation without a functional
   test; labels consumed as input commands and actual template substitution
-  markers are different behavioral dependencies.
+  markers are different behavioral dependencies. The behavioral catalog
+  ownership map covers cancellation/back routing and the exact matching
+  configuration-message template/removable section, including one-sided
+  wording edits. The existing simple-server-display suite checks actual
+  empty, hidden and visible config output against the current catalog.
 - `tools/ci_previous.py` verifies a prior successful same-repository PR run,
   its required final job, exact source/tree, original comparison base,
   validator identity and report artifact. On the same PR, an ancestor's
@@ -120,7 +124,11 @@ The plan records both selected and skipped checks and affected lint files.
   transfers, staff and actor permissions, reporting, Cron isolation,
   admin/customer route behavior, browser output and Telegram projection.
   Validate current catalog bindings, callback identities, escaping and
-  semantic outcomes. Wording approval belongs to source review; do not
+  semantic outcomes. The login suite executes the real rendered JavaScript
+  with a small Node.js standard-library DOM/transport/timer fixture using
+  parsed current form markup, real PHP JSON responses and synthetic
+  special-character catalog values; no browser framework, network or
+  historical snapshot. Wording approval belongs to source review; do not
   assert historic rendered bytes or exact source-expression snapshots.
 - Preserve named current regressions for direct-gift claim serialization,
   physical-alias holds and atomic SQL failure; scheduled-gift frozen membership,
@@ -155,7 +163,8 @@ validation does not authorize a live migration or production test.
 ## Local use
 
 From a clean exact-source checkout with PHP 8.5, matching extensions,
-MariaDB fixture binaries and Python 3:
+MariaDB fixture binaries and Python 3 (Node.js is used only by the login
+JavaScript fixture; the hosted image already provides it):
 
 ```sh
 python3 tools/ci_quick.py --report /tmp/achbot-ci-quick.json

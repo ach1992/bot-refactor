@@ -422,6 +422,15 @@ REQUIRED_CURRENT_CASES = {
 
 # These suites expose single-scenario evidence rather than strict/off pairs.
 REQUIRED_SCENARIOS = {
+    "current_web_copy_parity": tuple(
+        kind + ":" + case
+        for kind in ("current", "synthetic")
+        for case in ("html_context", "response_csrf_invalid", "response_login_denied",
+            "response_register_received", "response_forgot_received", "response_action_unknown",
+            "tab_and_link_switch_clear_previous_feedback", "password_visibility_round_trip",
+            "all_forms_ajax_csrf_response_and_restore", "response_and_fallback_render_literal_text",
+            "transport_and_decode_failure_restore_submission")
+    ),
     "current_wallet_promotions": (
         "all registered manual methods preserve nominal reward and original replay",
         "pending and recovered reward status, one truthful credit notice before or after recovery",
@@ -931,7 +940,7 @@ def validate_proof(name: str, raw: str) -> dict:
         for case in REQUIRED_SCENARIOS[name]:
             if case not in reported:
                 raise ValueError(f"{name}: missing {case}")
-        if name in {"current_customer_routes","current_promotion_commerce"}:
+        if name in {"current_customer_routes","current_promotion_commerce","current_web_copy_parity"}:
             if len(reported) != proof.get("cases") or any(not isinstance(case,str) for case in reported):
                 raise ValueError(f"{name}: invalid named scenario evidence")
             return {"cases": len(reported), "case_names": reported}

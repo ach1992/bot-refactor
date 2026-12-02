@@ -65,13 +65,14 @@ $_SERVER['REQUEST_METHOD']='POST';
 $_SERVER['HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN']='SafeSyntheticGatewayToken_2026';
 $telegramWebhookSecret='SafeSyntheticGatewayToken_2026';
 $root=$argv[1];$spec=json_decode($argv[4],true,512,JSON_THROW_ON_ERROR);
+require_once $root.'/messages/loader.php';
 $connection=new mysqli('localhost','root','',$argv[3],0,$argv[2]);
 $connection->set_charset('utf8mb4');
 $from_id=(int)$spec['actor'];$admin=9001;$chat_id=$from_id;
 $message_id=(int)($spec['message_id']??75);
 $data=(string)($spec['data']??'');$text=(string)($spec['text']??'');
 $botState=$spec['snapshot']??[];
-$buttonValues=['cancel'=>'❌ لغو عملیات'];$cancelKey='{}';
+$buttonValues=['cancel'=>achbotMessage('legacy_buttons.cancel')];$cancelKey='{}';
 $removeKeyboard='{"remove_keyboard":true}';
 $mainValues=['change_bot_settings_message'=>'Fixture settings'];
 $callbackId='fixture-callback';
@@ -732,7 +733,7 @@ def main():
         cancel_nonce,_=propose_cap('450')
         act(text='999',message=True)
         assert state()['gatewayMaxAmountToman']['wallet']==300
-        act(text='❌ لغو عملیات',message=True)
+        act(text=catalog_message('legacy_buttons.cancel'),message=True)
         assert sql(w,e,'SELECT step FROM users WHERE userid=9001')=='none'
         act('gr|s|'+str(cancel_nonce))
         assert state()['gatewayMaxAmountToman']['wallet']==300
@@ -891,9 +892,9 @@ def main():
         sql(w,e,"UPDATE setting SET value="+quoted(
             json.dumps(clean,ensure_ascii=False,separators=(',',':')))+
             " WHERE type='BOT_STATES'")
-        events,_=act(text='❌ لغو عملیات',message=True)
+        events,_=act(text=catalog_message('legacy_buttons.cancel'),message=True)
         assert sql(w,e,'SELECT step FROM users WHERE userid=9001')=='none'
-        assert len(events)==2 and events[0][0]=='send' and 'لغو شد' in events[0][1],events
+        assert len(events)==2 and events[0][0]=='send' and events[0][1]==catalog_message('bot.bot.gateway_audience_settings.message.74d707fe02'),events
         assert json.loads(events[0][2])=={'remove_keyboard':True},events
         assert events[1][0]=='send' and 'inline_keyboard' in json.loads(events[1][2]),events
         assert any(button['callback_data']=='gr|e|wallet'
@@ -929,12 +930,12 @@ def main():
         assert sql(w,e,'SELECT step FROM users WHERE userid=9001')=='none'
         cancelled=json.dumps(state(),sort_keys=True)
         events,_=act('gr|e|wallet')
-        events,_=act(text='❌ لغو عملیات',message=True)
+        events,_=act(text=catalog_message('legacy_buttons.cancel'),message=True)
         assert json.dumps(state(),sort_keys=True)==cancelled
         assert sql(w,e,'SELECT step FROM users WHERE userid=9001')=='none'
         assert not any(e[0]=='send' and catalog_message('payment_settings.gateway_rule_admin.exempt_saved').strip() in e[1] for e in events)
         assert len(events)==2 and json.loads(events[0][2])=={'remove_keyboard':True}
-        assert 'لغو شد' in events[0][1]
+        assert events[0][1]==catalog_message('bot.bot.gateway_audience_settings.message.74d707fe02')
         assert any(button['callback_data']=='gr|e|wallet'
                    for row in json.loads(events[1][2])['inline_keyboard'] for button in row)
         cases.append('operator_real_private_multi_id_add_remove_atomic')
@@ -951,7 +952,7 @@ def main():
         assert len(prompts)==1,prompts
         assert 'تعداد شناسه‌های معاف: 14' in prompts[0]
         assert '<code>'+', '.join(map(str,additions[-10:]))+'</code>' in prompts[0],prompts
-        events,_=act(text='❌ لغو عملیات',message=True)
+        events,_=act(text=catalog_message('legacy_buttons.cancel'),message=True)
         assert state()['gatewayRuleExemptUsers']['wallet']==[1001,1401]+additions
         assert sql(w,e,'SELECT step FROM users WHERE userid=9001')=='none'
         cases.append('exempt_recent_ten_insertion_order_and_cancel_from_full_list')

@@ -132,6 +132,27 @@ class ImpactTests(unittest.TestCase):
                          {"current_customer_routes","current_promotion_commerce",
                           "current_wallet_promotions","manual_checkout_conversation","payment_ux"})
         self.assertIn("current_customer_routes", self.plan(("M","src/Telegram/UserProfile.php"))["selected"])
+        self.assertEqual(self.plan(("M","tools/web_login_fixture.js"))["selected"],["current_web_copy_parity"])
+
+    def test_actual_shared_route_operation_owners(self):
+        for path, expected in (
+            ("src/Finance/PromotionReports.php", {"current_promotion_commerce","current_wallet_promotions"}),
+            ("src/Finance/Routes/PromotionAdministration.php", {"current_promotion_commerce","current_wallet_promotions"}),
+            ("src/Finance/Routes/ManualCheckout.php", {"current_customer_routes","current_wallet_promotions","manual_checkout_conversation","payment_ux"}),
+            ("src/Finance/Routes/PrePayment.php", {"current_customer_routes","current_wallet_promotions","manual_checkout_conversation","payment_ux"}),
+            ("src/Services/Resolution.php", {"current_customer_routes","current_promotion_commerce"}),
+            ("src/Finance/FollowupOutbox.php", {"current_wallet_promotions","manual_checkout_conversation"}),
+            ("src/Finance/ApiPayments.php", {"manual_checkout_conversation"}),
+        ):
+            selected=set(self.plan(("M",path))["selected"])
+            self.assertTrue(expected <= selected, (path,expected-selected))
+        for path in ("src/Finance/PromotionReports.php","src/Finance/Routes/PromotionAdministration.php"):
+            selected=set(self.plan(("M",path))["selected"])
+            self.assertFalse({"manual_checkout_conversation","payment_ux"} & selected)
+        selected=set(self.plan(("M","src/Support/Routes.php"))["selected"])
+        self.assertIn("current_customer_routes",selected)
+        self.assertNotIn("current_wallet_promotions",selected)
+        self.assertNotIn("current_promotion_commerce",selected)
 
     def test_fixture_dependents(self):
         plan = self.plan(("M", "tools/customer_route_fixture.py"))
@@ -293,7 +314,7 @@ class ImpactTests(unittest.TestCase):
         self.assertFalse(optional["package"])
         command=plan(original.replace("Cancel","انصراف"))
         self.assertEqual(command["mode"],"affected")
-        self.assertEqual(set(command["selected"]),ci_impact.INPUT_COMMAND_SUITES["legacy_buttons.cancel"])
+        self.assertEqual(set(command["selected"]),ci_impact.BEHAVIORAL_CATALOG_SUITES["legacy_buttons.cancel"])
         self.assertNotIn("service_execution_core_strict",command["selected"])
         self.assertIn("test.new_command",ci_content.input_keys({
             "example.php":"<?php if ($input === achbotMessage('test.new_command')) {}"}))
@@ -306,6 +327,36 @@ class ImpactTests(unittest.TestCase):
         display=plan("<?php sendMessage(achbotMessage('test.new'),null,'HTML');",
                      "src/Support/Tickets.php",before)
         self.assertIn("current_copy_ownership",display["selected"])
+
+    def test_current_config_section_catalog_relationship(self):
+        path="messages/fa/user.php"
+        source=(ROOT/path).read_text()
+        _,entries=ci_content.catalog(ci_content.tokenize({path:source})[path])
+        section=entries["subscription.presentation.config_message.text.2953f9a4ad"][0]
+        template=entries["legacy_messages.config_details_message"][0]
+        caption=next(line for line in section.splitlines() if line.strip() and line!="CONNECT-LINK")
+        edited=caption+" fixture copy"
+        def literal(value):
+            return "'" + value.replace(chr(92), chr(92)*2).replace("'", chr(92)+"'") + "'"
+        def fixture(main, removable):
+            return ("<?php return ['legacy_messages'=>['config_details_message'=>"
+                + literal(main) + "],'subscription'=>['presentation.config_message.text.2953f9a4ad'=>"
+                + literal(removable) + "]];")
+        source=fixture(template,section)
+        for after in (fixture(template.replace(caption,edited,1),section),
+                      fixture(template,section.replace(caption,edited,1)),
+                      fixture(template.replace(caption,edited,1),section.replace(caption,edited,1))):
+            inert,copy_keys,presentation=ci_content.classify([("M",path)],
+                lambda _:source,lambda _:after,{path})
+            result=ci_impact.make_plan(roster=self.roster,native=self.native,
+                runtime=self.runtime,changed=[("M",path)],sources=self.sources,
+                dependencies=self.dependencies,inert=inert,copy=copy_keys,
+                input_labels=ci_content.input_keys({}),presentation=presentation)
+            self.assertEqual(result["mode"],"affected")
+            self.assertEqual(set(result["selected"]),
+                ci_impact.BEHAVIORAL_CATALOG_SUITES["legacy_messages.config_details_message"])
+            self.assertTrue(result["package"])
+        self.assertIn("gateway_rules",ci_impact.BEHAVIORAL_CATALOG_SUITES["legacy_buttons.cancel"])
 
     def test_actual_catalog_parser_agrees_with_php(self):
         from catalog_fixture import catalog
