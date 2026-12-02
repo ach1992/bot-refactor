@@ -179,7 +179,8 @@ case 'discount_admin':
     require $root.'/src/Finance/Routes/DiscountAdministration.php';
     break;
 case 'plan_admin':
-    function getPlanDetailsKeys($id){return json_encode(['inline_keyboard'=>[]]);}
+    foreach (['achbotSupportsPanel','getPlanDetailsKeys'] as $name)
+        eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php',$name)));
     require $root.'/src/Plans/Administration.php';
     break;
 case 'order_agent':
@@ -442,7 +443,7 @@ def write_route_driver(path, source=DRIVER):
         'config.php': ['setUser', 'getMainKeys', 'getMainMenuButtonsKeys',
                        'getCategoriesKeys', 'RandomString', 'achbotHandleChannelExemption',
                        'buildSubscriptionPresentation', 'buildConfigMessage',
-                       'getOrderDetailKeys', 'getUserOrderDetailKeys'],
+                       'getOrderDetailKeys', 'getUserOrderDetailKeys', 'getPlanDetailsKeys', 'achbotSupportsPanel'],
         'bot.php': ['achbotWebhookIngressAuthenticated'],
     }
     extract = r'''

@@ -17,6 +17,113 @@ from database_fixture import sql_command
 
 from customer_route_driver import ROOT, DB, write_route_driver
 
+
+def check_plan_metadata_editors(sql, run):
+    """Actual plan routes: exact wire, existing numeric conversion and state."""
+    prefix='plans.administration.edit_custom_plan.'
+    saved=catalog_message(prefix+'message.43afd491f6')
+    details=catalog_message(prefix+'message.06d5c646c1')
+    invalid=catalog_message(prefix+'message.923b819fc4')
+    cancel=catalog_message('legacy_buttons.cancel')
+    saved_wire=['send',saved,'{"remove_keyboard":true}','HTML']
+    def assert_success(r, actor, plan):
+        assert len(r['events'])==2 and r['events'][0]==saved_wire and r['user']['step']=='none',r
+        event=r['events'][1]
+        assert event[:2]==['send',details] and event[3]=='HTML',r
+        # Compare the complete emitted keyboard with the actual ordinary
+        # detail route, not a second implementation or an empty fixture card.
+        ordinary=run('plan_admin',actor=actor,callback=f'planDetails{plan}')
+        assert ordinary['events']==[['edit',details,event[2],'HTML',81]],ordinary
+        rows=json.loads(event[2])['inline_keyboard']
+        assert rows[0][0]=={'text':sql(f'SELECT title FROM server_plans WHERE id={plan}'),
+                           'callback_data':f'wizwizplanname{plan}'},r
+        price=int(sql(f'SELECT price FROM server_plans WHERE id={plan}'))
+        assert rows[1][0]=={'text':f'{price:,}'+catalog_message('labels.currency_toman_suffix'),
+                           'callback_data':f'wizwizplanrial{plan}'},r
+        assert any(b['callback_data']==f'wizwizplaneditdes{plan}' for row in rows for b in row),r
+    baseline=sql('SELECT * FROM server_plans ORDER BY id')
+    unrelated=sql('SELECT * FROM server_plans WHERE id<>7 AND id<>8 ORDER BY id')
+    # Actual callback opens the original historical identifier. The existing
+    # prefix matching (including leading zeros and suffix) must remain valid.
+    for selector,prompt,text,column,value in (
+        ('wizwizplanname007_legacy','message.0253b1982e','Fixture changed plan','title','Fixture changed plan'),
+        ('wizwizplaneditdes7','message.090fe8ddfd','Description <&> fixture','descr','Description <&> fixture'),
+        ('wizwizplanrial7','message.031fdf541a','-12.75','price','-12'),
+    ):
+        sql("UPDATE users SET step='none',temp=NULL WHERE userid=9001")
+        r=run('plan_admin',actor=9001,callback=selector)
+        assert r['user']['step']==selector and len(r['events'])==1,r
+        event=r['events'][0]
+        assert event[0:2]==['send',catalog_message(prefix+prompt)] and event[3]=='HTML',r
+        assert json.loads(event[2])=={'keyboard':[[cancel]],'resize_keyboard':True},r
+        r=run('plan_admin',actor=9001,text=text)
+        assert_success(r,9001,7)
+        assert sql(f'SELECT {column} FROM server_plans WHERE id=7')==value,r
+    # Invalid price is retryable; same-value save is still a normal completion.
+    sql("UPDATE users SET step='wizwizplanrial7',temp=NULL WHERE userid=9001")
+    before=sql('SELECT * FROM server_plans ORDER BY id')
+    r=run('plan_admin',actor=9001,text='invalid price')
+    assert r['events']==[['send',invalid,None,'HTML']] and r['user']['step']=='wizwizplanrial7',r
+    assert sql('SELECT * FROM server_plans ORDER BY id')==before
+    r=run('plan_admin',actor=9001,callback='wizwizch',text='123')
+    assert not r['events'] and r['user']['step']=='wizwizplanrial7',r
+    r=run('plan_admin',actor=9001,text=cancel)
+    assert not r['events'] and r['user']['step']=='wizwizplanrial7',r
+    r=run('plan_admin',actor=9001,text='-12')
+    assert_success(r,9001,7)
+    assert sql('SELECT * FROM server_plans ORDER BY id')==before
+    sql("UPDATE users SET step='wizwizplanrial7',temp=NULL WHERE userid=9001")
+    r=run('plan_admin',actor=9001,text='1e2')
+    assert_success(r,9001,7)
+    assert sql('SELECT price FROM server_plans WHERE id=7')=='100'
+    before=sql('SELECT * FROM server_plans ORDER BY id')
+    # Missing plan must not consume the actor editor or emit success.
+    for selector in ('wizwizplanname999999','wizwizplaneditdes999999','wizwizplanrial999999'):
+        sql(f"UPDATE users SET step='{selector}',temp=NULL WHERE userid=9001")
+        r=run('plan_admin',actor=9001,text='123')
+        assert not r['events'] and r['user']['step']==selector,r
+        assert sql('SELECT * FROM server_plans ORDER BY id')==before
+    sql("UPDATE users SET step='none',temp=NULL WHERE userid=9001")
+    # A committed local metadata change can have no renderable provider
+    # detail. Preserve the success/alert ordering and already committed write.
+    server=sql('SELECT server_id FROM server_plans WHERE id=7')
+    sql("UPDATE server_plans SET server_id=999999 WHERE id=7; UPDATE users SET step='wizwizplanname7',temp=NULL WHERE userid=9001")
+    r=run('plan_admin',actor=9001,text='Saved without detail')
+    assert r['events']==[saved_wire,['alert',catalog_message(prefix+'alert.756c3005d3')]] and r['user']['step']=='none',r
+    assert sql('SELECT title FROM server_plans WHERE id=7')=='Saved without detail'
+    sql(f'UPDATE server_plans SET server_id={int(server)} WHERE id=7')
+    # Current manager can edit an inactive plan; role loss denies all fields.
+    sql("UPDATE setting SET value='manager' WHERE type='ADMIN_ROLE_2003'; UPDATE users SET step='wizwizplaneditdes8',temp=NULL WHERE userid=2003")
+    r=run('plan_admin',actor=2003,text='Inactive plan description')
+    assert_success(r,2003,8)
+    assert sql("SELECT CONCAT(active,':',descr) FROM server_plans WHERE id=8")=='0:Inactive plan description'
+    sql("UPDATE setting SET value='operator' WHERE type='ADMIN_ROLE_2003'")
+    before=sql('SELECT * FROM server_plans ORDER BY id')
+    for selector in ('wizwizplanname7','wizwizplaneditdes7','wizwizplanrial7'):
+        sql(f"UPDATE users SET step='{selector}',temp=NULL WHERE userid=2003")
+        r=run('plan_admin',actor=2003,text='123')
+        assert r['user']['step']==selector and not any(e[:2]==['send',saved] for e in r['events']),r
+        assert sql('SELECT * FROM server_plans ORDER BY id')==before
+    sql("UPDATE users SET step='none',temp=NULL WHERE userid=2003; UPDATE server_plans SET title='Plan 7',price=100,descr='description' WHERE id=7; UPDATE server_plans SET descr='description' WHERE id=8")
+    assert sql('SELECT * FROM server_plans WHERE id<>7 AND id<>8 ORDER BY id')==unrelated
+    assert sql('SELECT * FROM server_plans ORDER BY id')==baseline
+    # Back is a single edit, with the original catalog and navigation.
+    r=run('plan_admin',actor=9001,callback='backplan')
+    assert len(r['events'])==1,r
+    event=r['events'][0]
+    assert event[0:2]==['edit',catalog_message('plans.administration.backplan.msg.20bb3eca34')] and event[3:]==[None,81],r
+    keys=json.loads(event[2])['inline_keyboard']
+    callbacks=[b['callback_data'] for row in keys for b in row]
+    assert callbacks[-6:]==['wizwizch','addManagedPlan','volumePlanSettings','dayPlanSettings','editCustomPlan','managePanel'],r
+    assert sql('SELECT * FROM server_plans ORDER BY id')==baseline
+    return ['plan_metadata_exact_prompt_and_completion_wire',
+            'plan_metadata_numeric_and_retry_parity',
+            'plan_metadata_missing_target_preserves_editor',
+            'plan_metadata_committed_save_with_unavailable_details',
+            'plan_metadata_manager_inactive_and_revoked_role',
+            'plan_back_single_edit_and_no_plan_mutation']
+
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument('--run-disposable',required=True,action='store_true')
@@ -1143,15 +1250,7 @@ def main():
         assert removed(r) and r['user']['step']=='none',r
         canceled=subprocess.check_output(['php','-r',"require 'messages/loader.php';echo achbotMessage('legacy_messages.operation_canceled');"],cwd=ROOT,text=True)
         assert not any(canceled in str(e[1]) for e in r['events'] if e[0]=='send'),r
-        sql("UPDATE users SET step='wizwizplanname7' WHERE userid=9001")
-        r=run('plan_admin',actor=9001,text='Fixture changed plan')
-        assert removed(r) and r['user']['step']=='none' and sql('SELECT title FROM server_plans WHERE id=7')=='Fixture changed plan',r
-        sql("UPDATE users SET step='wizwizplanrial7' WHERE userid=9001")
-        r=run('plan_admin',actor=9001,text='invalid price')
-        assert not removed(r) and r['user']['step']=='wizwizplanrial7',r
-        r=run('plan_admin',actor=9001,text='100')
-        assert removed(r) and r['user']['step']=='none' and sql('SELECT price FROM server_plans WHERE id=7')=='100',r
-        sql("UPDATE server_plans SET title='Plan 7',price=100 WHERE id=7")
+        cases.extend(check_plan_metadata_editors(sql,run))
         cases.append('terminal_reply_keyboard_removed_and_idle_cancel_not_false_success')
         cases.append('actual_shortcuts_and_callback_share_purchase_methods_and_entry_gates')
         # Trial-only category and server, with an explicit custom purpose.
