@@ -1,5 +1,5 @@
 <?php
-/** AChBot V6: original Telegram account/subscription routes; keep caller scope. */
+/** Current Telegram account/subscription routes; keep caller scope. */
 if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
     http_response_code(404);
     exit;
@@ -207,7 +207,11 @@ if (preg_match('/^(updateConfigConnectionLink|changAccountConnectionLink)([1-9][
     return;
 }
 
-if(preg_match('/changeUserConfigState(\d+)/', $data,$match)){
+// Both historical callback families are unanchored and were evaluated in
+// this order. Share the operation without changing either route's admission,
+// failure presentation or choice of post-effect detail renderer.
+foreach (['/changeUserConfigState(\d+)/','/agentChangeUserConfigState(\d+)/'] as $stateAgentRoute=>$statePattern) {
+    if (!preg_match($statePattern,$data,$match)) continue;
     alert(\achbotMessage('legacy_messages.please_wait_message'));
     $stateActorAdmin=((int)$from_id===(int)$admin || !empty($userInfo['isAdmin']));
     $oid = $match[1];
@@ -217,77 +221,33 @@ if(preg_match('/changeUserConfigState(\d+)/', $data,$match)){
     $stmt->execute();
     $order = $stmt->get_result()->fetch_assoc();
     $stmt->close();
-    
-    if (!$order || !achbotSupportsOrder($connection,(int)$oid,null,$stateActorAdmin?null:(int)$from_id)) {alert(\achbotMessage('subscription.customer_routes.cancel_search_keyboard.alert.627f7fad2f'),true);return;}
-    $userId = $order['userid'];
-    $server_id = $order['server_id'];
-    $remark = $order['remark'];
-    
-    $stmt = $connection->prepare("SELECT * FROM server_config WHERE id=?");
-    $stmt->bind_param("i", $server_id);
-    $stmt->execute();
-    $server_info = $stmt->get_result()->fetch_assoc();
-    $stmt->close();
-    $serverType = $server_info['type'];
 
-    
-    if (!achbotSupportsPanel($serverType)) {
-        alert(\achbotMessage('subscription.customer_routes.cancel_search_keyboard.alert.724ff90245'), true);
-        return;
-    }
-    require_once __DIR__.'/../Panel/ServiceLifecycle.php';
-    $observed=achbotServiceObserve((int)$server_id,(string)$remark);
-    if (!$observed['verified'] || !in_array($observed['status'],['active','disabled'],true)) {
-        alert(\achbotMessage('subscription.customer_routes.cancel_search_keyboard.alert.724ff90245'),true);
-        return;
-    }
-    $update_response = achbotProviderToggle($server_id, $remark);
-    
-    if($update_response->success){
-        alert(\achbotMessage('legacy_messages.please_wait_message'));
-    
-        $keys = $stateActorAdmin?getUserOrderDetailKeys($oid):getOrderDetailKeys((int)$from_id,$oid);
-        \AchBot\Subscription\AccountDetails\showMessage($keys,(int)$message_id);
-    }else sendMessage(\achbotMessage('subscription.customer_routes.cancel_search_keyboard.message.b63b579845'), null, 'HTML');
-}
-
-if (preg_match('/agentChangeUserConfigState(\d+)/', $data, $match)) {
-    alert(\achbotMessage('legacy_messages.please_wait_message'));
-
-    $oid = $match[1];
-
-    // گرفتن اطلاعات سفارش
-    $stmt = $connection->prepare("SELECT * FROM `orders_list` WHERE `id`=?");
-    $stmt->bind_param("i", $oid);
-    $stmt->execute();
-    $order = $stmt->get_result()->fetch_assoc();
-    $stmt->close();
-
-    if (!$order || !achbotSupportsOrder($connection,(int)$oid,null,
-        ((int)$from_id===(int)$admin || !empty($userInfo['isAdmin']))?null:(int)$from_id) ||
-        (!((int)$from_id===(int)$admin || !empty($userInfo['isAdmin'])) &&
+    if (!$order || !achbotSupportsOrder($connection,(int)$oid,null,$stateActorAdmin?null:(int)$from_id) ||
+        ($stateAgentRoute && !$stateActorAdmin &&
          ((int)($userInfo['is_agent']??0)!==1 || (int)($order['agent_bought']??0)!==1))) {
-        sendMessage(\achbotMessage('subscription.customer_routes.cancel_search_keyboard.message.f0a1fc755c'), null, 'HTML');
+        if ($stateAgentRoute)
+            sendMessage(\achbotMessage('subscription.customer_routes.cancel_search_keyboard.message.f0a1fc755c'), null, 'HTML');
+        else
+            alert(\achbotMessage('subscription.customer_routes.cancel_search_keyboard.alert.627f7fad2f'),true);
         return;
     }
 
+    if (!$stateAgentRoute) $userId = $order['userid'];
     $server_id = $order['server_id'];
     $remark = $order['remark'];
 
-    // گرفتن اطلاعات سرور
     $stmt = $connection->prepare("SELECT * FROM server_config WHERE id=?");
     $stmt->bind_param("i", $server_id);
     $stmt->execute();
     $server_info = $stmt->get_result()->fetch_assoc();
     $stmt->close();
 
-    if (!$server_info) {
+    if ($stateAgentRoute && !$server_info) {
         sendMessage(\achbotMessage('subscription.customer_routes.cancel_search_keyboard.message.a7cb7bc569'), null, 'HTML');
         return;
     }
 
     $serverType = $server_info['type'];
-
     if (!achbotSupportsPanel($serverType)) {
         alert(\achbotMessage('subscription.customer_routes.cancel_search_keyboard.alert.724ff90245'), true);
         return;
@@ -300,14 +260,11 @@ if (preg_match('/agentChangeUserConfigState(\d+)/', $data, $match)) {
     }
     $update_response = achbotProviderToggle($server_id, $remark);
 
-    // بروزرسانی موفق بود
     if ($update_response->success) {
         alert(\achbotMessage('legacy_messages.please_wait_message'));
-
-        $keys = getOrderDetailKeys($order['userid'], $oid);
-
+        $keys = $stateAgentRoute?getOrderDetailKeys($order['userid'],$oid):
+            ($stateActorAdmin?getUserOrderDetailKeys($oid):getOrderDetailKeys((int)$from_id,$oid));
         \AchBot\Subscription\AccountDetails\showMessage($keys,(int)$message_id);
-
     } else {
         sendMessage(\achbotMessage('subscription.customer_routes.cancel_search_keyboard.message.b63b579845'), null, 'HTML');
     }
