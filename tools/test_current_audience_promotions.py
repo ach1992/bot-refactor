@@ -183,7 +183,7 @@ def main():
         service_members=run('sets',definitions=list(map(scoped,defs)),recipients=True)
         assert service_members==[[v for v in group if v!=2005] for group in expected]
         assert fixture_rows()==before
-        cases.extend(['individual_locked_count_compiled_and_frozen_recipient_keyset','count_zero_window_unknown_and_registration_composition',
+        cases.extend(['individual_locked_and_set_selection_same_facts_and_keyset','count_zero_window_unknown_and_registration_composition',
             'stored_local_valid_expiring_unlimited_and_exact_multi_scope','net_sales_excludes_topups_and_unknown_windows',
             'reserved_trial_not_delivered_and_only_proven_abandoned','recipient_moderation_independent_from_financial_membership'])
         assert run('invalid',definitions=[
