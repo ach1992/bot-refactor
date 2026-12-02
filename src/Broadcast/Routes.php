@@ -20,6 +20,37 @@ if (achbotBroadcastPreferenceHandle($connection,(int)$from_id,(int)$admin,$updat
 if (achbotBroadcastCleanupHandle($connection,(int)$from_id,(int)$admin,$userInfo,$update)) return;
 if (achbotAutomationHandle($connection,(int)$from_id,(int)$admin,$userInfo,$update)) return;
 
+/** Common action-progress rows and navigation for both report scopes.
+ * Keep the unsigned SQL cursor as decimal text; only the route owns scope. */
+function achbotBroadcastActionProgressRows(mysqli_result $res,string $txt,int $page,int $maxPage,
+    string $pagePrefix,string $back): array {
+    $kb=[];
+    while ($row=$res->fetch_assoc()) {
+        $jid=(int)$row['id'];
+        $act=$row['action'];
+        $actFa=($act=='pin'?\achbotMessage('broadcast.routes.pm_noop.text.f9b5a56317'):($act=='unpin'?\achbotMessage('broadcast.routes.pm_noop.text.55e164ad1c'):($act=='edit'?\achbotMessage('labels.edit'):\achbotMessage('labels.delete'))));
+        $st=(int)$row['state'];
+        $stFa=($st==1?\achbotMessage('broadcast.routes.pm_noop.text.1ebfb10a5f'):($st==2?\achbotMessage('broadcast.routes.pm_noop.text.ba31fd7d85'):($st==3?\achbotMessage('broadcast.routes.pm_noop.text.98a2718667'):\achbotMessage('broadcast.routes.pm_noop.text.1704c602b4'))));
+        $offx=(string)$row['offset'];
+        $okc=(int)($row['ok_cnt']??0);
+        $failc=(int)($row['fail_cnt']??0);
+        $title=$row['title']?:\achbotMessage('broadcast.routes.broadcast_start.text.bddb5c40d4');
+        $group=achbotBroadcastJobLabel($row);
+        $txt.=\achbotMessage('broadcast.routes.pm_noop.txt.2fbdb8a0e8',['jid'=>$jid,'actFa'=>$actFa,'stFa'=>$stFa,'offx'=>$offx,'okc'=>$okc,'failc'=>$failc]);
+        $txt.=\achbotMessage('broadcast.routes.pm_noop.title_group.1f33f97a14',['title'=>$title,'group'=>$group]);
+        $txt.=\achbotMessage('broadcast.routes.pm_noop.txt.668fbd01f4');
+        if ($st==1 || $st==2) {
+            $kb[]=[['text'=>\achbotMessage('broadcast.routes.pm_noop.button.446d9430a8',['jid'=>$jid]),'callback_data'=>"jobCancel_$jid"]];
+        }
+    }
+    $nav=[];
+    if ($page>0) $nav[]=['text'=>\achbotMessage('broadcast.routes.broadcast_start.button.4210cf7432'),'callback_data'=>$pagePrefix.($page-1)];
+    if ($page<$maxPage) $nav[]=['text'=>\achbotMessage('broadcast.routes.broadcast_start.button.876ba507e6'),'callback_data'=>$pagePrefix.($page+1)];
+    if ($nav) $kb[]=$nav;
+    $kb[]=[['text'=>\achbotMessage('legacy_buttons.back_button'),'callback_data'=>$back]];
+    return [$txt,$kb];
+}
+
 // BEGIN send to all
 if($data == 'message2All' && ($from_id == $admin || $userInfo['isAdmin'] == true)){
 
@@ -458,39 +489,8 @@ if(preg_match('/^jobsStatusBid_(\d+)_(\d+)$/', $data, $m) && ($from_id == $admin
     } 
  
     $txt = \achbotMessage('broadcast.routes.pm_noop.txt.b846cf96a2', ['bid' => $bid]).($page+1).\achbotMessage('broadcast.routes.pin_manage_all.text.a624a1e41f').($maxPage+1)."\n\n";
-    $kb = []; 
- 
-    while($row = $res->fetch_assoc()){ 
-        $jid = (int)$row['id']; 
- 
-        $act = $row['action']; 
-		$actFa = ($act=='pin'?\achbotMessage('broadcast.routes.pm_noop.text.f9b5a56317'):($act=='unpin'?\achbotMessage('broadcast.routes.pm_noop.text.55e164ad1c'):($act=='edit'?\achbotMessage('labels.edit'):\achbotMessage('labels.delete'))));
- 
-        $st  = (int)$row['state']; 
-        $stFa = ($st==1?\achbotMessage('broadcast.routes.pm_noop.text.1ebfb10a5f'):($st==2?\achbotMessage('broadcast.routes.pm_noop.text.ba31fd7d85'):($st==3?\achbotMessage('broadcast.routes.pm_noop.text.98a2718667'):\achbotMessage('broadcast.routes.pm_noop.text.1704c602b4'))));
- 
-        $offx = (string)$row['offset'];
-		$okc   = (int)($row['ok_cnt'] ?? 0);
-		$failc = (int)($row['fail_cnt'] ?? 0);
-        $title = $row['title'] ?: \achbotMessage('broadcast.routes.broadcast_start.text.bddb5c40d4');
-        $group = achbotBroadcastJobLabel($row);
- 
-		$txt .= \achbotMessage('broadcast.routes.pm_noop.txt.2fbdb8a0e8', ['jid' => $jid, 'actFa' => $actFa, 'stFa' => $stFa, 'offx' => $offx, 'okc' => $okc, 'failc' => $failc]);
-        $txt .= \achbotMessage('broadcast.routes.pm_noop.title_group.1f33f97a14', ['title' => $title, 'group' => $group]);
-        $txt .= \achbotMessage('broadcast.routes.pm_noop.txt.668fbd01f4');
- 
-        if($st==1 || $st==2){ 
-            $kb[] = [[ 'text'=>\achbotMessage('broadcast.routes.pm_noop.button.446d9430a8', ['jid' => $jid]), 'callback_data'=>"jobCancel_$jid" ]];
-        } 
-    } 
- 
-    $nav = []; 
-    if($page > 0) $nav[] = ['text'=>\achbotMessage('broadcast.routes.broadcast_start.button.4210cf7432'), 'callback_data'=>"jobsStatusBid_{$bid}_".($page-1)];
-    if($page < $maxPage) $nav[] = ['text'=>\achbotMessage('broadcast.routes.broadcast_start.button.876ba507e6'), 'callback_data'=>"jobsStatusBid_{$bid}_".($page+1)];
-    if(!empty($nav)) $kb[] = $nav; 
- 
-    $kb[] = [['text'=>\achbotMessage('legacy_buttons.back_button'),'callback_data'=>"pinManageSelect_$bid"]];
- 
+    [$txt,$kb]=achbotBroadcastActionProgressRows($res,$txt,$page,$maxPage,"jobsStatusBid_{$bid}_","pinManageSelect_$bid");
+
     sendMessage(htmlspecialchars(trim($txt),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'), json_encode(['inline_keyboard'=>$kb]), 'HTML');
 }
 
@@ -682,39 +682,7 @@ if(preg_match('/^jobsStatus_(\d+)$/', $data, $m) && ($from_id == $admin || $user
     }
 
     $txt = \achbotMessage('broadcast.routes.pm_noop.txt.c79ae91fbd').($page+1).\achbotMessage('broadcast.routes.pin_manage_all.text.a624a1e41f').($maxPage+1)."\n\n";
-    $kb = [];
-
-    while($row = $res->fetch_assoc()){
-        $jid = (int)$row['id'];
-        $bid = (int)$row['broadcast_id'];
-
-        $act = $row['action'];
-		$actFa = ($act=='pin'?\achbotMessage('broadcast.routes.pm_noop.text.f9b5a56317'):($act=='unpin'?\achbotMessage('broadcast.routes.pm_noop.text.55e164ad1c'):($act=='edit'?\achbotMessage('labels.edit'):\achbotMessage('labels.delete'))));
-
-        $st  = (int)$row['state'];
-        $stFa = ($st==1?\achbotMessage('broadcast.routes.pm_noop.text.1ebfb10a5f'):($st==2?\achbotMessage('broadcast.routes.pm_noop.text.ba31fd7d85'):($st==3?\achbotMessage('broadcast.routes.pm_noop.text.98a2718667'):\achbotMessage('broadcast.routes.pm_noop.text.1704c602b4'))));
-
-        $offx = (string)$row['offset'];
-		$okc   = (int)($row['ok_cnt'] ?? 0);
-		$failc = (int)($row['fail_cnt'] ?? 0);
-        $title = $row['title'] ?: \achbotMessage('broadcast.routes.broadcast_start.text.bddb5c40d4');
-        $group = achbotBroadcastJobLabel($row);
-
-		$txt .= \achbotMessage('broadcast.routes.pm_noop.txt.2fbdb8a0e8', ['jid' => $jid, 'actFa' => $actFa, 'stFa' => $stFa, 'offx' => $offx, 'okc' => $okc, 'failc' => $failc]);
-        $txt .= \achbotMessage('broadcast.routes.pm_noop.title_group.1f33f97a14', ['title' => $title, 'group' => $group]);
-        $txt .= \achbotMessage('broadcast.routes.pm_noop.txt.668fbd01f4');
-
-        if($st==1 || $st==2){
-            $kb[] = [[ 'text'=>\achbotMessage('broadcast.routes.pm_noop.button.446d9430a8', ['jid' => $jid]), 'callback_data'=>"jobCancel_$jid" ]];
-        }
-    }
-
-    $nav = [];
-    if($page > 0) $nav[] = ['text'=>\achbotMessage('broadcast.routes.broadcast_start.button.4210cf7432'), 'callback_data'=>"jobsStatus_".($page-1)];
-    if($page < $maxPage) $nav[] = ['text'=>\achbotMessage('broadcast.routes.broadcast_start.button.876ba507e6'), 'callback_data'=>"jobsStatus_".($page+1)];
-    if(!empty($nav)) $kb[] = $nav;
-
-    $kb[] = [['text'=>\achbotMessage('legacy_buttons.back_button'),'callback_data'=>"pinManageAll"]];
+    [$txt,$kb]=achbotBroadcastActionProgressRows($res,$txt,$page,$maxPage,"jobsStatus_","pinManageAll");
 
     sendMessage(htmlspecialchars(trim($txt),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'), json_encode(['inline_keyboard'=>$kb]), 'HTML');
 }
