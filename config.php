@@ -2927,6 +2927,9 @@ function setUser($value = 'none', $field = 'step'){
         require_once __DIR__.'/src/Telegram/Conversation.php';
         return \AchBot\Telegram\Conversation\transitionEditor($connection,(int)$from_id,$userInfo??[],(string)$value,update:$update??null)!==null;
     }
+    // Only phone registration still uses this internal non-editor path.
+    // Role, agency, trial, and other user fields have their own owning commands.
+    if ($field != 'phone') throw new LogicException('unsupported_user_field');
 
     $stmt = $connection->prepare("SELECT * FROM `users` WHERE `userid`=?");
     $stmt->bind_param("i", $from_id);
@@ -2944,22 +2947,8 @@ function setUser($value = 'none', $field = 'step'){
         $stmt->close();
     }
     
-    if($field == "phone") $stmt = $connection->prepare("UPDATE `users` SET `phone` = ? WHERE `userid` = ?");
-    elseif($field == "refered_by") $stmt = $connection->prepare("UPDATE `users` SET `refered_by` = ? WHERE `userid` = ?");
-    // The guarded direct-gift wizard exclusively owns its active nonce step.
-    // Generic legacy routes have neither a verified ban/unban source nor
-    // ownership of an active direct-gift generation. Only the dedicated
-    // authorized unban endpoints may consume 'banned'.
-    // Other legacy routes use cached userInfo and must not overwrite it.
-    elseif($field == "freetrial") $stmt = $connection->prepare("UPDATE `users` SET `freetrial` = ? WHERE `userid` = ?");
-    elseif($field == "isAdmin") $stmt = $connection->prepare("UPDATE `users` SET `isAdmin` = ? WHERE `userid` = ?");
-    elseif($field == "first_start") $stmt = $connection->prepare("UPDATE `users` SET `first_start` = ? WHERE `userid` = ?");
-    elseif($field == "temp") $stmt = $connection->prepare("UPDATE `users` SET `temp` = ? WHERE `userid` = ?");
-    elseif($field == "is_agent") $stmt = $connection->prepare("UPDATE `users` SET `is_agent` = ? WHERE `userid` = ?");
-    elseif($field == "discount_percent") $stmt = $connection->prepare("UPDATE `users` SET `discount_percent` = ? WHERE `userid` = ?");
-    elseif($field == "agent_date") $stmt = $connection->prepare("UPDATE `users` SET `agent_date` = ? WHERE `userid` = ?");
-    elseif($field == "spam_info") $stmt = $connection->prepare("UPDATE `users` SET `spam_info` = ? WHERE `userid` = ?");
-    
+    $stmt = $connection->prepare("UPDATE `users` SET `phone` = ? WHERE `userid` = ?");
+
     $stmt->bind_param("si", $value, $from_id);
     $stmt->execute();
     $stmt->close();
