@@ -1012,15 +1012,28 @@ DELIMITER ;
                 sql(f"UPDATE payment_attempts SET evidence_next_check_at=NOW() WHERE pay_row_id={pid}")
                 # Recovery uses the existing read retry and original proof owner.
                 server.verify_faults=[503]
-                # Fail the actual local money insertion after successful
-                # external consume. The protected proof must survive.
+                # The original issuer commits the redeem but returns a failed
+                # response. Both the initial and pending-handle gift checker
+                # must retain the same journal identity without double redeem.
+                server.gift_fail_once=True
+                assert result(mode,'check',pid)=='pending' and balance()==b
+                assert not server.verify_faults and server.gift_consumes==consumes+1
+                assert sql(f"SELECT evidence_state FROM payment_attempts WHERE pay_row_id={pid}")=='uncertain'
+                original_op=sql(f"SELECT evidence_operation FROM payment_transactions WHERE attempt_id=(SELECT id FROM payment_attempts WHERE pay_row_id={pid})")
+                assert len(original_op)==64
+                assert run(mode,'reject',pid)['reason']=='manual_reject_original_evidence_pending'
+                sql(f"UPDATE payment_attempts SET evidence_next_check_at=NOW() WHERE pay_row_id={pid}")
+                # Fail the actual local money insertion after recovery of the
+                # original external consume. The protected proof must survive.
                 sql("CREATE TRIGGER fixture_credit_fail BEFORE INSERT ON wallet_entries FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture'")
                 try:
                     r=run(mode,'check',pid)
                     assert not r['ok'] and balance()==b,r
                     assert not server.verify_faults and server.gift_consumes==consumes+1
                     assert sql(f"SELECT evidence_state FROM payment_attempts WHERE pay_row_id={pid}")=='proven'
+                    assert sql(f"SELECT evidence_operation FROM payment_transactions WHERE attempt_id=(SELECT id FROM payment_attempts WHERE pay_row_id={pid})")==original_op
                 finally:sql('DROP TRIGGER fixture_credit_fail')
+                case('gift_pending_original_handle_resumes_without_duplicate_consume')
                 projected=result(mode,'project',pid,api=True)
                 assert_staff(projected,mid,pid,'⏳ در حال تأیید شواهد پرداخت',reject=False)
                 assert_same_view(mode,pid,view,projected)

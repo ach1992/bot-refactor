@@ -168,6 +168,17 @@ function achbotApiPaymentSmsUniqueLocked(mysqli $db,array $evidence,int $id): bo
     } while (count($rows)===100);
     return count($matches)===1 && $matches[0]===$id;
 }
+/** Resume or consume only the original reserved evidence. A human terminal
+ * outcome observed after consumption must never be credited/applied again. */
+function achbotApiPaymentConsumeAndSettle(mysqli $db,int $id,array $handle,callable $settle): string {
+    $consumed=achbotPaymentEvidenceConsume($db,$handle);
+    if(($consumed['status']??'')!=='proven')return (string)($consumed['status']??'review');
+    $fresh=achbotApiPaymentRow($db,$id);
+    if($fresh && achbotApiPaymentTerminal($fresh))return 'settled';
+    $proof=$consumed['proof']??achbotPaymentEvidenceGetProof($db,$id);
+    return is_array($proof)?$settle($db,$id,$proof):'review';
+}
+
 /** Bounded work per tick, with a persisted cyclic search cursor. */
 function achbotApiPaymentCheckBank(mysqli $db,array $claim,callable $settle): string {
     $p=$claim['pay'];$a=$claim['attempt'];$profile=$claim['profile'];$id=(int)$p['id'];
@@ -178,11 +189,7 @@ function achbotApiPaymentCheckBank(mysqli $db,array $claim,callable $settle): st
     }
     $pending=achbotPaymentEvidencePending($db,$id);
     if($pending) {
-        $r=achbotPaymentEvidenceConsume($db,$pending);
-        if(($r['status']??'')!=='proven')return (string)($r['status']??'review');
-        $fresh=achbotApiPaymentRow($db,$id);if($fresh && achbotApiPaymentTerminal($fresh))return 'settled';
-        $proof=$r['proof']??achbotPaymentEvidenceGetProof($db,$id);
-        return is_array($proof)?$settle($db,$id,$proof):'review';
+        return achbotApiPaymentConsumeAndSettle($db,$id,$pending,$settle);
     }
     if(time()>=(int)($profile['search_expires_at']??0))return 'manual';
     // Keep original proof/uniqueness/admission logic independent from search.
@@ -197,14 +204,7 @@ function achbotApiPaymentCheckBank(mysqli $db,array $claim,callable $settle): st
             $guard=static fn(mysqli $lockedDb)=>achbotApiPaymentSmsUniqueLocked($lockedDb,$e,$id);
             $handle=achbotPaymentEvidenceReserve($db,$id,$e,$mode,null,$guard);
             if(!$handle)return 'review';
-            $consumed=achbotPaymentEvidenceConsume($db,$handle);
-            if(($consumed['status']??'')!=='proven')return (string)($consumed['status']??'review');
-            // A human may win while remote consumption is in flight; a terminal
-            // human outcome must never be credited or applied again.
-            $fresh=achbotApiPaymentRow($db,$id);
-            if($fresh && achbotApiPaymentTerminal($fresh))return 'settled';
-            $proof=$consumed['proof']??achbotPaymentEvidenceGetProof($db,$id);
-            return is_array($proof)?$settle($db,$id,$proof):'review';
+            return achbotApiPaymentConsumeAndSettle($db,$id,$handle,$settle);
         }
         return null;
     };
@@ -319,11 +319,7 @@ function achbotApiPaymentCheckGift(mysqli $db,array $claim,callable $settle): st
     $proof=achbotPaymentEvidenceGetProof($db,$id);if($proof)return $settle($db,$id,$proof);
     $pending=achbotPaymentEvidencePending($db,$id);
     if($pending) {
-        $r=achbotPaymentEvidenceConsume($db,$pending);
-        if(($r['status']??'')!=='proven')return (string)($r['status']??'review');
-        $fresh=achbotApiPaymentRow($db,$id);if($fresh && achbotApiPaymentTerminal($fresh))return 'settled';
-        $proof=$r['proof']??achbotPaymentEvidenceGetProof($db,$id);
-        return is_array($proof)?$settle($db,$id,$proof):'review';
+        return achbotApiPaymentConsumeAndSettle($db,$id,$pending,$settle);
     }
     $code=achbotPaymentEvidenceReadGiftCode($db,$id);if($code===null)return 'monitoring';
     // Legacy malformed sealed evidence is kept for human reconciliation,
@@ -353,11 +349,7 @@ function achbotApiPaymentCheckGift(mysqli $db,array $claim,callable $settle): st
     // The locked Reserve() identity check remains authoritative for races.
     $handle=achbotPaymentEvidenceReserve($db,$id,$e,'settle',$code);
     if(!$handle)return 'review';
-    $consumed=achbotPaymentEvidenceConsume($db,$handle);
-    if(($consumed['status']??'')!=='proven')return (string)($consumed['status']??'review');
-    $fresh=achbotApiPaymentRow($db,$id);if($fresh && achbotApiPaymentTerminal($fresh))return 'settled';
-    $proof=$consumed['proof']??achbotPaymentEvidenceGetProof($db,$id);
-    return is_array($proof)?$settle($db,$id,$proof):'review';
+    return achbotApiPaymentConsumeAndSettle($db,$id,$handle,$settle);
 }
 /** Current evidence state, independently of attention-inbox membership. */
 function achbotApiPaymentStatusLabel(array $pay,array $a,?array $proof=null): ?string {

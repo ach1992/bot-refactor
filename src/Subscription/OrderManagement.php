@@ -284,9 +284,7 @@ function showOrderManagementPanel($order, $msgId = null,string $notice=''){
 
 if (preg_match('/^returnToPanel_(\\d+)/', $data, $match)) {
     $id = intval($match[1]);
-    $stmt = $connection->prepare("SELECT * FROM `orders_list` WHERE `id` = ?");
-    $stmt->bind_param("i", $id);
-    $stmt->execute();
+    $stmt = \AchBot\Subscription\AccountDetails\readOrderStatement($connection,$id);
     $result = $stmt->get_result();
     $stmt->close();
     if ($result->num_rows > 0) {
@@ -383,8 +381,7 @@ if (preg_match('/^toggleOrderAgent_([1-9][0-9]*)_([01])$/D', (string)$data, $mat
 // This read-only action observes the current lifecycle state.
 if (preg_match('/^orderWarningStatus_([1-9][0-9]*)$/D',(string)$data,$match)) {
     $id=(int)$match[1];
-    $stmt=$connection->prepare('SELECT * FROM orders_list WHERE id=?');
-    $stmt->bind_param('i',$id);$stmt->execute();$order=$stmt->get_result()->fetch_assoc();$stmt->close();
+    $order=\AchBot\Subscription\AccountDetails\readOrderRow($connection,$id);
     if (!$order) {
         alert(\achbotMessage('subscription.order_management.show_order_management_panel.alert.0ffc3a1ad2'),true);
         return;
@@ -418,9 +415,7 @@ if (isset($update->message->text) && !isset($update->callback_query) && preg_mat
         });
     if (!$closed) return;
     sendMessage(\achbotMessage('subscription.order_management.show_order_management_panel.message.86c15dd0ed'), $removeKeyboard, 'HTML');
-    $stmt = $connection->prepare("SELECT * FROM `orders_list` WHERE `id` = ?");
-    $stmt->bind_param("i", $id);
-    $stmt->execute();
+    $stmt = \AchBot\Subscription\AccountDetails\readOrderStatement($connection,$id);
     $result = $stmt->get_result();
     $stmt->close();
     $order = $result->fetch_assoc();
@@ -478,11 +473,7 @@ if (preg_match('/^selectServerId_(\d+)_(\d+)$/D', (string)($data ?? ''), $match)
     require_once __DIR__.'/PhysicalService.php';
     achbotOperationalReportDispatch($connection,$result['report_ref']);
     sendMessage(\achbotMessage('subscription.order_management.show_order_management_panel.message.88e0b88b0d'), null, 'HTML');
-    $stmt = $connection->prepare("SELECT * FROM `orders_list` WHERE `id` = ?");
-    $stmt->bind_param('i', $id);
-    $stmt->execute();
-    $order = $stmt->get_result()->fetch_assoc();
-    $stmt->close();
+    $order=\AchBot\Subscription\AccountDetails\readOrderRow($connection,$id);
     showOrderManagementPanel($order, $message_id);
     return;
 }
@@ -568,8 +559,7 @@ if (preg_match('/^selectFileId_(\d+)_(\d+)$/', (string) ($data ?? ''), $match)) 
     }
     achbotOperationalReportDispatch($connection,$result['report_ref']);
     sendMessage(\achbotMessage('subscription.order_management.show_order_management_panel.message.75785b37ae'), null, 'HTML');
-    $s=$connection->prepare('SELECT * FROM orders_list WHERE id=?');
-    $s->bind_param('i',$id);$s->execute();$order=$s->get_result()->fetch_assoc();$s->close();
+    $order=\AchBot\Subscription\AccountDetails\readOrderRow($connection,$id);
     if ($order) showOrderManagementPanel($order,$message_id);
     return;
 }
@@ -581,9 +571,7 @@ if (preg_match('/^quickUserOrderDetails_(\d+)$/D', $data, $match)) {
     }
     $orderId = intval($match[1]);
 
-    $stmt = $connection->prepare("SELECT * FROM `orders_list` WHERE `id` = ?");
-    $stmt->bind_param("i", $orderId);
-    $stmt->execute();
+    $stmt = \AchBot\Subscription\AccountDetails\readOrderStatement($connection,$orderId);
     $result = $stmt->get_result();
     $stmt->close();
 

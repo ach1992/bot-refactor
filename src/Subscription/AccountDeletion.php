@@ -48,8 +48,7 @@ function achbotSubscriptionDeleteConfirmed(mysqli $db,array $original,bool $owne
         $provider=achbotProviderType($db,$serverId);
         $lease=achbotPhysicalLockName($db,$original);
         achbotPhysicalAcquireLock($db,$lease);
-        $s=$db->prepare('SELECT * FROM orders_list WHERE id=?');
-        $s->bind_param('i',$orderId);$s->execute();$fresh=$s->get_result()->fetch_assoc();$s->close();
+        $fresh=\AchBot\Subscription\AccountDetails\readOrderRow($db,$orderId);
         if (!$fresh || (int)$fresh['userid']!==(int)$original['userid'] ||
             (int)$fresh['server_id']!==$serverId || $fresh['remark']!==$remark ||
             achbotPhysicalLockName($db,$fresh)!==$lease)
@@ -103,11 +102,7 @@ function achbotSubscriptionDeleteConfirmed(mysqli $db,array $original,bool $owne
 
 if(preg_match('/^deleteMyConfig(\d+)/', $data, $match)){
     $oid = $match[1];
-    $stmt = $connection->prepare("SELECT * FROM `orders_list` WHERE `id` = ?");
-    $stmt->bind_param("i", $oid);
-    $stmt->execute();
-    $order = $stmt->get_result()->fetch_assoc();
-    $stmt->close();
+    $order = \AchBot\Subscription\AccountDetails\readOrderRow($connection,$oid);
     // The preview callback is user-controlled: do not expose another account.
     if (!$order || (int)$order['userid']!==(int)$from_id) {
         alert(\achbotMessage('subscription.account_deletion.alert.a370755120'), true);
@@ -135,11 +130,7 @@ elseif($data=="noDontDelete"){
 }
 elseif(preg_match('/^yesDeleteConfig(\d+)/',$data,$match)){
     $oid = $match[1];
-    $stmt = $connection->prepare("SELECT * FROM `orders_list` WHERE `id` = ?");
-    $stmt->bind_param("i", $oid);
-    $stmt->execute();
-    $order = $stmt->get_result()->fetch_assoc();
-    $stmt->close();
+    $order = \AchBot\Subscription\AccountDetails\readOrderRow($connection,$oid);
     if (!$order || (int)$order['userid']!==(int)$from_id) {
         alert(\achbotMessage('subscription.account_deletion.alert.a370755120'), true);
         exit;
@@ -148,11 +139,7 @@ elseif(preg_match('/^yesDeleteConfig(\d+)/',$data,$match)){
     $remark = $order['remark'];
     $fileid = $order['fileid'];
     
-    $stmt = $connection->prepare("SELECT * FROM `server_config` WHERE `id` = ?");
-    $stmt->bind_param('i', $server_id);
-    $stmt->execute();
-    $serverConfig = $stmt->get_result()->fetch_assoc();
-    $stmt->close();
+    $serverConfig = \AchBot\Subscription\AccountDetails\getServerConfigById($server_id,$connection);
     $serverType = $serverConfig['type']??'';
 
 	
@@ -181,11 +168,7 @@ elseif(preg_match('/^yesDeleteConfig(\d+)/',$data,$match)){
 }
 elseif(preg_match('/^delUserConfig(\d+)/',$data,$match) && ($from_id == $admin || $userInfo['isAdmin'] == true)){
     $oid = $match[1];
-    $stmt = $connection->prepare("SELECT * FROM `orders_list` WHERE `id` = ?");
-    $stmt->bind_param("i", $oid);
-    $stmt->execute();
-    $order = $stmt->get_result()->fetch_assoc();
-    $stmt->close();
+    $order = \AchBot\Subscription\AccountDetails\readOrderRow($connection,$oid);
     if (!$order) {alert(\achbotMessage('subscription.account_deletion.no_dont_delete.alert.bd8e953385'),true);exit;}
     $remark = $order['remark'];
 
@@ -197,21 +180,13 @@ elseif(preg_match('/^delUserConfig(\d+)/',$data,$match) && ($from_id == $admin |
 }
 elseif(preg_match('/^yesDeleteUserConfig(\d+)/',$data,$match) && ($from_id == $admin || $userInfo['isAdmin'] == true)){
     $oid = $match[1];
-    $stmt = $connection->prepare("SELECT * FROM `orders_list` WHERE `id` = ?");
-    $stmt->bind_param("i", $oid);
-    $stmt->execute();
-    $order = $stmt->get_result()->fetch_assoc();
-    $stmt->close();
+    $order = \AchBot\Subscription\AccountDetails\readOrderRow($connection,$oid);
     if (!$order) { alert(\achbotMessage('subscription.account_deletion.no_dont_delete.alert.bd8e953385'), true); exit; }
     $userId = $order['userid'];
     $server_id = $order['server_id'];
     $remark = $order['remark'];
     
-    $stmt = $connection->prepare("SELECT * FROM `server_config` WHERE `id` = ?");
-    $stmt->bind_param('i', $server_id);
-    $stmt->execute();
-    $serverConfig = $stmt->get_result()->fetch_assoc();
-    $stmt->close();
+    $serverConfig = \AchBot\Subscription\AccountDetails\getServerConfigById($server_id,$connection);
     $serverType = $serverConfig['type']??'';
     
 	
