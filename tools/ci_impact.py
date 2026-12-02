@@ -49,7 +49,10 @@ DELETE_VARIANTS = {
     "delete_reconfirmation_claims": "claims",
     "delete_reconfirmation_cron": "cron",
 }
-# The scheduled route itself is exercised only by the Cron scenarios.
+# The actual coordinator test copies the coordinator/catalogs but replaces
+# worker bodies. Literal paths of synthetic stand-ins are not runtime coverage.
+CRON_FIXTURE_RUNTIME = {"settings/cronRunner.php"}
+# The single deletion driver contains the actual warning route only in Cron.
 DELETE_ROUTE_SECTIONS = {"src/Notifications/Warnings.php": {"cron"}}
 
 
@@ -101,8 +104,12 @@ GROUPS = (
      "broadcast_delivery broadcast_history_cleanup broadcast_automation current_promotion_commerce"),
     ("src/Broadcast/Attribution.php src/Broadcast/AdvertisingReports.php src/Finance/ServiceConversionFacts.php",
      "current_promotion_commerce current_sales_discount current_customer_routes wallet_first_service_execution"),
-    ("src/Jobs/Checkpoint.php settings/cronRunner.php src/Notifications/Warnings.php",
-     "cron_runner broadcast_delivery broadcast_automation broadcast_history_cleanup scheduled_gift_native delete_reconfirmation wallet_first_service_execution current_automatic_backup"),
+    ("src/Jobs/Checkpoint.php",
+     "broadcast_delivery"),
+    ("settings/cronRunner.php",
+     "cron_runner"),
+    ("src/Notifications/Warnings.php",
+     "delete_reconfirmation_cron"),
     ("settings/rewardReport.php src/Finance/ServiceHistory.php src/Finance/ServiceReports.php src/Finance/PromotionReports.php",
      "current_sales_discount wallet_first_service_execution current_promotion_commerce current_referral_settings"),
     ("src/Finance/PromotionAdministration.php src/Finance/PromotionDrafts.php src/Finance/PromotionEditor.php src/Finance/PromotionGuidedEditor.php src/Finance/Routes/PromotionAdministration.php",
@@ -126,7 +133,7 @@ GROUPS = (
     ("src/Finance/Routes/ServiceAttention.php",
      "wallet_first_service_execution wallet_first_manual operational_report_outbox api_staff_permissions"),
     ("src/Finance/AutomaticRenewal.php src/Services/AutomaticRenewal.php",
-     "wallet_first_service_execution current_customer_routes current_promotion_commerce current_sales_discount cron_runner delete_reconfirmation"),
+     "wallet_first_service_execution current_customer_routes current_promotion_commerce current_sales_discount delete_reconfirmation"),
     ("src/Services/* src/Panel/* src/Subscription/PhysicalService.php",
      "wallet_first_service_execution current_subscription_actions current_native_provenance current_storage_integrity current_database_isolation pasarguard_http native_import_name_reuse native_import_alias_duplicate nonpaid_trial_bulk direct_gift_native scheduled_gift_native delete_reconfirmation subscription_status_copy"),
     ("src/Subscription/AccountDeletion.php",
@@ -168,26 +175,43 @@ NO_PHP = {"telegram_e2e_driver", "installed_runtime_verification"}
 OTHER_DB = {"wallet_transfer", "current_native_provenance"}
 
 
-# Scheduling hints use the current measured suite durations (seconds).
-# Initial estimates for newly separated service sections are refined from
-# the next measured run. They affect scheduling, never test selection.
+# Scheduling hints from hosted run 46780542885 (rounded seconds).
+# Keep explicit measured weights for the expensive units and existing hints;
+# defaults cover the other small suites. Selection is independent of weights.
 TIMING_HINTS = {
-    "service_execution_core_strict": 110, "service_execution_core_off": 110,
-    "service_execution_commerce": 65, "service_execution_names": 30,
-    "service_execution_reports": 35, "service_execution_payment_actions": 25,
-    "service_execution_delivery": 20, "service_execution_bulk_report": 25,
-    "current_customer_routes": 161,
-    "delete_reconfirmation_callback": 36, "delete_reconfirmation_recovery": 26,
-    "delete_reconfirmation_claims": 26, "delete_reconfirmation_cron": 36,
-    "current_promotion_commerce": 188,
-    "wallet_first_manual": 80, "current_referral_settings": 71,
-    "broadcast_delivery": 79, "payment_ux": 77, "gateway_rules": 55,
-    "current_wallet_promotions": 39, "manual_checkout_conversation": 38,
-    "wallet_first_hosted": 44, "current_sales_discount": 22,
-    "pasarguard_http": 20, "browser_feedback": 1,
-    "current_native_provenance": 3, "management_menu_context": 2,
+    "service_execution_core_strict": 108,
+    "service_execution_core_off": 108,
+    "service_execution_commerce": 69,
+    "service_execution_names": 15,
+    "service_execution_reports": 37,
+    "service_execution_payment_actions": 29,
+    "service_execution_delivery": 11,
+    "service_execution_bulk_report": 9,
+    "current_customer_routes": 98,
+    "current_promotion_commerce": 105,
+    "delete_reconfirmation_callback": 36,
+    "delete_reconfirmation_recovery": 16,
+    "delete_reconfirmation_claims": 18,
+    "delete_reconfirmation_cron": 30,
+    "wallet_first_manual": 75,
+    "current_referral_settings": 66,
+    "broadcast_delivery": 71,
+    "payment_ux": 70,
+    "current_wallet_promotions": 24,
+    "gateway_rules": 75,
+    "manual_checkout_conversation": 36,
+    "wallet_first_hosted": 29,
+    "current_sales_discount": 18,
+    "pasarguard_http": 17,
+    "current_automatic_backup": 17,
+    "current_support": 19,
+    "direct_gift_native": 20,
+    "management_menu_context": 2,
+    "payment_api_admin": 19,
+    "browser_feedback": 1,
+    "current_native_provenance": 3,
+    "wallet_transfer": 16,
 }
-
 
 def suite_weight(name, native):
     return TIMING_HINTS.get(name, 15 if name in native or name in OTHER_DB else 3)
@@ -374,7 +398,8 @@ def make_plan(*, roster, native, runtime, changed, sources, full=False, base=Non
                 # are for *test-file* changes: a shared helper may contain
                 # routes or preflight probes that this suite never executes.
                 direct = {name for name, command, _ in roster
-                          if name not in NO_PHP and
+                          if name not in NO_PHP and name != "ci_impact" and
+                          (name != "cron_runner" or path in CRON_FIXTURE_RUNTIME) and
                           any(path in sources[p] for p in command if p in sources)}
                 if path in sources.get("tools/customer_route_driver.py", ""):
                     direct.add("current_customer_routes")

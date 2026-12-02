@@ -66,6 +66,9 @@ The plan records both selected and skipped checks and affected lint files.
   `--section` and `--mysqli-mode`; its full default still runs all
   sections. Single-database fixtures initialize only the database used
   by their scenarios; actual cross-database tests retain both.
+  Coordinator-only changes run the actual coordinator fixture; changes to
+  warning/deletion and broadcast checkpoint worker bodies select the actual
+  worker suites, not coordinator tests that replace those bodies with stubs.
 - DELETE reconfirmation has independent callback, recovery, claims and
   scheduled-Cron units. Full invocation retains all 40 case occurrences;
   CI verifies each section's exact named multiset. Actual timeout cases

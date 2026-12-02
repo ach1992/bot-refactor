@@ -54,8 +54,8 @@ class ImpactTests(unittest.TestCase):
     def test_delete_section_ownership_and_evidence(self):
         variants=ci_impact.DELETE_VARIANTS
         cron=self.plan(("M","src/Notifications/Warnings.php"))
-        self.assertEqual(set(cron["selected"]) & set(variants),
-                         {name for name,section in variants.items() if section=="cron"})
+        self.assertEqual(set(cron["selected"]) - ci_impact.SOURCE_AUDITS,
+                         {"delete_reconfirmation_cron"})
         for path in ("src/Subscription/AccountDeletion.php","tools/test_post_v9_delete_recovery.py"):
             self.assertTrue(set(variants)<=set(self.plan(("M",path))["selected"]))
         for name,section in variants.items():
@@ -67,6 +67,15 @@ class ImpactTests(unittest.TestCase):
                             {**report,"checks":cases[:-1]+["unexpected"]}):
                 with self.assertRaises(ValueError):
                     ci_quick.validate_proof(name,json.dumps(invalid))
+
+    def test_cron_worker_ownership_not_stub_paths(self):
+        for path, suite in (("settings/cronRunner.php","cron_runner"),
+                            ("src/Jobs/Checkpoint.php","broadcast_delivery"),
+                            ("src/Notifications/Warnings.php","delete_reconfirmation_cron")):
+            plan=self.plan(("M",path))
+            self.assertEqual(set(plan["selected"]) - ci_impact.SOURCE_AUDITS,
+                             {suite},path)
+        self.assertNotIn("cron_runner",self.plan(("M","src/Finance/AutomaticRenewal.php"))["selected"])
 
     def test_full_and_unknown_base(self):
         plan = self.plan(full=True)
