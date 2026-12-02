@@ -1,4 +1,4 @@
-# Dynamic gateway and customer-category eligibility (Issue #51, PR #82)
+# Dynamic gateway and customer-category eligibility
 
 Current Wallet-first contract for configuring and evaluating payment-method
 access. See [readiness preflight](PAYMENT-READINESS-PREFLIGHT.md) before

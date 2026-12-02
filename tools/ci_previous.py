@@ -16,6 +16,8 @@ import re
 import subprocess
 import zipfile
 
+import ci_impact
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ".github/workflows/ci.yml"
 REQUIRED_JOB = "php85-validation"
@@ -52,7 +54,19 @@ def ancestor(before, after):
 
 
 def same_validator(before, after):
-    return not git("diff", "--name-only", before, after, "--", *VALIDATOR)
+    if not git("diff", "--name-only", before, after, "--", *VALIDATOR):
+        return True
+    changed = ci_impact.changes(before, after)
+    if changed is None:
+        return False
+    validators = [(status, path) for status, path in changed if path in VALIDATOR]
+    inert = ci_impact.python_ci_comment_changes(
+        validators,
+        lambda path: ci_impact.git("show", before + ":" + path).decode("utf-8"),
+        lambda path: ci_impact.git("show", after + ":" + path).decode("utf-8"),
+        ci_impact.inventory(),
+        same_mode=lambda path: ci_impact.same_regular_git_mode(before, after, path))
+    return bool(validators) and set(inert) == {path for _, path in validators}
 
 
 def verify_report(report, *, source, tree, base):

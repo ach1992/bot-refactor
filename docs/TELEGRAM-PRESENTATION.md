@@ -97,6 +97,19 @@ and QR instructions unconditionally.
 
 ## Support conversations
 
+The authenticated `bot.php` request calls `achbotSupportRoute` in
+`src/Support/Routes.php`; these modules are not independent HTTP/CLI
+entrypoints. `Tickets.php` owns ticket/editor transactions and source
+identity; `Categories.php` owns category management; `QueueAndHistory.php`
+owns scoped lists, history and attachments; `Presentation.php` renders
+messages; `Notices.php` owns durable private recipient intents. Preserve
+the router's ordered handling and current actor/role checks.
+
+Tickets use `chats`, messages use `chats_info`, categories use
+`TICKETS_CATEGORY` settings, and active editor state belongs to the
+current user record. Verify the current support and Telegram rendering
+contracts using [CI validation](CI-VALIDATION.md) when changing them.
+
 The support router owns category selection, private typed title/body/reply,
 staff categories, scoped queues, history/attachment access, closure and rating.
 A ticket and its first message commit together. Subsequent messages serialize

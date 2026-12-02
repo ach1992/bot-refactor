@@ -110,7 +110,7 @@ OTHER_TESTS = (
 
 
 # Replaced execution families must be covered by affirmative named cases,
-# not merely removed from the roster. See docs/post-v9/CI-VALIDATION.md.
+# not merely removed from the roster. See docs/CI-VALIDATION.md.
 SERVICE_REQUIRED_CASES = {
     'core': (
         'discount_subject_supersession_releases_original_hold',
@@ -1019,9 +1019,16 @@ def impact_plan(base=None, previous=None):
     inert, copy, presentation = {}, {}, None
     input_labels = set()
     if changed is not None:
-        inert, copy, presentation = ci_content.classify(
-            changed, lambda path: ci_impact.git("show", comparison + ":" + path).decode("utf-8"),
-            lambda path: (ROOT / path).read_text(encoding="utf-8"), set(runtime))
+        def before(path):
+            return ci_impact.git("show", comparison + ":" + path).decode("utf-8")
+
+        def after(path):
+            return (ROOT / path).read_text(encoding="utf-8")
+
+        inert, copy, presentation = ci_content.classify(changed, before, after, set(runtime))
+        inert.update(ci_impact.python_ci_comment_changes(
+            changed, before, lambda path: ci_impact.git("show", head + ":" + path).decode("utf-8"),
+            sources, same_mode=lambda path: ci_impact.same_regular_git_mode(comparison, head, path)))
         if copy:
             input_labels = ci_content.input_keys({
                 p: (ROOT / p).read_text(encoding="utf-8")

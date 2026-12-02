@@ -1,10 +1,10 @@
 # Current source validation (PHP 8.5)
 
 The project requires the GitHub Actions status `php85-validation` in
-[.github/workflows/ci.yml](../../.github/workflows/ci.yml). It validates
+[.github/workflows/ci.yml](../.github/workflows/ci.yml). It validates
 the current source, not an installed bot. The executable check roster,
 required case names and invocation details are owned by
-[`tools/ci_quick.py`](../../tools/ci_quick.py); actual results and timings
+[`tools/ci_quick.py`](../tools/ci_quick.py); actual results and timings
 belong to the exact Actions run. Do not maintain duplicate historical test
 matrices or rerun previously validated unaffected behavior. Reused evidence must be explicitly linked and verified.
 
@@ -22,15 +22,19 @@ tree; otherwise the actual main change receives ordinary validation.
 
 The workflow plans impact from the exact PR base/candidate or main push
 before/after commit, using Git rather than commit-message claims.
-[`tools/ci_impact.py`](../../tools/ci_impact.py) owns the semantic module
+[`tools/ci_impact.py`](../tools/ci_impact.py) owns the semantic module
 and cross-module suite associations. Test-only changes follow transitive
 local imports and named fixture references. Runtime paths also select
 directly referencing suites and lightweight presentation/source audits.
 The plan records both selected and skipped checks and affected lint files.
 
 - Documentation-only changes and identical trees execute no runtime tests.
-  PHP token-equivalent comment/formatting changes and declarative catalog
-  display-only value edits with the same keys, parameters and markup/URL
+  Existing ordinary full-line comments in shared Python CI tools also
+  skip functional checks and packaging when exact non-comment text, AST
+  including positions and type comments, file mode, and literal fixture-name
+  dependencies are unchanged. Shebang, encoding and directive-like changes
+  retain ordinary validation. PHP token-equivalent comment/formatting
+  changes and declarative catalog display-only value edits with the same keys, parameters and markup/URL
   structure also execute no functional suites. A runtime-byte change still builds
   and verifies the exact candidate ZIP. A docs-only PR follow-up with
   verified earlier evidence does not rebuild that unchanged runtime.
@@ -52,8 +56,10 @@ The plan records both selected and skipped checks and affected lint files.
   empty, hidden and visible config output against the current catalog.
 - `tools/ci_previous.py` verifies a prior successful same-repository PR run,
   its required final job, exact source/tree, original comparison base,
-  validator identity and report artifact. On the same PR, an ancestor's
-  evidence is reused and only its delta is planned. On main, a merged PR's
+  validator identity and report artifact. On the same PR, a proven
+  ordinary comment-only validator delta also preserves validator identity;
+  an executable or unproven validator change invalidates reuse. An
+  ancestor's verified evidence is reused and only its delta is planned. On main, a merged PR's
   evidence is reused only when the resulting Git tree is identical and
   the original base matches the push's before SHA. Missing or mismatched
   evidence falls back to ordinary selection. The run and job head SHAs
@@ -65,15 +71,15 @@ The plan records both selected and skipped checks and affected lint files.
   obligation when the identical tree is integrated.
 - Shared contracts (database schema, bootstrap, ledger, checkout admission,
   shared Telegram transport and structural catalog changes), added/deleted
-  runtime files, unknown paths/base and CI machinery changes fall back
-  to the full current roster. Manual workflow dispatch requests full
-  validation explicitly.
+  runtime files, unknown paths/base and CI machinery changes not proven
+  nonbehavioral fall back to the full current roster. Manual workflow
+  dispatch requests full validation explicitly.
 - Broad plans partition the selected suites across independent hosted
   runners using observed suite-duration hints; small plans use one test
   runner and empty plans use none. The final `php85-validation` job
   verifies every planned shard's exact head/tree, plan, successful status,
   disjoint complete roster and compatible PHP evidence, then packages
-  when required. [Measured scheduling weights](../../tools/ci_timings.json)
+  when required. [Measured scheduling weights](../tools/ci_timings.json)
   are declarative: changing only these weights runs the planner tests, not
   the functional roster or package build. Their shape, registered suite
   identities and exact partition are checked. The planner needs history
@@ -198,7 +204,7 @@ reviewed functional blobs.
 
 ## Optional real Telegram functional acceptance
 
-The opt-in [Telethon driver](../../tools/telegram_e2e.py) tests text and
+The opt-in [Telethon driver](../tools/telegram_e2e.py) tests text and
 keyboard behavior through real user messages and callbacks, not fabricated
 webhook updates. It complements the existing deterministic PHP/MariaDB
 fixtures; it does not run on a live merchant/provider, replace the

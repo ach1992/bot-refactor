@@ -51,7 +51,7 @@ checkout/message projection and the merchant configuration workflow.
 - Submitted evidence can survive supersession of the original service.
   Genuine late verified funds credit Wallet once, without reviving the
   retired command. No archive action or state, old callback recovery or
-  legacy pending-workflow replay. Use the [operator inbox](AUTOMATIC-GATEWAY-REVIEW.md).
+  legacy pending-workflow replay. Use the [operator inbox](OPERATIONS-INBOX.md).
 - Current manual receipt cooldowns use admitted receipts and actual
   manual approval basis; automatic settlements and historical states do
   not create new restrictions. See [API evidence](API-PAYMENT-EVIDENCE.md)

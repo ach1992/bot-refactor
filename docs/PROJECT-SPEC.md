@@ -17,7 +17,7 @@ Preserve actual customers: existing subscription/config URLs and credentials,
 verified account incarnations, active entitlements, identity, signed Wallet
 balances, original invoices and financial/Native evidence. Use existing
 authorized provider APIs only, without modifying provider internals. The
-[architecture](post-v9/WALLET-FIRST-ARCHITECTURE.md) owns shared technical
+[architecture](WALLET-FIRST-ARCHITECTURE.md) owns shared technical
 invariants and current persisted-data integrity. Historical Marzban-targeted
 unfinished work may be retired without replay, never by discarding
 authentic funds/evidence or treating a migrated PasarGuard account as retired.
@@ -40,9 +40,9 @@ authentic funds/evidence or treating a migrated PasarGuard account as retired.
   (including imported accounts and aliases). Explicit names and committed
   effect identity never change to work around an uncertain effect.
 - Current scoped offers, renewal, import, gifts and lifecycle follow
-  [service management](post-v9/UNIFIED-SERVICE-MANAGEMENT.md),
-  [plan/transfer](post-v9/SHARED-SERVICE-TRANSFER.md) and
-  [scoped add-ons](post-v9/ADDON-SCOPES.md). Gifts are independent of
+  [service management](UNIFIED-SERVICE-MANAGEMENT.md),
+  [plan/transfer](UNIFIED-SERVICE-MANAGEMENT.md#physical-service-transfer-and-plan-access) and
+  [scoped add-ons](ADDON-SCOPES.md). Gifts are independent of
   original plan and apply once to the verified physical account, with a
   notice for each eligible linked customer.
 - Keep the actual ten-day expiry/deletion grace independent of the
@@ -75,7 +75,7 @@ authentic funds/evidence or treating a migrated PasarGuard account as retired.
   checks, and use the original discounted invoice total at display and first
   admission. Already admitted receipts remain settleable; the independent
   no-invoice scheduled renewal policy is unchanged. See
-  [gateway rules](post-v9/GATEWAY-ELIGIBILITY-RULES.md) and
+  [gateway rules](GATEWAY-ELIGIBILITY-RULES.md) and
   [Owner refinement #236](https://github.com/ach1992/bot-refactor/issues/236#issuecomment-7230152069).
 - Positive base-price plans are commercial offerings; zero-base-price
   plans are dedicated to trials. Ordinary, custom, bulk and representative
@@ -156,7 +156,7 @@ authentic funds/evidence or treating a migrated PasarGuard account as retired.
   normally. A reward that cannot fit the balance remains recoverable.
   External refunds use the existing authorized manual Wallet adjustment;
   no separate reversal or automatic promotional clawback is introduced.
-  A campaign cannot activate a broadcast. See [sales promotion administration](post-v9/SALES-PROMOTIONS.md).
+  A campaign cannot activate a broadcast. See [sales promotion administration](SALES-PROMOTIONS.md).
 - Customer audience facts are shared by coupon, payment-method and broadcast
   eligibility. A stored order and a locally date/status-valid subscription
   remain different predicates; neither claims a live Native quota check.
@@ -172,7 +172,7 @@ authentic funds/evidence or treating a migrated PasarGuard account as retired.
   separate from financial eligibility. The effective marketing preference
   defaults to enabled and supports customer withdrawal and explicit scoped
   administrator restoration with independent provenance and renewed contact
-  permission; see [Sales and promotions](post-v9/SALES-PROMOTIONS.md).
+  permission; see [Sales and promotions](SALES-PROMOTIONS.md).
 - Saved customer segments own a validated typed definition, stable identity
   and content-bound revision. Authorized edits use a current-revision
   check; archiving does not destroy historical evidence. Confirmation
@@ -234,7 +234,7 @@ authentic funds/evidence or treating a migrated PasarGuard account as retired.
   financial evidence, admitted receipts and genuine late-payment review
   through the separate authorized recovery action. Ordinary Back remains
   navigation, not financial cancellation. See
-  [payment message lifecycle](post-v9/PAYMENT-UX-LIFECYCLE.md).
+  [payment message lifecycle](PAYMENT-UX-LIFECYCLE.md).
 
 - Receipt proof and Wallet credit are separate from funded service
   completion and message delivery. All methods enter the same original
@@ -250,8 +250,8 @@ authentic funds/evidence or treating a migrated PasarGuard account as retired.
   BEP20/TRC20/ERC20 and TRX TRON remain supported. One shared USDT/
   NOWPayments rate and independent TRX rate govern new quotes;
   invalid settings disable the affected option, not other methods.
-  See [payment configuration](post-v9/PAYMENT-UX-LIFECYCLE.md) and
-  [gateway rules](post-v9/GATEWAY-ELIGIBILITY-RULES.md).
+  See [payment configuration](PAYMENT-UX-LIFECYCLE.md) and
+  [gateway rules](GATEWAY-ELIGIBILITY-RULES.md).
 - Only an authorized administrator may deliberately create/deepen
   signed Wallet debt through the explicit audited confirmation. Ordinary
   debit cannot deepen debt. Protect original balance/amount/actor and
@@ -260,7 +260,7 @@ authentic funds/evidence or treating a migrated PasarGuard account as retired.
   subject change retires only affected unfunded current commands;
   authenticated later funds credit the original Wallet without reviving
   the retired service. Conflicting funded/uncertain work keeps its actual
-  ownership boundary. The single [operations inbox](post-v9/AUTOMATIC-GATEWAY-REVIEW.md)
+  ownership boundary. The single [operations inbox](OPERATIONS-INBOX.md)
   exposes actionable receipt, service and delivery work; no Archive
   action/state. Failed Telegram edits/sends do not change financial or
   Native finality.
@@ -281,7 +281,7 @@ authentic funds/evidence or treating a migrated PasarGuard account as retired.
   fit Telegram's limit; otherwise retain both texts and only one menu.
   Preserve literal/copyable subscription URLs, IDs
   and credentials. Per-server purchase and order display/QR policies are
-  independent; see [subscription presentation](post-v9/SUBSCRIPTION-PRESENTATION.md).
+  independent; see [subscription presentation](SUBSCRIPTION-PRESENTATION.md).
 - Every actual Wallet movement and completed service report identifies
   the original effect/entry. Primary Owner, configured report channel
   and actual human actor receive the applicable auditable report without
@@ -300,14 +300,14 @@ authentic funds/evidence or treating a migrated PasarGuard account as retired.
   and resumes after interruption using the original durable cursor. Do not
   replay uncertain sends or treat processing completion as universal Telegram
   acceptance. Report recorded acknowledgements only and keep the shared Cron
-  available for other jobs; see [Telegram presentation](post-v9/TELEGRAM-PRESENTATION.md).
+  available for other jobs; see [Telegram presentation](TELEGRAM-PRESENTATION.md).
 - New user-/admin-visible text, menu, interaction, naming, timing and
   reporting changes require explicit prior Owner approval.
 
 ## Installation, engineering and acceptance
 
-Use the [fresh installation](post-v9/FRESH-INSTALL.md) requirements and
-[CI contract](post-v9/CI-VALIDATION.md). One per-bot Cron coordinator owns
+Use the [fresh installation](FRESH-INSTALL.md) requirements and
+[CI contract](CI-VALIDATION.md). One per-bot Cron coordinator owns
 its four ordered child jobs and private lock. No live-effect smoke by
 accident. The first-install schema is not an automatic upgrade. Existing
 instances continue from the current Stable schema and require separate
@@ -333,4 +333,4 @@ unresolved work and publication respectively.
 - The existing followup worker independently delivers private support notices;
   no financial or public reporting destination is added. Queue pages,
   historical attachment retrieval and editor exit use the shared support
-  contract in [Telegram presentation](post-v9/TELEGRAM-PRESENTATION.md).
+  contract in [Telegram presentation](TELEGRAM-PRESENTATION.md).

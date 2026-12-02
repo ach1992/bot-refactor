@@ -3,7 +3,10 @@
 import copy
 import json
 from pathlib import Path
+import subprocess
+import tempfile
 import unittest
+from unittest.mock import patch
 
 import ci_impact
 import ci_content
@@ -90,6 +93,97 @@ class ImpactTests(unittest.TestCase):
             self.assertEqual(plan["mode"], "none")
             self.assertFalse(plan["requires_php"] or plan["requires_mariadb"] or plan["package"])
             self.assertEqual(plan["selected"], [])
+
+    def test_python_ci_comment_equivalence(self):
+        path = "tools/ci_quick.py"
+        original = "#!/usr/bin/env python3\n# coding: utf-8\n# See docs/old-layout/CI-VALIDATION.md.\nvalue = 1\n"
+        current = original.replace("docs/old-layout/", "docs/")
+        cases = [
+            (current, True),
+            (original, False),
+            (current.replace("value = 1", "value = 2"), False),
+            (current.replace("value = 1", "value = 1 # comment"), False),
+            (current.replace("# See", "# noqa: See"), False),
+            (current.replace("# See", "# fmt: off See"), False),
+            (current.replace("# See", "# type: ignore See"), False),
+            (current.replace("# See", "# /// script"), False),
+            (current.replace("\n", "\r\n"), False),
+            (current.replace("utf-8", "latin-1"), False),
+            (current.replace("python3", "python"), False),
+            (current.replace("# See", "# See test_ci_impact.py"), False),
+            (current.replace("# See", "    # See"), False),
+            (current.replace("# See", "# See\n# Another"), False),
+            (current.replace("value = 1", "value = ("), False),
+        ]
+        for after, equivalent in cases:
+            with self.subTest(after=after):
+                inert = ci_impact.python_ci_comment_changes(
+                    [("M", path)], lambda p: original, lambda p: after,
+                    self.sources, same_mode=lambda p: True)
+                self.assertEqual(inert, {path: "python_ci_comments"} if equivalent else {})
+                plan = ci_impact.make_plan(roster=self.roster, native=self.native,
+                    runtime=self.runtime, changed=[("M", path)], sources=self.sources,
+                    dependencies=self.dependencies, inert=inert)
+                self.assertEqual(plan["mode"], "none" if equivalent else "full")
+                self.assertEqual(plan["package"], not equivalent)
+        for status, file, same_mode in (("A",path,True), ("D",path,True),
+                ("M",path,False), ("M","tools/test_ci_impact.py",True)):
+            self.assertEqual(ci_impact.python_ci_comment_changes(
+                [(status,file)],lambda p: original,lambda p: current,
+                self.sources,same_mode=lambda p: same_mode),{})
+        self.assertFalse(ci_impact.python_comment_equivalent(
+            'x = """\n# literal\n"""\n', 'x = """\n# changed\n"""\n', self.sources))
+        self.assertFalse(ci_impact.python_comment_equivalent(
+            "x = 1\n\n# first\n", "x = 1\n\n# pragma: no cover\n", self.sources))
+        self.assertTrue(ci_impact.same_regular_git_mode("HEAD","HEAD",path))
+        self.assertFalse(ci_impact.same_regular_git_mode("HEAD","HEAD","tools/nonexistent.py"))
+        # In a mixed change the real runtime owner must still be selected.
+        mixed = ci_impact.make_plan(roster=self.roster,native=self.native,
+            runtime=self.runtime,changed=[("M",path),("M","src/Support/Tickets.php")],
+            sources=self.sources,dependencies=self.dependencies,
+            inert={path:"python_ci_comments"})
+        self.assertEqual(mixed["selected"],self.plan(("M","src/Support/Tickets.php"))["selected"])
+        self.assertTrue(mixed["package"])
+
+    def test_previous_validator_comment_identity(self):
+        # Exercise the actual Git blobs/modes, not a mocked equality verdict.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-C", tmp, *args], stderr=subprocess.DEVNULL, text=True).strip()
+            git("init", "-q")
+            git("config", "user.name", "CI fixture")
+            git("config", "user.email", "ci-fixture@example.invalid")
+            tool = root / "tools/ci_quick.py"
+            tool.parent.mkdir()
+            workflow = root / ci_previous.WORKFLOW
+            workflow.parent.mkdir(parents=True)
+            workflow.write_text("name: fixture\n")
+            original = "#!/usr/bin/env python3\n# coding: utf-8\n# See docs/old-layout/CI-VALIDATION.md.\nvalue = 1\n"
+            tool.write_text(original)
+            def commit(message):
+                git("add", "-A")
+                git("commit", "-qm", message)
+                return git("rev-parse", "HEAD")
+            base = commit("base")
+            tool.write_text(original.replace("docs/old-layout/", "docs/"))
+            comment = commit("ordinary comment")
+            with patch.object(ci_impact, "ROOT", root), patch.object(ci_previous, "ROOT", root):
+                self.assertTrue(ci_previous.same_validator(base, comment))
+                self.assertTrue(ci_previous.same_validator(comment, comment))
+                git("update-index", "--chmod=+x", "tools/ci_quick.py")
+                git("commit", "-qm", "mode change")
+                mode = git("rev-parse", "HEAD")
+                self.assertFalse(ci_previous.same_validator(base, mode))
+                tool.chmod(0o644)
+                tool.write_text(tool.read_text().replace("value = 1", "value = 2"))
+                changed = commit("behavior change")
+                self.assertFalse(ci_previous.same_validator(base, changed))
+                tool.write_text(original)
+                workflow.write_text("name: changed\n")
+                changed_workflow = commit("workflow change")
+                self.assertFalse(ci_previous.same_validator(base, changed_workflow))
 
     def test_support_is_not_commerce(self):
         plan = self.plan(("M", "src/Support/Tickets.php"))

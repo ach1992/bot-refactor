@@ -49,4 +49,4 @@ or Native effects, a blind file downgrade or stale SQL restore can discard
 authentic new state; reconcile exact journals and use an approved
 roll-forward or proven recovery plan.
 
-For a *new* empty database use [Fresh installation](FRESH-INSTALL.md); the [current Wallet-first payment-readiness procedure](PAYMENT-READINESS-PREFLIGHT.md) binds the exact source and schema and separates structural readiness from local payment configuration. For an installation from an earlier supported stable release, use its exact tag-matched documentation and current recovery requirements. See the [product contract](../PROJECT-SPEC.md) for the supported release line.
+For a *new* empty database use [Fresh installation](FRESH-INSTALL.md); the [current Wallet-first payment-readiness procedure](PAYMENT-READINESS-PREFLIGHT.md) binds the exact source and schema and separates structural readiness from local payment configuration. For an installation from an earlier supported stable release, use its exact tag-matched documentation and current recovery requirements. See the [product contract](PROJECT-SPEC.md) for the supported release line.

@@ -3,7 +3,7 @@
 Current implementation contract. Receipt proof credits one Wallet ledger;
 funded services and transport effects have separate durable identities.
 PasarGuard is the only shipped Native adapter, not an architectural
-restriction. The [product contract](../PROJECT-SPEC.md) governs business
+restriction. The [product contract](PROJECT-SPEC.md) governs business
 policy and permissions. Source integration, release and production installation are
 separate gates; see [Issue #204](https://github.com/ach1992/bot-refactor/issues/204).
 
@@ -66,8 +66,8 @@ and frontend delivery remain future separately authorized work.
 
 ### Provider and payment-method extension boundaries
 
-Owner clarification (2026-11-24): adding a future Native panel, payment gateway
-or payment method must not require another implementation of service execution,
+Adding a future Native panel, payment gateway or payment method must not
+require another implementation of service execution,
 Wallet settlement, delivery or recovery. PasarGuard is the only Native adapter
 shipped now, not a hardcoded provider in the shared engine. Keep a
 source-owned, explicitly registered adapter boundary; no dynamic code loading,
@@ -599,8 +599,8 @@ reason/correlation logs. Local once-only funding does not prove remote
 exactly-once or remote quiescence.
 
 [CI validation](CI-VALIDATION.md) owns the current automated gate; the
-[operator inbox](AUTOMATIC-GATEWAY-REVIEW.md) owns the actionable disposition
-surface. [Project spec](../PROJECT-SPEC.md) owns user-facing policy; [payment
+[operator inbox](OPERATIONS-INBOX.md) owns the actionable disposition
+surface. [Project spec](PROJECT-SPEC.md) owns user-facing policy; [payment
 UX](PAYMENT-UX-LIFECYCLE.md), [Native API](PASARGUARD-CONTRACT.md) and
 [service management](UNIFIED-SERVICE-MANAGEMENT.md) own specialized contracts.
 [Issue #204](https://github.com/ach1992/bot-refactor/issues/204) owns outstanding
