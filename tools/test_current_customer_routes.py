@@ -445,7 +445,7 @@ def main():
     p.add_argument('--run-disposable',required=True,action='store_true')
     p.add_argument('--report',type=Path)
     args=p.parse_args();cases=[]
-    with owned.owned_database(ROOT/'database/current-schema.sql') as (w,env):
+    with owned.owned_database(databases=(DB,)) as (w,env):
         def sql(q):return sql_command(w,env,q,DB).strip()
         driver=w/'customer-routes.php';driver.write_text(DRIVER)
         event_sequence=iter(range(100001,200001))

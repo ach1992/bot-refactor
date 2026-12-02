@@ -27,6 +27,30 @@ class ImpactTests(unittest.TestCase):
         return ci_impact.make_plan(roster=self.roster, native=self.native,
             runtime=self.runtime, changed=list(changes), sources=self.sources, full=full, dependencies=self.dependencies)
 
+    def test_service_section_ownership(self):
+        variants=ci_impact.SERVICE_VARIANTS
+        for path,sections in ci_impact.SERVICE_ROUTE_SECTIONS.items():
+            plan=self.plan(("M",path))
+            expected={name for name,(section,_) in variants.items() if section in sections}
+            self.assertEqual(set(plan["selected"]) & set(variants),expected,path)
+        shared=self.plan(("M","src/Services/Execution.php"))
+        self.assertTrue(set(variants)<=set(shared["selected"]))
+        changed_driver=self.plan(("M","tools/test_wallet_first_service_execution.py"))
+        self.assertTrue(set(variants)<=set(changed_driver["selected"]))
+
+    def test_service_section_proof(self):
+        for name,(section,mode) in ci_impact.SERVICE_VARIANTS.items():
+            modes=["strict","off"] if mode=="both" else [mode]
+            cases=(["actual_large_buy_all_names_bounded_durable_owner_channel_reports"] if section=="bulk"
+                   else [m+"_"+case for m in modes for case in ci_quick.SERVICE_REQUIRED_CASES[section]])
+            report={"complete":True,"section":section,"mysqli_modes":modes,"checks":cases,"cases":len(cases)}
+            self.assertEqual(ci_quick.validate_proof(name,json.dumps(report))["case_names"],cases)
+            with self.assertRaises(ValueError):
+                ci_quick.validate_proof(name,json.dumps({**report,"section":"wrong"}))
+            with self.assertRaises(ValueError):
+                ci_quick.validate_proof(name,json.dumps({**report,"checks":cases[:-1],"cases":len(cases)-1}))
+            with self.assertRaises(ValueError):
+                ci_quick.validate_proof(name,json.dumps({**report,"mysqli_modes":[]}))
     def test_full_and_unknown_base(self):
         plan = self.plan(full=True)
         self.assertEqual(plan["mode"], "full")
@@ -45,7 +69,7 @@ class ImpactTests(unittest.TestCase):
         plan = self.plan(("M", "src/Support/Tickets.php"))
         self.assertEqual(plan["mode"], "affected")
         self.assertIn("current_support", plan["selected"])
-        self.assertNotIn("wallet_first_service_execution", plan["selected"])
+        self.assertFalse(set(ci_impact.SERVICE_VARIANTS) & set(plan["selected"]))
         self.assertNotIn("wallet_first_manual", plan["selected"])
         self.assertNotIn("current_automatic_backup", plan["selected"])
         self.assertEqual(plan["lint_files"], ["src/Support/Tickets.php"])
@@ -54,14 +78,14 @@ class ImpactTests(unittest.TestCase):
     def test_backup_is_not_commerce(self):
         plan = self.plan(("M", "src/Backup/Multipart.php"))
         self.assertIn("current_automatic_backup", plan["selected"])
-        self.assertNotIn("wallet_first_service_execution", plan["selected"])
+        self.assertFalse(set(ci_impact.SERVICE_VARIANTS) & set(plan["selected"]))
         self.assertNotIn("current_support", plan["selected"])
 
     def test_public_browser_excludes_service_execution(self):
         plan = self.plan(("M", "index.php"))
         self.assertIn("current_web_copy_parity", plan["selected"])
         self.assertIn("browser_feedback", plan["selected"])
-        self.assertNotIn("wallet_first_service_execution", plan["selected"])
+        self.assertFalse(set(ci_impact.SERVICE_VARIANTS) & set(plan["selected"]))
         # Current readiness uses the real public entrypoint as a source check;
         # a source dependency may legitimately select additional tests.
         self.assertTrue(plan["package"])
@@ -69,7 +93,7 @@ class ImpactTests(unittest.TestCase):
     def test_tool_only_uses_dependent_checks(self):
         plan = self.plan(("M", "tools/test_current_promotion_commerce.py"))
         self.assertIn("current_promotion_commerce", plan["selected"])
-        self.assertNotIn("wallet_first_service_execution", plan["selected"])
+        self.assertFalse(set(ci_impact.SERVICE_VARIANTS) & set(plan["selected"]))
         self.assertFalse(plan["package"] or plan["lint_files"])
         plan = self.plan(("M", "tools/telegram_e2e.py"))
         self.assertIn("telegram_e2e_driver", plan["selected"])
@@ -78,11 +102,11 @@ class ImpactTests(unittest.TestCase):
     def test_fixture_dependents(self):
         plan = self.plan(("M", "tools/customer_route_fixture.py"))
         self.assertIn("current_wallet_promotions", plan["selected"])
-        self.assertNotIn("wallet_first_service_execution", plan["selected"])
+        self.assertFalse(set(ci_impact.SERVICE_VARIANTS) & set(plan["selected"]))
         self.assertFalse(plan["package"])
         plan = self.plan(("M", "tools/database_fixture.py"))
         self.assertIn("current_support", plan["selected"])
-        self.assertIn("wallet_first_service_execution", plan["selected"])
+        self.assertTrue(set(ci_impact.SERVICE_VARIANTS) <= set(plan["selected"]))
         self.assertTrue(plan["requires_mariadb"])
 
     def test_multiple_changes_are_union(self):

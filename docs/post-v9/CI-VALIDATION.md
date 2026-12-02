@@ -57,6 +57,15 @@ The plan records both selected and skipped checks and affected lint files.
   disjoint complete roster and compatible PHP evidence, then packages
   once. Scheduling hints never affect test inclusion. The aggregate
   report records each shard duration and the longest shard elapsed time.
+- Service execution is a semantic family with independent current-core
+  (strict/nonthrowing MySQLi), commerce, name occupancy, original-payment
+  actions, delivery identity, report revisions and large-report units.
+  Common service engine changes cover the family. Explicit leaf routes
+  select only units that exercise those routes. CI verifies each unit's
+  section/mode and required named cases. The developer driver supports
+  `--section` and `--mysqli-mode`; its full default still runs all
+  sections. Single-database fixtures initialize only the database used
+  by their scenarios; actual cross-database tests retain both.
 - All executed source-real tests use disposable socket-only databases and
   owned loopback peers. No live merchant, Telegram, provider or customer
   database. Selection is conservative semantic ownership, not measured

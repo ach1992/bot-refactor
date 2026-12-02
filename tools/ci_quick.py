@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # remaining suites. This is a priority order, not a dependency or selection
 # rule: every suite still runs on its own disposable fixtures.
 NATIVE_TESTS = (
-    ("wallet_first_service_execution", "test_wallet_first_service_execution.py"),
+    *((name, "test_wallet_first_service_execution.py") for name in ci_impact.SERVICE_VARIANTS),
     ("current_customer_routes", "test_current_customer_routes.py"),
     ("current_promotion_commerce", "test_current_promotion_commerce.py"),
     ("delete_reconfirmation", "test_post_v9_delete_recovery.py"),
@@ -110,6 +110,108 @@ OTHER_TESTS = (
 
 # Replaced execution families must be covered by affirmative named cases,
 # not merely removed from the roster. See docs/post-v9/CI-VALIDATION.md.
+SERVICE_REQUIRED_CASES = {
+    'core': (
+        'discount_subject_supersession_releases_original_hold',
+        'missing_current_report_attempt_no_legacy_fallback',
+        'actual_long_checkout_and_auto_renew_storage_bound',
+        'current_schema_source_execution_without_migrations',
+        'five_real_wallet_callbacks_owner_schema_and_replay_fences',
+        'actual_low_wallet_callback_switch_to_manual',
+        'invalid_native_names_never_debit_or_allocate',
+        'retired_external_renewal_and_provider_denied',
+        'actual_bulk_checkout_draft',
+        'actual_custom_draft_and_review_completion_truth',
+        'receipt_projection_original_funding_service_and_delivery',
+        'service_report_original_receipt_and_wallet_debit',
+        'part_temporary_rejection_auto_retries_without_replaying_siblings',
+        'receipt_projection_resolved_original_never_reopened',
+        'physical_change_retires_current_draft_not_historical_receipt',
+        'current_draft_scoped_to_own_plan_journal',
+        'plan_prewrite_outage_and_abandoned_preparation_recover_without_manual_hold',
+        'native_mutation_replay_history_has_no_lifetime_count_ceiling',
+        'plan_lost_ack_recovers_with_current_rotated_credential',
+        'plan_correction_prewrite_outage_does_not_consume_dispatch',
+        'funded_buy_allows_actual_credential_rotation',
+        'resolution_refund_after_logical_server_delete',
+        'pre_dispatch_native_target_equality_not_our_effect',
+        'actual_renew_checkout_draft',
+        'actual_scoped_day_manual_checkout_draft',
+        'actual_scoped_volume_manual_checkout_draft',
+        'historical_prepaid_claim_no_adoption_or_new_effect',
+        'automatic_renewal_without_historical_table',
+        'automatic_renewal_alias_single_charge_original_notice',
+        'gateway_history_counts_only_actual_completed_automatic_renewal',
+        'actual_auto_renewal_sales_once_despite_delivery_and_report_retries',
+        'actual_external_sale_not_double_counted_as_wallet_or_delivery',
+        'actual_full_refund_not_service_sale',
+        'actual_partial_checkout_sale_uses_exact_original_refund',
+        'alias_fence_and_lost_put_absolute_addons',
+        'local_commit_failure_recovery',
+        'reset_ack_with_new_traffic_no_repeat_on_put_outage',
+        'manual_rejection_cancels_original_and_recovers_notice_without_money',
+        'actual_private_operator_delivery_and_report_confirmation_once',
+        'resolution_full_refund_once_and_reports',
+        'stalled_funded_worker_visible_without_failure_code',
+        'unknown_delivery_part_visible_even_with_pending_aggregate',
+        'resolution_partial_buy_exact_allocation_and_delivery',
+        'resolution_existing_native_blocks_refund_and_immediate_retry',
+        'resolution_independent_native_state_and_unrelated_field',
+        'resolution_close_releases_account_and_next_operation',
+        'resolution_edit_refund_and_known_applied_fence',
+        'resolution_auto_renewal_service_only_and_reenable',
+        'referral_excludes_current_agent',
+        'referral_excludes_agent_bulk',
+        'referral_customer_purchase_agent_inviter_eligible',
+        'referral_actual_setting_route_purchase_completion',
+        'referral_actual_funding_actor_common_audience',
+    ),
+    'commerce': (
+        'campaign_bulk_native_entitlements_once_and_pinned_after_pause',
+        'campaign_manual_renewal_and_addons_native_units',
+        'promotion_managed_current_base_price_before_admission',
+        'campaign_auto_renewal_uses_same_funding_and_native_pipeline',
+        'zero_commercial_actual_checkout_native_delivery_reports',
+        'actual_addon_current_agency_pricing_and_draft_guard',
+        'positive_addons_shared_configured_method_eligibility',
+        'addon_admin_semantic_conflicts_and_concurrent_writes',
+        'positive_addon_admission_conflict_and_original_settlement',
+        'ordinary_zero_commercial_origin_survives_demotion',
+        'discounted_and_zero_allocated_bulk_commercial_origin',
+        'managed_addon_policy_revocation_blocks_new_funding',
+        'zero_managed_free_confirmation_no_monetary_methods',
+        'actual_auto_renew_current_agency_policy',
+        'manual_receipt_original_frozen_quote',
+    ),
+    'names': (
+        'physical_generated_name_collision_before_dispatch_only',
+        'imported_physical_names_paid_explicit_generated_bulk_deleted_and_attachment',
+        'import_create_physical_lock_read_committed_and_original_fence',
+    ),
+    'payment-actions': (
+        'single_wallet_and_staff_dispatch_all_original_subjects',
+    ),
+    'delivery-identity': (
+        'new_delivery_due_immediately_and_failed_preflight_yields',
+        'customer_photo_text_ack_identity_and_independent_sibling',
+    ),
+    'reports': (
+        'discount_terminal_report_before_first_send',
+        'discount_report_funded_completion_delivery_same_message_retry',
+        'discount_bulk_terminal_report',
+        'discount_full_refund_restores_and_revises_report',
+        'discount_zero_price_full_no_effect_restoration',
+        'discount_partial_refund_keeps_consumption',
+        'discount_uncertain_then_404_keeps_consumption',
+        'logical_report_final_before_first_send',
+        'logical_report_exact_edit_recovers_and_keeps_same_identity',
+        'logical_report_deleted_message_replaced_once',
+        'logical_report_unknown_send_isolated_from_service_and_peer',
+        'logical_report_rate_limit_survives_multiple_revisions',
+        'logical_report_transport_lease_independent_of_native',
+    ),
+}
+
 REQUIRED_CURRENT_CASES = {
     "wallet_first_ledger": ("persisted_signed_openings_immutable_and_current_credit",),
     "wallet_first_fresh_schema": ("direct_addon_business_edits_generated_scope_and_conflict_isolation",
@@ -168,95 +270,6 @@ REQUIRED_CURRENT_CASES = {
         "failed_ordinary_start_never_publishes_prompt",
         "actual_typed_advances_require_current_editor",
         "panel_terminal_cleanup_exact_actor_and_idle_truth",
-    ),
-    "wallet_first_service_execution": (
-        "campaign_bulk_native_entitlements_once_and_pinned_after_pause",
-        "campaign_manual_renewal_and_addons_native_units",
-        "promotion_managed_current_base_price_before_admission",
-        "campaign_auto_renewal_uses_same_funding_and_native_pipeline",
-        'discount_terminal_report_before_first_send',
-        'discount_report_funded_completion_delivery_same_message_retry',
-        'discount_bulk_terminal_report',
-        'discount_full_refund_restores_and_revises_report',
-        'discount_zero_price_full_no_effect_restoration',
-        'discount_partial_refund_keeps_consumption',
-        'discount_uncertain_then_404_keeps_consumption',
-        'discount_subject_supersession_releases_original_hold',
-        "missing_current_report_attempt_no_legacy_fallback",
-        "actual_long_checkout_and_auto_renew_storage_bound",
-        "current_schema_source_execution_without_migrations",
-        "new_delivery_due_immediately_and_failed_preflight_yields",
-        "customer_photo_text_ack_identity_and_independent_sibling",
-        "five_real_wallet_callbacks_owner_schema_and_replay_fences",
-        "single_wallet_and_staff_dispatch_all_original_subjects",
-        "actual_low_wallet_callback_switch_to_manual",
-        "invalid_native_names_never_debit_or_allocate",
-        "retired_external_renewal_and_provider_denied",
-        "actual_bulk_checkout_draft",
-        "zero_commercial_actual_checkout_native_delivery_reports",
-        "physical_generated_name_collision_before_dispatch_only",
-        "imported_physical_names_paid_explicit_generated_bulk_deleted_and_attachment",
-        "import_create_physical_lock_read_committed_and_original_fence",
-        "actual_addon_current_agency_pricing_and_draft_guard",
-        "positive_addons_shared_configured_method_eligibility",
-        "addon_admin_semantic_conflicts_and_concurrent_writes",
-        "positive_addon_admission_conflict_and_original_settlement",
-        "ordinary_zero_commercial_origin_survives_demotion",
-        "discounted_and_zero_allocated_bulk_commercial_origin",
-        "managed_addon_policy_revocation_blocks_new_funding",
-        "zero_managed_free_confirmation_no_monetary_methods",
-        "actual_auto_renew_current_agency_policy",
-        "manual_receipt_original_frozen_quote",
-        "actual_custom_draft_and_review_completion_truth",
-        "receipt_projection_original_funding_service_and_delivery",
-        "service_report_original_receipt_and_wallet_debit",
-        "logical_report_final_before_first_send",
-        "logical_report_exact_edit_recovers_and_keeps_same_identity",
-        "logical_report_deleted_message_replaced_once",
-        "logical_report_unknown_send_isolated_from_service_and_peer",
-        "logical_report_rate_limit_survives_multiple_revisions",
-        "logical_report_transport_lease_independent_of_native",
-        "part_temporary_rejection_auto_retries_without_replaying_siblings",
-        "receipt_projection_resolved_original_never_reopened",
-        "physical_change_retires_current_draft_not_historical_receipt",
-        "current_draft_scoped_to_own_plan_journal",
-        "plan_prewrite_outage_and_abandoned_preparation_recover_without_manual_hold",
-        "native_mutation_replay_history_has_no_lifetime_count_ceiling",
-        "plan_lost_ack_recovers_with_current_rotated_credential",
-        "plan_correction_prewrite_outage_does_not_consume_dispatch",
-        "funded_buy_allows_actual_credential_rotation",
-        "resolution_refund_after_logical_server_delete",
-        "pre_dispatch_native_target_equality_not_our_effect",
-        "actual_renew_checkout_draft",
-        "actual_scoped_day_manual_checkout_draft",
-        "actual_scoped_volume_manual_checkout_draft",
-        "historical_prepaid_claim_no_adoption_or_new_effect",
-        "automatic_renewal_without_historical_table",
-        "automatic_renewal_alias_single_charge_original_notice",
-        "gateway_history_counts_only_actual_completed_automatic_renewal",
-        "actual_auto_renewal_sales_once_despite_delivery_and_report_retries",
-        "actual_external_sale_not_double_counted_as_wallet_or_delivery",
-        "actual_full_refund_not_service_sale",
-        "actual_partial_checkout_sale_uses_exact_original_refund",
-        "alias_fence_and_lost_put_absolute_addons",
-        "local_commit_failure_recovery",
-        "reset_ack_with_new_traffic_no_repeat_on_put_outage",
-        "manual_rejection_cancels_original_and_recovers_notice_without_money",
-        "actual_private_operator_delivery_and_report_confirmation_once",
-        "resolution_full_refund_once_and_reports",
-        "stalled_funded_worker_visible_without_failure_code",
-        "unknown_delivery_part_visible_even_with_pending_aggregate",
-        "resolution_partial_buy_exact_allocation_and_delivery",
-        "resolution_existing_native_blocks_refund_and_immediate_retry",
-        "resolution_independent_native_state_and_unrelated_field",
-        "resolution_close_releases_account_and_next_operation",
-        "resolution_edit_refund_and_known_applied_fence",
-        "resolution_auto_renewal_service_only_and_reenable",
-        "referral_excludes_current_agent",
-        "referral_excludes_agent_bulk",
-        "referral_customer_purchase_agent_inviter_eligible",
-        "referral_actual_setting_route_purchase_completion",
-        "referral_actual_funding_actor_common_audience",
     ),
     "wallet_first_manual": (
         "attention_navigation_generation_replay_and_unknown_ack",
@@ -818,6 +831,26 @@ def validate_proof(name: str, raw: str) -> dict:
     if (proof.get("complete") is not True and proof.get("pass") is not True and
             proof.get("status") != "PASS" and proof.get("result") != "PASS"):
         raise ValueError(f"{name}: no affirmative current functional test result")
+    if name in ci_impact.SERVICE_VARIANTS:
+        section, mode = ci_impact.SERVICE_VARIANTS[name]
+        modes = ["strict", "off"] if mode == "both" else [mode]
+        reported = proof.get("checks")
+        if (proof.get("section") != section or proof.get("mysqli_modes") != modes
+                or not isinstance(reported, list) or not reported
+                or any(not isinstance(case, str) for case in reported)
+                or len(reported) != proof.get("cases")):
+            raise ValueError(f"{name}: incorrect section/mode or missing named evidence")
+        if section == "bulk":
+            if reported != ["actual_large_buy_all_names_bounded_durable_owner_channel_reports"]:
+                raise ValueError(f"{name}: missing large report proof")
+        else:
+            if any(not any(case.startswith(mode+"_") for mode in modes) for case in reported):
+                raise ValueError(f"{name}: evidence includes an unexpected mode")
+            for case in SERVICE_REQUIRED_CASES[section]:
+                for mode in modes:
+                    if mode+"_"+case not in reported:
+                        raise ValueError(f"{name}: missing {mode}_{case}")
+        return {"cases": len(reported), "case_names": reported}
     if name in REQUIRED_CURRENT_CASES:
         reported = proof.get("checks", proof.get("case_names", []))
         if not isinstance(reported, list):
@@ -868,8 +901,13 @@ def run_case(spec, output_dir: Path) -> dict:
 
 
 def roster():
-    tests = [(name, ("python3", "tools/" + script, "--run-disposable"), "report")
-             for name, script in NATIVE_TESTS]
+    tests = []
+    for name, script in NATIVE_TESTS:
+        command = ("python3", "tools/" + script, "--run-disposable")
+        if name in ci_impact.SERVICE_VARIANTS:
+            section, mode = ci_impact.SERVICE_VARIANTS[name]
+            command += ("--section", section, "--mysqli-mode", mode)
+        tests.append((name, command, "report"))
     tests.extend(OTHER_TESTS)
     if len({spec[0] for spec in tests}) != len(tests):
         raise RuntimeError("Duplicate current regression test name")
@@ -1054,6 +1092,10 @@ def main() -> int:
     if scope["lint_files"]:
         results.append(check_source_syntax(workers, scope["lint_files"]))
     tests = [spec for spec in roster() if spec[0] in scope["selected"]]
+    # Start the measured longest independent checks first inside each shard,
+    # not just when distributing them across hosted runners.
+    native = {name for name, _ in NATIVE_TESTS} - {"browser_feedback"}
+    tests.sort(key=lambda spec: -ci_impact.suite_weight(spec[0], native))
     if tests and all(item["status"] == "PASS" for item in results):
         temp_base = Path(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir())
         with tempfile.TemporaryDirectory(prefix="achbot-ci-stable-", dir=temp_base) as folder:

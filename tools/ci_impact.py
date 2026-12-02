@@ -15,6 +15,39 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# One semantic service family with independently executable scenario units.
+# Core tests run each real MySQLi reporting mode in its own disposable DB.
+# The remaining groups retain their existing mode coverage and case ownership.
+SERVICE_FAMILY = "wallet_first_service_execution"
+SERVICE_VARIANTS = {
+    "service_execution_core_strict": ("core", "strict"),
+    "service_execution_core_off": ("core", "off"),
+    "service_execution_commerce": ("commerce", "both"),
+    "service_execution_names": ("names", "both"),
+    "service_execution_reports": ("reports", "both"),
+    "service_execution_payment_actions": ("payment-actions", "both"),
+    "service_execution_delivery": ("delivery-identity", "both"),
+    "service_execution_bulk_report": ("bulk", "strict"),
+}
+
+# Verified leaf routes from the suite's explicit PHP dispatch branches.
+# A route is not an ownership boundary for the underlying shared engines.
+SERVICE_ROUTE_SECTIONS = {
+    "src/Finance/Routes/PaymentActions.php": {"core", "payment-actions"},
+    "src/Finance/Routes/AutomaticGatewayReview.php": {"core"},
+    "src/Finance/Routes/ServiceAttention.php": {"core"},
+    "src/Finance/Routes/RenewalCheckout.php": {"commerce"},
+    "src/Finance/Routes/Extensions.php": {"commerce"},
+    "src/Plans/Intervals.php": {"commerce"},
+}
+
+
+def expand_services(names):
+    if SERVICE_FAMILY in names:
+        return (names - {SERVICE_FAMILY}) | set(SERVICE_VARIANTS)
+    return names
+
+
 # Modules that define the shared runtime contract rather than a leaf feature.
 SHARED = (
     "bot.php", "config.php", "baseInfo.example.php", "database/*",
@@ -114,16 +147,27 @@ NO_PHP = {"telegram_e2e_driver", "installed_runtime_verification"}
 OTHER_DB = {"wallet_transfer", "current_native_provenance"}
 
 
-# Scheduling hints from the observed PR #259 run 46763994822 (seconds).
-# They affect partitioning only, never inclusion or acceptance.
+# Scheduling hints use the current measured suite durations (seconds).
+# Initial estimates for newly separated service sections are refined from
+# the next measured run. They affect scheduling, never test selection.
 TIMING_HINTS = {
-    "wallet_first_service_execution": 386, "current_customer_routes": 220,
-    "delete_reconfirmation": 168, "current_promotion_commerce": 158,
-    "wallet_first_manual": 101, "current_referral_settings": 91,
-    "broadcast_delivery": 81, "payment_ux": 74, "gateway_rules": 59,
-    "current_wallet_promotions": 47, "manual_checkout_conversation": 47,
-    "wallet_first_hosted": 38, "current_sales_discount": 25,
+    "service_execution_core_strict": 110, "service_execution_core_off": 110,
+    "service_execution_commerce": 65, "service_execution_names": 30,
+    "service_execution_reports": 35, "service_execution_payment_actions": 25,
+    "service_execution_delivery": 20, "service_execution_bulk_report": 25,
+    "current_customer_routes": 152,
+    "delete_reconfirmation": 156, "current_promotion_commerce": 147,
+    "wallet_first_manual": 80, "current_referral_settings": 71,
+    "broadcast_delivery": 79, "payment_ux": 77, "gateway_rules": 55,
+    "current_wallet_promotions": 39, "manual_checkout_conversation": 38,
+    "wallet_first_hosted": 44, "current_sales_discount": 22,
+    "pasarguard_http": 20, "browser_feedback": 1,
+    "current_native_provenance": 3, "management_menu_context": 2,
 }
+
+
+def suite_weight(name, native):
+    return TIMING_HINTS.get(name, 15 if name in native or name in OTHER_DB else 3)
 
 
 def partition(selected, lint, native):
@@ -131,8 +175,7 @@ def partition(selected, lint, native):
     if not selected and not lint:
         return []
     native = set(native) | OTHER_DB
-    weights = {name: TIMING_HINTS.get(name, 15 if name in native else 3)
-               for name in selected}
+    weights = {name: suite_weight(name, native) for name in selected}
     # Measured suite-seconds on a four-worker hosted runner. Aim for a
     # materially shorter critical path without spinning up extra small jobs.
     # This is only a scheduling preference, not a test or usage restriction.
@@ -262,7 +305,7 @@ def prepare_dependencies(roster, sources):
 def make_plan(*, roster, native, runtime, changed, sources, full=False, base=None, head=None, dependencies=None, inert=None, copy=None, input_labels=(), presentation=None):
     """Pure planner, with no test execution or service dependencies."""
     names = {name for name, _, _ in roster}
-    groups = [(patterns.split(), set(owners.split())) for patterns, owners in GROUPS]
+    groups = [(patterns.split(), expand_services(set(owners.split()))) for patterns, owners in GROUPS]
     known = set().union(*(owners for _, owners in groups), SOURCE_AUDITS)
     if not known <= names:
         raise ValueError("impact references unregistered suites: " + repr(sorted(known - names)))
@@ -311,7 +354,11 @@ def make_plan(*, roster, native, runtime, changed, sources, full=False, base=Non
                     reason = "unmapped_runtime:" + path
                     break
                 audits = SOURCE_AUDITS if presentation is None or path in presentation else set()
-                selected.update((owners | direct) - SOURCE_AUDITS | audits)
+                affected = (owners | direct) - SOURCE_AUDITS | audits
+                if path in SERVICE_ROUTE_SECTIONS:
+                    affected -= {name for name,(section,_) in SERVICE_VARIANTS.items()
+                                 if section not in SERVICE_ROUTE_SECTIONS[path]}
+                selected.update(affected)
                 lint.add(path)
                 package = True
                 continue

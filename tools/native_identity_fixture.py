@@ -156,8 +156,8 @@ def sandbox(*, imported_empty=False):
     # Every scenario owns its own MariaDB socket and fresh native/API state;
     # a durable failed mutation in one case can never be silently repaired to
     # make a later test pass.
-    with owned.owned_database() as (work, env):
-        owned.init(work, env, "http://127.0.0.1:9")
+    with owned.owned_database(databases=(DB,)) as (work, env):
+        owned.init(work, env, "http://127.0.0.1:9", databases=(DB,))
 
         def sql(statement):
             return owned.sql(work, env, statement, DB).strip()
