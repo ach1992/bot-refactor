@@ -89,9 +89,8 @@ if(preg_match('/\AselectCustomPlan(?<categoryId>[1-9][0-9]*)_(?<serverId>[1-9][0
 
 }
 if(preg_match('/\AselectCustomePlan(?<planId>[1-9][0-9]*)_(?<categoryId>[1-9][0-9]*)_(?<buyType>none|one)\z/D',$data, $match) && achbotCustomerSaleAllowed($botState,(int)$from_id,(int)$admin)){
-    $plan=null;
-    foreach (achbotCustomerCustomPlans($connection,$userInfo,$botState,$match['buyType'],(int)$from_id,(int)$admin,null,(int)$match['categoryId']) as $candidate)
-        if ((int)$candidate['id']===(int)$match['planId']) {$plan=$candidate;break;}
+    $plan=achbotCustomerCustomPlan($connection,$userInfo,$botState,$match['buyType'],(int)$from_id,(int)$admin,
+        (int)$match['categoryId'],(int)$match['planId']);
     if (!$plan) {
         alert(achbotMessage('purchase.catalogue.alert.67fda139df'), true);
         return;
@@ -105,10 +104,12 @@ if(preg_match('/\AselectCustomePlan(?<planId>[1-9][0-9]*)_(?<categoryId>[1-9][0-
         try {delMessage();}catch(Throwable $ignored) {}
     return;
 }
-if(isset($update->message->text) && \AchBot\Telegram\Conversation\source($update,(int)$from_id,false)!==null && preg_match('/\AselectCustomPlanGB(?<planId>[1-9][0-9]*)_(?<categoryId>[1-9][0-9]*)_(?<buyType>none|one)\z/D',$userInfo['step'], $match) && achbotCustomerSaleAllowed($botState,(int)$from_id,(int)$admin) && $text != \achbotMessage('legacy_buttons.cancel')){
-    $plan=null;
-    foreach (achbotCustomerCustomPlans($connection,$userInfo,$botState,$match['buyType'],(int)$from_id,(int)$admin,null,(int)$match['categoryId']) as $candidate)
-        if ((int)$candidate['id']===(int)$match['planId']) {$plan=$candidate;break;}
+if(isset($update->message->text) && \AchBot\Telegram\Conversation\source($update,(int)$from_id,false)!==null &&
+    (($achbotCustomVolumeStep=preg_match('/\AselectCustomPlanGB(?<planId>[1-9][0-9]*)_(?<categoryId>[1-9][0-9]*)_(?<buyType>none|one)\z/D',$userInfo['step'],$match)===1) ||
+        preg_match('/\AselectCustomPlanDay(?<planId>[1-9][0-9]*)_(?<categoryId>[1-9][0-9]*)_(?<accountCount>[1-9][0-9]*)_(?<buyType>none|one)\z/D',$userInfo['step'],$match)) &&
+    achbotCustomerSaleAllowed($botState,(int)$from_id,(int)$admin) && $text != \achbotMessage('legacy_buttons.cancel')){
+    $plan=achbotCustomerCustomPlan($connection,$userInfo,$botState,$match['buyType'],(int)$from_id,(int)$admin,
+        (int)$match['categoryId'],(int)$match['planId']);
     if (!$plan) return;
     if(!is_numeric($text)){
         sendMessage(\achbotMessage('purchase.catalogue.message.ef774be0a5'), null, 'HTML');
@@ -119,49 +120,25 @@ if(isset($update->message->text) && \AchBot\Telegram\Conversation\source($update
         exit();
     }
     elseif(strstr($text,".")){
-        sendMessage(\achbotMessage('purchase.catalogue.message.bf8ff96ef3'), null, 'HTML');
+        sendMessage($achbotCustomVolumeStep?\achbotMessage('purchase.catalogue.message.bf8ff96ef3'):
+            \achbotMessage('purchase.catalogue.message.3fbe481726'), null, 'HTML');
         exit();
     }
     elseif(substr($text, 0, 1) == '0'){
         sendMessage(\achbotMessage('purchase.catalogue.message.b989e71b4f'), null, 'HTML');
         exit();
     }
-    $units=achbotWholeServiceUnits($text,achbotServiceVolumeMax());
+    $units=achbotWholeServiceUnits($text,$achbotCustomVolumeStep?achbotServiceVolumeMax():achbotServiceDaysMax());
     if ($units===null || !preg_match('/^[1-9][0-9]*$/D',(string)$text)) return;
 
-    
-    $id=(int)$plan['id'];
-    [$price]=achbotAgencyPrice($userInfo,$botState,$id,(int)$plan['server_id'],(int)$botState['dayPrice']);
-    if (!\AchBot\Telegram\Conversation\transitionEditor($connection,(int)$from_id,$userInfo,
-        "selectCustomPlanDay".$id."_".$match['categoryId']."_".$units."_".$match['buyType'])) return;
-    sendMessage(str_replace("DAY-PRICE", $price, \achbotMessage('legacy_messages.customer_custome_plan_day')), $cancelKey, 'HTML');
-    return;
-}
-if(isset($update->message->text) && \AchBot\Telegram\Conversation\source($update,(int)$from_id,false)!==null && preg_match('/\AselectCustomPlanDay(?<planId>[1-9][0-9]*)_(?<categoryId>[1-9][0-9]*)_(?<accountCount>[1-9][0-9]*)_(?<buyType>none|one)\z/D',$userInfo['step'], $match) && achbotCustomerSaleAllowed($botState,(int)$from_id,(int)$admin) && $text != \achbotMessage('legacy_buttons.cancel')){
-    $plan=null;
-    foreach (achbotCustomerCustomPlans($connection,$userInfo,$botState,$match['buyType'],(int)$from_id,(int)$admin,null,(int)$match['categoryId']) as $candidate)
-        if ((int)$candidate['id']===(int)$match['planId']) {$plan=$candidate;break;}
-    if (!$plan) return;
-    if(!is_numeric($text)){
-        sendMessage(\achbotMessage('purchase.catalogue.message.ef774be0a5'), null, 'HTML');
-        exit();
+    if ($achbotCustomVolumeStep) {
+        $id=(int)$plan['id'];
+        [$price]=achbotAgencyPrice($userInfo,$botState,$id,(int)$plan['server_id'],(int)$botState['dayPrice']);
+        if (!\AchBot\Telegram\Conversation\transitionEditor($connection,(int)$from_id,$userInfo,
+            "selectCustomPlanDay".$id."_".$match['categoryId']."_".$units."_".$match['buyType'])) return;
+        sendMessage(str_replace("DAY-PRICE", $price, \achbotMessage('legacy_messages.customer_custome_plan_day')), $cancelKey, 'HTML');
+        return;
     }
-    elseif($text <1){
-        sendMessage(\achbotMessage('purchase.catalogue.message.05308dd049'), null, 'HTML');
-        exit();
-    }
-    elseif(strstr($text,".")){
-        sendMessage(\achbotMessage('purchase.catalogue.message.3fbe481726'), null, 'HTML');
-        exit();
-    }
-    elseif(substr($text, 0, 1) == '0'){
-        sendMessage(\achbotMessage('purchase.catalogue.message.b989e71b4f'), null, 'HTML');
-        exit();
-    }
-    $units=achbotWholeServiceUnits($text,achbotServiceDaysMax());
-    if ($units===null || !preg_match('/^[1-9][0-9]*$/D',(string)$text)) return;
-
-
     if (!\AchBot\Telegram\Conversation\transitionEditor($connection,(int)$from_id,$userInfo,
         "enterCustomPlanName".$match['planId']."_".$match['categoryId']."_".$match['accountCount']."_".$units."_".$match['buyType'])) return;
     sendMessage(\achbotMessage('legacy_messages.customer_custome_plan_name'), $cancelKey, 'HTML');
@@ -185,9 +162,7 @@ if(isset($update->message->text) && \AchBot\Telegram\Conversation\source($update
             sendMessage(\achbotMessage('legacy_messages.incorrect_config_name'), null, 'HTML');
             exit();
         }
-    $respd=null;
-    foreach (achbotCustomerCustomPlans($connection,$userInfo,$botState,$match['buyType'],(int)$from_id,(int)$admin,null,(int)$call_id) as $candidate)
-        if ((int)$candidate['id']===(int)$id) {$respd=$candidate;break;}
+    $respd=achbotCustomerCustomPlan($connection,$userInfo,$botState,$match['buyType'],(int)$from_id,(int)$admin,(int)$call_id,(int)$id);
     if (!$respd) {
         alert(achbotMessage('purchase.catalogue.alert.10fd7f4fa9'),true);return;
     }

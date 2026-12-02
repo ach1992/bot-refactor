@@ -124,16 +124,220 @@ def check_plan_metadata_editors(sql, run):
             'plan_back_single_edit_and_no_plan_mutation']
 
 
+def check_shared_commerce_operations(sql, run):
+    """Exact source-real wire and persistence for the four consolidated operations."""
+    from customer_route_fixture import seed, STATE
+    seed(sql)
+    sql("INSERT INTO setting(type,value) VALUES ('ADMIN_ROLE_9002','manager')")
+    report={}
+    fixture_started=int(time.time())
+    cancel=catalog_message('legacy_buttons.cancel')
+    def wire(rows):
+        return json.dumps(rows,ensure_ascii=True,separators=(',',':')).replace('/','\\/')
+    cancel_keys=wire({'keyboard':[[cancel]],'resize_keyboard':True})
+    def state(**kw):
+        sql("UPDATE setting SET value='"+json.dumps(dict(STATE,**kw))+"' WHERE type='BOT_STATES'")
+    def editor(actor,step,temp=None):
+        sql("UPDATE users SET step='"+step+"',temp="+("NULL" if temp is None else "'"+json.dumps(temp,separators=(',',':'))+"'")+f" WHERE userid={actor}")
+    def capture(name,r,actor):
+        current=sql(f'SELECT step FROM users WHERE userid={actor}')
+        assert r['user']['step']==current,(name,r,current)
+        stored=sql(f'SELECT temp FROM users WHERE userid={actor}')
+        temp=None if stored=='NULL' else json.loads(stored)
+        if isinstance(temp,dict) and 'opened_at' in temp:
+            assert type(temp['opened_at']) is int and fixture_started<=temp['opened_at']<=int(time.time()),(name,temp)
+            temp=dict(temp,opened_at='verified_fixture_time')
+        report[name]={'result':r,'temp':temp}
+    def commercial():
+        return [sql(q) for q in ('SELECT * FROM pays ORDER BY id','SELECT * FROM service_operations ORDER BY id',
+            'SELECT * FROM wallet_entries ORDER BY id','SELECT * FROM server_plans ORDER BY id',
+            'SELECT userid,wallet,is_agent,discount_percent FROM users ORDER BY userid')]
+    original= commercial()
+    start='selectCustomePlan7_1_none'
+    gb='selectCustomPlanGB7_1_none'
+    day='selectCustomPlanDay7_1_2_none'
+    name='enterCustomPlanName7_1_2_3_none'
+    for mode,actor in [('none',2001),('one',2002)]:
+        editor(actor,'none')
+        callback=f'selectCustomePlan7_1_{mode}'
+        r=run('catalogue',actor=actor,callback=callback,record_delete=True)
+        expected=catalog_message('legacy_messages.customer_custome_plan_volume').replace('VOLUME-PRICE','10')
+        assert r['events']==[['send',expected,cancel_keys,'HTML'],['delete']] and r['user']['step']==f'selectCustomPlanGB7_1_{mode}',r
+        capture('custom_open_'+mode,r,actor)
+        editor(actor,'none')
+        r=run('catalogue',actor=actor,callback=callback,record_delete=True,send_result=None)
+        assert r['events']==[['send',expected,cancel_keys,'HTML']] and r['user']['step']==f'selectCustomPlanGB7_1_{mode}',r
+        capture('custom_unacknowledged_'+mode,r,actor)
+    editor(2001,'none')
+    for label,callback in [('missing','selectCustomePlan999_1_none'),('category','selectCustomePlan7_999_none'),
+                           ('nonagent','selectCustomePlan7_1_one')]:
+        r=run('catalogue',callback=callback)
+        assert r['events']==[['alert',catalog_message('purchase.catalogue.alert.67fda139df'),True]] and r['user']['step']=='none',r
+        capture('custom_open_'+label,r,2001)
+    state(sellState='off')
+    r=run('catalogue',callback=start);assert not r['events'] and r['user']['step']=='none',r
+    capture('custom_sale_closed',r,2001)
+    state()
+    for step,kind in [(gb,'gb'),(day,'day')]:
+        prefix='purchase.catalogue.message.'
+        for label,value,message in [('nonnumeric','abc','ef774be0a5'),('zero','0','05308dd049'),
+            ('negative','-2','05308dd049'),('decimal','1.0','bf8ff96ef3' if kind=='gb' else '3fbe481726'),
+            ('leading_zero','02','b989e71b4f'),('exponent','2e1',None),('space',' 2',None),('plus','+2',None),
+            ('overflow','99999999999999999999999999999',None),('cancel',cancel,None)]:
+            editor(2001,step)
+            r=run('catalogue',text=value)
+            assert r['events']==([['send',catalog_message(prefix+message),None,'HTML']] if message else []) and r['user']['step']==step,(kind,label,r)
+            capture('custom_'+kind+'_'+label,r,2001)
+        r=run('catalogue',callback='wizwizch',text='2')
+        assert not r['events'] and r['user']['step']==step,r
+        capture('custom_'+kind+'_callback_text',r,2001)
+        r=run('catalogue',text='2',chat_type='group')
+        assert not r['events'] and r['user']['step']==step,r
+        capture('custom_'+kind+'_group',r,2001)
+        sql('UPDATE server_plans SET active=0 WHERE id=7')
+        r=run('catalogue',text='2')
+        assert not r['events'] and r['user']['step']==step,r
+        capture('custom_'+kind+'_inactive',r,2001)
+        sql('UPDATE server_plans SET active=1 WHERE id=7')
+        state(plandelkhahState='off')
+        r=run('catalogue',text='2')
+        assert not r['events'] and r['user']['step']==step,r
+        capture('custom_'+kind+'_disabled',r,2001)
+        state()
+    editor(2001,gb)
+    r=run('catalogue',text='2')
+    assert r['events']==[['send',catalog_message('legacy_messages.customer_custome_plan_day').replace('DAY-PRICE','20'),cancel_keys,'HTML']] and r['user']['step']==day,r
+    capture('custom_volume_success',r,2001)
+    r=run('catalogue',text='3')
+    assert r['events']==[['send',catalog_message('legacy_messages.customer_custome_plan_name'),cancel_keys,'HTML']] and r['user']['step']==name,r
+    capture('custom_days_success',r,2001)
+    r=run('catalogue',text='invalid')
+    assert r['events']==[['send',catalog_message('legacy_messages.incorrect_config_name'),None,'HTML']] and r['user']['step']==name,r
+    capture('custom_invalid_name',r,2001)
+    editor(2001,'enterCustomPlanName7_999_2_3_none')
+    r=run('catalogue',text='valid123')
+    assert r['events']==[['alert',catalog_message('purchase.catalogue.alert.10fd7f4fa9'),True]] and r['user']['step']=='enterCustomPlanName7_999_2_3_none',r
+    capture('custom_name_wrong_category',r,2001)
+    assert commercial()==original,'custom route changed commercial state before name admission'
+    editor(2001,'none')
+    # Exercise the two real audience transitions. Seed an existing generation
+    # as an earlier authenticated editor, not a bypass of the transition owner.
+    gen={'update':100,'opened_at':int(time.time())}
+    d={'hash_id':'fixture_new','type':'percent','amount':12,'date':0,'count':5,'can_use':2}
+    def draft_step(prefix,values):
+        return prefix+json.dumps(values,separators=(',',':'),ensure_ascii=False)
+    key_prefix='payment.discount_administration.add_discount_code.'
+    target_keyboard=wire({'inline_keyboard':[[{'text':catalog_message(key_prefix+'button.'+key),'callback_data':'setDiscountTarget_'+value}]
+        for key,value in [('cd7a54c9e2','all'),('ca013ac6e2','server'),('9cc8fb5765','category'),('14a5228ae9','plan')]]})
+    target_prompt=['send',catalog_message(key_prefix+'message.075324686f'),target_keyboard,'HTML']
+    original_discounts=sql('SELECT * FROM discounts ORDER BY id')
+    for actor in (9001,9002):
+        for choice in ('all','agents','non_agents','buyers','non_buyers','has_active_order','no_active_order'):
+            editor(actor,draft_step('addDiscountAudience',d),gen)
+            r=run('discount_admin',actor=actor,callback='setDiscountAudience_'+choice,update_id=201)
+            expected=draft_step('addDiscountTargetType',dict(d,audience_type=choice,audience_user_id=0))
+            assert r['events']==[target_prompt] and r['user']['step']==expected,r
+            capture(f'discount_{actor}_{choice}',r,actor)
+        editor(actor,draft_step('addDiscountAudience',d),gen)
+        r=run('discount_admin',actor=actor,callback='setDiscountAudience_user',update_id=202)
+        step=draft_step('addDiscountAudienceUser',dict(d,audience_type='user',audience_user_id=0))
+        assert r['user']['step']==step and r['events']==[['send',catalog_message(key_prefix+'message.9480571c47'),cancel_keys,'HTML']],r
+        capture(f'discount_{actor}_user_prompt',r,actor)
+        r=run('discount_admin',actor=actor,text='bad',update_id=203)
+        assert r['user']['step']==step and r['events']==[['send',catalog_message(key_prefix+'message.5472913e1d'),None,'HTML']],r
+        capture(f'discount_{actor}_invalid_user',r,actor)
+        r=run('discount_admin',actor=actor,text='2001',update_id=204)
+        expected=draft_step('addDiscountTargetType',dict(d,audience_type='user',audience_user_id=2001))
+        assert r['user']['step']==expected and r['events']==[['send',catalog_message('legacy_messages.receving_information'),'{"remove_keyboard":true}','HTML'],target_prompt],r
+        capture(f'discount_{actor}_user_target',r,actor)
+        editor(actor,draft_step('addDiscountAudience',d),gen)
+        r=run('discount_admin',actor=actor,callback='setDiscountAudience_agents',update_id=99)
+        assert r['user']['step']==draft_step('addDiscountAudience',d) and not r['events'],r
+        capture(f'discount_{actor}_stale',r,actor)
+        editor(actor,'none')
+    assert sql('SELECT * FROM discounts ORDER BY id')==original_discounts
+    assert commercial()==original
+    # Exact original price buttons, admission, typed save, stale revision
+    # and the independent day/volume SQL destinations.
+    for i,(kind,table,menu) in enumerate([('Day','increase_day','dayPlanSettings'),('Volume','increase_plan','volumePlanSettings')]):
+        actor=9001 if i==0 else 9002
+        other='increase_plan' if i==0 else 'increase_day'
+        sql(f"INSERT INTO {table}(id,volume,price,server_id,group_ids) VALUES(51,5,30000,NULL,NULL)")
+        unaffected=sql(f'SELECT * FROM {other} ORDER BY id')
+        editor(actor,'none')
+        r=run('addon_admin',actor=actor,callback=menu,update_id=301)
+        k=next(b['callback_data'] for e in r['events'] if e[0] in ('send','edit') and e[2]
+               for row in json.loads(e[2])['inline_keyboard'] for b in row if b['callback_data'].startswith('change'+kind+'PlanPrice51_'))
+        r=run('addon_admin',actor=actor,callback=k,update_id=302,record_delete=True)
+        assert r['user']['step']==k and r['events']==[['delete'],['send',catalog_message('plans.intervals.add_new_day_plan.message.b9989bb7c2'),cancel_keys,'HTML']],r
+        capture('interval_'+kind+'_open',r,actor)
+        for j,value in enumerate(['invalid','1.5','2147483648']):
+            r=run('addon_admin',actor=actor,text=value,update_id=303+j)
+            assert r['user']['step']==k and r['events']==[['send',catalog_message('admin_settings.management.interval_price'),cancel_keys,'HTML']],r
+            assert sql(f'SELECT price FROM {table} WHERE id=51')=='30000'
+            capture('interval_'+kind+'_invalid_'+str(j),r,actor)
+        r=run('addon_admin',actor=actor,text='30000',update_id=306)
+        assert r['user']['step']=='none' and r['events'][0]==['send',catalog_message('plans.intervals.add_new_day_plan.message.d03501095b'),'{"remove_keyboard":true}','HTML'],r
+        assert sql(f'SELECT price FROM {table} WHERE id=51')=='30000'
+        capture('interval_'+kind+'_same_value',r,actor)
+        r=run('addon_admin',actor=actor,callback=k,update_id=307,record_delete=True)
+        assert r['user']['step']==k,r
+        r=run('addon_admin',actor=actor,text='45000',update_id=308)
+        assert r['user']['step']=='none' and r['events'][0]==['send',catalog_message('plans.intervals.add_new_day_plan.message.d03501095b'),'{"remove_keyboard":true}','HTML'],r
+        assert sql(f'SELECT price FROM {table} WHERE id=51')=='45000'
+        capture('interval_'+kind+'_changed_price',r,actor)
+        r=run('addon_admin',actor=actor,callback=k,update_id=309,record_delete=True)
+        assert r['user']['step']=='none' and r['events']==[['send',catalog_message('admin_settings.management.management_stale'),cancel_keys,'HTML']],r
+        capture('interval_'+kind+'_stale_button',r,actor)
+        assert sql(f'SELECT * FROM {other} ORDER BY id')==unaffected
+        report['interval_'+kind+'_price_rows']=sql(f'SELECT * FROM {table} ORDER BY id')
+    # Capacity is a global rule fact, not a filter-specific sum of eligible
+    # report rows. Deliberately malformed sealed rows prove that unknown
+    # evidence remains unknown and still occupies its original held quota.
+    for rid,mode in [(701,'coupon'),(702,'gift'),(703,'topup')]:
+        sql(f"INSERT INTO discounts(id,hash_id,type,amount,expire_date,expire_count,can_use,rule_mode) VALUES({rid},'fixture{rid}','percent',10,0,5,2,'{mode}')")
+    owner=int(sql('SELECT id FROM users WHERE userid=2001'))
+    quote='{"request":{"order_id":0,"server_id":2}}'
+    for oid in (801,802,803):
+        sql(f"INSERT INTO service_operations(id,command_kind,command_ref,user_row_id,userid,kind,quote_payload,quote_sha256,price_toman,created_at,updated_at) VALUES({oid},'fixture','capacity-{oid}',{owner},2001,'BUY','{quote}',REPEAT('0',64),100,'2026-01-01','2026-01-01')")
+        status='held' if oid!=803 else 'released'
+        suffix="" if status=='held' else ",'2026-01-01','fixture_release'"
+        extra="" if status=='held' else ",released_at,terminal_reason"
+        sql(f"INSERT INTO discount_redemptions(discount_id,service_operation_id,userid,state,held_at{extra}) VALUES(701,{oid},2001,'{status}','2026-01-01'{suffix})")
+    for j in range(2):
+        sql(f"INSERT INTO discount_redemptions(discount_id,userid,state,held_at,gift_message_id,wallet_owner_row_id,wallet_facts) VALUES(702,2001,'held','2026-01-01',{100+j},{owner},'{{}}')")
+        pid=900+j
+        sql(f"INSERT INTO pays(id,hash_id,user_id,type,price,request_date,state) VALUES({pid},'fixturecapacity{pid}',2001,'INCREASE_WALLET',100,1700000000,'pending')")
+        sql(f"INSERT INTO discount_redemptions(discount_id,userid,state,held_at,wallet_pay_id,wallet_owner_row_id,wallet_facts) VALUES(703,2001,'held','2026-01-01',{pid},{owner},'{{}}')")
+    def report_state():
+        return [sql(q) for q in ('SELECT * FROM discounts ORDER BY id','SELECT * FROM discount_redemptions ORDER BY id',
+            'SELECT * FROM service_operations ORDER BY id','SELECT * FROM pays ORDER BY id','SELECT * FROM wallet_entries ORDER BY id')]
+    for rid,mode in [(701,'coupon'),(702,'gift'),(703,'topup')]:
+        for remaining,available in [(5,3),(1,0),(0,0),(-1,-1)]:
+            sql(f'UPDATE discounts SET expire_count={remaining} WHERE id={rid}')
+            before=report_state()
+            for label,f in [('unfiltered',{}),('time_filtered',{'since':1790000000})]:
+                r=run('promotion_report',rule=rid,filter=f)
+                p=r['events'][0][1]
+                assert (p['remaining'],p['user_limit'],p['available'])==(remaining,2,available),r
+                assert p['unknown']==(3 if rid==701 and not f else 2 if not f else 0),r
+                assert p['unique']==0 and report_state()==before,r
+                report[f'capacity_{mode}_{remaining}_{label}']=p
+    return report
+
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument('--run-disposable',required=True,action='store_true')
     p.add_argument('--report',type=Path)
+    p.add_argument('--focused-commerce-report',action='store_true')
     args=p.parse_args();cases=[]
-    with owned.owned_database(databases=(DB,)) as (w,env):
-        def sql(q):return sql_command(w,env,q,DB).strip()
+    focused_db=owned.NAMES[0]
+    with owned.owned_database(databases=(focused_db,) if args.focused_commerce_report else (DB,focused_db)) as (w,env):
+        def sql(q,db_name=DB):return sql_command(w,env,q,db_name).strip()
         driver=w/'customer-routes.php';write_route_driver(driver)
         event_sequence=iter(range(100001,200001))
-        def run(op,**kw):
+        def run(op,db_name=DB,**kw):
             if op in ('discount','discount_admin') and 'update_id' not in kw: kw['update_id']=next(event_sequence)
             # Discount callbacks must target the actual current selector
             # recorded by the prior acknowledged send, not a reused fake ID.
@@ -150,7 +354,7 @@ def main():
             if op=='browser_issue':
                 php+=['-n']+[arg for extension in ('mysqlnd','mysqli','mbstring','ctype','iconv','tokenizer')
                     for arg in ('-d','extension='+extension)]
-            args=php+['-d','allow_url_fopen=0','-d','disable_functions=curl_exec,fsockopen,pfsockopen,stream_socket_client,mail,exec,shell_exec,system,passthru,popen,proc_open',str(driver),str(ROOT),str(w/'mysql.sock'),DB,json.dumps(dict(op=op,**kw))]
+            args=php+['-d','allow_url_fopen=0','-d','disable_functions=curl_exec,fsockopen,pfsockopen,stream_socket_client,mail,exec,shell_exec,system,passthru,popen,proc_open',str(driver),str(ROOT),str(w/'mysql.sock'),db_name,json.dumps(dict(op=op,**kw))]
             r=subprocess.run(args,env=env,capture_output=True,text=True,timeout=20)
             assert r.returncode==0,(op,kw,r.returncode,r.stdout[-1200:],r.stderr[-1600:])
             for line in r.stderr.splitlines():
@@ -172,6 +376,13 @@ def main():
                     op=='shortcut' and diagnostic['event']=='achbot.delivery.followup_result' and
                     diagnostic.get('operational_ref','').startswith('welcome:') and diagnostic.get('result')=='acknowledged'),(op,diagnostic)
             return json.loads(r.stdout)
+        focused=check_shared_commerce_operations(lambda q:sql(q,focused_db),
+            lambda op,**kw:run(op,db_name=focused_db,**kw))
+        if args.focused_commerce_report:
+            print(json.dumps({'complete':True,'focused':focused,'external_requests':0,'production_effects':0},
+                ensure_ascii=False,separators=(',',':')))
+            return
+        cases.append('shared_commerce_routes_exact_wire_and_global_capacity')
         def callbacks(r):
             out=[]
             for e in r['events']:

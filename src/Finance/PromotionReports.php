@@ -40,6 +40,15 @@ function achbotPromotionReportAudienceMatches(?array $a,int|string|null $filter)
 function achbotPromotionReportAudienceFilters(): array {
     return ['unknown','unsegmented','inline','all','user','agents','non_agents','buyers','non_buyers','has_active_order','no_active_order'];
 }
+/** Rule limits are independent of the report's filters and attribution. */
+function achbotPromotionReportLimits(mysqli $db,int $id,array $rule,array $result): array {
+    $result['remaining']=(int)$rule['expire_count'];
+    $result['user_limit']=(int)$rule['can_use'];
+    $result['available']=$result['remaining']===-1?-1:max(0,$result['remaining']-(int)achbotProviderRow($db,
+        "SELECT COUNT(*) AS n FROM discount_redemptions WHERE discount_id=? AND state='held'",'i',[$id])['n']);
+    return $result;
+}
+
 /** Reporting is read-only. Project each journal row onto its original
  * sealed quote, debit and refund, and durable service/delivery evidence.
  * A held or inconsistent row is never counted as earned revenue. */
@@ -127,11 +136,7 @@ function achbotPromotionReportSnapshot(mysqli $db,int $id,?int $since,?int $unti
         } finally {$q->close();}
     } while ($seen===500);
     $result['unique']=count($customers);
-    $result['remaining']=(int)$rule['expire_count'];
-    $result['user_limit']=(int)$rule['can_use'];
-    $result['available']=$result['remaining']===-1?-1:max(0,$result['remaining']-(int)achbotProviderRow($db,
-        "SELECT COUNT(*) AS n FROM discount_redemptions WHERE discount_id=? AND state='held'",'i',[$id])['n']);
-    return $result;
+    return achbotPromotionReportLimits($db,$id,$rule,$result);
 }
 
 /** Distinguish admitted, verified paid, and actually credited facts.
@@ -197,8 +202,5 @@ function achbotWalletPromotionReportSnapshot(mysqli $db,array $rule,?int $since,
         } finally {$q->close();}
     } while ($n===500);
     $result['unique']=count($customers);
-    $result['remaining']=(int)$rule['expire_count'];$result['user_limit']=(int)$rule['can_use'];
-    $result['available']=$result['remaining']===-1?-1:max(0,$result['remaining']-(int)achbotProviderRow($db,
-        "SELECT COUNT(*) AS n FROM discount_redemptions WHERE discount_id=? AND state='held'",'i',[$id])['n']);
-    return $result;
+    return achbotPromotionReportLimits($db,$id,$rule,$result);
 }
