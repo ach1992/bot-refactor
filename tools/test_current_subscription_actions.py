@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Actual private search/navigation and link mutation against owned SQL and loopback Native."""
+"""Actual subscription search, navigation, link and state actions on owned SQL/loopback Native."""
 import argparse
 import copy
+import hashlib
 import json
 from pathlib import Path
 import subprocess
 
+from catalog_fixture import message as catalog_message
 import database_fixture as owned
 import provider_storage_fixture as storage
 from test_post_v9_pasarguard_client import panel, USER, MARKER
@@ -28,8 +30,17 @@ require $root.'/src/Subscription/LinkActions.php';
 require_once $root.'/src/Telegram/Messages.php';
 $u=achbotProviderRow($connection,'SELECT * FROM users WHERE userid=?','i',[$from_id]);
 $result=null;$events=[];
-function editText(...$args){$GLOBALS['events'][]='edit';return json_decode(json_encode($GLOBALS['spec']['edit']));}
-function sendMessage(...$args){$GLOBALS['events'][]='send';return (object)['ok'=>true,'result'=>(object)['chat'=>(object)['id'=>$GLOBALS['from_id']],'message_id'=>42]];}
+function editText(...$args){
+    if ($GLOBALS['spec']['op']==='toggle') {
+        $GLOBALS['events'][]=['edit',...$args];
+        return (object)['ok'=>true,'result'=>(object)['chat'=>(object)['id'=>$GLOBALS['from_id']],'message_id'=>$args[0]]];
+    }
+    $GLOBALS['events'][]='edit';return json_decode(json_encode($GLOBALS['spec']['edit']));
+}
+function sendMessage(...$args){
+    $GLOBALS['events'][]=$GLOBALS['spec']['op']==='toggle'?['send',...$args]:'send';
+    return (object)['ok'=>true,'result'=>(object)['chat'=>(object)['id'=>$GLOBALS['from_id']],'message_id'=>42]];
+}
 function delMessage(...$args){$GLOBALS['events'][]='delete';throw new RuntimeException('fixture cleanup refused');}
 switch($spec['op']){
 case 'search':$result=achbotSubscriptionSearch($connection,$from_id,$spec['mode'],$spec['input']);break;
@@ -60,6 +71,29 @@ case 'link':
                 'verified'=>$remote->provider_render_proof,'proxy'=>$remote->proxy_settings];
             return (bool)($spec['present']??true);
         });break;
+case 'toggle':
+    // Run the complete current route and its real post-effect renderer.
+    // Native requests remain restricted to the owned loopback peer.
+    require_once $root.'/src/Purchase/Core.php';
+    require_once $root.'/settings/jdf.php';
+    require_once $root.'/tools/source_scan.php';
+    foreach (['achbotSupportsPanel','buildSubscriptionPresentation','buildConfigMessage',
+        'getOrderDetailKeys','getUserOrderDetailKeys'] as $name)
+        eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php',$name)));
+    $data=$spec['callback'];$text='';$userInfo=$u;$message_id=81;$chat_id=$from_id;
+    $callbackId='fixture';$botState=[];$botUrl='https://fixture.invalid/';
+    $update->callback_query=(object)['id'=>$callbackId,'data'=>$data,
+        'from'=>(object)['id'=>$from_id],'message'=>(object)['message_id'=>$message_id,
+        'chat'=>(object)['id'=>$from_id,'type'=>'private']]];
+    function alert(...$args){$GLOBALS['events'][]=['alert',...$args];}
+    function answerCallbackQuery(...$args){$GLOBALS['events'][]=['ack',...$args];}
+    function bot($method,$args){
+        if ($method!=='getChat') throw new RuntimeException('fixture_unexpected_bot_method');
+        $GLOBALS['events'][]=['getChat',$args];
+        return (object)['ok'=>true,'result'=>(object)['first_name'=>'Fixture']];
+    }
+    require $root.'/src/Subscription/CustomerRoutes.php';
+    break;
 case 'original':
     try {achbotProviderAssertOriginalCredentialsCurrent(achbotProviderRow($connection,'SELECT * FROM service_effects WHERE id=1'));$result=true;}
     catch(RuntimeException $e){$result=$e->getMessage();}
@@ -67,21 +101,8 @@ case 'original':
 }
 echo json_encode(['result'=>$result,'events'=>$events],JSON_THROW_ON_ERROR);
 '''
-def main():
-    p=argparse.ArgumentParser();p.add_argument('--run-disposable',required=True,action='store_true');p.add_argument('--report',type=Path)
-    a=p.parse_args();checks=[]
-    with owned.owned_database(ROOT/'database/current-schema.sql') as (w,env), panel() as (server,url):
-        script=w/'current_subscription.php';script.write_text(PHP)
-        def sql(q):return owned.sql(w,env,q,DB)
-        def call(op,**spec):
-            proc=subprocess.run(['php',str(script),str(ROOT),str(w/'mysql.sock'),DB,json.dumps(dict(op=op,**spec))],capture_output=True,text=True,timeout=35)
-            assert proc.returncode==0,(proc.stdout,proc.stderr)
-            try:return json.loads(proc.stdout)
-            except ValueError:raise AssertionError(proc.stdout+'\n'+proc.stderr)
-        def check(label,value):
-            assert value,label
-            checks.append(label)
-        sql(f"""INSERT INTO server_categories(id,title,parent,active) VALUES (1,'Fixture',0,1);
+def seed_subscription_fixture(sql,url):
+    sql(f"""INSERT INTO server_categories(id,title,parent,active) VALUES (1,'Fixture',0,1);
         INSERT INTO server_config(id,panel_url,type,username,password) VALUES(2,'{url}','pasarguard','fixture','fixture-private-key');
         INSERT INTO server_info(id,title,ucount,remark,flag,active,state) VALUES(2,'Fixture','100','pg','',1,1);
         INSERT INTO server_plans(id,catid,server_id,title,days,volume,price,descr,active,date,provider_group_ids)
@@ -92,9 +113,121 @@ def main():
         (93,9002,'token','fixture',7,2,'fixture_user','fixture-uuid',2000000000,'[]',100,1,'fixture',0),
         (94,1001,'token','fixture',7,2,'retired','fixture-uuid',2000000000,'[]',100,0,'fixture',0),
         (95,1001,'token','fixture',7,2,'percent%literal','fixture-uuid',2000000000,'[]',100,1,'fixture',0);""")
-        sql(storage.connection(2,1,url))
-        sql(storage.identity(1,91,1,url,17,'2026-10-26T05:00:00.123456Z','fixture_user',MARKER,dict(group_ids=[2,5],data_limit=2147483648,expire=2000000000,status='active')))
-        sql("UPDATE service_effects SET actor_userid=1001,source_kind='free_trial',source_ref='trial:1001' WHERE id=1")
+    sql(storage.connection(2,1,url))
+    sql(storage.identity(1,91,1,url,17,'2026-10-26T05:00:00.123456Z','fixture_user',MARKER,dict(group_ids=[2,5],data_limit=2147483648,expire=2000000000,status='active')))
+    sql("UPDATE service_effects SET actor_userid=1001,source_kind='free_trial',source_ref='trial:1001' WHERE id=1")
+
+def check_toggle_routes(sql,call,server,check):
+    """Preserve route admission, exact Native wire, journal and detail output."""
+    prefix='subscription.customer_routes.cancel_search_keyboard.'
+    wait=['alert',catalog_message('legacy_messages.please_wait_message')]
+    normal_denied=[wait,['alert',catalog_message(prefix+'alert.627f7fad2f'),True]]
+    agent_denied=[wait,['send',catalog_message(prefix+'message.f0a1fc755c'),None,'HTML']]
+    unavailable=[wait,['alert',catalog_message(prefix+'alert.724ff90245'),True]]
+    failed=[wait,['send',catalog_message(prefix+'message.b63b579845'),None,'HTML']]
+    sql("DELETE FROM orders_list WHERE id=93; UPDATE orders_list SET date='1700000000'; UPDATE users SET isAdmin=0 WHERE userid=9002")
+    server.mode='ok';server.user=copy.deepcopy(USER);server.links_requested=False
+    transcript=[]
+    def invoke(label,callback,actor=1001,id=500,strict=True):
+        # A toggle may only change the existing Native journal/remote status.
+        orders=sql('SELECT * FROM orders_list ORDER BY id')
+        users=sql('SELECT * FROM users ORDER BY id')
+        money=sql('SELECT * FROM pays ORDER BY id')
+        trace_start=len(server.trace);writes=server.write_count
+        r=call(callback=callback,actor=actor,id=id,strict=strict)
+        trace=server.trace[trace_start:];delta=server.write_count-writes
+        state,key,snapshot=sql('SELECT provider_state,provider_mutation_key,provider_mutation_snapshot FROM service_effects WHERE id=1').strip().split('\t',2)
+        if snapshot!='NULL':
+            snapshot=json.loads(snapshot)
+            # Both baseline and candidate use the actual durable timestamp
+            # fields. Normalize only their run-specific values, not their
+            # presence or any identity, intent, phase or result evidence.
+            for field in ('requested_at','verified_at'):
+                if field in snapshot:
+                    from datetime import datetime
+                    assert datetime.fromisoformat(snapshot[field]).utcoffset().total_seconds()==0
+                    snapshot[field]='<utc-timestamp>'
+        journal=[state,key,snapshot]
+        check(label+':local_state',orders==sql('SELECT * FROM orders_list ORDER BY id') and
+              users==sql('SELECT * FROM users ORDER BY id') and money==sql('SELECT * FROM pays ORDER BY id'))
+        transcript.append([label,r['events'],trace,delta,server.user['status'],journal])
+        return r['events'],trace,delta
+    def reject(label,callback,expected,**kw):
+        events,trace,delta=invoke(label,callback,**kw)
+        check(label,events==expected and delta==0)
+    for strict in (True,False):
+        mode='strict' if strict else 'off'
+        reject(mode+':missing_customer','changeUserConfigState999',normal_denied,strict=strict)
+        reject(mode+':missing_agent','agentChangeUserConfigState999',agent_denied,strict=strict)
+        reject(mode+':foreign_customer','changeUserConfigState91',normal_denied,actor=9002,strict=strict)
+        reject(mode+':foreign_agent','agentChangeUserConfigState91',agent_denied,actor=9002,strict=strict)
+        reject(mode+':nonagent','agentChangeUserConfigState91',agent_denied,strict=strict)
+        sql('UPDATE users SET is_agent=1 WHERE userid=1001')
+        reject(mode+':nonagent_order','agentChangeUserConfigState91',agent_denied,strict=strict)
+        sql('UPDATE orders_list SET agent_bought=1 WHERE id=91')
+        for native_status in ('expired','limited','on_hold'):
+            server.user['status']=native_status
+            for callback in ('changeUserConfigState91','agentChangeUserConfigState91'):
+                reject(mode+':'+native_status+':'+callback,callback,unavailable,strict=strict)
+        server.user['status']='active';server.mode='foreign_created'
+        for callback in ('changeUserConfigState91','agentChangeUserConfigState91'):
+            reject(mode+':foreign_native:'+callback,callback,unavailable,strict=strict)
+        server.mode='ok'
+        sql('UPDATE users SET is_agent=0 WHERE userid=1001; UPDATE orders_list SET agent_bought=0 WHERE id=91')
+    def success(label,callback,id,status,actor=1001,admin_view=False,strict=True):
+        events,trace,delta=invoke(label,callback,actor=actor,id=id,strict=strict)
+        expected=[wait,wait]+([['getChat',{'chat_id':1001}]] if admin_view else [])
+        # Preserve the actual detail surface, not just the mutation result.
+        check(label,events[:-1]==expected and events[-1][0:2]==['edit',81] and
+              events[-1][-2:]==['HTML',actor] and delta==1 and server.user['status']==status)
+        buttons=[b for row in json.loads(events[-1][3])['inline_keyboard'] for b in row]
+        if admin_view:
+            check(label+':detail',any(b['callback_data']=='changeUserConfigState91' for b in buttons) and
+                  buttons[-1]['callback_data']=='managePanel')
+        else:
+            check(label+':detail',buttons[-1]['callback_data'] in ('changeOrdersPage1','changeAgentOrder1'))
+        check(label+':native_write',[(method,payload) for method,path,payload in trace if method=='PUT']==[('PUT',{'status':status})])
+        check(label+':journal',sql('SELECT provider_mutation_key FROM service_effects WHERE id=1').strip()==f'telegram:{id}:toggle')
+    success('customer_historical_prefix','legacy_changeUserConfigState091_suffix',501,'disabled')
+    reject('same_update_no_second_write','changeUserConfigState91',failed,id=501)
+    sql('UPDATE users SET is_agent=1 WHERE userid=1001; UPDATE orders_list SET agent_bought=1 WHERE id=91')
+    success('agent_reenable','agentChangeUserConfigState91',502,'active',strict=False)
+    success('owner_admin_detail','changeUserConfigState91',503,'disabled',actor=9001,admin_view=True)
+    # The historical agent callback also works for staff, but still opens
+    # customer details; preserve that distinct renderer choice.
+    success('owner_agent_callback','agentChangeUserConfigState91',504,'active',actor=9001)
+    # These historical regexes are deliberately unanchored and were two
+    # sequential checks, not mutually exclusive alternatives. A combined
+    # payload must keep the original ordering and once-only Native fence.
+    events,trace,delta=invoke('compound_historical_callback',
+        'agentChangeUserConfigState91_changeUserConfigState91',id=505)
+    check('compound_historical_callback',events[:2]==[wait,wait] and
+          events[2][0:2]==['edit',81] and events[3:]==failed and
+          delta==1 and server.user['status']=='disabled')
+    check('compound_native_write',[(method,payload) for method,path,payload in trace if method=='PUT']==[('PUT',{'status':'disabled'})])
+    server.mode='modify_lie'
+    events,trace,delta=invoke('unverified_native_write','changeUserConfigState91',id=506)
+    check('unverified_native_write',events==failed and delta==1 and server.user['status']=='disabled')
+    server.mode='ok'
+    reject('unverified_write_same_update_fenced','changeUserConfigState91',normal_denied,id=506)
+    reject('unverified_write_new_agent_update_fenced','agentChangeUserConfigState91',agent_denied,id=507)
+    return hashlib.sha256(json.dumps(transcript,sort_keys=True,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
+
+def main():
+    p=argparse.ArgumentParser();p.add_argument('--run-disposable',required=True,action='store_true');p.add_argument('--report',type=Path)
+    a=p.parse_args();checks=[]
+    with owned.owned_database(ROOT/'database/current-schema.sql') as (w,env), panel() as (server,url):
+        script=w/'current_subscription.php';script.write_text(PHP)
+        def sql(q):return owned.sql(w,env,q,DB)
+        def call(op,*,database=DB,**spec):
+            proc=subprocess.run(['php',str(script),str(ROOT),str(w/'mysql.sock'),database,json.dumps(dict(op=op,**spec))],capture_output=True,text=True,timeout=35)
+            assert proc.returncode==0,(proc.stdout,proc.stderr)
+            try:return json.loads(proc.stdout)
+            except ValueError:raise AssertionError(proc.stdout+'\n'+proc.stderr)
+        def check(label,value):
+            assert value,label
+            checks.append(label)
+        seed_subscription_fixture(sql,url)
         # Search scope, literal wildcard, precedence and no arbitrary result.
         for strict in (True,False):
             def search(mode,query,actor=1001):return call('search',mode=mode,input=query,actor=actor,strict=strict)['result']
@@ -168,7 +301,13 @@ def main():
         check('unknown_rotation_no_replay',call('link',order=91,rotate=True,id=401)['result']=='review' and server.write_count==2)
         check('unknown_rotation_new_click_fenced',call('link',order=91,rotate=True,id=402)['result']=='review' and server.write_count==2)
         check('unknown_rotation_read_only_refresh',call('link',order=91,rotate=False)['result']=='shown' and server.write_count==2)
-    report={'complete':True,'cases':len(checks),'checks':checks,'production_mutations':0,'external_requests':0}
+        # The second already-owned database keeps the previous link history
+        # intact. Its independent synthetic account uses the same loopback peer.
+        toggle_db=owned.NAMES[0]
+        toggle_sql=lambda q:owned.sql(w,env,q,toggle_db)
+        seed_subscription_fixture(toggle_sql,url)
+        toggle_digest=check_toggle_routes(toggle_sql,lambda **spec:call('toggle',database=toggle_db,**spec),server,check)
+    report={'complete':True,'cases':len(checks),'checks':checks,'toggle_transcript_sha256':toggle_digest,'production_mutations':0,'external_requests':0}
     if a.report:a.report.write_text(json.dumps(report))
     print(json.dumps(report))
 if __name__=='__main__':main()
