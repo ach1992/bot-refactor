@@ -1,6 +1,6 @@
 # Current source validation (PHP 8.5)
 
-The required GitHub Actions status is `php85-validation` in
+The project requires the GitHub Actions status `php85-validation` in
 [.github/workflows/ci.yml](../../.github/workflows/ci.yml). It validates
 the current source, not an installed bot. The executable check roster,
 required case names and invocation details are owned by
@@ -9,6 +9,16 @@ belong to the exact Actions run. Do not maintain duplicate historical test
 matrices or rerun previously validated unaffected behavior. Reused evidence must be explicitly linked and verified.
 
 ## Required gate
+
+The workflow reports source validation; it does not itself configure GitHub
+branch protection or authorize a merge. Platform enforcement is a separate
+repository setting. A PR run validates its exact source HEAD/tree. When
+the integration target advances and the resulting merge tree differs from
+that source tree, the source PASS is not proof of the combined tree.
+Reconcile the effective candidate and target through the existing
+independent-review and Owner integration gates. On main, prior PR evidence
+is reusable only for the matching original base and identical resulting
+tree; otherwise the actual main change receives ordinary validation.
 
 The workflow plans impact from the exact PR base/candidate or main push
 before/after commit, using Git rather than commit-message claims.
