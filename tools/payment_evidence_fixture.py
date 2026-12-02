@@ -75,7 +75,6 @@ case 'sms_unique':
  $db->rollback();
  break;
 case 'defer':$result=achbotPaymentEvidenceDefer($db,$id,$spec['token'],$spec['status']);break;
-case 'typed':$db->begin_transaction();$result=achbotPaymentEvidenceHasTypedReviewLocked($db,$pay);$db->rollback();break;
 case 'reserve':
  $n=achbotPaymentEvidenceSmsNormalize($spec['row'],$profile);
  $result=$n?achbotPaymentEvidenceReserve($db,$id,$n,$spec['mode']??'settle',null,

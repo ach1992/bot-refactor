@@ -8,18 +8,6 @@ require_once __DIR__ . '/../../messages/loader.php'; // ACHBOT_TEXT_CATALOG
 require_once __DIR__.'/PromotionRules.php';
 
 
-/** Definitive redemption uses the current locked audience.
- * The existing order-based audiences mean a stored order reference, not
- * the gateway's active-entitlement category. Keep that distinction. */
-function achbotDiscountAudienceAllowed(mysqli $db,array $discount,int $userId): bool {
-    require_once __DIR__.'/../Customers/Audience.php';
-    $mode=$discount['audience_type']?:'all';
-    if ($mode==='all') return true;
-    if ($mode==='user') return (int)$discount['audience_user_id']===$userId;
-    if (!in_array($mode,['buyers','non_buyers','agents','non_agents','has_active_order','no_active_order'],true)) return false;
-    return achbotAudienceMatches($db,$userId,achbotAudienceCategory($mode),time(),true);
-}
-
 /** The checkout view already holds the exact current plan row. */
 function achbotDiscountTargetAllowed(array $discount,array $plan): bool {
     $mode=$discount['target_type']?:'all';

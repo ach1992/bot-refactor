@@ -100,8 +100,8 @@ if ($action==='expire') {
 } elseif ($action==='hosted_attention') {
     $before=achbotPayUxHostedAttentionElapsed($connection,$id);
 } elseif ($action==='audience') {
-    $before=achbotPayUxAudienceAllowed($connection,
-        (string)($spec['provider']??'bank_transfer'),(int)($spec['actor']??1001));
+    $before=achbotPayUxAudienceAllowedInState($connection,
+        (string)($spec['provider']??'bank_transfer'),(int)($spec['actor']??1001),$botState);
 } elseif ($action==='manual_allowed') {
     $stmt=$connection->prepare('SELECT * FROM pays WHERE id=? LIMIT 1');
     $stmt->bind_param('i',$id);$stmt->execute();

@@ -841,13 +841,6 @@ function achbotPaymentEvidenceTypedCode(array $pay,array $a): ?string {
         (int)($d['actor']??0)===(int)$pay['user_id'] &&
         hash_equals((string)$a['evidence_code_sha256'],achbotPaymentEvidenceCodeDigest($code))?$code:null;
 }
-function achbotPaymentEvidenceHasTypedReviewLocked(mysqli $db,array $pay): bool {
-    require_once __DIR__.'/ReceiptMethods.php';
-    try {
-        $a=achbotProviderRow($db,'SELECT * FROM payment_attempts WHERE pay_row_id=?','i',[(int)$pay['id']]);
-        return $a && (achbotManualAdmittedEvidence($pay,$a)['kind']??null)==='typed';
-    } catch (Throwable $e) {return false;}
-}
 /** Reserve identity and original intent BEFORE any outbound mutation.
  * Optional guard is a SQL-only, current collision recheck owned by coordinator.
  */

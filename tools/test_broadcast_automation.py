@@ -40,7 +40,7 @@ try {
             achbotAutomationSaveDraftLocked($db,$actor,$primary,$id,achbotAutomationDraftRevision($job),$spec['config']);return true;
         }),
         'preview'=>achbotAutomationPreview($db,$actor,$primary,$id,$spec['config'],$now),
-        'confirm'=>achbotAutomationConfirm($db,$actor,$primary,$id,$spec['config'],$spec['token'],$now),
+        'confirm'=>locked($db,fn()=>achbotAutomationConfirmLocked($db,$actor,$primary,$id,$spec['config'],$spec['token'],$now)),
         'immediate'=>achbotBroadcastConfirmDraft($db,$actor,$primary,$id,$spec['token']),
         'slice'=>achbotAutomationSlice($db,$primary,$now),
         'state'=>locked($db,function() use($db,$actor,$primary,$id,$spec,$now) {
