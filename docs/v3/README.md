@@ -21,6 +21,4 @@ are pure functions or blindly change include/reentry semantics. Preserve
 real conversation content and callback/permission behavior; verify
 current support and Telegram rendering when touching it.
 
-The original extraction and V3 evidence are historical
-([Issue #8](https://github.com/ach1992/bot-refactor/issues/8), [prior source](https://github.com/ach1992/bot-refactor/blob/c43d671a1f50c582930d15db0c094bdf20ff4f19/docs/v3/README.md)).
 Current checks follow [CI validation](../post-v9/CI-VALIDATION.md).

@@ -189,8 +189,8 @@ python3 tools/test_wallet_first_manual.py --run-disposable
 ```
 
 Inspect the fixture's current CLI and prerequisites before using it.
-Keep additional tests focused on changed risk; do not repeatedly run old
-V0–V9/RC suites. A failed test is evidence, not automatically a source
+Keep additional tests focused on changed risk. Retired implementation
+suites are not current acceptance targets. A failed test is evidence, not automatically a source
 defect or a flaky result. Diagnose the specific case; only rerun when
 supported by actual evidence and retain the original outcome. Review and
 validation bind an exact source identity; docs-only deltas do not change

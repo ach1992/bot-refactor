@@ -8,9 +8,11 @@ same registered extension boundaries.
 
 [Latest published release](https://github.com/ach1992/bot-refactor/releases/latest) · [Releases](https://github.com/ach1992/bot-refactor/releases) · [Issues](https://github.com/ach1992/bot-refactor/issues)
 
-**This README describes Wallet-first source.** A published or installed older
-release has its own tag-matched documentation. Release publication is not
-installation or activation.
+**This README describes current Wallet-first source.** The official release
+line starts at [First Stable v0.10.0](https://github.com/ach1992/bot-refactor/releases/tag/v0.10.0).
+For an installed earlier stable version, use its exact tag-matched
+documentation. Release publication is not installation or activation. See
+the [product contract](docs/PROJECT-SPEC.md) for the support boundary.
 
 ## Requirements
 
@@ -64,6 +66,5 @@ commit, not a fixed historical inventory. Do not commit credentials, private
 configuration, customer records, logs or generated release files.
 
 Active release and installed-acceptance work lives in [GitHub Issues](https://github.com/ach1992/bot-refactor/issues).
-Use the [release history](https://github.com/ach1992/bot-refactor/releases) for
-published versions and the [pre-cleanup reviewed documentation](https://github.com/ach1992/bot-refactor/tree/c43d671a1f50c582930d15db0c094bdf20ff4f19/docs)
-for historical implementation evidence; these are not current setup instructions.
+Use [Releases](https://github.com/ach1992/bot-refactor/releases) for published
+versions and their matching source and checksums.
