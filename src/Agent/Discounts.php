@@ -67,18 +67,21 @@ if(preg_match('/^agentPercentDetails(\d+)/',$data,$match) && $agentDiscountAcces
     $userName = $info['name'];
     editText($message_id, str_replace("AGENT-NAME", $userName, \achbotMessage('legacy_messages.agent_discount_settings')), getAgentDiscounts($match[1]));
 }
-if(preg_match('/^addDiscount(Server|Plan)Agent(\d+)/',$data,$match) && $agentDiscountAccess){
+// Both initial and already-issued pagination callbacks use the same selection path.
+if((preg_match('/^addDiscount(Server|Plan)Agent(\d+)/',$data,$match) ||
+    preg_match('/^nextAgentDiscountPlan(?<agentId>\d+)_(?<offset>\d+)/',$data,$match)) && $agentDiscountAccess){
+    $agentId = $match['agentId'] ?? $match[2];
     $stmt = $connection->prepare("SELECT * FROM `users` WHERE `userid` = ?");
-    $stmt->bind_param('i',$match[2]);
+    $stmt->bind_param('i',$agentId);
     $stmt->execute();
     $info = $stmt->get_result()->fetch_assoc();
     $stmt->close();
     $userName = $info['name'];
-    
-    if($match[1] == "Plan"){
-        $offset = 0;
+
+    if(isset($match['offset']) || $match[1] == "Plan"){
+        $offset = $match['offset'] ?? 0;
         $limit = 20;
-        
+
         $condition = array_values(array_keys(json_decode($info['discount_percent'],true)['plans']??array()));
         $condition = count($condition) > 0? "WHERE `id` NOT IN (" . implode(",", $condition) . ")":"";
         $stmt = $connection->prepare("SELECT * FROM `server_plans` $condition LIMIT ? OFFSET ?");
@@ -86,7 +89,7 @@ if(preg_match('/^addDiscount(Server|Plan)Agent(\d+)/',$data,$match) && $agentDis
         $stmt->execute();
         $list = $stmt->get_result();
         $stmt->close();
-        
+
         if($list->num_rows > 0){
             $keys = array();
             while($row = $list->fetch_assoc()){
@@ -95,16 +98,17 @@ if(preg_match('/^addDiscount(Server|Plan)Agent(\d+)/',$data,$match) && $agentDis
                 $stmt->execute();
                 $catInfo = $stmt->get_result()->fetch_assoc();
                 $stmt->close();
-                
-                $keys[] = [['text'=>$row['title'] . " " . $catInfo['title'],'callback_data'=>"editAgentDiscountPlan" . $match[2] . "_" . $row['id']]];
+
+                $keys[] = [['text'=>$row['title'] . " " . $catInfo['title'],'callback_data'=>"editAgentDiscountPlan" . $agentId . "_" . $row['id']]];
             }
-            
-            if($list->num_rows >= $limit){
-                $keys[] = [['text'=>\achbotMessage('agent.discounts.agents_list.button.8f9628264c'),'callback_data'=>"nextAgentDiscountPlan" . $match[2] . "_" . ($offset + $limit)]];
-            }
-            $keys[] = [['text' => \achbotMessage('legacy_buttons.back_button'), 'callback_data' => "agentPercentDetails" . $match[2]]];
+
+            $navigation = [];
+            if ($offset != 0) $navigation[] = ['text'=>\achbotMessage('agent.discounts.agents_list.button.a38a46edb9'),'callback_data'=>"nextAgentDiscountPlan" . $agentId . "_" . ($offset - $limit)];
+            if ($list->num_rows >= $limit) $navigation[] = ['text'=>\achbotMessage('agent.discounts.agents_list.button.8f9628264c'),'callback_data'=>"nextAgentDiscountPlan" . $agentId . "_" . ($offset + $limit)];
+            if ($navigation) $keys[] = $navigation;
+            $keys[] = [['text' => \achbotMessage('legacy_buttons.back_button'), 'callback_data' => "agentPercentDetails" . $agentId]];
             $keys = json_encode(['inline_keyboard'=>$keys]);
-            
+
             editText($message_id,\achbotMessage('agent.discounts.agents_list.message.3c0d01e71b', ['userName' => $userName]),$keys);
         }else alert(\achbotMessage('agent.discounts.agents_list.alert.75b2cb38d6'));
     }else{
@@ -114,70 +118,19 @@ if(preg_match('/^addDiscount(Server|Plan)Agent(\d+)/',$data,$match) && $agentDis
         $stmt->execute();
         $list = $stmt->get_result();
         $stmt->close();
-        
+
         if($list->num_rows > 0){
             $keys = array();
             while($row = $list->fetch_assoc()){
-                $keys[] = [['text'=>$row['title'],'callback_data'=>"editAgentDiscountServer" . $match[2] . "_" . $row['id']]];
+                $keys[] = [['text'=>$row['title'],'callback_data'=>"editAgentDiscountServer" . $agentId . "_" . $row['id']]];
             }
-            
-            $keys[] = [['text' => \achbotMessage('legacy_buttons.back_button'), 'callback_data' => "agentPercentDetails" . $match[2]]];
+
+            $keys[] = [['text' => \achbotMessage('legacy_buttons.back_button'), 'callback_data' => "agentPercentDetails" . $agentId]];
             $keys = json_encode(['inline_keyboard'=>$keys]);
-            
+
             editText($message_id,\achbotMessage('agent.discounts.agents_list.message.3c0d01e71b', ['userName' => $userName]),$keys);
         }else alert(\achbotMessage('agent.discounts.agents_list.alert.75b2cb38d6'));
     }
-}
-if(preg_match('/^nextAgentDiscountPlan(?<agentId>\d+)_(?<offset>\d+)/',$data,$match) &&$agentDiscountAccess){
-    $stmt = $connection->prepare("SELECT * FROM `users` WHERE `userid` = ?");
-    $stmt->bind_param('i',$match['agentId']);
-    $stmt->execute();
-    $info = $stmt->get_result()->fetch_assoc();
-    $stmt->close();
-    $userName = $info['name'];
-    
-    $offset = $match['offset'];
-    $limit = 20;
-    
-    $condition = array_values(array_keys(json_decode($info['discount_percent'],true)['plans']??array()));
-    $condition = count($condition) > 0? "WHERE `id` NOT IN (" . implode(",", $condition) . ")":"";
-    $stmt = $connection->prepare("SELECT * FROM `server_plans` $condition LIMIT ? OFFSET ?");
-    $stmt->bind_param("ii", $limit, $offset);
-    $stmt->execute();
-    $list = $stmt->get_result();
-    $stmt->close();
-    
-    if($list->num_rows > 0){
-        $keys = array();
-        while($row = $list->fetch_assoc()){
-            $stmt = $connection->prepare("SELECT * FROM `server_categories` WHERE `id` = ?");
-            $stmt->bind_param("i", $row['catid']);
-            $stmt->execute();
-            $catInfo = $stmt->get_result()->fetch_assoc();
-            $stmt->close();
-            
-            $keys[] = [['text'=>$row['title'] . " " . $catInfo['title'],'callback_data'=>"editAgentDiscountPlan" . $match['agentId'] . "_" . $row['id']]];
-        }
-        
-        if($list->num_rows >= $limit && $offset == 0){
-            $keys[] = [['text'=>\achbotMessage('agent.discounts.agents_list.button.8f9628264c'),'callback_data'=>"nextAgentDiscountPlan" . $match['agentId'] . "_" . ($offset + $limit)]];
-        }
-        elseif($list->num_rows >= $limit && $offset != 0){
-            $keys[] = [
-                ['text'=>\achbotMessage('agent.discounts.agents_list.button.a38a46edb9'),'callback_data'=>"nextAgentDiscountPlan" . $match['agentId'] . "_" . ($offset - $limit)],
-                ['text'=>\achbotMessage('agent.discounts.agents_list.button.8f9628264c'),'callback_data'=>"nextAgentDiscountPlan" . $match['agentId'] . "_" . ($offset + $limit)]
-                ];
-        }
-        elseif($offset != 0){
-            $keys[] = [
-                ['text'=>\achbotMessage('agent.discounts.agents_list.button.a38a46edb9'),'callback_data'=>"nextAgentDiscountPlan" . $match['agentId'] . "_" . ($offset - $limit)]
-                ];
-        }
-        $keys[] = [['text' => \achbotMessage('legacy_buttons.back_button'), 'callback_data' => "agentPercentDetails" . $match['agentId']]];
-        $keys = json_encode(['inline_keyboard'=>$keys]);
-        
-        editText($message_id,\achbotMessage('agent.discounts.agents_list.message.3c0d01e71b', ['userName' => $userName]),$keys);
-    }else alert(\achbotMessage('agent.discounts.agents_list.alert.75b2cb38d6'));
 }
 if(preg_match('/^removePercentOfAgent(?<type>Server|Plan)(?<agentId>[1-9][0-9]*)_(?<serverId>[1-9][0-9]*)$/D',(string)$data,$match) && $agentDiscountAccess &&
     \AchBot\Telegram\Conversation\source($update??null,(int)$from_id,true)){

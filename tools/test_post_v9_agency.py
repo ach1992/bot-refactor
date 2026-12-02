@@ -96,6 +96,62 @@ def main():
             code='$c=new mysqli("localhost","root","",$argv[1],0,$argv[2]);$c->query($argv[3]);'
             subprocess.run(['php','-r',code,DB,str(w/'mysql.sock'),ddl],check=True,capture_output=True,timeout=10)
         sql("INSERT INTO users(userid,name,username,refcode,wallet,date,isAdmin,first_start) VALUES(1003,'Other','other','0',0,'1700000000',0,'sent')")
+        # Initial selection and historical pagination callbacks share the same
+        # catalog, exclusions, original navigation payloads and read-only state.
+        labels=json.loads(subprocess.check_output(['php','-r',
+            'require '+json.dumps(str(ROOT/'messages/loader.php'))+';echo json_encode(['
+            'achbotMessage("agent.discounts.agents_list.message.3c0d01e71b",["userName"=>"Fixture"]),'
+            'achbotMessage("agent.discounts.agents_list.button.a38a46edb9"),'
+            'achbotMessage("agent.discounts.agents_list.button.8f9628264c"),'
+            'achbotMessage("legacy_buttons.back_button"),'
+            'achbotMessage("agent.discounts.agents_list.alert.75b2cb38d6")]);'],text=True))
+        body,previous,next_page,back,empty=labels
+        sql("INSERT INTO server_categories(id,title,active) VALUES (1,'Category',1);"
+            "INSERT INTO server_info(id,title,ucount,remark,flag) VALUES (1,'Server One','0','',''),(2,'Server Two','0','','');"
+            "INSERT INTO server_plans(id,catid,server_id,title,days,volume,price,descr,active,date) VALUES "+
+            ','.join(f"({i},1,1,'Plan {i}',30,2,100,'fixture',{i%2},'fixture')" for i in range(1,46)))
+        sql("""UPDATE users SET is_agent=1,discount_percent='{"normal":"12","plans":{"2":"5","4":"6"},"servers":{"1":"8"}}' WHERE userid=1001""")
+        def discount_state():
+            return sql("SELECT userid,is_agent,step,discount_percent,wallet FROM users ORDER BY userid")
+        original=discount_state()
+        eligible=[i for i in range(1,46) if i not in (2,4)]
+        def key(text,callback):
+            return {'text':text,'callback_data':callback}
+        def edit(rows):
+            # Match the original PHP JSON serialization and Telegram argument bytes.
+            keyboard=json.dumps({'inline_keyboard':rows},ensure_ascii=True,separators=(',',':')).replace('/','\\/')
+            return [['editText',[77,body,keyboard]]]
+        def plan_page(offset,agent='1001'):
+            page=eligible[offset:offset+20]
+            if not page:return [['alert',empty]]
+            rows=[[key(f'Plan {i} Category',f'editAgentDiscountPlan{agent}_{i}')] for i in page]
+            nav=[]
+            if offset:nav.append(key(previous,f'nextAgentDiscountPlan{agent}_{offset-20}'))
+            if len(page)==20:nav.append(key(next_page,f'nextAgentDiscountPlan{agent}_{offset+20}'))
+            if nav:rows.append(nav)
+            rows.append([key(back,f'agentPercentDetails{agent}')])
+            return edit(rows)
+        for data,offset,agent in (
+            ('addDiscountPlanAgent1001',0,'1001'),
+            ('nextAgentDiscountPlan1001_0',0,'1001'),
+            ('nextAgentDiscountPlan1001_20',20,'1001'),
+            ('nextAgentDiscountPlan1001_40',40,'1001'),
+            ('nextAgentDiscountPlan1001_60',60,'1001'),
+            ('nextAgentDiscountPlan1001_1',1,'1001'),
+            ('nextAgentDiscountPlan01001_020',20,'01001'),
+            ('addDiscountPlanAgent01001',0,'01001'),
+        ):
+            events,_=run(9001,data,route='discount')
+            check('discount_selection:'+data,events==plan_page(offset,agent))
+        events,_=run(9002,'addDiscountServerAgent1001',route='discount',strict=False)
+        check('discount_server_selection',events==edit([[key('Server Two','editAgentDiscountServer1001_2')],
+            [key(back,'agentPercentDetails1001')]]))
+        for data in ('addDiscountPlanAgent1001','nextAgentDiscountPlan1001_20','addDiscountServerAgent1001'):
+            events,_=run(1003,data,route='discount')
+            check('discount_selection_denied:'+data,not any(e[0]=='editText' for e in events))
+        check('discount_selection_read_only',discount_state()==original)
+        sql("DELETE FROM server_plans;DELETE FROM server_info;DELETE FROM server_categories;"
+            "UPDATE users SET is_agent=0,discount_percent=NULL WHERE userid=1001")
         for strict in (True,False):
             tag='strict' if strict else 'off'
             reset()
