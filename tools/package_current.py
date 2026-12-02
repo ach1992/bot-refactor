@@ -23,6 +23,10 @@ ROOT_FILES = frozenset({
     "baseInfo.example.php", "bot.php", "config.php", "health.php", "index.php"
 })
 RUNTIME_DIRS = ("src/", "pay/", "phpqrcode/", "settings/", "messages/")
+NOTICE_FILES = frozenset({
+    "LICENSE", "THIRD-PARTY-NOTICES.md", "LICENSES/WizWiz-MIT.txt",
+    "LICENSES/LGPL-3.0.txt", "LICENSES/GPL-3.0.txt",
+})
 
 
 def git(*arguments: str) -> bytes:
@@ -48,8 +52,8 @@ def identity() -> tuple[str, str, tuple[int, int, int, int, int, int]]:
     return head, tree, stamp
 
 
-def member_blobs() -> dict[str, str]:
-    """Read current runtime paths and immutable blob IDs in a single Git query."""
+def member_blobs(*, include_notices: bool = False) -> dict[str, str]:
+    """Read runtime PHP and, when requested, distribution notices from Git."""
     entries = git("ls-tree", "-rz", "--full-tree", "HEAD").split(b"\0")
     names = {}
     for entry in entries:
@@ -60,7 +64,8 @@ def member_blobs() -> dict[str, str]:
         if name.startswith(b"/") or b"\\" in name or b".." in name.split(b"/"):
             raise RuntimeError("Unsafe committed path")
         path = name.decode("utf-8")
-        if path in ROOT_FILES or (path.endswith(".php") and path.startswith(RUNTIME_DIRS)):
+        if (path in ROOT_FILES or (path.endswith(".php") and path.startswith(RUNTIME_DIRS))
+                or (include_notices and path in NOTICE_FILES)):
             if mode != b"100644" and mode != b"100755" or kind != b"blob":
                 raise RuntimeError("Runtime member is not a regular Git blob: " + path)
             if path == "baseInfo.php":
@@ -68,6 +73,8 @@ def member_blobs() -> dict[str, str]:
             names[path] = blob.decode("ascii")
     if not ROOT_FILES.issubset(names):
         raise RuntimeError("Missing core Stable PHP entrypoint")
+    if include_notices and not NOTICE_FILES.issubset(names):
+        raise RuntimeError("Missing distribution license or copyright notice")
     if not any(n.startswith("messages/") for n in names):
         raise RuntimeError("Missing Stable user/admin language catalog")
     if not any(n.startswith("src/") for n in names):
@@ -80,7 +87,13 @@ def member_blobs() -> dict[str, str]:
 
 
 def members() -> list[str]:
+    """Executable runtime inventory, used by functional fixtures and PHP lint."""
     return list(member_blobs())
+
+
+def package_members() -> list[str]:
+    """Complete archive inventory, including non-executable license notices."""
+    return list(member_blobs(include_notices=True))
 
 
 def build() -> tuple[bytes, dict]:
@@ -89,7 +102,7 @@ def build() -> tuple[bytes, dict]:
     binary = io.BytesIO()
     with zipfile.ZipFile(binary, "w", compression=zipfile.ZIP_DEFLATED,
                          compresslevel=9) as archive:
-        for name, actual in member_blobs().items():
+        for name, actual in member_blobs(include_notices=True).items():
             data = (ROOT / name).read_bytes()
             obj = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
             if obj != actual:
@@ -151,7 +164,7 @@ def main() -> None:
     show = cmd.add_parser("inventory")
     args = parser.parse_args()
     if args.action == "inventory":
-        print(json.dumps({"files": members()}, ensure_ascii=False))
+        print(json.dumps({"files": package_members()}, ensure_ascii=False))
     elif args.action == "create":
         output = args.output.resolve()
         manifest = Path(str(output) + ".manifest.json")

@@ -368,9 +368,17 @@ python3 tools/package_current.py verify \
 (cd /private/release && sha256sum achbot-runtime.zip achbot-runtime.zip.manifest.json > SHA256SUMS)
 ```
 
-The ZIP and manifest must match that commit/tree and every tracked runtime
-member. Verify the archive and checksums before release; do not rename or
-reuse another candidate's manifest as proof. Use [fresh installation](FRESH-INSTALL.md) and [installed-runtime
+The ZIP and manifest must match that commit/tree, every tracked executable
+runtime member and the distribution license notices. The PHP-only inventory
+remains separate from the complete ZIP inventory; license-notice-only edits
+require an exact package but no functional test or PHP/MariaDB setup.
+The preferred PHP QR Code source and merge tool are included in the matching
+repository source, not the served runtime. The planner regression proof
+rebuilds that library and checks byte-for-byte identity. When publishing
+a release, accompany the runtime ZIP with access to its exact corresponding
+source archive (including build scripts and component source), excluding
+private configuration and customer data. Verify the archive and checksums
+before release; do not rename or reuse another candidate's manifest as proof. Use [fresh installation](FRESH-INSTALL.md) and [installed-runtime
 diagnostics](INSTALL-DIAGNOSTICS.md) for the selected release's matching
 schema and source. Source test results never authorize a real financial,
 Native, Telegram, Cron, migration or deployment effect. Maintain distinct

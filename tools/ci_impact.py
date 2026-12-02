@@ -16,6 +16,8 @@ import re
 import subprocess
 import tokenize
 
+from package_current import NOTICE_FILES
+
 ROOT = Path(__file__).resolve().parents[1]
 
 # One semantic service family with independently executable scenario units.
@@ -260,7 +262,7 @@ def matches(path, patterns):
 
 
 def docs_only(path):
-    return (path in {"README.md", "AGENTS.md", "messages/README.md"}
+    return (path in {"README.md", "AGENTS.md", "messages/README.md", "third_party/phpqrcode/README.md"}
             or path.startswith("docs/") and path.endswith(".md"))
 
 
@@ -469,6 +471,16 @@ def make_plan(*, roster, native, runtime, changed, sources, full=False, base=Non
         reason = "explicit_full" if full else "base_unavailable"
     else:
         for status, path in changed:
+            if path in NOTICE_FILES:
+                package = True
+                continue
+            if (path == "third_party/phpqrcode/VERSION" or
+                    matches(path, ("third_party/phpqrcode/lib/full/*.php",
+                                   "third_party/phpqrcode/tools/*.php"))):
+                # The current planner proof also rebuilds the QR library from
+                # preferred source. Its editable inputs are not runtime files.
+                selected.add("ci_impact")
+                continue
             if docs_only(path):
                 continue
             if path in inert:

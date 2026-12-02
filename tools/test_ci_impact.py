@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Positive and negative controls for the current change-impact planner."""
 import copy
+import io
 import json
+import shutil
+import zipfile
 from pathlib import Path
 import subprocess
 import tempfile
@@ -29,6 +32,39 @@ class ImpactTests(unittest.TestCase):
     def plan(self, *changes, full=False):
         return ci_impact.make_plan(roster=self.roster, native=self.native,
             runtime=self.runtime, changed=list(changes), sources=self.sources, full=full, dependencies=self.dependencies)
+
+    def test_license_distribution_and_corresponding_source(self):
+        runtime = set(self.runtime)
+        notices = set(package_current.NOTICE_FILES)
+        self.assertTrue(runtime.isdisjoint(notices))
+        self.assertTrue(all(path.endswith(".php") for path in runtime))
+        self.assertEqual(set(package_current.package_members()), runtime | notices)
+        zipped, metadata = package_current.build()
+        self.assertEqual(set(metadata["files"]), runtime | notices)
+        with zipfile.ZipFile(io.BytesIO(zipped)) as archive:
+            self.assertEqual(set(archive.namelist()), runtime | notices)
+            for path in notices:
+                self.assertEqual(archive.read(path), (ROOT / path).read_bytes())
+        for path in notices:
+            plan = self.plan(("M", path))
+            self.assertEqual(plan["selected"], [])
+            self.assertEqual(plan["lint_files"], [])
+            self.assertTrue(plan["package"])
+            self.assertFalse(plan["requires_php"] or plan["requires_mariadb"])
+        for path in ("third_party/phpqrcode/VERSION",
+                     "third_party/phpqrcode/lib/full/qrimage.php",
+                     "third_party/phpqrcode/tools/merge.php"):
+            plan = self.plan(("M", path))
+            self.assertEqual(plan["selected"], ["ci_impact"])
+            self.assertFalse(plan["package"] or plan["requires_mariadb"])
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "source"
+            shutil.copytree(ROOT / "third_party/phpqrcode", source)
+            (source / "lib/merged").mkdir()
+            subprocess.run(["php", str(source / "tools/merge.php")], check=True,
+                           capture_output=True)
+            self.assertEqual((source / "lib/merged/phpqrcode.php").read_bytes(),
+                             (ROOT / "phpqrcode/phpqrcode.php").read_bytes())
 
     def test_service_section_ownership(self):
         variants=ci_impact.SERVICE_VARIANTS
