@@ -41,7 +41,14 @@ if (!empty($spec['agent_report'])) {
     }
 }
 function getAgentKeys(){return '{}';}
-function getAgentDiscounts($id){return '{}';}
+if (isset($spec['discount_presentation'])) {
+    require_once $root.'/src/Finance/AgentDiscounts.php';
+    $botState['agencyPlanDiscount']=$spec['discount_presentation'];
+    echo json_encode(['events'=>[['discountKeys',getAgentDiscounts($spec['target'])]]],JSON_THROW_ON_ERROR);
+    return;
+} else {
+    function getAgentDiscounts($id){return '{}';}
+}
 function getAgentsList(){return '{}';}
 function getRejectedAgentList(){return '{}';}
 function getUserInfoKeys($id){return ['inline_keyboard'=>[]];}
@@ -73,6 +80,7 @@ echo json_encode(['events'=>$events],JSON_THROW_ON_ERROR);
 '''
 def main():
     p=argparse.ArgumentParser();p.add_argument('--run-disposable',action='store_true',required=True);p.add_argument('--report',type=Path)
+    p.add_argument('--focused-discount-report',action='store_true')
     a=p.parse_args();checks=[]
     with owned.owned_database(databases=(DB,)) as (w,env):
         script=w/'agency.php';script.write_text(PHP)
@@ -162,6 +170,61 @@ def main():
             events,_=run(1003,data,route='discount')
             check('discount_selection_denied:'+data,not any(e[0]=='editText' for e in events))
         check('discount_selection_read_only',discount_state()==original)
+        # Real discount presentation, distinct from strict financial resolution.
+        # Preserve configured/raw values, order, missing-target filtering,
+        # the historical missing-category fallback and original callback IDs.
+        label_remove,label_normal,label_plan,label_server=json.loads(subprocess.check_output(
+            ['php','-r','require '+json.dumps(str(ROOT/'messages/loader.php'))+';echo json_encode(['
+             'achbotMessage("payment.agent_discounts.get_agent_discounts.button.2b2966a54e"),'
+             'achbotMessage("payment.agent_discounts.get_agent_discounts.button.526e310df4"),'
+             'achbotMessage("payment.agent_discounts.get_agent_discounts.button.d15a8dbd6d"),'
+             'achbotMessage("payment.agent_discounts.get_agent_discounts.button.82aaebb083")]);'],text=True))
+        sql("INSERT INTO server_plans(id,catid,server_id,title,days,volume,price,descr,active,date) "
+            "VALUES (46,9999,1,'Missing category',30,2,100,'fixture',0,'fixture')")
+        def discount_row(kind,id,value,title,agent):
+            return [key(label_remove,f'removePercentOfAgent{kind}{agent}_{id}'),
+                key(value+'%',f'editAgentDiscount{kind}{agent}_{id}'),key(title,'wizwizch')]
+        def keyboard(agent,normal,kind,rows):
+            return [[key(' ','wizwizch'),key(normal+'%',f'editAgentDiscountNormal{agent}_0'),
+                key(label_normal,'wizwizch')],*rows,
+                [key(label_plan if kind=='Plan' else label_server,f'addDiscount{kind}Agent{agent}')],
+                [key(back,'agentsList')]]
+        def presentation_state():
+            return [discount_state(),sql('SELECT * FROM server_plans ORDER BY id'),
+                    sql('SELECT * FROM server_info ORDER BY id'),sql('SELECT * FROM server_categories ORDER BY id')]
+        focused={}
+        def wire_rows(rows):
+            return json.dumps({'inline_keyboard':rows},ensure_ascii=True,separators=(',',':')).replace('/','\\/')
+        def presentation_case(name,mode,target,raw,expected,strict=True):
+            sql("UPDATE users SET discount_percent="+
+                ("NULL" if raw is None else "'"+raw+"'")+" WHERE userid=1001")
+            before=presentation_state()
+            result,_=run(9001,route='discount',discount_presentation=mode,target=target,strict=strict)
+            check('discount_presentation:'+name,result==[['discountKeys',wire_rows(expected)]] and presentation_state()==before)
+            focused[name]={'mode':mode,'target':target,'configured':raw,'wire':result,'read_only':True}
+        raw='{"normal":"raw-normal","plans":{"04":"raw","2":-5,"9999":9,"46":null,"1":false,"3":2.5},"servers":{"2":"raw-server","9999":4,"1":0}}'
+        presentation_case('plans_with_raw_and_missing_targets','on','01001',raw,keyboard('01001','raw-normal','Plan',[
+            discount_row('Plan','04','raw','Plan 4 Category','01001'),
+            discount_row('Plan','2','-5','Plan 2 Category','01001'),
+            discount_row('Plan','46','','Missing category ','01001'),
+            discount_row('Plan','1','','Plan 1 Category','01001'),
+            discount_row('Plan','3','2.5','Plan 3 Category','01001')]))
+        presentation_case('servers_with_raw_and_missing_targets','off','1001',raw,keyboard('1001','raw-normal','Server',[
+            discount_row('Server','2','raw-server','Server Two','1001'),
+            discount_row('Server','1','0','Server One','1001')]),strict=False)
+        for mode,kind in [('on','Plan'),('off','Server')]:
+            for name,configured in [('null',None),('invalid','not-json'),('scalar','false'),('wrong_scope','{"plans":"bad","servers":4}')]:
+                presentation_case(kind+'_'+name,mode,'1001',configured,keyboard('1001','0',kind,[]))
+            presentation_case(kind+'_nonagent',mode,'1003',raw,[])
+            presentation_case(kind+'_absent',mode,'9999',raw,[])
+        sql("DELETE FROM server_plans WHERE id=46")
+        sql("""UPDATE users SET discount_percent='{"normal":"12","plans":{"2":"5","4":"6"},"servers":{"1":"8"}}' WHERE userid=1001""")
+        check('discount_presentation_restored_fixture',discount_state()==original)
+        if a.focused_discount_report:
+            print(json.dumps({'complete':True,'focused':focused,'external_requests':0,'production_effects':0},
+                ensure_ascii=False,separators=(',',':')))
+            return
+
         # The report periods are cumulative, not disjoint buckets. Keep the
         # original date predicates, agent_bought filter, inactive-order behavior,
         # signed amounts, exact catalog labels, Telegram wire and read-only state.

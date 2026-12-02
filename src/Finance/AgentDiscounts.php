@@ -25,39 +25,33 @@ function getAgentDiscounts($agentId){
     ['text'=>$normal . "%",'callback_data'=>"editAgentDiscountNormal" . $agentId . "_0"],
     ['text'=>\achbotMessage('payment.agent_discounts.get_agent_discounts.button.526e310df4'),'callback_data'=>"wizwizch"]];
     
-    if($botState['agencyPlanDiscount']=="on"){
-        foreach((is_array($discounts['plans']??null)?$discounts['plans']:[]) as $planId=>$discount){
-            $stmt = $connection->prepare("SELECT * FROM `server_plans` WHERE `id` = ?");
-            $stmt->bind_param('i', $planId);
+    $planMode=$botState['agencyPlanDiscount']=="on";
+    $scope=$planMode?'plans':'servers';
+    $kind=$planMode?'Plan':'Server';
+    foreach ((is_array($discounts[$scope]??null)?$discounts[$scope]:[]) as $targetId=>$discount) {
+        $stmt=$connection->prepare($planMode
+            ? "SELECT * FROM `server_plans` WHERE `id` = ?"
+            : "SELECT * FROM `server_info` WHERE `id` = ?");
+        $stmt->bind_param('i',$targetId);
+        $stmt->execute();
+        $info=$stmt->get_result()->fetch_assoc();
+        $stmt->close();
+        if (!$info) continue;
+
+        $title=$info['title'];
+        if ($planMode) {
+            $stmt=$connection->prepare("SELECT * FROM `server_categories` WHERE `id` = ?");
+            $stmt->bind_param("i",$info['catid']);
             $stmt->execute();
-            $info = $stmt->get_result()->fetch_assoc();
+            $catInfo=$stmt->get_result()->fetch_assoc();
             $stmt->close();
-            if (!$info) continue;
-            
-            $stmt = $connection->prepare("SELECT * FROM `server_categories` WHERE `id` = ?");
-            $stmt->bind_param("i", $info['catid']);
-            $stmt->execute();
-            $catInfo = $stmt->get_result()->fetch_assoc();
-            $stmt->close();
-            if (!$info) continue;
-            
-            $keys[] = [['text'=>\achbotMessage('payment.agent_discounts.get_agent_discounts.button.2b2966a54e'),'callback_data'=>"removePercentOfAgentPlan" . $agentId . "_" . $planId],
-            ['text'=>$discount . "%",'callback_data'=>"editAgentDiscountPlan" . $agentId . "_" . $planId],
-            ['text'=>$info['title'] . " " . ($catInfo['title']??''),'callback_data'=>"wizwizch"]];
+            $title .= " " . ($catInfo['title']??'');
         }
-    }else{
-        foreach((is_array($discounts['servers']??null)?$discounts['servers']:[]) as $serverId=>$discount){
-            $stmt = $connection->prepare("SELECT * FROM `server_info` WHERE `id` = ?");
-            $stmt->bind_param('i', $serverId);
-            $stmt->execute();
-            $info = $stmt->get_result()->fetch_assoc();
-            $stmt->close();
-            if (!$info) continue;
-            
-            $keys[] = [['text'=>\achbotMessage('payment.agent_discounts.get_agent_discounts.button.2b2966a54e'),'callback_data'=>"removePercentOfAgentServer" . $agentId . "_" . $serverId],
-            ['text'=>$discount . "%",'callback_data'=>"editAgentDiscountServer" . $agentId . "_" . $serverId],
-            ['text'=>$info['title'],'callback_data'=>"wizwizch"]];            
-        }                
+        // Display the configured value as before; financial resolution has
+        // its own strict owner and is not a presentation concern.
+        $keys[] = [['text'=>\achbotMessage('payment.agent_discounts.get_agent_discounts.button.2b2966a54e'),'callback_data'=>"removePercentOfAgent" . $kind . $agentId . "_" . $targetId],
+        ['text'=>$discount . "%",'callback_data'=>"editAgentDiscount" . $kind . $agentId . "_" . $targetId],
+        ['text'=>$title,'callback_data'=>"wizwizch"]];
     }
     if($botState['agencyPlanDiscount']=="on")$keys[] = [['text' => \achbotMessage('payment.agent_discounts.get_agent_discounts.button.d15a8dbd6d'), 'callback_data' => "addDiscountPlanAgent" . $agentId]];
     else $keys[] = [['text' => \achbotMessage('payment.agent_discounts.get_agent_discounts.button.82aaebb083'), 'callback_data' => "addDiscountServerAgent" . $agentId]];

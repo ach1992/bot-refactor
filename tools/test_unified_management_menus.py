@@ -241,20 +241,151 @@ yes(achbotHandleProviderAdmin()===true,'forged sender rejected');
 yes($connection->query('SELECT step FROM users WHERE userid=9001')->fetch_row()[0]==='pg:groups:plan:42',
     'forged cancel makes no write');
 yes($connection->query('SHOW CREATE TABLE server_info')->fetch_row()[1]===$before,'no schema mutation by menus or cancellation');
+// Exercise the actual common locked read and both terminal operations.
+// Cancellation intentionally accepts expired or changed-entity warnings.
+function checkDeleteIntentParity(mysqli $db): array {
+    $reports=[];
+    $db->query("UPDATE users SET step='none',temp=NULL,isAdmin=1 WHERE userid=9002");
+    $db->query("INSERT INTO setting(type,value) VALUES ('ADMIN_ROLE_9002','manager')");
+    $actor=9002;$owner=9001;$key='ACHBOT_ADMIN_DELETE_INTENT:'.$actor;
+    $nonce='0123456789abcdef';
+    $stableState=static function() use($db) {
+        $out=[];
+        foreach (['users','server_info','server_config','server_plans'] as $table)
+            $out[$table]=$db->query("SELECT * FROM $table ORDER BY id")->fetch_all(MYSQLI_ASSOC);
+        return $out;
+    };
+    $read=static function() use($db,$key) {
+        $q=$db->prepare('SELECT value FROM setting WHERE type=? ORDER BY id');
+        $q->bind_param('s',$key);$q->execute();
+        $rows=array_column($q->get_result()->fetch_all(MYSQLI_ASSOC),'value');$q->close();
+        return $rows;
+    };
+    $normalize=static function(array $rows,int $issued,string $label): array {
+        return array_map(static function($raw) use($issued,$label) {
+            // Only the fixture-generated clock is normalized after the exact
+            // persisted bytes have already been compared.
+            return str_replace(['"issued":'.$issued.',','"issued":"'.$issued.'",'],
+                ['"issued":"'.$label.'",','"issued":"'.$label.'-string",'],$raw);
+        },$rows);
+    };
+    foreach ([true,false] as $strict) {
+        mysqli_report($strict?MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT:MYSQLI_REPORT_OFF);
+        foreach (['server'=>2,'plan'=>42] as $kind=>$id) {
+            $digest=achbotAdminIntentEntityDigest($db,$kind,$id,false);
+            yes(is_string($digest)&&strlen($digest)===64,'fixture_existing_entity_digest');
+            foreach (['consume','cancel'] as $action) {
+                $fn=$action==='consume'?'achbotAdminIntentConsumeLocked':'achbotAdminIntentCancelLocked';
+                $cases=[
+                    'valid','expired','future','bad_issued','changed_digest','missing_entity',
+                    'wrong_version','wrong_actor','wrong_kind','wrong_id','wrong_nonce',
+                    'wrong_message','old_source','missing_source','invalid_json','absent_row',
+                    'duplicate_row','wrong_frame','foreign_sender','group_chat','other_editor',
+                    'revoked_role','write_failure','caller_rollback',
+                ];
+                foreach ($cases as $case) {
+                    $db->query("DELETE FROM setting WHERE type='$key'");
+                    $db->query("UPDATE users SET step='none',temp=NULL WHERE userid=$actor");
+                    $db->query("UPDATE setting SET value='manager' WHERE type='ADMIN_ROLE_9002'");
+                    $target=$case==='missing_entity'?9999:$id;
+                    $issued=time()+match($case){'expired'=>-1200,'future'=>1200,default=>-30};
+                    $timeLabel=match($case){'expired'=>'expired','future'=>'future',default=>'valid'};
+                    $intent=['version'=>1,'actor'=>$actor,'kind'=>$kind,'id'=>$target,
+                        'nonce'=>$nonce,'message'=>77,'source'=>100,'issued'=>$issued,'digest'=>$digest];
+                    $data='fixtureDelete'.$kind;$update=(object)['update_id'=>101,
+                        'callback_query'=>(object)['data'=>$data,'from'=>(object)['id'=>$actor],
+                            'message'=>(object)['message_id'=>77,'chat'=>(object)['id'=>$actor,'type'=>'private']]]];
+                    $expected=null;
+                    switch ($case) {
+                        case 'wrong_version':$intent['version']=2;break;
+                        case 'wrong_actor':$intent['actor']=9001;break;
+                        case 'wrong_kind':$intent['kind']=$kind==='plan'?'server':'plan';break;
+                        case 'wrong_id':$intent['id']=$target+1;break;
+                        case 'wrong_nonce':$intent['nonce']='1111111111111111';break;
+                        case 'wrong_message':$intent['message']=78;break;
+                        case 'old_source':$intent['source']=101;break;
+                        case 'missing_source':unset($intent['source']);break;
+                        case 'bad_issued':$intent['issued']=(string)$issued;break;
+                        case 'changed_digest':$intent['digest']=str_repeat('0',64);break;
+                        case 'wrong_frame':$update->callback_query->data='different';break;
+                        case 'foreign_sender':$update->callback_query->from->id=9001;break;
+                        case 'group_chat':$update->callback_query->message->chat->type='group';break;
+                        case 'other_editor':$db->query("UPDATE users SET step='other' WHERE userid=$actor");break;
+                        case 'revoked_role':$db->query("UPDATE setting SET value='operator' WHERE type='ADMIN_ROLE_9002'");break;
+                    }
+                    if (in_array($case,['wrong_frame','foreign_sender','group_chat'],true))
+                        $expected='management_private_required';
+                    elseif ($case==='other_editor') $expected='management_other_flow';
+                    elseif ($case==='revoked_role') $expected='management_admin_required';
+                    elseif ($case==='write_failure') $expected=$strict?'fixture intent write failure':'management_storage';
+                    elseif (!in_array($case,['valid','caller_rollback','expired','future','bad_issued','changed_digest','missing_entity'],true) ||
+                            ($action==='consume' && in_array($case,['expired','future','bad_issued','changed_digest','missing_entity'],true)))
+                        $expected='management_stale';
+                    $raw=$case==='invalid_json'?'not-json':json_encode($intent,JSON_THROW_ON_ERROR);
+                    if ($case!=='absent_row') {
+                        $q=$db->prepare('INSERT INTO setting(type,value) VALUES (?,?)');
+                        $q->bind_param('ss',$key,$raw);$q->execute();
+                        if ($case==='duplicate_row') $q->execute();
+                        $q->close();
+                    }
+                    if ($case==='write_failure')
+                        $db->query("CREATE TRIGGER fixture_intent_fail BEFORE UPDATE ON setting FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture intent write failure'");
+                    $before=$read();$state=$stableState();$error=null;$errorClass=null;$inside=null;$replay=null;
+                    try {
+                        $db->begin_transaction();
+                        try {
+                            $fn($db,$actor,$owner,$kind,$target,$nonce,$update,$data);
+                            $inside=$read();
+                            yes($inside===['{}'],'intent_consumed_inside_caller_transaction');
+                            if ($case==='caller_rollback') $db->rollback(); else $db->commit();
+                        } catch (Throwable $e) {
+                            $error=$e->getMessage();$errorClass=get_class($e);$db->rollback();
+                        }
+                        yes($error===$expected,'intent_expected_'.$kind.'_'.$action.'_'.$case.':'.(string)$error);
+                        $after=$read();
+                        yes($after===($expected!==null||$case==='caller_rollback'?$before:['{}']),
+                            'intent_exact_persisted_state_'.$kind.'_'.$action.'_'.$case);
+                        yes($stableState()===$state,'intent_does_not_mutate_entities_or_actors');
+                        if ($expected===null && $case!=='caller_rollback') {
+                            $db->begin_transaction();
+                            try {$fn($db,$actor,$owner,$kind,$target,$nonce,$update,$data);}
+                            catch(Throwable $e) {$replay=$e->getMessage();}
+                            finally {$db->rollback();}
+                            yes($replay==='management_stale' && $read()===['{}'],'intent_replay_rejected');
+                        }
+                        $name=($strict?'strict':'off').':'.$kind.':'.$action.':'.$case;
+                        $reports[$name]=['before'=>$normalize($before,$issued,$timeLabel),
+                            'inside'=>$inside,'after'=>$after===$before?'same_as_before':$normalize($after,$issued,$timeLabel),
+                            'error'=>$error,'error_class'=>$errorClass,'replay'=>$replay,
+                            'actor_and_entities_unchanged'=>true];
+                    } finally {
+                        if ($case==='write_failure') $db->query('DROP TRIGGER fixture_intent_fail');
+                    }
+                }
+            }
+        }
+    }
+    mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
+    $db->query("DELETE FROM setting WHERE type IN ('$key','ADMIN_ROLE_9002')");
+    return $reports;
+}
+$intentReports=checkDeleteIntentParity($connection);
 echo json_encode(['complete'=>true,'checks'=>$checks,'network_calls'=>0,
-    'database'=>'owned socket MariaDB','optional_011_missing_cancel_proven'=>true],JSON_THROW_ON_ERROR);
+    'database'=>'owned socket MariaDB','optional_011_missing_cancel_proven'=>true]+
+    (($argv[4]??'')==='focused'?['focused'=>$intentReports]:[]),JSON_THROW_ON_ERROR);
 '''
 
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--run-disposable',action='store_true',required=True)
     parser.add_argument('--report',type=Path)
+    parser.add_argument('--focused-intent-report',action='store_true')
     args=parser.parse_args()
     with owned.owned_database() as (work,env):
         runner=work/'unified-management-menus.php'
         runner.write_text(PHP)
         result=subprocess.run(['php','-d','disable_functions=curl_init',str(runner),str(ROOT),
-            str(work/'mysql.sock'),owned.NAMES[1]],env=env,capture_output=True,text=True,timeout=45)
+            str(work/'mysql.sock'),owned.NAMES[1], 'focused' if args.focused_intent_report else 'ordinary'],env=env,capture_output=True,text=True,timeout=45)
         if result.returncode:
             raise RuntimeError(result.stdout[-1500:]+'\n'+result.stderr[-3500:])
         report=json.loads(result.stdout)
