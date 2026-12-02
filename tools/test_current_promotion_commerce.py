@@ -12,7 +12,7 @@ from pathlib import Path
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 import database_fixture as owned
-from test_current_customer_routes import DRIVER
+from customer_route_driver import DRIVER, write_route_driver
 
 # Test-only seam: commit B using a second SQL session after the actual
 # route has compiled the count from segment revision A.
@@ -238,7 +238,7 @@ def main():
     args=ap.parse_args();cases=[]
     with owned.owned_database(ROOT/'database/current-schema.sql') as (w,env):
         def sql(q):return owned.sql_command(w,env,q,DB).strip()
-        driver=w/'promotion-routes.php';driver.write_text(DRIVER)
+        driver=w/'promotion-routes.php';write_route_driver(driver, DRIVER)
         events=itertools.count(900000)
         def run(op,**kw):
             kw.setdefault('update_id',next(events))

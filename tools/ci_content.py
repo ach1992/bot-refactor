@@ -196,14 +196,15 @@ def compare_catalog(before, after):
 
 # A few labels are also input commands or business selectors. Treat their
 # text changes as behavioral (targeted relevant tests), not translation-only.
-# Discover direct text comparisons in executable tokens, excluding comments.
+# Discover direct text/input comparisons; the two shared command labels are
+# explicit because their routing is also indirect through conversation helpers.
 def input_keys(sources):
     result = {"legacy_buttons.cancel", "legacy_buttons.back_to_main"}
     # Direct comparisons against $text, including null coalescing and casts.
     for source in sources.values():
-        for match in re.finditer(r"\$text\b[^;{}]{0,100}?(?:===|!==|==|!=)\s*\(?\s*\\?achbotMessage\(\s*['\"]([^'\"]+)['\"]", source):
+        for match in re.finditer(r"\$(?:text|input)\b[^;{}]{0,100}?(?:===|!==|==|!=)\s*\(?\s*\\?achbotMessage\(\s*['\"]([^'\"]+)['\"]", source):
             result.add(match[1])
-        for match in re.finditer(r"\\?achbotMessage\(\s*['\"]([^'\"]+)['\"]\s*\)\s*\)?\s*(?:===|!==|==|!=)[^;{}]{0,100}?\$text\b", source):
+        for match in re.finditer(r"\\?achbotMessage\(\s*['\"]([^'\"]+)['\"]\s*\)\s*\)?\s*(?:===|!==|==|!=)[^;{}]{0,100}?\$(?:text|input)\b", source):
             result.add(match[1])
     return result
 

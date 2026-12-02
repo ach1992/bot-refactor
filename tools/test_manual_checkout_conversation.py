@@ -10,7 +10,7 @@ import subprocess
 import time
 import database_fixture as owned
 from database_fixture import sql_command
-from test_current_customer_routes import DRIVER
+from customer_route_driver import DRIVER, write_route_driver
 
 ROOT=Path(__file__).resolve().parents[1]
 DB=owned.NAMES[1]
@@ -22,7 +22,7 @@ def main():
     cases=[]
     with owned.owned_database(ROOT/'database/current-schema.sql') as (w,env):
         def sql(q):return sql_command(w,env,q,DB).strip()
-        driver=w/'manual-conversation.php';driver.write_text(DRIVER)
+        driver=w/'manual-conversation.php';write_route_driver(driver, DRIVER)
         updates=count(100010)
         def run(op='manual_checkout',**kw):
             kw.setdefault('update_id',next(updates))

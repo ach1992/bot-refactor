@@ -1,7 +1,7 @@
 """Shared current customer-route driver and synthetic seed."""
 import json
 import database_fixture as owned
-from test_current_customer_routes import DRIVER, ROOT, DB
+from customer_route_driver import DRIVER, ROOT, DB, write_route_driver
 
 # A distinct synthetic Native identity isolates day admission from the volume/renewal operation.
 DRIVER=DRIVER.replace("$remote=$recorded?12347:($trial?12346:12345);", "$extra=(bool)($spec['extra_order']??false);if ($extra) $remark='fixture-extra';$remote=$extra?12348:($recorded?12347:($trial?12346:12345));").replace("VALUES ('fixture-recorded-buy',?,'BUY_SUB'", "VALUES ('{$remark}-buy',?,'BUY_SUB'").replace("str_repeat($recorded?'d':($trial?'c':'b'),32)", "str_repeat($extra?'e':($recorded?'d':($trial?'c':'b')),32)")

@@ -4,14 +4,14 @@ from catalog_fixture import message as catalog_message
 import argparse, json, subprocess, time
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
-from customer_route_fixture import seed, ROOT, DB, DRIVER, owned
+from customer_route_fixture import seed, ROOT, DB, DRIVER, owned, write_route_driver
 
 def exercise():
     with owned.owned_database(ROOT/'database/current-schema.sql') as (w, env):
         def sql(q):
             return owned.sql_command(w,env,q,DB).strip()
         seed(sql)
-        driver=w/'wallet-promotion.php';driver.write_text(DRIVER)
+        driver=w/'wallet-promotion.php';write_route_driver(driver, DRIVER)
         seq=100000
         cases=[]
         def run(op,expected_dispatch=None,**kw):

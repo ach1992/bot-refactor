@@ -66,11 +66,19 @@ The plan records both selected and skipped checks and affected lint files.
   `--section` and `--mysqli-mode`; its full default still runs all
   sections. Single-database fixtures initialize only the database used
   by their scenarios; actual cross-database tests retain both.
+- DELETE reconfirmation has independent callback, recovery, claims and
+  scheduled-Cron units. Full invocation retains all 40 case occurrences;
+  CI verifies each section's exact named multiset. Actual timeout cases
+  remain; lost-ACK-only cases use real interrupted loopback responses.
+- Customer, checkout and promotion scenarios share a separate route driver
+  (not another suite's scenario file). Extract the required PHP functions
+  once from the current checkout per fixture; each request still runs in
+  an isolated PHP process and executes the actual current route.
 - All executed source-real tests use disposable socket-only databases and
   owned loopback peers. No live merchant, Telegram, provider or customer
   database. Selection is conservative semantic ownership, not measured
   execution coverage; maintain affected associations when moving behavior.
-- Full validation covers the current roster below; selected runs explicitly
+- Full validation covers the roster in `tools/ci_quick.py`; selected runs explicitly
   report their narrower scope. No skipped test is reported as passed.
 - Exercise current ledger, opening balances, receipt credit/funding,
   hosted/manual/SMS/gift evidence, immutable quotes, discounts/eligibility,

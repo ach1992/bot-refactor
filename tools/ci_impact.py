@@ -42,9 +42,22 @@ SERVICE_ROUTE_SECTIONS = {
 }
 
 
-def expand_services(names):
+DELETE_FAMILY = "delete_reconfirmation"
+DELETE_VARIANTS = {
+    "delete_reconfirmation_callback": "callback",
+    "delete_reconfirmation_recovery": "recovery",
+    "delete_reconfirmation_claims": "claims",
+    "delete_reconfirmation_cron": "cron",
+}
+# The scheduled route itself is exercised only by the Cron scenarios.
+DELETE_ROUTE_SECTIONS = {"src/Notifications/Warnings.php": {"cron"}}
+
+
+def expand_families(names):
     if SERVICE_FAMILY in names:
-        return (names - {SERVICE_FAMILY}) | set(SERVICE_VARIANTS)
+        names = (names - {SERVICE_FAMILY}) | set(SERVICE_VARIANTS)
+    if DELETE_FAMILY in names:
+        names = (names - {DELETE_FAMILY}) | set(DELETE_VARIANTS)
     return names
 
 
@@ -142,6 +155,14 @@ SOURCE_AUDITS = {"current_copy_ownership", "telegram_html_callsite_parity"}
 # The catalogs contain shared copy consumed by many real routes. Structural
 # or value changes must not be treated as documentation changes.
 CATALOG = "messages/fa/*"
+INPUT_COMMAND_SUITES = {
+    "legacy_buttons.cancel": {"current_customer_routes", "current_support",
+        "management_menu_context", "manual_checkout_conversation", "payment_ux",
+        "current_referral_settings", "current_subscription_actions",
+        "service_execution_commerce", "payment_api_admin"},
+    "legacy_buttons.back_to_main": {"current_customer_routes", "current_support",
+        "management_menu_context", "manual_checkout_conversation"},
+}
 NO_PHP = {"telegram_e2e_driver", "installed_runtime_verification"}
 # Only the listed non-native checks actually use a MariaDB fixture.
 OTHER_DB = {"wallet_transfer", "current_native_provenance"}
@@ -155,8 +176,10 @@ TIMING_HINTS = {
     "service_execution_commerce": 65, "service_execution_names": 30,
     "service_execution_reports": 35, "service_execution_payment_actions": 25,
     "service_execution_delivery": 20, "service_execution_bulk_report": 25,
-    "current_customer_routes": 152,
-    "delete_reconfirmation": 156, "current_promotion_commerce": 147,
+    "current_customer_routes": 161,
+    "delete_reconfirmation_callback": 36, "delete_reconfirmation_recovery": 26,
+    "delete_reconfirmation_claims": 26, "delete_reconfirmation_cron": 36,
+    "current_promotion_commerce": 188,
     "wallet_first_manual": 80, "current_referral_settings": 71,
     "broadcast_delivery": 79, "payment_ux": 77, "gateway_rules": 55,
     "current_wallet_promotions": 39, "manual_checkout_conversation": 38,
@@ -305,7 +328,7 @@ def prepare_dependencies(roster, sources):
 def make_plan(*, roster, native, runtime, changed, sources, full=False, base=None, head=None, dependencies=None, inert=None, copy=None, input_labels=(), presentation=None):
     """Pure planner, with no test execution or service dependencies."""
     names = {name for name, _, _ in roster}
-    groups = [(patterns.split(), expand_services(set(owners.split()))) for patterns, owners in GROUPS]
+    groups = [(patterns.split(), expand_families(set(owners.split()))) for patterns, owners in GROUPS]
     known = set().union(*(owners for _, owners in groups), SOURCE_AUDITS)
     if not known <= names:
         raise ValueError("impact references unregistered suites: " + repr(sorted(known - names)))
@@ -329,9 +352,12 @@ def make_plan(*, roster, native, runtime, changed, sources, full=False, base=Non
                 continue
             if path in copy:
                 package = True
-                if set(copy[path]) & set(input_labels):
-                    selected.update({"current_customer_routes", "current_support",
-                                     "management_menu_context", "manual_checkout_conversation"})
+                commands = set(copy[path]) & set(input_labels)
+                if commands:
+                    if not commands <= INPUT_COMMAND_SUITES.keys():
+                        reason = "unmapped_input_command:" + path
+                        break
+                    selected.update(set().union(*(INPUT_COMMAND_SUITES[key] for key in commands)))
                     lint.add(path)
                 continue
             if matches(path, SHARED) or matches(path, (CATALOG,)):
@@ -350,6 +376,8 @@ def make_plan(*, roster, native, runtime, changed, sources, full=False, base=Non
                 direct = {name for name, command, _ in roster
                           if name not in NO_PHP and
                           any(path in sources[p] for p in command if p in sources)}
+                if path in sources.get("tools/customer_route_driver.py", ""):
+                    direct.add("current_customer_routes")
                 if not owners and not direct:
                     reason = "unmapped_runtime:" + path
                     break
@@ -358,6 +386,9 @@ def make_plan(*, roster, native, runtime, changed, sources, full=False, base=Non
                 if path in SERVICE_ROUTE_SECTIONS:
                     affected -= {name for name,(section,_) in SERVICE_VARIANTS.items()
                                  if section not in SERVICE_ROUTE_SECTIONS[path]}
+                if path in DELETE_ROUTE_SECTIONS:
+                    affected -= {name for name,section in DELETE_VARIANTS.items()
+                                 if section not in DELETE_ROUTE_SECTIONS[path]}
                 selected.update(affected)
                 lint.add(path)
                 package = True

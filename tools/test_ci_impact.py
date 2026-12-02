@@ -51,6 +51,23 @@ class ImpactTests(unittest.TestCase):
                 ci_quick.validate_proof(name,json.dumps({**report,"checks":cases[:-1],"cases":len(cases)-1}))
             with self.assertRaises(ValueError):
                 ci_quick.validate_proof(name,json.dumps({**report,"mysqli_modes":[]}))
+    def test_delete_section_ownership_and_evidence(self):
+        variants=ci_impact.DELETE_VARIANTS
+        cron=self.plan(("M","src/Notifications/Warnings.php"))
+        self.assertEqual(set(cron["selected"]) & set(variants),
+                         {name for name,section in variants.items() if section=="cron"})
+        for path in ("src/Subscription/AccountDeletion.php","tools/test_post_v9_delete_recovery.py"):
+            self.assertTrue(set(variants)<=set(self.plan(("M",path))["selected"]))
+        for name,section in variants.items():
+            cases=list(ci_quick.DELETE_REQUIRED_CASES[section])
+            report={"complete":True,"section":section,"checks":cases,"cases":len(cases)}
+            self.assertEqual(ci_quick.validate_proof(name,json.dumps(report))["case_names"],cases)
+            for invalid in ({**report,"section":"wrong"},
+                            {**report,"checks":cases[:-1],"cases":len(cases)-1},
+                            {**report,"checks":cases[:-1]+["unexpected"]}):
+                with self.assertRaises(ValueError):
+                    ci_quick.validate_proof(name,json.dumps(invalid))
+
     def test_full_and_unknown_base(self):
         plan = self.plan(full=True)
         self.assertEqual(plan["mode"], "full")
@@ -98,6 +115,14 @@ class ImpactTests(unittest.TestCase):
         plan = self.plan(("M", "tools/telegram_e2e.py"))
         self.assertIn("telegram_e2e_driver", plan["selected"])
         self.assertFalse(plan["requires_mariadb"] or plan["requires_php"] or plan["package"])
+
+    def test_shared_route_driver_is_not_a_scenario_dependency(self):
+        self.assertEqual(self.plan(("M","tools/test_current_customer_routes.py"))["selected"],
+                         ["current_customer_routes"])
+        self.assertEqual(set(self.plan(("M","tools/customer_route_driver.py"))["selected"]),
+                         {"current_customer_routes","current_promotion_commerce",
+                          "current_wallet_promotions","manual_checkout_conversation","payment_ux"})
+        self.assertIn("current_customer_routes", self.plan(("M","src/Telegram/UserProfile.php"))["selected"])
 
     def test_fixture_dependents(self):
         plan = self.plan(("M", "tools/customer_route_fixture.py"))
@@ -216,7 +241,10 @@ class ImpactTests(unittest.TestCase):
         self.assertFalse(optional["package"])
         command=plan(original.replace("Cancel","انصراف"))
         self.assertEqual(command["mode"],"affected")
-        self.assertIn("current_customer_routes",command["selected"])
+        self.assertEqual(set(command["selected"]),ci_impact.INPUT_COMMAND_SUITES["legacy_buttons.cancel"])
+        self.assertNotIn("service_execution_core_strict",command["selected"])
+        self.assertIn("test.new_command",ci_content.input_keys({
+            "example.php":"<?php if ($input === achbotMessage('test.new_command')) {}"}))
         before="<?php function f(){return 12;}"
         self.assertEqual(plan(before.replace("return","// comment\nreturn"),"bot.php",before)["selected"],[])
         self.assertEqual(plan(before.replace("12","13"),"bot.php",before)["mode"],"full")

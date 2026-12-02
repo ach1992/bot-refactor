@@ -8,6 +8,7 @@ socket-only MariaDB and loopback providers, not production resources.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import os
@@ -30,7 +31,7 @@ NATIVE_TESTS = (
     *((name, "test_wallet_first_service_execution.py") for name in ci_impact.SERVICE_VARIANTS),
     ("current_customer_routes", "test_current_customer_routes.py"),
     ("current_promotion_commerce", "test_current_promotion_commerce.py"),
-    ("delete_reconfirmation", "test_post_v9_delete_recovery.py"),
+    *((name, "test_post_v9_delete_recovery.py") for name in ci_impact.DELETE_VARIANTS),
     ("wallet_first_manual", "test_wallet_first_manual.py"),
     ("current_referral_settings", "test_current_referral_settings.py"),
     ("broadcast_delivery", "test_post_v9_broadcast_delivery.py"),
@@ -209,6 +210,57 @@ SERVICE_REQUIRED_CASES = {
         'logical_report_unknown_send_isolated_from_service_and_peer',
         'logical_report_rate_limit_survives_multiple_revisions',
         'logical_report_transport_lease_independent_of_native',
+    ),
+}
+
+DELETE_REQUIRED_CASES = {
+    'callback': (
+        'delete_lie_original_callback_held_and_original_native_attempt_once',
+        'delete_lie_original_identity_resumed_without_duplicate_remote_delete',
+        'delete_lie_repeated_callback_after_success_no_effect',
+        'write_timeout_original_callback_held_and_original_native_attempt_once',
+        'write_timeout_original_identity_resumed_without_duplicate_remote_delete',
+        'write_timeout_repeated_callback_after_success_no_effect',
+        'delete_lie_original_callback_held_and_original_native_attempt_once',
+        'delete_lie_original_identity_resumed_without_duplicate_remote_delete',
+        'delete_lie_repeated_callback_after_success_no_effect',
+        'legacy_write_timeout_original_callback_held_and_original_native_attempt_once',
+        'legacy_write_timeout_original_identity_resumed_without_duplicate_remote_delete',
+        'legacy_write_timeout_repeated_callback_after_success_no_effect',
+        'foreign_owner_cannot_delete_or_consume_native_intent',
+        'concurrent_repeated_confirmation_waits_for_original_physical_account_lease',
+    ),
+    'recovery': (
+        'created_verified_remote_deletion_retries_only_local_finalizer',
+        'legacy_verified_remote_deletion_retries_only_local_finalizer',
+        'replaced_incarnation_never_deleted_original_claim_resumes_once_restored',
+        'zero_status_without_original_dispatched_deletion_cannot_trigger_native_delete',
+        'native_permission_denied_requires_review_not_reconfirm_prompt',
+        'post_delete_http200_foreign_native_incarnation_requires_review_not_retry',
+        'shared_historical_physical_identity_blocks_before_order_fence_and_native_claim',
+        'lost_remote_ack_and_failed_native_finality_recovered_without_second_delete',
+    ),
+    'claims': (
+        'committed_claimed_before_dispatched_resumes_same_original_native_id',
+        'committed_claimed_before_dispatched_resumes_already_absent',
+        'failed_local_fence_rolls_back_uncommitted_native_claim_atomically',
+        'manual_claimed_before_dispatch_owner_preserves_initial_capacity_pin',
+        'manual_claimed_before_dispatch_admin_preserves_initial_capacity_pin',
+        'cron_claimed_before_dispatch_owner_preserves_initial_capacity_pin',
+        'cron_claimed_before_dispatch_admin_preserves_initial_capacity_pin',
+        'old_unpinned_migrated_account_no_reserved_capacity_completes_without_slot',
+        'old_unpinned_reserved_account_needs_proven_policy_before_recovery',
+    ),
+    'cron': (
+        'ok_cron_original_in_flight_prevents_manual_duplicate_delete',
+        'cron_success_finishes_once_without_user_duplicate_or_financial_effect',
+        'delete_lie_cron_original_in_flight_prevents_manual_duplicate_delete',
+        'delete_lie_cron_failure_requires_explicit_safe_reconfirmation_only',
+        'write_timeout_cron_original_in_flight_prevents_manual_duplicate_delete',
+        'write_timeout_cron_failure_requires_explicit_safe_reconfirmation_only',
+        'cron_final_by_id_read_rejects_reactivated_native_before_remote_delete',
+        'cron_native_deleted_sql_finality_failure_recovered_by_owner_without_capacity_change_or_second_delete',
+        'cron_native_deleted_sql_finality_failure_recovered_by_admin_without_capacity_change_or_second_delete',
     ),
 }
 
@@ -851,6 +903,15 @@ def validate_proof(name: str, raw: str) -> dict:
                     if mode+"_"+case not in reported:
                         raise ValueError(f"{name}: missing {mode}_{case}")
         return {"cases": len(reported), "case_names": reported}
+    if name in ci_impact.DELETE_VARIANTS:
+        section = ci_impact.DELETE_VARIANTS[name]
+        reported = proof.get("checks")
+        if (proof.get("section") != section or not isinstance(reported, list)
+                or any(not isinstance(case, str) for case in reported)
+                or len(reported) != proof.get("cases")
+                or Counter(reported) != Counter(DELETE_REQUIRED_CASES[section])):
+            raise ValueError(f"{name}: missing, extra or incorrect section/case evidence")
+        return {"cases": len(reported), "case_names": reported}
     if name in REQUIRED_CURRENT_CASES:
         reported = proof.get("checks", proof.get("case_names", []))
         if not isinstance(reported, list):
@@ -866,6 +927,10 @@ def validate_proof(name: str, raw: str) -> dict:
         for case in REQUIRED_SCENARIOS[name]:
             if case not in reported:
                 raise ValueError(f"{name}: missing {case}")
+        if name in {"current_customer_routes","current_promotion_commerce"}:
+            if len(reported) != proof.get("cases") or any(not isinstance(case,str) for case in reported):
+                raise ValueError(f"{name}: invalid named scenario evidence")
+            return {"cases": len(reported), "case_names": reported}
     if name == "wallet_first_fresh_schema" and "promotion_populated_migration_dump_restore_exact" not in proof.get("checks", []):
         raise ValueError("Missing populated migration restore proof")
     if name == "wallet_first_fresh_schema" and "promotion_additive_upgrade_preserves_original_broadcast_and_coupon_evidence" not in proof.get("checks", []):
@@ -907,6 +972,8 @@ def roster():
         if name in ci_impact.SERVICE_VARIANTS:
             section, mode = ci_impact.SERVICE_VARIANTS[name]
             command += ("--section", section, "--mysqli-mode", mode)
+        if name in ci_impact.DELETE_VARIANTS:
+            command += ("--section", ci_impact.DELETE_VARIANTS[name])
         tests.append((name, command, "report"))
     tests.extend(OTHER_TESTS)
     if len({spec[0] for spec in tests}) != len(tests):
