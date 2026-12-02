@@ -506,6 +506,31 @@ class ImpactTests(unittest.TestCase):
                      "src/Support/Tickets.php",before)
         self.assertIn("current_copy_ownership",display["selected"])
 
+    def test_php_fixture_comment_boundaries_are_not_inert(self):
+        path = "bot.php"
+        marker = "// Final ordinary-editor cancellation"
+        original = (ROOT / path).read_text()
+        self.assertIn(marker, self.sources["tools/customer_route_driver.py"])
+        changed = original.replace(marker, "// Ordinary editor cancellation", 1)
+        inert, copy, presentation = ci_content.classify(
+            [("M", path)], lambda _: original, lambda _: changed, {path},
+            fixture_sources=self.sources)
+        self.assertNotIn(path, inert)
+        self.assertFalse(copy)
+        result = ci_impact.make_plan(roster=self.roster, native=self.native,
+            runtime=self.runtime, changed=[("M",path)], sources=self.sources,
+            dependencies=self.dependencies, inert=inert, copy=copy,
+            presentation=presentation)
+        self.assertIn("current_referral_settings", result["selected"])
+        self.assertIn("current_customer_routes", result["selected"])
+        # Unreferenced explanatory text and an edit preserving the boundary
+        # are still inert, with no product-suite execution.
+        for changed in (original.replace(marker, marker+" note", 1),
+                        original.replace("<?php", "<?php\n// Ordinary explanatory note", 1)):
+            inert, _, _ = ci_content.classify([("M",path)],
+                lambda _:original, lambda _:changed,{path},fixture_sources=self.sources)
+            self.assertEqual(inert, {path:"php_trivia"})
+
     def test_current_config_section_catalog_relationship(self):
         path="messages/fa/user.php"
         source=(ROOT/path).read_text()

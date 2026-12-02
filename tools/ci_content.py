@@ -19,7 +19,7 @@ foreach($files as $name=>$source){
         $rows=[];
         foreach(token_get_all($source,TOKEN_PARSE) as $t){
             if(is_array($t)){
-                if(in_array($t[0],[T_WHITESPACE,T_COMMENT,T_DOC_COMMENT],true))continue;
+                if($t[0]===T_WHITESPACE || ($argv[1]!=='comments' && in_array($t[0],[T_COMMENT,T_DOC_COMMENT],true)))continue;
                 $rows[]=[token_name($t[0]),$t[0]===T_OPEN_TAG?trim($t[1]):$t[1]];
             }else $rows[]=['punct',$t];
         }
@@ -30,11 +30,11 @@ echo json_encode($result,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
 """
 
 
-def tokenize(sources):
+def tokenize(sources, *, comments=False):
     if not sources:
         return {}
     try:
-        raw = subprocess.check_output(["php", "-r", TOKENIZER],
+        raw = subprocess.check_output(["php", "-r", TOKENIZER, "comments" if comments else "code"],
                                       input=json.dumps(sources).encode(),
                                       stderr=subprocess.DEVNULL, timeout=30)
         return json.loads(raw)
@@ -239,7 +239,35 @@ def presentation_signature(tokens):
     return signature
 
 
-def classify(changed, get_before, get_after, runtime):
+COMMENT_KINDS = {"T_COMMENT", "T_DOC_COMMENT"}
+
+
+def fixture_markers(sources):
+    """Find literal, single-line PHP comment boundaries read by test tools.
+
+    Current fixtures use quoted comment prefixes for route slicing. A
+    marker's presence and position relative to code are part of that
+    fixture contract, unlike ordinary explanatory prose. Only current
+    tracked tool source is inspected; no application code is executed.
+    """
+    pattern = re.compile(r"""([\x27\x22])((?://|/\*)[^\r\n]*?)\1""")
+    return {match.group(2) for source in sources.values()
+            for match in pattern.finditer(source) if match.group(2)[2:].strip()}
+
+
+def comment_marker_signature(tokens, markers):
+    result = []
+    position = 0
+    for kind, value in tokens:
+        if kind in COMMENT_KINDS:
+            result.extend((position, marker) for marker in sorted(markers)
+                          if marker in value)
+        else:
+            position += 1
+    return result
+
+
+def classify(changed, get_before, get_after, runtime, *, fixture_sources=None):
     """Return proven inert edits and catalog-only literal changes.
 
     New/deleted files, parse failures or changed structure remain normal
@@ -253,7 +281,8 @@ def classify(changed, get_before, get_after, runtime):
     for _, p in candidates:
         payload["old:" + p] = get_before(p)
         payload["new:" + p] = get_after(p)
-    tokens = tokenize(payload)
+    markers = fixture_markers(fixture_sources or {})
+    tokens = tokenize(payload, comments=bool(markers))
     inert = {}
     copy = {}
     presentation = set()
@@ -262,9 +291,12 @@ def classify(changed, get_before, get_after, runtime):
         if old is None or new is None:
             presentation.add(p)
             continue
-        if old == new and not any(t[0] == "T_LINE" for t in old):
+        marker_changed = comment_marker_signature(old, markers) != comment_marker_signature(new, markers)
+        old = [t for t in old if t[0] not in COMMENT_KINDS]
+        new = [t for t in new if t[0] not in COMMENT_KINDS]
+        if old == new and not marker_changed and not any(t[0] == "T_LINE" for t in old):
             inert[p] = "php_trivia"
-        elif p in CATALOGS:
+        elif p in CATALOGS and not marker_changed:
             keys = compare_catalog(old, new)
             if keys is not None:
                 copy[p] = keys

@@ -44,6 +44,8 @@ The plan records both selected and skipped checks and affected lint files.
 - The content classifier in `tools/ci_content.py` parses PHP tokens without
   executing the application. Text-command labels, structural catalog edits,
   executable changes and unrecognized syntax are not classified as harmless.
+  Comment boundaries literally referenced by current fixtures retain normal
+  validation if their presence or code-relative position changes.
 - Known runtime and test-tool changes run affected suites, with PHP and
   the SHA256-verified MariaDB fixture toolchain prepared only if required.
   Whole-catalog/source audits are selected for relevant presentation

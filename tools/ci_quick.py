@@ -1047,7 +1047,7 @@ def impact_plan(base=None, previous=None):
         def after(path):
             return (ROOT / path).read_text(encoding="utf-8")
 
-        inert, copy, presentation = ci_content.classify(changed, before, after, set(runtime))
+        inert, copy, presentation = ci_content.classify(changed, before, after, set(runtime), fixture_sources=sources)
         inert.update(ci_impact.python_comment_changes(
             changed, before, lambda path: ci_impact.git("show", head + ":" + path).decode("utf-8"),
             sources, same_mode=lambda path: ci_impact.same_regular_git_mode(comparison, head, path)))
