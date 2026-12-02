@@ -252,11 +252,3 @@ function achbotAudienceCount(mysqli $db,array $definition,int $now,int $after=0,
     if ($count===null) throw new RuntimeException('audience_count_unknown');
     return $count;
 }
-function achbotAudienceSelect(mysqli $db,array $definition,int $now,int $after,int $pageSize,bool $recipients=false): array {
-    if ($after<0 || $pageSize<=0) throw new InvalidArgumentException('audience_page');
-    [$sql,$params]=achbotAudienceCompile($definition,$now);
-    $stmt=achbotProviderStatement($db,'SELECT u.id,u.userid FROM users u WHERE u.id>? AND ('.$sql.')'.
-        ($recipients?' AND '.achbotAudienceRecipientPredicate():'').' ORDER BY u.id LIMIT ?',
-        str_repeat('i',2+count($params)),array_merge([$after],$params,[$pageSize]));
-    try {return $stmt->get_result()->fetch_all(MYSQLI_ASSOC);} finally {$stmt->close();}
-}

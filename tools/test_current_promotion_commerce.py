@@ -153,7 +153,8 @@ case 'abandoned_audience':
     require_once $root.'/src/Customers/Audience.php';
     $d=['kind'=>'all','conditions'=>[['kind'=>'users','ids'=>$spec['ids']],['kind'=>'abandoned_buy','days'=>$spec['days']??0]]];
     $clock=(int)($spec['clock']??time());
-    $set=array_map(static fn($r)=>(int)$r['userid'],achbotAudienceSelect($connection,$d,$clock,0,100,true));
+    require_once $root.'/tools/fixtures/audience_recipients.php';
+    $set=\AchBotFixture\frozenServiceRecipients($connection,$d,$clock,2);
     $individual=[];
     foreach ($spec['ids'] as $id) {
         $connection->begin_transaction();
