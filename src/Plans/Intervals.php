@@ -241,18 +241,20 @@ if(preg_match('/^deleteDayPlan([1-9][0-9]*)_[a-f0-9]{20}$/D',$data,$match) and (
     achbotIntervalShow($connection,'day',(int)$message_id);
     exit;
 }
-if(preg_match('/^changeDayPlanPrice([1-9][0-9]*)_[a-f0-9]{20}$/D',$data,$match) and ($from_id == $admin || $userInfo['isAdmin'] == true)){
+if(preg_match('/^change(?:Day|Volume)PlanPrice([1-9][0-9]*)_[a-f0-9]{20}$/D',$data,$match) and ($from_id == $admin || $userInfo['isAdmin'] == true)){
     if (!achbotIntervalWrite($connection,'','',[],true,(string)$data)) {achbotIntervalWriteNotice();return;}
     try {delMessage();} catch(Throwable $ignored){}
     sendMessage(\achbotMessage('plans.intervals.add_new_day_plan.message.b9989bb7c2'), $cancelKey, 'HTML');
     exit;
 }
-if($achbotIntervalMessage && preg_match('/^changeDayPlanPrice([1-9][0-9]*)_[a-f0-9]{20}$/D',$userInfo['step'],$match) and $text != \achbotMessage('legacy_buttons.cancel') && ($from_id == $admin || $userInfo['isAdmin'] == true)){
+if($achbotIntervalMessage && preg_match('/^change(?:Day|Volume)PlanPrice([1-9][0-9]*)_[a-f0-9]{20}$/D',$userInfo['step'],$match) and $text != \achbotMessage('legacy_buttons.cancel') && ($from_id == $admin || $userInfo['isAdmin'] == true)){
+    $achbotIntervalPriceKind=str_starts_with($userInfo['step'],'changeDayPlanPrice')?'day':'volume';
     $price=achbotIntervalPrice($text);
     if ($price===null) {sendMessage(\achbotMessage('admin_settings.management.interval_price'),$cancelKey, 'HTML');return;}
-    if (!achbotIntervalWrite($connection,"UPDATE `increase_day` SET `price` = ? WHERE `id` = ?",'ii',[$price,(int)$match[1]],true)) {achbotIntervalWriteNotice();return;}
+    if (!achbotIntervalWrite($connection,($achbotIntervalPriceKind==='day'?"UPDATE `increase_day` SET `price` = ? WHERE `id` = ?":
+        "UPDATE `increase_plan` SET `price` = ? WHERE `id` = ?"),'ii',[$price,(int)$match[1]],true)) {achbotIntervalWriteNotice();return;}
     sendMessage(\achbotMessage('plans.intervals.add_new_day_plan.message.d03501095b'),$removeKeyboard, 'HTML');
-    achbotIntervalShow($connection,'day');
+    achbotIntervalShow($connection,$achbotIntervalPriceKind);
 }
 if(preg_match('/^changeDayPlanDay([1-9][0-9]*)_[a-f0-9]{20}$/D',$data,$match) and ($from_id == $admin || $userInfo['isAdmin'] == true)){
     if (!achbotIntervalWrite($connection,'','',[],true,(string)$data)) {achbotIntervalWriteNotice();return;}
@@ -272,19 +274,6 @@ if(preg_match('/^deleteVolumePlan([1-9][0-9]*)_[a-f0-9]{20}$/D',$data,$match) an
     alert(\achbotMessage('plans.intervals.add_new_volume_plan.alert.d5009733f9'));
     achbotIntervalShow($connection,'volume',(int)$message_id);
     exit;
-}
-if(preg_match('/^changeVolumePlanPrice([1-9][0-9]*)_[a-f0-9]{20}$/D',$data,$match) and ($from_id == $admin || $userInfo['isAdmin'] == true)){
-    if (!achbotIntervalWrite($connection,'','',[],true,(string)$data)) {achbotIntervalWriteNotice();return;}
-    try {delMessage();} catch(Throwable $ignored){}
-    sendMessage(\achbotMessage('plans.intervals.add_new_day_plan.message.b9989bb7c2'), $cancelKey, 'HTML');
-    exit;
-}
-if($achbotIntervalMessage && preg_match('/^changeVolumePlanPrice([1-9][0-9]*)_[a-f0-9]{20}$/D',$userInfo['step'],$match) and $text != \achbotMessage('legacy_buttons.cancel') and ($from_id == $admin || $userInfo['isAdmin'] == true)) {
-    $price=achbotIntervalPrice($text);
-    if ($price===null) {sendMessage(\achbotMessage('admin_settings.management.interval_price'),$cancelKey, 'HTML');return;}
-    if (!achbotIntervalWrite($connection,"UPDATE `increase_plan` SET `price` = ? WHERE `id` = ?",'ii',[$price,(int)$match[1]],true)) {achbotIntervalWriteNotice();return;}
-    sendMessage(\achbotMessage('plans.intervals.add_new_day_plan.message.d03501095b'),$removeKeyboard, 'HTML');
-    achbotIntervalShow($connection,'volume');
 }
 if(preg_match('/^changeVolumePlanVolume([1-9][0-9]*)_[a-f0-9]{20}$/D',$data) and ($from_id == $admin || $userInfo['isAdmin'] == true)){
     if (!achbotIntervalWrite($connection,'','',[],true,(string)$data)) {achbotIntervalWriteNotice();return;}

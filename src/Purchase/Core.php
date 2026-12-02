@@ -380,6 +380,13 @@ function achbotCustomerCustomPlans(mysqli $db,array $user,array $states,string $
     return achbotCustomerPurchasePlans($db,$user,$states,$mode,$actor,$primary,$server,$category);
 }
 
+/** Select a template from the same current eligible custom catalogue. */
+function achbotCustomerCustomPlan(mysqli $db,array $user,array $states,string $mode,int $actor,int $primary,int $category,int $planId): ?array {
+    foreach (achbotCustomerCustomPlans($db,$user,$states,$mode,$actor,$primary,null,$category) as $candidate)
+        if ((int)$candidate['id']===$planId) return $candidate;
+    return null;
+}
+
 /** Discover eligible commercial offerings even with no monetary method:
  * a valid discount can make the final command free. Admission still owns
  * sales policy, identity, capacity, quote and actual funding. */

@@ -54,6 +54,26 @@ function achbotDiscountCreationStep(string $next): bool {
             achbotDiscountRequireFreshInputLocked($db,$actor,$GLOBALS['update']??null);
         },$update)!==null;
 }
+/** The target menu is identical for each audience selection. */
+function achbotDiscountCreationTargetKeys(): array {
+    return [
+        'inline_keyboard' => [
+            [
+                ['text' => \achbotMessage('payment.discount_administration.add_discount_code.button.cd7a54c9e2'),       'callback_data' => 'setDiscountTarget_all'],
+            ],
+            [
+                ['text' => \achbotMessage('payment.discount_administration.add_discount_code.button.ca013ac6e2'),      'callback_data' => 'setDiscountTarget_server'],
+            ],
+            [
+                ['text' => \achbotMessage('payment.discount_administration.add_discount_code.button.9cc8fb5765'), 'callback_data' => 'setDiscountTarget_category'],
+            ],
+            [
+                ['text' => \achbotMessage('payment.discount_administration.add_discount_code.button.14a5228ae9'),       'callback_data' => 'setDiscountTarget_plan'],
+            ],
+        ]
+    ];
+}
+
 // شروع ساخت کد تخفیف جدید
 if($data=="addDiscountCode" && achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'operations')){
     if (!achbotDiscountCreationStep("addDiscountCode")) return;
@@ -250,22 +270,7 @@ if(preg_match('/^addDiscountAudience(\{.*\})$/D',$userInfo['step'],$match) && ac
 
         if (!achbotDiscountCreationStep('addDiscountTargetType' . json_encode($dInfo, JSON_UNESCAPED_UNICODE))) return;
 
-        $keys = [
-            'inline_keyboard' => [
-                [
-                    ['text' => \achbotMessage('payment.discount_administration.add_discount_code.button.cd7a54c9e2'),       'callback_data' => 'setDiscountTarget_all'],
-                ],
-                [
-                    ['text' => \achbotMessage('payment.discount_administration.add_discount_code.button.ca013ac6e2'),      'callback_data' => 'setDiscountTarget_server'],
-                ],
-                [
-                    ['text' => \achbotMessage('payment.discount_administration.add_discount_code.button.9cc8fb5765'), 'callback_data' => 'setDiscountTarget_category'],
-                ],
-                [
-                    ['text' => \achbotMessage('payment.discount_administration.add_discount_code.button.14a5228ae9'),       'callback_data' => 'setDiscountTarget_plan'],
-                ],
-            ]
-        ];
+        $keys=achbotDiscountCreationTargetKeys();
 
         sendMessage(
             \achbotMessage('payment.discount_administration.add_discount_code.message.075324686f'),
@@ -291,22 +296,7 @@ if(isset($update->message->text) && !isset($update->callback_query) && preg_matc
 
     if (!achbotDiscountCreationStep('addDiscountTargetType' . json_encode($dInfo, JSON_UNESCAPED_UNICODE))) return;
 
-    $keys = [
-        'inline_keyboard' => [
-            [
-                ['text' => \achbotMessage('payment.discount_administration.add_discount_code.button.cd7a54c9e2'),       'callback_data' => 'setDiscountTarget_all'],
-            ],
-            [
-                ['text' => \achbotMessage('payment.discount_administration.add_discount_code.button.ca013ac6e2'),      'callback_data' => 'setDiscountTarget_server'],
-            ],
-            [
-                ['text' => \achbotMessage('payment.discount_administration.add_discount_code.button.9cc8fb5765'), 'callback_data' => 'setDiscountTarget_category'],
-            ],
-            [
-                ['text' => \achbotMessage('payment.discount_administration.add_discount_code.button.14a5228ae9'),       'callback_data' => 'setDiscountTarget_plan'],
-            ],
-        ]
-    ];
+    $keys=achbotDiscountCreationTargetKeys();
 
     \AchBot\Telegram\Conversation\removeReplyKeyboard(achbotMessage('legacy_messages.receving_information'));
     sendMessage(
