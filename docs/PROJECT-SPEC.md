@@ -4,9 +4,14 @@ AChBot is a Persian-language Telegram bot for VPN subscriptions, Native
 account management, wallets, payments, staff operations, scheduled maintenance
 and support. The current Wallet-first runtime uses the consolidated empty
 schema and the PasarGuard adapter. Adding a future provider or method must
-reuse the shared engines; no obsolete runtime or legacy workflow replay is
-a compatibility target. Earlier releases have their own tag-matched
-contracts.
+reuse the shared engines. [First Stable v0.10.0](https://github.com/ach1992/bot-refactor/releases/tag/v0.10.0)
+is the start of the official product release line. Develop, validate and
+document current behavior; superseded stable releases use their own exact
+tag-matched source and documentation when needed for an actual installation
+or recovery. Pre-stable implementations are not distribution, migration,
+compatibility or acceptance targets. This does not establish direct upgrade
+compatibility between arbitrary releases or invalidate real persisted data,
+original financial/Native evidence, or applicable third-party rights.
 
 Preserve actual customers: existing subscription/config URLs and credentials,
 verified account incarnations, active entitlements, identity, signed Wallet
