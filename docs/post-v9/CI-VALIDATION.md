@@ -41,7 +41,9 @@ The plan records both selected and skipped checks and affected lint files.
   evidence is reused and only its delta is planned. On main, a merged PR's
   evidence is reused only when the resulting Git tree is identical and
   the original base matches the push's before SHA. Missing or mismatched
-  evidence falls back to ordinary selection. Reuse is not a claim that
+  evidence falls back to ordinary selection. The run and job head SHAs
+  and artifact report bind historical source identity; GitHub may update
+  the PR association to its latest head. Reuse is not a claim that
   skipped suites ran on the new commit.
 - Shared contracts (database schema, bootstrap, ledger, checkout admission,
   shared Telegram transport and structural catalog changes), added/deleted
