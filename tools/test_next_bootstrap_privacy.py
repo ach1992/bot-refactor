@@ -4,7 +4,6 @@ from __future__ import annotations
 import json,shutil,socket,subprocess,tempfile,time,urllib.error,urllib.request
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
-BASE='f3c6fa956edcdfcb057a05a80da2c05741de5a69'
 CANARY='PRIVATE_BOOTSTRAP_CANARY_host_database_password_exception'
 BOUNDARY="require_once __DIR__ . '/src/Purchase/Core.php';"
 DRIVER=r'''<?php
@@ -45,7 +44,6 @@ def request(url):
     except urllib.error.HTTPError as r:return r.code,r.read().decode(),r.headers
 def main():
     source=(ROOT/'config.php').read_text()
-    old=subprocess.check_output(['git','show',BASE+':config.php'],cwd=ROOT).decode()
     cases=['connect_throw','connect_error','connect_warning','charset_throw','charset_false','charset_warning']
     checks=0
     with tempfile.TemporaryDirectory(prefix='achbot-bootstrap-privacy-') as directory:
@@ -54,16 +52,9 @@ def main():
         shutil.copytree(ROOT/'src/Telegram',work/'src/Telegram')
         (work/'settings').mkdir()
         shutil.copyfile(ROOT/'settings/jdf.php',work/'settings/jdf.php')
-        # Only the archived RED bootstrap consumes its own pinned facade.
-        (work/'settings/values.php').write_bytes(subprocess.check_output(
-            ['git','show',BASE+':settings/values.php'],cwd=ROOT))
         (work/'baseInfo.php').write_text("<?php $dbUserName='fixture_user';$dbPassword='"+CANARY+"';$dbName='fixture_db';")
         (work/'driver.php').write_text(DRIVER)
-        file=work/'config-prefix.php';file.write_text(prefix(old))
-        for case in ['connect_throw','connect_error']:
-            run=subprocess.run(['php','-n','-d','display_errors=1','driver.php',case],cwd=work,capture_output=True,text=True,timeout=5)
-            check(CANARY in run.stdout+run.stderr,'archived bootstrap disclosure RED missing: '+case);checks+=1
-        file.write_text(prefix(source))
+        (work/'config-prefix.php').write_text(prefix(source))
         expected=subprocess.check_output(['php','-r','require "messages/loader.php";echo achbotMessage("bot.bootstrap.unavailable");'],cwd=ROOT).decode()
         for case in cases+['valid']:
             run=subprocess.run(['php','-n','-d','display_errors=1','driver.php',case],cwd=work,capture_output=True,text=True,timeout=5)
@@ -95,6 +86,6 @@ def main():
                     checks+=1
             finally:server.terminate();server.wait(timeout=5)
             log.seek(0);check(CANARY not in log.read(),'HTTP log leaked raw bootstrap data')
-    print(json.dumps({'status':'PASS','cases':checks,'archived_disclosure_RED':2,'actual_bootstrap_prefix':True,
+    print(json.dumps({'status':'PASS','cases':checks,'actual_bootstrap_prefix':True,
                       'exception_and_nonthrowing_connection_charset':True,'owned_http_only':True,'real_database_or_provider_calls':0}))
 if __name__=='__main__':main()

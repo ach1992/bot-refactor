@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """Actual wallet promotion routes and financial settlement, isolated MariaDB."""
+from catalog_fixture import message as catalog_message
 import argparse, json, subprocess, time
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
-from test_customer_release_parity import seed, ROOT, DB, DRIVER, owned
+from customer_route_fixture import seed, ROOT, DB, DRIVER, owned, write_route_driver
 
 def exercise():
-    with owned.owned_database(ROOT/'database/current-schema.sql') as (w, env):
+    with owned.owned_database(databases=(DB,)) as (w, env):
         def sql(q):
             return owned.sql_command(w,env,q,DB).strip()
         seed(sql)
-        driver=w/'wallet-promotion.php';driver.write_text(DRIVER)
+        driver=w/'wallet-promotion.php';write_route_driver(driver, DRIVER)
         seq=100000
         cases=[]
         def run(op,expected_dispatch=None,**kw):
@@ -269,7 +270,7 @@ def exercise():
         r=admin(callback='promoHome')
         assert {'promoList_gift_0','promoList_topup_0'}<=set(buttons(r))
         r=admin(callback='promoEdit_gift_0')
-        assert 'مبلغ و شرایط هدیه' in body(r) and 'مزایا و تخفیف' not in body(r),r
+        assert catalog_message('payment.promotions.wallet_benefits').strip() in body(r) and catalog_message('payment.promotions.guide_benefits').strip() not in body(r),r
         r=click(r,'section_benefit');r=click(r,'field_money')
         assert 'تنظیم نشده' in body(r) and not any(b.endswith('_choose_percent') for b in buttons(r)),r
         r=click(r,'return');r=click(r,'home')
@@ -298,19 +299,19 @@ def exercise():
         assert sql(f'SELECT archived_at IS NOT NULL FROM discounts WHERE id={gid}')=='1'
         assert report(gid)['bonus']==2500
         r=admin(callback='promoReport_'+str(gid))
-        assert 'گزارش کد هدیه کیف پول' in body(r) and '2,500' in body(r) and 'اصل پرداخت' not in body(r) and 'همه سوابق' in body(r),r
+        assert 'گزارش کد هدیه کیف پول' in body(r) and '2,500' in body(r) and 'اصل پرداخت' not in body(r) and catalog_message('payment.promotions.wallet_report_reset') in body(r),r
         r=click(r,'filters')
         assert not any(b.endswith(('_field_route','_field_server','_field_plan','_advanced')) for b in buttons(r)),r
         r=click(r,'field_time');r=click(r,'days_7');r=click(r,'result')
-        assert '2,500' in body(r) and 'همه سوابق' not in body(r),r
-        r=click(r,'reset');assert 'همه سوابق' in body(r),r
+        assert '2,500' in body(r) and catalog_message('payment.promotions.wallet_report_reset') not in body(r),r
+        r=click(r,'reset');assert catalog_message('payment.promotions.wallet_report_reset') in body(r),r
         cases.append('gift guided draft, save/resume, preview, activate, pause, resume, end, archive')
         r=admin(callback='promoEdit_topup_0')
         r=field(r,'identity','title','Wallet Topup')
         r=click(r,'section_benefit');r=click(r,'field_money')
-        assert 'تنظیم نشده' in body(r) and 'بدون تخفیف قیمت' not in body(r),r
+        assert 'تنظیم نشده' in body(r) and catalog_message('payment.promotions.guide_no_discount') not in body(r),r
         r=click(r,'choose_percent')
-        assert 'درصد مبلغ شارژ' in body(r),r
+        assert catalog_message('payment.promotions.wallet_percent') in body(r),r
         r=click(admin(text='25'),'home')
         r=field(r,'benefit','min','50000','number')
         r=field(r,'benefit','cap','15000','number')
@@ -325,7 +326,7 @@ def exercise():
         r=click(r,'save')
         r=admin(callback=next(b for b in buttons(r) if b.startswith('promoResume_')))
         r=click(r,'preview')
-        assert 'فقط یک قانون' in body(r) and '15,000' in body(r) and '115,000' in body(r),r
+        assert catalog_message('payment.promotions.wallet_priority_note').strip() in body(r) and '15,000' in body(r) and '115,000' in body(r),r
         assert 'تعداد دریافت قطعی هدیه' in body(r),r
         r=admin(callback=next(b for b in buttons(r) if b.startswith('promoA_')))
         tid=int(sql("SELECT id FROM discounts WHERE title='Wallet Topup'"))
@@ -365,7 +366,7 @@ def exercise():
         assert 'اعتبار هدیه ثبت‌شده: 0 تومان' in body(r),r
         r=click(r,'filters');r=click(r,'field_audience');r=click(r,'pick_inline');r=click(r,'result')
         assert 'اعتبار هدیه ثبت‌شده: 15,000 تومان' in body(r),r
-        r=click(r,'reset');assert 'همه سوابق' in body(r),r
+        r=click(r,'reset');assert catalog_message('payment.promotions.wallet_report_reset') in body(r),r
         cases.append('guided audience cap priority and limits, pause preserves held invoice, archive preserves report')
         # A discarded draft cannot create a rule or erase its already-used target.
         original=sql(f"SELECT * FROM discounts WHERE id={gid}")

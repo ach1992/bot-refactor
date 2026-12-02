@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Real current Telegram admin/checkout routes, DB and financial journal.
 No production data, network, or legacy checkout engine."""
+from catalog_fixture import message as catalog_message
 import argparse
 import html
 import re
@@ -11,7 +12,7 @@ from pathlib import Path
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 import database_fixture as owned
-from test_current_customer_routes import DRIVER
+from customer_route_driver import DRIVER, write_route_driver
 
 # Test-only seam: commit B using a second SQL session after the actual
 # route has compiled the count from segment revision A.
@@ -237,7 +238,7 @@ def main():
     args=ap.parse_args();cases=[]
     with owned.owned_database(ROOT/'database/current-schema.sql') as (w,env):
         def sql(q):return owned.sql_command(w,env,q,DB).strip()
-        driver=w/'promotion-routes.php';driver.write_text(DRIVER)
+        driver=w/'promotion-routes.php';write_route_driver(driver, DRIVER)
         events=itertools.count(900000)
         def run(op,**kw):
             kw.setdefault('update_id',next(events))
@@ -351,7 +352,7 @@ def main():
         def visible(r):
             return html.unescape(re.sub(r'<[^>]*>','',body(r)))
         r=open_edit('campaign')
-        assert 'بدون هدیه' in visible(r) and 'بدون پایان' in visible(r) and 'تنظیم نشده' in visible(r),r
+        assert catalog_message('payment.promotions.guide_no_gift') in visible(r) and catalog_message('payment.promotions.guide_no_expiry') in visible(r) and 'تنظیم نشده' in visible(r),r
         long=('توضیحات <ویژه> & بستهٔ اینترنت پاییزی. '*200)[:4096]
         r=field(r,'publicdescription',long)
         r,target=guide_open(r,'publicdescription');r=admin(callback=target)
@@ -531,7 +532,7 @@ def main():
                     if b.get('callback_data','').startswith('promoRF_') and b['callback_data'].endswith('_reset')]
         rv=admin(callback=f'promoReport_{rid}')
         assert not report_reset_labels(rv),rv
-        assert 'همه سفارش‌ها' in rv['events'][-1][1],rv
+        assert catalog_message('payment.promotions.report_reset') in rv['events'][-1][1],rv
         rv=report_click(rv,'filters')
         stale=next(b for b in buttons(rv) if b.endswith('_field_route'))
         rv=report_click(rv,'field_route');rv=report_click(rv,'pick_standard')
@@ -540,7 +541,7 @@ def main():
         rv=report_click(rv,'field_time');rv=report_click(rv,'days_7')
         rv=report_click(rv,'result')
         assert 'سفارش تأمین‌وجه‌شده: 1' in rv['events'][-1][1],rv
-        assert report_reset_labels(rv)==['حذف فیلترها'],rv
+        assert report_reset_labels(rv)==[catalog_message('payment.promotions.report_clear_filters')],rv
         nav=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))
         assert nav['draft']['filter']['route']=='standard' and nav['draft']['filter']['server']==2 and nav['draft']['filter']['plan']==7,nav
         admin(callback=stale)
@@ -561,7 +562,7 @@ def main():
         assert json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['draft']['filter']==original_filter
         rv=report_click(rv,'reset')
         assert json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['draft']['filter']==[]
-        assert not report_reset_labels(rv) and 'همه سفارش‌ها' in rv['events'][-1][1],rv
+        assert not report_reset_labels(rv) and catalog_message('payment.promotions.report_reset') in rv['events'][-1][1],rv
         cases.append('campaign_actual_report_filters')
         # Original no-effect resolution restores both rule allocations once.
         rr=run('discount_refund_fixture',operation=op)['events'][0][1]
@@ -635,7 +636,7 @@ def main():
         assert price==0 and 'pw_'+h in buttons(r),r
         free_body=r['events'][-1][1]
         assert '🔖 توضیحات: description' in free_body and purchase_prompt not in free_body,free_body
-        assert 'برای انجام این سفارش، دکمه تأیید را انتخاب کنید.' in free_body,free_body
+        assert catalog_message('payment.discounts.card_confirm') in free_body,free_body
         op=fund(h)[1]['operation']
         assert q(op)['price']==0 and sql(f"SELECT debit_entry_id IS NULL FROM service_operations WHERE id={op}")=='1'
         assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id={op} AND discount_id={z}")=='consumed'
@@ -965,18 +966,11 @@ def main():
         assert sql(f"SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id={job}")=='0'
         assert sql(f"SELECT COUNT(*) FROM bc_messages WHERE broadcast_id={job}")=='0'
         assert report()['unique_entry']==1 and report()['conversion']['admitted']==1
-        time.sleep(max(0,now+61-time.time()))
-        assert run('settle_fixture',actor=uid,pay=pid)['events'][0][1]['funding']=='funded'
-        r=report()['conversion'];assert (r['admitted'],r['funded'],r['paid'],r['net'],r['unknown'])==(1,1,price,price,0),r
-        rr=run('discount_refund_fixture',operation=op)['events'][0][1]
-        assert rr['status']=='refunded',rr
-        r=report()['conversion'];assert (r['paid'],r['refunded'],r['net'],r['unknown'])==(price,price,0,0),r
-        assert run('settle_fixture',actor=uid,pay=pid)['events'][0][1]['funding']=='funded'
-        assert report()['conversion']==r
-        _,pid,h,_=draft(uid)
-        assert fund(h,uid)[1]['status']=='funded'
-        assert report()['conversion']==r
-        cases.append('ad_ack_actor_replay_expiry_first_admission_deep_cleanup_late_funding_refund')
+        # Keep the actual 60-second attribution window and original admitted
+        # operation intact. Exercise independent admin routes while it elapses,
+        # then settle the original receipt after the real deadline.
+        late_funding_at=now+61
+
 
         # Telegram adapter: actual buttons, persisted config and stale revisions.
         sql(f"INSERT INTO send_list(type,title,text,text_html,state,target_group,delivery_purpose) VALUES ('text','Automated draft','fixture','fixture',0,'seg_{seg}','marketing')")
@@ -1180,7 +1174,7 @@ def main():
         auto(callback=cb(r,'broadcastDraftTitle_'))
         step=sql("SELECT step FROM users WHERE userid=9001")
         r=auto(text='آ'*256)
-        assert 'عنوان خیلی طولانی است' in r['events'][-1][1],r
+        assert catalog_message('broadcast.routes.broadcast_start.message.adb061a104').strip() in r['events'][-1][1],r
         assert sql("SELECT step FROM users WHERE userid=9001")==step
         r=auto(text='آ'*255)
         assert sql(f'SELECT CHAR_LENGTH(title) FROM send_list WHERE id={unicode_id}')=='255'
@@ -1224,7 +1218,7 @@ def main():
         r=auto(text='۲۰۳۰-۰۳-۰۱ ۱۰:۰۰')
         auto(callback=cb(r,'broadcastAutoInput_period_'))
         r=auto(text='0')
-        assert 'تعداد دقیقهٔ مثبت' in r['events'][-1][1],r
+        assert catalog_message('broadcast.auto.minutes_positive').strip() in r['events'][-1][1],r
         r=auto(text='۱۰۰۸۰')
         assert 'broadcastAutoPreview_' in ' '.join(buttons(r)),r
         r=auto(callback=f'broadcastAutoDraft_{unicode_id}')
@@ -1267,6 +1261,21 @@ def main():
         bad=auto(callback=f'broadcastPreview_{a}',send_results=[None])
         assert not any(e[0]=='ad_reply' for e in bad['events']) and not any(x.startswith('yesSend2All') for x in buttons(bad)),bad
         cases.append('actual_interleaved_same_actor_preview_approval_replies_exact_content')
+        # Finish the original advertising journey after the actual window.
+        time.sleep(max(0,late_funding_at-time.time()))
+        assert time.time()>=late_funding_at
+        assert run('settle_fixture',actor=uid,pay=pid)['events'][0][1]['funding']=='funded'
+        r=report()['conversion'];assert (r['admitted'],r['funded'],r['paid'],r['net'],r['unknown'])==(1,1,price,price,0),r
+        rr=run('discount_refund_fixture',operation=op)['events'][0][1]
+        assert rr['status']=='refunded',rr
+        r=report()['conversion'];assert (r['paid'],r['refunded'],r['net'],r['unknown'])==(price,price,0,0),r
+        assert run('settle_fixture',actor=uid,pay=pid)['events'][0][1]['funding']=='funded'
+        assert report()['conversion']==r
+        _,pid,h,_=draft(uid)
+        assert fund(h,uid)[1]['status']=='funded'
+        assert report()['conversion']==r
+        cases.append('ad_ack_actor_replay_expiry_first_admission_deep_cleanup_late_funding_refund')
+
         # Retain both the creation identity and an explicit discarded
         # revision. Include a previously incomplete legacy draft.
         sql("INSERT INTO send_list(type,title,text,state,target_group) VALUES ('draft','Old incomplete','',0,'all')")
@@ -1285,7 +1294,7 @@ def main():
         old_approval=cb(r,'yesSend2All')
         auto(callback=cb(r,'noDontSend2all'))
         r=auto(callback=old_approval)
-        assert 'پیش‌نویس کنار گذاشته شده است؛ هیچ ارسالی انجام نشده است.' in r['events'][-1][1],r
+        assert catalog_message('broadcast.routes.state_discarded') in r['events'][-1][1],r
         sql("INSERT INTO send_list(type,title,text,text_html,state,target_group) VALUES ('text','Legacy cancelled','legacy','legacy',4,'all'),('text','Legacy complete','legacy','legacy',3,'all')")
         legacy,completed=map(int,sql("SELECT id FROM send_list WHERE title IN ('Legacy cancelled','Legacy complete') ORDER BY id").splitlines())
         sql(f'INSERT INTO bc_messages(broadcast_id,userid,message_id) VALUES ({legacy},9001,991)')
@@ -1296,15 +1305,15 @@ def main():
         assert all(f'broadcastOutcome_{ident}_0' in visible for ident in (legacy,completed,occurrence,job)),r
         for ident in excluded:
             r=auto(callback=f'broadcastOutcome_{ident}_0',ad_full_route=True)
-            assert any(e[0]=='alert' and 'هیچ ارسالی' in e[1] for e in r['events']),r
+            assert any(e[0]=='alert' and catalog_message('broadcast.routes.state_discarded').strip() in e[1] for e in r['events']),r
             r=auto(callback=f'broadcastAdReport_{ident}_h0')
-            assert 'broadcastHistory_0' in buttons(r) and not any('آمار ارسال قدیمی کامل نیست' in str(e) for e in r['events']),r
+            assert 'broadcastHistory_0' in buttons(r) and not any(catalog_message('broadcast.routes.outcome_legacy_note').strip() in str(e) for e in r['events']),r
         for ident in (legacy,completed):
             r=auto(callback=f'broadcastOutcome_{ident}_0',ad_full_route=True)
-            assert 'آمار ارسال قدیمی کامل نیست' in r['events'][-1][1],r
+            assert catalog_message('broadcast.routes.outcome_legacy_note').strip() in r['events'][-1][1],r
         for ident in (occurrence,job):
             r=auto(callback=f'broadcastOutcome_{ident}_0',ad_full_route=True)
-            assert 'آمار ارسال قدیمی کامل نیست' not in r['events'][-1][1],r
+            assert catalog_message('broadcast.routes.outcome_legacy_note').strip() not in r['events'][-1][1],r
         assert sql(f'SELECT COUNT(*) FROM send_list WHERE id IN ({",".join(map(str,excluded))}) AND state=4 AND draft_revision IS NOT NULL AND audience_frozen_at IS NULL')==str(len(excluded))
         cases.append('actual_discarded_drafts_excluded_from_history_and_stale_report_links')
 

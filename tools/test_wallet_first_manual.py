@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Manual issuer and actual API evidence acquisition -> common Wallet owner."""
 from __future__ import annotations
+from catalog_fixture import message as catalog_message
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -225,7 +226,7 @@ def main():
     ap.add_argument('--run-disposable',required=True,action='store_true')
     ap.add_argument('--report',type=Path)
     args=ap.parse_args();cases=[]
-    with owned.owned_database(ROOT/'database/current-schema.sql') as (work,env):
+    with owned.owned_database(databases=(DB,)) as (work,env):
         cli=['mariadb','--no-defaults','--default-character-set=utf8mb4','--protocol=SOCKET','--socket='+str(work/'mysql.sock'),'-uroot','--batch','--skip-column-names',DB]
         def sql(q):
             return subprocess.run(cli,input="SET time_zone='+00:00';"+q,text=True,encoding="utf-8",env=env,check=True,capture_output=True,timeout=20).stdout.strip()
@@ -303,8 +304,8 @@ def main():
                     "💬 پشتیبانی: @fixture_support")
                 assert args[0]==expected and args[2]=='HTML' and int(args[3])==1001,r
                 assert json.loads(args[1])=={'inline_keyboard':[[
-                    {'text':'🛍 خرید اشتراک جدید','callback_data':'shortcutBuy'},
-                    {'text':'🔄 مشاهده اشتراک‌ها','callback_data':'shortcutMySubs'}]]},r
+                    {'text':catalog_message('legacy_buttons.buy_subscriptions'),'callback_data':'shortcutBuy'},
+                    {'text':catalog_message('legacy_buttons.my_subscriptions'),'callback_data':'shortcutMySubs'}]]},r
             def assert_same_view(mode,pid,view,r):
                 message,digest=view
                 assert not any(e['kind'] in ('message','photo','editMessageText') for e in r['sends']),r
@@ -467,7 +468,7 @@ def main():
                     for e in edits:
                         keys=callbacks(e['reply_markup'])
                         assert not {'pa_'+h,'declineAction_'+h}&keys and {f'attentionReceipt_{pid}','attentionInbox'}<=keys,e
-                        assert 'وجه به کیف پول کاربر اضافه شد' in e['text'],e
+                        assert catalog_message('manual_receipt_final.status_wallet_credited').strip() in e['text'],e
                     assert sql(f"SELECT COUNT(*) FROM payment_message_refs WHERE pay_row_id={pid} AND purpose='attention' AND updated_at>NOW(6)")=='1'
                     sql(f"UPDATE payment_message_refs SET updated_at=NOW(6) WHERE pay_row_id={pid} AND purpose='attention'")
                     retried=result(mode,'project',pid)
@@ -973,7 +974,7 @@ DELIMITER ;
                 report=result(mode,'report',pid,report=rid)
                 assert report['status']=='acknowledged' and len(report['sends'])==1,report
                 text=report['sends'][0]['args'][0]
-                assert 'API' in text and mode+'-superseded' in text and 'تغییر یا حذف سرویس' in text,text
+                assert 'API' in text and mode+'-superseded' in text and catalog_message('operational_reports.service_superseded').strip() in text,text
                 case('superseded_api_wallet_report_searchable_and_delivered')
                 case('superseded_submitted_api_receipt_credits_without_service')
                 # An unfunded superseded receipt must still allow a real reject,

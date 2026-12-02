@@ -48,15 +48,15 @@ def identity() -> tuple[str, str, tuple[int, int, int, int, int, int]]:
     return head, tree, stamp
 
 
-def members() -> list[str]:
-    """Read current HEAD's tracked runtime members, not historical manifests."""
+def member_blobs() -> dict[str, str]:
+    """Read current runtime paths and immutable blob IDs in a single Git query."""
     entries = git("ls-tree", "-rz", "--full-tree", "HEAD").split(b"\0")
-    names = set()
+    names = {}
     for entry in entries:
         if not entry:
             continue
         meta, name = entry.split(b"\t", 1)
-        mode, kind, _ = meta.split(b" ")
+        mode, kind, blob = meta.split(b" ")
         if name.startswith(b"/") or b"\\" in name or b".." in name.split(b"/"):
             raise RuntimeError("Unsafe committed path")
         path = name.decode("utf-8")
@@ -65,7 +65,7 @@ def members() -> list[str]:
                 raise RuntimeError("Runtime member is not a regular Git blob: " + path)
             if path == "baseInfo.php":
                 raise RuntimeError("Private runtime config cannot be packaged")
-            names.add(path)
+            names[path] = blob.decode("ascii")
     if not ROOT_FILES.issubset(names):
         raise RuntimeError("Missing core Stable PHP entrypoint")
     if not any(n.startswith("messages/") for n in names):
@@ -76,7 +76,11 @@ def members() -> list[str]:
         raise RuntimeError("Private baseInfo.php is present in source checkout")
     if any((ROOT / name).is_symlink() or not (ROOT / name).is_file() for name in names):
         raise RuntimeError("Missing or symlinked runtime source file")
-    return sorted(names)
+    return dict(sorted(names.items()))
+
+
+def members() -> list[str]:
+    return list(member_blobs())
 
 
 def build() -> tuple[bytes, dict]:
@@ -85,10 +89,9 @@ def build() -> tuple[bytes, dict]:
     binary = io.BytesIO()
     with zipfile.ZipFile(binary, "w", compression=zipfile.ZIP_DEFLATED,
                          compresslevel=9) as archive:
-        for name in members():
+        for name, actual in member_blobs().items():
             data = (ROOT / name).read_bytes()
             obj = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
-            actual = git("rev-parse", "HEAD:" + name).decode().strip()
             if obj != actual:
                 raise RuntimeError("Uncommitted runtime bytes: " + name)
             files[name] = {"size": len(data), "sha256": sha256(data),

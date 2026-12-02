@@ -42,7 +42,11 @@ def current_table_ddl(name):
 
 
 @contextlib.contextmanager
-def owned_database(schema_path=ROOT/'database/current-schema.sql'):
+def owned_database(schema_path=ROOT/'database/current-schema.sql', *, databases=tuple(NAMES)):
+    # Use two databases only for suites that exercise cross-database behavior.
+    databases=tuple(databases)
+    if not databases or len(set(databases))!=len(databases) or not set(databases)<=set(NAMES):
+        raise ValueError('Unexpected disposable fixture database selection')
     for tool in ['mariadb-install-db','mariadbd','mariadb','php']:
         if not shutil.which(tool):raise RuntimeError('Missing existing prerequisite: '+tool)
     env={'PATH':os.environ.get('PATH','/usr/bin:/bin'),'LANG':'C.UTF-8','HOME':'/nonexistent'}
@@ -80,9 +84,9 @@ def owned_database(schema_path=ROOT/'database/current-schema.sql'):
                     if (d/'mysql.sock').exists() and subprocess.run(client+['-e','SELECT 1'],env=env,capture_output=True,timeout=3).returncode==0:break
                     time.sleep(.1)
                 else:raise RuntimeError('Owned fixture not ready')
-                for name in NAMES:
+                sql=schema_path.read_bytes()+SEED.encode()
+                for name in databases:
                     subprocess.run(client+['-e','CREATE DATABASE '+name+' CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'],env=env,check=True,capture_output=True,timeout=5)
-                    sql=schema_path.read_bytes()+SEED.encode()
                     # MariaDB DDL on a shared development VM may briefly be
                     # I/O-bound. A 10-second subprocess timeout incorrectly
                     # classified slow fixture initialization as product failure.
@@ -123,8 +127,8 @@ def restore_empty_fixture(work,env,db):
     if p.returncode:raise RuntimeError(p.stderr.decode(errors='replace')[:600])
 
 
-def seed(work,env,url):
-    for db in DBS:
+def seed(work,env,url,*,databases=DBS):
+    for db in databases:
         sql(work,env,'DELETE FROM orders_list WHERE id=91; DELETE FROM server_config WHERE id IN (2,3,4); DELETE FROM server_plans WHERE id=7;',db)
         for ident,typ in [(2,'pasarguard'),(3,'sanaei'),(4,'alireza')]:
             safe=url.replace("'","''")
@@ -132,11 +136,11 @@ def seed(work,env,url):
         sql(work,env,"INSERT INTO server_plans (id,catid,server_id,title,days,volume,price,descr,active,date,provider_group_ids) VALUES (7,1,3,'Fixture',30,2,100,'description',1,'fixture','[2,5]');",db)
         sql(work,env,"INSERT INTO orders_list (id,userid,token,transid,fileid,server_id,remark,uuid,expire_date,link,amount,status,date) VALUES (91,1001,REPEAT('a',30),'fixture',7,3,'fixture-user','fixture-uuid',1800000100,'[\"vless://fixture\"]',100,1,'fixture');",db)
 
-def init(work:Path,env:dict,url:str):
-    for db in SIDE:
+def init(work:Path,env:dict,url:str,*,databases=SIDE):
+    for db in databases:
         # All tables are fixture-owned; delete dependents before their sources.
         sql(work,env,'SET FOREIGN_KEY_CHECKS=0; DELETE FROM payment_followup_attempts; DELETE FROM payment_followup_intents; DELETE FROM payment_delivery_attempts; DELETE FROM payment_delivery_parts; DELETE FROM payment_delivery_intents; DELETE FROM payment_message_refs; DELETE FROM payment_transactions; DELETE FROM payment_attempts; DELETE FROM referral_awards; DELETE FROM service_mutations; DELETE FROM service_effects; DELETE FROM discount_redemptions; DELETE FROM discount_allowance_adjustments; DELETE FROM service_operations; DELETE FROM wallet_adjustments; DELETE FROM wallet_entries; DELETE FROM orders_list; DELETE FROM pays; DELETE FROM server_plans; DELETE FROM server_info; DELETE FROM server_categories; SET FOREIGN_KEY_CHECKS=1; UPDATE users SET step=\'none\', freetrial=NULL, temp=NULL, wallet=50000, is_agent=0, discount_percent=NULL;',db)
-    seed(work,env,url)
+    seed(work,env,url,databases=databases)
     sqls="""
 DELETE FROM orders_list;
 INSERT INTO server_info (id,title,ucount,remark,flag,active,state)
@@ -149,4 +153,4 @@ INSERT INTO server_plans (id,catid,server_id,title,days,volume,price,descr,activ
  VALUES (8,1,2,'Free fixture',30,2,0,'fixture-free',1,'fixture','[2,5]');
 UPDATE users SET is_agent=1, discount_percent='{"normal":10,"plans":{},"servers":{}}', wallet=50000 WHERE userid=9002;
 """
-    for db in SIDE:sql(work,env,sqls,db)
+    for db in databases:sql(work,env,sqls,db)

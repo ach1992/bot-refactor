@@ -1,19 +1,112 @@
 # Current source validation (PHP 8.5)
 
-The required GitHub Actions status is `php85-validation` in
+The project requires the GitHub Actions status `php85-validation` in
 [.github/workflows/ci.yml](../../.github/workflows/ci.yml). It validates
 the current source, not an installed bot. The executable check roster,
 required case names and invocation details are owned by
 [`tools/ci_quick.py`](../../tools/ci_quick.py); actual results and timings
 belong to the exact Actions run. Do not maintain duplicate historical test
-matrices or claim that a previous run proves a changed candidate.
+matrices or rerun previously validated unaffected behavior. Reused evidence must be explicitly linked and verified.
 
 ## Required gate
 
-- Check out the exact candidate commit. One PHP 8.5 runner and a
-  SHA256-verified MariaDB fixture toolchain run source-real tests using
-  disposable socket-only databases and owned loopback peers. No live
-  merchant, Telegram, provider or customer database.
+The workflow reports source validation; it does not itself configure GitHub
+branch protection or authorize a merge. Platform enforcement is a separate
+repository setting. A PR run validates its exact source HEAD/tree. When
+the integration target advances and the resulting merge tree differs from
+that source tree, the source PASS is not proof of the combined tree.
+Reconcile the effective candidate and target through the existing
+independent-review and Owner integration gates. On main, prior PR evidence
+is reusable only for the matching original base and identical resulting
+tree; otherwise the actual main change receives ordinary validation.
+
+The workflow plans impact from the exact PR base/candidate or main push
+before/after commit, using Git rather than commit-message claims.
+[`tools/ci_impact.py`](../../tools/ci_impact.py) owns the semantic module
+and cross-module suite associations. Test-only changes follow transitive
+local imports and named fixture references. Runtime paths also select
+directly referencing suites and lightweight presentation/source audits.
+The plan records both selected and skipped checks and affected lint files.
+
+- Documentation-only changes and identical trees execute no runtime tests.
+  PHP token-equivalent comment/formatting changes and declarative catalog
+  display-only value edits with the same keys, parameters and markup/URL
+  structure also execute no functional suites. A runtime-byte change still builds
+  and verifies the exact candidate ZIP. A docs-only PR follow-up with
+  verified earlier evidence does not rebuild that unchanged runtime.
+- The content classifier in `tools/ci_content.py` parses PHP tokens without
+  executing the application. Text-command labels, structural catalog edits,
+  executable changes and unrecognized syntax are not classified as harmless.
+- Known runtime and test-tool changes run affected suites, with PHP and
+  the SHA256-verified MariaDB fixture toolchain prepared only if required.
+  Whole-catalog/source audits are selected for relevant presentation
+  expressions, not every unrelated database or service change.
+  Edits to unregistered standalone test drivers with no active suite
+  dependency do not trigger product suites. A display-only label can change
+  language, ordinary acronyms and literal punctuation without a functional
+  test; labels consumed as input commands and actual template substitution
+  markers are different behavioral dependencies. The behavioral catalog
+  ownership map covers cancellation/back routing and the exact matching
+  configuration-message template/removable section, including one-sided
+  wording edits. The existing simple-server-display suite checks actual
+  empty, hidden and visible config output against the current catalog.
+- `tools/ci_previous.py` verifies a prior successful same-repository PR run,
+  its required final job, exact source/tree, original comparison base,
+  validator identity and report artifact. On the same PR, an ancestor's
+  evidence is reused and only its delta is planned. On main, a merged PR's
+  evidence is reused only when the resulting Git tree is identical and
+  the original base matches the push's before SHA. Missing or mismatched
+  evidence falls back to ordinary selection. The run and job head SHAs
+  and artifact report bind historical source identity; GitHub may update
+  the PR association to its latest head. Reuse is not a claim that
+  skipped suites ran on the new commit. The plan separates the current
+  package build from the inherited package obligation on main
+  (`package_on_integration`); a skipped PR package must not erase that
+  obligation when the identical tree is integrated.
+- Shared contracts (database schema, bootstrap, ledger, checkout admission,
+  shared Telegram transport and structural catalog changes), added/deleted
+  runtime files, unknown paths/base and CI machinery changes fall back
+  to the full current roster. Manual workflow dispatch requests full
+  validation explicitly.
+- Broad plans partition the selected suites across independent hosted
+  runners using observed suite-duration hints; small plans use one test
+  runner and empty plans use none. The final `php85-validation` job
+  verifies every planned shard's exact head/tree, plan, successful status,
+  disjoint complete roster and compatible PHP evidence, then packages
+  when required. [Measured scheduling weights](../../tools/ci_timings.json)
+  are declarative: changing only these weights runs the planner tests, not
+  the functional roster or package build. Their shape, registered suite
+  identities and exact partition are checked. The planner needs history
+  for comparison and prior evidence; only the schema-migration shard
+  needs historical Git objects for execution. Other shards and the final
+  gate use shallow exact-HEAD checkouts. The aggregate report records
+  each shard duration and the longest shard elapsed time.
+- Service execution is a semantic family with independent current-core
+  (strict/nonthrowing MySQLi), commerce, name occupancy, original-payment
+  actions, delivery identity, report revisions and large-report units.
+  Common service engine changes cover the family. Explicit leaf routes
+  select only units that exercise those routes. CI verifies each unit's
+  section/mode and required named cases. The developer driver supports
+  `--section` and `--mysqli-mode`; its full default still runs all
+  sections. Single-database fixtures initialize only the database used
+  by their scenarios; actual cross-database tests retain both.
+  Coordinator-only changes run the actual coordinator fixture; changes to
+  warning/deletion and broadcast checkpoint worker bodies select the actual
+  worker suites, not coordinator tests that replace those bodies with stubs.
+- DELETE reconfirmation has independent callback, recovery, claims and
+  scheduled-Cron units. Full invocation retains all 40 case occurrences;
+  CI verifies each section's exact named multiset. Actual timeout cases
+  remain; lost-ACK-only cases use real interrupted loopback responses.
+- Customer, checkout and promotion scenarios share a separate route driver
+  (not another suite's scenario file). Extract the required PHP functions
+  once from the current checkout per fixture; each request still runs in
+  an isolated PHP process and executes the actual current route.
+- All executed source-real tests use disposable socket-only databases and
+  owned loopback peers. No live merchant, Telegram, provider or customer
+  database. Selection is conservative semantic ownership, not measured
+  execution coverage; maintain affected associations when moving behavior.
+- Full validation covers the roster in `tools/ci_quick.py`; selected runs explicitly
+  report their narrower scope. No skipped test is reported as passed.
 - Exercise current ledger, opening balances, receipt credit/funding,
   hosted/manual/SMS/gift evidence, immutable quotes, discounts/eligibility,
   shared Native/service operations, original identity, recovery and
@@ -30,8 +123,13 @@ matrices or claim that a previous run proves a changed candidate.
   deletion, scoped access/plan changes, lifecycle, wallet adjustments/
   transfers, staff and actor permissions, reporting, Cron isolation,
   admin/customer route behavior, browser output and Telegram projection.
-  Preserve exact approved Persian catalog/Telegram wire behavior with
-  explicit current amendments and negative parity controls.
+  Validate current catalog bindings, callback identities, escaping and
+  semantic outcomes. The login suite executes the real rendered JavaScript
+  with a small Node.js standard-library DOM/transport/timer fixture using
+  parsed current form markup, real PHP JSON responses and synthetic
+  special-character catalog values; no browser framework, network or
+  historical snapshot. Wording approval belongs to source review; do not
+  assert historic rendered bytes or exact source-expression snapshots.
 - Preserve named current regressions for direct-gift claim serialization,
   physical-alias holds and atomic SQL failure; scheduled-gift frozen membership,
   restart/hold, bounded chunks and concurrent worker completion; automatic
@@ -47,10 +145,13 @@ matrices or claim that a previous run proves a changed candidate.
   SHA256SUMS with `tools/package_current.py`; publish CI report and
   runtime artifact for that commit. Successful tests without required
   packaging are not a successful full gate.
-- Only the workflow's proven `README.md` and `docs/**/*.md` documentation-only
-  diff can skip runtime checks. Unknown changes and other paths
-  (including AGENTS.md) run the normal gate. No obsolete tests are
-  revived merely to preserve historic compatibility.
+- Retain current regressions, including the v0.12.7-to-current migration
+  and populated restore rehearsal for still-deployed source schemas.
+  Completed v0.12.5/v0.12.6/RC1 migration evidence and the old Native
+  counterexample belong to immutable Git history, not recurring CI.
+  Historical presentation hashes, prior source execution, retired-handler
+  text inventories and duplicated fixture checks are not recurring gates.
+  Current behavioral and source ownership checks remain active.
 
 Discount changes require disposable current-schema route and funding
 coverage: non-consuming application, last-slot contention, insufficient
@@ -62,11 +163,23 @@ validation does not authorize a live migration or production test.
 ## Local use
 
 From a clean exact-source checkout with PHP 8.5, matching extensions,
-MariaDB fixture binaries and Python 3:
+MariaDB fixture binaries and Python 3 (Node.js is used only by the login
+JavaScript fixture; the hosted image already provides it):
 
 ```sh
 python3 tools/ci_quick.py --report /tmp/achbot-ci-quick.json
 ```
+
+To inspect or execute the exact affected plan from a known base commit:
+
+```sh
+python3 tools/ci_quick.py --base "$BASE_SHA" --plan /tmp/achbot-ci-plan.json
+python3 tools/ci_quick.py --base "$BASE_SHA" --report /tmp/achbot-ci-quick.json
+```
+
+Use full validation for release readiness and when the impacted scope
+cannot be established. The artifact and workflow summary distinguish a
+full current roster from an affected or no-runtime-change plan.
 
 For a targeted high-risk or failing scenario, run its actual current
 fixture and inspect its real output. Example:

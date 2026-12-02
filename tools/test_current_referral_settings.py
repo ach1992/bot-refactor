@@ -185,7 +185,7 @@ if ($data==='inviteFriends') {
 def main():
     p=argparse.ArgumentParser();p.add_argument('--run-disposable',action='store_true',required=True);p.add_argument('--report',type=Path)
     a=p.parse_args();checks=[]
-    with owned.owned_database(ROOT/'database/current-schema.sql') as (w,env):
+    with owned.owned_database(databases=(DB,)) as (w,env):
         driver=w/'referral-settings.php';driver.write_text(PHP)
         counter=itertools.count(1000);lock=threading.Lock()
         def sql(q):return owned.sql(w,env,q,DB).strip()

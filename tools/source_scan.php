@@ -1,5 +1,5 @@
 <?php
-/** Tokenize PHP without executing application code. Used by V0 inventory/tests. */
+/** Tokenize PHP without executing application code. Used by current source audits and isolated route fixtures. */
 declare(strict_types=1);
 
 function achbotTokens(string $source): array
@@ -62,13 +62,24 @@ function achbotFunctions(string $source, ?array $tokens = null): array
     return $functions;
 }
 
-function achbotExtractFunction(string $path, string $name): string
+/** Read and parse one exact source file, returning only the requested functions. */
+function achbotExtractFunctions(string $path, array $names): array
 {
     $source = file_get_contents($path);
     if ($source === false) throw new RuntimeException('Cannot read source');
-    $found = array_values(array_filter(achbotFunctions($source), fn(array $f): bool => $f['name'] === $name));
-    if (count($found) !== 1) throw new RuntimeException('Function not unique: ' . $name);
-    return substr($source, $found[0]['offset'], $found[0]['length']);
+    $functions = achbotFunctions($source);
+    $result = [];
+    foreach ($names as $name) {
+        $found = array_values(array_filter($functions, fn(array $f): bool => $f['name'] === $name));
+        if (count($found) !== 1) throw new RuntimeException('Function not unique: ' . $name);
+        $result[$name] = substr($source, $found[0]['offset'], $found[0]['length']);
+    }
+    return $result;
+}
+
+function achbotExtractFunction(string $path, string $name): string
+{
+    return achbotExtractFunctions($path, [$name])[$name];
 }
 
 if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {

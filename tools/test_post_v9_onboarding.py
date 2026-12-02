@@ -252,7 +252,7 @@ def main() -> None:
     if not re.search(r"\$userInfo\s*=\s*\$uinfo->fetch_assoc\(\)\s*\?:\s*\[\];",
                      (ROOT/"config.php").read_text()):
         raise AssertionError("missing actor safe initial state")
-    with owned.owned_database() as (w,env):
+    with owned.owned_database(databases=(DB,)) as (w,env):
         write_runtime(w)
         def run(**kwargs):
             response=call(w,env,kwargs)

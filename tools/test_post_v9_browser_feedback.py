@@ -5,6 +5,7 @@ Uses only the shared page Renderer and an owned loopback PHP server.
 No payment provider, Telegram, database, installed customer or payment route.
 """
 from __future__ import annotations
+from catalog_fixture import message as catalog_message
 
 import argparse
 from contextlib import contextmanager
@@ -87,40 +88,40 @@ def exercise():
         assert response.status == 200
         assert 'lang="fa" dir="rtl"' in content
         assert 'class="panel completed"' in content
-        assert "عملیات ثبت و تکمیل شد" in content
+        assert catalog_message('gateway.payment_page.render_payment_page.text.e5b6190b3e') in content
         cases.append("caller_confirmed_fulfillment_has_positive_presentation")
 
         _, content = page("✅ پرداخت شما با موفقیت انجام شد.",
                           "پرداخت جدید", True)
         assert 'class="panel neutral"' in content
-        assert "عملیات ثبت و تکمیل شد" not in content
+        assert catalog_message('gateway.payment_page.render_payment_page.text.e5b6190b3e') not in content
         cases.append("payment_positive_legacy_true_unconfirmed_delivery_never_green")
 
         _, content = page("✅ پرداخت شما با موفقیت انجام شد.",
                           "درگاه نمونه", True, outcome="review")
         assert 'class="panel review"' in content
-        assert "نیازمند بررسی" in content
-        assert "عملیات ثبت و تکمیل شد" not in content
+        assert catalog_message('gateway.payment_page.render_payment_page.text.9c641f40e0') in content
+        assert catalog_message('gateway.payment_page.render_payment_page.text.e5b6190b3e') not in content
         cases.append("verified_provider_payment_unconfirmed_delivery_needs_review")
 
         _, content = page("پرداخت شما انجام نشد!", "درگاه نکست پی", outcome="failed")
         assert 'class="panel failed"' in content
-        assert 'پرداخت انجام نشد' in content
-        assert "نیازمند بررسی" not in content
+        assert catalog_message('gateway.payment_page.render_payment_page.text.0aa6b2235a') in content
+        assert catalog_message('gateway.payment_page.render_payment_page.text.9c641f40e0') not in content
         cases.append("nextpay_authoritative_rejected_is_distinct_definitive_failure")
 
         _, content = page(
             "وضعیت پرداخت هنوز قطعی نیست یا استعلام در دسترس نیست؛ لطفاً بعداً دوباره بررسی کنید.",
             "درگاه نکست پی", outcome="review")
         assert 'class="panel review"' in content
-        assert "پرداخت انجام نشد" not in content
+        assert catalog_message('gateway.payment_page.render_payment_page.text.0aa6b2235a') not in content
         cases.append("nextpay_uncertain_verification_review_not_failure")
 
         _, content = page(
             "نتیجه تراکنش نیازمند تطبیق با پذیرنده است؛ سفارش لغو نشد.",
             "پیگیری زرین پال", outcome="review")
         assert 'class="panel review"' in content
-        assert "پرداخت انجام نشد" not in content
+        assert catalog_message('gateway.payment_page.render_payment_page.text.0aa6b2235a') not in content
         cases.append("zarinpal_uncertain_verification_review_not_failure")
 
         _, content = page("وضعیت تراکنش از پذیرنده قابل تایید نبود؛ سفارش محفوظ است.",
@@ -132,7 +133,7 @@ def exercise():
             "پرداخت در حال بررسی خودکار است؛ برای دریافت سرویس نیازی به زدن دکمه بازگشت نیست.",
             "در حال بررسی", True, outcome="pending")
         assert 'class="panel pending"' in content
-        assert "در انتظار نتیجه" in content
+        assert catalog_message('gateway.payment_page.render_payment_page.text.a5c5d3b4fb') in content
         cases.append("nowpayments_pending_return_requires_future_confirmation")
 
         _, content = page(
@@ -145,7 +146,7 @@ def exercise():
             "✅ پرداخت شما با موفقیت انجام شد، مبلغ ۱۰۰۰ تومان به کیف پول شما اضافه شد.",
             "شارژ کیف پول", True, outcome="completed")
         assert 'class="panel completed"' in content
-        assert "عملیات ثبت و تکمیل شد" in content
+        assert catalog_message('gateway.payment_page.render_payment_page.text.e5b6190b3e') in content
         cases.append("verified_committed_wallet_credit_can_present_completion")
 
         _, content = page("✅ پرداخت شما با موفقیت انجام شد. اشتراک نمونه با موفقیت تمدید شد.",
@@ -157,12 +158,12 @@ def exercise():
             "پرداخت شما با موفقیت انجام شد ولی تمدید سرویس با مشکل مواجه شد.",
             "درگاه نمونه", True, outcome="review")
         assert 'class="panel review"' in content
-        assert "عملیات ثبت و تکمیل شد" not in content
+        assert catalog_message('gateway.payment_page.render_payment_page.text.e5b6190b3e') not in content
         cases.append("paid_but_unresolved_service_effect_stays_review")
 
         _, content = page("کد پرداخت یافت نشد.", "خطا!")
         assert 'class="panel neutral"' in content
-        assert "پرداخت انجام نشد" not in content
+        assert catalog_message('gateway.payment_page.render_payment_page.text.0aa6b2235a') not in content
         cases.append("unknown_payment_code_is_not_authoritative_terminal_failure")
 
         _, content = page("درخواست شما ثبت شده است؛ نتیجه در ربات اعلام می‌شود.")
@@ -207,13 +208,13 @@ def exercise():
                             "YOUR_BOT_NAME", "CHANGE_ME"):
             _, content = page("پیگیری سفارش", bot=placeholder)
             assert 'href=' not in content, placeholder
-            assert "از داخل ربات" in content, placeholder
+            assert catalog_message('gateway.payment_page.browser_text.911c66993a').strip() in content, placeholder
         cases.append("documented_and_known_unconfigured_bot_placeholders_blocked")
 
         for invalid in ("x", "ACh!bot", "ab/evil", "aaa?redirect=x", ""):
             _, content = page("منتظر نتیجه بمانید.", bot=invalid)
             assert 'href=' not in content, invalid
-            assert "از داخل ربات" in content
+            assert catalog_message('gateway.payment_page.browser_text.911c66993a').strip() in content
         cases.append("invalid_or_missing_bot_username_has_safe_no_dead_link")
 
         _, content = page("در حال پردازش؛ لطفاً منتظر بمانید.")

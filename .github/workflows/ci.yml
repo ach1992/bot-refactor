@@ -8,16 +8,22 @@ on:
 
 permissions:
   contents: read
+  actions: read
+  pull-requests: read
 
 concurrency:
   group: achbot-ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  validate:
-    name: php85-validation
+  plan:
+    name: Plan current checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    outputs:
+      matrix: ${{ steps.impact.outputs.matrix }}
+      has_work: ${{ steps.impact.outputs.has_work }}
+      package: ${{ steps.impact.outputs.package }}
+      plan: ${{ steps.impact.outputs.plan }}
     steps:
       - name: Checkout exact source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -26,37 +32,51 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Skip runtime checks for documentation-only changes
-        id: docs
+      - name: Plan exact change impact
+        id: impact
         env:
+          GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          python3 - <<'PYDOC'
-          import os, re, subprocess
-          def valid_sha(value):
-              return bool(re.fullmatch(r"[0-9a-f]{40}", value or "")) and value != "0"*40
-          base, head = os.environ.get("BASE_SHA"), os.environ["HEAD_SHA"]
-          docs_only = False
-          if valid_sha(base) and valid_sha(head):
-              available = subprocess.run(["git","cat-file","-e",base+"^{commit}"],check=False)
-              if available.returncode == 0:
-                  raw = subprocess.check_output(["git","diff","--name-status","-z",base,head,"--"])
-                  fields = raw.rstrip(b"\0").split(b"\0") if raw else []
-                  pairs = list(zip(fields[::2],fields[1::2])) if len(fields)%2 == 0 else []
-                  docs_only = bool(pairs) and len(pairs)*2 == len(fields) and all(
-                      status in (b"M",b"A",b"D") and
-                      (path == b"README.md" or
-                       (path.startswith(b"docs/") and path.endswith(b".md")))
-                      for status,path in pairs)
-          with open(os.environ["GITHUB_OUTPUT"],"a",encoding="utf-8") as fh:
-              fh.write(f"docs_only={str(docs_only).lower()}\n")
-          print("Docs-only change:",docs_only)
-          PYDOC
+          set -euo pipefail
+          args=()
+          if [[ "$EVENT_NAME" != workflow_dispatch ]]; then
+            args+=(--base "$BASE_SHA")
+          fi
+          python3 tools/ci_previous.py --base "$BASE_SHA" --output "$RUNNER_TEMP/ci-previous.json"
+          python3 tools/ci_quick.py --plan "$RUNNER_TEMP/ci-plan.json" --previous "$RUNNER_TEMP/ci-previous.json" "${args[@]}"
+          python3 - <<'PY'
+          import json, os
+          plan=json.load(open(os.environ["RUNNER_TEMP"]+"/ci-plan.json"))
+          matrix={"include":[{key:row[key] for key in ("id","requires_php","requires_mariadb","requires_history")}
+                             for row in plan["shards"]]}
+          with open(os.environ["GITHUB_OUTPUT"],"a") as f:
+              f.write("matrix="+json.dumps(matrix,separators=(",",":"))+"\n")
+              f.write("has_work="+str(bool(plan["shards"])).lower()+"\n")
+              f.write("package="+str(plan["package"]).lower()+"\n")
+              f.write("plan="+json.dumps(plan,separators=(",",":"))+"\n")
+          PY
+
+  checks:
+    name: Current checks (${{ matrix.id }})
+    needs: plan
+    if: needs.plan.outputs.has_work == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - name: Checkout exact source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: ${{ matrix.requires_history && '0' || '1' }}
+          persist-credentials: false
 
       - name: Setup PHP 8.5
-        if: steps.docs.outputs.docs_only != 'true'
+        if: matrix.requires_php
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
         with:
           php-version: '8.5'
@@ -65,7 +85,7 @@ jobs:
           tools: none
 
       - name: Restore MariaDB fixture binary
-        if: steps.docs.outputs.docs_only != 'true'
+        if: matrix.requires_mariadb
         id: mariadb_cache
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
@@ -73,7 +93,7 @@ jobs:
           key: achbot-mariadb-ubuntu2404-x64-10.11.19-7efb257927f31f4422f496246b32590d0b7617f3d9dd900e575de761b302d919
 
       - name: Verify and prepare isolated MariaDB fixtures
-        if: steps.docs.outputs.docs_only != 'true'
+        if: matrix.requires_mariadb
         run: |
           set -euo pipefail
           version=10.11.19
@@ -102,36 +122,129 @@ jobs:
           printf '%s\n' "$root/bin" "$root/scripts" >> "$GITHUB_PATH"
 
       - name: Cache verified MariaDB fixture binary
-        if: steps.docs.outputs.docs_only != 'true' && steps.mariadb_cache.outputs.cache-hit != 'true'
+        if: matrix.requires_mariadb && steps.mariadb_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ${{ runner.temp }}/mariadb-10.11.19-linux-systemd-x86_64.tar.gz
           key: achbot-mariadb-ubuntu2404-x64-10.11.19-7efb257927f31f4422f496246b32590d0b7617f3d9dd900e575de761b302d919
 
-      - name: Test real current PHP/payment/customer/provider routes
-        if: steps.docs.outputs.docs_only != 'true'
+      - name: Execute this planned regression shard
         env:
+          SHARD: ${{ matrix.id }}
+          PLAN: ${{ needs.plan.outputs.plan }}
           TMPDIR: ${{ runner.temp }}
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           set -euo pipefail
-          python3 -m py_compile tools/ci_quick.py tools/package_current.py
-          python3 tools/ci_quick.py --report "$RUNNER_TEMP/ci-quick.json"
+          args=()
+          if [[ "$EVENT_NAME" != workflow_dispatch ]]; then
+            args+=(--base "$BASE_SHA")
+          fi
+          printf '%s\n' "$PLAN" > "$RUNNER_TEMP/ci-plan.json"
+          python3 tools/ci_quick.py --plan-file "$RUNNER_TEMP/ci-plan.json" --shard "$SHARD" --report "$RUNNER_TEMP/ci-shard.json" "${args[@]}"
+
+      - name: Publish shard evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: achbot-checks-${{ matrix.id }}
+          path: ${{ runner.temp }}/ci-shard.json
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+          overwrite: true
+
+  validate:
+    name: php85-validation
+    needs: [plan, checks]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Require a successful plan
+        env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+        run: test "$PLAN_RESULT" = success
+
+      - name: Checkout exact source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Recover exact plan
+        env:
+          PLAN: ${{ needs.plan.outputs.plan }}
+        run: printf '%s\n' "$PLAN" > "$RUNNER_TEMP/ci-plan.json"
+
+      - name: Require successful execution of all selected shards
+        env:
+          CHECK_RESULT: ${{ needs.checks.result }}
+          HAS_WORK: ${{ needs.plan.outputs.has_work }}
+        run: |
+          set -euo pipefail
+          if [[ "$HAS_WORK" == true ]]; then
+            test "$CHECK_RESULT" = success
+          else
+            test "$HAS_WORK" = false
+            test "$CHECK_RESULT" = skipped
+          fi
+
+      - name: Download selected shard reports
+        if: needs.plan.outputs.has_work == 'true'
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          pattern: achbot-checks-*
+          path: ${{ runner.temp }}/achbot-shards
+
+      - name: Verify and aggregate exact shard evidence
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$EVENT_NAME" != workflow_dispatch ]]; then
+            args+=(--base "$BASE_SHA")
+          fi
+          mkdir -p "$RUNNER_TEMP/achbot-shards"
+          python3 tools/ci_quick.py --plan-file "$RUNNER_TEMP/ci-plan.json" --aggregate "$RUNNER_TEMP/ci-quick.json" --shard-reports "$RUNNER_TEMP/achbot-shards" "${args[@]}"
+          python3 - <<'PY'
+          import json, os
+          root=os.environ["RUNNER_TEMP"]
+          plan=json.load(open(root+"/ci-plan.json"))
+          report=json.load(open(root+"/ci-quick.json"))
+          if report["coverage"] != plan or report["status"] != "PASS":
+              raise SystemExit("Combined evidence does not match the initial plan")
+          PY
 
       - name: Rebuild and verify exact-head runtime ZIP
-        if: steps.docs.outputs.docs_only != 'true'
+        if: needs.plan.outputs.package == 'true'
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/achbot-current"
           python3 tools/package_current.py create --output "$RUNNER_TEMP/achbot-current/runtime.zip"
           python3 tools/package_current.py verify             --zip "$RUNNER_TEMP/achbot-current/runtime.zip"             --manifest "$RUNNER_TEMP/achbot-current/runtime.zip.manifest.json"
-          cp "$RUNNER_TEMP/ci-quick.json" "$RUNNER_TEMP/achbot-current/ci-quick.json"
           (cd "$RUNNER_TEMP/achbot-current" && sha256sum runtime.zip runtime.zip.manifest.json > SHA256SUMS)
 
-      - name: Publish check evidence and runtime package
-        if: steps.docs.outputs.docs_only != 'true'
+      - name: Collect exact change-impact and test evidence
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/achbot-current"
+          for file in ci-plan.json ci-quick.json; do
+            if [[ -f "$RUNNER_TEMP/$file" ]]; then
+              cp "$RUNNER_TEMP/$file" "$RUNNER_TEMP/achbot-current/$file"
+            fi
+          done
+
+      - name: Publish check evidence and optional runtime package
+        if: always() && needs.plan.result == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: achbot-current-${{ github.event.pull_request.head.sha || github.sha }}
+          overwrite: true
           path: ${{ runner.temp }}/achbot-current/
           if-no-files-found: error
           retention-days: 14
@@ -139,24 +252,33 @@ jobs:
 
       - name: Describe actual CI coverage
         if: always()
-        env:
-          DOCS_ONLY: ${{ steps.docs.outputs.docs_only }}
         run: |
-          echo "## AChBot PHP 8.5" >> "$GITHUB_STEP_SUMMARY"
-          echo "Documentation only: $DOCS_ONLY" >> "$GITHUB_STEP_SUMMARY"
-          if [[ -f "$RUNNER_TEMP/ci-quick.json" ]]; then
-            python3 - <<'PY'
-          import json,os
-          data=json.load(open(os.environ["RUNNER_TEMP"]+"/ci-quick.json"))
+          python3 - <<'PY'
+          import json,os,pathlib
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])
           with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:
-              f.write("Current functional regression: "+data["status"]+"\n")
-              f.write("Measured test seconds: "+str(data["elapsed_seconds"])+"\n")
-              f.write("Old pre-Stable version tests: NOT RUN and not required.\n")
-              for case in data["checks"]:
-                  f.write("- "+case["name"]+": "+case["status"]+" ("+str(case["elapsed_seconds"])+" s)\n")
+              f.write("## AChBot validation\n")
+              if not (root/"ci-plan.json").is_file():
+                  f.write("Impact plan unavailable.\n")
+              else:
+                  plan=json.loads((root/"ci-plan.json").read_text())
+                  f.write("Mode: "+plan["mode"]+"\n\nReason: "+plan["reason"]+"\n\n")
+                  f.write("Selected: "+str(len(plan["selected"]))+"; skipped: "+str(len(plan["skipped"]))+"\n\n")
+                  if plan.get("previous"):
+                      prior=plan["previous"]
+                      f.write("Reused validation: "+prior["kind"]+"; run "+str(prior["run_id"])+"; source "+prior["head"]+"\n\n")
+                  if plan.get("copy_keys"):
+                      f.write("Catalog-only edits: "+str(sum(len(v) for v in plan["copy_keys"].values()))+" keys\n\n")
+                  if plan["skipped"]:
+                      f.write("Skipped (not tested): "+", ".join(plan["skipped"])+"\n\n")
+                  if (root/"ci-quick.json").is_file():
+                      data=json.loads((root/"ci-quick.json").read_text())
+                      if data["coverage"] != plan:
+                          raise SystemExit("Executed impact plan differs from the initial plan")
+                      f.write("Result: "+data["status"]+"; longest shard seconds: "+str(data["elapsed_seconds"])+"\n")
+                      f.write("Shards: "+str(data.get("shard_elapsed_seconds", {}))+"\n")
+                      for case in data["checks"]:
+                          f.write("- "+case["name"]+": "+case["status"]+" ("+str(case["elapsed_seconds"])+" s)\n")
+                  else:
+                      f.write("Functional report unavailable; do not claim validation.\n")
           PY
-          elif [[ "$DOCS_ONLY" == true ]]; then
-            echo "No PHP/runtime files changed; native tests skipped." >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "Functional run did not produce complete evidence." >> "$GITHUB_STEP_SUMMARY"
-          fi

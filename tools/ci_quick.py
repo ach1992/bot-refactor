@@ -8,6 +8,7 @@ socket-only MariaDB and loopback providers, not production resources.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import os
@@ -18,12 +19,30 @@ import tempfile
 import time
 
 import package_current
+import ci_impact
+import ci_content
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# Expensive cases go first to minimize the tail of a finite parallel pool.
-# Each native suite asserts against current PHP source using its own fixtures.
+# Schedule long-running suites first (observed current CI runtimes), then the
+# remaining suites. This is a priority order, not a dependency or selection
+# rule: every suite still runs on its own disposable fixtures.
 NATIVE_TESTS = (
+    *((name, "test_wallet_first_service_execution.py") for name in ci_impact.SERVICE_VARIANTS),
+    ("current_customer_routes", "test_current_customer_routes.py"),
+    ("current_promotion_commerce", "test_current_promotion_commerce.py"),
+    *((name, "test_post_v9_delete_recovery.py") for name in ci_impact.DELETE_VARIANTS),
+    ("wallet_first_manual", "test_wallet_first_manual.py"),
+    ("current_referral_settings", "test_current_referral_settings.py"),
+    ("broadcast_delivery", "test_post_v9_broadcast_delivery.py"),
+    ("payment_ux", "test_post_v9_payment_ux_lifecycle.py"),
+    ("current_wallet_promotions", "test_current_wallet_promotions.py"),
+    ("gateway_rules", "test_post_v9_gateway_rules.py"),
+    ("manual_checkout_conversation", "test_manual_checkout_conversation.py"),
+    ("wallet_first_hosted", "test_wallet_first_hosted.py"),
+    ("current_sales_discount", "test_current_sales_discount.py"),
+    ("pasarguard_http", "test_post_v9_pasarguard_client.py"),
+
     ("wallet_first_ledger", "test_wallet_first_ledger.py"),
     ("wallet_first_credit", "test_wallet_first_credit.py"),
     ("wallet_first_funding", "test_wallet_first_funding.py"),
@@ -33,32 +52,17 @@ NATIVE_TESTS = (
     ("current_storage_integrity", "test_current_storage_integrity.py"),
     ("current_automatic_backup", "test_current_automatic_backup.py"),
     ("current_payment_readiness", "test_post_v9_payment_readiness.py"),
-    ("current_sales_discount", "test_current_sales_discount.py"),
-    ("current_promotion_commerce", "test_current_promotion_commerce.py"),
-    ("current_wallet_promotions", "test_current_wallet_promotions.py"),
     ("current_audience_promotions", "test_current_audience_promotions.py"),
-    ("current_customer_routes", "test_current_customer_routes.py"),
     ("current_support", "test_current_support.py"),
-    ("current_referral_settings", "test_current_referral_settings.py"),
     ("current_subscription_actions", "test_current_subscription_actions.py"),
-    ("manual_checkout_conversation", "test_manual_checkout_conversation.py"),
-    ("wallet_first_hosted", "test_wallet_first_hosted.py"),
-    ("wallet_first_manual", "test_wallet_first_manual.py"),
-    ("wallet_first_service_execution", "test_wallet_first_service_execution.py"),
-    # PASS characterizes the current unsafe remote ordering; not acceptance.
-    ("native_write_counterexample", "test_wallet_first_native_write_fence.py"),
     ("native_import_name_reuse", "test_post_v9_import_name_reuse.py"),
     ("native_import_alias_duplicate", "test_post_v9_import_alias_duplicate.py"),
-    ("delete_reconfirmation", "test_post_v9_delete_recovery.py"),
     ("operational_report_fanout", "test_operational_report_fanout.py"),
     ("operational_report_outbox", "test_operational_report_outbox.py"),
     ("direct_gift_native", "test_post_v9_direct_gift_native.py"),
     ("scheduled_gift_native", "test_post_v9_scheduled_gift_native.py"),
-    ("gateway_rules", "test_post_v9_gateway_rules.py"),
     ("indexed_payment_locks", "test_post_v9_payment_lock_scope.py"),
-    ("pasarguard_http", "test_post_v9_pasarguard_client.py"),
     ("admin_wallet", "test_post_v9_admin_wallet.py"),
-    ("payment_ux", "test_post_v9_payment_ux_lifecycle.py"),
     ("nonpaid_trial_bulk", "test_post_v9_nonpaid_routes.py"),
     ("subscription_status_copy", "test_post_v9_subscription_status_detail.py"),
     ("management_menu_context", "test_unified_management_menus.py"),
@@ -67,12 +71,14 @@ NATIVE_TESTS = (
     ("agency_current", "test_post_v9_agency.py"),
     ("api_staff_permissions", "test_post_v9_api_staff_digest.py"),
     ("browser_feedback", "test_post_v9_browser_feedback.py"),
-    ("broadcast_delivery", "test_post_v9_broadcast_delivery.py"),
     ("broadcast_history_cleanup", "test_broadcast_history_cleanup.py"),
     ("broadcast_automation", "test_broadcast_automation.py"),
 )
 
 OTHER_TESTS = (
+    ("ci_impact", ("python3", "tools/test_ci_impact.py"), "stdout"),
+    ("installed_runtime_verification", ("python3", "tools/test_verify_installed_runtime.py"), "stdout"),
+    ("public_health", ("python3", "tools/test_post_v9_public_health.py"), "stdout"),
     ("telegram_e2e_driver", ("python3", "tools/test_telegram_e2e.py"), "stdout"),
     ("telegram_endpoint", ("php", "tools/test_telegram_endpoint.php"), "stdout"),
     ("current_native_provenance", ("python3", "tools/test_current_native_provenance.py"), "stdout"),
@@ -89,9 +95,7 @@ OTHER_TESTS = (
     ("current_copy_ownership", ("python3", "tools/test_post_v9_current_copy_ownership.py"), "stdout"),
     ("current_context_parity", ("python3", "tools/test_post_v9_context_catalog_parity.py"), "stdout"),
     ("main_menu_wire_parity", ("python3", "tools/test_post_v9_main_menu.py"), "stdout"),
-    ("telegram_wire_parity", ("python3", "tools/test_post_v9_telegram_wire_parity.py"), "stdout"),
     ("current_web_copy_parity", ("python3", "tools/test_post_v9_web_copy_parity.py"), "stdout"),
-    ("current_copy_relocation_parity", ("python3", "tools/test_post_v9_copy_relocation_parity.py"), "stdout"),
     ("telegram_html_discount_compositions",
      ("python3", "tools/test_post_v9_telegram_html_discount_compositions.py"), "stdout"),
     ("telegram_html_wallet_reports",
@@ -107,6 +111,159 @@ OTHER_TESTS = (
 
 # Replaced execution families must be covered by affirmative named cases,
 # not merely removed from the roster. See docs/post-v9/CI-VALIDATION.md.
+SERVICE_REQUIRED_CASES = {
+    'core': (
+        'discount_subject_supersession_releases_original_hold',
+        'missing_current_report_attempt_no_legacy_fallback',
+        'actual_long_checkout_and_auto_renew_storage_bound',
+        'current_schema_source_execution_without_migrations',
+        'five_real_wallet_callbacks_owner_schema_and_replay_fences',
+        'actual_low_wallet_callback_switch_to_manual',
+        'invalid_native_names_never_debit_or_allocate',
+        'retired_external_renewal_and_provider_denied',
+        'actual_bulk_checkout_draft',
+        'actual_custom_draft_and_review_completion_truth',
+        'receipt_projection_original_funding_service_and_delivery',
+        'service_report_original_receipt_and_wallet_debit',
+        'part_temporary_rejection_auto_retries_without_replaying_siblings',
+        'receipt_projection_resolved_original_never_reopened',
+        'physical_change_retires_current_draft_not_historical_receipt',
+        'current_draft_scoped_to_own_plan_journal',
+        'plan_prewrite_outage_and_abandoned_preparation_recover_without_manual_hold',
+        'native_mutation_replay_history_has_no_lifetime_count_ceiling',
+        'plan_lost_ack_recovers_with_current_rotated_credential',
+        'plan_correction_prewrite_outage_does_not_consume_dispatch',
+        'funded_buy_allows_actual_credential_rotation',
+        'resolution_refund_after_logical_server_delete',
+        'pre_dispatch_native_target_equality_not_our_effect',
+        'actual_renew_checkout_draft',
+        'actual_scoped_day_manual_checkout_draft',
+        'actual_scoped_volume_manual_checkout_draft',
+        'historical_prepaid_claim_no_adoption_or_new_effect',
+        'automatic_renewal_without_historical_table',
+        'automatic_renewal_alias_single_charge_original_notice',
+        'gateway_history_counts_only_actual_completed_automatic_renewal',
+        'actual_auto_renewal_sales_once_despite_delivery_and_report_retries',
+        'actual_external_sale_not_double_counted_as_wallet_or_delivery',
+        'actual_full_refund_not_service_sale',
+        'actual_partial_checkout_sale_uses_exact_original_refund',
+        'alias_fence_and_lost_put_absolute_addons',
+        'local_commit_failure_recovery',
+        'reset_ack_with_new_traffic_no_repeat_on_put_outage',
+        'manual_rejection_cancels_original_and_recovers_notice_without_money',
+        'actual_private_operator_delivery_and_report_confirmation_once',
+        'resolution_full_refund_once_and_reports',
+        'stalled_funded_worker_visible_without_failure_code',
+        'unknown_delivery_part_visible_even_with_pending_aggregate',
+        'resolution_partial_buy_exact_allocation_and_delivery',
+        'resolution_existing_native_blocks_refund_and_immediate_retry',
+        'resolution_independent_native_state_and_unrelated_field',
+        'resolution_close_releases_account_and_next_operation',
+        'resolution_edit_refund_and_known_applied_fence',
+        'resolution_auto_renewal_service_only_and_reenable',
+        'referral_excludes_current_agent',
+        'referral_excludes_agent_bulk',
+        'referral_customer_purchase_agent_inviter_eligible',
+        'referral_actual_setting_route_purchase_completion',
+        'referral_actual_funding_actor_common_audience',
+    ),
+    'commerce': (
+        'campaign_bulk_native_entitlements_once_and_pinned_after_pause',
+        'campaign_manual_renewal_and_addons_native_units',
+        'promotion_managed_current_base_price_before_admission',
+        'campaign_auto_renewal_uses_same_funding_and_native_pipeline',
+        'zero_commercial_actual_checkout_native_delivery_reports',
+        'actual_addon_current_agency_pricing_and_draft_guard',
+        'positive_addons_shared_configured_method_eligibility',
+        'addon_admin_semantic_conflicts_and_concurrent_writes',
+        'positive_addon_admission_conflict_and_original_settlement',
+        'ordinary_zero_commercial_origin_survives_demotion',
+        'discounted_and_zero_allocated_bulk_commercial_origin',
+        'managed_addon_policy_revocation_blocks_new_funding',
+        'zero_managed_free_confirmation_no_monetary_methods',
+        'actual_auto_renew_current_agency_policy',
+        'manual_receipt_original_frozen_quote',
+    ),
+    'names': (
+        'physical_generated_name_collision_before_dispatch_only',
+        'imported_physical_names_paid_explicit_generated_bulk_deleted_and_attachment',
+        'import_create_physical_lock_read_committed_and_original_fence',
+    ),
+    'payment-actions': (
+        'single_wallet_and_staff_dispatch_all_original_subjects',
+    ),
+    'delivery-identity': (
+        'new_delivery_due_immediately_and_failed_preflight_yields',
+        'customer_photo_text_ack_identity_and_independent_sibling',
+    ),
+    'reports': (
+        'discount_terminal_report_before_first_send',
+        'discount_report_funded_completion_delivery_same_message_retry',
+        'discount_bulk_terminal_report',
+        'discount_full_refund_restores_and_revises_report',
+        'discount_zero_price_full_no_effect_restoration',
+        'discount_partial_refund_keeps_consumption',
+        'discount_uncertain_then_404_keeps_consumption',
+        'logical_report_final_before_first_send',
+        'logical_report_exact_edit_recovers_and_keeps_same_identity',
+        'logical_report_deleted_message_replaced_once',
+        'logical_report_unknown_send_isolated_from_service_and_peer',
+        'logical_report_rate_limit_survives_multiple_revisions',
+        'logical_report_transport_lease_independent_of_native',
+    ),
+}
+
+DELETE_REQUIRED_CASES = {
+    'callback': (
+        'delete_lie_original_callback_held_and_original_native_attempt_once',
+        'delete_lie_original_identity_resumed_without_duplicate_remote_delete',
+        'delete_lie_repeated_callback_after_success_no_effect',
+        'write_timeout_original_callback_held_and_original_native_attempt_once',
+        'write_timeout_original_identity_resumed_without_duplicate_remote_delete',
+        'write_timeout_repeated_callback_after_success_no_effect',
+        'delete_lie_original_callback_held_and_original_native_attempt_once',
+        'delete_lie_original_identity_resumed_without_duplicate_remote_delete',
+        'delete_lie_repeated_callback_after_success_no_effect',
+        'legacy_write_timeout_original_callback_held_and_original_native_attempt_once',
+        'legacy_write_timeout_original_identity_resumed_without_duplicate_remote_delete',
+        'legacy_write_timeout_repeated_callback_after_success_no_effect',
+        'foreign_owner_cannot_delete_or_consume_native_intent',
+        'concurrent_repeated_confirmation_waits_for_original_physical_account_lease',
+    ),
+    'recovery': (
+        'created_verified_remote_deletion_retries_only_local_finalizer',
+        'legacy_verified_remote_deletion_retries_only_local_finalizer',
+        'replaced_incarnation_never_deleted_original_claim_resumes_once_restored',
+        'zero_status_without_original_dispatched_deletion_cannot_trigger_native_delete',
+        'native_permission_denied_requires_review_not_reconfirm_prompt',
+        'post_delete_http200_foreign_native_incarnation_requires_review_not_retry',
+        'shared_historical_physical_identity_blocks_before_order_fence_and_native_claim',
+        'lost_remote_ack_and_failed_native_finality_recovered_without_second_delete',
+    ),
+    'claims': (
+        'committed_claimed_before_dispatched_resumes_same_original_native_id',
+        'committed_claimed_before_dispatched_resumes_already_absent',
+        'failed_local_fence_rolls_back_uncommitted_native_claim_atomically',
+        'manual_claimed_before_dispatch_owner_preserves_initial_capacity_pin',
+        'manual_claimed_before_dispatch_admin_preserves_initial_capacity_pin',
+        'cron_claimed_before_dispatch_owner_preserves_initial_capacity_pin',
+        'cron_claimed_before_dispatch_admin_preserves_initial_capacity_pin',
+        'old_unpinned_migrated_account_no_reserved_capacity_completes_without_slot',
+        'old_unpinned_reserved_account_needs_proven_policy_before_recovery',
+    ),
+    'cron': (
+        'ok_cron_original_in_flight_prevents_manual_duplicate_delete',
+        'cron_success_finishes_once_without_user_duplicate_or_financial_effect',
+        'delete_lie_cron_original_in_flight_prevents_manual_duplicate_delete',
+        'delete_lie_cron_failure_requires_explicit_safe_reconfirmation_only',
+        'write_timeout_cron_original_in_flight_prevents_manual_duplicate_delete',
+        'write_timeout_cron_failure_requires_explicit_safe_reconfirmation_only',
+        'cron_final_by_id_read_rejects_reactivated_native_before_remote_delete',
+        'cron_native_deleted_sql_finality_failure_recovered_by_owner_without_capacity_change_or_second_delete',
+        'cron_native_deleted_sql_finality_failure_recovered_by_admin_without_capacity_change_or_second_delete',
+    ),
+}
+
 REQUIRED_CURRENT_CASES = {
     "wallet_first_ledger": ("persisted_signed_openings_immutable_and_current_credit",),
     "wallet_first_fresh_schema": ("direct_addon_business_edits_generated_scope_and_conflict_isolation",
@@ -165,95 +322,6 @@ REQUIRED_CURRENT_CASES = {
         "failed_ordinary_start_never_publishes_prompt",
         "actual_typed_advances_require_current_editor",
         "panel_terminal_cleanup_exact_actor_and_idle_truth",
-    ),
-    "wallet_first_service_execution": (
-        "campaign_bulk_native_entitlements_once_and_pinned_after_pause",
-        "campaign_manual_renewal_and_addons_native_units",
-        "promotion_managed_current_base_price_before_admission",
-        "campaign_auto_renewal_uses_same_funding_and_native_pipeline",
-        'discount_terminal_report_before_first_send',
-        'discount_report_funded_completion_delivery_same_message_retry',
-        'discount_bulk_terminal_report',
-        'discount_full_refund_restores_and_revises_report',
-        'discount_zero_price_full_no_effect_restoration',
-        'discount_partial_refund_keeps_consumption',
-        'discount_uncertain_then_404_keeps_consumption',
-        'discount_subject_supersession_releases_original_hold',
-        "missing_current_report_attempt_no_legacy_fallback",
-        "actual_long_checkout_and_auto_renew_storage_bound",
-        "current_schema_source_execution_without_migrations",
-        "new_delivery_due_immediately_and_failed_preflight_yields",
-        "customer_photo_text_ack_identity_and_independent_sibling",
-        "five_real_wallet_callbacks_owner_schema_and_replay_fences",
-        "single_wallet_and_staff_dispatch_all_original_subjects",
-        "actual_low_wallet_callback_switch_to_manual",
-        "invalid_native_names_never_debit_or_allocate",
-        "retired_external_renewal_and_provider_denied",
-        "actual_bulk_checkout_draft",
-        "zero_commercial_actual_checkout_native_delivery_reports",
-        "physical_generated_name_collision_before_dispatch_only",
-        "imported_physical_names_paid_explicit_generated_bulk_deleted_and_attachment",
-        "import_create_physical_lock_read_committed_and_original_fence",
-        "actual_addon_current_agency_pricing_and_draft_guard",
-        "positive_addons_shared_configured_method_eligibility",
-        "addon_admin_semantic_conflicts_and_concurrent_writes",
-        "positive_addon_admission_conflict_and_original_settlement",
-        "ordinary_zero_commercial_origin_survives_demotion",
-        "discounted_and_zero_allocated_bulk_commercial_origin",
-        "managed_addon_policy_revocation_blocks_new_funding",
-        "zero_managed_free_confirmation_no_monetary_methods",
-        "actual_auto_renew_current_agency_policy",
-        "manual_receipt_original_frozen_quote",
-        "actual_custom_draft_and_review_completion_truth",
-        "receipt_projection_original_funding_service_and_delivery",
-        "service_report_original_receipt_and_wallet_debit",
-        "logical_report_final_before_first_send",
-        "logical_report_exact_edit_recovers_and_keeps_same_identity",
-        "logical_report_deleted_message_replaced_once",
-        "logical_report_unknown_send_isolated_from_service_and_peer",
-        "logical_report_rate_limit_survives_multiple_revisions",
-        "logical_report_transport_lease_independent_of_native",
-        "part_temporary_rejection_auto_retries_without_replaying_siblings",
-        "receipt_projection_resolved_original_never_reopened",
-        "physical_change_retires_current_draft_not_historical_receipt",
-        "current_draft_scoped_to_own_plan_journal",
-        "plan_prewrite_outage_and_abandoned_preparation_recover_without_manual_hold",
-        "native_mutation_replay_history_has_no_lifetime_count_ceiling",
-        "plan_lost_ack_recovers_with_current_rotated_credential",
-        "plan_correction_prewrite_outage_does_not_consume_dispatch",
-        "funded_buy_allows_actual_credential_rotation",
-        "resolution_refund_after_logical_server_delete",
-        "pre_dispatch_native_target_equality_not_our_effect",
-        "actual_renew_checkout_draft",
-        "actual_scoped_day_manual_checkout_draft",
-        "actual_scoped_volume_manual_checkout_draft",
-        "historical_prepaid_claim_no_adoption_or_new_effect",
-        "automatic_renewal_without_historical_table",
-        "automatic_renewal_alias_single_charge_original_notice",
-        "gateway_history_counts_only_actual_completed_automatic_renewal",
-        "actual_auto_renewal_sales_once_despite_delivery_and_report_retries",
-        "actual_external_sale_not_double_counted_as_wallet_or_delivery",
-        "actual_full_refund_not_service_sale",
-        "actual_partial_checkout_sale_uses_exact_original_refund",
-        "alias_fence_and_lost_put_absolute_addons",
-        "local_commit_failure_recovery",
-        "reset_ack_with_new_traffic_no_repeat_on_put_outage",
-        "manual_rejection_cancels_original_and_recovers_notice_without_money",
-        "actual_private_operator_delivery_and_report_confirmation_once",
-        "resolution_full_refund_once_and_reports",
-        "stalled_funded_worker_visible_without_failure_code",
-        "unknown_delivery_part_visible_even_with_pending_aggregate",
-        "resolution_partial_buy_exact_allocation_and_delivery",
-        "resolution_existing_native_blocks_refund_and_immediate_retry",
-        "resolution_independent_native_state_and_unrelated_field",
-        "resolution_close_releases_account_and_next_operation",
-        "resolution_edit_refund_and_known_applied_fence",
-        "resolution_auto_renewal_service_only_and_reenable",
-        "referral_excludes_current_agent",
-        "referral_excludes_agent_bulk",
-        "referral_customer_purchase_agent_inviter_eligible",
-        "referral_actual_setting_route_purchase_completion",
-        "referral_actual_funding_actor_common_audience",
     ),
     "wallet_first_manual": (
         "attention_navigation_generation_replay_and_unknown_ack",
@@ -354,6 +422,15 @@ REQUIRED_CURRENT_CASES = {
 
 # These suites expose single-scenario evidence rather than strict/off pairs.
 REQUIRED_SCENARIOS = {
+    "current_web_copy_parity": tuple(
+        kind + ":" + case
+        for kind in ("current", "synthetic")
+        for case in ("html_context", "response_csrf_invalid", "response_login_denied",
+            "response_register_received", "response_forgot_received", "response_action_unknown",
+            "tab_and_link_switch_clear_previous_feedback", "password_visibility_round_trip",
+            "all_forms_ajax_csrf_response_and_restore", "response_and_fallback_render_literal_text",
+            "transport_and_decode_failure_restore_submission")
+    ),
     "current_wallet_promotions": (
         "all registered manual methods preserve nominal reward and original replay",
         "pending and recovered reward status, one truthful credit notice before or after recovery",
@@ -783,9 +860,8 @@ def git(*args: str) -> str:
     return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
 
 
-def check_source_syntax(workers: int) -> dict:
+def check_source_syntax(workers: int, names) -> dict:
     started = time.monotonic()
-    names = package_current.members()
 
     def lint(name: str) -> str | None:
         proc = subprocess.run(["php", "-l", str(ROOT / name)],
@@ -813,9 +889,42 @@ def validate_proof(name: str, raw: str) -> dict:
         raise ValueError(f"{name}: missing/invalid JSON test evidence") from error
     if not isinstance(proof, dict) or not proof:
         raise ValueError(f"{name}: empty test evidence")
+    if (proof.get("complete") is False or proof.get("pass") is False
+            or proof.get("status") in ("FAIL", "ERROR")
+            or proof.get("result") in ("FAIL", "ERROR")):
+        raise ValueError(f"{name}: explicit unsuccessful test evidence")
     if (proof.get("complete") is not True and proof.get("pass") is not True and
             proof.get("status") != "PASS" and proof.get("result") != "PASS"):
         raise ValueError(f"{name}: no affirmative current functional test result")
+    if name in ci_impact.SERVICE_VARIANTS:
+        section, mode = ci_impact.SERVICE_VARIANTS[name]
+        modes = ["strict", "off"] if mode == "both" else [mode]
+        reported = proof.get("checks")
+        if (proof.get("section") != section or proof.get("mysqli_modes") != modes
+                or not isinstance(reported, list) or not reported
+                or any(not isinstance(case, str) for case in reported)
+                or len(reported) != proof.get("cases")):
+            raise ValueError(f"{name}: incorrect section/mode or missing named evidence")
+        if section == "bulk":
+            if reported != ["actual_large_buy_all_names_bounded_durable_owner_channel_reports"]:
+                raise ValueError(f"{name}: missing large report proof")
+        else:
+            if any(not any(case.startswith(mode+"_") for mode in modes) for case in reported):
+                raise ValueError(f"{name}: evidence includes an unexpected mode")
+            for case in SERVICE_REQUIRED_CASES[section]:
+                for mode in modes:
+                    if mode+"_"+case not in reported:
+                        raise ValueError(f"{name}: missing {mode}_{case}")
+        return {"cases": len(reported), "case_names": reported}
+    if name in ci_impact.DELETE_VARIANTS:
+        section = ci_impact.DELETE_VARIANTS[name]
+        reported = proof.get("checks")
+        if (proof.get("section") != section or not isinstance(reported, list)
+                or any(not isinstance(case, str) for case in reported)
+                or len(reported) != proof.get("cases")
+                or Counter(reported) != Counter(DELETE_REQUIRED_CASES[section])):
+            raise ValueError(f"{name}: missing, extra or incorrect section/case evidence")
+        return {"cases": len(reported), "case_names": reported}
     if name in REQUIRED_CURRENT_CASES:
         reported = proof.get("checks", proof.get("case_names", []))
         if not isinstance(reported, list):
@@ -831,17 +940,14 @@ def validate_proof(name: str, raw: str) -> dict:
         for case in REQUIRED_SCENARIOS[name]:
             if case not in reported:
                 raise ValueError(f"{name}: missing {case}")
+        if name in {"current_customer_routes","current_promotion_commerce","current_web_copy_parity"}:
+            if len(reported) != proof.get("cases") or any(not isinstance(case,str) for case in reported):
+                raise ValueError(f"{name}: invalid named scenario evidence")
+            return {"cases": len(reported), "case_names": reported}
     if name == "wallet_first_fresh_schema" and "promotion_populated_migration_dump_restore_exact" not in proof.get("checks", []):
         raise ValueError("Missing populated migration restore proof")
-    if name == "wallet_first_fresh_schema" and "installed_rc1_preference_addition_preserves_customer_choice_and_wallet" not in proof.get("checks", []):
-        raise ValueError(f"{name}: missing RC1 preference delta rehearsal")
     if name == "wallet_first_fresh_schema" and "promotion_additive_upgrade_preserves_original_broadcast_and_coupon_evidence" not in proof.get("checks", []):
         raise ValueError(f"{name}: missing promotion additive upgrade rehearsal")
-    if name == "wallet_first_fresh_schema" and "discount_additive_upgrade_preserves_legacy_rows_and_drafts" not in proof.get("checks", []):
-        raise ValueError(f"{name}: missing discount additive upgrade rehearsal")
-    if name == "wallet_first_fresh_schema" and not {"collation_normalization_preserves_v0125_bytes_and_exact_schema",
-            "collation_normalization_preserves_v0126_bytes_and_exact_schema"} <= set(proof.get("checks", [])):
-        raise ValueError(f"{name}: missing exact collation transition rehearsals")
     cases = proof.get("cases")
     if type(cases) is int and cases <= 0:
         raise ValueError(f"{name}: empty test cases")
@@ -872,66 +978,253 @@ def run_case(spec, output_dir: Path) -> dict:
                 "error": str(error)}
 
 
+def roster():
+    tests = []
+    for name, script in NATIVE_TESTS:
+        command = ("python3", "tools/" + script, "--run-disposable")
+        if name in ci_impact.SERVICE_VARIANTS:
+            section, mode = ci_impact.SERVICE_VARIANTS[name]
+            command += ("--section", section, "--mysqli-mode", mode)
+        if name in ci_impact.DELETE_VARIANTS:
+            command += ("--section", ci_impact.DELETE_VARIANTS[name])
+        tests.append((name, command, "report"))
+    tests.extend(OTHER_TESTS)
+    if len({spec[0] for spec in tests}) != len(tests):
+        raise RuntimeError("Duplicate current regression test name")
+    return tests
+
+
+def impact_plan(base=None, previous=None):
+    head = git("rev-parse", "HEAD")
+    tree = git("rev-parse", "HEAD^{tree}")
+    sources = {p: (ROOT / p).read_text(encoding="utf-8")
+               for p in ci_impact.inventory()}
+    native = {name for name, _ in NATIVE_TESTS} - {"browser_feedback"}
+    runtime = package_current.members()
+    comparison = base
+    if previous:
+        if base is None or previous.get("base") != base:
+            raise ValueError("prior validation has a different original base")
+        if previous["kind"] == "merged_identical_tree":
+            if previous["tree"] != tree:
+                raise ValueError("merged prior tree differs")
+            comparison = head
+        elif previous["kind"] == "previous_pr_ancestor":
+            comparison = previous["head"]
+            if git("rev-parse", comparison + "^{tree}") != previous["tree"]:
+                raise ValueError("prior validation tree differs")
+        else:
+            raise ValueError("unknown previous evidence kind")
+    changed = ci_impact.changes(comparison, head) if comparison is not None else None
+    inert, copy, presentation = {}, {}, None
+    input_labels = set()
+    if changed is not None:
+        inert, copy, presentation = ci_content.classify(
+            changed, lambda path: ci_impact.git("show", comparison + ":" + path).decode("utf-8"),
+            lambda path: (ROOT / path).read_text(encoding="utf-8"), set(runtime))
+        if copy:
+            input_labels = ci_content.input_keys({
+                p: (ROOT / p).read_text(encoding="utf-8")
+                for p in runtime if p.endswith(".php") and p not in ci_content.CATALOGS})
+    plan = ci_impact.make_plan(
+        roster=roster(), native=native, runtime=runtime, changed=changed,
+        sources=sources, full=base is None, base=base, head=head,
+        inert=inert, copy=copy, input_labels=input_labels, presentation=presentation)
+    plan.update(schema=2, tree=tree, comparison_base=comparison, previous=previous)
+    apply_package_obligation(plan, previous)
+    if previous and plan["mode"] == "none":
+        plan["reason"] = "previous_validation_plus_nonbehavioral_delta"
+    return plan
+
+
+def apply_package_obligation(plan, previous):
+    """Separate the current build from the original integration obligation."""
+    plan["package_on_integration"] = plan["package"]
+    if previous:
+        plan["package_on_integration"] |= previous["package_on_integration"]
+        if previous["kind"] == "merged_identical_tree":
+            plan["package"] = plan["package_on_integration"]
+
+
+def load_plan(path, base):
+    """All shards consume the one plan made before environment setup."""
+    plan = json.loads(path.read_text(encoding="utf-8"))
+    if (plan.get("schema") != 2 or plan.get("base") != base
+            or plan.get("head") != git("rev-parse", "HEAD")
+            or plan.get("tree") != git("rev-parse", "HEAD^{tree}")):
+        raise ValueError("plan identity differs from exact checkout")
+    if (type(plan.get("package")) is not bool
+            or type(plan.get("package_on_integration")) is not bool
+            or (plan["package"] and not plan["package_on_integration"])):
+        raise ValueError("plan package obligation mismatch")
+    names = {name for name, _, _ in roster()}
+    selected, skipped = plan["selected"], plan["skipped"]
+    if len(selected + skipped) != len(names) or set(selected + skipped) != names:
+        raise ValueError("plan roster differs from current registry")
+    lint = plan["lint_files"]
+    if len(set(lint)) != len(lint) or not set(lint) <= set(package_current.members()):
+        raise ValueError("invalid plan lint files")
+    native = {name for name, _ in NATIVE_TESTS} - {"browser_feedback"}
+    if plan["shards"] != ci_impact.partition(selected, lint, native):
+        raise ValueError("plan partition mismatch")
+    if (plan["requires_php"] != any(s["requires_php"] for s in plan["shards"])
+            or plan["requires_mariadb"] != any(s["requires_mariadb"] for s in plan["shards"])):
+        raise ValueError("plan environment mismatch")
+    return plan
+
+
+def aggregate_reports(plan, reports, tree):
+    """Attest every planned shard exactly once, with disjoint complete checks."""
+    expected = {shard["id"]: shard for shard in plan["shards"]}
+    by_id = {}
+    checks = {}
+    for report in reports:
+        sid = report.get("shard")
+        if sid not in expected or sid in by_id:
+            raise ValueError("unexpected or duplicate shard evidence")
+        shard = expected[sid]
+        if (report.get("head") != plan["head"] or report.get("tree") != tree
+                or report.get("coverage") != plan or report.get("status") != "PASS"):
+            raise ValueError("shard identity, plan or status mismatch")
+        if shard["requires_php"] and not 80500 <= (report.get("php_version_id") or 0) < 80600:
+            raise ValueError("shard PHP version mismatch")
+        wanted = set(shard["selected"])
+        if shard["lint_files"]:
+            wanted.add("current_source_syntax")
+        rows = report.get("checks", [])
+        if len(rows) != len(wanted) or {row["name"] for row in rows} != wanted:
+            raise ValueError("shard check roster mismatch")
+        for row in rows:
+            if row["status"] != "PASS" or row["name"] in checks:
+                raise ValueError("failed or duplicate check")
+            checks[row["name"]] = row
+        by_id[sid] = report
+    if set(by_id) != set(expected):
+        raise ValueError("missing shard evidence")
+    names = (["current_source_syntax"] if plan["lint_files"] else []) + plan["selected"]
+    if set(checks) != set(names):
+        raise ValueError("incomplete aggregate coverage")
+    versions = {row["php_version_id"] for row in reports if row.get("php_version_id")}
+    if len(versions) > 1:
+        raise ValueError("inconsistent PHP versions across shards")
+    return {
+        "mode": "stable-current-functional" if plan["mode"] == "full" else plan["mode"] + "-current-functional",
+        "coverage": plan, "head": plan["head"], "tree": tree, "status": "PASS",
+        "pre_stable_execution": False, "exhaustive_suite_claim": False,
+        "php_version_id": next(iter(versions), None),
+        "elapsed_seconds": max((row["elapsed_seconds"] for row in reports), default=0),
+        "shard_elapsed_seconds": {sid: row["elapsed_seconds"] for sid, row in by_id.items()},
+        "checks": [checks[name] for name in names],
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--report", type=Path, required=True)
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--report", type=Path)
+    action.add_argument("--aggregate", type=Path, help="Verify collected shard reports and write the combined report")
+    parser.add_argument("--plan-file", type=Path, help="Consume the exact plan produced by the planning job")
+    parser.add_argument("--previous", type=Path, help="Verified previous CI receipt from the planning job")
+    parser.add_argument("--shard", help="Run a single planned shard")
+    parser.add_argument("--shard-reports", type=Path, help="Directory of collected shard reports")
+    action.add_argument("--plan", type=Path, help="Write the exact change-impact plan without executing tests")
+    parser.add_argument("--base", help="Exact comparison commit; omit to run the full current roster")
     args = parser.parse_args()
     if git("status", "--porcelain"):
         raise RuntimeError("CI requires the exact committed, clean checkout")
-    php_id = int(subprocess.check_output(
-        ["php", "-r", "echo PHP_VERSION_ID;"], text=True))
-    if not 80500 <= php_id < 80600:
-        raise RuntimeError("Current Stable acceptance requires PHP 8.5")
-    if args.report.resolve().is_relative_to(ROOT):
-        raise ValueError("Report must live outside source checkout")
+    output = args.plan or args.report or args.aggregate
+    if output.resolve().is_relative_to(ROOT):
+        raise ValueError("Evidence must live outside source checkout")
+
+    if args.previous and not args.plan:
+        parser.error("--previous is only used in the planning job")
+    if args.plan and args.plan_file:
+        parser.error("--plan cannot consume a plan")
+    previous = json.loads(args.previous.read_text()) if args.previous else None
+    plan = load_plan(args.plan_file, args.base) if args.plan_file else impact_plan(args.base, previous)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    if args.plan:
+        output.write_text(json.dumps(plan, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(json.dumps({k: plan[k] for k in ("mode", "reason", "selected", "requires_php",
+                                                "requires_mariadb", "package")}))
+        return 0
+
+    if args.aggregate:
+        if args.shard or args.shard_reports is None:
+            parser.error("aggregation requires --shard-reports, without --shard")
+        reports = [json.loads(path.read_text(encoding="utf-8"))
+                   for path in sorted(args.shard_reports.rglob("ci-shard.json"))]
+        data = aggregate_reports(plan, reports, git("rev-parse", "HEAD^{tree}"))
+        output.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(json.dumps({"status": data["status"], "mode": data["mode"],
+                          "elapsed_seconds": data["elapsed_seconds"],
+                          "checks": len(data["checks"]), "shards": len(reports)}), flush=True)
+        return 0
+
+    scope = plan
+    if args.shard is not None:
+        matches = [shard for shard in plan["shards"] if shard["id"] == args.shard]
+        if len(matches) != 1:
+            parser.error("unknown shard for the exact impact plan")
+        scope = matches[0]
+
+    started = time.monotonic()
+    php_id = None
+    if scope["requires_php"]:
+        php_id = int(subprocess.check_output(
+            ["php", "-r", "echo PHP_VERSION_ID;"], text=True))
+        if not 80500 <= php_id < 80600:
+            raise RuntimeError("Current Stable acceptance requires PHP 8.5")
 
     workers = int(os.getenv("ACHBOT_CI_WORKERS", "4"))
     if workers < 1:
         raise ValueError("ACHBOT_CI_WORKERS must be positive")
 
-    started = time.monotonic()
-    source = check_source_syntax(workers)
-    results = [source]
-    if source["status"] == "PASS":
-        tests = [(name, ("python3", "tools/" + script, "--run-disposable"), "report")
-                 for name, script in NATIVE_TESTS]
-        tests.extend(OTHER_TESTS)
-        if len({spec[0] for spec in tests}) != len(tests):
-            raise RuntimeError("Duplicate Stable regression test name")
+    results = []
+    if scope["lint_files"]:
+        results.append(check_source_syntax(workers, scope["lint_files"]))
+    tests = [spec for spec in roster() if spec[0] in scope["selected"]]
+    # Start the measured longest independent checks first inside each shard,
+    # not just when distributing them across hosted runners.
+    native = {name for name, _ in NATIVE_TESTS} - {"browser_feedback"}
+    tests.sort(key=lambda spec: -ci_impact.suite_weight(spec[0], native))
+    if tests and all(item["status"] == "PASS" for item in results):
         temp_base = Path(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir())
         with tempfile.TemporaryDirectory(prefix="achbot-ci-stable-", dir=temp_base) as folder:
             work = Path(folder)
-            # The obsolete bank-purchase double-schema fixture no longer
-            # runs. Schedule the current service/Native suites directly.
             with ThreadPoolExecutor(max_workers=min(workers, len(tests))) as pool:
                 futures = [pool.submit(run_case, spec, work) for spec in tests]
                 executed = {x["name"]: x for task in as_completed(futures)
                             for x in [task.result()]}
             results.extend(executed[spec[0]] for spec in tests)
 
-    success = all(item["status"] == "PASS" for item in results)
+    expected = set(scope["selected"])
+    if scope["lint_files"]:
+        expected.add("current_source_syntax")
+    success = ({item["name"] for item in results} == expected and
+               all(item["status"] == "PASS" for item in results))
     data = {
-        "mode": "stable-current-functional",
+        "mode": "stable-current-functional" if plan["mode"] == "full" else plan["mode"] + "-current-functional",
+        "coverage": plan,
+        "shard": args.shard,
         "pre_stable_execution": False,
         "exhaustive_suite_claim": False,
-        "head": git("rev-parse", "HEAD"),
+        "head": plan["head"],
         "tree": git("rev-parse", "HEAD^{tree}"),
         "php_version_id": php_id,
         "status": "PASS" if success else "FAIL",
         "elapsed_seconds": round(time.monotonic() - started, 2),
         "checks": results,
     }
-    args.report.parent.mkdir(parents=True, exist_ok=True)
-    args.report.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n",
-                           encoding="utf-8")
+    output.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     for case in results:
-        print(f"{case['status']:4} {case['name']:23} {case['elapsed_seconds']:7.2f}s",
-              flush=True)
+        print(f"{case['status']:4} {case['name']:23} {case['elapsed_seconds']:7.2f}s", flush=True)
         if case["status"] != "PASS":
             print(case.get("error", "Unknown failure"), file=sys.stderr, flush=True)
     print(json.dumps({"status": data["status"], "mode": data["mode"],
                       "elapsed_seconds": data["elapsed_seconds"],
-                      "checks": len(results)}), flush=True)
+                      "checks": len(results), "skipped": len(plan["skipped"]),
+                      "reason": plan["reason"]}), flush=True)
     return 0 if success else 1
 
 

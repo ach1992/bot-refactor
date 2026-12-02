@@ -299,7 +299,7 @@ def check():
               if 'getNextPortAndIncrease(' in p.read_text()]
     assert not obsolete,obsolete
     cases.append('native_create_routes_do_not_use_mutable_temp_port_allocator')
-    with owned.owned_database(ROOT/'database/current-schema.sql') as (work,env),provider(work,env) as url:
+    with owned.owned_database(databases=(DB,)) as (work,env),provider(work,env) as url:
         def configure_pg():
             sql(work,env,"INSERT INTO server_config(id,panel_url,type,username,password) VALUES (2,"+
                 storage.text(url)+",'pasarguard','','fixture-private-key');"

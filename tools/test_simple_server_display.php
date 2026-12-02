@@ -127,6 +127,31 @@ equal(AchBot\Subscription\Presentation\nativeLinks(["vless://bad.invalid/\xFF"])
 equal(AchBot\Subscription\Presentation\subscriptionUrl("https://bad.invalid/\xFF"),'','invalid_UTF8_subscription_omitted');
 try {messageParts("invalid\xFF");$denied=false;}catch(UnexpectedValueException $e){$denied=true;}
 verify($denied,'invalid_UTF8_text_never_certifies_empty_delivery');
+// The current configuration template and its removable section are two
+// catalog entries with an exact-text dependency. Exercise real rendering
+// with the actual template, not a historical Persian caption.
+$template=achbotMessage('legacy_messages.config_details_message');
+$section=achbotMessage('subscription.presentation.config_message.text.2953f9a4ad');
+verify($section!=='' && substr_count($section,'CONNECT-LINK')===1 &&
+    substr_count($template,$section)===1 && substr_count($template,'CONNECT-LINK')===1,
+    'config_template_removable_section_matches_current_catalog');
+$position=strpos($template,$section);
+$without=substr($template,0,$position).substr($template,$position+strlen($section));
+$nativeText='<code>vless://fixture.invalid/?x=1&amp;y=2</code>';
+$subText='<code>https://fixture.invalid/sub</code>';
+$suffix=achbotMessage('subscription.presentation.config_message.text.359fef2e2b');
+$expected=strtr($without,['STATE'=>'&lt;enabled&gt;','NAME'=>'fixture&lt;&amp;SUB-LINK',
+    'SUB-LINK'=>$subText]).$suffix;
+foreach ([['',false],[$nativeText,true]] as [$config,$hide]) {
+    equal(AchBot\Subscription\Presentation\configMessage($template,'<enabled>',
+        'fixture<&SUB-LINK',$config,$subText,'',$hide),$expected,
+        $hide?'hidden_config_section_omitted':'empty_config_section_omitted');
+}
+equal(AchBot\Subscription\Presentation\configMessage($template,'<enabled>',
+    'fixture<&SUB-LINK',$nativeText,$subText,''),
+    strtr($template,['STATE'=>'&lt;enabled&gt;','NAME'=>'fixture&lt;&amp;SUB-LINK',
+        'CONNECT-LINK'=>$nativeText,'SUB-LINK'=>$subText]).$suffix,
+    'visible_config_section_preserves_native_content');
 // Actual canonical output boundaries compose/split without touching global transport.
 $effects=[];$failAt=0;$from_id=1001;$editReply=null;$sendReply=null;
 function sendMessage($text,$keys=null,...$rest){

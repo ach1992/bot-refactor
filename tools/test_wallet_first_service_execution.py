@@ -5,6 +5,7 @@ The peer models PasarGuard's existing authenticated, unique-name CREATE and
 readback contract. It does not certify a deployed provider or Telegram delivery.
 """
 from __future__ import annotations
+from catalog_fixture import message as catalog_message
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -581,18 +582,24 @@ def main():
     ap.add_argument('--run-disposable',required=True,action='store_true')
     ap.add_argument('--report',type=Path)
     focus=ap.add_mutually_exclusive_group()
-    focus.add_argument('--plan-recovery-only',action='store_true',help='Run focused plan recovery cases')
-    focus.add_argument('--resolution-only',action='store_true',help='Run focused current-schema resolution cases during development')
-    focus.add_argument('--referral-agent-only',action='store_true',help='Run focused agent purchase referral cases')
-    focus.add_argument('--bulk-report-only',action='store_true',help='Run real large purchase report continuation proof')
-    focus.add_argument('--zero-commercial-only',action='store_true',help='Run zero-price commercial execution proof')
-    focus.add_argument('--name-collision-only',action='store_true',help='Run physical generated-name collision proof')
-    focus.add_argument('--report-revisions-only',action='store_true',help='Run real report revision and retry proof')
-    focus.add_argument('--payment-actions-only',action='store_true',help='Unified actual Wallet and staff approval route matrix')
-    focus.add_argument('--delivery-identity-only',action='store_true',help='Run original customer message identity and due queue proof')
+    sections=('core','commerce','names','bulk','payment-actions','delivery-identity','reports')
+    focus.add_argument('--section',choices=('all',*sections,'plan-recovery','referral','resolution'),default='all')
+    # Keep the established focused developer entrypoints as aliases.
+    for flag,section in (
+        ('plan-recovery','plan-recovery'),('resolution','resolution'),
+        ('referral-agent','referral'),('bulk-report','bulk'),
+        ('zero-commercial','commerce'),('name-collision','names'),
+        ('report-revisions','reports'),('payment-actions','payment-actions'),
+        ('delivery-identity','delivery-identity')):
+        focus.add_argument('--'+flag+'-only',dest='section',action='store_const',const=section)
+    ap.add_argument('--mysqli-mode',choices=('both','strict','off'),default='both')
     args=ap.parse_args()
+    active=set(sections) if args.section=='all' else {args.section}
+    modes=('strict','off') if args.mysqli_mode=='both' else (args.mysqli_mode,)
+    if args.section=='bulk' and 'strict' not in modes:
+        ap.error('The large report scenario uses strict MySQLi mode')
     cases=[]
-    with owned.owned_database(ROOT/'database/current-schema.sql') as (work,env):
+    with owned.owned_database(databases=(DB,)) as (work,env):
         client=['mariadb','--no-defaults','--default-character-set=utf8mb4','--protocol=SOCKET','--socket='+str(work/'mysql.sock'),'-uroot','--batch','--skip-column-names',DB]
         def sql(q):
             p=subprocess.run(client,input=q,text=True,encoding="utf-8",env=env,capture_output=True,timeout=15)
@@ -1467,51 +1474,53 @@ def main():
                 assert sql(f"SELECT state FROM service_plan_changes WHERE source_order_id={order} AND provider='pasarguard_correction' ORDER BY id DESC LIMIT 1")=='committed'
                 cases.append(mode+'_plan_correction_prewrite_outage_does_not_consume_dispatch')
 
-            # Old prepaid claims are historical only. Neither the current
-            # wallet callback nor a worker may adopt/replay them. Keep the
-            # actual debit/capacity evidence for separate manual reconciliation.
-            cases.extend(mode+'_current_schema_source_execution_without_migrations' for mode in ('strict','off'))
-            historical={}
-            endpoint=hashlib.sha256(base.encode()).hexdigest()
-            snapshot=json.dumps(dict(provider='pasarguard',panel_id=2,instance_key='a'*32,
-                endpoint_sha256=endpoint,group_ids=[1,2]),separators=(',',':'))
-            for mode,uid in (('strict',5101),('off',5102)):
-                ref=mode+'-prepaid-custom'
-                # Persist the original financial projection (1000 less the
-                # already-paid 100) and its opening evidence. No old writer.
-                sql(f"""INSERT INTO users(userid,name,username,refcode,wallet,date)
-                    VALUES ({uid},'Historical owner','historical-{uid}','0',900,'0');
-                    INSERT INTO wallet_entries(source_kind,source_ref,leg,user_row_id,userid,
-                    delta_toman,balance_before,balance_after,actor_userid,created_at)
-                    SELECT 'opening',CAST(id AS CHAR),0,id,userid,wallet,0,wallet,0,UTC_TIMESTAMP(6)
-                    FROM users WHERE userid={uid};
-                    INSERT INTO pays(hash_id,user_id,type,price,request_date,state,server_id,plan_id,day,volume,agent_count,description,provider_snapshot)
-                    VALUES ('{ref}',{uid},'BUY_SUB',100,UNIX_TIMESTAMP(),'processing_wallet',2,7,17,5,1,'{ref}','{snapshot}')""")
-                pid=int(sql(f"SELECT id FROM pays WHERE hash_id='{ref}'"))
-                capacity=int(sql('SELECT ucount FROM server_info WHERE id=2'))
-                assert capacity>0
-                sql('UPDATE server_info SET ucount=ucount-1 WHERE id=2')
-                assert int(sql('SELECT ucount FROM server_info WHERE id=2'))==capacity-1
-                digest=hashlib.sha256(json.dumps(['wallet_hold',pid,1,7,2,None,endpoint],separators=(',',':')).encode()).hexdigest()
-                sql(f"""INSERT INTO service_effects(pay_row_id,ordinal,reserved_count,operation_id,effect_kind,
-                    target_server_id,target_key,endpoint_sha256,plan_id,remote_username,requested_expire,
-                    requested_bytes,request_sha256,state)
-                    VALUES ({pid},0,1,MD5('{ref}'),'wallet_hold',2,'pg:{'a'*32}','{endpoint}',7,
-                    '#wallet_hold_{pid}',0,0,'{digest}','reserved')""")
-                historical[mode]=(pid,uid)
-            before=finance();n=len(requests)
-            for mode,(pid,uid) in historical.items():
-                ref=mode+'-prepaid-custom'
-                pay_before=sql(f"SELECT * FROM pays WHERE id={pid}")
-                effect_before=sql(f"SELECT * FROM service_effects WHERE pay_row_id={pid}")
-                assert php(mode,'checkout_wallet',hash=ref,actor=uid,expect_error='checkout_draft_unavailable')
-                assert sql(f"SELECT CONCAT(state,':',checkout_operation_id IS NULL) FROM pays WHERE id={pid}")=='processing_wallet:1'
-                assert sql(f"SELECT state FROM service_effects WHERE pay_row_id={pid}")=='reserved'
-                assert sql(f"SELECT * FROM pays WHERE id={pid}")==pay_before
-                assert sql(f"SELECT * FROM service_effects WHERE pay_row_id={pid}")==effect_before
-                assert finance()==before and len(requests)==n
-                cases.append(mode+'_historical_prepaid_claim_no_adoption_or_new_effect')
-            for mode in (() if args.payment_actions_only or args.delivery_identity_only or args.report_revisions_only or args.resolution_only or args.referral_agent_only or args.plan_recovery_only or args.bulk_report_only or args.zero_commercial_only or args.name_collision_only else ('strict','off')):
+            if 'core' in active:
+                # Old prepaid claims are historical only. Neither the current
+                # wallet callback nor a worker may adopt/replay them. Keep the
+                # actual debit/capacity evidence for separate manual reconciliation.
+                cases.extend(mode+'_current_schema_source_execution_without_migrations' for mode in modes)
+                historical={}
+                endpoint=hashlib.sha256(base.encode()).hexdigest()
+                snapshot=json.dumps(dict(provider='pasarguard',panel_id=2,instance_key='a'*32,
+                    endpoint_sha256=endpoint,group_ids=[1,2]),separators=(',',':'))
+                for mode in modes:
+                    uid={'strict':5101,'off':5102}[mode]
+                    ref=mode+'-prepaid-custom'
+                    # Persist the original financial projection (1000 less the
+                    # already-paid 100) and its opening evidence. No old writer.
+                    sql(f"""INSERT INTO users(userid,name,username,refcode,wallet,date)
+                        VALUES ({uid},'Historical owner','historical-{uid}','0',900,'0');
+                        INSERT INTO wallet_entries(source_kind,source_ref,leg,user_row_id,userid,
+                        delta_toman,balance_before,balance_after,actor_userid,created_at)
+                        SELECT 'opening',CAST(id AS CHAR),0,id,userid,wallet,0,wallet,0,UTC_TIMESTAMP(6)
+                        FROM users WHERE userid={uid};
+                        INSERT INTO pays(hash_id,user_id,type,price,request_date,state,server_id,plan_id,day,volume,agent_count,description,provider_snapshot)
+                        VALUES ('{ref}',{uid},'BUY_SUB',100,UNIX_TIMESTAMP(),'processing_wallet',2,7,17,5,1,'{ref}','{snapshot}')""")
+                    pid=int(sql(f"SELECT id FROM pays WHERE hash_id='{ref}'"))
+                    capacity=int(sql('SELECT ucount FROM server_info WHERE id=2'))
+                    assert capacity>0
+                    sql('UPDATE server_info SET ucount=ucount-1 WHERE id=2')
+                    assert int(sql('SELECT ucount FROM server_info WHERE id=2'))==capacity-1
+                    digest=hashlib.sha256(json.dumps(['wallet_hold',pid,1,7,2,None,endpoint],separators=(',',':')).encode()).hexdigest()
+                    sql(f"""INSERT INTO service_effects(pay_row_id,ordinal,reserved_count,operation_id,effect_kind,
+                        target_server_id,target_key,endpoint_sha256,plan_id,remote_username,requested_expire,
+                        requested_bytes,request_sha256,state)
+                        VALUES ({pid},0,1,MD5('{ref}'),'wallet_hold',2,'pg:{'a'*32}','{endpoint}',7,
+                        '#wallet_hold_{pid}',0,0,'{digest}','reserved')""")
+                    historical[mode]=(pid,uid)
+                before=finance();n=len(requests)
+                for mode,(pid,uid) in historical.items():
+                    ref=mode+'-prepaid-custom'
+                    pay_before=sql(f"SELECT * FROM pays WHERE id={pid}")
+                    effect_before=sql(f"SELECT * FROM service_effects WHERE pay_row_id={pid}")
+                    assert php(mode,'checkout_wallet',hash=ref,actor=uid,expect_error='checkout_draft_unavailable')
+                    assert sql(f"SELECT CONCAT(state,':',checkout_operation_id IS NULL) FROM pays WHERE id={pid}")=='processing_wallet:1'
+                    assert sql(f"SELECT state FROM service_effects WHERE pay_row_id={pid}")=='reserved'
+                    assert sql(f"SELECT * FROM pays WHERE id={pid}")==pay_before
+                    assert sql(f"SELECT * FROM service_effects WHERE pay_row_id={pid}")==effect_before
+                    assert finance()==before and len(requests)==n
+                    cases.append(mode+'_historical_prepaid_claim_no_adoption_or_new_effect')
+            for mode in modes if 'core' in active else ():
                 # Isolate each test mode's scheduler from previously deferred
                 # conflict fixtures; no terminal evidence is changed.
                 sql("UPDATE service_operations SET next_attempt_at=DATE_ADD(NOW(6),INTERVAL 1 DAY) WHERE stage IN ('funded','prepared','dispatching','applied')")
@@ -2905,10 +2914,10 @@ DELIMITER ;
                 agent_referral_cases(mode)
 
                 assert not faults and not errors,(faults,errors)
-            if not (args.payment_actions_only or args.delivery_identity_only or args.report_revisions_only or args.plan_recovery_only or args.referral_agent_only or args.resolution_only or args.bulk_report_only or args.name_collision_only):
+            if 'commerce' in active:
                 # Original zero-price commercial checkout, through actual
                 # reservation, Native execution, order, delivery and reports.
-                for mode in ('strict','off'):
+                for mode in modes:
                     sql("""DELETE FROM setting WHERE type='BOT_STATES'; INSERT INTO setting(type,value) VALUES ('BOT_STATES','{"sellState":"on","agencyState":"on","walletState":"off"}')""")
                     sql("""UPDATE users SET is_agent=1,discount_percent='{"normal":100}',step='none' WHERE userid=9002; UPDATE users SET step='none' WHERE userid=9001; UPDATE server_info SET ucount=100,state=1,active=1 WHERE id=2; UPDATE server_plans SET price=100,active=1 WHERE id=7""")
                     for label,uid,qty,agent in [('ordinary-agent',9002,1,0),('agent-single',9002,1,1),('agent-bulk',9002,3,1),('primary',9001,1,0)]:
@@ -3301,7 +3310,7 @@ DELIMITER ;
                         buttons=[b for row in r['messages'][-1]['keys']['inline_keyboard'] for b in row]
                         assert buttons[0]==dict(text=label,callback_data='pw_'+h),buttons
                         assert [b['callback_data'] for b in buttons]==['pw_'+h,'dsc_'+h,'dc_'+h],buttons
-                        assert r['messages'][-1]['text']=='🧾 مبلغ نهایی این سفارش صفر تومان است. برای انجام عملیات، تأیید کنید.',r
+                        assert r['messages'][-1]['text']==catalog_message('renewal.free_confirmation.prompt'),r
                         before=finance();request_count=len(requests)
                         # Current agency price must still authorize a raw
                         # zero; loss of agency discount is not a free grant.
@@ -3497,11 +3506,11 @@ DELIMITER ;
 
                     assert not faults and not errors,(faults,errors)
                 sql("UPDATE users SET is_agent=0,discount_percent=NULL WHERE userid=9002")
-            if not (args.payment_actions_only or args.delivery_identity_only or args.report_revisions_only or args.plan_recovery_only or args.referral_agent_only or args.resolution_only or args.bulk_report_only or args.zero_commercial_only):
+            if 'names' in active:
                 # Two independent claims on the same physical panel must not
                 # strand a valid generated-name purchase. Cover single,
                 # bulk, explicit-name refusal and uncertain-write replay.
-                for mode in ('strict','off'):
+                for mode in modes:
                     sql("UPDATE users SET wallet=50000 WHERE userid=1001; UPDATE server_info SET ucount=100,state=1,active=1 WHERE id IN (2,3)")
                     def named(ref,name,quantity=1,explicit=False,server=2,plan=7,owner=1001,**kw):
                         return php(mode,'issue',owner=owner,ref=mode+'-'+ref,**kw,quote=dict(kind='BUY',variant='standard',
@@ -3559,7 +3568,7 @@ DELIMITER ;
                     cases.append(mode+'_physical_generated_name_collision_before_dispatch_only')
 
                 # F15: real imported origins use import:<order_id>, not pg:<instance>.
-                for mode in ('strict','off'):
+                for mode in modes:
                     sql("UPDATE users SET wallet=50000 WHERE userid IN (1001,9002); UPDATE server_info SET ucount=100,state=1,active=1 WHERE id IN (2,3)")
                     def imported_name(ref,name,quantity=1,explicit=False,server=2,plan=7,**kw):
                         return php(mode,'issue',ref=mode+'-import-'+ref,**kw,quote=dict(kind='BUY',variant='standard',
@@ -3694,7 +3703,7 @@ DELIMITER ;
                     assert rows(op)[0]==pinned and posts()==n and finance()==before and not faults and not errors
                     sql(f"UPDATE service_operations SET next_attempt_at=DATE_ADD(NOW(6),INTERVAL 1 DAY) WHERE id={op}")
                     cases.append(mode+'_import_create_physical_lock_read_committed_and_original_fence')
-            if not (args.payment_actions_only or args.delivery_identity_only or args.report_revisions_only or args.plan_recovery_only or args.referral_agent_only or args.resolution_only or args.zero_commercial_only or args.name_collision_only):
+            if 'bulk' in active and 'strict' in modes:
                 # Actual large BUY: every Native name and original order ID
                 # is present in exactly one bounded report per recipient.
                 mode='strict'
@@ -3733,24 +3742,24 @@ DELIMITER ;
                 assert finance()==before and len(requests)==n
                 assert max_display>max_wire,(max_wire,max_display)
                 cases.append('actual_large_buy_all_names_bounded_durable_owner_channel_reports')
-            if args.plan_recovery_only:
-                for mode in ('strict','off'):
+            if 'plan-recovery' in active:
+                for mode in modes:
                     plan_recovery_cases(mode)
                     assert not faults and not errors,(faults,errors)
-            if args.referral_agent_only:
-                for mode in ('strict','off'):
+            if 'referral' in active:
+                for mode in modes:
                     agent_referral_cases(mode)
                     assert not faults and not errors,(faults,errors)
-            if args.resolution_only:
-                for mode in ('strict','off'):
+            if 'resolution' in active:
+                for mode in modes:
                     resolution_cases(mode)
                     assert not faults and not errors,(faults,errors)
-            if args.payment_actions_only or not any((args.delivery_identity_only,args.report_revisions_only,args.resolution_only,args.referral_agent_only,args.plan_recovery_only,args.bulk_report_only,args.zero_commercial_only,args.name_collision_only)):
+            if 'payment-actions' in active:
                 sql("""UPDATE users SET wallet=50000,refered_by=0,step='none',is_agent=0 WHERE userid=1001;
                     UPDATE server_info SET ucount=100,state=1,active=1 WHERE id=2;
                     UPDATE server_plans SET days=30,volume=2,price=100,active=1 WHERE id=7;
                     DELETE FROM setting WHERE type='BOT_STATES'; INSERT INTO setting(type,value) VALUES ('BOT_STATES','{"sellState":"on","walletState":"on","cartToCartState":"on","renewAccountState":"on","increaseTimeState":"on","increaseVolumeState":"on","plandelkhahState":"on","gbPrice":10,"dayPrice":20}')""")
-                for mode in ('strict','off'):
+                for mode in modes:
                     def new_invoice(label,typ,**kw):
                         h=mode+'-action-'+label
                         p=php(mode,'checkout_insert',hash=h,type=typ,price=100,**kw)
@@ -3805,8 +3814,8 @@ DELIMITER ;
                         assert php(mode,'checkout_manual',pay=p,submit=True),(label,last_diagnostics)
                         check_action(h,p,staff=True,legacy=old_approve)
                     cases.append(mode+'_single_wallet_and_staff_dispatch_all_original_subjects')
-            if args.delivery_identity_only or not any((args.payment_actions_only,args.report_revisions_only,args.resolution_only,args.referral_agent_only,args.plan_recovery_only,args.bulk_report_only,args.zero_commercial_only,args.name_collision_only)):
-                for mode in ('strict','off'):
+            if 'delivery-identity' in active:
+                for mode in modes:
                     # Isolate scheduling without modifying historical packets or attempts.
                     sql("UPDATE payment_delivery_intents SET next_attempt_at=DATE_ADD(NOW(6),INTERVAL 1 HOUR) WHERE state IN ('pending','dispatching')")
                     def identity_delivery(tag):
@@ -3838,15 +3847,16 @@ DELIMITER ;
                         assert sql(f"SELECT COUNT(*) FROM fixture_telegram WHERE intent_id={did}")=='2'
                         assert finance()==before and len(requests)==n
                     cases.append(mode+'_customer_photo_text_ack_identity_and_independent_sibling')
-            if args.report_revisions_only or not any((args.payment_actions_only,args.delivery_identity_only,args.resolution_only,args.referral_agent_only,args.plan_recovery_only,args.bulk_report_only,args.zero_commercial_only,args.name_collision_only)):
+            if 'reports' in active:
                 sql("UPDATE users SET wallet=50000,refered_by=0 WHERE userid=1001; UPDATE server_info SET ucount=100 WHERE id=2")
-                for mode in ('strict','off'):
+                for mode in modes:
                     report_revision_cases(mode)
                     sql("UPDATE users SET step='none',is_agent=0,discount_percent=NULL WHERE userid=1001; UPDATE setting SET value=JSON_SET(value,'$.sellState','on','$.walletState','on') WHERE type='BOT_STATES'; UPDATE server_plans SET days=30,volume=2,price=100,active=1 WHERE id=7; UPDATE server_info SET active=1,state=1 WHERE id=2")
                     discount_lifecycle_cases(mode)
         finally:
             release.set();server.shutdown();server.server_close();thread.join(5)
-    result=dict(complete=True,cases=len(cases),checks=cases,requests=len(requests),posts=posts())
+    result=dict(complete=True,cases=len(cases),checks=cases,requests=len(requests),posts=posts(),
+        section=args.section,mysqli_modes=list(modes))
     if args.report:args.report.write_text(json.dumps(result,indent=2)+'\n')
     print(json.dumps(result))
 

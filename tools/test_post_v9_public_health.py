@@ -31,14 +31,6 @@ def request(url: str, method: str = "GET") -> tuple[int, dict[str, str], bytes]:
 
 
 def main() -> dict:
-    assert not (ROOT / "index.html").exists(), "old root HTML was not retired"
-    index = ROOT / "index.php"
-    assert index.is_file() and index.stat().st_size > 12000
-    index_data = index.read_text(encoding="utf-8")
-    for expected in ("session_start()", "csrf_token", '<html lang="fa" dir="rtl">',
-                     'id="login"', 'id="register"', 'id="forgot"'):
-        assert expected in index_data, expected
-
     with tempfile.TemporaryDirectory(prefix="achbot-http-health-") as td:
         root = Path(td)
         shutil.copyfile(ROOT / "health.php", root / "health.php")

@@ -15,6 +15,8 @@ import subprocess
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from catalog_fixture import message as catalog_message
+
 import provider_storage_fixture as storage
 import operational_report_fixture as reports
 import native_identity_fixture as api
@@ -185,15 +187,24 @@ def outcome(value) -> str:
     return value['events'][-1]['type'] if value['events'] else 'none'
 
 
-def expect_retry(value):
-    messages=[e['text'] for e in value['events'] if e['type']=='alert']
-    assert messages and 'دوباره' in messages[-1] and 'بله' in messages[-1],value
-    assert 'پشتیبانی' not in messages[-1] and 'بررسی' not in messages[-1],value
+DELETE_COPY = 'subscription.account_deletion.no_dont_delete.'
 
 
-def expect_review(value):
+def expect_retry(value, *, local=False):
     messages=[e['text'] for e in value['events'] if e['type']=='alert']
-    assert messages and 'بررسی' in messages[-1] and 'دوباره' not in messages[-1],value
+    expected='alert.e2cbeb044b' if local else 'alert.9347ccc8b0'
+    assert messages and messages[-1]==catalog_message(DELETE_COPY+expected),value
+
+
+def expect_review(value, *, staff=False):
+    messages=[e['text'] for e in value['events'] if e['type']=='alert']
+    expected='alert.1186ae9204' if staff else 'alert.fc1b571950'
+    assert messages and messages[-1]==catalog_message(DELETE_COPY+expected),value
+
+
+def deleted_message(event):
+    return event['type']=='edit' and event['text']==catalog_message(
+        DELETE_COPY+'message.ab50b51b1f',remark='fixture_user')
 
 
 def case_retry(mode: str, actor: int, *, legacy: bool=False):
@@ -226,7 +237,7 @@ def case_retry(mode: str, actor: int, *, legacy: bool=False):
             assert provider.user is None,mode
         provider.mode='ok'
         second=driver(run,callback,actor)
-        assert any(event['type']=='edit' and 'موفقیت' in event['text'] for event in second['events']),(mode,second)
+        assert any(deleted_message(event) for event in second['events']),(mode,second)
         reports=[e for e in second['events'] if e['type']=='staff_notice']
         assert len(reports)==1 and reports[0]['options']['report_ref']=='delete:41',second
         assert '41' in reports[0]['data']['text'] and reports[0]['data']['parse_mode']=='HTML'
@@ -263,14 +274,14 @@ def case_local_retry(*, legacy: bool):
             sql('UPDATE server_info SET ucount=2147483647 WHERE id=2')
         first=driver(run,'yesDeleteConfig41')
         assert outcome(first)=='alert',first
-        expect_retry(first)
+        expect_retry(first,local=True)
         assert sql('SELECT status FROM orders_list WHERE id=41')=='0'
         assert sql('SELECT provider_state FROM service_effects WHERE id=1')=='deleted'
         assert provider.user is None and provider.write_count==1
         if legacy: sql('DROP TRIGGER test_delete_block')
         else: sql(f'UPDATE server_info SET ucount={capacity_before} WHERE id=2')
         second=driver(run,'yesDeleteConfig41')
-        assert any(e['type']=='edit' and 'موفقیت' in e['text'] for e in second['events']),second
+        assert any(deleted_message(e) for e in second['events']),second
         assert sql('SELECT COUNT(*) FROM orders_list WHERE id=41')=='0'
         assert provider.write_count==1
         assert sql('SELECT provider_state FROM service_effects WHERE id=1')=='deleted'
@@ -302,7 +313,7 @@ def case_changed_identity():
         assert sql('SELECT provider_state FROM service_effects WHERE id=1')=='mutating'
         assert provider.write_count==1
         provider.user['created_at']=original_created
-        assert any(e['type']=='edit' and 'موفقیت' in e['text'] for e in driver(run,'yesDeleteConfig41')['events'])
+        assert any(deleted_message(e) for e in driver(run,'yesDeleteConfig41')['events'])
         assert provider.write_count==2
         assert sql('SELECT COUNT(*) FROM orders_list WHERE id=41')=='0'
     return ['replaced_incarnation_never_deleted_original_claim_resumes_once_restored']
@@ -344,7 +355,7 @@ def case_delete_readback_foreign_identity():
         assert sql('SELECT provider_state FROM service_effects WHERE id=1')=='mutating'
         provider.mode='ok'
         resumed=driver(run,'yesDeleteConfig41')
-        assert any(e['type']=='edit' and 'موفقیت' in e['text'] for e in resumed['events']),resumed
+        assert any(deleted_message(e) for e in resumed['events']),resumed
         assert provider.write_count==2
         assert sql('SELECT COUNT(*) FROM orders_list WHERE id=41')=='0'
     return ['post_delete_http200_foreign_native_incarnation_requires_review_not_retry']
@@ -367,7 +378,7 @@ def case_recovery_authority_denied():
         assert sql('SELECT provider_state FROM service_effects WHERE id=1')=='mutating'
         provider.mode='ok'
         restored=driver(run,'yesDeleteConfig41')
-        assert any(e['type']=='edit' and 'موفقیت' in e['text'] for e in restored['events'])
+        assert any(deleted_message(e) for e in restored['events'])
         assert provider.write_count==2
     return ['native_permission_denied_requires_review_not_reconfirm_prompt']
 
@@ -400,7 +411,7 @@ def case_claimed_before_dispatch():
             assert provider.write_count==0
             if native_absent:provider.user=None
             resumed=driver(run,'yesDeleteConfig41')
-            assert any(e['type']=='edit' and 'موفقیت' in e['text'] for e in resumed['events']),resumed
+            assert any(deleted_message(e) for e in resumed['events']),resumed
             assert sql('SELECT COUNT(*) FROM orders_list WHERE id=41')=='0'
             assert sql('SELECT provider_state FROM service_effects WHERE id=1')=='deleted'
             assert provider.write_count==(0 if native_absent else 1)
@@ -506,7 +517,7 @@ def case_scheduled_vs_manual():
                 assert provider.write_count==1,'Cron must not automatically replay held DELETE'
                 provider.mode='ok'
                 resumed=driver(run,'yesDeleteConfig41')
-                assert any(e['type']=='edit' and 'موفقیت' in e['text'] for e in resumed['events']),resumed
+                assert any(deleted_message(e) for e in resumed['events']),resumed
                 assert sql('SELECT COUNT(*) FROM orders_list WHERE id=41')=='0'
                 assert sql('SELECT provider_state FROM service_effects WHERE id=1')=='deleted'
                 assert provider.write_count==(1 if mode=='write_timeout' else 2)
@@ -540,7 +551,7 @@ def case_original_capacity_claims():
                 assert provider.write_count==0
                 callback='yesDeleteUserConfig41' if actor==9001 else 'yesDeleteConfig41'
                 restored=driver(run,callback,actor)
-                assert any(e['type']=='edit' and 'موفقیت' in e['text'] for e in restored['events']),restored
+                assert any(deleted_message(e) for e in restored['events']),restored
                 assert provider.write_count==1 and provider.user is None
                 expected=capacity+(0 if cron else 1)
                 assert sql('SELECT ucount FROM server_info WHERE id=2')==str(expected)
@@ -572,7 +583,7 @@ def case_unpinned_legacy_capacity():
             assert 'delete_restore_capacity' not in snap
             answer=driver(run,'yesDeleteConfig41')
             if legacy:
-                assert any(e['type']=='edit' and 'موفقیت' in e['text'] for e in answer['events']),answer
+                assert any(deleted_message(e) for e in answer['events']),answer
                 assert sql('SELECT COUNT(*) FROM orders_list WHERE id=41')=='0'
                 assert provider.write_count==1
                 checks.append('old_unpinned_migrated_account_no_reserved_capacity_completes_without_slot')
@@ -626,7 +637,7 @@ def case_cron_native_reactivated_before_delete():
         # The owner may explicitly authorize deletion of the now-active
         # ORIGINAL account; this cannot change the original Cron capacity.
         restored=driver(run,'yesDeleteConfig41')
-        assert any(e['type']=='edit' and 'موفقیت' in e['text'] for e in restored['events']),restored
+        assert any(deleted_message(e) for e in restored['events']),restored
         assert provider.write_count==1 and provider.user is None
         assert sql('SELECT ucount FROM server_info WHERE id=2')==str(capacity)
     return ['cron_final_by_id_read_rejects_reactivated_native_before_remote_delete']
@@ -657,7 +668,7 @@ def case_cron_local_finalizer_failure():
             sql('DROP TRIGGER fixture_block_cron_finalize')
             callback='yesDeleteUserConfig41' if actor==9001 else 'yesDeleteConfig41'
             restored=driver(run,callback,actor)
-            assert any(e['type']=='edit' and 'موفقیت' in e['text'] for e in restored['events']),restored
+            assert any(deleted_message(e) for e in restored['events']),restored
             assert provider.write_count==1
             assert sql('SELECT COUNT(*) FROM orders_list WHERE id=41')=='0'
             assert sql('SELECT ucount FROM server_info WHERE id=2')==str(capacity)
@@ -675,25 +686,43 @@ def case_concurrent():
     with current_delete_sandbox() as (sql, run, provider, epoch):
         url=sql('SELECT panel_url FROM server_config WHERE id=2')
         setup(sql,url,epoch)
-        provider.mode='write_timeout'
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            first=pool.submit(driver,run,'yesDeleteConfig41')
-            # Wait for the original durable claim; never race on a wall-clock guess.
-            for _ in range(80):
-                if sql('SELECT status FROM orders_list WHERE id=41')=='0': break
-                time.sleep(.075)
-            else: raise AssertionError('first_delete_did_not_claim')
-            second=pool.submit(driver,run,'yesDeleteConfig41')
-            assert outcome(second.result(timeout=8))=='alert'
-            assert outcome(first.result(timeout=25))=='alert'
-        assert provider.write_count==1
+        provider.mode='write_lost'
+        started=threading.Event();released=threading.Event()
+        original=api.DriftHandler.handle_request
+        entries=[]
+        def hold_delete(self):
+            if self.command=='DELETE' and urlsplit(self.path).path=='/api/user/by-id/17':
+                entries.append(self.path)
+                started.set()
+                assert released.wait(9),'fixture_original_delete_gate_timed_out'
+            return original(self)
+        api.DriftHandler.handle_request=hold_delete
+        try:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                first=pool.submit(driver,run,'yesDeleteConfig41')
+                try:
+                    assert started.wait(12),'real_original_delete_not_dispatched'
+                    assert sql('SELECT status FROM orders_list WHERE id=41')=='0'
+                    assert sql("SELECT JSON_UNQUOTE(JSON_EXTRACT(provider_mutation_snapshot,'$.phase')) FROM service_effects WHERE id=1")=='dispatching'
+                    second=pool.submit(driver,run,'yesDeleteConfig41')
+                    blocked=second.result(timeout=7)
+                    assert outcome(blocked)=='alert',blocked
+                    expect_retry(blocked)
+                    assert len(entries)==1 and provider.write_count==0
+                finally:
+                    released.set()
+                lost=first.result(timeout=25)
+                assert outcome(lost)=='alert',lost
+                expect_retry(lost)
+        finally:
+            released.set()
+            api.DriftHandler.handle_request=original
+        assert len(entries)==1 and provider.write_count==1 and provider.user is None
         assert sql('SELECT provider_state FROM service_effects WHERE id=1')=='mutating'
         provider.mode='ok'
-        assert any(e['type']=='edit' and 'موفقیت' in e['text'] for e in driver(run,'yesDeleteConfig41')['events'])
+        assert any(deleted_message(e) for e in driver(run,'yesDeleteConfig41')['events'])
         assert provider.write_count==1
     return ['concurrent_repeated_confirmation_waits_for_original_physical_account_lease']
-
-
 
 
 def case_native_finality_retry():
@@ -703,7 +732,7 @@ def case_native_finality_retry():
     with current_delete_sandbox() as (sql, run, provider, epoch):
         url=sql('SELECT panel_url FROM server_config WHERE id=2')
         setup(sql,url,epoch)
-        provider.mode='write_timeout'
+        provider.mode='write_lost'
         assert outcome(driver(run,'yesDeleteConfig41'))=='alert'
         assert provider.user is None and provider.write_count==1
         assert sql('SELECT provider_state FROM service_effects WHERE id=1')=='mutating'
@@ -719,7 +748,7 @@ def case_native_finality_retry():
         assert provider.write_count==1
         sql('DROP TRIGGER fixture_block_effect')
         recovered=driver(run,'yesDeleteConfig41')
-        assert any(e['type']=='edit' and 'موفقیت' in e['text']
+        assert any(deleted_message(e)
                    for e in recovered['events']),recovered
         assert sql('SELECT provider_state FROM service_effects WHERE id=1')=='deleted'
         assert sql('SELECT COUNT(*) FROM orders_list WHERE id=41')=='0'
@@ -748,7 +777,7 @@ def case_shared_historical_reference():
             api.quote_sql(CREATED)+")")
         first=driver(run,'yesDeleteUserConfig41',9001)
         assert outcome(first)=='alert',first
-        expect_review(first)
+        expect_review(first,staff=True)
         assert sql('SELECT status FROM orders_list WHERE id=41')=='1'
         assert sql('SELECT status FROM orders_list WHERE id=42')=='1'
         assert sql('SELECT provider_state FROM service_effects WHERE id=1')=='linked'
@@ -767,51 +796,67 @@ def case_unauthorized():
     return ['foreign_owner_cannot_delete_or_consume_native_intent']
 
 
+# Independent fixture families. Each scenario still owns its database and peer;
+# a full developer invocation retains every original case occurrence.
+SECTIONS = {
+    'callback': ('owner','admin','legacy','unauthorized','concurrent'),
+    'recovery': ('local','drift','authority','readback_identity','shared','native_finality'),
+    'claims': ('claimed','capacity_claims','old_unpinned'),
+    'cron': ('cron_race','cron_drift','cron_finality'),
+}
+
+
 def main():
     ap=argparse.ArgumentParser()
     ap.add_argument('--run-disposable',required=True,action='store_true')
-    ap.add_argument('--case',choices=['all','owner','admin','legacy','unauthorized','local','drift','authority','readback_identity','concurrent','cron_race','claimed','capacity_claims','old_unpinned','cron_drift','cron_finality','shared','native_finality'],default='all')
+    scope=ap.add_mutually_exclusive_group()
+    scope.add_argument('--case',choices=['all',*(case for group in SECTIONS.values() for case in group)],default='all')
+    scope.add_argument('--section',choices=SECTIONS)
+
     ap.add_argument('--report',type=Path)
     args=ap.parse_args();checks=[]
-    if args.case in ['all','owner']:
+    selected=set(SECTIONS[args.section]) if args.section else (
+        {case for group in SECTIONS.values() for case in group}
+        if args.case=='all' else {args.case})
+    if 'owner' in selected:
         for mode in ['delete_lie','write_timeout']:
             checks.extend(case_retry(mode,1001))
-    if args.case in ['all','admin']:
+    if 'admin' in selected:
         checks.extend(case_retry('delete_lie',9001))
-    if args.case in ['all','legacy']:
+    if 'legacy' in selected:
         checks.extend(case_retry('write_timeout',1001,legacy=True))
-    if args.case in ['all','unauthorized']:
+    if 'unauthorized' in selected:
         checks.extend(case_unauthorized())
-    if args.case in ['all','local']:
+    if 'local' in selected:
         checks.extend(case_local_retry(legacy=False))
         checks.extend(case_local_retry(legacy=True))
-    if args.case in ['all','drift']:
+    if 'drift' in selected:
         checks.extend(case_changed_identity())
         checks.extend(case_no_intent())
-    if args.case in ['all','authority']:
+    if 'authority' in selected:
         checks.extend(case_recovery_authority_denied())
-    if args.case in ['all','readback_identity']:
+    if 'readback_identity' in selected:
         checks.extend(case_delete_readback_foreign_identity())
-    if args.case in ['all','concurrent']:
+    if 'concurrent' in selected:
         checks.extend(case_concurrent())
-    if args.case in ['all','cron_race']:
+    if 'cron_race' in selected:
         checks.extend(case_scheduled_vs_manual())
-    if args.case in ['all','claimed']:
+    if 'claimed' in selected:
         checks.extend(case_claimed_before_dispatch())
         checks.extend(case_atomic_claim_rollback())
-    if args.case in ['all','capacity_claims']:
+    if 'capacity_claims' in selected:
         checks.extend(case_original_capacity_claims())
-    if args.case in ['all','old_unpinned']:
+    if 'old_unpinned' in selected:
         checks.extend(case_unpinned_legacy_capacity())
-    if args.case in ['all','cron_drift']:
+    if 'cron_drift' in selected:
         checks.extend(case_cron_native_reactivated_before_delete())
-    if args.case in ['all','cron_finality']:
+    if 'cron_finality' in selected:
         checks.extend(case_cron_local_finalizer_failure())
-    if args.case in ['all','shared']:
+    if 'shared' in selected:
         checks.extend(case_shared_historical_reference())
-    if args.case in ['all','native_finality']:
+    if 'native_finality' in selected:
         checks.extend(case_native_finality_retry())
-    payload={'complete':True,'cases':len(checks),'checks':checks,'php85_current_source':True,
+    payload={'complete':True,'section':args.section or args.case,'cases':len(checks),'checks':checks,'php85_current_source':True,
         'owned_mariadb':True,'owned_http_provider':True,'live_mutations':0}
     if args.report:args.report.write_text(json.dumps(payload,indent=2)+'\n')
     print(json.dumps(payload))

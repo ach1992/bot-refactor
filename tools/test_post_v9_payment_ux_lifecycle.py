@@ -4,6 +4,7 @@
 No real Telegram, providers, customer database, deployment or financial transfer.
 """
 from __future__ import annotations
+from catalog_fixture import message as catalog_message
 
 import argparse
 import json
@@ -565,7 +566,7 @@ def main():
                 assert run(w,e,dict(action='invoice_expire',id=pid,clock=started+900))['result'] is True
                 late=run(w,e,spec)['result']
                 assert late['initial']==late['status']
-                assert late['status']['inline_keyboard'][0][0]==dict(text='🔎 بررسی پرداخت قبلی',callback_data=callback),late
+                assert late['status']['inline_keyboard'][0][0]==dict(text=catalog_message('payment.payment_lifecycle.previous_payment_review'),callback_data=callback),late
                 assert late['photo']==result['photo'] and late['code']==result['code'] and late['owner'] is True
                 assert not any('url' in b for row in late['status']['inline_keyboard'] for b in row)
                 cases.append(f'original_receipt_{mode}_{method}_{int(api)}_initial_status_and_late')
@@ -783,8 +784,8 @@ def main():
         cases.append('continuous_unacked_backlog_keeps_full_scan_lane_for_changed_acked_originals')
         # All six checkout families x all six receipt variants traverse
         # the actual shared webhook handlers, not just keyboard rendering.
-        from test_current_customer_routes import DRIVER as CONVERSATION_DRIVER
-        route=w/'current-cancel-routes.php';route.write_text(CONVERSATION_DRIVER.replace('Synthetic_Current_Routes_2026','owned_receipt_projection_secret_2026'))
+        from customer_route_driver import DRIVER as CONVERSATION_DRIVER, write_route_driver
+        route=w/'current-cancel-routes.php';write_route_driver(route, CONVERSATION_DRIVER.replace('Synthetic_Current_Routes_2026','owned_receipt_projection_secret_2026'))
         sql(w,e,"DELETE FROM setting WHERE type IN ('BOT_STATES','PAYMENT_KEYS'); INSERT INTO setting(type,value) VALUES ('BOT_STATES','{}'),('PAYMENT_KEYS','{}')")
         cancel_label=subprocess.check_output(['php','-r',"require 'messages/loader.php';echo achbotMessage('legacy_buttons.cancel');"],cwd=ROOT,text=True)
         from itertools import count as sequence_counter

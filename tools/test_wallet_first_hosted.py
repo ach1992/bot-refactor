@@ -7,6 +7,7 @@ No real merchant, Telegram or Native access. SOAP wire protocol itself is not
 emulated by the spy; exact WebGate arguments and response handling are tested.
 """
 from __future__ import annotations
+from catalog_fixture import message as catalog_message
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -160,7 +161,7 @@ def main():
     parser.add_argument('--report',type=Path)
     args=parser.parse_args()
     checks=[]
-    with owned.owned_database(ROOT/'database/current-schema.sql') as (work,env):
+    with owned.owned_database(databases=(DB,)) as (work,env):
         cli=['mariadb','--no-defaults','--protocol=SOCKET','--socket='+str(work/'mysql.sock'),'-uroot','--batch','--skip-column-names',DB]
         def sql(q):
             p=subprocess.run(cli,input=q,text=True,env=env,capture_output=True,timeout=20,check=True)
@@ -293,8 +294,8 @@ def main():
                     "💬 پشتیبانی: @fixture_support")
                 assert sent_args[0]==expected and sent_args[2]=='HTML' and int(sent_args[3])==1001,notice
                 assert json.loads(sent_args[1])=={'inline_keyboard':[[
-                    {'text':'🛍 خرید اشتراک جدید','callback_data':'shortcutBuy'},
-                    {'text':'🔄 مشاهده اشتراک‌ها','callback_data':'shortcutMySubs'}]]},notice
+                    {'text':catalog_message('legacy_buttons.buy_subscriptions'),'callback_data':'shortcutBuy'},
+                    {'text':catalog_message('legacy_buttons.my_subscriptions'),'callback_data':'shortcutMySubs'}]]},notice
                 assert not result(mode,'report',report=iid)['sends']
                 case('nextpay_receipt_once')
                 pid=seed(mode+'-zarin');ref=mode+'-authority'

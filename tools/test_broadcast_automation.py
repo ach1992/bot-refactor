@@ -61,7 +61,7 @@ def main():
     ap.add_argument('--run-disposable',action='store_true',required=True)
     ap.add_argument('--report',type=Path)
     args=ap.parse_args();cases=[]
-    with owned.owned_database() as (w,env):
+    with owned.owned_database(databases=(DB,)) as (w,env):
         sql=lambda q: owned.sql_command(w,env,q,DB).strip()
         driver=w/'automation.php';driver.write_text(DRIVER)
         def call(op,**kw):

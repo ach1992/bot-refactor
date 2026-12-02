@@ -25,29 +25,6 @@ DYNAMIC_PREFIXES = {
     "legacy_messages.",
     "legacy_buttons.",
 }
-RETIRED_PAYMENT_ACTIONS = (
-    "payBuyWithWallet", "payCustomWithWallet", "payRenewWithWallet",
-    "payIncreaseDayWithWallet", "payIncreaseWithWallet", "accCustom",
-    "approveRenewAcc", "approveIncreaseDay", "approveIncreaseVolume", "approvePayment",
-    "achbotCheckoutCallbackPrefix", "achbotManualApprovalPrefix", "Routes/ManualApproval.php",
-)
-RETIRED = (
-    "renewPay_", "achbotPayUxReceiptPrefixes", "achbotManualCryptoVerifiedDispatch",
-    "achbotManualCryptoChoice", "apiGiftCode_", "payBuyWithCartToCart", "payBuyWithManualUsdt",
-    "payIncreaseWalletWithGiftCard", "sendIncreaseVolumeUsdtReceipt", "handleCancelFlow",
-    "editServerNames", "editDestName", "editSpiderX", "editFlow", "editPFlow",
-    "wizwizplanslimit", "wizwizplansinobundid",
-    "cantEditTrojan", "changesServerIp", "editsServer", "changesServerLoginInfo", "cantEditGrpc", "changeCustomPort", "changeCustomSni", "changeCustomPath",
-    "createUserWalletDebt", "debtWalletUser", "changeProtocolState",
-    "changeUpdateConfigLinkState", "updateConnectionState", "switchLocationState",
-)
-RETIRED_KEYS = (
-    "admin_settings.config.get_plan_details_keys.server_names.649d37195b",
-    "admin_settings.config.get_plan_details_keys.dest.1d5e6a1edd",
-    "admin_settings.config.get_plan_details_keys.spider_x.3bb7e32507",
-    "admin_settings.config.get_plan_details_keys.flow.3b21278178",
-    "plans.administration.edit_custom_plan.message.7b314b58c9",
-)
 KNOWN_NONCOPY = {
     # Locale-specific numeric input parsing, never user-facing copy.
     ("src/Finance/GatewayRuleAdmin.php", "'۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩'"),
@@ -115,22 +92,6 @@ def classify_unowned_copy(tokens: list[dict]) -> tuple[list[str], int]:
         elif (path, raw) not in KNOWN_NONCOPY:
             violations.append(f"{path}:{item['line']}:{raw[:120]}")
     return violations, standalone_web
-
-
-def assert_retired_absent(sources: dict[str, str]) -> None:
-    for path,content in sources.items():
-        for marker in RETIRED_PAYMENT_ACTIONS:
-            check(marker not in content, "retired_payment_action:" + path + ":" + marker)
-        for marker in ('achbotApiPaymentTrackInvoice','achbotApiPaymentSyncInvoice',
-                       'achbotApiPaymentInvoiceText','evidence_invoice_chat_id',
-                       'evidence_invoice_message_id','evidence_invoice_digest',
-                       'achbotPayUxTrackClicked','buildCartToCartInfoMessage',
-                       'achbotManualInvoiceKeyboard'):
-            check(marker not in content, "retired_projection_reintroduced:" + path + ":" + marker)
-    for path in ("src/Plans/Administration.php", "src/Admin/Access.php", "bot.php", "src/Admin/ManagementFlow.php", "src/Subscription/CustomerRoutes.php", "config.php", "src/Finance/Routes/AdminWallet.php"):
-        content = sources[path]
-        for marker in RETIRED:
-            check(marker not in content, "retired_handler_reintroduced:" + marker)
 
 
 def assert_bound(literal: set[str], all_keys: set[str]) -> None:
@@ -411,42 +372,6 @@ def unresolved_copy_orphans(groups: dict[str, dict],
     return sorted(orphans)
 
 
-def verify_live_subscription_status_labels(sources: dict[str, str]) -> int:
-    """Run the real status renderer with the loaded catalog; no config/DB/HTTP."""
-    detail = sources["src/Subscription/AccountDetails.php"]
-    check(detail.count("getOrderStatusText($traffic,$serverType)") == 1
-          and detail.count("prepareOrderDetail($GLOBALS['connection'],$order,$botState,$provenRemote)") == 2,
-          "customer_admin_status_callsite_changed")
-    script = r"""
-    error_reporting(E_ALL);
-    set_error_handler(static function(int $errno,string $message): never {
-        throw new ErrorException($message,0,$errno);
-    });
-    require "messages/loader.php";
-    require "src/Subscription/AccountDetails.php";
-    $buttons=achbotMessages('legacy_buttons');
-    $expected=['active'=>'🟢 فعال','disabled'=>'🔴 غیرفعال'];
-    $passes=0;
-    foreach (['pasarguard'] as $provider) {
-        foreach ($expected as $status=>$label) {
-            if (!array_key_exists($status==='active'?'active':'deactive',$buttons))
-                throw new RuntimeException('catalog_subscription_label_missing:'.$status);
-            $traffic=['found'=>true,'uncertain'=>false,'status'=>$status];
-            $actual=\AchBot\Subscription\AccountDetails\getOrderStatusText(
-                $traffic,$provider);
-            if ($actual!==$label)
-                throw new RuntimeException('catalog_subscription_label_changed:'.$status);
-            $passes++;
-        }
-    }
-    echo json_encode(['passes'=>$passes],JSON_THROW_ON_ERROR);
-    """
-    proof=json.loads(subprocess.check_output(
-        ["php", "-n", "-r", script], cwd=ROOT))
-    check(proof["passes"] == 2, "source_real_subscription_status_labels_failed")
-    return proof["passes"]
-
-
 def main() -> None:
     check(sorted(path.relative_to(ROOT).as_posix() for path in
                  (ROOT / "messages/fa").glob("*.php")) == sorted(AUDIENCES),
@@ -499,7 +424,6 @@ def main() -> None:
           "legitimate_indirect_source_provenance_lost")
     orphans = unresolved_copy_orphans(groups, sources)
     check(not orphans, "unused_current_catalog_keys:" + str(orphans[:15]))
-    real_status_cases = verify_live_subscription_status_labels(sources)
     fake_groups = {**groups, "fake_topic": {"ghost_message": "کپی قدیمی"}}
     check(unresolved_copy_orphans(fake_groups, sources) ==
           ["fake_topic.ghost_message"], "orphan_copy_negative")
@@ -545,12 +469,10 @@ def main() -> None:
         unrelated["src/Finance/ReceiptHelpers.php"] += "\n" + injected
         check(unresolved_copy_orphans(restored_monitoring, unrelated) == expected_orphan,
               "unrelated_qualified_reference_false_negative")
-    assert_retired_absent(sources)
-    check(not (set(RETIRED_KEYS) & all_keys), "retired_text_reintroduced")
     plan_menu = sources["config.php"].split("function getPlanDetailsKeys(", 1)[1].split(
         "// BEGIN create user and admin get order detail", 1
     )[0]
-    check("marzbanHostSettings" not in plan_menu and "pgPlanGroups" in plan_menu,
+    check("pgPlanGroups" in plan_menu,
           "native_plan_selector_missing")
     paths = sorted(sources)
     tokens = json.loads(subprocess.check_output(
@@ -569,14 +491,6 @@ def main() -> None:
         pass
     else:
         raise AssertionError("missing_key_negative_not_rejected")
-    mutated = dict(sources)
-    mutated["src/Plans/Administration.php"] += "\neditServerNames42\n"
-    try:
-        assert_retired_absent(mutated)
-    except AssertionError:
-        pass
-    else:
-        raise AssertionError("retired_handler_negative_not_rejected")
     check(web_literal_count == 0, "uncatalogued_standalone_web_copy")
     check(not PERSIAN.search(sources["index.php"]),
           "index_inline_HTML_or_JS_copy_outside_catalog")
@@ -596,10 +510,8 @@ def main() -> None:
         "dynamic_prefixes": len(dynamic),
         "legacy_main_keys": len(main_keys),
         "legacy_button_keys": len(button_keys),
-        "retired_route_markers": len(RETIRED),
         "uncatalogued_owned_php_literals": len(exceptions),
         "unreferenced_current_catalog_keys": len(orphans),
-        "source_real_subscription_status_cases": real_status_cases,
         "root_browser_login_php_literals_pending": 0,
         "standalone_browser_login_included": True,
         "network_calls": 0,

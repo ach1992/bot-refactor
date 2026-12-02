@@ -233,83 +233,14 @@ def main():
             assert len(diagnostics)==6 and all(x['event']=='achbot.addon.catalog_deferred' for x in diagnostics),p.stderr
             assert {x['reason'] for x in diagnostics}=={'addon_catalog_ambiguous','addon_scope_groups_invalid'},diagnostics
             checks.append(mode+':direct_addon_business_edits_generated_scope_and_conflict_isolation')
-        # Rehearse the exact additive operator plan on the actual previous
-        # Stable schema. No legacy executor or production data is loaded.
-        from discount_251_schema_plan import statements
-        old_schema=subprocess.check_output(['git','show','1f9d8282920b51669e05ba48d09a3440cad18c52:database/current-schema.sql'],cwd=ROOT,text=True)
-        old_db='discount_upgrade_fixture'
-        sql(None,'CREATE DATABASE '+old_db+' CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
-        sql(old_db,old_schema)
-        sql(old_db,"INSERT INTO discounts(id,hash_id,type,amount,expire_date,expire_count,can_use,used_by) VALUES (10,'fixture-old','percent',25,0,3,1,'[1001,1002]'),(11,'fixture-old','amount',50,0,-1,-1,NULL)")
-        def original_rule_rows():
-            return sql(old_db,"SELECT id,hash_id,type,amount,expire_date,expire_count,can_use,used_by FROM discounts ORDER BY id")
-        before=original_rule_rows()
-        # A boolean-only draft is intentionally not guessed or recounted.
-        sql(old_db,"INSERT INTO pays(id,hash_id,user_id,type,price,request_date,state,checkout_draft_context) VALUES (81,'old-draft',1001,'BUY_SUB',75,1700000000,'pending','{\"version\":1,\"discount_applied\":true}')")
-        before_draft=sql(old_db,"SELECT id,hash_id,price,state,checkout_draft_context FROM pays WHERE id=81")
-        for statement in statements():sql(old_db,statement)
-        assert original_rule_rows()==before
-        assert sql(old_db,"SELECT id,hash_id,price,state,checkout_draft_context FROM pays WHERE id=81")==before_draft
-        assert sql(old_db,"SELECT COUNT(*) FROM discount_redemptions")=='0'
-        assert sql(old_db,"SELECT COUNT(*) FROM discount_allowance_adjustments")=='0'
-        sql(None,'CREATE DATABASE discount_reference CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
-        sql('discount_reference',subprocess.check_output(['git','show','a29efb2fecf6d5f46ad9b3d79996cab94e0478e1:database/current-schema.sql'],cwd=ROOT,text=True))
-        for table in ('discounts','discount_redemptions','discount_allowance_adjustments'):
-            fresh=sql('discount_reference','SHOW CREATE TABLE '+table).split(' ENGINE=')[0]
-            migrated=sql(old_db,'SHOW CREATE TABLE '+table).split(' ENGINE=')[0]
-            # Column ordering is not a contract; the operator addition is
-            # appended after the existing last rule field.
-            assert fresh==migrated,(table,fresh,migrated)
-        checks.append('discount_additive_upgrade_preserves_legacy_rows_and_drafts')
-        # Normalize both previously deployed shapes. Use the exact prior
-        # tagged schemas and the actual different database default, without
-        # exporting any production data. Verify byte identity and metadata.
         import re
-        from storage_collation_plan import statements as collation_statements
         def table_definitions(database):
             return {table:re.sub(r" AUTO_INCREMENT=\d+",'',sql(database,"SHOW CREATE TABLE "+table))
                     for table in sql(database,'SHOW TABLES').splitlines()}
-        stable_schema=subprocess.check_output(['git','show','a29efb2fecf6d5f46ad9b3d79996cab94e0478e1:database/current-schema.sql'],cwd=ROOT,text=True)
-        sql(None,'CREATE DATABASE stable_reference CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
-        sql('stable_reference',stable_schema)
-        canonical=table_definitions('stable_reference')
         assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_COLLATION<>'utf8mb4_unicode_ci'")=='0'
         assert sql('fresh_single',"SELECT COLLATION_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='add_link' AND COLUMN_NAME='token'")=='utf8mb4_bin'
-        for tag,source in [('v0125',old_schema),('v0126',subprocess.check_output(['git','show','cd5914368bba43e85df824595677f733e2fbd92a:database/current-schema.sql'],cwd=ROOT,text=True))]:
-            legacy='collation_'+tag
-            sql(None,'CREATE DATABASE '+legacy+' CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci')
-            sql(legacy,source)
-            sql(legacy,"INSERT INTO add_link(id,remark,token,added_by) VALUES (1,'کاربر😀','AbC',42),(2,'کاربر😀','abc',42),(3,'Straße','opaque-é',43)")
-            sql(legacy,"INSERT INTO bc_jobs(id,broadcast_id,action,new_text,new_html) VALUES (1,19,'edit','متن فارسی😀','<b>نمونه</b>'),(2,19,'pin',NULL,NULL)")
-            sql(legacy,"INSERT INTO bc_messages(id,broadcast_id,userid,message_id) VALUES (1,19,42,88),(2,19,43,89)")
-            def rows_bytes():
-                return [sql(legacy,q) for q in (
-                    "SELECT id,HEX(remark),HEX(token),added_by,created_at FROM add_link ORDER BY id",
-                    "SELECT id,broadcast_id,action,HEX(new_text),HEX(new_html),state,created_at,updated_at FROM bc_jobs ORDER BY id",
-                    "SELECT * FROM bc_messages ORDER BY id",
-                )]
-            before_bytes=rows_bytes()
-            # Verify the source fixtures contain the intended UTF-8 bytes,
-            # not merely that a misdecoded client string survives conversion.
-            assert sql(legacy,"SELECT HEX(remark) FROM add_link WHERE id=1")=='کاربر😀'.encode('utf-8').hex().upper()
-            assert sql(legacy,"SELECT HEX(new_text) FROM bc_jobs WHERE id=1")=='متن فارسی😀'.encode('utf-8').hex().upper()
-            before_unchanged=table_definitions(legacy)
-            if tag=='v0125':
-                for statement in statements():sql(legacy,statement)
-            for statement in collation_statements(legacy):sql(legacy,statement)
-            assert rows_bytes()==before_bytes
-            assert sql(legacy,"SELECT DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME=DATABASE()")=='utf8mb4_unicode_ci'
-            assert sql(legacy,"SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_COLLATION<>'utf8mb4_unicode_ci'")=='0'
-            assert sql(legacy,"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND COLLATION_NAME='utf8mb4_general_ci'")=='0'
-            assert sql(legacy,"SELECT COUNT(*) FROM add_link WHERE added_by=42 AND BINARY token=BINARY 'AbC'")=='1'
-            assert sql(legacy,"SELECT COUNT(*) FROM add_link WHERE added_by=42 AND token='AbC'")=='1'
-            assert sql(legacy,"SELECT COUNT(*) FROM bc_jobs WHERE action='EDIT'")=='1'
-            actual=table_definitions(legacy)
-            assert actual==canonical,[(name,actual[name],canonical[name]) for name in actual if actual[name]!=canonical[name]]
-            for name in before_unchanged:
-                if name not in ('add_link','bc_jobs','bc_messages','discounts') or (name=='discounts' and tag=='v0126'):
-                    assert before_unchanged[name]==actual[name],name
-            checks.append('collation_normalization_preserves_'+tag+'_bytes_and_exact_schema')
+        # Retain the v0.12.7 upgrade still required by the installed baseline.
+        stable_schema=subprocess.check_output(['git','show','a29efb2fecf6d5f46ad9b3d79996cab94e0478e1:database/current-schema.sql'],cwd=ROOT,text=True)
         # New additive transition rehearsed separately from the actual
         # deployed Stable, preserving every old broadcast and coupon value.
         from promotion_252_schema_plan import statements as promotion_statements
@@ -368,26 +299,6 @@ def main():
         assert sql(restored,'SELECT * FROM discount_redemptions ORDER BY id')==sql(upgrade,'SELECT * FROM discount_redemptions ORDER BY id')
         assert table_definitions(restored)==table_definitions(upgrade)
         checks.append('promotion_populated_migration_dump_restore_exact')
-        rc='promotion_rc1_preference_fixture'
-        rc_schema=subprocess.check_output(['git','show',
-            'b5d82af84f883e0feb4c636d3b34864e2a542b20:database/current-schema.sql'],
-            cwd=ROOT,text=True)
-        sql(None,'CREATE DATABASE '+rc+' CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
-        sql(rc,rc_schema)
-        sql(rc,"INSERT INTO users(userid,name,username,refcode,date,wallet,marketing_consent,marketing_revision,marketing_changed_at) VALUES "
-            "(1001,'Default','fixture','0','1700000000',12345,NULL,0,NULL),"
-            "(1002,'Opted out','fixture','0','1700000000',900,0,1,'2026-01-01'),"
-            "(1003,'Opted in','fixture','0','1700000000',800,1,1,'2026-01-02')")
-        original="SELECT userid,wallet,marketing_consent,marketing_revision,marketing_changed_at FROM users ORDER BY userid"
-        rc_before=sql(rc,original)
-        for stmt in promotion_statements(from_rc1=True):sql(rc,stmt)
-        assert sql(rc,original)==rc_before
-        assert sql(rc,"SELECT COUNT(*) FROM users WHERE marketing_reenabled_by IS NULL")=='3'
-        assert table_definitions(rc)==table_definitions('fresh_single')
-        checks.append('installed_rc1_preference_addition_preserves_customer_choice_and_wallet')
-
-
-
 
         for name,drop,restore in (
             ('discount_adjustment_unique','ALTER TABLE discount_allowance_adjustments DROP INDEX uq_discount_allowance_source','ALTER TABLE discount_allowance_adjustments ADD UNIQUE INDEX uq_discount_allowance_source(source_ref)'),

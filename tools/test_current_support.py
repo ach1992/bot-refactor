@@ -74,7 +74,7 @@ def main():
     p.add_argument('--run-disposable',action='store_true',required=True)
     p.add_argument('--report',type=Path)
     args=p.parse_args();checks=[]
-    with owned.owned_database(ROOT/'database/current-schema.sql') as (work,env):
+    with owned.owned_database(databases=(DB,)) as (work,env):
         driver=work/'support-current.php';driver.write_text(PHP)
         cli=['mariadb','--no-defaults','--protocol=SOCKET','--socket='+str(work/'mysql.sock'),'-uroot','--batch','--skip-column-names',DB]
         def sql(q):

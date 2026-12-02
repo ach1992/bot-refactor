@@ -1,37 +1,23 @@
 #!/usr/bin/env python3
-"""Exactly pin the existing standalone login page and JSON response copy.
-
-Reference is the prior current Stable index.php at exact accepted main SHA.
-No pre-Stable bot, network, payment gateway or live instance is executed.
-"""
+"""Current login forms, CSRF and response semantics; wording comes from the catalog."""
 from __future__ import annotations
 
-import hashlib
 import json
+from html.parser import HTMLParser
 from pathlib import Path
-import re
 import subprocess
+import shutil
 import tempfile
+from catalog_fixture import catalog
 
 ROOT = Path(__file__).resolve().parents[1]
-CURRENT_STABLE_BASE = "270840a854b06bbe899b76249db68e4748d93739"
-EXPECTED_REFERENCE_SHA256 = {
-    "get": "2d557ea3f6486090db3647133bda5c35075ef3134466a9ad8ef378e5ec96c098",
-    "post-csrf": "c874a286b81f1cf90b42e2bff362a9d8a367b2ea4c560c919d862a6503819989",
-    "post-login": "4dde3cf87243259fe425d64f3adbb562d0e408e4574a9c97b37c39b72842820d",
-    "post-register": "15abdfc0bd9603a02d17c70fd898154237d3c9b69c5e480f0725065f8a1b0389",
-    "post-forgot": "de38c548a70343204917b8f2bff4e4f63c0b17ac094cdb192780400c58430bd9",
-    "post-invalid": "9e58b34f21dbe749770db6c3a70b4f19b0193d5cea671d791379d8a6baf8d207",
-}
 SAMPLES = (
-    ("get", None, False),
-    ("post-csrf", "login", False),
-    ("post-login", "login", True),
-    ("post-register", "register", True),
-    ("post-forgot", "forgot", True),
-    ("post-invalid", "unknown", True),
+    ("login", False, "error", "csrf_invalid"),
+    ("login", True, "error", "login_denied"),
+    ("register", True, "success", "register_received"),
+    ("forgot", True, "info", "forgot_received"),
+    ("unknown", True, "error", "action_unknown"),
 )
-JS_VISIBLE_STRING = re.compile(r"""(?P<q>['"])(?P<value>[\u0600-\u06ff][^'"\\\r\n]*)(?P=q)""")
 
 
 def check(value: bool, message: str) -> None:
@@ -63,64 +49,111 @@ def render(source: Path, sessions: Path, action: str | None,
     return result.stdout
 
 
-def js_normalize(body: str) -> str:
-    # Codegen uses a JSON-quoted JS literal instead of the old single quotes.
-    # Evaluate the literal-equivalent Unicode contents, not quote style.
-    return JS_VISIBLE_STRING.sub(
-        lambda m: "'" + m.group("value") + "'", body
-    )
+class Page(HTMLParser):
+    """Extract actual rendered elements/attributes and script, not a snapshot."""
+    VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input",
+            "link", "meta", "param", "source", "track", "wbr"}
+
+    def __init__(self, page):
+        super().__init__(convert_charrefs=True)
+        self.root = self.node("document", {})
+        self.stack = [self.root]
+        self.feed(page)
+        self.close()
+
+    @staticmethod
+    def node(tag, attrs):
+        return {"tag": tag, "attrs": dict(attrs), "text": "", "children": []}
+
+    def handle_starttag(self, tag, attrs):
+        child = self.node(tag, attrs)
+        self.stack[-1]["children"].append(child)
+        if tag not in self.VOID:
+            self.stack.append(child)
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag not in self.VOID:
+            self.handle_endtag(tag)
+
+    def handle_endtag(self, tag):
+        for index in range(len(self.stack) - 1, 0, -1):
+            if self.stack[index]["tag"] == tag:
+                del self.stack[index:]
+                break
+
+    def handle_data(self, data):
+        self.stack[-1]["text"] += data
+
+    def elements(self, tag, node=None):
+        if node is None:
+            node = self.root
+        return ([node] if node["tag"] == tag else []) + [
+            match for child in node["children"] for match in self.elements(tag, child)]
 
 
-def assert_rendered(before: bytes, after: bytes, case: str) -> None:
-    if case != "get":
-        check(before == after, "browser_json_copy_changed:" + case)
-        return
-    old = before.decode("utf-8")
-    new = after.decode("utf-8")
-    check("<script>" in old and "<script>" in new,
-          "login_script_missing")
-    old_html, old_script = old.split("<script>", 1)
-    new_html, new_script = new.split("<script>", 1)
-    check(old_html == new_html, "browser_HTML_markup_or_visible_copy_changed")
-    check(js_normalize(old_script) == js_normalize(new_script),
-          "browser_JS_behavior_or_visible_copy_changed")
+def browser_cases(page, copy, responses):
+    dom = Page(page)
+    scripts = dom.elements("script")
+    check(len(scripts) == 1, "expected_current_login_script")
+    check(len(dom.elements("title")) == 1 and
+          dom.elements("title")[0]["text"] == copy["page_title"], "page_title_context")
+    inputs = dom.elements("input")
+    email = [item["attrs"] for item in inputs if item["attrs"].get("name") == "email"]
+    check(len(email) == 3 and all(item.get("placeholder") == copy["email_example"]
+                                  for item in email), "email_placeholder_context")
+    check(not dom.elements("fixture-copy"), "catalog_text_became_HTML")
+    result = subprocess.run(["node", str(ROOT / "tools/web_login_fixture.js")],
+        input=json.dumps({"dom": dom.root, "script": scripts[0]["text"],
+                          "copy": copy, "responses": responses}),
+        text=True, capture_output=True, timeout=20)
+    check(result.returncode == 0, "login_browser_fixture_failed:" + result.stderr[-2000:])
+    return json.loads(result.stdout)
+
+
+def run_cases(source, sessions, copy):
+    page = render(source, sessions, None, False).decode()
+    responses = {}
+    for action, valid, status, key in SAMPLES:
+        actual = json.loads(render(source, sessions, action, valid))
+        check(actual == {"status": status, "message": copy[key]},
+              "browser_response:" + action)
+        if valid:
+            responses[action] = actual
+    interactions = browser_cases(page, copy, responses)
+    return page, ["html_context"] + ["response_" + key for _, _, _, key in SAMPLES] + interactions
 
 
 def main() -> None:
-    baseline = subprocess.check_output([
-        "git", "show", CURRENT_STABLE_BASE + ":index.php"
-    ], cwd=ROOT)
-    with tempfile.TemporaryDirectory(prefix="achbot-current-browser-copy-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="achbot-current-browser-") as tmp:
         root = Path(tmp)
-        reference = root / "reference-index.php"
-        reference.write_bytes(baseline)
-        checks = 0
-        for case, action, valid in SAMPLES:
-            original = render(reference, root, action, valid)
-            check(hashlib.sha256(original).hexdigest() ==
-                  EXPECTED_REFERENCE_SHA256[case],
-                  "frozen_stable_browser_reference_drift:" + case)
-            candidate = render(ROOT / "index.php", root, action, valid)
-            assert_rendered(original, candidate, case)
-            checks += 1
-    original_source = baseline.decode()
-    current_source = (ROOT / "index.php").read_text()
-    check("web_login." not in original_source and
-          "require_once __DIR__ . '/messages/loader.php'" in current_source,
-          "browser_catalog_binding_missing")
-    check(not re.search(r"[\u0600-\u06ff]", current_source),
-          "uncatalogued_login_page_copy")
-    check("JSON_HEX_TAG" in current_source and
-          "ENT_QUOTES" in current_source,
-          "browser_context_escaping_missing")
-    print(json.dumps({
-        "complete": True, "status": "PASS",
-        "current_stable_baseline": CURRENT_STABLE_BASE,
-        "cases": checks, "HTML_prefix_bytes_exact": True,
-        "JS_user_visible_literals_equivalent": True,
-        "response_payload_bytes_exact": True,
-        "two_catalog_source": True, "network_calls": 0,
-    }, ensure_ascii=False))
+        copy = catalog()["web_login"]
+        _, interactions = run_cases(ROOT / "index.php", root, copy)
+        # Exercise the same source with a synthetic catalog in a private
+        # fixture. Quotes, angle brackets and ampersands must survive as
+        # literal text in HTML attributes, HTML text and rendered JS.
+        fixture = root / "copy"
+        fixture.mkdir()
+        shutil.copy2(ROOT / "index.php", fixture / "index.php")
+        shutil.copytree(ROOT / "messages", fixture / "messages")
+        overrides = {key: key + " Fixture <fixture-copy> & \" ' </script>"
+            for key in ("page_title", "email_example", "login_title",
+                        "password_show", "password_hide", "processing",
+                        "processed", "unavailable", "login_denied")}
+        subprocess.run(["php", "-n", "-r",
+            '$p=$argv[1];$groups=require $p;'
+            'foreach(json_decode($argv[2],true,512,JSON_THROW_ON_ERROR) as $k=>$v)'
+            '{$groups["web_login"][$k]=$v;}'
+            'file_put_contents($p,"<?php return ".var_export($groups,true).";");',
+            str(fixture / "messages/fa/user.php"), json.dumps(overrides)], check=True)
+        page, variant = run_cases(fixture / "index.php", root, {**copy, **overrides})
+        check("<fixture-copy>" not in page, "unescaped_catalog_context")
+        check(variant == interactions, "copy_independent_browser_scenarios")
+    scenarios = [kind + ":" + case for kind in ("current", "synthetic")
+                 for case in interactions]
+    print(json.dumps({"complete": True, "status": "PASS",
+        "cases": len(scenarios), "scenarios": scenarios,
+        "synthetic_copy_contexts": True, "network_calls": 0}))
 
 
 if __name__ == "__main__":

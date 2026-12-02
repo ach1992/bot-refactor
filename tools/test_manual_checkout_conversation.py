@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+from catalog_fixture import message as catalog_message
 """Source-real unified receipt conversation against a fresh disposable schema."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -9,7 +10,7 @@ import subprocess
 import time
 import database_fixture as owned
 from database_fixture import sql_command
-from test_current_customer_routes import DRIVER
+from customer_route_driver import DRIVER, write_route_driver
 
 ROOT=Path(__file__).resolve().parents[1]
 DB=owned.NAMES[1]
@@ -19,9 +20,9 @@ def main():
     parser.add_argument('--report',type=Path)
     args=parser.parse_args()
     cases=[]
-    with owned.owned_database(ROOT/'database/current-schema.sql') as (w,env):
+    with owned.owned_database(databases=(DB,)) as (w,env):
         def sql(q):return sql_command(w,env,q,DB).strip()
-        driver=w/'manual-conversation.php';driver.write_text(DRIVER)
+        driver=w/'manual-conversation.php';write_route_driver(driver, DRIVER)
         updates=count(100010)
         def run(op='manual_checkout',**kw):
             kw.setdefault('update_id',next(updates))
@@ -155,7 +156,7 @@ def main():
         staff=run('staff_notice',pay=int(pid))
         bs=staff_buttons(staff)
         assert {'pa_'+h,'declineAction_'+h} <= {b['callback_data'] for b in bs},staff
-        assert any(b['callback_data']=='attentionOpenCase_'+pid and 'در انتظار بررسی خودکار' in b['text'] for b in bs),staff
+        assert any(b['callback_data']=='attentionOpenCase_'+pid and catalog_message('manual_payment.api_payment.current_monitoring').strip() in b['text'] for b in bs),staff
         aid=sql(f"SELECT id FROM payment_attempts WHERE pay_row_id={pid}")
         sql(f"INSERT INTO payment_transactions(attempt_id,provider,payment_id,evidence_operation,evidence_state) VALUES ({aid},'bank_transfer','fixture-pending',REPEAT('b',64),'dispatched')")
         sql(f"UPDATE payment_attempts SET evidence_state='uncertain' WHERE pay_row_id={pid}")
@@ -340,7 +341,7 @@ def main():
         r=run('payment_status',actor=2002,callback='ps_'+h6,message_id=260)
         edits=[e for e in r['events'] if e[0]=='edit']
         assert edits and 'نیازمند بررسی' in edits[-1][1] and 'ps_'+h6 in callbacks(r),r
-        assert 'مهلت انتخاب روش پرداخت پایان یافت' not in edits[-1][1] and 'اضافه می‌شود' not in edits[-1][1],r
+        assert catalog_message('payment.payment_lifecycle.draft_closed').strip() not in edits[-1][1] and 'اضافه می‌شود' not in edits[-1][1],r
         assert sql(f"SELECT id,delta_toman,balance_after FROM wallet_entries WHERE source_kind='payment_credit' AND source_ref='{p6}'")==original
         cases.append('contradictory_credit_keeps_original_recovery_and_never_reissues')
 
