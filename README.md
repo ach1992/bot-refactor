@@ -16,7 +16,7 @@ the [product contract](docs/PROJECT-SPEC.md) for the support boundary.
 
 ## Requirements
 
-- Linux, HTTPS, PHP web/CLI with mysqli/mysqlnd, curl, zip and gd (source CI: PHP 8.5).
+- Linux, HTTPS, PHP web/CLI with mysqli/mysqlnd, curl, zip, gd, mbstring and OpenSSL (source CI: PHP 8.5). Enable SOAP for Zarinpal if used; see [installation prerequisites](docs/FRESH-INSTALL.md#1-prepare-the-installation).
 - MariaDB and a dedicated database/account per bot.
 - Telegram bot token, Owner numeric ID, private per-instance webhook secret.
 - Authorized PasarGuard API and configured native subscription URL.

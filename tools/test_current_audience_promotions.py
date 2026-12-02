@@ -32,12 +32,18 @@ $now=$x['now'];
 if ($x['op']==='sets') {
     $result=[];
     foreach ($x['definitions'] as $definition) {
-        $ids=[];
-        $after=0;
-        do {
-            $rows=achbotAudienceSelect($db,$definition,$now,$after,2,$x['recipients']);
-            foreach ($rows as $row) {$after=(int)$row['id'];$ids[]=(int)$row['userid'];}
-        } while ($rows);
+        if ($x['recipients']) {
+            require_once $root.'/tools/fixtures/audience_recipients.php';
+            $ids=\AchBotFixture\frozenServiceRecipients($db,$definition,$now,2);
+        } else {
+            // Observe unmoderated business membership independently of
+            // recipient admission, using the real compiled condition.
+            [$predicate,$params]=achbotAudienceCompile($definition,$now);
+            $stmt=achbotProviderStatement($db,'SELECT u.userid FROM users u WHERE ('.$predicate.') ORDER BY u.id',
+                str_repeat('i',count($params)),$params);
+            try {$ids=array_map(static fn($r)=>(int)$r['userid'],$stmt->get_result()->fetch_all(MYSQLI_ASSOC));}
+            finally {$stmt->close();}
+        }
         $q=$db->query('SELECT userid,step FROM users ORDER BY id');
         $matched=[];
         foreach ($q as $row) {
@@ -168,10 +174,16 @@ def main():
             [1001,2002,2004,2005],[2001],[1001,2001,2004,2005,2006],[2001,2005,2006],
             [1001,2004],[2001,2005],[2001,2005,2006],[2004],[2001],[],[2004],
             [2001,2002,2007],[1001,2001,2003,2004,2005,2006,2008]]
-        result=run('sets',definitions=list(map(scoped,defs)),recipients=False)
-        assert result==expected,(result,expected)
-        assert run('sets',definitions=list(map(scoped,defs)),recipients=True)==[[v for v in group if v!=2005] for group in expected]
-        cases.extend(['individual_locked_and_set_selection_same_facts_and_keyset','count_zero_window_unknown_and_registration_composition',
+        def fixture_rows():
+            return [sql(f'SELECT COUNT(*) FROM {table}') for table in
+                    ('customer_segments','send_list','broadcast_recipients')]
+        before=fixture_rows()
+        all_members=run('sets',definitions=list(map(scoped,defs)),recipients=False)
+        assert all_members==expected,(all_members,expected)
+        service_members=run('sets',definitions=list(map(scoped,defs)),recipients=True)
+        assert service_members==[[v for v in group if v!=2005] for group in expected]
+        assert fixture_rows()==before
+        cases.extend(['individual_locked_count_compiled_and_frozen_recipient_keyset','count_zero_window_unknown_and_registration_composition',
             'stored_local_valid_expiring_unlimited_and_exact_multi_scope','net_sales_excludes_topups_and_unknown_windows',
             'reserved_trial_not_delivered_and_only_proven_abandoned','recipient_moderation_independent_from_financial_membership'])
         assert run('invalid',definitions=[
@@ -254,6 +266,7 @@ def main():
         cases.extend(['combined_money_volume_days_exact_and_per_item','explicit_caps_zero_unlimited_and_real_native_bound',
             'authoritative_commercial_routes_and_native_dimension_matrix'])
     result={'status':'PASS','complete':True,'cases':len(cases),'scenarios':cases,
+        'audience_sets':{'unmoderated':all_members,'service_recipients':service_members},
         'external_requests':0,'production_mutations':0}
     if args.report:args.report.write_text(json.dumps(result))
     print(json.dumps(result))
