@@ -964,59 +964,25 @@ if (($achbotV8Result = require __DIR__ . '/src/Finance/Routes/WalletTransfer.php
 if ((require __DIR__ . '/src/Finance/Routes/WalletRecharge.php') === null) return;
 if (($achbotV8Result = require __DIR__ . '/src/Finance/Routes/ManualReceipts.php') === null) return;
 if (($achbotV8Result = require __DIR__ . '/src/Finance/Routes/AdminWallet.php') === null) return;
-if($data=="editRewardChannel" && ($from_id == $admin || $userInfo['isAdmin'] == true)){
-    if (!setUser($data)) return;
-    try {delMessage();} catch(Throwable $ignored){}
-    sendMessage(\achbotMessage('bot.bot.edit_reward_channel.message.1f35a73f71'),$cancelKey, 'HTML');
-    return;
-}
 // Edited by ACh
-if (
-    isset($update->message->text) && !isset($update->callback_query) &&
-    $userInfo['step'] == "editRewardChannel" &&
-    ($from_id == $admin || $userInfo['isAdmin'] == true) &&
-    $text != \achbotMessage('legacy_buttons.cancel')
-) {
-    $text = trim($text);
-
-    $me = bot('getMe');
-    if (!$me || empty($me->ok)) {
-        sendMessage(\achbotMessage('bot.bot.edit_reward_channel.message.eef6d10f94'),null,'HTML');
-        exit;
-    }
-    $botId = $me->result->id;
-
-    $chat = bot('getChat', ['chat_id' => $text]);
-    if (!$chat || empty($chat->ok) || empty($chat->result->id)) {
-        sendMessage(\achbotMessage('bot.bot.edit_reward_channel.message.2f497eef41'),null,'HTML');
-        exit;
-    }
-    $chatId = $chat->result->id;
-
-    $result = bot('getChatMember', ['chat_id' => $chatId, 'user_id' => $botId]);
-    if ($result && !empty($result->ok) && isset($result->result->status) && $result->result->status === "administrator") {
-        if (!setSettings('rewardChannel', (string)$chatId,$userInfo)) return;
-        \AchBot\Telegram\Conversation\removeReplyKeyboard(achbotMessage('legacy_messages.saved_successfuly'));
-        sendMessage(\achbotMessage('legacy_messages.change_bot_settings_message'), getGateWaysKeys(), 'HTML');
-        exit;
-    }
-
-    sendMessage(\achbotMessage('bot.bot.edit_reward_channel.message.f400fa3a23'), null, 'HTML');
-}
-
-if ($data == "editLockChannel" && ($from_id == $admin || $userInfo['isAdmin'] == true)) {
+// Both channel editors require the same Telegram administrator validation.
+if (($data == "editRewardChannel" || $data == "editLockChannel") &&
+    ($from_id == $admin || $userInfo['isAdmin'] == true)) {
     if (!setUser($data)) return;
     try {delMessage();} catch(Throwable $ignored){}
-    sendMessage(\achbotMessage('bot.bot.edit_lock_channel.message.b324b87609'), $cancelKey, 'HTML');
+    sendMessage($data == "editRewardChannel"
+        ? \achbotMessage('bot.bot.edit_reward_channel.message.1f35a73f71')
+        : \achbotMessage('bot.bot.edit_lock_channel.message.b324b87609'), $cancelKey, 'HTML');
     return;
 }
 
 if (
     isset($update->message->text) && !isset($update->callback_query) &&
-    $userInfo['step'] == "editLockChannel" &&
+    ($userInfo['step'] == "editRewardChannel" || $userInfo['step'] == "editLockChannel") &&
     ($from_id == $admin || $userInfo['isAdmin'] == true) &&
     $text != \achbotMessage('legacy_buttons.cancel')
 ) {
+    $achbotRewardChannelEditor = $userInfo['step'] == "editRewardChannel";
     $text = trim($text);
 
     $me = bot('getMe');
@@ -1035,14 +1001,20 @@ if (
 
     $result = bot('getChatMember', ['chat_id' => $chatId, 'user_id' => $botId]);
     if ($result && !empty($result->ok) && isset($result->result->status) && $result->result->status === "administrator") {
-        if (!setSettings("lockChannel", $text,$userInfo)) return;
+        // Rewards need the resolved numeric identity; the lock keeps the
+        // operator's trimmed destination (including an entered username).
+        if (!setSettings($achbotRewardChannelEditor ? 'rewardChannel' : 'lockChannel',
+            $achbotRewardChannelEditor ? (string)$chatId : $text,$userInfo)) return;
         \AchBot\Telegram\Conversation\removeReplyKeyboard(achbotMessage('legacy_messages.saved_successfuly'));
         sendMessage(\achbotMessage('legacy_messages.change_bot_settings_message'), getGateWaysKeys(), 'HTML');
         exit;
     }
 
-    sendMessage(\achbotMessage('legacy_messages.the_bot_in_not_admin'), null, 'HTML');
+    sendMessage($achbotRewardChannelEditor
+        ? \achbotMessage('bot.bot.edit_reward_channel.message.f400fa3a23')
+        : \achbotMessage('legacy_messages.the_bot_in_not_admin'), null, 'HTML');
 }
+
 // End Edited by ACh
 
 if($data=="editSupportID" && ($from_id == $admin || $userInfo['isAdmin'] == true)){

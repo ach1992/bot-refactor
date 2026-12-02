@@ -54,6 +54,36 @@ function editText($mid,$body,$keys=null,$mode=null,$to=null){return wire('edit',
 function delMessage(...$args){$GLOBALS['events'][]=['kind'=>'delete','args'=>$args];if ($GLOBALS['spec']['delete_fail']??false) throw new RuntimeException('fixture_delete_fail');}
 function answerCallbackQuery(...$args){$GLOBALS['events'][]=['kind'=>'ack','body'=>$args[1]??''];}
 function alert(...$args){$GLOBALS['events'][]=['kind'=>'ack','body'=>$args[0]??''];}
+// Deterministic Telegram read responses only; no actual transport.
+function bot($method,$payload=[]) {
+    global $connection,$events,$spec;
+    if (!isset($spec['channel_route'])) throw new RuntimeException('unexpected_fixture_bot_call');
+    if ((int)achbotProviderRow($connection,'SELECT @@in_transaction AS tx')['tx']!==0)
+        throw new RuntimeException('fixture_channel_read_inside_transaction');
+    $events[]=['kind'=>'api','method'=>$method,'payload'=>$payload];
+    $outcome=$spec['channel_outcome']??'administrator';
+    if ($method==='getMe') {
+        if ($outcome==='me_missing') return null;
+        if ($outcome==='me_rejected') return (object)['ok'=>false];
+        return (object)['ok'=>true,'result'=>(object)['id'=>999999]];
+    }
+    if ($method==='getChat') {
+        if ($outcome==='chat_missing') return null;
+        if ($outcome==='chat_rejected') return (object)['ok'=>false];
+        return (object)['ok'=>true,'result'=>(object)['id'=>$outcome==='chat_no_id'?0:-1001234567890]];
+    }
+    if ($method==='getChatMember') {
+        if ($outcome==='member_missing') return null;
+        if ($outcome==='member_rejected') return (object)['ok'=>false];
+        if ($outcome==='member_no_status') return (object)['ok'=>true,'result'=>(object)[]];
+        if ($outcome==='role_revoked') {
+            $connection->query("UPDATE setting SET value='operator' WHERE type='ADMIN_ROLE_9002'");
+            $outcome='administrator';
+        }
+        return (object)['ok'=>true,'result'=>(object)['status'=>$outcome]];
+    }
+    throw new RuntimeException('unexpected_fixture_channel_method');
+}
 function getMainKeys(){return '{"inline_keyboard":[]}';}
 function getAdminKeys(){return '{"inline_keyboard":[]}';}
 require_once $root.'/tools/source_scan.php';
@@ -71,6 +101,13 @@ function section($start,$end,$path='bot.php') {
     $a=strpos($source,$start);$b=strpos($source,$end,$a);
     if ($a===false || $b===false) throw new RuntimeException('fixture_navigation_boundary');
     return str_replace('__DIR__',var_export(dirname($file),true),substr($source,$a,$b-$a));
+}
+function channelRouteBlock(): string {
+    $before="if ((\$achbotV8Result = require __DIR__ . '/src/Finance/Routes/AdminWallet.php') === null) return;";
+    $code=section($before,'if($data=="editSupportID"');
+    // Skip only the preceding unrelated AdminWallet include. Keep the
+    // complete channel editor region, its real branches and exit/return.
+    return substr($code,strpos($code,"\n")+1);
 }
 /** Extract the actual single route's if-block using the existing PHP
  * tokenizer. The fixture never reimplements the production conditions. */
@@ -97,6 +134,17 @@ if ($data==='' && $text!==null) $update->message->text=$text;
 if (isset($spec['photo'])) {$update->message->photo=[(object)['file_id'=>$spec['photo']]];$update->message->caption=$spec['caption']??'';}
 if (isset($spec['entities'])) $update->message->entities=json_decode(json_encode($spec['entities']));
 $message_id=$mid;$chat_id=$from_id;$customerShortcut=null;$status=false;$result=null;
+$channelOutcome='not_dispatched';
+if (isset($spec['channel_route'])) {
+    $callbackId=$data===''?null:'fixture';
+    $botState=json_decode(achbotProviderRow($connection,"SELECT value FROM setting WHERE type='BOT_STATES'")['value']??'{}',true);
+    if (isset($update->callback_query)) $update->callback_query->id=$callbackId;
+    require_once $root.'/src/Admin/InstanceContent.php';
+    require_once $root.'/src/Finance/PaymentKeyAdmin.php';
+    foreach (['achbotBotToggleDefinitions','achbotMutateBotStates','setSettings','getGateWaysKeys'] as $name)
+        eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php',$name)));
+}
+
 if ($data==='inviteFriends') {
     $botUsername='fixture_bot';$inviteReward=25;
     $update->callback_query->message->from->id=999999;
@@ -107,13 +155,28 @@ if ($data==='inviteFriends') {
 register_shutdown_function(static function() use ($connection,&$status,&$result,&$events){
     $policy=null;$policyError=null;
     try {$policy=achbotPurchaseReferralPolicyAmount($connection);}catch(Throwable $e){$policyError=$e->getMessage();}
+    $channelReport=[];
+    if (isset($GLOBALS['spec']['channel_route'])) {
+        $channelReport=['channel_route_outcome'=>$GLOBALS['channelOutcome'],
+            'channel_editor'=>achbotProviderRow($connection,'SELECT step,temp FROM users WHERE userid=?','i',[$GLOBALS['from_id']]),
+            'channel_settings'=>achbotProviderRow($connection,"SELECT value FROM setting WHERE type='BOT_STATES'")['value']??null,
+            'channel_messages'=>[
+                'reward_prompt'=>achbotMessage('bot.bot.edit_reward_channel.message.1f35a73f71'),
+                'lock_prompt'=>achbotMessage('bot.bot.edit_lock_channel.message.b324b87609'),
+                'me'=>achbotMessage('bot.bot.edit_reward_channel.message.eef6d10f94'),
+                'chat'=>achbotMessage('bot.bot.edit_reward_channel.message.2f497eef41'),
+                'reward_member'=>achbotMessage('bot.bot.edit_reward_channel.message.f400fa3a23'),
+                'lock_member'=>achbotMessage('legacy_messages.the_bot_in_not_admin'),
+                'menu'=>achbotMessage('legacy_messages.change_bot_settings_message'),
+                'denied'=>achbotMessage('admin.roles.denied')]];
+    }
     echo json_encode(['handled'=>$status,'events'=>$events,'policy'=>$policy,'policy_error'=>$policyError,'result'=>$result,
         'saved_text'=>achbotMessage('legacy_messages.saved_successfuly'),
         'number_text'=>achbotMessage('legacy_messages.send_only_number'),
         'canceled_text'=>achbotMessage('legacy_messages.operation_canceled'),
         'home_text'=>achbotCurrentMessage('start_message'),
         'user_report_prompt'=>achbotMessage('bot.bot.user_reports.message.b1c793c917'),
-        'cancel_keys'=>$GLOBALS['cancelKey']],JSON_THROW_ON_ERROR);
+        'cancel_keys'=>$GLOBALS['cancelKey']]+$channelReport,JSON_THROW_ON_ERROR);
 });
 // The real ingress permission gate permits a demoted actor to abandon their
 // own stale settings editor without granting settings-write authority.
@@ -126,13 +189,19 @@ if (\AchBot\Telegram\Conversation\homeRequested($update,$from_id)) {
 // The early actual userReports and other ordinary starts are exercised
 // with the same state, authorization, and real setter as bot.php. Later
 // route blocks are selected only for their exact callback/typed input.
+if (isset($spec['channel_route'])) {
+    $channelOutcome='exit';
+    eval(channelRouteBlock()."\n\$channelOutcome='fallthrough';");
+    if ($channelOutcome==='exit') $channelOutcome='return';
+    if ($channelOutcome==='fallthrough' && ($spec['cancel']??false))
+        eval(section('// Final ordinary-editor cancellation',"\n?>"));
+    return;
+}
 if (isset($spec['ordinary_route'])) {
     $route=$spec['ordinary_route'];
     $routes=[
         'userReports'=>['bot.php','if ($data == "userReports"'],
         'editRewaredTime'=>['bot.php',"if(preg_match('/^edit(RewaredTime)"],
-        'editRewardChannel'=>['bot.php','if($data=="editRewardChannel"'],
-        'editLockChannel'=>['bot.php','if ($data == "editLockChannel"'],
         'editSupportID'=>['bot.php','if($data=="editSupportID"'],
         'messageToSpeceficUser'=>['bot.php','if($data=="messageToSpeceficUser"'],
         'addNewMainButton'=>['bot.php','if($data == "addNewMainButton"'],
@@ -151,7 +220,8 @@ if (isset($spec['ordinary_route'])) {
         'bulkDays'=>['src/Purchase/EntryAndBulk.php',"if(isset(\$update->message->text) && !isset(\$update->callback_query) && preg_match('/^createAccDate"],
         'bulkVolume'=>['src/Purchase/EntryAndBulk.php',"if(isset(\$update->message->text) && !isset(\$update->callback_query) && preg_match('/^createAccVolume"],
     ];
-    if ($route==='wallet') require $root.'/src/Finance/Routes/AdminWallet.php';
+    if (in_array($route,['editRewardChannel','editLockChannel'],true)) eval(channelRouteBlock());
+    else if ($route==='wallet') require $root.'/src/Finance/Routes/AdminWallet.php';
     else {
         require_once $root.'/src/Purchase/Core.php';
         if (in_array($route,['chooseSendGroup','editBroadcastAsk'],true))
@@ -181,6 +251,105 @@ if ($data==='inviteFriends') {
     $result=achbotReceiptStepChange($connection,$from_id,$userInfo['step'],'receipt:fixture:0123456789abcdef:0',$update);
 }
 """
+
+
+def check_channel_settings_routes(mode, sql, run):
+    """Exercise the entire real channel region and its persistent setter."""
+    original={"rewardChannel":"-10011","lockChannel":"@old","supportID":"@support","walletState":"on"}
+    original_json=json.dumps(original,separators=(',',':'))
+    reports={}
+    chat_id=-1001234567890
+    sql("DELETE FROM setting WHERE type='BOT_STATES'; "
+        "INSERT INTO setting(type,value) VALUES ('BOT_STATES','"+original_json+"')")
+    def reset(step='none', actor=9001):
+        sql("UPDATE setting SET value='"+original_json+"' WHERE type='BOT_STATES'; "
+            "UPDATE setting SET value='manager' WHERE type='ADMIN_ROLE_9002'; "
+            "UPDATE users SET step='none',temp=NULL WHERE userid IN (1001,9001,9002); "
+            f"UPDATE users SET step='{step}' WHERE userid={actor}")
+    def checked(name, actor=9001, **spec):
+        r=run(mode,actor,channel_route=True,**spec)
+        assert r['channel_settings']==sql("SELECT value FROM setting WHERE type='BOT_STATES'")
+        reports[name]={k:r[k] for k in ('events','channel_route_outcome','channel_editor','channel_settings','result')}
+        return r
+    def api(text):
+        return [{'kind':'api','method':'getMe','payload':[]},
+                {'kind':'api','method':'getChat','payload':{'chat_id':text}},
+                {'kind':'api','method':'getChatMember','payload':{'chat_id':chat_id,'user_id':999999}}]
+    def editor(r,step,settings=original):
+        assert r['channel_editor']=={'step':step,'temp':None},r
+        assert json.loads(r['channel_settings'])==settings,r
+    def sent(body,actor=9001,keys=None):
+        return {'kind':'send','body':body,'keys':keys,'to':actor,'mode':'HTML'}
+    for kind in ('reward','lock'):
+        step='edit'+kind.capitalize()+'Channel'
+        field=kind+'Channel'
+        actor=9001 if kind=='reward' else 9002
+        reset(actor=actor)
+        r=checked(kind+'_start',actor,callback=step,delete_fail=True,expected_prompt_step=step)
+        editor(r,step)
+        assert r['channel_route_outcome']=='return' and r['events']==[
+            {'kind':'delete','args':[]},sent(r['channel_messages'][kind+'_prompt'],actor,r['cancel_keys'])],r
+        for typed,who in (('  @fixture_channel  ',actor),('  -1009876543210  ',9002 if actor==9001 else 9001)):
+            reset(step,who)
+            key=kind+('_username' if '@' in typed else '_numeric')
+            r=checked(key,who,text=typed)
+            expected={**original,field:str(chat_id) if kind=='reward' else typed.strip()}
+            editor(r,'none',expected)
+            e=r['events']
+            assert r['channel_route_outcome']=='exit' and len(e)==5 and e[:3]==api(typed.strip()),r
+            assert e[3]==sent(r['saved_text'],who,'{"remove_keyboard":true}'),r
+            assert e[4]==sent(r['channel_messages']['menu'],who,e[4]['keys']),r
+            keys=json.loads(e[4]['keys'])['inline_keyboard']
+            labels={b['callback_data']:b['text'] for row in keys for b in row}
+            assert labels['editRewardChannel']==expected['rewardChannel'] and labels['editLockChannel']==expected['lockChannel'],r
+        for outcome,stage,count,flow in (
+            ('me_missing','me',1,'exit'),('me_rejected','me',1,'exit'),
+            ('chat_missing','chat',2,'exit'),('chat_rejected','chat',2,'exit'),('chat_no_id','chat',2,'exit'),
+            ('member_missing',kind+'_member',3,'fallthrough'),
+            ('member_rejected',kind+'_member',3,'fallthrough'),
+            ('member_no_status',kind+'_member',3,'fallthrough'),
+            ('member',kind+'_member',3,'fallthrough'),('creator',kind+'_member',3,'fallthrough')):
+            reset(step)
+            r=checked(kind+'_'+outcome,text=' @fixture_channel ',channel_outcome=outcome)
+            editor(r,step)
+            assert r['channel_route_outcome']==flow and r['events']==api('@fixture_channel')[:count]+[sent(r['channel_messages'][stage])],r
+        reset(step)
+        r=checked(kind+'_cancel',cancel=True)
+        editor(r,'none')
+        assert r['channel_route_outcome']=='fallthrough' and r['events'][0]==sent(r['canceled_text'],keys='{"remove_keyboard":true}'),r
+        assert len(r['events'])==2 and all(e['kind']=='send' for e in r['events']),r
+        reset(step)
+        r=checked(kind+'_photo',photo='fixture-photo')
+        editor(r,step)
+        assert r['channel_route_outcome']=='fallthrough' and not r['events'],r
+        reset(step)
+        r=checked(kind+'_callback_text',callback='fixtureUnrelated',text='@fixture_channel')
+        editor(r,step)
+        assert r['channel_route_outcome']=='fallthrough' and not r['events'],r
+        reset(step,1001)
+        r=checked(kind+'_unauthorized',1001,text='@fixture_channel')
+        editor(r,step)
+        assert r['channel_route_outcome']=='not_dispatched' and r['events']==[sent(r['channel_messages']['denied'],1001)],r
+        reset(step,9002)
+        r=checked(kind+'_revoked_during_read',9002,text='@fixture_channel',channel_outcome='role_revoked')
+        editor(r,step)
+        assert r['channel_route_outcome']=='return' and r['events']==api('@fixture_channel'),r
+        reset('none')
+        r=checked(kind+'_stale_editor',text='@fixture_channel',cached_step=step)
+        editor(r,'none')
+        assert r['channel_route_outcome']=='return' and r['events']==api('@fixture_channel'),r
+        reset(step)
+        sql("CREATE TRIGGER fixture_channel_write_fail BEFORE UPDATE ON setting FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture settings failure'")
+        try:
+            r=checked(kind+'_failed_save',text='@fixture_channel')
+            editor(r,step)
+            assert r['channel_route_outcome']=='return' and r['events']==api('@fixture_channel'),r
+        finally:
+            sql('DROP TRIGGER fixture_channel_write_fail')
+    reset()
+    sql("DELETE FROM setting WHERE type='BOT_STATES'")
+    return reports
+
 
 def main():
     p=argparse.ArgumentParser();p.add_argument('--run-disposable',action='store_true',required=True);p.add_argument('--report',type=Path)
@@ -512,6 +681,8 @@ def main():
                     idle=run(mode,actor,callback='managePanel')
                     assert row(actor)==['none',''] and len(idle['events'])==1 and idle['events'][0]['kind']=='edit',idle
             case('panel_terminal_cleanup_exact_actor_and_idle_truth')
+            check_channel_settings_routes(mode,sql,run)
+            case('channel_editor_real_validation_persistence_authorization_and_wire_parity')
 
 
     result={'complete':True,'cases':len(checks),'checks':checks,'external_requests':0,'production_effects':0}
