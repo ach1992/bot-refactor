@@ -8,11 +8,13 @@ A selected run never claims full acceptance.
 from __future__ import annotations
 
 import ast
+import io
 import json
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
+import tokenize
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -286,6 +288,81 @@ def changes(base, head):
         return result
     except (subprocess.CalledProcessError, UnicodeError):
         return None
+
+
+def python_comment_equivalent(before, after, tool_paths):
+    """Prove an existing ordinary full-line comment edit, not code equivalence.
+
+    Preserve line/column locations, encoding/shebang, type comments, other
+    directives and literal fixture-name dependencies used by this planner.
+    Unknown syntax or any non-comment text change retains normal coverage.
+    """
+    if before == after:
+        return False
+
+    def masked(source):
+        lines = io.StringIO(source).readlines()
+        for token in tokenize.generate_tokens(io.StringIO(source).readline):
+            row, col = token.start
+            if (token.type == tokenize.COMMENT and row > 2
+                    and not lines[row - 1][:col].strip()
+                    and token.string.startswith("# ")):
+                # Current tooling consumes Python source and type comments,
+                # not arbitrary lint pragmas. Keep directive-like lines exact.
+                content = token.string[2:].lstrip()
+                if not content or not content[0].isalpha() or re.match(
+                        r"(?:type\b|noqa\b|pragma\b|nosec\b|pylint\b|ruff\b|mypy\b|"
+                        r"pyright\b|fmt\b|isort\b|flake8\b|coverage\b|coding\b|[\w.-]+\s*[:=])",
+                        content, re.I):
+                    continue
+                lines[row - 1] = (lines[row - 1][:col] + "#"
+                                  + lines[row - 1][token.end[1]:])
+        return "".join(lines)
+
+    try:
+        if masked(before) != masked(after):
+            return False
+        if ast.dump(ast.parse(before, type_comments=True), include_attributes=True) != ast.dump(
+                ast.parse(after, type_comments=True), include_attributes=True):
+            return False
+        # The existing dependency graph also scans literal tool basenames
+        # in raw source, so equivalent syntax alone is not sufficient.
+        names = {PurePosixPath(p).name for p in tool_paths}
+        return all((name in before) == (name in after) for name in names)
+    except (SyntaxError, ValueError, tokenize.TokenError, IndexError):
+        return False
+
+
+def python_ci_comment_changes(changed, before, after, sources, *, same_mode):
+    """Only existing regular shared Python CI files are eligible."""
+    result = {}
+    for status, path in changed or ():
+        if (status != "M" or path not in sources or not path.startswith("tools/")
+                or not path.endswith(".py") or not matches(path, SHARED)):
+            continue
+        try:
+            if (same_mode(path) and python_comment_equivalent(
+                    before(path), after(path), sources)):
+                result[path] = "python_ci_comments"
+        except (OSError, UnicodeError, subprocess.SubprocessError):
+            pass
+    return result
+
+
+def same_regular_git_mode(base, head, path):
+    """Reject mode/type changes even when the text is otherwise equivalent."""
+    def entry(ref):
+        raw = git("ls-tree", "-z", ref, "--", path)
+        parts = raw.split(b"\0")
+        if len(parts) != 2 or not parts[0] or parts[1]:
+            return None
+        meta, name = parts[0].split(b"\t", 1)
+        mode, kind, _ = meta.split()
+        if name.decode("utf-8") != path or kind != b"blob" or mode not in (b"100644", b"100755"):
+            return None
+        return mode
+    before, after = entry(base), entry(head)
+    return before is not None and before == after
 
 
 def inventory():

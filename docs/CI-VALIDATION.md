@@ -29,8 +29,12 @@ directly referencing suites and lightweight presentation/source audits.
 The plan records both selected and skipped checks and affected lint files.
 
 - Documentation-only changes and identical trees execute no runtime tests.
-  PHP token-equivalent comment/formatting changes and declarative catalog
-  display-only value edits with the same keys, parameters and markup/URL
+  Existing ordinary full-line comments in shared Python CI tools also
+  skip functional checks and packaging when exact non-comment text, AST
+  including positions and type comments, file mode, and literal fixture-name
+  dependencies are unchanged. Shebang, encoding and directive-like changes
+  retain ordinary validation. PHP token-equivalent comment/formatting
+  changes and declarative catalog display-only value edits with the same keys, parameters and markup/URL
   structure also execute no functional suites. A runtime-byte change still builds
   and verifies the exact candidate ZIP. A docs-only PR follow-up with
   verified earlier evidence does not rebuild that unchanged runtime.
@@ -52,8 +56,10 @@ The plan records both selected and skipped checks and affected lint files.
   empty, hidden and visible config output against the current catalog.
 - `tools/ci_previous.py` verifies a prior successful same-repository PR run,
   its required final job, exact source/tree, original comparison base,
-  validator identity and report artifact. On the same PR, an ancestor's
-  evidence is reused and only its delta is planned. On main, a merged PR's
+  validator identity and report artifact. On the same PR, a proven
+  ordinary comment-only validator delta also preserves validator identity;
+  an executable or unproven validator change invalidates reuse. An
+  ancestor's verified evidence is reused and only its delta is planned. On main, a merged PR's
   evidence is reused only when the resulting Git tree is identical and
   the original base matches the push's before SHA. Missing or mismatched
   evidence falls back to ordinary selection. The run and job head SHAs
@@ -65,9 +71,9 @@ The plan records both selected and skipped checks and affected lint files.
   obligation when the identical tree is integrated.
 - Shared contracts (database schema, bootstrap, ledger, checkout admission,
   shared Telegram transport and structural catalog changes), added/deleted
-  runtime files, unknown paths/base and CI machinery changes fall back
-  to the full current roster. Manual workflow dispatch requests full
-  validation explicitly.
+  runtime files, unknown paths/base and CI machinery changes not proven
+  nonbehavioral fall back to the full current roster. Manual workflow
+  dispatch requests full validation explicitly.
 - Broad plans partition the selected suites across independent hosted
   runners using observed suite-duration hints; small plans use one test
   runner and empty plans use none. The final `php85-validation` job
