@@ -216,11 +216,7 @@ foreach (['/changeUserConfigState(\d+)/','/agentChangeUserConfigState(\d+)/'] as
     $stateActorAdmin=((int)$from_id===(int)$admin || !empty($userInfo['isAdmin']));
     $oid = $match[1];
 
-    $stmt = $connection->prepare("SELECT * FROM `orders_list` WHERE `id`=?");
-    $stmt->bind_param("i", $oid);
-    $stmt->execute();
-    $order = $stmt->get_result()->fetch_assoc();
-    $stmt->close();
+    $order = \AchBot\Subscription\AccountDetails\readOrderRow($connection,$oid);
 
     if (!$order || !achbotSupportsOrder($connection,(int)$oid,null,$stateActorAdmin?null:(int)$from_id) ||
         ($stateAgentRoute && !$stateActorAdmin &&
@@ -236,11 +232,7 @@ foreach (['/changeUserConfigState(\d+)/','/agentChangeUserConfigState(\d+)/'] as
     $server_id = $order['server_id'];
     $remark = $order['remark'];
 
-    $stmt = $connection->prepare("SELECT * FROM server_config WHERE id=?");
-    $stmt->bind_param("i", $server_id);
-    $stmt->execute();
-    $server_info = $stmt->get_result()->fetch_assoc();
-    $stmt->close();
+    $server_info = \AchBot\Subscription\AccountDetails\getServerConfigById($server_id,$connection);
 
     if ($stateAgentRoute && !$server_info) {
         sendMessage(\achbotMessage('subscription.customer_routes.cancel_search_keyboard.message.a7cb7bc569'), null, 'HTML');

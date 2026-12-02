@@ -82,8 +82,8 @@ try {
    }
   } else $out=match($spec['op']){
    'traffic'=>\AchBot\Subscription\AccountDetails\getOrderTrafficInfo($spec['provider'],2,'fixture_user'),
-   'admin'=>\AchBot\Subscription\AccountDetails\getUserOrderDetailKeys(91),
-   default=>\AchBot\Subscription\AccountDetails\getOrderDetailKeys(1001,91)
+   'admin'=>\AchBot\Subscription\AccountDetails\getUserOrderDetailKeys($spec['order_id']??91),
+   default=>\AchBot\Subscription\AccountDetails\getOrderDetailKeys(1001,$spec['order_id']??91)
   };
  }
  $GLOBALS['response_emitted']=true;echo json_encode(['out'=>$out,'reads'=>$GLOBALS['reads'],'presentations'=>$GLOBALS['presentations']],JSON_THROW_ON_ERROR);

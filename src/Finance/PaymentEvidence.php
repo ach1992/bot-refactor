@@ -687,16 +687,22 @@ function achbotPaymentEvidenceReviewReady(array $pay,array $attempt): bool {
     require_once __DIR__.'/ReceiptMethods.php';
     return ($pay['state']??null)!=='declined' && achbotManualAdmittedEvidence($pay,$attempt)!==null;
 }
+/** The caller owns the transaction; preserve pay-before-attempt lock order. */
+function achbotPaymentEvidenceReadLocked(mysqli $db,int $payId): array {
+    $q=$db->prepare('SELECT * FROM pays WHERE id=? FOR UPDATE');
+    $q->bind_param('i',$payId);$q->execute();$pay=$q->get_result()->fetch_assoc();$q->close();
+    $q=$db->prepare('SELECT * FROM payment_attempts WHERE pay_row_id=? FOR UPDATE');
+    $q->bind_param('i',$payId);$q->execute();$a=$q->get_result()->fetch_assoc();$q->close();
+    return [$pay,$a];
+}
+
 function achbotPaymentEvidenceClaim(mysqli $db,int $payId): ?array {
     // Scope a transient provider backoff hint to this one admitted attempt.
     $GLOBALS['achbotPaymentEvidenceRetryAfterSeconds']=0;
     if ($payId<=0 || !achbotPaymentEvidenceSchemaReady($db)) return null;
     try {
         achbotPaymentEvidenceRequireAutocommit($db); $db->begin_transaction();
-        $q=$db->prepare('SELECT * FROM pays WHERE id=? FOR UPDATE');
-        $q->bind_param('i',$payId); $q->execute(); $pay=$q->get_result()->fetch_assoc(); $q->close();
-        $q=$db->prepare('SELECT * FROM payment_attempts WHERE pay_row_id=? FOR UPDATE');
-        $q->bind_param('i',$payId); $q->execute(); $a=$q->get_result()->fetch_assoc(); $q->close();
+        [$pay,$a]=achbotPaymentEvidenceReadLocked($db,$payId);
         $p=$a?achbotPaymentEvidenceSnapshot($a):null;
         if (!$pay || !$p || $pay['state']==='declined' ||
             !hash_equals($p['pay_sha256'],achbotPaymentEvidencePayFingerprint($pay))) {
@@ -850,10 +856,7 @@ function achbotPaymentEvidenceReserve(mysqli $db,int $payId,array $evidence,stri
         !preg_match('/\A[a-f0-9]{64}\z/D',(string)($evidence['identity']??''))) return null;
     try {
         achbotPaymentEvidenceRequireAutocommit($db);$db->begin_transaction();
-        $q=$db->prepare('SELECT * FROM pays WHERE id=? FOR UPDATE');
-        $q->bind_param('i',$payId);$q->execute();$pay=$q->get_result()->fetch_assoc();$q->close();
-        $q=$db->prepare('SELECT * FROM payment_attempts WHERE pay_row_id=? FOR UPDATE');
-        $q->bind_param('i',$payId);$q->execute();$a=$q->get_result()->fetch_assoc();$q->close();
+        [$pay,$a]=achbotPaymentEvidenceReadLocked($db,$payId);
         $p=$a?achbotPaymentEvidenceSnapshot($a):null;
         if (!$pay || !$p || $pay['state']==='declined' ||
             !hash_equals($p['pay_sha256'],achbotPaymentEvidencePayFingerprint($pay)) ||
@@ -996,10 +999,7 @@ function achbotPaymentEvidenceConsume(mysqli $db,array $handle): array {
         $payId=(int)($handle['pay_id']??0);$tid=(int)($handle['transaction_id']??0);
         $op=(string)($handle['operation']??'');
         if ($payId<=0 || $tid<=0 || !preg_match('/\A[a-f0-9]{64}\z/D',$op)) {$db->rollback();return $bad;}
-        $q=$db->prepare('SELECT * FROM pays WHERE id=? FOR UPDATE');
-        $q->bind_param('i',$payId);$q->execute();$pay=$q->get_result()->fetch_assoc();$q->close();
-        $q=$db->prepare('SELECT * FROM payment_attempts WHERE pay_row_id=? FOR UPDATE');
-        $q->bind_param('i',$payId);$q->execute();$a=$q->get_result()->fetch_assoc();$q->close();
+        [$pay,$a]=achbotPaymentEvidenceReadLocked($db,$payId);
         if (!$a || !$pay || $pay['state']==='declined') {$db->rollback();return $bad;}
         $q=$db->prepare('SELECT *,TIMESTAMPDIFF(SECOND,evidence_dispatched_at,NOW()) AS dispatch_age
             FROM payment_transactions WHERE id=? AND attempt_id=? AND evidence_operation=? FOR UPDATE');

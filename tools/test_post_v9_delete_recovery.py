@@ -58,7 +58,7 @@ $GLOBALS['events']=[];
 function achbotSupportsPanel($type){return in_array($type,['pasarguard','marzban'],true);}
 function jdate(...$args){return 'fixture-date';}
 function alert(...$args){$GLOBALS['events'][]=['type'=>'alert','text'=>$args[0]];return (object)['ok'=>true];}
-function editText(...$args){$GLOBALS['events'][]=['type'=>'edit','text'=>$args[1]];return (object)['ok'=>true];}
+function editText(...$args){$GLOBALS['events'][]=['type'=>'edit','text'=>$args[1],'keyboard'=>$args[2]??null,'parse_mode'=>$args[3]??null];return (object)['ok'=>true];}
 function achbotNotifyAdmins(...$args){$GLOBALS['events'][]=['type'=>'staff_notice','data'=>$args[1],'options'=>$args[2]??[]];return [['response'=>(object)['ok'=>true]]];}
 function sendToAllAdmins(...$args){$GLOBALS['events'][]=['type'=>'staff_notice'];return (object)['ok'=>true];}
 function sendMessage(...$args){
@@ -792,6 +792,41 @@ def case_unauthorized():
         result=driver(run,'yesDeleteConfig41',actor=1002)
         assert outcome(result)=='alert',result
         assert sql('SELECT status FROM orders_list WHERE id=41')=='1'
+        assert provider.write_count==0
+        # Already-issued callbacks retain their raw numeric capture (including
+        # leading zeroes) and the original non-anchored suffix acceptance.
+        # Owner preview uses the original raw interpolation; staff uses HTML
+        # escaping. Neither path may alter the order or contact a mutation.
+        sql("UPDATE orders_list SET remark='fixture<&>' WHERE id=41")
+        before=sql('SELECT * FROM orders_list WHERE id=41')
+        suffix='00041legacy'
+        shared=catalog_message('subscription.account_deletion.shared_effect_notice')
+        for callback, actor, confirm, key, remark, mode in (
+            ('deleteMyConfig',1001,'yesDeleteConfig','subscription.account_deletion.message.acb79596be','fixture<&>','HTML'),
+            ('delUserConfig',9001,'yesDeleteUserConfig',DELETE_COPY+'message.2ddfbc22e4','fixture&lt;&amp;&gt;',None),
+            ('delUserConfig',9002,'yesDeleteUserConfig',DELETE_COPY+'message.2ddfbc22e4','fixture&lt;&amp;&gt;',None),
+        ):
+            events=driver(run,callback+suffix,actor=actor)['events']
+            assert len(events)==1,events
+            event=events[0]
+            assert event['type']=='edit' and event['parse_mode']==mode,event
+            assert event['text']==catalog_message(key,remark=remark)+'\n\n'+shared,event
+            assert json.loads(event['keyboard'])=={'inline_keyboard':[[
+                {'text':catalog_message('labels.confirm_yes'),'callback_data':confirm+'00041'},
+                {'text':catalog_message('subscription.account_deletion.button.5f5c4c72bd'),'callback_data':'noDontDelete'},
+            ]]},event
+        for callback,actor,key in (
+            ('deleteMyConfig41',9001,'subscription.account_deletion.alert.a370755120'),
+            ('deleteMyConfig99999',1001,'subscription.account_deletion.alert.a370755120'),
+            ('yesDeleteConfig99999',1001,'subscription.account_deletion.alert.a370755120'),
+            ('delUserConfig41',1001,'subscription.account_deletion.alert.a370755120'),
+            ('yesDeleteUserConfig41',1001,'subscription.account_deletion.alert.a370755120'),
+            ('delUserConfig99999',9001,DELETE_COPY+'alert.bd8e953385'),
+            ('yesDeleteUserConfig99999',9002,DELETE_COPY+'alert.bd8e953385'),
+        ):
+            assert driver(run,callback,actor=actor)['events']==[
+                {'type':'alert','text':catalog_message(key)}],(callback,actor)
+        assert sql('SELECT * FROM orders_list WHERE id=41')==before
         assert provider.write_count==0
     return ['foreign_owner_cannot_delete_or_consume_native_intent']
 

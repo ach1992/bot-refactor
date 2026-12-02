@@ -15,11 +15,8 @@ require_once __DIR__ . '/../../Purchase/AgentPricing.php';
 require_once __DIR__ . '/../../Plans/Addons.php';
 
 if(preg_match('/\AincreaseADay([1-9][0-9]{0,9})\z/D', $data, $match)){
-    $stmt = $connection->prepare("SELECT * FROM `orders_list` WHERE `id` = ?");
-    $stmt->bind_param("i", $match[1]);
-    $stmt->execute();
-    $orderInfo = $stmt->get_result()->fetch_assoc();
-    $stmt->close();
+    require_once __DIR__.'/../../Subscription/AccountDetails.php';
+    $orderInfo = \AchBot\Subscription\AccountDetails\readOrderRow($connection,$match[1]);
     if (!$orderInfo || (int)$orderInfo['userid']!==(int)$from_id || !achbotSupportsOrder($connection, (int)$orderInfo['id'])) {
         alert(\achbotMessage('renewal.extensions.alert.d0779ad27d'), true);
         return;
@@ -74,11 +71,8 @@ if(preg_match('/\AselectPlanDayIncrease(?<orderId>[1-9][0-9]{0,9})_(?<dayId>[1-9
     if ($quotedUnits===null) {alert(\achbotMessage('renewal.extensions.alert.584426a8a8'),true);return;}
     $planprice = $res['price'];
 
-    $stmt = $connection->prepare("SELECT * FROM `orders_list` WHERE `id` = ?");
-    $stmt->bind_param("i", $match['orderId']);
-    $stmt->execute();
-    $orderInfo = $stmt->get_result()->fetch_assoc();
-    $stmt->close();
+    require_once __DIR__.'/../../Subscription/AccountDetails.php';
+    $orderInfo = \AchBot\Subscription\AccountDetails\readOrderRow($connection,$match['orderId']);
     if (!$orderInfo || (int)$orderInfo['userid']!==(int)$from_id || !achbotSupportsOrder($connection, (int)$orderInfo['id'])) {
         alert(\achbotMessage('renewal.extensions.alert.d0779ad27d'), true);
         return;
@@ -208,11 +202,8 @@ if (is_string($data) && preg_match('/^confirmChangePlan_([1-9][0-9]{0,9})_([1-9]
 }
 if (preg_match('/^increaseAVolume([1-9][0-9]{0,9})$/D', $data, $match)) {
     // بررسی تاریخ انقضا
-    $stmt = $connection->prepare("SELECT * FROM `orders_list` WHERE `id` = ?");
-    $stmt->bind_param("i", $match[1]);
-    $stmt->execute();
-    $orderInfo = $stmt->get_result()->fetch_assoc();
-    $stmt->close();
+    require_once __DIR__.'/../../Subscription/AccountDetails.php';
+    $orderInfo = \AchBot\Subscription\AccountDetails\readOrderRow($connection,$match[1]);
     if (!$orderInfo || (int)$orderInfo['userid']!==(int)$from_id ||
         !achbotSupportsOrder($connection, (int)$orderInfo['id'])) {
         alert(\achbotMessage('renewal.extensions.alert.d0779ad27d'), true);
@@ -277,11 +268,8 @@ if(preg_match('/^increaseVolumePlan(?<orderId>[1-9][0-9]{0,9})_(?<volumeId>[1-9]
     $planprice = $res['price'];
     $plangb = achbotWholeServiceUnits($res['volume'],achbotServiceVolumeMax());
 
-    $stmt = $connection->prepare("SELECT * FROM `orders_list` WHERE `id` = ?");
-    $stmt->bind_param("i", $match['orderId']);
-    $stmt->execute();
-    $orderInfo = $stmt->get_result()->fetch_assoc();
-    $stmt->close();
+    require_once __DIR__.'/../../Subscription/AccountDetails.php';
+    $orderInfo = \AchBot\Subscription\AccountDetails\readOrderRow($connection,$match['orderId']);
     if (!$orderInfo || (int)$orderInfo['userid']!==(int)$from_id ||
         !achbotSupportsOrder($connection, (int)$orderInfo['id'])) {
         alert(\achbotMessage('renewal.extensions.alert.d0779ad27d'), true);

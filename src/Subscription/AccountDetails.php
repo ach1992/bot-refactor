@@ -12,9 +12,8 @@ if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
     exit;
 }
 
-function findOrder($id, $userId = null) {
-    global $connection;
-
+/** Execute the shared order read without changing raw ID binding. */
+function readOrderStatement($connection, $id, $userId = null) {
     if ($userId === null) {
         $stmt = $connection->prepare("SELECT * FROM `orders_list` WHERE `id`=?");
         $stmt->bind_param("i", $id);
@@ -24,12 +23,25 @@ function findOrder($id, $userId = null) {
     }
 
     $stmt->execute();
+    return $stmt;
+}
+
+function findOrder($id, $userId = null) {
+    global $connection;
+    $stmt = readOrderStatement($connection, $id, $userId);
     $res = $stmt->get_result();
     $stmt->close();
 
     return $res->num_rows ? $res->fetch_assoc() : null;
 }
 
+/** Direct route reads retain fetch-before-close and SQL failure behavior. */
+function readOrderRow($connection, $id) {
+    $stmt = readOrderStatement($connection, $id);
+    $order = $stmt->get_result()->fetch_assoc();
+    $stmt->close();
+    return $order;
+}
 
 function getPlanFullName($fid, $fallbackId) {
     global $connection;
@@ -52,10 +64,10 @@ function getPlanFullName($fid, $fallbackId) {
 }
 
 
-function getServerConfigById($server_id) {
+function getServerConfigById($server_id, $db = null) {
     global $connection;
 
-    $stmt = $connection->prepare("SELECT * FROM server_config WHERE id=?");
+    $stmt = ($db ?? $connection)->prepare("SELECT * FROM server_config WHERE id=?");
     $stmt->bind_param("i", $server_id);
     $stmt->execute();
     $config = $stmt->get_result()->fetch_assoc();
@@ -187,6 +199,28 @@ function prepareOrderDetail(\mysqli $db,array $order,array $botState,?object $pr
         'canExtendVolume','presentation','msg');
 }
 
+/** Shared passive metadata row; keep actor-specific row placement in the caller. */
+function orderDetailMetadataRow($value,string $label): array {
+    return [
+        ['text'=>$value,'callback_data'=>"wizwizch"],
+        ['text'=>$label,'callback_data'=>"wizwizch"],
+    ];
+}
+
+/** Existing consent can be withdrawn even when new consent cannot be offered. */
+function orderAutoRenewRow(array $order,array $detail,array $botState,string $callback): ?array {
+    $autoRenew=$order['autoRenew']??"off";
+    if ((int)($order['status']??0)===1 && ($autoRenew==='on' ||
+        (!$detail['uncertain'] && $detail['actionable'] && $detail['mutationEligible'] &&
+            $detail['planActions']['paid']!==null && ($botState['renewAutoState']??"off")=="on"))) {
+        return [[
+            'text'=>($autoRenew=="on" ? \achbotMessage('subscription.account_details.get_user_order_detail_keys.text.ed76444585') : \achbotMessage('subscription.account_details.get_user_order_detail_keys.text.fb6d00ad8d')),
+            'callback_data'=>$callback
+        ]];
+    }
+    return null;
+}
+
 function getUserOrderDetailKeys($id, $offset = 0, ?object $provenRemote=null){
     global $botState, $botUrl;
     if (!canReadAdminOrderDetails()) return null;
@@ -199,18 +233,13 @@ function getUserOrderDetailKeys($id, $offset = 0, ?object $provenRemote=null){
 
     $date        = jdate("Y-m-d H:i", $order['date']);
 
-    $remark      = $order['remark'];
-    $token       = $order['token'];
     $server_id   = $order['server_id'];
     $agentBought = $order['agent_bought'];
-    $autoRenew   = $order['autoRenew'] ?? "off";
     $detail=prepareOrderDetail($GLOBALS['connection'],$order,$botState,$provenRemote);
     if ($detail===null) return null;
-    ['planActions'=>$planActions,'mutationEligible'=>$mutationEligible,'found'=>$found,
-     'enableBool'=>$enableBool,'leftgb'=>$leftgb,'uncertain'=>$uncertain,
-     'actionable'=>$actionable,'expire_date'=>$expire_date,'canToggle'=>$canToggle,
-     'canExtendTime'=>$canExtendTime,'canExtendVolume'=>$canExtendVolume,
-     'presentation'=>$presentation,'msg'=>$msg]=$detail;
+    ['mutationEligible'=>$mutationEligible,'enableBool'=>$enableBool,
+     'leftgb'=>$leftgb,'uncertain'=>$uncertain,'actionable'=>$actionable,
+     'expire_date'=>$expire_date,'canToggle'=>$canToggle,'msg'=>$msg]=$detail;
 
     // ---- Admin Keyboard ----
     $keyboard = [];
@@ -230,25 +259,13 @@ function getUserOrderDetailKeys($id, $offset = 0, ?object $provenRemote=null){
         ['text' => \achbotMessage('subscription.account_details.get_user_order_detail_keys.button.1c7f597d4f'), 'callback_data' => "wizwizch"],
     ];
 
-    $keyboard[] = [
-        ['text' => $name, 'callback_data' => "wizwizch"],
-        ['text' => \achbotMessage('legacy_buttons.plan_name'), 'callback_data' => "wizwizch"],
-    ];
+    $keyboard[] = orderDetailMetadataRow($name, \achbotMessage('legacy_buttons.plan_name'));
 
-    $keyboard[] = [
-        ['text' => $date, 'callback_data' => "wizwizch"],
-        ['text' => \achbotMessage('legacy_buttons.buy_date'), 'callback_data' => "wizwizch"],
-    ];
+    $keyboard[] = orderDetailMetadataRow($date, \achbotMessage('legacy_buttons.buy_date'));
 
-    $keyboard[] = [
-        ['text' => $expire_date, 'callback_data' => "wizwizch"],
-        ['text' => \achbotMessage('legacy_buttons.expire_date'), 'callback_data' => "wizwizch"],
-    ];
+    $keyboard[] = orderDetailMetadataRow($expire_date, \achbotMessage('legacy_buttons.expire_date'));
 
-    $keyboard[] = [
-        ['text' => $leftgb, 'callback_data' => "wizwizch"],
-        ['text' => \achbotMessage('legacy_buttons.volume_left'), 'callback_data' => "wizwizch"],
-    ];
+    $keyboard[] = orderDetailMetadataRow($leftgb, \achbotMessage('legacy_buttons.volume_left'));
 
     // Admin always sees transfer, even when there is no eligible destination
     // or the remote panel is temporarily unavailable. The callback gives a
@@ -263,16 +280,8 @@ function getUserOrderDetailKeys($id, $offset = 0, ?object $provenRemote=null){
     ];
     if ($servicePlanActions) $keyboard[] = $servicePlanActions;
 
-    // Existing consent can always be withdrawn from an active local order.
-    // The original eligibility checks still control offering new consent.
-    if ((int)($order['status']??0)===1 && ($autoRenew==='on' ||
-        (!$uncertain && $actionable && $mutationEligible &&
-            $planActions['paid']!==null && ($botState['renewAutoState'] ?? "off") == "on"))) {
-        $keyboard[] = [[
-            'text' => (($autoRenew ?? 'off') == "on" ? \achbotMessage('subscription.account_details.get_user_order_detail_keys.text.ed76444585') : \achbotMessage('subscription.account_details.get_user_order_detail_keys.text.fb6d00ad8d')),
-            'callback_data' => "adminToggleAutoRenew{$order['id']}"
-        ]];
-    }
+    $autoRenewRow=orderAutoRenewRow($order,$detail,$botState,"adminToggleAutoRenew{$order['id']}");
+    if ($autoRenewRow!==null) $keyboard[]=$autoRenewRow;
 
     // enable/disable + delete
     if (!$uncertain && $actionable && $mutationEligible) {
@@ -311,15 +320,12 @@ function getOrderDetailKeys($from_id, $id, $offset = 0, ?object $provenRemote=nu
     $name        = getPlanFullName($fid, $id);
 
 
-    $remark      = $order['remark'];
-    $token       = $order['token'];
     $server_id   = $order['server_id'];
     $agentBought = $order['agent_bought'];
-    $autoRenew   = $order['autoRenew'] ?? "off";
     $detail=prepareOrderDetail($GLOBALS['connection'],$order,$botState,$provenRemote);
     if ($detail===null) return null;
     ['planActions'=>$planActions,'mutationEligible'=>$mutationEligible,'found'=>$found,
-     'enableBool'=>$enableBool,'leftgb'=>$leftgb,'uncertain'=>$uncertain,
+     'enableBool'=>$enableBool,'leftgb'=>$leftgb,
      'actionable'=>$actionable,'expire_date'=>$expire_date,'canToggle'=>$canToggle,
      'canExtendTime'=>$canExtendTime,'canExtendVolume'=>$canExtendVolume,
      'presentation'=>$presentation,'msg'=>$msg]=$detail;
@@ -327,38 +333,14 @@ function getOrderDetailKeys($from_id, $id, $offset = 0, ?object $provenRemote=nu
     // ---- User Keyboard ----
     $keyboard = [];
 
-    $keyboard[] = [
-        ['text' => $name, 'callback_data' => "wizwizch"],
-        ['text' => \achbotMessage('legacy_buttons.plan_name'), 'callback_data' => "wizwizch"],
-    ];
+    $keyboard[] = orderDetailMetadataRow($name, \achbotMessage('legacy_buttons.plan_name'));
 
-    /*
-    $keyboard[] = [
-        ['text' => jdate("Y-m-d H:i", $order['date']), 'callback_data' => "wizwizch"],
-        ['text' => \achbotMessage('legacy_buttons.buy_date'), 'callback_data' => "wizwizch"],
-    ];
-    */
+    $keyboard[] = orderDetailMetadataRow($expire_date, \achbotMessage('legacy_buttons.expire_date'));
 
-    $keyboard[] = [
-        ['text' => $expire_date, 'callback_data' => "wizwizch"],
-        ['text' => \achbotMessage('legacy_buttons.expire_date'), 'callback_data' => "wizwizch"],
-    ];
+    $keyboard[] = orderDetailMetadataRow($leftgb, \achbotMessage('legacy_buttons.volume_left'));
 
-    $keyboard[] = [
-        ['text' => $leftgb, 'callback_data' => "wizwizch"],
-        ['text' => \achbotMessage('legacy_buttons.volume_left'), 'callback_data' => "wizwizch"],
-    ];
-
-    // Existing consent can always be withdrawn from an active local order.
-    // The original eligibility checks still control offering new consent.
-    if ((int)($order['status']??0)===1 && ($autoRenew==='on' ||
-        (!$uncertain && $actionable && $mutationEligible &&
-            $planActions['paid']!==null && ($botState['renewAutoState'] ?? "off") == "on"))) {
-        $keyboard[] = [[
-            'text' => (($autoRenew ?? 'off') == "on" ? \achbotMessage('subscription.account_details.get_user_order_detail_keys.text.ed76444585') : \achbotMessage('subscription.account_details.get_user_order_detail_keys.text.fb6d00ad8d')),
-            'callback_data' => "toggleAutoRenew{$id}"
-        ]];
-    }
+    $autoRenewRow=orderAutoRenewRow($order,$detail,$botState,"toggleAutoRenew{$id}");
+    if ($autoRenewRow!==null) $keyboard[]=$autoRenewRow;
 
     // Administrator transfer is available independently of panel health and
     // legacy BOT_STATES switches, including when no target can be offered.
