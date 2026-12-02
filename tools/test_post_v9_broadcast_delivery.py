@@ -198,6 +198,57 @@ if ($actionMode) {
 '''
 
 
+def check_action_progress_routes(sql, run, events, trace):
+    """Real read-only global/scoped reports on the same deterministic jobs."""
+    sql("DELETE FROM bc_jobs; DELETE FROM bc_messages; DELETE FROM broadcast_recipients; DELETE FROM send_list; "
+        "INSERT INTO send_list(id,type,state,title,target_group) VALUES (8,'text',3,'Fixture <tag> & title','agents'),"
+        "(9,'text',3,NULL,'has')")
+    states={jid:1+(jid-101)%4 for jid in range(101,123)}
+    states.update({201:2,202:4})
+    actions=('pin','unpin','delete','edit')
+    sql("INSERT INTO bc_jobs(id,broadcast_id,action,state,`offset`,ok_cnt,fail_cnt) VALUES "+
+        ','.join(f"({jid},{8 if jid<200 else 9 if jid==201 else 999},'{actions[(jid-101)%4]}',"
+                 f"{state},{2**64-1 if jid==122 else jid},{jid-100},2)"
+                 for jid,state in states.items()))
+    before=sql("SELECT * FROM bc_jobs ORDER BY id")
+    before_broadcast=sql("SELECT * FROM send_list ORDER BY id")
+    reports={}
+    for callback,ids,nav,back in (
+        ('jobsStatus_0',[202,201,*range(122,114,-1)],['jobsStatus_1'],'pinManageAll'),
+        ('jobsStatus_1',list(range(114,104,-1)),['jobsStatus_0','jobsStatus_2'],'pinManageAll'),
+        ('jobsStatus_2',list(range(104,100,-1)),['jobsStatus_1'],'pinManageAll'),
+        ('jobsStatus_3',[],[],'pinManageAll'),
+        ('jobsStatusBid_8_0',list(range(122,112,-1)),['jobsStatusBid_8_1'],'pinManageSelect_8'),
+        ('jobsStatusBid_8_1',list(range(112,102,-1)),['jobsStatusBid_8_0','jobsStatusBid_8_2'],'pinManageSelect_8'),
+        ('jobsStatusBid_8_2',[102,101],['jobsStatusBid_8_1'],'pinManageSelect_8'),
+        ('jobsStatusBid_8_3',[],[],'pinManageSelect_8'),
+        ('jobsStatusBid_777_0',[],[],'pinManageSelect_777'),
+        ('jobsStatusBid_999_0',[202],[],'pinManageSelect_999'),
+    ):
+        trace.write_text('')
+        run(callback)
+        sent=events()
+        assert len(sent)==1 and sent[0]['method']=='sendMessage',sent
+        payload=sent[0]['payload']
+        body=payload['text']
+        assert payload['parse_mode']=='HTML' and int(payload['chat_id'])==9001,payload
+        assert [int(x) for x in re.findall(r'#(\d+) \|',body)]==ids,payload
+        expected=[[f'jobCancel_{jid}'] for jid in ids if states[jid] in (1,2)]
+        if nav: expected.append(nav)
+        expected.append([back])
+        actual=[[button['callback_data'] for button in row]
+                for row in json.loads(payload['reply_markup'])['inline_keyboard']]
+        assert actual==expected,(callback,actual,expected)
+        if any(jid<200 for jid in ids):
+            assert 'Fixture &lt;tag&gt; &amp; title' in body and 'Fixture <tag>' not in body,payload
+        if 122 in ids:
+            assert '18446744073709551615' in body,payload
+        reports[callback]=payload
+    assert sql("SELECT * FROM bc_jobs ORDER BY id")==before
+    assert sql("SELECT * FROM send_list ORDER BY id")==before_broadcast
+    return reports
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--run-disposable', action='store_true', required=True)
@@ -1047,8 +1098,10 @@ def main():
             assert len(events())==1 and events()[0]['method']=='sendMessage'
             assert 'پردازش:18446744073709551615' in events()[0]['payload']['text'],events()
         cases.append('message_action_unsigned_progress_routes_preserve_exact_identity')
+        progress_reports=check_action_progress_routes(sql,run,events,trace)
+        cases.append('message_action_progress_scope_navigation_escaping_and_readonly')
 
-    result={'complete':True,'cases':len(cases),'scenarios':cases,'network_requests':0,'production_mutations':0,'source_real_php':True}
+    result={'complete':True,'cases':len(cases),'scenarios':cases,'network_requests':0,'production_mutations':0,'source_real_php':True,'progress_reports':progress_reports}
     if args.report: args.report.write_text(json.dumps(result, indent=2)+'\n')
     print(json.dumps(result))
 
