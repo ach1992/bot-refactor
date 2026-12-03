@@ -74,6 +74,42 @@ HTTP 429, 5xx) is **never retried by this layer**: a previous send may have
 been accepted, and the existing financial delivery journal remains authoritative.
 Fallback does not mutate saved content, nor retroactively edit messages.
 
+## Native Rich Messages
+
+Rich Messages are an explicit content choice on the same Telegram transport;
+ordinary messages are not automatically converted. Use the native
+[InputRichMessage](https://core.telegram.org/bots/api#inputrichmessage)
+contract with exactly one of HTML, Markdown or structured blocks. Native
+RTL, tables, headings, details, media and additional supported options can
+be supplied without a separate renderer or a Bot API version allowlist.
+
+Use `sendRichMessage($rich, $keyboard, $recipient, $options)` or
+`editRichMessage($messageId, $rich, $keyboard, $recipient, $options)` from
+any authorized existing producer. For example, a caller-owned table can use
+`['html' => $trustedHtml, 'is_rtl' => true]`. Escape dynamic literal HTML
+values exactly once; never interpret administrator/customer data as markup
+merely because rich content is available. For an exact owned transient
+screen, pass the native rich array instead of a regular HTML string to
+`Conversation::replaceTransient` (the ordinary ownership and result rules
+remain unchanged). Native JSON serialization and multipart attachments use
+the shared transport. Direct native rich draft requests also use this
+serialization; no new streaming lifecycle is introduced.
+
+Existing inline keyboards use the same decoration and callback ownership
+rules. Regular HTML emoji conversion does not rewrite structured rich
+content. There is no automatic rich-to-plain fallback, especially after
+an unknown send/edit outcome. The provider response and exact message
+identity remain authoritative. A known optional keyboard decoration rejection
+may reuse the original rich request under the existing policy.
+
+This is an outgoing infrastructure capability, not automatic support for
+receiving/editing arbitrary user-authored rich documents or persisting
+rich broadcast jobs. In-body callback routing, durable rich financial or
+broadcast projections, and actual client/endpoint acceptance must be
+qualified by their owning workflows before activation. No new database
+fields or installation flags are required. Visible migrations require
+their own approved design.
+
 ## Message ownership
 
 The transport renderer is not authority to delete history. Preserve all

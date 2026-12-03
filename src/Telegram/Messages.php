@@ -37,6 +37,27 @@ function sendMessage(callable $request, $from_id, $txt, $key = null, $parse ="HT
     return $res;
 }
 
+/** Explicit native Rich Messages use the existing request/response boundary.
+ * Extra options are native Bot API fields (including multipart CURLFile
+ * attachments). The caller owns the content and exact recipient/target.
+ */
+function sendRichMessage(callable $request,$from_id,array $rich,$key=null,$ci=null,array $options=[]) {
+    return $request('sendRichMessage',[
+        'chat_id'=>$ci??$from_id,
+        'rich_message'=>$rich,
+        'reply_markup'=>\AchBot\Telegram\Markup\normalize($key),
+    ]+$options);
+}
+
+function editRichMessage(callable $request,$from_id,$msgId,array $rich,$key=null,$ci=null,array $options=[]) {
+    return $request('editMessageText',[
+        'chat_id'=>$ci??$from_id,
+        'message_id'=>$msgId,
+        'rich_message'=>$rich,
+        'reply_markup'=>\AchBot\Telegram\Markup\normalize($key),
+    ]+$options);
+}
+
 function sendDocument(callable $fileRequest, $from_id, $filePath, $caption = "", $ci = null){
     $response=sendDocumentResult($fileRequest,$from_id,$filePath,$caption,$ci);
     return is_array($response) && isset($response['ok']) && $response['ok'] === true;

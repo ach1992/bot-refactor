@@ -282,9 +282,33 @@ function sendFileOnce($botToken,$runtimeDir,$method,$datas=[],int $timeout=20) {
     return $decoded ?: false;
 }
 
+/** Bot API structured rich parameters are JSON objects, not form subkeys.
+ * Accept native arrays/objects or already-serialized JSON. Do not apply
+ * regular-text conversion, a version gate, or a second transport.
+ */
+function richWirePayload(string $method,array $payload): array {
+    if (!in_array($method,['sendRichMessage','sendRichMessageDraft'],true) &&
+        !(in_array($method,['editMessageText','editEphemeralMessageText'],true) &&
+          array_key_exists('rich_message',$payload))) return $payload;
+    $rich=$payload['rich_message']??null;
+    if (is_array($rich) || $rich instanceof \stdClass) {
+        $content=(array)$rich;
+        $formats=array_intersect(['html','markdown','blocks'],array_keys($content));
+        if (count($formats)!==1) throw new \InvalidArgumentException('telegram_rich_content_requires_one_format');
+    }
+    // Includes native media/block entities, reply parameters, markup and
+    // future structured options. Preserve actual multipart attachments.
+    foreach ($payload as $name=>$value) {
+        if (is_array($value) || (is_object($value) && !($value instanceof CURLFile)))
+            $payload[$name]=json_encode($value,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+    }
+    return $payload;
+}
+
 /** A single presentation boundary also covers direct bot() and Cron sends. */
 function request($botToken,$runtimeDir,$method,$datas=[]) {
     if (!is_array($datas)) return requestOnce($botToken,$runtimeDir,$method,$datas);
+    $datas=richWirePayload($method,$datas);
     require_once __DIR__ . '/Presentation.php';
     return \AchBot\Telegram\Presentation\dispatch(
         $method, $datas,
@@ -295,6 +319,7 @@ function request($botToken,$runtimeDir,$method,$datas=[]) {
 /** Multipart requests use the same opt-in presentation and fallback rules. */
 function sendFile($botToken,$runtimeDir,$method,$datas=[],int $timeout=20) {
     if (!is_array($datas)) return sendFileOnce($botToken,$runtimeDir,$method,$datas,$timeout);
+    $datas=richWirePayload($method,$datas);
     require_once __DIR__ . '/Presentation.php';
     return \AchBot\Telegram\Presentation\dispatch(
         $method, $datas,

@@ -239,7 +239,7 @@ function prepare(string $method, array $payload): array {
     if ($field !== null) $payload = decoratedText($payload, $field, $ids);
 
     if (empty($GLOBALS['achbotTelegramDiagnosticContext']['exact_markup']) && isset($payload['reply_markup']) && in_array($method, [
-        'sendMessage','editMessageText','sendPhoto','sendDocument','sendVideo',
+        'sendMessage','sendRichMessage','editMessageText','sendPhoto','sendDocument','sendVideo',
         'sendAudio','sendVoice','sendAnimation','editMessageCaption',
         'editMessageReplyMarkup'
     ], true)) {

@@ -66,7 +66,7 @@ function acknowledgedMessage($response,int $actor): ?int {
 
 /** Edit the exact caller-classified transient text screen. Unknown outcome,
  * no-op and rate-limit responses do not trigger another send. */
-function replaceTransient(int $actor,int $message,string $text,string $keys,bool $retireRejectedControls=false): ?int {
+function replaceTransient(int $actor,int $message,string|array $text,string $keys,bool $retireRejectedControls=false): ?int {
     return replaceTransientResult($actor,$message,$text,$keys,$retireRejectedControls)['message_id'];
 }
 
@@ -75,8 +75,11 @@ function replaceTransient(int $actor,int $message,string $text,string $keys,bool
  * from uncertainty; other callers retain the existing nullable-ID contract.
  * @return array{message_id:?int,edit_outcome:array}
  */
-function replaceTransientResult(int $actor,int $message,string $text,string $keys,bool $retireRejectedControls=false): array {
-    try {$result=\editText($message,$text,$keys,'HTML',$actor);} catch (\Throwable $ignored) {$result=null;}
+function replaceTransientResult(int $actor,int $message,string|array $text,string $keys,bool $retireRejectedControls=false): array {
+    try {
+        $result=is_array($text)?\editRichMessage($message,$text,$keys,$actor):
+            \editText($message,$text,$keys,'HTML',$actor);
+    } catch (\Throwable $ignored) {$result=null;}
     $outcome=\AchBot\Telegram\Response\messageDeliveryOutcome($result,(string)$actor,$message);
     $report=['message_id'=>null,'edit_outcome'=>$outcome];
     if ($outcome['result']==='acknowledged') {
@@ -89,7 +92,10 @@ function replaceTransientResult(int $actor,int $message,string $text,string $key
         ($outcome['reason']??null)!=='followup_edit_target_missing';
     $id=null;
     if (canReplaceRejectedEdit($result)) {
-        try {$replacement=\sendMessage($text,$keys,'HTML',$actor);} catch (\Throwable $ignored) {$replacement=null;}
+        try {
+            $replacement=is_array($text)?\sendRichMessage($text,$keys,$actor):
+                \sendMessage($text,$keys,'HTML',$actor);
+        } catch (\Throwable $ignored) {$replacement=null;}
         $id=acknowledgedMessage($replacement,$actor);
         if ($id===$message) return $report;
         if (\AchBot\Telegram\Response\deliveryOutcome($replacement)['code']===429) return $report;

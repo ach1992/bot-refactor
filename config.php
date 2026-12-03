@@ -78,6 +78,19 @@ function sendMessage($txt, $key = null, $parse ="HTML", $ci= null, $msg = null){
     return \AchBot\Telegram\Messages\sendMessage('bot', $from_id, $txt, $key, $parse, $ci, $msg);
 }
 
+/** Native rich content is opt-in at each existing presentation caller. */
+function sendRichMessage(array $rich,$key=null,$ci=null,array $options=[]) {
+    global $from_id;
+    require_once __DIR__.'/src/Telegram/Messages.php';
+    return \AchBot\Telegram\Messages\sendRichMessage('bot',$from_id,$rich,$key,$ci,$options);
+}
+
+function editRichMessage($msgId,array $rich,$key=null,$ci=null,array $options=[]) {
+    global $from_id;
+    require_once __DIR__.'/src/Telegram/Messages.php';
+    return \AchBot\Telegram\Messages\editRichMessage('bot',$from_id,$msgId,$rich,$key,$ci,$options);
+}
+
 function sendDatabaseBackup($channelId) {
     global $connection, $dbUserName, $dbPassword, $dbName;
     require_once __DIR__ . '/src/Backup/Database.php';

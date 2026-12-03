@@ -42,6 +42,19 @@ function sendMessage(...$args){
     $GLOBALS['events'][]=in_array($GLOBALS['spec']['op'],['toggle','detail'],true)?['send',...$args]:'send';
     return (object)['ok'=>true,'result'=>(object)['chat'=>(object)['id'=>$GLOBALS['from_id']],'message_id'=>42]];
 }
+
+function editRichMessage($mid,$rich,$keys,$actor){
+    return \AchBot\Telegram\Messages\editRichMessage(static function($method,$data){
+        $GLOBALS['events'][]=[$method,$data];
+        return json_decode(json_encode($GLOBALS['spec']['edit']));
+    },$actor,$mid,$rich,$keys);
+}
+function sendRichMessage($rich,$keys,$actor){
+    return \AchBot\Telegram\Messages\sendRichMessage(static function($method,$data){
+        $GLOBALS['events'][]=[$method,$data];
+        return (object)['ok'=>true,'result'=>(object)['chat'=>(object)['id'=>$GLOBALS['from_id']],'message_id'=>42]];
+    },$actor,$rich,$keys);
+}
 function delMessage(...$args){$GLOBALS['events'][]='delete';throw new RuntimeException('fixture cleanup refused');}
 switch($spec['op']){
 case 'search':$result=achbotSubscriptionSearch($connection,$from_id,$spec['mode'],$spec['input']);break;
@@ -62,7 +75,7 @@ case 'revoked_cancel':
 case 'frame':
     $update=json_decode(json_encode($spec['update']));
     $result=\AchBot\Telegram\Conversation\source($update,$from_id,$spec['callback'])!==null;break;
-case 'replace':$result=\AchBot\Telegram\Conversation\replaceTransient($from_id,81,'fixture','{}');break;
+case 'replace':$result=\AchBot\Telegram\Conversation\replaceTransient($from_id,81,$spec['rich']??'fixture','{}');break;
 case 'ack':
     $result=\AchBot\Telegram\Messages\answerCallbackQuery(static function($method,$data){return [$method,$data];},'fixture','ok',false);break;
 case 'link':
@@ -289,6 +302,17 @@ def main():
         check('wrong_edit_ack_no_replacement',r=={'result':None,'events':['edit']})
         r=call('replace',edit={'ok':False,'error_code':400,'description':'Bad Request: message to edit not found'})
         check('missing_transient_best_effort_cleanup',r=={'result':42,'events':['edit','send','delete']})
+        rich={'html':'<h2>آمار</h2><table><tr><td>1</td></tr></table>','is_rtl':True}
+        edit_event=['editMessageText',{'chat_id':1001,'message_id':81,'rich_message':rich,'reply_markup':'{}'}]
+        send_event=['sendRichMessage',{'chat_id':1001,'rich_message':rich,'reply_markup':'{}'}]
+        r=call('replace',rich=rich,edit={'ok':True,'result':{'message_id':81,'chat':{'id':1001}}})
+        check('rich_transient_exact_edit',r=={'result':81,'events':[edit_event]})
+        for name,reply in [('unknown',None),('rate',{'ok':False,'error_code':429,'description':'Too Many Requests'}),('foreign',{'ok':True,'result':{'message_id':81,'chat':{'id':9002}}})]:
+            r=call('replace',rich=rich,edit=reply)
+            check('rich_transient_no_replay_'+name,r=={'result':None,'events':[edit_event]})
+        r=call('replace',rich=rich,edit={'ok':False,'error_code':400,'description':'Bad Request: message to edit not found'})
+        check('rich_transient_replacement_retains_format',r=={'result':42,'events':[edit_event,send_event,'delete']})
+
         # Same real Native action, including the journal and provider ownership.
         orig=sql("SELECT link,token,uuid FROM orders_list WHERE id=91")
         # Other same-name rows have no Native identity. Remove the synthetic
