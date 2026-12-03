@@ -30,12 +30,14 @@ function wire($kind,$body,$keys,$mode,$to,$mid=null,$reply=null) {
     global $events,$connection,$spec,$from_id;
     if ((int)achbotProviderRow($connection,'SELECT @@in_transaction AS tx')['tx']!==0)
         throw new RuntimeException('fixture_wire_inside_transaction');
-    if ($kind==='send' && isset($spec['expected_prompt_step'])) {
+    if (in_array($kind,['send','edit'],true) && isset($spec['expected_prompt_step'])) {
         $row=achbotProviderRow($connection,'SELECT step FROM users WHERE userid=?','i',[$from_id]);
         if ($row['step']!==$spec['expected_prompt_step'])
             throw new RuntimeException('fixture_prompt_before_editor_admission');
     }
     $events[]=['kind'=>$kind,'body'=>$body,'keys'=>$keys,'to'=>$to??$from_id,'mode'=>$mode];
+    if ($kind==='edit' && ($spec['ordinary_route']??null)==='chooseSendGroup')
+        $events[array_key_last($events)]['message_id']=$mid;
     if ($reply!==null) $events[array_key_last($events)]['reply']=$reply;
     if (isset($spec['wire_fail_at']) && $spec['wire_fail_at']===count($events)) {
         return match($spec['wire_failure']??'missing') {
@@ -151,7 +153,7 @@ if (isset($spec['channel_route'])) {
         eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php',$name)));
 }
 
-if (str_starts_with($data,'editBroadcastAsk_')) {
+if (str_starts_with($data,'editBroadcastAsk_') || str_starts_with($data,'chooseSendGroup_')) {
     $update->callback_query->message->from->id=999999;
     $update->callback_query->message->reply_markup=(object)['inline_keyboard'=>[[(object)['callback_data'=>$data]]]];
 }
@@ -237,6 +239,8 @@ if (isset($spec['ordinary_route'])) {
         require_once $root.'/src/Purchase/Core.php';
         if (in_array($route,['chooseSendGroup','editBroadcastAsk'],true))
             require_once $root.'/src/Broadcast/Storage.php';
+        if ($route==='chooseSendGroup')
+            require_once $root.'/src/Broadcast/HistoryCleanupRoutes.php';
         if (!isset($routes[$route])) throw new RuntimeException('fixture_unknown_ordinary_route');
         eval(routeBlock(...$routes[$route]));
     }
@@ -645,14 +649,21 @@ def main():
                 # present the actual prompt only after the accepted state.
                 g=start(mode)
                 r=run(mode,callback=callback,ordinary_route=route,delete_fail=True,expected_prompt_step=expected)
-                sends=[e for e in r['events'] if e['kind']=='send']
+                inline=route=='chooseSendGroup'
+                sends=[e for e in r['events'] if e['kind']==('edit' if inline else 'send')]
                 state,generation=row()
                 assert state==expected and len(sends)==1,(route,callback,r)
-                if route in ('chooseSendGroup','editBroadcastAsk'):
+                if inline:
+                    event,opened,prompt=map(int,generation.split(':'))
+                    assert event>gen and opened>0 and prompt==sends[0]['message_id'],(route,generation,r)
+                    assert [e['kind'] for e in r['events']]==['edit'],r
+                    assert json.loads(sends[0]['keys'])['inline_keyboard'][0][0]['callback_data']=='broadcastStart',r
+                elif route=='editBroadcastAsk':
                     event,opened=map(int,generation.split(':'))
                     assert event>gen and opened>0,(route,generation)
                 else:assert generation=='',(route,generation)
-                assert sends[0]['to']==9001 and sends[0]['keys']==r['cancel_keys'] and sends[0]['body'],(route,r)
+                assert sends[0]['to']==9001 and sends[0]['body'],(route,r)
+                if not inline:assert sends[0]['keys']==r['cancel_keys'],(route,r)
                 if route=='userReports':assert sends[0]['body']==r['user_report_prompt'],r
                 run(mode,cancel=True)
                 assert row()==['none',''],(route,row())
