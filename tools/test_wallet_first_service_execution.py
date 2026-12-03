@@ -16,6 +16,9 @@ import hmac
 import shutil
 from urllib.parse import parse_qs
 from pathlib import Path
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+from html import escape
 import subprocess
 import threading
 import time
@@ -964,6 +967,32 @@ def main():
                 return php(mode,'settle',pay=receipt[0],reference=receipt[1])
             def award(op):
                 return sql(f"SELECT CONCAT(pay_row_id,':',amount_toman,':',state) FROM referral_awards WHERE service_operation_id={op}")
+            def assert_referral_report(op,rid):
+                # Exact staged/delivered operator projection: every unique
+                # fact appears once; funding actor is an independent role.
+                buyer,inviter,pid,h,entry,amount,before,after,created,actor=sql(f"""SELECT a.buyer_userid,a.inviter_userid,p.id,p.hash_id,w.id,w.delta_toman,
+                    w.balance_before,w.balance_after,w.created_at,c.actor_userid
+                    FROM referral_awards a JOIN pays p ON p.id=a.pay_row_id
+                    JOIN wallet_entries w ON w.id=a.wallet_entry_id
+                    JOIN payment_attempts pa ON pa.pay_row_id=p.id
+                    JOIN wallet_entries c ON c.id=pa.wallet_credit_entry_id
+                    WHERE a.service_operation_id={op}""").split('\t')
+                local=datetime.fromisoformat(created).replace(tzinfo=timezone.utc).astimezone(ZoneInfo('Asia/Tehran')).strftime('%Y-%m-%d %H:%M:%S')
+                fields=[
+                    catalog_message('operational_reports.purchase_referral_title'),
+                    catalog_message('operational_reports.purchase_referral_buyer',user=buyer),
+                    catalog_message('operational_reports.purchase_referral_inviter',user=inviter),
+                    catalog_message('operational_reports.wallet_facts',amount=f'{abs(int(amount)):,}',
+                        before=f'{int(before):,}',after=f'{int(after):,}',entry=entry,date=local),
+                    catalog_message('operational_reports.source_reference',reference=escape(f'P{pid} / {h} / svc_{op}')),
+                ]
+                if int(actor)>0: fields.append(catalog_message('operational_reports.actor',actor=actor))
+                wire=bytes.fromhex(sql(f"SELECT HEX(text) FROM fixture_followup WHERE intent_id={rid}")).decode('utf-8')
+                assert wire=='\n'.join(fields),(wire,fields)
+                assert wire.count('مبلغ:')==1 and wire.count('شناسه معرف:')==1,wire
+                assert 'شناسه عددی کاربر:' not in wire and 'شناسه پرداخت:' not in wire,wire
+                assert wire.count(f'P{pid} / ')==1 and wire.count(f'W{entry}</code>')==1,wire
+                return wire
             def mutation(id):
                 return sql(f"SELECT phase,COALESCE(intent_sha256,''),COALESCE(reset_ack_at,''),COALESCE(audit_id,0) FROM service_mutations WHERE service_operation_id={id}")
             def writes():
@@ -1249,8 +1278,8 @@ def main():
                 assert [v.split('\t')[:2] for v in target_rows]==[['referral_inviter','9002'],['report_actor','9002'],['service_admin','9001'],['service_channel','@fixture_report']],target_rows
                 rid=int(target_rows[1].split('\t')[2])
                 assert php(mode,'followup',id=rid)=='acknowledged'
-                wire=sql(f"SELECT text FROM fixture_followup WHERE intent_id={rid}")
-                assert '9002' in wire and h in wire and f'P{pid}' in wire,wire
+                wire=assert_referral_report(op,rid)
+                assert catalog_message('operational_reports.actor',actor=9002) in wire,wire
                 assert php(mode,'referral',id=op)=='confirmed'
                 assert sql(f"SELECT COUNT(*) FROM wallet_entries WHERE source_kind='purchase_referral' AND source_ref='{op}'")=='1'
                 sql(f"UPDATE users SET isAdmin={prior_admin} WHERE userid=9002; DELETE FROM setting WHERE type IN ('ADMIN_ROLE_9002','ADMIN_NOTIFY_9002')")
@@ -2265,7 +2294,7 @@ DELIMITER ;
                 assert 'acknowledged' in results and set(results)<={'acknowledged','busy'},results
                 assert php(mode,'followup',id=rid)=='acknowledged'
                 assert sql(f"SELECT COUNT(*) FROM fixture_followup WHERE intent_id={rid}")=='1'
-                assert sql(f"SELECT COUNT(*) FROM fixture_followup WHERE intent_id={rid} AND text LIKE '%{first[0]}%'")=='1'
+                assert_referral_report(op,rid)
                 rid=int(targets['referral_inviter'])
                 assert php(mode,'followup',id=rid,unknown_ack=True)=='unknown'
                 assert php(mode,'followup',id=rid)=='unknown'
@@ -2988,7 +3017,6 @@ DELIMITER ;
                 # One real source checkout, original external proof and Native
                 # recovery per route/method/SQL mode. Merchant and Native
                 # endpoints are owned loopback; no real payments or remote peers.
-                from datetime import datetime
                 def epoch(v):
                     return int(datetime.fromisoformat(v.replace('Z','+00:00')).timestamp()) if isinstance(v,str) else int(v)
                 def nrows(q):return int(sql(q))
@@ -3615,7 +3643,6 @@ DELIMITER ;
                     sql("UPDATE users SET is_agent=0 WHERE userid=9002")
                     # Campaigns flow through the existing native executor and the
                     # original financial/entitlement journal, never a gift job.
-                    from datetime import datetime
                     def promo_epoch(value):
                         return int(datetime.fromisoformat(value.replace('Z','+00:00')).timestamp()) if isinstance(value,str) else int(value)
                     def promo_rule(label,routes,benefits,amount=20):

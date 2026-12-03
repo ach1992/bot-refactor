@@ -17,9 +17,12 @@ function achbotWalletReportDate(array $e): string {
     return (new DateTimeImmutable((string)$e['created_at'],new DateTimeZone('UTC')))
         ->setTimezone(new DateTimeZone('Asia/Tehran'))->format('Y-m-d H:i:s');
 }
-function achbotWalletReportFacts(array $e): string {
-    return achbotMessageHtml('operational_reports.wallet_facts',[
-        'user'=>$e['userid'],'amount'=>number_format(abs((int)$e['delta_toman'])),
+/** The same ledger facts, with the actual beneficiary's role named once. */
+function achbotWalletReportFacts(array $e,bool $purchaseReferral=false): string {
+    $identity=achbotMessageHtml($purchaseReferral?'operational_reports.purchase_referral_inviter':'operational_reports.wallet_user',
+        ['user'=>$e['userid']]);
+    return $identity."\n".achbotMessageHtml('operational_reports.wallet_facts',[
+        'amount'=>number_format(abs((int)$e['delta_toman'])),
         'before'=>number_format((int)$e['balance_before']),'after'=>number_format((int)$e['balance_after']),
         'entry'=>$e['id'],'date'=>achbotWalletReportDate($e)
     ]);

@@ -26,7 +26,11 @@ return [
         'service_delivery_confirmed' => '✅ ارسال همه پیام‌های اشتراک به کاربر توسط Telegram تأیید شد.',
         'debit_title' => '<b>💸 کاهش موجودی کیف پول</b>',
         'payment_context' => ['text' => "💳 روش پرداخت: {method}\n✅ نوع تأیید: {basis}\n🧾 شناسهٔ پرداخت: <code>{payment}</code>\n🔖 عملیات سرویس: <code>{service}</code>\n🎈 شناسهٔ اشتراک: <code>{order}</code>\n📋 نتیجه: {result}", 'parameters' => ['method','basis','payment','service','order','result']],
-        'wallet_facts' => ['text' => "🎫 شناسه عددی کاربر: <code>{user}</code>\n💵 مبلغ: {amount} تومان\n💰 موجودی پیش از تراکنش: {before} تومان\n💰 موجودی پس از تراکنش: {after} تومان\n🔖 شناسهٔ تراکنش کیف پول: <code>W{entry}</code>\n📅 تاریخ ثبت (ایران): {date}", 'parameters' => ['user','amount','before','after','entry','date']],
+        'wallet_user' => ['text' => '🎫 شناسه عددی کاربر: <code>{user}</code>', 'parameters' => ['user']],
+        'purchase_referral_title' => '👥 پاداش معرفی خرید ثبت شد.',
+        'purchase_referral_buyer' => ['text' => 'شناسه خریدار: <code>{user}</code>', 'parameters' => ['user']],
+        'purchase_referral_inviter' => ['text' => 'شناسه معرف: <code>{user}</code>', 'parameters' => ['user']],
+        'wallet_facts' => ['text' => "💵 مبلغ: {amount} تومان\n💰 موجودی پیش از تراکنش: {before} تومان\n💰 موجودی پس از تراکنش: {after} تومان\n🔖 شناسهٔ تراکنش کیف پول: <code>W{entry}</code>\n📅 تاریخ ثبت (ایران): {date}", 'parameters' => ['amount','before','after','entry','date']],
         'actor' => ['text' => '🎫 شناسه عددی ادمین: <code>{actor}</code>', 'parameters' => ['actor']],
         'basis_manual' => 'تأیید دستی ادمین',
         'basis_api' => 'تأیید خودکار API',
@@ -840,11 +844,6 @@ return [
         // payment_lifecycle.pay_ux_audience_methods
         'payment_lifecycle.pay_ux_audience_methods.n_o_w_payments.83db3cb125' => 'درگاه NOWPayments',
         'payment_lifecycle.pay_ux_audience_methods.text.d5f4cc2d6e' => 'نکست‌پی',
-        // referral_reward.referral_warn_operator
-        'referral_reward.give_referral_reward.operator_msg.7c8cfd9d4f' => '👥 پاداش معرفی خرید ثبت شد.' . "\n" . 'شناسه پرداخت: ',
-        'referral_reward.give_referral_reward.text.23d0786d9b' => '' . "\n" . 'شناسه خریدار: ',
-        'referral_reward.give_referral_reward.text.6aaba1c235' => '' . "\n" . 'شناسه معرف: ',
-        'referral_reward.give_referral_reward.text.534fd54cb9' => '' . "\n" . '💰 مبلغ: ',
         // checkout.user_i_d_uid_for_log
         'discount_administration.message.bfaa0cb7fb' => '🎁 مدیریت کدهای تخفیف',
         // discount_administration.add_discount_code

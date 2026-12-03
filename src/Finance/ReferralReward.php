@@ -45,14 +45,14 @@ function achbotPurchaseReferralStageReportsLocked(mysqli $db,array $pay,int $buy
         \achbotMessage('payment.referral_reward.give_referral_reward.text.c0780ce268').
         number_format($after).
         \achbotMessage('labels.currency_toman_suffix');
-    $operatorMsg=\achbotMessage('payment.referral_reward.give_referral_reward.operator_msg.7c8cfd9d4f').
-        $payId.\achbotMessage('payment.referral_reward.give_referral_reward.text.23d0786d9b').
-        $buyer.\achbotMessage('payment.referral_reward.give_referral_reward.text.6aaba1c235').
-        $inviter.\achbotMessage('payment.referral_reward.give_referral_reward.text.534fd54cb9').
-        number_format($amount).\achbotMessage('labels.currency_toman_suffix');
     require_once __DIR__.'/WalletReports.php';
-    $operatorMsg.="\n".achbotWalletReportFacts(achbotWalletReportEntryLocked($db,$walletId)).
-        "\n".achbotMessageHtml('operational_reports.source_reference',['reference'=>'P'.$payId.' / '.$pay['hash_id'].' / svc_'.$serviceId]);
+    // Use the original award ledger once; payment and service references
+    // also have exactly one home in the operator report.
+    $wallet=achbotWalletReportEntryLocked($db,$walletId);
+    $operatorMsg=achbotMessage('operational_reports.purchase_referral_title')."\n".
+        achbotMessageHtml('operational_reports.purchase_referral_buyer',['user'=>$buyer])."\n".
+        achbotWalletReportFacts($wallet,true)."\n".
+        achbotMessageHtml('operational_reports.source_reference',['reference'=>'P'.$payId.' / '.$pay['hash_id'].' / svc_'.$serviceId]);
     if ($creditActor>0) $operatorMsg.="\n".achbotMessageHtml('operational_reports.actor',['actor'=>$creditActor]);
     achbotFollowupInsertLocked($db,$pay,'referral_reward','referral_inviter',
         'send',(string)$inviter,null,['text'=>$buyerMsg,'keys'=>null,'mode'=>null],$serviceId);

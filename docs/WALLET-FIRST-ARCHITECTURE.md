@@ -470,7 +470,12 @@ receipt markup is a separate retained record; a missing receipt is skipped,
 not recreated. Bulk continuation pages retain all original account names and
 order IDs without dropping the summary's financial facts. All money amounts,
 ledger IDs, receipt basis, original actors and local Tehran presentation dates
-derive from frozen source evidence.
+derive from frozen source evidence. Compose each report by semantic fact,
+not by concatenating overlapping complete notices. Purchase referral reports
+show the buyer and ledger beneficiary (inviter) once, one award amount,
+original balance movement, Wallet entry/date, and a single payment/hash/service
+reference. A funding actor remains a distinct role even when it is the same
+person. Preserve sealed historical packets and distinct accounting facts.
 
 The durable report audience is recorded from committed membership and
 notification preferences, without acquiring locks on unrelated staff rows.
