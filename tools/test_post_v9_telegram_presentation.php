@@ -361,6 +361,17 @@ if (class_exists(CURLFile::class)) {
     requireSame($upload,$multipart['photo'],'multipart attachment preserved');
     requireSame($withMedia,json_decode($multipart['rich_message'],true),'media reference preserved');
 }
+
+$optional=\AchBot\Telegram\Transport\richWirePayload([
+    'rich_message'=>['html'=>'<p>fixture</p>','is_rtl'=>false],
+    'reply_markup'=>null,'protect_content'=>true,'disable_notification'=>false,
+    'message_thread_id'=>0,
+]);
+requireSame(false,array_key_exists('reply_markup',$optional),'omit unspecified native optional field');
+requireSame(0,$optional['disable_notification'],'preserve explicit false on both wire paths');
+requireSame(1,$optional['protect_content'],'preserve explicit true');
+requireSame(0,$optional['message_thread_id'],'explicit zero is not omitted');
+requireSame(false,json_decode($optional['rich_message'],true)['is_rtl'],'native inner JSON boolean unchanged');
 $ordinary=['text'=>'plain','reply_markup'=>$richKeys];
 requireSame($ordinary,\AchBot\Telegram\Transport\richWirePayload($ordinary),'ordinary serialization unchanged');
 
@@ -380,7 +391,7 @@ requireSame($ok,\AchBot\Telegram\Messages\sendRichMessageDraft($nativeRequest,10
     ['can_stop'=>true,'draft_id'=>99]),'native draft wrapper');
 requireSame('sendRichMessageDraft',$nativeWire[2][0],'native draft method');
 requireSame(71,$nativeWire[2][1]['draft_id'],'native draft identity');
-requireSame(true,$nativeWire[2][1]['can_stop'],'native optional draft controls');
+requireSame(1,$nativeWire[2][1]['can_stop'],'native optional draft controls');
 if (class_exists(CURLStringFile::class)) {
     $memoryUpload=new CURLStringFile('synthetic bytes','fixture.txt','text/plain');
     $payload=\AchBot\Telegram\Transport\richWirePayload(['rich_message'=>$rich,'file'=>$memoryUpload]);
@@ -401,6 +412,10 @@ $bodyCases=[
     ]]]]],
     [['type'=>'photo','caption'=>['text'=>$button]]],
     [['type'=>'table','cells'=>[],'caption'=>$button]],
+    [['type'=>'pullquote','text'=>'Quote','credit'=>$button]],
+    [['type'=>'expandable_blockquote','blocks'=>[],'credit'=>$button]],
+    [['type'=>'collage','blocks'=>[],'caption'=>['text'=>'Caption','credit'=>$button]]],
+    [['type'=>'details','summary'=>$button,'blocks'=>[]]],
 ];
 $oldToken=$GLOBALS['botToken']??null;$GLOBALS['botToken']='7000000001:synthetic-only';
 $baseUpdate=['callback_query'=>['data'=>'qa-action','from'=>['id'=>1001,'is_bot'=>false],
@@ -424,6 +439,11 @@ foreach ([
     [['type'=>'buttons','buttons'=>[['text'=>'QA','disabled'=>[],'callback_data'=>'qa-action']]]],
     [['type'=>'photo','photo'=>['callback_data'=>'qa-action']]],
     [['type'=>'table','cells'=>[[['text'=>'qa-action','callback_data'=>'qa-action']]]]],
+    [['type'=>'paragraph','text'=>'Text','credit'=>$button]],
+    [['type'=>'details','summary'=>'Summary','blocks'=>[],'credit'=>$button]],
+    [['type'=>'collage','blocks'=>[],'credit'=>$button]],
+    [['type'=>'paragraph','text'=>['type'=>'custom_emoji','custom_emoji_id'=>'123','alternative_text'=>'X','text'=>$button]]],
+    [['type'=>'buttons','buttons'=>[['text'=>'QA','url'=>'https://example.invalid','callback_data'=>'qa-action']]]],
 ] as $invalid) {
     $frame=$baseUpdate;
     $frame['callback_query']['message']['rich_message']=['blocks'=>$invalid];

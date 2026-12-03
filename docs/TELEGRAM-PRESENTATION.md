@@ -95,7 +95,8 @@ screen, pass the native rich array instead of a regular HTML string to
 `AchBot\Telegram\Conversation\replaceTransient` (the ordinary ownership and result rules
 remain unchanged). Native JSON serialization and multipart attachments use
 the shared transport, including direct requests and both PHP native upload
-carriers. `sendRichMessageDraft($draftId, $rich, $recipient, $options)`
+carriers. Unspecified optional fields are omitted and boolean options
+retain their value in both form and multipart requests. `sendRichMessageDraft($draftId, $rich, $recipient, $options)`
 provides temporary native previews. Its ACK is not a durable sent-message
 ACK; final publication is a separate explicit send.
 

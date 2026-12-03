@@ -370,6 +370,25 @@ try {
             throw new RuntimeException('rich_actual_wire_return_'.$entry);
         $passed++;
     }
+    // Unspecified optionals and false must not become empty multipart
+    // fields. Keep the same semantics through both transport styles.
+    require_once dirname(__DIR__).'/src/Telegram/Messages.php';
+    foreach ([false,true] as $file) {
+        $request=static fn($method,$data)=>\AchBot\Telegram\Transport\request(
+            'PRIVATE-BOT-TOKEN-SENTINEL',$runtime,$method,$data);
+        $options=['disable_notification'=>false,'protect_content'=>true];
+        if ($file) $options['qa']=new CURLFile('/synthetic/rich-document');
+        $res=\AchBot\Telegram\Messages\sendRichMessage($request,123,$rich,null,null,$options);
+        $wire=$GLOBALS['owned_curl_options'][CURLOPT_POSTFIELDS];
+        if (!$file) parse_str($wire,$wire);
+        if (array_key_exists('reply_markup',$wire) ||
+            (string)($wire['disable_notification']??'')!=='0' ||
+            (string)($wire['protect_content']??'')!=='1' ||
+            ($file && $wire['qa']!==$options['qa']) ||
+            ($res->ok??null)!==true)
+            throw new RuntimeException('rich_optional_fields_and_multipart_boolean');
+        $passed++;
+    }
     ini_set('error_log',$webLog);
     if (is_file($webLog)) unlink($webLog);
     $GLOBALS['owned_curl_mode']='request_curl_error';

@@ -24,8 +24,14 @@ function inlineKeyboard(array $rows): string {
  * and owns authorization, current business state and content retirement.
  */
 function richButtonHasCallback(mixed $button,string $action): bool {
-    return is_object($button) && !isset($button->disabled) &&
-        ($button->callback_data??null)===$action;
+    if (!is_object($button) || ($button->callback_data??null)!==$action) return false;
+    // The native contract has exactly one action. Ambiguous/malformed
+    // received button objects cannot establish a callback identity.
+    foreach (['url','web_app','login_url','switch_inline_query',
+        'switch_inline_query_current_chat','switch_inline_query_chosen_chat',
+        'copy_text','disabled'] as $other)
+        if (isset($button->$other)) return false;
+    return true;
 }
 
 function richTextHasCallback(mixed $text,string $action): bool {
@@ -37,7 +43,7 @@ function richTextHasCallback(mixed $text,string $action): bool {
     if (($text->type??null)==='button') return richButtonHasCallback($text->button??null,$action);
     if (in_array($text->type??null,[
         'bold','italic','underline','strikethrough','spoiler','date_time',
-        'text_mention','subscript','superscript','marked','code','custom_emoji',
+        'text_mention','subscript','superscript','marked','code',
         'url','email_address','phone_number','bank_card_number','ton_address',
         'mention','hashtag','cashtag','bot_command','anchor_link','reference','reference_link',
     ],true)) return richTextHasCallback($text->text??null,$action);
@@ -62,12 +68,13 @@ function richBlocksHaveCallback(mixed $blocks,string $action): bool {
                 if (richBlocksHaveCallback($item->blocks??null,$action)) return true;
         } elseif (in_array($type,['details','blockquote','expandable_blockquote','collage','slideshow'],true)) {
             if ($type==='details' && richTextHasCallback($block->summary??null,$action)) return true;
-            if (richBlocksHaveCallback($block->blocks??null,$action) ||
-                richTextHasCallback($block->credit??null,$action)) return true;
+            if (richBlocksHaveCallback($block->blocks??null,$action)) return true;
         } elseif (in_array($type,['paragraph','heading','pre','footer','pullquote'],true)) {
-            if (richTextHasCallback($block->text??null,$action) ||
-                richTextHasCallback($block->credit??null,$action)) return true;
+            if (richTextHasCallback($block->text??null,$action)) return true;
         }
+        // Only quotation blocks have a top-level RichText credit.
+        if (in_array($type,['blockquote','expandable_blockquote','pullquote'],true) &&
+            richTextHasCallback($block->credit??null,$action)) return true;
         if (in_array($type,['collage','slideshow','map','animation','audio','document','photo','video','voice_note'],true)) {
             $caption=$block->caption??null;
             if (richTextHasCallback($caption->text??null,$action) ||

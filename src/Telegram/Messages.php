@@ -49,7 +49,7 @@ function sendRichMessage(callable $request,$from_id,array $rich,$key=null,$ci=nu
     return $request('sendRichMessage',[
         'chat_id'=>$ci??$from_id,
         'rich_message'=>$rich,
-        'reply_markup'=>\AchBot\Telegram\Markup\normalize($key),
+        'reply_markup'=>$key,
     ]+$options);
 }
 
@@ -58,7 +58,7 @@ function editRichMessage(callable $request,$from_id,$msgId,array $rich,$key=null
         'chat_id'=>$ci??$from_id,
         'message_id'=>$msgId,
         'rich_message'=>$rich,
-        'reply_markup'=>\AchBot\Telegram\Markup\normalize($key),
+        'reply_markup'=>$key,
     ]+$options);
 }
 

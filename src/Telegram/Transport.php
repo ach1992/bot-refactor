@@ -304,7 +304,11 @@ function richWirePayload(array $payload): array {
     // Includes native media/block entities, reply parameters, markup and
     // future structured options. Preserve actual multipart attachments.
     foreach ($payload as $name=>$value) {
-        if (is_array($value) || (is_object($value) && !isUpload($value)))
+        // Match form encoding for optional fields and explicit false in
+        // multipart too: cURL otherwise sends null/false as empty strings.
+        if ($value===null) unset($payload[$name]);
+        elseif (is_bool($value)) $payload[$name]=(int)$value;
+        elseif (is_array($value) || (is_object($value) && !isUpload($value)))
             $payload[$name]=json_encode($value,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
     }
     return $payload;
