@@ -1010,19 +1010,30 @@ def main():
         saved=json.loads(sql(f"SELECT automation_draft_config FROM send_list WHERE id={j}"))
 
         assert not any(b.startswith('broadcastAutoPreview_') for b in buttons(r))
-        auto(callback=cb(r,'broadcastAutoInput_date_'))
-        r=auto(text='2026-02-30 19:00')
+        opened=auto(callback=cb(r,'broadcastAutoInput_date_'),message_id=720)
+        assert opened['events'][-1][0]=='edit' and opened['events'][-1][4]==720,opened
+        assert sql("SELECT SUBSTRING_INDEX(temp,':',-1) FROM users WHERE userid=9001")=='720'
+        r=auto(text='2026-02-30 19:00',message_id=721)
+        assert any(e[0]=='edit' and e[4]==720 for e in r['events']),r
         assert json.loads(sql(f"SELECT automation_draft_config FROM send_list WHERE id={j}"))==saved,r
-        r=auto(text='۲۰۳۰-۰۱-۰۱ ۱۸:۳۰')
+        r=auto(text='۲۰۳۰-۰۱-۰۱ ۱۸:۳۰',message_id=722)
+        assert any(e[0]=='edit' and e[4]==720 for e in r['events']),r
+        assert not any(e[0]=='delete' for e in r['events']),r
         saved=json.loads(sql(f"SELECT automation_draft_config FROM send_list WHERE id={j}"))
         assert saved['start_at']>0
         assert cb(r,'broadcastAutoPreview_')
         auto(callback=mode) # stale old revision
         assert json.loads(sql(f"SELECT automation_draft_config FROM send_list WHERE id={j}"))==saved
         r=auto(callback=f'broadcastAutoDraft_{j}')
-        auto(callback=cb(r,'broadcastAutoInput_period_'))
-        r=auto(text='۱۲۰')
+        # Target-specific edit failure may yield a new ACKed prompt. Reuse
+        # its exact ID, not the original or the operator's authored input.
+        opened=auto(callback=cb(r,'broadcastAutoInput_period_'),message_id=723,sent_id=724,
+            edit_result=dict(ok=False,error_code=400,description="Bad Request: message to edit not found"))
+        assert sql("SELECT SUBSTRING_INDEX(temp,':',-1) FROM users WHERE userid=9001")=='724',opened
+        r=auto(text='۱۲۰',message_id=725)
+        assert any(e[0]=='edit' and e[4]==724 for e in r['events']),r
         assert json.loads(sql(f"SELECT automation_draft_config FROM send_list WHERE id={j}"))['period_seconds']==7200
+        cases.append('actual_inline_broadcast_prompt_generation_reuse_and_replacement_ack')
         r=auto(callback=cb(r,'broadcastAutoTrack_on_'))
         assert sql(f"SELECT CONCAT(tracking_seconds,':',attribution_seconds) FROM send_list WHERE id={j}")=='604800:604800'
         r=auto(callback=cb(r,'broadcastAutoPreview_'));old_go=cb(r,'broadcastAutoGo_')
@@ -1092,7 +1103,7 @@ def main():
         go2=cb(r,'broadcastAutoGo_')
         assert any(e[0]=='ad_transport' and e[2]['chat_id']==9002 and e[2].get('text')=='Revised advertising content' for e in r['events']),r
         assert sql(f"SELECT CONCAT(tracking_seconds,':',attribution_seconds) FROM send_list WHERE id={stage}")=='7200:10800'
-        assert '120 دقیقه' in r['events'][-1][1] and '180 دقیقه' in r['events'][-1][1],r
+        assert any(e[0]=='ad_reply' and '120 دقیقه' in e[3] and '180 دقیقه' in e[3] and go2 in e[4] for e in r['events']),r
         auto(callback=go2)
         assert sql(f"SELECT text FROM send_list WHERE id={j}")=='fixture'
         r=auto(actor=9002,callback=go2)
@@ -1350,6 +1361,14 @@ def main():
         assert sql(f'SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id IN ({a},{b})')=='0'
         bad=auto(callback=f'broadcastPreview_{a}',send_results=[None])
         assert not any(e[0]=='ad_reply' for e in bad['events']) and not any(x.startswith('yesSend2All') for x in buttons(bad)),bad
+        for approval in (None,dict(ok=False,error_code=429),dict(ok=True,result=dict(chat=dict(id=9002),message_id=787))):
+            uncertain=auto(callback=f'broadcastPreview_{a}',message_id=785,sent_ids=[786,787],send_results={1:approval})
+            assert not any(e[0]=='markup' for e in uncertain['events']),uncertain
+        good=auto(callback=f'broadcastPreview_{a}',message_id=785,sent_ids=[786,787])
+        assert [e for e in good['events'] if e[0]=='markup']==[['markup',785,'{"inline_keyboard":[]}']],good
+        assert any(e[0]=='ad_reply' and e[2]==786 for e in good['events'])
+        assert not any(e[0]=='delete' for e in good['events'])
+        cases.append('actual_preview_retires_only_exact_old_controls_after_verified_new_approval')
         cases.append('actual_interleaved_same_actor_preview_approval_replies_exact_content')
         # Finish the original advertising journey after the actual window.
         time.sleep(max(0,late_funding_at-time.time()))

@@ -190,7 +190,7 @@ if ($mode==='progress') {
     return;
 }
 if ($mode==='monotonic_pause') {markPaused($connection,'send_list',8);return;}
-if (str_starts_with($mode,'jobsStatus')) {
+if (str_starts_with($mode,'jobsStatus') || str_starts_with($mode,'pinManage')) {
     $data=$mode;$text='';$from_id=$admin=9001;$userInfo=['step'=>'none','isAdmin'=>true];
     require_once $root.'/src/Presentation/Labels.php';
     function groupFa($g) {return \AchBot\Presentation\Labels\audience($g);}
@@ -1157,6 +1157,29 @@ def main():
         cases.append('message_action_unsigned_progress_routes_preserve_exact_identity')
         progress_reports=check_action_progress_routes(sql,run,events,trace)
         cases.append('message_action_progress_scope_navigation_escaping_and_readonly')
+        # Same live route and data: named controls, facts as escaped body,
+        # native pagination without losing any original text.
+        sql("INSERT INTO send_list(id,type,state,title,target_group,text) VALUES (30,'text',3,'Named <fixture> & item','all',REPEAT('آ',4096))")
+        sql("INSERT INTO bc_messages(id,broadcast_id,userid,message_id,pinned,deleted) VALUES (1,30,1001,78,1,0),(2,30,9001,79,0,1)")
+        before=sql("SELECT * FROM send_list ORDER BY id; SELECT * FROM bc_messages ORDER BY id")
+        trace.write_text('');run('pinManageAllPage_0')
+        p=events()[0]['payload'];rows=json.loads(p['reply_markup'])['inline_keyboard']
+        assert all(b['callback_data']!='pmNoop' for row in rows for b in row),p
+        assert rows[0][0]['callback_data']=='pinManageSelect_30' and 'Named <fixture> & item' in rows[0][0]['text'],p
+        assert '#30 | Named &lt;fixture&gt; &amp; item' in p['text'] and 'پین‌شده: 1' in p['text'] and 'حذف‌شده: 1' in p['text'],p
+        pages=[]
+        for cb in ('pinManageSelect_30','pinManageSelect_30_p1'):
+            trace.write_text('');run(cb);p=events()[0]['payload']
+            import html
+            text=html.unescape(p['text'])
+            assert len(text.encode('utf-16-le'))//2<=4096,p
+            pages.append(text)
+            kb=json.loads(p['reply_markup'])['inline_keyboard']
+            assert any([b['callback_data'] for b in row]==['jobCreate_pin_30','jobCreate_unpin_30'] for row in kb),p
+            assert any([b['callback_data'] for b in row]==['jobCreate_delete_30'] for row in kb),p
+        assert ''.join(''.join(re.findall(r'آ{2,}',page)) for page in pages)=='آ'*4096,pages
+        assert before==sql("SELECT * FROM send_list ORDER BY id; SELECT * FROM bc_messages ORDER BY id")
+        cases.append('named_broadcast_management_rows_native_pagination_and_original_content_preserved')
 
     result={'complete':True,'cases':len(cases),'scenarios':cases,'network_requests':0,'production_mutations':0,'source_real_php':True,'progress_reports':progress_reports}
     if args.report: args.report.write_text(json.dumps(result, indent=2)+'\n')

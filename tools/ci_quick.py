@@ -496,6 +496,8 @@ REQUIRED_SCENARIOS = {
         "promotion_preview_revision_race_and_trial_only_fallback",
         "promotion_original_audience_attribution_overlap_history_limits_and_actual_report",
         "abandoned_purchase_original_terminal_nonfunding_and_shared_membership",
+        "actual_inline_broadcast_prompt_generation_reuse_and_replacement_ack",
+        "actual_preview_retires_only_exact_old_controls_after_verified_new_approval",
     ),
     "current_audience_promotions": (
         "individual_locked_and_set_selection_same_facts_and_keyset",
@@ -680,6 +682,7 @@ REQUIRED_SCENARIOS = {
         "message_action_full_unsigned_cursor_pause_finish_fifo_loosesql_nonthrowing",
         "message_action_unsigned_kill_recovery_no_replay_loosesql_nonthrowing",
         "message_action_unsigned_progress_routes_preserve_exact_identity",
+        "named_broadcast_management_rows_native_pagination_and_original_content_preserved",
     ),
     "nonpaid_trial_bulk": (
         "commercial_positive_price_denied_at_nonpaid_reservation",

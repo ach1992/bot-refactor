@@ -61,7 +61,8 @@ function achbotBroadcastButtonHandle(mysqli $db,int $actor,int $primary,array $c
     $frame=\AchBot\Telegram\Conversation\source($update,$actor,$cb);
     if (!$frame || ($cb&&!\AchBot\Telegram\Conversation\verifiedCallback($update,$actor,$frame->message_id)) ||
         !achbotAdminCanFor($db,$actor,$primary,'operations')) return true;
-    $message=$cb?$frame->message_id:null;$id=null;$back='broadcastAutoDrafts_0';
+    if (!$cb && !\AchBot\Telegram\Conversation\editorAcceptsUpdate($cached,$actor,$update)) return true;
+    $message=$cb?$frame->message_id:\AchBot\Telegram\Conversation\broadcastEditorPrompt($cached);$id=null;$back='broadcastAutoDrafts_0';
     try {
         if ($input) {
             $id=(int)$m[1];$rev=$m[2];$index=(int)$m[3];$kind=$m[4];
@@ -91,7 +92,7 @@ function achbotBroadcastButtonHandle(mysqli $db,int $actor,int $primary,array $c
             elseif (isset($lines[1])) throw new DomainException('broadcast_buttons_invalid');
             if ($index===count($buttons)) $layout[]=[$button];
             else {[$row,$col]=$positions[$index];$layout[$row][$col]=$button;}
-            $save($layout);achbotBroadcastButtonView($db,$actor,null,$id,intdiv($index,6));
+            $save($layout);achbotBroadcastButtonView($db,$actor,$message,$id,intdiv($index,6));
         } elseif ($operation==='') {
             if (preg_match($inputPattern,(string)($cached['step']??'')))
                 achbotAutomationTransition($db,$actor,$primary,$cached,$update,static function(mysqli $db):void{});
@@ -101,9 +102,10 @@ function achbotBroadcastButtonHandle(mysqli $db,int $actor,int $primary,array $c
         } elseif ($operation==='Choose' && ctype_digit($value) && (int)$value<=count($buttons)) {
             achbotBroadcastButtonChoose($actor,$message,$id,$rev,(int)$value);
         } elseif ($operation==='Input' && preg_match($inputPattern,$action,$p) && (int)$p[3]<=count($buttons)) {
-            if (!achbotBroadcastOpenEditor($db,$actor,$primary,$cached,$action,$update)) throw new DomainException('broadcast_draft_stale');
-            achbotBroadcastCleanupEmit($actor,$message,achbotMessage($p[4]==='url'?'broadcast.cta.url_prompt':'broadcast.cta.label_prompt'),[
-                achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),$back)]);
+            if (!achbotBroadcastOpenInlinePrompt($db,$actor,$primary,$cached,$update,$action,$message,
+                achbotMessage($p[4]==='url'?'broadcast.cta.url_prompt':'broadcast.cta.label_prompt'),[
+                    achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),$back)]))
+                throw new DomainException('broadcast_draft_stale');
         } elseif ($operation==='Item' && ctype_digit($value) && isset($buttons[(int)$value])) {
             $i=(int)$value;$b=$buttons[$i];$p=$id.'_'.$rev.'_';$rows=[];
             $body=achbotMessageHtml('broadcast.cta.item',['n'=>$i+1,'label'=>mb_strimwidth($b['text'],0,700,'…','UTF-8'),'kind'=>achbotBroadcastButtonKinds()[$b['kind']]]);

@@ -467,12 +467,14 @@ function achbotBroadcastStateText(mysqli $db,int $id): string {
 }
 
 /** Fresh, private staff editor with the existing update-generation proof. */
-function achbotBroadcastOpenEditor(mysqli $db,int $actor,int $primary,array $cached,string $step,$update): bool {
+function achbotBroadcastOpenEditor(mysqli $db,int $actor,int $primary,array $cached,string $step,$update,?int $prompt=null): bool {
     require_once __DIR__.'/../Admin/Access.php';
     require_once __DIR__.'/../Telegram/Conversation.php';
     $event=$update->update_id??null;
     if (!is_int($event) || $event<=0 || !\AchBot\Telegram\Conversation\source($update,$actor,true)) return false;
-    return \AchBot\Telegram\Conversation\transitionEditor($db,$actor,$cached,$step,$event.':'.time(),
+    if ($prompt!==null && (!\AchBot\Telegram\Conversation\isBroadcastInlineEditor($step) ||
+        !\AchBot\Telegram\Conversation\verifiedCallback($update,$actor,$prompt))) return false;
+    return \AchBot\Telegram\Conversation\transitionEditor($db,$actor,$cached,$step,$event.':'.time().($prompt===null?'':':'.$prompt),
         static function(mysqli $db) use($actor,$primary): void {
             if (!achbotAdminCanLocked($db,$actor,$primary,'operations'))
                 throw new DomainException('broadcast_editor_unauthorized');

@@ -147,9 +147,29 @@ function editorOpeningGeneration(array $cached): ?array {
             return ['update'=>$token['update'],'opened_at'=>$token['opened_at']];
     }
     if (!referralSettingEditor($step) && !preg_match('/\A(?:broadcastCleanupDate_[12]|broadcastAutoInput_(?:date|period|grace|cooldown|track|attribute)_[1-9][0-9]*_[a-f0-9]{16}|broadcastCtaInput_[1-9][0-9]*_[a-f0-9]{16}_[0-9]+_(?:buy|subs|wallet|referral|url)|bc_edit_[1-9][0-9]*(?:_(?:buy|none))?|s2a_msg_[1-9][0-9]*(?:_[a-f0-9]{16})?|broadcastDraftTitle_[1-9][0-9]*_[a-f0-9]{16}|s2a_title_(?:all|has|none|agents|seg_[1-9][0-9]*))\z/D',$step)) return null;
-    if (preg_match('/^([1-9][0-9]*):([1-9][0-9]*)$/D',(string)($cached['temp']??''),$m)!==1)
-        return null;
-    return ['update'=>(int)$m[1],'opened_at'=>(int)$m[2]];
+    $pattern=isBroadcastInlineEditor($step)?'/^([1-9][0-9]*):([1-9][0-9]*)(?::([1-9][0-9]*))?$/D':'/^([1-9][0-9]*):([1-9][0-9]*)$/D';
+    if (preg_match($pattern,(string)($cached['temp']??''),$m)!==1) return null;
+    $generation=['update'=>(int)$m[1],'opened_at'=>(int)$m[2]];
+    if (isset($m[3])) $generation['prompt']=(int)$m[3];
+    return $generation;
+}
+function isBroadcastInlineEditor(string $step): bool {
+    return preg_match('/\A(?:broadcastCleanupDate_[12]|broadcastAutoInput_|broadcastCtaInput_|broadcastDraftTitle_|s2a_msg_)/D',$step)===1;
+}
+function broadcastEditorPrompt(array $row): ?int {
+    if (!isBroadcastInlineEditor((string)($row['step']??''))) return null;
+    return editorOpeningGeneration($row)['prompt']??null;
+}
+/** Only an exact bot-owned transient message, never arbitrary historical
+ * evidence, is supplied by the owning route. Do not retry ambiguous edits. */
+function retireTransientControls(int $actor,int $message): void {
+    if ($actor<=0 || $message<=0) return;
+    try {
+        $res=\bot('editMessageReplyMarkup',['chat_id'=>$actor,'message_id'=>$message,'reply_markup'=>'{"inline_keyboard":[]}']);
+        $outcome=\AchBot\Telegram\Response\messageDeliveryOutcome($res,(string)$actor,$message);
+        if ($outcome['result']!=='acknowledged' && ($outcome['reason']??null)!=='followup_edit_target_missing')
+            error_log('achbot_transient_controls_unconfirmed actor='.$actor.' message_id='.$message);
+    } catch (\Throwable $e) {error_log('achbot_transient_controls_unconfirmed actor='.$actor.' message_id='.$message.' class='.get_class($e));}
 }
 function updateAfterOpening(array $generation,$updateId,$eventTime): bool {
     if (!is_int($updateId) || $updateId<=0) return false;
@@ -242,6 +262,11 @@ function abandonedEditorPresentation(array $row,int $actor): string {
     $step=(string)($row['step']??'');
     if (in_array($step,['','none'],true) || str_starts_with($step,'achbotWalletTopup:committed:')) return 'idle';
     if (str_starts_with($step,'achbotWalletGift:') || str_starts_with($step,'achbotWalletGiftOpening:')) return 'inline';
+    $broadcastPrompt=broadcastEditorPrompt($row);
+    if ($broadcastPrompt!==null) {
+        retireTransientControls($actor,$broadcastPrompt);
+        return 'inline';
+    }
     $prompt=0;$inline=false;
     if (str_starts_with($step,'receipt:')) {
         require_once __DIR__.'/../Finance/ManualCheckoutPresentation.php';
