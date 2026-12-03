@@ -216,10 +216,14 @@ if ($isStart) {
         sendMessage(\achbotMessage('bot.bootstrap.unavailable'), null, 'HTML');
         return;
     }
-    $userInfo = $registration['user'];
+    // Registration has returned and released its own lock. A newer
+    // authoritative snapshot can now contain an editor that was absent
+    // at bootstrap; admit it before any actor navigation/projection.
+    $userInfo = \AchBot\Telegram\Conversation\adoptWebhookActorSnapshot(
+        $connection,(int)$from_id,$registration['user'],$update);
     // Do not remove a channel-join prompt unless verified registration
-    // (or the uniquely resolved pre-existing identity) actually succeeded.
-    if ($isJoinCallback) delMessage();
+    // and projection admission both succeeded.
+    if ($userInfo!==null && $isJoinCallback) delMessage();
     $awarded = $registration['reward'];
     if ($registration['created'] && is_array($awarded)) {
         $inviter = $awarded['inviter'];
@@ -230,8 +234,11 @@ if ($isStart) {
             . \achbotMessage('bot.bot.webhook_ingress_authenticated.text.750b1aaad1') . number_format($actualReward) . \achbotMessage('bot.bot.webhook_ingress_authenticated.text.81a62ff6c6')
             . \achbotMessage('bot.bot.webhook_ingress_authenticated.text.87d0794e8e') . number_format($oldWallet) . \achbotMessage('bot.bot.webhook_ingress_authenticated.text.81a62ff6c6')
             . \achbotMessage('bot.bot.webhook_ingress_authenticated.text.447278518a') . number_format($newWallet) . \achbotMessage('labels.currency_toman_suffix');
+        // This notice belongs to the already committed registration,
+        // even if the subsequent actor projection could not be admitted.
         sendMessage($inviterMsg, null, 'html', $inviter);
     }
+    if ($userInfo===null) return;
     $text = '/start';
 }
 
@@ -250,15 +257,18 @@ if($userInfo['phone'] == null && $from_id != $admin && $userInfo['isAdmin'] != t
             }
             setUser($phone_number, 'phone');
 
-            sendMessage(\achbotMessage('legacy_messages.phone_confirmed'),$removeKeyboard, 'HTML');
-            $text = "/start";
-
             $stmt = $connection->prepare("SELECT * FROM `users` WHERE `userid`=?");
             $stmt->bind_param("i", $from_id);
             $stmt->execute();
             $uinfo = $stmt->get_result();
-            $userInfo = $uinfo->fetch_assoc();
+            $phoneRow = $uinfo->fetch_assoc() ?: [];
             $stmt->close();
+            $userInfo = \AchBot\Telegram\Conversation\adoptWebhookActorSnapshot(
+                $connection,(int)$from_id,$phoneRow,$update);
+            if ($userInfo===null) return;
+
+            sendMessage(\achbotMessage('legacy_messages.phone_confirmed'),$removeKeyboard, 'HTML');
+            $text = "/start";
         }
     }else{
         sendMessage(\achbotMessage('legacy_messages.send_your_phone_number'), json_encode([

@@ -201,26 +201,31 @@ function ownsBroadcastProjection(\mysqli $db,int $actor): bool {
     return (int)(\achbotProviderRow($db,'SELECT IS_USED_LOCK(?)=CONNECTION_ID() AS owned','s',[$name])['owned']??0)===1;
 }
 
-/** Called at authenticated webhook bootstrap before any route uses the
- * actor snapshot. Include openings and all updates that can consume the
- * active inline editor, including Home/Back/Cancel and typed input.
- * Refresh after waiting. Keep the session lease through the projection,
- * never an InnoDB transaction across a Telegram request. Separate actors
+/** Admit every authoritative actor snapshot before it can drive an
+ * authenticated webhook route: initial bootstrap and later registration
+ * or phone-confirmation reads. Include openings and all updates that can
+ * consume the active inline editor (Home/Back/Cancel and typed input).
+ * Refresh under the existing session lease, never a row transaction.
+ * Re-admission by the owning session does not acquire another lock
+ * reference or register another shutdown release. Independent actors
  * and unrelated messages with no editor/entry remain independent.
  */
 function guardBroadcastProjection(\mysqli $db,int $actor,array $row,$update): ?array {
     if (!broadcastProjectionApplies($row,$actor,$update)) return $row;
-    $name=broadcastProjectionLeaseName($db,$actor);
+    $owned=ownsBroadcastProjection($db,$actor);
     if ((int)(\achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']??1)!==0)
         throw new \LogicException('broadcast_projection_requires_autocommit');
-    $held=\achbotProviderRow($db,'SELECT GET_LOCK(?,@@session.lock_wait_timeout) AS acquired','s',[$name]);
-    if ((int)($held['acquired']??0)!==1) throw new \RuntimeException('broadcast_projection_unavailable');
-    // PHP request shutdown also covers legacy route return/exit. The
-    // nonpersistent DB session releases the lease on connection loss.
-    register_shutdown_function(static function()use($db,$name,$actor):void {
-        try {\achbotProviderRow($db,'SELECT RELEASE_LOCK(?) AS released','s',[$name]);}
-        catch (\Throwable $e) {error_log('achbot_broadcast_projection_release_unconfirmed actor='.$actor.' class='.get_class($e));}
-    });
+    if (!$owned) {
+        $name=broadcastProjectionLeaseName($db,$actor);
+        $held=\achbotProviderRow($db,'SELECT GET_LOCK(?,@@session.lock_wait_timeout) AS acquired','s',[$name]);
+        if ((int)($held['acquired']??0)!==1) throw new \RuntimeException('broadcast_projection_unavailable');
+        // PHP request shutdown also covers legacy route return/exit. The
+        // nonpersistent DB session releases the lease on connection loss.
+        register_shutdown_function(static function()use($db,$name,$actor):void {
+            try {\achbotProviderRow($db,'SELECT RELEASE_LOCK(?) AS released','s',[$name]);}
+            catch (\Throwable $e) {error_log('achbot_broadcast_projection_release_unconfirmed actor='.$actor.' class='.get_class($e));}
+        });
+    }
     $current=\achbotProviderRow($db,'SELECT * FROM users WHERE userid=?','i',[$actor])??[];
     $prompt=broadcastEditorPrompt($current);
     if ($prompt!==null && isset($update->callback_query) &&
@@ -231,6 +236,17 @@ function guardBroadcastProjection(\mysqli $db,int $actor,array $row,$update): ?a
         return null;
     }
     return $current;
+}
+
+/** The same webhook failure/stale-admission contract at bootstrap and
+ * after local registration/phone writes have returned to autocommit. */
+function adoptWebhookActorSnapshot(\mysqli $db,int $actor,array $row,$update): ?array {
+    try {return guardBroadcastProjection($db,$actor,$row,$update);}
+    catch (\Throwable $e) {
+        error_log('achbot_broadcast_projection_unavailable actor='.$actor.' class='.get_class($e));
+        http_response_code(503);
+        return null;
+    }
 }
 
 function broadcastEditorPrompt(array $row): ?int {

@@ -240,14 +240,8 @@ $stmt->close();
 // projection lease. Refresh the actor snapshot before any route decisions.
 if (defined('ACHBOT_VERIFIED_WEBHOOK_ENTRYPOINT')) {
     require_once __DIR__.'/src/Telegram/Conversation.php';
-    try {
-        $userInfo=\AchBot\Telegram\Conversation\guardBroadcastProjection($connection,(int)$from_id,$userInfo,$update);
-        if ($userInfo===null) exit;
-    } catch (Throwable $e) {
-        error_log('achbot_broadcast_projection_unavailable actor='.(int)$from_id.' class='.get_class($e));
-        http_response_code(503);
-        exit;
-    }
+    $userInfo=\AchBot\Telegram\Conversation\adoptWebhookActorSnapshot($connection,(int)$from_id,$userInfo,$update);
+    if ($userInfo===null) exit;
 }
  
 $stmt = $connection->prepare("SELECT * FROM `setting` WHERE `type` = 'PAYMENT_KEYS'");

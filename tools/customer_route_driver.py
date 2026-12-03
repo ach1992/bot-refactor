@@ -65,6 +65,7 @@ if (isset($update->message)) {
 
 if (!empty($spec['unproven_button']) && isset($update->callback_query)) unset($update->callback_query->message->reply_markup);
 if (isset($spec['photo']) && isset($update->message)) $update->message->photo=[(object)['file_id'=>$spec['photo']]];
+if (isset($spec['contact']) && isset($update->message)) $update->message->contact=(object)$spec['contact'];
 // Exercise the same scoped pre-route refresh as authenticated bootstrap.
 require_once $root.'/src/Telegram/Conversation.php';
 $userInfo=\AchBot\Telegram\Conversation\guardBroadcastProjection($connection,$from_id,$userInfo,$update);

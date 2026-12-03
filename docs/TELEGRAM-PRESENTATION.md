@@ -246,8 +246,11 @@ For a bound inline Broadcast editor, authenticated webhook entry holds a
 database-session lease scoped to the actor/installation through transition,
 Telegram projection, replacement binding and previous-control retirement.
 Openers, sibling actions on an editor-entry card, and updates consuming the
-active editor use a fresh actor row after acquisition. Other independent
-conversations do not wait for this lease. The database's existing session
+active editor use a fresh actor row after acquisition. Every authoritative
+webhook actor snapshot, including registration and phone confirmation
+readbacks, passes the same admission after local writes/locks finish.
+An already owning session reuses its lease without another acquisition
+or shutdown release. Other independent conversations do not wait for this lease. The database's existing session
 lock-wait setting governs acquisition; the lease is not an authorization
 check, persistent registry or InnoDB transaction across HTTP. A replacement
 ACK must pass the exact step/temp conditional binding before retiring the

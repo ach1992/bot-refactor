@@ -19,9 +19,20 @@ from customer_route_driver import DRIVER, write_route_driver
 DRIVER=DRIVER.replace("$connection=new mysqli('localhost','root','',$dbName,0,$argv[2]);",r'''
 class PromotionPreviewRaceConnection extends mysqli {
     private bool $edited=false;
+    private int $projectionAcquisitions=0;
     public function prepare(string $query): mysqli_stmt|false {
-        if (str_starts_with($query,'SELECT GET_LOCK(?,@@session.lock_wait_timeout)') && isset($GLOBALS['spec']['projection_wait'])) {
-            file_put_contents(dirname($GLOBALS['argv'][2]).'/projection_'.$GLOBALS['spec']['projection_wait'].'.waiting','waiting');
+        if (str_starts_with($query,'SELECT GET_LOCK(?,@@session.lock_wait_timeout)')) {
+            if (++$this->projectionAcquisitions!==1)
+                throw new RuntimeException('fixture_projection_reacquired_by_owner');
+            if ((int)achbotProviderRow($this,'SELECT @@in_transaction AS active')['active']!==0)
+                throw new RuntimeException('fixture_projection_wait_in_transaction');
+            if (isset($GLOBALS['spec']['projection_wait'])) {
+                $registration=achbotDatabaseLockName($this,'start:'.(int)$GLOBALS['from_id']);
+                $held=achbotProviderRow($this,'SELECT IS_USED_LOCK(?)=CONNECTION_ID() AS owned','s',[$registration]);
+                if ((int)($held['owned']??0)===1)
+                    throw new RuntimeException('fixture_projection_wait_with_registration_lock');
+                file_put_contents(dirname($GLOBALS['argv'][2]).'/projection_'.$GLOBALS['spec']['projection_wait'].'.waiting','waiting');
+            }
         }
         $edit=$GLOBALS['spec']['preview_segment_edit']??null;
         if (!$this->edited && $edit && str_starts_with($query,'SELECT COUNT(*) AS n FROM users u WHERE')) {
@@ -39,11 +50,36 @@ class PromotionPreviewRaceConnection extends mysqli {
 $connection=new PromotionPreviewRaceConnection('localhost','root','',$dbName,0,$argv[2]);
 ''',1)
 
+# Pause after the real conditional admission of an initially idle snapshot,
+# before the actual registration/phone route can adopt a different row.
+DRIVER=DRIVER.replace("$fixtureStaleProjection=$userInfo===null;",r'''
+$fixtureStaleProjection=$userInfo===null;
+if (isset($spec['projection_bootstrap_gate'])) {
+    if (($userInfo['step']??null)!=='none' ||
+        \AchBot\Telegram\Conversation\ownsBroadcastProjection($connection,$from_id) ||
+        (int)achbotProviderRow($connection,'SELECT @@in_transaction AS active')['active']!==0)
+        throw new RuntimeException('fixture_bootstrap_not_idle');
+    $path=dirname($argv[2]).'/projection_'.$spec['projection_bootstrap_gate'];
+    file_put_contents($path.'.ready','idle');
+    $until=microtime(true)+14;
+    while (!is_file($path.'.go') && microtime(true)<$until) usleep(20000);
+    if (!is_file($path.'.go')) throw new RuntimeException('fixture_bootstrap_gate_timeout');
+}
+''',1)
+
 # Pause source-real bound prompt transport with its lease held and no
 # row transaction; a second fixture session can inject a lost binding.
 DRIVER=DRIVER.replace("function fixtureTransportGate(string $action): void {",r'''
 function fixtureTransportGate(string $action): void {
     $spec=$GLOBALS['spec'];$db=$GLOBALS['connection'];
+    if (!empty($spec['projection_assert_lease'])) {
+        if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==0 ||
+            !\AchBot\Telegram\Conversation\ownsBroadcastProjection($db,(int)$GLOBALS['from_id']))
+            throw new RuntimeException('fixture_late_projection_without_lease');
+        if (isset($spec['projection_after']) &&
+            !is_file(dirname($GLOBALS['argv'][2]).'/projection_'.$spec['projection_after'].'.transport_done'))
+            throw new RuntimeException('fixture_late_projection_before_previous_transport');
+    }
     $phase=$spec['projection_gate_phase']??'edit';
     if (isset($spec['projection_gate']) && $action===$phase) {
         if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==0 ||
@@ -54,6 +90,7 @@ function fixtureTransportGate(string $action): void {
         $until=microtime(true)+14;
         while (!is_file($path.'.go') && microtime(true)<$until) usleep(20000);
         if (!is_file($path.'.go')) throw new RuntimeException('fixture_projection_gate_timeout');
+        file_put_contents($path.'.transport_done','done');
     }
     if ($action==='send' && isset($spec['projection_binding_fault'])) {
         $other=new mysqli('localhost','root','',$GLOBALS['dbName'],0,$GLOBALS['argv'][2]);
@@ -70,6 +107,10 @@ function fixtureTransportGate(string $action): void {
         $GLOBALS['events'][]=['bound_before_delete',$spec['projection_expect_bound']];
     }
 ''',1)
+
+# Markup retirement must obey the same transport ordering as edit/send.
+DRIVER=DRIVER.replace("if ($method==='editMessageReplyMarkup') {$GLOBALS['events'][]",
+    "if ($method==='editMessageReplyMarkup') {fixtureTransportGate('markup');$GLOBALS['events'][]",1)
 
 # Actual advertising route transport: record explicit destinations and
 # exact method/payload, including unknown or wrong-recipient ACK.
@@ -1165,6 +1206,71 @@ def main():
         assert prompt_state()[0]=='none' and any(e[0]=='send' for e in cancel['events']),cancel
         assert replay(date_action,old_event)['events']==[['bound_replay',None]]
         cases.append('bound_prompt_serialized_back_home_cancel_and_stale_publication')
+
+        # The newer /start initially sees idle and owns no lease. An older
+        # opener commits its generation and pauses at the real transport.
+        # Registration (or phone confirmation) now adopts that generation.
+        def race_late_adoption(label,actor,phone=False,**old_args):
+            old_event=next(events);new_event=next(events);mid=748
+            early=label+'_bootstrap';opening=label+'_old';late=label+'_new'
+            assert sql(f"SELECT step FROM users WHERE userid={actor}")=='none'
+            args=dict(text='/start')
+            if phone:
+                args=dict(text='',contact=dict(user_id=actor,phone_number='+980000000000'))
+            with ThreadPoolExecutor(3) as pool:
+                consumer=pool.submit(run,'shortcut',actor=actor,update_id=new_event,
+                    projection_bootstrap_gate=early,projection_wait=late,
+                    projection_assert_lease=True,projection_after=opening,**args)
+                try:
+                    wait_projection(early,'ready',consumer)
+                    if phone:
+                        # A customer admitted the phone gate, then became an
+                        # authorized operator before its fresh row read.
+                        sql(f"UPDATE users SET isAdmin=1 WHERE userid={actor}")
+                    opener=pool.submit(auto,actor=actor,callback=date_action,message_id=mid,
+                        update_id=old_event,projection_gate=opening,**old_args)
+                    wait_projection(opening,'ready',opener)
+                    assert sql(f"SELECT CONCAT(step,':',SUBSTRING_INDEX(temp,':',-1)) FROM users WHERE userid={actor}")==date_action+':748'
+                    (w/f'projection_{early}.go').touch()
+                    wait_projection(late,'waiting',consumer)
+                    assert not consumer.done()
+                    assert sql(f"SELECT step FROM users WHERE userid={actor}")==date_action
+                    other=9002 if actor==9001 else 9001
+                    independent=pool.submit(run,'shortcut',actor=other,text='/start')
+                    assert any(e[0]=='send' for e in independent.result(timeout=8)['events'])
+                    assert not opener.done() and not consumer.done()
+                finally:
+                    (w/f'projection_{early}.go').touch()
+                    (w/f'projection_{opening}.go').touch()
+                first=opener.result(timeout=15);second=consumer.result(timeout=15)
+            assert [e[0] for e in first['events']]==['edit'],first
+            assert first['events'][0][4]==mid,first
+            assert sql(f"SELECT CONCAT(step,':',COALESCE(temp,'NULL')) FROM users WHERE userid={actor}")=='none:NULL'
+            assert [e for e in second['events'] if e[0]=='markup']==[['markup',mid,'{"inline_keyboard":[]}']],second
+            assert [e[0] for e in second['events']]==(['send','markup','send'] if phone else ['markup','send']),second
+            assert not any(e[0] in ('edit','delete') for e in second['events']),second
+            assert any(e[0]=='send' and catalog_message('legacy_messages.operation_canceled') in e[1] for e in second['events']),second
+            return second
+
+        race_late_adoption('start_late',9001)
+        # An already-admitted active editor also passes through registration.
+        # The fixture rejects a second GET_LOCK on the same request/session.
+        auto(callback=date_action,message_id=749)
+        reentrant=run('shortcut',actor=9001,text='/start',projection_assert_lease=True)
+        assert [e[0] for e in reentrant['events']]==['markup','send'],reentrant
+        assert reentrant['events'][0][1]==749 and prompt_state()==('none','NULL'),reentrant
+        cases.append('bound_prompt_late_start_registration_and_reentrant_admission')
+
+        old_phone_gate=state.get('requirePhone')
+        state['requirePhone']='on';save_state()
+        sql("UPDATE users SET isAdmin=0,phone=NULL WHERE userid=9002")
+        phone=race_late_adoption('phone_late',9002,phone=True,edit_result=None)
+        assert phone['events'][0][1]==catalog_message('legacy_messages.phone_confirmed'),phone
+        assert sql("SELECT CONCAT(phone,':',isAdmin,':',first_start) FROM users WHERE userid=9002")=='+980000000000:1:sent'
+        if old_phone_gate is None:state.pop('requirePhone',None)
+        else:state['requirePhone']=old_phone_gate
+        save_state()
+        cases.append('bound_prompt_late_phone_refresh_after_role_change_unknown_edit')
 
         # Force a zero-row conditional binding after a real replacement ACK.
         missing=dict(ok=False,error_code=400,description='Bad Request: message to edit not found')
