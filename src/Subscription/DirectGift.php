@@ -10,6 +10,7 @@ require_once __DIR__.'/../Admin/Access.php';
  */
 require_once __DIR__.'/GiftBatch.php';
 require_once __DIR__.'/../Telegram/Conversation.php';
+require_once __DIR__.'/../Presentation/Text.php';
 
 function achbotDirectGiftInt($raw,int $min,int $max): ?int {
     if (!is_string($raw) || preg_match('/\A(?:0|[1-9][0-9]*)\z/D',$raw)!==1)
@@ -334,7 +335,7 @@ function achbotDirectGiftAdvance(mysqli $db,array $source,int $primary,
                 $source['update_id']<=$payload['last_update_id'] ||
                 $source['message_id']<=$payload['last_message_id'])
                 throw new RuntimeException('direct_gift_old_update');
-            $days=achbotDirectGiftInt($text,0,achbotServiceDaysMax());
+            $days=achbotDirectGiftInt(\AchBot\Presentation\Text\decimalDigits($text),0,achbotServiceDaysMax());
             if ($days===null) throw new InvalidArgumentException('direct_gift_days_invalid');
             $payload['last_update_id']=$source['update_id'];
             $payload['last_message_id']=$source['message_id'];
@@ -384,7 +385,7 @@ function achbotDirectGiftClaim(mysqli $db,array $source,int $primary,
         throw new RuntimeException('direct_gift_claim_step_invalid');
     $payload=achbotDirectGiftDecode($m[1]);
     $days=achbotDirectGiftInt($m[2],0,achbotServiceDaysMax());
-    $volume=achbotDirectGiftInt($text,0,2147483647);
+    $volume=achbotDirectGiftInt(\AchBot\Presentation\Text\decimalDigits($text),0,2147483647);
     if ($days===null || $volume===null || ($days===0 && $volume===0) ||
         ($volume>0 && $volume%1024!==0))
         throw new InvalidArgumentException('direct_gift_units_invalid');

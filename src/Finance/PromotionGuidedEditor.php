@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/../Presentation/Text.php';
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/PromotionEditor.php';
 
@@ -307,7 +308,7 @@ function achbotPromoGuideTypedLeaf(string $metric,string $op,int $v): array {
     };
 }
 function achbotPromoGuideDigits(string $value): string {
-    return strtr(trim($value),array_combine(preg_split('//u',"\u{06F0}\u{06F1}\u{06F2}\u{06F3}\u{06F4}\u{06F5}\u{06F6}\u{06F7}\u{06F8}\u{06F9}\u{0660}\u{0661}\u{0662}\u{0663}\u{0664}\u{0665}\u{0666}\u{0667}\u{0668}\u{0669}",-1,PREG_SPLIT_NO_EMPTY),str_split('01234567890123456789')));
+    return \AchBot\Presentation\Text\decimalDigits(trim($value));
 }
 /** Returns whether business content changed; no write is performed here.
  * Caller commits the typed draft and navigation through the original
@@ -443,7 +444,7 @@ function achbotPromoGuideAction(mysqli $db,array &$e,string $action,int $now): b
 function achbotPromoGuideInput(array &$e,string $text,int $now): bool {
     $d=&$e['draft'];$n=$e['guide']??null;
     if (!$n || $n['screen']!=='input') throw new DomainException('promotion_editor_stale');
-    $v=achbotPromoGuideDigits($text);$f=$n['field'];$choice=$n['choice'];$write=false;
+    $f=$n['field'];$choice=$n['choice'];$v=$choice==='search'?trim($text):achbotPromoGuideDigits($text);$write=false;
     if ($choice==='search') {
         if ($v==='' || !mb_check_encoding($v,'UTF-8')) throw new InvalidArgumentException('promotion_search');
         $n['query']=$v;$n['after']=0;$n['screen']=$n['return_screen'];$n['selected']=false;

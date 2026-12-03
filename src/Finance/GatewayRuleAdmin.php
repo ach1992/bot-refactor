@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__.'/../Presentation/Text.php';
 require_once __DIR__.'/../Admin/Access.php';
 /** AChBot Telegram administration for validated eligibility rules. */
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {
@@ -101,15 +102,14 @@ function achbotGatewayRuleStep(string $source): ?array {
             'fingerprint'=>$p[1]==='delete'?$p[5]:null];
 }
 function achbotGatewayRuleTextInteger(string $text,bool $days): ?int {
+    $text=\AchBot\Presentation\Text\decimalDigits($text);
     if (preg_match('/\A(?:0|[1-9][0-9]*)\z/D',$text)!==1) return null;
     $n=filter_var($text,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
     return $n!==false && achbotGatewayRuleInteger($n,$days)?$n:null;
 }
 /** Normalize only the admin's display formatting, not arbitrary JSON data. */
 function achbotGatewayAmountInput(string $value): ?int {
-    $value=strtr(trim($value),array_combine(
-        preg_split('//u','۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩',-1,PREG_SPLIT_NO_EMPTY),
-        str_split('01234567890123456789')));
+    $value=\AchBot\Presentation\Text\decimalDigits(trim($value));
     if (preg_match('/\A[0-9]{1,3}(?:[,٬][0-9]{3})+\z/uD',$value)===1)
         $value=str_replace([',','٬'],'',$value);
     return achbotGatewayAmountNumber($value);

@@ -77,11 +77,11 @@ function achbotBroadcastAcknowledgedMarkup($res,string $sent): ?string {
 function achbotBroadcastKnownMarkup(?string $saved): ?string {
     if ($saved===null) return null;
     try {
-        $m=json_decode($saved,true,32,JSON_THROW_ON_ERROR);
-        if (!is_array($m) || !is_array($m['inline_keyboard']??null) || !array_is_list($m['inline_keyboard'])) return null;
-        foreach ($m['inline_keyboard'] as $row) {
-            if (!is_array($row) || !array_is_list($row) || !$row) return null;
-            foreach ($row as $b) if (!is_array($b) || !is_string($b['text']??null)) return null;
+        $m=json_decode($saved,false,32,JSON_THROW_ON_ERROR);
+        if (!is_object($m) || !is_array($m->inline_keyboard??null)) return null;
+        foreach ($m->inline_keyboard as $row) {
+            if (!is_array($row) || !$row) return null;
+            foreach ($row as $b) if (!is_object($b) || !is_string($b->text??null)) return null;
         }
         return $saved;
     } catch (Throwable $e) {return null;}

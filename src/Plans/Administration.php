@@ -250,18 +250,19 @@ if(isset($update->message->text) && !isset($update->callback_query) &&
     $text != \achbotMessage('legacy_buttons.cancel') && achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'plans')){
     $planMetadataField=$planMetadataMatch[1];
     $planMetadataId=$planMetadataMatch[2];
-    if ($planMetadataField==='rial' && !is_numeric($text)) {
+    $planValue=$planMetadataField==='rial'?\AchBot\Presentation\Text\decimalDigits((string)$text):$text;
+    if ($planMetadataField==='rial' && !is_numeric($planValue)) {
         sendMessage(\achbotMessage('plans.administration.edit_custom_plan.message.923b819fc4'), null, 'HTML');
     } else {
         $closed=\AchBot\Telegram\Conversation\transitionEditor($connection,(int)$from_id,$userInfo,'none',null,
-            static function(mysqli $db) use($from_id,$admin,$planMetadataId,$planMetadataField,$text): void {
+            static function(mysqli $db) use($from_id,$admin,$planMetadataId,$planMetadataField,$planValue): void {
                 if (!achbotAdminCanLocked($db,(int)$from_id,(int)$admin,'plans') ||
                     !achbotProviderRow($db,'SELECT id FROM server_plans WHERE id=? FOR UPDATE','i',[(int)$planMetadataId]))
                     throw new DomainException('plan_editor_target_changed');
                 [$sql,$types,$value]=match($planMetadataField) {
-                    'name'=>['UPDATE server_plans SET title=? WHERE id=?','si',$text],
-                    'editdes'=>['UPDATE server_plans SET descr=? WHERE id=?','si',$text],
-                    'rial'=>['UPDATE server_plans SET price=? WHERE id=?','ii',(int)$text],
+                    'name'=>['UPDATE server_plans SET title=? WHERE id=?','si',$planValue],
+                    'editdes'=>['UPDATE server_plans SET descr=? WHERE id=?','si',$planValue],
+                    'rial'=>['UPDATE server_plans SET price=? WHERE id=?','ii',(int)$planValue],
                 };
                 $q=achbotProviderStatement($db,$sql,$types,[$value,(int)$planMetadataId]);$q->close();
             });

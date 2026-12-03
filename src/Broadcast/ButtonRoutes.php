@@ -78,6 +78,7 @@ function achbotBroadcastButtonHandle(mysqli $db,int $actor,int $primary,array $c
             $positions[]=[$row,$col];$buttons[]=$b;
         }
         $save=static function(?array $layout) use($db,$actor,$primary,$cached,$update,$id,$rev):void {
+            achbotBroadcastButtonDefinition($layout===null?null:achbotBroadcastSnapshotJson($layout));
             achbotAutomationTransition($db,$actor,$primary,$cached,$update,static fn(mysqli $db)=>
                 achbotBroadcastSaveButtonsLocked($db,$actor,$primary,$id,$rev,$layout));
         };

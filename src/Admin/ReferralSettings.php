@@ -3,6 +3,7 @@ declare(strict_types=1);
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/Access.php';
 require_once __DIR__.'/../Telegram/Conversation.php';
+require_once __DIR__.'/../Presentation/Text.php';
 require_once __DIR__.'/../Telegram/Presentation.php';
 require_once __DIR__.'/../Finance/ReferralReward.php';
 require_once __DIR__.'/../Panel/ProviderStorage.php';
@@ -134,7 +135,7 @@ function achbotReferralSettingsRoute(mysqli $db,int $actor,$update,array $cached
         if ($source->message_id<=$editor['source'] || !$generation ||
             !\AchBot\Telegram\Conversation\updateAfterOpening($generation,$updateId,$source->date??null)) return true;
         if ($editor['action']==='editInviteAmount') {
-            $raw=is_string($source->text??null)?trim($source->text):'';
+            $raw=is_string($source->text??null)?trim(\AchBot\Presentation\Text\decimalDigits($source->text)):'';
             // Normalize ordinary digit input, then use exactly the reader's
             // canonical representation and existing amount domain.
             $digits=ltrim($raw,'0');

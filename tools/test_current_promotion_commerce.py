@@ -1158,17 +1158,19 @@ def main():
         assert not buttons(auto(callback=none,unproven_button=True))
         r=auto(callback=none)
         assert definition()==[]
-        for kind,label in [('buy','خرید ویژه'),('subs','اشتراک ها'),('wallet','شارژ کیف پول'),('referral','دعوت دوستان'),('url','راهنما\nhttps://example.invalid/help?q=۱۲۳')]:
+        for kind,label in [('buy','خرید ویژه'),('subs','اشتراک ها'),('wallet','شارژ کیف پول'),('referral','دعوت دوستان'),('url','راهنما\nhttps://example.invalid/help?q=%DB%B1%DB%B2%DB%B3')]:
             r=auto(callback=cb(r,'broadcastCtaChoose_'))
             action=next(x for x in buttons(r) if x.startswith('broadcastCtaInput_') and x.endswith('_'+kind))
             auto(callback=action)
             if kind=='url':
                 old=definition()
-                auto(text='Bad\n javascript:alert(1)')
+                bad=auto(text='Bad\n javascript:alert(1)')
+                assert any('لینک' in str(e) for e in bad['events']),bad
                 assert definition()==old
                 auto(callback=action)
             r=auto(text=label)
             assert definition()[-1][0]['kind']==kind,(kind,r,definition())
+            if kind=='url': assert definition()[-1][0]['url']==label.split('\n',1)[1]
         old=definition()
         r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaItem_') and x.endswith('_1')))
         r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaMove_') and x.endswith('_up')))

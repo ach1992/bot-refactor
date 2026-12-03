@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/../Presentation/Text.php';
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/Automation.php';
 require_once __DIR__.'/Content.php';
@@ -170,7 +171,7 @@ function achbotAutomationTransition(mysqli $db,int $actor,int $primary,array $ca
         },$update)===null) throw new DomainException('automation_editor_stale');
 }
 function achbotAutomationInputValue(string $field,string $text): int {
-    $text=strtr(trim($text),array_combine(preg_split('//u',"\u{06F0}\u{06F1}\u{06F2}\u{06F3}\u{06F4}\u{06F5}\u{06F6}\u{06F7}\u{06F8}\u{06F9}\u{0660}\u{0661}\u{0662}\u{0663}\u{0664}\u{0665}\u{0666}\u{0667}\u{0668}\u{0669}",-1,PREG_SPLIT_NO_EMPTY),str_split('01234567890123456789')));
+    $text=\AchBot\Presentation\Text\decimalDigits(trim($text));
     if ($field==='date') {
         $d=DateTimeImmutable::createFromFormat('!Y-m-d H:i',$text,new DateTimeZone('Asia/Tehran'));
         if (!$d || $d->format('Y-m-d H:i')!==$text || $d->getTimestamp()<=0) throw new DomainException('automation_date');

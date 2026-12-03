@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/../Presentation/Text.php';
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/PromotionAdministration.php';
 require_once __DIR__.'/../../messages/loader.php';
@@ -199,9 +200,7 @@ function achbotPromotionEditorApply(array $draft,string $field,string $input,int
         return $draft;
     }
     // Normalize Unicode decimal digits, not the surrounding rule syntax.
-    $v=strtr($v,array_combine(
-        preg_split('//u',"\u{06F0}\u{06F1}\u{06F2}\u{06F3}\u{06F4}\u{06F5}\u{06F6}\u{06F7}\u{06F8}\u{06F9}\u{0660}\u{0661}\u{0662}\u{0663}\u{0664}\u{0665}\u{0666}\u{0667}\u{0668}\u{0669}",-1,PREG_SPLIT_NO_EMPTY),
-        str_split('01234567890123456789')));
+    $v=\AchBot\Presentation\Text\decimalDigits($v);
     if ($field==='definition') {$draft['definition']=achbotPromotionInputAudience($v,$now);return $draft;}
     $c=$draft['config'];
     switch ($field) {

@@ -407,7 +407,7 @@ def main():
                 r=run(mode,text=bad)
                 assert r['policy']==100 and value()=='100' and row()==s and not succeeded(r),r
             case('invalid_amount_cannot_enter_financial_policy')
-            for raw,expected in (('0',0),(' 00075 ',75),('2147483647',2147483647)):
+            for raw,expected in (('0',0),(' 00075 ',75),(' ۰۰۰۷۵ ',75),('٧٦',76),('2147483647',2147483647)):
                 if row()[0]=='none':start(mode)
                 r=run(mode,text=raw,cleanup_fail=(expected==75))
                 assert r['policy']==expected and value()==str(expected) and row()==['none',''] and len(saved(r))==1,r
@@ -675,8 +675,11 @@ def main():
                 ('messageAdvance','messageToSpeceficUser','1001','sendMessageToUser1001'),
                 ('buttonAdvance','addNewMainButton','Fixture','setMainButtonAnswerFixture'),
                 ('giftAdvance','giftServerDay2','3','giftServerVolume2_3'),
+                ('giftAdvance','giftServerDay2','۳','giftServerVolume2_3'),
                 ('bulkDays','createAccDate7','30','createAccVolume7_30'),
+                ('bulkDays','createAccDate7','٣٠','createAccVolume7_30'),
                 ('bulkVolume','createAccVolume7_30','2','createAccAmount7_30_2'),
+                ('bulkVolume','createAccVolume7_30','۲','createAccAmount7_30_2'),
                 ('wallet','increaseUserWallet','1001','increaseWalletUser1001'),
             ]
             for route,old_step,typed,expected in advances:
