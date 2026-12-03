@@ -1437,7 +1437,7 @@ if(preg_match('/^giftServerDay([1-9][0-9]*)$/D',$userInfo['step'], $match) && ($
             sendMessage(\achbotMessage('bot.bot.gift_volume_and_day.message.9ab673c836'), null, 'HTML');
             return;
         }else sendMessage(\achbotMessage('bot.bot.gift_volume_and_day.message.40747d2ee6'), null, 'HTML');
-    }else sendMessage(\achbotMessage('legacy_messages.send_only_number'), null, 'HTML');
+    }else sendMessage(\achbotMessage('legacy_messages.numeric_service_units'), null, 'HTML');
 }
 if(preg_match('/^giftServerVolume([1-9][0-9]*)_(0|[1-9][0-9]*)$/D',$userInfo['step'],$match) && ($from_id == $admin || $userInfo['isAdmin'] == true) && $text != \achbotMessage('legacy_buttons.cancel')){
     $giftInput=\AchBot\Presentation\Text\decimalDigits((string)$text);
@@ -1491,7 +1491,7 @@ if(preg_match('/^giftServerVolume([1-9][0-9]*)_(0|[1-9][0-9]*)$/D',$userInfo['st
                 }
             }
         }else sendMessage(\achbotMessage('bot.bot.gift_volume_and_day.message.40747d2ee6'), null, 'HTML');
-    }else sendMessage(\achbotMessage('legacy_messages.send_only_number'), null, 'HTML');
+    }else sendMessage(\achbotMessage('legacy_messages.numeric_service_units'), null, 'HTML');
 }
 else {
     require __DIR__ . '/src/Subscription/AccountDeletion.php';

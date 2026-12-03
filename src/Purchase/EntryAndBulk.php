@@ -132,7 +132,7 @@ if(isset($update->message->text) && !isset($update->callback_query) && preg_matc
 if(isset($update->message->text) && !isset($update->callback_query) && preg_match('/^createAccVolume(\d+)_(\d+)$/D',$userInfo['step'],$match) && $text != \achbotMessage('legacy_buttons.cancel') && ($from_id == $admin || $userInfo['isAdmin'] == true)){
     $volumeUnits=achbotWholeServiceUnits(\AchBot\Presentation\Text\decimalDigits((string)$text),achbotServiceVolumeMax(),true);
     if($volumeUnits===null){
-        sendMessage(\achbotMessage('legacy_messages.send_only_number'), null, 'HTML');
+        sendMessage(\achbotMessage('legacy_messages.numeric_service_units'), null, 'HTML');
         exit();
     }elseif($volumeUnits===0){
         sendMessage(\achbotMessage('purchase.entry_and_bulk.create_multiple_accounts.message.f30d6ad265'), null, 'HTML');
@@ -162,7 +162,7 @@ if (
     $countInput=is_string($text)?\AchBot\Presentation\Text\decimalDigits($text):'';
     if (preg_match('/^[1-9][0-9]*$/D',$countInput)!==1 ||
         filter_var($countInput,FILTER_VALIDATE_INT)===false) {
-        sendMessage(\achbotMessage('legacy_messages.send_only_number'), null, 'HTML');
+        sendMessage(\achbotMessage('legacy_messages.positive_account_quantity'), null, 'HTML');
         exit();
     }
     $count = (int)$countInput;

@@ -105,11 +105,13 @@ def extract(bot:bytes,cfg:bytes):
     start=cfg.index(b'function getGateWaysKeys(){')
     stop=cfg.index(b'\nfunction ',start+1)
     menu=b'<?php\n'+cfg[start:stop]
-    # Rebase ONLY the extracted helper import. Production always resolves
-    # ReceiptHelpers from the original config.php directory.
-    before=b"require_once __DIR__ . '/src/Finance/ReceiptHelpers.php';"
-    assert menu.count(before)==1
-    menu=menu.replace(before,b"require_once $GLOBALS['root'] . '/src/Finance/ReceiptHelpers.php';",1)
+    # Rebase only the real runtime dependencies of the extracted menu.
+    for before,dependency in [
+        (b"require_once __DIR__ . '/src/Finance/ReceiptHelpers.php';",b'/src/Finance/ReceiptHelpers.php'),
+        (b"require_once __DIR__.'/src/Finance/FollowupOutbox.php';",b'/src/Finance/FollowupOutbox.php'),
+    ]:
+        assert menu.count(before)==1
+        menu=menu.replace(before,b"require_once $GLOBALS['root'] . '"+dependency+b"';",1)
     if b'// Privileged PAYMENT_KEYS editor:' in bot:
         start=bot.index(b'// Privileged PAYMENT_KEYS editor:')
     else:

@@ -869,7 +869,7 @@ REQUIRED_SCENARIOS = {
         'boundary:rounded-zero',
         'boundary:zero-user-limit',
         'boundary:malformed-type',
-        "actual_sales_keyboard_net_completed_value_wallet_origin_and_original_windows",
+        "actual_sales_body_net_completed_value_wallet_origin_and_original_windows",
         "actual_payment_reports_preserve_incoming_receipts",
         "receipt_and_user_history_count_legacy_current_success_decline_once",
         "customer_inventory_and_wallet_stats_exclude_staff_not_early_customer_ids",

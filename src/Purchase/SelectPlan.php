@@ -47,7 +47,7 @@ if(($planSelectionCallback ||
             // decimal or a value which PHP will silently cast during INSERT.
             if (!is_string($text) || preg_match('/^0*[1-9][0-9]*$/D',$text)!==1 ||
                 filter_var(ltrim($text,'0'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>2147483647]])===false) {
-                sendMessage(\achbotMessage('legacy_messages.send_only_number'), null, 'HTML'); exit();
+                sendMessage(\achbotMessage('legacy_messages.positive_account_quantity'), null, 'HTML'); exit();
             }
             $accountCount=(int)$text;
         }         

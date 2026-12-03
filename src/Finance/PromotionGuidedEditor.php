@@ -173,6 +173,11 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
     if ($screen==='home') {
         $heading=match($d['mode']){'segment'=>achbotMessage('payment.promotions.groups'),'coupon'=>achbotMessage('payment.promotions.coupons'),'gift'=>achbotMessage('payment.promotions.wallet_gifts'),'topup'=>achbotMessage('payment.promotions.wallet_topups'),default=>achbotMessage('payment.promotions.campaigns')};
         $title='<b>'.htmlspecialchars($heading.' · '.($d['title']?:achbotMessage('payment.promotions.draft_untitled')),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8').'</b>'."\n".achbotMessage('payment.promotions.guide_draft_status')."\n\n".$title;
+        if ($d['mode']!=='segment' && $d['id']!==null) {
+            $current=achbotPromotionAdminRule($db,$d['id'],$d['mode']);
+            if ($current!==null) $title.="\n\n".achbotPromotionCurrentRuleQuota($current,time());
+            else $title.="\n\n".achbotMessage('payment.promotions.missing_target');
+        }
         foreach ($sections as $key=>[$label,$fs]) {
             $summary=[];
             foreach ($fs as $f) $summary[]=$fields[$f].': '.achbotPromotionEditorLabel(achbotPromoGuideValue($db,$d,$f),23);
@@ -267,7 +272,7 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
     } elseif ($screen==='input') {
         $title=achbotMessage($n['choice']==='exact'?'payment.promotions.guide_date_input':
             (in_array($n['choice'],['text','advanced'],true)?'payment.promotions.guide_text_input':'payment.promotions.guide_numeric_input'));
-        if ($n['choice']==='advanced' || ($n['choice']==='text' && $n['field']==='code')) $title=achbotPromotionEditorPrompt($n['field']);
+        if ($n['choice']==='advanced' || ($n['choice']==='text' && $n['field']==='code')) $title=achbotPromotionEditorPrompt($n['field'],$d['mode']);
         if ($n['choice']==='search') $title=achbotMessage('payment.promotions.search_prompt');
         elseif (in_array($d['mode'],['gift','topup'],true) && ($n['field']??null)==='money' &&
             in_array($n['choice'],['fixed','percent'],true))

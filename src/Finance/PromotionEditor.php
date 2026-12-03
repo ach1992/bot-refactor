@@ -138,7 +138,7 @@ function achbotPromotionEditorFields(string $mode,bool $newCoupon=false): array 
         'plans'=>achbotMessage('payment.promotions.plans'),'segments'=>achbotMessage('payment.promotions.segments'),
         'audience'=>achbotMessage('payment.promotions.audience')];
     if ($mode==='segment') return ['title'=>achbotMessage('payment.promotions.title'),'definition'=>achbotMessage('payment.promotions.audience')];
-    if (in_array($mode,['gift','topup'],true)) return ($mode==='gift' && $newCoupon?['code'=>achbotMessage('payment.promotions.guide_code')]:[])+
+    if (in_array($mode,['gift','topup'],true)) return ($mode==='gift' && $newCoupon?['code'=>achbotMessage('payment.promotions.guide_gift_code')]:[])+
         ['title'=>achbotMessage('payment.promotions.title'),'money'=>achbotMessage($mode==='gift'?'payment.promotions.wallet_gift_amount':'payment.promotions.wallet_bonus_amount'),
         'start'=>achbotMessage('payment.promotions.start'),'end'=>achbotMessage('payment.promotions.end'),
         'remaining'=>achbotMessage('payment.promotions.remaining'),'limit'=>achbotMessage('payment.promotions.limit'),
@@ -159,9 +159,9 @@ function achbotPromotionEditorFields(string $mode,bool $newCoupon=false): array 
         'priority'=>achbotMessage('payment.promotions.priority'),'remaining'=>achbotMessage('payment.promotions.remaining'),
         'limit'=>achbotMessage('payment.promotions.limit')]+$scope;
 }
-function achbotPromotionEditorPrompt(string $field): string {
+function achbotPromotionEditorPrompt(string $field,string $mode='coupon'): string {
     return match($field) {
-        'code'=>achbotMessage('payment.promotions.guide_code_input'),
+        'code'=>achbotMessage($mode==='gift'?'payment.promotions.guide_gift_code_input':'payment.promotions.guide_code_input'),
         'title'=>achbotMessage('payment.promotions.input_title'),
         'publictitle','publicdescription'=>achbotMessage('payment.promotions.input_public_text'),
         'start'=>achbotMessage('payment.promotions.input_start'),
@@ -260,6 +260,7 @@ function achbotPromotionEditorValue(array $d,string $field): string {
         'volume','days'=>isset($c[$field])?($c[$field]['kind']==='fixed'?'+'.$c[$field]['value']:
             '+'.$c[$field]['numerator'].'/'.$c[$field]['denominator'].' × base').
             (isset($c[$field]['cap'])?' / cap='.$c[$field]['cap']:''):achbotMessage('payment.promotions.guide_no_gift'),
+        'min'=>(int)$d['min']===0?achbotMessage('payment.promotions.guide_no_min'):(string)$d['min'],
         'cap'=>(int)$d['cap']===0?achbotMessage('payment.promotions.guide_no_cap'):(string)$d['cap'],
         'remaining','limit'=>$d[$field]===-1?$none:(string)$d[$field],
         default=>(string)($d[$field]??'')
@@ -296,10 +297,19 @@ function achbotPromotionStatusLabel(string $s): string {
         default=>throw new LogicException('promotion_status')
     };
 }
+/** Present operational state separately from the staged policy. A reopened
+ * draft may retain a proposed quota; usage must never be overwritten by
+ * rendering it or by the live read below. */
+function achbotPromotionCurrentRuleQuota(array $row,int $now): string {
+    $remaining=(int)$row['expire_count'];
+    return achbotMessageHtml('payment.promotions.current_rule_quota',[
+        'state'=>achbotPromotionStatusLabel(achbotPromotionAdminStatus($row,$now)),
+        'remaining'=>$remaining===-1?achbotMessage('payment.promotions.none'):number_format($remaining)]);
+}
 function achbotPromotionDraftSummary(mysqli $db,array $draft): string {
     require_once __DIR__.'/PromotionGuidedEditor.php';
     $lines=[];
-    if ($draft['mode']==='gift' && $draft['id']!==null) $lines[]=achbotMessage('payment.promotions.guide_code').': '.$draft['code'];
+    if ($draft['mode']==='gift' && $draft['id']!==null) $lines[]=achbotMessage('payment.promotions.guide_gift_code').': '.$draft['code'];
     foreach (achbotPromotionEditorFields($draft['mode'],in_array($draft['mode'],['coupon','gift'],true) && $draft['id']===null) as $field=>$label)
         $lines[]=$label.': '.achbotPromotionEditorLabel(in_array($field,['audience','definition'],true)?achbotPromoGuideTreeSummary($db,achbotPromoGuideRoot($draft,$field)):achbotPromoGuideValue($db,$draft,$field),120);
     return htmlspecialchars(implode("\n",$lines),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
