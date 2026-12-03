@@ -53,7 +53,9 @@ require_once __DIR__.'/src/Admin/Access.php';
 require_once __DIR__.'/src/Presentation/MainMenu.php';
 
 function bot($method, $datas = []) {
-    global $botToken,$connection;
+    global $botToken,$connection,$achbotCallbackAnswerFallback;
+    if ($achbotCallbackAnswerFallback instanceof \AchBot\Telegram\Messages\CallbackAnswerFallback)
+        $achbotCallbackAnswerFallback->observe($method,$datas);
     require_once __DIR__ . '/src/Telegram/Transport.php';
     $send=static fn()=>\AchBot\Telegram\Transport\request($botToken,__DIR__,$method,$datas);
     if (defined('ACHBOT_VERIFIED_WEBHOOK_ENTRYPOINT') && $connection instanceof mysqli &&
@@ -196,6 +198,19 @@ $from_id = $from_id ?? 0;
 $data = $data ?? '';
 require __DIR__ . '/src/Telegram/UpdateBindings.php';
 if((int)$from_id < 0 || (defined('ACHBOT_VERIFIED_WEBHOOK_ENTRYPOINT') && (int)$from_id <= 0)) exit();
+// Register only after authenticated ingress and real callback binding. A
+// shutdown hook also covers legacy return/exit routes without preempting
+// their explicit success/error alerts or changing their business actions.
+if (defined('ACHBOT_VERIFIED_WEBHOOK_ENTRYPOINT') && isset($update->callback_query)) {
+    require_once __DIR__.'/src/Telegram/Messages.php';
+    $achbotCallbackAnswerFallback = \AchBot\Telegram\Messages\CallbackAnswerFallback::forId($callbackId??null);
+    if ($achbotCallbackAnswerFallback !== null) {
+        register_shutdown_function(static function() use ($achbotCallbackAnswerFallback): void {
+            $achbotCallbackAnswerFallback->finish('bot',error_get_last());
+        });
+    }
+}
+
 $stmt = $connection->prepare("SELECT * FROM `users` WHERE `userid`=?");
 $stmt->bind_param("i", $from_id);
 $stmt->execute();

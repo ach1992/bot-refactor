@@ -176,6 +176,10 @@ def run_journey(base, actor, scenario, timeout):
                         response, kind = view, "new"
                         break
             if response is not None and api(base, "getWebhookInfo")["pending_update_count"] == 0:
+                if step.action == "click":
+                    callbacks = [c for c in transcript.get("callbacks", [])
+                                 if c.get("id") == result.get("callback_query_id")]
+                    require(len(callbacks) == 1, f"{scenario.stem}:{n}:callback_answer_not_once")
                 last = response
                 matched.append({"step": n, "update_id": result["update_id"],
                                 "message_id": last.message_id, "response": kind})

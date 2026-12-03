@@ -61,6 +61,43 @@ function answerCallbackQuery(callable $request, $callbackId, $text = "", $show_a
     ]);
 }
 
+/**
+ * Request-local acknowledgement for authenticated Telegram callbacks.
+ * Existing explicit answers (including alerts and uncertain attempts) own
+ * their result. An ordinary edit/send route needs an empty answer only if
+ * it finished without attempting one. This is never settlement evidence.
+ */
+final class CallbackAnswerFallback {
+    private bool $attempted = false;
+
+    private function __construct(private readonly string $id) {}
+
+    public static function forId(mixed $id): ?self {
+        return is_string($id) && $id !== '' ? new self($id) : null;
+    }
+
+    public function observe(mixed $method, mixed $payload): void {
+        if ($method === 'answerCallbackQuery' && is_array($payload) &&
+            ($payload['callback_query_id'] ?? null) === $this->id)
+            $this->attempted = true;
+    }
+
+    public function finish(callable $request, ?array $lastError = null): void {
+        if ($this->attempted || in_array($lastError['type'] ?? null,
+            [E_ERROR,E_PARSE,E_CORE_ERROR,E_COMPILE_ERROR,E_USER_ERROR,E_RECOVERABLE_ERROR],true))
+            return;
+        // An ambiguous response cannot justify a repeated answer.
+        $this->attempted = true;
+        try {
+            $result = answerCallbackQuery($request,$this->id);
+            if (\AchBot\Telegram\Response\deliveryOutcome($result)['result'] !== 'acknowledged')
+                error_log('achbot_callback_answer_unconfirmed');
+        } catch (\Throwable $ignored) {
+            error_log('achbot_callback_answer_unconfirmed');
+        }
+    }
+}
+
 function editKeys(callable $request, $from_id, $message_id, $keys = null, $msgId = null, $ci = null){
     $ci = $ci??$from_id;
     $msgId = $msgId??$message_id;
