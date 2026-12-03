@@ -356,15 +356,33 @@ verified principal, awarded and pending reward, and unique recipients.
 
 ## Upgrade and validation
 
-The consolidated fresh schema is canonical. Existing v0.12.7 instances
-require the separately approved schema transition printed by
-`python3 tools/promotion_252_schema_plan.py`. It does not connect to or
-modify any database. The transition changes the redemption primary key
-to a surrogate identity while preserving the original service uniqueness
-and foreign keys; new nullable source links and checks extend the journal.
-Follow [storage hygiene](CURRENT-STORAGE-HYGIENE.md)
-and exact installed readiness/backup/restore proof. Do not install this
-candidate or execute DDL without explicit Owner authorization.
+The consolidated fresh schema is canonical. For existing installations,
+generate a review-only additive plan from the exact target release checkout,
+using the actual installed schema and not just the reported release label:
+
+| Verified installed schema | Generate review-only SQL |
+| --- | --- |
+| v0.12.7 (37 tables) | `python3 tools/promotion_252_schema_plan.py` |
+| v0.13.0, v0.13.1 or v0.13.2 (45 tables, identical schema Git blob `84950802b91f22e805b0f477deeced587e0b5233`) | `python3 tools/promotion_252_schema_plan.py --from-qa-broadcast` |
+| Already upgraded to the exact current canonical schema | No schema transition; verify actual structure and data. |
+
+The broadcast-only option name refers to its original verified QA baseline;
+the same schema is present in the three listed published tags. It adds
+six columns and updates/adds the two recipient constraints, preserving
+original rows. The full v0.12.7 transition also extends the original
+redemption journal with a surrogate key while preserving service uniqueness
+and foreign keys. The generator prints SQL without connecting to a database.
+Do not replay a full or partial plan against an already-upgraded instance.
+For any other or partially applied baseline, reconcile actual metadata
+before selecting a transition; do not guess or apply fresh-install SQL.
+
+Follow [storage hygiene](CURRENT-STORAGE-HYGIENE.md) and exact installed
+readiness, verified backup and actual isolated restore/rehearsal proof.
+Coordinate the authorized runtime cutover and schema transition with
+instance-specific webhook/Cron fencing and rollback or forward recovery.
+Publication does not authorize deployment or DDL. Preserve existing
+financial and Native evidence, private configuration and historical
+packets; do not transfer synthetic QA fixtures to production.
 The disposable PHP/MariaDB/loopback-provider suites test the original
 command path, policy and delivery; [CI](CI-VALIDATION.md) and independent
 review remain mandatory before integration.
