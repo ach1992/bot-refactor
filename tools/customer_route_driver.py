@@ -163,6 +163,9 @@ case 'delete_main':
 case 'cancel_idle':
     eval(fixtureSection("// Final ordinary-editor cancellation", "\n?>"));
     break;
+case 'user_access':
+    eval(fixtureSection('// Channel-exemption settings are admin-only', 'if (achbotHandleChannelExemption('));
+    break;
 case 'exemption':
     eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php','achbotHandleChannelExemption')));
     achbotHandleChannelExemption($data,$text,$userInfo);

@@ -223,7 +223,7 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
             'start'=>['now'=>achbotMessage('payment.promotions.guide_now'),'exact'=>achbotMessage('payment.promotions.guide_exact_date')],
             'end'=>['exact'=>achbotMessage('payment.promotions.guide_exact_date'),'hours'=>achbotMessage('payment.promotions.guide_hours'),'days'=>achbotMessage('payment.promotions.guide_duration_days'),'unlimited'=>achbotMessage('payment.promotions.guide_no_expiry')],
             'remaining','limit'=>['number'=>achbotMessage('payment.promotions.guide_number'),'unlimited'=>achbotMessage('payment.promotions.none')],
-            'min','cap'=>['number'=>achbotMessage('payment.promotions.guide_number'),'zero'=>achbotMessage('payment.promotions.guide_no_cap')],
+            'min','cap'=>['number'=>achbotMessage('payment.promotions.guide_number'),'zero'=>achbotMessage($f==='min'?'payment.promotions.guide_no_min':'payment.promotions.guide_no_cap')],
             'publictitle','publicdescription'=>['text'=>achbotMessage('payment.promotions.edit'),'clear'=>achbotMessage('payment.promotions.guide_clear')],
             default=>throw new LogicException('promotion_field')
         };

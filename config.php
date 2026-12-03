@@ -333,7 +333,7 @@ function getAdminKeys(){
         [['agent_list','agentsList'],['pin_manage_all','pinManageAll']],
         [['admins_list','adminsList']],
         [['__review','attentionInbox']],
-        [['gateway_rules_settings','gr|l']],
+        [['gateway_rules_settings','userAccess']],
         [['gateways_settings','gateWays_Channels'],['bot_settings','botSettings']],
     ];
     $keyboard=[];
@@ -344,7 +344,7 @@ function getAdminKeys(){
             if (!achbotAdminLevelCan($level,$capability)) continue;
             $line[]=['text'=>$key==='__review'?achbotMessage('automatic_gateway_review.menu'):
                 ($key==='gateway_rules_settings'
-                    ? achbotMessage('admin_settings.config.get_gate_ways_keys.button.2110b39744')
+                    ? achbotMessage('admin_settings.user_access.menu')
                     : \achbotMessage('legacy_buttons.'.$key)),
                 'callback_data'=>$callback];
         }
@@ -1118,9 +1118,6 @@ function getGateWaysKeys(){
             ['text'=>\achbotMessage('admin_settings.config.get_gate_ways_keys.button.ea01411739'),'callback_data'=>'wizwizch']
 		],
         ...$destinationRows,
-		[
-			['text'=>\achbotMessage('admin_settings.config.get_gate_ways_keys.button.16aec30ea0'),'callback_data'=>"addExemptUser"]
-		],
         [['text'=>\achbotMessage('admin_settings.config.get_gate_ways_keys.button.fff77fef22'),
           'callback_data'=>'paymentPolicySettings']],
 			[['text'=>\achbotMessage('legacy_buttons.back_button'),'callback_data'=>"managePanel"]]
@@ -2014,7 +2011,8 @@ function getOrderCountInRange($connection, $userId, $fromDate) {
  */
 function achbotHandleChannelExemption($data, $text, $cached): bool {
     global $connection, $admin, $from_id, $chat_id, $message_id, $update, $removeKeyboard, $cancelKey;
-    $start=($data==='addExemptUser');
+    $start=in_array($data,['addExemptUser','removeExemptUser'],true);
+    $remove=$data==='removeExemptUser';
     $step=is_array($cached)?(string)($cached['step']??''):'';
     $continuing=str_starts_with($step,'achbotExempt:');
     if (!$start && !$continuing) return false;
@@ -2034,7 +2032,7 @@ function achbotHandleChannelExemption($data, $text, $cached): bool {
             require_once __DIR__.'/src/Subscription/DirectGift.php';
             $source=achbotDirectGiftWebhook(
                 $update,$actor,(int)$chat_id,(int)$message_id,
-                'addExemptUser','callback');
+                $data,'callback');
             $targetId=null;
         } else {
             if (!$cancel && (!is_string($text) ||
@@ -2047,10 +2045,11 @@ function achbotHandleChannelExemption($data, $text, $cached): bool {
             require_once __DIR__.'/src/Subscription/GiftBatch.php';
             $source=achbotGiftTelegramSource(
                 $update,$actor,(int)$chat_id,(int)$message_id,$text);
-            if (preg_match('/\AachbotExempt:([1-9][0-9]*):([1-9][0-9]*):[a-f0-9]{32}\z/D',$step,$m)!==1 ||
+            if (preg_match('/\AachbotExempt:([1-9][0-9]*):([1-9][0-9]*):[a-f0-9]{32}(?::(remove))?\z/D',$step,$m)!==1 ||
                 $source['update_id']<=(int)$m[1] ||
                 $source['message_id']<=(int)$m[2])
                 throw new RuntimeException('exempt_message_stale');
+            $remove=($m[3]??'')==='remove';
         }
         $actorPk=(int)($cached['id']??0);
         if ($actorPk<=0 || (int)($cached['userid']??0)!==$actor)
@@ -2095,7 +2094,7 @@ function achbotHandleChannelExemption($data, $text, $cached): bool {
         $current=$ok?$stmt->get_result()->fetch_assoc():null;
         $stmt->close();
         if (!$ok || !$current || (int)$current['userid']!==$actor ||
-            (!$cancel && ($actor!==(int)$admin && (int)$current['isAdmin']!==1)))
+            (!$cancel && !achbotAdminCanLocked($connection,$actor,(int)$admin,'gateway_rules')))
             throw new RuntimeException('exempt_admin_revoked');
         // Reject duplicated userids even when they were introduced between
         // pretransaction discovery and acquisition of the owner PK lock.
@@ -2144,7 +2143,7 @@ function achbotHandleChannelExemption($data, $text, $cached): bool {
         }
         $already=false;
         $newStep=$start?
-            'achbotExempt:'.$source['update_id'].':'.$source['message_id'].':'.bin2hex(random_bytes(16)):
+            'achbotExempt:'.$source['update_id'].':'.$source['message_id'].':'.bin2hex(random_bytes(16)).($remove?':remove':''):
             'none';
         if (!$start && !$cancel) {
             // Load the nonunique global policy only AFTER the owner PK lock.
@@ -2169,10 +2168,11 @@ function achbotHandleChannelExemption($data, $text, $cached): bool {
                     throw new RuntimeException('exempt_policy_member_invalid');
                 if ((int)$member===$targetId) $already=true;
             }
-            if (!$already) {
-                // Preserve existing string-format userids for compatibility
-                // with bot.php in_array and the historical JSON policy.
-                $members[]=(string)$targetId;
+            if ($remove?$already:!$already) {
+                // Preserve exact existing IDs. Revocation only removes the
+                // explicitly selected user, including duplicate old entries.
+                if ($remove) $members=array_values(array_filter($members,static fn($member)=>(int)$member!==$targetId));
+                else $members[]=(string)$targetId;
                 $newValue=json_encode($members,JSON_THROW_ON_ERROR);
                 if ($records) {
                     $rid=(int)$records[0]['id'];
@@ -2228,10 +2228,12 @@ function achbotHandleChannelExemption($data, $text, $cached): bool {
         return true;
     }
     if ($start) {
-        sendMessage(\achbotMessage('admin_settings.config.handle_channel_exemption.message.f4395ba7cb'),$cancelKey, 'HTML');
+        sendMessage(achbotMessage($remove?'admin_settings.user_access.remove_prompt':'admin_settings.config.handle_channel_exemption.message.f4395ba7cb'),$cancelKey, 'HTML');
     } elseif ($cancel) {
         \AchBot\Telegram\Conversation\removeReplyKeyboard(achbotMessage('legacy_messages.operation_canceled'),(int)$from_id);
         sendMessage(achbotCurrentMessage('start_message'),getMainKeys(),'HTML');
+    } elseif ($remove) {
+        sendMessage(achbotMessage($already?'admin_settings.user_access.removed':'admin_settings.user_access.not_exempt',['targetId'=>$targetId]),$removeKeyboard,'HTML');
     } elseif ($already) {
         sendMessage(\achbotMessage('admin_settings.config.handle_channel_exemption.message.cca4b2908c'),$removeKeyboard,"HTML");
     } else {

@@ -50,6 +50,50 @@ if (!$ordinaryAdminHome) {
 // Source-authenticated and IP-checked before any administrative moderation.
 if (handleToggleCallbacks($data??null,$chat_id??null,$message_id??null)) return;
 // Channel-exemption settings are admin-only and cannot execute before check().
+if (is_string($data??null) && ($data==='userAccess' || preg_match('/\AchannelExemptList_([0-9]+)\z/D',$data,$exemptPage))) {
+    $actor=(int)$from_id;
+    if (!achbotAdminCanFor($connection,$actor,(int)$admin,'gateway_rules') ||
+        !\AchBot\Telegram\Conversation\verifiedCallback($update,$actor,(int)$message_id)) return;
+    if ($data==='userAccess') {
+        $keys=[[['text'=>achbotMessage('admin_settings.config.get_gate_ways_keys.button.2110b39744'),'callback_data'=>'gr|l']],
+            [['text'=>achbotMessage('admin_settings.user_access.channel'),'callback_data'=>'channelExemptList_0']],
+            [['text'=>achbotMessage('legacy_buttons.back_button'),'callback_data'=>'managePanel']]];
+        $body=achbotMessage('admin_settings.user_access.menu');
+    } else {
+        try {
+            $q=achbotProviderStatement($connection,"SELECT value FROM setting WHERE type='EXEMPTED_USERS' LIMIT 2",'',[]);
+            $rows=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
+            if (count($rows)>1) throw new RuntimeException('exemption_ambiguous');
+            $members=$rows?json_decode($rows[0]['value'],true,512,JSON_THROW_ON_ERROR):[];
+            if (!is_array($members) || !array_is_list($members)) throw new RuntimeException('exemption_invalid');
+            $ids=[];
+            foreach ($members as $member) {
+                if ((!is_int($member) && !is_string($member)) ||
+                    ($id=filter_var($member,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]))===false)
+                    throw new RuntimeException('exemption_member_invalid');
+                $ids[$id]=$id;
+            }
+            $ids=array_values($ids);sort($ids,SORT_NUMERIC);
+            $page=min((int)$exemptPage[1],max(0,intdiv(count($ids)-1,20)));
+            $slice=array_slice($ids,$page*20,20);
+            $body=achbotMessage('admin_settings.user_access.list',['count'=>count($ids)]);
+            foreach ($slice as $id) $body.="\n<code>".$id."</code>";
+            if (!$slice) $body.="\n".achbotMessage('admin_settings.user_access.empty');
+            $keys=[[['text'=>achbotMessage('admin_settings.user_access.add'),'callback_data'=>'addExemptUser'],
+                ['text'=>achbotMessage('admin_settings.user_access.remove'),'callback_data'=>'removeExemptUser']]];
+            $nav=[];
+            if ($page>0) $nav[]=['text'=>achbotMessage('purchase.catalogue.previous_page'),'callback_data'=>'channelExemptList_'.($page-1)];
+            if (($page+1)*20<count($ids)) $nav[]=['text'=>achbotMessage('purchase.catalogue.next_page'),'callback_data'=>'channelExemptList_'.($page+1)];
+            if ($nav) $keys[]=$nav;
+        } catch (Throwable $error) {
+            error_log('achbot_exemption_list_unavailable class='.get_class($error));
+            $body=achbotMessage('admin_settings.user_access.unavailable');$keys=[];
+        }
+        $keys[]=[['text'=>achbotMessage('legacy_buttons.back_button'),'callback_data'=>'userAccess']];
+    }
+    \AchBot\Telegram\Conversation\replaceTransient($actor,(int)$message_id,$body,json_encode(['inline_keyboard'=>$keys],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
+    return;
+}
 if (achbotHandleChannelExemption($data??null,$text??null,$userInfo??null)) return;
 
 /*
@@ -1295,6 +1339,10 @@ if (is_string($userInfo['step']??null) &&
         catch (Throwable $ignored) {}
         return;
     } catch (Throwable $e) {
+        if (str_starts_with($directStep,'achbotDirectGiftRemark:') && $e->getMessage()==='direct_gift_order_missing') {
+            sendMessage(achbotMessage('admin_settings.direct_gift_order_missing'),null,'HTML');
+            return;
+        }
         if ($e->getMessage()==='direct_gift_duplicate_source_conflict')
             error_log('direct_gift_source_provenance_conflict update_id='.(int)$directSource['update_id']);
         else error_log('direct_gift_claim_or_step_unconfirmed');
