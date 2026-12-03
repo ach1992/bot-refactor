@@ -100,6 +100,7 @@ function achbotPromotionDetailView(mysqli $db,string $mode,int $id): array {
             ?achbotMessageHtml('payment.promotions.wallet_status',['kind'=>achbotMessage($mode==='gift'?'payment.promotions.wallet_gifts':'payment.promotions.wallet_topups'),
                 'name'=>$r['title'],'state'=>achbotPromotionStatusLabel($status)])
             :achbotMessageHtml('payment.promotions.status',['name'=>$r['title'],'state'=>achbotPromotionStatusLabel($status)]);
+        if (in_array($status,['ended','archived'],true)) $body.="\n".achbotPromotionCurrentRuleQuota($r,$now);
         if (!in_array($status,['ended','archived'],true)) {
             try {
                 $draft=achbotPromotionAdminDraft($r,$mode,$now);
@@ -109,7 +110,7 @@ function achbotPromotionDetailView(mysqli $db,string $mode,int $id): array {
                 if ($preview && !(int)$r['is_active'])
                     $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.enable'),'promoState_enable_'.$id.'_'.$preview['token'])];
             } catch (DomainException|InvalidArgumentException|JsonException $e) {
-                $body.="\n".achbotMessage('payment.promotions.invalid');
+                $body.="\n".achbotPromotionCurrentRuleQuota($r,$now)."\n".achbotMessage('payment.promotions.invalid');
             }
             $token=substr(achbotPromotionRuleRevision($r),0,24);
             $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.edit'),'promoEdit_'.$mode.'_'.$id)];
@@ -539,7 +540,7 @@ try {
         if (!isset(achbotPromotionEditorFields($draft['mode'],in_array($draft['mode'],['coupon','gift'],true) && $draft['id']===null)[$field])) throw new DomainException('promotion_editor_stale');
         $promoEditor['field']=$field;$promoEditor['token']=bin2hex(random_bytes(8));
         if (!achbotPromotionBusinessTransition($userInfo,$promoEditor,false)) throw new DomainException('promotion_editor_stale');
-        $prompt=achbotPromotionEditorPrompt($field)."\n\n".achbotMessageHtml('payment.promotions.current_value',[
+        $prompt=achbotPromotionEditorPrompt($field,$draft['mode'])."\n\n".achbotMessageHtml('payment.promotions.current_value',[
             'value'=>achbotPromotionEditorLabel(achbotPromotionEditorValue($draft,$field),600)]);
         if (in_array($field,['servers','plans','categories','segments'],true)) {
             $table=['servers'=>'server_info','plans'=>'server_plans','categories'=>'server_categories','segments'=>'customer_segments'][$field];

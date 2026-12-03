@@ -40,10 +40,6 @@ check(achbotCurrentMessage('user_welcome_message')==='<i>'.$escape($actor).'</i>
 check(achbotCurrentMessage('reached_main_menu')==='<code>menu</code>', 'main_menu_override');
 check(achbotInstanceMessage($state,'purchase_note',$actor)==='<b>note '.$escape($actor).'</b>',
       'purchase_note_override');
-foreach(['buy_subscription_detail','buy_much_subscription_detail'] as $key) {
-    check(achbotCurrentMessage($key)===achbotMessage('legacy_messages.'.$key),
-        'separate_checkout_copy_'.$key);
-}
 foreach(['banned','join_channel_message','send_config_uuid','agency_request_declined','new_member_joined'] as $key){
     $html=in_array($key,['banned','join_channel_message','send_config_uuid'],true);
     $original=achbotMessage('legacy_messages.'.$key);
@@ -57,9 +53,12 @@ check(achbotInstanceStored(['start_message'=>'<b>legacy</b>'],'start_message')==
       'legacy_plain_is_escaped');
 $cleared=['start_message'=>'obsolete','instanceMessages'=>['start_message'=>null]];
 check(achbotInstanceMessage($cleared,'start_message',$actor)===
-    achbotMessageHtml('instance_content.unconfigured',['userId'=>$actor]),'explicit_clear_not_resurrected');
+    achbotMessage('instance_content.default_start'),'explicit_clear_not_resurrected');
 check(achbotInstanceMessage([],'start_message',$actor)===
-    achbotMessageHtml('instance_content.unconfigured',['userId'=>$actor]),'unconfigured_fallback');
+    achbotMessage('instance_content.default_start'),'unconfigured_fallback');
+check(achbotInstanceMessage([],'purchase_note',$actor)==='', 'unset_purchase_note_omitted');
+check(achbotInstanceMessage([],'user_welcome_message',$actor)===achbotMessage('instance_content.default_welcome'),'unset_welcome');
+check(achbotInstanceMessage([],'reached_main_menu',$actor)===achbotMessage('instance_content.default_return'),'unset_return');
 try {achbotCurrentMessage('unexpected_context_key');}
 catch(OutOfBoundsException $expected) {
     $checks[]='unknown_key_rejected';

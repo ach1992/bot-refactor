@@ -104,11 +104,11 @@ function achbotAutomationStageEditLocked(mysqli $db,int $actor,int $primary,int 
     $job=achbotProviderRow($db,'SELECT * FROM send_list WHERE id=? AND state=5 FOR UPDATE','i',[(int)$rule['template_job_id']]);
     if (!$job) throw new DomainException('automation_template_unavailable');
     achbotBroadcastQuery($db,"INSERT INTO send_list(type,title,text,text_html,file_id,chat_id,message_id,target_group,
-        audience_snapshot,delivery_purpose,tracking_seconds,attribution_seconds,automation_draft_config,draft_revision,edit_automation_id,state)
-        VALUES (?,?,?,?,?,?,?,?,?,'marketing',?,?,?,?,?,0)",[
+        audience_snapshot,delivery_purpose,tracking_seconds,attribution_seconds,automation_draft_config,draft_revision,edit_automation_id,button_definition,copy_origin,state)
+        VALUES (?,?,?,?,?,?,?,?,?,'marketing',?,?,?,?,?,?,?,0)",[
         $job['type'],$job['title'],$job['text'],$job['text_html'],$job['file_id'],$job['chat_id'],$job['message_id'],
         $job['target_group'],$job['audience_snapshot'],$job['tracking_seconds'],$job['attribution_seconds'],
-        achbotBroadcastSnapshotJson(achbotAutomationRuleConfig($rule)),bin2hex(random_bytes(16)),$id]);
+        achbotBroadcastSnapshotJson(achbotAutomationRuleConfig($rule)),bin2hex(random_bytes(16)),$id,$job['button_definition'],$job['copy_origin']]);
     $draft=(int)$db->insert_id;
     if ($draft<=0 || $db->affected_rows!==1 || $db->warning_count!==0) throw new RuntimeException('automation_edit_insert');
     return $draft;
@@ -147,11 +147,11 @@ function achbotAutomationApplyEditLocked(mysqli $db,int $actor,array $facts,int 
         achbotBroadcastConfirmToken($job,$facts['snapshot'],$actor),$facts['owner'],$config
     ])),0,24);
     achbotBroadcastQuery($db,'UPDATE send_list SET type=?,title=?,text=?,text_html=?,file_id=?,chat_id=?,message_id=?,
-        target_group=?,audience_snapshot=?,tracking_seconds=?,attribution_seconds=?,automation_draft_config=?,draft_revision=?
+        target_group=?,audience_snapshot=?,tracking_seconds=?,attribution_seconds=?,automation_draft_config=?,draft_revision=?,button_definition=?,copy_origin=?
         WHERE id=? AND state=5',[
         $job['type'],$job['title'],$job['text'],$job['text_html'],$job['file_id'],$job['chat_id'],$job['message_id'],
         $job['target_group'],$job['audience_snapshot'],$job['tracking_seconds'],$job['attribution_seconds'],
-        $job['automation_draft_config'],$job['draft_revision'],$templateId]);
+        $job['automation_draft_config'],$job['draft_revision'],$job['button_definition'],$job['copy_origin'],$templateId]);
     if ($db->warning_count!==0) throw new RuntimeException('automation_edit_template');
     achbotBroadcastQuery($db,'UPDATE broadcast_automations SET actor=?,actor_row_id=?,revision=?,approval_token=?,mode=?,
         start_at=?,period_seconds=?,grace_seconds=?,cooldown_seconds=?,next_due=?,state=?,reason=NULL,updated_at=UTC_TIMESTAMP(6)
@@ -235,10 +235,10 @@ function achbotAutomationOccurrenceLocked(mysqli $db,array $rule,array $job,int 
             return null;
     }
     achbotBroadcastQuery($db,"INSERT INTO send_list(type,title,text,text_html,chat_id,message_id,file_id,state,target_group,
-        audience_snapshot,audience_frozen_at,confirmed_by,delivery_purpose,automation_id,occurrence_at,automation_actor_row_id,tracking_seconds,attribution_seconds)
-        VALUES (?,?,?,?,?,?,?,1,?,?,UTC_TIMESTAMP(6),?,'marketing',?,?,?,?,?)",[
+        audience_snapshot,audience_frozen_at,confirmed_by,delivery_purpose,automation_id,occurrence_at,automation_actor_row_id,tracking_seconds,attribution_seconds,button_definition,copy_origin)
+        VALUES (?,?,?,?,?,?,?,1,?,?,UTC_TIMESTAMP(6),?,'marketing',?,?,?,?,?,?,?)",[
         $job['type'],$job['title'],$job['text'],$job['text_html'],$job['chat_id'],$job['message_id'],$job['file_id'],
-        $job['target_group'],$job['audience_snapshot'],(int)$rule['actor'],$id,$slot,(int)$rule['actor_row_id'],$job['tracking_seconds'],$job['attribution_seconds']]);
+        $job['target_group'],$job['audience_snapshot'],(int)$rule['actor'],$id,$slot,(int)$rule['actor_row_id'],$job['tracking_seconds'],$job['attribution_seconds'],$job['button_definition'],$job['copy_origin']]);
     $dispatch=(int)$db->insert_id;
     if ($dispatch<=0 || $db->affected_rows!==1 || $db->warning_count!==0) throw new RuntimeException('automation_occurrence_insert');
     $n=achbotBroadcastFreezeRecipientsLocked($db,$dispatch,$snapshot,'marketing',$now,$condition?$id:null,$cooldown);

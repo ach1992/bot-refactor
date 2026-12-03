@@ -314,6 +314,171 @@ requireSame('<tg-emoji emoji-id="123456789">🔥</tg-emoji>',inputHtml('🔥',[
 requireSame(str_repeat('&lt;',4096),inputHtml(str_repeat('<',4096)),'no arbitrary template limit in shared renderer');
 requireSame('',inputHtml(''),'empty media caption');
 requireSame('&lt;b&gt;raw&lt;/b&gt; _ * &#039;',incomingHtml("<b>raw</b> _ * '"),'free text is not markup');
+
+// Rich Messages share the actual transport and explicit recipient/target
+// helpers. Ordinary messages keep their legacy payload and fallback rules.
+$rich=['html'=>'<table><tr><td>✅ &lt;آمار&gt;</td></tr></table>','is_rtl'=>true];
+$richKeys=['inline_keyboard'=>[[['text'=>'✅ تأیید','callback_data'=>'confirm']]]];
+$nativeWire=[];
+$nativeRequest=static function($method,$data)use(&$nativeWire,$ok){
+    $nativeWire[]=[$method,\AchBot\Telegram\Transport\richWirePayload($data)];
+    return $ok;
+};
+requireSame($ok,\AchBot\Telegram\Messages\sendRichMessage($nativeRequest,1001,$rich,$richKeys,1002,
+    ['reply_parameters'=>['message_id'=>88],'chat_id'=>9999]),'rich send returns original ACK');
+[$method,$payload]=$nativeWire[0];
+requireSame('sendRichMessage',$method,'native method');
+requireSame(1002,$payload['chat_id'],'explicit recipient cannot be overridden');
+requireSame($rich,json_decode($payload['rich_message'],true),'native rich JSON preserves table and RTL');
+requireSame($richKeys,json_decode($payload['reply_markup'],true),'native keyboard');
+requireSame(['message_id'=>88],json_decode($payload['reply_parameters'],true),'native reply parameters');
+parse_str(http_build_query($payload,'','&'),$form);
+requireSame($rich,json_decode($form['rich_message'],true),'form contains one JSON parameter');
+requireSame(false,array_key_exists('text',$payload)||array_key_exists('parse_mode',$payload),'not ordinary text');
+$markdown=['markdown'=>'## Summary','is_rtl'=>false];
+requireSame($ok,\AchBot\Telegram\Messages\editRichMessage($nativeRequest,1001,77,$markdown,$richKeys,1002,
+    ['message_id'=>999]),'rich edit returns original ACK');
+[$method,$payload]=$nativeWire[1];
+requireSame('editMessageText',$method,'native rich edit method');
+requireSame(77,$payload['message_id'],'exact edit target');
+requireSame(1002,$payload['chat_id'],'exact edit recipient');
+requireSame($markdown,json_decode($payload['rich_message'],true),'markdown survives unchanged');
+$blocks=['blocks'=>[['type'=>'divider']]];
+$draft=\AchBot\Telegram\Transport\richWirePayload(['chat_id'=>1002,'draft_id'=>1,'rich_message'=>$blocks]);
+requireSame($blocks,json_decode($draft['rich_message'],true),'explicit blocks and draft');
+$encoded=json_encode($rich,JSON_THROW_ON_ERROR);
+requireSame($encoded,\AchBot\Telegram\Transport\richWirePayload(['rich_message'=>$encoded])['rich_message'],'already serialized JSON unchanged');
+foreach ([[],['html'=>'a','markdown'=>'b']] as $invalid) {
+    $rejected=false;
+    try {\AchBot\Telegram\Transport\richWirePayload(['rich_message'=>$invalid]);}
+    catch (InvalidArgumentException $e) {$rejected=$e->getMessage()==='telegram_rich_content_requires_one_format';}
+    requireSame(true,$rejected,'native exclusive format contract');
+}
+if (class_exists(CURLFile::class)) {
+    $upload=new CURLFile(__FILE__);
+    $withMedia=['html'=>'<img src="tg://photo?id=fixture">','media'=>[['id'=>'fixture','media'=>['type'=>'photo','media'=>'attach://photo']]]];
+    $multipart=\AchBot\Telegram\Transport\richWirePayload(['rich_message'=>$withMedia,'photo'=>$upload]);
+    requireSame($upload,$multipart['photo'],'multipart attachment preserved');
+    requireSame($withMedia,json_decode($multipart['rich_message'],true),'media reference preserved');
+}
+
+$optional=\AchBot\Telegram\Transport\richWirePayload([
+    'rich_message'=>['html'=>'<p>fixture</p>','is_rtl'=>false],
+    'reply_markup'=>null,'protect_content'=>true,'disable_notification'=>false,
+    'message_thread_id'=>0,
+]);
+requireSame(false,array_key_exists('reply_markup',$optional),'omit unspecified native optional field');
+requireSame(0,$optional['disable_notification'],'preserve explicit false on both wire paths');
+requireSame(1,$optional['protect_content'],'preserve explicit true');
+requireSame(0,$optional['message_thread_id'],'explicit zero is not omitted');
+requireSame(false,json_decode($optional['rich_message'],true)['is_rtl'],'native inner JSON boolean unchanged');
+$ordinary=['text'=>'plain','reply_markup'=>$richKeys];
+requireSame($ordinary,\AchBot\Telegram\Transport\richWirePayload($ordinary),'ordinary serialization unchanged');
+
+// Existing general callers can opt into the native array format without
+// another message pipeline; reply/recipient/edit ownership is unchanged.
+$nativeWire=[];
+requireSame($ok,\AchBot\Telegram\Messages\sendMessage($nativeRequest,1001,$rich,$richKeys,'HTML',1002,88),'general send accepts rich content');
+requireSame('sendRichMessage',$nativeWire[0][0],'general native dispatch');
+requireSame($rich,json_decode($nativeWire[0][1]['rich_message'],true),'general rich body');
+requireSame(['message_id'=>88],json_decode($nativeWire[0][1]['reply_parameters'],true),'general rich reply');
+requireSame(false,array_key_exists('parse_mode',$nativeWire[0][1]),'legacy parse mode does not leak');
+requireSame($ok,\AchBot\Telegram\Messages\editText($nativeRequest,1001,77,$rich,$richKeys,'HTML',1002),'general edit accepts rich content');
+requireSame('editMessageText',$nativeWire[1][0],'general rich edit method');
+requireSame(77,$nativeWire[1][1]['message_id'],'general exact target');
+requireSame(false,array_key_exists('text',$nativeWire[1][1]),'rich edit has no competing ordinary body');
+requireSame($ok,\AchBot\Telegram\Messages\sendRichMessageDraft($nativeRequest,1001,71,$blocks,1002,
+    ['can_stop'=>true,'draft_id'=>99]),'native draft wrapper');
+requireSame('sendRichMessageDraft',$nativeWire[2][0],'native draft method');
+requireSame(71,$nativeWire[2][1]['draft_id'],'native draft identity');
+requireSame(1,$nativeWire[2][1]['can_stop'],'native optional draft controls');
+if (class_exists(CURLStringFile::class)) {
+    $memoryUpload=new CURLStringFile('synthetic bytes','fixture.txt','text/plain');
+    $payload=\AchBot\Telegram\Transport\richWirePayload(['rich_message'=>$rich,'file'=>$memoryUpload]);
+    requireSame($memoryUpload,$payload['file'],'native in-memory attachment remains an upload');
+    requireSame(true,\AchBot\Telegram\Transport\isUpload($memoryUpload),'native in-memory attachment selects multipart');
+}
+
+// Verify actual structured body locations, not lookalike callback_data keys
+// or strings. Existing markup-only callers retain their retirement contract.
+require_once dirname(__DIR__).'/src/Telegram/Conversation.php';
+$button=['type'=>'button','button'=>['text'=>'QA','callback_data'=>'qa-action']];
+$bodyCases=[
+    [['type'=>'buttons','buttons'=>[$button['button']]]],
+    [['type'=>'paragraph','text'=>['literal',['type'=>'bold','text'=>[$button]]]]],
+    [['type'=>'table','cells'=>[[['text'=>$button]]]]],
+    [['type'=>'details','summary'=>'Summary','blocks'=>[['type'=>'list','items'=>[
+        ['label'=>'1','blocks'=>[['type'=>'blockquote','blocks'=>[['type'=>'paragraph','text'=>$button]]]]]
+    ]]]]],
+    [['type'=>'photo','caption'=>['text'=>$button]]],
+    [['type'=>'table','cells'=>[],'caption'=>$button]],
+    [['type'=>'pullquote','text'=>'Quote','credit'=>$button]],
+    [['type'=>'expandable_blockquote','blocks'=>[],'credit'=>$button]],
+    [['type'=>'collage','blocks'=>[],'caption'=>['text'=>'Caption','credit'=>$button]]],
+    [['type'=>'details','summary'=>$button,'blocks'=>[]]],
+];
+$oldToken=$GLOBALS['botToken']??null;$GLOBALS['botToken']='7000000001:synthetic-only';
+$baseUpdate=['callback_query'=>['data'=>'qa-action','from'=>['id'=>1001,'is_bot'=>false],
+    'message'=>['message_id'=>77,'from'=>['id'=>7000000001,'is_bot'=>true],
+        'chat'=>['id'=>1001,'type'=>'private']]]];
+foreach ($bodyCases as $body) {
+    $frame=$baseUpdate;
+    $frame['callback_query']['message']['rich_message']=['blocks'=>$body,'is_rtl'=>true];
+    $frame=json_decode(json_encode($frame,JSON_THROW_ON_ERROR));
+    requireSame(true,\AchBot\Telegram\Conversation\verifiedCallback($frame,1001,77,true),'actual typed rich callback');
+    requireSame(false,\AchBot\Telegram\Conversation\verifiedCallback($frame,1001,77),'existing markup-only proof unchanged');
+    requireSame(false,\AchBot\Telegram\Conversation\verifiedCallback($frame,1002,77,true),'foreign rich actor denied');
+    requireSame(false,\AchBot\Telegram\Conversation\verifiedCallback($frame,1001,78,true),'foreign rich message denied');
+    $frame->callback_query->message->from->id=9999;
+    requireSame(false,\AchBot\Telegram\Conversation\verifiedCallback($frame,1001,77,true),'foreign rich bot denied');
+}
+foreach ([
+    [['type'=>'paragraph','text'=>'qa-action','callback_data'=>'qa-action']],
+    [['type'=>'unknown','text'=>$button]],
+    [['type'=>'paragraph','text'=>['type'=>'bold','callback_data'=>'qa-action']]],
+    [['type'=>'buttons','buttons'=>[['text'=>'QA','disabled'=>[],'callback_data'=>'qa-action']]]],
+    [['type'=>'photo','photo'=>['callback_data'=>'qa-action']]],
+    [['type'=>'table','cells'=>[[['text'=>'qa-action','callback_data'=>'qa-action']]]]],
+    [['type'=>'paragraph','text'=>'Text','credit'=>$button]],
+    [['type'=>'details','summary'=>'Summary','blocks'=>[],'credit'=>$button]],
+    [['type'=>'collage','blocks'=>[],'credit'=>$button]],
+    [['type'=>'paragraph','text'=>['type'=>'custom_emoji','custom_emoji_id'=>'123','alternative_text'=>'X','text'=>$button]]],
+    [['type'=>'buttons','buttons'=>[['text'=>'QA','url'=>'https://example.invalid','callback_data'=>'qa-action']]]],
+] as $invalid) {
+    $frame=$baseUpdate;
+    $frame['callback_query']['message']['rich_message']=['blocks'=>$invalid];
+    $frame=json_decode(json_encode($frame,JSON_THROW_ON_ERROR));
+    requireSame(false,\AchBot\Telegram\Conversation\verifiedCallback($frame,1001,77,true),'lookalike body data never proves callback');
+}
+$frame=$baseUpdate;
+$frame['callback_query']['message']['reply_markup']=['inline_keyboard'=>[[$button['button']]]];
+$frame=json_decode(json_encode($frame,JSON_THROW_ON_ERROR));
+requireSame(true,\AchBot\Telegram\Conversation\verifiedCallback($frame,1001,77),'ordinary inline ownership remains valid');
+if ($oldToken===null) unset($GLOBALS['botToken']); else $GLOBALS['botToken']=$oldToken;
+requireSame('🎁 ورود کد هدیه',achbotMessage('wallet_promotion.gift_menu'),'Owner-approved wallet gift entry label');
+$previousPolicy=$GLOBALS['achbotTelegramPresentation']??null;
+$GLOBALS['achbotTelegramPresentation']=presentationPolicy();
+$payload=['chat_id'=>1002,'rich_message'=>$encoded,'reply_markup'=>json_encode($richKeys,JSON_THROW_ON_ERROR)];
+$richDecorated=prepare('sendRichMessage',$payload);
+requireSame($encoded,$richDecorated['rich_message'],'rich content not rewritten by regular HTML decoration');
+requireSame('success',json_decode($richDecorated['reply_markup'],true)['inline_keyboard'][0][0]['style'],'shared keyboard decoration');
+foreach ([null,(object)['ok'=>false,'error_code'=>429,'description'=>'Too Many Requests'],
+          (object)['ok'=>false,'error_code'=>500,'description'=>'unknown']] as $unknown) {
+    $calls=[];
+    requireSame($unknown,dispatch('sendRichMessage',$payload,static function($value)use(&$calls,$unknown){
+        $calls[]=$value;return $unknown;
+    }),'rich uncertain response unchanged');
+    requireSame(1,count($calls),'rich uncertainty never repeats');
+}
+$calls=[];
+requireSame($ok,dispatch('sendRichMessage',$payload,static function($value)use(&$calls,$ok){
+    $calls[]=$value;
+    return count($calls)===1?(object)['ok'=>false,'error_code'=>400,'description'=>'button style invalid']:$ok;
+}),'known optional decoration rejection');
+requireSame([$richDecorated,$payload],$calls,'only original rich payload can be retried');
+if ($previousPolicy===null) unset($GLOBALS['achbotTelegramPresentation']);
+else $GLOBALS['achbotTelegramPresentation']=$previousPolicy;
+
 echo json_encode(['status'=>'PASS','cases'=>$cases,'pass'=>true,
     'scope'=>'isolated-presentation-no-network','default_unchanged'=>true],
     JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),"\n";

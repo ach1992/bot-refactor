@@ -45,12 +45,8 @@ function achbotBroadcastSend(mysqli $connection,string $botUsername,int $primary
             achbotJobNotice('broadcast',$sendId,'started',$msg);
         }
 
-        $buttons=[[['text'=>achbotMessage('legacy_buttons.start_bot'),
-            'url'=>"https://t.me/$botUsername?start=mainMenu"]]];
-        if (($info['delivery_purpose']??null)==='marketing')
-            $buttons[]=[['text'=>achbotMessage('customer_marketing.unsubscribe'),'callback_data'=>'mkoff']];
-        $tracking=achbotAdWindows($info);
-        $keys=json_encode(['inline_keyboard'=>$buttons],JSON_THROW_ON_ERROR);
+        $tracking=achbotAdDispatchWindows($info);
+        $keys=achbotBroadcastButtonMarkup($info,$botUsername);
         $usersList=achbotBroadcastJobRecipients($connection,$info,$offset,$batchLimit);
 
         if ($usersList->num_rows===0) {
@@ -62,7 +58,7 @@ function achbotBroadcastSend(mysqli $connection,string $botUsername,int $primary
             $msg=$type==='forwardall'?achbotMessage('jobs.broadcast_send.text.2c23963c7c'):
                 achbotMessage('jobs.broadcast_send.text.684e7d6efc');
             $msg.=achbotMessage('jobs.broadcast_send.text.f9f933d21b',['count'=>$ackCount]).
-                achbotMessage('jobs.broadcast_send.text.2e434e30b2');
+                achbotMessage('jobs.broadcast_send.text.2e434e30b2')."\n\n".achbotBroadcastOutcomeText(achbotBroadcastOutcomeCounts($connection,$sendId));
             // Commit the state before the optional notification. Cancellation
             // wins if already recorded, and a report failure cannot reopen it.
             $completed=markFinished($connection,'send_list',$sendId);
@@ -109,19 +105,28 @@ function achbotBroadcastSend(mysqli $connection,string $botUsername,int $primary
             $sendRes=null;$adToken=null;$recipientKeys=$keys;
             if ($tracking!==null) {
                 $adToken=bin2hex(random_bytes(16));
-                $adButtons=$buttons;
-                array_unshift($adButtons,[['text'=>achbotMessage('customer_marketing.ad_cta'),
-                    'url'=>"https://t.me/$botUsername?start=buy_ad_$adToken"]]);
-                $recipientKeys=json_encode(['inline_keyboard'=>$adButtons],JSON_THROW_ON_ERROR);
+                $recipientKeys=achbotBroadcastButtonMarkup($info,$botUsername,$adToken);
             }
+            $oldContext=$GLOBALS['achbotTelegramDiagnosticContext']??null;
+            $GLOBALS['achbotTelegramDiagnosticContext']=['broadcast_id'=>$sendId,'broadcast_recipient'=>$next];
+            $fidelity=null;
             try {
-                $sendRes=achbotBroadcastSendContent($info,$uid,$recipientKeys);
+                $sendRes=achbotBroadcastSendContent($info,$uid,$recipientKeys,$fidelity);
             } catch (Throwable $error) {
                 error_log('achbot_broadcast_dispatch_exception broadcast_id='.$sendId.
                     ' user_id='.$uid.' class='.get_class($error).' code='.(int)$error->getCode());
+            } finally {
+                if ($oldContext===null) unset($GLOBALS['achbotTelegramDiagnosticContext']);
+                else $GLOBALS['achbotTelegramDiagnosticContext']=$oldContext;
             }
-            $outcome=\AchBot\Telegram\Response\messageDeliveryOutcome($sendRes,(string)$uid);
-            if ($outcome['result']==='rejected' && $outcome['code']!==null) {
+            $outcome=achbotBroadcastContentOutcome($info,$sendRes,$uid);
+            if ($sendRes instanceof \AchBot\Telegram\Response\PreSendFailure) {
+                $delay=\AchBot\Telegram\Response\deliveryOutcome($sendRes)['retry_after'];
+                achbotBroadcastResolveRecipient($connection,$sendId,$next,$uid,'deferred',null,null,$delay,notSent:$sendRes);
+                $claimed=false;
+                error_log('achbot_broadcast_pre_send_deferred broadcast_id='.$sendId.' user_id='.$uid.' curl_errno='.$sendRes->errno);
+                return;
+            } elseif ($outcome['result']==='rejected' && $outcome['code']!==null) {
                 $code=$outcome['code'];
                 error_log('achbot_broadcast_delivery_rejected code='.$code.
                     ' user_id='.$uid.' broadcast_id='.$sendId);
@@ -152,7 +157,8 @@ function achbotBroadcastSend(mysqli $connection,string $botUsername,int $primary
                 try {
                     $ackAt=$sendRes->result->date??null;$now=time();
                     if (!is_int($ackAt) || $ackAt<=0 || $ackAt>$now) $ackAt=$now;
-                    achbotBroadcastResolveRecipient($connection,$sendId,$next,$uid,'acknowledged',null,$sentMsgId,adToken:$adToken,ackAt:$ackAt);
+                    achbotBroadcastResolveRecipient($connection,$sendId,$next,$uid,'acknowledged',null,$sentMsgId,adToken:$adToken,ackAt:$ackAt,fidelity:$fidelity,
+                        markup:$type==='forwardall'?null:(achbotBroadcastIsCopy($info)?$recipientKeys:achbotBroadcastAcknowledgedMarkup($sendRes,$recipientKeys)));
                     $recorded=true;
                 } catch (Throwable $error) {
                     // Keep the actual accepted message ID in private

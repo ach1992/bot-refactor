@@ -37,7 +37,7 @@ function achbotMarketingHandlePreference(mysqli $db,int $actor,$update): bool {
         [['text'=>achbotMessage('legacy_buttons.back_button'),'callback_data'=>'myInfo']]
     ]]);
     $text=achbotMessageHtml('customer_marketing.settings',['status'=>$status]);
-    if ($data==='mksettings') sendMessage($text,$keys,'HTML',$actor);
+    if ($data==='mksettings') \AchBot\Telegram\Conversation\replaceTransient($actor,$frame->message_id,$text,$keys);
     else editText($frame->message_id,$text,$keys,'HTML',$actor);
     return true;
 }

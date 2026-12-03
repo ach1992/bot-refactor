@@ -27,6 +27,7 @@ try {
     $out=match($spec['op']) {
         'create'=>locked($db,fn()=>achbotBroadcastCreateDraftLocked($db,$actor,$primary,$spec['group'],$spec['title'],$spec['key'])),
         'read'=>achbotBroadcastReadDraft($db,$id),
+        'buttons'=>locked($db,function() use($db,$actor,$primary,$id,$spec) {achbotBroadcastSaveButtonsLocked($db,$actor,$primary,$id,$spec['revision'],$spec['rows']);return true;}),
         'draft_revision'=>achbotBroadcastDraftRevision(achbotBroadcastReadDraft($db,$id)),
         'edit'=>locked($db,function() use($db,$actor,$primary,$id,$spec) {achbotBroadcastEditDraftLocked($db,$actor,$primary,$id,$spec['revision'],$spec['title']??null,$spec['group']??null);return true;}),
         'content'=>locked($db,function() use($db,$actor,$primary,$id,$spec) {achbotBroadcastWriteContentLocked($db,$actor,$primary,$id,$spec['revision'],$spec['payload']);return true;}),
@@ -247,7 +248,13 @@ def main():
         assert call('cleanup_preview',id=unused)['empty']==0 and call('cleanup_preview',id=unused)['jobs']==[]
         cases.append('typed_create_edit_content_revision_discard_confirm_and_management_without_transport')
         # Edit a paused future condition without replacing its earlier episode.
-        i,template=add(config('condition',start=t+2400,grace=0))
+        template,_=draft()
+        old_buttons=[[dict(kind='buy',text='Original action')]]
+        assert call('buttons',id=template,revision=call('draft_revision',id=template),rows=old_buttons) is True
+        c=config('condition',start=t+2400,grace=0)
+        f=call('preview',id=template,config=c,now=t)
+        i=call('confirm',id=template,config=c,token=f['token'],now=t)
+        assert isinstance(i,int),i
         assert call('slice',now=t+2400) is True
         occurrence=ids(i)[0];finish(occurrence)
         assert transition(i,'pause') is True
@@ -255,6 +262,8 @@ def main():
         assert call('stage',id=i,revision=revision(i))==stage
         rev=call('draft_revision',id=stage)
         assert call('content',id=stage,revision=rev,payload=dict(type='text',text='future',html='future')) is True
+        new_buttons=[[dict(kind='url',text='Future link',url='https://example.invalid/future')]]
+        assert call('buttons',id=stage,revision=call('draft_revision',id=stage),rows=new_buttons) is True
         c=config('condition',start=t+2400,grace=0)
         f=call('preview',id=stage,config=c,now=t+2401)
         assert f['job']['text']=='future',f
@@ -262,6 +271,8 @@ def main():
         assert sql(f'SELECT state FROM broadcast_automations WHERE id={i}')=='paused'
         assert sql(f'SELECT text FROM send_list WHERE id={template}')=='future'
         assert sql(f'SELECT text FROM send_list WHERE id={occurrence}')=='fixture'
+        assert json.loads(sql(f'SELECT button_definition FROM send_list WHERE id={occurrence}'))==old_buttons
+        assert json.loads(sql(f'SELECT button_definition FROM send_list WHERE id={template}'))==new_buttons
         assert transition(i,'resume') is True
         assert call('slice',now=t+2460) is True and ids(i)==[occurrence]
         cases.append('typed_reviewed_future_condition_edit_preserves_existing_episode_and_occurrence')

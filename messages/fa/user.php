@@ -9,7 +9,7 @@ if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) { http_response_co
 
 return [
     'wallet_promotion' => [
-        'gift_menu' => '🎁 دریافت هدیه کیف پول',
+        'gift_menu' => '🎁 ورود کد هدیه',
         'gift_prompt' => '🎁 کد هدیه کیف پول را ارسال کنید. این کد با کد تخفیف خرید و گیفت‌کارت پرداخت متفاوت است.',
         'gift_invalid' => '⚠️ کد هدیه معتبر یا قابل استفاده نیست. کد دیگری وارد کنید یا بازگردید.',
         'gift_used' => '⚠️ سهمیه استفاده شما از این کد به پایان رسیده است.',
@@ -28,7 +28,6 @@ return [
     ],
     'customer_marketing' => [
         'menu' => '🔔 تنظیمات اطلاع‌رسانی',
-        'unsubscribe' => 'لغو دریافت تبلیغات',
         'ad_cta' => 'مشاهده پیشنهاد و خرید سرویس',
         'save_failed' => '⚠️ تنظیم ذخیره نشد یا تغییر کرده است. دوباره بررسی کنید.',
         'opted_out' => '✅ دریافت پیام‌های تبلیغاتی غیرفعال شد.',
@@ -63,9 +62,11 @@ return [
         'select_one_to_show_detail' => '🔅 یکی از اشتراک های زیر را انتخاب کنید.' . "\n" . '💡 پیشنهاد می کنیم همیشه کیف پول خودتون رو قبل از پایان اشتراک یا تمام شدن حجم شارژ کنید تا هر زمان که خواستید بدون نیاز به تایید ادمین بتوانید اشتراک خود را تمدید کنید.',
         'you_dont_have_config' => '📋 هیچ سفارشی ندارید 🙁 باید یه اشتراک خریداری کنید.',
         'no_order_found' => '⚠️ اشتراک مورد نظر پیدا نشد، لطفا نام کاربری صحیح را ارسال کنید.',
-        'config_details_message' => '📋 وضعیت اشتراک: STATE' . "\n" . '    ' . "\n" . '🔄 نام کاربری اشتراک: ' . "\n" . '<code>NAME</code>' . "\n" . '' . "\n" . '🔌 لینک تکی کانفیگ:' . "\n" . 'CONNECT-LINK' . "\n" . '' . "\n" . '🌐 لینک اصلی اشتراک:' . "\n" . 'SUB-LINK' . "\n" . '',
+        'config_details_message' => '📋 <b>وضعیت اشتراک:</b> STATE' . "\n" . '    ' . "\n" . '🔄 <b>نام کاربری اشتراک:</b> ' . "\n" . '<code>NAME</code>' . "\n" . '' . "\n" . '🔌 <b>لینک تکی کانفیگ:</b>' . "\n" . 'CONNECT-LINK' . "\n" . '' . "\n" . '🌐 <b>لینک اصلی اشتراک:</b>' . "\n" . 'SUB-LINK' . "\n" . '',
         'please_wait_message' => '⏳ لطفا کمی صبر کنید.',
         'send_only_number' => '🔢 لطفا فقط عدد ارسال کنید. دقت کنید اعداد انگلیسی باشند.',
+        'positive_account_quantity' => '⚠️ تعداد اشتراک باید عدد صحیح بزرگ‌تر از صفر و در محدوده مجاز باشد.',
+        'numeric_service_units' => '🔢 مقدار عددی معتبر وارد کنید؛ ارقام فارسی، عربی و انگلیسی قابل قبول هستند.',
         'saved_successfuly' => '✅ با موفقیت ذخیره شد.',
         'please_select_from_below_buttons' => '🔘 لطفا فقط از کلید زیر استفاده کنید.',
         'use_iranian_number_only' => '📱 لطفا فقط با شماره ایرانی اقدام کنید.',
@@ -97,12 +98,10 @@ return [
         'receive_plans' => '📍 در حال دریافت لیست پلن ها',
         'buy_sub_select_plan' => '📋 مرحلهٔ سوم' . "\n" . '' . "\n" . '🔰 یکی از پلن هارو انتخاب کنید:',
         'buy_custom_plan' => '➕ پلن دلخواه خودتو بخر',
-        'enter_account_amount' => '♻️ تعداد اکانت درخواستی رو وارد کن حداکثر در هر بار 5 عدد می توانید دریافت کنید.' . "\n" . '' . "\n" . '⚠️ نکته: در صورت وارد کردن عددی بالاتر از 5 و ایجاد اختلال مسئولیت هزینه کسر شده از حساب شما به عهده خودتان می باشد.',
-        'buy_subscription_detail' => '〽️ نام پلن: PLAN-NAME' . "\n" . '💰 قیمت پلن: PRICE' . "\n\n" . '🔖 توضیحات: DESCRIPTION' . "\n" . '🔰 لطفا یکی از روش های زیر را انتخاب کنید و روی آن بزنید.' . "\n",
-        'buy_much_subscription_detail' => '〽️ نام پلن: PLAN-NAME' . "\n" . '🔢 تعداد اکانت: ACCOUNT-COUNT' . "\n" . '💰 قیمت پلن: PRICE' . "\n" . '🧮 قیمت کل: TOTAL-PRICE' . "\n\n" . '🔖 توضیحات: DESCRIPTION' . "\n" . '🔰 لطفا یکی از روش های زیر را انتخاب کنید و روی آن بزنید.' . "\n",
+        'enter_account_amount' => '♻️ تعداد اشتراک‌های درخواستی را به‌صورت عدد صحیح بزرگ‌تر از صفر وارد کنید. تعداد قابل ثبت بر اساس ظرفیت و شرایط موجود بررسی می‌شود.',
         'send_config_remark' => '🔄 لطفا نام کاربری اشتراک را وارد کنید.',
-        'enter_ticket_title' => '<b>⁉️ لطفا موضوع تیکت را ارسال کنید!</b>' . "\n" . '	' . "\n" . '🛑 از ارسال درخواست های نامفهوم و بیجا خودداری کنید، بدون اخطار اکانت شما مسدود می شود.' . "\n" . '🚫 فقط به درخواست هایی که به زبان فارسی تایپ می شوند پاسخ داده می شود.',
-        'enter_ticket_description' => '💠 لطفا متن و یا عکس تیکت را بصورت ساده و مختصر ارسال کنید!',
+        'enter_ticket_title' => '📝 لطفاً موضوع درخواست خود را کوتاه و مشخص بنویسید.',
+        'enter_ticket_description' => '💬 لطفاً درخواست خود را توضیح دهید یا تصویر مرتبط را همراه با توضیحات ارسال کنید.',
         'config_not_found' => '⚠️ مشکلی پیش آمده است، لطفا دوباره انجام دهید.',
         'incorrect_config_name' => '⚠️ اسم وارد شده معتبر نمی باشد.',
     ],
@@ -122,8 +121,8 @@ return [
         'back_button' => '↪️ بازگشت',
         'renew_connection_link' => '🔗 تغییر لینک اشتراک',
         'update_config_connection' => '🔄 بروزرسانی اشتراک',
-        'increase_config_volume' => '📦 افزایش حجم اشتراک',
-        'increase_config_days' => '📅 افزایش زمان اشتراک',
+        'increase_config_volume' => '📦 افزایش حجم',
+        'increase_config_days' => '📅 افزایش زمان',
         'renew_config' => '♻️ تمدید اشتراک',
         'volume_left' => '📦 حجم باقیمانده:',
         'expire_date' => '📅 تاریخ انقضاء:',
@@ -160,8 +159,8 @@ return [
         'qr_config' => '🔳 کیوآرکد کانفیگ',
         'qr_sub' => '🔳 کیوآرکد لینک اشتراک',
         'start_bot' => '🛍 خرید اشتراک',
-        'enable_config' => '✅ فعال سازی اشتراک',
-        'disable_config' => '⛔️ غیرفعال سازی اشتراک',
+        'enable_config' => '✅ فعال‌سازی',
+        'disable_config' => '⛔️ غیرفعال‌سازی',
     ],
 
     // ── شروع، حساب و تنظیمات ربات ──
@@ -200,7 +199,7 @@ return [
         'admin_wallet.admin_wallet_report_result.text.587ace91f5' => 'از کیف پول شما کسر شد.',
         'admin_wallet.admin_wallet_report_result.text.25f7017bbb' => '' . "\n" . 'موجودی کیف پول شما پس از این تغییر: ',
         // wallet_recharge.wallet_topup_amount_problem
-        'wallet_recharge.wallet_topup_amount_problem.label.7fab54f38e' => '⚠️ مبلغ شارژ معتبر نیست. لطفاً فقط عدد صحیح با ارقام انگلیسی وارد کنید.',
+        'wallet_recharge.wallet_topup_amount_problem.label.7fab54f38e' => '⚠️ مبلغ شارژ معتبر نیست. لطفاً عدد صحیح وارد کنید.',
         'wallet_recharge.wallet_topup_amount_problem.label.a5b8f4d84e' => '⚠️ لطفا مقداری بیشتر یا مساوی 100,000 تومان وارد کنید.',
         'wallet_recharge.wallet_topup_amount_problem.label.2ee8d817fc' => '⚠️ حداکثر مبلغ قابل شارژ کیف پول 10,000,000 تومان می‌باشد.',
         'wallet_recharge.wallet_topup_amount_problem.label.9185f287a6' => '⚠️ مبلغ واردشده باید مضربی از 50,000 تومان باشد.',
@@ -216,7 +215,7 @@ return [
         'wallet_recharge.wallet_topup_amount_problem.message.778b5776b6' => '⚠️ این گزینه مربوط به درخواست فعلی نیست. شارژ کیف پول را دوباره از منو آغاز کنید.',
         'wallet_recharge.wallet_topup_amount_problem.message.983d706c66' => '⚠️ وضعیت درخواست شارژ نیازمند بررسی است؛ قبل از تلاش مجدد، وضعیت را بررسی کنید.',
         'wallet_recharge.wallet_topup_amount_problem.message.d0531e17b9' => '⚠️ این درخواست قبلاً پردازش یا جایگزین شده است. شارژ کیف پول را دوباره از منو آغاز کنید.',
-        'wallet_recharge.wallet_topup_amount_problem.message.ae69d93a89' => '💰 لطفاً مبلغ شارژ را وارد کنید.' . "\n\n" . '✅ حداقل مبلغ قابل شارژ <b>100,000 تومان</b> می باشد.' . "\n" . '✅ حداکثر مبلغ قابل شارژ <b>10,000,000 تومان</b> می باشد.' . "\n" . '✅ مبلغ باید فقط مضربی از <b>50,000 تومان</b> باشد.' . "\n\n" . '🔢 لطفاً فقط اعداد انگلیسی وارد کنید.',
+        'wallet_recharge.wallet_topup_amount_problem.message.ae69d93a89' => '💰 لطفاً مبلغ شارژ را وارد کنید.' . "\n\n" . '✅ حداقل مبلغ قابل شارژ <b>100,000 تومان</b> می باشد.' . "\n" . '✅ حداکثر مبلغ قابل شارژ <b>10,000,000 تومان</b> می باشد.' . "\n" . '✅ مبلغ باید فقط مضربی از <b>50,000 تومان</b> باشد.' . "\n\n" . '🔢 لطفاً مبلغ را به‌صورت عدد صحیح وارد کنید.',
         // wallet_transfer.wallet_transfer_restart
         'wallet_transfer.wallet_transfer_restart.message.1286cd29ed' => '⚠️ آماده‌سازی درخواست انتقال با مشکل روبه‌رو شد؛ لطفاً انتقال را دوباره شروع کنید.',
         'wallet_transfer.wallet_transfer_restart.message.03d3c27bc2' => '⛔️ این پیام برای مرحلهٔ فعلی انتقال معتبر نیست؛ لطفاً از منوی کیف پول انتقال تازه‌ای شروع کنید.',
@@ -250,14 +249,26 @@ return [
     // ── ساخت و خرید اشتراک ──
     'purchase' => [
         // catalogue.text
-        'catalogue.offer_public_heading' => ['text'=>'<b>🎁 {title}</b> | {plans}','parameters'=>['title','plans']],
-        'catalogue.offer_label' => ['text'=>'🎁 {name} | {benefits}','parameters'=>['name','benefits']],
-        'catalogue.offer_price' => ['text'=>'پایه: {base} | اکنون: {final}','parameters'=>['base','final']],
-        'catalogue.offer_volume' => ['text'=>'+{volume} گیگابایت هدیه','parameters'=>['volume']],
-        'catalogue.offer_days' => ['text'=>'+{days} روز هدیه','parameters'=>['days']],
-        'catalogue.conditional_offer' => ['text'=>'🎁 {name} | پیشنهاد وابسته به سفارش','parameters'=>['name']],
-        'catalogue.text.bfb7221456' => ' تومان ',
-        'catalogue.text.1bc7ba6a31' => '/پلن\\s(\\d+)\\sگیگ\\s/',
+        'catalogue.continue_button' => '🛍 ادامه خرید',
+        'catalogue.previous_page' => 'صفحه قبل',
+        'catalogue.next_page' => 'صفحه بعد',
+        'catalogue.details_changed' => 'جزئیات پلن تغییر کرده است. می‌توانید به فهرست پلن‌ها برگردید.',
+        'catalogue.context_header' => ['text'=>'{service} | {category}','parameters'=>['service','category']],
+        'catalogue.context_service' => ['text'=>'🌐 <b>سرویس:</b> {service}','parameters'=>['service']],
+        'catalogue.context_category' => ['text'=>'🗂 <b>دسته‌بندی:</b> {category}','parameters'=>['category']],
+        'catalogue.context_unknown' => 'نامشخص',
+        'catalogue.detail_title' => ['text'=>'📋 <b>جزئیات {name}</b>','parameters'=>['name']],
+        'catalogue.detail_base' => ['text'=>'💰 <b>مبلغ اولیه:</b> {price}','parameters'=>['price']],
+        'catalogue.detail_price' => ['text'=>'💳 <b>قیمت نهایی هر اشتراک:</b> {price}','parameters'=>['price']],
+        'catalogue.detail_custom_rates' => ['text'=>"📦 <b>هر گیگابایت:</b> {volume}\n📅 <b>هر روز:</b> {days}",'parameters'=>['volume','days']],
+        'catalogue.detail_conditional' => '⭐ پیشنهاد وابسته به مشخصات سفارش است؛ مبلغ و مزایای قطعی پیش از پرداخت نمایش داده می‌شود.',
+        'catalogue.offer_volume' => ['text'=>'🎁 <b>هدیه حجم:</b> {volume} گیگابایت','parameters'=>['volume']],
+        'catalogue.offer_days' => ['text'=>'🎁 <b>هدیه زمان:</b> {days} روز','parameters'=>['days']],
+        'catalogue.detail_description' => ['text'=>'📝 <b>توضیحات:</b> {description}','parameters'=>['description']],
+        'catalogue.detail_offer' => ['text'=>'🎁 <b>پیشنهاد:</b> {name}','parameters'=>['name']],
+        'catalogue.detail_discount' => ['text'=>'🏷 <b>تخفیف:</b> {saving}','parameters'=>['saving']],
+        'catalogue.detail_volume' => ['text'=>'📦 <b>حجم:</b> {total} گیگابایت','parameters'=>['total']],
+        'catalogue.detail_days' => ['text'=>'📅 <b>مدت:</b> {total} روز','parameters'=>['total']],
         // catalogue.alert
         'catalogue.alert.67fda139df' => '⛔️ طرح انتخابی یافت نشد.',
         // catalogue.message
@@ -369,6 +380,7 @@ return [
         // config_refresh.message
         'config_refresh.message.1d7cb7b50c' => '🔎 کانفیگی برای نمایش انتخاب نشده است؛ لینک اشتراک را در اطلاعات اشتراک بررسی کنید.',
         // customer_routes.cancel_search_keyboard
+        'customer_routes.search_missing' => 'اشتراک موردنظر یافت نشد. نام اشتراک را بررسی و دوباره وارد کنید.',
         'customer_routes.search_ambiguous' => '⚠️ چند اشتراک با این نام پیدا شد. لطفاً نام کاربری دقیق اشتراک را وارد کنید یا اشتراک را از فهرست انتخاب کنید.',
         'customer_routes.cancel_search_keyboard.button.0b8da1e098' => '◀',
         'customer_routes.cancel_search_keyboard.button.0d56714222' => '➡',
@@ -405,12 +417,20 @@ return [
         'presentation.config_qr_delivery_unconfirmed' => '⚠️ ارسال کامل QR یا متن کانفیگ تأیید نشد. پیام‌های دریافت‌شده را بررسی کنید و در صورت نیاز دوباره دکمهٔ کد QR کانفیگ را بزنید.',
         'presentation.present.text.6b058a11c6' => '⚠️ برای دریافت همه کانفیگ ها از لینک اشتراک استفاده کنید.',
         // presentation.config_message
-        'presentation.config_message.text.2953f9a4ad' => '' . "\n" . '🔌 لینک تکی کانفیگ:' . "\n" . 'CONNECT-LINK' . "\n" . '',
-        'presentation.config_message.text.359fef2e2b' => '' . "\n" . '' . "\n" . '♻️ در صورتی که قصد دارید حجم دیگری خریداری کنید می توانید از دکمه ← 🔄 <b>تغییر پلن</b> استفاده و بعد تمدید کنید.',
+        'presentation.config_message.text.2953f9a4ad' => '' . "\n" . '🔌 <b>لینک تکی کانفیگ:</b>' . "\n" . 'CONNECT-LINK' . "\n" . '',
+        'presentation.config_message.text.359fef2e2b' => '🔄 برای تغییر پلن و خرید حجم دیگر می توانید از <b>دکمه تغییر پلن</b> استفاده کنید.',
         // presentation.format_traffic
         'presentation.format_traffic.text.2acc4ef207' => ' گیگابایت',
         'presentation.format_traffic.text.4f65338b34' => ' مگابایت',
         // account_details.remaining_traffic
+        'account_details.remaining_time' => '📅 زمان باقی‌مانده:',
+        'account_details.remaining_days' => ['text' => '{count} روز', 'parameters' => ['count']],
+        'account_details.remaining_hours' => ['text' => '{count} ساعت', 'parameters' => ['count']],
+        'account_details.remaining_minutes' => ['text' => '{count} دقیقه', 'parameters' => ['count']],
+        'account_details.remaining_subminute' => 'کمتر از 1 دقیقه',
+        'account_details.remaining_expired' => 'پایان‌یافته',
+        'account_details.remaining_unknown' => 'نامشخص',
+        'presentation.view_backup_heading' => "\n🔁 <b>لینک کمکی اشتراک:</b>\n",
         'account_details.remaining_traffic' => ['text' => '{remaining_gib} GB', 'parameters' => ['remaining_gib']],
     ],
 
@@ -500,6 +520,7 @@ return [
         // extensions.alert
         'extensions.message.2d27ba4eea' => ['text' => '✅ حجم {volume} گیگ به حجم اشتراک شما اضافه شد.', 'parameters' => ['volume']],
         'extensions.cross_bonus_volume' => ['text' => '🎁 حجم هدیه: {volume} گیگابایت', 'parameters' => ['volume']],
+        'extensions.view_subscription_details' => '🔎 مشاهده اطلاعات اشتراک',
         'extensions.cross_bonus_days' => ['text' => '🎁 زمان هدیه: {days} روز', 'parameters' => ['days']],
         // extensions.button
         // renewal_checkout.button
@@ -548,24 +569,25 @@ return [
         'no_available_method' => '⚠️ در حال حاضر هیچ روش پرداختی برای این درخواست در دسترس نیست.',
         'discounts.campaign_incompatible' => '⚠️ این کد با کمپین فعلی قابل ترکیب نیست. مزایای کمپین همچنان حفظ می‌شوند.',
         'discounts.public_offer' => 'پیشنهاد ویژه',
-        'discounts.card_buy' => 'خرید اشتراک',
-        'discounts.card_renew' => 'تمدید اشتراک',
-        'discounts.card_volume' => 'افزایش حجم',
-        'discounts.card_day' => 'افزایش زمان',
-        'discounts.card_plan' => ['text'=>'پلن: {plan}','parameters'=>['plan']],
-        'discounts.card_quantity' => ['text'=>'تعداد اشتراک: {count}','parameters'=>['count']],
-        'discounts.card_base_volume' => ['text'=>'حجم هر اشتراک: {total} گیگابایت','parameters'=>['total']],
-        'discounts.card_base_days' => ['text'=>'مدت هر اشتراک: {total} روز','parameters'=>['total']],
-        'discounts.card_base' => ['text'=>'مبلغ اولیه: {base} تومان','parameters'=>['base']],
-        'discounts.card_campaign' => ['text'=>'🎁 {name} | تخفیف: {saving} تومان','parameters'=>['name', 'saving']],
-        'discounts.card_coupon' => ['text'=>'کد تخفیف {code} | تخفیف: {saving} تومان','parameters'=>['code', 'saving']],
-        'discounts.card_coupon_named' => ['text'=>'کد تخفیف {code} ({name}) | تخفیف: {saving} تومان','parameters'=>['code', 'name', 'saving']],
+        'discounts.card_buy' => '🛍 خرید اشتراک',
+        'discounts.card_renew' => '♻️ تمدید اشتراک',
+        'discounts.card_volume' => '📦 افزایش حجم',
+        'discounts.card_day' => '📅 افزایش زمان',
+        'discounts.card_plan' => ['text'=>'🚀 <b>پلن:</b> {plan}','parameters'=>['plan']],
+        'discounts.card_quantity' => ['text'=>'🔢 <b>تعداد اشتراک:</b> {count}','parameters'=>['count']],
+        'discounts.card_base_volume' => ['text'=>'📦 <b>حجم هر اشتراک:</b> {total} گیگابایت','parameters'=>['total']],
+        'discounts.card_base_days' => ['text'=>'📅 <b>مدت هر اشتراک:</b> {total} روز','parameters'=>['total']],
+        'discounts.card_campaign' => ['text'=>'🏷 <b>تخفیف:</b> {saving} تومان ({name})','parameters'=>['name','saving']],
+        'discounts.card_coupon' => ['text'=>'🏷 <b>کد تخفیف {code}:</b> {saving} تومان','parameters'=>['code','saving']],
+        'discounts.card_coupon_named' => ['text'=>'🏷 <b>کد تخفیف {code}:</b> {saving} تومان ({name})','parameters'=>['code','name','saving']],
+        'discounts.card_payable' => ['text'=>'💳 <b>مبلغ قابل پرداخت:</b> {amount}','parameters'=>['amount']],
+        'discounts.card_unit_price' => ['text'=>'💰 <b>قیمت هر اشتراک:</b> {amount}','parameters'=>['amount']],
+        'discounts.card_average_price' => ['text'=>'💰 <b>میانگین تقریبی هر اشتراک:</b> {amount}','parameters'=>['amount']],
+        'discounts.card_coupon_gift' => ['text'=>'🎟 <b>کد هدیه:</b> {code}','parameters'=>['code']],
+        'discounts.card_coupon_gift_named' => ['text'=>'🎟 <b>کد هدیه:</b> {code} ({name})','parameters'=>['code','name']],
         'discounts.card_final' => ['text'=>'<b>مبلغ قابل پرداخت: {final} تومان</b>','parameters'=>['final']],
-        'discounts.card_description' => ['text'=>'🔖 توضیحات: {description}','parameters'=>['description']],
-        'discounts.card_purchase_method' => '🔰 لطفا یکی از روش های زیر را انتخاب کنید و روی آن بزنید',
-        'discounts.card_confirm' => 'برای انجام این سفارش، دکمه تأیید را انتخاب کنید.',
-        'discounts.campaign_volume' => ['text'=>'حجم هر اشتراک: {base} + {bonus} = {total} گیگابایت','parameters'=>['base','bonus','total']],
-        'discounts.campaign_days' => ['text'=>'مدت هر اشتراک: {base} + {bonus} = {total} روز','parameters'=>['base','bonus','total']],
+        'discounts.card_purchase_method' => '👇 <b>لطفاً یکی از روش‌های پرداخت زیر را انتخاب کنید:</b>',
+        'discounts.card_confirm' => '👇 برای انجام این سفارش، دکمه تأیید را انتخاب کنید.',
         'discounts.benefit_code_applied' => '✅ کد تخفیف اعمال شد. مزایای نهایی در کارت سفارش نمایش داده می‌شوند.',
         'discounts.change_code' => 'تغییر کد تخفیف',
         'discounts.remove_code' => 'حذف کد تخفیف',
@@ -781,7 +803,7 @@ return [
         'entry.support_section.button.a203213e37' => '💬 تیکت های باز',
         'entry.support_section.button.b15cb57126' => '📮 لیست تیکت ها',
         // entry.users_new_ticket
-        'entry.users_new_ticket.message.adca0ba3c2' => '⁉️ لطفا واحد مورد نظر خود را انتخاب نمایید!' . "\n" . '🛑 از ارسال درخواست های نامفهوم و بیجا خودداری کنید، بدون اخطار اکانت شما مسدود می شود.' . "\n" . '🚫 فقط به درخواست هایی که به زبان فارسی تایپ می شوند پاسخ داده می شود.',
+        'entry.users_new_ticket.message.adca0ba3c2' => '📂 لطفاً بخش مرتبط با درخواست خود را انتخاب کنید.',
         'entry.users_new_ticket.alert.46a8c85d10' => '⚠️ ای وای، ببخشید الان نیستم',
     ],
 
@@ -942,7 +964,7 @@ return [
         // config.check
         'config.check.you_do_not_have_access.816f78fb2c' => 'شما به این بخش دسترسی ندارید.',
         // config.get_main_keys
-        'config.get_main_keys.button.b7d6aa7173' => '💬 پشتیبانی',
+        'config.get_main_keys.button.b7d6aa7173' => '💬 پشتیبانی مستقیم',
         // config.get_gate_ways_keys
         // config.get_callback_from_command
         'config.get_callback_from_command.message.ce7759512b' => '⛔️ لطفا از دکمه خرید تکی یا خرید انبوه استفاده کنید.',
@@ -968,8 +990,11 @@ return [
     ],
     // متن‌ها و نشانی‌های قابل تنظیم هر ربات
     'instance_content' => [
-        'unconfigured' => ['text' => '📝 متن این بخش هنوز تنظیم نشده است.' . "\n" . 'مدیر ربات می‌تواند آن را از «تنظیمات ربات ← متن‌های ربات» تنظیم کند.' . "\n" . '🎫 شناسه عددی: {userId}', 'parameters' => ['userId']],
+        'default_welcome' => '👋 به ربات خوش آمدید!',
+        'default_start' => 'لطفاً گزینه موردنظر خود را از منوی زیر انتخاب کنید.',
+        'default_return' => '🏠 منوی اصلی',
         'help_button' => '📚 کانال آموزش و راهنما',
+        'support_button' => '🎫 تیکت پشتیبانی',
     ],
 
     // ── متن‌های صفحهٔ مستقل ورود (خروجی HTML و JavaScript) ──

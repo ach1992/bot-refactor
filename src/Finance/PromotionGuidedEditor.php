@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/../Presentation/Text.php';
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/PromotionEditor.php';
 
@@ -172,6 +173,11 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
     if ($screen==='home') {
         $heading=match($d['mode']){'segment'=>achbotMessage('payment.promotions.groups'),'coupon'=>achbotMessage('payment.promotions.coupons'),'gift'=>achbotMessage('payment.promotions.wallet_gifts'),'topup'=>achbotMessage('payment.promotions.wallet_topups'),default=>achbotMessage('payment.promotions.campaigns')};
         $title='<b>'.htmlspecialchars($heading.' · '.($d['title']?:achbotMessage('payment.promotions.draft_untitled')),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8').'</b>'."\n".achbotMessage('payment.promotions.guide_draft_status')."\n\n".$title;
+        if ($d['mode']!=='segment' && $d['id']!==null) {
+            $current=achbotPromotionAdminRule($db,$d['id'],$d['mode']);
+            if ($current!==null) $title.="\n\n".achbotPromotionCurrentRuleQuota($current,time());
+            else $title.="\n\n".achbotMessage('payment.promotions.missing_target');
+        }
         foreach ($sections as $key=>[$label,$fs]) {
             $summary=[];
             foreach ($fs as $f) $summary[]=$fields[$f].': '.achbotPromotionEditorLabel(achbotPromoGuideValue($db,$d,$f),23);
@@ -223,7 +229,7 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
             'start'=>['now'=>achbotMessage('payment.promotions.guide_now'),'exact'=>achbotMessage('payment.promotions.guide_exact_date')],
             'end'=>['exact'=>achbotMessage('payment.promotions.guide_exact_date'),'hours'=>achbotMessage('payment.promotions.guide_hours'),'days'=>achbotMessage('payment.promotions.guide_duration_days'),'unlimited'=>achbotMessage('payment.promotions.guide_no_expiry')],
             'remaining','limit'=>['number'=>achbotMessage('payment.promotions.guide_number'),'unlimited'=>achbotMessage('payment.promotions.none')],
-            'min','cap'=>['number'=>achbotMessage('payment.promotions.guide_number'),'zero'=>achbotMessage('payment.promotions.guide_no_cap')],
+            'min','cap'=>['number'=>achbotMessage('payment.promotions.guide_number'),'zero'=>achbotMessage($f==='min'?'payment.promotions.guide_no_min':'payment.promotions.guide_no_cap')],
             'publictitle','publicdescription'=>['text'=>achbotMessage('payment.promotions.edit'),'clear'=>achbotMessage('payment.promotions.guide_clear')],
             default=>throw new LogicException('promotion_field')
         };
@@ -266,7 +272,7 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
     } elseif ($screen==='input') {
         $title=achbotMessage($n['choice']==='exact'?'payment.promotions.guide_date_input':
             (in_array($n['choice'],['text','advanced'],true)?'payment.promotions.guide_text_input':'payment.promotions.guide_numeric_input'));
-        if ($n['choice']==='advanced' || ($n['choice']==='text' && $n['field']==='code')) $title=achbotPromotionEditorPrompt($n['field']);
+        if ($n['choice']==='advanced' || ($n['choice']==='text' && $n['field']==='code')) $title=achbotPromotionEditorPrompt($n['field'],$d['mode']);
         if ($n['choice']==='search') $title=achbotMessage('payment.promotions.search_prompt');
         elseif (in_array($d['mode'],['gift','topup'],true) && ($n['field']??null)==='money' &&
             in_array($n['choice'],['fixed','percent'],true))
@@ -307,7 +313,7 @@ function achbotPromoGuideTypedLeaf(string $metric,string $op,int $v): array {
     };
 }
 function achbotPromoGuideDigits(string $value): string {
-    return strtr(trim($value),array_combine(preg_split('//u',"\u{06F0}\u{06F1}\u{06F2}\u{06F3}\u{06F4}\u{06F5}\u{06F6}\u{06F7}\u{06F8}\u{06F9}\u{0660}\u{0661}\u{0662}\u{0663}\u{0664}\u{0665}\u{0666}\u{0667}\u{0668}\u{0669}",-1,PREG_SPLIT_NO_EMPTY),str_split('01234567890123456789')));
+    return \AchBot\Presentation\Text\decimalDigits(trim($value));
 }
 /** Returns whether business content changed; no write is performed here.
  * Caller commits the typed draft and navigation through the original
@@ -443,7 +449,7 @@ function achbotPromoGuideAction(mysqli $db,array &$e,string $action,int $now): b
 function achbotPromoGuideInput(array &$e,string $text,int $now): bool {
     $d=&$e['draft'];$n=$e['guide']??null;
     if (!$n || $n['screen']!=='input') throw new DomainException('promotion_editor_stale');
-    $v=achbotPromoGuideDigits($text);$f=$n['field'];$choice=$n['choice'];$write=false;
+    $f=$n['field'];$choice=$n['choice'];$v=$choice==='search'?trim($text):achbotPromoGuideDigits($text);$write=false;
     if ($choice==='search') {
         if ($v==='' || !mb_check_encoding($v,'UTF-8')) throw new InvalidArgumentException('promotion_search');
         $n['query']=$v;$n['after']=0;$n['screen']=$n['return_screen'];$n['selected']=false;

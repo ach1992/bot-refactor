@@ -172,9 +172,9 @@ def main():
         new=set(sql('fresh_single','SHOW TABLES').splitlines())
         expected={'broadcast_automations','broadcast_automation_members','broadcast_ad_entries','broadcast_ad_attributions','promotion_admin_drafts', 'customer_segments', 'broadcast_recipients', 'broadcast_history_cleanup', 'add_link', 'bc_jobs', 'bc_messages', 'chats', 'chats_info', 'discounts', 'discount_redemptions', 'discount_allowance_adjustments', 'gift_list', 'increase_day', 'increase_order', 'increase_plan', 'needed_sofwares', 'orders_list', 'payment_attempts', 'payment_delivery_attempts', 'payment_delivery_intents', 'payment_delivery_parts', 'payment_followup_attempts', 'payment_followup_intents', 'payment_message_refs', 'payment_transactions', 'pays', 'referral_awards', 'send_list', 'server_categories', 'server_config', 'server_info', 'server_plans', 'service_effects', 'service_mutations', 'service_operations', 'service_plan_changes', 'setting', 'users', 'wallet_adjustments', 'wallet_entries'}
         assert new==expected and not (new & RETIRED),(new-expected,expected-new)
-        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()")=='598'
+        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()")=='604'
         assert sql('fresh_single',"SELECT COUNT(*) FROM (SELECT TABLE_NAME,INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() GROUP BY TABLE_NAME,INDEX_NAME) AS indexes")=='176'
-        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_TYPE='CHECK'")=='51'
+        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_TYPE='CHECK'")=='52'
         assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE()")=='38'
         checks.append('current_schema_structure_counts')
         checks.append('exact_current_table_set')
@@ -299,6 +299,39 @@ def main():
         assert sql(restored,'SELECT * FROM discount_redemptions ORDER BY id')==sql(upgrade,'SELECT * FROM discount_redemptions ORDER BY id')
         assert table_definitions(restored)==table_definitions(upgrade)
         checks.append('promotion_populated_migration_dump_restore_exact')
+        # Rehearse the exact earlier QA schema transition with real original
+        # recipient states, not just the empty schema's total column count.
+        qa='broadcast_qa_upgrade'
+        qa_schema=subprocess.check_output(['git','show','a56c06d0:database/current-schema.sql'],cwd=ROOT,text=True)
+        sql(None,'CREATE DATABASE '+qa+' CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
+        sql(qa,qa_schema)
+        sql(qa,"INSERT INTO send_list(id,type,state,title,text) VALUES (91,'text',2,'Fixture','Original')")
+        sql(qa,"INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid,delivery_state,attempted_at,resolved_at,error_code) VALUES "
+            "(91,1,1001,'pending',NULL,NULL,NULL),"
+            "(91,2,1002,'acknowledged','2026-12-01','2026-12-01',NULL),"
+            "(91,3,1003,'unknown','2026-12-01','2026-12-01',NULL),"
+            "(91,4,1004,'deferred','2026-12-01','2026-12-01',429),"
+            "(91,5,1005,'rejected','2026-12-01','2026-12-01',400)")
+        projection="SELECT broadcast_id,user_row_id,userid,delivery_state,attempted_at,resolved_at,error_code FROM broadcast_recipients ORDER BY user_row_id"
+        original=sql(qa,projection)
+        sql(qa,"INSERT INTO bc_messages(broadcast_id,userid,message_id,pinned) VALUES (91,1002,887,1); INSERT INTO bc_jobs(id,broadcast_id,action,state,new_html) VALUES (91,91,'edit',1,'original edit')")
+
+        for stmt in promotion_statements(from_qa_broadcast=True):sql(qa,stmt)
+        assert sql(qa,projection)==original
+        assert sql(qa,"SELECT CONCAT(userid,':',message_id,':',pinned,':',reply_markup IS NULL) FROM bc_messages WHERE broadcast_id=91")=='1002:887:1:1'
+        assert sql(qa,"SELECT CONCAT(new_html,':',replacement_markup IS NULL,':',unknown_markup_cnt) FROM bc_jobs WHERE id=91")=='original edit:1:0'
+        assert sql(qa,"SELECT COUNT(*) FROM send_list WHERE button_definition IS NULL AND copy_origin IS NULL")=='1'
+
+        assert sql(qa,"SELECT COUNT(*) FROM broadcast_recipients WHERE content_fidelity IS NULL")=='5'
+        assert table_definitions(qa)==table_definitions('fresh_single')
+        sql(qa,"UPDATE broadcast_recipients SET error_code=NULL WHERE user_row_id=4")
+        sql(qa,"UPDATE broadcast_recipients SET content_fidelity='plain' WHERE user_row_id=2")
+        for query in ("UPDATE broadcast_recipients SET content_fidelity='plain' WHERE user_row_id=3",
+                      "UPDATE broadcast_recipients SET content_fidelity='fabricated' WHERE user_row_id=2"):
+            try:sql(qa,query)
+            except RuntimeError as error:assert 'CONSTRAINT' in str(error),error
+            else:raise AssertionError('invalid fidelity accepted')
+        checks.append('broadcast_fidelity_populated_qa_upgrade_preserves_original_evidence')
 
         for name,drop,restore in (
             ('discount_adjustment_unique','ALTER TABLE discount_allowance_adjustments DROP INDEX uq_discount_allowance_source','ALTER TABLE discount_allowance_adjustments ADD UNIQUE INDEX uq_discount_allowance_source(source_ref)'),

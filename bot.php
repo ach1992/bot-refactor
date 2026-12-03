@@ -50,6 +50,50 @@ if (!$ordinaryAdminHome) {
 // Source-authenticated and IP-checked before any administrative moderation.
 if (handleToggleCallbacks($data??null,$chat_id??null,$message_id??null)) return;
 // Channel-exemption settings are admin-only and cannot execute before check().
+if (is_string($data??null) && ($data==='userAccess' || preg_match('/\AchannelExemptList_([0-9]+)\z/D',$data,$exemptPage))) {
+    $actor=(int)$from_id;
+    if (!achbotAdminCanFor($connection,$actor,(int)$admin,'gateway_rules') ||
+        !\AchBot\Telegram\Conversation\verifiedCallback($update,$actor,(int)$message_id)) return;
+    if ($data==='userAccess') {
+        $keys=[[['text'=>achbotMessage('admin_settings.config.get_gate_ways_keys.button.2110b39744'),'callback_data'=>'gr|l']],
+            [['text'=>achbotMessage('admin_settings.user_access.channel'),'callback_data'=>'channelExemptList_0']],
+            [['text'=>achbotMessage('legacy_buttons.back_button'),'callback_data'=>'managePanel']]];
+        $body=achbotMessage('admin_settings.user_access.menu');
+    } else {
+        try {
+            $q=achbotProviderStatement($connection,"SELECT value FROM setting WHERE type='EXEMPTED_USERS' LIMIT 2",'',[]);
+            $rows=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
+            if (count($rows)>1) throw new RuntimeException('exemption_ambiguous');
+            $members=$rows?json_decode($rows[0]['value'],true,512,JSON_THROW_ON_ERROR):[];
+            if (!is_array($members) || !array_is_list($members)) throw new RuntimeException('exemption_invalid');
+            $ids=[];
+            foreach ($members as $member) {
+                if ((!is_int($member) && !is_string($member)) ||
+                    ($id=filter_var($member,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]))===false)
+                    throw new RuntimeException('exemption_member_invalid');
+                $ids[$id]=$id;
+            }
+            $ids=array_values($ids);sort($ids,SORT_NUMERIC);
+            $page=min((int)$exemptPage[1],max(0,intdiv(count($ids)-1,20)));
+            $slice=array_slice($ids,$page*20,20);
+            $body=achbotMessage('admin_settings.user_access.list',['count'=>count($ids)]);
+            foreach ($slice as $id) $body.="\n<code>".$id."</code>";
+            if (!$slice) $body.="\n".achbotMessage('admin_settings.user_access.empty');
+            $keys=[[['text'=>achbotMessage('admin_settings.user_access.add'),'callback_data'=>'addExemptUser'],
+                ['text'=>achbotMessage('admin_settings.user_access.remove'),'callback_data'=>'removeExemptUser']]];
+            $nav=[];
+            if ($page>0) $nav[]=['text'=>achbotMessage('purchase.catalogue.previous_page'),'callback_data'=>'channelExemptList_'.($page-1)];
+            if (($page+1)*20<count($ids)) $nav[]=['text'=>achbotMessage('purchase.catalogue.next_page'),'callback_data'=>'channelExemptList_'.($page+1)];
+            if ($nav) $keys[]=$nav;
+        } catch (Throwable $error) {
+            error_log('achbot_exemption_list_unavailable class='.get_class($error));
+            $body=achbotMessage('admin_settings.user_access.unavailable');$keys=[];
+        }
+        $keys[]=[['text'=>achbotMessage('legacy_buttons.back_button'),'callback_data'=>'userAccess']];
+    }
+    \AchBot\Telegram\Conversation\replaceTransient($actor,(int)$message_id,$body,json_encode(['inline_keyboard'=>$keys],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
+    return;
+}
 if (achbotHandleChannelExemption($data??null,$text??null,$userInfo??null)) return;
 
 /*
@@ -172,10 +216,14 @@ if ($isStart) {
         sendMessage(\achbotMessage('bot.bootstrap.unavailable'), null, 'HTML');
         return;
     }
-    $userInfo = $registration['user'];
+    // Registration has returned and released its own lock. A newer
+    // authoritative snapshot can now contain an editor that was absent
+    // at bootstrap; admit it before any actor navigation/projection.
+    $userInfo = \AchBot\Telegram\Conversation\adoptWebhookActorSnapshot(
+        $connection,(int)$from_id,$registration['user'],$update);
     // Do not remove a channel-join prompt unless verified registration
-    // (or the uniquely resolved pre-existing identity) actually succeeded.
-    if ($isJoinCallback) delMessage();
+    // and projection admission both succeeded.
+    if ($userInfo!==null && $isJoinCallback) delMessage();
     $awarded = $registration['reward'];
     if ($registration['created'] && is_array($awarded)) {
         $inviter = $awarded['inviter'];
@@ -186,8 +234,11 @@ if ($isStart) {
             . \achbotMessage('bot.bot.webhook_ingress_authenticated.text.750b1aaad1') . number_format($actualReward) . \achbotMessage('bot.bot.webhook_ingress_authenticated.text.81a62ff6c6')
             . \achbotMessage('bot.bot.webhook_ingress_authenticated.text.87d0794e8e') . number_format($oldWallet) . \achbotMessage('bot.bot.webhook_ingress_authenticated.text.81a62ff6c6')
             . \achbotMessage('bot.bot.webhook_ingress_authenticated.text.447278518a') . number_format($newWallet) . \achbotMessage('labels.currency_toman_suffix');
+        // This notice belongs to the already committed registration,
+        // even if the subsequent actor projection could not be admitted.
         sendMessage($inviterMsg, null, 'html', $inviter);
     }
+    if ($userInfo===null) return;
     $text = '/start';
 }
 
@@ -206,15 +257,18 @@ if($userInfo['phone'] == null && $from_id != $admin && $userInfo['isAdmin'] != t
             }
             setUser($phone_number, 'phone');
 
-            sendMessage(\achbotMessage('legacy_messages.phone_confirmed'),$removeKeyboard, 'HTML');
-            $text = "/start";
-
             $stmt = $connection->prepare("SELECT * FROM `users` WHERE `userid`=?");
             $stmt->bind_param("i", $from_id);
             $stmt->execute();
             $uinfo = $stmt->get_result();
-            $userInfo = $uinfo->fetch_assoc();
+            $phoneRow = $uinfo->fetch_assoc() ?: [];
             $stmt->close();
+            $userInfo = \AchBot\Telegram\Conversation\adoptWebhookActorSnapshot(
+                $connection,(int)$from_id,$phoneRow,$update);
+            if ($userInfo===null) return;
+
+            sendMessage(\achbotMessage('legacy_messages.phone_confirmed'),$removeKeyboard, 'HTML');
+            $text = "/start";
         }
     }else{
         sendMessage(\achbotMessage('legacy_messages.send_your_phone_number'), json_encode([
@@ -265,6 +319,8 @@ if (($isStart??false) || (!isset($update->callback_query) && ($text==='/start' |
     achbotRefreshUserProfile($connection, $update ?? null, $menuActor);
     $abandoned=\AchBot\Telegram\Conversation\abandonedEditorPresentation($menuRow,$menuActor);
     $home=achbotCurrentMessage('start_message');
+    if ($customerShortcut===null && isset($data) && (in_array($data,['navHome','mainMenu','evidenceHome'],true) || $paymentHome))
+        $home=achbotCurrentMessage('reached_main_menu');
     if ($abandoned==='reply')
         \AchBot\Telegram\Conversation\removeReplyKeyboard(achbotMessage('legacy_messages.operation_canceled'));
     elseif ($abandoned==='inline') $home=achbotMessage('legacy_messages.operation_canceled')."\n\n".$home;
@@ -405,24 +461,31 @@ $statOptions = [
 ];
 
 // بررسی اگر داده در آرایه است و کاربر ادمین است
-if (in_array($data, $statOptions) && ($from_id == $admin || $userInfo['isAdmin'] == true)) {
+$statsPage=0;
+$statsData=$data;
+if (is_string($data) && preg_match('/\A(stats_users|stats_orders|stats_sales)_p([0-9]+)\z/D',$data,$pageMatch)) {
+    $statsData=$pageMatch[1];$statsPage=(int)$pageMatch[2];
+}
+if (in_array($statsData, $statOptions) && ($from_id == $admin || $userInfo['isAdmin'] == true)) {
+    if (!achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'stats') ||
+        !\AchBot\Telegram\Conversation\verifiedCallback($update,(int)$from_id,(int)$message_id)) return;
     // تعیین کلید آمار
-    $statsKey = ($data == 'botReports') ? 'show_stats_menu' : $data;
+    $statsKey = ($statsData == 'botReports') ? 'show_stats_menu' : $statsData;
 
     // آرایه برای عنوان‌ها
     $titles = [
         'stats_users' => \achbotMessage('bot.bot.webhook_ingress_authenticated.text.d4b423ba4f'),
         'stats_orders' => \achbotMessage('labels.admin_subscription_stats'),
-        'stats_sales' => \achbotMessage('labels.admin_sales_stats'),
+        'stats_sales' => '<b>'.\achbotMessage('labels.admin_sales_stats').'</b>',
     ];
 
     // انتخاب عنوان بر اساس کلید
     $title = $titles[$statsKey] ?? \achbotMessage('bot.bot.webhook_ingress_authenticated.text.cab0824f0a');
 
-    $replyMarkup = getBotReportKeys($statsKey);
+    $replyMarkup = getBotReportKeys($statsKey,$title,$statsPage);
 
     if ($replyMarkup !== false && $replyMarkup !== null) {
-        editText($message_id, $title, $replyMarkup);
+        \AchBot\Telegram\Conversation\replaceTransient((int)$from_id,(int)$message_id,$title,$replyMarkup);
     }
 
     exit;
@@ -823,6 +886,7 @@ if (isset($update->message->text) && !isset($update->callback_query) && $userInf
 require_once __DIR__.'/src/Admin/ReferralSettings.php';
 if (achbotReferralSettingsRoute($connection,(int)$from_id,$update,$userInfo,$cancelKey)) return;
 if(isset($update->message->text) && !isset($update->callback_query) && preg_match('/^edit(RewaredTime)$/D', $userInfo['step'], $match) && ($from_id == $admin || $userInfo['isAdmin'] == true) && $text != \achbotMessage('legacy_buttons.cancel')){
+    $text=\AchBot\Presentation\Text\decimalDigits((string)$text);
     if(!is_numeric($text)){
         sendMessage(\achbotMessage('bot.bot.edit_invite_amount.message.d86a0557a7'), null, 'HTML');
         exit();
@@ -838,7 +902,7 @@ if(isset($update->message->text) && !isset($update->callback_query) && preg_matc
     exit();
 }
 
-if($data=="inviteFriends"){
+if($data=="inviteFriends" || $data==="inviteFriendsEvidence"){
     $actor=(int)$from_id;
     $source=\AchBot\Telegram\Conversation\source($update,$actor,true);
     if (!$source || ($source->from->is_bot??false)!==true) return;
@@ -923,7 +987,7 @@ if($data=="inviteFriends"){
                 );
             }
             $detailsId=\AchBot\Telegram\Conversation\acknowledgedMessage($details,$actor);
-            if ($detailsId!==null && $detailsId!==$msgId && $detailsId!==$source->message_id &&
+            if ($data!=='inviteFriendsEvidence' && $detailsId!==null && $detailsId!==$msgId && $detailsId!==$source->message_id &&
                 \AchBot\Telegram\Conversation\verifiedCallback($update,$actor,$source->message_id)) {
                 try {delMessage($source->message_id,$actor);} catch(Throwable $ignored){}
             }
@@ -1293,6 +1357,10 @@ if (is_string($userInfo['step']??null) &&
         catch (Throwable $ignored) {}
         return;
     } catch (Throwable $e) {
+        if (str_starts_with($directStep,'achbotDirectGiftRemark:') && $e->getMessage()==='direct_gift_order_missing') {
+            sendMessage(achbotMessage('admin_settings.direct_gift_order_missing'),null,'HTML');
+            return;
+        }
         if ($e->getMessage()==='direct_gift_duplicate_source_conflict')
             error_log('direct_gift_source_provenance_conflict update_id='.(int)$directSource['update_id']);
         else error_log('direct_gift_claim_or_step_unconfirmed');
@@ -1371,27 +1439,29 @@ if (is_string($userInfo['step']??null) &&
 // ACHBOT_DIRECT_GIFT_ROUTE_END
 
 if(preg_match('/^giftServerDay([1-9][0-9]*)$/D',$userInfo['step'], $match) && ($from_id == $admin || $userInfo['isAdmin'] == true) && $text != \achbotMessage('legacy_buttons.cancel')){
-    if(is_numeric($text)){
-        $giftDays=achbotWholeServiceUnits($text,achbotServiceDaysMax(),true);
+    $giftInput=\AchBot\Presentation\Text\decimalDigits((string)$text);
+    if(is_numeric($giftInput)){
+        $giftDays=achbotWholeServiceUnits($giftInput,achbotServiceDaysMax(),true);
         if($giftDays!==null){
             if (!setUser('giftServerVolume' . $match[1] . "_" . $giftDays)) return;
             sendMessage(\achbotMessage('bot.bot.gift_volume_and_day.message.9ab673c836'), null, 'HTML');
             return;
         }else sendMessage(\achbotMessage('bot.bot.gift_volume_and_day.message.40747d2ee6'), null, 'HTML');
-    }else sendMessage(\achbotMessage('legacy_messages.send_only_number'), null, 'HTML');
+    }else sendMessage(\achbotMessage('legacy_messages.numeric_service_units'), null, 'HTML');
 }
 if(preg_match('/^giftServerVolume([1-9][0-9]*)_(0|[1-9][0-9]*)$/D',$userInfo['step'],$match) && ($from_id == $admin || $userInfo['isAdmin'] == true) && $text != \achbotMessage('legacy_buttons.cancel')){
-    if(is_numeric($text)){
-        if($text >= 0){
+    $giftInput=\AchBot\Presentation\Text\decimalDigits((string)$text);
+    if(is_numeric($giftInput)){
+        if($giftInput >= 0){
             // Bind the new-format job provenance atomically with its queue
             // row. Old zero-offset jobs may already have remote effects.
-            $volume=filter_var((string)$text,FILTER_VALIDATE_INT,
+            $volume=filter_var($giftInput,FILTER_VALIDATE_INT,
                 ['options'=>['min_range'=>0,'max_range'=>2147483647]]);
             $days=filter_var($match[2],FILTER_VALIDATE_INT,
                 ['options'=>['min_range'=>0,'max_range'=>achbotServiceDaysMax()]]);
             $sid=filter_var($match[1],FILTER_VALIDATE_INT,
                 ['options'=>['min_range'=>1,'max_range'=>2147483647]]);
-            if (!preg_match('/^(0|[1-9][0-9]*)$/D',(string)$text) ||
+            if (!preg_match('/^(0|[1-9][0-9]*)$/D',$giftInput) ||
                 $volume===false || $days===false || $sid===false ||
                 ($volume===0 && $days===0) ||
                 ($volume>0 && $volume%1024!==0)) {
@@ -1431,7 +1501,7 @@ if(preg_match('/^giftServerVolume([1-9][0-9]*)_(0|[1-9][0-9]*)$/D',$userInfo['st
                 }
             }
         }else sendMessage(\achbotMessage('bot.bot.gift_volume_and_day.message.40747d2ee6'), null, 'HTML');
-    }else sendMessage(\achbotMessage('legacy_messages.send_only_number'), null, 'HTML');
+    }else sendMessage(\achbotMessage('legacy_messages.numeric_service_units'), null, 'HTML');
 }
 else {
     require __DIR__ . '/src/Subscription/AccountDeletion.php';
@@ -1662,7 +1732,9 @@ if($data == 'reciveApplications') {
         $title = $file['title'];
         $keyboard[] = ['text' => "$title", 'url' => $link];
     }
-	$keyboard[] = ['text'=>\achbotMessage('legacy_buttons.back_to_main'),'callback_data'=>"mainMenu"];
+    $helpChannelUrl=\AchBot\Presentation\Text\configuredDestination($botState,'helpChannel');
+    if ($helpChannelUrl!=='') $keyboard[]=['text'=>achbotMessage('instance_content.help_button'),'url'=>$helpChannelUrl];
+    $keyboard[] = ['text'=>\achbotMessage('legacy_buttons.back_to_main'),'callback_data'=>"mainMenu"];
     $keyboard = array_chunk($keyboard,1);
     editText($message_id, \achbotMessageHtml('bot.bot.recive_applications.message.ec86dead1a', ['supportID' => $supportID]), json_encode(['inline_keyboard'=>$keyboard]), "html");
 }

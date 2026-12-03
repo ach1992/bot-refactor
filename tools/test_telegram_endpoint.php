@@ -7,6 +7,7 @@ use function AchBot\Telegram\Transport\endpointSettings;
 use function AchBot\Telegram\Transport\endpointUrl;
 use function AchBot\Telegram\Transport\webhookSourceAllowed;
 use function AchBot\Telegram\Messages\getFileUrl;
+use AchBot\Telegram\Messages\CallbackAnswerFallback;
 
 $cases=0;
 function requireEndpoint(bool $result,string $why): void {
@@ -66,4 +67,34 @@ invalidEndpoint(null);
 invalidEndpoint(['api_base_ur1'=>'http://127.0.0.1']);
 unset($GLOBALS['achbotTelegramTransport']);
 requireEndpoint(endpointSettings()===$default,'installation_state_leaked');
+// Ordinary callback navigation, explicit alerts, failed/ambiguous explicit
+// answers and fatal requests must not produce competing answers.
+$answers=[];
+$send=static function($method,$payload) use (&$answers) {
+    $answers[]=[$method,$payload];
+    return (object)['ok'=>true];
+};
+$ack=CallbackAnswerFallback::forId('fixture-query');
+requireEndpoint($ack!==null,'callback_ack_context');
+$ack->observe('editMessageText',['callback_query_id'=>'fixture-query']);
+$ack->finish($send);
+$ack->finish($send);
+requireEndpoint($answers===[['answerCallbackQuery',[
+    'callback_query_id'=>'fixture-query','text'=>'','show_alert'=>false]]],
+    'callback_navigation_empty_answer_once');
+foreach (['alert','unknown_explicit_result'] as $name) {
+    $answers=[];$ack=CallbackAnswerFallback::forId('fixture-query');
+    $ack->observe('answerCallbackQuery',['callback_query_id'=>'fixture-query']);
+    $ack->finish($send);
+    requireEndpoint($answers===[],'callback_preserves_'.$name);
+}
+$answers=[];$ack=CallbackAnswerFallback::forId('fixture-query');
+$ack->observe('answerCallbackQuery',['callback_query_id'=>'unrelated-query']);
+$ack->finish($send,['type'=>E_WARNING]);
+requireEndpoint(count($answers)===1,'callback_unrelated_answer_does_not_consume');
+$answers=[];$ack=CallbackAnswerFallback::forId('fixture-query');
+$ack->finish($send,['type'=>E_ERROR]);
+requireEndpoint($answers===[],'callback_fatal_no_fallback');
+foreach ([null,'',123,false,[]] as $bad)
+    requireEndpoint(CallbackAnswerFallback::forId($bad)===null,'callback_invalid_id');
 echo json_encode(['status'=>'PASS','cases'=>$cases,'network_requests'=>0]);

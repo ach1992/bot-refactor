@@ -32,6 +32,7 @@ $botState=['rewardChannel'=>'@fixturechannel'];
 require_once __DIR__.'/messages/loader.php';
 require_once __DIR__.'/notifications-under-test.php';
 require_once __DIR__.'/src/Purchase/Core.php';
+require_once __DIR__.'/src/Presentation/Text.php';
 function sendMessage($text,$keys=null,$mode=null,$recipient=null) {
     file_put_contents(getenv('ACHBOT_DIRECT_LOG'),json_encode(['recipient'=>(string)$recipient,'text'=>$text,
         'context'=>$GLOBALS['achbotTelegramDiagnosticContext']??null],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)."\n",FILE_APPEND);
@@ -275,7 +276,8 @@ def main():
         (stage/'day.php').write_text(DAY)
         for invalid in ('1.5','-1','999999999999','no'):
             assert not run(work,env,stage,'day.php',invalid),invalid
-        assert json.loads(run(work,env,stage,'day.php','2.0'))['step']=='giftServerVolume2_2'
+        for accepted in ('2.0','۲.۰','٢.٠'):
+            assert json.loads(run(work,env,stage,'day.php',accepted))['step']=='giftServerVolume2_2',accepted
         checks.append('actual_day_route_rejects_fraction_and_overflow_canonicalizes_whole_units')
         q("UPDATE users SET step='giftServerVolume2_2' WHERE userid=9002")
         money=q('SELECT userid,wallet FROM users ORDER BY id; SELECT * FROM pays ORDER BY id')

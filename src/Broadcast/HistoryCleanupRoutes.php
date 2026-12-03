@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/../Presentation/Text.php';
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/HistoryCleanup.php';
 require_once __DIR__.'/../../messages/loader.php';
@@ -22,10 +23,56 @@ function achbotBroadcastCleanupStatusText(array $row): string {
 function achbotBroadcastCleanupButton(string $text,string $action): array {
     return [['text'=>$text,'callback_data'=>$action]];
 }
-function achbotBroadcastCleanupEmit(int $actor,?int $message,string $body,array $rows,?int $replyTo=null): void {
+function achbotBroadcastCleanupEmit(int $actor,?int $message,string $body,array $rows,?int $replyTo=null): ?int {
     $keys=json_encode(['inline_keyboard'=>$rows],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
-    if ($message!==null) \AchBot\Telegram\Conversation\replaceTransient($actor,$message,$body,$keys);
-    else sendMessage($body,$keys,'HTML',$actor,$replyTo);
+    if ($message!==null) return \AchBot\Telegram\Conversation\replaceTransient($actor,$message,$body,$keys);
+    return \AchBot\Telegram\Conversation\acknowledgedMessage(sendMessage($body,$keys,'HTML',$actor,$replyTo),$actor);
+}
+/**
+ * Render only the committed, still-current editor generation. An exact
+ * replacement ACK can move its prompt binding; never reopen a consumed editor.
+ */
+function achbotBroadcastEmitBoundPrompt(mysqli $db,int $actor,int $rowId,string $step,int $event,?int $message,string $body,array $rows): ?int {
+    try {
+        if (!\AchBot\Telegram\Conversation\ownsBroadcastProjection($db,$actor))
+            throw new LogicException('broadcast_projection_lease_missing');
+        $row=achbotProviderRow($db,'SELECT step,temp FROM users WHERE id=? AND userid=?','ii',[$rowId,$actor]);
+        $generation=$row?\AchBot\Telegram\Conversation\editorOpeningGeneration($row):null;
+        if (!$row || $row['step']!==$step || ($generation['update']??null)!==$event ||
+            ($generation['prompt']??null)!==$message) return null;
+        $bind=static function(int $new) use($db,$actor,$rowId,$step,$row,$generation,$message):bool {
+            if (!\AchBot\Telegram\Conversation\ownsBroadcastProjection($db,$actor)) return false;
+            if ($new===$message) {
+                $current=achbotProviderRow($db,'SELECT step,temp FROM users WHERE id=? AND userid=?','ii',[$rowId,$actor]);
+                return $current===$row;
+            }
+            $temp=$generation['update'].':'.$generation['opened_at'].':'.$new;
+            $q=achbotProviderStatement($db,'UPDATE users SET temp=? WHERE id=? AND userid=? AND BINARY step=BINARY ? AND BINARY temp=BINARY ?',
+                'siiss',[$temp,$rowId,$actor,$step,$row['temp']]);
+            $changed=$q->affected_rows;$q->close();
+            if ($changed!==1) {
+                error_log('achbot_broadcast_prompt_binding_lost actor='.$actor.' message_id='.$new);
+                return false;
+            }
+            return true;
+        };
+        $keys=json_encode(['inline_keyboard'=>$rows],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+        if ($message!==null)
+            return \AchBot\Telegram\Conversation\replaceTransientResult($actor,$message,$body,$keys,bind:$bind)['message_id'];
+        $new=\AchBot\Telegram\Conversation\acknowledgedMessage(sendMessage($body,$keys,'HTML',$actor),$actor);
+        return $new!==null && $bind($new)?$new:null;
+    } catch (Throwable $e) {
+        error_log('achbot_broadcast_prompt_binding_unconfirmed actor='.$actor.' class='.get_class($e));
+        return null;
+    }
+}
+function achbotBroadcastOpenInlinePrompt(mysqli $db,int $actor,int $primary,array $cached,$update,string $step,?int $message,string $body,array $rows): bool {
+    if (!achbotBroadcastOpenEditor($db,$actor,$primary,$cached,$step,$update,$message)) return false;
+    $new=achbotBroadcastEmitBoundPrompt($db,$actor,(int)$cached['id'],$step,$update->update_id,$message,$body,$rows);
+    $previous=\AchBot\Telegram\Conversation\broadcastEditorPrompt($cached);
+    if ($new!==null && $previous!==null && $previous!==$message && $previous!==$new)
+        \AchBot\Telegram\Conversation\retireTransientControls($actor,$previous);
+    return true;
 }
 function achbotBroadcastCleanupShowPreview(mysqli $db,int $actor,int $primary,?int $message,int $mode,string $scope): void {
     $p=achbotBroadcastCleanupPreview($db,$actor,$primary,$mode,$scope);
@@ -66,31 +113,34 @@ function achbotBroadcastCleanupHandle(mysqli $db,int $actor,int $primary,array $
     if (!achbotAdminCanFor($db,$actor,$primary,'operations')) return true;
     $frame=\AchBot\Telegram\Conversation\source($update,$actor,$callback);
     if (!$frame || ($callback && !\AchBot\Telegram\Conversation\verifiedCallback($update,$actor,$frame->message_id))) return true;
-    $message=$callback?$frame->message_id:null;
+    if (!$callback && !\AchBot\Telegram\Conversation\editorAcceptsUpdate($cached,$actor,$update)) return true;
+    $message=$callback?$frame->message_id:\AchBot\Telegram\Conversation\broadcastEditorPrompt($cached);
     $back=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),'broadcastHistory_0');
     if ($callback && $action==='broadcastCleanup') {
+        if (preg_match('/\AbroadcastCleanupDate_[12]\z/D',$step) &&
+            \AchBot\Telegram\Conversation\transitionEditor($db,$actor,$cached,update:$update)===null) return true;
         achbotBroadcastCleanupEmit($actor,$message,achbotMessage('broadcast.routes.cleanup_intro'),[
             achbotBroadcastCleanupButton(achbotBroadcastCleanupModeLabel(1),'broadcastCleanupDate_1'),
             achbotBroadcastCleanupButton(achbotBroadcastCleanupModeLabel(2),'broadcastCleanupDate_2'),
             achbotBroadcastCleanupButton(achbotMessage('broadcast.routes.cleanup_requests'),'broadcastCleanupRequests_0'),$back]);
     } elseif ($callback && preg_match('/^broadcastCleanupDate_([12])$/D',$action,$m)) {
-        if (!achbotBroadcastOpenEditor($db,$actor,$primary,$cached,$action,$update)) return true;
-        achbotBroadcastCleanupEmit($actor,$message,achbotMessage('broadcast.routes.cleanup_date_prompt'),[
-            achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),'mainMenu')]);
+        if (!achbotBroadcastOpenInlinePrompt($db,$actor,$primary,$cached,$update,$action,$message,
+            achbotMessage('broadcast.routes.cleanup_date_prompt'),[
+                achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),'broadcastCleanup')])) return true;
     } elseif ($dateInput) {
         if ($input===achbotMessage('legacy_buttons.cancel')) return false;
-        $digits=strtr(trim($input),array_combine(preg_split('//u',"\u{06F0}\u{06F1}\u{06F2}\u{06F3}\u{06F4}\u{06F5}\u{06F6}\u{06F7}\u{06F8}\u{06F9}\u{0660}\u{0661}\u{0662}\u{0663}\u{0664}\u{0665}\u{0666}\u{0667}\u{0668}\u{0669}",-1,PREG_SPLIT_NO_EMPTY),str_split('01234567890123456789')));
+        $digits=\AchBot\Presentation\Text\decimalDigits(trim($input));
         $scope=preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/D',$digits)?'d'.str_replace('-','',$digits):'';
         if (achbotBroadcastCleanupScope($scope)===null) {
-            achbotBroadcastCleanupEmit($actor,null,achbotMessage('broadcast.routes.cleanup_invalid_date'),[
-                achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),'mainMenu')]);return true;
+            achbotBroadcastCleanupEmit($actor,$message,achbotMessage('broadcast.routes.cleanup_invalid_date'),[
+                achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),'broadcastCleanup')]);return true;
         }
         if (\AchBot\Telegram\Conversation\editorOpeningGeneration($cached)===null ||
             \AchBot\Telegram\Conversation\transitionEditor($db,$actor,$cached,'none',null,
                 static function(mysqli $db) use($actor,$primary): void {
                     if (!achbotAdminCanLocked($db,$actor,$primary,'operations')) throw new DomainException('broadcast_cleanup_denied');
                 },$update)===null) return true;
-        achbotBroadcastCleanupShowPreview($db,$actor,$primary,null,(int)$d[1],$scope);
+        achbotBroadcastCleanupShowPreview($db,$actor,$primary,$message,(int)$d[1],$scope);
     } elseif ($callback && preg_match('/^broadcastCleanPreview_([12])_(j[1-9][0-9]*|d[0-9]{8})$/D',$action,$m)) {
         achbotBroadcastCleanupShowPreview($db,$actor,$primary,$message,(int)$m[1],$m[2]);
     } elseif ($callback && preg_match('/^broadcastCleanGo_([12])_(j[1-9][0-9]*|d[0-9]{8})_([a-f0-9]{24})$/D',$action,$m)) {

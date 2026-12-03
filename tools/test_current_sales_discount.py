@@ -44,16 +44,19 @@ foreach (['fetchData','sendChunkedMessages','getBotReportKeys','calculateSalesBe
     eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php',$name)));
 $x=json_decode($argv[4],true,512,JSON_THROW_ON_ERROR);
 if ($x['op']==='report') {
-    $r=json_decode(getBotReportKeys('stats_sales'),true,512,JSON_THROW_ON_ERROR);
-    if ($r!==json_decode(getBotReportKeys('stats_sales'),true,512,JSON_THROW_ON_ERROR))
+    $body=$again='';
+    $r=json_decode(getBotReportKeys('stats_sales',$body),true,512,JSON_THROW_ON_ERROR);
+    if ($r!==json_decode(getBotReportKeys('stats_sales',$again),true,512,JSON_THROW_ON_ERROR) || $body!==$again)
         throw new RuntimeException('unstable report');
+    $r['body']=$body;
 } elseif ($x['op']==='receipt_stats') {
     $r=json_decode(buildAdminKeyboardWithStats($connection,'approve','decline','fixture',$x['owner']),true,512,JSON_THROW_ON_ERROR);
 } elseif ($x['op']==='user_info') {
     $r=getUserInfoKeys($x['owner']);
 } elseif ($x['op']==='stats_menu') {
-    $keys=getBotReportKeys($x['menu']);
-    $r=$keys===false?$events:json_decode($keys,true,512,JSON_THROW_ON_ERROR);
+    $body='';
+    $keys=getBotReportKeys($x['menu'],$body,(int)($x['page']??0));
+    $r=$keys===false?$events:json_decode($keys,true,512,JSON_THROW_ON_ERROR)+['body'=>$body];
 } elseif ($x['op']==='range') {
     calculateSalesBetweenDates($x['start'],$x['end']);$r=$events;
 } elseif ($x['op']==='payments') {
@@ -177,23 +180,49 @@ def main():
         op=operation(2010,'late-credit',110000,'awaiting_funds',pid=p)
         sql(f"UPDATE service_operations SET stage='cancelled',failure_code='service_subject_superseded' WHERE id={op}")
         # Distinct report date windows and original plan/server ownership.
-        report=invoke('report')['inline_keyboard']
-        by_label={row[1]['text']:row[0]['text'] for row in report if len(row)==2}
+        report=invoke('report')
+        body=report['body']
+        by_label=dict(line.split(': ',1) for line in body.splitlines() if ': ' in line)
         expected={
-            '📈 فروش کل':870000,'🛍 فروش ماه':800000,'🤝 فروش همکاری ماه':300000,
+            '📈 فروش کل':870000,'🛍 فروش ماه':800000,'🤝 ماه':300000,
             '💼 مجموع فروش با کیف پول':500000,
         }
         for label,amount in expected.items():
-            assert by_label[label].startswith(f'{amount:,} '),(label,by_label.get(label),report)
-        assert '3' in by_label[catalog_message('admin_settings.config.get_plan_title.button.4992ee1ce3')],by_label
-        assert '4' in by_label[catalog_message('admin_settings.config.get_plan_title.button.4a9dde94ce')],by_label
-        def amounts(callback):
-            return [row[0]['text'] for row in report if len(row)==2 and row[0]['callback_data']==callback]
-        for callback,amount in [('server_sales_2',420000),('server_sales_3',450000),
-                ('server_sales_month_2',350000),('server_sales_month_3',450000),
-                ('server_sales_4',0),('plan_sales_7',420000),('plan_sales_8',450000)]:
-            assert amounts(callback)[0].startswith(f'{amount:,} '),(callback,amounts(callback))
-        cases.append('actual_sales_keyboard_net_completed_value_wallet_origin_and_original_windows')
+            assert by_label[label].startswith(f'{amount:,} '),(label,by_label.get(label),body)
+        assert by_label[catalog_message('admin_settings.config.sales_operation_count')]=='5',body
+        assert by_label[catalog_message('admin_settings.config.get_plan_title.button.4992ee1ce3')]=='3 عملیات',body
+        assert '4' in by_label[catalog_message('admin_settings.config.get_plan_title.button.4a9dde94ce')],body
+        assert catalog_message('admin_settings.config.get_plan_title.button.ec06326997') in body
+        def section(key):
+            title='<b>'+catalog_message('admin_settings.config.get_plan_title.button.'+key)+'</b>'
+            return body.split(title,1)[1].split('<b>',1)[0]
+        for section_key,label,amount in [('e24c37f91d','Fixture A (#2)',420000),('e24c37f91d','Fixture B (#3)',450000),
+                ('b5fda480a4','Fixture A (#2)',350000),('b5fda480a4','Fixture B (#3)',450000),
+                ('e24c37f91d','Fixture Empty (#4)',0),('ee3938f6be','Plan A (#7)',420000),('ee3938f6be','Plan B (#8)',450000)]:
+            assert f'{label}: {amount:,} ' in section(section_key),(section_key,label,body)
+        assert {b['callback_data'] for row in report['inline_keyboard'] for b in row}=={
+            'top_50_pays','top_50_pays_month','top_50_pays_week','top_50_pays_24h','custom_sales_date','show_stats_menu'}
+        cases.append('actual_sales_body_net_completed_value_wallet_origin_and_original_windows')
+        # More than one Telegram message of server facts must remain readable
+        # and complete without truncation or invented static callbacks.
+        for sid in range(100,144):
+            sql(f"INSERT INTO server_info(id,title,ucount,remark,flag,active,state) VALUES ({sid},CONCAT('&<fixture> ',REPEAT('A',70)),'100','x','',1,1)")
+        pages=[];page=0
+        while True:
+            v=invoke('stats_menu',menu='stats_sales',page=page)
+            import html,re
+            plain=html.unescape(re.sub(r'</?b>','',v['body']))
+            assert len(plain.encode('utf-16-le'))//2<=4096
+            pages.append(v['body'])
+            nav=[b['callback_data'] for row in v['inline_keyboard'] for b in row]
+            if f'stats_sales_p{page+1}' not in nav:break
+            page+=1
+            assert page<10
+        assert len(pages)>1 and '&amp;&lt;fixture&gt;' in ''.join(pages)
+        for sid in range(100,144):
+            assert ''.join(pages).count(f'(#{sid}):')==2
+        sql('DELETE FROM server_info WHERE id BETWEEN 100 AND 143')
+        cases.append('report_native_length_pagination_and_literal_server_labels')
         # Explicit payment history remains receipt-based, including incoming
         # money credited despite invalidated services and independent topups.
         assert invoke('payment_sum',owner=2010).startswith('110,000 ')
@@ -401,8 +430,9 @@ def main():
         # primary and delegated staff from customer Wallet rankings.
         sql("UPDATE users SET wallet=9000000 WHERE userid=1001; UPDATE users SET wallet=8000000 WHERE userid=9001; UPDATE users SET wallet=7000000 WHERE userid=9002")
         sql(f"INSERT INTO orders_list(userid,token,transid,fileid,server_id,remark,uuid,expire_date,link,amount,status,date) VALUES (1001,'','',0,2,'fixture-import','',0,'[]',0,1,'{now}'),(99999,'','',0,2,'fixture-orphan','',0,'[]',0,1,'{now}')")
-        keys=invoke('stats_menu',menu='stats_users')['inline_keyboard']
-        labels={row[1]['text']:row[0]['text'] for row in keys if len(row)==2}
+        view=invoke('stats_menu',menu='stats_users')
+        keys=view['inline_keyboard']
+        labels=dict(line.split(': ',1) for line in view['body'].splitlines() if ': ' in line)
         assert int(labels[catalog_message('admin_settings.config.get_bot_report_keys.button.1dec5ab169')])==1,keys
         assert int(labels[catalog_message('admin_settings.config.get_bot_report_keys.button.31f6ac9005')])==int(sql("SELECT COUNT(*) FROM users"))-1,keys
         expected=int(sql("SELECT SUM(wallet) FROM users WHERE isAdmin!=1 AND userid<>9001"))
@@ -418,15 +448,16 @@ def main():
         free=pay(2011,'zero-commercial-stats',0,'paid_with_wallet')
         operation(2011,'zero-commercial-stats',0,'completed',pid=free)
         sql(f"INSERT INTO increase_order(userid,server_id,remark,amount,date,volume,day) VALUES (1001,2,'renew-old',10,'{now}',NULL,NULL),(1001,2,'renew-new',20,'{now}',0,0),(1001,2,'volume-only',30,'{now}',3,NULL),(1001,2,'day-only',40,'{now}',NULL,2),(1001,2,'cross-addon',50,'{now}',3,2),(1001,2,'future-renew',60,'{now+86400}',NULL,NULL)")
-        keys=invoke('stats_menu',menu='stats_orders')['inline_keyboard']
-        labels={row[1]['text']:row[0]['text'] for row in keys if len(row)==2}
+        view=invoke('stats_menu',menu='stats_orders')
+        keys=view['inline_keyboard']
+        labels=dict(line.split(': ',1) for line in view['body'].splitlines() if ': ' in line)
         # External complete 1 + Wallet complete 1 + retained 1 +
         # the buyer-race operation completed above 1 + historical bulk 3
         # + free commercial 1. No import or orphan.
         assert invoke('history',owner=2009)==1
-        assert 'تعداد: 8 اشتراک'==labels[catalog_message('admin_settings.config.get_bot_report_keys.button.ee7b776736')],keys
-        assert 'تعداد: 9 اشتراک'==labels[catalog_message('admin_settings.config.get_bot_report_keys.button.ae5e1f25b3')],keys
-        assert 'تعداد: 2 اشتراک'==labels[catalog_message('admin_settings.config.get_bot_report_keys.button.465e469987')],keys
+        assert '8 اشتراک'==labels[catalog_message('admin_settings.config.get_bot_report_keys.button.ee7b776736')],keys
+        assert '9 اشتراک'==labels[catalog_message('admin_settings.config.get_bot_report_keys.button.ae5e1f25b3')],keys
+        assert '2 اشتراک'==labels[catalog_message('admin_settings.config.get_bot_report_keys.button.465e469987')],keys
         cases.append('purchase_quantities_and_renewal_audits_exclude_noncommercial_and_addon_rows')
 
     report={'status':'PASS','complete':True,'cases':len(cases),'scenarios':cases,

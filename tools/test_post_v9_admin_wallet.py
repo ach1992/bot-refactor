@@ -352,7 +352,7 @@ def main():
         choose=execute(work,env,text='1001',update_id=696,message_id=89)
         assert step(work,env)=='increaseWalletUser1001'
         assert labels['increase'] in messages(choose)
-        amount=execute(work,env,text='350',update_id=697,message_id=90)
+        amount=execute(work,env,text='۳۵۰',update_id=697,message_id=90)
         assert step(work,env)=='achbotWalletReason:credit:1001:350:90:697'
         assert any('دلیل' in m for m in messages(amount))
         final=execute(work,env,text='synthetic operator reason',update_id=701)

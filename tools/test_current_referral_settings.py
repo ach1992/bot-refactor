@@ -10,6 +10,7 @@ import subprocess
 import threading
 import time
 
+from catalog_fixture import message as catalog_message
 import database_fixture as owned
 from source_fixture import write_extracted_driver
 
@@ -29,12 +30,14 @@ function wire($kind,$body,$keys,$mode,$to,$mid=null,$reply=null) {
     global $events,$connection,$spec,$from_id;
     if ((int)achbotProviderRow($connection,'SELECT @@in_transaction AS tx')['tx']!==0)
         throw new RuntimeException('fixture_wire_inside_transaction');
-    if ($kind==='send' && isset($spec['expected_prompt_step'])) {
+    if (in_array($kind,['send','edit'],true) && isset($spec['expected_prompt_step'])) {
         $row=achbotProviderRow($connection,'SELECT step FROM users WHERE userid=?','i',[$from_id]);
         if ($row['step']!==$spec['expected_prompt_step'])
             throw new RuntimeException('fixture_prompt_before_editor_admission');
     }
     $events[]=['kind'=>$kind,'body'=>$body,'keys'=>$keys,'to'=>$to??$from_id,'mode'=>$mode];
+    if ($kind==='edit' && ($spec['ordinary_route']??null)==='chooseSendGroup')
+        $events[array_key_last($events)]['message_id']=$mid;
     if ($reply!==null) $events[array_key_last($events)]['reply']=$reply;
     if (isset($spec['wire_fail_at']) && $spec['wire_fail_at']===count($events)) {
         return match($spec['wire_failure']??'missing') {
@@ -132,6 +135,10 @@ $update=$data!==''?(object)['update_id'=>$spec['update'],'callback_query'=>(obje
     'message'=>(object)['chat'=>$chat,'message_id'=>$mid,'from'=>(object)['is_bot'=>true],'text'=>$text]]]:
     (object)['update_id'=>$spec['update'],'message'=>(object)['from'=>$sender,'chat'=>$chat,'message_id'=>$mid,'date'=>$spec['date']??time()]];
 if ($data==='' && $text!==null) $update->message->text=$text;
+if ($data==='navHome' && ($spec['verified_home']??false)) {
+    $update->callback_query->message->from->id=999999;
+    $update->callback_query->message->reply_markup=(object)['inline_keyboard'=>[[(object)['callback_data'=>'navHome']]]];
+}
 if (isset($spec['photo'])) {$update->message->photo=[(object)['file_id'=>$spec['photo']]];$update->message->caption=$spec['caption']??'';}
 if (isset($spec['entities'])) $update->message->entities=json_decode(json_encode($spec['entities']));
 $message_id=$mid;$chat_id=$from_id;$customerShortcut=null;$status=false;$result=null;
@@ -146,11 +153,15 @@ if (isset($spec['channel_route'])) {
         eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php',$name)));
 }
 
-if ($data==='inviteFriends') {
+if (str_starts_with($data,'editBroadcastAsk_') || str_starts_with($data,'chooseSendGroup_')) {
+    $update->callback_query->message->from->id=999999;
+    $update->callback_query->message->reply_markup=(object)['inline_keyboard'=>[[(object)['callback_data'=>$data]]]];
+}
+if (in_array($data,['inviteFriends','inviteFriendsEvidence'],true)) {
     $botUsername='fixture_bot';$inviteReward=25;
     $update->callback_query->message->from->id=999999;
     if (!($spec['missing_source_keyboard']??false)) {
-        $update->callback_query->message->reply_markup=(object)['inline_keyboard'=>[[(object)['callback_data'=>'inviteFriends']]]];
+        $update->callback_query->message->reply_markup=(object)['inline_keyboard'=>[[(object)['callback_data'=>$data]]]];
     }
 }
 register_shutdown_function(static function() use ($connection,&$status,&$result,&$events){
@@ -176,9 +187,14 @@ register_shutdown_function(static function() use ($connection,&$status,&$result,
         'number_text'=>achbotMessage('legacy_messages.send_only_number'),
         'canceled_text'=>achbotMessage('legacy_messages.operation_canceled'),
         'home_text'=>achbotCurrentMessage('start_message'),
+        'return_text'=>achbotCurrentMessage('reached_main_menu'),
         'user_report_prompt'=>achbotMessage('bot.bot.user_reports.message.b1c793c917'),
         'cancel_keys'=>$GLOBALS['cancelKey']]+$channelReport,JSON_THROW_ON_ERROR);
 });
+// This driver extracts real route blocks rather than including config.php.
+// Exercise its actual Broadcast projection admission before route dispatch.
+$userInfo=\AchBot\Telegram\Conversation\guardBroadcastProjection($connection,$from_id,$userInfo,$update);
+if ($userInfo===null) return;
 // The real ingress permission gate permits a demoted actor to abandon their
 // own stale settings editor without granting settings-write authority.
 if (!achbotAdminRequestAllowed($data,$text,(string)$userInfo['step'])) {achbotAdminDeny();return;}
@@ -209,7 +225,7 @@ if (isset($spec['ordinary_route'])) {
         'giftToAll'=>['bot.php',"if(preg_match('/^giftToAll"],
         'addNewAdmin'=>['src/Admin/Roles.php',"if ((\$data??null)==='addNewAdmin')"],
         'chooseSendGroup'=>['src/Broadcast/Routes.php',"if(preg_match('/^chooseSendGroup_"],
-        'editBroadcastAsk'=>['src/Broadcast/Routes.php',"if(preg_match('/^editBroadcastAsk_"],
+        'editBroadcastAsk'=>['src/Broadcast/Routes.php',"if(preg_match('/^editBroadcast(?:Ask|Policy)_"],
         'editCustomPrice'=>['src/Plans/Administration.php',"if(preg_match('/^editCustom(gbPrice|dayPrice)"],
         'wizwizplanname'=>['src/Plans/Administration.php',"if(preg_match('/^wizwizplan(name|editdes|rial)"],
         'wizwizplaneditdes'=>['src/Plans/Administration.php',"if(preg_match('/^wizwizplan(name|editdes|rial)"],
@@ -227,6 +243,8 @@ if (isset($spec['ordinary_route'])) {
         require_once $root.'/src/Purchase/Core.php';
         if (in_array($route,['chooseSendGroup','editBroadcastAsk'],true))
             require_once $root.'/src/Broadcast/Storage.php';
+        if ($route==='chooseSendGroup')
+            require_once $root.'/src/Broadcast/HistoryCleanupRoutes.php';
         if (!isset($routes[$route])) throw new RuntimeException('fixture_unknown_ordinary_route');
         eval(routeBlock(...$routes[$route]));
     }
@@ -234,8 +252,8 @@ if (isset($spec['ordinary_route'])) {
 }
 $status=achbotReferralSettingsRoute($connection,$from_id,$update,$userInfo,$cancelKey);
 if ($status) return;
-if ($data==='inviteFriends') {
-    eval(routeBlock('bot.php','if($data=="inviteFriends"){'));
+if (in_array($data,['inviteFriends','inviteFriendsEvidence'],true)) {
+    eval(routeBlock('bot.php','if($data=="inviteFriends" || $data==="inviteFriendsEvidence"){'));
 } elseif ($data==='managePanel') {
     eval(section('if($data == "managePanel"','if($data == \'reciveApplications\')'));
 } elseif ($spec['cancel']??false) {
@@ -302,7 +320,7 @@ def check_channel_settings_routes(mode, sql, run):
             assert e[4]==sent(r['channel_messages']['menu'],who,e[4]['keys']),r
             keys=json.loads(e[4]['keys'])['inline_keyboard']
             labels={b['callback_data']:b['text'] for row in keys for b in row}
-            assert labels['editRewardChannel']==expected['rewardChannel'] and labels['editLockChannel']==expected['lockChannel'],r
+            assert labels['editRewardChannel']==catalog_message('instance_content.configured')+' | '+expected['rewardChannel'] and labels['editLockChannel']==expected['lockChannel'],r
         for outcome,stage,count,flow in (
             ('me_missing','me',1,'exit'),('me_rejected','me',1,'exit'),
             ('chat_missing','chat',2,'exit'),('chat_rejected','chat',2,'exit'),('chat_no_id','chat',2,'exit'),
@@ -398,7 +416,7 @@ def main():
                 r=run(mode,text=bad)
                 assert r['policy']==100 and value()=='100' and row()==s and not succeeded(r),r
             case('invalid_amount_cannot_enter_financial_policy')
-            for raw,expected in (('0',0),(' 00075 ',75),('2147483647',2147483647)):
+            for raw,expected in (('0',0),(' 00075 ',75),(' ۰۰۰۷۵ ',75),('٧٦',76),('2147483647',2147483647)):
                 if row()[0]=='none':start(mode)
                 r=run(mode,text=raw,cleanup_fail=(expected==75))
                 assert r['policy']==expected and value()==str(expected) and row()==['none',''] and len(saved(r))==1,r
@@ -497,6 +515,8 @@ def main():
                 assert [e['kind'] for e in r['events']]==[first_kind,'send','delete'],r
                 assert r['events'][1]['reply']==100001 and r['events'][0]['to']==9001,r
                 assert json.loads(r['events'][1]['keys'])['inline_keyboard'][0][0]['callback_data']=='mainMenu',r
+                r=run(mode,callback='inviteFriendsEvidence')
+                assert [e['kind'] for e in r['events']]==[first_kind,'send'],r
                 r=run(mode,callback='inviteFriends',missing_source_keyboard=True)
                 assert [e['kind'] for e in r['events']]==[first_kind,'send'],r
             case('referral_banner_navigation_requires_both_exact_delivery_acks')
@@ -546,9 +566,17 @@ def main():
                         # A failed removal must not suppress the next menu.
                         assert r['events']==[
                             {'kind':'send','body':r['canceled_text'],'keys':'{"remove_keyboard":true}','to':9001,'mode':'HTML'},
-                            {'kind':'send','body':r['home_text'],'keys':'{"inline_keyboard":[]}','to':9001,'mode':'HTML'}
+                            {'kind':'send','body':r['return_text'] if nav.get('callback') in ('navHome','mainMenu') else r['home_text'],'keys':'{"inline_keyboard":[]}','to':9001,'mode':'HTML'}
                         ],(nav,cleanup_fail,r)
+            for cleanup_fail in (False,True):
+                g=start(mode)
+                r=run(mode,callback='navHome',verified_home=True,mid=int(g[0].rsplit('_',1)[1]),cleanup_fail=cleanup_fail)
+                assert row()==['none',''] and r['events']==[
+                    {'kind':'send','body':r['canceled_text'],'keys':'{"remove_keyboard":true}','to':9001,'mode':'HTML'},
+                    {'kind':'edit','body':r['return_text'],'keys':'{"inline_keyboard":[]}','to':9001,'mode':'HTML'}
+                ],r
             case('fresh_navigation_and_cleanup_failure_are_independent')
+            case('verified_home_replaces_owned_transient_after_editor_cleanup')
             # Old typed message date cannot masquerade as idle-reset input.
             g=start(mode);gen=int(g[1].split(':')[0]);opened=int(time.time())-8*86400
             sql(f"UPDATE users SET temp='{gen}:{opened}' WHERE userid=9001")
@@ -625,14 +653,21 @@ def main():
                 # present the actual prompt only after the accepted state.
                 g=start(mode)
                 r=run(mode,callback=callback,ordinary_route=route,delete_fail=True,expected_prompt_step=expected)
-                sends=[e for e in r['events'] if e['kind']=='send']
+                inline=route=='chooseSendGroup'
+                sends=[e for e in r['events'] if e['kind']==('edit' if inline else 'send')]
                 state,generation=row()
                 assert state==expected and len(sends)==1,(route,callback,r)
-                if route in ('chooseSendGroup','editBroadcastAsk'):
+                if inline:
+                    event,opened,prompt=map(int,generation.split(':'))
+                    assert event>gen and opened>0 and prompt==sends[0]['message_id'],(route,generation,r)
+                    assert [e['kind'] for e in r['events']]==['edit'],r
+                    assert json.loads(sends[0]['keys'])['inline_keyboard'][0][0]['callback_data']=='broadcastStart',r
+                elif route=='editBroadcastAsk':
                     event,opened=map(int,generation.split(':'))
                     assert event>gen and opened>0,(route,generation)
                 else:assert generation=='',(route,generation)
-                assert sends[0]['to']==9001 and sends[0]['keys']==r['cancel_keys'] and sends[0]['body'],(route,r)
+                assert sends[0]['to']==9001 and sends[0]['body'],(route,r)
+                if not inline:assert sends[0]['keys']==r['cancel_keys'],(route,r)
                 if route=='userReports':assert sends[0]['body']==r['user_report_prompt'],r
                 run(mode,cancel=True)
                 assert row()==['none',''],(route,row())
@@ -656,8 +691,11 @@ def main():
                 ('messageAdvance','messageToSpeceficUser','1001','sendMessageToUser1001'),
                 ('buttonAdvance','addNewMainButton','Fixture','setMainButtonAnswerFixture'),
                 ('giftAdvance','giftServerDay2','3','giftServerVolume2_3'),
+                ('giftAdvance','giftServerDay2','۳','giftServerVolume2_3'),
                 ('bulkDays','createAccDate7','30','createAccVolume7_30'),
+                ('bulkDays','createAccDate7','٣٠','createAccVolume7_30'),
                 ('bulkVolume','createAccVolume7_30','2','createAccAmount7_30_2'),
+                ('bulkVolume','createAccVolume7_30','۲','createAccAmount7_30_2'),
                 ('wallet','increaseUserWallet','1001','increaseWalletUser1001'),
             ]
             for route,old_step,typed,expected in advances:

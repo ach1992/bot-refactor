@@ -8,6 +8,7 @@ require_once __DIR__ . '/../../../messages/loader.php'; // ACHBOT_TEXT_CATALOG
 
 
 require_once dirname(__DIR__) . '/WalletTransferFlow.php';
+require_once __DIR__.'/../../Presentation/Text.php';
 
 if (!function_exists('achbotWalletTransferRestart')) {
 function achbotWalletTransferRestart(bool $unavailable = false): void
@@ -72,12 +73,13 @@ if ((str_starts_with($transferStep,'achbotTransferAmount:') ||
         achbotWalletTransferRestart(); exit;
     }
 
-    if (!preg_match('/^[0-9]+$/D', (string)$text)) {
+    $amountInput=\AchBot\Presentation\Text\decimalDigits((string)$text);
+    if (!preg_match('/^[0-9]+$/D', $amountInput)) {
         sendMessage(\achbotMessage('legacy_messages.send_only_number'), null, 'HTML');
         exit;
     }
 
-    $digits = ltrim((string)$text, '0');
+    $digits = ltrim($amountInput, '0');
     if ($digits === '' || strlen($digits) > 10 ||
         (strlen($digits) === 10 && strcmp($digits, '2147483647') > 0)) {
         sendMessage(\achbotMessage('wallet.wallet_transfer.wallet_transfer_restart.message.dcff0b471b'), null, 'HTML');

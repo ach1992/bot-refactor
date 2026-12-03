@@ -180,15 +180,6 @@ include_once __DIR__ . '/jdf.php';
 
 require __DIR__ . '/../src/Jobs/Checkpoint.php';
 
-$inlineStartKey = json_encode([
-    'inline_keyboard' => [
-        [[
-            'text' => \achbotMessage('legacy_buttons.start_bot'),
-            'url'  => "https://t.me/$botUsername?start=mainMenu"
-        ]]
-    ]
-], JSON_UNESCAPED_UNICODE);
-
 $broadcastFailed=false;
 try {
     require __DIR__ . '/../src/Jobs/MessageActions.php';

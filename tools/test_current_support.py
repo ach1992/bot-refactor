@@ -100,15 +100,18 @@ def main():
             sql("UPDATE users SET step='none',temp=NULL WHERE userid IN (1001,9001,9002)")
             r=run(mode,callback='usersNewTicket',mid=base)
             assert 'supportCat50' in r['events'][0]['keys'],r
+            assert r['events'][0]['body']=='📂 لطفاً بخش مرتبط با درخواست خود را انتخاب کنید.',r
             assert run(mode,callback='supportCat999',mid=base+1)['status'] and step()=='none'
-            start(base+2,delete_fail=True)
+            r=start(base+2,delete_fail=True)
             assert step()==f'newTicket_50_{base+2}'
+            assert r['events'][0]['body']=='📝 لطفاً موضوع درخواست خود را کوتاه و مشخص بنویسید.',r
             run(mode,callback='wizwizch',mid=base+3)
             assert step()==f'newTicket_50_{base+2}'
             run(mode,text='not private',mid=base+4,chat_type='group')
             assert step()==f'newTicket_50_{base+2}'
-            run(mode,text='Title <literal>',mid=base+5)
+            r=run(mode,text='Title <literal>',mid=base+5)
             assert step()==f'sendTicket_50_{base+5}'
+            assert r['events'][0]['body']=='💬 لطفاً درخواست خود را توضیح دهید یا تصویر مرتبط را همراه با توضیحات ارسال کنید.',r
             case('private_category_title_and_best_effort_cleanup')
             count=int(sql('SELECT COUNT(*) FROM chats'))
             sql("CREATE TRIGGER fixture_ticket_outbox_fail BEFORE INSERT ON payment_followup_intents FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture outbox failure'")

@@ -115,7 +115,7 @@ def finite_dynamic_keys(sources: dict[str, str]) -> set[str]:
     """Follow source-proven finite producer domains, never prefix wildcards."""
     bot_toggles=php_function(sources["config.php"],"achbotBotToggleDefinitions")
     labels=re.findall(r"'label'\s*=>\s*'([^']+)'",bot_toggles)
-    check(len(labels)==19 and len(set(labels))==19,"current_bot_toggle_labels")
+    check(len(labels)==20 and len(set(labels))==20,"current_bot_toggle_labels")
     # API receipt labels are now literal catalog references.
     keys: set[str] = set(labels)
 
@@ -238,7 +238,8 @@ def indirect_legacy_keys(sources: dict[str, str],
           "achbotMessage('legacy_buttons.active')" in status and
           "achbotMessage('legacy_buttons.deactive')" in status and
           detail.count("getOrderStatusText($traffic,$serverType)") == 1 and
-          detail.count("prepareOrderDetail($GLOBALS['connection'],$order,$botState,$provenRemote)") == 2 and
+          detail.count("prepareOrderDetail($GLOBALS['connection'],$order,$botState,$provenRemote,$facts,false)") == 1 and
+          detail.count("prepareOrderDetail($GLOBALS['connection'],$order,$botState,$provenRemote,[],true)") == 1 and
           re.search(r"getOrderStatusText\(\s*\$observation.{0,160}?\$match\['type'\]\)",
                     external, re.S) is not None,
           "subscription_status_direct_catalog_binding_changed")

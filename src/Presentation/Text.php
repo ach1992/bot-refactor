@@ -5,6 +5,13 @@
  */
 namespace AchBot\Presentation\Text;
 
+/** Normalize equivalent decimal digits at numeric input boundaries only. */
+function decimalDigits(string $value): string {
+    return strtr($value,array_combine(
+        preg_split('//u',"\u{06F0}\u{06F1}\u{06F2}\u{06F3}\u{06F4}\u{06F5}\u{06F6}\u{06F7}\u{06F8}\u{06F9}\u{0660}\u{0661}\u{0662}\u{0663}\u{0664}\u{0665}\u{0666}\u{0667}\u{0668}\u{0669}",-1,PREG_SPLIT_NO_EMPTY),
+        str_split('01234567890123456789')));
+}
+
 /** Format data at its text sink; never use this for native URL/button values. */
 function destinationText($value,?string $parseMode=null): string {
     $text=(string)$value;
@@ -71,7 +78,10 @@ function supportUrl(array $botState, string $fallback = '') {
     return destinationUrl($botState['supportID']??'') ?: $fallback;
 }
 function configuredDestination(array $botState,string $field,bool $supportFallback=false): string {
-    return destinationUrl($botState[$field]??'') ?: ($supportFallback?supportUrl($botState):'');
+    // A missing destination inherits the legacy contact; an explicit value
+    // (including a clear or invalid value) owns its own visibility.
+    if (array_key_exists($field,$botState)) return destinationUrl($botState[$field]);
+    return $supportFallback?supportUrl($botState):'';
 }
 
 /** Membership keeps its chat ID; a separate public invite destination is display-only. */

@@ -9,6 +9,25 @@ function achbotMainButtonNamespace(): string {
     return "BINARY LEFT(type,12)=BINARY 'MAIN_BUTTONS' AND CHAR_LENGTH(type)>12";
 }
 
+/** Read the same banner configuration used by the referral entry route.
+ * An absent/malformed optional banner is not an active customer feature. */
+function achbotReferralBannerAvailable($connection): bool {
+    try {
+        $stmt=$connection->prepare("SELECT value FROM setting WHERE type='INVITE_BANNER_TEXT'");
+        if (!$stmt || !$stmt->execute()) return false;
+        $result=$stmt->get_result();
+        $row=$result->fetch_assoc();$extra=$result->fetch_assoc();$stmt->close();
+        if (!$row || $extra) return false;
+        $banner=json_decode((string)$row['value'],true);
+        return is_array($banner) && (
+            (($banner['type']??null)==='text' && is_string($banner['text']??null) && $banner['text']!=='') ||
+            (($banner['type']??null)==='photo' && is_string($banner['caption']??null) &&
+                is_string($banner['file_id']??null) && $banner['file_id']!==''));
+    } catch (Throwable $error) {
+        error_log('achbot_referral_menu_unavailable class='.get_class($error));
+        return false;
+    }
+}
 function achbotMainMenuForContext($connection,$userInfo,$from_id,$admin,$botState){
     $mainKeys = array();
     $temp = array();
@@ -52,28 +71,28 @@ function achbotMainMenuForContext($connection,$userInfo,$from_id,$admin,$botStat
             ['text'=>\achbotMessage('legacy_buttons.my_subscriptions'),'callback_data'=>
                 $userInfo['is_agent']==1?'agentConfigsList':'mySubscriptions']
         ],
-        (!$isAdminMenu ? [
-            ['text'=>\achbotMessage('legacy_buttons.invite_friends'),'callback_data'=>"inviteFriends"],
-            ['text'=>\achbotMessage('legacy_buttons.application_links'),'callback_data'=>"reciveApplications"]
-        ] : []),
-        ((($botState['individualExistence'] ?? 'off') == "on")?
-            [['text'=>\achbotMessage('legacy_buttons.individual_existence'),'callback_data'=>"availableServers2"]] : []
-        ),
-        // Keep the optional customer import action above the configured
-        // cooperation/support URL; the staff search pair stays on one row.
-        ((($botState['searchState'] ?? 'off')=="on" || $isAdminMenu)?
-            array_merge(
-                [['text'=>\achbotMessage('legacy_buttons.search_config'),'callback_data'=>"showUUIDLeft"]],
-                ($isAdminMenu ? [[
-                    'text'=>\achbotMessage('legacy_buttons.search_agent_config'),
-                    'callback_data'=>"searchUsersConfig"
-                ]] : [])
-            ) : []
-        ),
-		(($from_id != $admin && $userInfo['isAdmin'] != true && $cooperationUrl!=='') ?
-			[['text' => \achbotMessage('admin_settings.config.get_main_keys.button.b7d6aa7173'), 'url' => $cooperationUrl]] : []
-		),
+        (!$isAdminMenu ? array_merge(
+            achbotReferralBannerAvailable($connection)?[
+                ['text'=>\achbotMessage('legacy_buttons.invite_friends'),'callback_data'=>"inviteFriends"]
+            ]:[],
+            [['text'=>\achbotMessage('legacy_buttons.application_links'),'callback_data'=>"reciveApplications"]]
+        ) : []),
     ]);
+
+    // Stock is useful for active resellers and staff; ordinary customers
+    // already see the saleable catalogue. This is presentation only, not
+    // a new authorization rule. Keep support in its own final row.
+    $stock=($isAdminMenu || achbotAgencyActive($userInfo,$botState)) &&
+        ($botState['individualExistence']??'off')=='on'
+        ? [['text'=>achbotMessage('legacy_buttons.individual_existence'),'callback_data'=>'availableServers2']] : [];
+    $import=($isAdminMenu || ($botState['searchState']??'off')=='on')
+        ? [['text'=>achbotMessage('legacy_buttons.search_config'),'callback_data'=>'showUUIDLeft']] : [];
+    if ($isAdminMenu) {
+        if ($stock) $mainKeys[]=$stock;
+        $mainKeys[]=array_merge($import,[
+            ['text'=>achbotMessage('legacy_buttons.search_agent_config'),'callback_data'=>'searchUsersConfig']
+        ]);
+    }
 
     $stmt = $connection->prepare("SELECT * FROM `setting` WHERE ".achbotMainButtonNamespace());
     $stmt->execute();
@@ -91,15 +110,27 @@ function achbotMainMenuForContext($connection,$userInfo,$from_id,$admin,$botStat
             }
         }
     }
-    array_push($mainKeys, $temp);
+    if ($temp) $mainKeys[]=$temp;
 
+    if ($isAdminMenu && $helpChannelUrl!=='') {
+        // Staff previously had direct access to the configured help channel.
+        // Keep that access through the same education section as customers.
+        $mainKeys[]=[['text'=>achbotMessage('legacy_buttons.application_links'),'callback_data'=>'reciveApplications']];
+    }
     if ($isAdminMenu) {
         array_push($mainKeys, [['text' => \achbotMessage('admin_settings.config.get_main_keys.button.d9c51cced4'), 'callback_data' => "managePanel"]]);
+    } else {
+        $utilities=array_merge($stock,$import);
+        if ($utilities) $mainKeys[]=$utilities;
+        $support=[];
+        if (($botState['supportButtonState']??'off')==='on')
+            $support[]=['text'=>achbotMessage('instance_content.support_button'),'callback_data'=>'supportSection'];
+        if ($cooperationUrl!=='')
+            $support[]=['text'=>achbotMessage('admin_settings.config.get_main_keys.button.b7d6aa7173'),'url'=>$cooperationUrl];
+        if ($support) $mainKeys[]=$support;
     }
 
-    if ($helpChannelUrl!=='') $mainKeys[]=[['text'=>achbotMessage('instance_content.help_button'),'url'=>$helpChannelUrl]];
-
-    return json_encode(['inline_keyboard' => $mainKeys]);
+    return json_encode(['inline_keyboard' => array_values(array_filter($mainKeys))],JSON_THROW_ON_ERROR);
 }
 
 /** For a deferred operator notice use the actual original approver, never

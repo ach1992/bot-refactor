@@ -274,18 +274,33 @@ def exercise():
         r=click(r,'section_benefit');r=click(r,'field_money')
         assert 'تنظیم نشده' in body(r) and not any(b.endswith('_choose_percent') for b in buttons(r)),r
         r=click(r,'return');r=click(r,'home')
-        r=field(r,'identity','code','ADMIN_GIFT')
+        r=click(r,'section_identity');r=click(r,'field_code')
+        assert catalog_message('payment.promotions.guide_gift_code_input') in body(r),r
+        assert catalog_message('payment.promotions.guide_code_input') not in body(r),r
+        r=click(admin(text='ADMIN_GIFT'),'home')
         r=field(r,'identity','title','Wallet Gift')
         r=field(r,'benefit','money','2500','fixed')
+        r=field(r,'limits','remaining','2','number')
         r=click(r,'save')
         cb=next(b for b in buttons(r) if b.startswith('promoResume_'))
         r=admin(callback=cb);r=click(r,'preview')
         r=admin(callback=next(b for b in buttons(r) if b.startswith('promoA_')))
         gid=int(sql("SELECT id FROM discounts WHERE hash_id='ADMIN_GIFT'"))
         assert sql(f'SELECT CONCAT(rule_mode,":",amount,":",can_use,":",is_active) FROM discounts WHERE id={gid}')=='gift:2500:1:1',r
+        r=admin(callback='promoEdit_gift_'+str(gid));r=click(r,'save')
+        resume=next(b for b in buttons(r) if b.startswith('promoResume_'))
         a=balance()
         gift('ADMIN_GIFT')
         assert balance()==a+2500
+        r=admin(callback=resume)
+        assert 'سهمیه باقی‌مانده فعلی: 1' in body(r) and 'وضعیت فعلی: فعال' in body(r),r
+        assert (catalog_message('payment.promotions.remaining')+': 2') in body(r),r
+        assert sql(f'SELECT expire_count FROM discounts WHERE id={gid}')=='1'
+        r=click(r,'discard')
+        r=admin(callback=next(b for b in buttons(r) if b.startswith('promoD_')))
+        key=resume.removeprefix('promoResume_')
+        assert sql(f"SELECT state FROM promotion_admin_drafts WHERE draft_key='{key}'")=='discarded'
+        assert sql(f'SELECT expire_count FROM discounts WHERE id={gid}')=='1'
         r=admin(callback='promoView_gift_'+str(gid))
         assert 'کد هدیه کیف پول: Wallet Gift' in body(r) and 'کمپین:' not in body(r),r
         r=admin(callback=next(b for b in buttons(r) if b.startswith('promoState_pause_')))
@@ -297,6 +312,7 @@ def exercise():
         r=admin(callback=next(b for b in buttons(r) if b.startswith('promoAsk_gift_archive_')))
         r=admin(callback=next(b for b in buttons(r) if b.startswith('promoState_archive_')))
         assert sql(f'SELECT archived_at IS NOT NULL FROM discounts WHERE id={gid}')=='1'
+        assert 'سهمیه باقی‌مانده فعلی: 1' in body(r) and 'بایگانی‌شده' in body(r),r
         assert report(gid)['bonus']==2500
         r=admin(callback='promoReport_'+str(gid))
         assert 'گزارش کد هدیه کیف پول' in body(r) and '2,500' in body(r) and 'اصل پرداخت' not in body(r) and catalog_message('payment.promotions.wallet_report_reset') in body(r),r
@@ -307,6 +323,7 @@ def exercise():
         r=click(r,'reset');assert catalog_message('payment.promotions.wallet_report_reset') in body(r),r
         cases.append('gift guided draft, save/resume, preview, activate, pause, resume, end, archive')
         r=admin(callback='promoEdit_topup_0')
+        assert 'بدون حداقل' in body(r) and 'بدون سقف' in body(r),r
         r=field(r,'identity','title','Wallet Topup')
         r=click(r,'section_benefit');r=click(r,'field_money')
         assert 'تنظیم نشده' in body(r) and catalog_message('payment.promotions.guide_no_discount') not in body(r),r
@@ -371,6 +388,7 @@ def exercise():
         # A discarded draft cannot create a rule or erase its already-used target.
         original=sql(f"SELECT * FROM discounts WHERE id={gid}")
         before=sql("SELECT COUNT(*) FROM discounts")
+        discarded_before=int(sql("SELECT COUNT(*) FROM promotion_admin_drafts WHERE mode='gift' AND state='discarded' AND payload IS NULL"))
         r=admin(callback='promoEdit_gift_0')
         r=field(r,'identity','code','DISCARD_ME')
         r=field(r,'benefit','money','1000','fixed')
@@ -379,7 +397,7 @@ def exercise():
         r=admin(callback=cb)
         assert sql("SELECT COUNT(*) FROM discounts")==before
         assert sql(f"SELECT * FROM discounts WHERE id={gid}")==original and report(gid)['bonus']==2500
-        assert sql("SELECT COUNT(*) FROM promotion_admin_drafts WHERE mode='gift' AND state='discarded' AND payload IS NULL")=='1'
+        assert int(sql("SELECT COUNT(*) FROM promotion_admin_drafts WHERE mode='gift' AND state='discarded' AND payload IS NULL"))==discarded_before+1
         # Replay the confirmed discard button; no effect beyond the original discard.
         admin(callback=cb)
         assert sql("SELECT COUNT(*) FROM discounts")==before

@@ -65,6 +65,11 @@ if (isset($update->message)) {
 
 if (!empty($spec['unproven_button']) && isset($update->callback_query)) unset($update->callback_query->message->reply_markup);
 if (isset($spec['photo']) && isset($update->message)) $update->message->photo=[(object)['file_id'=>$spec['photo']]];
+if (isset($spec['contact']) && isset($update->message)) $update->message->contact=(object)$spec['contact'];
+// Exercise the same scoped pre-route refresh as authenticated bootstrap.
+require_once $root.'/src/Telegram/Conversation.php';
+$userInfo=\AchBot\Telegram\Conversation\guardBroadcastProjection($connection,$from_id,$userInfo,$update);
+$fixtureStaleProjection=$userInfo===null;
 // Explicit fixture-only barrier AFTER reading the actor's current row.
 // Independent PHP requests overlap; one can be released after the other
 // commits, proving both orders without depending on thread scheduling.
@@ -152,6 +157,7 @@ register_shutdown_function(static function(){
     }
     echo json_encode($out,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
 });
+if ($fixtureStaleProjection) return;
 if (!achbotAdminRequestAllowed($data,$text,(string)($userInfo['step']??''))) {achbotAdminDeny();return;}
 switch($spec['op']){
 case 'public':
@@ -162,6 +168,9 @@ case 'delete_main':
     break;
 case 'cancel_idle':
     eval(fixtureSection("// Final ordinary-editor cancellation", "\n?>"));
+    break;
+case 'user_access':
+    eval(fixtureSection('// Channel-exemption settings are admin-only', 'if (achbotHandleChannelExemption('));
     break;
 case 'exemption':
     eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php','achbotHandleChannelExemption')));

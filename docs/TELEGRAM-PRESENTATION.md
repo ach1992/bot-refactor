@@ -74,6 +74,53 @@ HTTP 429, 5xx) is **never retried by this layer**: a previous send may have
 been accepted, and the existing financial delivery journal remains authoritative.
 Fallback does not mutate saved content, nor retroactively edit messages.
 
+## Native Rich Messages
+
+Rich Messages are an explicit content choice on the same Telegram transport;
+ordinary messages are not automatically converted. Use the native
+[InputRichMessage](https://core.telegram.org/bots/api#inputrichmessage)
+contract with exactly one of HTML, Markdown or structured blocks. Native
+RTL, tables, headings, details, media and additional supported options can
+be supplied without a separate renderer or a Bot API version allowlist.
+
+Pass a native rich array instead of an ordinary text string to the existing
+`sendMessage` and `editText` helpers, or use
+`sendRichMessage($rich, $keyboard, $recipient, $options)` and
+`editRichMessage($messageId, $rich, $keyboard, $recipient, $options)` for
+additional native fields. For example, a caller-owned table can use
+`['html' => $trustedHtml, 'is_rtl' => true]`. Escape dynamic literal HTML
+values exactly once; never interpret administrator/customer data as markup
+merely because rich content is available. For an exact owned transient
+screen, pass the native rich array instead of a regular HTML string to
+`AchBot\Telegram\Conversation\replaceTransient` (the ordinary ownership and result rules
+remain unchanged). Native JSON serialization and multipart attachments use
+the shared transport, including direct requests and both PHP native upload
+carriers. Unspecified optional fields are omitted and boolean options
+retain their value in both form and multipart requests. `sendRichMessageDraft($draftId, $rich, $recipient, $options)`
+provides temporary native previews. Its ACK is not a durable sent-message
+ACK; final publication is a separate explicit send.
+
+Existing inline keyboards use the same decoration and callback ownership
+rules. Regular HTML emoji conversion does not rewrite structured rich
+content. There is no automatic rich-to-plain fallback, especially after
+an unknown send/edit outcome. The provider response and exact message
+identity remain authoritative. A known optional keyboard decoration rejection
+may reuse the original rich request under the existing policy.
+
+Native body button proof is available through the same authenticated
+callback verifier with its explicit rich-content argument. It examines
+typed RichText/RichBlock button positions, not arbitrary data keys.
+An existing markup-only route retains its current proof and retirement
+contract: clearing an inline keyboard cannot revoke a button inside rich
+content. A route that uses body buttons must own its content retirement,
+business authorization and recovery. No visible route is automatically
+migrated. This outgoing capability does not implicitly interpret incoming
+rich documents as typed text or persist rich broadcast/financial content.
+Those durable workflows must qualify their own rich payload and lifecycle
+before activation; real endpoint and device rendering remain separate
+acceptance evidence. No new database fields or installation flags are required. Visible migrations require
+their own approved design.
+
 ## Message ownership
 
 The transport renderer is not authority to delete history. Preserve all
@@ -194,6 +241,22 @@ A stale typed edit cannot authorize a new job.
 Title registration creates the initial draft and the exact content editor in
 one transaction. Initial content and editor consumption also commit together;
 stale input, role changes, and cancelled drafts cannot admit new content.
+
+For a bound inline Broadcast editor, authenticated webhook entry holds a
+database-session lease scoped to the actor/installation through transition,
+Telegram projection, replacement binding and previous-control retirement.
+Openers, sibling actions on an editor-entry card, and updates consuming the
+active editor use a fresh actor row after acquisition. Every authoritative
+webhook actor snapshot, including registration and phone confirmation
+readbacks, passes the same admission after local writes/locks finish.
+An already owning session reuses its lease without another acquisition
+or shutdown release. Other independent conversations do not wait for this lease. The database's existing session
+lock-wait setting governs acquisition; the lease is not an authorization
+check, persistent registry or InnoDB transaction across HTTP. A replacement
+ACK must pass the exact step/temp conditional binding before retiring the
+old prompt. If binding is lost, do not retire either target based on the
+lost generation. Unknown remote results are not retried; a local session
+lease does not establish remote exactly-once delivery.
 
 Pin/unpin/delete/edit jobs use the same lease, claim and pause/finish
 checkpoints, independently of the send queue. They also continue past a

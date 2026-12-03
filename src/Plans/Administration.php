@@ -9,6 +9,7 @@ require_once __DIR__ . '/../../messages/loader.php'; // ACHBOT_TEXT_CATALOG
 require_once __DIR__.'/../Admin/Access.php';
 require_once __DIR__.'/../Admin/IntentSafety.php';
 require_once __DIR__.'/../Telegram/Conversation.php';
+require_once __DIR__.'/../Presentation/Text.php';
 if (!achbotAdminRequestAllowed(is_string($data??null)?$data:null,is_string($text??null)?$text:null,(string)($userInfo['step']??''))) {achbotAdminDeny();return;}
 
 
@@ -39,36 +40,42 @@ if($data == 'backplan' and achbotAdminCanFor($connection,(int)$from_id,(int)$adm
 if(($data=="editCustomPlan" || (isset($update->message->text) && !isset($update->callback_query) && preg_match('/^editCustom(gbPrice|dayPrice)$/D',$userInfo['step'],$match))) && achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'plans') && $text != \achbotMessage('legacy_buttons.cancel')){
     if(!isset($update->callback_query)){
         if (!isset($update->message->text) || isset($update->callback_query)) return;
-        if(is_numeric($text)){
-            if (!setSettings($match[1],$text,$userInfo)) return;
+        $rate=is_string($text)?achbotCustomUnitRate(\AchBot\Presentation\Text\decimalDigits($text)):null;
+        if($rate!==null){
+            if (!setSettings($match[1],$rate,$userInfo)) return;
             sendMessage(\achbotMessage('legacy_messages.saved_successfuly'),$removeKeyboard, 'HTML');
         }else{
             sendMessage(\achbotMessage('plans.administration.edit_custom_plan.message.be59f23713'), null, 'HTML');
             exit();
         }
     }
-    $gbPrice=number_format($botState['gbPrice']??0) . \achbotMessage('labels.currency_toman_suffix');
-    $dayPrice=number_format($botState['dayPrice']??0) . \achbotMessage('labels.currency_toman_suffix');
+    $formatRate=static function($raw): string {
+        $rate=achbotCustomUnitRate($raw);
+        return $rate===null?achbotMessage('instance_content.unset'):
+            number_format($rate).achbotMessage('labels.currency_toman_suffix');
+    };
+    $gbPrice=$formatRate($botState['gbPrice']??null);
+    $dayPrice=$formatRate($botState['dayPrice']??null);
 
-    $keys = json_encode(['inline_keyboard'=>[
+    $status=($botState['plandelkhahState']??'off')!=='on'
+        ?achbotMessage('plans.administration.edit_custom_plan.disabled')
+        :(achbotCustomPurchaseEnabled($botState,'none')
+            ?achbotMessage('plans.administration.edit_custom_plan.configured')
+            :achbotMessage('plans.administration.edit_custom_plan.incomplete'));
+    $body=achbotMessage('plans.administration.edit_custom_plan.summary',[
+        'volume'=>$gbPrice,'days'=>$dayPrice,'status'=>$status
+    ]);
+    $keys=json_encode(['inline_keyboard'=>[
         [
-            ['text'=>$gbPrice,'callback_data'=>"editCustomgbPrice"],
-            ['text'=>\achbotMessage('plans.administration.edit_custom_plan.button.7a96416b62'),'callback_data'=>"wizwizch"]
-            ],
-        [
-            ['text'=>$dayPrice,'callback_data'=>"editCustomdayPrice"],
-            ['text'=>\achbotMessage('plans.administration.edit_custom_plan.button.31bc93a08d'),'callback_data'=>"wizwizch"]
-            ],
-        [
-            ['text'=>\achbotMessage('legacy_buttons.back_button'),'callback_data'=>"backplan"]
-            ]
-
-        ]]);
+            ['text'=>achbotMessage('plans.administration.edit_custom_plan.button.7a96416b62'),'callback_data'=>'editCustomgbPrice'],
+            ['text'=>achbotMessage('plans.administration.edit_custom_plan.button.31bc93a08d'),'callback_data'=>'editCustomdayPrice']
+        ],
+        [['text'=>achbotMessage('legacy_buttons.back_button'),'callback_data'=>'backplan']]
+    ]],JSON_THROW_ON_ERROR);
     if(!isset($update->callback_query)){
-        sendMessage(\achbotMessage('plans.administration.edit_custom_plan.message.e3b03f6c8e'),$keys, 'HTML');
-
+        sendMessage($body,$keys,'HTML');
     }else{
-        editText($message_id,\achbotMessage('plans.administration.edit_custom_plan.message.e3b03f6c8e'),$keys);
+        editText($message_id,$body,$keys);
     }
 }
 if(preg_match('/^editCustom(gbPrice|dayPrice)/',$data,$match) && achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'plans')){
@@ -243,18 +250,19 @@ if(isset($update->message->text) && !isset($update->callback_query) &&
     $text != \achbotMessage('legacy_buttons.cancel') && achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'plans')){
     $planMetadataField=$planMetadataMatch[1];
     $planMetadataId=$planMetadataMatch[2];
-    if ($planMetadataField==='rial' && !is_numeric($text)) {
+    $planValue=$planMetadataField==='rial'?\AchBot\Presentation\Text\decimalDigits((string)$text):$text;
+    if ($planMetadataField==='rial' && !is_numeric($planValue)) {
         sendMessage(\achbotMessage('plans.administration.edit_custom_plan.message.923b819fc4'), null, 'HTML');
     } else {
         $closed=\AchBot\Telegram\Conversation\transitionEditor($connection,(int)$from_id,$userInfo,'none',null,
-            static function(mysqli $db) use($from_id,$admin,$planMetadataId,$planMetadataField,$text): void {
+            static function(mysqli $db) use($from_id,$admin,$planMetadataId,$planMetadataField,$planValue): void {
                 if (!achbotAdminCanLocked($db,(int)$from_id,(int)$admin,'plans') ||
                     !achbotProviderRow($db,'SELECT id FROM server_plans WHERE id=? FOR UPDATE','i',[(int)$planMetadataId]))
                     throw new DomainException('plan_editor_target_changed');
                 [$sql,$types,$value]=match($planMetadataField) {
-                    'name'=>['UPDATE server_plans SET title=? WHERE id=?','si',$text],
-                    'editdes'=>['UPDATE server_plans SET descr=? WHERE id=?','si',$text],
-                    'rial'=>['UPDATE server_plans SET price=? WHERE id=?','ii',(int)$text],
+                    'name'=>['UPDATE server_plans SET title=? WHERE id=?','si',$planValue],
+                    'editdes'=>['UPDATE server_plans SET descr=? WHERE id=?','si',$planValue],
+                    'rial'=>['UPDATE server_plans SET price=? WHERE id=?','ii',(int)$planValue],
                 };
                 $q=achbotProviderStatement($db,$sql,$types,[$value,(int)$planMetadataId]);$q->close();
             });

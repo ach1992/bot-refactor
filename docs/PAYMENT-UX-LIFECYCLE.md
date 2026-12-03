@@ -58,6 +58,29 @@ checkout/message projection and the merchant configuration workflow.
   for API evidence and original-receipt recovery. Keep user-facing changes
   within the approved product contract.
 
+## Catalogue and commercial summary
+
+The customer and representative catalogues show one passive service/category
+header and one full-width plan button with the literal administrator-defined
+name and current projected price (custom units are selected separately).
+An actual offer is marked with a gift; other meaningful details or a
+quantity-dependent offer use the details marker. A plain plan goes directly
+to its existing purchase flow. Details provide continuation and Back to the
+same catalogue; full descriptions paginate without data loss. Inspection
+revalidates eligible offerings but never creates a quote, holds a discount,
+funds a service or changes an entitlement. Plan names are not rewritten.
+
+Plan details and purchase cards use one shared HTML formatting vocabulary:
+service/category/plan identity, applicable units and benefits, original
+amount only when needed, final payable amount, optional escaped descriptions,
+and the existing next action. A bulk card preserves quantity and exact total;
+per-item division is explicitly approximate when not integral. Checkout
+reserves mandatory facts, configured note and action guidance before fitting
+optional descriptions into Telegram's parsed-text budget. Free confirmation,
+no-method behavior, coupon replacement and existing payment admission remain
+unchanged. The quote/projection owners determine financial amounts and units;
+presentation does not recalculate eligibility, savings or entitlement.
+
 ## Coupon draft interaction
 
 An accepted code displays the saving and original/final amount, but does

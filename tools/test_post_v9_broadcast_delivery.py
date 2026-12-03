@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 import database_fixture as owned
+from catalog_fixture import message as catalog_message
 
 ROOT = Path(__file__).resolve().parents[1]
 DB = owned.DBS[1]
@@ -72,6 +73,11 @@ function bot($method,$payload) {
     }
     if ($mode==='other_forbidden' && $uid===1001)
         return (object)['ok'=>false,'error_code'=>403,'description'=>'Forbidden: bot is not a member of the chat'];
+    if ($mode==='emoji_reject' && $uid===1001 && str_contains((string)($payload['text']??$payload['caption']??''),'<tg-emoji '))
+        return (object)['ok'=>false,'error_code'=>400,'description'=>'Bad Request: custom emoji is unavailable'];
+    if ($mode==='html_reject' && $uid===1001 && isset($payload['parse_mode']))
+        return (object)['ok'=>false,'error_code'=>400,'description'=>"Bad Request: can't parse entities"];
+    if ($mode==='prewire' && $uid===1001) return new \AchBot\Telegram\Response\PreSendFailure(7);
     if ($mode==='unknown' && $uid===1001) return null;
     if ($mode==='malformed_ack' && $uid===1001) return (object)['ok'=>true];
     if ($mode==='malformed_id' && $uid===1001)
@@ -95,10 +101,11 @@ function bot($method,$payload) {
         if ($mode==='wrong_edit_ack' && $uid===1001)
             return (object)['ok'=>true,'result'=>(object)['message_id'=>123]];
         return (object)['ok'=>true,'result'=>str_starts_with($method,'editMessage')
-            ?(object)['message_id'=>$payload['message_id']]:true];
+            ?(object)['message_id'=>$payload['message_id'],'chat'=>(object)['id'=>$uid],'reply_markup'=>json_decode($payload['reply_markup']??'null')]:true];
     }
     return (object)['ok'=>true,'result'=>(object)['message_id'=>$uid+10000,
-        'chat'=>(object)['id'=>$mode==='wrong_recipient_ack' && $uid===1001?9002:$uid]]];
+        'chat'=>(object)['id'=>$mode==='wrong_recipient_ack' && $uid===1001?9002:$uid],
+        'reply_markup'=>json_decode($payload['reply_markup']??'null')]];
 }
 function pinOne($uid,$mid) {return \AchBot\Telegram\Messages\pinOne('bot',$uid,$mid);}
 function unpinOne($uid,$mid) {return \AchBot\Telegram\Messages\unpinOne('bot',$uid,$mid);}
@@ -184,7 +191,7 @@ if ($mode==='progress') {
     return;
 }
 if ($mode==='monotonic_pause') {markPaused($connection,'send_list',8);return;}
-if (str_starts_with($mode,'jobsStatus')) {
+if (str_starts_with($mode,'jobsStatus') || str_starts_with($mode,'pinManage')) {
     $data=$mode;$text='';$from_id=$admin=9001;$userInfo=['step'=>'none','isAdmin'=>true];
     require_once $root.'/src/Presentation/Labels.php';
     function groupFa($g) {return \AchBot\Presentation\Labels\audience($g);}
@@ -272,8 +279,8 @@ def main():
         def seed_action(action,kind='text',identities=None):
             seed(kind)
             sql("UPDATE send_list SET state=3 WHERE id=8; "
-                "INSERT INTO bc_messages(" + ("id," if identities else "") + "broadcast_id,userid,message_id,pinned) VALUES "+
-                ','.join(f"({str(identities[i])+',' if identities else ''}8,{uid},{uid+10000},{int(action=='unpin')})"
+                "INSERT INTO bc_messages(" + ("id," if identities else "") + "broadcast_id,userid,message_id,pinned,reply_markup) VALUES "+
+                ','.join(f"({str(identities[i])+',' if identities else ''}8,{uid},{uid+10000},{int(action=='unpin')},'{{\"inline_keyboard\":[]}}')"
                          for i,uid in enumerate((1001,9001,9002)))+
                 "; INSERT INTO bc_jobs(id,broadcast_id,action,state,new_text,new_html) VALUES "
                 "(17,8,'edit',1,'historical raw edit',NULL),"
@@ -311,7 +318,9 @@ def main():
             expected=(f'📣 پردازش {title} همگانی به پایان رسید.\n\n'
                       f'✅ تعداد گیرندگان با پاسخ موفق ثبت‌شده از تلگرام: {count} نفر\n\n'
                       'ارسال‌های بدون تأیید در این تعداد لحاظ نشده‌اند.')
-            assert finished==[dict(method='sendMessage',phase='completed',text=expected,state=3)],finished
+            assert len(finished)==1 and finished[0]['state']==3 and finished[0]['text'].startswith(expected+'\n\n'),finished
+            counts=outcomes()['counts']
+            assert f"✅ پذیرش تلگرام: {counts['acknowledged']:,}" in finished[0]['text'] and f"❌ رد قطعی: {counts['rejected']:,}" in finished[0]['text'] and f"⚠️ نتیجه نامعلوم: {counts['unknown']:,}" in finished[0]['text'],finished
             assert sql('SELECT state FROM send_list WHERE id=8')=='3'
             assert sql('SELECT COUNT(*) FROM bc_messages WHERE broadcast_id=8 AND message_id>0')==str(count)
         def no_completion():
@@ -568,8 +577,8 @@ def main():
         assert admit(op='domain_confirm',id=8,token=marketing['token'])=='confirmed'
         run()
         assert len(events())==3
-        assert all('mkoff' in str(e['payload']) for e in events())
-        cases.append('broadcast_marketing_text_includes_optout_control')
+        assert all('mkoff' not in str(e['payload']) and 'start=buy' in str(e['payload']) for e in events())
+        cases.append('broadcast_marketing_text_default_purchase_without_optout_control')
         # Real worker uses the frozen identity set and rechecks moderation.
         seed()
         sql("UPDATE send_list SET state=0 WHERE id=8; UPDATE users SET is_agent=0; "
@@ -753,6 +762,31 @@ def main():
         assert sql('SELECT state FROM send_list WHERE id=9')=='1'
         cases.append('rate_limit_checkpoint_survives_ticks_and_retries_exact_recipient')
         seed();freeze()
+        log=run('prewire')
+        assert 'pre_send_deferred' in log,log
+        assert outcomes()['counts']['deferred']==1
+        assert sql("SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id=8 AND delivery_state='deferred' AND error_code IS NULL")=='1'
+        assert [e['uid'] for e in events()]==[1001]
+        run()
+        assert [e['uid'] for e in events()]==[1001]
+        sql('UPDATE send_list SET updated_at=NOW() WHERE id=8')
+        run();run()
+        completed(3)
+        assert [e['uid'] for e in events()]==[1001]+users
+        cases.append('proven_prewire_retry_exact_recipient')
+        for kind in ('text','photo'):
+            for mode,fidelity in [('emoji_reject','emoji'),('html_reject','plain')]:
+                seed()
+                sql("UPDATE send_list SET type='"+kind+"',text='A & B',text_html='<b>A &amp; <tg-emoji emoji-id=\"123\">B</tg-emoji></b>',file_id='fixture-photo' WHERE id=8")
+                run(mode);run()
+                completed(3)
+                assert sql("SELECT content_fidelity FROM broadcast_recipients WHERE broadcast_id=8 AND userid=1001")==fidelity
+                e=[e['payload'] for e in events() if e['uid']==1001]
+                field='text' if kind=='text' else 'caption'
+                assert e[-1][field]==('<b>A &amp; B</b>' if fidelity=='emoji' else 'A & B'),e
+                assert outcomes()['downgraded']==1
+        cases.append('definite_format_rejection_emoji_and_plain_text_media_fallback')
+        seed();freeze()
         log=run('rate_without_wait')
         assert 'rate_deferred broadcast_id=8 user_id=1001 retry_after=0' in log
         assert [e['uid'] for e in events()]==[1001]
@@ -867,6 +901,14 @@ def main():
             seed_action(action,kind)
             run('action:normal');run('action:normal')
             action_result(3,3,0)
+            label=catalog_message({
+                'pin':'broadcast.routes.pm_noop.text.f9b5a56317',
+                'unpin':'broadcast.routes.pm_noop.button.e0acd784b7',
+                'edit':'labels.edit','delete':'broadcast.routes.pm_noop.text.569e7df050'
+            }[action])
+            report_notices=[json.loads(line) for line in notices.read_text().splitlines()]
+            assert [n['phase'] for n in report_notices]==['started','completed'],report_notices
+            assert all(label in n['text'] and ('عمل '+action+' ') not in n['text'] for n in report_notices),report_notices
             assert [e['uid'] for e in events()]==users
             assert all(e['method']==method and e['payload']['message_id']==e['uid']+10000 for e in events()),events()
             if action=='edit':
@@ -876,6 +918,25 @@ def main():
             if action=='unpin':assert sql('SELECT SUM(pinned) FROM bc_messages')=='0'
             if action=='delete':assert sql('SELECT SUM(deleted) FROM bc_messages')=='3'
         cases.append('all_current_message_actions_use_exact_original_target_and_html')
+        # Null means no historical evidence, not an empty keyboard.
+        # Preserve known markup byte for byte, including a recipient CTA.
+        known=json.dumps({'inline_keyboard':[[{'text':'Original','url':'https://t.me/fixture_bot?start=buy_ad_'+'1'*32,'style':'primary'}]]},separators=(',',':'))
+        replacement=json.dumps({'inline_keyboard':[[{'text':'Buy','url':'https://t.me/fixture_bot?start=buy'}]]},separators=(',',':'))
+        for explicit in (False,True):
+            seed_action('edit')
+            sql(f"UPDATE bc_messages SET reply_markup='{known}' WHERE userid=1001; UPDATE bc_messages SET reply_markup=NULL WHERE userid=9001")
+            if explicit:
+                sql(f"UPDATE bc_jobs SET replacement_markup='{replacement}' WHERE id=18")
+            run('action:normal');run('action:normal')
+            action_result(3,3 if explicit else 2,0 if explicit else 1)
+            payloads={e['uid']:e['payload']['reply_markup'] for e in events()}
+            assert payloads[1001]==known and json.loads(payloads[9002])=={'inline_keyboard':[]}
+            assert (payloads.get(9001)==replacement) if explicit else (9001 not in payloads)
+            assert sql('SELECT unknown_markup_cnt FROM bc_jobs WHERE id=18')==('0' if explicit else '1')
+            assert sql('SELECT reply_markup FROM bc_messages WHERE userid=1001')==known
+            assert sql('SELECT reply_markup FROM bc_messages WHERE userid=9001')==(replacement if explicit else 'NULL')
+        cases.append('historical_content_edit_preserves_known_markup_and_requires_explicit_unknown_replacement')
+
         seed_action('pin')
         # Neither a missing/uncompleted broadcast nor a forward-only edit
         # is admitted work; an invalid earlier row cannot starve a valid job.
@@ -1008,6 +1069,11 @@ def main():
             for item in evidence:
                 uid,token=item.split(':')
                 assert tokens[int(uid)]==token
+                markup=json.loads(sql(f"SELECT reply_markup FROM bc_messages WHERE broadcast_id=8 AND userid={int(uid)}"))
+                url=markup['inline_keyboard'][0][0]['url']
+                assert hashlib.sha256(url.split('buy_ad_',1)[1].encode()).hexdigest()==token
+            assert sql("SELECT COUNT(*) FROM bc_messages WHERE broadcast_id=8 AND reply_markup IS NOT NULL")==str(expected_ack)
+
             completed(expected_ack)
             cases.append('tracked_cta_hash_only_after_positive_ack_'+mode)
 
@@ -1100,6 +1166,29 @@ def main():
         cases.append('message_action_unsigned_progress_routes_preserve_exact_identity')
         progress_reports=check_action_progress_routes(sql,run,events,trace)
         cases.append('message_action_progress_scope_navigation_escaping_and_readonly')
+        # Same live route and data: named controls, facts as escaped body,
+        # native pagination without losing any original text.
+        sql("INSERT INTO send_list(id,type,state,title,target_group,text) VALUES (30,'text',3,'Named <fixture> & item','all',REPEAT('آ',4096))")
+        sql("INSERT INTO bc_messages(id,broadcast_id,userid,message_id,pinned,deleted) VALUES (1,30,1001,78,1,0),(2,30,9001,79,0,1)")
+        before=sql("SELECT * FROM send_list ORDER BY id; SELECT * FROM bc_messages ORDER BY id")
+        trace.write_text('');run('pinManageAllPage_0')
+        p=events()[0]['payload'];rows=json.loads(p['reply_markup'])['inline_keyboard']
+        assert all(b['callback_data']!='pmNoop' for row in rows for b in row),p
+        assert rows[0][0]['callback_data']=='pinManageSelect_30' and 'Named <fixture> & item' in rows[0][0]['text'],p
+        assert '#30 | Named &lt;fixture&gt; &amp; item' in p['text'] and 'پین‌شده: 1' in p['text'] and 'حذف‌شده: 1' in p['text'],p
+        pages=[]
+        for cb in ('pinManageSelect_30','pinManageSelect_30_p1'):
+            trace.write_text('');run(cb);p=events()[0]['payload']
+            import html
+            text=html.unescape(p['text'])
+            assert len(text.encode('utf-16-le'))//2<=4096,p
+            pages.append(text)
+            kb=json.loads(p['reply_markup'])['inline_keyboard']
+            assert any([b['callback_data'] for b in row]==['jobCreate_pin_30','jobCreate_unpin_30'] for row in kb),p
+            assert any([b['callback_data'] for b in row]==['jobCreate_delete_30'] for row in kb),p
+        assert ''.join(''.join(re.findall(r'آ{2,}',page)) for page in pages)=='آ'*4096,pages
+        assert before==sql("SELECT * FROM send_list ORDER BY id; SELECT * FROM bc_messages ORDER BY id")
+        cases.append('named_broadcast_management_rows_native_pagination_and_original_content_preserved')
 
     result={'complete':True,'cases':len(cases),'scenarios':cases,'network_requests':0,'production_mutations':0,'source_real_php':True,'progress_reports':progress_reports}
     if args.report: args.report.write_text(json.dumps(result, indent=2)+'\n')

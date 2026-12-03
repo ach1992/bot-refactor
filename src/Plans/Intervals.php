@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__.'/../Presentation/Text.php';
 /** AChBot V7: immutable V6.1 purchase or plan route. */
 if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
     http_response_code(404);
@@ -16,6 +17,7 @@ if (!achbotAdminRequestAllowed(is_string($data??null)?$data:null,is_string($text
 
 /** Shared add-on catalogue: no provider-specific plan or pricing branches. */
 function achbotIntervalPrice($raw): ?int {
+    if (is_string($raw)) $raw=\AchBot\Presentation\Text\decimalDigits($raw);
     if (!is_string($raw) || preg_match('/^(?:0|[1-9][0-9]{0,9})$/D',trim($raw))!==1)
         return null;
     $value=(int)trim($raw);
@@ -263,7 +265,7 @@ if(preg_match('/^changeDayPlanDay([1-9][0-9]*)_[a-f0-9]{20}$/D',$data,$match) an
     exit;
 }
 if($achbotIntervalMessage && preg_match('/^changeDayPlanDay([1-9][0-9]*)_[a-f0-9]{20}$/D',$userInfo['step'],$match) && ($from_id == $admin || $userInfo['isAdmin'] == true) and $text != \achbotMessage('legacy_buttons.cancel')) {
-    $days=achbotCatalogServiceUnits($text,achbotServiceDaysMax());
+    $days=achbotCatalogServiceUnits(\AchBot\Presentation\Text\decimalDigits((string)$text),achbotServiceDaysMax());
     if ($days===null) {sendMessage(\achbotMessage('plans.intervals.add_new_day_plan.message.a2684ce4cc'),$cancelKey, 'HTML');return;}
     if (!achbotIntervalWrite($connection,"UPDATE `increase_day` SET `volume` = ? WHERE `id` = ?",'ii',[$days,(int)$match[1]],true,null,null,false,['volume'=>$days])) {achbotIntervalWriteNotice();return;}
     sendMessage(\achbotMessage('plans.intervals.add_new_day_plan.message.d03501095b'),$removeKeyboard, 'HTML');
@@ -282,7 +284,7 @@ if(preg_match('/^changeVolumePlanVolume([1-9][0-9]*)_[a-f0-9]{20}$/D',$data) and
     exit;
 }
 if($achbotIntervalMessage && preg_match('/^changeVolumePlanVolume([1-9][0-9]*)_[a-f0-9]{20}$/D',$userInfo['step'], $match) and $text != \achbotMessage('legacy_buttons.cancel') && ($from_id == $admin || $userInfo['isAdmin'] == true)) {
-    $volume=achbotCatalogServiceUnits($text,achbotServiceVolumeMax());
+    $volume=achbotCatalogServiceUnits(\AchBot\Presentation\Text\decimalDigits((string)$text),achbotServiceVolumeMax());
     if ($volume===null) {sendMessage(\achbotMessage('plans.intervals.add_new_day_plan.message.a2684ce4cc'),$cancelKey, 'HTML');return;}
     if (!achbotIntervalWrite($connection,"UPDATE `increase_plan` SET `volume` = ? WHERE `id` = ?",'ii',[$volume,(int)$match[1]],true,null,null,false,['volume'=>$volume])) {achbotIntervalWriteNotice();return;}
     sendMessage(\achbotMessage('plans.intervals.add_new_day_plan.message.d03501095b'),$removeKeyboard, 'HTML');

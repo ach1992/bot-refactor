@@ -22,6 +22,16 @@ function broadcastState($s){
     return \achbotMessage('labels.labels.broadcast_state.label.410c47c7f8');
 }
 
+/** Same localized operation identity in queue, progress and worker notices. */
+function broadcastAction(string $action): string {
+    return match($action) {
+        'pin'=>\achbotMessage('broadcast.routes.pm_noop.text.f9b5a56317'),
+        'unpin'=>\achbotMessage('broadcast.routes.pm_noop.button.e0acd784b7'),
+        'edit'=>\achbotMessage('labels.edit'),
+        'delete'=>\achbotMessage('broadcast.routes.pm_noop.text.569e7df050'),
+    };
+}
+
 function paymentType($payType)
     {
         if ($payType === "BUY_SUB") return \achbotMessage('labels.labels.payment_type.label.e6343571a4');

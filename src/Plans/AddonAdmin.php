@@ -2,6 +2,7 @@
 /** Scoped day/volume offer Telegram editor. Loaded only by authorized Intervals. */
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/Addons.php';
+require_once __DIR__.'/../Presentation/Text.php';
 
 function achbotAddonAdminScopeLabel(array $scope): string {
     if ($scope['server_id']===null) return \achbotMessage('addon_scopes.scope_global');
@@ -196,7 +197,7 @@ function achbotAddonAdminHandle(mysqli $db): bool {
             return true;
         }
         if ($step==='addon:units') {
-            $input=explode('-',trim($text));
+            $input=explode('-',trim(\AchBot\Presentation\Text\decimalDigits($text)));
             if (count($input)!==2) throw new RuntimeException('addon_admin_units_invalid');
             $units=achbotCatalogServiceUnits($input[0],$flow['kind']==='day'?achbotServiceDaysMax():achbotServiceVolumeMax());
             $price=achbotIntervalPrice($input[1]);

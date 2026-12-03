@@ -260,6 +260,12 @@ def main():
         if balances(work, env) != expected:
             raise RuntimeError("Telegram replay duplicated transfer")
         reports.append("transfer_replay_claim_consumed")
+        for typed in ("۳۰۰","٣٠٠"):
+            prepare(work,env)
+            assert_events(execute(work,env,stage,typed),True)
+            assert balances(work,env)==expected
+            assert query(work,env,"SELECT SUM(amount_toman) FROM wallet_adjustments WHERE source_type='transfer'").strip()=="600"
+        reports.append("transfer_localized_amount_preserves_exact_financial_legs")
 
         for mutation in ('callback','group','actor','chat','message','text','missing_update'):
             prepare(work, env)

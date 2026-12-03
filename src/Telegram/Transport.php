@@ -93,7 +93,7 @@ function diagnosticContext(): array {
     $source=$GLOBALS['achbotTelegramDiagnosticContext']??null;
     if (!is_array($source)) return [];
     $out=[];
-    foreach (['pay_id','service_operation_id','delivery_ordinal','delivery_attempt','delivery_actor','delivery_part','delivery_id','followup_id'] as $k) {
+    foreach (['pay_id','service_operation_id','delivery_ordinal','delivery_attempt','delivery_actor','delivery_part','delivery_id','followup_id','broadcast_id','broadcast_recipient'] as $k) {
         if (isset($source[$k]) && is_int($source[$k]) && $source[$k]>=0)
             $out[$k]=$source[$k];
     }
@@ -224,19 +224,25 @@ function executePostTransport($ch): array {
     $http=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);
     $timing=timings($ch);
     $ctx=diagnosticContext();
-    $notSent=isset($ctx['followup_id']) || isset($ctx['delivery_part'])
+    $notSent=isset($ctx['followup_id']) || isset($ctx['delivery_part']) || isset($ctx['broadcast_id'],$ctx['broadcast_recipient'])
         ?knownPreSendFailure($errno,$http,curl_getinfo($ch,CURLINFO_REQUEST_SIZE),curl_getinfo($ch,CURLINFO_SIZE_UPLOAD)):null;
     return [$res,$elapsed,$errno,$http,$timing,$notSent];
 }
 
+/** Both PHP native upload carriers retain their multipart semantics. */
+function isUpload(mixed $value): bool {
+    return $value instanceof CURLFile || $value instanceof \CURLStringFile;
+}
+
 function requestOnce($botToken,$runtimeDir,$method,$datas=[]) {
+    if (is_array($datas)) $datas=richWirePayload($datas);
     $url=endpointUrl($botToken,$method);
     $ch=curl_init();
     curl_setopt($ch,CURLOPT_URL,$url);
     curl_setopt($ch,CURLOPT_POST,true);
     $hasFile=false;
     if (is_array($datas))
-        foreach ($datas as $v) if ($v instanceof CURLFile) {$hasFile=true;break;}
+        foreach ($datas as $v) if (isUpload($v)) {$hasFile=true;break;}
     curl_setopt($ch,CURLOPT_POSTFIELDS,$hasFile?$datas:http_build_query($datas,'','&'));
     curl_setopt($ch,CURLOPT_RETURNTRANSFER,true);
     curl_setopt($ch,CURLOPT_TIMEOUT,10);
@@ -251,13 +257,14 @@ function requestOnce($botToken,$runtimeDir,$method,$datas=[]) {
     if ($notSent!==null) return $notSent;
     if ($errno!==0) return null;
     $context=diagnosticContext();
-    if (isset($context['delivery_part']) || isset($context['followup_id']) ||
+    if (isset($context['delivery_part']) || isset($context['followup_id']) || isset($context['broadcast_id'],$context['broadcast_recipient']) ||
         \AchBot\Telegram\Response\deliveryOutcome($decoded)['result'] !== 'unknown')
         return \AchBot\Telegram\Response\deliveryTransportResponse($decoded,$http,$errno);
     return $decoded;
 }
 
 function sendFileOnce($botToken,$runtimeDir,$method,$datas=[],int $timeout=20) {
+    if (is_array($datas)) $datas=richWirePayload($datas);
     $url=endpointUrl($botToken,$method);
     if (isset($datas['reply_markup'])&&is_array($datas['reply_markup']))
         $datas['reply_markup']=json_encode($datas['reply_markup'],JSON_UNESCAPED_UNICODE);
@@ -280,6 +287,31 @@ function sendFileOnce($botToken,$runtimeDir,$method,$datas=[],int $timeout=20) {
     // Legacy sendFile callers receive json_decode(..., true) as-is when
     // truthy, including unusual scalar JSON. Do not narrow its contract.
     return $decoded ?: false;
+}
+
+/** Bot API structured rich parameters are JSON objects, not form subkeys.
+ * Accept native arrays/objects or already-serialized JSON. Do not apply
+ * regular-text conversion, a version gate, or a second transport.
+ */
+function richWirePayload(array $payload): array {
+    if (!array_key_exists('rich_message',$payload)) return $payload;
+    $rich=$payload['rich_message']??null;
+    if (is_array($rich) || $rich instanceof \stdClass) {
+        $content=(array)$rich;
+        $formats=array_intersect(['html','markdown','blocks'],array_keys($content));
+        if (count($formats)!==1) throw new \InvalidArgumentException('telegram_rich_content_requires_one_format');
+    }
+    // Includes native media/block entities, reply parameters, markup and
+    // future structured options. Preserve actual multipart attachments.
+    foreach ($payload as $name=>$value) {
+        // Match form encoding for optional fields and explicit false in
+        // multipart too: cURL otherwise sends null/false as empty strings.
+        if ($value===null) unset($payload[$name]);
+        elseif (is_bool($value)) $payload[$name]=(int)$value;
+        elseif (is_array($value) || (is_object($value) && !isUpload($value)))
+            $payload[$name]=json_encode($value,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+    }
+    return $payload;
 }
 
 /** A single presentation boundary also covers direct bot() and Cron sends. */

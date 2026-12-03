@@ -26,10 +26,14 @@ function achbotServiceEditFinalizePerform(mysqli $db,array $op,array $quote,arra
 
 /** Preserve the existing customer copy, parse mode and navigation for the
  * receipt that actually funded this edit. No unrelated late receipt can
- * change the original Wallet/automatic-renewal presentation. */
+ * change the original Wallet/automatic-renewal presentation. The details
+ * action opens a new current view of the original subscription. */
 function achbotServiceEditCustomerPacketLocked(mysqli $db,array $op,array $quote): array {
     require_once __DIR__.'/../Finance/ServiceReports.php';
-    $q=$quote['request'];$kind=$op['kind'];$keys=null;$mode='HTML';
+    $q=$quote['request'];$kind=$op['kind'];$mode='HTML';
+    require_once __DIR__.'/../Telegram/Markup.php';
+    $rows=[[['text'=>achbotMessage('renewal.extensions.view_subscription_details'),
+        'callback_data'=>'orderDetails'.$q['order_id'].'_open']]];
     if ($op['command_kind']==='automatic_renewal') {
         $text=achbotMessageHtml('renewal.automatic_renewal.success_customer',
             achbotServiceAutoRenewNoticeValues($db,$op,$quote));
@@ -41,8 +45,8 @@ function achbotServiceEditCustomerPacketLocked(mysqli $db,array $op,array $quote
                 'ADD_TIME'=>achbotMessage('gateway.gateway_return.perform_payment_effect.message.8ab1d455cf',['plusDays'=>$q['days']]),
                 'ADD_VOLUME'=>achbotMessage('gateway.gateway_return.perform_payment_effect.message.20ac3e8049',['plusVolume'=>$q['volume']]),
             };
-            $keys=inlineKeyboard([[['text'=>achbotMessage('gateway.gateway_return.perform_payment_effect.text.275b4903d9'),
-                'callback_data'=>'mainMenu']]]);
+            $rows[]=[['text'=>achbotMessage('gateway.gateway_return.perform_payment_effect.text.275b4903d9'),
+                'callback_data'=>'mainMenu']];
             $mode='plain';
         } elseif ($receipt!==null) {
             $text=match($kind) {
@@ -60,7 +64,8 @@ function achbotServiceEditCustomerPacketLocked(mysqli $db,array $op,array $quote
         $text.="\n".achbotMessage('renewal.extensions.cross_bonus_volume',['volume'=>$q['volume']]);
     if ($kind==='ADD_VOLUME' && $q['days']>0)
         $text.="\n".achbotMessage('renewal.extensions.cross_bonus_days',['days'=>$q['days']]);
-    return ['kind'=>'text','text'=>$text,'mode'=>$mode,'uid'=>(int)$op['userid'],'keys'=>$keys];
+    return ['kind'=>'text','text'=>$text,'mode'=>$mode,'uid'=>(int)$op['userid'],
+        'keys'=>\AchBot\Telegram\Markup\inlineKeyboard($rows)];
 }
 /**
  * Shared local completion of a verified original service edit. The provider

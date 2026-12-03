@@ -3,6 +3,7 @@
 namespace AchBot\Subscription\AccountDetails;
 require_once __DIR__ . '/../../messages/loader.php'; // ACHBOT_TEXT_CATALOG
 require_once __DIR__.'/../Purchase/OrderWrites.php';
+require_once __DIR__.'/../Panel/ProviderStorage.php';
 require_once __DIR__.'/Presentation.php';
 require_once __DIR__.'/../Telegram/Response.php';
 
@@ -147,10 +148,36 @@ function orderPlanActions(\mysqli $db,array $order): array {
     }
 }
 
+/** Snapshot duration; use only verified provider facts, never round upward. */
+function remainingTimeLabel(array $traffic,int $now): string {
+    if (($traffic['uncertain']??true) || !($traffic['found']??false))
+        return \achbotMessage('subscription.account_details.remaining_unknown');
+    if (($traffic['status']??null)==='on_hold')
+        return \achbotMessage('subscription.account_details.status_on_hold');
+    if (($traffic['status']??null)==='expired')
+        return \achbotMessage('subscription.account_details.remaining_expired');
+    $expiry=$traffic['expire']??null;
+    if ($expiry===null)
+        return \achbotMessage('subscription.account_deletion.no_dont_delete.text.5e6ee5eaa1');
+    $seconds=$expiry-$now;
+    if ($seconds<=0) return \achbotMessage('subscription.account_details.remaining_expired');
+    if ($seconds>=86400) return \achbotMessage('subscription.account_details.remaining_days',['count'=>intdiv($seconds,86400)]);
+    if ($seconds>=3600) return \achbotMessage('subscription.account_details.remaining_hours',['count'=>intdiv($seconds,3600)]);
+    if ($seconds>=60) return \achbotMessage('subscription.account_details.remaining_minutes',['count'=>intdiv($seconds,60)]);
+    return \achbotMessage('subscription.account_details.remaining_subminute');
+}
+
+function orderDetailMetadataRow(string $value,string $label): array {
+    return [
+        ['text'=>$value,'callback_data'=>'wizwizch'],
+        ['text'=>$label,'callback_data'=>'wizwizch'],
+    ];
+}
+
 /** Read-only observation and mutation admission are intentionally separate.
  * The caller authorizes the audience before calling this shared presentation.
  */
-function prepareOrderDetail(\mysqli $db,array $order,array $botState,?object $provenRemote): ?array {
+function prepareOrderDetail(\mysqli $db,array $order,array $botState,?object $provenRemote,array $facts,bool $customerView): ?array {
     $server_id=$order['server_id'];
     $remark=$order['remark'];
     $planActions=orderPlanActions($db,$order);
@@ -185,26 +212,45 @@ function prepareOrderDetail(\mysqli $db,array $order,array $botState,?object $pr
 
     $presentation=$uncertain?['config_html'=>'','subscription_html'=>'','backup_html'=>'','notice_html'=>'']:
         achbotOrderPresentation($db,$order,$server,$botState,$renderRemote);
+    $remaining_time=remainingTimeLabel($traffic,time());
+    if (!$customerView) {
+        $facts[]=[\achbotMessage('legacy_buttons.expire_date'),$expire_date];
+        $facts[]=[\achbotMessage('legacy_buttons.volume_left'),$leftgb];
+    }
+    $factHtml=implode("\n",array_map(
+        static fn(array $fact): string=>'<b>'.\AchBot\Subscription\Presentation\escape($fact[0]).'</b> '.
+            \AchBot\Subscription\Presentation\escape($fact[1]),$facts));
+    // Read the order's actual service and its current plan/category separately.
+    // Historical/imported orders may lack catalogue rows; show unknown, not a guessed name.
+    $identity=\achbotProviderRow($db,'SELECT si.title AS server_title,p.title AS plan_title,c.title AS category_title
+        FROM (SELECT ? AS sid,? AS pid) AS identity
+        LEFT JOIN server_info si ON si.id=identity.sid
+        LEFT JOIN server_plans p ON p.id=identity.pid
+        LEFT JOIN server_categories c ON c.id=p.catid','ii',[(int)$order['server_id'],(int)$order['fileid']]);
+    $unknown=\achbotMessage('purchase.catalogue.context_unknown');
+    $name=trim((string)($identity['plan_title']??''));
+    $planHtml=\achbotMessageHtml('purchase.catalogue.context_service',['service'=>trim((string)($identity['server_title']??''))!==''?$identity['server_title']:$unknown])."\n".
+        \achbotMessageHtml('purchase.catalogue.context_category',['category'=>trim((string)($identity['category_title']??''))!==''?$identity['category_title']:$unknown])."\n".
+        '<b>'.\AchBot\Subscription\Presentation\escape(\achbotMessage('legacy_buttons.plan_name')).'</b> '.
+        \AchBot\Subscription\Presentation\escape($name!==''?$identity['plan_title']:$unknown);
+    // Guidance is shown only if the existing change-plan action is present.
+    $canChangePlan=!$uncertain && $actionable && $mutationEligible &&
+        (!$customerView || ($planActions['choose'] && (canReadAdminOrderDetails() ||
+            ($botState['changePlanState']??'on')==='on')));
+    if ($canChangePlan)
+        $planHtml.="\n".\achbotMessage('subscription.presentation.config_message.text.359fef2e2b');
     $msg = \AchBot\Subscription\Presentation\fitMessage($presentation,
-        static function(array $p) use ($enableText,$remark,$serverType,$uncertain,$planActions): string {
+        static function(array $p) use ($enableText,$remark,$serverType,$uncertain,$planActions,$factHtml,$planHtml): string {
             $msg=buildConfigMessage($enableText,$remark,$p['config_html'],$p['subscription_html'],$p['backup_html'],$serverType);
             if ($p['notice_html']!=='') $msg.="\n\n".$p['notice_html'];
             if ($uncertain && !str_contains($msg,$enableText)) $msg.="\n\n".$enableText;
             if (!$planActions['certain']) $msg.="\n\n".\achbotMessage('subscription.account_details.get_order_status_text.label.ff02acf7a2');
-            return $msg;
+            return ($factHtml!==''?$factHtml."\n\n":'').rtrim($msg)."\n\n".$planHtml;
         });
 
     return compact('planActions','mutationEligible','found','enableBool','leftgb',
-        'uncertain','actionable','expire_date','canToggle','canExtendTime',
+        'uncertain','actionable','expire_date','remaining_time','canToggle','canExtendTime',
         'canExtendVolume','presentation','msg');
-}
-
-/** Shared passive metadata row; keep actor-specific row placement in the caller. */
-function orderDetailMetadataRow($value,string $label): array {
-    return [
-        ['text'=>$value,'callback_data'=>"wizwizch"],
-        ['text'=>$label,'callback_data'=>"wizwizch"],
-    ];
 }
 
 /** Existing consent can be withdrawn even when new consent cannot be offered. */
@@ -229,43 +275,26 @@ function getUserOrderDetailKeys($id, $offset = 0, ?object $provenRemote=null){
 
     $userId      = $order['userid'];
     $firstName   = bot('getChat',['chat_id'=>$userId])->result->first_name ?? " ";
-    $name        = getPlanFullName($order['fileid'], $id);
 
     $date        = jdate("Y-m-d H:i", $order['date']);
 
     $server_id   = $order['server_id'];
     $agentBought = $order['agent_bought'];
-    $detail=prepareOrderDetail($GLOBALS['connection'],$order,$botState,$provenRemote);
+    $facts=[
+        [\achbotMessage('subscription.account_details.get_user_order_detail_keys.button.d35e1b4661'),$userId],
+        [\achbotMessage('labels.customer_name'),$firstName],
+        [\achbotMessage('subscription.account_details.get_user_order_detail_keys.button.1c7f597d4f'),
+            $agentBought?\achbotMessage('labels.confirm_yes'):\achbotMessage('subscription.account_deletion.button.5f5c4c72bd')],
+        [\achbotMessage('legacy_buttons.buy_date'),$date],
+    ];
+    $detail=prepareOrderDetail($GLOBALS['connection'],$order,$botState,$provenRemote,$facts,false);
     if ($detail===null) return null;
     ['mutationEligible'=>$mutationEligible,'enableBool'=>$enableBool,
-     'leftgb'=>$leftgb,'uncertain'=>$uncertain,'actionable'=>$actionable,
-     'expire_date'=>$expire_date,'canToggle'=>$canToggle,'msg'=>$msg]=$detail;
+     'uncertain'=>$uncertain,'actionable'=>$actionable,
+     'canToggle'=>$canToggle,'msg'=>$msg]=$detail;
 
     // ---- Admin Keyboard ----
     $keyboard = [];
-
-    $keyboard[] = [
-        ['text' => $userId, 'callback_data' => "wizwizch"],
-        ['text' => \achbotMessage('subscription.account_details.get_user_order_detail_keys.button.d35e1b4661'), 'callback_data' => "wizwizch"],
-    ];
-
-    $keyboard[] = [
-        ['text' => $firstName, 'callback_data' => "wizwizch"],
-        ['text' => \achbotMessage('labels.customer_name'), 'callback_data' => "wizwizch"],
-    ];
-
-    $keyboard[] = [
-        ['text' => ($agentBought ? \achbotMessage('labels.confirm_yes') : \achbotMessage('subscription.account_deletion.button.5f5c4c72bd')), 'callback_data' => "wizwizch"],
-        ['text' => \achbotMessage('subscription.account_details.get_user_order_detail_keys.button.1c7f597d4f'), 'callback_data' => "wizwizch"],
-    ];
-
-    $keyboard[] = orderDetailMetadataRow($name, \achbotMessage('legacy_buttons.plan_name'));
-
-    $keyboard[] = orderDetailMetadataRow($date, \achbotMessage('legacy_buttons.buy_date'));
-
-    $keyboard[] = orderDetailMetadataRow($expire_date, \achbotMessage('legacy_buttons.expire_date'));
-
-    $keyboard[] = orderDetailMetadataRow($leftgb, \achbotMessage('legacy_buttons.volume_left'));
 
     // Admin always sees transfer, even when there is no eligible destination
     // or the remote panel is temporarily unavailable. The callback gives a
@@ -283,18 +312,16 @@ function getUserOrderDetailKeys($id, $offset = 0, ?object $provenRemote=null){
     $autoRenewRow=orderAutoRenewRow($order,$detail,$botState,"adminToggleAutoRenew{$order['id']}");
     if ($autoRenewRow!==null) $keyboard[]=$autoRenewRow;
 
-    // enable/disable + delete
+    // State change and destructive deletion are distinct controls.
     if (!$uncertain && $actionable && $mutationEligible) {
-        $stateActions=[];
-        if ($canToggle) $stateActions[]=[
+        if ($canToggle) $keyboard[]=[[
             'text'=>($enableBool?\achbotMessage('legacy_buttons.disable_config'):\achbotMessage('legacy_buttons.enable_config')),
             'callback_data'=>"changeUserConfigState".$order['id']
-        ];
-        $stateActions[]=[
+        ]];
+        $keyboard[]=[[
             'text'=>\achbotMessage('legacy_buttons.delete_config'),
             'callback_data'=>"delUserConfig".$order['id']
-        ];
-        $keyboard[]=$stateActions;
+        ]];
     }
 
     $keyboard[] = [[
@@ -316,28 +343,22 @@ function getOrderDetailKeys($from_id, $id, $offset = 0, ?object $provenRemote=nu
     $order = findOrder($id, $from_id);
     if (!$order) return null;
 
-    $fid         = $order['fileid'];
-    $name        = getPlanFullName($fid, $id);
-
 
     $server_id   = $order['server_id'];
     $agentBought = $order['agent_bought'];
-    $detail=prepareOrderDetail($GLOBALS['connection'],$order,$botState,$provenRemote);
+    $detail=prepareOrderDetail($GLOBALS['connection'],$order,$botState,$provenRemote,[],true);
     if ($detail===null) return null;
     ['planActions'=>$planActions,'mutationEligible'=>$mutationEligible,'found'=>$found,
-     'enableBool'=>$enableBool,'leftgb'=>$leftgb,
-     'actionable'=>$actionable,'expire_date'=>$expire_date,'canToggle'=>$canToggle,
+     'enableBool'=>$enableBool,
+     'actionable'=>$actionable,'canToggle'=>$canToggle,
      'canExtendTime'=>$canExtendTime,'canExtendVolume'=>$canExtendVolume,
      'presentation'=>$presentation,'msg'=>$msg]=$detail;
 
     // ---- User Keyboard ----
-    $keyboard = [];
-
-    $keyboard[] = orderDetailMetadataRow($name, \achbotMessage('legacy_buttons.plan_name'));
-
-    $keyboard[] = orderDetailMetadataRow($expire_date, \achbotMessage('legacy_buttons.expire_date'));
-
-    $keyboard[] = orderDetailMetadataRow($leftgb, \achbotMessage('legacy_buttons.volume_left'));
+    $keyboard = [
+        orderDetailMetadataRow($detail['remaining_time'],\achbotMessage('subscription.account_details.remaining_time')),
+        orderDetailMetadataRow($detail['leftgb'],\achbotMessage('legacy_buttons.volume_left')),
+    ];
 
     $autoRenewRow=orderAutoRenewRow($order,$detail,$botState,"toggleAutoRenew{$id}");
     if ($autoRenewRow!==null) $keyboard[]=$autoRenewRow;
@@ -411,23 +432,12 @@ function getOrderDetailKeys($from_id, $id, $offset = 0, ?object $provenRemote=nu
             ];
         }
 
-        for ($i = 0; $i < count($flatButtons) - 1; $i += 2) {
-            $keyboard[] = [$flatButtons[$i], $flatButtons[$i + 1]];
-        }
+        foreach (array_chunk($flatButtons,2) as $row) $keyboard[]=$row;
 
-        $lastButton = (count($flatButtons) % 2 == 1) ? $flatButtons[count($flatButtons) - 1] : null;
-
-        // delete
-        if ($mutationEligible) {
-            $deleteButton = ['text' => \achbotMessage('legacy_buttons.delete_config'), 'callback_data' => "deleteMyConfig{$id}"];
-            if ($lastButton) {
-                $keyboard[] = [$lastButton, $deleteButton];
-            } else {
-                $keyboard[] = [$deleteButton];
-            }
-        } elseif ($lastButton) {
-            $keyboard[] = [$lastButton];
-        }
+        if ($mutationEligible) $keyboard[]=[[
+            'text'=>\achbotMessage('legacy_buttons.delete_config'),
+            'callback_data'=>"deleteMyConfig{$id}"
+        ]];
     }
 
     $keyboard[] = [[

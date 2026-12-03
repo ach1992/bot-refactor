@@ -184,7 +184,9 @@ function send($connection, $dbUserName, $dbPassword, $dbName, $channelId, callab
         if ($status !== 0) {
             $details = is_file($errors) ? (string)file_get_contents($errors, false, null, 0, 4096) : '';
             $reason = 'dump_failed';
-            if (stripos($details, 'Access denied') !== false) $reason = 'dump_authentication_failed';
+            if (preg_match('/\b(?:1044|1142|1143|1227|1370)\b/',$details)) $reason = 'dump_permission_denied';
+            elseif (preg_match('/\b(?:1045|1698)\b/',$details)) $reason = 'dump_authentication_failed';
+            elseif (stripos($details, 'Access denied') !== false) $reason = 'dump_access_denied';
             elseif (stripos($details, 'connect') !== false) $reason = 'dump_connection_failed';
             elseif (stripos($details, 'unknown option') !== false || stripos($details, 'unknown variable') !== false) $reason = 'dump_option_rejected';
             reportFailure($reason, $status);

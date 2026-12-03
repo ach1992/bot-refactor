@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__.'/../../Presentation/Text.php';
 /** Current administrator discount configuration and presentation. */
 if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
     http_response_code(404);
@@ -141,6 +142,7 @@ if(isset($update->message->text) && !isset($update->callback_query) && preg_matc
 
 // مدت زمان (تاریخ انقضا بر حسب روز)
 if(isset($update->message->text) && !isset($update->callback_query) && preg_match('/^addDiscountDate(.*)/',$userInfo['step'],$match) && $text != \achbotMessage('legacy_buttons.cancel') && achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'operations')){
+    $text=\AchBot\Presentation\Text\decimalDigits($text);
     if(($days=achbotDiscountInteger(trim($text),0,max(0,intdiv(2147483647-time(),86400))))!==null){
         $dInfo = json_decode($match[1],true); 
         if(!is_array($dInfo)) $dInfo = array();
@@ -156,6 +158,7 @@ if(isset($update->message->text) && !isset($update->callback_query) && preg_matc
 
 // تعداد کل استفاده از کد
 if(isset($update->message->text) && !isset($update->callback_query) && preg_match('/^addDiscountCount(.*)/',$userInfo['step'],$match) && $text != \achbotMessage('legacy_buttons.cancel') && achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'operations')){
+    $text=\AchBot\Presentation\Text\decimalDigits($text);
     if(achbotDiscountInteger(trim($text),-1,2147483647)!==null){
         $dInfo = json_decode($match[1],true); 
         if(!is_array($dInfo)) $dInfo = array();
@@ -172,6 +175,7 @@ if(isset($update->message->text) && !isset($update->callback_query) && preg_matc
 
 // تعداد استفاده برای هر کاربر → بعدش انتخاب نوع کاربر (audience_type)
 if(isset($update->message->text) && !isset($update->callback_query) && preg_match('/^addDiscountCanUse(.*)/',$userInfo['step'],$match) && $text != \achbotMessage('legacy_buttons.cancel') && achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'operations')){
+    $text=\AchBot\Presentation\Text\decimalDigits($text);
     if(achbotDiscountInteger(trim($text),-1,2147483647)!==null){
         $dInfo = json_decode($match[1],true); 
         if(!is_array($dInfo)) $dInfo = array();
@@ -447,6 +451,7 @@ if(preg_match('/^addDiscountTargetPlan(.*)/',$userInfo['step'],$match) && achbot
 // تعیین حداقل مبلغ سفارش
 if(isset($update->message->text) && !isset($update->callback_query) && preg_match('/^addDiscountMinPrice(.*)/',$userInfo['step'],$match) && $text != \achbotMessage('legacy_buttons.cancel') && achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'operations')){
 
+    $text=\AchBot\Presentation\Text\decimalDigits($text);
     if(achbotDiscountInteger(trim($text),0,2147483647)===null){
         sendMessage(\achbotMessage('payment.discount_administration.add_discount_code.message.475dad85d1'), null, 'HTML');
         return;
@@ -465,6 +470,7 @@ if(isset($update->message->text) && !isset($update->callback_query) && preg_matc
 // تعیین سقف تخفیف و ثبت نهایی
 if(isset($update->message->text) && !isset($update->callback_query) && preg_match('/^addDiscountMaxDiscount(.*)/',$userInfo['step'],$match) && $text != \achbotMessage('legacy_buttons.cancel') && achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'operations')){
 
+    $text=\AchBot\Presentation\Text\decimalDigits($text);
     if(achbotDiscountInteger(trim($text),0,2147483647)===null){
         sendMessage(\achbotMessage('payment.discount_administration.add_discount_code.message.ed39e0ee1b'), null, 'HTML');
         return;
@@ -744,6 +750,7 @@ if(preg_match('/^editDiscount([1-9][0-9]*)$/D', (string)$data, $m) &&
 /** Consume a current typed discount editor and its single SQL write in
  * the same transaction. Lock the discount row shared with redemption. */
 function achbotDiscountAdminAmount(string $text): ?array {
+    $text=\AchBot\Presentation\Text\decimalDigits($text);
     if (!preg_match('/\A(0|[1-9][0-9]*)(%)?\z/D',trim($text),$m)) return null;
     $type=isset($m[2])?'percent':'amount';
     $value=achbotDiscountInteger($m[1],1,$type==='percent'?100:2147483647);
@@ -920,6 +927,7 @@ if(preg_match('/^editD_(\d+)_expire$/', $data, $m) && achbotAdminCanFor($connect
 }
 
 if(isset($update->message->text) && !isset($update->callback_query) && preg_match('/^editDiscountExpire(\d+)$/', $userInfo['step'], $m) && $text != \achbotMessage('legacy_buttons.cancel') && achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'operations')){
+    $text=\AchBot\Presentation\Text\decimalDigits($text);
     $discountId = (int)$m[1];
 
     if(achbotDiscountInteger(trim($text),0,max(0,intdiv(2147483647-time(),86400)))===null){
@@ -949,6 +957,7 @@ if(preg_match('/^editD_(\d+)_count$/', $data, $m) && achbotAdminCanFor($connecti
 }
 
 if(isset($update->message->text) && !isset($update->callback_query) && preg_match('/^editDiscountCount(\d+)$/', $userInfo['step'], $m) && $text != \achbotMessage('legacy_buttons.cancel') && achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'operations')){
+    $text=\AchBot\Presentation\Text\decimalDigits($text);
     $discountId = (int)$m[1];
 
     if(achbotDiscountInteger(trim($text),-1,2147483647)===null){
@@ -979,6 +988,7 @@ if(preg_match('/^editD_(\d+)_canuse$/', $data, $m) && achbotAdminCanFor($connect
 }
 
 if(isset($update->message->text) && !isset($update->callback_query) && preg_match('/^editDiscountCanUse(\d+)$/', $userInfo['step'], $m) && $text != \achbotMessage('legacy_buttons.cancel') && achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'operations')){
+    $text=\AchBot\Presentation\Text\decimalDigits($text);
     $discountId = (int)$m[1];
 
     if(achbotDiscountInteger(trim($text),-1,2147483647)===null){
@@ -1254,6 +1264,7 @@ if(preg_match('/^editD_(\d+)_minprice$/', $data, $m) && achbotAdminCanFor($conne
 }
 
 if(isset($update->message->text) && !isset($update->callback_query) && preg_match('/^editDiscountMinPrice(\d+)$/', $userInfo['step'], $m) && $text != \achbotMessage('legacy_buttons.cancel') && achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'operations')){
+    $text=\AchBot\Presentation\Text\decimalDigits($text);
     $discountId = (int)$m[1];
 
     if(achbotDiscountInteger(trim($text),0,2147483647)===null){
@@ -1284,6 +1295,7 @@ if(preg_match('/^editD_(\d+)_maxdiscount$/', $data, $m) && achbotAdminCanFor($co
 }
 
 if(isset($update->message->text) && !isset($update->callback_query) && preg_match('/^editDiscountMaxDiscount(\d+)$/', $userInfo['step'], $m) && $text != \achbotMessage('legacy_buttons.cancel') && achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'operations')){
+    $text=\AchBot\Presentation\Text\decimalDigits($text);
     $discountId = (int)$m[1];
 
     if(achbotDiscountInteger(trim($text),0,2147483647)===null){

@@ -258,7 +258,9 @@ def main():
             assert count(w,e,'payment_message_refs',f"pay_row_id={pid} AND chat_id=1001 AND purpose='selector' AND retired_reason IS NULL")==1
             rendered=result['events'][0]
             assert rendered['mode']=='HTML'
-            assert '🔥 PLAN-NAME &lt;b&gt;PRICE &amp;&lt;/b&gt;' in rendered['text'],rendered
+            assert catalog_message('purchase.catalogue.context_category',category='🔥 PLAN-NAME') in rendered['text'],rendered
+            assert catalog_message('payment.discounts.card_plan',plan='&lt;b&gt;PRICE &amp;&lt;/b&gt;') in rendered['text'],rendered
+            assert '<b>PRICE &</b>' not in rendered['text'],rendered
             assert 'سلام &lt;tag&gt; DESCRIPTION &amp;' in rendered['text'],rendered
             assert rendered['text'].endswith('\n\n<a href="https://t.me/PRICE_support?x=PLAN-NAME&amp;y=DESCRIPTION">@PRICE_support</a> <b>PRICE VOLUME DAYS ACCOUNT-COUNT TOTAL-PRICE</b> 1001'),rendered
         cases.append('actual_checkout_literal_data_one_pass_trusted_instance_html')

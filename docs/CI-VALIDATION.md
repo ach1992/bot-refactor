@@ -216,6 +216,10 @@ reviewed functional blobs.
 
 ## Optional real Telegram functional acceptance
 
+Use the [acceptance scenario catalogue](../tools/ACCEPTANCE.md) to select
+cross-layer journeys and fault variants. Keep actual installed evidence in
+the active acceptance issue, not the product specification.
+
 The opt-in [Telethon driver](../tools/telegram_e2e.py) tests text and
 keyboard behavior through real user messages and callbacks, not fabricated
 webhook updates. It complements the existing deterministic PHP/MariaDB

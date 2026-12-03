@@ -18,6 +18,28 @@ from database_fixture import sql_command
 from customer_route_driver import ROOT, DB, write_route_driver
 
 
+def check_custom_rate_settings(sql, run):
+    prefix='plans.administration.edit_custom_plan.'
+    unset=catalog_message('instance_content.unset')
+    toman=catalog_message('labels.currency_toman_suffix')
+    before=sql("SELECT value FROM setting WHERE type='BOT_STATES'")
+    for state,volume,days,status in [
+        (dict(plandelkhahState='on',gbPrice=None,dayPrice=20),unset,'20'+toman,'incomplete'),
+        (dict(plandelkhahState='on',gbPrice=0,dayPrice=0),'0'+toman,'0'+toman,'configured'),
+        (dict(plandelkhahState='on',gbPrice=-1,dayPrice='bad'),unset,unset,'incomplete'),
+        (dict(plandelkhahState='off',gbPrice=10,dayPrice=20),'10'+toman,'20'+toman,'disabled'),
+    ]:
+        r=run('plan_admin',actor=9001,callback='editCustomPlan',stale_state=state)
+        assert len(r['events'])==1,r
+        event=r['events'][0]
+        assert event[:2]==['edit',catalog_message(prefix+'summary',volume=volume,days=days,
+            status=catalog_message(prefix+status))],r
+        assert [[b['callback_data'] for b in row] for row in json.loads(event[2])['inline_keyboard']]==[
+            ['editCustomgbPrice','editCustomdayPrice'],['backplan']],r
+        assert sql("SELECT value FROM setting WHERE type='BOT_STATES'")==before
+    return ['custom_rate_settings_explain_unset_zero_invalid_and_disabled']
+
+
 def check_plan_metadata_editors(sql, run):
     """Actual plan routes: exact wire, existing numeric conversion and state."""
     prefix='plans.administration.edit_custom_plan.'
@@ -571,7 +593,7 @@ def main():
         body=json.dumps(r,ensure_ascii=False)
         assert 'Plan 7' in body and all(f'Plan {i}' not in body for i in range(8,14)),r
         assert [c for c in callbacks(run('entry',callback='buySubscription')) if c.startswith('selectServer')]==['selectServer2_none']
-        assert [c for c in callbacks(run('catalogue',callback='selectCategory1_2_none')) if c.startswith('selectPlan')]==['selectPlan7_1_none']
+        assert [c for c in callbacks(run('catalogue',callback='selectCategory1_2_none')) if c.startswith(('selectPlan','catalogueDetail'))]==['catalogueDetail7_1_none_standard_0']
         assert 'availableServers' not in callbacks(run('menu'))
         cases.append('actual_capacity_entry_catalogue_share_current_native_saleability')
         # Use precisely the same prompt in single purchase and staff bulk routes.
@@ -1462,6 +1484,7 @@ def main():
         canceled=subprocess.check_output(['php','-r',"require 'messages/loader.php';echo achbotMessage('legacy_messages.operation_canceled');"],cwd=ROOT,text=True)
         assert not any(canceled in str(e[1]) for e in r['events'] if e[0]=='send'),r
         cases.extend(check_plan_metadata_editors(sql,run))
+        cases.extend(check_custom_rate_settings(sql,run))
         cases.append('terminal_reply_keyboard_removed_and_idle_cancel_not_false_success')
         cases.append('actual_shortcuts_and_callback_share_purchase_methods_and_entry_gates')
         # Trial-only category and server, with an explicit custom purpose.
@@ -1471,7 +1494,7 @@ def main():
         state(plandelkhahState='off',testAccount='on')
         assert 'selectServer8_none' not in callbacks(run('entry',callback='buySubscription'))
         assert 'selectCategory3_2_none' not in callbacks(run('catalogue',callback='selectServer2_none'))
-        assert 'selectPlan81_1_none' not in callbacks(run('catalogue',callback='selectCategory1_2_none'))
+        assert not {'selectPlan81_1_none','catalogueDetail81_1_none_standard_0'}.intersection(callbacks(run('catalogue',callback='selectCategory1_2_none')))
         assert 'freeTrial80_normal' in callbacks(run('trial_catalogue',callback='getTestAccount'))
         assert 'freeTrial81_normal' in callbacks(run('trial_catalogue',callback='getTestAccount'))
         assert 'freeTrial7_normal' not in callbacks(run('trial_catalogue',callback='getTestAccount'))
@@ -1485,18 +1508,28 @@ def main():
         assert 'selectCustomPlan3_8_none' not in callbacks(run('catalogue',callback='selectCategory3_8_none'))
         assert 'selectCustomePlan80_3_none' not in callbacks(run('catalogue',callback='selectCustomPlan3_8_none'))
         mixed=callbacks(run('catalogue',callback='selectCustomPlan1_2_none'))
-        assert 'selectCustomePlan7_1_none' in mixed and 'selectCustomePlan81_1_none' not in mixed,mixed
+        assert 'catalogueDetail7_1_none_custom_0' in mixed and not {'selectCustomePlan81_1_none','catalogueDetail81_1_none_custom_0'}.intersection(mixed),mixed
         assert 'selectServer8_much' not in callbacks(run('entry',actor=2002,callback='agentMuchBuy'))
         stock=run('capacity',callback='availableServers2')
         assert stock['events'][0][1]==catalog_message('bot.bot.process_callback_query.message.e8f25aae49'),stock
         rows=json.loads(stock['events'][0][2])['inline_keyboard']
         assert len(rows[0])==3 and rows[1][1]['text']=='Plan 7' and rows[1][2]['text']=='Server 2',rows
         assert 'Trial only' not in json.dumps(stock) and 'Mixed trial' not in json.dumps(stock),stock
-        menu=run('menu')
-        assert any(b['text']==catalog_message('legacy_buttons.individual_existence') and b.get('callback_data')=='availableServers2' for row in json.loads(menu['events'][0][1])['inline_keyboard'] for b in row),menu
-        assert 'availableServers' not in callbacks(menu)
+        def menu_buttons(actor):
+            menu=run('menu',actor=actor)
+            return [b for row in json.loads(menu['events'][0][1])['inline_keyboard'] for b in row]
+        assert not any(b.get('callback_data') in ('availableServers','availableServers2') for b in menu_buttons(2001))
+        for actor in (2002,9001):
+            buttons=menu_buttons(actor)
+            assert any(b['text']==catalog_message('legacy_buttons.individual_existence') and b.get('callback_data')=='availableServers2' for b in buttons),buttons
+        # Hiding a redundant ordinary-customer Home button is not a new
+        # authorization restriction on the existing read-only stock route.
+        assert run('capacity',actor=2001,callback='availableServers2')['events']
+        state(agencyState='off')
+        assert not any(b.get('callback_data')=='availableServers2' for b in menu_buttons(2002))
         state(individualExistence='off')
-        assert 'availableServers2' not in callbacks(run('menu'))
+        for actor in (2001,2002,9001):
+            assert not any(b.get('callback_data')=='availableServers2' for b in menu_buttons(actor))
         assert not run('capacity',callback='availableServers2')['events']
         state(remark='manual')
         sql("UPDATE users SET step='none' WHERE userid IN (2001,2002)")
@@ -1540,8 +1573,8 @@ def main():
         assert 'selectServer2_none' in callbacks(run('entry',actor=9001,callback='buySubscription'))
         assert 'selectCategory1_2_one' in callbacks(run('catalogue',actor=2002,callback='selectServer2_one'))
         cb=callbacks(run('catalogue',actor=2002,callback='selectCategory1_2_one'))
-        assert 'selectPlan7_1_one' in cb and 'selectCustomPlan1_2_one' in cb,cb
-        assert 'selectPlan7_1_none' in callbacks(run('catalogue',callback='selectCategory1_2_none'))
+        assert 'catalogueDetail7_1_one_standard_0' in cb and 'selectCustomPlan1_2_one' in cb,cb
+        assert 'catalogueDetail7_1_none_standard_0' in callbacks(run('catalogue',callback='selectCategory1_2_none'))
         cases.append('zero_commercial_catalogue_without_any_monetary_method')
         def free_checkout(uid,r,count):
             pid,h,price,qty=latest(uid)
@@ -1657,7 +1690,7 @@ def main():
         state(gbPrice=0,dayPrice=0,walletState='off')
         assert 'selectServer2_none' in callbacks(run('entry',callback='buySubscription'))
         assert 'selectCustomPlan1_2_none' in callbacks(run('catalogue',callback='selectCategory1_2_none'))
-        assert 'selectPlan7_1_none' in callbacks(run('catalogue',callback='selectCategory1_2_none'))
+        assert 'catalogueDetail7_1_none_standard_0' in callbacks(run('catalogue',callback='selectCategory1_2_none'))
         funded=run('wallet',hash=h)['events'][0][1]
         assert funded['status']=='funded',funded
         assert sql(f"SELECT debit_entry_id IS NULL FROM service_operations WHERE id={funded['operation']}")=='1'

@@ -32,15 +32,30 @@ require_once $root.'/src/Telegram/Messages.php';
 $u=achbotProviderRow($connection,'SELECT * FROM users WHERE userid=?','i',[$from_id]);
 $result=null;$events=[];
 function editText(...$args){
-    if ($GLOBALS['spec']['op']==='toggle') {
+    if (is_array($args[1]??null)) return editRichMessage($args[0],$args[1],$args[2],$args[4]);
+    if (in_array($GLOBALS['spec']['op'],['toggle','detail'],true)) {
         $GLOBALS['events'][]=['edit',...$args];
         return (object)['ok'=>true,'result'=>(object)['chat'=>(object)['id'=>$GLOBALS['from_id']],'message_id'=>$args[0]]];
     }
     $GLOBALS['events'][]='edit';return json_decode(json_encode($GLOBALS['spec']['edit']));
 }
 function sendMessage(...$args){
-    $GLOBALS['events'][]=$GLOBALS['spec']['op']==='toggle'?['send',...$args]:'send';
+    if (is_array($args[0]??null)) return sendRichMessage($args[0],$args[1],$args[3]);
+    $GLOBALS['events'][]=in_array($GLOBALS['spec']['op'],['toggle','detail'],true)?['send',...$args]:'send';
     return (object)['ok'=>true,'result'=>(object)['chat'=>(object)['id'=>$GLOBALS['from_id']],'message_id'=>42]];
+}
+
+function editRichMessage($mid,$rich,$keys,$actor){
+    return \AchBot\Telegram\Messages\editRichMessage(static function($method,$data){
+        $GLOBALS['events'][]=[$method,$data];
+        return json_decode(json_encode($GLOBALS['spec']['edit']));
+    },$actor,$mid,$rich,$keys);
+}
+function sendRichMessage($rich,$keys,$actor){
+    return \AchBot\Telegram\Messages\sendRichMessage(static function($method,$data){
+        $GLOBALS['events'][]=[$method,$data];
+        return (object)['ok'=>true,'result'=>(object)['chat'=>(object)['id'=>$GLOBALS['from_id']],'message_id'=>42]];
+    },$actor,$rich,$keys);
 }
 function delMessage(...$args){$GLOBALS['events'][]='delete';throw new RuntimeException('fixture cleanup refused');}
 switch($spec['op']){
@@ -62,7 +77,7 @@ case 'revoked_cancel':
 case 'frame':
     $update=json_decode(json_encode($spec['update']));
     $result=\AchBot\Telegram\Conversation\source($update,$from_id,$spec['callback'])!==null;break;
-case 'replace':$result=\AchBot\Telegram\Conversation\replaceTransient($from_id,81,'fixture','{}');break;
+case 'replace':$result=\AchBot\Telegram\Conversation\replaceTransient($from_id,81,$spec['rich']??'fixture','{}');break;
 case 'ack':
     $result=\AchBot\Telegram\Messages\answerCallbackQuery(static function($method,$data){return [$method,$data];},'fixture','ok',false);break;
 case 'link':
@@ -72,6 +87,7 @@ case 'link':
                 'verified'=>$remote->provider_render_proof,'proxy'=>$remote->proxy_settings];
             return (bool)($spec['present']??true);
         });break;
+case 'detail':
 case 'toggle':
     // Run the complete current route and its real post-effect renderer.
     // Native requests remain restricted to the owned loopback peer.
@@ -81,9 +97,13 @@ case 'toggle':
     foreach (['achbotSupportsPanel','buildSubscriptionPresentation','buildConfigMessage',
         'getOrderDetailKeys','getUserOrderDetailKeys'] as $name)
         eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php',$name)));
-    $data=$spec['callback'];$text='';$userInfo=$u;$message_id=81;$chat_id=$from_id;
+    $data=$spec['callback']??'';$text=$spec['search_text']??'';$userInfo=$u;$message_id=81;$chat_id=$from_id;
     $callbackId='fixture';$botState=[];$botUrl='https://fixture.invalid/';
-    $update->callback_query=(object)['id'=>$callbackId,'data'=>$data,
+    if (isset($spec['search_text'])) {
+        $message_id=82;
+        $update->message=(object)['message_id'=>$message_id,'text'=>$text,
+            'from'=>(object)['id'=>$from_id],'chat'=>(object)['id'=>$from_id,'type'=>'private']];
+    } else $update->callback_query=(object)['id'=>$callbackId,'data'=>$data,
         'from'=>(object)['id'=>$from_id],'message'=>(object)['message_id'=>$message_id,
         'chat'=>(object)['id'=>$from_id,'type'=>'private']]];
     function alert(...$args){$GLOBALS['events'][]=['alert',...$args];}
@@ -93,7 +113,13 @@ case 'toggle':
         $GLOBALS['events'][]=['getChat',$args];
         return (object)['ok'=>true,'result'=>(object)['first_name'=>'Fixture']];
     }
+    if ($spec['op']==='detail') {
+        register_shutdown_function(static function(){
+            echo json_encode(['result'=>null,'events'=>$GLOBALS['events']],JSON_THROW_ON_ERROR);
+        });
+    }
     require $root.'/src/Subscription/CustomerRoutes.php';
+    if ($spec['op']==='detail') exit;
     break;
 case 'original':
     try {achbotProviderAssertOriginalCredentialsCurrent(achbotProviderRow($connection,'SELECT * FROM service_effects WHERE id=1'));$result=true;}
@@ -244,6 +270,17 @@ def main():
             check(prefix+':inactive',search('searchAgentConfig','retired')['status']=='missing')
             check(prefix+':unauthorized_staff',search('searchUsersConfig','fixture')['status']=='denied')
             check(prefix+':staff_duplicate_exact',search('searchUsersConfig','fixture_user',9001)['status']=='ambiguous')
+            # Verify the real typed route, not only its lookup helper. Missing
+            # and ambiguous names retain the current editor with distinct copy.
+            sql("UPDATE users SET step='searchAgentConfig_81',temp='current' WHERE userid=1001")
+            before=sql('SELECT * FROM users WHERE userid=1001; SELECT * FROM orders_list ORDER BY id')
+            for query,key in [('no_matching_subscription','search_missing'),('fixture','search_ambiguous')]:
+                r=call('detail',search_text=query,strict=strict)
+                events=r['events']
+                assert len(events)==1 and events[0][0:2]==['send',catalog_message('subscription.customer_routes.'+key)],r
+                assert json.loads(events[0][2])=={'inline_keyboard':[[{'text':catalog_message('legacy_buttons.cancel'),'callback_data':'cancelSearchConfig_81'}]]},r
+                assert events[0][3]=='HTML',r
+                check(prefix+':typed_'+key,before==sql('SELECT * FROM users WHERE userid=1001; SELECT * FROM orders_list ORDER BY id'))
             sql("UPDATE users SET step='searchAgentConfig_81',temp='current' WHERE userid=1001")
             check(prefix+':stale_step',not call('transition',cached_step='searchAgentConfig_80',strict=strict)['result'])
             check(prefix+':stale_temp',not call('transition',cached_temp='old',strict=strict)['result'])
@@ -267,11 +304,37 @@ def main():
         check('wrong_edit_ack_no_replacement',r=={'result':None,'events':['edit']})
         r=call('replace',edit={'ok':False,'error_code':400,'description':'Bad Request: message to edit not found'})
         check('missing_transient_best_effort_cleanup',r=={'result':42,'events':['edit','send','delete']})
+        rich={'html':'<h2>آمار</h2><table><tr><td>1</td></tr></table>','is_rtl':True}
+        edit_event=['editMessageText',{'chat_id':1001,'message_id':81,'rich_message':rich,'reply_markup':'{}'}]
+        send_event=['sendRichMessage',{'chat_id':1001,'rich_message':rich,'reply_markup':'{}'}]
+        r=call('replace',rich=rich,edit={'ok':True,'result':{'message_id':81,'chat':{'id':1001}}})
+        check('rich_transient_exact_edit',r=={'result':81,'events':[edit_event]})
+        for name,reply in [('unknown',None),('rate',{'ok':False,'error_code':429,'description':'Too Many Requests'}),('foreign',{'ok':True,'result':{'message_id':81,'chat':{'id':9002}}})]:
+            r=call('replace',rich=rich,edit=reply)
+            check('rich_transient_no_replay_'+name,r=={'result':None,'events':[edit_event]})
+        r=call('replace',rich=rich,edit={'ok':False,'error_code':400,'description':'Bad Request: message to edit not found'})
+        check('rich_transient_replacement_retains_format',r=={'result':42,'events':[edit_event,send_event,'delete']})
+
         # Same real Native action, including the journal and provider ownership.
         orig=sql("SELECT link,token,uuid FROM orders_list WHERE id=91")
         # Other same-name rows have no Native identity. Remove the synthetic
         # search-only foreign duplicate before testing physical-account proof.
         sql("DELETE FROM orders_list WHERE id=93; UPDATE users SET isAdmin=0 WHERE userid=9002")
+        before=sql("SELECT * FROM orders_list ORDER BY id; SELECT * FROM wallet_entries ORDER BY id; SELECT * FROM pays ORDER BY id")
+        for strict in (True,False):
+            tag='strict' if strict else 'off'
+            r=call('detail',callback='orderDetails91_open',strict=strict)
+            sends=[e for e in r['events'] if e[0]=='send']
+            check(tag+':completion_link_opens_new_owned_detail',len(sends)==1 and
+                  'fixture_user' in sends[0][1] and not any(e[0]=='edit' for e in r['events']))
+            r=call('detail',callback='orderDetails91',strict=strict)
+            check(tag+':normal_detail_still_edits',any(e[0:2]==['edit',81] for e in r['events']))
+            for callback,actor in [('orderDetails91_open',9002),('orderDetails999_open',1001)]:
+                r=call('detail',callback=callback,actor=actor,strict=strict)
+                check(tag+':completion_link_denied:'+str(actor),r['events']==[
+                    ['alert',catalog_message('legacy_messages.no_order_found'),True]])
+        check('completion_link_read_only',server.write_count==0 and before==sql(
+            "SELECT * FROM orders_list ORDER BY id; SELECT * FROM wallet_entries ORDER BY id; SELECT * FROM pays ORDER BY id"))
         check('original_credential_current',call('original')['result'] is True)
         r=call('link',order=91,rotate=False)
         check('refresh_verified_read_only',r['result']=='shown' and server.write_count==0 and r['events'][0]['url']==USER['subscription_url'])

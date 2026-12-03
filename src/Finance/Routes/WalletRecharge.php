@@ -252,7 +252,8 @@ if ($text != (\achbotMessage('legacy_buttons.cancel') ?? null) &&
     if ($message_id <= (int)$pending[2]) {
         return;
     }
-    $amount = achbotParseWalletTopupRawInteger($text);
+    require_once __DIR__.'/../../Presentation/Text.php';
+    $amount = achbotParseWalletTopupRawInteger(\AchBot\Presentation\Text\decimalDigits($text));
     $problem = achbotWalletTopupAmountProblem($amount);
     if ($problem !== null) {
         sendMessage($problem, null, 'HTML');

@@ -27,7 +27,7 @@ function source($update,int $actor,bool $callback): ?object {
 /** A Telegram callback does not by itself establish that its data still
  * exists on the bot's message. Recover unknown registrations only when
  * the actual bot identity and the exact original keyboard prove it. */
-function verifiedCallback($update,int $actor,int $message): bool {
+function verifiedCallback($update,int $actor,int $message,bool $richContent=false): bool {
     $source=source($update,$actor,true);
     $botId=explode(':',(string)($GLOBALS['botToken']??''),2)[0];
     if (!$source || $source->message_id!==$message || preg_match('/\A[0-9]+\z/D',$botId)!==1 ||
@@ -35,7 +35,11 @@ function verifiedCallback($update,int $actor,int $message): bool {
     $action=$update->callback_query->data;
     foreach ($source->reply_markup->inline_keyboard??[] as $buttons) foreach ($buttons as $button)
         if (($button->callback_data??null)===$action) return true;
-    return false;
+    // Body buttons survive markup-only retirement. A Rich Message route
+    // explicitly owns that content/control lifecycle before enabling proof.
+    if (!$richContent) return false;
+    require_once __DIR__.'/Markup.php';
+    return \AchBot\Telegram\Markup\richMessageHasCallback($source->rich_message??null,$action);
 }
 
 /** Recognize the existing explicit Home/shortcut actions before an ordinary
@@ -66,7 +70,7 @@ function acknowledgedMessage($response,int $actor): ?int {
 
 /** Edit the exact caller-classified transient text screen. Unknown outcome,
  * no-op and rate-limit responses do not trigger another send. */
-function replaceTransient(int $actor,int $message,string $text,string $keys,bool $retireRejectedControls=false): ?int {
+function replaceTransient(int $actor,int $message,string|array $text,string $keys,bool $retireRejectedControls=false): ?int {
     return replaceTransientResult($actor,$message,$text,$keys,$retireRejectedControls)['message_id'];
 }
 
@@ -75,11 +79,12 @@ function replaceTransient(int $actor,int $message,string $text,string $keys,bool
  * from uncertainty; other callers retain the existing nullable-ID contract.
  * @return array{message_id:?int,edit_outcome:array}
  */
-function replaceTransientResult(int $actor,int $message,string $text,string $keys,bool $retireRejectedControls=false): array {
+function replaceTransientResult(int $actor,int $message,string|array $text,string $keys,bool $retireRejectedControls=false,?callable $bind=null): array {
     try {$result=\editText($message,$text,$keys,'HTML',$actor);} catch (\Throwable $ignored) {$result=null;}
     $outcome=\AchBot\Telegram\Response\messageDeliveryOutcome($result,(string)$actor,$message);
     $report=['message_id'=>null,'edit_outcome'=>$outcome];
     if ($outcome['result']==='acknowledged') {
+        if ($bind!==null && !$bind($message)) return $report;
         $report['message_id']=$message;
         return $report;
     }
@@ -94,6 +99,9 @@ function replaceTransientResult(int $actor,int $message,string $text,string $key
         if ($id===$message) return $report;
         if (\AchBot\Telegram\Response\deliveryOutcome($replacement)['code']===429) return $report;
         if ($id!==null) {
+            // A bound editor must own the replacement before any old-target
+            // retirement. A valid Telegram ACK alone is not that ownership.
+            if ($bind!==null && !$bind($id)) return $report;
             try {$deleted=\delMessage($message,$actor);} catch (\Throwable $ignored) {$deleted=null;}
             $deletion=\AchBot\Telegram\Response\deliveryOutcome($deleted);
             if (($deletion['result']==='acknowledged' && ($deleted->result??null)===true) ||
@@ -146,10 +154,115 @@ function editorOpeningGeneration(array $cached): ?array {
             is_int($token['opened_at']??null) && $token['opened_at']>0)
             return ['update'=>$token['update'],'opened_at'=>$token['opened_at']];
     }
-    if (!referralSettingEditor($step) && !preg_match('/\A(?:broadcastCleanupDate_[12]|broadcastAutoInput_(?:date|period|grace|cooldown|track|attribute)_[1-9][0-9]*_[a-f0-9]{16}|bc_edit_[1-9][0-9]*|s2a_msg_[1-9][0-9]*(?:_[a-f0-9]{16})?|broadcastDraftTitle_[1-9][0-9]*_[a-f0-9]{16}|s2a_title_(?:all|has|none|agents|seg_[1-9][0-9]*))\z/D',$step)) return null;
-    if (preg_match('/^([1-9][0-9]*):([1-9][0-9]*)$/D',(string)($cached['temp']??''),$m)!==1)
+    if (!referralSettingEditor($step) && !preg_match('/\A(?:broadcastCleanupDate_[12]|broadcastAutoInput_(?:date|period|grace|cooldown|track|attribute)_[1-9][0-9]*_[a-f0-9]{16}|broadcastCtaInput_[1-9][0-9]*_[a-f0-9]{16}_[0-9]+_(?:buy|subs|wallet|referral|url)|bc_edit_[1-9][0-9]*(?:_(?:buy|none))?|s2a_msg_[1-9][0-9]*(?:_[a-f0-9]{16})?|broadcastDraftTitle_[1-9][0-9]*_[a-f0-9]{16}|s2a_title_(?:all|has|none|agents|seg_[1-9][0-9]*))\z/D',$step)) return null;
+    $pattern=isBroadcastInlineEditor($step)?'/^([1-9][0-9]*):([1-9][0-9]*)(?::([1-9][0-9]*))?$/D':'/^([1-9][0-9]*):([1-9][0-9]*)$/D';
+    if (preg_match($pattern,(string)($cached['temp']??''),$m)!==1) return null;
+    $generation=['update'=>(int)$m[1],'opened_at'=>(int)$m[2]];
+    if (isset($m[3])) $generation['prompt']=(int)$m[3];
+    return $generation;
+}
+function isBroadcastInlineEditor(string $step): bool {
+    return preg_match('/\A(?:broadcastCleanupDate_[12]|broadcastAutoInput_|broadcastCtaInput_|broadcastDraftTitle_|s2a_title_|s2a_msg_)/D',$step)===1;
+}
+
+/** A callback can open an inline Broadcast editor, or navigate away from
+ * the same source card while another request opens it. Use the actual
+ * source keyboard to include those sibling actions, not every staff action.
+ */
+function broadcastProjectionEntry(string $action): bool {
+    return isBroadcastInlineEditor($action) ||
+        preg_match('/\A(?:chooseSendGroup_|broadcastDraftContent_)/D',$action)===1;
+}
+
+function broadcastProjectionApplies(array $row,int $actor,$update): bool {
+    $cb=isset($update->callback_query);
+    $frame=source($update,$actor,$cb);
+    if (!$frame) return false;
+    if (isBroadcastInlineEditor((string)($row['step']??''))) return true;
+    if (!$cb) return false;
+    if (broadcastProjectionEntry($update->callback_query->data)) return true;
+    if (!verifiedCallback($update,$actor,$frame->message_id)) return false;
+    foreach ($frame->reply_markup->inline_keyboard??[] as $buttons)
+        foreach ($buttons as $button)
+            if (is_string($button->callback_data??null) && broadcastProjectionEntry($button->callback_data)) return true;
+    return false;
+}
+
+/** Session-scoped presentation serialization, not a business authorization
+ * or row lock. Use the installation's existing DB lock-wait policy. */
+function broadcastProjectionLeaseName(\mysqli $db,int $actor): string {
+    require_once __DIR__.'/../Panel/ProviderStorage.php';
+    $schema=\achbotProviderRow($db,'SELECT DATABASE() AS db')['db']??null;
+    if ($actor<=0 || !is_string($schema) || $schema==='') throw new \LogicException('broadcast_projection_identity');
+    return 'achbot-bcp-'.substr(hash('sha256',$schema),0,24).'-'.$actor;
+}
+function ownsBroadcastProjection(\mysqli $db,int $actor): bool {
+    $name=broadcastProjectionLeaseName($db,$actor);
+    return (int)(\achbotProviderRow($db,'SELECT IS_USED_LOCK(?)=CONNECTION_ID() AS owned','s',[$name])['owned']??0)===1;
+}
+
+/** Admit every authoritative actor snapshot before it can drive an
+ * authenticated webhook route: initial bootstrap and later registration
+ * or phone-confirmation reads. Include openings and all updates that can
+ * consume the active inline editor (Home/Back/Cancel and typed input).
+ * Refresh under the existing session lease, never a row transaction.
+ * Re-admission by the owning session does not acquire another lock
+ * reference or register another shutdown release. Independent actors
+ * and unrelated messages with no editor/entry remain independent.
+ */
+function guardBroadcastProjection(\mysqli $db,int $actor,array $row,$update): ?array {
+    if (!broadcastProjectionApplies($row,$actor,$update)) return $row;
+    $owned=ownsBroadcastProjection($db,$actor);
+    if ((int)(\achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']??1)!==0)
+        throw new \LogicException('broadcast_projection_requires_autocommit');
+    if (!$owned) {
+        $name=broadcastProjectionLeaseName($db,$actor);
+        $held=\achbotProviderRow($db,'SELECT GET_LOCK(?,@@session.lock_wait_timeout) AS acquired','s',[$name]);
+        if ((int)($held['acquired']??0)!==1) throw new \RuntimeException('broadcast_projection_unavailable');
+        // PHP request shutdown also covers legacy route return/exit. The
+        // nonpersistent DB session releases the lease on connection loss.
+        register_shutdown_function(static function()use($db,$name,$actor):void {
+            try {\achbotProviderRow($db,'SELECT RELEASE_LOCK(?) AS released','s',[$name]);}
+            catch (\Throwable $e) {error_log('achbot_broadcast_projection_release_unconfirmed actor='.$actor.' class='.get_class($e));}
+        });
+    }
+    $current=\achbotProviderRow($db,'SELECT * FROM users WHERE userid=?','i',[$actor])??[];
+    $prompt=broadcastEditorPrompt($current);
+    if ($prompt!==null && isset($update->callback_query) &&
+        ($update->callback_query->message->message_id??null)===$prompt &&
+        !editorAcceptsUpdate($current,$actor,$update)) {
+        // A delayed callback must not repaint the newer bound prompt,
+        // including through a stale-editor validation/error screen.
         return null;
-    return ['update'=>(int)$m[1],'opened_at'=>(int)$m[2]];
+    }
+    return $current;
+}
+
+/** The same webhook failure/stale-admission contract at bootstrap and
+ * after local registration/phone writes have returned to autocommit. */
+function adoptWebhookActorSnapshot(\mysqli $db,int $actor,array $row,$update): ?array {
+    try {return guardBroadcastProjection($db,$actor,$row,$update);}
+    catch (\Throwable $e) {
+        error_log('achbot_broadcast_projection_unavailable actor='.$actor.' class='.get_class($e));
+        http_response_code(503);
+        return null;
+    }
+}
+
+function broadcastEditorPrompt(array $row): ?int {
+    if (!isBroadcastInlineEditor((string)($row['step']??''))) return null;
+    return editorOpeningGeneration($row)['prompt']??null;
+}
+/** Only an exact bot-owned transient message, never arbitrary historical
+ * evidence, is supplied by the owning route. Do not retry ambiguous edits. */
+function retireTransientControls(int $actor,int $message): void {
+    if ($actor<=0 || $message<=0) return;
+    try {
+        $res=\bot('editMessageReplyMarkup',['chat_id'=>$actor,'message_id'=>$message,'reply_markup'=>'{"inline_keyboard":[]}']);
+        $outcome=\AchBot\Telegram\Response\messageDeliveryOutcome($res,(string)$actor,$message);
+        if ($outcome['result']!=='acknowledged' && ($outcome['reason']??null)!=='followup_edit_target_missing')
+            error_log('achbot_transient_controls_unconfirmed actor='.$actor.' message_id='.$message);
+    } catch (\Throwable $e) {error_log('achbot_transient_controls_unconfirmed actor='.$actor.' message_id='.$message.' class='.get_class($e));}
 }
 function updateAfterOpening(array $generation,$updateId,$eventTime): bool {
     if (!is_int($updateId) || $updateId<=0) return false;
@@ -242,6 +355,11 @@ function abandonedEditorPresentation(array $row,int $actor): string {
     $step=(string)($row['step']??'');
     if (in_array($step,['','none'],true) || str_starts_with($step,'achbotWalletTopup:committed:')) return 'idle';
     if (str_starts_with($step,'achbotWalletGift:') || str_starts_with($step,'achbotWalletGiftOpening:')) return 'inline';
+    $broadcastPrompt=broadcastEditorPrompt($row);
+    if ($broadcastPrompt!==null) {
+        retireTransientControls($actor,$broadcastPrompt);
+        return 'inline';
+    }
     $prompt=0;$inline=false;
     if (str_starts_with($step,'receipt:')) {
         require_once __DIR__.'/../Finance/ManualCheckoutPresentation.php';

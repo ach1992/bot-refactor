@@ -14,6 +14,7 @@ declare(strict_types=1);
 $root=$argv[1];$db=new mysqli('localhost','root','',$argv[3],0,$argv[2]);
 $db->set_charset('utf8mb4');$spec=json_decode($argv[4],true,32,JSON_THROW_ON_ERROR);
 require_once $root.'/src/Broadcast/HistoryCleanupRoutes.php';
+require_once $root.'/src/Telegram/Conversation.php';
 $actor=$spec['actor']??9001;$primary=9001;$id=$spec['id']??8;$mode=$spec['mode']??1;
 $scope=$spec['scope']??'j'.$id;$GLOBALS['botToken']='999999:fixture';
 $GLOBALS['events']=[];
@@ -37,6 +38,8 @@ if (isset($spec['input'])) $update=(object)['update_id'=>$spec['update']??1001,'
     'message_id'=>702,'date'=>time(),'chat'=>(object)['id'=>$actor,'type'=>'private'],
     'from'=>(object)['id'=>$actor,'is_bot'=>false],'text'=>$spec['input']]];
 try {
+    $row=$spec['op']==='route'?\AchBot\Telegram\Conversation\guardBroadcastProjection($db,$actor,
+        achbotProviderRow($db,'SELECT * FROM users WHERE userid=?','i',[$actor])??[],$update):null;
     $out=match($spec['op']) {
         'preview'=>achbotBroadcastCleanupPreview($db,$actor,$primary,$mode,$scope),
         'confirm'=>achbotBroadcastCleanupConfirm($db,$actor,$primary,$mode,$scope,$spec['token']),
@@ -44,8 +47,7 @@ try {
         'report'=>achbotBroadcastOutcomeCounts($db,$id),
         'status'=>achbotBroadcastCleanupStatus($db,$id),
         'action'=>achbotBroadcastQueueAction($db,$actor,$primary,$id,'pin',update:$update),
-        'route'=>['handled'=>achbotBroadcastCleanupHandle($db,$actor,$primary,
-            achbotProviderRow($db,'SELECT * FROM users WHERE userid=?','i',[$actor]),$update),'events'=>$GLOBALS['events']],
+        'route'=>['handled'=>$row===null || achbotBroadcastCleanupHandle($db,$actor,$primary,$row,$update),'events'=>$GLOBALS['events']],
         default=>throw new RuntimeException('fixture_op')
     };
 } catch(Throwable $e) {$out=['error'=>$e->getMessage()];}

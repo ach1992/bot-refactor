@@ -38,9 +38,18 @@ function achbotInstanceStored(array $state,string $field): ?string {
     return is_string($legacy) && trim($legacy)!=='' && mb_check_encoding($legacy,'UTF-8') && mb_strlen($legacy,'UTF-8')<=3000
         ? htmlspecialchars($legacy,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') : null;
 }
+function achbotInstanceFallback(string $field): string {
+    return match($field) {
+        'user_welcome_message'=>achbotMessage('instance_content.default_welcome'),
+        'start_message'=>achbotMessage('instance_content.default_start'),
+        'reached_main_menu'=>achbotMessage('instance_content.default_return'),
+        'purchase_note'=>'',
+        default=>throw new InvalidArgumentException('instance_field'),
+    };
+}
 function achbotInstanceMessage(array $state,string $field,$userId=''): string {
     $template=achbotInstanceStored($state,$field);
-    if ($template===null) return achbotMessageHtml('instance_content.unconfigured',['userId'=>(string)$userId]);
+    if ($template===null) return achbotInstanceFallback($field);
     $escape=static fn($v)=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
     $rendered=strtr($template,[
         'SUPPORTID'=>$escape($state['supportID']??''),'LOCKCHANNEL'=>$escape($state['lockChannel']??''),
@@ -50,7 +59,7 @@ function achbotInstanceMessage(array $state,string $field,$userId=''): string {
     $visible=html_entity_decode(strip_tags($rendered),ENT_QUOTES|ENT_HTML5,'UTF-8');
     $limit=$field==='purchase_note'?1600:3800;
     if (strlen(mb_convert_encoding($visible,'UTF-16LE','UTF-8'))/2>$limit)
-        return achbotMessageHtml('instance_content.unconfigured',['userId'=>(string)$userId]);
+        return achbotInstanceFallback($field);
     return $rendered;
 }
 /**

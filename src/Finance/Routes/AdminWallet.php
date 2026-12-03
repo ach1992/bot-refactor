@@ -14,6 +14,7 @@ require_once __DIR__ . '/../../../messages/loader.php'; // ACHBOT_TEXT_CATALOG
 
 
 require_once dirname(__DIR__) . '/WalletAdjustments.php';
+require_once __DIR__.'/../../Presentation/Text.php';
 
 if (!function_exists('achbotAdminWalletPrivateCallback')) {
     /** Enter the privileged wallet flow only via the operator's own bot DM. */
@@ -500,12 +501,13 @@ if ($achbotWalletCanAdmin && $achbotWalletFreshText !== null &&
     preg_match('/^(increaseWalletUser|decreaseWalletUser)([1-9][0-9]{0,18})$/D',
         $achbotWalletStep, $match)) {
     $kind = $match[1]==='increaseWalletUser'?'credit':'debit';
-    if (!preg_match('/^[1-9][0-9]{0,9}$/D', $achbotWalletInput) ||
-        (float)$achbotWalletInput > 2147483647) {
+    $amountInput=\AchBot\Presentation\Text\decimalDigits($achbotWalletInput);
+    if (!preg_match('/^[1-9][0-9]{0,9}$/D', $amountInput) ||
+        (float)$amountInput > 2147483647) {
         sendMessage(\achbotMessage('wallet.admin_wallet.admin_wallet_report_result.message.5022bf056a'), null, 'HTML');
     } else {
         $target = (int)$match[2];
-        $amount = (int)$achbotWalletInput;
+        $amount = (int)$amountInput;
         // Bind the final message to the actual amount-submission update.
         // Older/out-of-order private messages cannot provide its reason.
         if (!setUser('achbotWalletReason:' . $kind . ':' . $target . ':' . $amount

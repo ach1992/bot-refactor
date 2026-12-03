@@ -105,6 +105,9 @@ def main():
         def ref(gen,kind='request'):return f'agency-{kind}:{row}:{gen}'
         def states(reference):return sql("SELECT recipient,state FROM payment_followup_intents WHERE operational_ref='"+reference+"' ORDER BY recipient").splitlines()
         def outgoing(events,target):return sum(e[0]=='send' and e[1]==target for e in events)
+        def evidence_home(events,target):
+            return any(e[0]=='send' and e[1]==target and
+                [b['callback_data'] for row in (json.loads(e[3] or 'null') or {}).get('inline_keyboard',[]) for b in row]==['evidenceHome'] for e in events)
         def removed(events,target):return sum(e[0]=='send' and e[1]==target and bool(json.loads(e[3] or 'null') or {}) and bool(json.loads(e[3]).get('remove_keyboard')) for e in events)
         def start(gen,actor=9001,**kw):return run(actor,f'agencyApprove1001_{gen}',**kw)[0]
         def decline(gen,actor=9001,**kw):return run(actor,f'agencyDecline1001_{gen}',**kw)[0]
@@ -297,12 +300,12 @@ def main():
             check(tag+':callback_text_not_typed',field(1001,'is_agent')=='2' and field(9001,'step')==step)
             run(9001,text='101',strict=strict)
             check(tag+':invalid_discount_no_role_change',field(1001,'is_agent')=='2' and field(9001,'step')==step)
-            events,_=run(9001,text='12',strict=strict,fail_recipient=1001)
+            events,_=run(9001,text='۱۲' if strict else '12',strict=strict,fail_recipient=1001)
             check(tag+':decision_committed_with_original_notice',field(1001,'is_agent')=='1' and field(9001,'step')=='none' and
                 json.loads(field(1001,'discount_percent'))=={'normal':'12'} and states(ref(gen,'result'))==['1001\tpending'])
             due(ref(gen,'result'))
             events,_=run(9001,dispatch=ref(gen,'result'),strict=strict)
-            check(tag+':approval_notice_retry_only',outgoing(events,1001)==1 and states(ref(gen,'result'))==['1001\tacknowledged'])
+            check(tag+':approval_notice_retry_only',outgoing(events,1001)==1 and states(ref(gen,'result'))==['1001\tacknowledged'] and evidence_home(events,1001))
             decline(gen,strict=strict)
             check(tag+':decided_replay_no_mutation',field(1001,'is_agent')=='1')
             run(9001,'releaseRejectedAgent1001',route='rejected',strict=strict)
@@ -313,7 +316,7 @@ def main():
             run(9001,'unrelated',text='50',route='discount',strict=strict)
             check(tag+':discount_callback_not_typed',field(9001,'step')==step and json.loads(field(1001,'discount_percent'))['normal']=='12')
             sql("""UPDATE users SET discount_percent='{"normal":"12","plans":{"7":"5"}}' WHERE userid=1001""")
-            run(9001,text='35',route='discount',strict=strict)
+            run(9001,text='35' if strict else '٣٥',route='discount',strict=strict)
             check(tag+':discount_preserves_other_scope',field(9001,'step')=='none' and json.loads(field(1001,'discount_percent'))['normal']=='35' and json.loads(field(1001,'discount_percent'))['plans']=={'7':'5'})
             run(9001,'removeAgent1001',route='discount',strict=strict)
             check(tag+':remove_only_current_agent',field(1001,'is_agent')=='0')
@@ -334,7 +337,7 @@ def main():
             _,gen=request(strict=strict)
             start(gen,strict=strict)
             events=decline(gen,strict=strict,cleanup_fail=True)
-            check(tag+':same_actor_decline_retires_editor_independent_cleanup',field(1001,'is_agent')=='-1' and field(9001,'step')=='none' and removed(events,9001)==1 and states(ref(gen,'result'))==['1001\tacknowledged'])
+            check(tag+':same_actor_decline_retires_editor_independent_cleanup',field(1001,'is_agent')=='-1' and field(9001,'step')=='none' and removed(events,9001)==1 and states(ref(gen,'result'))==['1001\tacknowledged'] and evidence_home(events,1001))
             events=decline(gen,strict=strict)
             check(tag+':decline_replay_no_second_notice_or_cleanup',not removed(events,9001) and outgoing(events,1001)==0)
             reset()

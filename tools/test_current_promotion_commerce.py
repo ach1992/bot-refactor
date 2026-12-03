@@ -19,7 +19,21 @@ from customer_route_driver import DRIVER, write_route_driver
 DRIVER=DRIVER.replace("$connection=new mysqli('localhost','root','',$dbName,0,$argv[2]);",r'''
 class PromotionPreviewRaceConnection extends mysqli {
     private bool $edited=false;
+    private int $projectionAcquisitions=0;
     public function prepare(string $query): mysqli_stmt|false {
+        if (str_starts_with($query,'SELECT GET_LOCK(?,@@session.lock_wait_timeout)')) {
+            if (++$this->projectionAcquisitions!==1)
+                throw new RuntimeException('fixture_projection_reacquired_by_owner');
+            if ((int)achbotProviderRow($this,'SELECT @@in_transaction AS active')['active']!==0)
+                throw new RuntimeException('fixture_projection_wait_in_transaction');
+            if (isset($GLOBALS['spec']['projection_wait'])) {
+                $registration=achbotDatabaseLockName($this,'start:'.(int)$GLOBALS['from_id']);
+                $held=achbotProviderRow($this,'SELECT IS_USED_LOCK(?)=CONNECTION_ID() AS owned','s',[$registration]);
+                if ((int)($held['owned']??0)===1)
+                    throw new RuntimeException('fixture_projection_wait_with_registration_lock');
+                file_put_contents(dirname($GLOBALS['argv'][2]).'/projection_'.$GLOBALS['spec']['projection_wait'].'.waiting','waiting');
+            }
+        }
         $edit=$GLOBALS['spec']['preview_segment_edit']??null;
         if (!$this->edited && $edit && str_starts_with($query,'SELECT COUNT(*) AS n FROM users u WHERE')) {
             $this->edited=true;
@@ -36,6 +50,68 @@ class PromotionPreviewRaceConnection extends mysqli {
 $connection=new PromotionPreviewRaceConnection('localhost','root','',$dbName,0,$argv[2]);
 ''',1)
 
+# Pause after the real conditional admission of an initially idle snapshot,
+# before the actual registration/phone route can adopt a different row.
+DRIVER=DRIVER.replace("$fixtureStaleProjection=$userInfo===null;",r'''
+$fixtureStaleProjection=$userInfo===null;
+if (isset($spec['projection_bootstrap_gate'])) {
+    if (($userInfo['step']??null)!=='none' ||
+        \AchBot\Telegram\Conversation\ownsBroadcastProjection($connection,$from_id) ||
+        (int)achbotProviderRow($connection,'SELECT @@in_transaction AS active')['active']!==0)
+        throw new RuntimeException('fixture_bootstrap_not_idle');
+    $path=dirname($argv[2]).'/projection_'.$spec['projection_bootstrap_gate'];
+    file_put_contents($path.'.ready','idle');
+    $until=microtime(true)+14;
+    while (!is_file($path.'.go') && microtime(true)<$until) usleep(20000);
+    if (!is_file($path.'.go')) throw new RuntimeException('fixture_bootstrap_gate_timeout');
+}
+''',1)
+
+# Pause source-real bound prompt transport with its lease held and no
+# row transaction; a second fixture session can inject a lost binding.
+DRIVER=DRIVER.replace("function fixtureTransportGate(string $action): void {",r'''
+function fixtureTransportGate(string $action): void {
+    $spec=$GLOBALS['spec'];$db=$GLOBALS['connection'];
+    if (!empty($spec['projection_assert_lease'])) {
+        if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==0 ||
+            !\AchBot\Telegram\Conversation\ownsBroadcastProjection($db,(int)$GLOBALS['from_id']))
+            throw new RuntimeException('fixture_late_projection_without_lease');
+        if (isset($spec['projection_after']) &&
+            !is_file(dirname($GLOBALS['argv'][2]).'/projection_'.$spec['projection_after'].'.transport_done'))
+            throw new RuntimeException('fixture_late_projection_before_previous_transport');
+    }
+    $phase=$spec['projection_gate_phase']??'edit';
+    if (isset($spec['projection_gate']) && $action===$phase) {
+        if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==0 ||
+            !\AchBot\Telegram\Conversation\ownsBroadcastProjection($db,(int)$GLOBALS['from_id']))
+            throw new RuntimeException('fixture_projection_not_serialized');
+        $path=dirname($GLOBALS['argv'][2]).'/projection_'.$spec['projection_gate'];
+        file_put_contents($path.'.ready','ready');
+        $until=microtime(true)+14;
+        while (!is_file($path.'.go') && microtime(true)<$until) usleep(20000);
+        if (!is_file($path.'.go')) throw new RuntimeException('fixture_projection_gate_timeout');
+        file_put_contents($path.'.transport_done','done');
+    }
+    if ($action==='send' && isset($spec['projection_binding_fault'])) {
+        $other=new mysqli('localhost','root','',$GLOBALS['dbName'],0,$GLOBALS['argv'][2]);
+        $fault=$spec['projection_binding_fault'];
+        $q=$other->prepare('UPDATE users SET step=?,temp=? WHERE userid=?');
+        $q->bind_param('ssi',$fault['step'],$fault['temp'],$GLOBALS['from_id']);$q->execute();
+        if ($q->affected_rows!==1) throw new RuntimeException('fixture_binding_fault_not_committed');
+        $q->close();$other->close();
+    }
+    if ($action==='delete' && isset($spec['projection_expect_bound'])) {
+        $actual=achbotProviderRow($db,'SELECT step,temp FROM users WHERE userid=?','i',[$GLOBALS['from_id']]);
+        if (\AchBot\Telegram\Conversation\broadcastEditorPrompt($actual)!==(int)$spec['projection_expect_bound'])
+            throw new RuntimeException('fixture_retired_before_binding');
+        $GLOBALS['events'][]=['bound_before_delete',$spec['projection_expect_bound']];
+    }
+''',1)
+
+# Markup retirement must obey the same transport ordering as edit/send.
+DRIVER=DRIVER.replace("if ($method==='editMessageReplyMarkup') {$GLOBALS['events'][]",
+    "if ($method==='editMessageReplyMarkup') {fixtureTransportGate('markup');$GLOBALS['events'][]",1)
+
 # Actual advertising route transport: record explicit destinations and
 # exact method/payload, including unknown or wrong-recipient ACK.
 DRIVER=DRIVER.replace("function sendMessage($text,$keys=null,$mode=null,$uid=null){",
@@ -44,7 +120,7 @@ DRIVER=DRIVER.replace("    $GLOBALS['events'][]=['send',$text,$keys,$mode];",r""
     if (($GLOBALS['spec']['op']??'')==='automation_admin' && $replyTo!==null)
         $GLOBALS['events'][]=['ad_reply',(int)($uid??$GLOBALS['from_id']),$replyTo,$text,$keys];
     $GLOBALS['events'][]=['send',$text,$keys,$mode];
-    if (($GLOBALS['spec']['op']??'')==='automation_admin' && $keys===null) {
+    if (($GLOBALS['spec']['op']??'')==='automation_admin' && !empty($GLOBALS['fixture_ad_content'])) {
         $GLOBALS['events'][]=['ad_transport','sendMessage',['chat_id'=>(int)($uid??$GLOBALS['from_id']),'text'=>$text,'reply_markup'=>$keys]];
         // Both content sends can overlap before either approval is emitted.
         if (isset($GLOBALS['spec']['ad_preview_gate'])) {
@@ -61,7 +137,12 @@ DRIVER=DRIVER.replace("    $GLOBALS['events'][]=['send',$text,$keys,$mode];",r""
 DRIVER=DRIVER.replace("function bot($method,$data=[]){",r"""
 function forwardmessage($uid,$chat,$message){return bot('forwardMessage',['chat_id'=>$uid,'from_chat_id'=>$chat,'message_id'=>$message]);}
 function bot($method,$data=[]){
-    if (($GLOBALS['spec']['op']??'')==='automation_admin' && in_array($method,['sendPhoto','sendVideo','sendVoice','sendAudio','sendDocument','forwardMessage'],true)) {
+    if (($GLOBALS['spec']['op']??'')==='automation_admin' && $method==='sendMessage') {
+        $GLOBALS['fixture_ad_content']=true;
+        try {return sendMessage($data['text'],$data['reply_markup']??null,$data['parse_mode']??null,(int)$data['chat_id']);}
+        finally {unset($GLOBALS['fixture_ad_content']);}
+    }
+    if (($GLOBALS['spec']['op']??'')==='automation_admin' && in_array($method,['sendPhoto','sendVideo','sendVoice','sendAudio','sendDocument','forwardMessage','copyMessage'],true)) {
         $GLOBALS['events'][]=['ad_transport',$method,$data];
         return json_decode(json_encode(array_key_exists('ad_ack',$GLOBALS['spec'])?$GLOBALS['spec']['ad_ack']:['ok'=>true,'result'=>['chat'=>['id'=>(int)$data['chat_id']],'message_id'=>333]]));
     }
@@ -184,6 +265,12 @@ case 'reject_original_fixture':
     $r=achbotCheckoutRejectReceiptLocked($connection,(int)$spec['pay'],(int)$spec['uid'],9001,9001,$spec['hash']);
     $connection->commit();
     $events[]=['reject',$r['state']];break;
+case 'bound_prompt_replay':
+    require_once $root.'/src/Broadcast/HistoryCleanupRoutes.php';
+    $old=$spec['old_prompt'];
+    $events[]=['bound_replay',achbotBroadcastEmitBoundPrompt($connection,$from_id,(int)$userInfo['id'],
+        $old['step'],$old['event'],$old['message'],'obsolete fixture prompt',[])];
+    break;
 case 'automation_admin':
     require_once $root.'/src/Presentation/Labels.php';
     function groupFa($g) {return \AchBot\Presentation\Labels\audience($g);}
@@ -194,7 +281,11 @@ case 'automation_admin':
         foreach (($spec['ad_message']??[]) as $k=>$v) $update->message->$k=json_decode(json_encode($v));
     }
     if (!empty($spec['ad_full_route'])) require $root.'/src/Broadcast/Routes.php';
-    else achbotAutomationHandle($connection,$from_id,9001,$userInfo,$update);break;
+    else {
+        require_once $root.'/src/Broadcast/ButtonRoutes.php';
+        if (!achbotBroadcastButtonHandle($connection,$from_id,9001,$userInfo,$update))
+            achbotAutomationHandle($connection,$from_id,9001,$userInfo,$update);
+    }break;
 case 'automation_slice':
     require_once $root.'/src/Broadcast/Automation.php';
     $events[]=['slice',achbotAutomationSlice($connection,9001,$spec['clock'])];break;
@@ -476,23 +567,67 @@ def main():
         cat=run('catalogue',callback='selectCategory1_2_none')
         def plan_label(result,cb):
             return next(b['text'] for e in result['events'] if e[0] in ('send','edit') and e[2] for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row if b.get('callback_data')==cb)
-        label=plan_label(cat,'selectPlan7_1_none')
-        catalogue_copy=' '.join(e[1] for e in cat['events'] if e[0] in ('send','edit'))
-        assert 'Public &lt;winter&gt;' in catalogue_copy and 'Public &amp; welcome' in catalogue_copy and 'Winter gift' not in catalogue_copy,catalogue_copy
-
-        assert '80' in label and '100' in label and '+2' in label and '+5' in label,label
-        label=plan_label(run('catalogue',actor=2002,callback='selectCategory1_2_much'),'selectPlan7_1_much')
-        assert 'پیشنهاد وابسته به سفارش' in label and '80' not in label,label
-        label=plan_label(run('catalogue',actor=2003,callback='selectCategory1_2_none'),'selectPlan7_1_none')
+        label=plan_label(cat,'catalogueDetail7_1_none_standard_0')
+        def detail_body(result):
+            return ' '.join(e[1] for e in result['events'] if e[0] in ('send','edit'))
+        assert '🎁' in label and '80' in label and '100' not in label and '+2' not in label,label
+        rows=next(json.loads(e[2])['inline_keyboard'] for e in cat['events'] if e[0]=='edit' and e[2])
+        assert rows[0]==[{'text':'Server | Category','callback_data':'wizwizch'}],rows
+        assert all(len(row)==1 for row in rows),rows
+        assert 'selectPlan7_1_none' not in buttons(cat),rows
+        detail=run('catalogue',callback='catalogueDetail7_1_none_standard_0')
+        body=detail_body(detail)
+        assert 'Public &lt;winter&gt;' in body and 'Public &amp; welcome' in body and 'Winter gift' not in body,body
+        assert '80' in body and '100' in body and catalog_message('purchase.catalogue.offer_volume',volume=2) in body and catalog_message('purchase.catalogue.offer_days',days=5) in body,body
+        assert plan_label(detail,'selectPlan7_1_none') and plan_label(detail,'selectCategory1_2_none')
+        catbulk=run('catalogue',actor=2002,callback='selectCategory1_2_much')
+        label=plan_label(catbulk,'catalogueDetail7_1_much_standard_0')
+        assert '⭐' in label and '80' not in label,label
+        body=detail_body(run('catalogue',actor=2002,callback='catalogueDetail7_1_much_standard_0'))
+        assert 'پیشنهاد وابسته به مشخصات سفارش' in body and '80' not in body,body
+        label=plan_label(run('catalogue',actor=2003,callback='selectCategory1_2_none'),'catalogueDetail7_1_none_standard_0')
         assert '🎁' not in label,label
+        # A description-only plan opens details; no details or eligible offer
+        # means direct admission. Preserve the stored name and exact context.
+        sql("UPDATE server_plans SET descr='' WHERE id=7")
+        plain=run('catalogue',actor=2003,callback='selectCategory1_2_none')
+        assert not plan_label(plain,'selectPlan7_1_none').startswith(('🎁','⭐')),plain
+        assert 'catalogueDetail7_1_none_standard_0' not in buttons(plain),plain
+        sql("UPDATE server_plans SET descr='description' WHERE id=7")
         assert sql('SELECT COUNT(*) FROM pays')==before and sql('SELECT COUNT(*) FROM discount_redemptions')=='0'
+        # Preserve literal admin names and all description text through real
+        # catalogue pagination, with a single passive contextual header.
+        long_piece='توضیح <A> & 😀 '
+        literal_name='پلن 10 گیگ <QA>'
+        sql(f"UPDATE server_plans SET title='{literal_name}',descr=REPEAT('{long_piece}',500) WHERE id=7")
+        long_cat=run('catalogue',actor=2003,callback='selectCategory1_2_none')
+        assert literal_name in plan_label(long_cat,'catalogueDetail7_1_none_standard_0'),long_cat
+        pages=[]
+        page=0
+        while True:
+            cb=f'catalogueDetail7_1_none_standard_{page}'
+            detail=run('catalogue',actor=2003,callback=cb)
+            wire=detail_body(detail)
+            plain_text=html.unescape(re.sub(r'<[^>]+>','',wire))
+            assert len(plain_text.encode('utf-16-le'))//2<=4096
+            assert '<A>' not in wire and '<QA>' not in wire,wire[:200]
+            assert 'selectPlan7_1_none' in buttons(detail) and 'selectCategory1_2_none' in buttons(detail)
+            if page:
+                assert f'catalogueDetail7_1_none_standard_{page-1}' in buttons(detail)
+            pages.append(plain_text)
+            if f'catalogueDetail7_1_none_standard_{page+1}' not in buttons(detail): break
+            page+=1
+            assert page<10,'unexpected pagination loop'
+        assert len(pages)>1 and ''.join(pages).endswith((long_piece*500).rstrip())
+        assert sql('SELECT COUNT(*) FROM pays')==before and sql('SELECT COUNT(*) FROM discount_redemptions')=='0'
+        sql("UPDATE server_plans SET title='Plan',descr='description' WHERE id=7")
         r,pid,h,price=draft()
         assert price==80 and policy(pid)['campaign']['id']==rid and policy(pid)['campaign']['volume']==4 and policy(pid)['campaign']['days']==35,(r,policy(pid))
         body=r['events'][-1][1]
         assert 'Public &lt;winter&gt;' in body and 'Public &amp; welcome' in body and 'Winter gift' not in body and '35' in body,r
-        assert body.count('مبلغ قابل پرداخت:')==1 and 'مبلغ قابل پرداخت: 80 تومان' in body and '2 + 2 = 4' in body,body
-        purchase_prompt='🔰 لطفا یکی از روش های زیر را انتخاب کنید و روی آن بزنید'
-        assert '🔖 توضیحات: description\nPublic &amp; welcome\n'+purchase_prompt in body,body
+        assert body.count('مبلغ قابل پرداخت:')==1 and catalog_message('payment.discounts.card_payable',amount='80 تومان') in body and catalog_message('payment.discounts.card_base_volume',total=4) in body and catalog_message('purchase.catalogue.offer_volume',volume=2) in body,body
+        purchase_prompt=catalog_message('payment.discounts.card_purchase_method')
+        assert catalog_message('purchase.catalogue.detail_description',description='description\nPublic &amp; welcome')+'\n\n'+purchase_prompt in body,body
         assert body.count(purchase_prompt)==1,body
         cases.append('catalogue_shared_eligible_projection_conditional_and_public_copy_without_holds')
         sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('stack-code','amount',10,0,3,-1)")
@@ -510,7 +645,7 @@ def main():
         assert price==70 and 'pw_'+h in buttons(applied),applied
         body=' '.join(e[1] for e in applied['events'] if e[0] in ('send','edit'))
         assert 'Coupon &lt;offer&gt;' in body and 'Coupon &amp; public' in body and 'Private coupon title' not in body,body
-        assert '🔖 توضیحات: description\nPublic &amp; welcome\nCoupon &amp; public\n'+purchase_prompt in body,body
+        assert catalog_message('purchase.catalogue.detail_description',description='description\nPublic &amp; welcome\nCoupon &amp; public')+'\n\n'+purchase_prompt in body,body
         browsing=run('catalogue',actor=2001,callback='selectCategory1_2_none')
         assert 'Coupon &lt;offer&gt;' not in str(browsing['events']) and 'Coupon &amp; public' not in str(browsing['events']),browsing
         assert sql("SELECT COUNT(*) FROM discount_redemptions")=='0'
@@ -636,7 +771,7 @@ def main():
         r,pid,h,price=draft()
         assert price==0 and 'pw_'+h in buttons(r),r
         free_body=r['events'][-1][1]
-        assert '🔖 توضیحات: description' in free_body and purchase_prompt not in free_body,free_body
+        assert catalog_message('purchase.catalogue.detail_description',description='description') in free_body and purchase_prompt not in free_body,free_body
         assert catalog_message('payment.discounts.card_confirm') in free_body,free_body
         op=fund(h)[1]['operation']
         assert q(op)['price']==0 and sql(f"SELECT debit_entry_id IS NULL FROM service_operations WHERE id={op}")=='1'
@@ -993,19 +1128,177 @@ def main():
         saved=json.loads(sql(f"SELECT automation_draft_config FROM send_list WHERE id={j}"))
 
         assert not any(b.startswith('broadcastAutoPreview_') for b in buttons(r))
-        auto(callback=cb(r,'broadcastAutoInput_date_'))
-        r=auto(text='2026-02-30 19:00')
+        opened=auto(callback=cb(r,'broadcastAutoInput_date_'),message_id=720)
+        assert opened['events'][-1][0]=='edit' and opened['events'][-1][4]==720,opened
+        assert sql("SELECT SUBSTRING_INDEX(temp,':',-1) FROM users WHERE userid=9001")=='720'
+        r=auto(text='2026-02-30 19:00',message_id=721)
+        assert any(e[0]=='edit' and e[4]==720 for e in r['events']),r
         assert json.loads(sql(f"SELECT automation_draft_config FROM send_list WHERE id={j}"))==saved,r
-        r=auto(text='۲۰۳۰-۰۱-۰۱ ۱۸:۳۰')
+        r=auto(text='۲۰۳۰-۰۱-۰۱ ۱۸:۳۰',message_id=722)
+        assert any(e[0]=='edit' and e[4]==720 for e in r['events']),r
+        assert not any(e[0]=='delete' for e in r['events']),r
         saved=json.loads(sql(f"SELECT automation_draft_config FROM send_list WHERE id={j}"))
         assert saved['start_at']>0
         assert cb(r,'broadcastAutoPreview_')
         auto(callback=mode) # stale old revision
         assert json.loads(sql(f"SELECT automation_draft_config FROM send_list WHERE id={j}"))==saved
         r=auto(callback=f'broadcastAutoDraft_{j}')
-        auto(callback=cb(r,'broadcastAutoInput_period_'))
-        r=auto(text='۱۲۰')
+        # Target-specific edit failure may yield a new ACKed prompt. Reuse
+        # its exact ID, not the original or the operator's authored input.
+        opened=auto(callback=cb(r,'broadcastAutoInput_period_'),message_id=723,sent_id=724,
+            edit_result=dict(ok=False,error_code=400,description="Bad Request: message to edit not found"))
+        assert sql("SELECT SUBSTRING_INDEX(temp,':',-1) FROM users WHERE userid=9001")=='724',opened
+        r=auto(text='۱۲۰',message_id=725)
+        assert any(e[0]=='edit' and e[4]==724 for e in r['events']),r
         assert json.loads(sql(f"SELECT automation_draft_config FROM send_list WHERE id={j}"))['period_seconds']==7200
+        cases.append('actual_inline_broadcast_prompt_generation_reuse_and_replacement_ack')
+
+        # The actual request lease covers transition, Telegram projection,
+        # binding and retirement without keeping a row transaction open.
+        period_action=cb(r,'broadcastAutoInput_period_')
+        date_action=cb(r,'broadcastAutoInput_date_')
+        def wait_projection(key,suffix,future):
+            deadline=time.monotonic()+8
+            while not (w/f'projection_{key}.{suffix}').exists():
+                assert not future.done(),future.result()
+                assert time.monotonic()<deadline,(key,suffix)
+                time.sleep(.02)
+        def prompt_state():
+            step,temp=sql("SELECT step,COALESCE(temp,'NULL') FROM users WHERE userid=9001").split('\t')
+            return step,temp
+        def race_projection(label,old_action,new_op,**new_args):
+            old_event=next(events);new_event=next(events)
+            mid=740
+            with ThreadPoolExecutor(2) as pool:
+                old=pool.submit(auto,callback=old_action,message_id=mid,update_id=old_event,
+                    projection_gate=label+'_old')
+                wait_projection(label+'_old','ready',old)
+                assert prompt_state()[0]==old_action
+                new=pool.submit(run,new_op,actor=9001,update_id=new_event,
+                    projection_wait=label+'_new',**new_args)
+                wait_projection(label+'_new','waiting',new)
+                assert not new.done() and prompt_state()[0]==old_action
+                (w/f'projection_{label}_old.go').touch()
+                first=old.result(timeout=15);second=new.result(timeout=15)
+            assert [e[4] for e in first['events'] if e[0]=='edit']==[mid],first
+            return old_event,second
+        def replay(action,event,mid=740):
+            return run('bound_prompt_replay',actor=9001,callback=action,message_id=mid,
+                old_prompt=dict(step=action,event=event,message=mid))
+        old_event,new=race_projection('newer_editor',date_action,'automation_admin',
+            callback=period_action,message_id=740)
+        assert prompt_state()[0]==period_action and prompt_state()[1].endswith(':740')
+        assert [e[4] for e in new['events'] if e[0]=='edit']==[740],new
+        assert replay(date_action,old_event)['events']==[['bound_replay',None]]
+        stale=auto(callback=date_action,message_id=740,update_id=old_event)
+        assert not stale['events'] and prompt_state()[0]==period_action,stale
+        cases.append('bound_prompt_serialized_newer_editor_and_stale_projection')
+
+        old_event,back=race_projection('back',date_action,'automation_admin',
+            callback=f'broadcastAutoDraft_{j}',message_id=740)
+        assert prompt_state()[0]=='none' and any(e[0]=='edit' and e[4]==740 for e in back['events']),back
+        assert replay(date_action,old_event)['events']==[['bound_replay',None]]
+        old_event,home=race_projection('home',date_action,'shortcut',callback='mainMenu',message_id=740)
+        assert prompt_state()[0]=='none' and any(e[0]=='send' for e in home['events']),home
+        assert replay(date_action,old_event)['events']==[['bound_replay',None]]
+        old_event,cancel=race_projection('cancel',date_action,'cancel_idle',
+            text=catalog_message('legacy_buttons.cancel'),message_id=741)
+        assert prompt_state()[0]=='none' and any(e[0]=='send' for e in cancel['events']),cancel
+        assert replay(date_action,old_event)['events']==[['bound_replay',None]]
+        cases.append('bound_prompt_serialized_back_home_cancel_and_stale_publication')
+
+        # The newer /start initially sees idle and owns no lease. An older
+        # opener commits its generation and pauses at the real transport.
+        # Registration (or phone confirmation) now adopts that generation.
+        def race_late_adoption(label,actor,phone=False,**old_args):
+            old_event=next(events);new_event=next(events);mid=748
+            early=label+'_bootstrap';opening=label+'_old';late=label+'_new'
+            assert sql(f"SELECT step FROM users WHERE userid={actor}")=='none'
+            args=dict(text='/start')
+            if phone:
+                args=dict(text='',contact=dict(user_id=actor,phone_number='+980000000000'))
+            with ThreadPoolExecutor(3) as pool:
+                consumer=pool.submit(run,'shortcut',actor=actor,update_id=new_event,
+                    projection_bootstrap_gate=early,projection_wait=late,
+                    projection_assert_lease=True,projection_after=opening,**args)
+                try:
+                    wait_projection(early,'ready',consumer)
+                    if phone:
+                        # A customer admitted the phone gate, then became an
+                        # authorized operator before its fresh row read.
+                        sql(f"UPDATE users SET isAdmin=1 WHERE userid={actor}")
+                    opener=pool.submit(auto,actor=actor,callback=date_action,message_id=mid,
+                        update_id=old_event,projection_gate=opening,**old_args)
+                    wait_projection(opening,'ready',opener)
+                    assert sql(f"SELECT CONCAT(step,':',SUBSTRING_INDEX(temp,':',-1)) FROM users WHERE userid={actor}")==date_action+':748'
+                    (w/f'projection_{early}.go').touch()
+                    wait_projection(late,'waiting',consumer)
+                    assert not consumer.done()
+                    assert sql(f"SELECT step FROM users WHERE userid={actor}")==date_action
+                    other=9002 if actor==9001 else 9001
+                    independent=pool.submit(run,'shortcut',actor=other,text='/start')
+                    assert any(e[0]=='send' for e in independent.result(timeout=8)['events'])
+                    assert not opener.done() and not consumer.done()
+                finally:
+                    (w/f'projection_{early}.go').touch()
+                    (w/f'projection_{opening}.go').touch()
+                first=opener.result(timeout=15);second=consumer.result(timeout=15)
+            assert [e[0] for e in first['events']]==['edit'],first
+            assert first['events'][0][4]==mid,first
+            assert sql(f"SELECT CONCAT(step,':',COALESCE(temp,'NULL')) FROM users WHERE userid={actor}")=='none:NULL'
+            assert [e for e in second['events'] if e[0]=='markup']==[['markup',mid,'{"inline_keyboard":[]}']],second
+            assert [e[0] for e in second['events']]==(['send','markup','send'] if phone else ['markup','send']),second
+            assert not any(e[0] in ('edit','delete') for e in second['events']),second
+            assert any(e[0]=='send' and catalog_message('legacy_messages.operation_canceled') in e[1] for e in second['events']),second
+            return second
+
+        race_late_adoption('start_late',9001)
+        # An already-admitted active editor also passes through registration.
+        # The fixture rejects a second GET_LOCK on the same request/session.
+        auto(callback=date_action,message_id=749)
+        reentrant=run('shortcut',actor=9001,text='/start',projection_assert_lease=True)
+        assert [e[0] for e in reentrant['events']]==['markup','send'],reentrant
+        assert reentrant['events'][0][1]==749 and prompt_state()==('none','NULL'),reentrant
+        cases.append('bound_prompt_late_start_registration_and_reentrant_admission')
+
+        old_phone_gate=state.get('requirePhone')
+        state['requirePhone']='on';save_state()
+        sql("UPDATE users SET isAdmin=0,phone=NULL WHERE userid=9002")
+        phone=race_late_adoption('phone_late',9002,phone=True,edit_result=None)
+        assert phone['events'][0][1]==catalog_message('legacy_messages.phone_confirmed'),phone
+        assert sql("SELECT CONCAT(phone,':',isAdmin,':',first_start) FROM users WHERE userid=9002")=='+980000000000:1:sent'
+        if old_phone_gate is None:state.pop('requirePhone',None)
+        else:state['requirePhone']=old_phone_gate
+        save_state()
+        cases.append('bound_prompt_late_phone_refresh_after_role_change_unknown_edit')
+
+        # Force a zero-row conditional binding after a real replacement ACK.
+        missing=dict(ok=False,error_code=400,description='Bad Request: message to edit not found')
+        auto(callback=date_action,message_id=742)
+        fault_event=next(events)+100
+        fault_temp=f'{fault_event}:{int(time.time())}:745'
+        lost=auto(callback=period_action,message_id=743,sent_id=744,edit_result=missing,
+            record_delete=True,projection_binding_fault=dict(step=date_action,temp=fault_temp))
+        assert prompt_state()==(date_action,fault_temp),lost
+        assert [e[0] for e in lost['events']]==['edit','send'],lost
+        recovered=auto(callback=period_action,message_id=746,sent_id=747,edit_result=missing,
+            record_delete=True,projection_expect_bound=747,update_id=fault_event+1)
+        assert prompt_state()[0]==period_action and prompt_state()[1].endswith(':747'),recovered
+        assert [e for e in recovered['events'] if e[0]=='bound_before_delete']==[['bound_before_delete',747]],recovered
+        assert [e for e in recovered['events'] if e[0]=='delete']==[['delete',746,9001]],recovered
+        assert [e for e in recovered['events'] if e[0]=='markup']==[['markup',745,'{"inline_keyboard":[]}']],recovered
+        cases.append('bound_prompt_lost_binding_and_exact_previous_retirement')
+
+        while next(events)<=fault_event+1: pass
+        unknown=auto(callback=date_action,message_id=747,edit_result=None,record_delete=True)
+        assert [e[0] for e in unknown['events']]==['edit'],unknown
+        assert prompt_state()[0]==date_action and prompt_state()[1].endswith(':747')
+        unknown=auto(callback=period_action,message_id=747,edit_result=missing,send_result=None,record_delete=True)
+        assert [e[0] for e in unknown['events']]==['edit','send'],unknown
+        assert prompt_state()[0]==period_action and prompt_state()[1].endswith(':747')
+        r=auto(callback=f'broadcastAutoDraft_{j}',message_id=747)
+        assert prompt_state()[0]=='none'
+        cases.append('bound_prompt_unknown_edit_send_no_duplicate_or_retirement')
         r=auto(callback=cb(r,'broadcastAutoTrack_on_'))
         assert sql(f"SELECT CONCAT(tracking_seconds,':',attribution_seconds) FROM send_list WHERE id={j}")=='604800:604800'
         r=auto(callback=cb(r,'broadcastAutoPreview_'));old_go=cb(r,'broadcastAutoGo_')
@@ -1062,7 +1355,7 @@ def main():
         r=auto(callback=next(b for b in buttons(r) if b.startswith('broadcastDraftG_') and b.endswith('_all')))
         r=auto(callback=cb(r,'broadcastAutoPreview_'))
         first=cb(r,'broadcastAutoGo_')
-        assert any(e[0]=='ad_transport' and e[1]=='sendMessage' and e[2]['text']=='Revised advertising content' and e[2]['chat_id']==9001 and e[2]['reply_markup'] is None for e in r['events']),r
+        assert any(e[0]=='ad_transport' and e[1]=='sendMessage' and e[2]['text']=='Revised advertising content' and e[2]['chat_id']==9001 and json.loads(e[2]['reply_markup'])['inline_keyboard'][0][0]['url'].endswith('?start=buy') for e in r['events']),r
         r=auto(callback=f'broadcastAutoDraft_{stage}')
         auto(callback=cb(r,'broadcastAutoTrack_on_'))
         auto(callback=first)
@@ -1075,7 +1368,7 @@ def main():
         go2=cb(r,'broadcastAutoGo_')
         assert any(e[0]=='ad_transport' and e[2]['chat_id']==9002 and e[2].get('text')=='Revised advertising content' for e in r['events']),r
         assert sql(f"SELECT CONCAT(tracking_seconds,':',attribution_seconds) FROM send_list WHERE id={stage}")=='7200:10800'
-        assert '120 دقیقه' in r['events'][-1][1] and '180 دقیقه' in r['events'][-1][1],r
+        assert any(e[0]=='ad_reply' and '120 دقیقه' in e[3] and '180 دقیقه' in e[3] and go2 in e[4] for e in r['events']),r
         auto(callback=go2)
         assert sql(f"SELECT text FROM send_list WHERE id={j}")=='fixture'
         r=auto(actor=9002,callback=go2)
@@ -1089,13 +1382,52 @@ def main():
         assert sql(f"SELECT COUNT(*) FROM broadcast_automations WHERE id={rule}")=='1'
         cases.append('actual_staged_future_edit_and_concurrent_preview_keeps_admitted_occurrence')
 
-        # Actual title editor creates a durable incomplete draft. Leave it,
-        # reopen it, edit content/title/scope and preview the private payload.
-        r=auto(callback='chooseSendGroup_all',ad_full_route=True)
+        # Initial menu, group picker, title and content share one exact
+        # transient card. Back abandons only the editor, never a saved draft.
+        before=sql("SELECT COUNT(*) FROM send_list")
+        def entry(callback,mid=840,**kw):
+            return auto(callback=callback,message_id=mid,ad_full_route=True,**kw)
+        def exact_edit(r,mid):
+            assert len(r['events'])==1 and r['events'][0][0]=='edit' and r['events'][0][4]==mid,r
+        r=entry('message2All');exact_edit(r,840)
+        assert 'managePanel' in buttons(r)
+        r=entry(cb(r,'broadcastStart'));exact_edit(r,840)
+        assert 'message2All' in buttons(r)
+        r=entry('broadcastSegments_0');exact_edit(r,840)
+        group=next(x for x in buttons(r) if x.startswith('chooseSendGroup_seg_'))
+        r=entry(group);exact_edit(r,840)
+        assert 'broadcastSegments_0' in buttons(r)
+        r=entry('broadcastSegments_0');exact_edit(r,840)
+        assert sql("SELECT step FROM users WHERE userid=9001")=='none'
+        r=entry('broadcastStart');exact_edit(r,840)
+        r=entry('chooseSendGroup_all');exact_edit(r,840)
+        assert 'broadcastStart' in buttons(r)
+        assert sql("SELECT SUBSTRING_INDEX(temp,':',-1) FROM users WHERE userid=9001")=='840'
+        r=auto(text='آ'*256,ad_full_route=True,message_id=841)
+        exact_edit(r,840)
+        assert catalog_message('broadcast.routes.broadcast_start.message.adb061a104').strip() in r['events'][0][1]
+        r=auto(text='آ'*256,ad_full_route=True,message_id=841,sent_id=842,record_delete=True,
+            edit_result=dict(ok=False,error_code=400,description='Bad Request: message to edit not found'))
+        assert [e[0] for e in r['events']]==['edit','send','delete'],r
+        assert r['events'][0][4]==840 and r['events'][-1][1]==840,r
+        assert sql("SELECT SUBSTRING_INDEX(temp,':',-1) FROM users WHERE userid=9001")=='842'
+        r=entry('broadcastStart',842);exact_edit(r,842)
+        assert sql("SELECT step FROM users WHERE userid=9001")=='none'
+        assert sql("SELECT COUNT(*) FROM send_list")==before
+        # A callback with unavailable original markup still permits navigation,
+        # but must not edit or delete an unproven source message.
+        r=entry('chooseSendGroup_all',842,unproven_button=True,sent_id=843)
+        assert [e[0] for e in r['events']]==['send'],r
+        assert sql("SELECT SUBSTRING_INDEX(temp,':',-1) FROM users WHERE userid=9001")=='843'
         r=auto(text='Resumable draft',ad_full_route=True)
+        exact_edit(r,843)
         d=int(sql("SELECT id FROM send_list WHERE title='Resumable draft'"))
         assert sql(f"SELECT type FROM send_list WHERE id={d}")=='draft'
-        sql("UPDATE users SET step='none',temp=NULL WHERE userid=9001")
+        assert sql("SELECT SUBSTRING_INDEX(temp,':',-1) FROM users WHERE userid=9001")=='843'
+        assert f'broadcastAutoDraft_{d}' in buttons(r)
+        r=entry(f'broadcastAutoDraft_{d}',843);exact_edit(r,843)
+        assert sql("SELECT step FROM users WHERE userid=9001")=='none'
+        assert sql(f"SELECT type FROM send_list WHERE id={d}")=='draft'
         assert f'broadcastAutoDraft_{d}' in buttons(auto(callback='broadcastAutoDrafts_0'))
         r=auto(callback=f'broadcastAutoDraft_{d}')
         auto(callback=cb(r,'broadcastDraftTitle_'))
@@ -1105,7 +1437,7 @@ def main():
         r=auto(text='Exact caption',ad_message=dict(photo=[dict(file_id='synthetic-photo')],caption='Exact caption'))
         approve=cb(r,'yesSend2All')
         discard=cb(r,'noDontSend2all')
-        assert any(e[0]=='ad_transport' and e[1]=='sendPhoto' and e[2]['photo']=='synthetic-photo' and e[2]['caption']=='Exact caption' and e[2]['chat_id']==9001 and e[2]['reply_markup'] is None for e in r['events']),r
+        assert any(e[0]=='ad_transport' and e[1]=='sendPhoto' and e[2]['photo']=='synthetic-photo' and e[2]['caption']=='Exact caption' and e[2]['chat_id']==9001 and json.loads(e[2]['reply_markup'])['inline_keyboard'][0][0]['url'].endswith('?start=buy') for e in r['events']),r
         assert not any(b.startswith('yesSend2All') for b in buttons(auto(callback=f'broadcastPreview_{d}',ad_ack=dict(ok=True,result=dict(chat=dict(id=2001),message_id=1)))))
         r=auto(callback=f'broadcastAutoDraft_{d}')
         auto(callback=cb(r,'broadcastDraftContent_'))
@@ -1126,6 +1458,76 @@ def main():
         auto(callback=cb(r,'broadcastAutoStop_'))
         assert sql(f"SELECT state FROM send_list WHERE id={d}")=='4'
         cases.append('actual_resumable_draft_text_media_forward_and_stale_discard_boundary')
+        # The same actual Telegram editor governs immediate and future drafts.
+        sql("INSERT INTO send_list(type,title,text,text_html,state,target_group,delivery_purpose) VALUES ('text','CTA fixture','fixture','fixture',0,'all','marketing')")
+        cta=int(sql('SELECT MAX(id) FROM send_list'))
+        def definition(i=cta):
+            raw=sql(f"SELECT COALESCE(button_definition,'NULL') FROM send_list WHERE id={i}")
+            return None if raw=='NULL' else json.loads(raw)
+        def cta_home(i=cta):
+            return auto(callback=cb(auto(callback=f'broadcastAutoDraft_{i}'),'broadcastCta_'))
+        r=cta_home()
+        assert definition() is None
+        none=next(x for x in buttons(r) if x.startswith('broadcastCtaMode_') and x.endswith('_none'))
+        assert not buttons(auto(actor=2003,callback=none))
+        assert not buttons(auto(callback=none,unproven_button=True))
+        r=auto(callback=none)
+        assert definition()==[]
+        for kind,label in [('buy','خرید ویژه'),('subs','اشتراک ها'),('wallet','شارژ کیف پول'),('referral','دعوت دوستان'),('url','راهنما\nhttps://example.invalid/help?q=%DB%B1%DB%B2%DB%B3')]:
+            r=auto(callback=cb(r,'broadcastCtaChoose_'))
+            action=next(x for x in buttons(r) if x.startswith('broadcastCtaInput_') and x.endswith('_'+kind))
+            auto(callback=action)
+            if kind=='url':
+                old=definition()
+                bad=auto(text='Bad\n javascript:alert(1)')
+                assert any('لینک' in str(e) for e in bad['events']),bad
+                assert definition()==old
+                auto(callback=action)
+            r=auto(text=label)
+            assert definition()[-1][0]['kind']==kind,(kind,r,definition())
+            if kind=='url': assert definition()[-1][0]['url']==label.split('\n',1)[1]
+        old=definition()
+        r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaItem_') and x.endswith('_1')))
+        r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaMove_') and x.endswith('_up')))
+        assert definition()[0]==old[1] and definition()[1]==old[0]
+        r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaItem_') and x.endswith('_4')))
+        r=auto(callback=cb(r,'broadcastCtaRemove_'))
+        assert len(definition())==4
+        auto(callback=none) # stale mode must not remove the new layout
+        assert len(definition())==4
+        r=auto(callback=f'broadcastPreview_{cta}')
+        markup=json.loads(next(e[2]['reply_markup'] for e in r['events'] if e[0]=='ad_transport' and e[1]=='sendMessage'))['inline_keyboard']
+        assert [row[0]['text'] for row in markup]==['اشتراک ها','خرید ویژه','شارژ کیف پول','دعوت دوستان'],markup
+        assert markup[0][0]['url'].endswith('?start=mysubs') and markup[1][0]['url'].endswith('?start=buy')
+        assert markup[2][0]['callback_data']=='increaseMyWallet' and markup[3][0]['callback_data']=='inviteFriendsEvidence'
+        assert sql(f"SELECT COUNT(*) FROM broadcast_ad_entries WHERE broadcast_id={cta}")=='0'
+        r=cta_home()
+        r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaMode_') and x.endswith('_default')))
+        assert definition() is None
+        r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaMode_') and x.endswith('_none')))
+        assert definition()==[]
+        r=auto(callback=f'broadcastPreview_{cta}')
+        assert json.loads(next(e[2]['reply_markup'] for e in r['events'] if e[0]=='ad_transport'))=={'inline_keyboard':[]}
+        cases.append('actual_shared_cta_editor_modes_order_preview_and_stale_role_checks')
+        # Forward stays native unless the owner explicitly selects copy.
+        for protected in (False,True):
+            r=auto(callback='chooseSendGroup_all',ad_full_route=True)
+            r=auto(text='CTA copy '+str(protected),ad_full_route=True)
+            copy_draft=int(sql('SELECT MAX(id) FROM send_list'))
+            r=auto(text='Forwarded native content',ad_message=dict(forward_origin=dict(type='hidden_user',sender_user_name='Fixture',date=1),has_protected_content=protected))
+            r=auto(callback=f'broadcastAutoDraft_{copy_draft}')
+            copy=[x for x in buttons(r) if x.startswith('broadcastAutoCopy_')]
+            assert bool(copy)==(not protected),r
+            if copy:
+                r=auto(callback=copy[0])
+                assert sql(f"SELECT type FROM send_list WHERE id={copy_draft}")=='text'
+                r=auto(callback=f'broadcastPreview_{copy_draft}')
+                payload=next(e[2] for e in r['events'] if e[0]=='ad_transport' and e[1]=='copyMessage')
+                assert payload['from_chat_id']==9001 and payload['chat_id']==9001 and json.loads(payload['reply_markup'])['inline_keyboard'],payload
+            else:
+                assert sql(f"SELECT type FROM send_list WHERE id={copy_draft}")=='forwardall'
+        cases.append('explicit_native_forward_copy_and_protected_source_exclusion')
+
         # Condition and once modes use the same exact operator-only preview.
         # Also exercise service-only resume and incomplete discard.
         for typ in ('condition','once','service','incomplete'):
@@ -1263,6 +1665,14 @@ def main():
         assert sql(f'SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id IN ({a},{b})')=='0'
         bad=auto(callback=f'broadcastPreview_{a}',send_results=[None])
         assert not any(e[0]=='ad_reply' for e in bad['events']) and not any(x.startswith('yesSend2All') for x in buttons(bad)),bad
+        for approval in (None,dict(ok=False,error_code=429),dict(ok=True,result=dict(chat=dict(id=9002),message_id=787))):
+            uncertain=auto(callback=f'broadcastPreview_{a}',message_id=785,sent_ids=[786,787],send_results={1:approval})
+            assert not any(e[0]=='markup' for e in uncertain['events']),uncertain
+        good=auto(callback=f'broadcastPreview_{a}',message_id=785,sent_ids=[786,787])
+        assert [e for e in good['events'] if e[0]=='markup']==[['markup',785,'{"inline_keyboard":[]}']],good
+        assert any(e[0]=='ad_reply' and e[2]==786 for e in good['events'])
+        assert not any(e[0]=='delete' for e in good['events'])
+        cases.append('actual_preview_retires_only_exact_old_controls_after_verified_new_approval')
         cases.append('actual_interleaved_same_actor_preview_approval_replies_exact_content')
         # Finish the original advertising journey after the actual window.
         time.sleep(max(0,late_funding_at-time.time()))
