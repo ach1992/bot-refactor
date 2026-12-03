@@ -1515,11 +1515,21 @@ def main():
         rows=json.loads(stock['events'][0][2])['inline_keyboard']
         assert len(rows[0])==3 and rows[1][1]['text']=='Plan 7' and rows[1][2]['text']=='Server 2',rows
         assert 'Trial only' not in json.dumps(stock) and 'Mixed trial' not in json.dumps(stock),stock
-        menu=run('menu')
-        assert any(b['text']==catalog_message('legacy_buttons.individual_existence') and b.get('callback_data')=='availableServers2' for row in json.loads(menu['events'][0][1])['inline_keyboard'] for b in row),menu
-        assert 'availableServers' not in callbacks(menu)
+        def menu_buttons(actor):
+            menu=run('menu',actor=actor)
+            return [b for row in json.loads(menu['events'][0][1])['inline_keyboard'] for b in row]
+        assert not any(b.get('callback_data') in ('availableServers','availableServers2') for b in menu_buttons(2001))
+        for actor in (2002,9001):
+            buttons=menu_buttons(actor)
+            assert any(b['text']==catalog_message('legacy_buttons.individual_existence') and b.get('callback_data')=='availableServers2' for b in buttons),buttons
+        # Hiding a redundant ordinary-customer Home button is not a new
+        # authorization restriction on the existing read-only stock route.
+        assert run('capacity',actor=2001,callback='availableServers2')['events']
+        state(agencyState='off')
+        assert not any(b.get('callback_data')=='availableServers2' for b in menu_buttons(2002))
         state(individualExistence='off')
-        assert 'availableServers2' not in callbacks(run('menu'))
+        for actor in (2001,2002,9001):
+            assert not any(b.get('callback_data')=='availableServers2' for b in menu_buttons(actor))
         assert not run('capacity',callback='availableServers2')['events']
         state(remark='manual')
         sql("UPDATE users SET step='none' WHERE userid IN (2001,2002)")

@@ -82,7 +82,10 @@ authentic funds/evidence or treating a migrated PasarGuard account as retired.
   commercial offerings use the actual eligible current catalogue.
   Admin noncommercial provisioning has its own permission/entitlement.
   The service-availability view shows remaining server capacity, saleable
-  plan and server, not retired inbound availability.
+  plan and server, not retired inbound availability. Its optional Home
+  button is visible only to active agents and staff; ordinary customers
+  use the saleable catalogue. The existing availability route and sale
+  eligibility are unchanged.
 - Sales, trial and automatic-renewal switches are independent. Closing
   sales denies new ordinary commercial purchases, manual renewal and
   time/volume add-ons at draft and first method/confirmation admission,

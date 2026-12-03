@@ -136,7 +136,11 @@ def check(root: Path = ROOT) -> dict:
         ("customer_sales_closed", {"sales_off":True}, [agency,[charge],account,referral]),
         ("customer_search", {"search_on":True,"extra":True,"custom_buttons":3}, customer+custom+[[add],partner]),
         ("agent_without_import", {"agent":True,"extra":True,"custom_buttons":0}, agent+[partner]),
-        ("stock", {"state":{"individualExistence":"on","sharedExistence":"on"}}, customer+[stock]),
+        ("customer_stock_hidden", {"state":{"individualExistence":"on","sharedExistence":"on"}}, customer),
+        ("agent_stock", {"agent":True,"state":{"individualExistence":"on"}}, agent+[stock]),
+        ("agent_feature_off_stock_hidden", {"agent":True,"state":{"agencyState":"off","individualExistence":"on"}}, [[charge,buy],agent_account,referral]),
+        ("pending_agency_stock_hidden", {"agent_status":2,"state":{"individualExistence":"on"}}, customer[1:]),
+        ("rejected_agency_stock_hidden", {"agent_status":-1,"state":{"individualExistence":"on"}}, customer[1:]),
         ("direct_only", {"state":{"cooperationUrl":"@fixture_partners"}}, customer+[partner]),
         ("both_supports", {"state":{"supportButtonState":"on","cooperationUrl":"@fixture_partners"}}, customer+[ticket+partner]),
         ("agent_both_supports", {"agent":True,"state":{"supportButtonState":"on","cooperationUrl":"@fixture_partners"}}, agent+[ticket+partner]),
@@ -161,7 +165,7 @@ def check(root: Path = ROOT) -> dict:
                        "cooperationUrl":"@fixture_partners" if has_direct else ""}}
         expected=list(agent if is_agent else customer)
         if has_custom: expected+=custom
-        utilities=(stock if has_stock else [])+([add] if has_import else [])
+        utilities=(stock if is_agent and has_stock else [])+([add] if has_import else [])
         support=(ticket if has_ticket else [])+(partner if has_direct else [])
         if utilities: expected.append(utilities)
         if support: expected.append(support)
