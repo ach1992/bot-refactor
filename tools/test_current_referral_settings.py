@@ -191,6 +191,10 @@ register_shutdown_function(static function() use ($connection,&$status,&$result,
         'user_report_prompt'=>achbotMessage('bot.bot.user_reports.message.b1c793c917'),
         'cancel_keys'=>$GLOBALS['cancelKey']]+$channelReport,JSON_THROW_ON_ERROR);
 });
+// This driver extracts real route blocks rather than including config.php.
+// Exercise its actual Broadcast projection admission before route dispatch.
+$userInfo=\AchBot\Telegram\Conversation\guardBroadcastProjection($connection,$from_id,$userInfo,$update);
+if ($userInfo===null) return;
 // The real ingress permission gate permits a demoted actor to abandon their
 // own stale settings editor without granting settings-write authority.
 if (!achbotAdminRequestAllowed($data,$text,(string)$userInfo['step'])) {achbotAdminDeny();return;}
