@@ -79,11 +79,12 @@ function replaceTransient(int $actor,int $message,string|array $text,string $key
  * from uncertainty; other callers retain the existing nullable-ID contract.
  * @return array{message_id:?int,edit_outcome:array}
  */
-function replaceTransientResult(int $actor,int $message,string|array $text,string $keys,bool $retireRejectedControls=false): array {
+function replaceTransientResult(int $actor,int $message,string|array $text,string $keys,bool $retireRejectedControls=false,?callable $bind=null): array {
     try {$result=\editText($message,$text,$keys,'HTML',$actor);} catch (\Throwable $ignored) {$result=null;}
     $outcome=\AchBot\Telegram\Response\messageDeliveryOutcome($result,(string)$actor,$message);
     $report=['message_id'=>null,'edit_outcome'=>$outcome];
     if ($outcome['result']==='acknowledged') {
+        if ($bind!==null && !$bind($message)) return $report;
         $report['message_id']=$message;
         return $report;
     }
@@ -98,6 +99,9 @@ function replaceTransientResult(int $actor,int $message,string|array $text,strin
         if ($id===$message) return $report;
         if (\AchBot\Telegram\Response\deliveryOutcome($replacement)['code']===429) return $report;
         if ($id!==null) {
+            // A bound editor must own the replacement before any old-target
+            // retirement. A valid Telegram ACK alone is not that ownership.
+            if ($bind!==null && !$bind($id)) return $report;
             try {$deleted=\delMessage($message,$actor);} catch (\Throwable $ignored) {$deleted=null;}
             $deletion=\AchBot\Telegram\Response\deliveryOutcome($deleted);
             if (($deletion['result']==='acknowledged' && ($deleted->result??null)===true) ||
@@ -160,6 +164,75 @@ function editorOpeningGeneration(array $cached): ?array {
 function isBroadcastInlineEditor(string $step): bool {
     return preg_match('/\A(?:broadcastCleanupDate_[12]|broadcastAutoInput_|broadcastCtaInput_|broadcastDraftTitle_|s2a_title_|s2a_msg_)/D',$step)===1;
 }
+
+/** A callback can open an inline Broadcast editor, or navigate away from
+ * the same source card while another request opens it. Use the actual
+ * source keyboard to include those sibling actions, not every staff action.
+ */
+function broadcastProjectionEntry(string $action): bool {
+    return isBroadcastInlineEditor($action) ||
+        preg_match('/\A(?:chooseSendGroup_|broadcastDraftContent_)/D',$action)===1;
+}
+
+function broadcastProjectionApplies(array $row,int $actor,$update): bool {
+    $cb=isset($update->callback_query);
+    $frame=source($update,$actor,$cb);
+    if (!$frame) return false;
+    if (isBroadcastInlineEditor((string)($row['step']??''))) return true;
+    if (!$cb) return false;
+    if (broadcastProjectionEntry($update->callback_query->data)) return true;
+    if (!verifiedCallback($update,$actor,$frame->message_id)) return false;
+    foreach ($frame->reply_markup->inline_keyboard??[] as $buttons)
+        foreach ($buttons as $button)
+            if (is_string($button->callback_data??null) && broadcastProjectionEntry($button->callback_data)) return true;
+    return false;
+}
+
+/** Session-scoped presentation serialization, not a business authorization
+ * or row lock. Use the installation's existing DB lock-wait policy. */
+function broadcastProjectionLeaseName(\mysqli $db,int $actor): string {
+    require_once __DIR__.'/../Panel/ProviderStorage.php';
+    $schema=\achbotProviderRow($db,'SELECT DATABASE() AS db')['db']??null;
+    if ($actor<=0 || !is_string($schema) || $schema==='') throw new \LogicException('broadcast_projection_identity');
+    return 'achbot-bcp-'.substr(hash('sha256',$schema),0,24).'-'.$actor;
+}
+function ownsBroadcastProjection(\mysqli $db,int $actor): bool {
+    $name=broadcastProjectionLeaseName($db,$actor);
+    return (int)(\achbotProviderRow($db,'SELECT IS_USED_LOCK(?)=CONNECTION_ID() AS owned','s',[$name])['owned']??0)===1;
+}
+
+/** Called at authenticated webhook bootstrap before any route uses the
+ * actor snapshot. Include openings and all updates that can consume the
+ * active inline editor, including Home/Back/Cancel and typed input.
+ * Refresh after waiting. Keep the session lease through the projection,
+ * never an InnoDB transaction across a Telegram request. Separate actors
+ * and unrelated messages with no editor/entry remain independent.
+ */
+function guardBroadcastProjection(\mysqli $db,int $actor,array $row,$update): ?array {
+    if (!broadcastProjectionApplies($row,$actor,$update)) return $row;
+    $name=broadcastProjectionLeaseName($db,$actor);
+    if ((int)(\achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']??1)!==0)
+        throw new \LogicException('broadcast_projection_requires_autocommit');
+    $held=\achbotProviderRow($db,'SELECT GET_LOCK(?,@@session.lock_wait_timeout) AS acquired','s',[$name]);
+    if ((int)($held['acquired']??0)!==1) throw new \RuntimeException('broadcast_projection_unavailable');
+    // PHP request shutdown also covers legacy route return/exit. The
+    // nonpersistent DB session releases the lease on connection loss.
+    register_shutdown_function(static function()use($db,$name,$actor):void {
+        try {\achbotProviderRow($db,'SELECT RELEASE_LOCK(?) AS released','s',[$name]);}
+        catch (\Throwable $e) {error_log('achbot_broadcast_projection_release_unconfirmed actor='.$actor.' class='.get_class($e));}
+    });
+    $current=\achbotProviderRow($db,'SELECT * FROM users WHERE userid=?','i',[$actor])??[];
+    $prompt=broadcastEditorPrompt($current);
+    if ($prompt!==null && isset($update->callback_query) &&
+        ($update->callback_query->message->message_id??null)===$prompt &&
+        !editorAcceptsUpdate($current,$actor,$update)) {
+        // A delayed callback must not repaint the newer bound prompt,
+        // including through a stale-editor validation/error screen.
+        return null;
+    }
+    return $current;
+}
+
 function broadcastEditorPrompt(array $row): ?int {
     if (!isBroadcastInlineEditor((string)($row['step']??''))) return null;
     return editorOpeningGeneration($row)['prompt']??null;

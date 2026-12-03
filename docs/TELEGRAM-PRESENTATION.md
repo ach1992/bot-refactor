@@ -242,6 +242,19 @@ Title registration creates the initial draft and the exact content editor in
 one transaction. Initial content and editor consumption also commit together;
 stale input, role changes, and cancelled drafts cannot admit new content.
 
+For a bound inline Broadcast editor, authenticated webhook entry holds a
+database-session lease scoped to the actor/installation through transition,
+Telegram projection, replacement binding and previous-control retirement.
+Openers, sibling actions on an editor-entry card, and updates consuming the
+active editor use a fresh actor row after acquisition. Other independent
+conversations do not wait for this lease. The database's existing session
+lock-wait setting governs acquisition; the lease is not an authorization
+check, persistent registry or InnoDB transaction across HTTP. A replacement
+ACK must pass the exact step/temp conditional binding before retiring the
+old prompt. If binding is lost, do not retire either target based on the
+lost generation. Unknown remote results are not retried; a local session
+lease does not establish remote exactly-once delivery.
+
 Pin/unpin/delete/edit jobs use the same lease, claim and pause/finish
 checkpoints, independently of the send queue. They also continue past a
 recipient-specific failure and resume from the next unclaimed message

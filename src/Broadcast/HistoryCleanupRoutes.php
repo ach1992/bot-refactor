@@ -34,17 +34,33 @@ function achbotBroadcastCleanupEmit(int $actor,?int $message,string $body,array 
  */
 function achbotBroadcastEmitBoundPrompt(mysqli $db,int $actor,int $rowId,string $step,int $event,?int $message,string $body,array $rows): ?int {
     try {
+        if (!\AchBot\Telegram\Conversation\ownsBroadcastProjection($db,$actor))
+            throw new LogicException('broadcast_projection_lease_missing');
         $row=achbotProviderRow($db,'SELECT step,temp FROM users WHERE id=? AND userid=?','ii',[$rowId,$actor]);
         $generation=$row?\AchBot\Telegram\Conversation\editorOpeningGeneration($row):null;
         if (!$row || $row['step']!==$step || ($generation['update']??null)!==$event ||
             ($generation['prompt']??null)!==$message) return null;
-        $new=achbotBroadcastCleanupEmit($actor,$message,$body,$rows);
-        if ($new!==null && $new!==$message) {
+        $bind=static function(int $new) use($db,$actor,$rowId,$step,$row,$generation,$message):bool {
+            if (!\AchBot\Telegram\Conversation\ownsBroadcastProjection($db,$actor)) return false;
+            if ($new===$message) {
+                $current=achbotProviderRow($db,'SELECT step,temp FROM users WHERE id=? AND userid=?','ii',[$rowId,$actor]);
+                return $current===$row;
+            }
             $temp=$generation['update'].':'.$generation['opened_at'].':'.$new;
             $q=achbotProviderStatement($db,'UPDATE users SET temp=? WHERE id=? AND userid=? AND BINARY step=BINARY ? AND BINARY temp=BINARY ?',
-                'siiss',[$temp,$rowId,$actor,$step,$row['temp']]);$q->close();
-        }
-        return $new;
+                'siiss',[$temp,$rowId,$actor,$step,$row['temp']]);
+            $changed=$q->affected_rows;$q->close();
+            if ($changed!==1) {
+                error_log('achbot_broadcast_prompt_binding_lost actor='.$actor.' message_id='.$new);
+                return false;
+            }
+            return true;
+        };
+        $keys=json_encode(['inline_keyboard'=>$rows],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+        if ($message!==null)
+            return \AchBot\Telegram\Conversation\replaceTransientResult($actor,$message,$body,$keys,bind:$bind)['message_id'];
+        $new=\AchBot\Telegram\Conversation\acknowledgedMessage(sendMessage($body,$keys,'HTML',$actor),$actor);
+        return $new!==null && $bind($new)?$new:null;
     } catch (Throwable $e) {
         error_log('achbot_broadcast_prompt_binding_unconfirmed actor='.$actor.' class='.get_class($e));
         return null;

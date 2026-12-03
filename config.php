@@ -236,6 +236,19 @@ $stmt->execute();
 $uinfo = $stmt->get_result();
 $userInfo = $uinfo->fetch_assoc() ?: [];
 $stmt->close();
+// Only the affected private Broadcast editor lifecycle shares a temporary
+// projection lease. Refresh the actor snapshot before any route decisions.
+if (defined('ACHBOT_VERIFIED_WEBHOOK_ENTRYPOINT')) {
+    require_once __DIR__.'/src/Telegram/Conversation.php';
+    try {
+        $userInfo=\AchBot\Telegram\Conversation\guardBroadcastProjection($connection,(int)$from_id,$userInfo,$update);
+        if ($userInfo===null) exit;
+    } catch (Throwable $e) {
+        error_log('achbot_broadcast_projection_unavailable actor='.(int)$from_id.' class='.get_class($e));
+        http_response_code(503);
+        exit;
+    }
+}
  
 $stmt = $connection->prepare("SELECT * FROM `setting` WHERE `type` = 'PAYMENT_KEYS'");
 $stmt->execute();

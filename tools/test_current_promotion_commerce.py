@@ -20,6 +20,9 @@ DRIVER=DRIVER.replace("$connection=new mysqli('localhost','root','',$dbName,0,$a
 class PromotionPreviewRaceConnection extends mysqli {
     private bool $edited=false;
     public function prepare(string $query): mysqli_stmt|false {
+        if (str_starts_with($query,'SELECT GET_LOCK(?,@@session.lock_wait_timeout)') && isset($GLOBALS['spec']['projection_wait'])) {
+            file_put_contents(dirname($GLOBALS['argv'][2]).'/projection_'.$GLOBALS['spec']['projection_wait'].'.waiting','waiting');
+        }
         $edit=$GLOBALS['spec']['preview_segment_edit']??null;
         if (!$this->edited && $edit && str_starts_with($query,'SELECT COUNT(*) AS n FROM users u WHERE')) {
             $this->edited=true;
@@ -34,6 +37,38 @@ class PromotionPreviewRaceConnection extends mysqli {
     }
 }
 $connection=new PromotionPreviewRaceConnection('localhost','root','',$dbName,0,$argv[2]);
+''',1)
+
+# Pause source-real bound prompt transport with its lease held and no
+# row transaction; a second fixture session can inject a lost binding.
+DRIVER=DRIVER.replace("function fixtureTransportGate(string $action): void {",r'''
+function fixtureTransportGate(string $action): void {
+    $spec=$GLOBALS['spec'];$db=$GLOBALS['connection'];
+    $phase=$spec['projection_gate_phase']??'edit';
+    if (isset($spec['projection_gate']) && $action===$phase) {
+        if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==0 ||
+            !\AchBot\Telegram\Conversation\ownsBroadcastProjection($db,(int)$GLOBALS['from_id']))
+            throw new RuntimeException('fixture_projection_not_serialized');
+        $path=dirname($GLOBALS['argv'][2]).'/projection_'.$spec['projection_gate'];
+        file_put_contents($path.'.ready','ready');
+        $until=microtime(true)+14;
+        while (!is_file($path.'.go') && microtime(true)<$until) usleep(20000);
+        if (!is_file($path.'.go')) throw new RuntimeException('fixture_projection_gate_timeout');
+    }
+    if ($action==='send' && isset($spec['projection_binding_fault'])) {
+        $other=new mysqli('localhost','root','',$GLOBALS['dbName'],0,$GLOBALS['argv'][2]);
+        $fault=$spec['projection_binding_fault'];
+        $q=$other->prepare('UPDATE users SET step=?,temp=? WHERE userid=?');
+        $q->bind_param('ssi',$fault['step'],$fault['temp'],$GLOBALS['from_id']);$q->execute();
+        if ($q->affected_rows!==1) throw new RuntimeException('fixture_binding_fault_not_committed');
+        $q->close();$other->close();
+    }
+    if ($action==='delete' && isset($spec['projection_expect_bound'])) {
+        $actual=achbotProviderRow($db,'SELECT step,temp FROM users WHERE userid=?','i',[$GLOBALS['from_id']]);
+        if (\AchBot\Telegram\Conversation\broadcastEditorPrompt($actual)!==(int)$spec['projection_expect_bound'])
+            throw new RuntimeException('fixture_retired_before_binding');
+        $GLOBALS['events'][]=['bound_before_delete',$spec['projection_expect_bound']];
+    }
 ''',1)
 
 # Actual advertising route transport: record explicit destinations and
@@ -189,6 +224,12 @@ case 'reject_original_fixture':
     $r=achbotCheckoutRejectReceiptLocked($connection,(int)$spec['pay'],(int)$spec['uid'],9001,9001,$spec['hash']);
     $connection->commit();
     $events[]=['reject',$r['state']];break;
+case 'bound_prompt_replay':
+    require_once $root.'/src/Broadcast/HistoryCleanupRoutes.php';
+    $old=$spec['old_prompt'];
+    $events[]=['bound_replay',achbotBroadcastEmitBoundPrompt($connection,$from_id,(int)$userInfo['id'],
+        $old['step'],$old['event'],$old['message'],'obsolete fixture prompt',[])];
+    break;
 case 'automation_admin':
     require_once $root.'/src/Presentation/Labels.php';
     function groupFa($g) {return \AchBot\Presentation\Labels\audience($g);}
@@ -1070,6 +1111,88 @@ def main():
         assert any(e[0]=='edit' and e[4]==724 for e in r['events']),r
         assert json.loads(sql(f"SELECT automation_draft_config FROM send_list WHERE id={j}"))['period_seconds']==7200
         cases.append('actual_inline_broadcast_prompt_generation_reuse_and_replacement_ack')
+
+        # The actual request lease covers transition, Telegram projection,
+        # binding and retirement without keeping a row transaction open.
+        period_action=cb(r,'broadcastAutoInput_period_')
+        date_action=cb(r,'broadcastAutoInput_date_')
+        def wait_projection(key,suffix,future):
+            deadline=time.monotonic()+8
+            while not (w/f'projection_{key}.{suffix}').exists():
+                assert not future.done(),future.result()
+                assert time.monotonic()<deadline,(key,suffix)
+                time.sleep(.02)
+        def prompt_state():
+            step,temp=sql("SELECT step,COALESCE(temp,'NULL') FROM users WHERE userid=9001").split('\t')
+            return step,temp
+        def race_projection(label,old_action,new_op,**new_args):
+            old_event=next(events);new_event=next(events)
+            mid=740
+            with ThreadPoolExecutor(2) as pool:
+                old=pool.submit(auto,callback=old_action,message_id=mid,update_id=old_event,
+                    projection_gate=label+'_old')
+                wait_projection(label+'_old','ready',old)
+                assert prompt_state()[0]==old_action
+                new=pool.submit(run,new_op,actor=9001,update_id=new_event,
+                    projection_wait=label+'_new',**new_args)
+                wait_projection(label+'_new','waiting',new)
+                assert not new.done() and prompt_state()[0]==old_action
+                (w/f'projection_{label}_old.go').touch()
+                first=old.result(timeout=15);second=new.result(timeout=15)
+            assert [e[4] for e in first['events'] if e[0]=='edit']==[mid],first
+            return old_event,second
+        def replay(action,event,mid=740):
+            return run('bound_prompt_replay',actor=9001,callback=action,message_id=mid,
+                old_prompt=dict(step=action,event=event,message=mid))
+        old_event,new=race_projection('newer_editor',date_action,'automation_admin',
+            callback=period_action,message_id=740)
+        assert prompt_state()[0]==period_action and prompt_state()[1].endswith(':740')
+        assert [e[4] for e in new['events'] if e[0]=='edit']==[740],new
+        assert replay(date_action,old_event)['events']==[['bound_replay',None]]
+        stale=auto(callback=date_action,message_id=740,update_id=old_event)
+        assert not stale['events'] and prompt_state()[0]==period_action,stale
+        cases.append('bound_prompt_serialized_newer_editor_and_stale_projection')
+
+        old_event,back=race_projection('back',date_action,'automation_admin',
+            callback=f'broadcastAutoDraft_{j}',message_id=740)
+        assert prompt_state()[0]=='none' and any(e[0]=='edit' and e[4]==740 for e in back['events']),back
+        assert replay(date_action,old_event)['events']==[['bound_replay',None]]
+        old_event,home=race_projection('home',date_action,'shortcut',callback='mainMenu',message_id=740)
+        assert prompt_state()[0]=='none' and any(e[0]=='send' for e in home['events']),home
+        assert replay(date_action,old_event)['events']==[['bound_replay',None]]
+        old_event,cancel=race_projection('cancel',date_action,'cancel_idle',
+            text=catalog_message('legacy_buttons.cancel'),message_id=741)
+        assert prompt_state()[0]=='none' and any(e[0]=='send' for e in cancel['events']),cancel
+        assert replay(date_action,old_event)['events']==[['bound_replay',None]]
+        cases.append('bound_prompt_serialized_back_home_cancel_and_stale_publication')
+
+        # Force a zero-row conditional binding after a real replacement ACK.
+        missing=dict(ok=False,error_code=400,description='Bad Request: message to edit not found')
+        auto(callback=date_action,message_id=742)
+        fault_event=next(events)+100
+        fault_temp=f'{fault_event}:{int(time.time())}:745'
+        lost=auto(callback=period_action,message_id=743,sent_id=744,edit_result=missing,
+            record_delete=True,projection_binding_fault=dict(step=date_action,temp=fault_temp))
+        assert prompt_state()==(date_action,fault_temp),lost
+        assert [e[0] for e in lost['events']]==['edit','send'],lost
+        recovered=auto(callback=period_action,message_id=746,sent_id=747,edit_result=missing,
+            record_delete=True,projection_expect_bound=747,update_id=fault_event+1)
+        assert prompt_state()[0]==period_action and prompt_state()[1].endswith(':747'),recovered
+        assert [e for e in recovered['events'] if e[0]=='bound_before_delete']==[['bound_before_delete',747]],recovered
+        assert [e for e in recovered['events'] if e[0]=='delete']==[['delete',746,9001]],recovered
+        assert [e for e in recovered['events'] if e[0]=='markup']==[['markup',745,'{"inline_keyboard":[]}']],recovered
+        cases.append('bound_prompt_lost_binding_and_exact_previous_retirement')
+
+        while next(events)<=fault_event+1: pass
+        unknown=auto(callback=date_action,message_id=747,edit_result=None,record_delete=True)
+        assert [e[0] for e in unknown['events']]==['edit'],unknown
+        assert prompt_state()[0]==date_action and prompt_state()[1].endswith(':747')
+        unknown=auto(callback=period_action,message_id=747,edit_result=missing,send_result=None,record_delete=True)
+        assert [e[0] for e in unknown['events']]==['edit','send'],unknown
+        assert prompt_state()[0]==period_action and prompt_state()[1].endswith(':747')
+        r=auto(callback=f'broadcastAutoDraft_{j}',message_id=747)
+        assert prompt_state()[0]=='none'
+        cases.append('bound_prompt_unknown_edit_send_no_duplicate_or_retirement')
         r=auto(callback=cb(r,'broadcastAutoTrack_on_'))
         assert sql(f"SELECT CONCAT(tracking_seconds,':',attribution_seconds) FROM send_list WHERE id={j}")=='604800:604800'
         r=auto(callback=cb(r,'broadcastAutoPreview_'));old_go=cb(r,'broadcastAutoGo_')
