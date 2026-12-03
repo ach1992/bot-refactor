@@ -50,7 +50,9 @@ corresponding source from the exact release revision, not a moving branch.
 current schema. Preserve actual balances, identities, credentials, entitlements
 and original evidence. Verify source identity and recovery before any separately
 authorized deployment or schema change. Never apply fresh-install SQL to an
-existing database or replay historical pending workflows.
+existing database or replay historical pending workflows. See the
+[installed-baseline upgrade guide](docs/SALES-PROMOTIONS.md#upgrade-and-validation)
+for the distinct v0.12.7 and v0.13.x schema transitions.
 
 For scheduled Telegram backups, see [multipart delivery and verified restore](docs/FRESH-INSTALL.md#telegram-database-backup-delivery).
 For cancellation and genuine original-payment recovery, see
