@@ -29,6 +29,9 @@ def statements(from_rc1: bool=False, from_qa_broadcast: bool=False) -> list[str]
         "ALTER TABLE broadcast_recipients DROP CONSTRAINT ck_broadcast_delivery_state, " +
         additions("broadcast_recipients",["content_fidelity","ck_broadcast_delivery_state","ck_broadcast_content_fidelity"]).removeprefix("ALTER TABLE `broadcast_recipients` "),
     ]
+    buttons_delta=[additions("send_list",["button_definition","copy_origin"]), additions("bc_messages",["reply_markup"]),
+        additions("bc_jobs",["replacement_markup","unknown_markup_cnt"])]
+    broadcast_delta+=buttons_delta
     if from_qa_broadcast:
         return broadcast_delta
     if from_rc1:
@@ -55,6 +58,7 @@ def statements(from_rc1: bool=False, from_qa_broadcast: bool=False) -> list[str]
         table("broadcast_ad_attributions"),
         table("broadcast_recipients"),
         table("broadcast_history_cleanup"),
+        *buttons_delta,
         additions("users",["marketing_consent","marketing_revision","marketing_changed_at","marketing_reenabled_by","ck_users_marketing_preference","ck_users_marketing_reenabled"]),
     ]
 

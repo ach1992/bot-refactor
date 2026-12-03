@@ -884,7 +884,7 @@ if(isset($update->message->text) && !isset($update->callback_query) && preg_matc
     exit();
 }
 
-if($data=="inviteFriends"){
+if($data=="inviteFriends" || $data==="inviteFriendsEvidence"){
     $actor=(int)$from_id;
     $source=\AchBot\Telegram\Conversation\source($update,$actor,true);
     if (!$source || ($source->from->is_bot??false)!==true) return;
@@ -969,7 +969,7 @@ if($data=="inviteFriends"){
                 );
             }
             $detailsId=\AchBot\Telegram\Conversation\acknowledgedMessage($details,$actor);
-            if ($detailsId!==null && $detailsId!==$msgId && $detailsId!==$source->message_id &&
+            if ($data!=='inviteFriendsEvidence' && $detailsId!==null && $detailsId!==$msgId && $detailsId!==$source->message_id &&
                 \AchBot\Telegram\Conversation\verifiedCallback($update,$actor,$source->message_id)) {
                 try {delMessage($source->message_id,$actor);} catch(Throwable $ignored){}
             }

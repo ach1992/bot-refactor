@@ -45,10 +45,8 @@ function achbotBroadcastSend(mysqli $connection,string $botUsername,int $primary
             achbotJobNotice('broadcast',$sendId,'started',$msg);
         }
 
-        $buttons=[[['text'=>achbotMessage('legacy_buttons.start_bot'),
-            'url'=>"https://t.me/$botUsername?start=buy"]]];
-        $tracking=achbotAdWindows($info);
-        $keys=json_encode(['inline_keyboard'=>$buttons],JSON_THROW_ON_ERROR);
+        $tracking=achbotAdDispatchWindows($info);
+        $keys=achbotBroadcastButtonMarkup($info,$botUsername);
         $usersList=achbotBroadcastJobRecipients($connection,$info,$offset,$batchLimit);
 
         if ($usersList->num_rows===0) {
@@ -107,9 +105,7 @@ function achbotBroadcastSend(mysqli $connection,string $botUsername,int $primary
             $sendRes=null;$adToken=null;$recipientKeys=$keys;
             if ($tracking!==null) {
                 $adToken=bin2hex(random_bytes(16));
-                $adButtons=[[['text'=>achbotMessage('customer_marketing.ad_cta'),
-                    'url'=>"https://t.me/$botUsername?start=buy_ad_$adToken"]]];
-                $recipientKeys=json_encode(['inline_keyboard'=>$adButtons],JSON_THROW_ON_ERROR);
+                $recipientKeys=achbotBroadcastButtonMarkup($info,$botUsername,$adToken);
             }
             $oldContext=$GLOBALS['achbotTelegramDiagnosticContext']??null;
             $GLOBALS['achbotTelegramDiagnosticContext']=['broadcast_id'=>$sendId,'broadcast_recipient'=>$next];
@@ -123,7 +119,7 @@ function achbotBroadcastSend(mysqli $connection,string $botUsername,int $primary
                 if ($oldContext===null) unset($GLOBALS['achbotTelegramDiagnosticContext']);
                 else $GLOBALS['achbotTelegramDiagnosticContext']=$oldContext;
             }
-            $outcome=\AchBot\Telegram\Response\messageDeliveryOutcome($sendRes,(string)$uid);
+            $outcome=achbotBroadcastContentOutcome($info,$sendRes,$uid);
             if ($sendRes instanceof \AchBot\Telegram\Response\PreSendFailure) {
                 $delay=\AchBot\Telegram\Response\deliveryOutcome($sendRes)['retry_after'];
                 achbotBroadcastResolveRecipient($connection,$sendId,$next,$uid,'deferred',null,null,$delay,notSent:$sendRes);
@@ -161,7 +157,8 @@ function achbotBroadcastSend(mysqli $connection,string $botUsername,int $primary
                 try {
                     $ackAt=$sendRes->result->date??null;$now=time();
                     if (!is_int($ackAt) || $ackAt<=0 || $ackAt>$now) $ackAt=$now;
-                    achbotBroadcastResolveRecipient($connection,$sendId,$next,$uid,'acknowledged',null,$sentMsgId,adToken:$adToken,ackAt:$ackAt,fidelity:$fidelity);
+                    achbotBroadcastResolveRecipient($connection,$sendId,$next,$uid,'acknowledged',null,$sentMsgId,adToken:$adToken,ackAt:$ackAt,fidelity:$fidelity,
+                        markup:$type==='forwardall'?null:(achbotBroadcastIsCopy($info)?$recipientKeys:achbotBroadcastAcknowledgedMarkup($sendRes,$recipientKeys)));
                     $recorded=true;
                 } catch (Throwable $error) {
                     // Keep the actual accepted message ID in private

@@ -172,7 +172,7 @@ def main():
         new=set(sql('fresh_single','SHOW TABLES').splitlines())
         expected={'broadcast_automations','broadcast_automation_members','broadcast_ad_entries','broadcast_ad_attributions','promotion_admin_drafts', 'customer_segments', 'broadcast_recipients', 'broadcast_history_cleanup', 'add_link', 'bc_jobs', 'bc_messages', 'chats', 'chats_info', 'discounts', 'discount_redemptions', 'discount_allowance_adjustments', 'gift_list', 'increase_day', 'increase_order', 'increase_plan', 'needed_sofwares', 'orders_list', 'payment_attempts', 'payment_delivery_attempts', 'payment_delivery_intents', 'payment_delivery_parts', 'payment_followup_attempts', 'payment_followup_intents', 'payment_message_refs', 'payment_transactions', 'pays', 'referral_awards', 'send_list', 'server_categories', 'server_config', 'server_info', 'server_plans', 'service_effects', 'service_mutations', 'service_operations', 'service_plan_changes', 'setting', 'users', 'wallet_adjustments', 'wallet_entries'}
         assert new==expected and not (new & RETIRED),(new-expected,expected-new)
-        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()")=='599'
+        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()")=='604'
         assert sql('fresh_single',"SELECT COUNT(*) FROM (SELECT TABLE_NAME,INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() GROUP BY TABLE_NAME,INDEX_NAME) AS indexes")=='176'
         assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_TYPE='CHECK'")=='52'
         assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE()")=='38'
@@ -314,8 +314,14 @@ def main():
             "(91,5,1005,'rejected','2026-12-01','2026-12-01',400)")
         projection="SELECT broadcast_id,user_row_id,userid,delivery_state,attempted_at,resolved_at,error_code FROM broadcast_recipients ORDER BY user_row_id"
         original=sql(qa,projection)
+        sql(qa,"INSERT INTO bc_messages(broadcast_id,userid,message_id,pinned) VALUES (91,1002,887,1); INSERT INTO bc_jobs(id,broadcast_id,action,state,new_html) VALUES (91,91,'edit',1,'original edit')")
+
         for stmt in promotion_statements(from_qa_broadcast=True):sql(qa,stmt)
         assert sql(qa,projection)==original
+        assert sql(qa,"SELECT CONCAT(userid,':',message_id,':',pinned,':',reply_markup IS NULL) FROM bc_messages WHERE broadcast_id=91")=='1002:887:1:1'
+        assert sql(qa,"SELECT CONCAT(new_html,':',replacement_markup IS NULL,':',unknown_markup_cnt) FROM bc_jobs WHERE id=91")=='original edit:1:0'
+        assert sql(qa,"SELECT COUNT(*) FROM send_list WHERE button_definition IS NULL AND copy_origin IS NULL")=='1'
+
         assert sql(qa,"SELECT COUNT(*) FROM broadcast_recipients WHERE content_fidelity IS NULL")=='5'
         assert table_definitions(qa)==table_definitions('fresh_single')
         sql(qa,"UPDATE broadcast_recipients SET error_code=NULL WHERE user_row_id=4")

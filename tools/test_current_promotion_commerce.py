@@ -44,7 +44,7 @@ DRIVER=DRIVER.replace("    $GLOBALS['events'][]=['send',$text,$keys,$mode];",r""
     if (($GLOBALS['spec']['op']??'')==='automation_admin' && $replyTo!==null)
         $GLOBALS['events'][]=['ad_reply',(int)($uid??$GLOBALS['from_id']),$replyTo,$text,$keys];
     $GLOBALS['events'][]=['send',$text,$keys,$mode];
-    if (($GLOBALS['spec']['op']??'')==='automation_admin' && $keys===null) {
+    if (($GLOBALS['spec']['op']??'')==='automation_admin' && !empty($GLOBALS['fixture_ad_content'])) {
         $GLOBALS['events'][]=['ad_transport','sendMessage',['chat_id'=>(int)($uid??$GLOBALS['from_id']),'text'=>$text,'reply_markup'=>$keys]];
         // Both content sends can overlap before either approval is emitted.
         if (isset($GLOBALS['spec']['ad_preview_gate'])) {
@@ -61,8 +61,12 @@ DRIVER=DRIVER.replace("    $GLOBALS['events'][]=['send',$text,$keys,$mode];",r""
 DRIVER=DRIVER.replace("function bot($method,$data=[]){",r"""
 function forwardmessage($uid,$chat,$message){return bot('forwardMessage',['chat_id'=>$uid,'from_chat_id'=>$chat,'message_id'=>$message]);}
 function bot($method,$data=[]){
-    if (($GLOBALS['spec']['op']??'')==='automation_admin' && $method==='sendMessage') return sendMessage($data['text'],$data['reply_markup']??null,$data['parse_mode']??null,(int)$data['chat_id']);
-    if (($GLOBALS['spec']['op']??'')==='automation_admin' && in_array($method,['sendPhoto','sendVideo','sendVoice','sendAudio','sendDocument','forwardMessage'],true)) {
+    if (($GLOBALS['spec']['op']??'')==='automation_admin' && $method==='sendMessage') {
+        $GLOBALS['fixture_ad_content']=true;
+        try {return sendMessage($data['text'],$data['reply_markup']??null,$data['parse_mode']??null,(int)$data['chat_id']);}
+        finally {unset($GLOBALS['fixture_ad_content']);}
+    }
+    if (($GLOBALS['spec']['op']??'')==='automation_admin' && in_array($method,['sendPhoto','sendVideo','sendVoice','sendAudio','sendDocument','forwardMessage','copyMessage'],true)) {
         $GLOBALS['events'][]=['ad_transport',$method,$data];
         return json_decode(json_encode(array_key_exists('ad_ack',$GLOBALS['spec'])?$GLOBALS['spec']['ad_ack']:['ok'=>true,'result'=>['chat'=>['id'=>(int)$data['chat_id']],'message_id'=>333]]));
     }
@@ -195,7 +199,11 @@ case 'automation_admin':
         foreach (($spec['ad_message']??[]) as $k=>$v) $update->message->$k=json_decode(json_encode($v));
     }
     if (!empty($spec['ad_full_route'])) require $root.'/src/Broadcast/Routes.php';
-    else achbotAutomationHandle($connection,$from_id,9001,$userInfo,$update);break;
+    else {
+        require_once $root.'/src/Broadcast/ButtonRoutes.php';
+        if (!achbotBroadcastButtonHandle($connection,$from_id,9001,$userInfo,$update))
+            achbotAutomationHandle($connection,$from_id,9001,$userInfo,$update);
+    }break;
 case 'automation_slice':
     require_once $root.'/src/Broadcast/Automation.php';
     $events[]=['slice',achbotAutomationSlice($connection,9001,$spec['clock'])];break;
@@ -1071,7 +1079,7 @@ def main():
         r=auto(callback=next(b for b in buttons(r) if b.startswith('broadcastDraftG_') and b.endswith('_all')))
         r=auto(callback=cb(r,'broadcastAutoPreview_'))
         first=cb(r,'broadcastAutoGo_')
-        assert any(e[0]=='ad_transport' and e[1]=='sendMessage' and e[2]['text']=='Revised advertising content' and e[2]['chat_id']==9001 and e[2]['reply_markup'] is None for e in r['events']),r
+        assert any(e[0]=='ad_transport' and e[1]=='sendMessage' and e[2]['text']=='Revised advertising content' and e[2]['chat_id']==9001 and json.loads(e[2]['reply_markup'])['inline_keyboard'][0][0]['url'].endswith('?start=buy') for e in r['events']),r
         r=auto(callback=f'broadcastAutoDraft_{stage}')
         auto(callback=cb(r,'broadcastAutoTrack_on_'))
         auto(callback=first)
@@ -1114,7 +1122,7 @@ def main():
         r=auto(text='Exact caption',ad_message=dict(photo=[dict(file_id='synthetic-photo')],caption='Exact caption'))
         approve=cb(r,'yesSend2All')
         discard=cb(r,'noDontSend2all')
-        assert any(e[0]=='ad_transport' and e[1]=='sendPhoto' and e[2]['photo']=='synthetic-photo' and e[2]['caption']=='Exact caption' and e[2]['chat_id']==9001 and e[2]['reply_markup'] is None for e in r['events']),r
+        assert any(e[0]=='ad_transport' and e[1]=='sendPhoto' and e[2]['photo']=='synthetic-photo' and e[2]['caption']=='Exact caption' and e[2]['chat_id']==9001 and json.loads(e[2]['reply_markup'])['inline_keyboard'][0][0]['url'].endswith('?start=buy') for e in r['events']),r
         assert not any(b.startswith('yesSend2All') for b in buttons(auto(callback=f'broadcastPreview_{d}',ad_ack=dict(ok=True,result=dict(chat=dict(id=2001),message_id=1)))))
         r=auto(callback=f'broadcastAutoDraft_{d}')
         auto(callback=cb(r,'broadcastDraftContent_'))
@@ -1135,6 +1143,74 @@ def main():
         auto(callback=cb(r,'broadcastAutoStop_'))
         assert sql(f"SELECT state FROM send_list WHERE id={d}")=='4'
         cases.append('actual_resumable_draft_text_media_forward_and_stale_discard_boundary')
+        # The same actual Telegram editor governs immediate and future drafts.
+        sql("INSERT INTO send_list(type,title,text,text_html,state,target_group,delivery_purpose) VALUES ('text','CTA fixture','fixture','fixture',0,'all','marketing')")
+        cta=int(sql('SELECT MAX(id) FROM send_list'))
+        def definition(i=cta):
+            raw=sql(f"SELECT COALESCE(button_definition,'NULL') FROM send_list WHERE id={i}")
+            return None if raw=='NULL' else json.loads(raw)
+        def cta_home(i=cta):
+            return auto(callback=cb(auto(callback=f'broadcastAutoDraft_{i}'),'broadcastCta_'))
+        r=cta_home()
+        assert definition() is None
+        none=next(x for x in buttons(r) if x.startswith('broadcastCtaMode_') and x.endswith('_none'))
+        assert not buttons(auto(actor=2003,callback=none))
+        assert not buttons(auto(callback=none,unproven_button=True))
+        r=auto(callback=none)
+        assert definition()==[]
+        for kind,label in [('buy','خرید ویژه'),('subs','اشتراک ها'),('wallet','شارژ کیف پول'),('referral','دعوت دوستان'),('url','راهنما\nhttps://example.invalid/help?q=۱۲۳')]:
+            r=auto(callback=cb(r,'broadcastCtaChoose_'))
+            action=next(x for x in buttons(r) if x.startswith('broadcastCtaInput_') and x.endswith('_'+kind))
+            auto(callback=action)
+            if kind=='url':
+                old=definition()
+                auto(text='Bad\n javascript:alert(1)')
+                assert definition()==old
+                auto(callback=action)
+            r=auto(text=label)
+            assert definition()[-1][0]['kind']==kind,(kind,r,definition())
+        old=definition()
+        r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaItem_') and x.endswith('_1')))
+        r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaMove_') and x.endswith('_up')))
+        assert definition()[0]==old[1] and definition()[1]==old[0]
+        r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaItem_') and x.endswith('_4')))
+        r=auto(callback=cb(r,'broadcastCtaRemove_'))
+        assert len(definition())==4
+        auto(callback=none) # stale mode must not remove the new layout
+        assert len(definition())==4
+        r=auto(callback=f'broadcastPreview_{cta}')
+        markup=json.loads(next(e[2]['reply_markup'] for e in r['events'] if e[0]=='ad_transport' and e[1]=='sendMessage'))['inline_keyboard']
+        assert [row[0]['text'] for row in markup]==['اشتراک ها','خرید ویژه','شارژ کیف پول','دعوت دوستان'],markup
+        assert markup[0][0]['url'].endswith('?start=mysubs') and markup[1][0]['url'].endswith('?start=buy')
+        assert markup[2][0]['callback_data']=='increaseMyWallet' and markup[3][0]['callback_data']=='inviteFriendsEvidence'
+        assert sql(f"SELECT COUNT(*) FROM broadcast_ad_entries WHERE broadcast_id={cta}")=='0'
+        r=cta_home()
+        r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaMode_') and x.endswith('_default')))
+        assert definition() is None
+        r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaMode_') and x.endswith('_none')))
+        assert definition()==[]
+        r=auto(callback=f'broadcastPreview_{cta}')
+        assert json.loads(next(e[2]['reply_markup'] for e in r['events'] if e[0]=='ad_transport'))=={'inline_keyboard':[]}
+        cases.append('actual_shared_cta_editor_modes_order_preview_and_stale_role_checks')
+        # Forward stays native unless the owner explicitly selects copy.
+        for protected in (False,True):
+            r=auto(callback='chooseSendGroup_all',ad_full_route=True)
+            r=auto(text='CTA copy '+str(protected),ad_full_route=True)
+            draft=int(sql('SELECT MAX(id) FROM send_list'))
+            r=auto(text='Forwarded native content',ad_message=dict(forward_origin=dict(type='hidden_user',sender_user_name='Fixture',date=1),has_protected_content=protected))
+            r=auto(callback=f'broadcastAutoDraft_{draft}')
+            copy=[x for x in buttons(r) if x.startswith('broadcastAutoCopy_')]
+            assert bool(copy)==(not protected),r
+            if copy:
+                r=auto(callback=copy[0])
+                assert sql(f"SELECT type FROM send_list WHERE id={draft}")=='text'
+                r=auto(callback=f'broadcastPreview_{draft}')
+                payload=next(e[2] for e in r['events'] if e[0]=='ad_transport' and e[1]=='copyMessage')
+                assert payload['from_chat_id']==9001 and payload['chat_id']==9001 and json.loads(payload['reply_markup'])['inline_keyboard'],payload
+            else:
+                assert sql(f"SELECT type FROM send_list WHERE id={draft}")=='forwardall'
+        cases.append('explicit_native_forward_copy_and_protected_source_exclusion')
+
         # Condition and once modes use the same exact operator-only preview.
         # Also exercise service-only resume and incomplete discard.
         for typ in ('condition','once','service','incomplete'):

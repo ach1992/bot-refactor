@@ -150,11 +150,15 @@ if (isset($spec['channel_route'])) {
         eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php',$name)));
 }
 
-if ($data==='inviteFriends') {
+if (str_starts_with($data,'editBroadcastAsk_')) {
+    $update->callback_query->message->from->id=999999;
+    $update->callback_query->message->reply_markup=(object)['inline_keyboard'=>[[(object)['callback_data'=>$data]]]];
+}
+if (in_array($data,['inviteFriends','inviteFriendsEvidence'],true)) {
     $botUsername='fixture_bot';$inviteReward=25;
     $update->callback_query->message->from->id=999999;
     if (!($spec['missing_source_keyboard']??false)) {
-        $update->callback_query->message->reply_markup=(object)['inline_keyboard'=>[[(object)['callback_data'=>'inviteFriends']]]];
+        $update->callback_query->message->reply_markup=(object)['inline_keyboard'=>[[(object)['callback_data'=>$data]]]];
     }
 }
 register_shutdown_function(static function() use ($connection,&$status,&$result,&$events){
@@ -214,7 +218,7 @@ if (isset($spec['ordinary_route'])) {
         'giftToAll'=>['bot.php',"if(preg_match('/^giftToAll"],
         'addNewAdmin'=>['src/Admin/Roles.php',"if ((\$data??null)==='addNewAdmin')"],
         'chooseSendGroup'=>['src/Broadcast/Routes.php',"if(preg_match('/^chooseSendGroup_"],
-        'editBroadcastAsk'=>['src/Broadcast/Routes.php',"if(preg_match('/^editBroadcastAsk_"],
+        'editBroadcastAsk'=>['src/Broadcast/Routes.php',"if(preg_match('/^editBroadcast(?:Ask|Policy)_"],
         'editCustomPrice'=>['src/Plans/Administration.php',"if(preg_match('/^editCustom(gbPrice|dayPrice)"],
         'wizwizplanname'=>['src/Plans/Administration.php',"if(preg_match('/^wizwizplan(name|editdes|rial)"],
         'wizwizplaneditdes'=>['src/Plans/Administration.php',"if(preg_match('/^wizwizplan(name|editdes|rial)"],
@@ -239,8 +243,8 @@ if (isset($spec['ordinary_route'])) {
 }
 $status=achbotReferralSettingsRoute($connection,$from_id,$update,$userInfo,$cancelKey);
 if ($status) return;
-if ($data==='inviteFriends') {
-    eval(routeBlock('bot.php','if($data=="inviteFriends"){'));
+if (in_array($data,['inviteFriends','inviteFriendsEvidence'],true)) {
+    eval(routeBlock('bot.php','if($data=="inviteFriends" || $data==="inviteFriendsEvidence"){'));
 } elseif ($data==='managePanel') {
     eval(section('if($data == "managePanel"','if($data == \'reciveApplications\')'));
 } elseif ($spec['cancel']??false) {
@@ -502,6 +506,8 @@ def main():
                 assert [e['kind'] for e in r['events']]==[first_kind,'send','delete'],r
                 assert r['events'][1]['reply']==100001 and r['events'][0]['to']==9001,r
                 assert json.loads(r['events'][1]['keys'])['inline_keyboard'][0][0]['callback_data']=='mainMenu',r
+                r=run(mode,callback='inviteFriendsEvidence')
+                assert [e['kind'] for e in r['events']]==[first_kind,'send'],r
                 r=run(mode,callback='inviteFriends',missing_source_keyboard=True)
                 assert [e['kind'] for e in r['events']]==[first_kind,'send'],r
             case('referral_banner_navigation_requires_both_exact_delivery_acks')

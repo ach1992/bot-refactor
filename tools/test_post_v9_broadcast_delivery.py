@@ -100,10 +100,11 @@ function bot($method,$payload) {
         if ($mode==='wrong_edit_ack' && $uid===1001)
             return (object)['ok'=>true,'result'=>(object)['message_id'=>123]];
         return (object)['ok'=>true,'result'=>str_starts_with($method,'editMessage')
-            ?(object)['message_id'=>$payload['message_id']]:true];
+            ?(object)['message_id'=>$payload['message_id'],'chat'=>(object)['id'=>$uid],'reply_markup'=>json_decode($payload['reply_markup']??'null')]:true];
     }
     return (object)['ok'=>true,'result'=>(object)['message_id'=>$uid+10000,
-        'chat'=>(object)['id'=>$mode==='wrong_recipient_ack' && $uid===1001?9002:$uid]]];
+        'chat'=>(object)['id'=>$mode==='wrong_recipient_ack' && $uid===1001?9002:$uid],
+        'reply_markup'=>json_decode($payload['reply_markup']??'null')]];
 }
 function pinOne($uid,$mid) {return \AchBot\Telegram\Messages\pinOne('bot',$uid,$mid);}
 function unpinOne($uid,$mid) {return \AchBot\Telegram\Messages\unpinOne('bot',$uid,$mid);}
@@ -277,8 +278,8 @@ def main():
         def seed_action(action,kind='text',identities=None):
             seed(kind)
             sql("UPDATE send_list SET state=3 WHERE id=8; "
-                "INSERT INTO bc_messages(" + ("id," if identities else "") + "broadcast_id,userid,message_id,pinned) VALUES "+
-                ','.join(f"({str(identities[i])+',' if identities else ''}8,{uid},{uid+10000},{int(action=='unpin')})"
+                "INSERT INTO bc_messages(" + ("id," if identities else "") + "broadcast_id,userid,message_id,pinned,reply_markup) VALUES "+
+                ','.join(f"({str(identities[i])+',' if identities else ''}8,{uid},{uid+10000},{int(action=='unpin')},'{{\"inline_keyboard\":[]}}')"
                          for i,uid in enumerate((1001,9001,9002)))+
                 "; INSERT INTO bc_jobs(id,broadcast_id,action,state,new_text,new_html) VALUES "
                 "(17,8,'edit',1,'historical raw edit',NULL),"
@@ -908,6 +909,25 @@ def main():
             if action=='unpin':assert sql('SELECT SUM(pinned) FROM bc_messages')=='0'
             if action=='delete':assert sql('SELECT SUM(deleted) FROM bc_messages')=='3'
         cases.append('all_current_message_actions_use_exact_original_target_and_html')
+        # Null means no historical evidence, not an empty keyboard.
+        # Preserve known markup byte for byte, including a recipient CTA.
+        known=json.dumps({'inline_keyboard':[[{'text':'Original','url':'https://t.me/fixture_bot?start=buy_ad_'+'1'*32,'style':'primary'}]]},separators=(',',':'))
+        replacement=json.dumps({'inline_keyboard':[[{'text':'Buy','url':'https://t.me/fixture_bot?start=buy'}]]},separators=(',',':'))
+        for explicit in (False,True):
+            seed_action('edit')
+            sql(f"UPDATE bc_messages SET reply_markup='{known}' WHERE userid=1001; UPDATE bc_messages SET reply_markup=NULL WHERE userid=9001")
+            if explicit:
+                sql(f"UPDATE bc_jobs SET replacement_markup='{replacement}' WHERE id=18")
+            run('action:normal');run('action:normal')
+            action_result(3,3 if explicit else 2,0 if explicit else 1)
+            payloads={e['uid']:e['payload']['reply_markup'] for e in events()}
+            assert payloads[1001]==known and json.loads(payloads[9002])=={'inline_keyboard':[]}
+            assert (payloads.get(9001)==replacement) if explicit else (9001 not in payloads)
+            assert sql('SELECT unknown_markup_cnt FROM bc_jobs WHERE id=18')==('0' if explicit else '1')
+            assert sql('SELECT reply_markup FROM bc_messages WHERE userid=1001')==known
+            assert sql('SELECT reply_markup FROM bc_messages WHERE userid=9001')==(replacement if explicit else 'NULL')
+        cases.append('historical_content_edit_preserves_known_markup_and_requires_explicit_unknown_replacement')
+
         seed_action('pin')
         # Neither a missing/uncompleted broadcast nor a forward-only edit
         # is admitted work; an invalid earlier row cannot starve a valid job.
@@ -1040,6 +1060,11 @@ def main():
             for item in evidence:
                 uid,token=item.split(':')
                 assert tokens[int(uid)]==token
+                markup=json.loads(sql(f"SELECT reply_markup FROM bc_messages WHERE broadcast_id=8 AND userid={int(uid)}"))
+                url=markup['inline_keyboard'][0][0]['url']
+                assert hashlib.sha256(url.split('buy_ad_',1)[1].encode()).hexdigest()==token
+            assert sql("SELECT COUNT(*) FROM bc_messages WHERE broadcast_id=8 AND reply_markup IS NOT NULL")==str(expected_ack)
+
             completed(expected_ack)
             cases.append('tracked_cta_hash_only_after_positive_ack_'+mode)
 

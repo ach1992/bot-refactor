@@ -16,7 +16,7 @@ function achbotAdReport(mysqli $db,int $id): array {
         $job=achbotProviderRow($db,'SELECT * FROM send_list WHERE id=?','i',[$id]);
         if (!$job || !in_array((int)$job['state'],[1,2,3,4],true)) throw new DomainException('ad_report_missing');
         $outcome=achbotBroadcastOutcomeCounts($db,$id);
-        $windows=achbotAdWindows($job);
+        $windows=achbotAdDispatchWindows($job);
         if ($windows===null) $result=['measurable'=>false,'outcome'=>$outcome,'windows'=>null,'conversion'=>null];
         else {
             $entry=achbotProviderRow($db,'SELECT COUNT(*) AS n,COALESCE(SUM(last_touch_at IS NOT NULL),0) AS touched

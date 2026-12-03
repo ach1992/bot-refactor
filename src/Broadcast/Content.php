@@ -3,10 +3,50 @@ declare(strict_types=1);
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/../Telegram/Response.php';
 require_once __DIR__.'/../Telegram/Presentation.php';
+require_once __DIR__.'/Buttons.php';
+
+function achbotBroadcastCopyCandidate(array $candidate): array {
+    if (!in_array($candidate['kind']??null,['text','document','music','video','voice','photo','copyall'],true) ||
+        !is_string($candidate['text']??null) || !is_string($candidate['html']??null))
+        throw new DomainException('broadcast_copy_unavailable');
+    return $candidate;
+}
+function achbotBroadcastCopyAvailable(array $job): bool {
+    if ($job['type']!=='forwardall' || !is_string($job['copy_origin']??null)) return false;
+    try {achbotBroadcastCopyCandidate(json_decode($job['copy_origin'],true,32,JSON_THROW_ON_ERROR));return true;}
+    catch (Throwable $e) {return false;}
+}
+function achbotBroadcastIsCopy(array $job): bool {
+    if ($job['type']==='forwardall') return false;
+    return ($job['copy_origin']??null)==='{"mode":"copy"}';
+}
+function achbotBroadcastConvertCopyLocked(mysqli $db,int $actor,int $primary,int $id,string $revision): void {
+    $job=achbotBroadcastExpectedDraftLocked($db,$actor,$primary,$id,$revision);
+    if (!achbotBroadcastCopyAvailable($job)) throw new DomainException('broadcast_copy_unavailable');
+    $copy=achbotBroadcastCopyCandidate(json_decode($job['copy_origin'],true,32,JSON_THROW_ON_ERROR));
+    achbotBroadcastQuery($db,'UPDATE send_list SET type=?,text=?,text_html=?,copy_origin=?,draft_revision=? WHERE id=? AND state=0',
+        [$copy['kind'],$copy['text'],$copy['html'],'{"mode":"copy"}',bin2hex(random_bytes(16)),$id]);
+    if ($db->affected_rows!==1 || $db->warning_count!==0) throw new RuntimeException('broadcast_copy_write');
+}
+/** copyMessage returns MessageId, not Message. Its explicit target and
+ * native positive integer ACK are the exact protocol evidence. Never
+ * infer an ACK from a missing/ambiguous response or replay an unknown. */
+function achbotBroadcastContentOutcome(array $job,$res,int $recipient): array {
+    if (!achbotBroadcastIsCopy($job)) return \AchBot\Telegram\Response\messageDeliveryOutcome($res,(string)$recipient);
+    $out=\AchBot\Telegram\Response\deliveryOutcome($res);
+    $mid=$res->result->message_id??null;
+    if ($out['result']==='acknowledged') {
+        if (!is_int($mid) || $mid<=0 || isset($res->error_code) ||
+            (isset($res->result->chat) && ($res->result->chat->id??null)!==$recipient))
+            return ['result'=>'unknown','code'=>null,'retry_after'=>null,'ack'=>null];
+        return $out+['ack'=>['chat_id'=>$recipient,'message_id'=>$mid]];
+    }
+    return $out+['ack'=>null];
+}
 
 /** The same exact content transport for dispatch and private operator
  * preview. Only dispatch owns recipient claims, tracking links and ACK
- * evidence. The preview supplies no recipient keyboard. */
+ * evidence. The preview uses the same layout without attribution tokens. */
 function achbotBroadcastFormattingRejected($res): bool {
     if (\AchBot\Telegram\Response\deliveryOutcome($res)['code']!==400) return false;
     $description=strtolower((string)((array)$res)['description']);
@@ -17,6 +57,9 @@ function achbotBroadcastFormattingRejected($res): bool {
 function achbotBroadcastSendContent(array $job,int $recipient,?string $keys=null,?string &$fidelity=null): mixed {
     $fidelity=null;
     if ($job['type']==='forwardall') return forwardmessage($recipient,$job['chat_id'],$job['message_id']);
+    if (achbotBroadcastIsCopy($job))
+        return bot('copyMessage',['chat_id'=>$recipient,'from_chat_id'=>(int)$job['chat_id'],
+            'message_id'=>(int)$job['message_id'],'reply_markup'=>$keys]);
     $media=match($job['type']) {
         'text'=>null,'music'=>'audio','video'=>'video','voice'=>'voice','photo'=>'photo',
         default=>'document'
@@ -45,8 +88,10 @@ function achbotBroadcastSendContent(array $job,int $recipient,?string $keys=null
  * controls. No recipient evidence, tracking token or retry on unknown ACK. */
 function achbotBroadcastPresentContent(array $job,int $actor): ?array {
     try {
-        $res=achbotBroadcastSendContent($job,$actor);
-        return \AchBot\Telegram\Response\acknowledgedMessageIdentity($res,(string)$actor);
+        $fidelity=null;
+        $res=achbotBroadcastSendContent($job,$actor,achbotBroadcastButtonMarkup($job,(string)($GLOBALS['botUsername']??'')),$fidelity);
+        $ack=achbotBroadcastContentOutcome($job,$res,$actor)['ack']??null;
+        return $ack===null?null:$ack+['fidelity'=>$fidelity];
     } catch (Throwable $e) {
         error_log('achbot_broadcast_preview_content_unconfirmed actor='.$actor.' class='.get_class($e));
         return null;
@@ -61,7 +106,20 @@ function achbotBroadcastIncomingPayload(object $message): array {
         $preview=trim((string)($message->text??$message->caption??''));
         if (mb_strlen($preview,'UTF-8')>300)
             $preview=mb_substr($preview,0,300,'UTF-8').achbotMessage('broadcast.routes.broadcast_start.text.b4935894c8');
-        return ['type'=>'forwardall','text'=>$preview,'chat'=>$message->chat->id,'message'=>$message->message_id];
+        $payload=['type'=>'forwardall','text'=>$preview,'chat'=>$message->chat->id,'message'=>$message->message_id];
+        // Never reconstruct a protected source. Native copy is an explicit
+        // alternative for an actual received, non-protected source only.
+        if (($message->has_protected_content??false)!==true &&
+            !isset($message->paid_media) && !isset($message->invoice) &&
+            !isset($message->giveaway) && !isset($message->giveaway_winners) && !isset($message->widget)) {
+            $kind=is_string($message->text??null)?'text':'copyall';
+            foreach (['document'=>'document','audio'=>'music','photo'=>'photo','voice'=>'voice','video'=>'video','animation'=>'document'] as $field=>$type)
+                if (isset($message->$field)) {$kind=$type;break;}
+            $text=(string)($message->text??$message->caption??'');
+            $payload['copy_origin']=['kind'=>$kind,'text'=>$text,
+                'html'=>\AchBot\Telegram\Presentation\incomingHtml($text,(array)($message->entities??$message->caption_entities??[]))];
+        }
+        return $payload;
     }
     $file=null;$type=null;
     foreach (['document'=>'document','audio'=>'music','photo'=>'photo','voice'=>'voice','video'=>'video'] as $field=>$kind) {

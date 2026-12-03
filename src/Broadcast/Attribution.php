@@ -3,6 +3,7 @@ declare(strict_types=1);
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/../Panel/ProviderStorage.php';
 require_once __DIR__.'/../Admin/Access.php';
+require_once __DIR__.'/Buttons.php';
 
 /** Tracking is optional and only the original acknowledged CTA may enter
  * attribution. Forwarded messages cannot receive our own link. */
@@ -17,6 +18,12 @@ function achbotAdWindows(array $job): ?array {
         ($attribute=filter_var($job['attribution_seconds'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]))===false)
         throw new DomainException('ad_windows_invalid');
     return ['track'=>$track,'attribute'=>$attribute];
+}
+/** Tracking configuration remains editable even without a purchase CTA.
+ * Only a dispatch that actually contains a purchase action is measurable. */
+function achbotAdDispatchWindows(array $job): ?array {
+    $windows=achbotAdWindows($job);
+    return $windows!==null && achbotBroadcastHasPurchaseButton($job)?$windows:null;
 }
 /** Only a reviewed mutable draft may receive or remove the optional CTA.
  * The next regular preview binds both windows and the new content facts. */
@@ -37,7 +44,7 @@ function achbotAdConfigureLocked(mysqli $db,int $actor,int $primary,int $job,?in
 /** A unique random link is prepared before send. No link or raw token is
  * stored for a rejected/unknown delivery; a hash is committed only with ACK. */
 function achbotAdRecordAckLocked(mysqli $db,array $job,int $row,int $uid,?string $token,int $now): void {
-    $w=achbotAdWindows($job);
+    $w=achbotAdDispatchWindows($job);
     if ($w===null) {
         if ($token!==null) throw new DomainException('ad_untracked_ack');
         return;

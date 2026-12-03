@@ -211,7 +211,17 @@ authentic funds/evidence or treating a migrated PasarGuard account as retired.
   future admission without cancelling existing jobs. Permanent end/archive
   are distinct from stopping one admitted dispatch; a scheduled draft
   cannot be confirmed as immediate without explicitly switching mode.
-  Optional text/photo
+  Immediate and automated drafts share ordered CTA definitions: inherited
+  purchase button, explicitly authored buttons, or no buttons. The private
+  preview shows the actual layout and admitted occurrences retain their
+  own definition independently of future template edits. Forward remains
+  native; an eligible received source may explicitly be switched to native
+  copy with buttons, never reconstructed to bypass protected content.
+  Private per-recipient ACK evidence retains original keyboard markup for
+  exact content edits. If historical markup is unknown, default content
+  editing skips those messages; an informed operator may explicitly select
+  a replacement for unknown messages only. Tracking is effective only when
+  a purchase action exists, independently of its label.
   CTA tracking binds an opaque token hash to an exact acknowledged
   recipient; authenticated entry is not a service entitlement. At most
   one valid advertising touch is sealed at first original checkout
