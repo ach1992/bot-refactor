@@ -442,6 +442,7 @@ function achbotBotToggleDefinitions(): array {
         'agencyState'=>['default'=>'off','label'=>'admin_settings.config.get_bot_setting_keys.button.3b878712ee'],
         'agencyPlanDiscount'=>['default'=>'off','label'=>'admin_settings.config.get_bot_setting_keys.button.c2df8234c5'],
         'individualExistence'=>['default'=>'off','label'=>'legacy_buttons.individual_existence'],
+        'supportButtonState'=>['default'=>'off','label'=>'admin_settings.support_button_toggle'],
         'testAccount'=>['default'=>'off','label'=>'admin_settings.config.get_bot_setting_keys.button.11ee94f26d'],
         'changePlanState'=>['default'=>'on','label'=>'admin_settings.config.get_bot_setting_keys.customer_plan_toggle'],
         'renewAccountState'=>['default'=>'off','label'=>'legacy_buttons.renew_config'],
@@ -482,6 +483,10 @@ function setSettings($field, $value, ?array $editor=null): bool {
         'receiptReviewMinutes','receiptDeclinedMinutes'
     ];
     if (!is_string($field) || !in_array($field,$editable,true)) return false;
+    if (in_array($field,['gbPrice','dayPrice'],true)) {
+        $value=achbotCustomUnitRate($value);
+        if ($value===null) return false;
+    }
     return achbotMutateBotStates(static function(array $state) use($field,$value): array {
         $state[$field]=$value;
         return $state;

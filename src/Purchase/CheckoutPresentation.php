@@ -170,8 +170,10 @@ function achbotCheckoutBenefitCard(array $view,bool $noMethod,bool $rejectionSho
     $msg.="\n".achbotMessageHtml('payment.discounts.card_final',['final'=>number_format((int)$pay['price'])]);
     $prompt=(int)$pay['price']===0?achbotMessage('payment.discounts.card_confirm'):
         ($noMethod?($rejectionShown?achbotMessage('payment.no_available_method'):achbotMessage('payment.discounts.no_monetary_method')):achbotMessage($buy?'payment.discounts.card_purchase_method':'payment.select_method'));
-    if ($buy && !$noMethod && (int)$pay['price']>0)
-        $prompt.="\n\n".achbotInstanceMessage((array)($GLOBALS['botState']??[]),'purchase_note',(int)$pay['user_id']);
+    if ($buy && !$noMethod && (int)$pay['price']>0) {
+        $note=achbotInstanceMessage((array)($GLOBALS['botState']??[]),'purchase_note',(int)$pay['user_id']);
+        if ($note!=='') $prompt.="\n\n".$note;
+    }
     $description=$campaign['terms']['config']['public_description']??'';
     $couponDescription=$coupon['terms']['config']['public_description']??'';
     $details=trim(implode("\n",array_filter([$buy?(string)$plan['descr']:'',$description,$couponDescription],static fn($v)=>$v!=='')));
@@ -237,8 +239,9 @@ function achbotRenderCheckoutDraft(mysqli $db,array $view,string $botUrl,bool $o
         } elseif ($mode==='custom') {
             $values['VOLUME']=(string)$q['volume'];$values['DAYS']=(string)$q['days'];
         }
-        $msg=rtrim(strtr($template,$values))."\n\n".
-            achbotInstanceMessage((array)($GLOBALS['botState']??[]),'purchase_note',$actor);
+        $msg=rtrim(strtr($template,$values));
+        $note=achbotInstanceMessage((array)($GLOBALS['botState']??[]),'purchase_note',$actor);
+        if ($note!=='') $msg.="\n\n".$note;
     }
     if ($campaign!==null || $discount!==null)
         $msg=achbotCheckoutBenefitCard($view,$noMethod,$discountRejectionAlreadyShown);

@@ -37,9 +37,11 @@ class Result {
     public function fetch_assoc(){return $this->rows[$this->index++]??null;}
 }
 class Statement {
-    public function execute():void {}
+    public function __construct(private bool $banner=false){}
+    public function execute():bool {return true;}
     public function get_result():Result {
         global $spec;
+        if ($this->banner) return new Result(!empty($spec['no_referral'])?[]:[["value"=>json_encode(["type"=>"text","text"=>"fixture LINK"])]]);
         $buttons=[
             ['id'=>7,'type'=>'MAIN_BUTTONSسؤال متداول'],
             ['id'=>8,'type'=>'MAIN_BUTTONSپیگیری سفارش'],
@@ -55,6 +57,7 @@ class Statement {
 class DB {
     public function prepare($query):Statement {
         $sql=str_replace(chr(96),'',trim($query));
+        if ($sql==="SELECT value FROM setting WHERE type='INVITE_BANNER_TEXT'") return new Statement(true);
         if ($sql!=="SELECT * FROM setting WHERE BINARY LEFT(type,12)=BINARY 'MAIN_BUTTONS' AND CHAR_LENGTH(type)>12")
             throw new RuntimeException('unexpected_custom_button_query');
         return new Statement();
@@ -99,6 +102,10 @@ def check(root: Path = ROOT) -> dict:
     staff = [agency,[charge,buy],account,[add,search],manage]
     cases = [
         ("ordinary", {}, customer+[help_row]),
+        ("no_referral", {"no_referral":True}, customer[:3]+[referral[1:],help_row]),
+        ("customer_support", {"state":{"supportButtonState":"on"}}, customer+[[button("supportSection","instance_content.support_button")],help_row]),
+        ("agent_support", {"agent":True,"state":{"supportButtonState":"on"}}, agent+[[button("supportSection","instance_content.support_button")],help_row]),
+        ("staff_support_hidden", {"admin":True,"state":{"supportButtonState":"on"}}, staff+[help_row]),
         ("eligible_trial", {"trial_on":True,"trial_eligible":True}, customer[:2]+[trial]+customer[2:]+[help_row]),
         ("used_trial", {"trial_on":True}, customer+[help_row]),
         ("agent", {"agent":True}, agent+[help_row]),

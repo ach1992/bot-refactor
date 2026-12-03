@@ -1095,8 +1095,8 @@ return [
         // bans.ban_user
         'bans.ban_user.message.e2ecb94a9c' => '🚫 شناسهٔ عددی کاربری را که می‌خواهید مسدود کنید ارسال کنید:',
         // bans.unban_user
-        'bans.unban_user.message.450fb58659' => '🔢 شناسه عددیشو بفرست تا آزادش کنم',
-        'bans.unban_user.message.8921035044' => '❌ خب خب برید کنار که مسدودش کردم 😎',
+        'bans.unban_user.message.450fb58659' => '🔢 شناسه عددی کاربر را برای رفع مسدودی وارد کنید:',
+        'bans.unban_user.message.8921035044' => '✅ کاربر مسدود شد.',
         'bans.unban_user.message.8b8e660e87' => '☑️ این کاربر از قبل مسدود بود.',
         'bans.unban_user.message.8764ea2164' => '⛔️ درخواست مسدودسازی تأیید نشد؛ وضعیت و دسترسی فعلی را بررسی کنید.',
         // roles.admins_list
@@ -1104,7 +1104,7 @@ return [
         // roles.add_new_admin
         'roles.add_new_admin.message.026acb2e69' => '🧑 شناسه عددی فردی که می خواهید ادمین شود را ارسال کنید.',
         // unban.message
-        'unban.message.b111983f26' => '✅ آزاد شدم خوشحالم ننه، ایشالا آزادی همه 😂',
+        'unban.message.b111983f26' => '✅ مسدودیت کاربر برداشته شد.',
         'unban.message.718eb73755' => '☑️ این کاربر از قبل مسدود نبود.',
         'unban.message.ee9604a51b' => '⛔️ درخواست رفع مسدودی تأیید نشد؛ وضعیت و دسترسی فعلی را بررسی کنید.',
         'roles.denied' => ['text' => 'این بخش برای سطح دسترسی شما فعال نیست.', 'parameters' => []],
@@ -1126,6 +1126,7 @@ return [
 
     // ── منوها و گزارش‌های مدیریت ──
     'admin_settings' => [
+        'support_button_toggle' => '💬 نمایش دکمه پشتیبانی',
         'display.delivery_configs' => ['text' => '🛒 کانفیگ‌های بعد از خرید', 'parameters' => []],
         'display.view_configs' => ['text' => '📋 کانفیگ‌های صفحهٔ سفارش', 'parameters' => []],
         'display.choose_context' => ['text' => 'بخش موردنظر را برای انتخاب کانفیگ مشخص کنید.', 'parameters' => []],
@@ -1522,7 +1523,7 @@ return [
         'administration.backplan.button.d9172c2e21' => '➕ افزودن پلن دلخواه',
         'administration.backplan.msg.20bb3eca34' => '☑️ مدیریت پلن ها:',
         // administration.edit_custom_plan
-        'administration.edit_custom_plan.message.be59f23713' => '🔢 فقط عدد ارسال کن',
+        'administration.edit_custom_plan.message.be59f23713' => '⚠️ مبلغ باید عدد صحیح و غیرمنفی باشد.',
         'administration.edit_custom_plan.button.7a96416b62' => '📦 هزینه هر گیگ',
         'administration.edit_custom_plan.button.31bc93a08d' => '📅 هزینه هر روز',
         'administration.edit_custom_plan.message.e3b03f6c8e' => '📋 تنظیمات پلن دلخواه',

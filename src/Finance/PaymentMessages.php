@@ -766,7 +766,10 @@ function achbotPayUxNavigateBack(mysqli $db,int $actor,int $message,string $body
         achbotPayUxWithLease($db,$id,static function() use ($db,$id,$actor,$message,$body,$keys): void {
             $ref=achbotPayUxRef($db,$id,$actor,$message);
             if (!$ref) return;
-            if ($ref['retired_reason']==='navigation') {
+            $cancelledHome=$ref['retired_reason']==='cancelled' && $ref['purpose']==='cancelled' &&
+                achbotProviderRow($db,"SELECT id FROM pays WHERE id=? AND user_id=? AND state='expired'",'ii',[$id,$actor])!==null &&
+                achbotPayUxDraftWithoutEvidence($db,$id,$actor);
+            if ($ref['retired_reason']==='navigation' || $cancelledHome) {
                 // A retired projection may continue normal catalogue navigation
                 // only from the bot's actual keyboard, never a payment action.
                 if (\AchBot\Telegram\Conversation\verifiedCallback($GLOBALS['update']??null,$actor,$message))

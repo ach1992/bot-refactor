@@ -200,7 +200,7 @@ return [
         'admin_wallet.admin_wallet_report_result.text.587ace91f5' => 'از کیف پول شما کسر شد.',
         'admin_wallet.admin_wallet_report_result.text.25f7017bbb' => '' . "\n" . 'موجودی کیف پول شما پس از این تغییر: ',
         // wallet_recharge.wallet_topup_amount_problem
-        'wallet_recharge.wallet_topup_amount_problem.label.7fab54f38e' => '⚠️ مبلغ شارژ معتبر نیست. لطفاً فقط عدد صحیح با ارقام انگلیسی وارد کنید.',
+        'wallet_recharge.wallet_topup_amount_problem.label.7fab54f38e' => '⚠️ مبلغ شارژ معتبر نیست. لطفاً عدد صحیح وارد کنید.',
         'wallet_recharge.wallet_topup_amount_problem.label.a5b8f4d84e' => '⚠️ لطفا مقداری بیشتر یا مساوی 100,000 تومان وارد کنید.',
         'wallet_recharge.wallet_topup_amount_problem.label.2ee8d817fc' => '⚠️ حداکثر مبلغ قابل شارژ کیف پول 10,000,000 تومان می‌باشد.',
         'wallet_recharge.wallet_topup_amount_problem.label.9185f287a6' => '⚠️ مبلغ واردشده باید مضربی از 50,000 تومان باشد.',
@@ -216,7 +216,7 @@ return [
         'wallet_recharge.wallet_topup_amount_problem.message.778b5776b6' => '⚠️ این گزینه مربوط به درخواست فعلی نیست. شارژ کیف پول را دوباره از منو آغاز کنید.',
         'wallet_recharge.wallet_topup_amount_problem.message.983d706c66' => '⚠️ وضعیت درخواست شارژ نیازمند بررسی است؛ قبل از تلاش مجدد، وضعیت را بررسی کنید.',
         'wallet_recharge.wallet_topup_amount_problem.message.d0531e17b9' => '⚠️ این درخواست قبلاً پردازش یا جایگزین شده است. شارژ کیف پول را دوباره از منو آغاز کنید.',
-        'wallet_recharge.wallet_topup_amount_problem.message.ae69d93a89' => '💰 لطفاً مبلغ شارژ را وارد کنید.' . "\n\n" . '✅ حداقل مبلغ قابل شارژ <b>100,000 تومان</b> می باشد.' . "\n" . '✅ حداکثر مبلغ قابل شارژ <b>10,000,000 تومان</b> می باشد.' . "\n" . '✅ مبلغ باید فقط مضربی از <b>50,000 تومان</b> باشد.' . "\n\n" . '🔢 لطفاً فقط اعداد انگلیسی وارد کنید.',
+        'wallet_recharge.wallet_topup_amount_problem.message.ae69d93a89' => '💰 لطفاً مبلغ شارژ را وارد کنید.' . "\n\n" . '✅ حداقل مبلغ قابل شارژ <b>100,000 تومان</b> می باشد.' . "\n" . '✅ حداکثر مبلغ قابل شارژ <b>10,000,000 تومان</b> می باشد.' . "\n" . '✅ مبلغ باید فقط مضربی از <b>50,000 تومان</b> باشد.' . "\n\n" . '🔢 لطفاً مبلغ را به‌صورت عدد صحیح وارد کنید.',
         // wallet_transfer.wallet_transfer_restart
         'wallet_transfer.wallet_transfer_restart.message.1286cd29ed' => '⚠️ آماده‌سازی درخواست انتقال با مشکل روبه‌رو شد؛ لطفاً انتقال را دوباره شروع کنید.',
         'wallet_transfer.wallet_transfer_restart.message.03d3c27bc2' => '⛔️ این پیام برای مرحلهٔ فعلی انتقال معتبر نیست؛ لطفاً از منوی کیف پول انتقال تازه‌ای شروع کنید.',
@@ -250,12 +250,19 @@ return [
     // ── ساخت و خرید اشتراک ──
     'purchase' => [
         // catalogue.text
-        'catalogue.offer_public_heading' => ['text'=>'<b>🎁 {title}</b> | {plans}','parameters'=>['title','plans']],
-        'catalogue.offer_label' => ['text'=>'🎁 {name} | {benefits}','parameters'=>['name','benefits']],
-        'catalogue.offer_price' => ['text'=>'پایه: {base} | اکنون: {final}','parameters'=>['base','final']],
+        'catalogue.details_button' => 'جزئیات',
+        'catalogue.continue_button' => '🛍 ادامه خرید',
+        'catalogue.previous_page' => 'صفحه قبل',
+        'catalogue.next_page' => 'صفحه بعد',
+        'catalogue.details_changed' => 'جزئیات پلن تغییر کرده است. می‌توانید به فهرست پلن‌ها برگردید.',
+        'catalogue.detail_title' => ['text'=>'📋 جزئیات {name}','parameters'=>['name']],
+        'catalogue.detail_units' => ['text'=>"📦 حجم: {volume} گیگابایت\n📅 مدت: {days} روز",'parameters'=>['volume','days']],
+        'catalogue.detail_base' => ['text'=>'💰 قیمت اصلی: {price}','parameters'=>['price']],
+        'catalogue.detail_price' => ['text'=>'💳 قیمت نهایی هر اشتراک: {price}','parameters'=>['price']],
+        'catalogue.detail_custom_rates' => ['text'=>"📦 هر گیگابایت: {volume}\n📅 هر روز: {days}",'parameters'=>['volume','days']],
+        'catalogue.detail_conditional' => '⭐ پیشنهاد وابسته به مشخصات سفارش است؛ مبلغ و مزایای قطعی پیش از پرداخت نمایش داده می‌شود.',
         'catalogue.offer_volume' => ['text'=>'+{volume} گیگابایت هدیه','parameters'=>['volume']],
         'catalogue.offer_days' => ['text'=>'+{days} روز هدیه','parameters'=>['days']],
-        'catalogue.conditional_offer' => ['text'=>'🎁 {name} | پیشنهاد وابسته به سفارش','parameters'=>['name']],
         'catalogue.text.bfb7221456' => ' تومان ',
         'catalogue.text.1bc7ba6a31' => '/پلن\\s(\\d+)\\sگیگ\\s/',
         // catalogue.alert
@@ -969,8 +976,11 @@ return [
     ],
     // متن‌ها و نشانی‌های قابل تنظیم هر ربات
     'instance_content' => [
-        'unconfigured' => ['text' => '📝 متن این بخش هنوز تنظیم نشده است.' . "\n" . 'مدیر ربات می‌تواند آن را از «تنظیمات ربات ← متن‌های ربات» تنظیم کند.' . "\n" . '🎫 شناسه عددی: {userId}', 'parameters' => ['userId']],
+        'default_welcome' => '👋 به ربات خوش آمدید!',
+        'default_start' => 'لطفاً گزینه موردنظر خود را از منوی زیر انتخاب کنید.',
+        'default_return' => '🏠 منوی اصلی',
         'help_button' => '📚 کانال آموزش و راهنما',
+        'support_button' => '💬 پشتیبانی',
     ],
 
     // ── متن‌های صفحهٔ مستقل ورود (خروجی HTML و JavaScript) ──

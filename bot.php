@@ -265,6 +265,8 @@ if (($isStart??false) || (!isset($update->callback_query) && ($text==='/start' |
     achbotRefreshUserProfile($connection, $update ?? null, $menuActor);
     $abandoned=\AchBot\Telegram\Conversation\abandonedEditorPresentation($menuRow,$menuActor);
     $home=achbotCurrentMessage('start_message');
+    if ($customerShortcut===null && isset($data) && (in_array($data,['navHome','mainMenu','evidenceHome'],true) || $paymentHome))
+        $home=achbotCurrentMessage('reached_main_menu');
     if ($abandoned==='reply')
         \AchBot\Telegram\Conversation\removeReplyKeyboard(achbotMessage('legacy_messages.operation_canceled'));
     elseif ($abandoned==='inline') $home=achbotMessage('legacy_messages.operation_canceled')."\n\n".$home;

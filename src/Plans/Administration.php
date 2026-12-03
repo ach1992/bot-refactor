@@ -9,6 +9,7 @@ require_once __DIR__ . '/../../messages/loader.php'; // ACHBOT_TEXT_CATALOG
 require_once __DIR__.'/../Admin/Access.php';
 require_once __DIR__.'/../Admin/IntentSafety.php';
 require_once __DIR__.'/../Telegram/Conversation.php';
+require_once __DIR__.'/../Presentation/Text.php';
 if (!achbotAdminRequestAllowed(is_string($data??null)?$data:null,is_string($text??null)?$text:null,(string)($userInfo['step']??''))) {achbotAdminDeny();return;}
 
 
@@ -39,16 +40,22 @@ if($data == 'backplan' and achbotAdminCanFor($connection,(int)$from_id,(int)$adm
 if(($data=="editCustomPlan" || (isset($update->message->text) && !isset($update->callback_query) && preg_match('/^editCustom(gbPrice|dayPrice)$/D',$userInfo['step'],$match))) && achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'plans') && $text != \achbotMessage('legacy_buttons.cancel')){
     if(!isset($update->callback_query)){
         if (!isset($update->message->text) || isset($update->callback_query)) return;
-        if(is_numeric($text)){
-            if (!setSettings($match[1],$text,$userInfo)) return;
+        $rate=is_string($text)?achbotCustomUnitRate(\AchBot\Presentation\Text\decimalDigits($text)):null;
+        if($rate!==null){
+            if (!setSettings($match[1],$rate,$userInfo)) return;
             sendMessage(\achbotMessage('legacy_messages.saved_successfuly'),$removeKeyboard, 'HTML');
         }else{
             sendMessage(\achbotMessage('plans.administration.edit_custom_plan.message.be59f23713'), null, 'HTML');
             exit();
         }
     }
-    $gbPrice=number_format($botState['gbPrice']??0) . \achbotMessage('labels.currency_toman_suffix');
-    $dayPrice=number_format($botState['dayPrice']??0) . \achbotMessage('labels.currency_toman_suffix');
+    $formatRate=static function($raw): string {
+        $rate=achbotCustomUnitRate($raw);
+        return $rate===null?achbotMessage('instance_content.unset'):
+            number_format($rate).achbotMessage('labels.currency_toman_suffix');
+    };
+    $gbPrice=$formatRate($botState['gbPrice']??null);
+    $dayPrice=$formatRate($botState['dayPrice']??null);
 
     $keys = json_encode(['inline_keyboard'=>[
         [

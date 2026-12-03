@@ -477,12 +477,20 @@ def main():
         def plan_label(result,cb):
             return next(b['text'] for e in result['events'] if e[0] in ('send','edit') and e[2] for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row if b.get('callback_data')==cb)
         label=plan_label(cat,'selectPlan7_1_none')
-        catalogue_copy=' '.join(e[1] for e in cat['events'] if e[0] in ('send','edit'))
-        assert 'Public &lt;winter&gt;' in catalogue_copy and 'Public &amp; welcome' in catalogue_copy and 'Winter gift' not in catalogue_copy,catalogue_copy
-
-        assert '80' in label and '100' in label and '+2' in label and '+5' in label,label
-        label=plan_label(run('catalogue',actor=2002,callback='selectCategory1_2_much'),'selectPlan7_1_much')
-        assert 'پیشنهاد وابسته به سفارش' in label and '80' not in label,label
+        def detail_body(result):
+            return ' '.join(e[1] for e in result['events'] if e[0] in ('send','edit'))
+        assert '🎁' in label and '80' in label and '100' not in label and '+2' not in label,label
+        assert plan_label(cat,'catalogueDetail7_1_none_standard_0')=='جزئیات'
+        detail=run('catalogue',callback='catalogueDetail7_1_none_standard_0')
+        body=detail_body(detail)
+        assert 'Public &lt;winter&gt;' in body and 'Public &amp; welcome' in body and 'Winter gift' not in body,body
+        assert '80' in body and '100' in body and '+2' in body and '+5' in body,body
+        assert plan_label(detail,'selectPlan7_1_none') and plan_label(detail,'selectCategory1_2_none')
+        catbulk=run('catalogue',actor=2002,callback='selectCategory1_2_much')
+        label=plan_label(catbulk,'selectPlan7_1_much')
+        assert '⭐' in label and '80' not in label,label
+        body=detail_body(run('catalogue',actor=2002,callback='catalogueDetail7_1_much_standard_0'))
+        assert 'پیشنهاد وابسته به مشخصات سفارش' in body and '80' not in body,body
         label=plan_label(run('catalogue',actor=2003,callback='selectCategory1_2_none'),'selectPlan7_1_none')
         assert '🎁' not in label,label
         assert sql('SELECT COUNT(*) FROM pays')==before and sql('SELECT COUNT(*) FROM discount_redemptions')=='0'

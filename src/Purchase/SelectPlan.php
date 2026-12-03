@@ -41,6 +41,8 @@ if(($planSelectionCallback ||
     $remark = ""; 
     if(!$planSelectionCallback && str_starts_with($userInfo['step'],'selectPlan')){
         if($match['buyType'] == "much"){ 
+            require_once __DIR__.'/../Presentation/Text.php';
+            if (is_string($text)) $text=\AchBot\Presentation\Text\decimalDigits($text);
             // An account quantity is a positive integer, not an exponent,
             // decimal or a value which PHP will silently cast during INSERT.
             if (!is_string($text) || preg_match('/^0*[1-9][0-9]*$/D',$text)!==1 ||
