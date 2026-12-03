@@ -451,9 +451,16 @@ $statOptions = [
 ];
 
 // بررسی اگر داده در آرایه است و کاربر ادمین است
-if (in_array($data, $statOptions) && ($from_id == $admin || $userInfo['isAdmin'] == true)) {
+$statsPage=0;
+$statsData=$data;
+if (is_string($data) && preg_match('/\A(stats_users|stats_orders|stats_sales)_p([0-9]+)\z/D',$data,$pageMatch)) {
+    $statsData=$pageMatch[1];$statsPage=(int)$pageMatch[2];
+}
+if (in_array($statsData, $statOptions) && ($from_id == $admin || $userInfo['isAdmin'] == true)) {
+    if (!achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'stats') ||
+        !\AchBot\Telegram\Conversation\verifiedCallback($update,(int)$from_id,(int)$message_id)) return;
     // تعیین کلید آمار
-    $statsKey = ($data == 'botReports') ? 'show_stats_menu' : $data;
+    $statsKey = ($statsData == 'botReports') ? 'show_stats_menu' : $statsData;
 
     // آرایه برای عنوان‌ها
     $titles = [
@@ -465,10 +472,10 @@ if (in_array($data, $statOptions) && ($from_id == $admin || $userInfo['isAdmin']
     // انتخاب عنوان بر اساس کلید
     $title = $titles[$statsKey] ?? \achbotMessage('bot.bot.webhook_ingress_authenticated.text.cab0824f0a');
 
-    $replyMarkup = getBotReportKeys($statsKey);
+    $replyMarkup = getBotReportKeys($statsKey,$title,$statsPage);
 
     if ($replyMarkup !== false && $replyMarkup !== null) {
-        editText($message_id, $title, $replyMarkup);
+        \AchBot\Telegram\Conversation\replaceTransient((int)$from_id,(int)$message_id,$title,$replyMarkup);
     }
 
     exit;

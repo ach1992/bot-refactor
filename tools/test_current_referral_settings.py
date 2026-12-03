@@ -10,6 +10,7 @@ import subprocess
 import threading
 import time
 
+from catalog_fixture import message as catalog_message
 import database_fixture as owned
 from source_fixture import write_extracted_driver
 
@@ -311,7 +312,7 @@ def check_channel_settings_routes(mode, sql, run):
             assert e[4]==sent(r['channel_messages']['menu'],who,e[4]['keys']),r
             keys=json.loads(e[4]['keys'])['inline_keyboard']
             labels={b['callback_data']:b['text'] for row in keys for b in row}
-            assert labels['editRewardChannel']==expected['rewardChannel'] and labels['editLockChannel']==expected['lockChannel'],r
+            assert labels['editRewardChannel']==catalog_message('instance_content.configured')+' | '+expected['rewardChannel'] and labels['editLockChannel']==expected['lockChannel'],r
         for outcome,stage,count,flow in (
             ('me_missing','me',1,'exit'),('me_rejected','me',1,'exit'),
             ('chat_missing','chat',2,'exit'),('chat_rejected','chat',2,'exit'),('chat_no_id','chat',2,'exit'),

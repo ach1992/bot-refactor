@@ -1198,19 +1198,19 @@ def main():
         for protected in (False,True):
             r=auto(callback='chooseSendGroup_all',ad_full_route=True)
             r=auto(text='CTA copy '+str(protected),ad_full_route=True)
-            draft=int(sql('SELECT MAX(id) FROM send_list'))
+            copy_draft=int(sql('SELECT MAX(id) FROM send_list'))
             r=auto(text='Forwarded native content',ad_message=dict(forward_origin=dict(type='hidden_user',sender_user_name='Fixture',date=1),has_protected_content=protected))
-            r=auto(callback=f'broadcastAutoDraft_{draft}')
+            r=auto(callback=f'broadcastAutoDraft_{copy_draft}')
             copy=[x for x in buttons(r) if x.startswith('broadcastAutoCopy_')]
             assert bool(copy)==(not protected),r
             if copy:
                 r=auto(callback=copy[0])
-                assert sql(f"SELECT type FROM send_list WHERE id={draft}")=='text'
-                r=auto(callback=f'broadcastPreview_{draft}')
+                assert sql(f"SELECT type FROM send_list WHERE id={copy_draft}")=='text'
+                r=auto(callback=f'broadcastPreview_{copy_draft}')
                 payload=next(e[2] for e in r['events'] if e[0]=='ad_transport' and e[1]=='copyMessage')
                 assert payload['from_chat_id']==9001 and payload['chat_id']==9001 and json.loads(payload['reply_markup'])['inline_keyboard'],payload
             else:
-                assert sql(f"SELECT type FROM send_list WHERE id={draft}")=='forwardall'
+                assert sql(f"SELECT type FROM send_list WHERE id={copy_draft}")=='forwardall'
         cases.append('explicit_native_forward_copy_and_protected_source_exclusion')
 
         # Condition and once modes use the same exact operator-only preview.

@@ -196,7 +196,7 @@ function achbotServiceSalesTotal(mysqli $db,?int $from=null,?int $to=null): int 
  * User classification is the same current is_agent setting as before. */
 function achbotServiceSalesSummary(mysqli $db,array $windows,int $now): array {
     $sql=achbotServiceSalesSql();
-    $select=['COALESCE(SUM(s.amount),0) AS total',
+    $select=['COUNT(*) AS operation_count','COALESCE(SUM(s.amount),0) AS total',
         'COALESCE(SUM(CASE WHEN s.wallet_origin THEN 1 ELSE 0 END),0) AS wallet_count',
         'COALESCE(SUM(CASE WHEN s.wallet_origin THEN s.amount ELSE 0 END),0) AS wallet_total'];
     $types='';$values=[];

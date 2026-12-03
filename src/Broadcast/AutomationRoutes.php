@@ -459,9 +459,9 @@ function achbotAutomationHandle(mysqli $db,int $actor,int $primary,array $cached
             'broadcast_title_invalid'=>achbotMessage('broadcast.routes.broadcast_start.message.9df7171b87').
                 achbotMessage('broadcast.routes.broadcast_start.message.b6d57f844e'),
             'broadcast_content_invalid'=>achbotMessage('broadcast.routes.content_unconfirmed'),
-            'automation_date'=>achbotMessage('broadcast.auto.invalid_or_stale')."\n".
+            'automation_date'=>achbotMessage('broadcast.auto.date_invalid')."\n".
                 achbotMessage('broadcast.auto.date_prompt'),
-            'automation_minutes'=>achbotMessage('broadcast.auto.invalid_or_stale')."\n".
+            'automation_minutes'=>achbotMessage('broadcast.auto.minutes_invalid')."\n".
                 achbotMessage(in_array($field??null,['grace','cooldown'],true)?'broadcast.auto.minutes_optional':'broadcast.auto.minutes_positive'),
             default=>achbotMessage('broadcast.auto.invalid_or_stale')
         };
