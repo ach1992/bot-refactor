@@ -1537,7 +1537,15 @@ return [
         'administration.edit_custom_plan.message.be59f23713' => '⚠️ مبلغ باید عدد صحیح و غیرمنفی باشد.',
         'administration.edit_custom_plan.button.7a96416b62' => '📦 هزینه هر گیگ',
         'administration.edit_custom_plan.button.31bc93a08d' => '📅 هزینه هر روز',
-        'administration.edit_custom_plan.message.e3b03f6c8e' => '📋 تنظیمات پلن دلخواه',
+        'administration.edit_custom_plan.summary' => ['text'=>"📋 تنظیمات پلن دلخواه
+
+📦 هزینه هر گیگ: {volume}
+📅 هزینه هر روز: {days}
+
+{status}",'parameters'=>['volume','days','status']],
+        'administration.edit_custom_plan.disabled' => 'فروش پلن دلخواه غیرفعال است.',
+        'administration.edit_custom_plan.configured' => 'نرخ‌های پلن دلخواه تنظیم شده‌اند.',
+        'administration.edit_custom_plan.incomplete' => 'پلن دلخواه در دسترس نیست؛ ابتدا هر دو نرخ را به‌درستی تنظیم کنید.',
         'administration.edit_custom_plan.text.b641937e16' => 'هر روز',
         'administration.edit_custom_plan.text.c84922eddf' => 'هر گیگ',
         'administration.edit_custom_plan.message.207313a746' => 'لطفا هزینه ',

@@ -158,10 +158,11 @@ if(preg_match('/^editAgentDiscount(Server|Plan|Normal)([1-9][0-9]*)_(0|userinfo|
 if(preg_match('/^editAgentDiscount(Server|Plan|Normal)([1-9][0-9]*)_(0|userinfo|[1-9][0-9]*)_([1-9][0-9]*)$/D',(string)$userInfo['step'],$match) && $agentDiscountAccess && !isset($update->callback_query) && $text != \achbotMessage('legacy_buttons.cancel')){
     $source=\AchBot\Telegram\Conversation\source($update??null,(int)$from_id,false);
     if (!$source || $source->message_id<=(int)$match[4]) return;
-    if(is_string($source->text??null) && preg_match('/\A[0-9]{1,3}\z/D',$source->text) && (int)$source->text<=100){
+    $percentText=is_string($source->text??null)?\AchBot\Presentation\Text\decimalDigits($source->text):null;
+    if($percentText!==null && preg_match('/\A[0-9]{1,3}\z/D',$percentText) && (int)$percentText<=100){
         $uid=achbotAgencyPositive($match[2]);
         $scope=match($match[1]) {'Server'=>'servers','Plan'=>'plans','Normal'=>'normal'};
-        $info=$uid?achbotAgencyDiscountWrite($connection,(int)$from_id,$uid,$scope,$scope==='normal'?'':$match[3],(int)$source->text,$userInfo):null;
+        $info=$uid?achbotAgencyDiscountWrite($connection,(int)$from_id,$uid,$scope,$scope==='normal'?'':$match[3],(int)$percentText,$userInfo):null;
         if (!$info) {
             sendMessage(\achbotMessage('bot.bot.user_reports.message.c1d7ab477b'), null, 'HTML');
             return;

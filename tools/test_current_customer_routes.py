@@ -18,6 +18,28 @@ from database_fixture import sql_command
 from customer_route_driver import ROOT, DB, write_route_driver
 
 
+def check_custom_rate_settings(sql, run):
+    prefix='plans.administration.edit_custom_plan.'
+    unset=catalog_message('instance_content.unset')
+    toman=catalog_message('labels.currency_toman_suffix')
+    before=sql("SELECT value FROM setting WHERE type='BOT_STATES'")
+    for state,volume,days,status in [
+        (dict(plandelkhahState='on',gbPrice=None,dayPrice=20),unset,'20'+toman,'incomplete'),
+        (dict(plandelkhahState='on',gbPrice=0,dayPrice=0),'0'+toman,'0'+toman,'configured'),
+        (dict(plandelkhahState='on',gbPrice=-1,dayPrice='bad'),unset,unset,'incomplete'),
+        (dict(plandelkhahState='off',gbPrice=10,dayPrice=20),'10'+toman,'20'+toman,'disabled'),
+    ]:
+        r=run('plan_admin',actor=9001,callback='editCustomPlan',stale_state=state)
+        assert len(r['events'])==1,r
+        event=r['events'][0]
+        assert event[:2]==['edit',catalog_message(prefix+'summary',volume=volume,days=days,
+            status=catalog_message(prefix+status))],r
+        assert [[b['callback_data'] for b in row] for row in json.loads(event[2])['inline_keyboard']]==[
+            ['editCustomgbPrice','editCustomdayPrice'],['backplan']],r
+        assert sql("SELECT value FROM setting WHERE type='BOT_STATES'")==before
+    return ['custom_rate_settings_explain_unset_zero_invalid_and_disabled']
+
+
 def check_plan_metadata_editors(sql, run):
     """Actual plan routes: exact wire, existing numeric conversion and state."""
     prefix='plans.administration.edit_custom_plan.'
@@ -1462,6 +1484,7 @@ def main():
         canceled=subprocess.check_output(['php','-r',"require 'messages/loader.php';echo achbotMessage('legacy_messages.operation_canceled');"],cwd=ROOT,text=True)
         assert not any(canceled in str(e[1]) for e in r['events'] if e[0]=='send'),r
         cases.extend(check_plan_metadata_editors(sql,run))
+        cases.extend(check_custom_rate_settings(sql,run))
         cases.append('terminal_reply_keyboard_removed_and_idle_cancel_not_false_success')
         cases.append('actual_shortcuts_and_callback_share_purchase_methods_and_entry_gates')
         # Trial-only category and server, with an explicit custom purpose.

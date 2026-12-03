@@ -57,25 +57,25 @@ if(($data=="editCustomPlan" || (isset($update->message->text) && !isset($update-
     $gbPrice=$formatRate($botState['gbPrice']??null);
     $dayPrice=$formatRate($botState['dayPrice']??null);
 
-    $keys = json_encode(['inline_keyboard'=>[
+    $status=($botState['plandelkhahState']??'off')!=='on'
+        ?achbotMessage('plans.administration.edit_custom_plan.disabled')
+        :(achbotCustomPurchaseEnabled($botState,'none')
+            ?achbotMessage('plans.administration.edit_custom_plan.configured')
+            :achbotMessage('plans.administration.edit_custom_plan.incomplete'));
+    $body=achbotMessage('plans.administration.edit_custom_plan.summary',[
+        'volume'=>$gbPrice,'days'=>$dayPrice,'status'=>$status
+    ]);
+    $keys=json_encode(['inline_keyboard'=>[
         [
-            ['text'=>$gbPrice,'callback_data'=>"editCustomgbPrice"],
-            ['text'=>\achbotMessage('plans.administration.edit_custom_plan.button.7a96416b62'),'callback_data'=>"wizwizch"]
-            ],
-        [
-            ['text'=>$dayPrice,'callback_data'=>"editCustomdayPrice"],
-            ['text'=>\achbotMessage('plans.administration.edit_custom_plan.button.31bc93a08d'),'callback_data'=>"wizwizch"]
-            ],
-        [
-            ['text'=>\achbotMessage('legacy_buttons.back_button'),'callback_data'=>"backplan"]
-            ]
-
-        ]]);
+            ['text'=>achbotMessage('plans.administration.edit_custom_plan.button.7a96416b62'),'callback_data'=>'editCustomgbPrice'],
+            ['text'=>achbotMessage('plans.administration.edit_custom_plan.button.31bc93a08d'),'callback_data'=>'editCustomdayPrice']
+        ],
+        [['text'=>achbotMessage('legacy_buttons.back_button'),'callback_data'=>'backplan']]
+    ]],JSON_THROW_ON_ERROR);
     if(!isset($update->callback_query)){
-        sendMessage(\achbotMessage('plans.administration.edit_custom_plan.message.e3b03f6c8e'),$keys, 'HTML');
-
+        sendMessage($body,$keys,'HTML');
     }else{
-        editText($message_id,\achbotMessage('plans.administration.edit_custom_plan.message.e3b03f6c8e'),$keys);
+        editText($message_id,$body,$keys);
     }
 }
 if(preg_match('/^editCustom(gbPrice|dayPrice)/',$data,$match) && achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'plans')){

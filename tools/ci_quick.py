@@ -762,6 +762,7 @@ REQUIRED_SCENARIOS = {
         "overlapping_receipt_admission_first",
     ),
     "current_customer_routes": (
+        'custom_rate_settings_explain_unset_zero_invalid_and_disabled',
         'discount_actual_hold_expiry_settlement_replay_and_full_unfulfilled_restore',
         'discount_invalid_replacement_remove_and_old_quote_denial',
         'discount_archive_single_parent_back_empty_populated_and_paginated',

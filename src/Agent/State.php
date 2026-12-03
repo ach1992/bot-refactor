@@ -6,6 +6,7 @@ require_once __DIR__.'/../../messages/loader.php';
 require_once __DIR__.'/../Telegram/Conversation.php';
 require_once __DIR__.'/../Telegram/UserEvents.php';
 require_once __DIR__.'/../Admin/Access.php';
+require_once __DIR__.'/../Presentation/Text.php';
 
 function achbotAgencyUser(mysqli $db,int $uid,bool $lock=false): ?array {
     $s=achbotProviderStatement($db,'SELECT * FROM users WHERE userid=? LIMIT 2'.($lock?' FOR UPDATE':''),'i',[$uid]);
@@ -82,6 +83,7 @@ function achbotAgencyDecision(mysqli $db,int $actor,array $cached,int $uid,int $
                 return ['state'=>'stale','editor_closed'=>$consume];
             }
             if ($discount!==null) {
+                $discount=\AchBot\Presentation\Text\decimalDigits($discount);
                 if (preg_match('/^[0-9]{1,3}$/D',$discount)!==1 || (int)$discount>100) {
                     $db->rollback();return ['state'=>'invalid'];
                 }
@@ -96,7 +98,10 @@ function achbotAgencyDecision(mysqli $db,int $actor,array $cached,int $uid,int $
             $n=$s->affected_rows;$s->close();
             if ($n!==1) throw new RuntimeException('agency_decision_unconfirmed');
             $ref='agency-result:'.(int)$u['id'].':'.$generation;
-            achbotUserEventStageLocked($db,achbotUserEvent($ref,$u,$kind,$actor),'user_notice',$notice,null,'plain');
+            $keys=json_encode(['inline_keyboard'=>[[
+                ['text'=>achbotMessage('legacy_buttons.back_to_main'),'callback_data'=>'evidenceHome']
+            ]]],JSON_THROW_ON_ERROR);
+            achbotUserEventStageLocked($db,achbotUserEvent($ref,$u,$kind,$actor),'user_notice',$notice,$keys,'plain');
             if ($consume) \AchBot\Telegram\Conversation\writeEditorLocked($db,$staff,'none',null);
             if (!$db->commit()) throw new RuntimeException('agency_decision_commit');
             return ['state'=>'claimed','ref'=>$ref,'editor_closed'=>$consume];
