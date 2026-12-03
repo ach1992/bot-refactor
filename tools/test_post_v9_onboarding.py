@@ -109,6 +109,8 @@ require __DIR__.'/set-user.php';
 require __DIR__.'/get-main-keys.php';
 require_once $root.'/src/Presentation/Text.php';
 require_once $root.'/src/Telegram/UserProfile.php';
+// The real webhook loads this before entering registration.
+require_once $root.'/src/Telegram/Conversation.php';
 require_once $root.'/src/Purchase/AgentPricing.php';
 $userInfo=null;
 $stmt=$connection->prepare('SELECT * FROM users WHERE userid=? LIMIT 2');
