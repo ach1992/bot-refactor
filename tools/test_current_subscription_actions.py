@@ -32,14 +32,14 @@ require_once $root.'/src/Telegram/Messages.php';
 $u=achbotProviderRow($connection,'SELECT * FROM users WHERE userid=?','i',[$from_id]);
 $result=null;$events=[];
 function editText(...$args){
-    if ($GLOBALS['spec']['op']==='toggle') {
+    if (in_array($GLOBALS['spec']['op'],['toggle','detail'],true)) {
         $GLOBALS['events'][]=['edit',...$args];
         return (object)['ok'=>true,'result'=>(object)['chat'=>(object)['id'=>$GLOBALS['from_id']],'message_id'=>$args[0]]];
     }
     $GLOBALS['events'][]='edit';return json_decode(json_encode($GLOBALS['spec']['edit']));
 }
 function sendMessage(...$args){
-    $GLOBALS['events'][]=$GLOBALS['spec']['op']==='toggle'?['send',...$args]:'send';
+    $GLOBALS['events'][]=in_array($GLOBALS['spec']['op'],['toggle','detail'],true)?['send',...$args]:'send';
     return (object)['ok'=>true,'result'=>(object)['chat'=>(object)['id'=>$GLOBALS['from_id']],'message_id'=>42]];
 }
 function delMessage(...$args){$GLOBALS['events'][]='delete';throw new RuntimeException('fixture cleanup refused');}
@@ -72,6 +72,7 @@ case 'link':
                 'verified'=>$remote->provider_render_proof,'proxy'=>$remote->proxy_settings];
             return (bool)($spec['present']??true);
         });break;
+case 'detail':
 case 'toggle':
     // Run the complete current route and its real post-effect renderer.
     // Native requests remain restricted to the owned loopback peer.
@@ -93,7 +94,13 @@ case 'toggle':
         $GLOBALS['events'][]=['getChat',$args];
         return (object)['ok'=>true,'result'=>(object)['first_name'=>'Fixture']];
     }
+    if ($spec['op']==='detail') {
+        register_shutdown_function(static function(){
+            echo json_encode(['result'=>null,'events'=>$GLOBALS['events']],JSON_THROW_ON_ERROR);
+        });
+    }
     require $root.'/src/Subscription/CustomerRoutes.php';
+    if ($spec['op']==='detail') exit;
     break;
 case 'original':
     try {achbotProviderAssertOriginalCredentialsCurrent(achbotProviderRow($connection,'SELECT * FROM service_effects WHERE id=1'));$result=true;}
@@ -272,6 +279,21 @@ def main():
         # Other same-name rows have no Native identity. Remove the synthetic
         # search-only foreign duplicate before testing physical-account proof.
         sql("DELETE FROM orders_list WHERE id=93; UPDATE users SET isAdmin=0 WHERE userid=9002")
+        before=sql("SELECT * FROM orders_list ORDER BY id; SELECT * FROM wallet_entries ORDER BY id; SELECT * FROM pays ORDER BY id")
+        for strict in (True,False):
+            tag='strict' if strict else 'off'
+            r=call('detail',callback='orderDetails91_open',strict=strict)
+            sends=[e for e in r['events'] if e[0]=='send']
+            check(tag+':completion_link_opens_new_owned_detail',len(sends)==1 and
+                  'fixture_user' in sends[0][1] and not any(e[0]=='edit' for e in r['events']))
+            r=call('detail',callback='orderDetails91',strict=strict)
+            check(tag+':normal_detail_still_edits',any(e[0:2]==['edit',81] for e in r['events']))
+            for callback,actor in [('orderDetails91_open',9002),('orderDetails999_open',1001)]:
+                r=call('detail',callback=callback,actor=actor,strict=strict)
+                check(tag+':completion_link_denied:'+str(actor),r['events']==[
+                    ['alert',catalog_message('legacy_messages.no_order_found'),True]])
+        check('completion_link_read_only',server.write_count==0 and before==sql(
+            "SELECT * FROM orders_list ORDER BY id; SELECT * FROM wallet_entries ORDER BY id; SELECT * FROM pays ORDER BY id"))
         check('original_credential_current',call('original')['result'] is True)
         r=call('link',order=91,rotate=False)
         check('refresh_verified_read_only',r['result']=='shown' and server.write_count==0 and r['events'][0]['url']==USER['subscription_url'])

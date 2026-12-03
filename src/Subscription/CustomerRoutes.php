@@ -159,7 +159,7 @@ if (preg_match('/^userOrderDetails([1-9][0-9]*)_([0-9]+)$/D',(string)$data,$admi
     return;
 }
 
-if(preg_match('/^orderDetails([1-9][0-9]*)(?:_(?<offset>[0-9]+))?$/D', (string)$data, $match)){
+if(preg_match('/^orderDetails([1-9][0-9]*)(?:_(?<offset>[0-9]+)|_(?<open>open))?$/D', (string)$data, $match)){
     if (!\AchBot\Telegram\Conversation\source($update,$searchActor,true)) return;
     $keys = getOrderDetailKeys(
         $from_id,
@@ -171,7 +171,9 @@ if(preg_match('/^orderDetails([1-9][0-9]*)(?:_(?<offset>[0-9]+))?$/D', (string)$
         alert(\achbotMessage('legacy_messages.no_order_found'), true);
         exit;
     } else {
-        \AchBot\Subscription\AccountDetails\showMessage($keys,(int)$message_id);
+        // Completion notices are evidence, not disposable navigation screens.
+        // Open current details separately without editing the original notice.
+        \AchBot\Subscription\AccountDetails\showMessage($keys,empty($match['open'])?(int)$message_id:null);
         exit;
     }
 }

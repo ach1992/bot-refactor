@@ -877,6 +877,16 @@ def main():
                 sql(f'UPDATE service_operations SET next_attempt_at=NOW(6) WHERE id={id}')
             def fund(mode,id):
                 assert php(mode,'fund',id=id)=='funded'
+            def assert_details_button(delivery, order, hosted=False):
+                row=sql(f"SELECT keys_json FROM fixture_telegram WHERE intent_id={delivery}")
+                buttons=json.loads(row)['inline_keyboard']
+                expected=[[{'text':catalog_message('renewal.extensions.view_subscription_details'),
+                            'callback_data':f'orderDetails{order}_open'}]]
+                if hosted:
+                    expected.append([{'text':catalog_message('gateway.gateway_return.perform_payment_effect.text.275b4903d9'),
+                                      'callback_data':'mainMenu'}])
+                assert buttons==expected,(delivery,buttons,expected)
+
             def finance():
                 return tuple(sql(q) for q in ('SELECT userid,wallet FROM users ORDER BY id',
                     'SELECT source_kind,source_ref,delta_toman FROM wallet_entries ORDER BY id',
@@ -1772,6 +1782,7 @@ DELIMITER ;
                 assert php(mode,'deliver',id=delivery)=='acknowledged'
                 assert php(mode,'deliver',id=delivery)=='acknowledged'
                 assert sql(f"SELECT COUNT(*) FROM fixture_telegram WHERE intent_id={delivery}")=='1'
+                assert_details_button(delivery,order)
                 cases.append(mode+'_edit_local_atomic_finality_no_remote_replay')
                 # Another local reference to the same physical account
                 # uses exactly the same anchor and waits without HTTP.
@@ -1796,6 +1807,11 @@ DELIMITER ;
                 step(mode,time_edit,'applied');step(mode,time_edit,'completed')
                 assert len(writes())==n+2 and set(writes()[-1][1])=={'expire'}
                 assert native(order)['data_limit']==quota+1073741824 and finance()==before
+                for edit_id,order_id in [(volume,order),(time_edit,alias)]:
+                    did=int(sql(f"SELECT id FROM payment_delivery_intents WHERE service_operation_id={edit_id}"))
+                    assert php(mode,'deliver',id=did)=='acknowledged'
+                    assert_details_button(did,order_id)
+                cases.append(mode+'_wallet_edit_completion_details_exact_original_order')
                 cases.append(mode+'_alias_fence_and_lost_put_absolute_addons')
                 # Independent Native work before ANY write is not our result.
                 # Even exact equality with the old prepared target cannot prove it.
@@ -1882,6 +1898,7 @@ DELIMITER ;
                 did=int(sql(f"SELECT id FROM payment_delivery_intents WHERE service_operation_id={winner}"))
                 assert php(mode,'deliver',id=did)=='acknowledged'
                 assert sql(f"SELECT COUNT(*) FROM fixture_telegram WHERE intent_id={did} AND user_id={uid} AND caption LIKE '%rn_%'")=='1'
+                assert_details_button(did,owner_order)
                 reports=sql(f"SELECT id,role,pay_row_id FROM payment_followup_intents WHERE service_operation_id={winner} ORDER BY id").splitlines()
                 assert len(reports)==2 and all(x.endswith('\tNULL') for x in reports),reports
                 sql("UPDATE payment_followup_intents SET updated_at=NOW() WHERE state='pending' AND next_attempt_at IS NULL")
@@ -2268,7 +2285,8 @@ DELIMITER ;
                     did=int(sql(f"SELECT id FROM payment_delivery_intents WHERE service_operation_id={eid}"))
                     assert php(mode,'deliver',id=did)=='acknowledged'
                     wire=sql(f"SELECT caption,keys_json,mode FROM fixture_telegram WHERE intent_id={did}").split('	')
-                    assert len(wire)==3 and wire[2]=='NULL' and json.loads(wire[1])['inline_keyboard'][0][0]['callback_data']=='mainMenu',wire
+                    assert len(wire)==3 and wire[2]=='NULL',wire
+                    assert_details_button(did,order,hosted=True)
                     assert sql(f"SELECT COUNT(*) FROM payment_followup_intents WHERE service_operation_id={eid} AND stage='service_delivered'")=='2'
                     assert finance()==before and len(requests)==n
                     cases.append(mode+'_hosted_'+kind.lower()+'_original_report_and_customer_menu')
@@ -2306,6 +2324,7 @@ DELIMITER ;
                 wire=sql(f"SELECT caption,mode FROM fixture_telegram WHERE intent_id={did}")
                 assert '<code>'+sql(f"SELECT remark FROM orders_list WHERE id={order}")+'</code>' in wire and wire.endswith('	HTML'),wire
                 assert finance()==before and len(requests)==n
+                assert_details_button(did,order)
                 cases.append(mode+'_manual_edit_original_named_customer_copy')
                 # Real multi-message BUY, not a fabricated packet. Long
                 # backup aliases force the existing Telegram HTML splitter.
@@ -2529,6 +2548,7 @@ DELIMITER ;
                 assert sql(f"SELECT mode FROM fixture_telegram WHERE intent_id={did}")=='HTML'
                 assert sql(f"SELECT COUNT(*) FROM fixture_followup WHERE intent_id={rid} AND recipient='9002'")=='1'
                 assert finance()==before and len(requests)==n
+                assert_details_button(did,ord_id)
                 cases.append(mode+'_manual_renewal_operator_independent_of_delivery_ack')
                 sql("UPDATE users SET isAdmin=0,is_agent=0,freetrial=NULL WHERE userid=9002; DELETE FROM setting WHERE type='ADMIN_ROLE_9002'")
                 # Actual persisted purchase draft -> Wallet command and manual

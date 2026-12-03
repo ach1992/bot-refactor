@@ -192,6 +192,105 @@ def run_journey(base, actor, scenario, timeout):
     return matched
 
 
+def exercise_transport_faults(base, sql, timeout):
+    """Real webhook/HTTP faults only in the owned loopback simulator.
+
+    An applied edit/answer with a lost response is distinct from a rejected
+    request. Do not infer delivery from the PHP response or replay a write.
+    """
+    path = f"/sim/chat/{CUSTOMER}"
+    identity = {"user_id": CUSTOMER, "chat_id": CUSTOMER,
+                "first_name": "Fixture", "username": f"fixture_{CUSTOMER}"}
+    baseline = sql("SELECT userid,wallet FROM users ORDER BY userid; "
+                   "SELECT COUNT(*) FROM wallet_entries; SELECT COUNT(*) FROM pays; "
+                   "SELECT COUNT(*) FROM orders_list; SELECT COUNT(*) FROM payment_transactions")
+    checks = []
+
+    def wait_for(predicate, label):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            result = predicate()
+            if result and api(base, "getWebhookInfo")["pending_update_count"] == 0:
+                return result
+            time.sleep(.1)
+        raise AssertionError(label)
+
+    def home():
+        before = views(json_call(base, path))
+        sent = json_call(base, "/sim/message", {**identity, "text": "/start"})
+        floor = max([sent["message_id"], *before])
+        return wait_for(lambda: next((v for mid,v in views(json_call(base,path)).items()
+                                     if mid > floor and "🔐 حساب کاربری" in v.labels
+                                     and "🔄 مشاهده اشتراک‌ها" in v.labels), None),
+                        "transport_fresh_home_missing")
+
+    for name, method, fault, applied, alert in (
+        ("edit_disconnect_before_apply", "editMessageText", {"disconnect": True}, False, False),
+        ("edit_disconnect_after_apply", "editMessageText",
+         {"disconnect": True, "after_apply": True}, True, False),
+        ("edit_rate_limit_no_immediate_retry", "editMessageText",
+         {"code": 429, "retry_after": 3}, False, False),
+        ("fallback_answer_disconnect_before_apply", "answerCallbackQuery",
+         {"disconnect": True}, False, False),
+        ("fallback_answer_disconnect_after_apply", "answerCallbackQuery",
+         {"disconnect": True, "after_apply": True}, True, False),
+        ("explicit_alert_disconnect_after_apply", "answerCallbackQuery",
+         {"disconnect": True, "after_apply": True}, True, True),
+    ):
+        original = home()
+        calls = json_call(base, "/sim/outbox").get("calls", [])
+        since = max((c["seq"] for c in calls), default=0)
+        scheduled = json_call(base, "/sim/fault",
+                              {"method": method, **fault, "times": 1})
+        require(scheduled.get("ok") is True, name + ":fault_not_scheduled")
+        click = json_call(base, "/sim/callback", {**identity,
+                          "message_id": original.message_id,
+                          "label": "🔄 مشاهده اشتراک‌ها" if alert else "🔐 حساب کاربری"})
+        cbid = click["callback_query_id"]
+
+        def completed():
+            calls = json_call(base, f"/sim/outbox?since={since}").get("calls", [])
+            answers = [c for c in calls if c["method"] == "answerCallbackQuery"
+                       and c.get("params", {}).get("callback_query_id") == cbid]
+            faults = [c for c in calls if c["method"] == method and c.get("fault")]
+            return (calls, answers, faults) if answers and faults else None
+
+        calls, answers, faults = wait_for(completed, name + ":outcome_missing")
+        require(len(faults) == 1, name + ":fault_count")
+        effected = faults[0]
+        require(len([c for c in calls if c["method"] == method]) == 1,
+                name + ":unexpected_transport_replay")
+        if fault.get("disconnect"):
+            require(effected["status"] == 0 and effected.get("response_sent") is False
+                    and effected.get("applied") is applied, name + ":disconnect_semantics")
+        else:
+            require(effected["status"] == 429 and effected["response"]["parameters"]["retry_after"] == 3,
+                    name + ":rate_limit_semantics")
+        require(len(answers) == 1, name + ":duplicate_callback_answer")
+        transcript = json_call(base, path)
+        actual = views(transcript).get(original.message_id)
+        require(actual is not None, name + ":original_screen_missing")
+        if alert or (method == "editMessageText" and not applied):
+            require(actual == original, name + ":unexpected_edit")
+        else:
+            require("اطلاعات حساب شما" in actual.text, name + ":edit_not_observed")
+        observed = [c for c in transcript.get("callbacks", []) if c.get("id") == cbid]
+        answer_applied = method != "answerCallbackQuery" or applied
+        require(len(observed) == int(answer_applied), name + ":answer_observation")
+        if alert:
+            require("هیچ سفارشی ندارید" in observed[0].get("text", ""), name + ":explicit_alert_lost")
+        require(sql("SELECT userid,wallet FROM users ORDER BY userid; "
+                    "SELECT COUNT(*) FROM wallet_entries; SELECT COUNT(*) FROM pays; "
+                    "SELECT COUNT(*) FROM orders_list; SELECT COUNT(*) FROM payment_transactions")
+                == baseline, name + ":unrelated_financial_state_changed")
+        checks.append("actual_webhook_" + name)
+    # Recovery must be a fresh user action, not an automatic repeat of the
+    # original callback with an unknown acknowledgement.
+    home()
+    checks.append("actual_webhook_fresh_home_after_transport_faults")
+    return checks
+
+
 
 def exercise_attention(base, sql, php_cmd, runtime, env, work, timeout):
     """Seed two admitted originals through the real financial owner, then
@@ -350,7 +449,7 @@ def exercise(args):
                     journeys = {
                         name: run_journey(base, actor, ROOT / "tools/fixtures" /
                                           ("telegram_e2e_" + name + ".json"), args.timeout)
-                        for name, actor in [("customer_home", CUSTOMER), ("admin_draft", OWNER)]
+                        for name, actor in [("customer_home", CUSTOMER), ("wallet_input_recovery", CUSTOMER), ("admin_draft", OWNER)]
                     }
                     draft = sql("SELECT actor,mode,state,JSON_UNQUOTE(JSON_EXTRACT(payload,'$.title')), "
                                 "IF(result_id IS NULL,'not_applied','applied') FROM promotion_admin_drafts;")
@@ -358,6 +457,7 @@ def exercise(args):
                             "draft_database_readback")
                     require(money_and_rules() == baseline, "journey_changed_financial_or_rule_state")
                     checks.append("real_draft_save_resume_and_unchanged_financial_state")
+                    checks.extend(exercise_transport_faults(base,sql,args.timeout))
                     # Real PHP multipart + getFile + download through the same
                     # endpoint. Bytes are a test literal, never private data.
                     sample = work / "fixture.txt"
