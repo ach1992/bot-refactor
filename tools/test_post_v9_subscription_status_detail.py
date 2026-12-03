@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+from html import escape
 import json
 from pathlib import Path
 import subprocess
@@ -46,6 +47,10 @@ def main() -> None:
             "uuid,expire_date,link,amount,status,date)"
             " VALUES(91,1001,'fixture','','7',2,'fixture_user',"
             "'fixture',1900000000,'[]',100,1,'1700000000')")
+        category = "دسته QA & A"
+        plan = "پلن QA <Mixed> " + "الف" * 40
+        sql(f"UPDATE server_categories SET title='{category}' WHERE id=1")
+        sql(f"UPDATE server_plans SET title='{plan}' WHERE id=7")
         original = sql("SELECT * FROM orders_list WHERE id=91")
         expected = {"active": message("legacy_buttons.active"), "disabled": message("legacy_buttons.deactive")}
         for provider in ("pasarguard",):
@@ -100,17 +105,29 @@ def main() -> None:
                 assert result.returncode==0 and not result.stderr,(spec,result.stderr,result.stdout)
                 response=json.loads(result.stdout)
                 rows=json.loads(response['out']['keyboard'])['inline_keyboard']
-                metadata_start=3 if audience=='admin' else 0
+                body=response['out']['msg']
                 labels=['plan_name','buy_date','expire_date','volume_left'] if audience=='admin' else [
                     'plan_name','expire_date','volume_left']
-                for row,label in zip(rows[metadata_start:metadata_start+len(labels)],labels,strict=True):
-                    assert len(row)==2 and row[1]['text']==message('legacy_buttons.'+label),row
-                    assert [button['callback_data'] for button in row]==['wizwizch','wizwizch'],row
+                for label in labels:
+                    assert escape(message('legacy_buttons.'+label)) in body,(spec,label,body)
+                assert escape(category+' '+plan) in body,(spec,body)
+                assert not any(button['callback_data']=='wizwizch' for row in rows for button in row),(spec,rows)
+                if audience=='admin':
+                    assert "1001" in body and "Fixture" in body,(spec,body)
+                else:
+                    assert escape(message('labels.customer_name')) not in body,(spec,body)
+                if remote_status=='active':
+                    assert message('subscription.account_details.remaining_traffic',remaining_gib=1) in body,(spec,body)
+                # A destructive action has a dedicated row, never paired with
+                # a state switch or another routine operation.
+                for row in rows:
+                    if any(button['callback_data'].startswith(('delUserConfig','deleteMyConfig')) for button in row):
+                        assert len(row)==1,(spec,row)
                 consent_rows=[(index,row) for index,row in enumerate(rows) if any(
                     b['callback_data'].lower().startswith(('toggleautorenew','admintoggleautorenew')) for b in row)]
                 if local_status==1 and consent=='on':
                     callback='adminToggleAutoRenew91' if audience=='admin' else 'toggleAutoRenew00091'
-                    assert consent_rows==[(metadata_start+len(labels)+(1 if audience=='admin' else 0),
+                    assert consent_rows==[((1 if audience=='admin' else 0),
                         [{'text':message('subscription.account_details.get_user_order_detail_keys.text.ed76444585'),
                           'callback_data':callback}])],(spec,consent_rows)
                 elif local_status==0 or offer=='off' or remote_status=='unknown':

@@ -140,7 +140,7 @@ if ($searchStep!==null && !isset($update->callback_query) && $text!==achbotMessa
     if ($result['status']!=='found') {
         sendMessage($result['status']==='ambiguous'
             ?achbotMessage('subscription.customer_routes.search_ambiguous')
-            :achbotMessage('legacy_messages.no_order_found'),achbotSubscriptionSearchCancelKeys($searchStep['source']),'HTML');
+            :achbotMessage('subscription.customer_routes.search_missing'),achbotSubscriptionSearchCancelKeys($searchStep['source']),'HTML');
         return;
     }
     if (\AchBot\Telegram\Conversation\transitionEditor($connection,$searchActor,$userInfo)===null) return;

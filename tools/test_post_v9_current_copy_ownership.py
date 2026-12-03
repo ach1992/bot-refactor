@@ -238,7 +238,7 @@ def indirect_legacy_keys(sources: dict[str, str],
           "achbotMessage('legacy_buttons.active')" in status and
           "achbotMessage('legacy_buttons.deactive')" in status and
           detail.count("getOrderStatusText($traffic,$serverType)") == 1 and
-          detail.count("prepareOrderDetail($GLOBALS['connection'],$order,$botState,$provenRemote)") == 2 and
+          detail.count("prepareOrderDetail($GLOBALS['connection'],$order,$botState,$provenRemote,$facts)") == 2 and
           re.search(r"getOrderStatusText\(\s*\$observation.{0,160}?\$match\['type'\]\)",
                     external, re.S) is not None,
           "subscription_status_direct_catalog_binding_changed")

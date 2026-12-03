@@ -123,8 +123,8 @@ return [
         'back_button' => '↪️ بازگشت',
         'renew_connection_link' => '🔗 تغییر لینک اشتراک',
         'update_config_connection' => '🔄 بروزرسانی اشتراک',
-        'increase_config_volume' => '📦 افزایش حجم اشتراک',
-        'increase_config_days' => '📅 افزایش زمان اشتراک',
+        'increase_config_volume' => '📦 افزایش حجم',
+        'increase_config_days' => '📅 افزایش زمان',
         'renew_config' => '♻️ تمدید اشتراک',
         'volume_left' => '📦 حجم باقیمانده:',
         'expire_date' => '📅 تاریخ انقضاء:',
@@ -161,8 +161,8 @@ return [
         'qr_config' => '🔳 کیوآرکد کانفیگ',
         'qr_sub' => '🔳 کیوآرکد لینک اشتراک',
         'start_bot' => '🛍 خرید اشتراک',
-        'enable_config' => '✅ فعال سازی اشتراک',
-        'disable_config' => '⛔️ غیرفعال سازی اشتراک',
+        'enable_config' => '✅ فعال‌سازی',
+        'disable_config' => '⛔️ غیرفعال‌سازی',
     ],
 
     // ── شروع، حساب و تنظیمات ربات ──
@@ -377,6 +377,7 @@ return [
         // config_refresh.message
         'config_refresh.message.1d7cb7b50c' => '🔎 کانفیگی برای نمایش انتخاب نشده است؛ لینک اشتراک را در اطلاعات اشتراک بررسی کنید.',
         // customer_routes.cancel_search_keyboard
+        'customer_routes.search_missing' => 'اشتراک موردنظر یافت نشد. نام اشتراک را بررسی و دوباره وارد کنید.',
         'customer_routes.search_ambiguous' => '⚠️ چند اشتراک با این نام پیدا شد. لطفاً نام کاربری دقیق اشتراک را وارد کنید یا اشتراک را از فهرست انتخاب کنید.',
         'customer_routes.cancel_search_keyboard.button.0b8da1e098' => '◀',
         'customer_routes.cancel_search_keyboard.button.0d56714222' => '➡',
