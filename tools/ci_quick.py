@@ -54,6 +54,7 @@ NATIVE_TESTS = (
     ("current_payment_readiness", "test_post_v9_payment_readiness.py"),
     ("current_audience_promotions", "test_current_audience_promotions.py"),
     ("current_support", "test_current_support.py"),
+    ("current_channel_exemption", "test_current_channel_exemption.py"),
     ("current_subscription_actions", "test_current_subscription_actions.py"),
     ("native_import_name_reuse", "test_post_v9_import_name_reuse.py"),
     ("native_import_alias_duplicate", "test_post_v9_import_alias_duplicate.py"),
@@ -115,6 +116,16 @@ OTHER_TESTS = (
 # Replaced execution families must be covered by affirmative named cases,
 # not merely removed from the roster. See docs/CI-VALIDATION.md.
 SERVICE_REQUIRED_CASES = {
+    'matrix': tuple(f'matrix_{method}_{route}'
+        for method in ('wallet','bank_transfer','gift_card','manual_usdt-bep20',
+            'manual_usdt-erc20','manual_usdt-trc20','manual_trx-tron',
+            'nextpay','zarinpal','nowpayments')
+        for route in ('standard','renew','day','volume')),
+    'matrix-buy-variants': tuple(f'matrix_{method}_{route}'
+        for method in ('wallet','bank_transfer','gift_card','manual_usdt-bep20',
+            'manual_usdt-erc20','manual_usdt-trc20','manual_trx-tron',
+            'nextpay','zarinpal','nowpayments')
+        for route in ('custom','agent-single','agent-bulk')),
     'core': (
         'discount_subject_supersession_releases_original_hold',
         'missing_current_report_attempt_no_legacy_fallback',
@@ -319,6 +330,7 @@ REQUIRED_CURRENT_CASES = {
         "write_failure_and_ambiguous_existing_setting_not_success","banner_text_photo_and_stale_cancel_ownership",
         "old_cancel_home_and_panel_preserve_reentered_editors",
         "fresh_navigation_and_cleanup_failure_are_independent",
+        "verified_home_replaces_owned_transient_after_editor_cleanup",
         "idle_reset_and_malformed_editor_escape","demoted_actor_can_leave_but_cannot_save",
         "replacement_editor_starts_share_opening_generation",
         "actual_ordinary_starts_require_admission_before_prompt",
@@ -425,6 +437,10 @@ REQUIRED_CURRENT_CASES = {
 
 # These suites expose single-scenario evidence rather than strict/off pairs.
 REQUIRED_SCENARIOS = {
+    "current_channel_exemption": (
+        "owner_operator_navigation","operator_add_remove_idempotent",
+        "manager_revocation_before_write","support_customer_denied",
+    ),
     "webhook_config": (
         "alpha_own_file_secret_global_config_pass",
         "beta_own_file_secret_global_config_pass",
@@ -607,7 +623,7 @@ REQUIRED_SCENARIOS = {
         "broadcast_marketing_consent_exact_actor_cas_purpose_and_dispatch_recheck",
         "broadcast_marketing_default_on_scoped_restore_provenance_and_fresh_optout",
         "broadcast_service_notice_independent_of_marketing_preference",
-        "broadcast_marketing_text_includes_optout_control",
+        "broadcast_marketing_text_default_purchase_without_optout_control",
         "broadcast_confirmation_authority_revoked_before_dispatch",
         "killed_after_outbound_before_ack_never_replays_recipient",
         "actual_html_text_and_raw_history_unchanged",
@@ -926,6 +942,10 @@ def validate_proof(name: str, raw: str) -> dict:
                 for mode in modes:
                     if mode+"_"+case not in reported:
                         raise ValueError(f"{name}: missing {mode}_{case}")
+            if section in {"matrix", "matrix-buy-variants"}:
+                expected={mode+"_"+case for mode in modes for case in SERVICE_REQUIRED_CASES[section]}
+                if set(reported)!=expected or len(reported)!=len(expected):
+                    raise ValueError(f"{name}: unexpected or duplicate matrix evidence")
         return {"cases": len(reported), "case_names": reported}
     if name in ci_impact.DELETE_VARIANTS:
         section = ci_impact.DELETE_VARIANTS[name]
@@ -966,7 +986,7 @@ def validate_proof(name: str, raw: str) -> dict:
             or proof.get("private_module_guard") is not True
             or proof.get("loopback_only") is not True):
         raise ValueError(f"{name}: incomplete direct-access denial evidence")
-    if name == "wallet_first_fresh_schema" and "promotion_populated_migration_dump_restore_exact" not in proof.get("checks", []):
+    if name == "wallet_first_fresh_schema" and not {"promotion_populated_migration_dump_restore_exact","broadcast_fidelity_populated_qa_upgrade_preserves_original_evidence"} <= set(proof.get("checks", [])):
         raise ValueError("Missing populated migration restore proof")
     if name == "wallet_first_fresh_schema" and "promotion_additive_upgrade_preserves_original_broadcast_and_coupon_evidence" not in proof.get("checks", []):
         raise ValueError(f"{name}: missing promotion additive upgrade rehearsal")

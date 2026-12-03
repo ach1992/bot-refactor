@@ -114,15 +114,18 @@ function achbotMainMenuForContext($connection,$userInfo,$from_id,$admin,$botStat
             }
         }
     }
-    array_push($mainKeys, $temp);
+    if ($temp) $mainKeys[]=$temp;
 
+    if ($isAdminMenu && $helpChannelUrl!=='') {
+        // Staff previously had direct access to the configured help channel.
+        // Keep that access through the same education section as customers.
+        $mainKeys[]=[['text'=>achbotMessage('legacy_buttons.application_links'),'callback_data'=>'reciveApplications']];
+    }
     if ($isAdminMenu) {
         array_push($mainKeys, [['text' => \achbotMessage('admin_settings.config.get_main_keys.button.d9c51cced4'), 'callback_data' => "managePanel"]]);
     }
 
-    if ($helpChannelUrl!=='') $mainKeys[]=[['text'=>achbotMessage('instance_content.help_button'),'url'=>$helpChannelUrl]];
-
-    return json_encode(['inline_keyboard' => $mainKeys]);
+    return json_encode(['inline_keyboard' => array_values(array_filter($mainKeys))],JSON_THROW_ON_ERROR);
 }
 
 /** For a deferred operator notice use the actual original approver, never

@@ -12,6 +12,9 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import hashlib
+import hmac
+import shutil
+from urllib.parse import parse_qs
 from pathlib import Path
 import subprocess
 import threading
@@ -323,6 +326,15 @@ try {
         require $argv[1].'/src/Plans/Intervals.php';
         exit;
     }
+    elseif ($x['op']==='matrix_hosted_ipn') {
+        require_once $argv[1].'/src/Finance/HostedReceipt.php';
+        $r=achbotHostedReceiptIngestIpn($db,$x['raw'],$x['sig']);
+    }
+    elseif ($x['op']==='matrix_projection') {
+        require_once $argv[1].'/src/Finance/PaymentMessages.php';
+        [$p,$a]=achbotPayUxProjectionSource($db,(int)$x['pay']);
+        $r=achbotPayUxProjection($db,$p,$a,'status');
+    }
     elseif ($x['op']==='checkout_hosted_issue' || $x['op']==='checkout_hosted_verify') {
         require_once $argv[1].'/src/Finance/HostedReceipt.php';
         // No merchant network; use the documented SOAP response contract.
@@ -343,13 +355,15 @@ try {
             }
             public function PaymentVerification($args) {
                 $this->record('verify',$args);
+                if ($GLOBALS['x']['fixture_unavailable']??false) throw new RuntimeException('fixture_soap_unavailable');
                 return (object)['Status'=>100,'RefID'=>123];
             }
         }
         $uid=(int)$x['actor'];$pid=(int)$x['pay'];
+        $method=$x['method']??'zarinpal';
         $r=$x['op']==='checkout_hosted_issue'?
-            achbotHostedReceiptIssue($db,$pid,$uid,'zarinpal',null,[],[],'https://bot.fixture.invalid/','Fixture',[],null):
-            achbotHostedReceiptVerify($db,$pid,$uid,'zarinpal','fixture-addon-'.$pid);
+            achbotHostedReceiptIssue($db,$pid,$uid,$method,null,[],[],'https://bot.fixture.invalid/','Fixture',[],$method==='nowpayments'?'fixture-ipn':null):
+            achbotHostedReceiptVerify($db,$pid,$uid,$method,$x['reference']??('fixture-addon-'.$pid));
     }
     elseif ($x['op']==='telegram_addon_quote') {
         $from_id=(int)$x['actor'];$chat_id=$from_id;$callbackId='fixture-addon';$message_id=721;
@@ -441,11 +455,12 @@ try {
         require_once $argv[1].'/src/Finance/ManualReceipt.php';
         $GLOBALS['botState']['cartToCartState']='on';
         $pay=achbotProviderRow($db,'SELECT * FROM pays WHERE id=?','i',[$x['pay']]);
-        $r=achbotManualClaim($db,$pay,'bank_transfer',(int)($x['actor']??1001));
+        $method=$x['method']??'bank_transfer';$uid=(int)($x['actor']??1001);
+        $r=achbotManualClaim($db,$pay,$method,$uid,$x['network']??null);
         if ($r && ($x['submit']??false)) {
             require_once $argv[1].'/src/Finance/ReceiptNotices.php';
             $pay=achbotProviderRow($db,'SELECT * FROM pays WHERE id=?','i',[(int)$pay['id']]);
-            if (!achbotManualAdmitReceipt($db,$pay,'bank_transfer',1001,'fixture-photo','fixture receipt',inlineKeyboard([])))
+            if (!achbotManualAdmitReceipt($db,$pay,$method,$uid,'fixture-photo','fixture receipt',inlineKeyboard([])))
                 throw new RuntimeException('fixture_manual_admission');
             $notice=achbotProviderRow($db,"SELECT id FROM payment_followup_intents WHERE pay_row_id=? AND stage='receipt_admitted' AND recipient='9001'",'i',[(int)$pay['id']]);
             if (achbotFollowupDispatchOne($db,(int)$notice['id'])!=='acknowledged')
@@ -582,8 +597,9 @@ def main():
     ap.add_argument('--run-disposable',required=True,action='store_true')
     ap.add_argument('--report',type=Path)
     focus=ap.add_mutually_exclusive_group()
-    sections=('core','commerce','names','bulk','payment-actions','delivery-identity','reports')
-    focus.add_argument('--section',choices=('all',*sections,'plan-recovery','referral','resolution'),default='all')
+    sections=('core','commerce','names','bulk','payment-actions','delivery-identity','reports','matrix','matrix-buy-variants')
+    focus.add_argument('--section',choices=('all',*sections,'plan-recovery','referral','resolution'),default='all',
+        help='all runs the original combined suites; matrix sections require their own disposable database')
     # Keep the established focused developer entrypoints as aliases.
     for flag,section in (
         ('plan-recovery','plan-recovery'),('resolution','resolution'),
@@ -594,7 +610,7 @@ def main():
         focus.add_argument('--'+flag+'-only',dest='section',action='store_const',const=section)
     ap.add_argument('--mysqli-mode',choices=('both','strict','off'),default='both')
     args=ap.parse_args()
-    active=set(sections) if args.section=='all' else {args.section}
+    active=set(sections)-{'matrix','matrix-buy-variants'} if args.section=='all' else {args.section}
     modes=('strict','off') if args.mysqli_mode=='both' else (args.mysqli_mode,)
     if args.section=='bulk' and 'strict' not in modes:
         ap.error('The large report scenario uses strict MySQLi mode')
@@ -622,6 +638,7 @@ def main():
         assert sql('SELECT @@character_set_client,@@character_set_connection,@@character_set_results')=='utf8mb4\tutf8mb4\tutf8mb4'
         lock=threading.Lock()
         users={};requests=[];faults=[];errors=[]
+        merchant_responses={};merchant_calls=[]
         entered=threading.Event();release=threading.Event()
         next_native_id=0
         def make_user(body,note=None):
@@ -644,7 +661,21 @@ def main():
                 self.send_response(status);self.send_header('Content-Type','text/plain')
                 self.send_header('Content-Length',str(len(data)));self.end_headers()
                 self.wfile.write(data)
+            def matrix_merchant(self):
+                try:
+                    wire=self.rfile.read(int(self.headers.get('Content-Length',0)))
+                    if self.path.startswith('/matrix/next/'):
+                        body={k:v[0] for k,v in parse_qs(wire.decode()).items()}
+                    else:body=json.loads(wire) if wire else {}
+                    with lock:
+                        merchant_calls.append((self.command,self.path,body,self.headers.get('X-Api-Key')))
+                        status,payload=merchant_responses[self.path]
+                    sql('SET innodb_lock_wait_timeout=2; UPDATE pays SET updated_at=NOW()')
+                    return self.reply(status,payload)
+                except Exception as e:
+                    errors.append(repr(e));return self.reply(500,{})
             def do_GET(self):
+                if self.path.startswith('/matrix/'):return self.matrix_merchant()
                 try:
                     with lock:
                         public=imports.public_info(self.path,users.values())
@@ -751,6 +782,7 @@ def main():
             def do_PUT(self):
                 self.do_edit()
             def do_POST(self):
+                if self.path.startswith('/matrix/'):return self.matrix_merchant()
                 if self.path.endswith('/reset'):return self.do_edit()
                 try:
                     assert self.path=='/api/user' and self.headers['X-Api-Key']=='fixture'
@@ -777,6 +809,24 @@ def main():
         thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
         base='http://127.0.0.1:'+str(server.server_port)
         try:
+            source=ROOT
+            if active & {'matrix','matrix-buy-variants'}:
+                source=work/'matrix-source'; source.mkdir()
+                for directory in ('src','messages','phpqrcode','third_party'):
+                    shutil.copytree(ROOT/directory,source/directory)
+                for file,replacements in {
+                    'src/Finance/HostedMethods.php':{
+                        'https://nextpay.org/nx/gateway/token':base+'/matrix/next/issue',
+                        'https://nextpay.org/nx/gateway/verify':base+'/matrix/next/verify',
+                        'https://api.nowpayments.io/v1/invoice':base+'/matrix/np/issue'},
+                    'src/Finance/GatewayClient.php':{
+                        'https://api.nowpayments.io/v1/payment/':base+'/matrix/np/payment/'},
+                }.items():
+                    pp=source/file;ss=pp.read_text()
+                    for before,after in replacements.items():
+                        assert ss.count(before)==1,(file,before)
+                        ss=ss.replace(before,after)
+                    pp.write_text(ss)
             sql("""INSERT INTO pays(hash_id,user_id,type,price,request_date,state)
                 VALUES ('legacy-delivery-fixture',1001,'INCREASE_WALLET',100,1700000000,'paid');
                 INSERT INTO payment_attempts(pay_row_id,provider,order_hash,quote_amount,quote_currency,local_amount_toman,stage)
@@ -832,7 +882,7 @@ def main():
             def php(mysqli_mode,op,*,return_diagnostics=False,**kw):
                 p=subprocess.run(['php','-n','-d','extension=mysqlnd','-d','extension=mysqli','-d','extension=curl','-d','extension=gd','-d','extension=mbstring','-d','extension=ctype',
                     '-d','allow_url_fopen=0','-d','disable_functions=exec,shell_exec,system,passthru,popen,proc_open,mail',
-                    str(driver),str(ROOT),str(work/'mysql.sock'),DB,mysqli_mode,json.dumps(dict(op=op,**kw))],
+                    str(driver),str(source),str(work/'mysql.sock'),DB,mysqli_mode,json.dumps(dict(op=op,**kw))],
                     env=env,text=True,encoding="utf-8",capture_output=True,timeout=25)
                 if kw.get('crash_after_part'):
                     assert p.returncode==29 and not p.stdout,(p.returncode,p.stdout,p.stderr)
@@ -2934,6 +2984,201 @@ DELIMITER ;
                 agent_referral_cases(mode)
 
                 assert not faults and not errors,(faults,errors)
+            if active & {'matrix','matrix-buy-variants'}:
+                # One real source checkout, original external proof and Native
+                # recovery per route/method/SQL mode. Merchant and Native
+                # endpoints are owned loopback; no real payments or remote peers.
+                from datetime import datetime
+                def epoch(v):
+                    return int(datetime.fromisoformat(v.replace('Z','+00:00')).timestamp()) if isinstance(v,str) else int(v)
+                def nrows(q):return int(sql(q))
+                flags=dict(sellState='on',walletState='on',cartToCartState='on',
+                    giftCardState='on',manualUsdtState='on',nextpay='on',zarinpal='on',
+                    nowPaymentOther='on',nowPaymentWallet='on',renewAutoState='on',renewAccountState='on',
+                    increaseTimeState='on',increaseVolumeState='on',agencyState='on',
+                    plandelkhahState='on',gbPrice=10,dayPrice=20)
+                keys=dict(bankAccount='fixture-bank',holderName='fixture-holder',
+                    giftCardUrl='https://fixture.invalid/gift',
+                    manualUsdtWalletBEP20='0x'+'a'*40,manualUsdtWalletERC20='0x'+'b'*40,
+                    manualUsdtWalletTRC20='TNPeeaaFB7K9cmo4uQpcU32zGK8G1NYqeL',
+                    manualTrxWallet='TNPeeaaFB7K9cmo4uQpcU32zGK8G1NYqeL',
+                    manualUsdtRateToman='100',manualTrxRateToman='100',
+                    nextpay='fixture-next',zarinpal='fixture-zarin',nowpayment='fixture-np')
+                sql("UPDATE setting SET value='"+json.dumps(flags)+"' WHERE type='BOT_STATES'")
+                sql("UPDATE setting SET value='"+json.dumps(keys)+"' WHERE type='PAYMENT_KEYS'")
+                sql("INSERT INTO increase_day(volume,price) VALUES (7,100); INSERT INTO increase_plan(volume,price) VALUES (5,100)")
+                dayoffer=nrows("SELECT id FROM increase_day WHERE volume=7 AND server_id IS NULL")
+                voloffer=nrows("SELECT id FROM increase_plan WHERE volume=5 AND server_id IS NULL")
+                routes=['standard','custom','renew','day','volume']
+                cconfig=json.dumps(dict(routes=routes,stack=True,volume={'kind':'fixed','value':3},days={'kind':'fixed','value':2}))
+                kconfig=json.dumps(dict(routes=routes,stack=True,volume={'kind':'fixed','value':1},days={'kind':'fixed','value':1}))
+                sql("INSERT INTO discounts(hash_id,rule_mode,title,rule_config,type,amount,expire_date,expire_count,can_use) VALUES "
+                    f"('matrix-campaign','campaign','Matrix campaign','{cconfig}','percent',20,0,-1,-1),"
+                    f"('matrix-coupon','coupon','Matrix coupon','{kconfig}','amount',10,0,-1,-1)")
+                ruleids=sql("SELECT id FROM discounts WHERE hash_id IN ('matrix-campaign','matrix-coupon') ORDER BY id").splitlines()
+                assert len(ruleids)==2
+                midlist=[('wallet',None),('bank_transfer',None),('gift_card',None),
+                    ('manual_usdt','BEP20'),('manual_usdt','ERC20'),('manual_usdt','TRC20'),
+                    ('manual_trx','TRON'),('nextpay',None),('zarinpal',None),('nowpayments',None)]
+                external={'nextpay','zarinpal','nowpayments'}
+                manual={'bank_transfer','gift_card','manual_usdt','manual_trx'}
+                def balance():return nrows("SELECT wallet FROM users WHERE userid=1001")
+                def ledger():return nrows("SELECT COUNT(*) FROM wallet_entries")
+                def counts(pid,op):
+                    return (nrows(f"SELECT COUNT(*) FROM wallet_entries WHERE source_kind='service_debit' AND source_ref='{op}'"),
+                        nrows(f"SELECT COUNT(*) FROM wallet_entries WHERE source_kind='payment_credit' AND source_ref='{pid}'"))
+                def redemption(op):
+                    return sql(f"SELECT GROUP_CONCAT(state ORDER BY discount_id) FROM discount_redemptions WHERE service_operation_id={op}")
+                def pause(on):
+                    sql("UPDATE discounts SET is_active="+str(int(on))+" WHERE id IN ("+','.join(ruleids)+")")
+                def display(pid):
+                    return php(mode,'matrix_projection',pay=pid)
+                for mode in modes:
+                    for method,network in midlist:
+                        name=method+('-'+network.lower() if network else '')
+                        order=None
+                        selected=('standard','renew','day','volume') if 'matrix' in active else ('custom','agent-single','agent-bulk')
+                        for route in selected:
+                            pause(True)
+                            agency=route.startswith('agent-')
+                            quantity=3 if route=='agent-bulk' else 1
+                            initial=(100*quantity*9//10) if agency else 100
+                            campaign_price=initial-initial*20//100
+                            final_price=campaign_price-10
+                            buy=route in ('standard','custom','agent-single','agent-bulk')
+                            sql("UPDATE users SET is_agent="+str(int(agency))+",discount_percent='"+json.dumps(dict(normal=10))+"',step='none' WHERE userid=1001")
+                            h=f'matrix-{mode}-{name}-{route}'
+                            if buy:
+                                kwargs={}
+                                if route=='custom':kwargs=dict(days=4,volume=2,description=h.replace('_','-'))
+                                elif agency:kwargs=dict(agent_bought=1,quantity=quantity)
+                                pid=php(mode,'checkout_insert',hash=h,type='BUY_SUB',price=initial,**kwargs)
+                                assert pid>0,(mode,name,route)
+                            else:
+                                cb={'renew':f'renewAccount{order}','day':f'selectPlanDayIncrease{order}_{dayoffer}',
+                                    'volume':f'increaseVolumePlan{order}_{voloffer}'}[route]
+                                rr=php(mode,'telegram_addon_quote',actor=1001,callback=cb)
+                                assert rr['messages'],(mode,name,route,rr)
+                                pid=nrows("SELECT MAX(id) FROM pays WHERE user_id=1001")
+                            assert sql(f"SELECT price FROM pays WHERE id={pid}")==str(campaign_price),(mode,name,route,pid)
+                            b=balance();l=ledger();nw=len(writes());np=posts()
+                            rr=php(mode,'checkout_discount',pay=pid,code='matrix-coupon',actor=1001)
+                            assert rr['success'] and rr['price']==final_price,(mode,name,route,rr)
+                            h=sql(f"SELECT hash_id FROM pays WHERE id={pid}")
+                            assert (balance(),ledger(),len(writes()),posts())==(b,l,nw,np)
+                            if route=='renew':
+                                native(order)['used_traffic']=456
+                                native(order)['expire']=int(time.time())+86400
+                            oldid=native(order)['id'] if order is not None else None
+                            oldquota=native(order)['data_limit'] if order is not None else 0
+                            oldexpiry=epoch(native(order)['expire']) if order is not None else 0
+                            if method=='wallet':
+                                f=php(mode,'checkout_wallet',hash=h,actor=1001)
+                                assert f['status']=='funded',f
+                                op=f['operation'];pause(False)
+                                assert php(mode,'checkout_wallet',hash=h,actor=1001)['status']=='already_funded'
+                            elif method in manual:
+                                assert php(mode,'checkout_manual',pay=pid,actor=1001,method=method,network=network,submit=True),(mode,name,route,last_diagnostics)
+                                op=nrows(f"SELECT checkout_operation_id FROM pays WHERE id={pid}")
+                                assert redemption(op)=='held,held',(mode,name,route,redemption(op))
+                                assert balance()==b and ledger()==l
+                                pause(False)
+                                f=php(mode,'checkout_approve',hash=h)
+                                assert f['funding']=='funded' and f['operation']==op,f
+                                assert php(mode,'checkout_approve',hash=h)['credit']['replayed']
+                            else:
+                                ref=f'mx-{pid}';child=ref+'-child'
+                                if method=='nextpay':merchant_responses['/matrix/next/issue']=(200,dict(code=-1,trans_id=ref))
+                                elif method=='nowpayments':merchant_responses['/matrix/np/issue']=(200,dict(id=ref,invoice_url='https://nowpayments.io/payment/'+ref))
+                                else:ref=f'fixture-addon-{pid}'
+                                f=php(mode,'checkout_hosted_issue',pay=pid,actor=1001,method=method)
+                                assert f['status']=='issued',(mode,name,route,f)
+                                op=nrows(f"SELECT checkout_operation_id FROM pays WHERE id={pid}")
+                                assert redemption(op)=='held,held' and balance()==b and ledger()==l
+                                pause(False)
+                                if method=='nextpay':
+                                    merchant_responses['/matrix/next/verify']=(503,dict(code=0))
+                                elif method=='nowpayments':
+                                    payload=dict(payment_id=child,invoice_id=ref,order_id=h,price_amount=f'{final_price/100:.2f}',price_currency='usd',payment_status='finished')
+                                    raw=json.dumps(payload,separators=(',',':'),sort_keys=True)
+                                    assert php(mode,'matrix_hosted_ipn',raw=raw,sig=hmac.new(b'fixture-ipn',raw.encode(),hashlib.sha512).hexdigest())==200
+                                    merchant_responses['/matrix/np/payment/'+child]=(503,payload);ref=child
+                                unavailable=php(mode,'checkout_hosted_verify',pay=pid,actor=1001,method=method,reference=ref,fixture_unavailable=True)
+                                assert unavailable['status']=='unavailable' and balance()==b and ledger()==l,(mode,name,route,unavailable)
+                                assert redemption(op)=='held,held'
+                                if method=='nextpay':merchant_responses['/matrix/next/verify']=(200,dict(code=0))
+                                elif method=='nowpayments':merchant_responses['/matrix/np/payment/'+child]=(200,payload)
+                                f=php(mode,'checkout_hosted_verify',pay=pid,actor=1001,method=method,reference=ref)
+                                assert f['funding']=='funded',f
+                                assert php(mode,'checkout_hosted_verify',pay=pid,actor=1001,method=method,reference=ref)['credit']['replayed']
+                            assert counts(pid,op)==(1,0 if method=='wallet' else 1),(mode,name,route,counts(pid,op))
+                            assert balance()==b-(final_price if method=='wallet' else 0)
+                            assert redemption(op)=='consumed,consumed'
+                            assert len(writes())==nw and posts()==np
+                            q=json.loads(sql(f"SELECT quote_payload FROM service_operations WHERE id={op}"))['request']
+                            expected={'standard':(6,33),'custom':(6,7),'agent-single':(6,33),'agent-bulk':(6,33),'renew':(6,33),'day':(4,10),'volume':(9,3)}[route]
+                            assert (q['price'],q['volume'],q['days'])==(final_price,*expected),(mode,name,route,q)
+                            assert not sql(f"SELECT id FROM payment_delivery_intents WHERE service_operation_id={op}")
+                            pending=display(pid)
+                            assert catalog_message('payment.payment_lifecycle.progress_pending') in pending[0],(mode,name,route,pending)
+                            if buy:
+                                faults.append('get_unavailable')
+                                step(mode,op,'pending','pg_vendor_unavailable')
+                                assert posts()==np
+                                retry(op);faults.append('lost_response')
+                                step(mode,op,'pending','pg_vendor_unavailable')
+                                assert posts()==np+1
+                                retry(op);step(mode,op,'applied')
+                                step(mode,op,'completed' if quantity==1 else 'progressed')
+                                for ordinal in range(1,quantity):
+                                    if ordinal==1:
+                                        faults.append('lost_response')
+                                        step(mode,op,'pending','pg_vendor_unavailable')
+                                        retry(op)
+                                    step(mode,op,'applied')
+                                    step(mode,op,'completed' if ordinal==quantity-1 else 'progressed')
+                                assert posts()==np+quantity
+                                ids=list(map(int,sql(f"SELECT order_id FROM service_effects WHERE source_kind='service_operation' AND source_ref='{op}' ORDER BY ordinal").splitlines()))
+                                assert len(ids)==quantity and len(set(ids))==quantity
+                                assert len({native(i)['id'] for i in ids})==quantity
+                                assert all(native(i)['data_limit']==expected[0]*1073741824 for i in ids)
+                                assert all(abs(epoch(native(i)['expire'])-int(time.time())-expected[1]*86400)<180 for i in ids)
+                                assert nrows(f"SELECT SUM(o.amount) FROM orders_list o JOIN service_effects e ON e.order_id=o.id WHERE e.source_kind='service_operation' AND e.source_ref='{op}'")==final_price
+                                order=ids[0]
+                            else:
+                                step(mode,op,'progressed')
+                                if route=='renew':step(mode,op,'progressed')
+                                faults.append('modify_lost')
+                                step(mode,op,'pending','pg_vendor_unavailable')
+                                retry(op);step(mode,op,'applied');step(mode,op,'completed')
+                                assert native(order)['id']==oldid
+                                assert [v[0] for v in writes()[nw:]]==(['RESET','PUT'] if route=='renew' else ['PUT']),(mode,name,route,writes()[nw:])
+                                if route=='renew':
+                                    assert native(order)['data_limit']==6*1073741824 and native(order)['used_traffic']==0
+                                    assert abs(epoch(native(order)['expire'])-int(time.time())-33*86400)<180
+                                else:
+                                    assert native(order)['data_limit']==oldquota+expected[0]*1073741824
+                                    assert epoch(native(order)['expire'])==oldexpiry+expected[1]*86400
+                            assert sql(f"SELECT stage FROM service_operations WHERE id={op}")=='completed'
+                            assert counts(pid,op)==(1,0 if method=='wallet' else 1)
+                            assert balance()==b-(final_price if method=='wallet' else 0)
+                            undelivered=display(pid)
+                            assert catalog_message('payment.payment_lifecycle.progress_delivery_unconfirmed') in undelivered[0],(mode,name,route,undelivered)
+                            deliveries=list(map(int,sql(f"SELECT id FROM payment_delivery_intents WHERE service_operation_id={op} ORDER BY ordinal").splitlines()))
+                            assert len(deliveries)==quantity
+                            for d in deliveries:
+                                assert php(mode,'deliver',id=d)=='acknowledged',(mode,name,route)
+                                sent=nrows(f"SELECT COUNT(*) FROM fixture_telegram WHERE intent_id={d}")
+                                assert php(mode,'deliver',id=d)=='acknowledged'
+                                assert nrows(f"SELECT COUNT(*) FROM fixture_telegram WHERE intent_id={d}")==sent
+                            if not buy:
+                                markup=json.loads(sql(f"SELECT keys_json FROM fixture_telegram WHERE intent_id={d}"))
+                                assert sum(b.get('callback_data')==f'orderDetails{order}_open' for row in markup['inline_keyboard'] for b in row)==1,(mode,name,route,markup)
+                            assert not faults and not errors,(faults,errors)
+                            complete=display(pid)
+                            assert catalog_message('payment.payment_lifecycle.progress_completed') in complete[0],(mode,name,route,complete)
+                            cases.append(f'{mode}_matrix_{name}_{route}')
+                            print('PASS',cases[-1],flush=True)
             if 'commerce' in active:
                 # Original zero-price commercial checkout, through actual
                 # reservation, Native execution, order, delivery and reports.

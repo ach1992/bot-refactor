@@ -34,6 +34,7 @@
   "current_payment_readiness": 11,
   "current_audience_promotions": 4,
   "current_support": 14,
+  "current_channel_exemption": 4,
   "current_subscription_actions": 15,
   "native_import_name_reuse": 2,
   "native_import_alias_duplicate": 9,
@@ -79,5 +80,7 @@
   "telegram_html_plan_prompts": 1,
   "bootstrap_privacy": 1,
   "webhook_config": 1,
-  "backup_http_privacy": 1
+  "backup_http_privacy": 1,
+  "service_execution_matrix": 234,
+  "service_execution_matrix_buy_variants": 195
 }

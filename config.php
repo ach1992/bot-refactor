@@ -1014,7 +1014,7 @@ function getGateWaysKeys(){
     }
     $destinationRows=[];
     foreach (['cooperationUrl','helpChannel','lockChannelJoinUrl'] as $field) {
-        $set=\AchBot\Presentation\Text\destinationUrl($botState[$field]??'')!=='';
+        $set=\AchBot\Presentation\Text\configuredDestination($botState,$field,$field==='cooperationUrl')!=='';
         $destinationRows[]=[
             ['text'=>\achbotMessage($set?'payment_settings.payment_key_admin.payment_key_admin_merchant_label.text.ad271ae97c':
                 'payment_settings.payment_key_admin.payment_key_admin_merchant_label.text.9fec3d676e'),'callback_data'=>'ic|e|'.$field],

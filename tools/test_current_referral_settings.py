@@ -132,6 +132,10 @@ $update=$data!==''?(object)['update_id'=>$spec['update'],'callback_query'=>(obje
     'message'=>(object)['chat'=>$chat,'message_id'=>$mid,'from'=>(object)['is_bot'=>true],'text'=>$text]]]:
     (object)['update_id'=>$spec['update'],'message'=>(object)['from'=>$sender,'chat'=>$chat,'message_id'=>$mid,'date'=>$spec['date']??time()]];
 if ($data==='' && $text!==null) $update->message->text=$text;
+if ($data==='navHome' && ($spec['verified_home']??false)) {
+    $update->callback_query->message->from->id=999999;
+    $update->callback_query->message->reply_markup=(object)['inline_keyboard'=>[[(object)['callback_data'=>'navHome']]]];
+}
 if (isset($spec['photo'])) {$update->message->photo=[(object)['file_id'=>$spec['photo']]];$update->message->caption=$spec['caption']??'';}
 if (isset($spec['entities'])) $update->message->entities=json_decode(json_encode($spec['entities']));
 $message_id=$mid;$chat_id=$from_id;$customerShortcut=null;$status=false;$result=null;
@@ -176,6 +180,7 @@ register_shutdown_function(static function() use ($connection,&$status,&$result,
         'number_text'=>achbotMessage('legacy_messages.send_only_number'),
         'canceled_text'=>achbotMessage('legacy_messages.operation_canceled'),
         'home_text'=>achbotCurrentMessage('start_message'),
+        'return_text'=>achbotCurrentMessage('reached_main_menu'),
         'user_report_prompt'=>achbotMessage('bot.bot.user_reports.message.b1c793c917'),
         'cancel_keys'=>$GLOBALS['cancelKey']]+$channelReport,JSON_THROW_ON_ERROR);
 });
@@ -546,9 +551,17 @@ def main():
                         # A failed removal must not suppress the next menu.
                         assert r['events']==[
                             {'kind':'send','body':r['canceled_text'],'keys':'{"remove_keyboard":true}','to':9001,'mode':'HTML'},
-                            {'kind':'send','body':r['home_text'],'keys':'{"inline_keyboard":[]}','to':9001,'mode':'HTML'}
+                            {'kind':'send','body':r['return_text'] if nav.get('callback') in ('navHome','mainMenu') else r['home_text'],'keys':'{"inline_keyboard":[]}','to':9001,'mode':'HTML'}
                         ],(nav,cleanup_fail,r)
+            for cleanup_fail in (False,True):
+                g=start(mode)
+                r=run(mode,callback='navHome',verified_home=True,mid=int(g[0].rsplit('_',1)[1]),cleanup_fail=cleanup_fail)
+                assert row()==['none',''] and r['events']==[
+                    {'kind':'send','body':r['canceled_text'],'keys':'{"remove_keyboard":true}','to':9001,'mode':'HTML'},
+                    {'kind':'edit','body':r['return_text'],'keys':'{"inline_keyboard":[]}','to':9001,'mode':'HTML'}
+                ],r
             case('fresh_navigation_and_cleanup_failure_are_independent')
+            case('verified_home_replaces_owned_transient_after_editor_cleanup')
             # Old typed message date cannot masquerade as idle-reset input.
             g=start(mode);gen=int(g[1].split(':')[0]);opened=int(time.time())-8*86400
             sql(f"UPDATE users SET temp='{gen}:{opened}' WHERE userid=9001")

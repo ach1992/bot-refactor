@@ -1712,7 +1712,9 @@ if($data == 'reciveApplications') {
         $title = $file['title'];
         $keyboard[] = ['text' => "$title", 'url' => $link];
     }
-	$keyboard[] = ['text'=>\achbotMessage('legacy_buttons.back_to_main'),'callback_data'=>"mainMenu"];
+    $helpChannelUrl=\AchBot\Presentation\Text\configuredDestination($botState,'helpChannel');
+    if ($helpChannelUrl!=='') $keyboard[]=['text'=>achbotMessage('instance_content.help_button'),'url'=>$helpChannelUrl];
+    $keyboard[] = ['text'=>\achbotMessage('legacy_buttons.back_to_main'),'callback_data'=>"mainMenu"];
     $keyboard = array_chunk($keyboard,1);
     editText($message_id, \achbotMessageHtml('bot.bot.recive_applications.message.ec86dead1a', ['supportID' => $supportID]), json_encode(['inline_keyboard'=>$keyboard]), "html");
 }

@@ -55,7 +55,7 @@ if(!empty($spec['missing_optional_flags'])) {
     unset($botState['individualExistence'],$botState['sharedExistence'],$botState['agencyState']);
 }
 $mainValues=['join_channel_message'=>'JOIN_PROMPT','not_joine_yet'=>'NOT_JOINED',
-  'bot_is_updating'=>'UPDATING','start_message'=>'HOME',
+  'bot_is_updating'=>'UPDATING','start_message'=>'HOME','reached_main_menu'=>'RETURN_HOME',
   'new_member_joined'=>'NEW FULLNAME USERNAME USERID','user_welcome_message'=>'WELCOME'];
 $buttonValues=['join_channel'=>'Join channel','have_joined'=>'Joined','sharj'=>'Wallet',
   'buy_subscriptions'=>'Buy','my_info'=>'Info','my_subscriptions'=>'Subscriptions',
@@ -167,7 +167,7 @@ def write_runtime(w: Path) -> None:
     files={
         "auth.php": '<?php\n'+extract_function(ROOT/"bot.php","achbotWebhookIngressAuthenticated"),
         "set-user.php": '<?php\n'+extract_function(ROOT/"config.php","setUser"),
-        "get-main-keys.php": '<?php\n'+extract_function(ROOT/"src/Presentation/MainMenu.php","achbotMainButtonNamespace")+'\n'+extract_function(ROOT/"src/Presentation/MainMenu.php","achbotMainMenuForContext")+'\n'+extract_function(ROOT/"config.php","getMainKeys"),
+        "get-main-keys.php": '<?php\n'+extract_function(ROOT/"src/Presentation/MainMenu.php","achbotMainButtonNamespace")+'\n'+extract_function(ROOT/"src/Presentation/MainMenu.php","achbotReferralBannerAvailable")+'\n'+extract_function(ROOT/"src/Presentation/MainMenu.php","achbotMainMenuForContext")+'\n'+extract_function(ROOT/"config.php","getMainKeys"),
         "membership-source.php":current_section("config.php",
             "$joniedState = null;", "// Channel exemption is dispatched"),
         "onboarding-source.php":current_section("bot.php",
@@ -527,14 +527,14 @@ def main() -> None:
 
         # Independent review #2: a Home-only callback can display the menu,
         # but must not burn a new user's one-time welcome/admin notice flag.
-        for offset,callback_name in enumerate(('mainMenu','evidenceHome','ph_invoiceFixture')):
+        for offset,callback_name in enumerate(('mainMenu','evidenceHome','ph_invoiceFixture','navHome')):
             user=2450+offset
             native.sql(w,env,
                 "INSERT INTO users(userid,name,username,refcode,wallet,date,first_start) "
                 +f"VALUES ({user},'prior','prior',0,0,1700000000,NULL)",DB)
             r=run(actor=user,callback=callback_name)
             yes(len(r['rows'])==1 and r['rows'][0]['first_start'] is None and
-                [e['text'] for e in r['events'] if e['kind']=='send']==['HOME'] and
+                [e['text'] for e in r['events'] if e['kind']=='send']==['RETURN_HOME'] and
                 not any(e['kind']=='admin' for e in r['events']),
                 "home_callback_preserves_unsent_first_start_"+callback_name)
             r=run(actor=user)
@@ -575,7 +575,7 @@ def main() -> None:
         r=run(actor=2460,callback='mainMenu')
         yes(r['rows'][0]['step']=='none' and
             native.sql(w,env,"SELECT temp IS NULL FROM users WHERE userid=2460",DB).strip()=='1' and
-            [e['text'] for e in r['events'] if e['kind']=='send'][-1:] == ['HOME'] and
+            [e['text'] for e in r['events'] if e['kind']=='send'][-1:] == ['RETURN_HOME'] and
             not any(e['kind']=='delete' for e in r['events']),
             "home_consumes_only_support_editor_without_deleting_history")
 

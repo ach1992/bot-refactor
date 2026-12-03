@@ -78,7 +78,10 @@ function supportUrl(array $botState, string $fallback = '') {
     return destinationUrl($botState['supportID']??'') ?: $fallback;
 }
 function configuredDestination(array $botState,string $field,bool $supportFallback=false): string {
-    return destinationUrl($botState[$field]??'') ?: ($supportFallback?supportUrl($botState):'');
+    // A missing destination inherits the legacy contact; an explicit value
+    // (including a clear or invalid value) owns its own visibility.
+    if (array_key_exists($field,$botState)) return destinationUrl($botState[$field]);
+    return $supportFallback?supportUrl($botState):'';
 }
 
 /** Membership keeps its chat ID; a separate public invite destination is display-only. */

@@ -28,6 +28,8 @@ SERVICE_VARIANTS = {
     "service_execution_core_strict": ("core", "strict"),
     "service_execution_core_off": ("core", "off"),
     "service_execution_commerce": ("commerce", "both"),
+    "service_execution_matrix": ("matrix", "both"),
+    "service_execution_matrix_buy_variants": ("matrix-buy-variants", "both"),
     "service_execution_names": ("names", "both"),
     "service_execution_reports": ("reports", "both"),
     "service_execution_payment_actions": ("payment-actions", "both"),
@@ -41,9 +43,9 @@ SERVICE_ROUTE_SECTIONS = {
     "src/Finance/Routes/PaymentActions.php": {"core", "payment-actions"},
     "src/Finance/Routes/AutomaticGatewayReview.php": {"core"},
     "src/Finance/Routes/ServiceAttention.php": {"core"},
-    "src/Finance/Routes/RenewalCheckout.php": {"commerce"},
-    "src/Finance/Routes/Extensions.php": {"commerce"},
-    "src/Plans/Intervals.php": {"commerce"},
+    "src/Finance/Routes/RenewalCheckout.php": {"commerce", "matrix"},
+    "src/Finance/Routes/Extensions.php": {"commerce", "matrix"},
+    "src/Plans/Intervals.php": {"commerce", "matrix"},
 }
 
 
@@ -102,7 +104,7 @@ GROUPS = (
     ("src/Admin/ReferralSettings.php src/Finance/ReferralReward.php src/Finance/ServicePurchaseReferral.php",
      "current_referral_settings wallet_first_service_execution current_sales_discount current_customer_routes"),
     ("src/Admin/ManagementFlow.php src/Admin/ServerWizard.php src/Admin/IntentSafety.php src/Admin/Roles.php src/Admin/Bans.php src/Admin/Unban.php",
-     "management_menu_context agency_current current_support onboarding admin_wallet payment_api_admin current_referral_settings"),
+     "management_menu_context agency_current current_support current_channel_exemption onboarding admin_wallet payment_api_admin current_referral_settings"),
     ("src/Admin/InstanceContent.php src/Presentation/* src/Telegram/Presentation.php src/Telegram/UserEvents.php",
      "current_context_parity main_menu_wire_parity telegram_presentation telegram_html_composed_notices current_customer_routes current_subscription_actions onboarding management_menu_context agency_current subscription_status_copy current_support"),
     ("src/Agent/* src/Purchase/AgentPricing.php src/Finance/AgentDiscounts.php",
