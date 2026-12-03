@@ -15,7 +15,7 @@ function safeClose($stmt) {
  * The predicates select current executable work, not historical raw text. */
 function achbotJobTake(mysqli $db,string $table): ?array {
     $eligible=match($table) {
-        'send_list'=>"(type='forwardall' OR text_html IS NOT NULL)",
+        'send_list'=>"(type='forwardall' OR text_html IS NOT NULL) AND NOT (state=1 AND updated_at>NOW() AND EXISTS (SELECT 1 FROM broadcast_recipients r WHERE r.broadcast_id=send_list.id AND r.delivery_state='deferred' AND r.error_code IS NULL))",
         'bc_jobs'=>"action IN ('pin','unpin','delete','edit') AND (action<>'edit' OR new_html IS NOT NULL)
             AND EXISTS (SELECT 1 FROM send_list s WHERE s.id=bc_jobs.broadcast_id AND s.state=3
                 AND (bc_jobs.action<>'edit' OR s.type<>'forwardall'))",

@@ -93,7 +93,7 @@ function diagnosticContext(): array {
     $source=$GLOBALS['achbotTelegramDiagnosticContext']??null;
     if (!is_array($source)) return [];
     $out=[];
-    foreach (['pay_id','service_operation_id','delivery_ordinal','delivery_attempt','delivery_actor','delivery_part','delivery_id','followup_id'] as $k) {
+    foreach (['pay_id','service_operation_id','delivery_ordinal','delivery_attempt','delivery_actor','delivery_part','delivery_id','followup_id','broadcast_id','broadcast_recipient'] as $k) {
         if (isset($source[$k]) && is_int($source[$k]) && $source[$k]>=0)
             $out[$k]=$source[$k];
     }
@@ -224,7 +224,7 @@ function executePostTransport($ch): array {
     $http=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);
     $timing=timings($ch);
     $ctx=diagnosticContext();
-    $notSent=isset($ctx['followup_id']) || isset($ctx['delivery_part'])
+    $notSent=isset($ctx['followup_id']) || isset($ctx['delivery_part']) || isset($ctx['broadcast_id'],$ctx['broadcast_recipient'])
         ?knownPreSendFailure($errno,$http,curl_getinfo($ch,CURLINFO_REQUEST_SIZE),curl_getinfo($ch,CURLINFO_SIZE_UPLOAD)):null;
     return [$res,$elapsed,$errno,$http,$timing,$notSent];
 }
@@ -251,7 +251,7 @@ function requestOnce($botToken,$runtimeDir,$method,$datas=[]) {
     if ($notSent!==null) return $notSent;
     if ($errno!==0) return null;
     $context=diagnosticContext();
-    if (isset($context['delivery_part']) || isset($context['followup_id']) ||
+    if (isset($context['delivery_part']) || isset($context['followup_id']) || isset($context['broadcast_id'],$context['broadcast_recipient']) ||
         \AchBot\Telegram\Response\deliveryOutcome($decoded)['result'] !== 'unknown')
         return \AchBot\Telegram\Response\deliveryTransportResponse($decoded,$http,$errno);
     return $decoded;

@@ -72,6 +72,11 @@ function bot($method,$payload) {
     }
     if ($mode==='other_forbidden' && $uid===1001)
         return (object)['ok'=>false,'error_code'=>403,'description'=>'Forbidden: bot is not a member of the chat'];
+    if ($mode==='emoji_reject' && $uid===1001 && str_contains((string)($payload['text']??$payload['caption']??''),'<tg-emoji '))
+        return (object)['ok'=>false,'error_code'=>400,'description'=>'Bad Request: custom emoji is unavailable'];
+    if ($mode==='html_reject' && $uid===1001 && isset($payload['parse_mode']))
+        return (object)['ok'=>false,'error_code'=>400,'description'=>"Bad Request: can't parse entities"];
+    if ($mode==='prewire' && $uid===1001) return new \AchBot\Telegram\Response\PreSendFailure(7);
     if ($mode==='unknown' && $uid===1001) return null;
     if ($mode==='malformed_ack' && $uid===1001) return (object)['ok'=>true];
     if ($mode==='malformed_id' && $uid===1001)
@@ -311,7 +316,9 @@ def main():
             expected=(f'📣 پردازش {title} همگانی به پایان رسید.\n\n'
                       f'✅ تعداد گیرندگان با پاسخ موفق ثبت‌شده از تلگرام: {count} نفر\n\n'
                       'ارسال‌های بدون تأیید در این تعداد لحاظ نشده‌اند.')
-            assert finished==[dict(method='sendMessage',phase='completed',text=expected,state=3)],finished
+            assert len(finished)==1 and finished[0]['state']==3 and finished[0]['text'].startswith(expected+'\n\n'),finished
+            counts=outcomes()['counts']
+            assert f"✅ پذیرش تلگرام: {counts['acknowledged']:,}" in finished[0]['text'] and f"❌ رد قطعی: {counts['rejected']:,}" in finished[0]['text'] and f"⚠️ نتیجه نامعلوم: {counts['unknown']:,}" in finished[0]['text'],finished
             assert sql('SELECT state FROM send_list WHERE id=8')=='3'
             assert sql('SELECT COUNT(*) FROM bc_messages WHERE broadcast_id=8 AND message_id>0')==str(count)
         def no_completion():
@@ -568,8 +575,8 @@ def main():
         assert admit(op='domain_confirm',id=8,token=marketing['token'])=='confirmed'
         run()
         assert len(events())==3
-        assert all('mkoff' in str(e['payload']) for e in events())
-        cases.append('broadcast_marketing_text_includes_optout_control')
+        assert all('mkoff' not in str(e['payload']) and 'start=buy' in str(e['payload']) for e in events())
+        cases.append('broadcast_marketing_text_default_purchase_without_optout_control')
         # Real worker uses the frozen identity set and rechecks moderation.
         seed()
         sql("UPDATE send_list SET state=0 WHERE id=8; UPDATE users SET is_agent=0; "
@@ -752,6 +759,31 @@ def main():
         assert outcomes()['counts']['acknowledged']==3
         assert sql('SELECT state FROM send_list WHERE id=9')=='1'
         cases.append('rate_limit_checkpoint_survives_ticks_and_retries_exact_recipient')
+        seed();freeze()
+        log=run('prewire')
+        assert 'pre_send_deferred' in log,log
+        assert outcomes()['counts']['deferred']==1
+        assert sql("SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id=8 AND delivery_state='deferred' AND error_code IS NULL")=='1'
+        assert [e['uid'] for e in events()]==[1001]
+        run()
+        assert [e['uid'] for e in events()]==[1001]
+        sql('UPDATE send_list SET updated_at=NOW() WHERE id=8')
+        run();run()
+        completed(3)
+        assert [e['uid'] for e in events()]==[1001]+users
+        cases.append('proven_prewire_retry_exact_recipient')
+        for kind in ('text','photo'):
+            for mode,fidelity in [('emoji_reject','emoji'),('html_reject','plain')]:
+                seed()
+                sql("UPDATE send_list SET type='"+kind+"',text='A & B',text_html='<b>A &amp; <tg-emoji emoji-id=\"123\">B</tg-emoji></b>',file_id='fixture-photo' WHERE id=8")
+                run(mode);run()
+                completed(3)
+                assert sql("SELECT content_fidelity FROM broadcast_recipients WHERE broadcast_id=8 AND userid=1001")==fidelity
+                e=[e['payload'] for e in events() if e['uid']==1001]
+                field='text' if kind=='text' else 'caption'
+                assert e[-1][field]==('<b>A &amp; B</b>' if fidelity=='emoji' else 'A & B'),e
+                assert outcomes()['downgraded']==1
+        cases.append('definite_format_rejection_emoji_and_plain_text_media_fallback')
         seed();freeze()
         log=run('rate_without_wait')
         assert 'rate_deferred broadcast_id=8 user_id=1001 retry_after=0' in log

@@ -1944,6 +1944,7 @@ return [
 ردشده از شرایط جاری: {skipped}
 لغوشده قبل از ارسال: {cancelled}
 پذیرش تلگرام به معنی خوانده‌شدن پیام نیست.','parameters'=>['total','acknowledged','pending','sending','deferred','rejected','unknown','skipped','cancelled']],
+        'routes.outcome_downgraded' => ['text'=>'⚠️ پیام پذیرفته‌شده با قالب‌بندی ساده‌تر: {count}','parameters'=>['count']],
         'routes.outcome_total_unknown' => 'نامعلوم',
         'routes.outcome_legacy_note' => 'آمار ارسال قدیمی کامل نیست؛ فقط نتایج ثبت‌شده نمایش داده می‌شوند.',
         'routes.outcome_detail' => ['text'=>'📊 #{id} | {title}','parameters'=>['id','title']],

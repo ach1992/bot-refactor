@@ -61,6 +61,7 @@ DRIVER=DRIVER.replace("    $GLOBALS['events'][]=['send',$text,$keys,$mode];",r""
 DRIVER=DRIVER.replace("function bot($method,$data=[]){",r"""
 function forwardmessage($uid,$chat,$message){return bot('forwardMessage',['chat_id'=>$uid,'from_chat_id'=>$chat,'message_id'=>$message]);}
 function bot($method,$data=[]){
+    if (($GLOBALS['spec']['op']??'')==='automation_admin' && $method==='sendMessage') return sendMessage($data['text'],$data['reply_markup']??null,$data['parse_mode']??null,(int)$data['chat_id']);
     if (($GLOBALS['spec']['op']??'')==='automation_admin' && in_array($method,['sendPhoto','sendVideo','sendVoice','sendAudio','sendDocument','forwardMessage'],true)) {
         $GLOBALS['events'][]=['ad_transport',$method,$data];
         return json_decode(json_encode(array_key_exists('ad_ack',$GLOBALS['spec'])?$GLOBALS['spec']['ad_ack']:['ok'=>true,'result'=>['chat'=>['id'=>(int)$data['chat_id']],'message_id'=>333]]));

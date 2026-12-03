@@ -7,17 +7,38 @@ require_once __DIR__.'/../Telegram/Presentation.php';
 /** The same exact content transport for dispatch and private operator
  * preview. Only dispatch owns recipient claims, tracking links and ACK
  * evidence. The preview supplies no recipient keyboard. */
-function achbotBroadcastSendContent(array $job,int $recipient,?string $keys=null): mixed {
-    if ($job['type']==='text') return sendMessage($job['text_html'],$keys,'HTML',$recipient);
+function achbotBroadcastFormattingRejected($res): bool {
+    if (\AchBot\Telegram\Response\deliveryOutcome($res)['code']!==400) return false;
+    $description=strtolower((string)((array)$res)['description']);
+    return str_contains($description,"can't parse entities") || str_contains($description,'custom emoji') ||
+        str_contains($description,'custom_emoji') || str_contains($description,'unsupported start tag');
+}
+
+function achbotBroadcastSendContent(array $job,int $recipient,?string $keys=null,?string &$fidelity=null): mixed {
+    $fidelity=null;
     if ($job['type']==='forwardall') return forwardmessage($recipient,$job['chat_id'],$job['message_id']);
     $media=match($job['type']) {
-        'music'=>'audio','video'=>'video','voice'=>'voice','photo'=>'photo',
+        'text'=>null,'music'=>'audio','video'=>'video','voice'=>'voice','photo'=>'photo',
         default=>'document'
     };
-    return bot('send'.ucfirst($media),[
-        'chat_id'=>$recipient,$media=>$job['file_id'],'caption'=>$job['text_html'],
-        'parse_mode'=>'HTML','reply_markup'=>$keys
-    ]);
+    $field=$media===null?'text':'caption';
+    $method=$media===null?'sendMessage':'send'.ucfirst($media);
+    $html=(string)$job['text_html'];
+    $payload=['chat_id'=>$recipient,$field=>$html,'parse_mode'=>'HTML','reply_markup'=>$keys];
+    if ($media!==null) $payload[$media]=$job['file_id'];
+    $res=bot($method,$payload);
+    if (!achbotBroadcastFormattingRejected($res)) return $res;
+    $ordinary=preg_replace('~<tg-emoji emoji-id="[1-9][0-9]*">|</tg-emoji>~','',$html);
+    if (is_string($ordinary) && $ordinary!==$html) {
+        $payload[$field]=$ordinary;
+        $res=bot($method,$payload);
+        $fidelity='emoji';
+        if (!achbotBroadcastFormattingRejected($res)) return $res;
+    }
+    $payload[$field]=is_string($job['text']??null)?$job['text']:html_entity_decode(strip_tags($html),ENT_QUOTES|ENT_HTML5,'UTF-8');
+    unset($payload['parse_mode']);
+    $fidelity='plain';
+    return bot($method,$payload);
 }
 
 /** A positive identity-bound ACK is required before publishing approval

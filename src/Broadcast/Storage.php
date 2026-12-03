@@ -289,10 +289,12 @@ function achbotBroadcastCancelLocked(mysqli $db,int $actor,int $primary,int $id)
  * or the definite 429 and its next eligible time. Even a cancellation
  * during the request cannot erase the resulting evidence or revive a job. */
 function achbotBroadcastResolveRecipient(mysqli $db,int $id,int $row,int $uid,string $state,
-    ?int $code=null,?int $message=null,int $delay=0,?string $adToken=null,?int $ackAt=null): void {
+    ?int $code=null,?int $message=null,int $delay=0,?string $adToken=null,?int $ackAt=null,?\AchBot\Telegram\Response\PreSendFailure $notSent=null,?string $fidelity=null): void {
     if (!in_array($state,['acknowledged','unknown','skipped','rejected','deferred'],true) ||
         ($state==='acknowledged')!==($message!==null) ||
-        ($state==='deferred' && $code!==429) || $delay<0 || ($adToken!==null && $message===null))
+        ($state==='deferred' && !($code===429 && $notSent===null) && !($code===null && $notSent!==null)) ||
+        ($notSent!==null && ($state!=='deferred' || $code!==null || !in_array($notSent->errno,[5,6,7,35,60,77],true))) ||
+        ($fidelity!==null && ($state!=='acknowledged' || !in_array($fidelity,['emoji','plain'],true))) || $delay<0 || ($adToken!==null && $message===null))
         throw new InvalidArgumentException('broadcast_resolution_invalid');
     $begun=false;
     try {
@@ -304,8 +306,8 @@ function achbotBroadcastResolveRecipient(mysqli $db,int $id,int $row,int $uid,st
             achbotBroadcastRecordAck($db,$id,$uid,$message);
             achbotAdRecordAckLocked($db,$job,$row,$uid,$adToken,$ackAt??time());
         }
-        achbotBroadcastQuery($db,"UPDATE broadcast_recipients SET delivery_state=?,resolved_at=UTC_TIMESTAMP(6),error_code=?
-            WHERE broadcast_id=? AND user_row_id=? AND userid=? AND delivery_state='sending'",[$state,$code,$id,$row,$uid]);
+        achbotBroadcastQuery($db,"UPDATE broadcast_recipients SET delivery_state=?,resolved_at=UTC_TIMESTAMP(6),error_code=?,content_fidelity=?
+            WHERE broadcast_id=? AND user_row_id=? AND userid=? AND delivery_state='sending'",[$state,$code,$fidelity,$id,$row,$uid]);
         if ($db->affected_rows!==1 || $db->warning_count!==0) throw new RuntimeException('broadcast_resolution_unconfirmed');
         if ($state==='deferred' && (int)$job['state']===2) {
             achbotBroadcastQuery($db,"UPDATE send_list SET state=1,updated_at=DATE_ADD(NOW(),INTERVAL ? SECOND)
@@ -339,6 +341,7 @@ function achbotBroadcastOutcomeCounts(mysqli $db,int $id): array {
     // the same snapshot, including immutable historical message evidence.
     $job=achbotProviderRow($db,"SELECT s.state,s.audience_frozen_at,s.history_summary,COUNT(r.user_row_id) AS total,
         IF(s.history_summary IS NULL,(SELECT COUNT(*) FROM bc_messages m WHERE m.broadcast_id=s.id AND m.message_id>0),0) AS historic_ack,
+        COALESCE(SUM(r.content_fidelity IS NOT NULL),0) AS downgraded,
         ".implode(',',$columns)." FROM send_list s LEFT JOIN broadcast_recipients r ON r.broadcast_id=s.id AND s.history_summary IS NULL
         WHERE s.id=? AND NOT ".achbotBroadcastDiscardedDraftSql('s.')." GROUP BY s.id,s.state,s.audience_frozen_at,s.history_summary",'i',[$id]);
     if (!$job) throw new DomainException('broadcast_report_missing');
@@ -355,7 +358,9 @@ function achbotBroadcastOutcomeCounts(mysqli $db,int $id): array {
         // are valid historical accepted-message evidence, but not a cohort.
         $counts['acknowledged']=(int)$job['historic_ack'];
     }
-    return ['total'=>$total,'counts'=>$counts];
+    $report=['total'=>$total,'counts'=>$counts];
+    if ((int)$job['downgraded']>0) $report['downgraded']=(int)$job['downgraded'];
+    return $report;
 }
 /** Archived aggregate is authoritative only after terminal cleanup admission.
  * Reject malformed or incomplete snapshots rather than manufacture counts. */
@@ -368,6 +373,8 @@ function achbotBroadcastReadHistorySummary(string $json): array {
         throw new RuntimeException('broadcast_history_summary_invalid');
     foreach ($report['counts'] as $n)
         if (!is_int($n) || $n<0) throw new RuntimeException('broadcast_history_summary_invalid');
+    if (array_key_exists('downgraded',$report) && (!is_int($report['downgraded']) || $report['downgraded']<0 || $report['downgraded']>$report['counts']['acknowledged']))
+        throw new RuntimeException('broadcast_history_fidelity_invalid');
     if ($report['total']!==null && array_sum($report['counts'])!==$report['total'])
         throw new RuntimeException('broadcast_history_total_invalid');
     return $report;
@@ -392,6 +399,7 @@ function achbotBroadcastOutcomeText(array $report): string {
         'unknown'=>number_format($c['unknown']),'skipped'=>number_format($c['skipped']),
         'cancelled'=>number_format($c['cancelled'])]);
     if ($report['total']===null) $text.="\n".achbotMessage('broadcast.routes.outcome_legacy_note');
+    if (!empty($report['downgraded'])) $text.="\n".achbotMessage('broadcast.routes.outcome_downgraded',['count'=>number_format($report['downgraded'])]);
     return $text;
 }
 function achbotBroadcastJobLabel(array $job): string {
