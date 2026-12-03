@@ -1127,7 +1127,7 @@ return [
 
     // ── منوها و گزارش‌های مدیریت ──
     'admin_settings' => [
-        'support_button_toggle' => '💬 نمایش دکمه پشتیبانی',
+        'support_button_toggle' => '🎫 نمایش دکمه تیکت پشتیبانی',
         'display.delivery_configs' => ['text' => '🛒 کانفیگ‌های بعد از خرید', 'parameters' => []],
         'display.view_configs' => ['text' => '📋 کانفیگ‌های صفحهٔ سفارش', 'parameters' => []],
         'display.choose_context' => ['text' => 'بخش موردنظر را برای انتخاب کانفیگ مشخص کنید.', 'parameters' => []],
@@ -2173,7 +2173,7 @@ return [
         'field_user_welcome_message' => 'خوش‌آمدگویی کاربر جدید',
         'field_reached_main_menu' => 'بازگشت به منوی اصلی',
         'field_purchase_note' => 'راهنمای خرید و توضیحات فروشگاه',
-        'field_cooperationUrl' => 'نشانی دکمه پشتیبانی',
+        'field_cooperationUrl' => 'نشانی دکمه پشتیبانی مستقیم',
         'field_helpChannel' => 'نشانی کانال آموزش',
         'field_lockChannelJoinUrl' => 'پیوند عضویت کانال اجباری',
         'configured' => 'تنظیم شده',

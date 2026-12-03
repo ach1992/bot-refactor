@@ -107,6 +107,8 @@ def check(root: Path = ROOT) -> dict:
     ticket = [button("supportSection","instance_content.support_button")]
     legacy_contact = [{"url":"https://t.me/legacy_contact","text":message("admin_settings.config.get_main_keys.button.b7d6aa7173")}]
     partner = [{"url": "https://t.me/fixture_partners", "text": message("admin_settings.config.get_main_keys.button.b7d6aa7173")}]
+    assert ticket[0]["text"]=="🎫 تیکت پشتیبانی"
+    assert partner[0]["text"]==legacy_contact[0]["text"]=="💬 پشتیبانی مستقیم"
     stock = [legacy("availableServers2", "individual_existence")]
     custom = [
         [{"text":"سؤال متداول","callback_data":"showMainButtonAns7"},

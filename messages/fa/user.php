@@ -949,7 +949,7 @@ return [
         // config.check
         'config.check.you_do_not_have_access.816f78fb2c' => 'شما به این بخش دسترسی ندارید.',
         // config.get_main_keys
-        'config.get_main_keys.button.b7d6aa7173' => '💬 پشتیبانی',
+        'config.get_main_keys.button.b7d6aa7173' => '💬 پشتیبانی مستقیم',
         // config.get_gate_ways_keys
         // config.get_callback_from_command
         'config.get_callback_from_command.message.ce7759512b' => '⛔️ لطفا از دکمه خرید تکی یا خرید انبوه استفاده کنید.',
@@ -979,7 +979,7 @@ return [
         'default_start' => 'لطفاً گزینه موردنظر خود را از منوی زیر انتخاب کنید.',
         'default_return' => '🏠 منوی اصلی',
         'help_button' => '📚 کانال آموزش و راهنما',
-        'support_button' => '💬 پشتیبانی',
+        'support_button' => '🎫 تیکت پشتیبانی',
     ],
 
     // ── متن‌های صفحهٔ مستقل ورود (خروجی HTML و JavaScript) ──
