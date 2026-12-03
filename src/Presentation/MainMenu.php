@@ -77,26 +77,20 @@ function achbotMainMenuForContext($connection,$userInfo,$from_id,$admin,$botStat
             ]:[],
             [['text'=>\achbotMessage('legacy_buttons.application_links'),'callback_data'=>"reciveApplications"]]
         ) : []),
-        (!$isAdminMenu && ($botState['supportButtonState']??'off')==='on'?
-            [['text'=>achbotMessage('instance_content.support_button'),'callback_data'=>'supportSection']]:[]),
-        ((($botState['individualExistence'] ?? 'off') == "on")?
-            [['text'=>\achbotMessage('legacy_buttons.individual_existence'),'callback_data'=>"availableServers2"]] : []
-        ),
-        // Keep the optional customer import action above the configured
-        // cooperation/support URL; the staff search pair stays on one row.
-        ((($botState['searchState'] ?? 'off')=="on" || $isAdminMenu)?
-            array_merge(
-                [['text'=>\achbotMessage('legacy_buttons.search_config'),'callback_data'=>"showUUIDLeft"]],
-                ($isAdminMenu ? [[
-                    'text'=>\achbotMessage('legacy_buttons.search_agent_config'),
-                    'callback_data'=>"searchUsersConfig"
-                ]] : [])
-            ) : []
-        ),
-		(($from_id != $admin && $userInfo['isAdmin'] != true && $cooperationUrl!=='') ?
-			[['text' => \achbotMessage('admin_settings.config.get_main_keys.button.b7d6aa7173'), 'url' => $cooperationUrl]] : []
-		),
     ]);
+
+    // Availability and import are independent customer actions; support
+    // belongs to its own final row. Keep existing staff search grouping.
+    $stock=($botState['individualExistence']??'off')=='on'
+        ? [['text'=>achbotMessage('legacy_buttons.individual_existence'),'callback_data'=>'availableServers2']] : [];
+    $import=($isAdminMenu || ($botState['searchState']??'off')=='on')
+        ? [['text'=>achbotMessage('legacy_buttons.search_config'),'callback_data'=>'showUUIDLeft']] : [];
+    if ($isAdminMenu) {
+        if ($stock) $mainKeys[]=$stock;
+        $mainKeys[]=array_merge($import,[
+            ['text'=>achbotMessage('legacy_buttons.search_agent_config'),'callback_data'=>'searchUsersConfig']
+        ]);
+    }
 
     $stmt = $connection->prepare("SELECT * FROM `setting` WHERE ".achbotMainButtonNamespace());
     $stmt->execute();
@@ -123,6 +117,15 @@ function achbotMainMenuForContext($connection,$userInfo,$from_id,$admin,$botStat
     }
     if ($isAdminMenu) {
         array_push($mainKeys, [['text' => \achbotMessage('admin_settings.config.get_main_keys.button.d9c51cced4'), 'callback_data' => "managePanel"]]);
+    } else {
+        $utilities=array_merge($stock,$import);
+        if ($utilities) $mainKeys[]=$utilities;
+        $support=[];
+        if (($botState['supportButtonState']??'off')==='on')
+            $support[]=['text'=>achbotMessage('instance_content.support_button'),'callback_data'=>'supportSection'];
+        if ($cooperationUrl!=='')
+            $support[]=['text'=>achbotMessage('admin_settings.config.get_main_keys.button.b7d6aa7173'),'url'=>$cooperationUrl];
+        if ($support) $mainKeys[]=$support;
     }
 
     return json_encode(['inline_keyboard' => array_values(array_filter($mainKeys))],JSON_THROW_ON_ERROR);

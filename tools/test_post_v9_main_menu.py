@@ -134,12 +134,12 @@ def check(root: Path = ROOT) -> dict:
         ("owner_sales_closed", {"admin":True,"sales_off":True}, staff),
         ("owner_nonagent", {"admin":True,"agent_status":-1}, staff[1:]),
         ("customer_sales_closed", {"sales_off":True}, [agency,[charge],account,referral]),
-        ("customer_search", {"search_on":True,"extra":True,"custom_buttons":3}, customer+[[add],partner]+custom),
+        ("customer_search", {"search_on":True,"extra":True,"custom_buttons":3}, customer+custom+[[add],partner]),
         ("agent_without_import", {"agent":True,"extra":True,"custom_buttons":0}, agent+[partner]),
         ("stock", {"state":{"individualExistence":"on","sharedExistence":"on"}}, customer+[stock]),
         ("direct_only", {"state":{"cooperationUrl":"@fixture_partners"}}, customer+[partner]),
-        ("both_supports", {"state":{"supportButtonState":"on","cooperationUrl":"@fixture_partners"}}, customer+[ticket,partner]),
-        ("agent_both_supports", {"agent":True,"state":{"supportButtonState":"on","cooperationUrl":"@fixture_partners"}}, agent+[ticket,partner]),
+        ("both_supports", {"state":{"supportButtonState":"on","cooperationUrl":"@fixture_partners"}}, customer+[ticket+partner]),
+        ("agent_both_supports", {"agent":True,"state":{"supportButtonState":"on","cooperationUrl":"@fixture_partners"}}, agent+[ticket+partner]),
         ("legacy_contact_inherited", {"legacy_contact":True,"state":{"supportID":"@legacy_contact"}}, customer+[legacy_contact]),
         ("explicit_clear_keeps_legacy_contact_hidden", {"state":{"supportID":"@legacy_contact","cooperationUrl":""}}, customer),
         ("invalid_destination_keeps_legacy_contact_hidden", {"state":{"supportID":"@legacy_contact","cooperationUrl":"javascript:invalid"}}, customer),
@@ -150,6 +150,26 @@ def check(root: Path = ROOT) -> dict:
         ("no_apps", {"no_apps":True}, customer),
         ("no_agency_help", {"state":{"agencyState":"off","helpChannel":""}}, customer[1:]),
     ]
+    # All independent utility/support combinations, for both customer roles,
+    # with and without custom buttons. Support must always be the last row,
+    # with no row placeholders or changed action identities.
+    from itertools import product
+    for is_agent, has_stock, has_import, has_ticket, has_direct, has_custom in product((False, True), repeat=6):
+        spec={"agent":is_agent,"search_on":has_import,"custom_buttons":3 if has_custom else 0,
+              "state":{"individualExistence":"on" if has_stock else "off",
+                       "supportButtonState":"on" if has_ticket else "off",
+                       "cooperationUrl":"@fixture_partners" if has_direct else ""}}
+        expected=list(agent if is_agent else customer)
+        if has_custom: expected+=custom
+        utilities=(stock if has_stock else [])+([add] if has_import else [])
+        support=(ticket if has_ticket else [])+(partner if has_direct else [])
+        if utilities: expected.append(utilities)
+        if support: expected.append(support)
+        cases.append(("optional_bottom_"+''.join(str(int(x)) for x in
+            (is_agent,has_stock,has_import,has_ticket,has_direct,has_custom)),spec,expected))
+    cases.append(("staff_stock_and_custom_unchanged",
+        {"secondary_admin":True,"custom_buttons":3,"state":{"individualExistence":"on","supportButtonState":"on","cooperationUrl":"@fixture_partners"}},
+        staff[:3]+[stock, [add,search]]+custom+[education,manage]))
     with tempfile.TemporaryDirectory(prefix="achbot-main-menu-") as temp:
         driver = Path(temp)/"menu.php"
         driver.write_text(PHP)
