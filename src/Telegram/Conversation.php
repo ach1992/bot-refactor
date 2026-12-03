@@ -27,7 +27,7 @@ function source($update,int $actor,bool $callback): ?object {
 /** A Telegram callback does not by itself establish that its data still
  * exists on the bot's message. Recover unknown registrations only when
  * the actual bot identity and the exact original keyboard prove it. */
-function verifiedCallback($update,int $actor,int $message): bool {
+function verifiedCallback($update,int $actor,int $message,bool $richContent=false): bool {
     $source=source($update,$actor,true);
     $botId=explode(':',(string)($GLOBALS['botToken']??''),2)[0];
     if (!$source || $source->message_id!==$message || preg_match('/\A[0-9]+\z/D',$botId)!==1 ||
@@ -35,7 +35,11 @@ function verifiedCallback($update,int $actor,int $message): bool {
     $action=$update->callback_query->data;
     foreach ($source->reply_markup->inline_keyboard??[] as $buttons) foreach ($buttons as $button)
         if (($button->callback_data??null)===$action) return true;
-    return false;
+    // Body buttons survive markup-only retirement. A Rich Message route
+    // explicitly owns that content/control lifecycle before enabling proof.
+    if (!$richContent) return false;
+    require_once __DIR__.'/Markup.php';
+    return \AchBot\Telegram\Markup\richMessageHasCallback($source->rich_message??null,$action);
 }
 
 /** Recognize the existing explicit Home/shortcut actions before an ordinary
@@ -76,10 +80,7 @@ function replaceTransient(int $actor,int $message,string|array $text,string $key
  * @return array{message_id:?int,edit_outcome:array}
  */
 function replaceTransientResult(int $actor,int $message,string|array $text,string $keys,bool $retireRejectedControls=false): array {
-    try {
-        $result=is_array($text)?\editRichMessage($message,$text,$keys,$actor):
-            \editText($message,$text,$keys,'HTML',$actor);
-    } catch (\Throwable $ignored) {$result=null;}
+    try {$result=\editText($message,$text,$keys,'HTML',$actor);} catch (\Throwable $ignored) {$result=null;}
     $outcome=\AchBot\Telegram\Response\messageDeliveryOutcome($result,(string)$actor,$message);
     $report=['message_id'=>null,'edit_outcome'=>$outcome];
     if ($outcome['result']==='acknowledged') {
@@ -92,10 +93,7 @@ function replaceTransientResult(int $actor,int $message,string|array $text,strin
         ($outcome['reason']??null)!=='followup_edit_target_missing';
     $id=null;
     if (canReplaceRejectedEdit($result)) {
-        try {
-            $replacement=is_array($text)?\sendRichMessage($text,$keys,$actor):
-                \sendMessage($text,$keys,'HTML',$actor);
-        } catch (\Throwable $ignored) {$replacement=null;}
+        try {$replacement=\sendMessage($text,$keys,'HTML',$actor);} catch (\Throwable $ignored) {$replacement=null;}
         $id=acknowledgedMessage($replacement,$actor);
         if ($id===$message) return $report;
         if (\AchBot\Telegram\Response\deliveryOutcome($replacement)['code']===429) return $report;

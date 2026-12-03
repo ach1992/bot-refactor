@@ -340,6 +340,43 @@ try {
             'class'=>is_object($result)?get_class($result):null,'result'=>$result,'log'=>$log];
         $passed++;
     }
+
+    // Exercise the real request entrypoints down to their cURL wire fields.
+    // The synthetic transport never contacts Telegram.
+    $rich=['html'=>'<h2>PRIVATE-RICH-CONTENT-SENTINEL</h2><table><tr><td>fixture</td></tr></table>','is_rtl'=>true];
+    $richInput=['chat_id'=>123,'rich_message'=>$rich,'reply_markup'=>['inline_keyboard'=>[]],
+        'reply_parameters'=>['message_id'=>44]];
+    foreach (['request','requestOnce','sendFile','sendFileOnce'] as $entry) {
+        $file=str_starts_with($entry,'sendFile');
+        $input=$richInput;
+        if ($file) {
+            $input['rich_message']['media']=[['id'=>'qa','media'=>['type'=>'document','media'=>'attach://qa']]];
+            $input['qa']=new CURLFile('/synthetic/rich-document');
+        }
+        $GLOBALS['owned_curl_mode']='success';
+        $GLOBALS['achbotTelegramDiagnosticContext']=null;
+        $fn='\\AchBot\\Telegram\\Transport\\'.$entry;
+        $res=$fn('PRIVATE-BOT-TOKEN-SENTINEL',$runtime,'sendRichMessage',$input);
+        $wire=$GLOBALS['owned_curl_options'][CURLOPT_POSTFIELDS];
+        if (!$file) parse_str($wire,$wire);
+        if (json_decode($wire['rich_message'],true)!==$input['rich_message'] ||
+            json_decode($wire['reply_markup'],true)!==$input['reply_markup'] ||
+            json_decode($wire['reply_parameters'],true)!==$input['reply_parameters'] ||
+            ($file && $wire['qa']!==$input['qa']))
+            throw new RuntimeException('rich_actual_wire_serialization_'.$entry);
+        if (($GLOBALS['owned_curl_options'][CURLOPT_URL]??null)!=='https://api.telegram.org/botPRIVATE-BOT-TOKEN-SENTINEL/sendRichMessage')
+            throw new RuntimeException('rich_actual_wire_method_'.$entry);
+        if (($file && !is_array($res))||(!$file && !is_object($res)))
+            throw new RuntimeException('rich_actual_wire_return_'.$entry);
+        $passed++;
+    }
+    ini_set('error_log',$webLog);
+    if (is_file($webLog)) unlink($webLog);
+    $GLOBALS['owned_curl_mode']='request_curl_error';
+    $res=\AchBot\Telegram\Transport\request('PRIVATE-BOT-TOKEN-SENTINEL',$runtime,'sendRichMessage',$richInput);
+    if ($res!==null||!is_file($webLog)||str_contains(file_get_contents($webLog),'PRIVATE-RICH-CONTENT-SENTINEL'))
+        throw new RuntimeException('rich_uncertain_result_or_private_content_leak');
+    $passed++;
 } finally {
     unset($GLOBALS['achbotTelegramDiagnosticContext']);
     ini_set('error_log',(string)$oldErrorLog);

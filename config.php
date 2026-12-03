@@ -91,6 +91,12 @@ function editRichMessage($msgId,array $rich,$key=null,$ci=null,array $options=[]
     return \AchBot\Telegram\Messages\editRichMessage('bot',$from_id,$msgId,$rich,$key,$ci,$options);
 }
 
+function sendRichMessageDraft($draftId,array $rich,$ci=null,array $options=[]) {
+    global $from_id;
+    require_once __DIR__.'/src/Telegram/Messages.php';
+    return \AchBot\Telegram\Messages\sendRichMessageDraft('bot',$from_id,$draftId,$rich,$ci,$options);
+}
+
 function sendDatabaseBackup($channelId) {
     global $connection, $dbUserName, $dbPassword, $dbName;
     require_once __DIR__ . '/src/Backup/Database.php';

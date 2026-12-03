@@ -12,6 +12,10 @@ require_once __DIR__ . '/Markup.php';
 require_once __DIR__ . '/Transport.php';
 
 function sendMessage(callable $request, $from_id, $txt, $key = null, $parse ="HTML", $ci= null, $msg = null){
+    if (is_array($txt)) {
+        $options=$msg===null?[]:['reply_parameters'=>['message_id'=>$msg]];
+        return sendRichMessage($request,$from_id,$txt,$key,$ci,$options);
+    }
     $ci = $ci ?? $from_id;
 
     $payload = [
@@ -55,6 +59,13 @@ function editRichMessage(callable $request,$from_id,$msgId,array $rich,$key=null
         'message_id'=>$msgId,
         'rich_message'=>$rich,
         'reply_markup'=>\AchBot\Telegram\Markup\normalize($key),
+    ]+$options);
+}
+
+/** A draft is a temporary native preview; its ACK is not a sent Message. */
+function sendRichMessageDraft(callable $request,$from_id,$draftId,array $rich,$ci=null,array $options=[]) {
+    return $request('sendRichMessageDraft',[
+        'chat_id'=>$ci??$from_id,'draft_id'=>$draftId,'rich_message'=>$rich,
     ]+$options);
 }
 
@@ -131,6 +142,7 @@ function editKeys(callable $request, $from_id, $message_id, $keys = null, $msgId
 }
 
 function editText(callable $request, $from_id, $msgId, $txt, $key = null, $parse = 'HTML', $ci = null) {
+    if (is_array($txt)) return editRichMessage($request,$from_id,$msgId,$txt,$key,$ci);
     $ci = $ci??$from_id;
 
     return $request('editMessageText', [

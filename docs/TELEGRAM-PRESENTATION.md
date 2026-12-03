@@ -83,17 +83,21 @@ contract with exactly one of HTML, Markdown or structured blocks. Native
 RTL, tables, headings, details, media and additional supported options can
 be supplied without a separate renderer or a Bot API version allowlist.
 
-Use `sendRichMessage($rich, $keyboard, $recipient, $options)` or
-`editRichMessage($messageId, $rich, $keyboard, $recipient, $options)` from
-any authorized existing producer. For example, a caller-owned table can use
+Pass a native rich array instead of an ordinary text string to the existing
+`sendMessage` and `editText` helpers, or use
+`sendRichMessage($rich, $keyboard, $recipient, $options)` and
+`editRichMessage($messageId, $rich, $keyboard, $recipient, $options)` for
+additional native fields. For example, a caller-owned table can use
 `['html' => $trustedHtml, 'is_rtl' => true]`. Escape dynamic literal HTML
 values exactly once; never interpret administrator/customer data as markup
 merely because rich content is available. For an exact owned transient
 screen, pass the native rich array instead of a regular HTML string to
-`Conversation::replaceTransient` (the ordinary ownership and result rules
+`AchBot\Telegram\Conversation\replaceTransient` (the ordinary ownership and result rules
 remain unchanged). Native JSON serialization and multipart attachments use
-the shared transport. Direct native rich draft requests also use this
-serialization; no new streaming lifecycle is introduced.
+the shared transport, including direct requests and both PHP native upload
+carriers. `sendRichMessageDraft($draftId, $rich, $recipient, $options)`
+provides temporary native previews. Its ACK is not a durable sent-message
+ACK; final publication is a separate explicit send.
 
 Existing inline keyboards use the same decoration and callback ownership
 rules. Regular HTML emoji conversion does not rewrite structured rich
@@ -102,12 +106,18 @@ an unknown send/edit outcome. The provider response and exact message
 identity remain authoritative. A known optional keyboard decoration rejection
 may reuse the original rich request under the existing policy.
 
-This is an outgoing infrastructure capability, not automatic support for
-receiving/editing arbitrary user-authored rich documents or persisting
-rich broadcast jobs. In-body callback routing, durable rich financial or
-broadcast projections, and actual client/endpoint acceptance must be
-qualified by their owning workflows before activation. No new database
-fields or installation flags are required. Visible migrations require
+Native body button proof is available through the same authenticated
+callback verifier with its explicit rich-content argument. It examines
+typed RichText/RichBlock button positions, not arbitrary data keys.
+An existing markup-only route retains its current proof and retirement
+contract: clearing an inline keyboard cannot revoke a button inside rich
+content. A route that uses body buttons must own its content retirement,
+business authorization and recovery. No visible route is automatically
+migrated. This outgoing capability does not implicitly interpret incoming
+rich documents as typed text or persist rich broadcast/financial content.
+Those durable workflows must qualify their own rich payload and lifecycle
+before activation; real endpoint and device rendering remain separate
+acceptance evidence. No new database fields or installation flags are required. Visible migrations require
 their own approved design.
 
 ## Message ownership

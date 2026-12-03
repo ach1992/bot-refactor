@@ -32,6 +32,7 @@ require_once $root.'/src/Telegram/Messages.php';
 $u=achbotProviderRow($connection,'SELECT * FROM users WHERE userid=?','i',[$from_id]);
 $result=null;$events=[];
 function editText(...$args){
+    if (is_array($args[1]??null)) return editRichMessage($args[0],$args[1],$args[2],$args[4]);
     if (in_array($GLOBALS['spec']['op'],['toggle','detail'],true)) {
         $GLOBALS['events'][]=['edit',...$args];
         return (object)['ok'=>true,'result'=>(object)['chat'=>(object)['id'=>$GLOBALS['from_id']],'message_id'=>$args[0]]];
@@ -39,6 +40,7 @@ function editText(...$args){
     $GLOBALS['events'][]='edit';return json_decode(json_encode($GLOBALS['spec']['edit']));
 }
 function sendMessage(...$args){
+    if (is_array($args[0]??null)) return sendRichMessage($args[0],$args[1],$args[3]);
     $GLOBALS['events'][]=in_array($GLOBALS['spec']['op'],['toggle','detail'],true)?['send',...$args]:'send';
     return (object)['ok'=>true,'result'=>(object)['chat'=>(object)['id'=>$GLOBALS['from_id']],'message_id'=>42]];
 }
