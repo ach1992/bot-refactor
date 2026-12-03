@@ -154,7 +154,7 @@ function editorOpeningGeneration(array $cached): ?array {
     return $generation;
 }
 function isBroadcastInlineEditor(string $step): bool {
-    return preg_match('/\A(?:broadcastCleanupDate_[12]|broadcastAutoInput_|broadcastCtaInput_|broadcastDraftTitle_|s2a_msg_)/D',$step)===1;
+    return preg_match('/\A(?:broadcastCleanupDate_[12]|broadcastAutoInput_|broadcastCtaInput_|broadcastDraftTitle_|s2a_title_|s2a_msg_)/D',$step)===1;
 }
 function broadcastEditorPrompt(array $row): ?int {
     if (!isBroadcastInlineEditor((string)($row['step']??''))) return null;

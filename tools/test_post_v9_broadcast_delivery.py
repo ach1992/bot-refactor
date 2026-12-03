@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 import database_fixture as owned
+from catalog_fixture import message as catalog_message
 
 ROOT = Path(__file__).resolve().parents[1]
 DB = owned.DBS[1]
@@ -900,6 +901,14 @@ def main():
             seed_action(action,kind)
             run('action:normal');run('action:normal')
             action_result(3,3,0)
+            label=catalog_message({
+                'pin':'broadcast.routes.pm_noop.text.f9b5a56317',
+                'unpin':'broadcast.routes.pm_noop.button.e0acd784b7',
+                'edit':'labels.edit','delete':'broadcast.routes.pm_noop.text.569e7df050'
+            }[action])
+            report_notices=[json.loads(line) for line in notices.read_text().splitlines()]
+            assert [n['phase'] for n in report_notices]==['started','completed'],report_notices
+            assert all(label in n['text'] and ('عمل '+action+' ') not in n['text'] for n in report_notices),report_notices
             assert [e['uid'] for e in events()]==users
             assert all(e['method']==method and e['payload']['message_id']==e['uid']+10000 for e in events()),events()
             if action=='edit':

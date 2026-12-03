@@ -2077,7 +2077,6 @@ return [
         'routes.pm_noop.message.e3e2d204c0' => '⚠️ برای این ارسال هیچ عملیاتی ثبت نشده است.',
         'routes.pm_noop.txt.b846cf96a2' => ['text' => '🧾 وضعیت عملیات‌های ارسال ID:{bid}' . "\n" . '🔖 صفحه ', 'parameters' => ['bid']],
         'routes.pm_noop.text.f9b5a56317' => '📌 پین',
-        'routes.pm_noop.text.55e164ad1c' => '📍 آنپین',
         'routes.pm_noop.text.1ebfb10a5f' => 'در صف',
         'routes.pm_noop.text.ba31fd7d85' => 'در حال اجرا',
         'routes.pm_noop.text.98a2718667' => 'تمام شد',

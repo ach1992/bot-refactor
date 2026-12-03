@@ -589,7 +589,9 @@ function achbotBroadcastCreateDraft(mysqli $db,int $actor,int $primary,array $ca
         $id=achbotBroadcastCreateDraftLocked($db,$actor,$primary,$group,$title,'telegram:message:'.$update->message->message_id.':update:'.$event);
         $draft=achbotBroadcastReadDraft($db,$id,true);
         if (!$draft) throw new DomainException('broadcast_draft_stale');
-        \AchBot\Telegram\Conversation\writeEditorLocked($db,$row,'s2a_msg_'.$id.'_'.achbotBroadcastDraftRevision($draft),$event.':'.time(),$update);
+        $prompt=\AchBot\Telegram\Conversation\broadcastEditorPrompt($row);
+        \AchBot\Telegram\Conversation\writeEditorLocked($db,$row,'s2a_msg_'.$id.'_'.achbotBroadcastDraftRevision($draft),
+            $event.':'.time().($prompt===null?'':':'.$prompt),$update);
         if (!$db->commit()) throw new RuntimeException('broadcast_draft_commit_unconfirmed');
         $begun=false;
         return $id;

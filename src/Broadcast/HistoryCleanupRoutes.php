@@ -28,23 +28,34 @@ function achbotBroadcastCleanupEmit(int $actor,?int $message,string $body,array 
     if ($message!==null) return \AchBot\Telegram\Conversation\replaceTransient($actor,$message,$body,$keys);
     return \AchBot\Telegram\Conversation\acknowledgedMessage(sendMessage($body,$keys,'HTML',$actor,$replyTo),$actor);
 }
-/** Store the exact inline prompt with the existing editor generation. If a
- * target-specific edit failure produced a new acknowledged prompt, replace
- * only that still-current generation's prompt ID; never reopen an editor. */
-function achbotBroadcastOpenInlinePrompt(mysqli $db,int $actor,int $primary,array $cached,$update,string $step,int $message,string $body,array $rows): bool {
-    if (!achbotBroadcastOpenEditor($db,$actor,$primary,$cached,$step,$update,$message)) return false;
-    $new=achbotBroadcastCleanupEmit($actor,$message,$body,$rows);
-    if ($new!==null && $new!==$message) {
-        try {
-            $row=achbotProviderRow($db,'SELECT step,temp FROM users WHERE id=? AND userid=?','ii',[(int)$cached['id'],$actor]);
-            $generation=$row?\AchBot\Telegram\Conversation\editorOpeningGeneration($row):null;
-            if ($row && $row['step']===$step && ($generation['update']??null)===$update->update_id && ($generation['prompt']??null)===$message) {
-                $temp=$generation['update'].':'.$generation['opened_at'].':'.$new;
-                $q=achbotProviderStatement($db,'UPDATE users SET temp=? WHERE id=? AND userid=? AND BINARY step=BINARY ? AND BINARY temp=BINARY ?',
-                    'siiss',[$temp,(int)$cached['id'],$actor,$step,$row['temp']]);$q->close();
-            }
-        } catch (Throwable $e) {error_log('achbot_broadcast_prompt_binding_unconfirmed actor='.$actor.' class='.get_class($e));}
+/**
+ * Render only the committed, still-current editor generation. An exact
+ * replacement ACK can move its prompt binding; never reopen a consumed editor.
+ */
+function achbotBroadcastEmitBoundPrompt(mysqli $db,int $actor,int $rowId,string $step,int $event,?int $message,string $body,array $rows): ?int {
+    try {
+        $row=achbotProviderRow($db,'SELECT step,temp FROM users WHERE id=? AND userid=?','ii',[$rowId,$actor]);
+        $generation=$row?\AchBot\Telegram\Conversation\editorOpeningGeneration($row):null;
+        if (!$row || $row['step']!==$step || ($generation['update']??null)!==$event ||
+            ($generation['prompt']??null)!==$message) return null;
+        $new=achbotBroadcastCleanupEmit($actor,$message,$body,$rows);
+        if ($new!==null && $new!==$message) {
+            $temp=$generation['update'].':'.$generation['opened_at'].':'.$new;
+            $q=achbotProviderStatement($db,'UPDATE users SET temp=? WHERE id=? AND userid=? AND BINARY step=BINARY ? AND BINARY temp=BINARY ?',
+                'siiss',[$temp,$rowId,$actor,$step,$row['temp']]);$q->close();
+        }
+        return $new;
+    } catch (Throwable $e) {
+        error_log('achbot_broadcast_prompt_binding_unconfirmed actor='.$actor.' class='.get_class($e));
+        return null;
     }
+}
+function achbotBroadcastOpenInlinePrompt(mysqli $db,int $actor,int $primary,array $cached,$update,string $step,?int $message,string $body,array $rows): bool {
+    if (!achbotBroadcastOpenEditor($db,$actor,$primary,$cached,$step,$update,$message)) return false;
+    $new=achbotBroadcastEmitBoundPrompt($db,$actor,(int)$cached['id'],$step,$update->update_id,$message,$body,$rows);
+    $previous=\AchBot\Telegram\Conversation\broadcastEditorPrompt($cached);
+    if ($new!==null && $previous!==null && $previous!==$message && $previous!==$new)
+        \AchBot\Telegram\Conversation\retireTransientControls($actor,$previous);
     return true;
 }
 function achbotBroadcastCleanupShowPreview(mysqli $db,int $actor,int $primary,?int $message,int $mode,string $scope): void {

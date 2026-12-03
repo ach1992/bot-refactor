@@ -6,6 +6,7 @@ if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
 }
 require_once __DIR__ . '/../../messages/loader.php'; // ACHBOT_TEXT_CATALOG
 require_once __DIR__ . '/../Telegram/Response.php';
+require_once __DIR__ . '/../Presentation/Labels.php';
 
 /** Only confirmed actions update local message flags. Record the existing
  * per-job success/failure counter in the same short local transaction. */
@@ -49,7 +50,7 @@ function achbotMessageActions(mysqli $connection): void {
         $claimed=true;
         if ($offset==='0' && $job['first_state']===1)
             achbotJobNotice('message_action',$jobId,'started',achbotMessage('jobs.message_actions.button.5d55dfe1f8',
-                ['bc_jobId'=>$jobId,'action'=>$action,'broadcastId'=>$broadcastId]));
+                ['bc_jobId'=>$jobId,'action'=>\AchBot\Presentation\Labels\broadcastAction($action),'broadcastId'=>$broadcastId]));
 
         $sendType='text';
         if ($action==='edit') {
@@ -73,7 +74,7 @@ function achbotMessageActions(mysqli $connection): void {
             $claimed=false;
             if ($completed) {
                 $body=achbotMessage('jobs.message_actions.button.8ece62920c',
-                    ['bc_jobId'=>$jobId,'action'=>$action,'broadcastId'=>$broadcastId]);
+                    ['bc_jobId'=>$jobId,'action'=>\AchBot\Presentation\Labels\broadcastAction($action),'broadcastId'=>$broadcastId]);
                 try {
                     $counts=achbotProviderRow($connection,'SELECT ok_cnt,fail_cnt,unknown_markup_cnt FROM bc_jobs WHERE id=?','i',[$jobId]);
                     if ($counts) {

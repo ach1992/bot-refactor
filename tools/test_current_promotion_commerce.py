@@ -1117,13 +1117,52 @@ def main():
         assert sql(f"SELECT COUNT(*) FROM broadcast_automations WHERE id={rule}")=='1'
         cases.append('actual_staged_future_edit_and_concurrent_preview_keeps_admitted_occurrence')
 
-        # Actual title editor creates a durable incomplete draft. Leave it,
-        # reopen it, edit content/title/scope and preview the private payload.
-        r=auto(callback='chooseSendGroup_all',ad_full_route=True)
+        # Initial menu, group picker, title and content share one exact
+        # transient card. Back abandons only the editor, never a saved draft.
+        before=sql("SELECT COUNT(*) FROM send_list")
+        def entry(callback,mid=840,**kw):
+            return auto(callback=callback,message_id=mid,ad_full_route=True,**kw)
+        def exact_edit(r,mid):
+            assert len(r['events'])==1 and r['events'][0][0]=='edit' and r['events'][0][4]==mid,r
+        r=entry('message2All');exact_edit(r,840)
+        assert 'managePanel' in buttons(r)
+        r=entry(cb(r,'broadcastStart'));exact_edit(r,840)
+        assert 'message2All' in buttons(r)
+        r=entry('broadcastSegments_0');exact_edit(r,840)
+        group=next(x for x in buttons(r) if x.startswith('chooseSendGroup_seg_'))
+        r=entry(group);exact_edit(r,840)
+        assert 'broadcastSegments_0' in buttons(r)
+        r=entry('broadcastSegments_0');exact_edit(r,840)
+        assert sql("SELECT step FROM users WHERE userid=9001")=='none'
+        r=entry('broadcastStart');exact_edit(r,840)
+        r=entry('chooseSendGroup_all');exact_edit(r,840)
+        assert 'broadcastStart' in buttons(r)
+        assert sql("SELECT SUBSTRING_INDEX(temp,':',-1) FROM users WHERE userid=9001")=='840'
+        r=auto(text='آ'*256,ad_full_route=True,message_id=841)
+        exact_edit(r,840)
+        assert catalog_message('broadcast.routes.broadcast_start.message.adb061a104').strip() in r['events'][0][1]
+        r=auto(text='آ'*256,ad_full_route=True,message_id=841,sent_id=842,record_delete=True,
+            edit_result=dict(ok=False,error_code=400,description='Bad Request: message to edit not found'))
+        assert [e[0] for e in r['events']]==['edit','send','delete'],r
+        assert r['events'][0][4]==840 and r['events'][-1][1]==840,r
+        assert sql("SELECT SUBSTRING_INDEX(temp,':',-1) FROM users WHERE userid=9001")=='842'
+        r=entry('broadcastStart',842);exact_edit(r,842)
+        assert sql("SELECT step FROM users WHERE userid=9001")=='none'
+        assert sql("SELECT COUNT(*) FROM send_list")==before
+        # A callback with unavailable original markup still permits navigation,
+        # but must not edit or delete an unproven source message.
+        r=entry('chooseSendGroup_all',842,unproven_button=True,sent_id=843)
+        assert [e[0] for e in r['events']]==['send'],r
+        assert sql("SELECT SUBSTRING_INDEX(temp,':',-1) FROM users WHERE userid=9001")=='843'
         r=auto(text='Resumable draft',ad_full_route=True)
+        exact_edit(r,843)
         d=int(sql("SELECT id FROM send_list WHERE title='Resumable draft'"))
         assert sql(f"SELECT type FROM send_list WHERE id={d}")=='draft'
-        sql("UPDATE users SET step='none',temp=NULL WHERE userid=9001")
+        assert sql("SELECT SUBSTRING_INDEX(temp,':',-1) FROM users WHERE userid=9001")=='843'
+        assert f'broadcastAutoDraft_{d}' in buttons(r)
+        r=entry(f'broadcastAutoDraft_{d}',843);exact_edit(r,843)
+        assert sql("SELECT step FROM users WHERE userid=9001")=='none'
+        assert sql(f"SELECT type FROM send_list WHERE id={d}")=='draft'
         assert f'broadcastAutoDraft_{d}' in buttons(auto(callback='broadcastAutoDrafts_0'))
         r=auto(callback=f'broadcastAutoDraft_{d}')
         auto(callback=cb(r,'broadcastDraftTitle_'))
