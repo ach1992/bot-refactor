@@ -809,11 +809,11 @@ def main():
         thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
         base='http://127.0.0.1:'+str(server.server_port)
         try:
-            source=ROOT
+            execution_root=ROOT
             if active & {'matrix','matrix-buy-variants'}:
-                source=work/'matrix-source'; source.mkdir()
+                execution_root=work/'matrix-source'; execution_root.mkdir()
                 for directory in ('src','messages','phpqrcode','third_party'):
-                    shutil.copytree(ROOT/directory,source/directory)
+                    shutil.copytree(ROOT/directory,execution_root/directory)
                 for file,replacements in {
                     'src/Finance/HostedMethods.php':{
                         'https://nextpay.org/nx/gateway/token':base+'/matrix/next/issue',
@@ -822,7 +822,7 @@ def main():
                     'src/Finance/GatewayClient.php':{
                         'https://api.nowpayments.io/v1/payment/':base+'/matrix/np/payment/'},
                 }.items():
-                    pp=source/file;ss=pp.read_text()
+                    pp=execution_root/file;ss=pp.read_text()
                     for before,after in replacements.items():
                         assert ss.count(before)==1,(file,before)
                         ss=ss.replace(before,after)
@@ -882,7 +882,7 @@ def main():
             def php(mysqli_mode,op,*,return_diagnostics=False,**kw):
                 p=subprocess.run(['php','-n','-d','extension=mysqlnd','-d','extension=mysqli','-d','extension=curl','-d','extension=gd','-d','extension=mbstring','-d','extension=ctype',
                     '-d','allow_url_fopen=0','-d','disable_functions=exec,shell_exec,system,passthru,popen,proc_open,mail',
-                    str(driver),str(source),str(work/'mysql.sock'),DB,mysqli_mode,json.dumps(dict(op=op,**kw))],
+                    str(driver),str(execution_root),str(work/'mysql.sock'),DB,mysqli_mode,json.dumps(dict(op=op,**kw))],
                     env=env,text=True,encoding="utf-8",capture_output=True,timeout=25)
                 if kw.get('crash_after_part'):
                     assert p.returncode==29 and not p.stdout,(p.returncode,p.stdout,p.stderr)
