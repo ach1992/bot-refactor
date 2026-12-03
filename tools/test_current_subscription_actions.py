@@ -82,9 +82,13 @@ case 'toggle':
     foreach (['achbotSupportsPanel','buildSubscriptionPresentation','buildConfigMessage',
         'getOrderDetailKeys','getUserOrderDetailKeys'] as $name)
         eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php',$name)));
-    $data=$spec['callback'];$text='';$userInfo=$u;$message_id=81;$chat_id=$from_id;
+    $data=$spec['callback']??'';$text=$spec['search_text']??'';$userInfo=$u;$message_id=81;$chat_id=$from_id;
     $callbackId='fixture';$botState=[];$botUrl='https://fixture.invalid/';
-    $update->callback_query=(object)['id'=>$callbackId,'data'=>$data,
+    if (isset($spec['search_text'])) {
+        $message_id=82;
+        $update->message=(object)['message_id'=>$message_id,'text'=>$text,
+            'from'=>(object)['id'=>$from_id],'chat'=>(object)['id'=>$from_id,'type'=>'private']];
+    } else $update->callback_query=(object)['id'=>$callbackId,'data'=>$data,
         'from'=>(object)['id'=>$from_id],'message'=>(object)['message_id'=>$message_id,
         'chat'=>(object)['id'=>$from_id,'type'=>'private']]];
     function alert(...$args){$GLOBALS['events'][]=['alert',...$args];}
@@ -251,6 +255,17 @@ def main():
             check(prefix+':inactive',search('searchAgentConfig','retired')['status']=='missing')
             check(prefix+':unauthorized_staff',search('searchUsersConfig','fixture')['status']=='denied')
             check(prefix+':staff_duplicate_exact',search('searchUsersConfig','fixture_user',9001)['status']=='ambiguous')
+            # Verify the real typed route, not only its lookup helper. Missing
+            # and ambiguous names retain the current editor with distinct copy.
+            sql("UPDATE users SET step='searchAgentConfig_81',temp='current' WHERE userid=1001")
+            before=sql('SELECT * FROM users WHERE userid=1001; SELECT * FROM orders_list ORDER BY id')
+            for query,key in [('no_matching_subscription','search_missing'),('fixture','search_ambiguous')]:
+                r=call('detail',search_text=query,strict=strict)
+                events=r['events']
+                assert len(events)==1 and events[0][0:2]==['send',catalog_message('subscription.customer_routes.'+key)],r
+                assert json.loads(events[0][2])=={'inline_keyboard':[[{'text':catalog_message('legacy_buttons.cancel'),'callback_data':'cancelSearchConfig_81'}]]},r
+                assert events[0][3]=='HTML',r
+                check(prefix+':typed_'+key,before==sql('SELECT * FROM users WHERE userid=1001; SELECT * FROM orders_list ORDER BY id'))
             sql("UPDATE users SET step='searchAgentConfig_81',temp='current' WHERE userid=1001")
             check(prefix+':stale_step',not call('transition',cached_step='searchAgentConfig_80',strict=strict)['result'])
             check(prefix+':stale_temp',not call('transition',cached_temp='old',strict=strict)['result'])

@@ -287,7 +287,7 @@ function present(string $provider, array $native, array $botState, array $option
     }
     if ($backups !== []) {
         $backups = array_values(array_unique($backups));
-        $result['backup_html'] = \achbotMessage('subscription.presentation.present.text.3ff0456031') . codeLinks($backups);
+        $result['backup_html'] = \achbotMessage($context === 'delivery' ? 'subscription.presentation.present.text.3ff0456031' : 'subscription.presentation.view_backup_heading') . codeLinks($backups);
     }
     if ($result['selection_missing']) $result['reason'] = 'selection_missing';
     elseif ($result['missing_links']) $result['reason'] = 'links_unavailable';
@@ -366,7 +366,7 @@ function configMessage($template, $enableText, $remark, $configLinks, $subLink, 
         'CONNECT-LINK' => $configLinks, 'SUB-LINK' => $subLink,
     ]);
     $msg .= $backupSection;
-    return $msg . \achbotMessage('subscription.presentation.config_message.text.359fef2e2b');
+    return $msg;
 }
 
 function formatTraffic($amount){

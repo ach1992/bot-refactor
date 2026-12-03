@@ -593,7 +593,7 @@ def main():
         body=json.dumps(r,ensure_ascii=False)
         assert 'Plan 7' in body and all(f'Plan {i}' not in body for i in range(8,14)),r
         assert [c for c in callbacks(run('entry',callback='buySubscription')) if c.startswith('selectServer')]==['selectServer2_none']
-        assert [c for c in callbacks(run('catalogue',callback='selectCategory1_2_none')) if c.startswith('selectPlan')]==['selectPlan7_1_none']
+        assert [c for c in callbacks(run('catalogue',callback='selectCategory1_2_none')) if c.startswith(('selectPlan','catalogueDetail'))]==['catalogueDetail7_1_none_standard_0']
         assert 'availableServers' not in callbacks(run('menu'))
         cases.append('actual_capacity_entry_catalogue_share_current_native_saleability')
         # Use precisely the same prompt in single purchase and staff bulk routes.
@@ -1494,7 +1494,7 @@ def main():
         state(plandelkhahState='off',testAccount='on')
         assert 'selectServer8_none' not in callbacks(run('entry',callback='buySubscription'))
         assert 'selectCategory3_2_none' not in callbacks(run('catalogue',callback='selectServer2_none'))
-        assert 'selectPlan81_1_none' not in callbacks(run('catalogue',callback='selectCategory1_2_none'))
+        assert not {'selectPlan81_1_none','catalogueDetail81_1_none_standard_0'}.intersection(callbacks(run('catalogue',callback='selectCategory1_2_none')))
         assert 'freeTrial80_normal' in callbacks(run('trial_catalogue',callback='getTestAccount'))
         assert 'freeTrial81_normal' in callbacks(run('trial_catalogue',callback='getTestAccount'))
         assert 'freeTrial7_normal' not in callbacks(run('trial_catalogue',callback='getTestAccount'))
@@ -1508,7 +1508,7 @@ def main():
         assert 'selectCustomPlan3_8_none' not in callbacks(run('catalogue',callback='selectCategory3_8_none'))
         assert 'selectCustomePlan80_3_none' not in callbacks(run('catalogue',callback='selectCustomPlan3_8_none'))
         mixed=callbacks(run('catalogue',callback='selectCustomPlan1_2_none'))
-        assert 'selectCustomePlan7_1_none' in mixed and 'selectCustomePlan81_1_none' not in mixed,mixed
+        assert 'catalogueDetail7_1_none_custom_0' in mixed and not {'selectCustomePlan81_1_none','catalogueDetail81_1_none_custom_0'}.intersection(mixed),mixed
         assert 'selectServer8_much' not in callbacks(run('entry',actor=2002,callback='agentMuchBuy'))
         stock=run('capacity',callback='availableServers2')
         assert stock['events'][0][1]==catalog_message('bot.bot.process_callback_query.message.e8f25aae49'),stock
@@ -1573,8 +1573,8 @@ def main():
         assert 'selectServer2_none' in callbacks(run('entry',actor=9001,callback='buySubscription'))
         assert 'selectCategory1_2_one' in callbacks(run('catalogue',actor=2002,callback='selectServer2_one'))
         cb=callbacks(run('catalogue',actor=2002,callback='selectCategory1_2_one'))
-        assert 'selectPlan7_1_one' in cb and 'selectCustomPlan1_2_one' in cb,cb
-        assert 'selectPlan7_1_none' in callbacks(run('catalogue',callback='selectCategory1_2_none'))
+        assert 'catalogueDetail7_1_one_standard_0' in cb and 'selectCustomPlan1_2_one' in cb,cb
+        assert 'catalogueDetail7_1_none_standard_0' in callbacks(run('catalogue',callback='selectCategory1_2_none'))
         cases.append('zero_commercial_catalogue_without_any_monetary_method')
         def free_checkout(uid,r,count):
             pid,h,price,qty=latest(uid)
@@ -1690,7 +1690,7 @@ def main():
         state(gbPrice=0,dayPrice=0,walletState='off')
         assert 'selectServer2_none' in callbacks(run('entry',callback='buySubscription'))
         assert 'selectCustomPlan1_2_none' in callbacks(run('catalogue',callback='selectCategory1_2_none'))
-        assert 'selectPlan7_1_none' in callbacks(run('catalogue',callback='selectCategory1_2_none'))
+        assert 'catalogueDetail7_1_none_standard_0' in callbacks(run('catalogue',callback='selectCategory1_2_none'))
         funded=run('wallet',hash=h)['events'][0][1]
         assert funded['status']=='funded',funded
         assert sql(f"SELECT debit_entry_id IS NULL FROM service_operations WHERE id={funded['operation']}")=='1'

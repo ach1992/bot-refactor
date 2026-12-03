@@ -32,6 +32,19 @@ native metadata, the URI fragment, or vmess ps. No vendor config is generated,
 no arbitrary subscription host is fetched, and native Groups/access are not
 changed by presentation choices.
 
+## Current subscription detail
+
+Use the actual order's service and current catalogue plan/category identity,
+with an explicit unknown label for missing records. Show service, category
+and plan separately at the end of the detail; display plan-change guidance
+only when its existing eligible action is available. Customer/representative
+views put remaining time and volume in passive metadata rows. Recompute from
+one verified Native observation each time the page opens: whole remaining
+days, otherwise hours, otherwise minutes, with distinct under-one-minute,
+expired, unlimited, on-hold and unknown states. Administrators retain the
+exact expiration date and order facts. Bold labels and escaped names do not
+alter original config/subscription bytes or any role/action eligibility.
+
 ## Explicit order-page QR actions
 
 The two existing **Bot Settings** switches remain authoritative:

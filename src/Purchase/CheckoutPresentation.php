@@ -4,6 +4,7 @@ if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(40
 require_once __DIR__.'/../Finance/CheckoutAdmission.php';
 require_once __DIR__.'/../Admin/InstanceContent.php';
 require_once __DIR__.'/../Telegram/Conversation.php';
+require_once __DIR__.'/Core.php';
 
 /** Shared payment rows for every current checkout. Only established
  * mode-specific labels and navigation differ; eligibility is decided once
@@ -143,51 +144,57 @@ function achbotCheckoutBenefitCard(array $view,bool $noMethod,bool $rejectionSho
         'volume'=>achbotMessage('payment.discounts.card_volume'),
         'day'=>achbotMessage('payment.discounts.card_day')
     };
-    $msg='<b>'.htmlspecialchars($title,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8').'</b>';
-    $plan=$view['plan'];
-    $name=$buy?$view['category']['title'].' '.$plan['title']:$plan['title'];
-    $msg.="\n".achbotMessageHtml('payment.discounts.card_plan',['plan'=>$name]);
+    $title='<b>'.htmlspecialchars($title,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8').'</b>';
+    $plan=$view['plan'];$amount=(int)$pay['price'];
+    $spec=[];
+    if ($buy) $spec[]=achbotCatalogueContextHtml($view['server_title']??null,$view['category']['title']??null);
+    $spec[]=achbotMessageHtml('payment.discounts.card_plan',['plan'=>$plan['title']]);
     if ($q['quantity']>1)
-        $msg.="\n".achbotMessageHtml('payment.discounts.card_quantity',['count'=>$q['quantity']]);
-    $original=achbotPromotionOriginalQuoteUnits($q);
-    foreach (['volume','days'] as $field) {
-        $base=$original[$field];$total=$q[$field];
-        if ($base===0 && $total===0) continue;
-        $msg.="\n".($total>$base?achbotMessageHtml($field==='volume'?'payment.discounts.campaign_volume':'payment.discounts.campaign_days',['base'=>$base,'bonus'=>$total-$base,'total'=>$total]):
-            achbotMessageHtml($field==='volume'?'payment.discounts.card_base_volume':'payment.discounts.card_base_days',['total'=>$total]));
+        $spec[]=achbotMessageHtml('payment.discounts.card_quantity',['count'=>$q['quantity']]);
+    [$units,$gifts]=achbotPurchaseCardUnits(achbotPromotionOriginalQuoteUnits($q),$q,true);
+    if ($units!=='') $spec[]=$units;
+    $prices=[];$offers=[];
+    $base=achbotPromotionBasePrice($ctx,$amount);
+    if ($base!==$amount)
+        $prices[]=achbotMessageHtml('purchase.catalogue.detail_base',['price'=>achbotPurchaseCardMoney($base)]);
+    if ($campaign!==null) {
+        $offerName=$campaign['terms']['config']['public_title']??achbotMessage('payment.discounts.public_offer');
+        if ($campaign['saving']>0)
+            $prices[]=achbotMessageHtml('payment.discounts.card_campaign',['name'=>$offerName,'saving'=>number_format($campaign['saving'])]);
+        else
+            $offers[]=achbotMessageHtml('purchase.catalogue.detail_offer',['name'=>$offerName]);
     }
-    $msg.="\n\n".achbotMessageHtml('payment.discounts.card_base',['base'=>number_format(achbotPromotionBasePrice($ctx,(int)$pay['price']))]);
-    if ($campaign!==null)
-        $msg.="\n".achbotMessageHtml('payment.discounts.card_campaign',[
-            'name'=>$campaign['terms']['config']['public_title']??achbotMessage('payment.discounts.public_offer'),
-            'saving'=>number_format($campaign['saving'])]);
     if ($coupon!==null) {
-        $args=['code'=>$coupon['terms']['code'],'saving'=>number_format($coupon['saving'])];
         $name=$coupon['terms']['config']['public_title']??null;
+        $args=['code'=>$coupon['terms']['code']];
         if ($name!==null) $args['name']=$name;
-        $msg.="\n".achbotMessageHtml($name===null?'payment.discounts.card_coupon':'payment.discounts.card_coupon_named',$args);
+        if ($coupon['saving']>0) {
+            $args['saving']=number_format($coupon['saving']);
+            $prices[]=achbotMessageHtml($name===null?'payment.discounts.card_coupon':'payment.discounts.card_coupon_named',$args);
+        } else $offers[]=achbotMessageHtml($name===null?'payment.discounts.card_coupon_gift':'payment.discounts.card_coupon_gift_named',$args);
     }
-    $msg.="\n".achbotMessageHtml('payment.discounts.card_final',['final'=>number_format((int)$pay['price'])]);
-    $prompt=(int)$pay['price']===0?achbotMessage('payment.discounts.card_confirm'):
+    if ($q['quantity']>1) {
+        $qty=$q['quantity'];
+        $exact=$amount%$qty===0;
+        $unit=$exact?achbotPurchaseCardMoney(intdiv($amount,$qty)):
+            number_format($amount/$qty,2).achbotMessage('labels.currency_toman_suffix');
+        $prices[]=achbotMessageHtml($exact?'payment.discounts.card_unit_price':'payment.discounts.card_average_price',['amount'=>$unit]);
+    }
+    $prices[]=achbotMessageHtml('payment.discounts.card_payable',['amount'=>achbotPurchaseCardMoney($amount)]);
+    if ($gifts!=='') $offers[]=$gifts;
+    $msg=achbotPurchaseCardSections([$title,implode("\n",$spec),implode("\n",$offers),implode("\n",$prices)]);
+    $prompt=$amount===0?achbotMessage('payment.discounts.card_confirm'):
         ($noMethod?($rejectionShown?achbotMessage('payment.no_available_method'):achbotMessage('payment.discounts.no_monetary_method')):achbotMessage($buy?'payment.discounts.card_purchase_method':'payment.select_method'));
-    if ($buy && !$noMethod && (int)$pay['price']>0) {
+    if ($buy && (($campaign===null && $coupon===null) || (!$noMethod && $amount>0))) {
         $note=achbotInstanceMessage((array)($GLOBALS['botState']??[]),'purchase_note',(int)$pay['user_id']);
         if ($note!=='') $prompt.="\n\n".$note;
     }
-    $description=$campaign['terms']['config']['public_description']??'';
-    $couponDescription=$coupon['terms']['config']['public_description']??'';
-    $details=trim(implode("\n",array_filter([$buy?(string)$plan['descr']:'',$description,$couponDescription],static fn($v)=>$v!=='')));
-    // Telegram has a finite message budget. Keep the entire financial
-    // summary and action instructions, trim optional descriptions only.
-    $room=max(0,4096-mb_strlen(html_entity_decode(strip_tags($msg."\n\n".$prompt),ENT_QUOTES|ENT_HTML5,'UTF-8'),'UTF-8')-8);
-    if ($buy) $room-=mb_strlen(achbotMessage('payment.discounts.card_description',['description'=>'']),'UTF-8');
-    $shown=$details!=='' && $room>1;
-    if ($shown) {
-        $details=mb_strlen($details,'UTF-8')>$room?mb_substr($details,0,$room-1,'UTF-8').'…':$details;
-        $msg.="\n\n".($buy?achbotMessageHtml('payment.discounts.card_description',['description'=>$details]):
-            htmlspecialchars($details,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'));
-    }
-    return $msg.($shown && $buy && !$noMethod && (int)$pay['price']>0?"\n":"\n\n").$prompt;
+    $description=achbotPurchaseCardDescription([
+        $buy?(string)$plan['descr']:'',
+        $campaign['terms']['config']['public_description']??'',
+        $coupon['terms']['config']['public_description']??'',
+    ],4096-\AchBot\Subscription\Presentation\textLength($msg."\n\n\n\n".$prompt));
+    return achbotPurchaseCardSections([$msg,$description,$prompt]);
 }
 
 function achbotRenderCheckoutDraft(mysqli $db,array $view,string $botUrl,bool $offerDiscount,bool $discountRejectionAlreadyShown=false,?int $preferredSelector=null,bool $appendAfterInput=false): bool {
@@ -196,8 +203,6 @@ function achbotRenderCheckoutDraft(mysqli $db,array $view,string $botUrl,bool $o
 
     $hash_id=$pay['hash_id'];$actor=(int)$pay['user_id'];$amount=(int)$pay['price'];
     $renew=$mode==='renew';$addon=in_array($mode,['day','volume'],true);
-    $price=$amount===0?($renew?achbotMessage('labels.free_price'):achbotMessage('labels.free_price')):
-        number_format($amount).($renew?achbotMessage('labels.currency_toman_suffix'):achbotMessage('purchase.catalogue.text.bfb7221456'));
     $methods=$view['payment_methods'];
     $keyboard=achbotCheckoutPaymentKeyboard($mode,$hash_id,$amount,$methods,$botUrl);
     $noMethod=$amount>0 && !$keyboard;
@@ -218,34 +223,18 @@ function achbotRenderCheckoutDraft(mysqli $db,array $view,string $botUrl,bool $o
         $keyboard[]=[['text'=>achbotMessage('legacy_buttons.cancel'),'callback_data'=>'dc_'.$hash_id]];
     }
     $notice=achbotMessage('payment.discounts.no_monetary_method');
-    if ($renew) $msg=$amount===0?achbotMessage('renewal.free_confirmation.prompt'):
+    if (!$renew && !$addon || $campaign!==null || $discount!==null) {
+        if (!$renew && !$addon) {
+            $service=achbotProviderRow($db,'SELECT title FROM server_info WHERE id=?','i',[(int)$q['server_id']]);
+            $view['server_title']=$service['title']??null;
+        }
+        $msg=achbotCheckoutBenefitCard($view,$noMethod,$discountRejectionAlreadyShown);
+    }
+    elseif ($renew) $msg=$amount===0?achbotMessage('renewal.free_confirmation.prompt'):
         (achbotMessageHtml('renewal.renewal_checkout.message.24ae8c4399',['amount'=>number_format($amount)]) . ($noMethod && !$discountRejectionAlreadyShown?"\n\n".$notice:''));
-    elseif ($addon) $msg=$amount===0?achbotMessage('renewal.free_confirmation.prompt'):
+    else $msg=$amount===0?achbotMessage('renewal.free_confirmation.prompt'):
         achbotMessageHtml('renewal.extensions.amount',['amount'=>number_format($amount)])."\n\n".
         achbotMessage($noMethod?'payment.no_available_method':'payment.select_method');
-    else {
-        // Catalog titles and descriptions are literal stored data, not HTML
-        // templates. Preserve the separately authored instance note and
-        // replace tokens in one pass (never re-expand a dynamic value).
-        $safe=static fn($v)=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
-        $values=['PLAN-NAME'=>$safe($view['category']['title'].' '.$plan['title']),
-            'DESCRIPTION'=>$safe($plan['descr']),'PRICE'=>$price];
-        $template=achbotMessage('legacy_messages.buy_subscription_detail');
-        if ($mode==='standard' && (int)$pay['agent_count']>0) {
-            $template=achbotMessage('legacy_messages.buy_much_subscription_detail');
-            $values['ACCOUNT-COUNT']=(string)$q['quantity'];
-            $values['TOTAL-PRICE']=$price;
-            $values['PRICE']=number_format($amount/$q['quantity']).achbotMessage('labels.currency_toman_suffix');
-        } elseif ($mode==='custom') {
-            $values['VOLUME']=(string)$q['volume'];$values['DAYS']=(string)$q['days'];
-        }
-        $msg=rtrim(strtr($template,$values));
-        $note=achbotInstanceMessage((array)($GLOBALS['botState']??[]),'purchase_note',$actor);
-        if ($note!=='') $msg.="\n\n".$note;
-    }
-    if ($campaign!==null || $discount!==null)
-        $msg=achbotCheckoutBenefitCard($view,$noMethod,$discountRejectionAlreadyShown);
-    if ($campaign===null && $discount===null && $noMethod && !$renew && !$addon && !$discountRejectionAlreadyShown) $msg.="\n\n".$notice;
     return achbotCheckoutPublishSelector($db,$pay,$msg,json_encode(['inline_keyboard'=>$keyboard]),$preferredSelector,$appendAfterInput);
 }
 

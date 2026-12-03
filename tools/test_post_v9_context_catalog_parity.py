@@ -40,10 +40,6 @@ check(achbotCurrentMessage('user_welcome_message')==='<i>'.$escape($actor).'</i>
 check(achbotCurrentMessage('reached_main_menu')==='<code>menu</code>', 'main_menu_override');
 check(achbotInstanceMessage($state,'purchase_note',$actor)==='<b>note '.$escape($actor).'</b>',
       'purchase_note_override');
-foreach(['buy_subscription_detail','buy_much_subscription_detail'] as $key) {
-    check(achbotCurrentMessage($key)===achbotMessage('legacy_messages.'.$key),
-        'separate_checkout_copy_'.$key);
-}
 foreach(['banned','join_channel_message','send_config_uuid','agency_request_declined','new_member_joined'] as $key){
     $html=in_array($key,['banned','join_channel_message','send_config_uuid'],true);
     $original=achbotMessage('legacy_messages.'.$key);

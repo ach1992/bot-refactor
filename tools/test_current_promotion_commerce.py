@@ -485,31 +485,67 @@ def main():
         cat=run('catalogue',callback='selectCategory1_2_none')
         def plan_label(result,cb):
             return next(b['text'] for e in result['events'] if e[0] in ('send','edit') and e[2] for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row if b.get('callback_data')==cb)
-        label=plan_label(cat,'selectPlan7_1_none')
+        label=plan_label(cat,'catalogueDetail7_1_none_standard_0')
         def detail_body(result):
             return ' '.join(e[1] for e in result['events'] if e[0] in ('send','edit'))
         assert '🎁' in label and '80' in label and '100' not in label and '+2' not in label,label
-        assert plan_label(cat,'catalogueDetail7_1_none_standard_0')=='جزئیات'
+        rows=next(json.loads(e[2])['inline_keyboard'] for e in cat['events'] if e[0]=='edit' and e[2])
+        assert rows[0]==[{'text':'Server | Category','callback_data':'wizwizch'}],rows
+        assert all(len(row)==1 for row in rows),rows
+        assert 'selectPlan7_1_none' not in buttons(cat),rows
         detail=run('catalogue',callback='catalogueDetail7_1_none_standard_0')
         body=detail_body(detail)
         assert 'Public &lt;winter&gt;' in body and 'Public &amp; welcome' in body and 'Winter gift' not in body,body
-        assert '80' in body and '100' in body and '+2' in body and '+5' in body,body
+        assert '80' in body and '100' in body and catalog_message('purchase.catalogue.offer_volume',volume=2) in body and catalog_message('purchase.catalogue.offer_days',days=5) in body,body
         assert plan_label(detail,'selectPlan7_1_none') and plan_label(detail,'selectCategory1_2_none')
         catbulk=run('catalogue',actor=2002,callback='selectCategory1_2_much')
-        label=plan_label(catbulk,'selectPlan7_1_much')
+        label=plan_label(catbulk,'catalogueDetail7_1_much_standard_0')
         assert '⭐' in label and '80' not in label,label
         body=detail_body(run('catalogue',actor=2002,callback='catalogueDetail7_1_much_standard_0'))
         assert 'پیشنهاد وابسته به مشخصات سفارش' in body and '80' not in body,body
-        label=plan_label(run('catalogue',actor=2003,callback='selectCategory1_2_none'),'selectPlan7_1_none')
+        label=plan_label(run('catalogue',actor=2003,callback='selectCategory1_2_none'),'catalogueDetail7_1_none_standard_0')
         assert '🎁' not in label,label
+        # A description-only plan opens details; no details or eligible offer
+        # means direct admission. Preserve the stored name and exact context.
+        sql("UPDATE server_plans SET descr='' WHERE id=7")
+        plain=run('catalogue',actor=2003,callback='selectCategory1_2_none')
+        assert not plan_label(plain,'selectPlan7_1_none').startswith(('🎁','⭐')),plain
+        assert 'catalogueDetail7_1_none_standard_0' not in buttons(plain),plain
+        sql("UPDATE server_plans SET descr='description' WHERE id=7")
         assert sql('SELECT COUNT(*) FROM pays')==before and sql('SELECT COUNT(*) FROM discount_redemptions')=='0'
+        # Preserve literal admin names and all description text through real
+        # catalogue pagination, with a single passive contextual header.
+        long_piece='توضیح <A> & 😀 '
+        literal_name='پلن 10 گیگ <QA>'
+        sql(f"UPDATE server_plans SET title='{literal_name}',descr=REPEAT('{long_piece}',500) WHERE id=7")
+        long_cat=run('catalogue',actor=2003,callback='selectCategory1_2_none')
+        assert literal_name in plan_label(long_cat,'catalogueDetail7_1_none_standard_0'),long_cat
+        pages=[]
+        page=0
+        while True:
+            cb=f'catalogueDetail7_1_none_standard_{page}'
+            detail=run('catalogue',actor=2003,callback=cb)
+            wire=detail_body(detail)
+            plain_text=html.unescape(re.sub(r'<[^>]+>','',wire))
+            assert len(plain_text.encode('utf-16-le'))//2<=4096
+            assert '<A>' not in wire and '<QA>' not in wire,wire[:200]
+            assert 'selectPlan7_1_none' in buttons(detail) and 'selectCategory1_2_none' in buttons(detail)
+            if page:
+                assert f'catalogueDetail7_1_none_standard_{page-1}' in buttons(detail)
+            pages.append(plain_text)
+            if f'catalogueDetail7_1_none_standard_{page+1}' not in buttons(detail): break
+            page+=1
+            assert page<10,'unexpected pagination loop'
+        assert len(pages)>1 and ''.join(pages).endswith((long_piece*500).rstrip())
+        assert sql('SELECT COUNT(*) FROM pays')==before and sql('SELECT COUNT(*) FROM discount_redemptions')=='0'
+        sql("UPDATE server_plans SET title='Plan',descr='description' WHERE id=7")
         r,pid,h,price=draft()
         assert price==80 and policy(pid)['campaign']['id']==rid and policy(pid)['campaign']['volume']==4 and policy(pid)['campaign']['days']==35,(r,policy(pid))
         body=r['events'][-1][1]
         assert 'Public &lt;winter&gt;' in body and 'Public &amp; welcome' in body and 'Winter gift' not in body and '35' in body,r
-        assert body.count('مبلغ قابل پرداخت:')==1 and 'مبلغ قابل پرداخت: 80 تومان' in body and '2 + 2 = 4' in body,body
-        purchase_prompt='🔰 لطفا یکی از روش های زیر را انتخاب کنید و روی آن بزنید'
-        assert '🔖 توضیحات: description\nPublic &amp; welcome\n'+purchase_prompt in body,body
+        assert body.count('مبلغ قابل پرداخت:')==1 and catalog_message('payment.discounts.card_payable',amount='80 تومان') in body and catalog_message('payment.discounts.card_base_volume',total=4) in body and catalog_message('purchase.catalogue.offer_volume',volume=2) in body,body
+        purchase_prompt=catalog_message('payment.discounts.card_purchase_method')
+        assert catalog_message('purchase.catalogue.detail_description',description='description\nPublic &amp; welcome')+'\n\n'+purchase_prompt in body,body
         assert body.count(purchase_prompt)==1,body
         cases.append('catalogue_shared_eligible_projection_conditional_and_public_copy_without_holds')
         sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('stack-code','amount',10,0,3,-1)")
@@ -527,7 +563,7 @@ def main():
         assert price==70 and 'pw_'+h in buttons(applied),applied
         body=' '.join(e[1] for e in applied['events'] if e[0] in ('send','edit'))
         assert 'Coupon &lt;offer&gt;' in body and 'Coupon &amp; public' in body and 'Private coupon title' not in body,body
-        assert '🔖 توضیحات: description\nPublic &amp; welcome\nCoupon &amp; public\n'+purchase_prompt in body,body
+        assert catalog_message('purchase.catalogue.detail_description',description='description\nPublic &amp; welcome\nCoupon &amp; public')+'\n\n'+purchase_prompt in body,body
         browsing=run('catalogue',actor=2001,callback='selectCategory1_2_none')
         assert 'Coupon &lt;offer&gt;' not in str(browsing['events']) and 'Coupon &amp; public' not in str(browsing['events']),browsing
         assert sql("SELECT COUNT(*) FROM discount_redemptions")=='0'
@@ -653,7 +689,7 @@ def main():
         r,pid,h,price=draft()
         assert price==0 and 'pw_'+h in buttons(r),r
         free_body=r['events'][-1][1]
-        assert '🔖 توضیحات: description' in free_body and purchase_prompt not in free_body,free_body
+        assert catalog_message('purchase.catalogue.detail_description',description='description') in free_body and purchase_prompt not in free_body,free_body
         assert catalog_message('payment.discounts.card_confirm') in free_body,free_body
         op=fund(h)[1]['operation']
         assert q(op)['price']==0 and sql(f"SELECT debit_entry_id IS NULL FROM service_operations WHERE id={op}")=='1'

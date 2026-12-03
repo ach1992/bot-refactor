@@ -106,18 +106,26 @@ def main() -> None:
                 response=json.loads(result.stdout)
                 rows=json.loads(response['out']['keyboard'])['inline_keyboard']
                 body=response['out']['msg']
-                labels=['plan_name','buy_date','expire_date','volume_left'] if audience=='admin' else [
-                    'plan_name','expire_date','volume_left']
+                labels=['plan_name','buy_date','expire_date','volume_left'] if audience=='admin' else ['plan_name']
                 for label in labels:
-                    assert escape(message('legacy_buttons.'+label)) in body,(spec,label,body)
-                assert escape(category+' '+plan) in body,(spec,body)
-                assert not any(button['callback_data']=='wizwizch' for row in rows for button in row),(spec,rows)
+                    assert '<b>'+escape(message('legacy_buttons.'+label))+'</b>' in body,(spec,label,body)
+                assert message('purchase.catalogue.context_category',category=escape(category)) in body,(spec,body)
+                assert escape(plan) in body,(spec,body)
+                assert escape(category+' '+plan) not in body,(spec,body)
+                assert '<b>سرویس:</b>' in body,(spec,body)
+                assert ('changePlan_' in str(rows)) == (message('subscription.presentation.config_message.text.359fef2e2b') in body),(spec,body,rows)
+                if audience=='admin':
+                    assert not any(button['callback_data']=='wizwizch' for row in rows for button in row),(spec,rows)
+                else:
+                    assert len(rows[0])==len(rows[1])==2 and all(b['callback_data']=='wizwizch' for row in rows[:2] for b in row),(spec,rows)
+                    assert rows[0][1]['text']==message('subscription.account_details.remaining_time'),(spec,rows)
+                    assert rows[1][1]['text']==message('legacy_buttons.volume_left'),(spec,rows)
                 if audience=='admin':
                     assert "1001" in body and "Fixture" in body,(spec,body)
                 else:
                     assert escape(message('labels.customer_name')) not in body,(spec,body)
                 if remote_status=='active':
-                    assert message('subscription.account_details.remaining_traffic',remaining_gib=1) in body,(spec,body)
+                    assert message('subscription.account_details.remaining_traffic',remaining_gib=1) in (body if audience=='admin' else rows[1][0]['text']),(spec,body,rows)
                 # A destructive action has a dedicated row, never paired with
                 # a state switch or another routine operation.
                 for row in rows:
@@ -127,7 +135,7 @@ def main() -> None:
                     b['callback_data'].lower().startswith(('toggleautorenew','admintoggleautorenew')) for b in row)]
                 if local_status==1 and consent=='on':
                     callback='adminToggleAutoRenew91' if audience=='admin' else 'toggleAutoRenew00091'
-                    assert consent_rows==[((1 if audience=='admin' else 0),
+                    assert consent_rows==[((1 if audience=='admin' else 2),
                         [{'text':message('subscription.account_details.get_user_order_detail_keys.text.ed76444585'),
                           'callback_data':callback}])],(spec,consent_rows)
                 elif local_status==0 or offer=='off' or remote_status=='unknown':

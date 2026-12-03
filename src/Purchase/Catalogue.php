@@ -43,20 +43,19 @@ if(preg_match('/\AselectCategory(?<categoryId>[1-9][0-9]*)_(?<serverId>[1-9][0-9
         alert(\achbotMessage('legacy_messages.no_plan_available'));
     }else{
         alert(\achbotMessage('legacy_messages.receive_plans'));
-        $keyboard = [];
+        $keyboard = [achbotCatalogueContextRow($respd[0])];
         require_once __DIR__.'/../Finance/PromotionRules.php';
         $offers=achbotPromotionCatalogue($connection,(int)$from_id,(int)$admin,$userInfo,$botState,$respd,$match['buyType'],'standard',time());
         foreach($respd as $file){
             $id = $file['id'];
-            $name = $file['title'];
             $price=achbotStandardPurchasePrice($userInfo,$botState,(int)$id,(int)$sid,(int)$file['price'],1,(int)$from_id,(int)$admin);
             if ($price===null) continue;
             $offer=$offers[(int)$id]??null;
             $view=achbotCataloguePlanPresentation($file,$price,$offer);
-            $row=[['text'=>$view['label'],'callback_data'=>"selectPlan{$id}_{$call_id}_{$match['buyType']}"]];
-            if ($view['pages']) $row[]=['text'=>achbotMessage('purchase.catalogue.details_button'),
-                'callback_data'=>"catalogueDetail{$id}_{$call_id}_{$match['buyType']}_standard_0"];
-            $keyboard[]=$row;
+            $callback=$view['pages'] ?
+                "catalogueDetail{$id}_{$call_id}_{$match['buyType']}_standard_0" :
+                "selectPlan{$id}_{$call_id}_{$match['buyType']}";
+            $keyboard[]=[['text'=>$view['label'],'callback_data'=>$callback]];
         }
         if($custom){
 	        $keyboard[] = [['text' => \achbotMessage('legacy_messages.buy_custom_plan'), 'callback_data' => "selectCustomPlan{$call_id}_{$sid}_{$match['buyType']}"]];
@@ -76,19 +75,18 @@ if(preg_match('/\AselectCustomPlan(?<categoryId>[1-9][0-9]*)_(?<serverId>[1-9][0
     $respd=achbotCustomerCustomPlans($connection,$userInfo,$botState,$match['buyType'],(int)$from_id,(int)$admin,(int)$sid,(int)$call_id);
     if (!$respd) {alert(achbotMessage('legacy_messages.no_plan_available'));return;}
     alert(\achbotMessage('legacy_messages.receive_plans'));
-    $keyboard = [];
+    $keyboard = [achbotCatalogueContextRow($respd[0])];
     require_once __DIR__.'/../Finance/PromotionRules.php';
     $offers=achbotPromotionCatalogue($connection,(int)$from_id,(int)$admin,$userInfo,$botState,$respd,$match['buyType'],'custom',time());
     foreach($respd as $file){
         $id = $file['id'];
-        $name = preg_replace(\achbotMessage('purchase.catalogue.text.1bc7ba6a31'),"",$file['title']);
         $rates=['volume'=>achbotAgencyPrice($userInfo,$botState,(int)$id,(int)$sid,(int)$botState['gbPrice'])[0],
                 'days'=>achbotAgencyPrice($userInfo,$botState,(int)$id,(int)$sid,(int)$botState['dayPrice'])[0]];
-        $view=achbotCataloguePlanPresentation(array_replace($file,['title'=>$name]),0,$offers[(int)$id]??null,$rates);
-        $row=[['text'=>$view['label'],'callback_data'=>"selectCustomePlan{$id}_{$call_id}_{$match['buyType']}"]];
-        if ($view['pages']) $row[]=['text'=>achbotMessage('purchase.catalogue.details_button'),
-            'callback_data'=>"catalogueDetail{$id}_{$call_id}_{$match['buyType']}_custom_0"];
-        $keyboard[]=$row;
+        $view=achbotCataloguePlanPresentation($file,0,$offers[(int)$id]??null,$rates);
+        $callback=$view['pages'] ?
+            "catalogueDetail{$id}_{$call_id}_{$match['buyType']}_custom_0" :
+            "selectCustomePlan{$id}_{$call_id}_{$match['buyType']}";
+        $keyboard[]=[['text'=>$view['label'],'callback_data'=>$callback]];
     }
     $keyboard[] = [['text' => \achbotMessage('legacy_buttons.back_to_main'), 'callback_data' => "selectServer{$sid}_{$match['buyType']}"]];
     editText($message_id, \achbotMessage('legacy_messages.select_one_plan_to_edit'), json_encode(['inline_keyboard'=>$keyboard]));

@@ -181,9 +181,8 @@ $position=strpos($template,$section);
 $without=substr($template,0,$position).substr($template,$position+strlen($section));
 $nativeText='<code>vless://fixture.invalid/?x=1&amp;y=2</code>';
 $subText='<code>https://fixture.invalid/sub</code>';
-$suffix=achbotMessage('subscription.presentation.config_message.text.359fef2e2b');
 $expected=strtr($without,['STATE'=>'&lt;enabled&gt;','NAME'=>'fixture&lt;&amp;SUB-LINK',
-    'SUB-LINK'=>$subText]).$suffix;
+    'SUB-LINK'=>$subText]);
 foreach ([['',false],[$nativeText,true]] as [$config,$hide]) {
     equal(AchBot\Subscription\Presentation\configMessage($template,'<enabled>',
         'fixture<&SUB-LINK',$config,$subText,'',$hide),$expected,
@@ -192,7 +191,7 @@ foreach ([['',false],[$nativeText,true]] as [$config,$hide]) {
 equal(AchBot\Subscription\Presentation\configMessage($template,'<enabled>',
     'fixture<&SUB-LINK',$nativeText,$subText,''),
     strtr($template,['STATE'=>'&lt;enabled&gt;','NAME'=>'fixture&lt;&amp;SUB-LINK',
-        'CONNECT-LINK'=>$nativeText,'SUB-LINK'=>$subText]).$suffix,
+        'CONNECT-LINK'=>$nativeText,'SUB-LINK'=>$subText]),
     'visible_config_section_preserves_native_content');
 // Actual canonical output boundaries compose/split without touching global transport.
 $effects=[];$failAt=0;$from_id=1001;$editReply=null;$sendReply=null;
@@ -208,6 +207,31 @@ function editText($id,$text,$keys=null,...$rest){
 }
 require_once $root.'/src/Subscription/Delivery.php';
 require_once $root.'/src/Subscription/AccountDetails.php';
+// Duration boundaries use verified snapshots and never round up or guess.
+$clock=1800000000;
+$verified=['found'=>true,'uncertain'=>false,'status'=>'active'];
+foreach ([
+    [[], 'remaining_unknown', []],
+    [array_replace($verified,['uncertain'=>true]), 'remaining_unknown', []],
+    [array_replace($verified,['found'=>false]), 'remaining_unknown', []],
+    [array_replace($verified,['status'=>'on_hold']), 'status_on_hold', []],
+    [array_replace($verified,['status'=>'expired','expire'=>$clock+86400]), 'remaining_expired', []],
+    [array_replace($verified,['expire'=>$clock-1]), 'remaining_expired', []],
+    [array_replace($verified,['expire'=>$clock]), 'remaining_expired', []],
+    [array_replace($verified,['expire'=>$clock+1]), 'remaining_subminute', []],
+    [array_replace($verified,['expire'=>$clock+59]), 'remaining_subminute', []],
+    [array_replace($verified,['expire'=>$clock+60]), 'remaining_minutes', ['count'=>1]],
+    [array_replace($verified,['expire'=>$clock+3599]), 'remaining_minutes', ['count'=>59]],
+    [array_replace($verified,['expire'=>$clock+3600]), 'remaining_hours', ['count'=>1]],
+    [array_replace($verified,['expire'=>$clock+86399]), 'remaining_hours', ['count'=>23]],
+    [array_replace($verified,['expire'=>$clock+86400]), 'remaining_days', ['count'=>1]],
+    [array_replace($verified,['expire'=>$clock+172799]), 'remaining_days', ['count'=>1]],
+] as [$traffic,$key,$values]) {
+    equal(AchBot\Subscription\AccountDetails\remainingTimeLabel($traffic,$clock),
+        achbotMessage('subscription.account_details.'.$key,$values),'remaining_duration_'.$key);
+}
+equal(AchBot\Subscription\AccountDetails\remainingTimeLabel($verified+['expire'=>null],$clock),
+    achbotMessage('subscription.account_deletion.no_dont_delete.text.5e6ee5eaa1'),'verified_unlimited_duration');
 verify(sendQrFromLink('',$protected,'navigation','',1001),'actual_delivery_protected_overflow_acknowledged');
 equal(array_column($effects,'text'),$parts,'actual_delivery_uses_bounded_parts_without_content_change');
 equal(array_column($effects,'keys'),array_merge(array_fill(0,count($parts)-1,null),['navigation']),'delivery_navigation_only_on_final_part');

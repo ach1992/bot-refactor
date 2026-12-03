@@ -21,7 +21,7 @@ $mainValues=array_fill_keys(['buy_sub_select_location','no_server_available','en
     'no_plan_available','receive_plans','buy_custom_plan','select_one_plan_to_edit',
     'customer_custome_plan_volume','customer_custome_plan_day','customer_custome_plan_name',
     'send_only_number','send_positive_number','incorrect_config_name','receving_information',
-    'buy_subscription_detail','buy_much_subscription_detail','sending_config_to_user',
+    'sending_config_to_user',
     'out_of_connection_capacity','out_of_server_capacity','can_create_specific_account',
     'buy_new_account_request','invite_buy_new_account','selling_is_off','not_valid_discount_code',
     'buy_sub_select_location','reached_main_menu'], 'fixture-message');

@@ -9,6 +9,7 @@ require_once __DIR__ . '/../../messages/loader.php'; // ACHBOT_TEXT_CATALOG
 require_once __DIR__.'/../Panel/ProviderRuntime.php';
 require_once __DIR__.'/../Panel/ProviderStorage.php';
 require_once __DIR__.'/../Plans/Addons.php';
+require_once __DIR__.'/../Subscription/Presentation.php';
 
 if (!function_exists('getPlanDetails')) {
     function getPlanDetails($connection, $planId)
@@ -396,9 +397,69 @@ function achbotCustomerCustomPlan(mysqli $db,array $user,array $states,string $m
  * sales policy, identity, capacity, quote and actual funding. */
 /** The presentation consumes the same projected offer facts as checkout.
  * Inspection never creates/reserves a quote or mutates an entitlement. */
+/** Shared presentation helpers: consume observed amounts/units only. */
+function achbotPurchaseCardMoney(int $amount): string {
+    return $amount===0?achbotMessage('labels.free_price'):
+        number_format($amount).achbotMessage('labels.currency_toman_suffix');
+}
+function achbotPurchaseCardSections(array $sections): string {
+    return implode("\n\n",array_filter($sections,static fn($s)=>$s!==''));
+}
+function achbotPurchaseCardUnits(array $base,array $total,bool $checkout=false): array {
+    $units=[];$gifts=[];
+    foreach (['volume','days'] as $field) {
+        $value=$total[$field];$original=$base[$field];
+        if ($value===0 && $original===0) continue;
+        $units[]=achbotMessageHtml($checkout?
+            ($field==='volume'?'payment.discounts.card_base_volume':'payment.discounts.card_base_days'):
+            ($field==='volume'?'purchase.catalogue.detail_volume':'purchase.catalogue.detail_days'),['total'=>$value]);
+        if ($value>$original)
+            $gifts[]=($field==='volume'?achbotMessageHtml('purchase.catalogue.offer_volume',['volume'=>$value-$original]):achbotMessageHtml('purchase.catalogue.offer_days',['days'=>$value-$original]));
+    }
+    return [implode("\n",$units),implode("\n",$gifts)];
+}
+/** Join optional literal descriptions once; a checkout reserves its fixed facts
+ * and action guidance before fitting the optional text to Telegram's budget. */
+function achbotPurchaseCardDescription(array $parts,?int $budget=null): string {
+    $parts=array_values(array_unique(array_filter(array_map(
+        static fn($v)=>trim((string)$v),$parts),static fn($v)=>$v!=='')));
+    if (!$parts) return '';
+    $text=implode("\n",$parts);
+    if ($budget!==null) {
+        $heading=achbotMessage('purchase.catalogue.detail_description',['description'=>'']);
+        $room=$budget-\AchBot\Subscription\Presentation\textLength($heading);
+        if ($room<2) return '';
+        if (\AchBot\Subscription\Presentation\textLength(
+            \AchBot\Subscription\Presentation\escape($text))>$room) {
+            $chars=preg_split('//u',$text,-1,PREG_SPLIT_NO_EMPTY);
+            if ($chars===false) throw new RuntimeException('catalogue_detail_encoding_invalid');
+            $text='';$used=0;
+            foreach ($chars as $char) {
+                $size=strlen($char)===4?2:1;
+                if ($used+$size>$room-1) break;
+                $text.=$char;$used+=$size;
+            }
+            $text=rtrim($text).'…';
+        }
+    }
+    return achbotMessageHtml('purchase.catalogue.detail_description',['description'=>$text]);
+}
+/** The contextual header uses the same eligible catalogue facts as its plans. */
+function achbotCatalogueContextRow(array $plan): array {
+    return [[
+        'text'=>achbotMessage('purchase.catalogue.context_header',[
+            'service'=>$plan['server_title'],'category'=>$plan['category_title']]),
+        'callback_data'=>'wizwizch',
+    ]];
+}
+function achbotCatalogueContextHtml(?string $service,?string $category): string {
+    $unknown=achbotMessage('purchase.catalogue.context_unknown');
+    return achbotMessageHtml('purchase.catalogue.context_service',[
+        'service'=>$service!==null && trim($service)!==''?$service:$unknown])."\n".
+        achbotMessageHtml('purchase.catalogue.context_category',[
+        'category'=>$category!==null && trim($category)!==''?$category:$unknown]);
+}
 function achbotCataloguePlanPresentation(array $plan,int $price,?array $offer,?array $rates=null): array {
-    $money=static fn(int $v)=>$v===0?achbotMessage('labels.free_price'):
-        number_format($v).achbotMessage('labels.currency_toman_suffix');
     $name=(string)$plan['title'];
     $description=trim((string)($plan['descr']??''));
     $conditional=$offer!==null && ($offer['conditional']??true);
@@ -406,42 +467,35 @@ function achbotCataloguePlanPresentation(array $plan,int $price,?array $offer,?a
     $hasDetails=$description!=='' || $offer!==null;
     $marker=$fact!==null?'🎁 ':($hasDetails?'⭐ ':'');
     $final=$fact!==null?$fact['base']-$fact['saving']:$price;
-    $label=$marker.$name.($rates===null?' - '.$money($final):'');
+    $label=$marker.$name.($rates===null?' - '.achbotPurchaseCardMoney($final):'');
     if (!$hasDetails) return ['label'=>$label,'pages'=>[]];
-    $lines=[achbotMessage('purchase.catalogue.detail_title',['name'=>$name])];
+    $title=achbotMessageHtml('purchase.catalogue.detail_title',['name'=>$name]);
+    $units='';$gifts='';$prices=[];$descriptions=[$description];
+    $config=$fact['terms']['config']??[];
+    $offerName=trim((string)($config['public_title']??''));
     if ($rates!==null) {
-        $lines[]=achbotMessage('purchase.catalogue.detail_custom_rates',['volume'=>$money($rates['volume']),'days'=>$money($rates['days'])]);
+        $units=achbotMessageHtml('purchase.catalogue.detail_custom_rates',[
+            'volume'=>achbotPurchaseCardMoney($rates['volume']),
+            'days'=>achbotPurchaseCardMoney($rates['days'])]);
     } else {
-        $volume=$fact['volume']??$plan['volume'];
-        $days=$fact['days']??$plan['days'];
-        $lines[]=achbotMessage('purchase.catalogue.detail_units',['volume'=>$volume,'days'=>$days]);
-        if ($fact!==null) {
-            if ($fact['volume']>$fact['base_volume']) $lines[]=achbotMessage('purchase.catalogue.offer_volume',['volume'=>$fact['volume']-$fact['base_volume']]);
-            if ($fact['days']>$fact['base_days']) $lines[]=achbotMessage('purchase.catalogue.offer_days',['days'=>$fact['days']-$fact['base_days']]);
-            if ($fact['saving']>0) $lines[]=achbotMessage('purchase.catalogue.detail_base',['price'=>$money($fact['base'])]);
+        $base=['volume'=>$fact['base_volume']??$plan['volume'],'days'=>$fact['base_days']??$plan['days']];
+        $total=['volume'=>$fact['volume']??$plan['volume'],'days'=>$fact['days']??$plan['days']];
+        [$units,$gifts]=achbotPurchaseCardUnits($base,$total);
+        if ($fact!==null && $fact['saving']>0) {
+            $prices[]=achbotMessageHtml('purchase.catalogue.detail_base',['price'=>achbotPurchaseCardMoney($fact['base'])]);
+            $prices[]=achbotMessageHtml('purchase.catalogue.detail_discount',['saving'=>achbotPurchaseCardMoney($fact['saving'])]);
         }
-        $lines[]=achbotMessage('purchase.catalogue.detail_price',['price'=>$money($final)]);
+        $prices[]=achbotMessageHtml('purchase.catalogue.detail_price',['price'=>achbotPurchaseCardMoney($final)]);
     }
-    if ($conditional) $lines[]=achbotMessage('purchase.catalogue.detail_conditional');
-    if ($description!=='') $lines[]=$description;
-    if ($fact!==null) {
-        $config=$fact['terms']['config'];
-        foreach (['public_title','public_description'] as $field)
-            if (trim((string)($config[$field]??''))!=='') $lines[]=(string)$config[$field];
-    }
-    // Telegram's native message budget, measured before HTML escaping.
-    // Preserve the entire description across pages rather than truncate it.
-    $body=implode("\n\n",$lines);
-    $pages=[];$page='';$units=0;
-    $chars=preg_split('//u',$body,-1,PREG_SPLIT_NO_EMPTY);
-    if ($chars===false) throw new RuntimeException('catalogue_detail_encoding_invalid');
-    foreach ($chars as $char) {
-        $size=strlen($char)===4?2:1;
-        if ($units+$size>4096) {$pages[]=$page;$page='';$units=0;}
-        $page.=$char;$units+=$size;
-    }
-    if ($page!=='') $pages[]=$page;
-    return ['label'=>$label,'pages'=>array_map(static fn($v)=>htmlspecialchars($v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'),$pages)];
+    $offerText=$offerName!==''?achbotMessageHtml('purchase.catalogue.detail_offer',['name'=>$offerName]):'';
+    $benefits=implode("\n",array_filter([$offerText,$gifts],static fn($s)=>$s!==''));
+    $descriptions[]=$config['public_description']??'';
+    $context=isset($plan['server_title'],$plan['category_title'])?
+        achbotCatalogueContextHtml($plan['server_title'],$plan['category_title']):'';
+    $body=achbotPurchaseCardSections([$title,implode("\n",array_filter([$context,$units],static fn($v)=>$v!=='')),$benefits,implode("\n",$prices),
+        $conditional?achbotMessage('purchase.catalogue.detail_conditional'):'',
+        achbotPurchaseCardDescription($descriptions)]);
+    return ['label'=>$label,'pages'=>\AchBot\Subscription\Presentation\messageParts($body)];
 }
 
 function achbotCustomerPurchasePlans(mysqli $db,array $user,array $states,string $mode,int $actor,int $primary,?int $server=null,?int $category=null): array {
