@@ -116,8 +116,8 @@ function achbotPromotionReportSnapshot(mysqli $db,int $id,?int $since,?int $unti
                 if ($original['funded']!==1) throw new DomainException('promotion_report_debit');
                 $count=$quote['request']['quantity'];$recorded=$original['recorded'];
                 unset($original['paid_operations'],$original['zero_operations']);
-                $volume=(int)($fact['volume']??0)-(int)($fact['base_volume']??0);
-                $days=(int)($fact['days']??0)-(int)($fact['base_days']??0);
+                $volume=achbotUnitWholeDelta($fact['volume']??0,$fact['base_volume']??0,'volume');
+                $days=achbotUnitWholeDelta($fact['days']??0,$fact['base_days']??0,'days');
                 $add=$original+['base'=>$fact['base'],'saving'=>$fact['saving'],
                     'volume'=>achbotPromotionRatio($count,$volume,1,PHP_INT_MAX),
                     'days'=>achbotPromotionRatio($count,$days,1,PHP_INT_MAX),

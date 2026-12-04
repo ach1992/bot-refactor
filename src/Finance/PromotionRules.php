@@ -165,7 +165,7 @@ function achbotPromotionEligibleFact(array $rule,array $terms,array $config,stri
     $mode=$rule['rule_mode']??'coupon';
     $effects=achbotPromotionEffects($terms,$config);
     try {
-        $benefits=achbotPromotionBenefits($q,$effects,achbotServiceDaysMax(),achbotServiceVolumeMax());
+        $benefits=achbotPromotionBenefits($q,$effects,achbotUnitDurationLimit(),PHP_INT_MAX);
         achbotPromotionRequireCrossAddon($q,$benefits,time());
     } catch (DomainException $e) {$reason='discount_not_for_service';return null;}
     if ($benefits['saving']===0 && $benefits['bonus_days']===0 && $benefits['bonus_volume']===0) return null;
@@ -223,8 +223,8 @@ function achbotPromotionCatalogue(mysqli $db,int $uid,int $primary,array $user,a
     foreach ($plans as $p) {
         $id=(int)$p['id'];$sid=(int)$p['server_id'];
         $price=achbotStandardPurchasePrice($user,$states,$id,$sid,(int)$p['price'],1,$uid,$primary);
-        $days=achbotWholeServiceUnits($p['days'],achbotServiceDaysMax());
-        $volume=achbotWholeServiceUnits($p['volume'],achbotServiceVolumeMax());
+        $days=achbotPlanUnit($p,'days');
+        $volume=achbotPlanUnit($p,'volume');
         if ($price===null || (!$conditional && ($days===null || $volume===null))) continue;
         $pending[$id]=['plan'=>$p,'quote'=>['kind'=>'BUY','variant'=>$variant,'plan_id'=>$id,
             'server_id'=>$sid,'price'=>$price,'days'=>$days,'volume'=>$volume]];
@@ -256,9 +256,10 @@ function achbotPromotionCampaignFact(array $f): array {
     if (!is_int($f['id']??null) || $f['id']<=0 || !is_array($f['terms']??null) ||
         ($f['terms']['mode']??null)!=='campaign' || !is_string($f['route']??null) ||
         !is_array($f['segments']??null)) throw new RuntimeException('promotion_quote_invalid');
-    foreach (['base','saving','base_days','base_volume','days','volume'] as $key)
+    foreach (['base','saving'] as $key)
         if (!is_int($f[$key]??null) || $f[$key]<0) throw new RuntimeException('promotion_quote_invalid');
-    if ($f['saving']>$f['base'] || $f['days']<$f['base_days'] || $f['volume']<$f['base_volume'] ||
+    if (count(array_intersect(['base_days','base_volume','days','volume'],array_keys($f)))!==4 ||
+        achbotPromotionComposeUnits([$f])===null || $f['saving']>$f['base'] ||
         ($f['saving']===0 && $f['days']===$f['base_days'] && $f['volume']===$f['base_volume']))
         throw new RuntimeException('promotion_quote_invalid');
     return $f;
@@ -295,8 +296,8 @@ function achbotPromotionRequireCrossAddon(array $q,array $units,?int $now=null):
         throw new DomainException('promotion_cross_addon_native_unavailable');
     $now=$now??$native['observed_at'];
     if (($q['kind']==='ADD_VOLUME' && $native['expire']<=$now) ||
-        $units['days']>achbotServiceDaysMax(max($now,$native['expire'])) ||
-        $units['volume']>intdiv(PHP_INT_MAX-$native['quota'],1073741824))
+        !achbotUnitValid($units['days'],'days',true,max($now,$native['expire'])) ||
+        achbotUnitNative($units['volume'],'volume')>PHP_INT_MAX-$native['quota'])
         throw new DomainException('promotion_cross_addon_native_unavailable');
 }
 
@@ -306,8 +307,8 @@ function achbotPromotionRequireCrossAddon(array $q,array $units,?int $now=null):
 function achbotPromotionApplyQuoteUnits(array $q): array {
     $facts=achbotDiscountQuoteFacts(['request'=>$q]);
     $units=achbotPromotionComposeUnits($facts,$q);
-    if ($units['has_unit_facts'] && ($units['days']>achbotServiceDaysMax() ||
-        $units['volume']>achbotServiceVolumeMax()))
+    if ($units['has_unit_facts'] && (!achbotUnitValid($units['days'],'days',true) ||
+        !achbotUnitValid($units['volume'],'volume',true)))
         throw new DomainException('promotion_combined_units_invalid');
     achbotPromotionRequireCrossAddon($q,$units,time());
     $q['days']=$units['days'];$q['volume']=$units['volume'];
@@ -378,7 +379,7 @@ function achbotPromotionDraftBase(array $pay,array $context): array {
         'standard','renew'=>$context['volume'],
         'custom'=>(int)$pay['volume'],'volume'=>achbotPinnedAddonUnits($pay),default=>0
     };
-    if (!is_int($days) || !is_int($volume)) throw new DomainException('promotion_base_units_changed');
+    if (!achbotUnitValid($days,'days',true,0) || !achbotUnitValid($volume,'volume',true,0)) throw new DomainException('promotion_base_units_changed');
     $q=['kind'=>$kind,'variant'=>$kind==='BUY'?$mode:'managed','price'=>(int)$pay['price'],
         'server_id'=>(int)$pay['server_id'],'plan_id'=>(int)$pay['plan_id'],'days'=>$days,'volume'=>$volume];
     if (in_array($kind,['ADD_TIME','ADD_VOLUME'],true) && is_string($pay['addon_scope_snapshot']??null))

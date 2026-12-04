@@ -317,8 +317,8 @@ function achbotValidPlanForOrder(\mysqli $db,array $order,int $planId,bool $lock
     $stmt->bind_param('i',$planId);$stmt->execute();$plan=$stmt->get_result()->fetch_assoc();$stmt->close();
     if (!$plan || (int)$plan['server_active']!==1 ||
         !achbotSupportsProviderType($plan['provider_type']) ||
-        achbotWholeServiceUnits($plan['days'],achbotServiceDaysMax())===null ||
-        achbotWholeServiceUnits($plan['volume'],achbotServiceVolumeMax(),$allowUnlimitedVolume)===null ||
+        achbotPlanUnit($plan,'days')===null ||
+        achbotPlanUnit($plan,'volume',$allowUnlimitedVolume)===null ||
         !achbotSupportsPlan($db,$planId,(int)$plan['server_id'],$lock,$historical) ||
         !in_array((int)$plan['server_state'],[1,2],true))
         return null;

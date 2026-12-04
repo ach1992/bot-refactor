@@ -478,8 +478,8 @@ def main():
             INSERT INTO server_info(id,title,ucount,remark,flag,active,state) VALUES (2,'Server','100','fixture','',1,1);
             INSERT INTO server_config(id,panel_url,type,username,password,provider_connection_id,provider_instance_key,provider_version,provider_enabled)
             VALUES (2,'https://fixture.invalid','pasarguard','fixture','fixture',2,REPEAT('a',32),'5.5.1',1);
-            INSERT INTO server_plans(id,catid,server_id,title,days,volume,price,descr,active,date,provider_group_ids)
-            VALUES (7,1,2,'Plan',30,2,100,'description',1,'fixture','[1]');""")
+            INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids)
+            VALUES (7,1,2,'Plan',2592000,2147483648,100,'description',1,'fixture','[1]');""")
         assert run('promotion_domain')['events']==[['typed_domain',True]]
         cases.append('typed_promotion_commands_actor_instance_revision_replay_and_role')
         home=admin(callback='promoHome')
@@ -673,7 +673,7 @@ def main():
         assert price==80 and policy(pid)['campaign']['id']==rid and policy(pid)['campaign']['volume']==4 and policy(pid)['campaign']['days']==35,(r,policy(pid))
         body=r['events'][-1][1]
         assert 'Public &lt;winter&gt;' in body and 'Public &amp; welcome' in body and 'Winter gift' not in body and '35' in body,r
-        assert body.count('مبلغ قابل پرداخت:')==1 and catalog_message('payment.discounts.card_payable',amount='80 تومان') in body and catalog_message('payment.discounts.card_base_volume',total=4) in body and catalog_message('purchase.catalogue.offer_volume',volume=2) in body,body
+        assert body.count('مبلغ قابل پرداخت:')==1 and catalog_message('payment.discounts.card_payable',amount='80 تومان') in body and catalog_message('payment.discounts.card_base_volume',total='4 گیگابایت') in body and catalog_message('purchase.catalogue.offer_volume',volume=2) in body,body
         purchase_prompt=catalog_message('payment.discounts.card_purchase_method')
         assert catalog_message('purchase.catalogue.detail_description',description='description\nPublic &amp; welcome')+'\n\n'+purchase_prompt in body,body
         assert body.count(purchase_prompt)==1,body

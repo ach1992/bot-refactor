@@ -273,7 +273,9 @@ def main():
         before=old_rows()
         for stmt in promotion_statements():sql(upgrade,stmt)
         from lifecycle_281_schema_plan import statements as lifecycle_statements
+        from plan_282_schema_plan import statements as plan_statements
         for stmt in lifecycle_statements():sql(upgrade,stmt)
+        for stmt in plan_statements():sql(upgrade,stmt)
         assert old_rows()==before
         assert sql(upgrade,"SELECT COUNT(*) FROM discount_redemptions WHERE id>0 AND wallet_pay_id IS NULL AND gift_message_id IS NULL AND wallet_owner_row_id IS NULL AND wallet_facts IS NULL AND wallet_entry_id IS NULL")=='4'
         assert sql(upgrade,"SELECT COUNT(DISTINCT id) FROM discount_redemptions")=='4'
@@ -320,6 +322,7 @@ def main():
 
         for stmt in promotion_statements(from_qa_broadcast=True):sql(qa,stmt)
         for stmt in lifecycle_statements():sql(qa,stmt)
+        for stmt in plan_statements():sql(qa,stmt)
         assert sql(qa,projection)==original
         assert sql(qa,"SELECT CONCAT(userid,':',message_id,':',pinned,':',reply_markup IS NULL) FROM bc_messages WHERE broadcast_id=91")=='1002:887:1:1'
         assert sql(qa,"SELECT CONCAT(new_html,':',replacement_markup IS NULL,':',unknown_markup_cnt) FROM bc_jobs WHERE id=91")=='original edit:1:0'
@@ -354,6 +357,7 @@ def main():
         original_ad=sql(lifecycle,'SELECT * FROM broadcast_ad_entries')
         original_send=sql(lifecycle,'SELECT id,type,state,title,text,tracking_seconds,attribution_seconds FROM send_list')
         for stmt in lifecycle_statements():sql(lifecycle,stmt)
+        for stmt in plan_statements():sql(lifecycle,stmt)
         assert sql(lifecycle,'SELECT * FROM broadcast_ad_entries')==original_ad
         assert sql(lifecycle,'SELECT id,type,state,title,text,tracking_seconds,attribution_seconds FROM send_list')==original_send
         assert sql(lifecycle,'SELECT COUNT(*) FROM send_list WHERE ad_compacted_ack=0 AND ad_compacted_touched=0')=='5'
@@ -365,6 +369,37 @@ def main():
         assert sql(lifecycle,'SELECT body_source_action_id IS NULL FROM bc_jobs WHERE id=1')=='1'
         assert table_definitions(lifecycle)==table_definitions('fresh_single')
         checks.append('lifecycle_stable_additive_migration_preserves_original_ad_evidence')
+
+        # Exact v0.13.5 catalogue conversion: preserve IDs, money, groups,
+        # unlimited zero and the actual stored FLOAT integer (not a rounded
+        # decimal rendering); invalid legacy data stops before any DDL.
+        prior='plan_282_upgrade'
+        sql(None,'CREATE DATABASE '+prior+' CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
+        sql(prior,subprocess.check_output(['git','show','4388c58c09764ba709de0efb43dc8eebc5b54608:database/current-schema.sql'],cwd=ROOT,text=True))
+        sql(prior,"INSERT INTO server_plans(id,catid,server_id,title,days,volume,price,descr,active,date,provider_group_ids) VALUES "
+            "(1,7,2,'Fixture',30,2,123,'description',1,'fixture','[1,2]'),"
+            "(2,7,2,'Unlimited',0,0,0,'preserve',0,'fixture','[]'),"
+            "(3,7,2,'Wide',24855,16777218,321,'wide',1,'fixture',NULL),"
+            "(4,7,2,'Invalid',0.5,1,1,'retain',0,'fixture',NULL)")
+        columns="id,catid,server_id,HEX(title),price,HEX(descr),active,date,provider_group_ids"
+        old=sql(prior,"SELECT "+columns+",CAST(days AS DOUBLE),CAST(volume AS DOUBLE) FROM server_plans ORDER BY id")
+        try:
+            for stmt in plan_statements():sql(prior,stmt)
+        except RuntimeError as e:
+            assert 'plan_282_unrepresentable_legacy_units' in str(e),str(e)
+        else:raise AssertionError('unrepresentable legacy units accepted')
+        assert sql(prior,"SELECT "+columns+",CAST(days AS DOUBLE),CAST(volume AS DOUBLE) FROM server_plans ORDER BY id")==old
+        assert sql(prior,"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='server_plans' AND COLUMN_NAME='volume_bytes'")=='0'
+        # Correct only the synthetic invalid fixture; no production remediation.
+        sql(prior,'UPDATE server_plans SET days=1 WHERE id=4')
+        before=sql(prior,"SELECT "+columns+" FROM server_plans ORDER BY id")
+        for stmt in plan_statements():sql(prior,stmt)
+        assert sql(prior,"SELECT "+columns+" FROM server_plans ORDER BY id")==before
+        expected_rows=[(1,30*86400,2*1073741824),(2,0,0),(3,24855*86400,16777218*1073741824),(4,86400,1073741824)]
+        assert sql(prior,'SELECT id,duration_seconds,volume_bytes FROM server_plans ORDER BY id')=='\n'.join('\t'.join(map(str,r)) for r in expected_rows)
+        assert table_definitions(prior)==table_definitions('fresh_single')
+        checks.append('plan_native_units_exact_migration_and_preflight_guard')
+
 
 
         for name,drop,restore in (

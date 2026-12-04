@@ -338,9 +338,9 @@ def check():
                 storage.text(url)+",'pasarguard','','fixture-private-key');"
                 "INSERT INTO server_info(id,title,ucount,remark,flag,active,state) VALUES(2,'Fixture purchase server',10,'buyfixture','',1,1);"
                 "INSERT INTO server_categories(id,title,parent,active) VALUES(1,'Fixture category',0,1);"
-                "INSERT INTO server_plans(id,catid,server_id,title,days,volume,price,descr,active,date,provider_group_ids) VALUES "
-                "(7,1,2,'Fixture',30,2,100,'description',1,'fixture','[1,2]'),"
-                "(8,1,2,'Free fixture',30,2,0,'fixture-free',1,'fixture','[1,2]');")
+                "INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids) VALUES "
+                "(7,1,2,'Fixture',2592000,2147483648,100,'description',1,'fixture','[1,2]'),"
+                "(8,1,2,'Free fixture',2592000,2147483648,0,'fixture-free',1,'fixture','[1,2]');")
             sql(work,env,storage.connection(2,2,url))
             sql(work,env,"UPDATE users SET step='none',freetrial=NULL,temp=NULL,wallet=50000,is_agent=0,discount_percent=NULL; "
                 "UPDATE users SET is_agent=1,discount_percent='{\"normal\":10,\"plans\":{},\"servers\":{}}' WHERE userid=9002")
@@ -491,9 +491,9 @@ def check():
         no_new_effect(php(work,env,driver,route='trial'))
         no_new_effect(php(work,env,driver,route='boundary'))
         sql(work,env,"UPDATE setting SET value='{\"testAccount\":\"on\"}' WHERE type='BOT_STATES'")
-        sql(work,env,"UPDATE server_plans SET days=31 WHERE id=8")
+        sql(work,env,"UPDATE server_plans SET duration_seconds=2678400 WHERE id=8")
         no_new_effect(php(work,env,driver,route='boundary'))
-        sql(work,env,"UPDATE server_plans SET days=30 WHERE id=8")
+        sql(work,env,"UPDATE server_plans SET duration_seconds=2592000 WHERE id=8")
         cases.append('trial_current_policy_and_entitlement_rechecked_before_reservation')
         sql(work,env,"UPDATE users SET freetrial='used' WHERE userid=1001")
         no_new_effect(php(work,env,driver,route='boundary'))

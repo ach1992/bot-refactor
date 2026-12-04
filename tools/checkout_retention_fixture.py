@@ -13,8 +13,8 @@ CATALOG_SQL="""INSERT INTO server_categories(id,title,parent,active) VALUES (1,'
 INSERT INTO server_info(id,title,ucount,remark,flag,active,state) VALUES (2,'Fixture server','1000000','fixture','',1,1);
 INSERT INTO server_config(id,panel_url,type,username,password,provider_connection_id,provider_instance_key,provider_version,provider_enabled)
 VALUES (2,'https://fixture.invalid','pasarguard','fixture','fixture',2,REPEAT('a',32),'5.5.1',1);
-INSERT INTO server_plans(id,catid,server_id,title,days,volume,price,descr,active,date,provider_group_ids)
-VALUES (7,1,2,'Fixture plan',30,2,100,'description',1,'fixture','[1]');
+INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids)
+VALUES (7,1,2,'Fixture plan',2592000,2147483648,100,'description',1,'fixture','[1]');
 INSERT INTO setting(type,value) VALUES ('BOT_STATES','{"sellState":"on","walletState":"on","remark":"digits","agencyState":"off","plandelkhahState":"on","gbPrice":10,"dayPrice":20,"individualExistence":"on","renewAccountState":"on","increaseTimeState":"on","increaseVolumeState":"on"}');"""
 DRIVER=r'''<?php
 declare(strict_types=1);

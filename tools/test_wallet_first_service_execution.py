@@ -422,9 +422,26 @@ try {
         $r=['modes'=>array_map(static fn($mode)=>achbotCheckoutModeMatchesRequest($p,$mode),['standard','custom','renew','day','volume','sconfig']),
             'provider'=>achbotSupportsProviderType('marzban'),'subject'=>achbotProviderPaymentSubjectServer($db,$p)];
     }
+
+    elseif ($x['op']==='plan_wizard_exact') {
+        require_once $argv[1].'/src/Admin/ManagementFlow.php';
+        $d=['nonce'=>'0123456789ab','rev'=>1,'kind'=>'plan','stage'=>'title','values'=>[]];
+        foreach ([['text',$x['title']],['text','100'],['category','1'],['server','2'],
+            ['text','12 h'],['text','500 MB'],['text','fixture exact units']] as [$action,$input])
+            achbotPlanWizardAdvance($db,$d,$action,$input);
+        achbotPlanWizardPrepare($db,$d);
+        achbotPlanWizardAdvance($db,$d,'pick','0');
+        achbotPlanWizardAdvance($db,$d,'done','0');
+        [$body,$keys]=achbotPlanWizardView($db,$d);
+        $db->begin_transaction();
+        $id=achbotPlanWizardAdvance($db,$d,'save','0');
+        $db->commit();
+        $r=['id'=>$id,'review'=>$body,'row'=>achbotProviderRow($db,
+            'SELECT duration_seconds,volume_bytes,price FROM server_plans WHERE id=?','i',[$id])];
+    }
     elseif ($x['op']==='checkout_insert') {
         require_once $argv[1].'/src/Finance/CheckoutAdmission.php';
-        $h=$x['hash'];$uid=(int)($x['actor']??1001);$type=$x['type'];$price=$x['price'];$sid=$type==='INCREASE_WALLET'?0:2;$plan=$type==='INCREASE_WALLET'?0:7;
+        $h=$x['hash'];$uid=(int)($x['actor']??1001);$type=$x['type'];$price=$x['price'];$sid=$type==='INCREASE_WALLET'?0:2;$plan=$type==='INCREASE_WALLET'?0:(int)($x['plan']??7);
         $order=(int)($x['order']??0);$days=(int)($x['days']??0);$volume=(int)($x['volume']??0);
         $count=(int)($x['quantity']??1);$description=(string)($x['description']??'fixture');$agent=(int)($x['agent_bought']??0);
         $snapshot=null;$scoped=false;
@@ -439,7 +456,7 @@ try {
         $stmt=$db->prepare("INSERT INTO pays(hash_id,user_id,type,price,request_date,state,server_id,plan_id,order_id,day,volume,agent_count,description,addon_scope_snapshot,agent_bought)
             VALUES (?,?,?,?,UNIX_TIMESTAMP(),'pending',?,?,?,?,?,?,?,?,?)");
         $stmt->bind_param('sisiiiiiiissi',$h,$uid,$type,$price,$sid,$plan,$order,$days,$volume,$count,$description,$snapshot,$agent);
-        $display=$plan?achbotProviderRow($db,'SELECT days,volume FROM server_plans WHERE id=?','i',[$plan]):[];
+        $display=$plan?achbotProviderRow($db,'SELECT duration_seconds,volume_bytes FROM server_plans WHERE id=?','i',[$plan]):[];
         $pricingUser=achbotProviderRow($db,'SELECT is_agent,discount_percent FROM users WHERE userid=?','i',[$uid]);
         $pricingStates=json_decode(achbotProviderRow($db,"SELECT value FROM setting WHERE type='BOT_STATES'")['value'],true);
         $pricing=$x['pricing_policy']??achbotAgencyQuotePolicy($pricingUser,$pricingStates,$plan,$sid);
@@ -459,7 +476,7 @@ try {
         $db->begin_transaction();
         achbotProviderPinPayment($db,$x['pay']);
         $p=achbotProviderRow($db,'SELECT * FROM pays WHERE id=? FOR UPDATE','i',[$x['pay']]);
-        $plan=achbotProviderRow($db,'SELECT days,volume FROM server_plans WHERE id=?','i',[(int)$p['plan_id']]);
+        $plan=achbotProviderRow($db,'SELECT duration_seconds,volume_bytes FROM server_plans WHERE id=?','i',[(int)$p['plan_id']]);
         achbotCheckoutSealDraftLocked($db,$x['pay'],$p,$plan,['remark'=>'digits']);
         $db->commit();$r=true;
     }
@@ -1009,17 +1026,17 @@ def main():
                 INSERT INTO server_info(id,title,ucount,remark,flag,active,state) VALUES (2,'Fixture PG','100','pgfixture','',1,1);
                 UPDATE server_config SET provider_connection_id=2,provider_instance_key=REPEAT('a',32),
                     provider_version='5.5.1',provider_enabled=1 WHERE id=2;
-                INSERT INTO server_plans(id,catid,server_id,title,days,volume,price,descr,active,date,provider_group_ids)
-                VALUES (7,1,2,'Fixture PG',30,2,100,'description',1,'fixture','[1,2]');""")
+                INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids)
+                VALUES (7,1,2,'Fixture PG',2592000,2147483648,100,'description',1,'fixture','[1,2]');""")
             sql(f"""INSERT INTO server_config(id,panel_url,type,username,password,provider_connection_id,provider_instance_key,provider_version,provider_enabled)
                 VALUES (3,'{base}','pasarguard','fixture','fixture',2,REPEAT('a',32),'5.5.1',1);
                 INSERT INTO server_info(id,title,ucount,remark,flag,active,state) VALUES (3,'Fixture alias','200','pgalias','',1,1);
                 INSERT INTO setting(type,value) VALUES ('ACHBOT_PANEL_GROUP','fixture group');
                 UPDATE server_info SET panel_group_id=LAST_INSERT_ID() WHERE id IN (2,3);
-                INSERT INTO server_plans(id,catid,server_id,title,days,volume,price,descr,active,date,provider_group_ids)
-                VALUES (8,1,2,'Fixture PG next',30,2,100,'description',1,'fixture','[1,2]'),
-                       (9,1,3,'Fixture PG alias',30,2,100,'description',1,'fixture','[1,2]'),
-                       (10,1,2,'Fixture PG group change',30,2,100,'description',1,'fixture','[1]');""")
+                INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids)
+                VALUES (8,1,2,'Fixture PG next',2592000,2147483648,100,'description',1,'fixture','[1,2]'),
+                       (9,1,3,'Fixture PG alias',2592000,2147483648,100,'description',1,'fixture','[1,2]'),
+                       (10,1,2,'Fixture PG group change',2592000,2147483648,100,'description',1,'fixture','[1]');""")
             sql('UPDATE users SET wallet=50000 WHERE userid=9002')
             sql("CREATE TABLE fixture_addon_merchant(id INT AUTO_INCREMENT PRIMARY KEY,action VARCHAR(10),amount INT) ENGINE=InnoDB")
             driver=work/'execution.php';driver.write_text(PHP)
@@ -1733,8 +1750,8 @@ def main():
                 sql(f"""INSERT INTO server_config(id,panel_url,type,username,password,provider_connection_id,provider_instance_key,provider_version,provider_enabled)
                     SELECT {sid},panel_url,type,username,password,provider_connection_id,provider_instance_key,provider_version,provider_enabled FROM server_config WHERE id=2;
                     INSERT INTO server_info(id,title,ucount,remark,flag,active,state) VALUES ({sid},'Fixture removed','10','removed','',1,1);
-                    INSERT INTO server_plans(id,catid,server_id,title,days,volume,price,descr,active,date,provider_group_ids)
-                    VALUES ({sid},1,{sid},'Fixture removed',30,2,100,'description',1,'fixture','[1,2]');""")
+                    INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids)
+                    VALUES ({sid},1,{sid},'Fixture removed',2592000,2147483648,100,'description',1,'fixture','[1,2]');""")
                 op=issue(mode,'resolution-removed-server',server=sid,plan=sid);fund(mode,op)
                 sql(f"START TRANSACTION; DELETE FROM server_config WHERE id={sid}; DELETE FROM server_info WHERE id={sid}; COMMIT")
                 before=finance();bal=int(sql('SELECT wallet FROM users WHERE userid=1001'));wire=len(requests)
@@ -3194,11 +3211,11 @@ DELIMITER ;
                     return h,pid
                 h,pid=draft('changed-entitlement')
                 prior=finance();before=len(requests)
-                sql("UPDATE server_plans SET days=31 WHERE id=7")
+                sql("UPDATE server_plans SET duration_seconds=2678400 WHERE id=7")
                 php(mode,'checkout_wallet',hash=h,expect_error='service_plan_units_changed')
                 assert finance()==prior and len(requests)==before
                 assert sql(f"SELECT checkout_operation_id IS NULL FROM pays WHERE id={pid}")=='1'
-                sql("UPDATE server_plans SET days=30 WHERE id=7")
+                sql("UPDATE server_plans SET duration_seconds=2592000 WHERE id=7")
                 cases.append(mode+'_displayed_plan_cannot_be_silently_requoted')
                 code=mode+'-discount'
                 sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{code}','percent',20,0,2,1)")
@@ -3268,11 +3285,11 @@ DELIMITER ;
                 # as management, funding and the Native absolute expiry.
                 max_days=(2147483647-int(time.time()))//86400
                 long_days=max_days-1
-                sql(f"UPDATE server_plans SET days={max_days+1} WHERE id=7")
+                sql(f"UPDATE server_plans SET duration_seconds={(max_days+1)*86400} WHERE id=7")
                 before=finance();request_count=len(requests)
                 assert php(mode,'checkout_insert',hash=mode+'-ui-overflow',type='BUY_SUB',price=100)==0
                 assert finance()==before and len(requests)==request_count
-                sql(f"UPDATE server_plans SET days={long_days} WHERE id=7")
+                sql(f"UPDATE server_plans SET duration_seconds={(long_days)*86400} WHERE id=7")
                 lh,lpid=insert_checkout('long','BUY_SUB')
                 lr=php(mode,'checkout_wallet',hash=lh)
                 assert lr['status']=='funded',lr
@@ -3286,7 +3303,7 @@ DELIMITER ;
                 assert ar['status']=='funded',ar
                 assert json.loads(sql(f"SELECT quote_payload FROM service_operations WHERE id={ar['id']}"))['request']['days']==long_days
                 for stage in ('progressed','applied','completed'):step(mode,ar['id'],stage)
-                sql('UPDATE server_plans SET days=30 WHERE id=7')
+                sql('UPDATE server_plans SET duration_seconds=2592000 WHERE id=7')
                 cases.append(mode+'_actual_long_checkout_and_auto_renew_storage_bound')
                 h,pid=insert_checkout('custom','BUY_SUB',days=10,volume=3,description=mode+'-custom-checkout')
                 r=php(mode,'checkout_wallet',hash=h)
@@ -4391,17 +4408,62 @@ DELIMITER ;
                     assert (q['price'],q['volume'],q['days'])==(80,4,34),q
                     promo_pause(rid);promo_complete(op);promo_one_usage(rid,op)
                     assert native(target)['data_limit']==4*1073741824
-                    assert sql("SELECT CONCAT(price,':',volume,':',days) FROM server_plans WHERE id=7")=='100:2:30'
+                    assert sql("SELECT CONCAT(price,':',volume_bytes,':',duration_seconds) FROM server_plans WHERE id=7")=='100:2147483648:2592000'
                     cases.append(mode+'_campaign_auto_renewal_uses_same_funding_and_native_pipeline')
                     pid=php(mode,'checkout_insert',hash=mode+'-receipt-labels',type='BUY_SUB',price=100)
                     assert pid>0 and php(mode,'checkout_manual',pay=pid,submit=False)
                     quote=php(mode,'original_receipt_quote',pay=pid,mode='standard')
                     assert quote and quote['days']==30 and quote['price']==100,quote
                     original=sql("SELECT title FROM server_plans WHERE id=7")
-                    sql("UPDATE server_plans SET title='Changed after issue',days=31,price=200 WHERE id=7")
+                    sql("UPDATE server_plans SET title='Changed after issue',duration_seconds=2678400,price=200 WHERE id=7")
                     assert php(mode,'original_receipt_quote',pay=pid,mode='standard')==quote
-                    sql("UPDATE server_plans SET title='"+original.replace("'","''")+"',days=30,price=100 WHERE id=7")
+                    sql("UPDATE server_plans SET title='"+original.replace("'","''")+"',duration_seconds=2592000,price=100 WHERE id=7")
                     cases.append(mode+'_manual_receipt_original_frozen_quote')
+
+                    # A new catalogue plan flows through the same persisted
+                    # draft, Wallet, provider, delivery, reports and renewals.
+                    sql("UPDATE users SET wallet=50000,is_agent=0,step='none' WHERE userid=1001; UPDATE server_info SET ucount=100 WHERE id=2")
+                    created=php(mode,'plan_wizard_exact',title='Subunit '+mode)
+                    pid=created['id']
+                    assert int(created['row']['duration_seconds'])==43200 and int(created['row']['volume_bytes'])==524288000,created
+                    assert '12 ساعت' in created['review'] and '500 مگابایت' in created['review'],created
+                    h=mode+'-exact-subunit-buy'
+                    invoice=php(mode,'checkout_insert',hash=h,type='BUY_SUB',price=100,plan=pid)
+                    assert invoice>0 and php(mode,'historical_checkout',pay=invoice) is True,invoice
+                    before=posts()
+                    result=php(mode,'checkout_wallet',hash=h)
+                    assert result['status']=='funded',result
+                    op=result['operation'];q=promo_quote(op)
+                    assert (q['days'],q['volume'],q['price'])==('s:43200','b:524288000',100),q
+                    promo_complete(op)
+                    assert posts()==before+1
+                    assert php(mode,'checkout_wallet',hash=h)['status']=='already_funded'
+                    assert sql(f"SELECT COUNT(*) FROM wallet_entries WHERE source_kind='service_debit' AND source_ref='{op}'")=='1'
+                    order=int(sql(f"SELECT order_id FROM service_effects WHERE source_kind='service_operation' AND source_ref='{op}'"))
+                    assert native(order)['data_limit']==524288000 and abs(promo_epoch(native(order)['expire'])-int(time.time())-43200)<180
+                    did=int(sql(f"SELECT id FROM payment_delivery_intents WHERE service_operation_id={op}"))
+                    assert php(mode,'deliver',id=did)=='acknowledged'
+                    delivered=sql(f"SELECT caption FROM fixture_telegram WHERE intent_id={did}")
+                    assert '500 مگابایت' in delivered and '12 ساعت' in delivered,delivered
+                    # Renew the same exact plan, then auto-renew it after
+                    # exhausting traffic. Neither path consults a new unit UI.
+                    h=mode+'-exact-subunit-renew'
+                    invoice=php(mode,'checkout_insert',hash=h,type='RENEW_ACCOUNT',price=100,plan=pid,order=order)
+                    assert invoice>0 and php(mode,'historical_checkout',pay=invoice) is True,invoice
+                    result=php(mode,'checkout_wallet',hash=h);assert result['status']=='funded',result
+                    op=result['operation'];q=promo_quote(op)
+                    assert (q['days'],q['volume'])==('s:43200','b:524288000'),q
+                    promo_complete(op)
+                    assert native(order)['data_limit']==524288000 and abs(promo_epoch(native(order)['expire'])-int(time.time())-43200)<180
+                    sql(f"UPDATE orders_list SET notif=1,autoRenew='on' WHERE id={order}")
+                    native(order)['used_traffic']=native(order)['data_limit']
+                    result=php(mode,'auto',order=order)
+                    assert result['status']=='funded',result
+                    q=promo_quote(result['id']);assert (q['days'],q['volume'])==('s:43200','b:524288000'),q
+                    promo_complete(result['id'])
+                    assert native(order)['data_limit']==524288000 and abs(promo_epoch(native(order)['expire'])-int(time.time())-43200)<180
+                    cases.append(mode+'_exact_subunit_wizard_checkout_native_delivery_renew_and_auto')
+
 
                     assert not faults and not errors,(faults,errors)
                 sql("UPDATE users SET is_agent=0,discount_percent=NULL WHERE userid=9002")
@@ -4689,7 +4751,7 @@ DELIMITER ;
             if 'payment-actions' in active:
                 sql("""UPDATE users SET wallet=50000,refered_by=0,step='none',is_agent=0 WHERE userid=1001;
                     UPDATE server_info SET ucount=100,state=1,active=1 WHERE id=2;
-                    UPDATE server_plans SET days=30,volume=2,price=100,active=1 WHERE id=7;
+                    UPDATE server_plans SET duration_seconds=2592000,volume_bytes=2147483648,price=100,active=1 WHERE id=7;
                     DELETE FROM setting WHERE type='BOT_STATES'; INSERT INTO setting(type,value) VALUES ('BOT_STATES','{"sellState":"on","walletState":"on","cartToCartState":"on","renewAccountState":"on","increaseTimeState":"on","increaseVolumeState":"on","plandelkhahState":"on","gbPrice":10,"dayPrice":20}')""")
                 for mode in modes:
                     def new_invoice(label,typ,**kw):
@@ -4783,7 +4845,7 @@ DELIMITER ;
                 sql("UPDATE users SET wallet=50000,refered_by=0 WHERE userid=1001; UPDATE server_info SET ucount=100 WHERE id=2")
                 for mode in modes:
                     report_revision_cases(mode)
-                    sql("UPDATE users SET step='none',is_agent=0,discount_percent=NULL WHERE userid=1001; UPDATE setting SET value=JSON_SET(value,'$.sellState','on','$.walletState','on') WHERE type='BOT_STATES'; UPDATE server_plans SET days=30,volume=2,price=100,active=1 WHERE id=7; UPDATE server_info SET active=1,state=1 WHERE id=2")
+                    sql("UPDATE users SET step='none',is_agent=0,discount_percent=NULL WHERE userid=1001; UPDATE setting SET value=JSON_SET(value,'$.sellState','on','$.walletState','on') WHERE type='BOT_STATES'; UPDATE server_plans SET duration_seconds=2592000,volume_bytes=2147483648,price=100,active=1 WHERE id=7; UPDATE server_info SET active=1,state=1 WHERE id=2")
                     discount_lifecycle_cases(mode)
         finally:
             release.set();server.shutdown();server.server_close();thread.join(5)

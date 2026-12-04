@@ -588,7 +588,7 @@ def main():
         for sid,active,server_state,capacity in [(2,1,1,100),(3,0,1,10),(4,1,2,10),(5,1,1,0),(6,1,1,10)]:
             sql(f"INSERT INTO server_info(id,title,ucount,remark,flag,active,state) VALUES ({sid},'Server {sid}','{capacity}','fixture','',{active},{server_state}); INSERT INTO server_config(id,panel_url,type,username,password,provider_connection_id,provider_instance_key,provider_version,provider_enabled) VALUES ({sid},'https://fixture.invalid','pasarguard','fixture','fixture',{sid},REPEAT('a',32),'5.5.1',1)")
         for pid,sid,cat,active,groups in [(7,2,1,1,'[1]'),(8,2,1,0,'[1]'),(9,3,1,1,'[1]'),(10,4,1,1,'[1]'),(11,5,1,1,'[1]'),(12,6,1,1,'[]'),(13,6,2,1,'[1]')]:
-            sql(f"INSERT INTO server_plans(id,catid,server_id,title,days,volume,price,descr,active,date,provider_group_ids) VALUES ({pid},{cat},{sid},'Plan {pid}',30,2,100,'description',{active},'fixture','{groups}')")
+            sql(f"INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids) VALUES ({pid},{cat},{sid},'Plan {pid}',2592000,2147483648,100,'description',{active},'fixture','{groups}')")
         r=run('capacity',callback='availableServers2')
         body=json.dumps(r,ensure_ascii=False)
         assert 'Plan 7' in body and all(f'Plan {i}' not in body for i in range(8,14)),r
@@ -671,12 +671,12 @@ def main():
         redeem(2001,original,'standard','standard','selectCategory1_2_none',80,expect_stale=True)
         original_context=json.loads(sql(f"SELECT checkout_draft_context FROM pays WHERE id={original_id}"))
         assert (original_context['days'],original_context['volume'])==(30,2),original_context
-        sql('UPDATE server_plans SET days=31,volume=3 WHERE id=7')
+        sql('UPDATE server_plans SET duration_seconds=2678400,volume_bytes=3221225472 WHERE id=7')
         fresh=run('standard',callback='selectPlan7_1_none')
         fresh_id,_,price,_=latest(2001)
         fresh_context=json.loads(sql(f"SELECT checkout_draft_context FROM pays WHERE id={fresh_id}"))
         assert fresh_id!=original_id and int(price)==250 and (fresh_context['days'],fresh_context['volume'])==(31,3),(fresh,fresh_context)
-        sql('UPDATE server_plans SET price=100,days=30,volume=2 WHERE id=7')
+        sql('UPDATE server_plans SET price=100,duration_seconds=2592000,volume_bytes=2147483648 WHERE id=7')
         cases.append('direct_standard_plan_edits_apply_to_fresh_quotes_preserve_original')
         redeem(2002,run('standard',actor=2002,callback='selectPlan7_1_one'),'agentone','standard','selectCategory1_2_one',80)
         before_bulk=sql('SELECT COUNT(*) FROM pays')
@@ -1426,7 +1426,7 @@ def main():
 
         # Deny new commands for an actual trial even if its template or
         # historical amount/agent flag changes. No provider call is permitted.
-        sql("INSERT INTO server_plans(id,catid,server_id,title,days,volume,price,descr,active,date,provider_group_ids) SELECT 14,catid,server_id,'Trial fixture',days,volume,0,descr,active,date,provider_group_ids FROM server_plans WHERE id=7")
+        sql("INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids) SELECT 14,catid,server_id,'Trial fixture',duration_seconds,volume_bytes,0,descr,active,date,provider_group_ids FROM server_plans WHERE id=7")
         trial=run('seed_order',trial=True)['events'][0][1]
         before=sql("SELECT COUNT(*) FROM pays")
         for phase in (0,1):
@@ -1490,7 +1490,7 @@ def main():
         # Trial-only category and server, with an explicit custom purpose.
         sql("INSERT INTO server_categories(id,title,parent,active) VALUES (3,'Trial category',0,1)")
         sql("INSERT INTO server_info(id,title,ucount,remark,flag,active,state) VALUES (8,'Trial server','10','fixture','',1,1); INSERT INTO server_config(id,panel_url,type,username,password,provider_connection_id,provider_instance_key,provider_version,provider_enabled) VALUES (8,'https://fixture.invalid','pasarguard','fixture','fixture',8,REPEAT('b',32),'5.5.1',1)")
-        sql("INSERT INTO server_plans(id,catid,server_id,title,days,volume,price,descr,active,date,provider_group_ids) VALUES (80,3,8,'Trial only',1,1,0,'description',1,'fixture','[1]'),(81,1,2,'Mixed trial',1,1,0,'description',1,'fixture','[1]'),(82,3,2,'Only trial category',1,1,0,'description',1,'fixture','[1]')")
+        sql("INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids) VALUES (80,3,8,'Trial only',86400,1073741824,0,'description',1,'fixture','[1]'),(81,1,2,'Mixed trial',86400,1073741824,0,'description',1,'fixture','[1]'),(82,3,2,'Only trial category',86400,1073741824,0,'description',1,'fixture','[1]')")
         state(plandelkhahState='off',testAccount='on')
         assert 'selectServer8_none' not in callbacks(run('entry',callback='buySubscription'))
         assert 'selectCategory3_2_none' not in callbacks(run('catalogue',callback='selectServer2_none'))
@@ -2338,7 +2338,7 @@ def main():
         cases.append('recorded_paid_create_exact_origin_all_terminal_states_and_negative_controls')
         # Existing unlimited volume is supported by the common renewal
         # engine. Manual/auto/consent must not disagree about its plan.
-        sql("UPDATE server_plans SET volume=0,days=30,price=125,active=0 WHERE id=8")
+        sql("UPDATE server_plans SET volume_bytes=0,duration_seconds=2592000,price=125,active=0 WHERE id=8")
         assert eligible()==yes
         buttons=callbacks(run('recorded_detail',order=recorded,quota=0))
         assert f'renewAccountAsk{recorded}' in buttons and f'toggleAutoRenew{recorded}' in buttons

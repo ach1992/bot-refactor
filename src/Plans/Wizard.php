@@ -2,6 +2,8 @@
 /** AChBot plan drafts: common product fields, native provider entitlement selection. */
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 
+require_once __DIR__.'/Units.php';
+
 function achbotPlanWizardServer(mysqli $db,int $id,bool $lock=false): array {
     $r=achbotManagementRow($db,'SELECT i.id,i.title,i.active,c.type,c.panel_url,c.username,c.password
         FROM server_info i JOIN server_config c ON c.id=i.id WHERE i.id=?'.($lock?' FOR UPDATE':''),'i',[$id]);
@@ -26,8 +28,19 @@ function achbotPlanWizardPrepare(mysqli $db,array &$d): void {
     $d['choices']=achbotPlanWizardChoices($db,$server);
     $d['values']['targets']=array_values(array_intersect($d['values']['targets']??[],array_column($d['choices'],'id')));
 }
+function achbotPlanWizardNativeDraft(array &$v): void {
+    foreach (['days','volume'] as $field) {
+        $column=achbotUnitColumn($field);
+        if (array_key_exists($field,$v)) {
+            $n=achbotUnitDecode($v[$field],$field);
+            if ($n===null || (isset($v[$column]) && $v[$column]!==$n))
+                throw new RuntimeException('management_input');
+            $v[$column]=$n;unset($v[$field]);
+        }
+    }
+}
 function achbotPlanWizardView(mysqli $db,array $d): array {
-    $v=$d['values'];$stage=$d['stage'];$keys=[];
+    $v=$d['values'];achbotPlanWizardNativeDraft($v);$stage=$d['stage'];$keys=[];
     if ($stage==='category') {
         foreach (achbotManagementRows($db,'SELECT id,title FROM server_categories WHERE active=1 AND parent=0 ORDER BY id') as $row)
             $keys[]=[['text'=>$row['title'],'callback_data'=>achbotManagementButton($d,'category',(string)$row['id'])]];
@@ -45,7 +58,8 @@ function achbotPlanWizardView(mysqli $db,array $d): array {
         $body=achbotManagementText('plan_review',[
             'title'=>achbotManagementEscape($v['title']),'price'=>number_format($v['price']),
             'category'=>achbotManagementEscape($v['category_name']),'server'=>achbotManagementEscape($v['server_name']),
-            'days'=>(string)$v['days'],'volume'=>(string)$v['volume'],
+            'days'=>achbotUnitLabel(achbotUnitEncode($v['duration_seconds'],'days'),'days'),
+            'volume'=>achbotUnitLabel(achbotUnitEncode($v['volume_bytes'],'volume'),'volume'),
             'description'=>achbotManagementEscape($v['description']),
             'access'=>achbotManagementEscape(
                 achbotManagementSelectionSummary(array_column(array_filter($d['choices'],static fn($c)=>in_array($c['id'],$v['targets']??[],true)),'name')))]);
@@ -55,17 +69,13 @@ function achbotPlanWizardView(mysqli $db,array $d): array {
     return [achbotManagementText('plan_'.$stage),$keys];
 }
 function achbotPlanWizardAdvance(mysqli $db,array &$d,string $action,string $input): ?int {
-    $v=&$d['values'];$stage=$d['stage'];
+    $v=&$d['values'];achbotPlanWizardNativeDraft($v);$stage=$d['stage'];
     if (in_array($stage,['title','price','days','volume','description'],true)) {
         if ($action!=='text') throw new RuntimeException('management_input');
         $input=trim($input);
         if ($stage==='price') $v['price']=achbotManagementInteger($input,0);
-        elseif ($stage==='days') {
-            $v['days']=achbotManagementInteger($input,1,achbotServiceDaysMax());
-        } elseif ($stage==='volume') {
-            $v['volume']=achbotManagementInteger($input,1,achbotServiceVolumeMax());
-            if (achbotCatalogServiceUnits($v['volume'],achbotServiceVolumeMax())===null)
-                throw new RuntimeException('management_input');
+        elseif ($stage==='days' || $stage==='volume') {
+            $v[achbotUnitColumn($stage)]=achbotPlanUnitInput($input,$stage);
         }
         else {
             if ($input==='' || mb_strlen($input)>($stage==='description'?1000:150))
@@ -110,6 +120,8 @@ function achbotPlanWizardAdvance(mysqli $db,array &$d,string $action,string $inp
         if ($action==='done' && !empty($v['targets'])) {$d['stage']='review';return null;}
     }
     if ($stage!=='review' || $action!=='save') throw new RuntimeException('management_input');
+    if (achbotPlanUnit($v,'days')===null || achbotPlanUnit($v,'volume')===null)
+        throw new RuntimeException('management_input');
     $server=achbotPlanWizardServer($db,(int)$v['server'],true);
     if (!hash_equals($v['server_fingerprint'],achbotPlanWizardFingerprint($db,$server)))
         throw new RuntimeException('management_targets');
@@ -120,9 +132,9 @@ function achbotPlanWizardAdvance(mysqli $db,array &$d,string $action,string $inp
     if (!$selected || array_diff($selected,$allowed))
         throw new RuntimeException('management_targets');
     $groups=json_encode(achbotPgGroupsCanonical($selected),JSON_THROW_ON_ERROR);
-    $sql="INSERT INTO server_plans(catid,server_id,title,days,volume,price,descr,active,date,provider_group_ids)
+    $sql="INSERT INTO server_plans(catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids)
         VALUES(?,?,?,?,?,?,?,1,?,?)";
-    $args=[$v['category'],$v['server'],$v['title'],$v['days'],$v['volume'],$v['price'],$v['description'],(string)time(),$groups];
+    $args=[$v['category'],$v['server'],$v['title'],$v['duration_seconds'],$v['volume_bytes'],$v['price'],$v['description'],(string)time(),$groups];
     $types='iisiiisss';
     $s=achbotManagementSql($db,$sql,$types,$args);$id=(int)$s->insert_id;$s->close();
     return $id;

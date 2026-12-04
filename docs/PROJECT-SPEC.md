@@ -121,6 +121,13 @@ authentic funds/evidence or treating a migrated PasarGuard account as retired.
   only with affirmative evidence of no delivered service or Native effect.
   Partial/uncertain outcomes do not restore quota. Historical unlinked
   usage is retained as an allowance baseline, not counted as verified sales.
+- Plan creation and edit use the existing stages. Bare positive integers
+  retain their GB/day meaning; explicit MB (binary MiB) and hours permit
+  small plans, with Persian/Arabic digits supported. Display the exact
+  quantity in readable units, not a rounded fractional GB/day. Native
+  byte/second arithmetic and the original quote contract are specified in
+  [Wallet-first architecture](WALLET-FIRST-ARCHITECTURE.md#original-service-operations).
+  Other purchase inputs and unlimited policies are unchanged.
 - Sales promotions share the original discount rule identity, allowance
   journal and Wallet-first command. One automatic campaign is selected by
   priority (ascending ID breaks ties) after agency pricing; the optional

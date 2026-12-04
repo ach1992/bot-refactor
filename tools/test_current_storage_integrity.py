@@ -19,8 +19,8 @@ INSERT INTO server_config(id,panel_url,type,username,password,sub_links,provider
  VALUES(3,'https://fixture.invalid','pasarguard','fixture','fixture-key','fixture-sub',3,REPEAT('a',32),'5.5.1',1);
 INSERT INTO server_info(id,title,ucount,remark,flag,panel_group_id,active) VALUES(3,'fixture','100','fixture','',71,1);
 INSERT INTO server_categories(id,title,parent,active) VALUES(5,'fixture',0,1);
-INSERT INTO server_plans(id,catid,server_id,title,days,volume,price,descr,active,date,provider_group_ids)
- VALUES(7,5,3,'fixture',30,2,100,'fixture',1,'fixture','[1,2]');
+INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids)
+ VALUES(7,5,3,'fixture',2592000,2147483648,100,'fixture',1,'fixture','[1,2]');
 INSERT INTO orders_list(id,userid,token,transid,fileid,server_id,remark,uuid,expire_date,link,amount,status,date,provider_effect_id,provider_remote_user_id,provider_remote_created_at)
  VALUES(19,1001,'fixture-token','fixture-payment',7,3,'fixture-account','fixture-credential',1900000000,'["vless://fixture"]',100,1,'1700000000',21,17,'2026-10-26T05:00:00Z');
 INSERT INTO increase_order(id,userid,server_id,remark,amount,date,volume,day) VALUES(22,'1001',3,'fixture-account',100,'1700000000',2,NULL);

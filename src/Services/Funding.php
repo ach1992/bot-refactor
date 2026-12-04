@@ -24,8 +24,11 @@ function achbotServiceQuoteRequest(array $r): array {
     $q=['kind'=>$kind,'variant'=>$variant];
     foreach (['price','server_id','plan_id','order_id','quantity','days','volume'] as $key) {
         $v=$r[$key]??null;
-        if (!is_int($v) || $v<0 ||
-            ($key==='volume' ? $v>achbotServiceVolumeMax() : $v>2147483647))
+        $valid=in_array($key,['days','volume'],true)?
+            achbotUnitValid($v,$key,true,0):
+            (is_int($v) && $v>=0 && $v<=2147483647);
+        if (!$valid || (in_array($key,['days','volume'],true) && !is_int($v) &&
+            $kind!=='RENEW' && !($kind==='BUY' && $variant==='standard')))
             throw new InvalidArgumentException('service_quote_number_'.$key);
         $q[$key]=$v;
     }
@@ -103,8 +106,7 @@ function achbotServiceLocalTargetLocked(mysqli $db,int $userId,array $q,bool $is
         require_once __DIR__.'/../Finance/PromotionRules.php';
         $original=achbotPromotionOriginalQuoteUnits($q);
         if ($issuing && (($buy && $q['variant']==='standard') || $q['kind']==='RENEW') &&
-            ((float)$p['days']!==(float)$original['days'] ||
-             (float)$p['volume']!==(float)$original['volume']))
+            !achbotPlanUnitsMatch($p,$original))
             throw new DomainException('service_plan_units_changed');
     }
     // The source-owned adapter validates its supported operation, physical

@@ -110,8 +110,8 @@ function achbotDiscountApplyLocked(mysqli $db,array $pay,array $view,array $disc
         $view=achbotDiscountWriteDraftLocked($db,$pay,$view,$newPrice,$methods);
     } else $view['payment_methods']=$methods;
     return ['success'=>true,'reason'=>'applied','price'=>$newPrice,'view'=>$view,'discount_value'=>$value,
-        'bonus_days'=>($fact['days']??0)-($fact['base_days']??0),
-        'bonus_volume'=>($fact['volume']??0)-($fact['base_volume']??0)];
+        'bonus_days'=>achbotUnitWholeDelta($fact['days']??0,$fact['base_days']??0,'days'),
+        'bonus_volume'=>achbotUnitWholeDelta($fact['volume']??0,$fact['base_volume']??0,'volume')];
 }
 
 /** Unadmitted quote replacement rotates its payment reference: old payment

@@ -8,6 +8,17 @@
 if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) { http_response_code(404); exit; }
 
 return [
+    'plan_units' => [
+        'days'=>['text'=>'{value} روز','parameters'=>['value']],
+        'hours'=>['text'=>'{value} ساعت','parameters'=>['value']],
+        'minutes'=>['text'=>'{value} دقیقه','parameters'=>['value']],
+        'seconds'=>['text'=>'{value} ثانیه','parameters'=>['value']],
+        'gb'=>['text'=>'{value} گیگابایت','parameters'=>['value']],
+        'gb_short'=>['text'=>'{value} گیگ','parameters'=>['value']],
+        'mb'=>['text'=>'{value} مگابایت','parameters'=>['value']],
+        'kb'=>['text'=>'{value} کیلوبایت','parameters'=>['value']],
+        'bytes'=>['text'=>'{value} بایت','parameters'=>['value']],
+    ],
     'wallet_promotion' => [
         'gift_menu' => '🎁 ورود کد هدیه',
         'gift_prompt' => '🎁 کد هدیه کیف پول را ارسال کنید. این کد با کد تخفیف خرید و گیفت‌کارت پرداخت متفاوت است.',
@@ -267,8 +278,8 @@ return [
         'catalogue.detail_description' => ['text'=>'📝 <b>توضیحات:</b> {description}','parameters'=>['description']],
         'catalogue.detail_offer' => ['text'=>'🎁 <b>پیشنهاد:</b> {name}','parameters'=>['name']],
         'catalogue.detail_discount' => ['text'=>'🏷 <b>تخفیف:</b> {saving}','parameters'=>['saving']],
-        'catalogue.detail_volume' => ['text'=>'📦 <b>حجم:</b> {total} گیگابایت','parameters'=>['total']],
-        'catalogue.detail_days' => ['text'=>'📅 <b>مدت:</b> {total} روز','parameters'=>['total']],
+        'catalogue.detail_volume' => ['text'=>'📦 <b>حجم:</b> {total}','parameters'=>['total']],
+        'catalogue.detail_days' => ['text'=>'📅 <b>مدت:</b> {total}','parameters'=>['total']],
         // catalogue.alert
         'catalogue.alert.67fda139df' => '⛔️ طرح انتخابی یافت نشد.',
         // catalogue.message
@@ -331,7 +342,7 @@ return [
         'account_details.status_on_hold' => '⏸ در انتظار فعال‌سازی',
 
         // buy_helpers.build_links_and_send_qr
-        'buy_helpers.build_links_and_send_qr.acc_text.698f512161' => ['text' => '' . "\r" . '' . "\n" . '🛍 <b>اطلاعات اشتراک جدید شما</b>' . "\r" . '' . "\n" . '' . "\r" . '' . "\n" . '🔄 نام کاربری اشتراک:' . "\r" . '' . "\n" . '<code>{safeRemark}</code>' . "\n" . '📦 حجم اشتراک: {safeVolume} گیگ' . "\n" . '📅 مدت اشتراک: {safeDays} روز' . "\n" . '' . "\n" . '', 'parameters' => ['safeRemark', 'safeVolume', 'safeDays']],
+        'buy_helpers.build_links_and_send_qr.acc_text.698f512161' => ['text' => '' . "\r" . '' . "\n" . '🛍 <b>اطلاعات اشتراک جدید شما</b>' . "\r" . '' . "\n" . '' . "\r" . '' . "\n" . '🔄 نام کاربری اشتراک:' . "\r" . '' . "\n" . '<code>{safeRemark}</code>' . "\n" . '📦 حجم اشتراک: {safeVolume}' . "\n" . '📅 مدت اشتراک: {safeDays}' . "\n" . '' . "\n" . '', 'parameters' => ['safeRemark', 'safeVolume', 'safeDays']],
         'buy_helpers.build_links_and_send_qr.acc_text.2f530a8e37' => '🔌 لینک تکی کانفیگ:' . "\n" . '',
         'buy_helpers.build_links_and_send_qr.acc_text.8eb803f6b0' => '🌐 لینک اصلی اشتراک:' . "\n" . '',
         'buy_helpers.build_links_and_send_qr.acc_text.a2bb8da6b7' => '' . "\n" . '' . "\n" . '💡 همیشه اکانت را با لینک اشتراک وارد کنید تا به همه کانفیگ ها دسترسی داشته باشد. در صورتی که لینک اصلی اشتراک کار نکرد از لینک کمکی اشتراک استفاده کنید.',
@@ -441,7 +452,7 @@ return [
         // automatic_renewal — post-commit customer notices
         'automatic_renewal.unlimited_volume' => 'حجم اشتراک: نامحدود',
         'automatic_renewal.finite_volume' => [
-            'text' => 'حجم اشتراک: {volume} گیگ', 'parameters' => ['volume']
+            'text' => 'حجم اشتراک: {volume}', 'parameters' => ['volume']
         ],
         'automatic_renewal.success_customer' => [
             'text' => "✅ <b>اشتراک شما به‌صورت خودکار تمدید شد.</b>
@@ -450,7 +461,7 @@ return [
 💰 مبلغ تمدید: <b>{amount} تومان</b>
 🔼 موجودی قبل از تمدید: {wallet_before} تومان
 🔽 موجودی بعد از تمدید: {wallet_after} تومان
-📅 مدت اشتراک: {days} روز
+📅 مدت اشتراک: {days}
 🔋 {volume}
 💳 شناسه پرداخت: <code>{payment_ref}</code>",
             'parameters' => ['remark','amount','wallet_before','wallet_after',
@@ -575,8 +586,8 @@ return [
         'discounts.card_day' => '📅 افزایش زمان',
         'discounts.card_plan' => ['text'=>'🚀 <b>پلن:</b> {plan}','parameters'=>['plan']],
         'discounts.card_quantity' => ['text'=>'🔢 <b>تعداد اشتراک:</b> {count}','parameters'=>['count']],
-        'discounts.card_base_volume' => ['text'=>'📦 <b>حجم هر اشتراک:</b> {total} گیگابایت','parameters'=>['total']],
-        'discounts.card_base_days' => ['text'=>'📅 <b>مدت هر اشتراک:</b> {total} روز','parameters'=>['total']],
+        'discounts.card_base_volume' => ['text'=>'📦 <b>حجم هر اشتراک:</b> {total}','parameters'=>['total']],
+        'discounts.card_base_days' => ['text'=>'📅 <b>مدت هر اشتراک:</b> {total}','parameters'=>['total']],
         'discounts.card_campaign' => ['text'=>'🏷 <b>تخفیف:</b> {saving} تومان ({name})','parameters'=>['name','saving']],
         'discounts.card_coupon' => ['text'=>'🏷 <b>کد تخفیف {code}:</b> {saving} تومان','parameters'=>['code','saving']],
         'discounts.card_coupon_named' => ['text'=>'🏷 <b>کد تخفیف {code}:</b> {saving} تومان ({name})','parameters'=>['code','name','saving']],

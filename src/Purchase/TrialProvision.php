@@ -85,7 +85,7 @@ if (preg_match('/\AfreeTrial([1-9][0-9]*)_normal\z/D',(string)$data,$match)) {
 
         $usernameText = !empty($username) ? '@' . $username : \achbotMessage('purchase.trial_provision.text.8c2d826d72');
 
-        $channelMessage = \achbotMessageHtml('purchase.trial_provision.channel_message.d22e3c7448', ['userId' => $userId, 'fullName' => $fullName, 'usernameText' => $usernameText, 'remark' => $remark, 'volume' => $volume, 'days' => $days]);
+        $channelMessage = \achbotMessageHtml('purchase.trial_provision.channel_message.d22e3c7448', ['userId' => $userId, 'fullName' => $fullName, 'usernameText' => $usernameText, 'remark' => $remark, 'volume' => achbotUnitLabel($volume,'volume',true), 'days' => achbotUnitLabel($days,'days')]);
 
         $channelMessage.="\n".achbotMessageHtml('operational_reports.service_order',['order'=>$orderId])."\n".
             achbotMessageHtml('operational_reports.source_reference',['reference'=>'trial:'.$effectId]);

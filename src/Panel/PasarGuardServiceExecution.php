@@ -35,7 +35,7 @@ function achbotPasarGuardBuyEffectAccount(array $op,array $quote,array $snapshot
         (int)$e['plan_id']!==$q['plan_id'] || (int)$e['reserved_count']!==0 ||
         $e['target_key']!==$quote['target']['physical'] || $e['endpoint_sha256']!==$snapshot['endpoint_sha256'] ||
         (int)$e['requested_expire']<=0 || (int)$e['requested_expire']>2147483647 ||
-        (int)$e['requested_bytes']!==$q['volume']*1073741824 ||
+        (int)$e['requested_bytes']!==achbotUnitNative($q['volume'],'volume') ||
         $e['provider_snapshot']!==json_encode($snapshot,JSON_THROW_ON_ERROR) ||
         !hash_equals($e['request_sha256'],achbotPasarGuardBuyDigest($op,$snapshot,$e)))
         throw new RuntimeException('service_buy_original_effect_conflict');
@@ -86,9 +86,9 @@ function achbotPasarGuardBuyPrepareLocked(mysqli $db,array $op,array $quote): ?a
         $remark=achbotAvailableAccountRemarkLocked($db,$quote['target']['physical'],$panel['id'],$remark,
             $q['explicit_name'] && $count===1,$q['explicit_name'] && $count>1);
         // Exact real orders_list expiry INT contract; not a new provider cap.
-        $expiry=time()+$q['days']*86400;
+        $expiry=time()+achbotUnitNative($q['days'],'days');
         if ($expiry<=0 || $expiry>2147483647) throw new RuntimeException('service_buy_expiry_unrepresentable');
-        $bytes=$q['volume']*1073741824;
+        $bytes=achbotUnitNative($q['volume'],'volume');
         $operation=bin2hex(random_bytes(16));
         $work=['ordinal'=>$ordinal,'operation_id'=>$operation,'remote_username'=>$remark,
             'requested_expire'=>$expiry,'requested_bytes'=>$bytes];

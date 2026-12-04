@@ -69,8 +69,8 @@ function achbotServiceAutoRenewAdmit(mysqli $db,int $orderId,int $userId,array $
         $planId=(int)$o['fileid'];
         $p=achbotProviderRow($db,'SELECT * FROM server_plans WHERE id=? FOR UPDATE','i',[$planId]);
         $amount=achbotServiceNonnegative($p['price']??null);
-        $days=achbotWholeServiceUnits($p['days']??null,achbotServiceDaysMax());
-        $volume=achbotWholeServiceUnits($p['volume']??null,achbotServiceVolumeMax(),true);
+        $days=achbotPlanUnit($p,'days');
+        $volume=achbotPlanUnit($p,'volume',true);
         if (!$p || $amount===null || $amount<=0 || $amount>2147483647 ||
             $days===null || $volume===null) {
             $db->rollback();return ['status'=>'invalid_plan'];

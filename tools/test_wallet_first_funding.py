@@ -81,9 +81,9 @@ def main():
                 (2,'Fixture PG','100','pgfixture','',1,1),(3,'Retired M','100','fixture','',1,1);
             UPDATE server_config SET provider_connection_id=2,provider_instance_key=REPEAT('a',32),
                 provider_version='5.5.1',provider_enabled=1 WHERE id=2;
-            INSERT INTO server_plans(id,catid,server_id,title,days,volume,price,descr,active,date,provider_group_ids)
-            VALUES (7,1,2,'Fixture PG',30,2,100,'description',1,'fixture','[1,2]'),
-                   (8,1,3,'Retired M',30,2,100,'description',1,'fixture',NULL);
+            INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids)
+            VALUES (7,1,2,'Fixture PG',2592000,2147483648,100,'description',1,'fixture','[1,2]'),
+                   (8,1,3,'Retired M',2592000,2147483648,100,'description',1,'fixture',NULL);
             INSERT INTO orders_list(id,userid,token,transid,fileid,server_id,remark,uuid,expire_date,link,amount,status,date,
                 provider_effect_id,provider_remote_user_id,provider_remote_created_at)
             VALUES (91,1001,REPEAT('a',30),'fixture',7,2,'fixture-user','fixture-uuid',1800000100,'["vless://fixture"]',100,1,'fixture',
@@ -249,14 +249,14 @@ function achbotFixtureVerifyGatewayLocked(mysqli $db,array $pay,array $attempt,a
             def case(name):cases.append(mode+':'+name)
             # Current SQL storage, not a fixed ten-year business cap.
             max_days=(2147483647-int(time.time()))//86400
-            sql(f'UPDATE server_plans SET days={max_days+1} WHERE id=7')
+            sql(f'UPDATE server_plans SET duration_seconds={(max_days+1)*86400} WHERE id=7')
             fail(mode,cmd('issue',ref=mode+'-expiry-overflow',quote=quote(days=max_days+1)),
                  'service_expiry_unrepresentable')
-            sql(f'UPDATE server_plans SET days={max_days} WHERE id=7')
+            sql(f'UPDATE server_plans SET duration_seconds={(max_days)*86400} WHERE id=7')
             oid=issue(mode,mode+'-expiry-valid',days=max_days,price=0)
             b=balance();c=capacity();fund(mode,oid)
             assert (balance(),capacity())==(b,c-1)
-            sql('UPDATE server_plans SET days=30,volume=2 WHERE id=7')
+            sql('UPDATE server_plans SET duration_seconds=2592000,volume_bytes=2147483648 WHERE id=7')
             case('duration_storage_boundary_before_wallet_debit')
             fail(mode,cmd('issue',ref=mode+'-custom-expiry-overflow',quote=quote(
                 variant='custom',days=max_days+1,explicit_name=True,remark='custom_fixture')),
@@ -289,10 +289,10 @@ function achbotFixtureVerifyGatewayLocked(mysqli $db,array $pay,array $attempt,a
                  server_id=3,plan_id=8,remark='external-user',uuid='external-uuid')),
                  'service_quote_kind');case('retired_external_renew_rejected')
             oid=issue(mode,mode+'-price')
-            sql('UPDATE server_plans SET price=99999,days=45,volume=9 WHERE id=7')
+            sql('UPDATE server_plans SET price=99999,duration_seconds=3888000,volume_bytes=9663676416 WHERE id=7')
             b=balance();fund(mode,oid)
             assert balance()==b-100
-            sql('UPDATE server_plans SET price=100,days=30,volume=2 WHERE id=7');case('immutable_quote')
+            sql('UPDATE server_plans SET price=100,duration_seconds=2592000,volume_bytes=2147483648 WHERE id=7');case('immutable_quote')
             for variant in ('standard','custom'):
                 oid=issue(mode,mode+'-becomes-trial-'+variant,variant=variant)
                 b=balance();c=capacity()

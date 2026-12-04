@@ -167,7 +167,7 @@ function achbotEffectLockTargetRows(
 /** Shared remote dispatch/readback for paid and authenticated non-paid claims. */
 function achbotEffectDispatchReservedAccount(
     mysqli $db, int $effectId, int $serverId, ?int $group,
-    string $endpoint, string $remark, int $volume, int $days,
+    string $endpoint, string $remark, int|string $volume, int|string $days,
     int $planId, string $operation, int $expiry, int $bytes, array $p,
     string $credentials
 ): array {
@@ -225,8 +225,9 @@ function achbotCreateNonPaymentAccount(
     $serverId=(int)($p['server_id']??0);
     $planId=(int)($p['plan_id']??0);
     $remark=(string)($p['remark']??'');
-    $volume=achbotWholeServiceUnits($p['volume']??null,achbotServiceVolumeMax());
-    $days=achbotWholeServiceUnits($p['days']??null,achbotServiceDaysMax());
+    $volume=$p['volume']??null;$days=$p['days']??null;
+    if (!achbotUnitValid($volume,'volume') || !achbotUnitValid($days,'days'))
+        throw new RuntimeException('nonpaid_effect_invalid_request');
     if (!in_array($kind,['free_trial','admin_bulk'],true) ||
         !preg_match('/^(trial|trial_admin|bulk):[1-9][0-9]*(?::[1-9][0-9]*)?$/D',$sourceRef) ||
         $actor<=0 || $ordinal<1 || $count<1 || $ordinal>$count ||
@@ -269,7 +270,7 @@ function achbotCreateNonPaymentAccount(
         }
 
         achbotEffectLockTargetRows($db,$serverId,$planId);
-        $plan=$db->prepare("SELECT s.server_id,s.price,s.days,s.volume,cat.active AS category_active,cat.parent AS category_parent,c.type,c.panel_url
+        $plan=$db->prepare("SELECT s.server_id,s.price,s.duration_seconds,s.volume_bytes,cat.active AS category_active,cat.parent AS category_parent,c.type,c.panel_url
             FROM server_plans s
             JOIN server_info i ON i.id=s.server_id
             JOIN server_categories cat ON cat.id=s.catid
@@ -287,7 +288,7 @@ function achbotCreateNonPaymentAccount(
             throw new RuntimeException('nonpaid_effect_target_changed');
         if ((int)$locked['category_active']!==1 || (int)$locked['category_parent']!==0 ||
             ($kind==='free_trial' && ((int)$locked['price']!==0 ||
-                (float)$locked['days']!==(float)$days || (float)$locked['volume']!==(float)$volume)))
+                !achbotPlanUnitsMatch($locked,['days'=>$days,'volume'=>$volume]))))
             throw new DomainException('nonpaid_offering_denied');
         $targetIdentity=achbotEffectTargetIdentity($db,$serverId,$planId,$locked);
         $group=$targetIdentity['group'];$endpoint=$targetIdentity['endpoint'];
@@ -309,9 +310,9 @@ function achbotCreateNonPaymentAccount(
             throw new RuntimeException('nonpaid_effect_invalid_request');
         $operation=bin2hex(random_bytes(16));
         $now=time();
-        if ($days>achbotServiceDaysMax($now)) throw new RuntimeException('nonpaid_effect_invalid_request');
-        $expiry=$now+86400*$days;
-        $bytes=$volume*1073741824;
+        if (!achbotUnitValid($days,'days',false,$now)) throw new RuntimeException('nonpaid_effect_invalid_request');
+        $expiry=$now+achbotUnitNative($days,'days');
+        $bytes=achbotUnitNative($volume,'volume');
         $fingerprint=hash('sha256',json_encode([
             $kind,$sourceRef,$actor,$ordinal,$count,$planId,$serverId,
             $group,$endpoint,$remark,$expiry,$bytes

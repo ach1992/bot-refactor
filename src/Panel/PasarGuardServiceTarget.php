@@ -22,7 +22,7 @@ function achbotPasarGuardServiceTargetLocked(mysqli $db,array $q,?array $o,?arra
         // Refuse even the earliest possible unrepresentable expiry before
         // issuing or funding. An extension also rechecks its live anchor
         // before the Native mutation; a stale local expiry is not authority.
-        if ($q['days']>achbotServiceDaysMax())
+        if (!achbotUnitValid($q['days'],'days',true))
             throw new DomainException('service_expiry_unrepresentable');
         $s=achbotProviderRow($db,'SELECT type,panel_url,provider_connection_id FROM server_config WHERE id=? FOR UPDATE','i',[$sid]);
         if (!$s || $s['type']!=='pasarguard')
