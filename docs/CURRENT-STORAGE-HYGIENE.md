@@ -153,8 +153,11 @@ Telegram users; subsequent pages validate their live identities and reconcile
 live plus compacted ACK counts against the retained original summary. Previous
 Smart/Deep deletions are accounted for by their committed removal counters
 and the surviving original recipient/message evidence. The absence of a
-legitimately removed identity does not invalidate that historical summary;
-surviving contradictions are never overridden by removal counts. Smart/Deep
+legitimately removed identity does not invalidate that historical summary.
+Each live tracking identity missing its recipient or message must fit the
+corresponding finite committed removal allowance, including on resume; a
+positive removal count cannot justify arbitrarily many missing identities.
+Surviving contradictions are never overridden by removal counts. Smart/Deep
 also verifies this boundary before removing original ACK evidence.
 Both pinned entry/touch windows must precede the caller's retention cutoff.
 Original attribution relations and their referenced entries remain intact,

@@ -54,9 +54,11 @@ function achbotAdRetentionJob(mysqli $db,int $id,bool $locked,bool $verify=true)
         return ['reason'=>'inconsistent_tracking'];
     $cohort=achbotAdRetentionCohort($db,$id,$summary,$job['history_summary']!==null);
     if ($cohort===null) return ['reason'=>'inconsistent_ack'];
-    // Validate the entire available original before the first page;
-    // subsequent pages validate their own live identity under parent lock.
-    if ($verify && achbotAdRetentionIdentityConflict($db,$id,$cohort)) return ['reason'=>'inconsistent_ack'];
+    // Validate the entire available original before the first page. If an
+    // earlier cleanup removed ACKs, reconcile the finite missing-identity
+    // allowance on resumes too; one removed row cannot explain many absences.
+    if (($verify || $cohort['removed_ack']>0 || $cohort['removed_messages']>0) &&
+        achbotAdRetentionIdentityConflict($db,$id,$cohort)) return ['reason'=>'inconsistent_ack'];
     return ['job'=>$job,'summary'=>$summary,'cohort'=>$cohort];
 }
 
@@ -91,12 +93,19 @@ function achbotAdRetentionIdentityJoins(): string {
         LEFT JOIN bc_messages m ON m.broadcast_id=e.broadcast_id AND m.userid=e.userid ";
 }
 function achbotAdRetentionIdentityConflict(mysqli $db,int $id,array $cohort): bool {
-    return achbotProviderRow($db,'SELECT e.user_row_id FROM broadcast_ad_entries e'.
-        achbotAdRetentionIdentityJoins().' WHERE e.broadcast_id=? AND NOT ('.
-        achbotAdRetentionIdentitySql($cohort).') LIMIT 1','i',[$id])!==null ||
-        // One original ACK cannot own two different tracking entries.
-        achbotProviderRow($db,'SELECT userid FROM broadcast_ad_entries WHERE broadcast_id=?
-            GROUP BY userid HAVING COUNT(*)>1 LIMIT 1','i',[$id])!==null;
+    $proof=achbotProviderRow($db,'SELECT
+        COALESCE(SUM(NOT ('.achbotAdRetentionIdentitySql($cohort).')),0) AS conflicts,
+        COALESCE(SUM(r.user_row_id IS NULL),0) AS missing_recipients,
+        COALESCE(SUM(m.id IS NULL),0) AS missing_messages,
+        COUNT(*) AS entries,COUNT(DISTINCT e.userid) AS users
+        FROM broadcast_ad_entries e'.achbotAdRetentionIdentityJoins().'
+        WHERE e.broadcast_id=?','i',[$id]);
+    // Committed removal counters explain only that many absent originals,
+    // and each surviving tracking row must correspond to a distinct ACK.
+    return (int)$proof['conflicts']!==0 ||
+        (int)$proof['missing_recipients']>$cohort['removed_ack'] ||
+        (int)$proof['missing_messages']>$cohort['removed_messages'] ||
+        (int)$proof['entries']!==(int)$proof['users'];
 }
 function achbotAdRetentionBlockedPage(mysqli $db,int $id,int $after,array $result,string $reason): array {
     $n=(int)achbotProviderRow($db,'SELECT COUNT(*) AS n FROM broadcast_ad_entries

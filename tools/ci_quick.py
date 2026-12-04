@@ -669,6 +669,7 @@ REQUIRED_SCENARIOS = {
         "ad_retention_atomic_bounded_exact_cohort_with_attribution_and_existing_deep_cleanup",
         "ad_retention_both_windows_unresolved_inconsistent_and_nonmeasurable_contracts",
         "ad_retention_original_ack_identity_and_resumed_cohort_after_deep",
+        "ad_retention_partial_deep_finite_missing_ack_budget",
     ),
     "broadcast_delivery": (
         "broadcast_edit_stale_or_replayed_generation_never_queues",

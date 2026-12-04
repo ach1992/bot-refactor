@@ -346,6 +346,37 @@ def main():
         assert r2['removed']==1 and call('ad_report',id=45)==report,r2
         assert call('ad_preview',id=45,cutoff=cutoff)['eligible']==0
         cases.append('ad_retention_original_ack_identity_and_resumed_cohort_after_deep')
+        # Real partial Deep: exactly one removed message cannot explain
+        # two absent message identities, even with matching total counts.
+        job(46,3,['acknowledged']*4);tracking(46)
+        for uid in (1001,9001,9002,1002):entry(46,uid,1700000000,100)
+        first_row=int(sql('SELECT MIN(user_row_id) FROM broadcast_ad_entries WHERE broadcast_id=46'))
+        sql(f"UPDATE broadcast_ad_entries SET ack_at={cutoff},track_until={cutoff+100} WHERE broadcast_id=46 AND user_row_id={first_row}")
+        original=call('ad_report',id=46)
+        p=preview(id=46,mode=2);assert confirm(p,id=46,mode=2)['status']=='queued'
+        for _ in range(10):
+            assert call('slice',batch=1) is True
+            if sql('SELECT COUNT(*) FROM bc_messages WHERE broadcast_id=46')=='3':break
+        assert sql('SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id=46')=='0'
+        assert sql('SELECT removed_messages FROM broadcast_history_cleanup WHERE broadcast_id=46')=='1'
+        assert sql('SELECT COUNT(*) FROM bc_messages WHERE broadcast_id=46')=='3'
+        first=call('ad_slice',id=46,cutoff=cutoff,batch=1)
+        assert first['removed']==0 and first['scanned']==1 and not first['done'],first
+        oldrow,olduid=map(int,sql(f"SELECT e.user_row_id,e.userid FROM broadcast_ad_entries e JOIN bc_messages m ON m.broadcast_id=e.broadcast_id AND m.userid=e.userid WHERE e.broadcast_id=46 AND e.user_row_id>{first['cursor']} ORDER BY e.user_row_id LIMIT 1").split('\t'))
+        fresh=int(sql('SELECT id FROM users WHERE userid=1003'))
+        sql(f"UPDATE broadcast_ad_entries SET user_row_id={fresh},userid=1003 WHERE broadcast_id=46 AND user_row_id={oldrow}")
+        conflict=sql('SELECT * FROM broadcast_ad_entries WHERE broadcast_id=46 ORDER BY user_row_id')
+        assert call('ad_preview',id=46,cutoff=cutoff)['reason']=='inconsistent_ack'
+        resumed=call('ad_slice',id=46,cutoff=cutoff,batch=1,after=first['cursor'])
+        assert resumed['reason']=='inconsistent_ack' and resumed['removed']==0,resumed
+        assert sql('SELECT * FROM broadcast_ad_entries WHERE broadcast_id=46 ORDER BY user_row_id')==conflict
+        sql(f"UPDATE broadcast_ad_entries SET user_row_id={oldrow},userid={olduid} WHERE broadcast_id=46 AND user_row_id={fresh}")
+        assert call('ad_report',id=46)==original
+        assert call('ad_preview',id=46,cutoff=cutoff)['eligible']==3
+        drain()
+        assert call('ad_slice',id=46,cutoff=cutoff,batch=5)['removed']==3
+        assert call('ad_report',id=46)==original
+        cases.append('ad_retention_partial_deep_finite_missing_ack_budget')
 
 
 
