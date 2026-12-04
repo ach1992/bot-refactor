@@ -22,25 +22,30 @@ function achbotBroadcastButtonView(mysqli $db,int $actor,?int $message,int $id,i
     $job=achbotBroadcastReadDraft($db,$id);
     if (!$job || in_array($job['type'],['draft','forwardall'],true)) throw new DomainException('broadcast_buttons_unavailable');
     $rev=achbotBroadcastDraftRevision($job);$p=$id.'_'.$rev.'_';$buttons=achbotBroadcastButtonFlat($job);
-    $mode=($job['button_definition']??null)===null?achbotMessage('broadcast.cta.default'):
-        ($buttons?achbotMessage('broadcast.cta.custom'):achbotMessage('broadcast.cta.none'));
-    $body=achbotMessageHtml('broadcast.cta.summary',['mode'=>$mode,'count'=>count($buttons)]);
+    $body=achbotMessageHtml('broadcast.cta.summary',['summary'=>achbotBroadcastButtonSummary($job)]);
     if (achbotAdWindows($job)!==null && !achbotBroadcastHasPurchaseButton($job)) $body.="\n".achbotMessage('broadcast.cta.tracking_without_buy');
     $rows=[];
     $perPage=6;$page=min(max(0,$page),max(0,intdiv(count($buttons)-1,$perPage)));
+    // The label is authored content; only the list preview is shortened.
+    // Identical visible labels need a position to select the right action.
+    $labels=array_map(static fn(array $b):string=>mb_strimwidth($b['text'],0,70,'…','UTF-8'),$buttons);
+    $frequency=array_count_values($labels);
     foreach (array_slice($buttons,$page*$perPage,$perPage,true) as $i=>$b) {
-        $body.="\n".achbotMessageHtml('broadcast.cta.item',['n'=>$i+1,'label'=>mb_strimwidth($b['text'],0,70,'…','UTF-8'),
-            'kind'=>achbotBroadcastButtonKinds()[$b['kind']]]);
-        $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.cta.edit_number',['n'=>$i+1]),'broadcastCtaItem_'.$p.$i);
+        $label=$labels[$i];
+        $body.="\n\n".(count($buttons)>1?achbotMessageHtml('broadcast.cta.position',['n'=>$i+1])."\n":'').
+            achbotMessageHtml('broadcast.cta.item',['label'=>$label,'kind'=>achbotBroadcastButtonKinds()[$b['kind']]]);
+        $edit=$frequency[$label]>1?achbotMessage('broadcast.cta.edit_duplicate',['label'=>$label,'n'=>$i+1]):
+            achbotMessage('broadcast.cta.edit_label',['label'=>$label]);
+        $rows[]=achbotBroadcastCleanupButton($edit,'broadcastCtaItem_'.$p.$i);
     }
     $nav=[];
     if ($page>0) $nav[]=['text'=>achbotMessage('purchase.catalogue.previous_page'),'callback_data'=>'broadcastCta_'.$p.($page-1)];
     if (($page+1)*$perPage<count($buttons)) $nav[]=['text'=>achbotMessage('purchase.catalogue.next_page'),'callback_data'=>'broadcastCta_'.$p.($page+1)];
     if ($nav) $rows[]=$nav;
     $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.cta.add'),'broadcastCtaChoose_'.$p.count($buttons));
-    $rows[]=[['text'=>achbotMessage('broadcast.cta.default'),'callback_data'=>'broadcastCtaMode_'.$p.'default'],
-        ['text'=>achbotMessage('broadcast.cta.none'),'callback_data'=>'broadcastCtaMode_'.$p.'none']];
-    $rows[]=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),'broadcastAutoDraft_'.$id);
+    $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.cta.default'),'broadcastCtaMode_'.$p.'default');
+    $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.cta.remove_all'),'broadcastCtaMode_'.$p.'none');
+    $rows[]=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),'broadcastPreview_'.$id);
     achbotBroadcastCleanupEmit($actor,$message,$body,$rows);
 }
 function achbotBroadcastButtonChoose(int $actor,?int $message,int $id,string $rev,int $index): void {
@@ -108,7 +113,7 @@ function achbotBroadcastButtonHandle(mysqli $db,int $actor,int $primary,array $c
                 throw new DomainException('broadcast_draft_stale');
         } elseif ($operation==='Item' && ctype_digit($value) && isset($buttons[(int)$value])) {
             $i=(int)$value;$b=$buttons[$i];$p=$id.'_'.$rev.'_';$rows=[];
-            $body=achbotMessageHtml('broadcast.cta.item',['n'=>$i+1,'label'=>mb_strimwidth($b['text'],0,700,'…','UTF-8'),'kind'=>achbotBroadcastButtonKinds()[$b['kind']]]);
+            $body=achbotMessageHtml('broadcast.cta.position',['n'=>$i+1])."\n".achbotMessageHtml('broadcast.cta.item',['label'=>mb_strimwidth($b['text'],0,700,'…','UTF-8'),'kind'=>achbotBroadcastButtonKinds()[$b['kind']]]);
             if ($b['kind']==='url') $body.="\n".htmlspecialchars(mb_strimwidth($b['url'],0,700,'…','UTF-8'),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
             $rows[]=achbotBroadcastCleanupButton(achbotMessage('labels.edit'),'broadcastCtaChoose_'.$p.$i);
             $move=[];

@@ -1114,7 +1114,16 @@ def main():
         run('preview_broadcast_fixture',actor=9001,broadcast=j,callback=f'broadcastPreview_{j}')
         def auto(**kw):return run('automation_admin',actor=kw.pop('actor',9001),**kw)
         def cb(r,prefix):return next(b for b in buttons(r) if b.startswith(prefix))
-        r=auto(callback=f'broadcastAutoDraft_{j}')
+        r=auto(callback=f'broadcastPreview_{j}')
+        assert cb(r,'yesSend2All') and cb(r,'broadcastAutoDraft_')
+        assert cb(r,'broadcastAutoSchedule_') and cb(r,'broadcastAutoTracking_')
+        assert not any(b.startswith(('broadcastAutoMode_','broadcastAutoTrack_')) for b in buttons(r))
+        assert any('<b>روش:</b> ارسال فوری' in e[1] and '<b>دکمه‌ها:</b>' in e[1] for e in r['events'] if e[0] in ('send','edit')),r
+        home=auto(callback=cb(r,'broadcastAutoDraft_'))
+        assert cb(home,'broadcastDraftTitle_') and cb(home,'broadcastDraftContent_') and cb(home,'broadcastDraftAudience_')
+        assert not any(b.startswith(('broadcastAutoMode_','broadcastAutoTrack_')) for b in buttons(home))
+        r=auto(callback=cb(home,'broadcastAutoSchedule_'))
+        assert not any(b.startswith('broadcastAutoTrack_') for b in buttons(r))
         mode=cb(r,'broadcastAutoMode_repeat_')
         assert not buttons(auto(actor=2003,callback=mode))
         assert not buttons(auto(callback=mode,unproven_button=True))
@@ -1142,7 +1151,7 @@ def main():
         assert cb(r,'broadcastAutoPreview_')
         auto(callback=mode) # stale old revision
         assert json.loads(sql(f"SELECT automation_draft_config FROM send_list WHERE id={j}"))==saved
-        r=auto(callback=f'broadcastAutoDraft_{j}')
+        r=auto(callback=f'broadcastAutoSchedule_{j}')
         # Target-specific edit failure may yield a new ACKed prompt. Reuse
         # its exact ID, not the original or the operator's authored input.
         opened=auto(callback=cb(r,'broadcastAutoInput_period_'),message_id=723,sent_id=724,
@@ -1299,10 +1308,13 @@ def main():
         r=auto(callback=f'broadcastAutoDraft_{j}',message_id=747)
         assert prompt_state()[0]=='none'
         cases.append('bound_prompt_unknown_edit_send_no_duplicate_or_retirement')
+        r=auto(callback=cb(r,'broadcastAutoTracking_'))
+        assert not any(b.startswith('broadcastAutoMode_') for b in buttons(r))
         r=auto(callback=cb(r,'broadcastAutoTrack_on_'))
+        assert not any(b.startswith('broadcastAutoMode_') for b in buttons(r))
         assert sql(f"SELECT CONCAT(tracking_seconds,':',attribution_seconds) FROM send_list WHERE id={j}")=='604800:604800'
         r=auto(callback=cb(r,'broadcastAutoPreview_'));old_go=cb(r,'broadcastAutoGo_')
-        r=auto(callback=f'broadcastAutoDraft_{j}')
+        r=auto(callback=f'broadcastAutoTracking_{j}')
         r=auto(callback=cb(r,'broadcastAutoTrack_off_'))
         auto(callback=old_go)
         assert sql(f"SELECT COUNT(*) FROM broadcast_automations WHERE template_job_id={j}")=='0'
@@ -1356,7 +1368,7 @@ def main():
         r=auto(callback=cb(r,'broadcastAutoPreview_'))
         first=cb(r,'broadcastAutoGo_')
         assert any(e[0]=='ad_transport' and e[1]=='sendMessage' and e[2]['text']=='Revised advertising content' and e[2]['chat_id']==9001 and json.loads(e[2]['reply_markup'])['inline_keyboard'][0][0]['url'].endswith('?start=buy') for e in r['events']),r
-        r=auto(callback=f'broadcastAutoDraft_{stage}')
+        r=auto(callback=f'broadcastAutoTracking_{stage}')
         auto(callback=cb(r,'broadcastAutoTrack_on_'))
         auto(callback=first)
         assert sql(f"SELECT text FROM send_list WHERE id={j}")=='fixture'
@@ -1467,12 +1479,22 @@ def main():
         def cta_home(i=cta):
             return auto(callback=cb(auto(callback=f'broadcastAutoDraft_{i}'),'broadcastCta_'))
         r=cta_home()
+        def controls(result):
+            return [b for e in result['events'] if e[0] in ('send','edit') and e[2] for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row]
+        def body(result):
+            return next(e[1] for e in reversed(result['events']) if e[0] in ('send','edit'))
         assert definition() is None
+        assert '۱ دکمه پیش‌فرض خرید' in body(r) and '<b>متن:</b>' in body(r) and '<b>عملکرد:</b>' in body(r)
+        assert any(b['text']=='✏️ ویرایش «🛍 خرید اشتراک»' for b in controls(r)),r
+        assert any(b['text']=='🔄 بازگردانی دکمه پیش‌فرض' for b in controls(r))
+        assert any(b['text']=='🗑 حذف همه دکمه‌ها' for b in controls(r))
+        assert f'broadcastPreview_{cta}' in buttons(r)
         none=next(x for x in buttons(r) if x.startswith('broadcastCtaMode_') and x.endswith('_none'))
         assert not buttons(auto(actor=2003,callback=none))
         assert not buttons(auto(callback=none,unproven_button=True))
         r=auto(callback=none)
         assert definition()==[]
+        assert 'بدون دکمه' in body(r)
         for kind,label in [('buy','خرید ویژه'),('subs','اشتراک ها'),('wallet','شارژ کیف پول'),('referral','دعوت دوستان'),('url','راهنما\nhttps://example.invalid/help?q=%DB%B1%DB%B2%DB%B3')]:
             r=auto(callback=cb(r,'broadcastCtaChoose_'))
             action=next(x for x in buttons(r) if x.startswith('broadcastCtaInput_') and x.endswith('_'+kind))
@@ -1487,6 +1509,22 @@ def main():
             assert definition()[-1][0]['kind']==kind,(kind,r,definition())
             if kind=='url': assert definition()[-1][0]['url']==label.split('\n',1)[1]
         old=definition()
+        assert '<b>متن:</b> خرید ویژه' in body(r)
+        assert '<b>عملکرد:</b>' in body(r)
+        assert any(b['text']=='✏️ ویرایش «خرید ویژه»' for b in controls(r)),r
+        # Labels may be identical; positions disambiguate without rewriting the
+        # authored keyboard or changing the target callback.
+        sql(f"UPDATE send_list SET button_definition=JSON_SET(button_definition,'$[1][0].text','خرید ویژه'),draft_revision=REPEAT('a',32) WHERE id={cta}")
+        r=cta_home()
+        edit_labels=[b['text'] for b in controls(r) if b.get('callback_data','').startswith('broadcastCtaItem_')]
+        assert edit_labels[:2]==['✏️ ویرایش «خرید ویژه» (1)','✏️ ویرایش «خرید ویژه» (2)'],edit_labels
+        # Restore the original label through the actual editor, not a parallel
+        # display-only mutation.
+        r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaItem_') and x.endswith('_1')))
+        r=auto(callback=cb(r,'broadcastCtaChoose_'))
+        auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaInput_') and x.endswith('_subs')))
+        r=auto(text='اشتراک ها')
+        assert definition()==old
         r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaItem_') and x.endswith('_1')))
         r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaMove_') and x.endswith('_up')))
         assert definition()[0]==old[1] and definition()[1]==old[0]
@@ -1547,11 +1585,12 @@ def main():
                 assert sql(f'SELECT delivery_purpose FROM send_list WHERE id={extra}')=='service'
                 assert f'broadcastAutoDraft_{extra}' in buttons(auto(callback='broadcastAutoDrafts_0'))
                 r=auto(callback=f'broadcastAutoDraft_{extra}')
-                assert not any(b.startswith('broadcastAutoMode_') for b in buttons(r))
+                assert not any(b.startswith(('broadcastAutoMode_','broadcastAutoSchedule_','broadcastAutoTracking_')) for b in buttons(r))
                 r=auto(callback=cb(r,'broadcastPreview_'),sent_ids=[771,772])
                 assert cb(r,'yesSend2All')
                 assert any(e[0]=='ad_reply' and e[1:3]==[9001,771] and cb(r,'yesSend2All') in e[4] for e in r['events']),r
             else:
+                r=auto(callback=cb(r,'broadcastAutoSchedule_'))
                 r=auto(callback=cb(r,'broadcastAutoMode_'+typ+'_'))
                 if typ=='once':
                     auto(callback=cb(r,'broadcastAutoInput_date_'))
@@ -1614,9 +1653,9 @@ def main():
         assert not any(x.startswith('yesSend2All') for x in buttons(r)),r
         r=auto(text='Recovered text')
         assert cb(r,'yesSend2All')
-        r=auto(callback=f'broadcastAutoDraft_{unicode_id}')
+        r=auto(callback=f'broadcastAutoSchedule_{unicode_id}')
         auto(callback=cb(r,'broadcastAutoMode_repeat_'))
-        r=auto(callback=f'broadcastAutoDraft_{unicode_id}')
+        r=auto(callback=f'broadcastAutoSchedule_{unicode_id}')
         auto(callback=cb(r,'broadcastAutoInput_date_'))
         r=auto(text='2030-02-30 10:00')
         assert '2026-12-01 18:30' in r['events'][-1][1],r

@@ -199,12 +199,24 @@ as discarded drafts.
 
 Immediate delivery uses the original confirmation and frozen audience.
 Scheduled or condition-based activation requires its own exact preview and
-confirmation. Operator-only preview presents the same original text, media
-or forward transport as dispatch, without a customer keyboard, recipient
-claims, tracking or delivery evidence. An identity-bound positive content
-ACK is required before approval controls; the summary replies to that exact
-acknowledged content message. The displayed policy and token
-come from one captured definition. A scheduled draft cannot be admitted
+confirmation. The private composer preview summarizes title, audience,
+estimated recipients, actual purpose and delivery mode, purchase tracking,
+and recipient button count/mode. Edit title/content/audience, manage
+buttons, scheduling, tracking, purpose, refresh and discard are separate
+applicable actions. The button editor distinguishes the authored label
+from its destination/action; named edit controls identify each button,
+including duplicate-label positions. Restore default and remove all are
+explicit replacements of the configured layout; the existing empty,
+custom and inherited-default modes and stored button order remain intact.
+Forwarded content does not gain custom buttons or tracking unless the
+supported explicit copy alternative is chosen. Service notices retain
+their immediate-only policy and no marketing tracking.
+Operator-only preview presents the same original text, media or forward
+transport and applicable recipient keyboard as dispatch, without minting
+recipient tracking tokens, recipient claims or delivery evidence. An
+identity-bound positive content ACK is required before approval controls;
+the summary replies to that exact acknowledged content message.
+The displayed policy and token come from one captured definition. A scheduled draft cannot be admitted
 immediately: switching explicitly to immediate delivery clears the schedule
 and invalidates the previous approval. The approved source becomes a
 non-sendable template, and each occurrence becomes an ordinary broadcast
