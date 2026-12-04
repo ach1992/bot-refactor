@@ -262,6 +262,13 @@ function achbotFixtureVerifyGatewayLocked(mysqli $db,array $pay,array $attempt,a
                 variant='custom',days=max_days+1,explicit_name=True,remark='custom_fixture')),
                  'service_expiry_unrepresentable')
             case('custom_duration_overflow_refused')
+            fail(mode,cmd('issue',ref=mode+'-custom-audit-overflow',quote=quote(
+                variant='custom',volume=2147483648,explicit_name=True,remark='custom_fixture')),
+                 'service_quote_number_volume')
+            fail(mode,cmd('issue',ref=mode+'-custom-native-tag',quote=quote(
+                variant='custom',volume='b:524288000',explicit_name=True,remark='custom_fixture')),
+                 'service_quote_number_volume')
+            case('custom_whole_unit_audit_contract_unchanged')
             b=balance();c=capacity()
             oid=issue(mode,mode+'-buy',quantity=3)
             assert issue(mode,mode+'-buy',quantity=3)==oid

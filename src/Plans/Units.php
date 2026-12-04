@@ -22,6 +22,23 @@ function achbotUnitUnsigned(mixed $value): ?int {
     $n=filter_var($value,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
     return $n===false?null:$n;
 }
+// Custom purchase and add-on audit still persist whole GiB in signed INT
+// columns. Catalogue-backed BUY/RENEW use the native byte representation.
+function achbotServiceVolumeMax(): int {
+    return min(2147483647,intdiv(PHP_INT_MAX,achbotUnitScale('volume')));
+}
+function achbotQuotePlanBacked(array $q): bool {
+    return ($q['kind']??null)==='RENEW' ||
+        (($q['kind']??null)==='BUY' && ($q['variant']??null)==='standard');
+}
+function achbotQuoteVolumeLimit(array $q): int {
+    return achbotQuotePlanBacked($q)?PHP_INT_MAX:achbotServiceVolumeMax()*achbotUnitScale('volume');
+}
+function achbotQuoteUnitValid(array $q,mixed $value,string $field,?int $anchor=null): bool {
+    return achbotUnitValid($value,$field,true,$anchor) &&
+        (achbotQuotePlanBacked($q) || is_int($value)) &&
+        ($field!=='volume' || achbotUnitNative($value,$field)<=achbotQuoteVolumeLimit($q));
+}
 function achbotUnitDurationLimit(?int $anchor=null): int {
     return max(0,2147483647-max(0,$anchor??time()));
 }

@@ -367,9 +367,10 @@ function achbotPromotionSample(mysqli $db,array $row,array $config,int $now): st
     // actual order. A labelled arithmetic example must never masquerade
     // as an applicable catalogue price or a provider grant guarantee.
     $route=$config['routes'][0];
-    $base=['kind'=>match($route){'volume'=>'ADD_VOLUME','day'=>'ADD_TIME',default=>'BUY'},
+    $base=['kind'=>match($route){'volume'=>'ADD_VOLUME','day'=>'ADD_TIME','renew','auto_renew'=>'RENEW',default=>'BUY'},
+        'variant'=>$route==='standard'?'standard':($route==='custom'?'custom':'managed'),
         'price'=>max(100000,$terms['min']),'days'=>$route==='volume'?0:30,'volume'=>$route==='day'?0:10];
-    try {$v=achbotPromotionBenefits($base,$effects,achbotUnitDurationLimit(),PHP_INT_MAX);}
+    try {$v=achbotPromotionBenefits($base,$effects,achbotUnitDurationLimit(),achbotQuoteVolumeLimit($base));}
     catch (DomainException $e) {return achbotMessage('payment.promotions.sample_unavailable');}
     return achbotMessageHtml('payment.promotions.sample',[
         'route'=>achbotPromoGuideRoutes()[$route],'base'=>number_format($base['price']),'final'=>number_format($v['price']),

@@ -374,6 +374,8 @@ function achbotCheckoutHistoricalContext(array $pay): bool {
         if (isset($c['campaign'],$c['discounts'][0]) &&
             !achbotPromotionCanStack($c['campaign'],$c['discounts'][0]['terms'])) return false;
         if ($units!==null) {
+            if (!achbotQuoteUnitValid($base,$units['days'],'days',0) ||
+                !achbotQuoteUnitValid($base,$units['volume'],'volume',0)) return false;
             // The original observation is the historical boundary. Today's
             // clock/catalogue cannot disqualify an original valid quote.
             $observed=$base['policy']['addon_scope']['native_entitlement']['observed_at']??null;
@@ -394,7 +396,7 @@ function achbotCheckoutHistoricalContext(array $pay): bool {
                     !is_int($terms['amount']??null) || !in_array($terms['type']??null,['percent','amount'],true) ||
                     $amount<$terms['min']) return false;
                 $benefit=achbotPromotionBenefits(array_replace($base,['price'=>$amount]),
-                    achbotPromotionEffects($terms,$terms['config']??[]),achbotUnitDurationLimit(0),PHP_INT_MAX);
+                    achbotPromotionEffects($terms,$terms['config']??[]),achbotUnitDurationLimit(0),achbotQuoteVolumeLimit($base));
                 if ($benefit['saving']!==$f['saving'] ||
                     (isset($f['days']) && ($benefit['days']!==$f['days'] || $benefit['volume']!==$f['volume']))) return false;
                 $amount-=$f['saving'];

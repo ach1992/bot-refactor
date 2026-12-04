@@ -847,8 +847,7 @@ function achbotServiceDaysMax(?int $anchor=null): int {
     $anchor=max(0,$anchor??time());
     return $anchor>=2147483647?0:intdiv(2147483647-$anchor,86400);
 }
-function achbotServiceVolumeMax(): int {return min(2147483647,intdiv(PHP_INT_MAX,1073741824));}
-/** Catalog FLOAT columns must preserve the requested whole integer exactly. */
+/** Legacy add-on FLOAT columns must preserve the requested whole integer exactly. */
 function achbotCatalogServiceUnits($raw,int $max): ?int {
     $units=achbotWholeServiceUnits($raw,$max);
     return $units!==null && unpack('G',pack('G',(float)$units))[1]===(float)$units?$units:null;
@@ -869,7 +868,10 @@ function achbotPgEditInputUnits(array $change): array {
         $value=$change[$field];
         if (!is_int($value) && !(is_string($value) && str_starts_with($value,achbotUnitPrefix($dimension))))
             $value=achbotWholeServiceUnits($value,$days?achbotServiceDaysMax(0):achbotServiceVolumeMax(),$field==='volume');
-        if (!achbotUnitValid($value,$dimension,$field==='volume',0)) throw new RuntimeException('pg_edit_units_invalid');
+        $extension=str_starts_with($field,'plus_');
+        if (!achbotUnitValid($value,$dimension,$field==='volume',0) ||
+            ($extension && (!is_int($value) || (!$days && $value>achbotServiceVolumeMax()))))
+            throw new RuntimeException('pg_edit_units_invalid');
         $units[$field]=$value;
     }
     if (!$units || isset($units['days'],$units['plus_day']) || isset($units['volume'],$units['plus_volume']))

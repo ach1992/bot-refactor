@@ -25,10 +25,9 @@ function achbotServiceQuoteRequest(array $r): array {
     foreach (['price','server_id','plan_id','order_id','quantity','days','volume'] as $key) {
         $v=$r[$key]??null;
         $valid=in_array($key,['days','volume'],true)?
-            achbotUnitValid($v,$key,true,0):
+            achbotQuoteUnitValid($q,$v,$key,0):
             (is_int($v) && $v>=0 && $v<=2147483647);
-        if (!$valid || (in_array($key,['days','volume'],true) && !is_int($v) &&
-            $kind!=='RENEW' && !($kind==='BUY' && $variant==='standard')))
+        if (!$valid)
             throw new InvalidArgumentException('service_quote_number_'.$key);
         $q[$key]=$v;
     }
