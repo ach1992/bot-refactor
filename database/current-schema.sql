@@ -610,7 +610,7 @@ CREATE TABLE `send_list` (
   `copy_origin` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
   `ad_compacted_ack` bigint(20) unsigned NOT NULL DEFAULT 0,
   `ad_compacted_touched` bigint(20) unsigned NOT NULL DEFAULT 0,
-  `discarded_at` datetime(6) DEFAULT NULL,
+  `discarded_not_after` datetime(6) DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_broadcast_occurrence` (`automation_id`,`occurrence_at`),
   UNIQUE KEY `uq_broadcast_draft_create` (`draft_create_key`),

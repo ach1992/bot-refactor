@@ -11,6 +11,7 @@ require_once __DIR__.'/../Finance/DraftRetention.php';
 require_once __DIR__.'/../Finance/FollowupRetention.php';
 require_once __DIR__.'/../Finance/DeliveryRetention.php';
 require_once __DIR__.'/../Services/PlanRetention.php';
+require_once __DIR__.'/../Subscription/ImportRetention.php';
 
 /** All SQL fragments here are internal, registered domain identifiers.
  * Public requests carry only category, token and exact control revision. */
@@ -171,6 +172,8 @@ function achbotStorageTarget(mysqli $db,array $row): ?array {
         return achbotDeliveryRetentionNext($db,(int)$row['cutoff'],$ceiling,$id,$source['nonpaid']??false);
     if ($source['handler']==='plan_preparation')
         return achbotPlanRetentionNext($db,(int)$row['cutoff'],$ceiling,$id);
+    if ($source['handler']==='import_preview')
+        return achbotImportRetentionNext($db,(int)$row['cutoff'],$ceiling,$id);
     if ($source['handler']==='broadcast_draft')
         return achbotBroadcastDraftRetentionNext($db,(int)$row['cutoff'],$ceiling,$id);
     if ($source['handler']==='action_history')
@@ -310,10 +313,12 @@ function achbotStorageApply(mysqli $db,int $primary,array $pick,?array $target,i
             $r=achbotPlanRetentionFactLocked($db,$target,(int)$row['cutoff'],$preview);
             $eligible=(int)$r['eligible'];$excluded=1-$eligible;$bytes=$r['payload_bytes'];
             $reason=$r['reason'];$blocked=(int)($reason!==null);$cursor=$id;
-        } elseif (in_array($source['handler'],['action_history','broadcast_draft'],true)) {
-            $r=$source['handler']==='broadcast_draft'?
-                achbotBroadcastDraftRetentionFactLocked($db,$id,(int)$row['cutoff'],$preview):
-                achbotActionRetentionFactLocked($db,$target,(int)$row['cutoff'],$preview);
+        } elseif (in_array($source['handler'],['action_history','broadcast_draft','import_preview'],true)) {
+            $r=match($source['handler']) {
+                'broadcast_draft'=>achbotBroadcastDraftRetentionFactLocked($db,$id,(int)$row['cutoff'],$preview),
+                'import_preview'=>achbotImportRetentionFactLocked($db,$target,(int)$row['cutoff'],$preview),
+                'action_history'=>achbotActionRetentionFactLocked($db,$target,(int)$row['cutoff'],$preview)
+            };
             $eligible=(int)$r['eligible'];$excluded=1-$eligible;$bytes=$r['payload_bytes'];
             $reason=$r['reason'];$blocked=(int)($reason!==null);$cursor=$id;
         } elseif (in_array($source['handler'],['advertising','automation_members'],true)) {

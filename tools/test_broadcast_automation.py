@@ -365,12 +365,12 @@ def main():
             token=call('discard_token',id=d)
             if mode=='discard':
                 assert call('discard',id=d,token=token,tz='+05:30') is True
-                assert sql(f'SELECT ABS(TIMESTAMPDIFF(SECOND,discarded_at,UTC_TIMESTAMP()))<10 FROM send_list WHERE id={d}')=='1'
+                assert sql(f'SELECT ABS(TIMESTAMPDIFF(SECOND,discarded_not_after,UTC_TIMESTAMP()))<10 FROM send_list WHERE id={d}')=='1'
             elif mode=='cancel':
                 f=call('draft_preview',id=d)
                 assert call('immediate',id=d,token=f['token'])=='confirmed'
                 assert call('cancel',id=d) is True
-                assert sql(f'SELECT discarded_at IS NULL FROM send_list WHERE id={d}')=='1'
+                assert sql(f'SELECT discarded_not_after IS NULL FROM send_list WHERE id={d}')=='1'
             return d,token
         old,old_token=discarded_fixture('retention:old')
         recent,_=discarded_fixture('retention:recent')
@@ -383,15 +383,15 @@ def main():
         # cleaned too, without erasing its effective template or occurrence.
         eligible=[old,stage]
         for j in [*eligible,legacy,contradiction]:
-            sql(f'UPDATE send_list SET created_at=NOW()-INTERVAL 101 DAY,discarded_at=UTC_TIMESTAMP()-INTERVAL 100 DAY WHERE id={j}')
-        sql(f'UPDATE send_list SET discarded_at=NULL WHERE id={legacy}')
-        sql(f'UPDATE send_list SET discarded_at=UTC_TIMESTAMP()-INTERVAL 100 DAY WHERE id={bad_time}')
+            sql(f'UPDATE send_list SET created_at=NOW()-INTERVAL 101 DAY,discarded_not_after=UTC_TIMESTAMP()-INTERVAL 100 DAY WHERE id={j}')
+        sql(f'UPDATE send_list SET discarded_not_after=NULL WHERE id={legacy}')
+        sql(f'UPDATE send_list SET discarded_not_after=UTC_TIMESTAMP()-INTERVAL 100 DAY WHERE id={bad_time}')
         sql(f'UPDATE send_list SET created_at=NOW()-INTERVAL 101 DAY WHERE id IN ({opened},{cancelled},{recent})')
-        sql(f"UPDATE send_list SET discarded_at=UTC_TIMESTAMP()-INTERVAL 90 DAY-INTERVAL 30 MINUTE WHERE id={old}")
-        sql(f"UPDATE send_list SET discarded_at=UTC_TIMESTAMP()-INTERVAL 90 DAY+INTERVAL 30 MINUTE WHERE id={recent}")
+        sql(f"UPDATE send_list SET discarded_not_after=UTC_TIMESTAMP()-INTERVAL 90 DAY-INTERVAL 30 MINUTE WHERE id={old}")
+        sql(f"UPDATE send_list SET discarded_not_after=UTC_TIMESTAMP()-INTERVAL 90 DAY+INTERVAL 30 MINUTE WHERE id={recent}")
         sql(f"INSERT INTO bc_messages(broadcast_id,userid,message_id) VALUES ({contradiction},9001,54321)")
         def row(j):return sql(f'SELECT * FROM send_list WHERE id={j}')
-        def identity(j):return sql(f'SELECT id,state,type,title,target_group,delivery_purpose,draft_revision,draft_create_key,created_at,discarded_at FROM send_list WHERE id={j}')
+        def identity(j):return sql(f'SELECT id,state,type,title,target_group,delivery_purpose,draft_revision,draft_create_key,created_at,discarded_not_after FROM send_list WHERE id={j}')
         unchanged=[recent,legacy,contradiction,bad_time,opened,cancelled,template,occurrence,queued,unused]
         saved={j:row(j) for j in [*eligible,*unchanged]}
         identities={j:identity(j) for j in eligible}
@@ -405,7 +405,7 @@ def main():
         assert int(r['preview_eligible'])==len(eligible) and int(r['preview_payload_bytes'])==expected_bytes,r
         assert all(row(j)==v for j,v in saved.items())
         later,_=discarded_fixture('retention:later')
-        sql(f'UPDATE send_list SET created_at=NOW()-INTERVAL 101 DAY,discarded_at=UTC_TIMESTAMP()-INTERVAL 100 DAY WHERE id={later}')
+        sql(f'UPDATE send_list SET created_at=NOW()-INTERVAL 101 DAY,discarded_not_after=UTC_TIMESTAMP()-INTERVAL 100 DAY WHERE id={later}')
         saved[later]=row(later);unchanged.append(later)
         assert retention_control(r,'confirm')['status']=='queued'
         done=drain_retention(r,'done',tz='-05:30')

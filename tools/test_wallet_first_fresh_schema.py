@@ -343,13 +343,22 @@ def main():
         sql(lifecycle,stable_134)
         sql(lifecycle,"INSERT INTO send_list(id,type,state,title,text,delivery_purpose,tracking_seconds,attribution_seconds) VALUES (1,'text',3,'Original','Original','marketing',60,60)")
         sql(lifecycle,"INSERT INTO broadcast_ad_entries(broadcast_id,user_row_id,userid,token_sha256,ack_at,track_until,last_touch_at,last_message_id,touch_until) VALUES (1,1,1001,REPEAT('a',64),1000,1060,1001,1,1061)")
+        sql(lifecycle,"INSERT INTO send_list(id,type,state,title,text,draft_revision,created_at) VALUES "
+            "(2,'text',4,'Discarded','Original discarded',REPEAT('b',32),NOW()-INTERVAL 300 DAY),"
+            "(3,'text',4,'Unknown legacy','Unknown legacy',NULL,NOW()-INTERVAL 300 DAY),"
+            "(4,'text',4,'Bad creation','Bad creation',REPEAT('c',32),NOW()+INTERVAL 1 DAY),"
+            "(5,'text',0,'Active draft','Active draft',REPEAT('d',32),NOW()-INTERVAL 300 DAY)")
+        original_rows=sql(lifecycle,'SELECT id,state,draft_revision,created_at,title,text FROM send_list ORDER BY id')
         original_ad=sql(lifecycle,'SELECT * FROM broadcast_ad_entries')
         original_send=sql(lifecycle,'SELECT id,type,state,title,text,tracking_seconds,attribution_seconds FROM send_list')
         for stmt in lifecycle_statements():sql(lifecycle,stmt)
         assert sql(lifecycle,'SELECT * FROM broadcast_ad_entries')==original_ad
         assert sql(lifecycle,'SELECT id,type,state,title,text,tracking_seconds,attribution_seconds FROM send_list')==original_send
-        assert sql(lifecycle,'SELECT CONCAT(ad_compacted_ack,":",ad_compacted_touched) FROM send_list')=='0:0'
-        assert sql(lifecycle,'SELECT discarded_at IS NULL FROM send_list')=='1'
+        assert sql(lifecycle,'SELECT COUNT(*) FROM send_list WHERE ad_compacted_ack=0 AND ad_compacted_touched=0')=='5'
+        assert sql(lifecycle,'SELECT id FROM send_list WHERE discarded_not_after IS NOT NULL')=='2'
+        assert sql(lifecycle,'SELECT ABS(TIMESTAMPDIFF(SECOND,discarded_not_after,UTC_TIMESTAMP()))<60 FROM send_list WHERE id=2')=='1'
+        assert sql(lifecycle,'SELECT id,state,draft_revision,created_at,title,text FROM send_list ORDER BY id')==original_rows
+        checks.append('legacy_discard_bound_observed_not_backdated_original_rows_preserved')
         assert table_definitions(lifecycle)==table_definitions('fresh_single')
         checks.append('lifecycle_stable_additive_migration_preserves_original_ad_evidence')
 

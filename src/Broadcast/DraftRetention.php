@@ -4,7 +4,8 @@ if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(40
 require_once __DIR__.'/Storage.php';
 
 /** Only explicitly discarded, never-admitted drafts. Historical state=4
- * without a source-owned discard timestamp is not proof of closure age. */
+ * with an observed legacy discard bound can age safely; the bound is
+ * not a fabricated historical closure timestamp. */
 function achbotBroadcastDraftRetentionPayloadColumns(): array {
     return ['text','text_html','chat_id','message_id','file_id','audience_snapshot',
         'automation_draft_config','tracking_seconds','attribution_seconds','button_definition','copy_origin'];
@@ -16,7 +17,7 @@ function achbotBroadcastDraftRetentionPayloadSql(): string {
 function achbotBroadcastDraftRetentionNext(mysqli $db,int $cutoff,int $ceiling,int $after): ?array {
     if ($cutoff<=0) return null;
     return achbotProviderRow($db,'SELECT id FROM send_list WHERE id>? AND id<=? AND '.
-        achbotBroadcastDiscardedDraftSql().' AND discarded_at<=? AND '.
+        achbotBroadcastDiscardedDraftSql().' AND discarded_not_after<=? AND '.
         achbotBroadcastDraftRetentionPayloadSql().' ORDER BY id LIMIT 1','iis',[$after,$ceiling,gmdate('Y-m-d H:i:s',$cutoff)]);
 }
 function achbotBroadcastDraftRetentionFactLocked(mysqli $db,int $id,int $cutoff,bool $preview): array {
@@ -27,10 +28,10 @@ function achbotBroadcastDraftRetentionFactLocked(mysqli $db,int $id,int $cutoff,
     // The original parent lock serializes approval, discard, edit, action
     // admission and template claim. No valid writer admits a state=4 draft.
     $job=achbotProviderRow($db,'SELECT *,UNIX_TIMESTAMP(created_at) AS created_epoch FROM send_list WHERE id=? AND '.
-        achbotBroadcastDiscardedDraftSql().' AND discarded_at<=? AND '.
+        achbotBroadcastDiscardedDraftSql().' AND discarded_not_after<=? AND '.
         achbotBroadcastDraftRetentionPayloadSql().' FOR UPDATE','is',[$id,gmdate('Y-m-d H:i:s',$cutoff)]);
     if (!$job) return $skip;
-    if ((int)$job['created_epoch']<=0 || $job['discarded_at']<gmdate('Y-m-d H:i:s',(int)$job['created_epoch']) || (int)$job['offset']!==0 ||
+    if ((int)$job['created_epoch']<=0 || $job['discarded_not_after']<gmdate('Y-m-d H:i:s',(int)$job['created_epoch']) || (int)$job['offset']!==0 ||
         $job['confirmed_by']!==null || $job['updated_at']!==null ||
         $job['sample_userid']!==null || $job['sample_message_id']!==null ||
         $job['history_summary']!==null || $job['automation_id']!==null ||

@@ -587,7 +587,7 @@ def main():
         originals_plan={i:planrow(i) for i in range(101,107)}
         prior=originals()
         r=begin('service',actor=9002)
-        assert [p['source'] for p in json.loads(r['source_plan'])]==['cancelled-plan-preparation-v1']
+        assert [p['source'] for p in json.loads(r['source_plan'])]==['cancelled-plan-preparation-v1','obsolete-import-preview-v1']
         assert call('plan_busy',id=101)['status']=='deferred'
         assert int(status(r)['cursor_id'])==0 and originals()==prior
         time.sleep(1.1);drain(batch=1);r=status(r)
@@ -617,6 +617,30 @@ def main():
         assert 'cancelled_preparation' in planrow(107) and all(planrow(i)==originals_plan[i] for i in range(102,107))
         assert originals()==prior and call('schedule')['status']=='not_due'
         cases.append('cancelled_plan_preparation_busy_atomic_crash_horizon_and_explicit_automatic')
+
+        # The real worker mutation and checkpoint must commit together for
+        # disposable credentials as well as for the prior compact sources.
+        sql("INSERT INTO add_link(id,remark,token,added_by,created_at) VALUES (501,'obsolete','fixture-old-cache',1001,NOW()-INTERVAL 120 DAY)")
+        sql("UPDATE users SET temp=NULL WHERE userid=1001")
+        prior=originals();cache=checksum('add_link')
+        r=begin('service',actor=9002);drain(batch=1)
+        r=status(r);assert int(r['preview_eligible'])==1,r
+        assert checksum('add_link')==cache
+        r=confirm(r)
+        for _ in range(10):
+            r=status(r)
+            if int(r['source_index'])==1:break
+            call('slice')
+        else:raise AssertionError('import cache phase missing')
+        killed=subprocess.run(['php',str(driver),str(ROOT),str(w/'mysql.sock'),DB,
+            json.dumps(dict(op='slice',batch=1,crash=True))],env=env,capture_output=True,text=True,timeout=30)
+        assert killed.returncode==76,(killed.returncode,killed.stdout,killed.stderr)
+        assert status(r)==r and checksum('add_link')==cache and originals()==prior
+        drain(batch=1);r=status(r)
+        assert r['state']=='done' and int(r['processed_count'])==1 and int(r['payload_bytes'])==len('obsoletefixture-old-cache'),r
+        assert sql('SELECT COUNT(*) FROM add_link')=='0' and originals()==prior
+        cases.append('obsolete_import_preview_cache_atomic_delete_and_checkpoint_crash')
+
 
         isolation=call('isolation',other=OTHER)
         assert isolation['same']['status']=='busy' and isolation['other']['status']=='previewing',isolation

@@ -636,6 +636,7 @@ REQUIRED_SCENARIOS = {
         "terminal_wallet_report_retention_keeps_original_ledger_ack_and_unknown",
         "pinned_source_plan_phase_crash_resume_and_unknown_source_preserved",
         "cancelled_plan_preparation_busy_atomic_crash_horizon_and_explicit_automatic",
+        "obsolete_import_preview_cache_atomic_delete_and_checkpoint_crash",
     ),
     "broadcast_history_cleanup": (
         "smart_compaction_snapshot_exact_scope_and_restart_safe_preserved_management",
@@ -1038,6 +1039,10 @@ def validate_proof(name: str, raw: str) -> dict:
         raise ValueError(f"{name}: incomplete direct-access denial evidence")
     if name == "wallet_first_fresh_schema" and not {"promotion_populated_migration_dump_restore_exact","broadcast_fidelity_populated_qa_upgrade_preserves_original_evidence"} <= set(proof.get("checks", [])):
         raise ValueError("Missing populated migration restore proof")
+    if name == "native_import_alias_duplicate" and "pasarguard_legacy_cache_disposition_exact_preserves_aged_live_preview_and_source_replay" not in proof.get("checks", []):
+        raise ValueError("Missing source-real import cache retention proof")
+    if name == "wallet_first_fresh_schema" and "legacy_discard_bound_observed_not_backdated_original_rows_preserved" not in proof.get("checks", []):
+        raise ValueError("Missing legacy discard bound proof")
     if name == "wallet_first_fresh_schema" and "lifecycle_stable_additive_migration_preserves_original_ad_evidence" not in proof.get("checks", []):
         raise ValueError(f"{name}: missing lifecycle additive upgrade rehearsal")
     if name == "wallet_first_fresh_schema" and "promotion_additive_upgrade_preserves_original_broadcast_and_coupon_evidence" not in proof.get("checks", []):

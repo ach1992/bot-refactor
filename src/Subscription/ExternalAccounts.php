@@ -9,19 +9,8 @@ require_once __DIR__.'/../Telegram/Conversation.php';
 
 
 
-/** Parse a subscription alias; native bearer proof establishes the account. */
-function achbotExternalSubscriptionParts(string $url): ?array {
-    $p=parse_url(trim($url));
-    if (!$p || !in_array($p['scheme']??'',['http','https'],true) || empty($p['host']) ||
-        isset($p['user']) || isset($p['pass']) || preg_match('/[\x00-\x20\x7f]/',$url)) return null;
-    $path=$p['path']??'';
-    if (!preg_match('~^(.*)/([^/]+)/?$~D',$path,$m)) return null;
-    $token=rawurldecode($m[2]);
-    if ($token==='' || strlen($token)>255 || preg_match('~[\x00-\x20\x7f/?#]~',$token)) return null;
-    $port=(int)($p['port']??($p['scheme']==='https'?443:80));
-    return ['origin'=>strtolower($p['scheme']).'://'.strtolower($p['host']).':'.$port,
-        'prefix'=>$m[1],'token'=>$token];
-}
+require_once __DIR__.'/ImportPreview.php';
+
 function achbotExternalImportProof(array $server,object $remote,string $input): ?array {
     if (!is_string($remote->username??null)) return null;
     require_once __DIR__.'/../Panel/ServiceLifecycle.php';
@@ -54,29 +43,6 @@ function achbotExternalImportFrame($update,int $actor,string $callback): bool {
         ($m->chat->type??null)==='private' && (int)($m->chat->id??0)===$actor;
 }
 
-/** Persist only the fresh actor's preview; a later wizard/cancel wins. */
-function achbotExternalImportStorePreview(mysqli $db,int $actor,array $cached,array $preview,string $token): bool {
-    if (($cached['step']??null)!=='showAccount') return false;
-    if (!$db->begin_transaction()) throw new RuntimeException('import_preview_begin');
-    try {
-        $q=$db->prepare('SELECT id,userid,step,temp FROM users WHERE userid=? LIMIT 2 FOR UPDATE');
-        $q->bind_param('i',$actor);$q->execute();$rows=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
-        if (count($rows)!==1 || $rows[0]['step']!=='showAccount' ||
-            $rows[0]['temp']!==($cached['temp']??null)) {$db->rollback();return false;}
-        $remark=$preview['remark'];$created=date('Y-m-d H:i:s');
-        $q=$db->prepare('INSERT INTO add_link(remark,token,added_by,created_at) VALUES(?,?,?,?)');
-        $q->bind_param('ssis',$remark,$token,$actor,$created);$q->execute();$q->close();
-        $id=(int)$rows[0]['id'];$temp=json_encode($preview,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
-        $q=$db->prepare("UPDATE users SET step='none',temp=? WHERE id=? AND userid=?");
-        $q->bind_param('sii',$temp,$id,$actor);$q->execute();$q->close();
-        if (!$db->commit()) throw new RuntimeException('import_preview_commit_unknown');
-        return true;
-    } catch (Throwable $error) {
-        try {$db->rollback();} catch (Throwable $ignored) {}
-        throw $error;
-    }
-}
-
 // BEGIN Edit by ACh
 if ($data==='showUUIDLeft') {
     $actor=(int)$from_id;
@@ -94,8 +60,13 @@ if ($data==='showUUIDLeft') {
             $connection->rollback();return;
         }
         $id=(int)$rows[0]['id'];
-        $q=$connection->prepare("UPDATE users SET step='showAccount',temp=NULL WHERE id=? AND userid=?");
-        $q->bind_param('ii',$id,$actor);$q->execute();$q->close();
+        achbotImportPreviewClearLocked($connection,$actor);
+        $q=achbotProviderStatement($connection,"UPDATE users SET step='showAccount',temp=NULL WHERE id=? AND userid=?",'ii',[$id,$actor]);
+        // Re-entering an already empty wizard is a legitimate no-op.
+        $changed=$q->affected_rows;$q->close();
+        if ($connection->warning_count!==0 || ($changed!==1 &&
+            ($rows[0]['step']!=='showAccount' || $rows[0]['temp']!==null)))
+            throw new RuntimeException('import_entry_write');
         if (!$connection->commit()) throw new RuntimeException('import_entry_commit_unknown');
     } catch (Throwable $error) {
         try {$connection->rollback();} catch (Throwable $ignored) {}

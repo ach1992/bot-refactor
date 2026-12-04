@@ -386,9 +386,14 @@ conversion. Do not change the session timezone globally or reinterpret
 other domains' source-owned clocks.
 The discarded-broadcast-draft-v1 source covers explicitly discarded,
 never-admitted original drafts and discarded automation edit stages.
-The original discard transaction records discarded_at in UTC; the additive
-migration leaves historical rows without a known closure timestamp NULL.
-Neither creation age nor a cancelled state proves discard age. Under the
+The original discard transaction records discarded_not_after in UTC,
+equal to its actual closure time. The additive migration observes the
+existing revision-bearing non-admitted discard markers and records the
+current UTC observation as a conservative upper bound, never a fabricated
+old exact closure timestamp. Creation age alone and cancelled state alone
+cannot prove discard age. A missing/contradictory marker or a future
+creation remains unconfirmed; the retention handler rechecks the original
+facts and all references after the configurable period from the bound. Under the
 original parent lock, recheck the terminal marker, revision, closure time,
 absence of dispatch/ACK/attribution/cleanup/action/template references,
 and zero delivery progress; contradictory records remain protected.
@@ -398,11 +403,33 @@ same ID, creation identity/hash, revision, original type/title/group/purpose,
 state and times remain; stale callbacks and duplicate creation cannot revive
 the discarded draft. Count actual removed variable-length bytes and eligible
 rows, not estimated physical allocation. Active/open drafts, admitted
-cancelled jobs and undated legacy records keep their original content.
+cancelled jobs and unconfirmed legacy records keep their original content.
 The existing 90-day configurable Delivery policy applies; no draft expiry
 or automation admission rule changes. Both sources are additive pinned
 families; no new UI, policy, scheduler, archive or automatic default.
 The service category uses its original plan-journal table and physical lease.
+The separately pinned obsolete-import-preview-v1 source handles the
+transient add_link credential cache. Only the actual actor's current
+users.temp import preview can authorize final attach; the original
+authenticated Native proof and current ownership checks remain mandatory.
+Original orders and adoption/attachment evidence live in orders_list,
+service_effects and original order provenance, not add_link.
+Explicit preview supersession and a successful attach clear the old
+actor-owned cache in the same original actor-locked transaction as the
+editor/attachment write, with rollback on failure. A valid preview may
+remain usable indefinitely; neither age, role change nor provider status
+expires it. Historical unused cache candidates are selected with the
+existing configurable service age as a minimum age of the cache entry
+(not an invented closure or credential expiry); under the same actor-first
+lock compare the actual current preview's original parsed token and remark
+using the adoption lookup's collation and byte-exact bearer comparison.
+Preserve the oldest matching credential and remove only redundant older
+cache entries, including duplicates, abandoned and orphan cache entries;
+protect ambiguous/damaged import-shaped temp, missing matching credential,
+unconfirmed dates and owner ambiguity. A newer backdated row is outside
+the pinned request horizon. No cache content or bearer is logged.
+Only count measured remark/token bytes and removed rows. This does not
+introduce a new import deadline, policy category, UI or schema for the cache.
 Each uses the same request, cursor/checkpoint and accounting machinery.
 New automatic requests still require the existing explicit category opt-in;
 no unapproved new category, Deep cleanup or physical DDL follows from it.
@@ -695,9 +722,9 @@ maintenance acceptance or a mixed-domain capacity forecast.
 
 ## Remaining cross-domain acceptance
 
-Remaining: independently resolve ambiguous historical discarded drafts and other
-terminal editor records where closure provenance is absent, operational
-notification, finalized service-effect/mutation/operation and issued-payment technical-field reductions against their actual consumers.
+Remaining: verify unresolved terminal editor records where even a reliable
+closure observation cannot be established, operational notification,
+finalized service-effect/mutation/operation and issued-payment technical-field reductions against their actual consumers.
 The original command, financial/replay, physical incarnation, audit, ACK,
 recovery and current entitlement evidence is not disposable by age.
 Existing source-owned terminal customer delivery representations already

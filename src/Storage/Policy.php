@@ -50,7 +50,10 @@ function achbotStorageCategories(): array {
             'discarded-broadcast-draft-v1'=>['table'=>'send_list','handler'=>'broadcast_draft'],
             'terminal-schedule-members-v1'=>['table'=>'broadcast_automations','handler'=>'automation_members','schedule'=>true],
         ],
-        'service'=>['cancelled-plan-preparation-v1'=>['table'=>'service_plan_changes','handler'=>'plan_preparation']],
+        'service'=>[
+            'cancelled-plan-preparation-v1'=>['table'=>'service_plan_changes','handler'=>'plan_preparation'],
+            'obsolete-import-preview-v1'=>['table'=>'add_link','handler'=>'import_preview'],
+        ],
     ];
 }
 function achbotStorageDefaults(): array {
