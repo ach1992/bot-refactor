@@ -11,7 +11,6 @@ from pathlib import Path
 import subprocess
 import time
 import re
-import xml.etree.ElementTree as ET
 
 import database_fixture as owned
 from source_fixture import write_extracted_driver
@@ -135,37 +134,56 @@ $db->commit();
 
 def overview(body):
     assert body['is_rtl'] is True and body['skip_entity_detection'] is True, body
-    # The native HTML uses boolean table attributes. Parse the actual XML-
-    # compatible remaining markup so escaping and literal names are tested.
-    root=ET.fromstring('<root>'+body['html'].replace(
-        '<table bordered striped compact>', '<table bordered="1" striped="1" compact="1">')+'</root>')
-    assert root[0].tag=='h1' and root[0].text
-    assert sum(len(e.text or '')+len(e.tail or '') for e in root.iter())<=32768
-    assert sum(e.tag in ('h1','h3','details','table','tr','p') for e in root.iter())<=500
+    assert set(body)=={'blocks','is_rtl','skip_entity_detection'}
+    blocks=body['blocks']
+    assert blocks[0]['type']=='heading' and blocks[0]['size']==1 and blocks[0]['text']
+    def measure(blocks):
+        chars=units=0
+        for block in blocks:
+            units+=1
+            if block['type']=='table':
+                units+=len(block['cells'])
+                for row in block['cells']:
+                    for cell in row:
+                        t=cell['text']
+                        chars+=len(t['text'] if isinstance(t,dict) else t)
+            elif block['type']=='details':
+                chars+=len(block['summary'])
+                c,u=measure(block['blocks'])
+                chars+=c;units+=u
+            else:
+                chars+=len(block['text'])
+        return chars,units
+    chars,units=measure(blocks)
+    assert chars<=32768 and units<=500,(chars,units)
     groups=[];heading='';collapsed=False
-    for node in root[1:]:
-        if node.tag=='h3':
-            heading=node.text;collapsed=False
+    for node in blocks[1:]:
+        if node['type']=='heading':
+            assert node['size']==3
+            heading=node['text'];collapsed=False
             continue
-        if node.tag=='details':
-            assert 'open' not in node.attrib
-            assert node[0].tag=='summary'
-            heading=node[0].text;collapsed=True
-            node=node[1]
-        if node.tag=='p':
-            assert node.text==catalog_message('admin_settings.config.stats.empty')
+        if node['type']=='details':
+            assert not node.get('is_open')
+            heading=node['summary'];collapsed=True
+            assert len(node['blocks'])==1
+            node=node['blocks'][0]
+        if node['type']=='paragraph':
+            assert node['text']==catalog_message('admin_settings.config.stats.empty')
             groups.append((heading,collapsed,[]))
+            heading='';collapsed=False
             continue
-        assert node.tag=='table' and node.attrib=={'bordered':'1','striped':'1','compact':'1'}
-        assert [c.text for c in node[0]]==[catalog_message('admin_settings.config.stats.value'),catalog_message('admin_settings.config.stats.metric')]
-        assert all(c.tag=='th' and c.attrib=={'align':'center'} for c in node[0])
+        assert node['type']=='table'
+        assert all(node[k] is True for k in ('is_bordered','is_striped','is_compact'))
+        assert node['cells'][0]==[
+            {'text':catalog_message('admin_settings.config.stats.value'),'align':'center','is_header':True},
+            {'text':catalog_message('admin_settings.config.stats.metric'),'align':'center','is_header':True}]
         rows=[]
-        for row in node[1:]:
-            assert row.tag=='tr' and len(row)==2
+        for row in node['cells'][1:]:
+            assert len(row)==2
             value,label=row
-            assert all(c.tag=='td' and c.attrib=={'align':'center'} for c in row)
-            assert len(value)==1 and value[0].tag=='b' and len(label)==0
-            rows.append((label.text,value[0].text))
+            assert all(c['align']=='center' and not c.get('is_header') for c in row)
+            assert value['text']['type']=='bold' and isinstance(label['text'],str)
+            rows.append((label['text'],value['text']['text']))
         groups.append((heading,collapsed,rows))
         heading='';collapsed=False
     return groups
@@ -342,7 +360,7 @@ def main():
                 if long or multiplicity==2: assert len(pages)>1
                 for sid in range(100,400):
                     assert seen.count(f'{name} (#{sid})')==multiplicity
-                assert '&amp;&lt;fixture&gt;' in ''.join(v['body']['html'] for v in pages)
+                assert any('&<fixture>' in label for label in seen) and not any('&amp;' in label for label in seen)
                 assert invoke('stats_menu',menu=menu,page=9999)==pages[-1]
                 assert invoke('stats_menu',menu=menu,page=-1)==pages[0]
             sql('DELETE FROM server_info WHERE id BETWEEN 100 AND 399')
