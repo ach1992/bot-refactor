@@ -282,10 +282,16 @@ def main():
                 assert r['preview']['preview_eligible']==1 and r['done']['processed_count']==1 and not r['sends'],r
                 assert int(r['done']['payload_bytes'])==original-71 and sql(f"SELECT LEFT(sealed_payload,7) FROM payment_followup_intents WHERE id={iid}")=='achfr1:',r
                 assert sql(checksum_query)==original_facts and snapshot()==original_snapshot
-                assert result(mode,'status_projection',id=pid)==original_status
-                assert verify(mode,pid,method,ref)['credit']['replayed'] and len(calls)==start and snapshot()==original_snapshot
+                assert result(mode,'status_projection',id=pid)==original_status and len(calls)==start
+                # Existing multi-transaction hosted methods deliberately
+                # verify the known child even for an already credited receipt.
+                # Retention itself must never call a merchant; explicit replay
+                # must preserve that method's original contract.
+                replay=verify(mode,pid,method,ref)
+                expected_calls=start+int(method=='nowpayments')
+                assert replay['credit']['replayed'] and len(calls)==expected_calls and snapshot()==original_snapshot,(mode,method,replay['status'],len(calls)-start)
                 assert not result(mode,'report',report=iid)['sends']
-                assert result(mode,'retention')['done']['processed_count']==0
+                assert result(mode,'retention')['done']['processed_count']==0 and len(calls)==expected_calls
             def sign(payload,secret=b'fixture-ipn'):
                 raw=json.dumps(payload,separators=(',',':'),sort_keys=True)
                 return dict(raw=raw,sig=hmac.new(secret,raw.encode(),hashlib.sha512).hexdigest())
