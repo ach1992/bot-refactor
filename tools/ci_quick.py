@@ -363,6 +363,7 @@ REQUIRED_CURRENT_CASES = {
         "bank_review_horizon_remains_manual_not_unavailable",
         "actual_bank_outage_staff_distinction_shared_customer_view",
         "paid_receipt_terminal_projection_compaction_keeps_original_money_and_ack",
+        "pinned_previous_source_roster_and_mixed_terminal_report_sources",
         "late_invalidated_operator_report_preserves_original_disposition",
         "issued_expired_storage_cutoff_preserves_late_money_once",
         "actual_gift_outage_staff_distinction_shared_customer_view",
@@ -615,6 +616,7 @@ REQUIRED_SCENARIOS = {
         "same_database_lease_cross_database_independence",
         "malformed_advertising_evidence_blocks_only_its_own_target",
         "terminal_wallet_report_retention_keeps_original_ledger_ack_and_unknown",
+        "pinned_source_plan_phase_crash_resume_and_unknown_source_preserved",
     ),
     "broadcast_history_cleanup": (
         "smart_compaction_snapshot_exact_scope_and_restart_safe_preserved_management",

@@ -99,21 +99,22 @@ function achbotFollowupRetainedValidLocked(mysqli $db,array $r): bool {
 
 /** The original outbox owns the per-destination session lease. Acquire
  * it before a SQL transaction, in the same order as normal dispatch. */
-function achbotFollowupRetentionNext(mysqli $db,int $cutoff,int $ceiling,int $after): ?array {
+function achbotFollowupRetentionNext(mysqli $db,int $cutoff,int $ceiling,int $after,bool $paidCredit=false): ?array {
     if ($cutoff<=0) return null;
+    $family=$paidCredit?
+        "pay_row_id IS NOT NULL AND wallet_entry_id IS NULL AND service_operation_id IS NULL
+            AND stage='wallet_credit' AND state='acknowledged' AND
+            ((kind='send' AND message_id IS NULL AND role IN ('customer','service_admin','report_actor','service_channel'))
+             OR (kind='edit' AND message_id>0 AND role IN ('receipt_primary','receipt_mirror')))":
+        "pay_row_id IS NULL AND
+            ((wallet_entry_id IS NOT NULL AND service_operation_id IS NULL AND stage='wallet_movement' AND kind='send')
+             OR (wallet_entry_id IS NULL AND service_operation_id IS NOT NULL AND kind='send'
+                 AND role IN ('service_admin','report_actor','service_channel')
+                 AND stage IN ('service_funded','service_completed','service_delivered','service_resolution')))";
     return achbotProviderRow($db,"SELECT id,service_operation_id,wallet_entry_id,pay_row_id,operational_ref,stage,
         kind,role,recipient,message_id FROM payment_followup_intents
         WHERE id>? AND id<=? AND state IN ('acknowledged','superseded') AND updated_at<=FROM_UNIXTIME(?)
-          AND operational_ref IS NULL
-          AND ((pay_row_id IS NULL AND
-              ((wallet_entry_id IS NOT NULL AND service_operation_id IS NULL AND stage='wallet_movement' AND kind='send')
-               OR (wallet_entry_id IS NULL AND service_operation_id IS NOT NULL AND kind='send'
-                   AND role IN ('service_admin','report_actor','service_channel')
-                   AND stage IN ('service_funded','service_completed','service_delivered','service_resolution'))))
-            OR (pay_row_id IS NOT NULL AND wallet_entry_id IS NULL AND service_operation_id IS NULL
-                AND stage='wallet_credit' AND state='acknowledged' AND
-                ((kind='send' AND message_id IS NULL AND role IN ('customer','service_admin','report_actor','service_channel'))
-                 OR (kind='edit' AND message_id>0 AND role IN ('receipt_primary','receipt_mirror')))))
+          AND operational_ref IS NULL AND ($family)
           AND sealed_payload NOT LIKE 'achfr1:%' ORDER BY id LIMIT 1",'iii',[$after,$ceiling,$cutoff]);
 }
 /** Read and lock the same original source as dispatch; no wire, no

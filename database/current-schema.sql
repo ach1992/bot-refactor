@@ -662,6 +662,8 @@ CREATE TABLE `storage_maintenance` (
   `control_version` bigint(20) unsigned NOT NULL DEFAULT 0,
   `retention_days` bigint(20) unsigned NOT NULL,
   `cutoff` bigint(20) unsigned NOT NULL,
+  `source_plan` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL CHECK (json_valid(`source_plan`)),
+  `source_index` int(10) unsigned NOT NULL DEFAULT 0,
   `ceiling_id` bigint(20) unsigned NOT NULL,
   `cursor_id` bigint(20) unsigned NOT NULL DEFAULT 0,
   `cursor_time` datetime DEFAULT NULL,

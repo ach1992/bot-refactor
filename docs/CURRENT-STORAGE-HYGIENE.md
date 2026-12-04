@@ -230,16 +230,38 @@ These are storage ages only, not any invoice/receipt/settlement deadline.
 
 `src/Storage/Maintenance.php` uses an instance-local advisory lease, a
 small transaction per slice, the original domain locks, and current
-authorization. Manual preview pins category, age cutoff and maximum
-original target ID. It walks the same source eligibility using keyset
-pages and records estimated eligible/excluded counts, blocked targets,
-and exact removable draft/report payload bytes where measurable. The estimate
-does not reserve a live row or promise physical bytes. Confirmation binds
-the actor, request token and current control revision; the worker rechecks
-actual eligibility within that same fixed cutoff and target-ID horizon.
-Newer IDs are excluded even if backdated. Changes in current eligibility
-can affect the final counts, and the UI must distinguish the estimate from
-the committed result. No destructive work in preview or confirmation.
+authorization. A policy category is not a table or an execution cursor.
+At admission, manual preview or an explicitly enabled automatic request
+pins the category, age cutoff and ordered versioned source plan
+(`source_plan`), with the maximum original target ID of each table. Sources
+sharing a table share one MAX(id) observation. The active `source_index`
+and `ceiling_id` are validated projections of that durable plan; the current
+cursor is local to that source. Both preview and execution use that exact
+ordered plan. At a source boundary, reset all source-local cursors and
+advance atomically, preserving the aggregate counters. Ready resets the
+plan to its first source for actual cleanup. No separate job hierarchy,
+archive, or scheduler. History retains the plan, not source payloads.
+
+A new source or material expansion to another data family must have a new
+registered source identity. Existing requests never acquire later source
+additions from the live registry. Keep the existing source contract for
+resumable requests; unsupported or inconsistent pinned plans pause with
+`source_plan_invalid` and remain cancellable rather than silently skipping
+or expanding work. The delivery category currently has two disjoint
+source families: terminal Wallet/service reports and paid-credit projections.
+Both use the same authenticated retention and original dispatch lease.
+New automatic requests still require the existing explicit category opt-in;
+no unapproved new category, Deep cleanup or physical DDL follows from it.
+
+The worker walks the same source eligibility using keyset pages and records
+estimated eligible/excluded counts, blocked targets, and exact removable
+draft/report payload bytes where measurable. The estimate does not reserve
+a live row or promise physical bytes. Confirmation binds the actor, request
+token and current control revision; the worker rechecks actual eligibility
+within the same fixed cutoff and per-source horizons. Newer IDs are excluded
+even if backdated. Changes in current eligibility can affect the final counts,
+and the UI must distinguish the estimate from the committed result.
+No destructive work in preview or confirmation.
 
 Paused work preserves its cursor. Cancel stops the remaining work,
 without undoing earlier committed mutations. Revocation stops new chunks.
@@ -281,8 +303,11 @@ requires separate authorized measurement and maintenance.
 The additive v0.13.4 transition is emitted offline by
 `python3 tools/lifecycle_281_schema_plan.py`. Earlier supported upgrade
 rehearsals apply the prior promotion transition and then the retention
-transition, not the prior transition again on v0.13.4. Deployment requires
-inspection, restorable backup, and separate authorization. After actual
+transition, not the prior transition again on v0.13.4. The versioned
+source-plan columns are part of that same new journal's canonical CREATE,
+not a second migration/table. #281 has not been released or installed;
+unreleased fixture layouts are not deployed compatibility targets.
+Deployment requires inspection, restorable backup, and separate authorization. After actual
 compaction, older code that only counts live ad entries or expects every
 followup to contain its original encrypted body cannot correctly
 interpret the new representations: rollback must preserve the complete

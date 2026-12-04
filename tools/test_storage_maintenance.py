@@ -15,18 +15,28 @@ DRIVER=r'''<?php
 declare(strict_types=1);
 class FixtureStorageConnection extends mysqli {
     public bool $crash=false;
+    public bool $crash_phase=false;
+    private bool $phase_write=false;
+    public function commit(int $flags=0,?string $name=null): bool {
+        // Kill after an actual phase checkpoint but before its commit.
+        if ($this->crash_phase && $this->phase_write) exit(77);
+        return parent::commit($flags,$name);
+    }
     public function prepare(string $query): mysqli_stmt|false {
         // Terminate the isolated worker at the real checkpoint boundary,
         // after domain mutation but before commit. No PHP cleanup handler
         // runs; the disconnected MariaDB transaction must roll back.
         if ($this->crash && str_starts_with($query,'UPDATE storage_maintenance SET processed_count=processed_count+?'))
             exit(76);
+        if (str_starts_with($query,'UPDATE storage_maintenance SET source_index='))
+            $this->phase_write=true;
         return parent::prepare($query);
     }
 }
 $root=$argv[1];$db=new FixtureStorageConnection('localhost','root','',$argv[3],0,$argv[2]);
 $db->set_charset('utf8mb4');$spec=json_decode($argv[4],true,32,JSON_THROW_ON_ERROR);
 $db->crash=$spec['crash']??false;
+$db->crash_phase=$spec['crash_phase']??false;
 mysqli_report(($spec['off']??false)?MYSQLI_REPORT_OFF:MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
 require_once $root.'/src/Storage/Maintenance.php';
 require_once $root.'/src/Broadcast/AdvertisingReports.php';
@@ -353,10 +363,14 @@ def main():
         protected=[recent,broken,mismatch,uncertain,pending,recovered]
         prior=originals();saved={i:followup(i) for i in [old,*protected]}
         r=begin('delivery',actor=9002)
+        pinned=json.loads(r['source_plan'])
+        assert [p['source'] for p in pinned]==['terminal-reports-v1','paid-credit-v1']
+        assert all(p['ceiling']==int(r['ceiling_id']) for p in pinned)
         assert call('followup_busy',id=old)['status']=='deferred'
         assert int(status(r)['cursor_id'])==0 and originals()==prior
         time.sleep(1.1);drain(batch=1);r=status(r)
         assert r['state']=='ready' and int(r['preview_eligible'])==1 and int(r['preview_blocked'])==3,r
+        assert int(r['source_index'])==0 and int(r['cursor_id'])==0 and json.loads(r['source_plan'])==pinned
         assert originals()==prior and all(followup(i)==v for i,v in saved.items())
         # A later backdated intent is beyond this approved request horizon.
         newer,ack=report('retention-newer');assert ack['state']=='acknowledged'
@@ -368,6 +382,7 @@ def main():
         assert status(r)==r and followup(old)==saved[old] and originals()==prior
         drain(batch=1);r=status(r)
         assert r['state']=='done' and int(r['processed_count'])==1 and int(r['blocked_targets'])==3,r
+        assert int(r['source_index'])==1 and json.loads(r['source_plan'])==pinned
         assert int(r['payload_bytes'])==int(r['preview_payload_bytes'])>0
         compacted=followup(old)
         assert 'achfr1:' in compacted and originals()==prior
@@ -388,6 +403,40 @@ def main():
         assert followup(old)==compacted and 'achfr1:' in followup(newer)
         assert originals()==prior and all(followup(i)==saved[i] for i in protected)
         cases.append('terminal_wallet_report_retention_keeps_original_ledger_ack_and_unknown')
+
+        # The next source checkpoint is transactional, including cursor
+        # reset. Simulate a process exit precisely after its write.
+        r=begin('delivery')
+        for _ in range(3):
+            assert call('slice')['status']=='progress'
+        before_phase=status(r)
+        assert int(before_phase['source_index'])==0 and int(before_phase['preview_blocked'])==3
+        snapshot=originals()
+        killed=subprocess.run(['php',str(driver),str(ROOT),str(w/'mysql.sock'),DB,
+            json.dumps(dict(op='slice',crash_phase=True))],env=env,capture_output=True,text=True,timeout=30)
+        assert killed.returncode==77,(killed.returncode,killed.stdout,killed.stderr)
+        assert status(r)==before_phase and originals()==snapshot
+        assert call('slice')['status']=='progress'
+        phase=status(r)
+        assert int(phase['source_index'])==1 and int(phase['cursor_id'])==0
+        assert int(phase['preview_blocked'])==3 and phase['source_plan']==before_phase['source_plan']
+        paused=control(phase,'pause')['request']
+        assert paused['state']=='paused_preview'
+        assert control(paused,'resume')['status']=='previewing'
+        drain()
+        ready=status(r)
+        assert ready['state']=='ready' and int(ready['source_index'])==0 and int(ready['cursor_id'])==0
+        assert int(ready['preview_blocked'])==3 and originals()==snapshot
+        assert control(ready,'cancel')['status']=='cancelled'
+        # An obsolete, unsupported source is never replaced with today's
+        # roster. It pauses with an actionable reason and remains cancellable.
+        invalid=begin('delivery')
+        sql(f"UPDATE storage_maintenance SET source_plan=JSON_SET(source_plan,'$[0].source','unrecognized-v9') WHERE id={invalid['id']}")
+        assert call('slice')['status']=='paused_preview'
+        invalid=status(invalid)
+        assert invalid['last_reason']=='source_plan_invalid' and int(invalid['preview_eligible'])==0
+        assert originals()==snapshot and control(invalid,'cancel')['status']=='cancelled'
+        cases.append('pinned_source_plan_phase_crash_resume_and_unknown_source_preserved')
 
         isolation=call('isolation',other=OTHER)
         assert isolation['same']['status']=='busy' and isolation['other']['status']=='previewing',isolation

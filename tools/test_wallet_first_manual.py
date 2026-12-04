@@ -196,6 +196,14 @@ try {
             $start=achbotStorageBeginPreview($db,9001,9001,$spec['category']??'delivery');
             if ($start['status']!=='previewing') throw new RuntimeException('fixture_retention_preview');
             $token=$start['request']['token'];
+            // Test-only representation of a request admitted by an older
+            // source roster. The newer runtime must not expand this plan.
+            if ($spec['pinned_first_only']??false) {
+                $plan=json_decode($start['request']['source_plan'],true,32,JSON_THROW_ON_ERROR);
+                $q=achbotProviderStatement($db,'UPDATE storage_maintenance SET source_plan=? WHERE token=?',
+                    'ss',[json_encode([$plan[0]],JSON_THROW_ON_ERROR),$token]);
+                $q->close();
+            }
             $drain=static function() use ($db,$token) {
                 for ($i=0;$i<1000;$i++) {
                     $r=achbotStorageSlice($db,9001,100);
@@ -208,6 +216,17 @@ try {
             $q=achbotStorageControl($db,9001,9001,$token,(int)$preview['control_version'],'confirm');
             if ($q['status']!=='queued') throw new RuntimeException('fixture_retention_confirm');
             return ['preview'=>$preview,'done'=>$drain(),'sends'=>$GLOBALS['review_sends']];
+        })(),
+        'retention_wallet_fixture'=>(static function() use ($db,$spec) {
+            require_once dirname($GLOBALS['argv'][1]).'/WalletReports.php';
+            $db->begin_transaction();
+            try {
+                $e=achbotWalletApplyLocked($db,9002,'admin_adjustment',$spec['ref'],1,100,9001);
+                achbotWalletReportStageLocked($db,$e['id'],9001);
+                $r=achbotProviderRow($db,"SELECT id FROM payment_followup_intents WHERE wallet_entry_id=? AND recipient='9001'",'i',[$e['id']]);
+                $db->commit();
+            } catch (Throwable $error) {$db->rollback();throw $error;}
+            return (int)$r['id'];
         })(),
         'report'=>(static function() use ($db,$spec) {
             require_once dirname($GLOBALS['argv'][1]).'/FollowupOutbox.php';
@@ -1318,11 +1337,35 @@ DELIMITER ;
                 original=packets()
                 sql(f"UPDATE payment_followup_intents SET payload_sha256=REPEAT('f',64),updated_at=updated_at WHERE id={admin_report}")
                 before=packets()
+                def wallet_projection(ref):
+                    fid=result(mode,'retention_wallet_fixture',ref=mode+'-'+ref)
+                    rr=result(mode,'report',pid,report=fid)
+                    assert rr['status']=='acknowledged' and len(rr['sends'])==1,rr
+                    sql(f"UPDATE payment_followup_intents SET created_at=NOW()-INTERVAL 100 DAY,updated_at=NOW()-INTERVAL 100 DAY,dispatched_at=NOW()-INTERVAL 100 DAY,acknowledged_at=NOW()-INTERVAL 100 DAY WHERE id={fid}; UPDATE payment_followup_attempts SET started_at=NOW()-INTERVAL 100 DAY,finished_at=NOW()-INTERVAL 100 DAY WHERE intent_id={fid}")
+                    return fid
+                earlier=wallet_projection('old-plan-report')
+                money=sql('CHECKSUM TABLE pays,payment_attempts,payment_transactions,wallet_entries,payment_followup_attempts')
+                # A previous-roster request cannot silently acquire the new
+                # paid-credit source, even though eligible old IDs exist.
+                r=result(mode,'retention',pid,pinned_first_only=True)
+                assert int(r['preview']['preview_eligible'])==1 and int(r['done']['processed_count'])==1 and not r['sends'],r
+                assert [p['source'] for p in json.loads(r['done']['source_plan'])]==['terminal-reports-v1']
+                assert packets()==before and sql(f"SELECT LEFT(sealed_payload,7) FROM payment_followup_intents WHERE id={earlier}")=='achfr1:'
+                assert sql('CHECKSUM TABLE pays,payment_attempts,payment_transactions,wallet_entries,payment_followup_attempts')==money
+                # A new request covers both real source families, with a
+                # fresh cursor for the second even if its IDs are smaller.
+                mixed=wallet_projection('mixed-plan-report')
+                mixed_bytes=int(sql(f"SELECT OCTET_LENGTH(sealed_payload) FROM payment_followup_intents WHERE id={mixed}"))-71
                 money=sql('CHECKSUM TABLE pays,payment_attempts,payment_transactions,wallet_entries,payment_followup_attempts')
                 r=result(mode,'retention',pid)
                 assert not r['sends'] and r['preview']['state']=='ready' and r['done']['state']=='done',r
-                assert int(r['preview']['preview_eligible'])==2 and int(r['preview']['preview_blocked'])==1,r
-                assert int(r['done']['processed_count'])==2 and int(r['done']['blocked_targets'])==1,r
+                assert int(r['preview']['preview_eligible'])==3 and int(r['preview']['preview_blocked'])==1,r
+                assert int(r['done']['processed_count'])==3 and int(r['done']['blocked_targets'])==1,r
+                assert int(r['preview']['source_index'])==0 and int(r['done']['source_index'])==1
+                assert [p['source'] for p in json.loads(r['done']['source_plan'])]==['terminal-reports-v1','paid-credit-v1']
+                assert result(mode,'report',pid,report=mixed)=={'status':'acknowledged','sends':[]}
+                assert sql(f"SELECT LEFT(sealed_payload,7) FROM payment_followup_intents WHERE id={mixed}")=='achfr1:'
+                case('pinned_previous_source_roster_and_mixed_terminal_report_sources')
                 after=packets()
                 assert set(after)==set(before)
                 for fid,fields in before.items():
@@ -1332,7 +1375,7 @@ DELIMITER ;
                         rr=result(mode,'report',pid,report=fid)
                         assert rr['status']=='acknowledged' and not rr['sends'],rr
                     else: assert after[fid]==fields,(fid,fields,after[fid])
-                assert int(r['done']['payload_bytes'])==sum(len(before[f][2])-71 for f in (iid,edit)),r
+                assert int(r['done']['payload_bytes'])==mixed_bytes+sum(len(before[f][2])-71 for f in (iid,edit)),r
                 assert sql('CHECKSUM TABLE pays,payment_attempts,payment_transactions,wallet_entries,payment_followup_attempts')==money
                 assert result(mode,'approve',pid)['credit']['replayed'] and balance()==b+94731
                 assert not result(mode,'status_click',pid,message_id=view[0])['sends']

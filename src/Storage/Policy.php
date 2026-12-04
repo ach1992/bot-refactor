@@ -33,9 +33,18 @@ function achbotStorageAtomic(mysqli $db,callable $action): array {
 }
 
 function achbotStorageCategories(): array {
-    // This is a registry of implemented maintenance handlers, not a limit
-    // on the storage policy. New domain handlers extend it independently.
-    return ['advertising'=>'send_list','abandoned_checkout'=>'pays','delivery'=>'payment_followup_intents'];
+    // Public policy categories are independent of their executable sources.
+    // Source keys are durable plan identities: do not expand an existing
+    // key to a different data family. A new source gets its own key/horizon.
+    // These are internal registered SQL identifiers, never caller input.
+    return [
+        'advertising'=>['advertising-v1'=>['table'=>'send_list','handler'=>'advertising']],
+        'abandoned_checkout'=>['closed-draft-v1'=>['table'=>'pays','handler'=>'draft']],
+        'delivery'=>[
+            'terminal-reports-v1'=>['table'=>'payment_followup_intents','handler'=>'followup','paid_credit'=>false],
+            'paid-credit-v1'=>['table'=>'payment_followup_intents','handler'=>'followup','paid_credit'=>true],
+        ],
+    ];
 }
 function achbotStorageDefaults(): array {
     return ['days'=>['abandoned_checkout'=>7,'advertising'=>30,'delivery'=>90,'service'=>90],

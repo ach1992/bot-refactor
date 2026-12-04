@@ -17,20 +17,62 @@ function achbotStorageRequest(mysqli $db,string $token,bool $locked=false): ?arr
     if (!preg_match('/^[a-f0-9]{32}$/D',$token)) return null;
     return achbotProviderRow($db,'SELECT * FROM storage_maintenance WHERE token=?'.($locked?' FOR UPDATE':''),'s',[$token]);
 }
+/** Freeze the source roster and each independent primary-key horizon at
+ * admission. A future handler must not enter an older approved request.
+ * Same-table sources share a single MAX(id) observation. */
+function achbotStoragePlan(mysqli $db,string $category): array {
+    $sources=achbotStorageCategories()[$category]??null;
+    if (!$sources) throw new InvalidArgumentException('storage_category');
+    $ceilings=[];$plan=[];
+    foreach ($sources as $key=>$definition) {
+        $table=$definition['table'];
+        $ceilings[$table]??=(int)achbotProviderRow($db,"SELECT COALESCE(MAX(id),0) AS n FROM ".$table)['n'];
+        $plan[]=['source'=>$key,'ceiling'=>$ceilings[$table]];
+    }
+    return $plan;
+}
+/** Only known, versioned handlers may run. Do not rebuild the plan from
+ * today's registry or guess a missing/unknown source after an upgrade.
+ * Additions to a category leave existing pinned subsets valid. */
+function achbotStorageReadPlan(array $row): array {
+    $known=achbotStorageCategories()[$row['category']]??[];
+    try {$plan=json_decode((string)$row['source_plan'],true,32,JSON_THROW_ON_ERROR);}
+    catch (JsonException $e) {throw new RuntimeException('storage_source_plan_invalid',0,$e);}
+    if (!is_array($plan) || !$plan || !array_is_list($plan))
+        throw new RuntimeException('storage_source_plan_invalid');
+    $seen=[];$ceilings=[];
+    foreach ($plan as $part) {
+        if (!is_array($part) || array_keys($part)!==['source','ceiling'] ||
+            !is_string($part['source']) || !isset($known[$part['source']]) ||
+            isset($seen[$part['source']]) || !is_int($part['ceiling']) || $part['ceiling']<0)
+            throw new RuntimeException('storage_source_plan_invalid');
+        $table=$known[$part['source']]['table'];
+        if (isset($ceilings[$table]) && $ceilings[$table]!==$part['ceiling'])
+            throw new RuntimeException('storage_source_plan_invalid');
+        $ceilings[$table]=$part['ceiling'];
+        $seen[$part['source']]=true;
+    }
+    $index=(int)$row['source_index'];
+    if (!isset($plan[$index]) || $plan[$index]['ceiling']!==(int)$row['ceiling_id'])
+        throw new RuntimeException('storage_source_plan_cursor');
+    return $plan;
+}
+function achbotStorageSource(array $row): array {
+    $key=achbotStorageReadPlan($row)[(int)$row['source_index']]['source'];
+    return achbotStorageCategories()[$row['category']][$key];
+}
 function achbotStorageCreateLocked(mysqli $db,int $actor,string $category,array $policy,bool $automatic): array {
-    $table=achbotStorageCategories()[$category]??null;
-    if ($table===null) throw new InvalidArgumentException('storage_category');
+    $plan=achbotStoragePlan($db,$category);
     $days=$policy['days'][$category];$cutoff=achbotStorageCutoff($days,time());
-    $ceiling=(int)achbotProviderRow($db,"SELECT COALESCE(MAX(id),0) AS n FROM ".$table)['n'];
     $token=bin2hex(random_bytes(16));
-    achbotStorageWrite($db,'INSERT INTO storage_maintenance(token,actor,category,policy_revision,state,retention_days,cutoff,ceiling_id,requested_at,last_served_at)
-        VALUES (?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))','sisssiii',[$token,$actor,$category,$automatic?$policy['revision']:null,
-        $automatic?'queued':'previewing',$days,$cutoff,$ceiling]);
+    achbotStorageWrite($db,'INSERT INTO storage_maintenance(token,actor,category,policy_revision,state,retention_days,cutoff,source_plan,ceiling_id,requested_at,last_served_at)
+        VALUES (?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))','sisssiisi',[$token,$actor,$category,$automatic?$policy['revision']:null,
+        $automatic?'queued':'previewing',$days,$cutoff,json_encode($plan,JSON_THROW_ON_ERROR),$plan[0]['ceiling']]);
     return ['status'=>$automatic?'queued':'previewing','request'=>achbotStorageRequest($db,$token)];
 }
 
 /** Start a read-only, resumable preview under current authority. A single
- * category, original cutoff and ID ceiling are pinned. Counts are estimates,
+ * category, original cutoff and per-source ID ceilings are pinned. Counts are estimates,
  * not a reservation of rows; all source predicates are rechecked at cleanup.
  * No business deadlines, payment/provider actions or DDL are involved. */
 function achbotStorageBeginPreview(mysqli $db,int $actor,int $primary,string $category): array {
@@ -103,17 +145,18 @@ function achbotStorageInventory(mysqli $db,int $actor,int $primary): ?array {
 function achbotStorageTarget(mysqli $db,array $row): ?array {
     if ((int)$row['cutoff']===0) return null;
     $id=(int)$row['cursor_id'];$ceiling=(int)$row['ceiling_id'];
-    if ($row['category']==='advertising') {
+    $source=achbotStorageSource($row);
+    if ($source['handler']==='advertising') {
         if ((int)$row['target_id']>0) return ['id'=>(int)$row['target_id']];
         return achbotProviderRow($db,'SELECT s.id FROM send_list s
             WHERE s.id>? AND s.id<=? AND s.state IN (3,4) AND s.tracking_seconds IS NOT NULL
             AND EXISTS (SELECT 1 FROM broadcast_ad_entries e WHERE e.broadcast_id=s.id)
             ORDER BY s.id LIMIT 1','ii',[$id,$ceiling]);
     }
-    if ($row['category']==='abandoned_checkout')
+    if ($source['handler']==='draft')
         return achbotDraftRetentionNextTarget($db,(int)$row['cutoff'],$ceiling,$row['cursor_time'],$id);
-    if ($row['category']==='delivery')
-        return achbotFollowupRetentionNext($db,(int)$row['cutoff'],$ceiling,$id);
+    if ($source['handler']==='followup')
+        return achbotFollowupRetentionNext($db,(int)$row['cutoff'],$ceiling,$id,$source['paid_credit']);
     throw new RuntimeException('storage_handler_missing');
 }
 function achbotStorageAutoAuthorized(mysqli $db,int $primary,array $row): bool {
@@ -158,11 +201,29 @@ function achbotStorageScheduleAutomatic(mysqli $db,int $primary): array {
 /** Shared request checkpoint. All counters and domain mutations commit
  * together. Preview counters remain immutable after the ready transition. */
 function achbotStorageFinish(mysqli $db,array $row,string $next,?string $reason=null): void {
+    $index=$next==='ready'?0:(int)$row['source_index'];
+    $ceiling=$next==='ready'?achbotStorageReadPlan($row)[0]['ceiling']:(int)$row['ceiling_id'];
     achbotStorageWrite($db,"UPDATE storage_maintenance SET state=?,control_version=control_version+1,
-        cursor_id=IF(?='ready',0,cursor_id),cursor_time=IF(?='ready',NULL,cursor_time),
+        source_index=?,ceiling_id=?,cursor_id=IF(?='ready',0,cursor_id),cursor_time=IF(?='ready',NULL,cursor_time),
         target_id=0,entry_cursor=0,next_due=0,last_served_at=UTC_TIMESTAMP(6),last_reason=COALESCE(?,last_reason),
         finished_at=IF(? IN ('done','revoked','cancelled'),UTC_TIMESTAMP(6),NULL) WHERE id=?",
-        'sssssi',[$next,$next,$next,$reason,$next,(int)$row['id']]);
+        'siissssi',[$next,$index,$ceiling,$next,$next,$reason,$next,(int)$row['id']]);
+}
+
+/** Advance only the pinned plan. Preview and cleanup walk the same
+ * ordered sources with independent cursors. The ready transition resets
+ * the complete plan to its first source, preserving estimate counters. */
+function achbotStorageAdvance(mysqli $db,array $row,bool $preview): array {
+    $plan=achbotStorageReadPlan($row);
+    $next=(int)$row['source_index']+1;
+    if (isset($plan[$next])) {
+        achbotStorageWrite($db,"UPDATE storage_maintenance SET source_index=?,ceiling_id=?,cursor_id=0,cursor_time=NULL,
+            target_id=0,entry_cursor=0,next_due=0,last_served_at=UTC_TIMESTAMP(6) WHERE id=?",
+            'iii',[$next,$plan[$next]['ceiling'],(int)$row['id']]);
+        return ['status'=>'progress','eligible'=>0,'excluded'=>0,'blocked'=>0,'payload_bytes'=>0];
+    }
+    achbotStorageFinish($db,$row,$preview?'ready':'done');
+    return ['status'=>$preview?'ready':'done'];
 }
 
 /** One bounded domain turn. For payments the original session lease is
@@ -180,14 +241,15 @@ function achbotStorageApply(mysqli $db,int $primary,array $pick,?array $target,i
             return ['status'=>'revoked'];
         }
         $preview=$row['state']==='previewing';
-        $draftPage=$preview && $row['category']==='abandoned_checkout';
-        if (!$target && !$draftPage) {
-            achbotStorageFinish($db,$row,$preview?'ready':'done');
-            return ['status'=>$preview?'ready':'done'];
-        }
+        $source=achbotStorageSource($row);
+        if ($row['source_plan']!==$pick['source_plan'] || $row['source_index']!==$pick['source_index'] ||
+            $row['ceiling_id']!==$pick['ceiling_id'])
+            throw new RuntimeException('storage_source_plan_changed');
+        $draftPage=$preview && $source['handler']==='draft';
+        if (!$target && !$draftPage) return achbotStorageAdvance($db,$row,$preview);
         $id=(int)($target['id']??0);$cursor=(int)$row['cursor_id'];$time=$row['cursor_time'];
         $entry=0;$current=0;$eligible=0;$excluded=0;$blocked=0;$bytes=0;$reason=null;
-        if ($row['category']==='abandoned_checkout') {
+        if ($source['handler']==='draft') {
             if (!$preview && !in_array($domainLease,['owned','borrowed'],true)) {
                 achbotStorageWrite($db,"UPDATE storage_maintenance SET next_due=?,last_served_at=UTC_TIMESTAMP(6),
                     last_reason=? WHERE id=?",'isi',[time()+1,$domainLease==='busy'?'payment_busy':'payment_lease_unavailable',(int)$row['id']]);
@@ -195,10 +257,7 @@ function achbotStorageApply(mysqli $db,int $primary,array $pick,?array $target,i
             }
             if ($preview) {
                 $r=achbotDraftRetentionPreviewPage($db,(int)$row['cutoff'],(int)$row['ceiling_id'],$time,$cursor,$batch);
-                if (!$r['scanned']) {
-                    achbotStorageFinish($db,$row,'ready');
-                    return ['status'=>'ready'];
-                }
+                if (!$r['scanned']) return achbotStorageAdvance($db,$row,true);
                 $eligible=$r['eligible'];$bytes=$r['payload_bytes'];$excluded=$r['scanned']-$eligible;
                 $cursor=$r['cursor_id'];$time=$r['cursor_time'];
             } else {
@@ -206,7 +265,7 @@ function achbotStorageApply(mysqli $db,int $primary,array $pick,?array $target,i
                 $eligible=(int)$r['compacted'];$bytes=$r['payload_bytes'];
                 $excluded=1-$eligible;$cursor=$id;$time=$target['updated_at'];
             }
-        } elseif ($row['category']==='delivery') {
+        } elseif ($source['handler']==='followup') {
             if ($domainLease!=='followup_owned') {
                 achbotStorageWrite($db,"UPDATE storage_maintenance SET next_due=?,last_served_at=UTC_TIMESTAMP(6),
                     last_reason=? WHERE id=?",'isi',[time()+1,'followup_busy',(int)$row['id']]);
@@ -215,7 +274,7 @@ function achbotStorageApply(mysqli $db,int $primary,array $pick,?array $target,i
             $r=achbotFollowupRetentionFactLocked($db,$target,(int)$row['cutoff'],$preview);
             $eligible=(int)$r['eligible'];$excluded=1-$eligible;$bytes=$r['payload_bytes'];
             $reason=$r['reason'];$blocked=(int)($reason!==null);$cursor=$id;
-        } elseif ($row['category']==='advertising') {
+        } elseif ($source['handler']==='advertising') {
             $after=(int)$row['entry_cursor'];
             $r=$preview?achbotAdRetentionPreviewPage($db,$id,(int)$row['cutoff'],$after,$batch):
                 achbotAdRetentionSliceLocked($db,$id,(int)$row['cutoff'],$after,$batch);
@@ -244,14 +303,17 @@ function achbotStorageRecordFailure(mysqli $db,array $pick,Throwable $error): ar
             (int)$error->getCode():0);
     $transient=in_array($errno,[1205,1213,3572],true) ||
         $error->getMessage()==='storage_role_unconfirmed';
-    error_log('achbot_storage_slice_failed request_id='.(int)$pick['id'].' class='.get_class($error).' code='.$errno);
-    return achbotStorageAtomic($db,static function() use($db,$pick,$transient): array {
+    $reason=$transient?'transaction_retry':(in_array($error->getMessage(),
+        ['storage_source_plan_invalid','storage_source_plan_cursor','storage_source_plan_changed'],true)?
+        'source_plan_invalid':'worker_failed');
+    error_log('achbot_storage_slice_failed request_id='.(int)$pick['id'].' class='.get_class($error).' code='.$errno.' reason='.$reason);
+    return achbotStorageAtomic($db,static function() use($db,$pick,$transient,$reason): array {
         $row=achbotStorageRequest($db,$pick['token'],true);
         if (!$row || !in_array($row['state'],['previewing','queued'],true)) return ['status'=>'idle'];
         $state=$transient?$row['state']:($row['state']==='previewing'?'paused_preview':'paused_cleanup');
         achbotStorageWrite($db,"UPDATE storage_maintenance SET state=?,control_version=control_version+?,
             error_count=error_count+1,last_reason=?,next_due=?,last_served_at=UTC_TIMESTAMP(6) WHERE id=?",
-            'sisii',[$state,(int)!$transient,$transient?'transaction_retry':'worker_failed',
+            'sisii',[$state,(int)!$transient,$reason,
             $transient?time()+1:0,(int)$row['id']]);
         return ['status'=>$transient?'deferred':$state];
     });
@@ -268,11 +330,12 @@ function achbotStorageSlice(mysqli $db,int $primary,int $batch=1000): array {
         if (!$pick) return ['status'=>'idle'];
         $target=null;$lease='none';$followupLock=null;
         try {
-            if ($pick['category']!=='abandoned_checkout' || $pick['state']!=='previewing')
+            $source=achbotStorageSource($pick);
+            if ($source['handler']!=='draft' || $pick['state']!=='previewing')
                 $target=achbotStorageTarget($db,$pick);
-            if ($target && $pick['category']==='abandoned_checkout' && $pick['state']==='queued')
+            if ($target && $source['handler']==='draft' && $pick['state']==='queued')
                 $lease=achbotOriginalDispatchLeaseBegin($db,(int)$target['id']);
-            if ($target && $pick['category']==='delivery') {
+            if ($target && $source['handler']==='followup') {
                 $name=achbotFollowupLeaseName($db,$target);
                 $held=achbotProviderRow($db,'SELECT GET_LOCK(?,0) AS acquired','s',[$name]);
                 if ($held['acquired']===null) throw new RuntimeException('followup_retention_lease_unknown');
