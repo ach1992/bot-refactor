@@ -333,13 +333,14 @@ function achbotStorageApply(mysqli $db,int $primary,array $pick,?array $target,i
                 ($preview?achbotAdRetentionPreviewPage($db,$id,(int)$row['cutoff'],$after,$batch):
                 achbotAdRetentionSliceLocked($db,$id,(int)$row['cutoff'],$after,$batch));
             $eligible=(int)$r[$preview?'eligible':'removed'];$excluded=$r['scanned']-$eligible;
-            $reason=$r['reason'];$blocked=(int)($reason!==null);
+            $reason=$r['reason'];$blocked=$r['blocked'];
             if ($r['done']) $cursor=$id;
             else {
                 if ($r['cursor']<=$after) throw new RuntimeException('storage_cursor_stalled');
                 $current=$id;$entry=$r['cursor'];
             }
         } else throw new RuntimeException('storage_handler_missing');
+        if ($blocked<0 || $blocked>$excluded) throw new LogicException('storage_disposition_counts');
         $stats=$preview?'preview_eligible=preview_eligible+?,preview_excluded=preview_excluded+?,
             preview_blocked=preview_blocked+?,preview_payload_bytes=preview_payload_bytes+?':
             'processed_count=processed_count+?,excluded_count=excluded_count+?,

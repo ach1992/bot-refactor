@@ -59,7 +59,7 @@ try {
         'cleanup_confirm'=>achbotBroadcastCleanupConfirm($db,$actor,$primary,2,'j'.$id,$spec['token']),
         'cleanup_slice'=>achbotBroadcastCleanupSlice($db,$primary,2),
         'retention_begin'=>achbotStorageBeginPreview($db,$actor,$primary,'delivery'),
-        'retention_slice'=>achbotStorageSlice($db,$primary,1),
+        'retention_slice'=>achbotStorageSlice($db,$primary,(int)($spec['batch']??1)),
         'retention_status'=>achbotStorageRequest($db,$spec['token']),
         'retention_control'=>achbotStorageControl($db,$actor,$primary,$spec['token'],$spec['version'],$spec['action']),
         'outcomes'=>achbotBroadcastOutcomeCounts($db,$id),
@@ -319,11 +319,11 @@ def main():
         def retention_status(r):return call('retention_status',token=r['token'])
         def retention_control(r,action):
             return call('retention_control',token=r['token'],version=int(r['control_version']),action=action)
-        def drain_retention(r,state,tz=None):
+        def drain_retention(r,state,tz=None,batch=1):
             for _ in range(100):
                 v=retention_status(r)
                 if v['state']==state:return v
-                z=call('retention_slice',**({'tz':tz} if tz else {}));assert z['status'] not in ('idle','failed','paused_preview','paused_cleanup'),z
+                z=call('retention_slice',batch=batch,**({'tz':tz} if tz else {}));assert z['status'] not in ('idle','failed','paused_preview','paused_cleanup'),z
             raise AssertionError('retention did not finish')
         r=drain_retention(retention_begin(),'ready')
         assert int(r['preview_eligible'])==2 and int(r['preview_excluded'])==1 and int(r['preview_blocked'])==1,r
@@ -358,6 +358,20 @@ def main():
         # retention SELECT. The full protected rows and payload values are
         # captured before preview and compared after execution.
         assert retention_control(again,'cancel')['status']=='cancelled'
+        # A whole page of contradictory member records must count records,
+        # not just one blocked rule. Preserve exact original membership bytes.
+        sql(f"INSERT INTO broadcast_automation_members(automation_id,user_row_id,userid,eligible,sent_in_episode,last_admitted_at) SELECT {i},id,userid,1,1,UNIX_TIMESTAMP() FROM users WHERE userid=9002")
+        two=sql(f'SELECT * FROM broadcast_automation_members WHERE automation_id={i} ORDER BY user_row_id')
+        assert len(two.splitlines())==2
+        multi=drain_retention(retention_begin(),'ready',batch=100)
+        assert int(multi['preview_eligible'])==0 and int(multi['preview_excluded'])==2 and int(multi['preview_blocked'])==2,multi
+        assert retention_control(multi,'confirm')['status']=='queued'
+        multi=drain_retention(multi,'done',batch=100)
+        assert int(multi['processed_count'])==0 and int(multi['excluded_count'])==2 and int(multi['blocked_targets'])==2,multi
+        assert sql(f'SELECT * FROM broadcast_automation_members WHERE automation_id={i} ORDER BY user_row_id')==two
+        cases.append('terminal_automation_multiple_blocked_members_counted_as_records')
+        # Keep the subsequent independently measured fixture population intact.
+        sql(f"DELETE FROM broadcast_automation_members WHERE automation_id={i} AND userid=9002")
         def discarded_fixture(key,mode='discard'):
             d=call('create',title='Original draft',group='all',key=key)
             assert isinstance(d,int),d

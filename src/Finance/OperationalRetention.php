@@ -36,7 +36,7 @@ function achbotOperationalRetainedEvidence(mysqli $db,array $r,bool $locking=tru
     return achbotFollowupDuplicateRetainedEvidence($db,$r,false,$locking);
 }
 function achbotFollowupDuplicateRetainedEvidence(mysqli $db,array $r,bool $service,bool $locking=true): ?array {
-    $scope=$service?'achbotServiceReportPageScope':'achbotOperationalRetentionScope';
+    $scope=$service?'achbotServiceReportDuplicateScope':'achbotOperationalRetentionScope';
     if (!$scope($r) || $r['state']!=='acknowledged' ||
         !preg_match($service?'/^achfs1:[a-f0-9]{64}$/D':'/^achfo1:[a-f0-9]{64}$/D',(string)$r['sealed_payload']) ||
         (int)$r['body_source_intent_id']<=0 || (int)$r['body_source_intent_id']>=(int)$r['id']) return null;
@@ -81,7 +81,7 @@ function achbotFollowupDuplicateBodyLocked(mysqli $db,array $r,string $history,a
     bool $preview,?callable $validateService=null): array {
     $skip=['eligible'=>false,'payload_bytes'=>0,'reason'=>null];
     $service=$validateService!==null;
-    $scope=$service?'achbotServiceReportPageScope':'achbotOperationalRetentionScope';
+    $scope=$service?'achbotServiceReportDuplicateScope':'achbotOperationalRetentionScope';
     if (!$scope($r) || $r['state']!=='acknowledged' || $r['body_source_intent_id']!==null) return $skip;
     // An original with dependants must remain a direct source forever.
     if (achbotProviderRow($db,'SELECT id FROM payment_followup_intents WHERE body_source_intent_id=? LIMIT 1 FOR UPDATE',
@@ -97,7 +97,7 @@ function achbotFollowupDuplicateBodyLocked(mysqli $db,array $r,string $history,a
         $rows=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
         foreach ($rows as $source) {
             $after=(int)$source['id'];
-            if (!$scope($source)) continue;
+            if (!$scope($source) || achbotFollowupRetentionMarker($source)) continue;
             $originalEvent=null;$original=$service?$validateService($source):achbotFollowupDecodePacket(null,$source,$source['pay_fingerprint'],$originalEvent);
             if ($originalEvent!==$event || $original!==$packet) continue;
             $sourceHistory=achbotFollowupRetentionHistoryLocked($db,$source,null,!$service);

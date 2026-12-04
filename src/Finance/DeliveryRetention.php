@@ -19,7 +19,8 @@ function achbotDeliveryRetentionTerminal(array $d): bool {
     return $d['state']==='acknowledged' && $d['dispatch_token']===null &&
         $d['next_attempt_at']===null && $d['last_result']==='acknowledged' &&
         $d['dispatched_at']!==null && $d['acknowledged_at']!==null &&
-        $d['dispatched_at']<=$d['acknowledged_at'] && (int)$d['part_count']>0 &&
+        $d['created_at']<=$d['dispatched_at'] && $d['dispatched_at']<=$d['acknowledged_at'] &&
+        $d['acknowledged_at']<=$d['updated_at'] && (int)$d['part_count']>0 &&
         (int)$d['attempt_count']>0 && preg_match('/^[a-f0-9]{64}$/D',(string)$d['source_digest'])===1 &&
         preg_match('/^[a-f0-9]{64}$/D',(string)$d['payload_sha256'])===1;
 }
@@ -64,7 +65,8 @@ function achbotDeliveryRetentionHistoryLocked(mysqli $db,array $d,?int $cutoff=n
             if ($n!==++$seen || $seen>(int)$d['attempt_count'] || !isset($last[$part]) ||
                 $n>$last[$part] || isset($acked[$part]) ||
                 !preg_match('/^[a-f0-9]{32}$/D',(string)$a['dispatch_token']) ||
-                $a['finished_at']===null || $a['finished_at']<$a['started_at'] || (int)$a['too_new']!==0 ||
+                $a['finished_at']===null || $a['finished_at']<$a['started_at'] ||
+                $a['started_at']<$d['created_at'] || ($final!==null && $final['finished_at']>$a['started_at']) || (int)$a['too_new']!==0 ||
                 !in_array($result,['acknowledged','rejected','local_failed'],true)) return null;
             if ($result==='acknowledged') {
                 if ($n!==$last[$part] || (int)$a['ack_chat_id']!==(int)$d['user_id'] ||
@@ -79,8 +81,24 @@ function achbotDeliveryRetentionHistoryLocked(mysqli $db,array $d,?int $cutoff=n
                 ($previous[$part]['retry_after_seconds']!==null?'pending':'rejected'):'pending';
             if ($a['claim_state']!==$expected ||
                 ($expected==='rejected' ? (int)$a['actor_userid']<=0 : (int)$a['actor_userid']!==0)) return null;
-            if ($result==='local_failed' && ($a['telegram_error_code']!==null || (int)$a['retry_after_seconds']<=0)) return null;
-            if ($result==='rejected' && !in_array((int)$a['telegram_error_code'],[400,401,403,404,409,429],true)) return null;
+            if ($result==='local_failed' && ($a['telegram_error_code']!==null || ((int)$a['retry_after_seconds']<=0 || (int)$a['retry_after_seconds']>2147483647))) return null;
+            if ($result==='rejected') {
+                $code=(int)$a['telegram_error_code'];
+                $delay=$a['retry_after_seconds']===null?null:(int)$a['retry_after_seconds'];
+                if (!in_array($code,[400,401,403,404,409,429],true) ||
+                    ($code===400 ? $delay!==null : ($delay===null || $delay<=0 || $delay>2147483647))) return null;
+                // The writer stores the computed delay, not just the raw
+                // server hint. Non-429 rejections use its backoff policy.
+                if ($code!==429 && $delay!==\AchBot\Telegram\Response\rejectedRetryDelay($code,null,$n)) return null;
+            }
+            if (isset($previous[$part]) && $previous[$part]['retry_after_seconds']!==null) {
+                $prev=$previous[$part];
+                // Delivery attempt timestamps are second precision. The
+                // actual durable deadline includes fractional seconds.
+                $end=new DateTimeImmutable($prev['finished_at'],new DateTimeZone('UTC'));
+                $start=new DateTimeImmutable($a['started_at'],new DateTimeZone('UTC'));
+                if ($start<$end->modify('+'.(int)$prev['retry_after_seconds'].' seconds')) return null;
+            }
             $values=[];
             foreach (['id','intent_id','attempt_no','dispatch_token','actor_userid','result','started_at',
                 'finished_at','part_no','claim_state','telegram_error_code','retry_after_seconds','ack_chat_id','ack_message_id'] as $field)

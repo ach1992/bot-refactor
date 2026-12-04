@@ -20,11 +20,16 @@ function achbotServiceReportPageScope(array $r): bool {
         in_array($r['role'],['service_admin','report_actor','service_channel'],true) &&
         preg_match('/\A(service_completed|service_resolution)_p[1-9][0-9]{0,9}\z/D',$r['stage'])===1;
 }
+function achbotServiceReportDuplicateScope(array $r): bool {
+    return achbotServiceReportPageScope($r) ||
+        ($r['pay_row_id']===null && $r['wallet_entry_id']===null && $r['operational_ref']===null &&
+        (int)$r['service_operation_id']>0 && $r['kind']==='send' && $r['message_id']===null &&
+        $r['stage']==='auto_renewal_report' && in_array($r['role'],['service_admin','service_channel'],true));
+}
 function achbotServiceReportExtraScope(array $r): bool {
     if ($r['pay_row_id']!==null || $r['wallet_entry_id']!==null || $r['operational_ref']!==null ||
         (int)$r['service_operation_id']<=0 || $r['kind']!=='send' || $r['message_id']!==null) return false;
-    return achbotServiceReportPageScope($r) ||
-        ($r['stage']==='auto_renewal_report' && in_array($r['role'],['service_admin','service_channel'],true)) ||
+    return achbotServiceReportDuplicateScope($r) ||
         (in_array($r['stage'],['auto_renewal_low_wallet','service_resolution'],true) && $r['role']==='service_customer');
 }
 function achbotFollowupRetentionScope(array $r): bool {
@@ -106,11 +111,21 @@ function achbotFollowupHistoricalInitialWire(mysqli $db,array $r,array $first,bo
         if (achbotFollowupRetentionHistoryLocked($db,$older,null,false,$locking,
                 !achbotFollowupRetentionMarker($older))===null) return null;
         $last=$count===0?null:achbotProviderRow($db,'SELECT * FROM payment_followup_attempts WHERE intent_id=? AND attempt_no=?'.($locking?' FOR UPDATE':''),'ii',[(int)$older['id'],$count]);
-        if ($last!==null && $last['finished_at']>$first['started_at']) return null;
+        if ($last!==null && ($last['finished_at']>$first['started_at'] ||
+            !achbotFollowupHistoricalExplicitWait($last,$first))) return null;
         $wire=achbotFollowupRevisionPredecessorWire($wire,$last);
         if ($wire===null) return null;
     }
     return $wire;
+}
+/** The persisted explicit Telegram wait is a lower bound, not a
+ * reconstruction of today's configurable backoff. Compare exact original
+ * precision without converting through the current session time zone. */
+function achbotFollowupHistoricalExplicitWait(array $last,array $next): bool {
+    if ((int)$last['telegram_error_code']!==429 || $last['retry_after_seconds']===null) return true;
+    $end=new DateTimeImmutable($last['finished_at'],new DateTimeZone('UTC'));
+    $start=new DateTimeImmutable($next['started_at'],new DateTimeZone('UTC'));
+    return $start >= $end->modify('+'.(int)$last['retry_after_seconds'].' seconds');
 }
 function achbotFollowupHistoricalAttemptValid(array $a,?array $last,array $wire): bool {
     if (!preg_match('/^[a-f0-9]{32}$/D',(string)$a['dispatch_token']) ||
@@ -130,10 +145,11 @@ function achbotFollowupHistoricalAttemptValid(array $a,?array $last,array $wire)
         } elseif (!in_array($code,[400,401,403,404,409,429],true) ||
             !in_array($reason,['followup_telegram_rejected','followup_edit_target_missing','followup_edit_target_uneditable'],true) ||
             (achbotFollowupEditUnavailable($reason) && ($code!==400 || $wire['action']==='send')) ||
-            ($retry!==null && ($code!==429 || $retry<=0))) return false;
+            ($retry!==null && ($code!==429 || $retry<=0 || $retry>2147483647))) return false;
     }
     if ($last!==null && ($last['finished_at']>$a['started_at'] ||
-        ($last['wire_action']==='edit_keys' && achbotFollowupEditUnavailable($last['failure_reason'])))) return false;
+        ($last['wire_action']==='edit_keys' && achbotFollowupEditUnavailable($last['failure_reason'])) ||
+        !achbotFollowupHistoricalExplicitWait($last,$a))) return false;
     $expected=$last===null?'pending':
         (achbotFollowupRetryDelay($last,['result'=>$last['result'],
             'code'=>$last['telegram_error_code']===null?null:(int)$last['telegram_error_code'],
@@ -327,7 +343,16 @@ function achbotFollowupRetentionFactLocked(mysqli $db,array $target,int $cutoff,
                     'service_resolution'=>achbotServiceResolutionCustomerContent($op,achbotServiceResolutionEvidenceLocked($db,$op,$quote))
                 };
                 // A distinct original copy is not reconstructible evidence.
-                if ($packet!==$canonical) return $skip;
+                if ($packet!==$canonical) {
+                    if (!achbotServiceReportDuplicateScope($r)) return $skip;
+                    require_once __DIR__.'/OperationalRetention.php';
+                    return achbotFollowupDuplicateBodyLocked($db,$r,$history,$packet,null,$preview,
+                        static fn(array $source): ?array=>achbotServiceReportValidateLocked($db,$op,$quote,$source));
+                }
+                // A previously linked historical original must survive
+                // even if its text happens to match a later catalogue.
+                if (achbotProviderRow($db,'SELECT id FROM payment_followup_intents WHERE body_source_intent_id=? LIMIT 1 FOR UPDATE',
+                    'i',[(int)$r['id']])) return $skip;
             }
             if ($r['state']==='superseded') {
                 $rows=achbotFollowupRevisionRowsLocked($db,$r);
@@ -353,7 +378,8 @@ function achbotFollowupRetentionFactLocked(mysqli $db,array $target,int $cutoff,
             'wallet_report_transfer_invalid','wallet_report_transfer_pair_invalid','wallet_report_adjustment_invalid',
             'wallet_report_referral_invalid','wallet_report_promotion_invalid','wallet_report_promotion_link',
             'wallet_report_promotion_conflict','service_operation_owner','service_quote_integrity',
-            'service_quote_inconsistent','wallet_owner_not_unique','followup_revision_identity_invalid',
+            'service_quote_inconsistent','service_auto_notice_evidence','service_auto_notice_debit_conflict',
+            'service_auto_notice_unexpected_debit','service_auto_report_mutation_missing','wallet_owner_not_unique','followup_revision_identity_invalid',
             'payment_credit_report_evidence_conflict','payment_credit_report_transaction_conflict',
             'payment_credit_invoice_identity','payment_credit_method_unsupported','payment_credit_manual_identity',
             'payment_credit_hosted_reference','payment_credit_hosted_quote'],true)) return $blocked;

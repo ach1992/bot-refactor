@@ -146,6 +146,16 @@ live entry counts plus the two compacted counters on the original
 `send_list` row. `src/Broadcast/Retention.php` is the domain writer.
 Only a positively finalized, frozen, measurable dispatch with consistent
 original ACK evidence and a valid original outcome summary can be compacted.
+Match each available original recipient by both user-row and Telegram user ID
+and its positive original message ACK, not an aggregate count alone. Before
+the first page, reject contradictory cohort identities, including duplicate
+Telegram users; subsequent pages validate their live identities and reconcile
+live plus compacted ACK counts against the retained original summary. Previous
+Smart/Deep deletions are accounted for by their committed removal counters
+and the surviving original recipient/message evidence. The absence of a
+legitimately removed identity does not invalidate that historical summary;
+surviving contradictions are never overridden by removal counts. Smart/Deep
+also verifies this boundary before removing original ACK evidence.
 Both pinned entry/touch windows must precede the caller's retention cutoff.
 Original attribution relations and their referenced entries remain intact,
 including for later funding/refund. Unknown or contradictory evidence is
@@ -177,7 +187,11 @@ deadline changes. Version-only or partially populated JSON is not sufficient
 evidence: standard/custom/agency BUY, renewal, scoped day/volume and
 top-up contexts have different original fields. The classifier verifies
 their original quote/promotion arithmetic and provider-owned pin/identity,
-scoped offer facts and optional top-up bonus. It does not re-price from
+scoped offer facts and optional top-up bonus. Combined promotions must satisfy
+the original pinned stacking permission and the source-owned cross-addon
+entitlement requirement: finite Native expiry and quota, coherent observation
+within the original draft lifetime and safe combined units at the original
+observation/creation boundary. It does not re-price from
 today's catalogue, role, offer, Native state or settings. Unknown original
 formats and contradictory/missing source evidence remain byte-for-byte
 intact and are separately counted as blocked within the candidate horizon.
@@ -214,7 +228,10 @@ financial locks. Age refers to the original terminal timestamps, not the
 time of compaction. The common historical journal validator checks original
 claim state and actor class, each token, exact initial and retry wire,
 chronological attempt order, definite rejection/ACK shape, and parent
-dispatch/ACK/update bounds. Service revisions derive the initial wire
+dispatch/ACK/update bounds. A recorded explicit Telegram Retry-After must
+have elapsed before a later automatic retry, including the inherited wait
+of a logical revision. Missing historical server hints are not reconstructed
+from today's clock or assumed to be explicit waits. Service revisions derive the initial wire
 from earlier original revisions with the same source-owned wire reduction
 as dispatch; do not infer a predecessor ACK from a later edit's own ACK.
 An earlier UNKNOWN attempt prevents compacting that original packet; a
@@ -253,11 +270,19 @@ may become an `achfs1:` proof using the existing direct self-FK.
 The canonical earlier body survives. Automatic renewal and customer
 resolution notices can use `achfr1:` only when the source-owned original
 rendering and authenticated original packet match exactly; retain distinct
-original text, historical template differences and ambiguous journals.
+original text and ambiguous journals. When identical historical automatic
+renewal report bodies no longer equal the current rendering, use the same
+direct immutable earlier-body `achfs1:` representation as continuation
+pages; retain one authenticated original, every distinct body and all
+recipient/attempt identities. Never compact a referenced original into a
+projection, even if the catalogue later matches its old wording. Known
+deterministic original auto-renewal financial-evidence failures block that
+record, not the next eligible record; unknown execution/SQL failures
+continue through the normal failure boundary.
 The writer and retention use the same pure rendering helpers, with the
 original source validator retaining all financial, service and routing
 identity. No re-rendered message is sent. The additive unpublished
-migration extends the existing body-source CHECK to the page family.
+migration extends the existing body-source CHECK to the page and automatic-renewal report families.
 
 Issued-payment dependency boundary: locally expired issued invoices are not
 never-issued drafts. Original pay description, provider/add-on snapshots and
@@ -296,7 +321,12 @@ original refund and retained ordinal verified. For service edits the original
 mutation result and local audit must still validate. The original encrypted
 packet and every part digest are checked before replacement. Each part must
 have a positive Telegram message/chat ACK, with a complete consistent
-attempt sequence and no unresolved or previously UNKNOWN send. A subsequent
+attempt sequence and no unresolved or previously UNKNOWN send. Parent
+creation, dispatch, ACK and update times must be coherent; serial attempts
+across all parts cannot overlap, and the same part's automatic retry must
+respect its original persisted delay at the available timestamp precision.
+Definite Telegram rejection code/delay combinations must match the original
+part writer, including no automatic delay on code 400. A subsequent
 positive ACK does not erase evidence of a previous UNKNOWN. Historical ACK
 without a proven message identity, damaged source/attempt evidence, pending,
 rejected or unknown delivery, recent service/ACK, and other unproven families
@@ -348,8 +378,10 @@ current PasarGuard original v1 preparation in terminal `cancelled` state
 qualifies: the plan workflow can retire only `prepared` rows, and commits
 `dispatching` before any possible Native write. The physical session lease
 and locked re-read of the exact original row precede the replacement.
-Validate the original provider/row identity, old peer identities, target
-groups and digest fields; contradictory original completion-report or
+Validate the recognized original v1 fields, physical target format 2,
+provider/row identity, old peer identities, target groups and digest fields;
+missing/unsupported format or unknown fields cannot establish positive
+eligibility. Do not recompute historical target hashes from today's provider. contradictory original completion-report or
 correction references block retention. Keep the row ID, lock/account/order,
 plan/server, provider, terminal state, timestamps and requested native
 target; replace obsolete never-applied peer/preparation details with the
@@ -403,6 +435,17 @@ ordered plan. At a source boundary, reset all source-local cursors and
 advance atomically, preserving the aggregate counters. Ready resets the
 plan to its first source for actual cleanup. No separate job hierarchy,
 archive, or scheduler. History retains the plan, not source payloads.
+
+Counters use the source's record unit: individual ad-entry rows, automation
+member rows, or one original journal/payload record for other sources.
+A whole unconfirmed advertising dispatch or automation rule counts its
+remaining candidate rows, not one artificial job record. A page with
+multiple contradictory members counts each blocked member. Blocked is a
+subset of excluded; processed/eligible and excluded partitions are
+disjoint. Read-only preview and committed cleanup use the same
+classification units; changing live state can legitimately change later
+dispositions. Whole-target blocking may count more rows than one write
+page but does not authorize any mutation of those rows.
 
 A new source or material expansion to another data family must have a new
 registered source identity. Existing requests never acquire later source

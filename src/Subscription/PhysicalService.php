@@ -36,8 +36,11 @@ function achbotPhysicalTargetFingerprint(mysqli $db,array $order): string {
     return hash('sha256',json_encode($pin,JSON_THROW_ON_ERROR));
 }
 /** Only current plan intents are executable. */
+function achbotPhysicalTargetFormatRecognized(array $intent): bool {
+    return ($intent['provider']??null)==='pasarguard' && ($intent['physical_target_format']??null)===2;
+}
 function achbotPhysicalTargetForIntent(mysqli $db,array $order,array $intent): string {
-    if (($intent['provider']??null)!=='pasarguard' || ($intent['physical_target_format']??null)!==2)
+    if (!achbotPhysicalTargetFormatRecognized($intent))
         throw new RuntimeException('physical_target_format_unverified');
     return achbotPhysicalTargetFingerprint($db,$order);
 }

@@ -92,6 +92,8 @@ function fixtureDeliveryTransport($to) {
     if (($GLOBALS['spec']['notice']??'')==='interrupt') exit(0);
     if (($GLOBALS['spec']['notice']??'')==='throw') throw new RuntimeException('lost_qr_ack');
     if (($GLOBALS['spec']['notice']??'')==='false') return (object)['ok'=>false,'error_code'=>500,'description'=>'uncertain'];
+    if (($GLOBALS['spec']['notice']??'')==='rate' && (int)$p['part_no']===2)
+        return (object)['ok'=>false,'error_code'=>429,'description'=>'Too Many Requests','parameters'=>(object)['retry_after'=>10]];
     return fixtureMessageAck($to);
 }
 function sendMessage($body=null,$keys=null,$format=null,$to=null){
@@ -553,7 +555,7 @@ def check():
         assert not php(work,env,driver,route='report_recovery',actor=9001,reference=ref)
         assert len(PEER.trace)==native_count and capacity()==8
         assert sql(work,env,"SELECT state FROM payment_delivery_intents ORDER BY ordinal")=='dispatching\npending'
-        sql(work,env,"UPDATE payment_delivery_intents SET updated_at=DATE_SUB(NOW(),INTERVAL 3 MINUTE)")
+        sql(work,env,"UPDATE payment_delivery_intents SET updated_at=DATE_SUB(NOW(),INTERVAL 3 MINUTE) WHERE state IN ('pending','dispatching')")
         recovery=php(work,env,driver,route='delivery_recovery',actor=9001)
         assert len([e for e in recovery if e['name']=='DELIVER'])==1,recovery
         assert sql(work,env,"SELECT state FROM payment_delivery_intents ORDER BY ordinal")=='unknown\nacknowledged'
@@ -590,7 +592,7 @@ def check():
         assert callback not in review_keys(attention('attentionInbox'))
         assert int(sql(work,env,"SELECT COUNT(*) FROM payment_delivery_attempts"))==int(before)+1
         cases.append('actual_nonpaid_attention_inbox_actor_bound_redrive_and_replay_denial')
-        sql(work,env,"UPDATE payment_delivery_intents SET updated_at=DATE_SUB(NOW(),INTERVAL 3 MINUTE)")
+        sql(work,env,"UPDATE payment_delivery_intents SET updated_at=DATE_SUB(NOW(),INTERVAL 3 MINUTE) WHERE state IN ('pending','dispatching')")
         php(work,env,driver,route='delivery_recovery',actor=9001)
         assert sql(work,env,"SELECT COUNT(*) FROM payment_delivery_intents WHERE state='acknowledged'")=='2'
         assert len(PEER.trace)==native_count and capacity()==8
@@ -602,6 +604,36 @@ def check():
         compact([ids[1]],blocked=1)
         assert sql(work,env,f"SELECT * FROM payment_delivery_intents WHERE id={ids[0]}")==unknown_before
         cases.append('actual_nonpaid_terminal_retention_keeps_recovered_unknown')
+
+        reset()
+        rate=php(work,env,driver,route='trial',notice='rate')
+        did=int(sql(work,env,"SELECT id FROM payment_delivery_intents"))
+        assert sql(work,env,f"SELECT state FROM payment_delivery_intents WHERE id={did}")=='pending',rate
+        assert sql(work,env,f"SELECT COUNT(*) FROM payment_delivery_attempts WHERE intent_id={did} AND telegram_error_code=429 AND retry_after_seconds=10")=='1'
+        n=len(PEER.trace)
+        assert not any(e['name'] in ('DELIVER','DELIVER_PART') for e in php(work,env,driver,route='delivery_recovery',actor=9001))
+        sql(work,env,f"UPDATE payment_delivery_intents SET created_at=created_at-INTERVAL 20 SECOND,next_attempt_at=NOW(6),updated_at=updated_at WHERE id={did}; "
+            f"UPDATE payment_delivery_parts SET next_attempt_at=NOW(6) WHERE intent_id={did} AND state='pending'; "
+            f"UPDATE payment_delivery_attempts SET started_at=started_at-INTERVAL 20 SECOND,finished_at=finished_at-INTERVAL 20 SECOND WHERE intent_id={did}")
+        recovered=php(work,env,driver,route='delivery_recovery',actor=9001)
+        assert len([e for e in recovered if e['name'] in ('DELIVER','DELIVER_PART')])==1,recovered
+        assert len(PEER.trace)==n
+        assert sql(work,env,f"SELECT state FROM payment_delivery_intents WHERE id={did}")=='acknowledged'
+        age_deliveries([did])
+        original=sql(work,env,f"SELECT * FROM payment_delivery_intents WHERE id={did}")
+        bad=int(sql(work,env,f"SELECT attempt_no FROM payment_delivery_attempts WHERE intent_id={did} AND telegram_error_code=429"))
+        for set_sql,restore_sql in [('retry_after_seconds=3600','retry_after_seconds=10'),('telegram_error_code=400','telegram_error_code=429')]:
+            sql(work,env,f"UPDATE payment_delivery_attempts SET {set_sql} WHERE intent_id={did} AND attempt_no={bad}")
+            prior=protect();r=retention(preview=True)
+            assert int(r['preview_eligible'])==0 and int(r['preview_blocked'])==1,r
+            r=retention()
+            assert int(r['done']['processed_count'])==0 and int(r['done']['blocked_targets'])==1,r
+            assert protect()==prior and sql(work,env,f"SELECT * FROM payment_delivery_intents WHERE id={did}")==original
+            sql(work,env,f"UPDATE payment_delivery_attempts SET {restore_sql} WHERE intent_id={did} AND attempt_no={bad}")
+        compact([did])
+        assert len(PEER.trace)==n
+        cases.append('actual_nonpaid_retention_rejects_impossible_retry_delay_and_accepts_elapsed_retry')
+
 
         reset()
         sql(work,env,"UPDATE users SET step='createAccAmount7_30_2' WHERE userid=9001")

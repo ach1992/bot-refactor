@@ -319,6 +319,34 @@ def main():
         p=preview(id=43);assert len(p['jobs'])==1 and p['tracked_entries']==0,p
         assert confirm(p,id=43)['status']=='queued';drain()
         cases.append('ad_retention_both_windows_unresolved_inconsistent_and_nonmeasurable_contracts')
+        # Equal counts cannot substitute for original row/user identity.
+        job(44,3,['acknowledged','acknowledged']);tracking(44)
+        entry(44,1001,1700000000,100);entry(44,9001,1700000000,100)
+        sql("UPDATE broadcast_ad_entries SET userid=9002 WHERE broadcast_id=44 AND userid=1001")
+        conflict=sql('SELECT * FROM broadcast_ad_entries WHERE broadcast_id=44 ORDER BY user_row_id')
+        r=call('ad_slice',id=44,cutoff=cutoff,batch=1)
+        assert r['reason']=='inconsistent_ack' and r['removed']==0 and r['blocked']==r['scanned']==2,r
+        assert sql('SELECT * FROM broadcast_ad_entries WHERE broadcast_id=44 ORDER BY user_row_id')==conflict
+        assert not preview(id=44)['jobs']
+        # An original completed Deep transition explains legitimately absent
+        # message and recipient identities; count invariants still apply.
+        job(45,3,['acknowledged','acknowledged']);tracking(45)
+        entry(45,1001,1700000000,100);entry(45,9001,1700000000,100)
+        report=call('ad_report',id=45)
+        p=preview(id=45,mode=2);assert confirm(p,id=45,mode=2)['status']=='queued';drain()
+        assert sql('SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id=45')=='0'
+        assert sql('SELECT COUNT(*) FROM bc_messages WHERE broadcast_id=45')=='0'
+        r=call('ad_slice',id=45,cutoff=cutoff,batch=1)
+        assert r['removed']==1,r
+        sql("UPDATE send_list SET ad_compacted_ack=0 WHERE id=45")
+        r2=call('ad_slice',id=45,cutoff=cutoff,after=r['cursor'],batch=1)
+        assert r2['reason']=='inconsistent_tracking' and r2['blocked']==1 and r2['removed']==0,r2
+        sql("UPDATE send_list SET ad_compacted_ack=1 WHERE id=45")
+        r2=call('ad_slice',id=45,cutoff=cutoff,after=r['cursor'],batch=1)
+        assert r2['removed']==1 and call('ad_report',id=45)==report,r2
+        assert call('ad_preview',id=45,cutoff=cutoff)['eligible']==0
+        cases.append('ad_retention_original_ack_identity_and_resumed_cohort_after_deep')
+
 
 
     result=dict(status='PASS',complete=True,cases=len(cases),scenarios=cases,external_requests=0,production_mutations=0)

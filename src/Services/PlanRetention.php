@@ -4,6 +4,7 @@ if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(40
 require_once __DIR__.'/../Panel/ProviderStorage.php';
 require_once __DIR__.'/../Finance/PaymentEvidence.php';
 require_once __DIR__.'/../Panel/PasarGuard.php';
+require_once __DIR__.'/../Subscription/PhysicalService.php';
 
 /** Only cancelled, never-dispatched original v1 preparations qualify.
  * Committed/dispatched and corrective journals retain their original
@@ -38,7 +39,11 @@ function achbotPlanRetentionFactLocked(mysqli $db,array $target,int $cutoff,bool
     try {$v=json_decode($r['intent_json'],true,64,JSON_THROW_ON_ERROR);}
     catch (JsonException $e) {return $blocked;}
     if (($v['version']??null)===2 && ($v['retention']??null)==='cancelled_preparation') return $skip;
-    if (!is_array($v) || ($v['version']??null)!==1 || ($v['provider']??null)!==$r['provider'] ||
+    if (!is_array($v) || !achbotPhysicalTargetFormatRecognized($v) ||
+        array_diff(array_keys($v),['version','provider','lock_key','source_order_id','selected_server_id',
+            'new_plan_id','plan_sha256','physical_target_sha256','pg_identity_sha256','old_rows',
+            'native_target','created_at','physical_target_format']) ||
+        ($v['version']??null)!==1 || ($v['provider']??null)!==$r['provider'] ||
         ($v['lock_key']??null)!==$r['lock_key'] ||
         ($v['source_order_id']??null)!==(int)$r['source_order_id'] ||
         ($v['selected_server_id']??null)!==(int)$r['server_id'] ||
@@ -59,7 +64,9 @@ function achbotPlanRetentionFactLocked(mysqli $db,array $target,int $cutoff,bool
     $seen=[];
     foreach ($v['old_rows'] as $old) {
         if (!is_array($old) || !is_int($old['id']??null) || $old['id']<=0 || isset($seen[$old['id']]) ||
-            !is_int($old['server_id']??null) || !is_int($old['fileid']??null)) return $blocked;
+            !is_int($old['server_id']??null) || $old['server_id']<=0 || !is_int($old['fileid']??null) ||
+            array_diff(array_keys($old),['id','server_id','fileid']) ||
+            ($old['id']===(int)$r['source_order_id'] && $old['server_id']!==(int)$r['server_id'])) return $blocked;
         $seen[$old['id']]=true;
     }
     if (!isset($seen[(int)$r['source_order_id']])) return $blocked;

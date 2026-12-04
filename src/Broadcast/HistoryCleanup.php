@@ -3,6 +3,7 @@ declare(strict_types=1);
 /** Explicit, local retention of terminal broadcasts. No Telegram effects. */
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/Storage.php';
+require_once __DIR__.'/Retention.php';
 require_once __DIR__.'/../Admin/Access.php';
 
 function achbotBroadcastCleanupScope(string $scope): ?array {
@@ -57,6 +58,10 @@ function achbotBroadcastCleanupPlan(mysqli $db,int $actor,int $mode,string $scop
         $ad=achbotAdEntryCounts($db,$id);
         $expected=achbotAdDispatchWindows($job)!==null?$report['counts']['acknowledged']:0;
         if ($ad['n']!==$expected) {$blocked++;continue;}
+        if ($expected>0) {
+            $cohort=achbotAdRetentionCohort($db,$id,$report,$job['history_summary']!==null);
+            if ($cohort===null || achbotAdRetentionIdentityConflict($db,$id,$cohort)) {$blocked++;continue;}
+        }
         $entries=$ad['live'];
         $r=(int)achbotProviderRow($db,'SELECT COUNT(*) AS n FROM broadcast_recipients WHERE broadcast_id=? AND '.
             achbotBroadcastCleanupRecipientPredicate(),'i',[$id])['n'];
@@ -150,6 +155,11 @@ function achbotBroadcastCleanupSlice(mysqli $db,int $primary,int $batch=1000): b
         $expected=achbotAdDispatchWindows($job)!==null?$summary['counts']['acknowledged']:0;
         if (achbotAdEntryCounts($db,$id)['n']!==$expected)
             throw new RuntimeException('broadcast_cleanup_ad_evidence');
+        if ($expected>0) {
+            $cohort=achbotAdRetentionCohort($db,$id,$summary,true);
+            if ($cohort===null || achbotAdRetentionIdentityConflict($db,$id,$cohort))
+                throw new RuntimeException('broadcast_cleanup_ad_evidence');
+        }
 
         if (!achbotAdminLevelCan($role,'operations')) {
             achbotBroadcastQuery($db,"UPDATE broadcast_history_cleanup SET state='revoked',finished_at=UTC_TIMESTAMP(6)

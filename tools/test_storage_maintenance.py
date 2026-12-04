@@ -80,6 +80,7 @@ function sendMessage($text,$keys,$mode,$recipient) {
     $id=(int)$GLOBALS['achbotTelegramDiagnosticContext']['followup_id'];
     if (($GLOBALS['spec']['outcome']??null)==='unknown') return (object)['ok'=>false];
     if (($GLOBALS['spec']['outcome']??null)==='rejected') return (object)['ok'=>false,'error_code'=>400,'description'=>'Bad Request: fixture definite rejection'];
+    if (($GLOBALS['spec']['outcome']??null)==='rate') return (object)['ok'=>false,'error_code'=>429,'description'=>'Too Many Requests','parameters'=>(object)['retry_after'=>10]];
     return (object)['ok'=>true,'result'=>(object)['chat'=>(object)['id'=>(int)$recipient],'message_id'=>100000+$id]];
 }
 function fixtureWalletReport(mysqli $db,string $ref,bool $send): array {
@@ -478,9 +479,9 @@ def main():
         job(14);job(15)
         sql("UPDATE send_list SET button_definition='{' WHERE id=14")
         r=begin('advertising');drain(batch=1);r=status(r)
-        assert int(r['preview_blocked'])==1 and int(r['preview_eligible'])==2,r
+        assert int(r['preview_blocked'])==3 and int(r['preview_excluded'])>=3 and int(r['preview_eligible'])==2,r
         r=confirm(r);drain(batch=1);r=status(r)
-        assert r['state']=='done' and int(r['blocked_targets'])==1 and int(r['processed_count'])==2,r
+        assert r['state']=='done' and int(r['blocked_targets'])==3 and int(r['excluded_count'])>=3 and int(r['processed_count'])==2,r
         assert sql('SELECT COUNT(*) FROM broadcast_ad_entries WHERE broadcast_id=14')=='3'
         assert sql('SELECT COUNT(*) FROM broadcast_ad_entries WHERE broadcast_id=15')=='1'
         cases.append('malformed_advertising_evidence_blocks_only_its_own_target')
@@ -623,6 +624,30 @@ def main():
         assert originals()==originals_retry and {i:followup(i) for i in retry_bad}==bad_retry
         assert call('followup_replay',id=retry_good)=={'state':'acknowledged','wire':0}
         cases.append('historical_retry_lineage_rejects_each_contradiction_before_compaction')
+        # Actual automatic claim after a proven elapsed Telegram wait.
+        # Preserve the same positive writer history for the negative case,
+        # corrupting only the original explicit Retry-After value.
+        rate_ids=[]
+        for label in ('elapsed','early'):
+            ident,ack=report('retention-rate-'+label,age=False,outcome='rate')
+            assert ack['state']=='pending',ack
+            assert call('followup_replay',id=ident)=={'state':'not_due','wire':0}
+            sql(f"UPDATE payment_followup_intents SET created_at=created_at-INTERVAL 20 SECOND,next_attempt_at=NOW(6),updated_at=updated_at WHERE id={ident}; "
+                f"UPDATE payment_followup_attempts SET started_at=started_at-INTERVAL 20 SECOND,finished_at=finished_at-INTERVAL 20 SECOND WHERE intent_id={ident}")
+            assert call('followup_replay',id=ident)=={'state':'acknowledged','wire':1}
+            sql(f"UPDATE payment_followup_intents SET updated_at=updated_at-INTERVAL 120 DAY,created_at=created_at-INTERVAL 120 DAY,dispatched_at=dispatched_at-INTERVAL 120 DAY,acknowledged_at=acknowledged_at-INTERVAL 120 DAY WHERE id={ident}; "
+                f"UPDATE payment_followup_attempts SET started_at=started_at-INTERVAL 120 DAY,finished_at=finished_at-INTERVAL 120 DAY WHERE intent_id={ident}")
+            rate_ids.append(ident)
+        sql(f"UPDATE payment_followup_attempts SET retry_after_seconds=3600 WHERE intent_id={rate_ids[1]} AND attempt_no=1")
+        preserved=followup(rate_ids[1]);prior=originals()
+        r=begin('delivery');drain();r=status(r)
+        assert int(r['preview_eligible'])==1 and int(r['preview_blocked'])==4+len(retry_bad),r
+        r=confirm(r);drain();r=status(r)
+        assert int(r['processed_count'])==1 and int(r['blocked_targets'])==4+len(retry_bad),r
+        assert followup(rate_ids[1])==preserved and originals()==prior
+        assert 'achfr1:' in followup(rate_ids[0]) and call('followup_replay',id=rate_ids[0])=={'state':'acknowledged','wire':0}
+        cases.append('historical_explicit_retry_after_accepts_elapsed_and_blocks_early_automatic_claim')
+
 
 
         # Coordinator-specific synthetic journal matrix, separate from the
@@ -675,6 +700,18 @@ def main():
         assert 'cancelled_preparation' in planrow(107) and all(planrow(i)==originals_plan[i] for i in range(102,107))
         assert originals()==prior and call('schedule')['status']=='not_due'
         cases.append('cancelled_plan_preparation_busy_atomic_crash_horizon_and_explicit_automatic')
+        for i,mutation in [(108,"JSON_REMOVE(intent_json,'$.physical_target_format')"),(109,"JSON_SET(intent_json,'$.physical_target_format',3)"),
+                           (110,"JSON_SET(intent_json,'$.unrecognized_original',1)"),(111,"JSON_SET(intent_json,'$.old_rows[0].server_id',3)")]:
+            plan(i)
+            sql(f"UPDATE service_plan_changes SET intent_json={mutation},updated_at=updated_at WHERE id={i}")
+        bad_plans={i:planrow(i) for i in range(108,112)}
+        r=begin('service');drain(batch=3);r=status(r)
+        assert int(r['preview_blocked'])==5 and int(r['preview_excluded'])>=5 and int(r['preview_eligible'])==0,r
+        r=confirm(r);drain(batch=3);r=status(r)
+        assert int(r['blocked_targets'])==5 and int(r['excluded_count'])>=5 and int(r['processed_count'])==0,r
+        assert bad_plans=={i:planrow(i) for i in bad_plans}
+        cases.append('unrecognized_native_preparation_format_preserves_original_fields')
+
 
         # The real worker mutation and checkpoint must commit together for
         # disposable credentials as well as for the prior compact sources.

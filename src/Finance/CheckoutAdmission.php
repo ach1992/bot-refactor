@@ -370,7 +370,16 @@ function achbotCheckoutHistoricalContext(array $pay): bool {
         } elseif ($pay['addon_scope_snapshot']!==null) return false;
         $base=achbotPromotionDraftBase($pay,$c);
         $facts=achbotDiscountQuoteFacts(['request'=>['policy'=>$c]]);
-        achbotPromotionComposeUnits($facts,$base);
+        $units=achbotPromotionComposeUnits($facts,$base);
+        if (isset($c['campaign'],$c['discounts'][0]) &&
+            !achbotPromotionCanStack($c['campaign'],$c['discounts'][0]['terms'])) return false;
+        if ($units!==null) {
+            // The original observation is the historical boundary. Today's
+            // clock/catalogue cannot disqualify an original valid quote.
+            $observed=$base['policy']['addon_scope']['native_entitlement']['observed_at']??null;
+            if (is_int($observed) && $observed>(int)$pay['draft_expires_at']) return false;
+            achbotPromotionRequireCrossAddon($base,$units,max((int)$pay['request_date'],(int)$observed));
+        }
         $amount=achbotPromotionBasePrice($c,$price);
         if (!is_int($amount) || $amount<0) return false;
         foreach (['campaign','discounts'] as $key) if (array_key_exists($key,$c)) {

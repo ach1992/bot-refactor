@@ -22,7 +22,7 @@ function achbotAutomationRetentionPageLocked(mysqli $db,int $id,int $cutoff,int 
     if ($id<=0 || $cutoff<=0 || $after<0 || $batch<=0 ||
         (int)achbotProviderRow($db,'SELECT @@in_transaction AS n')['n']!==1)
         throw new LogicException('automation_retention_transaction');
-    $r=['reason'=>null,'cursor'=>$after,'scanned'=>0,'eligible'=>0,'removed'=>0,'done'=>true];
+    $r=['reason'=>null,'cursor'=>$after,'scanned'=>0,'blocked'=>0,'eligible'=>0,'removed'=>0,'done'=>true];
     // Same rule-first lock as admission and lifecycle control. No terminal
     // rule can admit another occurrence or update its membership.
     $rule=achbotProviderRow($db,"SELECT template_job_id,TIMESTAMPDIFF(SECOND,'1970-01-01 00:00:00',updated_at) AS terminal_time
@@ -32,7 +32,10 @@ function achbotAutomationRetentionPageLocked(mysqli $db,int $id,int $cutoff,int 
         AND delivery_purpose='marketing' FOR UPDATE",'i',[(int)$rule['template_job_id']]) ||
         achbotProviderRow($db,"SELECT id FROM send_list WHERE automation_id=?
         AND (audience_frozen_at IS NULL OR confirmed_by IS NULL) LIMIT 1",'i',[$id])) {
-        $r['reason']='automation_terminal_unconfirmed';return $r;
+        $r['reason']='automation_terminal_unconfirmed';
+        $r['scanned']=$r['blocked']=(int)achbotProviderRow($db,'SELECT COUNT(*) AS n FROM broadcast_automation_members
+            WHERE automation_id=? AND user_row_id>?','ii',[$id,$after])['n'];
+        return $r;
     }
     $q=achbotProviderStatement($db,'SELECT user_row_id,last_admitted_at FROM broadcast_automation_members
         WHERE automation_id=? AND user_row_id>? ORDER BY user_row_id LIMIT ? FOR UPDATE','iii',[$id,$after,$batch]);
@@ -42,7 +45,7 @@ function achbotAutomationRetentionPageLocked(mysqli $db,int $id,int $cutoff,int 
             $r['scanned']++;$r['cursor']=(int)$row['user_row_id'];
             $time=$row['last_admitted_at'];
             if ($time!==null && ((int)$time<=0 || (int)$time>(int)$rule['terminal_time'])) {
-                $r['reason']='automation_member_time_unconfirmed';continue;
+                $r['reason']='automation_member_time_unconfirmed';$r['blocked']++;continue;
             }
             $ids[]=(int)$row['user_row_id'];
         }

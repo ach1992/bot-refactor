@@ -35,35 +35,73 @@ function achbotAdRetentionJob(mysqli $db,int $id,bool $locked,bool $verify=true)
             WHERE delivery_state=? AND broadcast_id=? LIMIT 1".$lock,
             'si',[$deliveryState,$id])) return ['reason'=>'unresolved_dispatch'];
 
-    // A page containing only protected rows need not re-count the entire
-    // cohort. The first actual removal always validates the complete
-    // original evidence before sealing it, even after a long retained prefix.
-    if (!$verify && (int)$job['ad_compacted_ack']===0)
-        return ['job'=>$job,'summary'=>null];
-
-    // A previously compacted cohort is immutable. Read and validate its
-    // sealed outcome once, rather than rescan the entire cohort each batch.
-    if ($job['history_summary']===null) $summary=achbotBroadcastOutcomeCounts($db,$id);
-    else {
-        // This parser is pure: malformed retained evidence is a blocked
-        // target, not permission to delete or a reason to starve other jobs.
-        try {$summary=achbotBroadcastReadHistorySummary($job['history_summary']);}
-        catch (RuntimeException|JsonException $e) {return ['reason'=>'inconsistent_outcome'];}
+    // The retained summary is an immutable cohort total, not proof of
+    // identity. Reconcile live counts on every turn, including resumes.
+    try {
+        $summary=$job['history_summary']===null?achbotBroadcastOutcomeCounts($db,$id):
+            achbotBroadcastReadHistorySummary($job['history_summary']);
+        $counts=achbotAdEntryCounts($db,$id);
+    } catch (RuntimeException|JsonException $e) {
+        if ($e instanceof JsonException || in_array($e->getMessage(),['broadcast_history_summary_invalid',
+            'broadcast_history_fidelity_invalid','broadcast_history_total_invalid','broadcast_outcome_invalid',
+            'ad_entry_counts_invalid'],true)) return ['reason'=>'inconsistent_outcome'];
+        throw $e;
     }
     if ($summary['total']===null || $summary['counts']['sending']!==0 ||
         $summary['counts']['pending']!==0 || $summary['counts']['deferred']!==0 ||
-        (int)$job['ad_compacted_ack']>$summary['counts']['acknowledged'])
-        return ['reason'=>'inconsistent_outcome'];
-    if ((int)$job['ad_compacted_ack']===0) {
-        if (achbotAdEntryCounts($db,$id)['n']!==$summary['counts']['acknowledged'])
-            return ['reason'=>'inconsistent_tracking'];
-        if ($job['history_summary']===null) {
-            $messages=achbotProviderRow($db,'SELECT COUNT(*) AS n FROM bc_messages WHERE broadcast_id=? AND message_id>0','i',[$id]);
-            if ((int)$messages['n']!==$summary['counts']['acknowledged'])
-                return ['reason'=>'inconsistent_ack'];
-        }
-    }
-    return ['job'=>$job,'summary'=>$summary];
+        $counts['n']!==$summary['counts']['acknowledged'] ||
+        (int)$job['ad_compacted_touched']>(int)$job['ad_compacted_ack'])
+        return ['reason'=>'inconsistent_tracking'];
+    $cohort=achbotAdRetentionCohort($db,$id,$summary,$job['history_summary']!==null);
+    if ($cohort===null) return ['reason'=>'inconsistent_ack'];
+    // Validate the entire available original before the first page;
+    // subsequent pages validate their own live identity under parent lock.
+    if ($verify && achbotAdRetentionIdentityConflict($db,$id,$cohort)) return ['reason'=>'inconsistent_ack'];
+    return ['job'=>$job,'summary'=>$summary,'cohort'=>$cohort];
+}
+
+/** A previous authorized Smart/Deep transition can remove exact ACK
+ * rows. Its durable committed deletion counters explain absence, never
+ * override a surviving contradictory recipient or message. */
+function achbotAdRetentionCohort(mysqli $db,int $id,array $summary,bool $sealed): ?array {
+    $removed=achbotProviderRow($db,'SELECT COALESCE(SUM(removed_recipients),0) AS r,
+        COALESCE(SUM(removed_messages),0) AS m FROM broadcast_history_cleanup WHERE broadcast_id=?','i',[$id]);
+    $live=achbotProviderRow($db,'SELECT COUNT(*) AS n,COALESCE(SUM(delivery_state=\'acknowledged\'),0) AS ack
+        FROM broadcast_recipients WHERE broadcast_id=?','i',[$id]);
+    $messages=achbotProviderRow($db,'SELECT COUNT(*) AS n,COALESCE(SUM(message_id>0),0) AS ack
+        FROM bc_messages WHERE broadcast_id=?','i',[$id]);
+    $r=(int)$removed['r'];$m=(int)$removed['m'];$ack=$summary['counts']['acknowledged'];
+    if ((!$sealed && ($r || $m)) || (int)$live['n']+$r!==$summary['total'] ||
+        (int)$live['ack']>$ack || (int)$live['ack']+$r<$ack ||
+        (int)$messages['n']!==(int)$messages['ack'] || (int)$messages['ack']+$m!==$ack)
+        return null;
+    return ['removed_ack'=>$ack-(int)$live['ack'],'removed_messages'=>$m];
+}
+function achbotAdRetentionIdentitySql(array $cohort): string {
+    // Both original unique recipient identities must agree when present.
+    // The exact message identity is the original acknowledged Telegram user.
+    return "(r.user_row_id IS NULL OR (r.userid=e.userid AND r.delivery_state='acknowledged'))
+        AND (u.user_row_id IS NULL OR (u.user_row_id=e.user_row_id AND u.delivery_state='acknowledged'))
+        AND (r.user_row_id IS NOT NULL OR ".($cohort['removed_ack']>0?'TRUE':'FALSE').")
+        AND (COALESCE(m.message_id>0,FALSE) OR (m.id IS NULL AND ".($cohort['removed_messages']>0?'TRUE':'FALSE')."))";
+}
+function achbotAdRetentionIdentityJoins(): string {
+    return " LEFT JOIN broadcast_recipients r ON r.broadcast_id=e.broadcast_id AND r.user_row_id=e.user_row_id
+        LEFT JOIN broadcast_recipients u ON u.broadcast_id=e.broadcast_id AND u.userid=e.userid
+        LEFT JOIN bc_messages m ON m.broadcast_id=e.broadcast_id AND m.userid=e.userid ";
+}
+function achbotAdRetentionIdentityConflict(mysqli $db,int $id,array $cohort): bool {
+    return achbotProviderRow($db,'SELECT e.user_row_id FROM broadcast_ad_entries e'.
+        achbotAdRetentionIdentityJoins().' WHERE e.broadcast_id=? AND NOT ('.
+        achbotAdRetentionIdentitySql($cohort).') LIMIT 1','i',[$id])!==null ||
+        // One original ACK cannot own two different tracking entries.
+        achbotProviderRow($db,'SELECT userid FROM broadcast_ad_entries WHERE broadcast_id=?
+            GROUP BY userid HAVING COUNT(*)>1 LIMIT 1','i',[$id])!==null;
+}
+function achbotAdRetentionBlockedPage(mysqli $db,int $id,int $after,array $result,string $reason): array {
+    $n=(int)achbotProviderRow($db,'SELECT COUNT(*) AS n FROM broadcast_ad_entries
+        WHERE broadcast_id=? AND user_row_id>?','ii',[$id,$after])['n'];
+    return array_replace($result,['reason'=>$reason,'scanned'=>$n,'blocked'=>$n,'done'=>true]);
 }
 
 /** Read-only per-dispatch inventory. This is an estimate until a bounded
@@ -85,27 +123,27 @@ function achbotAdRetentionPreview(mysqli $db,int $id,int $cutoff): array {
 function achbotAdRetentionPreviewPage(mysqli $db,int $id,int $cutoff,int $after,int $batch): array {
     if ($id<=0 || $cutoff<=0 || $after<0 || $batch<=0)
         throw new InvalidArgumentException('ad_retention_preview_input');
-    $result=['reason'=>null,'cursor'=>$after,'scanned'=>0,'eligible'=>0,'done'=>true];
+    $result=['reason'=>null,'cursor'=>$after,'scanned'=>0,'blocked'=>0,'eligible'=>0,'done'=>true];
     $state=achbotAdRetentionJob($db,$id,false,$after===0);
     if (isset($state['reason'])) {
-        $result['reason']=$state['reason'];return $result;
+        return achbotAdRetentionBlockedPage($db,$id,$after,$result,$state['reason']);
     }
-    $q=achbotAdRetentionPage($db,$id,$cutoff,$after,$batch,false);
+    $q=achbotAdRetentionPage($db,$id,$cutoff,$after,$batch,false,$state['cohort']);
     try {
         foreach ($q as $entry) {
             ++$result['scanned'];$result['cursor']=(int)$entry['user_row_id'];
-            $result['eligible']+=(int)$entry['eligible'];
+            if (!(int)$entry['identity_ok']) {$result['blocked']++;$result['reason']='inconsistent_ack';}
+            else $result['eligible']+=(int)$entry['eligible'];
         }
     } finally {$q->free();}
     $result['done']=$result['scanned']<$batch;
     return $result;
 }
 
-function achbotAdRetentionPage(mysqli $db,int $id,int $cutoff,int $after,int $batch,bool $locked): mysqli_result {
+function achbotAdRetentionPage(mysqli $db,int $id,int $cutoff,int $after,int $batch,bool $locked,array $cohort): mysqli_result {
     return achbotBroadcastQuery($db,'SELECT e.user_row_id,e.last_touch_at IS NOT NULL AS touched,('.
-        achbotAdRetentionEligibleSql().') AS eligible
-        FROM broadcast_ad_entries e JOIN send_list s ON s.id=e.broadcast_id
-        WHERE e.broadcast_id=? AND e.user_row_id>? ORDER BY e.user_row_id LIMIT ?'.($locked?' FOR UPDATE':''),
+        achbotAdRetentionEligibleSql().') AS eligible,('.achbotAdRetentionIdentitySql($cohort).') AS identity_ok
+        FROM broadcast_ad_entries e JOIN send_list s ON s.id=e.broadcast_id '.achbotAdRetentionIdentityJoins().' WHERE e.broadcast_id=? AND e.user_row_id>? ORDER BY e.user_row_id LIMIT ?'.($locked?' FOR UPDATE':''),
         [$cutoff,$cutoff,$id,$after,$batch]);
 }
 
@@ -124,17 +162,18 @@ function achbotAdRetentionSliceLocked(mysqli $db,int $id,int $cutoff,int $after,
     if ($id<=0 || $cutoff<=0 || $after<0 || $batch<=0 ||
         (int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==1)
         throw new InvalidArgumentException('ad_retention_slice_input');
-    $result=['reason'=>null,'cursor'=>$after,'scanned'=>0,'removed'=>0,'touched'=>0,'done'=>true];
+    $result=['reason'=>null,'cursor'=>$after,'scanned'=>0,'blocked'=>0,'removed'=>0,'touched'=>0,'done'=>true];
     $state=achbotAdRetentionJob($db,$id,true,$after===0);
     if (isset($state['reason'])) {
-        $result['reason']=$state['reason'];return $result;
+        return achbotAdRetentionBlockedPage($db,$id,$after,$result,$state['reason']);
     }
     $job=$state['job'];$summary=$state['summary'];
-    $q=achbotAdRetentionPage($db,$id,$cutoff,$after,$batch,true);
+    $q=achbotAdRetentionPage($db,$id,$cutoff,$after,$batch,true,$state['cohort']);
     $ids=[];
     try {
         foreach ($q as $entry) {
             ++$result['scanned'];$result['cursor']=(int)$entry['user_row_id'];
+            if (!(int)$entry['identity_ok']) {$result['blocked']++;$result['reason']='inconsistent_ack';continue;}
             if ((int)$entry['eligible']===1) {
                 $ids[]=$result['cursor'];$result['touched']+=(int)$entry['touched'];
             }
@@ -142,13 +181,6 @@ function achbotAdRetentionSliceLocked(mysqli $db,int $id,int $cutoff,int $after,
     } finally {$q->free();}
     $result['done']=$result['scanned']<$batch;
     if (!$ids) return $result;
-    if ($summary===null) {
-        $state=achbotAdRetentionJob($db,$id,true);
-        if (isset($state['reason'])) {
-            $result['reason']=$state['reason'];$result['touched']=0;$result['done']=true;return $result;
-        }
-        $summary=$state['summary'];
-    }
     $result['removed']=count($ids);
     if ($result['removed']>$summary['counts']['acknowledged']-(int)$job['ad_compacted_ack'])
         throw new RuntimeException('ad_retention_count_drift');
