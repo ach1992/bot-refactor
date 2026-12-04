@@ -120,7 +120,7 @@ GROUPS = (
     ("src/Finance/DraftRetention.php",
      "current_promotion_commerce payment_ux current_audience_promotions storage_maintenance"),
     ("src/Finance/FollowupRetention.php src/Finance/FollowupOutbox.php",
-     "storage_maintenance wallet_first_service_execution operational_report_outbox"),
+     "storage_maintenance wallet_first_service_execution operational_report_outbox wallet_first_manual wallet_first_hosted current_wallet_promotions"),
     ("src/Storage/*",
      "storage_maintenance cron_runner"),
     ("src/Jobs/Checkpoint.php",

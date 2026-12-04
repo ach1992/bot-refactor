@@ -176,14 +176,20 @@ families do not enter this path. No expiration, settlement or recovery
 deadline changes.
 
 Terminal report delivery: `src/Finance/FollowupRetention.php` compacts only
-old acknowledged Wallet-movement reports and acknowledged or provably
-superseded logical service-report revisions from finalized operations.
+old acknowledged Wallet-movement and paid-credit report projections, and
+acknowledged or provably superseded logical service-report revisions from
+finalized operations.
 The original financial and service source validates the sealed packet and
 the complete attempt journal before compaction. A pending/rejected/unknown
 intent, any historical UNKNOWN attempt, incomplete identity, changed
 recipient authorization, unresolved service, or contradictory evidence
-does not qualify. Receipt, operational-event, agency and original
-credential-bearing delivery packets remain intact. Original row IDs,
+does not qualify. Paid-credit projections require the original paid invoice,
+settlement/ledger proof, recipient authorization and exact acknowledged
+attempt history. The original staff/channel/actor report for an invalidated
+request stays intact: its historical disposition can distinguish an originally
+superseded service from other invalidations that share the same current funding
+result. Original admitted receipts, rejection reports, operational-event, agency
+and original credential-bearing delivery packets remain intact. Original row IDs,
 routing, stage, timestamps, source fingerprint, payload SHA256 and every
 attempt/ACK row remain unchanged. Replace only `sealed_payload` with a
 71-byte `achfr1:` proof authenticated by the existing evidence key, bound to
@@ -196,6 +202,17 @@ retry timing, and never send a compacted packet. Source rows and progress
 commit under the original recipient/intent advisory lease and original
 financial locks. Age refers to the original terminal timestamps, not the
 time of compaction. No schema change is required for this representation.
+
+Issued-payment dependency boundary: locally expired issued invoices are not
+never-issued drafts. Original pay description, provider/add-on snapshots and
+checkout context can participate in original command validation. Attempt invoice
+URL/reference, evidence and merchant profiles, typed gift evidence, original
+transaction evidence payload and exact message identities remain necessary
+for original invoice validation, late settlement, recovery or receipt delivery.
+Do not erase these by age. The current paid-credit retention path removes only
+proven redundant report bodies; original pay, attempt, transaction, wallet and
+receipt evidence remain unchanged. The seven-day storage cutoff is not an
+expiry or settlement deadline.
 
 ### Shared maintenance requests and policy
 
@@ -322,8 +339,13 @@ a separate disposable-only rebuild reduced it to 3,145,728 bytes.
 These are fixture measurements, not production capacity estimates or
 a claim of full notification retention.
 
-Remaining: prove issued-payment, service, Native, original credential
-delivery and other notification dependencies field by field. Original command fingerprints, replay, ACK,
+Remaining: finish the issued-payment technical-field audit and prove service,
+Native, original credential delivery and other notification dependencies field
+by field. The service conversion queries in `ServiceConversionFacts.php` count
+original delivery bodies using their stored SHA256; `ServiceReports.php` also
+reads original bindings and acknowledged manifest/part evidence. A generic
+replacement marker would change those reports. Preserve those packets until a
+source-owned compact representation and equivalent readers are verified. Original command fingerprints, replay, ACK,
 recovery and current entitlement must not be invalidated by age. Finish
 the approved settings UI,
 remaining domain handlers, whole-system acceptance including backup/restore

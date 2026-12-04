@@ -10,7 +10,16 @@ function achbotFollowupRetentionMarker(array $r): bool {
     return str_starts_with((string)$r['sealed_payload'],'achfr1:');
 }
 function achbotFollowupRetentionScope(array $r): bool {
-    if ($r['pay_row_id']!==null || $r['operational_ref']!==null) return false;
+    if ($r['operational_ref']!==null) return false;
+    // A paid-credit notice is a projection of canonical financial facts,
+    // not the original invoice, receipt, rejection or provider proof.
+    if ($r['pay_row_id']!==null)
+        return (int)$r['pay_row_id']>0 && $r['wallet_entry_id']===null &&
+            $r['service_operation_id']===null && $r['stage']==='wallet_credit' &&
+            (($r['kind']==='send' && $r['message_id']===null &&
+                in_array($r['role'],['customer','service_admin','report_actor','service_channel'],true)) ||
+             ($r['kind']==='edit' && (int)$r['message_id']>0 &&
+                in_array($r['role'],['receipt_primary','receipt_mirror'],true)));
     return ((int)$r['wallet_entry_id']>0 && $r['service_operation_id']===null &&
             $r['stage']==='wallet_movement' && $r['kind']==='send') ||
         ($r['wallet_entry_id']===null && (int)$r['service_operation_id']>0 && achbotFollowupRevisionRank($r)>0);
@@ -95,11 +104,16 @@ function achbotFollowupRetentionNext(mysqli $db,int $cutoff,int $ceiling,int $af
     return achbotProviderRow($db,"SELECT id,service_operation_id,wallet_entry_id,pay_row_id,operational_ref,stage,
         kind,role,recipient,message_id FROM payment_followup_intents
         WHERE id>? AND id<=? AND state IN ('acknowledged','superseded') AND updated_at<=FROM_UNIXTIME(?)
-          AND pay_row_id IS NULL AND operational_ref IS NULL
-          AND ((wallet_entry_id IS NOT NULL AND service_operation_id IS NULL AND stage='wallet_movement' AND kind='send')
-            OR (wallet_entry_id IS NULL AND service_operation_id IS NOT NULL AND kind='send'
-                AND role IN ('service_admin','report_actor','service_channel')
-                AND stage IN ('service_funded','service_completed','service_delivered','service_resolution')))
+          AND operational_ref IS NULL
+          AND ((pay_row_id IS NULL AND
+              ((wallet_entry_id IS NOT NULL AND service_operation_id IS NULL AND stage='wallet_movement' AND kind='send')
+               OR (wallet_entry_id IS NULL AND service_operation_id IS NOT NULL AND kind='send'
+                   AND role IN ('service_admin','report_actor','service_channel')
+                   AND stage IN ('service_funded','service_completed','service_delivered','service_resolution'))))
+            OR (pay_row_id IS NOT NULL AND wallet_entry_id IS NULL AND service_operation_id IS NULL
+                AND stage='wallet_credit' AND state='acknowledged' AND
+                ((kind='send' AND message_id IS NULL AND role IN ('customer','service_admin','report_actor','service_channel'))
+                 OR (kind='edit' AND message_id>0 AND role IN ('receipt_primary','receipt_mirror')))))
           AND sealed_payload NOT LIKE 'achfr1:%' ORDER BY id LIMIT 1",'iii',[$after,$ceiling,$cutoff]);
 }
 /** Read and lock the same original source as dispatch; no wire, no
@@ -113,12 +127,23 @@ function achbotFollowupRetentionFactLocked(mysqli $db,array $target,int $cutoff,
     $name=achbotFollowupLeaseName($db,$target);
     $owned=achbotProviderRow($db,'SELECT IS_USED_LOCK(?)=CONNECTION_ID() AS n','s',[$name]);
     if ((int)($owned['n']??0)!==1) throw new LogicException('followup_retention_lease_missing');
-    $op=null;$quote=null;$wallet=null;
+    $op=null;$quote=null;$wallet=null;$pay=null;
     // Preserve source-owned lock ordering even for already-finalized
     // history; a missing/deleted owner is not proof of finality.
     try {
         if (!achbotFollowupRetentionScope($target)) return $skip;
-        if ($target['wallet_entry_id']!==null) {
+        if ($target['pay_row_id']!==null) {
+            require_once __DIR__.'/ReceiptReports.php';
+            // Use the dispatcher's owner -> original pay -> intent order.
+            // The existing receipt validator then locks the original attempt,
+            // ledger and any required promotion/receipt evidence.
+            $loc=achbotProviderRow($db,'SELECT user_id FROM pays WHERE id=?','i',[(int)$target['pay_row_id']]);
+            if (!$loc) return $blocked;
+            achbotWalletLockOwnerLocked($db,(int)$loc['user_id']);
+            $pay=achbotProviderRow($db,'SELECT * FROM pays WHERE id=? FOR UPDATE','i',[(int)$target['pay_row_id']]);
+            if (!$pay || (int)$pay['user_id']!==(int)$loc['user_id']) return $blocked;
+            if ($pay['state']!=='paid') return $skip;
+        } elseif ($target['wallet_entry_id']!==null) {
             require_once __DIR__.'/WalletReports.php';
             $wallet=achbotWalletReportEntryLocked($db,(int)$target['wallet_entry_id']);
         } else {
@@ -143,7 +168,18 @@ function achbotFollowupRetentionFactLocked(mysqli $db,array $target,int $cutoff,
             'ii',[(int)$r['id'],$cutoff])) return $skip;
         // Check original authenticated bytes, then the actual canonical
         // financial/report binding rather than inventing an old packet.
-        if ($wallet!==null) {
+        if ($pay!==null) {
+            if (!achbotReceiptReportValidateLocked($db,$pay,$r)) return $blocked;
+            // Operator credit reports can retain a finer original disposition
+            // (service_superseded vs another request_invalidated case) than the
+            // current canonical funding result. Preserve those original bodies.
+            if ($r['kind']==='send' && $r['role']!=='customer') {
+                $a=achbotProviderRow($db,'SELECT wallet_funding_result FROM payment_attempts WHERE pay_row_id=? FOR UPDATE',
+                    'i',[(int)$pay['id']]);
+                if (!$a) return $blocked;
+                if ($a['wallet_funding_result']==='request_invalidated') return $skip;
+            }
+        } elseif ($wallet!==null) {
             if (!achbotWalletReportValidateLocked($db,$wallet,$r)) return $blocked;
         } else {
             if (!achbotServiceReportValidateLocked($db,$op,$quote,$r)) return $blocked;
@@ -171,7 +207,10 @@ function achbotFollowupRetentionFactLocked(mysqli $db,array $target,int $cutoff,
             'wallet_report_transfer_invalid','wallet_report_transfer_pair_invalid','wallet_report_adjustment_invalid',
             'wallet_report_referral_invalid','wallet_report_promotion_invalid','wallet_report_promotion_link',
             'wallet_report_promotion_conflict','service_operation_owner','service_quote_integrity',
-            'service_quote_inconsistent','wallet_owner_not_unique','followup_revision_identity_invalid'],true)) return $blocked;
+            'service_quote_inconsistent','wallet_owner_not_unique','followup_revision_identity_invalid',
+            'payment_credit_report_evidence_conflict','payment_credit_report_transaction_conflict',
+            'payment_credit_invoice_identity','payment_credit_method_unsupported','payment_credit_manual_identity',
+            'payment_credit_hosted_reference','payment_credit_hosted_quote'],true)) return $blocked;
         throw $e;
     }
 }
