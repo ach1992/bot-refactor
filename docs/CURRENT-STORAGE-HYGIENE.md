@@ -133,3 +133,68 @@ the exact v0.12.7 schema and compares preserved source data and the new
 schema. The final candidate's complete migration plan must be reviewed
 against the actual installed baseline and executed only with separate
 Owner authorization; this development does not migrate live databases.
+
+## Domain retention representations (#281)
+
+Development checkpoint; the retention coordinator and operator controls are
+not yet connected. No authorization to activate cleanup or migrate any
+installed instance is implied.
+
+Advertising: original tracked ACK and unique-touch totals remain exact as
+live entry counts plus the two compacted counters on the original
+`send_list` row. `src/Broadcast/Retention.php` is the domain writer.
+Only a positively finalized, frozen, measurable dispatch with consistent
+original ACK evidence and a valid original outcome summary can be compacted.
+Both pinned entry/touch windows must precede the caller's retention cutoff.
+Original attribution relations and their referenced entries remain intact,
+including for later funding/refund. Unknown or contradictory evidence is
+not permission to delete. The job lock, bounded keyset entry locks, FK,
+and atomic summary/counter/delete transaction preserve the facts. The
+coordinator must commit progress in the same transaction. Existing manual
+Smart/Deep cleanup reads the combined count for completeness, but reports
+actually remaining tracking rows for physical cleanup preview.
+
+Never-issued checkout: retain the original `pays` row (ID, hash, scope,
+request and closure times, amount, customer, plan, server and other statistical
+dimensions). A deleted successor can revive an older checkout and remove
+abandonment facts. `src/Finance/DraftRetention.php` uses the existing positive
+expired/no-evidence predicate plus a redemption exclusion, valid known
+checkout context and closure cutoff. It removes description/provider/add-on
+payloads and replaces the unissued draft context with the compact
+`{"version":1,"retention":"closed_draft"}` marker. This is a closed-draft
+tombstone, not a substitute for an original sealed invoice. Existing message
+references are retained, including stale callback identities. The coordinator
+must acquire the existing payment session lease before its transaction and
+commit the locked owner/pay/evidence checks, mutation and progress together.
+Issued invoices, settled payments, unresolved evidence, and unknown draft
+families do not enter this path. No expiration, settlement or recovery
+deadline changes.
+
+The additive v0.13.4 transition is emitted offline by
+`python3 tools/lifecycle_281_schema_plan.py`. Earlier supported upgrade
+rehearsals apply the prior promotion transition and then the retention
+transition, not the prior transition again on v0.13.4. Deployment requires
+inspection, restorable backup, and separate authorization. After actual
+compaction, older code that only counts live ad entries cannot correctly
+interpret the new representation: rollback must preserve the complete
+database/runtime pairing (restore verified pre-cleanup evidence or fix
+forward), not simply downgrade the PHP files.
+
+Disposable MariaDB verification: 137 fresh/migration checks, 11 broadcast
+history scenarios, 47 current promotion/commerce scenarios. The advertising
+benchmark (50,003 synthetic users, 10 terminal tracked occurrences plus one
+active dispatch) removed 400,030 of 400,430 tracking rows; all exact reports,
+protected table checksums, restored reports and 400 active entries were
+preserved. Whole-fixture gzip dump fell from 25,043,202 to 6,426,768 bytes.
+Tracking table physical allocation remained 134,217,728 bytes after logical
+deletion and fell to 212,992 bytes only after a separate fixture-only rebuild.
+These are synthetic measurements, not production projections; see #281 for
+evidence locators and limitations.
+
+Remaining: prove issued-payment, service, Native, delivery and notification
+dependencies field by field. Original command fingerprints, replay, ACK,
+recovery and current entitlement must not be invalidated by age. Finish
+shared bounded/resumable coordinator, inventory/preview, approved settings
+UI, authorization, cancellation, scheduling (off by default), backup/restore,
+and separately authorized physical reclamation. No generic age-based
+deletion or duplicate full-history archive.

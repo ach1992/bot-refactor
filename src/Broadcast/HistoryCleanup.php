@@ -35,7 +35,7 @@ function achbotBroadcastCleanupPlan(mysqli $db,int $actor,int $mode,string $scop
     if ($actor<=0 || !in_array($mode,[1,2],true) || $filter===null)
         throw new InvalidArgumentException('broadcast_cleanup_scope');
     $where=isset($filter['id'])?'id=?':'created_at<FROM_UNIXTIME(?)';
-    $q=achbotBroadcastQuery($db,"SELECT id,state,title,history_summary,updated_at,tracking_seconds,automation_id FROM send_list WHERE state IN (3,4)
+    $q=achbotBroadcastQuery($db,"SELECT id,state,type,title,history_summary,updated_at,delivery_purpose,tracking_seconds,attribution_seconds,button_definition,automation_id FROM send_list WHERE state IN (3,4)
         AND NOT ".achbotBroadcastDiscardedDraftSql()." AND $where ORDER BY id".($locked?' FOR UPDATE':''),array_values($filter));
     $jobs=$q->fetch_all(MYSQLI_ASSOC);$q->free();
     $plan=[];$blocked=0;$empty=0;$recipients=0;$messages=0;$tracked=0;$automated=0;
@@ -54,8 +54,10 @@ function achbotBroadcastCleanupPlan(mysqli $db,int $actor,int $mode,string $scop
         // contradictory counts. A prior summary already owns old ACKs.
         if ($job['history_summary']===null && $report['total']!==null &&
             $report['counts']['acknowledged']!==(int)$m['ack']) {$blocked++;continue;}
-        $entries=(int)achbotProviderRow($db,'SELECT COUNT(*) AS n FROM broadcast_ad_entries WHERE broadcast_id=?','i',[$id])['n'];
-        if ($job['tracking_seconds']!==null && $entries!==$report['counts']['acknowledged']) {$blocked++;continue;}
+        $ad=achbotAdEntryCounts($db,$id);
+        $expected=achbotAdDispatchWindows($job)!==null?$report['counts']['acknowledged']:0;
+        if ($ad['n']!==$expected) {$blocked++;continue;}
+        $entries=$ad['live'];
         $r=(int)achbotProviderRow($db,'SELECT COUNT(*) AS n FROM broadcast_recipients WHERE broadcast_id=? AND '.
             achbotBroadcastCleanupRecipientPredicate(),'i',[$id])['n'];
         $d=$mode===2?(int)achbotProviderRow($db,'SELECT COUNT(*) AS n FROM bc_messages WHERE broadcast_id=? AND '.
@@ -138,15 +140,15 @@ function achbotBroadcastCleanupSlice(mysqli $db,int $primary,int $batch=1000): b
         $begun=true;
         $complete=false;$role=achbotAdminLevel((int)$pick['actor'],$db,$primary,true,false,$complete);
         if (!$complete) throw new RuntimeException('broadcast_cleanup_role_unconfirmed');
-        $job=achbotProviderRow($db,'SELECT state,history_summary,tracking_seconds FROM send_list WHERE id=? FOR UPDATE','i',[$id]);
+        $job=achbotProviderRow($db,'SELECT state,type,history_summary,delivery_purpose,tracking_seconds,attribution_seconds,button_definition FROM send_list WHERE id=? FOR UPDATE','i',[$id]);
         $row=achbotProviderRow($db,"SELECT * FROM broadcast_history_cleanup WHERE id=CAST(? AS UNSIGNED) AND state='queued' FOR UPDATE",'s',[$request]);
         if (!$row) {$db->rollback();return false;}
         if (!$job || !in_array((int)$job['state'],[3,4],true) || $job['history_summary']===null ||
             (int)$row['actor']!==(int)$pick['actor'] || (int)$row['broadcast_id']!==$id)
             throw new RuntimeException('broadcast_cleanup_identity');
         $summary=achbotBroadcastReadHistorySummary($job['history_summary']);
-        if ($job['tracking_seconds']!==null &&
-            (int)achbotProviderRow($db,'SELECT COUNT(*) AS n FROM broadcast_ad_entries WHERE broadcast_id=?','i',[$id])['n']!==$summary['counts']['acknowledged'])
+        $expected=achbotAdDispatchWindows($job)!==null?$summary['counts']['acknowledged']:0;
+        if (achbotAdEntryCounts($db,$id)['n']!==$expected)
             throw new RuntimeException('broadcast_cleanup_ad_evidence');
 
         if (!achbotAdminLevelCan($role,'operations')) {

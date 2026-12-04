@@ -608,6 +608,8 @@ CREATE TABLE `send_list` (
   `attribution_seconds` bigint(20) DEFAULT NULL,
   `button_definition` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
   `copy_origin` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
+  `ad_compacted_ack` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `ad_compacted_touched` bigint(20) unsigned NOT NULL DEFAULT 0,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_broadcast_occurrence` (`automation_id`,`occurrence_at`),
   UNIQUE KEY `uq_broadcast_draft_create` (`draft_create_key`),
@@ -627,7 +629,8 @@ CREATE TABLE `send_list` (
   CONSTRAINT `ck_broadcast_automation_draft` CHECK (`automation_draft_config` IS NULL OR json_valid(`automation_draft_config`)),
   CONSTRAINT `ck_broadcast_tracking` CHECK ((`tracking_seconds` IS NULL AND `attribution_seconds` IS NULL) OR (`tracking_seconds` IS NOT NULL AND `tracking_seconds`>0 AND `attribution_seconds` IS NOT NULL AND `attribution_seconds`>0 AND `delivery_purpose` IS NOT NULL AND `delivery_purpose`='marketing' AND `type` NOT IN ('draft','forwardall'))),
   CONSTRAINT `ck_broadcast_occurrence` CHECK ((`automation_id` IS NULL AND `occurrence_at` IS NULL AND `automation_actor_row_id` IS NULL) OR (`automation_id` IS NOT NULL AND `automation_actor_row_id` IS NOT NULL AND `automation_actor_row_id`>0 AND `occurrence_at` IS NOT NULL AND `occurrence_at`>0 AND `state` IN (1,2,3,4) AND `delivery_purpose`='marketing' AND `audience_frozen_at` IS NOT NULL)),
-  CONSTRAINT `ck_broadcast_rule_edit` CHECK (`edit_automation_id` IS NULL OR (`state`=0 AND `automation_id` IS NULL))
+  CONSTRAINT `ck_broadcast_rule_edit` CHECK (`edit_automation_id` IS NULL OR (`state`=0 AND `automation_id` IS NULL)),
+  CONSTRAINT `ck_broadcast_ad_compacted` CHECK (`ad_compacted_touched`<=`ad_compacted_ack` AND (`ad_compacted_ack`=0 OR (`state` IN (3,4) AND `audience_frozen_at` IS NOT NULL AND `tracking_seconds` IS NOT NULL AND `history_summary` IS NOT NULL)))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE `broadcast_history_cleanup` (

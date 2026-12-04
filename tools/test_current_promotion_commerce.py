@@ -311,6 +311,49 @@ case 'ad_touch':
 case 'ad_report':
     require_once $root.'/src/Broadcast/AdvertisingReports.php';
     $events[]=['report',achbotAdReport($connection,$spec['broadcast'])];break;
+case 'draft_retention_preview':
+    require_once $root.'/src/Finance/DraftRetention.php';
+    $events[]=['draft_retention',achbotDraftRetentionPreview($connection,(int)$spec['pay'],(int)$spec['cutoff'])];break;
+case 'draft_retention_compact':
+    require_once $root.'/src/Finance/DraftRetention.php';
+    $id=(int)$spec['pay'];
+    $r=achbotPayUxWithLease($connection,$id,function() use($connection,$id,$spec) {
+        $connection->begin_transaction();
+        try {
+            $result=achbotDraftRetentionCompactLocked($connection,$id,(int)$spec['cutoff']);
+            if (!empty($spec['rollback'])) $connection->rollback(); else $connection->commit();
+            return $result;
+        } catch (Throwable $e) {$connection->rollback();throw $e;}
+    },['busy'=>true]);
+    $events[]=['draft_retention',$r];break;
+case 'draft_retention_facts':
+    require_once $root.'/src/Finance/DraftRetention.php';
+    require_once $root.'/src/Customers/Audience.php';
+    $id=(int)$spec['pay'];$clock=(int)$spec['clock'];
+    [$pay,$attempt]=achbotPayUxProjectionSource($connection,$id);
+    $uid=(int)$pay['user_id'];
+    $old=achbotProviderRow($connection,'SELECT * FROM pays WHERE id=?','i',[(int)$spec['older']]);
+    $events[]=['facts',[
+        'state'=>achbotPayUxState($pay,$attempt),
+        'projection'=>achbotPayUxProjection($connection,$pay,$attempt,'selector'),
+        'newer'=>achbotPayUxHasNewer($connection,$old),
+        'older_usable'=>achbotPayUxUnclaimedDraftUsable($connection,$old),
+        'current_usable'=>achbotPayUxUnclaimedDraftUsable($connection,$pay),
+        'abandoned'=>achbotAudienceMatches($connection,$uid,['kind'=>'abandoned_buy'],$clock),
+        'recent'=>achbotAudienceMatches($connection,$uid,['kind'=>'abandoned_buy','days'=>30],$clock),
+        'incoming'=>achbotIncomingPaymentSummary($connection,$uid,1,$clock),
+        'sales'=>achbotServiceSalesSummary($connection,['month'=>$clock-30*86400],$clock),
+        'topups'=>achbotCustomerHistoryCount($connection,$uid,'topup',0,'recent',false,$clock),
+        'buy'=>achbotCustomerHistoryCount($connection,$uid,'buy',0,'recent',false,$clock),
+    ]];break;
+case 'ad_retention_slice':
+    require_once $root.'/src/Broadcast/Retention.php';
+    $connection->begin_transaction();
+    try {
+        $result=achbotAdRetentionSliceLocked($connection,(int)$spec['broadcast'],(int)$spec['cutoff'],0,1000);
+        $connection->commit();
+    } catch (Throwable $e) {$connection->rollback();throw $e;}
+    $events[]=['retention',$result];break;
 case 'ad_cleanup':
     require_once $root.'/src/Broadcast/HistoryCleanup.php';
     $p=achbotBroadcastCleanupPreview($connection,9001,9001,2,'j'.$spec['broadcast']);
@@ -967,6 +1010,52 @@ def main():
 
 
 
+        # #281: actual terminal cancelled successor is a compact
+        # in-place fact, not a removed invoice. Preserve the precise
+        # stale-selector, audience and reporting contract under real routes.
+        uid=2016
+        sql(f"INSERT INTO users(userid,name,username,refcode,wallet,date,is_agent,first_start) VALUES ({uid},'Fixture','fixture','0',1000000,'1700000000',0,'sent')")
+        _,older,oldhash,_=draft(uid)
+        _,compact,h,_=draft(uid)
+        mid=int(sql(f"SELECT message_id FROM payment_message_refs WHERE pay_row_id={compact} AND purpose='selector' AND retired_reason IS NULL"))
+        assert run('cancel_draft_fixture',actor=uid,pay=compact,hash=h)['events'][0]==['cancel',True]
+        now=int(time.time())
+        # Fixture-only historical clock and large redundant description.
+        sql(f"UPDATE pays SET request_date={now-10*86400},updated_at=FROM_UNIXTIME({now-8*86400}),description=REPEAT('x',4000) WHERE id={compact}")
+        cutoff=now-7*86400
+        def compact_call(op='draft_retention_compact',pay=compact,**kw):
+            return run(op,actor=uid,pay=pay,cutoff=cutoff,**kw)['events'][0][1]
+        original=run('draft_retention_facts',actor=uid,pay=compact,older=older,clock=now)['events'][0][1]
+        assert original['newer'] and not original['older_usable'] and original['abandoned'] and original['state']=='draft_closed',original
+        dims='id,hash_id,user_id,type,server_id,plan_id,price,request_date,state,order_id,day,volume,agent_bought,agent_count,draft_expires_at,updated_at'
+        old_dims=sql(f"SELECT {dims} FROM pays WHERE id={compact}")
+        refs=sql(f"SELECT * FROM payment_message_refs WHERE pay_row_id={compact} ORDER BY id")
+        old_payload=sql(f"SELECT description,provider_snapshot,addon_scope_snapshot,checkout_draft_context FROM pays WHERE id={compact}")
+        preview=compact_call('draft_retention_preview')
+        assert preview['eligible'] and preview['payload_bytes']>4000,preview
+        assert not compact_call('draft_retention_preview',pay=older)['eligible']
+        assert not compact_call('draft_retention_preview',pay=drafts[2012][0])['eligible']
+        assert not compact_call('draft_retention_preview',pay=drafts[2013][0])['eligible']
+        assert not compact_call('draft_retention_preview',pay=drafts[2015][0])['eligible']
+        r=compact_call(rollback=True)
+        assert r['compacted'] and r['payload_bytes']==preview['payload_bytes'],r
+        assert sql(f"SELECT description,provider_snapshot,addon_scope_snapshot,checkout_draft_context FROM pays WHERE id={compact}")==old_payload
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            parallel_results=[f.result() for f in [pool.submit(compact_call),pool.submit(compact_call)]]
+        assert sum(r.get('compacted',False) for r in parallel_results)==1,parallel_results
+        assert sql(f"SELECT {dims} FROM pays WHERE id={compact}")==old_dims
+        assert sql(f"SELECT * FROM payment_message_refs WHERE pay_row_id={compact} ORDER BY id")==refs
+        assert sql(f"SELECT checkout_draft_context FROM pays WHERE id={compact}")=='{"version":1,"retention":"closed_draft"}'
+        assert compact_call('draft_retention_preview')=={'eligible':False,'payload_bytes':0}
+        assert compact_call()=={'compacted':False,'payload_bytes':0}
+        assert run('draft_retention_facts',actor=uid,pay=compact,older=older,clock=now)['events'][0][1]==original
+        for callback in ['dc_'+h,'pm_b_'+h]:
+            repeat=run('manual_checkout',actor=uid,callback=callback,message_id=mid)
+            assert [e[0] for e in repeat['events']]==['alert'],repeat
+        assert sql(f"SELECT COUNT(*) FROM payment_attempts WHERE pay_row_id IN ({older},{compact})")=='0'
+        assert sql(f"SELECT COUNT(*) FROM wallet_entries WHERE userid={uid}")=='0'
+        cases.append('draft_retention_preserves_terminal_successor_statistics_projection_and_atomic_replay')
+
         # Expanded #252: both rules use original purchased units. A coupon
         # replacement/removal cannot retain the preceding coupon's grant.
         sql("UPDATE discounts SET is_active=0 WHERE rule_mode='campaign'")
@@ -1102,6 +1191,12 @@ def main():
         assert sql(f"SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id={job}")=='0'
         assert sql(f"SELECT COUNT(*) FROM bc_messages WHERE broadcast_id={job}")=='0'
         assert report()['unique_entry']==1 and report()['conversion']['admitted']==1
+        # Even after both synthetic retention windows, an attributed
+        # original must remain for real late settlement and refunds below.
+        prior=report()
+        r=run('ad_retention_slice',broadcast=job,cutoff=clock+3600+30*86400)['events'][0][1]
+        assert r['scanned']==1 and r['removed']==0 and r['reason'] is None,r
+        assert report()==prior
         # Keep the actual 60-second attribution window and original admitted
         # operation intact. Exercise independent admin routes while it elapses,
         # then settle the original receipt after the real deadline.

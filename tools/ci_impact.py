@@ -117,6 +117,8 @@ GROUPS = (
      "broadcast_delivery broadcast_history_cleanup broadcast_automation current_promotion_commerce"),
     ("src/Broadcast/Attribution.php src/Broadcast/AdvertisingReports.php src/Finance/ServiceConversionFacts.php",
      "current_promotion_commerce current_sales_discount current_customer_routes wallet_first_service_execution"),
+    ("src/Finance/DraftRetention.php",
+     "current_promotion_commerce payment_ux current_audience_promotions"),
     ("src/Jobs/Checkpoint.php",
      "broadcast_delivery"),
     ("settings/cronRunner.php",

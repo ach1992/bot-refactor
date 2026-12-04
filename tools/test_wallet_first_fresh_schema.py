@@ -172,9 +172,9 @@ def main():
         new=set(sql('fresh_single','SHOW TABLES').splitlines())
         expected={'broadcast_automations','broadcast_automation_members','broadcast_ad_entries','broadcast_ad_attributions','promotion_admin_drafts', 'customer_segments', 'broadcast_recipients', 'broadcast_history_cleanup', 'add_link', 'bc_jobs', 'bc_messages', 'chats', 'chats_info', 'discounts', 'discount_redemptions', 'discount_allowance_adjustments', 'gift_list', 'increase_day', 'increase_order', 'increase_plan', 'needed_sofwares', 'orders_list', 'payment_attempts', 'payment_delivery_attempts', 'payment_delivery_intents', 'payment_delivery_parts', 'payment_followup_attempts', 'payment_followup_intents', 'payment_message_refs', 'payment_transactions', 'pays', 'referral_awards', 'send_list', 'server_categories', 'server_config', 'server_info', 'server_plans', 'service_effects', 'service_mutations', 'service_operations', 'service_plan_changes', 'setting', 'users', 'wallet_adjustments', 'wallet_entries'}
         assert new==expected and not (new & RETIRED),(new-expected,expected-new)
-        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()")=='604'
+        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()")=='606'
         assert sql('fresh_single',"SELECT COUNT(*) FROM (SELECT TABLE_NAME,INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() GROUP BY TABLE_NAME,INDEX_NAME) AS indexes")=='176'
-        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_TYPE='CHECK'")=='52'
+        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_TYPE='CHECK'")=='53'
         assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE()")=='38'
         checks.append('current_schema_structure_counts')
         checks.append('exact_current_table_set')
@@ -272,6 +272,8 @@ def main():
             "SELECT id,command_kind,command_ref,user_row_id,userid,quote_sha256,stage FROM service_operations ORDER BY id")]
         before=old_rows()
         for stmt in promotion_statements():sql(upgrade,stmt)
+        from lifecycle_281_schema_plan import statements as lifecycle_statements
+        for stmt in lifecycle_statements():sql(upgrade,stmt)
         assert old_rows()==before
         assert sql(upgrade,"SELECT COUNT(*) FROM discount_redemptions WHERE id>0 AND wallet_pay_id IS NULL AND gift_message_id IS NULL AND wallet_owner_row_id IS NULL AND wallet_facts IS NULL AND wallet_entry_id IS NULL")=='4'
         assert sql(upgrade,"SELECT COUNT(DISTINCT id) FROM discount_redemptions")=='4'
@@ -317,6 +319,7 @@ def main():
         sql(qa,"INSERT INTO bc_messages(broadcast_id,userid,message_id,pinned) VALUES (91,1002,887,1); INSERT INTO bc_jobs(id,broadcast_id,action,state,new_html) VALUES (91,91,'edit',1,'original edit')")
 
         for stmt in promotion_statements(from_qa_broadcast=True):sql(qa,stmt)
+        for stmt in lifecycle_statements():sql(qa,stmt)
         assert sql(qa,projection)==original
         assert sql(qa,"SELECT CONCAT(userid,':',message_id,':',pinned,':',reply_markup IS NULL) FROM bc_messages WHERE broadcast_id=91")=='1002:887:1:1'
         assert sql(qa,"SELECT CONCAT(new_html,':',replacement_markup IS NULL,':',unknown_markup_cnt) FROM bc_jobs WHERE id=91")=='original edit:1:0'
@@ -332,6 +335,23 @@ def main():
             except RuntimeError as error:assert 'CONSTRAINT' in str(error),error
             else:raise AssertionError('invalid fidelity accepted')
         checks.append('broadcast_fidelity_populated_qa_upgrade_preserves_original_evidence')
+        # The current stable transition itself must preserve every original
+        # ad row and foreign-key association, with zero historical counters.
+        lifecycle='lifecycle_stable_upgrade'
+        stable_134=subprocess.check_output(['git','show','3257ed5bc6341d5d7cf7083bb5a84917c7c08245:database/current-schema.sql'],cwd=ROOT,text=True)
+        sql(None,'CREATE DATABASE '+lifecycle+' CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
+        sql(lifecycle,stable_134)
+        sql(lifecycle,"INSERT INTO send_list(id,type,state,title,text,delivery_purpose,tracking_seconds,attribution_seconds) VALUES (1,'text',3,'Original','Original','marketing',60,60)")
+        sql(lifecycle,"INSERT INTO broadcast_ad_entries(broadcast_id,user_row_id,userid,token_sha256,ack_at,track_until,last_touch_at,last_message_id,touch_until) VALUES (1,1,1001,REPEAT('a',64),1000,1060,1001,1,1061)")
+        original_ad=sql(lifecycle,'SELECT * FROM broadcast_ad_entries')
+        original_send=sql(lifecycle,'SELECT id,type,state,title,text,tracking_seconds,attribution_seconds FROM send_list')
+        for stmt in lifecycle_statements():sql(lifecycle,stmt)
+        assert sql(lifecycle,'SELECT * FROM broadcast_ad_entries')==original_ad
+        assert sql(lifecycle,'SELECT id,type,state,title,text,tracking_seconds,attribution_seconds FROM send_list')==original_send
+        assert sql(lifecycle,'SELECT CONCAT(ad_compacted_ack,":",ad_compacted_touched) FROM send_list')=='0:0'
+        assert table_definitions(lifecycle)==table_definitions('fresh_single')
+        checks.append('lifecycle_stable_additive_migration_preserves_original_ad_evidence')
+
 
         for name,drop,restore in (
             ('discount_adjustment_unique','ALTER TABLE discount_allowance_adjustments DROP INDEX uq_discount_allowance_source','ALTER TABLE discount_allowance_adjustments ADD UNIQUE INDEX uq_discount_allowance_source(source_ref)'),

@@ -100,6 +100,18 @@ function achbotAdTouchUpdate(mysqli $db,int $actor,$update,int $now): void {
     try {achbotAdTouch($db,$actor,$parts[1],$m->message_id,$m->date,$now);}
     catch (Throwable $e) {error_log('achbot_ad_touch_deferred actor='.$actor.' class='.get_class($e));}
 }
+/** Exact per-dispatch ACK and distinct-touch counts. Each removed entry
+ * contributes once to its original job counters; attributed and active
+ * rows remain canonical. One statement observes both representations. */
+function achbotAdEntryCounts(mysqli $db,int $id): array {
+    $r=achbotProviderRow($db,'SELECT COUNT(e.broadcast_id) AS live,s.ad_compacted_ack+COUNT(e.broadcast_id) AS n,
+        s.ad_compacted_touched+COALESCE(SUM(e.last_touch_at IS NOT NULL),0) AS touched
+        FROM send_list s LEFT JOIN broadcast_ad_entries e ON e.broadcast_id=s.id
+        WHERE s.id=? GROUP BY s.id,s.ad_compacted_ack,s.ad_compacted_touched','i',[$id]);
+    if (!$r || (int)$r['touched']>(int)$r['n']) throw new RuntimeException('ad_entry_counts_invalid');
+    return ['n'=>(int)$r['n'],'touched'=>(int)$r['touched'],'live'=>(int)$r['live']];
+}
+
 /** First commercial service admission only. The existing locked owner and
  * service command transaction serialize touches and new admissions; later
  * settlement, refunds and cleanup never update this original relation. */

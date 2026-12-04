@@ -19,8 +19,7 @@ function achbotAdReport(mysqli $db,int $id): array {
         $windows=achbotAdDispatchWindows($job);
         if ($windows===null) $result=['measurable'=>false,'outcome'=>$outcome,'windows'=>null,'conversion'=>null];
         else {
-            $entry=achbotProviderRow($db,'SELECT COUNT(*) AS n,COALESCE(SUM(last_touch_at IS NOT NULL),0) AS touched
-                FROM broadcast_ad_entries WHERE broadcast_id=?','i',[$id]);
+            $entry=achbotAdEntryCounts($db,$id);
             $tracked=(int)$entry['n'];$touched=(int)$entry['touched'];
             $complete=$tracked===$outcome['counts']['acknowledged'];
             $stats=['admitted'=>0,'unknown'=>0,'funded'=>0,'completed'=>0,'paid_operations'=>0,'zero_operations'=>0,

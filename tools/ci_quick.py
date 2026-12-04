@@ -281,7 +281,8 @@ DELETE_REQUIRED_CASES = {
 REQUIRED_CURRENT_CASES = {
     "wallet_first_ledger": ("persisted_signed_openings_immutable_and_current_credit",),
     "wallet_first_fresh_schema": ("direct_addon_business_edits_generated_scope_and_conflict_isolation",
-        "missing_discount_adjustment_input_unique_denied"),
+        "missing_discount_adjustment_input_unique_denied",
+        "lifecycle_stable_additive_migration_preserves_original_ad_evidence"),
     "current_storage_integrity": ("current_groups_and_original_sealed_identity",),
     "current_database_isolation": (
         "bot_states_cross_db_same_db","payment_keys_cross_db_same_db","panel_groups_cross_db_same_db",
@@ -496,6 +497,7 @@ REQUIRED_SCENARIOS = {
         "promotion_preview_revision_race_and_trial_only_fallback",
         "promotion_original_audience_attribution_overlap_history_limits_and_actual_report",
         "abandoned_purchase_original_terminal_nonfunding_and_shared_membership",
+        "draft_retention_preserves_terminal_successor_statistics_projection_and_atomic_replay",
         "actual_inline_broadcast_prompt_generation_reuse_and_replacement_ack",
         "actual_preview_retires_only_exact_old_controls_after_verified_new_approval",
     ),
@@ -609,6 +611,8 @@ REQUIRED_SCENARIOS = {
         "legacy_acknowledgement_kept_without_invented_denominator",
         "permission_revocation_stops_remaining_deletion_and_owner_reconfirms",
         "delete_and_progress_atomic_failure_recovery_no_financial_mutation",
+        "ad_retention_atomic_bounded_exact_cohort_with_attribution_and_existing_deep_cleanup",
+        "ad_retention_both_windows_unresolved_inconsistent_and_nonmeasurable_contracts",
     ),
     "broadcast_delivery": (
         "broadcast_edit_stale_or_replayed_generation_never_queues",
