@@ -30,7 +30,32 @@ $db->crash=$spec['crash']??false;
 mysqli_report(($spec['off']??false)?MYSQLI_REPORT_OFF:MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
 require_once $root.'/src/Storage/Maintenance.php';
 require_once $root.'/src/Broadcast/AdvertisingReports.php';
+require_once $root.'/messages/loader.php';
+$GLOBALS['admin']=9001;$GLOBALS['telegramWebhookSecret']='FixtureRetentionEvidenceKey2026';
+$GLOBALS['botState']=['rewardChannel'=>''];$GLOBALS['fixture_wire']=0;
 $actor=$spec['actor']??9001;$primary=9001;
+function sendMessage($text,$keys,$mode,$recipient) {
+    if ((int)achbotProviderRow($GLOBALS['db'],'SELECT @@in_transaction AS tx')['tx']!==0)
+        throw new RuntimeException('fixture_wire_in_transaction');
+    ++$GLOBALS['fixture_wire'];
+    $id=(int)$GLOBALS['achbotTelegramDiagnosticContext']['followup_id'];
+    if (($GLOBALS['spec']['outcome']??null)==='unknown') return (object)['ok'=>false];
+    return (object)['ok'=>true,'result'=>(object)['chat'=>(object)['id'=>(int)$recipient],'message_id'=>100000+$id]];
+}
+function fixtureWalletReport(mysqli $db,string $ref,bool $send): array {
+    require_once $GLOBALS['root'].'/src/Wallet/Ledger.php';
+    require_once $GLOBALS['root'].'/src/Finance/WalletReports.php';
+    $db->begin_transaction();
+    try {
+        $e=achbotWalletApplyLocked($db,1001,'admin_adjustment',$ref,1,100,9001);
+        achbotWalletReportStageLocked($db,$e['id'],9001);
+        $r=achbotProviderRow($db,"SELECT id FROM payment_followup_intents WHERE wallet_entry_id=? AND recipient='9001'",'i',[$e['id']]);
+        $db->commit();
+    } catch (Throwable $error) {$db->rollback();throw $error;}
+    $id=(int)$r['id'];
+    return ['id'=>$id,'entry'=>$e['id'],'state'=>$send?achbotFollowupDispatchOne($db,$id):'pending',
+        'wire'=>$GLOBALS['fixture_wire']];
+}
 function fixtureDrain(mysqli $db,int $primary,int $batch): array {
     $turns=0;$started=hrtime(true);
     while (true) {
@@ -54,6 +79,25 @@ try {
         'schedule'=>achbotStorageScheduleAutomatic($db,$primary),
         'save'=>achbotStoragePolicySave($db,$actor,$primary,$spec['expected']??null,$spec['days'],$spec['automatic'],$spec['interval']??86400),
         'report'=>achbotAdReport($db,$spec['id']),
+        'wallet_report'=>fixtureWalletReport($db,$spec['ref'],$spec['send']??true),
+        'followup_replay'=>(function() use($db,$spec,$actor): array {
+            $state=achbotFollowupDispatchOne($db,$spec['id'],$spec['explicit']??0,$spec['confirmation']??null);
+            return ['state'=>$state,'wire'=>$GLOBALS['fixture_wire']];
+        })(),
+        'followup_redrive'=>(function() use($db,$spec): array {
+            $r=achbotProviderRow($db,'SELECT * FROM payment_followup_intents WHERE id=?','i',[$spec['id']]);
+            return ['state'=>achbotFollowupDispatchOne($db,$spec['id'],9001,achbotFollowupRedriveToken($r,9001)),
+                'wire'=>$GLOBALS['fixture_wire']];
+        })(),
+        'followup_busy'=>(function() use($db,$primary,$argv,$spec): array {
+            $other=new mysqli('localhost','root','',$argv[3],0,$argv[2]);
+            $row=achbotProviderRow($other,'SELECT * FROM payment_followup_intents WHERE id=?','i',[$spec['id']]);
+            $name=achbotFollowupLeaseName($other,$row);
+            if ((int)achbotProviderRow($other,'SELECT GET_LOCK(?,0) AS acquired','s',[$name])['acquired']!==1)
+                throw new RuntimeException('fixture_followup_lease');
+            try {return achbotStorageSlice($db,$primary,1);}
+            finally {achbotProviderRow($other,'SELECT RELEASE_LOCK(?)','s',[$name]);$other->close();}
+        })(),
         'payment_busy'=>(function() use($db,$primary,$argv,$spec): array {
             $other=new mysqli('localhost','root','',$argv[3],0,$argv[2]);
             $lease=achbotOriginalDispatchLeaseBegin($other,$spec['id']);
@@ -277,6 +321,73 @@ def main():
         assert sql('SELECT COUNT(*) FROM broadcast_ad_entries WHERE broadcast_id=14')=='3'
         assert sql('SELECT COUNT(*) FROM broadcast_ad_entries WHERE broadcast_id=15')=='1'
         cases.append('malformed_advertising_evidence_blocks_only_its_own_target')
+
+        # Real Wallet ledger, outbox staging and dispatch use the existing
+        # source/attempt owner. Only old proven terminal projections qualify.
+        def report(ref,age=True,send=True,**kw):
+            result=call('wallet_report',ref=ref,send=send,**kw)
+            assert 'error' not in result,result
+            ident=result['id']
+            if age:
+                # Time-only synthetic history; the authenticated source
+                # fingerprint and all original financial facts stay exact.
+                sql(f"UPDATE payment_followup_intents SET updated_at=NOW()-INTERVAL 120 DAY,created_at=NOW()-INTERVAL 121 DAY,dispatched_at=IF(dispatched_at IS NULL,NULL,NOW()-INTERVAL 120 DAY),acknowledged_at=IF(acknowledged_at IS NULL,NULL,NOW()-INTERVAL 120 DAY) WHERE id={ident}")
+                sql(f"UPDATE payment_followup_attempts SET started_at=NOW(6)-INTERVAL 120 DAY,finished_at=IF(finished_at IS NULL,NULL,NOW(6)-INTERVAL 120 DAY) WHERE intent_id={ident}")
+            return ident,result
+        old,ack=report('retention-old');assert ack['state']=='acknowledged' and ack['wire']==1,ack
+        recent,ack=report('retention-recent',age=False);assert ack['state']=='acknowledged'
+        broken,ack=report('retention-corrupt');assert ack['state']=='acknowledged'
+        sql(f"UPDATE payment_followup_intents SET sealed_payload='corrupt',updated_at=updated_at WHERE id={broken}")
+        mismatch,ack=report('retention-bad-ack');assert ack['state']=='acknowledged'
+        sql(f"UPDATE payment_followup_attempts SET ack_chat_id=9002 WHERE intent_id={mismatch}")
+        uncertain,ack=report('retention-unknown',outcome='unknown');assert ack['state']=='unknown',ack
+        pending,ack=report('retention-pending',send=False);assert ack['state']=='pending'
+        recovered,ack=report('retention-prior-unknown',age=False,outcome='unknown');assert ack['state']=='unknown'
+        assert call('followup_redrive',id=recovered)=={'state':'acknowledged','wire':1}
+        sql(f"UPDATE payment_followup_intents SET updated_at=NOW()-INTERVAL 120 DAY,created_at=NOW()-INTERVAL 121 DAY,dispatched_at=NOW()-INTERVAL 120 DAY,acknowledged_at=NOW()-INTERVAL 120 DAY WHERE id={recovered}")
+        sql(f"UPDATE payment_followup_attempts SET started_at=NOW(6)-INTERVAL 120 DAY,finished_at=NOW(6)-INTERVAL 120 DAY WHERE intent_id={recovered}")
+        def originals():
+            return {t:checksum(t) for t in ['users','wallet_entries','pays','service_operations','payment_delivery_intents','payment_followup_attempts']}
+        def followup(ident):
+            return sql(f"SELECT * FROM payment_followup_intents WHERE id={ident}")
+        protected=[recent,broken,mismatch,uncertain,pending,recovered]
+        prior=originals();saved={i:followup(i) for i in [old,*protected]}
+        r=begin('delivery',actor=9002)
+        assert call('followup_busy',id=old)['status']=='deferred'
+        assert int(status(r)['cursor_id'])==0 and originals()==prior
+        time.sleep(1.1);drain(batch=1);r=status(r)
+        assert r['state']=='ready' and int(r['preview_eligible'])==1 and int(r['preview_blocked'])==3,r
+        assert originals()==prior and all(followup(i)==v for i,v in saved.items())
+        # A later backdated intent is beyond this approved request horizon.
+        newer,ack=report('retention-newer');assert ack['state']=='acknowledged'
+        prior=originals();saved[newer]=followup(newer)
+        r=confirm(r)
+        killed=subprocess.run(['php',str(driver),str(ROOT),str(w/'mysql.sock'),DB,
+            json.dumps(dict(op='slice',batch=1,crash=True))],env=env,capture_output=True,text=True,timeout=30)
+        assert killed.returncode==76,(killed.returncode,killed.stdout,killed.stderr)
+        assert status(r)==r and followup(old)==saved[old] and originals()==prior
+        drain(batch=1);r=status(r)
+        assert r['state']=='done' and int(r['processed_count'])==1 and int(r['blocked_targets'])==3,r
+        assert int(r['payload_bytes'])==int(r['preview_payload_bytes'])>0
+        compacted=followup(old)
+        assert 'achfr1:' in compacted and originals()==prior
+        assert all(followup(i)==saved[i] for i in [*protected,newer])
+        assert call('followup_replay',id=old)=={'state':'acknowledged','wire':0}
+        assert call('followup_replay',id=old,explicit=9001,confirmation='stale')=={'state':'stale','wire':0}
+        assert call('followup_replay',id=uncertain)=={'state':'unknown','wire':0}
+        # Auto remains off for delivery until explicit opt-in; re-use
+        # the existing policy and independent category journal.
+        policy=call('defaults')
+        assert not policy['automatic']['delivery']
+        saved_policy=call('save',expected=policy['revision'],days=policy['days'],
+            automatic=dict(defaults['automatic'],delivery=True))
+        assert saved_policy['status']=='saved'
+        auto_request=call('schedule')['request'];assert auto_request['category']=='delivery'
+        drain(batch=1);auto_request=status(auto_request)
+        assert auto_request['state']=='done' and int(auto_request['processed_count'])==1,auto_request
+        assert followup(old)==compacted and 'achfr1:' in followup(newer)
+        assert originals()==prior and all(followup(i)==saved[i] for i in protected)
+        cases.append('terminal_wallet_report_retention_keeps_original_ledger_ack_and_unknown')
 
         isolation=call('isolation',other=OTHER)
         assert isolation['same']['status']=='busy' and isolation['other']['status']=='previewing',isolation

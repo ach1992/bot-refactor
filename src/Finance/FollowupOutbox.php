@@ -376,10 +376,13 @@ function achbotFollowupRevisionRowsLocked(mysqli $db,array $r): array {
         AND kind='send' AND role IN ('service_admin','report_actor','service_channel')
         AND stage IN ('service_funded','service_completed','service_delivered','service_resolution')
         ORDER BY id FOR UPDATE",'is',[(int)$r['service_operation_id'],$r['recipient']]);
+    require_once __DIR__.'/FollowupRetention.php';
     $rows=[];
     foreach ($s->get_result()->fetch_all(MYSQLI_ASSOC) as $row) {
         $rank=achbotFollowupRevisionRank($row);
-        if (isset($rows[$rank]) || !achbotFollowupDecodePacket(null,$row,$row['pay_fingerprint']))
+        $valid=achbotFollowupRetentionMarker($row)?achbotFollowupRetainedValidLocked($db,$row):
+            achbotFollowupDecodePacket(null,$row,$row['pay_fingerprint'])!==null;
+        if (isset($rows[$rank]) || !$valid)
             throw new RuntimeException('followup_revision_identity_invalid');
         $rows[$rank]=$row;
     }
@@ -532,6 +535,15 @@ function achbotFollowupDispatchOne(mysqli $db,int $id,int $actor=0,?string $conf
             throw new RuntimeException('followup_owner_changed');
         if ($r['intent_key']!==$owner['intent_key'] || $r['recipient']!==$owner['recipient'] ||
             $r['kind']!==$owner['kind']) throw new RuntimeException('followup_owner_changed');
+        require_once __DIR__.'/FollowupRetention.php';
+        if (achbotFollowupRetentionMarker($r)) {
+            if (!achbotFollowupRetainedValidLocked($db,$r))
+                throw new RuntimeException('followup_retained_identity_invalid');
+            // The compact representation is evidence only, never a packet
+            // that can be claimed, reconstituted or sent to Telegram.
+            $state=$actor===0?$r['state']:'stale';
+            $db->rollback();$opened=false;return $state;
+        }
         $revisions=[];
         if ($r['state']==='pending' || ($actor>0 && in_array($r['state'],['unknown','rejected'],true))) {
             $revisions=achbotFollowupRevisionRowsLocked($db,$r);

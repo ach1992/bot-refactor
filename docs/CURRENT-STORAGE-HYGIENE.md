@@ -137,7 +137,7 @@ Owner authorization; this development does not migrate live databases.
 ## Domain retention representations (#281)
 
 Development checkpoint: the shared request coordinator and its existing
-Cron lane are implemented for the two proven domain handlers below. The
+Cron lane are implemented for the three proven domain paths below. The
 Bot Settings operator interface and the remaining domain handlers are not
 yet connected. No authorization to migrate or activate any installed
 instance is implied.
@@ -175,6 +175,28 @@ Issued invoices, settled payments, unresolved evidence, and unknown draft
 families do not enter this path. No expiration, settlement or recovery
 deadline changes.
 
+Terminal report delivery: `src/Finance/FollowupRetention.php` compacts only
+old acknowledged Wallet-movement reports and acknowledged or provably
+superseded logical service-report revisions from finalized operations.
+The original financial and service source validates the sealed packet and
+the complete attempt journal before compaction. A pending/rejected/unknown
+intent, any historical UNKNOWN attempt, incomplete identity, changed
+recipient authorization, unresolved service, or contradictory evidence
+does not qualify. Receipt, operational-event, agency and original
+credential-bearing delivery packets remain intact. Original row IDs,
+routing, stage, timestamps, source fingerprint, payload SHA256 and every
+attempt/ACK row remain unchanged. Replace only `sealed_payload` with a
+71-byte `achfr1:` proof authenticated by the existing evidence key, bound to
+the original identity, terminal projection and digest of every ordered
+attempt. This is not an encrypted message or a recoverable copy of the
+discarded report body. The original packet decoder cannot read it. The
+terminal and logical-revision readers explicitly verify the new proof;
+later report revisions retain the original exact wire/ACK identity and
+retry timing, and never send a compacted packet. Source rows and progress
+commit under the original recipient/intent advisory lease and original
+financial locks. Age refers to the original terminal timestamps, not the
+time of compaction. No schema change is required for this representation.
+
 ### Shared maintenance requests and policy
 
 `storage_maintenance` is a small per-request journal, not a history archive
@@ -182,9 +204,11 @@ or a second business data source. `src/Storage/Policy.php` owns the existing
 `setting` discriminator `STORAGE_RETENTION`; absence means automatic OFF,
 with the approved 7/30/90/90-day ages. A current settings administrator can
 explicitly configure automatic categories and the interval (daily default).
-The two registered, source-owned handlers currently cover advertising and
-never-issued closed checkout. Delivery/service are agreed configuration
-categories but cannot be scheduled until their source-owned handlers exist.
+The registered handlers cover advertising, never-issued closed checkout,
+and the positively verified subset of terminal report delivery above.
+Service technical history remains configurable but not schedulable until
+its source-owned handler exists. The delivery handler does not claim
+coverage of all notification or service-delivery records.
 These are storage ages only, not any invoice/receipt/settlement deadline.
 
 `src/Storage/Maintenance.php` uses an instance-local advisory lease, a
@@ -192,7 +216,7 @@ small transaction per slice, the original domain locks, and current
 authorization. Manual preview pins category, age cutoff and maximum
 original target ID. It walks the same source eligibility using keyset
 pages and records estimated eligible/excluded counts, blocked targets,
-and exact removable draft payload bytes where measurable. The estimate
+and exact removable draft/report payload bytes where measurable. The estimate
 does not reserve a live row or promise physical bytes. Confirmation binds
 the actor, request token and current control revision; the worker rechecks
 actual eligibility within that same fixed cutoff and target-ID horizon.
@@ -215,7 +239,9 @@ the existing (state, updated_at) index and its primary-key suffix, with
 the original closure time and ID as cursor. Already compacted drafts are
 not reprocessed. Before a payment mutation, obtain the original payment
 session lease outside the transaction; re-use its existing indexed owner
-lock and evidence predicates. Domain mutations and counters/cursor commit
+lock and evidence predicates. Report delivery uses original intent-ID
+keyset traversal, omits already compacted packets, and obtains the original
+followup lease for both preview and cleanup. Domain mutations and counters/cursor commit
 together. Lost process/connection rolls back the incomplete transaction.
 Busy payments and transient database contention defer the request; other
 unexpected failures pause it for explicit resume, preserving the committed
@@ -240,13 +266,14 @@ The additive v0.13.4 transition is emitted offline by
 rehearsals apply the prior promotion transition and then the retention
 transition, not the prior transition again on v0.13.4. Deployment requires
 inspection, restorable backup, and separate authorization. After actual
-compaction, older code that only counts live ad entries cannot correctly
-interpret the new representation: rollback must preserve the complete
+compaction, older code that only counts live ad entries or expects every
+followup to contain its original encrypted body cannot correctly
+interpret the new representations: rollback must preserve the complete
 database/runtime pairing (restore verified pre-cleanup evidence or fix
 forward), not simply downgrade the PHP files.
 
 Disposable MariaDB verification: 138 fresh/migration checks (46 tables),
-11 broadcast history scenarios, seven shared maintenance scenarios,
+11 broadcast history scenarios, eight shared maintenance scenarios,
 102 Cron checks and five payment-lock checks. The maintenance scenarios
 exercise preview-only invariants, pinned scope, both control and current
 role checks, fair request rotation, original payment lease deferral,
@@ -277,8 +304,26 @@ a hardware-independent speed gate. The benchmark's query-plan sample
 uses a representative bounded ID range, separate from the actual full
 request horizon. See #281 for evidence locators and limitations.
 
-Remaining: prove issued-payment, service, Native, delivery and notification
-dependencies field by field. Original command fingerprints, replay, ACK,
+Terminal-report verification: 28 service-report scenarios (strict/off),
+176 outbox checks, 8 shared-coordinator scenarios and 102 Cron checks.
+These include actual revision selection after predecessor compaction,
+changed proof and changed ACK rejection, modification of an earlier
+rejected attempt, inherited rate limits, original refund/report facts,
+and crash rollback at the coordinator checkpoint. A synthetic Wallet
+outbox benchmark with 1,000 intents (700 old acknowledged, 100 recent
+acknowledged, 100 pending, 100 unknown) reduced total sealed payload bytes
+from 1,134,572 to 390,080, preserving all original intent dimensions,
+protected packets, ledger and attempt checksums. Whole-fixture gzip dump
+1,034,994 -> 465,773 bytes; all 46 restored table checksums matched and
+700 compacted replays verified with zero transport calls. Preview took
+1.787 s, cleanup 1.883 s (702 turns each), and a repeated preview 0.003 s.
+Logical compaction did not change the 11,534,336-byte physical table file;
+a separate disposable-only rebuild reduced it to 3,145,728 bytes.
+These are fixture measurements, not production capacity estimates or
+a claim of full notification retention.
+
+Remaining: prove issued-payment, service, Native, original credential
+delivery and other notification dependencies field by field. Original command fingerprints, replay, ACK,
 recovery and current entitlement must not be invalidated by age. Finish
 the approved settings UI,
 remaining domain handlers, whole-system acceptance including backup/restore

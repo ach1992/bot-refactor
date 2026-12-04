@@ -4,6 +4,7 @@ if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(40
 require_once __DIR__.'/Policy.php';
 require_once __DIR__.'/../Broadcast/Retention.php';
 require_once __DIR__.'/../Finance/DraftRetention.php';
+require_once __DIR__.'/../Finance/FollowupRetention.php';
 
 /** All SQL fragments here are internal, registered domain identifiers.
  * Public requests carry only category, token and exact control revision. */
@@ -111,6 +112,8 @@ function achbotStorageTarget(mysqli $db,array $row): ?array {
     }
     if ($row['category']==='abandoned_checkout')
         return achbotDraftRetentionNextTarget($db,(int)$row['cutoff'],$ceiling,$row['cursor_time'],$id);
+    if ($row['category']==='delivery')
+        return achbotFollowupRetentionNext($db,(int)$row['cutoff'],$ceiling,$id);
     throw new RuntimeException('storage_handler_missing');
 }
 function achbotStorageAutoAuthorized(mysqli $db,int $primary,array $row): bool {
@@ -165,8 +168,8 @@ function achbotStorageFinish(mysqli $db,array $row,string $next,?string $reason=
 /** One bounded domain turn. For payments the original session lease is
  * acquired before the SQL transaction. Role recheck, original source locks
  * and durable checkpoint share that transaction. */
-function achbotStorageApply(mysqli $db,int $primary,array $pick,?array $target,int $batch,string $paymentLease): array {
-    return achbotStorageAtomic($db,static function() use($db,$primary,$pick,$target,$batch,$paymentLease): array {
+function achbotStorageApply(mysqli $db,int $primary,array $pick,?array $target,int $batch,string $domainLease): array {
+    return achbotStorageAtomic($db,static function() use($db,$primary,$pick,$target,$batch,$domainLease): array {
         $row=achbotStorageRequest($db,$pick['token'],true);
         if (!$row || !in_array($row['state'],['previewing','queued'],true))
             return ['status'=>'idle'];
@@ -185,9 +188,9 @@ function achbotStorageApply(mysqli $db,int $primary,array $pick,?array $target,i
         $id=(int)($target['id']??0);$cursor=(int)$row['cursor_id'];$time=$row['cursor_time'];
         $entry=0;$current=0;$eligible=0;$excluded=0;$blocked=0;$bytes=0;$reason=null;
         if ($row['category']==='abandoned_checkout') {
-            if (!$preview && !in_array($paymentLease,['owned','borrowed'],true)) {
+            if (!$preview && !in_array($domainLease,['owned','borrowed'],true)) {
                 achbotStorageWrite($db,"UPDATE storage_maintenance SET next_due=?,last_served_at=UTC_TIMESTAMP(6),
-                    last_reason=? WHERE id=?",'isi',[time()+1,$paymentLease==='busy'?'payment_busy':'payment_lease_unavailable',(int)$row['id']]);
+                    last_reason=? WHERE id=?",'isi',[time()+1,$domainLease==='busy'?'payment_busy':'payment_lease_unavailable',(int)$row['id']]);
                 return ['status'=>'deferred'];
             }
             if ($preview) {
@@ -203,6 +206,15 @@ function achbotStorageApply(mysqli $db,int $primary,array $pick,?array $target,i
                 $eligible=(int)$r['compacted'];$bytes=$r['payload_bytes'];
                 $excluded=1-$eligible;$cursor=$id;$time=$target['updated_at'];
             }
+        } elseif ($row['category']==='delivery') {
+            if ($domainLease!=='followup_owned') {
+                achbotStorageWrite($db,"UPDATE storage_maintenance SET next_due=?,last_served_at=UTC_TIMESTAMP(6),
+                    last_reason=? WHERE id=?",'isi',[time()+1,'followup_busy',(int)$row['id']]);
+                return ['status'=>'deferred'];
+            }
+            $r=achbotFollowupRetentionFactLocked($db,$target,(int)$row['cutoff'],$preview);
+            $eligible=(int)$r['eligible'];$excluded=1-$eligible;$bytes=$r['payload_bytes'];
+            $reason=$r['reason'];$blocked=(int)($reason!==null);$cursor=$id;
         } elseif ($row['category']==='advertising') {
             $after=(int)$row['entry_cursor'];
             $r=$preview?achbotAdRetentionPreviewPage($db,$id,(int)$row['cutoff'],$after,$batch):
@@ -254,17 +266,27 @@ function achbotStorageSlice(mysqli $db,int $primary,int $batch=1000): array {
         $pick=achbotProviderRow($db,"SELECT * FROM storage_maintenance WHERE state IN ('previewing','queued')
             AND next_due<=? ORDER BY last_served_at,id LIMIT 1",'i',[time()]);
         if (!$pick) return ['status'=>'idle'];
-        $target=null;$lease='none';
+        $target=null;$lease='none';$followupLock=null;
         try {
             if ($pick['category']!=='abandoned_checkout' || $pick['state']!=='previewing')
                 $target=achbotStorageTarget($db,$pick);
             if ($target && $pick['category']==='abandoned_checkout' && $pick['state']==='queued')
                 $lease=achbotOriginalDispatchLeaseBegin($db,(int)$target['id']);
+            if ($target && $pick['category']==='delivery') {
+                $name=achbotFollowupLeaseName($db,$target);
+                $held=achbotProviderRow($db,'SELECT GET_LOCK(?,0) AS acquired','s',[$name]);
+                if ($held['acquired']===null) throw new RuntimeException('followup_retention_lease_unknown');
+                if ((int)$held['acquired']===1) {$followupLock=$name;$lease='followup_owned';}
+            }
             return achbotStorageApply($db,$primary,$pick,$target,$batch,$lease);
         } catch (Throwable $error) {
             return achbotStorageRecordFailure($db,$pick,$error);
         } finally {
             if ($target && $lease==='owned') achbotOriginalDispatchLeaseEnd($db,(int)$target['id'],$lease);
+            if ($followupLock!==null) {
+                $r=achbotProviderRow($db,'SELECT RELEASE_LOCK(?) AS released','s',[$followupLock]);
+                if ((int)($r['released']??0)!==1) throw new RuntimeException('followup_retention_lease_release');
+            }
         }
     },['status'=>'busy']);
 }

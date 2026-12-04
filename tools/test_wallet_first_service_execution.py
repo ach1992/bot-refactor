@@ -522,6 +522,25 @@ try {
     elseif ($x['op']==='referral') $r=achbotServiceReferralComplete($db,$x['id'],9001);
     elseif ($x['op']==='maintain_referrals') $r=achbotServiceReferralMaintainPending($db,9001,$x['limit'],10.0);
     elseif ($x['op']==='followup') $r=achbotFollowupDispatchOne($db,$x['id'],(int)($x['actor']??0),$x['confirmation']??null);
+    elseif ($x['op']==='retain_followup') {
+        require_once $argv[1].'/src/Finance/FollowupRetention.php';
+        // A synthetic future observation clock represents age without
+        // rewriting the original sealed financial/Native fixture.
+        $cutoff=time()+86400;
+        $target=achbotFollowupRetentionNext($db,$cutoff,$x['id'],$x['id']-1);
+        if (!$target) $r=['eligible'=>false,'payload_bytes'=>0,'reason'=>null];
+        else {
+            $name=achbotFollowupLeaseName($db,$target);
+            if ((int)achbotProviderRow($db,'SELECT GET_LOCK(?,0) AS acquired','s',[$name])['acquired']!==1)
+                throw new RuntimeException('fixture_retention_lease');
+            try {
+                $db->begin_transaction();
+                $r=achbotFollowupRetentionFactLocked($db,$target,$cutoff,$x['preview']??false);
+                $db->commit();
+            } catch (Throwable $error) {$db->rollback();throw $error;}
+            finally {achbotProviderRow($db,'SELECT RELEASE_LOCK(?)','s',[$name]);}
+        }
+    }
     elseif ($x['op']==='preview_followup') {
         require_once $argv[1].'/src/Finance/FollowupAttempts.php';
         $r=achbotFollowupRedriveToken(achbotProviderRow($db,'SELECT * FROM payment_followup_intents WHERE id=?','i',[$x['id']]),$x['actor']);
@@ -1020,6 +1039,21 @@ def main():
                 def complete(op):
                     step(mode,op,'applied');step(mode,op,'completed')
                     return int(sql(f"SELECT id FROM payment_delivery_intents WHERE service_operation_id={op}"))
+                def compact(rid):
+                    original=sql(f"SELECT * FROM payment_followup_intents WHERE id={rid}")
+                    digest=sql(f"SELECT payload_sha256 FROM payment_followup_intents WHERE id={rid}")
+                    size=int(sql(f"SELECT OCTET_LENGTH(sealed_payload) FROM payment_followup_intents WHERE id={rid}"))
+                    attempts=sql(f"SELECT * FROM payment_followup_attempts WHERE intent_id={rid} ORDER BY attempt_no")
+                    estimate=php(mode,'retain_followup',id=rid,preview=True)
+                    assert estimate['eligible'] and estimate['payload_bytes']==size-71,estimate
+                    assert sql(f"SELECT * FROM payment_followup_intents WHERE id={rid}")==original
+                    assert php(mode,'retain_followup',id=rid)==estimate
+                    assert sql(f"SELECT payload_sha256 FROM payment_followup_intents WHERE id={rid}")==digest
+                    marker=sql(f"SELECT sealed_payload FROM payment_followup_intents WHERE id={rid}")
+                    assert re.fullmatch(r'achfr1:[a-f0-9]{64}',marker),marker
+                    assert sql(f"SELECT * FROM payment_followup_attempts WHERE intent_id={rid} ORDER BY attempt_no")==attempts
+                    assert php(mode,'retain_followup',id=rid)['eligible'] is False
+                    return marker
                 # Ready before first send: one final packet, old rows retained
                 # as never-attempted superseded evidence.
                 op,pid=create('terminal-first');funded=stage_id(op,'service_funded')
@@ -1035,6 +1069,11 @@ def main():
                 debit=int(sql(f"SELECT debit_entry_id FROM service_operations WHERE id={op}"))
                 assert f'W{credit}' in body and f'W{debit}' in body,body
                 assert finance()==before and len(requests)==n
+                for rid in (funded,finished,delivered):
+                    compact(rid)
+                    assert php(mode,'followup',id=rid)==state(rid)
+                assert finance()==before and len(requests)==n
+                assert sql(f"SELECT COUNT(*) FROM fixture_followup WHERE intent_id IN ({funded},{finished},{delivered})")=='1'
                 cases.append(mode+'_logical_report_final_before_first_send')
                 # Progress first, then edit exactly the pinned identity. A
                 # failed edit recovers without operator or a duplicate send.
@@ -1042,6 +1081,15 @@ def main():
                 assert php(mode,'followup',id=funded)=='acknowledged';mid=ack(funded)
                 did=complete(op);finished=stage_id(op,'service_completed')
                 before=finance();n=len(requests)
+                marker=compact(funded)
+                # An altered compact proof cannot authorize a new revision.
+                sql(f"UPDATE payment_followup_intents SET sealed_payload='achfr1:{'0'*64}',updated_at=updated_at WHERE id={funded}")
+                assert php(mode,'followup',id=finished)=='unavailable' and not wire(finished)
+                sql(f"UPDATE payment_followup_intents SET sealed_payload='{marker}',updated_at=updated_at WHERE id={funded}")
+                # A changed historical ACK cannot become a new edit target.
+                sql(f"UPDATE payment_followup_attempts SET ack_message_id={mid+999} WHERE intent_id={funded}")
+                assert php(mode,'followup',id=finished)=='unavailable' and not wire(finished)
+                sql(f"UPDATE payment_followup_attempts SET ack_message_id={mid} WHERE intent_id={funded}")
                 assert php(mode,'followup',id=finished,unknown_ack=True)=='pending'
                 assert wire(finished)==[f'edit_text:9001:{mid}:unknown:0']
                 assert php(mode,'followup',id=finished)=='not_due'
@@ -1056,8 +1104,12 @@ def main():
                 assert ack(finished)==mid and state(delivered)=='pending'
                 assert php(mode,'followup',id=delivered)=='acknowledged' and ack(delivered)==mid
                 assert wire(delivered)==[f'edit_text:9001:{mid}:acknowledged:{mid}']
+                # An earlier UNKNOWN is retained even after a later ACK.
+                assert php(mode,'retain_followup',id=finished)['eligible'] is False
+                compact(delivered)
                 assert finance()==before and len(requests)==n
                 cases.append(mode+'_logical_report_exact_edit_recovers_and_keeps_same_identity')
+                cases.append(mode+'_logical_report_compact_predecessors_and_original_ack')
                 # Known missing summary -> new send to the already pinned
                 # chat. No fake ACK, never re-create receipt media.
                 op,_=create('missing');funded=stage_id(op,'service_funded')
@@ -1068,8 +1120,13 @@ def main():
                 assert php(mode,'followup',id=finished)=='acknowledged'
                 replacement=ack(finished);assert replacement!=mid
                 assert wire(finished)[1]==f'send:9001:0:acknowledged:{replacement}'
+                compact(finished)
                 assert php(mode,'deliver',id=did)=='acknowledged'
                 delivered=stage_id(op,'service_delivered')
+                # Even an earlier rejected attempt is bound to the compact proof.
+                sql(f"UPDATE payment_followup_attempts SET failure_reason='fixture_changed' WHERE intent_id={finished} AND attempt_no=1")
+                assert php(mode,'followup',id=delivered)=='unavailable' and not wire(delivered)
+                sql(f"UPDATE payment_followup_attempts SET failure_reason='followup_edit_target_missing' WHERE intent_id={finished} AND attempt_no=1")
                 assert php(mode,'followup',id=delivered)=='acknowledged' and ack(delivered)==replacement
                 cases.append(mode+'_logical_report_deleted_message_replaced_once')
                 # Unknown non-idempotent first send blocks only that logical
@@ -1101,6 +1158,9 @@ def main():
                 assert php(mode,'deliver',id=did)=='acknowledged';delivered=stage_id(op,'service_delivered')
                 assert php(mode,'followup',id=delivered)=='not_due'
                 assert state(finished)=='superseded' and sql(f"SELECT next_attempt_at FROM payment_followup_intents WHERE id={delivered}")==stamp
+                compact(funded);compact(finished)
+                assert php(mode,'followup',id=delivered)=='not_due' and not wire(delivered)
+                assert sql(f"SELECT next_attempt_at FROM payment_followup_intents WHERE id={delivered}")==stamp
                 assert not wire(delivered);due(delivered)
                 assert php(mode,'followup',id=delivered)=='acknowledged'
                 assert wire(delivered)[0].startswith('send:9001:0:acknowledged:')

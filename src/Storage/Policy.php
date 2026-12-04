@@ -35,7 +35,7 @@ function achbotStorageAtomic(mysqli $db,callable $action): array {
 function achbotStorageCategories(): array {
     // This is a registry of implemented maintenance handlers, not a limit
     // on the storage policy. New domain handlers extend it independently.
-    return ['advertising'=>'send_list','abandoned_checkout'=>'pays'];
+    return ['advertising'=>'send_list','abandoned_checkout'=>'pays','delivery'=>'payment_followup_intents'];
 }
 function achbotStorageDefaults(): array {
     return ['days'=>['abandoned_checkout'=>7,'advertising'=>30,'delivery'=>90,'service'=>90],

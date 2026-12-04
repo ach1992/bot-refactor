@@ -221,6 +221,7 @@ SERVICE_REQUIRED_CASES = {
         'discount_uncertain_then_404_keeps_consumption',
         'logical_report_final_before_first_send',
         'logical_report_exact_edit_recovers_and_keeps_same_identity',
+        'logical_report_compact_predecessors_and_original_ack',
         'logical_report_deleted_message_replaced_once',
         'logical_report_unknown_send_isolated_from_service_and_peer',
         'logical_report_rate_limit_survives_multiple_revisions',
@@ -610,6 +611,7 @@ REQUIRED_SCENARIOS = {
         "automatic_explicit_opt_in_revision_disable_and_no_duplicate_schedule",
         "same_database_lease_cross_database_independence",
         "malformed_advertising_evidence_blocks_only_its_own_target",
+        "terminal_wallet_report_retention_keeps_original_ledger_ack_and_unknown",
     ),
     "broadcast_history_cleanup": (
         "smart_compaction_snapshot_exact_scope_and_restart_safe_preserved_management",
