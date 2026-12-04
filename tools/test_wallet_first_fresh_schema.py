@@ -172,7 +172,7 @@ def main():
         new=set(sql('fresh_single','SHOW TABLES').splitlines())
         expected={'storage_maintenance','broadcast_automations','broadcast_automation_members','broadcast_ad_entries','broadcast_ad_attributions','promotion_admin_drafts', 'customer_segments', 'broadcast_recipients', 'broadcast_history_cleanup', 'add_link', 'bc_jobs', 'bc_messages', 'chats', 'chats_info', 'discounts', 'discount_redemptions', 'discount_allowance_adjustments', 'gift_list', 'increase_day', 'increase_order', 'increase_plan', 'needed_sofwares', 'orders_list', 'payment_attempts', 'payment_delivery_attempts', 'payment_delivery_intents', 'payment_delivery_parts', 'payment_followup_attempts', 'payment_followup_intents', 'payment_message_refs', 'payment_transactions', 'pays', 'referral_awards', 'send_list', 'server_categories', 'server_config', 'server_info', 'server_plans', 'service_effects', 'service_mutations', 'service_operations', 'service_plan_changes', 'setting', 'users', 'wallet_adjustments', 'wallet_entries'}
         assert new==expected and not (new & RETIRED),(new-expected,expected-new)
-        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()")=='636'
+        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()")=='637'
         assert sql('fresh_single',"SELECT COUNT(*) FROM (SELECT TABLE_NAME,INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() GROUP BY TABLE_NAME,INDEX_NAME) AS indexes")=='180'
         assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_TYPE='CHECK'")=='57'
         assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE()")=='38'
@@ -349,6 +349,7 @@ def main():
         assert sql(lifecycle,'SELECT * FROM broadcast_ad_entries')==original_ad
         assert sql(lifecycle,'SELECT id,type,state,title,text,tracking_seconds,attribution_seconds FROM send_list')==original_send
         assert sql(lifecycle,'SELECT CONCAT(ad_compacted_ack,":",ad_compacted_touched) FROM send_list')=='0:0'
+        assert sql(lifecycle,'SELECT discarded_at IS NULL FROM send_list')=='1'
         assert table_definitions(lifecycle)==table_definitions('fresh_single')
         checks.append('lifecycle_stable_additive_migration_preserves_original_ad_evidence')
 

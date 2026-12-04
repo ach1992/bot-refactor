@@ -455,6 +455,8 @@ REQUIRED_SCENARIOS = {
         "condition_episodes_consent_and_deep_cleanup_independence",
         "permanent_end_archive_and_independent_current_dispatch_stop",
         "terminal_automation_members_retention_preserves_occurrences_and_resume_fences",
+        "discarded_broadcast_draft_oracle_closure_horizon_replay_and_protected_history",
+        "terminal_schedule_after_condition_edit_utc_cutoff_and_full_preservation",
     ),
     "current_channel_exemption": (
         "owner_operator_navigation","operator_add_remove_idempotent",

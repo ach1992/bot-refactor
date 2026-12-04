@@ -6,6 +6,7 @@ require_once __DIR__.'/DomainLease.php';
 require_once __DIR__.'/../Broadcast/Retention.php';
 require_once __DIR__.'/../Broadcast/ActionRetention.php';
 require_once __DIR__.'/../Broadcast/AutomationRetention.php';
+require_once __DIR__.'/../Broadcast/DraftRetention.php';
 require_once __DIR__.'/../Finance/DraftRetention.php';
 require_once __DIR__.'/../Finance/FollowupRetention.php';
 require_once __DIR__.'/../Finance/DeliveryRetention.php';
@@ -160,7 +161,7 @@ function achbotStorageTarget(mysqli $db,array $row): ?array {
     }
     if ($source['handler']==='automation_members') {
         if ((int)$row['target_id']>0) return ['id'=>(int)$row['target_id']];
-        return achbotAutomationRetentionNext($db,(int)$row['cutoff'],$ceiling,$id);
+        return achbotAutomationRetentionNext($db,(int)$row['cutoff'],$ceiling,$id,$source['schedule']??false);
     }
     if ($source['handler']==='draft')
         return achbotDraftRetentionNextTarget($db,(int)$row['cutoff'],$ceiling,$row['cursor_time'],$id);
@@ -170,6 +171,8 @@ function achbotStorageTarget(mysqli $db,array $row): ?array {
         return achbotDeliveryRetentionNext($db,(int)$row['cutoff'],$ceiling,$id,$source['nonpaid']??false);
     if ($source['handler']==='plan_preparation')
         return achbotPlanRetentionNext($db,(int)$row['cutoff'],$ceiling,$id);
+    if ($source['handler']==='broadcast_draft')
+        return achbotBroadcastDraftRetentionNext($db,(int)$row['cutoff'],$ceiling,$id);
     if ($source['handler']==='action_history')
         return achbotActionRetentionNext($db,(int)$row['cutoff'],$ceiling,$id);
     throw new RuntimeException('storage_handler_missing');
@@ -307,14 +310,16 @@ function achbotStorageApply(mysqli $db,int $primary,array $pick,?array $target,i
             $r=achbotPlanRetentionFactLocked($db,$target,(int)$row['cutoff'],$preview);
             $eligible=(int)$r['eligible'];$excluded=1-$eligible;$bytes=$r['payload_bytes'];
             $reason=$r['reason'];$blocked=(int)($reason!==null);$cursor=$id;
-        } elseif ($source['handler']==='action_history') {
-            $r=achbotActionRetentionFactLocked($db,$target,(int)$row['cutoff'],$preview);
+        } elseif (in_array($source['handler'],['action_history','broadcast_draft'],true)) {
+            $r=$source['handler']==='broadcast_draft'?
+                achbotBroadcastDraftRetentionFactLocked($db,$id,(int)$row['cutoff'],$preview):
+                achbotActionRetentionFactLocked($db,$target,(int)$row['cutoff'],$preview);
             $eligible=(int)$r['eligible'];$excluded=1-$eligible;$bytes=$r['payload_bytes'];
             $reason=$r['reason'];$blocked=(int)($reason!==null);$cursor=$id;
         } elseif (in_array($source['handler'],['advertising','automation_members'],true)) {
             $after=(int)$row['entry_cursor'];
             $r=$source['handler']==='automation_members'?
-                achbotAutomationRetentionPageLocked($db,$id,(int)$row['cutoff'],$after,$batch,$preview):
+                achbotAutomationRetentionPageLocked($db,$id,(int)$row['cutoff'],$after,$batch,$preview,$source['schedule']??false):
                 ($preview?achbotAdRetentionPreviewPage($db,$id,(int)$row['cutoff'],$after,$batch):
                 achbotAdRetentionSliceLocked($db,$id,(int)$row['cutoff'],$after,$batch));
             $eligible=(int)$r[$preview?'eligible':'removed'];$excluded=$r['scanned']-$eligible;

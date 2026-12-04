@@ -493,7 +493,7 @@ def main():
         prior=originals();saved={i:followup(i) for i in [old,*protected]}
         r=begin('delivery',actor=9002)
         pinned=json.loads(r['source_plan'])
-        assert [p['source'] for p in pinned]==['terminal-reports-v1','paid-credit-v1','service-delivery-v1','nonpaid-delivery-v1','completed-message-edit-v1','ended-automation-members-v1']
+        assert [p['source'] for p in pinned]==['terminal-reports-v1','paid-credit-v1','service-delivery-v1','nonpaid-delivery-v1','completed-message-edit-v1','ended-automation-members-v1','discarded-broadcast-draft-v1','terminal-schedule-members-v1']
         assert pinned[0]['ceiling']==pinned[1]['ceiling']==int(r['ceiling_id']) and pinned[2]['ceiling']==pinned[3]['ceiling']==pinned[4]['ceiling']==pinned[5]['ceiling']==0
         assert call('followup_busy',id=old)['status']=='deferred'
         assert int(status(r)['cursor_id'])==0 and originals()==prior
@@ -511,7 +511,7 @@ def main():
         assert status(r)==r and followup(old)==saved[old] and originals()==prior
         drain(batch=1);r=status(r)
         assert r['state']=='done' and int(r['processed_count'])==1 and int(r['blocked_targets'])==3,r
-        assert int(r['source_index'])==5 and int(r['ceiling_id'])==0 and json.loads(r['source_plan'])==pinned
+        assert int(r['source_index'])==7 and int(r['ceiling_id'])==pinned[7]['ceiling'] and json.loads(r['source_plan'])==pinned
         assert int(r['payload_bytes'])==int(r['preview_payload_bytes'])>0
         compacted=followup(old)
         assert 'achfr1:' in compacted and originals()==prior

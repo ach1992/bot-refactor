@@ -352,7 +352,7 @@ registered source identity. Existing requests never acquire later source
 additions from the live registry. Keep the existing source contract for
 resumable requests; unsupported or inconsistent pinned plans pause with
 `source_plan_invalid` and remain cancellable rather than silently skipping
-or expanding work. The delivery category currently has six disjoint
+or expanding work. The delivery category currently has eight disjoint
 source families: terminal Wallet/service reports and paid-credit projections
 share the original followup-intent table and its retention/dispatch lease;
 paid and nonpaid terminal customer delivery share the original delivery-intent
@@ -374,6 +374,34 @@ identity. Contradictory member times remain protected. The original rule,
 template, all occurrences, frozen recipients, ACK and attribution remain intact,
 including already admitted active delivery. Paused/review/active rules retain
 their checkpoints. Member row counts are reported without guessing physical bytes.
+The separately registered terminal-schedule-members-v1 source handles
+condition membership retained through a reviewed mode change to schedule,
+then ended/archived or finished as a once-only schedule. A resumable
+schedule can later return to condition, so active/paused/review membership
+is still necessary. Use the same terminal-rule lock and paging; the
+original six-source plan cannot acquire this source retroactively.
+Terminal automation writers store UTC DATETIME, so compare the pinned
+epoch cutoff as UTC and derive the terminal epoch without session-timezone
+conversion. Do not change the session timezone globally or reinterpret
+other domains' source-owned clocks.
+The discarded-broadcast-draft-v1 source covers explicitly discarded,
+never-admitted original drafts and discarded automation edit stages.
+The original discard transaction records discarded_at in UTC; the additive
+migration leaves historical rows without a known closure timestamp NULL.
+Neither creation age nor a cancelled state proves discard age. Under the
+original parent lock, recheck the terminal marker, revision, closure time,
+absence of dispatch/ACK/attribution/cleanup/action/template references,
+and zero delivery progress; contradictory records remain protected.
+Only obsolete text/HTML, source media IDs, audience payload, button/copy
+definition and automation draft configuration/windows are cleared. The
+same ID, creation identity/hash, revision, original type/title/group/purpose,
+state and times remain; stale callbacks and duplicate creation cannot revive
+the discarded draft. Count actual removed variable-length bytes and eligible
+rows, not estimated physical allocation. Active/open drafts, admitted
+cancelled jobs and undated legacy records keep their original content.
+The existing 90-day configurable Delivery policy applies; no draft expiry
+or automation admission rule changes. Both sources are additive pinned
+families; no new UI, policy, scheduler, archive or automatic default.
 The service category uses its original plan-journal table and physical lease.
 Each uses the same request, cursor/checkpoint and accounting machinery.
 New automatic requests still require the existing explicit category opt-in;
@@ -506,9 +534,9 @@ a separate disposable-only rebuild reduced it to 3,145,728 bytes.
 These are fixture measurements, not production capacity estimates or
 a claim of full notification retention.
 
-Remaining: prove any additional discarded-draft,
-operational notification, finalized service-effect/mutation/operation and
-issued-payment technical-field reductions against their actual consumers.
+Remaining: independently resolve ambiguous historical discarded drafts and other
+terminal editor records where closure provenance is absent, operational
+notification, finalized service-effect/mutation/operation and issued-payment technical-field reductions against their actual consumers.
 The original command, financial/replay, physical incarnation, audit, ACK,
 recovery and current entitlement evidence is not disposable by age.
 Existing source-owned terminal customer delivery representations already

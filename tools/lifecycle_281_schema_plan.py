@@ -15,7 +15,7 @@ def statements() -> list[str]:
     if not ddl:
         raise ValueError("missing canonical send_list")
     clauses = []
-    for name in ("ad_compacted_ack", "ad_compacted_touched", "ck_broadcast_ad_compacted"):
+    for name in ("ad_compacted_ack", "ad_compacted_touched", "discarded_at", "ck_broadcast_ad_compacted"):
         match = re.search(r"^  ((?:CONSTRAINT )?`" + name + r"` [^\n]+?)(?:,)?$", ddl[0], re.M)
         if not match:
             raise ValueError("missing canonical addition: " + name)

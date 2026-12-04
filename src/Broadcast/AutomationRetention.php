@@ -5,25 +5,30 @@ require_once __DIR__.'/Storage.php';
 
 /** Episode checkpoints have no consumer after the original rule permanently
  * ends. Occurrence identity, frozen recipients, ACK and attribution survive. */
-function achbotAutomationRetentionNext(mysqli $db,int $cutoff,int $ceiling,int $after): ?array {
+function achbotAutomationRetentionTerminalSql(bool $schedule): string {
+    // Mode may change while resumable; the original checkpoints survive.
+    return $schedule?"mode='schedule' AND (state IN ('ended','archived') OR (state='finished' AND period_seconds=0))":
+        "mode='condition' AND state IN ('ended','archived')";
+}
+function achbotAutomationRetentionNext(mysqli $db,int $cutoff,int $ceiling,int $after,bool $schedule=false): ?array {
     if ($cutoff<=0) return null;
     return achbotProviderRow($db,"SELECT a.id FROM broadcast_automations a
-        WHERE a.id>? AND a.id<=? AND a.mode='condition' AND a.state IN ('ended','archived')
-        AND a.next_due IS NULL AND a.updated_at<=FROM_UNIXTIME(?)
+        WHERE a.id>? AND a.id<=? AND (".achbotAutomationRetentionTerminalSql($schedule).")
+        AND a.next_due IS NULL AND a.updated_at<=?
         AND EXISTS (SELECT 1 FROM broadcast_automation_members m WHERE m.automation_id=a.id)
-        ORDER BY a.id LIMIT 1",'iii',[$after,$ceiling,$cutoff]);
+        ORDER BY a.id LIMIT 1",'iis',[$after,$ceiling,gmdate('Y-m-d H:i:s',$cutoff)]);
 }
-function achbotAutomationRetentionPageLocked(mysqli $db,int $id,int $cutoff,int $after,int $batch,bool $preview): array {
+function achbotAutomationRetentionPageLocked(mysqli $db,int $id,int $cutoff,int $after,int $batch,bool $preview,bool $schedule=false): array {
     if ($id<=0 || $cutoff<=0 || $after<0 || $batch<=0 ||
         (int)achbotProviderRow($db,'SELECT @@in_transaction AS n')['n']!==1)
         throw new LogicException('automation_retention_transaction');
     $r=['reason'=>null,'cursor'=>$after,'scanned'=>0,'eligible'=>0,'removed'=>0,'done'=>true];
     // Same rule-first lock as admission and lifecycle control. No terminal
-    // condition rule can admit another occurrence or update its membership.
-    $rule=achbotProviderRow($db,"SELECT template_job_id,UNIX_TIMESTAMP(updated_at) AS terminal_time
-        FROM broadcast_automations WHERE id=? AND mode='condition' AND state IN ('ended','archived')
-        AND next_due IS NULL AND updated_at<=FROM_UNIXTIME(?) FOR UPDATE",'ii',[$id,$cutoff]);
-    if (!$rule || !achbotProviderRow($db,"SELECT id FROM send_list WHERE id=? AND state=5
+    // rule can admit another occurrence or update its membership.
+    $rule=achbotProviderRow($db,"SELECT template_job_id,TIMESTAMPDIFF(SECOND,'1970-01-01 00:00:00',updated_at) AS terminal_time
+        FROM broadcast_automations WHERE id=? AND (".achbotAutomationRetentionTerminalSql($schedule).")
+        AND next_due IS NULL AND updated_at<=? FOR UPDATE",'is',[$id,gmdate('Y-m-d H:i:s',$cutoff)]);
+    if (!$rule || (int)$rule['terminal_time']<=0 || !achbotProviderRow($db,"SELECT id FROM send_list WHERE id=? AND state=5
         AND delivery_purpose='marketing' FOR UPDATE",'i',[(int)$rule['template_job_id']]) ||
         achbotProviderRow($db,"SELECT id FROM send_list WHERE automation_id=?
         AND (audience_frozen_at IS NULL OR confirmed_by IS NULL) LIMIT 1",'i',[$id])) {

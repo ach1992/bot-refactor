@@ -1361,8 +1361,8 @@ DELIMITER ;
                 assert not r['sends'] and r['preview']['state']=='ready' and r['done']['state']=='done',r
                 assert int(r['preview']['preview_eligible'])==3 and int(r['preview']['preview_blocked'])==1,r
                 assert int(r['done']['processed_count'])==3 and int(r['done']['blocked_targets'])==1,r
-                assert int(r['preview']['source_index'])==0 and int(r['done']['source_index'])==5
-                assert [p['source'] for p in json.loads(r['done']['source_plan'])]==['terminal-reports-v1','paid-credit-v1','service-delivery-v1','nonpaid-delivery-v1','completed-message-edit-v1','ended-automation-members-v1']
+                assert int(r['preview']['source_index'])==0 and int(r['done']['source_index'])==7
+                assert [p['source'] for p in json.loads(r['done']['source_plan'])]==['terminal-reports-v1','paid-credit-v1','service-delivery-v1','nonpaid-delivery-v1','completed-message-edit-v1','ended-automation-members-v1','discarded-broadcast-draft-v1','terminal-schedule-members-v1']
                 assert result(mode,'report',pid,report=mixed)=={'status':'acknowledged','sends':[]}
                 assert sql(f"SELECT LEFT(sealed_payload,7) FROM payment_followup_intents WHERE id={mixed}")=='achfr1:'
                 case('pinned_previous_source_roster_and_mixed_terminal_report_sources')

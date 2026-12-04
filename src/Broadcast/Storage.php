@@ -270,7 +270,7 @@ function achbotBroadcastDiscardLocked(mysqli $db,int $actor,int $primary,int $id
         throw new DomainException('broadcast_discard_denied');
     $job=achbotProviderRow($db,'SELECT * FROM send_list WHERE id=? AND state=0 FOR UPDATE','i',[$id]);
     if (!$job || !hash_equals(achbotBroadcastDiscardToken($job,$actor),$token)) return false;
-    achbotBroadcastQuery($db,'UPDATE send_list SET state=4,edit_automation_id=NULL,draft_revision=COALESCE(draft_revision,?) WHERE id=? AND state=0',
+    achbotBroadcastQuery($db,'UPDATE send_list SET state=4,edit_automation_id=NULL,discarded_at=UTC_TIMESTAMP(6),draft_revision=COALESCE(draft_revision,?) WHERE id=? AND state=0',
         [bin2hex(random_bytes(16)),$id]);
     if ($db->affected_rows!==1 || $db->warning_count!==0) throw new RuntimeException('broadcast_discard_write');
     return true;
