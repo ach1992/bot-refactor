@@ -1349,7 +1349,7 @@ def main():
                 assert protected_history()==protected
                 r=php(mode,'delivery_retention')
                 assert r['done']['state']=='done' and int(r['done']['processed_count'])==2 and int(r['done']['blocked_targets'])==(1 if mode=='strict' else 2),r
-                assert int(r['done']['source_index'])==7 and json.loads(r['done']['source_plan'])[2]['ceiling']>=max(delivery_ids),r
+                assert int(r['done']['source_index'])==8 and json.loads(r['done']['source_plan'])[2]['ceiling']>=max(delivery_ids),r
                 saved=0;markers={}
                 for did in delivery_ids:
                     fields=sql(f"SELECT sealed_payload,payload_sha256,source_digest FROM payment_delivery_intents WHERE id={did}").split('	')

@@ -353,6 +353,78 @@ ensure($ack['ack']===['chat_id'=>9001,'message_id'=>80] &&
     $edit['result']==='acknowledged' && $edit['ack']===$ack['ack'] &&
     $send['result']==='rejected' && $send['ack']===null,
     'only_exact_message_edit_or_definite_numeric_noop_is_acknowledged');
+// A source-real independent disposition oracle: original event fanout
+// differs only by recipient on three copies; channel's main packet lacks
+// private controls and must remain distinct. Age actual ACKs, not a fake
+// sealed packet. The earlier recovered UNKNOWN must remain original.
+require_once $root.'/src/Storage/Maintenance.php';
+query("UPDATE payment_followup_intents SET created_at=created_at-INTERVAL 100 DAY,
+    updated_at=updated_at-INTERVAL 100 DAY,dispatched_at=dispatched_at-INTERVAL 100 DAY,
+    acknowledged_at=acknowledged_at-INTERVAL 100 DAY WHERE operational_ref IN ('delete:101','plan:102')");
+query("UPDATE payment_followup_attempts a JOIN payment_followup_intents r ON r.id=a.intent_id
+    SET a.started_at=a.started_at-INTERVAL 100 DAY,a.finished_at=a.finished_at-INTERVAL 100 DAY
+    WHERE r.operational_ref IN ('delete:101','plan:102')");
+$originals=query("SELECT * FROM payment_followup_intents ORDER BY id")->fetch_all(MYSQLI_ASSOC);
+$want=[];$canonical=[];$bytes=0;
+foreach ($originals as $r) if ($r['operational_ref']==='delete:101') {
+    // Original staged report has owner/actor private main, distinct
+    // channel main and three equal continuation packets.
+    $group=$r['stage'].':'.($r['stage']==='operational_report'&&$r['role']==='service_channel'?'channel':'common');
+    if (!isset($canonical[$group])) $canonical[$group]=$r;
+    else {$want[(int)$r['id']]=$canonical[$group];$bytes+=strlen($r['sealed_payload'])-71;}
+}
+ensure(count($want)===3 && count($canonical)===3,'independent_original_operational_duplicate_oracle');
+$wire=count($events);
+$protected=query("CHECKSUM TABLE users,orders_list,pays,wallet_entries,service_operations,service_effects,payment_followup_attempts")->fetch_all(MYSQLI_ASSOC);
+function retainOperational() {
+    global $connection;
+    $start=achbotStorageBeginPreview($connection,9001,9001,'delivery');
+    if ($start['status']!=='previewing') throw new RuntimeException('fixture_operational_preview');
+    $token=$start['request']['token'];
+    $drain=static function() use($connection,$token) {
+        do {
+            $r=achbotStorageSlice($connection,9001,100);
+            if (!in_array($r['status'],['progress','ready','done'],true))
+                throw new RuntimeException('fixture_operational_slice:'.json_encode($r));
+        } while($r['status']==='progress');
+        return achbotStorageRequest($connection,$token);
+    };
+    $p=$drain();
+    $c=achbotStorageControl($connection,9001,9001,$token,(int)$p['control_version'],'confirm');
+    if ($c['status']!=='queued') throw new RuntimeException('fixture_operational_confirm');
+    return [$p,$drain()];
+}
+[$p,$d]=retainOperational();
+ensure((int)$p['preview_eligible']===count($want) &&
+    (int)$d['processed_count']===count($want) && (int)$d['payload_bytes']===$bytes,
+    'operational_exact_duplicate_disposition_and_bytes');
+foreach ($originals as $r) {
+    $id=(int)$r['id'];$actual=row('SELECT * FROM payment_followup_intents WHERE id='.$id);
+    if (!isset($want[$id])) {if ($r!==$actual) throw new RuntimeException('fixture_protected_operational_changed');continue;}
+    $source=$want[$id];
+    $event=null;$content=achbotFollowupDecodePacket(null,$r,$r['pay_fingerprint'],$event);
+    $retained=achbotOperationalRetainedEvidence($connection,$actual,false);
+    if ($retained!==['event'=>$event,'content'=>$content] ||
+        (int)$actual['body_source_intent_id']!==(int)$source['id'] ||
+        !str_starts_with($actual['sealed_payload'],'achfo1:') ||
+        array_diff_key($r,['sealed_payload'=>true,'body_source_intent_id'=>true])!==
+            array_diff_key($actual,['sealed_payload'=>true,'body_source_intent_id'=>true]) ||
+        achbotFollowupDispatchOne($connection,$id)!=='acknowledged')
+        throw new RuntimeException('fixture_operational_original_evidence');
+    if (achbotFollowupDecodePacket(null,$actual,$actual['pay_fingerprint'])!==null)
+        throw new RuntimeException('fixture_operational_proof_is_executable');
+}
+ensure($protected===query("CHECKSUM TABLE users,orders_list,pays,wallet_entries,service_operations,service_effects,payment_followup_attempts")->fetch_all(MYSQLI_ASSOC)
+    && count($events)===$wire,'operational_original_events_ack_and_replay_preserved');
+[$p,$d]=retainOperational();
+ensure((int)$p['preview_eligible']===0 && (int)$d['processed_count']===0,'operational_repeat_no_eligible_duplicate');
+$id=array_key_first($want);$actual=row('SELECT * FROM payment_followup_intents WHERE id='.$id);
+query("UPDATE payment_followup_intents SET sealed_payload='achfo1:".str_repeat('0',64)."',updated_at=updated_at WHERE id=".$id);
+ensure(achbotFollowupDispatchOne($connection,$id)==='unavailable' && count($events)===$wire,
+    'operational_tampered_duplicate_proof_fails_closed');
+$s=achbotProviderStatement($connection,'UPDATE payment_followup_intents SET sealed_payload=?,updated_at=updated_at WHERE id=?','si',[$actual['sealed_payload'],$id]);$s->close();
+ensure(achbotFollowupDispatchOne($connection,$id)==='acknowledged' && count($events)===$wire,
+    'operational_restored_original_proof_is_terminal');
 ensure(row('SELECT SUM(wallet) AS balance FROM users')['balance']===$baseWallet &&
     countRows('pays')===0 && countRows('wallet_entries')===0 && countRows('service_operations')===0,
     'all_report_recovery_has_no_financial_or_native_effect');

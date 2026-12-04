@@ -25,6 +25,7 @@ def statements() -> list[str]:
         return "ALTER TABLE `" + table + "` " + ", ".join(clauses) + ";"
     broadcast = add_columns("send_list", ("ad_compacted_ack", "ad_compacted_touched", "discarded_not_after", "ck_broadcast_ad_compacted"))
     actions = add_columns("bc_jobs", ("body_source_action_id", "idx_bc_body_source", "fk_bc_body_source", "ck_bc_body_source"))
+    reports = add_columns("payment_followup_intents", ("body_source_intent_id", "idx_followup_body_source", "fk_followup_body_source", "ck_followup_body_source"))
     queue = re.search(r"^CREATE TABLE `storage_maintenance` \(\n.*?^\) ENGINE=.*?;", source, re.M | re.S)
     if not queue:
         raise ValueError("missing storage maintenance journal")
@@ -35,7 +36,7 @@ def statements() -> list[str]:
                "WHERE `state`=4 AND `draft_revision` REGEXP '^[0-9a-f]{32}$' "
                "AND `audience_frozen_at` IS NULL AND `created_at`<=CURRENT_TIMESTAMP "
                "AND `discarded_not_after` IS NULL;")
-    return [broadcast, actions, queue[0], observe]
+    return [broadcast, actions, reports, queue[0], observe]
 
 if __name__ == "__main__":
     print("-- Review only; separately authorized additive transition from v0.13.4.")

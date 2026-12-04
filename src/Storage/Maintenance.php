@@ -9,6 +9,7 @@ require_once __DIR__.'/../Broadcast/AutomationRetention.php';
 require_once __DIR__.'/../Broadcast/DraftRetention.php';
 require_once __DIR__.'/../Finance/DraftRetention.php';
 require_once __DIR__.'/../Finance/FollowupRetention.php';
+require_once __DIR__.'/../Finance/OperationalRetention.php';
 require_once __DIR__.'/../Finance/DeliveryRetention.php';
 require_once __DIR__.'/../Services/PlanRetention.php';
 require_once __DIR__.'/../Subscription/ImportRetention.php';
@@ -167,7 +168,8 @@ function achbotStorageTarget(mysqli $db,array $row): ?array {
     if ($source['handler']==='draft')
         return achbotDraftRetentionNextTarget($db,(int)$row['cutoff'],$ceiling,$row['cursor_time'],$id);
     if ($source['handler']==='followup')
-        return achbotFollowupRetentionNext($db,(int)$row['cutoff'],$ceiling,$id,$source['paid_credit']);
+        return ($source['operational']??false)?achbotOperationalRetentionNext($db,(int)$row['cutoff'],$ceiling,$id):
+            achbotFollowupRetentionNext($db,(int)$row['cutoff'],$ceiling,$id,$source['paid_credit']);
     if ($source['handler']==='service_delivery')
         return achbotDeliveryRetentionNext($db,(int)$row['cutoff'],$ceiling,$id,$source['nonpaid']??false);
     if ($source['handler']==='plan_preparation')
@@ -292,7 +294,8 @@ function achbotStorageApply(mysqli $db,int $primary,array $pick,?array $target,i
                     last_reason=? WHERE id=?",'isi',[time()+1,'followup_busy',(int)$row['id']]);
                 return ['status'=>'deferred'];
             }
-            $r=achbotFollowupRetentionFactLocked($db,$target,(int)$row['cutoff'],$preview);
+            $r=($source['operational']??false)?achbotOperationalRetentionFactLocked($db,$target,(int)$row['cutoff'],$preview):
+                achbotFollowupRetentionFactLocked($db,$target,(int)$row['cutoff'],$preview);
             $eligible=(int)$r['eligible'];$excluded=1-$eligible;$bytes=$r['payload_bytes'];
             $reason=$r['reason'];$blocked=(int)($reason!==null);$cursor=$id;
         } elseif ($source['handler']==='service_delivery') {

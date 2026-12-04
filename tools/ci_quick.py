@@ -308,6 +308,15 @@ REQUIRED_CURRENT_CASES = {
         "same_actor_decline_retires_editor_independent_cleanup","decline_replay_no_second_notice_or_cleanup",
         "approval_cleanup_failure_does_not_block_result","stale_decline_retires_editor_without_false_rejection",
         "decline_preserves_unrelated_editor","stale_approval_preserves_newer_editor",
+        "agency_original_generation_survives_duplicate_compaction","agency_decision_uses_compacted_original_generation",
+    ),
+    "operational_report_outbox": (
+        "independent_original_operational_duplicate_oracle",
+        "operational_exact_duplicate_disposition_and_bytes",
+        "operational_original_events_ack_and_replay_preserved",
+        "operational_repeat_no_eligible_duplicate",
+        "operational_tampered_duplicate_proof_fails_closed",
+        "operational_restored_original_proof_is_terminal",
     ),
     "current_support": (
         "atomic_ticket_body_and_outbox_rollback",

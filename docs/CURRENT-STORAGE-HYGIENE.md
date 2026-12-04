@@ -187,8 +187,9 @@ settlement/ledger proof, recipient authorization and exact acknowledged
 attempt history. The original staff/channel/actor report for an invalidated
 request stays intact: its historical disposition can distinguish an originally
 superseded service from other invalidations that share the same current funding
-result. Original admitted receipts, rejection reports, operational-event, agency
-and original credential-bearing delivery packets remain intact. Original row IDs,
+result. Original admitted receipts, rejection reports and original credential-bearing
+delivery packets remain intact under this source. Operational and agency event
+packets are not erased by this projection rule. Original row IDs,
 routing, stage, timestamps, source fingerprint, payload SHA256 and every
 attempt/ACK row remain unchanged. Replace only `sealed_payload` with a
 71-byte `achfr1:` proof authenticated by the existing evidence key, bound to
@@ -201,6 +202,25 @@ retry timing, and never send a compacted packet. Source rows and progress
 commit under the original recipient/intent advisory lease and original
 financial locks. Age refers to the original terminal timestamps, not the
 time of compaction. No schema change is required for this representation.
+
+Operational delivery has its own pinned `operational-duplicate-v1` source.
+An acknowledged original event may be the sole surviving historical evidence
+of a deleted or changed business object. Only an old, positively acknowledged
+send with the same original event reference, stage, fingerprint, authenticated
+event and exact decoded content (including markup and media) as an earlier
+positively acknowledged original can discard its duplicate sealed body.
+Record the original source in `body_source_intent_id` (self-FK); preserve
+each target's original identity, digest, routing and full attempt/ACK history.
+The 71-byte `achfo1:` HMAC binds both original terminal journals and the
+original source ID. Never compact a referenced source or create chains.
+Any unknown or unconfirmed attempt, unresolved rejection, different body or
+malformed evidence remains protected; definitively rejected earlier attempts
+are retained and must prove the original subsequent retry admission. a uniquely retained body is not a disposable projection.
+The original wire reader cannot decode the proof into a dispatch packet.
+The replay reader verifies both histories, and the agency generation reader
+uses authenticated historical event evidence without taking a conflicting
+recipient lock. The original operational staging/dispatch rules, role checks,
+business event admission, and attempt retry rules do not change.
 
 Issued-payment dependency boundary: locally expired issued invoices are not
 never-issued drafts. Original pay description, provider/add-on snapshots and
@@ -352,7 +372,7 @@ registered source identity. Existing requests never acquire later source
 additions from the live registry. Keep the existing source contract for
 resumable requests; unsupported or inconsistent pinned plans pause with
 `source_plan_invalid` and remain cancellable rather than silently skipping
-or expanding work. The delivery category currently has eight disjoint
+or expanding work. The delivery category currently has nine disjoint
 source families: terminal Wallet/service reports and paid-credit projections
 share the original followup-intent table and its retention/dispatch lease;
 paid and nonpaid terminal customer delivery share the original delivery-intent
@@ -728,8 +748,10 @@ maintenance acceptance or a mixed-domain capacity forecast.
 ## Remaining cross-domain acceptance
 
 Remaining: verify unresolved terminal editor records where even a reliable
-closure observation cannot be established, operational notification,
-finalized service-effect/mutation/operation and issued-payment technical-field reductions against their actual consumers.
+closure observation cannot be established, and finalized service-effect/mutation/operation
+and issued-payment technical-field reductions against their actual consumers.
+Unique operational bodies and unresolved event evidence are intentionally protected;
+only positively proved exact duplicates enter the operational compaction source.
 The original command, financial/replay, physical incarnation, audit, ACK,
 recovery and current entitlement evidence is not disposable by age.
 Existing source-owned terminal customer delivery representations already

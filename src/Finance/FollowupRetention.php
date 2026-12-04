@@ -7,7 +7,8 @@ require_once __DIR__.'/FollowupAttempts.php';
  * payload_sha256, source fingerprint, routing and attempt journal exactly.
  * Only source-owned terminal readers may accept this representation. */
 function achbotFollowupRetentionMarker(array $r): bool {
-    return str_starts_with((string)$r['sealed_payload'],'achfr1:');
+    return str_starts_with((string)$r['sealed_payload'],'achfr1:') ||
+        str_starts_with((string)$r['sealed_payload'],'achfo1:');
 }
 function achbotFollowupRetentionScope(array $r): bool {
     if ($r['operational_ref']!==null) return false;
@@ -25,8 +26,8 @@ function achbotFollowupRetentionScope(array $r): bool {
         ($r['wallet_entry_id']===null && (int)$r['service_operation_id']>0 && achbotFollowupRevisionRank($r)>0);
 }
 /** Validate the terminal projection against its original last attempt. */
-function achbotFollowupRetentionLast(array $r,?array $last): bool {
-    if (!achbotFollowupRetentionScope($r) || $r['dispatch_token']!==null ||
+function achbotFollowupRetentionLast(array $r,?array $last,bool $operational=false): bool {
+    if (!($operational?achbotOperationalRetentionScope($r):achbotFollowupRetentionScope($r)) || $r['dispatch_token']!==null ||
         $r['next_attempt_at']!==null || !preg_match('/^[a-f0-9]{64}$/D',(string)$r['payload_sha256']) ||
         !preg_match('/^[a-f0-9]{64}$/D',(string)$r['pay_fingerprint']) ||
         !hash_equals((string)$r['intent_key'],achbotFollowupIntentKey($r['stage'],$r['role'],$r['kind'],
@@ -53,9 +54,9 @@ function achbotFollowupRetentionLast(array $r,?array $last): bool {
 /** One indexed, locked traversal of the original attempt journal. Bind
  * every attempt (including rejected predecessor metadata) without copying
  * any rows into the retention proof. UNKNOWN is never compactable. */
-function achbotFollowupRetentionHistoryLocked(mysqli $db,array $r,?int $cutoff=null): ?string {
+function achbotFollowupRetentionHistoryLocked(mysqli $db,array $r,?int $cutoff=null,bool $operational=false,bool $locking=true): ?string {
     $s=achbotProviderStatement($db,'SELECT a.*,finished_at>FROM_UNIXTIME(?) AS too_new
-        FROM payment_followup_attempts a WHERE intent_id=? ORDER BY attempt_no FOR UPDATE',
+        FROM payment_followup_attempts a WHERE intent_id=? ORDER BY attempt_no'.($locking?' FOR UPDATE':''),
         'ii',[$cutoff,(int)$r['id']]);
     $count=(int)$r['attempt_count'];$seen=0;$last=null;
     $hash=hash_init('sha256');
@@ -67,6 +68,25 @@ function achbotFollowupRetentionHistoryLocked(mysqli $db,array $r,?int $cutoff=n
                 ($seen<$count && $a['result']!=='rejected') ||
                 ($a['result']==='rejected' && ($a['ack_chat_id']!==null || $a['ack_message_id']!==null)))
                 return null;
+            if ($operational) {
+                // An operational send has no revision wire or edit fallback.
+                // Verify its complete original attempt chain, not just the
+                // last ACK and a digest of whatever earlier rows exist.
+                if (!preg_match('/^[a-f0-9]{32}$/D',(string)$a['dispatch_token']) ||
+                    achbotFollowupRecordedWire($a)!==achbotFollowupDefaultWire($r) ||
+                    ($a['result']==='acknowledged' && ($a['telegram_error_code']!==null ||
+                        $a['retry_after_seconds']!==null || $a['failure_reason']!==null)) ||
+                    ($a['result']==='rejected' && $a['failure_reason']===null) ||
+                    $a['started_at']<$r['created_at'] ||
+                    ($last!==null && $a['started_at']<$last['finished_at'])) return null;
+                $expected=$last===null?'pending':
+                    (achbotFollowupRetryDelay($last,['result'=>$last['result'],
+                        'code'=>$last['telegram_error_code']===null?null:(int)$last['telegram_error_code'],
+                        'retry_after'=>$last['retry_after_seconds']===null?null:(int)$last['retry_after_seconds'],
+                        'reason'=>$last['failure_reason']])===null?'rejected':'pending');
+                if ($a['claim_state']!==$expected ||
+                    ($expected==='pending'?(int)$a['actor_userid']!==0:(int)$a['actor_userid']<=0)) return null;
+            }
             $attempt=[];
             foreach (['id','intent_id','attempt_no','dispatch_token','actor_userid','claim_state','wire_action',
                 'wire_recipient','wire_message_id','result','telegram_error_code','retry_after_seconds','failure_reason',
@@ -76,7 +96,10 @@ function achbotFollowupRetentionHistoryLocked(mysqli $db,array $r,?int $cutoff=n
             $last=$a;
         }
     } finally {$s->close();}
-    if ($seen!==$count || !achbotFollowupRetentionLast($r,$last)) return null;
+    if ($seen!==$count || !achbotFollowupRetentionLast($r,$last,$operational)) return null;
+    if ($operational && ($last===null || $r['dispatched_at']>$last['started_at'] ||
+        substr($last['finished_at'],0,19)>$r['acknowledged_at'] ||
+        $r['acknowledged_at']>$r['updated_at'])) return null;
     return hash_final($hash);
 }
 
@@ -92,6 +115,10 @@ function achbotFollowupRetentionProof(array $r,string $history): string {
         JSON_THROW_ON_ERROR),achbotPaymentEvidenceKey());
 }
 function achbotFollowupRetainedValidLocked(mysqli $db,array $r): bool {
+    if (str_starts_with((string)$r['sealed_payload'],'achfo1:')) {
+        require_once __DIR__.'/OperationalRetention.php';
+        return achbotOperationalRetainedEvidence($db,$r)!==null;
+    }
     if (!preg_match('/^achfr1:[a-f0-9]{64}$/D',(string)$r['sealed_payload'])) return false;
     $history=achbotFollowupRetentionHistoryLocked($db,$r);
     return $history!==null && hash_equals($r['sealed_payload'],achbotFollowupRetentionProof($r,$history));

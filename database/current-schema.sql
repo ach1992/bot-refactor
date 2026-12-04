@@ -446,6 +446,7 @@ CREATE TABLE `payment_followup_intents` (
   `next_attempt_at` datetime(6) DEFAULT NULL,
   `wallet_entry_id` bigint(20) unsigned DEFAULT NULL,
   `operational_ref` varchar(128) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  `body_source_intent_id` bigint(20) unsigned DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_followup_pay_key` (`pay_row_id`,`intent_key`),
   UNIQUE KEY `uq_followup_service_key` (`service_operation_id`,`intent_key`),
@@ -453,10 +454,13 @@ CREATE TABLE `payment_followup_intents` (
   UNIQUE KEY `uq_followup_operational_key` (`operational_ref`,`intent_key`),
   KEY `idx_followup_pending` (`state`,`updated_at`),
   KEY `idx_followup_due` (`state`,`next_attempt_at`,`id`),
+  KEY `idx_followup_body_source` (`body_source_intent_id`),
+  CONSTRAINT `fk_followup_body_source` FOREIGN KEY (`body_source_intent_id`) REFERENCES `payment_followup_intents` (`id`),
   CONSTRAINT `fk_followup_payment` FOREIGN KEY (`pay_row_id`) REFERENCES `pays` (`id`),
   CONSTRAINT `fk_followup_service` FOREIGN KEY (`service_operation_id`) REFERENCES `service_operations` (`id`),
   CONSTRAINT `fk_followup_wallet` FOREIGN KEY (`wallet_entry_id`) REFERENCES `wallet_entries` (`id`),
-  CONSTRAINT `ck_followup_original_source` CHECK (`operational_ref` is null and (`wallet_entry_id` is null and (`pay_row_id` is not null or `service_operation_id` is not null) or `wallet_entry_id` is not null and `pay_row_id` is null and `service_operation_id` is null) or `operational_ref` is not null and `wallet_entry_id` is null and `pay_row_id` is null and `service_operation_id` is null)
+  CONSTRAINT `ck_followup_original_source` CHECK (`operational_ref` is null and (`wallet_entry_id` is null and (`pay_row_id` is not null or `service_operation_id` is not null) or `wallet_entry_id` is not null and `pay_row_id` is null and `service_operation_id` is null) or `operational_ref` is not null and `wallet_entry_id` is null and `pay_row_id` is null and `service_operation_id` is null),
+  CONSTRAINT `ck_followup_body_source` CHECK (`body_source_intent_id` IS NULL OR (`operational_ref` IS NOT NULL AND `state`='acknowledged' AND `kind`='send' AND `message_id` IS NULL))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
