@@ -316,6 +316,10 @@ case 'topup':
     $events[]=['topup',startWalletPayment($connection,$botUrl,$from_id,
         100000,(string)$userInfo['step'],(int)$update->update_id,$message_id)];
     break;
+case 'retention_status_fixture':
+    require_once $root.'/src/Finance/PaymentMessages.php';
+    [$pay,$attempt]=achbotPayUxProjectionSource($connection,(int)$spec['pay']);
+    $events[]=['status',achbotPayUxProjection($connection,$pay,$attempt,'status')];break;
 case 'retention_fixture':
     require_once $root.'/src/Storage/Maintenance.php';
     $start=achbotStorageBeginPreview($connection,9001,9001,'delivery');

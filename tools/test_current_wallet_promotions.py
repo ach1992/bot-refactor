@@ -111,10 +111,12 @@ def exercise():
         iid=customer_credit(pid);age_notice(iid)
         before=sql("CHECKSUM TABLE pays,payment_attempts,payment_transactions,wallet_entries,discount_redemptions,payment_followup_attempts,payment_message_refs")
         before_report=report(t)
+        original_status=run('retention_status_fixture',pay=pid)['events']
         p,d=retain()
         assert p['preview_eligible']==d['processed_count']==1 and sql(f"SELECT LEFT(sealed_payload,7) FROM payment_followup_intents WHERE id={iid}")=='achfr1:',d
         assert sql("CHECKSUM TABLE pays,payment_attempts,payment_transactions,wallet_entries,discount_redemptions,payment_followup_attempts,payment_message_refs")==before
-        assert report(t)==before_report and status(pid,h)==shown
+        assert report(t)==before_report,(before_report,report(t))
+        assert run('retention_status_fixture',pay=pid)['events']==original_status
         assert run('dispatch_fixture',intent=iid)['events']==[['dispatch','acknowledged']]
         cases.append('terminal promotion credit retention preserves exact report and receipt')
 

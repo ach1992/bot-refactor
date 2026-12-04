@@ -246,7 +246,8 @@ def main():
                     return None
                 assert p.returncode==0,(p.returncode,p.stderr)
                 assert all(x.startswith('[AChBot] ') for x in p.stderr.splitlines()),p.stderr
-                return json.loads(p.stdout)
+                try:return json.loads(p.stdout)
+                except json.JSONDecodeError as exc:raise AssertionError((op,p.stdout[-1800:],p.stderr[-1800:])) from exc
             def result(mode,op,**kw):
                 r=run(mode,op,**kw);assert r['ok'],r
                 return r['result']
