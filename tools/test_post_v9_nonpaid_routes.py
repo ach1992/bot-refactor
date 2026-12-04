@@ -170,6 +170,37 @@ if (($spec['route']??'trial')==='import_occupancy') {
 } elseif ($spec['route']==='attention') {
     require $root.'/src/Finance/Routes/AutomaticGatewayReview.php';
     if ($connection->errno) throw new RuntimeException('fixture_attention_sql: '.$connection->error);
+} elseif ($spec['route']==='retention') {
+    require_once $root.'/src/Storage/Maintenance.php';
+    $start=achbotStorageBeginPreview($connection,9001,9001,'delivery');
+    if ($start['status']!=='previewing') throw new RuntimeException('fixture_retention_preview');
+    $token=$start['request']['token'];
+    $drain=static function() use($connection,$token) {
+        do {
+            $r=achbotStorageSlice($connection,9001,100);
+            if (!in_array($r['status'],['progress','ready','done'],true))
+                throw new RuntimeException('fixture_retention_'.$r['status']);
+        } while ($r['status']==='progress');
+        return achbotStorageRequest($connection,$token);
+    };
+    $preview=$drain();
+    if ($spec['preview']??false) {
+        achbotStorageControl($connection,9001,9001,$token,(int)$preview['control_version'],'cancel');
+        $r=$preview;
+    } else {
+        $c=achbotStorageControl($connection,9001,9001,$token,(int)$preview['control_version'],'confirm');
+        if ($c['status']!=='queued') throw new RuntimeException('fixture_retention_confirm');
+        $r=['preview'=>$preview,'done'=>$drain()];
+    }
+    $GLOBALS['events'][]=['name'=>'RETENTION','result'=>$r];
+} elseif ($spec['route']==='delivery_replay') {
+    require_once $root.'/src/Finance/ServiceDelivery.php';
+    $actor=(int)($spec['redrive_actor']??0);
+    $GLOBALS['events'][]=['name'=>'REPLAY','status'=>achbotServiceDeliveryDispatch($connection,(int)$spec['intent'],
+        $actor,$actor>0?1:0,$actor>0?'stale':null)];
+} elseif ($spec['route']==='trial_audience') {
+    require_once $root.'/src/Customers/Audience.php';
+    $GLOBALS['events'][]=['name'=>'AUDIENCE','matches'=>achbotAudienceMatches($connection,$actor,['kind'=>'trial_received'],time())];
 } elseif ($spec['route']==='delivery_recovery') {
     require_once $root.'/src/Finance/ServiceDelivery.php';
     achbotDeliveryMaintainPending($connection);
@@ -358,6 +389,43 @@ def check():
             return int(sql(work,env,'SELECT ucount FROM server_info WHERE id=2'))
         def effects(kind):
             return sql(work,env,f"SELECT ordinal,state,reserved_count FROM service_effects WHERE source_kind='{kind}' ORDER BY ordinal")
+        retention_metrics=[]
+        def age_deliveries(ids):
+            keys=','.join(map(str,ids))
+            sql(work,env,f"UPDATE service_effects e JOIN payment_delivery_intents d ON d.effect_id=e.id SET e.verified_at=e.verified_at-INTERVAL 100 DAY,e.provider_verified_at=e.provider_verified_at-INTERVAL 100 DAY WHERE d.id IN ({keys}); "
+                f"UPDATE payment_delivery_intents SET created_at=created_at-INTERVAL 100 DAY,updated_at=updated_at-INTERVAL 100 DAY,dispatched_at=dispatched_at-INTERVAL 100 DAY,acknowledged_at=acknowledged_at-INTERVAL 100 DAY WHERE id IN ({keys}); "
+                f"UPDATE payment_delivery_attempts SET started_at=started_at-INTERVAL 100 DAY,finished_at=finished_at-INTERVAL 100 DAY WHERE intent_id IN ({keys})")
+        def protect():
+            return sql(work,env,"CHECKSUM TABLE users,service_effects,orders_list,server_info,service_operations,wallet_entries,pays,payment_delivery_parts,payment_delivery_attempts,payment_followup_intents,payment_followup_attempts")
+        def retention(**opts):
+            r=php(work,env,driver,route='retention',actor=9001,**opts)
+            assert len(r)==1 and r[0]['name']=='RETENTION',r
+            return r[0]['result']
+        def replay(ident,**opts):
+            r=php(work,env,driver,route='delivery_replay',actor=9001,intent=ident,**opts)
+            assert len(r)==1 and r[0]['name']=='REPLAY',r
+            return r[0]['status']
+        def compact(ids,mode='strict',blocked=0):
+            originals={i:sql(work,env,f"SELECT sealed_payload,payload_sha256,source_digest FROM payment_delivery_intents WHERE id={i}").split('	') for i in ids}
+            prior=protect();n=len(PEER.trace)
+            p=retention(preview=True,mysqli_mode=mode)
+            assert int(p['preview_eligible'])==len(ids) and int(p['preview_blocked'])==blocked,p
+            assert protect()==prior
+            r=retention(mysqli_mode=mode)
+            assert r['done']['state']=='done' and int(r['done']['processed_count'])==len(ids),r
+            assert int(r['done']['blocked_targets'])==blocked and int(r['done']['source_index'])==3,r
+            before=after=0;markers={}
+            for i in ids:
+                fields=sql(work,env,f"SELECT sealed_payload,payload_sha256,source_digest FROM payment_delivery_intents WHERE id={i}").split('	')
+                assert fields[0].startswith('achdr1:achpe1:') and fields[1:]==originals[i][1:],fields[1:]
+                markers[i]=fields[0];before+=len(originals[i][0]);after+=len(fields[0])
+                assert replay(i,mysqli_mode=mode)=='acknowledged'
+                assert replay(i,redrive_actor=9001,mysqli_mode=mode)=='stale'
+            assert before-after==int(p['preview_payload_bytes'])==int(r['done']['payload_bytes'])>0,r
+            assert int(retention(mysqli_mode=mode)['done']['processed_count'])==0
+            assert protect()==prior and len(PEER.trace)==n
+            retention_metrics.append(dict(mode=mode,count=len(ids),original_bytes=before,retained_bytes=after,saved_bytes=before-after))
+            return markers
         trial=php(work,env,driver,route='trial')
         assert [e['name'] for e in trial if e['name'] in ('POST','GET','DELIVER')]==['POST','GET','DELIVER'],trial
         assert sql(work,env,'SELECT freetrial FROM users WHERE userid=1001')=='used'
@@ -366,6 +434,32 @@ def check():
         cases.append('actual_trial_local_expiry_matches_verified_effect')
         assert not any(e['name']=='POST' for e in php(work,env,driver,route='trial',update_id=987651))
         cases.append('actual_trial_route_reserved_once_with_real_order_and_delivery')
+        assert php(work,env,driver,route='trial_audience')==[{'name':'AUDIENCE','matches':True}]
+        did=int(sql(work,env,"SELECT id FROM payment_delivery_intents"))
+        age_deliveries([did])
+        # A contradictory original Native incarnation must block retention
+        # without stopping the worker or permitting an inferred source.
+        effect=int(sql(work,env,f"SELECT effect_id FROM payment_delivery_intents WHERE id={did}"))
+        operation=sql(work,env,f"SELECT provider_operation_marker FROM service_effects WHERE id={effect}")
+        original=sql(work,env,f"SELECT sealed_payload FROM payment_delivery_intents WHERE id={did}")
+        sql(work,env,f"UPDATE service_effects SET provider_operation_marker='fixture-conflict' WHERE id={effect}")
+        preview=retention(preview=True)
+        assert int(preview['preview_eligible'])==0 and int(preview['preview_blocked'])==1,preview
+        assert sql(work,env,f"SELECT sealed_payload FROM payment_delivery_intents WHERE id={did}")==original
+        sql(work,env,f"UPDATE service_effects SET provider_operation_marker='{operation}' WHERE id={effect}")
+        marker=compact([did])[did]
+        assert php(work,env,driver,route='trial_audience')==[{'name':'AUDIENCE','matches':True}]
+        assert not any(e['name'] in ('POST','DELIVER','DELIVER_PART') for e in php(work,env,driver,route='trial',update_id=987653))
+        assert capacity()==9
+        # A retained proof never sends even if damaged or its old ACK changes.
+        sql(work,env,f"UPDATE payment_delivery_intents SET sealed_payload='achdr1:bad',updated_at=updated_at WHERE id={did}")
+        assert replay(did)=='deferred'
+        sql(work,env,f"UPDATE payment_delivery_intents SET sealed_payload='{marker}',updated_at=updated_at WHERE id={did}")
+        mid=int(sql(work,env,f"SELECT ack_message_id FROM payment_delivery_attempts WHERE intent_id={did} AND part_no=1"))
+        sql(work,env,f"UPDATE payment_delivery_attempts SET ack_message_id={mid+1} WHERE intent_id={did} AND part_no=1")
+        assert replay(did)=='deferred'
+        sql(work,env,f"UPDATE payment_delivery_attempts SET ack_message_id={mid} WHERE intent_id={did} AND part_no=1")
+        assert replay(did)=='acknowledged'
 
         reset()
         bad=php(work,env,driver,route='trial',remote='lost')
@@ -428,6 +522,18 @@ def check():
             assert (post['remark'] in reports[0]['text'] and
                 f'{index}.' in reports[0]['text']),reports
         cases.append('actual_admin_bulk_two_accounts_full_reservation_and_complete_owner_report')
+        ids=list(map(int,sql(work,env,"SELECT id FROM payment_delivery_intents ORDER BY ordinal").splitlines()))
+        age_deliveries(ids)
+        # A later legitimate local attachment/owner change is not a new
+        # original delivery source. Model that post-transfer projection.
+        sql(work,env,f"UPDATE orders_list SET userid=9002 WHERE id=(SELECT order_id FROM payment_delivery_intents WHERE id={ids[0]})")
+        # Model a later local-only detach of the other originally delivered
+        # account. Historical proof needs no current orders_list row.
+        sql(work,env,f"DELETE FROM orders_list WHERE id=(SELECT order_id FROM payment_delivery_intents WHERE id={ids[1]})")
+        compact(ids,mode='off')
+        assert capacity()==8
+        assert not any(e['name'] in ('POST','DELIVER','DELIVER_PART') for e in php(work,env,driver,route='bulk',actor=9001,text='2',force_cached_step=True))
+        cases.append('actual_nonpaid_terminal_retention_preserves_original_trial_and_bulk_evidence')
 
         reset()
         sql(work,env,"UPDATE users SET step='createAccAmount7_30_2' WHERE userid=9001")
@@ -490,6 +596,12 @@ def check():
         assert len(PEER.trace)==native_count and capacity()==8
         cases.append('actual_interrupted_bulk_shared_part_recovery_and_explicit_redrive_no_native_replay')
         cases.append('actual_admin_bulk_process_exit_recovers_every_original_report_without_native_replay')
+        ids=list(map(int,sql(work,env,"SELECT id FROM payment_delivery_intents ORDER BY ordinal").splitlines()))
+        age_deliveries(ids)
+        unknown_before=sql(work,env,f"SELECT * FROM payment_delivery_intents WHERE id={ids[0]}")
+        compact([ids[1]],blocked=1)
+        assert sql(work,env,f"SELECT * FROM payment_delivery_intents WHERE id={ids[0]}")==unknown_before
+        cases.append('actual_nonpaid_terminal_retention_keeps_recovered_unknown')
 
         reset()
         sql(work,env,"UPDATE users SET step='createAccAmount7_30_2' WHERE userid=9001")
@@ -699,7 +811,7 @@ def check():
         cases.append('trial_postcommit_telegram_failure_no_recreate')
 
     return dict(complete=True,cases=len(cases),scenarios=cases,source_real_php=True,
-        socket_only=True,production_mutations=0,actual_native_http=True,external_requests=0)
+        socket_only=True,production_mutations=0,actual_native_http=True,external_requests=0,retention_metrics=retention_metrics)
 
 
 # Current domain fixture imports the real event-aware notification router.

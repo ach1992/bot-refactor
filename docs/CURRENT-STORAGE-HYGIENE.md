@@ -220,7 +220,7 @@ A customer delivery packet is not a redundant staff report: the original
 sealed binding, packet/part digests, account identity, and acknowledgement
 journal are also consumed by historical service/receipt and conversion
 readers. `src/Finance/DeliveryRetention.php` owns a distinct, non-executable
-`achdr1:` representation for positively acknowledged paid-service delivery.
+`achdr1:` representation for positively acknowledged paid and nonpaid customer delivery.
 It preserves the original immutable source binding in an authenticated,
 encrypted compact envelope, the original `payload_sha256` and
 `source_digest`, and every original part/attempt row; the proof authenticates
@@ -230,7 +230,7 @@ discarded, not copied to an archive. The original binding can contain
 sensitive account identity, so it stays encrypted. Retention must produce
 an actual positive byte saving. No change to the delivery schema.
 
-The source-owned candidate must be an old completed operation, with its
+The paid source-owned candidate must be an old completed operation, with its
 original quote/funding/discount evidence and, for a partial resolved BUY,
 original refund and retained ordinal verified. For service edits the original
 mutation result and local audit must still validate. The original encrypted
@@ -261,8 +261,60 @@ by a recomputed original hash. The detailed report reader additionally
 checks the original part/attempt journal; conversion retains its existing
 parent-level integrity semantics, not a new definition of delivered revenue.
 No secret is sent to SQL. No duplicate aggregate table or per-operation
-query. Nonpaid Native trial/admin-bulk delivery and other service technical
-history still retain original packets pending their source-specific audit.
+query.
+
+Nonpaid Trial and administrator-bulk CREATE use the same terminal envelope,
+attempt/part attestation, and original dispatch lease, with a separate pinned
+source identity `nonpaid-delivery-v1`. Their source authority is the original Native effect,
+not a fabricated pay/service operation: compare the authenticated v3 binding
+with the verified, local-recorded original Native effect (source kind/ref,
+ordinal, actor, original order/server, physical operation/target, request
+digest, account incarnation and original username/expiry). Validate the
+original provider identity; require old verified creation and all old
+positive ACKs with no prior UNKNOWN. Current order ownership, plan, live
+attachment, provider credentials and entitlement are not the original
+delivery evidence. No live account lookup or transport is required.
+Keep unresolved provider mutations, incomplete evidence, original effect
+rows, current accounts, capacity, and complete delivery journals unchanged.
+The existing trial-received audience predicate and all Native once-only
+source fences remain unchanged. Earlier pinned delivery plans do not
+acquire the new nonpaid source.
+
+### Cancelled plan preparation and Native ownership
+
+`src/Services/PlanRetention.php` implements the first source of the approved
+90-day service category, `cancelled-plan-preparation-v1`. Only the existing
+current PasarGuard original v1 preparation in terminal `cancelled` state
+qualifies: the plan workflow can retire only `prepared` rows, and commits
+`dispatching` before any possible Native write. The physical session lease
+and locked re-read of the exact original row precede the replacement.
+Validate the original provider/row identity, old peer identities, target
+groups and digest fields; contradictory original completion-report or
+correction references block retention. Keep the row ID, lock/account/order,
+plan/server, provider, terminal state, timestamps and requested native
+target; replace obsolete never-applied peer/preparation details with the
+version-2 `cancelled_preparation` summary, original intent SHA256 and keyed
+attestation bound to the same row metadata. Only a positive byte saving is
+eligible. Version 2 is not an executable/recoverable v1 intent even if a
+damaged state claims dispatching. No Native GET/PUT, funds or entitlement
+changes. Preserve prepared, dispatched, committed, corrective, recent and
+unconfirmed journal bodies. The policy age is not a plan-operation deadline.
+
+The other Native journals are not technical logs that can be deleted by age:
+`service_effects` carries the unique CREATE source/physical incarnation and
+active username/order fences, provider snapshot/entitlement and original
+mutation history. The exact consumed keys in the provider mutation snapshot
+are live replay and credential-rotation/deletion evidence; do not truncate
+them or replace them with a guessed cutoff. `service_operations` holds the
+original unique command/quote, wallet/debit, resolution and statistical
+dimensions. `service_mutations` retains original intent/result hashes and
+payloads, exact audit and Native evidence used by completion/receipt/renewal
+report readers. Committed/corrective plan journals retain original recovery
+and audit evidence. Operational reports can themselves contain unique
+historical facts about removed or changed accounts. Further compaction
+requires a source-owned dependency analysis and equivalent readers or proof
+of genuinely redundant information; the implemented service handler does
+not imply all these rows are disposable.
 
 ### Shared maintenance requests and policy
 
@@ -272,10 +324,10 @@ or a second business data source. `src/Storage/Policy.php` owns the existing
 with the approved 7/30/90/90-day ages. A current settings administrator can
 explicitly configure automatic categories and the interval (daily default).
 The registered handlers cover advertising, never-issued closed checkout,
-and the positively verified subsets of terminal report and customer delivery above.
-Service technical history remains configurable but not schedulable until
-its source-owned handler exists. The delivery handler does not claim
-coverage of all notification or service-delivery records.
+the positively verified subsets of terminal report and paid/nonpaid customer
+delivery, and cancelled original plan preparation. Both service and
+delivery categories deliberately expose only their proven registered
+sources, not blanket cleanup of all service or notification data.
 These are storage ages only, not any invoice/receipt/settlement deadline.
 
 `src/Storage/Maintenance.php` uses an instance-local advisory lease, a
@@ -297,12 +349,13 @@ registered source identity. Existing requests never acquire later source
 additions from the live registry. Keep the existing source contract for
 resumable requests; unsupported or inconsistent pinned plans pause with
 `source_plan_invalid` and remain cancellable rather than silently skipping
-or expanding work. The delivery category currently has three disjoint
+or expanding work. The delivery category currently has four disjoint
 source families: terminal Wallet/service reports and paid-credit projections
 share the original followup-intent table and its retention/dispatch lease;
-terminal paid customer delivery uses the separate original delivery-intent
-table and its delivery/service execution leases. Each source uses the same
-request, cursor/checkpoint and accounting machinery.
+paid and nonpaid terminal customer delivery share the original delivery-intent
+table and dispatch lease (paid additionally uses the service execution lease).
+The service category uses its original plan-journal table and physical lease.
+Each uses the same request, cursor/checkpoint and accounting machinery.
 New automatic requests still require the existing explicit category opt-in;
 no unapproved new category, Deep cleanup or physical DDL follows from it.
 
@@ -334,8 +387,11 @@ session lease outside the transaction; re-use its existing indexed owner
 lock and evidence predicates. Report delivery uses original intent-ID
 keyset traversal, omits already compacted packets, and obtains the original
 followup lease for both preview and cleanup. Customer delivery uses the original
-intent ID, delivery lease and service-execution lease. Domain mutations and counters/cursor commit
-together. Lost process/connection rolls back the incomplete transaction.
+intent ID and delivery lease (with the original service-execution lease for
+paid). Cancelled preparation uses original plan ID and physical lease.
+The shared `src/Storage/DomainLease.php` helper acquires existing domain
+leases nonblocking before the transaction and releases them in reverse
+order. Domain mutations and counters/cursor commit together. Lost process/connection rolls back the incomplete transaction.
 Busy payments and transient database contention defer the request; other
 unexpected failures pause it for explicit resume, preserving the committed
 cursor and a diagnostic reason. Malformed advertising configuration or

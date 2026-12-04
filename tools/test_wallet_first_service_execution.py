@@ -524,7 +524,7 @@ try {
     elseif ($x['op']==='followup') $r=achbotFollowupDispatchOne($db,$x['id'],(int)($x['actor']??0),$x['confirmation']??null);
     elseif ($x['op']==='delivery_retention') {
         require_once $argv[1].'/src/Storage/Maintenance.php';
-        $start=achbotStorageBeginPreview($db,9001,9001,'delivery');
+        $start=achbotStorageBeginPreview($db,9001,9001,$x['category']??'delivery');
         if ($start['status']!=='previewing') throw new RuntimeException('fixture_retention_preview');
         $token=$start['request']['token'];
         $drain=static function() use($db,$token) {
@@ -1349,7 +1349,7 @@ def main():
                 assert protected_history()==protected
                 r=php(mode,'delivery_retention')
                 assert r['done']['state']=='done' and int(r['done']['processed_count'])==2 and int(r['done']['blocked_targets'])==(1 if mode=='strict' else 2),r
-                assert int(r['done']['source_index'])==2 and json.loads(r['done']['source_plan'])[2]['ceiling']>=max(delivery_ids),r
+                assert int(r['done']['source_index'])==3 and json.loads(r['done']['source_plan'])[2]['ceiling']>=max(delivery_ids),r
                 saved=0;markers={}
                 for did in delivery_ids:
                     fields=sql(f"SELECT sealed_payload,payload_sha256,source_digest FROM payment_delivery_intents WHERE id={did}").split('	')
@@ -1741,6 +1741,46 @@ def main():
                 for stage in ('progressed','applied','completed'):step(mode,unpaid,stage)
                 assert php(mode,'plan',order=order,plan=8)['success']
                 cases.append(mode+'_plan_prewrite_outage_and_abandoned_preparation_recover_without_manual_hold')
+                # Real never-dispatched cancelled preparations, not invented
+                # terminal rows. Keep the entire committed journal and replay
+                # authority untouched; age only the original cancelled rows.
+                cancelled=list(map(int,sql(f"SELECT id FROM service_plan_changes WHERE source_order_id={order} AND state='cancelled' ORDER BY id").splitlines()))
+                assert len(cancelled)==2,cancelled
+                ids=','.join(map(str,cancelled))
+                sql(f"UPDATE service_plan_changes SET created_at=created_at-INTERVAL 100 DAY,updated_at=updated_at-INTERVAL 100 DAY WHERE id IN ({ids})")
+                original={i:sql(f"SELECT intent_json FROM service_plan_changes WHERE id={i}") for i in cancelled}
+                protected=sql(f"SELECT * FROM service_plan_changes WHERE state<>'cancelled' ORDER BY id")
+                before=finance();n=len(requests)
+                tables=sql('CHECKSUM TABLE service_effects,service_operations,service_mutations,orders_list,wallet_entries,pays,payment_followup_intents')
+                preview=php(mode,'delivery_retention',category='service',preview=True)
+                assert int(preview['preview_eligible'])==2 and int(preview['preview_blocked'])==0,preview
+                assert all(sql(f"SELECT intent_json FROM service_plan_changes WHERE id={i}")==body for i,body in original.items())
+                r=php(mode,'delivery_retention',category='service')
+                assert int(r['done']['processed_count'])==2 and int(r['done']['payload_bytes'])==int(preview['preview_payload_bytes'])>0,r
+                saved=0;retained=0;total=0
+                for i in cancelled:
+                    payload=sql(f"SELECT intent_json FROM service_plan_changes WHERE id={i}")
+                    compact=json.loads(payload)
+                    total+=len(original[i].encode());retained+=len(payload.encode())
+                    assert compact['version']==2 and compact['retention']=='cancelled_preparation'
+                    assert compact['original_sha256']==hashlib.sha256(original[i].encode()).hexdigest()
+                    assert compact['native_target']==json.loads(original[i])['native_target'] and 'old_rows' not in compact
+                    assert not php(mode,'plan_recover',order=order,journal=i)['success']
+                saved=total-retained
+                assert saved==int(r['done']['payload_bytes'])
+                retention_metrics.append(dict(mode=mode,kind='cancelled_plan',count=len(cancelled),
+                    original_bytes=total,retained_bytes=retained,saved_bytes=saved))
+                # A corrupted state cannot turn compact history back into a
+                # dispatchable v1 intent. Restore synthetic corruption.
+                i=cancelled[0]
+                sql(f"UPDATE service_plan_changes SET state='dispatching',updated_at=updated_at WHERE id={i}")
+                assert not php(mode,'plan_recover',order=order,journal=i)['success']
+                sql(f"UPDATE service_plan_changes SET state='cancelled',updated_at=updated_at WHERE id={i}")
+                assert int(php(mode,'delivery_retention',category='service')['done']['processed_count'])==0
+                assert sql(f"SELECT * FROM service_plan_changes WHERE state<>'cancelled' ORDER BY id")==protected
+                assert sql('CHECKSUM TABLE service_effects,service_operations,service_mutations,orders_list,wallet_entries,pays,payment_followup_intents')==tables
+                assert finance()==before and len(requests)==n
+                cases.append(mode+'_cancelled_plan_retention_preserves_original_identity_and_committed_evidence')
                 # Actual group-changing PUT with lost ACK must retain a
                 # durable hold. Exceed the former lifetime replay ceiling.
                 unpaid=edit(mode,'actual-plan-pending-edit',order,'ADD_TIME',days=1)

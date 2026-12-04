@@ -44,7 +44,9 @@ function achbotStorageCategories(): array {
             'terminal-reports-v1'=>['table'=>'payment_followup_intents','handler'=>'followup','paid_credit'=>false],
             'paid-credit-v1'=>['table'=>'payment_followup_intents','handler'=>'followup','paid_credit'=>true],
             'service-delivery-v1'=>['table'=>'payment_delivery_intents','handler'=>'service_delivery'],
+            'nonpaid-delivery-v1'=>['table'=>'payment_delivery_intents','handler'=>'service_delivery','nonpaid'=>true],
         ],
+        'service'=>['cancelled-plan-preparation-v1'=>['table'=>'service_plan_changes','handler'=>'plan_preparation']],
     ];
 }
 function achbotStorageDefaults(): array {

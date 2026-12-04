@@ -170,6 +170,12 @@ function achbotServiceDeliveryInsertBindingLocked(mysqli $db,array $b,array $pac
     return $id;
 }
 
+function achbotNonpaidDeliverySourceValid(int $owner,int $ordinal,mixed $kind,mixed $ref): bool {
+    return $owner>0 && $ordinal>0 && is_string($ref) &&
+        ($kind==='free_trial'?($ordinal===1 && preg_match('/^(?:trial:'.$owner.'|trial_admin:'.$owner.':[1-9][0-9]*)$/D',$ref)===1):
+            ($kind==='admin_bulk' && preg_match('/^bulk:'.$owner.':[1-9][0-9]*$/D',$ref)===1));
+}
+
 /** A nonpaid CREATE has the same physical identity and delivery parts, but
  * its original source is the verified effect, never a fabricated payment. */
 function achbotNonpaidDeliveryBinding(mysqli $db,int $effectId,int $orderId): array {
@@ -177,9 +183,7 @@ function achbotNonpaidDeliveryBinding(mysqli $db,int $effectId,int $orderId): ar
     $e=achbotProviderRow($db,'SELECT * FROM service_effects WHERE id=? FOR UPDATE','i',[$effectId]);
     if (!$o || !$e) throw new RuntimeException('delivery_nonpaid_source_missing');
     $owner=(int)$o['userid'];$ordinal=(int)$e['ordinal'];$kind=$e['source_kind'];$ref=$e['source_ref'];
-    if ($owner<=0 || $ordinal<=0 || !is_string($ref) ||
-        !($kind==='free_trial'?($ordinal===1 && preg_match('/^(?:trial:'.$owner.'|trial_admin:'.$owner.':[1-9][0-9]*)$/D',$ref)===1):
-            ($kind==='admin_bulk' && preg_match('/^bulk:'.$owner.':[1-9][0-9]*$/D',$ref)===1)) ||
+    if (!achbotNonpaidDeliverySourceValid($owner,$ordinal,$kind,$ref) ||
         $e['pay_row_id']!==null || $e['effect_kind']!=='create' ||
         (int)$e['actor_userid']!==$owner || $e['state']!=='local_recorded' ||
         $e['provider_state']!=='linked' || (int)$e['order_id']!==$orderId ||

@@ -145,6 +145,7 @@ SERVICE_REQUIRED_CASES = {
         'physical_change_retires_current_draft_not_historical_receipt',
         'current_draft_scoped_to_own_plan_journal',
         'plan_prewrite_outage_and_abandoned_preparation_recover_without_manual_hold',
+        'cancelled_plan_retention_preserves_original_identity_and_committed_evidence',
         'native_mutation_replay_history_has_no_lifetime_count_ceiling',
         'plan_lost_ack_recovers_with_current_rotated_credential',
         'plan_correction_prewrite_outage_does_not_consume_dispatch',
@@ -620,6 +621,7 @@ REQUIRED_SCENARIOS = {
         "malformed_advertising_evidence_blocks_only_its_own_target",
         "terminal_wallet_report_retention_keeps_original_ledger_ack_and_unknown",
         "pinned_source_plan_phase_crash_resume_and_unknown_source_preserved",
+        "cancelled_plan_preparation_busy_atomic_crash_horizon_and_explicit_automatic",
     ),
     "broadcast_history_cleanup": (
         "smart_compaction_snapshot_exact_scope_and_restart_safe_preserved_management",
@@ -709,6 +711,8 @@ REQUIRED_SCENARIOS = {
     ),
     "nonpaid_trial_bulk": (
         "commercial_positive_price_denied_at_nonpaid_reservation",
+        "actual_nonpaid_terminal_retention_preserves_original_trial_and_bulk_evidence",
+        "actual_nonpaid_terminal_retention_keeps_recovered_unknown",
         "trial_current_policy_and_entitlement_rechecked_before_reservation",
         "consumed_trial_entitlement_denied_at_reservation",
         "restricted_or_revoked_bulk_staff_denied_at_reservation",

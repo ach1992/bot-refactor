@@ -356,7 +356,8 @@ class ImpactTests(unittest.TestCase):
             ("src/Finance/Routes/PrePayment.php", {"current_customer_routes","current_wallet_promotions","manual_checkout_conversation","payment_ux"}),
             ("src/Services/Resolution.php", {"current_customer_routes","current_promotion_commerce"}),
             ("src/Finance/FollowupOutbox.php", {"current_wallet_promotions","manual_checkout_conversation"}),
-            ("src/Finance/DeliveryRetention.php", {"storage_maintenance","current_promotion_commerce","wallet_first_manual","service_execution_reports"}),
+            ("src/Finance/DeliveryRetention.php", {"storage_maintenance","current_promotion_commerce","wallet_first_manual","service_execution_reports","nonpaid_trial_bulk"}),
+            ("src/Services/PlanRetention.php", {"storage_maintenance","service_execution_core_strict","service_execution_core_off"}),
             ("src/Finance/FollowupRetention.php", {"storage_maintenance","wallet_first_manual","wallet_first_hosted","current_wallet_promotions","operational_report_outbox"}),
             ("src/Finance/ApiPayments.php", {"manual_checkout_conversation"}),
         ):

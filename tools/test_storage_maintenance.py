@@ -108,6 +108,15 @@ try {
             try {return achbotStorageSlice($db,$primary,1);}
             finally {achbotProviderRow($other,'SELECT RELEASE_LOCK(?)','s',[$name]);$other->close();}
         })(),
+        'plan_busy'=>(function() use($db,$primary,$argv,$spec): array {
+            $other=new mysqli('localhost','root','',$argv[3],0,$argv[2]);
+            $row=achbotProviderRow($other,'SELECT id,lock_key FROM service_plan_changes WHERE id=?','i',[$spec['id']]);
+            $name=achbotPlanRetentionLeaseName($other,$row);
+            if (!$name || (int)achbotProviderRow($other,'SELECT GET_LOCK(?,0) AS acquired','s',[$name])['acquired']!==1)
+                throw new RuntimeException('fixture_plan_lease');
+            try {return achbotStorageSlice($db,$primary,1);}
+            finally {achbotProviderRow($other,'SELECT RELEASE_LOCK(?)','s',[$name]);$other->close();}
+        })(),
         'payment_busy'=>(function() use($db,$primary,$argv,$spec): array {
             $other=new mysqli('localhost','root','',$argv[3],0,$argv[2]);
             $lease=achbotOriginalDispatchLeaseBegin($other,$spec['id']);
@@ -364,8 +373,8 @@ def main():
         prior=originals();saved={i:followup(i) for i in [old,*protected]}
         r=begin('delivery',actor=9002)
         pinned=json.loads(r['source_plan'])
-        assert [p['source'] for p in pinned]==['terminal-reports-v1','paid-credit-v1','service-delivery-v1']
-        assert pinned[0]['ceiling']==pinned[1]['ceiling']==int(r['ceiling_id']) and pinned[2]['ceiling']==0
+        assert [p['source'] for p in pinned]==['terminal-reports-v1','paid-credit-v1','service-delivery-v1','nonpaid-delivery-v1']
+        assert pinned[0]['ceiling']==pinned[1]['ceiling']==int(r['ceiling_id']) and pinned[2]['ceiling']==pinned[3]['ceiling']==0
         assert call('followup_busy',id=old)['status']=='deferred'
         assert int(status(r)['cursor_id'])==0 and originals()==prior
         time.sleep(1.1);drain(batch=1);r=status(r)
@@ -382,7 +391,7 @@ def main():
         assert status(r)==r and followup(old)==saved[old] and originals()==prior
         drain(batch=1);r=status(r)
         assert r['state']=='done' and int(r['processed_count'])==1 and int(r['blocked_targets'])==3,r
-        assert int(r['source_index'])==2 and int(r['ceiling_id'])==0 and json.loads(r['source_plan'])==pinned
+        assert int(r['source_index'])==3 and int(r['ceiling_id'])==0 and json.loads(r['source_plan'])==pinned
         assert int(r['payload_bytes'])==int(r['preview_payload_bytes'])>0
         compacted=followup(old)
         assert 'achfr1:' in compacted and originals()==prior
@@ -437,6 +446,57 @@ def main():
         assert invalid['last_reason']=='source_plan_invalid' and int(invalid['preview_eligible'])==0
         assert originals()==snapshot and control(invalid,'cancel')['status']=='cancelled'
         cases.append('pinned_source_plan_phase_crash_resume_and_unknown_source_preserved')
+
+        # Coordinator-specific synthetic journal matrix, separate from the
+        # source-real plan preflight/recovery suite. A real process exit
+        # after the payload write must roll back together with progress.
+        def plan(id,state='cancelled',age=120,bad=False,correction=False):
+            key='achbot-plan-' + ('a' if id%2 else 'b')*40
+            payload=dict(version=1,provider='pasarguard',lock_key=key,source_order_id=id,
+                selected_server_id=2,new_plan_id=7,plan_sha256='a'*64,physical_target_sha256='b'*64,
+                pg_identity_sha256='c'*64,old_rows=[dict(id=id,server_id=2,fileid=8)],
+                native_target=dict(groups=[1,2]),created_at='2026-01-01T00:00:00+00:00',physical_target_format=2)
+            if bad:payload['native_target']['groups']=['invalid']
+            if correction:payload['corrects_journal_id']=id-1
+            provider='pasarguard_correction' if correction else 'pasarguard'
+            body=json.dumps(payload,separators=(',',':'))
+            sql(f"INSERT INTO service_plan_changes(id,lock_key,source_order_id,plan_id,server_id,provider,state,intent_json,created_at,updated_at) VALUES ({id},'{key}',{id},7,2,'{provider}','{state}','{body}',NOW()-INTERVAL {age+1} DAY,NOW()-INTERVAL {age} DAY)")
+        plan(101);plan(102,bad=True);plan(103,state='dispatching');plan(104,state='committed')
+        plan(105,age=1);plan(106,correction=True)
+        def planrow(i):return sql(f"SELECT * FROM service_plan_changes WHERE id={i}")
+        originals_plan={i:planrow(i) for i in range(101,107)}
+        prior=originals()
+        r=begin('service',actor=9002)
+        assert [p['source'] for p in json.loads(r['source_plan'])]==['cancelled-plan-preparation-v1']
+        assert call('plan_busy',id=101)['status']=='deferred'
+        assert int(status(r)['cursor_id'])==0 and originals()==prior
+        time.sleep(1.1);drain(batch=1);r=status(r)
+        assert r['state']=='ready' and int(r['preview_eligible'])==1 and int(r['preview_blocked'])==1,r
+        assert originals_plan=={i:planrow(i) for i in originals_plan}
+        plan(107);originals_plan[107]=planrow(107)
+        r=confirm(r)
+        killed=subprocess.run(['php',str(driver),str(ROOT),str(w/'mysql.sock'),DB,
+            json.dumps(dict(op='slice',batch=1,crash=True))],env=env,capture_output=True,text=True,timeout=30)
+        assert killed.returncode==76,(killed.returncode,killed.stdout,killed.stderr)
+        assert status(r)==r and originals_plan=={i:planrow(i) for i in originals_plan}
+        drain(batch=1);r=status(r)
+        assert r['state']=='done' and int(r['processed_count'])==1 and int(r['blocked_targets'])==1,r
+        assert int(r['payload_bytes'])==int(r['preview_payload_bytes'])>0
+        assert 'cancelled_preparation' in planrow(101)
+        assert all(planrow(i)==originals_plan[i] for i in range(102,108))
+        assert originals()==prior
+        # Current service policy is supported but automatic remains OFF
+        # until the settings owner expressly selects that category.
+        p=call('defaults')
+        assert not p['automatic']['service']
+        saved=call('save',expected=p['revision'],days=p['days'],automatic=dict(defaults['automatic'],service=True))
+        assert saved['status']=='saved'
+        auto=call('schedule')['request'];assert auto['category']=='service'
+        drain(batch=1);auto=status(auto)
+        assert auto['state']=='done' and int(auto['processed_count'])==1 and int(auto['blocked_targets'])==1,auto
+        assert 'cancelled_preparation' in planrow(107) and all(planrow(i)==originals_plan[i] for i in range(102,107))
+        assert originals()==prior and call('schedule')['status']=='not_due'
+        cases.append('cancelled_plan_preparation_busy_atomic_crash_horizon_and_explicit_automatic')
 
         isolation=call('isolation',other=OTHER)
         assert isolation['same']['status']=='busy' and isolation['other']['status']=='previewing',isolation
