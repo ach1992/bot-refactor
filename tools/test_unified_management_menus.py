@@ -271,7 +271,7 @@ foreach ([
     yes(str_contains(json_encode(json_decode(getPlanDetailsKeys(42),true),JSON_UNESCAPED_UNICODE),$label),'exact_plan_editor_display_'.$column);
 }
 foreach ([['days','36 h',129600],['days','2',172800],['volume','512mb',536870912],
-    ['volume','۲ گیگابایت',2147483648],['volume','1 GB',1073741824]] as [$field,$input,$expected])
+    ['volume','۲ گیگابایت',2147483648],['volume','1 GB',1073741824],['days','١٢ ساعت',43200]] as [$field,$input,$expected])
     yes(achbotPlanUnitInput($input,$field)===$expected,'exact_unit_input_'.$field);
 foreach ([['days','0 h'],['days','1.5'],['days','999999999999999999999 h'],['days','1 MB'],
     ['volume','-1 MB'],['volume','1e3'],['volume','0 MB'],['volume','0.5 GB'],['volume','999999999999999999999 GB']] as [$field,$input]) {
@@ -282,6 +282,22 @@ yes(achbotUnitEncode(1073741824,'volume')===1 && achbotUnitEncode(86400,'days')=
     achbotUnitEncode(0,'volume')===0 && achbotUnitDecode('b:1073741824','volume')===null &&
     achbotUnitDecode('s:43200','days')===43200 && achbotUnitDecode('b:524288000','volume')===524288000,
     'canonical_exact_and_legacy_scalar_encodings');
+foreach ([
+    [1,'days',false,'1 روز'],['s:43200','days',false,'12 ساعت'],
+    ['s:60','days',false,'1 دقیقه'],['s:1','days',false,'1 ثانیه'],
+    [1,'volume',false,'1 گیگابایت'],[1,'volume',true,'1 گیگ'],
+    ['b:1048576','volume',false,'1 مگابایت'],['b:1024','volume',false,'1 کیلوبایت'],
+    ['b:1','volume',false,'1 بایت']
+] as [$value,$field,$short,$expected])
+    yes(achbotUnitLabel($value,$field,$short)===$expected,'exact_unit_literal_label_'.$field);
+yes(achbotUnitTransitionLabel('b:524288000','b:536870912','volume')==='500 → 512 مگابایت',
+    'same_unit_transition');
+yes(achbotUnitTransitionLabel('s:43200',2,'days')==='12 ساعت → 2 روز',
+    'mixed_unit_transition');
+yes(achbotPlanUnitDisplay(['volume_bytes'=>0],'volume')===['state'=>'unlimited','display'=>''] &&
+    achbotPlanUnit(['volume_bytes'=>0],'volume',true)===0 &&
+    achbotPlanUnit(['volume_bytes'=>0],'volume')===null &&
+    achbotPlanUnitDisplay([],'volume')===['state'=>'unknown','display'=>''],'zero_unlimited_distinct_from_unknown');
 $old=['days'=>30,'volume'=>2];achbotPlanWizardNativeDraft($old);
 yes($old===['duration_seconds'=>2592000,'volume_bytes'=>2147483648],'legacy_unissued_wizard_draft_preserved');
 

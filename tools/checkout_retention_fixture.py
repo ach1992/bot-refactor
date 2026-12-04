@@ -24,23 +24,25 @@ require_once $root.'/src/Finance/CheckoutAdmission.php';
 require_once $root.'/src/Panel/ProviderRuntime.php';
 require_once $root.'/src/Diagnostics/EventLog.php';
 $states=achbotPayUxCurrentStatesLocked($db);
-function seedDraft(mysqli $db,int $uid,string $hash,?int $id,array $states): int {
+function seedDraft(mysqli $db,int $uid,string $hash,?int $id,array $states,int $planId=7): int {
     $row=achbotProviderRow($db,'SELECT * FROM users WHERE userid=?','i',[$uid]);
     $stamp=time();
     // The original standard writer stores the actual quoted price. Long
     // historical payload is not fabricated in this source-real workload.
     $description='fixture-original-name';
-    $price=achbotStandardPurchasePrice($row,$states,7,2,100,1,$uid,9001);
+    $plan=achbotProviderRow($db,'SELECT * FROM server_plans WHERE id=?','i',[$planId]);
+    if (!$plan) throw new RuntimeException('fixture_original_plan_missing');
+    $price=achbotStandardPurchasePrice($row,$states,$planId,2,(int)$plan['price'],1,$uid,9001);
     $stmt=$db->prepare("INSERT INTO pays(id,hash_id,description,user_id,type,plan_id,server_id,volume,day,price,request_date,state,agent_bought)
-        VALUES (?,?,?,?,'BUY_SUB',7,2,0,0,?,?,'pending',0)");
-    $stmt->bind_param('issiii',$id,$hash,$description,$uid,$price,$stamp);
-    $id=achbotPayUxInsertDraft($db,$uid,$stmt,achbotAgencyQuotePolicy($row,$states,7,2),false,
-        ['days'=>30,'volume'=>2],$states);
+        VALUES (?,?,?,?,'BUY_SUB',?,2,0,0,?,?,'pending',0)");
+    $stmt->bind_param('issiiii',$id,$hash,$description,$uid,$planId,$price,$stamp);
+    $id=achbotPayUxInsertDraft($db,$uid,$stmt,achbotAgencyQuotePolicy($row,$states,$planId,2),false,
+        $plan,$states);
     $stmt->close();if ($id<=0) throw new RuntimeException('fixture_original_draft_writer');
     return $id;
 }
 if ($mode==='single') {
-    $id=seedDraft($db,(int)$argv[5],$argv[6],(int)$argv[7],$states);
+    $id=seedDraft($db,(int)$argv[5],$argv[6],(int)$argv[7],$states,(int)($argv[8]??7));
     echo json_encode(['id'=>$id],JSON_THROW_ON_ERROR);
 } else {
     $n=(int)$argv[5];$ids=[];

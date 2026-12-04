@@ -463,6 +463,23 @@ def main():
                 env=env,capture_output=True,text=True,timeout=20)
             assert p.returncode==0 and p.stdout=='REJECTED' and not p.stderr,(p.stdout,p.stderr)
             checks.append(mode+':missing_followup_ack_column_denied')
+    # Use the existing source-real service harness, after the structural
+    # fixture closes, to exercise the actual published runtime across DDL.
+    # Only this schema shard needs historical Git objects.
+    migration=subprocess.run(['python3',str(ROOT/'tools/test_wallet_first_service_execution.py'),
+        '--run-disposable','--section','catalogue-migration','--mysqli-mode','strict'],
+        cwd=ROOT,text=True,capture_output=True,timeout=180)
+    if migration.returncode:
+        raise RuntimeError('Original catalogue lifecycle rehearsal failed: '+migration.stderr[-4000:])
+    proof=json.loads(migration.stdout)
+    expected={
+        'strict_published_catalogue_backup_restore_and_interrupted_transition',
+        'strict_published_catalogue_original_financial_native_delivery_replay',
+        'strict_published_catalogue_new_exact_checkout_after_migration',
+    }
+    assert proof['complete'] is True and proof['section']=='catalogue-migration' and proof['mysqli_modes']==['strict']
+    assert set(proof['checks'])==expected and proof['cases']==len(expected)
+    checks.extend(proof['checks'])
     result=dict(complete=True,status='PASS',cases=len(checks),tables=len(new),
                 checks=checks,external_requests=0)
     if args.report:args.report.write_text(json.dumps(result,indent=2)+'\n')

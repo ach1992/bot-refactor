@@ -1824,7 +1824,6 @@ return [
         'gateway_rule_admin.gateway_admin_page.text.c6bdd72afe' => 'اخیر',
         'gateway_rule_admin.gateway_admin_page.button.4402a7a7da' => '✏️ ویرایش تعداد',
         'gateway_rule_admin.gateway_admin_page.button.38748be977' => '✏️ ویرایش روز',
-        'gateway_rule_admin.gateway_admin_page.text.69ff4a27e5' => ' روز',
         'gateway_rule_admin.gateway_admin_page.text.fe79dd4aa2' => '⏸ غیرفعال‌کردن قانون',
         'gateway_rule_admin.gateway_admin_page.text.9dda803abf' => '▶️ فعال‌کردن قانون',
         'gateway_rule_admin.gateway_admin_page.button.661846f2c0' => '🗑 حذف قانون',

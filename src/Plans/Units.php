@@ -121,19 +121,34 @@ function achbotUnitDisplayParts(mixed $value,string $field,bool $short=false): a
         return ['key'=>$key,'value'=>intdiv($n,$scale)];
     throw new LogicException('service_unit_label');
 }
-function achbotUnitLabel(mixed $value,string $field,bool $short=false,bool $group=false): string {
+/** Each label is a finite literal catalog binding; the same formatter
+ * owns single quantities and same-unit transitions. */
+function achbotUnitFormatParts(string $key,string $number): string {
     require_once __DIR__.'/../../messages/loader.php';
+    $values=['value'=>$number];
+    return match($key) {
+        'days'=>achbotMessage('plan_units.days',$values),
+        'hours'=>achbotMessage('plan_units.hours',$values),
+        'minutes'=>achbotMessage('plan_units.minutes',$values),
+        'seconds'=>achbotMessage('plan_units.seconds',$values),
+        'gb'=>achbotMessage('plan_units.gb',$values),
+        'gb_short'=>achbotMessage('plan_units.gb_short',$values),
+        'mb'=>achbotMessage('plan_units.mb',$values),
+        'kb'=>achbotMessage('plan_units.kb',$values),
+        'bytes'=>achbotMessage('plan_units.bytes',$values),
+    };
+}
+function achbotUnitLabel(mixed $value,string $field,bool $short=false,bool $group=false): string {
     $p=achbotUnitDisplayParts($value,$field,$short);
     // Group the decimal string without passing BIGINT through a float.
     $number=(string)$p['value'];
     if ($group) $number=preg_replace('/\\B(?=(?:[0-9]{3})+(?![0-9]))/',',',$number);
-    return achbotMessage('plan_units.'.$p['key'],['value'=>$number]);
+    return achbotUnitFormatParts($p['key'],$number);
 }
 function achbotUnitTransitionLabel(mixed $before,mixed $after,string $field): string {
     $a=achbotUnitDisplayParts($before,$field);$b=achbotUnitDisplayParts($after,$field);
     if ($a['key']===$b['key']) {
-        require_once __DIR__.'/../../messages/loader.php';
-        return achbotMessage('plan_units.'.$a['key'],['value'=>$a['value'].' → '.$b['value']]);
+        return achbotUnitFormatParts($a['key'],$a['value'].' → '.$b['value']);
     }
     return achbotUnitLabel($before,$field).' → '.achbotUnitLabel($after,$field);
 }

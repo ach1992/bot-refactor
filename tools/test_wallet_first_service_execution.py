@@ -8,6 +8,9 @@ from __future__ import annotations
 from catalog_fixture import message as catalog_message
 
 import argparse
+import contextlib
+import tempfile
+import tarfile
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -456,7 +459,7 @@ try {
         $stmt=$db->prepare("INSERT INTO pays(hash_id,user_id,type,price,request_date,state,server_id,plan_id,order_id,day,volume,agent_count,description,addon_scope_snapshot,agent_bought)
             VALUES (?,?,?,?,UNIX_TIMESTAMP(),'pending',?,?,?,?,?,?,?,?,?)");
         $stmt->bind_param('sisiiiiiiissi',$h,$uid,$type,$price,$sid,$plan,$order,$days,$volume,$count,$description,$snapshot,$agent);
-        $display=$plan?achbotProviderRow($db,'SELECT duration_seconds,volume_bytes FROM server_plans WHERE id=?','i',[$plan]):[];
+        $display=$plan?achbotProviderRow($db,'SELECT * FROM server_plans WHERE id=?','i',[$plan]):[];
         $pricingUser=achbotProviderRow($db,'SELECT is_agent,discount_percent FROM users WHERE userid=?','i',[$uid]);
         $pricingStates=json_decode(achbotProviderRow($db,"SELECT value FROM setting WHERE type='BOT_STATES'")['value'],true);
         $pricing=$x['pricing_policy']??achbotAgencyQuotePolicy($pricingUser,$pricingStates,$plan,$sid);
@@ -476,13 +479,23 @@ try {
         $db->begin_transaction();
         achbotProviderPinPayment($db,$x['pay']);
         $p=achbotProviderRow($db,'SELECT * FROM pays WHERE id=? FOR UPDATE','i',[$x['pay']]);
-        $plan=achbotProviderRow($db,'SELECT duration_seconds,volume_bytes FROM server_plans WHERE id=?','i',[(int)$p['plan_id']]);
+        $plan=achbotProviderRow($db,'SELECT * FROM server_plans WHERE id=?','i',[(int)$p['plan_id']]);
         achbotCheckoutSealDraftLocked($db,$x['pay'],$p,$plan,['remark'=>'digits']);
         $db->commit();$r=true;
     }
     elseif ($x['op']==='checkout_discount') {
         require_once $argv[1].'/src/Finance/Discounts.php';
         $r=achbotDiscountApplyCode($db,(int)$x['pay'],$x['code'],(int)($x['actor']??1001),[]);
+    }
+    elseif ($x['op']==='checkout_discount_remove') {
+        require_once $argv[1].'/src/Finance/Discounts.php';
+        $r=achbotDiscountRemove($db,(int)$x['pay'],(int)($x['actor']??1001),[],$x['hash']);
+    }
+    elseif ($x['op']==='original_staff_caption') {
+        require_once $argv[1].'/src/Finance/ManualCheckoutPresentation.php';
+        $pay=achbotProviderRow($db,'SELECT * FROM pays WHERE id=?','i',[$x['pay']]);
+        $actor=achbotProviderRow($db,'SELECT * FROM users WHERE userid=?','i',[(int)$pay['user_id']]);
+        $r=achbotReceiptStaffCaption($db,$pay,$x['mode'],'bank_transfer',$actor);
     }
     elseif ($x['op']==='promotion_report') {
         require_once $argv[1].'/src/Finance/PromotionReports.php';
@@ -501,7 +514,14 @@ try {
         if ($r && ($x['submit']??false)) {
             require_once $argv[1].'/src/Finance/ReceiptNotices.php';
             $pay=achbotProviderRow($db,'SELECT * FROM pays WHERE id=?','i',[(int)$pay['id']]);
-            if (!achbotManualAdmitReceipt($db,$pay,$method,$uid,'fixture-photo','fixture receipt',inlineKeyboard([])))
+            $caption='fixture receipt';
+            if ($x['original_caption']??false) {
+                require_once $argv[1].'/src/Finance/ManualCheckoutPresentation.php';
+                $actor=achbotProviderRow($db,'SELECT * FROM users WHERE userid=?','i',[$uid]);
+                $caption=achbotReceiptStaffCaption($db,$pay,achbotCheckoutMode($pay),$method,$actor);
+                if (!is_string($caption)) throw new RuntimeException('fixture_original_caption');
+            }
+            if (!achbotManualAdmitReceipt($db,$pay,$method,$uid,'fixture-photo',$caption,inlineKeyboard([])))
                 throw new RuntimeException('fixture_manual_admission');
             $notice=achbotProviderRow($db,"SELECT id FROM payment_followup_intents WHERE pay_row_id=? AND stage='receipt_admitted' AND recipient='9001'",'i',[(int)$pay['id']]);
             if (achbotFollowupDispatchOne($db,(int)$notice['id'])!=='acknowledged')
@@ -754,13 +774,32 @@ try {
 from operational_report_fixture import with_message_ack
 PHP=with_message_ack(PHP)
 
+@contextlib.contextmanager
+def catalogue_baseline(legacy):
+    """Use the actual published runtime and schema, not a reconstructed
+    approximation. The migration-only section needs the old Git object."""
+    if not legacy:
+        yield ROOT
+        return
+    revision='4388c58c09764ba709de0efb43dc8eebc5b54608'
+    assert subprocess.check_output(['git','rev-parse',revision+'^{tree}'],cwd=ROOT,text=True).strip()=='acb230437b8bbb725f3b54f298360affaa1b928b'
+    with tempfile.TemporaryDirectory(prefix='achbot-282-original-') as d:
+        root=Path(d)
+        archive=root/'source.tar'
+        with archive.open('wb') as f:
+            subprocess.run(['git','archive','--format=tar',revision],cwd=ROOT,stdout=f,check=True,timeout=30)
+        with tarfile.open(archive) as tf:tf.extractall(root,filter='data')
+        archive.unlink()
+        yield root
+
+
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--run-disposable',required=True,action='store_true')
     ap.add_argument('--report',type=Path)
     focus=ap.add_mutually_exclusive_group()
     sections=('core','commerce','names','bulk','payment-actions','delivery-identity','reports','matrix','matrix-buy-variants')
-    focus.add_argument('--section',choices=('all',*sections,'plan-recovery','referral','resolution'),default='all',
+    focus.add_argument('--section',choices=('all',*sections,'plan-recovery','referral','resolution','catalogue-migration'),default='all',
         help='all runs the original combined suites; matrix sections require their own disposable database')
     # Keep the established focused developer entrypoints as aliases.
     for flag,section in (
@@ -777,7 +816,9 @@ def main():
     if args.section=='bulk' and 'strict' not in modes:
         ap.error('The large report scenario uses strict MySQLi mode')
     cases=[];retention_metrics=[]
-    with owned.owned_database(databases=(DB,)) as (work,env):
+    legacy=args.section=='catalogue-migration'
+    with catalogue_baseline(legacy) as baseline_root, owned.owned_database(
+            baseline_root/'database/current-schema.sql',databases=(DB,)) as (work,env):
         client=['mariadb','--no-defaults','--default-character-set=utf8mb4','--protocol=SOCKET','--socket='+str(work/'mysql.sock'),'-uroot','--batch','--skip-column-names',DB]
         def sql(q):
             p=subprocess.run(client,input=q,text=True,encoding="utf-8",env=env,capture_output=True,timeout=15)
@@ -971,7 +1012,9 @@ def main():
         thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
         base='http://127.0.0.1:'+str(server.server_port)
         try:
-            execution_root=ROOT
+            execution_root=baseline_root
+            plan_columns='days,volume' if legacy else 'duration_seconds,volume_bytes'
+            plan_values='30,2' if legacy else '2592000,2147483648'
             if active & {'matrix','matrix-buy-variants'}:
                 execution_root=work/'matrix-source'; execution_root.mkdir()
                 for directory in ('src','messages','phpqrcode','third_party'):
@@ -1026,17 +1069,17 @@ def main():
                 INSERT INTO server_info(id,title,ucount,remark,flag,active,state) VALUES (2,'Fixture PG','100','pgfixture','',1,1);
                 UPDATE server_config SET provider_connection_id=2,provider_instance_key=REPEAT('a',32),
                     provider_version='5.5.1',provider_enabled=1 WHERE id=2;
-                INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids)
-                VALUES (7,1,2,'Fixture PG',2592000,2147483648,100,'description',1,'fixture','[1,2]');""")
+                INSERT INTO server_plans(id,catid,server_id,title,{plan_columns},price,descr,active,date,provider_group_ids)
+                VALUES (7,1,2,'Fixture PG',{plan_values},100,'description',1,'fixture','[1,2]');""")
             sql(f"""INSERT INTO server_config(id,panel_url,type,username,password,provider_connection_id,provider_instance_key,provider_version,provider_enabled)
                 VALUES (3,'{base}','pasarguard','fixture','fixture',2,REPEAT('a',32),'5.5.1',1);
                 INSERT INTO server_info(id,title,ucount,remark,flag,active,state) VALUES (3,'Fixture alias','200','pgalias','',1,1);
                 INSERT INTO setting(type,value) VALUES ('ACHBOT_PANEL_GROUP','fixture group');
                 UPDATE server_info SET panel_group_id=LAST_INSERT_ID() WHERE id IN (2,3);
-                INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids)
-                VALUES (8,1,2,'Fixture PG next',2592000,2147483648,100,'description',1,'fixture','[1,2]'),
-                       (9,1,3,'Fixture PG alias',2592000,2147483648,100,'description',1,'fixture','[1,2]'),
-                       (10,1,2,'Fixture PG group change',2592000,2147483648,100,'description',1,'fixture','[1]');""")
+                INSERT INTO server_plans(id,catid,server_id,title,{plan_columns},price,descr,active,date,provider_group_ids)
+                VALUES (8,1,2,'Fixture PG next',{plan_values},100,'description',1,'fixture','[1,2]'),
+                       (9,1,3,'Fixture PG alias',{plan_values},100,'description',1,'fixture','[1,2]'),
+                       (10,1,2,'Fixture PG group change',{plan_values},100,'description',1,'fixture','[1]');""")
             sql('UPDATE users SET wallet=50000 WHERE userid=9002')
             sql("CREATE TABLE fixture_addon_merchant(id INT AUTO_INCREMENT PRIMARY KEY,action VARCHAR(10),amount INT) ENGINE=InnoDB")
             driver=work/'execution.php';driver.write_text(PHP)
@@ -3831,6 +3874,166 @@ DELIMITER ;
                             assert catalog_message('payment.payment_lifecycle.progress_completed') in complete[0],(mode,name,route,complete)
                             cases.append(f'{mode}_matrix_{name}_{route}')
                             print('PASS',cases[-1],flush=True)
+            if 'catalogue-migration' in active:
+                # The entire original lifecycle is written by the published
+                # v0.13.5 runtime on its exact schema. All runtime invocations
+                # are synchronous; no worker or inbound writer runs during
+                # snapshot/DDL. The peer remains the same physical instance.
+                from plan_282_schema_plan import statements as plan_statements
+                mode='strict'
+                assert modes==('strict',),modes
+                sql("""UPDATE users SET step='none',wallet=50000,is_agent=0 WHERE userid IN (1001,9002);
+                    UPDATE setting SET value='{"sellState":"on","walletState":"on","cartToCartState":"on","renewAccountState":"on","renewAutoState":"on","agencyState":"off","remark":"digits"}' WHERE type='BOT_STATES';
+                    INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('migration-original-coupon','percent',20,0,4,-1)""")
+                def create_old(label,actor=1001,coupon=False):
+                    h='old-'+label
+                    p=php(mode,'checkout_insert',hash=h,type='BUY_SUB',price=100,actor=actor,quantity=0)
+                    assert p>0,(label,p)
+                    if coupon:
+                        r=php(mode,'checkout_discount',pay=p,code='migration-original-coupon',actor=actor)
+                        assert r['success'] and r['price']==80,r
+                        h=r['view']['pay']['hash_id']
+                    assert php(mode,'historical_checkout',pay=p) is True
+                    return p,h
+                def finish(op):
+                    for i in range(5):
+                        r=php(mode,'step',id=op)
+                        assert r['status'] in ('progressed','applied','completed'),r
+                        if r['status']=='completed':return
+                    raise AssertionError(('migration_incomplete',op))
+                paid,paid_hash=create_old('completed',coupon=True)
+                assert php(mode,'checkout_manual',pay=paid,submit=True,original_caption=True)
+                paid_op=int(sql(f"SELECT checkout_operation_id FROM pays WHERE id={paid}"))
+                result=php(mode,'checkout_approve',hash=paid_hash)
+                assert result['funding']=='funded' and result['operation']==paid_op,result
+                finish(paid_op)
+                did=int(sql(f"SELECT id FROM payment_delivery_intents WHERE service_operation_id={paid_op}"))
+                assert php(mode,'deliver',id=did)=='acknowledged'
+                # Age just the real synthetic delivery and its source, as in
+                # existing retention coverage. Original hashes are untouched.
+                sql(f"UPDATE service_operations SET updated_at=updated_at-INTERVAL 100 DAY,resolved_at=resolved_at-INTERVAL 100 DAY WHERE id={paid_op}; "
+                    f"UPDATE payment_delivery_intents SET created_at=created_at-INTERVAL 100 DAY,updated_at=updated_at-INTERVAL 100 DAY,dispatched_at=dispatched_at-INTERVAL 100 DAY,acknowledged_at=acknowledged_at-INTERVAL 100 DAY WHERE id={did}; "
+                    f"UPDATE payment_delivery_attempts SET started_at=started_at-INTERVAL 100 DAY,finished_at=finished_at-INTERVAL 100 DAY WHERE intent_id={did}")
+                r=php(mode,'delivery_retention')
+                assert int(r['preview']['preview_eligible'])==int(r['done']['processed_count'])==1,r
+                assert sql(f"SELECT sealed_payload FROM payment_delivery_intents WHERE id={did}").startswith('achdr1:achpe1:')
+                history=php(mode,'delivery_historical',id=paid_op)
+                assert history['delivered'],history
+                awaiting,await_hash=create_old('awaiting',coupon=True)
+                assert php(mode,'checkout_manual',pay=awaiting,submit=True,original_caption=True)
+                await_op=int(sql(f"SELECT checkout_operation_id FROM pays WHERE id={awaiting}"))
+                assert sql(f"SELECT stage FROM service_operations WHERE id={await_op}")=='awaiting_funds'
+                assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id={await_op}")=='held'
+                assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id={paid_op}")=='consumed'
+                unissued,unissued_hash=create_old('unissued',actor=9002)
+                assert sql(f"SELECT checkout_operation_id IS NULL FROM pays WHERE id={unissued}")=='1'
+                old_quote=php(mode,'original_receipt_quote',pay=awaiting,mode='standard')
+                assert (old_quote['days'],old_quote['volume'],old_quote['price'])==(30,2,80)
+                old_caption=php(mode,'original_staff_caption',pay=awaiting,mode='standard')
+                assert '30 روز' in old_caption and '2 گیگ' in old_caption,old_caption
+                # Compare every original table except the one whose
+                # representation changes. Add exact binary JSON/evidence
+                # readback in addition to MariaDB table checksums.
+                tables=sql('SHOW TABLES').splitlines()
+                protected=[t for t in tables if t!='server_plans']
+                checksum_query='CHECKSUM TABLE '+','.join(protected)
+                def checks(db=DB):
+                    return [row.split('\t')[-1] for row in owned.sql_command(work,env,checksum_query,db).strip().splitlines()]
+                before=checks()
+                quote_query="SELECT id,HEX(quote_payload),quote_sha256 FROM service_operations ORDER BY id"
+                pay_query="SELECT id,hash_id,price,HEX(checkout_draft_context),HEX(provider_snapshot) FROM pays ORDER BY id"
+                proof_query="SELECT id,pay_row_id,wallet_invoice_sha256,HEX(evidence_profile) FROM payment_attempts ORDER BY id"
+                delivery_query="SELECT id,HEX(sealed_payload),payload_sha256,source_digest FROM payment_delivery_intents ORDER BY id"
+                originals=[sql(q) for q in (quote_query,pay_query,proof_query,delivery_query)]
+                catalog_query="SELECT id,catid,server_id,HEX(title),price,HEX(descr),active,date,provider_group_ids FROM server_plans ORDER BY id"
+                catalogue=sql(catalog_query)
+                old_units=sql("SELECT id,days,volume FROM server_plans ORDER BY id")
+                backup=work/'catalogue-before.sql'
+                with backup.open('wb') as f:
+                    subprocess.run(['mariadb-dump','--no-defaults','--socket='+str(work/'mysql.sock'),'-uroot','--single-transaction','--skip-lock-tables',DB],
+                        env=env,stdout=f,stderr=subprocess.PIPE,check=True,timeout=60)
+                backup_digest=hashlib.sha256(backup.read_bytes()).hexdigest()
+                restored='fixture_catalogue_recovery'
+                def restore():
+                    sql('CREATE DATABASE '+restored+' CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
+                    assert hashlib.sha256(backup.read_bytes()).hexdigest()==backup_digest
+                    with backup.open('rb') as f:
+                        subprocess.run(['mariadb','--no-defaults','--socket='+str(work/'mysql.sock'),'-uroot',restored],
+                            env=env,stdin=f,capture_output=True,check=True,timeout=60)
+                    assert checks(restored)==before
+                    assert owned.sql_command(work,env,catalog_query,restored).strip()==catalogue
+                    assert owned.sql_command(work,env,"SELECT id,days,volume FROM server_plans ORDER BY id",restored).strip()==old_units
+                restore()
+                # Interruption after autocommitted additive DDL: do not run
+                # either runtime on the partial schema; restore the fenced
+                # original backup, then verify old runtime readability.
+                for statement in plan_statements()[:2]:
+                    r=subprocess.run(client[:-1]+[restored],input=statement,text=True,env=env,capture_output=True,timeout=30)
+                    assert r.returncode==0,r.stderr
+                assert owned.sql_command(work,env,"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='server_plans' AND COLUMN_NAME IN ('days','volume','duration_seconds','volume_bytes')",restored).strip()=='4'
+                assert checks(restored)==before
+                sql('DROP DATABASE '+restored)
+                restore()
+                assert php(mode,'original_receipt_quote',pay=awaiting,mode='standard',fixture_db=restored)==old_quote
+                sql('DROP DATABASE '+restored)
+                cases.append(mode+'_published_catalogue_backup_restore_and_interrupted_transition')
+                # Apply the exact shipped SQL in order on the fenced
+                # original DB, without --force or any data rewrite.
+                for statement in plan_statements():sql(statement)
+                assert checks()==before
+                assert [sql(q) for q in (quote_query,pay_query,proof_query,delivery_query)]==originals
+                assert sql(catalog_query)==catalogue
+                assert sql("SELECT COUNT(*) FROM server_plans WHERE duration_seconds=2592000 AND volume_bytes=2147483648")=='4'
+                execution_root=ROOT
+                assert php(mode,'historical_checkout',pay=unissued) is True
+                assert php(mode,'original_receipt_quote',pay=awaiting,mode='standard')==old_quote
+                assert php(mode,'original_staff_caption',pay=awaiting,mode='standard')==old_caption
+                assert php(mode,'delivery_historical',id=paid_op)==history
+                n=posts();wire=sql('SELECT COUNT(*) FROM fixture_telegram');money=finance()
+                assert php(mode,'deliver',id=did)=='acknowledged'
+                assert php(mode,'checkout_approve',hash=paid_hash)['credit']['replayed']
+                assert posts()==n and sql('SELECT COUNT(*) FROM fixture_telegram')==wire and finance()==money
+                assert [sql(q) for q in (quote_query,pay_query,proof_query,delivery_query)]==originals
+                # The awaiting-funds old invoice and old unissued draft
+                # remain actionable. Reuse original identity and terms.
+                r=php(mode,'checkout_approve',hash=await_hash)
+                assert r['funding']=='funded' and r['operation']==await_op,r
+                finish(await_op)
+                assert php(mode,'checkout_approve',hash=await_hash)['credit']['replayed']
+                assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id={await_op}")=='consumed'
+                assert sql(f"SELECT COUNT(*) FROM wallet_entries WHERE source_kind='service_debit' AND source_ref='{await_op}'")=='1'
+                assert sql(f"SELECT COUNT(*) FROM wallet_entries WHERE source_kind='payment_credit' AND source_ref='{awaiting}'")=='1'
+                r=php(mode,'checkout_wallet',hash=unissued_hash,actor=9002)
+                assert r['status']=='funded',r
+                old_draft_op=r['operation'];finish(old_draft_op)
+                assert php(mode,'checkout_wallet',hash=unissued_hash,actor=9002)['status']=='already_funded'
+                assert sql(f"SELECT COUNT(*) FROM service_effects WHERE source_kind='service_operation' AND source_ref IN ('{await_op}','{old_draft_op}') AND requested_bytes=2147483648")=='2'
+                assert posts()==n+2
+                for op in (await_op,old_draft_op):
+                    order=int(sql(f"SELECT order_id FROM service_effects WHERE source_kind='service_operation' AND source_ref='{op}'"))
+                    peer=native(order)
+                    assert peer['data_limit']==2147483648
+                    assert abs(int(datetime.fromisoformat(peer['expire'].replace('Z','+00:00')).timestamp())-int(time.time())-2592000)<180
+                assert sql(f"SELECT HEX(quote_payload),quote_sha256 FROM service_operations WHERE id={await_op}")==originals[0].splitlines()[1].split('\t',1)[1]
+                assert sql("SELECT userid,wallet FROM users WHERE userid IN (1001,9002) ORDER BY userid")=='1001\t50000\n9002\t49900'
+                cases.append(mode+'_published_catalogue_original_financial_native_delivery_replay')
+                new=php(mode,'plan_wizard_exact',title='Migrated exact plan')
+                ident=new['id'];h='new-exact-after-migration'
+                p=php(mode,'checkout_insert',hash=h,type='BUY_SUB',price=100,plan=ident)
+                assert p>0 and php(mode,'historical_checkout',pay=p) is True
+                r=php(mode,'checkout_wallet',hash=h)
+                assert r['status']=='funded',r
+                op=r['operation'];finish(op)
+                quote=json.loads(sql(f"SELECT quote_payload FROM service_operations WHERE id={op}"))['request']
+                assert (quote['days'],quote['volume'],quote['price'])==('s:43200','b:524288000',100)
+                assert sql(f"SELECT requested_bytes FROM service_effects WHERE source_kind='service_operation' AND source_ref='{op}'")=='524288000'
+                assert posts()==n+3
+                order=int(sql(f"SELECT order_id FROM service_effects WHERE source_kind='service_operation' AND source_ref='{op}'"))
+                peer=native(order)
+                assert peer['data_limit']==524288000
+                assert abs(int(datetime.fromisoformat(peer['expire'].replace('Z','+00:00')).timestamp())-int(time.time())-43200)<180
+                assert not faults and not errors,(faults,errors)
+                cases.append(mode+'_published_catalogue_new_exact_checkout_after_migration')
             if 'commerce' in active:
                 # Original zero-price commercial checkout, through actual
                 # reservation, Native execution, order, delivery and reports.
@@ -4493,6 +4696,88 @@ DELIMITER ;
                     report=php(mode,'promotion_report',rule=rid)
                     assert (report['funded'],report['completed'],report['paid'],report['recorded'],report['recorded_volume'],report['recorded_days'],report['unknown'])==(1,1,160,2,2,2,0),report
                     cases.append(mode+'_exact_subunit_agent_bulk_ratio_and_fixed_grants_reports')
+
+                    # Same exact base, with compatible/incompatible coupon
+                    # stacking, removal, stale identity, and original receipt.
+                    sql("UPDATE users SET wallet=50000,is_agent=0,step='none' WHERE userid=1001")
+                    campaign=mode+'-subunit-stack';coupon=mode+'-subunit-coupon';denied=mode+'-subunit-no-stack'
+                    cconfig=json.dumps(dict(routes=['standard'],stack=True,days={'kind':'fixed','value':1}))
+                    kconfig=json.dumps(dict(routes=['standard'],stack=True,volume={'kind':'ratio','numerator':3,'denominator':1}))
+                    badconfig=json.dumps(dict(routes=['standard'],stack=False,days={'kind':'fixed','value':1}))
+                    sql("INSERT INTO discounts(hash_id,rule_mode,title,rule_config,type,amount,expire_date,expire_count,can_use) VALUES "
+                        f"('{campaign}','campaign','Exact campaign','{cconfig}','percent',20,0,4,-1),"
+                        f"('{coupon}','coupon','Exact coupon','{kconfig}','amount',10,0,4,-1),"
+                        f"('{denied}','coupon','No stack','{badconfig}','amount',10,0,4,-1)")
+                    stale=mode+'-exact-subunit-stale'
+                    stale_id=php(mode,'checkout_insert',hash=stale,type='BUY_SUB',price=100,plan=pid,quantity=0)
+                    assert stale_id>0
+                    old_finance=finance();old_posts=posts()
+                    sql(f"UPDATE server_plans SET volume_bytes=536870912 WHERE id={pid}")
+                    # The already selected original must not acquire the new
+                    # units even when a campaign changes the effective quote.
+                    php(mode,'checkout_wallet',hash=stale,expect_error='service_plan_units_changed')
+                    assert finance()==old_finance and posts()==old_posts
+                    assert sql(f"SELECT checkout_operation_id IS NULL FROM pays WHERE id={stale_id}")=='1'
+                    sql(f"UPDATE server_plans SET volume_bytes=524288000 WHERE id={pid}")
+                    h=mode+'-exact-subunit-coupon'
+                    invoice=php(mode,'checkout_insert',hash=h,type='BUY_SUB',price=100,plan=pid,quantity=0)
+                    assert invoice>0 and sql(f"SELECT price FROM pays WHERE id={invoice}")=='80'
+                    original=sql(f"SELECT hash_id,price,HEX(checkout_draft_context) FROM pays WHERE id={invoice}")
+                    denied_result=php(mode,'checkout_discount',pay=invoice,code=denied)
+                    assert not denied_result['success'] and denied_result['reason']=='discount_campaign_incompatible',denied_result
+                    assert sql(f"SELECT hash_id,price,HEX(checkout_draft_context) FROM pays WHERE id={invoice}")==original
+                    r=php(mode,'checkout_discount',pay=invoice,code=coupon)
+                    assert r['success'] and r['price']==70 and r['bonus_volume']==1 and r['bonus_days']==0,r
+                    assert (r['view']['quote']['volume'],r['view']['quote']['days'])==('b:1598029824','s:129600')
+                    changed=r['view']['pay']['hash_id']
+                    assert changed!=h and php(mode,'historical_checkout',pay=invoice) is True
+                    assert sql(f"SELECT COUNT(*) FROM discount_redemptions WHERE discount_id IN (SELECT id FROM discounts WHERE hash_id IN ('{campaign}','{coupon}'))")=='0'
+                    r=php(mode,'checkout_discount_remove',pay=invoice,hash=changed)
+                    assert r and int(r['pay']['price'])==80 and r['quote']['volume']=='b:524288000' and r['quote']['days']=='s:129600',r
+                    assert r['pay']['hash_id']!=changed
+                    assert php(mode,'checkout_discount_remove',pay=invoice,hash=changed) is None
+                    r=php(mode,'checkout_discount',pay=invoice,code=coupon)
+                    assert r['success'] and r['price']==70,r
+                    h=r['view']['pay']['hash_id']
+                    assert php(mode,'checkout_manual',pay=invoice,submit=True,original_caption=True)
+                    op=int(sql(f"SELECT checkout_operation_id FROM pays WHERE id={invoice}"))
+                    assert sql(f"SELECT GROUP_CONCAT(state ORDER BY discount_id) FROM discount_redemptions WHERE service_operation_id={op}")=='held,held'
+                    q=promo_quote(op)
+                    assert (q['price'],q['days'],q['volume'])==(70,'s:129600','b:1598029824'),q
+                    receipt=php(mode,'original_staff_caption',pay=invoice,mode='standard')
+                    assert '36 ساعت' in receipt and '1524 مگابایت' in receipt,receipt
+                    rendered=sql(f"SELECT text FROM fixture_followup WHERE intent_id IN (SELECT id FROM payment_followup_intents WHERE pay_row_id={invoice} AND stage='receipt_admitted')")
+                    assert '36 ساعت' in rendered and '1524 مگابایت' in rendered,rendered
+                    pinned=sql(f"SELECT HEX(quote_payload),quote_sha256 FROM service_operations WHERE id={op}")
+                    attempt=sql(f"SELECT id,wallet_invoice_sha256 FROM payment_attempts WHERE pay_row_id={invoice}")
+                    draft=sql(f"SELECT hash_id,price,HEX(checkout_draft_context) FROM pays WHERE id={invoice}")
+                    # Changing the current plan does not reprice or reinterpret
+                    # the original issued receipt. Restore before other tests.
+                    sql(f"UPDATE server_plans SET duration_seconds=86400,volume_bytes=1073741824 WHERE id={pid}")
+                    assert php(mode,'original_staff_caption',pay=invoice,mode='standard')==receipt
+                    sql(f"UPDATE server_plans SET duration_seconds=43200,volume_bytes=524288000 WHERE id={pid}")
+                    wallet=int(sql("SELECT wallet FROM users WHERE userid=1001"));n=posts()
+                    result=php(mode,'checkout_approve',hash=h)
+                    assert result['funding']=='funded' and result['operation']==op,result
+                    assert php(mode,'checkout_approve',hash=h)['credit']['replayed']
+                    promo_complete(op)
+                    assert posts()==n+1
+                    assert sql(f"SELECT COUNT(*) FROM wallet_entries WHERE source_kind='service_debit' AND source_ref='{op}'")=='1'
+                    assert sql(f"SELECT COUNT(*) FROM wallet_entries WHERE source_kind='payment_credit' AND source_ref='{invoice}'")=='1'
+                    assert int(sql("SELECT wallet FROM users WHERE userid=1001"))==wallet
+                    assert sql(f"SELECT GROUP_CONCAT(state ORDER BY discount_id) FROM discount_redemptions WHERE service_operation_id={op}")=='consumed,consumed'
+                    assert sql(f"SELECT HEX(quote_payload),quote_sha256 FROM service_operations WHERE id={op}")==pinned
+                    assert sql(f"SELECT id,wallet_invoice_sha256 FROM payment_attempts WHERE pay_row_id={invoice}")==attempt
+                    assert sql(f"SELECT hash_id,price,HEX(checkout_draft_context) FROM pays WHERE id={invoice}")==draft
+                    order=int(sql(f"SELECT order_id FROM service_effects WHERE source_kind='service_operation' AND source_ref='{op}'"))
+                    assert native(order)['data_limit']==1598029824 and abs(promo_epoch(native(order)['expire'])-int(time.time())-129600)<180
+                    for code in (campaign,coupon):
+                        rid=int(sql(f"SELECT id FROM discounts WHERE hash_id='{code}'"))
+                        report=php(mode,'promotion_report',rule=rid)
+                        assert (report['funded'],report['completed'],report['paid'],report['recorded'],report['unknown'])==(1,1,70,1,0),report
+                        promo_pause(rid)
+                    cases.append(mode+'_exact_subunit_coupon_stack_remove_original_receipt_and_settlement')
+
                     sql("UPDATE users SET is_agent=0 WHERE userid=9002")
 
 
