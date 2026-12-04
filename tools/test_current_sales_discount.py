@@ -35,7 +35,14 @@ $botState=['walletState'=>'on'];
 $cancelKey=$removeKeyboard='{}';
 $from_id=$admin=9001;$events=[];
 function sendMessage(...$a){$GLOBALS['events'][]=$a;return (object)['ok'=>true];}
+function editText($mid,$body,$keys,$parse='HTML',$actor=null){
+    return \AchBot\Telegram\Messages\editText('bot',$GLOBALS['from_id'],$mid,$body,$keys,$parse,$actor);
+}
 function bot($method,$args=[]) {
+    if ($method==='editMessageText' && ($GLOBALS['x']['op']??null)==='stats_route') {
+        $GLOBALS['events'][]=[$method,$args];
+        return (object)['ok'=>true,'result'=>(object)['chat'=>(object)['id'=>$args['chat_id']],'message_id'=>$args['message_id']]];
+    }
     if ($method!=='getChat') throw new RuntimeException('unexpected_transport');
     return (object)['ok'=>true,'result'=>(object)['first_name'=>'Fixture','username'=>'fixture']];
 }
@@ -62,6 +69,25 @@ if ($x['op']==='report') {
     $body=$titles[$x['menu']]??'';
     $keys=getBotReportKeys($x['menu'],$body,(int)($x['page']??0));
     $r=$keys===false?$events:json_decode($keys,true,512,JSON_THROW_ON_ERROR)+['body'=>$body];
+} elseif ($x['op']==='stats_route') {
+    require_once $root.'/src/Admin/Access.php';
+    require_once $root.'/src/Telegram/Conversation.php';
+    require_once $root.'/src/Telegram/Messages.php';
+    $from_id=(int)$x['actor'];
+    $userInfo=fetchData("SELECT * FROM users WHERE userid=?",['i',$from_id])->fetch_assoc();
+    $message_id=81;$data=$x['callback'];$botToken='7000000001:fixture';
+    $sourceMessage=['message_id'=>$x['source_id']??81,'chat'=>['type'=>'private','id'=>$x['chat']??$from_id],
+        'from'=>['is_bot'=>true,'id'=>$x['bot_id']??7000000001],
+        'reply_markup'=>['inline_keyboard'=>$x['keys']]];
+    $sourceMessage+=($x['rich']??false)?['rich_message'=>['blocks'=>[]]]:['text'=>'Fixture'];
+    $update=json_decode(json_encode(['callback_query'=>['data'=>$data,'from'=>['id'=>$from_id,'is_bot'=>false],
+        'message'=>$sourceMessage]],JSON_THROW_ON_ERROR));
+    $source=file_get_contents($root.'/bot.php');
+    $start=strpos($source,'$statOptions = [');$end=strpos($source,"require __DIR__ . '/src/Admin/Roles.php';",$start);
+    if ($start===false || $end===false) throw new RuntimeException('stats_route_boundary');
+    register_shutdown_function(static function(){echo json_encode(['result'=>$GLOBALS['events']],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);});
+    eval(substr($source,$start,$end-$start));
+    exit;
 } elseif ($x['op']==='range') {
     calculateSalesBetweenDates($x['start'],$x['end']);$r=$events;
 } elseif ($x['op']==='payments') {
@@ -260,6 +286,35 @@ def main():
             '📈 50 بیشترین مبلغ پرداختی تا امروز','📅 50 بیشترین مبلغ پرداختی ماه گذشته',
             '🗓 50 بیشترین مبلغ پرداختی 7 روز گذشته','⏱ 50 بیشترین مبلغ پرداختی 24 ساعت گذشته']
         cases.append('approved_sales_rich_grouping_and_rank_buttons')
+        # Exercise the real route, existing capability and source-proof checks,
+        # and native wire adapters together without a real Telegram request.
+        menu=invoke('stats_menu',menu='show_stats_menu')
+        def navigate(actor,callback,source,**extra):
+            return invoke('stats_route',actor=actor,callback=callback,keys=source['inline_keyboard'],**extra)
+        for view in ('stats_users','stats_orders','stats_sales'):
+            events=navigate(9001,view,menu)
+            assert len(events)==1 and events[0][0]=='editMessageText',events
+            wire=events[0][1]
+            assert wire['chat_id']==9001 and wire['message_id']==81 and 'text' not in wire
+            overview(wire['rich_message'])
+            current=json.loads(wire['reply_markup'])
+            back=navigate(9001,'show_stats_menu',current,rich=True)
+            assert len(back)==1 and back[0][0]=='editMessageText'
+            assert back[0][1]['message_id']==81 and 'rich_message' not in back[0][1]
+            assert json.loads(back[0][1]['reply_markup'])=={'inline_keyboard':menu['inline_keyboard']}
+        assert not navigate(1001,'stats_sales',menu)
+        assert not navigate(9002,'stats_sales',menu)
+        sql("INSERT INTO setting(type,value) VALUES ('ADMIN_ROLE_9002','manager')")
+        assert navigate(9002,'stats_sales',menu)[0][1]['chat_id']==9002
+        assert not navigate(9002,'stats_sales',menu,bot_id=7000000002)
+        assert not navigate(9002,'stats_sales',menu,source_id=82)
+        assert not navigate(9002,'stats_sales',menu,chat=9001)
+        assert not navigate(9002,'stats_sales_p1',menu)
+        sql("UPDATE setting SET value='support' WHERE type='ADMIN_ROLE_9002'")
+        assert not navigate(9002,'show_stats_menu',report,rich=True)
+        sql("DELETE FROM setting WHERE type='ADMIN_ROLE_9002'")
+        cases.append('stats_route_native_edit_back_and_existing_role_boundary')
+
         # Exercise the actual character limit with maximum-sized stored names,
         # including ampersands, markup-like content and leading operator emoji.
         # A second pass uses short labels to exercise the independent block limit.
@@ -276,6 +331,10 @@ def main():
                     seen.extend(label for _,_,rows in groups_page for label,_ in rows)
                     nav=actions(v)
                     if page: assert f'{menu}_p{page-1}' in nav
+                    if page==0 and f'{menu}_p1' in nav:
+                        events=navigate(9001,f'{menu}_p1',v,rich=True)
+                        assert len(events)==1 and events[0][1]['rich_message']==invoke('stats_menu',menu=menu,page=1)['body']
+
                     assert 'show_stats_menu' in nav
                     if f'{menu}_p{page+1}' not in nav:break
                     page+=1

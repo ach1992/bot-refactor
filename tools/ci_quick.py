@@ -874,6 +874,7 @@ REQUIRED_SCENARIOS = {
         'boundary:malformed-type',
         "actual_sales_body_net_completed_value_wallet_origin_and_original_windows",
         "approved_sales_rich_grouping_and_rank_buttons",
+        "stats_route_native_edit_back_and_existing_role_boundary",
         "report_native_length_pagination_and_literal_server_labels",
         "report_empty_collapsed_server_groups",
         "actual_payment_reports_preserve_incoming_receipts",
