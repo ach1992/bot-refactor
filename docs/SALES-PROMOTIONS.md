@@ -380,17 +380,21 @@ using the actual installed schema and not just the reported release label:
 
 | Verified installed schema | Generate review-only SQL |
 | --- | --- |
-| v0.12.7 (37 tables) | `python3 tools/promotion_252_schema_plan.py` |
-| v0.13.0, v0.13.1 or v0.13.2 (45 tables, identical schema Git blob `84950802b91f22e805b0f477deeced587e0b5233`) | `python3 tools/promotion_252_schema_plan.py --from-qa-broadcast` |
-| Already upgraded to the exact current canonical schema (including v0.13.3 and v0.13.4) | No schema transition; verify actual structure and data. |
+| v0.12.7 (37 tables) | `python3 tools/promotion_252_schema_plan.py`, then `python3 tools/lifecycle_281_schema_plan.py` |
+| v0.13.0, v0.13.1 or v0.13.2 (45 tables, identical schema Git blob `84950802b91f22e805b0f477deeced587e0b5233`) | `python3 tools/promotion_252_schema_plan.py --from-qa-broadcast`, then `python3 tools/lifecycle_281_schema_plan.py` |
+| v0.13.3 or v0.13.4 (verified post-promotion canonical schema, 45 tables) | `python3 tools/lifecycle_281_schema_plan.py` |
+| Already upgraded to the exact current canonical schema (v0.13.5, 46 tables) | No schema transition; verify actual structure and data. |
 
 The broadcast-only option name refers to its original verified QA baseline;
 the same schema is present in the three listed published tags. It adds
 six columns and updates/adds the two recipient constraints, preserving
 original rows. The full v0.12.7 transition also extends the original
 redemption journal with a surrogate key while preserving service uniqueness
-and foreign keys. The generator prints SQL without connecting to a database.
-Do not replay a full or partial plan against an already-upgraded instance.
+and foreign keys. Both generators print SQL without connecting to a database.
+Rehearse the applicable sequence in order, verify the intermediate schema
+before retention, and check the final canonical structure and data.
+The table count alone is not a schema identity. Do not replay a full or
+partial plan against an already-upgraded instance.
 For any other or partially applied baseline, reconcile actual metadata
 before selecting a transition; do not guess or apply fresh-install SQL.
 

@@ -130,16 +130,16 @@ snapshot: retain their original cursor and admission semantics, without
 replaying a recipient. New confirmations pin the actual definition and
 recipient set. The fresh-schema test rehearses the additive change on
 the exact v0.12.7 schema and compares preserved source data and the new
-schema. The final candidate's complete migration plan must be reviewed
-against the actual installed baseline and executed only with separate
-Owner authorization; this development does not migrate live databases.
+schema. Review the complete migration plan against the actual installed baseline
+and execute it only with separate Owner authorization.
 
 ## Domain retention representations (#281)
 
-Development checkpoint: the shared request coordinator, existing Cron lane,
-Bot Settings entrypoint and source-owned retention handlers below are
-implemented in the unreleased development branch. No authorization to
-migrate, activate or compact any installed instance is implied.
+The shared request coordinator, existing Cron lane, Bot Settings entrypoint
+and source-owned retention handlers below are available from v0.13.5.
+See the [active retention acceptance record](https://github.com/ach1992/bot-refactor/issues/281)
+for verified installed state and remaining acceptance. Release publication
+does not authorize migration, activation or compaction of an installed instance.
 
 Advertising: original tracked ACK and unique-touch totals remain exact as
 live entry counts plus the two compacted counters on the original
@@ -605,15 +605,16 @@ allocation and per-table DATA_FREE); DATA_FREE may describe shared space
 and must not be summed as reclaimed disk. Actual physical allocation
 requires separate authorized measurement and maintenance.
 
-The additive v0.13.4 transition is emitted offline by
-`python3 tools/lifecycle_281_schema_plan.py`. Earlier supported upgrade
-rehearsals apply the prior promotion transition and then the retention
-transition, not the prior transition again on v0.13.4. The versioned
-source-plan columns are part of that same new journal's canonical CREATE,
-not a second migration/table. #281 has not been released or installed;
-unreleased fixture layouts are not deployed compatibility targets.
-Deployment requires inspection, restorable backup, and separate authorization. After actual
-compaction, older code that only counts live ad entries or expects every
+The additive transition from the v0.13.3/v0.13.4 canonical schema to
+v0.13.5 is emitted offline by
+`python3 tools/lifecycle_281_schema_plan.py`. Use the
+[installed-baseline upgrade guide](SALES-PROMOTIONS.md#upgrade-and-validation)
+for the ordered transitions from earlier supported schemas; do not replay
+a completed promotion or retention migration. The versioned source-plan
+columns are part of that same new journal's canonical CREATE, not a second
+migration/table. Unreleased fixture layouts are not deployed compatibility
+targets. Deployment requires inspection, restorable backup, and separate
+authorization. After actual compaction, older code that only counts live ad entries or expects every
 followup to contain its original encrypted body cannot correctly
 interpret the new representations: rollback must preserve the complete
 database/runtime pairing (restore verified pre-cleanup evidence or fix
@@ -845,8 +846,8 @@ This disposition retains small, meaningful business facts and original
 evidence, not arbitrary age-based full-history archives. It does not assert
 that damaged or unidentified installed records can be automatically
 classified without evidence. No provider call or financial effect belongs
-to a storage worker. The independently reviewed candidate must confirm
-these preservation decisions and challenge any unnecessarily retained data.
+to a storage worker. Independent review must verify these preservation
+decisions and challenge any unnecessarily retained data.
 
 The combined disposable workload is in
 `tools/benchmark_mixed_retention.py`. It reuses the existing Wallet
@@ -872,8 +873,9 @@ Do not sum overlapping suite populations as a single dataset; this is
 complementary domain evidence, not a claim that all families ran together
 under mixed Native/provider traffic or installed capacity.
 
-Acceptance still requires the exact integration candidate's CI and
-independent HIGH_ASSURANCE review, plus separately authorized installed
-migration, readback and target-specific physical reclamation rehearsal.
+Exact integration CI and independent HIGH_ASSURANCE review establish
+source evidence; they do not establish installed acceptance. Track the
+separately authorized installed migration, readback, and target-specific
+physical reclamation rehearsal in [#281](https://github.com/ach1992/bot-refactor/issues/281).
 Never install a schema transition, execute cleanup on installed data,
 or release merely because the isolated fixture passed.

@@ -52,13 +52,18 @@ and original evidence. Verify source identity and recovery before any separately
 authorized deployment or schema change. Never apply fresh-install SQL to an
 existing database or replay historical pending workflows. See the
 [installed-baseline upgrade guide](docs/SALES-PROMOTIONS.md#upgrade-and-validation)
-for the distinct v0.12.7 and v0.13.x schema transitions.
+for the ordered additive transitions to the current schema, including
+retention from v0.13.3/v0.13.4 to v0.13.5.
 
 For scheduled Telegram backups, see [multipart delivery and verified restore](docs/FRESH-INSTALL.md#telegram-database-backup-delivery).
 For cancellation and genuine original-payment recovery, see
 [payment checkout and message lifecycle](docs/PAYMENT-UX-LIFECYCLE.md).
 Staff sales, user and subscription statistics use native Rich Message tables;
 see [Telegram presentation](docs/TELEGRAM-PRESENTATION.md#staff-statistics-overviews).
+Storage Management under Bot Settings provides category-specific retention
+policy, inventory, preview, and confirmed cleanup; automatic cleanup is OFF
+by default. See the [retention and recovery contract](docs/CURRENT-STORAGE-HYGIENE.md)
+for protected evidence, migration, and separately authorized physical reclamation.
 
 
 ## Documentation
