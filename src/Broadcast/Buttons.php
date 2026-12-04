@@ -39,6 +39,13 @@ function achbotBroadcastButtonRows(array $job): array {
         [[['kind'=>'buy','text'=>achbotMessage(($job['tracking_seconds']??null)===null?
             'legacy_buttons.start_bot':'customer_marketing.ad_cta')]]];
 }
+/** Describe the actual recipient keyboard, including inherited and empty modes. */
+function achbotBroadcastButtonSummary(array $job): string {
+    $count=array_sum(array_map('count',achbotBroadcastButtonRows($job)));
+    if ($count===0) return achbotMessage('broadcast.cta.none');
+    if (($job['button_definition']??null)===null) return achbotMessage('broadcast.cta.count_default');
+    return achbotMessage('broadcast.cta.count_custom',['count'=>number_format($count)]);
+}
 function achbotBroadcastHasPurchaseButton(array $job): bool {
     foreach (achbotBroadcastButtonRows($job) as $row)
         foreach ($row as $b) if ($b['kind']==='buy') return true;
