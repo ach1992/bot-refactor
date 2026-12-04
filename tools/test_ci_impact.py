@@ -80,9 +80,16 @@ class ImpactTests(unittest.TestCase):
     def test_service_section_proof(self):
         for name,(section,mode) in ci_impact.SERVICE_VARIANTS.items():
             modes=["strict","off"] if mode=="both" else [mode]
-            cases=(["actual_large_buy_all_names_bounded_durable_owner_channel_reports"] if section=="bulk"
+            cases=(["actual_large_buy_all_names_bounded_durable_owner_channel_reports",
+                    "terminal_service_continuations_and_partial_refund_exact_original_deduplication"] if section=="bulk"
                    else [m+"_"+case for m in modes for case in ci_quick.SERVICE_REQUIRED_CASES[section]])
             report={"complete":True,"section":section,"mysqli_modes":modes,"checks":cases,"cases":len(cases)}
+            if section in ("matrix","matrix-buy-variants"):
+                routes=("standard","renew","day","volume") if section=="matrix" else ("custom","agent-single","agent-bulk")
+                report["retention_metrics"]=[{"kind":"abandoned_checkout","mode":m,"route":r,
+                    "eligible_rows":1,"repeat_eligible":0,"saved_bytes":100} for m in modes for r in routes]
+                with self.assertRaises(ValueError):
+                    ci_quick.validate_proof(name,json.dumps({**report,"retention_metrics":report["retention_metrics"][:-1]}))
             self.assertEqual(ci_quick.validate_proof(name,json.dumps(report))["case_names"],cases)
             with self.assertRaises(ValueError):
                 ci_quick.validate_proof(name,json.dumps({**report,"section":"wrong"}))
