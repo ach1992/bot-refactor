@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import subprocess
 import time
+import re
 
 import database_fixture as owned
 from source_fixture import write_extracted_driver
@@ -33,7 +34,14 @@ $botState=['walletState'=>'on'];
 $cancelKey=$removeKeyboard='{}';
 $from_id=$admin=9001;$events=[];
 function sendMessage(...$a){$GLOBALS['events'][]=$a;return (object)['ok'=>true];}
+function editText($mid,$body,$keys,$parse='HTML',$actor=null){
+    return \AchBot\Telegram\Messages\editText('bot',$GLOBALS['from_id'],$mid,$body,$keys,$parse,$actor);
+}
 function bot($method,$args=[]) {
+    if ($method==='editMessageText' && ($GLOBALS['x']['op']??null)==='stats_route') {
+        $GLOBALS['events'][]=[$method,$args];
+        return (object)['ok'=>true,'result'=>(object)['chat'=>(object)['id'=>$args['chat_id']],'message_id'=>$args['message_id']]];
+    }
     if ($method!=='getChat') throw new RuntimeException('unexpected_transport');
     return (object)['ok'=>true,'result'=>(object)['first_name'=>'Fixture','username'=>'fixture']];
 }
@@ -44,7 +52,7 @@ foreach (['fetchData','sendChunkedMessages','getBotReportKeys','calculateSalesBe
     eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php',$name)));
 $x=json_decode($argv[4],true,512,JSON_THROW_ON_ERROR);
 if ($x['op']==='report') {
-    $body=$again='';
+    $body=$again=achbotMessage('labels.admin_sales_stats');
     $r=json_decode(getBotReportKeys('stats_sales',$body),true,512,JSON_THROW_ON_ERROR);
     if ($r!==json_decode(getBotReportKeys('stats_sales',$again),true,512,JSON_THROW_ON_ERROR) || $body!==$again)
         throw new RuntimeException('unstable report');
@@ -54,9 +62,31 @@ if ($x['op']==='report') {
 } elseif ($x['op']==='user_info') {
     $r=getUserInfoKeys($x['owner']);
 } elseif ($x['op']==='stats_menu') {
-    $body='';
+    $titles=['stats_users'=>achbotMessage('bot.bot.webhook_ingress_authenticated.text.d4b423ba4f'),
+        'stats_orders'=>achbotMessage('labels.admin_subscription_stats'),
+        'stats_sales'=>achbotMessage('labels.admin_sales_stats')];
+    $body=$titles[$x['menu']]??'';
     $keys=getBotReportKeys($x['menu'],$body,(int)($x['page']??0));
     $r=$keys===false?$events:json_decode($keys,true,512,JSON_THROW_ON_ERROR)+['body'=>$body];
+} elseif ($x['op']==='stats_route') {
+    require_once $root.'/src/Admin/Access.php';
+    require_once $root.'/src/Telegram/Conversation.php';
+    require_once $root.'/src/Telegram/Messages.php';
+    $from_id=(int)$x['actor'];
+    $userInfo=fetchData("SELECT * FROM users WHERE userid=?",['i',$from_id])->fetch_assoc();
+    $message_id=81;$data=$x['callback'];$botToken='7000000001:fixture';
+    $sourceMessage=['message_id'=>$x['source_id']??81,'chat'=>['type'=>'private','id'=>$x['chat']??$from_id],
+        'from'=>['is_bot'=>true,'id'=>$x['bot_id']??7000000001],
+        'reply_markup'=>['inline_keyboard'=>$x['keys']]];
+    $sourceMessage+=($x['rich']??false)?['rich_message'=>['blocks'=>[]]]:['text'=>'Fixture'];
+    $update=json_decode(json_encode(['callback_query'=>['data'=>$data,'from'=>['id'=>$from_id,'is_bot'=>false],
+        'message'=>$sourceMessage]],JSON_THROW_ON_ERROR));
+    $source=file_get_contents($root.'/bot.php');
+    $start=strpos($source,'$statOptions = [');$end=strpos($source,"require __DIR__ . '/src/Admin/Roles.php';",$start);
+    if ($start===false || $end===false) throw new RuntimeException('stats_route_boundary');
+    register_shutdown_function(static function(){echo json_encode(['result'=>$GLOBALS['events']],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);});
+    eval(substr($source,$start,$end-$start));
+    exit;
 } elseif ($x['op']==='range') {
     calculateSalesBetweenDates($x['start'],$x['end']);$r=$events;
 } elseif ($x['op']==='payments') {
@@ -101,6 +131,68 @@ if (!is_file($argv[4])) {$db->rollback();exit(7);}
 $db->query("UPDATE service_operations SET stage='completed' WHERE userid=2009 AND command_kind='checkout'");
 $db->commit();
 '''
+
+def overview(body):
+    assert body['is_rtl'] is True and body['skip_entity_detection'] is True, body
+    assert set(body)=={'blocks','is_rtl','skip_entity_detection'}
+    blocks=body['blocks']
+    assert blocks[0]['type']=='heading' and blocks[0]['size']==1 and blocks[0]['text']
+    def measure(blocks):
+        chars=units=0
+        for block in blocks:
+            units+=1
+            if block['type']=='table':
+                units+=len(block['cells'])
+                for row in block['cells']:
+                    for cell in row:
+                        t=cell['text']
+                        chars+=len(t['text'] if isinstance(t,dict) else t)
+            elif block['type']=='details':
+                chars+=len(block['summary'])
+                c,u=measure(block['blocks'])
+                chars+=c;units+=u
+            else:
+                chars+=len(block['text'])
+        return chars,units
+    chars,units=measure(blocks)
+    assert chars<=32768 and units<=500,(chars,units)
+    groups=[];heading='';collapsed=False
+    for node in blocks[1:]:
+        if node['type']=='heading':
+            assert node['size']==3
+            heading=node['text'];collapsed=False
+            continue
+        if node['type']=='details':
+            assert not node.get('is_open')
+            heading=node['summary'];collapsed=True
+            assert len(node['blocks'])==1
+            node=node['blocks'][0]
+        if node['type']=='paragraph':
+            assert node['text']==catalog_message('admin_settings.config.stats.empty')
+            groups.append((heading,collapsed,[]))
+            heading='';collapsed=False
+            continue
+        assert node['type']=='table'
+        assert all(node[k] is True for k in ('is_bordered','is_striped','is_compact'))
+        assert node['cells'][0]==[
+            {'text':catalog_message('admin_settings.config.stats.value'),'align':'center','is_header':True},
+            {'text':catalog_message('admin_settings.config.stats.metric'),'align':'center','is_header':True}]
+        rows=[]
+        for row in node['cells'][1:]:
+            assert len(row)==2
+            value,label=row
+            assert all(c['align']=='center' and not c.get('is_header') for c in row)
+            assert value['text']['type']=='bold' and isinstance(label['text'],str)
+            rows.append((label['text'],value['text']['text']))
+        groups.append((heading,collapsed,rows))
+        heading='';collapsed=False
+    return groups
+
+def facts(groups):
+    return dict(pair for _,_,rows in groups for pair in rows)
+
+def actions(view):
+    return [b['callback_data'] for row in view['inline_keyboard'] for b in row]
 
 def main():
     parser=argparse.ArgumentParser()
@@ -182,47 +274,103 @@ def main():
         # Distinct report date windows and original plan/server ownership.
         report=invoke('report')
         body=report['body']
-        by_label=dict(line.split(': ',1) for line in body.splitlines() if ': ' in line)
+        groups=overview(body)
+        assert len(groups)==8 and [g[1] for g in groups]==[False,False]+[True]*6,groups
+        assert groups[0][2][0][0]=='📈 فروش کل' and groups[0][2][1][0]==catalog_message('admin_settings.config.sales_operation_count')
+        assert groups[1][0]==catalog_message('admin_settings.config.stats.sales_periods')
+        assert groups[2][0]==catalog_message('admin_settings.config.stats.wallet_abandoned')
+        by_label=facts(groups)
         expected={
-            '📈 فروش کل':870000,'🛍 فروش ماه':800000,'🤝 ماه':300000,
-            '💼 مجموع فروش با کیف پول':500000,
+            '📈 فروش کل':870000,'فروش ماه':800000,'ماه':300000,
+            'مجموع فروش با کیف پول':500000,
         }
         for label,amount in expected.items():
             assert by_label[label].startswith(f'{amount:,} '),(label,by_label.get(label),body)
         assert by_label[catalog_message('admin_settings.config.sales_operation_count')]=='5',body
-        assert by_label[catalog_message('admin_settings.config.get_plan_title.button.4992ee1ce3')]=='3 عملیات',body
-        assert '4' in by_label[catalog_message('admin_settings.config.get_plan_title.button.4a9dde94ce')],body
-        assert catalog_message('admin_settings.config.get_plan_title.button.ec06326997') in body
+        assert by_label['تعداد فروش با کیف پول']=='3 عملیات',body
+        assert '4' in by_label['کاربران با خرید رها شده'],body
+        assert groups[3][0]==catalog_message('admin_settings.config.get_plan_title.button.ec06326997')
         def section(key):
-            title='<b>'+catalog_message('admin_settings.config.get_plan_title.button.'+key)+'</b>'
-            return body.split(title,1)[1].split('<b>',1)[0]
+            title=catalog_message('admin_settings.config.get_plan_title.button.'+key)
+            return dict(next(rows for heading,_,rows in groups if heading==title))
         for section_key,label,amount in [('e24c37f91d','Fixture A (#2)',420000),('e24c37f91d','Fixture B (#3)',450000),
                 ('b5fda480a4','Fixture A (#2)',350000),('b5fda480a4','Fixture B (#3)',450000),
                 ('e24c37f91d','Fixture Empty (#4)',0),('ee3938f6be','Plan A (#7)',420000),('ee3938f6be','Plan B (#8)',450000)]:
-            assert f'{label}: {amount:,} ' in section(section_key),(section_key,label,body)
+            assert section(section_key)[label].startswith(f'{amount:,} '),(section_key,label,body)
         assert {b['callback_data'] for row in report['inline_keyboard'] for b in row}=={
             'top_50_pays','top_50_pays_month','top_50_pays_week','top_50_pays_24h','custom_sales_date','show_stats_menu'}
         cases.append('actual_sales_body_net_completed_value_wallet_origin_and_original_windows')
-        # More than one Telegram message of server facts must remain readable
-        # and complete without truncation or invented static callbacks.
-        for sid in range(100,144):
-            sql(f"INSERT INTO server_info(id,title,ucount,remark,flag,active,state) VALUES ({sid},CONCAT('&<fixture> ',REPEAT('A',70)),'100','x','',1,1)")
-        pages=[];page=0
-        while True:
-            v=invoke('stats_menu',menu='stats_sales',page=page)
-            import html,re
-            plain=html.unescape(re.sub(r'</?b>','',v['body']))
-            assert len(plain.encode('utf-16-le'))//2<=4096
-            pages.append(v['body'])
-            nav=[b['callback_data'] for row in v['inline_keyboard'] for b in row]
-            if f'stats_sales_p{page+1}' not in nav:break
-            page+=1
-            assert page<10
-        assert len(pages)>1 and '&amp;&lt;fixture&gt;' in ''.join(pages)
-        for sid in range(100,144):
-            assert ''.join(pages).count(f'(#{sid}):')==2
-        sql('DELETE FROM server_info WHERE id BETWEEN 100 AND 143')
+        assert [row[0]['text'] for row in report['inline_keyboard'][:4]]==[
+            '📈 50 بیشترین مبلغ پرداختی تا امروز','📅 50 بیشترین مبلغ پرداختی ماه گذشته',
+            '🗓 50 بیشترین مبلغ پرداختی 7 روز گذشته','⏱ 50 بیشترین مبلغ پرداختی 24 ساعت گذشته']
+        cases.append('approved_sales_rich_grouping_and_rank_buttons')
+        # Exercise the real route, existing capability and source-proof checks,
+        # and native wire adapters together without a real Telegram request.
+        menu=invoke('stats_menu',menu='show_stats_menu')
+        def navigate(actor,callback,source,**extra):
+            return invoke('stats_route',actor=actor,callback=callback,keys=source['inline_keyboard'],**extra)
+        for view in ('stats_users','stats_orders','stats_sales'):
+            events=navigate(9001,view,menu)
+            assert len(events)==1 and events[0][0]=='editMessageText',events
+            wire=events[0][1]
+            assert wire['chat_id']==9001 and wire['message_id']==81 and 'text' not in wire
+            overview(wire['rich_message'])
+            current=json.loads(wire['reply_markup'])
+            back=navigate(9001,'show_stats_menu',current,rich=True)
+            assert len(back)==1 and back[0][0]=='editMessageText'
+            assert back[0][1]['message_id']==81 and 'rich_message' not in back[0][1]
+            assert json.loads(back[0][1]['reply_markup'])=={'inline_keyboard':menu['inline_keyboard']}
+        assert not navigate(1001,'stats_sales',menu)
+        assert not navigate(9002,'stats_sales',menu)
+        sql("INSERT INTO setting(type,value) VALUES ('ADMIN_ROLE_9002','manager')")
+        assert navigate(9002,'stats_sales',menu)[0][1]['chat_id']==9002
+        assert not navigate(9002,'stats_sales',menu,bot_id=7000000002)
+        assert not navigate(9002,'stats_sales',menu,source_id=82)
+        assert not navigate(9002,'stats_sales',menu,chat=9001)
+        assert not navigate(9002,'stats_sales_p1',menu)
+        sql("UPDATE setting SET value='support' WHERE type='ADMIN_ROLE_9002'")
+        assert not navigate(9002,'show_stats_menu',report,rich=True)
+        sql("DELETE FROM setting WHERE type='ADMIN_ROLE_9002'")
+        cases.append('stats_route_native_edit_back_and_existing_role_boundary')
+
+        # Exercise the actual character limit with maximum-sized stored names,
+        # including ampersands, markup-like content and leading operator emoji.
+        # A second pass uses short labels to exercise the independent block limit.
+        for long in (True,False):
+            name='🧑‍💻 &<fixture> '+('آ'*150 if long else 'A')
+            for sid in range(100,400):
+                sql(f"INSERT INTO server_info(id,title,ucount,remark,flag,active,state) VALUES ({sid},{literal(name)},'100','x','',1,1)")
+            for menu,multiplicity in [('stats_sales',2),('stats_orders',1)]:
+                seen=[];page=0;pages=[]
+                while True:
+                    v=invoke('stats_menu',menu=menu,page=page)
+                    groups_page=overview(v['body'])
+                    pages.append(v)
+                    seen.extend(label for _,_,rows in groups_page for label,_ in rows)
+                    nav=actions(v)
+                    if page: assert f'{menu}_p{page-1}' in nav
+                    if page==0 and f'{menu}_p1' in nav:
+                        events=navigate(9001,f'{menu}_p1',v,rich=True)
+                        assert len(events)==1 and events[0][1]['rich_message']==invoke('stats_menu',menu=menu,page=1)['body']
+
+                    assert 'show_stats_menu' in nav
+                    if f'{menu}_p{page+1}' not in nav:break
+                    page+=1
+                    assert page<20
+                if long or multiplicity==2: assert len(pages)>1
+                for sid in range(100,400):
+                    assert seen.count(f'{name} (#{sid})')==multiplicity
+                assert any('&<fixture>' in label for label in seen) and not any('&amp;' in label for label in seen)
+                assert invoke('stats_menu',menu=menu,page=9999)==pages[-1]
+                assert invoke('stats_menu',menu=menu,page=-1)==pages[0]
+            sql('DELETE FROM server_info WHERE id BETWEEN 100 AND 399')
         cases.append('report_native_length_pagination_and_literal_server_labels')
+        # Sales empty dynamic server/plan groups remain collapsed and explicit.
+        sql("DELETE FROM server_info WHERE id IN (2,3,4)")
+        empty_view=overview(invoke('stats_menu',menu='stats_sales')['body'])
+        assert empty_view[4][1:] == (True,[]) and empty_view[5][1:] == (True,[])
+        sql("INSERT INTO server_info(id,title,ucount,remark,flag,active,state) VALUES (2,'Fixture A','100','a','',1,1),(3,'Fixture B','100','b','',1,1),(4,'Fixture Empty','100','c','',1,1)")
+        cases.append('report_empty_collapsed_server_groups')
         # Explicit payment history remains receipt-based, including incoming
         # money credited despite invalidated services and independent topups.
         assert invoke('payment_sum',owner=2010).startswith('110,000 ')
@@ -432,7 +580,13 @@ def main():
         sql(f"INSERT INTO orders_list(userid,token,transid,fileid,server_id,remark,uuid,expire_date,link,amount,status,date) VALUES (1001,'','',0,2,'fixture-import','',0,'[]',0,1,'{now}'),(99999,'','',0,2,'fixture-orphan','',0,'[]',0,1,'{now}')")
         view=invoke('stats_menu',menu='stats_users')
         keys=view['inline_keyboard']
-        labels=dict(line.split(': ',1) for line in view['body'].splitlines() if ': ' in line)
+        user_groups=overview(view['body'])
+        assert [g[1] for g in user_groups]==[False,False] and len(user_groups[0][2])==6 and len(user_groups[1][2])==4
+        assert user_groups[1][0]==catalog_message('admin_settings.config.stats.new_users')
+        assert all(re.match(r'[^\w\s]',label) for _,_,rows in user_groups for label,_ in rows)
+        assert [row[0]['text'] for row in keys[:4]]==['📈 50 بیشترین موجودی','📦 50 بیشترین تعداد اشتراک','🛍 50 بیشترین حجم خرید','🧑‍💼 کاربران همکار']
+        assert actions(view)==['top_50_wallet','top_50_orders','top_50_users_pays','agent_users_list','show_stats_menu']
+        labels=facts(user_groups)
         assert int(labels[catalog_message('admin_settings.config.get_bot_report_keys.button.1dec5ab169')])==1,keys
         assert int(labels[catalog_message('admin_settings.config.get_bot_report_keys.button.31f6ac9005')])==int(sql("SELECT COUNT(*) FROM users"))-1,keys
         expected=int(sql("SELECT SUM(wallet) FROM users WHERE isAdmin!=1 AND userid<>9001"))
@@ -450,14 +604,19 @@ def main():
         sql(f"INSERT INTO increase_order(userid,server_id,remark,amount,date,volume,day) VALUES (1001,2,'renew-old',10,'{now}',NULL,NULL),(1001,2,'renew-new',20,'{now}',0,0),(1001,2,'volume-only',30,'{now}',3,NULL),(1001,2,'day-only',40,'{now}',NULL,2),(1001,2,'cross-addon',50,'{now}',3,2),(1001,2,'future-renew',60,'{now+86400}',NULL,NULL)")
         view=invoke('stats_menu',menu='stats_orders')
         keys=view['inline_keyboard']
-        labels=dict(line.split(': ',1) for line in view['body'].splitlines() if ': ' in line)
+        order_groups=overview(view['body'])
+        assert [g[1] for g in order_groups]==[False,False,True,True]
+        assert all(re.match(r'[^\w\s]',label) for label,_ in order_groups[0][2])
+        assert all(label[0].isalpha() for _,_,rows in order_groups[1:3] for label,_ in rows)
+        assert actions(view)==['plan_sales','show_stats_menu']
+        labels=facts(order_groups)
         # External complete 1 + Wallet complete 1 + retained 1 +
         # the buyer-race operation completed above 1 + historical bulk 3
         # + free commercial 1. No import or orphan.
         assert invoke('history',owner=2009)==1
-        assert '8 اشتراک'==labels[catalog_message('admin_settings.config.get_bot_report_keys.button.ee7b776736')],keys
-        assert '9 اشتراک'==labels[catalog_message('admin_settings.config.get_bot_report_keys.button.ae5e1f25b3')],keys
-        assert '2 اشتراک'==labels[catalog_message('admin_settings.config.get_bot_report_keys.button.465e469987')],keys
+        assert '8 اشتراک'==labels['تعداد خرید جدید امروز'],keys
+        assert '9 اشتراک'==labels['تعداد خرید جدید سه ماه'],keys
+        assert '2 اشتراک'==labels['تعداد تمدیدهای امروز'],keys
         cases.append('purchase_quantities_and_renewal_audits_exclude_noncommercial_and_addon_rows')
 
     report={'status':'PASS','complete':True,'cases':len(cases),'scenarios':cases,

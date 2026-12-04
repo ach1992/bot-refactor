@@ -476,7 +476,7 @@ if (in_array($statsData, $statOptions) && ($from_id == $admin || $userInfo['isAd
     $titles = [
         'stats_users' => \achbotMessage('bot.bot.webhook_ingress_authenticated.text.d4b423ba4f'),
         'stats_orders' => \achbotMessage('labels.admin_subscription_stats'),
-        'stats_sales' => '<b>'.\achbotMessage('labels.admin_sales_stats').'</b>',
+        'stats_sales' => \achbotMessage('labels.admin_sales_stats'),
     ];
 
     // انتخاب عنوان بر اساس کلید
