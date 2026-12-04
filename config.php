@@ -1155,6 +1155,15 @@ function getGateWaysKeys(){
 }
 function getBotSettingKeys(){
     global $connection;
+    // Operators reach the same settings destination without unrelated controls.
+    $storageRow=[['text'=>achbotMessage('broadcast.routes.cleanup_menu'),'callback_data'=>'st|home']];
+    $level=achbotAdminLevel();
+    if (!achbotAdminLevelCan($level,'bot_settings')) {
+        $rows=achbotAdminLevelCan($level,'operations')?[$storageRow]:[];
+        $rows[]=[['text'=>achbotMessage('legacy_buttons.back_button'),'callback_data'=>'managePanel']];
+        return json_encode(['inline_keyboard'=>$rows],JSON_UNESCAPED_UNICODE);
+    }
+
     $stmt = $connection->prepare("SELECT * FROM `setting` WHERE `type` = 'BOT_STATES'");
     $stmt->execute();
     $botState = json_decode((string)($stmt->get_result()->fetch_assoc()['value'] ?? '{}'),true);
@@ -1175,6 +1184,7 @@ function getBotSettingKeys(){
     }
     
     return json_encode(['inline_keyboard'=>[
+        $storageRow,
         [['text'=>achbotMessage('instance_content.settings_button'),'callback_data'=>'ic|m']],
         [
             ['text'=>\achbotMessage('admin_settings.config.get_bot_setting_keys.button.f386be17f5'),'callback_data'=>"inviteSetting"]

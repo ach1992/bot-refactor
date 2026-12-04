@@ -178,6 +178,25 @@ if (str_starts_with($mode,'admit:')) {
     echo json_encode($result,JSON_THROW_ON_ERROR);
     return;
 }
+if ($mode==='retention') {
+    require_once $root.'/src/Storage/Maintenance.php';
+    $start=achbotStorageBeginPreview($connection,9001,9001,'delivery');
+    if ($start['status']!=='previewing') throw new RuntimeException('fixture_retention_preview');
+    $token=$start['request']['token'];
+    $drain=static function() use($connection,$token):array {
+        do {
+            $r=achbotStorageSlice($connection,9001,100);
+            if (!in_array($r['status'],['progress','ready','done'],true))
+                throw new RuntimeException('fixture_retention_'.$r['status']);
+        } while ($r['status']==='progress');
+        return achbotStorageRequest($connection,$token);
+    };
+    $preview=$drain();
+    $c=achbotStorageControl($connection,9001,9001,$token,(int)$preview['control_version'],'confirm');
+    if ($c['status']!=='queued') throw new RuntimeException('fixture_retention_confirm');
+    echo json_encode(['preview'=>$preview,'done'=>$drain()],JSON_THROW_ON_ERROR);
+    return;
+}
 if ($mode==='outcomes') {
     echo json_encode(achbotBroadcastOutcomeCounts($connection,8),JSON_THROW_ON_ERROR);
     return;
@@ -918,6 +937,50 @@ def main():
             if action=='unpin':assert sql('SELECT SUM(pinned) FROM bc_messages')=='0'
             if action=='delete':assert sql('SELECT SUM(deleted) FROM bc_messages')=='3'
         cases.append('all_current_message_actions_use_exact_original_target_and_html')
+
+        # A completed real edit retains its original job counters, cursor,
+        # identities, report and exact markup. Only duplicate body bytes
+        # may go, and a lost claim or newer/unique content keeps the source.
+        def retain():
+            r=subprocess.run(command('retention'),env=env,capture_output=True,text=True,timeout=30)
+            assert r.returncode==0,(r.stdout,r.stderr)
+            return json.loads(r.stdout)
+        retention_metrics=[]
+        for scenario in ('confirmed','rejected','lost_counter','unique_body'):
+            failure=scenario!='confirmed'
+            seed_action('edit')
+            sql("DELETE FROM bc_jobs WHERE id=17; "
+                "UPDATE send_list s JOIN bc_jobs j ON j.broadcast_id=s.id SET s.text=j.new_text,s.text_html=j.new_html,"
+                "s.audience_snapshot='{}',s.audience_frozen_at=UTC_TIMESTAMP(6),s.confirmed_by=9001 WHERE s.id=8; "
+                "INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid,delivery_state,attempted_at,resolved_at) "
+                "SELECT 8,id,userid,'acknowledged',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6) FROM users WHERE userid IN (1001,9001,9002)")
+            run('action:wrong_edit_ack' if scenario=='rejected' else 'action:normal');run('action:normal')
+            assert sql('SELECT state FROM bc_jobs WHERE id=18')=='3'
+            if scenario=='lost_counter':sql('UPDATE bc_jobs SET ok_cnt=ok_cnt-1 WHERE id=18')
+            if scenario=='unique_body':sql("UPDATE send_list SET text='later original text',text_html='later original text' WHERE id=8")
+            sql("UPDATE bc_jobs SET created_at=NOW()-INTERVAL 101 DAY,updated_at=NOW()-INTERVAL 100 DAY WHERE id=18")
+            originals=sql('CHECKSUM TABLE send_list,bc_messages,broadcast_recipients,pays,wallet_entries')
+            body=sql("SELECT new_text,new_html FROM bc_jobs WHERE id=18")
+            identity=sql("SELECT id,broadcast_id,action,ok_cnt,fail_cnt,`offset`,state,created_at,updated_at,replacement_markup,unknown_markup_cnt FROM bc_jobs WHERE id=18")
+            report=outcomes();wire=trace.read_bytes()
+            r=retain()
+            assert int(r['done']['processed_count'])==int(not failure),r
+            assert int(r['done']['blocked_targets'])==int(scenario=='lost_counter'),r
+            if failure:assert sql("SELECT new_text,new_html FROM bc_jobs WHERE id=18")==body
+            else:
+                assert sql("SELECT new_text,new_html FROM bc_jobs WHERE id=18")=='NULL\tNULL'
+                assert int(r['done']['payload_bytes'])==int(r['preview']['preview_payload_bytes'])==sum(len(x.encode()) for x in body.split('\t'))
+                retention_metrics.append(dict(kind='completed_message_edit',saved_bytes=int(r['done']['payload_bytes'])))
+            assert sql('CHECKSUM TABLE send_list,bc_messages,broadcast_recipients,pays,wallet_entries')==originals
+            assert sql("SELECT id,broadcast_id,action,ok_cnt,fail_cnt,`offset`,state,created_at,updated_at,replacement_markup,unknown_markup_cnt FROM bc_jobs WHERE id=18")==identity
+            assert outcomes()==report and trace.read_bytes()==wire
+            assert int(retain()['done']['processed_count'])==0
+            # A further action is still executable from the original
+            # message identity, even after the old duplicate body is gone.
+            sql("INSERT INTO bc_jobs(id,broadcast_id,action,state) VALUES (19,8,'pin',1)")
+            run('action:normal')
+            assert sql('SELECT SUM(pinned) FROM bc_messages')=='3'
+        cases.append('completed_edit_retention_keeps_cohort_counts_identity_and_management')
         # Null means no historical evidence, not an empty keyboard.
         # Preserve known markup byte for byte, including a recipient CTA.
         known=json.dumps({'inline_keyboard':[[{'text':'Original','url':'https://t.me/fixture_bot?start=buy_ad_'+'1'*32,'style':'primary'}]]},separators=(',',':'))
@@ -1190,7 +1253,7 @@ def main():
         assert before==sql("SELECT * FROM send_list ORDER BY id; SELECT * FROM bc_messages ORDER BY id")
         cases.append('named_broadcast_management_rows_native_pagination_and_original_content_preserved')
 
-    result={'complete':True,'cases':len(cases),'scenarios':cases,'network_requests':0,'production_mutations':0,'source_real_php':True,'progress_reports':progress_reports}
+    result={'complete':True,'cases':len(cases),'scenarios':cases,'network_requests':0,'production_mutations':0,'source_real_php':True,'progress_reports':progress_reports,'retention_metrics':retention_metrics}
     if args.report: args.report.write_text(json.dumps(result, indent=2)+'\n')
     print(json.dumps(result))
 

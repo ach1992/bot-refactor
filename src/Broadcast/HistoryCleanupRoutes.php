@@ -115,7 +115,7 @@ function achbotBroadcastCleanupHandle(mysqli $db,int $actor,int $primary,array $
     if (!$frame || ($callback && !\AchBot\Telegram\Conversation\verifiedCallback($update,$actor,$frame->message_id))) return true;
     if (!$callback && !\AchBot\Telegram\Conversation\editorAcceptsUpdate($cached,$actor,$update)) return true;
     $message=$callback?$frame->message_id:\AchBot\Telegram\Conversation\broadcastEditorPrompt($cached);
-    $back=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),'broadcastHistory_0');
+    $back=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),'st|home');
     if ($callback && $action==='broadcastCleanup') {
         if (preg_match('/\AbroadcastCleanupDate_[12]\z/D',$step) &&
             \AchBot\Telegram\Conversation\transitionEditor($db,$actor,$cached,update:$update)===null) return true;

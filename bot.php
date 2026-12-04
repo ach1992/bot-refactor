@@ -42,6 +42,8 @@ require_once __DIR__.'/src/Admin/ManagementFlow.php';
 require_once __DIR__.'/src/Subscription/ServerDisplaySettings.php';
 $ordinaryAdminHome=\AchBot\Telegram\Conversation\homeRequested($update,(int)$from_id);
 if (!$ordinaryAdminHome) {
+    require_once __DIR__.'/src/Storage/Routes.php';
+    if (achbotStorageHandle($connection,(int)$from_id,(int)$admin,$userInfo,$update)) return;
     if (achbotHandleManagement()) return;
     if (achbotHandleManagementFields()) return;
     if (achbotHandleServerDisplayAdmin()) return;
@@ -494,6 +496,10 @@ if (in_array($statsData, $statOptions) && ($from_id == $admin || $userInfo['isAd
 require __DIR__ . '/src/Admin/Roles.php';
 if (achbotHandleInstanceContent($update ?? null,$data ?? null,$text ?? null,$userInfo ?? [])) return;
 if(($data=="botSettings" or preg_match('/^changeBot([A-Za-z0-9_]+)$/D',$data,$match)) && ($from_id == $admin || $userInfo['isAdmin'] == true)){
+    if (!achbotAdminCanFor($connection,(int)$from_id,(int)$admin,$data==="botSettings"?'operations':'bot_settings')) return;
+    if ($data==="botSettings" && !achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'bot_settings') &&
+        !\AchBot\Telegram\Conversation\verifiedCallback($update,(int)$from_id,(int)$message_id)) return;
+
     if($data!="botSettings"){
         // Never persist callback-provided arbitrary BOT_STATES keys.
         $currentValue=achbotBotToggleValue($botState,$match[1]);

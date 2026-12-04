@@ -154,7 +154,7 @@ function editorOpeningGeneration(array $cached): ?array {
             is_int($token['opened_at']??null) && $token['opened_at']>0)
             return ['update'=>$token['update'],'opened_at'=>$token['opened_at']];
     }
-    if (!referralSettingEditor($step) && !preg_match('/\A(?:broadcastCleanupDate_[12]|broadcastAutoInput_(?:date|period|grace|cooldown|track|attribute)_[1-9][0-9]*_[a-f0-9]{16}|broadcastCtaInput_[1-9][0-9]*_[a-f0-9]{16}_[0-9]+_(?:buy|subs|wallet|referral|url)|bc_edit_[1-9][0-9]*(?:_(?:buy|none))?|s2a_msg_[1-9][0-9]*(?:_[a-f0-9]{16})?|broadcastDraftTitle_[1-9][0-9]*_[a-f0-9]{16}|s2a_title_(?:all|has|none|agents|seg_[1-9][0-9]*))\z/D',$step)) return null;
+    if (!referralSettingEditor($step) && !preg_match('/\AstorageInput_[adsvi]_(?:-|[a-f0-9]{32})\z/D',$step) && !preg_match('/\A(?:broadcastCleanupDate_[12]|broadcastAutoInput_(?:date|period|grace|cooldown|track|attribute)_[1-9][0-9]*_[a-f0-9]{16}|broadcastCtaInput_[1-9][0-9]*_[a-f0-9]{16}_[0-9]+_(?:buy|subs|wallet|referral|url)|bc_edit_[1-9][0-9]*(?:_(?:buy|none))?|s2a_msg_[1-9][0-9]*(?:_[a-f0-9]{16})?|broadcastDraftTitle_[1-9][0-9]*_[a-f0-9]{16}|s2a_title_(?:all|has|none|agents|seg_[1-9][0-9]*))\z/D',$step)) return null;
     $pattern=isBroadcastInlineEditor($step)?'/^([1-9][0-9]*):([1-9][0-9]*)(?::([1-9][0-9]*))?$/D':'/^([1-9][0-9]*):([1-9][0-9]*)$/D';
     if (preg_match($pattern,(string)($cached['temp']??''),$m)!==1) return null;
     $generation=['update'=>(int)$m[1],'opened_at'=>(int)$m[2]];
@@ -162,7 +162,7 @@ function editorOpeningGeneration(array $cached): ?array {
     return $generation;
 }
 function isBroadcastInlineEditor(string $step): bool {
-    return preg_match('/\A(?:broadcastCleanupDate_[12]|broadcastAutoInput_|broadcastCtaInput_|broadcastDraftTitle_|s2a_title_|s2a_msg_)/D',$step)===1;
+    return preg_match('/\A(?:storageInput_|broadcastCleanupDate_[12]|broadcastAutoInput_|broadcastCtaInput_|broadcastDraftTitle_|s2a_title_|s2a_msg_)/D',$step)===1;
 }
 
 /** A callback can open an inline Broadcast editor, or navigate away from
@@ -170,7 +170,7 @@ function isBroadcastInlineEditor(string $step): bool {
  * source keyboard to include those sibling actions, not every staff action.
  */
 function broadcastProjectionEntry(string $action): bool {
-    return isBroadcastInlineEditor($action) ||
+    return isBroadcastInlineEditor($action) || str_starts_with($action,'st|e|') ||
         preg_match('/\A(?:chooseSendGroup_|broadcastDraftContent_)/D',$action)===1;
 }
 

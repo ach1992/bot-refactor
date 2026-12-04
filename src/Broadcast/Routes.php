@@ -254,7 +254,6 @@ if(preg_match('/^broadcastHistory_(\d+)$/', $data, $m) && ($from_id == $admin ||
     $out .= $items ? implode(\achbotMessage('broadcast.routes.broadcast_start.text.8d78e8b033'), $items) : \achbotMessage('broadcast.routes.broadcast_start.text.dd189f637d');
 
     $kb = $details;
-    $kb[] = achbotBroadcastCleanupButton(achbotMessage('broadcast.routes.cleanup_menu'),'broadcastCleanup');
     if($page > 0){
         $kb[] = [['text'=>\achbotMessage('broadcast.routes.broadcast_start.button.4210cf7432'), 'callback_data'=>"broadcastHistory_".($page-1)]];
     }

@@ -82,7 +82,7 @@ if (($argv[4]??'')==='settings_menu') {
             throw new ErrorException($message,0,$severity);
         return true;
     });
-    $root=$argv[1];$connection=$db;
+    $root=$argv[1];$connection=$db;$from_id=$admin=9001;
     require_once $root.'/tools/source_scan.php';
     require_once $root.'/src/Admin/InstanceContent.php';
     require_once $root.'/src/Finance/PaymentKeyAdmin.php';

@@ -136,11 +136,10 @@ Owner authorization; this development does not migrate live databases.
 
 ## Domain retention representations (#281)
 
-Development checkpoint: the shared request coordinator and its existing
-Cron lane are implemented for the three proven domain paths below. The
-Bot Settings operator interface and the remaining domain handlers are not
-yet connected. No authorization to migrate or activate any installed
-instance is implied.
+Development checkpoint: the shared request coordinator, existing Cron lane,
+Bot Settings entrypoint and source-owned retention handlers below are
+implemented in the unreleased development branch. No authorization to
+migrate, activate or compact any installed instance is implied.
 
 Advertising: original tracked ACK and unique-touch totals remain exact as
 live entry counts plus the two compacted counters on the original
@@ -211,8 +210,12 @@ transaction evidence payload and exact message identities remain necessary
 for original invoice validation, late settlement, recovery or receipt delivery.
 Do not erase these by age. The current paid-credit retention path removes only
 proven redundant report bodies; original pay, attempt, transaction, wallet and
-receipt evidence remain unchanged. The seven-day storage cutoff is not an
-expiry or settlement deadline.
+receipt evidence remain unchanged. Original message references are replay
+and callback-identity evidence, not age-based deletion targets. A paid
+Wallet top-up notice with a held bonus or with an original sealed body
+different from its verified current bonus projection is preserved, including
+a previously pending notice after recovery. The seven-day storage cutoff
+is not an expiry or settlement deadline.
 
 ### Terminal customer delivery
 
@@ -325,7 +328,7 @@ with the approved 7/30/90/90-day ages. A current settings administrator can
 explicitly configure automatic categories and the interval (daily default).
 The registered handlers cover advertising, never-issued closed checkout,
 the positively verified subsets of terminal report and paid/nonpaid customer
-delivery, and cancelled original plan preparation. Both service and
+delivery, positively completed duplicate message edit payloads, and cancelled original plan preparation. Both service and
 delivery categories deliberately expose only their proven registered
 sources, not blanket cleanup of all service or notification data.
 These are storage ages only, not any invoice/receipt/settlement deadline.
@@ -349,11 +352,21 @@ registered source identity. Existing requests never acquire later source
 additions from the live registry. Keep the existing source contract for
 resumable requests; unsupported or inconsistent pinned plans pause with
 `source_plan_invalid` and remain cancellable rather than silently skipping
-or expanding work. The delivery category currently has four disjoint
+or expanding work. The delivery category currently has five disjoint
 source families: terminal Wallet/service reports and paid-credit projections
 share the original followup-intent table and its retention/dispatch lease;
 paid and nonpaid terminal customer delivery share the original delivery-intent
-table and dispatch lease (paid additionally uses the service execution lease).
+table and dispatch lease (paid additionally uses the service execution lease);
+the completed-message-edit source uses the original action journal.
+For the terminal message-action source, only an old completed edit with
+positive counts, no failures/unknown markup, an exact original frozen ACK
+cohort and matching last unsigned message cursor can discard its duplicate
+raw/HTML bodies. Both bodies must equal the current broadcast's authoritative
+content. The original action and broadcast identity, time, counters, cursor,
+replacement markup, all message IDs and broadcast report stay intact.
+Active, failed, incomplete, unknown and different historical edit bodies
+are not removed. The parent lock serializes admission and conflicting
+history operations; completed actions cannot be dispatched again.
 The service category uses its original plan-journal table and physical lease.
 Each uses the same request, cursor/checkpoint and accounting machinery.
 New automatic requests still require the existing explicit category opt-in;
@@ -376,8 +389,20 @@ confirm/resume as that actor. Existing operations capability (and payment
 capability for the closed-checkout handler) owns manual maintenance;
 policy edits require existing bot_settings and operations capabilities.
 History contains counts and request identities, not invoice or customer
-payloads. The eventual relocated entrypoint must retain Operator access
-without granting unrelated settings access.
+payloads. The Bot Settings landing projection exposes only Storage and Back
+to Operators; Owners and Managers retain their existing settings controls.
+Other settings actions keep their original capability. Storage routes use
+the existing verified private callback and generation-bound editor admission,
+with policy revision comparison and actor/authority revalidation inside the
+same transaction as a typed change. Manual preview and control use the
+existing coordinator, not transport inside a transaction. Inventory is
+paginated metadata, previews are estimates, and progress shows the exact
+source phase and committed counters, not an invented percentage. History,
+last automatic run and explicit per-category automatic opt-in use the same
+journal. The former global broadcast cleanup destination remains reachable
+from Storage (including valid old callbacks); per-broadcast scoped actions
+remain in place. Physical reclaim explains the distinct authorized maintenance
+workflow and does not execute DDL.
 
 Advertising pages use original dispatch and entry IDs; draft history uses
 the existing (state, updated_at) index and its primary-key suffix, with
@@ -474,17 +499,14 @@ a separate disposable-only rebuild reduced it to 3,145,728 bytes.
 These are fixture measurements, not production capacity estimates or
 a claim of full notification retention.
 
-Remaining: finish the issued-payment technical-field audit and prove service,
-Native, original credential delivery and other notification dependencies field
-by field. The service conversion queries in `ServiceConversionFacts.php` count
-original delivery bodies using their stored SHA256; `ServiceReports.php` also
-reads original bindings and acknowledged manifest/part evidence. A generic
-replacement marker would change those reports. Preserve those packets until a
-source-owned compact representation and equivalent readers are verified. Original command fingerprints, replay, ACK,
-recovery and current entitlement must not be invalidated by age. Finish
-the approved settings UI,
-remaining domain handlers, whole-system acceptance including backup/restore
-and separately authorized physical reclamation. Continue to verify actual
-large-history query costs and contention; the current coordinator is not
-a claim of complete cross-domain acceptance. No generic age-based
+Remaining: prove any additional discarded-draft, ended automation,
+operational notification, finalized service-effect/mutation/operation and
+issued-payment technical-field reductions against their actual consumers.
+The original command, financial/replay, physical incarnation, audit, ACK,
+recovery and current entitlement evidence is not disposable by age.
+Existing source-owned terminal customer delivery representations already
+preserve original binding, digest, ACK and conversion/service/receipt readers.
+Complete representative combined large-history/restore and contention
+benchmarks, exact-candidate CI and independent review, and separately
+authorized physical reclamation/installed acceptance. No generic age-based
 deletion or duplicate full-history archive.

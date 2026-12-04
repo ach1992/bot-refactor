@@ -399,6 +399,10 @@ REQUIRED_CURRENT_CASES = {
         "typed_gift_lost_receipt_ack_recovery",
     ),
     "wallet_first_hosted": (
+        "hosted_paid_credit_retention_original_receipt",
+        "hosted_bonus_retention_nextpay_preserves_original_receipt",
+        "hosted_bonus_retention_zarinpal_preserves_original_receipt",
+        "hosted_bonus_retention_nowpayments_preserves_original_receipt",
         "wallet_bonus_hosted_nextpay_verified_replay",
         "wallet_bonus_hosted_zarinpal_verified_replay",
         "wallet_bonus_hosted_nowpayments_verified_replay",
@@ -469,6 +473,8 @@ REQUIRED_SCENARIOS = {
             "transport_and_decode_failure_restore_submission")
     ),
     "current_wallet_promotions": (
+        "terminal promotion credit retention preserves exact report and receipt",
+        "original held and later recovered promotion notice is not compacted",
         "all registered manual methods preserve nominal reward and original replay",
         "pending and recovered reward status, one truthful credit notice before or after recovery",
         "rate limited reward notice refreshes, unknown original never replays, recovery is separate",
@@ -613,6 +619,7 @@ REQUIRED_SCENARIOS = {
 
     "storage_maintenance": (
         "default_off_metadata_only_inventory_existing_roles",
+        "storage_bot_settings_navigation_policy_generation_and_request_controls",
         "resumable_read_only_preview_pinned_horizon_actor_revision_and_contradictory_refs",
         "atomic_checkpoint_rollback_busy_payment_parallel_workers_and_exact_reports",
         "current_role_revocation_owner_cancel_and_history_keyset",
@@ -637,6 +644,7 @@ REQUIRED_SCENARIOS = {
     ),
     "broadcast_delivery": (
         "broadcast_edit_stale_or_replayed_generation_never_queues",
+        "completed_edit_retention_keeps_cohort_counts_identity_and_management",
         "broadcast_edit_job_content_and_editor_commit_or_rollback_together",
         "broadcast_edit_current_role_and_real_caption_limit",
         "broadcast_edit_competing_staff_one_current_job",

@@ -39,11 +39,39 @@ $db->crash=$spec['crash']??false;
 $db->crash_phase=$spec['crash_phase']??false;
 mysqli_report(($spec['off']??false)?MYSQLI_REPORT_OFF:MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
 require_once $root.'/src/Storage/Maintenance.php';
+require_once $root.'/src/Storage/Routes.php';
+require_once $root.'/tools/source_scan.php';
 require_once $root.'/src/Broadcast/AdvertisingReports.php';
 require_once $root.'/messages/loader.php';
 $GLOBALS['admin']=9001;$GLOBALS['telegramWebhookSecret']='FixtureRetentionEvidenceKey2026';
 $GLOBALS['botState']=['rewardChannel'=>''];$GLOBALS['fixture_wire']=0;
 $actor=$spec['actor']??9001;$primary=9001;
+$connection=$db;$from_id=$actor;$botToken='999999:fixture';$GLOBALS['route_events']=[];
+function editText($mid,$body,$keys,$format='HTML',$recipient=9001) {
+    if ((int)achbotProviderRow($GLOBALS['db'],'SELECT @@in_transaction AS tx')['tx']!==0)
+        throw new RuntimeException('fixture_ui_in_transaction');
+    $GLOBALS['route_events'][]=['body'=>$body,'keys'=>json_decode($keys,true,512,JSON_THROW_ON_ERROR),'message'=>$mid,'actor'=>$recipient];
+    return (object)['ok'=>true,'result'=>(object)['message_id'=>$mid,'chat'=>(object)['id'=>$recipient]]];
+}
+function bot($method,$payload) {
+    if ($method==='editMessageReplyMarkup') return (object)['ok'=>true,'result'=>(object)[
+        'message_id'=>$payload['message_id'],'chat'=>(object)['id'=>$payload['chat_id']]]];
+    throw new RuntimeException('fixture_unexpected_wire');
+}
+function fixtureStorageRoute(mysqli $db,array $spec,int $actor,int $primary): array {
+    $callback=!isset($spec['input']);$action=$spec['callback']??'st|home';
+    $sender=(object)['id'=>$spec['sender']??$actor,'is_bot'=>false];
+    $frame=(object)['message_id'=>701,'date'=>time(),'chat'=>(object)['id'=>$spec['chat']??$actor,'type'=>$spec['chat_type']??'private'],
+        'from'=>(object)['id'=>999999,'is_bot'=>true],
+        'reply_markup'=>(object)['inline_keyboard'=>[[(object)['callback_data'=>$spec['keyboard']??$action]]]]];
+    $update=(object)['update_id'=>$spec['update']??1000];
+    if ($callback) $update->callback_query=(object)['data'=>$action,'from'=>$sender,'message'=>$frame];
+    else $update->message=(object)['message_id'=>702,'date'=>time(),'chat'=>$frame->chat,'from'=>$sender,'text'=>$spec['input']];
+    $cached=\AchBot\Telegram\Conversation\guardBroadcastProjection($db,$actor,
+        achbotProviderRow($db,'SELECT * FROM users WHERE userid=?','i',[$actor])??[],$update);
+    return ['handled'=>$cached===null || achbotStorageHandle($db,$actor,$primary,$cached,$update),'events'=>$GLOBALS['route_events']];
+}
+
 function sendMessage($text,$keys,$mode,$recipient) {
     if ((int)achbotProviderRow($GLOBALS['db'],'SELECT @@in_transaction AS tx')['tx']!==0)
         throw new RuntimeException('fixture_wire_in_transaction');
@@ -78,6 +106,14 @@ function fixtureDrain(mysqli $db,int $primary,int $batch): array {
 }
 try {
     $out=match($spec['op']) {
+        'route'=>fixtureStorageRoute($db,$spec,$actor,$primary),
+        'menus'=>(function() use($root,$db,$actor): array {
+            foreach (['getAdminKeys','getBotSettingKeys','achbotBotToggleDefinitions','achbotBotToggleValue'] as $name)
+                eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php',$name)));
+            return ['admin'=>json_decode(getAdminKeys(),true),'settings'=>json_decode(getBotSettingKeys(),true),
+                'landing'=>achbotAdminRequestCapability('botSettings'),'toggle'=>achbotAdminRequestCapability('changeBotbotState'),
+                'storage'=>achbotAdminRequestCapability('st|home')];
+        })(),
         'defaults'=>achbotStoragePolicyRead($db),
         'inventory'=>achbotStorageInventory($db,$actor,$primary),
         'begin'=>achbotStorageBeginPreview($db,$actor,$primary,$spec['category']),
@@ -206,6 +242,90 @@ def main():
         assert len(call('inventory')['tables'])==len(owned.current_schema_tables())
         assert call('save',actor=9002,days=defaults['days'],automatic=defaults['automatic'])['status']=='denied'
         cases.append('default_off_metadata_only_inventory_existing_roles')
+
+        # Actual storage route, actual extracted menu builders, and exact
+        # private callback source. No fixture-only UI or business writer.
+        def callbacks(r):
+            return [b['callback_data'] for row in r['inline_keyboard'] for b in row if 'callback_data' in b]
+        def route(action=None,actor=9001,**kw):
+            r=call('route',actor=actor,**({'callback':action} if action is not None else {}),**kw)
+            assert 'error' not in r and r['handled'],r
+            assert all(len(b.encode())<=64 for event in r['events'] for b in callbacks(event['keys'])),r
+            return r['events']
+        def view(action,actor=9001,**kw):
+            events=route(action,actor,**kw)
+            assert len(events)==1,events
+            return events[0]
+        for actor in (9001,9002,9004):
+            m=call('menus',actor=actor)
+            assert 'botSettings' in callbacks(m['admin']) and 'st|home' in callbacks(m['settings']),m
+            assert m['landing']==m['storage']=='operations' and m['toggle']=='bot_settings'
+            if actor==9002: assert callbacks(m['settings'])==['st|home','managePanel'],m
+            else: assert 'changeBotbotState' in callbacks(m['settings']),m
+            assert 'st|manual' in callbacks(view('st|home',actor)['keys'])
+        assert 'botSettings' not in callbacks(call('menus',actor=9003)['admin'])
+        for actor in (1001,9003):
+            assert callbacks(call('menus',actor=actor)['settings'])==['managePanel']
+            assert not route('st|home',actor)
+        assert not route('st|home',keyboard='forged') and not route('st|home',sender=9002)
+        assert not route('st|home',chat=-1001,chat_type='supergroup')
+        assert callbacks(view('st|policy',9002)['keys'])==['st|home']
+        assert not route('st|t|a|-',9002) and call('defaults')==defaults
+        assert 'st|i|1' in callbacks(view('st|i|0')['keys'])
+        assert callbacks(view('st|physical')['keys'])==['st|home']
+        # One read-only preview, confirmed only by its initiating actor and
+        # exact control revision; no data changes when rendering inventory.
+        event=view('st|p|v',actor=9002)
+        refresh=next(b for b in callbacks(event['keys']) if b.startswith('st|r|'))
+        token=refresh.split('|')[2]
+        r=call('status',token=token);assert r['state']=='previewing'
+        drain();ready=call('status',token=token)
+        event=view(refresh,actor=9002)
+        confirm_cb=next(b for b in callbacks(event['keys']) if b.endswith('|c'))
+        assert not any(b.endswith('|c') for b in callbacks(view(refresh,actor=9001)['keys']))
+        view(confirm_cb,actor=9001);assert call('status',token=token)==ready
+        view(confirm_cb,actor=9002);queued=call('status',token=token);assert queued['state']=='queued'
+        view(confirm_cb,actor=9002);assert call('status',token=token)==queued
+        event=view(refresh,actor=9002)
+        pause_cb=next(b for b in callbacks(event['keys']) if b.endswith('|p'))
+        event=view(pause_cb,actor=9002);assert call('status',token=token)['state']=='paused_cleanup'
+        resume_cb=next(b for b in callbacks(event['keys']) if b.endswith('|r'))
+        view(resume_cb,actor=9002);drain()
+        assert call('status',token=token)['state']=='done'
+        assert refresh in callbacks(view('st|h|0')['keys'])
+        # Actual generation-bound field edit. Old/forged updates do not
+        # mutate the policy, and a stale concurrent revision cannot overwrite.
+        event=view('st|e|a|-',actor=9001,update=2000)
+        assert sql('SELECT step FROM users WHERE userid=9001')=='storageInput_a_-'
+        assert not route(actor=9001,input='11',update=1999)
+        assert call('defaults')==defaults
+        event=route(actor=9001,input='invalid',update=2001)
+        assert len(event)==1 and sql('SELECT step FROM users WHERE userid=9001')=='storageInput_a_-'
+        event=route(actor=9001,input='۱۲',update=2002)
+        assert len(event)==1 and call('defaults')['days']['abandoned_checkout']==12
+        assert sql('SELECT step FROM users WHERE userid=9001')=='none'
+        p=call('defaults')
+        event=view('st|e|s|'+p['revision'],update=2003)
+        assert sql('SELECT step FROM users WHERE userid=9001').startswith('storageInput_s_')
+        changed=call('save',actor=9004,expected=p['revision'],days=p['days'],automatic=p['automatic'])
+        assert changed['status']=='saved'
+        route(input='111',update=2004)
+        assert call('defaults')==changed['policy'] and sql('SELECT step FROM users WHERE userid=9001')=='none'
+        p=call('defaults');view('st|t|v|'+p['revision'])
+        auto=call('defaults')
+        assert auto['automatic']['delivery'] is True
+        view('st|t|v|'+p['revision']);assert call('defaults')==auto
+        view('st|t|v|'+auto['revision']);assert not call('defaults')['automatic']['delivery']
+        p=call('defaults');view('st|e|i|'+p['revision'],update=2005)
+        route(input='3600',update=2006);assert call('defaults')['interval_seconds']==3600
+        p=call('defaults');view('st|e|v|'+p['revision'],update=2007)
+        route(input='/cancel',update=2008)
+        assert call('defaults')==p and sql('SELECT step FROM users WHERE userid=9001')=='none'
+        # Reset disposable policy/empty request history for pre-existing
+        # coordinator scenarios; no production or real bot mutations.
+        sql("DELETE FROM setting WHERE type='STORAGE_RETENTION'; DELETE FROM storage_maintenance")
+        assert call('defaults')==defaults
+        cases.append('storage_bot_settings_navigation_policy_generation_and_request_controls')
 
         pay(1);pay(2);pay(3);pay(4,state='pending');pay(5,payid='issued')
         pay(6,ctx=False);pay(7,age=2);pay(8,uid=7000);pay(9,deadline=False)
@@ -373,8 +493,8 @@ def main():
         prior=originals();saved={i:followup(i) for i in [old,*protected]}
         r=begin('delivery',actor=9002)
         pinned=json.loads(r['source_plan'])
-        assert [p['source'] for p in pinned]==['terminal-reports-v1','paid-credit-v1','service-delivery-v1','nonpaid-delivery-v1']
-        assert pinned[0]['ceiling']==pinned[1]['ceiling']==int(r['ceiling_id']) and pinned[2]['ceiling']==pinned[3]['ceiling']==0
+        assert [p['source'] for p in pinned]==['terminal-reports-v1','paid-credit-v1','service-delivery-v1','nonpaid-delivery-v1','completed-message-edit-v1']
+        assert pinned[0]['ceiling']==pinned[1]['ceiling']==int(r['ceiling_id']) and pinned[2]['ceiling']==pinned[3]['ceiling']==pinned[4]['ceiling']==0
         assert call('followup_busy',id=old)['status']=='deferred'
         assert int(status(r)['cursor_id'])==0 and originals()==prior
         time.sleep(1.1);drain(batch=1);r=status(r)
@@ -391,7 +511,7 @@ def main():
         assert status(r)==r and followup(old)==saved[old] and originals()==prior
         drain(batch=1);r=status(r)
         assert r['state']=='done' and int(r['processed_count'])==1 and int(r['blocked_targets'])==3,r
-        assert int(r['source_index'])==3 and int(r['ceiling_id'])==0 and json.loads(r['source_plan'])==pinned
+        assert int(r['source_index'])==4 and int(r['ceiling_id'])==0 and json.loads(r['source_plan'])==pinned
         assert int(r['payload_bytes'])==int(r['preview_payload_bytes'])>0
         compacted=followup(old)
         assert 'achfr1:' in compacted and originals()==prior

@@ -170,7 +170,20 @@ function achbotFollowupRetentionFactLocked(mysqli $db,array $target,int $cutoff,
         // Check original authenticated bytes, then the actual canonical
         // financial/report binding rather than inventing an old packet.
         if ($pay!==null) {
-            if (!achbotReceiptReportValidateLocked($db,$pay,$r)) return $blocked;
+            $packet=achbotReceiptReportValidateLocked($db,$pay,$r);
+            if (!$packet) return $blocked;
+            // A promotion can remain held or be recovered after the original
+            // notice was staged. The immutable pending body is not necessarily
+            // the final verified projection. Never compact that unique evidence.
+            if ($r['role']==='customer' && $pay['type']==='INCREASE_WALLET') {
+                $bonus=achbotWalletTopupResultLocked($db,$pay);
+                if ($bonus!==null) {
+                    if ($bonus['state']==='held') return $skip;
+                    $original=achbotFollowupDecodePacket($pay,$r,$r['pay_fingerprint']);
+                    if (!$original) return $blocked;
+                    if ($original!==$packet) return $skip;
+                }
+            }
             // Operator credit reports can retain a finer original disposition
             // (service_superseded vs another request_invalidated case) than the
             // current canonical funding result. Preserve those original bodies.

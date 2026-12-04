@@ -135,6 +135,24 @@ try {
             [$pay,$attempt]=achbotPayUxProjectionSource($db,$id);
             return achbotPayUxProjection($db,$pay,$attempt,'status');
         })(),
+        'retention'=>(static function() use ($db) {
+            require_once $GLOBALS['argv'][1].'/src/Storage/Maintenance.php';
+            $start=achbotStorageBeginPreview($db,9001,9001,'delivery');
+            if ($start['status']!=='previewing') throw new RuntimeException('fixture_retention_preview');
+            $token=$start['request']['token'];
+            $drain=static function() use ($db,$token) {
+                for ($i=0;$i<1000;$i++) {
+                    $r=achbotStorageSlice($db,9001,100);
+                    if (in_array($r['status'],['ready','done'],true)) return achbotStorageRequest($db,$token);
+                    if ($r['status']!=='progress') throw new RuntimeException('fixture_retention_slice_'.$r['status']);
+                }
+                throw new RuntimeException('fixture_retention_incomplete');
+            };
+            $preview=$drain();
+            $q=achbotStorageControl($db,9001,9001,$token,(int)$preview['control_version'],'confirm');
+            if ($q['status']!=='queued') throw new RuntimeException('fixture_retention_confirm');
+            return ['preview'=>$preview,'done'=>$drain(),'sends'=>$GLOBALS['fixture_sends']];
+        })(),
         'report'=>(static function() use ($db,$c) {
             require_once $GLOBALS['argv'][1].'/src/Finance/FollowupOutbox.php';
             $status=achbotFollowupDispatchOne($db,(int)$c['report']);
@@ -250,6 +268,23 @@ def main():
                 return result(mode,'verify',id=pid,method=method,ref=ref,**kw)
             def issue(mode,pid,method,**kw):
                 return result(mode,'issue',id=pid,method=method,**kw)
+            def compact_credit(mode,pid,iid,method,ref):
+                # Age only positively acknowledged report/attempt history.
+                sql(f"UPDATE payment_followup_intents SET created_at=DATE_SUB(created_at,INTERVAL 100 DAY),updated_at=DATE_SUB(updated_at,INTERVAL 100 DAY),dispatched_at=DATE_SUB(dispatched_at,INTERVAL 100 DAY),acknowledged_at=DATE_SUB(acknowledged_at,INTERVAL 100 DAY) WHERE id={iid}")
+                sql(f"UPDATE payment_followup_attempts SET started_at=DATE_SUB(started_at,INTERVAL 100 DAY),finished_at=DATE_SUB(finished_at,INTERVAL 100 DAY) WHERE intent_id={iid}")
+                original=int(sql(f"SELECT OCTET_LENGTH(sealed_payload) FROM payment_followup_intents WHERE id={iid}"))
+                checksum_query='CHECKSUM TABLE pays,payment_attempts,payment_transactions,wallet_entries,discount_redemptions,payment_followup_attempts,payment_message_refs'
+                original_facts=sql(checksum_query)
+                original_status=result(mode,'status_projection',id=pid)
+                original_snapshot=snapshot();start=len(calls)
+                r=result(mode,'retention')
+                assert r['preview']['preview_eligible']==1 and r['done']['processed_count']==1 and not r['sends'],r
+                assert int(r['done']['payload_bytes'])==original-71 and sql(f"SELECT LEFT(sealed_payload,7) FROM payment_followup_intents WHERE id={iid}")=='achfr1:',r
+                assert sql(checksum_query)==original_facts and snapshot()==original_snapshot
+                assert result(mode,'status_projection',id=pid)==original_status
+                assert verify(mode,pid,method,ref)['credit']['replayed'] and len(calls)==start and snapshot()==original_snapshot
+                assert not result(mode,'report',report=iid)['sends']
+                assert result(mode,'retention')['done']['processed_count']==0
             def sign(payload,secret=b'fixture-ipn'):
                 raw=json.dumps(payload,separators=(',',':'),sort_keys=True)
                 return dict(raw=raw,sig=hmac.new(secret,raw.encode(),hashlib.sha512).hexdigest())
@@ -298,6 +333,8 @@ def main():
                     {'text':catalog_message('legacy_buttons.my_subscriptions'),'callback_data':'shortcutMySubs'}]]},notice
                 assert not result(mode,'report',report=iid)['sends']
                 case('nextpay_receipt_once')
+                compact_credit(mode,pid,iid,'nextpay',ref)
+                case('hosted_paid_credit_retention_original_receipt')
                 pid=seed(mode+'-zarin');ref=mode+'-authority'
                 responses['/soap/issue']=(200,dict(Status=100,Authority=ref))
                 assert issue(mode,pid,'zarinpal')['status']=='issued'
@@ -722,6 +759,8 @@ $id=achbotServiceIssueLocked($db,1001,'fixture',$argv[4],$q);$db->commit();echo 
                     assert '250' in notice['sends'][0][0] and '50' in notice['sends'][0][0],notice
                     sql(f"UPDATE discounts SET is_active=1 WHERE hash_id='{rule}'")
                     checks.append(mode+':wallet_bonus_hosted_'+method+'_verified_replay')
+                    compact_credit(mode,pid,iid,method,ref)
+                    checks.append(mode+':hosted_bonus_retention_'+method+'_preserves_original_receipt')
                 name=mode+'-bonus-late';pid=seed(name,price=200);result(mode,'wallet_bonus_draft',id=pid)
                 ref=name+'-ref';responses['/next/issue']=(200,dict(code=-1,trans_id=ref))
                 b=bal();assert issue(mode,pid,'nextpay',draft_states={})['status']=='issued'

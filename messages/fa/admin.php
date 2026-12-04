@@ -9,6 +9,93 @@ if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) { http_response_co
 
 return [
 
+    'storage' => [
+        'home' => ['text'=>"<b>مدیریت فضای ذخیره‌سازی</b>
+پاکسازی خودکار: {automatic}
+سوابق ضروری مالی، سرویس، آمار و عملیات نامعلوم حفظ می‌شوند.",'parameters'=>['automatic']],
+        'last_auto' => ['text'=>"آخرین درخواست خودکار: {category} | {state}
+ثبت: {date} (تهران)
+پردازش‌شده: {count} | کاهش محتوای منطقی: {size}",'parameters'=>['category','state','date','count','size']],
+        'no_auto' => 'هنوز درخواست پاکسازی خودکار ثبت نشده است.',
+        'inventory' => '📊 وضعیت فضای ذخیره‌سازی',
+        'manual' => 'پاکسازی دستی',
+        'policy' => 'دوره‌های نگهداری و پاکسازی خودکار',
+        'history' => 'تاریخچه و وضعیت درخواست‌ها',
+        'broadcast_history' => 'پاکسازی تاریخچه ارسال‌های همگانی',
+        'physical' => 'آزادسازی فیزیکی فضای دیسک',
+        'physical_note' => "<b>آزادسازی فیزیکی فضای دیسک</b>
+حذف محتوای غیرضروری لزوماً فایل دیتابیس را کوچک نمی‌کند. آزادسازی فیزیکی نیازمند بررسی موتور دیتابیس، فضای موقت کافی، نسخه پشتیبان معتبر و آزمون بازیابی است. این عملیات جدا از پاکسازی عادی و فقط با مجوز و برنامهٔ نگهداری مستقل انجام می‌شود؛ در این صفحه اجرا نمی‌شود.",
+        'category_abandoned' => 'پرداخت‌های متروکه',
+        'category_advertising' => 'پیگیری تبلیغات',
+        'category_service' => 'جزئیات فنی سرویس',
+        'category_delivery' => 'سوابق تحویل و اقدامات پیام',
+        'policy_intro' => "<b>دوره‌های نگهداری</b>
+عمر داده برای بررسی پاکسازی، نه مهلت پرداخت یا انقضای سرویس. فقط اطلاعات غیرضروری با شواهد کافی پاکسازی می‌شوند.",
+        'policy_row' => ['text'=>'{category}: {days} روز | خودکار: {state}','parameters'=>['category','days','state']],
+        'edit_age' => ['text'=>'{category} | تغییر دوره','parameters'=>['category']],
+        'enable_auto' => 'فعال‌سازی خودکار',
+        'disable_auto' => 'غیرفعال‌سازی خودکار',
+        'policy_unknown' => 'وضعیت تنظیمات نامعتبر یا نامشخص است',
+        'interval_value' => ['text'=>'فاصلهٔ بررسی خودکار: {seconds} ثانیه','parameters'=>['seconds']],
+        'interval' => 'تغییر فاصلهٔ بررسی خودکار',
+        'interval_prompt' => 'فاصلهٔ بررسی خودکار را به ثانیه وارد کنید (مثلاً 86400 برای یک روز).',
+        'age_prompt' => ['text'=>"{category}
+دورهٔ نگهداری را به تعداد روز وارد کنید (عدد صحیح نامنفی). این مقدار مهلت عملیاتی پرداخت یا سرویس را تغییر نمی‌دهد.",'parameters'=>['category']],
+        'policy_readonly' => 'تغییر این سیاست در اختیار مدیر دارای دسترسی تنظیمات ربات است.',
+        'inventory_intro' => ['text'=>"<b>وضعیت فضای ذخیره‌سازی دیتابیس</b>
+تعداد جدول‌ها: {tables}
+فضای تخصیص‌یافته به داده و شاخص‌ها: {size}
+تعداد رکوردها و اندازه‌ها برآورد موتور دیتابیس هستند؛ فضای آزادشده روی دیسک نیستند.
+صفحه {page} از {pages}
+",'parameters'=>['tables','size','page','pages']],
+        'inventory_row' => ['text'=>'<code>{name}</code> | {rows} رکورد | {size}','parameters'=>['name','rows','size']],
+        'manual_intro' => "<b>پاکسازی دستی</b>
+دستهٔ داده را انتخاب کنید. ابتدا پیش‌نمایش بدون تغییر داده تهیه می‌شود. اجرای پاکسازی نیازمند تأیید جداگانه است.",
+        'manual_category' => ['text'=>'{category} | {days} روز','parameters'=>['category','days']],
+        'state_previewing' => 'در حال پیش‌نمایش',
+        'state_ready' => 'آمادهٔ تأیید',
+        'state_queued' => 'در صف / در حال پاکسازی',
+        'state_paused' => 'متوقف موقت',
+        'state_done' => 'پایان‌یافته',
+        'state_cancelled' => 'لغوشده',
+        'state_revoked' => 'متوقف به دلیل تغییر مجوز یا سیاست',
+        'request_header' => ['text'=>"<b>درخواست پاکسازی #{id}</b>
+دسته: {category}
+وضعیت: {state}
+دوره: {days} روز
+ثبت: {date} (تهران)
+حد زمانی ثابت: {cutoff} (تهران)",'parameters'=>['id','category','state','days','date','cutoff']],
+        'preview_counts' => ['text'=>"<b>پیش‌نمایش (برآورد تا این لحظه)</b>
+واجد شرایط: {eligible}
+کنارگذاشته‌شده: {excluded}
+از موارد کنارگذاشته‌شده، شواهد ناکافی: {blocked}
+کاهش احتمالی محتوای منطقی قابل اندازه‌گیری: {size}",'parameters'=>['eligible','excluded','blocked','size']],
+        'result_counts' => ['text'=>"<b>نتیجهٔ ثبت‌شده</b>
+پردازش‌شده: {processed}
+کنارگذاشته‌شده: {excluded}
+از موارد کنارگذاشته‌شده، شواهد ناکافی: {blocked}
+کاهش محتوای منطقی قابل اندازه‌گیری: {size}",'parameters'=>['processed','excluded','blocked','size']],
+        'phase' => ['text'=>'مرحلهٔ بررسی: {current} از {total}','parameters'=>['current','total']],
+        'reason' => ['text'=>'آخرین وضعیت فنی: <code>{code}</code>','parameters'=>['code']],
+        'confirm_note' => 'پاکسازی پس از تأیید در صف قرار می‌گیرد. شرایط هر رکورد دوباره بررسی می‌شود؛ نتیجه ممکن است با برآورد متفاوت باشد. لغو درخواست تغییرات ثبت‌شده را بازنمی‌گرداند.',
+        'running_note' => 'پردازش در چرخهٔ نگهداری ربات انجام می‌شود. برای دریافت وضعیت تازه، به‌روزرسانی را بزنید.',
+        'confirm' => '✅ تأیید و شروع پاکسازی',
+        'pause' => 'توقف موقت',
+        'resume' => 'ادامه',
+        'cancel' => '❌ لغو ادامهٔ درخواست',
+        'history_title' => '<b>تاریخچه و وضعیت پاکسازی</b>',
+        'history_empty' => 'هنوز درخواستی ثبت نشده است.',
+        'history_row' => ['text'=>'#{id} | {category} | {state} | {date}','parameters'=>['id','category','state','date']],
+        'request_button' => ['text'=>'#{id} | {category}','parameters'=>['id','category']],
+        'newest' => 'جدیدترین درخواست‌ها',
+        'invalid_number' => '⚠️ مقدار معتبر وارد کنید.',
+        'busy' => '⏳ بخش پاکسازی در حال پردازش است. دوباره تلاش کنید.',
+        'saved' => '✅ تنظیمات نگهداری ذخیره شد.',
+        'stale' => '⚠️ وضعیت تغییر کرده است. صفحهٔ به‌روز را بررسی کنید.',
+        'denied' => '⛔️ انجام این اقدام با دسترسی فعلی ممکن نیست.',
+        'unavailable' => '⚠️ اطلاعات یا عملیات پاکسازی در دسترس نیست. داده‌های قبلی را بررسی کنید.',
+    ],
+
     'operational_reports' => [
         'resolution_subject' => ['text'=>'🎈 اشتراک: {remark} | شناسه: {order}','parameters'=>['remark','order']],
         'import_report' => ['text'=>"📥 ثبت اشتراک موجود\n🎫 کاربر: {user}\n🎈 اشتراک: {remark}\n🎈 شناسهٔ اشتراک: {order}\n🚦 سرور: {server}\n🎫 ثبت‌کننده: {actor}",'parameters'=>['user','remark','order','server','actor']],

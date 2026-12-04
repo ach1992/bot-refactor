@@ -45,6 +45,7 @@ function achbotStorageCategories(): array {
             'paid-credit-v1'=>['table'=>'payment_followup_intents','handler'=>'followup','paid_credit'=>true],
             'service-delivery-v1'=>['table'=>'payment_delivery_intents','handler'=>'service_delivery'],
             'nonpaid-delivery-v1'=>['table'=>'payment_delivery_intents','handler'=>'service_delivery','nonpaid'=>true],
+            'completed-message-edit-v1'=>['table'=>'bc_jobs','handler'=>'action_history'],
         ],
         'service'=>['cancelled-plan-preparation-v1'=>['table'=>'service_plan_changes','handler'=>'plan_preparation']],
     ];
@@ -112,32 +113,38 @@ function achbotStoragePolicyRead(mysqli $db): array {
         ['actor'=>$v['actor'],'revision'=>$v['revision']];
 }
 
-/** Compare revision against the actual document, not a cached UI value. */
+/** Compare revision against the actual document, not a cached UI value.
+ * Caller owns the maintenance lease and SQL transaction. The same writer
+ * serves callback toggles and the atomic generation-bound settings editor. */
+function achbotStoragePolicySaveLocked(mysqli $db,int $actor,int $primary,?string $expected,array $v): array {
+    $v=achbotStoragePolicyValues($v['days'],$v['automatic'],$v['interval_seconds']);
+    if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS n')['n']!==1 ||
+        (int)(achbotProviderRow($db,'SELECT IS_USED_LOCK(?)=CONNECTION_ID() AS n','s',[achbotDatabaseLockName($db,'storage-maintenance')])['n']??0)!==1)
+        throw new LogicException('storage_policy_requires_lease_transaction');
+    if (!achbotStoragePolicyAllowed(achbotStorageRole($db,$actor,$primary,true)))
+        return ['status'=>'denied'];
+    $row=achbotStoragePolicyRow($db,true);
+    $old=achbotStoragePolicyRead($db);
+    if ($old['revision']!==$expected) return ['status'=>'stale'];
+    $next=$v+['actor'=>$actor,'revision'=>bin2hex(random_bytes(16))];
+    $json=json_encode($next,JSON_THROW_ON_ERROR);
+    if ($row) $q=achbotProviderStatement($db,'UPDATE setting SET value=? WHERE id=?','si',[$json,(int)$row['id']]);
+    else $q=achbotProviderStatement($db,"INSERT INTO setting(type,value) VALUES ('STORAGE_RETENTION',?)",'s',[$json]);
+    $n=$q->affected_rows;$q->close();
+    if ($n!==1 || $db->warning_count!==0) throw new RuntimeException('storage_policy_write');
+    // A new policy revision supersedes the previous automatic
+    // authority, including a paused job. Keep its committed history.
+    $q=achbotProviderStatement($db,"UPDATE storage_maintenance SET state='revoked',
+        control_version=control_version+1,finished_at=UTC_TIMESTAMP(6),last_reason='policy_changed'
+        WHERE policy_revision IS NOT NULL AND state IN ('queued','paused_cleanup')");
+    $q->close();
+
+    return ['status'=>'saved','policy'=>$next];
+}
 function achbotStoragePolicySave(mysqli $db,int $actor,int $primary,?string $expected,array $days,array $automatic,int $interval): array {
     $v=achbotStoragePolicyValues($days,$automatic,$interval);
-    return achbotStorageLease($db,static function() use($db,$actor,$primary,$expected,$v): array {
-        return achbotStorageAtomic($db,static function() use($db,$actor,$primary,$expected,$v): array {
-            if (!achbotStoragePolicyAllowed(achbotStorageRole($db,$actor,$primary,true)))
-                return ['status'=>'denied'];
-            $row=achbotStoragePolicyRow($db,true);
-            $old=achbotStoragePolicyRead($db);
-            if ($old['revision']!==$expected) return ['status'=>'stale'];
-            $next=$v+['actor'=>$actor,'revision'=>bin2hex(random_bytes(16))];
-            $json=json_encode($next,JSON_THROW_ON_ERROR);
-            if ($row) $q=achbotProviderStatement($db,'UPDATE setting SET value=? WHERE id=?','si',[$json,(int)$row['id']]);
-            else $q=achbotProviderStatement($db,"INSERT INTO setting(type,value) VALUES ('STORAGE_RETENTION',?)",'s',[$json]);
-            $n=$q->affected_rows;$q->close();
-            if ($n!==1 || $db->warning_count!==0) throw new RuntimeException('storage_policy_write');
-            // A new policy revision supersedes the previous automatic
-            // authority, including a paused job. Keep its committed history.
-            $q=achbotProviderStatement($db,"UPDATE storage_maintenance SET state='revoked',
-                control_version=control_version+1,finished_at=UTC_TIMESTAMP(6),last_reason='policy_changed'
-                WHERE policy_revision IS NOT NULL AND state IN ('queued','paused_cleanup')");
-            $q->close();
-
-            return ['status'=>'saved','policy'=>$next];
-        });
-    },['status'=>'busy']);
+    return achbotStorageLease($db,static fn()=>achbotStorageAtomic($db,
+        static fn()=>achbotStoragePolicySaveLocked($db,$actor,$primary,$expected,$v)),['status'=>'busy']);
 }
 
 function achbotStorageCutoff(int $days,int $now): int {

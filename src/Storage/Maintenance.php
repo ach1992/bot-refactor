@@ -4,6 +4,7 @@ if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(40
 require_once __DIR__.'/Policy.php';
 require_once __DIR__.'/DomainLease.php';
 require_once __DIR__.'/../Broadcast/Retention.php';
+require_once __DIR__.'/../Broadcast/ActionRetention.php';
 require_once __DIR__.'/../Finance/DraftRetention.php';
 require_once __DIR__.'/../Finance/FollowupRetention.php';
 require_once __DIR__.'/../Finance/DeliveryRetention.php';
@@ -164,6 +165,8 @@ function achbotStorageTarget(mysqli $db,array $row): ?array {
         return achbotDeliveryRetentionNext($db,(int)$row['cutoff'],$ceiling,$id,$source['nonpaid']??false);
     if ($source['handler']==='plan_preparation')
         return achbotPlanRetentionNext($db,(int)$row['cutoff'],$ceiling,$id);
+    if ($source['handler']==='action_history')
+        return achbotActionRetentionNext($db,(int)$row['cutoff'],$ceiling,$id);
     throw new RuntimeException('storage_handler_missing');
 }
 function achbotStorageAutoAuthorized(mysqli $db,int $primary,array $row): bool {
@@ -297,6 +300,10 @@ function achbotStorageApply(mysqli $db,int $primary,array $pick,?array $target,i
                 return ['status'=>'deferred'];
             }
             $r=achbotPlanRetentionFactLocked($db,$target,(int)$row['cutoff'],$preview);
+            $eligible=(int)$r['eligible'];$excluded=1-$eligible;$bytes=$r['payload_bytes'];
+            $reason=$r['reason'];$blocked=(int)($reason!==null);$cursor=$id;
+        } elseif ($source['handler']==='action_history') {
+            $r=achbotActionRetentionFactLocked($db,$target,(int)$row['cutoff'],$preview);
             $eligible=(int)$r['eligible'];$excluded=1-$eligible;$bytes=$r['payload_bytes'];
             $reason=$r['reason'];$blocked=(int)($reason!==null);$cursor=$id;
         } elseif ($source['handler']==='advertising') {

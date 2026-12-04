@@ -413,7 +413,7 @@ def check():
             assert protect()==prior
             r=retention(mysqli_mode=mode)
             assert r['done']['state']=='done' and int(r['done']['processed_count'])==len(ids),r
-            assert int(r['done']['blocked_targets'])==blocked and int(r['done']['source_index'])==3,r
+            assert int(r['done']['blocked_targets'])==blocked and int(r['done']['source_index'])==4,r
             before=after=0;markers={}
             for i in ids:
                 fields=sql(work,env,f"SELECT sealed_payload,payload_sha256,source_digest FROM payment_delivery_intents WHERE id={i}").split('	')
