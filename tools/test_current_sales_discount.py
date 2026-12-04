@@ -106,7 +106,7 @@ if ($x['op']==='report') {
     $connection->begin_transaction();
     achbotProviderPinPayment($connection,$x['pay']);
     $p=achbotProviderRow($connection,'SELECT * FROM pays WHERE id=? FOR UPDATE','i',[$x['pay']]);
-    $plan=achbotProviderRow($connection,'SELECT days,volume FROM server_plans WHERE id=?','i',[(int)$p['plan_id']]);
+    $plan=achbotProviderRow($connection,'SELECT duration_seconds,volume_bytes FROM server_plans WHERE id=?','i',[(int)$p['plan_id']]);
     achbotCheckoutSealDraftLocked($connection,$x['pay'],$p,$plan,['remark'=>'digits']);
     $connection->commit();$r=true;
 } elseif ($x['op']==='discount') {
@@ -220,7 +220,7 @@ def main():
         for uid in range(2001,2012):
             sql(f"INSERT INTO users(userid,name,username,refcode,wallet,date,is_agent) VALUES({uid},'Fixture','fixture{uid}','0',1000000,'1700000000',{int(uid==2003)})")
         sql("INSERT INTO server_info(id,title,ucount,remark,flag,active,state) VALUES (2,'Fixture A','100','a','',1,1),(3,'Fixture B','100','b','',1,1),(4,'Fixture Empty','100','c','',1,1)")
-        sql("INSERT INTO server_plans(id,catid,server_id,title,days,volume,price,descr,active,date,provider_group_ids) VALUES (7,1,2,'Plan A',30,2,100,'',1,'fixture','[1]'),(8,1,3,'Plan B',30,2,100,'',1,'fixture','[1]')")
+        sql("INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids) VALUES (7,1,2,'Plan A',2592000,2147483648,100,'',1,'fixture','[1]'),(8,1,3,'Plan B',2592000,2147483648,100,'',1,'fixture','[1]')")
         sql("INSERT INTO server_categories(id,title,parent,active) VALUES (1,'Fixture category',0,1)")
         sql("INSERT INTO server_config(id,panel_url,type,username,password,provider_connection_id,provider_instance_key,provider_version,provider_enabled) VALUES(2,'https://fixture.invalid','pasarguard','fixture','fixture',2,REPEAT('a',32),'5.5.1',1)")
         def pay(uid,tag,price,state,typ='BUY_SUB',server=2,plan=7,stamp=None,context=None):

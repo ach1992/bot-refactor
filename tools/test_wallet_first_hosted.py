@@ -111,7 +111,7 @@ try {
         $db->begin_transaction();
         achbotProviderPinPayment($db,$id);
         $p=achbotProviderRow($db,'SELECT * FROM pays WHERE id=? FOR UPDATE','i',[$id]);
-        $plan=achbotProviderRow($db,'SELECT days,volume FROM server_plans WHERE id=?','i',[(int)$p['plan_id']]);
+        $plan=achbotProviderRow($db,'SELECT duration_seconds,volume_bytes FROM server_plans WHERE id=?','i',[(int)$p['plan_id']]);
         achbotCheckoutSealDraftLocked($db,$id,$p,$plan,['remark'=>'digits']);
         $db->commit();
         $result=achbotDiscountApplyCode($db,$id,$c['code'],$owner,$botState);
@@ -189,8 +189,8 @@ def main():
             VALUES (2,'https://fixture.invalid','pasarguard','fixture','fixture');
             INSERT INTO server_info(id,title,ucount,remark,flag,active,state) VALUES(2,'Fixture','100','fixture','',1,1);
             UPDATE server_config SET provider_connection_id=2,provider_instance_key=REPEAT('a',32),provider_version='5.5.1',provider_enabled=1 WHERE id=2;
-            INSERT INTO server_plans(id,catid,server_id,title,days,volume,price,descr,active,date,provider_group_ids)
-            VALUES(7,1,2,'Fixture',30,2,100,'description',1,'fixture','[1,2]');""")
+            INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids)
+            VALUES(7,1,2,'Fixture',2592000,2147483648,100,'description',1,'fixture','[1,2]');""")
         calls=[];responses={};errors=[];lock=threading.Lock()
         class Handler(BaseHTTPRequestHandler):
             def log_message(self,*a):pass

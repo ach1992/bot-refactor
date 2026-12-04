@@ -27,6 +27,9 @@ DYNAMIC_PREFIXES = {
 }
 KNOWN_NONCOPY = {
     # Locale-specific numeric input parsing, never user-facing copy.
+    # Exact plan input grammar: only the recognized Persian unit suffixes.
+    *(("src/Plans/Units.php", repr(suffix)) for suffix in
+      ("روز","ساعت","گیگ","گیگابایت","گیگ بایت","مگ","مگابایت","مگ بایت")),
     ("src/Finance/GatewayRuleAdmin.php", "'۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩'"),
     ("src/Finance/GatewayRuleAdmin.php", r"'/\A[0-9]{1,3}(?:[,٬][0-9]{3})+\z/uD'"),
     ("src/Finance/GatewayRuleAdmin.php", "'٬'"),
@@ -436,6 +439,10 @@ def main() -> None:
     check(unresolved_copy_orphans(prefix_probe, sources) ==
           ["payment_settings.api.zz_fake_never_referenced_9271"],
           "dynamic_prefix_orphan_negative")
+    unit_probe = {**groups, "plan_units": {
+        **groups["plan_units"], "not_a_unit": "موجود نیست"}}
+    check(unresolved_copy_orphans(unit_probe, sources) ==
+          ["plan_units.not_a_unit"], "plan_unit_orphan_negative")
     alias_probe = {**groups, "legacy_buttons": {
         **groups["legacy_buttons"], "spam_info": "موجود نیست"}}
     check(unresolved_copy_orphans(alias_probe, sources) ==

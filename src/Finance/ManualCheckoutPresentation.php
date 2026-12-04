@@ -325,7 +325,8 @@ function achbotReceiptStaffCaption(mysqli $db,array $pay,string $mode,string $me
     $remark=$mode==='standard'?($q['labels']['category'].' '.$q['labels']['plan']):($q['remark']??'');
     $values=['TYPE'=>$type,'USER-ID'=>$pay['user_id'],'USERNAME'=>$actor['username']??'',
         'NAME'=>$actor['name']??'','PRICE'=>number_format((int)$pay['price']),
-        'REMARK'=>$remark,'VOLUME'=>$q['volume']??'','DAYS'=>$q['days']??'',
+        'REMARK'=>$remark,'VOLUME'=>$q===null?'':achbotUnitLabel($q['volume'],'volume',true),
+        'DAYS'=>$q===null?'':achbotUnitLabel($q['days'],'days'),
         'ACCOUNT-COUNT'=>$pay['agent_count'],'SERVERNAME'=>$q['labels']['server']??'',
         'INCREASE'=>$mode==='day'?($q['days']??''):($q['volume']??'')];
     return strtr(achbotManualCaption($db,$pay,$template),

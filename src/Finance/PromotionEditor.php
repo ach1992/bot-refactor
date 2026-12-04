@@ -340,8 +340,8 @@ function achbotPromotionSample(mysqli $db,array $row,array $config,int $now): st
             if (!achbotPromotionTargetAllowed($row,['plan_id'=>$cursor,'server_id'=>(int)$plan['server_id']],$plan,$config)) continue;
             $routes=array_values(array_intersect($config['routes'],['standard','renew','auto_renew']));
             if (!$routes) break 2;
-            $days=achbotWholeServiceUnits($plan['days'],achbotServiceDaysMax());
-            $volume=achbotWholeServiceUnits($plan['volume'],achbotServiceVolumeMax(),true);
+            $days=achbotPlanUnit($plan,'days');
+            $volume=achbotPlanUnit($plan,'volume',true);
             $price=achbotDiscountInteger($plan['price'],0,2147483647);
             if ($days===null || $volume===null || $price===null) continue;
             $route=null;
@@ -354,26 +354,27 @@ function achbotPromotionSample(mysqli $db,array $row,array $config,int $now): st
             }
             if ($route===null) continue;
             $base=['price'=>$price,'days'=>$days,'volume'=>$volume];
-            try {$v=achbotPromotionBenefits($base,$effects,achbotServiceDaysMax(),achbotServiceVolumeMax());}
+            try {$v=achbotPromotionBenefits($base,$effects,achbotUnitDurationLimit(),PHP_INT_MAX);}
             catch (DomainException $e) {continue;}
             if ($v['saving']===0 && $v['bonus_days']===0 && $v['bonus_volume']===0) continue;
             return achbotMessageHtml('payment.promotions.plan_sample',[
                 'route'=>achbotPromoGuideRoutes()[$route],'plan'=>$plan['title'],'base'=>number_format($base['price']),
-                'final'=>number_format($v['price']),'volume'=>$base['volume'].' → '.$v['volume'],
-                'days'=>$base['days'].' → '.$v['days']]);
+                'final'=>number_format($v['price']),'volume'=>achbotUnitTransitionLabel($base['volume'],$v['volume'],'volume'),
+                'days'=>achbotUnitTransitionLabel($base['days'],$v['days'],'days')]);
         }
     } while (count($plans)===200);
     // Custom quantities and Native-dependent add-on offers vary with the
     // actual order. A labelled arithmetic example must never masquerade
     // as an applicable catalogue price or a provider grant guarantee.
     $route=$config['routes'][0];
-    $base=['kind'=>match($route){'volume'=>'ADD_VOLUME','day'=>'ADD_TIME',default=>'BUY'},
+    $base=['kind'=>match($route){'volume'=>'ADD_VOLUME','day'=>'ADD_TIME','renew','auto_renew'=>'RENEW',default=>'BUY'},
+        'variant'=>$route==='standard'?'standard':($route==='custom'?'custom':'managed'),
         'price'=>max(100000,$terms['min']),'days'=>$route==='volume'?0:30,'volume'=>$route==='day'?0:10];
-    try {$v=achbotPromotionBenefits($base,$effects,achbotServiceDaysMax(),achbotServiceVolumeMax());}
+    try {$v=achbotPromotionBenefits($base,$effects,achbotUnitDurationLimit(),achbotQuoteVolumeLimit($base));}
     catch (DomainException $e) {return achbotMessage('payment.promotions.sample_unavailable');}
     return achbotMessageHtml('payment.promotions.sample',[
         'route'=>achbotPromoGuideRoutes()[$route],'base'=>number_format($base['price']),'final'=>number_format($v['price']),
-        'volume'=>$base['volume'].' → '.$v['volume'],'days'=>$base['days'].' → '.$v['days']]);
+        'volume'=>achbotUnitTransitionLabel($base['volume'],$v['volume'],'volume'),'days'=>achbotUnitTransitionLabel($base['days'],$v['days'],'days')]);
 }
 function achbotPromotionPreviewDraft(mysqli $db,array $draft,int $now): string {
     if ($draft['mode']==='segment') {

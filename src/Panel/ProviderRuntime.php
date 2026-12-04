@@ -2,6 +2,7 @@
 /** AChBot current provider dispatch. Native identities never use legacy UUID/inbound fields. */
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) { http_response_code(404); exit; }
 require_once __DIR__.'/../Diagnostics/EventLog.php';
+require_once __DIR__.'/../Plans/Units.php';
 require_once __DIR__.'/AccountNaming.php';
 require_once __DIR__.'/ProviderImport.php';
 require_once __DIR__.'/PasarGuardServiceTarget.php';
@@ -846,8 +847,7 @@ function achbotServiceDaysMax(?int $anchor=null): int {
     $anchor=max(0,$anchor??time());
     return $anchor>=2147483647?0:intdiv(2147483647-$anchor,86400);
 }
-function achbotServiceVolumeMax(): int {return min(2147483647,intdiv(PHP_INT_MAX,1073741824));}
-/** Catalog FLOAT columns must preserve the requested whole integer exactly. */
+/** Legacy add-on FLOAT columns must preserve the requested whole integer exactly. */
 function achbotCatalogServiceUnits($raw,int $max): ?int {
     $units=achbotWholeServiceUnits($raw,$max);
     return $units!==null && unpack('G',pack('G',(float)$units))[1]===(float)$units?$units:null;
@@ -864,8 +864,14 @@ function achbotPgEditInputUnits(array $change): array {
     foreach (['days','plus_day','volume','plus_volume'] as $field) {
         if (!array_key_exists($field,$change)) continue;
         $days=in_array($field,['days','plus_day'],true);
-        $value=achbotWholeServiceUnits($change[$field],$days?achbotServiceDaysMax(0):achbotServiceVolumeMax(),$field==='volume');
-        if ($value===null) throw new RuntimeException('pg_edit_units_invalid');
+        $dimension=$days?'days':'volume';
+        $value=$change[$field];
+        if (!is_int($value) && !(is_string($value) && str_starts_with($value,achbotUnitPrefix($dimension))))
+            $value=achbotWholeServiceUnits($value,$days?achbotServiceDaysMax(0):achbotServiceVolumeMax(),$field==='volume');
+        $extension=str_starts_with($field,'plus_');
+        if (!achbotUnitValid($value,$dimension,$field==='volume',0) ||
+            ($extension && (!is_int($value) || (!$days && $value>achbotServiceVolumeMax()))))
+            throw new RuntimeException('pg_edit_units_invalid');
         $units[$field]=$value;
     }
     if (!$units || isset($units['days'],$units['plus_day']) || isset($units['volume'],$units['plus_volume']))
@@ -884,14 +890,14 @@ function achbotPgEditChanges(array $user,array $change,?int $clock=null): array 
         !is_int($bytes) || $bytes<0)
         throw new RuntimeException('pg_entitlement_not_finite');
     $out=[];
-    if (isset($change['days'])) $out['expire']=$now+86400*$units['days'];
-    elseif (isset($change['plus_day'])) $out['expire']=max($expire,$now)+86400*$units['plus_day'];
+    if (isset($change['days'])) $out['expire']=$now+achbotUnitNative($units['days'],'days');
+    elseif (isset($change['plus_day'])) $out['expire']=max($expire,$now)+achbotUnitNative($units['plus_day'],'days');
     else $out['expire']=$expire;
     if ($out['expire']>2147483647) throw new RuntimeException('pg_edit_expire_overflow');
-    if (isset($change['volume'])) $out['data_limit']=1073741824*$units['volume'];
+    if (isset($change['volume'])) $out['data_limit']=achbotUnitNative($units['volume'],'volume');
     elseif (isset($change['plus_volume'])) {
         if ($bytes===0) throw new RuntimeException('pg_unlimited_volume_extension');
-        $extra=1073741824*$units['plus_volume'];
+        $extra=achbotUnitNative($units['plus_volume'],'volume');
         if ($bytes>PHP_INT_MAX-$extra) throw new RuntimeException('pg_edit_volume_overflow');
         $out['data_limit']=$bytes+$extra;
     } else $out['data_limit']=$bytes;
@@ -1300,7 +1306,7 @@ function achbotPasarGuardReserveEffectAdapter(mysqli $db,int $effectId,array $ta
 }
 function achbotProviderDispatchReservedAccount(
     mysqli $db,int $effectId,int $serverId,?int $group,string $endpoint,string $remark,
-    int $volume,int $days,int $planId,string $operation,int $expiry,int $bytes,array $p,string $credentials
+    int|string $volume,int|string $days,int $planId,string $operation,int $expiry,int $bytes,array $p,string $credentials
 ): array {
     $type=achbotProviderType($db,$serverId);
     // The common reservation captured this provider before COMMIT. A later
@@ -1323,7 +1329,7 @@ function achbotProviderDispatchReservedAccount(
 }
 function achbotPasarGuardDispatchEffectAdapter(
     mysqli $db,int $effectId,int $serverId,?int $group,string $endpoint,string $remark,
-    int $volume,int $days,int $planId,string $operation,int $expiry,int $bytes,array $p,string $credentials
+    int|string $volume,int|string $days,int $planId,string $operation,int $expiry,int $bytes,array $p,string $credentials
 ): array {
     return achbotPgDispatchReserved($db,$effectId,$serverId,$remark,$operation,$expiry,$bytes,$p,$credentials);
 }

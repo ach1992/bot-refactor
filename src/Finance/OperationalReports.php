@@ -119,16 +119,16 @@ function achbotDeletionReportStageLocked(mysqli $db,array $order,string $mode,in
     } else {
         require_once __DIR__.'/../Presentation/Text.php';
         $user=achbotProviderRow($db,'SELECT name,username FROM users WHERE userid=?','i',[$uid]);
-        $plan=achbotProviderRow($db,'SELECT days,volume FROM server_plans WHERE id=?','i',[(int)$order['fileid']]);
-        $volumeState=\AchBot\Presentation\Text\serviceAllowanceState($plan['volume']??null,true);
-        $daysState=\AchBot\Presentation\Text\serviceAllowanceState($plan['days']??null,true);
+        $plan=achbotProviderRow($db,'SELECT duration_seconds,volume_bytes FROM server_plans WHERE id=?','i',[(int)$order['fileid']]);
+        $volumeState=achbotPlanUnitDisplay($plan??[],'volume');
+        $daysState=achbotPlanUnitDisplay($plan??[],'days');
         $volume=match($volumeState['state']) {
-            'finite'=>$volumeState['display'].achbotMessage('subscription.presentation.format_traffic.text.2acc4ef207'),
+            'finite'=>$volumeState['display'],
             'unlimited'=>achbotMessage('subscription.account_deletion.no_dont_delete.text.5e6ee5eaa1'),
             default=>achbotMessage('payment.pre_payment.text.f07a81a062')
         };
         $days=match($daysState['state']) {
-            'finite'=>$daysState['display'].achbotMessage('payment_settings.gateway_rule_admin.gateway_admin_page.text.69ff4a27e5'),
+            'finite'=>$daysState['display'],
             'unlimited'=>achbotMessage('subscription.account_deletion.no_dont_delete.text.5e6ee5eaa1'),
             default=>achbotMessage('payment.pre_payment.text.f07a81a062')
         };

@@ -275,12 +275,12 @@ function achbotCheckoutSealDraftLocked(mysqli $db,int $id,array $pay,array $disp
     }
 
     if ($standard || $pay['type']==='RENEW_ACCOUNT') {
-        $plan=achbotProviderRow($db,'SELECT days,volume FROM server_plans WHERE id=? FOR UPDATE','i',[(int)$pay['plan_id']]);
+        $plan=achbotProviderRow($db,'SELECT duration_seconds,volume_bytes FROM server_plans WHERE id=? FOR UPDATE','i',[(int)$pay['plan_id']]);
         $server=achbotProviderRow($db,'SELECT remark FROM server_info WHERE id=? FOR UPDATE','i',[(int)$pay['server_id']]);
-        $days=achbotWholeServiceUnits($display['days']??null,achbotServiceDaysMax());
-        $volume=achbotWholeServiceUnits($display['volume']??null,achbotServiceVolumeMax(),!$standard);
+        $days=achbotPlanUnit($display,'days');
+        $volume=achbotPlanUnit($display,'volume',!$standard);
         if (!$plan || !$server || $days===null || $volume===null ||
-            (float)$plan['days']!==(float)$days || (float)$plan['volume']!==(float)$volume)
+            !achbotPlanUnitsMatch($plan,['days'=>$days,'volume'=>$volume]))
             throw new DomainException('checkout_displayed_plan_changed');
         $context+=['days'=>$days,'volume'=>$volume,
             'naming_mode'=>(string)($states['remark']??''),'prefix'=>(string)$server['remark']];
@@ -304,7 +304,7 @@ function achbotCheckoutSealDraftLocked(mysqli $db,int $id,array $pay,array $disp
 }
 function achbotCheckoutReadDraftContext(array $pay): array {
     $context=json_decode((string)($pay['checkout_draft_context']??''),true);
-    if (!is_array($context) || ($context['version']??null)!==1 || !is_int($context['days']??null) || !is_int($context['volume']??null) ||
+    if (!is_array($context) || ($context['version']??null)!==1 || !achbotUnitValid($context['days']??null,'days',false,0) || !achbotUnitValid($context['volume']??null,'volume',true,0) ||
         !is_string($context['naming_mode']??null) || !is_string($context['prefix']??null))
         throw new DomainException('checkout_draft_context_missing');
     return $context;
@@ -356,8 +356,8 @@ function achbotCheckoutHistoricalContext(array $pay): bool {
         }
         if (in_array($mode,['standard','renew'],true)) {
             $d=achbotCheckoutReadDraftContext($pay);
-            if ($d['days']<=0 || $d['days']>achbotServiceDaysMax(0) ||
-                $d['volume']<($mode==='standard'?1:0) || $d['volume']>achbotServiceVolumeMax() ||
+            if (!achbotUnitValid($d['days'],'days',false,0) ||
+                !achbotUnitValid($d['volume'],'volume',$mode==='renew',0) ||
                 (int)$pay['day']!==0 || (int)$pay['volume']!==0) return false;
             $keys=array_merge($keys,['days','volume','naming_mode','prefix']);
         } elseif ($mode==='custom') {
@@ -374,6 +374,8 @@ function achbotCheckoutHistoricalContext(array $pay): bool {
         if (isset($c['campaign'],$c['discounts'][0]) &&
             !achbotPromotionCanStack($c['campaign'],$c['discounts'][0]['terms'])) return false;
         if ($units!==null) {
+            if (!achbotQuoteUnitValid($base,$units['days'],'days',0) ||
+                !achbotQuoteUnitValid($base,$units['volume'],'volume',0)) return false;
             // The original observation is the historical boundary. Today's
             // clock/catalogue cannot disqualify an original valid quote.
             $observed=$base['policy']['addon_scope']['native_entitlement']['observed_at']??null;
@@ -394,7 +396,7 @@ function achbotCheckoutHistoricalContext(array $pay): bool {
                     !is_int($terms['amount']??null) || !in_array($terms['type']??null,['percent','amount'],true) ||
                     $amount<$terms['min']) return false;
                 $benefit=achbotPromotionBenefits(array_replace($base,['price'=>$amount]),
-                    achbotPromotionEffects($terms,$terms['config']??[]),achbotServiceDaysMax(0),achbotServiceVolumeMax());
+                    achbotPromotionEffects($terms,$terms['config']??[]),achbotUnitDurationLimit(0),achbotQuoteVolumeLimit($base));
                 if ($benefit['saving']!==$f['saving'] ||
                     (isset($f['days']) && ($benefit['days']!==$f['days'] || $benefit['volume']!==$f['volume']))) return false;
                 $amount-=$f['saving'];
@@ -435,8 +437,8 @@ function achbotCheckoutDraftRequestLocked(mysqli $db,array $pay,array $states): 
         $q['kind']='BUY';$q['variant']=$custom?'custom':'standard';
         $q['quantity']=max(1,(int)$pay['agent_count']);
         $context=$custom?null:achbotCheckoutReadDraftContext($pay);
-        $q['days']=achbotWholeServiceUnits($custom?$pay['day']:$context['days'],achbotServiceDaysMax());
-        $q['volume']=achbotWholeServiceUnits($custom?$pay['volume']:$context['volume'],achbotServiceVolumeMax());
+        $q['days']=$custom?achbotWholeServiceUnits($pay['day'],achbotServiceDaysMax()):$context['days'];
+        $q['volume']=$custom?achbotWholeServiceUnits($pay['volume'],achbotServiceVolumeMax()):$context['volume'];
         $mode=$custom?'manual':$context['naming_mode'];
         if ($custom) {$q['remark']=(string)$pay['description'];$q['explicit_name']=true;}
         else {
@@ -477,15 +479,14 @@ function achbotCheckoutDraftRequestLocked(mysqli $db,array $pay,array $states): 
             if (($pay['addon_scope_snapshot']??null)!==null)
                 $q['policy']['addon_scope']=json_decode($pay['addon_scope_snapshot'],true,32,JSON_THROW_ON_ERROR);
         } else {
-            $p=achbotProviderRow($db,'SELECT days,volume FROM server_plans WHERE id=? FOR UPDATE','i',[$pid]);
+            $p=achbotProviderRow($db,'SELECT duration_seconds,volume_bytes FROM server_plans WHERE id=? FOR UPDATE','i',[$pid]);
             if (!$p) throw new DomainException('checkout_plan_changed');
             $q['kind']='RENEW';
             $context=achbotCheckoutReadDraftContext($pay);
-            $q['days']=achbotWholeServiceUnits($context['days'],achbotServiceDaysMax());
-            $q['volume']=achbotWholeServiceUnits($context['volume'],achbotServiceVolumeMax(),true);
+            $q['days']=$context['days'];$q['volume']=$context['volume'];
         }
     }
-    if ($q['days']===null || $q['volume']===null) throw new DomainException('checkout_units_invalid');
+    if (!achbotUnitValid($q['days'],'days',true) || !achbotUnitValid($q['volume'],'volume',true)) throw new DomainException('checkout_units_invalid');
     $context=json_decode((string)$pay['checkout_draft_context'],true,32,JSON_THROW_ON_ERROR);
     if (($context['discount_applied']??false)===true) throw new DomainException('discount_legacy_draft_requires_requote');
     if (isset($context['discounts'])) $q['policy']['discounts']=$context['discounts'];

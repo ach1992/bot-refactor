@@ -25,8 +25,8 @@ if (!function_exists('getPlanDetails')) {
             exit;
         }
 
-        $days   = achbotWholeServiceUnits($plan['days'],achbotServiceDaysMax());
-        $vol    = achbotWholeServiceUnits($plan['volume'],achbotServiceVolumeMax());
+        $days   = achbotPlanUnit($plan,'days');
+        $vol    = achbotPlanUnit($plan,'volume');
         $price  = isset($plan['price']) ? (int)$plan['price'] : 0;
         $date   = time();
 
@@ -409,12 +409,13 @@ function achbotPurchaseCardUnits(array $base,array $total,bool $checkout=false):
     $units=[];$gifts=[];
     foreach (['volume','days'] as $field) {
         $value=$total[$field];$original=$base[$field];
-        if ($value===0 && $original===0) continue;
+        if ($value===null || $original===null || ($value===0 && $original===0)) continue;
         $units[]=achbotMessageHtml($checkout?
             ($field==='volume'?'payment.discounts.card_base_volume':'payment.discounts.card_base_days'):
-            ($field==='volume'?'purchase.catalogue.detail_volume':'purchase.catalogue.detail_days'),['total'=>$value]);
-        if ($value>$original)
-            $gifts[]=($field==='volume'?achbotMessageHtml('purchase.catalogue.offer_volume',['volume'=>$value-$original]):achbotMessageHtml('purchase.catalogue.offer_days',['days'=>$value-$original]));
+            ($field==='volume'?'purchase.catalogue.detail_volume':'purchase.catalogue.detail_days'),['total'=>achbotUnitLabel($value,$field)]);
+        $bonus=achbotUnitWholeDelta($value,$original,$field);
+        if ($bonus>0)
+            $gifts[]=($field==='volume'?achbotMessageHtml('purchase.catalogue.offer_volume',['volume'=>$bonus]):achbotMessageHtml('purchase.catalogue.offer_days',['days'=>$bonus]));
     }
     return [implode("\n",$units),implode("\n",$gifts)];
 }
@@ -478,8 +479,9 @@ function achbotCataloguePlanPresentation(array $plan,int $price,?array $offer,?a
             'volume'=>achbotPurchaseCardMoney($rates['volume']),
             'days'=>achbotPurchaseCardMoney($rates['days'])]);
     } else {
-        $base=['volume'=>$fact['base_volume']??$plan['volume'],'days'=>$fact['base_days']??$plan['days']];
-        $total=['volume'=>$fact['volume']??$plan['volume'],'days'=>$fact['days']??$plan['days']];
+        $base=['volume'=>$fact['base_volume']??achbotPlanUnit($plan,'volume',true,0),
+            'days'=>$fact['base_days']??achbotPlanUnit($plan,'days',true,0)];
+        $total=['volume'=>$fact['volume']??$base['volume'],'days'=>$fact['days']??$base['days']];
         [$units,$gifts]=achbotPurchaseCardUnits($base,$total);
         if ($fact!==null && $fact['saving']>0) {
             $prices[]=achbotMessageHtml('purchase.catalogue.detail_base',['price'=>achbotPurchaseCardMoney($fact['base'])]);

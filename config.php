@@ -2739,8 +2739,9 @@ function getPlanDetailsKeys($planId){
     if (!achbotSupportsPanel($server['type']??null)) return null;
     $stmt=$connection->prepare("SELECT COUNT(*) AS total FROM orders_list WHERE status=1 AND fileid=?");
     $stmt->bind_param('i',$planId);$stmt->execute();$count=(int)$stmt->get_result()->fetch_assoc()['total'];$stmt->close();
-    $days=\AchBot\Presentation\Text\serviceAllowanceState($plan['days'],true);
-    $volume=\AchBot\Presentation\Text\serviceAllowanceState($plan['volume'],true);
+    require_once __DIR__.'/src/Plans/Units.php';
+    $days=achbotPlanUnitDisplay($plan,'days');
+    $volume=achbotPlanUnitDisplay($plan,'volume');
     $dayLabel=match($days['state']) {
         'unlimited'=>\achbotMessage('admin_settings.management.plan_days_unlimited'),
         'finite'=>\achbotMessage('admin_settings.management.plan_days_label',['value'=>$days['display']]),

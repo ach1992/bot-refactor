@@ -219,6 +219,10 @@ def main():
             if id==1:
                 sql(checkout.CATALOG_SQL)
                 assert checkout.run(w,env,DB,'single',1001,'draft-1',1)=={'id':1}
+            elif id in (2,3,5):
+                if id==2:
+                    sql("INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids) VALUES (8,1,2,'Exact fixture plan',43200,536870912,100,'description',1,'fixture','[1]')")
+                assert checkout.run(w,env,DB,'single',uid,f'draft-{id}',id,8)=={'id':id}
             else:
                 sql(f"INSERT INTO pays(id,hash_id,user_id,type,plan_id,server_id,price,day,volume,description,provider_snapshot,checkout_draft_context,request_date,state,draft_expires_at) "
                     f"SELECT {id},'draft-{id}',{uid},type,plan_id,server_id,price,day,volume,description,provider_snapshot,checkout_draft_context,request_date,state,draft_expires_at FROM pays WHERE id=1")
@@ -339,6 +343,9 @@ def main():
         pay(1);pay(2);pay(3);pay(4,state='pending');pay(5,payid='issued')
         pay(6,ctx=False);pay(7,age=2);pay(8,uid=7000);pay(9,deadline=False)
         sql("INSERT INTO payment_message_refs(pay_row_id,chat_id,message_id,kind,purpose) VALUES (2,1001,1002,'text','selector'),(3,1001,1003,'media','receipt')")
+        assert sql("SELECT CONCAT(JSON_VALUE(checkout_draft_context,'$.days'),':',JSON_VALUE(checkout_draft_context,'$.volume')) FROM pays WHERE id=1")=='30:2'
+        assert sql("SELECT CONCAT(JSON_VALUE(checkout_draft_context,'$.days'),':',JSON_VALUE(checkout_draft_context,'$.volume')) FROM pays WHERE id=2")=='s:43200:b:536870912'
+        protected_exact=sql("SELECT * FROM pays WHERE id IN (3,5) ORDER BY id")
         job(10)
         original_report=call('report',id=10)
         before={t:checksum(t) for t in ['pays','payment_message_refs','wallet_entries','broadcast_ad_entries','send_list','bc_messages']}
@@ -409,6 +416,8 @@ def main():
         assert checksum('payment_message_refs')==before['payment_message_refs']
         assert checksum('wallet_entries')==before['wallet_entries']
         assert checksum('bc_messages')==before['bc_messages']
+        assert sql("SELECT * FROM pays WHERE id IN (3,5) ORDER BY id")==protected_exact
+        cases.append('source_real_whole_and_exact_draft_retention_and_protected_originals')
         cases.append('atomic_checkpoint_rollback_busy_payment_parallel_workers_and_exact_reports')
 
         # Revocation and cancellation leave already committed counts,

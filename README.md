@@ -52,8 +52,9 @@ and original evidence. Verify source identity and recovery before any separately
 authorized deployment or schema change. Never apply fresh-install SQL to an
 existing database or replay historical pending workflows. See the
 [installed-baseline upgrade guide](docs/SALES-PROMOTIONS.md#upgrade-and-validation)
-for the ordered additive transitions to the current schema, including
-retention from v0.13.3/v0.13.4 to v0.13.5.
+for the ordered transitions to the current schema, including retention and
+exact plan-unit conversion. Plan creation/edit accepts whole GB/day or explicit
+MB/hour (e.g. 500 MB and 12 h); amounts are stored in bytes/seconds.
 
 For scheduled Telegram backups, see [multipart delivery and verified restore](docs/FRESH-INSTALL.md#telegram-database-backup-delivery).
 For cancellation and genuine original-payment recovery, see

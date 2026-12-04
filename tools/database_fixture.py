@@ -133,7 +133,7 @@ def seed(work,env,url,*,databases=DBS):
         for ident,typ in [(2,'pasarguard'),(3,'sanaei'),(4,'alireza')]:
             safe=url.replace("'","''")
             sql(work,env,f"INSERT INTO server_config (id,panel_url,type,username,password,sub_links) VALUES ({ident},'{safe}','{typ}','fixture-admin','fixture-password','');",db)
-        sql(work,env,"INSERT INTO server_plans (id,catid,server_id,title,days,volume,price,descr,active,date,provider_group_ids) VALUES (7,1,3,'Fixture',30,2,100,'description',1,'fixture','[2,5]');",db)
+        sql(work,env,"INSERT INTO server_plans (id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids) VALUES (7,1,3,'Fixture',2592000,2147483648,100,'description',1,'fixture','[2,5]');",db)
         sql(work,env,"INSERT INTO orders_list (id,userid,token,transid,fileid,server_id,remark,uuid,expire_date,link,amount,status,date) VALUES (91,1001,REPEAT('a',30),'fixture',7,3,'fixture-user','fixture-uuid',1800000100,'[\"vless://fixture\"]',100,1,'fixture');",db)
 
 def init(work:Path,env:dict,url:str,*,databases=SIDE):
@@ -148,9 +148,9 @@ INSERT INTO server_info (id,title,ucount,remark,flag,active,state)
 INSERT INTO server_categories (id,title,parent,active)
  VALUES (1,'Fixture category',0,1);
 UPDATE server_plans SET server_id=2,catid=1,price=100,
- days=30,volume=2,active=1,provider_group_ids='[2,5]' WHERE id=7;
-INSERT INTO server_plans (id,catid,server_id,title,days,volume,price,descr,active,date,provider_group_ids)
- VALUES (8,1,2,'Free fixture',30,2,0,'fixture-free',1,'fixture','[2,5]');
+ duration_seconds=2592000,volume_bytes=2147483648,active=1,provider_group_ids='[2,5]' WHERE id=7;
+INSERT INTO server_plans (id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids)
+ VALUES (8,1,2,'Free fixture',2592000,2147483648,0,'fixture-free',1,'fixture','[2,5]');
 UPDATE users SET is_agent=1, discount_percent='{"normal":10,"plans":{},"servers":{}}', wallet=50000 WHERE userid=9002;
 """
     for db in databases:sql(work,env,sqls,db)

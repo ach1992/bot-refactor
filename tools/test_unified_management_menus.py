@@ -63,11 +63,11 @@ $connection->query("INSERT INTO server_config(id,panel_url,type,username,passwor
     (1,'https://marzban.invalid','marzban','user','secret'),
     (2,'https://pg.invalid','pasarguard','',''),
     (3,'https://retired.invalid','retired','','')");
-$connection->query("INSERT INTO server_plans(id,catid,server_id,title,days,volume,price,descr,active,date) VALUES
-    (41,0,1,'MB plan',30,20,1000,'Description',1,'1700000000'),
-    (42,0,2,'PG plan',40,30,2000,'Description',1,'1700000000'),
-    (43,0,3,'Old plan',40,30,2000,'Description',1,'1700000000'),
-    (44,0,1,'Other retired plan',40,30,2000,'Description',1,'1700000000')");
+$connection->query("INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date) VALUES
+    (41,0,1,'MB plan',2592000,21474836480,1000,'Description',1,'1700000000'),
+    (42,0,2,'PG plan',3456000,32212254720,2000,'Description',1,'1700000000'),
+    (43,0,3,'Old plan',3456000,32212254720,2000,'Description',1,'1700000000'),
+    (44,0,1,'Other retired plan',3456000,32212254720,2000,'Description',1,'1700000000')");
 $list=callbacks(getServerListKeys());
 yes(count(array_filter($list,static fn($value)=>$value==='addManagedServer'))===1,'one common server entry');
 noCallbacks($list,'/^(?:addNewMarzbanPanel|pgConnections|pgAddConnection)$/','no connection hierarchy in main list');
@@ -241,6 +241,66 @@ yes(achbotHandleProviderAdmin()===true,'forged sender rejected');
 yes($connection->query('SELECT step FROM users WHERE userid=9001')->fetch_row()[0]==='pg:groups:plan:42',
     'forged cancel makes no write');
 yes($connection->query('SHOW CREATE TABLE server_info')->fetch_row()[1]===$before,'no schema mutation by menus or cancellation');
+
+// Exact units: actual field editor callbacks, validation, persistence and
+// displayed labels. The wizard uses this same parser for new plans.
+$connection->query("UPDATE users SET step='none',temp=NULL WHERE userid=9001");
+$from_id=$chat_id=9001;$admin=9001;
+foreach ([
+    ['Days','duration_seconds','۱۲ ساعت',43200,'12 ساعت'],
+    ['Volume','volume_bytes','۵۰۰ MB',524288000,'500 مگابایت'],
+] as $i=>[$suffix,$column,$value,$expected,$label]) {
+    $userInfo=$connection->query('SELECT * FROM users WHERE userid=9001')->fetch_assoc();
+    $data='plan'.$suffix.'42';$text=null;$events=[];
+    $update=(object)['update_id'=>301+$i*10,'callback_query'=>(object)['data'=>$data,'from'=>(object)['id'=>9001],
+        'message'=>(object)['message_id'=>10,'chat'=>(object)['id'=>9001,'type'=>'private']]]];
+    yes(achbotHandleManagementFields()===true,'exact_plan_editor_open_'.$column);
+    $userInfo=$connection->query('SELECT * FROM users WHERE userid=9001')->fetch_assoc();
+    yes(str_starts_with($userInfo['step'],'achbotField|'),'exact_plan_editor_persisted_'.$column);
+    $before=$connection->query("SELECT $column FROM server_plans WHERE id=42")->fetch_row()[0];
+    $data='';$text='0';$events=[];
+    $update=(object)['update_id'=>302+$i*10,'message'=>(object)['message_id'=>10,'text'=>$text,
+        'from'=>(object)['id'=>9001],'chat'=>(object)['id'=>9001,'type'=>'private']]];
+    yes(achbotHandleManagementFields()===true,'exact_plan_editor_rejects_zero_'.$column);
+    yes($connection->query("SELECT $column FROM server_plans WHERE id=42")->fetch_row()[0]===$before,'invalid_unit_no_mutation_'.$column);
+    $text=$value;$update->message->text=$value;$update->update_id++;$events=[];
+    yes(achbotHandleManagementFields()===true,'exact_plan_editor_save_'.$column);
+    yes((int)$connection->query("SELECT $column FROM server_plans WHERE id=42")->fetch_row()[0]===$expected,'exact_plan_editor_native_storage_'.$column);
+    $persisted=$connection->query('SELECT step,temp FROM users WHERE userid=9001')->fetch_assoc();
+    yes($persisted['step']==='none' && $persisted['temp']===null,'exact_plan_editor_closed_'.$column);
+    yes(str_contains(json_encode(json_decode(getPlanDetailsKeys(42),true),JSON_UNESCAPED_UNICODE),$label),'exact_plan_editor_display_'.$column);
+}
+foreach ([['days','36 h',129600],['days','2',172800],['volume','512mb',536870912],
+    ['volume','۲ گیگابایت',2147483648],['volume','1 GB',1073741824],['days','١٢ ساعت',43200]] as [$field,$input,$expected])
+    yes(achbotPlanUnitInput($input,$field)===$expected,'exact_unit_input_'.$field);
+foreach ([['days','0 h'],['days','1.5'],['days','999999999999999999999 h'],['days','1 MB'],
+    ['volume','-1 MB'],['volume','1e3'],['volume','0 MB'],['volume','0.5 GB'],['volume','999999999999999999999 GB']] as [$field,$input]) {
+    $bad=false;try {achbotPlanUnitInput($input,$field);} catch(RuntimeException $e) {$bad=$e->getMessage()==='management_input';}
+    yes($bad,'invalid_exact_unit_input_'.$field);
+}
+yes(achbotUnitEncode(1073741824,'volume')===1 && achbotUnitEncode(86400,'days')===1 &&
+    achbotUnitEncode(0,'volume')===0 && achbotUnitDecode('b:1073741824','volume')===null &&
+    achbotUnitDecode('s:43200','days')===43200 && achbotUnitDecode('b:524288000','volume')===524288000,
+    'canonical_exact_and_legacy_scalar_encodings');
+foreach ([
+    [1,'days',false,'1 روز'],['s:43200','days',false,'12 ساعت'],
+    ['s:60','days',false,'1 دقیقه'],['s:1','days',false,'1 ثانیه'],
+    [1,'volume',false,'1 گیگابایت'],[1,'volume',true,'1 گیگ'],
+    ['b:1048576','volume',false,'1 مگابایت'],['b:1024','volume',false,'1 کیلوبایت'],
+    ['b:1','volume',false,'1 بایت']
+] as [$value,$field,$short,$expected])
+    yes(achbotUnitLabel($value,$field,$short)===$expected,'exact_unit_literal_label_'.$field);
+yes(achbotUnitTransitionLabel('b:524288000','b:536870912','volume')==='500 → 512 مگابایت',
+    'same_unit_transition');
+yes(achbotUnitTransitionLabel('s:43200',2,'days')==='12 ساعت → 2 روز',
+    'mixed_unit_transition');
+yes(achbotPlanUnitDisplay(['volume_bytes'=>0],'volume')===['state'=>'unlimited','display'=>''] &&
+    achbotPlanUnit(['volume_bytes'=>0],'volume',true)===0 &&
+    achbotPlanUnit(['volume_bytes'=>0],'volume')===null &&
+    achbotPlanUnitDisplay([],'volume')===['state'=>'unknown','display'=>''],'zero_unlimited_distinct_from_unknown');
+$old=['days'=>30,'volume'=>2];achbotPlanWizardNativeDraft($old);
+yes($old===['duration_seconds'=>2592000,'volume_bytes'=>2147483648],'legacy_unissued_wizard_draft_preserved');
+
 // Exercise the actual common locked read and both terminal operations.
 // Cancellation intentionally accepts expired or changed-entity warnings.
 function checkDeleteIntentParity(mysqli $db): array {

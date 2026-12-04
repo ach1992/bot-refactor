@@ -294,7 +294,7 @@ function achbotHandleManagement(): bool {
 }
 
 function achbotManagementFieldBaseline(array $row,string $field): string {
-    $column=['name'=>'title','flag'=>'flag','remark'=>'remark','max'=>'ucount','days'=>'days','volume'=>'volume'][$field]??null;
+    $column=['name'=>'title','flag'=>'flag','remark'=>'remark','max'=>'ucount','days'=>'duration_seconds','volume'=>'volume_bytes'][$field]??null;
     $identity=['id'=>$row['id'],'type'=>$row['type']];
     if (isset($row['server_id'])) $identity['server_id']=$row['server_id'];
     if ($column!==null) $identity['value']=$row[$column];
@@ -374,15 +374,13 @@ function achbotHandleManagementFields(): bool {
             if ($cb!=='' || !is_string($text)) throw new RuntimeException('management_other_action');
             $field=$d['field'];$input=trim($text);
             if (in_array($field,['max','days','volume'],true)) {
-                $input=achbotManagementInteger($input,1,$field==='days'?achbotServiceDaysMax():($field==='volume'?achbotServiceVolumeMax():2147483647));
-                if ($field==='volume' && achbotCatalogServiceUnits($input,achbotServiceVolumeMax())===null)
-                    throw new RuntimeException('management_input');
+                $input=$field==='max'?achbotManagementInteger($input,1):achbotPlanUnitInput($input,$field);
             } elseif ($input==='' || mb_strlen($input)>100 ||
                 ($field==='remark' && preg_match('/^[a-zA-Z0-9_-]{1,60}$/D',$input)!==1)) throw new RuntimeException('management_input');
             $row=$context==='plan'?achbotManagementRow($connection,'SELECT p.*,c.type FROM server_plans p JOIN server_config c ON c.id=p.server_id WHERE p.id=? AND p.active=1 FOR UPDATE','i',[$entity]):
                 achbotManagementRow($connection,'SELECT i.*,c.type FROM server_info i JOIN server_config c ON c.id=i.id WHERE i.id=? FOR UPDATE','i',[$entity]);
             if (!$row || !hash_equals($d['baseline'],achbotManagementFieldBaseline($row,$field))) throw new RuntimeException('management_stale');
-            $column=['name'=>'title','flag'=>'flag','remark'=>'remark','max'=>'ucount','days'=>'days','volume'=>'volume'][$field]??null;
+            $column=['name'=>'title','flag'=>'flag','remark'=>'remark','max'=>'ucount','days'=>'duration_seconds','volume'=>'volume_bytes'][$field]??null;
             if ($column===null) throw new RuntimeException('management_input');
             $table=$context==='plan'?'server_plans':'server_info';
             achbotManagementSql($connection,"UPDATE $table SET $column=? WHERE id=?",'si',[(string)$input,$entity])->close();

@@ -20,8 +20,12 @@ function achbotApiPaymentPresentation(mysqli $db,array $pay,array $attempt): arr
     $display=$label;
     $profile=achbotPaymentEvidenceSnapshot($attempt);
     $terms=is_array($profile['subject']??null)?$profile['subject']:[];
-    $days=(int)($terms['days']??0);
-    $volume=(int)($terms['volume']??0);
+    require_once __DIR__.'/../Plans/Units.php';
+    $days=$terms['days']??0;$volume=$terms['volume']??0;
+    if (is_string($days) && achbotUnitUnsigned($days)!==null) $days=achbotUnitUnsigned($days);
+    if (is_string($volume) && achbotUnitUnsigned($volume)!==null) $volume=achbotUnitUnsigned($volume);
+    $days=achbotUnitDecode($days,'days')===null?'':achbotUnitLabel($days,'days');
+    $volume=achbotUnitDecode($volume,'volume')===null?'':achbotUnitLabel($volume,'volume',true);
     $count=max(1,(int)($terms['count']??1));
     $userName='';$userHandle='';$serverName=$sid>0?'#'.$sid:'';
     $planName=$pid>0?'#'.$pid:'';

@@ -202,6 +202,9 @@ SERVICE_REQUIRED_CASES = {
         'zero_managed_free_confirmation_no_monetary_methods',
         'actual_auto_renew_current_agency_policy',
         'manual_receipt_original_frozen_quote',
+        'exact_subunit_wizard_checkout_native_delivery_renew_and_auto',
+        'exact_subunit_agent_bulk_ratio_and_fixed_grants_reports',
+        'exact_subunit_coupon_stack_remove_original_receipt_and_settlement',
     ),
     'names': (
         'physical_generated_name_collision_before_dispatch_only',
@@ -653,6 +656,7 @@ REQUIRED_SCENARIOS = {
         "historical_explicit_retry_after_accepts_elapsed_and_blocks_early_automatic_claim",
         "unrecognized_native_preparation_format_preserves_original_fields",
         "source_real_checkout_shape_and_ambiguous_originals_held",
+        "source_real_whole_and_exact_draft_retention_and_protected_originals",
         "pinned_source_plan_phase_crash_resume_and_unknown_source_preserved",
         "cancelled_plan_preparation_busy_atomic_crash_horizon_and_explicit_automatic",
         "obsolete_import_preview_cache_atomic_delete_and_checkpoint_crash",
@@ -756,6 +760,7 @@ REQUIRED_SCENARIOS = {
         "restricted_or_revoked_bulk_staff_denied_at_reservation",
         "actual_nonpaid_bulk_physical_name_collision_resolved_before_dispatch",
         "actual_trial_generated_name_collision_resolved_before_dispatch",
+        "actual_exact_subunit_trial_native_delivery_and_replay",
         "strict_actual_nonpaid_imported_name_occupancy_alias_trial_and_bulk",
         "off_actual_nonpaid_imported_name_occupancy_alias_trial_and_bulk",
     ),
@@ -1076,6 +1081,13 @@ def validate_proof(name: str, raw: str) -> dict:
         raise ValueError("Missing legacy discard bound proof")
     if name == "wallet_first_fresh_schema" and "lifecycle_stable_additive_migration_preserves_original_ad_evidence" not in proof.get("checks", []):
         raise ValueError(f"{name}: missing lifecycle additive upgrade rehearsal")
+    if name == "wallet_first_fresh_schema" and not {
+            "plan_native_units_exact_migration_and_preflight_guard",
+            "strict_published_catalogue_backup_restore_and_interrupted_transition",
+            "strict_published_catalogue_original_financial_native_delivery_replay",
+            "strict_published_catalogue_new_exact_checkout_after_migration",
+        } <= set(proof.get("checks", [])):
+        raise ValueError(f"{name}: missing exact catalogue migration and published lifecycle continuity")
     if name == "wallet_first_fresh_schema" and "promotion_additive_upgrade_preserves_original_broadcast_and_coupon_evidence" not in proof.get("checks", []):
         raise ValueError(f"{name}: missing promotion additive upgrade rehearsal")
     cases = proof.get("cases")

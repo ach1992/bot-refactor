@@ -174,6 +174,23 @@ subscription; Marzban-only external RENEW_SCONFIG is retired.
 A recurring renewal has one unique account/cycle command; no separate debit
 or renewal executor. Preserve manual and auto renewal timing semantics.
 
+Catalogue plans persist exact unsigned `duration_seconds` and `volume_bytes`
+(the runtime validates actual integer and expiry representability). The shared
+`src/Plans/Units.php` codec preserves every existing canonical whole-day/GiB
+integer quote scalar byte-for-byte; a non-whole quantity is a canonical
+`s:<seconds>` or `b:<bytes>` string in the same immutable field. Exact
+whole native quantities use only the original integer encoding, never a second
+equivalent tagged value. All original hashes, payment/discount facts and
+delivery evidence remain intact; no quote rewriting. Decode once at the
+provider, arithmetic, comparison or presentation boundary. Standard
+purchase/renewal, auto renewal and trial share the catalogue; custom purchase,
+gift and add-on inputs retain their existing whole-unit contract. Existing
+zero/unlimited and route-specific eligibility semantics stay unchanged.
+Whole-unit promotion grants and ratio-floor policy are unchanged: calculate
+additional whole GB/days from exact base quantities, then add exactly in
+native units, with existing price, cap and stacking rules.
+
+
 Use `service_effects` CREATE/physical identity rows for each original
 ordinal using source_kind/source_ref + ordinal rather than coupling to pay_row_id.
 Preserve existing unique operation ID, username/physical target, linked order,

@@ -2,6 +2,7 @@
 declare(strict_types=1);
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/../Purchase/AgentPricing.php';
+require_once __DIR__.'/../Plans/Units.php';
 
 /** Canonical commercial route identity, not a label, recipient role or
  * caller-supplied Telegram callback. Bulk and agents retain BUY semantics. */
@@ -66,7 +67,7 @@ function achbotPromotionPriceSaving(int $price,string $type,int $amount,int $min
  * Fixed and rational additional units share the same intrinsic bounds.
  * An explicit cap can limit an intended grant; intrinsic storage/native
  * limits are not silent caps, and an unsupported grant is rejected. */
-function achbotPromotionUnitBonus(int $base,?array $effect,int $maxTotal,bool $fixedCrossAddon=false): int {
+function achbotPromotionUnitBonus(int $base,?array $effect,int $maxTotal,int $scale,bool $fixedCrossAddon=false): int {
     if ($base<0 || $maxTotal<0 || $base>$maxTotal)
         throw new DomainException('promotion_base_units_invalid');
     if ($effect===null) return 0;
@@ -85,7 +86,7 @@ function achbotPromotionUnitBonus(int $base,?array $effect,int $maxTotal,bool $f
     // the caller must separately prove finite Native compatibility.
     if ($base===0 && !($fixedCrossAddon && $kind==='fixed'))
         throw new DomainException('promotion_unlimited_or_absent_dimension');
-    $available=$maxTotal-$base;
+    $available=intdiv($maxTotal-$base,$scale);
     if ($kind==='fixed') {
         $delta=$effect['value']??null;
         if (!is_int($delta) || $delta<=0) throw new InvalidArgumentException('promotion_unit_fixed');
@@ -97,7 +98,12 @@ function achbotPromotionUnitBonus(int $base,?array $effect,int $maxTotal,bool $f
         // Compute only as far as the actual valid result, or an explicit
         // cap that the operator chose. Do not clip to provider capacity.
         $bound=$cap>0?min($available,$cap):$available;
-        $delta=achbotPromotionRatio($base,$n,$d,$bound);
+        // floor(floor(native*n/d)/scale) equals floor(native*n/(d*scale)).
+        // Bound the intermediate without overflowing the multiplication.
+        $nativeBound=$bound*$scale;
+        $nativeBound+=min(PHP_INT_MAX-$nativeBound,$scale-1);
+        $ratio=achbotPromotionRatio($base,$n,$d,$nativeBound);
+        $delta=$ratio===null?null:intdiv($ratio,$scale);
         if ($delta===null) {
             if ($cap>0 && $cap<=$available) $delta=$cap;
             else throw new DomainException('promotion_unit_overflow');
@@ -124,17 +130,22 @@ function achbotPromotionComposeUnits(array $facts,?array $original=null): ?array
         if ($base===null) $base=$units;
         if ($base!==$units) throw new DomainException('promotion_base_units_changed');
         foreach (['days','volume'] as $field) {
-            $max=$field==='days'?achbotServiceDaysMax(0):achbotServiceVolumeMax();
-            $b=$base[$field];$v=$fact[$field];
-            if (!is_int($b) || !is_int($v) || $b<0 || $v<$b || $v>$max ||
-                $v-$b>$max-$b-$extra[$field])
+            $max=$field==='days'?achbotUnitDurationLimit(0):PHP_INT_MAX;
+            $b=achbotUnitDecode($base[$field],$field);
+            $v=achbotUnitDecode($fact[$field],$field);
+            if ($b===null || $v===null || $v<$b || $v>$max ||
+                ($v-$b)%achbotUnitScale($field)!==0 || $v-$b>$max-$b-$extra[$field])
                 throw new DomainException('promotion_combined_units_invalid');
             $extra[$field]+=$v-$b;
         }
     }
     if ($base===null) return null;
+    foreach (['days','volume'] as $field)
+        if (!achbotUnitValid($base[$field],$field,true,0))
+            throw new DomainException('promotion_base_units_invalid');
     return ['base_days'=>$base['days'],'base_volume'=>$base['volume'],
-        'days'=>$base['days']+$extra['days'],'volume'=>$base['volume']+$extra['volume'],
+        'days'=>achbotUnitEncode(achbotUnitNative($base['days'],'days')+$extra['days'],'days'),
+        'volume'=>achbotUnitEncode(achbotUnitNative($base['volume'],'volume')+$extra['volume'],'volume'),
         'has_unit_facts'=>$hasUnits];
 }
 
@@ -154,9 +165,10 @@ function achbotPromotionValidateRoutes(array $routes,?array $volume,?array $days
  * grants are per acquired subscription. The owner supplies current source
  * limits and the selected rule, not an independently executable operation. */
 function achbotPromotionBenefits(array $base,array $effects,int $maxDays,int $maxVolume): array {
-    foreach (['price','days','volume'] as $field)
-        if (!is_int($base[$field]??null) || $base[$field]<0)
-            throw new InvalidArgumentException('promotion_quote_base');
+    if (!is_int($base['price']??null) || $base['price']<0 ||
+        !achbotUnitValid($base['days']??null,'days',true,0) ||
+        !achbotUnitValid($base['volume']??null,'volume',true,0))
+        throw new InvalidArgumentException('promotion_quote_base');
     if (array_diff(array_keys($effects),['price','days','volume','min_price']))
         throw new InvalidArgumentException('promotion_effect_fields');
     $min=$effects['min_price']??0;
@@ -171,8 +183,9 @@ function achbotPromotionBenefits(array $base,array $effects,int $maxDays,int $ma
             throw new InvalidArgumentException('promotion_money_fields');
         $saving=achbotPromotionPriceSaving($base['price'],$money['type'],$money['amount'],0,$money['cap']??0);
     }
-    $days=achbotPromotionUnitBonus($base['days'],$effects['days']??null,$maxDays,($base['kind']??null)==='ADD_VOLUME');
-    $volume=achbotPromotionUnitBonus($base['volume'],$effects['volume']??null,$maxVolume,($base['kind']??null)==='ADD_TIME');
-    return ['price'=>$base['price']-$saving,'days'=>$base['days']+$days,
-        'volume'=>$base['volume']+$volume,'saving'=>$saving,'bonus_days'=>$days,'bonus_volume'=>$volume];
+    $baseDays=achbotUnitNative($base['days'],'days');$baseVolume=achbotUnitNative($base['volume'],'volume');
+    $days=achbotPromotionUnitBonus($baseDays,$effects['days']??null,$maxDays,86400,($base['kind']??null)==='ADD_VOLUME');
+    $volume=achbotPromotionUnitBonus($baseVolume,$effects['volume']??null,$maxVolume,1073741824,($base['kind']??null)==='ADD_TIME');
+    return ['price'=>$base['price']-$saving,'days'=>achbotUnitEncode($baseDays+$days*86400,'days'),
+        'volume'=>achbotUnitEncode($baseVolume+$volume*1073741824,'volume'),'saving'=>$saving,'bonus_days'=>$days,'bonus_volume'=>$volume];
 }

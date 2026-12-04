@@ -148,8 +148,8 @@ def main():
         body,previous,next_page,back,empty=labels
         sql("INSERT INTO server_categories(id,title,active) VALUES (1,'Category',1);"
             "INSERT INTO server_info(id,title,ucount,remark,flag) VALUES (1,'Server One','0','',''),(2,'Server Two','0','','');"
-            "INSERT INTO server_plans(id,catid,server_id,title,days,volume,price,descr,active,date) VALUES "+
-            ','.join(f"({i},1,1,'Plan {i}',30,2,100,'fixture',{i%2},'fixture')" for i in range(1,46)))
+            "INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date) VALUES "+
+            ','.join(f"({i},1,1,'Plan {i}',2592000,2147483648,100,'fixture',{i%2},'fixture')" for i in range(1,46)))
         sql("""UPDATE users SET is_agent=1,discount_percent='{"normal":"12","plans":{"2":"5","4":"6"},"servers":{"1":"8"}}' WHERE userid=1001""")
         def discount_state():
             return sql("SELECT userid,is_agent,step,discount_percent,wallet FROM users ORDER BY userid")
@@ -199,8 +199,8 @@ def main():
              'achbotMessage("payment.agent_discounts.get_agent_discounts.button.526e310df4"),'
              'achbotMessage("payment.agent_discounts.get_agent_discounts.button.d15a8dbd6d"),'
              'achbotMessage("payment.agent_discounts.get_agent_discounts.button.82aaebb083")]);'],text=True))
-        sql("INSERT INTO server_plans(id,catid,server_id,title,days,volume,price,descr,active,date) "
-            "VALUES (46,9999,1,'Missing category',30,2,100,'fixture',0,'fixture')")
+        sql("INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date) "
+            "VALUES (46,9999,1,'Missing category',2592000,2147483648,100,'fixture',0,'fixture')")
         def discount_row(kind,id,value,title,agent):
             return [key(label_remove,f'removePercentOfAgent{kind}{agent}_{id}'),
                 key(value+'%',f'editAgentDiscount{kind}{agent}_{id}'),key(title,'wizwizch')]

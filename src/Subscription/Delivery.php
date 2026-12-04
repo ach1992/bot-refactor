@@ -2,6 +2,7 @@
 /** AChBot shared native purchase delivery and QR transport. */
 if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) { http_response_code(404); exit; }
 require_once __DIR__.'/Presentation.php';
+require_once __DIR__.'/../Plans/Units.php';
 
 
 /** Shared pure purchase rendering, without Telegram or a payment attempt. */
@@ -12,8 +13,8 @@ function achbotPurchaseRenderPacket(string $provider,array $native,array $botSta
     );
     $qrLink = $presentation['qr_link'];
     $safeRemark = \AchBot\Subscription\Presentation\escape($remark);
-    $safeVolume = \AchBot\Subscription\Presentation\escape($volume);
-    $safeDays = \AchBot\Subscription\Presentation\escape($days);
+    $safeVolume = \AchBot\Subscription\Presentation\escape(achbotUnitLabel($volume,'volume',true));
+    $safeDays = \AchBot\Subscription\Presentation\escape(achbotUnitLabel($days,'days'));
     $compose = static function(array $presentation) use ($safeRemark, $safeVolume, $safeDays): string {
         $acc_text = \achbotMessage('subscription.buy_helpers.build_links_and_send_qr.acc_text.698f512161', ['safeRemark' => $safeRemark, 'safeVolume' => $safeVolume, 'safeDays' => $safeDays]);
         if ($presentation['config_html'] !== '') {

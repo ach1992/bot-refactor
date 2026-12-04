@@ -45,9 +45,9 @@ function achbotServiceAutoRenewNoticeValues(mysqli $db,array $op,array $quote,bo
         'shortfall'=>number_format($q['price']-$auto['wallet_before'])];
     return ['remark'=>$q['remark'],'amount'=>number_format($q['price']),
         'wallet_before'=>number_format($auto['wallet_before']),'wallet_after'=>number_format($auto['wallet_after']),
-        'days'=>number_format($q['days']),
+        'days'=>achbotUnitLabel($q['days'],'days',false,true),
         'volume'=>$q['volume']===0?achbotMessage('renewal.automatic_renewal.unlimited_volume'):
-            achbotMessage('renewal.automatic_renewal.finite_volume',['volume'=>number_format($q['volume'])]),
+            achbotMessage('renewal.automatic_renewal.finite_volume',['volume'=>achbotUnitLabel($q['volume'],'volume',true,true)]),
         'payment_ref'=>$auto['reference']];
 }
 
@@ -172,12 +172,12 @@ function achbotServiceReportDiscountFacts(array $quote,array $states=[]): string
         if (($discount['terms']['mode']??'coupon')==='campaign') {
             $text.="\n".achbotMessageHtml($restored?'operational_reports.campaign_restored':'operational_reports.campaign_funded',[
                 'saving'=>number_format($discount['saving']),'name'=>$discount['terms']['title'],'id'=>$discount['id'],
-                'volume'=>$discount['volume']-$discount['base_volume'],'days'=>$discount['days']-$discount['base_days']]);
+                'volume'=>achbotUnitWholeDelta($discount['volume'],$discount['base_volume'],'volume'),'days'=>achbotUnitWholeDelta($discount['days'],$discount['base_days'],'days')]);
         } else {
             $text.="\n".achbotMessageHtml($restored?'operational_reports.discount_restored':'operational_reports.discount_funded',[
                 'saving'=>number_format($discount['saving']),'code'=>$discount['terms']['code'],'id'=>$discount['id']]);
-            $days=($discount['days']??0)-($discount['base_days']??0);
-            $volume=($discount['volume']??0)-($discount['base_volume']??0);
+            $days=achbotUnitWholeDelta($discount['days']??0,$discount['base_days']??0,'days');
+            $volume=achbotUnitWholeDelta($discount['volume']??0,$discount['base_volume']??0,'volume');
             if ($days>0 || $volume>0) $text.="\n".achbotMessageHtml('operational_reports.discount_unit_benefits',[
                 'volume'=>$volume,'days'=>$days]);
         }
@@ -194,8 +194,8 @@ function achbotServiceReportContext(array $op,array $quote,array $funding,string
         'server'=>$q['server_id'],'plan'=>$q['plan_id'],'reference'=>$funding['reference'],'service'=>$op['id']
     ])."\n".match($kind) {
         'BUY','RENEW'=>achbotMessageHtml('operational_reports.service_units',['volume'=>$q['volume']===0?
-            achbotMessage('operational_reports.unlimited_volume'):achbotMessage('operational_reports.finite_volume',['volume'=>number_format($q['volume'])]),
-            'days'=>number_format($q['days'])]),
+            achbotMessage('operational_reports.unlimited_volume'):achbotMessage('operational_reports.finite_volume',['volume'=>achbotUnitLabel($q['volume'],'volume',false,true)]),
+            'days'=>achbotUnitLabel($q['days'],'days',false,true)]),
         'ADD_TIME'=>achbotMessageHtml('operational_reports.service_added_days',['days'=>$q['days']]),
         'ADD_VOLUME'=>achbotMessageHtml('operational_reports.service_added_volume',['volume'=>$q['volume']])
     }.($kind==='ADD_TIME' && $q['volume']>0?"\n".achbotMessageHtml('operational_reports.service_added_volume',['volume'=>$q['volume']]):'')

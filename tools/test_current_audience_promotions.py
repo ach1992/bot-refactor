@@ -89,7 +89,7 @@ if ($x['op']==='sets') {
 } elseif ($x['op']==='benefits') {
     $result=[];
     foreach ($x['cases'] as $case) {
-        try {$result[]=achbotPromotionBenefits(...$case);}
+        try {$result[]=achbotPromotionBenefits($case[0],$case[1],$case[2]*86400,$case[3]*1073741824);}
         catch (DomainException|InvalidArgumentException $e) {$result[]=$e->getMessage();}
     }
 } elseif ($x['op']==='routes') {
@@ -143,8 +143,8 @@ def main():
             ('no-fund',2004,'BUY_SUB',500,{now-day},'expired','{{"version":1}}'),
             ('merely-waiting',2003,'BUY_SUB',500,{now-day},'pending','{{"version":1}}'),
             ('uncertain',2003,'BUY_SUB',500,{now-day},'expired_have_sent','{{"version":1}}');
-            INSERT INTO server_plans(id,catid,server_id,title,days,volume,price,descr,active,date,provider_group_ids)
-            VALUES (11,5,2,'Fixture',30,2,100,'',1,'fixture','[2]'),(12,6,3,'Other',30,2,100,'',1,'fixture','[2]');
+            INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids)
+            VALUES (11,5,2,'Fixture',2592000,2147483648,100,'',1,'fixture','[2]'),(12,6,3,'Other',2592000,2147483648,100,'',1,'fixture','[2]');
             INSERT INTO orders_list(id,userid,token,transid,fileid,server_id,remark,expire_date,link,amount,status,date) VALUES
             (11,1001,'a','t',11,2,'old',{now-1},'',100,1,'fixture'),
             (12,2001,'b','t',11,2,'valid',{now+5*day},'',100,1,'fixture'),
@@ -262,6 +262,17 @@ def main():
             {'price':100,'days':7,'volume':3,'saving':0,'bonus_days':0,'bonus_volume':3},
             {'price':100,'days':3,'volume':7,'saving':0,'bonus_days':3,'bonus_volume':0},
             'promotion_unlimited_or_absent_dimension'],cross
+
+        sub={'price':100,'days':'s:43200','volume':'b:524288000'}
+        subunits=run('benefits',cases=[
+            [sub,{'price':{'type':'percent','amount':20},'volume':{'kind':'fixed','value':1},'days':{'kind':'fixed','value':1}},365,1000],
+            [sub,{'volume':{'kind':'ratio','numerator':1,'denominator':1},'days':{'kind':'ratio','numerator':1,'denominator':1}},365,1000],
+            [sub,{'volume':{'kind':'ratio','numerator':3,'denominator':1},'days':{'kind':'ratio','numerator':3,'denominator':1}},365,1000]])
+        assert subunits==[
+            {'price':80,'days':'s:129600','volume':'b:1598029824','saving':20,'bonus_days':1,'bonus_volume':1},
+            {'price':100,'days':'s:43200','volume':'b:524288000','saving':0,'bonus_days':0,'bonus_volume':0},
+            {'price':100,'days':'s:129600','volume':'b:1598029824','saving':0,'bonus_days':1,'bonus_volume':1}],subunits
+        cases.append('subunit_base_preserves_existing_whole_bonus_rounding')
         cases.append('fixed_cross_addon_arithmetic_without_ratio_on_absent_dimension')
         cases.extend(['combined_money_volume_days_exact_and_per_item','explicit_caps_zero_unlimited_and_real_native_bound',
             'authoritative_commercial_routes_and_native_dimension_matrix'])
