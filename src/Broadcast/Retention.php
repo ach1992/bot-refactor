@@ -24,8 +24,11 @@ function achbotAdRetentionJob(mysqli $db,int $id,bool $locked,bool $verify=true)
     $job=achbotProviderRow($db,'SELECT id,state,type,delivery_purpose,audience_frozen_at,
         tracking_seconds,attribution_seconds,button_definition,history_summary,ad_compacted_ack,ad_compacted_touched
         FROM send_list WHERE id=?'.$lock,'i',[$id]);
-    if (!$job || !in_array((int)$job['state'],[3,4],true) || $job['audience_frozen_at']===null ||
-        achbotAdDispatchWindows($job)===null) return ['reason'=>'not_terminal_tracked'];
+    if (!$job || !in_array((int)$job['state'],[3,4],true) || $job['audience_frozen_at']===null)
+        return ['reason'=>'not_terminal_tracked'];
+    try {$windows=achbotAdDispatchWindows($job);}
+    catch (DomainException|JsonException $e) {return ['reason'=>'inconsistent_tracking_policy'];}
+    if ($windows===null) return ['reason'=>'not_terminal_tracked'];
     $states=(int)$job['state']===3?['sending','pending','deferred']:['sending'];
     foreach ($states as $deliveryState)
         if (achbotProviderRow($db,"SELECT user_row_id FROM broadcast_recipients FORCE INDEX(idx_broadcast_delivery_state)
@@ -40,8 +43,13 @@ function achbotAdRetentionJob(mysqli $db,int $id,bool $locked,bool $verify=true)
 
     // A previously compacted cohort is immutable. Read and validate its
     // sealed outcome once, rather than rescan the entire cohort each batch.
-    $summary=$job['history_summary']===null?achbotBroadcastOutcomeCounts($db,$id):
-        achbotBroadcastReadHistorySummary($job['history_summary']);
+    if ($job['history_summary']===null) $summary=achbotBroadcastOutcomeCounts($db,$id);
+    else {
+        // This parser is pure: malformed retained evidence is a blocked
+        // target, not permission to delete or a reason to starve other jobs.
+        try {$summary=achbotBroadcastReadHistorySummary($job['history_summary']);}
+        catch (RuntimeException|JsonException $e) {return ['reason'=>'inconsistent_outcome'];}
+    }
     if ($summary['total']===null || $summary['counts']['sending']!==0 ||
         $summary['counts']['pending']!==0 || $summary['counts']['deferred']!==0 ||
         (int)$job['ad_compacted_ack']>$summary['counts']['acknowledged'])
@@ -70,6 +78,37 @@ function achbotAdRetentionPreview(mysqli $db,int $id,int $cutoff): array {
     return ['reason'=>null,'eligible'=>(int)$row['n'],'touched'=>(int)$row['touched']];
 }
 
+/** Bounded preview reads exactly the same entry eligibility as cleanup.
+ * Preview is a read-only estimate over a pinned scope, not a reservation.
+ * First page validates the original dispatch; later mutation always rechecks
+ * the domain contract and every entry in its own transaction. */
+function achbotAdRetentionPreviewPage(mysqli $db,int $id,int $cutoff,int $after,int $batch): array {
+    if ($id<=0 || $cutoff<=0 || $after<0 || $batch<=0)
+        throw new InvalidArgumentException('ad_retention_preview_input');
+    $result=['reason'=>null,'cursor'=>$after,'scanned'=>0,'eligible'=>0,'done'=>true];
+    $state=achbotAdRetentionJob($db,$id,false,$after===0);
+    if (isset($state['reason'])) {
+        $result['reason']=$state['reason'];return $result;
+    }
+    $q=achbotAdRetentionPage($db,$id,$cutoff,$after,$batch,false);
+    try {
+        foreach ($q as $entry) {
+            ++$result['scanned'];$result['cursor']=(int)$entry['user_row_id'];
+            $result['eligible']+=(int)$entry['eligible'];
+        }
+    } finally {$q->free();}
+    $result['done']=$result['scanned']<$batch;
+    return $result;
+}
+
+function achbotAdRetentionPage(mysqli $db,int $id,int $cutoff,int $after,int $batch,bool $locked): mysqli_result {
+    return achbotBroadcastQuery($db,'SELECT e.user_row_id,e.last_touch_at IS NOT NULL AS touched,('.
+        achbotAdRetentionEligibleSql().') AS eligible
+        FROM broadcast_ad_entries e JOIN send_list s ON s.id=e.broadcast_id
+        WHERE e.broadcast_id=? AND e.user_row_id>? ORDER BY e.user_row_id LIMIT ?'.($locked?' FOR UPDATE':''),
+        [$cutoff,$cutoff,$id,$after,$batch]);
+}
+
 /** Domain-owned atomic compaction, invoked only by an authorized maintenance
  * request in its fresh transaction. The caller commits/rolls back the
  * durable request cursor and counters with these writes. No external I/O.
@@ -91,11 +130,7 @@ function achbotAdRetentionSliceLocked(mysqli $db,int $id,int $cutoff,int $after,
         $result['reason']=$state['reason'];return $result;
     }
     $job=$state['job'];$summary=$state['summary'];
-    $q=achbotBroadcastQuery($db,'SELECT e.user_row_id,e.last_touch_at IS NOT NULL AS touched,('.
-        achbotAdRetentionEligibleSql().') AS eligible
-        FROM broadcast_ad_entries e JOIN send_list s ON s.id=e.broadcast_id
-        WHERE e.broadcast_id=? AND e.user_row_id>? ORDER BY e.user_row_id LIMIT ? FOR UPDATE',
-        [$cutoff,$cutoff,$id,$after,$batch]);
+    $q=achbotAdRetentionPage($db,$id,$cutoff,$after,$batch,true);
     $ids=[];
     try {
         foreach ($q as $entry) {

@@ -136,9 +136,11 @@ Owner authorization; this development does not migrate live databases.
 
 ## Domain retention representations (#281)
 
-Development checkpoint; the retention coordinator and operator controls are
-not yet connected. No authorization to activate cleanup or migrate any
-installed instance is implied.
+Development checkpoint: the shared request coordinator and its existing
+Cron lane are implemented for the two proven domain handlers below. The
+Bot Settings operator interface and the remaining domain handlers are not
+yet connected. No authorization to migrate or activate any installed
+instance is implied.
 
 Advertising: original tracked ACK and unique-touch totals remain exact as
 live entry counts plus the two compacted counters on the original
@@ -159,7 +161,10 @@ request and closure times, amount, customer, plan, server and other statistical
 dimensions). A deleted successor can revive an older checkout and remove
 abandonment facts. `src/Finance/DraftRetention.php` uses the existing positive
 expired/no-evidence predicate plus a redemption exclusion, valid known
-checkout context and closure cutoff. It removes description/provider/add-on
+checkout context, unique current owner, closure cutoff and absence of
+contradictory payment-message evidence. Only original text selector,
+replacement and cancellation references owned by that customer are
+compatible with this compact path. It removes description/provider/add-on
 payloads and replaces the unissued draft context with the compact
 `{"version":1,"retention":"closed_draft"}` marker. This is a closed-draft
 tombstone, not a substitute for an original sealed invoice. Existing message
@@ -169,6 +174,66 @@ commit the locked owner/pay/evidence checks, mutation and progress together.
 Issued invoices, settled payments, unresolved evidence, and unknown draft
 families do not enter this path. No expiration, settlement or recovery
 deadline changes.
+
+### Shared maintenance requests and policy
+
+`storage_maintenance` is a small per-request journal, not a history archive
+or a second business data source. `src/Storage/Policy.php` owns the existing
+`setting` discriminator `STORAGE_RETENTION`; absence means automatic OFF,
+with the approved 7/30/90/90-day ages. A current settings administrator can
+explicitly configure automatic categories and the interval (daily default).
+The two registered, source-owned handlers currently cover advertising and
+never-issued closed checkout. Delivery/service are agreed configuration
+categories but cannot be scheduled until their source-owned handlers exist.
+These are storage ages only, not any invoice/receipt/settlement deadline.
+
+`src/Storage/Maintenance.php` uses an instance-local advisory lease, a
+small transaction per slice, the original domain locks, and current
+authorization. Manual preview pins category, age cutoff and maximum
+original target ID. It walks the same source eligibility using keyset
+pages and records estimated eligible/excluded counts, blocked targets,
+and exact removable draft payload bytes where measurable. The estimate
+does not reserve a live row or promise physical bytes. Confirmation binds
+the actor, request token and current control revision; the worker rechecks
+actual eligibility within that same fixed cutoff and target-ID horizon.
+Newer IDs are excluded even if backdated. Changes in current eligibility
+can affect the final counts, and the UI must distinguish the estimate from
+the committed result. No destructive work in preview or confirmation.
+
+Paused work preserves its cursor. Cancel stops the remaining work,
+without undoing earlier committed mutations. Revocation stops new chunks.
+A settings administrator can pause/cancel another actor's work but cannot
+confirm/resume as that actor. Existing operations capability (and payment
+capability for the closed-checkout handler) owns manual maintenance;
+policy edits require existing bot_settings and operations capabilities.
+History contains counts and request identities, not invoice or customer
+payloads. The eventual relocated entrypoint must retain Operator access
+without granting unrelated settings access.
+
+Advertising pages use original dispatch and entry IDs; draft history uses
+the existing (state, updated_at) index and its primary-key suffix, with
+the original closure time and ID as cursor. Already compacted drafts are
+not reprocessed. Before a payment mutation, obtain the original payment
+session lease outside the transaction; re-use its existing indexed owner
+lock and evidence predicates. Domain mutations and counters/cursor commit
+together. Lost process/connection rolls back the incomplete transaction.
+Busy payments and transient database contention defer the request; other
+unexpected failures pause it for explicit resume, preserving the committed
+cursor and a diagnostic reason. Malformed advertising configuration or
+summary is a blocked target, not permission to erase it or stop other valid
+jobs. A changed automatic policy revision revokes its queued and paused
+predecessors; current actor/authority and policy are checked before each
+automatic chunk. No automatic scheduling from invalid or missing policy.
+
+The existing broadcast Cron child interleaves legacy scoped Smart/Deep
+with this coordinator within its existing soft maintenance time budget,
+giving each lane a bounded turn. One failed lane does not suppress the
+other or later Cron children. No fifth scheduler and no external effect,
+backup streaming or physical DDL inside a maintenance transaction.
+Inventory reports MariaDB metadata estimates (row count, data/index
+allocation and per-table DATA_FREE); DATA_FREE may describe shared space
+and must not be summed as reclaimed disk. Actual physical allocation
+requires separate authorized measurement and maintenance.
 
 The additive v0.13.4 transition is emitted offline by
 `python3 tools/lifecycle_281_schema_plan.py`. Earlier supported upgrade
@@ -180,21 +245,44 @@ interpret the new representation: rollback must preserve the complete
 database/runtime pairing (restore verified pre-cleanup evidence or fix
 forward), not simply downgrade the PHP files.
 
-Disposable MariaDB verification: 137 fresh/migration checks, 11 broadcast
-history scenarios, 47 current promotion/commerce scenarios. The advertising
+Disposable MariaDB verification: 138 fresh/migration checks (46 tables),
+11 broadcast history scenarios, seven shared maintenance scenarios,
+102 Cron checks and five payment-lock checks. The maintenance scenarios
+exercise preview-only invariants, pinned scope, both control and current
+role checks, fair request rotation, original payment lease deferral,
+process exit before checkpoint, rollback on checkpoint constraint failure,
+parallel workers, auto OFF/revision revocation and cross-database isolation, and actual Owner/Manager/Operator/Support/customer
+capability distinctions. The advertising
 benchmark (50,003 synthetic users, 10 terminal tracked occurrences plus one
 active dispatch) removed 400,030 of 400,430 tracking rows; all exact reports,
 protected table checksums, restored reports and 400 active entries were
 preserved. Whole-fixture gzip dump fell from 25,043,202 to 6,426,768 bytes.
 Tracking table physical allocation remained 134,217,728 bytes after logical
 deletion and fell to 212,992 bytes only after a separate fixture-only rebuild.
-These are synthetic measurements, not production projections; see #281 for
-evidence locators and limitations.
+The closed-draft benchmark (3,000 synthetic customers, 10,000 original pay
+rows including 3,000 compactable drafts and 3,000 issued-reference unknowns)
+retained every row, original reporting dimension, stale-selector outcome
+and protected row byte-for-byte. Removed 18,444,000 payload bytes:
+20,946,000 -> 2,502,000. Whole-fixture gzip dump 823,104 -> 323,311 bytes.
+All 46 restored table checksums and original reports matched. The pays
+file stayed at 41,943,040 bytes after logical compaction; a separate
+fixture-only rebuild reduced it to 7,340,032 bytes. The indexed closure
+keyset used state, updated_at and primary-key ID in its range access.
+Set-based read-only preview pages reduced 6,002 turns / 13.359 s to
+8 turns / 0.188 s; the repeated no-removable-data preview fell from
+3,002 turns / 5.896 s to 5 turns / 0.046 s. Actual payment mutation
+retains its original per-payment lease and transaction; final run took
+21.630 s for 6,002 turns. Timings are local fixture observations, not
+a hardware-independent speed gate. The benchmark's query-plan sample
+uses a representative bounded ID range, separate from the actual full
+request horizon. See #281 for evidence locators and limitations.
 
 Remaining: prove issued-payment, service, Native, delivery and notification
 dependencies field by field. Original command fingerprints, replay, ACK,
 recovery and current entitlement must not be invalidated by age. Finish
-shared bounded/resumable coordinator, inventory/preview, approved settings
-UI, authorization, cancellation, scheduling (off by default), backup/restore,
-and separately authorized physical reclamation. No generic age-based
+the approved settings UI,
+remaining domain handlers, whole-system acceptance including backup/restore
+and separately authorized physical reclamation. Continue to verify actual
+large-history query costs and contention; the current coordinator is not
+a claim of complete cross-domain acceptance. No generic age-based
 deletion or duplicate full-history archive.

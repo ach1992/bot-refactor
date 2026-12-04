@@ -652,6 +652,44 @@ CREATE TABLE `broadcast_history_cleanup` (
   CONSTRAINT `ck_broadcast_cleanup_state` CHECK (`mode` IN (1,2) AND `actor`>0 AND `removed_recipients`<=`planned_recipients` AND `removed_messages`<=`planned_messages` AND (`mode`=2 OR `planned_messages`=0) AND (`planned_recipients`>0 OR `planned_messages`>0) AND ((`state`='queued' AND `finished_at` IS NULL) OR (`state`='revoked' AND `finished_at` IS NOT NULL) OR (`state`='done' AND `finished_at` IS NOT NULL AND `removed_recipients`=`planned_recipients` AND `removed_messages`=`planned_messages`)))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE `storage_maintenance` (
+  `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  `token` char(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `actor` bigint(20) NOT NULL,
+  `category` varchar(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `policy_revision` char(32) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  `state` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `control_version` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `retention_days` bigint(20) unsigned NOT NULL,
+  `cutoff` bigint(20) unsigned NOT NULL,
+  `ceiling_id` bigint(20) unsigned NOT NULL,
+  `cursor_id` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `cursor_time` datetime DEFAULT NULL,
+  `target_id` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `entry_cursor` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `preview_eligible` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `preview_excluded` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `preview_blocked` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `preview_payload_bytes` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `processed_count` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `excluded_count` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `blocked_targets` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `payload_bytes` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `error_count` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `last_reason` varchar(48) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  `requested_at` datetime(6) NOT NULL DEFAULT current_timestamp(6),
+  `last_served_at` datetime(6) NOT NULL DEFAULT current_timestamp(6),
+  `next_due` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `finished_at` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_storage_maintenance_token` (`token`),
+  KEY `idx_storage_maintenance_work` (`state`,`next_due`,`last_served_at`,`id`),
+  KEY `idx_storage_maintenance_category` (`category`,`state`,`id`),
+  CONSTRAINT `ck_storage_maintenance_scope` CHECK (`actor`>0 AND `category`<>'' AND `cursor_id`<=`ceiling_id` AND `target_id`<=`ceiling_id` AND (`target_id`>0 OR `entry_cursor`=0)),
+  CONSTRAINT `ck_storage_maintenance_state` CHECK ((`state` IN ('previewing','ready','queued','paused_preview','paused_cleanup') AND `finished_at` IS NULL) OR (`state` IN ('done','cancelled','revoked') AND `finished_at` IS NOT NULL)),
+  CONSTRAINT `ck_storage_maintenance_auto` CHECK (`policy_revision` IS NULL OR `state` NOT IN ('previewing','ready','paused_preview'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE `broadcast_automations` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `template_job_id` int(11) NOT NULL,

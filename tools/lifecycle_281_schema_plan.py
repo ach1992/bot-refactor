@@ -21,7 +21,10 @@ def statements() -> list[str]:
             raise ValueError("missing canonical addition: " + name)
         line = match[1]
         clauses.append("ADD " + ("" if line.startswith("CONSTRAINT ") else "COLUMN ") + line)
-    return ["ALTER TABLE `send_list` " + ", ".join(clauses) + ";"]
+    queue = re.search(r"^CREATE TABLE `storage_maintenance` \(\n.*?^\) ENGINE=.*?;", source, re.M | re.S)
+    if not queue:
+        raise ValueError("missing storage maintenance journal")
+    return ["ALTER TABLE `send_list` " + ", ".join(clauses) + ";", queue[0]]
 
 if __name__ == "__main__":
     print("-- Review only; separately authorized additive transition from v0.13.4.")

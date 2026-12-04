@@ -148,6 +148,21 @@ function achbotBroadcastCleanupSlice($db,$actor) {
     return false;
 }
 """)
+    (root/'src/Storage').mkdir(parents=True,exist_ok=True)
+    (root/'src/Storage/Maintenance.php').write_text(r"""<?php
+function achbotStorageScheduleAutomatic($db,$actor) {
+    $trace=getenv('ACHBOT_TEST_ONLY_TRACE');
+    if (is_file($trace.'.storage-schedule-failure')) throw new RuntimeException('owned private schedule failure');
+    file_put_contents($trace.'.storage-scheduled','yes');
+    return ['status'=>'off'];
+}
+function achbotStorageSlice($db,$actor) {
+    $trace=getenv('ACHBOT_TEST_ONLY_TRACE');
+    if (is_file($trace.'.storage-failure')) throw new RuntimeException('owned private storage failure');
+    file_put_contents($trace.'.storage-ran','yes');
+    return ['status'=>'idle'];
+}
+""")
     (root/'src/Notifications/Warnings.php').write_text(CHILD_PHP.replace('$name = basename(__FILE__);',"$name = 'services';"))
     (root/'src/Finance/AutomaticRenewal.php').write_text('<?php /* owned fixture */')
     (root/'src/Finance/PaymentLifecycle.php').write_text(PAYUX_MAINTENANCE_PHP)
@@ -878,15 +893,35 @@ def main() -> None:
         trace.unlink()
 
         # Cleanup is a real additional coordinator boundary, not a fifth child.
+        Path(str(trace)+'.storage-ran').unlink(missing_ok=True)
         Path(str(trace)+'.cleanup-failure').touch()
         failed_cleanup=cmd(php,entrypoint,work,env)
         check('cleanup_failure_does_not_skip_later_cron_jobs',
               failed_cleanup.returncode==1 and
               [line.split("|")[0] for line in trace.read_text().splitlines()]==list(JOBS) and
               'achbot_history_cleanup_worker_failed' in failed_cleanup.stderr and
-              'owned private cleanup failure' not in failed_cleanup.stderr)
+              'owned private cleanup failure' not in failed_cleanup.stderr and
+              Path(str(trace)+'.storage-ran').read_text()=='yes')
         Path(str(trace)+'.cleanup-failure').unlink()
         trace.unlink()
+
+        # A scheduler failure still allows confirmed manual maintenance
+        # and the old scoped cleanup lane to run. No fifth child.
+        for marker in ('storage-schedule-failure','storage-failure'):
+            for result in ('cleanup-ran','storage-ran'):
+                Path(str(trace)+'.'+result).unlink(missing_ok=True)
+            Path(str(trace)+'.'+marker).touch()
+            failed_storage=cmd(php,entrypoint,work,env)
+            check('lifecycle_'+marker+'_preserves_other_cron_lanes',
+                  failed_storage.returncode==1 and
+                  [line.split("|")[0] for line in trace.read_text().splitlines()]==list(JOBS) and
+                  Path(str(trace)+'.cleanup-ran').read_text()=='yes' and
+                  ('achbot_storage_scheduler_failed' if marker=='storage-schedule-failure' else
+                   'achbot_storage_cleanup_worker_failed') in failed_storage.stderr and
+                  'owned private' not in failed_storage.stderr and
+                  (marker!='storage-schedule-failure' or Path(str(trace)+'.storage-ran').read_text()=='yes'))
+            Path(str(trace)+'.'+marker).unlink()
+            trace.unlink()
 
         (entrypoint.parent / JOBS[2]).unlink()
         env["ACHBOT_TEST_ONLY_FAIL"] = ""

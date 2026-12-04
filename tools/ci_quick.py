@@ -73,6 +73,7 @@ NATIVE_TESTS = (
     ("api_staff_permissions", "test_post_v9_api_staff_digest.py"),
     ("browser_feedback", "test_post_v9_browser_feedback.py"),
     ("broadcast_history_cleanup", "test_broadcast_history_cleanup.py"),
+    ("storage_maintenance", "test_storage_maintenance.py"),
     ("broadcast_automation", "test_broadcast_automation.py"),
 )
 
@@ -281,8 +282,7 @@ DELETE_REQUIRED_CASES = {
 REQUIRED_CURRENT_CASES = {
     "wallet_first_ledger": ("persisted_signed_openings_immutable_and_current_credit",),
     "wallet_first_fresh_schema": ("direct_addon_business_edits_generated_scope_and_conflict_isolation",
-        "missing_discount_adjustment_input_unique_denied",
-        "lifecycle_stable_additive_migration_preserves_original_ad_evidence"),
+        "missing_discount_adjustment_input_unique_denied"),
     "current_storage_integrity": ("current_groups_and_original_sealed_identity",),
     "current_database_isolation": (
         "bot_states_cross_db_same_db","payment_keys_cross_db_same_db","panel_groups_cross_db_same_db",
@@ -602,6 +602,15 @@ REQUIRED_SCENARIOS = {
         "independent_payment_fields_repeatable-read",
     ),
 
+    "storage_maintenance": (
+        "default_off_metadata_only_inventory_existing_roles",
+        "resumable_read_only_preview_pinned_horizon_actor_revision_and_contradictory_refs",
+        "atomic_checkpoint_rollback_busy_payment_parallel_workers_and_exact_reports",
+        "current_role_revocation_owner_cancel_and_history_keyset",
+        "automatic_explicit_opt_in_revision_disable_and_no_duplicate_schedule",
+        "same_database_lease_cross_database_independence",
+        "malformed_advertising_evidence_blocks_only_its_own_target",
+    ),
     "broadcast_history_cleanup": (
         "smart_compaction_snapshot_exact_scope_and_restart_safe_preserved_management",
         "deep_compaction_preserves_report_and_unknown_exact_action_rejection",
@@ -983,7 +992,7 @@ def validate_proof(name: str, raw: str) -> dict:
         for case in REQUIRED_SCENARIOS[name]:
             if case not in reported:
                 raise ValueError(f"{name}: missing {case}")
-        if name in {"current_customer_routes","current_promotion_commerce","current_web_copy_parity"}:
+        if name in {"current_customer_routes","current_promotion_commerce","current_web_copy_parity","storage_maintenance"}:
             if len(reported) != proof.get("cases") or any(not isinstance(case,str) for case in reported):
                 raise ValueError(f"{name}: invalid named scenario evidence")
             return {"cases": len(reported), "case_names": reported}
@@ -1000,6 +1009,8 @@ def validate_proof(name: str, raw: str) -> dict:
         raise ValueError(f"{name}: incomplete direct-access denial evidence")
     if name == "wallet_first_fresh_schema" and not {"promotion_populated_migration_dump_restore_exact","broadcast_fidelity_populated_qa_upgrade_preserves_original_evidence"} <= set(proof.get("checks", [])):
         raise ValueError("Missing populated migration restore proof")
+    if name == "wallet_first_fresh_schema" and "lifecycle_stable_additive_migration_preserves_original_ad_evidence" not in proof.get("checks", []):
+        raise ValueError(f"{name}: missing lifecycle additive upgrade rehearsal")
     if name == "wallet_first_fresh_schema" and "promotion_additive_upgrade_preserves_original_broadcast_and_coupon_evidence" not in proof.get("checks", []):
         raise ValueError(f"{name}: missing promotion additive upgrade rehearsal")
     cases = proof.get("cases")

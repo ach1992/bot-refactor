@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+"""Source-real storage maintenance requests on disposable MariaDB only."""
+from __future__ import annotations
+import argparse
+import json
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import subprocess
+import time
+import database_fixture as owned
+
+ROOT=Path(__file__).resolve().parents[1]
+DB,OTHER=owned.NAMES[::-1]
+DRIVER=r'''<?php
+declare(strict_types=1);
+class FixtureStorageConnection extends mysqli {
+    public bool $crash=false;
+    public function prepare(string $query): mysqli_stmt|false {
+        // Terminate the isolated worker at the real checkpoint boundary,
+        // after domain mutation but before commit. No PHP cleanup handler
+        // runs; the disconnected MariaDB transaction must roll back.
+        if ($this->crash && str_starts_with($query,'UPDATE storage_maintenance SET processed_count=processed_count+?'))
+            exit(76);
+        return parent::prepare($query);
+    }
+}
+$root=$argv[1];$db=new FixtureStorageConnection('localhost','root','',$argv[3],0,$argv[2]);
+$db->set_charset('utf8mb4');$spec=json_decode($argv[4],true,32,JSON_THROW_ON_ERROR);
+$db->crash=$spec['crash']??false;
+mysqli_report(($spec['off']??false)?MYSQLI_REPORT_OFF:MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
+require_once $root.'/src/Storage/Maintenance.php';
+require_once $root.'/src/Broadcast/AdvertisingReports.php';
+$actor=$spec['actor']??9001;$primary=9001;
+function fixtureDrain(mysqli $db,int $primary,int $batch): array {
+    $turns=0;$started=hrtime(true);
+    while (true) {
+        $r=achbotStorageSlice($db,$primary,$batch);
+        ++$turns;
+        if ($r['status']==='idle') return ['turns'=>$turns,'seconds'=>(hrtime(true)-$started)/1e9];
+        if (!in_array($r['status'],['progress','done','ready','revoked'],true) || $turns>30000)
+            throw new RuntimeException('fixture_drain:'.$r['status']);
+    }
+}
+try {
+    $out=match($spec['op']) {
+        'defaults'=>achbotStoragePolicyRead($db),
+        'inventory'=>achbotStorageInventory($db,$actor,$primary),
+        'begin'=>achbotStorageBeginPreview($db,$actor,$primary,$spec['category']),
+        'control'=>achbotStorageControl($db,$actor,$primary,$spec['token'],$spec['version'],$spec['action']),
+        'status'=>achbotStorageRequest($db,$spec['token']),
+        'history'=>achbotStorageHistory($db,$actor,$primary,$spec['before']??null,$spec['batch']??10),
+        'slice'=>achbotStorageSlice($db,$primary,$spec['batch']??1),
+        'drain'=>fixtureDrain($db,$primary,$spec['batch']??3),
+        'schedule'=>achbotStorageScheduleAutomatic($db,$primary),
+        'save'=>achbotStoragePolicySave($db,$actor,$primary,$spec['expected']??null,$spec['days'],$spec['automatic'],$spec['interval']??86400),
+        'report'=>achbotAdReport($db,$spec['id']),
+        'payment_busy'=>(function() use($db,$primary,$argv,$spec): array {
+            $other=new mysqli('localhost','root','',$argv[3],0,$argv[2]);
+            $lease=achbotOriginalDispatchLeaseBegin($other,$spec['id']);
+            if ($lease!=='owned') throw new RuntimeException('fixture_payment_lease');
+            try {return achbotStorageSlice($db,$primary,1);}
+            finally {achbotOriginalDispatchLeaseEnd($other,$spec['id'],$lease);$other->close();}
+        })(),
+        'isolation'=>(function() use($db,$primary,$argv,$spec): array {
+            $other=new mysqli('localhost','root','',$spec['other'],0,$argv[2]);
+            $name=achbotDatabaseLockName($db,'storage-maintenance');
+            if ((int)achbotProviderRow($db,'SELECT GET_LOCK(?,0) AS n','s',[$name])['n']!==1)
+                throw new RuntimeException('fixture_storage_lease');
+            try {
+                $same=new mysqli('localhost','root','',$argv[3],0,$argv[2]);
+                return ['same'=>achbotStorageBeginPreview($same,9001,$primary,'advertising'),
+                    'other'=>achbotStorageBeginPreview($other,9001,$primary,'advertising')];
+            } finally {achbotProviderRow($db,'SELECT RELEASE_LOCK(?)','s',[$name]);}
+        })(),
+        default=>throw new RuntimeException('fixture_op')
+    };
+} catch (Throwable $e) {$out=['error'=>$e->getMessage()];}
+echo json_encode($out,JSON_THROW_ON_ERROR);
+'''
+
+def main():
+    ap=argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--run-disposable',action='store_true',required=True)
+    ap.add_argument('--report',type=Path)
+    args=ap.parse_args()
+    cases=[]
+    with owned.owned_database() as (w,env):
+        driver=w/'storage_maintenance.php';driver.write_text(DRIVER)
+        def sql(q,db=DB):return owned.sql_command(w,env,q,db).strip()
+        def call(op,db=DB,**kw):
+            p=subprocess.run(['php',str(driver),str(ROOT),str(w/'mysql.sock'),db,json.dumps(dict(op=op,**kw))],
+                env=env,capture_output=True,text=True,timeout=45)
+            assert p.returncode==0,(p.stdout,p.stderr)
+            result=json.loads(p.stdout)
+            return result
+        def begin(category,actor=9001):
+            r=call('begin',category=category,actor=actor)
+            assert r['status']=='previewing',r
+            return r['request']
+        def status(r):return call('status',token=r['token'])
+        def control(r,action,actor=None,**kw):
+            return call('control',token=r['token'],version=int(r['control_version']),action=action,
+                actor=int(r['actor']) if actor is None else actor,**kw)
+        def confirm(r):
+            r=status(r)
+            assert r['state']=='ready',r
+            result=control(r,'confirm')
+            assert result['status']=='queued',result
+            return result['request']
+        def drain(**kw):
+            r=call('drain',**kw)
+            assert 'error' not in r,r
+            return r
+        def checksum(table):return sql('CHECKSUM TABLE '+table).split('\t')[-1]
+        def pay(id,uid=1001,state='expired',age=12,ctx=True,payid=None,deadline=True):
+            now=int(time.time());requested=now-(age+1)*86400;closed=now-age*86400
+            context="'"+json.dumps({'version':1,'fixture':'x'*600},separators=(',',':'))+"'" if ctx else 'NULL'
+            ident="'"+payid+"'" if payid else 'NULL'
+            sql(f"INSERT INTO pays(id,hash_id,user_id,type,plan_id,server_id,price,day,volume,request_date,state,updated_at,description,checkout_draft_context,payid,draft_expires_at) VALUES ({id},'draft-{id}',{uid},'BUY_SUB',7,2,100,0,0,{requested},'{state}',FROM_UNIXTIME({closed}),REPEAT('x',4000),{context},{ident},{requested+1800 if deadline else 'NULL'})")
+        def job(id):
+            now=int(time.time())
+            sql(f"INSERT INTO send_list(id,type,state,title,text,audience_snapshot,audience_frozen_at,confirmed_by,delivery_purpose,tracking_seconds,attribution_seconds) VALUES ({id},'text',3,'Fixture','Fixture','{{}}',UTC_TIMESTAMP(6),9001,'marketing',60,120)")
+            for i,uid in enumerate((1001,9001,9002)):
+                ack=now-(40 if i<2 else 1)*86400
+                tail=f',{ack+1},201,{ack+121}' if i==1 else ',NULL,NULL,NULL'
+                sql(f"INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid,delivery_state,attempted_at,resolved_at) SELECT {id},id,userid,'acknowledged',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6) FROM users WHERE userid={uid}")
+                sql(f"INSERT INTO bc_messages(broadcast_id,userid,message_id) VALUES ({id},{uid},{uid+100})")
+                sql(f"INSERT INTO broadcast_ad_entries(broadcast_id,user_row_id,userid,token_sha256,ack_at,track_until,last_touch_at,last_message_id,touch_until) SELECT {id},id,userid,SHA2(CONCAT('{id}:',userid),256),{ack},{ack+60}{tail} FROM users WHERE userid={uid}")
+
+        sql("INSERT INTO users(userid,name,username,refcode,date,isAdmin,first_start) VALUES (9003,'Support fixture','support','0','1700000000',1,'sent'),(9004,'Manager fixture','manager','0','1700000000',1,'sent')")
+        sql("INSERT INTO setting(type,value) VALUES ('ADMIN_ROLE_9003','support'),('ADMIN_ROLE_9004','manager')")
+        defaults=call('defaults')
+        assert defaults['days']==dict(abandoned_checkout=7,advertising=30,delivery=90,service=90)
+        assert not any(defaults['automatic'].values()) and call('schedule')['status']=='off'
+        assert sql("SELECT COUNT(*) FROM setting WHERE type='STORAGE_RETENTION'")=='0'
+        assert call('begin',category='advertising',actor=1001)['status']=='denied'
+        assert call('history',actor=1001) is None and call('inventory',actor=1001) is None
+        assert call('begin',category='advertising',actor=9003)['status']=='denied'
+        assert call('history',actor=9003) is None and call('inventory',actor=9003) is None
+        assert call('inventory',actor=9004)['estimate'] is True
+
+        assert call('inventory',actor=9002)['physical_bytes'] is None
+        assert len(call('inventory')['tables'])==len(owned.current_schema_tables())
+        assert call('save',actor=9002,days=defaults['days'],automatic=defaults['automatic'])['status']=='denied'
+        cases.append('default_off_metadata_only_inventory_existing_roles')
+
+        pay(1);pay(2);pay(3);pay(4,state='pending');pay(5,payid='issued')
+        pay(6,ctx=False);pay(7,age=2);pay(8,uid=7000);pay(9,deadline=False)
+        sql("INSERT INTO payment_message_refs(pay_row_id,chat_id,message_id,kind,purpose) VALUES (2,1001,1002,'text','selector'),(3,1001,1003,'media','receipt')")
+        job(10)
+        original_report=call('report',id=10)
+        before={t:checksum(t) for t in ['pays','payment_message_refs','wallet_entries','broadcast_ad_entries','send_list','bc_messages']}
+        ad=begin('advertising');draft=begin('abandoned_checkout',actor=9002)
+        assert control(ad,'confirm')['status']=='stale'
+        paused=control(ad,'pause')['request'];assert paused['state']=='paused_preview'
+        assert control(ad,'resume')['status']=='stale'
+        assert control(paused,'resume')['status']=='previewing'
+        # New backdated records after request admission are out of the
+        # pinned ID horizon, even if their historical times are old.
+        pay(11);job(12)
+        before={t:checksum(t) for t in before}
+        assert call('slice',batch=1)['status']=='progress'
+        assert call('slice',batch=1)['status']=='progress'
+        assert int(status(ad)['preview_eligible'])+int(status(ad)['preview_excluded'])==1
+        assert int(status(draft)['preview_eligible'])+int(status(draft)['preview_excluded'])==1
+        drain(batch=1)
+        a=status(ad);d=status(draft)
+        assert a['state']==d['state']=='ready',(a,d)
+        assert int(a['preview_eligible'])==2 and int(a['preview_excluded'])==1,a
+        assert int(d['preview_eligible'])==2 and int(d['preview_excluded'])==5,d
+        assert int(d['preview_payload_bytes'])>8000,d
+        assert {t:checksum(t) for t in before}==before
+        assert control(d,'confirm',actor=9001)['status']=='denied'
+        cases.append('resumable_read_only_preview_pinned_horizon_actor_revision_and_contradictory_refs')
+
+        d=confirm(draft)
+        assert control(status(d),'confirm')['status']=='stale'
+        # Busy original payment must not advance the cursor or delete.
+        r=call('payment_busy',id=1)
+        assert r['status']=='deferred',r
+        assert int(status(d)['cursor_id'])==0 and checksum('pays')==before['pays']
+        d=control(status(d),'pause')['request']
+        a=confirm(ad)
+        r=call('slice',batch=1);assert r['status']=='progress' and int(status(a)['processed_count'])==1,r
+        # Failure *after* the domain DELETE, before its request checkpoint,
+        # must roll back both and retain exact prior progress.
+        a=status(a);prior=checksum('broadcast_ad_entries');prior_job=checksum('send_list')
+        crashed=subprocess.run(['php',str(driver),str(ROOT),str(w/'mysql.sock'),DB,
+            json.dumps(dict(op='slice',batch=1,crash=True))],env=env,capture_output=True,text=True,timeout=30)
+        assert crashed.returncode==76,(crashed.returncode,crashed.stdout,crashed.stderr)
+        assert status(a)==a and checksum('broadcast_ad_entries')==prior and checksum('send_list')==prior_job
+        sql("CREATE TRIGGER fixture_storage_fail BEFORE UPDATE ON storage_maintenance FOR EACH ROW SET NEW.state=IF(NEW.category='advertising' AND NEW.processed_count>OLD.processed_count,'fixture_invalid',NEW.state)")
+        r=call('slice',batch=1,off=True)
+        assert r['status']=='paused_cleanup',r
+        failed=status(a)
+        assert int(failed['processed_count'])==int(a['processed_count']) and int(failed['error_count'])==1
+        assert checksum('broadcast_ad_entries')==prior and checksum('send_list')==prior_job
+        assert call('report',id=10)==original_report
+        sql('DROP TRIGGER fixture_storage_fail')
+        assert control(failed,'resume')['status']=='queued'
+        assert control(d,'resume')['status']=='queued'
+        # Two separate workers race on the same real DB. One may see busy;
+        # the shared lease and per-domain transactions prevent double count.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            parallel=list(pool.map(lambda _:call('slice',batch=1),range(2)))
+        assert all(r['status'] in ('progress','busy','done','deferred') for r in parallel),parallel
+        drain(batch=1)
+        a=status(a);d=status(d)
+        assert a['state']==d['state']=='done',(a,d)
+        assert int(a['processed_count'])==2 and int(d['processed_count'])==2,(a,d)
+        assert int(a['excluded_count'])==1 and int(d['excluded_count'])==5,(a,d)
+        assert int(d['payload_bytes'])==int(d['preview_payload_bytes'])
+        assert call('report',id=10)==original_report
+        assert sql('SELECT COUNT(*) FROM broadcast_ad_entries WHERE broadcast_id=10')=='1'
+        assert sql('SELECT COUNT(*) FROM broadcast_ad_entries WHERE broadcast_id=12')=='3'
+        assert sql("SELECT GROUP_CONCAT(id ORDER BY id) FROM pays WHERE JSON_VALUE(checkout_draft_context,'$.retention')='closed_draft'")=='1,2'
+        assert checksum('payment_message_refs')==before['payment_message_refs']
+        assert checksum('wallet_entries')==before['wallet_entries']
+        assert checksum('bc_messages')==before['bc_messages']
+        cases.append('atomic_checkpoint_rollback_busy_payment_parallel_workers_and_exact_reports')
+
+        # Revocation and cancellation leave already committed counts,
+        # never run a subsequent destructive chunk.
+        r=begin('abandoned_checkout',actor=9002);drain();r=confirm(r)
+        sql("UPDATE users SET isAdmin=0 WHERE userid=9002")
+        assert call('slice')['status']=='revoked'
+        assert status(r)['state']=='revoked' and int(status(r)['processed_count'])==0
+        assert sql("SELECT JSON_VALUE(checkout_draft_context,'$.retention') FROM pays WHERE id=11")=='NULL'
+        sql("UPDATE users SET isAdmin=1 WHERE userid=9002")
+        r=begin('advertising',actor=9002);drain();r=confirm(r)
+        assert control(r,'cancel',actor=9001)['status']=='cancelled'
+        assert call('slice')['status']=='idle'
+        assert sql('SELECT COUNT(*) FROM broadcast_ad_entries WHERE broadcast_id=12')=='3'
+        history=call('history',actor=9002,batch=2)
+        assert len(history)==2 and all(int(x['id'])<int(history[-1]['id']) for x in call('history',before=int(history[-1]['id']),batch=2))
+        cases.append('current_role_revocation_owner_cancel_and_history_keyset')
+
+        # Automatic policy only after explicit save; schedule one current
+        # revision per category, and revoke paused/queued old authority.
+        auto=dict(defaults['automatic'],advertising=True,abandoned_checkout=True)
+        saved=call('save',actor=9004,days=defaults['days'],automatic=auto)
+        assert saved['status']=='saved',saved
+        p=saved['policy'];assert call('save',days=defaults['days'],automatic=auto)['status']=='stale'
+        first=call('schedule')['request'];second=call('schedule')['request']
+        assert {first['category'],second['category']}=={'advertising','abandoned_checkout'}
+        assert call('schedule')['status']=='not_due'
+        paused=control(first,'pause')['request']
+        assert paused['state']=='paused_cleanup'
+        saved=call('save',expected=p['revision'],days=p['days'],automatic=defaults['automatic'])
+        assert saved['status']=='saved' and call('schedule')['status']=='off'
+        assert status(first)['state']==status(second)['state']=='revoked'
+        assert control(paused,'resume')['status']=='stale'
+        assert call('slice')['status']=='idle'
+        # A new explicit revision is allowed to run only its configured
+        # category. Preserve the previously pinned scope and history.
+        saved=call('save',expected=saved['policy']['revision'],days=defaults['days'],
+            automatic=dict(defaults['automatic'],advertising=True),interval=86400)
+        assert saved['status']=='saved'
+        r=call('schedule')['request'];assert r['category']=='advertising'
+        assert r['policy_revision']==saved['policy']['revision']
+        assert call('schedule')['status']=='not_due'
+        drain(batch=1)
+        assert status(r)['state']=='done' and int(status(r)['processed_count'])==2
+        assert call('schedule')['status']=='not_due'
+        assert sql('SELECT COUNT(*) FROM broadcast_ad_entries WHERE broadcast_id=12')=='1'
+        assert sql("SELECT JSON_VALUE(checkout_draft_context,'$.retention') FROM pays WHERE id=11")=='NULL'
+        cases.append('automatic_explicit_opt_in_revision_disable_and_no_duplicate_schedule')
+
+        # Unknown historical configuration is a blocked target, not a
+        # blanket deletion or a global pause of valid unrelated jobs.
+        job(14);job(15)
+        sql("UPDATE send_list SET button_definition='{' WHERE id=14")
+        r=begin('advertising');drain(batch=1);r=status(r)
+        assert int(r['preview_blocked'])==1 and int(r['preview_eligible'])==2,r
+        r=confirm(r);drain(batch=1);r=status(r)
+        assert r['state']=='done' and int(r['blocked_targets'])==1 and int(r['processed_count'])==2,r
+        assert sql('SELECT COUNT(*) FROM broadcast_ad_entries WHERE broadcast_id=14')=='3'
+        assert sql('SELECT COUNT(*) FROM broadcast_ad_entries WHERE broadcast_id=15')=='1'
+        cases.append('malformed_advertising_evidence_blocks_only_its_own_target')
+
+        isolation=call('isolation',other=OTHER)
+        assert isolation['same']['status']=='busy' and isolation['other']['status']=='previewing',isolation
+        assert sql("SELECT COUNT(*) FROM storage_maintenance",OTHER)=='1'
+        assert sql("SELECT COUNT(*) FROM setting WHERE type='STORAGE_RETENTION'",OTHER)=='0'
+        assert call('schedule',db=OTHER)['status']=='off'
+        assert call('status',db=OTHER,token=a['token']) is None
+        cases.append('same_database_lease_cross_database_independence')
+
+    proof=dict(status='PASS',complete=True,cases=len(cases),scenarios=cases,external_requests=0,production_mutations=0)
+    if args.report:args.report.write_text(json.dumps(proof)+'\n')
+    print(json.dumps(proof))
+
+if __name__=='__main__':main()
