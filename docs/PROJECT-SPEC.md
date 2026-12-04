@@ -309,6 +309,9 @@ authentic funds/evidence or treating a migrated PasarGuard account as retired.
   rate-aware backoff; uncertain first sends are isolated. Transport leases
   do not hold financial or service-execution locks during report I/O.
   See the architecture for durable reporting and sales metric ownership.
+  The three staff statistics overviews use the approved native Rich tables
+  and unchanged report facts/access/navigation; see
+  [statistics presentation](TELEGRAM-PRESENTATION.md#staff-statistics-overviews).
 - Broadcast/forward processing continues past individual recipient failures
   and resumes after interruption using the original durable cursor. Do not
   replay uncertain sends or treat processing completion as universal Telegram

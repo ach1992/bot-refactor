@@ -364,7 +364,7 @@ using the actual installed schema and not just the reported release label:
 | --- | --- |
 | v0.12.7 (37 tables) | `python3 tools/promotion_252_schema_plan.py` |
 | v0.13.0, v0.13.1 or v0.13.2 (45 tables, identical schema Git blob `84950802b91f22e805b0f477deeced587e0b5233`) | `python3 tools/promotion_252_schema_plan.py --from-qa-broadcast` |
-| Already upgraded to the exact current canonical schema | No schema transition; verify actual structure and data. |
+| Already upgraded to the exact current canonical schema (including v0.13.3 and v0.13.4) | No schema transition; verify actual structure and data. |
 
 The broadcast-only option name refers to its original verified QA baseline;
 the same schema is present in the three listed published tags. It adds

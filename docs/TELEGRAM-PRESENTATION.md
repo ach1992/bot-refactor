@@ -121,6 +121,31 @@ before activation; real endpoint and device rendering remain separate
 acceptance evidence. No new database fields or installation flags are required. Visible migrations require
 their own approved design.
 
+### Staff statistics overviews
+
+The three statistics overviews use a shared native structured-block
+projection in `src/Presentation/Statistics.php`. Report calculations,
+permissions and callback ownership remain with their existing producers.
+Sales, user and subscription tables are RTL, compact, striped and bordered,
+with centered value/metric columns in the approved reversed order and bold
+values. User metrics retain their emojis; sales and subscription metric
+emojis remain in their first groups, with literal server and plan names
+unchanged throughout. Sales opens the first two groups and collapses the
+remaining six; subscriptions opens the first two and collapses the remaining
+two; users opens both. Section and action emojis remain. Top-50 details,
+custom-date and detailed reports retain their existing presentations.
+
+Use structured RichBlock tables for these overviews rather than long HTML
+tables: actual Telegram QA returned incomplete HTML rows despite a successful
+ACK, while the corresponding structured requests returned every cell.
+Paginate by the native text and block limits (including nested details and
+table rows), repeating the title, section and headers as needed without
+splitting facts or truncating names. Dynamic RichText values are literal,
+with automatic entity detection disabled. Named empty sections are explicit.
+Every page retains its original actions and Back; shared transient editing,
+authorization, and exact callback proof remain unchanged. Native API
+readback is distinct from installed callback and device-rendering acceptance.
+
 ## Message ownership
 
 The transport renderer is not authority to delete history. Preserve all
