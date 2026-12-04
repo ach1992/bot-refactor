@@ -119,6 +119,8 @@ GROUPS = (
      "current_promotion_commerce current_sales_discount current_customer_routes wallet_first_service_execution"),
     ("src/Finance/DraftRetention.php",
      "current_promotion_commerce payment_ux current_audience_promotions storage_maintenance"),
+    ("src/Finance/DeliveryRetention.php",
+     "storage_maintenance current_promotion_commerce wallet_first_manual wallet_first_service_execution"),
     ("src/Finance/FollowupRetention.php src/Finance/FollowupOutbox.php",
      "storage_maintenance wallet_first_service_execution operational_report_outbox wallet_first_manual wallet_first_hosted current_wallet_promotions"),
     ("src/Storage/*",

@@ -2,7 +2,7 @@
 declare(strict_types=1);
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/FollowupOutbox.php';
-require_once __DIR__.'/ServiceDelivery.php';
+require_once __DIR__.'/DeliveryRetention.php';
 require_once __DIR__.'/ReceiptReports.php';
 require_once __DIR__.'/../Presentation/MainMenu.php';
 require_once __DIR__.'/../Purchase/BulkReport.php';
@@ -230,10 +230,10 @@ function achbotServiceCompletionReportSourceLocked(mysqli $db,array $op,array $q
     $lines=[];$accounts=[];$delivered=$verifyDelivery;
     foreach ($rows as $i=>$d) {
         $ordinal=$i+1;
-        $body=achbotServiceDeliveryOriginalBody($op,$quote,$d,$ordinal);
+        $body=achbotServiceDeliveryHistoricalEvidenceLocked($db,$op,$quote,$d,$ordinal,$verifyDelivery);
         if ($buy) $accounts[]=['ordinal'=>$ordinal,'name'=>$body['binding']['remark'],
             'order_id'=>(int)$d['order_id']];
-        if ($verifyDelivery && !achbotServiceDeliveryAcknowledgedLocked($db,$d,$body))
+        if ($verifyDelivery && !$body['acknowledged'])
             $delivered=false;
         // Digests, never the confidential customer packet itself.
         $lines[]=[(int)$d['id'],$d['source_digest'],$d['payload_sha256']];
@@ -347,7 +347,7 @@ function achbotServiceStageResolutionReportsLocked(mysqli $db,array $op,array $q
         if (count($lines)!==$e['retained']) throw new RuntimeException('service_resolution_retained_lines_missing');
         $accounts=[];
         foreach ($lines as $i=>$d) {
-            $body=achbotServiceDeliveryOriginalBody($op,$quote,$d,$i+1);
+            $body=achbotServiceDeliveryHistoricalEvidenceLocked($db,$op,$quote,$d,$i+1,false);
             $accounts[]=['ordinal'=>$i+1,'name'=>$body['binding']['remark'],'order_id'=>(int)$d['order_id']];
         }
         $report=achbotBulkReportBuild($content['text'],['requested'=>$q['quantity'],'confirmed'=>$e['retained'],

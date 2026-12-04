@@ -214,6 +214,56 @@ proven redundant report bodies; original pay, attempt, transaction, wallet and
 receipt evidence remain unchanged. The seven-day storage cutoff is not an
 expiry or settlement deadline.
 
+### Terminal customer delivery
+
+A customer delivery packet is not a redundant staff report: the original
+sealed binding, packet/part digests, account identity, and acknowledgement
+journal are also consumed by historical service/receipt and conversion
+readers. `src/Finance/DeliveryRetention.php` owns a distinct, non-executable
+`achdr1:` representation for positively acknowledged paid-service delivery.
+It preserves the original immutable source binding in an authenticated,
+encrypted compact envelope, the original `payload_sha256` and
+`source_digest`, and every original part/attempt row; the proof authenticates
+the terminal parent metadata and the digest of that exact ordered journal.
+Original QR/config URLs, text, reply markup and redundant part bodies are
+discarded, not copied to an archive. The original binding can contain
+sensitive account identity, so it stays encrypted. Retention must produce
+an actual positive byte saving. No change to the delivery schema.
+
+The source-owned candidate must be an old completed operation, with its
+original quote/funding/discount evidence and, for a partial resolved BUY,
+original refund and retained ordinal verified. For service edits the original
+mutation result and local audit must still validate. The original encrypted
+packet and every part digest are checked before replacement. Each part must
+have a positive Telegram message/chat ACK, with a complete consistent
+attempt sequence and no unresolved or previously UNKNOWN send. A subsequent
+positive ACK does not erase evidence of a previous UNKNOWN. Historical ACK
+without a proven message identity, damaged source/attempt evidence, pending,
+rejected or unknown delivery, recent service/ACK, and other unproven families
+retain their originals. The original delivery and service-execution session
+leases precede the SQL transaction. Cleanup never invokes Native or Telegram,
+changes money, entitlement, account ownership, or rewrites original digests.
+
+Detailed historical completion and receipt readers validate the authenticated
+binding and exact retained journal. The executable packet reader deliberately
+cannot decode this representation. Normal/explicit dispatch recognizes
+retained evidence before attempting any claim or recovery, returning only
+terminal/no-replay or deferred for conflicting proof. Current account
+credentials or later entitlement changes are not historical packet evidence.
+
+Advertising and promotion conversion statistics preserve their original
+checksum-based SQL projection for untouched packets. In the same repeatable
+read report snapshot, one indexed query per existing report page retrieves
+only compact envelopes for the page's service IDs, verifies their AEAD,
+original digest, terminal parent and original operation binding, and adds
+each valid retained line exactly once. Never count a marker by prefix or
+by a recomputed original hash. The detailed report reader additionally
+checks the original part/attempt journal; conversion retains its existing
+parent-level integrity semantics, not a new definition of delivered revenue.
+No secret is sent to SQL. No duplicate aggregate table or per-operation
+query. Nonpaid Native trial/admin-bulk delivery and other service technical
+history still retain original packets pending their source-specific audit.
+
 ### Shared maintenance requests and policy
 
 `storage_maintenance` is a small per-request journal, not a history archive
@@ -222,7 +272,7 @@ or a second business data source. `src/Storage/Policy.php` owns the existing
 with the approved 7/30/90/90-day ages. A current settings administrator can
 explicitly configure automatic categories and the interval (daily default).
 The registered handlers cover advertising, never-issued closed checkout,
-and the positively verified subset of terminal report delivery above.
+and the positively verified subsets of terminal report and customer delivery above.
 Service technical history remains configurable but not schedulable until
 its source-owned handler exists. The delivery handler does not claim
 coverage of all notification or service-delivery records.
@@ -247,9 +297,12 @@ registered source identity. Existing requests never acquire later source
 additions from the live registry. Keep the existing source contract for
 resumable requests; unsupported or inconsistent pinned plans pause with
 `source_plan_invalid` and remain cancellable rather than silently skipping
-or expanding work. The delivery category currently has two disjoint
-source families: terminal Wallet/service reports and paid-credit projections.
-Both use the same authenticated retention and original dispatch lease.
+or expanding work. The delivery category currently has three disjoint
+source families: terminal Wallet/service reports and paid-credit projections
+share the original followup-intent table and its retention/dispatch lease;
+terminal paid customer delivery uses the separate original delivery-intent
+table and its delivery/service execution leases. Each source uses the same
+request, cursor/checkpoint and accounting machinery.
 New automatic requests still require the existing explicit category opt-in;
 no unapproved new category, Deep cleanup or physical DDL follows from it.
 
@@ -280,7 +333,8 @@ not reprocessed. Before a payment mutation, obtain the original payment
 session lease outside the transaction; re-use its existing indexed owner
 lock and evidence predicates. Report delivery uses original intent-ID
 keyset traversal, omits already compacted packets, and obtains the original
-followup lease for both preview and cleanup. Domain mutations and counters/cursor commit
+followup lease for both preview and cleanup. Customer delivery uses the original
+intent ID, delivery lease and service-execution lease. Domain mutations and counters/cursor commit
 together. Lost process/connection rolls back the incomplete transaction.
 Busy payments and transient database contention defer the request; other
 unexpected failures pause it for explicit resume, preserving the committed

@@ -522,6 +522,65 @@ try {
     elseif ($x['op']==='referral') $r=achbotServiceReferralComplete($db,$x['id'],9001);
     elseif ($x['op']==='maintain_referrals') $r=achbotServiceReferralMaintainPending($db,9001,$x['limit'],10.0);
     elseif ($x['op']==='followup') $r=achbotFollowupDispatchOne($db,$x['id'],(int)($x['actor']??0),$x['confirmation']??null);
+    elseif ($x['op']==='delivery_retention') {
+        require_once $argv[1].'/src/Storage/Maintenance.php';
+        $start=achbotStorageBeginPreview($db,9001,9001,'delivery');
+        if ($start['status']!=='previewing') throw new RuntimeException('fixture_retention_preview');
+        $token=$start['request']['token'];
+        $drain=static function() use($db,$token) {
+            do {
+                $r=achbotStorageSlice($db,9001,100);
+                if (!in_array($r['status'],['progress','ready','done'],true))
+                    throw new RuntimeException('fixture_retention_'.$r['status']);
+            } while ($r['status']==='progress');
+            return achbotStorageRequest($db,$token);
+        };
+        $preview=$drain();
+        if ($x['preview']??false) {
+            achbotStorageControl($db,9001,9001,$token,(int)$preview['control_version'],'cancel');
+            $r=$preview;
+        } else {
+            $c=achbotStorageControl($db,9001,9001,$token,(int)$preview['control_version'],'confirm');
+            if ($c['status']!=='queued') throw new RuntimeException('fixture_retention_confirm');
+            $r=['preview'=>$preview,'done'=>$drain()];
+        }
+    }
+    elseif ($x['op']==='delivery_conversion') {
+        require_once $argv[1].'/src/Finance/ServiceConversionFacts.php';
+        $row=achbotProviderRow($db,'SELECT '.achbotServiceConversionColumns().' FROM service_operations o'.
+            achbotServiceConversionJoins().' WHERE o.id=?','i',[$x['id']]);
+        $row=achbotServiceConversionRetainedPage($db,[$row])[0];
+        $r=achbotServiceConversionFacts($row,achbotServiceConversionQuote($row));
+    }
+    elseif ($x['op']==='delivery_historical') {
+        require_once $argv[1].'/src/Finance/ServiceReports.php';
+        $db->begin_transaction();
+        try {
+            [$op,$quote]=achbotServiceReadLocked($db,1001,$x['id']);
+            $r=achbotServiceCompletionReportSourceLocked($db,$op,$quote,true);
+            $db->rollback();
+        } catch (Throwable $e) {$db->rollback();throw $e;}
+        $r=['fingerprint'=>$r['fingerprint'],'accounts'=>$r['accounts'],'delivered'=>$r['delivered']];
+    }
+    elseif ($x['op']==='delivery_promotion_report') {
+        require_once $argv[1].'/src/Finance/PromotionReports.php';
+        $r=achbotPromotionReport($db,$x['rule']);
+    }
+    elseif ($x['op']==='delivery_ad_ack') {
+        require_once $argv[1].'/src/Broadcast/Attribution.php';
+        $job=achbotProviderRow($db,'SELECT * FROM send_list WHERE id=?','i',[$x['job']]);
+        $owner=achbotProviderRow($db,'SELECT id FROM users WHERE userid=1001');
+        $db->begin_transaction();
+        try {
+            achbotAdRecordAckLocked($db,$job,(int)$owner['id'],1001,$x['token'],time()-2);
+            $db->commit();
+        } catch (Throwable $e) {$db->rollback();throw $e;}
+        $r=achbotAdTouch($db,1001,$x['token'],123456,time()-1,time());
+    }
+    elseif ($x['op']==='delivery_ad_report') {
+        require_once $argv[1].'/src/Broadcast/AdvertisingReports.php';
+        $r=achbotAdReport($db,$x['job']);
+    }
     elseif ($x['op']==='retain_followup') {
         require_once $argv[1].'/src/Finance/FollowupRetention.php';
         // A synthetic future observation clock represents age without
@@ -636,7 +695,7 @@ def main():
     modes=('strict','off') if args.mysqli_mode=='both' else (args.mysqli_mode,)
     if args.section=='bulk' and 'strict' not in modes:
         ap.error('The large report scenario uses strict MySQLi mode')
-    cases=[]
+    cases=[];retention_metrics=[]
     with owned.owned_database(databases=(DB,)) as (work,env):
         client=['mariadb','--no-defaults','--default-character-set=utf8mb4','--protocol=SOCKET','--socket='+str(work/'mysql.sock'),'-uroot','--batch','--skip-column-names',DB]
         def sql(q):
@@ -1210,6 +1269,13 @@ def main():
                         step(mode,op,'applied')
                         step(mode,op,'completed' if ordinal==quantity-1 else 'progressed')
                     return [int(v) for v in sql(f"SELECT id FROM payment_delivery_intents WHERE service_operation_id={op} ORDER BY ordinal").splitlines()]
+                def age_deliveries(op,delivery_ids):
+                    ids=','.join(map(str,delivery_ids))
+                    sql(f"UPDATE service_operations SET updated_at=updated_at-INTERVAL 100 DAY,resolved_at=resolved_at-INTERVAL 100 DAY WHERE id={op}; "
+                        f"UPDATE payment_delivery_intents SET created_at=created_at-INTERVAL 100 DAY,updated_at=updated_at-INTERVAL 100 DAY,dispatched_at=dispatched_at-INTERVAL 100 DAY,acknowledged_at=acknowledged_at-INTERVAL 100 DAY WHERE id IN ({ids}); "
+                        f"UPDATE payment_delivery_attempts SET started_at=started_at-INTERVAL 100 DAY,finished_at=finished_at-INTERVAL 100 DAY WHERE intent_id IN ({ids})")
+                def protected_history():
+                    return sql('CHECKSUM TABLE service_operations,service_effects,service_mutations,orders_list,wallet_entries,pays,payment_delivery_parts,payment_delivery_attempts,payment_followup_intents')
                 def resolve(op,code,refund,retained,restored):
                     plan=php(mode,'resolution_preview',id=op,decision='refunded')
                     assert plan and plan['refund']==refund and plan['retained']==retained,plan
@@ -1243,13 +1309,94 @@ def main():
                 assert php(mode,'followup',id=d)=='acknowledged' and ack(d)==mid
                 body(c,code);body(d,code)
                 cases.append(mode+'_discount_report_funded_completion_delivery_same_message_retry')
+                # The synthetic cohort ACK is recorded through the actual
+                # ad entry/touch handlers; the real checkout admits attribution.
+                sql("INSERT INTO send_list(type,state,title,text,audience_snapshot,audience_frozen_at,confirmed_by,delivery_purpose,tracking_seconds,attribution_seconds) VALUES ('text',3,'Retention ad fixture','Fixture','{}',UTC_TIMESTAMP(6),9001,'marketing',3600,3600)")
+                ad=int(sql('SELECT MAX(id) FROM send_list'))
+                sql(f"INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid,delivery_state,attempted_at,resolved_at) SELECT {ad},id,userid,'acknowledged',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6) FROM users WHERE userid=1001")
+                assert php(mode,'delivery_ad_ack',job=ad,token=('ab' if mode=='strict' else 'cd')*16)
                 op,code=funded('bulk',quantity=3)
+                assert sql(f"SELECT broadcast_id FROM broadcast_ad_attributions WHERE service_operation_id={op}")==str(ad)
                 f=intent(op,'service_funded')
-                for did in complete(op,3):assert php(mode,'deliver',id=did)=='acknowledged'
+                delivery_ids=complete(op,3)
+                # A recovered UNKNOWN remains original even after a later ACK.
+                assert php(mode,'deliver',id=delivery_ids[0])=='acknowledged'
+                assert php(mode,'deliver',id=delivery_ids[1],responses={2:None})=='unknown'
+                token=php(mode,'preview_delivery',id=delivery_ids[1],part=2,actor=9001)
+                assert php(mode,'deliver',id=delivery_ids[1],part=2,actor=9001,confirmation=token)=='acknowledged'
+                assert php(mode,'deliver',id=delivery_ids[2])=='acknowledged'
                 d=intent(op,'service_delivered')
                 assert php(mode,'followup',id=f)=='acknowledged'
                 body(d,code);assert quota(op)=='consumed:0'
                 cases.append(mode+'_discount_bulk_terminal_report')
+                # Use actual original delivery packets and report validators.
+                # Age only this fixture's completed operation and delivery;
+                # preserve original funding, Native, attempt and part facts.
+                age_deliveries(op,delivery_ids)
+                before=finance();n=len(requests)
+                protected=protected_history()
+                originals={did:sql(f"SELECT sealed_payload,payload_sha256,source_digest FROM payment_delivery_intents WHERE id={did}").split('	') for did in delivery_ids}
+                history=php(mode,'delivery_historical',id=op);assert history['delivered']
+                conversion=php(mode,'delivery_conversion',id=op)
+                assert conversion['recorded']==conversion['acknowledged']==3,conversion
+                rule=int(sql(f"SELECT discount_id FROM discount_redemptions WHERE service_operation_id={op}"))
+                promotion=php(mode,'delivery_promotion_report',rule=rule)
+                assert promotion['recorded']==promotion['acknowledged']==3,promotion
+                advertising=php(mode,'delivery_ad_report',job=ad)
+                assert advertising['conversion']['recorded']==advertising['conversion']['acknowledged']==3,advertising
+                estimate=php(mode,'delivery_retention',preview=True)
+                assert int(estimate['preview_eligible'])==2 and int(estimate['preview_blocked'])==(1 if mode=='strict' else 2),estimate
+                assert protected_history()==protected
+                r=php(mode,'delivery_retention')
+                assert r['done']['state']=='done' and int(r['done']['processed_count'])==2 and int(r['done']['blocked_targets'])==(1 if mode=='strict' else 2),r
+                assert int(r['done']['source_index'])==2 and json.loads(r['done']['source_plan'])[2]['ceiling']>=max(delivery_ids),r
+                saved=0;markers={}
+                for did in delivery_ids:
+                    fields=sql(f"SELECT sealed_payload,payload_sha256,source_digest FROM payment_delivery_intents WHERE id={did}").split('	')
+                    if did==delivery_ids[1]:
+                        assert fields==originals[did]
+                    else:
+                        assert fields[0].startswith('achdr1:achpe1:') and fields[1:]==originals[did][1:]
+                        saved+=len(originals[did][0])-len(fields[0])
+                        markers[did]=fields[0]
+                    assert php(mode,'deliver',id=did)=='acknowledged'
+                assert saved>0 and saved==int(r['done']['payload_bytes'])==int(r['preview']['preview_payload_bytes'])
+                retention_metrics.append(dict(mode=mode,kind='bulk_buy',count=len(markers),
+                    original_bytes=sum(len(originals[k][0]) for k in markers),
+                    retained_bytes=sum(len(v) for v in markers.values()),saved_bytes=saved))
+                assert php(mode,'delivery_historical',id=op)==history
+                assert php(mode,'delivery_conversion',id=op)==conversion
+                assert php(mode,'delivery_promotion_report',rule=rule)==promotion
+                assert php(mode,'delivery_ad_report',job=ad)==advertising
+                assert php(mode,'followup',id=d)=='acknowledged'
+                did=delivery_ids[0]
+                # A marker cannot be treated as an original packet by SQL,
+                # even if somebody rewrites the original checksum.
+                sql(f"UPDATE payment_delivery_intents SET sealed_payload='achdr1:bad',updated_at=updated_at WHERE id={did}")
+                assert php(mode,'deliver',id=did)=='deferred'
+                assert php(mode,'delivery_historical',id=op,expect_error='service_delivery_retained_evidence_conflict')
+                assert php(mode,'delivery_conversion',id=op)['recorded']==2
+                assert php(mode,'delivery_ad_report',job=ad)['conversion']['recorded']==2
+                assert php(mode,'delivery_promotion_report',rule=rule)['recorded']==2
+                sql(f"UPDATE payment_delivery_intents SET payload_sha256=SHA2(sealed_payload,256),updated_at=updated_at WHERE id={did}")
+                assert php(mode,'delivery_conversion',id=op)['recorded']==2
+                sql(f"UPDATE payment_delivery_intents SET sealed_payload='{markers[did]}',payload_sha256='{originals[did][1]}',updated_at=updated_at WHERE id={did}")
+                ackid=int(sql(f"SELECT ack_message_id FROM payment_delivery_attempts WHERE intent_id={did} AND part_no=1 AND result='acknowledged'"))
+                sql(f"UPDATE payment_delivery_attempts SET ack_message_id={ackid+1} WHERE intent_id={did} AND part_no=1 AND result='acknowledged'")
+                assert php(mode,'delivery_historical',id=op,expect_error='service_delivery_retained_evidence_conflict')
+                assert php(mode,'deliver',id=did)=='deferred'
+                sql(f"UPDATE payment_delivery_attempts SET ack_message_id={ackid} WHERE intent_id={did} AND part_no=1 AND result='acknowledged'")
+                assert php(mode,'delivery_historical',id=op)==history
+                assert php(mode,'delivery_promotion_report',rule=rule)==promotion
+                assert php(mode,'delivery_ad_report',job=ad)==advertising
+                assert php(mode,'deliver',id=did)=='acknowledged'
+                assert int(php(mode,'delivery_retention')['done']['processed_count'])==0
+                assert protected_history()==protected
+                assert finance()==before and len(requests)==n
+                cases.append(mode+'_terminal_customer_delivery_retention_preserves_conversion_reports_and_unknown_history')
+                # End the synthetic attribution window without altering the
+                # admitted historical relation used above.
+                sql(f"UPDATE broadcast_ad_entries SET touch_until=last_touch_at+1 WHERE broadcast_id={ad}")
                 op,code=funded('full-refund')
                 f=intent(op,'service_funded')
                 assert php(mode,'followup',id=f)=='acknowledged';mid=ack(f);body(f,code)
@@ -1265,8 +1412,46 @@ def main():
                 op,code=funded('partial',quantity=3)
                 step(mode,op,'applied');step(mode,op,'progressed')
                 faults.append('get_unavailable');step(mode,op,'pending','pg_vendor_unavailable')
-                resolve(op,code,180,1,False)
+                rid=resolve(op,code,180,1,False)
+                did=int(sql(f"SELECT id FROM payment_delivery_intents WHERE service_operation_id={op}"))
+                assert php(mode,'deliver',id=did)=='acknowledged'
+                age_deliveries(op,[did])
+                protected=protected_history();before=finance();n=len(requests)
+                conversion=php(mode,'delivery_conversion',id=op)
+                assert (conversion['recorded'],conversion['acknowledged'],conversion['paid'],conversion['refunded'],conversion['net'])==(1,1,270,180,90),conversion
+                rule=int(sql(f"SELECT discount_id FROM discount_redemptions WHERE service_operation_id={op}"))
+                promotion=php(mode,'delivery_promotion_report',rule=rule)
+                size=int(sql(f"SELECT OCTET_LENGTH(sealed_payload) FROM payment_delivery_intents WHERE id={did}"))
+                r=php(mode,'delivery_retention')
+                assert int(r['done']['processed_count'])==1,r
+                retained=int(sql(f"SELECT OCTET_LENGTH(sealed_payload) FROM payment_delivery_intents WHERE id={did}"))
+                assert size-retained==int(r['done']['payload_bytes'])>0
+                retention_metrics.append(dict(mode=mode,kind='partial_buy',count=1,original_bytes=size,retained_bytes=retained,saved_bytes=size-retained))
+                assert php(mode,'delivery_conversion',id=op)==conversion
+                assert php(mode,'delivery_promotion_report',rule=rule)==promotion
+                assert php(mode,'deliver',id=did)=='acknowledged'
+                assert php(mode,'followup',id=rid)=='acknowledged'
+                assert protected_history()==protected and finance()==before and len(requests)==n
                 cases.append(mode+'_discount_partial_refund_keeps_consumption')
+                cases.append(mode+'_terminal_partial_buy_delivery_retention_preserves_original_refund')
+                # A later legitimate edit must not depend on old delivered
+                # credentials; its own immutable mutation/audit is retained.
+                order=int(sql(f"SELECT order_id FROM payment_delivery_intents WHERE id={did}"))
+                e=edit(mode,'retention-edit',order,'ADD_VOLUME',volume=1);fund(mode,e)
+                step(mode,e,'progressed');step(mode,e,'applied');step(mode,e,'completed')
+                edit_did=int(sql(f"SELECT id FROM payment_delivery_intents WHERE service_operation_id={e}"))
+                assert php(mode,'deliver',id=edit_did)=='acknowledged'
+                age_deliveries(e,[edit_did])
+                protected=protected_history();before=finance();n=len(requests)
+                history=php(mode,'delivery_historical',id=e);assert history['delivered']
+                size=int(sql(f"SELECT OCTET_LENGTH(sealed_payload) FROM payment_delivery_intents WHERE id={edit_did}"))
+                r=php(mode,'delivery_retention')
+                retained=int(sql(f"SELECT OCTET_LENGTH(sealed_payload) FROM payment_delivery_intents WHERE id={edit_did}"))
+                assert int(r['done']['processed_count'])==1 and size-retained==int(r['done']['payload_bytes'])>0,r
+                assert php(mode,'delivery_historical',id=e)==history and php(mode,'deliver',id=edit_did)=='acknowledged'
+                assert protected_history()==protected and finance()==before and len(requests)==n
+                retention_metrics.append(dict(mode=mode,kind='edit',count=1,original_bytes=size,retained_bytes=retained,saved_bytes=size-retained))
+                cases.append(mode+'_terminal_service_edit_delivery_retention_preserves_original_audit')
                 op,code=funded('uncertain')
                 faults.append('lost_response');step(mode,op,'pending','pg_vendor_unavailable')
                 plan=php(mode,'resolution_preview',id=op,decision='refunded')
@@ -4208,7 +4393,7 @@ DELIMITER ;
         finally:
             release.set();server.shutdown();server.server_close();thread.join(5)
     result=dict(complete=True,cases=len(cases),checks=cases,requests=len(requests),posts=posts(),
-        section=args.section,mysqli_modes=list(modes))
+        section=args.section,mysqli_modes=list(modes),retention_metrics=retention_metrics)
     if args.report:args.report.write_text(json.dumps(result,indent=2)+'\n')
     print(json.dumps(result))
 

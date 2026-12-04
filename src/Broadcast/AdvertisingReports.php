@@ -33,22 +33,22 @@ function achbotAdReport(mysqli $db,int $id): array {
             $cursor=0;$fundedUsers=[];$completedUsers=[];
             do {
                 $s=achbotProviderStatement($db,$query,'ii',[$id,$cursor]);$seen=0;
-                try {
-                    foreach ($s->get_result() as $row) {
-                        $cursor=(int)$row['id'];++$seen;++$stats['admitted'];
-                        try {
-                            if ($row['command_kind']!=='checkout' || (int)$row['attributed_owner']!==(int)$row['user_row_id'] ||
-                                (int)$row['entry_uid']!==(int)$row['userid'] || (int)$row['touch_at']<(int)$row['ack_at'] ||
-                                (int)$row['touch_at']>=(int)$row['track_until'] || (int)$row['admitted_at']<(int)$row['touch_at'] ||
-                                (int)$row['admitted_at']>=achbotAdWindowEnd((int)$row['touch_at'],$windows['attribute']))
-                                throw new DomainException('ad_report_binding');
-                            $facts=achbotServiceConversionFacts($row,achbotServiceConversionQuote($row));
-                            achbotServiceConversionAdd($stats,$facts);
-                            if ($facts['funded']) $fundedUsers[(int)$row['user_row_id']]=true;
-                            if ($facts['completed']) $completedUsers[(int)$row['user_row_id']]=true;
-                        } catch (DomainException|JsonException|InvalidArgumentException $e) {++$stats['unknown'];}
-                    }
-                } finally {$s->close();}
+                try {$page=$s->get_result()->fetch_all(MYSQLI_ASSOC);}
+                finally {$s->close();}
+                foreach (achbotServiceConversionRetainedPage($db,$page) as $row) {
+                    $cursor=(int)$row['id'];++$seen;++$stats['admitted'];
+                    try {
+                        if ($row['command_kind']!=='checkout' || (int)$row['attributed_owner']!==(int)$row['user_row_id'] ||
+                            (int)$row['entry_uid']!==(int)$row['userid'] || (int)$row['touch_at']<(int)$row['ack_at'] ||
+                            (int)$row['touch_at']>=(int)$row['track_until'] || (int)$row['admitted_at']<(int)$row['touch_at'] ||
+                            (int)$row['admitted_at']>=achbotAdWindowEnd((int)$row['touch_at'],$windows['attribute']))
+                            throw new DomainException('ad_report_binding');
+                        $facts=achbotServiceConversionFacts($row,achbotServiceConversionQuote($row));
+                        achbotServiceConversionAdd($stats,$facts);
+                        if ($facts['funded']) $fundedUsers[(int)$row['user_row_id']]=true;
+                        if ($facts['completed']) $completedUsers[(int)$row['user_row_id']]=true;
+                    } catch (DomainException|JsonException|InvalidArgumentException $e) {++$stats['unknown'];}
+                }
             } while ($seen===500);
             $stats['unique_funded']=count($fundedUsers);$stats['unique_completed']=count($completedUsers);
             $result=['measurable'=>true,'evidence_complete'=>$complete,'outcome'=>$outcome,'windows'=>$windows,
