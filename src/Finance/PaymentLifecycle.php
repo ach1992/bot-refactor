@@ -209,7 +209,7 @@ function achbotPayUxExpireDraft(mysqli $db, int $payId, ?int $clock = null): boo
  * Replacement INSERTs hold the SAME owner lock until COMMIT, preventing
  * phantom successor drafts between a reservation's recheck and COMMIT.
  */
-function achbotPayUxLockDraftOwner(mysqli $db, int $userId): void {
+function achbotPayUxLockDraftOwner(mysqli $db, int $userId, bool $required=true): bool {
     if ($userId <= 0) throw new RuntimeException('draft_owner_invalid');
     // The historical userid index is non-unique. Preserve the exact-owner
     // identity check, but never let a small-table optimizer choose an ALL
@@ -220,7 +220,11 @@ function achbotPayUxLockDraftOwner(mysqli $db, int $userId): void {
     if (!$stmt->execute()) throw new RuntimeException('draft_owner_lock_failed');
     $rows=$stmt->get_result()->fetch_all(MYSQLI_ASSOC);
     $stmt->close();
-    if (count($rows)!==1) throw new RuntimeException('draft_owner_missing_or_ambiguous');
+    if (count($rows)!==1) {
+        if ($required) throw new RuntimeException('draft_owner_missing_or_ambiguous');
+        return false;
+    }
+    return true;
 }
 
 /** Execute a NEW customer draft under the same lock held by all issuers. */

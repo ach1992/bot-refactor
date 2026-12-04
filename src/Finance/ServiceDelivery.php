@@ -170,6 +170,12 @@ function achbotServiceDeliveryInsertBindingLocked(mysqli $db,array $b,array $pac
     return $id;
 }
 
+function achbotNonpaidDeliverySourceValid(int $owner,int $ordinal,mixed $kind,mixed $ref): bool {
+    return $owner>0 && $ordinal>0 && is_string($ref) &&
+        ($kind==='free_trial'?($ordinal===1 && preg_match('/^(?:trial:'.$owner.'|trial_admin:'.$owner.':[1-9][0-9]*)$/D',$ref)===1):
+            ($kind==='admin_bulk' && preg_match('/^bulk:'.$owner.':[1-9][0-9]*$/D',$ref)===1));
+}
+
 /** A nonpaid CREATE has the same physical identity and delivery parts, but
  * its original source is the verified effect, never a fabricated payment. */
 function achbotNonpaidDeliveryBinding(mysqli $db,int $effectId,int $orderId): array {
@@ -177,9 +183,7 @@ function achbotNonpaidDeliveryBinding(mysqli $db,int $effectId,int $orderId): ar
     $e=achbotProviderRow($db,'SELECT * FROM service_effects WHERE id=? FOR UPDATE','i',[$effectId]);
     if (!$o || !$e) throw new RuntimeException('delivery_nonpaid_source_missing');
     $owner=(int)$o['userid'];$ordinal=(int)$e['ordinal'];$kind=$e['source_kind'];$ref=$e['source_ref'];
-    if ($owner<=0 || $ordinal<=0 || !is_string($ref) ||
-        !($kind==='free_trial'?($ordinal===1 && preg_match('/^(?:trial:'.$owner.'|trial_admin:'.$owner.':[1-9][0-9]*)$/D',$ref)===1):
-            ($kind==='admin_bulk' && preg_match('/^bulk:'.$owner.':[1-9][0-9]*$/D',$ref)===1)) ||
+    if (!achbotNonpaidDeliverySourceValid($owner,$ordinal,$kind,$ref) ||
         $e['pay_row_id']!==null || $e['effect_kind']!=='create' ||
         (int)$e['actor_userid']!==$owner || $e['state']!=='local_recorded' ||
         $e['provider_state']!=='linked' || (int)$e['order_id']!==$orderId ||
@@ -226,7 +230,7 @@ function achbotNonpaidDeliveryValidateLocked(mysqli $db,array $d): array {
 
 /** Shared original completion evidence for historical reports and actual
  * delivery. No mutable order, provider or delivery ACK is required here. */
-function achbotServiceDeliveryOriginalBody(array $op,array $quote,array $d,int $ordinal): array {
+function achbotServiceDeliveryOriginalLine(array $op,array $quote,array $d,int $ordinal): void {
     $id=(int)$op['id'];$uid=(int)$op['userid'];$q=$quote['request'];
     $buy=$op['kind']==='BUY';$effect=$d['effect_id']===null?null:(int)$d['effect_id'];
     $order=(int)$d['order_id'];
@@ -234,13 +238,15 @@ function achbotServiceDeliveryOriginalBody(array $op,array $quote,array $d,int $
         (int)$d['service_operation_id']!==$id || $ordinal<1 ||
         $ordinal>($buy?$q['quantity']-(int)$op['cancelled_count']:1) || (int)$d['ordinal']!==$ordinal ||
         (int)$d['user_id']!==$uid || (int)$d['server_id']!==$q['server_id'] || $order<=0 ||
-        ($buy?($effect===null || $effect<=0):($effect!==null || $order!==$q['order_id'])) ||
-        !hash_equals($d['payload_sha256'],hash('sha256',$d['sealed_payload'])))
+        ($buy?($effect===null || $effect<=0):($effect!==null || $order!==$q['order_id'])))
         throw new RuntimeException('service_delivery_original_line_conflict');
-    $body=achbotPaymentEvidenceUnprotect(achbotServiceDeliveryPurpose($id,$ordinal,$effect??0,$order),
-        $d['sealed_payload']);
-    $b=$body['binding']??null;$packet=$body['packet']??null;
-    if (!is_array($b) || !is_array($packet) ||
+}
+function achbotServiceDeliveryOriginalBinding(array $op,array $quote,array $d,int $ordinal,array $b): void {
+    achbotServiceDeliveryOriginalLine($op,$quote,$d,$ordinal);
+    $id=(int)$op['id'];$uid=(int)$op['userid'];$q=$quote['request'];
+    $buy=$op['kind']==='BUY';$effect=$d['effect_id']===null?null:(int)$d['effect_id'];
+    $order=(int)$d['order_id'];
+    if (
         ($b['v']??null)!==2 || ($b['service_id']??null)!==$id ||
         ($b['quote_sha256']??null)!==$op['quote_sha256'] ||
         ($b['ordinal']??null)!==$ordinal || ($b['user_id']??null)!==$uid ||
@@ -248,12 +254,24 @@ function achbotServiceDeliveryOriginalBody(array $op,array $quote,array $d,int $
         ($b['order_id']??null)!==$order || ($b['server_id']??null)!==$q['server_id'] ||
         !array_key_exists('native_operation',$b) || $b['native_operation']!==$d['native_operation'] ||
         !array_key_exists('native_target_key',$b) || $b['native_target_key']!==$d['native_target_key'] ||
-        !hash_equals($d['source_digest'],hash('sha256',achbotServiceJson($b))) ||
-        !($buy?achbotServiceBuyPacketValid($packet,$uid):achbotServiceTextPacketValid($packet,$uid)))
+        !hash_equals($d['source_digest'],hash('sha256',achbotServiceJson($b))))
         throw new RuntimeException('service_delivery_original_binding_conflict');
     if ($buy && (!is_string($b['remark']??null) || $b['remark']==='' ||
         $b['native_target_key']!==$quote['target']['physical']))
         throw new RuntimeException('service_delivery_original_account_conflict');
+}
+function achbotServiceDeliveryOriginalBody(array $op,array $quote,array $d,int $ordinal): array {
+    achbotServiceDeliveryOriginalLine($op,$quote,$d,$ordinal);
+    if (!hash_equals($d['payload_sha256'],hash('sha256',$d['sealed_payload'])))
+        throw new RuntimeException('service_delivery_original_line_conflict');
+    $body=achbotPaymentEvidenceUnprotect(achbotServiceDeliveryPurpose((int)$op['id'],$ordinal,
+        (int)$d['effect_id'],(int)$d['order_id']),$d['sealed_payload']);
+    $b=$body['binding']??null;$packet=$body['packet']??null;
+    if (!is_array($b) || !is_array($packet) ||
+        !($op['kind']==='BUY'?achbotServiceBuyPacketValid($packet,(int)$op['userid']):
+            achbotServiceTextPacketValid($packet,(int)$op['userid'])))
+        throw new RuntimeException('service_delivery_original_binding_conflict');
+    achbotServiceDeliveryOriginalBinding($op,$quote,$d,$ordinal,$b);
     return $body;
 }
 
@@ -299,15 +317,21 @@ function achbotServiceDeliveryAcknowledgedLocked(mysqli $db,array $d,array $body
  * send without SQL locks, then commit its own outcome. A failed/unknown
  * part never prevents an independent, never-started sibling from progressing.
  * An explicit redrive addresses exactly one part, not the entire packet. */
+function achbotServiceDeliveryLeaseName(mysqli $db,int $id): string {
+    $dbName=achbotProviderRow($db,'SELECT DATABASE() AS name')['name']??null;
+    if (!is_string($dbName) || $dbName==='') throw new RuntimeException('service_delivery_database');
+    return 'achbot-delivery-'.substr(hash('sha256',$dbName),0,20).'-'.$id;
+}
+function achbotDeliveryRetainedMarker(array $d): bool {
+    return str_starts_with((string)$d['sealed_payload'],'achdr1:');
+}
 function achbotServiceDeliveryDispatch(mysqli $db,int $id,int $actor=0,int $partNo=0,?string $confirmation=null): string {
     if ($id<=0 || $actor<0 || ($actor===0?($partNo!==0 || $confirmation!==null):
         ($partNo<=0 || $confirmation===null)))
         throw new InvalidArgumentException('service_delivery_dispatch_context');
     achbotPaymentEvidenceRequireAutocommit($db);
     if (!achbotServiceDeliverySchemaReady($db)) return 'deferred';
-    $dbName=achbotProviderRow($db,'SELECT DATABASE() AS name')['name']??null;
-    if (!is_string($dbName) || $dbName==='') throw new RuntimeException('service_delivery_database');
-    $lock='achbot-delivery-'.substr(hash('sha256',$dbName),0,20).'-'.$id;
+    $lock=achbotServiceDeliveryLeaseName($db,$id);
     $r=achbotProviderRow($db,'SELECT GET_LOCK(?,0) AS acquired','s',[$lock]);
     if ((int)($r['acquired']??0)!==1) return 'busy';
     $serviceId=0;$claim=null;$physicalLock=null;$serviceLock=null;$cursor=0;
@@ -334,6 +358,14 @@ function achbotServiceDeliveryDispatch(mysqli $db,int $id,int $actor=0,int $part
             if (!$d || (int)$d['service_operation_id']!==$serviceId || (int)$d['user_id']!==$owner ||
                 $d['effect_id']!==$loc['effect_id'])
                 throw new RuntimeException('service_delivery_source_changed');
+            // A retained historical attestation is never an executable packet,
+            // even if a damaged parent projection claims it is pending.
+            if (achbotDeliveryRetainedMarker($d)) {
+                require_once __DIR__.'/DeliveryRetention.php';
+                $valid=achbotDeliveryRetainedEvidenceLocked($db,$d)!==null;
+                $db->rollback();
+                return !$valid?'deferred':($actor>0?'stale':'acknowledged');
+            }
             if ($d['state']==='dispatching') {
                 $r=achbotDeliveryPartFinishLocked($db,$id,(string)$d['dispatch_token'],
                     ['result'=>'unknown','code'=>null,'retry_after'=>null]);

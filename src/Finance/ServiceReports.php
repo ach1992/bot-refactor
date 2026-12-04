@@ -2,7 +2,7 @@
 declare(strict_types=1);
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/FollowupOutbox.php';
-require_once __DIR__.'/ServiceDelivery.php';
+require_once __DIR__.'/DeliveryRetention.php';
 require_once __DIR__.'/ReceiptReports.php';
 require_once __DIR__.'/../Presentation/MainMenu.php';
 require_once __DIR__.'/../Purchase/BulkReport.php';
@@ -68,25 +68,31 @@ function achbotServiceReportFingerprintLocked(mysqli $db,array $op,array $quote,
     return hash('sha256',achbotServiceJson(['stage'=>$stage,'binding'=>$binding]));
 }
 
+function achbotServiceAutoRenewReportContent(mysqli $db,array $op,array $quote): array {
+    $values=achbotServiceAutoRenewNoticeValues($db,$op,$quote);
+    return ['text'=>achbotMessageHtml('renewal.automatic_renewal.success_report',
+        ['user_id'=>(string)$op['userid']]+$values)."\n".achbotMessageHtml('operational_reports.service_order',['order'=>$quote['request']['order_id']])."\n".achbotMessageHtml('operational_reports.source_reference',['reference'=>'svc_'.$op['id']]).achbotServiceReportDiscountFacts($quote),'keys'=>null,'mode'=>'HTML'];
+}
+
 function achbotServiceAutoRenewStageReportsLocked(mysqli $db,array $op,array $quote,int $owner,string $channel): void {
     if ($owner<=0) throw new RuntimeException('service_report_owner_missing');
     $stage='auto_renewal_report';$id=(int)$op['id'];
     $fingerprint=achbotServiceReportFingerprintLocked($db,$op,$quote,$stage);
-    $values=achbotServiceAutoRenewNoticeValues($db,$op,$quote);
-    $content=['text'=>achbotMessageHtml('renewal.automatic_renewal.success_report',
-        ['user_id'=>(string)$op['userid']]+$values)."\n".achbotMessageHtml('operational_reports.service_order',['order'=>$quote['request']['order_id']])."\n".achbotMessageHtml('operational_reports.source_reference',['reference'=>'svc_'.$id]).achbotServiceReportDiscountFacts($quote),'keys'=>null,'mode'=>'HTML'];
+    $content=achbotServiceAutoRenewReportContent($db,$op,$quote);
     achbotFollowupStageAdminReportLocked($db,null,$id,$stage,$fingerprint,$owner,$channel,$content);
 }
-
-function achbotServiceAutoRenewStageLowWalletLocked(mysqli $db,array $op,array $quote): void {
-    $stage='auto_renewal_low_wallet';
-    $fingerprint=achbotServiceReportFingerprintLocked($db,$op,$quote,$stage);
+function achbotServiceAutoRenewLowWalletContent(mysqli $db,array $op,array $quote): array {
     $values=achbotServiceAutoRenewNoticeValues($db,$op,$quote,true);
     $keys=json_encode(['inline_keyboard'=>[[
         ['text'=>achbotMessage('legacy_buttons.my_subscriptions'),'callback_data'=>'mySubscriptions'],
         ['text'=>achbotMessage('legacy_buttons.sharj'),'callback_data'=>'increaseMyWallet']
     ]]],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
-    $content=['text'=>achbotMessageHtml('renewal.automatic_renewal.low_wallet',$values),'keys'=>$keys,'mode'=>'HTML'];
+    return ['text'=>achbotMessageHtml('renewal.automatic_renewal.low_wallet',$values),'keys'=>$keys,'mode'=>'HTML'];
+}
+function achbotServiceAutoRenewStageLowWalletLocked(mysqli $db,array $op,array $quote): void {
+    $stage='auto_renewal_low_wallet';
+    $fingerprint=achbotServiceReportFingerprintLocked($db,$op,$quote,$stage);
+    $content=achbotServiceAutoRenewLowWalletContent($db,$op,$quote);
     achbotFollowupStoreLocked($db,null,(int)$op['id'],$stage,'service_customer','send',
         (string)(int)$op['userid'],null,$fingerprint,$content);
 }
@@ -230,10 +236,10 @@ function achbotServiceCompletionReportSourceLocked(mysqli $db,array $op,array $q
     $lines=[];$accounts=[];$delivered=$verifyDelivery;
     foreach ($rows as $i=>$d) {
         $ordinal=$i+1;
-        $body=achbotServiceDeliveryOriginalBody($op,$quote,$d,$ordinal);
+        $body=achbotServiceDeliveryHistoricalEvidenceLocked($db,$op,$quote,$d,$ordinal,$verifyDelivery);
         if ($buy) $accounts[]=['ordinal'=>$ordinal,'name'=>$body['binding']['remark'],
             'order_id'=>(int)$d['order_id']];
-        if ($verifyDelivery && !achbotServiceDeliveryAcknowledgedLocked($db,$d,$body))
+        if ($verifyDelivery && !$body['acknowledged'])
             $delivered=false;
         // Digests, never the confidential customer packet itself.
         $lines[]=[(int)$d['id'],$d['source_digest'],$d['payload_sha256']];
@@ -316,10 +322,8 @@ function achbotServiceResolutionEvidenceLocked(mysqli $db,array $op,array $quote
     $fingerprint=hash('sha256',achbotServiceJson($binding));
     return ['fingerprint'=>$fingerprint,'amount'=>$amount,'retained'=>$retained,'cancelled'=>$count,'discount_states'=>$states];
 }
-function achbotServiceStageResolutionReportsLocked(mysqli $db,array $op,array $quote,int $primary): void {
-    $e=achbotServiceResolutionEvidenceLocked($db,$op,$quote);
-    $funding=achbotServiceReportFundingLocked($db,$op,$quote);
-    $stage='service_resolution';$id=(int)$op['id'];
+function achbotServiceResolutionCustomerContent(array $op,array $e): array {
+    $id=(int)$op['id'];
     $values=['id'=>$id,'amount'=>number_format($e['amount']),'retained'=>$e['retained'],'cancelled'=>$e['cancelled']];
     $text=$op['resolution_kind']==='closed'?
         achbotMessageHtml('automatic_gateway_review.resolution_closed_notice',['id'=>$id]):
@@ -327,7 +331,13 @@ function achbotServiceStageResolutionReportsLocked(mysqli $db,array $op,array $q
             achbotMessageHtml('automatic_gateway_review.resolution_buy_notice',$values):
             achbotMessageHtml('automatic_gateway_review.resolution_refunded_notice',
                 ['id'=>$id,'amount'=>$values['amount']]));
-    $content=['text'=>$text,'keys'=>null,'mode'=>'HTML'];
+    return ['text'=>$text,'keys'=>null,'mode'=>'HTML'];
+}
+function achbotServiceStageResolutionReportsLocked(mysqli $db,array $op,array $quote,int $primary): void {
+    $e=achbotServiceResolutionEvidenceLocked($db,$op,$quote);
+    $funding=achbotServiceReportFundingLocked($db,$op,$quote);
+    $stage='service_resolution';$id=(int)$op['id'];
+    $content=achbotServiceResolutionCustomerContent($op,$e);
     achbotFollowupStoreLocked($db,null,$id,$stage,'service_customer','send',
         (string)$op['userid'],null,$e['fingerprint'],$content);
     $content['text'].="\n".achbotMessageHtml('automatic_gateway_review.resolution_admin_context',[
@@ -347,7 +357,7 @@ function achbotServiceStageResolutionReportsLocked(mysqli $db,array $op,array $q
         if (count($lines)!==$e['retained']) throw new RuntimeException('service_resolution_retained_lines_missing');
         $accounts=[];
         foreach ($lines as $i=>$d) {
-            $body=achbotServiceDeliveryOriginalBody($op,$quote,$d,$i+1);
+            $body=achbotServiceDeliveryHistoricalEvidenceLocked($db,$op,$quote,$d,$i+1,false);
             $accounts[]=['ordinal'=>$i+1,'name'=>$body['binding']['remark'],'order_id'=>(int)$d['order_id']];
         }
         $report=achbotBulkReportBuild($content['text'],['requested'=>$q['quantity'],'confirmed'=>$e['retained'],

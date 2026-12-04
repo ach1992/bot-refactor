@@ -73,6 +73,7 @@ NATIVE_TESTS = (
     ("api_staff_permissions", "test_post_v9_api_staff_digest.py"),
     ("browser_feedback", "test_post_v9_browser_feedback.py"),
     ("broadcast_history_cleanup", "test_broadcast_history_cleanup.py"),
+    ("storage_maintenance", "test_storage_maintenance.py"),
     ("broadcast_automation", "test_broadcast_automation.py"),
 )
 
@@ -144,6 +145,7 @@ SERVICE_REQUIRED_CASES = {
         'physical_change_retires_current_draft_not_historical_receipt',
         'current_draft_scoped_to_own_plan_journal',
         'plan_prewrite_outage_and_abandoned_preparation_recover_without_manual_hold',
+        'cancelled_plan_retention_preserves_original_identity_and_committed_evidence',
         'native_mutation_replay_history_has_no_lifetime_count_ceiling',
         'plan_lost_ack_recovers_with_current_rotated_credential',
         'plan_correction_prewrite_outage_does_not_consume_dispatch',
@@ -156,6 +158,9 @@ SERVICE_REQUIRED_CASES = {
         'historical_prepaid_claim_no_adoption_or_new_effect',
         'automatic_renewal_without_historical_table',
         'automatic_renewal_alias_single_charge_original_notice',
+        'terminal_automatic_renewal_and_low_wallet_report_retention',
+        'historical_automatic_report_duplicate_original_restore_and_blocked_source',
+        'paid_multipart_retention_requires_elapsed_retry_and_serial_history',
         'gateway_history_counts_only_actual_completed_automatic_renewal',
         'actual_auto_renewal_sales_once_despite_delivery_and_report_retries',
         'actual_external_sale_not_double_counted_as_wallet_or_delivery',
@@ -214,16 +219,21 @@ SERVICE_REQUIRED_CASES = {
         'discount_terminal_report_before_first_send',
         'discount_report_funded_completion_delivery_same_message_retry',
         'discount_bulk_terminal_report',
+        'terminal_customer_delivery_retention_preserves_conversion_reports_and_unknown_history',
         'discount_full_refund_restores_and_revises_report',
         'discount_zero_price_full_no_effect_restoration',
         'discount_partial_refund_keeps_consumption',
+        'terminal_partial_buy_delivery_retention_preserves_original_refund',
+        'terminal_service_edit_delivery_retention_preserves_original_audit',
         'discount_uncertain_then_404_keeps_consumption',
         'logical_report_final_before_first_send',
         'logical_report_exact_edit_recovers_and_keeps_same_identity',
+        'logical_report_compact_predecessors_and_original_ack',
         'logical_report_deleted_message_replaced_once',
         'logical_report_unknown_send_isolated_from_service_and_peer',
         'logical_report_rate_limit_survives_multiple_revisions',
         'logical_report_transport_lease_independent_of_native',
+        'historical_revision_original_predecessor_and_ack_binding',
     ),
 }
 
@@ -302,6 +312,15 @@ REQUIRED_CURRENT_CASES = {
         "same_actor_decline_retires_editor_independent_cleanup","decline_replay_no_second_notice_or_cleanup",
         "approval_cleanup_failure_does_not_block_result","stale_decline_retires_editor_without_false_rejection",
         "decline_preserves_unrelated_editor","stale_approval_preserves_newer_editor",
+        "agency_original_generation_survives_duplicate_compaction","agency_decision_uses_compacted_original_generation",
+    ),
+    "operational_report_outbox": (
+        "independent_original_operational_duplicate_oracle",
+        "operational_exact_duplicate_disposition_and_bytes",
+        "operational_original_events_ack_and_replay_preserved",
+        "operational_repeat_no_eligible_duplicate",
+        "operational_tampered_duplicate_proof_fails_closed",
+        "operational_restored_original_proof_is_terminal",
     ),
     "current_support": (
         "atomic_ticket_body_and_outbox_rollback",
@@ -360,6 +379,10 @@ REQUIRED_CURRENT_CASES = {
         "gift_verify_unavailable_recovers_original_proof",
         "bank_review_horizon_remains_manual_not_unavailable",
         "actual_bank_outage_staff_distinction_shared_customer_view",
+        "paid_receipt_terminal_projection_compaction_keeps_original_money_and_ack",
+        "pinned_previous_source_roster_and_mixed_terminal_report_sources",
+        "late_invalidated_operator_report_preserves_original_disposition",
+        "issued_expired_storage_cutoff_preserves_late_money_once",
         "actual_gift_outage_staff_distinction_shared_customer_view",
         "receipt_outbox_atomic_rollback",
         "receipt_concurrent_original_winner",
@@ -389,6 +412,10 @@ REQUIRED_CURRENT_CASES = {
         "typed_gift_lost_receipt_ack_recovery",
     ),
     "wallet_first_hosted": (
+        "hosted_paid_credit_retention_original_receipt",
+        "hosted_bonus_retention_nextpay_preserves_original_receipt",
+        "hosted_bonus_retention_zarinpal_preserves_original_receipt",
+        "hosted_bonus_retention_nowpayments_preserves_original_receipt",
         "wallet_bonus_hosted_nextpay_verified_replay",
         "wallet_bonus_hosted_zarinpal_verified_replay",
         "wallet_bonus_hosted_nowpayments_verified_replay",
@@ -437,6 +464,14 @@ REQUIRED_CURRENT_CASES = {
 
 # These suites expose single-scenario evidence rather than strict/off pairs.
 REQUIRED_SCENARIOS = {
+    "broadcast_automation": (
+        "condition_episodes_consent_and_deep_cleanup_independence",
+        "permanent_end_archive_and_independent_current_dispatch_stop",
+        "terminal_automation_members_retention_preserves_occurrences_and_resume_fences",
+        "terminal_automation_multiple_blocked_members_counted_as_records",
+        "discarded_broadcast_draft_oracle_closure_horizon_replay_and_protected_history",
+        "terminal_schedule_after_condition_edit_utc_cutoff_and_full_preservation",
+    ),
     "current_channel_exemption": (
         "owner_operator_navigation","operator_add_remove_idempotent",
         "manager_revocation_before_write","support_customer_denied",
@@ -459,11 +494,14 @@ REQUIRED_SCENARIOS = {
             "transport_and_decode_failure_restore_submission")
     ),
     "current_wallet_promotions": (
+        "terminal promotion credit retention preserves exact report and receipt",
+        "original held and later recovered promotion notice is not compacted",
         "all registered manual methods preserve nominal reward and original replay",
         "pending and recovered reward status, one truthful credit notice before or after recovery",
         "rate limited reward notice refreshes, unknown original never replays, recovery is separate",
         "direct gift, no fictitious payment/service, replay allowance and outbox",
         "top-up preview, exact admission, original receipt, principal+bonus and replay",
+        "original abandoned topup promotion payload compaction and preserved identity",
         "separate paid and promotional reporting",
         "stale quote denial and admitted policy immutability",
         "expired invoice releases allowance, late verified principal only",
@@ -496,6 +534,7 @@ REQUIRED_SCENARIOS = {
         "promotion_preview_revision_race_and_trial_only_fallback",
         "promotion_original_audience_attribution_overlap_history_limits_and_actual_report",
         "abandoned_purchase_original_terminal_nonfunding_and_shared_membership",
+        "draft_retention_preserves_terminal_successor_statistics_projection_and_atomic_replay",
         "actual_inline_broadcast_prompt_generation_reuse_and_replacement_ack",
         "actual_preview_retires_only_exact_old_controls_after_verified_new_approval",
     ),
@@ -600,6 +639,24 @@ REQUIRED_SCENARIOS = {
         "independent_payment_fields_repeatable-read",
     ),
 
+    "storage_maintenance": (
+        "default_off_metadata_only_inventory_existing_roles",
+        "storage_bot_settings_navigation_policy_generation_and_request_controls",
+        "resumable_read_only_preview_pinned_horizon_actor_revision_and_contradictory_refs",
+        "atomic_checkpoint_rollback_busy_payment_parallel_workers_and_exact_reports",
+        "current_role_revocation_owner_cancel_and_history_keyset",
+        "automatic_explicit_opt_in_revision_disable_and_no_duplicate_schedule",
+        "same_database_lease_cross_database_independence",
+        "malformed_advertising_evidence_blocks_only_its_own_target",
+        "terminal_wallet_report_retention_keeps_original_ledger_ack_and_unknown",
+        "historical_retry_lineage_rejects_each_contradiction_before_compaction",
+        "historical_explicit_retry_after_accepts_elapsed_and_blocks_early_automatic_claim",
+        "unrecognized_native_preparation_format_preserves_original_fields",
+        "source_real_checkout_shape_and_ambiguous_originals_held",
+        "pinned_source_plan_phase_crash_resume_and_unknown_source_preserved",
+        "cancelled_plan_preparation_busy_atomic_crash_horizon_and_explicit_automatic",
+        "obsolete_import_preview_cache_atomic_delete_and_checkpoint_crash",
+    ),
     "broadcast_history_cleanup": (
         "smart_compaction_snapshot_exact_scope_and_restart_safe_preserved_management",
         "deep_compaction_preserves_report_and_unknown_exact_action_rejection",
@@ -609,9 +666,14 @@ REQUIRED_SCENARIOS = {
         "legacy_acknowledgement_kept_without_invented_denominator",
         "permission_revocation_stops_remaining_deletion_and_owner_reconfirms",
         "delete_and_progress_atomic_failure_recovery_no_financial_mutation",
+        "ad_retention_atomic_bounded_exact_cohort_with_attribution_and_existing_deep_cleanup",
+        "ad_retention_both_windows_unresolved_inconsistent_and_nonmeasurable_contracts",
+        "ad_retention_original_ack_identity_and_resumed_cohort_after_deep",
+        "ad_retention_partial_deep_finite_missing_ack_budget",
     ),
     "broadcast_delivery": (
         "broadcast_edit_stale_or_replayed_generation_never_queues",
+        "completed_edit_retention_keeps_cohort_counts_identity_and_management",
         "broadcast_edit_job_content_and_editor_commit_or_rollback_together",
         "broadcast_edit_current_role_and_real_caption_limit",
         "broadcast_edit_competing_staff_one_current_job",
@@ -686,6 +748,9 @@ REQUIRED_SCENARIOS = {
     ),
     "nonpaid_trial_bulk": (
         "commercial_positive_price_denied_at_nonpaid_reservation",
+        "actual_nonpaid_terminal_retention_preserves_original_trial_and_bulk_evidence",
+        "actual_nonpaid_terminal_retention_keeps_recovered_unknown",
+        "actual_nonpaid_retention_rejects_impossible_retry_delay_and_accepts_elapsed_retry",
         "trial_current_policy_and_entitlement_rechecked_before_reservation",
         "consumed_trial_entitlement_denied_at_reservation",
         "restricted_or_revoked_bulk_staff_denied_at_reservation",
@@ -941,7 +1006,8 @@ def validate_proof(name: str, raw: str) -> dict:
                 or len(reported) != proof.get("cases")):
             raise ValueError(f"{name}: incorrect section/mode or missing named evidence")
         if section == "bulk":
-            if reported != ["actual_large_buy_all_names_bounded_durable_owner_channel_reports"]:
+            if reported != ["actual_large_buy_all_names_bounded_durable_owner_channel_reports",
+                            "terminal_service_continuations_and_partial_refund_exact_original_deduplication"]:
                 raise ValueError(f"{name}: missing large report proof")
         else:
             if any(not any(case.startswith(mode+"_") for mode in modes) for case in reported):
@@ -954,6 +1020,14 @@ def validate_proof(name: str, raw: str) -> dict:
                 expected={mode+"_"+case for mode in modes for case in SERVICE_REQUIRED_CASES[section]}
                 if set(reported)!=expected or len(reported)!=len(expected):
                     raise ValueError(f"{name}: unexpected or duplicate matrix evidence")
+                routes=("standard","renew","day","volume") if section=="matrix" else ("custom","agent-single","agent-bulk")
+                metrics=proof.get("retention_metrics",[])
+                if not isinstance(metrics,list) or any(not isinstance(v,dict) for v in metrics):
+                    raise ValueError(f"{name}: missing actual abandoned checkout evidence")
+                actual={(v.get("mode"),v.get("route")) for v in metrics if v.get("kind")=="abandoned_checkout" and
+                    v.get("eligible_rows")==1 and v.get("repeat_eligible")==0 and type(v.get("saved_bytes")) is int and v["saved_bytes"]>0}
+                if actual!={(mode,route) for mode in modes for route in routes}:
+                    raise ValueError(f"{name}: incomplete original checkout compaction proof")
         return {"cases": len(reported), "case_names": reported}
     if name in ci_impact.DELETE_VARIANTS:
         section = ci_impact.DELETE_VARIANTS[name]
@@ -979,7 +1053,7 @@ def validate_proof(name: str, raw: str) -> dict:
         for case in REQUIRED_SCENARIOS[name]:
             if case not in reported:
                 raise ValueError(f"{name}: missing {case}")
-        if name in {"current_customer_routes","current_promotion_commerce","current_web_copy_parity"}:
+        if name in {"current_customer_routes","current_promotion_commerce","current_web_copy_parity","storage_maintenance"}:
             if len(reported) != proof.get("cases") or any(not isinstance(case,str) for case in reported):
                 raise ValueError(f"{name}: invalid named scenario evidence")
             return {"cases": len(reported), "case_names": reported}
@@ -996,6 +1070,12 @@ def validate_proof(name: str, raw: str) -> dict:
         raise ValueError(f"{name}: incomplete direct-access denial evidence")
     if name == "wallet_first_fresh_schema" and not {"promotion_populated_migration_dump_restore_exact","broadcast_fidelity_populated_qa_upgrade_preserves_original_evidence"} <= set(proof.get("checks", [])):
         raise ValueError("Missing populated migration restore proof")
+    if name == "native_import_alias_duplicate" and "pasarguard_legacy_cache_disposition_exact_preserves_aged_live_preview_and_source_replay" not in proof.get("checks", []):
+        raise ValueError("Missing source-real import cache retention proof")
+    if name == "wallet_first_fresh_schema" and "legacy_discard_bound_observed_not_backdated_original_rows_preserved" not in proof.get("checks", []):
+        raise ValueError("Missing legacy discard bound proof")
+    if name == "wallet_first_fresh_schema" and "lifecycle_stable_additive_migration_preserves_original_ad_evidence" not in proof.get("checks", []):
+        raise ValueError(f"{name}: missing lifecycle additive upgrade rehearsal")
     if name == "wallet_first_fresh_schema" and "promotion_additive_upgrade_preserves_original_broadcast_and_coupon_evidence" not in proof.get("checks", []):
         raise ValueError(f"{name}: missing promotion additive upgrade rehearsal")
     cases = proof.get("cases")

@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import subprocess
 import threading
+import time
 
 import database_fixture as owned
 import payment_evidence_fixture as evidence
@@ -189,6 +190,44 @@ try {
         'outcome'=>achbotCheckoutReceiptOutcome($db,$id),
         'review'=>fixtureReview($db,$spec),
         'attention_navigation'=>fixtureAttentionNavigation($db,$spec),
+        'retention'=>(static function() use ($db,$spec) {
+            require_once dirname(dirname($GLOBALS['argv'][1])).'/Storage/Maintenance.php';
+            $GLOBALS['review_sends']=[];
+            $start=achbotStorageBeginPreview($db,9001,9001,$spec['category']??'delivery');
+            if ($start['status']!=='previewing') throw new RuntimeException('fixture_retention_preview');
+            $token=$start['request']['token'];
+            // Test-only representation of a request admitted by an older
+            // source roster. The newer runtime must not expand this plan.
+            if ($spec['pinned_first_only']??false) {
+                $plan=json_decode($start['request']['source_plan'],true,32,JSON_THROW_ON_ERROR);
+                $q=achbotProviderStatement($db,'UPDATE storage_maintenance SET source_plan=? WHERE token=?',
+                    'ss',[json_encode([$plan[0]],JSON_THROW_ON_ERROR),$token]);
+                $q->close();
+            }
+            $drain=static function() use ($db,$token) {
+                for ($i=0;$i<1000;$i++) {
+                    $r=achbotStorageSlice($db,9001,100);
+                    if (in_array($r['status'],['ready','done'],true)) return achbotStorageRequest($db,$token);
+                    if ($r['status']!=='progress') throw new RuntimeException('fixture_retention_slice_'.$r['status']);
+                }
+                throw new RuntimeException('fixture_retention_incomplete');
+            };
+            $preview=$drain();
+            $q=achbotStorageControl($db,9001,9001,$token,(int)$preview['control_version'],'confirm');
+            if ($q['status']!=='queued') throw new RuntimeException('fixture_retention_confirm');
+            return ['preview'=>$preview,'done'=>$drain(),'sends'=>$GLOBALS['review_sends']];
+        })(),
+        'retention_wallet_fixture'=>(static function() use ($db,$spec) {
+            require_once dirname($GLOBALS['argv'][1]).'/WalletReports.php';
+            $db->begin_transaction();
+            try {
+                $e=achbotWalletApplyLocked($db,9002,'admin_adjustment',$spec['ref'],1,100,9001);
+                achbotWalletReportStageLocked($db,$e['id'],9001);
+                $r=achbotProviderRow($db,"SELECT id FROM payment_followup_intents WHERE wallet_entry_id=? AND recipient='9001'",'i',[$e['id']]);
+                $db->commit();
+            } catch (Throwable $error) {$db->rollback();throw $error;}
+            return (int)$r['id'];
+        })(),
         'report'=>(static function() use ($db,$spec) {
             require_once dirname($GLOBALS['argv'][1]).'/FollowupOutbox.php';
             $GLOBALS['review_sends']=[];
@@ -1277,6 +1316,122 @@ DELIMITER ;
                 r=result(mode,'status_click',pid,message_id=view[0])
                 assert not r['sends'],r
                 case('actual_bank_outage_staff_distinction_shared_customer_view')
+                # Age only this real, settled receipt and its completed report
+                # projections. The admitted receipt packet, original pay,
+                # attempt and money journal must stay byte-for-byte intact.
+                targets=dict((role,int(fid)) for role,fid in
+                    (line.split('\t') for line in sql(f"SELECT role,id FROM payment_followup_intents WHERE pay_row_id={pid} AND stage='wallet_credit'").splitlines()))
+                edit=targets['receipt_primary']
+                admin_report=targets['service_admin']
+                channel=targets['service_channel']
+                assert result(mode,'report',pid,report=edit)['status']=='acknowledged'
+                assert result(mode,'report',pid,report=admin_report)['status']=='acknowledged'
+                # This actual send has no proven ACK, and may not be compacted.
+                assert result(mode,'report',pid,report=channel,fail_send=True)['status']=='unknown'
+                sql(f"UPDATE payment_followup_intents SET created_at=created_at-INTERVAL 100 DAY,updated_at=updated_at-INTERVAL 100 DAY,dispatched_at=dispatched_at-INTERVAL 100 DAY,acknowledged_at=acknowledged_at-INTERVAL 100 DAY WHERE pay_row_id={pid}; UPDATE payment_followup_attempts a JOIN payment_followup_intents i ON i.id=a.intent_id SET a.started_at=a.started_at-INTERVAL 100 DAY,a.finished_at=a.finished_at-INTERVAL 100 DAY WHERE i.pay_row_id={pid}")
+                # A forged original report digest must be preserved as a
+                # blocked target, without preventing other valid compaction.
+                def packets():
+                    return {int(fid): (stage,state,body,digest) for fid,stage,state,body,digest in
+                        (line.split('\t') for line in sql(f"SELECT id,stage,state,sealed_payload,payload_sha256 FROM payment_followup_intents WHERE pay_row_id={pid} ORDER BY id").splitlines())}
+                original=packets()
+                sql(f"UPDATE payment_followup_intents SET payload_sha256=REPEAT('f',64),updated_at=updated_at WHERE id={admin_report}")
+                before=packets()
+                def wallet_projection(ref):
+                    fid=result(mode,'retention_wallet_fixture',ref=mode+'-'+ref)
+                    rr=result(mode,'report',pid,report=fid)
+                    assert rr['status']=='acknowledged' and len(rr['sends'])==1,rr
+                    sql(f"UPDATE payment_followup_intents SET created_at=created_at-INTERVAL 100 DAY,updated_at=updated_at-INTERVAL 100 DAY,dispatched_at=dispatched_at-INTERVAL 100 DAY,acknowledged_at=acknowledged_at-INTERVAL 100 DAY WHERE id={fid}; UPDATE payment_followup_attempts SET started_at=started_at-INTERVAL 100 DAY,finished_at=finished_at-INTERVAL 100 DAY WHERE intent_id={fid}")
+                    return fid
+                earlier=wallet_projection('old-plan-report')
+                money=sql('CHECKSUM TABLE pays,payment_attempts,payment_transactions,wallet_entries,payment_followup_attempts')
+                # A previous-roster request cannot silently acquire the new
+                # paid-credit source, even though eligible old IDs exist.
+                r=result(mode,'retention',pid,pinned_first_only=True)
+                assert int(r['preview']['preview_eligible'])==1 and int(r['done']['processed_count'])==1 and not r['sends'],r
+                assert [p['source'] for p in json.loads(r['done']['source_plan'])]==['terminal-reports-v1']
+                assert packets()==before and sql(f"SELECT LEFT(sealed_payload,7) FROM payment_followup_intents WHERE id={earlier}")=='achfr1:'
+                assert sql('CHECKSUM TABLE pays,payment_attempts,payment_transactions,wallet_entries,payment_followup_attempts')==money
+                # A new request covers both real source families, with a
+                # fresh cursor for the second even if its IDs are smaller.
+                mixed=wallet_projection('mixed-plan-report')
+                mixed_bytes=int(sql(f"SELECT OCTET_LENGTH(sealed_payload) FROM payment_followup_intents WHERE id={mixed}"))-71
+                money=sql('CHECKSUM TABLE pays,payment_attempts,payment_transactions,wallet_entries,payment_followup_attempts')
+                r=result(mode,'retention',pid)
+                assert not r['sends'] and r['preview']['state']=='ready' and r['done']['state']=='done',r
+                assert int(r['preview']['preview_eligible'])==3 and int(r['preview']['preview_blocked'])==1,r
+                assert int(r['done']['processed_count'])==3 and int(r['done']['blocked_targets'])==1,r
+                assert int(r['preview']['source_index'])==0 and int(r['done']['source_index'])==9
+                assert [p['source'] for p in json.loads(r['done']['source_plan'])]==['terminal-reports-v1','paid-credit-v1','service-delivery-v1','nonpaid-delivery-v1','completed-message-edit-v1','ended-automation-members-v1','discarded-broadcast-draft-v1','terminal-schedule-members-v1','operational-duplicate-v1','service-report-extras-v1']
+                assert result(mode,'report',pid,report=mixed)=={'status':'acknowledged','sends':[]}
+                assert sql(f"SELECT LEFT(sealed_payload,7) FROM payment_followup_intents WHERE id={mixed}")=='achfr1:'
+                case('pinned_previous_source_roster_and_mixed_terminal_report_sources')
+                after=packets()
+                assert set(after)==set(before)
+                for fid,fields in before.items():
+                    if fid in (iid,edit):
+                        assert after[fid][:2]==fields[:2] and after[fid][3]==fields[3]
+                        assert after[fid][2].startswith('achfr1:') and len(after[fid][2])==71
+                        rr=result(mode,'report',pid,report=fid)
+                        assert rr['status']=='acknowledged' and not rr['sends'],rr
+                    else: assert after[fid]==fields,(fid,fields,after[fid])
+                assert int(r['done']['payload_bytes'])==mixed_bytes+sum(len(before[f][2])-71 for f in (iid,edit)),r
+                assert sql('CHECKSUM TABLE pays,payment_attempts,payment_transactions,wallet_entries,payment_followup_attempts')==money
+                assert result(mode,'approve',pid)['credit']['replayed'] and balance()==b+94731
+                assert not result(mode,'status_click',pid,message_id=view[0])['sends']
+                # Restore the synthetic digest fault and verify the next
+                # preview only selects the previously blocked original.
+                sql(f"UPDATE payment_followup_intents SET payload_sha256='{original[admin_report][3]}',updated_at=updated_at WHERE id={admin_report}")
+                r=result(mode,'retention',pid)
+                assert int(r['preview']['preview_eligible'])==1 and int(r['done']['processed_count'])==1 and not r['sends'],r
+                assert result(mode,'report',pid,report=admin_report)['sends']==[]
+                # The original ACK is part of the retained proof.
+                ack=int(sql(f"SELECT ack_message_id FROM payment_followup_attempts WHERE intent_id={iid}"))
+                sql(f"UPDATE payment_followup_attempts SET ack_message_id={ack+1} WHERE intent_id={iid}")
+                rr=result(mode,'report',pid,report=iid)
+                assert rr['status']=='unavailable' and not rr['sends'],rr
+                sql(f"UPDATE payment_followup_attempts SET ack_message_id={ack} WHERE intent_id={iid}")
+                rr=result(mode,'report',pid,report=iid)
+                assert rr['status']=='acknowledged' and not rr['sends'],rr
+                r=result(mode,'retention',pid)
+                assert int(r['preview']['preview_eligible'])==0 and int(r['done']['processed_count'])==0 and not r['sends'],r
+                case('paid_receipt_terminal_projection_compaction_keeps_original_money_and_ack')
+                # A late payment for an invalidated service can retain a
+                # finer original disposition in its operator report than
+                # wallet_funding_result. Keep this original sealed report.
+                late=int(sql(f"SELECT id FROM pays WHERE hash_id='{mode}-invoice-expiry'"))
+                late_report=int(sql(f"SELECT id FROM payment_followup_intents WHERE pay_row_id={late} AND stage='wallet_credit' AND role='service_admin'"))
+                assert sql(f"SELECT wallet_funding_result FROM payment_attempts WHERE pay_row_id={late}")=='request_invalidated'
+                assert result(mode,'report',late,report=late_report)['status']=='acknowledged'
+                sql(f"UPDATE payment_followup_intents SET created_at=created_at-INTERVAL 100 DAY,updated_at=updated_at-INTERVAL 100 DAY,dispatched_at=dispatched_at-INTERVAL 100 DAY,acknowledged_at=acknowledged_at-INTERVAL 100 DAY WHERE id={late_report}; UPDATE payment_followup_attempts SET started_at=started_at-INTERVAL 100 DAY,finished_at=finished_at-INTERVAL 100 DAY WHERE intent_id={late_report}")
+                sealed=sql(f"SELECT sealed_payload FROM payment_followup_intents WHERE id={late_report}")
+                r=result(mode,'retention',late)
+                assert int(r['preview']['preview_eligible'])==0 and int(r['done']['processed_count'])==0 and not r['sends'],r
+                assert sql(f"SELECT sealed_payload FROM payment_followup_intents WHERE id={late_report}")==sealed
+                case('late_invalidated_operator_report_preserves_original_disposition')
+                # An issued invoice already older than the seven-day storage
+                # cutoff still accepts authenticated late money exactly once.
+                # The synthetic SQL clock only creates historical fixture data.
+                old=int(time.time())-10*86400
+                aged=seed(mode+'-retention-late',price=94612)
+                sql(f"UPDATE pays SET request_date={old} WHERE id={aged}")
+                r=result(mode,'issue',aged,method='bank_transfer',issued_time=old)
+                assert r['status']=='closed',r
+                deadline=int(sql(f"SELECT invoice_expires_at FROM payment_attempts WHERE pay_row_id={aged}"))
+                assert result(mode,'expire',aged,clock=deadline) is True
+                sql(f"UPDATE pays SET updated_at=FROM_UNIXTIME({old+86400}) WHERE id={aged}; UPDATE payment_attempts SET updated_at=FROM_UNIXTIME({old+86400}) WHERE pay_row_id={aged}")
+                money=sql('CHECKSUM TABLE pays,payment_attempts,payment_transactions,wallet_entries')
+                r=result(mode,'retention',aged,category='abandoned_checkout')
+                assert int(r['preview']['preview_eligible'])==0 and int(r['done']['processed_count'])==0 and not r['sends'],r
+                assert sql('CHECKSUM TABLE pays,payment_attempts,payment_transactions,wallet_entries')==money
+                submit(mode,aged,'bank_transfer','fixture-original-aged-receipt')
+                b=balance()
+                assert result(mode,'approve',aged)['funding']=='wallet_only' and balance()==b+94612
+                assert result(mode,'approve',aged)['credit']['replayed'] and balance()==b+94612
+                assert sql(f"SELECT COUNT(*) FROM wallet_entries WHERE source_kind='payment_credit' AND source_ref='{aged}'")=='1'
+                case('issued_expired_storage_cutoff_preserves_late_money_once')
+
+
 
             assert sum(server.consumes.values())==10 and server.gift_consumes==2
         finally:server.shutdown();server.server_close();thread.join(timeout=5)

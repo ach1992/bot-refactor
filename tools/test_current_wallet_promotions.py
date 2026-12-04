@@ -68,9 +68,31 @@ def exercise():
             return body(run('payment_status',actor=uid,callback='ps_'+h,message_id=current_message(pid)))
         def customer_credit(pid):
             return int(sql(f"SELECT id FROM payment_followup_intents WHERE pay_row_id={pid} AND stage='wallet_credit' AND role='customer' AND kind='send'"))
+        def age_notice(iid):
+            sql(f"UPDATE payment_followup_intents SET created_at=created_at-INTERVAL 100 DAY,updated_at=updated_at-INTERVAL 100 DAY,dispatched_at=dispatched_at-INTERVAL 100 DAY,acknowledged_at=acknowledged_at-INTERVAL 100 DAY WHERE id={iid}; UPDATE payment_followup_attempts SET started_at=started_at-INTERVAL 100 DAY,finished_at=finished_at-INTERVAL 100 DAY WHERE intent_id={iid}")
+        def retain():
+            r=run('retention_fixture',actor=9001)['events']
+            assert len(r)==1 and r[0][0]=='retention',r
+            return r[0][1:]
         def recovery_notices(pid):
             return int(sql(f"SELECT COUNT(*) FROM payment_followup_intents f JOIN discount_redemptions r ON r.wallet_entry_id=f.wallet_entry_id WHERE r.wallet_pay_id={pid} AND f.role='customer'"))
+        abandoned,_,_=draft()
+        identity="id,hash_id,user_id,type,price,request_date,draft_expires_at"
+        original=sql(f"SELECT {identity} FROM pays WHERE id={abandoned}")
+        payload="COALESCE(OCTET_LENGTH(description),0)+COALESCE(OCTET_LENGTH(provider_snapshot),0)+COALESCE(OCTET_LENGTH(addon_scope_snapshot),0)+COALESCE(OCTET_LENGTH(checkout_draft_context),0)"
+        original_bytes=int(sql(f"SELECT {payload} FROM pays WHERE id={abandoned}"))
+        facts=run('historical_checkout_retention',pay=abandoned)['events']
+        assert len(facts)==1 and facts[0][0]=='historical_checkout_retention',facts
+        _,preview,actual,repeat=facts[0]
+        after_bytes=int(sql(f"SELECT {payload} FROM pays WHERE id={abandoned}"))
+        assert preview['eligible'] and actual['compacted'] and not repeat['eligible'],facts
+        assert original_bytes-after_bytes==preview['payload_bytes']==actual['payload_bytes']>0
+        assert sql(f"SELECT {identity} FROM pays WHERE id={abandoned}")==original
+        assert sql(f"SELECT state FROM pays WHERE id={abandoned}")=='expired'
+        assert sql(f"SELECT COUNT(*) FROM payment_attempts WHERE pay_row_id={abandoned}")=='0'
+        cases.append('original abandoned topup promotion payload compaction and preserved identity')
         pid,h,r=draft()
+        assert run('historical_checkout',pay=pid)['events']==[['historical_checkout',True]]
         assert '120,000' in str(r),r
         assert sql(f"SELECT COUNT(*) FROM discount_redemptions WHERE discount_id={t}")=='0'
         r=run('manual_checkout',callback='pm_b_'+h,message_id=current_message(pid))
@@ -102,6 +124,18 @@ def exercise():
         rep=report(t)
         assert (rep['bonus'],rep['principal'],rep['paid_count'],rep['unknown'])==(20000,100000,1,0),rep
         cases.append('separate paid and promotional reporting')
+        iid=customer_credit(pid);age_notice(iid)
+        before=sql("CHECKSUM TABLE pays,payment_attempts,payment_transactions,wallet_entries,discount_redemptions,payment_followup_attempts,payment_message_refs")
+        before_report=report(t)
+        original_status=run('retention_status_fixture',pay=pid)['events']
+        p,d=retain()
+        assert p['preview_eligible']==d['processed_count']==1 and sql(f"SELECT LEFT(sealed_payload,7) FROM payment_followup_intents WHERE id={iid}")=='achfr1:',d
+        assert sql("CHECKSUM TABLE pays,payment_attempts,payment_transactions,wallet_entries,discount_redemptions,payment_followup_attempts,payment_message_refs")==before
+        assert report(t)==before_report,(before_report,report(t))
+        assert run('retention_status_fixture',pay=pid)['events']==original_status
+        assert run('dispatch_fixture',intent=iid)['events']==[['dispatch','acknowledged']]
+        cases.append('terminal promotion credit retention preserves exact report and receipt')
+
         # Stale terms require a new quote, not an invoice for a different bonus.
         pid,h,_=draft()
         sql(f"UPDATE discounts SET amount=30 WHERE id={t}")
@@ -169,6 +203,10 @@ def exercise():
         run('settle_fixture',actor=2004,pay=pid)
         notice=body(run('dispatch_fixture',actor=2004,intent=customer_credit(pid)))
         assert '30,000' in notice and '130,000' not in notice,notice
+        pending_id=customer_credit(pid);age_notice(pending_id)
+        pending_body=sql(f"SELECT sealed_payload FROM payment_followup_intents WHERE id={pending_id}")
+        p,d=retain()
+        assert p['preview_eligible']==d['processed_count']==0 and sql(f"SELECT sealed_payload FROM payment_followup_intents WHERE id={pending_id}")==pending_body,d
         run('wallet_transfer',actor=2004,callback='transferMyWallet')
         run('wallet_transfer',actor=2004,text='2002')
         run('wallet_transfer',actor=2004,text='50000')
@@ -179,6 +217,12 @@ def exercise():
         notice=body(run('dispatch_fixture',actor=2004,intent=intent))
         assert '30,000' in notice and '2,147,453,647' in notice,notice
         cases.append('pending and recovered reward status, one truthful credit notice before or after recovery')
+        before_report=report(t2)
+        p,d=retain()
+        assert p['preview_eligible']==d['processed_count']==0 and sql(f"SELECT sealed_payload FROM payment_followup_intents WHERE id={pending_id}")==pending_body,d
+        assert report(t2)==before_report
+        cases.append('original held and later recovered promotion notice is not compacted')
+
         # A proven 429 may retry the original notice, now with recovered
         # facts. An ambiguous send must never be automatically replayed.
         for uid,result,expected in [

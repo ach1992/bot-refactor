@@ -140,6 +140,44 @@ echo json_encode(['mode'=>$mode,'preview_ms'=>$preview,'confirm_ms'=>$confirm,'p
     'all_reports_preserved'=>true],JSON_THROW_ON_ERROR);
 """
 
+AD_RETENTION_DRIVER = r'''<?php
+declare(strict_types=1);
+$root=$argv[1];$db=new mysqli('localhost','root','',$argv[3],0,$argv[2]);
+$db->set_charset('utf8mb4');
+require_once $root.'/src/Broadcast/Retention.php';
+require_once $root.'/src/Broadcast/AdvertisingReports.php';
+$cutoff=(int)$argv[4];
+$rows=achbotBroadcastQuery($db,'SELECT id FROM send_list WHERE state IN (2,3) ORDER BY id');
+$reports=[];$before=[];$after=[];$times=[];$removed=0;$scanned=0;$started=hrtime(true);
+foreach ($rows as $row) {
+    $id=(int)$row['id'];$t=hrtime(true);$reports[$id]=achbotAdReport($db,$id);
+    $before[]=(hrtime(true)-$t)/1e6;
+}
+$rows->free();
+if (($argv[5]??'')==='reports') {echo json_encode($reports,JSON_THROW_ON_ERROR);exit;}
+foreach ($reports as $id=>$original) {
+    $cursor=0;
+    do {
+        $t=hrtime(true);
+        if (!$db->begin_transaction()) throw new RuntimeException('benchmark_ad_begin');
+        try {
+            $r=achbotAdRetentionSliceLocked($db,$id,$cutoff,$cursor,1000);
+            if (!$db->commit()) throw new RuntimeException('benchmark_ad_commit');
+        } catch (Throwable $e) {$db->rollback();throw $e;}
+        $times[]=(hrtime(true)-$t)/1e6;
+        $removed+=$r['removed'];$scanned+=$r['scanned'];
+        if (!$r['done'] && $r['cursor']<=$cursor) throw new RuntimeException('benchmark_ad_no_progress');
+        $cursor=$r['cursor'];
+    } while (!$r['done']);
+    $t=hrtime(true);
+    if (achbotAdReport($db,$id)!==$original) throw new RuntimeException('benchmark_ad_report_changed');
+    $after[]=(hrtime(true)-$t)/1e6;
+}
+echo json_encode(['removed'=>$removed,'scanned'=>$scanned,'transaction_ms'=>$times,
+    'report_before_ms'=>$before,'report_after_ms'=>$after,'seconds'=>(hrtime(true)-$started)/1e9,
+    'reports'=>$reports,'all_reports_preserved'=>true],JSON_THROW_ON_ERROR);
+'''
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--run-disposable',action='store_true',required=True)
@@ -147,10 +185,12 @@ def main():
     p.add_argument('--jobs',type=int,default=10)
     p.add_argument('--tracked-automation',action='store_true',help='measure real conditional admission and retained synthetic ACK/touch evidence')
     p.add_argument('--cleanup',action='store_true',help='also measure both explicit cleanup modes and verify restored final state')
+    p.add_argument('--ad-retention',action='store_true',help='benchmark expired unconverted advertising compaction and separate physical rebuild')
     p.add_argument('--report',type=Path)
     args=p.parse_args()
     # Workload knobs are benchmark resource controls, not product limits.
     if args.users<400 or args.jobs<1: p.error('use at least 400 users and one historical job')
+    if args.ad_retention and not args.tracked_automation: p.error('--ad-retention requires --tracked-automation')
     with fixture.owned_database() as (w,env):
         sql=lambda q,db=DB: fixture.sql_command(w,env,q,db).strip()
         client=['mariadb','--no-defaults','--protocol=SOCKET','--socket='+str(w/'mysql.sock'),'-uroot','--batch']
@@ -173,11 +213,12 @@ def main():
             for table in tables:
                 sql('ANALYZE TABLE '+table)
                 count=int(sql('SELECT COUNT(*) FROM '+table))
-                data,index=map(int,sql("SELECT DATA_LENGTH,INDEX_LENGTH FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='"+table+"'").split('\t'))
+                data,index,free=map(int,sql("SELECT DATA_LENGTH,INDEX_LENGTH,DATA_FREE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='"+table+"'").split('\t'))
                 rows[table]={'rows':count,'data_bytes':data,'index_bytes':index,
-                    'physical_ibd_bytes':(w/'data'/DB/(table+'.ibd')).stat().st_size}
+                    'physical_ibd_bytes':(w/'data'/DB/(table+'.ibd')).stat().st_size,
+                    'allocated_ibd_bytes':(w/'data'/DB/(table+'.ibd')).stat().st_blocks*512,'data_free_bytes':free}
             return rows
-        def backup(rows,verify=False):
+        def backup(rows,verify=False,verify_reports=None):
             dump=w/'backup.sql'
             with dump.open('wb') as out:
                 _,dump_s=measure(lambda:command(['mariadb-dump','--no-defaults','--protocol=SOCKET','--socket='+str(w/'mysql.sock'),'-uroot','--single-transaction',DB],stdout=out))
@@ -203,13 +244,16 @@ def main():
                 for table in tables:
                     assert int(sql('SELECT COUNT(*) FROM '+table,restored))==rows[table]['rows'],table
                     assert sql('CHECKSUM TABLE '+table).split('\t')[-1]==sql('CHECKSUM TABLE '+table,restored).split('\t')[-1],table
+                if verify_reports is not None:
+                    assert ad_reports(restored)==verify_reports
+                    info['reports_verified']=True
                 info.update(restore_seconds=restore_s,checksums_verified=True)
                 sql('DROP DATABASE '+restored,None)
             return info
         rows=snapshot()
         expected=(args.users+3)*(args.jobs+1)
         assert rows['broadcast_recipients']['rows']==expected
-        initial_backup=backup(rows,verify=not args.cleanup)
+        initial_backup=backup(rows,verify=not args.cleanup and not args.ad_retention)
         def metric(values):
             v=sorted(values)
             return {'min':round(v[0],3),'median':round(statistics.median(v),3),'p95':round(v[(len(v)*95+99)//100-1],3),'max':round(v[-1],3)}
@@ -253,6 +297,36 @@ def main():
             out['protected_unknown_rows']=unknown_before
             out['active_unchanged']=True
             out['automation_and_attribution_evidence_unchanged']=True
+        if args.ad_retention:
+            ad_driver=w/'ad_retention.php';ad_driver.write_text(AD_RETENTION_DRIVER)
+            # Synthetic future cutoff only in this owned fixture. Production
+            # callers derive their cutoff from actual clock and retention.
+            cutoff=int(time.time())+2*604800+30*86400
+            def ad_reports(db):
+                p=command(['php',str(ad_driver),str(ROOT),str(w/'mysql.sock'),db,str(cutoff),'reports'],capture_output=True,text=True)
+                return json.loads(p.stdout)
+            before=before_rows if args.cleanup else rows
+            active_id=report['active_id']
+            protected=['broadcast_ad_attributions','broadcast_automations','broadcast_automation_members','broadcast_recipients','bc_messages']
+            protected_hash={t:sql('CHECKSUM TABLE '+t).split('	')[-1] for t in protected}
+            active_count=int(sql(f'SELECT COUNT(*) FROM broadcast_ad_entries WHERE broadcast_id={active_id}'))
+            p=command(['php',str(ad_driver),str(ROOT),str(w/'mysql.sock'),DB,str(cutoff)],capture_output=True,text=True)
+            r=json.loads(p.stdout);reports=r.pop('reports');after=snapshot()
+            assert r['removed']==before['broadcast_ad_entries']['rows']-active_count
+            assert after['broadcast_ad_entries']['rows']==active_count
+            assert all(sql('CHECKSUM TABLE '+t).split('	')[-1]==v for t,v in protected_hash.items())
+            for k in ('transaction_ms','report_before_ms','report_after_ms'):r[k]=metric(r[k])
+            r['tables_before']=before;r['tables_after_logical']=after
+            r['backup_after_logical']=backup(after,verify=True,verify_reports=reports)
+            # Explicit physical rebuild on the disposable table only.
+            # It is not part of the logical worker or an activation command.
+            _,elapsed=measure(lambda:sql('OPTIMIZE TABLE broadcast_ad_entries'))
+            rebuilt=snapshot()
+            assert ad_reports(DB)==reports
+            assert rebuilt['broadcast_ad_entries']['rows']==active_count
+            r['physical_rebuild_seconds']=elapsed;r['tables_after_rebuild']=rebuilt
+            r['protected_tables_unchanged']=True;r['active_unchanged']=True
+            out['ad_retention']=r
         text=json.dumps(out,ensure_ascii=False,indent=2)
         if args.report:args.report.write_text(text+'\n')
         print(text)

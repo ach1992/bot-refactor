@@ -24,7 +24,28 @@ import php_fixture as bodies
 
 ROOT = Path(__file__).resolve().parents[1]
 DB = owned.NAMES[1]
-DRIVER = imports.PHP
+DRIVER = imports.PHP.replace(" } else throw new RuntimeException('fixture_op_missing');", r"""
+ } elseif($op==='storage_preview' || $op==='storage_execute'){
+  require_once $root.'/src/Storage/Maintenance.php';
+  if ($op==='storage_preview') {
+   $r=achbotStorageBeginPreview($connection,9001,9001,'service');
+   if ($r['status']!=='previewing') throw new RuntimeException('fixture_storage_begin');
+  } else {
+   $r=achbotStorageControl($connection,9001,9001,$spec['token'],$spec['version'],'confirm');
+   if ($r['status']!=='queued') throw new RuntimeException('fixture_storage_confirm');
+  }
+  $token=$r['request']['token'];$expect=$op==='storage_preview'?'ready':'done';
+  for ($i=0;$i<200;$i++) {
+   $out=achbotStorageRequest($connection,$token);
+   if ($out['state']===$expect) break;
+   $z=achbotStorageSlice($connection,9001,2);
+   if (!in_array($z['status'],['progress','ready','done'],true))
+    throw new RuntimeException('fixture_storage_slice:'.$z['status']);
+  }
+  if ($out['state']!==$expect) throw new RuntimeException('fixture_storage_incomplete');
+ } else throw new RuntimeException('fixture_op_missing');
+""")
+assert DRIVER!=imports.PHP
 
 
 def run() -> list[str]:
@@ -165,7 +186,76 @@ def run() -> list[str]:
             assert snapshot()==before and current_native()==native_before and vendor.trace==trace_before
             checks.append(provider+'_manual_nullable_recipient_step_preserves_transition')
 
-            result,log,_=import_for(1001)
+            # The real route owns the credential cache and current preview.
+            # Build expected disposition independently, before invoking any
+            # cleanup predicate. Historical duplicate, stale, orphan,
+            # protected active, malformed and recent cache histories.
+            preview(1001)
+            active=int(db("SELECT id FROM add_link WHERE added_by=1001"))
+            db(f"UPDATE add_link SET created_at=NOW()-INTERVAL 120 DAY WHERE id={active}")
+            def cache(actor,remark,token,age):
+                db("INSERT INTO add_link(added_by,remark,token,created_at) VALUES ("+
+                   str(actor)+","+storage.text(remark)+","+storage.text(token)+
+                   ",NOW()-INTERVAL "+str(age)+" DAY)")
+                return int(db("SELECT MAX(id) FROM add_link"))
+            active_token=bearer.rsplit('/',1)[-1]
+            duplicate=cache(1001,remark,active_token,120)
+            stale=cache(1001,remark,'fixture-stale-token',120)
+            orphan=cache(999999,'old-orphan','fixture-orphan',120)
+            recent=cache(1004,'new-cache','fixture-recent',1)
+            db("UPDATE users SET temp="+storage.text('{"import_url":')+" WHERE userid=1003")
+            malformed=cache(1003,remark,'fixture-ambiguous',120)
+            def cache_row(i):
+                return db(f"SELECT id,added_by,SHA2(remark,256),SHA2(token,256),created_at FROM add_link WHERE id={i}")
+            eligible=[duplicate,stale,orphan]
+            protected=[active,recent,malformed]
+            saved={i:cache_row(i) for i in [*eligible,*protected]}
+            count_bytes=sum(int(db(f"SELECT OCTET_LENGTH(remark)+OCTET_LENGTH(token) FROM add_link WHERE id={i}")) for i in eligible)
+            tables=[t for t in db('SHOW TABLES').splitlines() if t not in ('add_link','storage_maintenance')]
+            protected_tables=db('CHECKSUM TABLE '+','.join(tables))
+            original_native=current_native()
+            original_trace=list(vendor.trace)
+            ready,_=call('storage_preview',actor=9001)
+            r=ready['out']
+            assert int(r['preview_eligible'])==len(eligible) and int(r['preview_payload_bytes'])==count_bytes and int(r['preview_blocked'])==1,r
+            assert all(cache_row(i)==v for i,v in saved.items())
+            late=cache(1004,'later-cache','fixture-later',120)
+            later=cache_row(late)
+            done,_=call('storage_execute',actor=9001,token=r['token'],version=int(r['control_version']))
+            r=done['out']
+            assert int(r['processed_count'])==len(eligible) and int(r['payload_bytes'])==count_bytes,r
+            assert all(cache_row(i)=='' for i in eligible)
+            assert all(cache_row(i)==saved[i] for i in protected) and cache_row(late)==later
+            assert db('CHECKSUM TABLE '+','.join(tables))==protected_tables
+            assert current_native()==original_native and vendor.trace==original_trace
+            ready,_=call('storage_preview',actor=9001)
+            assert int(ready['out']['preview_eligible'])==1,ready
+            done,_=call('storage_execute',actor=9001,token=ready['out']['token'],version=int(ready['out']['control_version']))
+            assert int(done['out']['processed_count'])==1 and cache_row(late)==''
+            ready,_=call('storage_preview',actor=9001)
+            assert int(ready['out']['preview_eligible'])==0,ready
+            done,_=call('storage_execute',actor=9001,token=ready['out']['token'],version=int(ready['out']['control_version']))
+            assert int(done['out']['processed_count'])==0,done
+            # Complete the SAME aged valid preview, not a freshly minted
+            # replacement. Actual provider proof/owner/evidence and no
+            # Native mutation remain unchanged by cleanup.
+            result,log=call('manual',actor=1001,data='addToOrders2')
+            assert db("SELECT COUNT(*) FROM add_link WHERE added_by=1001")=='0'
+            assert db("SELECT temp IS NULL FROM users WHERE userid=1001")=='1'
+            assert db("SELECT COUNT(*) FROM orders_list WHERE userid=1001 AND remark='"+remark+"' AND status=1")=='1',(result,log)
+            assert db("SELECT COUNT(*) FROM service_effects WHERE source_kind='external_import'")=='1'
+            assert current_native()==original_native and len(writes())==0
+            # Explicit supersession removes old cache even before the
+            # legacy minimum age; it must not delete any attachment fact.
+            before=snapshot()
+            preview(1001)
+            cache_id=int(db("SELECT id FROM add_link WHERE added_by=1001"))
+            preview(1001)
+            assert db("SELECT COUNT(*) FROM add_link WHERE added_by=1001")=='1'
+            assert cache_row(cache_id)==''
+            assert snapshot()==before
+            db("UPDATE users SET temp=NULL WHERE userid=1003")
+            checks.append(provider+'_legacy_cache_disposition_exact_preserves_aged_live_preview_and_source_replay')
             assert db("SELECT COUNT(*) FROM orders_list WHERE userid=1001 AND remark='"+remark+"' AND status=1")=='1',(
                 provider,'first_import_failed',result,log)
             checks.append(provider+'_first_user_imports_original_native_once')

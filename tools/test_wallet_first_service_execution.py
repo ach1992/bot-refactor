@@ -333,6 +333,27 @@ try {
         require_once $argv[1].'/src/Finance/HostedReceipt.php';
         $r=achbotHostedReceiptIngestIpn($db,$x['raw'],$x['sig']);
     }
+    elseif ($x['op']==='historical_checkout') {
+        require_once $argv[1].'/src/Finance/CheckoutAdmission.php';
+        $p=achbotProviderRow($db,'SELECT * FROM pays WHERE id=?','i',[$x['pay']]);
+        $r=achbotCheckoutHistoricalContext($p);
+    }
+    elseif ($x['op']==='historical_checkout_retention') {
+        require_once $argv[1].'/src/Finance/DraftRetention.php';
+        $id=(int)$x['pay'];$p=achbotProviderRow($db,'SELECT * FROM pays WHERE id=?','i',[$id]);
+        if (!achbotPayUxExpireDraft($db,$id,(int)$p['draft_expires_at']+1)) throw new RuntimeException('fixture_checkout_expire');
+        $cutoff=time()+86400;
+        $preview=achbotDraftRetentionPreview($db,$id,$cutoff);
+        $lease=achbotOriginalDispatchLeaseBegin($db,$id);
+        if ($lease!=='owned') throw new RuntimeException('fixture_checkout_retention_lease');
+        try {
+            $db->begin_transaction();
+            $actual=achbotDraftRetentionCompactLocked($db,$id,$cutoff);
+            $db->commit();
+        } catch (Throwable $e) {$db->rollback();throw $e;}
+        finally {achbotOriginalDispatchLeaseEnd($db,$id,$lease);}
+        $r=['preview'=>$preview,'actual'=>$actual,'repeat'=>achbotDraftRetentionPreview($db,$id,$cutoff)];
+    }
     elseif ($x['op']==='matrix_projection') {
         require_once $argv[1].'/src/Finance/PaymentMessages.php';
         [$p,$a]=achbotPayUxProjectionSource($db,(int)$x['pay']);
@@ -522,6 +543,127 @@ try {
     elseif ($x['op']==='referral') $r=achbotServiceReferralComplete($db,$x['id'],9001);
     elseif ($x['op']==='maintain_referrals') $r=achbotServiceReferralMaintainPending($db,9001,$x['limit'],10.0);
     elseif ($x['op']==='followup') $r=achbotFollowupDispatchOne($db,$x['id'],(int)($x['actor']??0),$x['confirmation']??null);
+    elseif ($x['op']==='historical_auto_report_stage') {
+        require_once $argv[1].'/src/Finance/ServiceReports.php';
+        $db->begin_transaction();
+        [$op,$quote]=achbotServiceReadLocked($db,(int)$x['owner'],(int)$x['id']);
+        $content=achbotServiceAutoRenewReportContent($db,$op,$quote);
+        // Model the old wording at the original authenticated staging boundary.
+        // Never edit a sealed packet or synthesize an ACK journal.
+        $content['text'].="\n".$x['historical_copy'];
+        achbotFollowupStoreLocked($db,null,(int)$op['id'],'auto_renewal_report','service_admin','send',
+            (string)$x['recipient'],null,achbotServiceReportFingerprintLocked($db,$op,$quote,'auto_renewal_report'),$content);
+        $r=(int)$db->insert_id;
+        $db->commit();
+    }
+    elseif ($x['op']==='historical_delivery_fact') {
+        require_once $argv[1].'/src/Finance/DeliveryRetention.php';
+        $target=achbotProviderRow($db,'SELECT id,service_operation_id,user_id,effect_id FROM payment_delivery_intents WHERE id=?','i',[(int)$x['id']]);
+        $names=achbotDeliveryRetentionLeaseNames($db,$target);
+        $owned=[];
+        try {
+            foreach ($names as $name) {
+                if ((int)achbotProviderRow($db,'SELECT GET_LOCK(?,0) AS n','s',[$name])['n']!==1)
+                    throw new RuntimeException('fixture_delivery_lease');
+                $owned[]=$name;
+            }
+            $db->begin_transaction();
+            $r=achbotDeliveryRetentionFactLocked($db,$target,time()+86400,(bool)$x['preview']);
+            $db->commit();
+        } finally {
+            foreach (array_reverse($owned) as $name) achbotProviderRow($db,'SELECT RELEASE_LOCK(?) AS n','s',[$name]);
+        }
+    }
+    elseif ($x['op']==='historical_followup_fact') {
+        require_once $argv[1].'/src/Finance/FollowupRetention.php';
+        $target=achbotProviderRow($db,'SELECT id,service_operation_id,wallet_entry_id,pay_row_id,operational_ref,stage,kind,role,recipient,message_id FROM payment_followup_intents WHERE id=?','i',[(int)$x['id']]);
+        $name=achbotFollowupLeaseName($db,$target);
+        if ((int)achbotProviderRow($db,'SELECT GET_LOCK(?,0) AS n','s',[$name])['n']!==1)
+            throw new RuntimeException('fixture_followup_lease');
+        try {
+            $db->begin_transaction();
+            $r=achbotFollowupRetentionFactLocked($db,$target,time()-90*86400,(bool)$x['preview']);
+            $db->commit();
+        } finally {achbotProviderRow($db,'SELECT RELEASE_LOCK(?) AS n','s',[$name]);}
+    }
+    elseif ($x['op']==='delivery_retention') {
+        require_once $argv[1].'/src/Storage/Maintenance.php';
+        $start=achbotStorageBeginPreview($db,9001,9001,$x['category']??'delivery');
+        if ($start['status']!=='previewing') throw new RuntimeException('fixture_retention_preview');
+        $token=$start['request']['token'];
+        $drain=static function() use($db,$token) {
+            do {
+                $r=achbotStorageSlice($db,9001,100);
+                if (!in_array($r['status'],['progress','ready','done'],true))
+                    throw new RuntimeException('fixture_retention_'.$r['status']);
+            } while ($r['status']==='progress');
+            return achbotStorageRequest($db,$token);
+        };
+        $preview=$drain();
+        if ($x['preview']??false) {
+            achbotStorageControl($db,9001,9001,$token,(int)$preview['control_version'],'cancel');
+            $r=$preview;
+        } else {
+            $c=achbotStorageControl($db,9001,9001,$token,(int)$preview['control_version'],'confirm');
+            if ($c['status']!=='queued') throw new RuntimeException('fixture_retention_confirm');
+            $r=['preview'=>$preview,'done'=>$drain()];
+        }
+    }
+    elseif ($x['op']==='delivery_conversion') {
+        require_once $argv[1].'/src/Finance/ServiceConversionFacts.php';
+        $row=achbotProviderRow($db,'SELECT '.achbotServiceConversionColumns().' FROM service_operations o'.
+            achbotServiceConversionJoins().' WHERE o.id=?','i',[$x['id']]);
+        $row=achbotServiceConversionRetainedPage($db,[$row])[0];
+        $r=achbotServiceConversionFacts($row,achbotServiceConversionQuote($row));
+    }
+    elseif ($x['op']==='delivery_historical') {
+        require_once $argv[1].'/src/Finance/ServiceReports.php';
+        $db->begin_transaction();
+        try {
+            [$op,$quote]=achbotServiceReadLocked($db,1001,$x['id']);
+            $r=achbotServiceCompletionReportSourceLocked($db,$op,$quote,true);
+            $db->rollback();
+        } catch (Throwable $e) {$db->rollback();throw $e;}
+        $r=['fingerprint'=>$r['fingerprint'],'accounts'=>$r['accounts'],'delivered'=>$r['delivered']];
+    }
+    elseif ($x['op']==='delivery_promotion_report') {
+        require_once $argv[1].'/src/Finance/PromotionReports.php';
+        $r=achbotPromotionReport($db,$x['rule']);
+    }
+    elseif ($x['op']==='delivery_ad_ack') {
+        require_once $argv[1].'/src/Broadcast/Attribution.php';
+        $job=achbotProviderRow($db,'SELECT * FROM send_list WHERE id=?','i',[$x['job']]);
+        $owner=achbotProviderRow($db,'SELECT id FROM users WHERE userid=1001');
+        $db->begin_transaction();
+        try {
+            achbotAdRecordAckLocked($db,$job,(int)$owner['id'],1001,$x['token'],time()-2);
+            $db->commit();
+        } catch (Throwable $e) {$db->rollback();throw $e;}
+        $r=achbotAdTouch($db,1001,$x['token'],123456,time()-1,time());
+    }
+    elseif ($x['op']==='delivery_ad_report') {
+        require_once $argv[1].'/src/Broadcast/AdvertisingReports.php';
+        $r=achbotAdReport($db,$x['job']);
+    }
+    elseif ($x['op']==='retain_followup') {
+        require_once $argv[1].'/src/Finance/FollowupRetention.php';
+        // A synthetic future observation clock represents age without
+        // rewriting the original sealed financial/Native fixture.
+        $cutoff=time()+86400;
+        $target=achbotFollowupRetentionNext($db,$cutoff,$x['id'],$x['id']-1);
+        if (!$target) $r=['eligible'=>false,'payload_bytes'=>0,'reason'=>null];
+        else {
+            $name=achbotFollowupLeaseName($db,$target);
+            if ((int)achbotProviderRow($db,'SELECT GET_LOCK(?,0) AS acquired','s',[$name])['acquired']!==1)
+                throw new RuntimeException('fixture_retention_lease');
+            try {
+                $db->begin_transaction();
+                $r=achbotFollowupRetentionFactLocked($db,$target,$cutoff,$x['preview']??false);
+                $db->commit();
+            } catch (Throwable $error) {$db->rollback();throw $error;}
+            finally {achbotProviderRow($db,'SELECT RELEASE_LOCK(?)','s',[$name]);}
+        }
+    }
     elseif ($x['op']==='preview_followup') {
         require_once $argv[1].'/src/Finance/FollowupAttempts.php';
         $r=achbotFollowupRedriveToken(achbotProviderRow($db,'SELECT * FROM payment_followup_intents WHERE id=?','i',[$x['id']]),$x['actor']);
@@ -617,7 +759,7 @@ def main():
     modes=('strict','off') if args.mysqli_mode=='both' else (args.mysqli_mode,)
     if args.section=='bulk' and 'strict' not in modes:
         ap.error('The large report scenario uses strict MySQLi mode')
-    cases=[]
+    cases=[];retention_metrics=[]
     with owned.owned_database(databases=(DB,)) as (work,env):
         client=['mariadb','--no-defaults','--default-character-set=utf8mb4','--protocol=SOCKET','--socket='+str(work/'mysql.sock'),'-uroot','--batch','--skip-column-names',DB]
         def sql(q):
@@ -882,10 +1024,10 @@ def main():
             sql("CREATE TABLE fixture_addon_merchant(id INT AUTO_INCREMENT PRIMARY KEY,action VARCHAR(10),amount INT) ENGINE=InnoDB")
             driver=work/'execution.php';driver.write_text(PHP)
             last_diagnostics=[]
-            def php(mysqli_mode,op,*,return_diagnostics=False,**kw):
+            def php(mysqli_mode,op,*,return_diagnostics=False,fixture_db=DB,**kw):
                 p=subprocess.run(['php','-n','-d','extension=mysqlnd','-d','extension=mysqli','-d','extension=curl','-d','extension=gd','-d','extension=mbstring','-d','extension=ctype',
                     '-d','allow_url_fopen=0','-d','disable_functions=exec,shell_exec,system,passthru,popen,proc_open,mail',
-                    str(driver),str(execution_root),str(work/'mysql.sock'),DB,mysqli_mode,json.dumps(dict(op=op,**kw))],
+                    str(driver),str(execution_root),str(work/'mysql.sock'),fixture_db,mysqli_mode,json.dumps(dict(op=op,**kw))],
                     env=env,text=True,encoding="utf-8",capture_output=True,timeout=25)
                 if kw.get('crash_after_part'):
                     assert p.returncode==29 and not p.stdout,(p.returncode,p.stdout,p.stderr)
@@ -944,6 +1086,49 @@ def main():
                 return tuple(sql(q) for q in ('SELECT userid,wallet FROM users ORDER BY id',
                     'SELECT source_kind,source_ref,delta_toman FROM wallet_entries ORDER BY id',
                     'SELECT id,ucount FROM server_info ORDER BY id'))
+            # Independent oracle accumulated from the actual fixture events,
+            # not from the retention selection or an expected aggregate.
+            ambiguous_followups={}
+            ambiguous_deliveries={}
+            def age_followups(op,ids):
+                targets=','.join(map(str,ids))
+                sql(f"UPDATE service_operations SET updated_at=updated_at-INTERVAL 100 DAY WHERE id={op}; "
+                    f"UPDATE payment_followup_intents SET created_at=created_at-INTERVAL 100 DAY,updated_at=updated_at-INTERVAL 100 DAY,dispatched_at=dispatched_at-INTERVAL 100 DAY,acknowledged_at=acknowledged_at-INTERVAL 100 DAY WHERE id IN ({targets}); "
+                    f"UPDATE payment_followup_attempts SET started_at=started_at-INTERVAL 100 DAY,finished_at=finished_at-INTERVAL 100 DAY WHERE intent_id IN ({targets})")
+            def audit_followups(mode,op,dispositions,kind):
+                # Expected outcomes are provided by the originating fixture's
+                # exact business events, audience, body and attempt history;
+                # never infer eligibility from the retention result.
+                def packet(i):
+                    return sql(f"SELECT sealed_payload,payload_sha256,state,COALESCE(body_source_intent_id,0) FROM payment_followup_intents WHERE id={i}").split('\t')
+                before={i:packet(i) for i in dispositions}
+                domain=sql('CHECKSUM TABLE service_operations,service_effects,service_mutations,orders_list,wallet_entries,pays,payment_delivery_intents,payment_delivery_parts,payment_delivery_attempts,payment_followup_attempts')
+                wire=sql('SELECT COUNT(*) FROM fixture_followup');n=len(requests)
+                measured=[]
+                for i,expected in dispositions.items():
+                    eligible=expected in ('projection','duplicate')
+                    preview=php(mode,'historical_followup_fact',id=i,preview=True)
+                    assert preview['eligible']==eligible,(kind,i,expected,preview)
+                    if expected=='ambiguous':
+                        assert preview['reason'] is not None,(kind,i,preview)
+                        ambiguous_followups[i]=dict(mode=mode,kind=kind,packet=before[i],reason=preview['reason'])
+                    assert packet(i)==before[i]
+                    actual=php(mode,'historical_followup_fact',id=i,preview=False)
+                    assert actual==preview,(kind,i,actual,preview)
+                    after=packet(i);delta=len(before[i][0])-len(after[0])
+                    assert delta==actual['payload_bytes'] and after[1:3]==before[i][1:3],(kind,i,actual,after[1:])
+                    if not eligible:assert after==before[i]
+                    elif expected=='projection':assert after[0].startswith('achfr1:') and after[3]=='0'
+                    else:assert after[0].startswith('achfs1:') and int(after[3])<i and dispositions[int(after[3])]=='canonical'
+                    if eligible:
+                        assert not php(mode,'historical_followup_fact',id=i,preview=True)['eligible']
+                        assert php(mode,'followup',id=i)=='acknowledged' or before[i][2]=='superseded'
+                    measured.append(dict(id=i,disposition=expected,original_bytes=len(before[i][0]),retained_bytes=len(after[0]),saved_bytes=delta))
+                assert sql('CHECKSUM TABLE service_operations,service_effects,service_mutations,orders_list,wallet_entries,pays,payment_delivery_intents,payment_delivery_parts,payment_delivery_attempts,payment_followup_attempts')==domain
+                assert len(requests)==n and sql('SELECT COUNT(*) FROM fixture_followup')==wire
+                retention_metrics.append(dict(mode=mode,kind=kind,original_population=len(measured),dispositions=measured,
+                    original_bytes=sum(r['original_bytes'] for r in measured),retained_bytes=sum(r['retained_bytes'] for r in measured),
+                    saved_bytes=sum(r['saved_bytes'] for r in measured)))
             def rows(id):
                 return sql(f"SELECT ordinal,operation_id,remote_username,requested_expire,requested_bytes,state,COALESCE(provider_remote_user_id,0) FROM service_effects WHERE source_kind='service_operation' AND source_ref='{id}' ORDER BY ordinal").splitlines()
             def posts():
@@ -1020,6 +1205,21 @@ def main():
                 def complete(op):
                     step(mode,op,'applied');step(mode,op,'completed')
                     return int(sql(f"SELECT id FROM payment_delivery_intents WHERE service_operation_id={op}"))
+                def compact(rid):
+                    original=sql(f"SELECT * FROM payment_followup_intents WHERE id={rid}")
+                    digest=sql(f"SELECT payload_sha256 FROM payment_followup_intents WHERE id={rid}")
+                    size=int(sql(f"SELECT OCTET_LENGTH(sealed_payload) FROM payment_followup_intents WHERE id={rid}"))
+                    attempts=sql(f"SELECT * FROM payment_followup_attempts WHERE intent_id={rid} ORDER BY attempt_no")
+                    estimate=php(mode,'retain_followup',id=rid,preview=True)
+                    assert estimate['eligible'] and estimate['payload_bytes']==size-71,estimate
+                    assert sql(f"SELECT * FROM payment_followup_intents WHERE id={rid}")==original
+                    assert php(mode,'retain_followup',id=rid)==estimate
+                    assert sql(f"SELECT payload_sha256 FROM payment_followup_intents WHERE id={rid}")==digest
+                    marker=sql(f"SELECT sealed_payload FROM payment_followup_intents WHERE id={rid}")
+                    assert re.fullmatch(r'achfr1:[a-f0-9]{64}',marker),marker
+                    assert sql(f"SELECT * FROM payment_followup_attempts WHERE intent_id={rid} ORDER BY attempt_no")==attempts
+                    assert php(mode,'retain_followup',id=rid)['eligible'] is False
+                    return marker
                 # Ready before first send: one final packet, old rows retained
                 # as never-attempted superseded evidence.
                 op,pid=create('terminal-first');funded=stage_id(op,'service_funded')
@@ -1035,6 +1235,11 @@ def main():
                 debit=int(sql(f"SELECT debit_entry_id FROM service_operations WHERE id={op}"))
                 assert f'W{credit}' in body and f'W{debit}' in body,body
                 assert finance()==before and len(requests)==n
+                for rid in (funded,finished,delivered):
+                    compact(rid)
+                    assert php(mode,'followup',id=rid)==state(rid)
+                assert finance()==before and len(requests)==n
+                assert sql(f"SELECT COUNT(*) FROM fixture_followup WHERE intent_id IN ({funded},{finished},{delivered})")=='1'
                 cases.append(mode+'_logical_report_final_before_first_send')
                 # Progress first, then edit exactly the pinned identity. A
                 # failed edit recovers without operator or a duplicate send.
@@ -1042,6 +1247,15 @@ def main():
                 assert php(mode,'followup',id=funded)=='acknowledged';mid=ack(funded)
                 did=complete(op);finished=stage_id(op,'service_completed')
                 before=finance();n=len(requests)
+                marker=compact(funded)
+                # An altered compact proof cannot authorize a new revision.
+                sql(f"UPDATE payment_followup_intents SET sealed_payload='achfr1:{'0'*64}',updated_at=updated_at WHERE id={funded}")
+                assert php(mode,'followup',id=finished)=='unavailable' and not wire(finished)
+                sql(f"UPDATE payment_followup_intents SET sealed_payload='{marker}',updated_at=updated_at WHERE id={funded}")
+                # A changed historical ACK cannot become a new edit target.
+                sql(f"UPDATE payment_followup_attempts SET ack_message_id={mid+999} WHERE intent_id={funded}")
+                assert php(mode,'followup',id=finished)=='unavailable' and not wire(finished)
+                sql(f"UPDATE payment_followup_attempts SET ack_message_id={mid} WHERE intent_id={funded}")
                 assert php(mode,'followup',id=finished,unknown_ack=True)=='pending'
                 assert wire(finished)==[f'edit_text:9001:{mid}:unknown:0']
                 assert php(mode,'followup',id=finished)=='not_due'
@@ -1056,8 +1270,12 @@ def main():
                 assert ack(finished)==mid and state(delivered)=='pending'
                 assert php(mode,'followup',id=delivered)=='acknowledged' and ack(delivered)==mid
                 assert wire(delivered)==[f'edit_text:9001:{mid}:acknowledged:{mid}']
+                # An earlier UNKNOWN is retained even after a later ACK.
+                assert php(mode,'retain_followup',id=finished)['eligible'] is False
+                compact(delivered)
                 assert finance()==before and len(requests)==n
                 cases.append(mode+'_logical_report_exact_edit_recovers_and_keeps_same_identity')
+                cases.append(mode+'_logical_report_compact_predecessors_and_original_ack')
                 # Known missing summary -> new send to the already pinned
                 # chat. No fake ACK, never re-create receipt media.
                 op,_=create('missing');funded=stage_id(op,'service_funded')
@@ -1068,8 +1286,13 @@ def main():
                 assert php(mode,'followup',id=finished)=='acknowledged'
                 replacement=ack(finished);assert replacement!=mid
                 assert wire(finished)[1]==f'send:9001:0:acknowledged:{replacement}'
+                compact(finished)
                 assert php(mode,'deliver',id=did)=='acknowledged'
                 delivered=stage_id(op,'service_delivered')
+                # Even an earlier rejected attempt is bound to the compact proof.
+                sql(f"UPDATE payment_followup_attempts SET failure_reason='fixture_changed' WHERE intent_id={finished} AND attempt_no=1")
+                assert php(mode,'followup',id=delivered)=='unavailable' and not wire(delivered)
+                sql(f"UPDATE payment_followup_attempts SET failure_reason='followup_edit_target_missing' WHERE intent_id={finished} AND attempt_no=1")
                 assert php(mode,'followup',id=delivered)=='acknowledged' and ack(delivered)==replacement
                 cases.append(mode+'_logical_report_deleted_message_replaced_once')
                 # Unknown non-idempotent first send blocks only that logical
@@ -1101,6 +1324,9 @@ def main():
                 assert php(mode,'deliver',id=did)=='acknowledged';delivered=stage_id(op,'service_delivered')
                 assert php(mode,'followup',id=delivered)=='not_due'
                 assert state(finished)=='superseded' and sql(f"SELECT next_attempt_at FROM payment_followup_intents WHERE id={delivered}")==stamp
+                compact(funded);compact(finished)
+                assert php(mode,'followup',id=delivered)=='not_due' and not wire(delivered)
+                assert sql(f"SELECT next_attempt_at FROM payment_followup_intents WHERE id={delivered}")==stamp
                 assert not wire(delivered);due(delivered)
                 assert php(mode,'followup',id=delivered)=='acknowledged'
                 assert wire(delivered)[0].startswith('send:9001:0:acknowledged:')
@@ -1150,6 +1376,13 @@ def main():
                         step(mode,op,'applied')
                         step(mode,op,'completed' if ordinal==quantity-1 else 'progressed')
                     return [int(v) for v in sql(f"SELECT id FROM payment_delivery_intents WHERE service_operation_id={op} ORDER BY ordinal").splitlines()]
+                def age_deliveries(op,delivery_ids):
+                    ids=','.join(map(str,delivery_ids))
+                    sql(f"UPDATE service_operations SET updated_at=updated_at-INTERVAL 100 DAY,resolved_at=resolved_at-INTERVAL 100 DAY WHERE id={op}; "
+                        f"UPDATE payment_delivery_intents SET created_at=created_at-INTERVAL 100 DAY,updated_at=updated_at-INTERVAL 100 DAY,dispatched_at=dispatched_at-INTERVAL 100 DAY,acknowledged_at=acknowledged_at-INTERVAL 100 DAY WHERE id IN ({ids}); "
+                        f"UPDATE payment_delivery_attempts SET started_at=started_at-INTERVAL 100 DAY,finished_at=finished_at-INTERVAL 100 DAY WHERE intent_id IN ({ids})")
+                def protected_history():
+                    return sql('CHECKSUM TABLE service_operations,service_effects,service_mutations,orders_list,wallet_entries,pays,payment_delivery_parts,payment_delivery_attempts,payment_followup_intents')
                 def resolve(op,code,refund,retained,restored):
                     plan=php(mode,'resolution_preview',id=op,decision='refunded')
                     assert plan and plan['refund']==refund and plan['retained']==retained,plan
@@ -1183,13 +1416,119 @@ def main():
                 assert php(mode,'followup',id=d)=='acknowledged' and ack(d)==mid
                 body(c,code);body(d,code)
                 cases.append(mode+'_discount_report_funded_completion_delivery_same_message_retry')
+                # The synthetic cohort ACK is recorded through the actual
+                # ad entry/touch handlers; the real checkout admits attribution.
+                sql("INSERT INTO send_list(type,state,title,text,audience_snapshot,audience_frozen_at,confirmed_by,delivery_purpose,tracking_seconds,attribution_seconds) VALUES ('text',3,'Retention ad fixture','Fixture','{}',UTC_TIMESTAMP(6),9001,'marketing',3600,3600)")
+                ad=int(sql('SELECT MAX(id) FROM send_list'))
+                sql(f"INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid,delivery_state,attempted_at,resolved_at) SELECT {ad},id,userid,'acknowledged',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6) FROM users WHERE userid=1001")
+                assert php(mode,'delivery_ad_ack',job=ad,token=('ab' if mode=='strict' else 'cd')*16)
                 op,code=funded('bulk',quantity=3)
+                assert sql(f"SELECT broadcast_id FROM broadcast_ad_attributions WHERE service_operation_id={op}")==str(ad)
                 f=intent(op,'service_funded')
-                for did in complete(op,3):assert php(mode,'deliver',id=did)=='acknowledged'
+                delivery_ids=complete(op,3)
+                # A recovered UNKNOWN remains original even after a later ACK.
+                assert php(mode,'deliver',id=delivery_ids[0])=='acknowledged'
+                assert php(mode,'deliver',id=delivery_ids[1],responses={2:None})=='unknown'
+                token=php(mode,'preview_delivery',id=delivery_ids[1],part=2,actor=9001)
+                assert php(mode,'deliver',id=delivery_ids[1],part=2,actor=9001,confirmation=token)=='acknowledged'
+                assert php(mode,'deliver',id=delivery_ids[2])=='acknowledged'
                 d=intent(op,'service_delivered')
                 assert php(mode,'followup',id=f)=='acknowledged'
                 body(d,code);assert quota(op)=='consumed:0'
                 cases.append(mode+'_discount_bulk_terminal_report')
+                # Use actual original delivery packets and report validators.
+                # Age only this fixture's completed operation and delivery;
+                # preserve original funding, Native, attempt and part facts.
+                age_deliveries(op,delivery_ids)
+                before=finance();n=len(requests)
+                protected=protected_history()
+                originals={did:sql(f"SELECT sealed_payload,payload_sha256,source_digest FROM payment_delivery_intents WHERE id={did}").split('	') for did in delivery_ids}
+                history=php(mode,'delivery_historical',id=op);assert history['delivered']
+                conversion=php(mode,'delivery_conversion',id=op)
+                assert conversion['recorded']==conversion['acknowledged']==3,conversion
+                rule=int(sql(f"SELECT discount_id FROM discount_redemptions WHERE service_operation_id={op}"))
+                promotion=php(mode,'delivery_promotion_report',rule=rule)
+                assert promotion['recorded']==promotion['acknowledged']==3,promotion
+                advertising=php(mode,'delivery_ad_report',job=ad)
+                assert advertising['conversion']['recorded']==advertising['conversion']['acknowledged']==3,advertising
+                ambiguous_deliveries[delivery_ids[1]]=dict(mode=mode,kind='recovered_unknown',packet=originals[delivery_ids[1]])
+                # The both-mode suite intentionally keeps prior histories.
+                # Reconcile all original aged terminal candidates by identity,
+                # including earlier deliberately contradictory revisions.
+                cutoff=int(time.time())-90*86400
+                fids={int(x) for x in sql(f"SELECT id FROM payment_followup_intents WHERE updated_at<=FROM_UNIXTIME({cutoff}) AND state IN ('acknowledged','superseded') AND sealed_payload NOT LIKE 'achfr1:%' AND sealed_payload NOT LIKE 'achfs1:%' AND sealed_payload NOT LIKE 'achfo1:%'").splitlines()}
+                dids={int(x) for x in sql(f"SELECT id FROM payment_delivery_intents WHERE updated_at<=FROM_UNIXTIME({cutoff}) AND state='acknowledged' AND sealed_payload NOT LIKE 'achdr1:%'").splitlines()}
+                assert fids==set(ambiguous_followups),(mode,'prior followup identities',fids,ambiguous_followups)
+                assert dids==set(ambiguous_deliveries)|set(delivery_ids),(mode,'delivery identities',dids,ambiguous_deliveries)
+                def assert_ambiguous():
+                    for i,original in ambiguous_followups.items():
+                        packet=sql(f"SELECT sealed_payload,payload_sha256,state,COALESCE(body_source_intent_id,0) FROM payment_followup_intents WHERE id={i}").split('\t')
+                        assert packet==original['packet'],(mode,i,original['kind'])
+                        fact=php(mode,'historical_followup_fact',id=i,preview=True)
+                        assert not fact['eligible'] and fact['reason']==original['reason'],(mode,i,fact)
+                    for i,original in ambiguous_deliveries.items():
+                        assert sql(f"SELECT sealed_payload,payload_sha256,source_digest FROM payment_delivery_intents WHERE id={i}").split('\t')==original['packet'],(mode,i)
+                        assert sql(f"SELECT COUNT(*) FROM payment_delivery_attempts WHERE intent_id={i} AND result='unknown'")=='1',(mode,i)
+                assert_ambiguous()
+                expected_blocked=len(ambiguous_followups)+len(ambiguous_deliveries)
+                estimate=php(mode,'delivery_retention',preview=True)
+                assert int(estimate['preview_eligible'])==2 and int(estimate['preview_blocked'])==int(estimate['preview_excluded'])==expected_blocked,estimate
+                retention_metrics.append(dict(mode=mode,kind='cross_mode_retention_reconciliation',
+                    blocked_followups=[dict(id=i,origin=v['mode'],reason=v['reason'],case=v['kind']) for i,v in ambiguous_followups.items()],
+                    blocked_deliveries=[dict(id=i,origin=v['mode'],case=v['kind']) for i,v in ambiguous_deliveries.items()],
+                    eligible_ids=[delivery_ids[0],delivery_ids[2]],blocked_count=expected_blocked))
+                assert protected_history()==protected
+                r=php(mode,'delivery_retention')
+                assert r['done']['state']=='done' and int(r['done']['processed_count'])==2 and int(r['done']['blocked_targets'])==int(r['done']['excluded_count'])==expected_blocked,r
+                assert_ambiguous()
+                assert int(r['done']['source_index'])==9 and json.loads(r['done']['source_plan'])[2]['ceiling']>=max(delivery_ids),r
+                saved=0;markers={}
+                for did in delivery_ids:
+                    fields=sql(f"SELECT sealed_payload,payload_sha256,source_digest FROM payment_delivery_intents WHERE id={did}").split('	')
+                    if did==delivery_ids[1]:
+                        assert fields==originals[did]
+                    else:
+                        assert fields[0].startswith('achdr1:achpe1:') and fields[1:]==originals[did][1:]
+                        saved+=len(originals[did][0])-len(fields[0])
+                        markers[did]=fields[0]
+                    assert php(mode,'deliver',id=did)=='acknowledged'
+                assert saved>0 and saved==int(r['done']['payload_bytes'])==int(r['preview']['preview_payload_bytes'])
+                retention_metrics.append(dict(mode=mode,kind='bulk_buy',count=len(markers),
+                    original_bytes=sum(len(originals[k][0]) for k in markers),
+                    retained_bytes=sum(len(v) for v in markers.values()),saved_bytes=saved))
+                assert php(mode,'delivery_historical',id=op)==history
+                assert php(mode,'delivery_conversion',id=op)==conversion
+                assert php(mode,'delivery_promotion_report',rule=rule)==promotion
+                assert php(mode,'delivery_ad_report',job=ad)==advertising
+                assert php(mode,'followup',id=d)=='acknowledged'
+                did=delivery_ids[0]
+                # A marker cannot be treated as an original packet by SQL,
+                # even if somebody rewrites the original checksum.
+                sql(f"UPDATE payment_delivery_intents SET sealed_payload='achdr1:bad',updated_at=updated_at WHERE id={did}")
+                assert php(mode,'deliver',id=did)=='deferred'
+                assert php(mode,'delivery_historical',id=op,expect_error='service_delivery_retained_evidence_conflict')
+                assert php(mode,'delivery_conversion',id=op)['recorded']==2
+                assert php(mode,'delivery_ad_report',job=ad)['conversion']['recorded']==2
+                assert php(mode,'delivery_promotion_report',rule=rule)['recorded']==2
+                sql(f"UPDATE payment_delivery_intents SET payload_sha256=SHA2(sealed_payload,256),updated_at=updated_at WHERE id={did}")
+                assert php(mode,'delivery_conversion',id=op)['recorded']==2
+                sql(f"UPDATE payment_delivery_intents SET sealed_payload='{markers[did]}',payload_sha256='{originals[did][1]}',updated_at=updated_at WHERE id={did}")
+                ackid=int(sql(f"SELECT ack_message_id FROM payment_delivery_attempts WHERE intent_id={did} AND part_no=1 AND result='acknowledged'"))
+                sql(f"UPDATE payment_delivery_attempts SET ack_message_id={ackid+1} WHERE intent_id={did} AND part_no=1 AND result='acknowledged'")
+                assert php(mode,'delivery_historical',id=op,expect_error='service_delivery_retained_evidence_conflict')
+                assert php(mode,'deliver',id=did)=='deferred'
+                sql(f"UPDATE payment_delivery_attempts SET ack_message_id={ackid} WHERE intent_id={did} AND part_no=1 AND result='acknowledged'")
+                assert php(mode,'delivery_historical',id=op)==history
+                assert php(mode,'delivery_promotion_report',rule=rule)==promotion
+                assert php(mode,'delivery_ad_report',job=ad)==advertising
+                assert php(mode,'deliver',id=did)=='acknowledged'
+                assert int(php(mode,'delivery_retention')['done']['processed_count'])==0
+                assert protected_history()==protected
+                assert finance()==before and len(requests)==n
+                cases.append(mode+'_terminal_customer_delivery_retention_preserves_conversion_reports_and_unknown_history')
+                # End the synthetic attribution window without altering the
+                # admitted historical relation used above.
+                sql(f"UPDATE broadcast_ad_entries SET touch_until=last_touch_at+1 WHERE broadcast_id={ad}")
                 op,code=funded('full-refund')
                 f=intent(op,'service_funded')
                 assert php(mode,'followup',id=f)=='acknowledged';mid=ack(f);body(f,code)
@@ -1205,8 +1544,46 @@ def main():
                 op,code=funded('partial',quantity=3)
                 step(mode,op,'applied');step(mode,op,'progressed')
                 faults.append('get_unavailable');step(mode,op,'pending','pg_vendor_unavailable')
-                resolve(op,code,180,1,False)
+                rid=resolve(op,code,180,1,False)
+                did=int(sql(f"SELECT id FROM payment_delivery_intents WHERE service_operation_id={op}"))
+                assert php(mode,'deliver',id=did)=='acknowledged'
+                age_deliveries(op,[did])
+                protected=protected_history();before=finance();n=len(requests)
+                conversion=php(mode,'delivery_conversion',id=op)
+                assert (conversion['recorded'],conversion['acknowledged'],conversion['paid'],conversion['refunded'],conversion['net'])==(1,1,270,180,90),conversion
+                rule=int(sql(f"SELECT discount_id FROM discount_redemptions WHERE service_operation_id={op}"))
+                promotion=php(mode,'delivery_promotion_report',rule=rule)
+                size=int(sql(f"SELECT OCTET_LENGTH(sealed_payload) FROM payment_delivery_intents WHERE id={did}"))
+                r=php(mode,'delivery_retention')
+                assert int(r['done']['processed_count'])==1,r
+                retained=int(sql(f"SELECT OCTET_LENGTH(sealed_payload) FROM payment_delivery_intents WHERE id={did}"))
+                assert size-retained==int(r['done']['payload_bytes'])>0
+                retention_metrics.append(dict(mode=mode,kind='partial_buy',count=1,original_bytes=size,retained_bytes=retained,saved_bytes=size-retained))
+                assert php(mode,'delivery_conversion',id=op)==conversion
+                assert php(mode,'delivery_promotion_report',rule=rule)==promotion
+                assert php(mode,'deliver',id=did)=='acknowledged'
+                assert php(mode,'followup',id=rid)=='acknowledged'
+                assert protected_history()==protected and finance()==before and len(requests)==n
                 cases.append(mode+'_discount_partial_refund_keeps_consumption')
+                cases.append(mode+'_terminal_partial_buy_delivery_retention_preserves_original_refund')
+                # A later legitimate edit must not depend on old delivered
+                # credentials; its own immutable mutation/audit is retained.
+                order=int(sql(f"SELECT order_id FROM payment_delivery_intents WHERE id={did}"))
+                e=edit(mode,'retention-edit',order,'ADD_VOLUME',volume=1);fund(mode,e)
+                step(mode,e,'progressed');step(mode,e,'applied');step(mode,e,'completed')
+                edit_did=int(sql(f"SELECT id FROM payment_delivery_intents WHERE service_operation_id={e}"))
+                assert php(mode,'deliver',id=edit_did)=='acknowledged'
+                age_deliveries(e,[edit_did])
+                protected=protected_history();before=finance();n=len(requests)
+                history=php(mode,'delivery_historical',id=e);assert history['delivered']
+                size=int(sql(f"SELECT OCTET_LENGTH(sealed_payload) FROM payment_delivery_intents WHERE id={edit_did}"))
+                r=php(mode,'delivery_retention')
+                retained=int(sql(f"SELECT OCTET_LENGTH(sealed_payload) FROM payment_delivery_intents WHERE id={edit_did}"))
+                assert int(r['done']['processed_count'])==1 and size-retained==int(r['done']['payload_bytes'])>0,r
+                assert php(mode,'delivery_historical',id=e)==history and php(mode,'deliver',id=edit_did)=='acknowledged'
+                assert protected_history()==protected and finance()==before and len(requests)==n
+                retention_metrics.append(dict(mode=mode,kind='edit',count=1,original_bytes=size,retained_bytes=retained,saved_bytes=size-retained))
+                cases.append(mode+'_terminal_service_edit_delivery_retention_preserves_original_audit')
                 op,code=funded('uncertain')
                 faults.append('lost_response');step(mode,op,'pending','pg_vendor_unavailable')
                 plan=php(mode,'resolution_preview',id=op,decision='refunded')
@@ -1216,6 +1593,28 @@ def main():
                 with lock:del users[name]
                 resolve(op,code,90,0,False)
                 cases.append(mode+'_discount_uncertain_then_404_keeps_consumption')
+                customer=int(sql(f"SELECT id FROM payment_followup_intents WHERE service_operation_id={op} AND stage='service_resolution' AND role='service_customer'"))
+                assert php(mode,'followup',id=customer)=='acknowledged'
+                age_followups(op,[customer])
+                audit_followups(mode,op,{customer:'projection'},'service_resolution_customer')
+                # Two independent real completed report chains. The second
+                # one's ACK is internally consistent but references a wire
+                # message other than its original predecessor.
+                for broken in (False,True):
+                    x,code=funded('historic-wire-'+str(int(broken)))
+                    f=intent(x,'service_funded')
+                    assert php(mode,'followup',id=f)=='acknowledged'
+                    ds=complete(x)
+                    c=intent(x,'service_completed')
+                    assert php(mode,'followup',id=c)=='acknowledged' and ack(f)==ack(c)
+                    for did in ds:assert php(mode,'deliver',id=did)=='acknowledged'
+                    d=intent(x,'service_delivered')
+                    assert php(mode,'followup',id=d)=='acknowledged' and ack(d)==ack(c)
+                    age_followups(x,[f,c,d])
+                    if broken:sql(f"UPDATE payment_followup_attempts SET wire_message_id=wire_message_id+1,ack_message_id=ack_message_id+1 WHERE intent_id={c}")
+                    audit_followups(mode,x,{f:'projection',c:'ambiguous' if broken else 'projection',d:'ambiguous' if broken else 'projection'},'revision_predecessor_negative' if broken else 'revision_predecessor_positive')
+                cases.append(mode+'_historical_revision_original_predecessor_and_ack_binding')
+
 
             def agent_referral_cases(mode):
                 # Original external receipt funds the actual service and
@@ -1496,6 +1895,46 @@ def main():
                 for stage in ('progressed','applied','completed'):step(mode,unpaid,stage)
                 assert php(mode,'plan',order=order,plan=8)['success']
                 cases.append(mode+'_plan_prewrite_outage_and_abandoned_preparation_recover_without_manual_hold')
+                # Real never-dispatched cancelled preparations, not invented
+                # terminal rows. Keep the entire committed journal and replay
+                # authority untouched; age only the original cancelled rows.
+                cancelled=list(map(int,sql(f"SELECT id FROM service_plan_changes WHERE source_order_id={order} AND state='cancelled' ORDER BY id").splitlines()))
+                assert len(cancelled)==2,cancelled
+                ids=','.join(map(str,cancelled))
+                sql(f"UPDATE service_plan_changes SET created_at=created_at-INTERVAL 100 DAY,updated_at=updated_at-INTERVAL 100 DAY WHERE id IN ({ids})")
+                original={i:sql(f"SELECT intent_json FROM service_plan_changes WHERE id={i}") for i in cancelled}
+                protected=sql(f"SELECT * FROM service_plan_changes WHERE state<>'cancelled' ORDER BY id")
+                before=finance();n=len(requests)
+                tables=sql('CHECKSUM TABLE service_effects,service_operations,service_mutations,orders_list,wallet_entries,pays,payment_followup_intents')
+                preview=php(mode,'delivery_retention',category='service',preview=True)
+                assert int(preview['preview_eligible'])==2 and int(preview['preview_blocked'])==0,preview
+                assert all(sql(f"SELECT intent_json FROM service_plan_changes WHERE id={i}")==body for i,body in original.items())
+                r=php(mode,'delivery_retention',category='service')
+                assert int(r['done']['processed_count'])==2 and int(r['done']['payload_bytes'])==int(preview['preview_payload_bytes'])>0,r
+                saved=0;retained=0;total=0
+                for i in cancelled:
+                    payload=sql(f"SELECT intent_json FROM service_plan_changes WHERE id={i}")
+                    compact=json.loads(payload)
+                    total+=len(original[i].encode());retained+=len(payload.encode())
+                    assert compact['version']==2 and compact['retention']=='cancelled_preparation'
+                    assert compact['original_sha256']==hashlib.sha256(original[i].encode()).hexdigest()
+                    assert compact['native_target']==json.loads(original[i])['native_target'] and 'old_rows' not in compact
+                    assert not php(mode,'plan_recover',order=order,journal=i)['success']
+                saved=total-retained
+                assert saved==int(r['done']['payload_bytes'])
+                retention_metrics.append(dict(mode=mode,kind='cancelled_plan',count=len(cancelled),
+                    original_bytes=total,retained_bytes=retained,saved_bytes=saved))
+                # A corrupted state cannot turn compact history back into a
+                # dispatchable v1 intent. Restore synthetic corruption.
+                i=cancelled[0]
+                sql(f"UPDATE service_plan_changes SET state='dispatching',updated_at=updated_at WHERE id={i}")
+                assert not php(mode,'plan_recover',order=order,journal=i)['success']
+                sql(f"UPDATE service_plan_changes SET state='cancelled',updated_at=updated_at WHERE id={i}")
+                assert int(php(mode,'delivery_retention',category='service')['done']['processed_count'])==0
+                assert sql(f"SELECT * FROM service_plan_changes WHERE state<>'cancelled' ORDER BY id")==protected
+                assert sql('CHECKSUM TABLE service_effects,service_operations,service_mutations,orders_list,wallet_entries,pays,payment_followup_intents')==tables
+                assert finance()==before and len(requests)==n
+                cases.append(mode+'_cancelled_plan_retention_preserves_original_identity_and_committed_evidence')
                 # Actual group-changing PUT with lost ACK must retain a
                 # durable hold. Exceed the former lifetime replay ceiling.
                 unpaid=edit(mode,'actual-plan-pending-edit',order,'ADD_TIME',days=1)
@@ -1999,6 +2438,10 @@ DELIMITER ;
                 assert sql(f"SELECT COUNT(*) FROM fixture_followup WHERE intent_id={report_id}")=='1'
                 cases.append(mode+'_followup_busy_due_row_deferred_fairly')
                 sql(f"UPDATE payment_followup_intents SET next_attempt_at=NOW(6) WHERE id={report_id}")
+                # The fixture advances the persisted deadline; shift the original
+                # first claim and completion by the same elapsed wait, before retry.
+                sql(f"UPDATE payment_followup_intents SET created_at=created_at-INTERVAL 40 SECOND,updated_at=updated_at WHERE id={report_id}; "
+                    f"UPDATE payment_followup_attempts SET started_at=started_at-INTERVAL 40 SECOND,finished_at=finished_at-INTERVAL 40 SECOND WHERE intent_id={report_id}")
                 assert php(mode,'maintain_followups',limit=10,block_service=winner)=={str(report_id):'acknowledged'}
                 assert php(mode,'followup',id=report_id)=='acknowledged'
                 assert sql(f"SELECT COUNT(*) FROM fixture_followup WHERE intent_id={report_id} AND text LIKE '%rn_%'")=='2'
@@ -2064,6 +2507,90 @@ DELIMITER ;
                 aid=r['id'];step(mode,aid,'progressed');step(mode,aid,'applied');step(mode,aid,'completed')
                 for row in sql(f"SELECT id FROM payment_followup_intents WHERE service_operation_id={aid}").splitlines():
                     assert php(mode,'followup',id=int(row))=='acknowledged'
+                age_followups(refusal,[notice])
+                audit_followups(mode,refusal,{notice:'projection'},'auto_renewal_low_wallet')
+                auto_reports=[int(v) for v in sql(f"SELECT id FROM payment_followup_intents WHERE service_operation_id={aid} AND stage='auto_renewal_report' ORDER BY id").splitlines()]
+                assert auto_reports
+                age_followups(aid,auto_reports)
+                audit_followups(mode,aid,{i:'projection' for i in auto_reports},'auto_renewal_report')
+                # Original source-derived event, staged by the production sealed
+                # writer under a historical wording. Two equal copies, a distinct
+                # body and a recovered UNKNOWN are separate known dispositions.
+                staff=list(range(9121 if mode=='strict' else 9131,9126 if mode=='strict' else 9136))
+                for user in staff:
+                    sql(f"INSERT INTO users(userid,name,username,refcode,wallet,date,isAdmin,first_start) VALUES ({user},'Historical report staff','staff_{user}','0',0,'1700000000',1,'sent'); "
+                        f"INSERT INTO setting(type,value) VALUES ('ADMIN_ROLE_{user}','manager')")
+                old_ids=[]
+                for j,user in enumerate(staff):
+                    ident=php(mode,'historical_auto_report_stage',id=aid,owner=1001,recipient=user,
+                        historical_copy='Original historical wording' if j!=2 else 'Distinct historical wording')
+                    assert ident>0
+                    old_ids.append(ident)
+                    if j==3:
+                        assert php(mode,'followup',id=ident,unknown_ack=True)=='unknown'
+                        token=php(mode,'preview_followup',id=ident,actor=9001)
+                        assert php(mode,'followup',id=ident,actor=9001,confirmation=token)=='acknowledged'
+                    else:assert php(mode,'followup',id=ident)=='acknowledged'
+                # Age only the new rows, not the already-retained service/parent.
+                targets=','.join(map(str,old_ids))
+                sql(f"UPDATE payment_followup_intents SET created_at=created_at-INTERVAL 100 DAY,updated_at=updated_at-INTERVAL 100 DAY,dispatched_at=dispatched_at-INTERVAL 100 DAY,acknowledged_at=acknowledged_at-INTERVAL 100 DAY WHERE id IN ({targets}); "
+                    f"UPDATE payment_followup_attempts SET started_at=started_at-INTERVAL 100 DAY,finished_at=finished_at-INTERVAL 100 DAY WHERE intent_id IN ({targets})")
+                audit_followups(mode,aid,dict(zip(old_ids[:4],['canonical','duplicate','canonical','ambiguous'])),'historical_auto_duplicate')
+                assert int(sql(f"SELECT body_source_intent_id FROM payment_followup_intents WHERE id={old_ids[1]}"))==old_ids[0]
+                # Verify the direct reference and authenticated originals survive
+                # a real dump/restore, with no replay send in the restored DB.
+                restored='fixture_historical_auto_'+mode
+                sql('CREATE DATABASE '+restored+' CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
+                path=work/(restored+'.sql')
+                with path.open('wb') as f:
+                    subprocess.run(['mariadb-dump','--no-defaults','--socket='+str(work/'mysql.sock'),'-uroot','--single-transaction','--skip-lock-tables',DB],env=env,stdout=f,stderr=subprocess.PIPE,check=True,timeout=60)
+                with path.open('rb') as f:
+                    subprocess.run(['mariadb','--no-defaults','--socket='+str(work/'mysql.sock'),'-uroot',restored],env=env,stdin=f,capture_output=True,check=True,timeout=60)
+                check='CHECKSUM TABLE payment_followup_intents,payment_followup_attempts,service_operations,wallet_entries,fixture_followup'
+                def restored_sql(q):return owned.sql_command(work,env,q,restored).strip()
+                assert [row.split('\t')[-1] for row in restored_sql(check).splitlines()]==[row.split('\t')[-1] for row in sql(check).splitlines()]
+                saved_wire=restored_sql('SELECT COUNT(*) FROM fixture_followup')
+                assert php(mode,'followup',id=old_ids[1],fixture_db=restored)=='acknowledged'
+                assert restored_sql('SELECT COUNT(*) FROM fixture_followup')==saved_wire
+                sql('DROP DATABASE '+restored)
+                # A deterministic original quote contradiction blocks a single
+                # old report, rather than pausing the entire maintenance request.
+                # Another valid 429-retried report on the same original event
+                # is checked after restoring the source, independently.
+                first=int(reports[0].split('\t')[0])
+                age_followups(winner,[first])
+                original_quote=sql(f"SELECT HEX(quote_payload),quote_sha256 FROM service_operations WHERE id={winner}").split('\t')
+                raw=sql(f"SELECT HEX(sealed_payload) FROM payment_followup_intents WHERE id={first}")
+                sql(f"UPDATE service_operations SET quote_payload=JSON_REMOVE(quote_payload,'$.request.policy.automatic_renewal.wallet_before'),quote_sha256=SHA2(quote_payload,256),updated_at=updated_at WHERE id={winner}")
+                try:
+                    blocked=php(mode,'historical_followup_fact',id=first,preview=True)
+                    assert blocked=={'eligible':False,'payload_bytes':0,'reason':'followup_evidence_unconfirmed'},blocked
+                    assert php(mode,'historical_followup_fact',id=first,preview=False)==blocked
+                    tail=old_ids[4]
+                    tail_size=int(sql(f"SELECT OCTET_LENGTH(sealed_payload) FROM payment_followup_intents WHERE id={tail}"))
+                    before_ids={i:sql(f"SELECT sealed_payload,payload_sha256,state,COALESCE(body_source_intent_id,0) FROM payment_followup_intents WHERE id={i}") for i in [first,*old_ids[:4]]}
+                    before_source=sql('CHECKSUM TABLE service_operations,wallet_entries,payment_followup_attempts')
+                    wire=sql('SELECT COUNT(*) FROM fixture_followup');native_before=len(requests)
+                    p=php(mode,'delivery_retention',preview=True)
+                    assert int(p['preview_eligible'])==1 and int(p['preview_blocked'])==2 and int(p['preview_excluded'])==4,p
+                    done=php(mode,'delivery_retention')['done']
+                    assert int(done['processed_count'])==1 and int(done['blocked_targets'])==2 and int(done['excluded_count'])==4,done
+                    assert before_ids=={i:sql(f"SELECT sealed_payload,payload_sha256,state,COALESCE(body_source_intent_id,0) FROM payment_followup_intents WHERE id={i}") for i in before_ids}
+                    assert int(sql(f"SELECT body_source_intent_id FROM payment_followup_intents WHERE id={tail}"))==old_ids[0]
+                    kept_size=int(sql(f"SELECT OCTET_LENGTH(sealed_payload) FROM payment_followup_intents WHERE id={tail}"))
+                    assert int(done['payload_bytes'])==int(p['preview_payload_bytes'])==tail_size-kept_size>0
+                    assert sql('CHECKSUM TABLE service_operations,wallet_entries,payment_followup_attempts')==before_source
+                    assert php(mode,'followup',id=tail)=='acknowledged'
+                    assert sql('SELECT COUNT(*) FROM fixture_followup')==wire and len(requests)==native_before
+                    assert int(php(mode,'delivery_retention',preview=True)['preview_eligible'])==0
+                    retention_metrics.append(dict(mode=mode,kind='historical_auto_blocked_source_continues',eligible_id=tail,blocked_ids=[first,old_ids[3]],original_bytes=tail_size,retained_bytes=kept_size,saved_bytes=tail_size-kept_size))
+                finally:
+                    sql(f"UPDATE service_operations SET quote_payload=UNHEX('{original_quote[0]}'),quote_sha256='{original_quote[1]}',updated_at=updated_at WHERE id={winner}")
+                audit_followups(mode,winner,{first:'projection'},'valid_elapsed_auto_report_retry')
+                # Subsequent business scenarios use the original audience.
+                sql("UPDATE users SET isAdmin=0 WHERE userid IN ("+','.join(map(str,staff))+")")
+                cases.append(mode+'_historical_automatic_report_duplicate_original_restore_and_blocked_source')
+                cases.append(mode+'_terminal_automatic_renewal_and_low_wallet_report_retention')
                 cases.append(mode+'_auto_low_wallet_durable_notice_and_deliberate_reenable')
                 cases.append(mode+'_automatic_renewal_low_wallet_no_charge')
                 # Before the first possible reset, automatic renewal refreshes
@@ -2446,11 +2973,36 @@ DELIMITER ;
                 assert php(mode,'deliver',id=did)=='deferred'
                 sql(f"UPDATE payment_delivery_parts SET state='pending' WHERE intent_id={did} AND part_no=2")
                 sql(f"UPDATE payment_delivery_intents SET updated_at=NOW(),next_attempt_at=DATE_ADD(NOW(6),INTERVAL 1 DAY) WHERE service_operation_id IS NOT NULL AND state='pending' AND id<>{did}")
+                sql(f"UPDATE payment_delivery_intents SET created_at=created_at-INTERVAL 40 SECOND,updated_at=updated_at WHERE id={did}; "
+                    f"UPDATE payment_delivery_attempts SET started_at=started_at-INTERVAL 40 SECOND,finished_at=finished_at-INTERVAL 40 SECOND WHERE intent_id={did}")
                 due_part(did,2)
                 assert php(mode,'maintain_delivery',limit=1)==dict(checked=1,acknowledged=1,unknown=0,deferred=0)
                 assert part_states(did)==['acknowledged']*count
                 assert wire_counts(did)=={p:(2 if p==2 else 1) for p in range(1,count+1)}
                 assert finance()==before and len(requests)==n
+                original=sql(f"SELECT HEX(sealed_payload) FROM payment_delivery_intents WHERE id={did}")
+                reject=int(sql(f"SELECT attempt_no FROM payment_delivery_attempts WHERE intent_id={did} AND result='rejected'"))
+                original_end=sql(f"SELECT finished_at FROM payment_delivery_attempts WHERE intent_id={did} AND attempt_no=1")
+                valid=php(mode,'historical_delivery_fact',id=did,preview=True)
+                assert valid['eligible'] and valid['payload_bytes']>0,valid
+                for edit_sql,restore_sql in [
+                    (f"UPDATE payment_delivery_attempts SET retry_after_seconds=3600 WHERE intent_id={did} AND attempt_no={reject}",
+                     f"UPDATE payment_delivery_attempts SET retry_after_seconds=35 WHERE intent_id={did} AND attempt_no={reject}"),
+                    (f"UPDATE payment_delivery_attempts SET telegram_error_code=400 WHERE intent_id={did} AND attempt_no={reject}",
+                     f"UPDATE payment_delivery_attempts SET telegram_error_code=429 WHERE intent_id={did} AND attempt_no={reject}"),
+                    (f"UPDATE payment_delivery_attempts SET finished_at=finished_at+INTERVAL 10 SECOND WHERE intent_id={did} AND attempt_no=1",
+                     f"UPDATE payment_delivery_attempts SET finished_at='{original_end}' WHERE intent_id={did} AND attempt_no=1"),
+                ]:
+                    sql(edit_sql)
+                    blocked=php(mode,'historical_delivery_fact',id=did,preview=True)
+                    assert not blocked['eligible'] and blocked['reason']=='delivery_evidence_unconfirmed',blocked
+                    assert php(mode,'historical_delivery_fact',id=did,preview=False)==blocked
+                    assert sql(f"SELECT HEX(sealed_payload) FROM payment_delivery_intents WHERE id={did}")==original
+                    sql(restore_sql)
+                assert php(mode,'historical_delivery_fact',id=did,preview=False)==valid
+                assert php(mode,'deliver',id=did)=='acknowledged'
+                assert wire_counts(did)=={p:(2 if p==2 else 1) for p in range(1,count+1)}
+                cases.append(mode+'_paid_multipart_retention_requires_elapsed_retry_and_serial_history')
                 cases.append(mode+'_multipart_atomic_manifest_frozen_text_429_due_only')
                 # Local account lease and original credential proof must
                 # remain valid on a part-specific operator redrive.
@@ -3076,22 +3628,77 @@ DELIMITER ;
                             buy=route in ('standard','custom','agent-single','agent-bulk')
                             sql("UPDATE users SET is_agent="+str(int(agency))+",discount_percent='"+json.dumps(dict(normal=10))+"',step='none' WHERE userid=1001")
                             h=f'matrix-{mode}-{name}-{route}'
-                            if buy:
-                                kwargs={}
-                                if route=='custom':kwargs=dict(days=4,volume=2,description=h.replace('_','-'))
-                                elif agency:kwargs=dict(agent_bought=1,quantity=quantity)
-                                pid=php(mode,'checkout_insert',hash=h,type='BUY_SUB',price=initial,**kwargs)
-                                assert pid>0,(mode,name,route)
-                            else:
-                                cb={'renew':f'renewAccount{order}','day':f'selectPlanDayIncrease{order}_{dayoffer}',
-                                    'volume':f'increaseVolumePlan{order}_{voloffer}'}[route]
-                                rr=php(mode,'telegram_addon_quote',actor=1001,callback=cb)
-                                assert rr['messages'],(mode,name,route,rr)
-                                pid=nrows("SELECT MAX(id) FROM pays WHERE user_id=1001")
-                            assert sql(f"SELECT price FROM pays WHERE id={pid}")==str(campaign_price),(mode,name,route,pid)
+                            def create_checkout(hash_id):
+                                if buy:
+                                    kwargs={}
+                                    if route=='custom':kwargs=dict(days=4,volume=2,description=hash_id.replace('_','-'))
+                                    elif agency:kwargs=dict(agent_bought=1,quantity=quantity)
+                                    pid=php(mode,'checkout_insert',hash=hash_id,type='BUY_SUB',price=initial,**kwargs)
+                                    assert pid>0,(mode,name,route)
+                                else:
+                                    cb={'renew':f'renewAccount{order}','day':f'selectPlanDayIncrease{order}_{dayoffer}',
+                                        'volume':f'increaseVolumePlan{order}_{voloffer}'}[route]
+                                    rr=php(mode,'telegram_addon_quote',actor=1001,callback=cb)
+                                    assert rr['messages'],(mode,name,route,rr)
+                                    pid=nrows("SELECT MAX(id) FROM pays WHERE user_id=1001")
+                                assert sql(f"SELECT price FROM pays WHERE id={pid}")==str(campaign_price),(mode,name,route,pid)
+                                assert php(mode,'historical_checkout',pay=pid) is True,(mode,name,route,'original campaign context',pid)
+                                rr=php(mode,'checkout_discount',pay=pid,code='matrix-coupon',actor=1001)
+                                assert rr['success'] and rr['price']==final_price,(mode,name,route,rr)
+                                assert php(mode,'historical_checkout',pay=pid) is True,(mode,name,route,'stacked coupon context',pid)
+                                return pid
                             b=balance();l=ledger();nw=len(writes());np=posts()
-                            rr=php(mode,'checkout_discount',pay=pid,code='matrix-coupon',actor=1001)
-                            assert rr['success'] and rr['price']==final_price,(mode,name,route,rr)
+                            if method=='wallet':
+                                # Exercise one real abandoned writer per route and mode,
+                                # including campaign/coupon, not a clone of a paid row.
+                                abandoned=create_checkout(h+'-old')
+                                identity="id,hash_id,user_id,type,plan_id,server_id,price,day,volume,order_id,request_date,draft_expires_at,agent_count,agent_bought"
+                                original=sql(f"SELECT {identity} FROM pays WHERE id={abandoned}")
+                                payload="COALESCE(OCTET_LENGTH(description),0)+COALESCE(OCTET_LENGTH(provider_snapshot),0)+COALESCE(OCTET_LENGTH(addon_scope_snapshot),0)+COALESCE(OCTET_LENGTH(checkout_draft_context),0)"
+                                original_bytes=int(sql(f"SELECT {payload} FROM pays WHERE id={abandoned}"))
+                                if route in ('day','volume'):
+                                    original_scope=sql(f"SELECT HEX(addon_scope_snapshot) FROM pays WHERE id={abandoned}")
+                                    original_context=sql(f"SELECT HEX(checkout_draft_context) FROM pays WHERE id={abandoned}")
+                                    mutations=[
+                                        "addon_scope_snapshot=JSON_REMOVE(addon_scope_snapshot,'$.native_entitlement')",
+                                        "addon_scope_snapshot=JSON_SET(addon_scope_snapshot,'$.native_entitlement.expire',NULL)",
+                                        "addon_scope_snapshot=JSON_SET(addon_scope_snapshot,'$.native_entitlement.quota',NULL)",
+                                        "addon_scope_snapshot=JSON_SET(addon_scope_snapshot,'$.native_entitlement.observed_at',draft_expires_at+1)",
+                                        "addon_scope_snapshot=JSON_SET(addon_scope_snapshot,'$.native_entitlement.quota',9223372036854775807)",
+                                        "checkout_draft_context=JSON_SET(checkout_draft_context,'$.campaign.terms.config.stack',false)",
+                                        "checkout_draft_context=JSON_SET(checkout_draft_context,'$.discounts[0].terms.config.stack',false)",
+                                    ]
+                                    # Clone the original quote, not a paid
+                                    # row. Test actual expiry and cleanup of
+                                    # each contradictory original separately.
+                                    for n,mut in enumerate(mutations):
+                                        sql(f"INSERT INTO pays(hash_id,user_id,type,plan_id,server_id,order_id,price,day,volume,description,agent_count,agent_bought,request_date,draft_expires_at,state,checkout_draft_context,provider_snapshot,addon_scope_snapshot) "
+                                            f"SELECT CONCAT('invalid-',id,'-{n}'),user_id,type,plan_id,server_id,order_id,price,day,volume,description,agent_count,agent_bought,request_date,draft_expires_at,'pending',checkout_draft_context,provider_snapshot,addon_scope_snapshot FROM pays WHERE id={abandoned}")
+                                        bad=nrows("SELECT MAX(id) FROM pays")
+                                        sql(f"UPDATE pays SET {mut} WHERE id={bad}")
+                                        original_bad=sql(f"SELECT HEX(checkout_draft_context),HEX(addon_scope_snapshot),HEX(provider_snapshot) FROM pays WHERE id={bad}")
+                                        assert php(mode,'historical_checkout',pay=bad) is False,(mode,route,mut)
+                                        blocked=php(mode,'historical_checkout_retention',pay=bad)
+                                        assert not blocked['preview']['eligible'] and not blocked['actual']['compacted'] and blocked['preview']['reason']==blocked['actual']['reason']=='draft_evidence_unconfirmed',blocked
+                                        assert sql(f"SELECT HEX(checkout_draft_context),HEX(addon_scope_snapshot),HEX(provider_snapshot) FROM pays WHERE id={bad}")==original_bad
+                                    assert sql(f"SELECT HEX(addon_scope_snapshot) FROM pays WHERE id={abandoned}")==original_scope
+                                    assert sql(f"SELECT HEX(checkout_draft_context) FROM pays WHERE id={abandoned}")==original_context
+
+                                # Current mutable commercial terms cannot be used to
+                                # classify the historical original.
+                                pause(False)
+                                result=php(mode,'historical_checkout_retention',pay=abandoned)
+                                pause(True)
+                                after_bytes=int(sql(f"SELECT {payload} FROM pays WHERE id={abandoned}"))
+                                assert result['preview']['eligible'] and result['actual']['compacted'] and not result['repeat']['eligible'],result
+                                assert original_bytes-after_bytes==result['preview']['payload_bytes']==result['actual']['payload_bytes']>0
+                                assert sql(f"SELECT {identity} FROM pays WHERE id={abandoned}")==original
+                                assert sql(f"SELECT state FROM pays WHERE id={abandoned}")=='expired'
+                                assert nrows(f"SELECT COUNT(*) FROM payment_attempts WHERE pay_row_id={abandoned}")==0
+                                retention_metrics.append(dict(kind='abandoned_checkout',mode=mode,route=route,
+                                    original_population=1,eligible_rows=1,original_bytes=original_bytes,retained_bytes=after_bytes,
+                                    saved_bytes=original_bytes-after_bytes,repeat_eligible=0))
+                            pid=create_checkout(h)
                             h=sql(f"SELECT hash_id FROM pays WHERE id={pid}")
                             assert (balance(),ledger(),len(writes()),posts())==(b,l,nw,np)
                             if route=='renew':
@@ -4034,6 +4641,39 @@ DELIMITER ;
                 assert finance()==before and len(requests)==n
                 assert max_display>max_wire,(max_wire,max_display)
                 cases.append('actual_large_buy_all_names_bounded_durable_owner_channel_reports')
+                def page_dispositions(op,stage):
+                    pages=sql(f"SELECT id,stage FROM payment_followup_intents WHERE service_operation_id={op} AND stage LIKE '{stage}_p%' ORDER BY id").splitlines()
+                    assert pages,(op,stage)
+                    expected={};original={}
+                    for row in pages:
+                        ident,page=row.split('\t');ident=int(ident)
+                        assert php(mode,'followup',id=ident)=='acknowledged'
+                        wire=sql(f"SELECT HEX(text),COALESCE(HEX(keys_json),'NULL') FROM fixture_followup WHERE intent_id={ident}")
+                        key=(page,wire)
+                        expected[ident]='duplicate' if key in original else 'canonical'
+                        original.setdefault(key,ident)
+                    assert 'duplicate' in expected.values(),expected
+                    return expected
+                completed=page_dispositions(op,'service_completed')
+                age_followups(op,completed)
+                audit_followups(mode,op,completed,'service_completed_continuation')
+                # Original partial bulk resolution must have real retained
+                # account names, the original refund, and real continuation
+                # pages, not fabricated stage labels.
+                partial=issue(mode,'partial-report-'+('z'*72),42);fund(mode,partial)
+                for _ in range(40):step(mode,partial,'applied');step(mode,partial,'progressed')
+                faults.append('get_unavailable');step(mode,partial,'pending','pg_vendor_unavailable')
+                plan=php(mode,'resolution_preview',id=partial,decision='refunded')
+                assert plan and plan['retained']==40 and plan['refund']>0,plan
+                result=php(mode,'resolve',id=partial,decision='refunded',token=plan['token'])
+                assert result['status']=='refunded' and result['retained']==40,result
+                resolved=page_dispositions(partial,'service_resolution')
+                customer=int(sql(f"SELECT id FROM payment_followup_intents WHERE service_operation_id={partial} AND stage='service_resolution' AND role='service_customer'"))
+                assert php(mode,'followup',id=customer)=='acknowledged'
+                resolved[customer]='projection';age_followups(partial,resolved)
+                audit_followups(mode,partial,resolved,'service_partial_refund_continuation_and_customer')
+                cases.append('terminal_service_continuations_and_partial_refund_exact_original_deduplication')
+
             if 'plan-recovery' in active:
                 for mode in modes:
                     plan_recovery_cases(mode)
@@ -4148,7 +4788,7 @@ DELIMITER ;
         finally:
             release.set();server.shutdown();server.server_close();thread.join(5)
     result=dict(complete=True,cases=len(cases),checks=cases,requests=len(requests),posts=posts(),
-        section=args.section,mysqli_modes=list(modes))
+        section=args.section,mysqli_modes=list(modes),retention_metrics=retention_metrics)
     if args.report:args.report.write_text(json.dumps(result,indent=2)+'\n')
     print(json.dumps(result))
 

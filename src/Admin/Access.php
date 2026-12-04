@@ -143,7 +143,7 @@ function achbotAdminButtonCapability(string $key): string {
     return match($key) {
         'bot_reports'=>'stats','server_settings'=>'servers',
         'categories_settings','plan_settings'=>'plans',
-        'gateways_settings'=>'gateways','gateway_rules_settings'=>'gateway_rules','bot_settings'=>'bot_settings',
+        'gateways_settings'=>'gateways','gateway_rules_settings'=>'gateway_rules','bot_settings'=>'operations',
         'admins_list'=>'admins','user_reports'=>'customers',
         'ban_user','unban_user'=>'moderation','manage_order_database'=>'orders',
         'agent_list'=>'agents', default=>'operations',
@@ -153,6 +153,9 @@ function achbotAdminButtonCapability(string $key): string {
  * A null result is a customer action and keeps its own current authorization. */
 function achbotAdminRequestCapability(string $value): ?string {
     if ($value==='' || in_array($value,['none','mainMenu','navHome','evidenceHome','wizwizch'],true)) return null;
+    // The settings landing page has a storage-only projection for Operators.
+    // All other settings callbacks retain their original capability.
+    if ($value==='botSettings') return 'operations';
     $groups=[
         'admin'=>'~^managePanel$~D',
         'admins'=>'~^(?:adminsList|addNewAdmin|delAdmin|adminRole\\||adminAssign\\||adminNotify\\|)~D',
@@ -168,7 +171,7 @@ function achbotAdminRequestCapability(string $value): ?string {
         'moderation'=>'~^(?:banUser|unbanUser|toggleBan_)~D',
         'orders'=>'~^(?:switchLocation|switchServer|manageorderdatabase|showUserSubscriptions|selectOrderByRemark_userid_|returnToPanel_|deleteOrder_|confirmDeleteOrder_|orderWarningStatus_|changeExpireDate_|changeToken_|changeUUID_|changeServerId_|selectServerId_|changeFileId_|selectFileId_|quickUserOrderDetails_|userOrderDetails|searchUsersConfig|adminToggleAutoRenew|awaitingOrderRemarkOnly|awaitingUserIdSelection_|manageOrderById_|awaitingExpireChange_|awaitingToken_|awaitingUUID_)~D',
         'payments'=>'~^(?:attentionReceipt_|attentionDelivery|attentionService|attentionReport|pa_|declineAction|apiEvidenceResume_|gatewayReview_[ARV]_)~D',
-        'operations'=>'~^(?:managePanel|messageToSpeceficUser|sendMessageToUser|increaseUserWallet|decreaseUserWallet|achbotWalletAdmin|increaseWalletUser|decreaseWalletUser|achbotWalletReason:|achbotWalletDebt:|walletDebt|addSubscriptionToCustomer|createMultipleAccounts|createAcc|awaiting_userid_input|giftVolumeAndDay|giftTo|giftServer|achbotDirectGift|mainMenuButtons|delMainButton|addNewMainButton|setMainButtonAnswer|promo|discount_codes|addDiscount|editDiscount|delDiscount|editD|setDiscount|grantDiscountUser|discountArchive|discountAudience|discountTarget|toggleDiscount|copyHash|message2All|broadcast|editBroadcastAsk_|editBroadcastPolicy_|chooseSendGroup_|cancelBroadcast|noDontSend2all|yesSend2All|pinManageAll|pinManageSelect_|jobCancel_|jobCreate_|jobsStatus|s2a_|bc_edit_|ticketsList|ticketsCategory|addTicketCategory|delTicketCat_|allTickets|newTickets|openTickets|reply_|answer_|pgResetAccount)~D',
+        'operations'=>'~^(?:st\\||storageInput_|managePanel|messageToSpeceficUser|sendMessageToUser|increaseUserWallet|decreaseUserWallet|achbotWalletAdmin|increaseWalletUser|decreaseWalletUser|achbotWalletReason:|achbotWalletDebt:|walletDebt|addSubscriptionToCustomer|createMultipleAccounts|createAcc|awaiting_userid_input|giftVolumeAndDay|giftTo|giftServer|achbotDirectGift|mainMenuButtons|delMainButton|addNewMainButton|setMainButtonAnswer|promo|discount_codes|addDiscount|editDiscount|delDiscount|editD|setDiscount|grantDiscountUser|discountArchive|discountAudience|discountTarget|toggleDiscount|copyHash|message2All|broadcast|editBroadcastAsk_|editBroadcastPolicy_|chooseSendGroup_|cancelBroadcast|noDontSend2all|yesSend2All|pinManageAll|pinManageSelect_|jobCancel_|jobCreate_|jobsStatus|s2a_|bc_edit_|ticketsList|ticketsCategory|addTicketCategory|delTicketCat_|allTickets|newTickets|openTickets|reply_|answer_|pgResetAccount)~D',
     ];
     foreach ($groups as $capability=>$pattern) if (preg_match($pattern,$value)) return $capability;
     return null;

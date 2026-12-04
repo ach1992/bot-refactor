@@ -14,6 +14,8 @@ declare(strict_types=1);
 $root=$argv[1];$db=new mysqli('localhost','root','',$argv[3],0,$argv[2]);
 $db->set_charset('utf8mb4');$spec=json_decode($argv[4],true,32,JSON_THROW_ON_ERROR);
 require_once $root.'/src/Broadcast/HistoryCleanupRoutes.php';
+require_once $root.'/src/Broadcast/Retention.php';
+require_once $root.'/src/Broadcast/AdvertisingReports.php';
 require_once $root.'/src/Telegram/Conversation.php';
 $actor=$spec['actor']??9001;$primary=9001;$id=$spec['id']??8;$mode=$spec['mode']??1;
 $scope=$spec['scope']??'j'.$id;$GLOBALS['botToken']='999999:fixture';
@@ -32,6 +34,14 @@ $action=$spec['callback']??'jobCreate_pin_'.$id;
 $frame=(object)['message_id'=>701,'date'=>time(),'chat'=>(object)['id'=>$actor,'type'=>'private'],
     'from'=>(object)['id'=>999999,'is_bot'=>true],
     'reply_markup'=>(object)['inline_keyboard'=>[[(object)['callback_data'=>$spec['keyboard']??$action]]]]];
+function adSlice(mysqli $db,int $id,array $spec): array {
+    if (!$db->begin_transaction()) throw new RuntimeException('fixture_begin');
+    try {
+        $r=achbotAdRetentionSliceLocked($db,$id,$spec['cutoff'],$spec['after']??0,$spec['batch']??2);
+        if ($spec['rollback']??false) $db->rollback(); else $db->commit();
+        return $r;
+    } catch (Throwable $e) {$db->rollback();throw $e;}
+}
 $update=(object)['update_id'=>$spec['update']??1000,'callback_query'=>(object)['data'=>$action,
     'from'=>(object)['id'=>$spec['sender']??$actor,'is_bot'=>false],'message'=>$frame]];
 if (isset($spec['input'])) $update=(object)['update_id'=>$spec['update']??1001,'message'=>(object)[
@@ -45,6 +55,11 @@ try {
         'confirm'=>achbotBroadcastCleanupConfirm($db,$actor,$primary,$mode,$scope,$spec['token']),
         'slice'=>achbotBroadcastCleanupSlice($db,$primary,$spec['batch']??2),
         'report'=>achbotBroadcastOutcomeCounts($db,$id),
+        'ad_report'=>achbotAdReport($db,$id),
+        'ad_preview'=>achbotAdRetentionPreview($db,$id,$spec['cutoff']),
+        'ad_slice'=>adSlice($db,$id,$spec),
+        'ad_touch'=>achbotAdTouch($db,$actor,$spec['token'],1000,$spec['event'],$spec['now']),
+
         'status'=>achbotBroadcastCleanupStatus($db,$id),
         'action'=>achbotBroadcastQueueAction($db,$actor,$primary,$id,'pin',update:$update),
         'route'=>['handled'=>$row===null || achbotBroadcastCleanupHandle($db,$actor,$primary,$row,$update),'events'=>$GLOBALS['events']],
@@ -226,6 +241,144 @@ def main():
         assert sql("SELECT draft_create_key FROM send_list WHERE id=31")=='b'*64
         assert sql("SELECT COUNT(*) FROM broadcast_history_cleanup WHERE broadcast_id IN (31,32)")=='0'
         cases.append('discarded_draft_tombstones_excluded_from_retention_preserve_legacy_unknown')
+        # Original ACKs, two independently pinned windows, and attribution
+        # remain distinct. This fixture has no external requests.
+        cutoff=1700001000
+        def tracking(ident,track=100,attribute=200):
+            sql(f"UPDATE send_list SET delivery_purpose='marketing',tracking_seconds={track},attribution_seconds={attribute} WHERE id={ident}")
+        def entry(ident,uid,ack,track,touch=None,attribute=None):
+            tail=',NULL,NULL,NULL' if touch is None else f',{touch},101,{touch+attribute}'
+            sql(f"INSERT INTO broadcast_ad_entries(broadcast_id,user_row_id,userid,token_sha256,ack_at,track_until,last_touch_at,last_message_id,touch_until) SELECT {ident},id,userid,SHA2(MD5(CONCAT('{ident}:',userid)),256),{ack},{ack+track}{tail} FROM users WHERE userid={uid}")
+        job(40,3,['acknowledged']*5)
+        tracking(40)
+        entry(40,1001,1700000000,100)
+        entry(40,9001,1700000000,100,1700000050,200)
+        entry(40,9002,1700000850,100,1700000949,200) # touch still in window
+        entry(40,1002,1700000000,101) # contradictory original window
+        entry(40,1003,1700000000,100,1700000050,200)
+        # Seed an original admitted operation and its exact FK relation;
+        # the real report verifier must preserve the original relation.
+        quote=json.dumps({'request':{'kind':'BUY','price':100,'quantity':1,'server_id':1,'order_id':0}},separators=(',',':'))
+        sql(f"INSERT INTO service_operations(id,command_kind,command_ref,user_row_id,userid,kind,quote_payload,quote_sha256,price_toman,stage,created_at,updated_at) SELECT 401,'checkout','fixture-401',id,userid,'BUY','{quote}',SHA2('{quote}',256),100,'awaiting_funds',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6) FROM users WHERE userid=1003")
+        sql("INSERT INTO broadcast_ad_attributions(service_operation_id,broadcast_id,user_row_id,touch_at,touch_message_id,admitted_at) SELECT 401,40,id,1700000050,101,1700000051 FROM users WHERE userid=1003")
+        original=call('ad_report',id=40)
+        assert original['tracked_ack']==5 and original['unique_entry']==3 and original['conversion']['admitted']==1 and original['conversion']['unknown']==0,original
+        p=call('ad_preview',id=40,cutoff=cutoff)
+        assert p=={'reason':None,'eligible':2,'touched':1},p
+        # Force a failure after the actual deletion but before its counter
+        # update; both the original rows and the report must be restored.
+        before=sql('SELECT * FROM broadcast_ad_entries WHERE broadcast_id=40 ORDER BY user_row_id')
+        sql("CREATE TRIGGER fixture_ad_retention_fail BEFORE UPDATE ON send_list FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture ad checkpoint failure'")
+        assert 'error' in call('ad_slice',id=40,cutoff=cutoff,batch=5)
+        sql('DROP TRIGGER fixture_ad_retention_fail')
+        assert sql('SELECT * FROM broadcast_ad_entries WHERE broadcast_id=40 ORDER BY user_row_id')==before
+        assert call('ad_report',id=40)==original
+        r=call('ad_slice',id=40,cutoff=cutoff,batch=5,rollback=True)
+        assert r['removed']==2 and call('ad_report',id=40)==original,r
+        assert sql('SELECT * FROM broadcast_ad_entries WHERE broadcast_id=40 ORDER BY user_row_id')==before
+        # Run two separate connections concurrently from the same initial
+        # cursor, then continue from zero. Each row contributes at most once.
+        import concurrent.futures
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            futures=[pool.submit(call,'ad_slice',id=40,cutoff=cutoff,batch=2) for _ in range(2)]
+            parallel_results=[f.result() for f in futures]
+        assert all('error' not in r for r in parallel_results),parallel_results
+        cursor=0
+        while True:
+            r=call('ad_slice',id=40,cutoff=cutoff,after=cursor,batch=2)
+            assert r['scanned']<=2 and call('ad_report',id=40)==original,r
+            if r['done']:break
+            assert r['cursor']>cursor;cursor=r['cursor']
+        assert sql('SELECT CONCAT(ad_compacted_ack,":",ad_compacted_touched) FROM send_list WHERE id=40')=='2:1'
+        assert sql('SELECT COUNT(*) FROM broadcast_ad_entries WHERE broadcast_id=40')=='3'
+        assert sql('SELECT COUNT(*) FROM broadcast_ad_attributions WHERE service_operation_id=401')=='1'
+        import hashlib
+        assert call('ad_touch',id=40,actor=1001,token=hashlib.md5(b'40:1001').hexdigest(),event=1700000050,now=cutoff) is False
+        assert call('ad_preview',id=40,cutoff=cutoff)['eligible']==0
+        p=preview(id=40,mode=2);assert p['tracked_entries']==3,p
+        assert confirm(p,id=40,mode=2)['status']=='queued';drain()
+        assert call('ad_report',id=40)==original
+        assert sql('SELECT COUNT(*) FROM broadcast_ad_entries WHERE broadcast_id=40')=='3'
+        cases.append('ad_retention_atomic_bounded_exact_cohort_with_attribution_and_existing_deep_cleanup')
+        # Reverse the windows: an expired touch is insufficient while entry
+        # remains valid. Cancelled-but-sending and inconsistent ACKs block.
+        job(41,3,['acknowledged']);tracking(41,200,20)
+        entry(41,1001,1700000900,200,1700000901,20)
+        assert call('ad_preview',id=41,cutoff=cutoff)['eligible']==0
+        assert call('ad_preview',id=41,cutoff=1700001100)['eligible']==1
+        job(42,4,['acknowledged','sending']);tracking(42)
+        entry(42,1001,1700000000,100)
+        assert call('ad_slice',id=42,cutoff=cutoff)['reason']=='unresolved_dispatch'
+        job(43,3,['acknowledged']);tracking(43)
+        assert call('ad_slice',id=43,cutoff=cutoff)['reason']=='inconsistent_tracking'
+        # A configured tracking policy without a purchase CTA does not
+        # turn acknowledged, untracked recipients into missing ad evidence.
+        sql("UPDATE send_list SET button_definition='[]' WHERE id=43")
+        assert call('ad_report',id=43)['measurable'] is False
+        assert call('ad_slice',id=43,cutoff=cutoff)['reason']=='not_terminal_tracked'
+        p=preview(id=43);assert len(p['jobs'])==1 and p['tracked_entries']==0,p
+        assert confirm(p,id=43)['status']=='queued';drain()
+        cases.append('ad_retention_both_windows_unresolved_inconsistent_and_nonmeasurable_contracts')
+        # Equal counts cannot substitute for original row/user identity.
+        job(44,3,['acknowledged','acknowledged']);tracking(44)
+        entry(44,1001,1700000000,100);entry(44,9001,1700000000,100)
+        sql("UPDATE broadcast_ad_entries SET userid=9002 WHERE broadcast_id=44 AND userid=1001")
+        conflict=sql('SELECT * FROM broadcast_ad_entries WHERE broadcast_id=44 ORDER BY user_row_id')
+        r=call('ad_slice',id=44,cutoff=cutoff,batch=1)
+        assert r['reason']=='inconsistent_ack' and r['removed']==0 and r['blocked']==r['scanned']==2,r
+        assert sql('SELECT * FROM broadcast_ad_entries WHERE broadcast_id=44 ORDER BY user_row_id')==conflict
+        assert not preview(id=44)['jobs']
+        # An original completed Deep transition explains legitimately absent
+        # message and recipient identities; count invariants still apply.
+        job(45,3,['acknowledged','acknowledged']);tracking(45)
+        entry(45,1001,1700000000,100);entry(45,9001,1700000000,100)
+        report=call('ad_report',id=45)
+        p=preview(id=45,mode=2);assert confirm(p,id=45,mode=2)['status']=='queued';drain()
+        assert sql('SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id=45')=='0'
+        assert sql('SELECT COUNT(*) FROM bc_messages WHERE broadcast_id=45')=='0'
+        r=call('ad_slice',id=45,cutoff=cutoff,batch=1)
+        assert r['removed']==1,r
+        sql("UPDATE send_list SET ad_compacted_ack=0 WHERE id=45")
+        r2=call('ad_slice',id=45,cutoff=cutoff,after=r['cursor'],batch=1)
+        assert r2['reason']=='inconsistent_tracking' and r2['blocked']==1 and r2['removed']==0,r2
+        sql("UPDATE send_list SET ad_compacted_ack=1 WHERE id=45")
+        r2=call('ad_slice',id=45,cutoff=cutoff,after=r['cursor'],batch=1)
+        assert r2['removed']==1 and call('ad_report',id=45)==report,r2
+        assert call('ad_preview',id=45,cutoff=cutoff)['eligible']==0
+        cases.append('ad_retention_original_ack_identity_and_resumed_cohort_after_deep')
+        # Real partial Deep: exactly one removed message cannot explain
+        # two absent message identities, even with matching total counts.
+        job(46,3,['acknowledged']*4);tracking(46)
+        for uid in (1001,9001,9002,1002):entry(46,uid,1700000000,100)
+        first_row=int(sql('SELECT MIN(user_row_id) FROM broadcast_ad_entries WHERE broadcast_id=46'))
+        sql(f"UPDATE broadcast_ad_entries SET ack_at={cutoff},track_until={cutoff+100} WHERE broadcast_id=46 AND user_row_id={first_row}")
+        original=call('ad_report',id=46)
+        p=preview(id=46,mode=2);assert confirm(p,id=46,mode=2)['status']=='queued'
+        for _ in range(10):
+            assert call('slice',batch=1) is True
+            if sql('SELECT COUNT(*) FROM bc_messages WHERE broadcast_id=46')=='3':break
+        assert sql('SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id=46')=='0'
+        assert sql('SELECT removed_messages FROM broadcast_history_cleanup WHERE broadcast_id=46')=='1'
+        assert sql('SELECT COUNT(*) FROM bc_messages WHERE broadcast_id=46')=='3'
+        first=call('ad_slice',id=46,cutoff=cutoff,batch=1)
+        assert first['removed']==0 and first['scanned']==1 and not first['done'],first
+        oldrow,olduid=map(int,sql(f"SELECT e.user_row_id,e.userid FROM broadcast_ad_entries e JOIN bc_messages m ON m.broadcast_id=e.broadcast_id AND m.userid=e.userid WHERE e.broadcast_id=46 AND e.user_row_id>{first['cursor']} ORDER BY e.user_row_id LIMIT 1").split('\t'))
+        fresh=int(sql('SELECT id FROM users WHERE userid=1003'))
+        sql(f"UPDATE broadcast_ad_entries SET user_row_id={fresh},userid=1003 WHERE broadcast_id=46 AND user_row_id={oldrow}")
+        conflict=sql('SELECT * FROM broadcast_ad_entries WHERE broadcast_id=46 ORDER BY user_row_id')
+        assert call('ad_preview',id=46,cutoff=cutoff)['reason']=='inconsistent_ack'
+        resumed=call('ad_slice',id=46,cutoff=cutoff,batch=1,after=first['cursor'])
+        assert resumed['reason']=='inconsistent_ack' and resumed['removed']==0,resumed
+        assert sql('SELECT * FROM broadcast_ad_entries WHERE broadcast_id=46 ORDER BY user_row_id')==conflict
+        sql(f"UPDATE broadcast_ad_entries SET user_row_id={oldrow},userid={olduid} WHERE broadcast_id=46 AND user_row_id={fresh}")
+        assert call('ad_report',id=46)==original
+        assert call('ad_preview',id=46,cutoff=cutoff)['eligible']==3
+        drain()
+        assert call('ad_slice',id=46,cutoff=cutoff,batch=5)['removed']==3
+        assert call('ad_report',id=46)==original
+        cases.append('ad_retention_partial_deep_finite_missing_ack_budget')
+
+
 
     result=dict(status='PASS',complete=True,cases=len(cases),scenarios=cases,external_requests=0,production_mutations=0)
     if args.report:args.report.write_text(json.dumps(result)+'\n')

@@ -376,10 +376,13 @@ function achbotFollowupRevisionRowsLocked(mysqli $db,array $r): array {
         AND kind='send' AND role IN ('service_admin','report_actor','service_channel')
         AND stage IN ('service_funded','service_completed','service_delivered','service_resolution')
         ORDER BY id FOR UPDATE",'is',[(int)$r['service_operation_id'],$r['recipient']]);
+    require_once __DIR__.'/FollowupRetention.php';
     $rows=[];
     foreach ($s->get_result()->fetch_all(MYSQLI_ASSOC) as $row) {
         $rank=achbotFollowupRevisionRank($row);
-        if (isset($rows[$rank]) || !achbotFollowupDecodePacket(null,$row,$row['pay_fingerprint']))
+        $valid=achbotFollowupRetentionMarker($row)?achbotFollowupRetainedValidLocked($db,$row):
+            achbotFollowupDecodePacket(null,$row,$row['pay_fingerprint'])!==null;
+        if (isset($rows[$rank]) || !$valid)
             throw new RuntimeException('followup_revision_identity_invalid');
         $rows[$rank]=$row;
     }
@@ -432,17 +435,11 @@ function achbotFollowupRevisionWireLocked(mysqli $db,array $r,array $rows): arra
     foreach ($rows as $otherRank=>$older) {
         if ($otherRank>=$rank) break;
         $last=achbotFollowupLastAttemptLocked($db,$older);
-        if (($last['result']??null)==='acknowledged') {
-            if ($older['state']!=='acknowledged' || (int)$last['ack_chat_id']===0 || (int)$last['ack_message_id']<=0 ||
-                (!str_starts_with($last['wire_recipient'],'@') && (string)$last['ack_chat_id']!==$last['wire_recipient']) ||
-                ($last['wire_action']!=='send' && (int)$last['wire_message_id']!==(int)$last['ack_message_id']))
-                throw new RuntimeException('followup_revision_ack_unproven');
-            $wire=['action'=>'edit_text','recipient'=>(string)$last['ack_chat_id'],'message'=>(int)$last['ack_message_id']];
-        } elseif ($last!==null && $last['result']==='rejected') {
-            if ($last['wire_action']==='edit_text' && achbotFollowupEditUnavailable($last['failure_reason']))
-                $wire=['action'=>'send','recipient'=>$last['wire_recipient'],'message'=>null];
-            elseif ($last['wire_action']==='send') $wire=achbotFollowupRecordedWire($last);
-        } elseif ($last!==null) throw new RuntimeException('followup_revision_predecessor_unresolved');
+        if (($last['result']??null)==='acknowledged' && $older['state']!=='acknowledged')
+            throw new RuntimeException('followup_revision_ack_unproven');
+        $wire=achbotFollowupRevisionPredecessorWire($wire,$last);
+        if ($wire===null) throw new RuntimeException(($last['result']??null)==='acknowledged'?
+            'followup_revision_ack_unproven':'followup_revision_predecessor_unresolved');
         // This can be a deadline inherited by an as-yet unattempted revision.
         if ($older['state']==='pending' && $older['next_attempt_at']!==null &&
             ($wait===null || $older['next_attempt_at']>$wait)) $wait=$older['next_attempt_at'];
@@ -532,6 +529,15 @@ function achbotFollowupDispatchOne(mysqli $db,int $id,int $actor=0,?string $conf
             throw new RuntimeException('followup_owner_changed');
         if ($r['intent_key']!==$owner['intent_key'] || $r['recipient']!==$owner['recipient'] ||
             $r['kind']!==$owner['kind']) throw new RuntimeException('followup_owner_changed');
+        require_once __DIR__.'/FollowupRetention.php';
+        if (achbotFollowupRetentionMarker($r)) {
+            if (!achbotFollowupRetainedValidLocked($db,$r))
+                throw new RuntimeException('followup_retained_identity_invalid');
+            // The compact representation is evidence only, never a packet
+            // that can be claimed, reconstituted or sent to Telegram.
+            $state=$actor===0?$r['state']:'stale';
+            $db->rollback();$opened=false;return $state;
+        }
         $revisions=[];
         if ($r['state']==='pending' || ($actor>0 && in_array($r['state'],['unknown','rejected'],true))) {
             $revisions=achbotFollowupRevisionRowsLocked($db,$r);

@@ -288,6 +288,43 @@ function achbotAddonQuote(array $order,array $context,string $kind,array $offer,
         $snapshot['native_entitlement']=['expire'=>$native['expire'],'quota'=>$native['quota'],'observed_at'=>time()];
     return json_encode($snapshot,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
 }
+/**
+ * Original scoped offer evidence, independent of today's catalogue. The
+ * scope hash commits the original offer's scope; it cannot be recovered
+ * from today's mutable offer or the account's possibly larger group set.
+ */
+function achbotAddonHistoricalQuote(array $pay,array $context,array $pin): bool {
+    if (preg_match('/\AINCREASE_(DAY|VOLUME)_([1-9][0-9]*)_([1-9][0-9]*)\z/D',$pay['type'],$m)!==1) return false;
+    $s=json_decode((string)$pay['addon_scope_snapshot'],true,32,JSON_THROW_ON_ERROR);
+    if (!is_array($s) || ($s['version']??null)!==1 ||
+        ($s['kind']??null)!==strtolower($m[1]) || ($s['offer_id']??null)!==(int)$m[3] ||
+        (int)$m[2]!==(int)$pay['order_id'] || ($s['order_id']??null)!==(int)$m[2] ||
+        ($s['server_id']??null)!==(int)$pay['server_id'] ||
+        ($s['provider']??null)!==($pin['provider']??null) ||
+        !is_string($s['remark']??null) || $s['remark']==='' ||
+        !is_int($s['units']??null) || $s['units']!==achbotPinnedAddonUnits($pay) ||
+        !is_int($s['base_price']??null) || $s['base_price']<0 ||
+        ($s['final_price']??null)!==achbotPromotionBasePrice($context,(int)$pay['price']) ||
+        !is_string($s['scope_hash']??null) || !preg_match('/^[a-f0-9]{64}$/D',$s['scope_hash']) ||
+        !is_array($s['native_groups']??null) || achbotAddonGroups($s['native_groups'])!==$s['native_groups'])
+        return false;
+    // Native identity is serialized in exactly the original source order.
+    $identity=array_intersect_key($pin,array_flip(['remote_user_id','remote_created_at','operation_marker',
+        'identity_mode','remote_username','adoption_sha256']));
+    if (!is_string($s['native_identity']??null) ||
+        !hash_equals($s['native_identity'],hash('sha256',json_encode($identity,JSON_THROW_ON_ERROR)))) return false;
+    if (isset($pin['remote_username']) && $pin['remote_username']!==$s['remark']) return false;
+    if (array_key_exists('native_entitlement',$s)) {
+        $n=$s['native_entitlement'];
+        if (!is_array($n) || !array_key_exists('expire',$n) ||
+            ($n['expire']!==null && (!is_int($n['expire']) || $n['expire']<=0)) ||
+            !array_key_exists('quota',$n) || ($n['quota']!==null && (!is_int($n['quota']) || $n['quota']<=0)) ||
+            !is_int($n['observed_at']??null) || $n['observed_at']<=0) return false;
+    }
+    return !array_diff(array_keys($s),['version','kind','offer_id','order_id','server_id','provider','remark',
+        'native_identity','native_groups','scope_hash','units','base_price','final_price','native_entitlement']);
+}
+
 /** Local quote and catalog checks: no provider HTTP; safe inside a locked SQL claim. */
 function achbotAddonCurrentLocked(mysqli $db,array $pay,array $order,bool $matchBasePrice=false,?int &$currentBasePrice=null): bool {
     $type=(string)($pay['type']??'');

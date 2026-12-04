@@ -245,8 +245,11 @@ if (preg_match('/^addToOrders([1-9][0-9]*)$/D',(string)$data,$match)) {
         if (!$q->execute() || $q->affected_rows!==1) throw new RuntimeException('import_insert');
         $orderId=(int)$q->insert_id;$q->close();
         achbotProviderAdoptExistingLocked($connection,$serverId,$remote,$proof,$finalUserId,$orderId,$actor,(int)$admin);
-        $q=$connection->prepare("UPDATE users SET temp=NULL,step='none' WHERE id=? AND userid=?");
-        $q->bind_param('ii',$id,$actor);$q->execute();$q->close();
+        // Only the verified committed attachment consumes this preview.
+        achbotImportPreviewClearLocked($connection,$actor);
+        $q=achbotProviderStatement($connection,"UPDATE users SET temp=NULL,step='none' WHERE id=? AND userid=?",'ii',[$id,$actor]);
+        $changed=$q->affected_rows;$q->close();
+        if ($changed!==1 || $connection->warning_count!==0) throw new RuntimeException('import_consume_write');
         require_once __DIR__.'/../Finance/OperationalReports.php';
         $adminMessage=achbotMessageHtml('operational_reports.import_report',[
             'user'=>$finalUserId,'remark'=>$remark,'order'=>$orderId,'server'=>$serverId,'actor'=>$actor]);

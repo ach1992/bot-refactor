@@ -13,10 +13,46 @@ function achbotServiceConversionColumns(): string {
         f.id AS refund_id,f.source_kind AS refund_kind,f.source_ref AS refund_ref,f.leg AS refund_leg,
         f.user_row_id AS refund_owner,f.userid AS refund_uid,f.delta_toman AS refund_delta,
         (SELECT COUNT(*) FROM payment_delivery_intents i WHERE i.service_operation_id=o.id
-            AND i.user_id=o.userid AND i.server_id=o.target_server_id AND SHA2(i.sealed_payload,256)=i.payload_sha256) AS recorded,
+            AND i.user_id=o.userid AND i.server_id=o.target_server_id AND i.sealed_payload NOT LIKE 'achdr1:%' AND SHA2(i.sealed_payload,256)=i.payload_sha256) AS recorded,
         (SELECT COUNT(*) FROM payment_delivery_intents i WHERE i.service_operation_id=o.id
-            AND i.user_id=o.userid AND i.server_id=o.target_server_id AND SHA2(i.sealed_payload,256)=i.payload_sha256
+            AND i.user_id=o.userid AND i.server_id=o.target_server_id AND i.sealed_payload NOT LIKE 'achdr1:%' AND SHA2(i.sealed_payload,256)=i.payload_sha256
             AND i.state='acknowledged' AND i.acknowledged_at IS NOT NULL) AS acknowledged";
+}
+/** SQL retains the original checksum fast path. Compact packets carry an
+ * authenticated original digest instead of the original bytes. Read those
+ * in one additional indexed query per report page, in the same snapshot,
+ * not one query per operation, and never count a marker by prefix alone.
+ * Historical statistics use the same parent-level integrity semantics;
+ * detailed completion/receipt evidence additionally checks the ACK journal. */
+function achbotServiceConversionRetainedPage(mysqli $db,array $rows): array {
+    if (!$rows) return $rows;
+    $byId=[];$quotes=[];
+    foreach ($rows as $i=>$row) $byId[(int)$row['id']]=$i;
+    $ids=array_keys($byId);
+    $slots=implode(',',array_fill(0,count($ids),'?'));
+    $q=achbotProviderStatement($db,"SELECT * FROM payment_delivery_intents WHERE service_operation_id IN ($slots)
+        AND sealed_payload LIKE 'achdr1:%'",str_repeat('i',count($ids)),$ids);
+    try {
+        foreach ($q->get_result() as $d) {
+            require_once __DIR__.'/DeliveryRetention.php';
+            // Missing installation key is not evidence of zero conversions.
+            achbotPaymentEvidenceKey();
+            $i=$byId[(int)$d['service_operation_id']];
+            $row=$rows[$i];
+            if ((int)$d['user_id']!==(int)$row['userid'] || (int)$d['server_id']!==(int)$row['target_server_id']) continue;
+            $proof=achbotDeliveryRetainedDecode($d);
+            if (!$proof) continue;
+            try {
+                $quote=$quotes[$i]??=achbotServiceConversionQuote($row);
+                if (!is_array($quote['target']??null) || !isset($quote['request']['quantity'],$quote['request']['server_id'],
+                    $quote['request']['order_id']) || ($row['kind']==='BUY' && !isset($quote['target']['physical']))) continue;
+                achbotServiceDeliveryOriginalBinding($row,$quote,$d,(int)$d['ordinal'],$proof['binding']);
+            } catch (DomainException|JsonException|RuntimeException $e) {continue;}
+            $rows[$i]['recorded']=(int)$row['recorded']+1;
+            $rows[$i]['acknowledged']=(int)$row['acknowledged']+1;
+        }
+    } finally {$q->close();}
+    return $rows;
 }
 function achbotServiceConversionJoins(): string {
     return " LEFT JOIN wallet_entries d ON d.id=o.debit_entry_id LEFT JOIN wallet_entries f ON f.id=o.refund_entry_id ";

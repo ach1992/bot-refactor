@@ -72,7 +72,24 @@ function sendMessage($text,$keys=null,$mode=null,$uid=null){
 require_once $root.'/src/Telegram/UserEvents.php';
 $userInfo=achbotProviderRow($connection,'SELECT * FROM users WHERE userid=?','i',[$from_id])??[];
 if (isset($spec['cached_step'])) $userInfo['step']=$spec['cached_step'];
-if (isset($spec['dispatch'])) achbotOperationalReportDispatch($connection,$spec['dispatch']);
+if (isset($spec['retention'])) {
+    require_once $root.'/src/Storage/Maintenance.php';
+    $start=achbotStorageBeginPreview($connection,9001,9001,'delivery');
+    if ($start['status']!=='previewing') throw new RuntimeException('fixture_retention_preview');
+    $token=$start['request']['token'];
+    $drain=static function() use($connection,$token) {
+        do {
+            $r=achbotStorageSlice($connection,9001,100);
+            if (!in_array($r['status'],['progress','ready','done'],true)) throw new RuntimeException('fixture_retention_slice');
+        } while($r['status']==='progress');
+        return achbotStorageRequest($connection,$token);
+    };
+    $preview=$drain();
+    $c=achbotStorageControl($connection,9001,9001,$token,(int)$preview['control_version'],'confirm');
+    if ($c['status']!=='queued') throw new RuntimeException('fixture_retention_confirm');
+    $events[]=['retention',$preview,$drain()];
+}
+elseif (isset($spec['dispatch'])) achbotOperationalReportDispatch($connection,$spec['dispatch']);
 elseif (($spec['route']??'')==='discount') require $root.'/src/Agent/Discounts.php';
 elseif (($spec['route']??'')==='rejected') require $root.'/src/Agent/Rejected.php';
 else require $root.'/src/Agent/Applications.php';
@@ -393,6 +410,25 @@ def main():
                         field(1001,'is_agent')=='2' and not states(ref(gen,'result')) and outgoing(events,1001)==0 and
                         field(9001,'step')==f'agencyApprove1001_{gen}_77')
                 finally:sql('DROP TRIGGER fixture_agency_fail')
+            reset()
+            # Add an eligible second staff copy of the original request.
+            # Latest service_admin row is the actual generation reader.
+            sql("DELETE FROM setting WHERE type IN ('ADMIN_NOTIFY_9002','ADMIN_ROLE_9002');INSERT INTO setting(type,value) VALUES ('ADMIN_NOTIFY_9002','on'),('ADMIN_ROLE_9002','manager')")
+            _,gen=request(strict=strict)
+            reference=ref(gen)
+            admin_rows=sql(f"SELECT id,recipient,state FROM payment_followup_intents WHERE operational_ref='{reference}' AND role='service_admin' ORDER BY id").splitlines()
+            assert len(admin_rows)==2 and all(x.endswith('\tacknowledged') for x in admin_rows),admin_rows
+            original,duplicate=[int(x.split('\t')[0]) for x in admin_rows]
+            sql(f"UPDATE payment_followup_intents SET created_at=created_at-INTERVAL 100 DAY,updated_at=updated_at-INTERVAL 100 DAY,dispatched_at=dispatched_at-INTERVAL 100 DAY,acknowledged_at=acknowledged_at-INTERVAL 100 DAY WHERE operational_ref='{reference}';"
+                f"UPDATE payment_followup_attempts a JOIN payment_followup_intents r ON r.id=a.intent_id SET a.started_at=a.started_at-INTERVAL 100 DAY,a.finished_at=a.finished_at-INTERVAL 100 DAY WHERE r.operational_ref='{reference}'")
+            events,_=run(9001,retention=True,strict=strict)
+            check(tag+':agency_original_generation_survives_duplicate_compaction',
+                  len(events)==1 and events[0][0]=='retention' and int(events[0][2]['processed_count'])==1 and
+                  sql(f"SELECT body_source_intent_id FROM payment_followup_intents WHERE id={duplicate}").strip()==str(original))
+            decline(gen,strict=strict)
+            check(tag+':agency_decision_uses_compacted_original_generation',
+                  field(1001,'is_agent')=='-1' and states(ref(gen,'result'))==['1001\tacknowledged'])
+            sql("DELETE FROM setting WHERE type='ADMIN_ROLE_9002';UPDATE setting SET value='off' WHERE type='ADMIN_NOTIFY_9002'")
             reset()
             # Original event and state both roll back if notification storage fails.
             trigger("""CREATE TRIGGER fixture_agency_outbox BEFORE INSERT ON payment_followup_intents FOR EACH ROW

@@ -37,10 +37,14 @@ CREATE TABLE `bc_jobs` (
   `updated_at` datetime DEFAULT NULL,
   `replacement_markup` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
   `unknown_markup_cnt` int(11) NOT NULL DEFAULT 0,
+  `body_source_action_id` int(11) DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `idx_state` (`state`),
   KEY `idx_broadcast_action` (`broadcast_id`,`action`),
-  KEY `idx_bc_state_updated_id` (`state`,`updated_at`,`id`)
+  KEY `idx_bc_state_updated_id` (`state`,`updated_at`,`id`),
+  KEY `idx_bc_body_source` (`body_source_action_id`),
+  CONSTRAINT `fk_bc_body_source` FOREIGN KEY (`body_source_action_id`) REFERENCES `bc_jobs` (`id`),
+  CONSTRAINT `ck_bc_body_source` CHECK (`body_source_action_id` IS NULL OR (`state`=3 AND `action`='edit' AND `new_text` IS NULL AND `new_html` IS NULL))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
@@ -442,6 +446,7 @@ CREATE TABLE `payment_followup_intents` (
   `next_attempt_at` datetime(6) DEFAULT NULL,
   `wallet_entry_id` bigint(20) unsigned DEFAULT NULL,
   `operational_ref` varchar(128) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  `body_source_intent_id` bigint(20) unsigned DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_followup_pay_key` (`pay_row_id`,`intent_key`),
   UNIQUE KEY `uq_followup_service_key` (`service_operation_id`,`intent_key`),
@@ -449,10 +454,13 @@ CREATE TABLE `payment_followup_intents` (
   UNIQUE KEY `uq_followup_operational_key` (`operational_ref`,`intent_key`),
   KEY `idx_followup_pending` (`state`,`updated_at`),
   KEY `idx_followup_due` (`state`,`next_attempt_at`,`id`),
+  KEY `idx_followup_body_source` (`body_source_intent_id`),
+  CONSTRAINT `fk_followup_body_source` FOREIGN KEY (`body_source_intent_id`) REFERENCES `payment_followup_intents` (`id`),
   CONSTRAINT `fk_followup_payment` FOREIGN KEY (`pay_row_id`) REFERENCES `pays` (`id`),
   CONSTRAINT `fk_followup_service` FOREIGN KEY (`service_operation_id`) REFERENCES `service_operations` (`id`),
   CONSTRAINT `fk_followup_wallet` FOREIGN KEY (`wallet_entry_id`) REFERENCES `wallet_entries` (`id`),
-  CONSTRAINT `ck_followup_original_source` CHECK (`operational_ref` is null and (`wallet_entry_id` is null and (`pay_row_id` is not null or `service_operation_id` is not null) or `wallet_entry_id` is not null and `pay_row_id` is null and `service_operation_id` is null) or `operational_ref` is not null and `wallet_entry_id` is null and `pay_row_id` is null and `service_operation_id` is null)
+  CONSTRAINT `ck_followup_original_source` CHECK (`operational_ref` is null and (`wallet_entry_id` is null and (`pay_row_id` is not null or `service_operation_id` is not null) or `wallet_entry_id` is not null and `pay_row_id` is null and `service_operation_id` is null) or `operational_ref` is not null and `wallet_entry_id` is null and `pay_row_id` is null and `service_operation_id` is null),
+  CONSTRAINT `ck_followup_body_source` CHECK (`body_source_intent_id` IS NULL OR ((`operational_ref` IS NOT NULL OR (`service_operation_id` IS NOT NULL AND (`stage`='auto_renewal_report' OR `stage` REGEXP '^(service_completed|service_resolution)_p[1-9][0-9]{0,9}$'))) AND `state`='acknowledged' AND `kind`='send' AND `message_id` IS NULL))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
@@ -608,6 +616,9 @@ CREATE TABLE `send_list` (
   `attribution_seconds` bigint(20) DEFAULT NULL,
   `button_definition` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
   `copy_origin` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
+  `ad_compacted_ack` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `ad_compacted_touched` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `discarded_not_after` datetime(6) DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_broadcast_occurrence` (`automation_id`,`occurrence_at`),
   UNIQUE KEY `uq_broadcast_draft_create` (`draft_create_key`),
@@ -627,7 +638,8 @@ CREATE TABLE `send_list` (
   CONSTRAINT `ck_broadcast_automation_draft` CHECK (`automation_draft_config` IS NULL OR json_valid(`automation_draft_config`)),
   CONSTRAINT `ck_broadcast_tracking` CHECK ((`tracking_seconds` IS NULL AND `attribution_seconds` IS NULL) OR (`tracking_seconds` IS NOT NULL AND `tracking_seconds`>0 AND `attribution_seconds` IS NOT NULL AND `attribution_seconds`>0 AND `delivery_purpose` IS NOT NULL AND `delivery_purpose`='marketing' AND `type` NOT IN ('draft','forwardall'))),
   CONSTRAINT `ck_broadcast_occurrence` CHECK ((`automation_id` IS NULL AND `occurrence_at` IS NULL AND `automation_actor_row_id` IS NULL) OR (`automation_id` IS NOT NULL AND `automation_actor_row_id` IS NOT NULL AND `automation_actor_row_id`>0 AND `occurrence_at` IS NOT NULL AND `occurrence_at`>0 AND `state` IN (1,2,3,4) AND `delivery_purpose`='marketing' AND `audience_frozen_at` IS NOT NULL)),
-  CONSTRAINT `ck_broadcast_rule_edit` CHECK (`edit_automation_id` IS NULL OR (`state`=0 AND `automation_id` IS NULL))
+  CONSTRAINT `ck_broadcast_rule_edit` CHECK (`edit_automation_id` IS NULL OR (`state`=0 AND `automation_id` IS NULL)),
+  CONSTRAINT `ck_broadcast_ad_compacted` CHECK (`ad_compacted_touched`<=`ad_compacted_ack` AND (`ad_compacted_ack`=0 OR (`state` IN (3,4) AND `audience_frozen_at` IS NOT NULL AND `tracking_seconds` IS NOT NULL AND `history_summary` IS NOT NULL)))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE `broadcast_history_cleanup` (
@@ -647,6 +659,46 @@ CREATE TABLE `broadcast_history_cleanup` (
   KEY `idx_broadcast_cleanup_queue` (`state`,`id`),
   CONSTRAINT `fk_broadcast_cleanup_job` FOREIGN KEY (`broadcast_id`) REFERENCES `send_list` (`id`),
   CONSTRAINT `ck_broadcast_cleanup_state` CHECK (`mode` IN (1,2) AND `actor`>0 AND `removed_recipients`<=`planned_recipients` AND `removed_messages`<=`planned_messages` AND (`mode`=2 OR `planned_messages`=0) AND (`planned_recipients`>0 OR `planned_messages`>0) AND ((`state`='queued' AND `finished_at` IS NULL) OR (`state`='revoked' AND `finished_at` IS NOT NULL) OR (`state`='done' AND `finished_at` IS NOT NULL AND `removed_recipients`=`planned_recipients` AND `removed_messages`=`planned_messages`)))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `storage_maintenance` (
+  `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  `token` char(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `actor` bigint(20) NOT NULL,
+  `category` varchar(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `policy_revision` char(32) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  `state` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `control_version` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `retention_days` bigint(20) unsigned NOT NULL,
+  `cutoff` bigint(20) unsigned NOT NULL,
+  `source_plan` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL CHECK (json_valid(`source_plan`)),
+  `source_index` int(10) unsigned NOT NULL DEFAULT 0,
+  `ceiling_id` bigint(20) unsigned NOT NULL,
+  `cursor_id` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `cursor_time` datetime DEFAULT NULL,
+  `target_id` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `entry_cursor` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `preview_eligible` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `preview_excluded` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `preview_blocked` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `preview_payload_bytes` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `processed_count` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `excluded_count` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `blocked_targets` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `payload_bytes` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `error_count` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `last_reason` varchar(48) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  `requested_at` datetime(6) NOT NULL DEFAULT current_timestamp(6),
+  `last_served_at` datetime(6) NOT NULL DEFAULT current_timestamp(6),
+  `next_due` bigint(20) unsigned NOT NULL DEFAULT 0,
+  `finished_at` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_storage_maintenance_token` (`token`),
+  KEY `idx_storage_maintenance_work` (`state`,`next_due`,`last_served_at`,`id`),
+  KEY `idx_storage_maintenance_category` (`category`,`state`,`id`),
+  CONSTRAINT `ck_storage_maintenance_scope` CHECK (`actor`>0 AND `category`<>'' AND `cursor_id`<=`ceiling_id` AND `target_id`<=`ceiling_id` AND (`target_id`>0 OR `entry_cursor`=0)),
+  CONSTRAINT `ck_storage_maintenance_state` CHECK ((`state` IN ('previewing','ready','queued','paused_preview','paused_cleanup') AND `finished_at` IS NULL) OR (`state` IN ('done','cancelled','revoked') AND `finished_at` IS NOT NULL)),
+  CONSTRAINT `ck_storage_maintenance_auto` CHECK (`policy_revision` IS NULL OR `state` NOT IN ('previewing','ready','paused_preview'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE `broadcast_automations` (

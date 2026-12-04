@@ -95,8 +95,9 @@ function achbotPromotionReportSnapshot(mysqli $db,int $id,?int $since,?int $unti
     do {
         $q=achbotProviderStatement($db,$query,$types.'i',[...$params,$cursor]);
         $seen=0;
-        try {
-        foreach ($q->get_result() as $row) {
+        try {$page=$q->get_result()->fetch_all(MYSQLI_ASSOC);}
+        finally {$q->close();}
+        foreach (achbotServiceConversionRetainedPage($db,$page) as $row) {
             $cursor=(int)$row['id'];++$seen;
             $included=false;
             try {
@@ -133,7 +134,6 @@ function achbotPromotionReportSnapshot(mysqli $db,int $id,?int $since,?int $unti
                 }
             }
         }
-        } finally {$q->close();}
     } while ($seen===500);
     $result['unique']=count($customers);
     return achbotPromotionReportLimits($db,$id,$rule,$result);

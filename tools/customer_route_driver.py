@@ -316,6 +316,45 @@ case 'topup':
     $events[]=['topup',startWalletPayment($connection,$botUrl,$from_id,
         100000,(string)$userInfo['step'],(int)$update->update_id,$message_id)];
     break;
+case 'historical_checkout':
+    require_once $root.'/src/Finance/CheckoutAdmission.php';
+    $p=achbotProviderRow($connection,'SELECT * FROM pays WHERE id=?','i',[(int)$spec['pay']]);
+    $events[]=['historical_checkout',achbotCheckoutHistoricalContext($p)];break;
+case 'historical_checkout_retention':
+    require_once $root.'/src/Finance/DraftRetention.php';
+    $id=(int)$spec['pay'];$p=achbotProviderRow($connection,'SELECT * FROM pays WHERE id=?','i',[$id]);
+    if (!achbotPayUxExpireDraft($connection,$id,(int)$p['draft_expires_at']+1)) throw new RuntimeException('fixture_checkout_expire');
+    $cutoff=time()+86400;$preview=achbotDraftRetentionPreview($connection,$id,$cutoff);
+    $lease=achbotOriginalDispatchLeaseBegin($connection,$id);
+    if ($lease!=='owned') throw new RuntimeException('fixture_checkout_retention_lease');
+    try {
+        $connection->begin_transaction();
+        $actual=achbotDraftRetentionCompactLocked($connection,$id,$cutoff);
+        $connection->commit();
+    } catch (Throwable $e) {$connection->rollback();throw $e;}
+    finally {achbotOriginalDispatchLeaseEnd($connection,$id,$lease);}
+    $events[]=['historical_checkout_retention',$preview,$actual,achbotDraftRetentionPreview($connection,$id,$cutoff)];break;
+case 'retention_status_fixture':
+    require_once $root.'/src/Finance/PaymentMessages.php';
+    [$pay,$attempt]=achbotPayUxProjectionSource($connection,(int)$spec['pay']);
+    $events[]=['status',achbotPayUxProjection($connection,$pay,$attempt,'status')];break;
+case 'retention_fixture':
+    require_once $root.'/src/Storage/Maintenance.php';
+    $start=achbotStorageBeginPreview($connection,9001,9001,'delivery');
+    if ($start['status']!=='previewing') throw new RuntimeException('fixture_retention_preview');
+    $token=$start['request']['token'];
+    $drain=static function() use ($connection,$token) {
+        for ($i=0;$i<1000;$i++) {
+            $r=achbotStorageSlice($connection,9001,100);
+            if (in_array($r['status'],['ready','done'],true)) return achbotStorageRequest($connection,$token);
+            if ($r['status']!=='progress') throw new RuntimeException('fixture_retention_slice_'.$r['status']);
+        }
+        throw new RuntimeException('fixture_retention_incomplete');
+    };
+    $preview=$drain();
+    $q=achbotStorageControl($connection,9001,9001,$token,(int)$preview['control_version'],'confirm');
+    if ($q['status']!=='queued') throw new RuntimeException('fixture_retention_confirm');
+    $events[]=['retention',$preview,$drain()];break;
 case 'wallet_bonus_recovery_fixture':
     require_once $root.'/src/Finance/WalletPromotions.php';
     require_once $root.'/src/Finance/PaymentCredit.php';

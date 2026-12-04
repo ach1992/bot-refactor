@@ -193,16 +193,44 @@ try {
     $broadcastFailed=true;
     error_log('achbot_broadcast_worker_failed class='.get_class($error).' code='.(int)$error->getCode());
 }
+// One existing maintenance lane, shared by legacy scoped Smart/Deep and
+// cross-domain lifecycle. Give each available lane one bounded turn before
+// yielding to the existing soft time budget; one failing lane must not
+// prevent the other lane or later Cron children from running.
+$cleanupDeadline=hrtime(true)+3_000_000_000;
+$legacyCleanup=true;$storageCleanup=true;
 try {
     require_once __DIR__ . '/../src/Broadcast/HistoryCleanup.php';
-    // Yield after a small maintenance slice; never monopolize the shared
-    // coordinator. Batch commits allow large jobs without a total cap.
-    $cleanupDeadline=hrtime(true)+3_000_000_000;
-    while (hrtime(true)<$cleanupDeadline && achbotBroadcastCleanupSlice($connection,(int)($admin??0))) {}
 } catch (Throwable $error) {
-    $broadcastFailed=true;
+    $legacyCleanup=false;$broadcastFailed=true;
     error_log('achbot_history_cleanup_worker_failed class='.get_class($error).' code='.(int)$error->getCode());
 }
+try {
+    require_once __DIR__ . '/../src/Storage/Maintenance.php';
+    achbotStorageScheduleAutomatic($connection,(int)($admin??0));
+} catch (Throwable $error) {
+    $broadcastFailed=true;
+    // A malformed policy must not prevent previously confirmed manual
+    // work from continuing. The domain worker rechecks auto authority.
+    $storageCleanup=function_exists('achbotStorageSlice');
+    error_log('achbot_storage_scheduler_failed class='.get_class($error).' code='.(int)$error->getCode());
+}
+do {
+    if ($legacyCleanup) try {
+        $legacyCleanup=achbotBroadcastCleanupSlice($connection,(int)($admin??0));
+    } catch (Throwable $error) {
+        $legacyCleanup=false;$broadcastFailed=true;
+        error_log('achbot_history_cleanup_worker_failed class='.get_class($error).' code='.(int)$error->getCode());
+    }
+    if ($storageCleanup) try {
+        $turn=achbotStorageSlice($connection,(int)($admin??0));
+        $storageCleanup=!in_array($turn['status'],['idle','busy'],true);
+        if (in_array($turn['status'],['paused_preview','paused_cleanup'],true)) $broadcastFailed=true;
+    } catch (Throwable $error) {
+        $storageCleanup=false;$broadcastFailed=true;
+        error_log('achbot_storage_cleanup_worker_failed class='.get_class($error).' code='.(int)$error->getCode());
+    }
+} while (($legacyCleanup || $storageCleanup) && hrtime(true)<$cleanupDeadline);
         exit($broadcastFailed?1:0);
     }
     if ($workerMode==='services') {
