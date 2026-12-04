@@ -57,6 +57,9 @@ for the distinct v0.12.7 and v0.13.x schema transitions.
 For scheduled Telegram backups, see [multipart delivery and verified restore](docs/FRESH-INSTALL.md#telegram-database-backup-delivery).
 For cancellation and genuine original-payment recovery, see
 [payment checkout and message lifecycle](docs/PAYMENT-UX-LIFECYCLE.md).
+Staff sales, user and subscription statistics use native Rich Message tables;
+see [Telegram presentation](docs/TELEGRAM-PRESENTATION.md#staff-statistics-overviews).
+
 
 ## Documentation
 
