@@ -534,6 +534,167 @@ a separate disposable-only rebuild reduced it to 3,145,728 bytes.
 These are fixture measurements, not production capacity estimates or
 a claim of full notification retention.
 
+## Physical reclamation and recovery — operator workflow
+
+Logical cleanup makes old payload/row space reusable inside the engine.
+It does not promise a smaller tablespace file or additional OS free space.
+Physical reclamation is a separate, explicitly authorized maintenance
+operation, never a Bot callback, automatic retention action or Cron DDL.
+Do not rebuild every table merely because a cleanup request completed.
+Use the actual installed engine/version, topology and measurable space
+benefit. The following is a review/runbook contract, not a standing approval
+to connect to or change any installed instance.
+
+### 1. Identify and measure the exact target
+
+- Record the target instance, active runtime release/manifest, database
+  identity, MariaDB version, canonical schema state, retention request
+  results, current writes and maintenance/replication topology. Use the
+  existing installed identity/recovery record (#183). Resolve any drift
+  before planning a rebuild.
+- On the separately authorized target, select the exact database with
+  the existing operator connection mechanism. Do not read or print bot
+  credentials, SQL contents or private configuration. For MariaDB 10.6+,
+  run the read-only [inventory query](../tools/storage_reclaim_inventory.sql).
+  Inspect the selected_schema on every returned row and exact expected
+  table roster. The InnoDB information_schema views require PROCESS;
+  use the authorized operator's metadata access, not an expanded bot
+  runtime grant. Missing permission, missing mapping, encoded/partitioned
+  names and non-InnoDB layouts require separate evidence; never infer a
+  tablespace from today's global default. The query is not an execution
+  planner that authorizes a table rebuild.
+- Inspect actual server settings (read-only):
+```sql
+SELECT DATABASE(), VERSION(), @@hostname, @@port, @@datadir;
+SHOW GLOBAL VARIABLES WHERE Variable_name IN (
+  'innodb_file_per_table','innodb_defragment',
+  'innodb_optimize_fulltext_only','innodb_online_alter_log_max_size',
+  'innodb_tmpdir','tmpdir','log_bin','binlog_format','read_only',
+  'wsrep_on','lock_wait_timeout'
+);
+```
+  Check replication/cluster role and actual backup/restore capabilities
+  using the deployment's supported operational tools. A variable absent
+  on that version is not a value of zero. The server connection metadata
+  must match the authorized host; do not use remote paths on the client.
+- Interpret inventory: FILE_SIZE is the apparent file length,
+  ALLOCATED_SIZE the engine-reported allocated blocks; TABLE_ROWS,
+  DATA_LENGTH, INDEX_LENGTH, DATA_FREE are metadata estimates. A positive
+  SPACE with a confirmed individual file maps to an actual per-table
+  tablespace; SPACE=0 is the shared system tablespace. Do not add shared
+  DATA_FREE across tables or treat it as recoverable disk space. Use
+  actual same-host file metadata and filesystem measurements, not
+  sensitive file content. Resolve relative FILENAME against the confirmed
+  datadir; honor absolute/external DATA DIRECTORY and mount mappings.
+  Example GNU/Linux read-only commands, with paths taken from the
+  verified inventory (never guessed):
+```bash
+stat --printf='size=%s blocks=%b block_size=%B device=%d\n' -- "$table_file"
+df -P -B1 -- "$table_file" "$temporary_directory" "$backup_directory"
+```
+  Inspect every configured temporary directory/device, including
+  innodb_tmpdir if separate, backup destination and actual binlog/redo
+  storage. Account for device sharing, concurrent growth, sparse files,
+  quotas and other reservations; do not count the same free space twice.
+- For each candidate table, document why payload/rows were demonstrably
+  retired, exact logical savings, observed physical allocation and
+  reusable space, expected operational benefit and remaining uncertainty.
+  Skip a rebuild when normal page reuse is preferable; this is a
+  per-target engineering decision, not a fixed minimum age/size threshold.
+
+### 2. Rehearse, choose method, and request exact approval
+
+Restore a coherent current runtime/schema and an authorized representative
+snapshot in an isolated environment with no webhook, Cron, external
+settlement or provider execution. Record the backup's trusted digest,
+schema/version, restore completeness, protected logical checksums,
+reference/report/replay invariants and recovery timing. Sensitive real
+backups remain in their authorized private recovery environment; never
+copy them into development fixtures or Git. Use synthetic source-real
+history for ordinary development.
+
+Test the exact rebuild method on the matching engine version/layout.
+For a confirmed InnoDB file-per-table layout, a table rebuild can release
+unused file space; a system-tablespace rebuild does not shrink ibdata1
+and can enlarge it. Current global innodb_file_per_table=ON alone does
+not prove that an existing table has its own file. MariaDB OPTIMIZE can
+be defragmentation-only on versions with innodb_defragment enabled, or
+fulltext-only under the corresponding setting. Where supported, explicit
+ALTER TABLE ... FORCE / ALGORITHM and LOCK options can make the rebuild
+and concurrency semantics clear; verify the chosen syntax/behavior on
+that exact version. Do not silently fall back to a blocking copy, change
+server variables, rebuild shared storage, change binlog/replication
+behavior or assume that online DDL has no exclusive metadata-lock phase.
+
+Measure peak space per affected device (old file, new table/index,
+temporary sort/change-log files, binlog/redo/backup and expected
+concurrent growth), observed lock/wait and duration, resulting allocated
+bytes and actual table data/reports. Base required headroom and
+maintenance window on those measurements and local uncertainty, not an
+arbitrary percentage or a guaranteed savings estimate. If the expected
+benefit is not established, retain reusable space. The separate Owner
+approval identifies exact instance/database/table(s), method, planned
+write coordination/downtime, expected physical effect, headroom evidence,
+backup/restore proof, replication behavior, recovery path and authority
+for any consequential operational change. Do not equate release approval
+or retention-policy opt-in with DDL approval.
+
+### 3. Authorized execution and interrupted-work recovery
+
+- Revalidate identity, table layout, current activity, free space,
+  coherent recoverable backup and authority immediately before DDL.
+  Coordinate application/webhook/Cron and external writers using the
+  established maintenance procedure if the approved method needs it.
+  Capture a pre-DDL consistent logical fingerprint and business
+  invariants. A verified backup is useful only with a compatible runtime
+  and an actual restored/readback proof. Preserve evidence of any newer
+  financial or Native effects; do not overwrite them with an old snapshot.
+- Execute only the approved table/method in the confirmed database;
+  monitor metadata lock, progress, disk headroom, replication and
+  application health. Keep actual statement result/warnings, safe
+  correlation identity and before/after file metrics. A disconnected
+  client does not prove completion or rollback. Do not automatically
+  retry, delete temporary tablespace files or manipulate ibdata/.ibd files.
+  Determine whether the original server operation is still running,
+  inspect its safe diagnostics and table identity/readability, and
+  remeasure. If active, observe it; if failed, verify intact original
+  schema and data and resolve the actual cause before any approved retry.
+- After completion, independently verify exact unchanged logical
+  table/schema constraints and references, protected checksums/row facts,
+  original financial/settlement/ACK/recovery/replay and historical
+  reports (use a consistent snapshot or approved quiescent comparison).
+  With authorized concurrent writes, reconcile the exact legitimate
+  changes rather than compare unrelated points in time. Verify actual
+  allocated blocks and filesystem availability on the same device,
+  separate from logical payload savings. Validate health and the
+  approved restoration of writer schedules/maintenance state. No external
+  replay is needed for the isolated verification.
+- If integrity or runtime compatibility cannot be established, keep
+  affected writes stopped only within the authorized incident procedure;
+  preserve current database/files, diagnostics, newer commits and
+  backups. Choose verified fix-forward or coherent restore only after
+  assessing later writes and effects. Restore into isolation first,
+  compare all necessary facts and account/financial history, reconcile
+  later committed work, then obtain applicable approval for any actual
+  target recovery. Never use an old pre-cleanup PHP version against
+  incompatible compacted data or replace live history blindly.
+  Record final observed state, residual reusable/allocated space,
+  unresolved anomalies and recovery references in the existing
+  Issue/installed record, not a duplicate private data archive.
+
+MariaDB authority: [actual tablespace IDs](https://mariadb.com/docs/server/reference/system-tables/information-schema/information-schema-tables/information-schema-innodb-tables/information-schema-innodb_sys_tables-table),
+[tablespace file metadata](https://mariadb.com/docs/server/reference/system-tables/information-schema/information-schema-tables/information-schema-innodb-tables/information-schema-innodb_sys_tablespaces-table),
+[shared-space and defragmentation behavior](https://mariadb.com/docs/server/ha-and-performance/optimization-and-tuning/optimizing-tables/defragmenting-innodb-tablespaces),
+[online DDL locks and temporary files](https://mariadb.com/docs/server/server-usage/storage-engines/innodb/innodb-online-ddl/innodb-online-ddl-overview),
+[OPTIMIZE behavior and binary logging](https://mariadb.com/docs/server/ha-and-performance/optimization-and-tuning/optimizing-tables/optimize-table).
+The current disposable Wallet benchmark executes the same inventory
+query, compares real allocation to file metadata, checks all canonical
+table checksums across a separate rebuild and tests a shared-space
+probe with file_per_table subsequently ON. This is not installed
+maintenance acceptance or a mixed-domain capacity forecast.
+
+## Remaining cross-domain acceptance
+
 Remaining: independently resolve ambiguous historical discarded drafts and other
 terminal editor records where closure provenance is absent, operational
 notification, finalized service-effect/mutation/operation and issued-payment technical-field reductions against their actual consumers.
@@ -543,5 +704,5 @@ Existing source-owned terminal customer delivery representations already
 preserve original binding, digest, ACK and conversion/service/receipt readers.
 Complete representative combined large-history/restore and contention
 benchmarks, exact-candidate CI and independent review, and separately
-authorized physical reclamation/installed acceptance. No generic age-based
+authorized target-specific physical reclamation rehearsal/installed acceptance. No generic age-based
 deletion or duplicate full-history archive.

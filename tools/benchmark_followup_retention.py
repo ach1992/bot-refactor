@@ -5,6 +5,7 @@ import argparse
 import gzip
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -101,11 +102,36 @@ def main():
         def checksum(t,db=DB):return sql('CHECKSUM TABLE '+t,db).split('\t')[-1]
         table='payment_followup_intents'
         seed=php('seed')
+        inventory_query=(ROOT/'tools/storage_reclaim_inventory.sql').read_text()
+        def inventory():
+            # Execute the exact read-only operator inventory, not an assumed
+            # layout based on the current global file_per_table setting.
+            columns=('schema','table','engine','estimated_rows','data_bytes',
+                     'index_bytes','estimated_free_bytes','space','file_bytes',
+                     'allocated_bytes','filename','layout')
+            rows=[dict(zip(columns,r.split('\t'),strict=True))
+                  for r in sql(inventory_query).splitlines()]
+            assert all(r['schema']==DB for r in rows)
+            return {r['table']:r for r in rows}
         def snapshot():
             sql('ANALYZE TABLE '+table)
-            f=(w/'data'/DB/(table+'.ibd')).stat()
+            inv=inventory()
+            assert set(inv)==fixture.current_schema_tables()
+            meta=inv[table]
+            assert meta['engine']=='InnoDB' and meta['layout']=='file_per_table',meta
+            reported=Path(meta['filename'])
+            if not reported.is_absolute():reported=w/'data'/reported
+            f=reported.stat()
+            assert reported.resolve()==(w/'data'/DB/(table+'.ibd')).resolve()
+            assert int(meta['file_bytes'])==f.st_size and int(meta['allocated_bytes'])==f.st_blocks*512,meta
             vals=sql(f'SELECT COUNT(*),SUM(OCTET_LENGTH(sealed_payload)) FROM {table}').split('\t')
-            return dict(rows=int(vals[0]),payload_bytes=int(vals[1]),physical_file_bytes=f.st_size,allocated_bytes=f.st_blocks*512)
+            fs=reported.parent.stat()
+            v=os.statvfs(reported.parent)
+            return dict(rows=int(vals[0]),payload_bytes=int(vals[1]),physical_file_bytes=f.st_size,
+                        allocated_bytes=f.st_blocks*512,metadata_free_bytes=int(meta['estimated_free_bytes']),
+                        metadata_data_bytes=int(meta['data_bytes']),metadata_index_bytes=int(meta['index_bytes']),
+                        tablespace_id=int(meta['space']),layout=meta['layout'],
+                        filesystem_available_bytes=v.f_bavail*v.f_frsize,filesystem_device=fs.st_dev)
         def backup(path):
             start=time.monotonic()
             with path.open('wb') as f:
@@ -141,9 +167,29 @@ def main():
         assert all(checks.values()),checks
         verify=php('verify',restored);assert verify=={'verified':seed['eligible'],'wire':0},verify
         restore_seconds=time.monotonic()-start
-        start=time.monotonic();sql('OPTIMIZE TABLE '+table);rebuild_seconds=time.monotonic()-start
-        physical=snapshot();assert php('verify')==verify
+        # Physical maintenance is separate from logical cleanup. Verify all
+        # original table checksums across the actual isolated rebuild, not
+        # merely that the compacted replay still works.
+        before_rebuild={t:checksum(t) for t in fixture.current_schema_tables()}
+        start=time.monotonic();rebuild_result=sql('OPTIMIZE TABLE '+table);rebuild_seconds=time.monotonic()-start
+        assert any(row.split('\t')[-2:]==['status','OK'] for row in rebuild_result.splitlines()),rebuild_result
+        physical=snapshot()
+        assert before_rebuild=={t:checksum(t) for t in fixture.current_schema_tables()}
+        assert php('verify')==verify
+        # The current global default is not proof of an existing table's
+        # physical layout. Create a shared-space probe solely in this owned
+        # private fixture, then restore the default before inventory.
+        assert sql('SELECT @@global.innodb_file_per_table')=='1'
+        sql('SET GLOBAL innodb_file_per_table=OFF')
+        try:
+            sql('CREATE TABLE storage_shared_probe(id INT PRIMARY KEY) ENGINE=InnoDB')
+        finally:
+            sql('SET GLOBAL innodb_file_per_table=ON')
+        probe=inventory()['storage_shared_probe']
+        assert probe['space']=='0' and probe['layout']=='shared_system',probe
         out=dict(status='PASS',complete=True,synthetic_rows=args.rows,eligible=seed['eligible'],
+            physical_inventory_verified=True,physical_rebuild_all_checksums_exact=True,
+            shared_space_layout_verified=True,
             before=before,after_logical=after,after_rebuild=physical,backup_before=backup_before,backup_after=backup_after,
             restored_tables=len(checks),restore_seconds=restore_seconds,rebuild_seconds=rebuild_seconds,
             original_dimensions_exact=True,protected_rows_exact=True,original_ledger_attempts_exact=True,
