@@ -4464,6 +4464,38 @@ DELIMITER ;
                     assert native(order)['data_limit']==524288000 and abs(promo_epoch(native(order)['expire'])-int(time.time())-43200)<180
                     cases.append(mode+'_exact_subunit_wizard_checkout_native_delivery_renew_and_auto')
 
+                    # Existing per-subscription grant arithmetic and money
+                    # policy also apply to exact subunit agent/bulk plans.
+                    # 500 MiB*3 additional rounds down to 1 GiB; 12 hours
+                    # + fixed 1 day is exactly 36 hours, not 1 or 2 days.
+                    rid=promo_rule('exact-subunit-bulk',['standard'],{
+                        'volume':{'kind':'ratio','numerator':3,'denominator':1},
+                        'days':{'kind':'fixed','value':1}})
+                    sql("""UPDATE users SET wallet=50000,is_agent=1,discount_percent='{"normal":0}' WHERE userid=9002""")
+                    h=mode+'-exact-subunit-bulk'
+                    invoice=php(mode,'checkout_insert',hash=h,type='BUY_SUB',price=200,plan=pid,actor=9002,quantity=2,agent_bought=1)
+                    assert invoice>0 and sql(f"SELECT price FROM pays WHERE id={invoice}")=='160'
+                    assert php(mode,'historical_checkout',pay=invoice) is True
+                    result=php(mode,'checkout_wallet',hash=h,actor=9002)
+                    assert result['status']=='funded',result
+                    op=result['operation'];q=promo_quote(op)
+                    assert (q['price'],q['days'],q['volume'])==(160,'s:129600','b:1598029824'),q
+                    promo_pause(rid)
+                    for j in range(2):
+                        step(mode,op,'applied')
+                        step(mode,op,'completed' if j==1 else 'progressed')
+                    ids=[int(x) for x in sql(f"SELECT order_id FROM service_effects WHERE source_kind='service_operation' AND source_ref='{op}' ORDER BY ordinal").splitlines()]
+                    assert len(ids)==2 and all(native(i)['data_limit']==1598029824 for i in ids),ids
+                    assert all(abs(promo_epoch(native(i)['expire'])-int(time.time())-129600)<180 for i in ids),ids
+                    assert int(sql("SELECT wallet FROM users WHERE userid=9002"))==49840
+                    promo_one_usage(rid,op)
+                    assert php(mode,'checkout_wallet',hash=h,actor=9002)['status']=='already_funded'
+                    report=php(mode,'promotion_report',rule=rid)
+                    assert (report['funded'],report['completed'],report['paid'],report['recorded'],report['recorded_volume'],report['recorded_days'],report['unknown'])==(1,1,160,2,2,2,0),report
+                    cases.append(mode+'_exact_subunit_agent_bulk_ratio_and_fixed_grants_reports')
+                    sql("UPDATE users SET is_agent=0 WHERE userid=9002")
+
+
 
                     assert not faults and not errors,(faults,errors)
                 sql("UPDATE users SET is_agent=0,discount_percent=NULL WHERE userid=9002")

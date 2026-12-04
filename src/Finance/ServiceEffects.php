@@ -226,7 +226,8 @@ function achbotCreateNonPaymentAccount(
     $planId=(int)($p['plan_id']??0);
     $remark=(string)($p['remark']??'');
     $volume=$p['volume']??null;$days=$p['days']??null;
-    if (!achbotUnitValid($volume,'volume') || !achbotUnitValid($days,'days'))
+    if (!achbotUnitValid($volume,'volume') || !achbotUnitValid($days,'days') ||
+        ($kind==='admin_bulk' && (!is_int($days) || !is_int($volume) || $volume>achbotServiceVolumeMax())))
         throw new RuntimeException('nonpaid_effect_invalid_request');
     if (!in_array($kind,['free_trial','admin_bulk'],true) ||
         !preg_match('/^(trial|trial_admin|bulk):[1-9][0-9]*(?::[1-9][0-9]*)?$/D',$sourceRef) ||
