@@ -745,18 +745,49 @@ table checksums across a separate rebuild and tests a shared-space
 probe with file_per_table subsequently ON. This is not installed
 maintenance acceptance or a mixed-domain capacity forecast.
 
-## Remaining cross-domain acceptance
+## Two-sided disposition and acceptance boundary
 
-Remaining: verify unresolved terminal editor records where even a reliable
-closure observation cannot be established, and finalized service-effect/mutation/operation
-and issued-payment technical-field reductions against their actual consumers.
-Unique operational bodies and unresolved event evidence are intentionally protected;
-only positively proved exact duplicates enter the operational compaction source.
-The original command, financial/replay, physical incarnation, audit, ACK,
-recovery and current entitlement evidence is not disposable by age.
-Existing source-owned terminal customer delivery representations already
-preserve original binding, digest, ACK and conversion/service/receipt readers.
-Complete representative combined large-history/restore and contention
-benchmarks, exact-candidate CI and independent review, and separately
-authorized target-specific physical reclamation rehearsal/installed acceptance. No generic age-based
-deletion or duplicate full-history archive.
+The table roster in Issue #281 is an inventory, not permission to erase every
+field in an old row. The implementation now compacts only source-owned,
+positively established disposable payloads. The final Master dependency
+re-audit traces both the retained representation and the live consumers:
+
+| Retained original or residual | Why retention is necessary / verification anchor |
+| --- | --- |
+| Issued, admitted, unknown, paid or review payment records, attempts, transactions, original checkout/provider/add-on scope | `CheckoutAdmission.php` binds original context and scope; `PaymentEvidence.php` binds payment identity and add-on evidence; `PasarGuardServiceTarget.php` validates original target. A late settlement, refund, review or recovery is not invalidated by age. The positively unissued closed-draft family alone drops obsolete editor payload. |
+| Exact payment message references (including retired) | `PaymentMessages.php` preserves the unique chat/message identity, receipt cancellation, selector replacement, original receipt view, stale navigation and per-update status/recovery claims. `AttentionMessages.php` uses the same identity and update generation across deliberate attention rebinding. Keep the small original reason, status generation and acknowledged projection digest as the last-known presentation evidence, not another packet archive. |
+| Service command, quote and funding/refund identity | `Services/Funding.php` verifies the original quote SHA, exact command replay and ledger debit. `Services/Ownership.php` validates original purchased-account provenance. `ServiceConversionFacts.php` verifies the quote; `ServiceHistory.php` reads original quantity and plan dimensions. Removing or rewriting the original quote would break these consumers, including old completed commands. |
+| Native service effect and physical account evidence | `ProviderStorage.php` materializes the original Native identity, validates historical cutover/adoption and held mutation including consumed keys; `ProviderRuntime.php` resolves the pinned provider and reconciliation state; `PasarGuardServiceExecution.php` validates exact CREATE reservation. These snapshots are not disposable logs; current attachment, remote username or today's plan is not a substitute. |
+| Service mutation intent/result and audit | `ServiceDelivery.php` checks both original byte digests, quote and target/result equality, original renewal reset ACK and matching increase-order audit for historical delivery; `PasarGuardServiceEdit.php` uses the original sealed phase evidence for recovery. Terminal customer delivery already retains a compact authenticated binding without deleting this origin. |
+| Applied/committed/dispatched/corrective plan journals | `PhysicalService.php` verifies the immutable original, correction linkage, exact intent hash and physical target; `Ownership.php` protects unresolved plan work. Cancelled never-dispatched preparations alone lose obsolete preflight payload, with authenticated original identity/digest and target. Do not equate committed evidence with a never-applied preparation. |
+| Unique operational/report content, unconfirmed attempts, identity mismatches and unresolved editor records | The original event may be the only surviving evidence; exact positively acknowledged duplicates can share one authenticated original, while unresolved/corrupt or different originals cannot. A legacy discard with an observed terminal bound can age safely; one without positively established closure or with contrary dependency evidence is not a disposable draft. |
+| Promotion, cleanup and replay control records | Terminal promotion drafts already drop editor payload; completion IDs/tokens are replay fences. `broadcast_history_cleanup` and `storage_maintenance` retain original scope, actor, counters, state, cutoff and plan for auditable requests, history and automatic scheduling. Neither is a second copy of full business records. |
+
+This disposition retains small, meaningful business facts and original
+evidence, not arbitrary age-based full-history archives. It does not assert
+that damaged or unidentified installed records can be automatically
+classified without evidence. No provider call or financial effect belongs
+to a storage worker. The independently reviewed candidate must confirm
+these preservation decisions and challenge any unnecessarily retained data.
+
+The combined disposable workload is in
+`tools/benchmark_mixed_retention.py`. It reuses the existing Wallet
+writer/ACK dispatcher, broadcast admission/claim/ACK benchmark and checkout
+history fixture on one database; old plan preparations and import-cache
+history are explicitly synthetic. All four categories rotate concurrently,
+one original payment lease forces a deferral, exact expected disposition is
+derived from fixture origins, protected rows and all other tables are
+checksummed, original dimensions and financial/advertising reports are
+compared, repeat eligibility is zero, and restore checks all canonical
+tables and retained Wallet replay. A separate physical rehearsal on the
+owned fixture verifies actual table allocation and unchanged checksums.
+Source-real paid/nonpaid delivery, plan preflight/recovery, operational and
+editor/action scenarios are additionally covered by their existing targeted
+suites; the combined benchmark is not a claim of mixed Native/provider
+traffic or installed capacity.
+
+Acceptance still requires the exact integration candidate's CI and
+independent HIGH_ASSURANCE review, plus separately authorized installed
+migration, readback and target-specific physical reclamation rehearsal.
+Never install a schema transition, execute cleanup on installed data,
+or release merely because the isolated fixture passed.

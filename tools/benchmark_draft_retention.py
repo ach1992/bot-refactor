@@ -78,6 +78,31 @@ echo json_encode(['before'=>$before,'after'=>$after,'preview'=>$preview,'cleanup
     'repeat_preview'=>$repeat,'total_seconds'=>(hrtime(true)-$start)/1e9],JSON_THROW_ON_ERROR);
 '''
 
+def seed_history(sql,n,clock):
+    sql(f"""INSERT INTO users(userid,name,username,refcode,date,is_agent,first_start)
+        SELECT 100000+seq,'Synthetic','synthetic','0','1700000000',MOD(seq,5)=0,'sent'
+        FROM seq_1_to_{n}""")
+    # Every owner has a stale pending predecessor, an old positively
+    # unissued terminal draft, and a distinct uncertain issued-reference
+    # row. Only the middle record is eligible. Historical paid BUY and
+    # top-up facts on different subsets exercise reports/rankings.
+    cols="hash_id,user_id,type,plan_id,server_id,price,day,volume,request_date,state,updated_at,description,provider_snapshot,checkout_draft_context,draft_expires_at,payid"
+    sql(f"""INSERT INTO pays({cols}) SELECT CONCAT('old-',seq),100000+seq,'BUY_SUB',1+MOD(seq,9),1+MOD(seq,4),
+        100+seq,0,0,{clock},'pending',NOW(),NULL,NULL,'{{"version":1}}',{clock+3600},NULL FROM seq_1_to_{n}""")
+    sql(f"""INSERT INTO pays({cols}) SELECT CONCAT('expired-',seq),100000+seq,'BUY_SUB',1+MOD(seq,9),1+MOD(seq,4),
+        100+seq,0,0,{clock}-86400*(12+MOD(seq,20)),'expired',FROM_UNIXTIME({clock}-86400*(11+MOD(seq,20))),
+        REPEAT(SHA2(CONCAT('desc',seq),256),48),JSON_OBJECT('fixture',REPEAT(SHA2(CONCAT('pin',seq),256),16)),
+        JSON_OBJECT('version',1,'fixture',REPEAT(SHA2(CONCAT('context',seq),256),32)),
+        {clock}-86400*(12+MOD(seq,20))+1800,NULL FROM seq_1_to_{n}""")
+    sql(f"""INSERT INTO pays({cols}) SELECT CONCAT('issued-',seq),100000+seq,'BUY_SUB',1+MOD(seq,9),1+MOD(seq,4),
+        200+seq,0,0,{clock}-86400*(12+MOD(seq,20)),'expired',FROM_UNIXTIME({clock}-86400*(11+MOD(seq,20))),
+        REPEAT(SHA2(CONCAT('issued',seq),256),12),NULL,'{{"version":1}}',
+        {clock}-86400*(12+MOD(seq,20))+1800,CONCAT('synthetic-unknown-',seq) FROM seq_1_to_{n}""")
+    sql(f"""INSERT INTO pays({cols}) SELECT CONCAT('historical-',seq),100000+seq,
+        IF(MOD(seq,2)=0,'BUY_SUB','INCREASE_WALLET'),1+MOD(seq,9),1+MOD(seq,4),1000+seq,0,0,
+        {clock}-86400*(10+MOD(seq,60)),'paid',FROM_UNIXTIME({clock}-86400*(10+MOD(seq,60))),NULL,NULL,NULL,NULL,NULL
+        FROM seq_1_to_{n} WHERE MOD(seq,3)=0""")
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--run-disposable',action='store_true',required=True)
@@ -91,29 +116,7 @@ def main():
         client=['mariadb','--no-defaults','--default-character-set=utf8mb4','--protocol=SOCKET',
                 '--socket='+str(w/'mysql.sock'),'-uroot','--batch','--skip-column-names','--raw']
         def checksum(t,db=DB):return sql('CHECKSUM TABLE '+t,db).split('\t')[-1]
-        sql(f"""INSERT INTO users(userid,name,username,refcode,date,is_agent,first_start)
-            SELECT 100000+seq,'Synthetic','synthetic','0','1700000000',MOD(seq,5)=0,'sent'
-            FROM seq_1_to_{n}""")
-        # Every owner has a stale pending predecessor, an old positively
-        # unissued terminal draft, and a distinct uncertain issued-reference
-        # row. Only the middle record is eligible. Historical paid BUY and
-        # top-up facts on different subsets exercise reports/rankings.
-        cols="hash_id,user_id,type,plan_id,server_id,price,day,volume,request_date,state,updated_at,description,provider_snapshot,checkout_draft_context,draft_expires_at,payid"
-        sql(f"""INSERT INTO pays({cols}) SELECT CONCAT('old-',seq),100000+seq,'BUY_SUB',1+MOD(seq,9),1+MOD(seq,4),
-            100+seq,0,0,{clock},'pending',NOW(),NULL,NULL,'{{"version":1}}',{clock+3600},NULL FROM seq_1_to_{n}""")
-        sql(f"""INSERT INTO pays({cols}) SELECT CONCAT('expired-',seq),100000+seq,'BUY_SUB',1+MOD(seq,9),1+MOD(seq,4),
-            100+seq,0,0,{clock}-86400*(12+MOD(seq,20)),'expired',FROM_UNIXTIME({clock}-86400*(11+MOD(seq,20))),
-            REPEAT(SHA2(CONCAT('desc',seq),256),48),JSON_OBJECT('fixture',REPEAT(SHA2(CONCAT('pin',seq),256),16)),
-            JSON_OBJECT('version',1,'fixture',REPEAT(SHA2(CONCAT('context',seq),256),32)),
-            {clock}-86400*(12+MOD(seq,20))+1800,NULL FROM seq_1_to_{n}""")
-        sql(f"""INSERT INTO pays({cols}) SELECT CONCAT('issued-',seq),100000+seq,'BUY_SUB',1+MOD(seq,9),1+MOD(seq,4),
-            200+seq,0,0,{clock}-86400*(12+MOD(seq,20)),'expired',FROM_UNIXTIME({clock}-86400*(11+MOD(seq,20))),
-            REPEAT(SHA2(CONCAT('issued',seq),256),12),NULL,'{{"version":1}}',
-            {clock}-86400*(12+MOD(seq,20))+1800,CONCAT('synthetic-unknown-',seq) FROM seq_1_to_{n}""")
-        sql(f"""INSERT INTO pays({cols}) SELECT CONCAT('historical-',seq),100000+seq,
-            IF(MOD(seq,2)=0,'BUY_SUB','INCREASE_WALLET'),1+MOD(seq,9),1+MOD(seq,4),1000+seq,0,0,
-            {clock}-86400*(10+MOD(seq,60)),'paid',FROM_UNIXTIME({clock}-86400*(10+MOD(seq,60))),NULL,NULL,NULL,NULL,NULL
-            FROM seq_1_to_{n} WHERE MOD(seq,3)=0""")
+        seed_history(sql,n,clock)
         def snapshot():
             sql('ANALYZE TABLE pays')
             values=sql("SELECT TABLE_ROWS,DATA_LENGTH,INDEX_LENGTH,DATA_FREE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='pays'").split('\t')
