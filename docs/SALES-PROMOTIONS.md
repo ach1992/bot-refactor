@@ -201,7 +201,9 @@ Immediate delivery uses the original confirmation and frozen audience.
 Scheduled or condition-based activation requires its own exact preview and
 confirmation. The private composer preview summarizes title, audience,
 estimated recipients, actual purpose and delivery mode, purchase tracking,
-and recipient button count/mode. Edit title/content/audience, manage
+and recipient button count/mode, including the actual automated approval
+and reapproval summary. Native forward approval explicitly reports its
+non-trackable state. Edit title/content/audience, manage
 buttons, scheduling, tracking, purpose, refresh and discard are separate
 applicable actions. The button editor distinguishes the authored label
 from its destination/action; named edit controls identify each button,
@@ -229,7 +231,11 @@ audience, schedule and tracking settings changes the existing rule/template
 atomically. Active rules stay active; paused or review-required rules stay
 paused until resumed. Earlier admitted occurrences and eligibility episode
 checkpoints remain intact. Timing changes align to future non-duplicate
-slots; content-only changes preserve the existing due cursor. Discarding a
+slots; content-only changes preserve the existing due cursor. Returning
+from CTA management to a staged-edit preview explains that only future
+sends may change; the existing schedule is required and immediate
+delivery is not offered. Ordinary scheduled drafts may still explicitly
+switch to immediate delivery in the schedule editor. Discarding a
 staged edit does not change the effective rule.
 
 Dates are Gregorian with Tehran local time converted to UTC. A scheduled

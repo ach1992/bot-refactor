@@ -41,9 +41,13 @@ function achbotAutomationSummary(array $job,array $c,array $snapshot,?int $count
     if ($count!==null) $body.="\n".achbotMessageHtml('broadcast.auto.estimate',['count'=>number_format($count)]);
     if (!$includeTracking) return $body;
     $w=achbotAdWindows($job);
-    $body.="\n".($w===null?achbotMessage('broadcast.auto.tracking_off'):achbotMessageHtml('broadcast.auto.tracking_on',[
-        'track'=>achbotAutomationDuration($w['track']),'attribute'=>achbotAutomationDuration($w['attribute'])]));
+    $body.="\n".($job['type']==='forwardall'?achbotMessage('broadcast.auto.forward_unmeasurable'):
+        ($w===null?achbotMessage('broadcast.auto.tracking_off'):achbotMessageHtml('broadcast.auto.tracking_on',[
+            'track'=>achbotAutomationDuration($w['track']),'attribute'=>achbotAutomationDuration($w['attribute'])])));
     if ($w!==null && !achbotBroadcastHasPurchaseButton($job)) $body.="\n".achbotMessage('broadcast.cta.tracking_without_buy');
+    // Approval uses the captured template (including its exact CTA mode),
+    // not the preliminary draft read or a separately loaded definition.
+    if ($count!==null) $body.="\n".achbotMessageHtml('broadcast.auto.preview_buttons',['summary'=>achbotBroadcastButtonSummary($job)]);
     return $body;
 }
 /** All unadmitted drafts, including incomplete and service notices, share
@@ -160,7 +164,8 @@ function achbotBroadcastShowPreview(int $id,array $preview,int $actor,?int $prev
     $rows=[];
     if (!$preview['scheduled'] && $job['edit_automation_id']===null)
         $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.routes.broadcast_start.button.8157c7d122'),'yesSend2All'.$id.'_'.$preview['token']);
-    else $body.="\n".achbotMessage('broadcast.auto.scheduled_review');
+    else $body.="\n".achbotMessage($job['edit_automation_id']!==null?
+        'broadcast.auto.future_edit_note':'broadcast.auto.scheduled_review');
     if ($marketing) $body.="\n".(!($preview['trackable']??false)?achbotMessage('broadcast.auto.forward_unmeasurable'):
         ($preview['tracking_seconds']===null?achbotMessage('broadcast.auto.tracking_off'):
             achbotMessageHtml('broadcast.auto.tracking_on',['track'=>achbotAutomationDuration($preview['tracking_seconds']),

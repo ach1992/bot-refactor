@@ -286,6 +286,11 @@ case 'automation_admin':
         if (!achbotBroadcastButtonHandle($connection,$from_id,9001,$userInfo,$update))
             achbotAutomationHandle($connection,$from_id,9001,$userInfo,$update);
     }break;
+case 'automation_approval_fixture':
+    require_once $root.'/src/Broadcast/Automation.php';
+    $id=(int)$spec['broadcast'];$job=achbotAutomationReadDraft($connection,$id);
+    $f=achbotAutomationPreview($connection,$from_id,9001,$id,achbotAutomationDraftConfig($job),time());
+    $events[]=['automation_token',$f['token']];break;
 case 'automation_slice':
     require_once $root.'/src/Broadcast/Automation.php';
     $events[]=['slice',achbotAutomationSlice($connection,9001,$spec['clock'])];break;
@@ -1114,6 +1119,84 @@ def main():
         run('preview_broadcast_fixture',actor=9001,broadcast=j,callback=f'broadcastPreview_{j}')
         def auto(**kw):return run('automation_admin',actor=kw.pop('actor',9001),**kw)
         def cb(r,prefix):return next(b for b in buttons(r) if b.startswith(prefix))
+        def approval(r,ident,action_label,summary,mid=773,method='sendMessage',actor=9001):
+            # Check the actual reply to the exact original content ACK, not
+            # a generic preview card or a source-only string assertion.
+            replies=[e for e in r['events'] if e[0]=='ad_reply']
+            assert len(replies)==1 and replies[0][1:3]==[actor,mid],r
+            _,_,_,text,keys=replies[0]
+            expected=catalog_message('broadcast.auto.preview_buttons',summary=summary)
+            assert expected in text,r
+            controls=[b for row in json.loads(keys)['inline_keyboard'] for b in row]
+            token=run('automation_approval_fixture',actor=actor,broadcast=ident)['events'][0][1]
+            assert controls==[
+                {'text':catalog_message(action_label),'callback_data':f'broadcastAutoGo_{ident}_{token}'},
+                {'text':catalog_message('legacy_buttons.back_button'),'callback_data':f'broadcastAutoDraft_{ident}'}],r
+            transports=[e for e in r['events'] if e[0]=='ad_transport']
+            assert len(transports)==1 and transports[0][1]==method and transports[0][2]['chat_id']==actor,r
+            assert not any(x.startswith('yesSend2All') for x in buttons(r)),r
+            return text,transports[0][2],controls[0]['callback_data']
+
+        def verify_scheduled_cta_modes(ident,action_label,staged=False):
+            # All three authored modes, real CTA controls and real Back
+            # callback, followed by the actual automated approval path.
+            schedule=sql(f"SELECT automation_draft_config FROM send_list WHERE id={ident}")
+            before_rule=sql(f"SELECT COALESCE(edit_automation_id,0) FROM send_list WHERE id={ident}")
+            r=auto(callback=f'broadcastAutoDraft_{ident}')
+            r=auto(callback=cb(r,'broadcastCta_'))
+            prior_token=None
+            for mode in ('default','none','custom'):
+                if mode=='custom':
+                    r=auto(callback=cb(r,'broadcastCtaChoose_'))
+                    auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaInput_') and x.endswith('_subs')))
+                    r=auto(text='Fixture custom')
+                    summary=catalog_message('broadcast.cta.count_custom',count=1)
+                else:
+                    r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaMode_') and x.endswith('_'+mode)))
+                    summary=catalog_message('broadcast.cta.count_default' if mode=='default' else 'broadcast.cta.none')
+                if prior_token is not None:
+                    auto(callback=prior_token)
+                    assert sql(f"SELECT state FROM send_list WHERE id={ident}")=='0'
+                revision=sql(f"SELECT draft_revision FROM send_list WHERE id={ident}")
+                back=next(b for b in buttons(r) if b==f'broadcastPreview_{ident}')
+                returned=auto(callback=back,sent_ids=[769,770])
+                replies=[e for e in returned['events'] if e[0]=='ad_reply']
+                assert len(replies)==1 and replies[0][1:3]==[9001,769],returned
+                text=replies[0][3]
+                assert catalog_message('broadcast.auto.preview_buttons',summary=summary) in text,returned
+                assert not any(b.startswith(('yesSend2All','broadcastAutoGo_')) for b in buttons(returned)),returned
+                scheduled_note=catalog_message('broadcast.auto.scheduled_review')
+                if staged:
+                    assert scheduled_note not in text and catalog_message('broadcast.auto.future_edit_note') in text,returned
+                    assert not any(b.startswith('broadcastPurpose_') for b in buttons(returned)),returned
+                else:
+                    assert scheduled_note in text,returned
+                menu=auto(callback=cb(returned,'broadcastAutoSchedule_'))
+                assert any(b.startswith('broadcastAutoMode_now_') for b in buttons(menu))== (not staged),menu
+                actual=auto(callback=cb(menu,'broadcastAutoPreview_'),sent_ids=[773,774])
+                text,payload,prior_token=approval(actual,ident,action_label,summary)
+                layout=json.loads(payload['reply_markup'])['inline_keyboard']
+                if mode=='default':
+                    assert len(layout)==1 and layout[0][0]['url'].endswith('?start=buy'),payload
+                elif mode=='none':
+                    assert layout==[],payload
+                else:
+                    assert len(layout)==1 and layout[0][0]['text']=='Fixture custom' and layout[0][0]['url'].endswith('?start=mysubs'),payload
+                assert sql(f"SELECT draft_revision FROM send_list WHERE id={ident}")==revision
+                assert sql(f"SELECT automation_draft_config FROM send_list WHERE id={ident}")==schedule
+                assert sql(f"SELECT COALESCE(edit_automation_id,0) FROM send_list WHERE id={ident}")==before_rule
+                assert sql(f"SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id={ident}")=='0'
+                assert sql(f"SELECT COUNT(*) FROM broadcast_ad_entries WHERE broadcast_id={ident}")=='0'
+                r=auto(callback=f'broadcastAutoDraft_{ident}')
+                r=auto(callback=cb(r,'broadcastCta_'))
+            # Restore inherited CTA so the existing end-to-end admission
+            # and staged edit assertions retain their original fixtures.
+            r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaMode_') and x.endswith('_default')))
+            auto(callback=prior_token)
+            assert sql(f"SELECT state FROM send_list WHERE id={ident}")=='0'
+            r=auto(callback=f'broadcastAutoDraft_{ident}')
+            return r
+
         r=auto(callback=f'broadcastPreview_{j}')
         assert cb(r,'yesSend2All') and cb(r,'broadcastAutoDraft_')
         assert cb(r,'broadcastAutoSchedule_') and cb(r,'broadcastAutoTracking_')
@@ -1313,6 +1396,7 @@ def main():
         r=auto(callback=cb(r,'broadcastAutoTrack_on_'))
         assert not any(b.startswith('broadcastAutoMode_') for b in buttons(r))
         assert sql(f"SELECT CONCAT(tracking_seconds,':',attribution_seconds) FROM send_list WHERE id={j}")=='604800:604800'
+        r=verify_scheduled_cta_modes(j,'broadcast.auto.register_schedule')
         r=auto(callback=cb(r,'broadcastAutoPreview_'));old_go=cb(r,'broadcastAutoGo_')
         r=auto(callback=f'broadcastAutoTracking_{j}')
         r=auto(callback=cb(r,'broadcastAutoTrack_off_'))
@@ -1365,6 +1449,13 @@ def main():
         assert not sql("SELECT step FROM users WHERE userid=9001").startswith('s2a_msg_')
         r=auto(callback=cb(r,'broadcastDraftAudience_'))
         r=auto(callback=next(b for b in buttons(r) if b.startswith('broadcastDraftG_') and b.endswith('_all')))
+        original_rule=sql(f"SELECT * FROM broadcast_automations WHERE id={rule}")
+        original_template=sql(f"SELECT * FROM send_list WHERE id={j}")
+        original_occurrence=sql(f"SELECT * FROM send_list WHERE id={occurrence}")
+        r=verify_scheduled_cta_modes(stage,'broadcast.auto.apply_future',staged=True)
+        assert sql(f"SELECT * FROM broadcast_automations WHERE id={rule}")==original_rule
+        assert sql(f"SELECT * FROM send_list WHERE id={j}")==original_template
+        assert sql(f"SELECT * FROM send_list WHERE id={occurrence}")==original_occurrence
         r=auto(callback=cb(r,'broadcastAutoPreview_'))
         first=cb(r,'broadcastAutoGo_')
         assert any(e[0]=='ad_transport' and e[1]=='sendMessage' and e[2]['text']=='Revised advertising content' and e[2]['chat_id']==9001 and json.loads(e[2]['reply_markup'])['inline_keyboard'][0][0]['url'].endswith('?start=buy') for e in r['events']),r
@@ -1489,6 +1580,13 @@ def main():
         assert any(b['text']=='🔄 بازگردانی دکمه پیش‌فرض' for b in controls(r))
         assert any(b['text']=='🗑 حذف همه دکمه‌ها' for b in controls(r))
         assert f'broadcastPreview_{cta}' in buttons(r)
+        r=auto(callback=next(x for x in buttons(r) if x==f'broadcastPreview_{cta}'),sent_ids=[765,766])
+        assert any(e[0]=='ad_reply' and e[1:3]==[9001,765] and '<b>روش:</b> ارسال فوری' in e[3] and
+            catalog_message('broadcast.auto.preview_buttons',summary=catalog_message('broadcast.cta.count_default')) in e[3] for e in r['events']),r
+        assert cb(r,'yesSend2All') and cb(r,'broadcastAutoSchedule_')
+        assert not any(b.startswith('broadcastAutoGo_') for b in buttons(r))
+        r=auto(callback=cb(r,'broadcastCta_'))
+
         none=next(x for x in buttons(r) if x.startswith('broadcastCtaMode_') and x.endswith('_none'))
         assert not buttons(auto(actor=2003,callback=none))
         assert not buttons(auto(callback=none,unproven_button=True))
@@ -1556,12 +1654,34 @@ def main():
             r=auto(callback=f'broadcastAutoDraft_{copy_draft}')
             copy=[x for x in buttons(r) if x.startswith('broadcastAutoCopy_')]
             assert bool(copy)==(not protected),r
+            # Native forward stays non-trackable at the actual scheduled
+            # approval; a copied draft gains only its supported controls.
+            r=auto(callback=cb(r,'broadcastAutoSchedule_'))
+            r=auto(callback=cb(r,'broadcastAutoMode_condition_'))
+            r=auto(callback=cb(r,'broadcastAutoPreview_'))
+            forward_summary=catalog_message('broadcast.cta.none')
+            text,payload,forward_token=approval(r,copy_draft,'broadcast.auto.activate',forward_summary,mid=333,method='forwardMessage')
+            assert catalog_message('broadcast.auto.forward_unmeasurable') in text,r
+            assert payload['from_chat_id']==9001 and 'reply_markup' not in payload,payload
+            assert sql(f"SELECT tracking_seconds IS NULL AND attribution_seconds IS NULL FROM send_list WHERE id={copy_draft}")=='1'
+            bad=auto(callback=f'broadcastAutoPreview_{copy_draft}',ad_ack=dict(ok=True,result=dict(chat=dict(id=9002),message_id=333)))
+            assert not any(e[0]=='ad_reply' for e in bad['events']) and not any(b.startswith('broadcastAutoGo_') for b in buttons(bad)),bad
+            r=auto(callback=f'broadcastAutoDraft_{copy_draft}')
+            copy=[x for x in buttons(r) if x.startswith('broadcastAutoCopy_')]
             if copy:
                 r=auto(callback=copy[0])
                 assert sql(f"SELECT type FROM send_list WHERE id={copy_draft}")=='text'
                 r=auto(callback=f'broadcastPreview_{copy_draft}')
                 payload=next(e[2] for e in r['events'] if e[0]=='ad_transport' and e[1]=='copyMessage')
                 assert payload['from_chat_id']==9001 and payload['chat_id']==9001 and json.loads(payload['reply_markup'])['inline_keyboard'],payload
+                r=auto(callback=f'broadcastAutoPreview_{copy_draft}')
+                text,payload,copy_token=approval(r,copy_draft,'broadcast.auto.activate',
+                    catalog_message('broadcast.cta.count_default'),mid=333,method='copyMessage')
+                assert catalog_message('broadcast.auto.forward_unmeasurable') not in text,r
+                assert copy_token!=forward_token and json.loads(payload['reply_markup'])['inline_keyboard'],r
+                auto(callback=forward_token)
+                assert sql(f"SELECT state FROM send_list WHERE id={copy_draft}")=='0'
+
             else:
                 assert sql(f"SELECT type FROM send_list WHERE id={copy_draft}")=='forwardall'
         cases.append('explicit_native_forward_copy_and_protected_source_exclusion')
@@ -1595,10 +1715,24 @@ def main():
                 if typ=='once':
                     auto(callback=cb(r,'broadcastAutoInput_date_'))
                     r=auto(text='۲۰۳۰-۰۱-۰۱ ۱۸:۳۰')
+                r=verify_scheduled_cta_modes(extra,'broadcast.auto.activate' if typ=='condition' else 'broadcast.auto.register_schedule')
                 r=auto(callback=cb(r,'broadcastAutoPreview_'),sent_ids=[773,774])
                 assert cb(r,'broadcastAutoGo_')
                 assert any(e[0]=='ad_reply' and e[1:3]==[9001,773] and cb(r,'broadcastAutoGo_') in e[4] for e in r['events']),r
             assert any(e[0]=='ad_transport' and e[2].get('chat_id')==9001 and e[2].get('text')=='Extra exact payload' for e in r['events']),r
+            if typ=='once':
+                old=cb(r,'broadcastAutoGo_')
+                r=auto(callback=f'broadcastAutoDraft_{extra}')
+                r=auto(callback=cb(r,'broadcastCta_'))
+                r=auto(callback=next(x for x in buttons(r) if x==f'broadcastPreview_{extra}'))
+                r=auto(callback=cb(r,'broadcastAutoSchedule_'))
+                r=auto(callback=cb(r,'broadcastAutoMode_now_'))
+                assert sql(f"SELECT automation_draft_config IS NULL FROM send_list WHERE id={extra}")=='1'
+                auto(callback=old)
+                r=auto(callback=f'broadcastPreview_{extra}')
+                assert cb(r,'yesSend2All') and not any(x.startswith('broadcastAutoGo_') for x in buttons(r)),r
+                assert sql(f"SELECT state FROM send_list WHERE id={extra}")=='0'
+
             r=auto(callback=f'broadcastAutoDraft_{extra}')
             auto(callback=cb(r,'noDontSend2all'))
             assert sql(f'SELECT state FROM send_list WHERE id={extra}')=='4'
