@@ -46,6 +46,7 @@ function achbotStorageCategories(): array {
             'service-delivery-v1'=>['table'=>'payment_delivery_intents','handler'=>'service_delivery'],
             'nonpaid-delivery-v1'=>['table'=>'payment_delivery_intents','handler'=>'service_delivery','nonpaid'=>true],
             'completed-message-edit-v1'=>['table'=>'bc_jobs','handler'=>'action_history'],
+            'ended-automation-members-v1'=>['table'=>'broadcast_automations','handler'=>'automation_members'],
         ],
         'service'=>['cancelled-plan-preparation-v1'=>['table'=>'service_plan_changes','handler'=>'plan_preparation']],
     ];

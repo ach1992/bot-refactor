@@ -5,6 +5,7 @@ require_once __DIR__.'/Policy.php';
 require_once __DIR__.'/DomainLease.php';
 require_once __DIR__.'/../Broadcast/Retention.php';
 require_once __DIR__.'/../Broadcast/ActionRetention.php';
+require_once __DIR__.'/../Broadcast/AutomationRetention.php';
 require_once __DIR__.'/../Finance/DraftRetention.php';
 require_once __DIR__.'/../Finance/FollowupRetention.php';
 require_once __DIR__.'/../Finance/DeliveryRetention.php';
@@ -157,6 +158,10 @@ function achbotStorageTarget(mysqli $db,array $row): ?array {
             AND EXISTS (SELECT 1 FROM broadcast_ad_entries e WHERE e.broadcast_id=s.id)
             ORDER BY s.id LIMIT 1','ii',[$id,$ceiling]);
     }
+    if ($source['handler']==='automation_members') {
+        if ((int)$row['target_id']>0) return ['id'=>(int)$row['target_id']];
+        return achbotAutomationRetentionNext($db,(int)$row['cutoff'],$ceiling,$id);
+    }
     if ($source['handler']==='draft')
         return achbotDraftRetentionNextTarget($db,(int)$row['cutoff'],$ceiling,$row['cursor_time'],$id);
     if ($source['handler']==='followup')
@@ -306,10 +311,12 @@ function achbotStorageApply(mysqli $db,int $primary,array $pick,?array $target,i
             $r=achbotActionRetentionFactLocked($db,$target,(int)$row['cutoff'],$preview);
             $eligible=(int)$r['eligible'];$excluded=1-$eligible;$bytes=$r['payload_bytes'];
             $reason=$r['reason'];$blocked=(int)($reason!==null);$cursor=$id;
-        } elseif ($source['handler']==='advertising') {
+        } elseif (in_array($source['handler'],['advertising','automation_members'],true)) {
             $after=(int)$row['entry_cursor'];
-            $r=$preview?achbotAdRetentionPreviewPage($db,$id,(int)$row['cutoff'],$after,$batch):
-                achbotAdRetentionSliceLocked($db,$id,(int)$row['cutoff'],$after,$batch);
+            $r=$source['handler']==='automation_members'?
+                achbotAutomationRetentionPageLocked($db,$id,(int)$row['cutoff'],$after,$batch,$preview):
+                ($preview?achbotAdRetentionPreviewPage($db,$id,(int)$row['cutoff'],$after,$batch):
+                achbotAdRetentionSliceLocked($db,$id,(int)$row['cutoff'],$after,$batch));
             $eligible=(int)$r[$preview?'eligible':'removed'];$excluded=$r['scanned']-$eligible;
             $reason=$r['reason'];$blocked=(int)($reason!==null);
             if ($r['done']) $cursor=$id;

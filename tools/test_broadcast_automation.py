@@ -16,6 +16,7 @@ $root=$argv[1];$db=new mysqli('localhost','root','',$argv[3],0,$argv[2]);
 $db->set_charset('utf8mb4');$spec=json_decode($argv[4],true,32,JSON_THROW_ON_ERROR);
 require_once $root.'/src/Broadcast/Automation.php';
 require_once $root.'/src/Broadcast/HistoryCleanup.php';
+require_once $root.'/src/Storage/Maintenance.php';
 $actor=$spec['actor']??9001;$primary=9001;$now=$spec['now']??1700000000;
 $id=$spec['id']??1;
 function locked(mysqli $db,callable $action): mixed {
@@ -52,6 +53,11 @@ try {
         'cleanup_preview'=>achbotBroadcastCleanupPreview($db,$actor,$primary,2,'j'.$id),
         'cleanup_confirm'=>achbotBroadcastCleanupConfirm($db,$actor,$primary,2,'j'.$id,$spec['token']),
         'cleanup_slice'=>achbotBroadcastCleanupSlice($db,$primary,2),
+        'retention_begin'=>achbotStorageBeginPreview($db,$actor,$primary,'delivery'),
+        'retention_slice'=>achbotStorageSlice($db,$primary,1),
+        'retention_status'=>achbotStorageRequest($db,$spec['token']),
+        'retention_control'=>achbotStorageControl($db,$actor,$primary,$spec['token'],$spec['version'],$spec['action']),
+        'outcomes'=>achbotBroadcastOutcomeCounts($db,$id),
         default=>throw new RuntimeException('fixture_op')
     };
 } catch(Throwable $e) {$out=['error'=>$e->getMessage(),'class'=>get_class($e),'sql_errno'=>$e instanceof AchbotProviderStorageException?$e->sqlErrno:null];}
@@ -286,6 +292,59 @@ def main():
         assert sql(f'SELECT text FROM send_list WHERE id={template}')=='future'
         assert ids(i)==[occurrence]
         cases.append('discarded_stage_excluded_from_retention_keeps_rule_and_prior_occurrence')
+        # Real condition admission for a second member leaves an independent
+        # frozen queued occurrence, which must remain deliverable after End.
+        sql("UPDATE users SET marketing_consent=1,marketing_revision=marketing_revision+1,marketing_changed_at=UTC_TIMESTAMP(6) WHERE userid=1002")
+        assert call('slice',now=t+2520) is True
+        queued=ids(i)[-1];assert queued!=occurrence and recipients(queued)=='1002'
+        assert transition(i,'end') is True
+        assert transition(i,'archive') is True
+        sql(f"UPDATE broadcast_automations SET updated_at=UTC_TIMESTAMP()-INTERVAL 100 DAY WHERE id={i}")
+        # Explicit contradictory synthetic member timestamp must be retained.
+        sql(f"INSERT INTO broadcast_automation_members(automation_id,user_row_id,userid,eligible,sent_in_episode,last_admitted_at) SELECT {i},id,userid,1,1,UNIX_TIMESTAMP() FROM users WHERE userid=9001")
+        original=sql(f'SELECT * FROM broadcast_automation_members WHERE automation_id={i} ORDER BY user_row_id')
+        others=sql(f'SELECT * FROM broadcast_automation_members WHERE automation_id<>{i} ORDER BY automation_id,user_row_id')
+        assert len(original.splitlines())==3 and others
+        protected='broadcast_automations,send_list,broadcast_recipients,bc_messages,broadcast_ad_entries,broadcast_ad_attributions,users,pays,wallet_entries'
+        before=sql('CHECKSUM TABLE '+protected)
+        report=call('outcomes',id=occurrence);pending=call('outcomes',id=queued)
+        def retention_begin():
+            r=call('retention_begin');assert r['status']=='previewing',r
+            return r['request']
+        def retention_status(r):return call('retention_status',token=r['token'])
+        def retention_control(r,action):
+            return call('retention_control',token=r['token'],version=int(r['control_version']),action=action)
+        def drain_retention(r,state):
+            for _ in range(100):
+                v=retention_status(r)
+                if v['state']==state:return v
+                z=call('retention_slice');assert z['status'] not in ('idle','failed','paused_preview','paused_cleanup'),z
+            raise AssertionError('retention did not finish')
+        r=drain_retention(retention_begin(),'ready')
+        assert int(r['preview_eligible'])==2 and int(r['preview_excluded'])==1 and int(r['preview_blocked'])==1,r
+        assert sql(f'SELECT * FROM broadcast_automation_members WHERE automation_id={i} ORDER BY user_row_id')==original
+        assert retention_control(r,'confirm')['status']=='queued'
+        # Each batch removes at most one checkpoint. Stop/resume after a
+        # partial page; the committed cursor prevents duplicated accounting.
+        for _ in range(30):
+            call('retention_slice');v=retention_status(r)
+            if int(v['processed_count'])==1:break
+        else:raise AssertionError('no first checkpoint')
+        assert v['state']=='queued' and int(v['target_id'])==i,v
+        assert retention_control(v,'pause')['status']=='paused_cleanup'
+        assert retention_control(retention_status(r),'resume')['status']=='queued'
+        done=drain_retention(r,'done')
+        assert int(done['processed_count'])==2 and int(done['excluded_count'])==1 and int(done['blocked_targets'])==1,done
+        assert sql(f'SELECT userid FROM broadcast_automation_members WHERE automation_id={i}')=='9001'
+        assert sql(f'SELECT * FROM broadcast_automation_members WHERE automation_id<>{i} ORDER BY automation_id,user_row_id')==others
+        assert sql('CHECKSUM TABLE '+protected)==before
+        assert call('outcomes',id=occurrence)==report and call('outcomes',id=queued)==pending
+        assert call('dispatch_authorized',id=queued) is True
+        assert 'error' in transition(i,'resume') and 'error' in call('stage',id=i,revision=revision(i))
+        again=drain_retention(retention_begin(),'ready')
+        assert int(again['preview_eligible'])==0 and int(again['preview_blocked'])==1,again
+        cases.append('terminal_automation_members_retention_preserves_occurrences_and_resume_fences')
+
 
 
     result=dict(status='PASS',complete=True,cases=len(cases),scenarios=cases,external_requests=0)

@@ -352,7 +352,7 @@ registered source identity. Existing requests never acquire later source
 additions from the live registry. Keep the existing source contract for
 resumable requests; unsupported or inconsistent pinned plans pause with
 `source_plan_invalid` and remain cancellable rather than silently skipping
-or expanding work. The delivery category currently has five disjoint
+or expanding work. The delivery category currently has six disjoint
 source families: terminal Wallet/service reports and paid-credit projections
 share the original followup-intent table and its retention/dispatch lease;
 paid and nonpaid terminal customer delivery share the original delivery-intent
@@ -367,6 +367,13 @@ replacement markup, all message IDs and broadcast report stay intact.
 Active, failed, incomplete, unknown and different historical edit bodies
 are not removed. The parent lock serializes admission and conflicting
 history operations; completed actions cannot be dispatched again.
+For an old permanently ended or archived condition automation, only episode
+checkpoints are disposable. The rule-first lock excludes further admissions;
+keyset pages recheck the terminal rule, original template and frozen occurrence
+identity. Contradictory member times remain protected. The original rule,
+template, all occurrences, frozen recipients, ACK and attribution remain intact,
+including already admitted active delivery. Paused/review/active rules retain
+their checkpoints. Member row counts are reported without guessing physical bytes.
 The service category uses its original plan-journal table and physical lease.
 Each uses the same request, cursor/checkpoint and accounting machinery.
 New automatic requests still require the existing explicit category opt-in;
@@ -499,7 +506,7 @@ a separate disposable-only rebuild reduced it to 3,145,728 bytes.
 These are fixture measurements, not production capacity estimates or
 a claim of full notification retention.
 
-Remaining: prove any additional discarded-draft, ended automation,
+Remaining: prove any additional discarded-draft,
 operational notification, finalized service-effect/mutation/operation and
 issued-payment technical-field reductions against their actual consumers.
 The original command, financial/replay, physical incarnation, audit, ACK,
