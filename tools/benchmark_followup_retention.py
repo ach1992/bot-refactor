@@ -55,10 +55,10 @@ if ($argv[4]==='seed') {
         if ($i%10!==2) check(achbotFollowupDispatchOne($db,$id)===($unknown?'unknown':'acknowledged'),'seed_dispatch');
         if ($i%10>2) {
             // Only fixture timestamps move; the original financial source is unchanged.
-            $db->query("UPDATE payment_followup_intents SET created_at=NOW()-INTERVAL 121 DAY,
-                updated_at=NOW()-INTERVAL 120 DAY,dispatched_at=NOW()-INTERVAL 120 DAY,acknowledged_at=NOW()-INTERVAL 120 DAY WHERE id=".$id);
-            $db->query("UPDATE payment_followup_attempts SET started_at=NOW(6)-INTERVAL 120 DAY,
-                finished_at=NOW(6)-INTERVAL 120 DAY WHERE intent_id=".$id);
+            $db->query("UPDATE payment_followup_intents SET created_at=created_at-INTERVAL 120 DAY,
+                updated_at=updated_at-INTERVAL 120 DAY,dispatched_at=dispatched_at-INTERVAL 120 DAY,acknowledged_at=acknowledged_at-INTERVAL 120 DAY WHERE id=".$id);
+            $db->query("UPDATE payment_followup_attempts SET started_at=started_at-INTERVAL 120 DAY,
+                finished_at=finished_at-INTERVAL 120 DAY WHERE intent_id=".$id);
             ++$eligible;
         }
     }

@@ -310,6 +310,102 @@ function achbotCheckoutReadDraftContext(array $pay): array {
     return $context;
 }
 
+/**
+ * Classify only original persisted checkout evidence. Unlike a live quote
+ * reader this must never consult the current mutable offer, owner role,
+ * price, provider config or Native account. Unknown source formats are
+ * not eligible for destructive retention. No admission behavior changes.
+ */
+function achbotCheckoutHistoricalContext(array $pay): bool {
+    try {
+        $c=json_decode((string)$pay['checkout_draft_context'],true,32,JSON_THROW_ON_ERROR);
+        $mode=achbotCheckoutMode($pay);$price=(int)$pay['price'];
+        if (!is_array($c) || ($c['version']??null)!==1 || $mode===null || $price<0) return false;
+        $keys=['version'];
+        if ($mode==='topup') {
+            if ($price<=0 || (int)$pay['plan_id']!==0 || (int)$pay['server_id']!==0 ||
+                (int)$pay['order_id']!==0 || (int)$pay['day']!==0 || (int)$pay['volume']!==0 ||
+                $pay['provider_snapshot']!==null || $pay['addon_scope_snapshot']!==null ||
+                !is_int($c['topup_prompt']??null) || $c['topup_prompt']<=0) return false;
+            $keys[]='topup_prompt';
+            if (array_key_exists('wallet_bonus',$c)) {
+                require_once __DIR__.'/WalletPromotions.php';
+                $f=achbotWalletTopupDraftFact($pay);
+                if ($f===null || !is_int($f['rule_id']??null) || $f['rule_id']<=0 ||
+                    achbotWalletPromotionFact(['wallet_facts'=>json_encode($f,JSON_THROW_ON_ERROR),
+                        'discount_id'=>$f['rule_id'],'wallet_pay_id'=>$pay['id']])!==$f) return false;
+                $keys[]='wallet_bonus';
+            }
+            return !array_diff(array_keys($c),$keys);
+        }
+        if ((int)$pay['plan_id']<=0 || (int)$pay['server_id']<=0) return false;
+        $buy=in_array($mode,['standard','custom'],true);
+        if ($buy ? (int)$pay['order_id']!==0 : (int)$pay['order_id']<=0) return false;
+        require_once __DIR__.'/../Panel/ProviderRuntime.php';
+        $pin=json_decode((string)$pay['provider_snapshot'],true,64,JSON_THROW_ON_ERROR);
+        if (!is_array($pin)) return false;
+        $adapter=achbotProviderDefinition($pin['provider']??null);
+        if (!isset($adapter['service_checkout_history']) || !($adapter['service_checkout_history'])($pin,$buy)) return false;
+        if ($buy) {
+            if (!is_int($c['category_id']??null) || $c['category_id']<=0 ||
+                !is_bool($c['buyer_was_agent']??null) || !is_array($c['labels']??null) ||
+                count($c['labels'])!==3) return false;
+            foreach (['category','plan','server'] as $label)
+                if (!is_string($c['labels'][$label]??null)) return false;
+            $keys=array_merge($keys,['category_id','buyer_was_agent','labels']);
+        }
+        if (in_array($mode,['standard','renew'],true)) {
+            $d=achbotCheckoutReadDraftContext($pay);
+            if ($d['days']<=0 || $d['days']>achbotServiceDaysMax(0) ||
+                $d['volume']<($mode==='standard'?1:0) || $d['volume']>achbotServiceVolumeMax() ||
+                (int)$pay['day']!==0 || (int)$pay['volume']!==0) return false;
+            $keys=array_merge($keys,['days','volume','naming_mode','prefix']);
+        } elseif ($mode==='custom') {
+            if (achbotWholeServiceUnits($pay['day'],achbotServiceDaysMax(0))===null ||
+                achbotWholeServiceUnits($pay['volume'],achbotServiceVolumeMax())===null ||
+                (int)$pay['agent_count']>1 || !is_string($pay['description']) || $pay['description']==='') return false;
+        }
+        if (in_array($mode,['day','volume'],true)) {
+            if (!achbotAddonHistoricalQuote($pay,$c,$pin)) return false;
+        } elseif ($pay['addon_scope_snapshot']!==null) return false;
+        $base=achbotPromotionDraftBase($pay,$c);
+        $facts=achbotDiscountQuoteFacts(['request'=>['policy'=>$c]]);
+        achbotPromotionComposeUnits($facts,$base);
+        $amount=achbotPromotionBasePrice($c,$price);
+        if (!is_int($amount) || $amount<0) return false;
+        foreach (['campaign','discounts'] as $key) if (array_key_exists($key,$c)) {
+            if (!is_array($c[$key]) || ($key==='discounts' && !array_is_list($c[$key]))) return false;
+            $list=$key==='campaign'?[$c[$key]]:$c[$key];
+            foreach ($list as $f) {
+                if (!is_array($f) || !isset($f['base'],$f['saving'])) return false;
+                if ($f['base']!==$amount ||
+                    (isset($f['route']) && $f['route']!==$mode)) return false;
+                $terms=$f['terms']??null;
+                if (!is_array($terms) || !is_int($terms['min']??null) || !is_int($terms['max']??null) ||
+                    !is_int($terms['amount']??null) || !in_array($terms['type']??null,['percent','amount'],true) ||
+                    $amount<$terms['min']) return false;
+                $benefit=achbotPromotionBenefits(array_replace($base,['price'=>$amount]),
+                    achbotPromotionEffects($terms,$terms['config']??[]),achbotServiceDaysMax(0),achbotServiceVolumeMax());
+                if ($benefit['saving']!==$f['saving'] ||
+                    (isset($f['days']) && ($benefit['days']!==$f['days'] || $benefit['volume']!==$f['volume']))) return false;
+                $amount-=$f['saving'];
+            }
+            $keys[]=$key;
+        }
+        if ($amount!==$price) return false;
+        $zeroKey=match($mode) {'standard'=>'zero_commercial','custom'=>'zero_custom',default=>'zero_managed'};
+        $zeroValues=match($mode) {
+            'standard'=>['primary_admin','agency'],'custom'=>['configured_rates','agency'],
+            default=>['configured_offer','agency']
+        };
+        if (array_key_exists($zeroKey,$c)) {
+            if (!in_array($c[$zeroKey],$zeroValues,true) || achbotPromotionBasePrice($c,$price)!==0) return false;
+            $keys[]=$zeroKey;
+        } elseif (achbotPromotionBasePrice($c,$price)===0) return false;
+        return !array_diff(array_keys($c),$keys);
+    } catch (JsonException|RuntimeException|DomainException|InvalidArgumentException|TypeError $e) {return false;}
+}
+
 /** Original UI draft -> immutable provider-neutral service request.
  * Only the authenticated route supplies this already persisted draft. */
 function achbotCheckoutDraftRequestLocked(mysqli $db,array $pay,array $states): array {

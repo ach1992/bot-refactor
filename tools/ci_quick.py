@@ -158,6 +158,7 @@ SERVICE_REQUIRED_CASES = {
         'historical_prepaid_claim_no_adoption_or_new_effect',
         'automatic_renewal_without_historical_table',
         'automatic_renewal_alias_single_charge_original_notice',
+        'terminal_automatic_renewal_and_low_wallet_report_retention',
         'gateway_history_counts_only_actual_completed_automatic_renewal',
         'actual_auto_renewal_sales_once_despite_delivery_and_report_retries',
         'actual_external_sale_not_double_counted_as_wallet_or_delivery',
@@ -230,6 +231,7 @@ SERVICE_REQUIRED_CASES = {
         'logical_report_unknown_send_isolated_from_service_and_peer',
         'logical_report_rate_limit_survives_multiple_revisions',
         'logical_report_transport_lease_independent_of_native',
+        'historical_revision_original_predecessor_and_ack_binding',
     ),
 }
 
@@ -496,6 +498,7 @@ REQUIRED_SCENARIOS = {
         "rate limited reward notice refreshes, unknown original never replays, recovery is separate",
         "direct gift, no fictitious payment/service, replay allowance and outbox",
         "top-up preview, exact admission, original receipt, principal+bonus and replay",
+        "original abandoned topup promotion payload compaction and preserved identity",
         "separate paid and promotional reporting",
         "stale quote denial and admitted policy immutability",
         "expired invoice releases allowance, late verified principal only",
@@ -643,6 +646,8 @@ REQUIRED_SCENARIOS = {
         "same_database_lease_cross_database_independence",
         "malformed_advertising_evidence_blocks_only_its_own_target",
         "terminal_wallet_report_retention_keeps_original_ledger_ack_and_unknown",
+        "historical_retry_lineage_rejects_each_contradiction_before_compaction",
+        "source_real_checkout_shape_and_ambiguous_originals_held",
         "pinned_source_plan_phase_crash_resume_and_unknown_source_preserved",
         "cancelled_plan_preparation_busy_atomic_crash_horizon_and_explicit_automatic",
         "obsolete_import_preview_cache_atomic_delete_and_checkpoint_crash",
@@ -993,7 +998,8 @@ def validate_proof(name: str, raw: str) -> dict:
                 or len(reported) != proof.get("cases")):
             raise ValueError(f"{name}: incorrect section/mode or missing named evidence")
         if section == "bulk":
-            if reported != ["actual_large_buy_all_names_bounded_durable_owner_channel_reports"]:
+            if reported != ["actual_large_buy_all_names_bounded_durable_owner_channel_reports",
+                            "terminal_service_continuations_and_partial_refund_exact_original_deduplication"]:
                 raise ValueError(f"{name}: missing large report proof")
         else:
             if any(not any(case.startswith(mode+"_") for mode in modes) for case in reported):
@@ -1006,6 +1012,14 @@ def validate_proof(name: str, raw: str) -> dict:
                 expected={mode+"_"+case for mode in modes for case in SERVICE_REQUIRED_CASES[section]}
                 if set(reported)!=expected or len(reported)!=len(expected):
                     raise ValueError(f"{name}: unexpected or duplicate matrix evidence")
+                routes=("standard","renew","day","volume") if section=="matrix" else ("custom","agent-single","agent-bulk")
+                metrics=proof.get("retention_metrics",[])
+                if not isinstance(metrics,list) or any(not isinstance(v,dict) for v in metrics):
+                    raise ValueError(f"{name}: missing actual abandoned checkout evidence")
+                actual={(v.get("mode"),v.get("route")) for v in metrics if v.get("kind")=="abandoned_checkout" and
+                    v.get("eligible_rows")==1 and v.get("repeat_eligible")==0 and type(v.get("saved_bytes")) is int and v["saved_bytes"]>0}
+                if actual!={(mode,route) for mode in modes for route in routes}:
+                    raise ValueError(f"{name}: incomplete original checkout compaction proof")
         return {"cases": len(reported), "case_names": reported}
     if name in ci_impact.DELETE_VARIANTS:
         section = ci_impact.DELETE_VARIANTS[name]

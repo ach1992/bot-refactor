@@ -428,7 +428,17 @@ ensure(achbotFollowupDispatchOne($connection,$id)==='acknowledged' && count($eve
 ensure(row('SELECT SUM(wallet) AS balance FROM users')['balance']===$baseWallet &&
     countRows('pays')===0 && countRows('wallet_entries')===0 && countRows('service_operations')===0,
     'all_report_recovery_has_no_financial_or_native_effect');
-echo json_encode(['complete'=>true,'cases'=>count($checks),'checks'=>$checks],JSON_THROW_ON_ERROR);
+$dispositions=[];
+foreach ($originals as $r) {
+    $actual=row('SELECT * FROM payment_followup_intents WHERE id='.(int)$r['id']);
+    $originalBytes=strlen($r['sealed_payload']);$retainedBytes=strlen($actual['sealed_payload']);
+    $dispositions[]=['id'=>(int)$r['id'],'original_bytes'=>$originalBytes,'retained_bytes'=>$retainedBytes,
+        'saved_bytes'=>$originalBytes-$retainedBytes,'disposition'=>isset($want[(int)$r['id']])?'duplicate':
+        ($r['operational_ref']==='delete:101'?'canonical':($r['state']==='acknowledged'?'original_evidence':$r['state']))];
+}
+echo json_encode(['complete'=>true,'cases'=>count($checks),'checks'=>$checks,'retention_metrics'=>[
+    'kind'=>'operational_duplicate','original_population'=>count($dispositions),'eligible_rows'=>count($want),
+    'saved_bytes'=>$bytes,'repeat_eligible'=>0,'dispositions'=>$dispositions]],JSON_THROW_ON_ERROR);
 '''
 from operational_report_fixture import with_message_ack
 PHP=with_message_ack(PHP)
@@ -438,7 +448,7 @@ def main():
     p.add_argument('--run-disposable',action='store_true',required=True)
     p.add_argument('--report',type=Path,required=True)
     args=p.parse_args()
-    checks=[]
+    checks=[];retention_metrics=[]
     for mode in ('strict','off'):
         with owned.owned_database(ROOT/'database/current-schema.sql') as (work,env):
             script=work/'operational-outbox.php';script.write_text(PHP)
@@ -449,7 +459,8 @@ def main():
             assert proc.returncode==0,(mode,proc.stdout,proc.stderr[-3000:])
             result=json.loads(proc.stdout)
             checks += [mode+':'+name for name in result['checks']]
-    report={'complete':True,'status':'PASS','cases':len(checks),'checks':checks,'external_requests':0}
+            retention_metrics.append(dict(mode=mode,**result['retention_metrics']))
+    report={'complete':True,'status':'PASS','cases':len(checks),'checks':checks,'external_requests':0,'retention_metrics':retention_metrics}
     args.report.write_text(json.dumps(report,ensure_ascii=False)+'\n')
     print(json.dumps(report,ensure_ascii=False))
 if __name__=='__main__':main()

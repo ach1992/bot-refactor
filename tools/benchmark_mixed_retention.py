@@ -2,7 +2,7 @@
 """Combined storage workload, on one owned socket-only MariaDB.
 
 Reuses the real Wallet writer/dispatcher and broadcast admission benchmarks,
-and the established synthetic checkout-history fixture. Plan preparations and
+and the original checkout writer with synthetic history/negative cases. Plan preparations and
 import caches are synthetic historical records, not simulated Native effects.
 This measures mixed coordinator/restore behavior, not installed capacity or
 a substitute for real service/settlement acceptance tests.
@@ -109,8 +109,22 @@ def main():
             return json.loads(p.stdout)
         def digest(q,db=DB):return hashlib.sha256(sql(q,db).encode()).hexdigest()
         def checksum(t,db=DB):return sql('CHECKSUM TABLE '+t,db).split('\t')[-1]
-        draft.seed_history(sql,a.users,clock)
+        draft.seed_history(sql,a.users,clock,w,env,DB)
         wallet=php('wallet.php',followup.DRIVER,'seed',a.wallet_rows)
+        # Separate ambiguous originals from issued and recent legitimate data.
+        # Derive the population by fixture origin, never by the selector.
+        sql("INSERT INTO pays(hash_id,user_id,type,plan_id,server_id,price,day,volume,request_date,state,updated_at,description,provider_snapshot,checkout_draft_context,draft_expires_at) "
+            "SELECT CONCAT('ambiguous-',user_id),user_id,type,plan_id,server_id,price,day,volume,request_date,state,updated_at,description,provider_snapshot,JSON_OBJECT('version',1),draft_expires_at "
+            "FROM pays WHERE hash_id LIKE 'expired-%' AND MOD(user_id,10)=0")
+        ambiguous_pays=a.users//10
+        ambiguous_wallet=a.wallet_rows//10
+        sql("UPDATE payment_followup_intents f JOIN wallet_entries e ON e.id=f.wallet_entry_id SET "
+            "f.created_at=f.created_at-INTERVAL 120 DAY,f.updated_at=f.updated_at-INTERVAL 120 DAY,"
+            "f.dispatched_at=f.dispatched_at-INTERVAL 120 DAY,f.acknowledged_at=f.acknowledged_at-INTERVAL 120 DAY "
+            "WHERE MOD(CAST(SUBSTRING(e.source_ref,7) AS UNSIGNED),10)=0")
+        sql("UPDATE payment_followup_attempts t JOIN payment_followup_intents f ON f.id=t.intent_id JOIN wallet_entries e ON e.id=f.wallet_entry_id SET "
+            "t.started_at=t.started_at-INTERVAL 120 DAY,t.finished_at=t.finished_at-INTERVAL 120 DAY,t.actor_userid=9001 "
+            "WHERE MOD(CAST(SUBSTRING(e.source_ref,7) AS UNSIGNED),10)=0")
         sql('UPDATE users SET marketing_consent=1,marketing_revision=1,marketing_changed_at=UTC_TIMESTAMP(6)')
         dispatches=php('broadcast.php',broadcast.DRIVER,a.jobs,'tracked')
         assert dispatches['active']['counts']['acknowledged']==400
@@ -194,11 +208,60 @@ def main():
             result={k:int(sql(q)) for k,q in queries.items()}
             return {'abandoned_checkout':result['abandoned_checkout'],'delivery':result['delivery'],
                 'service':result['plan']+result['cache']}
+        pay_bytes="COALESCE(OCTET_LENGTH(description),0)+COALESCE(OCTET_LENGTH(provider_snapshot),0)+COALESCE(OCTET_LENGTH(addon_scope_snapshot),0)+COALESCE(OCTET_LENGTH(checkout_draft_context),0)"
+        wallet_from="payment_followup_intents f JOIN wallet_entries e ON e.id=f.wallet_entry_id"
+        wallet_mod="MOD(CAST(SUBSTRING(e.source_ref,7) AS UNSIGNED),10)"
+        populations={
+            'checkout_obsolete':('pays',"hash_id LIKE 'expired-%'",pay_bytes,'compaction'),
+            'checkout_ambiguous':('pays',"hash_id LIKE 'ambiguous-%'",pay_bytes,'blocked'),
+            'checkout_predecessor':('pays',"hash_id LIKE 'old-%'",pay_bytes,'protected_predecessor'),
+            'checkout_issued':('pays',"hash_id LIKE 'issued-%'",pay_bytes,'original_invoice_identity'),
+            'checkout_paid':('pays',"hash_id LIKE 'historical-%'",pay_bytes,'financial_history'),
+            'wallet_ack':(wallet_from,wallet_mod+'>2','OCTET_LENGTH(f.sealed_payload)','compaction'),
+            'wallet_conflict':(wallet_from,wallet_mod+'=0','OCTET_LENGTH(f.sealed_payload)','blocked'),
+            'wallet_unknown':(wallet_from,wallet_mod+'=1','OCTET_LENGTH(f.sealed_payload)','unresolved_original'),
+            'wallet_pending':(wallet_from,wallet_mod+'=2','OCTET_LENGTH(f.sealed_payload)','pending_original'),
+            'plan_cancelled':('service_plan_changes','MOD(id,3)=0','OCTET_LENGTH(intent_json)','compaction'),
+            'plan_committed':('service_plan_changes','MOD(id,3)=1','OCTET_LENGTH(intent_json)','committed_original'),
+            'plan_dispatching':('service_plan_changes','MOD(id,3)=2','OCTET_LENGTH(intent_json)','recovery_original'),
+            'cache_obsolete':('add_link',"remark LIKE 'obsolete-%'",'OCTET_LENGTH(remark)+OCTET_LENGTH(token)','deletion'),
+            'cache_current':('add_link',"remark='current'",'OCTET_LENGTH(remark)+OCTET_LENGTH(token)','active_original'),
+            'cache_recent':('add_link',"remark='recent'",'OCTET_LENGTH(remark)+OCTET_LENGTH(token)','within_retention_period'),
+        }
+        def population_bytes():
+            return {name:tuple(map(int,sql(f"SELECT COUNT(*),COALESCE(SUM({expr}),0) FROM {table} WHERE {where}").split('\t')))
+                    for name,(table,where,expr,_) in populations.items()}
+        populations_before=population_bytes()
         before=snapshot();payload_before=payloads();fact_before=reports();_,backup_before=backup('before')
         r=php('mixed.php',DRIVER)
         for cat,n in expected.items():
             assert int(r['preview']['requests'][cat]['preview_eligible'])==n,(cat,r)
             assert int(r['cleanup']['requests'][cat]['processed_count'])==n,(cat,r)
+        assert int(r['preview']['requests']['delivery']['preview_blocked'])==ambiguous_wallet
+        assert int(r['cleanup']['requests']['delivery']['blocked_targets'])==ambiguous_wallet
+        # Actual source writer retires the previous pending draft; its
+        # incomplete fixture context remains protected, as does the
+        # deliberately ambiguous clone. Count the in-scope aged rows.
+        expected_checkout_blocked=ambiguous_pays
+        assert int(r['preview']['requests']['abandoned_checkout']['preview_blocked'])==expected_checkout_blocked,r['preview']['requests']['abandoned_checkout']
+        assert int(r['cleanup']['requests']['abandoned_checkout']['blocked_targets'])==expected_checkout_blocked
+        populations_after=population_bytes()
+        reconciliation={}
+        for name,(_,_,_,disposition) in populations.items():
+            nr,nb=populations_before[name];ar,ab=populations_after[name]
+            if disposition=='compaction':assert ar==nr and 0<=ab<nb,(name,nr,nb,ar,ab)
+            elif disposition=='deletion':assert (ar,ab)==(0,0),(name,ar,ab)
+            else:assert (ar,ab)==(nr,nb),(name,nr,nb,ar,ab)
+            reconciliation[name]=dict(disposition=disposition,original_rows=nr,original_payload_bytes=nb,
+                retained_rows=ar,retained_payload_bytes=ab,saved_payload_bytes=nb-ab,
+                eligible_rows=nr if disposition in ('compaction','deletion') else 0)
+        for category,prefix in [('abandoned_checkout','checkout_'),('delivery','wallet_')]:
+            assert sum(v['eligible_rows'] for k,v in reconciliation.items() if k.startswith(prefix))==expected[category]
+        assert sum(v['eligible_rows'] for k,v in reconciliation.items() if k.startswith(('cache_','plan_')))==expected['service']
+        reconciliation['ad_expired']=dict(disposition='deletion',original_rows=expected_ad,retained_rows=0,eligible_rows=expected_ad,
+            payload_bytes_measured=False,reason='fixed evidence row removal; not represented as payload byte saving')
+        reconciliation['ad_active']=dict(disposition='active_original',original_rows=400,retained_rows=400,eligible_rows=0,
+            payload_bytes_measured=False)
         payload_after=payloads()
         for cat in payload_before:
             removed=payload_before[cat]-payload_after[cat]
@@ -237,7 +300,8 @@ def main():
         assert {t:checksum(t) for t in tables}==logical_checks
         assert reports()==fact_before
         assert php('wallet.php',followup.DRIVER,'verify',a.wallet_rows)==verify
-        out=dict(status='PASS',complete=True,scope='mixed synthetic checkout, real Wallet and broadcast, synthetic service preparation/import cache',
+        out=dict(status='PASS',complete=True,scope='mixed original checkout, Wallet and broadcast writers, synthetic plan preparation/import cache; other families verified in source-domain suites',
+            reconciliation=reconciliation,
             users=a.users+3,dispatches=a.jobs+1,wallet_rows=a.wallet_rows,service_preparations=a.service_rows,
             expected_eligible=expected,protected_tables=len(protected),restored_tables=len(checks),
             original_dimensions_exact=True,protected_rows_exact=True,report_facts_exact=True,restored_replay=verify,

@@ -983,7 +983,16 @@ def main():
             else:
                 assert sql(f"SELECT new_text,new_html,body_source_action_id FROM bc_jobs WHERE id={jid}")=='NULL\tNULL\t18'
                 assert int(r['done']['payload_bytes'])==int(r['preview']['preview_payload_bytes'])==sum(len(x.encode()) for x in body.split('\t'))
-                retention_metrics.append(dict(kind='completed_message_edit',saved_bytes=int(r['done']['payload_bytes'])))
+
+            original_size=sum(len(x.encode()) for x in body.split('\t'))
+            source_size=sum(len(x.encode()) for x in canonical.split('\t'))
+            target_rows=1 if jid==18 else 2
+            retained_size=source_size+(0 if eligible or jid==18 else original_size)
+            population_bytes=source_size+(0 if jid==18 else original_size)
+            retention_metrics.append(dict(kind='completed_message_edit',scenario=scenario,
+                original_population=target_rows,eligible_rows=int(eligible),blocked_rows=int(scenario=='lost_counter'),
+                original_bytes=population_bytes,retained_bytes=retained_size,saved_bytes=population_bytes-retained_size,
+                canonical_rows=1,protected_distinct_rows=int(jid!=18 and not eligible)))
             assert sql('SELECT new_text,new_html FROM bc_jobs WHERE id=18')==canonical
             assert sql('CHECKSUM TABLE send_list,bc_messages,broadcast_recipients,pays,wallet_entries')==originals
             assert sql("SELECT id,broadcast_id,action,ok_cnt,fail_cnt,`offset`,state,created_at,updated_at,replacement_markup,unknown_markup_cnt FROM bc_jobs ORDER BY id")==identity

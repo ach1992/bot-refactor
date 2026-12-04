@@ -12,6 +12,7 @@ import subprocess
 import time
 from pathlib import Path
 import database_fixture as fixture
+import checkout_retention_fixture as checkout
 
 ROOT=Path(__file__).resolve().parents[1]
 DB=fixture.NAMES[1]
@@ -78,7 +79,7 @@ echo json_encode(['before'=>$before,'after'=>$after,'preview'=>$preview,'cleanup
     'repeat_preview'=>$repeat,'total_seconds'=>(hrtime(true)-$start)/1e9],JSON_THROW_ON_ERROR);
 '''
 
-def seed_history(sql,n,clock):
+def seed_history(sql,n,clock,w,env,db):
     sql(f"""INSERT INTO users(userid,name,username,refcode,date,is_agent,first_start)
         SELECT 100000+seq,'Synthetic','synthetic','0','1700000000',MOD(seq,5)=0,'sent'
         FROM seq_1_to_{n}""")
@@ -89,11 +90,14 @@ def seed_history(sql,n,clock):
     cols="hash_id,user_id,type,plan_id,server_id,price,day,volume,request_date,state,updated_at,description,provider_snapshot,checkout_draft_context,draft_expires_at,payid"
     sql(f"""INSERT INTO pays({cols}) SELECT CONCAT('old-',seq),100000+seq,'BUY_SUB',1+MOD(seq,9),1+MOD(seq,4),
         100+seq,0,0,{clock},'pending',NOW(),NULL,NULL,'{{"version":1}}',{clock+3600},NULL FROM seq_1_to_{n}""")
-    sql(f"""INSERT INTO pays({cols}) SELECT CONCAT('expired-',seq),100000+seq,'BUY_SUB',1+MOD(seq,9),1+MOD(seq,4),
-        100+seq,0,0,{clock}-86400*(12+MOD(seq,20)),'expired',FROM_UNIXTIME({clock}-86400*(11+MOD(seq,20))),
-        REPEAT(SHA2(CONCAT('desc',seq),256),48),JSON_OBJECT('fixture',REPEAT(SHA2(CONCAT('pin',seq),256),16)),
-        JSON_OBJECT('version',1,'fixture',REPEAT(SHA2(CONCAT('context',seq),256),32)),
-        {clock}-86400*(12+MOD(seq,20))+1800,NULL FROM seq_1_to_{n}""")
+    sql(checkout.CATALOG_SQL)
+    result=checkout.run(w,env,db,'batch',n)
+    assert result['count']==n,result
+    sql(f"""UPDATE pays SET state='expired',
+        request_date={clock}-86400*(12+MOD(user_id-100000,20)),
+        updated_at=FROM_UNIXTIME({clock}-86400*(11+MOD(user_id-100000,20))),
+        draft_expires_at={clock}-86400*(12+MOD(user_id-100000,20))+1800
+        WHERE hash_id LIKE 'expired-%'""")
     sql(f"""INSERT INTO pays({cols}) SELECT CONCAT('issued-',seq),100000+seq,'BUY_SUB',1+MOD(seq,9),1+MOD(seq,4),
         200+seq,0,0,{clock}-86400*(12+MOD(seq,20)),'expired',FROM_UNIXTIME({clock}-86400*(11+MOD(seq,20))),
         REPEAT(SHA2(CONCAT('issued',seq),256),12),NULL,'{{"version":1}}',
@@ -116,7 +120,7 @@ def main():
         client=['mariadb','--no-defaults','--default-character-set=utf8mb4','--protocol=SOCKET',
                 '--socket='+str(w/'mysql.sock'),'-uroot','--batch','--skip-column-names','--raw']
         def checksum(t,db=DB):return sql('CHECKSUM TABLE '+t,db).split('\t')[-1]
-        seed_history(sql,n,clock)
+        seed_history(sql,n,clock,w,env,DB)
         def snapshot():
             sql('ANALYZE TABLE pays')
             values=sql("SELECT TABLE_ROWS,DATA_LENGTH,INDEX_LENGTH,DATA_FREE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='pays'").split('\t')

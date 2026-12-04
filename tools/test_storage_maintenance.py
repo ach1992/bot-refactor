@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import time
 import database_fixture as owned
+import checkout_retention_fixture as checkout
 
 ROOT=Path(__file__).resolve().parents[1]
 DB,OTHER=owned.NAMES[::-1]
@@ -78,6 +79,7 @@ function sendMessage($text,$keys,$mode,$recipient) {
     ++$GLOBALS['fixture_wire'];
     $id=(int)$GLOBALS['achbotTelegramDiagnosticContext']['followup_id'];
     if (($GLOBALS['spec']['outcome']??null)==='unknown') return (object)['ok'=>false];
+    if (($GLOBALS['spec']['outcome']??null)==='rejected') return (object)['ok'=>false,'error_code'=>400,'description'=>'Bad Request: fixture definite rejection'];
     return (object)['ok'=>true,'result'=>(object)['chat'=>(object)['id'=>(int)$recipient],'message_id'=>100000+$id]];
 }
 function fixtureWalletReport(mysqli $db,string $ref,bool $send): array {
@@ -213,9 +215,15 @@ def main():
         def checksum(table):return sql('CHECKSUM TABLE '+table).split('\t')[-1]
         def pay(id,uid=1001,state='expired',age=12,ctx=True,payid=None,deadline=True):
             now=int(time.time());requested=now-(age+1)*86400;closed=now-age*86400
-            context="'"+json.dumps({'version':1,'fixture':'x'*600},separators=(',',':'))+"'" if ctx else 'NULL'
+            if id==1:
+                sql(checkout.CATALOG_SQL)
+                assert checkout.run(w,env,DB,'single',1001,'draft-1',1)=={'id':1}
+            else:
+                sql(f"INSERT INTO pays(id,hash_id,user_id,type,plan_id,server_id,price,day,volume,description,provider_snapshot,checkout_draft_context,request_date,state,draft_expires_at) "
+                    f"SELECT {id},'draft-{id}',{uid},type,plan_id,server_id,price,day,volume,description,provider_snapshot,checkout_draft_context,request_date,state,draft_expires_at FROM pays WHERE id=1")
             ident="'"+payid+"'" if payid else 'NULL'
-            sql(f"INSERT INTO pays(id,hash_id,user_id,type,plan_id,server_id,price,day,volume,request_date,state,updated_at,description,checkout_draft_context,payid,draft_expires_at) VALUES ({id},'draft-{id}',{uid},'BUY_SUB',7,2,100,0,0,{requested},'{state}',FROM_UNIXTIME({closed}),REPEAT('x',4000),{context},{ident},{requested+1800 if deadline else 'NULL'})")
+            context='checkout_draft_context' if ctx else 'NULL'
+            sql(f"UPDATE pays SET state='{state}',request_date={requested},updated_at=FROM_UNIXTIME({closed}),description=REPEAT('x',4000),checkout_draft_context={context},payid={ident},draft_expires_at={requested+1800 if deadline else 'NULL'} WHERE id={id}")
         def job(id):
             now=int(time.time())
             sql(f"INSERT INTO send_list(id,type,state,title,text,audience_snapshot,audience_frozen_at,confirmed_by,delivery_purpose,tracking_seconds,attribution_seconds) VALUES ({id},'text',3,'Fixture','Fixture','{{}}',UTC_TIMESTAMP(6),9001,'marketing',60,120)")
@@ -350,7 +358,7 @@ def main():
         a=status(ad);d=status(draft)
         assert a['state']==d['state']=='ready',(a,d)
         assert int(a['preview_eligible'])==2 and int(a['preview_excluded'])==1,a
-        assert int(d['preview_eligible'])==2 and int(d['preview_excluded'])==5,d
+        assert int(d['preview_eligible'])==2 and int(d['preview_excluded'])==5 and int(d['preview_blocked'])==2,d
         assert int(d['preview_payload_bytes'])>8000,d
         assert {t:checksum(t) for t in before}==before
         assert control(d,'confirm',actor=9001)['status']=='denied'
@@ -391,7 +399,7 @@ def main():
         a=status(a);d=status(d)
         assert a['state']==d['state']=='done',(a,d)
         assert int(a['processed_count'])==2 and int(d['processed_count'])==2,(a,d)
-        assert int(a['excluded_count'])==1 and int(d['excluded_count'])==5,(a,d)
+        assert int(a['excluded_count'])==1 and int(d['excluded_count'])==5 and int(d['blocked_targets'])==2,(a,d)
         assert int(d['payload_bytes'])==int(d['preview_payload_bytes'])
         assert call('report',id=10)==original_report
         assert sql('SELECT COUNT(*) FROM broadcast_ad_entries WHERE broadcast_id=10')=='1'
@@ -449,6 +457,22 @@ def main():
         assert sql("SELECT JSON_VALUE(checkout_draft_context,'$.retention') FROM pays WHERE id=11")=='NULL'
         cases.append('automatic_explicit_opt_in_revision_disable_and_no_duplicate_schedule')
 
+        # Exact original writer bytes, then change only the indicated fact.
+        for i,mutation in [(31,"checkout_draft_context=JSON_OBJECT('version',1,'fixture','unknown')"),
+                           (32,"provider_snapshot=JSON_OBJECT('provider','pasarguard')"),
+                           (33,"checkout_draft_context=JSON_REMOVE(checkout_draft_context,'$.buyer_was_agent')"),
+                           (34,"checkout_draft_context=JSON_SET(checkout_draft_context,'$.days',0)")]:
+            sql(f"INSERT INTO pays(id,hash_id,user_id,type,plan_id,server_id,price,day,volume,description,provider_snapshot,checkout_draft_context,request_date,state,draft_expires_at,updated_at) SELECT {i},'bad-{i}',user_id,type,plan_id,server_id,price,day,volume,description,provider_snapshot,checkout_draft_context,request_date,state,draft_expires_at,updated_at FROM pays WHERE id=11")
+            sql(f"UPDATE pays SET {mutation} WHERE id={i}")
+        bad=sql("SELECT * FROM pays WHERE id BETWEEN 31 AND 34 ORDER BY id")
+        r=begin('abandoned_checkout');drain();r=status(r)
+        assert int(r['preview_eligible'])==1 and int(r['preview_blocked'])==6,r
+        r=confirm(r);drain();r=status(r)
+        assert int(r['processed_count'])==1 and int(r['blocked_targets'])==6,r
+        assert sql("SELECT * FROM pays WHERE id BETWEEN 31 AND 34 ORDER BY id")==bad
+        cases.append('source_real_checkout_shape_and_ambiguous_originals_held')
+
+
         # Unknown historical configuration is a blocked target, not a
         # blanket deletion or a global pause of valid unrelated jobs.
         job(14);job(15)
@@ -470,8 +494,8 @@ def main():
             if age:
                 # Time-only synthetic history; the authenticated source
                 # fingerprint and all original financial facts stay exact.
-                sql(f"UPDATE payment_followup_intents SET updated_at=NOW()-INTERVAL 120 DAY,created_at=NOW()-INTERVAL 121 DAY,dispatched_at=IF(dispatched_at IS NULL,NULL,NOW()-INTERVAL 120 DAY),acknowledged_at=IF(acknowledged_at IS NULL,NULL,NOW()-INTERVAL 120 DAY) WHERE id={ident}")
-                sql(f"UPDATE payment_followup_attempts SET started_at=NOW(6)-INTERVAL 120 DAY,finished_at=IF(finished_at IS NULL,NULL,NOW(6)-INTERVAL 120 DAY) WHERE intent_id={ident}")
+                sql(f"UPDATE payment_followup_intents SET updated_at=updated_at-INTERVAL 120 DAY,created_at=created_at-INTERVAL 120 DAY,dispatched_at=dispatched_at-INTERVAL 120 DAY,acknowledged_at=acknowledged_at-INTERVAL 120 DAY WHERE id={ident}")
+                sql(f"UPDATE payment_followup_attempts SET started_at=started_at-INTERVAL 120 DAY,finished_at=finished_at-INTERVAL 120 DAY WHERE intent_id={ident}")
             return ident,result
         old,ack=report('retention-old');assert ack['state']=='acknowledged' and ack['wire']==1,ack
         recent,ack=report('retention-recent',age=False);assert ack['state']=='acknowledged'
@@ -483,8 +507,8 @@ def main():
         pending,ack=report('retention-pending',send=False);assert ack['state']=='pending'
         recovered,ack=report('retention-prior-unknown',age=False,outcome='unknown');assert ack['state']=='unknown'
         assert call('followup_redrive',id=recovered)=={'state':'acknowledged','wire':1}
-        sql(f"UPDATE payment_followup_intents SET updated_at=NOW()-INTERVAL 120 DAY,created_at=NOW()-INTERVAL 121 DAY,dispatched_at=NOW()-INTERVAL 120 DAY,acknowledged_at=NOW()-INTERVAL 120 DAY WHERE id={recovered}")
-        sql(f"UPDATE payment_followup_attempts SET started_at=NOW(6)-INTERVAL 120 DAY,finished_at=NOW(6)-INTERVAL 120 DAY WHERE intent_id={recovered}")
+        sql(f"UPDATE payment_followup_intents SET updated_at=updated_at-INTERVAL 120 DAY,created_at=created_at-INTERVAL 120 DAY,dispatched_at=dispatched_at-INTERVAL 120 DAY,acknowledged_at=acknowledged_at-INTERVAL 120 DAY WHERE id={recovered}")
+        sql(f"UPDATE payment_followup_attempts SET started_at=started_at-INTERVAL 120 DAY,finished_at=finished_at-INTERVAL 120 DAY WHERE intent_id={recovered}")
         def originals():
             return {t:checksum(t) for t in ['users','wallet_entries','pays','service_operations','payment_delivery_intents','payment_followup_attempts']}
         def followup(ident):
@@ -493,7 +517,7 @@ def main():
         prior=originals();saved={i:followup(i) for i in [old,*protected]}
         r=begin('delivery',actor=9002)
         pinned=json.loads(r['source_plan'])
-        assert [p['source'] for p in pinned]==['terminal-reports-v1','paid-credit-v1','service-delivery-v1','nonpaid-delivery-v1','completed-message-edit-v1','ended-automation-members-v1','discarded-broadcast-draft-v1','terminal-schedule-members-v1','operational-duplicate-v1']
+        assert [p['source'] for p in pinned]==['terminal-reports-v1','paid-credit-v1','service-delivery-v1','nonpaid-delivery-v1','completed-message-edit-v1','ended-automation-members-v1','discarded-broadcast-draft-v1','terminal-schedule-members-v1','operational-duplicate-v1','service-report-extras-v1']
         assert pinned[0]['ceiling']==pinned[1]['ceiling']==int(r['ceiling_id']) and pinned[2]['ceiling']==pinned[3]['ceiling']==pinned[4]['ceiling']==pinned[5]['ceiling']==0
         assert call('followup_busy',id=old)['status']=='deferred'
         assert int(status(r)['cursor_id'])==0 and originals()==prior
@@ -511,7 +535,7 @@ def main():
         assert status(r)==r and followup(old)==saved[old] and originals()==prior
         drain(batch=1);r=status(r)
         assert r['state']=='done' and int(r['processed_count'])==1 and int(r['blocked_targets'])==3,r
-        assert int(r['source_index'])==8 and int(r['ceiling_id'])==pinned[8]['ceiling'] and json.loads(r['source_plan'])==pinned
+        assert int(r['source_index'])==9 and int(r['ceiling_id'])==pinned[9]['ceiling'] and json.loads(r['source_plan'])==pinned
         assert int(r['payload_bytes'])==int(r['preview_payload_bytes'])>0
         compacted=followup(old)
         assert 'achfr1:' in compacted and originals()==prior
@@ -566,6 +590,40 @@ def main():
         assert invalid['last_reason']=='source_plan_invalid' and int(invalid['preview_eligible'])==0
         assert originals()==snapshot and control(invalid,'cancel')['status']=='cancelled'
         cases.append('pinned_source_plan_phase_crash_resume_and_unknown_source_preserved')
+
+        # Real definite rejection -> explicit authorized redrive supplies a
+        # valid two-attempt baseline. Only one fact is then corrupted, before
+        # compaction, in each independent negative case.
+        retry_bad=[]
+        mutations=[
+            "UPDATE payment_followup_attempts SET actor_userid=9002 WHERE intent_id={id} AND attempt_no=1",
+            "UPDATE payment_followup_attempts SET claim_state='pending',actor_userid=0 WHERE intent_id={id} AND attempt_no=2",
+            "UPDATE payment_followup_attempts SET wire_recipient='9002' WHERE intent_id={id} AND attempt_no=1",
+            "UPDATE payment_followup_attempts SET started_at=started_at+INTERVAL 1 DAY,finished_at=finished_at+INTERVAL 1 DAY WHERE intent_id={id} AND attempt_no=1",
+            "UPDATE payment_followup_attempts SET telegram_error_code=429,retry_after_seconds=10 WHERE intent_id={id} AND attempt_no=1",
+            "UPDATE payment_followup_intents SET acknowledged_at=acknowledged_at-INTERVAL 1 DAY,updated_at=updated_at WHERE id={id}",
+        ]
+        for n in range(len(mutations)+1):
+            ident,ack=report(f'retention-historical-retry-{n}',age=False,outcome='rejected')
+            assert ack['state']=='rejected',ack
+            assert call('followup_redrive',id=ident)=={'state':'acknowledged','wire':1}
+            sql(f"UPDATE payment_followup_intents SET updated_at=updated_at-INTERVAL 120 DAY,created_at=created_at-INTERVAL 120 DAY,dispatched_at=dispatched_at-INTERVAL 120 DAY,acknowledged_at=acknowledged_at-INTERVAL 120 DAY WHERE id={ident}")
+            sql(f"UPDATE payment_followup_attempts SET started_at=started_at-INTERVAL 120 DAY,finished_at=finished_at-INTERVAL 120 DAY WHERE intent_id={ident}")
+            if n==0: retry_good=ident
+            else:
+                sql(mutations[n-1].format(id=ident))
+                retry_bad.append(ident)
+        originals_retry=originals()
+        bad_retry={i:followup(i) for i in retry_bad}
+        r=begin('delivery');drain();r=status(r)
+        assert int(r['preview_eligible'])==1 and int(r['preview_blocked'])==3+len(retry_bad),r
+        r=confirm(r);drain();r=status(r)
+        assert int(r['processed_count'])==1 and int(r['blocked_targets'])==3+len(retry_bad),r
+        assert 'achfr1:' in followup(retry_good)
+        assert originals()==originals_retry and {i:followup(i) for i in retry_bad}==bad_retry
+        assert call('followup_replay',id=retry_good)=={'state':'acknowledged','wire':0}
+        cases.append('historical_retry_lineage_rejects_each_contradiction_before_compaction')
+
 
         # Coordinator-specific synthetic journal matrix, separate from the
         # source-real plan preflight/recovery suite. A real process exit

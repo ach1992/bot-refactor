@@ -103,3 +103,25 @@ function achbotPasarGuardCheckoutPinMatches(array $pay,array $target,array $q): 
         return true;
     } catch (Throwable $e) {return false;}
 }
+
+/** Validate a persisted original checkout pin without current panel/catalog
+ * reads or Native IO. This is evidence classification, not admission.
+ * An unknown historical representation is preserved by retention. */
+function achbotPasarGuardCheckoutHistoricalPin(array $pin,bool $buy): bool {
+    try {
+        $target=achbotProviderCanonicalSnapshot($pin);
+        if ($pin['group_ids']!==$target['group_ids']) return false;
+        $keys=['provider','panel_id','instance_key','endpoint_sha256','group_ids'];
+        if (!$buy) {
+            if (($pin['group_policy']??null)!=='preserve_current' ||
+                !is_int($pin['provider_account_id']??null) || $pin['provider_account_id']<=0 ||
+                !achbotPgIdentityValid($pin))
+                return false;
+            achbotPgDate($pin['remote_created_at']);
+            $keys=array_merge($keys,['group_policy','provider_account_id','remote_user_id','remote_created_at','operation_marker']);
+            if (($pin['identity_mode']??null)==='adopted')
+                $keys=array_merge($keys,['identity_mode','remote_username','adoption_sha256']);
+        }
+        return count($pin)===count($keys) && !array_diff(array_keys($pin),$keys);
+    } catch (RuntimeException|InvalidArgumentException|TypeError $e) {return false;}
+}

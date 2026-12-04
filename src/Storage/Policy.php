@@ -50,6 +50,7 @@ function achbotStorageCategories(): array {
             'discarded-broadcast-draft-v1'=>['table'=>'send_list','handler'=>'broadcast_draft'],
             'terminal-schedule-members-v1'=>['table'=>'broadcast_automations','handler'=>'automation_members','schedule'=>true],
             'operational-duplicate-v1'=>['table'=>'payment_followup_intents','handler'=>'followup','operational'=>true],
+            'service-report-extras-v1'=>['table'=>'payment_followup_intents','handler'=>'followup','paid_credit'=>false,'extras'=>true],
         ],
         'service'=>[
             'cancelled-plan-preparation-v1'=>['table'=>'service_plan_changes','handler'=>'plan_preparation'],

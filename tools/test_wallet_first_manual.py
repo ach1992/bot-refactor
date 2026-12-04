@@ -1328,7 +1328,7 @@ DELIMITER ;
                 assert result(mode,'report',pid,report=admin_report)['status']=='acknowledged'
                 # This actual send has no proven ACK, and may not be compacted.
                 assert result(mode,'report',pid,report=channel,fail_send=True)['status']=='unknown'
-                sql(f"UPDATE payment_followup_intents SET created_at=NOW()-INTERVAL 100 DAY,updated_at=NOW()-INTERVAL 100 DAY,dispatched_at=IF(dispatched_at IS NULL,NULL,NOW()-INTERVAL 100 DAY),acknowledged_at=IF(acknowledged_at IS NULL,NULL,NOW()-INTERVAL 100 DAY) WHERE pay_row_id={pid}; UPDATE payment_followup_attempts a JOIN payment_followup_intents i ON i.id=a.intent_id SET a.started_at=NOW()-INTERVAL 100 DAY,a.finished_at=IF(a.finished_at IS NULL,NULL,NOW()-INTERVAL 100 DAY) WHERE i.pay_row_id={pid}")
+                sql(f"UPDATE payment_followup_intents SET created_at=created_at-INTERVAL 100 DAY,updated_at=updated_at-INTERVAL 100 DAY,dispatched_at=dispatched_at-INTERVAL 100 DAY,acknowledged_at=acknowledged_at-INTERVAL 100 DAY WHERE pay_row_id={pid}; UPDATE payment_followup_attempts a JOIN payment_followup_intents i ON i.id=a.intent_id SET a.started_at=a.started_at-INTERVAL 100 DAY,a.finished_at=a.finished_at-INTERVAL 100 DAY WHERE i.pay_row_id={pid}")
                 # A forged original report digest must be preserved as a
                 # blocked target, without preventing other valid compaction.
                 def packets():
@@ -1341,7 +1341,7 @@ DELIMITER ;
                     fid=result(mode,'retention_wallet_fixture',ref=mode+'-'+ref)
                     rr=result(mode,'report',pid,report=fid)
                     assert rr['status']=='acknowledged' and len(rr['sends'])==1,rr
-                    sql(f"UPDATE payment_followup_intents SET created_at=NOW()-INTERVAL 100 DAY,updated_at=NOW()-INTERVAL 100 DAY,dispatched_at=NOW()-INTERVAL 100 DAY,acknowledged_at=NOW()-INTERVAL 100 DAY WHERE id={fid}; UPDATE payment_followup_attempts SET started_at=NOW()-INTERVAL 100 DAY,finished_at=NOW()-INTERVAL 100 DAY WHERE intent_id={fid}")
+                    sql(f"UPDATE payment_followup_intents SET created_at=created_at-INTERVAL 100 DAY,updated_at=updated_at-INTERVAL 100 DAY,dispatched_at=dispatched_at-INTERVAL 100 DAY,acknowledged_at=acknowledged_at-INTERVAL 100 DAY WHERE id={fid}; UPDATE payment_followup_attempts SET started_at=started_at-INTERVAL 100 DAY,finished_at=finished_at-INTERVAL 100 DAY WHERE intent_id={fid}")
                     return fid
                 earlier=wallet_projection('old-plan-report')
                 money=sql('CHECKSUM TABLE pays,payment_attempts,payment_transactions,wallet_entries,payment_followup_attempts')
@@ -1361,8 +1361,8 @@ DELIMITER ;
                 assert not r['sends'] and r['preview']['state']=='ready' and r['done']['state']=='done',r
                 assert int(r['preview']['preview_eligible'])==3 and int(r['preview']['preview_blocked'])==1,r
                 assert int(r['done']['processed_count'])==3 and int(r['done']['blocked_targets'])==1,r
-                assert int(r['preview']['source_index'])==0 and int(r['done']['source_index'])==8
-                assert [p['source'] for p in json.loads(r['done']['source_plan'])]==['terminal-reports-v1','paid-credit-v1','service-delivery-v1','nonpaid-delivery-v1','completed-message-edit-v1','ended-automation-members-v1','discarded-broadcast-draft-v1','terminal-schedule-members-v1','operational-duplicate-v1']
+                assert int(r['preview']['source_index'])==0 and int(r['done']['source_index'])==9
+                assert [p['source'] for p in json.loads(r['done']['source_plan'])]==['terminal-reports-v1','paid-credit-v1','service-delivery-v1','nonpaid-delivery-v1','completed-message-edit-v1','ended-automation-members-v1','discarded-broadcast-draft-v1','terminal-schedule-members-v1','operational-duplicate-v1','service-report-extras-v1']
                 assert result(mode,'report',pid,report=mixed)=={'status':'acknowledged','sends':[]}
                 assert sql(f"SELECT LEFT(sealed_payload,7) FROM payment_followup_intents WHERE id={mixed}")=='achfr1:'
                 case('pinned_previous_source_roster_and_mixed_terminal_report_sources')
@@ -1403,7 +1403,7 @@ DELIMITER ;
                 late_report=int(sql(f"SELECT id FROM payment_followup_intents WHERE pay_row_id={late} AND stage='wallet_credit' AND role='service_admin'"))
                 assert sql(f"SELECT wallet_funding_result FROM payment_attempts WHERE pay_row_id={late}")=='request_invalidated'
                 assert result(mode,'report',late,report=late_report)['status']=='acknowledged'
-                sql(f"UPDATE payment_followup_intents SET created_at=NOW()-INTERVAL 100 DAY,updated_at=NOW()-INTERVAL 100 DAY,dispatched_at=NOW()-INTERVAL 100 DAY,acknowledged_at=NOW()-INTERVAL 100 DAY WHERE id={late_report}; UPDATE payment_followup_attempts SET started_at=NOW()-INTERVAL 100 DAY,finished_at=NOW()-INTERVAL 100 DAY WHERE intent_id={late_report}")
+                sql(f"UPDATE payment_followup_intents SET created_at=created_at-INTERVAL 100 DAY,updated_at=updated_at-INTERVAL 100 DAY,dispatched_at=dispatched_at-INTERVAL 100 DAY,acknowledged_at=acknowledged_at-INTERVAL 100 DAY WHERE id={late_report}; UPDATE payment_followup_attempts SET started_at=started_at-INTERVAL 100 DAY,finished_at=finished_at-INTERVAL 100 DAY WHERE intent_id={late_report}")
                 sealed=sql(f"SELECT sealed_payload FROM payment_followup_intents WHERE id={late_report}")
                 r=result(mode,'retention',late)
                 assert int(r['preview']['preview_eligible'])==0 and int(r['done']['processed_count'])==0 and not r['sends'],r

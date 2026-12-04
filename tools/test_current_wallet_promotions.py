@@ -69,14 +69,30 @@ def exercise():
         def customer_credit(pid):
             return int(sql(f"SELECT id FROM payment_followup_intents WHERE pay_row_id={pid} AND stage='wallet_credit' AND role='customer' AND kind='send'"))
         def age_notice(iid):
-            sql(f"UPDATE payment_followup_intents SET created_at=NOW()-INTERVAL 100 DAY,updated_at=NOW()-INTERVAL 100 DAY,dispatched_at=NOW()-INTERVAL 100 DAY,acknowledged_at=NOW()-INTERVAL 100 DAY WHERE id={iid}; UPDATE payment_followup_attempts SET started_at=NOW()-INTERVAL 100 DAY,finished_at=NOW()-INTERVAL 100 DAY WHERE intent_id={iid}")
+            sql(f"UPDATE payment_followup_intents SET created_at=created_at-INTERVAL 100 DAY,updated_at=updated_at-INTERVAL 100 DAY,dispatched_at=dispatched_at-INTERVAL 100 DAY,acknowledged_at=acknowledged_at-INTERVAL 100 DAY WHERE id={iid}; UPDATE payment_followup_attempts SET started_at=started_at-INTERVAL 100 DAY,finished_at=finished_at-INTERVAL 100 DAY WHERE intent_id={iid}")
         def retain():
             r=run('retention_fixture',actor=9001)['events']
             assert len(r)==1 and r[0][0]=='retention',r
             return r[0][1:]
         def recovery_notices(pid):
             return int(sql(f"SELECT COUNT(*) FROM payment_followup_intents f JOIN discount_redemptions r ON r.wallet_entry_id=f.wallet_entry_id WHERE r.wallet_pay_id={pid} AND f.role='customer'"))
+        abandoned,_,_=draft()
+        identity="id,hash_id,user_id,type,price,request_date,draft_expires_at"
+        original=sql(f"SELECT {identity} FROM pays WHERE id={abandoned}")
+        payload="COALESCE(OCTET_LENGTH(description),0)+COALESCE(OCTET_LENGTH(provider_snapshot),0)+COALESCE(OCTET_LENGTH(addon_scope_snapshot),0)+COALESCE(OCTET_LENGTH(checkout_draft_context),0)"
+        original_bytes=int(sql(f"SELECT {payload} FROM pays WHERE id={abandoned}"))
+        facts=run('historical_checkout_retention',pay=abandoned)['events']
+        assert len(facts)==1 and facts[0][0]=='historical_checkout_retention',facts
+        _,preview,actual,repeat=facts[0]
+        after_bytes=int(sql(f"SELECT {payload} FROM pays WHERE id={abandoned}"))
+        assert preview['eligible'] and actual['compacted'] and not repeat['eligible'],facts
+        assert original_bytes-after_bytes==preview['payload_bytes']==actual['payload_bytes']>0
+        assert sql(f"SELECT {identity} FROM pays WHERE id={abandoned}")==original
+        assert sql(f"SELECT state FROM pays WHERE id={abandoned}")=='expired'
+        assert sql(f"SELECT COUNT(*) FROM payment_attempts WHERE pay_row_id={abandoned}")=='0'
+        cases.append('original abandoned topup promotion payload compaction and preserved identity')
         pid,h,r=draft()
+        assert run('historical_checkout',pay=pid)['events']==[['historical_checkout',True]]
         assert '120,000' in str(r),r
         assert sql(f"SELECT COUNT(*) FROM discount_redemptions WHERE discount_id={t}")=='0'
         r=run('manual_checkout',callback='pm_b_'+h,message_id=current_message(pid))

@@ -160,7 +160,8 @@ request and closure times, amount, customer, plan, server and other statistical
 dimensions). A deleted successor can revive an older checkout and remove
 abandonment facts. `src/Finance/DraftRetention.php` uses the existing positive
 expired/no-evidence predicate plus a redemption exclusion, valid known
-checkout context, unique current owner, closure cutoff and absence of
+checkout context validated against the original source-owned shape and pinned evidence,
+unique current owner, closure cutoff and absence of
 contradictory payment-message evidence. Only original text selector,
 replacement and cancellation references owned by that customer are
 compatible with this compact path. It removes description/provider/add-on
@@ -172,7 +173,16 @@ must acquire the existing payment session lease before its transaction and
 commit the locked owner/pay/evidence checks, mutation and progress together.
 Issued invoices, settled payments, unresolved evidence, and unknown draft
 families do not enter this path. No expiration, settlement or recovery
-deadline changes.
+deadline changes. Version-only or partially populated JSON is not sufficient
+evidence: standard/custom/agency BUY, renewal, scoped day/volume and
+top-up contexts have different original fields. The classifier verifies
+their original quote/promotion arithmetic and provider-owned pin/identity,
+scoped offer facts and optional top-up bonus. It does not re-price from
+today's catalogue, role, offer, Native state or settings. Unknown original
+formats and contradictory/missing source evidence remain byte-for-byte
+intact and are separately counted as blocked within the candidate horizon.
+The exact closed-draft marker with no remaining source payload is skipped;
+a marker alongside remaining source payload is not a proven compaction.
 
 Terminal report delivery: `src/Finance/FollowupRetention.php` compacts only
 old acknowledged Wallet-movement and paid-credit report projections, and
@@ -201,7 +211,17 @@ later report revisions retain the original exact wire/ACK identity and
 retry timing, and never send a compacted packet. Source rows and progress
 commit under the original recipient/intent advisory lease and original
 financial locks. Age refers to the original terminal timestamps, not the
-time of compaction. No schema change is required for this representation.
+time of compaction. The common historical journal validator checks original
+claim state and actor class, each token, exact initial and retry wire,
+chronological attempt order, definite rejection/ACK shape, and parent
+dispatch/ACK/update bounds. Service revisions derive the initial wire
+from earlier original revisions with the same source-owned wire reduction
+as dispatch; do not infer a predecessor ACK from a later edit's own ACK.
+An earlier UNKNOWN attempt prevents compacting that original packet; a
+separate later revision may still use its predecessor's subsequently proven
+ACK when the complete original predecessor journal remains intact. This
+is retention evidence classification, not a new authorization/retry
+restriction. No schema change is required for this representation.
 
 Operational delivery has its own pinned `operational-duplicate-v1` source.
 An acknowledged original event may be the sole surviving historical evidence
@@ -215,12 +235,29 @@ The 71-byte `achfo1:` HMAC binds both original terminal journals and the
 original source ID. Never compact a referenced source or create chains.
 Any unknown or unconfirmed attempt, unresolved rejection, different body or
 malformed evidence remains protected; definitively rejected earlier attempts
-are retained and must prove the original subsequent retry admission. a uniquely retained body is not a disposable projection.
+are retained and must prove the original subsequent retry admission. A uniquely retained body is not a disposable projection.
 The original wire reader cannot decode the proof into a dispatch packet.
 The replay reader verifies both histories, and the agency generation reader
 uses authenticated historical event evidence without taking a conflicting
 recipient lock. The original operational staging/dispatch rules, role checks,
 business event admission, and attempt retry rules do not change.
+
+The separately pinned `service-report-extras-v1` source covers original
+`service_completed_pN` / `service_resolution_pN` continuation pages,
+`auto_renewal_report`, `auto_renewal_low_wallet` and non-revision
+`service_resolution` customer reports. Continuation pages are not
+logical summary revisions: validate the exact original financial/service
+source and terminal attempt history; only an exact duplicate of an earlier
+authenticated acknowledged page for the same operation/stage/fingerprint
+may become an `achfs1:` proof using the existing direct self-FK.
+The canonical earlier body survives. Automatic renewal and customer
+resolution notices can use `achfr1:` only when the source-owned original
+rendering and authenticated original packet match exactly; retain distinct
+original text, historical template differences and ambiguous journals.
+The writer and retention use the same pure rendering helpers, with the
+original source validator retaining all financial, service and routing
+identity. No re-rendered message is sent. The additive unpublished
+migration extends the existing body-source CHECK to the page family.
 
 Issued-payment dependency boundary: locally expired issued invoices are not
 never-issued drafts. Original pay description, provider/add-on snapshots and
@@ -372,7 +409,7 @@ registered source identity. Existing requests never acquire later source
 additions from the live registry. Keep the existing source contract for
 resumable requests; unsupported or inconsistent pinned plans pause with
 `source_plan_invalid` and remain cancellable rather than silently skipping
-or expanding work. The delivery category currently has nine disjoint
+or expanding work. The delivery category currently has ten disjoint
 source families: terminal Wallet/service reports and paid-credit projections
 share the original followup-intent table and its retention/dispatch lease;
 paid and nonpaid terminal customer delivery share the original delivery-intent
@@ -550,23 +587,18 @@ protected table checksums, restored reports and 400 active entries were
 preserved. Whole-fixture gzip dump fell from 25,043,202 to 6,426,768 bytes.
 Tracking table physical allocation remained 134,217,728 bytes after logical
 deletion and fell to 212,992 bytes only after a separate fixture-only rebuild.
-The closed-draft benchmark (3,000 synthetic customers, 10,000 original pay
-rows including 3,000 compactable drafts and 3,000 issued-reference unknowns)
-retained every row, original reporting dimension, stale-selector outcome
-and protected row byte-for-byte. Removed 18,444,000 payload bytes:
-20,946,000 -> 2,502,000. Whole-fixture gzip dump 823,104 -> 323,311 bytes.
-All 46 restored table checksums and original reports matched. The pays
-file stayed at 41,943,040 bytes after logical compaction; a separate
-fixture-only rebuild reduced it to 7,340,032 bytes. The indexed closure
-keyset used state, updated_at and primary-key ID in its range access.
-Set-based read-only preview pages reduced 6,002 turns / 13.359 s to
-8 turns / 0.188 s; the repeated no-removable-data preview fell from
-3,002 turns / 5.896 s to 5 turns / 0.046 s. Actual payment mutation
-retains its original per-payment lease and transaction; final run took
-21.630 s for 6,002 turns. Timings are local fixture observations, not
-a hardware-independent speed gate. The benchmark's query-plan sample
-uses a representative bounded ID range, separate from the actual full
-request horizon. See #281 for evidence locators and limitations.
+The corrected closed-draft benchmark uses the original insert/pin/seal
+writer for all 3,000 positive drafts (10,000 pay rows), with synthetic
+elapsed history and protected issued-reference unknowns. Original
+dimensions, stale selectors, protected rows, reports and 46 restored
+checksums match. Payload 3,626,400 -> 2,502,000 bytes, saving 1,124,400.
+Whole-fixture gzip 321,905 -> 310,527 bytes. The pays file remained
+17,825,792 bytes after logical compaction; fixture-only rebuild reduced
+it to 7,340,032 bytes. Preview 8 turns / 0.303 s. The earlier synthetic
+version-only context benchmark is superseded and must not be used as
+positive proof or a production estimate. Actual per-payment transaction
+and lease, bounded keyset and full pinned horizon remain. See #281 for
+exact evidence locators and limitations.
 
 Terminal-report verification: 28 service-report scenarios (strict/off),
 176 outbox checks, 8 shared-coordinator scenarios and 102 Cron checks.
@@ -773,7 +805,7 @@ these preservation decisions and challenge any unnecessarily retained data.
 The combined disposable workload is in
 `tools/benchmark_mixed_retention.py`. It reuses the existing Wallet
 writer/ACK dispatcher, broadcast admission/claim/ACK benchmark and checkout
-history fixture on one database; old plan preparations and import-cache
+writer-based history fixture on one database; old plan preparations and import-cache
 history are explicitly synthetic. All four categories rotate concurrently,
 one original payment lease forces a deferral, exact expected disposition is
 derived from fixture origins, protected rows and all other tables are
@@ -781,10 +813,18 @@ checksummed, original dimensions and financial/advertising reports are
 compared, repeat eligibility is zero, and restore checks all canonical
 tables and retained Wallet replay. A separate physical rehearsal on the
 owned fixture verifies actual table allocation and unchanged checksums.
-Source-real paid/nonpaid delivery, plan preflight/recovery, operational and
-editor/action scenarios are additionally covered by their existing targeted
-suites; the combined benchmark is not a claim of mixed Native/provider
-traffic or installed capacity.
+The benchmark reports original/retained/eligible counts and measured
+variable payload bytes by independent fixture-origin disposition,
+including intentionally malformed checkout evidence and contradictory
+attempt history. The source-domain suites cover paid/nonpaid delivery,
+plan preflight/recovery, operational and service continuation reports,
+automatic-renewal notices, historical revisions, discarded drafts,
+completed edits and terminal condition/schedule membership with exact
+original and retained evidence and protected-row checks. Fixed evidence
+rows are counted separately, not represented as estimated payload savings.
+Do not sum overlapping suite populations as a single dataset; this is
+complementary domain evidence, not a claim that all families ran together
+under mixed Native/provider traffic or installed capacity.
 
 Acceptance still requires the exact integration candidate's CI and
 independent HIGH_ASSURANCE review, plus separately authorized installed

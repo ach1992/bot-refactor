@@ -169,7 +169,7 @@ function achbotStorageTarget(mysqli $db,array $row): ?array {
         return achbotDraftRetentionNextTarget($db,(int)$row['cutoff'],$ceiling,$row['cursor_time'],$id);
     if ($source['handler']==='followup')
         return ($source['operational']??false)?achbotOperationalRetentionNext($db,(int)$row['cutoff'],$ceiling,$id):
-            achbotFollowupRetentionNext($db,(int)$row['cutoff'],$ceiling,$id,$source['paid_credit']);
+            achbotFollowupRetentionNext($db,(int)$row['cutoff'],$ceiling,$id,$source['paid_credit'],$source['extras']??false);
     if ($source['handler']==='service_delivery')
         return achbotDeliveryRetentionNext($db,(int)$row['cutoff'],$ceiling,$id,$source['nonpaid']??false);
     if ($source['handler']==='plan_preparation')
@@ -282,11 +282,13 @@ function achbotStorageApply(mysqli $db,int $primary,array $pick,?array $target,i
                 $r=achbotDraftRetentionPreviewPage($db,(int)$row['cutoff'],(int)$row['ceiling_id'],$time,$cursor,$batch);
                 if (!$r['scanned']) return achbotStorageAdvance($db,$row,true);
                 $eligible=$r['eligible'];$bytes=$r['payload_bytes'];$excluded=$r['scanned']-$eligible;
+                $blocked=$r['blocked'];$reason=$blocked?'draft_evidence_unconfirmed':null;
                 $cursor=$r['cursor_id'];$time=$r['cursor_time'];
             } else {
                 $r=achbotDraftRetentionCompactLocked($db,$id,(int)$row['cutoff']);
                 $eligible=(int)$r['compacted'];$bytes=$r['payload_bytes'];
                 $excluded=1-$eligible;$cursor=$id;$time=$target['updated_at'];
+                $reason=$r['reason']??null;$blocked=(int)($reason!==null);
             }
         } elseif ($source['handler']==='followup') {
             if ($domainLease!=='followup_owned') {

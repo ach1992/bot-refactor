@@ -348,6 +348,9 @@ def main():
         assert 'error' in transition(i,'resume') and 'error' in call('stage',id=i,revision=revision(i))
         again=drain_retention(retention_begin(),'ready')
         assert int(again['preview_eligible'])==0 and int(again['preview_blocked'])==1,again
+        retention_metrics=[dict(kind='ended_automation_members',original_population=3,
+            eligible_rows=2,retained_rows=1,blocked_rows=1,repeat_eligible=0,payload_bytes_measured=False,
+            reason='fixed identity/timestamp membership rows; future admission timestamp contradictory')]
         cases.append('terminal_automation_members_retention_preserves_occurrences_and_resume_fences')
 
         # Independent disposition oracle: choose fixture histories from
@@ -399,6 +402,8 @@ def main():
         variable_fields=['text','text_html','file_id','audience_snapshot','automation_draft_config','button_definition','copy_origin']
         byte_expr='+'.join('COALESCE(OCTET_LENGTH('+f+'),0)' for f in variable_fields)
         expected_bytes=sum(int(sql(f'SELECT {byte_expr} FROM send_list WHERE id={j}')) for j in eligible)
+        protected_bytes=sum(int(sql(f'SELECT {byte_expr} FROM send_list WHERE id={j}')) for j in unchanged)
+        original_protected_count=len(unchanged)
         protected_no_draft=protected.replace(',send_list','')
         checksums=sql('CHECKSUM TABLE '+protected_no_draft+',bc_jobs,broadcast_history_cleanup,broadcast_automation_members')
         r=drain_retention(retention_begin(),'ready',tz='+05:30')
@@ -429,6 +434,12 @@ def main():
         r=drain_retention(retention_begin(),'ready')
         assert int(r['preview_eligible'])==0,r
         assert retention_control(r,'cancel')['status']=='cancelled'
+        retention_metrics.append(dict(kind='discarded_broadcast_draft',original_population=len(eligible)+original_protected_count,
+            eligible_rows=len(eligible),original_bytes=expected_bytes+protected_bytes,retained_bytes=protected_bytes,
+            saved_bytes=expected_bytes,protected_rows=original_protected_count,
+            protected_reasons=['within_cutoff','missing_historical_bound','contradictory_reference','invalid_time',
+                'open_draft','admitted_cancelled','automation_template','occurrence','queued_occurrence','unused_draft'],
+            repeat_eligible=0))
         cases.append('discarded_broadcast_draft_oracle_closure_horizon_replay_and_protected_history')
 
         # Source-real mode transitions: a condition's membership is retained
@@ -497,13 +508,15 @@ def main():
         assert int(again['preview_eligible'])==0,again
         assert retention_control(again,'cancel')['status']=='cancelled'
         assert other_members()==before_other
+        retention_metrics.append(dict(kind='terminal_schedule_members',original_population=4,eligible_rows=2,
+            retained_rows=2,protected_reasons=['paused_resumable','within_cutoff'],repeat_eligible=0,payload_bytes_measured=False))
         cases.append('terminal_schedule_after_condition_edit_utc_cutoff_and_full_preservation')
 
 
 
 
 
-    result=dict(status='PASS',complete=True,cases=len(cases),scenarios=cases,external_requests=0)
+    result=dict(status='PASS',complete=True,cases=len(cases),scenarios=cases,external_requests=0,retention_metrics=retention_metrics)
     if args.report:args.report.write_text(json.dumps(result,indent=2)+'\n')
     print(json.dumps(result,ensure_ascii=False))
 if __name__=='__main__':main()

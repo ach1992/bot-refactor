@@ -18,7 +18,6 @@ function achbotDraftRetentionPredicate(bool $locked=false): string {
     return "p.state='expired' AND p.updated_at IS NOT NULL AND p.request_date>0
         AND p.draft_expires_at>0 AND UNIX_TIMESTAMP(p.updated_at)<=?
         AND UNIX_TIMESTAMP(p.updated_at)>=p.request_date
-        AND JSON_VALUE(p.checkout_draft_context,'$.version')='1'
         AND ".achbotPayUxDraftWithoutEvidenceSql($locked)."
         AND NOT EXISTS (SELECT 1 FROM discount_redemptions r WHERE r.wallet_pay_id=p.id$lock)
         AND NOT EXISTS (SELECT 1 FROM payment_message_refs m WHERE m.pay_row_id=p.id
@@ -26,6 +25,10 @@ function achbotDraftRetentionPredicate(bool $locked=false): string {
 }
 function achbotDraftRetentionContext(): string {
     return '{"version":1,"retention":"closed_draft"}';
+}
+function achbotDraftRetentionAlreadyCompact(array $pay): bool {
+    return $pay['checkout_draft_context']===achbotDraftRetentionContext() &&
+        $pay['description']===null && $pay['provider_snapshot']===null && $pay['addon_scope_snapshot']===null;
 }
 function achbotDraftRetentionBytes(array $pay): int {
     return strlen((string)($pay['description']??''))+strlen((string)($pay['provider_snapshot']??''))+
@@ -37,23 +40,25 @@ function achbotDraftRetentionEligible(array $pay): bool {
     if (!achbotPayUxCurrentDraft($pay) || achbotCheckoutMode($pay)===null ||
         !preg_match('/^[A-Za-z0-9_-]{1,50}$/D',(string)$pay['hash_id']))
         return false;
-    try {$context=json_decode((string)$pay['checkout_draft_context'],true,32,JSON_THROW_ON_ERROR);}
-    catch (JsonException $e) {return false;}
-    return is_array($context) && !array_key_exists('retention',$context);
+    return achbotCheckoutHistoricalContext($pay);
 }
-/** The preview projection avoids loading original description/provider
- * payloads into PHP. OCTET_LENGTH matches the actual byte delta used by
- * the locked writer. The same positive evidence predicate owns both. */
+/** Read only source-owned context and scope payload plus necessary identity
+ * dimensions. The same positive evidence classifier owns both paths. */
 function achbotDraftRetentionPreviewColumns(): string {
-    return "p.id,p.updated_at,p.hash_id,p.type,p.day,p.volume,p.checkout_draft_context,
-        (".achbotDraftRetentionPredicate()."
-            AND (SELECT COUNT(*) FROM users u WHERE u.userid=p.user_id)=1) AS candidate,
+    return "p.id,p.updated_at,p.hash_id,p.type,p.day,p.volume,p.price,p.plan_id,p.server_id,p.order_id,
+        p.agent_count,p.description,p.provider_snapshot,p.addon_scope_snapshot,p.checkout_draft_context,
+        (".achbotDraftRetentionPredicate().") AS candidate,
+        (SELECT COUNT(*) FROM users u WHERE u.userid=p.user_id) AS owner_count,
         COALESCE(OCTET_LENGTH(p.description),0)+COALESCE(OCTET_LENGTH(p.provider_snapshot),0)+
         COALESCE(OCTET_LENGTH(p.addon_scope_snapshot),0)+COALESCE(OCTET_LENGTH(p.checkout_draft_context),0) AS original_bytes";
 }
 function achbotDraftRetentionPreviewFact(?array $p): array {
-    $bytes=$p && (int)$p['candidate']===1 && achbotDraftRetentionEligible($p)?
-        (int)$p['original_bytes']-strlen(achbotDraftRetentionContext()):0;
+    $skip=['eligible'=>false,'payload_bytes'=>0];
+    if (!$p || (int)$p['candidate']!==1 ||
+        achbotDraftRetentionAlreadyCompact($p)) return $skip;
+    if ((int)$p['owner_count']!==1 || !achbotDraftRetentionEligible($p))
+        return $skip+['reason'=>'draft_evidence_unconfirmed'];
+    $bytes=(int)$p['original_bytes']-strlen(achbotDraftRetentionContext());
     return ['eligible'=>$bytes>0,'payload_bytes'=>max(0,$bytes)];
 }
 function achbotDraftRetentionPreview(mysqli $db,int $id,int $cutoff): array {
@@ -68,7 +73,7 @@ function achbotDraftRetentionPreview(mysqli $db,int $id,int $cutoff): array {
  * No extra history index or OFFSET scan; no total cap. */
 function achbotDraftRetentionScope(int $cutoff,int $ceiling,?string $afterTime,int $afterId): array {
     $where="p.state='expired' AND p.updated_at<=FROM_UNIXTIME(?) AND p.id<=?
-        AND COALESCE(JSON_VALUE(p.checkout_draft_context,'$.retention'),'')<>'closed_draft'";
+        AND NOT (p.description IS NULL AND p.provider_snapshot IS NULL AND p.addon_scope_snapshot IS NULL AND BINARY p.checkout_draft_context <=> '{\"version\":1,\"retention\":\"closed_draft\"}')";
     $types='ii';$values=[$cutoff,$ceiling];
     if ($afterTime!==null) {
         $where.=' AND (p.updated_at>? OR (p.updated_at=? AND p.id>?))';
@@ -83,7 +88,7 @@ function achbotDraftRetentionNextTarget(mysqli $db,int $cutoff,int $ceiling,?str
         WHERE $where ORDER BY p.updated_at,p.id LIMIT 1",$types,$values);
 }
 function achbotDraftRetentionPreviewPage(mysqli $db,int $cutoff,int $ceiling,?string $afterTime,int $afterId,int $batch): array {
-    $r=['scanned'=>0,'eligible'=>0,'payload_bytes'=>0,'cursor_id'=>$afterId,'cursor_time'=>$afterTime];
+    $r=['scanned'=>0,'eligible'=>0,'blocked'=>0,'payload_bytes'=>0,'cursor_id'=>$afterId,'cursor_time'=>$afterTime];
     if ($batch<=0) throw new InvalidArgumentException('draft_retention_page_size');
     if ($cutoff<=0) return $r;
     [$where,$types,$values]=achbotDraftRetentionScope($cutoff,$ceiling,$afterTime,$afterId);
@@ -94,7 +99,7 @@ function achbotDraftRetentionPreviewPage(mysqli $db,int $cutoff,int $ceiling,?st
         foreach ($q->get_result() as $p) {
             ++$r['scanned'];$r['cursor_id']=(int)$p['id'];$r['cursor_time']=$p['updated_at'];
             $fact=achbotDraftRetentionPreviewFact($p);
-            $r['eligible']+=(int)$fact['eligible'];$r['payload_bytes']+=$fact['payload_bytes'];
+            $r['eligible']+=(int)$fact['eligible'];$r['blocked']+=(int)isset($fact['reason']);$r['payload_bytes']+=$fact['payload_bytes'];
         }
     } finally {$q->close();}
     return $r;
@@ -116,13 +121,18 @@ function achbotDraftRetentionCompactLocked(mysqli $db,int $id,int $cutoff): arra
     $skip=['compacted'=>false,'payload_bytes'=>0];
     // Initial nonlocking owner read does not establish eligibility.
     $owner=achbotProviderRow($db,'SELECT user_id FROM pays WHERE id=?','i',[$id]);
-    if (!$owner || (int)$owner['user_id']<=0) return $skip;
+    if (!$owner) return $skip;
+    if ((int)$owner['user_id']<=0) return $skip+['reason'=>'draft_evidence_unconfirmed'];
     // Missing/ambiguous historical owners are not disposable evidence.
     // Reuse the exact existing checkout owner lock and classification.
-    if (!achbotPayUxLockDraftOwner($db,(int)$owner['user_id'],false)) return $skip;
+    if (!achbotPayUxLockDraftOwner($db,(int)$owner['user_id'],false)) {
+        $candidate=achbotProviderRow($db,'SELECT p.id FROM pays p WHERE p.id=? AND '.achbotDraftRetentionPredicate(),'ii',[$id,$cutoff]);
+        return $candidate?$skip+['reason'=>'draft_evidence_unconfirmed']:$skip;
+    }
     $p=achbotProviderRow($db,'SELECT p.* FROM pays p WHERE p.id=? AND p.user_id=? AND '.
         achbotDraftRetentionPredicate(true).' FOR UPDATE','iii',[$id,(int)$owner['user_id'],$cutoff]);
-    if (!$p || !achbotDraftRetentionEligible($p)) return $skip;
+    if (!$p || achbotDraftRetentionAlreadyCompact($p)) return $skip;
+    if (!achbotDraftRetentionEligible($p)) return $skip+['reason'=>'draft_evidence_unconfirmed'];
     $context=achbotDraftRetentionContext();$bytes=achbotDraftRetentionBytes($p)-strlen($context);
     if ($bytes<=0) return $skip;
     $q=achbotProviderStatement($db,"UPDATE pays SET description=NULL,provider_snapshot=NULL,

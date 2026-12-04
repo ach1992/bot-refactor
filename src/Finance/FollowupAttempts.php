@@ -46,6 +46,23 @@ function achbotFollowupRetryWire(array $a): array {
         return ['action'=>'send','recipient'=>$wire['recipient'],'message'=>null];
     return $wire;
 }
+/** Source-owned reduction of an earlier report attempt into the initial
+ * wire of its successor. Also used to validate historical, terminal chains.
+ * A rejection is not an acknowledgement; an unresolved attempt cannot
+ * provide a wire target. */
+function achbotFollowupRevisionPredecessorWire(array $wire,?array $last): ?array {
+    if ($last===null) return $wire;
+    if ($last['result']==='acknowledged') {
+        if ((int)$last['ack_chat_id']===0 || (int)$last['ack_message_id']<=0 ||
+            (!str_starts_with($last['wire_recipient'],'@') && (string)$last['ack_chat_id']!==$last['wire_recipient']) ||
+            ($last['wire_action']!=='send' && (int)$last['wire_message_id']!==(int)$last['ack_message_id'])) return null;
+        return ['action'=>'edit_text','recipient'=>(string)$last['ack_chat_id'],'message'=>(int)$last['ack_message_id']];
+    }
+    if ($last['result']!=='rejected') return null;
+    if ($last['wire_action']==='edit_text' && achbotFollowupEditUnavailable($last['failure_reason']))
+        return ['action'=>'send','recipient'=>$last['wire_recipient'],'message'=>null];
+    return $last['wire_action']==='send'?achbotFollowupRecordedWire($last):$wire;
+}
 /** Backoff is scheduling, not a retry-count limit. Only proven nonapplication
  * or idempotent exact-message edits are automatically retried. */
 function achbotFollowupRetryDelay(array $a,array $outcome): ?int {
