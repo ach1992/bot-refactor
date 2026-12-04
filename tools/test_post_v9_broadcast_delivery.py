@@ -226,7 +226,7 @@ if ($actionMode) {
 
 def check_action_progress_routes(sql, run, events, trace):
     """Real read-only global/scoped reports on the same deterministic jobs."""
-    sql("DELETE FROM bc_jobs; DELETE FROM bc_messages; DELETE FROM broadcast_recipients; DELETE FROM send_list; "
+    sql("DELETE FROM bc_jobs WHERE body_source_action_id IS NOT NULL; DELETE FROM bc_jobs; DELETE FROM bc_messages; DELETE FROM broadcast_recipients; DELETE FROM send_list; "
         "INSERT INTO send_list(id,type,state,title,target_group) VALUES (8,'text',3,'Fixture <tag> & title','agents'),"
         "(9,'text',3,NULL,'has')")
     states={jid:1+(jid-101)%4 for jid in range(101,123)}
@@ -291,7 +291,7 @@ def main():
         def seed(kind='text'):
             trace.write_text('')
             notices.write_text('')
-            sql("DELETE FROM broadcast_ad_attributions; DELETE FROM broadcast_ad_entries; DELETE FROM bc_jobs; DELETE FROM bc_messages; DELETE FROM broadcast_recipients; DELETE FROM send_list; UPDATE users SET step='none',marketing_consent=1,marketing_revision=1,marketing_changed_at=UTC_TIMESTAMP(6),marketing_reenabled_by=NULL; "
+            sql("DELETE FROM broadcast_ad_attributions; DELETE FROM broadcast_ad_entries; DELETE FROM bc_jobs WHERE body_source_action_id IS NOT NULL; DELETE FROM bc_jobs; DELETE FROM bc_messages; DELETE FROM broadcast_recipients; DELETE FROM send_list; UPDATE users SET step='none',marketing_consent=1,marketing_revision=1,marketing_changed_at=UTC_TIMESTAMP(6),marketing_reenabled_by=NULL; "
                 "INSERT INTO send_list(id,type,state,text,text_html,file_id,chat_id,message_id) VALUES "
                 "(7,'text',1,'historical pending',NULL,NULL,NULL,NULL),"
                 f"(8,'{kind}',1,'literal <b> &','<b>سلام</b> &amp; &lt;tag&gt;','fixture-photo',9001,42)")
@@ -946,38 +946,61 @@ def main():
             assert r.returncode==0,(r.stdout,r.stderr)
             return json.loads(r.stdout)
         retention_metrics=[]
-        for scenario in ('confirmed','rejected','lost_counter','unique_body'):
-            failure=scenario!='confirmed'
+        for scenario in ('confirmed','rejected','lost_counter','unique_body','unique_current','case_difference'):
             seed_action('edit')
             sql("DELETE FROM bc_jobs WHERE id=17; "
+                "UPDATE bc_jobs SET new_text='fixture & edited',new_html='fixture &amp; edited' WHERE id=18; "
                 "UPDATE send_list s JOIN bc_jobs j ON j.broadcast_id=s.id SET s.text=j.new_text,s.text_html=j.new_html,"
                 "s.audience_snapshot='{}',s.audience_frozen_at=UTC_TIMESTAMP(6),s.confirmed_by=9001 WHERE s.id=8; "
                 "INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid,delivery_state,attempted_at,resolved_at) "
                 "SELECT 8,id,userid,'acknowledged',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6) FROM users WHERE userid IN (1001,9001,9002)")
-            run('action:wrong_edit_ack' if scenario=='rejected' else 'action:normal');run('action:normal')
+            run('action:normal');run('action:normal')
             assert sql('SELECT state FROM bc_jobs WHERE id=18')=='3'
-            if scenario=='lost_counter':sql('UPDATE bc_jobs SET ok_cnt=ok_cnt-1 WHERE id=18')
-            if scenario=='unique_body':sql("UPDATE send_list SET text='later original text',text_html='later original text' WHERE id=8")
-            sql("UPDATE bc_jobs SET created_at=NOW()-INTERVAL 101 DAY,updated_at=NOW()-INTERVAL 100 DAY WHERE id=18")
+            canonical=sql('SELECT new_text,new_html FROM bc_jobs WHERE id=18')
+            def queue_edit(body):
+                sql("UPDATE users SET step='bc_edit_8',temp=CONCAT('2000:',UNIX_TIMESTAMP()) WHERE userid=9001")
+                result=admit(body=body)
+                assert result['status']=='created',result
+                return result['job']
+            jid=18
+            if scenario!='unique_current':
+                body={'unique_body':'different original','case_difference':'Fixture & edited'}.get(scenario,'fixture & edited')
+                jid=queue_edit(body)
+                run('action:wrong_edit_ack' if scenario=='rejected' else 'action:normal');run('action:normal')
+                assert sql(f'SELECT state FROM bc_jobs WHERE id={jid}')=='3'
+            if scenario=='lost_counter':sql(f'UPDATE bc_jobs SET ok_cnt=ok_cnt-1 WHERE id={jid}')
+            sql("UPDATE bc_jobs SET created_at=NOW()-INTERVAL 101 DAY,updated_at=NOW()-INTERVAL 100 DAY")
             originals=sql('CHECKSUM TABLE send_list,bc_messages,broadcast_recipients,pays,wallet_entries')
-            body=sql("SELECT new_text,new_html FROM bc_jobs WHERE id=18")
-            identity=sql("SELECT id,broadcast_id,action,ok_cnt,fail_cnt,`offset`,state,created_at,updated_at,replacement_markup,unknown_markup_cnt FROM bc_jobs WHERE id=18")
+            body=sql(f"SELECT new_text,new_html FROM bc_jobs WHERE id={jid}")
+            identity=sql("SELECT id,broadcast_id,action,ok_cnt,fail_cnt,`offset`,state,created_at,updated_at,replacement_markup,unknown_markup_cnt FROM bc_jobs ORDER BY id")
             report=outcomes();wire=trace.read_bytes()
             r=retain()
-            assert int(r['done']['processed_count'])==int(not failure),r
+            eligible=scenario=='confirmed'
+            assert int(r['done']['processed_count'])==int(eligible),r
             assert int(r['done']['blocked_targets'])==int(scenario=='lost_counter'),r
-            if failure:assert sql("SELECT new_text,new_html FROM bc_jobs WHERE id=18")==body
+            if not eligible:
+                assert sql(f"SELECT new_text,new_html FROM bc_jobs WHERE id={jid}")==body
             else:
-                assert sql("SELECT new_text,new_html FROM bc_jobs WHERE id=18")=='NULL\tNULL'
+                assert sql(f"SELECT new_text,new_html,body_source_action_id FROM bc_jobs WHERE id={jid}")=='NULL\tNULL\t18'
                 assert int(r['done']['payload_bytes'])==int(r['preview']['preview_payload_bytes'])==sum(len(x.encode()) for x in body.split('\t'))
                 retention_metrics.append(dict(kind='completed_message_edit',saved_bytes=int(r['done']['payload_bytes'])))
+            assert sql('SELECT new_text,new_html FROM bc_jobs WHERE id=18')==canonical
             assert sql('CHECKSUM TABLE send_list,bc_messages,broadcast_recipients,pays,wallet_entries')==originals
-            assert sql("SELECT id,broadcast_id,action,ok_cnt,fail_cnt,`offset`,state,created_at,updated_at,replacement_markup,unknown_markup_cnt FROM bc_jobs WHERE id=18")==identity
+            assert sql("SELECT id,broadcast_id,action,ok_cnt,fail_cnt,`offset`,state,created_at,updated_at,replacement_markup,unknown_markup_cnt FROM bc_jobs ORDER BY id")==identity
             assert outcomes()==report and trace.read_bytes()==wire
             assert int(retain()['done']['processed_count'])==0
-            # A further action is still executable from the original
-            # message identity, even after the old duplicate body is gone.
-            sql("INSERT INTO bc_jobs(id,broadcast_id,action,state) VALUES (19,8,'pin',1)")
+            # A later actual edit changes the mutable current display body.
+            # Reconstruct the historical action through its original FK,
+            # then prove another real action still uses original messages.
+            later=queue_edit('later edit supersedes display')
+            run('action:normal');run('action:normal')
+            assert sql(f'SELECT state FROM bc_jobs WHERE id={later}')=='3'
+            assert sql("SELECT text FROM send_list WHERE id=8")=='later edit supersedes display'
+            assert sql(f"""SELECT COALESCE(a.new_text,s.new_text),COALESCE(a.new_html,s.new_html)
+                FROM bc_jobs a LEFT JOIN bc_jobs s ON s.id=a.body_source_action_id WHERE a.id={jid}""")==body
+            assert sql('SELECT new_text,new_html FROM bc_jobs WHERE id=18')==canonical
+            assert int(retain()['done']['processed_count'])==0
+            sql("INSERT INTO bc_jobs(broadcast_id,action,state) VALUES (8,'pin',1)")
             run('action:normal')
             assert sql('SELECT SUM(pinned) FROM bc_messages')=='3'
         cases.append('completed_edit_retention_keeps_cohort_counts_identity_and_management')

@@ -361,8 +361,13 @@ the completed-message-edit source uses the original action journal.
 For the terminal message-action source, only an old completed edit with
 positive counts, no failures/unknown markup, an exact original frozen ACK
 cohort and matching last unsigned message cursor can discard its duplicate
-raw/HTML bodies. Both bodies must equal the current broadcast's authoritative
-content. The original action and broadcast identity, time, counters, cursor,
+raw/HTML bodies. The exact byte-identical surviving body must belong to an
+earlier positively completed original action of the same broadcast and ACK
+cohort, not the mutable current parent content. Record its original ID in
+`body_source_action_id` (self-FK), never compact a referenced original or
+create reference chains. A unique historical edit is not redundant even
+when it matches today's display. Later actual edit admission cannot erase
+the surviving history. The original action and broadcast identity, time, counters, cursor,
 replacement markup, all message IDs and broadcast report stay intact.
 Active, failed, incomplete, unknown and different historical edit bodies
 are not removed. The parent lock serializes admission and conflicting

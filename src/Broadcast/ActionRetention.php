@@ -10,6 +10,7 @@ function achbotActionRetentionNext(mysqli $db,int $cutoff,int $ceiling,int $afte
     return achbotProviderRow($db,"SELECT id,broadcast_id FROM bc_jobs WHERE id>? AND id<=?
         AND state=3 AND action='edit' AND updated_at<=FROM_UNIXTIME(?)
         AND ok_cnt>0 AND fail_cnt=0 AND unknown_markup_cnt=0
+        AND body_source_action_id IS NULL
         AND new_text IS NOT NULL AND new_html IS NOT NULL ORDER BY id LIMIT 1",
         'iii',[$after,$ceiling,$cutoff]);
 }
@@ -24,7 +25,7 @@ function achbotActionRetentionFactLocked(mysqli $db,array $target,int $cutoff,bo
     if (!$job || (int)$job['state']!==3 || in_array($job['type'],['forwardall','copyall'],true)) return $blocked;
     $a=achbotProviderRow($db,"SELECT * FROM bc_jobs WHERE id=? AND state=3 AND action='edit'
         AND updated_at<=FROM_UNIXTIME(?) FOR UPDATE",'ii',[(int)$target['id'],$cutoff]);
-    if (!$a || $a['new_text']===null || $a['new_html']===null) return $skip;
+    if (!$a || $a['body_source_action_id']!==null || $a['new_text']===null || $a['new_html']===null) return $skip;
     if ($a['broadcast_id']!==$target['broadcast_id'] || (int)$a['ok_cnt']<=0 ||
         (int)$a['fail_cnt']!==0 || (int)$a['unknown_markup_cnt']!==0 ||
         $a['created_at']>$a['updated_at']) return $blocked;
@@ -32,7 +33,6 @@ function achbotActionRetentionFactLocked(mysqli $db,array $target,int $cutoff,bo
     // whole known original ACK cohort and the exact terminal cursor/count
     // must still agree. Active actions and compacted/missing evidence
     // cannot prove that a killed claim had a positive recorded outcome.
-    if ($a['new_text']!==$job['text'] || $a['new_html']!==$job['text_html']) return $skip;
     if (achbotProviderRow($db,"SELECT id FROM bc_jobs WHERE broadcast_id=? AND state IN (1,2) LIMIT 1 FOR UPDATE",
         'i',[(int)$target['broadcast_id']])) return $skip;
     try {$facts=achbotBroadcastOutcomeCounts($db,(int)$target['broadcast_id']);}
@@ -50,11 +50,25 @@ function achbotActionRetentionFactLocked(mysqli $db,array $target,int $cutoff,bo
         $facts['counts']['pending'] || $facts['counts']['deferred'] ||
         (int)$m['bad']!==0 || (int)$m['n']!==(int)$a['ok_cnt'] ||
         (string)$m['last']!==(string)$a['offset']) return $blocked;
+    // The current parent body is mutable on subsequent edit admission.
+    // Only an earlier, immutable, exact original action body can own
+    // the bytes of a duplicate. Never compact a referenced source or
+    // create a chain. The FK prevents deletion of the surviving original.
+    if (achbotProviderRow($db,'SELECT id FROM bc_jobs WHERE body_source_action_id=? LIMIT 1 FOR UPDATE',
+        'i',[(int)$a['id']])) return $skip;
+    $source=achbotProviderRow($db,"SELECT id FROM bc_jobs WHERE broadcast_id=? AND action='edit'
+        AND id<? AND state=3 AND body_source_action_id IS NULL
+        AND created_at<=updated_at AND ok_cnt=? AND fail_cnt=0 AND unknown_markup_cnt=0
+        AND `offset`=CAST(? AS UNSIGNED)
+        AND BINARY new_text=BINARY ? AND BINARY new_html=BINARY ?
+        ORDER BY id LIMIT 1 FOR UPDATE",'iiisss',[(int)$a['broadcast_id'],(int)$a['id'],
+            (int)$a['ok_cnt'],(string)$a['offset'],$a['new_text'],$a['new_html']]);
+    if (!$source) return $skip;
     $bytes=strlen($a['new_text'])+strlen($a['new_html']);
     if ($bytes<=0) return $skip;
     if (!$preview) {
-        $q=achbotProviderStatement($db,"UPDATE bc_jobs SET new_text=NULL,new_html=NULL
-            WHERE id=? AND state=3 AND action='edit'",'i',[(int)$a['id']]);
+        $q=achbotProviderStatement($db,"UPDATE bc_jobs SET new_text=NULL,new_html=NULL,body_source_action_id=?
+            WHERE id=? AND state=3 AND action='edit' AND body_source_action_id IS NULL",'ii',[(int)$source['id'],(int)$a['id']]);
         $n=$q->affected_rows;$q->close();
         if ($n!==1 || $db->warning_count!==0) throw new RuntimeException('action_retention_write');
     }

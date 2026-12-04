@@ -172,10 +172,10 @@ def main():
         new=set(sql('fresh_single','SHOW TABLES').splitlines())
         expected={'storage_maintenance','broadcast_automations','broadcast_automation_members','broadcast_ad_entries','broadcast_ad_attributions','promotion_admin_drafts', 'customer_segments', 'broadcast_recipients', 'broadcast_history_cleanup', 'add_link', 'bc_jobs', 'bc_messages', 'chats', 'chats_info', 'discounts', 'discount_redemptions', 'discount_allowance_adjustments', 'gift_list', 'increase_day', 'increase_order', 'increase_plan', 'needed_sofwares', 'orders_list', 'payment_attempts', 'payment_delivery_attempts', 'payment_delivery_intents', 'payment_delivery_parts', 'payment_followup_attempts', 'payment_followup_intents', 'payment_message_refs', 'payment_transactions', 'pays', 'referral_awards', 'send_list', 'server_categories', 'server_config', 'server_info', 'server_plans', 'service_effects', 'service_mutations', 'service_operations', 'service_plan_changes', 'setting', 'users', 'wallet_adjustments', 'wallet_entries'}
         assert new==expected and not (new & RETIRED),(new-expected,expected-new)
-        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()")=='637'
-        assert sql('fresh_single',"SELECT COUNT(*) FROM (SELECT TABLE_NAME,INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() GROUP BY TABLE_NAME,INDEX_NAME) AS indexes")=='180'
-        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_TYPE='CHECK'")=='57'
-        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE()")=='38'
+        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()")=='638'
+        assert sql('fresh_single',"SELECT COUNT(*) FROM (SELECT TABLE_NAME,INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() GROUP BY TABLE_NAME,INDEX_NAME) AS indexes")=='181'
+        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_TYPE='CHECK'")=='58'
+        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE()")=='39'
         checks.append('current_schema_structure_counts')
         checks.append('exact_current_table_set')
         db='fresh_single'
@@ -348,6 +348,8 @@ def main():
             "(3,'text',4,'Unknown legacy','Unknown legacy',NULL,NOW()-INTERVAL 300 DAY),"
             "(4,'text',4,'Bad creation','Bad creation',REPEAT('c',32),NOW()+INTERVAL 1 DAY),"
             "(5,'text',0,'Active draft','Active draft',REPEAT('d',32),NOW()-INTERVAL 300 DAY)")
+        sql(lifecycle,"INSERT INTO bc_jobs(id,broadcast_id,action,state,new_text,new_html,ok_cnt) VALUES (1,1,'edit',3,'old raw','old html',1)")
+        original_actions=sql(lifecycle,'SELECT id,broadcast_id,action,state,new_text,new_html,ok_cnt FROM bc_jobs')
         original_rows=sql(lifecycle,'SELECT id,state,draft_revision,created_at,title,text FROM send_list ORDER BY id')
         original_ad=sql(lifecycle,'SELECT * FROM broadcast_ad_entries')
         original_send=sql(lifecycle,'SELECT id,type,state,title,text,tracking_seconds,attribution_seconds FROM send_list')
@@ -359,6 +361,8 @@ def main():
         assert sql(lifecycle,'SELECT ABS(TIMESTAMPDIFF(SECOND,discarded_not_after,UTC_TIMESTAMP()))<60 FROM send_list WHERE id=2')=='1'
         assert sql(lifecycle,'SELECT id,state,draft_revision,created_at,title,text FROM send_list ORDER BY id')==original_rows
         checks.append('legacy_discard_bound_observed_not_backdated_original_rows_preserved')
+        assert sql(lifecycle,'SELECT id,broadcast_id,action,state,new_text,new_html,ok_cnt FROM bc_jobs')==original_actions
+        assert sql(lifecycle,'SELECT body_source_action_id IS NULL FROM bc_jobs WHERE id=1')=='1'
         assert table_definitions(lifecycle)==table_definitions('fresh_single')
         checks.append('lifecycle_stable_additive_migration_preserves_original_ad_evidence')
 

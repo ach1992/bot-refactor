@@ -11,16 +11,20 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def statements() -> list[str]:
     source = (ROOT / "database/current-schema.sql").read_text()
-    ddl = re.search(r"^CREATE TABLE `send_list` \(\n.*?^\) ENGINE=.*?;", source, re.M | re.S)
-    if not ddl:
-        raise ValueError("missing canonical send_list")
-    clauses = []
-    for name in ("ad_compacted_ack", "ad_compacted_touched", "discarded_not_after", "ck_broadcast_ad_compacted"):
-        match = re.search(r"^  ((?:CONSTRAINT )?`" + name + r"` [^\n]+?)(?:,)?$", ddl[0], re.M)
-        if not match:
-            raise ValueError("missing canonical addition: " + name)
-        line = match[1]
-        clauses.append("ADD " + ("" if line.startswith("CONSTRAINT ") else "COLUMN ") + line)
+    def add_columns(table: str, names: tuple[str, ...]) -> str:
+        ddl = re.search(r"^CREATE TABLE `" + table + r"` \(\n.*?^\) ENGINE=.*?;", source, re.M | re.S)
+        if not ddl:
+            raise ValueError("missing canonical " + table)
+        clauses = []
+        for name in names:
+            match = re.search(r"^  ((?:(?:CONSTRAINT|KEY) )?`" + name + r"` [^\n]+?)(?:,)?$", ddl[0], re.M)
+            if not match:
+                raise ValueError("missing canonical addition: " + name)
+            line = match[1]
+            clauses.append("ADD " + ("" if line.startswith(("CONSTRAINT ", "KEY ")) else "COLUMN ") + line)
+        return "ALTER TABLE `" + table + "` " + ", ".join(clauses) + ";"
+    broadcast = add_columns("send_list", ("ad_compacted_ack", "ad_compacted_touched", "discarded_not_after", "ck_broadcast_ad_compacted"))
+    actions = add_columns("bc_jobs", ("body_source_action_id", "idx_bc_body_source", "fk_bc_body_source", "ck_bc_body_source"))
     queue = re.search(r"^CREATE TABLE `storage_maintenance` \(\n.*?^\) ENGINE=.*?;", source, re.M | re.S)
     if not queue:
         raise ValueError("missing storage maintenance journal")
@@ -31,7 +35,7 @@ def statements() -> list[str]:
                "WHERE `state`=4 AND `draft_revision` REGEXP '^[0-9a-f]{32}$' "
                "AND `audience_frozen_at` IS NULL AND `created_at`<=CURRENT_TIMESTAMP "
                "AND `discarded_not_after` IS NULL;")
-    return ["ALTER TABLE `send_list` " + ", ".join(clauses) + ";", queue[0], observe]
+    return [broadcast, actions, queue[0], observe]
 
 if __name__ == "__main__":
     print("-- Review only; separately authorized additive transition from v0.13.4.")

@@ -37,10 +37,14 @@ CREATE TABLE `bc_jobs` (
   `updated_at` datetime DEFAULT NULL,
   `replacement_markup` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
   `unknown_markup_cnt` int(11) NOT NULL DEFAULT 0,
+  `body_source_action_id` int(11) DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `idx_state` (`state`),
   KEY `idx_broadcast_action` (`broadcast_id`,`action`),
-  KEY `idx_bc_state_updated_id` (`state`,`updated_at`,`id`)
+  KEY `idx_bc_state_updated_id` (`state`,`updated_at`,`id`),
+  KEY `idx_bc_body_source` (`body_source_action_id`),
+  CONSTRAINT `fk_bc_body_source` FOREIGN KEY (`body_source_action_id`) REFERENCES `bc_jobs` (`id`),
+  CONSTRAINT `ck_bc_body_source` CHECK (`body_source_action_id` IS NULL OR (`state`=3 AND `action`='edit' AND `new_text` IS NULL AND `new_html` IS NULL))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
