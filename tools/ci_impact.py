@@ -188,7 +188,7 @@ LEAF_OWNERS = {
         "broadcast_automation",
     },
     "src/Broadcast/ActionRetention.php": {
-        "storage_maintenance", "broadcast_history_cleanup",
+        "storage_maintenance", "broadcast_history_cleanup", "broadcast_delivery",
     },
     "src/Broadcast/AutomationRetention.php": {
         "storage_maintenance", "broadcast_automation",

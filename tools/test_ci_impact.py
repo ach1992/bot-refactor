@@ -444,6 +444,9 @@ class ImpactTests(unittest.TestCase):
         selected=set(self.plan(("M","src/Services/PlanRetention.php"))["selected"])
         self.assertEqual(selected-ci_impact.SOURCE_AUDITS,{
             "storage_maintenance","service_execution_plan_recovery","native_import_alias_duplicate"})
+        selected=set(self.plan(("M","src/Broadcast/ActionRetention.php"))["selected"])
+        self.assertEqual(selected-ci_impact.SOURCE_AUDITS,{
+            "storage_maintenance","broadcast_history_cleanup","broadcast_delivery"})
         owners={"storage_maintenance","wallet_first_fresh_schema","wallet_first_manual",
                 "wallet_first_hosted","current_wallet_promotions","broadcast_delivery",
                 "broadcast_automation","operational_report_outbox","agency_current",
