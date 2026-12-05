@@ -159,7 +159,80 @@ function achbotPromotionEditorFields(string $mode,bool $newCoupon=false): array 
         'priority'=>achbotMessage('payment.promotions.priority'),'remaining'=>achbotMessage('payment.promotions.remaining'),
         'limit'=>achbotMessage('payment.promotions.limit')]+$scope;
 }
-function achbotPromotionEditorPrompt(string $field,string $mode='coupon'): string {
+/** The typed audience language is shared by segments and commercial rules.
+ * Render the exact examples as literal native blocks, not parsed HTML. */
+function achbotPromotionAudienceGuide(): array {
+    $heading=static fn(string $text,int $size=3): array=>['type'=>'heading','size'=>$size,'text'=>$text];
+    $paragraph=static fn(string $text): array=>['type'=>'paragraph','text'=>$text];
+    $cell=static fn($text,bool $header=false): array=>['text'=>$text,'align'=>'center']+($header?['is_header'=>true]:[]);
+    $table=static function(array $rows) use($cell): array {
+        $cells=[[$cell(achbotMessage('payment.promotions.audience_guide_meaning'),true),
+            $cell(achbotMessage('payment.promotions.audience_guide_example'),true)]];
+        foreach ($rows as [$example,$meaning])
+            $cells[]=[$cell($meaning),$cell(['type'=>'code','text'=>$example])];
+        return ['type'=>'table','is_bordered'=>true,'is_striped'=>true,'is_compact'=>true,'cells'=>$cells];
+    };
+    return ['is_rtl'=>true,'skip_entity_detection'=>true,'blocks'=>[
+        $heading(achbotMessage('payment.promotions.input_audience'),1),
+        $paragraph(achbotMessage('payment.promotions.audience_guide_intro')),
+        $heading(achbotMessage('payment.promotions.audience_guide_groups')),
+        $table([
+            ['ALL … END',achbotMessage('payment.promotions.audience_guide_all')],
+            ['ANY … END',achbotMessage('payment.promotions.audience_guide_any')],
+            ['>=',achbotMessage('payment.promotions.guide_at_least')],
+            ['<=',achbotMessage('payment.promotions.guide_at_most')],
+            ['=',achbotMessage('payment.promotions.guide_exactly')],
+        ]),
+        $heading(achbotMessage('payment.promotions.audience_guide_customers')),
+        $table([
+            ['everyone',achbotMessage('payment.promotions.guide_everyone')],
+            ['agents',achbotMessage('payment.promotions.guide_agents')],
+            ['non_agents',achbotMessage('payment.promotions.guide_nonagents')],
+            ['users 123,456',achbotMessage('payment.promotions.audience_guide_users')],
+        ]),
+        $heading(achbotMessage('payment.promotions.audience_guide_activity')),
+        $table([
+            ['buy >= 1 30',achbotMessage('payment.promotions.audience_guide_buy')],
+            ['renew = 0 90',achbotMessage('payment.promotions.audience_guide_renew')],
+            ['volume >= 2',achbotMessage('payment.promotions.audience_guide_volume')],
+            ['time >= 1',achbotMessage('payment.promotions.audience_guide_time')],
+            ['topup >= 1',achbotMessage('payment.promotions.audience_guide_topup')],
+            ['net >= 50000 30',achbotMessage('payment.promotions.audience_guide_net')],
+        ]),
+        $paragraph(achbotMessage('payment.promotions.audience_guide_history_window')),
+        $heading(achbotMessage('payment.promotions.audience_guide_wallet_age')),
+        $table([
+            ['wallet >= 10000',achbotMessage('payment.promotions.audience_guide_wallet')],
+            ['age >= 30',achbotMessage('payment.promotions.audience_guide_age')],
+        ]),
+        $paragraph(achbotMessage('payment.promotions.audience_guide_no_window')),
+        $heading(achbotMessage('payment.promotions.audience_guide_other')),
+        $table([
+            ['trial',achbotMessage('payment.promotions.guide_trial')],
+            ['abandoned 7',achbotMessage('payment.promotions.audience_guide_abandoned')],
+            ['referred',achbotMessage('payment.promotions.guide_referred')],
+            ['referred 123',achbotMessage('payment.promotions.audience_guide_referrer')],
+        ]),
+        $heading(achbotMessage('payment.promotions.audience_guide_subscription')),
+        $table([
+            ['subscription valid',achbotMessage('payment.promotions.guide_valid')],
+            ['subscription no_valid',achbotMessage('payment.promotions.audience_guide_no_valid')],
+            ['subscription stored',achbotMessage('payment.promotions.guide_stored')],
+            ['subscription no_stored',achbotMessage('payment.promotions.guide_no_stored')],
+            ['subscription expired',achbotMessage('payment.promotions.guide_expired')],
+            ['subscription expired_without_valid',achbotMessage('payment.promotions.audience_guide_expired_only')],
+            ['subscription expiring 7',achbotMessage('payment.promotions.audience_guide_expiring')],
+        ]),
+        $paragraph(achbotMessage('payment.promotions.audience_guide_subscription_note')),
+        $heading(achbotMessage('payment.promotions.audience_guide_scope')),
+        ['type'=>'pre','text'=>'subscription valid servers=2,3 plans=4 categories=5'],
+        $paragraph(achbotMessage('payment.promotions.audience_guide_scope_note')),
+        $heading(achbotMessage('payment.promotions.audience_guide_combined')),
+        ['type'=>'pre','text'=>"ALL\nbuy >= 1\nANY\nsubscription expired\nwallet >= 50000\nEND\nEND"],
+        $paragraph(achbotMessage('payment.promotions.audience_guide_combined_meaning')),
+    ]];
+}
+function achbotPromotionEditorPrompt(string $field,string $mode='coupon'): string|array {
     return match($field) {
         'code'=>achbotMessage($mode==='gift'?'payment.promotions.guide_gift_code_input':'payment.promotions.guide_code_input'),
         'title'=>achbotMessage('payment.promotions.input_title'),
@@ -171,7 +244,7 @@ function achbotPromotionEditorPrompt(string $field,string $mode='coupon'): strin
         'routes'=>achbotMessage('payment.promotions.input_routes'),
         'stack'=>achbotMessage('payment.promotions.input_stack'),
         'servers','categories','plans','segments'=>achbotMessage('payment.promotions.input_scope'),
-        'definition','audience'=>achbotMessage('payment.promotions.input_audience'),
+        'definition','audience'=>achbotPromotionAudienceGuide(),
         'remaining','limit'=>achbotMessage('payment.promotions.input_quota'),
         'priority'=>achbotMessage('payment.promotions.input_priority'),
         'min','cap'=>achbotMessage('payment.promotions.input_amount'),

@@ -181,6 +181,27 @@ case 'promotion_domain':
     $db=new mysqli('localhost','root','','achbot_v4_old',0,$argv[2]);
     $db->set_charset('utf8mb4');$actor=9002;$primary=9001;$now=time();
     $verify=static function(bool $ok,string $reason):void {if (!$ok) throw new RuntimeException($reason);};
+    require_once $root.'/src/Finance/PromotionEditor.php';
+    $guide=achbotPromotionAudienceGuide();
+    $verify($guide['is_rtl']===true && $guide['skip_entity_detection']===true,'audience_guide_native');
+    $examples=[];
+    foreach ($guide['blocks'] as $block) {
+        if ($block['type']==='pre') $examples[]=$block['text'];
+        if ($block['type']!=='table') continue;
+        foreach (array_slice($block['cells'],1) as $row) {
+            $code=$row[1]['text'];
+            $verify($code['type']==='code','audience_guide_copyable_code');
+            if (in_array($code['text'],['ALL … END','ANY … END','>=','<=','='],true)) continue;
+            $examples[]=$code['text'];
+        }
+    }
+    $verify(count($examples)===25,'audience_guide_examples_complete');
+    foreach ($examples as $example) {
+        $definition=achbotPromotionInputAudience($example,$now);
+        $verify(achbotPromotionAudienceInputText($definition)===$example,'audience_guide_example_roundtrip');
+    }
+    $verify(achbotPromotionEditorPrompt('audience')===$guide &&
+        achbotPromotionEditorPrompt('definition','segment')===$guide,'audience_guide_shared');
     $tx=static function(callable $fn) use($db) {
         $db->begin_transaction();
         try {$v=$fn();$db->commit();return $v;}
@@ -419,6 +440,14 @@ def main():
             if name=='stack':return guide_home(r)
             if name in ('definition','audience'):
                 r=guide(r,'advanced_'+name)
+                event=next(e for e in reversed(r['events']) if e[0] in ('send','edit'))
+                payload=event[1]
+                assert isinstance(payload,dict) and payload['is_rtl'] and payload['skip_entity_detection'],r
+                assert payload['blocks'][0]['type']=='heading' and payload['blocks'][0]['text']==catalog_message('payment.promotions.input_audience'),r
+                assert {b['text'] for b in payload['blocks'] if b['type']=='pre'}=={
+                    'subscription valid servers=2,3 plans=4 categories=5',
+                    'ALL\nbuy >= 1\nANY\nsubscription expired\nwallet >= 50000\nEND\nEND'},r
+                assert any(b.startswith('promoG_') and b.endswith(('_tree','_return')) for b in buttons(r)),r
             elif name in ('segments','plans','servers','categories','routes'):
                 if value=='all':r=guide(r,'all')
                 else:

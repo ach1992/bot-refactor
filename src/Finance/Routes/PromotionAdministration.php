@@ -540,8 +540,11 @@ try {
         if (!isset(achbotPromotionEditorFields($draft['mode'],in_array($draft['mode'],['coupon','gift'],true) && $draft['id']===null)[$field])) throw new DomainException('promotion_editor_stale');
         $promoEditor['field']=$field;$promoEditor['token']=bin2hex(random_bytes(8));
         if (!achbotPromotionBusinessTransition($userInfo,$promoEditor,false)) throw new DomainException('promotion_editor_stale');
-        $prompt=achbotPromotionEditorPrompt($field,$draft['mode'])."\n\n".achbotMessageHtml('payment.promotions.current_value',[
-            'value'=>achbotPromotionEditorLabel(achbotPromotionEditorValue($draft,$field),600)]);
+        $prompt=achbotPromotionEditorPrompt($field,$draft['mode']);
+        $value=achbotPromotionEditorLabel(achbotPromotionEditorValue($draft,$field),600);
+        if (is_array($prompt)) {
+            $prompt['blocks'][]=['type'=>'paragraph','text'=>achbotMessage('payment.promotions.current_value',['value'=>$value])];
+        } else $prompt.="\n\n".achbotMessageHtml('payment.promotions.current_value',['value'=>$value]);
         if (in_array($field,['servers','plans','categories','segments'],true)) {
             $table=['servers'=>'server_info','plans'=>'server_plans','categories'=>'server_categories','segments'=>'customer_segments'][$field];
             $where=$field==='segments'?'archived_at IS NULL':'active=1';
