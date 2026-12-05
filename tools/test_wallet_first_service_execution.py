@@ -243,6 +243,13 @@ try {
     elseif ($x['op']==='resolve') $r=achbotServiceResolve($db,$x['id'],(int)($x['actor']??9001),9001,$x['decision'],$x['token']);
     elseif ($x['op']==='service_attention') $r=achbotServiceAttentionCaseOpen($db,$x['id']);
     elseif ($x['op']==='auto') $r=achbotServiceAutoRenewAdmit($db,$x['order'],(int)($x['owner']??1001),$x['bot_state']??['renewAutoState'=>'on']);
+    elseif ($x['op']==='auto_thresholds') {
+        $policy=achbotAutoRenewThresholds($x['bot_state']??[]);
+        $r=['policy'=>$policy,'lifecycle'=>$policy===null?null:
+            achbotServiceLifecycle($x['observation'],(int)$x['now'],$policy),
+            'historical'=>achbotAutoRenewQuoteThresholds(['policy'=>['automatic_renewal'=>[]]]),
+            'bad_pinned'=>achbotAutoRenewQuoteThresholds(['policy'=>['automatic_renewal'=>['thresholds'=>null]]])];
+    }
     elseif ($x['op']==='gateway_history') {
         require_once $argv[1].'/src/Finance/PaymentLifecycle.php';
         $r=achbotCustomerHistoryCount($db,(int)$x['owner'],(string)$x['metric'],0,'older',false,time());
@@ -2110,6 +2117,31 @@ def main():
                     assert finance()==before and len(requests)==n
                     cases.append(mode+'_historical_prepaid_claim_no_adoption_or_new_effect')
             for mode in modes if 'core' in active else ():
+                now=int(time.time())
+                default={'time_seconds':7200,'volume_bytes':214748365}
+                def threshold(state,expiry,remaining,verified=True):
+                    return php(mode,'auto_thresholds',bot_state=state,now=now,
+                        observation={'verified':verified,'status':'active','expire':expiry,'remaining':remaining})
+                for state,expiry,remaining,due in (
+                    ({},now+7200,214748365,False),({},now+7199,None,True),
+                    ({},None,214748364,True),({},None,None,False),
+                    ({'autoRenewHours':'0','autoRenewGiB':'0'},now+1,1,False),
+                    ({'autoRenewHours':'0','autoRenewGiB':'0'},now,1,True),
+                    ({'autoRenewHours':'0','autoRenewGiB':'0'},None,0,True),
+                    ({'autoRenewHours':'۴۸٫۵','autoRenewGiB':'1.5'},now+174599,None,True),
+                    ({'autoRenewHours':'48.5','autoRenewGiB':'1.5'},now+174600,1610612736,False),
+                    ({'autoRenewGiB':'0.0000000000000000000001'},None,1,False),
+                ):
+                    fact=threshold(state,expiry,remaining)
+                    assert fact['historical']==default and fact['bad_pinned'] is None and fact['lifecycle']['renew']==due,fact
+                assert threshold({},now,0,False)['lifecycle']['renew'] is False
+                assert threshold({'autoRenewHours':'invalid'},now,0)['policy'] is None
+                assert threshold({'autoRenewGiB':'8589934592'},None,0)['policy'] is None
+                assert threshold({'autoRenewGiB':None},None,0)['policy'] is None
+                a=threshold({},now+7200,214748365)['lifecycle']
+                b=threshold({'autoRenewHours':'0','autoRenewGiB':'0'},now+7200,214748365)['lifecycle']
+                assert {k:v for k,v in a.items() if k!='renew'}=={k:v for k,v in b.items() if k!='renew'}
+                cases.append(mode+'_auto_threshold_exact_bounds_zero_unlimited_and_warning_independence')
                 # Isolate each test mode's scheduler from previously deferred
                 # conflict fixtures; no terminal evidence is changed.
                 sql("UPDATE service_operations SET next_attempt_at=DATE_ADD(NOW(6),INTERVAL 1 DAY) WHERE stage IN ('funded','prepared','dispatching','applied')")
@@ -2424,10 +2456,18 @@ DELIMITER ;
                 step(mode,buy,'applied');step(mode,buy,'completed')
                 ao=int(sql(f"SELECT order_id FROM service_effects WHERE source_kind='service_operation' AND source_ref='{buy}'"))
                 alias=php(mode,'alias',order=ao)
-                sql(f"UPDATE orders_list SET fileid=7,notif=1,autoRenew='on' WHERE id IN ({ao},{alias})")
-                native(ao)['used_traffic']=native(ao)['data_limit']
-                # Force a different actual expiry, irrespective of test speed.
-                native(ao)['expire']=1800000000
+                # Real admission and first dispatch must agree on the original
+                # configured threshold, including before any warning is sent.
+                sql(f"UPDATE orders_list SET fileid=7,notif=0,autoRenew='on' WHERE id IN ({ao},{alias})")
+                native(ao)['used_traffic']=native(ao)['data_limit']-1073741824
+                assert native(ao)['used_traffic']>=0
+                native(ao)['expire']=int(time.time())+7*86400
+                original_state=json.loads(sql("SELECT value FROM setting WHERE type='BOT_STATES'"))
+                expanded=original_state|{'autoRenewHours':'2','autoRenewGiB':'1.5'}
+                # A fresh locked setting is authoritative over the sweep's
+                # broader snapshot, not a stale consent to debit.
+                assert php(mode,'auto',order=ao,bot_state=expanded)['status']=='ineligible'
+                sql("UPDATE setting SET value='"+json.dumps(expanded)+"' WHERE type='BOT_STATES'")
                 n=len(writes());pays=sql("SELECT COUNT(*) FROM pays");attempts=sql("SELECT COUNT(*) FROM payment_attempts")
                 f0=finance()
                 histories={u:php(mode,'gateway_history',owner=u,metric='renew') for u in (1001,9002)}
@@ -2437,13 +2477,19 @@ DELIMITER ;
                 assert finance()==f0
                 # Both competing owners hold active local aliases.
                 with ThreadPoolExecutor(max_workers=2) as ex:
-                    a=ex.submit(php,mode,'auto',order=ao)
-                    b=ex.submit(php,mode,'auto',order=alias,owner=9002)
+                    a=ex.submit(php,mode,'auto',order=ao,bot_state=expanded)
+                    b=ex.submit(php,mode,'auto',order=alias,owner=9002,bot_state=expanded)
                     results=[a.result(),b.result()]
                 assert sorted(r['status'] for r in results)==['account_busy','funded'],results
                 winner=next(r['id'] for r in results if r['status']=='funded')
                 owner_order=ao if results[0]['status']=='funded' else alias
                 uid=1001 if owner_order==ao else 9002
+                pinned=json.loads(sql(f"SELECT quote_payload FROM service_operations WHERE id={winner}"))['request']['policy']['automatic_renewal']['thresholds']
+                assert pinned=={'time_seconds':7200,'volume_bytes':1610612736},pinned
+                sql("UPDATE setting SET value='"+json.dumps(original_state)+"' WHERE type='BOT_STATES'")
+                # Already funded: the configured cutoffs may change without
+                # changing the due check or repricing the original operation.
+                cases.append(mode+'_auto_configured_threshold_before_warning_and_pinned_dispatch')
                 assert php(mode,'auto',order=owner_order,owner=uid)=={'status':'already_claimed','id':winner}
                 assert len(writes())==n and mutation(winner).startswith('reset')
                 assert all(php(mode,'gateway_history',owner=u,metric='renew')==v for u,v in histories.items())

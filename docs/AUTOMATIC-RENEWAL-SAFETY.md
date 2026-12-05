@@ -10,24 +10,34 @@ documentation.
 Use the single existing settings/cronRunner.php coordinator and its services
 child (see [fresh installation](FRESH-INSTALL.md)). Do not schedule the renewal
 module independently. src/Finance/AutomaticRenewal.php scans active orders
-with per-order autoRenew enabled and a nonzero warning marker, when the
-global renewAutoState switch is on. Its keyset cursor advances across the
-examined rows and wraps, including temporarily unavailable accounts.
+with per-order autoRenew enabled, when the global renewAutoState switch is
+on. Warning delivery or a nonzero warning marker is not a prerequisite. Its
+keyset cursor advances across the examined rows and wraps, including
+temporarily unavailable accounts. The existing bounded sweep and physical
+account lease remain in place.
 
 src/Services/AutomaticRenewal.php admits the original renewal through the
 common service engine. A managed Native account, current owner, plan,
 server-commerce policy and supported adapter capabilities must match.
 The current shipped Native adapter is PasarGuard. Authenticated current
 Native observations determine eligibility and the expiry-based cycle;
-the existing policy in src/Panel/ServiceLifecycle.php considers renewal
-when finite expiry is less than two hours away or finite remaining quota
-is below 0.2 GiB. Unverified/invalid observations do not authorize a write.
+the shared policy in src/Panel/ServiceLifecycle.php uses the per-instance
+BOT_STATES settings autoRenewHours (default 2) and autoRenewGiB (default
+0.2). Configure them via Bot Settings → automatic renewal settings. Values
+are canonical nonnegative decimals; a positive value uses strictly below,
+with exact native seconds/bytes comparison (GiB = 1073741824 bytes). Zero
+means at finite expiry/exhaustion for that dimension, not disable. Either
+finite dimension can trigger; unlimited dimensions never trigger. The warning
+and grace policy is unchanged. A threshold exceeding the renewed entitlement
+can make a later cycle due again. Unverified observations or malformed
+explicit settings do not authorize a new command.
 
 ## Funding and execution
 
 Under the original physical account lease, revalidate owner, order, current
-plan, account identity and the cycle. Freeze the original quote (including
-the applicable agent discount), and use the same service_operations and
+plan, account identity and the cycle. Recheck the current settings under
+admission locks. Freeze the exact admitted thresholds in the original quote
+(including the applicable agent discount), and use the same service_operations and
 wallet_entries as manual funded renewals. The cycle has one current command
 identity. Issue, fund and reserve the physical account together in a local
 transaction. A positive price gets exactly one original wallet debit; a
@@ -44,7 +54,8 @@ refusal does not consume a funded cycle.
 
 The common service maintenance worker resumes the same funded operation.
 Keep the original account incarnation, quote, debit and frozen absolute
-target. Reobserve before possible dispatch, reconcile a possible Native
+target. Reobserve before possible dispatch using the original admitted threshold
+policy (historical quotes retain their original defaults), reconcile a possible Native
 write with authenticated readback, and apply the existing operation-specific
 retry semantics. Do not repeat a relative increment or charge again.
 A provider error or timeout is not proof of failure. The local lease does

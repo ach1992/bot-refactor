@@ -153,6 +153,15 @@ if (isset($spec['channel_route'])) {
         eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php',$name)));
 }
 
+if ($spec['renewal_route']??false) {
+    $botState=json_decode(achbotProviderRow($connection,"SELECT value FROM setting WHERE type='BOT_STATES'")['value']??'{}',true);
+    require_once $root.'/src/Admin/RenewalSettings.php';
+    eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php','achbotMutateBotStates')));
+    if ($data!=='' && !($spec['missing_source_keyboard']??false)) {
+        $update->callback_query->message->from->id=999999;
+        $update->callback_query->message->reply_markup=(object)['inline_keyboard'=>[[(object)['callback_data'=>$data]]]];
+    }
+}
 if (str_starts_with($data,'editBroadcastAsk_') || str_starts_with($data,'chooseSendGroup_')) {
     $update->callback_query->message->from->id=999999;
     $update->callback_query->message->reply_markup=(object)['inline_keyboard'=>[[(object)['callback_data'=>$data]]]];
@@ -248,6 +257,12 @@ if (isset($spec['ordinary_route'])) {
         if (!isset($routes[$route])) throw new RuntimeException('fixture_unknown_ordinary_route');
         eval(routeBlock(...$routes[$route]));
     }
+    return;
+}
+if ($spec['renewal_route']??false) {
+    $status=achbotAutoRenewSettingsRoute($connection,$from_id,$update,$userInfo,$cancelKey);
+    if (!$status && ($spec['cancel']??false)) eval(section('// Final ordinary-editor cancellation',"
+?>"));
     return;
 }
 $status=achbotReferralSettingsRoute($connection,$from_id,$update,$userInfo,$cancelKey);
@@ -738,6 +753,48 @@ def main():
             case('panel_terminal_cleanup_exact_actor_and_idle_truth')
             check_channel_settings_routes(mode,sql,run)
             case('channel_editor_real_validation_persistence_authorization_and_wire_parity')
+            # Same authenticated settings writer, exact opening generation,
+            # independent warning and renewal policy, no extra schema.
+            original={'renewAutoState':'on','sellState':'on','rewaredTime':7}
+            sql("DELETE FROM setting WHERE type='BOT_STATES'; INSERT INTO setting(type,value) VALUES ('BOT_STATES','"+json.dumps(original)+"')")
+            sql("UPDATE users SET step='none',temp=NULL WHERE userid IN (9001,9002,1001); UPDATE setting SET value='manager' WHERE type='ADMIN_ROLE_9002'")
+            def renewal(actor=9001,**kw):return run(mode,actor,renewal_route=True,**kw)
+            def states():return json.loads(sql("SELECT value FROM setting WHERE type='BOT_STATES'"))
+            r=renewal(callback='ar|m')
+            assert r['handled'] and len(r['events'])==1 and r['events'][0]['kind']=='edit',r
+            keys=json.loads(r['events'][0]['keys'])['inline_keyboard']
+            assert keys[0][0]['text']==catalog_message('admin_settings.auto_renew.hours_value',value='2'),r
+            assert keys[1][0]['text']==catalog_message('admin_settings.auto_renew.volume_value',value='0.2'),r
+            assert states()==original,r
+            r=renewal(callback='ar|e|hours',missing_source_keyboard=True)
+            assert not r['events'] and row()==['none',''],r
+            r=renewal(callback='ar|e|hours')
+            opened=row();gen=int(opened[1].split(':')[0])
+            assert opened[0]=='autoRenewThreshold_hours' and [e['kind'] for e in r['events']]==['send','delete'],r
+            for invalid in ('-1','1e2','.', '999999999999999999999999'):
+                r=renewal(text=invalid)
+                assert states()==original and row()==opened and not succeeded(r),r
+            r=renewal(text='0.25',update=gen-1)
+            assert states()==original and row()==opened and not r['events'],r
+            r=renewal(text='۴۸٫۵۰')
+            expected=original|{'autoRenewHours':'48.5'}
+            assert states()==expected and row()==['none',''] and len(saved(r))==1,r
+            r=renewal(callback='ar|e|volume')
+            r=renewal(text='۰٫۰۰')
+            expected['autoRenewGiB']='0'
+            assert states()==expected and row()==['none',''] and len(saved(r))==1,r
+            r=renewal(9002,callback='ar|e|volume')
+            assert row(9002)[0]=='autoRenewThreshold_volume',r
+            sql("UPDATE setting SET value='operator' WHERE type='ADMIN_ROLE_9002'")
+            r=renewal(9002,text='2')
+            assert states()==expected and not succeeded(r),r
+            r=renewal(9002,cancel=True)
+            assert row(9002)==['none',''] and states()==expected,r
+            r=renewal(1001,callback='ar|e|hours')
+            assert row(1001)==['none',''] and states()==expected,r
+            sql("DELETE FROM setting WHERE type='BOT_STATES'; UPDATE setting SET value='manager' WHERE type='ADMIN_ROLE_9002'")
+            case('automatic_renewal_settings_default_decimal_zero_stale_role_and_ownership')
+
 
 
     result={'complete':True,'cases':len(checks),'checks':checks,'external_requests':0,'production_effects':0}

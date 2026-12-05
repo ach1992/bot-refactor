@@ -154,7 +154,7 @@ whole-days plan, preserving other entitlement rules.
 ## Scheduled lifecycle and capacity
 
 Current quota/expiry warning thresholds are 36 hours or 0.5 GiB; automatic
-renewal uses the configured independent policy with 2 hours or 0.2 GiB
+renewal uses the independently configurable policy (defaults: 2 hours or 0.2 GiB)
 trigger values. Genuine imported subscriptions receive normal warnings,
 including while planless; true free trials retain their established silent
 warning policy. Failed warning delivery does not prevent a verified expiry/
