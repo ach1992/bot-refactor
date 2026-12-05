@@ -115,8 +115,18 @@ def main() -> int:
                 metadata.get("schema_migration_included") is not False or
                 set(metadata["files"]) != set(package_current.package_members())):
             raise ValueError("not the exact current source inventory")
-        for path in (ROOT, args.runtime_dir):
-            verified = verify_install(path, metadata, head)
+        # The root LICENSE in the archive is assembled from verbatim
+        # source notices. Validate the generated member against those exact
+        # Git blobs; only the executable members are literal checkout files.
+        license_data, inputs = package_current.license_bundle(
+            package_current.member_blobs(include_notices=True))
+        if metadata["files"]["LICENSE"] != package_current.license_record(license_data, inputs):
+            raise ValueError("generated license differs from exact source notices")
+        source_files = {name: value for name, value in metadata["files"].items()
+                        if name != "LICENSE"}
+        source_metadata = dict(metadata, files=source_files, file_count=len(source_files))
+        for path, manifest in ((ROOT, source_metadata), (args.runtime_dir, metadata)):
+            verified = verify_install(path, manifest, head)
             if not verified["verified"]:
                 report["source_differences"] = verified["differences"]
                 raise ValueError("source mismatch")

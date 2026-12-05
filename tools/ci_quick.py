@@ -134,14 +134,7 @@ SERVICE_REQUIRED_CASES = {
         'part_temporary_rejection_auto_retries_without_replaying_siblings',
         'receipt_projection_resolved_original_never_reopened',
         'physical_change_retires_current_draft_not_historical_receipt',
-        'current_draft_scoped_to_own_plan_journal',
-        'plan_prewrite_outage_and_abandoned_preparation_recover_without_manual_hold',
-        'cancelled_plan_retention_preserves_original_identity_and_committed_evidence',
-        'native_mutation_replay_history_has_no_lifetime_count_ceiling',
-        'plan_lost_ack_recovers_with_current_rotated_credential',
-        'plan_correction_prewrite_outage_does_not_consume_dispatch',
         'funded_buy_allows_actual_credential_rotation',
-        'resolution_refund_after_logical_server_delete',
         'pre_dispatch_native_target_equality_not_our_effect',
         'actual_renew_checkout_draft',
         'actual_scoped_day_manual_checkout_draft',
@@ -162,15 +155,29 @@ SERVICE_REQUIRED_CASES = {
         'reset_ack_with_new_traffic_no_repeat_on_put_outage',
         'manual_rejection_cancels_original_and_recovers_notice_without_money',
         'actual_private_operator_delivery_and_report_confirmation_once',
+        'unknown_delivery_part_visible_even_with_pending_aggregate',
+    ),
+    'plan-recovery': (
+        'current_draft_scoped_to_own_plan_journal',
+        'plan_prewrite_outage_and_abandoned_preparation_recover_without_manual_hold',
+        'cancelled_plan_retention_preserves_original_identity_and_committed_evidence',
+        'native_mutation_replay_history_has_no_lifetime_count_ceiling',
+        'plan_lost_ack_recovers_with_current_rotated_credential',
+        'plan_correction_prewrite_outage_does_not_consume_dispatch',
+        'unresolved_plan_intent_blocks_new_debit',
+    ),
+    'resolution': (
+        'resolution_refund_after_logical_server_delete',
         'resolution_full_refund_once_and_reports',
         'stalled_funded_worker_visible_without_failure_code',
-        'unknown_delivery_part_visible_even_with_pending_aggregate',
         'resolution_partial_buy_exact_allocation_and_delivery',
         'resolution_existing_native_blocks_refund_and_immediate_retry',
         'resolution_independent_native_state_and_unrelated_field',
         'resolution_close_releases_account_and_next_operation',
         'resolution_edit_refund_and_known_applied_fence',
         'resolution_auto_renewal_service_only_and_reenable',
+    ),
+    'referral': (
         'referral_excludes_current_agent',
         'referral_excludes_agent_bulk',
         'referral_customer_purchase_agent_inviter_eligible',
@@ -1021,10 +1028,15 @@ def validate_proof(name: str, raw: str) -> dict:
                 if actual!={(mode,route) for mode in modes for route in routes}:
                     raise ValueError(f"{name}: incomplete original checkout compaction proof")
             else:
-                for case in SERVICE_REQUIRED_CASES[section]:
-                    for mode in modes:
-                        if mode+"_"+case not in reported:
-                            raise ValueError(f"{name}: missing {mode}_{case}")
+                expected = [mode+"_"+case for mode in modes
+                            for case in SERVICE_REQUIRED_CASES[section]]
+                if section in {"plan-recovery", "resolution", "referral"}:
+                    if Counter(reported) != Counter(expected):
+                        raise ValueError(f"{name}: incorrect focused case coverage")
+                else:
+                    for case in expected:
+                        if case not in reported:
+                            raise ValueError(f"{name}: missing {case}")
         return {"cases": len(reported), "case_names": reported}
     if name in ci_impact.DELETE_VARIANTS:
         section = ci_impact.DELETE_VARIANTS[name]

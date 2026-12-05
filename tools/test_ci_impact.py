@@ -416,7 +416,7 @@ class ImpactTests(unittest.TestCase):
             ("src/Services/Resolution.php", {"current_customer_routes","current_promotion_commerce"}),
             ("src/Finance/FollowupOutbox.php", {"current_wallet_promotions","manual_checkout_conversation"}),
             ("src/Finance/DeliveryRetention.php", {"storage_maintenance","current_promotion_commerce","wallet_first_manual","service_execution_reports","nonpaid_trial_bulk"}),
-            ("src/Services/PlanRetention.php", {"storage_maintenance","service_execution_core_strict","service_execution_core_off"}),
+            ("src/Services/PlanRetention.php", {"storage_maintenance","service_execution_plan_recovery"}),
             ("src/Finance/FollowupRetention.php", {"storage_maintenance","wallet_first_manual","wallet_first_hosted","current_wallet_promotions","operational_report_outbox"}),
             ("src/Finance/ApiPayments.php", {"manual_checkout_conversation"}),
         ):
@@ -434,7 +434,7 @@ class ImpactTests(unittest.TestCase):
         services=set(ci_impact.SERVICE_VARIANTS)
         for path,sections in (
             ("src/Finance/DraftRetention.php",{"matrix","matrix-buy-variants"}),
-            ("src/Services/PlanRetention.php",{"core"}),
+            ("src/Services/PlanRetention.php",{"plan-recovery"}),
         ):
             selected=set(self.plan(("M",path))["selected"])
             self.assertEqual(selected & services,
@@ -442,8 +442,7 @@ class ImpactTests(unittest.TestCase):
             self.assertIn("storage_maintenance",selected)
         selected=set(self.plan(("M","src/Services/PlanRetention.php"))["selected"])
         self.assertEqual(selected-ci_impact.SOURCE_AUDITS,{
-            "storage_maintenance","service_execution_core_strict",
-            "service_execution_core_off","native_import_alias_duplicate"})
+            "storage_maintenance","service_execution_plan_recovery","native_import_alias_duplicate"})
         owners={"storage_maintenance","wallet_first_fresh_schema","wallet_first_manual",
                 "wallet_first_hosted","current_wallet_promotions","broadcast_delivery",
                 "broadcast_automation","operational_report_outbox","agency_current",

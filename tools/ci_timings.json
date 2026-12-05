@@ -1,6 +1,6 @@
 {
-  "service_execution_core_strict": 79,
-  "service_execution_core_off": 93,
+  "service_execution_core_strict": 58,
+  "service_execution_core_off": 72,
   "service_execution_commerce": 108,
   "service_execution_names": 20,
   "service_execution_reports": 47,
@@ -83,5 +83,8 @@
   "backup_http_privacy": 1,
   "service_execution_matrix": 73,
   "service_execution_matrix_buy_variants": 74,
-  "storage_maintenance": 34
+  "storage_maintenance": 34,
+  "service_execution_plan_recovery": 15,
+  "service_execution_resolution": 18,
+  "service_execution_referral": 9
 }

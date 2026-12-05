@@ -35,6 +35,9 @@ SERVICE_VARIANTS = {
     "service_execution_payment_actions": ("payment-actions", "both"),
     "service_execution_delivery": ("delivery-identity", "both"),
     "service_execution_bulk_report": ("bulk", "strict"),
+    "service_execution_plan_recovery": ("plan-recovery", "both"),
+    "service_execution_resolution": ("resolution", "both"),
+    "service_execution_referral": ("referral", "both"),
 }
 
 # Verified leaf routes and maintenance handlers from the suite's explicit
@@ -42,15 +45,15 @@ SERVICE_VARIANTS = {
 SERVICE_ROUTE_SECTIONS = {
     "src/Finance/Routes/PaymentActions.php": {"core", "payment-actions"},
     "src/Finance/Routes/AutomaticGatewayReview.php": {"core"},
-    "src/Finance/Routes/ServiceAttention.php": {"core"},
+    "src/Finance/Routes/ServiceAttention.php": {"core", "resolution"},
     "src/Finance/Routes/RenewalCheckout.php": {"commerce", "matrix"},
     "src/Finance/Routes/Extensions.php": {"commerce", "matrix"},
     "src/Plans/Intervals.php": {"commerce", "matrix"},
     "src/Finance/DraftRetention.php": {"matrix", "matrix-buy-variants"},
-    "src/Services/PlanRetention.php": {"core"},
-    "src/Storage/Maintenance.php": {"core", "reports"},
-    "src/Storage/Policy.php": {"core", "reports"},
-    "src/Storage/DomainLease.php": {"core", "reports"},
+    "src/Services/PlanRetention.php": {"plan-recovery"},
+    "src/Storage/Maintenance.php": {"core", "reports", "plan-recovery"},
+    "src/Storage/Policy.php": {"core", "reports", "plan-recovery"},
+    "src/Storage/DomainLease.php": {"core", "reports", "plan-recovery"},
 }
 
 
@@ -97,8 +100,87 @@ SHARED = (
 # engine directory around it. Literal test-driver references still apply.
 LEAF_OWNERS = {
     "src/Services/PlanRetention.php": {
-        "storage_maintenance", "service_execution_core_strict",
-        "service_execution_core_off", "native_import_alias_duplicate",
+        "storage_maintenance", "service_execution_plan_recovery",
+        "native_import_alias_duplicate",
+    },
+    # Both transfer callers exercise the actual route; the shared Wallet
+    # ledger and reporting engine keep their broader ownership.
+    "src/Finance/Routes/WalletTransfer.php": {
+        "wallet_transfer", "current_wallet_promotions", "telegram_html_composed_notices",
+    },
+    "src/Finance/WalletTransferFlow.php": {
+        "wallet_transfer", "current_wallet_promotions", "current_payment_readiness",
+        "telegram_html_composed_notices",
+    },
+    "src/Finance/WalletAdjustments.php": {
+        "admin_wallet", "wallet_transfer", "current_wallet_promotions",
+        "current_payment_readiness", "wallet_first_fresh_schema",
+    },
+    "src/Finance/Routes/AdminWallet.php": {
+        "admin_wallet", "current_referral_settings", "telegram_html_wallet_reports",
+    },
+    # Rule editing is separate from evaluating rules during admission.
+    "src/Finance/GatewayRuleAdmin.php": {
+        "gateway_rules", "payment_api_admin", "payment_ux",
+        "current_database_isolation",
+    },
+    "src/Finance/PaymentApiAdmin.php": {
+        "payment_api_admin", "api_staff_permissions", "gateway_rules", "payment_ux",
+        "current_referral_settings", "current_database_isolation", "current_payment_readiness",
+    },
+    "src/Plans/Administration.php": {
+        "current_customer_routes", "current_referral_settings", "management_menu_context",
+        "telegram_html_plan_prompts",
+    },
+    "src/Plans/Wizard.php": {
+        "service_execution_commerce", "management_menu_context", "current_customer_routes",
+        "current_referral_settings", "telegram_html_plan_prompts",
+    },
+    "src/Plans/AddonAdmin.php": {
+        "current_customer_routes", "service_execution_commerce", "management_menu_context",
+        "telegram_html_composed_notices", "wallet_first_fresh_schema",
+    },
+    "src/Plans/Categories.php": {
+        "current_customer_routes", "current_support", "management_menu_context",
+    },
+    "src/Purchase/TrialCatalogue.php": {
+        "current_customer_routes", "nonpaid_trial_bulk", "subscription_status_copy",
+    },
+    "src/Purchase/TrialProvision.php": {
+        "nonpaid_trial_bulk", "current_customer_routes", "current_storage_integrity",
+    },
+    "src/Purchase/BulkReport.php": {
+        "service_execution_core_strict", "service_execution_core_off",
+        "service_execution_commerce", "service_execution_matrix_buy_variants",
+        "service_execution_bulk_report", "service_execution_reports",
+        "nonpaid_trial_bulk", "current_customer_routes", "current_promotion_commerce",
+    },
+    "src/Broadcast/ButtonRoutes.php": {
+        "current_promotion_commerce", "broadcast_automation",
+    },
+    "src/Broadcast/AutomationRoutes.php": {
+        "current_promotion_commerce", "broadcast_automation",
+    },
+    "src/Broadcast/Buttons.php": {
+        "current_promotion_commerce", "broadcast_delivery",
+        "broadcast_automation", "broadcast_history_cleanup",
+    },
+    "src/Broadcast/ActionRetention.php": {
+        "storage_maintenance", "broadcast_history_cleanup",
+    },
+    "src/Broadcast/AutomationRetention.php": {
+        "storage_maintenance", "broadcast_automation",
+    },
+    "src/Broadcast/DraftRetention.php": {
+        "storage_maintenance", "broadcast_automation", "current_promotion_commerce",
+    },
+    "src/Subscription/LinkActions.php": {
+        "current_subscription_actions", "current_customer_routes", "subscription_status_copy",
+    },
+    "src/Subscription/ServerDisplaySettings.php": {
+        "current_database_isolation", "management_menu_context", "simple_server_display",
+        "current_subscription_actions", "current_customer_routes", "subscription_status_copy",
+        "telegram_html_composed_notices",
     },
 }
 

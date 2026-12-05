@@ -120,6 +120,10 @@ def license_bundle(blobs: dict[str, str]) -> tuple[bytes, dict[str, str]]:
     return data, inputs
 
 
+def license_record(data: bytes, inputs: dict[str, str]) -> dict:
+    return {"size": len(data), "sha256": sha256(data), "source_git_blobs": inputs}
+
+
 def build() -> tuple[bytes, dict]:
     head, tree, stamp = identity()
     files = {}
@@ -130,13 +134,13 @@ def build() -> tuple[bytes, dict]:
         for name, actual in blobs.items():
             if name == "LICENSE":
                 data, inputs = license_bundle(blobs)
-                provenance = {"source_git_blobs": inputs}
+                files[name] = license_record(data, inputs)
             elif name in NOTICE_FILES:
                 continue
             else:
                 data = committed_bytes(name, actual)
-                provenance = {"git_blob_sha1": actual}
-            files[name] = {"size": len(data), "sha256": sha256(data), **provenance}
+                files[name] = {"size": len(data), "sha256": sha256(data),
+                               "git_blob_sha1": actual}
             info = zipfile.ZipInfo(name, stamp)
             info.create_system = 3
             info.external_attr = 0o100644 << 16

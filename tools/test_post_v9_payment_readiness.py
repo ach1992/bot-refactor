@@ -29,7 +29,7 @@ def main():
     zipped, metadata = package_current.build()
     raw = (json.dumps(metadata, ensure_ascii=False, indent=2)+"\n").encode()
     trusted = hashlib.sha256(raw).hexdigest()
-    with fixture.owned_database() as (work, env):
+    with fixture.owned_database(databases=()) as (work, env):
         cli = ["mariadb","--no-defaults","--protocol=SOCKET",
                "--socket="+str(work/"mysql.sock"),"-uroot","--batch","--skip-column-names"]
         def sql(statement, database=DB):

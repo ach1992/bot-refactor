@@ -2812,7 +2812,8 @@ DELIMITER ;
                 assert finance()==f and deletes()==d+1
                 cases.append(mode+'_funded_alias_protects_shared_account_no_unreserved_slot')
 
-                plan_recovery_cases(mode)
+                if args.section=='all':
+                    plan_recovery_cases(mode)
 
                 # Actual externally funded BUY: one frozen reward for all
                 # ordinals, no reward on another late receipt or wallet BUY.
@@ -3622,8 +3623,9 @@ DELIMITER ;
                 assert finance()==before and len(requests)==wire
                 cases.append(mode+'_actual_private_operator_delivery_and_report_confirmation_once')
 
-                resolution_cases(mode)
-                agent_referral_cases(mode)
+                if args.section=='all':
+                    resolution_cases(mode)
+                    agent_referral_cases(mode)
 
                 assert not faults and not errors,(faults,errors)
             if active & {'matrix','matrix-buy-variants'}:
