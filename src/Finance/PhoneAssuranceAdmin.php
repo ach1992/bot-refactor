@@ -77,13 +77,15 @@ function achbotPhoneAdminPages(mysqli $db,?array $condition,array $ids): array {
 function achbotPhoneAdminView(mysqli $db,string $method,array $policy,int $page=0): array {
     $pages=achbotPhoneAdminPages($db,$policy['exemption'],$policy['exempt_users']);
     $page=max(0,min($page,count($pages)-1));
-    $text='<b>'.achbotMessage('phone_admin.title').' · '.htmlspecialchars(achbotPayUxAudienceMethods()[$method],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8').'</b>'."\n".
-        achbotMessage('phone_admin.mode',['mode'=>achbotPhoneModeLabel($policy['mode'])])."\n\n".
-        htmlspecialchars($pages[$page],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+    $text=['is_rtl'=>true,'skip_entity_detection'=>true,'blocks'=>[
+        ['type'=>'heading','size'=>1,'text'=>achbotMessage('phone_admin.title').' · '.achbotPayUxAudienceMethods()[$method]],
+        ['type'=>'paragraph','text'=>achbotMessage('phone_admin.mode',['mode'=>achbotPhoneModeLabel($policy['mode'])])],
+        ['type'=>'paragraph','text'=>$pages[$page]]
+    ]];
     $tag=achbotPhoneAdminTag($policy);$rows=[];
     foreach (achbotPhoneModes() as $mode) $rows[]=achbotPhoneAdminButton(($mode===$policy['mode']?'✅ ':'⬜ ').achbotPhoneModeLabel($mode),'gr|pm|'.$method.'|'.$mode.'|'.$tag);
     if (count($pages)>1) {
-        $text.="\n\n".achbotMessage('phone_admin.page',['page'=>$page+1,'pages'=>count($pages)]);
+        $text['blocks'][]=['type'=>'paragraph','text'=>achbotMessage('phone_admin.page',['page'=>$page+1,'pages'=>count($pages)])];
         $nav=[];
         if ($page>0) $nav[]=achbotPromotionButton(achbotMessage('payment.promotions.first'),'gr|ph|'.$method.'|0');
         if ($page>0) $nav[]=achbotPromotionButton('‹','gr|ph|'.$method.'|'.($page-1));
@@ -108,14 +110,17 @@ function achbotPhoneAdminDraftView(mysqli $db,array $e): array {
     $condition=$e['kind']==='condition' && !($e['clear']??false)?$e['draft']['definition']:null;
     $pages=achbotPhoneAdminPages($db,$condition,$e['kind']==='ids'?$e['ids']:[]);
     $page=max(0,min($e['page']??0,count($pages)-1));
-    $text='<b>'.achbotMessage('phone_admin.draft').'</b>'."\n".htmlspecialchars($pages[$page],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+    $text=['is_rtl'=>true,'skip_entity_detection'=>true,'blocks'=>[
+        ['type'=>'heading','size'=>1,'text'=>achbotMessage('phone_admin.draft')],
+        ['type'=>'paragraph','text'=>$pages[$page]]
+    ]];
     $rows=[];
     if (count($pages)>1) {
-        $text.="\n".achbotMessage('phone_admin.page',['page'=>$page+1,'pages'=>count($pages)]);
+        $text['blocks'][]=['type'=>'paragraph','text'=>achbotMessage('phone_admin.page',['page'=>$page+1,'pages'=>count($pages)])];
         if ($page>0) $rows[]=achbotPhoneAdminButton('‹','gr|pg|'.$token.'_preview_'.($page-1));
         if ($page+1<count($pages)) $rows[]=achbotPhoneAdminButton('›','gr|pg|'.$token.'_preview_'.($page+1));
     }
-    if ($e['kind']==='ids') $text.="\n\n".achbotMessage('phone_admin.ids_prompt');
+    if ($e['kind']==='ids') $text['blocks'][]=['type'=>'paragraph','text'=>achbotMessage('phone_admin.ids_prompt')];
     else $rows[]=achbotPhoneAdminButton(achbotMessage('phone_admin.edit_condition'),'gr|pg|'.$token.'_edit_condition');
     if ($e['ready']??false) $rows[]=achbotPhoneAdminButton(achbotMessage('phone_admin.save'),'gr|ps|'.$token);
     $rows[]=achbotPhoneAdminButton(achbotMessage('legacy_buttons.back_button'),'gr|pg|'.$token.'_discard');

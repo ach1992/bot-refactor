@@ -355,6 +355,7 @@ function transitionEditor(\mysqli $db,int $actor,array $cached,string $next='non
 function abandonedEditorPresentation(array $row,int $actor): string {
     $step=(string)($row['step']??'');
     if (in_array($step,['','none'],true) || str_starts_with($step,'achbotWalletTopup:committed:')) return 'idle';
+    if ($step==='phoneRuleEdit') return 'inline';
     if (str_starts_with($step,'achbotWalletGift:') || str_starts_with($step,'achbotWalletGiftOpening:')) return 'inline';
     $broadcastPrompt=broadcastEditorPrompt($row);
     if ($broadcastPrompt!==null) {

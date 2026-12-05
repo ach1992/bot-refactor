@@ -914,7 +914,8 @@ def main():
             cases.append('explicit_null_admin_page_and_writer_atomic_denials')
             events,_=act('gr|m|bank_transfer')
             keyboard=json.loads([e for e in events if e[0]=='edit'][-1][2])['inline_keyboard']
-            assert keyboard[-2][0]['callback_data']=='gr|e|bank_transfer'
+            assert keyboard[-3][0]['callback_data']=='gr|e|bank_transfer'
+            assert keyboard[-2][0]['callback_data']=='gr|ph|bank_transfer'
             assert keyboard[-1][0]['callback_data']=='gr|l'
             events,_=act('gr|e|wallet')
             assert sql(w,e,'SELECT step FROM users WHERE userid=9001')=='gr|exempt|wallet'

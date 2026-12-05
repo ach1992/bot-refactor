@@ -508,6 +508,7 @@ def write_route_driver(path, source=DRIVER):
         'config.php': ['setUser', 'getMainKeys', 'getMainMenuButtonsKeys',
                        'getCategoriesKeys', 'RandomString', 'achbotHandleChannelExemption',
                        'buildSubscriptionPresentation', 'buildConfigMessage',
-                       'getOrderDetailKeys', 'getUserOrderDetailKeys', 'getPlanDetailsKeys', 'achbotSupportsPanel'],
+                       'getOrderDetailKeys', 'getUserOrderDetailKeys', 'getPlanDetailsKeys', 'achbotSupportsPanel',
+                       'achbotMutateBotStates', 'achbotGatewayToggleFields', 'achbotAdminGatewayChange'],
         'bot.php': ['achbotWebhookIngressAuthenticated'],
     })

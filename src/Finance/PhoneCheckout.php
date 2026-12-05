@@ -138,14 +138,14 @@ function achbotPhoneConsumeCheckout(mysqli $db,int $actor,array $cached,array $e
                 $pay=achbotProviderRow($db,'SELECT * FROM pays WHERE id=? AND user_id=? FOR UPDATE','ii',[$id,$actor]);
                 if ($pay && hash_equals($editor['quote'],achbotCheckoutDraftFingerprint($pay))) {
                     try {$decision=achbotPhoneDraftStateLocked($db,$pay,$actor,$editor['tag']);}
-                    catch (DomainException $changed) {$decision=null;}
+                    catch (DomainException|InvalidArgumentException $changed) {$decision=null;}
                     if ($decision && hash_equals($editor['policy'],$decision['fingerprint'])) {
                         $raw=achbotPhoneOwnContact($update,$actor);
                         $phone=$raw===null?null:achbotPhoneInternational($raw);
                         if ($phone===null || !achbotPhoneSatisfiesMode($phone,$decision['mode'])) {
                             $result=$decision['mode']==='iran_mobile'?'retry_iran':'retry';
                             $db->rollback();
-                            sendMessage(achbotMessage('phone_assurance.'.$result),achbotPhoneReplyKeyboard(true),'HTML',$actor);
+                            sendMessage(achbotMessage($result==='retry_iran'?'phone_assurance.retry_iran':'phone_assurance.retry'),achbotPhoneReplyKeyboard(true),'HTML',$actor);
                             return;
                         }
                         achbotPhoneStoreLocked($db,$row,$phone);

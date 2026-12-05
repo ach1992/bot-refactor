@@ -97,7 +97,6 @@ return [
         'positive_account_quantity' => '⚠️ تعداد اشتراک باید عدد صحیح بزرگ‌تر از صفر و در محدوده مجاز باشد.',
         'numeric_service_units' => '🔢 مقدار عددی معتبر وارد کنید؛ ارقام فارسی، عربی و انگلیسی قابل قبول هستند.',
         'saved_successfuly' => '✅ با موفقیت ذخیره شد.',
-        'please_select_from_below_buttons' => '🔘 لطفا فقط از کلید زیر استفاده کنید.',
         'not_joine_yet' => '📢 هنوز عضو کانال نشدید.',
         'insert_discount_code' => '🎁 کد تخفیف را وارد کنید:',
         'not_valid_discount_code' => '⚠️ کد تخفیف نامعتبر است.',

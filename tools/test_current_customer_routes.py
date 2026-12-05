@@ -459,7 +459,7 @@ def main():
     p.add_argument('--run-disposable',required=True,action='store_true')
     p.add_argument('--report',type=Path)
     p.add_argument('--focused-commerce-report',action='store_true')
-    p.add_argument('--section',choices=('all','checkout','content','catalogue-admin','shared-commerce','change-plan'),default='all')
+    p.add_argument('--section',choices=('all','checkout','content','catalogue-admin','shared-commerce','change-plan','phone'),default='all')
     args=p.parse_args();cases=[]
     if args.focused_commerce_report and args.section!='all':
         p.error('Use the focused commerce report or an explicit section')
@@ -476,7 +476,7 @@ def main():
         driver=w/'customer-routes.php';write_route_driver(driver)
         event_sequence=iter(range(100001,200001))
         def run(op,db_name=DB,**kw):
-            if op in ('discount','discount_admin') and 'update_id' not in kw: kw['update_id']=next(event_sequence)
+            if op in ('discount','discount_admin','phone','phone_admin') and 'update_id' not in kw: kw['update_id']=next(event_sequence)
             # Discount callbacks must target the actual current selector
             # recorded by the prior acknowledged send, not a reused fake ID.
             if op=='discount' and kw.get('callback','').startswith(('dsc_','dsr_')) and 'message_id' not in kw:
@@ -516,6 +516,10 @@ def main():
                     op=='shortcut' and diagnostic['event']=='achbot.delivery.followup_result' and
                     diagnostic.get('operational_ref','').startswith('welcome:') and diagnostic.get('result')=='acknowledged'),(op,diagnostic)
             return json.loads(r.stdout)
+        if args.section=='phone':
+            from phone_route_fixture import check_phone_routes
+            cases.extend(check_phone_routes(sql,run))
+            return finish()
         if args.focused_commerce_report or args.section in ('all','shared-commerce'):
             focused=check_shared_commerce_operations(lambda q:sql(q,focused_db),
                 lambda op,**kw:run(op,db_name=focused_db,**kw))
@@ -2506,5 +2510,9 @@ def main():
         assert sql(f"SELECT * FROM service_effects WHERE id={effect}")==original_effect
         cases.append('recorded_paid_create_actual_detail_unlimited_renewal_and_single_wallet_funding')
 
+        if args.section in ('all','checkout'):
+            from phone_route_fixture import check_phone_routes
+            owned.restore_empty_fixture(w,env,DB)
+            cases.extend(check_phone_routes(sql,run))
     finish()
 if __name__=='__main__':main()

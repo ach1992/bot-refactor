@@ -839,6 +839,13 @@ REQUIRED_SCENARIOS = {
         "overlapping_receipt_admission_first",
     ),
     "current_customer_routes": (
+        "phone_first_admission_locked_manual_wallet_hosted",
+        "phone_contact_provenance_resume_and_original_receipt",
+        "phone_policy_change_and_cancel_refresh_original",
+        "phone_exemption_independent_of_gateway_access",
+        "phone_admin_atomic_mode_and_id_editor",
+        "phone_admin_nested_expression_and_full_rich_preview",
+        "phone_profile_correction_and_masked_readback",
         "discount_malformed_historical_admin_view_preserves_evidence",
         "expired_unadmitted_current_draft_only_home_and_uncertain_retains_recovery",
         'discount_actual_hold_expiry_settlement_replay_and_full_unfulfilled_restore',

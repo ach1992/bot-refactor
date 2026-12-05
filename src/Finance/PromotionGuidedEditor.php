@@ -191,7 +191,7 @@ function achbotAudienceProjectionLines(mysqli $db,array $node,string $prefix='')
     if (!empty($node['scope'])) {
         $lines[]=$prefix.'  '.achbotMessage('phone_admin.scope_and');
         foreach ($node['scope'] as $field=>$ids) {
-            $lines[]=$prefix.'  '.achbotMessage('payment.promotions.'.$field);
+            $lines[]=$prefix.'  '.match($field){'servers'=>achbotMessage('payment.promotions.servers'),'plans'=>achbotMessage('payment.promotions.plans'),'categories'=>achbotMessage('payment.promotions.categories')};
             foreach (achbotAudienceProjectionIds($db,$field,$ids) as $line) $lines[]=$prefix.'    '.$line;
         }
     }
