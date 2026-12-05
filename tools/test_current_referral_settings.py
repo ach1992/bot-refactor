@@ -158,7 +158,7 @@ if (str_starts_with($data,'editBroadcastAsk_') || str_starts_with($data,'chooseS
     $update->callback_query->message->reply_markup=(object)['inline_keyboard'=>[[(object)['callback_data'=>$data]]]];
 }
 if (in_array($data,['inviteFriends','inviteFriendsEvidence'],true)) {
-    $botUsername='fixture_bot';$inviteReward=25;
+    $botUsername='fixture_bot';$inviteReward=(int)($spec['invite_reward']??25);
     $update->callback_query->message->from->id=999999;
     if (!($spec['missing_source_keyboard']??false)) {
         $update->callback_query->message->reply_markup=(object)['inline_keyboard'=>[[(object)['callback_data'=>$data]]]];
@@ -500,26 +500,38 @@ def main():
             r=run(mode,photo='fixture-file',caption='Photo LINK')
             assert json.loads(value('TEXT'))=={'type':'photo','caption':'Photo LINK','file_id':'fixture-file'} and row()==['none',''] and len(saved(r))==1,r
             case('banner_text_photo_and_stale_cancel_ownership')
-            # The real customer referral route must retain navigation after
-            # incomplete/foreign delivery and must never reply to unknown IDs.
+            # The real customer referral route sends only the configured
+            # banner with its own Back keyboard and actual current amounts.
+            template='Invite LINK | Gift <b>{INVITE_REWARD}</b> | Purchase {INVITE_AMOUNT}'
             for banner_kind in ('text','photo'):
                 start(mode,action='editInviteBannerText')
-                run(mode,**({'text':'Invite LINK'} if banner_kind=='text' else {'photo':'fixture-file','caption':'Invite LINK'}))
+                run(mode,**({'text':template} if banner_kind=='text' else {'photo':'fixture-file','caption':template}))
                 first_kind='send' if banner_kind=='text' else 'photo'
+                sql("UPDATE setting SET value='30000' WHERE type='INVITE_BANNER_AMOUNT'")
                 for failure in ('missing','foreign','incomplete','rate','throw'):
-                    for fail_at in (1,2):
-                        r=run(mode,callback='inviteFriends',wire_fail_at=fail_at,wire_failure=failure)
-                        assert [e['kind'] for e in r['events']]==[first_kind]+(['send'] if fail_at==2 else []),r
-                        if fail_at==2:assert r['events'][1]['reply']==100001,r
-                r=run(mode,callback='inviteFriends',delete_fail=True)
-                assert [e['kind'] for e in r['events']]==[first_kind,'send','delete'],r
-                assert r['events'][1]['reply']==100001 and r['events'][0]['to']==9001,r
-                assert json.loads(r['events'][1]['keys'])['inline_keyboard'][0][0]['callback_data']=='mainMenu',r
+                    r=run(mode,callback='inviteFriends',wire_fail_at=1,wire_failure=failure)
+                    assert [e['kind'] for e in r['events']]==[first_kind],r
+                r=run(mode,callback='inviteFriends',delete_fail=True,invite_reward=5000)
+                assert [e['kind'] for e in r['events']]==[first_kind,'delete'],r
+                e=r['events'][0]
+                assert e['to']==9001 and e['mode']=='HTML' and 'reply' not in e,r
+                assert e['body']=='Invite t.me/fixture_bot?start=9001 | Gift <b>5,000</b> | Purchase 30,000',r
+                assert json.loads(e['keys'])['inline_keyboard'][0][0]['callback_data']=='mainMenu',r
+                for callback,extra in (('inviteFriendsEvidence',{}),('inviteFriends',{'missing_source_keyboard':True})):
+                    sql("UPDATE setting SET value='0' WHERE type='INVITE_BANNER_AMOUNT'")
+                    r=run(mode,callback=callback,invite_reward=0,**extra)
+                    assert [e['kind'] for e in r['events']]==[first_kind],r
+                    assert r['events'][0]['body']=='Invite t.me/fixture_bot?start=9001 | Gift <b>0</b> | Purchase 0',r
+                stored=json.loads(value('TEXT'))
+                assert stored['type']==banner_kind and stored['text' if banner_kind=='text' else 'caption']==template,stored
+                if banner_kind=='photo':assert stored['file_id']=='fixture-file',stored
+                # An operator's custom text remains authoritative; no
+                # hidden default footer or historical second message.
+                start(mode,action='editInviteBannerText')
+                run(mode,**({'text':'Only LINK'} if banner_kind=='text' else {'photo':'fixture-file','caption':'Only LINK'}))
                 r=run(mode,callback='inviteFriendsEvidence')
-                assert [e['kind'] for e in r['events']]==[first_kind,'send'],r
-                r=run(mode,callback='inviteFriends',missing_source_keyboard=True)
-                assert [e['kind'] for e in r['events']]==[first_kind,'send'],r
-            case('referral_banner_navigation_requires_both_exact_delivery_acks')
+                assert [e['kind'] for e in r['events']]==[first_kind] and r['events'][0]['body']=='Only t.me/fixture_bot?start=9001',r
+            case('single_configured_referral_banner_current_amounts_and_exact_navigation_ack')
 
             # Delayed navigation observes a fresh actor row, not a stale
             # cached temp. Reuse the same source message and exact old update.

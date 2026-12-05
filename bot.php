@@ -935,65 +935,25 @@ if($data=="inviteFriends" || $data==="inviteFriendsEvidence"){
                 return;
             }
 
-            $inviteAmount=achbotReferralAmountLabel(achbotPurchaseReferralPolicyAmount($connection));
-
-            if($inviteText['type'] == "text"){
-                $txt = str_replace('LINK', $link, $inviteText['text']);
-                $res = sendMessage($txt, null, "HTML");
-            } else {
-                $txt = str_replace('LINK', $link, $inviteText['caption']);
-                $res = sendPhoto($inviteText['file_id'], $txt, null, "HTML");
-            }
-
-            // A missing or foreign delivery acknowledgement is not a reply target.
-            // Keep the entry menu until both parts are confirmed at the actor.
-            $msgId = \AchBot\Telegram\Conversation\acknowledgedMessage($res,$actor);
-            if ($msgId===null || $msgId===$source->message_id) return;
-
-            $secondText = str_replace(
-                ['{INVITE_REWARD}', '{INVITE_AMOUNT}'],
-                [$inviteReward, $inviteAmount],
-                \achbotMessage('legacy_messages.invite_second_text')
-            );
-
-            $keyboard = json_encode([
-                'inline_keyboard' => [
-                    [
-                        ['text' => \achbotMessage('legacy_buttons.back_to_main'), 'callback_data' => "mainMenu"]
-                    ]
-                ]
+            // The configured banner owns the complete shareable message.
+            // Both amounts come from the same policies used by actual awards.
+            $template=$inviteText['type']==='text'?$inviteText['text']:$inviteText['caption'];
+            $txt=strtr($template,[
+                'LINK'=>$link,
+                '{INVITE_REWARD}'=>number_format($inviteReward),
+                '{INVITE_AMOUNT}'=>number_format(achbotPurchaseReferralPolicyAmount($connection))
             ]);
+            $keyboard=json_encode(['inline_keyboard'=>[[
+                ['text'=>\achbotMessage('legacy_buttons.back_to_main'),'callback_data'=>'mainMenu']
+            ]]],JSON_THROW_ON_ERROR);
+            $res=$inviteText['type']==='text'
+                ?sendMessage($txt,$keyboard,'HTML',$actor)
+                :sendPhoto($inviteText['file_id'],$txt,$keyboard,'HTML',$actor);
 
-            $photoPath = __DIR__ . "/affiliate.jpg";
-
-            if(file_exists($photoPath) && is_readable($photoPath)){
-                $caption =
-                    \achbotMessage('bot.bot.invite_friends.caption.16ca7a4696', ['inviteReward' => $inviteReward]) .
-                    \achbotMessage('bot.bot.invite_friends.text.c14f10907e', ['inviteAmount' => $inviteAmount]);
-
-                $photoFile = function_exists('curl_file_create')
-                    ? curl_file_create($photoPath)
-                    : new CURLFile($photoPath);
-
-                $details=sendPhoto(
-                    $photoFile,
-                    $caption,
-                    $keyboard,
-                    "HTML",
-                    $from_id,
-                    $msgId
-                );
-            } else {
-                $details=sendMessage(
-                    $secondText,
-                    $keyboard,
-                    "HTML",
-                    null,
-                    $msgId
-                );
-            }
-            $detailsId=\AchBot\Telegram\Conversation\acknowledgedMessage($details,$actor);
-            if ($data!=='inviteFriendsEvidence' && $detailsId!==null && $detailsId!==$msgId && $detailsId!==$source->message_id &&
+            // Preserve the original entry after unknown/foreign delivery,
+            // and never retire a durable evidence message.
+            $msgId=\AchBot\Telegram\Conversation\acknowledgedMessage($res,$actor);
+            if ($data!=='inviteFriendsEvidence' && $msgId!==null && $msgId!==$source->message_id &&
                 \AchBot\Telegram\Conversation\verifiedCallback($update,$actor,$source->message_id)) {
                 try {delMessage($source->message_id,$actor);} catch(Throwable $ignored){}
             }

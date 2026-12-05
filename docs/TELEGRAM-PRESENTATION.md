@@ -380,6 +380,20 @@ editors and retained conversation/report records are not cleared.
 ReplyKeyboardRemove is sent separately from inline presentation and
 is best effort after commit.
 
+The configured invitation banner is the single shareable customer message,
+whether text or photo with caption. Its existing formatting and Telegram
+file ID remain operator-owned. `LINK` resolves the current actor's invitation
+link; `{INVITE_REWARD}` and `{INVITE_AMOUNT}` resolve the configured invitation
+gift and fixed purchase referral award as formatted numeric Toman amounts,
+without a currency suffix. The operator controls the surrounding copy and
+units. The same message carries Back. Only an exact acknowledged delivery
+permits retiring a verified disposable entry; original evidence is preserved.
+There is no secondary detail message or local image dependency. Before
+upgrading an existing installation, inspect its template and explicitly
+coordinate adding any desired missing variables via the existing editor
+or a verified one-time content transition; no implicit runtime append,
+rewrite, or truncation of configured content.
+
 Purchase referral amount and invitation banner administration share the
 source-bound editor transaction and the existing singleton setting
 writer-lock pattern. The financial reader and editor use the same canonical

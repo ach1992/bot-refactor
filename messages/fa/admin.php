@@ -402,7 +402,7 @@ return [
         'bot.invite_banner.message.379af3c42e' => 'بنر فعلی: ' . "\n" . '',
         'bot.invite_banner.message.e5b34cbee4' => '⚠️ تصویر فعلی یافت نشد، لطفا اقدام به ویرایش بنر کنید',
         // bot.edit_invite_banner_text
-        'bot.edit_invite_banner_text.message.28f265f083' => '🪧 لطفا بنر جدید را بفرستید از متن LINK برای نمایش لینک دعوت استفاده کنید.',
+        'bot.edit_invite_banner_text.message.28f265f083' => '🪧 متن یا تصویر بنر دعوت را با قالب‌بندی دلخواه بفرستید.' . "\n\n" . '<code>LINK</code> — لینک اختصاصی دعوت' . "\n" . '<code>{INVITE_REWARD}</code> — مبلغ هدیه هر دعوت (تومان)' . "\n" . '<code>{INVITE_AMOUNT}</code> — مبلغ پورسانت هر خرید (تومان)' . "\n\n" . 'نمونه:' . "\n" . '🎁 هدیه هر دعوت: {INVITE_REWARD} تومان' . "\n" . '💵 پورسانت هر خرید: {INVITE_AMOUNT} تومان',
         'bot.edit_invite_banner_text.message.155c179a84' => '🥺 بنر ارسال شده پشتیبانی نمی شود.',
         // bot.edit_invite_amount
         'bot.edit_invite_amount.message.0372e8b9cd' => '💰 لطفا مبلغ پورسانت را به تومان وارد کنید.',
