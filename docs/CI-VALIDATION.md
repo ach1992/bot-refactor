@@ -28,7 +28,13 @@ local imports and named fixture references. Runtime paths also select
 directly referencing suites and lightweight presentation/source audits.
 The plan records both selected and skipped checks and affected lint files.
 
-- Documentation-only changes and identical trees execute no runtime tests.
+- Documentation-only changes (including the acceptance scenario guide)
+  and identical trees execute no runtime tests. Existing explicitly
+  opt-in benchmark/probe/simulator edits with no registered test consumer
+  do not trigger unrelated product tests. Scenario JSON changes select
+  the offline driver validation, including glob-discovered scenarios.
+  Optional Telegram dependency changes select that same offline check;
+  actual Telethon compatibility remains separately qualified when used.
   Existing ordinary full-line comments in shared Python CI tools also
   skip functional checks and packaging when exact non-comment text, AST
   including positions and type comments, file mode, and literal fixture-name
@@ -83,7 +89,9 @@ The plan records both selected and skipped checks and affected lint files.
   dispatch requests full validation explicitly.
 - Broad plans partition the selected suites across independent hosted
   runners using observed suite-duration hints; small plans use one test
-  runner and empty plans use none. The final `php85-validation` job
+  runner and empty plans use none. Within each runner, the default
+  worker count follows available CPU affinity up to the existing
+  four-worker preference; `ACHBOT_CI_WORKERS` can override it. The final `php85-validation` job
   verifies every planned shard's exact head/tree, plan, successful status,
   disjoint complete roster and compatible PHP evidence, then packages
   when required. [Measured scheduling weights](../tools/ci_timings.json)
@@ -96,12 +104,20 @@ The plan records both selected and skipped checks and affected lint files.
   each shard duration and the longest shard elapsed time.
 - Service execution is a semantic family with independent current-core
   (strict/nonthrowing MySQLi), commerce, name occupancy, original-payment
-  actions, delivery identity, report revisions and large-report units.
-  Common service engine changes cover the family. Explicit leaf routes
-  select only units that exercise those routes. CI verifies each unit's
-  section/mode and required named cases. The developer driver supports
-  `--section` and `--mysqli-mode`; its full default still runs all
-  sections. Single-database fixtures initialize only the database used
+  actions, delivery identity, report revisions, large-report and payment
+  matrix units. Common service engine changes cover the family; proven
+  leaf routes and retention handlers select only the relevant sections.
+  Shared storage policy/lease changes cover actual maintenance consumers.
+  CI verifies each unit's section/mode and required named cases.
+  [Matrix coverage](../tools/service_matrix.py) covers every payment-method
+  and route pair with actual funded execution, fault recovery and delivery.
+  Wallet exercises every route in both SQL modes (including abandoned
+  draft retention); non-Wallet methods rotate modes across the two matrix
+  sections. Independent dual-mode payment, ledger and failure suites remain.
+  The original exhaustive diagnostic is available by running each matrix
+  section explicitly in strict and off modes. The developer driver's
+  default `all` runs the original non-matrix sections; CI runs the
+  registered sections independently. Single-database fixtures initialize only the database used
   by their scenarios; actual cross-database tests retain both.
   Coordinator-only changes run the actual coordinator fixture; changes to
   warning/deletion and broadcast checkpoint worker bodies select the actual
@@ -119,46 +135,20 @@ The plan records both selected and skipped checks and affected lint files.
   direct backup-module denial checks are registered without database setup.
   Current subscription presentation covers the active provider, native
   parser/opaque auxiliary URL invariants and retired-provider denial.
-- All executed source-real tests use disposable socket-only databases and
-  owned loopback peers. No live merchant, Telegram, provider or customer
-  database. Selection is conservative semantic ownership, not measured
-  execution coverage; maintain affected associations when moving behavior.
-- Full validation covers the roster in `tools/ci_quick.py`; selected runs explicitly
-  report their narrower scope. No skipped test is reported as passed.
-- Exercise current ledger, opening balances, receipt credit/funding,
-  hosted/manual/SMS/gift evidence, immutable quotes, discounts/eligibility,
-  shared Native/service operations, original identity, recovery and
-  independent delivery. Include original once-only effects, uncertain
-  response/commit, concurrency, historical workflow retirement and
-  registered test-only extensions. Do not require retired executor drivers.
-- Initialize disposable fixtures directly from the canonical current schema;
-  verify the current table roster and mandatory
-  indexes/constraints, omitted tables/columns, strict/nonthrowing
-  MySQLi modes and current settings defaults. Readiness tests bind the
-  exact manifest/installed source and structural prerequisites, not
-  private keys or actual remote availability.
-- Cover current nonpaid provisioning, import/name occupancy/aliases,
-  deletion, scoped access/plan changes, lifecycle, wallet adjustments/
-  transfers, staff and actor permissions, reporting, Cron isolation,
-  admin/customer route behavior, browser output and Telegram projection.
-  Validate current catalog bindings, callback identities, escaping and
-  semantic outcomes. The login suite executes the real rendered JavaScript
-  with a small Node.js standard-library DOM/transport/timer fixture using
-  parsed current form markup, real PHP JSON responses and synthetic
-  special-character catalog values; no browser framework, network or
-  historical snapshot. Wording approval belongs to source review; do not
-  assert historic rendered bytes or exact source-expression snapshots.
-- Preserve named current regressions for direct-gift claim serialization,
-  physical-alias holds and atomic SQL failure; scheduled-gift frozen membership,
-  restart/hold, bounded chunks and concurrent worker completion; automatic
-  database backup dump validation, native ZIP, private files and credentials,
-  failed delivery/retry scheduling and process locks, real default-size multipart
-  reconstruction, stable partial-progress recovery, destination isolation, invalid-manifest retirement, uncertain read/write and checkpoint retry;
-  manual receipt cancellation across all six checkout families and six receipt
-  variants, delayed photo/typed input, opening-generation ownership, recovery notice restart, duplicate draft selectors, transport failures and both ordered overlapping admission/cancellation outcomes; and payment editor
-  chain-address validation, atomic failure/retry and independent field writes.
-  Use the real current PHP routes/workers on disposable canonical-schema
-  databases, with loopback Native/Telegram fixtures where needed.
+- Source-real suites use disposable socket-only databases and owned
+  loopback peers; never live merchants, Telegram, providers or customer
+  databases. Initialize from the canonical schema. Keep the registered
+  named cases, negative controls, actual SQL modes, isolated processes
+  and explicit proof requirements in the executable roster, not another
+  prose matrix. Current selection is conservative semantic ownership;
+  update associations when moving behavior. An affected run is not full
+  coverage and a skipped check is not a passed check.
+- The rendered browser login fixture uses Node.js standard-library
+  DOM/transport/timer doubles with current PHP JSON responses; no browser
+  framework or historical byte snapshot. Copy approval belongs to source
+  review. Preserve the current escaping, callbacks, semantic outcomes
+  and original financial/Native/transport assertions.
+
 - Build and verify the clean exact-head runtime ZIP, manifest and
   SHA256SUMS with `tools/package_current.py`; publish CI report and
   runtime artifact for that commit. Successful tests without required

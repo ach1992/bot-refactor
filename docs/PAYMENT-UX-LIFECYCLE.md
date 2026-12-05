@@ -60,6 +60,60 @@ checkout/message projection and the merchant configuration workflow.
 
 ## Catalogue and commercial summary
 
+- Valid direct administrator edits to current catalogue and configuration
+  (quantity, duration, price, scope and other ordinary settings) are a
+  supported operational workflow. Fresh requests use actual current business
+  fields without a separate manually maintained hash, revision counter,
+  restart or cache reset. Derive redundant index keys automatically. Isolate
+  invalid or ambiguous offers to their affected quantities/context rather
+  than breaking unrelated valid offers. Protect an already-issued original
+  quote, financial journal, Native identity/effect and historical evidence;
+  refresh stale unissued quotes rather than silently repricing them.
+  Concurrent editors must not overwrite a newer relevant business value.
+  [Owner decision #236](https://github.com/ach1992/bot-refactor/issues/236#issuecomment-7227556409).
+
+- Positive base-price plans are commercial offerings; zero-base-price
+  plans are dedicated to trials. Ordinary, custom, bulk and representative
+  commercial offerings use the actual eligible current catalogue.
+  Admin noncommercial provisioning has its own permission/entitlement.
+  The service-availability view shows remaining server capacity, saleable
+  plan and server, not retired inbound availability. Its optional Home
+  button is visible only to active agents and staff; ordinary customers
+  use the saleable catalogue. The existing availability route and sale
+  eligibility are unchanged.
+- Sales, trial and automatic-renewal switches are independent. Closing
+  sales denies new ordinary commercial purchases, manual renewal and
+  time/volume add-ons at draft and first method/confirmation admission,
+  including legitimate zero-effective prices and stale unissued drafts.
+  Main menu, welcome, direct entry and catalogue share the existing
+  primary-owner-only ordinary-purchase exception. Trial and automatic
+  renewal retain their own switches; authorized administrative provisioning
+  is separate. Issued evidence and funded work retain their original
+  recovery contract.
+- During open sales, payment-method availability cannot hide eligible
+  standard/custom/representative catalogues or the existing discount
+  route. A valid discount quote producing zero, or another legitimately
+  authorized zero-effective commercial command, offers the existing free
+  confirmation/navigation without Wallet debit, external invoice or
+  monetary-method audience gate. It is not a free trial.
+- A positive residual needs a current enabled, configured, audience-
+  eligible monetary option at the locked discount-application boundary.
+  Without one, retain the exact original draft and usage counters and
+  show the approved discount-only explanation. Shared current method
+  eligibility and one payment keyboard govern checkout, add-ons, renewal,
+  manual crypto and recharge; Wallet cannot fund its own recharge. Show the
+  amount in the message, not in payment-method labels.
+  First invoice issuance revalidates actual persisted configuration and
+  local quote rules, without a merchant probe. Issued quotes retain their
+  original terms. Eligibility is not a guarantee of funds or external
+  merchant acceptance.
+
+- Agency pricing requires `agencyState=on` and `users.is_agent=1`.
+  Apply one configured percentage policy, with the accepted plan/server
+  overrides, to ordinary/single/bulk/custom purchase, manual/automatic
+  renewal and time/volume. Stored `agent_bought` is a classification, not
+  current discount entitlement.
+
 The customer and representative catalogues show one passive service/category
 header and one full-width plan button with the literal administrator-defined
 name and current projected price (custom units are selected separately).

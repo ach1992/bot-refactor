@@ -148,6 +148,17 @@ readback is distinct from installed callback and device-rendering acceptance.
 
 ## Message ownership
 
+Owner, Manager, Operator and Support have distinct established capabilities.
+Only the primary Owner ID belongs in private configuration; other staff
+are managed in the bot. Report receiving does not grant authority; genuinely
+authorized staff retain approved manual receipt review. Static Persian copy
+belongs to the two [audience catalogs](../messages/README.md); instance
+branding, welcome, purchase text, channels and settings remain persisted.
+The acting operator receives the applicable report independently of optional
+notification preferences; automatic confirmation has no invented actor.
+Report deduplication, original effects and recovery are owned by the
+[reporting architecture](WALLET-FIRST-ARCHITECTURE.md#reporting-and-sales-projections).
+
 The transport renderer is not authority to delete history. Preserve all
 human-authored input and retained evidence, including original invoice facts,
 admitted receipts, subscription information, support conversations and reports.

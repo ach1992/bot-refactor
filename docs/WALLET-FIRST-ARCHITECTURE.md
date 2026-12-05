@@ -413,6 +413,12 @@ API proof may succeed while panel is down; receipt still credits exactly once.
 No time-only payment proof. Every receipt requires authenticated evidence
 or authorized staff confirmation.
 
+NOWPayments `finished` requires authenticated original invoice/order,
+exact USD invoice quote and local Toman amount, collision checks and
+merchant proof; there is no additional estimated received/payout threshold.
+Nonfinal or partial settlement never auto-fulfills. Browser/Telegram
+status is not payment proof.
+
 Receipt submission and service validity are separate. Original photo or
 sealed typed-code evidence, its admitted state, the customer receipt notice,
 and the intended staff notice packets commit together under the original

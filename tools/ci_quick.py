@@ -21,6 +21,7 @@ import time
 import package_current
 import ci_impact
 import ci_content
+import service_matrix
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -117,16 +118,6 @@ OTHER_TESTS = (
 # Replaced execution families must be covered by affirmative named cases,
 # not merely removed from the roster. See docs/CI-VALIDATION.md.
 SERVICE_REQUIRED_CASES = {
-    'matrix': tuple(f'matrix_{method}_{route}'
-        for method in ('wallet','bank_transfer','gift_card','manual_usdt-bep20',
-            'manual_usdt-erc20','manual_usdt-trc20','manual_trx-tron',
-            'nextpay','zarinpal','nowpayments')
-        for route in ('standard','renew','day','volume')),
-    'matrix-buy-variants': tuple(f'matrix_{method}_{route}'
-        for method in ('wallet','bank_transfer','gift_card','manual_usdt-bep20',
-            'manual_usdt-erc20','manual_usdt-trc20','manual_trx-tron',
-            'nextpay','zarinpal','nowpayments')
-        for route in ('custom','agent-single','agent-bulk')),
     'core': (
         'discount_subject_supersession_releases_original_hold',
         'missing_current_report_attempt_no_legacy_fallback',
@@ -1017,15 +1008,11 @@ def validate_proof(name: str, raw: str) -> dict:
         else:
             if any(not any(case.startswith(mode+"_") for mode in modes) for case in reported):
                 raise ValueError(f"{name}: evidence includes an unexpected mode")
-            for case in SERVICE_REQUIRED_CASES[section]:
-                for mode in modes:
-                    if mode+"_"+case not in reported:
-                        raise ValueError(f"{name}: missing {mode}_{case}")
-            if section in {"matrix", "matrix-buy-variants"}:
-                expected={mode+"_"+case for mode in modes for case in SERVICE_REQUIRED_CASES[section]}
-                if set(reported)!=expected or len(reported)!=len(expected):
-                    raise ValueError(f"{name}: unexpected or duplicate matrix evidence")
-                routes=("standard","renew","day","volume") if section=="matrix" else ("custom","agent-single","agent-bulk")
+            if section in service_matrix.ROUTES:
+                expected=service_matrix.case_names(section, modes)
+                if Counter(reported)!=Counter(expected):
+                    raise ValueError(f"{name}: missing, unexpected or duplicate matrix evidence")
+                routes=service_matrix.ROUTES[section]
                 metrics=proof.get("retention_metrics",[])
                 if not isinstance(metrics,list) or any(not isinstance(v,dict) for v in metrics):
                     raise ValueError(f"{name}: missing actual abandoned checkout evidence")
@@ -1033,6 +1020,11 @@ def validate_proof(name: str, raw: str) -> dict:
                     v.get("eligible_rows")==1 and v.get("repeat_eligible")==0 and type(v.get("saved_bytes")) is int and v["saved_bytes"]>0}
                 if actual!={(mode,route) for mode in modes for route in routes}:
                     raise ValueError(f"{name}: incomplete original checkout compaction proof")
+            else:
+                for case in SERVICE_REQUIRED_CASES[section]:
+                    for mode in modes:
+                        if mode+"_"+case not in reported:
+                            raise ValueError(f"{name}: missing {mode}_{case}")
         return {"cases": len(reported), "case_names": reported}
     if name in ci_impact.DELETE_VARIANTS:
         section = ci_impact.DELETE_VARIANTS[name]
@@ -1325,7 +1317,9 @@ def main() -> int:
         if not 80500 <= php_id < 80600:
             raise RuntimeError("Current Stable acceptance requires PHP 8.5")
 
-    workers = int(os.getenv("ACHBOT_CI_WORKERS", "4"))
+    available_cpus = (len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity")
+                      else os.cpu_count() or 1)
+    workers = int(os.getenv("ACHBOT_CI_WORKERS", str(min(4, available_cpus))))
     if workers < 1:
         raise ValueError("ACHBOT_CI_WORKERS must be positive")
 

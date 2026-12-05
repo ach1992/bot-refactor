@@ -16,6 +16,7 @@ import ci_content
 import ci_previous
 import ci_quick
 import package_current
+import service_matrix
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -80,12 +81,15 @@ class ImpactTests(unittest.TestCase):
     def test_service_section_proof(self):
         for name,(section,mode) in ci_impact.SERVICE_VARIANTS.items():
             modes=["strict","off"] if mode=="both" else [mode]
-            cases=(["actual_large_buy_all_names_bounded_durable_owner_channel_reports",
-                    "terminal_service_continuations_and_partial_refund_exact_original_deduplication"] if section=="bulk"
-                   else [m+"_"+case for m in modes for case in ci_quick.SERVICE_REQUIRED_CASES[section]])
+            if section in service_matrix.ROUTES:
+                cases=list(service_matrix.case_names(section,modes))
+            else:
+                cases=(["actual_large_buy_all_names_bounded_durable_owner_channel_reports",
+                        "terminal_service_continuations_and_partial_refund_exact_original_deduplication"] if section=="bulk"
+                       else [m+"_"+case for m in modes for case in ci_quick.SERVICE_REQUIRED_CASES[section]])
             report={"complete":True,"section":section,"mysqli_modes":modes,"checks":cases,"cases":len(cases)}
             if section in ("matrix","matrix-buy-variants"):
-                routes=("standard","renew","day","volume") if section=="matrix" else ("custom","agent-single","agent-bulk")
+                routes=service_matrix.ROUTES[section]
                 report["retention_metrics"]=[{"kind":"abandoned_checkout","mode":m,"route":r,
                     "eligible_rows":1,"repeat_eligible":0,"saved_bytes":100} for m in modes for r in routes]
                 with self.assertRaises(ValueError):
@@ -97,6 +101,26 @@ class ImpactTests(unittest.TestCase):
                 ci_quick.validate_proof(name,json.dumps({**report,"checks":cases[:-1],"cases":len(cases)-1}))
             with self.assertRaises(ValueError):
                 ci_quick.validate_proof(name,json.dumps({**report,"mysqli_modes":[]}))
+    def test_matrix_coverage_without_redundant_mode_cross_product(self):
+        modes=("strict","off")
+        methods=service_matrix.METHODS
+        all_modes_by_method={m:set() for m in methods}
+        for section,routes in service_matrix.ROUTES.items():
+            pairs=[]
+            for mode in modes:
+                selected=service_matrix.methods_for(section,modes,mode)
+                self.assertIn(("wallet",None),selected)
+                for method in selected:
+                    all_modes_by_method[method].add(mode)
+                    pairs.extend((method,route) for route in routes)
+                self.assertEqual(service_matrix.methods_for(section,(mode,),mode),methods)
+                self.assertEqual(len(service_matrix.case_names(section,(mode,))),len(methods)*len(routes))
+            from collections import Counter
+            self.assertEqual(Counter(pairs),Counter({
+                (method,route):2 if method==("wallet",None) else 1
+                for method in methods for route in routes}))
+        self.assertTrue(all(v==set(modes) for v in all_modes_by_method.values()))
+
     def test_delete_section_ownership_and_evidence(self):
         variants=ci_impact.DELETE_VARIANTS
         cron=self.plan(("M","src/Notifications/Warnings.php"))
@@ -132,7 +156,7 @@ class ImpactTests(unittest.TestCase):
 
     def test_docs_and_same_tree(self):
         for plan in (self.plan(), self.plan(("M", "README.md"), ("A", "docs/example.md"),
-                                           ("M", "messages/README.md"))):
+                                           ("M", "messages/README.md"), ("M", "tools/ACCEPTANCE.md"))):
             self.assertEqual(plan["mode"], "none")
             self.assertFalse(plan["requires_php"] or plan["requires_mariadb"] or plan["package"])
             self.assertEqual(plan["selected"], [])
@@ -346,6 +370,19 @@ class ImpactTests(unittest.TestCase):
         self.assertIn("telegram_e2e_driver", plan["selected"])
         self.assertFalse(plan["requires_mariadb"] or plan["requires_php"] or plan["package"])
 
+    def test_opt_in_tools_and_glob_scenario_ownership(self):
+        for path in ci_impact.OPTIONAL_TOOLS:
+            plan=self.plan(("M",path))
+            self.assertFalse(plan["selected"] or plan["package"] or plan["requires_mariadb"],path)
+        for status in ("A","M","D"):
+            plan=self.plan((status,"tools/fixtures/telegram_e2e_wallet_input_recovery.json"))
+            self.assertEqual(plan["selected"],["telegram_e2e_driver"])
+            self.assertFalse(plan["package"] or plan["requires_mariadb"] or plan["requires_php"])
+        self.assertEqual(self.plan(("M","tools/telegram_e2e_requirements.txt"))["selected"],
+                         ["telegram_e2e_driver"])
+        self.assertEqual(self.plan(("M","tools/unknown_optional.py"))["mode"],"full")
+        self.assertEqual(self.plan(("M","tools/service_matrix.py"))["mode"],"full")
+
     def test_shared_route_driver_is_not_a_scenario_dependency(self):
         self.assertEqual(self.plan(("M","tools/test_current_customer_routes.py"))["selected"],
                          ["current_customer_routes"])
@@ -377,6 +414,27 @@ class ImpactTests(unittest.TestCase):
         self.assertIn("current_customer_routes",selected)
         self.assertNotIn("current_wallet_promotions",selected)
         self.assertNotIn("current_promotion_commerce",selected)
+
+    def test_retention_leaf_and_shared_policy_ownership(self):
+        services=set(ci_impact.SERVICE_VARIANTS)
+        for path,sections in (
+            ("src/Finance/DraftRetention.php",{"matrix","matrix-buy-variants"}),
+            ("src/Services/PlanRetention.php",{"core"}),
+        ):
+            selected=set(self.plan(("M",path))["selected"])
+            self.assertEqual(selected & services,
+                {n for n,(section,_) in ci_impact.SERVICE_VARIANTS.items() if section in sections})
+            self.assertIn("storage_maintenance",selected)
+        selected=set(self.plan(("M","src/Services/PlanRetention.php"))["selected"])
+        self.assertEqual(selected-ci_impact.SOURCE_AUDITS,{
+            "storage_maintenance","service_execution_core_strict",
+            "service_execution_core_off","native_import_alias_duplicate"})
+        owners={"storage_maintenance","wallet_first_fresh_schema","wallet_first_manual",
+                "wallet_first_hosted","current_wallet_promotions","broadcast_delivery",
+                "broadcast_automation","operational_report_outbox","agency_current",
+                "native_import_alias_duplicate","nonpaid_trial_bulk"}
+        for path in ("src/Storage/Policy.php","src/Storage/DomainLease.php"):
+            self.assertTrue(owners<=set(self.plan(("M",path))["selected"]))
 
     def test_fixture_dependents(self):
         plan = self.plan(("M", "tools/customer_route_fixture.py"))

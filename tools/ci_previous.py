@@ -23,7 +23,8 @@ WORKFLOW = ".github/workflows/ci.yml"
 REQUIRED_JOB = "php85-validation"
 SCHEMA = 2
 VALIDATOR = (WORKFLOW, "tools/ci_quick.py", "tools/ci_impact.py",
-             "tools/ci_content.py", "tools/ci_previous.py", "tools/package_current.py")
+             "tools/ci_content.py", "tools/ci_previous.py", "tools/package_current.py",
+             "tools/service_matrix.py")
 
 
 class Unavailable(Exception):

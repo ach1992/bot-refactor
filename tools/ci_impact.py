@@ -37,8 +37,8 @@ SERVICE_VARIANTS = {
     "service_execution_bulk_report": ("bulk", "strict"),
 }
 
-# Verified leaf routes from the suite's explicit PHP dispatch branches.
-# A route is not an ownership boundary for the underlying shared engines.
+# Verified leaf routes and maintenance handlers from the suite's explicit
+# PHP dispatch branches. These are not boundaries for the shared engines.
 SERVICE_ROUTE_SECTIONS = {
     "src/Finance/Routes/PaymentActions.php": {"core", "payment-actions"},
     "src/Finance/Routes/AutomaticGatewayReview.php": {"core"},
@@ -46,6 +46,11 @@ SERVICE_ROUTE_SECTIONS = {
     "src/Finance/Routes/RenewalCheckout.php": {"commerce", "matrix"},
     "src/Finance/Routes/Extensions.php": {"commerce", "matrix"},
     "src/Plans/Intervals.php": {"commerce", "matrix"},
+    "src/Finance/DraftRetention.php": {"matrix", "matrix-buy-variants"},
+    "src/Services/PlanRetention.php": {"core"},
+    "src/Storage/Maintenance.php": {"core", "reports"},
+    "src/Storage/Policy.php": {"core", "reports"},
+    "src/Storage/DomainLease.php": {"core", "reports"},
 }
 
 
@@ -83,9 +88,19 @@ SHARED = (
     "src/Finance/PaymentLifecycle.php", "src/Wallet/Ledger.php",
     "src/Services/Ownership.php", "src/Services/Funding.php",
     ".github/*", "tools/ci_quick.py", "tools/ci_impact.py",
-    "tools/ci_content.py", "tools/ci_previous.py", "tools/package_current.py", ".gitignore",
+    "tools/ci_content.py", "tools/ci_previous.py", "tools/package_current.py",
+    "tools/service_matrix.py", ".gitignore",
     ".gitattributes",
 )
+
+# An exact isolated handler is not automatically owned by the broad
+# engine directory around it. Literal test-driver references still apply.
+LEAF_OWNERS = {
+    "src/Services/PlanRetention.php": {
+        "storage_maintenance", "service_execution_core_strict",
+        "service_execution_core_off", "native_import_alias_duplicate",
+    },
+}
 
 # Each row is a semantic owner or a cross-cutting dependency boundary,
 # not a list of changed-file exclusions. Overlap is intentional.
@@ -118,13 +133,18 @@ GROUPS = (
     ("src/Broadcast/Attribution.php src/Broadcast/AdvertisingReports.php src/Finance/ServiceConversionFacts.php",
      "current_promotion_commerce current_sales_discount current_customer_routes wallet_first_service_execution"),
     ("src/Finance/DraftRetention.php",
-     "current_promotion_commerce payment_ux current_audience_promotions storage_maintenance"),
+     "current_promotion_commerce payment_ux current_audience_promotions current_wallet_promotions storage_maintenance"),
     ("src/Finance/DeliveryRetention.php",
      "storage_maintenance current_promotion_commerce wallet_first_manual wallet_first_service_execution nonpaid_trial_bulk"),
     ("src/Finance/FollowupRetention.php src/Finance/FollowupOutbox.php src/Finance/OperationalRetention.php src/Telegram/UserEvents.php",
      "storage_maintenance wallet_first_service_execution operational_report_outbox wallet_first_manual wallet_first_hosted current_wallet_promotions agency_current current_support onboarding"),
     ("src/Storage/*",
      "storage_maintenance cron_runner"),
+    # The shared maintenance policy/lease are required by the actual
+    # coordinator and source-real retention invocations, even where the
+    # fixture includes Maintenance.php rather than its internal dependencies.
+    ("src/Storage/Maintenance.php src/Storage/Policy.php src/Storage/DomainLease.php",
+     "storage_maintenance wallet_first_service_execution wallet_first_fresh_schema wallet_first_manual wallet_first_hosted broadcast_delivery broadcast_automation operational_report_outbox agency_current native_import_alias_duplicate nonpaid_trial_bulk current_wallet_promotions"),
     ("src/Jobs/Checkpoint.php",
      "broadcast_delivery"),
     ("settings/cronRunner.php",
@@ -167,8 +187,6 @@ GROUPS = (
      "wallet_first_service_execution wallet_first_manual operational_report_outbox api_staff_permissions"),
     ("src/Finance/AutomaticRenewal.php src/Services/AutomaticRenewal.php",
      "wallet_first_service_execution current_customer_routes current_promotion_commerce current_sales_discount delete_reconfirmation"),
-    ("src/Services/PlanRetention.php",
-     "storage_maintenance wallet_first_service_execution"),
     ("src/Services/* src/Panel/* src/Subscription/PhysicalService.php",
      "wallet_first_service_execution current_subscription_actions current_native_provenance current_storage_integrity current_database_isolation pasarguard_http native_import_name_reuse native_import_alias_duplicate nonpaid_trial_bulk direct_gift_native scheduled_gift_native delete_reconfirmation subscription_status_copy"),
     ("src/Subscription/AccountDeletion.php",
@@ -226,6 +244,16 @@ OTHER_DB = {"wallet_transfer", "current_native_provenance"}
 TIMING_DATA = "tools/ci_timings.json"
 HISTORY_SUITES = {"wallet_first_fresh_schema"}
 
+# Existing opt-in tools are not production or registered regression inputs.
+# A real transitive suite dependency always takes precedence over this fallback.
+OPTIONAL_TOOLS = {
+    "tools/benchmark_broadcast_storage.py", "tools/benchmark_draft_retention.py",
+    "tools/benchmark_followup_retention.py", "tools/benchmark_mixed_retention.py",
+    "tools/probe_pasarguard_native.php", "tools/test_telegram_simulator_e2e.py",
+    "tools/storage_reclaim_inventory.sql",
+}
+TELEGRAM_SCENARIOS = "tools/fixtures/telegram_e2e_*.json"
+
 
 def timing_hints(raw):
     values = json.loads(raw)
@@ -274,7 +302,8 @@ def matches(path, patterns):
 
 
 def docs_only(path):
-    return (path in {"README.md", "AGENTS.md", "messages/README.md", "third_party/phpqrcode/README.md"}
+    return (path in {"README.md", "AGENTS.md", "messages/README.md", "third_party/phpqrcode/README.md",
+                     "tools/ACCEPTANCE.md"}
             or path.startswith("docs/") and path.endswith(".md"))
 
 
@@ -457,6 +486,10 @@ def prepare_dependencies(roster, sources):
                 "tools/source_fixture.py", "tools/source_scan.php", TIMING_DATA}
         else:
             dependencies[name] = closure(roots, graph)
+            if name == "telegram_e2e_driver":
+                # The test discovers journey files with a glob; literal
+                # filename scanning alone misses new and non-required journeys.
+                dependencies[name].update(p for p in sources if fnmatchcase(p, TELEGRAM_SCENARIOS))
     return dependencies
 
 
@@ -465,7 +498,7 @@ def make_plan(*, roster, native, runtime, changed, sources, full=False, base=Non
     names = {name for name, _, _ in roster}
     groups = [(patterns.split(), expand_families(set(owners.split()))) for patterns, owners in GROUPS]
     known = set().union(*(owners for _, owners in groups), SOURCE_AUDITS)
-    known.update(set().union(*BEHAVIORAL_CATALOG_SUITES.values()))
+    known.update(set().union(*BEHAVIORAL_CATALOG_SUITES.values(), *LEAF_OWNERS.values()))
     if not known <= names:
         raise ValueError("impact references unregistered suites: " + repr(sorted(known - names)))
     if not TIMING_HINTS.keys() <= names or not HISTORY_SUITES <= names:
@@ -515,8 +548,9 @@ def make_plan(*, roster, native, runtime, changed, sources, full=False, base=Non
                 if status != "M" or path not in runtime:
                     reason = "runtime_membership_changed:" + path
                     break
-                owners = set().union(*(owners for patterns, owners in groups
-                                       if matches(path, patterns)))
+                owners = (LEAF_OWNERS[path] if path in LEAF_OWNERS else
+                          set().union(*(owners for patterns, owners in groups
+                                        if matches(path, patterns))))
                 # Literal references in the actual suite driver supplement
                 # the semantic ownership map. Transitive helper references
                 # are for *test-file* changes: a shared helper may contain
@@ -542,8 +576,13 @@ def make_plan(*, roster, native, runtime, changed, sources, full=False, base=Non
                 continue
             if path.startswith("tools/"):
                 affected = {name for name, deps in dependencies.items() if path in deps}
+                if fnmatchcase(path, TELEGRAM_SCENARIOS) or path == "tools/telegram_e2e_requirements.txt":
+                    affected.add("telegram_e2e_driver")
                 if affected:
                     selected.update(affected)
+                    continue
+                if status == "M" and path in OPTIONAL_TOOLS:
+                    inert[path] = "known_opt_in_tool"
                     continue
                 if (status in {"A", "M"} and path.startswith("tools/test_")
                         and path.endswith((".py", ".php")) and path in sources):
