@@ -26,13 +26,4 @@ rights are uncertain.
   permission is asserted here; its applicable original terms remain
   controlling.
 
-- libphonenumber-for-php-lite 9.0.45 (Joshua Gigg and upstream contributors),
-  including Google libphonenumber numbering metadata v9.0.45: Apache-2.0.
-  The exact upstream source, metadata-version file, source provenance and
-  original license are retained in third_party/libphonenumber-lite/.
-  The upstream testing-only map is excluded as in its Composer archive;
-  runtime source is unmodified. The original Apache-2.0 license is included
-  verbatim in the single runtime LICENSE bundle. AChBot uses the existing
-  native PHP mbstring extension instead of a separate mbstring polyfill.
-
 Earlier lawful grants and independent component licenses remain unaffected.

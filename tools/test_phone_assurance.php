@@ -5,29 +5,35 @@ require_once __DIR__.'/../src/Finance/PhoneAssurance.php';
 function same(mixed $expected,mixed $actual,string $label): void {
     if ($expected!==$actual) throw new RuntimeException($label);
 }
+// Synthetic numbers: check only international syntax and Iranian country format.
+// These cases deliberately include fixed lines and unassigned-looking ranges.
 $cases=[
-    ['+989121234567','+989121234567','IR','mobile',true,true],
-    ['989121234567','+989121234567','IR','mobile',true,true],
-    ['00989121234567','+989121234567','IR','mobile',true,true],
-    ['+98 (912) 123-4567','+989121234567','IR','mobile',true,true],
-    ['+989412345678','+989412345678','IR','other',false,false],
-    ['+982112345678','+982112345678','IR','other',false,false],
-    ['+447700900123',null,null,null,false,false],
-    ['+447911123456','+447911123456','GG','mobile',true,false],
-    ['+12025550123','+12025550123','US','fixed_or_mobile',true,false],
-    ['+442079460123','+442079460123','GB','other',false,false],
-    ['+88801234567',null,null,null,false,false],
-    ['+999123456789',null,null,null,false,false],
-    ['09121234567',null,null,null,false,false],
-    ['+9809121234567',null,null,null,false,false],
-    ['+989121234567 ext 12',null,null,null,false,false],
-    ['+9891212345670000',null,null,null,false,false]
+    ['+989121234567','+989121234567',true,true],
+    ['989121234567','+989121234567',true,true],
+    ['00989121234567','+989121234567',true,true],
+    ['+98 (912) 123-4567','+989121234567',true,true],
+    ['+989412345678','+989412345678',true,true],
+    ['+982112345678','+982112345678',true,true],
+    ['+447700900123','+447700900123',true,false],
+    ['+12025550123','+12025550123',true,false],
+    ['+442079460123','+442079460123',true,false],
+    ['+88801234567','+88801234567',true,false],
+    ['+999123456789','+999123456789',true,false],
+    ['09121234567',null,false,false],
+    ['+9809121234567','+9809121234567',true,false],
+    ['+98912123456','+98912123456',true,false],
+    ['+9891212345678','+9891212345678',true,false],
+    ['+989121234567 ext 12',null,false,false],
+    ['+9891212345670000',null,false,false],
+    ['+98', '+98',true,false],
+    ['+0',null,false,false],
+    ['',null,false,false],
+    ['invalid',null,false,false],
+    ['+98+9121234567',null,false,false]
 ];
-foreach ($cases as [$raw,$canonical,$region,$kind,$any,$iran]) {
-    $n=achbotPhoneClassify($raw);
-    same($canonical,$n['canonical']??null,'canonical');
-    same($region,$n['region']??null,'region');
-    same($kind,$n['kind']??null,'type');
+foreach ($cases as [$raw,$canonical,$any,$iran]) {
+    $n=achbotPhoneInternational($raw);
+    same($canonical,$n,'canonical');
     same($any,$n!==null && achbotPhoneSatisfiesMode($n,'mobile'),'any mode');
     same($iran,$n!==null && achbotPhoneSatisfiesMode($n,'iran_mobile'),'iran mode');
 }
@@ -38,6 +44,7 @@ $user['phone_verification_source']='telegram_contact';
 same(true,achbotPhoneIdentitySatisfies($user,'iran_mobile'),'own contact proof');
 $user['phone']='989121234567';
 same(false,achbotPhoneIdentitySatisfies($user,'iran_mobile'),'noncanonical persisted proof');
+same(false,achbotPhoneIdentitySatisfies($user,'mobile'),'noncanonical persisted proof any country');
 same('••••4567',achbotPhoneMasked($user['phone']),'masked');
 $frame=(object)['message'=>(object)['message_id'=>1,'from'=>(object)['id'=>42],
     'chat'=>(object)['id'=>42,'type'=>'private'],
@@ -71,4 +78,4 @@ foreach ([null,[],['version'=>2,'methods'=>[]],['version'=>1,'methods'=>['unregi
     try {achbotPhoneAssuranceDecode($bad,$now);throw new RuntimeException('accepted invalid policy');}
     catch (InvalidArgumentException $e) {}
 }
-echo json_encode(["status"=>"PASS","numbering_cases"=>count($cases),"checks"=>["native_contact_source","verification_provenance","typed_policy"]]),"\n";
+echo json_encode(["status"=>"PASS","country_format_cases"=>count($cases),"checks"=>["native_contact_source","verification_provenance","typed_policy"]]),"\n";

@@ -125,6 +125,10 @@ try {
     $policy['mode']='mobile';
     expectDecision($db,$states,'satisfied');
     $db->query("UPDATE users SET phone='+989412345678' WHERE userid=1001");
+    expectDecision($db,$states,'satisfied');
+    $policy['mode']='iran_mobile';
+    expectDecision($db,$states,'satisfied');
+    $db->query("UPDATE users SET phone='+98941234567' WHERE userid=1001");
     expectDecision($db,$states,'needed');
 } finally {$db->rollback();}
 echo 'PASS';

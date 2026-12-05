@@ -3,27 +3,9 @@ declare(strict_types=1);
 
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 
-/** The pinned upstream PHP-lite distribution uses the application's existing
- * native mbstring. No Composer/install/network action occurs at runtime. */
-function achbotPhoneNumberUtil(): \libphonenumber\PhoneNumberUtil {
-    static $registered=false;
-    if (!$registered) {
-        spl_autoload_register(static function(string $name): void {
-            $prefix='libphonenumber\\';
-            if (!str_starts_with($name,$prefix)) return;
-            $relative=substr($name,strlen($prefix));
-            if (!preg_match('/\A[A-Za-z_][A-Za-z0-9_]*(?:\\\\[A-Za-z_][A-Za-z0-9_]*)*\z/D',$relative)) return;
-            $file=__DIR__.'/../../third_party/libphonenumber-lite/src/'.str_replace('\\','/',$relative).'.php';
-            if (is_file($file)) require $file;
-        });
-        $registered=true;
-    }
-    return \libphonenumber\PhoneNumberUtil::getInstance();
-}
-
 /** Contact numbers contain an international country code, sometimes without
  * a plus. Do not guess a domestic region, accept extensions, or let the
- * upstream parser extract a number from arbitrary surrounding text. */
+ * normalizer extract a number from arbitrary surrounding text. */
 function achbotPhoneInternational(string $raw): ?string {
     $raw=preg_replace('/[\s().-]+/u','',trim($raw));
     if ($raw===null || $raw==='') return null;
@@ -32,45 +14,27 @@ function achbotPhoneInternational(string $raw): ?string {
     return preg_match('/\A\+[1-9][0-9]{1,14}\z/D',$raw)===1?$raw:null;
 }
 
-/** Classification describes a numbering plan, not SIM ownership or
- * reachability. Fixed-or-mobile is explicitly ambiguous, not fixed-only. */
-function achbotPhoneClassify(string $raw): ?array {
-    $canonical=achbotPhoneInternational($raw);
-    if ($canonical===null) return null;
-    $util=achbotPhoneNumberUtil();
-    try {
-        $number=$util->parse($canonical,null);
-    } catch (\libphonenumber\NumberParseException $e) {return null;}
-    if (!$util->isValidNumber($number) ||
-        $util->format($number,\libphonenumber\PhoneNumberFormat::E164)!==$canonical)
-        return null;
-    $kind=match($util->getNumberType($number)) {
-        \libphonenumber\PhoneNumberType::MOBILE=>'mobile',
-        \libphonenumber\PhoneNumberType::FIXED_LINE_OR_MOBILE=>'fixed_or_mobile',
-        default=>'other'
-    };
-    return ['canonical'=>$canonical,'region'=>$util->getRegionCodeForNumber($number),'kind'=>$kind];
-}
-
-function achbotPhoneSatisfiesMode(array $number,string $mode): bool {
+/** A syntactic country check, not a numbering-plan or line-type lookup.
+ * The Owner accepts exceptional cases being handled by explicit exemptions.
+ * Mode keys describe the approved UI, not proof of mobile/SIM ownership. */
+function achbotPhoneSatisfiesMode(string $canonical,string $mode): bool {
     return match($mode) {
-        'mobile'=>in_array($number['kind'],['mobile','fixed_or_mobile'],true),
-        'iran_mobile'=>$number['region']==='IR' && $number['kind']==='mobile',
+        'mobile'=>achbotPhoneInternational($canonical)===$canonical,
+        'iran_mobile'=>preg_match('/\A\+98[1-9][0-9]{9}\z/D',$canonical)===1,
         'off'=>true,
         default=>throw new InvalidArgumentException('phone_mode_invalid')
     };
 }
 
 /** A historic value without provenance remains unknown even if the number
- * currently matches a mobile range. Never infer a confirmation timestamp. */
+ * currently matches the country format. Never infer a confirmation timestamp. */
 function achbotPhoneIdentitySatisfies(array $user,string $mode): bool {
     if ($mode==='off') return true;
     if (($user['phone_verification_source']??null)!=='telegram_contact' ||
         !is_string($user['phone_verified_at']??null) ||
         !preg_match('/\A[1-9][0-9]{3}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{6})?\z/D',$user['phone_verified_at']) ||
         !is_string($user['phone']??null)) return false;
-    $number=achbotPhoneClassify($user['phone']);
-    return $number!==null && $number['canonical']===$user['phone'] && achbotPhoneSatisfiesMode($number,$mode);
+    return achbotPhoneSatisfiesMode($user['phone'],$mode);
 }
 
 /** Do not disclose or log raw phone values in account/operator summaries. */
@@ -82,7 +46,7 @@ function achbotPhoneMasked(?string $raw): ?string {
 }
 
 /** The webhook ingress authenticates the update. This validates the actor,
- * private source, own-contact ID and typed contact before classification.
+ * private source, own-contact ID and typed contact before normalization.
  * A Contact from an arbitrary forward/other user is not self-contact. */
 function achbotPhoneOwnContact($update,int $actor): ?string {
     require_once __DIR__.'/../Telegram/Conversation.php';

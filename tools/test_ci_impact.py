@@ -61,16 +61,14 @@ class ImpactTests(unittest.TestCase):
                 self.assertIn((ROOT / path).read_bytes(), bundled)
             for path in runtime:
                 self.assertEqual(archive.read(path), (ROOT / path).read_bytes())
-            # The deployed package, not a Composer checkout or cached
-            # external metadata, must own the numbering classifier.
+            # Prove the simple country check runs from the deployed package.
             with tempfile.TemporaryDirectory(prefix="achbot-phone-package-") as temp:
                 archive.extractall(temp)
                 result = subprocess.run(["php","-r",
                     'require $argv[1]."/src/Customers/PhoneIdentity.php"; '
-                    'echo json_encode(achbotPhoneClassify("+989121234567"));',temp],
+                    'echo json_encode(achbotPhoneSatisfiesMode(achbotPhoneInternational("989121234567"),"iran_mobile"));',temp],
                     capture_output=True,text=True,check=True,timeout=15)
-                number=json.loads(result.stdout)
-                self.assertEqual((number["kind"],number["region"]),("mobile","IR"))
+                self.assertTrue(json.loads(result.stdout))
         self.assertEqual((zipped,metadata),package_current.build())
         for path in notices:
             plan = self.plan(("M", path))
