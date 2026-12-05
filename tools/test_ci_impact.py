@@ -470,11 +470,11 @@ class ImpactTests(unittest.TestCase):
         for name,section in ci_impact.CUSTOMER_VARIANTS.items():
             cases=list(ci_quick.REQUIRED_SCENARIOS[name])
             report={"complete":True,"status":"PASS","section":section,"scenarios":cases,"cases":len(cases)}
-            ci_quick.validate_proof(name,report)
+            ci_quick.validate_proof(name,json.dumps(report))
             with self.assertRaises(ValueError):
-                ci_quick.validate_proof(name,dict(report,section="wrong"))
+                ci_quick.validate_proof(name,json.dumps(dict(report,section="wrong")))
             with self.assertRaises(ValueError):
-                ci_quick.validate_proof(name,dict(report,scenarios=cases[:-1],cases=len(cases)-1))
+                ci_quick.validate_proof(name,json.dumps(dict(report,scenarios=cases[:-1],cases=len(cases)-1)))
 
     def test_fixture_dependents(self):
         plan = self.plan(("M", "tools/customer_route_fixture.py"))
