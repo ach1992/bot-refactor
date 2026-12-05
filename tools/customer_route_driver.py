@@ -110,10 +110,23 @@ function fixtureTransportGate(string $action): void {
     while (!is_file($path.'.go') && microtime(true)<$until) usleep(20000);
     if (!is_file($path.'.go')) throw new RuntimeException('fixture_transport_gate_timeout');
 }
+/** Simulate a changed committed temp snapshot at the transport boundary.
+ * This is confined to the disposable phone-admin recording fixture; the
+ * real editor's exact CAS must not adopt/retire a message after this drift. */
+function fixturePhoneProjectionCAS(string $action,int $ordinal): void {
+    $spec=$GLOBALS['spec'];
+    if (($spec['op']??null)!=='phone_admin' ||
+        ($spec['fixture_phone_cas_drift']??null)!==[$action,$ordinal]) return;
+    $q=achbotProviderStatement($GLOBALS['connection'],"UPDATE users SET temp=JSON_SET(temp,'$.fixture_cas_drift',1)
+        WHERE userid=? AND step='phoneRuleEdit'",'i',[$GLOBALS['from_id']]);
+    $n=$q->affected_rows;$q->close();
+    if ($n!==1) throw new RuntimeException('fixture_phone_projection_drift');
+}
 function sendMessage($text,$keys=null,$mode=null,$uid=null){
     $GLOBALS['events'][]=['send',$text,$keys,$mode];
     $ordinal=($GLOBALS['fixture_send_ordinal']??0);
     $GLOBALS['fixture_send_ordinal']=$ordinal+1;
+    fixturePhoneProjectionCAS('send',$ordinal);
     if (!isset($GLOBALS['spec']['gate_send_ordinal']) || $GLOBALS['spec']['gate_send_ordinal']===$ordinal)
         fixtureTransportGate('send');
     if (array_key_exists($ordinal,$GLOBALS['spec']['send_results']??[]))
@@ -126,6 +139,7 @@ function sendMessage($text,$keys=null,$mode=null,$uid=null){
 function editText($id,$text,$keys=null,$mode=null){$GLOBALS['events'][]=['edit',$text,$keys,$mode,$id];
     fixtureTransportGate('edit');
     $ordinal=($GLOBALS['fixture_edit_ordinal']??0);$GLOBALS['fixture_edit_ordinal']=$ordinal+1;
+    fixturePhoneProjectionCAS('edit',$ordinal);
     if (array_key_exists($ordinal,$GLOBALS['spec']['edit_results']??[]))
         return json_decode(json_encode($GLOBALS['spec']['edit_results'][$ordinal]));
     if (array_key_exists('edit_result',$GLOBALS['spec'])) return json_decode(json_encode($GLOBALS['spec']['edit_result']));
@@ -483,7 +497,49 @@ case 'browser_issue':
             return (object)['Status'=>100,'Authority'=>'fixture-browser-'.$GLOBALS['spec']['pay']];
         }
     }
-    $_GET=['zarinpal'=>'','hash_id'=>$spec['hash']];
+    $method=$spec['hosted_method']??'zarinpal';
+    if (!in_array($method,['zarinpal','nowpayments','nextpay'],true))
+        throw new RuntimeException('fixture_browser_method');
+    if ($method!=='zarinpal') {
+        // PHP removes disabled functions from its symbol table. Reuse the
+        // real cURL option constants, but record the wire locally instead
+        // of configuring/executing any network transport.
+        foreach (['curl_setopt_array','curl_exec','curl_errno','curl_getinfo'] as $fn)
+            if (function_exists($fn)) throw new RuntimeException('fixture_real_curl_must_not_execute');
+        function curl_setopt_array($handle,$options) {
+            $GLOBALS['fixture_hosted_options']=$options;
+            return true;
+        }
+        function curl_exec($handle) {
+            $spec=$GLOBALS['spec'];$db=$GLOBALS['connection'];
+            if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS tx')['tx']!==0)
+                throw new RuntimeException('fixture_browser_merchant_in_transaction');
+            $options=$GLOBALS['fixture_hosted_options'];$method=$spec['hosted_method'];
+            if (($options[CURLOPT_POST]??null)!==true || ($options[CURLOPT_FOLLOWLOCATION]??null)!==false)
+                throw new RuntimeException('fixture_browser_request_options');
+            $ref='fixture-browser-'.$spec['pay'];
+            if ($method==='nextpay') {
+                if ($options[CURLOPT_URL]!=='https://nextpay.org/nx/gateway/token')
+                    throw new RuntimeException('fixture_browser_merchant_endpoint');
+                parse_str($options[CURLOPT_POSTFIELDS],$request);
+                $GLOBALS['events'][]=['merchant','nextpay',(int)$request['amount'],(int)$request['order_id'],
+                    $request['currency'],$request['callback_uri']];
+                return json_encode(['code'=>-1,'trans_id'=>$ref],JSON_THROW_ON_ERROR);
+            }
+            if ($method!=='nowpayments' || $options[CURLOPT_URL]!=='https://api.nowpayments.io/v1/invoice')
+                throw new RuntimeException('fixture_browser_merchant_endpoint');
+            $request=json_decode($options[CURLOPT_POSTFIELDS],true,32,JSON_THROW_ON_ERROR);
+            $GLOBALS['events'][]=['merchant','nowpayments',$request['price_amount'],$request['price_currency'],
+                $request['order_id'],$request['success_url']];
+            return json_encode(['id'=>$ref,'invoice_url'=>'https://nowpayments.io/payment/?iid='.$ref],JSON_THROW_ON_ERROR);
+        }
+        function curl_errno($handle) {return 0;}
+        function curl_getinfo($handle,$option) {
+            if ($option!==CURLINFO_HTTP_CODE) throw new RuntimeException('fixture_browser_curl_info');
+            return 200;
+        }
+    }
+    $_GET=[($method==='nowpayments'?'nowpayment':$method)=>'','hash_id'=>$spec['hash']];
     ob_start();
     require $root.'/pay/checkout.php';break;
 case 'selector_recover':

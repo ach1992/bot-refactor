@@ -227,6 +227,107 @@ def check_phone_routes(sql,run,w,env,db):
     r=admin_call(callback='gr|ph|bank_transfer',message_id=82)
     assert r['user']['step']=='none' and current_doc()==before and any(k.get('remove_keyboard') for k in keyboard_events(r))
     assert any(e[0]=='markup' and e[1]==81 for e in r['events'])
+    # Delivery failure is not a new owner. Exercise actual recording
+    # transport outcomes (not a stub of the editor transition).
+    target_rejection={'ok':False,'error_code':400,'description':"Bad Request: message can't be edited"}
+    nonreplaceable={'ok':False,'error_code':400,'description':'Bad Request: invalid reply markup'}
+    def ack(mid,actor=9001):
+        return {'ok':True,'result':{'message_id':mid,'chat':{'id':actor}}}
+    def card_sends(r):
+        return [e for e in r['events'] if e[0]=='send' and isinstance(e[1],dict)]
+    def retirements(r):
+        return [e for e in r['events'] if e[0] in ('delete','markup')]
+    def unchanged_owner(original):
+        current=editor()
+        assert current['token']!=original['token'] and current['prompt']==original['prompt']
+        assert current['prompt_token']==original['prompt_token']==original['token'],current
+        assert current_doc()==before
+        return current
+    def home():
+        old=editor()
+        return run('shortcut',actor=9001,callback='mainMenu',message_id=700,
+                   update_id=old['update']+1,record_delete=True)
+    # Unknown edit: no fallback send, old callback cannot mutate the new
+    # revision, and a deliberate subsequent typed revision reuses its
+    # known original target instead of appending another card.
+    r=open_admin('i');original=editor();old_back=one_back(r,'discard')
+    r=admin_call(text='987654',edit_result=None,record_delete=True)
+    pending=unchanged_owner(original)
+    assert pending['ready'] and not pending['reply_keyboard_owned']
+    assert not card_sends(r) and not retirements(r),r
+    r=admin_call(callback=old_back,message_id=original['prompt'],record_delete=True)
+    assert editor()==pending and not r['events'],r
+    r=admin_call(text='987655',record_delete=True)
+    assert editor()['prompt']==original['prompt'] and editor()['prompt_token']==editor()['token']
+    assert not card_sends(r) and not retirements(r),r
+    assert any(e[0]=='edit' and e[-1]==original['prompt'] for e in r['events']),r
+    r=admin_call(callback=one_back(r,'discard'),message_id=original['prompt'])
+    assert r['user']['step']=='none' and current_doc()==before
+    # Target-specific rejection: acknowledged replacement binds before
+    # retiring the exact original, never the operator's typed message.
+    r=open_admin('i');original=editor()
+    replacement=971
+    r=admin_call(text='987654',edit_result=target_rejection,send_results={'1':ack(replacement)},record_delete=True)
+    assert editor()['prompt']==replacement and editor()['prompt_token']==editor()['token'],r
+    assert retirements(r)==[['delete',original['prompt'],9001]],r
+    r=admin_call(callback=one_back({'events':card_sends(r)},'discard'),message_id=replacement)
+    assert r['user']['step']=='none' and current_doc()==before
+    # Unknown/foreign replacement acknowledgements must not adopt any ID
+    # or retire the prior owner. Definite non-target rejection cannot
+    # send a replacement at all. Authorized navigation retires only the
+    # established card, including the actual Home route.
+    for outcome,wire,expected_sends in [
+        (nonreplaceable,{},0),
+        (target_rejection,{'1':None},1),
+        (target_rejection,{'1':ack(972,2002)},1),
+    ]:
+        r=open_admin('i');original=editor()
+        r=admin_call(text='987654',edit_result=outcome,send_results=wire,record_delete=True)
+        unchanged_owner(original)
+        assert len(card_sends(r))==expected_sends and not retirements(r),r
+        r=home()
+        assert r['user']['step']=='none' and current_doc()==before,r
+        assert retirements(r)==[['markup',original['prompt'],'{"inline_keyboard":[]}']],r
+        assert not any(k.get('remove_keyboard') for k in keyboard_events(r)),r
+    # An ACK is insufficient if the exact committed state changed at
+    # the transport boundary. Both edit and replacement CAS failure keep
+    # the established owner; no new card may be adopted or old one deleted.
+    for action,ordinal,wire in [
+        ('edit',0,{}),
+        ('send',1,{'edit_result':target_rejection,'send_results':{'1':ack(973)}}),
+    ]:
+        r=open_admin('i');original=editor()
+        r=admin_call(text='987654',fixture_phone_cas_drift=[action,ordinal],record_delete=True,**wire)
+        assert unchanged_owner(original)['fixture_cas_drift']==1 and not retirements(r),r
+        r=admin_call(callback='gr|ph|bank_transfer',message_id=700,record_delete=True)
+        assert r['user']['step']=='none' and current_doc()==before
+        assert retirements(r)==[['markup',original['prompt'],'{"inline_keyboard":[]}']],r
+    # The ready flag cannot establish reply-keyboard disappearance.
+    # Both definite rejection and uncertain/foreign removal retain the
+    # cleanup obligation until an exact ACK or authorized exit.
+    for removal,leave in [(nonreplaceable,'discard'),(None,'home'),(ack(974,2002),'home')]:
+        r=open_admin('i');original=editor()
+        r=admin_call(text='987654',send_results={'0':removal},record_delete=True)
+        pending=editor()
+        assert pending['ready'] and pending['reply_keyboard_owned'] and pending['prompt_token']==pending['token'],r
+        assert any(k.get('remove_keyboard') for k in keyboard_events(r)) and not retirements(r),r
+        if leave=='discard':
+            r=admin_call(callback=one_back(r,'discard'),message_id=pending['prompt'])
+        else:
+            r=home()
+        assert r['user']['step']=='none' and current_doc()==before,r
+        assert any(k.get('remove_keyboard') for k in keyboard_events(r)),r
+    # No keyboard ownership when opening the temporary keyboard was
+    # definitively rejected. An uncertain opening, by contrast, still
+    # requires cleanup of that editor on exit.
+    for opening,owned in [(nonreplaceable,False),(None,True)]:
+        r=admin_call(callback='gr|ph|bank_transfer')
+        edit=next(c for c in callbacks(r) if c.startswith('gr|pi|bank_transfer|'))
+        r=admin_call(callback=edit,send_results={'0':opening})
+        assert editor()['reply_keyboard_owned'] is owned,r
+        r=admin_call(callback=one_back(r,'discard'),message_id=editor()['prompt'])
+        assert r['user']['step']=='none' and current_doc()==before
+        assert any(k.get('remove_keyboard') for k in keyboard_events(r)) is owned,r
     cases.append('phone_admin_numeric_ids_native_examples_keyboard_and_acknowledged_card')
     # Actual authenticated operator writer: mode, ID editor, then save.
     r=run('phone_admin',actor=9001,callback='gr|ph|bank_transfer')
@@ -420,7 +521,8 @@ def check_phone_routes(sql,run,w,env,db):
     # These are disposable synthetic settings only; no external calls.
     all_methods={'bank_transfer':'B','gift_card':'G','nowpayments':'N','zarinpal':'Z','nextpay':'P','wallet':'W','manual_usdt':'b','manual_trx':'t'}
     keydoc=json.loads(sql("SELECT value FROM setting WHERE type='PAYMENT_KEYS'"))
-    keydoc.update(manualTrxWallet='T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb',manualTrxRateToman='1000')
+    keydoc.update(manualTrxWallet='T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb',manualTrxRateToman='1000',
+        manualUsdtWalletTRC20='T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb',manualUsdtWalletERC20='0x'+'b'*40)
     sql("UPDATE setting SET value=CONVERT(UNHEX('"+json.dumps(keydoc).encode().hex()+"') USING utf8mb4) WHERE type='PAYMENT_KEYS'")
     def all_buttons(pid,h,r):
         assert 'mcm_'+h in callbacks(r),r
@@ -428,7 +530,7 @@ def check_phone_routes(sql,run,w,env,db):
         return buttons(r)+buttons(crypto)
     def ordinary(bs,h):
         c={b.get('callback_data') for b in bs}
-        assert {'pm_b_'+h,'pm_g_'+h,'pw_'+h,'mc_b_'+h,'mc_t_'+h}<=c,bs
+        assert {'pm_b_'+h,'pm_g_'+h,'pw_'+h,'mc_b_'+h,'mc_c_'+h,'mc_e_'+h,'mc_t_'+h}<=c,bs
         for query in ('nowpayment','zarinpal','nextpay'):
             assert any('?'+query+'&hash_id='+h in b.get('url','') for b in bs),(query,bs)
         assert not any(str(x).startswith('pv_') for x in c),bs
@@ -465,35 +567,166 @@ def check_phone_routes(sql,run,w,env,db):
     # A stored number with no provenance is not grandfathered.
     sql("UPDATE users SET phone='+989123456789' WHERE userid=2001")
     pid,h,r=draft();required(all_buttons(pid,h,r),h,all_methods.values())
-    settings({m:policy('mobile') for m in all_methods})
-    pid,h,r=draft();open_step(pid,h,'N')
-    r=contact('+12025550123')
-    assert r['user']['step']=='none' and any('?nowpayment&hash_id='+h in b.get('url','') for b in buttons(r))
-    pid,h,r=draft();ordinary(all_buttons(pid,h,r),h)
-    settings({m:policy('iran_mobile') for m in all_methods})
-    pid,h,r=draft();required(all_buttons(pid,h,r),h,all_methods.values())
-    open_step(pid,h,'B');r=contact('+989123456789')
-    assert r['user']['step']=='none' and 'pm_b_'+h in callbacks(r)
-    pid,h,r=draft();ordinary(all_buttons(pid,h,r),h)
     assert admission()==before and sql("SELECT wallet FROM users WHERE userid=2001")==balance
+    def reset_identity():
+        sql("UPDATE users SET phone=NULL,phone_verification_source=NULL,phone_verified_at=NULL WHERE userid=2001")
+    def balance_now():
+        return int(sql("SELECT wallet FROM users WHERE userid=2001"))
+    def counts():
+        return tuple(map(int,admission()))
+    def quote(pid):
+        return sql(f"SELECT id,user_id,hash_id,type,price,server_id,plan_id,volume,day,checkout_draft_context FROM pays WHERE id={pid}")
+    def still_unadmitted(pid):
+        assert sql(f"SELECT state,COALESCE(payid,''),checkout_operation_id IS NULL FROM pays WHERE id={pid}")=='pending\t\t1'
+        assert sql(f"SELECT COUNT(*) FROM payment_attempts WHERE pay_row_id={pid}")=='0'
+    coordinates=[
+        ('bank_transfer','B',None),('gift_card','G',None),
+        ('nowpayments','N',None),('zarinpal','Z',None),('nextpay','P',None),
+        ('wallet','W',None),('manual_usdt','b','BEP20'),('manual_usdt','c','TRC20'),
+        ('manual_usdt','e','ERC20'),('manual_trx','t','TRON'),
+    ]
+    hosted_queries={'nowpayments':'nowpayment','zarinpal':'zarinpal','nextpay':'nextpay'}
+    def normal_action(method,tag,h):
+        if method in hosted_queries:
+            return ('url','https://fixture.invalid/pay/checkout.php?'+hosted_queries[method]+'&hash_id='+h)
+        prefix={'bank_transfer':'pm_b_','gift_card':'pm_g_','wallet':'pw_'}.get(method,'mc_'+tag+'_')
+        return ('callback_data',prefix+h)
+    def selected_action(r,method,tag,h):
+        # Only the last actually emitted inline card represents the
+        # continuation; an earlier cleanup message is not a payment action.
+        keys=next(json.loads(e[2])['inline_keyboard'] for e in reversed(r['events'])
+            if e[0] in ('send','edit') and e[2] and 'inline_keyboard' in json.loads(e[2]))
+        key,value=normal_action(method,tag,h)
+        assert len(keys)==2 and len(keys[0])==len(keys[1])==1,keys
+        assert keys[0][0].get(key)==value and keys[1][0].get('callback_data')=='pv_back_'+h,(method,tag,keys)
+        return value
+    def admit_positive(pid,h,method,tag,network,action=None):
+        # Reuse the actual manual callback route, hosted public controller
+        # with recording merchant replies, and the exact Wallet admission/
+        # funding owner (do not invoke Native service dispatch).
+        original=quote(pid);price=int(sql(f"SELECT price FROM pays WHERE id={pid}"))
+        old=counts();money=balance_now()
+        expected=normal_action(method,tag,h)[1]
+        if action is not None: assert action==expected
+        if method=='wallet':
+            r=run('wallet',hash=h)['events'][0]
+            assert r[0]=='wallet' and r[1]['status']=='funded',r
+            op=r[1]['operation']
+            assert counts()==(old[0],old[1]+1,old[2]+1) and balance_now()==money-price
+            assert sql(f"SELECT p.state,o.stage,w.delta_toman,w.userid,w.balance_before,w.balance_after FROM pays p JOIN service_operations o ON o.id=p.checkout_operation_id JOIN wallet_entries w ON w.id=o.debit_entry_id WHERE p.id={pid} AND o.id={op}")==f'paid_with_wallet\tfunded\t{-price}\t2001\t{money}\t{money-price}'
+        else:
+            if method in hosted_queries:
+                r=run('browser_issue',pay=pid,hash=h,hosted_method=method)
+                assert r['http']==302,r
+                merchant=[e for e in r['events'] if e[0]=='merchant']
+                if method=='zarinpal':
+                    assert merchant==[['merchant',price]],r
+                elif method=='nextpay':
+                    assert merchant==[['merchant',method,price,pid,'IRT','https://fixture.invalid/pay/back.php?nextpay&hash_id='+h]],r
+                else:
+                    assert merchant==[['merchant',method,round(price/1000,2),'usd',h,'https://fixture.invalid/pay/back.php?nowpayment&hash_id='+h]],r
+            else:
+                r=run('manual_checkout',callback=expected,message_id=mid(pid))
+            assert counts()==(old[0]+1,old[1]+1,old[2]) and balance_now()==money,(method,tag,r)
+            facts=sql(f"SELECT a.provider,a.order_hash,a.local_amount_toman,COALESCE(a.settlement_currency,''),a.stage,a.service_operation_id,COALESCE(a.provider_reference,''),a.quote_currency,a.quote_amount FROM payment_attempts a WHERE a.pay_row_id={pid}").split('\t')
+            assert facts[:5]==[method,h,str(price),network or '','pending'],(method,tag,facts,r)
+            op=int(facts[5]);assert op>0
+            if method in hosted_queries:
+                assert facts[6]=='fixture-browser-'+str(pid),facts
+                assert sql(f"SELECT payid FROM pays WHERE id={pid}")==facts[6]
+                assert facts[7]==('usd' if method=='nowpayments' else 'toman')
+                assert float(facts[8])==(round(price/1000,2) if method=='nowpayments' else price)
+            elif network:
+                intent=json.loads(sql(f"SELECT checkout_url FROM payment_attempts WHERE pay_row_id={pid}"))
+                field='manualTrxWallet' if method=='manual_trx' else 'manualUsdtWallet'+network
+                assert intent['method']==method and intent['network']==network and intent['wallet']==keydoc[field],intent
+                assert facts[7]==('TRX' if method=='manual_trx' else 'USDT')
+                assert float(facts[8])==price/1000
+            elif method=='gift_card':
+                assert facts[7]=='toman' and float(facts[8])==price
+            else:
+                assert facts[7]=='toman' and price+100<=float(facts[8])<=price+999
+            assert sql(f"SELECT stage,debit_entry_id IS NULL,reserved_count FROM service_operations WHERE id={op}")=='awaiting_funds\t1\t0'
+        assert quote(pid)==original
+        assert sql(f"SELECT o.command_kind,CAST(o.command_ref AS CHAR),o.userid,o.price_toman,o.kind FROM service_operations o JOIN pays p ON p.checkout_operation_id=o.id WHERE p.id={pid} AND o.id={op}")==f'checkout\t{pid}\t2001\t{price}\tBUY'
+    # Every configured presentation coordinate (including all three USDT
+    # networks) must preserve the exact action after a valid own Contact.
+    # Explicit subsequent entry is the first point that may admit money/
+    # service. Both protected modes use the real locked admission owners.
+    for mode,number,normalized in [('mobile','+12025550123','+12025550123'),('iran_mobile','+989123456789','+989123456789')]:
+        settings({m:policy(mode) for m in all_methods})
+        for method,tag,network in coordinates:
+            reset_identity()
+            pid,h,r=draft()
+            if network:
+                r=run('manual_checkout',callback='mcm_'+h,message_id=mid(pid))
+            assert 'pv_'+tag+'_'+h in callbacks(r),(mode,method,tag,r)
+            original=quote(pid);old=counts();money=balance_now()
+            open_step(pid,h,tag)
+            assert counts()==old and balance_now()==money and quote(pid)==original
+            r=contact(number)
+            assert r['user']['step']=='none' and identity().startswith(normalized+'|telegram_contact|'),r
+            action=selected_action(r,method,tag,h)
+            still_unadmitted(pid)
+            assert quote(pid)==original and counts()==old and balance_now()==money,(mode,method,tag,r)
+            admit_positive(pid,h,method,tag,network,action)
+        pid,h,r=draft();ordinary(all_buttons(pid,h,r),h)
     cases.append('phone_all_eight_methods_three_modes_real_admission_and_provenance')
-    # Condition and numeric exemptions are independent, per method; a
-    # phone exemption cannot grant access or enable a disabled method.
-    sql("UPDATE users SET phone=NULL,phone_verification_source=NULL,phone_verified_at=NULL WHERE userid=2001")
+    # Condition and numeric exemptions are independent, per method, and
+    # are decided against CURRENT history/scope at first admission. These
+    # explicit historic/order rows are synthetic facts in the fixture DB.
+    reset_identity()
+    sql("INSERT INTO pays(hash_id,user_id,type,plan_id,server_id,price,request_date,state) VALUES ('phone-history-known',2001,'BUY_SUB',7,2,100,UNIX_TIMESTAMP()-60,'paid')")
+    sql("INSERT INTO orders_list(userid,token,transid,fileid,server_id,remark,expire_date,link,amount,status,date) VALUES(2001,'fixture','fixture',7,2,'phone-history-order',UNIX_TIMESTAMP()+86400,'',100,1,'fixture')")
+    history=dict(kind='history',metric='buy',operator='at_least',count=1,days=30)
+    scope=dict(kind='subscription',status='valid',scope={'servers':[2],'plans':[7],'categories':[1]})
+    nested=dict(kind='all',conditions=[history,scope,{'kind':'any','conditions':[{'kind':'users','ids':[2002]},{'kind':'users','ids':[2001]}]}])
     policies={m:policy() for m in all_methods}
-    policies['bank_transfer']=policy(condition={'kind':'all','conditions':[{'kind':'users','ids':[2001]},{'kind':'any','conditions':[{'kind':'users','ids':[2002]},{'kind':'users','ids':[2001]}]}]})
+    policies['bank_transfer']=policy(condition=nested)
     policies['gift_card']=policy(ids=[2001],condition={'kind':'users','ids':[2002]})
     policies['wallet']=policy(condition={'kind':'users','ids':[2002]})
+    def deny(pid,h,method,error):
+        old=counts();money=balance_now()
+        if method=='wallet':
+            r=run('wallet',hash=h,expect_denied=True)
+        elif method in hosted_queries:
+            r=run('phone_hosted_denied',pay=pid,hash=h,method=method)
+        else:
+            r=run('discount_issue_fixture',pay=pid,hash=h,method=method)
+        assert r['events'][0]==['denied',error],r
+        still_unadmitted(pid)
+        assert counts()==old and balance_now()==money
     settings(policies,gatewayAudience={'gift_card':'off'},gatewayRuleExemptUsers={'wallet':[2001]})
     pid,h,r=draft()
     assert 'pm_b_'+h in callbacks(r) and 'pv_W_'+h in callbacks(r) and not any(c.endswith(h) and c.startswith(('pm_g_','pv_G_')) for c in callbacks(r)),r
+    deny(pid,h,'gift_card','checkout_method_unavailable')
+    deny(pid,h,'wallet','checkout_phone_required')
     settings(policies)
     pid,h,r=draft()
     assert 'pm_b_'+h in callbacks(r) and 'pm_g_'+h in callbacks(r) and 'pv_W_'+h in callbacks(r) and 'pv_Z_'+h in callbacks(r),r
+    deny(pid,h,'zarinpal','checkout_phone_required')
+    admit_positive(pid,h,'bank_transfer','B',None)
+    pid,h,r=draft();admit_positive(pid,h,'gift_card','G',None)
+    # The selector had admitted the condition, but a current scope change
+    # at actual first admission must require verification again.
+    pid,h,r=draft()
+    assert 'pm_b_'+h in callbacks(r),r
+    sql("UPDATE orders_list SET status=0 WHERE remark='phone-history-order'")
+    deny(pid,h,'bank_transfer','checkout_phone_required')
+    sql("UPDATE orders_list SET status=1 WHERE remark='phone-history-order'")
+    # A completed historical fact with unknown date makes a windowed
+    # condition unknown, not true or false-by-guess. It cannot grant a
+    # phone exemption; the independent explicit ID exemption still works.
+    sql("INSERT INTO pays(hash_id,user_id,type,plan_id,server_id,price,request_date,state) VALUES ('phone-history-unknown',2001,'BUY_SUB',7,2,100,0,'paid')")
+    settings(dict(policies,gift_card=policy(ids=[2001],condition=nested)))
+    pid,h,r=draft()
+    assert 'pv_B_'+h in callbacks(r) and 'pm_g_'+h in callbacks(r),r
+    deny(pid,h,'bank_transfer','checkout_phone_required')
+    admit_positive(pid,h,'gift_card','G',None)
     settings(policies,giftCardState='off')
     pid,h,r=draft()
     assert not any(c.endswith(h) and c.startswith(('pm_g_','pv_G_')) for c in callbacks(r)),r
-    assert admission()==before
+    deny(pid,h,'gift_card','checkout_method_unavailable')
     cases.append('phone_condition_numeric_exemptions_independent_and_eligibility_first')
     # The shared selector must also preserve distinct service quotes, not
     # merely the standard-buy and wallet-top-up drafts.

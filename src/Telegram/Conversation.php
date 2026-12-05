@@ -356,11 +356,14 @@ function phoneAdminPrompt(array $row): ?int {
     return is_int($prompt) && $prompt>0?$prompt:null;
 }
 
-/** Only the awaiting-text ID revision owns the temporary cancel keyboard.
- * A completed ID preview and the shared condition editor are inline. */
-function phoneAdminAwaitingIds(array $row): bool {
-    if (($row['step']??null)!=='phoneRuleEdit') return false;
+/** Reply-keyboard ownership is independent of the ready/inline revision.
+ * A sent or possibly sent cancel keyboard remains owned until exact
+ * removal acknowledgement. Older active drafts retain their prior cleanup
+ * behavior; new drafts record this ownership explicitly. */
+function phoneAdminOwnsIdKeyboard(array $row): bool {
+    if (($row['step']??'')!=='phoneRuleEdit') return false;
     $editor=json_decode((string)($row['temp']??''),true);
+    if (isset($editor['reply_keyboard_owned'])) return $editor['reply_keyboard_owned']===true;
     return ($editor['kind']??null)==='ids' && !($editor['ready']??false);
 }
 
@@ -373,7 +376,7 @@ function abandonedEditorPresentation(array $row,int $actor): string {
     if ($step==='phoneRuleEdit') {
         $prompt=phoneAdminPrompt($row);
         if ($prompt!==null) retireTransientControls($actor,$prompt);
-        return phoneAdminAwaitingIds($row)?'reply':'inline';
+        return phoneAdminOwnsIdKeyboard($row)?'reply':'inline';
     }
     if (str_starts_with($step,'achbotWalletGift:') || str_starts_with($step,'achbotWalletGiftOpening:')) return 'inline';
     $broadcastPrompt=broadcastEditorPrompt($row);
@@ -397,8 +400,14 @@ function abandonedEditorPresentation(array $row,int $actor): string {
  * ReplyKeyboardRemove on a send. The next inline menu remains independent.
  * Never send this for validation failures or unrelated asynchronous notices. */
 function removeReplyKeyboard(string $text,?int $actor=null): void {
-    try {\sendMessage($text,json_encode(['remove_keyboard'=>true],JSON_THROW_ON_ERROR),'HTML',$actor);}
+    try {sendReplyKeyboardRemoval($text,$actor);}
     catch (\Throwable $e) {error_log('achbot_reply_keyboard_cleanup_deferred class='.get_class($e));}
+}
+
+/** An ownership-sensitive editor may inspect exact destination ACK before
+ * discharging its obligation. Ordinary callers retain the void contract. */
+function sendReplyKeyboardRemoval(string $text,?int $actor=null) {
+    return \sendMessage($text,json_encode(['remove_keyboard'=>true],JSON_THROW_ON_ERROR),'HTML',$actor);
 }
 
 /** A caller with a real typed input or private button may transition a

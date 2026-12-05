@@ -161,23 +161,35 @@ function achbotPhoneAdminEmit(array $view,int $actor,?int $message): ?int {
     return \AchBot\Telegram\Conversation\acknowledgedMessage(sendMessage($view[0],$view[1],'HTML',$actor),$actor);
 }
 
-/** Bind the acknowledged disposable card to the current committed revision.
- * The existing actor presentation lease spans the state transition and I/O;
- * CAS still protects against an independently consumed or changed editor. */
-function achbotPhoneAdminEmitDraft(mysqli $db,int $actor,int $rowId,array $e,?int $message,?int $previous): ?int {
+/** Reuse exact temp CAS under the actor projection lease for disposable
+ * presentation facts. Never overwrite a concurrently consumed revision. */
+function achbotPhoneAdminPresentationCAS(mysqli $db,int $actor,int $rowId,array $row,array $next): bool {
+    if (!\AchBot\Telegram\Conversation\ownsBroadcastProjection($db,$actor)) return false;
+    $temp=json_encode($next,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+    $q=achbotProviderStatement($db,'UPDATE users SET temp=? WHERE id=? AND userid=? AND BINARY step=BINARY ? AND BINARY temp=BINARY ?',
+        'siiss',[$temp,$rowId,$actor,$row['step'],$row['temp']]);
+    $ok=$q->affected_rows===1;$q->close();
+    return $ok;
+}
+function achbotPhoneAdminPresentationRow(mysqli $db,int $actor,int $rowId,array $e): ?array {
     if (!\AchBot\Telegram\Conversation\ownsBroadcastProjection($db,$actor))
         throw new LogicException('phone_projection_lease_missing');
     $row=achbotProviderRow($db,'SELECT step,temp FROM users WHERE id=? AND userid=?','ii',[$rowId,$actor]);
     $current=$row?achbotPhoneAdminEditor($row):null;
     if (!$current || !hash_equals($e['token'],$current['token'])) return null;
+    return [$row,$current];
+}
+
+/** Retain the last established disposable target independently of the
+ * current token. Only an exact ACK plus CAS establishes the new rendering. */
+function achbotPhoneAdminEmitDraft(mysqli $db,int $actor,int $rowId,array $e,?int $message,?int $previous): ?int {
+    $snapshot=achbotPhoneAdminPresentationRow($db,$actor,$rowId,$e);
+    if (!$snapshot) return null;
+    [$row,$current]=$snapshot;
     $bind=static function(int $id) use($db,$actor,$rowId,$row,$current):bool {
-        if (!\AchBot\Telegram\Conversation\ownsBroadcastProjection($db,$actor)) return false;
         $current['prompt']=$id;
-        $temp=json_encode($current,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
-        $q=achbotProviderStatement($db,'UPDATE users SET temp=? WHERE id=? AND userid=? AND BINARY step=BINARY ? AND BINARY temp=BINARY ?',
-            'siiss',[$temp,$rowId,$actor,$row['step'],$row['temp']]);
-        $ok=$q->affected_rows===1;$q->close();
-        return $ok;
+        $current['prompt_token']=$current['token'];
+        return achbotPhoneAdminPresentationCAS($db,$actor,$rowId,$row,$current);
     };
     [$body,$keys]=achbotPhoneAdminDraftView($db,$e);
     if ($message!==null)
@@ -191,6 +203,29 @@ function achbotPhoneAdminEmitDraft(mysqli $db,int $actor,int $rowId,array $e,?in
     return $id;
 }
 
+/** Mark ownership before I/O so a lost reply cannot erase cleanup. A
+ * confirmed rejection of a NEW keyboard discharges that obligation; an
+ * existing owned keyboard still needs removal. */
+function achbotPhoneAdminOpenIdKeyboard(mysqli $db,int $actor,int $rowId,array $e): void {
+    $snapshot=achbotPhoneAdminPresentationRow($db,$actor,$rowId,$e);
+    if (!$snapshot) return;
+    [$row,$current]=$snapshot;
+    $alreadyOwned=$current['reply_keyboard_owned']??false;
+    if (!$alreadyOwned) {
+        $current['reply_keyboard_owned']=true;
+        if (!achbotPhoneAdminPresentationCAS($db,$actor,$rowId,$row,$current)) return;
+        $row['temp']=json_encode($current,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+    }
+    global $cancelKey;
+    try {$res=sendMessage(achbotMessage('phone_admin.ids_prompt'),$cancelKey,'HTML',$actor);}
+    catch (Throwable $ignored) {$res=null;}
+    $outcome=\AchBot\Telegram\Response\messageDeliveryOutcome($res,(string)$actor);
+    if (!$alreadyOwned && $outcome['result']==='rejected') {
+        $current['reply_keyboard_owned']=false;
+        achbotPhoneAdminPresentationCAS($db,$actor,$rowId,$row,$current);
+    }
+}
+
 /** Navigate away only after the current draft was actually consumed. */
 function achbotPhoneAdminRetirePrevious(array $row,int $actor,?int $target): void {
     $prompt=\AchBot\Telegram\Conversation\phoneAdminPrompt($row);
@@ -198,11 +233,23 @@ function achbotPhoneAdminRetirePrevious(array $row,int $actor,?int $target): voi
         \AchBot\Telegram\Conversation\retireTransientControls($actor,$prompt);
 }
 
-/** The ID draft has an inline card and an independent temporary reply
- * keyboard. Closing/revising it must not affect any other keyboard owner. */
-function achbotPhoneAdminRemoveIdKeyboard(array $row,int $actor,string $feedback): void {
-    if (\AchBot\Telegram\Conversation\phoneAdminAwaitingIds($row))
-        \AchBot\Telegram\Conversation\removeReplyKeyboard($feedback,$actor);
+/** Only remove an owned keyboard. A failed/unknown removal leaves the
+ * current disposable revision responsible for later authorized cleanup. */
+function achbotPhoneAdminRemoveIdKeyboard(array $row,int $actor,string $feedback): bool {
+    if (!\AchBot\Telegram\Conversation\phoneAdminOwnsIdKeyboard($row)) return true;
+    try {$res=\AchBot\Telegram\Conversation\sendReplyKeyboardRemoval($feedback,$actor);}
+    catch (Throwable $ignored) {$res=null;}
+    return \AchBot\Telegram\Conversation\acknowledgedMessage($res,$actor)!==null;
+}
+function achbotPhoneAdminClearDraftKeyboard(mysqli $db,int $actor,int $rowId,array $e,string $feedback): void {
+    $snapshot=achbotPhoneAdminPresentationRow($db,$actor,$rowId,$e);
+    if (!$snapshot) return;
+    [$row,$current]=$snapshot;
+    if (!\AchBot\Telegram\Conversation\phoneAdminOwnsIdKeyboard($row)) return;
+    if (achbotPhoneAdminRemoveIdKeyboard($row,$actor,$feedback)) {
+        $current['reply_keyboard_owned']=false;
+        achbotPhoneAdminPresentationCAS($db,$actor,$rowId,$row,$current);
+    }
 }
 
 /** Owner-bound editor; guided and advanced input reuse the typed promotion
@@ -248,6 +295,7 @@ function achbotPhoneAdminRoute(mysqli $db,int $actor,int $primary,array $row,$up
         } elseif ($cb && preg_match('/\Agr\|ps\|([a-f0-9]{16})\z/D',$data,$m)) {
             if (!$e || !hash_equals($e['token'],$m[1]) || !achbotAdminGatewayChange($update,$actor,$actor,$message,$primary,'phone',$data))
                 throw new DomainException('phone_policy_changed');
+            achbotPhoneAdminRemoveIdKeyboard($row,$actor,$cancelled);
             achbotPhoneAdminRetirePrevious($row,$actor,$message);
             $state=achbotGatewayAdminCurrent();
             achbotPhoneAdminEmit(achbotPhoneAdminView($db,$e['method'],achbotPhoneAssurancePolicy($state,$e['method'],$now)),$actor,$message);return true;
@@ -298,19 +346,22 @@ function achbotPhoneAdminRoute(mysqli $db,int $actor,int $primary,array $row,$up
             achbotPhoneAdminRetirePrevious($row,$actor,$message);
             return false;
         } else return true;
-        // Each rendered revision has its own token, so late clicks cannot
-        // silently edit a different tree node or commit a newer draft.
-        $e['token']=bin2hex(random_bytes(8));unset($e['prompt']);
+        // Every committed revision has its own token; an uncertain edit
+        // does not erase the prior acknowledged disposable-card identity.
+        if ($previous!==null) {
+            $e['prompt']=$previous;
+            $prior=achbotPhoneAdminEditor($row);
+            $e['prompt_token']=$prior['prompt_token']??$prior['token']??null;
+        }
+        $e['reply_keyboard_owned']=\AchBot\Telegram\Conversation\phoneAdminOwnsIdKeyboard($row);
+        $e['token']=bin2hex(random_bytes(8));
         if (achbotPhoneAdminTransition($db,$actor,$primary,$row,$update,$e)) {
             if (!$openingIds && ($e['kind']!=='ids' || ($e['ready']??false)))
-                achbotPhoneAdminRemoveIdKeyboard($row,$actor,$e['kind']==='ids'?achbotMessage('phone_admin.ids_unsaved'):$cancelled);
+                achbotPhoneAdminClearDraftKeyboard($db,$actor,(int)$row['id'],$e,
+                    $e['kind']==='ids'?achbotMessage('phone_admin.ids_unsaved'):$cancelled);
             $shown=achbotPhoneAdminEmitDraft($db,$actor,(int)$row['id'],$e,$message,$previous);
-            if ($openingIds && $shown!==null) {
-                // Telegram cannot combine inline actions with a ReplyKeyboard.
-                // Use the existing cancel keyboard in a short separate prompt.
-                global $cancelKey;
-                sendMessage(achbotMessage('phone_admin.ids_prompt'),$cancelKey,'HTML',$actor);
-            }
+            if ($openingIds && $shown!==null)
+                achbotPhoneAdminOpenIdKeyboard($db,$actor,(int)$row['id'],$e);
         }
         return true;
     } catch (Throwable $error) {
