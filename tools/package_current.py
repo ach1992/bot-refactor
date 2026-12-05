@@ -23,6 +23,7 @@ ROOT_FILES = frozenset({
     "baseInfo.example.php", "bot.php", "config.php", "health.php", "index.php"
 })
 RUNTIME_DIRS = ("src/", "pay/", "phpqrcode/", "settings/", "messages/")
+# Canonical source inputs; the install ZIP carries just one legal file.
 NOTICE_FILES = frozenset({
     "LICENSE", "THIRD-PARTY-NOTICES.md", "LICENSES/WizWiz-MIT.txt",
     "LICENSES/LGPL-3.0.txt", "LICENSES/GPL-3.0.txt",
@@ -92,8 +93,31 @@ def members() -> list[str]:
 
 
 def package_members() -> list[str]:
-    """Complete archive inventory, including non-executable license notices."""
-    return list(member_blobs(include_notices=True))
+    """Executable members and the single consolidated LICENSE."""
+    return [name for name in member_blobs(include_notices=True)
+            if name == "LICENSE" or name not in NOTICE_FILES]
+
+
+def committed_bytes(name: str, blob: str) -> bytes:
+    data = (ROOT / name).read_bytes()
+    obj = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+    if obj != blob:
+        raise RuntimeError("Uncommitted runtime or notice bytes: " + name)
+    return data
+
+
+def license_bundle(blobs: dict[str, str]) -> tuple[bytes, dict[str, str]]:
+    """Preserve each original license verbatim; source LICENSE stays unchanged."""
+    inputs = {name: blobs[name] for name in sorted(NOTICE_FILES)}
+    data = committed_bytes("LICENSE", inputs["LICENSE"])
+    data += (b"\n\n=== AChBot: separate third-party notices and license documents ===\n"
+             b"Paths below refer to the corresponding source archive. "
+             b"Each original document is reproduced verbatim.\n")
+    for name, blob in inputs.items():
+        if name != "LICENSE":
+            data += b"\n\n=== " + name.encode("ascii") + b" ===\n"
+            data += committed_bytes(name, blob)
+    return data, inputs
 
 
 def build() -> tuple[bytes, dict]:
@@ -102,13 +126,17 @@ def build() -> tuple[bytes, dict]:
     binary = io.BytesIO()
     with zipfile.ZipFile(binary, "w", compression=zipfile.ZIP_DEFLATED,
                          compresslevel=9) as archive:
-        for name, actual in member_blobs(include_notices=True).items():
-            data = (ROOT / name).read_bytes()
-            obj = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
-            if obj != actual:
-                raise RuntimeError("Uncommitted runtime bytes: " + name)
-            files[name] = {"size": len(data), "sha256": sha256(data),
-                           "git_blob_sha1": obj}
+        blobs = member_blobs(include_notices=True)
+        for name, actual in blobs.items():
+            if name == "LICENSE":
+                data, inputs = license_bundle(blobs)
+                provenance = {"source_git_blobs": inputs}
+            elif name in NOTICE_FILES:
+                continue
+            else:
+                data = committed_bytes(name, actual)
+                provenance = {"git_blob_sha1": actual}
+            files[name] = {"size": len(data), "sha256": sha256(data), **provenance}
             info = zipfile.ZipInfo(name, stamp)
             info.create_system = 3
             info.external_attr = 0o100644 << 16

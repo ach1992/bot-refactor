@@ -39,12 +39,27 @@ class ImpactTests(unittest.TestCase):
         notices = set(package_current.NOTICE_FILES)
         self.assertTrue(runtime.isdisjoint(notices))
         self.assertTrue(all(path.endswith(".php") for path in runtime))
-        self.assertEqual(set(package_current.package_members()), runtime | notices)
+        expected = runtime | {"LICENSE"}
+        self.assertEqual(set(package_current.package_members()), expected)
         zipped, metadata = package_current.build()
-        self.assertEqual(set(metadata["files"]), runtime | notices)
+        self.assertEqual(set(metadata["files"]), expected)
         with zipfile.ZipFile(io.BytesIO(zipped)) as archive:
-            self.assertEqual(set(archive.namelist()), runtime | notices)
+            self.assertEqual(set(archive.namelist()), expected)
+            self.assertFalse(any(path.startswith("LICENSES/") or
+                                 path == "THIRD-PARTY-NOTICES.md"
+                                 for path in archive.namelist()))
+            bundled = archive.read("LICENSE")
+            self.assertTrue(bundled.startswith((ROOT / "LICENSE").read_bytes()))
+            proof = metadata["files"]["LICENSE"]
+            self.assertNotIn("git_blob_sha1", proof)
+            self.assertEqual(proof["sha256"], package_current.sha256(bundled))
+            self.assertEqual(proof["size"], len(bundled))
+            self.assertEqual(proof["source_git_blobs"], {
+                path: package_current.git("rev-parse", "HEAD:" + path).decode().strip()
+                for path in notices})
             for path in notices:
+                self.assertIn((ROOT / path).read_bytes(), bundled)
+            for path in runtime:
                 self.assertEqual(archive.read(path), (ROOT / path).read_bytes())
         for path in notices:
             plan = self.plan(("M", path))

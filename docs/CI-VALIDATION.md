@@ -363,9 +363,13 @@ python3 tools/package_current.py verify \
 ```
 
 The ZIP and manifest must match that commit/tree, every tracked executable
-runtime member and the distribution license notices. The PHP-only inventory
-remains separate from the complete ZIP inventory; license-notice-only edits
-require an exact package but no functional test or PHP/MariaDB setup.
+runtime member and the consolidated root `LICENSE`. The repository's
+`LICENSE`, `LICENSES/` and `THIRD-PARTY-NOTICES.md` remain canonical source
+inputs; the runtime ZIP includes only the combined `LICENSE`, containing
+their verbatim documents with separate headings. Its manifest records
+the source blob identities and the assembled file's digest, while
+executable files retain exact Git-blob identity. License-notice-only
+edits require an exact package but no functional test or PHP/MariaDB setup.
 The preferred PHP QR Code source and merge tool are included in the matching
 repository source, not the served runtime. The planner regression proof
 rebuilds that library and checks byte-for-byte identity. When publishing

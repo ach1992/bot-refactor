@@ -13,8 +13,9 @@ rights are uncertain.
 - PHP QR Code 1.9.9, build 20130526: LGPL-3.0-or-later. Original authors'
   notices remain in the library, including its libqrencode and libfec
   ancestry. The [LGPLv3](LICENSES/LGPL-3.0.txt) and
-  [GPLv3](LICENSES/GPL-3.0.txt) texts accompany the runtime. The
-  corresponding editable source and original merge tool are in
+  [GPLv3](LICENSES/GPL-3.0.txt) texts accompany the runtime in its single
+  consolidated `LICENSE` file. The links here refer to the matching source.
+  The corresponding editable source and original merge tool are in
   third_party/phpqrcode/ in the matching source revision. On 2026-11-24
   three obsolete GD image-destruction calls were replaced with reference
   release, with the corresponding resource comment updated. The library
