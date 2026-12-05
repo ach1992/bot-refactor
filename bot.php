@@ -349,14 +349,14 @@ if (($isStart??false) || (!isset($update->callback_query) && ($text==='/start' |
             $report=strtr(\achbotCurrentMessage('new_member_joined'),[
                 'FULLNAME'=>"<a href='tg://user?id=$from_id'>$first_name</a>",
                 'USERNAME'=>$username,'USERID'=>(string)$from_id]);
-            $combined=\achbotCurrentMessage('user_welcome_message')."\n\n".$home;
+            $welcome=\achbotCurrentMessage('user_welcome_message');
             $isFirstStart=achbotUserWelcomeClaim($connection,$menuActor,(int)$menuRow['id'],
-                $combined,getMainKeys(),$report,$reportKeys)==='claimed';
+                $welcome,getMainKeys(),$report,$reportKeys)==='claimed';
             if ($isFirstStart)
                 achbotOperationalReportDispatch($connection,'welcome:'.(int)$menuRow['id'],8.0);
         }
         // A failed or concurrent claim does not prevent ordinary navigation.
-        // The winning claim owns the single combined welcome/menu packet.
+        // The winning claim owns the single welcome packet with the ordinary menu keyboard.
         if (!$isFirstStart && $customerShortcut===null)
             sendMessage($home,getMainKeys(),'HTML');
     }

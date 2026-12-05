@@ -57,6 +57,7 @@ if(!empty($spec['missing_optional_flags'])) {
 $mainValues=['join_channel_message'=>'JOIN_PROMPT','not_joine_yet'=>'NOT_JOINED',
   'bot_is_updating'=>'UPDATING','start_message'=>'HOME','reached_main_menu'=>'RETURN_HOME',
   'new_member_joined'=>'NEW FULLNAME USERNAME USERID','user_welcome_message'=>'WELCOME'];
+if (isset($spec['welcome'])) $mainValues['user_welcome_message']=(string)$spec['welcome'];
 $buttonValues=['join_channel'=>'Join channel','have_joined'=>'Joined','sharj'=>'Wallet',
   'buy_subscriptions'=>'Buy','my_info'=>'Info','my_subscriptions'=>'Subscriptions',
   'invite_friends'=>'Invite','application_links'=>'Apps','send_message_to_user'=>'Reply',
@@ -305,24 +306,38 @@ def main() -> None:
             'retired_profile_set_has_no_user_write')
         r=run(actor=2401)
         yes(len(r['rows'])==1 and
-            [e['text'] for e in r['events'] if e['kind']=='send']==['WELCOME\n\nHOME'],
+            [e['text'] for e in r['events'] if e['kind']=='send']==['WELCOME'],
             "plain_first_start_registers_and_displays_menu")
-        home=next(e for e in r['events'] if e['kind']=='send' and e['text']=='WELCOME\n\nHOME')
+        home=next(e for e in r['events'] if e['kind']=='send' and e['text']=='WELCOME')
         buttons=[b for row in json.loads(home['markup'])['inline_keyboard'] for b in row]
         yes(sum(b.get('url')=='https://t.me/fixture_support' for b in buttons)==1,
             "home_single_support_destination_no_duplicate_button")
         yes(any(b.get('callback_data')=='buySubscription' for b in buttons),
             "open_sales_home_and_welcome_offer_purchase")
+        configured='Configured <b>hello</b>'
+        r=run(actor=2470,welcome=configured)
+        yes([e['text'] for e in r['events'] if e['kind']=='send']==[configured],
+            'configured_first_start_preserves_welcome_without_start_copy')
+        r=run(actor=2470,welcome='Changed welcome')
+        yes([e['text'] for e in r['events'] if e['kind']=='send']==['HOME'],
+            'configured_welcome_change_does_not_repeat_original')
+        long_welcome='A'*4100
+        r=run(actor=2471,welcome=long_welcome)
+        parts=[e for e in r['events'] if e['kind']=='send']
+        yes(''.join(e['text'] for e in parts)==long_welcome and
+            len(parts)>1 and all(not e['markup'] for e in parts[:-1]) and
+            bool(json.loads(parts[-1]['markup'])['inline_keyboard']),
+            'long_first_start_preserves_all_text_and_final_menu_keyboard')
         r=run(actor=2498,sales_off=True)
-        yes(len(r['rows'])==1 and [e['text'] for e in r['events'] if e['kind']=='send']==['WELCOME\n\nHOME'],
+        yes(len(r['rows'])==1 and [e['text'] for e in r['events'] if e['kind']=='send']==['WELCOME'],
             "closed_sales_onboarding_still_registers_and_welcomes")
         menus={e['text']:{b.get('callback_data') for row in json.loads(e['markup'])['inline_keyboard'] for b in row}
                for e in r['events'] if e['kind']=='send'}
         yes(all('buySubscription' not in callbacks for callbacks in menus.values()) and
-            'increaseMyWallet' in menus['WELCOME\n\nHOME'],
+            'increaseMyWallet' in menus['WELCOME'],
             "closed_sales_home_and_welcome_hide_purchase_keep_navigation")
         r=run(actor=2423,missing_optional_flags=True)
-        yes(len(r['rows'])==1 and any(e['text'] in ('HOME','WELCOME\n\nHOME') for e in r['events'] if e['kind']=='send'),
+        yes(len(r['rows'])==1 and any(e['text'] in ('HOME','WELCOME') for e in r['events'] if e['kind']=='send'),
             "unset_optional_feature_flags_do_not_break_new_user_menu")
         r=run(actor=2401)
         yes(len(r['rows'])==1 and r['registered'] is False and
@@ -336,7 +351,7 @@ def main() -> None:
             'unrelated_callback_does_not_activate_onboarding')
         r=run(actor=2497,fail_notice='admin')
         yes(r['rows'][0]['first_start']=='sent' and
-            [e['text'] for e in r['events'] if e['kind']=='send']==['WELCOME\n\nHOME'],
+            [e['text'] for e in r['events'] if e['kind']=='send']==['WELCOME'],
             'welcome_and_admin_notice_independent')
         native.sql(w,env,"UPDATE payment_followup_intents SET next_attempt_at=NOW(6) WHERE state='pending' AND operational_ref=CONCAT('welcome:',(SELECT id FROM users WHERE userid=2497))",DB)
         r=run(actor=2497,mode='dispatch')
@@ -355,7 +370,7 @@ def main() -> None:
         yes(r['rows']==[] and any(e['text']=='JOIN_PROMPT' for e in r['events'] if e['kind']=='send'),
             "unverified_getChatMember_does_not_bypass_join")
         r=run(actor=2404,forced=True,membership='member')
-        yes(len(r['rows'])==1 and any(e['text'] in ('HOME','WELCOME\n\nHOME') for e in r['events'] if e['kind']=='send') and
+        yes(len(r['rows'])==1 and any(e['text'] in ('HOME','WELCOME') for e in r['events'] if e['kind']=='send') and
             all(e['text']!='JOIN_PROMPT' for e in r['events'] if e['kind']=='send'),
             "already_member_goes_direct_to_menu")
         r=run(actor=2405,forced=True,membership='left',callback='haveJoined/start')
@@ -364,10 +379,10 @@ def main() -> None:
         r=run(actor=2405,forced=True,membership='member',callback='haveJoined/start')
         yes(len(r['rows'])==1 and
             [e['kind'] for e in r['events']]==['delete','send','admin','channel'] and
-            any(e['text'] in ('HOME','WELCOME\n\nHOME') for e in r['events'] if e['kind']=='send'),
+            any(e['text'] in ('HOME','WELCOME') for e in r['events'] if e['kind']=='send'),
             "joined_button_registers_then_shows_menu")
         r=run(actor=2406,forced=True,membership='restricted',is_member=True)
-        yes(len(r['rows'])==1 and any(e['text'] in ('HOME','WELCOME\n\nHOME') for e in r['events'] if e['kind']=='send'),
+        yes(len(r['rows'])==1 and any(e['text'] in ('HOME','WELCOME') for e in r['events'] if e['kind']=='send'),
             "restricted_actual_member_accepted")
         r=run(actor=2407,forced=True,membership='restricted',is_member=False)
         yes(r['rows']==[] and any(e['text']=='JOIN_PROMPT' for e in r['events'] if e['kind']=='send'),
@@ -379,7 +394,7 @@ def main() -> None:
               callback='haveJoined/start 1001',reward=150)
         yes(len(r['rows'])==1 and int(r['inviter_wallet'])==50150 and
             int(r['rows'][0]['refered_by'])==1001 and
-            any(e['text'] in ('HOME','WELCOME\n\nHOME') for e in r['events'] if e['kind']=='send'),
+            any(e['text'] in ('HOME','WELCOME') for e in r['events'] if e['kind']=='send'),
             "joined_referral_awarded_once_after_registration")
         r=run(actor=2408,forced=True,membership='member',
               callback='haveJoined/start 1001',reward=150)
@@ -414,7 +429,7 @@ def main() -> None:
                        "(2414,'prior','prior','0',0,'1700000000')",DB)
         native.sql(w,env,"DELETE FROM users WHERE userid=2414",DB)
         r=run(actor=2414)
-        yes(len(r['rows'])==1 and any(e['text'] in ('HOME','WELCOME\n\nHOME') for e in r['events'] if e['kind']=='send'),
+        yes(len(r['rows'])==1 and any(e['text'] in ('HOME','WELCOME') for e in r['events'] if e['kind']=='send'),
             "controlled_deleted_account_rejoin_recovers_menu")
         with ThreadPoolExecutor(max_workers=2) as pool:
             jobs=[pool.submit(run,actor=2415,text='/start 1001',reward=150) for _ in range(2)]
@@ -452,20 +467,20 @@ def main() -> None:
         greetings.append(run(actor=2421,mode='dispatch'))
         yes(not run(actor=2421,mode='dispatch')['events'],
             "concurrent_welcome_original_packets_not_replayed_2421")
-        yes(sum(e['text']=='WELCOME\n\nHOME' for x in greetings for e in x['events']
+        yes(sum(e['text']=='WELCOME' for x in greetings for e in x['events']
                 if e['kind']=='send')==1 and
             sum(e['kind']=='admin' for x in greetings for e in x['events'])==1 and
             sum(e['text']=='HOME' for x in greetings for e in x['events']
                 if e['kind']=='send')==1,
             "concurrent_first_start_single_welcome_and_admin_notice")
         r=run(actor=2416,forced=False,callback='haveJoined')
-        yes(len(r['rows'])==1 and any(e['text'] in ('HOME','WELCOME\n\nHOME') for e in r['events'] if e['kind']=='send'),
+        yes(len(r['rows'])==1 and any(e['text'] in ('HOME','WELCOME') for e in r['events'] if e['kind']=='send'),
             "old_join_button_after_lock_disabled_shows_menu")
         r=run(actor=2417,forced=True,membership='administrator')
-        yes(len(r['rows'])==1 and any(e['text'] in ('HOME','WELCOME\n\nHOME') for e in r['events'] if e['kind']=='send'),
+        yes(len(r['rows'])==1 and any(e['text'] in ('HOME','WELCOME') for e in r['events'] if e['kind']=='send'),
             "channel_administrator_status_accepted")
         r=run(actor=2418,forced=True,membership='creator')
-        yes(len(r['rows'])==1 and any(e['text'] in ('HOME','WELCOME\n\nHOME') for e in r['events'] if e['kind']=='send'),
+        yes(len(r['rows'])==1 and any(e['text'] in ('HOME','WELCOME') for e in r['events'] if e['kind']=='send'),
             "channel_creator_status_accepted")
         r=run(actor=2419,mode='helper',text='/start',chat_id=1)
         yes(r['rows']==[] and r['registered'] is None,
@@ -485,7 +500,7 @@ def main() -> None:
         yes(len(r['rows'])==1 and r['registered'] is True and
             int(r['rows'][0]['refered_by'])==1001 and
             int(r['inviter_wallet'])==150 and
-            any(e['text'] in ('HOME','WELCOME\n\nHOME') for e in r['events'] if e['kind']=='send'),
+            any(e['text'] in ('HOME','WELCOME') for e in r['events'] if e['kind']=='send'),
             "negative_inviter_balance_credits_debt_and_registers")
         r=run(actor=2440,text='/start 1001',reward=250)
         yes(r['registered'] is False and int(r['inviter_wallet'])==150,
@@ -499,7 +514,7 @@ def main() -> None:
               callback='haveJoined/start 1001',reward=250)
         yes(len(r['rows'])==1 and r['registered'] is True and
             int(r['inviter_wallet'])==150 and
-            any(e['text'] in ('HOME','WELCOME\n\nHOME') for e in r['events'] if e['kind']=='send'),
+            any(e['text'] in ('HOME','WELCOME') for e in r['events'] if e['kind']=='send'),
             "negative_debt_referral_after_join_verification")
         r=run(actor=2441,forced=True,membership='member',
               callback='haveJoined/start 1001',reward=250)
@@ -541,7 +556,7 @@ def main() -> None:
                 "home_callback_preserves_unsent_first_start_"+callback_name)
             r=run(actor=user)
             yes(len(r['rows'])==1 and r['rows'][0]['first_start']=='sent' and
-                [e['text'] for e in r['events'] if e['kind']=='send']==['WELCOME\n\nHOME'] and
+                [e['text'] for e in r['events'] if e['kind']=='send']==['WELCOME'] and
                 sum(e['kind']=='admin' for e in r['events'])==1,
                 "start_after_home_delivers_welcome_and_admin_"+callback_name)
             r=run(actor=user)
@@ -562,7 +577,7 @@ def main() -> None:
         concurrent.append(run(actor=2455,mode='dispatch'))
         yes(not run(actor=2455,mode='dispatch')['events'],
             "concurrent_welcome_original_packets_not_replayed_2455")
-        yes(sum(e['text']=='WELCOME\n\nHOME' for x in concurrent for e in x['events']
+        yes(sum(e['text']=='WELCOME' for x in concurrent for e in x['events']
                 if e['kind']=='send')==1 and
             sum(e['kind']=='admin' for x in concurrent for e in x['events'])==1 and
             sum(e['text']=='HOME' for x in concurrent for e in x['events']

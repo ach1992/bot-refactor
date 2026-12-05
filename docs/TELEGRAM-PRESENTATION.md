@@ -172,9 +172,10 @@ Opening a case from staff evidence creates a separate workbench; navigation
 inside that workbench may edit it. Transient bot-owned navigation must be
 retired only by verified identity;
 a successful send, a successful edit, a definite missing target, and an
-unknown delivery are distinct outcomes. First-start welcome and normal
-menu share one message when within the Telegram text limit; an oversized
-configured welcome is preserved separately, without a duplicate menu.
+unknown delivery are distinct outcomes. First start displays only the configured or default welcome with the ordinary
+menu keyboard. Repeat /start displays the start message; Home displays the
+return-home message. An oversized welcome is preserved across Telegram-sized
+parts, with the menu keyboard on the last part.
 The approved shared refresh/link-change advice retains both auxiliary-link
 and QR instructions unconditionally.
 
@@ -414,9 +415,7 @@ refresh/rotation success and retain both approved advice lines.
 First-start admission and original customer/staff/channel packets commit
 together in the existing followup journal. Ordinary Home is still available
 if staging is unavailable or another request has already claimed onboarding.
-The first-start flag means admission, not Telegram acceptance. Combined
-welcome and menu stay together unless the actual platform text limit
-requires multiple pages. Agency application controls are bound to the
+The first-start flag means admission, not Telegram acceptance. The original welcome is preserved without appending the repeat-start text. Agency application controls are bound to the
 original application generation; decisions revalidate that generation and
 current authority and persist the original result notice in the same
 transaction. The existing report audience and worker are reused. Current
