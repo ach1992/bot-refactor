@@ -90,7 +90,8 @@ function achbotPromotionTargetAllowed(array $rule,array $q,array $plan,array $co
 }
 /** Combined policy for preview and actual admission. The simple coupon
  * setting remains an explicit AND constraint, not silently overridden. */
-function achbotPromotionAudienceDefinition(mysqli $db,array $rule,array $config,int $now,bool $locked=false): ?array {
+function achbotPromotionAudienceDefinition(mysqli $db,array $rule,array $config,int $now,bool $locked=false,bool $inspect=false): ?array {
+    if ($inspect && $locked) throw new LogicException('promotion_inspection_readonly');
     $mode=$rule['audience_type']?:'all';
     $parts=[];
     if ($mode==='user') {
@@ -101,17 +102,32 @@ function achbotPromotionAudienceDefinition(mysqli $db,array $rule,array $config,
     }
     if (isset($config['audience'])) $parts[]=$config['audience'];
     $required=$parts?['kind'=>'all','conditions'=>$parts]:['kind'=>'everyone'];
-    $snapshots=[];
+    $snapshots=[];$references=[];$complete=true;
     if (isset($config['segments'])) {
         $ids=$config['segments'];sort($ids,SORT_NUMERIC);$groups=[];
         foreach ($ids as $id) {
-            $s=achbotSegmentRead($db,$id,$now,$locked);
-            if ($s===null) return null;
+            try {$s=achbotSegmentRead($db,$id,$now,$locked);}
+            catch (DomainException|InvalidArgumentException|JsonException $e) {
+                if (!$inspect) throw $e;
+                $s=null;
+            }
+            if ($s===null) {
+                if (!$inspect) return null;
+                // Metadata alone is not a usable group definition.
+                // Preserve the selected ID and any known literal name.
+                $row=achbotProviderRow($db,'SELECT title FROM customer_segments WHERE id=?','i',[$id]);
+                $references[]=['id'=>$id,'title'=>$row['title']??null,'available'=>false];
+                $complete=false;continue;
+            }
             $snapshots[]=$s;$groups[]=$s['definition'];
+            if ($inspect) $references[]=$s+['available'=>true];
         }
         $parts[]=['kind'=>'any','conditions'=>$groups];
     }
-    return ['definition'=>$parts?['kind'=>'all','conditions'=>$parts]:['kind'=>'everyone'],'segments'=>$snapshots,'required'=>$required];
+    $result=['definition'=>$complete?($parts?['kind'=>'all','conditions'=>$parts]:['kind'=>'everyone']):null,
+        'segments'=>$snapshots,'required'=>$required];
+    if ($inspect) $result['references']=$references;
+    return $result;
 }
 
 /** Evaluate the required AND policy and the named OR group using the

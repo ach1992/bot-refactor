@@ -33,7 +33,7 @@ $GLOBALS['admin']=9001;$GLOBALS['telegramWebhookSecret']='FixtureRetentionBenchm
 $GLOBALS['botState']=['rewardChannel'=>''];
 function check(bool $v,string $reason): void {if (!$v) throw new RuntimeException($reason);}
 function sendMessage(...$args) {throw new RuntimeException('unexpected_cleanup_wire');}
-$categories=array_keys(achbotStorageCategories());
+$categories=array_keys(achbotStorageDefaults()['days']);
 function beginAll(mysqli $db,array $categories): array {
     $requests=[];
     foreach ($categories as $category) {

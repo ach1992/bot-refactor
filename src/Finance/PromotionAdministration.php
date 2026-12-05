@@ -94,14 +94,27 @@ function achbotPromotionAdminValidationRow(array $draft,?array $current=null): a
 /** Validate selected target identities at authoring/activation, before
  * locking the rule (checkout locks plan before rule). The actual quote
  * still evaluates the exact target and current commercial capability. */
-function achbotPromotionAdminTargets(mysqli $db,array $config,bool $locked): void {
+function achbotPromotionAdminTargets(mysqli $db,array $config,bool $locked,bool $inspect=false): array {
+    if ($inspect && $locked) throw new LogicException('promotion_inspection_readonly');
+    $references=[];$complete=true;
     foreach (['servers'=>'server_info','categories'=>'server_categories','plans'=>'server_plans'] as $key=>$table) {
         $ids=$config['scope'][$key]??[];
         sort($ids,SORT_NUMERIC);
-        foreach ($ids as $id)
-            if (!achbotProviderRow($db,"SELECT id FROM $table WHERE id=? AND active=1".($locked?' FOR UPDATE':''),'i',[$id]))
-                throw new DomainException('promotion_target_unavailable');
+        foreach ($ids as $id) {
+            if (!$inspect) {
+                if (!achbotProviderRow($db,"SELECT id FROM $table WHERE id=? AND active=1".($locked?' FOR UPDATE':''),'i',[$id]))
+                    throw new DomainException('promotion_target_unavailable');
+                continue;
+            }
+            // Use the same active=1 predicate; keep inactive metadata and
+            // missing identities visible without changing locked admission.
+            $row=achbotProviderRow($db,"SELECT title,active=1 AS available FROM $table WHERE id=?",'i',[$id]);
+            $available=$row!==null && (int)$row['available']===1;
+            $references[$key][]=['id'=>$id,'title'=>$row['title']??null,'available'=>$available];
+            $complete=$complete && $available;
+        }
     }
+    return ['references'=>$references,'complete'=>$complete];
 }
 /** Same quota domain and journal as the existing coupon owner. Do not
  * overwrite a remaining count that changed while an editor was open. */
@@ -193,14 +206,22 @@ function achbotPromotionAdminStatus(array $r,int $now): string {
 }
 /** Revision-bound operator preview; include referenced group revisions so
  * a changed definition cannot be implicitly enabled from an older screen. */
-function achbotPromotionAdminPreview(mysqli $db,array $r,int $now,bool $locked=false): ?array {
+function achbotPromotionAdminPreview(mysqli $db,array $r,int $now,bool $locked=false,bool $measure=true,bool $inspect=false): ?array {
     $terms=achbotPromotionTerms($r,$now);
     if ($terms===null) return null;
     $config=achbotPromotionRuleConfig($r,$now);
-    $aud=achbotPromotionAudienceDefinition($db,$r,$config,$now,$locked);
+    // Locked callers already validate targets before taking the rule lock.
+    $targets=$locked?['references'=>[],'complete'=>true]:achbotPromotionAdminTargets($db,$config,false,$inspect);
+    $aud=achbotPromotionAudienceDefinition($db,$r,$config,$now,$locked,$inspect);
     if ($aud===null) return null;
-    $token=substr(hash('sha256',json_encode([achbotPromotionRuleRevision($r),$aud['segments']],JSON_THROW_ON_ERROR)),0,24);
-    return ['token'=>$token,'count'=>$locked?null:achbotAudienceCount($db,$aud['definition'],$now),'terms'=>$terms,'config'=>$config];
+    $complete=$aud['definition']!==null;
+    $approvable=$complete && $targets['complete'];
+    $identity=substr(hash('sha256',json_encode([achbotPromotionRuleRevision($r),$aud['segments']],JSON_THROW_ON_ERROR)),0,24);
+    return ['token'=>$approvable?$identity:null,'identity'=>$identity,
+        'count'=>$locked || !$measure || !$complete?null:achbotAudienceCount($db,$aud['definition'],$now),
+        'count_available'=>$complete,'terms'=>$terms,'config'=>$config,
+        'groups'=>$aud['references']??$aud['segments'],'required'=>$aud['required'],
+        'targets'=>$targets['references'],'display_remaining'=>(int)$r['expire_count']];
 }
 function achbotPromotionAdminStateLocked(mysqli $db,int $actor,int $primary,int $id,string $action,string $expected,int $now): void {
     achbotPromotionAdminRequireActor($db,$actor,$primary);

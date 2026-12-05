@@ -88,6 +88,23 @@ pausing is never a modification of an issued invoice or funded service.
 The preview captures the definition and named-segment revisions once for
 its estimated audience and activation token. Activation revalidates those
 revisions; membership may change without changing the definition.
+Approval and saved-rule previews project the full captured typed audience,
+including nested ALL/ANY groups, named segment definitions, all selected
+target IDs and literal names (or the missing-ID label), complete policy
+fields and the same count/sample. Read-only inspection retains selected
+unavailable references and any known names. An incomplete named-group
+definition has no audience estimate; a missing or inactive commercial
+target or unresolved group suppresses approval/Enable under the existing
+validation contract. Historical/absent predicate identities remain valid
+where the compiler already accepts them. Zero/omitted activity windows
+mean all history, with activity counts distinct from granted units and
+subscription expiry expressed in future days. Native Rich blocks page long content
+without truncating it. Navigation retains the captured count and checks
+the reconstructed projection fingerprint and existing action identity;
+a changed definition, label, sample or action requires a new preview.
+The existing activation/apply token remains the business revision gate,
+and an operator need not visit every page. Compact editor buttons still
+use display-only excerpts. No new stored preview copy or usage cap.
 Where an applicable paid commercial catalogue plan is available, it displays a
 one-item non-agent sample; for custom/add-on or absent compatible plan,
 it uses a clearly labelled arithmetic example. A preview is not a promise
@@ -312,8 +329,12 @@ Automation episode/member checkpoints and verified advertising entry and
 original operation associations live independently of removable recipient
 and message rows. Cleanup verifies the tracked ACK count against the
 retained entry evidence and refuses inconsistent dispatches. Neither mode
-deletes that evidence, including for late funding or refunds. No automatic history deletion
-or physical file rebuild is part of the feature.
+deletes that evidence, including for late funding or refunds.
+An independent default-OFF automatic history mode uses the same
+coordinator and predicates, with explicit Deep confirmation, configurable
+age and the existing interval. See [storage hygiene](CURRENT-STORAGE-HYGIENE.md#shared-maintenance-requests-and-policy)
+for terminal-age evidence, request revocation and migration. No physical
+file rebuild is part of ordinary cleanup.
 
 ## Reports and operational boundaries
 
@@ -386,12 +407,13 @@ using the actual installed schema and not just the reported release label:
 
 | Verified installed schema | Generate review-only SQL |
 | --- | --- |
-| v0.12.7 (37 tables) | `python3 tools/promotion_252_schema_plan.py`, then `python3 tools/lifecycle_281_schema_plan.py`, then `python3 tools/plan_282_schema_plan.py`, then `python3 tools/phone_286_schema_plan.py`, then `python3 tools/broadcast_pin_281_schema_plan.py` |
-| v0.13.0, v0.13.1 or v0.13.2 (45 tables, identical schema Git blob `84950802b91f22e805b0f477deeced587e0b5233`) | `python3 tools/promotion_252_schema_plan.py --from-qa-broadcast`, then `python3 tools/lifecycle_281_schema_plan.py`, then `python3 tools/plan_282_schema_plan.py`, then `python3 tools/phone_286_schema_plan.py`, then `python3 tools/broadcast_pin_281_schema_plan.py` |
-| v0.13.3 or v0.13.4 (verified post-promotion canonical schema, 45 tables) | `python3 tools/lifecycle_281_schema_plan.py`, then `python3 tools/plan_282_schema_plan.py`, then `python3 tools/phone_286_schema_plan.py`, then `python3 tools/broadcast_pin_281_schema_plan.py` |
-| v0.13.5 (46 tables, legacy FLOAT plan units) | `python3 tools/plan_282_schema_plan.py`, then `python3 tools/phone_286_schema_plan.py`, then `python3 tools/broadcast_pin_281_schema_plan.py` |
-| v0.13.6 (46 tables, native plan units, pre-phone/pre-retained-pin) | `python3 tools/phone_286_schema_plan.py`, then `python3 tools/broadcast_pin_281_schema_plan.py` |
-| Exact phone-assurance schema, pre-retained-pin | `python3 tools/broadcast_pin_281_schema_plan.py` |
+| v0.12.7 (37 tables) | `python3 tools/promotion_252_schema_plan.py`, then `python3 tools/lifecycle_281_schema_plan.py`, then `python3 tools/plan_282_schema_plan.py`, then `python3 tools/phone_286_schema_plan.py`, then `python3 tools/broadcast_pin_281_schema_plan.py`, then `python3 tools/broadcast_auto_281_schema_plan.py` |
+| v0.13.0, v0.13.1 or v0.13.2 (45 tables, identical schema Git blob `84950802b91f22e805b0f477deeced587e0b5233`) | `python3 tools/promotion_252_schema_plan.py --from-qa-broadcast`, then `python3 tools/lifecycle_281_schema_plan.py`, then `python3 tools/plan_282_schema_plan.py`, then `python3 tools/phone_286_schema_plan.py`, then `python3 tools/broadcast_pin_281_schema_plan.py`, then `python3 tools/broadcast_auto_281_schema_plan.py` |
+| v0.13.3 or v0.13.4 (verified post-promotion canonical schema, 45 tables) | `python3 tools/lifecycle_281_schema_plan.py`, then `python3 tools/plan_282_schema_plan.py`, then `python3 tools/phone_286_schema_plan.py`, then `python3 tools/broadcast_pin_281_schema_plan.py`, then `python3 tools/broadcast_auto_281_schema_plan.py` |
+| v0.13.5 (46 tables, legacy FLOAT plan units) | `python3 tools/plan_282_schema_plan.py`, then `python3 tools/phone_286_schema_plan.py`, then `python3 tools/broadcast_pin_281_schema_plan.py`, then `python3 tools/broadcast_auto_281_schema_plan.py` |
+| v0.13.6 (46 tables, native plan units, pre-phone/pre-retained-pin) | `python3 tools/phone_286_schema_plan.py`, then `python3 tools/broadcast_pin_281_schema_plan.py`, then `python3 tools/broadcast_auto_281_schema_plan.py` |
+| Exact phone-assurance schema, pre-retained-pin | `python3 tools/broadcast_pin_281_schema_plan.py`, then `python3 tools/broadcast_auto_281_schema_plan.py` |
+| Exact retained-pin schema, pre-automatic-history | `python3 tools/broadcast_auto_281_schema_plan.py` |
 | Already upgraded to the exact current canonical schema | No schema transition; verify actual structure and data. |
 
 The broadcast-only option name refers to its original verified QA baseline;
@@ -419,6 +441,13 @@ The full v0.12.7 promotion transition creates an empty current cleanup
 table directly, which the retained-pin plan recognizes without replaying
 its table transition. Follow the [storage contract](CURRENT-STORAGE-HYGIENE.md)
 for the exact local retention and uncertainty semantics.
+The automatic-history transition adds the coordinator's child-request
+identity and a conservative terminal observation timestamp for historical
+cancellation or missing terminal timestamps. Existing activity timestamps,
+original reports and manual requests stay unchanged. Legacy uncertain ages
+are bounded at the migration observation, never backdated. The existing
+settings document, including absent policy, remains unchanged; automatic
+history is OFF until explicitly enabled.
 The table count alone is not a schema identity. Do not replay a full or
 partial plan against an already-upgraded instance.
 For any other or partially applied baseline, reconcile actual metadata

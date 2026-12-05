@@ -94,10 +94,12 @@ function achbotPromotionDraftWriteLocked(mysqli $db,int $actor,int $primary,stri
 /** Validate the proposed business definition against its original revision.
  * A preview binds the exact draft and all current named-group revisions.
  * Ordinary membership movement does not change the token. */
-function achbotPromotionDraftFacts(mysqli $db,array $row,int $actor,string $action,int $now,bool $locked): array {
+function achbotPromotionDraftFacts(mysqli $db,array $row,int $actor,string $action,int $now,bool $locked,bool $measure=true,bool $inspect=false): array {
+    if ($inspect && $locked) throw new LogicException('promotion_inspection_readonly');
     if ($row['state']!=='open') throw new DomainException('promotion_draft_stale');
     $draft=$row['draft'];[$mode,$id,$revision]=achbotPromotionDraftIdentity($draft);
-    $groups=[];$count=null;$candidate=null;$config=null;
+    $groups=[];$count=null;$candidate=null;$config=null;$required=null;$remaining=null;
+    $references=[];$targets=['references'=>[],'complete'=>true];$complete=true;
     if ($mode==='segment') {
         if ($action!=='apply') throw new InvalidArgumentException('promotion_draft_action');
         if (!is_string($draft['title']??null) || trim($draft['title'])==='' ||
@@ -108,7 +110,7 @@ function achbotPromotionDraftFacts(mysqli $db,array $row,int $actor,string $acti
         $current=$id===null?null:achbotSegmentRead($db,$id,$now,$locked);
         if ($id!==null && (!$current || !hash_equals($current['revision'],$revision)))
             throw new DomainException('promotion_draft_target_changed');
-        if (!$locked) $count=achbotAudienceCount($db,$draft['definition'],$now);
+        if (!$locked && $measure) $count=achbotAudienceCount($db,$draft['definition'],$now);
     } else {
         if (!in_array($action,['apply','activate'],true) || ($action==='activate' && $mode==='coupon' && $id!==null) || ($mode==='coupon' && $id===null && $action!=='activate'))
             throw new InvalidArgumentException('promotion_draft_action');
@@ -118,7 +120,7 @@ function achbotPromotionDraftFacts(mysqli $db,array $row,int $actor,string $acti
         $candidate=achbotPromotionAdminValidationRow($draft,$current);
         if ($id===null && in_array($mode,['coupon','gift'],true) && achbotProviderRow($db,"SELECT id FROM discounts WHERE hash_id=? AND rule_mode IN ('coupon','gift') AND archived_at IS NULL LIMIT 1",'s',[$candidate['hash_id']])) throw new DomainException('discount_code_exists');
         $config=achbotPromotionRuleConfig($candidate,$now);
-        achbotPromotionAdminTargets($db,$config,$locked);
+        $targets=achbotPromotionAdminTargets($db,$config,$locked,$inspect);
         if ($locked && $id!==null) {
             $current=achbotPromotionAdminRule($db,$id,$mode,true);
             if (!$current || !hash_equals(achbotPromotionRuleRevision($current),$revision))
@@ -130,21 +132,25 @@ function achbotPromotionDraftFacts(mysqli $db,array $row,int $actor,string $acti
             throw new DomainException('promotion_editor_closed');
         if (achbotPromotionTerms($candidate,$now)===null)
             throw new DomainException('promotion_policy_invalid');
-        $aud=achbotPromotionAudienceDefinition($db,$candidate,$config,$now,$locked);
+        $aud=achbotPromotionAudienceDefinition($db,$candidate,$config,$now,$locked,$inspect);
         if ($aud===null) throw new DomainException('promotion_group_unavailable');
-        $groups=$aud['segments'];
-        if (!$locked) $count=achbotAudienceCount($db,$aud['definition'],$now);
+        $groups=$aud['segments'];$required=$aud['required'];$references=$aud['references']??$groups;
+        $complete=$aud['definition']!==null;
+        $remaining=$current && !$draft['remaining_changed']?(int)$current['expire_count']:$draft['remaining'];
+        if (!$locked && $measure && $complete) $count=achbotAudienceCount($db,$aud['definition'],$now);
     }
     $token=substr(hash('sha256',achbotServiceJson([$row['draft_key'],$row['revision'],$actor,$action,$draft,$groups])),0,24);
-    return ['token'=>$token,'count'=>$count,'draft'=>$draft,'candidate'=>$candidate,'action'=>$action,'groups'=>$groups,'config'=>$config];
+    return ['token'=>$complete && $targets['complete']?$token:null,'identity'=>$token,'count'=>$count,'count_available'=>$complete,
+        'draft'=>$draft,'candidate'=>$candidate,'action'=>$action,'groups'=>$references,'config'=>$config,
+        'required'=>$required,'targets'=>$targets['references'],'display_remaining'=>$remaining];
 }
-function achbotPromotionDraftPreview(mysqli $db,int $actor,int $primary,string $key,string $action,int $now): array {
+function achbotPromotionDraftPreview(mysqli $db,int $actor,int $primary,string $key,string $action,int $now,bool $measure=true,bool $inspect=false): array {
     if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==0 ||
         !$db->begin_transaction()) throw new RuntimeException('promotion_draft_preview_begin');
     try {
         $row=achbotPromotionDraftRead($db,$actor,$primary,$key);
         if (!$row) throw new DomainException('promotion_draft_missing');
-        $facts=achbotPromotionDraftFacts($db,$row,$actor,$action,$now,false);
+        $facts=achbotPromotionDraftFacts($db,$row,$actor,$action,$now,false,$measure,$inspect);
         if (!$db->commit()) throw new RuntimeException('promotion_draft_preview_commit');
         return $facts;
     } catch (Throwable $e) {$db->rollback();throw $e;}

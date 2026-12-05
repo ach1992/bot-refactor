@@ -69,7 +69,7 @@ function achbotMessageActionRecord(mysqli $db,int $jobId,int $broadcastId,string
             achbotBroadcastQuery($db,'UPDATE bc_messages SET reply_markup=? WHERE id=CAST(? AS UNSIGNED)',[$replacement,$rowId]);
         $counter=$ok?'ok_cnt':'fail_cnt';
         $extra=$unknownMarkup?',unknown_markup_cnt=unknown_markup_cnt+1':'';
-        achbotBroadcastQuery($db,"UPDATE bc_jobs SET $counter=$counter+1$extra WHERE id=?",[$jobId]);
+        achbotBroadcastQuery($db,"UPDATE bc_jobs SET $counter=$counter+1$extra,updated_at=IF(state=4,NOW(),updated_at) WHERE id=?",[$jobId]);
         if ($db->warning_count!==0 || !$db->commit()) throw new RuntimeException('message_action_record_commit',$db->errno);
     } catch (Throwable $error) {
         try {$db->rollback();} catch (Throwable $ignored) {}

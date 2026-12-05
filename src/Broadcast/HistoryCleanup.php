@@ -101,6 +101,18 @@ function achbotBroadcastCleanupPreview(mysqli $db,int $actor,int $primary,int $m
     }
 }
 
+/** Shared journal admission, under the already locked broadcast parent.
+ * A storage request is the existing coordinator's durable automatic owner. */
+function achbotBroadcastCleanupQueueLocked(mysqli $db,int $actor,int $mode,array $item,?int $storageRequest=null): void {
+    $id=$item['id'];
+    achbotBroadcastQuery($db,'UPDATE send_list SET history_summary=? WHERE id=? AND history_summary IS NULL',
+        [achbotBroadcastSnapshotJson($item['report']),$id]);
+    if ($db->warning_count!==0) throw new RuntimeException('broadcast_cleanup_summary_warning');
+    achbotBroadcastQuery($db,'INSERT INTO broadcast_history_cleanup(broadcast_id,mode,eligibility_version,actor,storage_request_id,planned_recipients,planned_messages,requested_at)
+        VALUES (?,?,2,?,?,?,?,UTC_TIMESTAMP(6))',[$id,$mode,$actor,$storageRequest,$item['recipients'],$item['messages']]);
+    if ($db->affected_rows!==1 || $db->warning_count!==0) throw new RuntimeException('broadcast_cleanup_queue');
+}
+
 /** Capture the exact approved summary and queue admission together. No
  * recipient or message is deleted in the webhook/approval transaction. */
 function achbotBroadcastCleanupConfirm(mysqli $db,int $actor,int $primary,int $mode,string $scope,string $token): array {
@@ -115,15 +127,7 @@ function achbotBroadcastCleanupConfirm(mysqli $db,int $actor,int $primary,int $m
         if (!$p['jobs'] || !hash_equals($p['token'],$token)) {
             $db->rollback();return ['status'=>'stale'];
         }
-        foreach ($p['jobs'] as $item) {
-            $id=$item['id'];
-            achbotBroadcastQuery($db,'UPDATE send_list SET history_summary=? WHERE id=? AND history_summary IS NULL',
-                [achbotBroadcastSnapshotJson($item['report']),$id]);
-            if ($db->warning_count!==0) throw new RuntimeException('broadcast_cleanup_summary_warning');
-            achbotBroadcastQuery($db,'INSERT INTO broadcast_history_cleanup(broadcast_id,mode,eligibility_version,actor,planned_recipients,planned_messages,requested_at)
-                VALUES (?,?,2,?,?,?,UTC_TIMESTAMP(6))',[$id,$mode,$actor,$item['recipients'],$item['messages']]);
-            if ($db->affected_rows!==1 || $db->warning_count!==0) throw new RuntimeException('broadcast_cleanup_queue');
-        }
+        foreach ($p['jobs'] as $item) achbotBroadcastCleanupQueueLocked($db,$actor,$mode,$item);
         if (!$db->commit()) throw new RuntimeException('broadcast_cleanup_commit');
         return ['status'=>'queued','jobs'=>count($p['jobs'])];
     } catch (Throwable $e) {
@@ -133,12 +137,56 @@ function achbotBroadcastCleanupConfirm(mysqli $db,int $actor,int $primary,int $m
     }
 }
 
+/** Same bounded deletion and journal checkpoint for manual and automatic.
+ * Caller owns transaction, current authority, parent and request locks. */
+function achbotBroadcastCleanupApplyLocked(mysqli $db,array $job,array $row,int $batch): array {
+    $id=(int)$row['broadcast_id'];$request=(string)$row['id'];
+    if (!in_array((int)$job['state'],[3,4],true) || $job['history_summary']===null ||
+        ((int)$row['mode']===2 && (int)$row['eligibility_version']!==2))
+        throw new RuntimeException('broadcast_cleanup_identity');
+    $summary=achbotBroadcastReadHistorySummary($job['history_summary']);
+    $expected=achbotAdDispatchWindows($job)!==null?$summary['counts']['acknowledged']:0;
+    if (achbotAdEntryCounts($db,$id)['n']!==$expected)
+        throw new RuntimeException('broadcast_cleanup_ad_evidence');
+    if ($expected>0) {
+        $cohort=achbotAdRetentionCohort($db,$id,$summary,true);
+        if ($cohort===null || achbotAdRetentionIdentityConflict($db,$id,$cohort))
+            throw new RuntimeException('broadcast_cleanup_ad_evidence');
+    }
+
+    if (achbotProviderRow($db,'SELECT id FROM bc_jobs WHERE broadcast_id=? AND state IN (1,2) LIMIT 1 FOR UPDATE','i',[$id]) ||
+        achbotProviderRow($db,"SELECT user_row_id FROM broadcast_recipients WHERE broadcast_id=? AND delivery_state='sending' LIMIT 1 FOR UPDATE",'i',[$id]))
+        throw new RuntimeException('broadcast_cleanup_active_dependency');
+    $r=(int)$row['removed_recipients'];$m=(int)$row['removed_messages'];
+    $remaining=(int)$row['planned_recipients']-$r;
+    if ($remaining>0) {
+        achbotBroadcastQuery($db,'DELETE FROM broadcast_recipients WHERE broadcast_id=? AND '.
+            achbotBroadcastCleanupRecipientPredicate().' ORDER BY user_row_id LIMIT ?',[$id,min($batch,$remaining)]);
+        $n=$db->affected_rows;
+        if ($n<=0 || $db->warning_count!==0) throw new RuntimeException('broadcast_cleanup_recipient_drift');
+        $r+=$n;
+    } elseif ((int)$row['planned_messages']>$m) {
+        achbotBroadcastQuery($db,'DELETE FROM bc_messages WHERE broadcast_id=? AND '.
+            achbotBroadcastCleanupMessagePredicate().' ORDER BY userid LIMIT ?',[$id,min($batch,(int)$row['planned_messages']-$m)]);
+        $n=$db->affected_rows;
+        if ($n<=0 || $db->warning_count!==0) throw new RuntimeException('broadcast_cleanup_message_drift');
+        $m+=$n;
+    }
+    $done=$r===(int)$row['planned_recipients'] && $m===(int)$row['planned_messages'];
+    if ($m>0) achbotBroadcastQuery($db,'UPDATE send_list SET sample_userid=NULL,sample_message_id=NULL WHERE id=?',[$id]);
+    achbotBroadcastQuery($db,"UPDATE broadcast_history_cleanup SET removed_recipients=?,removed_messages=?,state=?,
+        finished_at=IF(?='done',UTC_TIMESTAMP(6),NULL) WHERE id=CAST(? AS UNSIGNED) AND state='queued'",
+        [$r,$m,$done?'done':'queued',$done?'done':'queued',$request]);
+    if ($db->affected_rows!==1 || $db->warning_count!==0) throw new RuntimeException('broadcast_cleanup_checkpoint');
+    return ['done'=>$done,'removed'=>$r+$m-(int)$row['removed_recipients']-(int)$row['removed_messages']];
+}
+
 /** One bounded local transaction per existing Cron turn. The row and
  * removal counters commit atomically, so an interrupted process resumes
  * without loss of report or duplicated removal. No file rebuild/DDL. */
 function achbotBroadcastCleanupSlice(mysqli $db,int $primary,int $batch=1000): bool {
     if ($primary<=0 || $batch<=0) throw new InvalidArgumentException('broadcast_cleanup_worker_input');
-    $pick=achbotProviderRow($db,"SELECT id,broadcast_id,actor FROM broadcast_history_cleanup WHERE state='queued' ORDER BY id LIMIT 1");
+    $pick=achbotProviderRow($db,"SELECT id,broadcast_id,actor FROM broadcast_history_cleanup WHERE state='queued' AND storage_request_id IS NULL ORDER BY id LIMIT 1");
     if (!$pick) return false;
     $id=(int)$pick['broadcast_id'];$request=(string)$pick['id'];$begun=false;
     try {
@@ -153,16 +201,6 @@ function achbotBroadcastCleanupSlice(mysqli $db,int $primary,int $batch=1000): b
         if (!$job || !in_array((int)$job['state'],[3,4],true) || $job['history_summary']===null ||
             (int)$row['actor']!==(int)$pick['actor'] || (int)$row['broadcast_id']!==$id)
             throw new RuntimeException('broadcast_cleanup_identity');
-        $summary=achbotBroadcastReadHistorySummary($job['history_summary']);
-        $expected=achbotAdDispatchWindows($job)!==null?$summary['counts']['acknowledged']:0;
-        if (achbotAdEntryCounts($db,$id)['n']!==$expected)
-            throw new RuntimeException('broadcast_cleanup_ad_evidence');
-        if ($expected>0) {
-            $cohort=achbotAdRetentionCohort($db,$id,$summary,true);
-            if ($cohort===null || achbotAdRetentionIdentityConflict($db,$id,$cohort))
-                throw new RuntimeException('broadcast_cleanup_ad_evidence');
-        }
-
         if (!achbotAdminLevelCan($role,'operations')) {
             achbotBroadcastQuery($db,"UPDATE broadcast_history_cleanup SET state='revoked',finished_at=UTC_TIMESTAMP(6)
                 WHERE id=CAST(? AS UNSIGNED) AND state='queued'",[$request]);
@@ -178,30 +216,8 @@ function achbotBroadcastCleanupSlice(mysqli $db,int $primary,int $batch=1000): b
             if ($db->affected_rows!==1 || !$db->commit()) throw new RuntimeException('broadcast_cleanup_reconfirm');
             return true;
         }
-        if (achbotProviderRow($db,'SELECT id FROM bc_jobs WHERE broadcast_id=? AND state IN (1,2) LIMIT 1 FOR UPDATE','i',[$id]) ||
-            achbotProviderRow($db,"SELECT user_row_id FROM broadcast_recipients WHERE broadcast_id=? AND delivery_state='sending' LIMIT 1 FOR UPDATE",'i',[$id]))
-            throw new RuntimeException('broadcast_cleanup_active_dependency');
-        $r=(int)$row['removed_recipients'];$m=(int)$row['removed_messages'];
-        $remaining=(int)$row['planned_recipients']-$r;
-        if ($remaining>0) {
-            achbotBroadcastQuery($db,'DELETE FROM broadcast_recipients WHERE broadcast_id=? AND '.
-                achbotBroadcastCleanupRecipientPredicate().' ORDER BY user_row_id LIMIT ?',[$id,min($batch,$remaining)]);
-            $n=$db->affected_rows;
-            if ($n<=0 || $db->warning_count!==0) throw new RuntimeException('broadcast_cleanup_recipient_drift');
-            $r+=$n;
-        } elseif ((int)$row['planned_messages']>$m) {
-            achbotBroadcastQuery($db,'DELETE FROM bc_messages WHERE broadcast_id=? AND '.
-                achbotBroadcastCleanupMessagePredicate().' ORDER BY userid LIMIT ?',[$id,min($batch,(int)$row['planned_messages']-$m)]);
-            $n=$db->affected_rows;
-            if ($n<=0 || $db->warning_count!==0) throw new RuntimeException('broadcast_cleanup_message_drift');
-            $m+=$n;
-        }
-        $done=$r===(int)$row['planned_recipients'] && $m===(int)$row['planned_messages'];
-        if ($m>0) achbotBroadcastQuery($db,'UPDATE send_list SET sample_userid=NULL,sample_message_id=NULL WHERE id=?',[$id]);
-        achbotBroadcastQuery($db,"UPDATE broadcast_history_cleanup SET removed_recipients=?,removed_messages=?,state=?,
-            finished_at=IF(?='done',UTC_TIMESTAMP(6),NULL) WHERE id=CAST(? AS UNSIGNED) AND state='queued'",
-            [$r,$m,$done?'done':'queued',$done?'done':'queued',$request]);
-        if ($db->affected_rows!==1 || $db->warning_count!==0 || !$db->commit()) throw new RuntimeException('broadcast_cleanup_checkpoint');
+        achbotBroadcastCleanupApplyLocked($db,$job,$row,$batch);
+        if (!$db->commit()) throw new RuntimeException('broadcast_cleanup_commit');
         return true;
     } catch (Throwable $e) {
         if ($begun) try {$db->rollback();} catch (Throwable $ignored) {}
@@ -213,4 +229,57 @@ function achbotBroadcastCleanupSlice(mysqli $db,int $primary,int $batch=1000): b
 function achbotBroadcastCleanupStatus(mysqli $db,int $id): ?array {
     return achbotProviderRow($db,'SELECT mode,eligibility_version,state,requested_at,finished_at,planned_recipients,planned_messages,
         removed_recipients,removed_messages FROM broadcast_history_cleanup WHERE broadcast_id=? ORDER BY id DESC LIMIT 1','i',[$id]);
+}
+
+/** Automatic policy measures proven terminal and last relevant action times,
+ * not the manual date selector's creation time. Missing terminal timestamps
+ * are not positive age evidence. Cleanup timestamps themselves do not reset
+ * the retention horizon. Called with the broadcast parent locked. */
+function achbotBroadcastHistoryOldLocked(mysqli $db,int $id,int $cutoff): bool {
+    $job=achbotProviderRow($db,"SELECT id,history_observed_at FROM send_list WHERE id=? AND state IN (3,4)
+        AND COALESCE(updated_at,history_observed_at)<=FROM_UNIXTIME(?)
+        AND (history_observed_at IS NULL OR history_observed_at<=FROM_UNIXTIME(?))
+        AND (state=3 OR history_observed_at IS NOT NULL)
+        AND NOT ".achbotBroadcastDiscardedDraftSql()." FOR UPDATE",'iii',[$id,$cutoff,$cutoff]);
+    if (!$job) return false;
+    // Current locking reads, not an earlier repeatable-read snapshot.
+    // Recipient evidence is UTC; action/message times use the DB clock.
+    return !achbotProviderRow($db,"SELECT id FROM bc_jobs WHERE broadcast_id=? AND
+        (state NOT IN (3,4) OR (updated_at IS NULL AND (? IS NULL OR created_at>?))
+        OR updated_at>FROM_UNIXTIME(?) OR created_at>FROM_UNIXTIME(?)) LIMIT 1 FOR UPDATE",
+        'issii',[$id,$job['history_observed_at'],$job['history_observed_at'],$cutoff,$cutoff])
+        && !achbotProviderRow($db,"SELECT id FROM bc_messages WHERE broadcast_id=? AND
+        (sent_at>FROM_UNIXTIME(?) OR pinned_at>FROM_UNIXTIME(?) OR deleted_at>FROM_UNIXTIME(?))
+        LIMIT 1 FOR UPDATE",'iiii',[$id,$cutoff,$cutoff,$cutoff])
+        && !achbotProviderRow($db,"SELECT user_row_id FROM broadcast_recipients WHERE broadcast_id=? AND
+        (attempted_at>TIMESTAMPADD(SECOND,?,'1970-01-01 00:00:00')
+        OR resolved_at>TIMESTAMPADD(SECOND,?,'1970-01-01 00:00:00'))
+        LIMIT 1 FOR UPDATE",'iii',[$id,$cutoff,$cutoff]);
+}
+
+/** One storage-coordinator turn. Reuse the scoped manual plan, journal and
+ * removal owner. Both child journal and parent progress share one commit.
+ * The child's queued state serializes manual confirmation and message actions. */
+function achbotBroadcastAutomaticHistoryLocked(mysqli $db,array $request,int $id,int $mode,int $batch): array {
+    $parent=(int)$request['id'];$actor=(int)$request['actor'];
+    $job=achbotProviderRow($db,'SELECT * FROM send_list WHERE id=? FOR UPDATE','i',[$id]);
+    $row=achbotProviderRow($db,"SELECT * FROM broadcast_history_cleanup WHERE storage_request_id=? AND broadcast_id=? AND state='queued' FOR UPDATE",'ii',[$parent,$id]);
+    $skip=static function(bool $blocked,?string $reason=null):array {
+        return ['done'=>true,'removed'=>0,'excluded'=>1,'blocked'=>(int)$blocked,'reason'=>$reason];
+    };
+    if (!$job || !achbotBroadcastHistoryOldLocked($db,$id,(int)$request['cutoff'])) {
+        if ($row) achbotStorageHistoryStopLocked($db,$parent);
+        return $skip(false);
+    }
+    if (!$row) {
+        $p=achbotBroadcastCleanupPlan($db,$actor,$mode,'j'.$id,true);
+        if (!$p['jobs']) return $skip($p['blocked']>0,$p['blocked']?'history_evidence_or_active':null);
+        achbotBroadcastCleanupQueueLocked($db,$actor,$mode,$p['jobs'][0],$parent);
+        $row=achbotProviderRow($db,"SELECT * FROM broadcast_history_cleanup WHERE storage_request_id=? AND broadcast_id=? AND state='queued' FOR UPDATE",'ii',[$parent,$id]);
+        $job=achbotProviderRow($db,'SELECT * FROM send_list WHERE id=? FOR UPDATE','i',[$id]);
+    }
+    if (!$row || (int)$row['actor']!==$actor || (int)$row['mode']!==$mode || (int)$row['eligibility_version']!==2)
+        throw new RuntimeException('storage_history_identity');
+    $r=achbotBroadcastCleanupApplyLocked($db,$job,$row,$batch);
+    return $r+['excluded'=>0,'blocked'=>0,'reason'=>null];
 }

@@ -126,7 +126,11 @@ try {
         'slice'=>achbotStorageSlice($db,$primary,$spec['batch']??1),
         'drain'=>fixtureDrain($db,$primary,$spec['batch']??3),
         'schedule'=>achbotStorageScheduleAutomatic($db,$primary),
-        'save'=>achbotStoragePolicySave($db,$actor,$primary,$spec['expected']??null,$spec['days'],$spec['automatic'],$spec['interval']??86400),
+        'save'=>achbotStoragePolicySave($db,$actor,$primary,$spec['expected']??null,$spec['days'],$spec['automatic'],$spec['interval']??86400,$spec['history']??null),
+        'history_preview'=>achbotBroadcastCleanupPreview($db,$actor,$primary,$spec['mode'],'j'.$spec['id']),
+        'history_confirm'=>achbotBroadcastCleanupConfirm($db,$actor,$primary,$spec['mode'],'j'.$spec['id'],$spec['token']),
+        'history_slice'=>achbotBroadcastCleanupSlice($db,$primary,$spec['batch']??1),
+        'history_outcomes'=>achbotBroadcastOutcomeCounts($db,$spec['id']),
         'report'=>achbotAdReport($db,$spec['id']),
         'wallet_report'=>fixtureWalletReport($db,$spec['ref'],$spec['send']??true),
         'followup_replay'=>(function() use($db,$spec,$actor): array {
@@ -753,6 +757,105 @@ def main():
         assert call('schedule',db=OTHER)['status']=='off'
         assert call('status',db=OTHER,token=a['token']) is None
         cases.append('same_database_lease_cross_database_independence')
+        # Use the same production coordinator, callback owners and child
+        # journal as all prior manual/automatic requests.
+        p=call('defaults')
+        p=call('save',expected=p['revision'],days=p['days'],automatic=defaults['automatic'])['policy']
+        assert p['history']=={'mode':'off','days':90}
+        sql("UPDATE setting SET value=JSON_REMOVE(value,'$.history') WHERE type='STORAGE_RETENTION'")
+        assert call('defaults')['history']=={'mode':'off','days':90} and call('schedule')['status']=='off'
+        event=view('st|policy')
+        assert 'st|m|off|'+p['revision'] in callbacks(event['keys'])
+        assert not route('st|m|smart|'+p['revision'],actor=9002)
+        prompt=view('st|m|deep|'+p['revision'])
+        confirm_deep=next(x for x in callbacks(prompt['keys']) if '|confirmdeep|' in x)
+        assert call('defaults')['history']['mode']=='off'
+        # An intervening age change invalidates the original confirmation.
+        view('st|e|b|'+p['revision'],update=3001)
+        route(input='۱۲۰',update=3002)
+        p=call('defaults')
+        assert p['history']=={'mode':'off','days':120}
+        view(confirm_deep);assert call('defaults')==p
+        view('st|m|smart|'+p['revision']);p=call('defaults')
+        assert p['history']=={'mode':'smart','days':120}
+        p=call('save',expected=p['revision'],days=p['days'],automatic=p['automatic'])['policy']
+        assert p['history']=={'mode':'smart','days':120}
+        assert call('save',expected=p['revision'],days=p['days'],automatic=p['automatic'],history={'mode':'bad','days':90})['error']=='storage_history_policy_values'
+        cases.append('history_policy_default_off_legacy_independent_age_deep_confirmation')
+        def history_job(id,terminal=3,age=150,observed=None):
+            when=f'NOW()-INTERVAL {age} DAY'
+            anchor='NULL' if observed is None else f'NOW()-INTERVAL {observed} DAY'
+            sql(f"INSERT INTO send_list(id,type,state,title,created_at,updated_at,history_observed_at,audience_snapshot,audience_frozen_at,confirmed_by) VALUES ({id},'text',{terminal},'Retention fixture',NOW()-INTERVAL 200 DAY,{when},{anchor},'{{}}',UTC_TIMESTAMP(6)-INTERVAL 200 DAY,9001)")
+            for uid,pin,uncertain in ((1001,0,0),(9001,1,0),(9002,0,1)):
+                sql(f"INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid,delivery_state,attempted_at,resolved_at) SELECT {id},id,userid,'acknowledged',UTC_TIMESTAMP(6)-INTERVAL 160 DAY,UTC_TIMESTAMP(6)-INTERVAL 160 DAY FROM users WHERE userid={uid}")
+                sql(f"INSERT INTO bc_messages(broadcast_id,userid,message_id,pinned,pin_uncertain,sent_at) VALUES ({id},{uid},{uid+100},{pin},{uncertain},NOW()-INTERVAL 160 DAY)")
+        # Keep other already-tested fixtures outside this policy horizon.
+        sql("UPDATE send_list SET updated_at=NOW()")
+        history_job(1001)
+        history_job(1002,age=1)
+        history_job(1003)
+        sql("INSERT INTO bc_jobs(broadcast_id,action,state,created_at,updated_at) VALUES (1003,'unpin',3,NOW()-INTERVAL 1 DAY,NOW())")
+        history_job(1004,terminal=4)
+        history_job(1005,terminal=4,observed=1)
+        history_job(1006,terminal=4,observed=150)
+        history_job(1007)
+        sql("UPDATE broadcast_recipients SET resolved_at=UTC_TIMESTAMP(6) WHERE broadcast_id=1007 AND userid=1001")
+        history_job(1008)
+        manual=call('history_preview',id=1008,mode=1)
+        assert call('history_confirm',id=1008,mode=1,token=manual['token'])['status']=='queued'
+        report=call('history_outcomes',id=1001)
+        a=call('schedule')['request']
+        assert a['category']=='broadcast_history' and int(a['retention_days'])==120,a
+        assert call('schedule')['status']=='not_due'
+        history_job(1009)
+        # Disconnection after DELETE but before parent checkpoint rolls
+        # back both journal and mutation, including sealed summary.
+        old=status(a)
+        child_count=sql('SELECT COUNT(*) FROM broadcast_history_cleanup')
+        killed=subprocess.run(['php',str(driver),str(ROOT),str(w/'mysql.sock'),DB,
+            json.dumps(dict(op='slice',batch=1,crash=True))],env=env,capture_output=True,text=True,timeout=30)
+        assert killed.returncode==76,(killed.returncode,killed.stdout,killed.stderr)
+        assert status(a)==old and sql('SELECT COUNT(*) FROM broadcast_history_cleanup')==child_count
+        assert sql('SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id=1001')=='3'
+        assert call('slice')['status']=='progress'
+        assert sql('SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id=1001')=='2'
+        assert call('history_slice') is True
+        assert sql('SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id=1001')=='2'
+        a=status(a);assert int(a['processed_count'])==1
+        assert control(a,'pause')['status']=='paused_cleanup'
+        assert sql("SELECT COUNT(*) FROM broadcast_history_cleanup WHERE broadcast_id=1001 AND state='queued'")=='0'
+        assert control(status(a),'resume')['status']=='queued'
+        drain(batch=1)
+        assert status(a)['state']=='done'
+        assert sql('SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id IN (1001,1006)')=='0'
+        assert sql('SELECT COUNT(*) FROM bc_messages WHERE broadcast_id IN (1001,1006)')=='6'
+        assert sql('SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id IN (1002,1003,1004,1005,1007,1009)')=='18'
+        assert call('history_outcomes',id=1001)==report
+        assert sql("SELECT state FROM broadcast_history_cleanup WHERE broadcast_id=1008 AND storage_request_id IS NULL")=='queued'
+        cases.append('automatic_smart_terminal_activity_horizon_atomic_checkpoint_pause_resume_manual_independence')
+        p=call('defaults')
+        prompt=view('st|m|deep|'+p['revision'])
+        view(next(x for x in callbacks(prompt['keys']) if '|confirmdeep|' in x))
+        p=call('defaults');assert p['history']['mode']=='deep'
+        a=call('schedule')['request']
+        assert call('slice')['status']=='progress'
+        # The explicit OFF change supersedes any queued automatic child,
+        # not the independently confirmed manual journal.
+        view('st|m|off|'+p['revision'])
+        assert status(a)['state']=='revoked'
+        assert sql("SELECT COUNT(*) FROM broadcast_history_cleanup WHERE storage_request_id IS NOT NULL AND state='queued'")=='0'
+        assert sql("SELECT state FROM broadcast_history_cleanup WHERE broadcast_id=1008 AND storage_request_id IS NULL")=='queued'
+        assert call('schedule')['status']=='off'
+        p=call('defaults');prompt=view('st|m|deep|'+p['revision'])
+        view(next(x for x in callbacks(prompt['keys']) if '|confirmdeep|' in x))
+        a=call('schedule')['request'];drain(batch=1)
+        assert status(a)['state']=='done'
+        assert sql('SELECT COUNT(*) FROM bc_messages WHERE broadcast_id IN (1001,1006,1009) AND pinned=0 AND pin_uncertain=0')=='0'
+        assert sql('SELECT COUNT(*) FROM bc_messages WHERE broadcast_id IN (1001,1006,1009)')=='6'
+        assert call('history_outcomes',id=1001)==report
+        assert sql('SELECT COUNT(*) FROM bc_messages WHERE broadcast_id=1008')=='3'
+        cases.append('automatic_deep_explicit_revoke_and_retained_pin_uncertain_reports')
+
 
     proof=dict(status='PASS',complete=True,cases=len(cases),scenarios=cases,external_requests=0,production_mutations=0)
     if args.report:args.report.write_text(json.dumps(proof)+'\n')

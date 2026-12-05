@@ -286,7 +286,7 @@ function achbotBroadcastCancelLocked(mysqli $db,int $actor,int $primary,int $id)
     $job=achbotProviderRow($db,'SELECT state FROM send_list WHERE id=? FOR UPDATE','i',[$id]);
     if (!$job) throw new DomainException('broadcast_cancel_missing');
     if (!in_array((int)$job['state'],[1,2],true)) return false;
-    achbotBroadcastQuery($db,'UPDATE send_list SET state=4 WHERE id=? AND state IN (1,2)',[$id]);
+    achbotBroadcastQuery($db,'UPDATE send_list SET state=4,history_observed_at=NOW(6) WHERE id=? AND state IN (1,2)',[$id]);
     if ($db->affected_rows!==1 || $db->warning_count!==0) throw new RuntimeException('broadcast_cancel_write');
     return true;
 }

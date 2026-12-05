@@ -203,8 +203,9 @@ outcomes. No claim of external/manual Telegram pin state. Legacy queued
 Deep approvals move to reconfirm with their committed partial counters
 unchanged; legacy Smart resumes its unchanged predicate. New requests
 pin eligibility version 2. Completed old cleanup is not replayed or
-reconstructed. No change to existing automatic policy or schedule;
-automatic Deep remains unselected and physical reclamation is separate.
+reconstructed. Manual requests retain their independent confirmation
+and worker lane. Automatic history is separately opt-in through the
+shared maintenance policy described below; physical reclamation is separate.
 
 
 Never-issued checkout: retain the original `pays` row (ID, hash, scope,
@@ -457,6 +458,12 @@ or a second business data source. `src/Storage/Policy.php` owns the existing
 `setting` discriminator `STORAGE_RETENTION`; absence means automatic OFF,
 with the approved 7/30/90/90-day ages. A current settings administrator can
 explicitly configure automatic categories and the interval (daily default).
+The independent `history` policy defaults to `{"mode":"off","days":90}`
+when absent, including in existing four-category policy documents.
+Smart retains all message IDs; Deep needs an explicit mode confirmation
+and uses the same retained-pin predicate as manual cleanup. Changing the
+age, mode or another setting changes the existing policy revision without
+altering manual requests or the other configured category values.
 The registered handlers cover advertising, never-issued closed checkout,
 the positively verified subsets of terminal report and paid/nonpaid customer
 delivery, positively completed duplicate message edit payloads, and cancelled original plan preparation. Both service and
@@ -475,8 +482,11 @@ and `ceiling_id` are validated projections of that durable plan; the current
 cursor is local to that source. Both preview and execution use that exact
 ordered plan. At a source boundary, reset all source-local cursors and
 advance atomically, preserving the aggregate counters. Ready resets the
-plan to its first source for actual cleanup. No separate job hierarchy,
-archive, or scheduler. History retains the plan, not source payloads.
+plan to its first source for actual cleanup. No new scheduler or history archive. Automatic history links its existing
+per-dispatch cleanup journal to the coordinator request by
+`storage_request_id`; NULL denotes the existing manually confirmed lane.
+The link is an execution identity, not a duplicate history or payload.
+History retains the plan, not source payloads.
 
 Counters use the source's record unit: individual ad-entry rows, automation
 member rows, or one original journal/payload record for other sources.
@@ -578,8 +588,9 @@ the pinned request horizon. No cache content or bearer is logged.
 Only count measured remark/token bytes and removed rows. This does not
 introduce a new import deadline, policy category, UI or schema for the cache.
 Each uses the same request, cursor/checkpoint and accounting machinery.
-New automatic requests still require the existing explicit category opt-in;
-no unapproved new category, Deep cleanup or physical DDL follows from it.
+New automatic requests require explicit category opt-in. Automatic
+broadcast history requires its separately selected Smart/Deep mode;
+no physical DDL follows from either mode.
 
 The worker walks the same source eligibility using keyset pages and records
 estimated eligible/excluded counts, blocked targets, and exact removable
@@ -633,6 +644,31 @@ summary is a blocked target, not permission to erase it or stop other valid
 jobs. A changed automatic policy revision revokes its queued and paused
 predecessors; current actor/authority and policy are checked before each
 automatic chunk. No automatic scheduling from invalid or missing policy.
+
+For automatic history the pinned source is `broadcast-history-smart-v2`
+or `broadcast-history-deep-v2`, with the original send-list ID horizon
+and cutoff. Age requires a proven terminal timestamp and no more recent
+relevant action, message or recipient evidence. Creation alone is not
+terminal evidence. Current cancellation writes its observation at the
+terminal transition; cancelled action results also record later activity.
+The additive transition records a conservative observation time for
+legacy cancellation or missing terminal evidence without rewriting the
+original activity times. A newly observed legacy unknown age therefore
+does not authorize immediate deletion. UTC recipient timestamps and
+database-clock action/message timestamps are compared in their own
+time basis. Recheck current evidence under locks before each bounded
+turn. Existing manual date scope remains unchanged.
+
+Use the original scoped plan, sealed outcome and per-dispatch deletion
+owner; one transaction commits the child counts and parent checkpoint.
+The manual worker never executes an automatic child. A paused, revoked,
+cancelled or superseded automatic request releases only its queued child,
+preserving both committed journals. Resume re-plans the remainder under
+the current unchanged policy; a change of policy starts a new request.
+Automatic work cannot bypass a queued manual request or active action.
+Reports show removed recipient/message rows and skipped dispatch counts;
+logical bytes are not measured by this source and no physical disk
+saving is implied.
 
 The existing broadcast Cron child interleaves legacy scoped Smart/Deep
 with this coordinator within its existing soft maintenance time budget,
