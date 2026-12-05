@@ -489,10 +489,18 @@ def main():
             # extension in the process that supplies the merchant double.
             # Other route tests retain their normal PHP configuration.
             php=['php']
+            hosted_wire=op=='browser_issue' and kw.get('hosted_method') in ('nowpayments','nextpay')
             if op=='browser_issue':
-                php+=['-n']+[arg for extension in ('mysqlnd','mysqli','mbstring','ctype','iconv','tokenizer')
-                    for arg in ('-d','extension='+extension)]
-            args=php+['-d','allow_url_fopen=0','-d','disable_functions=curl_exec,fsockopen,pfsockopen,stream_socket_client,mail,exec,shell_exec,system,passthru,popen,proc_open',str(driver),str(ROOT),str(w/'mysql.sock'),db_name,json.dumps(dict(op=op,**kw))]
+                extensions=('mysqlnd','mysqli','mbstring','ctype','iconv','tokenizer')+ (('curl',) if hosted_wire else ())
+                php+=['-n']+[arg for extension in extensions for arg in ('-d','extension='+extension)]
+            disabled='fsockopen,pfsockopen,stream_socket_client,mail,exec,shell_exec,system,passthru,popen,proc_open'
+            # The driver validates the exact synthetic loopback endpoint,
+            # local panel rows and permitted read-only Native route before
+            # enabling the existing provider transport in this child.
+            if not (op=='extensions' and kw.get('fixture_native_http_enabled') and kw.get('fixture_native_loopback')):
+                disabled='curl_exec,'+disabled
+            if hosted_wire: disabled+=',curl_setopt_array,curl_errno,curl_getinfo'
+            args=php+['-d','allow_url_fopen=0','-d','disable_functions='+disabled,str(driver),str(ROOT),str(w/'mysql.sock'),db_name,json.dumps(dict(op=op,**kw))]
             r=subprocess.run(args,env=env,capture_output=True,text=True,timeout=20)
             assert r.returncode==0,(op,kw,r.returncode,r.stdout[-1200:],r.stderr[-1600:])
             expected_phone_conflict=op=='phone_admin' and kw.get('expected_phone_conflict')

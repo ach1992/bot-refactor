@@ -741,24 +741,24 @@ def main():
             msg('categories')+':','#1 — Category','#701 — Category <two> &',
             msg('plans')+':','#7 — Plan','#7007 — '+plan_name,msg('audience')+':',
             h_all+' — ALL',h_all+' (1) — ALL','1. '+h_all+' (3) — ALL',
-            '1. 1. '+selected_users+' (3)','1. 1.   #2001 — Fixture · fixture · 2001','1. 1.   #2002 — Fixture · fixture · 2002','1. 1.   #300001 — '+missing,
+            '1. 1. '+selected_users+' (3)','1. 1.   #2001 — Fixture | fixture | 2001','1. 1.   #2002 — Fixture | fixture | 2002','1. 1.   #300001 — '+missing,
             '1. 2. '+msg('guide_wallet')+' '+msg('guide_at_least')+' 1000000',
             '1. 3. '+h_any+' (6) — ANY',
-            '1. 3. 1. '+msg('guide_buy')+' '+msg('guide_at_least')+' 0 · '+all_history,
-            '1. 3. 2. '+msg('preview_volume_count')+' '+msg('guide_at_least')+' 2 · '+all_history,
-            '1. 3. 3. '+msg('preview_time_count')+' '+msg('guide_at_most')+' 3 · '+msg('guide_window_days',days=30),
-            '1. 3. 4. '+msg('guide_net')+' '+msg('guide_at_least')+' 0 · '+all_history,
-            '1. 3. 5. '+msg('guide_abandoned')+' · '+all_history,
-            '1. 3. 6. '+msg('guide_subscription')+' · '+msg('guide_expiring')+' · '+msg('preview_future_days',days=7)+' · '+catalog_message('phone_admin.local_subscription'),
+            '1. 3. 1. '+msg('guide_buy')+' '+msg('guide_at_least')+' 0 — '+all_history,
+            '1. 3. 2. '+msg('preview_volume_count')+' '+msg('guide_at_least')+' 2 — '+all_history,
+            '1. 3. 3. '+msg('preview_time_count')+' '+msg('guide_at_most')+' 3 — '+msg('guide_window_days',days=30),
+            '1. 3. 4. '+msg('guide_net')+' '+msg('guide_at_least')+' 0 — '+all_history,
+            '1. 3. 5. '+msg('guide_abandoned')+' — '+all_history,
+            '1. 3. 6. '+msg('guide_subscription')+' — '+msg('guide_expiring')+' — '+msg('preview_future_days',days=7)+' — '+catalog_message('phone_admin.local_subscription'),
             '1. 3. 6.   '+scope_and,
             '1. 3. 6.   '+msg('servers'),'1. 3. 6.     #2 — Server','1. 3. 6.     #702 — Server <two> &',
             '1. 3. 6.   '+msg('plans'),'1. 3. 6.     #7 — Plan','1. 3. 6.     #7007 — '+plan_name,'1. 3. 6.     #7999 — '+missing,
             '1. 3. 6.   '+msg('categories'),'1. 3. 6.     #1 — Category','1. 3. 6.     #701 — Category <two> &',
             msg('preview_any_named_group'),
             f'#{sid} — Target customers','  '+h_any+' (2) — ANY','  1. '+selected_users+' (2)',
-            '  1.   #2001 — Fixture · fixture · 2001','  1.   #2002 — Fixture · fixture · 2002',
+            '  1.   #2001 — Fixture | fixture | 2001','  1.   #2002 — Fixture | fixture | 2002',
             '  2. '+msg('guide_wallet')+' '+msg('guide_at_least')+' 2000000',
-            f'#{named} — '+group_name,'  '+selected_users+' (1)','    #2002 — Fixture · fixture · 2002',
+            f'#{named} — '+group_name,'  '+selected_users+' (1)','    #2002 — Fixture | fixture | 2002',
             scope_and]
         sample=msg('plan_sample',plan='Plan',route=msg('guide_standard'),base='100',final='85',
             volume=catalog_message('plan_units.gb',value='2 → 4'),days=catalog_message('plan_units.days',value='30 → 35'))
@@ -863,9 +863,9 @@ def main():
             message_field('routes',msg('guide_separator').join(msg(k) for k in ('guide_standard','guide_custom','guide_renew'))),
             msg('servers')+':','#2 — Server',msg('categories')+':','#1 — Category',msg('plans')+':','#7 — Plan',
             msg('audience')+':',h_all+' — ALL',h_all+' (1) — ALL','1. '+selected_users+' (2)',
-            '1.   #2001 — Fixture · fixture · 2001','1.   #2002 — Fixture · fixture · 2002',
+            '1.   #2001 — Fixture | fixture | 2001','1.   #2002 — Fixture | fixture | 2002',
             msg('preview_any_named_group'),f'#{sid} — Target customers','  '+h_any+' (2) — ANY','  1. '+selected_users+' (2)',
-            '  1.   #2001 — Fixture · fixture · 2001','  1.   #2002 — Fixture · fixture · 2002',
+            '  1.   #2001 — Fixture | fixture | 2001','  1.   #2002 — Fixture | fixture | 2002',
             '  2. '+msg('guide_wallet')+' '+msg('guide_at_least')+' 2000000',scope_and]),coupon_view
         assert coupon_view[msg('guide_limits')]=='\n'.join([message_field('remaining','10'),message_field('limit','1'),message_field('stack',msg('guide_off'))]),coupon_view
         assert coupon_view[msg('preview_estimate_title')]=='\n'.join([msg('estimate',count='2'),
@@ -1052,7 +1052,19 @@ def main():
         rv=report_click(rv,'field_route');rv=report_click(rv,'pick_standard')
         rv=report_click(rv,'field_server');rv=report_click(rv,'pick_2')
         rv=report_click(rv,'field_plan');rv=report_click(rv,'pick_7')
-        rv=report_click(rv,'field_time');rv=report_click(rv,'days_7')
+        rv=report_click(rv,'field_time');rv=report_click(rv,'custom')
+        rv=report_click(rv,'field_time');assert any(b.endswith('_days_7') for b in buttons(rv)),rv
+        rv=report_click(rv,'days_7')
+        # Search cancellation preserves the exact immediate group selector.
+        before_filter=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['draft']['filter']
+        rv=report_click(rv,'field_audience');rv=report_click(rv,'groups')
+        rv=report_click(rv,'search');rv=report_click(rv,'searchback')
+        nav=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))
+        assert nav['report']['groups'] and nav['report']['screen']=='select' and nav['draft']['filter']==before_filter,nav
+        rv=report_click(rv,'field_audience')
+        assert any(b.endswith('_groups') for b in buttons(rv)),rv
+        rv=report_click(rv,'filters')
+        assert json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['draft']['filter']==before_filter
         rv=report_click(rv,'result')
         assert 'سفارش تأمین‌وجه‌شده: 1' in rv['events'][-1][1],rv
         assert report_reset_labels(rv)==[catalog_message('payment.promotions.report_clear_filters')],rv

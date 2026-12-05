@@ -515,7 +515,7 @@ function achbotGatewayAdminPage(string $data,?int $nonce=null): array {
         require_once __DIR__.'/PhoneAssurance.php';
         try {
             $phonePolicy=achbotPhoneAssurancePolicy($state,$method,time());
-            $phoneLabel=achbotMessage('phone_admin.title').' · '.achbotPhoneModeLabel($phonePolicy['mode']);
+            $phoneLabel=achbotMessage('phone_admin.title').' — '.achbotPhoneModeLabel($phonePolicy['mode']);
         } catch (Throwable $ignored) {$phoneLabel=achbotMessage('phone_admin.unavailable');}
         $rows[]=[['text'=>$phoneLabel,'callback_data'=>'gr|ph|'.$method]];
         return ['text'=>$text,'keyboard'=>achbotGatewayAdminMarkup(

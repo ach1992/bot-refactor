@@ -13,6 +13,10 @@ File placement does not authorize a recipient. Existing actor/owner checks and e
 
 ## Presentation conventions
 
+- Use spaced em dash (—) for titles/qualifiers and item/status labels,
+  spaced pipe (|) for parallel compact facts, and directional arrows only
+  for actual navigation or direction. Preserve punctuation, syntax, URLs,
+  literal data and operator-authored content; never globally replace dots.
 - Use ASCII digits (`0`–`9`) in bot-owned visible numbers and examples. Keep dates, amounts, IDs and units meaningful; never rewrite customer-supplied names/messages or protocol payloads merely for appearance.
 - A complete message or control may start with one relevant emoji. Reuse the same cue for the same task: `💰` wallet, `💳` payment, `📋` subscriptions/plans, `📦` volume, `📅` time, `💬` support, `🔎` search, `🔙` back, `♻️` renewal, `🔄` refresh, `✅` confirmed success, `⚠️` uncertainty or a problem, `❌` cancel and `⛔️` access denial.
 - Use 🎫 شناسه عددی for numeric Telegram identities (not invoice IDs or
