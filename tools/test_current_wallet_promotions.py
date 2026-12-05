@@ -2,6 +2,8 @@
 """Actual wallet promotion routes and financial settlement, isolated MariaDB."""
 from catalog_fixture import message as catalog_message
 import argparse, json, subprocess, time
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from customer_route_fixture import seed, ROOT, DB, DRIVER, owned, write_route_driver
@@ -311,6 +313,23 @@ def exercise():
             r=click(r,'section_'+section);r=click(r,'field_'+name)
             if choice:r=click(r,'choose_'+choice)
             return click(admin(text=value),'home')
+        def wallet_preview(r):
+            payload=next(e[1] for e in reversed(r['events']) if e[0] in ('edit','send'))
+            assert isinstance(payload,dict) and payload['is_rtl'] and payload['skip_entity_detection'],r
+            assert not any(b.startswith('promoP_') for b in buttons(r)),r
+            blocks=payload['blocks']
+            assert len(blocks)%2==0
+            sections={}
+            for i in range(0,len(blocks),2):
+                heading,text=blocks[i:i+2]
+                assert heading['type']=='heading' and text['type']=='paragraph' and heading['text'] not in sections
+                sections[heading['text']]=text['text']
+            return sections
+        msg=lambda key,**kw:catalog_message('payment.promotions.'+key,**kw)
+        def value(key,text):return msg(key)+': '+str(text)
+        def schedule(d):
+            date=lambda stamp:datetime.fromtimestamp(stamp,ZoneInfo('Asia/Tehran')).strftime('%Y-%m-%d %H:%M')
+            return value('start',msg('guide_now') if d['start']==0 else date(d['start']))+'\n'+value('end',msg('guide_no_expiry') if d['end'] is None else date(d['end']))
         r=admin(callback='promoHome')
         assert {'promoList_gift_0','promoList_topup_0'}<=set(buttons(r))
         r=admin(callback='promoEdit_gift_0')
@@ -327,7 +346,22 @@ def exercise():
         r=field(r,'limits','remaining','2','number')
         r=click(r,'save')
         cb=next(b for b in buttons(r) if b.startswith('promoResume_'))
+        key=cb.removeprefix('promoResume_')
+        gift_draft=json.loads(sql(f"SELECT payload FROM promotion_admin_drafts WHERE draft_key='{key}'"))
+        count=sql("SELECT COUNT(*) FROM users")
+        before=sql("CHECKSUM TABLE discounts,promotion_admin_drafts,discount_redemptions,wallet_entries")
         r=admin(callback=cb);r=click(r,'preview')
+        gift_view=wallet_preview(r)
+        assert gift_view=={
+            msg('preview'):msg('guide_draft_status'),
+            msg('guide_identity'):value('title','Wallet Gift')+'\n'+value('guide_gift_code','ADMIN_GIFT'),
+            msg('wallet_benefits'):value('wallet_gift_amount','2,500'+catalog_message('labels.currency_toman_suffix')),
+            msg('guide_scope'):msg('audience')+':\n'+msg('guide_everyone'),
+            msg('guide_schedule'):schedule(gift_draft),
+            msg('wallet_limits'):value('remaining',2)+'\n'+value('limit',1),
+            msg('preview_estimate_title'):msg('wallet_estimate',count=f'{int(count):,}')+'\n'+msg('wallet_gift_sample',bonus='2,500')
+        },gift_view
+        assert sql("CHECKSUM TABLE discounts,promotion_admin_drafts,discount_redemptions,wallet_entries")==before
         r=admin(callback=next(b for b in buttons(r) if b.startswith('promoA_')))
         gid=int(sql("SELECT id FROM discounts WHERE hash_id='ADMIN_GIFT'"))
         assert sql(f'SELECT CONCAT(rule_mode,":",amount,":",can_use,":",is_active) FROM discounts WHERE id={gid}')=='gift:2500:1:1',r
@@ -385,14 +419,28 @@ def exercise():
         for action in ('field_audience','metric_replace','pick_users','toggle_2001','leafdone','return','home'):
             r=click(r,action)
         r=click(r,'save')
-        r=admin(callback=next(b for b in buttons(r) if b.startswith('promoResume_')))
-        r=click(r,'preview')
+        cb=next(b for b in buttons(r) if b.startswith('promoResume_'))
+        key=cb.removeprefix('promoResume_')
+        topup_draft=json.loads(sql(f"SELECT payload FROM promotion_admin_drafts WHERE draft_key='{key}'"))
+        before=sql("CHECKSUM TABLE discounts,promotion_admin_drafts,discount_redemptions,wallet_entries")
+        r=admin(callback=cb);r=click(r,'preview')
+        topup_view=wallet_preview(r)
+        assert topup_view=={
+            msg('preview'):msg('guide_draft_status'),msg('guide_identity'):value('title','Wallet Topup'),
+            msg('wallet_benefits'):'\n'.join([value('wallet_bonus_amount','25%'),value('wallet_min',50000),value('wallet_cap',15000)]),
+            msg('guide_scope'):'\n'.join([msg('audience')+':',msg('guide_all_conditions')+' (1) — ALL','1. '+msg('guide_users')+' (1)','1.   #2001 — Fixture · fixture · 2001']),
+            msg('guide_schedule'):schedule(topup_draft),
+            msg('wallet_topup_limits'):'\n'.join([value('remaining',2),value('limit',1),value('priority',10)]),
+            msg('preview_estimate_title'):'\n'.join([msg('wallet_estimate',count='1'),msg('wallet_topup_sample',principal='100,000',bonus='15,000',total='115,000'),msg('wallet_priority_note')])
+        },topup_view
+        assert sql("CHECKSUM TABLE discounts,promotion_admin_drafts,discount_redemptions,wallet_entries")==before
         assert catalog_message('payment.promotions.wallet_priority_note').strip() in body(r) and '15,000' in body(r) and '115,000' in body(r),r
         assert 'تعداد دریافت قطعی هدیه' in body(r),r
         r=admin(callback=next(b for b in buttons(r) if b.startswith('promoA_')))
         tid=int(sql("SELECT id FROM discounts WHERE title='Wallet Topup'"))
         assert sql(f'SELECT CONCAT(rule_mode,":",type,":",amount,":",is_active,":",min_price,":",max_discount,":",priority,":",expire_count,":",can_use) FROM discounts WHERE id={tid}')=='topup:percent:25:1:50000:15000:10:2:1',r
         cases.append('top-up guided preview and activation')
+        cases.append('rich_wallet_gift_and_topup_mode_specific_terms_and_samples')
         fallback=rule('topup','topup:fallback',5000,quota=-1,limit=-1)
         # Real customer drafts must choose exactly one eligible reward.
         pid,h,r=draft(2002)

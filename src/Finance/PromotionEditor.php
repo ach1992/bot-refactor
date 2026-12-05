@@ -463,7 +463,9 @@ function achbotPromotionPreviewSections(mysqli $db,array $draft,?array $row,arra
         if ($mode==='coupon' && (int)$row['expire_date']>0)
             $d['end']=$d['end']===null?(int)$row['expire_date']:min($d['end'],(int)$row['expire_date']);
     }
-    $sections[]=['heading'=>achbotMessage('payment.promotions.preview'),'lines'=>[$intro]];
+    $introLines=[$intro];
+    if ($row!==null && $facts['token']===null) $introLines[]=achbotMessage('payment.promotions.preview_unavailable');
+    $sections[]=['heading'=>achbotMessage('payment.promotions.preview'),'lines'=>$introLines];
     $fields=achbotPromotionEditorFields($mode,in_array($mode,['coupon','gift'],true) && ($d['id']??null)===null);
     foreach (achbotPromoGuideSections($d+['id'=>null]) as $key=>[$heading,$fs]) {
         $lines=[];
@@ -474,13 +476,14 @@ function achbotPromotionPreviewSections(mysqli $db,array $draft,?array $row,arra
             if (in_array($field,['servers','plans','categories'],true)) {
                 $ids=achbotPromoGuideScopeIds($d,$field);
                 $lines[]=$label.($ids===null?': '.achbotMessage('payment.promotions.all'):($ids?':':': '.achbotMessage('payment.promotions.guide_no_selection')));
-                if ($ids) array_push($lines,...achbotAudienceProjectionIds($db,$field,$ids));
+                foreach ($facts['targets'][$field]??[] as $ref)
+                    $lines[]=achbotAudienceProjectionReferenceLine($ref['id'],$ref['title'],$ref['available'],true);
             } elseif ($field==='legacytarget') {
                 $target=$d['target_type']??'all';
                 if ($target==='all') $lines[]=$label.': '.achbotMessage('payment.promotions.all');
                 else {
                     $lines[]=$label.':';
-                    array_push($lines,...achbotAudienceProjectionIds($db,match($target){'server'=>'servers','plan'=>'plans','category'=>'categories'},[(int)$d['target_id']]));
+                    array_push($lines,...achbotAudienceProjectionIds($db,match($target){'server'=>'servers','plan'=>'plans','category'=>'categories'},[(int)$d['target_id']],true));
                 }
             } elseif ($field==='definition' || $field==='audience') {
                 $lines[]=$label.':';
@@ -491,8 +494,8 @@ function achbotPromotionPreviewSections(mysqli $db,array $draft,?array $row,arra
                     if ($facts['groups']) {
                         $lines[]=achbotMessage('payment.promotions.preview_any_named_group');
                         foreach ($facts['groups'] as $group) {
-                            $lines[]='#'.$group['id'].' — '.$group['title'];
-                            array_push($lines,...achbotAudienceProjectionLines($db,$group['definition'],'  ',true));
+                            $lines[]=achbotAudienceProjectionReferenceLine($group['id'],$group['title'],$group['available'],true);
+                            if ($group['available']) array_push($lines,...achbotAudienceProjectionLines($db,$group['definition'],'  ',true));
                         }
                     }
                 }
@@ -510,11 +513,11 @@ function achbotPromotionPreviewSections(mysqli $db,array $draft,?array $row,arra
             $lines[]=achbotMessage('phone_admin.scope_and');
         if ($lines) $sections[]=['heading'=>$heading,'lines'=>$lines];
     }
-    $estimate=achbotPromotionPreviewLiteral(achbotMessageHtml(in_array($mode,['gift','topup'],true)?'payment.promotions.wallet_estimate':'payment.promotions.estimate',
+    $estimate=$facts['count']===null?achbotMessage('payment.promotions.preview_estimate_unavailable'):achbotPromotionPreviewLiteral(achbotMessageHtml(in_array($mode,['gift','topup'],true)?'payment.promotions.wallet_estimate':'payment.promotions.estimate',
         ['count'=>number_format($facts['count'])]));
     $lines=[$estimate];
     if ($row!==null) {
-        $lines[]=achbotPromotionPreviewLiteral(achbotPromotionSample($db,$row,$facts['config'],$now));
+        $lines[]=$facts['token']===null?achbotMessage('payment.promotions.sample_unavailable'):achbotPromotionPreviewLiteral(achbotPromotionSample($db,$row,$facts['config'],$now));
         if ($mode==='coupon') $lines[]=achbotMessage('payment.promotions.coupon_scope_note');
         elseif ($mode==='topup') $lines[]=achbotMessage('payment.promotions.wallet_priority_note');
     }
@@ -563,17 +566,17 @@ function achbotPromotionRichPreviewPages(array $sections): array {
  * page/action is bound by a view fingerprint. Never recount membership
  * or silently substitute changed names, groups, sample or policy.
  * The existing approval token remains the business authorization. */
-function achbotPromotionRichPreviewView(array $pages,array $rows,string $identity,string $prefix,int $count,
+function achbotPromotionRichPreviewView(array $pages,array $rows,string $identity,string $prefix,?int $count,
     int $page=0,?string $expected=null): array {
     $tag=substr(hash('sha256',json_encode([$identity,$pages,$rows,$count],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)),0,16);
     if (!isset($pages[$page]) || ($expected!==null && !hash_equals($tag,$expected)))
         throw new DomainException('promotion_preview_stale');
-    $blocks=$pages[$page];
+    $blocks=$pages[$page];$countKey=$count??'x';
     if (count($pages)>1) {
         $blocks[]=['type'=>'paragraph','text'=>achbotMessage('phone_admin.page',['page'=>$page+1,'pages'=>count($pages)])];
         $nav=[];
-        if ($page>0) $nav[]=achbotPromotionButton('‹',$prefix.($page-1).'_'.$count.'_'.$tag);
-        if ($page+1<count($pages)) $nav[]=achbotPromotionButton('›',$prefix.($page+1).'_'.$count.'_'.$tag);
+        if ($page>0) $nav[]=achbotPromotionButton('‹',$prefix.($page-1).'_'.$countKey.'_'.$tag);
+        if ($page+1<count($pages)) $nav[]=achbotPromotionButton('›',$prefix.($page+1).'_'.$countKey.'_'.$tag);
         array_unshift($rows,$nav);
     }
     return [['is_rtl'=>true,'skip_entity_detection'=>true,'blocks'=>$blocks],achbotPromotionKeyboard($rows)];

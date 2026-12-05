@@ -91,7 +91,14 @@ revisions; membership may change without changing the definition.
 Approval and saved-rule previews project the full captured typed audience,
 including nested ALL/ANY groups, named segment definitions, all selected
 target IDs and literal names (or the missing-ID label), complete policy
-fields and the same count/sample. Native Rich blocks page long content
+fields and the same count/sample. Read-only inspection retains selected
+unavailable references and any known names. An incomplete named-group
+definition has no audience estimate; a missing or inactive commercial
+target or unresolved group suppresses approval/Enable under the existing
+validation contract. Historical/absent predicate identities remain valid
+where the compiler already accepts them. Zero/omitted activity windows
+mean all history, with activity counts distinct from granted units and
+subscription expiry expressed in future days. Native Rich blocks page long content
 without truncating it. Navigation retains the captured count and checks
 the reconstructed projection fingerprint and existing action identity;
 a changed definition, label, sample or action requires a new preview.

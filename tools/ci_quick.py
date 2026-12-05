@@ -497,6 +497,7 @@ REQUIRED_SCENARIOS = {
             "transport_and_decode_failure_restore_submission")
     ),
     "current_wallet_promotions": (
+        "rich_wallet_gift_and_topup_mode_specific_terms_and_samples",
         "terminal promotion credit retention preserves exact report and receipt",
         "original held and later recovered promotion notice is not compacted",
         "all registered manual methods preserve nominal reward and original replay",
@@ -518,6 +519,10 @@ REQUIRED_SCENARIOS = {
         "wallet specific report filters, truthful labels and safe unused draft discard",
     ),
     "current_promotion_commerce": (
+        "rich_nested_exact_history_windows_activity_counts_and_subscription_scope",
+        "rich_commercial_full_literal_policy_forward_backward_sample_and_approval",
+        "rich_unavailable_group_and_commercial_target_inspection_repair_no_mutation",
+        "rich_coupon_mode_specific_financial_scope_and_legacy_projection",
         "rich_full_audience_paging_captured_count_stale_label_and_saved_detail",
         "actual_admin_group_builder_nested_conditions_and_permissions",
         "actual_admin_campaign_draft_preview_explicit_enable_and_stale_editor",

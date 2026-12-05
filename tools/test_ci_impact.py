@@ -431,6 +431,10 @@ class ImpactTests(unittest.TestCase):
         for path, expected in (
             ("src/Finance/PromotionReports.php", {"current_promotion_commerce","current_wallet_promotions"}),
             ("src/Finance/Routes/PromotionAdministration.php", {"current_promotion_commerce","current_wallet_promotions"}),
+            ("src/Finance/PromotionGuidedEditor.php", {"current_promotion_commerce","current_wallet_promotions","current_customer_routes"}),
+            ("src/Finance/PromotionEditor.php", {"current_promotion_commerce","current_wallet_promotions"}),
+            ("src/Finance/PromotionDrafts.php", {"current_promotion_commerce","current_wallet_promotions"}),
+            ("src/Finance/PromotionAdministration.php", {"current_promotion_commerce","current_wallet_promotions"}),
             ("src/Finance/Routes/ManualCheckout.php", {"current_customer_routes","current_wallet_promotions","manual_checkout_conversation","payment_ux"}),
             ("src/Finance/Routes/PrePayment.php", {"current_customer_routes","current_wallet_promotions","manual_checkout_conversation","payment_ux"}),
             ("src/Services/Resolution.php", {"current_customer_routes","current_promotion_commerce"}),
