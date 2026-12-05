@@ -2806,6 +2806,29 @@ DELIMITER ;
                 assert sql(f"SELECT COUNT(*) FROM wallet_entries WHERE source_kind='service_debit' AND source_ref='{unpaid}'")=='0'
                 cases.append(mode+'_verified_late_receipt_credits_cancelled_quote_once')
 
+                # Paid unlimited volume is a valid selected renewal plan.
+                # Changing its access plan must not modify current quota,
+                # expiry, balance, or original financial history. The locked
+                # physical plan gate (not just a catalogue fixture) is used.
+                old_volume=int(sql("SELECT volume_bytes FROM server_plans WHERE id=8"))
+                assert old_volume>0
+                sql("UPDATE server_plans SET volume_bytes=0 WHERE id=8")
+                current=native(order)
+                entitlement=(current['data_limit'],current['expire'])
+                before=finance()
+                try:
+                    r=php(mode,'plan',order=order,plan=8);assert r['success'],r
+                    assert sql(f"SELECT fileid FROM orders_list WHERE id={order}")=='8'
+                    assert (native(order)['data_limit'],native(order)['expire'])==entitlement
+                    assert finance()==before
+                    r=php(mode,'plan',order=order,plan=7);assert r['success'],r
+                    assert sql(f"SELECT fileid FROM orders_list WHERE id={order}")=='7'
+                    assert (native(order)['data_limit'],native(order)['expire'])==entitlement
+                    assert finance()==before
+                finally:
+                    sql(f"UPDATE server_plans SET volume_bytes={old_volume} WHERE id=8")
+                cases.append(mode+'_paid_unlimited_plan_selection_preserves_current_entitlement_and_money')
+
                 # Real relocation, not a fabricated order row: capacity
                 # remains tied to the original BUY reservation. Inject SQL
                 # failure after Native DELETE and recover local finality.

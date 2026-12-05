@@ -474,7 +474,7 @@ function achbotPhysicalSelectPlan(mysqli $db,int $orderId,int $newPlanId,int $ac
         achbotPhysicalNoPendingPayments($db,$all,achbotPhysicalPlanChangesLocalPlan($all,$newPlanId));
         if (!$admin) {
             require_once __DIR__.'/../Purchase/OrderWrites.php';
-            if (achbotPaidPlanForOrder($db,$order,$newPlanId,true)===null)
+            if (achbotPaidPlanForOrder($db,$order,$newPlanId,true,allowUnlimitedVolume:true)===null)
                 throw new RuntimeException('physical_plan_not_eligible');
         }
         $targetSha=achbotPhysicalTargetFingerprint($db,$order);

@@ -132,6 +132,9 @@ LEAF_OWNERS = {
         "admin_wallet", "wallet_transfer", "current_wallet_promotions",
         "current_payment_readiness", "wallet_first_fresh_schema",
     },
+    "src/Subscription/ChangePlan.php": {
+        "current_customer_routes", "current_subscription_actions", "telegram_html_callsite_parity",
+    },
     "src/Admin/RenewalSettings.php": {
         "current_referral_settings", "management_menu_context", "telegram_html_callsite_parity",
     },

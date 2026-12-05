@@ -348,12 +348,118 @@ def check_shared_commerce_operations(sql, run):
     return report
 
 
+def check_change_plan(sql,run,callbacks,state,recorded):
+    details=run('recorded_detail',order=recorded)['events'][0][2]
+    # Change Plan uses actual renewal subjects rather than the BUY-only
+    # category/capacity filter, and the exact source's original role view.
+    original_plans=sql('SELECT * FROM server_plans ORDER BY id')
+    original_state=sql("SELECT value FROM setting WHERE type='BOT_STATES'")
+    original_user=sql("SELECT CONCAT(is_agent,':',discount_percent) FROM users WHERE userid=2001")
+    original_plan_title=sql('SELECT title FROM server_plans WHERE id=7')
+    sql("INSERT INTO server_categories(id,title,parent,active) VALUES (301,'Three months',0,1),(302,'Empty category',0,1)")
+    sql("UPDATE server_plans SET title='300 GB' WHERE id=7")
+    sql("INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids) VALUES "
+        "(301,301,2,'300 GB',7776000,322122547200,200000,'',1,'fixture','[1]'),"
+        "(302,301,2,'Unlimited one',7776000,0,300000,'',1,'fixture','[1]'),"
+        "(303,1,2,'Unlimited two',2592000,0,150000,'',1,'fixture','[1]'),"
+        "(304,2,2,'Inactive category renewal',2592000,1073741824,1000,'',1,'fixture','[1]'),"
+        "(305,999,2,'Missing category renewal',2592000,1073741824,1000,'',1,'fixture','[1]'),"
+        "(306,302,2,'Inactive plan',2592000,1073741824,1000,'',0,'fixture','[1]'),"
+        "(307,302,2,'Trial price',2592000,1073741824,0,'',1,'fixture','[1]'),"
+        "(308,302,2,'Invalid units',0,1073741824,1000,'',1,'fixture','[1]'),"
+        "(309,302,2,'Invalid groups',2592000,1073741824,1000,'',1,'fixture','[]'),"
+        "(310,302,4,'Wrong server',2592000,1073741824,1000,'',1,'fixture','[1]')")
+    state(renewAutoState='on',agencyPlanDiscount='on')
+    sql("UPDATE users SET is_agent=1,discount_percent='"+json.dumps({'normal':20,'plans':{'301':25,'302':100}})+"' WHERE userid=2001")
+    def snap_change_plan():
+        return sql('CHECKSUM TABLE orders_list,users,pays,service_operations,wallet_entries,service_plan_changes,service_effects,server_plans')
+    before=snap_change_plan()
+    def open_plan(actor=2001,admin_view=False,**kw):
+        source=run('recorded_detail',order=recorded,actor=actor,admin_view=admin_view)
+        assert source['events'] and f'changePlan_{recorded}' in callbacks(source),source
+        return run('extensions',actor=actor,callback=f'changePlan_{recorded}',callback_markup=source['events'][0][2],**kw)
+    r=open_plan();assert len(r['events'])==1 and r['events'][0][0]=='edit' and r['events'][0][4]==81,r
+    selector=r['events'][0][2]
+    rows=json.loads(selector)['inline_keyboard'];flat=[b for row in rows for b in row]
+    money=catalog_message('labels.currency_toman_suffix')
+    assert [b['callback_data'] for b in flat]==[
+        'wizwizch',f'confirmChangePlan_{recorded}_7',f'confirmChangePlan_{recorded}_303',
+        'wizwizch',f'confirmChangePlan_{recorded}_304',
+        'wizwizch',f'confirmChangePlan_{recorded}_301',f'confirmChangePlan_{recorded}_302',
+        'wizwizch',f'confirmChangePlan_{recorded}_305',f'changePlanBack_{recorded}_c'],flat
+    assert [b['text'] for b in flat[:-1]]==[
+        'Category','300 GB - 80'+money,'Unlimited two - 120,000'+money,
+        'Inactive category','Inactive category renewal - 800'+money,
+        'Three months','300 GB - 150,000'+money,'Unlimited one - '+catalog_message('labels.free_price'),
+        catalog_message('purchase.catalogue.context_unknown')+' (#999)','Missing category renewal - 800'+money],flat
+    assert r['events'][0][1]==catalog_message('renewal.extensions.message.143c7f81f1')
+    # An administrator inspecting a customer's order sees the owner's
+    # renewal price, not the administrator's own purchase/free pricing.
+    r=open_plan(9001,True)
+    arows=json.loads(r['events'][0][2])['inline_keyboard']
+    assert arows[:-1]==rows[:-1] and arows[-1][0]['callback_data']==f'changePlanBack_{recorded}_a',r
+    admin_selector=r['events'][0][2]
+    for actor,context,keys,last in [(2001,'c',selector,'changeAgentOrder1'),(9001,'a',admin_selector,'managePanel')]:
+        r=run('extensions',actor=actor,callback=f'changePlanBack_{recorded}_{context}',callback_markup=keys)
+        assert len(r['events'])==1 and r['events'][0][0]=='edit' and r['events'][0][4]==81,r
+        assert callbacks(r)[-1]==last,r
+        # Current detail can report unavailable Native data without
+        # converting Back into a financial or Native mutation.
+        assert str(sql(f"SELECT remark FROM orders_list WHERE id={recorded}")) in r['events'][0][1],r
+    # Current role, own order and actual bot source proof.
+    for actor,callback,keys,extra in [
+        (2002,f'changePlanBack_{recorded}_c',selector,{}),
+        (2001,f'changePlanBack_{recorded}_a',admin_selector,{}),
+        (2001,f'changePlanBack_{recorded}_c',selector,{'unproven_button':True}),
+        (2001,f'changePlanBack_{recorded}_c',selector,{'source_bot_id':12345}),
+        (2001,f'changePlanBack_{recorded}_c',selector,{'chat_type':'group'}),
+        (2001,f'changePlanBack_{recorded}_a',selector,{}),
+        (2001,f'confirmChangePlan_{recorded}_307',selector,{})]:
+        r=run('extensions',actor=actor,callback=callback,callback_markup=keys,**extra)
+        assert not any(e[0] in ('edit','send','delete') for e in r['events']),r
+    # Uncertain edit is not retried as a new message. Definitively
+    # unavailable target permits one exact replacement and retirement.
+    r=open_plan(edit_result=None,record_delete=True)
+    assert [e[0] for e in r['events']]==['edit'],r
+    reject={'ok':False,'error_code':400,'description':'Bad Request: message to edit not found'}
+    r=open_plan(edit_result=reject,record_delete=True,sent_id=101)
+    assert [e[0] for e in r['events']]==['edit','send','delete'] and r['events'][-1]==['delete',81,2001],r
+    r=open_plan(edit_result=reject,record_delete=True,send_result=None)
+    assert [e[0] for e in r['events']]==['edit','send'],r
+    # The shared renderer retires a disposable multipart selector only
+    # after every part is acknowledged; all parts remain read-only.
+    text='A'*3800+'\n\n'+'B'*1500
+    r=run('owned_detail_presentation',body=text,keys=selector,record_delete=True,sent_ids=[101,102])
+    assert [e[0] for e in r['events']]==['send','send','delete','result'] and r['events'][-1]==['result',True],r
+    assert json.loads(r['events'][0][2])['inline_keyboard']==[] and r['events'][1][2]==selector,r
+    r=run('owned_detail_presentation',body=text,keys=selector,record_delete=True,sent_ids=[101,102],send_results=[{'ok':True,'result':{'message_id':101,'chat':{'id':2001}}},None])
+    assert [e[0] for e in r['events']]==['send','send','result'] and r['events'][-1]==['result',False],r
+    assert snap_change_plan()==before,'navigation mutated protected state'
+    # Back remains available after a configuration change. Empty
+    # eligible groups do not create phantom headings or send Home.
+    state(renewAutoState='on',changePlanState='off')
+    r=run('extensions',callback=f'changePlanBack_{recorded}_c',callback_markup=selector)
+    assert [e[0] for e in r['events']]==['edit'],r
+    state(renewAutoState='on')
+    sql('UPDATE server_plans SET active=0 WHERE id IN (7,301,302,303,304,305)')
+    # Opening from a previously displayed valid detail is still a
+    # read-only catalogue with a usable contextual Back.
+    r=run('extensions',callback=f'changePlan_{recorded}',callback_markup=details)
+    assert r['events'][0][0]=='edit' and callbacks(r)==[f'changePlanBack_{recorded}_c'],r
+    sql("DELETE FROM server_plans WHERE id BETWEEN 301 AND 310; DELETE FROM server_categories WHERE id IN (301,302); UPDATE server_plans SET active=1 WHERE id=7")
+    sql("UPDATE server_plans SET title='"+original_plan_title+"' WHERE id=7")
+    agent,discount=original_user.split(':',1)
+    sql("UPDATE users SET is_agent="+agent+",discount_percent='"+discount+"' WHERE userid=2001")
+    sql("UPDATE setting SET value='"+original_state+"' WHERE type='BOT_STATES'")
+    assert sql('SELECT * FROM server_plans ORDER BY id')==original_plans
+
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument('--run-disposable',required=True,action='store_true')
     p.add_argument('--report',type=Path)
     p.add_argument('--focused-commerce-report',action='store_true')
-    p.add_argument('--section',choices=('all','checkout','content','catalogue-admin','shared-commerce'),default='all')
+    p.add_argument('--section',choices=('all','checkout','content','catalogue-admin','shared-commerce','change-plan'),default='all')
     args=p.parse_args();cases=[]
     if args.focused_commerce_report and args.section!='all':
         p.error('Use the focused commerce report or an explicit section')
@@ -391,6 +497,8 @@ def main():
             assert r.returncode==0,(op,kw,r.returncode,r.stdout[-1200:],r.stderr[-1600:])
             for line in r.stderr.splitlines():
                 if op=='exemption' and kw.get('update_id')==499 and 'admin_channel_exemption_source_or_commit_unconfirmed' in line:
+                    continue
+                if op=='owned_detail_presentation' and line.startswith('achbot_subscription_view_unconfirmed part='):
                     continue
                 assert line.startswith('[AChBot] '),(op,line)
                 diagnostic=json.loads(line[len('[AChBot] '):])
@@ -606,6 +714,14 @@ def main():
             sql(f"INSERT INTO server_info(id,title,ucount,remark,flag,active,state) VALUES ({sid},'Server {sid}','{capacity}','fixture','',{active},{server_state}); INSERT INTO server_config(id,panel_url,type,username,password,provider_connection_id,provider_instance_key,provider_version,provider_enabled) VALUES ({sid},'https://fixture.invalid','pasarguard','fixture','fixture',{sid},REPEAT('a',32),'5.5.1',1)")
         for pid,sid,cat,active,groups in [(7,2,1,1,'[1]'),(8,2,1,0,'[1]'),(9,3,1,1,'[1]'),(10,4,1,1,'[1]'),(11,5,1,1,'[1]'),(12,6,1,1,'[]'),(13,6,2,1,'[1]')]:
             sql(f"INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids) VALUES ({pid},{cat},{sid},'Plan {pid}',2592000,2147483648,100,'description',{active},'fixture','{groups}')")
+        if args.section=='change-plan':
+            state(renewAutoState='on')
+            recorded=run('seed_order',recorded=True)['events'][0][1]
+            original_pay=int(sql(f"SELECT pay_row_id FROM service_effects WHERE order_id={recorded}"))
+            sql(f"UPDATE pays SET agent_count=3,price=1,volume=5,day=30,state='paid_with_wallet' WHERE id={original_pay}; UPDATE service_effects SET ordinal=3 WHERE order_id={recorded}; UPDATE orders_list SET fileid=8,amount=0,agent_bought=1 WHERE id={recorded}")
+            check_change_plan(sql,run,callbacks,state,recorded)
+            cases.append('change_plan_grouped_current_owner_prices_contextual_back_and_safe_replacement')
+            return finish()
         if args.section in ('all', 'checkout'):
             r=run('capacity',callback='availableServers2')
             body=json.dumps(r,ensure_ascii=False)
@@ -2358,8 +2474,11 @@ def main():
         assert eligible()==['eligibility',True,True,True,[False,False,False,True]]
         state(renewAutoState='on')
         assert not callbacks(run('renew',actor=2002,callback=f'renewAccountAsk{recorded}'))
-        assert f'confirmChangePlan_{recorded}_7' in callbacks(run('extensions',callback=f'changePlan_{recorded}'))
+        details=run('recorded_detail',order=recorded)['events'][0][2]
+        assert f'confirmChangePlan_{recorded}_7' in callbacks(run('extensions',callback=f'changePlan_{recorded}',callback_markup=details))
         cases.append('recorded_paid_create_exact_origin_all_terminal_states_and_negative_controls')
+        check_change_plan(sql,run,callbacks,state,recorded)
+        cases.append('change_plan_grouped_current_owner_prices_contextual_back_and_safe_replacement')
         # Existing unlimited volume is supported by the common renewal
         # engine. Manual/auto/consent must not disagree about its plan.
         sql("UPDATE server_plans SET volume_bytes=0,duration_seconds=2592000,price=125,active=0 WHERE id=8")

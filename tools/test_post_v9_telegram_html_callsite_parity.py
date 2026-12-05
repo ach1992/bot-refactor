@@ -46,6 +46,7 @@ TARGETS = (
     "src/Finance/Routes/DiscountEntry.php",
     "src/Finance/Routes/Checkout.php",
     "src/Finance/Routes/Extensions.php",
+    "src/Subscription/ChangePlan.php",
     "src/Finance/Routes/ManualReceipts.php",
     "src/Finance/Routes/PrePayment.php",
     "src/Finance/Routes/RenewalCheckout.php",
