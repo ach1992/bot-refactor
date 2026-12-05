@@ -57,9 +57,11 @@ function bot($method,$payload) {
         // the claim must already be visible as an exact committed identity.
         $probe=new mysqli('localhost','root','',$GLOBALS['argv'][3],0,$GLOBALS['argv'][2]);
         $mid=(int)$payload['message_id'];
-        $row=$probe->query("SELECT j.id,j.`offset`,m.id AS row_id FROM bc_jobs j
+        $row=$probe->query("SELECT j.id,j.`offset`,m.id AS row_id,m.pin_uncertain FROM bc_jobs j
             JOIN bc_messages m ON m.broadcast_id=j.broadcast_id
             WHERE j.state=2 AND m.userid=$uid AND m.message_id=$mid")->fetch_assoc();
+        if ($method==='pinChatMessage' && (int)$row['pin_uncertain']!==1)
+            throw new RuntimeException('fixture_pin_claim_not_durable');
         $event['claim']=['job'=>(int)$row['id'],'cursor'=>(string)$row['offset'],'row'=>(string)$row['row_id']];
         $probe->close();
     }
@@ -70,6 +72,19 @@ function bot($method,$payload) {
         $target=$GLOBALS['actionMode']?'bc_jobs':'send_list';
         $id=$GLOBALS['actionMode']?18:8;
         $GLOBALS['connection']->query("UPDATE $target SET state=4 WHERE id=$id AND state=2");
+    }
+    if ($mode==='pin_mixed' && $uid===1001) return null;
+    if ($mode==='pin_mixed' && $uid===9001)
+        return (object)['ok'=>false,'error_code'=>400,'description'=>'Bad Request: chat not found'];
+    if ($mode==='pin_cancel_late_rejection' && $uid===1001) {
+        $db=$GLOBALS['connection'];
+        $db->query('UPDATE bc_jobs SET state=4 WHERE id=18 AND state=2');
+        require_once $GLOBALS['root'].'/src/Broadcast/HistoryCleanup.php';
+        $preview=achbotBroadcastCleanupPreview($db,9001,9001,2,'j8');
+        if ($preview['messages']!==2 ||
+            achbotBroadcastCleanupConfirm($db,9001,9001,2,'j8',$preview['token'])['status']!=='queued')
+            throw new RuntimeException('fixture_late_pin_rejection_preview');
+        return (object)['ok'=>false,'error_code'=>400,'description'=>'Bad Request: chat not found'];
     }
     if ($mode==='other_forbidden' && $uid===1001)
         return (object)['ok'=>false,'error_code'=>403,'description'=>'Forbidden: bot is not a member of the chat'];
@@ -197,6 +212,18 @@ if ($mode==='retention') {
     echo json_encode(['preview'=>$preview,'done'=>$drain()],JSON_THROW_ON_ERROR);
     return;
 }
+if (str_starts_with($mode,'cleanup:')) {
+    require_once $root.'/src/Broadcast/HistoryCleanup.php';
+    $spec=json_decode(substr($mode,8),true,32,JSON_THROW_ON_ERROR);
+    $out=match($spec['op']) {
+        'preview'=>achbotBroadcastCleanupPreview($connection,9001,9001,$spec['mode']??2,'j8'),
+        'confirm'=>achbotBroadcastCleanupConfirm($connection,9001,9001,$spec['mode']??2,'j8',$spec['token']),
+        'slice'=>achbotBroadcastCleanupSlice($connection,9001,1),
+        'status'=>achbotBroadcastCleanupStatus($connection,8)
+    };
+    echo json_encode($out,JSON_THROW_ON_ERROR);
+    return;
+}
 if ($mode==='outcomes') {
     echo json_encode(achbotBroadcastOutcomeCounts($connection,8),JSON_THROW_ON_ERROR);
     return;
@@ -291,7 +318,7 @@ def main():
         def seed(kind='text'):
             trace.write_text('')
             notices.write_text('')
-            sql("DELETE FROM broadcast_ad_attributions; DELETE FROM broadcast_ad_entries; DELETE FROM bc_jobs WHERE body_source_action_id IS NOT NULL; DELETE FROM bc_jobs; DELETE FROM bc_messages; DELETE FROM broadcast_recipients; DELETE FROM send_list; UPDATE users SET step='none',marketing_consent=1,marketing_revision=1,marketing_changed_at=UTC_TIMESTAMP(6),marketing_reenabled_by=NULL; "
+            sql("DELETE FROM broadcast_ad_attributions; DELETE FROM broadcast_ad_entries; DELETE FROM broadcast_history_cleanup; DELETE FROM bc_jobs WHERE body_source_action_id IS NOT NULL; DELETE FROM bc_jobs; DELETE FROM bc_messages; DELETE FROM broadcast_recipients; DELETE FROM send_list; UPDATE users SET step='none',marketing_consent=1,marketing_revision=1,marketing_changed_at=UTC_TIMESTAMP(6),marketing_reenabled_by=NULL; "
                 "INSERT INTO send_list(id,type,state,text,text_html,file_id,chat_id,message_id) VALUES "
                 "(7,'text',1,'historical pending',NULL,NULL,NULL,NULL),"
                 f"(8,'{kind}',1,'literal <b> &','<b>سلام</b> &amp; &lt;tag&gt;','fixture-photo',9001,42)")
@@ -1075,6 +1102,7 @@ def main():
         run('action:normal');run('action:normal')
         action_result(3,2,0)
         assert [e['uid'] for e in events()]==users
+        assert sql('SELECT pin_uncertain FROM bc_messages WHERE userid=1001')=='1'
         cases.append('message_action_killed_after_claim_recovers_next_without_replay')
         for mode in ('cancel_before_claim','cancel_during_send'):
             seed_action('pin')
@@ -1098,7 +1126,7 @@ def main():
         for mode in ('action:normal','off:action:normal'):
             seed_action('pin')
             sql("CREATE TRIGGER owned_fail_action BEFORE UPDATE ON bc_messages FOR EACH ROW "
-                "SET NEW.pinned=IF(NEW.userid=1001,NULL,NEW.pinned)")
+                "SET NEW.pinned=IF(NEW.userid=1001 AND NEW.pinned<>OLD.pinned,NULL,NEW.pinned)")
             try:
                 log=run(mode)
                 assert 'message_action_record_failed job_id=18' in log
@@ -1108,6 +1136,7 @@ def main():
             action_result(3,2,0)
             assert [e['uid'] for e in events()]==users
             assert sql('SELECT SUM(pinned) FROM bc_messages')=='2'
+            assert sql('SELECT pin_uncertain FROM bc_messages WHERE userid=1001')=='1'
             cases.append('message_action_failed_local_projection_isolated_'+('nonthrowing' if mode.startswith('off:') else 'strict'))
             seed_action('pin')
             sql('RENAME TABLE bc_messages TO owned_saved_bc_messages')
@@ -1123,6 +1152,81 @@ def main():
             action_result(3,3,0)
             assert [e['uid'] for e in events()]==users
             cases.append('message_action_failed_audience_read_recovers_'+('nonthrowing' if mode.startswith('off:') else 'strict'))
+        def cleanup(op,**spec):
+            result=subprocess.run(command('cleanup:'+json.dumps(dict(op=op,**spec))),
+                env=env,capture_output=True,text=True,timeout=15)
+            assert result.returncode==0,(result.stderr,result.stdout)
+            return json.loads(result.stdout)
+        def deep():
+            p=cleanup('preview')
+            assert cleanup('confirm',token=p['token'])['status']=='queued'
+            while cleanup('slice'):pass
+            assert cleanup('status')['state']=='done'
+            return p
+        # Full source lifecycle: real Pin worker, recorded uncertainty,
+        # cleanup, surviving management menu, exact Unpin, subsequent Deep.
+        seed_action('pin')
+        sql('UPDATE bc_jobs SET state=4 WHERE id=17')
+        run('action:pin_mixed');run('action:normal')
+        assert sql("SELECT CONCAT(userid,':',pinned,':',pin_uncertain) FROM bc_messages ORDER BY userid").splitlines()==['1001:0:1','9001:0:0','9002:1:0']
+        original=outcomes()
+        p=cleanup('preview')
+        assert (p['messages'],p['retained_pinned'],p['retained_uncertain'])==(1,1,1),p
+        assert cleanup('confirm',token=p['token'])['status']=='queued'
+        assert admit(action='unpin')['status']=='history_compacted'
+        wire=trace.read_bytes()
+        while cleanup('slice'):pass
+        assert trace.read_bytes()==wire and outcomes()==original
+        assert sql('SELECT userid FROM bc_messages ORDER BY userid').splitlines()==['1001','9002']
+        trace.write_text('')
+        run('pinManageSelect_8')
+        controls=json.loads(events()[-1]['payload']['reply_markup'])['inline_keyboard']
+        callbacks=[b['callback_data'] for row in controls for b in row]
+        assert 'jobCreate_unpin_8' in callbacks and not any(x in callbacks for x in ('jobCreate_pin_8','jobCreate_delete_8','editBroadcastAsk_8')),callbacks
+        assert admit(action='pin')['status']=='history_compacted'
+        assert admit(action='delete')['status']=='history_compacted'
+        assert admit(action='unpin')['status']=='created'
+        trace.write_text('')
+        run('action:normal');run('action:normal')
+        assert [(e['method'],e['uid'],e['payload']['message_id']) for e in events()]==[('unpinChatMessage',9002,19002)]
+        assert sql("SELECT CONCAT(pinned,':',pin_uncertain) FROM bc_messages WHERE userid=9002")=='0:0'
+        assert admit(action='unpin')['status']=='history_compacted'
+        assert deep()['messages']==1
+        assert sql('SELECT userid FROM bc_messages')=='1001'
+        assert cleanup('preview')['messages']==0 and outcomes()==original
+        cases.append('retained_pin_deep_exact_unpin_then_ordinary_cleanup_preserves_unknown')
+        # A negative result after cancellation must not substitute the
+        # newly eligible row into a previously confirmed Deep request.
+        seed_action('pin')
+        sql('UPDATE bc_jobs SET state=4 WHERE id=17')
+        run('action:pin_cancel_late_rejection')
+        assert cleanup('status')['state']=='reconfirm'
+        assert cleanup('status')['removed_messages']==0
+        assert sql('SELECT COUNT(*) FROM bc_messages WHERE broadcast_id=8')=='3'
+        assert sql('SELECT SUM(pin_uncertain) FROM bc_messages WHERE broadcast_id=8')=='0'
+        assert deep()['messages']==3
+        cases.append('late_pin_rejection_reconfirms_changed_deep_scope')
+        # Definitive failure on a later attempt is not proof of the old
+        # uncertain attempt; a real positive Pin/Unpin can resolve it.
+        seed_action('pin')
+        sql('UPDATE bc_messages SET pin_uncertain=1 WHERE userid=1001')
+        run('action:mixed');run('action:normal')
+        assert sql('SELECT pin_uncertain FROM bc_messages WHERE userid=1001')=='1'
+        assert sql('SELECT pin_uncertain FROM bc_messages WHERE userid=9001')=='0'
+        cases.append('definite_pin_rejection_preserves_prior_uncertainty')
+        # A failed marker write must roll back the cursor and prevent
+        # the external effect entirely.
+        seed_action('pin')
+        sql("CREATE TRIGGER fixture_pin_marker_fail BEFORE UPDATE ON bc_messages FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture marker rollback'")
+        try:
+            run('action:normal',failed=True)
+            assert not events()
+            assert sql('SELECT `offset` FROM bc_jobs WHERE id=18')=='0'
+            assert sql('SELECT SUM(pin_uncertain) FROM bc_messages')=='0'
+        finally:sql('DROP TRIGGER fixture_pin_marker_fail')
+        run('action:normal');run('action:normal')
+        action_result(3,3,0)
+        cases.append('pin_claim_and_uncertainty_marker_commit_or_rollback_together')
         # Cross the actual production page boundary without changing the
         # batch size or pacing. Every eligible user must be reached once.
         seed()
@@ -1195,7 +1299,10 @@ def main():
                 sql('ALTER TABLE bc_jobs MODIFY COLUMN `offset` INT NOT NULL DEFAULT 0')
                 try:
                     log=run(mode+'normal',failed=True)
-                    assert not events() and cursor()==('0' if sql_mode=='strictsql' else '2147483647')
+                    # The Pin claim is now transactional: even a nonstrict SQL
+                    # narrowing warning rolls back the cursor and marker.
+                    assert not events() and cursor()=='0'
+                    assert sql('SELECT SUM(pin_uncertain) FROM bc_messages')=='0'
                     assert 'worker_deferred job_id=18 offset=0' in log and 'code=1264' in log,log
                     action_result(1,0,0)
                 finally:

@@ -168,6 +168,45 @@ coordinator must commit progress in the same transaction. Existing manual
 Smart/Deep cleanup reads the combined count for completeness, but reports
 actually remaining tracking rows for physical cleanup preview.
 
+### Retained-pin scoped broadcast cleanup
+
+Smart keeps the existing recipient-only cleanup. Deep deletes eligible
+message identities only when locally unpinned and without unresolved
+Pin execution evidence, in addition to the existing recipient/evidence
+predicate. Preview and confirmation carry the versioned eligibility
+contract and show recorded pinned and unresolved-pin counts separately.
+After any Deep message deletion, full message management remains
+unavailable; exact Unpin remains usable for surviving positively
+recorded pinned, nondeleted message IDs. Queued cleanup still serializes
+competing actions. Confirmed Unpin/delete clears the current pin marker;
+a later Deep preview treats those rows like ordinary unpinned identities.
+No permanent ever-pinned archive and no Telegram request from cleanup.
+
+The existing Pin cursor claim and per-message uncertainty marker commit
+together before dispatch. A confirmed Pin ACK records pinned; a definite
+no-effect failure clears only that claim's newly introduced uncertainty,
+never prior unresolved evidence. A lost dispatch, malformed ACK or failed
+local result transaction retains uncertainty. The existing exact Unpin
+and delete ACK clear the marker. Late confirmed state changes after
+cancellation that make identities newly eligible stop a queued Deep
+request for fresh preview instead of silently widening its approved scope.
+The parent send-list lock serializes that transition with cleanup. Original
+message/action counts, delivery summary and attribution are not rewritten;
+management projections distinguish retained identity counts from original
+send totals.
+
+`tools/broadcast_pin_281_schema_plan.py` emits the separately authorized
+transition. Historical Pin cohorts with evidence of possible attempts
+retain surviving locally unpinned/nondeleted positive identities as
+uncertain; aggregate historical counters cannot establish individual
+outcomes. No claim of external/manual Telegram pin state. Legacy queued
+Deep approvals move to reconfirm with their committed partial counters
+unchanged; legacy Smart resumes its unchanged predicate. New requests
+pin eligibility version 2. Completed old cleanup is not replayed or
+reconstructed. No change to existing automatic policy or schedule;
+automatic Deep remains unselected and physical reclamation is separate.
+
+
 Never-issued checkout: retain the original `pays` row (ID, hash, scope,
 request and closure times, amount, customer, plan, server and other statistical
 dimensions). A deleted successor can revive an older checkout and remove

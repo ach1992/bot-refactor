@@ -662,6 +662,7 @@ REQUIRED_SCENARIOS = {
         "obsolete_import_preview_cache_atomic_delete_and_checkpoint_crash",
     ),
     "broadcast_history_cleanup": (
+        "legacy_deep_reconfirmation_preserves_committed_prefix_and_smart_resumes",
         "smart_compaction_snapshot_exact_scope_and_restart_safe_preserved_management",
         "deep_compaction_preserves_report_and_unknown_exact_action_rejection",
         "cutoff_excludes_active_inflight_conflicting_and_newer_jobs",
@@ -676,6 +677,10 @@ REQUIRED_SCENARIOS = {
         "ad_retention_partial_deep_finite_missing_ack_budget",
     ),
     "broadcast_delivery": (
+        "retained_pin_deep_exact_unpin_then_ordinary_cleanup_preserves_unknown",
+        "late_pin_rejection_reconfirms_changed_deep_scope",
+        "definite_pin_rejection_preserves_prior_uncertainty",
+        "pin_claim_and_uncertainty_marker_commit_or_rollback_together",
         "broadcast_edit_stale_or_replayed_generation_never_queues",
         "completed_edit_retention_keeps_cohort_counts_identity_and_management",
         "broadcast_edit_job_content_and_editor_commit_or_rollback_together",
@@ -1136,6 +1141,12 @@ def validate_proof(name: str, raw: str) -> dict:
         "phone_286:independent_access_exemption", "phone_286:rollback_verified",
     } <= set(proof.get("checks", [])):
         raise ValueError("wallet_first_fresh_schema: missing phone transition evidence")
+    if name == "wallet_first_fresh_schema" and not {
+        "pin_281:exact_stable_retention_transition", "pin_281:original_identities_flags_and_counters_preserved",
+        "pin_281:historical_pin_uncertainty_conservative", "pin_281:legacy_deep_requires_reconfirmation",
+        "pin_281:legacy_smart_and_terminal_requests_preserved", "pin_281:repeat_rejected_and_restore_verified",
+    } <= set(proof.get("checks", [])):
+        raise ValueError("wallet_first_fresh_schema: missing retained-pin transition evidence")
     if name == "wallet_first_fresh_schema" and not {"promotion_populated_migration_dump_restore_exact","broadcast_fidelity_populated_qa_upgrade_preserves_original_evidence"} <= set(proof.get("checks", [])):
         raise ValueError("Missing populated migration restore proof")
     if name == "native_import_alias_duplicate" and "pasarguard_legacy_cache_disposition_exact_preserves_aged_live_preview_and_source_replay" not in proof.get("checks", []):

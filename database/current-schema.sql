@@ -55,6 +55,7 @@ CREATE TABLE `bc_messages` (
   `userid` bigint(20) NOT NULL,
   `message_id` int(11) NOT NULL,
   `pinned` tinyint(1) NOT NULL DEFAULT 0,
+  `pin_uncertain` tinyint(1) NOT NULL DEFAULT 0,
   `deleted` tinyint(1) NOT NULL DEFAULT 0,
   `sent_at` datetime NOT NULL DEFAULT current_timestamp(),
   `pinned_at` datetime DEFAULT NULL,
@@ -646,6 +647,7 @@ CREATE TABLE `broadcast_history_cleanup` (
   `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
   `broadcast_id` int(11) NOT NULL,
   `mode` tinyint(3) unsigned NOT NULL,
+  `eligibility_version` tinyint(3) unsigned NOT NULL DEFAULT 1,
   `actor` bigint(20) NOT NULL,
   `state` varchar(12) NOT NULL DEFAULT 'queued',
   `requested_at` datetime(6) NOT NULL DEFAULT current_timestamp(6),
@@ -658,7 +660,7 @@ CREATE TABLE `broadcast_history_cleanup` (
   KEY `idx_broadcast_cleanup_job` (`broadcast_id`,`state`,`id`),
   KEY `idx_broadcast_cleanup_queue` (`state`,`id`),
   CONSTRAINT `fk_broadcast_cleanup_job` FOREIGN KEY (`broadcast_id`) REFERENCES `send_list` (`id`),
-  CONSTRAINT `ck_broadcast_cleanup_state` CHECK (`mode` IN (1,2) AND `actor`>0 AND `removed_recipients`<=`planned_recipients` AND `removed_messages`<=`planned_messages` AND (`mode`=2 OR `planned_messages`=0) AND (`planned_recipients`>0 OR `planned_messages`>0) AND ((`state`='queued' AND `finished_at` IS NULL) OR (`state`='revoked' AND `finished_at` IS NOT NULL) OR (`state`='done' AND `finished_at` IS NOT NULL AND `removed_recipients`=`planned_recipients` AND `removed_messages`=`planned_messages`)))
+  CONSTRAINT `ck_broadcast_cleanup_state` CHECK (`mode` IN (1,2) AND `eligibility_version` IN (1,2) AND `actor`>0 AND `removed_recipients`<=`planned_recipients` AND `removed_messages`<=`planned_messages` AND (`mode`=2 OR `planned_messages`=0) AND (`planned_recipients`>0 OR `planned_messages`>0) AND ((`state`='queued' AND `finished_at` IS NULL) OR (`state`='revoked' AND `finished_at` IS NOT NULL) OR (`state`='reconfirm' AND `mode`=2 AND `finished_at` IS NOT NULL) OR (`state`='done' AND `finished_at` IS NOT NULL AND `removed_recipients`=`planned_recipients` AND `removed_messages`=`planned_messages`)))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE `storage_maintenance` (

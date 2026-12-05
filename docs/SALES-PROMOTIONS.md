@@ -386,11 +386,13 @@ using the actual installed schema and not just the reported release label:
 
 | Verified installed schema | Generate review-only SQL |
 | --- | --- |
-| v0.12.7 (37 tables) | `python3 tools/promotion_252_schema_plan.py`, then `python3 tools/lifecycle_281_schema_plan.py`, then `python3 tools/plan_282_schema_plan.py` |
-| v0.13.0, v0.13.1 or v0.13.2 (45 tables, identical schema Git blob `84950802b91f22e805b0f477deeced587e0b5233`) | `python3 tools/promotion_252_schema_plan.py --from-qa-broadcast`, then `python3 tools/lifecycle_281_schema_plan.py`, then `python3 tools/plan_282_schema_plan.py` |
-| v0.13.3 or v0.13.4 (verified post-promotion canonical schema, 45 tables) | `python3 tools/lifecycle_281_schema_plan.py`, then `python3 tools/plan_282_schema_plan.py` |
-| v0.13.5 (46 tables, legacy FLOAT plan units) | `python3 tools/plan_282_schema_plan.py` |
-| Already upgraded to the exact current canonical schema (46 tables, native plan units) | No schema transition; verify actual structure and data. |
+| v0.12.7 (37 tables) | `python3 tools/promotion_252_schema_plan.py`, then `python3 tools/lifecycle_281_schema_plan.py`, then `python3 tools/plan_282_schema_plan.py`, then `python3 tools/phone_286_schema_plan.py`, then `python3 tools/broadcast_pin_281_schema_plan.py` |
+| v0.13.0, v0.13.1 or v0.13.2 (45 tables, identical schema Git blob `84950802b91f22e805b0f477deeced587e0b5233`) | `python3 tools/promotion_252_schema_plan.py --from-qa-broadcast`, then `python3 tools/lifecycle_281_schema_plan.py`, then `python3 tools/plan_282_schema_plan.py`, then `python3 tools/phone_286_schema_plan.py`, then `python3 tools/broadcast_pin_281_schema_plan.py` |
+| v0.13.3 or v0.13.4 (verified post-promotion canonical schema, 45 tables) | `python3 tools/lifecycle_281_schema_plan.py`, then `python3 tools/plan_282_schema_plan.py`, then `python3 tools/phone_286_schema_plan.py`, then `python3 tools/broadcast_pin_281_schema_plan.py` |
+| v0.13.5 (46 tables, legacy FLOAT plan units) | `python3 tools/plan_282_schema_plan.py`, then `python3 tools/phone_286_schema_plan.py`, then `python3 tools/broadcast_pin_281_schema_plan.py` |
+| v0.13.6 (46 tables, native plan units, pre-phone/pre-retained-pin) | `python3 tools/phone_286_schema_plan.py`, then `python3 tools/broadcast_pin_281_schema_plan.py` |
+| Exact phone-assurance schema, pre-retained-pin | `python3 tools/broadcast_pin_281_schema_plan.py` |
+| Already upgraded to the exact current canonical schema | No schema transition; verify actual structure and data. |
 
 The broadcast-only option name refers to its original verified QA baseline;
 the same schema is present in the three listed published tags. It adds
@@ -406,6 +408,17 @@ values are retained; no financial or original quote/evidence rows are rewritten.
 Use the MariaDB client without --force and stop on error; DDL autocommits,
 so a partially applied transition needs explicit reconciliation/recovery.
 Check final canonical structure and data before resuming writers.
+The phone transition is only for the approved legacy-OFF mapping; enabled,
+ambiguous or already converted phone policy requires its own disposition.
+The retained-pin transition preserves recorded flags, historical action
+counters and partial cleanup counts. It marks only surviving unpinned
+identities in cohorts with evidence of possible past Pin execution as
+uncertain and stops previously approved queued Deep requests for fresh
+preview; no actual message or recipient is deleted by migration.
+The full v0.12.7 promotion transition creates an empty current cleanup
+table directly, which the retained-pin plan recognizes without replaying
+its table transition. Follow the [storage contract](CURRENT-STORAGE-HYGIENE.md)
+for the exact local retention and uncertainty semantics.
 The table count alone is not a schema identity. Do not replay a full or
 partial plan against an already-upgraded instance.
 For any other or partially applied baseline, reconcile actual metadata

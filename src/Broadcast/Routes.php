@@ -301,10 +301,12 @@ if(preg_match('/^pinManageAllPage_(\d+)$/', $data, $m) && ($from_id == $admin ||
     $maxPage = (int)floor(max(0,$totalRows-1)/$limit);
     $page=min($page,$maxPage);$off=$page*$limit;
     // Aggregate only the requested page, using the broadcast_id index.
-    $stmt=$connection->prepare("SELECT s.id,s.title,s.type,s.target_group,s.audience_snapshot,
+    $stmt=$connection->prepare("SELECT s.id,s.title,s.type,s.target_group,s.audience_snapshot,s.history_summary,
+        EXISTS (SELECT 1 FROM broadcast_history_cleanup c WHERE c.broadcast_id=s.id AND c.mode=2 AND c.removed_messages>0) AS partial,
         (SELECT COUNT(*) FROM bc_messages m WHERE m.broadcast_id=s.id) AS total_cnt,
         (SELECT COUNT(*) FROM bc_messages m WHERE m.broadcast_id=s.id AND m.pinned=1) AS pinned_cnt,
-        (SELECT COUNT(*) FROM bc_messages m WHERE m.broadcast_id=s.id AND m.deleted=1) AS deleted_cnt
+        (SELECT COUNT(*) FROM bc_messages m WHERE m.broadcast_id=s.id AND m.deleted=1) AS deleted_cnt,
+        (SELECT COUNT(*) FROM bc_messages m WHERE m.broadcast_id=s.id AND m.pinned=0 AND m.pin_uncertain<>0) AS pin_uncertain_cnt
         FROM send_list s WHERE s.state=3 ORDER BY s.id DESC LIMIT ? OFFSET ?");
     $stmt->bind_param('ii',$limit,$off);$stmt->execute();$res=$stmt->get_result();$stmt->close();
     $kb=[];
@@ -317,12 +319,15 @@ if(preg_match('/^pinManageAllPage_(\d+)$/', $data, $m) && ($from_id == $admin ||
         $bid=(int)$row['id'];
         $title=(string)($row['title']?:achbotMessage('broadcast.routes.broadcast_start.text.bddb5c40d4'));
         $group=achbotBroadcastJobLabel($row);
-        $total=(int)$row['total_cnt'];$pinned=(int)$row['pinned_cnt'];$deleted=(int)$row['deleted_cnt'];
+        $retained=(int)$row['total_cnt'];$pinned=(int)$row['pinned_cnt'];$deleted=(int)$row['deleted_cnt'];
+        $total=(int)$row['partial']===1 && $row['history_summary']!==null?achbotBroadcastReadHistorySummary($row['history_summary'])['counts']['acknowledged']:$retained;
         $pinTxt=achbotMessage($total>0&&$pinned===$total?'broadcast.routes.pin_manage_all.pin_txt.00c693eabb':
             ($pinned>0?'broadcast.routes.pin_manage_all.pin_txt.878906729e':'broadcast.routes.pin_manage_all.pin_txt.a17e88e7f0'));
         $body.="\n\n".achbotMessage('broadcast.routes.pin_manage_all.item',[
             'id'=>$bid,'title'=>mb_strimwidth($title,0,90,'…','UTF-8'),'group'=>mb_strimwidth($group,0,60,'…','UTF-8'),
             'state'=>$pinTxt,'total'=>$total,'pinned'=>$pinned,'deleted'=>$deleted]);
+        if ((int)$row['partial']===1) $body.="\n".achbotMessage('broadcast.routes.cleanup_partial_counts',['retained'=>$retained]);
+        if ((int)$row['pin_uncertain_cnt']>0) $body.="\n".achbotMessage('broadcast.routes.cleanup_pin_unknown',['count'=>(int)$row['pin_uncertain_cnt']]);
         $kb[]=achbotBroadcastCleanupButton(mb_strimwidth($title,0,48,'…','UTF-8'),'pinManageSelect_'.$bid);
     }
     $res->free();
@@ -348,7 +353,7 @@ if(preg_match('/^pinManageSelect_(\d+)(?:_p([0-9]+))?$/D', $data, $m) && ($from_
     $bid = (int)$m[1]; $detailPage=(int)($m[2]??0);
  
     $stmt = $connection->prepare(" 
-        SELECT `id`,`title`,`type`,`target_group`,`audience_snapshot`,`created_at`,`sample_userid`,`sample_message_id`, `text`
+        SELECT `id`,`title`,`type`,`target_group`,`audience_snapshot`,`created_at`,`sample_userid`,`sample_message_id`, `text`,`history_summary`
         FROM `send_list` 
         WHERE `id`=? LIMIT 1 
     "); 
@@ -383,7 +388,8 @@ if(preg_match('/^pinManageSelect_(\d+)(?:_p([0-9]+))?$/D', $data, $m) && ($from_
         SELECT 
           COUNT(*) AS total_cnt, 
           SUM(CASE WHEN pinned=1 THEN 1 ELSE 0 END) AS pinned_cnt, 
-          SUM(CASE WHEN deleted=1 THEN 1 ELSE 0 END) AS deleted_cnt 
+          SUM(CASE WHEN deleted=1 THEN 1 ELSE 0 END) AS deleted_cnt,
+          SUM(CASE WHEN pinned=0 AND pin_uncertain<>0 THEN 1 ELSE 0 END) AS pin_uncertain_cnt
         FROM `bc_messages` 
         WHERE `broadcast_id`=? 
     "); 
@@ -392,7 +398,9 @@ if(preg_match('/^pinManageSelect_(\d+)(?:_p([0-9]+))?$/D', $data, $m) && ($from_
     $sr = $st->get_result()->fetch_assoc(); 
     $st->close(); 
  
-    $total = (int)($sr['total_cnt'] ?? 0); 
+    $retained = (int)($sr['total_cnt'] ?? 0);
+    $management=achbotBroadcastHistoryManagementState($connection,$bid);
+    $total=$management!=='available' && $info['history_summary']!==null?achbotBroadcastReadHistorySummary($info['history_summary'])['counts']['acknowledged']:$retained;
     $pinned = (int)($sr['pinned_cnt'] ?? 0); 
     $deleted = (int)($sr['deleted_cnt'] ?? 0); 
  
@@ -409,17 +417,26 @@ if(preg_match('/^pinManageSelect_(\d+)(?:_p([0-9]+))?$/D', $data, $m) && ($from_
         \achbotMessage('broadcast.routes.pm_noop.text.4926bd2ec3');
  
     $kb = [];
-    $cleanupBlocked=achbotBroadcastHistoryManagementBlocked($connection,$bid);
-    if ($cleanupBlocked) $out.="\n".achbotMessage('broadcast.routes.cleanup_management_blocked');
+    $cleanupBlocked=$management!=='available';
+    // A queued request can already have removed a prefix. Show original
+    // send facts separately from remaining management identities.
+    if ($retained!==$total || $management==='partial')
+        $out.="\n".achbotMessage('broadcast.routes.cleanup_partial_counts',['retained'=>$retained]);
+    if ((int)($sr['pin_uncertain_cnt']??0)>0)
+        $out.="\n".achbotMessage('broadcast.routes.cleanup_pin_unknown',['count'=>(int)$sr['pin_uncertain_cnt']]);
+    if ($management==='queued') $out.="\n".achbotMessage('broadcast.routes.cleanup_management_blocked');
+    elseif ($management==='partial') $out.="\n".achbotMessage('broadcast.routes.cleanup_management_partial');
 
-    if(!$cleanupBlocked && !($total > 0 && $deleted >= $total)){
+    if(!$cleanupBlocked && !($retained > 0 && $deleted >= $retained)){
         $kb[] = [
             ['text'=>\achbotMessage('broadcast.routes.pm_noop.button.83af8b08ef'), 'callback_data'=>"jobCreate_pin_$bid"],
             ['text'=>\achbotMessage('broadcast.routes.pm_noop.button.e0acd784b7'), 'callback_data'=>"jobCreate_unpin_$bid"]
         ];
-		if(!in_array($info['type']??'',['forwardall','copyall'],true)){
-			$kb[] = [['text'=>\achbotMessage('broadcast.routes.pm_noop.button.c79e563595'), 'callback_data'=>"editBroadcastAsk_$bid"]];
-		}
+        if(!in_array($info['type']??'',['forwardall','copyall'],true)){
+            $kb[] = [['text'=>\achbotMessage('broadcast.routes.pm_noop.button.c79e563595'), 'callback_data'=>"editBroadcastAsk_$bid"]];
+        }
+    } elseif ($management==='partial' && !achbotBroadcastHistoryManagementBlocked($connection,$bid,'unpin')) {
+        $kb[]=[['text'=>achbotMessage('broadcast.routes.pm_noop.button.e0acd784b7'),'callback_data'=>"jobCreate_unpin_$bid"]];
     }
 
     if (!$cleanupBlocked) $kb[] = [['text'=>\achbotMessage('broadcast.routes.pm_noop.button.4c694cc9a7'), 'callback_data'=>"jobCreate_delete_$bid"]];

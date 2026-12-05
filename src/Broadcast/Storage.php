@@ -386,11 +386,19 @@ function achbotBroadcastReadHistorySummary(string $json): array {
     return $report;
 }
 
-/** Pending compaction temporarily excludes competing message jobs. Deep
- * cleanup permanently relinquishes management once any IDs were removed. */
-function achbotBroadcastHistoryManagementBlocked(mysqli $db,int $id): bool {
-    return achbotProviderRow($db,"SELECT id FROM broadcast_history_cleanup WHERE broadcast_id=? AND
-        (state='queued' OR (mode=2 AND removed_messages>0)) LIMIT 1",'i',[$id])!==null;
+/** Queued maintenance serializes every management action. A completed
+ * or interrupted Deep prefix relinquishes full management, but retained,
+ * positively recorded pinned identities still own their exact Unpin. */
+function achbotBroadcastHistoryManagementState(mysqli $db,int $id): string {
+    $r=achbotProviderRow($db,"SELECT COALESCE(MAX(state='queued'),0) AS queued,
+        COALESCE(MAX(mode=2 AND removed_messages>0),0) AS partial FROM broadcast_history_cleanup WHERE broadcast_id=?",'i',[$id]);
+    return (int)$r['queued']===1?'queued':((int)$r['partial']===1?'partial':'available');
+}
+function achbotBroadcastHistoryManagementBlocked(mysqli $db,int $id,?string $action=null): bool {
+    $state=achbotBroadcastHistoryManagementState($db,$id);
+    if ($state==='available') return false;
+    if ($state==='queued' || $action!=='unpin') return true;
+    return !achbotProviderRow($db,'SELECT id FROM bc_messages WHERE broadcast_id=? AND pinned=1 AND deleted=0 AND message_id>0 LIMIT 1','i',[$id]);
 }
 
 /** Telegram report renders structured facts. Legacy totals are unknown,
@@ -632,7 +640,7 @@ function achbotBroadcastQueueActionLocked(mysqli $db,int $actor,int $primary,int
     $row=$q->fetch_assoc();$q->free();
     $status='created';$job=0;
     if (!$row || (int)$row['state']!==3) $status='missing';
-    elseif (achbotBroadcastHistoryManagementBlocked($db,$id)) $status='history_compacted';
+    elseif (achbotBroadcastHistoryManagementBlocked($db,$id,$action)) $status='history_compacted';
     elseif ($edit && in_array($row['type'],['forwardall','copyall'],true)) $status='forwarded';
     elseif ($edit && mb_strlen($input,'UTF-8')>($row['type']==='text'?4096:1024)) $status='too_long';
     else {
