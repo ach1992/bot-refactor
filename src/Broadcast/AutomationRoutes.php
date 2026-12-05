@@ -220,7 +220,7 @@ function achbotAutomationListView(mysqli $db,int $actor,?int $message,string $ty
     $items=$q->fetch_all(MYSQLI_ASSOC);$q->free();$more=count($items)>20;if ($more) array_pop($items);
     $rows=[];
     foreach ($items as $row) $rows[]=achbotBroadcastCleanupButton(mb_strimwidth((string)$row['title'],0,48,'…','UTF-8').
-        ($draft?'':' · '.achbotAutomationStatusLabel($row['state'])),($draft?'broadcastAutoDraft_':'broadcastAutoRule_').$row['id']);
+        ($draft?'':' — '.achbotAutomationStatusLabel($row['state'])),($draft?'broadcastAutoDraft_':'broadcastAutoRule_').$row['id']);
     $prefix=$draft?'broadcastAutoDrafts_':($type==='archived'?'broadcastAutoArchived_':'broadcastAutoList_');
     if ($more) $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.routes.next_segments'),$prefix.end($items)['id']);
     if ($after>0) $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.routes.first_segments'),$prefix.'0');
@@ -251,7 +251,7 @@ function achbotAutomationRuleView(mysqli $db,int $actor,?int $message,int $id,in
     $occurrences=$q->fetch_all(MYSQLI_ASSOC);$q->free();$more=count($occurrences)>10;
     if ($more) array_pop($occurrences);
     foreach ($occurrences as $occ) {
-        $rows[]=achbotBroadcastCleanupButton(achbotAutomationDate((int)$occ['occurrence_at']).' · '.achbotMessage('broadcast.auto.report'),
+        $rows[]=achbotBroadcastCleanupButton(achbotAutomationDate((int)$occ['occurrence_at']).' — '.achbotMessage('broadcast.auto.report'),
             'broadcastAdReport_'.$occ['id'].'_r'.$id.'_'.$before);
     }
     if ($more) $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.older_occurrences'),'broadcastAutoRule_'.$id.'_'.end($occurrences)['id']);

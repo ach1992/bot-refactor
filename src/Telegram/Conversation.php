@@ -349,13 +349,32 @@ function transitionEditor(\mysqli $db,int $actor,array $cached,string $next='non
     }
 }
 
+function phoneAdminPrompt(array $row): ?int {
+    if (($row['step']??'')!=='phoneRuleEdit') return null;
+    $editor=json_decode((string)($row['temp']??''),true);
+    $prompt=$editor['prompt']??null;
+    return is_int($prompt) && $prompt>0?$prompt:null;
+}
+
+/** Only the awaiting-text ID revision owns the temporary cancel keyboard.
+ * A completed ID preview and the shared condition editor are inline. */
+function phoneAdminAwaitingIds(array $row): bool {
+    if (($row['step']??null)!=='phoneRuleEdit') return false;
+    $editor=json_decode((string)($row['temp']??''),true);
+    return ($editor['kind']??null)==='ids' && !($editor['ready']??false);
+}
+
 /** A committed top-up is not an active amount editor. The stored prompt
  * of a cancelled receipt/amount editor is disposable, unlike an invoice,
  * a shared menu entry or the customer's authored input. */
 function abandonedEditorPresentation(array $row,int $actor): string {
     $step=(string)($row['step']??'');
     if (in_array($step,['','none'],true) || str_starts_with($step,'achbotWalletTopup:committed:')) return 'idle';
-    if ($step==='phoneRuleEdit') return 'inline';
+    if ($step==='phoneRuleEdit') {
+        $prompt=phoneAdminPrompt($row);
+        if ($prompt!==null) retireTransientControls($actor,$prompt);
+        return phoneAdminAwaitingIds($row)?'reply':'inline';
+    }
     if (str_starts_with($step,'achbotWalletGift:') || str_starts_with($step,'achbotWalletGiftOpening:')) return 'inline';
     $broadcastPrompt=broadcastEditorPrompt($row);
     if ($broadcastPrompt!==null) {

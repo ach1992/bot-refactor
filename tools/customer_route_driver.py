@@ -456,6 +456,14 @@ case 'renew':
     require $root.'/src/Finance/Routes/RenewalCheckout.php';break;
 case 'discount':
     require $root.'/src/Finance/Routes/DiscountEntry.php';break;
+case 'phone_hosted_denied':
+    require_once $root.'/src/Finance/HostedReceipt.php';
+    try {
+        achbotHostedReceiptIssue($connection,(int)$spec['pay'],$from_id,$spec['method'],null,null,null,$botUrl,
+            'Synthetic guarded checkout',$botState,$nowpaymentsIpnSecret,$spec['hash']);
+        throw new RuntimeException('phone_hosted_guard_not_enforced');
+    } catch (DomainException $e) {$events[]=['denied',$e->getMessage()];}
+    break;
 case 'browser_issue':
     // Actual public checkout controller, no external merchant transport.
     // The SOAP seam records the exact reserved amount and returns a

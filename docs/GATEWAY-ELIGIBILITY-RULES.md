@@ -215,7 +215,12 @@ boundary; there is no second eligibility engine.
 
 The version-1 `gatewayPhoneAssurance` document in `BOT_STATES` is independent of gateway eligibility, amount limits and gateway-access exemptions. Missing method policy defaults to `off`; invalid explicit configuration is not silently treated as disabled. Modes are `off`, `mobile` (the customer's own Telegram Contact in international number format), and `iran_mobile` (the same Contact with the +98 country code and a ten-digit national number). This is a deliberately approximate country-format check, not SIM ownership, carrier verification, OTP, or KYC; no external dependency is used.
 
-Method-specific numeric user IDs and an optional typed customer expression exempt only the phone check, never grant gateway eligibility. The administrator uses the existing gateway-settings authority and the shared audience compiler/editor. A draft condition or ID change is saved explicitly against the current policy fingerprint; the native RTL preview includes all configured IDs and scopes, with paging instead of truncation.
+Method-specific numeric user IDs and an optional typed customer expression exempt only the phone check, never grant gateway eligibility. The administrator uses the existing gateway-settings authority and the shared audience compiler/editor. A draft condition or ID change is saved explicitly against the current policy fingerprint; the native RTL preview includes all configured IDs and scopes, with paging instead of truncation. The ID editor explicitly requests numeric
+IDs in the same chat, shows add/remove examples and the current method-specific
+count/list, and offers the existing temporary cancel reply keyboard during
+input. A valid input produces the unsaved preview and removes the temporary
+keyboard; cancelling or leaving also removes it. Nested condition Back returns
+to its parent, not to policy discard; the root alone owns discard.
 
 Only otherwise eligible methods are offered; unsatisfied methods carry the verification marker and open a private own-contact keyboard. A current editor binds the actor, payment draft, selected method/network, quote fingerprint and policy fingerprint. Valid Contact saves canonical number and actual provenance/time; it does not issue an invoice, fund an operation, or debit Wallet. The customer returns to the selected original payment action. A changed draft or policy refreshes the selector; cancellation removes the temporary keyboard. Existing profile numbers without trusted provenance are not evidence of verification; account summaries show masked numbers and customers can reconfirm or correct their own Contact.
 

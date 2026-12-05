@@ -48,6 +48,10 @@ function achbotPhoneAdminMutate(mysqli $db,array $state,string $data,array $row,
         $policy=achbotPhoneAssurancePolicy($state,$method,$now);
         if (!hash_equals(achbotPhoneAdminTag($policy),$tag)) throw new DomainException('phone_policy_changed');
         $policy['mode']=$value;
+        // Selecting a current mode leaves any phone editor belonging to
+        // the same actor, within the same settings/actor transaction.
+        if (($row['step']??null)==='phoneRuleEdit')
+            \AchBot\Telegram\Conversation\writeEditorLocked($db,$row,'none',null,$update);
         return achbotPhoneAdminPut($state,$method,$policy,$now);
     }
     if (!preg_match('/\Agr\|ps\|([a-f0-9]{16})\z/D',$data,$m)) throw new DomainException('phone_policy_action');
@@ -85,7 +89,7 @@ function achbotPhoneAdminView(mysqli $db,string $method,array $policy,int $page=
     $pages=achbotPhoneAdminPages($db,$policy['exemption'],$policy['exempt_users']);
     $page=max(0,min($page,count($pages)-1));
     $text=['is_rtl'=>true,'skip_entity_detection'=>true,'blocks'=>[
-        ['type'=>'heading','size'=>1,'text'=>achbotMessage('phone_admin.title').' · '.achbotPayUxAudienceMethods()[$method]],
+        ['type'=>'heading','size'=>1,'text'=>achbotMessage('phone_admin.title').' — '.achbotPayUxAudienceMethods()[$method]],
         ['type'=>'paragraph','text'=>achbotMessage('phone_admin.mode',['mode'=>achbotPhoneModeLabel($policy['mode'])])],
         ['type'=>'paragraph','text'=>$pages[$page]]
     ]];
@@ -109,16 +113,17 @@ function achbotPhoneAdminDraftView(mysqli $db,array $e): array {
     if ($e['kind']==='condition' && !($e['ready']??false)) {
         [$body,$keys]=achbotPromoGuideView($db,$e);
         $rows=json_decode($keys,true,512,JSON_THROW_ON_ERROR)['inline_keyboard'];
-        if (($e['guide']['screen']??'')==='tree' && empty($e['guide']['path']))
+        if (($e['guide']['screen']??'')==='tree' && empty($e['guide']['path'])) {
             $rows[]=achbotPhoneAdminButton(achbotMessage('phone_admin.clear_condition'),'gr|pg|'.$token.'_clear_condition');
-        $rows[]=achbotPhoneAdminButton(achbotMessage('legacy_buttons.back_button'),'gr|pg|'.$token.'_discard');
+            $rows[]=achbotPhoneAdminButton(achbotMessage('legacy_buttons.back_button'),'gr|pg|'.$token.'_discard');
+        }
         return [$body,achbotGatewayAdminMarkup($rows)];
     }
     $policy=achbotPhoneAdminProposedPolicy($e);
     $pages=achbotPhoneAdminPages($db,$policy['exemption'],$policy['exempt_users']);
     $page=max(0,min($e['page']??0,count($pages)-1));
     $text=['is_rtl'=>true,'skip_entity_detection'=>true,'blocks'=>[
-        ['type'=>'heading','size'=>1,'text'=>achbotMessage('phone_admin.draft').' · '.achbotPayUxAudienceMethods()[$e['method']]],
+        ['type'=>'heading','size'=>1,'text'=>achbotMessage($e['kind']==='ids'?'phone_admin.ids_title':'phone_admin.draft').' — '.achbotPayUxAudienceMethods()[$e['method']]],
         ['type'=>'paragraph','text'=>achbotMessage('phone_admin.mode',['mode'=>achbotPhoneModeLabel($policy['mode'])])],
         ['type'=>'paragraph','text'=>$pages[$page]]
     ]];
@@ -128,8 +133,16 @@ function achbotPhoneAdminDraftView(mysqli $db,array $e): array {
         if ($page>0) $rows[]=achbotPhoneAdminButton('‹','gr|pg|'.$token.'_preview_'.($page-1));
         if ($page+1<count($pages)) $rows[]=achbotPhoneAdminButton('›','gr|pg|'.$token.'_preview_'.($page+1));
     }
-    if ($e['kind']==='ids') $text['blocks'][]=['type'=>'paragraph','text'=>achbotMessage('phone_admin.ids_prompt')];
-    else $rows[]=achbotPhoneAdminButton(achbotMessage('phone_admin.edit_condition'),'gr|pg|'.$token.'_edit_condition');
+    if ($e['kind']==='ids') {
+        $text['blocks'][]=['type'=>'paragraph','text'=>achbotMessage('phone_admin.ids_prompt')];
+        $text['blocks'][]=['type'=>'paragraph','text'=>achbotMessage('phone_admin.ids_format')];
+        $text['blocks'][]=['type'=>'paragraph','text'=>achbotMessage('phone_admin.ids_example_add')];
+        $text['blocks'][]=['type'=>'pre','text'=>'123456789 987654321'];
+        $text['blocks'][]=['type'=>'paragraph','text'=>achbotMessage('phone_admin.ids_example_remove')];
+        $text['blocks'][]=['type'=>'pre','text'=>'-123456789'];
+        $text['blocks'][]=['type'=>'paragraph','text'=>achbotMessage('phone_admin.ids_scope')];
+        $text['blocks'][]=['type'=>'paragraph','text'=>achbotMessage('phone_admin.ids_unsaved')];
+    } else $rows[]=achbotPhoneAdminButton(achbotMessage('phone_admin.edit_condition'),'gr|pg|'.$token.'_edit_condition');
     if ($e['ready']??false) $rows[]=achbotPhoneAdminButton(achbotMessage('phone_admin.save'),'gr|ps|'.$token);
     $rows[]=achbotPhoneAdminButton(achbotMessage('legacy_buttons.back_button'),'gr|pg|'.$token.'_discard');
     return [$text,achbotGatewayAdminMarkup($rows)];
@@ -143,9 +156,53 @@ function achbotPhoneAdminTransition(mysqli $db,int $actor,int $primary,array $ro
             if (!achbotAdminCanLocked($db,$actor,$primary,'gateway_rules')) throw new DomainException('phone_policy_forbidden');
         },$update)!==null;
 }
-function achbotPhoneAdminEmit(array $view,int $actor,?int $message): void {
-    if ($message!==null) \AchBot\Telegram\Conversation\replaceTransient($actor,$message,$view[0],$view[1]);
-    else sendMessage($view[0],$view[1],'HTML',$actor);
+function achbotPhoneAdminEmit(array $view,int $actor,?int $message): ?int {
+    if ($message!==null) return \AchBot\Telegram\Conversation\replaceTransient($actor,$message,$view[0],$view[1]);
+    return \AchBot\Telegram\Conversation\acknowledgedMessage(sendMessage($view[0],$view[1],'HTML',$actor),$actor);
+}
+
+/** Bind the acknowledged disposable card to the current committed revision.
+ * The existing actor presentation lease spans the state transition and I/O;
+ * CAS still protects against an independently consumed or changed editor. */
+function achbotPhoneAdminEmitDraft(mysqli $db,int $actor,int $rowId,array $e,?int $message,?int $previous): ?int {
+    if (!\AchBot\Telegram\Conversation\ownsBroadcastProjection($db,$actor))
+        throw new LogicException('phone_projection_lease_missing');
+    $row=achbotProviderRow($db,'SELECT step,temp FROM users WHERE id=? AND userid=?','ii',[$rowId,$actor]);
+    $current=$row?achbotPhoneAdminEditor($row):null;
+    if (!$current || !hash_equals($e['token'],$current['token'])) return null;
+    $bind=static function(int $id) use($db,$actor,$rowId,$row,$current):bool {
+        if (!\AchBot\Telegram\Conversation\ownsBroadcastProjection($db,$actor)) return false;
+        $current['prompt']=$id;
+        $temp=json_encode($current,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+        $q=achbotProviderStatement($db,'UPDATE users SET temp=? WHERE id=? AND userid=? AND BINARY step=BINARY ? AND BINARY temp=BINARY ?',
+            'siiss',[$temp,$rowId,$actor,$row['step'],$row['temp']]);
+        $ok=$q->affected_rows===1;$q->close();
+        return $ok;
+    };
+    [$body,$keys]=achbotPhoneAdminDraftView($db,$e);
+    if ($message!==null)
+        $id=\AchBot\Telegram\Conversation\replaceTransientResult($actor,$message,$body,$keys,bind:$bind)['message_id'];
+    else {
+        $id=\AchBot\Telegram\Conversation\acknowledgedMessage(sendMessage($body,$keys,'HTML',$actor),$actor);
+        if ($id!==null && !$bind($id)) $id=null;
+    }
+    if ($id!==null && $previous!==null && $previous!==$message && $previous!==$id)
+        \AchBot\Telegram\Conversation\retireTransientControls($actor,$previous);
+    return $id;
+}
+
+/** Navigate away only after the current draft was actually consumed. */
+function achbotPhoneAdminRetirePrevious(array $row,int $actor,?int $target): void {
+    $prompt=\AchBot\Telegram\Conversation\phoneAdminPrompt($row);
+    if ($prompt!==null && $prompt!==$target)
+        \AchBot\Telegram\Conversation\retireTransientControls($actor,$prompt);
+}
+
+/** The ID draft has an inline card and an independent temporary reply
+ * keyboard. Closing/revising it must not affect any other keyboard owner. */
+function achbotPhoneAdminRemoveIdKeyboard(array $row,int $actor,string $feedback): void {
+    if (\AchBot\Telegram\Conversation\phoneAdminAwaitingIds($row))
+        \AchBot\Telegram\Conversation\removeReplyKeyboard($feedback,$actor);
 }
 
 /** Owner-bound editor; guided and advanced input reuse the typed promotion
@@ -162,15 +219,21 @@ function achbotPhoneAdminRoute(mysqli $db,int $actor,int $primary,array $row,$up
         $state=achbotGatewayAdminCurrent();
         if ($state===null) throw new DomainException('phone_policy_unavailable');
         $now=time();$e=$active?achbotPhoneAdminEditor($row):null;
-        $message=$cb?(int)$frame->message_id:null;
+        $previous=\AchBot\Telegram\Conversation\phoneAdminPrompt($row);$message=$cb?(int)$frame->message_id:$previous;
+        $cancelled=achbotMessage('legacy_messages.operation_canceled');
+        $openingIds=false;
         if ($cb && ($mode=achbotPhoneAdminModeAction($data))) {
             if (!achbotAdminGatewayChange($update,$actor,$actor,$message,$primary,'phone',$data))
                 throw new DomainException('phone_policy_changed');
+            achbotPhoneAdminRemoveIdKeyboard($row,$actor,$cancelled);
+            achbotPhoneAdminRetirePrevious($row,$actor,$message);
             $state=achbotGatewayAdminCurrent();
             achbotPhoneAdminEmit(achbotPhoneAdminView($db,$mode[0],achbotPhoneAssurancePolicy($state,$mode[0],$now)),$actor,$message);return true;
         }
         if ($cb && preg_match('/\Agr\|ph\|([a-z_]+)(?:\|([0-9]+))?\z/D',$data,$m)) {
             if ($active && !achbotPhoneAdminTransition($db,$actor,$primary,$row,$update,null)) return true;
+            achbotPhoneAdminRemoveIdKeyboard($row,$actor,$cancelled);
+            achbotPhoneAdminRetirePrevious($row,$actor,$message);
             achbotPhoneAdminEmit(achbotPhoneAdminView($db,$m[1],achbotPhoneAssurancePolicy($state,$m[1],$now),(int)($m[2]??0)),$actor,$message);return true;
         }
         if ($cb && preg_match('/\Agr\|p([ei])\|([a-z_]+)\|([a-f0-9]{15})\z/D',$data,$m)) {
@@ -181,20 +244,25 @@ function achbotPhoneAdminRoute(mysqli $db,int $actor,int $primary,array $row,$up
                 'draft'=>['mode'=>'segment','id'=>null,'title'=>'','definition'=>$policy['exemption']??($m[1]==='i'?null:['kind'=>'all','conditions'=>[]])],
                 'guide'=>['screen'=>'tree','section'=>'scope','field'=>'definition','path'=>[]],
                 'ids'=>$policy['exempt_users']];
+            $openingIds=$e['kind']==='ids';
         } elseif ($cb && preg_match('/\Agr\|ps\|([a-f0-9]{16})\z/D',$data,$m)) {
             if (!$e || !hash_equals($e['token'],$m[1]) || !achbotAdminGatewayChange($update,$actor,$actor,$message,$primary,'phone',$data))
                 throw new DomainException('phone_policy_changed');
+            achbotPhoneAdminRetirePrevious($row,$actor,$message);
             $state=achbotGatewayAdminCurrent();
             achbotPhoneAdminEmit(achbotPhoneAdminView($db,$e['method'],achbotPhoneAssurancePolicy($state,$e['method'],$now)),$actor,$message);return true;
         } elseif ($e && $cb && preg_match('/\Agr\|pg\|([a-f0-9]{16})_([a-z0-9_]+)\z/D',$data,$m)) {
             if (!hash_equals($e['token'],$m[1])) return true;
             $action=$m[2];
             if ($action==='discard') {
-                if (achbotPhoneAdminTransition($db,$actor,$primary,$row,$update,null))
+                if (achbotPhoneAdminTransition($db,$actor,$primary,$row,$update,null)) {
+                    achbotPhoneAdminRemoveIdKeyboard($row,$actor,$cancelled);
+                    achbotPhoneAdminRetirePrevious($row,$actor,$message);
                     achbotPhoneAdminEmit(achbotPhoneAdminView($db,$e['method'],achbotPhoneAssurancePolicy($state,$e['method'],$now)),$actor,$message);
+                }
                 return true;
             }
-            if (preg_match('/\Apreview_([0-9]+)\z/D',$action,$p) && ($e['ready']??false)) $e['page']=(int)$p[1];
+            if (preg_match('/\Apreview_([0-9]+)\z/D',$action,$p) && (($e['ready']??false) || $e['kind']==='ids')) $e['page']=(int)$p[1];
             elseif ($e['kind']==='condition') {
                 if ($action==='edit_condition' && ($e['ready']??false)) {
                     $e['ready']=false;$e['clear']=false;
@@ -207,8 +275,11 @@ function achbotPhoneAdminRoute(mysqli $db,int $actor,int $primary,array $row,$up
             } else return true;
         } elseif ($e && !$cb && is_string($frame->text??null)) {
             if ($frame->text===achbotMessage('legacy_buttons.cancel')) {
-                if (achbotPhoneAdminTransition($db,$actor,$primary,$row,$update,null))
-                    achbotPhoneAdminEmit(achbotPhoneAdminView($db,$e['method'],achbotPhoneAssurancePolicy($state,$e['method'],$now)),$actor,null);
+                if (achbotPhoneAdminTransition($db,$actor,$primary,$row,$update,null)) {
+                    achbotPhoneAdminRemoveIdKeyboard($row,$actor,$cancelled);
+                    achbotPhoneAdminRetirePrevious($row,$actor,$message);
+                    achbotPhoneAdminEmit(achbotPhoneAdminView($db,$e['method'],achbotPhoneAssurancePolicy($state,$e['method'],$now)),$actor,$message);
+                }
                 return true;
             }
             if ($e['kind']==='ids') {
@@ -222,13 +293,25 @@ function achbotPhoneAdminRoute(mysqli $db,int $actor,int $primary,array $row,$up
             } elseif (!$e['ready'] && ($e['guide']['screen']??'')==='input') achbotPromoGuideInput($e,$frame->text,$now);
             else return true;
         } elseif ($active && !$reserved && $cb) {
-            return !achbotPhoneAdminTransition($db,$actor,$primary,$row,$update,null);
+            if (!achbotPhoneAdminTransition($db,$actor,$primary,$row,$update,null)) return true;
+            achbotPhoneAdminRemoveIdKeyboard($row,$actor,$cancelled);
+            achbotPhoneAdminRetirePrevious($row,$actor,$message);
+            return false;
         } else return true;
         // Each rendered revision has its own token, so late clicks cannot
         // silently edit a different tree node or commit a newer draft.
-        $e['token']=bin2hex(random_bytes(8));
-        if (achbotPhoneAdminTransition($db,$actor,$primary,$row,$update,$e))
-            achbotPhoneAdminEmit(achbotPhoneAdminDraftView($db,$e),$actor,$message);
+        $e['token']=bin2hex(random_bytes(8));unset($e['prompt']);
+        if (achbotPhoneAdminTransition($db,$actor,$primary,$row,$update,$e)) {
+            if (!$openingIds && ($e['kind']!=='ids' || ($e['ready']??false)))
+                achbotPhoneAdminRemoveIdKeyboard($row,$actor,$e['kind']==='ids'?achbotMessage('phone_admin.ids_unsaved'):$cancelled);
+            $shown=achbotPhoneAdminEmitDraft($db,$actor,(int)$row['id'],$e,$message,$previous);
+            if ($openingIds && $shown!==null) {
+                // Telegram cannot combine inline actions with a ReplyKeyboard.
+                // Use the existing cancel keyboard in a short separate prompt.
+                global $cancelKey;
+                sendMessage(achbotMessage('phone_admin.ids_prompt'),$cancelKey,'HTML',$actor);
+            }
+        }
         return true;
     } catch (Throwable $error) {
         if (!($error instanceof DomainException || $error instanceof InvalidArgumentException))

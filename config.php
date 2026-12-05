@@ -1897,7 +1897,7 @@ function getUserInfoKeys($userId) {
         return [
             'inline_keyboard' => [
                 [
-                    ['text'=>($maskedPhone??achbotMessage('phone_assurance.status_none')).($maskedPhone===null?'':' · '.achbotMessage(achbotPhoneIdentitySatisfies($userInfos,'mobile')?'phone_assurance.status_verified':'phone_assurance.status_unknown')),'callback_data'=>'wizwizch'],
+                    ['text'=>($maskedPhone??achbotMessage('phone_assurance.status_none')).($maskedPhone===null?'':' — '.achbotMessage(achbotPhoneIdentitySatisfies($userInfos,'mobile')?'phone_assurance.status_verified':'phone_assurance.status_unknown')),'callback_data'=>'wizwizch'],
                     ['text'=>achbotMessage('phone_admin.phone_label'),'callback_data'=>'wizwizch']
                 ],
                 [ 

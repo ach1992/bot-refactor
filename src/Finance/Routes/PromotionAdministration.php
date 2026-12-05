@@ -42,7 +42,7 @@ function achbotPromotionDraftsView(mysqli $db,int $actor,int $primary,?string $a
             'segment'=>achbotMessage('payment.promotions.groups')
         };
         $name=$item['title']!==''?$item['title']:achbotMessage('payment.promotions.draft_untitled');
-        $rows[]=[achbotPromotionButton(achbotPromotionEditorLabel($kind.' · '.$name,64),
+        $rows[]=[achbotPromotionButton(achbotPromotionEditorLabel($kind.' — '.$name,64),
             'promoResume_'.$item['draft_key'])];
     }
     if ($more) $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.next'),'promoDrafts_'.end($items)['draft_key'])];
@@ -66,7 +66,7 @@ function achbotPromotionListView(mysqli $db,string $mode,int $after,?string $sea
     $keys=[];
     foreach ($list as $row) {
         $id=(int)$row['id'];$name=(string)($row['title']??$row['hash_id']);
-        $label=$segment||$report?$name:$name.' · '.achbotPromotionStatusLabel(achbotPromotionAdminStatus($row,time()));
+        $label=$segment||$report?$name:$name.' — '.achbotPromotionStatusLabel(achbotPromotionAdminStatus($row,time()));
         $keys[]=[achbotPromotionButton(achbotPromotionEditorLabel('#'.$id.' '.$label,64),
             $report?'promoReport_'.$id.'_'.$after.($token!==null?'_'.$token:''):'promoView_'.$mode.'_'.$id)];
     }
@@ -209,7 +209,8 @@ function achbotPromoReportEditorView(mysqli $db,array $e): array {
             'search'=>'payment.promotions.guide_search',
             'days'=>'payment.promotions.guide_numeric_input',
             'advanced'=>'payment.promotions.input_report_filter'});
-        $rows[]=achbotPromoReportButton($e,achbotMessage('legacy_buttons.back_button'),$n['input']==='search'?'field_'.$f:'filters');
+        $back=match($n['input']){'search'=>'searchback','days'=>'field_time',default=>'filters'};
+        $rows[]=achbotPromoReportButton($e,achbotMessage('legacy_buttons.back_button'),$back);
         return [$body,achbotPromotionKeyboard($rows)];
     } else {
         $body=achbotPromoReportFilterLabels()[$f];
@@ -235,12 +236,16 @@ function achbotPromoReportEditorView(mysqli $db,array $e): array {
             }
         }
     }
-    $rows[]=achbotPromoReportButton($e,achbotMessage('legacy_buttons.back_button'),$n['screen']==='filters'?'result':'filters');
+    $back=$n['screen']==='filters'?'result':($f==='audience' && !empty($n['groups'])?'field_audience':'filters');
+    $rows[]=achbotPromoReportButton($e,achbotMessage('legacy_buttons.back_button'),$back);
     return [$body,achbotPromotionKeyboard($rows)];
 }
 function achbotPromoReportEditorAction(mysqli $db,array &$e,string $action,int $now): void {
     $n=$e['report'];$f=$n['field']??null;$filter=&$e['draft']['filter'];
     if (in_array($action,['filters','result'],true)) $n=['screen'=>$action];
+    elseif ($action==='searchback' && $n['screen']==='input' && ($n['input']??null)==='search') {
+        $n['screen']='select';unset($n['input']);
+    }
     elseif ($action==='reset') {$filter=[];$n=['screen'=>'result'];}
     elseif (preg_match('/^field_(time|route|server|plan|audience)$/D',$action,$m)) {
         if (!empty($e['draft']['wallet']) && in_array($m[1],['route','server','plan'],true)) throw new DomainException('promotion_editor_stale');

@@ -32,8 +32,8 @@ def check_phone_routes(sql,run,w,env,db):
         return run('phone',actor=actor,contact=dict(user_id=owner,phone_number=number),**kw)
     def admission():
         return tuple(sql(f"SELECT COUNT(*) FROM {t}") for t in ('payment_attempts','service_operations','wallet_entries'))
-    def open_step(pid,h,tag):
-        r=run('phone',callback=f'pv_{tag}_{h}',message_id=mid(pid))
+    def open_step(pid,h,tag,**kw):
+        r=run('phone',callback=f'pv_{tag}_{h}',message_id=mid(pid),**kw)
         assert r['user']['step']=='phoneCheckout',r
         assert any(e[0]=='send' and json.loads(e[2])['keyboard'][0][0].get('request_contact') is True for e in r['events'] if len(e)>2 and e[2]),r
         return r
@@ -142,6 +142,92 @@ def check_phone_routes(sql,run,w,env,db):
         before=json.loads(json.dumps(before))
         before['gatewayPhoneAssurance']['methods']['bank_transfer']=expected
         assert before==after,(before,after)
+    def editor(actor=9001):
+        return json.loads(sql(f"SELECT temp FROM users WHERE userid={actor}"))
+    def one_back(r,action):
+        back=[b for b in buttons(r) if b['text']==message('legacy_buttons.back_button')]
+        assert len(back)==1 and back[0]['callback_data'].endswith('_'+action),(action,back,r)
+        return back[0]['callback_data']
+    def choose(r,action):
+        return admin_call(callback=next(c for c in callbacks(r) if c.endswith('_'+action)))
+    def keyboard_events(r):
+        return [json.loads(e[2]) for e in r['events'] if e[0]=='send' and len(e)>2 and e[2]]
+    # A fresh advanced guide and picker each have exactly one Back. Return
+    # through the real callback routes, not a direct helper invocation.
+    before=current_doc()
+    r=open_admin('e')
+    original=editor()['draft']
+    assert editor()['prompt']==81
+    root_back=one_back(r,'discard')
+    r=choose(r,'advanced_definition')
+    back=one_back(r,'tree')
+    assert any(isinstance(e[1],dict) and e[1].get('is_rtl') for e in r['events'] if e[0]=='edit')
+    r=admin_call(callback=back)
+    assert editor()['guide']['screen']=='tree' and editor()['draft']==original,r
+    pending=editor()
+    r_stale=admin_call(callback=root_back)
+    assert editor()==pending and current_doc()==before and r_stale['user']['step']=='phoneRuleEdit'
+    r=choose(r,'subgroup')
+    path=editor()['guide']['path'];original=editor()['draft']
+    assert path==[0]
+    r=choose(r,'metric_add')
+    one_back(r,'tree')
+    r=choose(r,'pick_buy')
+    r=choose(r,'pick_at_least')
+    r=admin_call(text='2')
+    r=choose(r,'pick_days')
+    for dest,screen in [('previous','leafwindow'),('previous','input'),('previous','operators'),('previous','metrics')]:
+        r=admin_call(callback=one_back(r,dest))
+        assert editor()['guide']['screen']==screen and editor()['draft']==original and editor()['guide']['path']==path,r
+    r=choose(r,'pick_subscription')
+    r=choose(r,'pick_expiring')
+    r=admin_call(callback=one_back(r,'previous'))
+    assert editor()['guide']['screen']=='statuses'
+    r=admin_call(callback=one_back(r,'previous'))
+    r=choose(r,'pick_users')
+    r=choose(r,'search')
+    r=admin_call(text='Fixture')
+    r=choose(r,'selected')
+    r=admin_call(callback=one_back(r,'previous'))
+    r=choose(r,'pick_referred')
+    assert not editor()['guide'].get('query') and not editor()['guide'].get('selected') and editor()['guide']['leaf_ids']==[]
+    r=admin_call(callback=one_back(r,'previous'))
+    r=admin_call(callback=one_back(r,'tree'))
+    assert editor()['guide']['path']==path and editor()['draft']==original
+    r=admin_call(callback=one_back(r,'parent'))
+    assert editor()['guide']['path']==[] and editor()['draft']==original
+    r=admin_call(callback=one_back(r,'discard'))
+    assert r['user']['step']=='none' and current_doc()==before
+    cases.append('phone_admin_single_back_rich_picker_nested_parent_preserves_draft')
+    # Numeric-ID editor: actual inline card and temporary reply keyboard,
+    # invalid input retains draft, valid input edits the acknowledged card.
+    r=open_admin('i')
+    original=editor();prompt=original['prompt']
+    body=next(e[1] for e in r['events'] if e[0]=='edit' and isinstance(e[1],dict))
+    assert body['blocks'][0]['text'].startswith(message('phone_admin.ids_title'))
+    assert {b['text'] for b in body['blocks'] if b['type']=='pre'}=={'123456789 987654321','-123456789'}
+    assert message('phone_admin.ids_prompt') in [b['text'] for b in body['blocks']]
+    assert any(k.get('keyboard') for k in keyboard_events(r))
+    one_back(r,'discard')
+    r=admin_call(text='not a numeric id')
+    assert editor()==original and current_doc()==before and not any(k.get('remove_keyboard') for k in keyboard_events(r))
+    r=admin_call(text='۲۰۰۱، 987654 -2001')
+    assert editor()['ready'] and editor()['ids']==[987654] and editor()['prompt']==prompt and current_doc()==before
+    assert any(k.get('remove_keyboard') for k in keyboard_events(r)) and any(e[0]=='edit' and e[-1]==prompt for e in r['events'])
+    r=admin_call(callback=one_back(r,'discard'))
+    assert r['user']['step']=='none' and current_doc()==before
+    r=open_admin('i');prompt=editor()['prompt']
+    r=admin_call(text=message('legacy_buttons.cancel'))
+    assert r['user']['step']=='none' and current_doc()==before
+    assert any(k.get('remove_keyboard') for k in keyboard_events(r)) and any(e[0]=='edit' and e[-1]==prompt for e in r['events'])
+    r=open_admin('i')
+    r=admin_call(callback=one_back(r,'discard'))
+    assert r['user']['step']=='none' and current_doc()==before and any(k.get('remove_keyboard') for k in keyboard_events(r))
+    r=open_admin('i')
+    r=admin_call(callback='gr|ph|bank_transfer',message_id=82)
+    assert r['user']['step']=='none' and current_doc()==before and any(k.get('remove_keyboard') for k in keyboard_events(r))
+    assert any(e[0]=='markup' and e[1]==81 for e in r['events'])
+    cases.append('phone_admin_numeric_ids_native_examples_keyboard_and_acknowledged_card')
     # Actual authenticated operator writer: mode, ID editor, then save.
     r=run('phone_admin',actor=9001,callback='gr|ph|bank_transfer')
     mode=next(c for c in callbacks(r) if c.startswith('gr|pm|bank_transfer|mobile|'))
@@ -329,4 +415,118 @@ def check_phone_routes(sql,run,w,env,db):
         holder.stdin.close()
         holder.wait(timeout=5)
     cases.append('phone_current_policy_wins_over_waiting_wallet_admission')
+    # All eight independently configured methods, three policy modes,
+    # plus real crypto submenu and all first-admission transport families.
+    # These are disposable synthetic settings only; no external calls.
+    all_methods={'bank_transfer':'B','gift_card':'G','nowpayments':'N','zarinpal':'Z','nextpay':'P','wallet':'W','manual_usdt':'b','manual_trx':'t'}
+    keydoc=json.loads(sql("SELECT value FROM setting WHERE type='PAYMENT_KEYS'"))
+    keydoc.update(manualTrxWallet='T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb',manualTrxRateToman='1000')
+    sql("UPDATE setting SET value=CONVERT(UNHEX('"+json.dumps(keydoc).encode().hex()+"') USING utf8mb4) WHERE type='PAYMENT_KEYS'")
+    def all_buttons(pid,h,r):
+        assert 'mcm_'+h in callbacks(r),r
+        crypto=run('manual_checkout',callback='mcm_'+h,message_id=mid(pid))
+        return buttons(r)+buttons(crypto)
+    def ordinary(bs,h):
+        c={b.get('callback_data') for b in bs}
+        assert {'pm_b_'+h,'pm_g_'+h,'pw_'+h,'mc_b_'+h,'mc_t_'+h}<=c,bs
+        for query in ('nowpayment','zarinpal','nextpay'):
+            assert any('?'+query+'&hash_id='+h in b.get('url','') for b in bs),(query,bs)
+        assert not any(str(x).startswith('pv_') for x in c),bs
+    def required(bs,h,tags):
+        c={b.get('callback_data') for b in bs}
+        assert {'pv_'+tag+'_'+h for tag in tags}<=c,(tags,bs)
+    sql("UPDATE users SET phone=NULL,phone_verification_source=NULL,phone_verified_at=NULL WHERE userid=2001")
+    settings({m:policy('off') for m in all_methods})
+    pid,h,r=draft()
+    ordinary(all_buttons(pid,h,r),h)
+    before=admission();balance=sql("SELECT wallet FROM users WHERE userid=2001")
+    for mode in ('mobile','iran_mobile'):
+        settings({m:policy(mode) for m in all_methods})
+        pid,h,r=draft()
+        bs=all_buttons(pid,h,r);required(bs,h,all_methods.values())
+        assert not any('url' in b for b in bs if 'pay/checkout.php' in b.get('url','')),bs
+        for method,tag in all_methods.items():
+            if tag in ('b','t'):
+                r=run('manual_checkout',callback='mcm_'+h,message_id=mid(pid))
+                assert 'pv_'+tag+'_'+h in callbacks(r),r
+            open_step(pid,h,tag)
+            r=run('phone',text='+989123456789')
+            assert r['user']['step']=='phoneCheckout' and identity()=='||',r
+            r=run('phone',text=message('phone_assurance.back_methods'))
+            assert r['user']['step']=='none' and 'pv_B_'+h in callbacks(r),r
+            if method=='wallet':
+                assert run('wallet',hash=h,expect_denied=True)['events'][0]==['denied','checkout_phone_required']
+            elif method in ('nowpayments','zarinpal','nextpay'):
+                assert run('phone_hosted_denied',pay=pid,hash=h,method=method)['events']==[['denied','checkout_phone_required']]
+            else:
+                network={'manual_usdt':'BEP20','manual_trx':'TRON'}.get(method)
+                assert run('discount_issue_fixture',pay=pid,hash=h,method=method,network=network)['events'][0]==['denied','checkout_phone_required']
+            assert admission()==before and sql("SELECT wallet FROM users WHERE userid=2001")==balance
+    # A stored number with no provenance is not grandfathered.
+    sql("UPDATE users SET phone='+989123456789' WHERE userid=2001")
+    pid,h,r=draft();required(all_buttons(pid,h,r),h,all_methods.values())
+    settings({m:policy('mobile') for m in all_methods})
+    pid,h,r=draft();open_step(pid,h,'N')
+    r=contact('+12025550123')
+    assert r['user']['step']=='none' and any('?nowpayment&hash_id='+h in b.get('url','') for b in buttons(r))
+    pid,h,r=draft();ordinary(all_buttons(pid,h,r),h)
+    settings({m:policy('iran_mobile') for m in all_methods})
+    pid,h,r=draft();required(all_buttons(pid,h,r),h,all_methods.values())
+    open_step(pid,h,'B');r=contact('+989123456789')
+    assert r['user']['step']=='none' and 'pm_b_'+h in callbacks(r)
+    pid,h,r=draft();ordinary(all_buttons(pid,h,r),h)
+    assert admission()==before and sql("SELECT wallet FROM users WHERE userid=2001")==balance
+    cases.append('phone_all_eight_methods_three_modes_real_admission_and_provenance')
+    # Condition and numeric exemptions are independent, per method; a
+    # phone exemption cannot grant access or enable a disabled method.
+    sql("UPDATE users SET phone=NULL,phone_verification_source=NULL,phone_verified_at=NULL WHERE userid=2001")
+    policies={m:policy() for m in all_methods}
+    policies['bank_transfer']=policy(condition={'kind':'all','conditions':[{'kind':'users','ids':[2001]},{'kind':'any','conditions':[{'kind':'users','ids':[2002]},{'kind':'users','ids':[2001]}]}]})
+    policies['gift_card']=policy(ids=[2001],condition={'kind':'users','ids':[2002]})
+    policies['wallet']=policy(condition={'kind':'users','ids':[2002]})
+    settings(policies,gatewayAudience={'gift_card':'off'},gatewayRuleExemptUsers={'wallet':[2001]})
+    pid,h,r=draft()
+    assert 'pm_b_'+h in callbacks(r) and 'pv_W_'+h in callbacks(r) and not any(c.endswith(h) and c.startswith(('pm_g_','pv_G_')) for c in callbacks(r)),r
+    settings(policies)
+    pid,h,r=draft()
+    assert 'pm_b_'+h in callbacks(r) and 'pm_g_'+h in callbacks(r) and 'pv_W_'+h in callbacks(r) and 'pv_Z_'+h in callbacks(r),r
+    settings(policies,giftCardState='off')
+    pid,h,r=draft()
+    assert not any(c.endswith(h) and c.startswith(('pm_g_','pv_G_')) for c in callbacks(r)),r
+    assert admission()==before
+    cases.append('phone_condition_numeric_exemptions_independent_and_eligibility_first')
+    # The shared selector must also preserve distinct service quotes, not
+    # merely the standard-buy and wallet-top-up drafts.
+    import test_post_v9_pasarguard_client as pg
+    settings({'bank_transfer':policy(),'wallet':policy()})
+    # The existing synthetic panel is needed only for add-on eligibility.
+    # All payment and Contact requests remain offline recording doubles.
+    with pg.panel() as (panel,url):
+        panel.user.update(id=12345,username='fixture-linked',created_at='2026-01-01T00:00:00Z',
+            note='achbot:v1:'+'b'*32,group_ids=[1])
+        panel.allowed_group_ids=[1];panel.available_group_ids=[1]
+        sql(f"UPDATE server_config SET panel_url='{url}',password='fixture-private-key' WHERE id=2")
+        native=dict(fixture_native_loopback=url)
+        oid=run('seed_order',**native)['events'][0][1]
+        sql("INSERT INTO increase_day(volume,price) VALUES (7,100); INSERT INTO increase_plan(volume,price) VALUES (5,100)")
+        day=sql("SELECT id FROM increase_day WHERE volume=7 AND server_id IS NULL")
+        volume=sql("SELECT id FROM increase_plan WHERE volume=5 AND server_id IS NULL")
+        before=admission();balance=sql("SELECT wallet FROM users WHERE userid=2001")
+        for route,callback in [('renew',f'renewAccount{oid}'),('extensions',f'selectPlanDayIncrease{oid}_{day}'),('extensions',f'increaseVolumePlan{oid}_{volume}'),('catalogue',None)]:
+            sql("UPDATE users SET phone=NULL,phone_verification_source=NULL,phone_verified_at=NULL WHERE userid=2001")
+            if route=='catalogue':
+                sql("UPDATE users SET step='enterCustomPlanName7_1_2_3_none' WHERE userid=2001")
+                r=run(route,text='phonefixture12345',**native)
+            else:
+                r=run(route,callback=callback,fixture_native_http_enabled=route=='extensions',**native)
+            pid,h=sql("SELECT id,hash_id FROM pays WHERE user_id=2001 ORDER BY id DESC LIMIT 1").split('\t');pid=int(pid)
+            quote=f"SELECT hash_id,type,price,COALESCE(order_id,0),volume,day,COALESCE(checkout_operation_id,0) FROM pays WHERE id={pid}"
+            original=sql(quote)
+            assert 'pv_B_'+h in callbacks(r),(route,callback,r)
+            open_step(pid,h,'B',**native)
+            r=contact(**native)
+            assert 'pm_b_'+h in callbacks(r) and r['user']['step']=='none',(route,callback,r)
+            assert sql(quote)==original and admission()==before and sql("SELECT wallet FROM users WHERE userid=2001")==balance
+        assert panel.trace and all(request[0]=='GET' for request in panel.trace) and panel.write_count==0,panel.trace
+    cases.append('phone_distinct_service_route_exact_quote_resume_without_effect')
     return cases
