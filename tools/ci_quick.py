@@ -833,6 +833,8 @@ REQUIRED_SCENARIOS = {
         "overlapping_receipt_admission_first",
     ),
     "current_customer_routes": (
+        "discount_malformed_historical_admin_view_preserves_evidence",
+        "expired_unadmitted_current_draft_only_home_and_uncertain_retains_recovery",
         'discount_actual_hold_expiry_settlement_replay_and_full_unfulfilled_restore',
         'discount_invalid_replacement_remove_and_old_quote_denial',
         'discount_archive_single_parent_back_empty_populated_and_paginated',
@@ -1078,7 +1080,7 @@ def validate_proof(name: str, raw: str) -> dict:
         if name in ci_impact.CUSTOMER_VARIANTS:
             if proof.get("section") != ci_impact.CUSTOMER_VARIANTS[name]:
                 raise ValueError(f"{name}: incorrect customer route section")
-            if name != "current_customer_routes" and Counter(reported) != Counter(REQUIRED_SCENARIOS[name]):
+            if Counter(reported) != Counter(REQUIRED_SCENARIOS[name]):
                 raise ValueError(f"{name}: incorrect focused route coverage")
         if name in set(ci_impact.CUSTOMER_VARIANTS) | {"current_promotion_commerce","current_web_copy_parity","storage_maintenance"}:
             if len(reported) != proof.get("cases") or any(not isinstance(case,str) for case in reported):
