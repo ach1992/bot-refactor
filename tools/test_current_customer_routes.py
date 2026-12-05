@@ -1525,9 +1525,9 @@ def main():
         assert 'selectServer2_none' in callbacks(run('shortcut',text='/buy'))
         assert 'selectServer2_none' in callbacks(run('entry',callback='buySubscription'))
         assert 'agentOneBuy' in callbacks(run('shortcut',actor=2002,text='/buy'))
-        state(requirePhone='on')
+        state(gatewayPhoneAssurance={'version':1,'methods':{'wallet':{'mode':'iran_mobile','exemption':None,'exempt_users':[]}}})
         r=run('shortcut',text='/buy')
-        assert 'selectServer2_none' not in callbacks(r) and 'request_contact' in json.dumps(r),r
+        assert 'selectServer2_none' in callbacks(r) and 'request_contact' not in json.dumps(r),r
         state()
         assert run('shortcut',text='/mysubs')['events'], 'owner scoped empty subscriptions'
         oid=run('seed_order')['events'][0][1]

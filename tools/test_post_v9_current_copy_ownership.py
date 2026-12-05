@@ -118,7 +118,7 @@ def finite_dynamic_keys(sources: dict[str, str]) -> set[str]:
     """Follow source-proven finite producer domains, never prefix wildcards."""
     bot_toggles=php_function(sources["config.php"],"achbotBotToggleDefinitions")
     labels=re.findall(r"'label'\s*=>\s*'([^']+)'",bot_toggles)
-    check(len(labels)==20 and len(set(labels))==20,"current_bot_toggle_labels")
+    check(len(labels)==18 and len(set(labels))==18,"current_bot_toggle_labels")
     # API receipt labels are now literal catalog references.
     keys: set[str] = set(labels)
 

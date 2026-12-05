@@ -8,6 +8,30 @@
 if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) { http_response_code(404); exit; }
 
 return [
+    'phone_admin' => [
+        'title'=>'تأیید شماره موبایل',
+        'mode_off'=>'بدون نیاز به تأیید',
+        'mode_mobile'=>'موبایل هر کشور',
+        'mode_iran_mobile'=>'موبایل ایرانی',
+        'mode'=>['text'=>'حالت: {mode}','parameters'=>['mode']],
+        'condition'=>'معافیت از تأیید شماره: شرایط مشتری',
+        'no_condition'=>'معافیت شرطی: ندارد',
+        'ids'=>'شناسه‌های معاف از تأیید شماره',
+        'edit_condition'=>'ویرایش شرایط معافیت',
+        'edit_ids'=>'ویرایش شناسه‌های معاف',
+        'clear_condition'=>'حذف معافیت شرطی',
+        'ids_prompt'=>"برای افزودن شناسه‌ها، عدد یا چند عدد جداشده با فاصله یا ویرگول وارد کنید. برای حذف، پیش از شناسه علامت - بگذارید.
+این معافیت فقط مربوط به تأیید شماره است، نه دسترسی به درگاه.",
+        'save'=>'ذخیره معافیت',
+        'draft'=>'پیش‌نویس معافیت (هنوز ذخیره نشده)',
+        'invalid'=>'ورودی نامعتبر است یا تنظیمات تغییر کرده‌اند. دوباره بررسی کنید.',
+        'unavailable'=>'سیاست تأیید شماره در دسترس نیست.',
+        'scope_and'=>'تمام ابعاد تعیین‌شده؛ در هر بعد حداقل یکی از شناسه‌ها',
+        'all_history'=>'تمام سابقه',
+        'local_subscription'=>'بر اساس اطلاعات محلی ربات',
+        'phone_label'=>'شماره',
+        'page'=>['text'=>'صفحه {page} از {pages}','parameters'=>['page','pages']],
+    ],
 
     'storage' => [
         'home' => ['text'=>"<b>مدیریت فضای ذخیره‌سازی</b>
@@ -1493,8 +1517,6 @@ return [
         'config.get_bot_setting_keys.customer_plan_toggle' => '📦 تغییر پلن کاربران',
         'config.get_bot_setting_keys.button.070602773a' => '📅 افزایش زمان',
         'config.get_bot_setting_keys.button.4bbbd988ad' => '📦 افزایش حجم',
-        'config.get_bot_setting_keys.button.bb9acf5637' => '📱 تایید شماره',
-        'config.get_bot_setting_keys.button.354012a9d5' => '📱 تایید شماره ایرانی',
         'config.get_bot_setting_keys.button.3cd98f07be' => '📊 فروش',
         'config.get_bot_setting_keys.button.5a3a8ecb3c' => 'ℹ️ وضعیت ربات',
         'config.get_bot_setting_keys.button.c56b392566' => '📋 مشخصات اشتراک',

@@ -96,7 +96,7 @@ function achbotPromoGuideValue(mysqli $db,array $d,string $f): string {
     if (in_array($f,['definition','audience'],true)) return achbotPromoGuideNodeLabel($f==='definition'?$d['definition']:($d['config']['audience']??['kind'=>'everyone']));
     return achbotPromotionEditorValue($d,$f);
 }
-function achbotPromoGuideCallback(array $e,string $tail): string {return 'promoG_'.$e['token'].'_'.$tail;}
+function achbotPromoGuideCallback(array $e,string $tail): string {return ($e['callback_prefix']??'promoG_').$e['token'].'_'.$tail;}
 function achbotPromoGuideRow(array $e,string $label,string $tail): array {return [achbotPromotionButton($label,achbotPromoGuideCallback($e,$tail))];}
 function achbotPromoGuideNav(array $e): array {
     return [achbotPromoGuideRow($e,achbotMessage('payment.promotions.guide_overview'),'home')];
@@ -164,6 +164,38 @@ function achbotPromoGuideTreeSummary(mysqli $db,array $node): string {
         return $label.' ['.implode('; ',array_map(fn($child)=>achbotPromoGuideTreeSummary($db,$child),$node['conditions'])).']';
     if ($node['kind']==='users') return $label.' · '.achbotPromoGuideScopeName($db,'users',$node['ids']);
     return $label;
+}
+/** Exact reusable typed audience projection. All IDs are emitted, including
+ * absent/inactive targets; names are literal text, never markup. The page
+ * budget is a transport budget, not a configured policy limit. */
+function achbotAudienceProjectionIds(mysqli $db,string $field,array $ids): array {
+    [$table,$id,$name,]=achbotPromoGuideListSpec($field);
+    $lines=[];
+    foreach (array_chunk($ids,100) as $chunk) {
+        $q=achbotProviderStatement($db,"SELECT $id AS id,$name AS label FROM $table WHERE $id IN (".implode(',',array_fill(0,count($chunk),'?')).')',
+            str_repeat('i',count($chunk)),$chunk);
+        $found=[];foreach ($q->get_result()->fetch_all(MYSQLI_ASSOC) as $row) $found[(int)$row['id']]=$row['label'];$q->close();
+        foreach ($chunk as $value) $lines[]='#'.$value.' — '.($found[$value]??achbotMessage('payment.promotions.missing_target'));
+    }
+    return $lines;
+}
+function achbotAudienceProjectionLines(mysqli $db,array $node,string $prefix=''): array {
+    $label=$prefix.achbotPromoGuideNodeLabel($node);$kind=$node['kind'];
+    if (in_array($kind,['history','net_spend','abandoned_buy'],true) && empty($node['days'])) $label.=' · '.achbotMessage('phone_admin.all_history');
+    if ($kind==='subscription') $label.=' · '.achbotMessage('phone_admin.local_subscription');
+    $lines=[$label];
+    foreach ($node['conditions']??[] as $i=>$child)
+        array_push($lines,...achbotAudienceProjectionLines($db,$child,$prefix.($i+1).'. '));
+    if ($kind==='users') foreach (achbotAudienceProjectionIds($db,'users',$node['ids']) as $line) $lines[]=$prefix.'  '.$line;
+    if ($kind==='referred' && isset($node['referrer'])) foreach (achbotAudienceProjectionIds($db,'users',[$node['referrer']]) as $line) $lines[]=$prefix.'  '.$line;
+    if (!empty($node['scope'])) {
+        $lines[]=$prefix.'  '.achbotMessage('phone_admin.scope_and');
+        foreach ($node['scope'] as $field=>$ids) {
+            $lines[]=$prefix.'  '.achbotMessage('payment.promotions.'.$field);
+            foreach (achbotAudienceProjectionIds($db,$field,$ids) as $line) $lines[]=$prefix.'    '.$line;
+        }
+    }
+    return $lines;
 }
 function achbotPromoGuideView(mysqli $db,array $e): array {
     $d=$e['draft'];$n=$e['guide']??['screen'=>'home'];$screen=$n['screen'];$rows=[];

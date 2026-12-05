@@ -9,6 +9,14 @@ require_once __DIR__.'/../Customers/PhoneIdentity.php';
 function achbotPhoneModes(): array {
     return ['off','mobile','iran_mobile'];
 }
+function achbotPhoneModeLabel(string $mode): string {
+    return match($mode) {
+        'off'=>achbotMessage('phone_admin.mode_off'),
+        'mobile'=>achbotMessage('phone_admin.mode_mobile'),
+        'iran_mobile'=>achbotMessage('phone_admin.mode_iran_mobile'),
+        default=>throw new InvalidArgumentException('phone_mode_invalid')
+    };
+}
 function achbotPhoneAssuranceDefault(): array {
     return ['mode'=>'off','exemption'=>null,'exempt_users'=>[]];
 }

@@ -396,7 +396,7 @@ def exercise(args):
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, dest)
         fixture_state = json.dumps({
-            "botState": "on", "sellState": "on", "requirePhone": "off",
+            "botState": "on", "sellState": "on",
             "agencyState": "off", "testAccount": "off", "lockChannel": "",
             "rewardChannel": None, "supportID": "", "helpChannel": "",
         }, separators=(",", ":"))

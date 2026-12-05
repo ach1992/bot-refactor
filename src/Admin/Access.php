@@ -160,7 +160,7 @@ function achbotAdminRequestCapability(string $value): ?string {
         'admin'=>'~^managePanel$~D',
         'admins'=>'~^(?:adminsList|addNewAdmin|delAdmin|adminRole\\||adminAssign\\||adminNotify\\|)~D',
         'review'=>'~^attention(?:Inbox|Case|OpenCase)~D',
-        'gateway_rules'=>'~^(?:gatewayAudienceSettings|gr\\||userAccess|channelExemptList_|addExemptUser|removeExempt|achbotExempt:)~D',
+        'gateway_rules'=>'~^(?:gatewayAudienceSettings|gr\\||phoneRuleEdit|userAccess|channelExemptList_|addExemptUser|removeExempt|achbotExempt:)~D',
         'gateways'=>'~^(?:gateWays_Channels|changeGateWays|changePaymentKeys|achbotPaymentKey\\||cycleGatewayAudience_|paymentPolicy|editPaymentPolicy_)~D',
         'bot_settings'=>'~^(?:botSettings|changeBot|changeConfigRemarkType|editSupportID|editRewardChannel|editLockChannel|inviteSetting|inviteBanner|editInvite|editRewaredTime|ic\\||achbotInstance:|ar\\||autoRenewThreshold_)~D',
         'stats'=>'~^(?:botReports|show_stats_menu|stats_|top_50_|agent_users_list|plan_sales|server_sales|custom_sales_date|awaitingDateRange)~D',

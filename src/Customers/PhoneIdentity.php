@@ -58,3 +58,14 @@ function achbotPhoneOwnContact($update,int $actor): ?string {
         isset($message->forward_date)) return null;
     return $contact->phone_number;
 }
+
+/** The caller already owns the unique actor row and the current purpose.
+ * Store only the canonical contact and real confirmation time. Repeating
+ * the same contact updates provenance, never a financial authorization. */
+function achbotPhoneStoreLocked(mysqli $db,array $row,string $phone): void {
+    if (!achbotPhoneSatisfiesMode($phone,'mobile') || (int)($row['id']??0)<=0 || (int)($row['userid']??0)<=0)
+        throw new DomainException('phone_identity_invalid');
+    $q=achbotProviderStatement($db,"UPDATE users SET phone=?,phone_verification_source='telegram_contact',phone_verified_at=UTC_TIMESTAMP(6)
+        WHERE id=? AND userid=?",'sii',[$phone,(int)$row['id'],(int)$row['userid']]);
+    $q->close();
+}

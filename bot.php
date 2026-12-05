@@ -200,7 +200,7 @@ if ($robotState === "off" && $from_id != $admin) {
 }
 
 // Registration belongs after verified forced membership, but before the
-// existing phone gate and first-start menu. The helper owns all concurrent
+// first-start menu. The helper owns all concurrent
 // first-start/referral writes; prior users retain their existing state.
 $isStart = $customerShortcut!==null || (is_string($text) &&
     preg_match('/\A\/[Ss]tart(?:@[A-Za-z0-9_]{1,32})?(?:\s|$)/D', $text) === 1);
@@ -242,46 +242,6 @@ if ($isStart) {
     }
     if ($userInfo===null) return;
     $text = '/start';
-}
-
-if($userInfo['phone'] == null && $from_id != $admin && $userInfo['isAdmin'] != true && ($botState['requirePhone']??'off') == "on"){
-    if(isset($update->message->contact)){
-        $contact = $update->message->contact;
-        $phone_number = $contact->phone_number;
-        $phone_id = $contact->user_id;
-        if($phone_id != $from_id){
-            sendMessage(\achbotMessage('legacy_messages.please_select_from_below_buttons'), null, 'HTML');
-            exit();
-        }else{
-            if(!preg_match('/^\+98(\d+)/',$phone_number) && !preg_match('/^98(\d+)/',$phone_number) && !preg_match('/^0098(\d+)/',$phone_number) && ($botState['requireIranPhone']??'off') == 'on'){
-                sendMessage(\achbotMessage('legacy_messages.use_iranian_number_only'), null, 'HTML');
-                exit();
-            }
-            setUser($phone_number, 'phone');
-
-            $stmt = $connection->prepare("SELECT * FROM `users` WHERE `userid`=?");
-            $stmt->bind_param("i", $from_id);
-            $stmt->execute();
-            $uinfo = $stmt->get_result();
-            $phoneRow = $uinfo->fetch_assoc() ?: [];
-            $stmt->close();
-            $userInfo = \AchBot\Telegram\Conversation\adoptWebhookActorSnapshot(
-                $connection,(int)$from_id,$phoneRow,$update);
-            if ($userInfo===null) return;
-
-            sendMessage(\achbotMessage('legacy_messages.phone_confirmed'),$removeKeyboard, 'HTML');
-            $text = "/start";
-        }
-    }else{
-        sendMessage(\achbotMessage('legacy_messages.send_your_phone_number'), json_encode([
-			'keyboard' => [[[
-					'text' => \achbotMessage('legacy_buttons.send_phone_number'),
-					'request_contact' => true,
-				]]],
-			'resize_keyboard' => true
-		]), 'HTML');
-		exit();
-    }
 }
 
 $paymentHomeMatch=[];
@@ -374,6 +334,7 @@ if (($isStart??false) || (!isset($update->callback_query) && $text==='/start') |
     exit;
 }
 
+if ((require __DIR__.'/src/Finance/Routes/PhoneAssurance.php') === null) return;
 if ((require __DIR__.'/src/Finance/Routes/ManualCheckout.php') === null) return;
 if ((require __DIR__.'/src/Finance/Routes/PaymentActions.php') === null) return;
 require_once __DIR__.'/src/Support/Routes.php';
@@ -543,6 +504,11 @@ if(($data=="gateWays_Channels" or preg_match('/^changeGateWays([A-Za-z0-9_]+)$/D
         }
     }
     editText($message_id,\achbotMessage('legacy_messages.change_bot_settings_message'),getGateWaysKeys());
+}
+if (str_starts_with((string)$data,'gr|p') || ($userInfo['step']??'')==='phoneRuleEdit') {
+    require_once __DIR__.'/src/Finance/PhoneAssuranceAdmin.php';
+    if (achbotPhoneAdminRoute($connection,(int)$from_id,(int)$admin,$userInfo,$update,(string)$data)) return;
+    $userInfo=achbotProviderRow($connection,'SELECT * FROM users WHERE userid=?','i',[(int)$from_id])??$userInfo;
 }
 // Strict, source-authenticated private operator rules. The older audience
 // keyboard remains an alias, but new methods have independent category rules.
@@ -972,6 +938,7 @@ if($data=="inviteFriends" || $data==="inviteFriendsEvidence"){
 
 if ((require __DIR__ . '/src/Finance/Routes/WalletGift.php') === null) return;
 if($data=="myInfo"){
+    require_once __DIR__.'/src/Finance/PhoneCheckout.php';
     $stmt = $connection->prepare("SELECT * FROM `orders_list` WHERE `userid` = ?");
     $stmt->bind_param("i", $from_id);
     $stmt->execute();
@@ -987,11 +954,12 @@ if($data=="myInfo"){
         ],
         [['text'=>achbotMessage('wallet_promotion.gift_menu'),'callback_data'=>'walletGift']],
         [['text'=>achbotMessage('customer_marketing.menu'),'callback_data'=>'mksettings']],
+        [['text'=>achbotMessage('phone_assurance.profile_button'),'callback_data'=>'phone_profile']],
         [
             ['text'=>\achbotMessage('legacy_buttons.back_button'),'callback_data'=>"mainMenu"]
             ]
         ]]);
-    editText($message_id, \achbotMessage('bot.bot.my_info.message.4fb6af58ae', ['from_id' => $from_id, 'username' => $username, 'first_name' => $first_name, 'myWallet' => $myWallet, 'totalBuys' => $totalBuys]),
+    editText($message_id, \achbotMessage('bot.bot.my_info.message.4fb6af58ae', ['from_id' => $from_id, 'username' => $username, 'first_name' => $first_name, 'myWallet' => $myWallet, 'totalBuys' => $totalBuys])."\n".achbotPhoneProfileLine($userInfo),
             $keys,"html");
 }
 if (($achbotV8Result = require __DIR__ . '/src/Finance/Routes/WalletTransfer.php') === null) return;

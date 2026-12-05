@@ -215,6 +215,13 @@ case 'ticket':
     achbotSupportRoute($connection,$from_id,$update,$userInfo,$cancelKey,$removeKeyboard);break;
 case 'menu':
     $events[]=['menu',achbotMainMenuForContext($connection,$userInfo,$from_id,$admin,$botState)];break;
+case 'phone_admin':
+    require_once $root.'/src/Finance/PhoneAssuranceAdmin.php';
+    foreach (['achbotMutateBotStates','achbotGatewayToggleFields','achbotAdminGatewayChange'] as $name)
+        eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php',$name)));
+    achbotPhoneAdminRoute($connection,$from_id,$admin,$userInfo,$update,$data);break;
+case 'phone':
+    require $root.'/src/Finance/Routes/PhoneAssurance.php';break;
 case 'profile':
     eval(fixtureSection('if($data=="myInfo"){', "if ((\$achbotV8Result = require __DIR__ . '/src/Finance/Routes/WalletTransfer.php')"));break;
 case 'wallet_transfer':
@@ -488,7 +495,7 @@ case 'wallet':
     }
     break;
 case 'shortcut':
-    // Actual current ban and membership/registration/phone/home source.
+    // Actual current ban and membership/registration/home source.
     eval(fixtureSection("if ((\$userInfo['step'] ?? null) ===", '$checkSpam = checkSpam();'));
     eval(fixtureSection('// "عضو شدم" is a navigation continuation', "if ((require __DIR__.'/src/Finance/Routes/ManualCheckout.php')"));
     break;
