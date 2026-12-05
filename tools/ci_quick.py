@@ -164,6 +164,7 @@ SERVICE_REQUIRED_CASES = {
         'native_mutation_replay_history_has_no_lifetime_count_ceiling',
         'plan_lost_ack_recovers_with_current_rotated_credential',
         'plan_correction_prewrite_outage_does_not_consume_dispatch',
+        'paid_selector_locked_eligibility_both_roles_and_independent_admin_authority',
         'unresolved_plan_intent_blocks_new_debit',
     ),
     'resolution': (

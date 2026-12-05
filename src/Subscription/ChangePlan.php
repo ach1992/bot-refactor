@@ -110,7 +110,7 @@ function achbotChangePlanRoute(mysqli $db,$update,string $data,array $states,int
         if (achbotPaidPlanForOrder($db,$order,$newPlanId,allowUnlimitedVolume:true)===null)
             throw new DomainException('plan_target_unavailable');
         require_once __DIR__.'/PhysicalService.php';
-        $result=achbotPhysicalSelectPlan($db,$orderId,$newPlanId,$actorId,$isAdmin);
+        $result=achbotPhysicalSelectPlan($db,$orderId,$newPlanId,$actorId,$isAdmin,paidSelection:true);
         if (!$result['success']) throw new RuntimeException($result['reason']);
     } catch (Throwable $error) {
         if (!($error instanceof DomainException)) {

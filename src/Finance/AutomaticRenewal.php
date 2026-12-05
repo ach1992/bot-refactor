@@ -4,7 +4,7 @@ if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(40
 require_once __DIR__.'/CheckoutAdmission.php';
 /**
  * The keyset cursor advances for every examined row, including unavailable
- * accounts, and stays complete when renewed rows leave the candidate set.
+ * accounts; actual eligibility is re-evaluated for each opted-in order.
  */
 function achbotAutoRenewSweep(mysqli $db, array $botState): void {
     if (($botState['renewAutoState']??'off')!=='on') return;
