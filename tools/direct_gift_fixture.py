@@ -254,7 +254,7 @@ def ensure(ok: bool, why: str) -> None:
 def q(work: Path, env: dict, query: str) -> str:
     return native.sql(work, env, query, DB).strip()
 def setup(work: Path, env: dict) -> Path:
-    native.seed(work, env, 'http://127.0.0.1:9')
+    native.seed(work, env, 'http://127.0.0.1:9', databases=(DB,))
     stage=work/'owned-direct-gift'
     # Use the complete actual common-bootstrap dependency tree in this owned
     # fixture; route extraction, authority/effect spies and RED checks stay exact.

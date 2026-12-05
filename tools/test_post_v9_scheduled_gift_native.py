@@ -252,7 +252,7 @@ def main():
     p.add_argument('--report',type=Path)
     args=p.parse_args()
     checks=[]
-    with owned.owned_database() as (work,env),pg.panel() as (server,url):
+    with owned.owned_database(databases=(direct.DB,)) as (work,env),pg.panel() as (server,url):
         stage=direct.setup(work,env)
         direct.reset(work,env)
         q=lambda sql:direct.q(work,env,sql)

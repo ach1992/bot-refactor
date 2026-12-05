@@ -40,7 +40,7 @@ def main():
     ap.add_argument('--report',type=Path)
     opts=ap.parse_args()
     checks=[]
-    with owned.owned_database() as (work,env):
+    with owned.owned_database(databases=()) as (work,env):
         db='lock_scope_current'
         socket=str(work/'mysql.sock')
         cli=['mariadb','--no-defaults','--protocol=SOCKET','--socket='+socket,

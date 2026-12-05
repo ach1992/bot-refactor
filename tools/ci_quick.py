@@ -21,6 +21,7 @@ import time
 import package_current
 import ci_impact
 import ci_content
+import service_matrix
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -29,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # rule: every suite still runs on its own disposable fixtures.
 NATIVE_TESTS = (
     *((name, "test_wallet_first_service_execution.py") for name in ci_impact.SERVICE_VARIANTS),
-    ("current_customer_routes", "test_current_customer_routes.py"),
+    *((name, "test_current_customer_routes.py") for name in ci_impact.CUSTOMER_VARIANTS),
     ("current_promotion_commerce", "test_current_promotion_commerce.py"),
     *((name, "test_post_v9_delete_recovery.py") for name in ci_impact.DELETE_VARIANTS),
     ("wallet_first_manual", "test_wallet_first_manual.py"),
@@ -37,7 +38,7 @@ NATIVE_TESTS = (
     ("broadcast_delivery", "test_post_v9_broadcast_delivery.py"),
     ("payment_ux", "test_post_v9_payment_ux_lifecycle.py"),
     ("current_wallet_promotions", "test_current_wallet_promotions.py"),
-    ("gateway_rules", "test_post_v9_gateway_rules.py"),
+    *((name, "test_post_v9_gateway_rules.py") for name in ci_impact.GATEWAY_VARIANTS),
     ("manual_checkout_conversation", "test_manual_checkout_conversation.py"),
     ("wallet_first_hosted", "test_wallet_first_hosted.py"),
     ("current_sales_discount", "test_current_sales_discount.py"),
@@ -117,16 +118,6 @@ OTHER_TESTS = (
 # Replaced execution families must be covered by affirmative named cases,
 # not merely removed from the roster. See docs/CI-VALIDATION.md.
 SERVICE_REQUIRED_CASES = {
-    'matrix': tuple(f'matrix_{method}_{route}'
-        for method in ('wallet','bank_transfer','gift_card','manual_usdt-bep20',
-            'manual_usdt-erc20','manual_usdt-trc20','manual_trx-tron',
-            'nextpay','zarinpal','nowpayments')
-        for route in ('standard','renew','day','volume')),
-    'matrix-buy-variants': tuple(f'matrix_{method}_{route}'
-        for method in ('wallet','bank_transfer','gift_card','manual_usdt-bep20',
-            'manual_usdt-erc20','manual_usdt-trc20','manual_trx-tron',
-            'nextpay','zarinpal','nowpayments')
-        for route in ('custom','agent-single','agent-bulk')),
     'core': (
         'discount_subject_supersession_releases_original_hold',
         'missing_current_report_attempt_no_legacy_fallback',
@@ -143,14 +134,7 @@ SERVICE_REQUIRED_CASES = {
         'part_temporary_rejection_auto_retries_without_replaying_siblings',
         'receipt_projection_resolved_original_never_reopened',
         'physical_change_retires_current_draft_not_historical_receipt',
-        'current_draft_scoped_to_own_plan_journal',
-        'plan_prewrite_outage_and_abandoned_preparation_recover_without_manual_hold',
-        'cancelled_plan_retention_preserves_original_identity_and_committed_evidence',
-        'native_mutation_replay_history_has_no_lifetime_count_ceiling',
-        'plan_lost_ack_recovers_with_current_rotated_credential',
-        'plan_correction_prewrite_outage_does_not_consume_dispatch',
         'funded_buy_allows_actual_credential_rotation',
-        'resolution_refund_after_logical_server_delete',
         'pre_dispatch_native_target_equality_not_our_effect',
         'actual_renew_checkout_draft',
         'actual_scoped_day_manual_checkout_draft',
@@ -171,15 +155,29 @@ SERVICE_REQUIRED_CASES = {
         'reset_ack_with_new_traffic_no_repeat_on_put_outage',
         'manual_rejection_cancels_original_and_recovers_notice_without_money',
         'actual_private_operator_delivery_and_report_confirmation_once',
+        'unknown_delivery_part_visible_even_with_pending_aggregate',
+    ),
+    'plan-recovery': (
+        'current_draft_scoped_to_own_plan_journal',
+        'plan_prewrite_outage_and_abandoned_preparation_recover_without_manual_hold',
+        'cancelled_plan_retention_preserves_original_identity_and_committed_evidence',
+        'native_mutation_replay_history_has_no_lifetime_count_ceiling',
+        'plan_lost_ack_recovers_with_current_rotated_credential',
+        'plan_correction_prewrite_outage_does_not_consume_dispatch',
+        'unresolved_plan_intent_blocks_new_debit',
+    ),
+    'resolution': (
+        'resolution_refund_after_logical_server_delete',
         'resolution_full_refund_once_and_reports',
         'stalled_funded_worker_visible_without_failure_code',
-        'unknown_delivery_part_visible_even_with_pending_aggregate',
         'resolution_partial_buy_exact_allocation_and_delivery',
         'resolution_existing_native_blocks_refund_and_immediate_retry',
         'resolution_independent_native_state_and_unrelated_field',
         'resolution_close_releases_account_and_next_operation',
         'resolution_edit_refund_and_known_applied_fence',
         'resolution_auto_renewal_service_only_and_reenable',
+    ),
+    'referral': (
         'referral_excludes_current_agent',
         'referral_excludes_agent_bulk',
         'referral_customer_purchase_agent_inviter_eligible',
@@ -782,6 +780,10 @@ REQUIRED_SCENARIOS = {
         "amount_caps_all_methods_inclusive_exemption_independent_and_bad_value_isolation",
         "amount_fallback_all_methods_inclusive_disabled_zero_identity_policy_and_exemptions",
         "malformed_active_legacy_map_denied_cap_fallback_exemption_and_modern_precedence",
+        "no_financial_side_effects",
+    ),
+    "gateway_admin": (
+        "no_financial_side_effects",
         "operator_amount_cap_create_clear_direct_edit_cas_independent_methods_and_authorization",
         "operator_amount_cap_staged_save_cancel_and_replay",
         "operator_amount_mode_toggle_actual_copy_preserves_amount_and_stale_buttons",
@@ -835,7 +837,8 @@ REQUIRED_SCENARIOS = {
         "overlapping_receipt_admission_first",
     ),
     "current_customer_routes": (
-        'custom_rate_settings_explain_unset_zero_invalid_and_disabled',
+        "discount_malformed_historical_admin_view_preserves_evidence",
+        "expired_unadmitted_current_draft_only_home_and_uncertain_retains_recovery",
         'discount_actual_hold_expiry_settlement_replay_and_full_unfulfilled_restore',
         'discount_invalid_replacement_remove_and_old_quote_denial',
         'discount_archive_single_parent_back_empty_populated_and_paginated',
@@ -852,7 +855,6 @@ REQUIRED_SCENARIOS = {
         'discount_typed_definite_send_rejection_retains_actual_same_draft_recovery',
         'discount_typed_rate_limit_preserves_actual_selector_without_immediate_transport',
         'discount_typed_send_uncertainty_uses_existing_durable_replacement_fence',
-        'actual_addon_admin_day_volume_edit_exact_scope_conflict_and_distinct_scope',
         'discount_browser_admission_overlaps_typed_selector_replacement',
         'discount_browser_admission_after_typed_unknown_ack_preserves_original_projection',
         'discount_concurrent_last_slot_one_original_hold',
@@ -869,10 +871,6 @@ REQUIRED_SCENARIOS = {
         'discount_manual_gift_card_shared_journal',
         'discount_manual_manual_usdt_shared_journal',
         'discount_manual_manual_trx_shared_journal',
-        "actual_public_content_namespace_exact_and_no_private_values",
-        "actual_content_deletion_scope_and_staff_capability",
-        "actual_category_actor_owned_drafts_concurrent_submit_and_revocation",
-        "actual_category_delete_preserves_inactive_plan_references",
         "actual_current_agency_discount_standard_bulk_custom_and_renewal",
         "actual_bulk_quantity_and_amount_fit_storage_without_coercion",
         "actual_capacity_entry_catalogue_share_current_native_saleability",
@@ -883,8 +881,6 @@ REQUIRED_SCENARIOS = {
         "actual_shortcuts_and_callback_share_purchase_methods_and_entry_gates",
         "terminal_reply_keyboard_removed_and_idle_cancel_not_false_success",
         "discount_admin_current_editor_atomic_commit_and_single_code",
-        "disposable_home_reuses_screen_retained_home_preserves_record",
-        "exemption_cancel_consumes_current_nonce_without_policy_change",
         "order_agent_callback_namespace_and_idempotent_desired_state",
         "actual_owned_renewal_discount_and_subscription_shortcut",
         "recorded_paid_create_exact_origin_all_terminal_states_and_negative_controls",
@@ -909,7 +905,6 @@ REQUIRED_SCENARIOS = {
         "nowpayments_local_policy_quote_validation_atomic_discount_and_zero",
         "actual_crypto_submenu_and_manual_issuance_current_config_original_receipt",
         "actual_renewal_hosted_navigation_current_method_configuration",
-        "actual_addon_admin_repair_direct_edit_noop_and_create",
         "staff_bulk_and_customer_single_catalogue_prompts_identical",
         "direct_standard_plan_edits_apply_to_fresh_quotes_preserve_original",
         "wallet_credit_shortcuts_preserve_evidence_and_current_entry_guards",
@@ -919,6 +914,28 @@ REQUIRED_SCENARIOS = {
         "malformed_active_legacy_map_actual_topup_display_and_admission_no_commitment",
         "bulk_total_and_locked_wallet_cap_with_exemption_and_stale_request",
         "topup_manual_cap_uses_invoice_amount_and_preserves_admitted_receipt",
+    ),
+    "customer_route_content": (
+        'actual_public_content_namespace_exact_and_no_private_values',
+        'actual_content_deletion_scope_and_staff_capability',
+        'disposable_home_reuses_screen_retained_home_preserves_record',
+        'exemption_cancel_consumes_current_nonce_without_policy_change',
+    ),
+    "customer_route_catalogue_admin": (
+        'actual_addon_admin_repair_direct_edit_noop_and_create',
+        'actual_addon_admin_day_volume_edit_exact_scope_conflict_and_distinct_scope',
+        'actual_category_actor_owned_drafts_concurrent_submit_and_revocation',
+        'actual_category_delete_preserves_inactive_plan_references',
+        'custom_rate_settings_explain_unset_zero_invalid_and_disabled',
+        'plan_metadata_exact_prompt_and_completion_wire',
+        'plan_metadata_numeric_and_retry_parity',
+        'plan_metadata_missing_target_preserves_editor',
+        'plan_metadata_committed_save_with_unavailable_details',
+        'plan_metadata_manager_inactive_and_revoked_role',
+        'plan_back_single_edit_and_no_plan_mutation',
+    ),
+    "customer_route_shared_commerce": (
+        'shared_commerce_routes_exact_wire_and_global_capacity',
     ),
     "current_sales_discount": (
         'boundary:percent-cap',
@@ -1017,15 +1034,11 @@ def validate_proof(name: str, raw: str) -> dict:
         else:
             if any(not any(case.startswith(mode+"_") for mode in modes) for case in reported):
                 raise ValueError(f"{name}: evidence includes an unexpected mode")
-            for case in SERVICE_REQUIRED_CASES[section]:
-                for mode in modes:
-                    if mode+"_"+case not in reported:
-                        raise ValueError(f"{name}: missing {mode}_{case}")
-            if section in {"matrix", "matrix-buy-variants"}:
-                expected={mode+"_"+case for mode in modes for case in SERVICE_REQUIRED_CASES[section]}
-                if set(reported)!=expected or len(reported)!=len(expected):
-                    raise ValueError(f"{name}: unexpected or duplicate matrix evidence")
-                routes=("standard","renew","day","volume") if section=="matrix" else ("custom","agent-single","agent-bulk")
+            if section in service_matrix.ROUTES:
+                expected=service_matrix.case_names(section, modes)
+                if Counter(reported)!=Counter(expected):
+                    raise ValueError(f"{name}: missing, unexpected or duplicate matrix evidence")
+                routes=service_matrix.ROUTES[section]
                 metrics=proof.get("retention_metrics",[])
                 if not isinstance(metrics,list) or any(not isinstance(v,dict) for v in metrics):
                     raise ValueError(f"{name}: missing actual abandoned checkout evidence")
@@ -1033,6 +1046,16 @@ def validate_proof(name: str, raw: str) -> dict:
                     v.get("eligible_rows")==1 and v.get("repeat_eligible")==0 and type(v.get("saved_bytes")) is int and v["saved_bytes"]>0}
                 if actual!={(mode,route) for mode in modes for route in routes}:
                     raise ValueError(f"{name}: incomplete original checkout compaction proof")
+            else:
+                expected = [mode+"_"+case for mode in modes
+                            for case in SERVICE_REQUIRED_CASES[section]]
+                if section in {"plan-recovery", "resolution", "referral"}:
+                    if Counter(reported) != Counter(expected):
+                        raise ValueError(f"{name}: incorrect focused case coverage")
+                else:
+                    for case in expected:
+                        if case not in reported:
+                            raise ValueError(f"{name}: missing {case}")
         return {"cases": len(reported), "case_names": reported}
     if name in ci_impact.DELETE_VARIANTS:
         section = ci_impact.DELETE_VARIANTS[name]
@@ -1058,7 +1081,22 @@ def validate_proof(name: str, raw: str) -> dict:
         for case in REQUIRED_SCENARIOS[name]:
             if case not in reported:
                 raise ValueError(f"{name}: missing {case}")
-        if name in {"current_customer_routes","current_promotion_commerce","current_web_copy_parity","storage_maintenance"}:
+        if name in ci_impact.CUSTOMER_VARIANTS:
+            if proof.get("section") != ci_impact.CUSTOMER_VARIANTS[name]:
+                raise ValueError(f"{name}: incorrect customer route section")
+            if Counter(reported) != Counter(REQUIRED_SCENARIOS[name]):
+                raise ValueError(f"{name}: incorrect focused route coverage")
+        if name in ci_impact.GATEWAY_VARIANTS:
+            if (proof.get("section") != ci_impact.GATEWAY_VARIANTS[name]
+                    or proof.get("source_real") is not True
+                    or proof.get("owned_original_mariadb") is not True
+                    or proof.get("php_runtime") is not True
+                    or any(type(proof.get(key)) is not int or proof[key] != 0
+                           for key in ("payment_effects", "telegram_calls", "provider_effects"))
+                    or any(not isinstance(case, str) for case in reported)
+                    or len(set(reported)) != len(reported)):
+                raise ValueError(f"{name}: incorrect gateway section or effect proof")
+        if name in set(ci_impact.CUSTOMER_VARIANTS) | set(ci_impact.GATEWAY_VARIANTS) | {"current_promotion_commerce","current_web_copy_parity","storage_maintenance"}:
             if len(reported) != proof.get("cases") or any(not isinstance(case,str) for case in reported):
                 raise ValueError(f"{name}: invalid named scenario evidence")
             return {"cases": len(reported), "case_names": reported}
@@ -1129,11 +1167,25 @@ def roster():
             command += ("--section", section, "--mysqli-mode", mode)
         if name in ci_impact.DELETE_VARIANTS:
             command += ("--section", ci_impact.DELETE_VARIANTS[name])
+        if name in ci_impact.CUSTOMER_VARIANTS:
+            command += ("--section", ci_impact.CUSTOMER_VARIANTS[name])
+        if name in ci_impact.GATEWAY_VARIANTS:
+            command += ("--section", ci_impact.GATEWAY_VARIANTS[name])
         tests.append((name, command, "report"))
     tests.extend(OTHER_TESTS)
     if len({spec[0] for spec in tests}) != len(tests):
         raise RuntimeError("Duplicate current regression test name")
     return tests
+
+
+def suite_inventory():
+    native = {name for name, _ in NATIVE_TESTS} - {"browser_feedback"}
+    return [{"name": name, "command": list(command), "proof": mode,
+             "requires_php": name not in ci_impact.NO_PHP,
+             "requires_mariadb": name in native | ci_impact.OTHER_DB,
+             "requires_history": name in ci_impact.HISTORY_SUITES,
+             "weight_hint": ci_impact.suite_weight(name, native)}
+            for name, command, mode in roster()]
 
 
 def impact_plan(base=None, previous=None):
@@ -1143,6 +1195,9 @@ def impact_plan(base=None, previous=None):
                for p in ci_impact.inventory()}
     native = {name for name, _ in NATIVE_TESTS} - {"browser_feedback"}
     runtime = package_current.members()
+    tracked = ci_impact.git("ls-files", "-z").decode("utf-8").split("\0")
+    if set(runtime) != {path for path in tracked if ci_impact.runtime_path(path)}:
+        raise ValueError("packager executable inventory differs from tracked runtime")
     comparison = base
     if previous:
         if base is None or previous.get("base") != base:
@@ -1270,6 +1325,8 @@ def aggregate_reports(plan, reports, tree):
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--list-suites", action="store_true",
+                        help="Show current focused commands and prerequisites without executing them")
     action.add_argument("--report", type=Path)
     action.add_argument("--aggregate", type=Path, help="Verify collected shard reports and write the combined report")
     parser.add_argument("--plan-file", type=Path, help="Consume the exact plan produced by the planning job")
@@ -1279,6 +1336,11 @@ def main() -> int:
     action.add_argument("--plan", type=Path, help="Write the exact change-impact plan without executing tests")
     parser.add_argument("--base", help="Exact comparison commit; omit to run the full current roster")
     args = parser.parse_args()
+    if args.list_suites:
+        if any((args.base, args.plan_file, args.previous, args.shard, args.shard_reports)):
+            parser.error("--list-suites does not consume a validation plan")
+        print(json.dumps(suite_inventory(), indent=2, ensure_ascii=False))
+        return 0
     if git("status", "--porcelain"):
         raise RuntimeError("CI requires the exact committed, clean checkout")
     output = args.plan or args.report or args.aggregate
@@ -1325,7 +1387,9 @@ def main() -> int:
         if not 80500 <= php_id < 80600:
             raise RuntimeError("Current Stable acceptance requires PHP 8.5")
 
-    workers = int(os.getenv("ACHBOT_CI_WORKERS", "4"))
+    available_cpus = (len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity")
+                      else os.cpu_count() or 1)
+    workers = int(os.getenv("ACHBOT_CI_WORKERS", str(min(4, available_cpus))))
     if workers < 1:
         raise ValueError("ACHBOT_CI_WORKERS must be positive")
 

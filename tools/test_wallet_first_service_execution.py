@@ -6,6 +6,7 @@ readback contract. It does not certify a deployed provider or Telegram delivery.
 """
 from __future__ import annotations
 from catalog_fixture import message as catalog_message
+from service_matrix import ROUTES, methods_for
 
 import argparse
 import contextlib
@@ -2811,7 +2812,8 @@ DELIMITER ;
                 assert finance()==f and deletes()==d+1
                 cases.append(mode+'_funded_alias_protects_shared_account_no_unreserved_slot')
 
-                plan_recovery_cases(mode)
+                if args.section=='all':
+                    plan_recovery_cases(mode)
 
                 # Actual externally funded BUY: one frozen reward for all
                 # ordinals, no reward on another late receipt or wallet BUY.
@@ -3621,8 +3623,9 @@ DELIMITER ;
                 assert finance()==before and len(requests)==wire
                 cases.append(mode+'_actual_private_operator_delivery_and_report_confirmation_once')
 
-                resolution_cases(mode)
-                agent_referral_cases(mode)
+                if args.section=='all':
+                    resolution_cases(mode)
+                    agent_referral_cases(mode)
 
                 assert not faults and not errors,(faults,errors)
             if active & {'matrix','matrix-buy-variants'}:
@@ -3657,9 +3660,6 @@ DELIMITER ;
                     f"('matrix-coupon','coupon','Matrix coupon','{kconfig}','amount',10,0,-1,-1)")
                 ruleids=sql("SELECT id FROM discounts WHERE hash_id IN ('matrix-campaign','matrix-coupon') ORDER BY id").splitlines()
                 assert len(ruleids)==2
-                midlist=[('wallet',None),('bank_transfer',None),('gift_card',None),
-                    ('manual_usdt','BEP20'),('manual_usdt','ERC20'),('manual_usdt','TRC20'),
-                    ('manual_trx','TRON'),('nextpay',None),('zarinpal',None),('nowpayments',None)]
                 external={'nextpay','zarinpal','nowpayments'}
                 manual={'bank_transfer','gift_card','manual_usdt','manual_trx'}
                 def balance():return nrows("SELECT wallet FROM users WHERE userid=1001")
@@ -3674,10 +3674,10 @@ DELIMITER ;
                 def display(pid):
                     return php(mode,'matrix_projection',pay=pid)
                 for mode in modes:
-                    for method,network in midlist:
+                    for method,network in methods_for(args.section, modes, mode):
                         name=method+('-'+network.lower() if network else '')
                         order=None
-                        selected=('standard','renew','day','volume') if 'matrix' in active else ('custom','agent-single','agent-bulk')
+                        selected=ROUTES[args.section]
                         for route in selected:
                             pause(True)
                             agency=route.startswith('agent-')

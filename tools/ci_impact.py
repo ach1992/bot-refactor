@@ -35,19 +35,43 @@ SERVICE_VARIANTS = {
     "service_execution_payment_actions": ("payment-actions", "both"),
     "service_execution_delivery": ("delivery-identity", "both"),
     "service_execution_bulk_report": ("bulk", "strict"),
+    "service_execution_plan_recovery": ("plan-recovery", "both"),
+    "service_execution_resolution": ("resolution", "both"),
+    "service_execution_referral": ("referral", "both"),
 }
 
-# Verified leaf routes from the suite's explicit PHP dispatch branches.
-# A route is not an ownership boundary for the underlying shared engines.
+# Verified leaf routes and maintenance handlers from the suite's explicit
+# PHP dispatch branches. These are not boundaries for the shared engines.
 SERVICE_ROUTE_SECTIONS = {
     "src/Finance/Routes/PaymentActions.php": {"core", "payment-actions"},
+    "src/Broadcast/AdvertisingReports.php": {"reports"},
     "src/Finance/Routes/AutomaticGatewayReview.php": {"core"},
-    "src/Finance/Routes/ServiceAttention.php": {"core"},
+    "src/Finance/Routes/ServiceAttention.php": {"core", "resolution"},
+    # Explicit resolution/refund calls occur in these sections; the other
+    # service sections merely load the common fixture driver.
+    "src/Services/Resolution.php": {"core", "resolution", "reports", "bulk"},
     "src/Finance/Routes/RenewalCheckout.php": {"commerce", "matrix"},
     "src/Finance/Routes/Extensions.php": {"commerce", "matrix"},
     "src/Plans/Intervals.php": {"commerce", "matrix"},
+    "src/Finance/DraftRetention.php": {"matrix", "matrix-buy-variants"},
+    "src/Services/PlanRetention.php": {"plan-recovery"},
+    "src/Storage/Maintenance.php": {"core", "reports", "plan-recovery"},
+    "src/Storage/Policy.php": {"core", "reports", "plan-recovery"},
+    "src/Storage/DomainLease.php": {"core", "reports", "plan-recovery"},
 }
 
+
+CUSTOMER_VARIANTS = {
+    "current_customer_routes": "checkout",
+    "customer_route_content": "content",
+    "customer_route_catalogue_admin": "catalogue-admin",
+    "customer_route_shared_commerce": "shared-commerce",
+}
+
+GATEWAY_VARIANTS = {
+    "gateway_rules": "policy",
+    "gateway_admin": "admin",
+}
 
 DELETE_FAMILY = "delete_reconfirmation"
 DELETE_VARIANTS = {
@@ -83,14 +107,115 @@ SHARED = (
     "src/Finance/PaymentLifecycle.php", "src/Wallet/Ledger.php",
     "src/Services/Ownership.php", "src/Services/Funding.php",
     ".github/*", "tools/ci_quick.py", "tools/ci_impact.py",
-    "tools/ci_content.py", "tools/ci_previous.py", "tools/package_current.py", ".gitignore",
+    "tools/ci_content.py", "tools/ci_previous.py", "tools/package_current.py",
+    "tools/service_matrix.py", ".gitignore",
     ".gitattributes",
 )
+
+# An exact isolated handler is not automatically owned by the broad
+# engine directory around it. Literal test-driver references still apply.
+LEAF_OWNERS = {
+    "src/Services/PlanRetention.php": {
+        "storage_maintenance", "service_execution_plan_recovery",
+        "native_import_alias_duplicate",
+    },
+    # Both transfer callers exercise the actual route; the shared Wallet
+    # ledger and reporting engine keep their broader ownership.
+    "src/Finance/Routes/WalletTransfer.php": {
+        "wallet_transfer", "current_wallet_promotions", "telegram_html_composed_notices",
+    },
+    "src/Finance/WalletTransferFlow.php": {
+        "wallet_transfer", "current_wallet_promotions", "current_payment_readiness",
+        "telegram_html_composed_notices",
+    },
+    "src/Finance/WalletAdjustments.php": {
+        "admin_wallet", "wallet_transfer", "current_wallet_promotions",
+        "current_payment_readiness", "wallet_first_fresh_schema",
+    },
+    "src/Finance/Routes/AdminWallet.php": {
+        "admin_wallet", "current_referral_settings", "telegram_html_wallet_reports",
+    },
+    # Rule editing is separate from evaluating rules during admission.
+    "src/Finance/GatewayRuleAdmin.php": {
+        "gateway_admin", "payment_api_admin", "payment_ux",
+        "current_database_isolation",
+    },
+    "src/Finance/PaymentApiAdmin.php": {
+        "payment_api_admin", "api_staff_permissions", "gateway_admin", "payment_ux",
+        "current_referral_settings", "current_database_isolation", "current_payment_readiness",
+    },
+    "src/Plans/Administration.php": {
+        "customer_route_catalogue_admin", "current_referral_settings", "management_menu_context",
+        "telegram_html_plan_prompts",
+    },
+    "src/Plans/Wizard.php": {
+        "service_execution_commerce", "management_menu_context", "customer_route_catalogue_admin",
+        "wallet_first_fresh_schema", "current_referral_settings", "telegram_html_plan_prompts",
+    },
+    "src/Plans/AddonAdmin.php": {
+        "customer_route_catalogue_admin", "customer_route_shared_commerce", "service_execution_commerce",
+        "management_menu_context", "telegram_html_composed_notices", "wallet_first_fresh_schema",
+    },
+    "src/Plans/Categories.php": {
+        "customer_route_catalogue_admin", "current_support", "management_menu_context",
+    },
+    "src/Purchase/TrialCatalogue.php": {
+        "current_customer_routes", "nonpaid_trial_bulk", "subscription_status_copy",
+    },
+    "src/Purchase/TrialProvision.php": {
+        "nonpaid_trial_bulk", "current_customer_routes", "current_storage_integrity",
+    },
+    "src/Purchase/BulkReport.php": {
+        "service_execution_core_strict", "service_execution_core_off",
+        "service_execution_commerce", "service_execution_matrix_buy_variants",
+        "service_execution_bulk_report", "service_execution_reports",
+        "service_execution_referral", "service_execution_resolution", "service_execution_payment_actions",
+        "nonpaid_trial_bulk", "current_customer_routes", "current_promotion_commerce",
+    },
+    "src/Broadcast/ButtonRoutes.php": {
+        "current_promotion_commerce", "broadcast_automation",
+    },
+    "src/Broadcast/AutomationRoutes.php": {
+        "current_promotion_commerce", "broadcast_automation",
+    },
+    "src/Broadcast/Buttons.php": {
+        "current_promotion_commerce", "broadcast_delivery",
+        "broadcast_automation", "broadcast_history_cleanup",
+    },
+    "src/Broadcast/AdvertisingReports.php": {
+        "current_promotion_commerce", "broadcast_history_cleanup",
+        "storage_maintenance", "service_execution_reports",
+        "broadcast_automation",
+    },
+    "src/Broadcast/ActionRetention.php": {
+        "storage_maintenance", "broadcast_history_cleanup", "broadcast_delivery",
+    },
+    "src/Broadcast/AutomationRetention.php": {
+        "storage_maintenance", "broadcast_automation",
+    },
+    "src/Broadcast/DraftRetention.php": {
+        "storage_maintenance", "broadcast_automation", "current_promotion_commerce",
+    },
+    "src/Subscription/LinkActions.php": {
+        "current_subscription_actions", "current_customer_routes", "subscription_status_copy",
+    },
+
+}
 
 # Each row is a semantic owner or a cross-cutting dependency boundary,
 # not a list of changed-file exclusions. Overlap is intentional.
 # Names refer to the existing runner roster, checked on every plan.
 GROUPS = (
+    # The actual gateway editor parses and validates the same rule document
+    # as admission. A change to that common owner must still cover both.
+    ("src/Finance/GatewayRules.php src/Finance/PaymentKeyAdmin.php",
+     "gateway_admin"),
+    ("src/Admin/InstanceContent.php src/Presentation/* src/Telegram/Presentation.php src/Telegram/UserEvents.php src/Admin/ManagementFlow.php src/Admin/Roles.php src/Admin/Bans.php src/Admin/Unban.php",
+     "customer_route_content customer_route_catalogue_admin customer_route_shared_commerce"),
+    ("src/Plans/Addons.php src/Plans/Units.php src/Panel/ProviderAdmin.php src/Plans/Intervals.php",
+     "customer_route_catalogue_admin customer_route_shared_commerce"),
+    ("src/Finance/Routes/DiscountAdministration.php src/Finance/Discounts.php src/Finance/PromotionRules.php src/Finance/PromotionBenefits.php src/Finance/PromotionReports.php src/Finance/Routes/PromotionAdministration.php src/Customers/Audience.php src/Customers/Segments.php src/Purchase/* src/Finance/CheckoutRoutes.php src/Finance/Routes/Checkout.php src/Plans/Addons.php src/Panel/ProviderRuntime.php src/Panel/ProviderStorage.php src/Services/Funding.php src/Services/Ownership.php",
+     "customer_route_shared_commerce"),
     ("src/Backup/*",
      "current_automatic_backup"),
     ("src/Backup/Database.php src/Backup/Multipart.php",
@@ -100,7 +225,7 @@ GROUPS = (
     ("src/Support/*",
      "current_support"),
     ("src/Support/Routes.php",
-     "current_customer_routes"),
+     "customer_route_content"),
     ("src/Admin/ReferralSettings.php src/Finance/ReferralReward.php src/Finance/ServicePurchaseReferral.php",
      "current_referral_settings wallet_first_service_execution current_sales_discount current_customer_routes"),
     ("src/Admin/ManagementFlow.php src/Admin/ServerWizard.php src/Admin/IntentSafety.php src/Admin/Roles.php src/Admin/Bans.php src/Admin/Unban.php",
@@ -118,13 +243,18 @@ GROUPS = (
     ("src/Broadcast/Attribution.php src/Broadcast/AdvertisingReports.php src/Finance/ServiceConversionFacts.php",
      "current_promotion_commerce current_sales_discount current_customer_routes wallet_first_service_execution"),
     ("src/Finance/DraftRetention.php",
-     "current_promotion_commerce payment_ux current_audience_promotions storage_maintenance"),
+     "current_promotion_commerce payment_ux current_audience_promotions current_wallet_promotions storage_maintenance"),
     ("src/Finance/DeliveryRetention.php",
      "storage_maintenance current_promotion_commerce wallet_first_manual wallet_first_service_execution nonpaid_trial_bulk"),
     ("src/Finance/FollowupRetention.php src/Finance/FollowupOutbox.php src/Finance/OperationalRetention.php src/Telegram/UserEvents.php",
      "storage_maintenance wallet_first_service_execution operational_report_outbox wallet_first_manual wallet_first_hosted current_wallet_promotions agency_current current_support onboarding"),
     ("src/Storage/*",
      "storage_maintenance cron_runner"),
+    # The shared maintenance policy/lease are required by the actual
+    # coordinator and source-real retention invocations, even where the
+    # fixture includes Maintenance.php rather than its internal dependencies.
+    ("src/Storage/Maintenance.php src/Storage/Policy.php src/Storage/DomainLease.php",
+     "storage_maintenance wallet_first_service_execution wallet_first_fresh_schema wallet_first_manual wallet_first_hosted broadcast_delivery broadcast_automation operational_report_outbox agency_current native_import_alias_duplicate nonpaid_trial_bulk current_wallet_promotions"),
     ("src/Jobs/Checkpoint.php",
      "broadcast_delivery"),
     ("settings/cronRunner.php",
@@ -167,8 +297,6 @@ GROUPS = (
      "wallet_first_service_execution wallet_first_manual operational_report_outbox api_staff_permissions"),
     ("src/Finance/AutomaticRenewal.php src/Services/AutomaticRenewal.php",
      "wallet_first_service_execution current_customer_routes current_promotion_commerce current_sales_discount delete_reconfirmation"),
-    ("src/Services/PlanRetention.php",
-     "storage_maintenance wallet_first_service_execution"),
     ("src/Services/* src/Panel/* src/Subscription/PhysicalService.php",
      "wallet_first_service_execution current_subscription_actions current_native_provenance current_storage_integrity current_database_isolation pasarguard_http native_import_name_reuse native_import_alias_duplicate nonpaid_trial_bulk direct_gift_native scheduled_gift_native delete_reconfirmation subscription_status_copy"),
     ("src/Subscription/AccountDeletion.php",
@@ -201,15 +329,15 @@ CATALOG = "messages/fa/*"
 # shared by customer, financial, operator and broadcast editors; the two
 # config-message entries must agree on the removable CONNECT-LINK section.
 BEHAVIORAL_CATALOG_SUITES = {
-    "legacy_buttons.cancel": {"current_customer_routes", "current_support",
+    "legacy_buttons.cancel": {"current_customer_routes", "customer_route_content", "customer_route_catalogue_admin", "customer_route_shared_commerce", "current_support",
         "management_menu_context", "manual_checkout_conversation", "payment_ux",
         "current_referral_settings", "current_subscription_actions",
-        "service_execution_commerce", "payment_api_admin", "gateway_rules",
+        "service_execution_commerce", "payment_api_admin", "gateway_admin",
         "current_promotion_commerce", "current_wallet_promotions",
         "wallet_transfer", "admin_wallet", "agency_current",
         "broadcast_history_cleanup", "broadcast_delivery", "nonpaid_trial_bulk",
         "wallet_callback_dispatch"},
-    "legacy_buttons.back_to_main": {"current_customer_routes", "current_support",
+    "legacy_buttons.back_to_main": {"current_customer_routes", "customer_route_content", "current_support",
         "management_menu_context", "manual_checkout_conversation", "payment_ux"},
     "legacy_messages.config_details_message": {
         "simple_server_display", "current_customer_routes", "subscription_status_copy"},
@@ -225,6 +353,16 @@ OTHER_DB = {"wallet_transfer", "current_native_provenance"}
 # semantics. Only the planner test consumes a timing-data-only change.
 TIMING_DATA = "tools/ci_timings.json"
 HISTORY_SUITES = {"wallet_first_fresh_schema"}
+
+# Existing opt-in tools are not production or registered regression inputs.
+# A real transitive suite dependency always takes precedence over this fallback.
+OPTIONAL_TOOLS = {
+    "tools/benchmark_broadcast_storage.py", "tools/benchmark_draft_retention.py",
+    "tools/benchmark_followup_retention.py", "tools/benchmark_mixed_retention.py",
+    "tools/probe_pasarguard_native.php", "tools/test_telegram_simulator_e2e.py",
+    "tools/storage_reclaim_inventory.sql",
+}
+TELEGRAM_SCENARIOS = "tools/fixtures/telegram_e2e_*.json"
 
 
 def timing_hints(raw):
@@ -274,7 +412,8 @@ def matches(path, patterns):
 
 
 def docs_only(path):
-    return (path in {"README.md", "AGENTS.md", "messages/README.md", "third_party/phpqrcode/README.md"}
+    return (path in {"README.md", "AGENTS.md", "messages/README.md", "third_party/phpqrcode/README.md",
+                     "tools/ACCEPTANCE.md"}
             or path.startswith("docs/") and path.endswith(".md"))
 
 
@@ -457,6 +596,10 @@ def prepare_dependencies(roster, sources):
                 "tools/source_fixture.py", "tools/source_scan.php", TIMING_DATA}
         else:
             dependencies[name] = closure(roots, graph)
+            if name == "telegram_e2e_driver":
+                # The test discovers journey files with a glob; literal
+                # filename scanning alone misses new and non-required journeys.
+                dependencies[name].update(p for p in sources if fnmatchcase(p, TELEGRAM_SCENARIOS))
     return dependencies
 
 
@@ -465,7 +608,7 @@ def make_plan(*, roster, native, runtime, changed, sources, full=False, base=Non
     names = {name for name, _, _ in roster}
     groups = [(patterns.split(), expand_families(set(owners.split()))) for patterns, owners in GROUPS]
     known = set().union(*(owners for _, owners in groups), SOURCE_AUDITS)
-    known.update(set().union(*BEHAVIORAL_CATALOG_SUITES.values()))
+    known.update(set().union(*BEHAVIORAL_CATALOG_SUITES.values(), *LEAF_OWNERS.values()))
     if not known <= names:
         raise ValueError("impact references unregistered suites: " + repr(sorted(known - names)))
     if not TIMING_HINTS.keys() <= names or not HISTORY_SUITES <= names:
@@ -508,6 +651,11 @@ def make_plan(*, roster, native, runtime, changed, sources, full=False, base=Non
                     selected.update(set().union(*(BEHAVIORAL_CATALOG_SUITES[key] for key in behavioral)))
                     lint.add(path)
                 continue
+            if path == "tools/package_current.py" and status == "M":
+                selected.update({"ci_impact", "installed_runtime_verification",
+                                 "current_payment_readiness"})
+                package = True
+                continue
             if matches(path, SHARED) or matches(path, (CATALOG,)):
                 reason = "shared_contract:" + path
                 break
@@ -515,8 +663,9 @@ def make_plan(*, roster, native, runtime, changed, sources, full=False, base=Non
                 if status != "M" or path not in runtime:
                     reason = "runtime_membership_changed:" + path
                     break
-                owners = set().union(*(owners for patterns, owners in groups
-                                       if matches(path, patterns)))
+                owners = (LEAF_OWNERS[path] if path in LEAF_OWNERS else
+                          set().union(*(owners for patterns, owners in groups
+                                        if matches(path, patterns))))
                 # Literal references in the actual suite driver supplement
                 # the semantic ownership map. Transitive helper references
                 # are for *test-file* changes: a shared helper may contain
@@ -533,6 +682,10 @@ def make_plan(*, roster, native, runtime, changed, sources, full=False, base=Non
                 if path in SERVICE_ROUTE_SECTIONS:
                     affected -= {name for name,(section,_) in SERVICE_VARIANTS.items()
                                  if section not in SERVICE_ROUTE_SECTIONS[path]}
+                if path == "src/Finance/GatewayRuleAdmin.php":
+                    # The policy driver and editor share a test file, but
+                    # only the editor loads/uses this actual route.
+                    affected.discard("gateway_rules")
                 if path in DELETE_ROUTE_SECTIONS:
                     affected -= {name for name,section in DELETE_VARIANTS.items()
                                  if section not in DELETE_ROUTE_SECTIONS[path]}
@@ -542,8 +695,13 @@ def make_plan(*, roster, native, runtime, changed, sources, full=False, base=Non
                 continue
             if path.startswith("tools/"):
                 affected = {name for name, deps in dependencies.items() if path in deps}
+                if fnmatchcase(path, TELEGRAM_SCENARIOS) or path == "tools/telegram_e2e_requirements.txt":
+                    affected.add("telegram_e2e_driver")
                 if affected:
                     selected.update(affected)
+                    continue
+                if status == "M" and path in OPTIONAL_TOOLS:
+                    inert[path] = "known_opt_in_tool"
                     continue
                 if (status in {"A", "M"} and path.startswith("tools/test_")
                         and path.endswith((".py", ".php")) and path in sources):

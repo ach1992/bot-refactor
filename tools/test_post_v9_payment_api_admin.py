@@ -76,7 +76,7 @@ def main():
         achbotManualReceiptPrompt('bank_transfer'),
         achbotManualReceiptPrompt('gift_card'), ...$keyboards];
 } elseif ($kind==='menu') {""")
-    with owned.owned_database() as (w,env):
+    with owned.owned_database(databases=(keys.DB,)) as (w,env):
         keys.setup(w,env)
         # Extracted entrypoint fragments run in the disposable directory,
         # but every real runtime module must resolve from the same source tree.

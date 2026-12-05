@@ -52,7 +52,7 @@ def run() -> list[str]:
     checks = []
     for provider in ('pasarguard',):
         fixture = imports.existing_panel
-        with owned.owned_database(ROOT/'database/current-schema.sql') as (work, env), fixture() as (vendor, url):
+        with owned.owned_database(databases=(DB,)) as (work, env), fixture() as (vendor, url):
             def db(sql: str) -> str:
                 return native.sql(work, env, sql, DB).strip()
 

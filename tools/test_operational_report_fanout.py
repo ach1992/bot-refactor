@@ -56,7 +56,7 @@ def main():
     p.add_argument('--run-disposable',action='store_true',required=True)
     p.add_argument('--report',type=Path,required=True)
     args=p.parse_args()
-    with owned.owned_database(ROOT/'database/current-schema.sql') as (work,env):
+    with owned.owned_database(databases=(owned.NAMES[0],)) as (work,env):
         script=work/'report-fanout.php';script.write_text(PHP)
         r=subprocess.run(['php','-n','-d','extension=mysqlnd','-d','extension=mysqli','-d','extension=tokenizer','-d','log_errors=1','-d','display_errors=0','-d','error_log=/dev/stderr',str(script),str(ROOT),str(work/'mysql.sock'),owned.NAMES[0]],env=env,capture_output=True,text=True,timeout=30)
         assert r.returncode==0,(r.stdout,r.stderr)

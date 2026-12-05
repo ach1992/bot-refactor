@@ -45,7 +45,7 @@ def current_table_ddl(name):
 def owned_database(schema_path=ROOT/'database/current-schema.sql', *, databases=tuple(NAMES)):
     # Use two databases only for suites that exercise cross-database behavior.
     databases=tuple(databases)
-    if not databases or len(set(databases))!=len(databases) or not set(databases)<=set(NAMES):
+    if len(set(databases))!=len(databases) or not set(databases)<=set(NAMES):
         raise ValueError('Unexpected disposable fixture database selection')
     for tool in ['mariadb-install-db','mariadbd','mariadb','php']:
         if not shutil.which(tool):raise RuntimeError('Missing existing prerequisite: '+tool)
@@ -84,7 +84,7 @@ def owned_database(schema_path=ROOT/'database/current-schema.sql', *, databases=
                     if (d/'mysql.sock').exists() and subprocess.run(client+['-e','SELECT 1'],env=env,capture_output=True,timeout=3).returncode==0:break
                     time.sleep(.1)
                 else:raise RuntimeError('Owned fixture not ready')
-                sql=schema_path.read_bytes()+SEED.encode()
+                sql=schema_path.read_bytes()+SEED.encode() if databases else b''
                 for name in databases:
                     subprocess.run(client+['-e','CREATE DATABASE '+name+' CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'],env=env,check=True,capture_output=True,timeout=5)
                     # MariaDB DDL on a shared development VM may briefly be

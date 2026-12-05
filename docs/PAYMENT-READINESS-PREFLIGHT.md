@@ -9,8 +9,11 @@ operator smoke. It does not certify live payment or deployment.
 The operator entrypoint is tools/payment_readiness_preflight.py. It verifies
 the raw manifest against an independently trusted SHA256, matches the expected
 release commit and tree to the clean source checkout, and uses the same
-tracked runtime membership as package_current.py. It checks both the source
-helpers and installed files with verify_installed_runtime.py. The PHP worker
+tracked runtime membership as package_current.py. Executable files are
+checked against the tracked source and installed manifest; the generated
+root LICENSE is independently reconstructed from exact committed notice
+bytes and its input provenance is compared with the manifest. Installed
+files, including that LICENSE, are checked with verify_installed_runtime.py. The PHP worker
 is internal to this procedure; do not run it separately.
 
 The expected database metadata is derived from database/current-schema.sql,

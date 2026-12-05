@@ -16,6 +16,7 @@ import ci_content
 import ci_previous
 import ci_quick
 import package_current
+import service_matrix
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -38,12 +39,27 @@ class ImpactTests(unittest.TestCase):
         notices = set(package_current.NOTICE_FILES)
         self.assertTrue(runtime.isdisjoint(notices))
         self.assertTrue(all(path.endswith(".php") for path in runtime))
-        self.assertEqual(set(package_current.package_members()), runtime | notices)
+        expected = runtime | {"LICENSE"}
+        self.assertEqual(set(package_current.package_members()), expected)
         zipped, metadata = package_current.build()
-        self.assertEqual(set(metadata["files"]), runtime | notices)
+        self.assertEqual(set(metadata["files"]), expected)
         with zipfile.ZipFile(io.BytesIO(zipped)) as archive:
-            self.assertEqual(set(archive.namelist()), runtime | notices)
+            self.assertEqual(set(archive.namelist()), expected)
+            self.assertFalse(any(path.startswith("LICENSES/") or
+                                 path == "THIRD-PARTY-NOTICES.md"
+                                 for path in archive.namelist()))
+            bundled = archive.read("LICENSE")
+            self.assertTrue(bundled.startswith((ROOT / "LICENSE").read_bytes()))
+            proof = metadata["files"]["LICENSE"]
+            self.assertNotIn("git_blob_sha1", proof)
+            self.assertEqual(proof["sha256"], package_current.sha256(bundled))
+            self.assertEqual(proof["size"], len(bundled))
+            self.assertEqual(proof["source_git_blobs"], {
+                path: package_current.git("rev-parse", "HEAD:" + path).decode().strip()
+                for path in notices})
             for path in notices:
+                self.assertIn((ROOT / path).read_bytes(), bundled)
+            for path in runtime:
                 self.assertEqual(archive.read(path), (ROOT / path).read_bytes())
         for path in notices:
             plan = self.plan(("M", path))
@@ -80,12 +96,15 @@ class ImpactTests(unittest.TestCase):
     def test_service_section_proof(self):
         for name,(section,mode) in ci_impact.SERVICE_VARIANTS.items():
             modes=["strict","off"] if mode=="both" else [mode]
-            cases=(["actual_large_buy_all_names_bounded_durable_owner_channel_reports",
-                    "terminal_service_continuations_and_partial_refund_exact_original_deduplication"] if section=="bulk"
-                   else [m+"_"+case for m in modes for case in ci_quick.SERVICE_REQUIRED_CASES[section]])
+            if section in service_matrix.ROUTES:
+                cases=list(service_matrix.case_names(section,modes))
+            else:
+                cases=(["actual_large_buy_all_names_bounded_durable_owner_channel_reports",
+                        "terminal_service_continuations_and_partial_refund_exact_original_deduplication"] if section=="bulk"
+                       else [m+"_"+case for m in modes for case in ci_quick.SERVICE_REQUIRED_CASES[section]])
             report={"complete":True,"section":section,"mysqli_modes":modes,"checks":cases,"cases":len(cases)}
             if section in ("matrix","matrix-buy-variants"):
-                routes=("standard","renew","day","volume") if section=="matrix" else ("custom","agent-single","agent-bulk")
+                routes=service_matrix.ROUTES[section]
                 report["retention_metrics"]=[{"kind":"abandoned_checkout","mode":m,"route":r,
                     "eligible_rows":1,"repeat_eligible":0,"saved_bytes":100} for m in modes for r in routes]
                 with self.assertRaises(ValueError):
@@ -97,6 +116,26 @@ class ImpactTests(unittest.TestCase):
                 ci_quick.validate_proof(name,json.dumps({**report,"checks":cases[:-1],"cases":len(cases)-1}))
             with self.assertRaises(ValueError):
                 ci_quick.validate_proof(name,json.dumps({**report,"mysqli_modes":[]}))
+    def test_matrix_coverage_without_redundant_mode_cross_product(self):
+        modes=("strict","off")
+        methods=service_matrix.METHODS
+        all_modes_by_method={m:set() for m in methods}
+        for section,routes in service_matrix.ROUTES.items():
+            pairs=[]
+            for mode in modes:
+                selected=service_matrix.methods_for(section,modes,mode)
+                self.assertIn(("wallet",None),selected)
+                for method in selected:
+                    all_modes_by_method[method].add(mode)
+                    pairs.extend((method,route) for route in routes)
+                self.assertEqual(service_matrix.methods_for(section,(mode,),mode),methods)
+                self.assertEqual(len(service_matrix.case_names(section,(mode,))),len(methods)*len(routes))
+            from collections import Counter
+            self.assertEqual(Counter(pairs),Counter({
+                (method,route):2 if method==("wallet",None) else 1
+                for method in methods for route in routes}))
+        self.assertTrue(all(v==set(modes) for v in all_modes_by_method.values()))
+
     def test_delete_section_ownership_and_evidence(self):
         variants=ci_impact.DELETE_VARIANTS
         cron=self.plan(("M","src/Notifications/Warnings.php"))
@@ -132,7 +171,7 @@ class ImpactTests(unittest.TestCase):
 
     def test_docs_and_same_tree(self):
         for plan in (self.plan(), self.plan(("M", "README.md"), ("A", "docs/example.md"),
-                                           ("M", "messages/README.md"))):
+                                           ("M", "messages/README.md"), ("M", "tools/ACCEPTANCE.md"))):
             self.assertEqual(plan["mode"], "none")
             self.assertFalse(plan["requires_php"] or plan["requires_mariadb"] or plan["package"])
             self.assertEqual(plan["selected"], [])
@@ -346,11 +385,24 @@ class ImpactTests(unittest.TestCase):
         self.assertIn("telegram_e2e_driver", plan["selected"])
         self.assertFalse(plan["requires_mariadb"] or plan["requires_php"] or plan["package"])
 
+    def test_opt_in_tools_and_glob_scenario_ownership(self):
+        for path in ci_impact.OPTIONAL_TOOLS:
+            plan=self.plan(("M",path))
+            self.assertFalse(plan["selected"] or plan["package"] or plan["requires_mariadb"],path)
+        for status in ("A","M","D"):
+            plan=self.plan((status,"tools/fixtures/telegram_e2e_wallet_input_recovery.json"))
+            self.assertEqual(plan["selected"],["telegram_e2e_driver"])
+            self.assertFalse(plan["package"] or plan["requires_mariadb"] or plan["requires_php"])
+        self.assertEqual(self.plan(("M","tools/telegram_e2e_requirements.txt"))["selected"],
+                         ["telegram_e2e_driver"])
+        self.assertEqual(self.plan(("M","tools/unknown_optional.py"))["mode"],"full")
+        self.assertEqual(self.plan(("M","tools/service_matrix.py"))["mode"],"full")
+
     def test_shared_route_driver_is_not_a_scenario_dependency(self):
-        self.assertEqual(self.plan(("M","tools/test_current_customer_routes.py"))["selected"],
-                         ["current_customer_routes"])
+        self.assertEqual(set(self.plan(("M","tools/test_current_customer_routes.py"))["selected"]),
+                         set(ci_impact.CUSTOMER_VARIANTS))
         self.assertEqual(set(self.plan(("M","tools/customer_route_driver.py"))["selected"]),
-                         {"current_customer_routes","current_promotion_commerce",
+                         set(ci_impact.CUSTOMER_VARIANTS) | {"current_promotion_commerce",
                           "current_wallet_promotions","manual_checkout_conversation","payment_ux","current_channel_exemption"})
         self.assertIn("current_customer_routes", self.plan(("M","src/Telegram/UserProfile.php"))["selected"])
         self.assertEqual(self.plan(("M","tools/web_login_fixture.js"))["selected"],["current_web_copy_parity"])
@@ -364,7 +416,7 @@ class ImpactTests(unittest.TestCase):
             ("src/Services/Resolution.php", {"current_customer_routes","current_promotion_commerce"}),
             ("src/Finance/FollowupOutbox.php", {"current_wallet_promotions","manual_checkout_conversation"}),
             ("src/Finance/DeliveryRetention.php", {"storage_maintenance","current_promotion_commerce","wallet_first_manual","service_execution_reports","nonpaid_trial_bulk"}),
-            ("src/Services/PlanRetention.php", {"storage_maintenance","service_execution_core_strict","service_execution_core_off"}),
+            ("src/Services/PlanRetention.php", {"storage_maintenance","service_execution_plan_recovery"}),
             ("src/Finance/FollowupRetention.php", {"storage_maintenance","wallet_first_manual","wallet_first_hosted","current_wallet_promotions","operational_report_outbox"}),
             ("src/Finance/ApiPayments.php", {"manual_checkout_conversation"}),
         ):
@@ -374,9 +426,86 @@ class ImpactTests(unittest.TestCase):
             selected=set(self.plan(("M",path))["selected"])
             self.assertFalse({"manual_checkout_conversation","payment_ux"} & selected)
         selected=set(self.plan(("M","src/Support/Routes.php"))["selected"])
-        self.assertIn("current_customer_routes",selected)
+        self.assertIn("customer_route_content",selected)
+        self.assertNotIn("current_customer_routes",selected)
         self.assertNotIn("current_wallet_promotions",selected)
         self.assertNotIn("current_promotion_commerce",selected)
+
+    def test_retention_leaf_and_shared_policy_ownership(self):
+        services=set(ci_impact.SERVICE_VARIANTS)
+        for path,sections in (
+            ("src/Finance/DraftRetention.php",{"matrix","matrix-buy-variants"}),
+            ("src/Services/PlanRetention.php",{"plan-recovery"}),
+        ):
+            selected=set(self.plan(("M",path))["selected"])
+            self.assertEqual(selected & services,
+                {n for n,(section,_) in ci_impact.SERVICE_VARIANTS.items() if section in sections})
+            self.assertIn("storage_maintenance",selected)
+        selected=set(self.plan(("M","src/Services/PlanRetention.php"))["selected"])
+        self.assertEqual(selected-ci_impact.SOURCE_AUDITS,{
+            "storage_maintenance","service_execution_plan_recovery","native_import_alias_duplicate"})
+        selected=set(self.plan(("M","src/Broadcast/ActionRetention.php"))["selected"])
+        self.assertEqual(selected-ci_impact.SOURCE_AUDITS,{
+            "storage_maintenance","broadcast_history_cleanup","broadcast_delivery"})
+        owners={"storage_maintenance","wallet_first_fresh_schema","wallet_first_manual",
+                "wallet_first_hosted","current_wallet_promotions","broadcast_delivery",
+                "broadcast_automation","operational_report_outbox","agency_current",
+                "native_import_alias_duplicate","nonpaid_trial_bulk"}
+        for path in ("src/Storage/Policy.php","src/Storage/DomainLease.php"):
+            self.assertTrue(owners<=set(self.plan(("M",path))["selected"]))
+
+    def test_exact_leaf_and_packaging_ownership(self):
+        for path, owners in (
+            ("src/Finance/Routes/WalletTransfer.php", {"wallet_transfer","current_wallet_promotions","telegram_html_composed_notices"}),
+            ("src/Finance/Routes/AdminWallet.php", {"admin_wallet","current_referral_settings","telegram_html_wallet_reports"}),
+            ("src/Finance/GatewayRuleAdmin.php", {"gateway_admin","payment_api_admin","payment_ux","current_database_isolation"}),
+            ("src/Plans/Administration.php", {"customer_route_catalogue_admin","current_referral_settings","management_menu_context","telegram_html_plan_prompts"}),
+        ):
+            selected=set(self.plan(("M",path))["selected"])-ci_impact.SOURCE_AUDITS
+            self.assertTrue(owners<=selected,(path,owners-selected))
+            self.assertFalse(set(ci_impact.SERVICE_VARIANTS)&selected,path)
+            self.assertNotIn("current_customer_routes",selected,path)
+        plan=self.plan(("M","tools/package_current.py"))
+        self.assertEqual(set(plan["selected"]),{"ci_impact","installed_runtime_verification","current_payment_readiness"})
+        self.assertTrue(plan["package"])
+
+    def test_gateway_section_ownership_and_inventory(self):
+        names = set(ci_impact.GATEWAY_VARIANTS)
+        self.assertEqual(set(self.plan(("M", "src/Finance/GatewayRuleAdmin.php"))["selected"]) & names,
+                         {"gateway_admin"})
+        self.assertEqual(set(self.plan(("M", "src/Finance/GatewayRules.php"))["selected"]) & names,
+                         names)
+        self.assertEqual(set(self.plan(("M", "tools/test_post_v9_gateway_rules.py"))["selected"]) & names,
+                         names)
+        self.assertEqual(set(self.plan(("M", "src/Broadcast/AdvertisingReports.php"))["selected"]) &
+                         set(ci_impact.SERVICE_VARIANTS), {"service_execution_reports"})
+        inventory = ci_quick.suite_inventory()
+        self.assertEqual([row["name"] for row in inventory], [n for n,_,_ in self.roster])
+        for row in inventory:
+            name = row["name"]
+            self.assertEqual(row["requires_mariadb"], name in self.native | ci_impact.OTHER_DB)
+            self.assertEqual(row["requires_php"], name not in ci_impact.NO_PHP)
+            self.assertEqual(row["requires_history"], name in ci_impact.HISTORY_SUITES)
+        for name, section in ci_impact.GATEWAY_VARIANTS.items():
+            cases = list(ci_quick.REQUIRED_SCENARIOS[name])
+            report = {"complete": True, "section": section, "cases": len(cases),
+                      "scenarios": cases, "source_real": True, "owned_original_mariadb": True,
+                      "php_runtime": True, "payment_effects": 0, "telegram_calls": 0, "provider_effects": 0}
+            ci_quick.validate_proof(name, json.dumps(report))
+            for invalid in (dict(report, section="wrong"), dict(report, payment_effects=1),
+                            dict(report, scenarios=cases[:-1]), dict(report, cases=0)):
+                with self.assertRaises(ValueError):
+                    ci_quick.validate_proof(name, json.dumps(invalid))
+
+    def test_customer_section_proof(self):
+        for name,section in ci_impact.CUSTOMER_VARIANTS.items():
+            cases=list(ci_quick.REQUIRED_SCENARIOS[name])
+            report={"complete":True,"status":"PASS","section":section,"scenarios":cases,"cases":len(cases)}
+            ci_quick.validate_proof(name,json.dumps(report))
+            with self.assertRaises(ValueError):
+                ci_quick.validate_proof(name,json.dumps(dict(report,section="wrong")))
+            with self.assertRaises(ValueError):
+                ci_quick.validate_proof(name,json.dumps(dict(report,scenarios=cases[:-1],cases=len(cases)-1)))
 
     def test_fixture_dependents(self):
         plan = self.plan(("M", "tools/customer_route_fixture.py"))
@@ -674,7 +803,8 @@ class ImpactTests(unittest.TestCase):
             self.assertEqual(set(result["selected"]),
                 ci_impact.BEHAVIORAL_CATALOG_SUITES["legacy_messages.config_details_message"])
             self.assertTrue(result["package"])
-        self.assertIn("gateway_rules",ci_impact.BEHAVIORAL_CATALOG_SUITES["legacy_buttons.cancel"])
+        self.assertIn("gateway_admin",ci_impact.BEHAVIORAL_CATALOG_SUITES["legacy_buttons.cancel"])
+        self.assertNotIn("gateway_rules",ci_impact.BEHAVIORAL_CATALOG_SUITES["legacy_buttons.cancel"])
 
     def test_actual_catalog_parser_agrees_with_php(self):
         from catalog_fixture import catalog

@@ -25,7 +25,14 @@ registration keeps common server/plan/account workflows extensible.
   authorization to overwrite a conflicting financial/wizard step.
 - Confirmed server removal can retain dependent historical records. Do
   not invent a compatibility route, reassign capacity or recreate removed
-  server data. Root categories referenced by plans cannot be deleted.
+  server data. Categories referenced by any plan, including inactive
+  plans, cannot be deleted.
+- Plan creation and edit retain the existing stages. Bare positive
+  integers retain their GB/day meaning; explicit MB (binary MiB) and hours
+  permit small plans, with Persian/Arabic digits supported. Display exact
+  readable units rather than rounded fractional GB/day. See the shared
+  [native-unit codec](WALLET-FIRST-ARCHITECTURE.md#original-service-operations);
+  other purchase inputs and unlimited policies are unchanged.
 - Physical Panel Groups, linked-reference transfer and verified plan
   assignment follow [physical service transfer and plan access](#physical-service-transfer-and-plan-access).
 
@@ -151,9 +158,9 @@ renewal uses the configured independent policy with 2 hours or 0.2 GiB
 trigger values. Genuine imported subscriptions receive normal warnings,
 including while planless; true free trials retain their established silent
 warning policy. Failed warning delivery does not prevent a verified expiry/
-exhaustion from starting the full 10-day deletion grace. The existing
-customer warning wording is governed by the product contract; do not
-silently change it. A positive deletion deadline must be valid and after
+exhaustion from starting the full 10-day deletion grace. The approved
+customer warning wording is three days, independent of that actual grace.
+Change neither timing nor copy without Owner approval. A positive deletion deadline must be valid and after
 the original order creation; unknown observations or unresolved ownership
 defer. Scheduled traversal rotates deferred rows so they cannot starve
 other eligible work. Never turn a notification flag into permission to

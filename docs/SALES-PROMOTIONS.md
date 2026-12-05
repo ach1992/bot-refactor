@@ -150,10 +150,14 @@ dispatch rechecks operator authorization, recipient identity and current
 moderation. The original queue and recipient journal atomically claim
 each dispatch and retain acknowledged/rejected/unknown/skipped/deferred
 outcomes. A definite Telegram 429 checkpoints the original recipient
-and due time; ambiguous results never replay. Historical acceptance
-is independent of later edit/pin/delete, and an unprovable legacy
-denominator remains unknown. No campaign
-activation automatically sends marketing.
+and due time; ambiguous results never replay. Private per-recipient ACK
+evidence retains the original keyboard markup for exact content edits.
+When historical markup is unknown, default content editing skips those
+messages. An informed operator may explicitly choose replacement markup
+for unknown messages only; known markup remains unchanged. Historical
+acceptance is independent of later edit/pin/delete, and an unprovable
+legacy denominator remains unknown. No campaign activation automatically
+sends marketing.
 
 New broadcasts explicitly preview and confirm either promotional or
 necessary service notice purpose. Promotional recipient eligibility adds
@@ -264,6 +268,8 @@ not a continuous real-time detector.
 Supported text/photo advertising can include a recipient-specific opaque
 purchase link, with configurable entry validity and attribution windows
 (default seven days each; tracking is off until explicitly enabled).
+Tracking is effective only when the dispatch actually contains a purchase
+action, independently of its button label.
 Forwarded messages and untracked sends have no measurable conversion rate.
 Only an exact positive ACK for the actual recipient atomically records
 the token hash with accepted delivery evidence. The authenticated private
