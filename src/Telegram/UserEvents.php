@@ -97,7 +97,7 @@ function achbotUserEventValidateLocked(mysqli $db,array $r,array $event,array $p
 }
 /** First-start admission and both original recipient packets commit together.
  * first_start is a claim, not an assertion of successful Telegram delivery. */
-function achbotUserWelcomeClaim(mysqli $db,int $userId,int $rowId,string $home,string $keys,
+function achbotUserWelcomeClaim(mysqli $db,int $userId,int $rowId,string $welcome,string $keys,
     string $report,string $reportKeys): string {
     try {
         achbotOperationalReportRequireReady($db);
@@ -112,7 +112,7 @@ function achbotUserWelcomeClaim(mysqli $db,int $userId,int $rowId,string $home,s
             'ii',[$rowId,$userId]);$changed=$s->affected_rows;$s->close();
         if ($changed!==1) throw new RuntimeException('welcome_claim_unconfirmed');
         $event=achbotUserEvent('welcome:'.$rowId,$u,'welcome');
-        achbotUserEventStageLocked($db,$event,'user_notice',$home,$keys);
+        achbotUserEventStageLocked($db,$event,'user_notice',$welcome,$keys);
         achbotUserEventStageLocked($db,$event,'operational_report',$report,$reportKeys);
         if (!$db->commit()) throw new RuntimeException('welcome_commit_unconfirmed');
         return 'claimed';

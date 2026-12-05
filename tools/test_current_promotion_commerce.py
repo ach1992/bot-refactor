@@ -181,6 +181,27 @@ case 'promotion_domain':
     $db=new mysqli('localhost','root','','achbot_v4_old',0,$argv[2]);
     $db->set_charset('utf8mb4');$actor=9002;$primary=9001;$now=time();
     $verify=static function(bool $ok,string $reason):void {if (!$ok) throw new RuntimeException($reason);};
+    require_once $root.'/src/Finance/PromotionEditor.php';
+    $guide=achbotPromotionAudienceGuide();
+    $verify($guide['is_rtl']===true && $guide['skip_entity_detection']===true,'audience_guide_native');
+    $examples=[];
+    foreach ($guide['blocks'] as $block) {
+        if ($block['type']==='pre') $examples[]=$block['text'];
+        if ($block['type']!=='table') continue;
+        foreach (array_slice($block['cells'],1) as $row) {
+            $code=$row[1]['text'];
+            $verify($code['type']==='code','audience_guide_copyable_code');
+            if (in_array($code['text'],['ALL … END','ANY … END','>=','<=','='],true)) continue;
+            $examples[]=$code['text'];
+        }
+    }
+    $verify(count($examples)===25,'audience_guide_examples_complete');
+    foreach ($examples as $example) {
+        $definition=achbotPromotionInputAudience($example,$now);
+        $verify(achbotPromotionAudienceInputText($definition)===$example,'audience_guide_example_roundtrip');
+    }
+    $verify(achbotPromotionEditorPrompt('audience')===$guide &&
+        achbotPromotionEditorPrompt('definition','segment')===$guide,'audience_guide_shared');
     $tx=static function(callable $fn) use($db) {
         $db->begin_transaction();
         try {$v=$fn();$db->commit();return $v;}
@@ -419,6 +440,14 @@ def main():
             if name=='stack':return guide_home(r)
             if name in ('definition','audience'):
                 r=guide(r,'advanced_'+name)
+                event=next(e for e in reversed(r['events']) if e[0] in ('send','edit'))
+                payload=event[1]
+                assert isinstance(payload,dict) and payload['is_rtl'] and payload['skip_entity_detection'],r
+                assert payload['blocks'][0]['type']=='heading' and payload['blocks'][0]['text']==catalog_message('payment.promotions.input_audience'),r
+                assert {b['text'] for b in payload['blocks'] if b['type']=='pre'}=={
+                    'subscription valid servers=2,3 plans=4 categories=5',
+                    'ALL\nbuy >= 1\nANY\nsubscription expired\nwallet >= 50000\nEND\nEND'},r
+                assert any(b.startswith('promoG_') and b.endswith(('_tree','_return')) for b in buttons(r)),r
             elif name in ('segments','plans','servers','categories','routes'):
                 if value=='all':r=guide(r,'all')
                 else:
@@ -526,8 +555,29 @@ def main():
         sid=int(sql("SELECT id FROM customer_segments WHERE title='Target customers'"))
         assert sid>0 and r['user']['step']=='none',r
         cases.append('actual_admin_group_builder_nested_conditions_and_permissions')
+        r=open_edit('campaign')
+        r,target=guide_open(r,'routes');r=admin(callback=target)
+        def label(r,suffix):
+            return next(b['text'] for e in r['events'] if e[0] in ('send','edit') and e[2]
+                for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row
+                if b.get('callback_data','').endswith(suffix))
+        assert catalog_message('payment.promotions.guide_renew') in label(r,'_toggle_renew'),r
+        r=guide_home(guide(r,'return'));r=admin(callback=next_button(r,'discard'))
+        admin(callback=next(b for b in buttons(r) if b.startswith('promoD_')))
         r=open_edit('segment');r=field(r,'title','Guided nested group')
         r,target=guide_open(r,'definition');r=admin(callback=target)
+        before=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))
+        key=before['draft_key']
+        payload=sql(f"SELECT payload FROM promotion_admin_drafts WHERE draft_key='{key}'")
+        r=guide(r,'advanced_definition');r=guide(r,'tree')
+        after=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))
+        assert after['draft_key']==key and sql(f"SELECT payload FROM promotion_admin_drafts WHERE draft_key='{key}'")==payload
+        assert any(b.endswith('_advanced_definition') for b in buttons(r)),r
+        r=guide(r,'metric_replace')
+        assert label(r,'_pick_renew')==catalog_message('payment.promotions.guide_history_renew'),r
+        assert label(r,'_pick_renew')!=catalog_message('payment.promotions.guide_renew'),r
+        r=guide(r,'tree')
+        cases.append('advanced_guide_back_preserves_draft_and_distinct_renew_labels')
         r=guide(r,'group_all')
         r=guide(r,'metric_add');r=guide(r,'pick_agents')
         r=guide(r,'subgroup');r=guide(r,'group_any')

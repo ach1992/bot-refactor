@@ -127,7 +127,7 @@ function achbotPromoGuideMetrics(): array {
     return ['everyone'=>achbotMessage('payment.promotions.guide_everyone'),'agents'=>achbotMessage('payment.promotions.guide_agents'),
         'nonagents'=>achbotMessage('payment.promotions.guide_nonagents'),'users'=>achbotMessage('payment.promotions.guide_users'),
         'age'=>achbotMessage('payment.promotions.guide_age'),'wallet'=>achbotMessage('payment.promotions.guide_wallet'),
-        'buy'=>achbotMessage('payment.promotions.guide_buy'),'renew'=>achbotMessage('payment.promotions.guide_renew'),
+        'buy'=>achbotMessage('payment.promotions.guide_buy'),'renew'=>achbotMessage('payment.promotions.guide_history_renew'),
         'volume'=>achbotMessage('payment.promotions.guide_volume_route'),'time'=>achbotMessage('payment.promotions.guide_day_route'),
         'topup'=>achbotMessage('payment.promotions.guide_topup'),'net'=>achbotMessage('payment.promotions.guide_net'),
         'trial'=>achbotMessage('payment.promotions.guide_trial'),'abandoned'=>achbotMessage('payment.promotions.guide_abandoned'),

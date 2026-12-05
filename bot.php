@@ -286,8 +286,8 @@ if($userInfo['phone'] == null && $from_id != $admin && $userInfo['isAdmin'] != t
 
 $paymentHomeMatch=[];
 $paymentHome=is_string($data) && preg_match('/^ph_([A-Za-z0-9_-]{1,50})$/D',$data,$paymentHomeMatch)===1;
-if (($isStart??false) || (!isset($update->callback_query) && ($text==='/start' ||
-    $text===\achbotMessage('legacy_buttons.back_to_main'))) ||
+$typedHome=!isset($update->callback_query) && $text===\achbotMessage('legacy_buttons.back_to_main');
+if (($isStart??false) || (!isset($update->callback_query) && $text==='/start') || $typedHome ||
     $data==='mainMenu' || $data==='navHome' || $data==='evidenceHome' || $paymentHome) {
 
     $menuActor=(int)$from_id;
@@ -321,7 +321,8 @@ if (($isStart??false) || (!isset($update->callback_query) && ($text==='/start' |
     achbotRefreshUserProfile($connection, $update ?? null, $menuActor);
     $abandoned=\AchBot\Telegram\Conversation\abandonedEditorPresentation($menuRow,$menuActor);
     $home=achbotCurrentMessage('start_message');
-    if ($customerShortcut===null && isset($data) && (in_array($data,['navHome','mainMenu','evidenceHome'],true) || $paymentHome))
+    if ($customerShortcut===null && ($typedHome || (isset($data) &&
+        (in_array($data,['navHome','mainMenu','evidenceHome'],true) || $paymentHome))))
         $home=achbotCurrentMessage('reached_main_menu');
     if ($abandoned==='reply')
         \AchBot\Telegram\Conversation\removeReplyKeyboard(achbotMessage('legacy_messages.operation_canceled'));
@@ -332,7 +333,8 @@ if (($isStart??false) || (!isset($update->callback_query) && ($text==='/start' |
         if ($abandoned!=='inline' && \AchBot\Telegram\Conversation\verifiedCallback($update,$menuActor,(int)$message_id))
             \AchBot\Telegram\Conversation\replaceTransient($menuActor,(int)$message_id,$home,getMainKeys());
         else sendMessage($home,getMainKeys(),'HTML');
-    } elseif ($customerShortcut===null && isset($data) && ($data == "mainMenu" || $data == "evidenceHome" || $paymentHome)) {
+    } elseif ($customerShortcut===null && ($typedHome || (isset($data) &&
+        ($data == "mainMenu" || $data == "evidenceHome" || $paymentHome)))) {
         // Legacy Home buttons can be on untracked financial/support evidence.
         // Always send the actor's own menu; never edit/delete the source or
         // read another customer's invoice merely to navigate Home.
@@ -349,14 +351,14 @@ if (($isStart??false) || (!isset($update->callback_query) && ($text==='/start' |
             $report=strtr(\achbotCurrentMessage('new_member_joined'),[
                 'FULLNAME'=>"<a href='tg://user?id=$from_id'>$first_name</a>",
                 'USERNAME'=>$username,'USERID'=>(string)$from_id]);
-            $combined=\achbotCurrentMessage('user_welcome_message')."\n\n".$home;
+            $welcome=\achbotCurrentMessage('user_welcome_message');
             $isFirstStart=achbotUserWelcomeClaim($connection,$menuActor,(int)$menuRow['id'],
-                $combined,getMainKeys(),$report,$reportKeys)==='claimed';
+                $welcome,getMainKeys(),$report,$reportKeys)==='claimed';
             if ($isFirstStart)
                 achbotOperationalReportDispatch($connection,'welcome:'.(int)$menuRow['id'],8.0);
         }
         // A failed or concurrent claim does not prevent ordinary navigation.
-        // The winning claim owns the single combined welcome/menu packet.
+        // The winning claim owns the single welcome packet with the ordinary menu keyboard.
         if (!$isFirstStart && $customerShortcut===null)
             sendMessage($home,getMainKeys(),'HTML');
     }
