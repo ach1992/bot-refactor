@@ -62,7 +62,7 @@ def main():
     ap.add_argument('--report',type=Path)
     args=ap.parse_args()
     checks=[]
-    with owned.owned_database() as (work,env):
+    with owned.owned_database(databases=(owned.NAMES[1],)) as (work,env):
         db=owned.NAMES[1]
         cli=['mariadb','--no-defaults','--protocol=SOCKET','--socket='+str(work/'mysql.sock'),'-uroot','--batch','--skip-column-names',db]
         def sql(q):

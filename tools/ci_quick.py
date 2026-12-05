@@ -38,7 +38,7 @@ NATIVE_TESTS = (
     ("broadcast_delivery", "test_post_v9_broadcast_delivery.py"),
     ("payment_ux", "test_post_v9_payment_ux_lifecycle.py"),
     ("current_wallet_promotions", "test_current_wallet_promotions.py"),
-    ("gateway_rules", "test_post_v9_gateway_rules.py"),
+    *((name, "test_post_v9_gateway_rules.py") for name in ci_impact.GATEWAY_VARIANTS),
     ("manual_checkout_conversation", "test_manual_checkout_conversation.py"),
     ("wallet_first_hosted", "test_wallet_first_hosted.py"),
     ("current_sales_discount", "test_current_sales_discount.py"),
@@ -780,6 +780,10 @@ REQUIRED_SCENARIOS = {
         "amount_caps_all_methods_inclusive_exemption_independent_and_bad_value_isolation",
         "amount_fallback_all_methods_inclusive_disabled_zero_identity_policy_and_exemptions",
         "malformed_active_legacy_map_denied_cap_fallback_exemption_and_modern_precedence",
+        "no_financial_side_effects",
+    ),
+    "gateway_admin": (
+        "no_financial_side_effects",
         "operator_amount_cap_create_clear_direct_edit_cas_independent_methods_and_authorization",
         "operator_amount_cap_staged_save_cancel_and_replay",
         "operator_amount_mode_toggle_actual_copy_preserves_amount_and_stale_buttons",
@@ -1082,7 +1086,17 @@ def validate_proof(name: str, raw: str) -> dict:
                 raise ValueError(f"{name}: incorrect customer route section")
             if Counter(reported) != Counter(REQUIRED_SCENARIOS[name]):
                 raise ValueError(f"{name}: incorrect focused route coverage")
-        if name in set(ci_impact.CUSTOMER_VARIANTS) | {"current_promotion_commerce","current_web_copy_parity","storage_maintenance"}:
+        if name in ci_impact.GATEWAY_VARIANTS:
+            if (proof.get("section") != ci_impact.GATEWAY_VARIANTS[name]
+                    or proof.get("source_real") is not True
+                    or proof.get("owned_original_mariadb") is not True
+                    or proof.get("php_runtime") is not True
+                    or any(type(proof.get(key)) is not int or proof[key] != 0
+                           for key in ("payment_effects", "telegram_calls", "provider_effects"))
+                    or any(not isinstance(case, str) for case in reported)
+                    or len(set(reported)) != len(reported)):
+                raise ValueError(f"{name}: incorrect gateway section or effect proof")
+        if name in set(ci_impact.CUSTOMER_VARIANTS) | set(ci_impact.GATEWAY_VARIANTS) | {"current_promotion_commerce","current_web_copy_parity","storage_maintenance"}:
             if len(reported) != proof.get("cases") or any(not isinstance(case,str) for case in reported):
                 raise ValueError(f"{name}: invalid named scenario evidence")
             return {"cases": len(reported), "case_names": reported}
@@ -1155,11 +1169,23 @@ def roster():
             command += ("--section", ci_impact.DELETE_VARIANTS[name])
         if name in ci_impact.CUSTOMER_VARIANTS:
             command += ("--section", ci_impact.CUSTOMER_VARIANTS[name])
+        if name in ci_impact.GATEWAY_VARIANTS:
+            command += ("--section", ci_impact.GATEWAY_VARIANTS[name])
         tests.append((name, command, "report"))
     tests.extend(OTHER_TESTS)
     if len({spec[0] for spec in tests}) != len(tests):
         raise RuntimeError("Duplicate current regression test name")
     return tests
+
+
+def suite_inventory():
+    native = {name for name, _ in NATIVE_TESTS} - {"browser_feedback"}
+    return [{"name": name, "command": list(command), "proof": mode,
+             "requires_php": name not in ci_impact.NO_PHP,
+             "requires_mariadb": name in native | ci_impact.OTHER_DB,
+             "requires_history": name in ci_impact.HISTORY_SUITES,
+             "weight_hint": ci_impact.suite_weight(name, native)}
+            for name, command, mode in roster()]
 
 
 def impact_plan(base=None, previous=None):
@@ -1299,6 +1325,8 @@ def aggregate_reports(plan, reports, tree):
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--list-suites", action="store_true",
+                        help="Show current focused commands and prerequisites without executing them")
     action.add_argument("--report", type=Path)
     action.add_argument("--aggregate", type=Path, help="Verify collected shard reports and write the combined report")
     parser.add_argument("--plan-file", type=Path, help="Consume the exact plan produced by the planning job")
@@ -1308,6 +1336,11 @@ def main() -> int:
     action.add_argument("--plan", type=Path, help="Write the exact change-impact plan without executing tests")
     parser.add_argument("--base", help="Exact comparison commit; omit to run the full current roster")
     args = parser.parse_args()
+    if args.list_suites:
+        if any((args.base, args.plan_file, args.previous, args.shard, args.shard_reports)):
+            parser.error("--list-suites does not consume a validation plan")
+        print(json.dumps(suite_inventory(), indent=2, ensure_ascii=False))
+        return 0
     if git("status", "--porcelain"):
         raise RuntimeError("CI requires the exact committed, clean checkout")
     output = args.plan or args.report or args.aggregate

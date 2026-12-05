@@ -191,7 +191,7 @@ def main():
     # Workload knobs are benchmark resource controls, not product limits.
     if args.users<400 or args.jobs<1: p.error('use at least 400 users and one historical job')
     if args.ad_retention and not args.tracked_automation: p.error('--ad-retention requires --tracked-automation')
-    with fixture.owned_database() as (w,env):
+    with fixture.owned_database(databases=(DB,)) as (w,env):
         sql=lambda q,db=DB: fixture.sql_command(w,env,q,db).strip()
         client=['mariadb','--no-defaults','--protocol=SOCKET','--socket='+str(w/'mysql.sock'),'-uroot','--batch']
         def command(args,**kwargs):

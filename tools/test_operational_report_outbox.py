@@ -450,7 +450,7 @@ def main():
     args=p.parse_args()
     checks=[];retention_metrics=[]
     for mode in ('strict','off'):
-        with owned.owned_database(ROOT/'database/current-schema.sql') as (work,env):
+        with owned.owned_database(databases=(owned.NAMES[0],)) as (work,env):
             script=work/'operational-outbox.php';script.write_text(PHP)
             proc=subprocess.run(['php','-n','-d','extension=mysqlnd','-d','extension=mysqli',
                 '-d','log_errors=1','-d','display_errors=0','-d','error_log=/dev/stderr',

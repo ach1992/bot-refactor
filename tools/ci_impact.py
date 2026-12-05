@@ -44,6 +44,7 @@ SERVICE_VARIANTS = {
 # PHP dispatch branches. These are not boundaries for the shared engines.
 SERVICE_ROUTE_SECTIONS = {
     "src/Finance/Routes/PaymentActions.php": {"core", "payment-actions"},
+    "src/Broadcast/AdvertisingReports.php": {"reports"},
     "src/Finance/Routes/AutomaticGatewayReview.php": {"core"},
     "src/Finance/Routes/ServiceAttention.php": {"core", "resolution"},
     # Explicit resolution/refund calls occur in these sections; the other
@@ -65,6 +66,11 @@ CUSTOMER_VARIANTS = {
     "customer_route_content": "content",
     "customer_route_catalogue_admin": "catalogue-admin",
     "customer_route_shared_commerce": "shared-commerce",
+}
+
+GATEWAY_VARIANTS = {
+    "gateway_rules": "policy",
+    "gateway_admin": "admin",
 }
 
 DELETE_FAMILY = "delete_reconfirmation"
@@ -131,11 +137,11 @@ LEAF_OWNERS = {
     },
     # Rule editing is separate from evaluating rules during admission.
     "src/Finance/GatewayRuleAdmin.php": {
-        "gateway_rules", "payment_api_admin", "payment_ux",
+        "gateway_admin", "payment_api_admin", "payment_ux",
         "current_database_isolation",
     },
     "src/Finance/PaymentApiAdmin.php": {
-        "payment_api_admin", "api_staff_permissions", "gateway_rules", "payment_ux",
+        "payment_api_admin", "api_staff_permissions", "gateway_admin", "payment_ux",
         "current_referral_settings", "current_database_isolation", "current_payment_readiness",
     },
     "src/Plans/Administration.php": {
@@ -176,6 +182,11 @@ LEAF_OWNERS = {
         "current_promotion_commerce", "broadcast_delivery",
         "broadcast_automation", "broadcast_history_cleanup",
     },
+    "src/Broadcast/AdvertisingReports.php": {
+        "current_promotion_commerce", "broadcast_history_cleanup",
+        "storage_maintenance", "service_execution_reports",
+        "broadcast_automation",
+    },
     "src/Broadcast/ActionRetention.php": {
         "storage_maintenance", "broadcast_history_cleanup",
     },
@@ -195,6 +206,10 @@ LEAF_OWNERS = {
 # not a list of changed-file exclusions. Overlap is intentional.
 # Names refer to the existing runner roster, checked on every plan.
 GROUPS = (
+    # The actual gateway editor parses and validates the same rule document
+    # as admission. A change to that common owner must still cover both.
+    ("src/Finance/GatewayRules.php src/Finance/PaymentKeyAdmin.php",
+     "gateway_admin"),
     ("src/Admin/InstanceContent.php src/Presentation/* src/Telegram/Presentation.php src/Telegram/UserEvents.php src/Admin/ManagementFlow.php src/Admin/Roles.php src/Admin/Bans.php src/Admin/Unban.php",
      "customer_route_content customer_route_catalogue_admin customer_route_shared_commerce"),
     ("src/Plans/Addons.php src/Plans/Units.php src/Panel/ProviderAdmin.php src/Plans/Intervals.php",
@@ -317,7 +332,7 @@ BEHAVIORAL_CATALOG_SUITES = {
     "legacy_buttons.cancel": {"current_customer_routes", "customer_route_content", "customer_route_catalogue_admin", "customer_route_shared_commerce", "current_support",
         "management_menu_context", "manual_checkout_conversation", "payment_ux",
         "current_referral_settings", "current_subscription_actions",
-        "service_execution_commerce", "payment_api_admin", "gateway_rules",
+        "service_execution_commerce", "payment_api_admin", "gateway_admin",
         "current_promotion_commerce", "current_wallet_promotions",
         "wallet_transfer", "admin_wallet", "agency_current",
         "broadcast_history_cleanup", "broadcast_delivery", "nonpaid_trial_bulk",
@@ -667,6 +682,10 @@ def make_plan(*, roster, native, runtime, changed, sources, full=False, base=Non
                 if path in SERVICE_ROUTE_SECTIONS:
                     affected -= {name for name,(section,_) in SERVICE_VARIANTS.items()
                                  if section not in SERVICE_ROUTE_SECTIONS[path]}
+                if path == "src/Finance/GatewayRuleAdmin.php":
+                    # The policy driver and editor share a test file, but
+                    # only the editor loads/uses this actual route.
+                    affected.discard("gateway_rules")
                 if path in DELETE_ROUTE_SECTIONS:
                     affected -= {name for name,section in DELETE_VARIANTS.items()
                                  if section not in DELETE_ROUTE_SECTIONS[path]}

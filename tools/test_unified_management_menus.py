@@ -441,7 +441,7 @@ def main():
     parser.add_argument('--report',type=Path)
     parser.add_argument('--focused-intent-report',action='store_true')
     args=parser.parse_args()
-    with owned.owned_database() as (work,env):
+    with owned.owned_database(databases=(owned.NAMES[1],)) as (work,env):
         runner=work/'unified-management-menus.php'
         runner.write_text(PHP)
         result=subprocess.run(['php','-d','disable_functions=curl_init',str(runner),str(ROOT),

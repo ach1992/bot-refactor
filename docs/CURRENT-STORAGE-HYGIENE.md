@@ -663,7 +663,11 @@ protected packets, ledger and attempt checksums. Whole-fixture gzip dump
 Logical compaction did not change the 11,534,336-byte physical table file;
 a separate disposable-only rebuild reduced it to 3,145,728 bytes.
 These are fixture measurements, not production capacity estimates or
-a claim of full notification retention.
+a claim of full notification retention. Reproduce only when measuring a
+changed retention path: the opt-in [draft](../tools/benchmark_draft_retention.py)
+and [follow-up](../tools/benchmark_followup_retention.py) benchmarks each
+require `--run-disposable` and support an explicit synthetic workload size
+and report path. They are not routine acceptance gates.
 
 ## Physical reclamation and recovery — operator workflow
 

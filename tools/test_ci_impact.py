@@ -455,7 +455,7 @@ class ImpactTests(unittest.TestCase):
         for path, owners in (
             ("src/Finance/Routes/WalletTransfer.php", {"wallet_transfer","current_wallet_promotions","telegram_html_composed_notices"}),
             ("src/Finance/Routes/AdminWallet.php", {"admin_wallet","current_referral_settings","telegram_html_wallet_reports"}),
-            ("src/Finance/GatewayRuleAdmin.php", {"gateway_rules","payment_api_admin","payment_ux","current_database_isolation"}),
+            ("src/Finance/GatewayRuleAdmin.php", {"gateway_admin","payment_api_admin","payment_ux","current_database_isolation"}),
             ("src/Plans/Administration.php", {"customer_route_catalogue_admin","current_referral_settings","management_menu_context","telegram_html_plan_prompts"}),
         ):
             selected=set(self.plan(("M",path))["selected"])-ci_impact.SOURCE_AUDITS
@@ -465,6 +465,34 @@ class ImpactTests(unittest.TestCase):
         plan=self.plan(("M","tools/package_current.py"))
         self.assertEqual(set(plan["selected"]),{"ci_impact","installed_runtime_verification","current_payment_readiness"})
         self.assertTrue(plan["package"])
+
+    def test_gateway_section_ownership_and_inventory(self):
+        names = set(ci_impact.GATEWAY_VARIANTS)
+        self.assertEqual(set(self.plan(("M", "src/Finance/GatewayRuleAdmin.php"))["selected"]) & names,
+                         {"gateway_admin"})
+        self.assertEqual(set(self.plan(("M", "src/Finance/GatewayRules.php"))["selected"]) & names,
+                         names)
+        self.assertEqual(set(self.plan(("M", "tools/test_post_v9_gateway_rules.py"))["selected"]) & names,
+                         names)
+        self.assertEqual(set(self.plan(("M", "src/Broadcast/AdvertisingReports.php"))["selected"]) &
+                         set(ci_impact.SERVICE_VARIANTS), {"service_execution_reports"})
+        inventory = ci_quick.suite_inventory()
+        self.assertEqual([row["name"] for row in inventory], [n for n,_,_ in self.roster])
+        for row in inventory:
+            name = row["name"]
+            self.assertEqual(row["requires_mariadb"], name in self.native | ci_impact.OTHER_DB)
+            self.assertEqual(row["requires_php"], name not in ci_impact.NO_PHP)
+            self.assertEqual(row["requires_history"], name in ci_impact.HISTORY_SUITES)
+        for name, section in ci_impact.GATEWAY_VARIANTS.items():
+            cases = list(ci_quick.REQUIRED_SCENARIOS[name])
+            report = {"complete": True, "section": section, "cases": len(cases),
+                      "scenarios": cases, "source_real": True, "owned_original_mariadb": True,
+                      "php_runtime": True, "payment_effects": 0, "telegram_calls": 0, "provider_effects": 0}
+            ci_quick.validate_proof(name, json.dumps(report))
+            for invalid in (dict(report, section="wrong"), dict(report, payment_effects=1),
+                            dict(report, scenarios=cases[:-1]), dict(report, cases=0)):
+                with self.assertRaises(ValueError):
+                    ci_quick.validate_proof(name, json.dumps(invalid))
 
     def test_customer_section_proof(self):
         for name,section in ci_impact.CUSTOMER_VARIANTS.items():
@@ -772,7 +800,8 @@ class ImpactTests(unittest.TestCase):
             self.assertEqual(set(result["selected"]),
                 ci_impact.BEHAVIORAL_CATALOG_SUITES["legacy_messages.config_details_message"])
             self.assertTrue(result["package"])
-        self.assertIn("gateway_rules",ci_impact.BEHAVIORAL_CATALOG_SUITES["legacy_buttons.cancel"])
+        self.assertIn("gateway_admin",ci_impact.BEHAVIORAL_CATALOG_SUITES["legacy_buttons.cancel"])
+        self.assertNotIn("gateway_rules",ci_impact.BEHAVIORAL_CATALOG_SUITES["legacy_buttons.cancel"])
 
     def test_actual_catalog_parser_agrees_with_php(self):
         from catalog_fixture import catalog

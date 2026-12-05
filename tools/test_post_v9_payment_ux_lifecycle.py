@@ -218,8 +218,8 @@ def main():
     a.add_argument('--report',type=Path)
     args=a.parse_args()
     cases=[]
-    with owned.owned_database() as (w,e):
-        purchase.init(w,e,'http://127.0.0.1:9')
+    with owned.owned_database(databases=(DB,)) as (w,e):
+        purchase.init(w,e,'http://127.0.0.1:9',databases=(DB,))
         sql(w,e,'SET FOREIGN_KEY_CHECKS=0; DROP TABLE payment_attempts; SET FOREIGN_KEY_CHECKS=1')
         sql(w,e,'SET FOREIGN_KEY_CHECKS=0; DROP TABLE payment_message_refs; SET FOREIGN_KEY_CHECKS=1')
         missing=add(w,e,'missing-003',sealed=False)
@@ -238,7 +238,7 @@ def main():
         cases.append('incomplete_003_schema_blocks_expiry')
     # All positive lifecycle cases now use the canonical installation,
     # not a partial historical schema with fabricated invoice hashes.
-    with owned.owned_database(ROOT/'database/current-schema.sql') as (w,e):
+    with owned.owned_database(databases=(DB,)) as (w,e):
         # The real checkout producer escapes literal stored data, preserves
         # valid trusted instance HTML, and never re-expands embedded tokens.
         for checkout_mode,agents in [('standard',0),('custom',0),('standard',2)]:
@@ -265,7 +265,7 @@ def main():
             assert rendered['text'].endswith('\n\n<a href="https://t.me/PRICE_support?x=PLAN-NAME&amp;y=DESCRIPTION">@PRICE_support</a> <b>PRICE VOLUME DAYS ACCOUNT-COUNT TOTAL-PRICE</b> 1001'),rendered
         cases.append('actual_checkout_literal_data_one_pass_trusted_instance_html')
     # A separate empty current fixture preserves the original lifecycle counts.
-    with owned.owned_database(ROOT/'database/current-schema.sql') as (w,e):
+    with owned.owned_database(databases=(DB,)) as (w,e):
         older=add(w,e,'original-draft')
         newer=add(w,e,'replacement-draft',old=1700000020)
         assert run(w,e,dict(action='expire',id=older,clock=1700000040))['result'] is True

@@ -261,7 +261,7 @@ def main():
     p=argparse.ArgumentParser();p.add_argument('--run-disposable',action='store_true',required=True)
     p.add_argument('--report',type=Path);args=p.parse_args()
     checks=[];observations=[]
-    with owned.owned_database() as (work,env),pg.panel() as (server,url_pg):
+    with owned.owned_database(databases=(direct.DB,)) as (work,env),pg.panel() as (server,url_pg):
         stage=direct.setup(work,env);native_driver(stage)
         for provider in ['pasarguard']:
             cases=[

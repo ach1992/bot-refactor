@@ -18,7 +18,7 @@
   "broadcast_delivery": 53,
   "payment_ux": 54,
   "current_wallet_promotions": 32,
-  "gateway_rules": 66,
+  "gateway_rules": 35,
   "manual_checkout_conversation": 25,
   "wallet_first_hosted": 43,
   "current_sales_discount": 17,
@@ -89,5 +89,6 @@
   "service_execution_referral": 9,
   "customer_route_content": 5,
   "customer_route_catalogue_admin": 16,
-  "customer_route_shared_commerce": 15
+  "customer_route_shared_commerce": 15,
+  "gateway_admin": 31
 }

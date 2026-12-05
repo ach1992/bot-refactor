@@ -130,6 +130,9 @@ The plan records both selected and skipped checks and affected lint files.
   scheduled-Cron units. Full invocation retains all 40 case occurrences;
   CI verifies each section's exact named multiset. Actual timeout cases
   remain; lost-ACK-only cases use real interrupted loopback responses.
+- Gateway checks separate policy evaluation from the actual administrative
+  editor, with independent no-financial-effect assertions; the shared rule
+  owner selects both. The full gateway diagnostic remains available.
 - Customer-route checks are independently selectable as checkout, content,
   catalogue administration and shared commerce. The original all-section
   diagnostic remains available. Customer, checkout and promotion scenarios share a separate route driver
@@ -175,6 +178,13 @@ admin allowance changes, and preservation of historical usage. Source
 validation does not authorize a live migration or production test.
 
 ## Local use
+
+Discover the current focused commands, proof modes and prerequisites directly
+from the executable roster (no test execution or dependency installation):
+
+```sh
+python3 tools/ci_quick.py --list-suites
+```
 
 From a clean exact-source checkout with PHP 8.5, matching extensions,
 MariaDB fixture binaries and Python 3 (Node.js is used only by the login
