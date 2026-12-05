@@ -8,24 +8,69 @@ require_once __DIR__ . '/../../messages/loader.php'; // ACHBOT_TEXT_CATALOG
 require_once __DIR__ . '/../Telegram/Response.php';
 require_once __DIR__ . '/../Presentation/Labels.php';
 
-/** Only confirmed actions update local message flags. Record the existing
- * per-job success/failure counter in the same short local transaction. */
-function achbotMessageActionRecord(mysqli $db,int $jobId,string $rowId,string $action,bool $ok,bool $unknownMarkup=false,?string $replacement=null): void {
+/** Pin's existing cursor claim and durable uncertainty marker must
+ * commit together before any Telegram request. A crash after claim keeps
+ * that exact message, not the entire broadcast, ineligible for Deep. */
+function achbotMessageActionClaim(mysqli $db,mysqli_stmt $claim,int $broadcastId,array $row,string $action): ?bool {
+    if ($action!=='pin') return achbotJobClaim($db,$claim)?false:null;
+    if (!$db->begin_transaction()) throw new RuntimeException('message_action_claim_begin',$db->errno);
+    try {
+        if (!achbotProviderRow($db,'SELECT id FROM send_list WHERE id=? FOR UPDATE','i',[$broadcastId]))
+            throw new RuntimeException('message_action_claim_parent');
+        if (!achbotJobClaim($db,$claim)) {$db->rollback();return null;}
+        $current=achbotProviderRow($db,'SELECT userid,message_id,pin_uncertain,pinned,deleted FROM bc_messages
+            WHERE id=CAST(? AS UNSIGNED) AND broadcast_id=? FOR UPDATE','si',[(string)$row['id'],$broadcastId]);
+        if (!$current || (int)$current['userid']!==(int)$row['userid'] ||
+            (int)$current['message_id']!==(int)$row['message_id'] ||
+            (int)$current['pinned']!==0 || (int)$current['deleted']!==0)
+            throw new RuntimeException('message_action_claim_identity');
+        $prior=(int)$current['pin_uncertain']!==0;
+        achbotBroadcastQuery($db,'UPDATE bc_messages SET pin_uncertain=1 WHERE id=CAST(? AS UNSIGNED)',[(string)$row['id']]);
+        if ($db->warning_count!==0 || !$db->commit()) throw new RuntimeException('message_action_claim_commit',$db->errno);
+        return $prior;
+    } catch (Throwable $error) {
+        try {$db->rollback();} catch (Throwable $ignored) {}
+        throw $error;
+    }
+}
+
+/** Only confirmed actions update local message flags. Definite failure
+ * clears this claim's uncertainty, never older unresolved pin evidence.
+ * Serialize changed eligibility with the existing cleanup parent lock.
+ * A late result after cancellation cannot silently widen queued Deep. */
+function achbotMessageActionRecord(mysqli $db,int $jobId,int $broadcastId,string $rowId,string $action,bool $ok,
+    bool $unknownMarkup=false,?string $replacement=null,bool $pinPrior=false,bool $definiteFailure=false): void {
     if (!$db->begin_transaction()) throw new RuntimeException('message_action_record_begin',$db->errno);
     try {
         $set=$ok?match($action) {
-            'pin'=>'pinned=1,pinned_at=NOW()',
-            'unpin'=>'pinned=0,pinned_at=NULL',
-            'delete'=>'deleted=1,deleted_at=NOW(),pinned=0,pinned_at=NULL',
+            'pin'=>'pinned=1,pinned_at=NOW(),pin_uncertain=0',
+            'unpin'=>'pinned=0,pinned_at=NULL,pin_uncertain=0',
+            'delete'=>'deleted=1,deleted_at=NOW(),pinned=0,pinned_at=NULL,pin_uncertain=0',
             'edit'=>null,
-        }:null;
-        if ($set!==null) achbotBroadcastQuery($db,"UPDATE bc_messages SET $set WHERE id=CAST(? AS UNSIGNED)",[$rowId]);
+        }:($action==='pin' && $definiteFailure && !$pinPrior?'pin_uncertain=0':null);
+        if ($set!==null) {
+            if (!achbotProviderRow($db,'SELECT id FROM send_list WHERE id=? FOR UPDATE','i',[$broadcastId]))
+                throw new RuntimeException('message_action_record_parent');
+            $before=achbotProviderRow($db,'SELECT pinned,pin_uncertain FROM bc_messages WHERE id=CAST(? AS UNSIGNED)
+                AND broadcast_id=? FOR UPDATE','si',[$rowId,$broadcastId]);
+            achbotBroadcastQuery($db,"UPDATE bc_messages SET $set WHERE id=CAST(? AS UNSIGNED) AND broadcast_id=?",[$rowId,$broadcastId]);
+            if ($db->warning_count!==0) throw new RuntimeException('message_action_record_warning');
+            if ($before && ((int)$before['pinned']!==0 || (int)$before['pin_uncertain']!==0) &&
+                ($action!=='pin' || (!$ok && $definiteFailure && !$pinPrior))) {
+                // Unpin/delete ACK or definite pin rejection can make a
+                // retained identity newly eligible. Require a fresh preview
+                // rather than substituting it into a previously queued plan.
+                achbotBroadcastQuery($db,"UPDATE broadcast_history_cleanup SET state='reconfirm',finished_at=UTC_TIMESTAMP(6)
+                    WHERE broadcast_id=? AND mode=2 AND state='queued'",[$broadcastId]);
+                if ($db->warning_count!==0) throw new RuntimeException('message_action_cleanup_reconfirm_warning');
+            }
+        }
         if ($ok && $action==='edit' && $replacement!==null)
             achbotBroadcastQuery($db,'UPDATE bc_messages SET reply_markup=? WHERE id=CAST(? AS UNSIGNED)',[$replacement,$rowId]);
         $counter=$ok?'ok_cnt':'fail_cnt';
         $extra=$unknownMarkup?',unknown_markup_cnt=unknown_markup_cnt+1':'';
         achbotBroadcastQuery($db,"UPDATE bc_jobs SET $counter=$counter+1$extra WHERE id=?",[$jobId]);
-        if (!$db->commit()) throw new RuntimeException('message_action_record_commit',$db->errno);
+        if ($db->warning_count!==0 || !$db->commit()) throw new RuntimeException('message_action_record_commit',$db->errno);
     } catch (Throwable $error) {
         try {$db->rollback();} catch (Throwable $ignored) {}
         throw $error;
@@ -92,7 +137,8 @@ function achbotMessageActions(mysqli $connection): void {
         while ($row=$rows->fetch_assoc()) {
             if (hrtime(true)>=$sliceUntil) break;
             $next=(string)$row['id'];$uid=(int)$row['userid'];$mid=(int)$row['message_id'];
-            if (!achbotJobClaim($connection,$claim)) {
+            $pinPrior=achbotMessageActionClaim($connection,$claim,$broadcastId,$row,$action);
+            if ($pinPrior===null) {
                 if (isCancelled($connection,'bc_jobs',$jobId)) {
                     $claimed=false;
                     achbotJobNotice('message_action',$jobId,'cancelled',
@@ -109,7 +155,7 @@ function achbotMessageActions(mysqli $connection): void {
                 if ($markup===null) {
                     // Historical markup cannot be inferred from a title or
                     // token hash. Do not touch the actual message.
-                    try {achbotMessageActionRecord($connection,$jobId,$next,$action,false,true);}
+                    try {achbotMessageActionRecord($connection,$jobId,$broadcastId,$next,$action,false,true);}
                     catch (Throwable $error) {error_log('achbot_message_action_record_failed job_id='.$jobId.' row_id='.$next.' class='.get_class($error));}
                     continue;
                 }
@@ -146,7 +192,8 @@ function achbotMessageActions(mysqli $connection): void {
                 $saved=$ok && $replacement!==null
                     ?(\AchBot\Telegram\Response\isEditNoop($res)?$replacement:achbotBroadcastAcknowledgedMarkup($res,$replacement))
                     :null;
-                achbotMessageActionRecord($connection,$jobId,$next,$action,$ok,false,$saved);
+                achbotMessageActionRecord($connection,$jobId,$broadcastId,$next,$action,$ok,false,$saved,$pinPrior,
+                    in_array($outcome['result'],['rejected','local_failed'],true));
             } catch (Throwable $error) {
                 // Do not repeat an external action to compensate for a
                 // failed local write. The next recipient needs its own claim.

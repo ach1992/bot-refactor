@@ -30,7 +30,7 @@ function editText($mid,$text,$keys,$format='HTML',$actor=9001) {
 }
 function delMessage(...$args) {throw new RuntimeException('unexpected external delete');}
 function bot(...$args) {throw new RuntimeException('unexpected external effect');}
-$action=$spec['callback']??'jobCreate_pin_'.$id;
+$action=$spec['callback']??'jobCreate_'.($spec['action']??'pin').'_'.$id;
 $frame=(object)['message_id'=>701,'date'=>time(),'chat'=>(object)['id'=>$actor,'type'=>'private'],
     'from'=>(object)['id'=>999999,'is_bot'=>true],
     'reply_markup'=>(object)['inline_keyboard'=>[[(object)['callback_data'=>$spec['keyboard']??$action]]]]];
@@ -61,7 +61,7 @@ try {
         'ad_touch'=>achbotAdTouch($db,$actor,$spec['token'],1000,$spec['event'],$spec['now']),
 
         'status'=>achbotBroadcastCleanupStatus($db,$id),
-        'action'=>achbotBroadcastQueueAction($db,$actor,$primary,$id,'pin',update:$update),
+        'action'=>achbotBroadcastQueueAction($db,$actor,$primary,$id,$spec['action']??'pin',update:$update),
         'route'=>['handled'=>$row===null || achbotBroadcastCleanupHandle($db,$actor,$primary,$row,$update),'events'=>$GLOBALS['events']],
         default=>throw new RuntimeException('fixture_op')
     };
@@ -378,6 +378,34 @@ def main():
         assert call('ad_report',id=46)==original
         cases.append('ad_retention_partial_deep_finite_missing_ack_budget')
 
+        # A version-1 queued request cannot silently change the approved
+        # deletion scope, even when part of its original work committed.
+        job(50,3,['acknowledged']*3)
+        orig=call('report',id=50)
+        p=preview(id=50,mode=2)
+        assert confirm(p,id=50,mode=2)['status']=='queued'
+        assert call('slice',batch=2) is True
+        sql("UPDATE broadcast_history_cleanup SET eligibility_version=1 WHERE broadcast_id=50")
+        snapshot=sql('SELECT * FROM bc_messages WHERE broadcast_id=50 ORDER BY id')
+        before=call('status',id=50)
+        assert before['removed_recipients']==2
+        assert call('slice') is True
+        after=call('status',id=50)
+        assert after['state']=='reconfirm' and after['removed_recipients']==2 and after['removed_messages']==0
+        assert sql('SELECT * FROM bc_messages WHERE broadcast_id=50 ORDER BY id')==snapshot
+        assert call('report',id=50)==orig
+        p=preview(id=50,mode=2)
+        assert confirm(p,id=50,mode=2)['status']=='queued'
+        drain()
+        assert call('report',id=50)==orig
+        job(51,3,['acknowledged']*2)
+        p=preview(id=51)
+        assert confirm(p,id=51)['status']=='queued'
+        sql("UPDATE broadcast_history_cleanup SET eligibility_version=1 WHERE broadcast_id=51")
+        drain()
+        assert call('status',id=51)['state']=='done'
+        assert sql('SELECT COUNT(*) FROM bc_messages WHERE broadcast_id=51')=='2'
+        cases.append('legacy_deep_reconfirmation_preserves_committed_prefix_and_smart_resumes')
 
 
     result=dict(status='PASS',complete=True,cases=len(cases),scenarios=cases,external_requests=0,production_mutations=0)
