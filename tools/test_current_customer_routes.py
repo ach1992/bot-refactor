@@ -353,9 +353,19 @@ def main():
     p.add_argument('--run-disposable',required=True,action='store_true')
     p.add_argument('--report',type=Path)
     p.add_argument('--focused-commerce-report',action='store_true')
+    p.add_argument('--section',choices=('all','checkout','content','catalogue-admin','shared-commerce'),default='all')
     args=p.parse_args();cases=[]
+    if args.focused_commerce_report and args.section!='all':
+        p.error('Use the focused commerce report or an explicit section')
+    def finish():
+        result={'status':'PASS','complete':True,'section':args.section,'cases':len(cases),
+                'scenarios':cases,'external_requests':0,'production_mutations':0}
+        if args.report:args.report.write_text(json.dumps(result))
+        print(json.dumps(result))
     focused_db=owned.NAMES[0]
-    with owned.owned_database(databases=(focused_db,) if args.focused_commerce_report else (DB,focused_db)) as (w,env):
+    databases=((focused_db,) if args.focused_commerce_report or args.section=='shared-commerce'
+               else (DB,focused_db) if args.section=='all' else (DB,))
+    with owned.owned_database(databases=databases) as (w,env):
         def sql(q,db_name=DB):return sql_command(w,env,q,db_name).strip()
         driver=w/'customer-routes.php';write_route_driver(driver)
         event_sequence=iter(range(100001,200001))
@@ -398,13 +408,15 @@ def main():
                     op=='shortcut' and diagnostic['event']=='achbot.delivery.followup_result' and
                     diagnostic.get('operational_ref','').startswith('welcome:') and diagnostic.get('result')=='acknowledged'),(op,diagnostic)
             return json.loads(r.stdout)
-        focused=check_shared_commerce_operations(lambda q:sql(q,focused_db),
-            lambda op,**kw:run(op,db_name=focused_db,**kw))
-        if args.focused_commerce_report:
-            print(json.dumps({'complete':True,'focused':focused,'external_requests':0,'production_effects':0},
-                ensure_ascii=False,separators=(',',':')))
-            return
-        cases.append('shared_commerce_routes_exact_wire_and_global_capacity')
+        if args.focused_commerce_report or args.section in ('all','shared-commerce'):
+            focused=check_shared_commerce_operations(lambda q:sql(q,focused_db),
+                lambda op,**kw:run(op,db_name=focused_db,**kw))
+            if args.focused_commerce_report:
+                print(json.dumps({'complete':True,'focused':focused,'external_requests':0,'production_effects':0},
+                    ensure_ascii=False,separators=(',',':')))
+                return
+            cases.append('shared_commerce_routes_exact_wire_and_global_capacity')
+            if args.section=='shared-commerce': return finish()
         def callbacks(r):
             out=[]
             for e in r['events']:
@@ -421,203 +433,214 @@ def main():
         for uid,admin,agent in [(2001,0,0),(2002,0,1),(2003,1,0),(2004,1,0)]:
             sql(f"INSERT INTO users(userid,name,username,refcode,wallet,date,isAdmin,is_agent,discount_percent,first_start) VALUES ({uid},'Fixture','fixture','0',1000000,'1700000000',{admin},{agent},'{{\"normal\":0}}','sent')")
         sql("INSERT INTO setting(type,value) VALUES ('ADMIN_ROLE_2003','operator'),('ADMIN_ROLE_2004','support')")
-        for id in (2,4,5,6,7,8,999):
-            r=run('public',callback=f'showMainButtonAns{id}')
-            assert not r['events'],r
-        assert run('public',callback='showMainButtonAns3')['events'][0][1]=='Public answer'
-        assert 'showMainButtonAns3' in callbacks(run('menu'))
-        assert not any(f'showMainButtonAns{i}' in callbacks(run('menu')) for i in (2,4,5,6,7,8))
-        cases.append('actual_public_content_namespace_exact_and_no_private_values')
-        for actor in (2001,2003,2004):
-            for id in (1,2,4,5,6,7,8,10):
-                run('delete_main',actor=actor,callback=f'delMainButton{id}')
-                assert sql(f'SELECT COUNT(*) FROM setting WHERE id={id}')=='1'
-            for id in (1,2,3,4,5,6,8,9):
-                run('ticket',actor=actor,callback=f'delTicketCat_{id}')
-                assert sql(f'SELECT COUNT(*) FROM setting WHERE id={id}')=='1'
-        for actor in (2001,2004):
-            run('delete_main',actor=actor,callback='delMainButton9')
-            run('ticket',actor=actor,callback='delTicketCat_10')
-            assert sql('SELECT COUNT(*) FROM setting WHERE id IN (9,10)')=='2'
-        run('delete_main',actor=2003,callback='delMainButton9')
-        run('ticket',actor=2003,callback='delTicketCat_10')
-        assert sql('SELECT COUNT(*) FROM setting WHERE id IN (9,10)')=='0'
-        cases.append('actual_content_deletion_scope_and_staff_capability')
-        # An actual invalid manually edited scope must remain repairable in
-        # the ordinary admin list, with working creation and same-value save.
-        for kind,table,menu,add,prefix in [
-            ('Volume','increase_plan','volumePlanSettings','addNewVolumePlan','changeVolumePlanPrice'),
-            ('Day','increase_day','dayPlanSettings','addNewDayPlan','changeDayPlanPrice')]:
-            sql(f"INSERT INTO {table}(id,volume,price,server_id,group_ids) VALUES(51,5,30000,NULL,NULL),(52,50,250000,18,'bad-json')")
-            r=run('addon_admin',actor=9001,callback=menu,update_id=201)
-            c=callbacks(r)
-            assert add in c and any(k.startswith(prefix+'51_') for k in c),r
-            repair=next(k for k in c if k.startswith('addonEditScope'+kind+'52_'))
-            r=run('addon_admin',actor=9001,callback=repair,update_id=202)
-            assert r['user']['step']=='addon:scope',r
-            select=next(k for k in callbacks(r) if k.startswith('addonScopeGlobal_'))
-            r=run('addon_admin',actor=9001,callback=select,update_id=203)
-            assert r['user']['step']=='none' and sql(f"SELECT CONCAT(server_id IS NULL,':',group_ids IS NULL,':',scope_hash=SHA2('G',256)) FROM {table} WHERE id=52")=='1:1:1',r
-            sql(f"UPDATE {table} SET volume=51,price=260000 WHERE id=52")
-            r=run('addon_admin',actor=9001,callback=menu,update_id=204)
-            price=next(k for k in callbacks(r) if k.startswith(prefix+'52_'))
-            r=run('addon_admin',actor=9001,callback=price,update_id=205)
-            assert r['user']['step']==price,r
-            r=run('addon_admin',actor=9001,text='260000',update_id=206)
-            assert r['user']['step']=='none' and sql(f'SELECT price FROM {table} WHERE id=52')=='260000',r
-            r=run('addon_admin',actor=9001,callback=add,update_id=207)
-            r=run('addon_admin',actor=9001,callback=next(k for k in callbacks(r) if k.startswith('addonScopeGlobal_')),update_id=208)
-            r=run('addon_admin',actor=9001,text='20-90000',update_id=209)
-            assert r['user']['step']=='none' and sql(f"SELECT COUNT(*) FROM {table} WHERE volume=20 AND price=90000")=='1',r
-            sql(f"INSERT INTO {table}(id,volume,price,server_id,group_ids) VALUES(81,30,700000,3,NULL),(82,20,480000,3,NULL),(83,20,90000,11,NULL)")
-            unit_prefix='change'+kind+'Plan'+kind
-            r=run('addon_admin',actor=9001,callback=menu,update_id=210)
-            unit=next(k for k in callbacks(r) if k.startswith(unit_prefix+'81_'))
-            r=run('addon_admin',actor=9001,callback=unit,update_id=211)
-            assert r['user']['step']==unit,r
-            r=run('addon_admin',actor=9001,text='20',update_id=212,expected_addon_conflict=True)
-            assert r['user']['step']==unit and sql(f"SELECT volume FROM {table} WHERE id=81")=='30',r
-            duplicate_notice=subprocess.check_output(['php','-r','require "messages/loader.php"; echo achbotMessage("addon_scopes.duplicate_scope");'],cwd=ROOT,text=True)
-            assert r['events'][0][0]=='send' and r['events'][0][1]==duplicate_notice,r
-            assert json.loads(r['events'][0][2]).get('keyboard'),r
-            r=run('addon_admin',actor=9001,text='30',update_id=213)
-            assert r['user']['step']=='none' and sql(f"SELECT volume FROM {table} WHERE id=81")=='30',r
-            r=run('addon_admin',actor=9001,callback=menu,update_id=214)
-            unit=next(k for k in callbacks(r) if k.startswith(unit_prefix+'83_'))
-            run('addon_admin',actor=9001,callback=unit,update_id=215)
-            r=run('addon_admin',actor=9001,text='30',update_id=216)
-            assert r['user']['step']=='none' and sql(f"SELECT volume FROM {table} WHERE id=83")=='30',r
-            sql(f'DELETE FROM {table}')
-        cases.append('actual_addon_admin_repair_direct_edit_noop_and_create')
-        cases.append('actual_addon_admin_day_volume_edit_exact_scope_conflict_and_distinct_scope')
-        # Two administrators may open category creation independently. Neither
-        # draft creates or deletes shared catalogue rows; typed submission
-        # consumes only its own locked step, exactly once.
-        sql("UPDATE setting SET value='manager' WHERE type='ADMIN_ROLE_2003'")
-        sql("INSERT INTO server_categories(id,title,parent,active) VALUES (100,'Preserved inactive',0,0)")
-        for actor in (9001,2003):
-            r=run('plan_category',actor=actor,callback='addNewCategory')
-            assert r['user']['step']=='addNewCategory',r
-        assert sql("SELECT COUNT(*) FROM server_categories")=='1'
-        for invalid in ('','x'*51):
-            r=run('plan_category',actor=9001,text=invalid)
-            assert r['user']['step']=='addNewCategory' and r['events'][0][0]=='send',r
+        if args.section in ('all', 'content'):
+            for id in (2,4,5,6,7,8,999):
+                r=run('public',callback=f'showMainButtonAns{id}')
+                assert not r['events'],r
+            assert run('public',callback='showMainButtonAns3')['events'][0][1]=='Public answer'
+            assert 'showMainButtonAns3' in callbacks(run('menu'))
+            assert not any(f'showMainButtonAns{i}' in callbacks(run('menu')) for i in (2,4,5,6,7,8))
+            cases.append('actual_public_content_namespace_exact_and_no_private_values')
+            for actor in (2001,2003,2004):
+                for id in (1,2,4,5,6,7,8,10):
+                    run('delete_main',actor=actor,callback=f'delMainButton{id}')
+                    assert sql(f'SELECT COUNT(*) FROM setting WHERE id={id}')=='1'
+                for id in (1,2,3,4,5,6,8,9):
+                    run('ticket',actor=actor,callback=f'delTicketCat_{id}')
+                    assert sql(f'SELECT COUNT(*) FROM setting WHERE id={id}')=='1'
+            for actor in (2001,2004):
+                run('delete_main',actor=actor,callback='delMainButton9')
+                run('ticket',actor=actor,callback='delTicketCat_10')
+                assert sql('SELECT COUNT(*) FROM setting WHERE id IN (9,10)')=='2'
+            run('delete_main',actor=2003,callback='delMainButton9')
+            run('ticket',actor=2003,callback='delTicketCat_10')
+            assert sql('SELECT COUNT(*) FROM setting WHERE id IN (9,10)')=='0'
+            cases.append('actual_content_deletion_scope_and_staff_capability')
+        if args.section in ('all', 'catalogue-admin'):
+            # An actual invalid manually edited scope must remain repairable in
+            # the ordinary admin list, with working creation and same-value save.
+            for kind,table,menu,add,prefix in [
+                ('Volume','increase_plan','volumePlanSettings','addNewVolumePlan','changeVolumePlanPrice'),
+                ('Day','increase_day','dayPlanSettings','addNewDayPlan','changeDayPlanPrice')]:
+                sql(f"INSERT INTO {table}(id,volume,price,server_id,group_ids) VALUES(51,5,30000,NULL,NULL),(52,50,250000,18,'bad-json')")
+                r=run('addon_admin',actor=9001,callback=menu,update_id=201)
+                c=callbacks(r)
+                assert add in c and any(k.startswith(prefix+'51_') for k in c),r
+                repair=next(k for k in c if k.startswith('addonEditScope'+kind+'52_'))
+                r=run('addon_admin',actor=9001,callback=repair,update_id=202)
+                assert r['user']['step']=='addon:scope',r
+                select=next(k for k in callbacks(r) if k.startswith('addonScopeGlobal_'))
+                r=run('addon_admin',actor=9001,callback=select,update_id=203)
+                assert r['user']['step']=='none' and sql(f"SELECT CONCAT(server_id IS NULL,':',group_ids IS NULL,':',scope_hash=SHA2('G',256)) FROM {table} WHERE id=52")=='1:1:1',r
+                sql(f"UPDATE {table} SET volume=51,price=260000 WHERE id=52")
+                r=run('addon_admin',actor=9001,callback=menu,update_id=204)
+                price=next(k for k in callbacks(r) if k.startswith(prefix+'52_'))
+                r=run('addon_admin',actor=9001,callback=price,update_id=205)
+                assert r['user']['step']==price,r
+                r=run('addon_admin',actor=9001,text='260000',update_id=206)
+                assert r['user']['step']=='none' and sql(f'SELECT price FROM {table} WHERE id=52')=='260000',r
+                r=run('addon_admin',actor=9001,callback=add,update_id=207)
+                r=run('addon_admin',actor=9001,callback=next(k for k in callbacks(r) if k.startswith('addonScopeGlobal_')),update_id=208)
+                r=run('addon_admin',actor=9001,text='20-90000',update_id=209)
+                assert r['user']['step']=='none' and sql(f"SELECT COUNT(*) FROM {table} WHERE volume=20 AND price=90000")=='1',r
+                sql(f"INSERT INTO {table}(id,volume,price,server_id,group_ids) VALUES(81,30,700000,3,NULL),(82,20,480000,3,NULL),(83,20,90000,11,NULL)")
+                unit_prefix='change'+kind+'Plan'+kind
+                r=run('addon_admin',actor=9001,callback=menu,update_id=210)
+                unit=next(k for k in callbacks(r) if k.startswith(unit_prefix+'81_'))
+                r=run('addon_admin',actor=9001,callback=unit,update_id=211)
+                assert r['user']['step']==unit,r
+                r=run('addon_admin',actor=9001,text='20',update_id=212,expected_addon_conflict=True)
+                assert r['user']['step']==unit and sql(f"SELECT volume FROM {table} WHERE id=81")=='30',r
+                duplicate_notice=subprocess.check_output(['php','-r','require "messages/loader.php"; echo achbotMessage("addon_scopes.duplicate_scope");'],cwd=ROOT,text=True)
+                assert r['events'][0][0]=='send' and r['events'][0][1]==duplicate_notice,r
+                assert json.loads(r['events'][0][2]).get('keyboard'),r
+                r=run('addon_admin',actor=9001,text='30',update_id=213)
+                assert r['user']['step']=='none' and sql(f"SELECT volume FROM {table} WHERE id=81")=='30',r
+                r=run('addon_admin',actor=9001,callback=menu,update_id=214)
+                unit=next(k for k in callbacks(r) if k.startswith(unit_prefix+'83_'))
+                run('addon_admin',actor=9001,callback=unit,update_id=215)
+                r=run('addon_admin',actor=9001,text='30',update_id=216)
+                assert r['user']['step']=='none' and sql(f"SELECT volume FROM {table} WHERE id=83")=='30',r
+                sql(f'DELETE FROM {table}')
+            cases.append('actual_addon_admin_repair_direct_edit_noop_and_create')
+            cases.append('actual_addon_admin_day_volume_edit_exact_scope_conflict_and_distinct_scope')
+            # Two administrators may open category creation independently. Neither
+            # draft creates or deletes shared catalogue rows; typed submission
+            # consumes only its own locked step, exactly once.
+            sql("UPDATE setting SET value='manager' WHERE type='ADMIN_ROLE_2003'")
+            sql("INSERT INTO server_categories(id,title,parent,active) VALUES (100,'Preserved inactive',0,0)")
+            for actor in (9001,2003):
+                r=run('plan_category',actor=actor,callback='addNewCategory')
+                assert r['user']['step']=='addNewCategory',r
             assert sql("SELECT COUNT(*) FROM server_categories")=='1'
-        run('plan_category',actor=9001,callback='wizwizch',text='not typed')
-        assert sql("SELECT COUNT(*) FROM server_categories")=='1'
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            futures=[pool.submit(run,'plan_category',actor=actor,text=title) for actor,title in ((9001,'First category'),(2003,'Second category'))]
-            for f in futures:
-                r=f.result();assert r['user']['step']=='none',r
-        assert sql("SELECT COUNT(*) FROM server_categories WHERE active=1 AND title IN ('First category','Second category')")=='2'
-        assert sql("SELECT COUNT(*) FROM server_categories WHERE id=100 AND active=0")=='1'
-        run('plan_category',actor=9001,text='First category')
-        assert sql("SELECT COUNT(*) FROM server_categories WHERE title='First category'")=='1'
-        run('plan_category',actor=2003,callback='addNewCategory')
-        sql("UPDATE setting SET value='operator' WHERE type='ADMIN_ROLE_2003'")
-        run('plan_category',actor=2003,text='Revoked category')
-        assert sql("SELECT COUNT(*) FROM server_categories WHERE title='Revoked category'")=='0'
-        sql("UPDATE users SET step='none' WHERE userid=2003")
-        cid=int(sql("SELECT id FROM server_categories WHERE title='First category'"))
-        run('plan_category',actor=9001,callback=f'wizwizcategoryedit{cid}_0x')
-        assert sql("SELECT step FROM users WHERE userid=9001")=='none'
-        run('plan_category',actor=9001,callback=f'wizwizcategoryedit{cid}_0')
-        run('plan_category',actor=9001,text='Invalid group',chat_type='group')
-        assert sql(f"SELECT title FROM server_categories WHERE id={cid}")=='First category'
-        run('plan_category',actor=9001,text='Renamed category')
-        assert sql(f"SELECT title FROM server_categories WHERE id={cid}")=='Renamed category'
-        assert sql("SELECT step FROM users WHERE userid=9001")=='none'
-        sql("DELETE FROM server_categories WHERE id>=100")
-        cases.append('actual_category_actor_owned_drafts_concurrent_submit_and_revocation')
-        # Real discount editor: private typed input, atomic commit, terminal keyboard.
-        sql("INSERT INTO discounts(id,hash_id,type,amount,expire_date,expire_count,can_use,is_active) VALUES (990,'audit_discount','percent',10,0,20,1,1)")
-        r=run('discount_admin',actor=9001,callback='editD_990_amount')
-        assert r['user']['step']=='editDiscountAmount990',r
-        r=run('discount_admin',actor=9001,callback='wizwizch',text='25')
-        assert sql('SELECT amount FROM discounts WHERE id=990')=='10',r
-        r=run('discount_admin',actor=9001,text='25',chat_type='group')
-        assert sql('SELECT amount FROM discounts WHERE id=990')=='10',r
-        r=run('discount_admin',actor=9001,text='invalid')
-        assert r['user']['step']=='editDiscountAmount990',r
-        r=run('discount_admin',actor=9001,text='25%')
-        assert r['user']['step']=='none' and sql('SELECT amount FROM discounts WHERE id=990')=='25',r
-        assert any(e[0]=='send' and e[2] and json.loads(e[2]).get('remove_keyboard') for e in r['events']),r
-        assert 'promoEdit_coupon_990' in callbacks(r) and 'editD_990_amount' not in callbacks(r),r
-        run('discount_admin',actor=9001,text='25%')
-        assert sql('SELECT amount FROM discounts WHERE id=990')=='25'
-        # An invalid historical object must not be interpreted as a list,
-        # erased, or cause the real admin detail view to crash.
-        malformed=json.dumps({'0':2001},separators=(',',':'))
-        sql("UPDATE discounts SET used_by='"+malformed+"' WHERE id=990")
-        r=run('discount_admin',actor=9001,callback='editDiscount990')
-        assert 'promoEdit_coupon_990' in callbacks(r) and 'editD_990_amount' not in callbacks(r),r
-        assert sql("SELECT used_by FROM discounts WHERE id=990")==malformed
-        cases.append('discount_malformed_historical_admin_view_preserves_evidence')
-        # Concurrent creation with the same code across two authorized editors.
-        draft='addDiscountMaxDiscount'+json.dumps(dict(hash_id='audit_concurrent',type='percent',amount=10,date=0,count=20,can_use=1,audience_type='all',target_type='all',min_price=0),separators=(',',':'))
-        sql("UPDATE users SET step='"+draft+"',temp='{"+chr(34)+"update"+chr(34)+":1,"+chr(34)+"opened_at"+chr(34)+":1700000000}' WHERE userid IN (9001,2003)")
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            runs=[pool.submit(run,'discount_admin',actor=actor,text='0') for actor in (9001,2003)]
-            rr=[f.result() for f in runs]
-        assert sql("SELECT COUNT(*) FROM discounts WHERE hash_id='audit_concurrent'")=='1',rr
-        assert sum(x['user']['step']=='none' for x in rr)==1,rr
-        sql("DELETE FROM discounts WHERE id=990 OR hash_id='audit_concurrent'; UPDATE users SET step='none',temp=NULL WHERE userid IN (9001,2003)")
-        cases.append('discount_admin_current_editor_atomic_commit_and_single_code')
-        # Classified transient Home is an edit, retained Home is a new menu.
-        r=run('shortcut',actor=2001,callback='navHome')
-        assert any(e[0]=='edit' for e in r['events']) and not any(e[0]=='send' for e in r['events']),r
-        r=run('shortcut',actor=2001,callback='mainMenu')
-        assert any(e[0]=='send' for e in r['events']) and not any(e[0]=='edit' for e in r['events']),r
-        r=run('shortcut',actor=2001,callback='navHome',unproven_button=True)
-        assert any(e[0]=='send' for e in r['events']) and not any(e[0]=='edit' for e in r['events']),r
-        cases.append('disposable_home_reuses_screen_retained_home_preserves_record')
-        r=run('exemption',actor=9001,callback='addExemptUser',update_id=500,message_id=50)
-        assert r['user']['step'].startswith('achbotExempt:500:50:'),r
-        assert any(e[0]=='send' and e[2] and json.loads(e[2]).get('keyboard') for e in r['events']),r
-        cancel=subprocess.check_output(['php','-r','require "messages/loader.php";echo achbotMessage("legacy_buttons.cancel");'],cwd=ROOT,text=True)
-        before=sql("SELECT value FROM setting WHERE type='EXEMPTED_USERS'")
-        old=run('exemption',actor=9001,text=cancel,update_id=499,message_id=49)
-        assert old['user']['step']==r['user']['step'] and not old['events'],old
-        done=run('exemption',actor=9001,text=cancel,update_id=501,message_id=51)
-        assert done['user']['step']=='none' and len(done['events'])==2,done
-        assert sql("SELECT value FROM setting WHERE type='EXEMPTED_USERS'")==before
-        assert any(e[0]=='send' and e[2] and json.loads(e[2]).get('remove_keyboard') for e in done['events']),done
-        cases.append('exemption_cancel_consumes_current_nonce_without_policy_change')
+            for invalid in ('','x'*51):
+                r=run('plan_category',actor=9001,text=invalid)
+                assert r['user']['step']=='addNewCategory' and r['events'][0][0]=='send',r
+                assert sql("SELECT COUNT(*) FROM server_categories")=='1'
+            run('plan_category',actor=9001,callback='wizwizch',text='not typed')
+            assert sql("SELECT COUNT(*) FROM server_categories")=='1'
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                futures=[pool.submit(run,'plan_category',actor=actor,text=title) for actor,title in ((9001,'First category'),(2003,'Second category'))]
+                for f in futures:
+                    r=f.result();assert r['user']['step']=='none',r
+            assert sql("SELECT COUNT(*) FROM server_categories WHERE active=1 AND title IN ('First category','Second category')")=='2'
+            assert sql("SELECT COUNT(*) FROM server_categories WHERE id=100 AND active=0")=='1'
+            run('plan_category',actor=9001,text='First category')
+            assert sql("SELECT COUNT(*) FROM server_categories WHERE title='First category'")=='1'
+            run('plan_category',actor=2003,callback='addNewCategory')
+            sql("UPDATE setting SET value='operator' WHERE type='ADMIN_ROLE_2003'")
+            run('plan_category',actor=2003,text='Revoked category')
+            assert sql("SELECT COUNT(*) FROM server_categories WHERE title='Revoked category'")=='0'
+            sql("UPDATE users SET step='none' WHERE userid=2003")
+            cid=int(sql("SELECT id FROM server_categories WHERE title='First category'"))
+            run('plan_category',actor=9001,callback=f'wizwizcategoryedit{cid}_0x')
+            assert sql("SELECT step FROM users WHERE userid=9001")=='none'
+            run('plan_category',actor=9001,callback=f'wizwizcategoryedit{cid}_0')
+            run('plan_category',actor=9001,text='Invalid group',chat_type='group')
+            assert sql(f"SELECT title FROM server_categories WHERE id={cid}")=='First category'
+            run('plan_category',actor=9001,text='Renamed category')
+            assert sql(f"SELECT title FROM server_categories WHERE id={cid}")=='Renamed category'
+            assert sql("SELECT step FROM users WHERE userid=9001")=='none'
+            sql("DELETE FROM server_categories WHERE id>=100")
+            cases.append('actual_category_actor_owned_drafts_concurrent_submit_and_revocation')
+        if args.section in ('all', 'checkout'):
+            # Real discount editor: private typed input, atomic commit, terminal keyboard.
+            sql("INSERT INTO discounts(id,hash_id,type,amount,expire_date,expire_count,can_use,is_active) VALUES (990,'audit_discount','percent',10,0,20,1,1)")
+            r=run('discount_admin',actor=9001,callback='editD_990_amount')
+            assert r['user']['step']=='editDiscountAmount990',r
+            r=run('discount_admin',actor=9001,callback='wizwizch',text='25')
+            assert sql('SELECT amount FROM discounts WHERE id=990')=='10',r
+            r=run('discount_admin',actor=9001,text='25',chat_type='group')
+            assert sql('SELECT amount FROM discounts WHERE id=990')=='10',r
+            r=run('discount_admin',actor=9001,text='invalid')
+            assert r['user']['step']=='editDiscountAmount990',r
+            r=run('discount_admin',actor=9001,text='25%')
+            assert r['user']['step']=='none' and sql('SELECT amount FROM discounts WHERE id=990')=='25',r
+            assert any(e[0]=='send' and e[2] and json.loads(e[2]).get('remove_keyboard') for e in r['events']),r
+            assert 'promoEdit_coupon_990' in callbacks(r) and 'editD_990_amount' not in callbacks(r),r
+            run('discount_admin',actor=9001,text='25%')
+            assert sql('SELECT amount FROM discounts WHERE id=990')=='25'
+            # An invalid historical object must not be interpreted as a list,
+            # erased, or cause the real admin detail view to crash.
+            malformed=json.dumps({'0':2001},separators=(',',':'))
+            sql("UPDATE discounts SET used_by='"+malformed+"' WHERE id=990")
+            r=run('discount_admin',actor=9001,callback='editDiscount990')
+            assert 'promoEdit_coupon_990' in callbacks(r) and 'editD_990_amount' not in callbacks(r),r
+            assert sql("SELECT used_by FROM discounts WHERE id=990")==malformed
+            cases.append('discount_malformed_historical_admin_view_preserves_evidence')
+            # Concurrent creation with the same code across two authorized editors.
+            draft='addDiscountMaxDiscount'+json.dumps(dict(hash_id='audit_concurrent',type='percent',amount=10,date=0,count=20,can_use=1,audience_type='all',target_type='all',min_price=0),separators=(',',':'))
+            sql("UPDATE users SET step='"+draft+"',temp='{"+chr(34)+"update"+chr(34)+":1,"+chr(34)+"opened_at"+chr(34)+":1700000000}' WHERE userid IN (9001,2003)")
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                runs=[pool.submit(run,'discount_admin',actor=actor,text='0') for actor in (9001,2003)]
+                rr=[f.result() for f in runs]
+            assert sql("SELECT COUNT(*) FROM discounts WHERE hash_id='audit_concurrent'")=='1',rr
+            assert sum(x['user']['step']=='none' for x in rr)==1,rr
+            sql("DELETE FROM discounts WHERE id=990 OR hash_id='audit_concurrent'; UPDATE users SET step='none',temp=NULL WHERE userid IN (9001,2003)")
+            cases.append('discount_admin_current_editor_atomic_commit_and_single_code')
+        if args.section in ('all', 'content'):
+            # Classified transient Home is an edit, retained Home is a new menu.
+            r=run('shortcut',actor=2001,callback='navHome')
+            assert any(e[0]=='edit' for e in r['events']) and not any(e[0]=='send' for e in r['events']),r
+            r=run('shortcut',actor=2001,callback='mainMenu')
+            assert any(e[0]=='send' for e in r['events']) and not any(e[0]=='edit' for e in r['events']),r
+            r=run('shortcut',actor=2001,callback='navHome',unproven_button=True)
+            assert any(e[0]=='send' for e in r['events']) and not any(e[0]=='edit' for e in r['events']),r
+            cases.append('disposable_home_reuses_screen_retained_home_preserves_record')
+            r=run('exemption',actor=9001,callback='addExemptUser',update_id=500,message_id=50)
+            assert r['user']['step'].startswith('achbotExempt:500:50:'),r
+            assert any(e[0]=='send' and e[2] and json.loads(e[2]).get('keyboard') for e in r['events']),r
+            cancel=subprocess.check_output(['php','-r','require "messages/loader.php";echo achbotMessage("legacy_buttons.cancel");'],cwd=ROOT,text=True)
+            before=sql("SELECT value FROM setting WHERE type='EXEMPTED_USERS'")
+            old=run('exemption',actor=9001,text=cancel,update_id=499,message_id=49)
+            assert old['user']['step']==r['user']['step'] and not old['events'],old
+            done=run('exemption',actor=9001,text=cancel,update_id=501,message_id=51)
+            assert done['user']['step']=='none' and len(done['events'])==2,done
+            assert sql("SELECT value FROM setting WHERE type='EXEMPTED_USERS'")==before
+            assert any(e[0]=='send' and e[2] and json.loads(e[2]).get('remove_keyboard') for e in done['events']),done
+            cases.append('exemption_cancel_consumes_current_nonce_without_policy_change')
+        if args.section=='content': return finish()
         # Real supported Native catalogue and intentionally non-saleable controls.
         sql("INSERT INTO server_categories(id,title,parent,active) VALUES (1,'Category',0,1),(2,'Inactive category',0,0)")
         for sid,active,server_state,capacity in [(2,1,1,100),(3,0,1,10),(4,1,2,10),(5,1,1,0),(6,1,1,10)]:
             sql(f"INSERT INTO server_info(id,title,ucount,remark,flag,active,state) VALUES ({sid},'Server {sid}','{capacity}','fixture','',{active},{server_state}); INSERT INTO server_config(id,panel_url,type,username,password,provider_connection_id,provider_instance_key,provider_version,provider_enabled) VALUES ({sid},'https://fixture.invalid','pasarguard','fixture','fixture',{sid},REPEAT('a',32),'5.5.1',1)")
         for pid,sid,cat,active,groups in [(7,2,1,1,'[1]'),(8,2,1,0,'[1]'),(9,3,1,1,'[1]'),(10,4,1,1,'[1]'),(11,5,1,1,'[1]'),(12,6,1,1,'[]'),(13,6,2,1,'[1]')]:
             sql(f"INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids) VALUES ({pid},{cat},{sid},'Plan {pid}',2592000,2147483648,100,'description',{active},'fixture','{groups}')")
-        r=run('capacity',callback='availableServers2')
-        body=json.dumps(r,ensure_ascii=False)
-        assert 'Plan 7' in body and all(f'Plan {i}' not in body for i in range(8,14)),r
-        assert [c for c in callbacks(run('entry',callback='buySubscription')) if c.startswith('selectServer')]==['selectServer2_none']
-        assert [c for c in callbacks(run('catalogue',callback='selectCategory1_2_none')) if c.startswith(('selectPlan','catalogueDetail'))]==['catalogueDetail7_1_none_standard_0']
-        assert 'availableServers' not in callbacks(run('menu'))
-        cases.append('actual_capacity_entry_catalogue_share_current_native_saleability')
-        # Use precisely the same prompt in single purchase and staff bulk routes.
-        for staff,customer,expected in [
-            ('createAccServer2','selectServer2_none','createAccCategory1_2'),
-            ('createAccCategory1_2','selectCategory1_2_none','createAccPlan7')]:
-            staff_result=run('entry',actor=9001,callback=staff)
-            customer_result=run('catalogue',callback=customer)
-            assert expected in callbacks(staff_result),staff_result
-            assert [e[1] for e in staff_result['events'] if e[0]=='edit']==[e[1] for e in customer_result['events'] if e[0]=='edit'],(staff_result,customer_result)
-        cases.append('staff_bulk_and_customer_single_catalogue_prompts_identical')
-        # All references, even inactive plans, prevent category deletion.
-        sql("INSERT INTO server_categories(id,title,parent,active) VALUES (90,'Referenced',0,1),(91,'Empty',0,1)")
-        sql("UPDATE server_plans SET catid=90 WHERE id=8")
-        r=run('plan_category',actor=9001,callback='wizwizcategorydelete90_0')
-        assert r['events'][0][0]=='send' and catalog_message('admin_settings.management.category_referenced').strip() in r['events'][0][1],r
-        assert sql("SELECT COUNT(*) FROM server_categories WHERE id=90")=='1'
-        run('plan_category',actor=9001,callback='wizwizcategorydelete91_0')
-        assert sql("SELECT COUNT(*) FROM server_categories WHERE id=91")=='0'
-        sql("UPDATE server_plans SET catid=1 WHERE id=8")
-        run('plan_category',actor=9001,callback='wizwizcategorydelete90_0')
-        assert sql("SELECT COUNT(*) FROM server_categories WHERE id=90")=='0'
-        cases.append('actual_category_delete_preserves_inactive_plan_references')
+        if args.section in ('all', 'checkout'):
+            r=run('capacity',callback='availableServers2')
+            body=json.dumps(r,ensure_ascii=False)
+            assert 'Plan 7' in body and all(f'Plan {i}' not in body for i in range(8,14)),r
+            assert [c for c in callbacks(run('entry',callback='buySubscription')) if c.startswith('selectServer')]==['selectServer2_none']
+            assert [c for c in callbacks(run('catalogue',callback='selectCategory1_2_none')) if c.startswith(('selectPlan','catalogueDetail'))]==['catalogueDetail7_1_none_standard_0']
+            assert 'availableServers' not in callbacks(run('menu'))
+            cases.append('actual_capacity_entry_catalogue_share_current_native_saleability')
+            # Use precisely the same prompt in single purchase and staff bulk routes.
+            for staff,customer,expected in [
+                ('createAccServer2','selectServer2_none','createAccCategory1_2'),
+                ('createAccCategory1_2','selectCategory1_2_none','createAccPlan7')]:
+                staff_result=run('entry',actor=9001,callback=staff)
+                customer_result=run('catalogue',callback=customer)
+                assert expected in callbacks(staff_result),staff_result
+                assert [e[1] for e in staff_result['events'] if e[0]=='edit']==[e[1] for e in customer_result['events'] if e[0]=='edit'],(staff_result,customer_result)
+            cases.append('staff_bulk_and_customer_single_catalogue_prompts_identical')
+        if args.section in ('all', 'catalogue-admin'):
+            # All references, even inactive plans, prevent category deletion.
+            sql("INSERT INTO server_categories(id,title,parent,active) VALUES (90,'Referenced',0,1),(91,'Empty',0,1)")
+            sql("UPDATE server_plans SET catid=90 WHERE id=8")
+            r=run('plan_category',actor=9001,callback='wizwizcategorydelete90_0')
+            assert r['events'][0][0]=='send' and catalog_message('admin_settings.management.category_referenced').strip() in r['events'][0][1],r
+            assert sql("SELECT COUNT(*) FROM server_categories WHERE id=90")=='1'
+            run('plan_category',actor=9001,callback='wizwizcategorydelete91_0')
+            assert sql("SELECT COUNT(*) FROM server_categories WHERE id=91")=='0'
+            sql("UPDATE server_plans SET catid=1 WHERE id=8")
+            run('plan_category',actor=9001,callback='wizwizcategorydelete90_0')
+            assert sql("SELECT COUNT(*) FROM server_categories WHERE id=90")=='0'
+            cases.append('actual_category_delete_preserves_inactive_plan_references')
 
+        if args.section=='catalogue-admin':
+            cases.extend(check_plan_metadata_editors(sql,run))
+            cases.extend(check_custom_rate_settings(sql,run))
+            return finish()
         # The original card is created by the actual SelectPlan/custom routes;
         # the emitted discount button is then consumed by the real route.
         def latest(uid):
@@ -1483,8 +1506,9 @@ def main():
         assert removed(r) and r['user']['step']=='none',r
         canceled=subprocess.check_output(['php','-r',"require 'messages/loader.php';echo achbotMessage('legacy_messages.operation_canceled');"],cwd=ROOT,text=True)
         assert not any(canceled in str(e[1]) for e in r['events'] if e[0]=='send'),r
-        cases.extend(check_plan_metadata_editors(sql,run))
-        cases.extend(check_custom_rate_settings(sql,run))
+        if args.section=='all':
+            cases.extend(check_plan_metadata_editors(sql,run))
+            cases.extend(check_custom_rate_settings(sql,run))
         cases.append('terminal_reply_keyboard_removed_and_idle_cancel_not_false_success')
         cases.append('actual_shortcuts_and_callback_share_purchase_methods_and_entry_gates')
         # Trial-only category and server, with an explicit custom purpose.
@@ -2363,7 +2387,5 @@ def main():
         assert sql(f"SELECT * FROM service_effects WHERE id={effect}")==original_effect
         cases.append('recorded_paid_create_actual_detail_unlimited_renewal_and_single_wallet_funding')
 
-    result={'status':'PASS','complete':True,'cases':len(cases),'scenarios':cases,'external_requests':0,'production_mutations':0}
-    if args.report:args.report.write_text(json.dumps(result))
-    print(json.dumps(result))
+    finish()
 if __name__=='__main__':main()

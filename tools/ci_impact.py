@@ -57,6 +57,13 @@ SERVICE_ROUTE_SECTIONS = {
 }
 
 
+CUSTOMER_VARIANTS = {
+    "current_customer_routes": "checkout",
+    "customer_route_content": "content",
+    "customer_route_catalogue_admin": "catalogue-admin",
+    "customer_route_shared_commerce": "shared-commerce",
+}
+
 DELETE_FAMILY = "delete_reconfirmation"
 DELETE_VARIANTS = {
     "delete_reconfirmation_callback": "callback",
@@ -129,19 +136,19 @@ LEAF_OWNERS = {
         "current_referral_settings", "current_database_isolation", "current_payment_readiness",
     },
     "src/Plans/Administration.php": {
-        "current_customer_routes", "current_referral_settings", "management_menu_context",
+        "customer_route_catalogue_admin", "current_referral_settings", "management_menu_context",
         "telegram_html_plan_prompts",
     },
     "src/Plans/Wizard.php": {
-        "service_execution_commerce", "management_menu_context", "current_customer_routes",
-        "current_referral_settings", "telegram_html_plan_prompts",
+        "service_execution_commerce", "management_menu_context", "customer_route_catalogue_admin",
+        "wallet_first_fresh_schema", "current_referral_settings", "telegram_html_plan_prompts",
     },
     "src/Plans/AddonAdmin.php": {
-        "current_customer_routes", "service_execution_commerce", "management_menu_context",
-        "telegram_html_composed_notices", "wallet_first_fresh_schema",
+        "customer_route_catalogue_admin", "customer_route_shared_commerce", "service_execution_commerce",
+        "management_menu_context", "telegram_html_composed_notices", "wallet_first_fresh_schema",
     },
     "src/Plans/Categories.php": {
-        "current_customer_routes", "current_support", "management_menu_context",
+        "customer_route_catalogue_admin", "current_support", "management_menu_context",
     },
     "src/Purchase/TrialCatalogue.php": {
         "current_customer_routes", "nonpaid_trial_bulk", "subscription_status_copy",
@@ -153,6 +160,7 @@ LEAF_OWNERS = {
         "service_execution_core_strict", "service_execution_core_off",
         "service_execution_commerce", "service_execution_matrix_buy_variants",
         "service_execution_bulk_report", "service_execution_reports",
+        "service_execution_referral", "service_execution_resolution", "service_execution_payment_actions",
         "nonpaid_trial_bulk", "current_customer_routes", "current_promotion_commerce",
     },
     "src/Broadcast/ButtonRoutes.php": {
@@ -177,17 +185,19 @@ LEAF_OWNERS = {
     "src/Subscription/LinkActions.php": {
         "current_subscription_actions", "current_customer_routes", "subscription_status_copy",
     },
-    "src/Subscription/ServerDisplaySettings.php": {
-        "current_database_isolation", "management_menu_context", "simple_server_display",
-        "current_subscription_actions", "current_customer_routes", "subscription_status_copy",
-        "telegram_html_composed_notices",
-    },
+
 }
 
 # Each row is a semantic owner or a cross-cutting dependency boundary,
 # not a list of changed-file exclusions. Overlap is intentional.
 # Names refer to the existing runner roster, checked on every plan.
 GROUPS = (
+    ("src/Admin/InstanceContent.php src/Presentation/* src/Telegram/Presentation.php src/Telegram/UserEvents.php src/Admin/ManagementFlow.php src/Admin/Roles.php src/Admin/Bans.php src/Admin/Unban.php",
+     "customer_route_content customer_route_catalogue_admin customer_route_shared_commerce"),
+    ("src/Plans/Addons.php src/Plans/Units.php src/Panel/ProviderAdmin.php src/Plans/Intervals.php",
+     "customer_route_catalogue_admin customer_route_shared_commerce"),
+    ("src/Finance/Routes/DiscountAdministration.php src/Finance/Discounts.php src/Finance/PromotionRules.php src/Finance/PromotionBenefits.php src/Finance/PromotionReports.php src/Finance/Routes/PromotionAdministration.php src/Customers/Audience.php src/Customers/Segments.php src/Purchase/* src/Finance/CheckoutRoutes.php src/Finance/Routes/Checkout.php src/Plans/Addons.php src/Panel/ProviderRuntime.php src/Panel/ProviderStorage.php src/Services/Funding.php src/Services/Ownership.php",
+     "customer_route_shared_commerce"),
     ("src/Backup/*",
      "current_automatic_backup"),
     ("src/Backup/Database.php src/Backup/Multipart.php",
@@ -197,7 +207,7 @@ GROUPS = (
     ("src/Support/*",
      "current_support"),
     ("src/Support/Routes.php",
-     "current_customer_routes"),
+     "customer_route_content"),
     ("src/Admin/ReferralSettings.php src/Finance/ReferralReward.php src/Finance/ServicePurchaseReferral.php",
      "current_referral_settings wallet_first_service_execution current_sales_discount current_customer_routes"),
     ("src/Admin/ManagementFlow.php src/Admin/ServerWizard.php src/Admin/IntentSafety.php src/Admin/Roles.php src/Admin/Bans.php src/Admin/Unban.php",
@@ -301,7 +311,7 @@ CATALOG = "messages/fa/*"
 # shared by customer, financial, operator and broadcast editors; the two
 # config-message entries must agree on the removable CONNECT-LINK section.
 BEHAVIORAL_CATALOG_SUITES = {
-    "legacy_buttons.cancel": {"current_customer_routes", "current_support",
+    "legacy_buttons.cancel": {"current_customer_routes", "customer_route_content", "customer_route_catalogue_admin", "customer_route_shared_commerce", "current_support",
         "management_menu_context", "manual_checkout_conversation", "payment_ux",
         "current_referral_settings", "current_subscription_actions",
         "service_execution_commerce", "payment_api_admin", "gateway_rules",
@@ -309,7 +319,7 @@ BEHAVIORAL_CATALOG_SUITES = {
         "wallet_transfer", "admin_wallet", "agency_current",
         "broadcast_history_cleanup", "broadcast_delivery", "nonpaid_trial_bulk",
         "wallet_callback_dispatch"},
-    "legacy_buttons.back_to_main": {"current_customer_routes", "current_support",
+    "legacy_buttons.back_to_main": {"current_customer_routes", "customer_route_content", "current_support",
         "management_menu_context", "manual_checkout_conversation", "payment_ux"},
     "legacy_messages.config_details_message": {
         "simple_server_display", "current_customer_routes", "subscription_status_copy"},
@@ -622,6 +632,11 @@ def make_plan(*, roster, native, runtime, changed, sources, full=False, base=Non
                         break
                     selected.update(set().union(*(BEHAVIORAL_CATALOG_SUITES[key] for key in behavioral)))
                     lint.add(path)
+                continue
+            if path == "tools/package_current.py" and status == "M":
+                selected.update({"ci_impact", "installed_runtime_verification",
+                                 "current_payment_readiness"})
+                package = True
                 continue
             if matches(path, SHARED) or matches(path, (CATALOG,)):
                 reason = "shared_contract:" + path

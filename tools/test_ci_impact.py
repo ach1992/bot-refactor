@@ -399,10 +399,10 @@ class ImpactTests(unittest.TestCase):
         self.assertEqual(self.plan(("M","tools/service_matrix.py"))["mode"],"full")
 
     def test_shared_route_driver_is_not_a_scenario_dependency(self):
-        self.assertEqual(self.plan(("M","tools/test_current_customer_routes.py"))["selected"],
-                         ["current_customer_routes"])
+        self.assertEqual(set(self.plan(("M","tools/test_current_customer_routes.py"))["selected"]),
+                         set(ci_impact.CUSTOMER_VARIANTS))
         self.assertEqual(set(self.plan(("M","tools/customer_route_driver.py"))["selected"]),
-                         {"current_customer_routes","current_promotion_commerce",
+                         set(ci_impact.CUSTOMER_VARIANTS) | {"current_promotion_commerce",
                           "current_wallet_promotions","manual_checkout_conversation","payment_ux","current_channel_exemption"})
         self.assertIn("current_customer_routes", self.plan(("M","src/Telegram/UserProfile.php"))["selected"])
         self.assertEqual(self.plan(("M","tools/web_login_fixture.js"))["selected"],["current_web_copy_parity"])
@@ -426,7 +426,8 @@ class ImpactTests(unittest.TestCase):
             selected=set(self.plan(("M",path))["selected"])
             self.assertFalse({"manual_checkout_conversation","payment_ux"} & selected)
         selected=set(self.plan(("M","src/Support/Routes.php"))["selected"])
-        self.assertIn("current_customer_routes",selected)
+        self.assertIn("customer_route_content",selected)
+        self.assertNotIn("current_customer_routes",selected)
         self.assertNotIn("current_wallet_promotions",selected)
         self.assertNotIn("current_promotion_commerce",selected)
 
@@ -449,6 +450,31 @@ class ImpactTests(unittest.TestCase):
                 "native_import_alias_duplicate","nonpaid_trial_bulk"}
         for path in ("src/Storage/Policy.php","src/Storage/DomainLease.php"):
             self.assertTrue(owners<=set(self.plan(("M",path))["selected"]))
+
+    def test_exact_leaf_and_packaging_ownership(self):
+        for path, owners in (
+            ("src/Finance/Routes/WalletTransfer.php", {"wallet_transfer","current_wallet_promotions","telegram_html_composed_notices"}),
+            ("src/Finance/Routes/AdminWallet.php", {"admin_wallet","current_referral_settings","telegram_html_wallet_reports"}),
+            ("src/Finance/GatewayRuleAdmin.php", {"gateway_rules","payment_api_admin","payment_ux","current_database_isolation"}),
+            ("src/Plans/Administration.php", {"customer_route_catalogue_admin","current_referral_settings","management_menu_context","telegram_html_plan_prompts"}),
+        ):
+            selected=set(self.plan(("M",path))["selected"])-ci_impact.SOURCE_AUDITS
+            self.assertTrue(owners<=selected,(path,owners-selected))
+            self.assertFalse(set(ci_impact.SERVICE_VARIANTS)&selected,path)
+            self.assertNotIn("current_customer_routes",selected,path)
+        plan=self.plan(("M","tools/package_current.py"))
+        self.assertEqual(set(plan["selected"]),{"ci_impact","installed_runtime_verification","current_payment_readiness"})
+        self.assertTrue(plan["package"])
+
+    def test_customer_section_proof(self):
+        for name,section in ci_impact.CUSTOMER_VARIANTS.items():
+            cases=list(ci_quick.REQUIRED_SCENARIOS[name])
+            report={"complete":True,"status":"PASS","section":section,"scenarios":cases,"cases":len(cases)}
+            ci_quick.validate_proof(name,report)
+            with self.assertRaises(ValueError):
+                ci_quick.validate_proof(name,dict(report,section="wrong"))
+            with self.assertRaises(ValueError):
+                ci_quick.validate_proof(name,dict(report,scenarios=cases[:-1],cases=len(cases)-1))
 
     def test_fixture_dependents(self):
         plan = self.plan(("M", "tools/customer_route_fixture.py"))

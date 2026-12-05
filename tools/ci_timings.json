@@ -7,7 +7,7 @@
   "service_execution_payment_actions": 26,
   "service_execution_delivery": 9,
   "service_execution_bulk_report": 26,
-  "current_customer_routes": 166,
+  "current_customer_routes": 130,
   "current_promotion_commerce": 106,
   "delete_reconfirmation_callback": 21,
   "delete_reconfirmation_recovery": 15,
@@ -86,5 +86,8 @@
   "storage_maintenance": 34,
   "service_execution_plan_recovery": 15,
   "service_execution_resolution": 18,
-  "service_execution_referral": 9
+  "service_execution_referral": 9,
+  "customer_route_content": 5,
+  "customer_route_catalogue_admin": 16,
+  "customer_route_shared_commerce": 15
 }

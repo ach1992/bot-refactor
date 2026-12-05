@@ -85,7 +85,10 @@ The plan records both selected and skipped checks and affected lint files.
 - Shared contracts (database schema, bootstrap, ledger, checkout admission,
   shared Telegram transport and structural catalog changes), added/deleted
   runtime files, unknown paths/base and CI machinery changes not proven
-  nonbehavioral fall back to the full current roster. Manual workflow
+  nonbehavioral fall back to the full current roster. A packager-only change
+  runs the planner, installed-runtime verifier and payment readiness, then
+  verifies the package against the independently enumerated tracked PHP paths.
+  Manual workflow
   dispatch requests full validation explicitly.
 - Broad plans partition the selected suites across independent hosted
   runners using observed suite-duration hints; small plans use one test
@@ -105,7 +108,8 @@ The plan records both selected and skipped checks and affected lint files.
 - Service execution is a semantic family with independent current-core
   (strict/nonthrowing MySQLi), commerce, name occupancy, original-payment
   actions, delivery identity, report revisions, large-report and payment
-  matrix units. Common service engine changes cover the family; proven
+  matrix units, plus independent plan recovery, resolution and referral units.
+  Common service engine changes cover the family; proven
   leaf routes and retention handlers select only the relevant sections.
   Shared storage policy/lease changes cover actual maintenance consumers.
   CI verifies each unit's section/mode and required named cases.
@@ -126,7 +130,9 @@ The plan records both selected and skipped checks and affected lint files.
   scheduled-Cron units. Full invocation retains all 40 case occurrences;
   CI verifies each section's exact named multiset. Actual timeout cases
   remain; lost-ACK-only cases use real interrupted loopback responses.
-- Customer, checkout and promotion scenarios share a separate route driver
+- Customer-route checks are independently selectable as checkout, content,
+  catalogue administration and shared commerce. The original all-section
+  diagnostic remains available. Customer, checkout and promotion scenarios share a separate route driver
   (not another suite's scenario file). Those scenarios and the referral,
   sales-discount and subscription-action fixtures use the same exact-source
   extraction helper. Extract required PHP functions once per fixture; each
