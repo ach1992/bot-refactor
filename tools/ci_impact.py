@@ -46,6 +46,9 @@ SERVICE_ROUTE_SECTIONS = {
     "src/Finance/Routes/PaymentActions.php": {"core", "payment-actions"},
     "src/Finance/Routes/AutomaticGatewayReview.php": {"core"},
     "src/Finance/Routes/ServiceAttention.php": {"core", "resolution"},
+    # Explicit resolution/refund calls occur in these sections; the other
+    # service sections merely load the common fixture driver.
+    "src/Services/Resolution.php": {"core", "resolution", "reports", "bulk"},
     "src/Finance/Routes/RenewalCheckout.php": {"commerce", "matrix"},
     "src/Finance/Routes/Extensions.php": {"commerce", "matrix"},
     "src/Plans/Intervals.php": {"commerce", "matrix"},
