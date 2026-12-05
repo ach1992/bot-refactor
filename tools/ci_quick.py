@@ -846,6 +846,8 @@ REQUIRED_SCENARIOS = {
         "phone_admin_atomic_mode_and_id_editor",
         "phone_admin_nested_expression_and_full_rich_preview",
         "phone_profile_correction_and_masked_readback",
+        "phone_topup_exact_resume_and_admission",
+        "phone_current_policy_wins_over_waiting_wallet_admission",
         "discount_malformed_historical_admin_view_preserves_evidence",
         "expired_unadmitted_current_draft_only_home_and_uncertain_retains_recovery",
         'discount_actual_hold_expiry_settlement_replay_and_full_unfulfilled_restore',

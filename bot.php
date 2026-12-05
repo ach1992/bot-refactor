@@ -505,7 +505,7 @@ if(($data=="gateWays_Channels" or preg_match('/^changeGateWays([A-Za-z0-9_]+)$/D
     }
     editText($message_id,\achbotMessage('legacy_messages.change_bot_settings_message'),getGateWaysKeys());
 }
-if (str_starts_with((string)$data,'gr|p') || ($userInfo['step']??'')==='phoneRuleEdit') {
+if (preg_match('/\Agr\|p(?:h|m|e|i|g|s)\|/D',(string)$data)===1 || ($userInfo['step']??'')==='phoneRuleEdit') {
     require_once __DIR__.'/src/Finance/PhoneAssuranceAdmin.php';
     if (achbotPhoneAdminRoute($connection,(int)$from_id,(int)$admin,$userInfo,$update,(string)$data)) return;
     $userInfo=achbotProviderRow($connection,'SELECT * FROM users WHERE userid=?','i',[(int)$from_id])??$userInfo;

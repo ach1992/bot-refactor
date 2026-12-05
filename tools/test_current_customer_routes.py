@@ -518,7 +518,7 @@ def main():
             return json.loads(r.stdout)
         if args.section=='phone':
             from phone_route_fixture import check_phone_routes
-            cases.extend(check_phone_routes(sql,run))
+            cases.extend(check_phone_routes(sql,run,w,env,DB))
             return finish()
         if args.focused_commerce_report or args.section in ('all','shared-commerce'):
             focused=check_shared_commerce_operations(lambda q:sql(q,focused_db),
@@ -2513,6 +2513,6 @@ def main():
         if args.section in ('all','checkout'):
             from phone_route_fixture import check_phone_routes
             owned.restore_empty_fixture(w,env,DB)
-            cases.extend(check_phone_routes(sql,run))
+            cases.extend(check_phone_routes(sql,run,w,env,DB))
     finish()
 if __name__=='__main__':main()

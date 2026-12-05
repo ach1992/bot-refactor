@@ -164,7 +164,12 @@ function achbotPhoneConsumeCheckout(mysqli $db,int $actor,array $cached,array $e
         \AchBot\Telegram\Conversation\removeReplyKeyboard($feedback,$actor);
         // Prefer a newly acknowledged card after typed input, then retire
         // the old selector using the existing replacement protocol.
-        achbotPhoneRefreshSelector($db,$actor,$id,$editor['selector'],$result==='confirmed'?$editor['tag']:null,true);
+        $preferred=$editor['selector'];
+        // A concurrently replaced selector is not a valid edit target. Reuse
+        // the current owned selector rather than resurrecting an old card.
+        $ref=achbotPayUxRef($db,$id,$actor,$preferred);
+        if (!$ref || $ref['retired_reason']!==null || !in_array($ref['purpose'],['selector','replace_wait'],true)) $preferred=null;
+        achbotPhoneRefreshSelector($db,$actor,$id,$preferred,$result==='confirmed'?$editor['tag']:null,$preferred!==null);
     });
 }
 

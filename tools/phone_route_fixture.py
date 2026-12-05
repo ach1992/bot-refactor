@@ -1,9 +1,12 @@
 """Source-real phone assurance regression using the existing owned checkout fixture."""
 import json
+import time
+import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from customer_route_fixture import seed
 from catalog_fixture import message
 
-def check_phone_routes(sql,run):
+def check_phone_routes(sql,run,w,env,db):
     seed(sql)
     cases=[]
     state=json.loads(sql("SELECT value FROM setting WHERE type='BOT_STATES'"))
@@ -125,4 +128,55 @@ def check_phone_routes(sql,run):
     r=run('profile',callback='myInfo')
     assert '+12025550123' not in str(r['events']) and '0123' in str(r['events']),r
     cases.append('phone_profile_correction_and_masked_readback')
+    # Top-up uses the same assurance admission, without Wallet self-payment.
+    sql("UPDATE users SET phone=NULL,phone_verification_source=NULL,phone_verified_at=NULL WHERE userid=2001")
+    settings(methods)
+    sql(f"UPDATE users SET step='achbotWalletTopup:amount:100000:81:{int(time.time())}' WHERE userid=2001")
+    r=run('topup',update_id=200001)
+    assert ['topup','created'] in r['events'],r
+    pid,h=sql("SELECT id,hash_id FROM pays WHERE user_id=2001 ORDER BY id DESC LIMIT 1").split('\t')
+    pid=int(pid)
+    assert 'pv_B_'+h in callbacks(r) and 'pv_W_'+h not in callbacks(r),r
+    # Top-up uses a fresh, later sequence than the prior synthetic amount.
+    r=run('phone',callback='pv_B_'+h,message_id=mid(pid),update_id=200002)
+    assert r['user']['step']=='phoneCheckout',r
+    before=admission()
+    r=contact(update_id=200003)
+    assert 'pm_b_'+h in callbacks(r) and admission()==before,r
+    assert run('discount_issue_fixture',pay=pid,hash=h,mode='topup')['events'][0]==['issue','issued']
+    cases.append('phone_topup_exact_resume_and_admission')
+    # Current settings win while an already-rendered ordinary Wallet
+    # callback waits at the real first-admission settings lock.
+    settings({})
+    pid,h,r=draft(actor=2002)
+    assert 'pw_'+h in callbacks(r),r
+    before=admission()
+    balance=sql("SELECT wallet FROM users WHERE userid=2002")
+    changed=dict(state,gatewayPhoneAssurance=dict(version=1,methods={'wallet':policy()}))
+    update="UPDATE setting SET value=CONVERT(UNHEX('"+json.dumps(changed).encode().hex()+"') USING utf8mb4) WHERE type='BOT_STATES'"
+    client=['mariadb','--no-defaults','--protocol=SOCKET','--socket='+str(w/'mysql.sock'),'-uroot','--batch','--skip-column-names','--unbuffered',db]
+    holder=subprocess.Popen(client,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+    try:
+        holder.stdin.write("START TRANSACTION; "+update+"; SELECT 'locked';\n");holder.stdin.flush()
+        assert holder.stdout.readline().strip()=='locked'
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            waiting=pool.submit(run,'wallet',actor=2002,hash=h,expect_denied=True,expect_conflict=True)
+            try:
+                end=time.monotonic()+5
+                while time.monotonic()<end:
+                    processes=sql("SHOW FULL PROCESSLIST")
+                    if 'LOCK IN SHARE MODE' in processes and 'FROM setting' in processes:break
+                    assert not waiting.done(),waiting.result()
+                    time.sleep(.05)
+                else:raise AssertionError(('phone_policy_admission_did_not_wait',processes))
+            finally:
+                holder.stdin.write("COMMIT;\n");holder.stdin.flush()
+            r=waiting.result(timeout=15)
+            assert r['events'][0] in (['denied','checkout_phone_required'],['snapshot_conflict',1020]),r
+        assert run('wallet',actor=2002,hash=h,expect_denied=True)['events'][0]==['denied','checkout_phone_required']
+        assert admission()==before and sql("SELECT wallet FROM users WHERE userid=2002")==balance
+    finally:
+        holder.stdin.close()
+        holder.wait(timeout=5)
+    cases.append('phone_current_policy_wins_over_waiting_wallet_admission')
     return cases
