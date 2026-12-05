@@ -555,8 +555,29 @@ def main():
         sid=int(sql("SELECT id FROM customer_segments WHERE title='Target customers'"))
         assert sid>0 and r['user']['step']=='none',r
         cases.append('actual_admin_group_builder_nested_conditions_and_permissions')
+        r=open_edit('campaign')
+        r,target=guide_open(r,'routes');r=admin(callback=target)
+        def label(r,suffix):
+            return next(b['text'] for e in r['events'] if e[0] in ('send','edit') and e[2]
+                for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row
+                if b.get('callback_data','').endswith(suffix))
+        assert catalog_message('payment.promotions.guide_renew') in label(r,'_toggle_renew'),r
+        r=guide_home(guide(r,'return'));r=admin(callback=next_button(r,'discard'))
+        admin(callback=next(b for b in buttons(r) if b.startswith('promoD_')))
         r=open_edit('segment');r=field(r,'title','Guided nested group')
         r,target=guide_open(r,'definition');r=admin(callback=target)
+        before=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))
+        key=before['draft_key']
+        payload=sql(f"SELECT payload FROM promotion_admin_drafts WHERE draft_key='{key}'")
+        r=guide(r,'advanced_definition');r=guide(r,'tree')
+        after=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))
+        assert after['draft_key']==key and sql(f"SELECT payload FROM promotion_admin_drafts WHERE draft_key='{key}'")==payload
+        assert any(b.endswith('_advanced_definition') for b in buttons(r)),r
+        r=guide(r,'metric_replace')
+        assert label(r,'_pick_renew')==catalog_message('payment.promotions.guide_history_renew'),r
+        assert label(r,'_pick_renew')!=catalog_message('payment.promotions.guide_renew'),r
+        r=guide(r,'tree')
+        cases.append('advanced_guide_back_preserves_draft_and_distinct_renew_labels')
         r=guide(r,'group_all')
         r=guide(r,'metric_add');r=guide(r,'pick_agents')
         r=guide(r,'subgroup');r=guide(r,'group_any')

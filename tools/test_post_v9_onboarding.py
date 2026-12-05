@@ -56,8 +56,15 @@ if(!empty($spec['missing_optional_flags'])) {
 }
 $mainValues=['join_channel_message'=>'JOIN_PROMPT','not_joine_yet'=>'NOT_JOINED',
   'bot_is_updating'=>'UPDATING','start_message'=>'HOME','reached_main_menu'=>'RETURN_HOME',
-  'new_member_joined'=>'NEW FULLNAME USERNAME USERID','user_welcome_message'=>'WELCOME'];
-if (isset($spec['welcome'])) $mainValues['user_welcome_message']=(string)$spec['welcome'];
+  'new_member_joined'=>'NEW FULLNAME USERNAME USERID'];
+// Use the actual instance-content owner for all three navigation templates.
+// Other context fixtures isolate membership/report delivery in this harness.
+$botState['instanceMessages']=[
+    'start_message'=>['format'=>'html','text'=>'HOME'],
+    'reached_main_menu'=>['format'=>'html','text'=>'RETURN_HOME'],
+    'user_welcome_message'=>['format'=>'html','text'=>(string)($spec['welcome']??'WELCOME')]
+];
+if (!empty($spec['unset_welcome'])) unset($botState['instanceMessages']['user_welcome_message']);
 $buttonValues=['join_channel'=>'Join channel','have_joined'=>'Joined','sharj'=>'Wallet',
   'buy_subscriptions'=>'Buy','my_info'=>'Info','my_subscriptions'=>'Subscriptions',
   'invite_friends'=>'Invite','application_links'=>'Apps','send_message_to_user'=>'Reply',
@@ -101,6 +108,8 @@ function answerCallbackQuery($id) {$GLOBALS['events'][]=['kind'=>'ack','id'=>$id
 function alert($text) {$GLOBALS['events'][]=['kind'=>'alert','text'=>$text];}
 require_once $root.'/messages/loader.php';
 function fixtureCurrentMessage(string $key): string {
+    if (in_array($key,['start_message','reached_main_menu','user_welcome_message'],true))
+        return achbotCurrentMessage($key);
     if (!array_key_exists($key,$GLOBALS['mainValues']))
         throw new OutOfBoundsException('fixture_context_key_missing:'.$key);
     return $GLOBALS['mainValues'][$key];
@@ -314,20 +323,25 @@ def main() -> None:
             "home_single_support_destination_no_duplicate_button")
         yes(any(b.get('callback_data')=='buySubscription' for b in buttons),
             "open_sales_home_and_welcome_offer_purchase")
-        configured='Configured <b>hello</b>'
-        r=run(actor=2470,welcome=configured)
-        yes([e['text'] for e in r['events'] if e['kind']=='send']==[configured],
-            'configured_first_start_preserves_welcome_without_start_copy')
-        r=run(actor=2470,welcome='Changed welcome')
-        yes([e['text'] for e in r['events'] if e['kind']=='send']==['HOME'],
-            'configured_welcome_change_does_not_repeat_original')
-        long_welcome='A'*4100
-        r=run(actor=2471,welcome=long_welcome)
-        parts=[e for e in r['events'] if e['kind']=='send']
-        yes(''.join(e['text'] for e in parts)==long_welcome and
-            len(parts)>1 and all(not e['markup'] for e in parts[:-1]) and
-            bool(json.loads(parts[-1]['markup'])['inline_keyboard']),
-            'long_first_start_preserves_all_text_and_final_menu_keyboard')
+        default_welcome=subprocess.check_output(['php','-r',
+            'require "messages/loader.php"; echo achbotMessage("instance_content.default_welcome");'],
+            cwd=ROOT,text=True)
+        for actor,template,expected in (
+                (2470,{'welcome':'Configured <b>hello</b>'},'Configured <b>hello</b>'),
+                (2471,{'welcome':'<b>'+'A'*3000+'</b>'},'<b>'+'A'*3000+'</b>'),
+                (2472,{'unset_welcome':True},default_welcome),
+                (2473,{'welcome':'A'*4100},default_welcome)):
+            r=run(actor=actor,**template)
+            welcome=[e for e in r['events'] if e['kind']=='send']
+            yes(len(welcome)==1 and welcome[0]['text']==expected and
+                bool(json.loads(welcome[0]['markup'])['inline_keyboard']) and
+                sum(e['kind']=='admin' for e in r['events'])==1 and
+                r['rows'][0]['first_start']=='sent',
+                'real_resolver_first_start_and_menu_'+str(actor))
+            r=run(actor=actor,welcome='Changed welcome')
+            yes([e['text'] for e in r['events'] if e['kind']=='send']==['HOME'] and
+                not any(e['kind']=='admin' for e in r['events']),
+                'repeat_start_after_resolved_welcome_'+str(actor))
         r=run(actor=2498,sales_off=True)
         yes(len(r['rows'])==1 and [e['text'] for e in r['events'] if e['kind']=='send']==['WELCOME'],
             "closed_sales_onboarding_still_registers_and_welcomes")
@@ -564,6 +578,31 @@ def main() -> None:
                 [e['text'] for e in r['events'] if e['kind']=='send']==['HOME'] and
                 not any(e['kind']=='admin' for e in r['events']),
                 "repeat_start_after_home_does_not_repeat_notifications_"+callback_name)
+        typed_home=subprocess.check_output(['php','-r',
+            'require "messages/loader.php"; echo achbotMessage("legacy_buttons.back_to_main");'],
+            cwd=ROOT,text=True)
+        native.sql(w,env,
+            "INSERT INTO users(userid,name,username,refcode,wallet,date,first_start) "
+            "VALUES (2454,'prior','prior',0,0,1700000000,NULL)",DB)
+        r=run(actor=2454,text=typed_home)
+        yes(r['rows'][0]['first_start'] is None and
+            [e['text'] for e in r['events'] if e['kind']=='send']==['RETURN_HOME'] and
+            not any(e['kind']=='admin' for e in r['events']),
+            'typed_home_preserves_unsent_first_start')
+        r=run(actor=2454)
+        yes(r['rows'][0]['first_start']=='sent' and
+            [e['text'] for e in r['events'] if e['kind']=='send']==['WELCOME'] and
+            sum(e['kind']=='admin' for e in r['events'])==1,
+            'real_start_after_typed_home_claims_once')
+        r=run(actor=2454,text=typed_home)
+        yes(r['rows'][0]['first_start']=='sent' and
+            [e['text'] for e in r['events'] if e['kind']=='send']==['RETURN_HOME'] and
+            not any(e['kind']=='admin' for e in r['events']),
+            'typed_home_after_first_start_never_replays')
+        r=run(actor=2454)
+        yes([e['text'] for e in r['events'] if e['kind']=='send']==['HOME'] and
+            not any(e['kind']=='admin' for e in r['events']),
+            'repeat_start_after_typed_home_uses_start_copy')
         native.sql(w,env,
             "INSERT INTO users(userid,name,username,refcode,wallet,date,first_start) "
             "VALUES (2455,'prior','prior',0,0,1700000000,NULL)",DB)

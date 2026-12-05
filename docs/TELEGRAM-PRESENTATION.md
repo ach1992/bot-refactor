@@ -174,8 +174,12 @@ retired only by verified identity;
 a successful send, a successful edit, a definite missing target, and an
 unknown delivery are distinct outcomes. First start displays only the configured or default welcome with the ordinary
 menu keyboard. Repeat /start displays the start message; Home displays the
-return-home message. An oversized welcome is preserved across Telegram-sized
-parts, with the menu keyboard on the last part.
+return-home message, including typed Back/Home. The existing instance-content
+resolver preserves valid configured HTML; an unset or oversized rendered
+welcome uses the default (the current rendered boundary is 3800 UTF-16 code
+units, with the existing editor input boundary of 3000). The outbox separately
+supports multipart delivery of staged messages, with the keyboard on the final
+part; this does not bypass instance-content resolution.
 The approved shared refresh/link-change advice retains both auxiliary-link
 and QR instructions unconditionally.
 
