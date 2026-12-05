@@ -1299,7 +1299,10 @@ def main():
                 sql('ALTER TABLE bc_jobs MODIFY COLUMN `offset` INT NOT NULL DEFAULT 0')
                 try:
                     log=run(mode+'normal',failed=True)
-                    assert not events() and cursor()==('0' if sql_mode=='strictsql' else '2147483647')
+                    # The Pin claim is now transactional: even a nonstrict SQL
+                    # narrowing warning rolls back the cursor and marker.
+                    assert not events() and cursor()=='0'
+                    assert sql('SELECT SUM(pin_uncertain) FROM bc_messages')=='0'
                     assert 'worker_deferred job_id=18 offset=0' in log and 'code=1264' in log,log
                     action_result(1,0,0)
                 finally:
