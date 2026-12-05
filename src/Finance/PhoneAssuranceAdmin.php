@@ -26,9 +26,18 @@ function achbotPhoneAdminEditor(array $row): ?array {
     $e=json_decode((string)($row['temp']??''),true);
     if (!is_array($e) || !isset(achbotPayUxAudienceMethods()[$e['method']??'']) ||
         !in_array($e['kind']??null,['condition','ids'],true) ||
+        !in_array($e['policy_mode']??null,achbotPhoneModes(),true) ||
         !is_string($e['token']??null) || !preg_match('/\A[a-f0-9]{16}\z/D',$e['token']) ||
         !is_string($e['baseline']??null) || !preg_match('/\A[a-f0-9]{64}\z/D',$e['baseline'])) return null;
     return $e;
+}
+/** Both preview and commit project the same complete proposed policy.
+ * The untouched exemption dimension is captured at editor opening and the
+ * original baseline fingerprint must still match at commit. */
+function achbotPhoneAdminProposedPolicy(array $e): array {
+    return ['mode'=>$e['policy_mode'],
+        'exemption'=>($e['kind']==='condition' && ($e['clear']??false))?null:$e['draft']['definition'],
+        'exempt_users'=>$e['ids']];
 }
 /** Called only within the original locked settings writer. Commit a single
  * selected method, with current actor, source watermark, and draft CAS. */
@@ -48,9 +57,7 @@ function achbotPhoneAdminMutate(mysqli $db,array $state,string $data,array $row,
         throw new DomainException('phone_policy_editor_changed');
     $method=$e['method'];$policy=achbotPhoneAssurancePolicy($state,$method,$now);
     if (!hash_equals($e['baseline'],achbotPhoneAssuranceFingerprint($policy))) throw new DomainException('phone_policy_changed');
-    if ($e['kind']==='ids') $policy['exempt_users']=$e['ids'];
-    else $policy['exemption']=($e['clear']??false)?null:$e['draft']['definition'];
-    $state=achbotPhoneAdminPut($state,$method,$policy,$now);
+    $state=achbotPhoneAdminPut($state,$method,achbotPhoneAdminProposedPolicy($e),$now);
     \AchBot\Telegram\Conversation\writeEditorLocked($db,$row,'none',null,$update);
     return $state;
 }
@@ -107,11 +114,12 @@ function achbotPhoneAdminDraftView(mysqli $db,array $e): array {
         $rows[]=achbotPhoneAdminButton(achbotMessage('legacy_buttons.back_button'),'gr|pg|'.$token.'_discard');
         return [$body,achbotGatewayAdminMarkup($rows)];
     }
-    $condition=$e['kind']==='condition' && !($e['clear']??false)?$e['draft']['definition']:null;
-    $pages=achbotPhoneAdminPages($db,$condition,$e['kind']==='ids'?$e['ids']:[]);
+    $policy=achbotPhoneAdminProposedPolicy($e);
+    $pages=achbotPhoneAdminPages($db,$policy['exemption'],$policy['exempt_users']);
     $page=max(0,min($e['page']??0,count($pages)-1));
     $text=['is_rtl'=>true,'skip_entity_detection'=>true,'blocks'=>[
-        ['type'=>'heading','size'=>1,'text'=>achbotMessage('phone_admin.draft')],
+        ['type'=>'heading','size'=>1,'text'=>achbotMessage('phone_admin.draft').' · '.achbotPayUxAudienceMethods()[$e['method']]],
+        ['type'=>'paragraph','text'=>achbotMessage('phone_admin.mode',['mode'=>achbotPhoneModeLabel($policy['mode'])])],
         ['type'=>'paragraph','text'=>$pages[$page]]
     ]];
     $rows=[];
@@ -169,8 +177,8 @@ function achbotPhoneAdminRoute(mysqli $db,int $actor,int $primary,array $row,$up
             $policy=achbotPhoneAssurancePolicy($state,$m[2],$now);
             if (!hash_equals(achbotPhoneAdminTag($policy),$m[3])) throw new DomainException('phone_policy_changed');
             $e=['method'=>$m[2],'kind'=>$m[1]==='i'?'ids':'condition','token'=>bin2hex(random_bytes(8)),
-                'baseline'=>achbotPhoneAssuranceFingerprint($policy),'ready'=>false,'callback_prefix'=>'gr|pg|',
-                'draft'=>['mode'=>'segment','id'=>null,'title'=>'','definition'=>$policy['exemption']??['kind'=>'all','conditions'=>[]]],
+                'baseline'=>achbotPhoneAssuranceFingerprint($policy),'policy_mode'=>$policy['mode'],'ready'=>false,'callback_prefix'=>'gr|pg|',
+                'draft'=>['mode'=>'segment','id'=>null,'title'=>'','definition'=>$policy['exemption']??($m[1]==='i'?null:['kind'=>'all','conditions'=>[]])],
                 'guide'=>['screen'=>'tree','section'=>'scope','field'=>'definition','path'=>[]],
                 'ids'=>$policy['exempt_users']];
         } elseif ($cb && preg_match('/\Agr\|ps\|([a-f0-9]{16})\z/D',$data,$m)) {

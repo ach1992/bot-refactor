@@ -77,6 +77,40 @@ def check_phone_routes(sql,run,w,env,db):
     assert r['user']['step']=='none' and 'pv_W_'+h in callbacks(r),r
     assert identity()==old
     cases.append('phone_policy_change_and_cancel_refresh_original')
+    # Deterministic interleaving at the existing discount owner: the
+    # original removal callback was already dispatched when phone opening
+    # won its actor transition. No artificial pay-row/fingerprint write.
+    pid,h,r=draft()
+    sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('phone-requote','percent',20,0,2,-1)")
+    r=run('discount',callback='dsc_'+h)
+    assert r['user']['step']=='discountCheckout_'+str(pid),r
+    r=run('discount',text='phone-requote')
+    discounted,amount=sql(f"SELECT hash_id,price FROM pays WHERE id={pid}").split('\t')
+    assert discounted!=h and amount=='80' and 'pv_B_'+discounted in callbacks(r),r
+    open_step(pid,discounted,'B')
+    pending=sql("SELECT temp FROM users WHERE userid=2001")
+    before=admission();old=identity()
+    balance=sql("SELECT wallet FROM users WHERE userid=2001")
+    pays=sql("SELECT COUNT(*) FROM pays")
+    r=run('discount',callback='dsr_'+discounted)
+    fresh,amount=sql(f"SELECT hash_id,price FROM pays WHERE id={pid}").split('\t')
+    assert fresh!=discounted and amount=='100' and 'pv_B_'+fresh in callbacks(r),r
+    assert r['user']['step']=='phoneCheckout' and sql("SELECT temp FROM users WHERE userid=2001")==pending,r
+    r=contact()
+    assert r['user']['step']=='none' and identity()==old and admission()==before,r
+    assert sql("SELECT wallet FROM users WHERE userid=2001")==balance and sql("SELECT COUNT(*) FROM pays")==pays
+    assert 'pv_B_'+fresh in callbacks(r) and 'pm_b_'+discounted not in callbacks(r),r
+    assert any(e[0]=='send' and e[2] and json.loads(e[2]).get('remove_keyboard') is True for e in r['events']),r
+    # Stale selector cannot establish a new purpose; current quote can.
+    r=run('phone',callback='pv_B_'+discounted,message_id=mid(pid))
+    assert r['user']['step']=='none' and identity()==old and admission()==before,r
+    open_step(pid,fresh,'B')
+    r=contact()
+    assert r['user']['step']=='none' and 'pm_b_'+fresh in callbacks(r) and admission()==before,r
+    assert run('discount_issue_fixture',pay=pid,hash=fresh)['events'][0]==['issue','issued']
+    assert sql(f"SELECT local_amount_toman FROM payment_attempts WHERE pay_row_id={pid}")=='100'
+    sql("UPDATE users SET phone=NULL,phone_verification_source=NULL,phone_verified_at=NULL WHERE userid=2001")
+    cases.append('phone_changed_discount_quote_discards_contact_and_restores_current_selector')
     settings(dict(methods,wallet=policy(ids=[2001])))
     pid,h,r=draft()
     assert 'pw_'+h in callbacks(r) and 'pv_B_'+h in callbacks(r),r
@@ -84,6 +118,30 @@ def check_phone_routes(sql,run,w,env,db):
     pid,h,r=draft()
     assert 'pv_W_'+h in callbacks(r),r
     cases.append('phone_exemption_independent_of_gateway_access')
+    def current_doc():
+        return json.loads(sql("SELECT value FROM setting WHERE type='BOT_STATES'"))
+    def admin_call(**kw):
+        return run('phone_admin',actor=kw.pop('actor',9001),**kw)
+    def open_admin(kind,actor=9001):
+        r=admin_call(actor=actor,callback='gr|ph|bank_transfer')
+        edit=next(c for c in callbacks(r) if c.startswith(f'gr|p{kind}|bank_transfer|'))
+        return admin_call(actor=actor,callback=edit)
+    def projection(r):
+        body=next(e[1] for e in reversed(r['events']) if e[0] in ('send','edit') and isinstance(e[1],dict) and e[1].get('is_rtl'))
+        return body['blocks'][1]['text'],body['blocks'][2]['text']
+    def all_pages(r):
+        mode,first=projection(r)
+        pages=[first]
+        while (next_button:=next((b['callback_data'] for b in buttons(r) if b['text']=='›'),None)):
+            r=admin_call(callback=next_button)
+            current_mode,content=projection(r)
+            assert current_mode==mode
+            pages.append(content)
+        return r,mode,pages
+    def unchanged_except_bank(before,after,expected):
+        before=json.loads(json.dumps(before))
+        before['gatewayPhoneAssurance']['methods']['bank_transfer']=expected
+        assert before==after,(before,after)
     # Actual authenticated operator writer: mode, ID editor, then save.
     r=run('phone_admin',actor=9001,callback='gr|ph|bank_transfer')
     mode=next(c for c in callbacks(r) if c.startswith('gr|pm|bank_transfer|mobile|'))
@@ -107,12 +165,17 @@ def check_phone_routes(sql,run,w,env,db):
     advanced=next(c for c in callbacks(r) if c.endswith('_advanced_definition'))
     r=run('phone_admin',actor=9001,callback=advanced)
     assert any(isinstance(e[1],dict) and e[1].get('is_rtl') for e in r['events'] if e[0] in ('send','edit')),r
-    expression='ALL\nage >= 30\nANY\nusers 2001,2002,987654\nsubscription valid servers=2,3 plans=7,8,9 categories=1,2\nEND\nEND'
+    expression='ALL\nage >= 30\nANY\nusers 2002,987655\nsubscription valid servers=2,3 plans=7,8,9 categories=1,2\nEND\nEND'
     r=run('phone_admin',actor=9001,text=expression)
     done=next(c for c in callbacks(r) if c.endswith('_return'))
     r=run('phone_admin',actor=9001,callback=done)
     save=next(c for c in callbacks(r) if c.startswith('gr|ps|'))
-    assert all('#'+str(i) in str(r['events']) for i in [2001,2002,987654,2,3,7,8,9,1]),r
+    mode,preview=projection(r)
+    ids_section=message('phone_admin.ids')+' (2)'
+    assert ids_section in preview and '#2001' in preview.split(ids_section)[1] and '#987654' in preview.split(ids_section)[1],r
+    assert '#987655' in preview.split(ids_section)[0] and '#2001' not in preview.split(ids_section)[0],r
+    assert all('#'+str(i) in preview for i in [2002,987655,2,3,7,8,9,1]),r
+    before=current_doc()
     assert any(isinstance(e[1],dict) and e[1].get('is_rtl') for e in r['events'] if e[0] in ('send','edit')),r
     r=run('phone_admin',actor=9001,callback=save)
     doc=json.loads(sql("SELECT value FROM setting WHERE type='BOT_STATES'"))
@@ -120,7 +183,94 @@ def check_phone_routes(sql,run,w,env,db):
     assert tree['kind']=='all' and tree['conditions'][1]['kind']=='any',tree
     assert tree['conditions'][1]['conditions'][1]['scope']=={'servers':[2,3],'plans':[7,8,9],'categories':[1,2]},tree
     assert doc['gatewayPhoneAssurance']['methods']['bank_transfer']['exempt_users']==[2001,987654]
+    unchanged_except_bank(before,doc,policy('mobile',[2001,987654],tree))
+    assert projection(r)==(mode,preview),r
     cases.append('phone_admin_nested_expression_and_full_rich_preview')
+    # Edit the other exemption dimension with disjoint IDs. Force actual
+    # pagination and compare the complete approval preview to readback.
+    r=open_admin('i')
+    extra=list(range(700000,700201))
+    expected=[2001,987654,*extra]
+    r=admin_call(text=' '.join(map(str,extra)))
+    r,mode,pages=all_pages(r)
+    combined='\n'.join(pages)
+    ids_section=message('phone_admin.ids')+f' ({len(expected)})'
+    condition,ids=combined.split(ids_section)
+    assert len(pages)>1 and '#987655' in condition and '#2002' in condition and '#987655' not in ids,r
+    actual=[int(line.split(' — ')[0][1:]) for line in ids.splitlines() if line.startswith('#')]
+    assert actual==expected,(actual,expected)
+    before=current_doc()
+    save=next(c for c in callbacks(r) if c.startswith('gr|ps|'))
+    r=admin_call(callback=save)
+    unchanged_except_bank(before,current_doc(),policy('mobile',expected,tree))
+    _,saved_mode,saved_pages=all_pages(r)
+    assert (mode,pages)==(saved_mode,saved_pages)
+    cases.append('phone_admin_id_preview_preserves_condition_and_all_pages')
+    r=open_admin('e')
+    r=admin_call(callback=next(c for c in callbacks(r) if c.endswith('_clear_condition')))
+    r,mode,pages=all_pages(r)
+    combined='\n'.join(pages)
+    assert message('phone_admin.no_condition') in combined and ids_section in combined and '#987655' not in combined
+    actual=[int(line.split(' — ')[0][1:]) for line in combined.split(ids_section)[1].splitlines() if line.startswith('#')]
+    assert actual==expected
+    before=current_doc()
+    r=admin_call(callback=next(c for c in callbacks(r) if c.startswith('gr|ps|')))
+    unchanged_except_bank(before,current_doc(),policy('mobile',expected))
+    _,saved_mode,saved_pages=all_pages(r)
+    assert (mode,pages)==(saved_mode,saved_pages)
+    cases.append('phone_admin_clear_condition_preview_preserves_all_explicit_ids')
+    # New editor revision invalidates the prior save even when the old
+    # source callback is genuine. Keep the current draft and policy.
+    r=open_admin('i')
+    r=admin_call(text='888001')
+    old_save=next(c for c in callbacks(r) if c.startswith('gr|ps|'))
+    r=admin_call(text='888002')
+    new_save=next(c for c in callbacks(r) if c.startswith('gr|ps|'))
+    assert old_save!=new_save
+    before=current_doc()
+    pending=sql("SELECT temp FROM users WHERE userid=9001")
+    r=admin_call(callback=old_save)
+    assert current_doc()==before and sql("SELECT temp FROM users WHERE userid=9001")==pending and r['user']['step']=='phoneRuleEdit',r
+    r=admin_call(callback=new_save)
+    expected.extend([888001,888002])
+    unchanged_except_bank(before,current_doc(),policy('mobile',expected))
+    cases.append('phone_admin_stale_save_rejected_current_revision_usable')
+    # An authorized second operator modifies the same method, while the
+    # original editor remains active. Its old baseline must not overwrite.
+    sql("UPDATE users SET isAdmin=1 WHERE userid=2002")
+    sql("INSERT INTO setting(type,value) VALUES ('ADMIN_ROLE_2002','operator')")
+    r=open_admin('i')
+    r=admin_call(text='888003')
+    stale_save=next(c for c in callbacks(r) if c.startswith('gr|ps|'))
+    r=admin_call(actor=2002,callback='gr|ph|bank_transfer')
+    change=next(c for c in callbacks(r) if c.startswith('gr|pm|bank_transfer|iran_mobile|'))
+    r=admin_call(actor=2002,callback=change)
+    before=current_doc()
+    assert before['gatewayPhoneAssurance']['methods']['bank_transfer']==policy('iran_mobile',expected)
+    r=admin_call(callback=stale_save,expected_phone_conflict=True)
+    assert current_doc()==before and r['user']['step']=='phoneRuleEdit',r
+    r=open_admin('i')
+    r=admin_call(text='888004')
+    r=admin_call(callback=next(c for c in callbacks(r) if c.startswith('gr|ps|')))
+    expected.append(888004)
+    unchanged_except_bank(before,current_doc(),policy('iran_mobile',expected))
+    cases.append('phone_admin_conflicting_policy_denies_old_baseline')
+    # Revoking the existing gateway_rules capability denies a genuine save,
+    # without changing other settings. Restored authority can use the draft.
+    r=open_admin('i',actor=2002)
+    r=admin_call(actor=2002,text='888005')
+    save=next(c for c in callbacks(r) if c.startswith('gr|ps|'))
+    sql("UPDATE setting SET value='support' WHERE type='ADMIN_ROLE_2002'")
+    before=current_doc()
+    pending=sql("SELECT temp FROM users WHERE userid=2002")
+    r=admin_call(actor=2002,callback=save)
+    assert current_doc()==before and sql("SELECT temp FROM users WHERE userid=2002")==pending,r
+    sql("UPDATE setting SET value='operator' WHERE type='ADMIN_ROLE_2002'")
+    r=admin_call(actor=2002,callback=save)
+    expected.append(888005)
+    unchanged_except_bank(before,current_doc(),policy('iran_mobile',expected))
+    cases.append('phone_admin_revoked_capability_denies_save')
+
     r=run('phone',callback='phone_profile')
     assert r['user']['step']=='phoneProfile',r
     r=contact('+12025550123')

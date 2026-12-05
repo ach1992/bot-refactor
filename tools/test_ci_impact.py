@@ -416,6 +416,17 @@ class ImpactTests(unittest.TestCase):
         self.assertIn("current_customer_routes", self.plan(("M","src/Telegram/UserProfile.php"))["selected"])
         self.assertEqual(self.plan(("M","tools/web_login_fixture.js"))["selected"],["current_web_copy_parity"])
 
+    def test_phone_assurance_semantic_ownership(self):
+        for path in ("src/Customers/PhoneIdentity.php", "src/Finance/PhoneAssurance.php"):
+            plan = self.plan(("M", path))
+            self.assertEqual(plan["mode"], "affected", path)
+            self.assertIn("phone_assurance", plan["selected"], path)
+            self.assertTrue(plan["requires_php"] and plan["package"], path)
+        for path in ("src/Finance/PhoneAssuranceAdmin.php", "src/Finance/PhoneCheckout.php"):
+            plan = self.plan(("M", path))
+            self.assertEqual(plan["mode"], "affected", path)
+            self.assertNotIn("phone_assurance", plan["selected"], path)
+
     def test_actual_shared_route_operation_owners(self):
         for path, expected in (
             ("src/Finance/PromotionReports.php", {"current_promotion_commerce","current_wallet_promotions"}),

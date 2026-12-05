@@ -495,7 +495,12 @@ def main():
             args=php+['-d','allow_url_fopen=0','-d','disable_functions=curl_exec,fsockopen,pfsockopen,stream_socket_client,mail,exec,shell_exec,system,passthru,popen,proc_open',str(driver),str(ROOT),str(w/'mysql.sock'),db_name,json.dumps(dict(op=op,**kw))]
             r=subprocess.run(args,env=env,capture_output=True,text=True,timeout=20)
             assert r.returncode==0,(op,kw,r.returncode,r.stdout[-1200:],r.stderr[-1600:])
+            expected_phone_conflict=op=='phone_admin' and kw.get('expected_phone_conflict')
+            if expected_phone_conflict:
+                assert r.stderr.splitlines()==['achbot_bot_states_update_deferred code=0'],(op,r.stderr)
             for line in r.stderr.splitlines():
+                if expected_phone_conflict and line=='achbot_bot_states_update_deferred code=0':
+                    continue
                 if op=='exemption' and kw.get('update_id')==499 and 'admin_channel_exemption_source_or_commit_unconfirmed' in line:
                     continue
                 if op=='owned_detail_presentation' and line.startswith('achbot_subscription_view_unconfirmed part='):
