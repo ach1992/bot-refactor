@@ -455,12 +455,23 @@ function getOrderDetailKeys($from_id, $id, $offset = 0, ?object $provenRemote=nu
 /** A requested detail view is not a new financial or Native operation.
  * Replace a definitively unavailable edit target once; preserve the old
  * record, and never repeat an ambiguous send or edit as a new send. */
-function showMessage(array $payload, ?int $messageId = null): bool {
+function showMessage(array $payload, ?int $messageId = null, bool $ownedTransient = false): bool {
     $parts=\AchBot\Subscription\Presentation\messageParts($payload['msg']);
     $recipient=(int)($GLOBALS['from_id']??0);
     if ($recipient<=0) return false;
+    // Only a caller that proved the exact disposable navigation source may
+    // retire it. Financial evidence and ordinary read-only callers retain
+    // their established behavior.
+    if ($ownedTransient && $messageId!==null) {
+        require_once __DIR__.'/../Telegram/Conversation.php';
+        if (count($parts)===1)
+            return \AchBot\Telegram\Conversation\replaceTransient(
+                $recipient,$messageId,$parts[0],$payload['keyboard'])!==null;
+    }
     // A multipart detail is one new complete view, never a replacement
     // of only its first old part followed by duplicate continuations.
+    $previous=$ownedTransient?$messageId:null;
+    $replacementIds=[];
     if (count($parts)>1) $messageId=null;
     foreach ($parts as $index=>$part) {
         $keys=$index===count($parts)-1?$payload['keyboard']:json_encode(['inline_keyboard'=>[]]);
@@ -479,11 +490,26 @@ function showMessage(array $payload, ?int $messageId = null): bool {
                     ' result='.$result['result']);
                 return false;
             }
+            if ($previous!==null) {
+                $id=$result['ack']['message_id'];
+                if ($id===$previous || isset($replacementIds[$id])) return false;
+                $replacementIds[$id]=true;
+            }
         } catch (\Throwable $error) {
             error_log('achbot_subscription_view_unconfirmed part='.($index+1).
                 ' class='.get_class($error));
             return false;
         }
+    }
+    // The selector is retired only after the entire replacement view is
+    // acknowledged. A partial/ambiguous multipart send leaves it intact.
+    if ($previous!==null) {
+        try {$deleted=\delMessage($previous,$recipient);} catch (\Throwable $ignored) {$deleted=null;}
+        $outcome=\AchBot\Telegram\Response\deliveryOutcome($deleted);
+        if (!(($outcome['result']==='acknowledged' && ($deleted->result??null)===true) ||
+            ($outcome['code']===400 && str_contains(strtolower((string)$deleted->description),'message to delete not found'))) &&
+            $outcome['code']!==429)
+            \AchBot\Telegram\Conversation\retireTransientControls($recipient,$previous);
     }
     return true;
 }

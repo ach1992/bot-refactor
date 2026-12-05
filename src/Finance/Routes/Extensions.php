@@ -127,77 +127,9 @@ if(preg_match('/\AselectPlanDayIncrease(?<orderId>[1-9][0-9]{0,9})_(?<dayId>[1-9
         alert(achbotMessage('purchase.catalogue.alert.201380d8bf'),true);
 }
 
-if (is_string($data) && preg_match('/^changePlan_([1-9][0-9]{0,9})$/D', $data, $match)) {
-    require_once __DIR__.'/../../Subscription/AccountDetails.php';
-    $orderId=(int)$match[1];
-    try {
-        $actor=\AchBot\Subscription\AccountDetails\currentOrderDetailActor();
-        if ($actor===null || $orderId>2147483647) throw new RuntimeException('plan_actor_unavailable');
-        $actorId=(int)$actor['userid'];
-        $isAdmin=achbotAdminCanFor($connection,$actorId,(int)$admin,'orders');
-        if (!$isAdmin && ($botState['changePlanState'] ?? 'on')!=='on')
-            throw new RuntimeException('customer_plan_disabled');
-        $stmt=$connection->prepare('SELECT * FROM orders_list WHERE id=? AND status=1');
-        $stmt->bind_param('i',$orderId);$stmt->execute();
-        $orderInfo=$stmt->get_result()->fetch_assoc();$stmt->close();
-        if (!$orderInfo || (!$isAdmin && (int)$orderInfo['userid']!==$actorId) ||
-            !achbotSupportsOrder($connection,$orderId,null,(int)$orderInfo['userid']))
-            throw new RuntimeException('plan_order_unavailable');
-        if (!achbotOrderMayUsePaidPlan($connection,$orderInfo)) {
-            alert(\achbotMessage('renewal.extensions.alert.65fc393064'),true);return;
-        }
-        $serverId=(int)$orderInfo['server_id'];
-        $stmt=$connection->prepare('SELECT id,title FROM server_plans WHERE server_id=? AND active=1 AND price>0 ORDER BY id');
-        $stmt->bind_param('i',$serverId);$stmt->execute();$plans=$stmt->get_result()->fetch_all(MYSQLI_ASSOC);$stmt->close();
-        $buttons=[];
-        foreach ($plans as $plan) {
-            $planId=(int)$plan['id'];
-            if (achbotPaidPlanForOrder($connection,$orderInfo,$planId)===null) continue;
-            $buttons[]=[['text'=>$plan['title'],'callback_data'=>'confirmChangePlan_'.$orderId.'_'.$planId]];
-        }
-        $buttons[]=[['text'=>\achbotMessage('legacy_buttons.back_button'),'callback_data'=>'mainMenu']];
-        if (count($buttons)===1) sendMessage(\achbotMessage('renewal.extensions.message.655234a584'), null, 'HTML');
-        else sendMessage(\achbotMessage('renewal.extensions.message.143c7f81f1'),json_encode(['inline_keyboard'=>$buttons]),'HTML');
-    } catch (Throwable $error) {
-        error_log('achbot_plan_selection_unavailable order_id='.$orderId);
-        alert(\achbotMessage('renewal.extensions.plan_selection_unavailable'),true);
-    }
-    return;
-}
-
-if (is_string($data) && preg_match('/^confirmChangePlan_([1-9][0-9]{0,9})_([1-9][0-9]{0,9})$/D', $data, $match)) {
-    require_once __DIR__.'/../../Subscription/AccountDetails.php';
-    $orderId=(int)$match[1];$newPlanId=(int)$match[2];
-    require_once __DIR__.'/../../Subscription/PhysicalService.php';
-    try {
-        $actor=\AchBot\Subscription\AccountDetails\currentOrderDetailActor();
-        if ($actor===null || $orderId>2147483647 || $newPlanId>2147483647)
-            throw new RuntimeException('plan_actor_unavailable');
-        $actorId=(int)$actor['userid'];
-        $s=$connection->prepare('SELECT * FROM orders_list WHERE id=? AND status=1');
-        $s->bind_param('i',$orderId);$s->execute();$orderInfo=$s->get_result()->fetch_assoc();$s->close();
-        if (!$orderInfo) throw new RuntimeException('plan_order_unavailable');
-        $isAdmin=achbotAdminCanFor($connection,$actorId,(int)$admin,'orders');
-        if (!$isAdmin && ($botState['changePlanState'] ?? 'on')!=='on')
-            throw new RuntimeException('customer_plan_disabled');
-        if (!$isAdmin && (int)$orderInfo['userid']!==$actorId)
-            throw new RuntimeException('plan_actor_denied');
-        if (!achbotOrderMayUsePaidPlan($connection,$orderInfo))
-            throw new RuntimeException('plan_order_unavailable');
-        $plan=achbotPaidPlanForOrder($connection,$orderInfo,$newPlanId);
-        if ($plan===null) throw new RuntimeException('plan_target_unavailable');
-        $result=achbotPhysicalSelectPlan($connection,$orderId,$newPlanId,$actorId,$isAdmin);
-        if (!$result['success']) throw new RuntimeException($result['reason']);
-        $shared=(int)$result['shared_count'];
-    } catch (Throwable $error) {
-        $reason=(string)$error->getMessage();
-        error_log('achbot_plan_selection_unverified order_id='.$orderId.
-            ' reason='.(preg_match('/\A[a-z0-9_]{5,100}\z/D',$reason)?$reason:'internal_exception'));
-        alert(\achbotMessage('renewal.extensions.plan_selection_review'),true);
-        return;
-    }
-    achbotOperationalReportDispatch($connection,$result['report_ref']);
-    editText($message_id,\achbotMessage('renewal.extensions.message.3067ddba76'));
+if (is_string($data) && preg_match('/\A(?:changePlan_|confirmChangePlan_|changePlanBack_)/D',$data)) {
+    require_once __DIR__.'/../../Subscription/ChangePlan.php';
+    achbotChangePlanRoute($connection,$update,$data,$botState,(int)$from_id,(int)$admin);
     return;
 }
 if (preg_match('/^increaseAVolume([1-9][0-9]{0,9})$/D', $data, $match)) {

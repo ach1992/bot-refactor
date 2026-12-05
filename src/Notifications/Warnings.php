@@ -37,8 +37,7 @@ foreach ($batch as $order) {
             } catch (Throwable $error) {$response=null;}
             $delivered=is_object($response) && ($response->ok??false)===true;
         }
-        // -2 means pending notification retry, never a delivery claim. It is
-        // nonzero so the existing strict auto-renewal eligibility is retained.
+        // -2 means pending notification retry, never a delivery claim.
         $next=$delivered?-1:-2;
     }
     // Confirmed expiry/exhaustion starts the full grace independently of

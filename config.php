@@ -1183,20 +1183,24 @@ function getBotSettingKeys(){
             break;
     }
     
+    $toggles=[];
+    foreach (achbotBotToggleDefinitions() as $field=>$definition) {
+        $on=achbotBotToggleValue($botState,$field)==='on';
+        $label=$field==='agencyPlanDiscount'?
+            ($on?\achbotMessage('legacy_buttons.plan_discount'):\achbotMessage('legacy_buttons.server_discount')):
+            ($on?\achbotMessage('legacy_buttons.on'):\achbotMessage('legacy_buttons.off'));
+        $toggles[]=[['text'=>$label,'callback_data'=>'changeBot'.$field],
+            ['text'=>\achbotMessage($definition['label']),'callback_data'=>'wizwizch']];
+        if ($field==='renewAutoState')
+            $toggles[]=[['text'=>achbotMessage('admin_settings.auto_renew.menu'),'callback_data'=>'ar|m']];
+    }
     return json_encode(['inline_keyboard'=>[
         $storageRow,
         [['text'=>achbotMessage('instance_content.settings_button'),'callback_data'=>'ic|m']],
         [
             ['text'=>\achbotMessage('admin_settings.config.get_bot_setting_keys.button.f386be17f5'),'callback_data'=>"inviteSetting"]
             ],
-        ...array_map(static function(string $field,array $definition) use($botState): array {
-            $on=achbotBotToggleValue($botState,$field)==='on';
-            $label=$field==='agencyPlanDiscount'?
-                ($on?\achbotMessage('legacy_buttons.plan_discount'):\achbotMessage('legacy_buttons.server_discount')):
-                ($on?\achbotMessage('legacy_buttons.on'):\achbotMessage('legacy_buttons.off'));
-            return [['text'=>$label,'callback_data'=>'changeBot'.$field],
-                ['text'=>\achbotMessage($definition['label']),'callback_data'=>'wizwizch']];
-        },array_keys(achbotBotToggleDefinitions()),array_values(achbotBotToggleDefinitions())),
+        ...$toggles,
         [
             ['text'=>$remarkType,'callback_data'=>"changeConfigRemarkType"],
             ['text'=>\achbotMessage('admin_settings.config.get_bot_setting_keys.button.8855cd3ee5'),'callback_data'=>"wizwizch"]

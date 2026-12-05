@@ -164,6 +164,7 @@ SERVICE_REQUIRED_CASES = {
         'native_mutation_replay_history_has_no_lifetime_count_ceiling',
         'plan_lost_ack_recovers_with_current_rotated_credential',
         'plan_correction_prewrite_outage_does_not_consume_dispatch',
+        'paid_selector_locked_eligibility_both_roles_and_independent_admin_authority',
         'unresolved_plan_intent_blocks_new_debit',
     ),
     'resolution': (
@@ -885,6 +886,7 @@ REQUIRED_SCENARIOS = {
         "actual_owned_renewal_discount_and_subscription_shortcut",
         "recorded_paid_create_exact_origin_all_terminal_states_and_negative_controls",
         "recorded_paid_create_actual_detail_unlimited_renewal_and_single_wallet_funding",
+        "change_plan_grouped_current_owner_prices_contextual_back_and_safe_replacement",
         "managed_trial_policy_and_revoked_draft_denied_before_effect",
         "actual_trial_only_and_mixed_catalogue_purpose_and_custom_gate",
         "actual_trial_conversion_refuses_existing_unfunded_standard_and_custom_drafts",

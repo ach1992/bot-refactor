@@ -189,7 +189,9 @@ function achbotPgServiceEditPerform(mysqli $db,array $op,array $quote,array $row
         // Refresh from current Native state, but never reprice the funded quote.
         if ($op['command_kind']==='automatic_renewal') {
             require_once __DIR__.'/ServiceLifecycle.php';
-            if (!achbotServiceLifecycle(achbotServiceObservation((object)$u,$quote['request']['remark']),time())['renew'])
+            $thresholds=achbotAutoRenewQuoteThresholds($quote['request']);
+            if ($thresholds===null) return achbotPgFailure('pg_auto_renewal_threshold_invalid');
+            if (!achbotServiceLifecycle(achbotServiceObservation((object)$u,$quote['request']['remark']),time(),$thresholds)['renew'])
                 return achbotPgFailure('pg_auto_renewal_not_due');
         }
         try {$intent=achbotPgServiceEditIntent($op,$quote,$u);}

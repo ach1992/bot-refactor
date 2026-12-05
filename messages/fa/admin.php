@@ -402,7 +402,7 @@ return [
         'bot.invite_banner.message.379af3c42e' => 'بنر فعلی: ' . "\n" . '',
         'bot.invite_banner.message.e5b34cbee4' => '⚠️ تصویر فعلی یافت نشد، لطفا اقدام به ویرایش بنر کنید',
         // bot.edit_invite_banner_text
-        'bot.edit_invite_banner_text.message.28f265f083' => '🪧 لطفا بنر جدید را بفرستید از متن LINK برای نمایش لینک دعوت استفاده کنید.',
+        'bot.edit_invite_banner_text.message.28f265f083' => '🪧 متن یا تصویر بنر دعوت را با قالب‌بندی دلخواه بفرستید.' . "\n\n" . '<code>LINK</code> — لینک اختصاصی دعوت' . "\n" . '<code>{INVITE_REWARD}</code> — مبلغ هدیه هر دعوت (تومان)' . "\n" . '<code>{INVITE_AMOUNT}</code> — مبلغ پورسانت هر خرید (تومان)' . "\n\n" . 'نمونه:' . "\n" . '🎁 هدیه هر دعوت: {INVITE_REWARD} تومان' . "\n" . '💵 پورسانت هر خرید: {INVITE_AMOUNT} تومان',
         'bot.edit_invite_banner_text.message.155c179a84' => '🥺 بنر ارسال شده پشتیبانی نمی شود.',
         // bot.edit_invite_amount
         'bot.edit_invite_amount.message.0372e8b9cd' => '💰 لطفا مبلغ پورسانت را به تومان وارد کنید.',
@@ -1249,6 +1249,15 @@ return [
 
     // ── منوها و گزارش‌های مدیریت ──
     'admin_settings' => [
+        'auto_renew.menu' => '⚙️ تنظیمات تمدید خودکار',
+        'auto_renew.title' => '⚙️ <b>تنظیمات تمدید خودکار</b>' . "\n\n" . 'با باقی‌ماندن کمتر از زمان یا حجم تعیین‌شده، تمدید خودکار انجام می‌شود. صفر یعنی تمدید هنگام اتمام همان مورد. اشتراک نامحدود از آن شرط مستثنی است. زمان ارسال هشدار مستقل است.' . "\n\n" . 'اگر آستانه از مدت یا حجم پلن بیشتر باشد، ممکن است پس از تمدید، اشتراک دوباره واجد شرایط تمدید شود.',
+        'auto_renew.hours_value' => ['text'=>'زمان باقی‌مانده: {value} ساعت','parameters'=>['value']],
+        'auto_renew.volume_value' => ['text'=>'حجم باقی‌مانده: {value} گیگابایت','parameters'=>['value']],
+        'auto_renew.hours_prompt' => 'زمان باقی‌مانده برای تمدید خودکار را به ساعت وارد کنید (مثلاً 2 یا 0.5). صفر یعنی پایان اعتبار زمانی.',
+        'auto_renew.volume_prompt' => 'حجم باقی‌مانده برای تمدید خودکار را به گیگابایت وارد کنید (مثلاً 0.2 یا 1.5؛ هر گیگابایت برابر 1024 مگابایت). صفر یعنی اتمام حجم.',
+        'auto_renew.invalid_stored' => 'نامعتبر',
+        'auto_renew.invalid_input' => '⚠️ مقدار معتبر وارد کنید؛ عدد غیرمنفی (صحیح یا اعشاری).',
+        'auto_renew.save_unavailable' => '⚠️ تنظیم ذخیره نشد؛ دوباره تلاش کنید.',
         'support_button_toggle' => '🎫 نمایش دکمه تیکت پشتیبانی',
         'display.delivery_configs' => ['text' => '🛒 کانفیگ‌های بعد از خرید', 'parameters' => []],
         'display.view_configs' => ['text' => '📋 کانفیگ‌های صفحهٔ سفارش', 'parameters' => []],

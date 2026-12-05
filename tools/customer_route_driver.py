@@ -63,6 +63,10 @@ if (isset($update->message)) {
     if (in_array($spec['op'],['discount_admin','promotion_admin'],true) && !isset($spec['message_id'])) $update->message->message_id=$update->update_id;
 }
 
+if (isset($spec['callback_markup']) && isset($update->callback_query))
+    $update->callback_query->message->reply_markup=json_decode($spec['callback_markup'],false,512,JSON_THROW_ON_ERROR);
+if (isset($spec['source_bot_id']) && isset($update->callback_query))
+    $update->callback_query->message->from->id=(int)$spec['source_bot_id'];
 if (!empty($spec['unproven_button']) && isset($update->callback_query)) unset($update->callback_query->message->reply_markup);
 if (isset($spec['photo']) && isset($update->message)) $update->message->photo=[(object)['file_id'=>$spec['photo']]];
 if (isset($spec['contact']) && isset($update->message)) $update->message->contact=(object)$spec['contact'];
@@ -127,6 +131,8 @@ function editText($id,$text,$keys=null,$mode=null){$GLOBALS['events'][]=['edit',
     if (array_key_exists('edit_result',$GLOBALS['spec'])) return json_decode(json_encode($GLOBALS['spec']['edit_result']));
     return (object)['ok'=>true,'result'=>(object)['message_id'=>(int)$id,'chat'=>(object)['id'=>(int)$GLOBALS['from_id']]]];}
 function bot($method,$data=[]){
+    if ($method==='getChat' && in_array($GLOBALS['spec']['op'],['recorded_detail','extensions'],true))
+        return (object)['ok'=>true,'result'=>(object)['id'=>(int)$data['chat_id'],'first_name'=>'Fixture owner']];
     if ($method==='editMessageText') return editText($data['message_id'],$data['text'],$data['reply_markup']??null,$data['parse_mode']??null);
     if ($method==='editMessageReplyMarkup') {$GLOBALS['events'][]=['markup',$data['message_id'],$data['reply_markup']??null];
         if (array_key_exists('markup_result',$GLOBALS['spec'])) return json_decode(json_encode($GLOBALS['spec']['markup_result']));
@@ -288,7 +294,9 @@ case 'recorded_detail':
         'data_limit'=>(int)($spec['quota']??2147483648),'used_traffic'=>10,
         'subscription_url'=>'https://sub.fixture.invalid/token','links'=>[],
         'provider_render_proof'=>['provider'=>'pasarguard','server_id'=>(int)$o['server_id'],'username'=>$o['remark']]];
-    $detail=\AchBot\Subscription\AccountDetails\getOrderDetailKeys($from_id,(int)$o['id'],0,$remote);
+    $detail=($spec['admin_view']??false)?
+        \AchBot\Subscription\AccountDetails\getUserOrderDetailKeys((int)$o['id'],0,$remote):
+        \AchBot\Subscription\AccountDetails\getOrderDetailKeys($from_id,(int)$o['id'],0,$remote);
     if ($detail!==null) $events[]=['edit',$detail['msg'],$detail['keyboard'],'HTML'];
     break;
 case 'native_detail':
@@ -310,7 +318,17 @@ case 'native_auto_renew':
     }
     break;
 case 'extensions':
+    if (str_starts_with($data,'changePlanBack_')) {
+        require_once $root.'/settings/jdf.php';
+        foreach (['buildSubscriptionPresentation','buildConfigMessage'] as $name)
+            eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php',$name)));
+    }
     require $root.'/src/Finance/Routes/Extensions.php';break;
+case 'owned_detail_presentation':
+    require_once $root.'/src/Subscription/AccountDetails.php';
+    $payload=['msg'=>$spec['body'],'keyboard'=>$spec['keys']];
+    $events[]=['result',\AchBot\Subscription\AccountDetails\showMessage($payload,$message_id,true)];
+    break;
 case 'topup':
     require_once $root.'/src/Finance/WalletStart.php';
     $events[]=['topup',startWalletPayment($connection,$botUrl,$from_id,

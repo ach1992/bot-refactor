@@ -116,7 +116,7 @@ function sendMessage($text,$keys=null,$mode=null,$uid=null) {
             WHERE intent_id=? AND dispatch_token=?','is',[$fid,$d['dispatch_token']]);
         if ($d['state']!=='dispatching' || !$a || $a['result']!=='dispatching' ||
             (int)$a['attempt_no']!==(int)$d['attempt_count'] ||
-            (int)$a['actor_userid']!==(int)($d['stage']==='receipt_admitted' || ($x['op']==='telegram_review' && str_starts_with($x['callback'],'attentionService'))?0:($x['actor']??0)))
+            (int)$a['actor_userid']!==(int)($d['stage']==='receipt_admitted' || $x['op']==='plan_paid' || ($x['op']==='telegram_review' && str_starts_with($x['callback'],'attentionService'))?0:($x['actor']??0)))
             throw new RuntimeException('fixture_followup_claim_not_committed');
         $wireAction=str_starts_with((string)$mode,'edit_text:')?'edit_text':
             (str_starts_with((string)$mode,'edit:')?'edit_keys':'send');
@@ -184,7 +184,7 @@ function bot($method,$data=[]) {
             'iiiss',[(int)$ref['pay_row_id'],(int)$data['chat_id'],(int)$data['message_id'],$data['text'],$data['reply_markup']]);$s->close();
         return fixtureMessageAck((int)$data['chat_id'],(int)$data['message_id']);
     }
-    if (!in_array($x['op'],['plan','plan_recover','plan_correct','reassign'],true) || $method!=='editMessageReplyMarkup' ||
+    if (!in_array($x['op'],['plan','plan_paid','plan_recover','plan_correct','reassign'],true) || $method!=='editMessageReplyMarkup' ||
         !in_array(array_keys($data),[['chat_id','message_id'],['chat_id','message_id','reply_markup']],true) ||
         (int)achbotProviderRow($db,'SELECT @@in_transaction AS tx')['tx']!==0)
         throw new RuntimeException('fixture_unexpected_bot_markup');
@@ -199,6 +199,10 @@ function editText($msgId,$text,$keys=null,$mode=null,$uid=null) {
     if (isset($GLOBALS['achbotTelegramDiagnosticContext']['followup_id']))
         return sendMessage($text,$keys,'edit_text:'.$msgId,$uid);
     if (($GLOBALS['x']['op']??'')==='addon_admin') return sendMessage($text,$keys,$mode,$uid);
+    if (($GLOBALS['x']['op']??'')==='plan_paid') {
+        $GLOBALS['fixturePlanEdits'][]=['message'=>$msgId,'body'=>$text];
+        return fixtureMessageAck((int)$GLOBALS['from_id'],$msgId);
+    }
     if (($GLOBALS['x']['op']??'')!=='telegram_review') throw new RuntimeException('fixture_unexpected_edit');
     $GLOBALS['fixtureReview'][]=['message'=>$msgId,'body'=>$text,'keys'=>json_decode($keys??'null',true),'mode'=>$mode,'user'=>$uid];
     return (object)['ok'=>true];
@@ -243,6 +247,13 @@ try {
     elseif ($x['op']==='resolve') $r=achbotServiceResolve($db,$x['id'],(int)($x['actor']??9001),9001,$x['decision'],$x['token']);
     elseif ($x['op']==='service_attention') $r=achbotServiceAttentionCaseOpen($db,$x['id']);
     elseif ($x['op']==='auto') $r=achbotServiceAutoRenewAdmit($db,$x['order'],(int)($x['owner']??1001),$x['bot_state']??['renewAutoState'=>'on']);
+    elseif ($x['op']==='auto_thresholds') {
+        $policy=achbotAutoRenewThresholds($x['bot_state']??[]);
+        $r=['policy'=>$policy,'lifecycle'=>$policy===null?null:
+            achbotServiceLifecycle($x['observation'],(int)$x['now'],$policy),
+            'historical'=>achbotAutoRenewQuoteThresholds(['policy'=>['automatic_renewal'=>[]]]),
+            'bad_pinned'=>achbotAutoRenewQuoteThresholds(['policy'=>['automatic_renewal'=>['thresholds'=>null]]])];
+    }
     elseif ($x['op']==='gateway_history') {
         require_once $argv[1].'/src/Finance/PaymentLifecycle.php';
         $r=achbotCustomerHistoryCount($db,(int)$x['owner'],(string)$x['metric'],0,'older',false,time());
@@ -725,7 +736,31 @@ try {
         try {$r=achbotFollowupMaintainOriginalPending($db,$x['limit'],10.0);}
         finally {if ($other!==null) $other->close();}
     }
-    elseif ($x['op']==='plan') $r=achbotPhysicalSelectPlan($db,$x['order'],$x['plan'],1001);
+    elseif ($x['op']==='plan') $r=achbotPhysicalSelectPlan($db,$x['order'],$x['plan'],
+        (int)($x['actor']??1001),(bool)($x['admin_intent']??false));
+    elseif ($x['op']==='plan_lease_name') {
+        $order=achbotProviderRow($db,'SELECT * FROM orders_list WHERE id=?','i',[$x['order']]);
+        $r=achbotPhysicalSessionLockName($db,achbotPhysicalLockName($db,$order));
+    }
+    elseif ($x['op']==='plan_paid') {
+        require_once $argv[1].'/src/Subscription/ChangePlan.php';
+        $from_id=(int)$x['actor'];$botToken='999999:fixture-only';
+        $GLOBALS['fixtureAlerts']=[];$GLOBALS['fixturePlanEdits']=[];
+        $order=achbotProviderRow($db,'SELECT * FROM orders_list WHERE id=?','i',[$x['order']]);
+        $context=$from_id===9001?'a':'c';
+        $states=['changePlanState'=>'on'];
+        $catalogue=achbotChangePlanKeyboard($db,$order,$states,$context);
+        $action='confirmChangePlan_'.$x['order'].'_'.$x['plan'];
+        $source=(object)['message_id'=>81,'from'=>(object)['id'=>999999,'is_bot'=>true],
+            'chat'=>(object)['id'=>$from_id,'type'=>'private'],
+            'reply_markup'=>json_decode($catalogue['keys'],false,512,JSON_THROW_ON_ERROR)];
+        $update=(object)['update_id'=>123456,'callback_query'=>(object)['from'=>(object)['id'=>$from_id],
+            'data'=>$action,'message'=>$source]];
+        if (!\AchBot\Telegram\Conversation\verifiedCallback($update,$from_id,81))
+            throw new RuntimeException('fixture_paid_plan_not_selectable');
+        achbotChangePlanRoute($db,$update,$action,$states,$from_id,9001);
+        $r=['alerts'=>$GLOBALS['fixtureAlerts'],'edits'=>$GLOBALS['fixturePlanEdits']];
+    }
     elseif ($x['op']==='plan_recover') $r=achbotPhysicalRecoverPlan($db,$x['journal'],9001,$x['order']);
     elseif ($x['op']==='plan_correct') $r=achbotPhysicalCorrectPlan($db,$x['journal'],9001,$x['order']);
     elseif ($x['op']==='rotate_key') {
@@ -1941,6 +1976,60 @@ def main():
                 unrelated_buy=issue(mode,'unrelated-plan-draft');fund(mode,unrelated_buy)
                 step(mode,unrelated_buy,'applied');step(mode,unrelated_buy,'completed')
                 unrelated_order=int(sql(f"SELECT order_id FROM service_effects WHERE source_kind='service_operation' AND source_ref='{unrelated_buy}'"))
+                # Hold the real account lease until the selector has
+                # passed its unlocked check. Commit the configuration change
+                # before admission acquires the lease and begins its transaction.
+                # Observe the exact GET_LOCK wait; no production test hook.
+                protected_tables=('CHECKSUM TABLE orders_list,pays,payment_attempts,service_operations,'
+                    'service_effects,service_mutations,service_plan_changes,wallet_entries,payment_followup_intents')
+                before=sql(protected_tables);f=finance();n=len(requests)
+                native_before=json.dumps(native(order),sort_keys=True)
+                lease=php(mode,'plan_lease_name',order=order)
+                assert re.fullmatch(r'achbot-[a-f0-9]{56}',lease),lease
+                holder_code=('mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);'
+                    '$db=new mysqli("localhost","root","",$argv[2],0,$argv[1]);'
+                    '$column=match($argv[3]){"price"=>"price","duration_seconds"=>"duration_seconds"};'
+                    '$s=$db->prepare("SELECT GET_LOCK(?,0)");$s->bind_param("s",$argv[4]);$s->execute();'
+                    'if ((int)$s->get_result()->fetch_row()[0]!==1) exit(3);$s->close();'
+                    'echo "LOCKED\n";flush();'
+                    'if (trim(fgets(STDIN))==="commit") {'
+                    '$db->query("UPDATE server_plans SET ".$column."=0 WHERE id=10");'
+                    'if ($db->affected_rows!==1) exit(4);}'
+                    '$db->close();')
+                for actor in (1001,9001):
+                    for column in ('price','duration_seconds'):
+                        original=int(sql(f'SELECT {column} FROM server_plans WHERE id=10'))
+                        assert original>0
+                        holder=subprocess.Popen(['php','-n','-d','extension=mysqlnd','-d','extension=mysqli',
+                            '-r',holder_code,str(work/'mysql.sock'),DB,column,lease],
+                            env=env,text=True,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+                        try:
+                            assert holder.stdout.readline().strip()=='LOCKED'
+                            with ThreadPoolExecutor(max_workers=1) as pool:
+                                worker=pool.submit(php,mode,'plan_paid',order=order,plan=10,actor=actor)
+                                waiting=False
+                                try:
+                                    deadline=time.monotonic()+2.5
+                                    while not worker.done() and time.monotonic()<deadline:
+                                        observed=sql("SELECT CONCAT_WS(' | ',COMMAND,STATE,INFO) FROM information_schema.PROCESSLIST "
+                                            "WHERE DB=DATABASE() AND ID<>CONNECTION_ID() AND INFO LIKE 'SELECT GET_LOCK(%'")
+                                        waiting=bool(observed) and (lease in observed or 'GET_LOCK(?,3)' in observed)
+                                        if waiting: break
+                                        time.sleep(.01)
+                                    assert waiting and not worker.done(),('paid selector did not reach account lease',actor,column,
+                                        worker.result() if worker.done() else observed)
+                                finally:
+                                    _,err=holder.communicate('commit\n' if waiting else 'rollback\n',timeout=10)
+                                    assert holder.returncode==0 and not err,err
+                                result=worker.result()
+                            assert result['alerts']==[[catalog_message('renewal.extensions.plan_selection_review'),True]] and result['edits']==[],(actor,column,result)
+                            assert sql(f'SELECT {column} FROM server_plans WHERE id=10')=='0'
+                            assert sql(protected_tables)==before and finance()==f and len(requests)==n,(actor,column,'unexpected effect')
+                            assert json.dumps(native(order),sort_keys=True)==native_before
+                            assert sql(f"SELECT stage FROM service_operations WHERE id={unpaid}")=='awaiting_funds'
+                        finally:
+                            if holder.poll() is None: holder.communicate('rollback\n',timeout=10)
+                            sql(f'UPDATE server_plans SET {column}={original} WHERE id=10')
                 # A read outage before any PUT must not create a permanent
                 # hold, consume money or invalidate an otherwise valid quote.
                 f=finance();n=sum(x[0]=='PLAN_PUT' for x in requests)
@@ -2004,7 +2093,8 @@ def main():
                 sql(f"UPDATE service_effects e JOIN orders_list o ON o.provider_effect_id=e.id SET e.provider_mutation_key='{keys[-1]}',e.provider_mutation_snapshot='{snapshot}' WHERE o.id={order}")
                 f=finance();n=sum(x[0]=='PLAN_PUT' for x in requests)
                 faults.append('plan_put_lost')
-                r=php(mode,'plan',order=order,plan=10);assert not r['success'],r
+                r=php(mode,'plan_paid',order=order,plan=10,actor=9001)
+                assert r['alerts']==[[catalog_message('renewal.extensions.plan_selection_review'),True]] and r['edits']==[],r
                 assert sum(x[0]=='PLAN_PUT' for x in requests)==n+1
                 assert sql(f"SELECT COUNT(*) FROM service_plan_changes WHERE source_order_id={order} AND state='dispatching'")=='1'
                 assert php(mode,'fund',id=unpaid)=='request_invalidated' and finance()==f
@@ -2037,9 +2127,15 @@ def main():
                 # awaiting local completion. Recover the exact account using
                 # fresh credentials; never require the retired secret.
                 rotate(mode,'fixture-rotated')
-                r=php(mode,'plan_recover',order=order,journal=journal)
-                assert r['success'],r
-                assert sum(x[0]=='PLAN_PUT' for x in requests)==n+1 and finance()==f
+                # Commercial admission has already happened. Recovery uses
+                # the sealed Native identity, not today's catalogue price.
+                original=int(sql('SELECT price FROM server_plans WHERE id=10'))
+                sql('UPDATE server_plans SET price=0 WHERE id=10')
+                try:
+                    r=php(mode,'plan_recover',order=order,journal=journal)
+                    assert r['success'],r
+                    assert sum(x[0]=='PLAN_PUT' for x in requests)==n+1 and finance()==f
+                finally:sql(f'UPDATE server_plans SET price={original} WHERE id=10')
                 assert sql(f"SELECT fileid FROM orders_list WHERE id={order}")=='10'
                 assert sql(f"SELECT state FROM service_plan_changes WHERE id={journal}")=='committed'
                 rotate(mode,'fixture')
@@ -2062,6 +2158,34 @@ def main():
                 assert sql(f"SELECT state FROM service_plan_changes WHERE id={original}")=='committed'
                 assert sql(f"SELECT state FROM service_plan_changes WHERE source_order_id={order} AND provider='pasarguard_correction' ORDER BY id DESC LIMIT 1")=='committed'
                 cases.append(mode+'_plan_correction_prewrite_outage_does_not_consume_dispatch')
+
+                # The same actual paid route accepts valid unlimited plans
+                # for both contexts; direct staff access-plan management
+                # retains its broader independent authority.
+                current=native(order);entitlement=(current['data_limit'],current['expire'])
+                f=finance()
+                original=int(sql('SELECT volume_bytes FROM server_plans WHERE id=8'))
+                sql('UPDATE server_plans SET volume_bytes=0 WHERE id=8')
+                try:
+                    for actor in (1001,9001):
+                        for plan in (8,7):
+                            r=php(mode,'plan_paid',order=order,plan=plan,actor=actor)
+                            assert r['alerts']==[] and r['edits']==[dict(message=81,body=catalog_message('renewal.extensions.message.3067ddba76'))],r
+                            assert sql(f'SELECT fileid FROM orders_list WHERE id={order}')==str(plan)
+                            assert (native(order)['data_limit'],native(order)['expire'])==entitlement and finance()==f
+                finally:sql(f'UPDATE server_plans SET volume_bytes={original} WHERE id=8')
+                original=int(sql('SELECT price FROM server_plans WHERE id=10'))
+                sql('UPDATE server_plans SET price=0 WHERE id=10')
+                try:
+                    r=php(mode,'plan',order=order,plan=10,actor=9001,admin_intent=True)
+                    assert r['success'],r
+                    assert sql(f'SELECT fileid FROM orders_list WHERE id={order}')=='10'
+                    assert (native(order)['data_limit'],native(order)['expire'])==entitlement and finance()==f
+                    assert php(mode,'plan',order=order,plan=7,actor=9001,admin_intent=True)['success']
+                finally:sql(f'UPDATE server_plans SET price={original} WHERE id=10')
+                assert sql(f'SELECT fileid FROM orders_list WHERE id={order}')=='7'
+                assert (native(order)['data_limit'],native(order)['expire'])==entitlement and finance()==f
+                cases.append(mode+'_paid_selector_locked_eligibility_both_roles_and_independent_admin_authority')
 
             if 'core' in active:
                 # Old prepaid claims are historical only. Neither the current
@@ -2110,6 +2234,31 @@ def main():
                     assert finance()==before and len(requests)==n
                     cases.append(mode+'_historical_prepaid_claim_no_adoption_or_new_effect')
             for mode in modes if 'core' in active else ():
+                now=int(time.time())
+                default={'time_seconds':7200,'volume_bytes':214748365}
+                def threshold(state,expiry,remaining,verified=True):
+                    return php(mode,'auto_thresholds',bot_state=state,now=now,
+                        observation={'verified':verified,'status':'active','expire':expiry,'remaining':remaining})
+                for state,expiry,remaining,due in (
+                    ({},now+7200,214748365,False),({},now+7199,None,True),
+                    ({},None,214748364,True),({},None,None,False),
+                    ({'autoRenewHours':'0','autoRenewGiB':'0'},now+1,1,False),
+                    ({'autoRenewHours':'0','autoRenewGiB':'0'},now,1,True),
+                    ({'autoRenewHours':'0','autoRenewGiB':'0'},None,0,True),
+                    ({'autoRenewHours':'۴۸٫۵','autoRenewGiB':'1.5'},now+174599,None,True),
+                    ({'autoRenewHours':'48.5','autoRenewGiB':'1.5'},now+174600,1610612736,False),
+                    ({'autoRenewGiB':'0.0000000000000000000001'},None,1,False),
+                ):
+                    fact=threshold(state,expiry,remaining)
+                    assert fact['historical']==default and fact['bad_pinned'] is None and fact['lifecycle']['renew']==due,fact
+                assert threshold({},now,0,False)['lifecycle']['renew'] is False
+                assert threshold({'autoRenewHours':'invalid'},now,0)['policy'] is None
+                assert threshold({'autoRenewGiB':'8589934592'},None,0)['policy'] is None
+                assert threshold({'autoRenewGiB':None},None,0)['policy'] is None
+                a=threshold({},now+7200,214748365)['lifecycle']
+                b=threshold({'autoRenewHours':'0','autoRenewGiB':'0'},now+7200,214748365)['lifecycle']
+                assert {k:v for k,v in a.items() if k!='renew'}=={k:v for k,v in b.items() if k!='renew'}
+                cases.append(mode+'_auto_threshold_exact_bounds_zero_unlimited_and_warning_independence')
                 # Isolate each test mode's scheduler from previously deferred
                 # conflict fixtures; no terminal evidence is changed.
                 sql("UPDATE service_operations SET next_attempt_at=DATE_ADD(NOW(6),INTERVAL 1 DAY) WHERE stage IN ('funded','prepared','dispatching','applied')")
@@ -2424,10 +2573,18 @@ DELIMITER ;
                 step(mode,buy,'applied');step(mode,buy,'completed')
                 ao=int(sql(f"SELECT order_id FROM service_effects WHERE source_kind='service_operation' AND source_ref='{buy}'"))
                 alias=php(mode,'alias',order=ao)
-                sql(f"UPDATE orders_list SET fileid=7,notif=1,autoRenew='on' WHERE id IN ({ao},{alias})")
-                native(ao)['used_traffic']=native(ao)['data_limit']
-                # Force a different actual expiry, irrespective of test speed.
-                native(ao)['expire']=1800000000
+                # Real admission and first dispatch must agree on the original
+                # configured threshold, including before any warning is sent.
+                sql(f"UPDATE orders_list SET fileid=7,notif=0,autoRenew='on' WHERE id IN ({ao},{alias})")
+                native(ao)['used_traffic']=native(ao)['data_limit']-1073741824
+                assert native(ao)['used_traffic']>=0
+                native(ao)['expire']=int(time.time())+7*86400
+                original_state=json.loads(sql("SELECT value FROM setting WHERE type='BOT_STATES'"))
+                expanded=original_state|{'autoRenewHours':'2','autoRenewGiB':'1.5'}
+                # A fresh locked setting is authoritative over the sweep's
+                # broader snapshot, not a stale consent to debit.
+                assert php(mode,'auto',order=ao,bot_state=expanded)['status']=='ineligible'
+                sql("UPDATE setting SET value='"+json.dumps(expanded)+"' WHERE type='BOT_STATES'")
                 n=len(writes());pays=sql("SELECT COUNT(*) FROM pays");attempts=sql("SELECT COUNT(*) FROM payment_attempts")
                 f0=finance()
                 histories={u:php(mode,'gateway_history',owner=u,metric='renew') for u in (1001,9002)}
@@ -2437,13 +2594,19 @@ DELIMITER ;
                 assert finance()==f0
                 # Both competing owners hold active local aliases.
                 with ThreadPoolExecutor(max_workers=2) as ex:
-                    a=ex.submit(php,mode,'auto',order=ao)
-                    b=ex.submit(php,mode,'auto',order=alias,owner=9002)
+                    a=ex.submit(php,mode,'auto',order=ao,bot_state=expanded)
+                    b=ex.submit(php,mode,'auto',order=alias,owner=9002,bot_state=expanded)
                     results=[a.result(),b.result()]
                 assert sorted(r['status'] for r in results)==['account_busy','funded'],results
                 winner=next(r['id'] for r in results if r['status']=='funded')
                 owner_order=ao if results[0]['status']=='funded' else alias
                 uid=1001 if owner_order==ao else 9002
+                pinned=json.loads(sql(f"SELECT quote_payload FROM service_operations WHERE id={winner}"))['request']['policy']['automatic_renewal']['thresholds']
+                assert pinned=={'time_seconds':7200,'volume_bytes':1610612736},pinned
+                sql("UPDATE setting SET value='"+json.dumps(original_state)+"' WHERE type='BOT_STATES'")
+                # Already funded: the configured cutoffs may change without
+                # changing the due check or repricing the original operation.
+                cases.append(mode+'_auto_configured_threshold_before_warning_and_pinned_dispatch')
                 assert php(mode,'auto',order=owner_order,owner=uid)=={'status':'already_claimed','id':winner}
                 assert len(writes())==n and mutation(winner).startswith('reset')
                 assert all(php(mode,'gateway_history',owner=u,metric='renew')==v for u,v in histories.items())
@@ -2759,6 +2922,29 @@ DELIMITER ;
                 assert finance()==f
                 assert sql(f"SELECT COUNT(*) FROM wallet_entries WHERE source_kind='service_debit' AND source_ref='{unpaid}'")=='0'
                 cases.append(mode+'_verified_late_receipt_credits_cancelled_quote_once')
+
+                # Paid unlimited volume is a valid selected renewal plan.
+                # Changing its access plan must not modify current quota,
+                # expiry, balance, or original financial history. The locked
+                # physical plan gate (not just a catalogue fixture) is used.
+                old_volume=int(sql("SELECT volume_bytes FROM server_plans WHERE id=8"))
+                assert old_volume>0
+                sql("UPDATE server_plans SET volume_bytes=0 WHERE id=8")
+                current=native(order)
+                entitlement=(current['data_limit'],current['expire'])
+                before=finance()
+                try:
+                    r=php(mode,'plan',order=order,plan=8);assert r['success'],r
+                    assert sql(f"SELECT fileid FROM orders_list WHERE id={order}")=='8'
+                    assert (native(order)['data_limit'],native(order)['expire'])==entitlement
+                    assert finance()==before
+                    r=php(mode,'plan',order=order,plan=7);assert r['success'],r
+                    assert sql(f"SELECT fileid FROM orders_list WHERE id={order}")=='7'
+                    assert (native(order)['data_limit'],native(order)['expire'])==entitlement
+                    assert finance()==before
+                finally:
+                    sql(f"UPDATE server_plans SET volume_bytes={old_volume} WHERE id=8")
+                cases.append(mode+'_paid_unlimited_plan_selection_preserves_current_entitlement_and_money')
 
                 # Real relocation, not a fabricated order row: capacity
                 # remains tied to the original BUY reservation. Inject SQL

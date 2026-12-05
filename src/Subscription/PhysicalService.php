@@ -419,8 +419,11 @@ function achbotPhysicalPlanFingerprint(array $plan): string {
  * A prepared journal protects the subject during preflight. Only the final
  * write callback commits the dispatch and Native fence together. No-effect
  * preflight failures retire their intent; uncertain writes retain the hold.
+ * Paid Change Plan retains its commercial admission independently of the
+ * actor's role; direct administrator access-plan management remains broader.
  */
-function achbotPhysicalSelectPlan(mysqli $db,int $orderId,int $newPlanId,int $actorId,bool $adminAllowed=false): array {
+function achbotPhysicalSelectPlan(mysqli $db,int $orderId,int $newPlanId,int $actorId,bool $adminAllowed=false,
+    bool $paidSelection=false): array {
     if (min($orderId,$newPlanId,$actorId)<=0)
         return achbotPhysicalPlanResult(false,'physical_plan_invalid');
     require_once __DIR__.'/../Services/Ownership.php';
@@ -472,9 +475,9 @@ function achbotPhysicalSelectPlan(mysqli $db,int $orderId,int $newPlanId,int $ac
                 throw new RuntimeException('physical_peer_server_mismatch');
         }
         achbotPhysicalNoPendingPayments($db,$all,achbotPhysicalPlanChangesLocalPlan($all,$newPlanId));
-        if (!$admin) {
+        if ($paidSelection || !$admin) {
             require_once __DIR__.'/../Purchase/OrderWrites.php';
-            if (achbotPaidPlanForOrder($db,$order,$newPlanId,true)===null)
+            if (achbotPaidPlanForOrder($db,$order,$newPlanId,true,allowUnlimitedVolume:true)===null)
                 throw new RuntimeException('physical_plan_not_eligible');
         }
         $targetSha=achbotPhysicalTargetFingerprint($db,$order);

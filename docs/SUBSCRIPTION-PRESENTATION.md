@@ -45,6 +45,33 @@ expired, unlimited, on-hold and unknown states. Administrators retain the
 exact expiration date and order facts. Bold labels and escaped names do not
 alter original config/subscription bytes or any role/action eligibility.
 
+### Change Plan
+
+The current order's paid, active and Native-compatible renewal offerings
+are grouped by actual category ID with the configured category heading.
+A missing category is shown as unknown with its ID. Purchase-only category
+availability and capacity do not silently change existing-service selection.
+Valid paid unlimited-volume offerings use the same zero-byte meaning as
+renewal. Selection changes the access/renewal plan, not current expiry or
+quota, and does not charge money.
+
+Use the existing catalogue money formatter and the order owner's current
+agency pricing for each candidate plan (including when staff inspect the
+order). The displayed amount is the base renewal price after any applicable
+agency discount, not a reserved quote. Later renewal admission evaluates
+the actual current campaign, coupon, amount, eligibility and financial gates.
+
+The authenticated bot-owned order-detail keyboard proves the originating
+customer/representative or administrator view. Opening Change Plan edits
+that transient message; Back restores the same order through its existing
+detail renderer and current permissions. It does not invalidate payment,
+change plan or start checkout. A definitively uneditable transient target
+may be replaced once; an ambiguous response does not trigger a resend.
+If the restored detail requires multiple parts, only the final part carries
+navigation, and the exact previous selector is retired only after the
+complete replacement is acknowledged. Durable payment/service evidence and
+unrelated messages are not disposable navigation sources.
+
 ## Explicit order-page QR actions
 
 The two existing **Bot Settings** switches remain authoritative:

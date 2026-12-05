@@ -4,7 +4,7 @@ if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(40
 require_once __DIR__.'/CheckoutAdmission.php';
 /**
  * The keyset cursor advances for every examined row, including unavailable
- * accounts, and stays complete when renewed rows leave the candidate set.
+ * accounts; actual eligibility is re-evaluated for each opted-in order.
  */
 function achbotAutoRenewSweep(mysqli $db, array $botState): void {
     if (($botState['renewAutoState']??'off')!=='on') return;
@@ -14,7 +14,7 @@ function achbotAutoRenewSweep(mysqli $db, array $botState): void {
     $stmt->close();
     $cursor=max(0,(int)($row['value']??0));
     $stmt=$db->prepare("SELECT id,userid,server_id,remark
-        FROM orders_list WHERE status=1 AND notif<>0 AND autoRenew='on' AND id>?
+        FROM orders_list WHERE status=1 AND autoRenew='on' AND id>?
         ORDER BY id ASC LIMIT 50");
     $stmt->bind_param('i',$cursor);
     $stmt->execute();
@@ -29,8 +29,9 @@ function achbotAutoRenewSweep(mysqli $db, array $botState): void {
         $orderId=(int)$order['id'];$examined++;
         achbotServiceAutoRenewAdmit($db,$orderId,(int)$order['userid'],$botState);
     }
-    // A fulfilled row leaves this set. A keyset cursor cannot skip the next
-    // eligible service when a successful renewal resets notif to zero.
+    // Fairly inspect opted-in active orders, independent of notification
+    // state. A renewed order is not due again unless its actual new
+    // entitlement crosses the configured threshold in another cycle.
     $next=$examined===count($orders) && count($orders)<50 ? 0 :
         ($examined>0?(int)$orders[$examined-1]['id']:$cursor);
     $stringNext=(string)$next;

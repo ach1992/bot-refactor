@@ -12,7 +12,7 @@ require_once __DIR__.'/../Finance/PromotionRules.php';
 function achbotServiceAutoRenewOrderEligible(?array $o,int $owner): bool {
     return $o!==null && (int)$o['userid']===$owner && (int)$o['status']===1 &&
         (int)$o['fileid']>0 &&
-        (int)$o['notif']!==0 && $o['autoRenew']==='on' && $o['remark']!=='';
+        $o['autoRenew']==='on' && $o['remark']!=='';
 }
 function achbotServiceAutoRenewAdmit(mysqli $db,int $orderId,int $userId,array $botState): array {
     if (($botState['renewAutoState']??'off')!=='on' || $orderId<=0 || $userId<=0)
@@ -43,7 +43,9 @@ function achbotServiceAutoRenewAdmit(mysqli $db,int $orderId,int $userId,array $
         $live=($adapter['service_auto_observe'])($db,$orderId);
         if (!$live['success']) return ['status'=>($live['reason']??'')==='service_edit_account_busy'?'account_busy':'deferred',
             'reason'=>$live['reason']??'service_auto_observation_failed'];
-        if (!achbotServiceLifecycle($live['observation'],time())['renew']) return ['status'=>'ineligible'];
+        $thresholds=achbotAutoRenewThresholds($botState);
+        if ($thresholds===null) throw new RuntimeException('service_auto_threshold_invalid');
+        if (!achbotServiceLifecycle($live['observation'],time(),$thresholds)['renew']) return ['status'=>'ineligible'];
 
         // The provider's current expiry, not the stale local expiry, defines
         // the renewal cycle. A refunded cycle can be retried only after the
@@ -80,6 +82,13 @@ function achbotServiceAutoRenewAdmit(mysqli $db,int $orderId,int $userId,array $
         if ($current===null || achbotManagedServicePlan($db,$o,'RENEW',$current,true,true)===null) {
             $db->rollback();return ['status'=>'ineligible'];
         }
+        // The sweep's settings snapshot only narrows preliminary work.
+        // Admission uses the current settings row under the money/owner locks.
+        $thresholds=achbotAutoRenewThresholds($current);
+        if ($thresholds===null) throw new RuntimeException('service_auto_threshold_invalid');
+        if (!achbotServiceLifecycle($live['observation'],time(),$thresholds)['renew']) {
+            $db->rollback();return ['status'=>'ineligible'];
+        }
         $u=achbotProviderRow($db,'SELECT is_agent,discount_percent FROM users WHERE id=? FOR UPDATE','i',[$owner['id']]);
         [$amount,$agent,$percent]=achbotAgencyPrice($u,$current,$planId,$sid,$amount);
         if ($agent && $percent===null) {$db->rollback();return ['status'=>'invalid_discount'];}
@@ -87,7 +96,8 @@ function achbotServiceAutoRenewAdmit(mysqli $db,int $orderId,int $userId,array $
             'server_id'=>$sid,'plan_id'=>$planId,'order_id'=>$orderId,'quantity'=>1,
             'days'=>$days,'volume'=>$volume,'remark'=>$o['remark'],'uuid'=>(string)$o['uuid'],
             'policy'=>['automatic_renewal'=>['cycle'=>$cycle,'reference'=>'rn_'.bin2hex(random_bytes(16)),
-                'wallet_before'=>$owner['wallet'],'wallet_after'=>$owner['wallet']-$amount]]]);
+                'wallet_before'=>$owner['wallet'],'wallet_after'=>$owner['wallet']-$amount,
+                'thresholds'=>$thresholds]]]);
         $campaign=achbotPromotionChooseLocked($db,$userId,$q,$p,time(),true);
         if ($campaign!==null) {
             $q=achbotPromotionApplyCampaign($q,$campaign);

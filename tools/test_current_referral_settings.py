@@ -153,12 +153,21 @@ if (isset($spec['channel_route'])) {
         eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php',$name)));
 }
 
+if ($spec['renewal_route']??false) {
+    $botState=json_decode(achbotProviderRow($connection,"SELECT value FROM setting WHERE type='BOT_STATES'")['value']??'{}',true);
+    require_once $root.'/src/Admin/RenewalSettings.php';
+    eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php','achbotMutateBotStates')));
+    if ($data!=='' && !($spec['missing_source_keyboard']??false)) {
+        $update->callback_query->message->from->id=999999;
+        $update->callback_query->message->reply_markup=(object)['inline_keyboard'=>[[(object)['callback_data'=>$data]]]];
+    }
+}
 if (str_starts_with($data,'editBroadcastAsk_') || str_starts_with($data,'chooseSendGroup_')) {
     $update->callback_query->message->from->id=999999;
     $update->callback_query->message->reply_markup=(object)['inline_keyboard'=>[[(object)['callback_data'=>$data]]]];
 }
 if (in_array($data,['inviteFriends','inviteFriendsEvidence'],true)) {
-    $botUsername='fixture_bot';$inviteReward=25;
+    $botUsername='fixture_bot';$inviteReward=(int)($spec['invite_reward']??25);
     $update->callback_query->message->from->id=999999;
     if (!($spec['missing_source_keyboard']??false)) {
         $update->callback_query->message->reply_markup=(object)['inline_keyboard'=>[[(object)['callback_data'=>$data]]]];
@@ -248,6 +257,12 @@ if (isset($spec['ordinary_route'])) {
         if (!isset($routes[$route])) throw new RuntimeException('fixture_unknown_ordinary_route');
         eval(routeBlock(...$routes[$route]));
     }
+    return;
+}
+if ($spec['renewal_route']??false) {
+    $status=achbotAutoRenewSettingsRoute($connection,$from_id,$update,$userInfo,$cancelKey);
+    if (!$status && ($spec['cancel']??false)) eval(section('// Final ordinary-editor cancellation',"
+?>"));
     return;
 }
 $status=achbotReferralSettingsRoute($connection,$from_id,$update,$userInfo,$cancelKey);
@@ -500,26 +515,38 @@ def main():
             r=run(mode,photo='fixture-file',caption='Photo LINK')
             assert json.loads(value('TEXT'))=={'type':'photo','caption':'Photo LINK','file_id':'fixture-file'} and row()==['none',''] and len(saved(r))==1,r
             case('banner_text_photo_and_stale_cancel_ownership')
-            # The real customer referral route must retain navigation after
-            # incomplete/foreign delivery and must never reply to unknown IDs.
+            # The real customer referral route sends only the configured
+            # banner with its own Back keyboard and actual current amounts.
+            template='Invite LINK | Gift <b>{INVITE_REWARD}</b> | Purchase {INVITE_AMOUNT}'
             for banner_kind in ('text','photo'):
                 start(mode,action='editInviteBannerText')
-                run(mode,**({'text':'Invite LINK'} if banner_kind=='text' else {'photo':'fixture-file','caption':'Invite LINK'}))
+                run(mode,**({'text':template} if banner_kind=='text' else {'photo':'fixture-file','caption':template}))
                 first_kind='send' if banner_kind=='text' else 'photo'
+                sql("UPDATE setting SET value='30000' WHERE type='INVITE_BANNER_AMOUNT'")
                 for failure in ('missing','foreign','incomplete','rate','throw'):
-                    for fail_at in (1,2):
-                        r=run(mode,callback='inviteFriends',wire_fail_at=fail_at,wire_failure=failure)
-                        assert [e['kind'] for e in r['events']]==[first_kind]+(['send'] if fail_at==2 else []),r
-                        if fail_at==2:assert r['events'][1]['reply']==100001,r
-                r=run(mode,callback='inviteFriends',delete_fail=True)
-                assert [e['kind'] for e in r['events']]==[first_kind,'send','delete'],r
-                assert r['events'][1]['reply']==100001 and r['events'][0]['to']==9001,r
-                assert json.loads(r['events'][1]['keys'])['inline_keyboard'][0][0]['callback_data']=='mainMenu',r
+                    r=run(mode,callback='inviteFriends',wire_fail_at=1,wire_failure=failure)
+                    assert [e['kind'] for e in r['events']]==[first_kind],r
+                r=run(mode,callback='inviteFriends',delete_fail=True,invite_reward=5000)
+                assert [e['kind'] for e in r['events']]==[first_kind,'delete'],r
+                e=r['events'][0]
+                assert e['to']==9001 and e['mode']=='HTML' and 'reply' not in e,r
+                assert e['body']=='Invite t.me/fixture_bot?start=9001 | Gift <b>5,000</b> | Purchase 30,000',r
+                assert json.loads(e['keys'])['inline_keyboard'][0][0]['callback_data']=='mainMenu',r
+                for callback,extra in (('inviteFriendsEvidence',{}),('inviteFriends',{'missing_source_keyboard':True})):
+                    sql("UPDATE setting SET value='0' WHERE type='INVITE_BANNER_AMOUNT'")
+                    r=run(mode,callback=callback,invite_reward=0,**extra)
+                    assert [e['kind'] for e in r['events']]==[first_kind],r
+                    assert r['events'][0]['body']=='Invite t.me/fixture_bot?start=9001 | Gift <b>0</b> | Purchase 0',r
+                stored=json.loads(value('TEXT'))
+                assert stored['type']==banner_kind and stored['text' if banner_kind=='text' else 'caption']==template,stored
+                if banner_kind=='photo':assert stored['file_id']=='fixture-file',stored
+                # An operator's custom text remains authoritative; no
+                # hidden default footer or historical second message.
+                start(mode,action='editInviteBannerText')
+                run(mode,**({'text':'Only LINK'} if banner_kind=='text' else {'photo':'fixture-file','caption':'Only LINK'}))
                 r=run(mode,callback='inviteFriendsEvidence')
-                assert [e['kind'] for e in r['events']]==[first_kind,'send'],r
-                r=run(mode,callback='inviteFriends',missing_source_keyboard=True)
-                assert [e['kind'] for e in r['events']]==[first_kind,'send'],r
-            case('referral_banner_navigation_requires_both_exact_delivery_acks')
+                assert [e['kind'] for e in r['events']]==[first_kind] and r['events'][0]['body']=='Only t.me/fixture_bot?start=9001',r
+            case('single_configured_referral_banner_current_amounts_and_exact_navigation_ack')
 
             # Delayed navigation observes a fresh actor row, not a stale
             # cached temp. Reuse the same source message and exact old update.
@@ -726,6 +753,48 @@ def main():
             case('panel_terminal_cleanup_exact_actor_and_idle_truth')
             check_channel_settings_routes(mode,sql,run)
             case('channel_editor_real_validation_persistence_authorization_and_wire_parity')
+            # Same authenticated settings writer, exact opening generation,
+            # independent warning and renewal policy, no extra schema.
+            original={'renewAutoState':'on','sellState':'on','rewaredTime':7}
+            sql("DELETE FROM setting WHERE type='BOT_STATES'; INSERT INTO setting(type,value) VALUES ('BOT_STATES','"+json.dumps(original)+"')")
+            sql("UPDATE users SET step='none',temp=NULL WHERE userid IN (9001,9002,1001); UPDATE setting SET value='manager' WHERE type='ADMIN_ROLE_9002'")
+            def renewal(actor=9001,**kw):return run(mode,actor,renewal_route=True,**kw)
+            def states():return json.loads(sql("SELECT value FROM setting WHERE type='BOT_STATES'"))
+            r=renewal(callback='ar|m')
+            assert r['handled'] and len(r['events'])==1 and r['events'][0]['kind']=='edit',r
+            keys=json.loads(r['events'][0]['keys'])['inline_keyboard']
+            assert keys[0][0]['text']==catalog_message('admin_settings.auto_renew.hours_value',value='2'),r
+            assert keys[1][0]['text']==catalog_message('admin_settings.auto_renew.volume_value',value='0.2'),r
+            assert states()==original,r
+            r=renewal(callback='ar|e|hours',missing_source_keyboard=True)
+            assert not r['events'] and row()==['none',''],r
+            r=renewal(callback='ar|e|hours')
+            opened=row();gen=int(opened[1].split(':')[0])
+            assert opened[0]=='autoRenewThreshold_hours' and [e['kind'] for e in r['events']]==['send','delete'],r
+            for invalid in ('-1','1e2','.', '999999999999999999999999'):
+                r=renewal(text=invalid)
+                assert states()==original and row()==opened and not succeeded(r),r
+            r=renewal(text='0.25',update=gen-1)
+            assert states()==original and row()==opened and not r['events'],r
+            r=renewal(text='۴۸٫۵۰')
+            expected=original|{'autoRenewHours':'48.5'}
+            assert states()==expected and row()==['none',''] and len(saved(r))==1,r
+            r=renewal(callback='ar|e|volume')
+            r=renewal(text='۰٫۰۰')
+            expected['autoRenewGiB']='0'
+            assert states()==expected and row()==['none',''] and len(saved(r))==1,r
+            r=renewal(9002,callback='ar|e|volume')
+            assert row(9002)[0]=='autoRenewThreshold_volume',r
+            sql("UPDATE setting SET value='operator' WHERE type='ADMIN_ROLE_9002'")
+            r=renewal(9002,text='2')
+            assert states()==expected and not succeeded(r),r
+            r=renewal(9002,cancel=True)
+            assert row(9002)==['none',''] and states()==expected,r
+            r=renewal(1001,callback='ar|e|hours')
+            assert row(1001)==['none',''] and states()==expected,r
+            sql("DELETE FROM setting WHERE type='BOT_STATES'; UPDATE setting SET value='manager' WHERE type='ADMIN_ROLE_9002'")
+            case('automatic_renewal_settings_default_decimal_zero_stale_role_and_ownership')
+
 
 
     result={'complete':True,'cases':len(checks),'checks':checks,'external_requests':0,'production_effects':0}
