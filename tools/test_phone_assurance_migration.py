@@ -11,7 +11,7 @@ from phone_286_schema_plan import METHODS, statements
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def main():
+def run():
     with tempfile.TemporaryDirectory(prefix="achbot-phone-baseline-") as temp:
         baseline = Path(temp) / "stable.sql"
         baseline.write_bytes(subprocess.check_output(
@@ -134,8 +134,8 @@ echo 'PASS';
                 env=env,capture_output=True,check=True,timeout=30)
             assert snapshot(restored)==before and columns(restored)==before_schema
             assert states(restored)==legacy
-            print(json.dumps({"status":"PASS","checks":["exact_stable_off_mapping","customer_data_settings_preserved","unapproved_duplicate_repeat_rejected","backup_restored","locked_policy_decisions","unknown_fact_semantics","independent_access_exemption","rollback_verified"]}))
+            return {"status":"PASS","checks":["exact_stable_off_mapping","customer_data_settings_preserved","unapproved_duplicate_repeat_rejected","backup_restored","locked_policy_decisions","unknown_fact_semantics","independent_access_exemption","rollback_verified"]}
 
 
 if __name__ == "__main__":
-    main()
+    print(json.dumps(run()))

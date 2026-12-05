@@ -352,13 +352,13 @@ BEHAVIORAL_CATALOG_SUITES = {
 }
 NO_PHP = {"telegram_e2e_driver", "installed_runtime_verification"}
 # Only the listed non-native checks actually use a MariaDB fixture.
-OTHER_DB = {"wallet_transfer", "current_native_provenance", "phone_assurance_migration"}
+OTHER_DB = {"wallet_transfer", "current_native_provenance"}
 
 
 # Declarative scheduling weights do not change test selection or proof
 # semantics. Only the planner test consumes a timing-data-only change.
 TIMING_DATA = "tools/ci_timings.json"
-HISTORY_SUITES = {"wallet_first_fresh_schema", "phone_assurance_migration"}
+HISTORY_SUITES = {"wallet_first_fresh_schema"}
 
 # Existing opt-in tools are not production or registered regression inputs.
 # A real transitive suite dependency always takes precedence over this fallback.

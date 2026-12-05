@@ -485,6 +485,11 @@ def main():
     assert proof['complete'] is True and proof['section']=='catalogue-migration' and proof['mysqli_modes']==['strict']
     assert set(proof['checks'])==expected and proof['cases']==len(expected)
     checks.extend(proof['checks'])
+    # Reuse the one history-bearing suite; the phone fixture remains socket-only.
+    from test_phone_assurance_migration import run as phone_migration
+    phone_proof=phone_migration()
+    assert phone_proof['status']=='PASS'
+    checks.extend('phone_286:'+case for case in phone_proof['checks'])
     result=dict(complete=True,status='PASS',cases=len(checks),tables=len(new),
                 checks=checks,external_requests=0)
     if args.report:args.report.write_text(json.dumps(result,indent=2)+'\n')

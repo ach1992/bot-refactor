@@ -80,7 +80,6 @@ NATIVE_TESTS = (
 
 OTHER_TESTS = (
     ("phone_assurance", ("php", "tools/test_phone_assurance.php"), "stdout"),
-    ("phone_assurance_migration", ("python3", "tools/test_phone_assurance_migration.py"), "stdout"),
     ("ci_impact", ("python3", "tools/test_ci_impact.py"), "stdout"),
     ("installed_runtime_verification", ("python3", "tools/test_verify_installed_runtime.py"), "stdout"),
     ("public_health", ("python3", "tools/test_post_v9_public_health.py"), "stdout"),
@@ -1115,6 +1114,13 @@ def validate_proof(name: str, raw: str) -> dict:
             or proof.get("private_module_guard") is not True
             or proof.get("loopback_only") is not True):
         raise ValueError(f"{name}: incomplete direct-access denial evidence")
+    if name == "wallet_first_fresh_schema" and not {
+        "phone_286:exact_stable_off_mapping", "phone_286:customer_data_settings_preserved",
+        "phone_286:unapproved_duplicate_repeat_rejected", "phone_286:backup_restored",
+        "phone_286:locked_policy_decisions", "phone_286:unknown_fact_semantics",
+        "phone_286:independent_access_exemption", "phone_286:rollback_verified",
+    } <= set(proof.get("checks", [])):
+        raise ValueError("wallet_first_fresh_schema: missing phone transition evidence")
     if name == "wallet_first_fresh_schema" and not {"promotion_populated_migration_dump_restore_exact","broadcast_fidelity_populated_qa_upgrade_preserves_original_evidence"} <= set(proof.get("checks", [])):
         raise ValueError("Missing populated migration restore proof")
     if name == "native_import_alias_duplicate" and "pasarguard_legacy_cache_disposition_exact_preserves_aged_live_preview_and_source_replay" not in proof.get("checks", []):
