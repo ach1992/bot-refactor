@@ -22,11 +22,13 @@ ROOT = Path(__file__).resolve().parents[1]
 ROOT_FILES = frozenset({
     "baseInfo.example.php", "bot.php", "config.php", "health.php", "index.php"
 })
-RUNTIME_DIRS = ("src/", "pay/", "phpqrcode/", "settings/", "messages/")
+RUNTIME_DIRS = ("src/", "pay/", "phpqrcode/", "settings/", "messages/",
+                "third_party/libphonenumber-lite/")
 # Canonical source inputs; the install ZIP carries just one legal file.
 NOTICE_FILES = frozenset({
     "LICENSE", "THIRD-PARTY-NOTICES.md", "LICENSES/WizWiz-MIT.txt",
     "LICENSES/LGPL-3.0.txt", "LICENSES/GPL-3.0.txt",
+    "third_party/libphonenumber-lite/LICENSE.txt",
 })
 
 

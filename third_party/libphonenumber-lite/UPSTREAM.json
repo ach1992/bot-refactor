@@ -1,0 +1,11 @@
+{
+  "repository": "https://github.com/giggsey/libphonenumber-for-php-lite",
+  "tag": "9.0.45",
+  "commit": "093bd3abc78366194eef57e89d493e43708ac76e",
+  "metadata_repository": "https://github.com/google/libphonenumber",
+  "metadata_tag": "v9.0.45",
+  "runtime_source": "src/",
+  "excluded": ["src/CountryCodeToRegionCodeMapForTesting.php"],
+  "license": "Apache-2.0",
+  "native_dependency": "mbstring"
+}

@@ -79,6 +79,8 @@ NATIVE_TESTS = (
 )
 
 OTHER_TESTS = (
+    ("phone_assurance", ("php", "tools/test_phone_assurance.php"), "stdout"),
+    ("phone_assurance_migration", ("python3", "tools/test_phone_assurance_migration.py"), "stdout"),
     ("ci_impact", ("python3", "tools/test_ci_impact.py"), "stdout"),
     ("installed_runtime_verification", ("python3", "tools/test_verify_installed_runtime.py"), "stdout"),
     ("public_health", ("python3", "tools/test_post_v9_public_health.py"), "stdout"),
