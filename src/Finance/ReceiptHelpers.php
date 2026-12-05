@@ -205,7 +205,7 @@ function achbotManualClaim(mysqli $connection, array $payInfo, string $method, i
             null,$chosenNetwork,(array)($GLOBALS['botState']??[]),$expectedMode,(string)$payInfo['hash_id']);
         return $result['status']==='issued';
     } catch (Throwable $e) {
-        if ($e instanceof DomainException && str_starts_with($e->getMessage(),'discount_')) throw $e;
+        if ($e instanceof DomainException && (str_starts_with($e->getMessage(),'discount_') || $e->getMessage()==='checkout_phone_required')) throw $e;
         achbotDiagnosticEvent('achbot.finance.checkout_manual_admission_deferred',[
             'pay_id'=>(int)$payInfo['id'],'actor_id'=>$userId,'method'=>$method
         ]+achbotDiagnosticLocalFailure($e),'warning');

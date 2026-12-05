@@ -512,6 +512,12 @@ function achbotGatewayAdminPage(string $data,?int $nonce=null): array {
                 'callback_data'=>'gr|u|'.$method.'|'.$tag]];
         $rows[]=[['text'=>achbotMessage('payment_settings.gateway_rule_admin.exempt_button'),
             'callback_data'=>'gr|e|'.$method]];
+        require_once __DIR__.'/PhoneAssurance.php';
+        try {
+            $phonePolicy=achbotPhoneAssurancePolicy($state,$method,time());
+            $phoneLabel=achbotMessage('phone_admin.title').' · '.achbotPhoneModeLabel($phonePolicy['mode']);
+        } catch (Throwable $ignored) {$phoneLabel=achbotMessage('phone_admin.unavailable');}
+        $rows[]=[['text'=>$phoneLabel,'callback_data'=>'gr|ph|'.$method]];
         return ['text'=>$text,'keyboard'=>achbotGatewayAdminMarkup(
             array_merge($rows,$methodBack))];
     }

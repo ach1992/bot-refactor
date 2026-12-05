@@ -1061,7 +1061,9 @@ CREATE TABLE `users` (
   `refcode` varchar(50) NOT NULL,
   `wallet` int(11) NOT NULL DEFAULT 0,
   `date` varchar(50) NOT NULL,
-  `phone` varchar(15) DEFAULT NULL,
+  `phone` varchar(16) DEFAULT NULL,
+  `phone_verification_source` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
+  `phone_verified_at` datetime(6) DEFAULT NULL,
   `refered_by` bigint(20) DEFAULT NULL,
   `step` varchar(1000) NOT NULL DEFAULT 'none',
   `freetrial` varchar(10) DEFAULT NULL,
@@ -1083,7 +1085,8 @@ CREATE TABLE `users` (
   KEY `idx_users_refered_by_v1` (`refered_by`),
   KEY `idx_users_wallet_v1` (`wallet`),
   CONSTRAINT `ck_users_marketing_preference` CHECK ((`marketing_consent` IS NULL AND `marketing_revision`=0 AND `marketing_changed_at` IS NULL) OR (`marketing_consent` IS NOT NULL AND `marketing_consent` IN (0,1) AND `marketing_revision`>0 AND `marketing_changed_at` IS NOT NULL)),
-  CONSTRAINT `ck_users_marketing_reenabled` CHECK (`marketing_reenabled_by` IS NULL OR (`marketing_consent` IS NOT NULL AND `marketing_consent`=0 AND `marketing_reenabled_by`>0))
+  CONSTRAINT `ck_users_marketing_reenabled` CHECK (`marketing_reenabled_by` IS NULL OR (`marketing_consent` IS NOT NULL AND `marketing_consent`=0 AND `marketing_reenabled_by`>0)),
+  CONSTRAINT `ck_users_phone_verification` CHECK ((`phone_verification_source` IS NULL AND `phone_verified_at` IS NULL) OR (`phone_verification_source` IS NOT NULL AND `phone_verification_source`='telegram_contact' AND `phone_verified_at` IS NOT NULL AND `phone` IS NOT NULL AND `phone` REGEXP '^[+][1-9][0-9]{1,14}$'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;

@@ -168,6 +168,23 @@ function startWalletPayment(mysqli $connection, $botUrl,
     return achbotWalletTopupPresentSelector($connection,$draftId,$actor,$botUrl);
 }
 
+function achbotWalletTopupSelectorProjection(mysqli $db,array $pay,string $botUrl,?string $selected=null): array {
+    require_once __DIR__.'/../Purchase/CheckoutPresentation.php';
+    require_once __DIR__.'/WalletPromotions.php';
+    $amount=(int)$pay['price'];$hash=(string)$pay['hash_id'];$needed=[];
+    $options=achbotCheckoutDraftPaymentOptions($db,(int)$pay['id'],(int)$pay['user_id'],$needed);
+    if ($selected!==null) {
+        $choice=achbotPhoneCheckoutChoice($selected);
+        if (!$choice || !isset($options[$choice['method']]) || isset($needed[$choice['method']]) ||
+            ($choice['network']!==null && !in_array($choice['network'],$options[$choice['method']],true))) $selected=null;
+    }
+    $keyboard=achbotCheckoutPaymentKeyboard('topup',$hash,$amount,array_keys($options),$botUrl,$needed,$selected);
+    $body=(achbotWalletTopupQuoteText($pay)?:achbotMessageHtml('wallet.wallet_start.selector_amount',['amount'=>number_format($amount)]))."\n\n".
+        achbotMessage($keyboard?'payment.select_method':'payment.no_available_method');
+    if ($selected===null) $keyboard[]=[['text'=>achbotMessage('legacy_buttons.cancel'),'callback_data'=>'dc_'.$hash]];
+    return [$body,$keyboard];
+}
+
 /** A committed draft and its Telegram delivery are separate facts.
  * The original payment lease serializes presentation and explicit recovery.
  * No automatic resend after an ambiguous Telegram response. */
@@ -184,13 +201,7 @@ function achbotWalletTopupPresentSelector(mysqli $db,int $draftId,int $actor,str
                 WHERE pay_row_id=? AND chat_id=? AND purpose IN ('selector','replace_wait') AND retired_reason IS NULL LIMIT 1",'ii',[$draftId,$actor]);
             if ($known) return 'created';
             require_once __DIR__.'/../Purchase/CheckoutPresentation.php';
-            $amount=(int)$pay['price'];$hash=(string)$pay['hash_id'];
-            $methods=array_keys(achbotCheckoutDraftPaymentOptions($db,$draftId,$actor));
-            $keyboard=achbotCheckoutPaymentKeyboard('topup',$hash,$amount,$methods,$botUrl);
-            require_once __DIR__.'/WalletPromotions.php';
-            $body=(achbotWalletTopupQuoteText($pay)?:achbotMessageHtml('wallet.wallet_start.selector_amount',['amount'=>number_format($amount)]))."\n\n".
-                achbotMessage($keyboard?'payment.select_method':'payment.no_available_method');
-            $keyboard[]=[['text'=>achbotMessage('legacy_buttons.cancel'),'callback_data'=>'dc_'.$hash]];
+            [$body,$keyboard]=achbotWalletTopupSelectorProjection($db,$pay,$botUrl);
             $reply=sendMessage($body,json_encode(['inline_keyboard'=>$keyboard],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),'HTML',$actor);
             $sentId=\AchBot\Telegram\Conversation\acknowledgedMessage($reply,$actor);
             if ($sentId===null || $sentId===$prompt || !achbotPayUxRegister($db,$draftId,$actor,$sentId,'selector')) {

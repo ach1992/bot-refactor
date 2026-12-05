@@ -148,7 +148,7 @@ function editorOpeningGeneration(array $cached): ?array {
     $receipt=receiptEditor($step);
     if ($receipt && $receipt['update']>0 && $receipt['opened_at']>0)
         return ['update'=>$receipt['update'],'opened_at'=>$receipt['opened_at']];
-    if (preg_match('/\A(?:promoEdit|discountCheckout_[1-9][0-9]*|editDiscount[A-Za-z]+[1-9][0-9]*|discount(?:Audience|Target|Archive)[1-9][0-9]*|grantDiscountUser[1-9][0-9]*|addDiscount[A-Za-z]+(?:\{.*\})?)\z/D',$step)) {
+    if (preg_match('/\A(?:phoneCheckout|phoneProfile|phoneRuleEdit|promoEdit|discountCheckout_[1-9][0-9]*|editDiscount[A-Za-z]+[1-9][0-9]*|discount(?:Audience|Target|Archive)[1-9][0-9]*|grantDiscountUser[1-9][0-9]*|addDiscount[A-Za-z]+(?:\{.*\})?)\z/D',$step)) {
         $token=json_decode((string)($cached['temp']??''),true);
         if (is_int($token['update']??null) && $token['update']>0 &&
             is_int($token['opened_at']??null) && $token['opened_at']>0)
@@ -170,7 +170,7 @@ function isBroadcastInlineEditor(string $step): bool {
  * source keyboard to include those sibling actions, not every staff action.
  */
 function broadcastProjectionEntry(string $action): bool {
-    return isBroadcastInlineEditor($action) || str_starts_with($action,'st|e|') ||
+    return str_starts_with($action,'gr|p') || str_starts_with($action,'pv_') || $action==='phone_profile' || isBroadcastInlineEditor($action) || str_starts_with($action,'st|e|') ||
         preg_match('/\A(?:chooseSendGroup_|broadcastDraftContent_)/D',$action)===1;
 }
 
@@ -178,7 +178,7 @@ function broadcastProjectionApplies(array $row,int $actor,$update): bool {
     $cb=isset($update->callback_query);
     $frame=source($update,$actor,$cb);
     if (!$frame) return false;
-    if (isBroadcastInlineEditor((string)($row['step']??''))) return true;
+    if (in_array($row['step']??null,['phoneCheckout','phoneProfile','phoneRuleEdit'],true) || isBroadcastInlineEditor((string)($row['step']??''))) return true;
     if (!$cb) return false;
     if (broadcastProjectionEntry($update->callback_query->data)) return true;
     if (!verifiedCallback($update,$actor,$frame->message_id)) return false;
@@ -188,7 +188,8 @@ function broadcastProjectionApplies(array $row,int $actor,$update): bool {
     return false;
 }
 
-/** Session-scoped presentation serialization, not a business authorization
+/** Shared actor-editor presentation serialization (originally Broadcast),
+ * not a business authorization
  * or row lock. Use the installation's existing DB lock-wait policy. */
 function broadcastProjectionLeaseName(\mysqli $db,int $actor): string {
     require_once __DIR__.'/../Panel/ProviderStorage.php';
@@ -203,7 +204,7 @@ function ownsBroadcastProjection(\mysqli $db,int $actor): bool {
 
 /** Admit every authoritative actor snapshot before it can drive an
  * authenticated webhook route: initial bootstrap and later registration
- * or phone-confirmation reads. Include openings and all updates that can
+ * or subsequent registration reads. Include openings and all updates that can
  * consume the active inline editor (Home/Back/Cancel and typed input).
  * Refresh under the existing session lease, never a row transaction.
  * Re-admission by the owning session does not acquire another lock
@@ -239,7 +240,7 @@ function guardBroadcastProjection(\mysqli $db,int $actor,array $row,$update): ?a
 }
 
 /** The same webhook failure/stale-admission contract at bootstrap and
- * after local registration/phone writes have returned to autocommit. */
+ * after local registration writes have returned to autocommit. */
 function adoptWebhookActorSnapshot(\mysqli $db,int $actor,array $row,$update): ?array {
     try {return guardBroadcastProjection($db,$actor,$row,$update);}
     catch (\Throwable $e) {
@@ -354,6 +355,7 @@ function transitionEditor(\mysqli $db,int $actor,array $cached,string $next='non
 function abandonedEditorPresentation(array $row,int $actor): string {
     $step=(string)($row['step']??'');
     if (in_array($step,['','none'],true) || str_starts_with($step,'achbotWalletTopup:committed:')) return 'idle';
+    if ($step==='phoneRuleEdit') return 'inline';
     if (str_starts_with($step,'achbotWalletGift:') || str_starts_with($step,'achbotWalletGiftOpening:')) return 'inline';
     $broadcastPrompt=broadcastEditorPrompt($row);
     if ($broadcastPrompt!==null) {

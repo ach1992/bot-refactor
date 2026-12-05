@@ -148,7 +148,8 @@ if(($spec['mode']??'flow')==='dispatch') {
   try {setUser(999999,'wallet');}
   catch(LogicException $e) {$GLOBALS['events'][]=['kind'=>'denied','reason'=>$e->getMessage()];}
 } elseif(($spec['mode']??'flow')==='set_phone') {
-  $GLOBALS['events'][]=['kind'=>'phone_set','result'=>setUser($spec['phone'],'phone')];
+  try {setUser($spec['phone'],'phone');}
+  catch(LogicException $e) {$GLOBALS['events'][]=['kind'=>'denied','reason'=>$e->getMessage()];}
 } elseif(($spec['mode']??'flow')==='retired_profile_set') {
   try {setUser('1','isAdmin');}
   catch(LogicException $e) {$GLOBALS['events'][]=['kind'=>'denied','reason'=>$e->getMessage()];}
@@ -184,10 +185,10 @@ def write_runtime(w: Path) -> None:
             "$joniedState = null;", "// Channel exemption is dispatched"),
         "onboarding-source.php":current_section("bot.php",
             '// "عضو شدم" is a navigation continuation',
-            "if($userInfo['phone'] == null"),
+            "$paymentHomeMatch=[];"),
         "menu-source.php":current_section("bot.php",
             "$paymentHomeMatch=[];",
-            "if ((require __DIR__.'/src/Finance/Routes/ManualCheckout.php')"),
+            "if ((require __DIR__.'/src/Finance/Routes/PhoneAssurance.php')"),
     }
     for file,body in files.items():
         (w/file).write_text(body.replace('achbotCurrentMessage(', 'fixtureCurrentMessage(').replace("__DIR__ . '/src/Telegram/UserProfile.php'","$root . '/src/Telegram/UserProfile.php'").replace("__DIR__.'/src/Telegram/UserProfile.php'","$root.'/src/Telegram/UserProfile.php'").replace("__DIR__.'/src/Subscription/Presentation.php'","$root.'/src/Subscription/Presentation.php'").replace("__DIR__.'/src/Telegram/Conversation.php'","$root.'/src/Telegram/Conversation.php'").replace("__DIR__.'/src/Finance/ManualCheckoutPresentation.php'","$root.'/src/Finance/ManualCheckoutPresentation.php'").replace("__DIR__.'/src/Telegram/UserEvents.php'","$root.'/src/Telegram/UserEvents.php'"),encoding="utf-8")
@@ -259,9 +260,9 @@ def main() -> None:
         auth.index("require_once 'config.php';"),
         "real_webhook_ingress_precedes_config_and_reg")
     yes(auth.index("if ($joinRequired)") < auth.index("achbotRegisterStartUser(") <
-        auth.index("if($userInfo['phone'] == null") <
-        auth.index("$paymentHomeMatch=[];"),
-        "real_join_then_registration_then_phone_then_menu")
+        auth.index("$paymentHomeMatch=[];") <
+        auth.index("if ((require __DIR__.'/src/Finance/Routes/PhoneAssurance.php')"),
+        "real_join_then_registration_then_menu_then_payment_phone")
 
     duplicates,scanned=catalog_labels()
     yes(duplicates==0 and scanned>100,"all_catalog_support_heading_duplicates_absent")
@@ -287,26 +288,17 @@ def main() -> None:
             "generic_profile_setter_cannot_write_wallet")
         r=run(actor=2397,mode='forbidden_wallet_set')
         yes(not r['rows'],"forbidden_wallet_set_cannot_create_user")
-        # The only non-editor field used by current runtime callers is phone.
-        # Preserve its exact legacy write and missing-row fallback, without
-        # changing the existing wallet or any unrelated user columns.
-        phone='+000000000001'
-        columns=[row.split('\t',1)[0] for row in native.sql(w,env,'SHOW COLUMNS FROM users',DB).splitlines()]
-        projection=','.join('`'+col+'`' for col in columns if col!='phone')
-        before=native.sql(w,env,'SELECT '+projection+' FROM users WHERE userid=1001',DB)
+        # Only the authenticated own-contact route may write a phone.
+        # The generic historical setter must neither change an existing
+        # actor nor create a missing one, including via its old fallback.
+        phone='+989123456789'
+        before=native.sql(w,env,'SELECT * FROM users WHERE userid=1001',DB)
         r=run(actor=1001,mode='set_phone',phone=phone)
-        yes(r['events']==[{'kind':'phone_set','result':None}] and
-            native.sql(w,env,'SELECT phone FROM users WHERE userid=1001',DB).strip()==phone and
-            native.sql(w,env,'SELECT '+projection+' FROM users WHERE userid=1001',DB)==before,
-            'phone_set_preserves_existing_user_fields')
-        r=run(actor=2396,mode='set_phone',phone=phone)
-        yes(r['events']==[{'kind':'phone_set','result':None}] and
-            native.sql(w,env,'SELECT userid,name,username,refcode,wallet,phone FROM users WHERE userid=2396',DB).strip()==
-            '2396\tFixture\tfixture_user\t0\t0\t'+phone,
-            'phone_set_preserves_missing_row_fallback')
-        native.sql(w,env,'UPDATE users SET phone=NULL WHERE userid=1001; DELETE FROM users WHERE userid=2396',DB)
-        # A retired internal field must not silently alias the phone write or
-        # fall through to the legacy missing-row insertion.
+        missing=run(actor=2396,mode='set_phone',phone=phone)
+        yes(r['events']==missing['events']==[{'kind':'denied','reason':'unsupported_user_field'}] and
+            native.sql(w,env,'SELECT * FROM users WHERE userid=1001',DB)==before and not missing['rows'],
+            'generic_phone_set_retired_without_user_write')
+        # Other retired fields likewise cannot mutate or create users.
         before=native.sql(w,env,'SELECT * FROM users WHERE userid=1001',DB)
         denied=run(actor=1001,mode='retired_profile_set')
         missing=run(actor=2396,mode='retired_profile_set')

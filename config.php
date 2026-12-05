@@ -476,8 +476,6 @@ function achbotBotToggleDefinitions(): array {
         'plandelkhahState'=>['default'=>'off','label'=>'admin_settings.config.get_bot_setting_keys.button.8ef9c2184e'],
         'increaseTimeState'=>['default'=>'off','label'=>'admin_settings.config.get_bot_setting_keys.button.070602773a'],
         'increaseVolumeState'=>['default'=>'off','label'=>'admin_settings.config.get_bot_setting_keys.button.4bbbd988ad'],
-        'requirePhone'=>['default'=>'off','label'=>'admin_settings.config.get_bot_setting_keys.button.bb9acf5637'],
-        'requireIranPhone'=>['default'=>'off','label'=>'admin_settings.config.get_bot_setting_keys.button.354012a9d5'],
         'sellState'=>['default'=>'off','label'=>'admin_settings.config.get_bot_setting_keys.button.3cd98f07be'],
         'botState'=>['default'=>'on','label'=>'admin_settings.config.get_bot_setting_keys.button.5a3a8ecb3c'],
         'searchState'=>['default'=>'off','label'=>'admin_settings.config.get_bot_setting_keys.button.c56b392566'],
@@ -547,7 +545,7 @@ function achbotAdminGatewayChange($update,int $actor,int $chat,int $message,
     global $connection;
     try {
         if ($actor<=0 || $primary<=0 || $chat!==$actor || $message<=0 ||
-            !in_array($kind,['toggle','audience','rule','number'],true))
+            !in_array($kind,['toggle','audience','rule','number','phone'],true))
             throw new RuntimeException('gateway_actor_or_operation_invalid');
         if ($kind==='toggle' && !in_array($key,achbotGatewayToggleFields(),true))
             throw new RuntimeException('gateway_toggle_unknown');
@@ -560,7 +558,7 @@ function achbotAdminGatewayChange($update,int $actor,int $chat,int $message,
             $value===null)) throw new RuntimeException('gateway_rule_message_invalid');
         $bound=$kind==='toggle' ? 'changeGateWays'.$key
               : ($kind==='audience' ? 'cycleGatewayAudience_'.$key
-              : ($kind==='rule' ? $key : (string)$value));
+              : (in_array($kind,['rule','phone'],true) ? $key : (string)$value));
         if (($kind!=='number' && strlen($bound)>64) ||
             !function_exists('achbotWebhookIngressAuthenticated') ||
             !achbotWebhookIngressAuthenticated())
@@ -607,7 +605,7 @@ function achbotAdminGatewayChange($update,int $actor,int $chat,int $message,
             $currentStep=(string)$current['step'];$currentEditor=$current;
         };
         $apply=static function(array $state) use(
-            $connection,$kind,$key,$sourceId,$actor,$message,$value,$pk,&$currentStep,&$currentEditor
+            $connection,$kind,$key,$sourceId,$actor,$message,$value,$pk,$update,&$currentStep,&$currentEditor
         ): array {
             // GET_LOCK in achbotMutateBotStates serializes all in-app writers.
             // setting.type is historically nonunique: refuse ambiguous rows.
@@ -654,6 +652,13 @@ function achbotAdminGatewayChange($update,int $actor,int $chat,int $message,
                 $map[$key]=$position===false?'off'
                     :$modes[($position+1)%count($modes)];
                 $state['gatewayAudience']=$map;
+            }
+            if ($kind==='phone') {
+                require_once __DIR__.'/src/Finance/PhoneAssuranceAdmin.php';
+                if (!str_starts_with($key,'gr|') ||
+                    !\AchBot\Telegram\Conversation\verifiedCallback($update,$actor,$message))
+                    throw new RuntimeException('phone_policy_callback_invalid');
+                $state=achbotPhoneAdminMutate($connection,$state,$key,$currentEditor,$update);
             }
             $newStep=null;
             if ($kind==='rule' || $kind==='number') {
@@ -1887,8 +1892,14 @@ function getUserInfoKeys($userId) {
             $subscriptionMessages[] = implode("\n\n", $chunk); 
         } 
  
-        return [ 
-            'inline_keyboard' => [ 
+        require_once __DIR__.'/src/Customers/PhoneIdentity.php';
+        $maskedPhone=achbotPhoneMasked(is_string($userInfos['phone']??null)?$userInfos['phone']:null);
+        return [
+            'inline_keyboard' => [
+                [
+                    ['text'=>($maskedPhone??achbotMessage('phone_assurance.status_none')).($maskedPhone===null?'':' · '.achbotMessage(achbotPhoneIdentitySatisfies($userInfos,'mobile')?'phone_assurance.status_verified':'phone_assurance.status_unknown')),'callback_data'=>'wizwizch'],
+                    ['text'=>achbotMessage('phone_admin.phone_label'),'callback_data'=>'wizwizch']
+                ],
                 [ 
                     $userUserName !== ''
                         ? ['text' => $userUserName, 'url' => "https://t.me/$userUserName"]
@@ -2927,31 +2938,7 @@ function setUser($value = 'none', $field = 'step'){
         require_once __DIR__.'/src/Telegram/Conversation.php';
         return \AchBot\Telegram\Conversation\transitionEditor($connection,(int)$from_id,$userInfo??[],(string)$value,update:$update??null)!==null;
     }
-    // Only phone registration still uses this internal non-editor path.
-    // Role, agency, trial, and other user fields have their own owning commands.
-    if ($field != 'phone') throw new LogicException('unsupported_user_field');
-
-    $stmt = $connection->prepare("SELECT * FROM `users` WHERE `userid`=?");
-    $stmt->bind_param("i", $from_id);
-    $stmt->execute();
-    $uinfo = $stmt->get_result();
-    $stmt->close();
-
-    
-    if($uinfo->num_rows == 0){
-        $stmt = $connection->prepare("INSERT INTO `users` (`userid`, `name`, `username`, `refcode`, `wallet`, `date`)
-                            VALUES (?,?,?, 0,0,?)");
-        $time = time();
-        $stmt->bind_param("issi", $from_id, $first_name, $username, $time);
-        $stmt->execute();
-        $stmt->close();
-    }
-    
-    $stmt = $connection->prepare("UPDATE `users` SET `phone` = ? WHERE `userid` = ?");
-
-    $stmt->bind_param("si", $value, $from_id);
-    $stmt->execute();
-    $stmt->close();
+    throw new LogicException('unsupported_user_field');
 }
 function sumerize($amount){
     require_once __DIR__ . '/src/Subscription/Presentation.php';

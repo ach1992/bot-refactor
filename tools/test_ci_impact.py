@@ -61,6 +61,15 @@ class ImpactTests(unittest.TestCase):
                 self.assertIn((ROOT / path).read_bytes(), bundled)
             for path in runtime:
                 self.assertEqual(archive.read(path), (ROOT / path).read_bytes())
+            # Prove the simple country check runs from the deployed package.
+            with tempfile.TemporaryDirectory(prefix="achbot-phone-package-") as temp:
+                archive.extractall(temp)
+                result = subprocess.run(["php","-r",
+                    'require $argv[1]."/src/Customers/PhoneIdentity.php"; '
+                    'echo json_encode(achbotPhoneSatisfiesMode(achbotPhoneInternational("989121234567"),"iran_mobile"));',temp],
+                    capture_output=True,text=True,check=True,timeout=15)
+                self.assertTrue(json.loads(result.stdout))
+        self.assertEqual((zipped,metadata),package_current.build())
         for path in notices:
             plan = self.plan(("M", path))
             self.assertEqual(plan["selected"], [])
@@ -406,6 +415,17 @@ class ImpactTests(unittest.TestCase):
                           "current_wallet_promotions","manual_checkout_conversation","payment_ux","current_channel_exemption"})
         self.assertIn("current_customer_routes", self.plan(("M","src/Telegram/UserProfile.php"))["selected"])
         self.assertEqual(self.plan(("M","tools/web_login_fixture.js"))["selected"],["current_web_copy_parity"])
+
+    def test_phone_assurance_semantic_ownership(self):
+        for path in ("src/Customers/PhoneIdentity.php", "src/Finance/PhoneAssurance.php"):
+            plan = self.plan(("M", path))
+            self.assertEqual(plan["mode"], "affected", path)
+            self.assertIn("phone_assurance", plan["selected"], path)
+            self.assertTrue(plan["requires_php"] and plan["package"], path)
+        for path in ("src/Finance/PhoneAssuranceAdmin.php", "src/Finance/PhoneCheckout.php"):
+            plan = self.plan(("M", path))
+            self.assertEqual(plan["mode"], "affected", path)
+            self.assertNotIn("phone_assurance", plan["selected"], path)
 
     def test_actual_shared_route_operation_owners(self):
         for path, expected in (

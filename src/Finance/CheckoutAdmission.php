@@ -8,6 +8,7 @@ require_once __DIR__.'/../Plans/Addons.php';
 require_once __DIR__.'/../Services/Ownership.php';
 require_once __DIR__.'/../Purchase/AgentPricing.php';
 require_once __DIR__.'/PromotionRules.php';
+require_once __DIR__.'/PhoneAssurance.php';
 
 /** The final schema owns newly selected payment methods. An error is never
  * interpreted as permission to fall back to a legacy balance writer. */
@@ -517,7 +518,9 @@ function achbotCheckoutMethodAllowedLocked(mysqli $db,string $method,int $actor,
 /** Configured audience-eligible methods for a positive quote; safe
  * network names only. The same pure configuration/quote builders are used
  * when issuing the original invoice, with no provider HTTP under locks. */
-function achbotCheckoutPaymentOptionsLocked(mysqli $db,int $actor,string $type,int $price): array {
+function achbotCheckoutPaymentOptionsLocked(mysqli $db,int $actor,string $type,int $price,?array &$phoneNeeded=null): array {
+    $projectPhone=$phoneNeeded!==null;
+    if ($projectPhone) $phoneNeeded=[];
     if ($price<=0) return [];
     $states=achbotPayUxCurrentStatesLocked($db)??[];
     $keys=null;$methods=[];
@@ -540,8 +543,18 @@ function achbotCheckoutPaymentOptionsLocked(mysqli $db,int $actor,string $type,i
             } else continue;
         }
         $methods[$method]=$networks;
+        if ($projectPhone && achbotPhoneAssuranceDecisionLocked($db,$actor,$states,$method,time())['status']==='needed')
+            $phoneNeeded[$method]=true;
     }
     return $methods;
+}
+
+/** Retain the existing method/network contract for consumers that only
+ * need eligibility; selectors additionally receive current phone needs. */
+function achbotCheckoutPaymentProjectionLocked(mysqli $db,int $actor,string $type,int $price): array {
+    $needed=[];
+    $options=achbotCheckoutPaymentOptionsLocked($db,$actor,$type,$price,$needed);
+    return ['payment_methods'=>array_keys($options),'payment_networks'=>$options,'phone_needed'=>$needed];
 }
 
 /** Common eligibility for an unclaimed current draft. The caller owns
@@ -556,7 +569,7 @@ function achbotCheckoutUnclaimedViewLocked(mysqli $db,array $pay,int $actor): vo
 
 /** Shared read-only snapshot for add-ons, top-ups and method submenus.
  * Keys are method names; only crypto entries contain safe network names. */
-function achbotCheckoutDraftPaymentOptions(mysqli $db,int $id,int $actor): array {
+function achbotCheckoutDraftPaymentOptions(mysqli $db,int $id,int $actor,?array &$phoneNeeded=null): array {
     $begun=false;
     try {
         if (!$db->begin_transaction()) throw new RuntimeException('checkout_view_begin');
@@ -565,7 +578,7 @@ function achbotCheckoutDraftPaymentOptions(mysqli $db,int $id,int $actor): array
         $pay=achbotProviderRow($db,'SELECT * FROM pays WHERE id=? AND user_id=? FOR UPDATE','ii',[$id,$actor]);
         if (!$pay) throw new DomainException('checkout_view_missing');
         achbotCheckoutUnclaimedViewLocked($db,$pay,$actor);
-        $methods=achbotCheckoutPaymentOptionsLocked($db,$actor,$pay['type'],(int)$pay['price']);
+        $methods=achbotCheckoutPaymentOptionsLocked($db,$actor,$pay['type'],(int)$pay['price'],$phoneNeeded);
         $db->rollback();
         return $methods;
     } catch (Throwable $e) {
@@ -618,7 +631,7 @@ function achbotCheckoutDraftView(mysqli $db,int $id,int $actor,array $states): ?
         $pay=achbotProviderRow($db,'SELECT * FROM pays WHERE id=? AND user_id=? FOR UPDATE','ii',[$id,$actor]);
         if (!$pay) throw new DomainException('checkout_view_missing');
         $view=achbotCheckoutDraftViewLocked($db,$pay,$actor,$states);
-        $view['payment_methods']=array_keys(achbotCheckoutPaymentOptionsLocked($db,$actor,$pay['type'],(int)$pay['price']));
+        $view+=achbotCheckoutPaymentProjectionLocked($db,$actor,$pay['type'],(int)$pay['price']);
         $db->rollback();return $view;
     } catch (Throwable $e) {
         if ($begun) try {$db->rollback();} catch (Throwable $ignored) {}
@@ -653,9 +666,14 @@ function achbotCheckoutAdmitDraftLocked(mysqli $db,array $pay,?array $attempt,
     if (!achbotPayUxUnclaimedDraftUsable($db,$pay,true) ||
         ((int)$pay['price']<0 || ($method!=='wallet' && (int)$pay['price']===0)) || !preg_match('/\A[A-Za-z0-9_-]{1,50}\z/D',$pay['hash_id']))
         throw new DomainException('checkout_draft_unavailable');
-    if (!$freeCommercial && !achbotCheckoutMethodAllowedLocked($db,$method,$uid,
-        achbotPayUxCurrentStatesLocked($db)??[],$pay['type'],(int)$pay['price']))
-        throw new DomainException('checkout_method_unavailable');
+    if (!$freeCommercial) {
+        $currentStates=achbotPayUxCurrentStatesLocked($db)??[];
+        if (!achbotCheckoutMethodAllowedLocked($db,$method,$uid,$currentStates,$pay['type'],(int)$pay['price']))
+            throw new DomainException('checkout_method_unavailable');
+        if ((int)$pay['price']>0 &&
+            achbotPhoneAssuranceDecisionLocked($db,$uid,$currentStates,$method,time())['status']==='needed')
+            throw new DomainException('checkout_phone_required');
+    }
     if (achbotProviderRow($db,'SELECT id FROM service_effects WHERE pay_row_id=? LIMIT 1 FOR UPDATE','i',[$id]))
         throw new DomainException('checkout_historical_effect_pending');
     // The owner and original pay row are already locked. A missing attempt

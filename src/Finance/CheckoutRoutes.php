@@ -217,6 +217,11 @@ function achbotCheckoutWalletCallback(mysqli $db,string $hash,int $actor,array $
             achbotCheckoutAdvance($db,(int)$r['operation'],$payId);
         } else alert(achbotMessage('wallet.wallet_settlement.process_wallet_payment.alert.978c658074'),true);
     } catch (Throwable $e) {
+        if ($e instanceof DomainException && $e->getMessage()==='checkout_phone_required') {
+            require_once __DIR__.'/PhoneCheckout.php';
+            achbotPhoneRefreshByHash($db,$actor,$hash,(int)($GLOBALS['message_id']??0),$GLOBALS['update']??null);
+            return;
+        }
         if ($e instanceof DomainException && str_starts_with($e->getMessage(),'discount_')) {
             alert(achbotMessage('payment.discounts.quote_changed'),true);return;
         }

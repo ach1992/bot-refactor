@@ -63,7 +63,7 @@ function achbotDiscountApplyCode(mysqli $db,int $id,string $code,int $actor,arra
                     ((int)$discount['expire_count']===-1 || (int)$discount['expire_count']>0))
                     $result=achbotDiscountApplyLocked($db,$pay,$view,$discount,$actor);
                 if (!$result['success'])
-                    $result['view']['payment_methods']=array_keys(achbotCheckoutPaymentOptionsLocked($db,$actor,$pay['type'],$price));
+                    $result['view']=array_replace($result['view'],achbotCheckoutPaymentProjectionLocked($db,$actor,$pay['type'],$price));
             }
         }
         if ($ownedEditor!==null)
@@ -102,13 +102,14 @@ function achbotDiscountApplyLocked(mysqli $db,array $pay,array $view,array $disc
     $q['policy']['discounts']=[$fact];
     try {achbotServiceQuoteRequest(achbotPromotionApplyQuoteUnits($q));}
     catch (DomainException|InvalidArgumentException $e) {return $result+['reason'=>'discount_not_for_service'];}
-    $methods=array_keys(achbotCheckoutPaymentOptionsLocked($db,$actor,$pay['type'],$newPrice));
-    if ($newPrice>0 && !$methods) return $result+['reason'=>'discount_no_monetary_method'];
+    $projection=achbotCheckoutPaymentProjectionLocked($db,$actor,$pay['type'],$newPrice);
+    if ($newPrice>0 && !$projection['payment_methods']) return $result+['reason'=>'discount_no_monetary_method'];
     $facts=[$fact];
     if (($view['context']['discounts']??null)!==$facts) {
         $view['context']['discounts']=$facts;
-        $view=achbotDiscountWriteDraftLocked($db,$pay,$view,$newPrice,$methods);
-    } else $view['payment_methods']=$methods;
+        $view=achbotDiscountWriteDraftLocked($db,$pay,$view,$newPrice,$projection['payment_methods']);
+    }
+    $view=array_replace($view,$projection);
     return ['success'=>true,'reason'=>'applied','price'=>$newPrice,'view'=>$view,'discount_value'=>$value,
         'bonus_days'=>achbotUnitWholeDelta($fact['days']??0,$fact['base_days']??0,'days'),
         'bonus_volume'=>achbotUnitWholeDelta($fact['volume']??0,$fact['base_volume']??0,'volume')];
@@ -148,8 +149,8 @@ function achbotDiscountRemove(mysqli $db,int $id,int $uid,array $states,string $
         $f=$view['context']['discounts'][0]??null;
         if (!$f) throw new DomainException('discount_draft_changed');
         unset($view['context']['discounts']);
-        $methods=array_keys(achbotCheckoutPaymentOptionsLocked($db,$uid,$pay['type'],$f['base']));
-        $view=achbotDiscountWriteDraftLocked($db,$pay,$view,$f['base'],$methods);
+        $projection=achbotCheckoutPaymentProjectionLocked($db,$uid,$pay['type'],$f['base']);
+        $view=array_replace(achbotDiscountWriteDraftLocked($db,$pay,$view,$f['base'],$projection['payment_methods']),$projection);
         if (!$db->commit()) throw new RuntimeException('discount_remove_commit');
         return $view;
     } catch (Throwable $e) {

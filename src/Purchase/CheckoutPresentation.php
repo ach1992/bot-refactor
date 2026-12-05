@@ -6,10 +6,51 @@ require_once __DIR__.'/../Admin/InstanceContent.php';
 require_once __DIR__.'/../Telegram/Conversation.php';
 require_once __DIR__.'/Core.php';
 
-/** Shared payment rows for every current checkout. Only established
- * mode-specific labels and navigation differ; eligibility is decided once
- * by CheckoutAdmission. No transport or monetary effect is owned here. */
-function achbotCheckoutPaymentKeyboard(string $mode,string $hash,int $amount,array $methods,string $botUrl): array {
+/** Compact UI coordinates for existing method/network routes. They contain
+ * no amount or authorization; the selected original draft owns both. */
+function achbotPhoneCheckoutChoice(string $tag): ?array {
+    return match($tag) {
+        'B'=>['method'=>'bank_transfer','network'=>null],
+        'G'=>['method'=>'gift_card','network'=>null],
+        'N'=>['method'=>'nowpayments','network'=>null],
+        'Z'=>['method'=>'zarinpal','network'=>null],
+        'P'=>['method'=>'nextpay','network'=>null],
+        'W'=>['method'=>'wallet','network'=>null],
+        'b'=>['method'=>'manual_usdt','network'=>'BEP20'],
+        'c'=>['method'=>'manual_usdt','network'=>'TRC20'],
+        'e'=>['method'=>'manual_usdt','network'=>'ERC20'],
+        't'=>['method'=>'manual_trx','network'=>'TRON'],
+        default=>null
+    };
+}
+function achbotPhoneCheckoutButton(string $tag,string $hash,string $botUrl,array $needed): ?array {
+    $choice=achbotPhoneCheckoutChoice($tag);
+    if (!$choice) return null;
+    $method=$choice['method'];
+    $label=match($tag) {
+        'B'=>achbotMessage('legacy_buttons.cart_to_cart'),
+        'G'=>achbotMessage('legacy_buttons.gift_card'),
+        'N'=>achbotMessage('legacy_buttons.now_payment_gateway'),
+        'Z'=>achbotMessage('legacy_buttons.zarinpal_gateway'),
+        'P'=>achbotMessage('legacy_buttons.nextpay_gateway'),
+        'W'=>achbotMessage('legacy_buttons.pay_with_wallet'),
+        default=>achbotManualCryptoOptions([$method=>[$choice['network']]])[$tag]['label']
+    };
+    if (isset($needed[$method]))
+        return ['text'=>$label.achbotMessage('phone_assurance.required_suffix'),'callback_data'=>'pv_'.$tag.'_'.$hash];
+    if (in_array($tag,['N','Z','P'],true)) {
+        $url=achbotPayUxHostedLink($method,$hash,$botUrl);
+        return $url===null?null:['text'=>$label,'url'=>$url];
+    }
+    $prefix=match($tag) {'B'=>'pm_b_','G'=>'pm_g_','W'=>'pw_',default=>'mc_'.$tag.'_'};
+    return ['text'=>$label,'callback_data'=>$prefix.$hash];
+}
+
+/** Shared payment rows for every current checkout. Preserve OFF behavior
+ * and every established route. Only an eligible, unsatisfied method gets
+ * the authenticated step-up action; a resumed selection uses its original
+ * payment button and requires a new explicit click, not contact-as-payment. */
+function achbotCheckoutPaymentKeyboard(string $mode,string $hash,int $amount,array $methods,string $botUrl,array $needed=[],?string $selected=null): array {
     if (!in_array($mode,['standard','custom','renew','day','volume','topup'],true)) throw new InvalidArgumentException('checkout_mode_invalid');
     if ($amount===0 && $mode!=='topup') {
         $label=match($mode) {
@@ -21,26 +62,28 @@ function achbotCheckoutPaymentKeyboard(string $mode,string $hash,int $amount,arr
         return [[['text'=>$label,'callback_data'=>'pw_'.$hash]]];
     }
     if ($amount<=0) return [];
+    if ($selected!==null) {
+        $choice=achbotPhoneCheckoutChoice($selected);
+        if ($choice && in_array($choice['method'],$methods,true) &&
+            !isset($needed[$choice['method']]) && ($mode!=='topup' || $selected!=='W')) {
+            $button=achbotPhoneCheckoutButton($selected,$hash,$botUrl,$needed);
+            if ($button!==null) return [[$button],[['text'=>achbotMessage('phone_assurance.back_methods'),'callback_data'=>'pv_back_'.$hash]]];
+        }
+    }
     $keyboard=[];
-    if (in_array('bank_transfer',$methods,true))
-        $keyboard[]=[['text'=>achbotMessage('legacy_buttons.cart_to_cart'),'callback_data'=>'pm_b_'.$hash]];
-    if (in_array('gift_card',$methods,true))
-        $keyboard[]=[['text'=>achbotMessage('legacy_buttons.gift_card'),
-            'callback_data'=>'pm_g_'.$hash]];
-    if (in_array('manual_usdt',$methods,true) || in_array('manual_trx',$methods,true)) {
+    foreach (['B','G'] as $tag)
+        if (in_array(achbotPhoneCheckoutChoice($tag)['method'],$methods,true))
+            $keyboard[]=[achbotPhoneCheckoutButton($tag,$hash,$botUrl,$needed)];
+    $crypto=array_values(array_intersect(['manual_usdt','manual_trx'],$methods));
+    if ($crypto) {
         $label=achbotMessage('purchase.catalogue.button.e729457ba2');
+        if (!array_diff($crypto,array_keys($needed))) $label.=achbotMessage('phone_assurance.required_suffix');
         $keyboard[]=[['text'=>$label,'callback_data'=>'mcm_'.$hash]];
     }
-    foreach (['nowpayments'=>achbotMessage('legacy_buttons.now_payment_gateway'),
-        'zarinpal'=>achbotMessage('legacy_buttons.zarinpal_gateway'),
-        'nextpay'=>achbotMessage('legacy_buttons.nextpay_gateway')] as $method=>$label) {
-        if (!in_array($method,$methods,true)) continue;
-        $url=achbotPayUxHostedLink($method,$hash,$botUrl);
-        if ($url!==null) $keyboard[]=[['text'=>$label,'url'=>$url]];
-    }
-    if ($mode!=='topup' && in_array('wallet',$methods,true)) {
-        $label=achbotMessage('legacy_buttons.pay_with_wallet');
-        $keyboard[]=[['text'=>$label,'callback_data'=>'pw_'.$hash]];
+    foreach (['N','Z','P','W'] as $tag) {
+        if (($tag==='W' && $mode==='topup') || !in_array(achbotPhoneCheckoutChoice($tag)['method'],$methods,true)) continue;
+        $button=achbotPhoneCheckoutButton($tag,$hash,$botUrl,$needed);
+        if ($button!==null) $keyboard[]=[$button];
     }
     return $keyboard;
 }
@@ -197,29 +240,34 @@ function achbotCheckoutBenefitCard(array $view,bool $noMethod,bool $rejectionSho
     return achbotPurchaseCardSections([$msg,$description,$prompt]);
 }
 
-function achbotRenderCheckoutDraft(mysqli $db,array $view,string $botUrl,bool $offerDiscount,bool $discountRejectionAlreadyShown=false,?int $preferredSelector=null,bool $appendAfterInput=false): bool {
+function achbotRenderCheckoutDraft(mysqli $db,array $view,string $botUrl,bool $offerDiscount,bool $discountRejectionAlreadyShown=false,?int $preferredSelector=null,bool $appendAfterInput=false,?string $selected=null): bool {
     $pay=$view['pay'];$q=$view['quote'];$plan=$view['plan'];$mode=$view['mode'];
     if (achbotPayUxReceiptCancelled($db,(int)$pay['id'])) return false;
 
     $hash_id=$pay['hash_id'];$actor=(int)$pay['user_id'];$amount=(int)$pay['price'];
     $renew=$mode==='renew';$addon=in_array($mode,['day','volume'],true);
     $methods=$view['payment_methods'];
-    $keyboard=achbotCheckoutPaymentKeyboard($mode,$hash_id,$amount,$methods,$botUrl);
+    if ($selected!==null) {
+        $choice=achbotPhoneCheckoutChoice($selected);
+        if (!$choice || $amount<=0 || !in_array($choice['method'],$methods,true) || isset($view['phone_needed'][$choice['method']]) ||
+            ($choice['network']!==null && !in_array($choice['network'],$view['payment_networks'][$choice['method']]??[],true))) $selected=null;
+    }
+    $keyboard=achbotCheckoutPaymentKeyboard($mode,$hash_id,$amount,$methods,$botUrl,$view['phone_needed']??[],$selected);
     $noMethod=$amount>0 && !$keyboard;
     $discount=$view['context']['discounts'][0]??null;
     $campaign=$view['context']['campaign']??null;
-    if ($discount!==null) {
+    if ($selected===null && $discount!==null) {
         $keyboard[]=[
             ['text'=>achbotMessage('payment.discounts.change_code'),'callback_data'=>'dsc_'.$hash_id],
             ['text'=>achbotMessage('payment.discounts.remove_code'),'callback_data'=>'dsr_'.$hash_id]
         ];
-    } elseif (($offerDiscount || $noMethod || $discountRejectionAlreadyShown) && ($campaign===null || ($campaign['terms']['config']['stack']??false)===true))
+    } elseif ($selected===null && ($offerDiscount || $noMethod || $discountRejectionAlreadyShown) && ($campaign===null || ($campaign['terms']['config']['stack']??false)===true))
         $keyboard[]=[['text'=>achbotMessage('purchase.catalogue.button.05c3a1e3f4'),'callback_data'=>'dsc_'.$hash_id]];
-    if ($mode==='standard') {
+    if ($selected===null && $mode==='standard') {
         $buyType=(int)$pay['agent_bought']===1?((int)$pay['agent_count']>0?'much':'one'):'none';
         $back='selectCategory'.$view['context']['category_id'].'_'.$q['server_id'].'_'.$buyType;
         $keyboard[]=[['text'=>achbotMessage('legacy_buttons.back_to_main'),'callback_data'=>$back]];
-    } else {
+    } elseif ($selected===null) {
         $keyboard[]=[['text'=>achbotMessage('legacy_buttons.cancel'),'callback_data'=>'dc_'.$hash_id]];
     }
     $notice=achbotMessage('payment.discounts.no_monetary_method');

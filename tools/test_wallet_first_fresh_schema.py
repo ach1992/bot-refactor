@@ -172,9 +172,9 @@ def main():
         new=set(sql('fresh_single','SHOW TABLES').splitlines())
         expected={'storage_maintenance','broadcast_automations','broadcast_automation_members','broadcast_ad_entries','broadcast_ad_attributions','promotion_admin_drafts', 'customer_segments', 'broadcast_recipients', 'broadcast_history_cleanup', 'add_link', 'bc_jobs', 'bc_messages', 'chats', 'chats_info', 'discounts', 'discount_redemptions', 'discount_allowance_adjustments', 'gift_list', 'increase_day', 'increase_order', 'increase_plan', 'needed_sofwares', 'orders_list', 'payment_attempts', 'payment_delivery_attempts', 'payment_delivery_intents', 'payment_delivery_parts', 'payment_followup_attempts', 'payment_followup_intents', 'payment_message_refs', 'payment_transactions', 'pays', 'referral_awards', 'send_list', 'server_categories', 'server_config', 'server_info', 'server_plans', 'service_effects', 'service_mutations', 'service_operations', 'service_plan_changes', 'setting', 'users', 'wallet_adjustments', 'wallet_entries'}
         assert new==expected and not (new & RETIRED),(new-expected,expected-new)
-        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()")=='639'
+        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()")=='641'
         assert sql('fresh_single',"SELECT COUNT(*) FROM (SELECT TABLE_NAME,INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() GROUP BY TABLE_NAME,INDEX_NAME) AS indexes")=='182'
-        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_TYPE='CHECK'")=='59'
+        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_TYPE='CHECK'")=='60'
         assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE()")=='40'
         checks.append('current_schema_structure_counts')
         checks.append('exact_current_table_set')
@@ -274,8 +274,10 @@ def main():
         for stmt in promotion_statements():sql(upgrade,stmt)
         from lifecycle_281_schema_plan import statements as lifecycle_statements
         from plan_282_schema_plan import statements as plan_statements
+        from phone_286_schema_plan import statements as phone_statements
         for stmt in lifecycle_statements():sql(upgrade,stmt)
         for stmt in plan_statements():sql(upgrade,stmt)
+        for stmt in phone_statements():sql(upgrade,stmt)
         assert old_rows()==before
         assert sql(upgrade,"SELECT COUNT(*) FROM discount_redemptions WHERE id>0 AND wallet_pay_id IS NULL AND gift_message_id IS NULL AND wallet_owner_row_id IS NULL AND wallet_facts IS NULL AND wallet_entry_id IS NULL")=='4'
         assert sql(upgrade,"SELECT COUNT(DISTINCT id) FROM discount_redemptions")=='4'
@@ -323,6 +325,7 @@ def main():
         for stmt in promotion_statements(from_qa_broadcast=True):sql(qa,stmt)
         for stmt in lifecycle_statements():sql(qa,stmt)
         for stmt in plan_statements():sql(qa,stmt)
+        for stmt in phone_statements():sql(qa,stmt)
         assert sql(qa,projection)==original
         assert sql(qa,"SELECT CONCAT(userid,':',message_id,':',pinned,':',reply_markup IS NULL) FROM bc_messages WHERE broadcast_id=91")=='1002:887:1:1'
         assert sql(qa,"SELECT CONCAT(new_html,':',replacement_markup IS NULL,':',unknown_markup_cnt) FROM bc_jobs WHERE id=91")=='original edit:1:0'
@@ -358,6 +361,7 @@ def main():
         original_send=sql(lifecycle,'SELECT id,type,state,title,text,tracking_seconds,attribution_seconds FROM send_list')
         for stmt in lifecycle_statements():sql(lifecycle,stmt)
         for stmt in plan_statements():sql(lifecycle,stmt)
+        for stmt in phone_statements():sql(lifecycle,stmt)
         assert sql(lifecycle,'SELECT * FROM broadcast_ad_entries')==original_ad
         assert sql(lifecycle,'SELECT id,type,state,title,text,tracking_seconds,attribution_seconds FROM send_list')==original_send
         assert sql(lifecycle,'SELECT COUNT(*) FROM send_list WHERE ad_compacted_ack=0 AND ad_compacted_touched=0')=='5'
@@ -394,6 +398,7 @@ def main():
         sql(prior,'UPDATE server_plans SET days=1 WHERE id=4')
         before=sql(prior,"SELECT "+columns+" FROM server_plans ORDER BY id")
         for stmt in plan_statements():sql(prior,stmt)
+        for stmt in phone_statements():sql(prior,stmt)
         assert sql(prior,"SELECT "+columns+" FROM server_plans ORDER BY id")==before
         expected_rows=[(1,30*86400,2*1073741824),(2,0,0),(3,24855*86400,16777218*1073741824),(4,86400,1073741824)]
         assert sql(prior,'SELECT id,duration_seconds,volume_bytes FROM server_plans ORDER BY id')=='\n'.join('\t'.join(map(str,r)) for r in expected_rows)
@@ -480,6 +485,11 @@ def main():
     assert proof['complete'] is True and proof['section']=='catalogue-migration' and proof['mysqli_modes']==['strict']
     assert set(proof['checks'])==expected and proof['cases']==len(expected)
     checks.extend(proof['checks'])
+    # Reuse the one history-bearing suite; the phone fixture remains socket-only.
+    from test_phone_assurance_migration import run as phone_migration
+    phone_proof=phone_migration()
+    assert phone_proof['status']=='PASS'
+    checks.extend('phone_286:'+case for case in phone_proof['checks'])
     result=dict(complete=True,status='PASS',cases=len(checks),tables=len(new),
                 checks=checks,external_requests=0)
     if args.report:args.report.write_text(json.dumps(result,indent=2)+'\n')

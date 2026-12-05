@@ -51,7 +51,7 @@ $connection=new PromotionPreviewRaceConnection('localhost','root','',$dbName,0,$
 ''',1)
 
 # Pause after the real conditional admission of an initially idle snapshot,
-# before the actual registration/phone route can adopt a different row.
+# before the actual registration route can adopt a different row.
 DRIVER=DRIVER.replace("$fixtureStaleProjection=$userInfo===null;",r'''
 $fixtureStaleProjection=$userInfo===null;
 if (isset($spec['projection_bootstrap_gate'])) {
@@ -1446,24 +1446,18 @@ def main():
 
         # The newer /start initially sees idle and owns no lease. An older
         # opener commits its generation and pauses at the real transport.
-        # Registration (or phone confirmation) now adopts that generation.
-        def race_late_adoption(label,actor,phone=False,**old_args):
+        # Registration now adopts that generation.
+        def race_late_adoption(label,actor,**old_args):
             old_event=next(events);new_event=next(events);mid=748
             early=label+'_bootstrap';opening=label+'_old';late=label+'_new'
             assert sql(f"SELECT step FROM users WHERE userid={actor}")=='none'
             args=dict(text='/start')
-            if phone:
-                args=dict(text='',contact=dict(user_id=actor,phone_number='+980000000000'))
             with ThreadPoolExecutor(3) as pool:
                 consumer=pool.submit(run,'shortcut',actor=actor,update_id=new_event,
                     projection_bootstrap_gate=early,projection_wait=late,
                     projection_assert_lease=True,projection_after=opening,**args)
                 try:
                     wait_projection(early,'ready',consumer)
-                    if phone:
-                        # A customer admitted the phone gate, then became an
-                        # authorized operator before its fresh row read.
-                        sql(f"UPDATE users SET isAdmin=1 WHERE userid={actor}")
                     opener=pool.submit(auto,actor=actor,callback=date_action,message_id=mid,
                         update_id=old_event,projection_gate=opening,**old_args)
                     wait_projection(opening,'ready',opener)
@@ -1484,7 +1478,7 @@ def main():
             assert first['events'][0][4]==mid,first
             assert sql(f"SELECT CONCAT(step,':',COALESCE(temp,'NULL')) FROM users WHERE userid={actor}")=='none:NULL'
             assert [e for e in second['events'] if e[0]=='markup']==[['markup',mid,'{"inline_keyboard":[]}']],second
-            assert [e[0] for e in second['events']]==(['send','markup','send'] if phone else ['markup','send']),second
+            assert [e[0] for e in second['events']]==['markup','send'],second
             assert not any(e[0] in ('edit','delete') for e in second['events']),second
             assert any(e[0]=='send' and catalog_message('legacy_messages.operation_canceled') in e[1] for e in second['events']),second
             return second
@@ -1497,17 +1491,6 @@ def main():
         assert [e[0] for e in reentrant['events']]==['markup','send'],reentrant
         assert reentrant['events'][0][1]==749 and prompt_state()==('none','NULL'),reentrant
         cases.append('bound_prompt_late_start_registration_and_reentrant_admission')
-
-        old_phone_gate=state.get('requirePhone')
-        state['requirePhone']='on';save_state()
-        sql("UPDATE users SET isAdmin=0,phone=NULL WHERE userid=9002")
-        phone=race_late_adoption('phone_late',9002,phone=True,edit_result=None)
-        assert phone['events'][0][1]==catalog_message('legacy_messages.phone_confirmed'),phone
-        assert sql("SELECT CONCAT(phone,':',isAdmin,':',first_start) FROM users WHERE userid=9002")=='+980000000000:1:sent'
-        if old_phone_gate is None:state.pop('requirePhone',None)
-        else:state['requirePhone']=old_phone_gate
-        save_state()
-        cases.append('bound_prompt_late_phone_refresh_after_role_change_unknown_edit')
 
         # Force a zero-row conditional binding after a real replacement ACK.
         missing=dict(ok=False,error_code=400,description='Bad Request: message to edit not found')

@@ -11,7 +11,7 @@ Registered payment methods share `achbotCheckoutMethodAllowedLocked()` in
 `achbotPayUxAudienceAllowedInState()` for current audience and enable flags. The feature uses existing
 `setting.type=BOT_STATES`, `users`, `pays` and `orders_list` rows and
 existing indexed reads; **no new table, migration, provider network call or
-historical backfill**.
+historical backfill** for gateway eligibility itself. The independent phone-assurance feature below has its own reviewed schema transition.
 
 - Methods: `nowpayments`, `zarinpal`, `nextpay`, `bank_transfer`,
   `gift_card`, `manual_usdt`, `manual_trx` and `wallet`.
@@ -209,3 +209,14 @@ The current gate covers real audience-rule evaluation, live-setting admission
 boundaries, permission and stale/replay rejection. See [CI validation](CI-VALIDATION.md).
 New methods register their own configuration/proof in the shared adapter
 boundary; there is no second eligibility engine.
+
+
+## Per-method phone assurance
+
+The version-1 `gatewayPhoneAssurance` document in `BOT_STATES` is independent of gateway eligibility, amount limits and gateway-access exemptions. Missing method policy defaults to `off`; invalid explicit configuration is not silently treated as disabled. Modes are `off`, `mobile` (the customer's own Telegram Contact in international number format), and `iran_mobile` (the same Contact with the +98 country code and a ten-digit national number). This is a deliberately approximate country-format check, not SIM ownership, carrier verification, OTP, or KYC; no external dependency is used.
+
+Method-specific numeric user IDs and an optional typed customer expression exempt only the phone check, never grant gateway eligibility. The administrator uses the existing gateway-settings authority and the shared audience compiler/editor. A draft condition or ID change is saved explicitly against the current policy fingerprint; the native RTL preview includes all configured IDs and scopes, with paging instead of truncation.
+
+Only otherwise eligible methods are offered; unsatisfied methods carry the verification marker and open a private own-contact keyboard. A current editor binds the actor, payment draft, selected method/network, quote fingerprint and policy fingerprint. Valid Contact saves canonical number and actual provenance/time; it does not issue an invoice, fund an operation, or debit Wallet. The customer returns to the selected original payment action. A changed draft or policy refreshes the selector; cancellation removes the temporary keyboard. Existing profile numbers without trusted provenance are not evidence of verification; account summaries show masked numbers and customers can reconfirm or correct their own Contact.
+
+The common first positive checkout admission evaluates current phone policy under the existing actor/payment/settings locks, including direct hosted requests. Already issued/funded obligations, recovery, settlement, zero-price and automatic renewals are not newly gated. The reviewed migration is defined by `tools/phone_286_schema_plan.py` and tested by `tools/test_phone_assurance_migration.py`; it preserves existing numbers, normalizes safe legacy formats without inventing provenance, initializes all methods off for the approved legacy-off baseline, and refuses enabled/ambiguous historical policies pending an explicit mapping. Installed migration/activation is a separate authorization.

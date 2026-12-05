@@ -79,6 +79,7 @@ NATIVE_TESTS = (
 )
 
 OTHER_TESTS = (
+    ("phone_assurance", ("php", "tools/test_phone_assurance.php"), "stdout"),
     ("ci_impact", ("python3", "tools/test_ci_impact.py"), "stdout"),
     ("installed_runtime_verification", ("python3", "tools/test_verify_installed_runtime.py"), "stdout"),
     ("public_health", ("python3", "tools/test_post_v9_public_health.py"), "stdout"),
@@ -838,6 +839,21 @@ REQUIRED_SCENARIOS = {
         "overlapping_receipt_admission_first",
     ),
     "current_customer_routes": (
+        "phone_first_admission_locked_manual_wallet_hosted",
+        "phone_contact_provenance_resume_and_original_receipt",
+        "phone_policy_change_and_cancel_refresh_original",
+        "phone_exemption_independent_of_gateway_access",
+        "phone_admin_atomic_mode_and_id_editor",
+        "phone_admin_nested_expression_and_full_rich_preview",
+        "phone_changed_discount_quote_discards_contact_and_restores_current_selector",
+        "phone_admin_id_preview_preserves_condition_and_all_pages",
+        "phone_admin_clear_condition_preview_preserves_all_explicit_ids",
+        "phone_admin_stale_save_rejected_current_revision_usable",
+        "phone_admin_conflicting_policy_denies_old_baseline",
+        "phone_admin_revoked_capability_denies_save",
+        "phone_profile_correction_and_masked_readback",
+        "phone_topup_exact_resume_and_admission",
+        "phone_current_policy_wins_over_waiting_wallet_admission",
         "discount_malformed_historical_admin_view_preserves_evidence",
         "expired_unadmitted_current_draft_only_home_and_uncertain_retains_recovery",
         'discount_actual_hold_expiry_settlement_replay_and_full_unfulfilled_restore',
@@ -1113,6 +1129,13 @@ def validate_proof(name: str, raw: str) -> dict:
             or proof.get("private_module_guard") is not True
             or proof.get("loopback_only") is not True):
         raise ValueError(f"{name}: incomplete direct-access denial evidence")
+    if name == "wallet_first_fresh_schema" and not {
+        "phone_286:exact_stable_off_mapping", "phone_286:customer_data_settings_preserved",
+        "phone_286:unapproved_duplicate_repeat_rejected", "phone_286:backup_restored",
+        "phone_286:locked_policy_decisions", "phone_286:unknown_fact_semantics",
+        "phone_286:independent_access_exemption", "phone_286:rollback_verified",
+    } <= set(proof.get("checks", [])):
+        raise ValueError("wallet_first_fresh_schema: missing phone transition evidence")
     if name == "wallet_first_fresh_schema" and not {"promotion_populated_migration_dump_restore_exact","broadcast_fidelity_populated_qa_upgrade_preserves_original_evidence"} <= set(proof.get("checks", [])):
         raise ValueError("Missing populated migration restore proof")
     if name == "native_import_alias_duplicate" and "pasarguard_legacy_cache_disposition_exact_preserves_aged_live_preview_and_source_replay" not in proof.get("checks", []):

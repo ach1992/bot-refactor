@@ -1,6 +1,6 @@
 <?php
 /** Shared current manual checkout selection, receipt prompt and evidence route.
- * Runs after the same registration/membership/phone/Home gates as purchase. */
+ * Runs after the same registration/membership/Home gates as purchase. */
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/../ManualCheckoutPresentation.php';
 
@@ -113,6 +113,11 @@ if (preg_match('/\A(pm_([bg])|rs|rv|rc|dc)_([A-Za-z0-9_-]{1,50})\z/D',$action,$m
             achbotManualPresentInvoice($connection,$pay,$actor,$manual[2]==='b'?'bank_transfer':'gift_card',null,(int)$message_id);
         }
     } catch (Throwable $error) {
+        if ($error instanceof DomainException && $error->getMessage()==='checkout_phone_required') {
+            require_once __DIR__.'/../PhoneCheckout.php';
+            achbotPhoneRefreshByHash($connection,$actor,$hash??$hashId,(int)$message_id,$update);
+            return;
+        }
         if ($error instanceof DomainException && $error->getMessage()==='discount_wallet_topup_quote_changed') {
             alert(achbotMessage('wallet_promotion.topup_changed'),true);
             sendMessage(achbotMessage('wallet_promotion.topup_changed'),json_encode(['inline_keyboard'=>[[['text'=>achbotMessage('bot.bot.my_info.button.3d0ddff816'),'callback_data'=>'increaseMyWallet']]]],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),'HTML');
@@ -160,7 +165,8 @@ if ($isMenu || $isPick) {
                 return true;
             }
             if (!achbotPayUxCurrentDraft($pay)) return false;
-            $options=achbotManualCryptoOptions(achbotCheckoutDraftPaymentOptions($connection,$payId,$actor));
+            $needed=[];
+            $options=achbotManualCryptoOptions(achbotCheckoutDraftPaymentOptions($connection,$payId,$actor,$needed));
             if (!$isMenu) {
                 $option=$options[$pickMatch[1]]??null;
                 if (!$option) {
@@ -175,8 +181,9 @@ if ($isMenu || $isPick) {
                 return true;
             }
             $keyboard=[];
+            require_once __DIR__.'/../../Purchase/CheckoutPresentation.php';
             foreach ($options as $tag=>$option)
-                $keyboard[]=[['text'=>$option['label'],'callback_data'=>'mc_'.$tag.'_'.$hashId]];
+                $keyboard[]=[achbotPhoneCheckoutButton($tag,$hashId,(string)$GLOBALS['botUrl'],$needed)];
             $keyboard[]=[['text'=>achbotMessage('labels.home'),'callback_data'=>'dc_'.$hashId]];
             $body=achbotMessage('manual_payment.manual_crypto.message.d05b7cfc7d').
                 achbotMessage('manual_payment.manual_crypto.text.0a49531de8').
@@ -193,6 +200,11 @@ if ($isMenu || $isPick) {
         if (!$done) answerCallbackQuery($callbackId,achbotMessage('manual_payment.manual_crypto.alert.d0d07ef447'),true);
         return;
     } catch (Throwable $error) {
+        if ($error instanceof DomainException && $error->getMessage()==='checkout_phone_required') {
+            require_once __DIR__.'/../PhoneCheckout.php';
+            achbotPhoneRefreshByHash($connection,$actor,$hash??$hashId,(int)$message_id,$update);
+            return;
+        }
         if ($error instanceof DomainException && $error->getMessage()==='discount_wallet_topup_quote_changed') {
             answerCallbackQuery($callbackId,achbotMessage('wallet_promotion.topup_changed'),true);
             sendMessage(achbotMessage('wallet_promotion.topup_changed'),json_encode(['inline_keyboard'=>[[['text'=>achbotMessage('bot.bot.my_info.button.3d0ddff816'),'callback_data'=>'increaseMyWallet']]]],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),'HTML');

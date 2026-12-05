@@ -459,7 +459,7 @@ def main():
     p.add_argument('--run-disposable',required=True,action='store_true')
     p.add_argument('--report',type=Path)
     p.add_argument('--focused-commerce-report',action='store_true')
-    p.add_argument('--section',choices=('all','checkout','content','catalogue-admin','shared-commerce','change-plan'),default='all')
+    p.add_argument('--section',choices=('all','checkout','content','catalogue-admin','shared-commerce','change-plan','phone'),default='all')
     args=p.parse_args();cases=[]
     if args.focused_commerce_report and args.section!='all':
         p.error('Use the focused commerce report or an explicit section')
@@ -476,7 +476,7 @@ def main():
         driver=w/'customer-routes.php';write_route_driver(driver)
         event_sequence=iter(range(100001,200001))
         def run(op,db_name=DB,**kw):
-            if op in ('discount','discount_admin') and 'update_id' not in kw: kw['update_id']=next(event_sequence)
+            if op in ('discount','discount_admin','phone','phone_admin') and 'update_id' not in kw: kw['update_id']=next(event_sequence)
             # Discount callbacks must target the actual current selector
             # recorded by the prior acknowledged send, not a reused fake ID.
             if op=='discount' and kw.get('callback','').startswith(('dsc_','dsr_')) and 'message_id' not in kw:
@@ -495,7 +495,12 @@ def main():
             args=php+['-d','allow_url_fopen=0','-d','disable_functions=curl_exec,fsockopen,pfsockopen,stream_socket_client,mail,exec,shell_exec,system,passthru,popen,proc_open',str(driver),str(ROOT),str(w/'mysql.sock'),db_name,json.dumps(dict(op=op,**kw))]
             r=subprocess.run(args,env=env,capture_output=True,text=True,timeout=20)
             assert r.returncode==0,(op,kw,r.returncode,r.stdout[-1200:],r.stderr[-1600:])
+            expected_phone_conflict=op=='phone_admin' and kw.get('expected_phone_conflict')
+            if expected_phone_conflict:
+                assert r.stderr.splitlines()==['achbot_bot_states_update_deferred code=0'],(op,r.stderr)
             for line in r.stderr.splitlines():
+                if expected_phone_conflict and line=='achbot_bot_states_update_deferred code=0':
+                    continue
                 if op=='exemption' and kw.get('update_id')==499 and 'admin_channel_exemption_source_or_commit_unconfirmed' in line:
                     continue
                 if op=='owned_detail_presentation' and line.startswith('achbot_subscription_view_unconfirmed part='):
@@ -516,6 +521,10 @@ def main():
                     op=='shortcut' and diagnostic['event']=='achbot.delivery.followup_result' and
                     diagnostic.get('operational_ref','').startswith('welcome:') and diagnostic.get('result')=='acknowledged'),(op,diagnostic)
             return json.loads(r.stdout)
+        if args.section=='phone':
+            from phone_route_fixture import check_phone_routes
+            cases.extend(check_phone_routes(sql,run,w,env,DB))
+            return finish()
         if args.focused_commerce_report or args.section in ('all','shared-commerce'):
             focused=check_shared_commerce_operations(lambda q:sql(q,focused_db),
                 lambda op,**kw:run(op,db_name=focused_db,**kw))
@@ -1525,9 +1534,9 @@ def main():
         assert 'selectServer2_none' in callbacks(run('shortcut',text='/buy'))
         assert 'selectServer2_none' in callbacks(run('entry',callback='buySubscription'))
         assert 'agentOneBuy' in callbacks(run('shortcut',actor=2002,text='/buy'))
-        state(requirePhone='on')
+        state(gatewayPhoneAssurance={'version':1,'methods':{'wallet':{'mode':'iran_mobile','exemption':None,'exempt_users':[]}}})
         r=run('shortcut',text='/buy')
-        assert 'selectServer2_none' not in callbacks(r) and 'request_contact' in json.dumps(r),r
+        assert 'selectServer2_none' in callbacks(r) and 'request_contact' not in json.dumps(r),r
         state()
         assert run('shortcut',text='/mysubs')['events'], 'owner scoped empty subscriptions'
         oid=run('seed_order')['events'][0][1]
@@ -2506,5 +2515,9 @@ def main():
         assert sql(f"SELECT * FROM service_effects WHERE id={effect}")==original_effect
         cases.append('recorded_paid_create_actual_detail_unlimited_renewal_and_single_wallet_funding')
 
+        if args.section in ('all','checkout'):
+            from phone_route_fixture import check_phone_routes
+            owned.restore_empty_fixture(w,env,DB)
+            cases.extend(check_phone_routes(sql,run,w,env,DB))
     finish()
 if __name__=='__main__':main()
