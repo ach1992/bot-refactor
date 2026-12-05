@@ -39,6 +39,8 @@ BEGIN NOT ATOMIC
   END IF;
   IF EXISTS (SELECT 1 FROM setting WHERE type='BOT_STATES' AND
       (JSON_CONTAINS_PATH(value,'one','$.gatewayPhoneAssurance')=1
+       OR JSON_CONTAINS_PATH(JSON_REMOVE(value,'$.requirePhone'),'one','$.requirePhone')=1
+       OR JSON_CONTAINS_PATH(JSON_REMOVE(value,'$.requireIranPhone'),'one','$.requireIranPhone')=1
        OR (JSON_CONTAINS_PATH(value,'one','$.requirePhone')=1
           AND COALESCE(BINARY JSON_UNQUOTE(JSON_EXTRACT(value,'$.requirePhone'))=BINARY 'off',0)=0)
        OR (JSON_CONTAINS_PATH(value,'one','$.requireIranPhone')=1

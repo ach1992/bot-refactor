@@ -52,6 +52,15 @@ def run():
                 else:
                     raise AssertionError("unapproved legacy mapping accepted")
                 assert snapshot()==before and columns()==before_schema
+            for key in ("requirePhone","requireIranPhone"):
+                sql("DELETE FROM setting WHERE type='BOT_STATES'; INSERT INTO setting(type,value) VALUES ('BOT_STATES','{"+json.dumps(key)+':"off",'+json.dumps(key)+':"on"}'+chr(39)+")")
+                try:
+                    sql(statements()[0])
+                except RuntimeError as e:
+                    assert "phone_286_mapping_requires_owner" in str(e),str(e)
+                else:
+                    raise AssertionError("duplicate legacy flag accepted")
+                assert snapshot()==before and columns()==before_schema
             set_states(legacy)
             sql("INSERT INTO setting(type,value) VALUES ('BOT_STATES','{}')")
             try:
