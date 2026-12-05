@@ -599,6 +599,7 @@ CREATE TABLE `send_list` (
   `target_group` varchar(10) DEFAULT 'all',
   `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
   `updated_at` datetime DEFAULT NULL,
+  `history_observed_at` datetime(6) DEFAULT NULL,
   `sample_userid` bigint(20) DEFAULT NULL,
   `sample_message_id` int(11) DEFAULT NULL,
   `audience_snapshot` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
@@ -649,6 +650,7 @@ CREATE TABLE `broadcast_history_cleanup` (
   `mode` tinyint(3) unsigned NOT NULL,
   `eligibility_version` tinyint(3) unsigned NOT NULL DEFAULT 1,
   `actor` bigint(20) NOT NULL,
+  `storage_request_id` bigint(20) unsigned DEFAULT NULL,
   `state` varchar(12) NOT NULL DEFAULT 'queued',
   `requested_at` datetime(6) NOT NULL DEFAULT current_timestamp(6),
   `finished_at` datetime(6) DEFAULT NULL,
@@ -659,6 +661,7 @@ CREATE TABLE `broadcast_history_cleanup` (
   PRIMARY KEY (`id`),
   KEY `idx_broadcast_cleanup_job` (`broadcast_id`,`state`,`id`),
   KEY `idx_broadcast_cleanup_queue` (`state`,`id`),
+  KEY `idx_broadcast_cleanup_storage` (`storage_request_id`,`state`),
   CONSTRAINT `fk_broadcast_cleanup_job` FOREIGN KEY (`broadcast_id`) REFERENCES `send_list` (`id`),
   CONSTRAINT `ck_broadcast_cleanup_state` CHECK (`mode` IN (1,2) AND `eligibility_version` IN (1,2) AND `actor`>0 AND `removed_recipients`<=`planned_recipients` AND `removed_messages`<=`planned_messages` AND (`mode`=2 OR `planned_messages`=0) AND (`planned_recipients`>0 OR `planned_messages`>0) AND ((`state`='queued' AND `finished_at` IS NULL) OR (`state`='revoked' AND `finished_at` IS NOT NULL) OR (`state`='reconfirm' AND `mode`=2 AND `finished_at` IS NOT NULL) OR (`state`='done' AND `finished_at` IS NOT NULL AND `removed_recipients`=`planned_recipients` AND `removed_messages`=`planned_messages`)))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

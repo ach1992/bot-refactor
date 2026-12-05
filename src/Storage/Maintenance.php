@@ -4,6 +4,7 @@ if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(40
 require_once __DIR__.'/Policy.php';
 require_once __DIR__.'/DomainLease.php';
 require_once __DIR__.'/../Broadcast/Retention.php';
+require_once __DIR__.'/../Broadcast/HistoryCleanup.php';
 require_once __DIR__.'/../Broadcast/ActionRetention.php';
 require_once __DIR__.'/../Broadcast/AutomationRetention.php';
 require_once __DIR__.'/../Broadcast/DraftRetention.php';
@@ -28,8 +29,12 @@ function achbotStorageRequest(mysqli $db,string $token,bool $locked=false): ?arr
 /** Freeze the source roster and each independent primary-key horizon at
  * admission. A future handler must not enter an older approved request.
  * Same-table sources share a single MAX(id) observation. */
-function achbotStoragePlan(mysqli $db,string $category): array {
+function achbotStoragePlan(mysqli $db,string $category,?array $policy=null): array {
     $sources=achbotStorageCategories()[$category]??null;
+    if ($category==='broadcast_history') {
+        $mode=match($policy['history']['mode']??null){'smart'=>1,'deep'=>2,default=>0};
+        $sources=array_filter($sources,static fn($source)=>$source['mode']===$mode);
+    }
     if (!$sources) throw new InvalidArgumentException('storage_category');
     $ceilings=[];$plan=[];
     foreach ($sources as $key=>$definition) {
@@ -60,6 +65,8 @@ function achbotStorageReadPlan(array $row): array {
         $ceilings[$table]=$part['ceiling'];
         $seen[$part['source']]=true;
     }
+    if ($row['category']==='broadcast_history' && (count($plan)!==1 || $row['policy_revision']===null))
+        throw new RuntimeException('storage_source_plan_invalid');
     $index=(int)$row['source_index'];
     if (!isset($plan[$index]) || $plan[$index]['ceiling']!==(int)$row['ceiling_id'])
         throw new RuntimeException('storage_source_plan_cursor');
@@ -70,8 +77,8 @@ function achbotStorageSource(array $row): array {
     return achbotStorageCategories()[$row['category']][$key];
 }
 function achbotStorageCreateLocked(mysqli $db,int $actor,string $category,array $policy,bool $automatic): array {
-    $plan=achbotStoragePlan($db,$category);
-    $days=$policy['days'][$category];$cutoff=achbotStorageCutoff($days,time());
+    $plan=achbotStoragePlan($db,$category,$policy);
+    $days=$category==='broadcast_history'?$policy['history']['days']:$policy['days'][$category];$cutoff=achbotStorageCutoff($days,time());
     $token=bin2hex(random_bytes(16));
     achbotStorageWrite($db,'INSERT INTO storage_maintenance(token,actor,category,policy_revision,state,retention_days,cutoff,source_plan,ceiling_id,requested_at,last_served_at)
         VALUES (?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))','sisssiisi',[$token,$actor,$category,$automatic?$policy['revision']:null,
@@ -86,7 +93,7 @@ function achbotStorageCreateLocked(mysqli $db,int $actor,string $category,array 
 function achbotStorageBeginPreview(mysqli $db,int $actor,int $primary,string $category): array {
     return achbotStorageLease($db,static function() use($db,$actor,$primary,$category): array {
         return achbotStorageAtomic($db,static function() use($db,$actor,$primary,$category): array {
-            if (!achbotStorageCategoryAllowed(achbotStorageRole($db,$actor,$primary,true),$category))
+            if ($category==='broadcast_history' || !achbotStorageCategoryAllowed(achbotStorageRole($db,$actor,$primary,true),$category))
                 return ['status'=>'denied'];
             return achbotStorageCreateLocked($db,$actor,$category,achbotStoragePolicyRead($db),false);
         });
@@ -97,6 +104,16 @@ function achbotStorageBeginPreview(mysqli $db,int $actor,int $primary,string $ca
  * A current settings administrator can stop another actor's request, but not approve/resume it as that
  * actor. A new Owner request can replace revoked work without replaying it.
  */
+/** Release only this automatic request's outstanding journal. A paused
+ * request retains its committed counts and can re-plan the current target
+ * on resume; it must not monopolize otherwise available message actions. */
+function achbotStorageHistoryStopLocked(mysqli $db,int $request): void {
+    $q=achbotProviderStatement($db,"UPDATE broadcast_history_cleanup SET state='revoked',finished_at=UTC_TIMESTAMP(6)
+        WHERE storage_request_id=? AND state='queued'",'i',[$request]);
+    $q->close();
+    if ($db->warning_count!==0) throw new RuntimeException('storage_history_stop_warning');
+}
+
 function achbotStorageControl(mysqli $db,int $actor,int $primary,string $token,int $version,string $action): array {
     return achbotStorageLease($db,static function() use($db,$actor,$primary,$token,$version,$action): array {
         return achbotStorageAtomic($db,static function() use($db,$actor,$primary,$token,$version,$action): array {
@@ -120,6 +137,8 @@ function achbotStorageControl(mysqli $db,int $actor,int $primary,string $token,i
                 next_due=0,last_reason=NULL,last_served_at=UTC_TIMESTAMP(6),
                 finished_at=IF(? IN ('cancelled','revoked'),UTC_TIMESTAMP(6),NULL)
                 WHERE id=?",'ssi',[$next,$next,(int)$row['id']]);
+            if ($row['category']==='broadcast_history' && in_array($next,['paused_cleanup','cancelled','revoked'],true))
+                achbotStorageHistoryStopLocked($db,(int)$row['id']);
             return ['status'=>$next,'request'=>achbotStorageRequest($db,$token)];
         });
     },['status'=>'busy']);
@@ -154,6 +173,15 @@ function achbotStorageTarget(mysqli $db,array $row): ?array {
     if ((int)$row['cutoff']===0) return null;
     $id=(int)$row['cursor_id'];$ceiling=(int)$row['ceiling_id'];
     $source=achbotStorageSource($row);
+    if ($source['handler']==='broadcast_history') {
+        if ((int)$row['target_id']>0) return ['id'=>(int)$row['target_id']];
+        return achbotProviderRow($db,'SELECT s.id FROM send_list s WHERE s.id>? AND s.id<=? AND s.state IN (3,4)
+            AND COALESCE(s.updated_at,s.history_observed_at)<=FROM_UNIXTIME(?)
+            AND (s.history_observed_at IS NULL OR s.history_observed_at<=FROM_UNIXTIME(?))
+            AND (s.state=3 OR s.history_observed_at IS NOT NULL)
+            AND NOT '.achbotBroadcastDiscardedDraftSql('s.').' ORDER BY s.id LIMIT 1',
+            'iiii',[$id,$ceiling,(int)$row['cutoff'],(int)$row['cutoff']]);
+    }
     if ($source['handler']==='advertising') {
         if ((int)$row['target_id']>0) return ['id'=>(int)$row['target_id']];
         return achbotProviderRow($db,'SELECT s.id FROM send_list s
@@ -182,11 +210,16 @@ function achbotStorageTarget(mysqli $db,array $row): ?array {
         return achbotActionRetentionNext($db,(int)$row['cutoff'],$ceiling,$id);
     throw new RuntimeException('storage_handler_missing');
 }
+function achbotStorageAutoEnabled(array $p,string $category): bool {
+    return $category==='broadcast_history'?$p['history']['mode']!=='off':($p['automatic'][$category]??false);
+}
 function achbotStorageAutoAuthorized(mysqli $db,int $primary,array $row): bool {
     $p=achbotStoragePolicyRead($db);
     $role=achbotStorageRole($db,(int)$row['actor'],$primary,true);
     return $p['revision']!==null && $p['revision']===$row['policy_revision'] &&
-        $p['actor']===(int)$row['actor'] && $p['automatic'][$row['category']]===true &&
+        $p['actor']===(int)$row['actor'] && achbotStorageAutoEnabled($p,$row['category']) &&
+        ($row['category']!=='broadcast_history' || (achbotStorageSource($row)['mode']===($p['history']['mode']==='deep'?2:1) &&
+            (int)$row['retention_days']===$p['history']['days'])) &&
         achbotStoragePolicyAllowed($role) && achbotStorageCategoryAllowed($role,$row['category']);
 }
 
@@ -198,14 +231,14 @@ function achbotStorageScheduleAutomatic(mysqli $db,int $primary): array {
     return achbotStorageLease($db,static function() use($db,$primary): array {
         return achbotStorageAtomic($db,static function() use($db,$primary): array {
             $p=achbotStoragePolicyRead($db);
-            if (!$p['actor'] || !in_array(true,$p['automatic'],true)) return ['status'=>'off'];
+            if (!$p['actor'] || (!in_array(true,$p['automatic'],true) && $p['history']['mode']==='off')) return ['status'=>'off'];
             $role=achbotStorageRole($db,$p['actor'],$primary,true);
             if (!achbotStoragePolicyAllowed($role)) return ['status'=>'revoked'];
             $now=time();
             // Fair choice: enabled category with the oldest last run.
             $due=[];
             foreach (achbotStorageCategories() as $category=>$_) {
-                if (!$p['automatic'][$category] || !achbotStorageCategoryAllowed($role,$category)) continue;
+                if (!achbotStorageAutoEnabled($p,$category) || !achbotStorageCategoryAllowed($role,$category)) continue;
                 $active=achbotProviderRow($db,"SELECT id FROM storage_maintenance WHERE category=? AND policy_revision=?
                     AND state IN ('queued','paused_cleanup') LIMIT 1",'ss',[$category,$p['revision']]);
                 if ($active) continue;
@@ -260,6 +293,7 @@ function achbotStorageApply(mysqli $db,int $primary,array $pick,?array $target,i
         $role=achbotStorageRole($db,(int)$row['actor'],$primary,true);
         if (!achbotStorageCategoryAllowed($role,$row['category']) ||
             ($row['policy_revision']!==null && !achbotStorageAutoAuthorized($db,$primary,$row))) {
+            if ($row['category']==='broadcast_history') achbotStorageHistoryStopLocked($db,(int)$row['id']);
             achbotStorageFinish($db,$row,'revoked','authority_changed');
             return ['status'=>'revoked'];
         }
@@ -272,7 +306,12 @@ function achbotStorageApply(mysqli $db,int $primary,array $pick,?array $target,i
         if (!$target && !$draftPage) return achbotStorageAdvance($db,$row,$preview);
         $id=(int)($target['id']??0);$cursor=(int)$row['cursor_id'];$time=$row['cursor_time'];
         $entry=0;$current=0;$eligible=0;$excluded=0;$blocked=0;$bytes=0;$reason=null;
-        if ($source['handler']==='draft') {
+        if ($source['handler']==='broadcast_history') {
+            if ($preview) throw new LogicException('storage_history_automatic_only');
+            $r=achbotBroadcastAutomaticHistoryLocked($db,$row,$id,$source['mode'],$batch);
+            $eligible=$r['removed'];$excluded=$r['excluded'];$blocked=$r['blocked'];$reason=$r['reason'];
+            if ($r['done']) $cursor=$id;else $current=$id;
+        } elseif ($source['handler']==='draft') {
             if (!$preview && !in_array($domainLease,['owned','borrowed'],true)) {
                 achbotStorageWrite($db,"UPDATE storage_maintenance SET next_due=?,last_served_at=UTC_TIMESTAMP(6),
                     last_reason=? WHERE id=?",'isi',[time()+1,$domainLease==='busy'?'payment_busy':'payment_lease_unavailable',(int)$row['id']]);
@@ -370,6 +409,7 @@ function achbotStorageRecordFailure(mysqli $db,array $pick,Throwable $error): ar
             error_count=error_count+1,last_reason=?,next_due=?,last_served_at=UTC_TIMESTAMP(6) WHERE id=?",
             'sisii',[$state,(int)!$transient,$reason,
             $transient?time()+1:0,(int)$row['id']]);
+        if (!$transient && $row['category']==='broadcast_history') achbotStorageHistoryStopLocked($db,(int)$row['id']);
         return ['status'=>$transient?'deferred':$state];
     });
 }

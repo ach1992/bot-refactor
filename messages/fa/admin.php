@@ -53,6 +53,18 @@ return [
         'category_advertising' => 'پیگیری تبلیغات',
         'category_service' => 'جزئیات فنی سرویس',
         'category_delivery' => 'سوابق تحویل و اقدامات پیام',
+        'history_size_not_measured' => 'اندازه‌گیری نشده',
+        'history_auto_title' => 'پاک‌سازی خودکار تاریخچهٔ ارسال‌ها',
+        'history_mode_off' => 'خاموش',
+        'history_mode_smart' => 'هوشمند',
+        'history_mode_deep' => 'عمیق',
+        'history_auto_row' => ['text'=>'پاک‌سازی خودکار تاریخچهٔ ارسال‌ها: {mode} | {days} روز','parameters'=>['mode','days']],
+        'history_deep_confirm' => ['text'=>"فعال‌سازی پاک‌سازی عمیق خودکار پس از {days} روز از پایان یا آخرین فعالیت مرتبط. شناسه‌های غیرضروری حذف می‌شوند و مدیریت پیام‌های حذف‌شده ممکن نخواهد بود. پیام‌های پین‌شده، وضعیت‌های نامعلوم و آمار اصلی محفوظ می‌مانند. پیام‌های تلگرام حذف نمی‌شوند.",'parameters'=>['days']],
+        'history_confirm_deep' => 'تأیید فعال‌سازی عمیق',
+        'history_auto_result' => ['text'=>"حالت: {mode}
+رکوردهای حذف‌شده: {removed}
+ارسال‌های کنارگذاشته‌شده: {excluded} | شواهد ناکافی یا کار فعال: {blocked}
+این شمارش معادل فضای آزادشده روی دیسک نیست.",'parameters'=>['mode','removed','excluded','blocked']],
         'policy_intro' => "<b>دوره‌های نگهداری</b>
 عمر داده برای بررسی پاکسازی، نه مهلت پرداخت یا انقضای سرویس. فقط اطلاعات غیرضروری با شواهد کافی پاکسازی می‌شوند.",
         'policy_row' => ['text'=>'{category}: {days} روز | خودکار: {state}','parameters'=>['category','days','state']],
@@ -786,6 +798,8 @@ return [
         'promotions.yes' => 'بله',
         'promotions.no' => 'خیر',
         'promotions.preview' => '👁 پیش‌نمایش',
+        'promotions.preview_any_named_group' => 'حداقل یکی از گروه‌های انتخاب‌شده — ANY',
+        'promotions.preview_estimate_title' => 'برآورد و نمونه محاسباتی',
         'promotions.save' => '💾 ذخیره پیش‌نویس',
         'promotions.drafts' => '📝 پیش‌نویس‌ها',
         'promotions.draft_saved' => '✅ پیش‌نویس ذخیره شد. تا تأیید نهایی، تنظیمات فعال تغییر نمی‌کند.',
@@ -837,6 +851,7 @@ return [
         'promotions.guide_expiring' => 'نزدیک انقضا',
         'promotions.guide_all_conditions' => 'تمام شرایط',
         'promotions.guide_any_condition' => 'حداقل یک شرط',
+        'promotions.preview_future_days' => ['text'=>'در {days} روز آینده','parameters'=>['days']],
         'promotions.guide_window_days' => ['text'=>'در {days} روز گذشته','parameters'=>['days']],
         'promotions.guide_search' => '🔎 جستجو',
         'promotions.guide_selected' => 'انتخاب‌شده‌ها / همه',

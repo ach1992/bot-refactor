@@ -79,7 +79,7 @@ function achbotBroadcastSend(mysqli $connection,string $botUsername,int $primary
             $authorized=achbotBroadcastDispatchAuthorized($connection,$info,$primary);
             if ($authorized===null) throw new RuntimeException('broadcast_permission_unconfirmed');
             if (!$authorized) {
-                achbotBroadcastQuery($connection,"UPDATE send_list SET state=4 WHERE id=? AND state=2",[$sendId]);
+                achbotBroadcastQuery($connection,"UPDATE send_list SET state=4,history_observed_at=NOW(6) WHERE id=? AND state=2",[$sendId]);
                 $claimed=false;
                 achbotJobNotice('broadcast',$sendId,'cancelled',achbotMessage('broadcast.routes.authorization_revoked'));
                 return;

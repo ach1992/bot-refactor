@@ -193,14 +193,15 @@ function achbotPromotionAdminStatus(array $r,int $now): string {
 }
 /** Revision-bound operator preview; include referenced group revisions so
  * a changed definition cannot be implicitly enabled from an older screen. */
-function achbotPromotionAdminPreview(mysqli $db,array $r,int $now,bool $locked=false): ?array {
+function achbotPromotionAdminPreview(mysqli $db,array $r,int $now,bool $locked=false,bool $measure=true): ?array {
     $terms=achbotPromotionTerms($r,$now);
     if ($terms===null) return null;
     $config=achbotPromotionRuleConfig($r,$now);
     $aud=achbotPromotionAudienceDefinition($db,$r,$config,$now,$locked);
     if ($aud===null) return null;
     $token=substr(hash('sha256',json_encode([achbotPromotionRuleRevision($r),$aud['segments']],JSON_THROW_ON_ERROR)),0,24);
-    return ['token'=>$token,'count'=>$locked?null:achbotAudienceCount($db,$aud['definition'],$now),'terms'=>$terms,'config'=>$config];
+    return ['token'=>$token,'count'=>$locked || !$measure?null:achbotAudienceCount($db,$aud['definition'],$now),'terms'=>$terms,'config'=>$config,
+        'groups'=>$aud['segments'],'required'=>$aud['required'],'display_remaining'=>(int)$r['expire_count']];
 }
 function achbotPromotionAdminStateLocked(mysqli $db,int $actor,int $primary,int $id,string $action,string $expected,int $now): void {
     achbotPromotionAdminRequireActor($db,$actor,$primary);

@@ -63,7 +63,7 @@ def exercise():
         def current_message(pid):
             return int(sql(f"SELECT message_id FROM payment_message_refs WHERE pay_row_id={pid} AND retired_reason IS NULL ORDER BY id DESC LIMIT 1"))
         def body(r):
-            return '\n'.join(e[1] for e in r['events'] if e[0] in ('edit','send'))
+            return '\n'.join('\n'.join(b['text'] for b in e[1]['blocks']) if isinstance(e[1],dict) else e[1] for e in r['events'] if e[0] in ('edit','send'))
         def status(pid,h,uid=2001):
             return body(run('payment_status',actor=uid,callback='ps_'+h,message_id=current_message(pid)))
         def customer_credit(pid):

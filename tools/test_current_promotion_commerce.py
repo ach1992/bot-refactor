@@ -518,6 +518,10 @@ def main():
         # display excerpt is shortened. Search keeps the original predicate.
         def body(r):
             return next(e[1] for e in reversed(r['events']) if e[0] in ('send','edit'))
+        def preview_text(r):
+            b=next(e[1] for e in reversed(r["events"]) if e[0] in ("send","edit"))
+            assert isinstance(b,dict) and b['is_rtl'] is True and b['skip_entity_detection'] is True,b
+            return '\n'.join(x['text'] for x in b['blocks'])
         def visible(r):
             return html.unescape(re.sub(r'<[^>]*>','',body(r)))
         r=open_edit('campaign')
@@ -550,11 +554,48 @@ def main():
         r=field(r,'title','Target customers')
         r=field(r,'definition','ANY\nusers 2001,2002\nwallet >= 2000000\nEND')
         r=admin(callback=next_button(r,'preview'))
-        assert '2' in r['events'][-1][1],r
+        assert 'مطابق شروط در این لحظه: 2' in preview_text(r),r
         r=save(r)
         sid=int(sql("SELECT id FROM customer_segments WHERE title='Target customers'"))
         assert sid>0 and r['user']['step']=='none',r
         cases.append('actual_admin_group_builder_nested_conditions_and_permissions')
+        r=open_edit('segment');r=field(r,'title','Rich paging fixture')
+        ids=list(range(300001,300181))
+        r=field(r,'definition','ANY\nusers '+','.join(map(str,ids+[2001]))+'\nwallet >= 0\nEND')
+        r=admin(callback=next_button(r,'preview'))
+        first=r;pages=[preview_text(r)]
+        approval=next(b for b in buttons(r) if b.startswith('promoA_'))
+        initial_nav=next(b for b in buttons(r) if b.startswith('promoP_'))
+        # Change membership without changing a named ID; the old count
+        # remains bound to the exact projection for all of its pages.
+        sql("INSERT INTO users(userid,name,username,refcode,date,first_start) VALUES (309999,'New fixture','fixture','0','1700000000','sent')")
+        previous=0
+        while True:
+            nav=[b for b in buttons(r) if b.startswith('promoP_') and int(b.split('_')[2])==previous+1]
+            if not nav:break
+            r=admin(callback=nav[0]);previous+=1
+            assert approval in buttons(r)
+            pages.append(preview_text(r))
+        joined=''.join(pages)
+        assert len(pages)>1 and all('#'+str(i)+' ' in joined for i in ids),joined
+        count=int(initial_nav.split('_')[3])
+        assert f'مطابق شروط در این لحظه: {count:,}' in joined,joined
+        # A selected name changing must not silently replace the old page.
+        sql("UPDATE users SET name='Changed fixture label' WHERE userid=2001")
+        stale=admin(callback=initial_nav)
+        assert not any(b.startswith('promoA_') for b in buttons(stale)),stale
+        sql("UPDATE users SET name='Fixture' WHERE userid=2001")
+        sql("DELETE FROM users WHERE userid=309999")
+        back=next(b for b in buttons(first) if b.startswith('promoResume_'))
+        r=admin(callback=back)
+        r=admin(callback=next_button(r,'preview'))
+        r=save(r)
+        sid2=int(sql("SELECT id FROM customer_segments WHERE title='Rich paging fixture'"))
+        detail=admin(callback=f'promoView_segment_{sid2}')
+        detail_nav=next(b for b in buttons(detail) if b.startswith('promoV_'))
+        assert isinstance(body(admin(callback=detail_nav)),dict)
+        cases.append('rich_full_audience_paging_captured_count_stale_label_and_saved_detail')
+
         r=open_edit('campaign')
         r,target=guide_open(r,'routes');r=admin(callback=target)
         def label(r,suffix):
@@ -954,14 +995,14 @@ def main():
         group=int(sql("SELECT id FROM customer_segments WHERE title='race-group'"))
         rr=campaign('race-preview',rule_config(['standard'],segments=[group],volume={'kind':'fixed','value':1}),active=0)
         old=admin(callback=f'promoView_campaign_{rr}',preview_segment_edit={'id':group,'definition':{'kind':'users','ids':[2002]}})
-        assert 'مطابق شروط در این لحظه: 2' in old['events'][-1][1],old
+        assert 'مطابق شروط در این لحظه: 2' in preview_text(old),old
         enable(old)
         assert sql(f"SELECT is_active FROM discounts WHERE id={rr}")=='0'
         fresh=admin(callback=f'promoView_campaign_{rr}')
-        assert 'مطابق شروط در این لحظه: 1' in fresh['events'][-1][1],fresh
+        assert 'مطابق شروط در این لحظه: 1' in preview_text(fresh),fresh
         sql("UPDATE server_plans SET price=0 WHERE id=7")
         trial=admin(callback=f'promoView_campaign_{rr}')
-        assert 'نمونه محاسباتی' in trial['events'][-1][1] and 'نمونه پلن' not in trial['events'][-1][1],trial
+        assert 'نمونه محاسباتی' in preview_text(trial) and 'نمونه پلن' not in preview_text(trial),trial
         sql("UPDATE server_plans SET price=100 WHERE id=7")
         enable(fresh)
         assert sql(f"SELECT is_active FROM discounts WHERE id={rr}")=='1'
@@ -970,7 +1011,7 @@ def main():
         sql(f"UPDATE discounts SET is_active=0 WHERE id={rr}")
         sql(f'''UPDATE customer_segments SET definition='{{"kind":"agent","value":true}}' WHERE id={group}''')
         dynamic=admin(callback=f'promoView_campaign_{rr}')
-        assert 'مطابق شروط در این لحظه: 1' in dynamic['events'][-1][1],dynamic
+        assert 'مطابق شروط در این لحظه: 1' in preview_text(dynamic),dynamic
         sql("UPDATE users SET is_agent=0 WHERE userid=2002")
         enable(dynamic)
         assert sql(f"SELECT is_active FROM discounts WHERE id={rr}")=='1'

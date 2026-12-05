@@ -38,6 +38,10 @@ function achbotStorageCategories(): array {
     // key to a different data family. A new source gets its own key/horizon.
     // These are internal registered SQL identifiers, never caller input.
     return [
+        'broadcast_history'=>[
+            'broadcast-history-smart-v2'=>['table'=>'send_list','handler'=>'broadcast_history','mode'=>1],
+            'broadcast-history-deep-v2'=>['table'=>'send_list','handler'=>'broadcast_history','mode'=>2],
+        ],
         'advertising'=>['advertising-v1'=>['table'=>'send_list','handler'=>'advertising']],
         'abandoned_checkout'=>['closed-draft-v1'=>['table'=>'pays','handler'=>'draft']],
         'delivery'=>[
@@ -61,10 +65,14 @@ function achbotStorageCategories(): array {
 function achbotStorageDefaults(): array {
     return ['days'=>['abandoned_checkout'=>7,'advertising'=>30,'delivery'=>90,'service'=>90],
         'automatic'=>['abandoned_checkout'=>false,'advertising'=>false,'delivery'=>false,'service'=>false],
-        'interval_seconds'=>86400,'actor'=>0,'revision'=>null];
+        'interval_seconds'=>86400,'history'=>['mode'=>'off','days'=>90],'actor'=>0,'revision'=>null];
 }
-function achbotStoragePolicyValues(array $days,array $automatic,int $interval): array {
+function achbotStoragePolicyValues(array $days,array $automatic,int $interval,?array $history=null): array {
     $defaults=achbotStorageDefaults();
+    $history??=$defaults['history'];
+    if (count($history)!==2 || !in_array($history['mode']??null,['off','smart','deep'],true) ||
+        !is_int($history['days']??null) || $history['days']<0 || $history['days']>intdiv(PHP_INT_MAX,86400))
+        throw new InvalidArgumentException('storage_history_policy_values');
     if (array_diff_key($days,$defaults['days']) || array_diff_key($defaults['days'],$days) ||
         array_diff_key($automatic,$defaults['automatic']) || array_diff_key($defaults['automatic'],$automatic) ||
         $interval<=0)
@@ -78,7 +86,7 @@ function achbotStoragePolicyValues(array $days,array $automatic,int $interval): 
         if ($automatic[$key] && !isset(achbotStorageCategories()[$key]))
             throw new InvalidArgumentException('storage_policy_handler_missing');
     }
-    return ['days'=>$days,'automatic'=>$automatic,'interval_seconds'=>$interval];
+    return ['days'=>$days,'automatic'=>$automatic,'interval_seconds'=>$interval,'history'=>['mode'=>$history['mode'],'days'=>$history['days']]];
 }
 
 function achbotStorageRole(mysqli $db,int $actor,int $primary,bool $locked): string {
@@ -117,7 +125,8 @@ function achbotStoragePolicyRead(mysqli $db): array {
         !is_int($v['interval_seconds']??null) || !is_int($v['actor']??null) || $v['actor']<=0 ||
         !is_string($v['revision']??null) || !preg_match('/^[a-f0-9]{32}$/D',$v['revision']))
         throw new RuntimeException('storage_policy_invalid');
-    return achbotStoragePolicyValues($v['days'],$v['automatic'],$v['interval_seconds'])+
+    if (array_key_exists('history',$v) && !is_array($v['history'])) throw new RuntimeException('storage_policy_invalid');
+    return achbotStoragePolicyValues($v['days'],$v['automatic'],$v['interval_seconds'],$v['history']??null)+
         ['actor'=>$v['actor'],'revision'=>$v['revision']];
 }
 
@@ -125,7 +134,6 @@ function achbotStoragePolicyRead(mysqli $db): array {
  * Caller owns the maintenance lease and SQL transaction. The same writer
  * serves callback toggles and the atomic generation-bound settings editor. */
 function achbotStoragePolicySaveLocked(mysqli $db,int $actor,int $primary,?string $expected,array $v): array {
-    $v=achbotStoragePolicyValues($v['days'],$v['automatic'],$v['interval_seconds']);
     if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS n')['n']!==1 ||
         (int)(achbotProviderRow($db,'SELECT IS_USED_LOCK(?)=CONNECTION_ID() AS n','s',[achbotDatabaseLockName($db,'storage-maintenance')])['n']??0)!==1)
         throw new LogicException('storage_policy_requires_lease_transaction');
@@ -134,6 +142,7 @@ function achbotStoragePolicySaveLocked(mysqli $db,int $actor,int $primary,?strin
     $row=achbotStoragePolicyRow($db,true);
     $old=achbotStoragePolicyRead($db);
     if ($old['revision']!==$expected) return ['status'=>'stale'];
+    $v=achbotStoragePolicyValues($v['days'],$v['automatic'],$v['interval_seconds'],$v['history']??$old['history']);
     $next=$v+['actor'=>$actor,'revision'=>bin2hex(random_bytes(16))];
     $json=json_encode($next,JSON_THROW_ON_ERROR);
     if ($row) $q=achbotProviderStatement($db,'UPDATE setting SET value=? WHERE id=?','si',[$json,(int)$row['id']]);
@@ -146,11 +155,19 @@ function achbotStoragePolicySaveLocked(mysqli $db,int $actor,int $primary,?strin
         control_version=control_version+1,finished_at=UTC_TIMESTAMP(6),last_reason='policy_changed'
         WHERE policy_revision IS NOT NULL AND state IN ('queued','paused_cleanup')");
     $q->close();
+    // The same policy revision owns automatic child cleanup, never manual
+    // history requests. Preserve committed counts and release its queue.
+    $q=achbotProviderStatement($db,"UPDATE broadcast_history_cleanup c JOIN storage_maintenance m ON m.id=c.storage_request_id
+        SET c.state='revoked',c.finished_at=UTC_TIMESTAMP(6)
+        WHERE c.state='queued' AND m.policy_revision IS NOT NULL AND m.state='revoked'");
+    $q->close();
+    if ($db->warning_count!==0) throw new RuntimeException('storage_history_policy_revoke');
 
     return ['status'=>'saved','policy'=>$next];
 }
-function achbotStoragePolicySave(mysqli $db,int $actor,int $primary,?string $expected,array $days,array $automatic,int $interval): array {
-    $v=achbotStoragePolicyValues($days,$automatic,$interval);
+function achbotStoragePolicySave(mysqli $db,int $actor,int $primary,?string $expected,array $days,array $automatic,int $interval,?array $history=null): array {
+    $v=['days'=>$days,'automatic'=>$automatic,'interval_seconds'=>$interval];
+    if ($history!==null) $v['history']=$history;
     return achbotStorageLease($db,static fn()=>achbotStorageAtomic($db,
         static fn()=>achbotStoragePolicySaveLocked($db,$actor,$primary,$expected,$v)),['status'=>'busy']);
 }
