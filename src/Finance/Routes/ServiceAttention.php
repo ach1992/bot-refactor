@@ -4,6 +4,8 @@ if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(40
 require_once __DIR__.'/../../Services/Resolution.php';
 require_once __DIR__.'/../../Telegram/Conversation.php';
 require_once __DIR__.'/../CheckoutRoutes.php';
+require_once __DIR__.'/../../Presentation/AdminRich.php';
+use AchBot\Presentation\AdminRich as Rich;
 
 $actor=(int)$from_id;$primary=(int)$admin;
 if (!achbotAdminCanFor($connection,$actor,$primary,'payments') || (int)($chat_id??0)!==$actor) {
@@ -13,7 +15,7 @@ if (!preg_match('/^attentionService(?:(Resume|CloseC|CloseS|RefundC|RefundS|Page
     (string)$data,$m)) return;
 $id=(int)$m[2];$action=$m[1];$suffix=$m[3]??null;
 $back='attentionService_'.$id;
-$render=static function(string $body,array $rows) use ($message_id,$actor): void {
+$render=static function(string|array $body,array $rows) use ($message_id,$actor): void {
     $rows[]=[['text'=>achbotMessage('automatic_gateway_review.back_list'),'callback_data'=>'attentionInbox']];
     $keys=json_encode(['inline_keyboard'=>$rows],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
     \AchBot\Telegram\Conversation\replaceTransient($actor,(int)$message_id,$body,$keys);
@@ -73,17 +75,21 @@ try {
         'ADD_TIME'=>achbotMessage('automatic_gateway_review.days'),
         'ADD_VOLUME'=>achbotMessage('labels.labels.payment_type.label.160a34aa6d'),
     };
-    $body=achbotMessageHtml('automatic_gateway_review.service_title',[
-        'id'=>$id,'user'=>$op['userid'],'kind'=>$kind,
-        'amount'=>number_format((int)$op['price_toman']),'stage'=>$op['resolution_kind']??$op['stage'],
-        'error'=>$op['failure_code']??'—','updated'=>$op['updated_at']]);
+    $blocks=[Rich\heading(Rich\label('service_case').' #'.$id,1)];
+    $facts=[
+        [Rich\label('customer_id'),(string)$op['userid']],
+        [Rich\label('type'),$kind],
+        [Rich\label('amount'),number_format((int)$op['price_toman'])],
+        [Rich\label('status'),$op['resolution_kind']??$op['stage']],
+        [Rich\label('error'),$op['failure_code']??'—'],
+        [Rich\label('updated'),$op['updated_at']]
+    ];
     $q=json_decode($op['quote_payload'],true,64,JSON_THROW_ON_ERROR)['request'];
     if ((int)$op['subject_order_id']>0) {
-        $body.="
-".achbotMessageHtml('automatic_gateway_review.order',['id'=>$op['subject_order_id']]).
-            "
-".achbotMessageHtml('automatic_gateway_review.username',['username'=>$q['remark']]);
+        $facts[]=[Rich\label('order'),(string)$op['subject_order_id']];
+        $facts[]=[Rich\label('subscription'),$q['remark']];
     }
+    $blocks[]=Rich\facts($facts);
     $rows=[];
     if (in_array($op['stage'],['funded','prepared','dispatching','applied'],true)) {
         $rows[]=[['text'=>achbotMessage('automatic_gateway_review.service_continue'),'callback_data'=>'attentionServiceResume_'.$id]];
@@ -93,10 +99,9 @@ try {
             achbotDiagnosticEvent('achbot.service.attention_preview',['service_operation_id'=>$id,
                 'reason'=>achbotServiceExecutionReason($e),'class'=>get_class($e)],'error');
         }
-        if (!$plan) $body.="
-".achbotMessage('automatic_gateway_review.unavailable');
-        if ($plan && $op['kind']==='BUY') $body.="\n".achbotMessageHtml('automatic_gateway_review.service_details',[
-            'quantity'=>$plan['retained']+$plan['cancel_count'],'retained'=>$plan['retained'],'amount'=>number_format($plan['refund'])]);
+        if (!$plan) $blocks[]=Rich\paragraph(achbotMessage('automatic_gateway_review.unavailable'));
+        if ($plan && $op['kind']==='BUY') $blocks[]=Rich\paragraph(Rich\catalogLiteral(achbotMessageHtml('automatic_gateway_review.service_details',[
+            'quantity'=>$plan['retained']+$plan['cancel_count'],'retained'=>$plan['retained'],'amount'=>number_format($plan['refund'])])));
         if ($plan && $plan['can_close']) $rows[]=[['text'=>achbotMessage('automatic_gateway_review.service_close'),'callback_data'=>'attentionServiceCloseC_'.$id]];
         if ($plan && $plan['can_refund']) $rows[]=[['text'=>achbotMessage('automatic_gateway_review.service_refund'),'callback_data'=>'attentionServiceRefundC_'.$id]];
     }
@@ -119,7 +124,7 @@ try {
     if ($offset>0) $rows[]=[['text'=>achbotMessage('automatic_gateway_review.newest'),'callback_data'=>$back]];
     if (count($items)>10) $rows[]=[['text'=>achbotMessage('automatic_gateway_review.older'),
         'callback_data'=>'attentionServicePage_'.$id.'_'.($offset+10)]];
-    answerCallbackQuery($callbackId);$render($body,$rows);
+    answerCallbackQuery($callbackId);$render(Rich\document($blocks),$rows);
 } catch (Throwable $e) {
     achbotDiagnosticEvent('achbot.service.attention',['service_operation_id'=>$id,'actor_id'=>$actor,
         'reason'=>achbotServiceExecutionReason($e),'class'=>get_class($e)],'error');

@@ -4,6 +4,8 @@ require_once __DIR__.'/../Presentation/Text.php';
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/HistoryCleanup.php';
 require_once __DIR__.'/../../messages/loader.php';
+require_once __DIR__.'/../Presentation/AdminRich.php';
+use AchBot\Presentation\AdminRich as Rich;
 
 function achbotBroadcastCleanupModeLabel(int $mode): string {
     return achbotMessage($mode===1?'broadcast.routes.cleanup_smart':'broadcast.routes.cleanup_deep');
@@ -24,7 +26,7 @@ function achbotBroadcastCleanupStatusText(array $row): string {
 function achbotBroadcastCleanupButton(string $text,string $action): array {
     return [['text'=>$text,'callback_data'=>$action]];
 }
-function achbotBroadcastCleanupEmit(int $actor,?int $message,string $body,array $rows,?int $replyTo=null): ?int {
+function achbotBroadcastCleanupEmit(int $actor,?int $message,string|array $body,array $rows,?int $replyTo=null): ?int {
     $keys=json_encode(['inline_keyboard'=>$rows],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
     if ($message!==null) return \AchBot\Telegram\Conversation\replaceTransient($actor,$message,$body,$keys);
     return \AchBot\Telegram\Conversation\acknowledgedMessage(sendMessage($body,$keys,'HTML',$actor,$replyTo),$actor);
@@ -86,19 +88,29 @@ function achbotBroadcastCleanupShowPreview(mysqli $db,int $actor,int $primary,?i
         $size=$p['estimated_bytes']===null?achbotMessage('broadcast.routes.cleanup_unknown_size'):
             achbotMessage('broadcast.routes.cleanup_size',['mib'=>number_format($p['estimated_bytes']/1048576,2)]);
         if ($scope[0]==='j' && $p['jobs']) $scopeText.=' | '.mb_strimwidth((string)$p['jobs'][0]['title'],0,100,'…','UTF-8');
-        $body=achbotMessageHtml('broadcast.routes.cleanup_preview',[
-            'mode'=>$label,'scope'=>$scopeText,'jobs'=>number_format(count($p['jobs'])),
-            'recipients'=>number_format($p['recipients']),'messages'=>number_format($p['messages']),
-            'blocked'=>number_format($p['blocked']),'empty'=>number_format($p['empty']),'size'=>$size]);
-        if ($p['tracked_entries'] || $p['automated']) $body.="\n\n".achbotMessageHtml('broadcast.auto.cleanup_preserved',[
-            'tracked'=>number_format($p['tracked_entries']),'automated'=>number_format($p['automated'])]);
+        $labelKey=static fn(string $key)=>Rich\label($key);
+        $blocks=[Rich\heading($label,1),Rich\facts([
+            [$labelKey('scope'),$scopeText],
+            [$labelKey('jobs'),number_format(count($p['jobs']))],
+            [$labelKey('recipients'),number_format($p['recipients'])],
+            [$labelKey('messages'),number_format($p['messages'])],
+            [$labelKey('blocked_jobs'),number_format($p['blocked'])],
+            [$labelKey('empty_jobs'),number_format($p['empty'])],
+            [$labelKey('estimated_size'),$size]
+        ],'right'),Rich\paragraph($labelKey('cleanup_note'))];
+        if ($p['tracked_entries'] || $p['automated']) $blocks[]=Rich\paragraph(achbotMessage('broadcast.auto.cleanup_preserved',[
+            'tracked'=>number_format($p['tracked_entries']),'automated'=>number_format($p['automated'])]));
         if ($mode===2) {
-            $body.="\n\n".achbotMessage('broadcast.routes.cleanup_deep_warning');
-            $body.="\n".achbotMessageHtml('broadcast.routes.cleanup_pin_preserved',['pinned'=>number_format($p['retained_pinned']),'unknown'=>number_format($p['retained_uncertain'])]);
+            $blocks[]=Rich\paragraph(achbotMessage('broadcast.routes.cleanup_deep_warning'));
+            $blocks[]=Rich\facts([
+                [$labelKey('pinned'),number_format($p['retained_pinned'])],
+                [$labelKey('pin_unknown'),number_format($p['retained_uncertain'])]
+            ]);
         }
         if ($p['jobs']) $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.routes.cleanup_confirm'),
             'broadcastCleanGo_'.$mode.'_'.$scope.'_'.$p['token']);
-        else $body.="\n\n".achbotMessage('broadcast.routes.cleanup_no_data');
+        else $blocks[]=Rich\paragraph(achbotMessage('broadcast.routes.cleanup_no_data'));
+        $body=Rich\document($blocks);
     }
     $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.routes.cleanup_refresh'),'broadcastCleanPreview_'.$mode.'_'.$scope);
     $back=($scope[0]==='j' && !achbotAdminCanFor($db,$actor,$primary,'bot_settings'))?'broadcastOutcome_'.substr($scope,1).'_0':'broadcastCleanup';
@@ -124,7 +136,10 @@ function achbotBroadcastCleanupHandle(mysqli $db,int $actor,int $primary,array $
     if ($callback && $action==='broadcastCleanup') {
         if (preg_match('/\AbroadcastCleanupDate_[12]\z/D',$step) &&
             \AchBot\Telegram\Conversation\transitionEditor($db,$actor,$cached,update:$update)===null) return true;
-        achbotBroadcastCleanupEmit($actor,$message,achbotMessage('broadcast.routes.cleanup_intro'),[
+        $guide=explode("\n\n",Rich\catalogLiteral(achbotMessage('broadcast.routes.cleanup_intro')),2);
+        $blocks=[Rich\heading($guide[0],1)];
+        foreach (explode("\n",$guide[1]) as $line) $blocks[]=Rich\paragraph($line);
+        achbotBroadcastCleanupEmit($actor,$message,Rich\document($blocks),[
             achbotBroadcastCleanupButton(achbotBroadcastCleanupModeLabel(1),'broadcastCleanupDate_1'),
             achbotBroadcastCleanupButton(achbotBroadcastCleanupModeLabel(2),'broadcastCleanupDate_2'),
             achbotBroadcastCleanupButton(achbotMessage('broadcast.routes.cleanup_requests'),'broadcastCleanupRequests_0'),$back]);

@@ -58,7 +58,7 @@ function achbotBroadcastActionProgressRows(mysqli_result $res,string $txt,int $p
 /** Enter an existing broadcast menu without accumulating transient cards.
  * Back consumes only a broadcast editor, not its saved draft or financial evidence.
  */
-function achbotBroadcastEntryMenu(mysqli $db,int $actor,int $primary,array $cached,$update,string $body,array $rows): void {
+function achbotBroadcastEntryMenu(mysqli $db,int $actor,int $primary,array $cached,$update,string|array $body,array $rows): void {
     $frame=\AchBot\Telegram\Conversation\source($update,$actor,true);
     if (!$frame || !achbotAdminCanFor($db,$actor,$primary,'operations')) return;
     $message=\AchBot\Telegram\Conversation\verifiedCallback($update,$actor,$frame->message_id)?$frame->message_id:null;
@@ -95,14 +95,11 @@ if($data == 'message2All' && ($from_id == $admin || $userInfo['isAdmin'] == true
 		$kind = ($type === 'forwardall') ? \achbotMessage('broadcast.routes.message2_all.text.e92414445c') : \achbotMessage('broadcast.routes.message2_all.text.a8b7952c88');
         $titleLine = $title ? \achbotMessage('broadcast.routes.message2_all.text.b00aae4551', ['title' => $title]) : "";
 
-        $statusText =
-            achbotMessage('broadcast.routes.message2_all.status_text.0f1b386506',['kind'=>$kind]).
-            $titleLine.
-            achbotMessage('broadcast.routes.message2_all.text.a22c91864d').achbotBroadcastJobLabel($sendInfo)."\n\n".
-            achbotBroadcastOutcomeText($report);
-	
-
-        achbotBroadcastEntryMenu($connection,(int)$from_id,(int)$admin,$userInfo,$update,htmlspecialchars($statusText,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'), [
+        $intro=achbotMessage('broadcast.routes.message2_all.status_text.0f1b386506',['kind'=>$kind]).
+            $titleLine.achbotMessage('broadcast.routes.message2_all.text.a22c91864d').achbotBroadcastJobLabel($sendInfo);
+        $body=\AchBot\Presentation\AdminRich\document([
+            \AchBot\Presentation\AdminRich\paragraph(trim($intro)),...achbotBroadcastOutcomeBlocks($report)]);
+        achbotBroadcastEntryMenu($connection,(int)$from_id,(int)$admin,$userInfo,$update,$body, [
                 [['text'=>\achbotMessage('broadcast.routes.message2_all.button.bf542d764e'), 'callback_data'=>"cancelBroadcast".$jobId]],
                 [['text'=>achbotMessage('broadcast.auto.new_send'),'callback_data'=>'broadcastStart']],
                 [['text'=>achbotMessage('broadcast.auto.rules'),'callback_data'=>'broadcastAutoList_0']],
@@ -244,14 +241,17 @@ if(preg_match('/^broadcastHistory_(\d+)$/', $data, $m) && ($from_id == $admin ||
         $dt    = $row['created_at'] ?? '';
 
         $details[]=[['text'=>achbotMessage('broadcast.routes.outcome_detail',['id'=>$id,'title'=>mb_strimwidth($title,0,48,'…','UTF-8')]),'callback_data'=>'broadcastOutcome_'.$id.'_'.$page]];
-        $items[] =
-            \achbotMessage('broadcast.routes.broadcast_start.id_type.b95c2c743a', ['id' => $id, 'type' => $type]).achbotBroadcastJobLabel($row).\achbotMessage('broadcast.routes.broadcast_start.text.2af0046efa', ['st' => $st, 'sent' => $sent, 'lastId' => $lastId]).
-            \achbotMessage('broadcast.routes.message2_all.text.b00aae4551', ['title' => $title]).
-            \achbotMessage('broadcast.routes.broadcast_start.dt.ba0c133dbc', ['dt' => $dt]);
+        $items[]=[
+            $dt,$st."\n".\AchBot\Presentation\AdminRich\label('sent').': '.$sent."\n".\AchBot\Presentation\AdminRich\label('last_processed').': '.$lastId,
+            '#'.$id.' — '.$title."\n".$type.' | '.achbotBroadcastJobLabel($row)
+        ];
     }
-
-    $out = \achbotMessage('broadcast.routes.broadcast_start.out.661347ab91').($page+1).")\n\n";
-    $out .= $items ? implode(\achbotMessage('broadcast.routes.broadcast_start.text.8d78e8b033'), $items) : \achbotMessage('broadcast.routes.broadcast_start.text.dd189f637d');
+    $label=static fn(string $key)=>\AchBot\Presentation\AdminRich\label($key);
+    $heading=trim(\achbotMessage('broadcast.routes.broadcast_start.out.661347ab91').($page+1).")");
+    $blocks=[\AchBot\Presentation\AdminRich\heading($heading,1)];
+    if ($items) $blocks[]=\AchBot\Presentation\AdminRich\table([$label('date'),$label('delivery'),$label('title')],$items,['center','center','right']);
+    else $blocks[]=\AchBot\Presentation\AdminRich\paragraph(achbotMessage('broadcast.routes.broadcast_start.text.dd189f637d'));
+    $out=\AchBot\Presentation\AdminRich\document($blocks);
 
     $kb = $details;
     if($page > 0){
@@ -260,7 +260,7 @@ if(preg_match('/^broadcastHistory_(\d+)$/', $data, $m) && ($from_id == $admin ||
     $kb[] = [['text'=>\achbotMessage('broadcast.routes.broadcast_start.button.876ba507e6'), 'callback_data'=>"broadcastHistory_".($page+1)]];
     $kb[] = [['text'=>\achbotMessage('legacy_buttons.back_button'), 'callback_data'=>"message2All"]];
 
-    sendMessage(htmlspecialchars($out,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'), json_encode(['inline_keyboard'=>$kb]), 'HTML');
+    sendMessage($out,json_encode(['inline_keyboard'=>$kb]),'HTML');
 }
 if (preg_match('/^broadcastOutcome_([1-9][0-9]*)_([0-9]+)$/D',(string)$data,$m) &&
     achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'operations') &&
@@ -271,12 +271,13 @@ if (preg_match('/^broadcastOutcome_([1-9][0-9]*)_([0-9]+)$/D',(string)$data,$m) 
         alert(achbotMessage($job?'broadcast.routes.state_discarded':'broadcast.routes.state_missing'),true);return;
     }
     $title=$job['title']?:achbotMessage('broadcast.routes.broadcast_start.text.bddb5c40d4');
-    $body=achbotMessage('broadcast.routes.message2_all.text.b00aae4551',['title'=>$title]).
-        achbotMessage('broadcast.routes.message2_all.text.a22c91864d').achbotBroadcastJobLabel($job)."\n\n".
-        achbotBroadcastOutcomeText(achbotBroadcastOutcomeCounts($connection,$id));
-    $body=htmlspecialchars($body,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+    $blocks=[\AchBot\Presentation\AdminRich\heading($title,1),
+        \AchBot\Presentation\AdminRich\paragraph(achbotMessage('broadcast.routes.message2_all.text.a22c91864d').achbotBroadcastJobLabel($job)),
+        ...achbotBroadcastOutcomeBlocks(achbotBroadcastOutcomeCounts($connection,$id))];
     $cleanup=achbotBroadcastCleanupStatus($connection,$id);
-    if ($cleanup!==null) $body.="\n\n".achbotBroadcastCleanupStatusText($cleanup);
+    if ($cleanup!==null) $blocks[]=\AchBot\Presentation\AdminRich\paragraph(
+        \AchBot\Presentation\AdminRich\catalogLiteral(achbotBroadcastCleanupStatusText($cleanup)));
+    $body=\AchBot\Presentation\AdminRich\document($blocks);
     $keys=[
         achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.report'),'broadcastAdReport_'.$id.'_h'.$page),
         achbotBroadcastCleanupButton(achbotBroadcastCleanupModeLabel(1),'broadcastCleanPreview_1_j'.$id),
@@ -309,12 +310,13 @@ if(preg_match('/^pinManageAllPage_(\d+)$/', $data, $m) && ($from_id == $admin ||
         (SELECT COUNT(*) FROM bc_messages m WHERE m.broadcast_id=s.id AND m.pinned=0 AND m.pin_uncertain<>0) AS pin_uncertain_cnt
         FROM send_list s WHERE s.state=3 ORDER BY s.id DESC LIMIT ? OFFSET ?");
     $stmt->bind_param('ii',$limit,$off);$stmt->execute();$res=$stmt->get_result();$stmt->close();
-    $kb=[];
-    $body=achbotMessage('broadcast.routes.pin_manage_all.text.4fd6482802').
+    $kb=[];$facts=[];
+    $intro=achbotMessage('broadcast.routes.pin_manage_all.text.4fd6482802').
         achbotMessage('broadcast.routes.pin_manage_all.text.3586bc29c6').($page+1).
         achbotMessage('broadcast.routes.pin_manage_all.text.a624a1e41f').($maxPage+1);
-    if (!$totalRows) $body.="\n".achbotMessage('broadcast.routes.broadcast_start.text.dd189f637d');
-    else $body.="\n\n".achbotMessage('broadcast.routes.pin_manage_all.text.58592602aa');
+    $blocks=[\AchBot\Presentation\AdminRich\paragraph(trim($intro)),
+        \AchBot\Presentation\AdminRich\paragraph(achbotMessage($totalRows?
+            'broadcast.routes.pin_manage_all.text.58592602aa':'broadcast.routes.broadcast_start.text.dd189f637d'))];
     while ($row=$res->fetch_assoc()) {
         $bid=(int)$row['id'];
         $title=(string)($row['title']?:achbotMessage('broadcast.routes.broadcast_start.text.bddb5c40d4'));
@@ -323,13 +325,17 @@ if(preg_match('/^pinManageAllPage_(\d+)$/', $data, $m) && ($from_id == $admin ||
         $total=(int)$row['partial']===1 && $row['history_summary']!==null?achbotBroadcastReadHistorySummary($row['history_summary'])['counts']['acknowledged']:$retained;
         $pinTxt=achbotMessage($total>0&&$pinned===$total?'broadcast.routes.pin_manage_all.pin_txt.00c693eabb':
             ($pinned>0?'broadcast.routes.pin_manage_all.pin_txt.878906729e':'broadcast.routes.pin_manage_all.pin_txt.a17e88e7f0'));
-        $body.="\n\n".achbotMessage('broadcast.routes.pin_manage_all.item',[
-            'id'=>$bid,'title'=>mb_strimwidth($title,0,90,'…','UTF-8'),'group'=>mb_strimwidth($group,0,60,'…','UTF-8'),
-            'state'=>$pinTxt,'total'=>$total,'pinned'=>$pinned,'deleted'=>$deleted]);
-        if ((int)$row['partial']===1) $body.="\n".achbotMessage('broadcast.routes.cleanup_partial_counts',['retained'=>$retained]);
-        if ((int)$row['pin_uncertain_cnt']>0) $body.="\n".achbotMessage('broadcast.routes.cleanup_pin_unknown',['count'=>(int)$row['pin_uncertain_cnt']]);
+        $status=$pinTxt."\n".\AchBot\Presentation\AdminRich\label('sent').': '.$total."\n".
+            \AchBot\Presentation\AdminRich\label('pin_count').': '.$pinned."\n".
+            \AchBot\Presentation\AdminRich\label('deleted_count').': '.$deleted;
+        if ((int)$row['partial']===1) $status.="\n".achbotMessage('broadcast.routes.cleanup_partial_counts',['retained'=>$retained]);
+        if ((int)$row['pin_uncertain_cnt']>0) $status.="\n".achbotMessage('broadcast.routes.cleanup_pin_unknown',['count'=>(int)$row['pin_uncertain_cnt']]);
+        $facts[]=[$status,'#'.$bid.' — '.$title."\n".$group];
         $kb[]=achbotBroadcastCleanupButton(mb_strimwidth($title,0,48,'…','UTF-8'),'pinManageSelect_'.$bid);
     }
+    if ($facts) $blocks[]=\AchBot\Presentation\AdminRich\table([
+        \AchBot\Presentation\AdminRich\label('status'),\AchBot\Presentation\AdminRich\label('title')],$facts,['center','right']);
+    $body=\AchBot\Presentation\AdminRich\document($blocks);
     $res->free();
     $nav=[];
     if ($page>0) $nav[]=['text'=>achbotMessage('broadcast.routes.broadcast_start.button.4210cf7432'),'callback_data'=>'pinManageAllPage_'.($page-1)];
@@ -338,7 +344,7 @@ if(preg_match('/^pinManageAllPage_(\d+)$/', $data, $m) && ($from_id == $admin ||
     $kb[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.routes.pin_manage_all.button.adbdd32809'),'jobsStatus_0');
     $kb[]=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),'mainMenu');
     $source=\AchBot\Telegram\Conversation\verifiedCallback($update??null,(int)$from_id,(int)($message_id??0))?(int)$message_id:null;
-    achbotBroadcastCleanupEmit((int)$from_id,$source,htmlspecialchars($body,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'),$kb);
+    achbotBroadcastCleanupEmit((int)$from_id,$source,$body,$kb);
     return;
 }
 

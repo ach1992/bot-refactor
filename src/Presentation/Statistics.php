@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace AchBot\Presentation\Statistics;
 
+require_once __DIR__.'/AdminRich.php';
+
 /** The three approved admin overviews share a native Rich block projection.
  * Query/role ownership stays with the existing statistics routes.
  * Only static metric groups opt into removing their leading emoji; dynamic
@@ -23,11 +25,7 @@ function overview(string $title,array $lines,array $actions,string $view,int $pa
     // https://core.telegram.org/bots/api#rich-message-limits
     // Each page repeats the title, section heading and table header. Never
     // split a fact across cells/pages or truncate operator-authored names.
-    $length=static function(string $value): int {
-        $count=preg_match_all('/./us',$value);
-        if ($count===false) throw new \UnexpectedValueException('statistics_invalid_utf8');
-        return $count;
-    };
+    $length=static fn(string $value): int=>\AchBot\Presentation\AdminRich\length($value);
     $valueHeader=\achbotMessage('admin_settings.config.stats.value');
     $metricHeader=\achbotMessage('admin_settings.config.stats.metric');
     $empty=\achbotMessage('admin_settings.config.stats.empty');
@@ -38,7 +36,7 @@ function overview(string $title,array $lines,array $actions,string $view,int $pa
     // ACK. Identical structured tables returned every cell at both limits.
     // RichText strings are literal; HTML-escaping would change stored names.
     $cell=static fn($text,bool $header=false): array=>
-        ['text'=>$text,'align'=>'center']+($header?['is_header'=>true]:[]);
+        \AchBot\Presentation\AdminRich\cell($text,$header);
     $header=[$cell($valueHeader,true),$cell($metricHeader,true)];
     $table=static fn(array $rows): array=>['type'=>'table','is_bordered'=>true,
         'is_striped'=>true,'is_compact'=>true,'cells'=>array_merge([$header],$rows)];

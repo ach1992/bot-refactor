@@ -162,9 +162,10 @@ function achbotPromotionEditorFields(string $mode,bool $newCoupon=false): array 
 /** The typed audience language is shared by segments and commercial rules.
  * Render the exact examples as literal native blocks, not parsed HTML. */
 function achbotPromotionAudienceGuide(): array {
+    require_once __DIR__.'/../Presentation/AdminRich.php';
     $heading=static fn(string $text,int $size=3): array=>['type'=>'heading','size'=>$size,'text'=>$text];
     $paragraph=static fn(string $text): array=>['type'=>'paragraph','text'=>$text];
-    $cell=static fn($text,bool $header=false): array=>['text'=>$text,'align'=>'center']+($header?['is_header'=>true]:[]);
+    $cell=static fn($text,bool $header=false): array=>\AchBot\Presentation\AdminRich\cell($text,$header);
     $table=static function(array $rows) use($cell): array {
         $cells=[[$cell(achbotMessage('payment.promotions.audience_guide_meaning'),true),
             $cell(achbotMessage('payment.promotions.audience_guide_example'),true)]];
@@ -232,6 +233,31 @@ function achbotPromotionAudienceGuide(): array {
         $paragraph(achbotMessage('payment.promotions.audience_guide_combined_meaning')),
     ]];
 }
+function achbotPromotionReportFilterGuide(): array {
+    require_once __DIR__.'/../Presentation/AdminRich.php';
+    $label=static fn(string $key)=>\AchBot\Presentation\AdminRich\label($key);
+    return \AchBot\Presentation\AdminRich\document([
+        \AchBot\Presentation\AdminRich\heading($label('filter_guide_title'),1),
+        \AchBot\Presentation\AdminRich\paragraph($label('filter_guide_intro')),
+        ['type'=>'pre','text'=>'last=30 route=standard server=2 plan=7 audience=3'],
+        \AchBot\Presentation\AdminRich\table([
+            achbotMessage('payment.promotions.audience_guide_meaning'),achbotMessage('payment.promotions.audience_guide_example')
+        ],[
+            [$label('filter_guide_last'),['type'=>'code','text'=>'last=30']],
+            [$label('filter_guide_route'),['type'=>'code','text'=>'route=standard']],
+            [$label('filter_guide_server'),['type'=>'code','text'=>'server=2']],
+            [$label('filter_guide_plan'),['type'=>'code','text'=>'plan=7']],
+            [$label('filter_guide_audience'),['type'=>'code','text'=>'audience=3']]
+        ]),
+        \AchBot\Presentation\AdminRich\heading($label('filter_guide_routes')),
+        ['type'=>'pre','text'=>'standard/custom/renew/volume/day/auto_renew'],
+        \AchBot\Presentation\AdminRich\heading($label('filter_guide_audiences')),
+        ['type'=>'pre','text'=>'unknown, unsegmented, inline, all, user, agents, non_agents, buyers, non_buyers, has_active_order, no_active_order'],
+        \AchBot\Presentation\AdminRich\paragraph($label('filter_guide_audience_special')),
+        \AchBot\Presentation\AdminRich\paragraph($label('filter_guide_reset'))
+    ]);
+}
+
 function achbotPromotionEditorPrompt(string $field,string $mode='coupon'): string|array {
     return match($field) {
         'code'=>achbotMessage($mode==='gift'?'payment.promotions.guide_gift_code_input':'payment.promotions.guide_code_input'),

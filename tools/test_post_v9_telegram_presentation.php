@@ -479,6 +479,65 @@ requireSame([$richDecorated,$payload],$calls,'only original rich payload can be 
 if ($previousPolicy===null) unset($GLOBALS['achbotTelegramPresentation']);
 else $GLOBALS['achbotTelegramPresentation']=$previousPolicy;
 
+// Exercise the actual staff projections without an installed bot or database.
+require_once __DIR__.'/../src/Finance/PaymentPolicyEditor.php';
+require_once __DIR__.'/../src/Broadcast/Storage.php';
+
+$headers=['Value','Metric'];
+foreach ([array_map(static fn($n)=>[(string)$n,'row-'.$n],range(1,510)),
+    array_map(static fn($n)=>[(string)$n,str_repeat('آ',320).'<b>&-'.$n],range(1,130))] as $facts) {
+    $pages=\AchBot\Presentation\AdminRich\tablePages('Fixture',$headers,$facts);
+    requireSame(true,count($pages)>1,'staff list crosses native page boundary');
+    $actual=[];
+    foreach ($pages as $page) {
+        requireSame(true,$page['is_rtl'],'staff list RTL');
+        requireSame(true,$page['skip_entity_detection'],'staff list literal content');
+        requireSame('Fixture',$page['blocks'][0]['text'],'staff list repeated heading');
+        $rows=$page['blocks'][1]['cells'];
+        requireSame($headers,array_column(array_shift($rows),'text'),'staff list repeated header');
+        foreach ($rows as $row) {
+            $actual[]=array_column($row,'text');
+        }
+    }
+    requireSame($facts,$actual,'staff list pagination retains every ordered literal fact');
+}
+$ids=[8001,8013,8002,8004,8003,8005,8006,8007,8008,8009,8010,8011];
+$leaf=['kind'=>'customer','args'=>['kind'=>'users','ids'=>$ids]];
+$entries=[];
+foreach (range(1,140) as $n) {
+    $entries[]=['enabled'=>$n%2===1,'name'=>'Path-'.$n.' <b>& '.str_repeat('آ',170),'expression'=>$leaf];
+}
+$draft=['first_admission_constraints'=>[],'access'=>$entries,'global_requirements'=>[]];
+$before=$draft;
+$pages=achbotMethodPolicyEditorPreview(new mysqli(),$draft,[]);
+requireSame(true,count($pages)>1,'payment policy preview crosses native page boundary');
+requireSame($before,$draft,'payment projection never changes stored draft');
+$actual=[];
+foreach ($pages as $page) {
+    foreach ($page as $block) {
+        if ($block['type']!=='table') continue;
+        foreach (array_slice($block['cells'],1) as $row) $actual[]=array_column($row,'text');
+    }
+}
+$expected=[];
+foreach ($entries as $i=>$entry) {
+    $expected[]=[achbotPaymentSelectedUserSummary($ids),
+        achbotMessage($entry['enabled']?'method_policy.enabled':'method_policy.paused'),
+        ($i+1).' — '.$entry['name']];
+}
+requireSame($expected,$actual,'all policy rows preserve literal name/status/compact selected-ID order');
+
+$guide=achbotPromotionReportFilterGuide();
+requireSame(true,$guide['is_rtl'],'filter guide RTL');
+requireSame(true,$guide['skip_entity_detection'],'filter guide literal content');
+requireSame(['type'=>'code','text'=>'last=30'],$guide['blocks'][3]['cells'][1][1]['text'],'filter guide native code cell');
+$report=achbotBroadcastOutcomeBlocks(['total'=>null,'downgraded'=>2,'counts'=>[
+    'acknowledged'=>12,'pending'=>3,'sending'=>1,'deferred'=>2,'rejected'=>4,
+    'unknown'=>5,'skipped'=>6,'cancelled'=>7]]);
+requireSame(achbotMessage('broadcast.routes.outcome_total_unknown'),$report[1]['cells'][1][0]['text'],'legacy delivery total not invented');
+requireSame(achbotMessage('broadcast.routes.outcome_legacy_note'),$report[3]['text'],'legacy uncertainty retained');
+requireSame(achbotMessage('broadcast.routes.outcome_downgraded',['count'=>'2']),$report[4]['text'],'downgraded evidence retained');
+
 echo json_encode(['status'=>'PASS','cases'=>$cases,'pass'=>true,
     'scope'=>'isolated-presentation-no-network','default_unchanged'=>true],
     JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),"\n";

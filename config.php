@@ -1186,27 +1186,17 @@ function fetchData($sql, $params = []) {
 }
 function sendChunkedMessages($data, $messageType) {
     global $from_id;
-    $chunks = array_chunk($data, 50); // تقسیم به پیام های 20تایی
-
-    foreach ($chunks as $index => $group) {
-        $text = ($index === 0) ? "$messageType:\n\n" : "";
+    require_once __DIR__.'/src/Presentation/AdminRich.php';
+    foreach (array_chunk($data,50) as $group) {
+        $facts=[];
+        $metric=isset($group[0]['wallet'])?'wallet':(isset($group[0]['total_orders'])?'subscriptions':'paid');
         foreach ($group as $row) {
-            // استفاده از user_id برای جدول pays
-            $userId = isset($row['user_id']) ? $row['user_id'] : (isset($row['userid']) ? $row['userid'] : \achbotMessage('admin_settings.config.send_chunked_messages.text.e2f79e5b60'));
-            $amount = number_format($row['wallet'] ?? $row['total_orders'] ?? $row['total_paid']);
-            
-            $text .= \achbotMessage('admin_settings.config.send_chunked_messages.text.833406bb32', ['userId' => $userId]);
-            
-            if (isset($row['wallet'])) {
-                $text .= \achbotMessage('admin_settings.config.send_chunked_messages.text.60cf33455d', ['amount' => $amount]);
-            } elseif (isset($row['total_orders'])) {
-                $text .= \achbotMessage('admin_settings.config.send_chunked_messages.text.5a5302e156', ['amount' => $amount]);
-            } else {
-                $text .= \achbotMessage('admin_settings.config.send_chunked_messages.text.bffd2d6f62', ['amount' => $amount]);
-            }
+            $userId=$row['user_id']??$row['userid']??\achbotMessage('admin_settings.config.send_chunked_messages.text.e2f79e5b60');
+            $facts[]=[number_format($row['wallet']??$row['total_orders']??$row['total_paid']),(string)$userId];
         }
-
-        sendMessage($text, null, "html", $from_id);
+        foreach (\AchBot\Presentation\AdminRich\tablePages($messageType,[
+            \AchBot\Presentation\AdminRich\label($metric),\AchBot\Presentation\AdminRich\label('customer_id')],$facts) as $body)
+            sendMessage($body,null,'HTML',$from_id);
     }
 }
 
@@ -1214,6 +1204,12 @@ function getBotReportKeys($data = null, string|array|null &$reportBody=null, int
     global $connection, $from_id, $admin;
     require_once __DIR__.'/src/Finance/ServiceHistory.php';
     require_once __DIR__.'/src/Presentation/Statistics.php';
+    require_once __DIR__.'/src/Presentation/AdminRich.php';
+    $richLabel=static fn(string $key)=>\AchBot\Presentation\AdminRich\label($key);
+    $sendTable=static function(string $title,array $columns,array $facts,array $align=[]) use($from_id,$richLabel):void {
+        foreach (\AchBot\Presentation\AdminRich\tablePages($title,array_map($richLabel,$columns),$facts,$align) as $body)
+            sendMessage($body,null,'HTML',$from_id);
+    };
     // Keep report facts and actionable destinations independent of rendering.
     $fact=static fn($label,$value)=>[(string)$label,(string)$value];
     $heading=static fn($label,bool $collapsed=false,bool $plainMetrics=false)=>
@@ -1275,7 +1271,7 @@ function getBotReportKeys($data = null, string|array|null &$reportBody=null, int
             }
             $chunks = array_chunk($agents, 15);
             foreach ($chunks as $index => $group) {
-                $text = \achbotMessage('admin_settings.config.get_bot_report_keys.text.900e008efe');
+                $facts=[];
                 foreach ($group as $row) {
                     $userId = $row['userid'];
                     $agentDate = $row['agent_date'];
@@ -1288,13 +1284,10 @@ function getBotReportKeys($data = null, string|array|null &$reportBody=null, int
                     // مجموع مبلغ پرداخت‌ها
                     $totalPaid=number_format(achbotIncomingPaymentSummary($connection,(int)$userId)['approved_total']);
 
-                    // افزودن اطلاعات به متن پیام
-                    $text .= \achbotMessage('admin_settings.config.send_chunked_messages.text.833406bb32', ['userId' => $userId]);
-                    $text .= \achbotMessage('admin_settings.config.get_bot_report_keys.text.fa6bc48623', ['totalOrders' => $totalOrders]);
-                    $text .= \achbotMessage('admin_settings.config.get_bot_report_keys.text.9a3a995798', ['totalPaid' => $totalPaid]);
-                    $text .= \achbotMessage('admin_settings.config.get_bot_report_keys.text.8fdd85c8a9', ['formattedDate' => $formattedDate]);
+                    $facts[]=[$formattedDate,$totalPaid,(string)$totalOrders,(string)$userId];
                 }
-                sendMessage($text, null, "html", $from_id);
+                $sendTable(\achbotMessage('admin_settings.config.get_bot_report_keys.text.900e008efe'),
+                    ['agent_since','paid','subscriptions','customer_id'],$facts);
             }
         } else {
             sendMessage(\achbotMessage('admin_settings.config.get_bot_report_keys.message.3bb6042c9e'), null, "html", $from_id);
@@ -1359,22 +1352,15 @@ function getBotReportKeys($data = null, string|array|null &$reportBody=null, int
 			$chunks = array_chunk($plans, 50);
 
 			foreach ($chunks as $index => $group) {
-				$text = \achbotMessage('admin_settings.config.get_bot_report_keys.text.696814adc4');
-				foreach ($group as $row) {
-					$planId = $row['fileid'];
-					$planCount = $row['plan_count'];
-
-					// استخراج نام پلن از جدول server_plans
-					$planNameResult = fetchData("SELECT title FROM server_plans WHERE id = ?", ["i", $planId])->fetch_assoc();
-					$planName = $planNameResult ? $planNameResult['title'] : \achbotMessage('admin_settings.config.get_bot_report_keys.text.b91a8cfa14');
-
-					// افزودن اطلاعات به متن پیام
-					$text .= \achbotMessage('admin_settings.config.get_bot_report_keys.text.549ee88ce8', ['planName' => $planName]);
-					$text .= \achbotMessage('admin_settings.config.get_bot_report_keys.text.0ad85f8c38', ['planCount' => $planCount]);
-				}
-
-				// ارسال پیام برای هر بخش از دکمه‌ها
-				sendMessage($text, null, "html", $from_id);
+                $facts=[];
+                foreach ($group as $row) {
+                    $planId=$row['fileid'];
+                    $planNameResult=fetchData("SELECT title FROM server_plans WHERE id = ?",["i",$planId])->fetch_assoc();
+                    $planName=$planNameResult?$planNameResult['title']:\achbotMessage('admin_settings.config.get_bot_report_keys.text.b91a8cfa14');
+                    $facts[]=[(string)$row['plan_count'],$planName];
+                }
+                $sendTable(\achbotMessage('admin_settings.config.get_bot_report_keys.text.696814adc4'),
+                    ['subscriptions','plan'],$facts,['center','right']);
 			}
 		} else {
 			sendMessage(\achbotMessage('admin_settings.config.get_bot_report_keys.message.7acd771562'), null, "html", $from_id);
@@ -1476,18 +1462,12 @@ function getBotReportKeys($data = null, string|array|null &$reportBody=null, int
 			$chunks = array_chunk($topPayments, 15);
 
 			foreach ($chunks as $index => $group) {
-				$text = "$title\n\n";
-				foreach ($group as $row) {
-					$amount = number_format($row['price']);
-					$userId = $row['user_id'];
-					$payDate = !empty($row['request_date']) ? date("Y-m-d H:i", (int)$row['request_date']) : \achbotMessage('admin_settings.config.get_bot_report_keys.text.f07a81a062');
-
-					$text .= \achbotMessage('admin_settings.config.get_bot_report_keys.text.540ff4775c', ['amount' => $amount]);
-					$text .= \achbotMessage('admin_settings.config.send_chunked_messages.text.833406bb32', ['userId' => $userId]);
-					$text .= \achbotMessage('admin_settings.config.get_bot_report_keys.text.7c8cf9ce1b', ['payDate' => $payDate]);
-				}
-
-				sendMessage($text, null, "html", $from_id);
+                $facts=[];
+                foreach ($group as $row) {
+                    $payDate=!empty($row['request_date'])?date("Y-m-d H:i",(int)$row['request_date']):\achbotMessage('admin_settings.config.get_bot_report_keys.text.f07a81a062');
+                    $facts[]=[$payDate,(string)$row['user_id'],number_format($row['price'])];
+                }
+                $sendTable($title,['request_date','customer_id','paid'],$facts);
 			}
 		} else {
 			sendMessage(\achbotMessage('admin_settings.config.get_bot_report_keys.message.51e32ebcd1'), null, "html", $from_id);

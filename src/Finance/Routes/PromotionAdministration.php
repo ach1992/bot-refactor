@@ -175,6 +175,7 @@ function achbotPromoReportButton(array $e,string $label,string $action): array {
     return [achbotPromotionButton(achbotPromotionEditorLabel($label,64),'promoRF_'.$e['token'].'_'.$action)];
 }
 function achbotPromotionReportView(mysqli $db,array $e): array {
+    require_once __DIR__.'/../../Presentation/AdminRich.php';
     $id=$e['draft']['id'];$filter=$e['draft']['filter'];
     $r=achbotProviderRow($db,'SELECT title,hash_id,rule_mode FROM discounts WHERE id=?','i',[$id]);if (!$r) throw new DomainException('promotion_missing');
     $v=achbotPromotionReport($db,$id,...$filter);$args=['name'=>$r['title']??$r['hash_id']];
@@ -186,9 +187,31 @@ function achbotPromotionReportView(mysqli $db,array $e): array {
     if ($wallet || array_filter($filter,static fn($value)=>$value!==null))
         $rows[]=achbotPromoReportButton($e,achbotMessage($wallet?'payment.promotions.wallet_report_reset':'payment.promotions.report_clear_filters'),'reset');
     $rows[]=achbotPromoReportButton($e,achbotMessage('legacy_buttons.back_button'),'list');
-    return [achbotMessageHtml(match($r['rule_mode']){'gift'=>'payment.promotions.wallet_gift_report','topup'=>'payment.promotions.wallet_report',default=>'payment.promotions.report'},$args)."
-
-".achbotMessageHtml('payment.promotions.report_filter_active',['filter'=>achbotPromoReportFilterText($db,$filter,$wallet)]),achbotPromotionKeyboard($rows)];
+    $gift=$r['rule_mode']==='gift';
+    $label=static fn(string $key)=>\AchBot\Presentation\AdminRich\label($key);
+    $blocks=[\AchBot\Presentation\AdminRich\heading($label($gift?'gift_report_title':($wallet?'wallet_report_title':'promotion_report_title')).' — '.$args['name'],1)];
+    $section=static function(string $heading,array $fields) use (&$blocks,$label,$args):void {
+        $facts=[];
+        foreach ($fields as $name=>$key) $facts[]=[$label(is_int($name)?$key:$name),$args[$key]];
+        $blocks[]=\AchBot\Presentation\AdminRich\heading($label($heading));
+        $blocks[]=\AchBot\Presentation\AdminRich\facts($facts,'right');
+    };
+    $section('quota',$wallet?['remaining','available','user_limit','held','consumed','released']:
+        ['remaining','available','user_limit','held','consumed','released','restored']);
+    if ($wallet) {
+        if (!$gift) $section('execution',['paid_count']);
+        $section('financial',$gift?['bonus']:['principal','bonus','pending_bonus'=>'pending']);
+        $section('evidence',['recipient_unique'=>'unique','unknown']);
+    } else {
+        $section('execution',['funded','unique','completed','recorded','acknowledged']);
+        $section('financial',['base','saving','paid','refunded','net']);
+        $section('benefits',['volume','benefit_days'=>'days','recorded_volume','recorded_days']);
+        $section('evidence',['unknown','audience_unknown']);
+        $blocks[]=\AchBot\Presentation\AdminRich\paragraph($label('promotion_report_note'));
+    }
+    $blocks[]=\AchBot\Presentation\AdminRich\paragraph(\AchBot\Presentation\AdminRich\catalogLiteral(
+        achbotMessageHtml('payment.promotions.report_filter_active',['filter'=>achbotPromoReportFilterText($db,$filter,$wallet)])));
+    return [\AchBot\Presentation\AdminRich\document($blocks),achbotPromotionKeyboard($rows)];
 }
 function achbotPromoReportEditorView(mysqli $db,array $e): array {
     $n=$e['report'];$f=$n['field']??null;$filter=$e['draft']['filter'];
@@ -205,10 +228,10 @@ function achbotPromoReportEditorView(mysqli $db,array $e): array {
         $rows[]=achbotPromoReportButton($e,achbotMessage('payment.promotions.preview'),'result');
         if (empty($e['draft']['wallet'])) $rows[]=achbotPromoReportButton($e,achbotMessage('payment.promotions.guide_advanced'),'advanced');
     } elseif ($n['screen']==='input') {
-        $body=achbotMessage(match($n['input']){
-            'search'=>'payment.promotions.guide_search',
-            'days'=>'payment.promotions.guide_numeric_input',
-            'advanced'=>'payment.promotions.input_report_filter'});
+        $body=match($n['input']){
+            'search'=>achbotMessage('payment.promotions.guide_search'),
+            'days'=>achbotMessage('payment.promotions.guide_numeric_input'),
+            'advanced'=>achbotPromotionReportFilterGuide()};
         $back=match($n['input']){'search'=>'searchback','days'=>'field_time',default=>'filters'};
         $rows[]=achbotPromoReportButton($e,achbotMessage('legacy_buttons.back_button'),$back);
         return [$body,achbotPromotionKeyboard($rows)];

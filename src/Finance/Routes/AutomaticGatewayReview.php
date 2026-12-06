@@ -10,6 +10,8 @@ require_once __DIR__.'/../../Telegram/Conversation.php';
 require_once __DIR__.'/../../../messages/loader.php';
 
 require_once __DIR__.'/../AttentionMessages.php';
+require_once __DIR__.'/../../Presentation/AdminRich.php';
+use AchBot\Presentation\AdminRich as Rich;
 
 // One current service operation and its immutable delivery/followup packets.
 require_once __DIR__.'/../CheckoutRoutes.php';
@@ -237,14 +239,18 @@ if (preg_match('/^attention(?:Inbox(?:_[1-9][0-9]{0,17})?|(?:Open)?Case_[1-9][0-
                 'RENEW'=>achbotMessage('labels.labels.payment_type.label.df1c62b99e'),
                 'ADD_TIME'=>achbotMessage('automatic_gateway_review.days'),
                 'ADD_VOLUME'=>achbotMessage('labels.labels.payment_type.label.160a34aa6d')];
+            $facts=[];
             foreach ($items as $item) {
                 if ($item['source']==='nonpaid_delivery') {
+                    $facts[]=['—',(string)$item['user_id'],achbotMessage('automatic_gateway_review.redrive_action').' | '.$item['provider'],'#'.$item['id']];
                     $rows[]=[['text'=>achbotMessage('automatic_gateway_review.redrive_action').' | '.$item['provider'],
                         'callback_data'=>'attentionDeliveryC_'.(int)$item['id'].'_'.(int)$item['price']]];
                     continue;
                 }
                 $service=$item['source']==='service';
                 if (in_array($item['source'],['operational_report','operational_customer'],true)) {
+                    $facts[]=['—','—',achbotMessage($item['source']==='operational_customer'?
+                        'automatic_gateway_review.redrive_action':'automatic_gateway_review.wallet_report_action').' | '.$item['provider'],'#'.$item['id']];
                     $rows[]=[['text'=>($item['source']==='operational_customer'?
                         achbotMessage('automatic_gateway_review.redrive_action'):
                         achbotMessage('automatic_gateway_review.wallet_report_action')).' | '.$item['provider'],
@@ -254,6 +260,7 @@ if (preg_match('/^attention(?:Inbox(?:_[1-9][0-9]{0,17})?|(?:Open)?Case_[1-9][0-
                 $walletReport=$item['source']==='wallet_report';
                 $kind=$walletReport?achbotMessage('operational_reports.wallet_report_case').' '.$item['provider']:($service?$kinds[$item['provider']]:
                     ($labels[$item['provider']]??$item['provider']));
+                $facts[]=[number_format((int)$item['price']),(string)$item['user_id'],$kind,'#'.$item['id']];
                 $label=($service?'⚙️ ':'💳 ').number_format((int)$item['price']).' '.
                     achbotMessage('labels.currency_toman').' | '.(int)$item['user_id'].' | '.$kind;
                 $rows[]=[['text'=>$label,'callback_data'=>($walletReport?'attentionReportC_':($service?'attentionService_':'attentionCase_')).(int)$item['id']]];
@@ -266,6 +273,9 @@ if (preg_match('/^attention(?:Inbox(?:_[1-9][0-9]{0,17})?|(?:Open)?Case_[1-9][0-
                 'callback_data'=>'managePanel']];
             $body=achbotMessage('automatic_gateway_review.title');
             if (!$items) $body.="\n".achbotMessage('automatic_gateway_review.empty');
+            else $body=Rich\document([Rich\heading($body,1),
+                Rich\table([Rich\label('amount'),Rich\label('customer_id'),Rich\label('type'),Rich\label('id')],$facts),
+                Rich\paragraph(Rich\label('case_table_note'))]);
         } else {
             $payId=(int)$case[1];
             answerCallbackQuery($callbackId);
