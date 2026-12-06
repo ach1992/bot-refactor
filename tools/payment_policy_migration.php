@@ -1,9 +1,9 @@
 <?php
 declare(strict_types=1);
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
-require_once __DIR__.'/CheckoutPolicy.php';
-require_once __DIR__.'/../Database/SettingsDocument.php';
-require_once __DIR__.'/PhoneAssurance.php';
+require_once __DIR__.'/../src/Finance/CheckoutPolicy.php';
+require_once __DIR__.'/../src/Database/SettingsDocument.php';
+require_once __DIR__.'/legacy_payment_policy_parser.php';
 
 /** One-time conversion of installed policy configuration. This is not a
  * legacy runtime evaluator. Keep original settings until the caller has
@@ -139,8 +139,8 @@ function achbotMethodPolicyMigrationPlan(string $raw,int $capacity,int $now): ar
  * external SQL writer or authorize a deployment. No invocation in webhook,
  * scheduler or checkout. No financial rows are touched. */
 function achbotMethodPolicyMigrateSettings(mysqli $db,string $expectedBefore,string $expectedAfter,int $now): array {
-    require_once __DIR__.'/PaymentEvidence.php';
-    require_once __DIR__.'/../Database/Lock.php';
+    require_once __DIR__.'/../src/Finance/PaymentEvidence.php';
+    require_once __DIR__.'/../src/Database/Lock.php';
     achbotPaymentEvidenceRequireAutocommit($db);
     if (!preg_match('/\A[a-f0-9]{64}\z/D',$expectedBefore) || !preg_match('/\A[a-f0-9]{64}\z/D',$expectedAfter))
         throw new InvalidArgumentException('payment_policy_migration_hash');

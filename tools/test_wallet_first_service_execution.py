@@ -30,6 +30,7 @@ import re
 from urllib.parse import unquote
 
 import database_fixture as owned
+from payment_policy_fixture import canonical_override, sql_value
 import import_occupancy_fixture as imports
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -4324,7 +4325,7 @@ DELIMITER ;
                     def addon_state(**flags):
                         state=dict(sellState='on',agencyState='on',increaseTimeState='on',increaseVolumeState='on',walletState='off')
                         state.update(flags)
-                        sql("UPDATE setting SET value='"+json.dumps(state)+"' WHERE type='BOT_STATES'")
+                        sql("UPDATE setting SET value="+sql_value(canonical_override(state))+" WHERE type='BOT_STATES'")
                     def addon_keys(keys):
                         sql("UPDATE setting SET value='"+json.dumps(keys)+"' WHERE type='PAYMENT_KEYS'")
                     def assert_addon_methods(expected,**configuration):

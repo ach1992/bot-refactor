@@ -22,6 +22,7 @@ function achbotMethodPolicyAdminSaveLocked(mysqli $db,array $state,string $key,a
         throw new DomainException('payment_policy_save_action');
     $e=achbotMethodPolicyAdminEditor($row);
     if (!$e || !hash_equals($e['token'],$m[1]) || $e['screen']!=='preview' || ($e['ready']??false)!==true ||
+        ($e['prompt']??null)!==($update->callback_query->message->message_id??null) ||
         !\AchBot\Telegram\Conversation\editorAcceptsUpdate($row,(int)$row['userid'],$update))
         throw new DomainException('payment_policy_editor_stale');
     $now=time();
@@ -29,11 +30,6 @@ function achbotMethodPolicyAdminSaveLocked(mysqli $db,array $state,string $key,a
     if (achbotMethodPolicyEditorHashes($doc['methods'][$e['method']])!==$e['baseline'])
         throw new DomainException('payment_policy_editor_conflict');
     $doc['methods'][$e['method']]=achbotMethodPolicyMethod($e['draft'],achbotMethodPolicyDefinitions($now));
-    // Development only: conversion is part of the eventual cutover, not
-    // a side effect of opening an admin menu. Until cutover use the
-    // canonical document only when the legacy fields were absent.
-    if (array_intersect(achbotMethodPolicyLegacyKeys(),array_keys($state)))
-        throw new DomainException('payment_policy_migration_required');
     $state['gatewayPaymentPolicies']=$doc;
     \AchBot\Telegram\Conversation\writeEditorLocked($db,$row,'none',null,$update);
     return $state;
@@ -84,8 +80,7 @@ function achbotMethodPolicyAdminRender(mysqli $db,int $actor,array $row,array $s
     [$body,$keys]=achbotMethodPolicyEditorView($db,$state,$e,$now,$editors);
     $message??=$e['prompt']??null;
     $bind=static function(int $id) use($db,$actor,$fresh,$e):bool {
-        $next=$e;$next['prompt']=$id;
-        if (($e['prompt']??null)===$id) return true;
+        $next=$e;$next['prompt']=$id;$next['prompt_token']=$e['token'];
         $temp=json_encode($next,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
         if (strlen($temp)>achbotSettingsDocumentCapacity($db,'users','temp')) return false;
         $q=achbotProviderStatement($db,'UPDATE users SET temp=? WHERE id=? AND userid=? AND BINARY step=BINARY ? AND BINARY temp=BINARY ?',
@@ -133,7 +128,7 @@ function achbotMethodPolicyAdminRoute(mysqli $db,int $actor,int $primary,array $
         }
         if (!$e) return true;
         if ($cb && $reserved) {
-            if (!hash_equals($e['token'],$m[1])) return true;
+            if (!hash_equals($e['token'],$m[1]) || ($e['prompt']??null)!==$message) return true;
             $action=$m[2];
             if ($action==='save') {
                 if ($e['screen']!=='preview' || !($e['ready']??false)) return true;
@@ -181,7 +176,7 @@ function achbotMethodPolicyAdminRoute(mysqli $db,int $actor,int $primary,array $
     } catch (Throwable $error) {
         $label=match($error->getMessage()) {
             'payment_policy_editor_overlap'=>achbotMessage('method_policy.conflict'),
-            'payment_policy_settings_capacity','payment_policy_editor_capacity'=>achbotMessage('method_policy.capacity'),
+            'settings_document_capacity','payment_policy_settings_capacity','payment_policy_editor_capacity'=>achbotMessage('method_policy.capacity'),
             'payment_policy_settings_unavailable','payment_policy_migration_required'=>achbotMessage('method_policy.unavailable'),
             default=>achbotMessage('method_policy.invalid')
         };

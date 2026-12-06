@@ -11,6 +11,7 @@ import subprocess
 import zipfile
 import io
 
+from payment_policy_fixture import canonical_override
 import package_current
 import database_fixture as fixture
 
@@ -59,7 +60,8 @@ def main():
             assert report["payment_configuration_ready"]==(expected==0),report
             assert report["ready_for_isolated_operator_smoke"]==(expected==0),report
             return report
-        def seed(state,keys):
+        def seed(state,keys,*,raw=False):
+            if not raw: state=canonical_override(state)
             def literal(x): return json.dumps(x,separators=(",",":")).replace("'","''")
             sql("DELETE FROM setting; INSERT INTO setting(type,value) VALUES "
                 "('BOT_STATES','"+literal(state)+"'),('PAYMENT_KEYS','"+literal(keys)+"')")
@@ -101,33 +103,35 @@ def main():
         assert has(invoke(3),"method_selection","BLOCK")
         seed({"walletState":"on","gatewayRules":{"version":1,"methods":{"wallet":[]}}},{})
         assert invoke(3)["methods"]["wallet"]["offerability"]=="configured_but_policy_denied"
-        seed({"walletState":"on","gatewayRules":{"version":2,"methods":{}}},{})
+        seed({"walletState":"on","gatewayRules":{"version":2,"methods":{}}},{},raw=True)
         assert has(invoke(3),"gateway_policies","BLOCK")
         cases.append("current_gateway_rule_precedence_and_invalid_policy_denied")
         seed({"walletState":"on","gatewayRules":{"version":1,"methods":{"wallet":[]}},
               "gatewayRuleExemptUsers":{"wallet":[123]}},{})
         assert invoke(0)["methods"]["wallet"]["offerability"]=="potentially_offerable"
         for invalid in (None,{"wallet":[0]},{"wallet":[123,123]},{"retired":[123]}):
-            seed({"walletState":"on","gatewayRuleExemptUsers":invalid},{})
+            seed({"walletState":"on","gatewayRuleExemptUsers":invalid},{},raw=True)
             assert has(invoke(3),"gateway_policies","BLOCK")
-        seed({"walletState":"on","gatewayAudience":None},{})
+        seed({"walletState":"on","gatewayAudience":None},{},raw=True)
         assert has(invoke(3),"gateway_policies","BLOCK")
         cases.append("explicit_exemptions_are_potential_not_actual_authorization")
         fallback={"walletState":"on","gatewayRules":{"version":1,"methods":{"wallet":[]}},
                   "gatewayAmountMode":{"wallet":"fallback"},"gatewayMaxAmountToman":{"wallet":100}}
         seed(fallback,{})
         assert invoke(0)["methods"]["wallet"]["offerability"]=="potentially_offerable"
-        for invalid in (0,-1,None):
-            seed({**fallback,"gatewayMaxAmountToman":{"wallet":invalid}},{})
+        for absent in (0,None):
+            seed({**fallback,"gatewayMaxAmountToman":{"wallet":absent}},{})
             assert invoke(3)["methods"]["wallet"]["offerability"]=="configured_but_policy_denied"
-        seed({**fallback,"gatewayAmountMode":{"wallet":"unknown"}},{})
-        assert invoke(3)["methods"]["wallet"]["offerability"]=="configured_but_policy_denied"
+        seed({**fallback,"gatewayMaxAmountToman":{"wallet":-1}},{},raw=True)
+        assert has(invoke(3),"gateway_policies","BLOCK")
+        seed({**fallback,"gatewayAmountMode":{"wallet":"unknown"}},{},raw=True)
+        assert has(invoke(3),"gateway_policies","BLOCK")
         cases.append("explicit_positive_amount_alternative_is_potential_not_actual_authorization")
         for mode in ("cap","fallback"):
             for bad in (["off"],{"0":"off","wallet":"all"}):
                 seed({"walletState":"on","gatewayAudience":bad,
                       "gatewayAmountMode":{"wallet":mode},"gatewayMaxAmountToman":{"wallet":100},
-                      "gatewayRuleExemptUsers":{"wallet":[123]}},{})
+                      "gatewayRuleExemptUsers":{"wallet":[123]}},{},raw=True)
                 assert has(invoke(3),"gateway_policies","BLOCK")
         cases.append("malformed_legacy_map_readiness_rejects_numeric_keys")
         # Canonical configuration uses the actual source parser and tree
@@ -152,7 +156,7 @@ def main():
         methods["wallet"]=policy(leaf("amount",operator="at_most",amount=0))
         seed(canonical,{})
         assert invoke(3)["methods"]["wallet"]["offerability"]=="configured_but_policy_denied"
-        seed({**canonical,"gatewayAudience":{}},{})
+        seed({**canonical,"gatewayAudience":{}},{},raw=True)
         assert has(invoke(3),"gateway_policies","BLOCK")
         methods["wallet"]=policy(leaf("unregistered"))
         seed(canonical,{})

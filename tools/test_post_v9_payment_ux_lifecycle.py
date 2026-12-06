@@ -12,6 +12,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from payment_policy_fixture import canonical_states
 import database_fixture as owned
 import database_fixture as native
 import database_fixture as purchase
@@ -58,7 +59,7 @@ function sendMessage($text,$keys=null,$mode='HTML',$chat=null) {
 function payTypeToDescription($type){return $type==='INCREASE_WALLET'?'شارژ کیف پول':'خرید اشتراک';}
 require_once $argv[1].'/src/Finance/ReceiptHelpers.php';
 require_once $argv[1].'/src/Finance/PaymentLifecycle.php';
-require_once $argv[1].'/tools/legacy_payment_policy_oracle.php';
+require_once $argv[1].'/src/Finance/CheckoutPolicy.php';
 $id=(int)($spec['id']??0);
 $action=(string)$spec['action'];
 $before=null;
@@ -101,8 +102,11 @@ if ($action==='expire') {
 } elseif ($action==='hosted_attention') {
     $before=achbotPayUxHostedAttentionElapsed($connection,$id);
 } elseif ($action==='audience') {
-    $before=achbotPayUxAudienceAllowedInState($connection,
-        (string)($spec['provider']??'bank_transfer'),(int)($spec['actor']??1001),$botState);
+    $connection->begin_transaction();
+    try {
+        $before=achbotCheckoutPolicyDecisionLocked($connection,(int)($spec['actor']??1001),'BUY_SUB',100,
+            $botState+['cartToCartState'=>'on','walletState'=>'on'],(string)($spec['provider']??'bank_transfer'),time())['status']==='ALLOW';
+    } finally {$connection->rollback();}
 } elseif ($action==='manual_allowed') {
     $stmt=$connection->prepare('SELECT * FROM pays WHERE id=? LIMIT 1');
     $stmt->bind_param('i',$id);$stmt->execute();
@@ -677,7 +681,7 @@ def main():
             "VALUES ('synthetic-paid-buyer',9502,'BUY_SUB',7,2,0,0,100,1700000000,'paid')")
         audience=lambda actor,mode,provider='bank_transfer': run(w,e,dict(
             action='audience',actor=actor,provider=provider,
-            states={'gatewayAudience':{provider:mode}}),audience_db)['result']
+            states=canonical_states({'gatewayAudience':{provider:mode}}) if mode!='garbage' else {'gatewayAudience':{provider:mode}}),audience_db)['result']
         assert audience(9501,'agents') is True
         assert audience(9502,'agents') is False
         assert audience(9503,'non_agents') is True
@@ -694,7 +698,7 @@ def main():
         assert run(w,e,dict(action='audience',actor=9501,
             provider='bank_transfer',states={}),audience_db)['result'] is True
         assert run(w,e,dict(action='audience',actor=9501,
-            provider='bank_transfer',states={'gatewayAudience':{}}),audience_db)['result'] is True
+            provider='bank_transfer',states=canonical_states({'gatewayAudience':{}})),audience_db)['result'] is True
         for invalid in (None,7,'all',{'bank_transfer':None},
                         {'bank_transfer':[]},{'bank_transfer':{}},
                         {'bank_transfer':True},{'bank_transfer':'INVALID'}):

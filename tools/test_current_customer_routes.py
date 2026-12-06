@@ -16,6 +16,7 @@ import database_fixture as owned
 from database_fixture import sql_command
 
 from customer_route_driver import ROOT, DB, write_route_driver
+from payment_policy_fixture import canonical_states, canonical_override, sql_value
 
 
 def check_custom_rate_settings(sql, run):
@@ -476,7 +477,8 @@ def main():
         driver=w/'customer-routes.php';write_route_driver(driver)
         event_sequence=iter(range(100001,200001))
         def run(op,db_name=DB,**kw):
-            if op in ('discount','discount_admin','phone','phone_admin') and 'update_id' not in kw: kw['update_id']=next(event_sequence)
+            if op in ('discount','discount_admin','phone','method_policy_admin') and 'update_id' not in kw: kw['update_id']=next(event_sequence)
+            if 'stale_state' in kw: kw['stale_state']=canonical_override(kw['stale_state'])
             # Discount callbacks must target the actual current selector
             # recorded by the prior acknowledged send, not a reused fake ID.
             if op=='discount' and kw.get('callback','').startswith(('dsc_','dsr_')) and 'message_id' not in kw:
@@ -503,12 +505,7 @@ def main():
             args=php+['-d','allow_url_fopen=0','-d','disable_functions='+disabled,str(driver),str(ROOT),str(w/'mysql.sock'),db_name,json.dumps(dict(op=op,**kw))]
             r=subprocess.run(args,env=env,capture_output=True,text=True,timeout=20)
             assert r.returncode==0,(op,kw,r.returncode,r.stdout[-1200:],r.stderr[-1600:])
-            expected_phone_conflict=op=='phone_admin' and kw.get('expected_phone_conflict')
-            if expected_phone_conflict:
-                assert r.stderr.splitlines()==['achbot_bot_states_update_deferred code=0'],(op,r.stderr)
             for line in r.stderr.splitlines():
-                if expected_phone_conflict and line=='achbot_bot_states_update_deferred code=0':
-                    continue
                 if op=='exemption' and kw.get('update_id')==499 and 'admin_channel_exemption_source_or_commit_unconfirmed' in line:
                     continue
                 if op=='owned_detail_presentation' and line.startswith('achbot_subscription_view_unconfirmed part='):
@@ -550,9 +547,9 @@ def main():
                 if e[0]=='menu':
                     out.extend(b.get('callback_data','') for row in json.loads(e[1])['inline_keyboard'] for b in row)
             return out
-        def state(**kw):
+        def state(_raw_policy=False,**kw):
             s=dict(sellState='on',walletState='on',remark='digits',agencyState='on',agencyPlanDiscount='off',plandelkhahState='on',gbPrice=10,dayPrice=20,individualExistence='on',renewAccountState='on',increaseTimeState='on',increaseVolumeState='on')
-            s.update(kw);sql("UPDATE setting SET value='"+json.dumps(s)+"' WHERE type='BOT_STATES'")
+            s.update(kw);sql("UPDATE setting SET value="+sql_value(s if _raw_policy else canonical_override(s))+" WHERE type='BOT_STATES'")
         sql("INSERT INTO setting(id,type,value) VALUES (1,'BOT_STATES','{}'),(2,'PAYMENT_KEYS','{\"bankAccount\":\"fixture-bank\",\"holderName\":\"fixture-holder\",\"private\":\"PRIVATE_SYNTHETIC\"}'),(3,'MAIN_BUTTONSVisible','Public answer'),(4,'XMAIN_BUTTONSBad','PRIVATE_SYNTHETIC'),(5,'MAINXBUTTONSBad','PRIVATE_SYNTHETIC'),(6,'main_buttonsBad','PRIVATE_SYNTHETIC'),(7,'TICKETS_CATEGORY','Ticket'),(8,'tickets_category','PRIVATE_SYNTHETIC'),(9,'MAIN_BUTTONSDelete','Public second'),(10,'TICKETS_CATEGORY','Ticket second')")
         state()
         for uid,admin,agent in [(2001,0,0),(2002,0,1),(2003,1,0),(2004,1,0)]:
@@ -2260,7 +2257,7 @@ def main():
                 pid,h,_,_=latest(2001)
                 corrupt={**valid,'gatewayAudience':['off'],
                          'gatewayRuleExemptUsers':{'bank_transfer':[2001]}}
-                state(**corrupt)
+                state(_raw_policy=True,**corrupt)
                 def financial_snapshot():
                     return tuple(sql(q) for q in (
                         'SELECT COUNT(*) FROM payment_attempts',

@@ -800,12 +800,18 @@ REQUIRED_SCENARIOS = {
         "no_financial_side_effects",
     ),
     "gateway_admin": (
-        "no_financial_side_effects",
-        "operator_amount_cap_create_clear_direct_edit_cas_independent_methods_and_authorization",
-        "operator_amount_cap_staged_save_cancel_and_replay",
-        "operator_amount_mode_toggle_actual_copy_preserves_amount_and_stale_buttons",
-        "operator_amount_mode_cross_mode_cas_independent_methods_and_zero_clear",
-        "operator_amount_mode_invalid_field_repair_preserves_other_policies",
+        "canonical_admin_no_financial_side_effects",
+        "canonical_amount_or_contact_real_admission_and_original_continuation",
+        "canonical_admin_actual_editor_preview_save_stale_callbacks",
+        "canonical_admin_rebase_requires_new_preview",
+        "canonical_admin_support_cannot_edit_no_money_effect",
+        "canonical_admin_nested_group_customer_phone_wizard",
+        "canonical_admin_overlap_denied_and_explicit_discard",
+        "canonical_admin_all_method_controls",
+        "canonical_admin_authentic_source_current_role_and_target",
+        "canonical_admin_transport_ack_replacement_cas_home",
+        "canonical_admin_numeric_ids_atomic_edit_and_full_preview",
+        "canonical_admin_history_and_read_only_test",
     ),
     "payment_ux": tuple(
         f"cancel_receipt_{mode}_{method}_{api}_actual_route"
@@ -858,19 +864,10 @@ REQUIRED_SCENARIOS = {
         "phone_contact_provenance_resume_and_original_receipt",
         "phone_policy_change_and_cancel_refresh_original",
         "phone_exemption_independent_of_gateway_access",
-        "phone_admin_single_back_rich_picker_nested_parent_preserves_draft",
-        "phone_admin_numeric_ids_native_examples_keyboard_and_acknowledged_card",
         "phone_all_eight_methods_three_modes_real_admission_and_provenance",
         "phone_condition_numeric_exemptions_independent_and_eligibility_first",
         "phone_distinct_service_route_exact_quote_resume_without_effect",
-        "phone_admin_atomic_mode_and_id_editor",
-        "phone_admin_nested_expression_and_full_rich_preview",
         "phone_changed_discount_quote_discards_contact_and_restores_current_selector",
-        "phone_admin_id_preview_preserves_condition_and_all_pages",
-        "phone_admin_clear_condition_preview_preserves_all_explicit_ids",
-        "phone_admin_stale_save_rejected_current_revision_usable",
-        "phone_admin_conflicting_policy_denies_old_baseline",
-        "phone_admin_revoked_capability_denies_save",
         "phone_profile_correction_and_masked_readback",
         "phone_topup_exact_resume_and_admission",
         "phone_current_policy_wins_over_waiting_wallet_admission",
@@ -1060,8 +1057,8 @@ def validate_proof(name: str, raw: str) -> dict:
             proof.get("owned_database") is not True
             or type(proof.get("source_real_parity_cases")) is not int
             or proof["source_real_parity_cases"] <= 0
-            or not isinstance(proof.get("route_checks"),list)
-            or not proof["route_checks"]
+            or not isinstance(proof.get("migration_checks"),list)
+            or "explicit_operator_cli_preview_apply_stale_noop_fresh_private_output_and_exact_recovery" not in proof["migration_checks"]
             or proof.get("production_mutations") != 0 or proof.get("external_requests") != 0):
         raise ValueError("payment_policy: missing source-real migration/composition proof")
     if name in ci_impact.SERVICE_VARIANTS:

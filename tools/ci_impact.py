@@ -214,7 +214,7 @@ LEAF_OWNERS = {
 GROUPS = (
     # The actual gateway editor parses and validates the same rule document
     # as admission. A change to that common owner must still cover both.
-    ("src/Finance/GatewayRules.php src/Finance/PaymentKeyAdmin.php",
+    ("src/Finance/PaymentKeyAdmin.php src/Finance/PaymentPolicyAdmin.php src/Finance/PaymentPolicyEditor.php",
      "gateway_admin"),
     ("src/Admin/InstanceContent.php src/Presentation/* src/Telegram/Presentation.php src/Telegram/UserEvents.php src/Admin/ManagementFlow.php src/Admin/Roles.php src/Admin/Bans.php src/Admin/Unban.php",
      "customer_route_content customer_route_catalogue_admin customer_route_shared_commerce"),
@@ -271,11 +271,11 @@ GROUPS = (
      "current_sales_discount wallet_first_service_execution current_promotion_commerce current_referral_settings"),
     # Actual operations of the shared customer-route driver. A path used
     # by one switch branch is not a dependency of every driver consumer.
-    ("src/Finance/PaymentPolicy*.php src/Finance/CheckoutPolicy.php src/Presentation/ConditionTree.php src/Finance/GatewayRules.php src/Finance/ReceiptMethods.php src/Finance/PhoneAssurance.php src/Finance/ServiceHistory.php src/Customers/Audience.php src/Customers/PhoneIdentity.php src/Finance/CheckoutAdmission.php src/Finance/PaymentLifecycle.php",
-     "payment_policy"),
-    ("src/Customers/PhoneIdentity.php src/Finance/PhoneAssurance.php",
+    ("src/Finance/PaymentPolicy*.php src/Finance/CheckoutPolicy.php src/Presentation/ConditionTree.php src/Finance/ReceiptMethods.php src/Finance/ServiceHistory.php src/Customers/Audience.php src/Customers/PhoneIdentity.php src/Finance/CheckoutAdmission.php src/Finance/PaymentLifecycle.php",
+     "payment_policy gateway_rules gateway_admin current_payment_readiness"),
+    ("src/Customers/PhoneIdentity.php",
      "phone_assurance"),
-    ("src/Finance/PhoneAssurance*.php src/Finance/PhoneCheckout.php src/Finance/Routes/PhoneAssurance.php src/Customers/PhoneIdentity.php",
+    ("src/Finance/PhoneCheckout.php src/Finance/Routes/PhoneAssurance.php src/Customers/PhoneIdentity.php",
      "current_customer_routes gateway_admin gateway_rules wallet_first_manual wallet_first_hosted wallet_first_funding current_promotion_commerce payment_ux manual_checkout_conversation current_wallet_promotions"),
     ("src/Finance/PromotionReports.php src/Finance/Routes/PromotionAdministration.php",
      "current_promotion_commerce current_wallet_promotions"),

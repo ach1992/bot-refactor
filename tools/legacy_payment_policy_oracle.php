@@ -8,7 +8,7 @@ declare(strict_types=1);
  * never loaded by checkout, settings writers, or packaged runtime.
  */
 require_once __DIR__.'/../src/Finance/PaymentLifecycle.php';
-require_once __DIR__.'/../src/Finance/PhoneAssurance.php';
+require_once __DIR__.'/legacy_payment_policy_parser.php';
 
 function achbotGatewayRuleMatchesUser(mysqli $db,int $userId,array $rule,
                                       array $user,bool $final,int $now): bool {

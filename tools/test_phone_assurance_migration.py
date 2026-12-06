@@ -89,7 +89,7 @@ def run():
             else:
                 raise AssertionError("migration rerun accepted")
             php = r"""<?php
-require $argv[1].'/src/Finance/PhoneAssurance.php';
+require $argv[1].'/tools/legacy_payment_policy_parser.php';
 require_once $argv[1].'/tools/legacy_payment_policy_oracle.php';
 $db=new mysqli('localhost','root','',$argv[3],0,$argv[2]);
 mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);

@@ -8,7 +8,6 @@ require_once __DIR__.'/../Plans/Addons.php';
 require_once __DIR__.'/../Services/Ownership.php';
 require_once __DIR__.'/../Purchase/AgentPricing.php';
 require_once __DIR__.'/PromotionRules.php';
-require_once __DIR__.'/PhoneAssurance.php';
 require_once __DIR__.'/CheckoutPolicy.php';
 
 /** The final schema owns newly selected payment methods. An error is never

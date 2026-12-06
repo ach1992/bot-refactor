@@ -504,18 +504,6 @@ function achbotPayUxHostedAttentionElapsed(mysqli $db,int $payId): bool {
     return $a && achbotPayUxHostedProvider((string)$a['provider']) && !achbotPayUxInvoiceOpen($a);
 }
 
-/**
- * Payment audience policy is an *additional* owner restriction, never a
- * replacement for payment state, global on/off flags, authorization or proof.
- * A missing policy means legacy 'all'; invalid explicit policy FAILS CLOSED.
- */
-require_once __DIR__.'/GatewayRules.php';
-function achbotPayUxAudienceModes(): array {
-    return ['all'=>\achbotMessage('payment.payment_lifecycle.pay_ux_audience_modes.text.15270886ea'),'agents'=>\achbotMessage('labels.labels.audience.label.452a2d6fed'),'non_agents'=>\achbotMessage('payment.payment_lifecycle.pay_ux_audience_modes.text.8b3e917f90'),
-            'buyers'=>\achbotMessage('payment.payment_lifecycle.pay_ux_audience_modes.text.446e7017e1'),'non_buyers'=>\achbotMessage('payment.payment_lifecycle.pay_ux_audience_modes.text.711a7d07d3'),
-            'has_active_order'=>\achbotMessage('payment.payment_lifecycle.pay_ux_audience_modes.text.08f38edd68'),
-            'no_active_order'=>\achbotMessage('payment.payment_lifecycle.pay_ux_audience_modes.text.3310f2a1e3'),'off'=>\achbotMessage('payment.payment_lifecycle.pay_ux_audience_modes.text.29dbbef63d')];
-}
 function achbotPayUxAudienceMethods(): array {
     require_once __DIR__.'/ReceiptMethods.php';
     return array_map(static fn($definition)=>($definition['label'])(),achbotCheckoutMethodRegistry());

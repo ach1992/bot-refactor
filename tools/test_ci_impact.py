@@ -412,17 +412,17 @@ class ImpactTests(unittest.TestCase):
                          set(ci_impact.CUSTOMER_VARIANTS))
         self.assertEqual(set(self.plan(("M","tools/customer_route_driver.py"))["selected"]),
                          set(ci_impact.CUSTOMER_VARIANTS) | {"current_promotion_commerce",
-                          "current_wallet_promotions","manual_checkout_conversation","payment_ux","current_channel_exemption","payment_policy"})
+                          "current_wallet_promotions","manual_checkout_conversation","payment_ux","current_channel_exemption","gateway_admin","gateway_rules"})
         self.assertIn("current_customer_routes", self.plan(("M","src/Telegram/UserProfile.php"))["selected"])
         self.assertEqual(self.plan(("M","tools/web_login_fixture.js"))["selected"],["current_web_copy_parity"])
 
     def test_phone_assurance_semantic_ownership(self):
-        for path in ("src/Customers/PhoneIdentity.php", "src/Finance/PhoneAssurance.php"):
+        for path in ("src/Customers/PhoneIdentity.php",):
             plan = self.plan(("M", path))
             self.assertEqual(plan["mode"], "affected", path)
             self.assertIn("phone_assurance", plan["selected"], path)
             self.assertTrue(plan["requires_php"] and plan["package"], path)
-        for path in ("src/Finance/PhoneAssuranceAdmin.php", "src/Finance/PhoneCheckout.php"):
+        for path in ("src/Finance/PaymentPolicyAdmin.php", "src/Finance/PhoneCheckout.php"):
             plan = self.plan(("M", path))
             self.assertEqual(plan["mode"], "affected", path)
             self.assertNotIn("phone_assurance", plan["selected"], path)
@@ -497,7 +497,7 @@ class ImpactTests(unittest.TestCase):
         names = set(ci_impact.GATEWAY_VARIANTS)
         self.assertEqual(set(self.plan(("M", "src/Finance/GatewayRuleAdmin.php"))["selected"]) & names,
                          {"gateway_admin"})
-        self.assertEqual(set(self.plan(("M", "src/Finance/GatewayRules.php"))["selected"]) & names,
+        self.assertEqual(set(self.plan(("M", "tools/legacy_payment_policy_parser.php"))["selected"]) & names,
                          names)
         self.assertEqual(set(self.plan(("M", "tools/test_post_v9_gateway_rules.py"))["selected"]) & names,
                          names)

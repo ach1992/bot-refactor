@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-require_once __DIR__.'/../src/Finance/PaymentPolicyMigration.php';
+require_once __DIR__.'/payment_policy_migration.php';
 require_once __DIR__.'/legacy_payment_policy_oracle.php';
 
 $checks=0;

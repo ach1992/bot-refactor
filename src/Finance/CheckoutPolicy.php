@@ -34,12 +34,9 @@ function achbotMethodPolicyCurrent(array $states,int $now): array {
             throw new InvalidArgumentException('payment_policy_mixed_documents');
         return achbotMethodPolicyDocument($states['gatewayPaymentPolicies'],$keys,$defs);
     }
-    if (!array_intersect(achbotMethodPolicyLegacyKeys(),array_keys($states)))
-        return achbotMethodPolicyDefaultDocument();
-    // Development bridge until the explicit settings conversion, editor and
-    // current fixtures have moved together. Never ship this read conversion.
-    require_once __DIR__.'/PaymentPolicyMigration.php';
-    return achbotMethodPolicyFromLegacy($states,$keys,$now);
+    if (array_intersect(achbotMethodPolicyLegacyKeys(),array_keys($states)))
+        throw new InvalidArgumentException('payment_policy_migration_required');
+    return achbotMethodPolicyDefaultDocument();
 }
 /** Current settings and actor facts belong to this transaction snapshot;
  * all method projections share the same clock and memoized facts. */
@@ -48,15 +45,19 @@ function achbotCheckoutPolicySnapshotLocked(mysqli $db,int $actor,string $type,i
     if ($route===null || $amount<=0) return null;
     $context=achbotMethodPolicyContext($db,$actor,$amount,$route,$now,true);
     if ($context===null) return null;
+    try {$document=achbotMethodPolicyCurrent($states,$now);}
+    catch (InvalidArgumentException $error) {
+        return ['invalid'=>$error->getMessage()];
+    }
     return ['type'=>$type,'states'=>$states,'context'=>$context,
-        'document'=>achbotMethodPolicyCurrent($states,$now),
-        'definitions'=>achbotMethodPolicyDefinitions($now)];
+        'document'=>$document,'definitions'=>achbotMethodPolicyDefinitions($now)];
 }
 /** Flag and route capability are mandatory and cannot be granted by an
  * alternative policy path. Merchant/network availability is checked by
  * the actual adapter in the same issuance transaction. */
 function achbotCheckoutPolicyDecision(?array $snapshot,string $method): array {
     if ($snapshot===null) return achbotMethodPolicyDecision('DENY','checkout_identity_or_context');
+    if (isset($snapshot['invalid'])) return achbotMethodPolicyDecision('DEFERRED','payment_policy_invalid');
     $definition=achbotCheckoutMethodDefinition($method);
     $type=$snapshot['type'];
     $flag=achbotPayUxMethodFlag($method,$type);

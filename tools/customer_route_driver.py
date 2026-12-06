@@ -115,10 +115,10 @@ function fixtureTransportGate(string $action): void {
  * real editor's exact CAS must not adopt/retire a message after this drift. */
 function fixturePhoneProjectionCAS(string $action,int $ordinal): void {
     $spec=$GLOBALS['spec'];
-    if (($spec['op']??null)!=='phone_admin' ||
+    if (($spec['op']??null)!=='method_policy_admin' ||
         ($spec['fixture_phone_cas_drift']??null)!==[$action,$ordinal]) return;
     $q=achbotProviderStatement($GLOBALS['connection'],"UPDATE users SET temp=JSON_SET(temp,'$.fixture_cas_drift',1)
-        WHERE userid=? AND step='phoneRuleEdit'",'i',[$GLOBALS['from_id']]);
+        WHERE userid=? AND step='paymentPolicyEdit'",'i',[$GLOBALS['from_id']]);
     $n=$q->affected_rows;$q->close();
     if ($n!==1) throw new RuntimeException('fixture_phone_projection_drift');
 }
@@ -234,11 +234,6 @@ case 'method_policy_admin':
     foreach (['achbotMutateBotStates','achbotGatewayToggleFields','achbotAdminGatewayChange'] as $name)
         eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php',$name)));
     achbotMethodPolicyAdminRoute($connection,$from_id,$admin,$userInfo,$update,$data);break;
-case 'phone_admin':
-    require_once $root.'/src/Finance/PhoneAssuranceAdmin.php';
-    foreach (['achbotMutateBotStates','achbotGatewayToggleFields','achbotAdminGatewayChange'] as $name)
-        eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php',$name)));
-    achbotPhoneAdminRoute($connection,$from_id,$admin,$userInfo,$update,$data);break;
 case 'phone':
     require $root.'/src/Finance/Routes/PhoneAssurance.php';break;
 case 'profile':

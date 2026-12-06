@@ -5,7 +5,6 @@ Own disposable socket-only MariaDB, real PHP + consolidated current schema,
 actual config.php writer and bot.php route extraction, no provider/Telegram calls.
 """
 from __future__ import annotations
-from catalog_fixture import message as catalog_message
 import argparse
 import json
 import subprocess
@@ -13,10 +12,10 @@ import time
 from pathlib import Path
 import database_fixture as owned
 from database_fixture import sql_command
-import gateway_admin_fixture as gateway_source
+from test_payment_policy_routes import check_routes, DB as ROUTE_DB
 
 ROOT=Path(__file__).resolve().parents[1]
-DB=gateway_source.DB
+DB=owned.SIDE[1]
 EVAL=r'''<?php
 error_reporting(E_ALL & ~E_DEPRECATED);
 set_error_handler(static function($level,$message){
@@ -31,6 +30,7 @@ $botState=$spec['snapshot']??[];
 require $argv[1].'/src/Finance/PaymentLifecycle.php';
 require_once $argv[1].'/src/Finance/CheckoutAdmission.php';
 require_once $argv[1].'/tools/legacy_payment_policy_oracle.php';
+require_once $argv[1].'/tools/payment_policy_migration.php';
 if (!empty($spec['history_boundary'])) {
     $result=achbotCustomerHistoryCount(
        $connection,(int)$spec['actor'],'buy',90,
@@ -40,85 +40,38 @@ if (!empty($spec['history_boundary'])) {
 }
 if (!empty($spec['isolation']) && $spec['isolation']==='READ-COMMITTED')
     $connection->query('SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED');
-$allowed=false;
+$allowed=false;$canonical=null;$states=null;$migrationBlocked=false;
 try {
     if ($spec['final']) {
         if (!$connection->begin_transaction()) throw new RuntimeException('begin');
         achbotPayUxLockDraftOwner($connection,(int)$spec['actor']);
     }
+    $states=$spec['final']?achbotPayUxCurrentStatesLocked($connection):$botState;
     if (array_key_exists('amount',$spec)) {
         $allowed=achbotCheckoutMethodAllowedLocked($connection,$spec['method'],(int)$spec['actor'],
-            achbotPayUxCurrentStatesLocked($connection)??[],$spec['subject'],(int)$spec['amount']);
+            $states??[],$spec['subject'],(int)$spec['amount']);
     } else {
         $states=$spec['final']?achbotPayUxCurrentStatesLocked($connection):$botState;
         $allowed=is_array($states) && achbotPayUxAudienceAllowedInState($connection,
             $spec['method'],(int)$spec['actor'],$states,(bool)$spec['final'],$spec['subject']);
     }
 } catch (Throwable $e) { $allowed=false; }
-if ($spec['final']) $connection->rollback();
-echo json_encode(['allowed'=>$allowed],JSON_THROW_ON_ERROR);
-'''
-ADMIN=r'''<?php
-error_reporting(E_ALL & ~E_DEPRECATED);
-set_error_handler(static function($level,$message){
-    if ($level===E_DEPRECATED) return true;
-    throw new ErrorException($message,0,$level);
-});
-$_SERVER['SCRIPT_FILENAME']=__FILE__;
-$_SERVER['REQUEST_METHOD']='POST';
-$_SERVER['HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN']='SafeSyntheticGatewayToken_2026';
-$telegramWebhookSecret='SafeSyntheticGatewayToken_2026';
-$root=$argv[1];$spec=json_decode($argv[4],true,512,JSON_THROW_ON_ERROR);
-require_once $root.'/messages/loader.php';
-$connection=new mysqli('localhost','root','',$argv[3],0,$argv[2]);
-$connection->set_charset('utf8mb4');
-$from_id=(int)$spec['actor'];$admin=9001;$chat_id=$from_id;
-$message_id=(int)($spec['message_id']??75);
-$data=(string)($spec['data']??'');$text=(string)($spec['text']??'');
-$botState=$spec['snapshot']??[];
-$buttonValues=['cancel'=>achbotMessage('legacy_buttons.cancel')];$cancelKey='{}';
-$removeKeyboard='{"remove_keyboard":true}';
-$mainValues=['change_bot_settings_message'=>'Fixture settings'];
-$callbackId='fixture-callback';
-$stmt=$connection->prepare('SELECT * FROM users WHERE userid=? LIMIT 1');
-$stmt->bind_param('i',$from_id);$stmt->execute();
-$userInfo=$stmt->get_result()->fetch_assoc();$stmt->close();
-if (!$userInfo) throw new RuntimeException('fixture_actor_missing');
-$source=['id'=>$from_id,'is_bot'=>false];
-$chat=['id'=>$from_id,'type'=>'private'];
-if (!empty($spec['invalid']) && $spec['invalid']==='group') $chat['type']='group';
-if (!empty($spec['invalid']) && $spec['invalid']==='token')
-    unset($_SERVER['HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN']);
-if (!empty($spec['invalid']) && $spec['invalid']==='chat') $chat['id']++;
-if (!empty($spec['invalid']) && $spec['invalid']==='sender') $source['id']++;
-if (!empty($spec['invalid']) && $spec['invalid']==='other_message')
-    $message_id++;
-$update=(object)['update_id'=>(int)$spec['update_id']];
-if (!empty($spec['message'])) {
-    $update->message=(object)[
-        'message_id'=>$message_id,'from'=>(object)$source,
-        'chat'=>(object)$chat,'text'=>$text];
-} else {
-    $update->callback_query=(object)[
-        'id'=>'callback-'.$spec['update_id'],'from'=>(object)$source,
-        'message'=>(object)['message_id'=>$message_id,'chat'=>(object)$chat],
-        'data'=>$data];
+// Compare only the accepted positive current first-admission contract.
+// Malformed legacy states are intentionally not activated.
+if ($spec['final'] && is_array($states) && is_string($spec['subject']??null) &&
+    achbotMethodPolicyRoute($spec['subject'])!==null && ($spec['amount']??1)>0 &&
+    !($spec['method']==='wallet' && $spec['subject']==='INCREASE_WALLET')) {
+    try {
+        $converted=achbotMethodPolicyMigratedStates($states,array_keys(achbotCheckoutMethodRegistry()),time());
+    } catch (InvalidArgumentException $e) {$migrationBlocked=true;}
+    if (!$migrationBlocked) {
+        $canonical=achbotCheckoutPolicyDecisionLocked($connection,(int)$spec['actor'],$spec['subject'],
+            (int)($spec['amount']??1),$converted,$spec['method'],time())['status']==='ALLOW';
+    }
 }
-$GLOBALS['events']=[];
-function editText(...$a){$GLOBALS['events'][]=['edit',$a[1]??'',$a[2]??''];}
-function sendMessage(...$a){$GLOBALS['events'][]=['send',$a[0]??'',$a[1]??''];}
-function answerCallbackQuery(...$a){$GLOBALS['events'][]=['deny',$a[1]??''];}
-function getGateWaysKeys(){return '{}';}
-function achbotGatewayAudienceKeyboard(){return '{}';}
-require $root.'/src/Finance/PaymentLifecycle.php';
-require $root.'/src/Finance/GatewayRuleAdmin.php';
-require $root.'/src/Subscription/DirectGift.php';
-require $argv[7]; // extracted real ingress-auth function
-require $argv[5]; // extracted real source settings writer
-require $argv[6]; // extracted real bot.php callbacks, including wizard
-echo json_encode(['events'=>$GLOBALS['events']],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+if ($spec['final']) $connection->rollback();
+echo json_encode(['allowed'=>$allowed,'canonical'=>$canonical,'migration_blocked'=>$migrationBlocked],JSON_THROW_ON_ERROR);
 '''
-
 def sql(w,e,q):return sql_command(w,e,q,DB).strip()
 def quoted(s):return "'" + s.replace("'", "''") + "'"
 
@@ -129,6 +82,7 @@ def main():
     parser.add_argument('--section',choices=('all','policy','admin'),default='all')
     a=parser.parse_args()
     cases=[]
+    parity=0;blocked=0
     now=int(time.time())
     with owned.owned_database(databases=(DB,)) as (w,e):
         initial={'walletState':'on','nowPaymentOther':'on','nowPaymentWallet':'on',
@@ -179,28 +133,24 @@ def main():
                 f"VALUES ('legacy-pending-{user}',{user},'BUY_SUB',100,{now-3*86400},'pending')")
         baseSnap=sql(w,e,'SELECT id,user_id,type,state,request_date FROM pays ORDER BY id')
         def php(src,spec):
+            nonlocal parity,blocked
             command=['php','-n','-d','extension=mysqlnd','-d','extension=mysqli',
                 '-d','log_errors=1','-d',f'error_log={w}/rules-php.log',
                 '-d','display_errors=0','-d','allow_url_fopen=0',
                 '-d','disable_functions=exec,shell_exec,system,passthru,popen,proc_open,mail',
                 str(src),str(ROOT),str(w/'mysql.sock'),DB,
                 json.dumps(spec,ensure_ascii=False)]
-            if src.name=='rules-admin.php':
-                command += [str(w/'rules-config.php'),str(w/'rules-route.php'),
-                            str(w/'rules-ingress.php')]
             proc=subprocess.run(command,cwd=w,env=e,capture_output=True,timeout=25)
             assert proc.returncode==0 and proc.stdout and not proc.stderr,(
                 proc.returncode,proc.stdout[-500:],proc.stderr[-1500:])
-            return json.loads(proc.stdout)
+            result=json.loads(proc.stdout)
+            if result.get('canonical') is not None:
+                assert result['canonical']==result['allowed'],(spec,result)
+                parity+=1
+            if result.get('migration_blocked'):blocked+=1
+            return result
         eva=w/'rules-eval.php'
         if a.section!='admin': eva.write_text(EVAL)
-        admin=w/'rules-admin.php'
-        if a.section!='policy':
-            admin.write_text(ADMIN)
-            bot=(ROOT/'bot.php').read_bytes(); cfg=(ROOT/'config.php').read_bytes()
-            extracted=gateway_source.extraction(cfg,bot,bot)
-            for name,source in zip(['config','route','ingress'],extracted):
-                (w/('rules-'+name+'.php')).write_bytes(source)
         def blank(cat):return {'category':cat,'enabled':True,'registration_age_days':0,
             'metrics':{name:{'count':0,'days':0,'direction':'older'}
               for name in ['buy','renew','volume','time','topup']}}
@@ -630,574 +580,13 @@ def main():
             assert sql(w,e,'SELECT id,user_id,type,state,request_date FROM pays ORDER BY id')==baseSnap
             if a.section=='policy':
                 cases.append('no_financial_side_effects')
-        if a.section!='policy':
-            # Rest of operator suite uses original source route and writer.
-            store(initial)
-            sequence=[1000]
-            def act(data='',text='',who=9001,message=False,invalid=None,
-                    seq=None,snapshot=None):
-                if seq is None:sequence[0]+=1;seq=sequence[0]
-                else:sequence[0]=max(sequence[0],seq)
-                spec={'actor':who,'data':data,'text':text,'message':message,
-                      'update_id':seq,'snapshot':snapshot if snapshot is not None else state(),
-                      'invalid':invalid}
-                return php(admin,spec)['events'],seq
-            def button(prefix,who=9001):
-                # Read the exact server-rendered callback before the operation.
-                parts=prefix.split('|')
-                assert parts[0]=='gr' and parts[1] in ('t','h','v','c','n','p'),prefix
-                method,category=parts[2],parts[3]
-                metric=parts[4] if len(parts)>4 else 'age'
-                route=('gr|f|' + method+'|'+category+'|'+metric
-                       if parts[1] in ('v','c','p') or
-                          (parts[1]=='n' and metric!='age')
-                       else 'gr|r|'+method+'|'+category)
-                events,_=act(route,who=who)
-                for event in events:
-                    if event[0]!='edit':continue
-                    for row in json.loads(event[2])['inline_keyboard']:
-                        for item in row:
-                            cb=item.get('callback_data','')
-                            if cb.startswith(prefix+'|'):
-                                assert len(cb.encode())<=64,(prefix,cb)
-                                return cb
-                raise AssertionError(('actual_rule_button_missing',prefix,events))
-            # Telegram validates callback_data as <=64 UTF-8 bytes. Exercise
-            # the longest supported method/category/metric combinations from
-            # the ACTUAL Persian editor, not merely hand-built token strings.
-            methods=('nowpayments','zarinpal','nextpay','bank_transfer',
-                     'gift_card','manual_usdt','manual_trx','wallet')
-            expanded={method:[blank('has_active_order')] for method in methods}
-            store({**initial,'gatewayRules':{'version':1,'methods':expanded}})
-            for method in methods:
-                for screen in ('gr|m|'+method,'gr|r|'+method+'|has_active_order',
-                               'gr|f|'+method+'|has_active_order|volume'):
-                    shown,_=act(screen)
-                    assert len(shown)==1 and shown[0][0]=='edit',shown
-                    for row in json.loads(shown[0][2])['inline_keyboard']:
-                        for item in row:
-                            cb=item.get('callback_data','')
-                            assert cb and len(cb.encode('utf8'))<=64,(screen,cb)
-            store(initial)
-            cases.append('operator_all_methods_longest_category_callbacks_under_64_bytes')
-            def cap_button(method,action='k',who=9001):
-                events,_=act('gr|m|'+method,who=who)
-                for event in events:
-                    if event[0]!='edit':continue
-                    for row in json.loads(event[2])['inline_keyboard']:
-                        for b in row:
-                            if b['callback_data'].startswith('gr|'+action+'|'+method+'|'):
-                                assert len(b['callback_data'].encode())<=64
-                                return b
-                raise AssertionError(('missing_cap_button',events))
-            cb=cap_button('bank_transfer')
-            assert 'بدون محدودیت' in cb['text'],cb
-            events,_=act(cb['callback_data'])
-            assert any(e[0]=='send' and 'تومان' in e[1] for e in events),events
-            before=state()
-            for bad in ('-1','1.5','1,00','abc','99999999999999999999999999999'):
-                act(text=bad,message=True)
-                assert state()==before
-            def propose_cap(value,who=9001):
-                prior=state()
-                events,nonce=act(text=value,who=who,message=True)
-                assert state()==prior,(events,state(),prior)
-                assert sql(w,e,f'SELECT step FROM users WHERE userid={who}').startswith('gr|capconfirm|'),events
-                keys=[item['callback_data'] for event in events if event[0]=='send' and event[2]
-                      for row in json.loads(event[2]).get('inline_keyboard',[]) for item in row]
-                assert keys==['gr|s|'+str(nonce),'gr|x|'+str(nonce)],events
-                return nonce,events
-            nonce,events=propose_cap('۵۰۰٬۰۰۰')
-            assert '500,000' in events[-1][1],events
-            assert 'gatewayMaxAmountToman' not in state()
-            for who,invalid in ((9002,None),(1001,None),(9001,'token'),(9001,'group')):
-                act('gr|s|'+str(nonce),who=who,invalid=invalid)
-                assert 'gatewayMaxAmountToman' not in state()
-            events,_=act('gr|s|'+str(nonce))
-            assert state()['gatewayMaxAmountToman']=={'bank_transfer':500000}
-            assert sql(w,e,'SELECT step FROM users WHERE userid=9001')=='none'
-            assert any(e[0]=='edit' and '500,000' in e[2] for e in events),events
-            act('gr|s|'+str(nonce))
-            assert state()['gatewayMaxAmountToman']=={'bank_transfer':500000}
-            act(cap_button('bank_transfer')['callback_data'])
-            cancel_nonce,_=propose_cap('600000')
-            act('gr|x|'+str(cancel_nonce))
-            assert state()['gatewayMaxAmountToman']=={'bank_transfer':500000}
-            assert sql(w,e,'SELECT step FROM users WHERE userid=9001')=='none'
-            wallet_button=cap_button('wallet',who=9001);gift_button=cap_button('gift_card',who=9002)
-            act(wallet_button['callback_data'],who=9001);act(gift_button['callback_data'],who=9002)
-            wallet_nonce,_=propose_cap('100',who=9001)
-            gift_nonce,_=propose_cap('200',who=9002)
-            act('gr|s|'+str(gift_nonce),who=9002)
-            act('gr|s|'+str(wallet_nonce),who=9001)
-            assert state()['gatewayMaxAmountToman']=={'bank_transfer':500000,'wallet':100,'gift_card':200}
-            wallet_button=cap_button('wallet')
-            act(wallet_button['callback_data'])
-            stale_nonce,_=propose_cap('400')
-            sql(w,e,"UPDATE setting SET value=JSON_SET(value,'$.gatewayMaxAmountToman.wallet',300) WHERE type='BOT_STATES'")
-            act('gr|s|'+str(stale_nonce))
-            assert state()['gatewayMaxAmountToman']['wallet']==300
-            assert sql(w,e,'SELECT step FROM users WHERE userid=9001').startswith('gr|capconfirm|')
-            act('gr|x|'+str(stale_nonce))
-            assert sql(w,e,'SELECT step FROM users WHERE userid=9001')=='none'
-            # Typed cancel remains available before and after confirmation, and
-            # arbitrary text cannot silently modify a staged proposal.
-            act(cap_button('wallet')['callback_data'])
-            cancel_nonce,_=propose_cap('450')
-            act(text='999',message=True)
-            assert state()['gatewayMaxAmountToman']['wallet']==300
-            act(text=catalog_message('legacy_buttons.cancel'),message=True)
-            assert sql(w,e,'SELECT step FROM users WHERE userid=9001')=='none'
-            act('gr|s|'+str(cancel_nonce))
-            assert state()['gatewayMaxAmountToman']['wallet']==300
-            clear=cap_button('wallet','u')
-            act(clear['callback_data'])
-            assert 'wallet' not in state()['gatewayMaxAmountToman']
-            act(clear['callback_data'])
-            assert 'wallet' not in state()['gatewayMaxAmountToman']
-            act(cap_button('gift_card')['callback_data'])
-            clear_nonce,_=propose_cap('0')
-            assert state()['gatewayMaxAmountToman']['gift_card']==200
-            act('gr|s|'+str(clear_nonce))
-            assert state()['gatewayMaxAmountToman']=={'bank_transfer':500000}
-            for who,invalid in ((1001,None),(9001,'token'),(9001,'group')):
-                before=state()
-                act(cap_button('bank_transfer')['callback_data'],who=who,invalid=invalid)
-                assert state()==before
-                assert sql(w,e,f'SELECT step FROM users WHERE userid={who}')=='none'
-            store(initial)
-            cases.append('operator_amount_cap_create_clear_direct_edit_cas_independent_methods_and_authorization')
-            cases.append('operator_amount_cap_staged_save_cancel_and_replay')
-            # Actual private operator route: amount-mode controls appear together,
-            # preserve the numeric amount, and never modify other methods.
-            store({**initial,'gatewayMaxAmountToman':{'bank_transfer':500000,'wallet':100}})
-            old_cap=cap_button('bank_transfer')
-            old_clear=cap_button('bank_transfer','u')
-            toggle=cap_button('bank_transfer','b')
-            assert toggle['text']=='🔀 حالت مبلغ — سقف برای همه',toggle
-            assert toggle['callback_data'].split('|')[-1]==old_cap['callback_data'].split('|')[-1]
-            events,_=act('gr|m|bank_transfer')
-            rows=json.loads(events[0][2])['inline_keyboard']
-            i=next(i for i,row in enumerate(rows) if row[0]['callback_data']==old_cap['callback_data'])
-            assert rows[i+1]==[toggle],rows
-            assert catalog_message('payment_settings.gateway_rule_admin.mode_cap_summary').strip() in events[0][1],events
-            before=state()
-            for who,invalid in ((1001,None),(9001,'token'),(9001,'group'),(9001,'chat')):
-                act(toggle['callback_data'],who=who,invalid=invalid)
-                assert state()==before
-            events,_=act(toggle['callback_data'])
-            assert state()['gatewayAmountMode']=={'bank_transfer':'fallback'}
-            assert state()['gatewayMaxAmountToman']==before['gatewayMaxAmountToman']
-            assert any(e[0]=='edit' and catalog_message('payment_settings.gateway_rule_admin.mode_fallback_summary').strip() in e[1] for e in events)
-            assert cap_button('bank_transfer')['text']=='💰 دسترسی جایگزین تا — 500,000 تومان'
-            assert cap_button('bank_transfer','b')['text']=='🔀 حالت مبلغ — دسترسی جایگزین'
-            assert cap_button('bank_transfer','u')['text']==catalog_message('payment_settings.gateway_rule_admin.fallback_clear')
-            before=state()
-            for stale in (toggle,old_cap,old_clear):
-                events,_=act(stale['callback_data'])
-                assert state()==before and any(e[0]=='deny' for e in events),events
-            assert sql(w,e,'SELECT step FROM users WHERE userid=9001')=='none'
-            # Save/Cancel and the displayed copy use the same fallback context.
-            events,_=act(cap_button('bank_transfer')['callback_data'])
-            assert any(e[0]=='send' and 'کاربران فاقد شرایط' in e[1] and '0 را ارسال کنید' in e[1] for e in events)
-            nonce,_=propose_cap('۶۰۰٬۰۰۰')
-            act('gr|x|'+str(nonce))
-            assert state()==before
-            act(cap_button('bank_transfer')['callback_data'])
-            nonce,_=propose_cap('۶۰۰٬۰۰۰')
-            events,_=act('gr|s|'+str(nonce))
-            assert state()['gatewayMaxAmountToman']['bank_transfer']==600000
-            assert state()['gatewayAmountMode']=={'bank_transfer':'fallback'}
-            assert any(e[0]=='edit' and catalog_message('payment_settings.gateway_rule_admin.fallback_saved').strip() in e[1] for e in events)
-            cases.append('operator_amount_mode_toggle_actual_copy_preserves_amount_and_stale_buttons')
-            # Cross-mode edits are one CAS field; another method is independent.
-            act(cap_button('bank_transfer')['callback_data'],who=9001)
-            nonce,_=propose_cap('700000',who=9001)
-            other=cap_button('wallet','b',who=9002)
-            act(other['callback_data'],who=9002)
-            act('gr|s|'+str(nonce),who=9001)
-            assert state()['gatewayMaxAmountToman']=={'bank_transfer':700000,'wallet':100}
-            assert state()['gatewayAmountMode']=={'bank_transfer':'fallback','wallet':'fallback'}
-            act(cap_button('bank_transfer')['callback_data'],who=9001)
-            nonce,_=propose_cap('800000',who=9001)
-            act(cap_button('bank_transfer','b',who=9002)['callback_data'],who=9002)
-            before=state()
-            events,_=act('gr|s|'+str(nonce),who=9001)
-            assert state()==before and any(e[0]=='deny' for e in events),events
-            act('gr|x|'+str(nonce),who=9001)
-            assert state()['gatewayAmountMode']=={'wallet':'fallback'}
-            assert state()['gatewayMaxAmountToman']['bank_transfer']==700000
-            # A direct amount edit also invalidates a previously rendered toggle.
-            toggle=cap_button('bank_transfer','b')
-            sql(w,e,"UPDATE setting SET value=JSON_SET(value,'$.gatewayMaxAmountToman.bank_transfer',750000) WHERE type='BOT_STATES'")
-            before=state()
-            events,_=act(toggle['callback_data'])
-            assert state()==before and any(e[0]=='deny' for e in events),events
-            act(cap_button('bank_transfer','b')['callback_data'])
-            assert state()['gatewayAmountMode']['bank_transfer']=='fallback'
-            act(cap_button('bank_transfer','u')['callback_data'])
-            assert state()['gatewayAmountMode']['bank_transfer']=='fallback'
-            assert 'bank_transfer' not in state()['gatewayMaxAmountToman']
-            assert cap_button('bank_transfer')['text']=='💰 دسترسی جایگزین تا — غیرفعال'
-            act(cap_button('bank_transfer')['callback_data'])
-            nonce,_=propose_cap('10')
-            act('gr|s|'+str(nonce))
-            act(cap_button('bank_transfer')['callback_data'])
-            nonce,_=propose_cap('0')
-            act('gr|s|'+str(nonce))
-            assert 'bank_transfer' not in state()['gatewayMaxAmountToman']
-            assert state()['gatewayAmountMode']['bank_transfer']=='fallback'
-            cases.append('operator_amount_mode_cross_mode_cas_independent_methods_and_zero_clear')
-            # A malformed individual field is explicitly repairable, preserving
-            # other methods; a malformed entire map must not be overwritten.
-            store({**initial,'gatewayAmountMode':{'bank_transfer':'bad','wallet':'fallback'},
-                   'gatewayMaxAmountToman':{'bank_transfer':500000}})
-            toggle=cap_button('bank_transfer','b')
-            assert 'نامعتبر' in toggle['text']
-            act(toggle['callback_data'])
-            assert state()['gatewayAmountMode']=={'wallet':'fallback'}
-            assert state()['gatewayMaxAmountToman']=={'bank_transfer':500000}
-            for malformed in (None,'bad',[1]):
-                store({**initial,'gatewayAmountMode':malformed})
-                before=state()
-                events,_=act(cap_button('bank_transfer','b')['callback_data'])
-                assert state()==before and any(e[0]=='deny' for e in events),events
-            store(initial)
-            cases.append('operator_amount_mode_invalid_field_repair_preserves_other_policies')
-            events,_=act('gr|l')
-            assert any(x[0]=='edit' and 'روش‌های پرداخت' in x[1] for x in events)
-            events,_=act('gr|r|wallet|non_agents')
-            assert any(x[0]=='edit' and 'ذخیره' in str(x) for x in events)
-            assert 'gatewayRules' not in state()
-            cases.append('operator_preview_does_not_persist')
-            events,_=act('gr|a|wallet|non_agents')
-            assert state()['gatewayRules']['methods']['wallet'][0]['category']=='non_agents'
-            cases.append('operator_explicit_add')
-            # A malformed persisted exemption must fail in the read-only page,
-            # and in the authenticated writer WITHOUT advancing its global
-            # source watermark or consuming the administrator's private wizard.
-            events,_=act('gr|e|wallet')
-            step_before=sql(w,e,'SELECT step FROM users WHERE userid=9001')
-            assert step_before=='gr|exempt|wallet'
-            source_before=sql(w,e,
-                "SELECT value FROM setting WHERE type='ACHBOT_ADMIN_GATEWAY_SOURCE'")
-            assert source_before
-            clean=state()
-            corrupt={**clean,'gatewayRuleExemptUsers':None}
-            sql(w,e,"UPDATE setting SET value="+quoted(
-                json.dumps(corrupt,ensure_ascii=False,separators=(',',':')))+
-                " WHERE type='BOT_STATES'")
-            events,_=act('gr|l')
-            assert any(x[0]=='edit' and 'روش‌های پرداخت' not in x[1]
-                       for x in events),events
-            for request in ('callback','number'):
-                if request=='callback':
-                    events,_=act('gr|e|wallet')
-                else:
-                    events,_=act(text='1001 1002',message=True)
-                assert state()==corrupt,(request,state())
-                assert sql(w,e,'SELECT step FROM users WHERE userid=9001')==step_before
-                assert sql(w,e,"SELECT value FROM setting WHERE type='ACHBOT_ADMIN_GATEWAY_SOURCE'")==source_before
-                assert any(x[0]=='deny' or
-                           (x[0]=='send' and 'معتبر' in x[1])
-                           for x in events),events
-            # Restore the synthetic fixture, never a live installation.
-            sql(w,e,"UPDATE setting SET value="+quoted(
-                json.dumps(clean,ensure_ascii=False,separators=(',',':')))+
-                " WHERE type='BOT_STATES'")
-            events,_=act(text=catalog_message('legacy_buttons.cancel'),message=True)
-            assert sql(w,e,'SELECT step FROM users WHERE userid=9001')=='none'
-            assert len(events)==2 and events[0][0]=='send' and events[0][1]==catalog_message('bot.bot.gateway_audience_settings.message.74d707fe02'),events
-            assert json.loads(events[0][2])=={'remove_keyboard':True},events
-            assert events[1][0]=='send' and 'inline_keyboard' in json.loads(events[1][2]),events
-            assert any(button['callback_data']=='gr|e|wallet'
-                       for row in json.loads(events[1][2])['inline_keyboard'] for button in row),events
-            cases.append('explicit_null_admin_page_and_writer_atomic_denials')
-            events,_=act('gr|m|bank_transfer')
-            keyboard=json.loads([e for e in events if e[0]=='edit'][-1][2])['inline_keyboard']
-            assert keyboard[-3][0]['callback_data']=='gr|e|bank_transfer'
-            assert keyboard[-2][0]['callback_data']=='gr|ph|bank_transfer'
-            assert keyboard[-1][0]['callback_data']=='gr|l'
-            events,_=act('gr|e|wallet')
-            assert sql(w,e,'SELECT step FROM users WHERE userid=9001')=='gr|exempt|wallet'
-            assert any(e[0]=='send' and 'شناسه' in e[1] for e in events)
-            events,_=act(text='1001, 1002\n1200 1001'+' '*2+'   1001'+' '*65,message=True)
-            assert state()['gatewayRuleExemptUsers']=={'wallet':[1001,1002,1200]}
-            assert sql(w,e,'SELECT step FROM users WHERE userid=9001')=='none'
-            assert len(events)==2 and catalog_message('payment_settings.gateway_rule_admin.exempt_saved').strip() in events[0][1],events
-            assert json.loads(events[0][2])=={'remove_keyboard':True}
-            assert events[1][0]=='send' and any(
-                button['callback_data']=='gr|e|wallet'
-                for row in json.loads(events[1][2])['inline_keyboard'] for button in row)
-            events,_=act('gr|e|bank_transfer')
-            events,_=act(text='1400',message=True)
-            assert state()['gatewayRuleExemptUsers']=={
-                'wallet':[1001,1002,1200],'bank_transfer':[1400]}
-            events,_=act('gr|e|wallet')
-            before_exempt=json.dumps(state(),sort_keys=True)
-            events,_=act(text='1001 bad-id',message=True)
-            assert json.dumps(state(),sort_keys=True)==before_exempt
-            assert sql(w,e,'SELECT step FROM users WHERE userid=9001')=='gr|exempt|wallet'
-            events,_=act(text='-1002 -1200 1401',message=True)
-            assert state()['gatewayRuleExemptUsers']=={
-                'wallet':[1001,1401],'bank_transfer':[1400]}
-            assert sql(w,e,'SELECT step FROM users WHERE userid=9001')=='none'
-            cancelled=json.dumps(state(),sort_keys=True)
-            events,_=act('gr|e|wallet')
-            events,_=act(text=catalog_message('legacy_buttons.cancel'),message=True)
-            assert json.dumps(state(),sort_keys=True)==cancelled
-            assert sql(w,e,'SELECT step FROM users WHERE userid=9001')=='none'
-            assert not any(e[0]=='send' and catalog_message('payment_settings.gateway_rule_admin.exempt_saved').strip() in e[1] for e in events)
-            assert len(events)==2 and json.loads(events[0][2])=={'remove_keyboard':True}
-            assert events[0][1]==catalog_message('bot.bot.gateway_audience_settings.message.74d707fe02')
-            assert any(button['callback_data']=='gr|e|wallet'
-                       for row in json.loads(events[1][2])['inline_keyboard'] for button in row)
-            cases.append('operator_real_private_multi_id_add_remove_atomic')
-            # Preserve insertion order, not numeric order. Render only the latest
-            # ten while the full exemption list remains stored and effective.
-            additions=[5500,3100,5400,5001,4500,3900,4800,4200,5300,3200,4700,6100]
-            events,_=act('gr|e|wallet')
-            events,_=act(text=' '.join(map(str,additions)),message=True)
-            assert state()['gatewayRuleExemptUsers']['wallet']==[1001,1401]+additions
-            assert len(events)==2 and json.loads(events[0][2])=={'remove_keyboard':True}
-            events,_=act('gr|e|wallet')
-            prompts=[event[1] for event in events
-                     if event[0]=='send' and 'شناسه‌های فعلی:' in event[1]]
-            assert len(prompts)==1,prompts
-            assert 'تعداد شناسه‌های معاف: 14' in prompts[0]
-            assert '<code>'+', '.join(map(str,additions[-10:]))+'</code>' in prompts[0],prompts
-            events,_=act(text=catalog_message('legacy_buttons.cancel'),message=True)
-            assert state()['gatewayRuleExemptUsers']['wallet']==[1001,1401]+additions
-            assert sql(w,e,'SELECT step FROM users WHERE userid=9001')=='none'
-            cases.append('exempt_recent_ten_insertion_order_and_cancel_from_full_list')
-            sql(w,e,"UPDATE setting SET value='operator' WHERE type='ADMIN_ROLE_9002'")
-            events,_=act('gr|m|wallet',who=9002)
-            assert any(e[0]=='edit' for e in events)
-            events,_=act('gr|e|wallet',who=9002)
-            assert sql(w,e,'SELECT step FROM users WHERE userid=9002')=='gr|exempt|wallet'
-            events,_=act(text='1400',who=9002,message=True)
-            assert 1400 in state()['gatewayRuleExemptUsers']['wallet']
-            sql(w,e,"UPDATE setting SET value='support' WHERE type='ADMIN_ROLE_9002'")
-            before_exempt=json.dumps(state(),sort_keys=True)
-            events,_=act('gr|e|wallet',who=9002)
-            assert json.dumps(state(),sort_keys=True)==before_exempt
-            assert any(e[0]=='deny' for e in events)
-            sql(w,e,"UPDATE setting SET value='manager' WHERE type='ADMIN_ROLE_9002'")
-            cases.append('operator_allowed_support_denied_signed_exemption')
-            events,_=act('gr|r|wallet|non_agents')
-            keyboard=json.loads([e for e in events if e[0]=='edit'][-1][2])['inline_keyboard']
-            assert keyboard[-4][0]['callback_data'].startswith('gr|h|wallet|non_agents|')
-            assert catalog_message('payment_settings.gateway_rule_admin.combine_label').strip() in keyboard[-4][1]['text']
-            assert keyboard[-4][1]['callback_data']==keyboard[-4][0]['callback_data']
-            old_toggle=button('gr|h|wallet|non_agents')
-            events,_=act(old_toggle)
-            assert state()['gatewayRules']['methods']['wallet'][0]['match_all'] is False
-            events,_=act(old_toggle)
-            assert state()['gatewayRules']['methods']['wallet'][0]['match_all'] is False
-            events,_=act(button('gr|h|wallet|non_agents'))
-            assert state()['gatewayRules']['methods']['wallet'][0]['match_all'] is True
-            cases.append('signed_combine_toggle_stale_replay_and_row_location')
-            events,_=act(button('gr|n|wallet|non_agents|buy|count'))
-            assert sql(w,e,'SELECT step FROM users WHERE userid=9001').startswith('gr|edit|')
-            assert any(x[0]=='send' for x in events)
-            events,nonce=act(text='13',message=True)
-            assert '|13|'+str(nonce)+'|0' in sql(w,e,'SELECT step FROM users WHERE userid=9001')
-            assert state()['gatewayRules']['methods']['wallet'][0]['metrics']['buy']['count']==0
-            events,_=act('gr|s|'+str(nonce))
-            assert state()['gatewayRules']['methods']['wallet'][0]['metrics']['buy']['count']==13
-            assert sql(w,e,'SELECT step FROM users WHERE userid=9001')=='none'
-            cases.append('operator_private_integer_confirm_commit')
-            # The new editor stays on the selected metric after Save. One-click
-            # presets update only that metric; stale callbacks remain CAS-denied.
-            assert any(e[0]=='edit' and 'تنظیم شرط' in e[1] and
-                       'gr|f|wallet|non_agents|buy' not in e[1] for e in events),events
-            events,_=act('gr|f|wallet|non_agents|buy')
-            assert any(e[0]=='edit' and 'تنظیم شرط' in e[1] and
-                       'تمام سابقه' in e[1] for e in events),events
-            quick=button('gr|p|wallet|non_agents|buy|w30')
-            events,_=act(quick)
-            assert state()['gatewayRules']['methods']['wallet'][0]['metrics']['buy']=={
-                'count':1,'days':30,'direction':'recent'}
-            assert any(e[0]=='edit' and '۳۰ روز' not in e[1] and
-                       '30 روز اخیر' in e[1] for e in events),events
-            before=json.dumps(state(),sort_keys=True)
-            events,_=act(quick)
-            assert json.dumps(state(),sort_keys=True)==before
-            events,_=act(button('gr|c|wallet|non_agents|buy'))
-            assert state()['gatewayRules']['methods']['wallet'][0]['metrics']['buy']['count']==0
-            assert state()['gatewayRules']['methods']['wallet'][0]['metrics']['buy']['days']==0
-            # A cleared recent preset retains direction; restore older before
-            # exercising the prior toggle expectation and two-admin CAS.
-            events,_=act(button('gr|v|wallet|non_agents|buy'))
-            assert state()['gatewayRules']['methods']['wallet'][0]['metrics']['buy']['direction']=='older'
-            cases.append('operator_quick_preset_stale_cas_and_stay_on_metric')
-            events,_=act(button('gr|n|wallet|non_agents|renew|days'))
-            events,_=act(text='bad',message=True)
-            assert state()['gatewayRules']['methods']['wallet'][0]['metrics']['renew']['days']==0
-            assert any(x[0]=='send' and 'معتبر' in x[1] for x in events)
-            events,_=act(text='250',message=True)
-            assert state()['gatewayRules']['methods']['wallet'][0]['metrics']['renew']['days']==0
-            token=int(sql(w,e,'SELECT step FROM users WHERE userid=9001').split('|')[-2])
-            events,_=act('gr|x|'+str(token))
-            assert state()['gatewayRules']['methods']['wallet'][0]['metrics']['renew']['days']==0
-            cases.append('operator_invalid_and_cancel')
-            events,_=act('gr|a|wallet|agents',who=9002)
-            assert len(state()['gatewayRules']['methods']['wallet'])==2
-            events,_=act(button('gr|v|wallet|non_agents|buy',who=9001),who=9001)
-            assert state()['gatewayRules']['methods']['wallet'][0]['metrics']['buy']['direction']=='recent'
-            events,_=act(button('gr|t|wallet|agents',who=9002),who=9002)
-            assert not state()['gatewayRules']['methods']['wallet'][1]['enabled']
-            cases.append('two_admins_independent_fields')
-            current=json.dumps(state(),sort_keys=True)
-            events,_=act(button('gr|c|wallet|non_agents|buy'),invalid='token')
-            assert json.dumps(state(),sort_keys=True)==current
-            events,_=act('gr|d|wallet|agents',who=9002,invalid='group')
-            assert json.dumps(state(),sort_keys=True)==current
-            events,_=act(button('gr|t|wallet|agents',who=9002),who=9002,invalid='sender')
-            assert json.dumps(state(),sort_keys=True)==current
-            cases.append('unauthenticated_group_sender_rejected')
-            # Stale callback retries and revoked admins do not mutate.
-            old_callback=button('gr|t|wallet|agents',who=9002)
-            old_source=int(json.loads(sql(w,e,"SELECT value FROM setting WHERE type='ACHBOT_ADMIN_GATEWAY_SOURCE'"))['last_update_id'])
-            events,_=act(old_callback,who=9002,seq=old_source)
-            assert json.dumps(state(),sort_keys=True)==current
-            sql(w,e,"UPDATE users SET isAdmin=0 WHERE userid=9002")
-            events,_=act('gr|d|wallet|agents',who=9002)
-            assert json.dumps(state(),sort_keys=True)==current
-            cases.append('stale_or_revoked_admin_rejected')
-            # Numeric editor rejects arbitrary overflow and invalid negative.
-            events,_=act(button('gr|n|wallet|non_agents|time|days'))
-            events,_=act(text='9223372036854775808',message=True)
-            assert sql(w,e,'SELECT step FROM users WHERE userid=9001').startswith('gr|edit|')
-            assert any(x[0]=='send' and 'معتبر' in x[1] for x in events)
-            events,_=act(text='-2',message=True)
-            assert sql(w,e,'SELECT step FROM users WHERE userid=9001').startswith('gr|edit|')
-            events,nonce=act(text='17',message=True)
-            events,_=act('gr|s|'+str(nonce))
-            assert state()['gatewayRules']['methods']['wallet'][0]['metrics']['time']['days']==17
-            cases.append('operator_arbitrary_17_and_overflow_rejected')
-            events,_=act(button('gr|n|wallet|non_agents|topup|count'))
-            events,nonce=act(text='2147483648',message=True)
-            events,_=act('gr|s|'+str(nonce))
-            assert state()['gatewayRules']['methods']['wallet'][0]['metrics']['topup']['count']==2147483648
-            cases.append('operator_64_bit_integer_not_32_bit_preset')
-            sql(w,e,"UPDATE users SET isAdmin=1 WHERE userid=9002")
-            events,_=act(button('gr|n|wallet|non_agents|buy|count',who=9001),who=9001)
-            events,first_nonce=act(text='23',message=True,who=9001)
-            events,_=act(button('gr|n|wallet|non_agents|buy|count',who=9002),who=9002)
-            events,second_nonce=act(text='33',message=True,who=9002)
-            events,_=act('gr|s|'+str(second_nonce),who=9002)
-            assert state()['gatewayRules']['methods']['wallet'][0]['metrics']['buy']['count']==33
-            events,_=act('gr|s|'+str(first_nonce),who=9001)
-            assert state()['gatewayRules']['methods']['wallet'][0]['metrics']['buy']['count']==33
-            assert sql(w,e,'SELECT step FROM users WHERE userid=9001').startswith('gr|confirm|')
-            events,_=act('gr|x|'+str(first_nonce),who=9001)
-            assert sql(w,e,'SELECT step FROM users WHERE userid=9001')=='none'
-            cases.append('two_admin_same_field_stale_editor_cas_rejected')
-            events,_=act(button('gr|n|wallet|non_agents|volume|count',who=9001),who=9001)
-            events,first_nonce=act(text='12',message=True,who=9001)
-            events,_=act(button('gr|n|wallet|non_agents|topup|days',who=9002),who=9002)
-            events,second_nonce=act(text='20',message=True,who=9002)
-            events,_=act('gr|s|'+str(second_nonce),who=9002)
-            events,_=act('gr|s|'+str(first_nonce),who=9001)
-            metrics=state()['gatewayRules']['methods']['wallet'][0]['metrics']
-            assert metrics['volume']['count']==12 and metrics['topup']['days']==20
-            cases.append('two_admin_distinct_field_interleaving_both_persist')
-            # B2: use an actual previously rendered admin button, then have a
-            # second REAL signed administrator session save a change. The old
-            # button arrives afterward with a higher Telegram update_id.
-            def stale_refused(callback,old_state,who=9001):
-                source_before=json.loads(sql(w,e,
-                    "SELECT value FROM setting WHERE type='ACHBOT_ADMIN_GATEWAY_SOURCE'"))
-                events,received=act(callback,who=who)
-                assert received==sequence[0] and received>source_before['last_update_id']
-                assert json.dumps(state(),sort_keys=True)==old_state,events
-                source_after=json.loads(sql(w,e,
-                    "SELECT value FROM setting WHERE type='ACHBOT_ADMIN_GATEWAY_SOURCE'"))
-                assert source_before==source_after,'rejected stale edit advanced source marker'
-                assert any(x[0]=='deny' and catalog_message('bot.bot.gateway_audience_settings.alert.ce46e4b2e2').strip() in x[1] for x in events),events
-                refreshed=[x for x in events if x[0]=='edit']
-                assert refreshed and catalog_message('bot.bot.gateway_audience_settings.message.553d718ccf').strip() in refreshed[-1][1],events
-                assert refreshed[-1][2] and 'inline_keyboard' in refreshed[-1][2]
-            clear_old=button('gr|c|wallet|non_agents|buy',who=9001)
-            events,_=act(button('gr|n|wallet|non_agents|buy|count',who=9002),who=9002)
-            events,nonce=act(text='55',message=True,who=9002)
-            events,_=act('gr|s|'+str(nonce),who=9002)
-            assert state()['gatewayRules']['methods']['wallet'][0]['metrics']['buy']['count']==55
-            expected=json.dumps(state(),sort_keys=True)
-            stale_refused(clear_old,expected)
-            assert state()['gatewayRules']['methods']['wallet'][0]['metrics']['buy']['count']==55
-            cases.append('b2_old_clear_new_count_higher_update_id_denied')
-            clear_old=button('gr|c|wallet|non_agents|buy',who=9001)
-            events,_=act(button('gr|n|wallet|non_agents|buy|days',who=9002),who=9002)
-            events,nonce=act(text='31',message=True,who=9002)
-            events,_=act('gr|s|'+str(nonce),who=9002)
-            assert state()['gatewayRules']['methods']['wallet'][0]['metrics']['buy']['days']==31
-            expected=json.dumps(state(),sort_keys=True)
-            stale_refused(clear_old,expected)
-            assert state()['gatewayRules']['methods']['wallet'][0]['metrics']['buy']['days']==31
-            cases.append('b2_old_clear_new_days_higher_update_id_denied')
-            toggle_old=button('gr|t|wallet|agents',who=9001)
-            events,_=act(button('gr|t|wallet|agents',who=9002),who=9002)
-            current_enabled=state()['gatewayRules']['methods']['wallet'][1]['enabled']
-            expected=json.dumps(state(),sort_keys=True)
-            stale_refused(toggle_old,expected)
-            assert state()['gatewayRules']['methods']['wallet'][1]['enabled'] is current_enabled
-            cases.append('b2_old_toggle_new_toggle_higher_update_id_denied')
-            direction_old=button('gr|v|wallet|non_agents|time',who=9001)
-            events,_=act(button('gr|v|wallet|non_agents|time',who=9002),who=9002)
-            direction=state()['gatewayRules']['methods']['wallet'][0]['metrics']['time']['direction']
-            expected=json.dumps(state(),sort_keys=True)
-            stale_refused(direction_old,expected)
-            assert state()['gatewayRules']['methods']['wallet'][0]['metrics']['time']['direction']==direction
-            cases.append('b2_old_direction_new_direction_higher_update_id_denied')
-            edit_old=button('gr|n|wallet|non_agents|volume|count',who=9001)
-            events,_=act(button('gr|n|wallet|non_agents|volume|count',who=9002),who=9002)
-            events,nonce=act(text='77',message=True,who=9002)
-            events,_=act('gr|s|'+str(nonce),who=9002)
-            expected=json.dumps(state(),sort_keys=True)
-            stale_refused(edit_old,expected)
-            assert sql(w,e,'SELECT step FROM users WHERE userid=9001')=='none'
-            cases.append('b2_old_numeric_edit_after_new_commit_does_not_open_wizard')
-            # All legacy pre-token mutable buttons must fail closed, not silently
-            # toggle previously displayed controls in a newer implementation.
-            expected=json.dumps(state(),sort_keys=True)
-            events,_=act('gr|c|wallet|non_agents|buy')
-            assert json.dumps(state(),sort_keys=True)==expected
-            cases.append('b2_legacy_unversioned_clear_callback_denied')
-            # Delete requires an authenticated nonce-bearing two-step confirmation.
-            snapshot=json.dumps(state(),sort_keys=True)
-            events,_=act('gr|d|wallet|agents|123')
-            assert json.dumps(state(),sort_keys=True)==snapshot
-            events,nonce=act('gr|q|wallet|agents')
-            assert sql(w,e,'SELECT step FROM users WHERE userid=9001').startswith('gr|delete|wallet|agents|'+str(nonce)+'|')
-            assert any(x[0]=='edit' and ('gr|d|wallet|agents|'+str(nonce)) in x[2] for x in events)
-            assert json.dumps(state(),sort_keys=True)==snapshot
-            events,_=act('gr|x|'+str(nonce))
-            assert json.dumps(state(),sort_keys=True)==snapshot
-            assert sql(w,e,'SELECT step FROM users WHERE userid=9001')=='none'
-            cases.append('operator_delete_requires_confirmation_cancel_safe')
-            events,nonce=act('gr|q|wallet|agents')
-            events,_=act(button('gr|t|wallet|agents',who=9002),who=9002)
-            before_delete=json.dumps(state(),sort_keys=True)
-            events,_=act('gr|d|wallet|agents|'+str(nonce))
-            assert json.dumps(state(),sort_keys=True)==before_delete
-            assert sql(w,e,'SELECT step FROM users WHERE userid=9001').startswith('gr|delete|')
-            events,_=act('gr|x|'+str(nonce))
-            events,_=act(button('gr|t|wallet|agents',who=9002),who=9002)
-            cases.append('delete_fingerprint_conflict_with_other_admin')
-            events,nonce=act('gr|q|wallet|agents')
-            events,_=act('gr|d|wallet|agents|'+str(nonce))
-            assert not any(x['category']=='agents'
-                           for x in state()['gatewayRules']['methods']['wallet'])
-            assert sql(w,e,'SELECT step FROM users WHERE userid=9001')=='none'
-            events,_=act('gr|d|wallet|agents|'+str(nonce))
-            assert not any(x['category']=='agents'
-                           for x in state()['gatewayRules']['methods']['wallet'])
-            cases.append('operator_confirmed_delete_single_use')
-            assert sql(w,e,'SELECT id,user_id,type,state,request_date FROM pays ORDER BY id')==baseSnap
-            cases.append('no_financial_side_effects')
-    result={'complete':True,'section':a.section,'cases':len(cases),'scenarios':cases,
+    if a.section!='policy':
+        with owned.owned_database(databases=(ROUTE_DB,)) as (w,e):
+            cases.extend(check_routes(w,e,ROUTE_DB))
+        cases.append('canonical_admin_no_financial_side_effects')
+    if a.section!='admin':
+        assert parity>0 and blocked>0,(parity,blocked)
+    result={'complete':True,'source_real_candidate_parity':parity,'malformed_conversion_blocked':blocked,'section':a.section,'cases':len(cases),'scenarios':cases,
             'source_real':True,'owned_original_mariadb':True,
             'php_runtime':True,'payment_effects':0,'telegram_calls':0,
             'provider_effects':0}

@@ -1,6 +1,6 @@
 <?php
 /**
- * AChBot per-gateway eligibility rules. No DDL or external provider effects.
+ * One-time legacy configuration parser. Never loaded by checkout or editor.
  * Count original confirmed credits and completed services, never a funding-only
  * receipt as a completed purchase. Dates remain original request times.
  */
@@ -8,17 +8,16 @@ if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
     http_response_code(404);
     exit;
 }
-require_once __DIR__ . '/../../messages/loader.php'; // ACHBOT_TEXT_CATALOG
-require_once __DIR__.'/../Customers/Audience.php';
+require_once __DIR__.'/../src/Finance/CheckoutPolicy.php';
 
+function achbotPayUxAudienceModes(): array {
+    return array_fill_keys(['all','agents','non_agents','buyers','non_buyers','has_active_order','no_active_order','off'],true);
+}
 function achbotGatewayRuleCategories(): array {
     return array_diff_key(achbotPayUxAudienceModes(),['off'=>true]);
 }
 function achbotGatewayRuleMetrics(): array {
-    return [
-        'buy'=>\achbotMessage('payment_settings.gateway_rules.gateway_rule_metrics.text.7021d6f38e'),'renew'=>\achbotMessage('payment_settings.gateway_rules.gateway_rule_metrics.text.3225fab3cd'),'volume'=>\achbotMessage('payment_settings.gateway_rules.gateway_rule_metrics.text.4bbbd988ad'),
-        'time'=>\achbotMessage('payment_settings.gateway_rules.gateway_rule_metrics.text.070602773a'),'topup'=>\achbotMessage('labels.labels.payment_type.label.991ae08d64')
-    ];
+    return array_fill_keys([...array_keys(achbotServiceHistoryTypes()),'topup'],true);
 }
 function achbotGatewayRuleBlank(string $category): array {
     $metrics=[];
@@ -116,4 +115,54 @@ function achbotGatewayAmountMode(array $states,string $method): ?string {
     if (!is_array($map) || ($map && array_is_list($map))) return null;
     $mode=array_key_exists($method,$map)?$map[$method]:'cap';
     return in_array($mode,['cap','fallback'],true)?$mode:null;
+}
+
+function achbotPhoneModes(): array {
+    return ['off','mobile','iran_mobile'];
+}
+function achbotPhoneAssuranceDefault(): array {
+    return ['mode'=>'off','exemption'=>null,'exempt_users'=>[]];
+}
+
+/** One versioned settings owner, independent of gateway-access exemptions.
+ * A missing document/method is the unconfigured OFF default, not a fallback
+ * to any legacy global gate. Explicit malformed documents are diagnosed. */
+function achbotPhoneAssuranceDecode(mixed $raw,int $now): array {
+    if (!is_array($raw) || count($raw)!==2 || ($raw['version']??null)!==1 ||
+        !is_array($raw['methods']??null))
+        throw new InvalidArgumentException('phone_policy_document');
+    $methods=[];
+    foreach ($raw['methods'] as $method=>$policy) {
+        if (!is_string($method) || !array_key_exists($method,achbotPayUxAudienceMethods()) ||
+            !is_array($policy) || count($policy)!==3 ||
+            !in_array($policy['mode']??null,achbotPhoneModes(),true) ||
+            !array_key_exists('exemption',$policy) ||
+            !is_array($policy['exempt_users']??null) ||
+            !array_is_list($policy['exempt_users']))
+            throw new InvalidArgumentException('phone_policy_method');
+        $ids=$policy['exempt_users'];
+        if ($ids && achbotAudienceIds($ids)!==$ids)
+            throw new InvalidArgumentException('phone_policy_exempt_ids');
+        $exemption=$policy['exemption'];
+        if ($exemption!==null) {
+            if (!is_array($exemption)) throw new InvalidArgumentException('phone_policy_expression');
+            // Validation is the actual shared compiler, not a parallel DSL.
+            achbotAudienceCompile($exemption,$now);
+        }
+        $methods[$method]=['mode'=>$policy['mode'],'exemption'=>$exemption,'exempt_users'=>$ids];
+    }
+    return ['version'=>1,'methods'=>$methods];
+}
+function achbotPhoneAssuranceDocument(array $states,int $now): array {
+    return array_key_exists('gatewayPhoneAssurance',$states)
+        ?achbotPhoneAssuranceDecode($states['gatewayPhoneAssurance'],$now)
+        :['version'=>1,'methods'=>[]];
+}
+function achbotPhoneAssurancePolicy(array $states,string $method,int $now): array {
+    if (!array_key_exists($method,achbotPayUxAudienceMethods()))
+        throw new InvalidArgumentException('phone_policy_unknown_method');
+    return achbotPhoneAssuranceDocument($states,$now)['methods'][$method]??achbotPhoneAssuranceDefault();
+}
+function achbotPhoneAssuranceFingerprint(array $policy): string {
+    return hash('sha256',json_encode($policy,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
 }

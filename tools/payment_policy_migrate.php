@@ -5,7 +5,7 @@ if (PHP_SAPI!=='cli') {http_response_code(404);exit;}
 ini_set('display_errors','0');
 ini_set('log_errors','0');
 error_reporting(E_ALL);
-require_once __DIR__.'/../src/Finance/PaymentPolicyMigration.php';
+require_once __DIR__.'/payment_policy_migration.php';
 
 function migrationReport(array $report,int $code): never {
     echo json_encode($report,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),"\n";

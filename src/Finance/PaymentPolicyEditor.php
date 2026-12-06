@@ -3,7 +3,8 @@ declare(strict_types=1);
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/CheckoutPolicy.php';
 require_once __DIR__.'/PromotionGuidedEditor.php';
-require_once __DIR__.'/PaymentPolicyMigration.php';
+require_once __DIR__.'/../Database/SettingsDocument.php';
+require_once __DIR__.'/GatewayRuleAdmin.php';
 
 /** Source-owned typed leaf editor metadata. All generic navigation and
  * validation uses the registered metadata, not method/requirement names. */
@@ -24,7 +25,7 @@ function achbotMethodPolicyEditorAmount(): array {
 }
 function achbotMethodPolicyEditorHistory(): array {
     return ['label'=>achbotMessage('method_policy.history_count'),'fields'=>[
-        'metric'=>['label'=>achbotMessage('method_policy.history_count'),'choices'=>achbotGatewayRuleMetrics()],
+        'metric'=>['label'=>achbotMessage('method_policy.history_count'),'choices'=>achbotPaymentHistoryLabels()],
         'operator'=>['label'=>achbotMessage('payment.promotions.guide_operator'),'choices'=>achbotPromoGuideOps()],
         'count'=>['label'=>achbotMessage('method_policy.history_count'),'int'=>0],
         'days'=>['label'=>achbotMessage('method_policy.history_window').' ('.achbotMessage('method_policy.days').')','int'=>0,'max'=>intdiv(PHP_INT_MAX,86400)],
@@ -132,7 +133,7 @@ function achbotMethodPolicyEditorStartLeaf(array &$e,string $kind,array $editors
         }
         $e['audience']=['draft'=>['mode'=>'segment','id'=>null,'title'=>'','definition'=>$definition],
             'guide'=>['screen'=>'tree','section'=>'scope','field'=>'definition','path'=>[]],
-            'callback_prefix'=>'gr|p|','token'=>$e['token']];
+            'callback_prefix'=>'gr|p|','token'=>$e['token'],'numeric_user_ids'=>true];
         $e['screen']='audience';
         return;
     }
@@ -253,7 +254,10 @@ function achbotMethodPolicyEditorInput(array &$e,string $text,int $now,array $ed
     if ($e['screen']!=='form') throw new DomainException('payment_policy_editor_stale');
     $form=&$e['form'];$fields=$editors[$form['kind']]['fields'];$key=array_keys($fields)[$form['index']];
     if (!array_key_exists('int',$fields[$key])) throw new DomainException('payment_policy_editor_stale');
-    $form['args'][$key]=achbotPromotionInputInt(achbotPromoGuideDigits($text),$fields[$key]['int'],$fields[$key]['max']??PHP_INT_MAX);
+    $digits=achbotPromoGuideDigits($text);
+    if ($form['kind']==='amount' && $key==='amount' && preg_match('/\A[0-9]{1,3}(?:[,\x{066C}][0-9]{3})+\z/uD',$digits))
+        $digits=str_replace([',',"\u{066C}"],'',$digits);
+    $form['args'][$key]=achbotPromotionInputInt($digits,$fields[$key]['int'],$fields[$key]['max']??PHP_INT_MAX);
     $form['index']++;achbotMethodPolicyEditorFormAdvance($e,$editors,$now);
 }
 
@@ -389,7 +393,7 @@ function achbotMethodPolicyEditorView(mysqli $db,array $state,array $e,int $now,
         unset($row,$button);
         // The root audience guide has one Done to apply into the payment
         // draft; the additional Back discards only this leaf-edit operation.
-        $rows[]=achbotMethodPolicyEditorRow($e,achbotMessage('method_policy.discard'),'back');
+        $rows[]=achbotMethodPolicyEditorRow($e,achbotMessage('method_policy.discard_leaf'),'back');
         return [$body,achbotGatewayAdminMarkup($rows)];
     } elseif ($screen==='preview') {
         $pages=achbotMethodPolicyEditorPreview($db,$draft,$editors);

@@ -176,79 +176,35 @@ function flag(array $state, string $key): bool {
     return ($state[$key] ?? 'off') === 'on';
 }
 function policyCheck(array $state): bool {
-    // Canonical policy has exactly the same document validation as checkout.
-    if (array_key_exists('gatewayPaymentPolicies',$state)) {
-        try {achbotMethodPolicyCurrent($state,time());return true;}
-        catch (Throwable $ignored) {return false;}
-    }
-    $methods = achbotPayUxAudienceMethods();
-    $modes = achbotPayUxAudienceModes();
-    $legacy = array_key_exists('gatewayAudience',$state) ? $state['gatewayAudience'] : [];
-    if (!is_array($legacy)) return false;
-    foreach ($legacy as $method => $mode) {
-        if (!is_string($method) || !array_key_exists($method, $methods) ||
-            !is_string($mode) || !array_key_exists($mode, $modes)) return false;
-    }
-    return (!array_key_exists('gatewayRules', $state) ||
-        achbotGatewayRulesDecode($state['gatewayRules']) !== null) &&
-        achbotGatewayRuleExemptUsersDecode(array_key_exists('gatewayRuleExemptUsers',$state)
-            ? $state['gatewayRuleExemptUsers'] : []) !== null;
+    try {achbotMethodPolicyCurrent($state,time());return true;}
+    catch (Throwable $ignored) {return false;}
 }
-/**
- * Static policy opportunity only. Do not query any customer or infer their
- * actual eligibility. Mirror PaymentLifecycle's new-document precedence:
- * a method key (including []) overrides the legacy audience for that method.
- */
-function achbotPreflightPolicyPotential(array $state, string $method): bool {
-    if (array_key_exists('gatewayPaymentPolicies',$state)) {
-        $now=time();
-        $policy=achbotMethodPolicyCurrent($state,$now)['methods'][$method];
-        $definitions=achbotMethodPolicyDefinitions($now);
-        // Structural possibility only: do not invent customer, amount or
-        // proof evidence. Give unknown facts an optimistic interpretation
-        // solely for this non-authoritative diagnostic. Reuse composition.
-        foreach ($definitions as $kind=>&$definition) {
-            if (in_array($kind,['everyone','nobody','route'],true)) continue;
-            $definition['evaluate']=$kind==='amount'
-                ?static fn($args)=>$args['operator']!=='at_least' && $args['amount']===0?'DENY':'ALLOW'
-                :static fn()=>'ALLOW';
-        }
-        unset($definition);
-        $methodDef=achbotCheckoutMethodDefinition($method);
-        if ($methodDef===null) return false;
-        foreach (['buy'=>'BUY_SUB','renew'=>'RENEW_ACCOUNT','volume'=>'INCREASE_VOLUME',
-            'day'=>'INCREASE_DAY','topup'=>'INCREASE_WALLET'] as $route=>$type) {
-            if ($route==='topup' && !$methodDef['topup']) continue;
-            $flag=achbotPayUxMethodFlag($method,$type);
-            if ($flag===null || !flag($state,$flag)) continue;
-            if (achbotMethodPolicyEvaluate($policy,$definitions,['route'=>$route])['status']==='ALLOW')
-                return true;
-        }
-        return false;
+/** Static policy possibility only; never a customer's authorization. */
+function achbotPreflightPolicyPotential(array $state,string $method): bool {
+    $now=time();
+    $policy=achbotMethodPolicyCurrent($state,$now)['methods'][$method];
+    $definitions=achbotMethodPolicyDefinitions($now);
+    // Structural possibility only: do not invent customer, amount or
+    // proof evidence. Give unknown facts an optimistic interpretation
+    // solely for this non-authoritative diagnostic. Reuse composition.
+    foreach ($definitions as $kind=>&$definition) {
+        if (in_array($kind,['everyone','nobody','route'],true)) continue;
+        $definition['evaluate']=$kind==='amount'
+            ?static fn($args)=>$args['operator']!=='at_least' && $args['amount']===0?'DENY':'ALLOW'
+            :static fn()=>'ALLOW';
     }
-    // policyCheck already validated the audience documents. An exemption
-    // or positive fallback is a possible audience, not proof that the user
-    // exists or can pay. Invalid amount policy cannot advertise potential.
-    $amountMode=achbotGatewayAmountMode($state,$method);
-    $amount=achbotGatewayAmountLimit($state,$method);
-    if ($amountMode===null || $amount===null) return false;
-    if ($amountMode==='fallback' && $amount>0) return true;
-    if (!empty($state['gatewayRuleExemptUsers'][$method])) return true;
-    if (array_key_exists('gatewayRules', $state)) {
-        $document = achbotGatewayRulesDecode($state['gatewayRules']);
-        if ($document === null) return false;
-        if (array_key_exists($method, $document['methods'])) {
-            foreach ($document['methods'][$method] as $rule) {
-                if ($rule['enabled'] === true) return true;
-            }
-            return false;
-        }
+    unset($definition);
+    $methodDef=achbotCheckoutMethodDefinition($method);
+    if ($methodDef===null) return false;
+    foreach (['buy'=>'BUY_SUB','renew'=>'RENEW_ACCOUNT','volume'=>'INCREASE_VOLUME',
+        'day'=>'INCREASE_DAY','topup'=>'INCREASE_WALLET'] as $route=>$type) {
+        if ($route==='topup' && !$methodDef['topup']) continue;
+        $flag=achbotPayUxMethodFlag($method,$type);
+        if ($flag===null || !flag($state,$flag)) continue;
+        if (achbotMethodPolicyEvaluate($policy,$definitions,['route'=>$route])['status']==='ALLOW')
+            return true;
     }
-    $legacy = array_key_exists('gatewayAudience',$state) ? $state['gatewayAudience'] : [];
-    if (!is_array($legacy)) return false;
-    $mode = $legacy[$method] ?? 'all';
-    return is_string($mode) && array_key_exists($mode, achbotPayUxAudienceModes()) &&
-        $mode !== 'off';
+    return false;
 }
 
 /** Use only explicit PAYMENT_KEYS rates and production network validation. */
