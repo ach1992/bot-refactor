@@ -186,7 +186,7 @@ def check_routes(w, env, db=DB):
     assert editor()['draft']['access'][-1]['expression']==leaf('phone',mode='mobile')
     assert editor()['draft']['access'][-1]['enabled'] is False
     r=action(r,'toggle');r=action(r,'back');r=action(r,'back');r=action(r,'preview')
-    r=action(r,'discard')
+    r=action(r,'back');r=action(r,'discard')
     assert document()==old and effects()==admitted
     cases.append('canonical_admin_verification_shortcut_explicit_mode_and_activation')
     # Role revocation, forged callback source, wrong target, valid retry.

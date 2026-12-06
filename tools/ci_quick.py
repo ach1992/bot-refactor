@@ -808,6 +808,7 @@ REQUIRED_SCENARIOS = {
         "canonical_admin_nested_group_customer_phone_wizard",
         "canonical_admin_overlap_denied_and_explicit_discard",
         "canonical_admin_all_method_controls",
+        "canonical_admin_verification_shortcut_explicit_mode_and_activation",
         "canonical_admin_authentic_source_current_role_and_target",
         "canonical_admin_transport_ack_replacement_cas_home",
         "canonical_admin_numeric_ids_atomic_edit_and_full_preview",
@@ -1059,6 +1060,10 @@ def validate_proof(name: str, raw: str) -> dict:
             or proof["source_real_parity_cases"] <= 0
             or not isinstance(proof.get("migration_checks"),list)
             or "explicit_operator_cli_preview_apply_stale_noop_fresh_private_output_and_exact_recovery" not in proof["migration_checks"]
+            or not isinstance(proof.get("extension_checks"),list)
+            or set(proof["extension_checks"]) != {"source_registered_method_discovery_and_admission",
+                "source_registered_condition_generic_editor","source_registered_requirement_generic_editor_and_proof_guard"}
+            or not isinstance(proof.get("performance"),dict)
             or proof.get("production_mutations") != 0 or proof.get("external_requests") != 0):
         raise ValueError("payment_policy: missing source-real migration/composition proof")
     if name in ci_impact.SERVICE_VARIANTS:
