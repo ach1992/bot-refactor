@@ -18,8 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 # A distinctive fragment within each audited sendMessage's first argument.
 # Marker uniqueness is verified against PHP-executable calls, never grep lines.
 TARGETS = (
-    ('bot.php', 'gateway_audience_settings.message.56c51082c2'),
-    ('bot.php', 'payment_settings.gateway_rule_admin.exempt_saved'),
+    # Retired gateway-editor sends are replaced by the actual canonical
+    # editor HTML/notice regression in the gateway_admin suite.
     ('bot.php', 'add_panel_group.message.01f02c2ac6'),
     ('src/Finance/Routes/WalletTransfer.php', 'wallet_transfer_restart.message.1286cd29ed'),
     ('src/Finance/Routes/ManualReceipts.php', 'broadcast.routes.pm_noop.message.72fe3f7c5d'),

@@ -12,6 +12,7 @@ if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
 require_once __DIR__ . '/../../messages/loader.php'; // ACHBOT_TEXT_CATALOG
 require_once __DIR__.'/../Diagnostics/EventLog.php';
 require_once __DIR__.'/../Telegram/Response.php';
+require_once __DIR__.'/../Panel/ProviderStorage.php';
 
 function achbotPayUxTable(mysqli $db, string $name): bool {
     if (!in_array($name, ['payment_attempts','payment_transactions',
@@ -504,24 +505,9 @@ function achbotPayUxHostedAttentionElapsed(mysqli $db,int $payId): bool {
     return $a && achbotPayUxHostedProvider((string)$a['provider']) && !achbotPayUxInvoiceOpen($a);
 }
 
-/**
- * Payment audience policy is an *additional* owner restriction, never a
- * replacement for payment state, global on/off flags, authorization or proof.
- * A missing policy means legacy 'all'; invalid explicit policy FAILS CLOSED.
- */
-require_once __DIR__.'/GatewayRules.php';
-function achbotPayUxAudienceModes(): array {
-    return ['all'=>\achbotMessage('payment.payment_lifecycle.pay_ux_audience_modes.text.15270886ea'),'agents'=>\achbotMessage('labels.labels.audience.label.452a2d6fed'),'non_agents'=>\achbotMessage('payment.payment_lifecycle.pay_ux_audience_modes.text.8b3e917f90'),
-            'buyers'=>\achbotMessage('payment.payment_lifecycle.pay_ux_audience_modes.text.446e7017e1'),'non_buyers'=>\achbotMessage('payment.payment_lifecycle.pay_ux_audience_modes.text.711a7d07d3'),
-            'has_active_order'=>\achbotMessage('payment.payment_lifecycle.pay_ux_audience_modes.text.08f38edd68'),
-            'no_active_order'=>\achbotMessage('payment.payment_lifecycle.pay_ux_audience_modes.text.3310f2a1e3'),'off'=>\achbotMessage('payment.payment_lifecycle.pay_ux_audience_modes.text.29dbbef63d')];
-}
 function achbotPayUxAudienceMethods(): array {
-    return [
-        'nowpayments'=>\achbotMessage('payment.payment_lifecycle.pay_ux_audience_methods.n_o_w_payments.83db3cb125'),'zarinpal'=>\achbotMessage('automatic_gateway_review.provider_zarinpal'),'nextpay'=>\achbotMessage('payment.payment_lifecycle.pay_ux_audience_methods.text.d5f4cc2d6e'),
-        'bank_transfer'=>\achbotMessage('automatic_gateway_review.provider_bank_transfer'),'gift_card'=>\achbotMessage('manual_payment.receipt_helpers.manual_label.text.3904ef0f3d'),
-        'manual_usdt'=>\achbotMessage('manual_payment.receipt_helpers.manual_label.text.2f1fd66193'),'manual_trx'=>\achbotMessage('manual_payment.receipt_helpers.manual_label.text.ea9faa7b63'),'wallet'=>\achbotMessage('labels.wallet')
-    ];
+    require_once __DIR__.'/ReceiptMethods.php';
+    return array_map(static fn($definition)=>($definition['label'])(),achbotCheckoutMethodRegistry());
 }
 /** Current exact settings row under the existing owner/setting lock order.
  * Call only inside the caller's admission transaction. */
@@ -552,88 +538,12 @@ function achbotPayUxCurrentDocumentLocked(mysqli $db,string $type): ?array {
 
 /** Single method flag owner for presentation and locked admission. */
 function achbotPayUxMethodFlag(string $method,?string $subjectType): ?string {
-    return match($method) {
-        'wallet'=>'walletState',
-        'bank_transfer'=>'cartToCartState',
-        'gift_card'=>'giftCardState',
-        'manual_usdt','manual_trx'=>'manualUsdtState',
-        'zarinpal'=>'zarinpal',
-        'nextpay'=>'nextpay',
-        'nowpayments'=>$subjectType===null || $subjectType===''?null:
-            ($subjectType==='INCREASE_WALLET'?'nowPaymentWallet':'nowPaymentOther'),
-        default=>null
-    };
+    require_once __DIR__.'/ReceiptMethods.php';
+    $flags=achbotCheckoutMethodDefinition($method)['flags']??[];
+    if (isset($flags['default'])) return $flags['default'];
+    if ($subjectType===null || $subjectType==='') return null;
+    return $flags[$subjectType==='INCREASE_WALLET'?'topup':'service']??null;
 }
-
-/** A shared snapshot is supplied only by a caller owning the current
- * settings lock when $final is true; never pass request state for admission.
- * $amountFallback is an independently satisfied, positive invoice threshold
- * from the locked checkout decision, not permission to skip policy or identity
- * validation. No category/history query is required for that alternative. */
-function achbotPayUxAudienceAllowedInState(mysqli $db,string $method,int $userId,array $states,
-    bool $final=false,?string $subjectType=null,bool $amountFallback=false): bool {
-    if ($userId<=0 || !array_key_exists($method,achbotPayUxAudienceMethods())) return false;
-    try {
-        // Gateway availability is independent from the audience rule.
-        // Only a final financial authorization requires persisted flags;
-        // preview/menu checks remain presentation-only.
-        if ($final || $amountFallback) {
-            $primaryFlag=achbotPayUxMethodFlag($method,$subjectType);
-            if ($primaryFlag===null || ($states[$primaryFlag]??null)!=='on')
-                return false;
-        }
-        // New rule documents are versioned and strictly validated. A missing
-        // method retains its exact legacy audience policy.
-        $rules=null;
-        if (array_key_exists('gatewayRules',$states)) {
-            $rules=achbotGatewayRulesDecode($states['gatewayRules']);
-            if ($rules===null) return false;
-        }
-        $exempt=achbotGatewayRuleExemptUsersDecode(
-            array_key_exists('gatewayRuleExemptUsers',$states)
-                ? $states['gatewayRuleExemptUsers'] : []);
-        if ($exempt===null) return false;
-        $hasRulePolicy=$rules!==null && array_key_exists($method,$rules['methods']);
-        // An amount alternative may bypass an ordinary negative audience
-        // decision (including off/empty rules), not malformed policy.
-        if (!$hasRulePolicy) {
-            $configured=array_key_exists('gatewayAudience',$states)?$states['gatewayAudience']:[];
-            if (!is_array($configured)) return false;
-            // Associative JSON decoding also accepts lists and numeric
-            // object keys. Neither is a per-method map; do not let an
-            // absent method in a malformed map default to unrestricted.
-            foreach ($configured as $key=>$ignored)
-                if (!is_string($key)) return false;
-            $mode=array_key_exists($method,$configured)?$configured[$method]:'all';
-            if (!is_string($mode) || !array_key_exists($mode,achbotPayUxAudienceModes()))
-                return false;
-        }
-        if ($amountFallback || in_array($userId,$exempt[$method]??[],true)) {
-            // Neither explicit alternative grants an ambiguous/nonexistent
-            // customer access or revives a disabled gateway flag.
-            $stmt=$db->prepare('SELECT id FROM users'.
-                ($final?' FORCE INDEX (idx_users_userid_v1)':'').
-                ' WHERE userid=? LIMIT 2'.($final?' FOR UPDATE':''));
-            if (!$stmt) throw new RuntimeException('audience_alternative_identity_prepare');
-            $stmt->bind_param('i',$userId);
-            if (!$stmt->execute()) throw new RuntimeException('audience_alternative_identity_read');
-            $people=$stmt->get_result()->fetch_all(MYSQLI_ASSOC);$stmt->close();
-            return count($people)===1;
-        }
-        if ($hasRulePolicy)
-            return achbotGatewayRulesAllow($db,$userId,
-                $rules['methods'][$method],$final);
-        if ($mode==='off') return false;
-        if ($mode==='all') return true;
-        require_once __DIR__.'/../Customers/Audience.php';
-        return achbotAudienceMatches($db,$userId,achbotAudienceCategory($mode,true),time(),$final);
-    } catch (Throwable $error) {
-        error_log('achbot_gateway_audience_guard_deferred method='.$method.
-            ' code='.(int)$error->getCode().' class='.get_class($error));
-        return false;
-    }
-}
-
 require_once __DIR__.'/PaymentMessages.php';
 
 /** One positive absence predicate for an unissued draft. The owner row

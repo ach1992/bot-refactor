@@ -1,0 +1,451 @@
+<?php
+declare(strict_types=1);
+if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
+require_once __DIR__.'/CheckoutPolicy.php';
+require_once __DIR__.'/PromotionGuidedEditor.php';
+require_once __DIR__.'/../Database/SettingsDocument.php';
+require_once __DIR__.'/GatewayRuleAdmin.php';
+
+/** Source-owned typed leaf editor metadata. All generic navigation and
+ * validation uses the registered metadata, not method/requirement names. */
+function achbotMethodPolicyEditorEveryone(): array {
+    return ['label'=>achbotMessage('method_policy.everyone'),'fields'=>[]];
+}
+function achbotMethodPolicyEditorNobody(): array {
+    return ['label'=>achbotMessage('method_policy.nobody'),'fields'=>[]];
+}
+function achbotMethodPolicyEditorCustomer(): array {
+    return ['label'=>achbotMessage('method_policy.customer'),'audience'=>true,
+        'summary'=>static fn($args)=>achbotPromoGuideNodeLabel($args,true)];
+}
+function achbotMethodPolicyEditorAmount(): array {
+    return ['label'=>achbotMessage('method_policy.amount'),'fields'=>[
+        'operator'=>['label'=>achbotMessage('payment.promotions.guide_operator'),'choices'=>achbotPromoGuideOps()],
+        'amount'=>['label'=>achbotMessage('method_policy.amount'),'int'=>0]]];
+}
+function achbotMethodPolicyEditorHistory(): array {
+    return ['label'=>achbotMessage('method_policy.history_count'),'fields'=>[
+        'metric'=>['label'=>achbotMessage('method_policy.history_count'),'choices'=>achbotPaymentHistoryLabels()],
+        'operator'=>['label'=>achbotMessage('payment.promotions.guide_operator'),'choices'=>achbotPromoGuideOps()],
+        'count'=>['label'=>achbotMessage('method_policy.history_count'),'int'=>0],
+        'days'=>['label'=>achbotMessage('method_policy.history_window').' ('.achbotMessage('method_policy.days').')','int'=>0,'max'=>intdiv(PHP_INT_MAX,86400)],
+        'direction'=>['label'=>achbotMessage('method_policy.history_window'),'choices'=>[
+            'older'=>achbotMessage('method_policy.older'),'recent'=>achbotMessage('method_policy.recent')]]]];
+}
+function achbotMethodPolicyRouteLabels(): array {
+    return ['buy'=>achbotMessage('method_policy.buy'),'renew'=>achbotMessage('method_policy.renew'),
+        'volume'=>achbotMessage('method_policy.volume'),'day'=>achbotMessage('method_policy.day'),'topup'=>achbotMessage('method_policy.topup')];
+}
+function achbotMethodPolicyEditorRoute(): array {
+    return ['label'=>achbotMessage('method_policy.route'),'fields'=>[
+        'value'=>['label'=>achbotMessage('method_policy.route'),'choices'=>achbotMethodPolicyRouteLabels()]]];
+}
+function achbotMethodPolicyEditorPhone(): array {
+    return ['label'=>achbotMessage('method_policy.phone'),'fields'=>[
+        'mode'=>['label'=>achbotMessage('method_policy.phone'),'choices'=>[
+            'mobile'=>achbotMessage('phone_admin.mode_mobile'),'iran_mobile'=>achbotMessage('phone_admin.mode_iran_mobile')]]]];
+}
+function achbotMethodPolicyEditors(array $definitions): array {
+    $editors=[];
+    foreach ($definitions as $kind=>$definition) {
+        if (!is_callable($definition['editor']??null)) continue;
+        $editors[$kind]=($definition['editor'])()+['type'=>$definition['type']];
+    }
+    return $editors;
+}
+function achbotMethodPolicyEditorLabel(array $node,array $editors): string {
+    if (in_array($node['kind'],['all','any'],true))
+        return achbotPromoGuideNodeLabel($node);
+    $meta=$editors[$node['kind']];
+    if (isset($meta['summary'])) return ($meta['summary'])($node['args']);
+    $values=[];
+    foreach ($meta['fields']??[] as $key=>$field) {
+        $value=$node['args'][$key];
+        if ($key==='direction' && ($node['args']['days']??null)===0) continue;
+        $values[]=isset($field['choices'])?$field['choices'][$value]:(string)$value;
+    }
+    return $meta['label'].($values?' — '.implode(' | ',$values):'');
+}
+function achbotMethodPolicyEditorSections(): array {
+    return ['first_admission_constraints'=>achbotMessage('method_policy.constraints'),
+        'access'=>achbotMessage('method_policy.access'),'global_requirements'=>achbotMessage('method_policy.requirements')];
+}
+function achbotMethodPolicyEditorHashes(array $policy): array {
+    return array_map('achbotMethodPolicyFingerprint',$policy);
+}
+function achbotMethodPolicyEditorNew(string $method,array $policy): array {
+    return ['method'=>$method,'baseline'=>achbotMethodPolicyEditorHashes($policy),'draft'=>$policy,
+        'screen'=>'home','path'=>[],'page'=>0,'ready'=>false,'token'=>bin2hex(random_bytes(8))];
+}
+function achbotMethodPolicyEditorPathLabel(array $item,array $editors): string {
+    return ($item['enabled']?'✅ ':'⬜ ').($item['name']!==''?$item['name']:achbotMethodPolicyEditorLabel($item['expression'],$editors));
+}
+function &achbotMethodPolicyEditorRoot(array &$e): array {
+    $section=$e['section'];$i=$e['entry'];
+    if (!isset($e['draft'][$section][$i])) throw new DomainException('payment_policy_editor_stale');
+    if ($section==='first_admission_constraints') return $e['draft'][$section][$i];
+    return $e['draft'][$section][$i]['expression'];
+}
+function achbotMethodPolicyEditorStore(array &$e,array $node,int $now): void {
+    $node=achbotMethodPolicyNode($node,achbotMethodPolicyDefinitions($now),$e['section']!=='first_admission_constraints');
+    $root=&achbotMethodPolicyEditorRoot($e);$path=$e['path'];
+    if (($e['operation']??'replace')==='add') {
+        $parent=achbotConditionTreeNode($root,$path);
+        if (!isset($parent['conditions'])) throw new DomainException('payment_policy_editor_stale');
+        $parent['conditions'][]=$node;
+        achbotConditionTreeReplace($root,$path,$parent);
+    } else achbotConditionTreeReplace($root,$path,$node);
+    $e['screen']='tree';$e['page']=0;$e['ready']=false;
+    unset($e['form'],$e['audience'],$e['operation']);
+}
+function achbotMethodPolicyEditorAppend(array &$e,string $section,array $node): void {
+    $items=&$e['draft'][$section];
+    $items[]=$section==='first_admission_constraints'?$node:
+        achbotMethodPolicyPath(bin2hex(random_bytes(8)),$node,false);
+    $e['section']=$section;$e['entry']=count($items)-1;$e['path']=[];$e['page']=0;
+    $e['screen']='tree';$e['ready']=false;
+}
+/** Editor-specific temporary state never becomes the policy document.
+ * Invalid intermediate empty groups cannot pass preview/save validation. */
+function achbotMethodPolicyEditorFormAdvance(array &$e,array $editors,int $now): void {
+    $form=$e['form'];$fields=$editors[$form['kind']]['fields'];
+    $keys=array_keys($fields);
+    if ($form['index']<count($keys)) {$e['screen']='form';return;}
+    $node=achbotMethodPolicyLeaf($form['kind'],$form['args']);
+    if (isset($e['shortcut'])) {
+        $shortcut=$e['shortcut'];
+        $node=achbotMethodPolicyNode($node,achbotMethodPolicyDefinitions($now),$shortcut!=='cap');
+        achbotMethodPolicyEditorAppend($e,$shortcut==='cap'?'first_admission_constraints':'access',$node);
+        if ($shortcut==='alternative') $e['draft']['access'][$e['entry']]['enabled']=true;
+        unset($e['shortcut'],$e['form']);
+    } else achbotMethodPolicyEditorStore($e,$node,$now);
+}
+function achbotMethodPolicyEditorStartLeaf(array &$e,string $kind,array $editors,int $now): void {
+    $meta=$editors[$kind]??null;
+    if (!$meta || ($e['section']==='first_admission_constraints' && $meta['type']==='requirement'))
+        throw new DomainException('payment_policy_editor_leaf');
+    if ($meta['audience']??false) {
+        $definition=['kind'=>'all','conditions'=>[]];
+        if ($e['operation']==='replace') {
+            $root=&achbotMethodPolicyEditorRoot($e);
+            $current=achbotConditionTreeNode($root,$e['path']);
+            if ($current['kind']==='customer') $definition=$current['args'];
+        }
+        $e['audience']=['draft'=>['mode'=>'segment','id'=>null,'title'=>'','definition'=>$definition],
+            'guide'=>['screen'=>'tree','section'=>'scope','field'=>'definition','path'=>[]],
+            'callback_prefix'=>'gr|p|','token'=>$e['token'],'numeric_user_ids'=>true];
+        $e['screen']='audience';
+        return;
+    }
+    $e['form']=['kind'=>$kind,'index'=>0,'args'=>[]];
+    achbotMethodPolicyEditorFormAdvance($e,$editors,$now);
+}
+function achbotMethodPolicyEditorBack(array &$e): void {
+    $screen=$e['screen'];
+    if ($screen==='tree' && $e['path']) {array_pop($e['path']);$e['page']=0;return;}
+    if ($screen==='tree') {$e['screen']='section';$e['page']=0;return;}
+    if ($screen==='section' || in_array($screen,['preview','test_input','test_route','test_result'],true)) {
+        $e['screen']='home';$e['page']=0;return;
+    }
+    if ($screen==='form' && isset($e['shortcut'])) {
+        unset($e['shortcut'],$e['form']);$e['screen']='home';$e['page']=0;return;
+    }
+    if ($screen==='form' && ($e['form']['index']??0)>0) {
+        $e['form']['index']--;return;
+    }
+    if (in_array($screen,['types','form','name','audience'],true)) {
+        $e['screen']='tree';unset($e['form'],$e['audience']);return;
+    }
+    throw new DomainException('payment_policy_editor_stale');
+}
+function achbotMethodPolicyEditorAction(mysqli $db,array &$e,string $action,int $now,array $editors): void {
+    $screen=$e['screen'];$sections=achbotMethodPolicyEditorSections();
+    if ($action==='back') {achbotMethodPolicyEditorBack($e);return;}
+    if ($action==='home') {$e['screen']='home';$e['page']=0;return;}
+    if ($screen==='home') {
+        if (str_starts_with($action,'section_') && isset($sections[substr($action,8)])) {
+            $e['section']=substr($action,8);$e['screen']='section';$e['page']=0;return;
+        }
+        if ($action==='everyone' || $action==='nobody') {
+            $e['draft']['access']=[achbotMethodPolicyPath('ordinary_access',achbotMethodPolicyLeaf($action))];$e['ready']=false;return;
+        }
+        if (in_array($action,['cap','alternative'],true)) {
+            $e['shortcut']=$action;$e['section']=$action==='cap'?'first_admission_constraints':'access';
+            $e['form']=['kind'=>'amount','index'=>1,'args'=>['operator'=>'at_most']];$e['screen']='form';return;
+        }
+        if ($action==='phone_path') {
+            $e['shortcut']='phone';$e['section']='access';
+            $e['form']=['kind'=>'phone','index'=>0,'args'=>[]];$e['screen']='form';return;
+        }
+        if ($action==='preview') {
+            $e['draft']=achbotMethodPolicyMethod($e['draft'],achbotMethodPolicyDefinitions($now));
+            $e['screen']='preview';$e['ready']=true;$e['page']=0;return;
+        }
+        if ($action==='test') {$e['screen']='test_input';return;}
+    }
+    if (in_array($screen,['home','section','tree','preview'],true) && preg_match('/\Apage_([0-9]+)\z/D',$action,$m)) {
+        $e['page']=achbotPromotionInputInt($m[1]);return;
+    }
+    if ($screen==='section') {
+        if ($action==='add') {achbotMethodPolicyEditorAppend($e,$e['section'],
+            achbotMethodPolicyLeaf($e['section']==='first_admission_constraints'?'everyone':'nobody'));return;}
+        if (preg_match('/\Aentry_([0-9]+)\z/D',$action,$m) && isset($e['draft'][$e['section']][(int)$m[1]])) {
+            $e['entry']=(int)$m[1];$e['path']=[];$e['screen']='tree';$e['page']=0;return;
+        }
+    }
+    if ($screen==='tree') {
+        $root=&achbotMethodPolicyEditorRoot($e);$path=$e['path'];$node=achbotConditionTreeNode($root,$path);
+        if (preg_match('/\Achild_([0-9]+)\z/D',$action,$m) && isset($node['conditions'][(int)$m[1]])) {
+            $e['path'][]=(int)$m[1];$e['page']=0;return;
+        }
+        if ($action==='toggle' && !$path && $e['section']!=='first_admission_constraints') {
+            $item=&$e['draft'][$e['section']][$e['entry']];$item['enabled']=!$item['enabled'];
+        } elseif ($action==='name' && !$path && $e['section']!=='first_admission_constraints') {$e['screen']='name';return;}
+        elseif ($action==='remove') {
+            if (!$path) {array_splice($e['draft'][$e['section']],$e['entry'],1);$e['screen']='section';}
+            else {$i=array_pop($path);$p=achbotConditionTreeNode($root,$path);array_splice($p['conditions'],$i,1);
+                achbotConditionTreeReplace($root,$path,$p);$e['path']=$path;}
+            $e['page']=0;
+        } elseif (in_array($action,['all','any'],true)) {
+            $node=['kind'=>$action,'conditions'=>$node['conditions']??[$node]];
+            achbotConditionTreeReplace($root,$path,$node);
+        } elseif ($action==='subgroup' && isset($node['conditions'])) {
+            $node['conditions'][]=['kind'=>'all','conditions'=>[]];achbotConditionTreeReplace($root,$path,$node);
+            $e['path'][]=count($node['conditions'])-1;$e['page']=0;
+        } elseif ($action==='add_leaf' || $action==='replace_leaf') {
+            if ($action==='add_leaf' && !isset($node['conditions'])) throw new DomainException('payment_policy_editor_stale');
+            $e['operation']=$action==='add_leaf'?'add':'replace';$e['screen']='types';return;
+        } else throw new DomainException('payment_policy_editor_stale');
+        $e['ready']=false;return;
+    }
+    if ($screen==='types' && str_starts_with($action,'type_')) {
+        achbotMethodPolicyEditorStartLeaf($e,substr($action,5),$editors,$now);return;
+    }
+    if ($screen==='form' && str_starts_with($action,'choice_')) {
+        $form=&$e['form'];$fields=$editors[$form['kind']]['fields'];$key=array_keys($fields)[$form['index']];
+        $choices=$fields[$key]['choices']??[];$value=substr($action,7);
+        if (!isset($choices[$value])) throw new DomainException('payment_policy_editor_choice');
+        $form['args'][$key]=$value;$form['index']++;achbotMethodPolicyEditorFormAdvance($e,$editors,$now);return;
+    }
+    if ($screen==='audience' && str_starts_with($action,'aud_')) {
+        $a=&$e['audience'];$tail=substr($action,4);
+        if ($tail==='return' && $a['guide']['screen']==='tree' && !$a['guide']['path']) {
+            achbotAudienceCompile($a['draft']['definition'],$now);
+            achbotMethodPolicyEditorStore($e,achbotMethodPolicyFromAudience($a['draft']['definition']),$now);return;
+        }
+        achbotPromoGuideAction($db,$a,$tail,$now);return;
+    }
+    if ($screen==='test_route' && str_starts_with($action,'route_') && isset(achbotMethodPolicyRouteLabels()[substr($action,6)])) {
+        $e['test']['route']=substr($action,6);$e['screen']='test_result';return;
+    }
+    throw new DomainException('payment_policy_editor_stale');
+}
+function achbotMethodPolicyEditorInput(array &$e,string $text,int $now,array $editors): void {
+    if ($e['screen']==='name') {
+        $e['draft'][$e['section']][$e['entry']]['name']=trim($text);
+        $e['screen']='tree';$e['ready']=false;return;
+    }
+    if ($e['screen']==='test_input') {
+        $values=preg_split('/\s+/u',trim(achbotPromoGuideDigits($text)));
+        if (count($values)!==2) throw new InvalidArgumentException('payment_policy_test_input');
+        $e['test']=['actor'=>achbotPromotionInputInt($values[0],1),'amount'=>achbotPromotionInputInt($values[1],1)];
+        $e['screen']='test_route';return;
+    }
+    if ($e['screen']==='audience') {achbotPromoGuideInput($e['audience'],$text,$now);return;}
+    if ($e['screen']!=='form') throw new DomainException('payment_policy_editor_stale');
+    $form=&$e['form'];$fields=$editors[$form['kind']]['fields'];$key=array_keys($fields)[$form['index']];
+    if (!array_key_exists('int',$fields[$key])) throw new DomainException('payment_policy_editor_stale');
+    $digits=achbotPromoGuideDigits($text);
+    if ($form['kind']==='amount' && $key==='amount' && preg_match('/\A[0-9]{1,3}(?:[,\x{066C}][0-9]{3})+\z/uD',$digits))
+        $digits=str_replace([',',"\u{066C}"],'',$digits);
+    $form['args'][$key]=achbotPromotionInputInt($digits,$fields[$key]['int'],$fields[$key]['max']??PHP_INT_MAX);
+    $form['index']++;achbotMethodPolicyEditorFormAdvance($e,$editors,$now);
+}
+
+function achbotMethodPolicyEditorRow(array $e,string $label,string $action): array {
+    return [achbotPromotionButton(achbotPromotionEditorLabel($label,64),'gr|p|'.$e['token'].'_'.$action)];
+}
+function achbotMethodPolicyEditorPages(array $lines): array {
+    $pages=[];$page='';
+    foreach ($lines as $line) foreach (mb_str_split($line,1000,'UTF-8')?:[''] as $part) {
+        if ($page!=='' && mb_strlen($page)+mb_strlen($part)+1>1500) {$pages[]=$page;$page='';}
+        $page.=($page===''?'':"\n").$part;
+    }
+    $pages[]=$page;return $pages;
+}
+function achbotMethodPolicyEditorLines(mysqli $db,array $node,array $editors,string $prefix=''): array {
+    if ($node['kind']==='customer')
+        return achbotAudienceProjectionLines($db,$node['args'],$prefix,true);
+    $lines=[$prefix.achbotMethodPolicyEditorLabel($node,$editors)];
+    foreach ($node['conditions']??[] as $i=>$child)
+        array_push($lines,...achbotMethodPolicyEditorLines($db,$child,$editors,$prefix.($i+1).'. '));
+    return $lines;
+}
+function achbotMethodPolicyEditorPreview(mysqli $db,array $draft,array $editors): array {
+    $lines=[];
+    foreach (achbotMethodPolicyEditorSections() as $section=>$label) {
+        $lines[]='';$lines[]=$label;
+        if ($section==='access' && !array_filter($draft[$section],static fn($path)=>$path['enabled']))
+            $lines[]=achbotMessage('method_policy.paths_denied');
+        elseif (!$draft[$section]) $lines[]=achbotMessage('method_policy.no_items');
+        $enabledSeen=false;
+        foreach ($draft[$section] as $i=>$entry) {
+            if ($section==='access' && $entry['enabled']) {
+                if ($enabledSeen) $lines[]=achbotMessage('method_policy.or_separator');
+                $enabledSeen=true;
+            }
+            $node=$section==='first_admission_constraints'?$entry:$entry['expression'];
+            if ($section!=='first_admission_constraints')
+                $lines[]=($i+1).'. '.achbotMethodPolicyEditorPathLabel($entry,$editors);
+            array_push($lines,...achbotMethodPolicyEditorLines($db,$node,$editors,($i+1).'. '));
+        }
+    }
+    return achbotMethodPolicyEditorPages($lines);
+}
+function achbotMethodPolicyEditorTest(mysqli $db,array $state,array $e,int $now): array {
+    $test=$e['test'];$context=achbotMethodPolicyContext($db,$test['actor'],$test['amount'],$test['route'],$now,false);
+    $definitions=achbotMethodPolicyDefinitions($now);
+    $policy=achbotMethodPolicyMethod($e['draft'],$definitions);
+    $type=$test['route']==='topup'?'INCREASE_WALLET':'BUY_SUB';
+    $flag=achbotPayUxMethodFlag($e['method'],$type);
+    $def=achbotCheckoutMethodDefinition($e['method']);
+    $available=$flag!==null && ($state[$flag]??null)==='on' && ($test['route']!=='topup' || $def['topup']);
+    $saved=achbotMethodPolicyCurrent($state,$now)['methods'][$e['method']];
+    $labels=['ALLOW'=>achbotMessage('method_policy.test_allow'),'DENY'=>achbotMessage('method_policy.test_deny'),
+        'NEEDS_ACTION'=>achbotMessage('method_policy.test_action'),'DEFERRED'=>achbotMessage('method_policy.test_deferred')];
+    $lines=[];
+    foreach ([$saved,$policy] as $i=>$p) {
+        $d=$context===null?achbotMethodPolicyDecision('DEFERRED','identity_unavailable'):
+            (!$available?achbotMethodPolicyDecision('DENY','method_disabled'):achbotMethodPolicyEvaluate($p,$definitions,$context));
+        $reason=match($d['reason']) {
+            'identity_unavailable'=>achbotMessage('method_policy.reason_identity'),
+            'method_disabled'=>achbotMessage('method_policy.reason_disabled'),
+            'no_access_path','nobody'=>achbotMessage('method_policy.reason_no_path'),
+            'mandatory_fact_unavailable','alternative_fact_unavailable'=>achbotMessage('method_policy.test_deferred'),
+            default=>$d['status']==='DENY' && isset($definitions[$d['reason']])?
+                achbotMethodPolicyEditors($definitions)[$d['reason']]['label']:$labels[$d['status']]
+        };
+        $lines[]=($i===0?achbotMessage('method_policy.test_current'):achbotMessage('method_policy.test_draft')).' — '.$labels[$d['status']].
+            ($reason!==$labels[$d['status']]?" — ".$reason:'');
+        foreach ($d['actions'] as $action)
+            $lines[]=achbotMethodPolicyEditorLabel(achbotMethodPolicyLeaf($action['kind'],$action['args']),achbotMethodPolicyEditors($definitions));
+    }
+    return $lines;
+}
+function achbotMethodPolicyEditorView(mysqli $db,array $state,array $e,int $now,array $editors): array {
+    $rows=[];$screen=$e['screen'];$draft=$e['draft'];$sections=achbotMethodPolicyEditorSections();
+    $label=achbotPayUxAudienceMethods()[$e['method']];
+    $title=$label."\n".achbotMessage('method_policy.draft');
+    $add=static function(string $label,string $action) use(&$rows,$e): void {$rows[]=achbotMethodPolicyEditorRow($e,$label,$action);};
+    $nav=static function(int $page,int $pages) use($add): void {
+        if ($page>0) $add('‹ '.achbotMessage('payment.promotions.first'),'page_'.($page-1));
+        if ($page+1<$pages) $add(achbotMessage('payment.promotions.next').' ›','page_'.($page+1));
+    };
+    $escape=static fn($s)=>htmlspecialchars((string)$s,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+    if ($screen==='home') {
+        $title.="\n\n".strip_tags(achbotGatewayAdminMethodFlags($e['method'],$state));
+        foreach ($sections as $key=>$name) {
+            $n=count($draft[$key]);
+            $active=$key==='first_admission_constraints'?$n:
+                count(array_filter($draft[$key],static fn($path)=>$path['enabled']));
+            $title.="\n".$name.': '.$active.'/'.$n;
+            $add($name.' ('.$n.')','section_'.$key);
+        }
+        $pages=achbotMethodPolicyEditorPreview($db,$draft,$editors);
+        $page=min($e['page'],count($pages)-1);
+        $title.="\n\n".achbotMessage('method_policy.overview_hint')."\n".
+            achbotMessage('phone_admin.page',['page'=>$page+1,'pages'=>count($pages)])."\n".$pages[$page];
+        $nav($page,count($pages));
+        $add(achbotMessage('method_policy.everyone'),'everyone');$add(achbotMessage('method_policy.nobody'),'nobody');
+        $add(achbotMessage('method_policy.amount_cap'),'cap');$add(achbotMessage('method_policy.amount_alternative'),'alternative');
+        $add(achbotMessage('method_policy.phone_path'),'phone_path');
+        $add(achbotMessage('method_policy.preview'),'preview');$add(achbotMessage('method_policy.test'),'test');
+        $add(achbotMessage('method_policy.discard'),'discard');
+    } elseif ($screen==='section') {
+        $title.="\n\n".$sections[$e['section']];
+        $items=$draft[$e['section']];$pages=max(1,(int)ceil(count($items)/10));$page=min($e['page'],$pages-1);
+        foreach (array_slice($items,$page*10,10,true) as $i=>$item) {
+            $name=$e['section']==='first_admission_constraints'?achbotMethodPolicyEditorLabel($item,$editors):achbotMethodPolicyEditorPathLabel($item,$editors);
+            $add(($i+1).'. '.$name,'entry_'.$i);
+        }
+        if (!$items) $title.="\n".achbotMessage('method_policy.no_items');
+        $nav($page,$pages);
+        $add(match($e['section']){
+            'access'=>achbotMessage('method_policy.new_path'),
+            'global_requirements'=>achbotMessage('method_policy.new_requirement'),
+            default=>achbotMessage('method_policy.new_constraint')},'add');
+    } elseif ($screen==='tree') {
+        $copy=$e;$root=&achbotMethodPolicyEditorRoot($copy);$node=achbotConditionTreeNode($root,$e['path']);
+        $title.="\n\n".$sections[$e['section']]."\n".achbotMethodPolicyEditorLabel($node,$editors);
+        if (!$e['path'] && $e['section']!=='first_admission_constraints') {
+            $item=$draft[$e['section']][$e['entry']];
+            if ($item['name']!=='') $title.="\n".achbotPromotionLiteralExcerpt($item['name'],512);
+            $title.="\n".($item['enabled']?achbotMessage('method_policy.enabled'):achbotMessage('method_policy.paused'));
+            $add(($item['enabled']?achbotMessage('method_policy.pause'):achbotMessage('method_policy.enable')),'toggle');
+            $add(achbotMessage('method_policy.rename'),'name');
+        }
+        if (isset($node['conditions'])) {
+            $title.="\n".achbotMessage('method_policy.group_intro');
+            $pages=max(1,(int)ceil(count($node['conditions'])/10));$page=min($e['page'],$pages-1);
+            foreach (array_slice($node['conditions'],$page*10,10,true) as $i=>$child)
+                $add(($i+1).'. '.achbotMethodPolicyEditorLabel($child,$editors),'child_'.$i);
+            $nav($page,$pages);
+            $add(achbotMessage('payment.promotions.guide_add_condition'),'add_leaf');
+            $add(achbotMessage('payment.promotions.guide_add_group'),'subgroup');
+        }
+        $add(achbotMessage('payment.promotions.edit'),'replace_leaf');
+        $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.guide_all_conditions'),'gr|p|'.$e['token'].'_all'),
+            achbotPromotionButton(achbotMessage('payment.promotions.guide_any_condition'),'gr|p|'.$e['token'].'_any')];
+        $add(achbotMessage('method_policy.remove'),'remove');
+    } elseif ($screen==='types') {
+        $title.="\n\n".achbotMessage('method_policy.choose_type');
+        foreach ($editors as $kind=>$meta)
+            if ($e['section']!=='first_admission_constraints' || $meta['type']!=='requirement') $add($meta['label'],'type_'.$kind);
+    } elseif ($screen==='form') {
+        $form=$e['form'];$fields=$editors[$form['kind']]['fields'];$field=$fields[array_keys($fields)[$form['index']]];
+        $title.="\n\n".$field['label'];
+        if (isset($field['choices'])) foreach ($field['choices'] as $key=>$name) $add($name,'choice_'.$key);
+        else $title.="\n".achbotMessage('method_policy.input');
+    } elseif ($screen==='name') $title.="\n\n".achbotMessage('method_policy.name_input');
+    elseif ($screen==='audience') {
+        $a=$e['audience'];$a['token']=$e['token'];
+        [$body,$markup]=achbotPromoGuideView($db,$a);
+        $rows=json_decode($markup,true,512,JSON_THROW_ON_ERROR)['inline_keyboard'];
+        $prefix='gr|p|'.$e['token'].'_';
+        foreach ($rows as &$row) foreach ($row as &$button)
+            if (str_starts_with($button['callback_data']??'',$prefix))
+                $button['callback_data']=$prefix.'aud_'.substr($button['callback_data'],strlen($prefix));
+        unset($row,$button);
+        // The root audience guide has one Done to apply into the payment
+        // draft; the additional Back discards only this leaf-edit operation.
+        $rows[]=achbotMethodPolicyEditorRow($e,achbotMessage('method_policy.discard_leaf'),'back');
+        return [$body,achbotGatewayAdminMarkup($rows)];
+    } elseif ($screen==='preview') {
+        $pages=achbotMethodPolicyEditorPreview($db,$draft,$editors);
+        $page=min($e['page'],count($pages)-1);
+        $title.="\n\n".achbotMessage('phone_admin.page',['page'=>$page+1,'pages'=>count($pages)])."\n".$pages[$page];
+        $nav($page,count($pages));
+        $add(achbotMessage('method_policy.save'),'save');
+    } elseif ($screen==='test_input') $title.="\n\n".achbotMessage('method_policy.test_input');
+    elseif ($screen==='test_route') foreach (achbotMethodPolicyRouteLabels() as $key=>$name) $add($name,'route_'.$key);
+    elseif ($screen==='test_result') $title.="\n\n".implode("\n",achbotMethodPolicyEditorTest($db,$state,$e,$now))."\n\n".achbotMessage('method_policy.test_scope');
+    else throw new DomainException('payment_policy_editor_stale');
+    if ($screen!=='home') $add(achbotMessage('legacy_buttons.back_button'),'back');
+    return [$escape($title),achbotGatewayAdminMarkup($rows)];
+}
+
+/** Three-way merge by independent policy sections. A merged meaning must
+ * be previewed again, not silently committed under the old preview. */
+function achbotMethodPolicyEditorRebase(array &$e,array $current): bool {
+    $hashes=achbotMethodPolicyEditorHashes($current);
+    if ($hashes===$e['baseline']) return false;
+    $draftHashes=achbotMethodPolicyEditorHashes($e['draft']);$merged=$e['draft'];
+    foreach ($hashes as $section=>$hash) {
+        if ($hash===$e['baseline'][$section]) continue;
+        if ($draftHashes[$section]!==$e['baseline'][$section] && $draftHashes[$section]!==$hash)
+            throw new DomainException('payment_policy_editor_overlap');
+        $merged[$section]=$current[$section];
+    }
+    $e['baseline']=$hashes;$e['draft']=$merged;$e['ready']=false;$e['screen']='home';$e['page']=0;
+    return true;
+}

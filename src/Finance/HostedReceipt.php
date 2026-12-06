@@ -140,47 +140,14 @@ function achbotHostedReceiptBindLocked(mysqli $db,int $payId,int $userId,array $
     return ['status'=>achbotPayUxHostedLinkOpen($pay,$a)?'issued':'closed','url'=>$url,
         'invoice_expires_at'=>achbotPayUxInvoiceDeadline($a)];
 }
-function achbotHostedReceiptIssue(mysqli $db,int $payId,int $userId,string $method,?int $operationId,
-    ?array $quote,?array $paymentKeys,string $botUrl,string $description,?array $draftStates=null,?string $ipnSecret=null,?string $expectedHash=null): array {
-    achbotPaymentEvidenceRequireAutocommit($db);
+/** Dispatch only a committed reservation. The credential belongs to that
+ * reservation, not to the current global configuration or a caller quote. */
+function achbotHostedReceiptDispatchReserved(mysqli $db,int $payId,int $userId,array $r,string $botUrl,string $description): array {
+    if ($r['status']!=='reserved') return $r;
+    $method=(string)$r['attempt']['provider'];
     $def=achbotHostedReceiptDefinition($method);
     if ($def===null) throw new DomainException('hosted_method_unavailable');
-    achbotHostedCallbackBase($botUrl);
-    $credential=(string)($paymentKeys[$def['credential_setting']]??'');
-    $quote??=[];
-    // First admission and selector publication/deletion share the same
-    // original-payment session lease. Never wait for it with SQL locks held.
-    $lease=achbotOriginalDispatchLeaseBegin($db,$payId);
-    if (!in_array($lease,['owned','borrowed'],true)) return ['status'=>'admission_busy'];
-    try {
-        if ($draftStates!==null) require_once __DIR__.'/../Plans/Addons.php';
-        if (!($draftStates!==null?achbotAddonBeginRangeTransaction($db):$db->begin_transaction()))
-            throw new RuntimeException('hosted_issue_begin');
-        try {
-            if ($draftStates!==null) {
-                require_once __DIR__.'/CheckoutAdmission.php';
-                achbotCheckoutRequireSchema($db);
-                $pay=achbotCheckoutPayLocked($db,$payId,$userId);
-                if ($expectedHash!==null && !hash_equals($expectedHash,(string)$pay['hash_id']))
-                    throw new DomainException('discount_quote_changed');
-                if (achbotPayUxHasNewer($db,$pay,true)) throw new DomainException('checkout_draft_unavailable');
-                $a=achbotProviderRow($db,'SELECT * FROM payment_attempts WHERE pay_row_id=? FOR UPDATE','i',[$payId]);
-                if ($a!==null && !achbotCheckoutMethodAllowedLocked($db,$method,$userId,
-                    achbotPayUxCurrentStatesLocked($db)??[],$pay['type'],(int)$pay['price'],true))
-                    throw new DomainException('checkout_method_unavailable');
-                $operationId=achbotCheckoutAdmitDraftLocked($db,$pay,$a,$method,$draftStates);
-                if ($a===null) {
-                    $keys=achbotPayUxCurrentDocumentLocked($db,'PAYMENT_KEYS')??[];
-                    $inputs=achbotHostedCheckoutInputs($def,(int)$pay['price'],$keys,
-                        ['nowpaymentsIpnSecret'=>$ipnSecret]+$GLOBALS);
-                    $credential=$inputs['credential'];$quote=$inputs['quote'];
-                }
-            }
-            $r=achbotHostedReceiptReserveLocked($db,$payId,$userId,$method,$operationId,$quote,$credential,$ipnSecret);
-            if (!$db->commit()) throw new RuntimeException('hosted_reservation_commit');
-        } catch (Throwable $e) {$db->rollback();throw $e;}
-    } finally {achbotOriginalDispatchLeaseEnd($db,$payId,$lease);}
-    if ($r['status']!=='reserved') return $r;
+    $credential=achbotHostedMerchantSnapshot($r['pay'],$r['attempt'])['credential'];
     // The initial reservation is durable before transport; no SQL lock spans
     // an API request. Non-idempotent creation is not retried blindly.
     try {
@@ -194,12 +161,47 @@ function achbotHostedReceiptIssue(mysqli $db,int $payId,int $userId,string $meth
     if (!$db->begin_transaction()) throw new RuntimeException('hosted_bind_begin');
     try {
         $result=achbotHostedReceiptBindLocked($db,$payId,$userId,$r,$remote);
-        if ($draftStates!==null && $result['status']==='issued' &&
+        if ($result['status']==='issued' && achbotPayUxCurrentDraft($r['pay']) &&
             achbotPayUxHasNewer($db,$r['pay'],true)) $result['status']='closed';
         if (!$db->commit()) throw new RuntimeException('hosted_bind_commit');
-        if ($draftStates!==null) $result['newly_issued']=true;
         return $result;
     } catch (Throwable $e) {$db->rollback();throw $e;}
+}
+
+/** Sole hosted customer issuer. No caller-supplied operation, quote, keys,
+ * or stale policy can skip first admission. */
+function achbotHostedReceiptIssue(mysqli $db,int $payId,int $userId,string $method,
+    string $botUrl,string $description,?string $ipnSecret,string $expectedHash): array {
+    achbotPaymentEvidenceRequireAutocommit($db);
+    require_once __DIR__.'/CheckoutAdmission.php';
+    require_once __DIR__.'/../Plans/Addons.php';
+    $def=achbotHostedReceiptDefinition($method);
+    if ($def===null) throw new DomainException('hosted_method_unavailable');
+    achbotHostedCallbackBase($botUrl);
+    achbotCheckoutRequireSchema($db);
+    $lease=achbotOriginalDispatchLeaseBegin($db,$payId);
+    if (!in_array($lease,['owned','borrowed'],true)) return ['status'=>'admission_busy'];
+    try {
+        if (!achbotAddonBeginRangeTransaction($db)) throw new RuntimeException('hosted_issue_begin');
+        try {
+            $pay=achbotCheckoutPayLocked($db,$payId,$userId);
+            if (!hash_equals($expectedHash,(string)$pay['hash_id'])) throw new DomainException('discount_quote_changed');
+            if (achbotPayUxHasNewer($db,$pay,true)) throw new DomainException('checkout_draft_unavailable');
+            $a=achbotProviderRow($db,'SELECT * FROM payment_attempts WHERE pay_row_id=? FOR UPDATE','i',[$payId]);
+            $operationId=$a===null?achbotCheckoutAdmitDraftLocked($db,$pay,$method):
+                achbotCheckoutContinueAttemptLocked($db,$pay,$a,$method);
+            $credential='';$quote=[];
+            if ($a===null) {
+                $keys=achbotPayUxCurrentDocumentLocked($db,'PAYMENT_KEYS')??[];
+                $inputs=achbotHostedCheckoutInputs($def,(int)$pay['price'],$keys,
+                    ['nowpaymentsIpnSecret'=>$ipnSecret]+$GLOBALS);
+                $credential=$inputs['credential'];$quote=$inputs['quote'];
+            }
+            $r=achbotHostedReceiptReserveLocked($db,$payId,$userId,$method,$operationId,$quote,$credential,$ipnSecret);
+            if (!$db->commit()) throw new RuntimeException('hosted_reservation_commit');
+        } catch (Throwable $e) {$db->rollback();throw $e;}
+    } finally {achbotOriginalDispatchLeaseEnd($db,$payId,$lease);}
+    return achbotHostedReceiptDispatchReserved($db,$payId,$userId,$r,$botUrl,$description);
 }
 /** Real authenticated verifier; no service preflight or browser status.
  * The caller locates the original invoice and passes only its exact reference

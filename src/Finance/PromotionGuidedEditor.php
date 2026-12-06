@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/../Presentation/Text.php';
+require_once __DIR__.'/../Presentation/ConditionTree.php';
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/PromotionEditor.php';
 
@@ -105,18 +106,10 @@ function achbotPromoGuideRoot(array $d,string $field): array {
     return $field==='definition'?$d['definition']:($d['config']['audience']??['kind'=>'everyone']);
 }
 function achbotPromoGuideNode(array $node,array $path): array {
-    foreach ($path as $i) {
-        if (!is_int($i) || !isset($node['conditions'][$i]) || !in_array($node['kind'],['all','any'],true))
-            throw new DomainException('promotion_editor_stale');
-        $node=$node['conditions'][$i];
-    }
-    return $node;
+    return achbotConditionTreeNode($node,$path);
 }
 function achbotPromoGuideReplace(array &$node,array $path,array $new): void {
-    if (!$path) {$node=$new;return;}
-    $i=array_shift($path);
-    if (!isset($node['conditions'][$i])) throw new DomainException('promotion_editor_stale');
-    achbotPromoGuideReplace($node['conditions'][$i],$path,$new);
+    achbotConditionTreeReplace($node,$path,$new);
 }
 function achbotPromoGuideStoreRoot(array &$d,string $field,array $root): void {
     if ($field==='definition') $d['definition']=$root;
@@ -246,6 +239,8 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
             foreach ($found as $item) $rows[]=achbotPromoGuideRow($e,achbotPromotionEditorLabel(($ids!==null && in_array((int)$item['id'],$ids,true)?'✅ ':'⬜ ').$item['label'],64),'toggle_'.$item['id']);
             if ($more) $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.next'),'page_'.end($found)['id']);
             $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.guide_search'),'search');
+            if ($leaf && ($e['numeric_user_ids']??false) && ($n['list_purpose']??null)==='users')
+                $rows[]=achbotPromoGuideRow($e,achbotMessage('method_policy.edit_ids'),'numeric_ids');
             $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.guide_selected'),'selected');
             $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.first'),'page_0');
         }
@@ -312,13 +307,16 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
             (in_array($n['choice'],['text','advanced'],true)?'payment.promotions.guide_text_input':'payment.promotions.guide_numeric_input'));
         if ($n['choice']==='advanced' || ($n['choice']==='text' && $n['field']==='code')) $title=achbotPromotionEditorPrompt($n['field'],$d['mode']);
         if ($n['choice']==='search') $title=achbotMessage('payment.promotions.search_prompt');
+        elseif ($n['choice']==='numeric_ids') $title=achbotMessage('method_policy.ids_prompt',['count'=>count($n['leaf_ids']??[])])."\n\n".
+            achbotMessage('phone_admin.ids_format')."\n".achbotMessage('phone_admin.ids_example_add').' 123456 789012'."\n".
+            achbotMessage('phone_admin.ids_example_remove').' -123456';
         elseif (in_array($d['mode'],['gift','topup'],true) && ($n['field']??null)==='money' &&
             in_array($n['choice'],['fixed','percent'],true))
             $title=achbotMessage($n['choice']==='fixed'?'payment.promotions.wallet_fixed':'payment.promotions.wallet_percent')."\n".$title;
         elseif (in_array($d['mode'],['gift','topup'],true) && in_array($n['field']??null,['min','cap','remaining','limit','priority'],true))
             $title=$fields[$n['field']]."\n".$title;
         $back=match($n['choice']) {
-            'search'=>'searchback',
+            'search','numeric_ids'=>'searchback',
             'advanced'=>'tree',
             'leafvalue','leafdays'=>'previous',
             default=>in_array($n['field'],['title','code','priority'],true)?'return':'previous'
@@ -365,7 +363,7 @@ function achbotPromoGuideDigits(string $value): string {
 function achbotPromoGuideAction(mysqli $db,array &$e,string $action,int $now): bool {
     $d=&$e['draft'];$n=$e['guide']??['screen'=>'home'];$screen=$n['screen'];$write=false;
     $sections=achbotPromoGuideSections($d);
-    if ($action==='searchback' && $screen==='input' && $n['choice']==='search') $n['screen']=$n['return_screen'];
+    if ($action==='searchback' && $screen==='input' && in_array($n['choice'],['search','numeric_ids'],true)) {$n['screen']=$n['return_screen'];unset($n['choice'],$n['return_screen']);}
     elseif ($action==='home') $n=['screen'=>'home'];
     elseif ($action==='return' && isset($n['section'])) $n=['screen'=>'section','section'=>$n['section']];
     elseif ($action==='tree' && isset($n['path'])) $n=['screen'=>'tree','section'=>$n['section'],'field'=>$n['field'],'path'=>$n['path']];
@@ -414,7 +412,7 @@ function achbotPromoGuideAction(mysqli $db,array &$e,string $action,int $now): b
             $ids=$ids??[];
             $ids=in_array($value,$ids,true)?array_values(array_filter($ids,fn($id)=>$id!==$value)):array_merge($ids,[$value]);
             if ($leaf && ($n['single']??false)) $ids=[$value];
-            if (!$routes) sort($ids,SORT_NUMERIC);
+            if (!$routes && !($leaf && ($e['numeric_user_ids']??false) && ($n['list_purpose']??null)==='users')) sort($ids,SORT_NUMERIC);
             if ($leaf) $n['leaf_ids']=$ids;
             else {
                 if ($routes) $d['config']['routes']=$ids;else achbotPromoGuideScopeSet($d,$f,$ids);
@@ -430,6 +428,9 @@ function achbotPromoGuideAction(mysqli $db,array &$e,string $action,int $now): b
         } elseif (!$routes && preg_match('/^page_([0-9]+)$/D',$action,$m)) $n['after']=achbotPromotionInputInt($m[1]);
         elseif (!$routes && $action==='selected') {$n['selected']=!($n['selected']??false);$n['after']=0;$n['query']='';}
         elseif (!$routes && $action==='search') {$n['return_screen']=$screen;$n['screen']='input';$n['choice']='search';}
+        elseif ($leaf && ($e['numeric_user_ids']??false) && ($n['list_purpose']??null)==='users' && $action==='numeric_ids') {
+            $n['return_screen']=$screen;$n['screen']='input';$n['choice']='numeric_ids';
+        }
         elseif ($leaf && $action==='leafdone') {
             $ids=$n['leaf_ids']??[];$purpose=$n['list_purpose']??'users';
             if ($purpose==='users') {$new=['kind'=>'users','ids'=>achbotAudienceIds($ids)];achbotPromoGuideSetLeaf($d,$n,$new,$now);}
@@ -491,6 +492,10 @@ function achbotPromoGuideAction(mysqli $db,array &$e,string $action,int $now): b
         $metric=$m[1];$n['metric']=$metric;
         if ($metric==='users'||$metric==='referred') {
             $n['screen']='leafscope';$n['list_field']='users';$n['list_purpose']=$metric==='users'?'users':'referrer';$n['single']=$metric==='referred';$n['leaf_ids']=[];$n['after']=0;
+            if ($metric==='users' && ($e['numeric_user_ids']??false) && $n['operation']==='replace') {
+                $node=achbotPromoGuideNode(achbotPromoGuideRoot($d,$n['field']),$n['path']);
+                if ($node['kind']==='users') $n['leaf_ids']=$node['ids'];
+            }
         } elseif ($metric==='subscription') $n['screen']='statuses';
         elseif ($metric==='abandoned') {$n['pending_leaf']=['kind'=>'abandoned_buy'];$n['screen']='leafwindow';}
         elseif (($leaf=achbotPromoGuideMetricLeaf($metric))!==null) {achbotPromoGuideSetLeaf($d,$n,$leaf,$now);$write=true;}
@@ -514,6 +519,19 @@ function achbotPromoGuideInput(array &$e,string $text,int $now): bool {
     if ($choice==='search') {
         if ($v==='' || !mb_check_encoding($v,'UTF-8')) throw new InvalidArgumentException('promotion_search');
         $n['query']=$v;$n['after']=0;$n['screen']=$n['return_screen'];$n['selected']=false;
+    } elseif ($choice==='numeric_ids' && ($e['numeric_user_ids']??false) && ($n['list_purpose']??null)==='users') {
+        $ids=$n['leaf_ids']??[];
+        $tokens=preg_split('/[\\s,\x{060C}]+/u',trim($v));
+        if (!$tokens || $tokens===['']) throw new InvalidArgumentException('promotion_user_ids');
+        foreach ($tokens as $token) {
+            if (!preg_match('/\A([+-]?)([1-9][0-9]*)\z/D',$token,$m))
+                throw new InvalidArgumentException('promotion_user_ids');
+            $id=achbotPromotionInputInt($m[2],1);
+            if ($m[1]==='-') $ids=array_values(array_filter($ids,static fn($v)=>$v!==$id));
+            elseif (!in_array($id,$ids,true)) $ids[]=$id;
+        }
+        $n['leaf_ids']=$ids;$n['screen']='leafscope';$n['after']=0;
+        unset($n['choice'],$n['return_screen']);
     } elseif ($choice==='leafvalue') {
         $value=achbotPromotionInputInt($v,$n['metric']==='wallet'?-2147483648:0);
         $leaf=achbotPromoGuideTypedLeaf($n['metric'],$n['operator'],$value);

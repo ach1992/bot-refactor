@@ -22,6 +22,7 @@ PHP=evidence.DRIVER[:evidence.DRIVER.index("switch($spec['op'])")].replace(
     'mysqli_report(($argv[5]??"strict")==="strict"?MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT:MYSQLI_REPORT_OFF);'
 )+r"""
 require_once dirname($argv[1]).'/ManualReceipt.php';
+require_once dirname($argv[1],3).'/tools/admitted_receipt_fixture.php';
 require_once dirname($argv[1]).'/ApiPayments.php';
 require_once dirname($argv[1]).'/GatewayReview.php';
 require_once dirname($argv[1]).'/ReceiptNotices.php';
@@ -234,7 +235,7 @@ try {
             $status=achbotFollowupDispatchOne($db,(int)$spec['report']);
             return ['status'=>$status,'sends'=>$GLOBALS['review_sends']];
         })(),
-        'issue'=>achbotManualReceiptIssue($db,$id,(int)($spec['owner']??1001),$method,$spec['service']??null,$spec['network']??null),
+        'issue'=>fixtureManualReceiptIssue($db,$id,(int)($spec['owner']??1001),$method,$spec['service']??null,$spec['network']??null),
         'start'=>achbotPayUxStartManualReceipt($db,$id,$method,(int)($spec['owner']??1001),$spec['expected_mode']??null),
         'admit'=>achbotManualAdmitReceipt($db,$pay,$method,(int)($spec['owner']??1001),$spec['file'],
             'fixture original receipt',inlineKeyboard([[['text'=>'approve','callback_data'=>achbotManualApprovalCallbackData($pay)]]]),

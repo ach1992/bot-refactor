@@ -303,6 +303,7 @@ def exercise_attention(base, sql, php_cmd, runtime, env, work, timeout):
     sql("UPDATE setting SET value='{\"bankAccount\":\"fixture-bank\",\"holderName\":\"Fixture Holder\"}' WHERE type='PAYMENT_KEYS'")
     script = r"""require 'config.php';
 require_once 'src/Finance/ManualReceipt.php';
+require_once $argv[2];
 require_once 'src/Finance/ReceiptNotices.php';
 $r=\AchBot\Telegram\Transport\sendFileOnce($botToken,__DIR__,'sendPhoto',
     ['chat_id'=>9910,'photo'=>new CURLFile($argv[1],'image/png','receipt.png')]);
@@ -313,7 +314,7 @@ foreach (['approve','reject'] as $decision) {
     $q=achbotProviderStatement($connection,"INSERT INTO pays(hash_id,user_id,type,price,request_date,state)
       VALUES (?,1001,'INCREASE_WALLET',1000,UNIX_TIMESTAMP()-1,'pending')",'s',[$hash]);
     $pid=(int)$q->insert_id;$q->close();
-    $issue=achbotManualReceiptIssue($connection,$pid,1001,'bank_transfer',null);
+    $issue=fixtureManualReceiptIssue($connection,$pid,1001,'bank_transfer',null);
     if ($issue['status']!=='issued') throw new RuntimeException('fixture_invoice');
     $pay=achbotProviderRow($connection,'SELECT * FROM pays WHERE id=?','i',[$pid]);
     if (!achbotManualAdmitReceipt($connection,$pay,'bank_transfer',1001,$file,
@@ -321,7 +322,7 @@ foreach (['approve','reject'] as $decision) {
         throw new RuntimeException('fixture_admission');
 }
 """
-    proc = subprocess.run(php_cmd + ["-r", script, str(photo)], env=env,
+    proc = subprocess.run(php_cmd + ["-r", script, str(photo), str(ROOT / "tools/admitted_receipt_fixture.php")], env=env,
                           cwd=runtime, capture_output=True, timeout=20)
     require(proc.returncode == 0, "attention_fixture_admission:" + proc.stderr.decode(errors="replace")[-1800:])
     def wait_for(predicate, label):
@@ -385,6 +386,154 @@ foreach (['approve','reject'] as $decision) {
                 "attention_navigation_not_retired")
         checks.append("actual_webhook_multi_admin_attention_"+decision)
     return checks
+
+
+def exercise_payment_policy(base, sql, timeout):
+    """Actual webhook/menu/editor interactions with two isolated staff.
+    The simulated API, private database and synthetic settings are the
+    only effect owners. No payment is initiated."""
+    actors=(OWNER,9002)
+    def state(actor):
+        return views(json_call(base,f"/sim/chat/{actor}"))
+    def keys(view):
+        return {b[2] for row in view.keys for b in row}
+    def matches(view,action):
+        return any(key==action or (isinstance(key,str) and key.startswith("gr|p|") and key.endswith("_"+action))
+                   for key in keys(view))
+    def wait_for(predicate,label):
+        deadline=time.monotonic()+timeout
+        while time.monotonic()<deadline:
+            value=predicate()
+            if value and api(base,"getWebhookInfo")["pending_update_count"]==0:
+                return value
+            time.sleep(.1)
+        raise AssertionError(label)
+    def fresh(actor):
+        before=state(actor)
+        sent=json_call(base,"/sim/message",{"user_id":actor,"chat_id":actor,"text":"/start"})
+        floor=max([sent["message_id"],*before])
+        return wait_for(lambda:next((v for mid,v in state(actor).items() if mid>floor and matches(v,"managePanel")),None),
+                        "policy_admin_home_missing")
+    def click(actor,view,action,expected):
+        data=[key for key in keys(view) if key==action or (isinstance(key,str) and key.startswith("gr|p|") and key.endswith("_"+action))]
+        require(len(data)==1,"policy_button_missing:"+action)
+        old=state(actor)
+        response=json_call(base,"/sim/callback",{"user_id":actor,"chat_id":actor,
+                          "message_id":view.message_id,"data":data[0]})
+        def done():
+            transcript=json_call(base,f"/sim/chat/{actor}")
+            answers=[a for a in transcript.get("callbacks",[]) if a.get("id")==response.get("callback_query_id")]
+            if len(answers)!=1:return None
+            for mid,v in sorted(views(transcript).items(),reverse=True):
+                if old.get(mid)!=v and matches(v,expected):return v
+        return wait_for(done,"policy_callback_missing:"+action+":"+expected)
+    def text(actor,view,value,expected):
+        old=state(actor)
+        json_call(base,"/sim/message",{"user_id":actor,"chat_id":actor,"text":value})
+        return wait_for(lambda:next((v for mid,v in sorted(state(actor).items(),reverse=True)
+                                     if old.get(mid)!=v and matches(v,expected)),None),"policy_input_missing:"+expected)
+    def stored():
+        return json.loads(sql("SELECT value FROM setting WHERE type='BOT_STATES'"))
+    def temp(actor):
+        return json.loads(sql(f"SELECT temp FROM users WHERE userid={actor}"))
+    def money():
+        return sql("SELECT userid,wallet FROM users ORDER BY userid; SELECT COUNT(*) FROM wallet_entries; "
+                   "SELECT COUNT(*) FROM payment_attempts; SELECT COUNT(*) FROM service_operations; "
+                   "SELECT COUNT(*) FROM pays; SELECT COUNT(*) FROM orders_list")
+    baseline=money(); original=stored()
+    # Two genuine admin navigation sessions, not fabricated callback bodies.
+    sessions={}
+    for actor,method in zip(actors,("bank_transfer","wallet")):
+        v=fresh(actor)
+        v=click(actor,v,"managePanel","userAccess")
+        v=click(actor,v,"userAccess","gr|l")
+        v=click(actor,v,"gr|l","gr|p|open_"+method)
+        v=click(actor,v,"gr|p|open_"+method,"preview")
+        sessions[actor]=v
+        require(temp(actor)["method"]==method,"policy_wrong_actor_method")
+    owner=sessions[OWNER];delegate=sessions[9002]
+    owner=click(OWNER,owner,"alternative","back")
+    owner=text(OWNER,owner,"750,000","toggle")
+    require(temp(OWNER)["draft"]["access"][-1]["expression"]["args"]["amount"]==750000,"policy_amount_not_typed")
+    owner=click(OWNER,owner,"back","add")
+    owner=click(OWNER,owner,"back","preview")
+    require("750000" in owner.text and "— یا —" in owner.text,"policy_overview_not_composed")
+    owner=click(OWNER,owner,"preview","save")
+    require(stored()==original,"policy_saved_before_explicit_confirmation")
+    # Independent methods survive two concurrently open admin drafts.
+    delegate=click(9002,delegate,"nobody","preview")
+    delegate=click(9002,delegate,"preview","save")
+    owner=click(OWNER,owner,"save","gr|p|open_bank_transfer")
+    delegate=click(9002,delegate,"save","gr|p|open_wallet")
+    current=stored()
+    methods=current["gatewayPaymentPolicies"]["methods"]
+    require(methods["bank_transfer"]["access"][-1]["expression"]["args"]["amount"]==750000,"policy_owner_save_missing")
+    require(methods["wallet"]["access"][0]["expression"]["kind"]=="nobody","policy_disjoint_method_lost")
+    require(money()==baseline,"policy_changed_financial_state")
+    # Discard a real nested verification path after selecting a country.
+    owner=click(OWNER,owner,"gr|p|open_bank_transfer","phone_path")
+    owner=click(OWNER,owner,"phone_path","choice_iran_mobile")
+    owner=click(OWNER,owner,"choice_iran_mobile","toggle")
+    require(temp(OWNER)["draft"]["access"][-1]["enabled"] is False,"policy_proof_activated_implicitly")
+    owner=click(OWNER,owner,"back","add")
+    owner=click(OWNER,owner,"back","discard")
+    owner=click(OWNER,owner,"discard","gr|p|open_bank_transfer")
+    require(stored()==current and money()==baseline,"policy_discard_changed_state")
+    # Exercise actual Bot API disconnects at the policy editor boundary.
+    # Unlike the recording fixture, the next callback's markup comes from
+    # the simulator's retained bot message, not from a test-built update.
+    def fault_click(view,action,applied):
+        data=next(key for key in keys(view) if isinstance(key,str) and key.startswith("gr|p|") and key.endswith("_"+action))
+        since=max((c["seq"] for c in json_call(base,"/sim/outbox").get("calls",[])),default=0)
+        require(json_call(base,"/sim/fault",{"method":"editMessageText","disconnect":True,
+                    "after_apply":applied,"times":1}).get("ok") is True,"policy_fault_not_scheduled")
+        click_response=json_call(base,"/sim/callback",{"user_id":OWNER,"chat_id":OWNER,
+                          "message_id":view.message_id,"data":data})
+        def observed():
+            calls=json_call(base,f"/sim/outbox?since={since}").get("calls",[])
+            faults=[c for c in calls if c["method"]=="editMessageText" and c.get("fault")]
+            answers=[c for c in calls if c["method"]=="answerCallbackQuery" and
+                        c.get("params",{}).get("callback_query_id")==click_response["callback_query_id"]]
+            return (calls,faults,answers) if faults and answers else None
+        calls,faults,answers=wait_for(observed,"policy_fault_not_observed")
+        require(len(faults)==1 and len(answers)==1 and faults[0]["status"]==0 and
+                faults[0].get("applied") is applied and faults[0].get("response_sent") is False,
+                "policy_fault_semantics")
+        require(len([c for c in calls if c["method"]=="editMessageText"])==1 and
+                not any(c["method"]=="sendMessage" for c in calls),"policy_unexpected_replay")
+        after=state(OWNER)[view.message_id]
+        require((after!=view) is applied,"policy_fault_screen")
+        require(temp(OWNER)["prompt_token"]!=temp(OWNER)["token"],"policy_fault_bound_without_ack")
+        return after
+    owner=click(OWNER,owner,"gr|p|open_bank_transfer","cap")
+    draft=temp(OWNER)["draft"]
+    owner=fault_click(owner,"cap",False)
+    owner=text(OWNER,owner,"750000","back")
+    recovered=temp(OWNER)
+    require(recovered["screen"]=="form" and recovered["draft"]==draft and
+            recovered["prompt_token"]==recovered["token"],"policy_unseen_input_consumed")
+    owner=text(OWNER,owner,"750000","back")
+    require(temp(OWNER)["draft"]["first_admission_constraints"][-1]["args"]["amount"]==750000,
+            "policy_recovered_input_not_applied")
+    owner=click(OWNER,owner,"back","add")
+    owner=click(OWNER,owner,"back","discard")
+    owner=click(OWNER,owner,"discard","gr|p|open_bank_transfer")
+    require(stored()==current and money()==baseline,"policy_fault_discard_changed_state")
+    owner=click(OWNER,owner,"gr|p|open_bank_transfer","nobody")
+    owner=click(OWNER,owner,"nobody","preview")
+    owner=fault_click(owner,"preview",True)
+    require(matches(owner,"save") and stored()==current,"policy_fault_preview_not_visible")
+    owner=click(OWNER,owner,"save","gr|p|open_bank_transfer")
+    require(stored()["gatewayPaymentPolicies"]["methods"]["bank_transfer"]["access"][0]["expression"]["kind"]=="nobody"
+            and money()==baseline,"policy_positive_readback_save_failed")
+    # Restore this fixture's initial settings before unrelated journeys.
+    raw=json.dumps(original,ensure_ascii=False,separators=(",",":")).encode().hex()
+    sql("UPDATE setting SET value=CONVERT(UNHEX('"+raw+"') USING utf8mb4) WHERE type='BOT_STATES'")
+    return ["actual_webhook_policy_two_admin_disjoint_save",
+            "actual_webhook_policy_composed_amount_and_verification_discard",
+            "actual_webhook_policy_no_financial_effect",
+            "actual_webhook_policy_unseen_form_recovery",
+            "actual_webhook_policy_applied_preview_readback_save"]
 
 
 def exercise(args):
@@ -458,6 +607,7 @@ def exercise(args):
                     require(money_and_rules() == baseline, "journey_changed_financial_or_rule_state")
                     checks.append("real_draft_save_resume_and_unchanged_financial_state")
                     checks.extend(exercise_transport_faults(base,sql,args.timeout))
+                    checks.extend(exercise_payment_policy(base,sql,args.timeout))
                     # Real PHP multipart + getFile + download through the same
                     # endpoint. Bytes are a test literal, never private data.
                     sample = work / "fixture.txt"

@@ -1,93 +1,69 @@
-# Dynamic gateway and customer-category eligibility
+# Composed payment-method access policies
 
-Current Wallet-first contract for configuring and evaluating payment-method
-access. See [readiness preflight](PAYMENT-READINESS-PREFLIGHT.md) before
-authorizing installed tests.
+The Wallet-first checkout uses a single typed policy document and a common
+locked admission decision. See [readiness preflight](PAYMENT-READINESS-PREFLIGHT.md)
+before authorizing installed tests.
 
 ## Scope and data model
 
-Registered payment methods share `achbotCheckoutMethodAllowedLocked()` in
-`src/Finance/CheckoutAdmission.php` for the original checkout amount and
-`achbotPayUxAudienceAllowedInState()` for current audience and enable flags. The feature uses existing
-`setting.type=BOT_STATES`, `users`, `pays` and `orders_list` rows and
-existing indexed reads; **no new table, migration, provider network call or
-historical backfill** for gateway eligibility itself. The independent phone-assurance feature below has its own reviewed schema transition.
+`BOT_STATES.gatewayPaymentPolicies` is the sole persisted access policy:
+initial roster version 1, with a complete `methods` map for that revision
+of the source-owned checkout registry. Each method has:
 
-- Methods: `nowpayments`, `zarinpal`, `nextpay`, `bank_transfer`,
-  `gift_card`, `manual_usdt`, `manual_trx` and `wallet`.
-- Categories: `all`, `agents`, `non_agents` (everyone without
-  `is_agent=1`), `buyers`, `non_buyers`, `has_active_order`,
-  `no_active_order`. The old `off` mode means **no one** rather than a
-  matching user category, so an explicitly empty method rule array or
-  all-disabled rules deny everyone.
-- A method can have one rule per category; multiple enabled category rules
-  are OR. Each rule always requires matching its named user category. The
-  «اعمال همزمان قوانین» toggle controls the conditions within that
-  category: ON means AND (all active age/history criteria), OFF means OR
-  (at least one active criterion). With no configured age/history criteria,
-  category-only behavior is unchanged. Existing policies without match_all
-  default to ON/AND, preserving prior eligibility; the optional boolean
-  match_all persists per category when toggled. Unknown transaction reads
-  and invalid user identity fail closed in either mode.
-- Optional BOT_STATES.gatewayRuleExemptUsers stores a strict per-method map
-  of positive numeric Telegram user IDs (e.g. {"bank_transfer":[123,456]}).
-  An exemption bypasses only the selected method's audience/category/history
-  rules. The method's real ON/OFF flag, unique current user identity and
-  all financial/provider controls remain mandatory. An invalid exemption
-  document denies issuance rather than silently opening access. A missing
-  optional exemption key means an empty list; an explicitly present JSON
-  null is invalid and is rejected in previews, final payment authorization,
-  administrator pages and authenticated policy writes without advancing
-  their source watermark.
-- Optional `BOT_STATES.gatewayMaxAmountToman` holds independent method
-  amounts, e.g. `{"bank_transfer":500000}`. Positive integral Toman values
-  (including decimal strings directly edited in JSON) are inclusive.
-  Optional `BOT_STATES.gatewayAmountMode` holds per-method `cap` or
-  `fallback`, e.g. `{"bank_transfer":"fallback"}`. Omission defaults to
-  the established `cap` behavior, so existing configured ceilings remain
-  effective. Invalid explicit amounts/modes deny the affected method;
-  a malformed map denies new monetary checkout rather than silently
-  bypassing configured policy.
-  - Cap: eligible audience (including exempt users) AND amount at or
-    below the limit. Missing/null/zero amount means no monetary cap.
-  - Fallback: eligible audience (including exempt users) OR a positive
-    final invoice amount at or below the explicitly positive threshold.
-    Missing/null/zero disables only this alternative. Eligible customers
-    have no monetary ceiling in this mode. Empty/paused category rules
-    or audience `off` can still admit the explicit amount alternative;
-    the real method enable flag remains mandatory. Neither alternative
-    rescues malformed active policy, missing/ambiguous identity, or
-    other financial/provider/checkout checks. Independently satisfied
-    amount eligibility does not need a category/history query.
-  Both modes use the final discounted original invoice amount (bulk
-  total, recharge amount, renewal or extension), not the randomized
-  bank transfer amount, converted currency or individual item price.
-  Zero-price service paths remain nonmonetary. Display and first admission
-  use the same locked current setting; a prior admitted/issued invoice
-  retains original settlement eligibility. Hosted original-link reopens
-  keep their existing current audience/flag recheck, including the new
-  alternative when applicable; cap mode does not reapply a newly reduced
-  ceiling to a previously issued link. Scheduled automatic renewal is a
-  separate no-invoice wallet service command under its existing policy,
-  not method selection.
-- `BOT_STATES.gatewayRules` is optional and versioned:
-  `{"version":1,"methods":{"wallet":[{"category":"non_agents","enabled":true,"registration_age_days":90,"metrics":{"buy":{"count":5,"days":90,"direction":"older"},"renew":{"count":0,"days":0,"direction":"older"},"volume":{"count":0,"days":0,"direction":"older"},"time":{"count":0,"days":0,"direction":"older"},"topup":{"count":0,"days":0,"direction":"older"}}}]}}`.
-  **The example numbers are not defaults or UI limits.** All count and day
-  values are freely entered nonnegative integers, with overflow validation.
-- If `gatewayRules` or a method key is **absent**, the existing
-  `gatewayAudience` for that method remains authoritative, including explicit
-  `off`. An absent/empty legacy map or an omitted method in a valid map
-  retains the `all` default. A nonempty list or numeric key in the active
-  legacy map is structurally invalid and denies access before defaults,
-  amount alternatives or exemptions; invalid individual string-keyed values
-  remain method-local. An explicit modern method rule takes precedence over
-  inactive legacy policy. A modern method key with an empty list denies the
-  ordinary audience. A malformed explicit
-  policy, unknown category/method, duplicate category, invalid number, ambiguous
-  user or failed authoritative read fails closed. A newly added rule for a
-  previously `off` method requires an explicit administrator action.
+- `first_admission_constraints`: conditions which must all pass, such as an
+  inclusive maximum final amount. An empty list imposes no constraint.
+- `access`: named, individually enabled paths. At least one enabled path
+  must pass. An empty list or all paused paths denies new admission.
+- `global_requirements`: named, individually enabled expressions which must
+  all pass in addition to an access path. A requirement can contain a typed
+  exemption condition as an ANY alternative to the proof.
 
-A local active-order category requires status=1 and either a future finite expiry or the established zero unlimited-time sentinel. Disabled, negative and expired records do not qualify. Both legacy category settings and dynamic rules use this same local classification in preview and locked final checks; it does not replace fresh native financial/effect verification.
+Every path has a stable ID, name, enabled state and expression. Expressions
+are nested ALL/ANY groups of source-registered typed leaves. Supported
+leaves include everyone/nobody, shared customer conditions, final Toman
+amount, route, history count/window and actionable phone proof. Empty
+groups, unknown types, invalid arguments, duplicate path IDs, unknown
+methods and incomplete method documents are invalid. Paused paths are
+validated too. Conditions cannot hide actionable requirements inside the
+first-admission constraints. Values are structured data, not executable
+code or SQL.
+
+For example, the bank-transfer method's policy can grant ordinary
+customer access OR access for amounts at or below 750000 Toman OR access
+after an own-contact verification. An independently enabled global phone
+requirement still applies to every path. A cap is instead a mandatory
+first-admission constraint. A direct match wins over an unnecessary proof
+challenge; an impossible or indeterminate path cannot trigger a misleading
+challenge. An indeterminate path does not defeat another definite match.
+These example values are not defaults or limits.
+
+The final discounted original invoice amount is used (bulk total, recharge,
+renewal, extension), not the randomized bank transfer amount, converted
+currency or individual item price. A method's own enable flag, route
+capability, network/destination configuration, identity and financial
+controls remain mandatory. NOWPayments has independent top-up and service
+flags; USDT and TRX have independent policies under their shared flag.
+Wallet cannot top itself up. Zero-price service and automatic renewal retain
+their separate non-payment-method contracts.
+
+Only when none of the old or canonical policy keys exists does the runtime
+use the explicit registered default (ordinary access for everyone, no
+additional constraint or requirement). Mixed, unmigrated and malformed
+documents do not grant new monetary access. The converter and historical
+parsers are operator/test tools, not part of the packaged runtime.
+
+`CheckoutPolicy.php` supplies the common policy snapshot, decision and
+admission guard. Actor, original payment, settings and facts are read under
+the existing transaction locks. The method selector shares one snapshot
+and memoizes customer/history facts within that snapshot only. Decisions
+are ALLOW, DENY, NEEDS_ACTION or DEFERRED. Existing provider adapters still
+own actual configuration, quote, issuance, proof and recovery. No external
+requests or money movement occur in the policy evaluator.
+
+A local active-order condition requires status=1 and a future finite expiry
+or the established zero unlimited-time sentinel. Disabled, negative and
+expired records do not qualify. This classification is not a live provider
+entitlement check.
 
 ## Exact meanings of dates and counts
 
@@ -120,7 +96,9 @@ for blocking a previous buyer from incorrectly entering the non-buyer cohort.
 `count>0,days>0` requires successes recorded on the selected
 **older-than or recent** side of the inclusive time cutoff; `count=0,days>0`
 requires at least one corresponding successful event in that window; both zero
-disable only that metric. Registration age zero disables the age criterion.
+disabled that legacy metric. Conversion omits inactive zero/zero metrics; the
+canonical editor removes a condition explicitly rather than assigning a
+magic numeric value. Registration age zero was likewise inactive.
 The numeric editor does not embed example thresholds.
 
 The same completed BUY history in `ServiceHistory.php` defines discount
@@ -131,97 +109,160 @@ meaning; it is not the gateway active-entitlement category.
 
 ## Persian Telegram operator path
 
-From gateway settings select **«مدیریت دسترسی به روش‌های پرداخت»**. Choose
-a method (availability displayed separately), then a customer category, and
-explicitly add/activate the rule. Open its registration-age, purchase, renewal,
-volume, time or top-up editor. Every count and day field accepts a free
-nonnegative integer via a **new signed private Telegram message**, shows the
-pending value without applying it, and requires **Save**. Cancel leaves the
-old rule in force; invalid input preserves the wizard for correction.
-Direction buttons select older/recent, the metric-disable button clears
-count/days to zero, and a category rule can be enabled/paused. Removing a
-rule requires a separate signed, nonce-bound confirmation; stale/replayed
-confirmations and revoked/non-admin/wrong-chat actions fail closed.
+Owner, Manager and Operator can open the payment access editor from the
+administrator menu; Support cannot. This authority is separate from
+general gateway credential/availability administration.
 
-The eligibility menu appears in the main administrator menu below the
-operations-attention entry, for Owner, Manager and Operator (not
-Support), independently of the Manager-only general gateway/settings menu.
-Each method has a monetary amount row and the adjacent «حالت مبلغ» toggle.
-The default «سقف برای همه» shows «سقف مبلغ پرداخت» and «بدون محدودیت» when
-unset. Toggle to «دسترسی جایگزین» to show «دسترسی جایگزین تا» and «غیرفعال»
-when unset. The toggle preserves the stored numeric amount. The page
-explains the current interpretation. Open the amount row, enter a
-nonnegative whole Toman amount (0 clears the amount condition, not the
-mode); numeric input stages it and presents the existing bound Save/Cancel
-confirmation. Save commits the exact normalized value and returns to the
-current method menu; Cancel preserves the old amount. The separate clear
-action removes the amount under the current interpretation. Both fields
-share one method-local revision: a stale amount editor, toggle or clear
-cannot overwrite a changed amount or mode, but direct edits and admins
-working on different methods remain independent. An invalid individual
-mode can be repaired to cap via the toggle; a malformed whole map cannot
-be overwritten by a per-method action. No schema migration is required. Each payment method has a single «معاف کاربر از قوانین» button immediately
-before Back. It opens a signed private input for one or more positive decimal
-IDs separated by whitespace or commas; prefixing IDs with - removes them
-from the same method's exemption list. Duplicates are ignored, invalid batches
-are rejected atomically, and editing a different method never overwrites its
-existing list. Completing or cancelling an exemption edit removes the temporary
-reply keyboard and returns to that same payment method's rule menu; cancelling
-never changes the saved exemptions. The exemption prompt shows only the ten
-most recently added persisted IDs, but its count and the effective allowlist
-still include every ID. New edits preserve insertion order; historical lists
-previously stored in numeric order cannot reveal their original add times.
-The category editor places the «اعمال همزمان قوانین» ON/OFF
-control immediately above the existing rule enabled/disabled action.
+Choose the method, then edit constraints, alternative access paths and
+global requirements. The shared typed editor supports nested groups,
+customer selection, amount and history values, route and phone conditions.
+Explicit pause/enable, remove, preview, save and discard are distinct
+actions. Removing a constraint leaves no cap from that constraint; a
+canonical maximum of zero is literally zero, not an unlimited sentinel.
+Numeric IDs may be added or removed in batches using whitespace or commas,
+with a minus prefix for removal. Invalid input leaves the draft unchanged;
+duplicate IDs are ignored and preview pages retain all IDs, including
+currently absent users. Nested Back returns to the parent; discard is
+explicit. Read-only policy testing uses a selected actor, amount and route
+and never creates a payment or service obligation.
 
-New rules persist atomically with the global gateway `update_id` watermark,
-the actor's private wizard step, and other administrators' independent fields.
-Wizard save compares the current field against the value seen when editing
-began (field-level compare-and-set): two admins editing **different** fields
-can both save, while a stale editor cannot overwrite a newer value in the
-**same** field. Rule deletion similarly checks the originally previewed
-rule fingerprint. Every mutable Telegram control (toggle, time direction,
-condition clearing, number editor) carries an expected **rule-state token**
-from the UI that actually rendered it, checked against the most recent
-persisted rule under the existing writer lock. This means a later Telegram
-`update_id` alone cannot authorize an old Clear/Toggle/Direction action;
-both current count and days must match the preview before Clear can apply.
-On conflict, the administrator gets a Persian error and the current policy
-keyboard, without a write. Old unversioned controls fail closed.
-The token identifies a state snapshot, not a bearer-authentication secret:
-webhook validation, actor identity and current permissions still apply.
-The existing named settings writer lock plus current administrator row-PK
-lock prevent lost updates and cached-privilege bypass. The visible preview is only
-advisory; actual authorization re-reads the persisted `BOT_STATES` with an
-indexed customer/transaction current read under the existing owner/payment
-locks. A global gateway OFF flag remains OFF regardless of eligibility:
-NOWPayments still has separate wallet-topup and other switches; USDT and TRX
-remain independently eligible under their shared manual-crypto switch.
+Saving requires a current preview and an authenticated private source,
+current role, owned editor step, token and exact prompt identity. The
+acknowledged Telegram message is bound using an exact temporary-state CAS,
+including an edit to the same message. A rejected or uncertain delivery
+does not authorize typed input or Save under an unseen form. A verified
+callback from the exact current token on the bot-owned keyboard can recover
+the prompt (including an acknowledged-lost replacement ID). A later
+operator input or verified old button can refresh the known card without
+consuming the input or sending a duplicate form; successful refresh fences
+earlier updates. Home/Cancel remains available; stale callbacks cannot commit
+abandoned drafts. The existing named settings writer and actor row
+locks serialize writes. Independent methods are preserved; disjoint
+section edits can rebase only with a new preview. Overlapping changes
+require explicit discard or a new draft; stale values never overwrite the
+current setting. The final document is validated and unrelated JSON fields
+are preserved.
 
-Rule changes affect only **NEW** payment-method selection and checkout
-issuance. Prior verified or uncertain paid claims, manual receipts, wallet
-effects and external service states remain evidence for recovery, never
-retroactively cancelled or refunded.
+## Actionable own-contact proof
 
-## Verification
+The registered phone requirement supports `mobile` (own Telegram Contact,
+international-format number) and `iran_mobile` (+98 and ten-digit national
+number). It is not SIM ownership, OTP or KYC. A requirement can be paused
+without deleting its expression. Global exemptions are ANY alternatives
+inside that requirement, not bypasses of the method's access paths or
+mandatory conditions.
 
-The current gate covers real audience-rule evaluation, live-setting admission
-boundaries, permission and stale/replay rejection. See [CI validation](CI-VALIDATION.md).
-New methods register their own configuration/proof in the shared adapter
-boundary; there is no second eligibility engine.
+A feasible unproven path may be offered with the existing verification
+marker. Its editor binds actor, original draft, selected method/network,
+quote and policy fingerprints. Valid own Contact records canonical number,
+actual provenance and time; it does not issue an invoice, fund an
+operation or debit Wallet. The customer returns to the original selection
+and current admission is re-evaluated. Changed draft/policy refreshes the
+selector. Profile numbers without trusted provenance are not proof.
 
+New admission checks current policy, including direct hosted requests.
+Already admitted manual/hosted invoices and wallet obligations retain
+their original identity and continuation/recovery contract; later access
+changes are not retroactive revocation, refunds or evidence deletion.
+Unissued historical hosted drafts do not acquire a new issuance executor.
+Historical actual outstanding exceptions are an operator cutover concern.
 
-## Per-method phone assurance
+The separate reviewed phone-column migration is defined by
+`tools/phone_286_schema_plan.py` and tested by
+`tools/test_phone_assurance_migration.py`. It preserves existing numbers
+without inventing verification provenance. See the settings conversion
+below for the subsequent canonical policy migration.
 
-The version-1 `gatewayPhoneAssurance` document in `BOT_STATES` is independent of gateway eligibility, amount limits and gateway-access exemptions. Missing method policy defaults to `off`; invalid explicit configuration is not silently treated as disabled. Modes are `off`, `mobile` (the customer's own Telegram Contact in international number format), and `iran_mobile` (the same Contact with the +98 country code and a ten-digit national number). This is a deliberately approximate country-format check, not SIM ownership, carrier verification, OTP, or KYC; no external dependency is used.
+## Extension and verification
 
-Method-specific numeric user IDs and an optional typed customer expression exempt only the phone check, never grant gateway eligibility. The administrator uses the existing gateway-settings authority and the shared audience compiler/editor. A draft condition or ID change is saved explicitly against the current policy fingerprint; the native RTL preview includes all configured IDs and scopes, with paging instead of truncation. The ID editor explicitly requests numeric
-IDs in the same chat, shows add/remove examples and the current method-specific
-count/list, and offers the existing temporary cancel reply keyboard during
-input. A valid input produces the unsaved preview and removes the temporary
-keyboard; cancelling or leaving also removes it. Nested condition Back returns
-to its parent, not to policy discard; the root alone owns discard.
+Register method capabilities and presentation metadata in
+`ReceiptMethods.php`; its actual adapter supplies configuration, invoice
+and proof behavior. A registration declares its immutable `policy_since`
+roster revision and explicit `policy_default` (everyone/nobody). For a new
+method, advance the roster revision; do not edit older introduction
+revisions. The eight initial methods are revision 1. A previous document
+must contain exactly its historical roster with valid policies before any
+later method receives its source default. An incomplete current revision,
+unknown revision or unexpected key remains invalid. A new method still
+needs its availability flag and actual configured adapter; registry
+expansion does not toggle it on. Expansion is read-only until explicit
+policy Save or an operator preview/apply of the evolved document. Removal
+or a change to historical method identity requires a separately designed
+migration, not silent key loss. Compact phone choices use source-registered
+unique alphanumeric tags (the existing `back` action is reserved). Register typed leaves in `PaymentPolicyFacts.php` with
+validation, evaluation and editor metadata. Generic expression evaluation
+and editor navigation need no method-specific or leaf-specific changes.
+A new actionable proof also needs an actual supported customer transport
+before it can be offered. Unknown executable definitions cannot be loaded
+from the settings document.
 
-Only otherwise eligible methods are offered; unsatisfied methods carry the verification marker and open a private own-contact keyboard. A current editor binds the actor, payment draft, selected method/network, quote fingerprint and policy fingerprint. Valid Contact saves canonical number and actual provenance/time; it does not issue an invoice, fund an operation, or debit Wallet. The customer returns to the selected original payment action. A changed draft or policy refreshes the selector; cancellation removes the temporary keyboard. Existing profile numbers without trusted provenance are not evidence of verification; account summaries show masked numbers and customers can reconfirm or correct their own Contact.
+The isolated checks cover typed composition, original-source differential
+evaluation, migration/recovery, current editor and customer admission.
+See [CI validation](CI-VALIDATION.md); a synthetic test is not installed
+acceptance.
 
-The common first positive checkout admission evaluates current phone policy under the existing actor/payment/settings locks, including direct hosted requests. Already issued/funded obligations, recovery, settlement, zero-price and automatic renewals are not newly gated. The reviewed migration is defined by `tools/phone_286_schema_plan.py` and tested by `tools/test_phone_assurance_migration.py`; it preserves existing numbers, normalizes safe legacy formats without inventing provenance, initializes all methods off for the approved legacy-off baseline, and refuses enabled/ambiguous historical policies pending an explicit mapping. Installed migration/activation is a separate authorization.
+## One-time conversion to composed payment policies (Issue #296)
+
+The composed policy candidate uses `gatewayPaymentPolicies` in the existing
+`BOT_STATES` settings row. Conversion removes the six old policy keys only;
+unrelated settings, provider flags, receipts, Wallet entries, admitted
+operations, and actual phone identity/provenance are not converted or deleted.
+This is a settings migration, not the historical phone-column migration.
+
+### Operator procedure
+
+Use the exact reviewed source checkout (including `tools/`), not an extracted
+runtime ZIP. Run the following only for an explicitly authorized target. The
+preview uses a read-only transaction and reports method/path counts, exact
+before/after SHA-256 hashes and encoded capacity/size, never the settings
+document or customer IDs. The CLI reads `ACHBOT_MIGRATION_DB_NAME`,
+`ACHBOT_MIGRATION_DB_USER`, `ACHBOT_MIGRATION_DB_PASSWORD` and optional
+`ACHBOT_MIGRATION_DB_SOCKET` from the operator's private environment; use
+the installation host's local database/socket, and keep credentials out of
+command arguments, shell history, shared logs and reports.
+
+```sh
+php tools/payment_policy_migrate.php preview
+```
+
+A BLOCK result is not a partial conversion: resolve the ambiguous/malformed
+setting from original evidence and review any necessary mapping. No silent
+default-open repair or schema change is performed. A PASS is a proposed
+conversion, not authorization to apply or proof of production readiness.
+Before actual cutover:
+
+1. Inventory real outstanding/uncertain payment and service obligations using
+   anonymized counts and status. Keep the financial evidence; resolve actual
+   historical Hosted exceptions under separate Owner authority.
+2. Verify a recoverable private snapshot of the exact previous code and
+   settings row (including whether the row existed, its ID and original raw
+   bytes), and preserve the installed/release record. Fence *all* application,
+   scheduler and direct SQL writers for the cutover.
+3. Repeat the preview in the fenced target. Confirm target identity, source
+   revision, before/after hashes, encoded capacity and migration approval.
+   Apply using the two exact hashes from that preview:
+
+```sh
+php tools/payment_policy_migrate.php apply BEFORE_SHA256 AFTER_SHA256
+```
+
+The named settings writer lock and exact-row transaction coordinate the
+application writer; they do not fence an independent SQL client. Apply
+recalculates the conversion under lock, compares both hashes, writes the
+canonical document and verifies raw readback before commit. A stale preview
+is rejected. A second preview of an already converted document has identical
+before/after hashes; apply is then a no-op. A reported uncertain commit must
+be reconciled by read-only inspection before any repeat attempt. Keep the
+writer fence until the separately authorized runtime deployment and acceptance
+checks have succeeded.
+
+For recovery before any subsequent policy edits or other incompatible
+changes, re-establish the fence, confirm the actual stored document matches
+the expected after-hash and verify the snapshot. Restore the exact prior
+settings row (including absence, if applicable) and matching code as a
+coordinated operation, then verify the raw before-hash and runtime readiness
+before reopening traffic. Never restore the entire database over later
+financial activity just to reverse a settings conversion. If advanced
+policies were edited, the new configuration may not be representable in
+the old format: preserve it and all admitted obligations, and obtain an
+explicit recovery/roll-forward decision rather than silently down-converting.

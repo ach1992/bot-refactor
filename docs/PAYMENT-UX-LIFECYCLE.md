@@ -95,8 +95,8 @@ checkout/message projection and the merchant configuration workflow.
   route. A valid discount quote producing zero, or another legitimately
   authorized zero-effective commercial command, offers the existing free
   confirmation/navigation without Wallet debit, external invoice or
-  monetary-method audience gate. It is not a free trial.
-- A positive residual needs a current enabled, configured, audience-
+  monetary-method access policy. It is not a free trial.
+- A positive residual needs a current enabled, configured, policy-
   eligible monetary option at the locked discount-application boundary.
   Without one, retain the exact original draft and usage counters and
   show the approved discount-only explanation. Shared current method
@@ -404,7 +404,7 @@ other usable methods. No agent-only USDT rate, Tetherland/private-global
 fallback or inferred 1:1 conversion. Issued attempts keep their exact
 original price, rate, asset, network, destination and evidence.
 
-See [gateway rules](GATEWAY-ELIGIBILITY-RULES.md) for audience policy and
+See [gateway rules](GATEWAY-ELIGIBILITY-RULES.md) for composed access policy and
 [readiness preflight](PAYMENT-READINESS-PREFLIGHT.md) for installed checks.
 Use [CI validation](CI-VALIDATION.md) for current route, hosted, manual,
 eligibility and editor regressions. Future visible changes need Owner

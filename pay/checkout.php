@@ -30,7 +30,9 @@ require_once __DIR__ . '/../src/Finance/PaymentLifecycle.php';
 
 //====================//  Get  //==============================
 $hash_id = (string)($_GET['hash_id'] ?? '');
-if(!isset($_GET['zarinpal']) && !isset($_GET['nowpayment']) && !isset($_GET['nextpay'])){
+require_once __DIR__.'/../src/Finance/ReceiptMethods.php';
+$checkoutMethod=achbotCheckoutHostedMethodFromQuery($_GET);
+if ($checkoutMethod===null) {
     showForm(\achbotMessage('gateway.gateway_initiation.mark_checkout_uncertain.message.1f5b86dd86'));
     exit();
 }
@@ -81,8 +83,7 @@ if(mysqli_num_rows($payInfo)==0){
     // Payment-audience restrictions apply at the exact first-party HTTP
     // checkout route, not merely in Telegram menus. A previously issued
     // provider claim remains available only for status/reconciliation.
-    $checkoutMethod=isset($_GET['nowpayment']) ? 'nowpayments' :
-        (isset($_GET['zarinpal']) ? 'zarinpal' : 'nextpay');
+
     // A hosted invoice can remain payable upstream after a stale bot link
     // is removed. Stop showing/redirecting to it at the attention deadline,
     // but preserve the exact provider claim for asynchronous reconciliation.
@@ -103,8 +104,8 @@ if(mysqli_num_rows($payInfo)==0){
         if (mysqli_num_rows($payInfo)!==1)
             throw new RuntimeException('checkout_original_hash_ambiguous');
         $r=achbotHostedReceiptIssue($connection,(int)$payParam['id'],(int)$payParam['user_id'],
-            $checkoutMethod,null,null,null,$botUrl,payTypeToDescription($payParam['type']),
-            $botState,is_string($nowpaymentsIpnSecret??null)?$nowpaymentsIpnSecret:null,(string)$payParam['hash_id']);
+            $checkoutMethod,$botUrl,payTypeToDescription($payParam['type']),
+            is_string($nowpaymentsIpnSecret??null)?$nowpaymentsIpnSecret:null,(string)$payParam['hash_id']);
         // Even a durable but uncertain issuance owns the original payment.
         // The common projector recovers its exact selector.
         if ($r['status']!=='admission_busy')

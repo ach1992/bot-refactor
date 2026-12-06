@@ -24,6 +24,7 @@ from urllib.parse import parse_qs
 
 import package_current as package
 import database_fixture as owned
+from payment_policy_fixture import canonical_states, sql_value
 
 ROOT = Path(__file__).resolve().parents[1]
 DB = owned.NAMES[1]
@@ -89,6 +90,7 @@ if ($c['op']==='browser_return') {
 }
 define('ACHBOT_NP_RECONCILE_ONLY',true);
 require $argv[1].'/src/Finance/HostedReceipt.php';
+require $argv[1].'/tools/admitted_receipt_fixture.php';
 require $argv[1].'/src/Finance/GatewayReturn.php';
 require_once $argv[1].'/src/Finance/GatewayReview.php';
 try {
@@ -121,7 +123,7 @@ try {
     if ($c['op']==='fund') $db->begin_transaction();
     $r=match ($c['op']) {
         'fund'=>achbotServiceFundLocked($db,$owner,(int)$c['service']),
-        'issue'=>achbotHostedReceiptIssue($db,$id,$owner,$c['method'],$c['service']??null,
+        'issue'=>fixtureHostedReceiptIssue($db,$id,$owner,$c['method'],$c['service']??null,
             $c['quote']??[], $c['keys']??['nextpay'=>'next-original','zarinpal'=>'zarin-original','nowpayment'=>'np-original'],
             'https://bot.fixture.invalid/','Fixture description',$c['draft_states']??null,$c['ipn_secret']??'fixture-ipn'),
         'verify'=>achbotHostedReceiptVerify($db,$id,$owner,$c['method'],$c['ref']),
@@ -219,7 +221,7 @@ def main():
         thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
         base='http://127.0.0.1:'+str(server.server_port)
         try:
-            source=work/'source';members=set(package.members())|{'src/Finance/WalletReports.php','src/Panel/PasarGuardServiceExecution.php','src/Finance/HostedMethods.php','src/Finance/HostedReceipt.php','src/Finance/ReceiptReports.php'}
+            source=work/'source';members=set(package.members())|{'src/Finance/WalletReports.php','src/Panel/PasarGuardServiceExecution.php','src/Finance/HostedMethods.php','src/Finance/HostedReceipt.php','src/Finance/ReceiptReports.php','tools/admitted_receipt_fixture.php'}
             for member in members:
                 target=source/member;target.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/member,target)
             for file,replacements in {
@@ -521,6 +523,15 @@ $id=achbotServiceIssueLocked($db,1001,'fixture',$argv[4],$q);$db->commit();echo 
                 assert snapshot()==before and len(calls)==start
                 assert sql(f"SELECT COUNT(*) FROM payment_attempts WHERE pay_row_id={pid}")=='0'
                 case('historical_browser_draft_never_issued')
+                def browser_policy(method=None,strategy='cap',amount=0):
+                    state=json.loads(sql("SELECT value FROM setting WHERE type='BOT_STATES'"))
+                    state.pop('gatewayPaymentPolicies',None)
+                    if method is not None:
+                        state['gatewayMaxAmountToman']={method:amount}
+                        if strategy=='fallback':
+                            state['gatewayAmountMode']={method:'fallback'}
+                            state['gatewayAudience']={method:'off'}
+                    sql("UPDATE setting SET value="+sql_value(canonical_states(state))+" WHERE type='BOT_STATES'")
                 for strategy in ('cap','fallback'):
                     for flag,method in [('nextpay','nextpay'),('zarinpal','zarinpal'),('nowpayment','nowpayments')]:
                         name=mode+'-browser-'+flag+'-'+strategy;pid=seed(name,price=205)
@@ -536,26 +547,24 @@ $id=achbotServiceIssueLocked($db,1001,'fixture',$argv[4],$q);$db->commit();echo 
                         else:
                             responses['/np/issue']=(200,dict(id=ref,invoice_url='https://nowpayments.io/payment/'+ref))
                             query=dict(nowpayment='',NP_id=child,hash_id=name)
-                        if strategy=='fallback':
-                            sql("UPDATE setting SET value=JSON_SET(value,'$.gatewayAmountMode',JSON_OBJECT('"+method+"','fallback'),'$.gatewayAudience',JSON_OBJECT('"+method+"','off')) WHERE type='BOT_STATES'")
                         start=len(calls)
-                        sql("UPDATE setting SET value=JSON_SET(value,'$.gatewayMaxAmountToman',JSON_OBJECT('"+method+"',204)) WHERE type='BOT_STATES'")
+                        browser_policy(method,strategy,204)
                         before=snapshot()
                         assert result(mode,'browser_issue',flag=flag,hash=name,
-                            stale_state={'gatewayMaxAmountToman':{method:0}})['status']!=302
+                            stale_state=canonical_states({'gatewayMaxAmountToman':{method:0}}))['status']!=302
                         assert len(calls)==start and snapshot()==before
                         assert sql(f'SELECT COUNT(*) FROM payment_attempts WHERE pay_row_id={pid}')=='0'
-                        sql("UPDATE setting SET value=JSON_SET(value,'$.gatewayMaxAmountToman',JSON_OBJECT('"+method+"',205)) WHERE type='BOT_STATES'")
+                        browser_policy(method,strategy,205)
                         assert result(mode,'browser_issue',flag=flag,hash=name)['status']==302
                         assert sql(f"SELECT provider FROM payment_attempts WHERE pay_row_id={pid}")==method
-                        # Original URL may reopen in fallback mode while its
-                        # alternative still qualifies; no second merchant call.
+                        # The already-admitted URL remains pinned even when
+                        # the original qualifying alternative is later revoked; no second merchant call.
                         if strategy=='cap':
-                            sql("UPDATE setting SET value=JSON_SET(value,'$.gatewayMaxAmountToman',JSON_OBJECT('"+method+"',1)) WHERE type='BOT_STATES'")
+                            browser_policy(method,strategy,1)
                         assert result(mode,'browser_issue',flag=flag,hash=name)['status']==302
                         if strategy=='fallback':
-                            sql("UPDATE setting SET value=JSON_SET(value,'$.gatewayMaxAmountToman',JSON_OBJECT('"+method+"',1)) WHERE type='BOT_STATES'")
-                            assert result(mode,'browser_issue',flag=flag,hash=name)['status']!=302
+                            browser_policy(method,strategy,1)
+                            assert result(mode,'browser_issue',flag=flag,hash=name)['status']==302
                         assert len(calls)==start+1 and bal()==b
                         deadline=int(sql(f"SELECT invoice_expires_at FROM payment_attempts WHERE pay_row_id={pid}"))
                         assert result(mode,'expire',id=pid,clock=deadline-1) is False
@@ -582,7 +591,7 @@ $id=achbotServiceIssueLocked($db,1001,'fixture',$argv[4],$q);$db->commit();echo 
                         assert bal()==b+205
                         if strategy=='cap':case('actual_public_'+flag+'_checkout_expiry_and_late_return')
                         case('actual_public_'+flag+'_'+strategy+'_first_admission_and_original_settlement')
-                        sql("UPDATE setting SET value=JSON_REMOVE(value,'$.gatewayMaxAmountToman','$.gatewayAmountMode','$.gatewayAudience') WHERE type='BOT_STATES'")
+                        browser_policy()
 
                 # The actual browser route must use exactly the same local
                 # quote input and validation as method availability. Invalid
@@ -622,12 +631,12 @@ $id=achbotServiceIssueLocked($db,1001,'fixture',$argv[4],$q);$db->commit();echo 
                 assert r['status']==302 and len(calls)==start+1 and calls[-1][3]=='np-original',r
                 assert Decimal(sql(f"SELECT quote_amount FROM payment_attempts WHERE pay_row_id={pid}"))==Decimal('2.05')
                 # An existing pin can reopen without a current credential,
-                # but disabling its link remains independent of recovery.
+                # and an availability change applies only to new admission.
                 sql("UPDATE setting SET value='{}' WHERE type='PAYMENT_KEYS'")
                 assert result(mode,'browser_issue',flag='nowpayment',hash=name)['status']==302
                 assert len(calls)==start+1 and bal()==before
                 sql("UPDATE setting SET value=JSON_SET(value,'$.nowPaymentWallet','off') WHERE type='BOT_STATES'")
-                assert result(mode,'browser_issue',flag='nowpayment',hash=name,stale_state={'nowPaymentWallet':'on'})['status']!=302
+                assert result(mode,'browser_issue',flag='nowpayment',hash=name,stale_state={'nowPaymentWallet':'on'})['status']==302
                 assert len(calls)==start+1
                 name=mode+'-browser-disabled-current';pid=seed(name,price=205)
                 assert result(mode,'browser_issue',flag='nowpayment',hash=name,stale_state={'nowPaymentWallet':'on'})['status']!=302

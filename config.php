@@ -426,11 +426,15 @@ function achbotMutateBotStates(callable $mutate, ?callable $beforeStateLock = nu
                 throw new RuntimeException('settings_row_changed');
             $rows=[$row];
         }
-        $fresh=$rows===[] ? [] : json_decode((string)$rows[0]['value'],true);
+        require_once __DIR__.'/src/Database/SettingsDocument.php';
+        $raw=$rows===[]?'{}':(string)$rows[0]['value'];
+        $fresh=json_decode($raw,true,512,JSON_THROW_ON_ERROR);
         if (!is_array($fresh)) throw new RuntimeException('settings_malformed');
         $next=$mutate($fresh);
         if (!is_array($next)) throw new RuntimeException('settings_invalid_update');
-        $json=json_encode($next,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
+        $json=achbotSettingsEncodeDelta($raw,$fresh,$next);
+        if (strlen($json)>achbotSettingsDocumentCapacity($connection))
+            throw new DomainException('settings_document_capacity');
         if ($rows) {
             $stmt=$connection->prepare("UPDATE setting SET value=? WHERE id=? AND type='BOT_STATES'");
             if (!$stmt) throw new RuntimeException('settings_write_prepare');
@@ -442,7 +446,10 @@ function achbotMutateBotStates(callable $mutate, ?callable $beforeStateLock = nu
             $stmt->bind_param('s',$json);
         }
         if (!$stmt->execute()) throw new RuntimeException('settings_write_failed');
+        $savedId=$rows?(int)$rows[0]['id']:(int)$stmt->insert_id;
         $stmt->close();
+        $saved=achbotProviderRow($connection,'SELECT value FROM setting WHERE id=? FOR UPDATE','i',[$savedId]);
+        if (($saved['value']??null)!==$json) throw new RuntimeException('settings_write_readback_failed');
         if (!$connection->commit()) throw new RuntimeException('settings_commit_uncertain');
         $started=false;
         $botState=$next;
@@ -500,7 +507,6 @@ function setSettings($field, $value, ?array $editor=null): bool {
         'gbPrice','dayPrice',
         'rewardChannel','lockChannel','supportID','lastRewardMessage',
         'instanceMessages','cooperationUrl','helpChannel','lockChannelJoinUrl',
-        'gatewayAudience',
         'paymentDraftMinutes','paymentManualHours','paymentHostedHours',
         'paymentReceiptGraceMinutes','paymentSmsReviewHours',
         'receiptApprovedMinutes','receiptApprovedOtherMinutes',
@@ -534,39 +540,30 @@ function setSettings($field, $value, ?array $editor=null): bool {
  * payment option in the meantime. No schema change, no provider effect.
  */
 function achbotGatewayToggleFields(): array {
-    return [
-        'giftCardState','manualUsdtState','cartToCartState','nextpay',
-        'zarinpal','nowPaymentWallet','nowPaymentOther','walletState',
-        'smsApiVerifyState','giftApiVerifyState'
-    ];
+    require_once __DIR__.'/src/Finance/ReceiptMethods.php';
+    $fields=['smsApiVerifyState','giftApiVerifyState'];
+    foreach (achbotCheckoutMethodRegistry() as $definition)
+        array_push($fields,...array_values($definition['flags']));
+    return array_values(array_unique($fields));
 }
 function achbotAdminGatewayChange($update,int $actor,int $chat,int $message,
-                                  int $primary,string $kind,string $key,?string $value=null): bool {
+                                  int $primary,string $kind,string $key): bool {
     global $connection;
     try {
         if ($actor<=0 || $primary<=0 || $chat!==$actor || $message<=0 ||
-            !in_array($kind,['toggle','audience','rule','number','phone'],true))
+            !in_array($kind,['toggle','policy'],true))
             throw new RuntimeException('gateway_actor_or_operation_invalid');
         if ($kind==='toggle' && !in_array($key,achbotGatewayToggleFields(),true))
             throw new RuntimeException('gateway_toggle_unknown');
-        if ($kind==='audience' &&
-            !array_key_exists($key,achbotPayUxAudienceMethods()))
-            throw new RuntimeException('gateway_audience_unknown');
-        if ($kind==='rule' && achbotGatewayRuleCallback($key)===null)
-            throw new RuntimeException('gateway_rule_callback_invalid');
-        if ($kind==='number' && (achbotGatewayRuleStep($key)===null ||
-            $value===null)) throw new RuntimeException('gateway_rule_message_invalid');
-        $bound=$kind==='toggle' ? 'changeGateWays'.$key
-              : ($kind==='audience' ? 'cycleGatewayAudience_'.$key
-              : (in_array($kind,['rule','phone'],true) ? $key : (string)$value));
-        if (($kind!=='number' && strlen($bound)>64) ||
+        $bound=$kind==='toggle'?'changeGateWays'.$key:$key;
+        if (strlen($bound)>64 ||
             !function_exists('achbotWebhookIngressAuthenticated') ||
             !achbotWebhookIngressAuthenticated())
             throw new RuntimeException('gateway_webhook_not_authenticated');
         if (!function_exists('achbotDirectGiftWebhook'))
             require_once __DIR__.'/src/Subscription/DirectGift.php';
         $frame=achbotDirectGiftWebhook($update,$actor,$chat,$message,
-                                       $bound,$kind==='number'?'message':'callback');
+                                       $bound,'callback');
         $sourceId=(int)$frame['update_id'];
         // Find the exact actor PK before BEGIN to avoid a REPEATABLE READ
         // snapshot pinned ahead of the first current row lock.
@@ -582,9 +579,9 @@ function achbotAdminGatewayChange($update,int $actor,int $chat,int $message,
             return (int)$rows[0]['id'];
         };
         $pk=$findActor($connection,$actor);
-        $currentStep=null;$currentEditor=null;
+        $currentEditor=null;
         $authorize=static function(mysqli $db) use(
-            $actor,$primary,$pk,$findActor,$key,&$currentStep,&$currentEditor
+            $actor,$primary,$pk,$findActor,$kind,&$currentEditor
         ): void {
             // FIRST read in the transaction: lock CURRENT actor privileges.
             $stmt=$db->prepare('SELECT id,userid,isAdmin,step,temp FROM users WHERE id=? FOR UPDATE');
@@ -600,12 +597,12 @@ function achbotAdminGatewayChange($update,int $actor,int $chat,int $message,
                 $findActor($db,$actor)!==$pk)
                 throw new RuntimeException('gateway_actor_no_longer_authorized');
             if (!achbotAdminCanLocked($db,$actor,$primary,
-                str_starts_with($key,'gr|')?'gateway_rules':'gateways'))
+                $kind==='policy'?'gateway_rules':'gateways'))
                 throw new RuntimeException('gateway_actor_no_longer_authorized');
-            $currentStep=(string)$current['step'];$currentEditor=$current;
+            $currentEditor=$current;
         };
         $apply=static function(array $state) use(
-            $connection,$kind,$key,$sourceId,$actor,$message,$value,$pk,$update,&$currentStep,&$currentEditor
+            $connection,$kind,$key,$sourceId,$actor,$message,$update,&$currentEditor
         ): array {
             // GET_LOCK in achbotMutateBotStates serializes all in-app writers.
             // setting.type is historically nonunique: refuse ambiguous rows.
@@ -636,45 +633,11 @@ function achbotAdminGatewayChange($update,int $actor,int $chat,int $message,
                     !achbotPaymentApiAdminToggleAllowed($connection,$key))
                     throw new RuntimeException('payment_api_configuration_incomplete');
                 $state[$key]=$current==='on'?'off':'on';
-            } elseif ($kind==='audience') {
-                if (isset($state['gatewayRules'])) {
-                    $doc=achbotGatewayRulesDecode($state['gatewayRules']);
-                    if ($doc===null || array_key_exists($key,$doc['methods']))
-                        throw new RuntimeException('gateway_legacy_policy_superseded');
-                }
-                $map=$state['gatewayAudience']??[];
-                if (!is_array($map))
-                    throw new RuntimeException('gateway_audience_map_invalid');
-                $modes=array_keys(achbotPayUxAudienceModes());
-                $now=$map[$key]??'all';
-                $position=is_string($now) ? array_search($now,$modes,true) : false;
-                // A corrupted method cannot silently become unrestricted.
-                $map[$key]=$position===false?'off'
-                    :$modes[($position+1)%count($modes)];
-                $state['gatewayAudience']=$map;
-            }
-            if ($kind==='phone') {
-                require_once __DIR__.'/src/Finance/PhoneAssuranceAdmin.php';
-                if (!str_starts_with($key,'gr|') ||
-                    !\AchBot\Telegram\Conversation\verifiedCallback($update,$actor,$message))
-                    throw new RuntimeException('phone_policy_callback_invalid');
-                $state=achbotPhoneAdminMutate($connection,$state,$key,$currentEditor,$update);
-            }
-            $newStep=null;
-            if ($kind==='rule' || $kind==='number') {
-                $state=achbotGatewayRuleMutate($state,$kind,$key,$value,
-                    $currentStep??'',$sourceId,$newStep);
-            }
-            if ($newStep!==null) {
-                if (!\AchBot\Telegram\Conversation\editorAcceptsSequence($currentEditor,$sourceId,time()))
-                    throw new RuntimeException('gateway_rule_step_stale');
-                $stepStmt=$connection->prepare('UPDATE users SET step=? WHERE id=? AND step=?');
-                if (!$stepStmt) throw new RuntimeException('gateway_rule_step_prepare');
-                $stepStmt->bind_param('sis',$newStep,$pk,$currentStep);
-                $stepOk=$stepStmt->execute();$affected=$stepStmt->affected_rows;
-                $stepStmt->close();
-                if (!$stepOk || $affected!==1)
-                    throw new RuntimeException('gateway_rule_step_stale');
+            } else {
+                require_once __DIR__.'/src/Finance/PaymentPolicyAdmin.php';
+                if (!\AchBot\Telegram\Conversation\verifiedCallback($update,$actor,$message))
+                    throw new RuntimeException('payment_policy_callback_invalid');
+                $state=achbotMethodPolicyAdminSaveLocked($connection,$state,$key,$currentEditor,$update);
             }
             $markerValue=json_encode([
                 'version'=>1,'last_update_id'=>$sourceId,'actor_id'=>$actor,
@@ -981,25 +944,6 @@ function achbotPaymentPolicyKeyboard(): string {
         $value=achbotPaymentPolicyValue($key,$states[$key]??null)!==null?$states[$key]:$field['default'];
         $rows[]=[['text'=>$field['label'].': '.$value,
                  'callback_data'=>'editPaymentPolicy_'.$key]];
-    }
-    $rows[]=[['text'=>\achbotMessage('admin_settings.config.payment_policy_keyboard.button.264663a645'),'callback_data'=>'gateWays_Channels']];
-    return json_encode(['inline_keyboard'=>$rows],JSON_UNESCAPED_UNICODE);
-}
-/** Admin-only audience selectors; stored under BOT_STATES.gatewayAudience. */
-function achbotGatewayAudienceKeyboard(): string {
-    global $botState;
-    $states=is_array($botState??null)?$botState:[];
-    $policy=array_key_exists('gatewayAudience',$states)
-        ? $states['gatewayAudience'] : [];
-    $labels=achbotPayUxAudienceModes();
-    $rows=[];
-    foreach (achbotPayUxAudienceMethods() as $name=>$methodLabel) {
-        $selected=is_array($policy)
-            ? (array_key_exists($name,$policy) ? $policy[$name] : 'all') : null;
-        $group=is_string($selected) && array_key_exists($selected,$labels)
-            ? $labels[$selected] : \achbotMessage('admin_settings.config.gateway_audience_keyboard.text.256b1382f5');
-        $rows[]=[['text'=>$methodLabel.\achbotMessage('admin_settings.config.gateway_audience_keyboard.text.3b2e8119b6').$group,
-                  'callback_data'=>'cycleGatewayAudience_'.$name]];
     }
     $rows[]=[['text'=>\achbotMessage('admin_settings.config.payment_policy_keyboard.button.264663a645'),'callback_data'=>'gateWays_Channels']];
     return json_encode(['inline_keyboard'=>$rows],JSON_UNESCAPED_UNICODE);

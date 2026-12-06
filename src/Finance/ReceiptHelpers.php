@@ -104,40 +104,39 @@ function achbotManualTrxConfiguration(?array $keys=null): ?array {
 /** One configured destination list, shared by the menu and actual quote.
  * Never return these destination details to the method-menu snapshot. */
 function achbotManualConfigurations(string $method,array $keys): array {
-    if ($method==='bank_transfer') {
-        $value=achbotManualBankIdentity($keys);
-        return $value===null?[]:[''=>$value];
-    }
-    if ($method==='gift_card') {
-        $value=achbotManualSellerUrl($keys);
-        return $value===null?[]:[''=>['seller_url'=>$value]];
-    }
-    if ($method==='manual_trx') {
-        $value=achbotManualTrxConfiguration($keys);
-        return $value===null?[]:['TRON'=>$value];
-    }
+    $reader=achbotCreditMethodRegistry()[$method]['manual_configuration']??null;
+    return is_callable($reader)?$reader($keys):[];
+}
+function achbotManualBankOptions(array $keys): array {
+    $value=achbotManualBankIdentity($keys);
+    return $value===null?[]:[''=>$value];
+}
+function achbotManualGiftOptions(array $keys): array {
+    $value=achbotManualSellerUrl($keys);
+    return $value===null?[]:[''=>['seller_url'=>$value]];
+}
+function achbotManualTrxOptions(array $keys): array {
+    $value=achbotManualTrxConfiguration($keys);
+    return $value===null?[]:['TRON'=>$value];
+}
+function achbotManualUsdtOptions(array $keys): array {
     $available=[];
-    if ($method==='manual_usdt') {
-        foreach (['BEP20','TRC20','ERC20'] as $network)
-            if (($value=achbotManualUsdtConfiguration($network,$keys))!==null)
-                $available[$network]=$value;
-    }
+    foreach (['BEP20','TRC20','ERC20'] as $network)
+        if (($value=achbotManualUsdtConfiguration($network,$keys))!==null)
+            $available[$network]=$value;
     return $available;
 }
 
-function achbotManualCryptoTag(string $network): ?string {
-    return match($network) {'BEP20'=>'b','TRC20'=>'c','ERC20'=>'e','TRON'=>'t',default=>null};
-}
 /** Input is the safe current method/network snapshot, not request globals. */
 function achbotManualCryptoOptions(array $methods): array {
     $available=[];
-    foreach (['manual_usdt','manual_trx'] as $method) {
+    foreach (achbotCheckoutMenuMethods() as $method=>$definition) {
+        if (($definition['group']??null)!=='crypto') continue;
         foreach ($methods[$method]??[] as $network) {
-            $tag=achbotManualCryptoTag($network);
-            if ($tag===null) continue;
-            $available[$tag]=['provider'=>$method,'network'=>$network,
-                'label'=>$method==='manual_trx'?\achbotMessage('manual_payment.receipt_helpers.manual_crypto_options.t_r_x__t_r_o_n.e3a2653517'):
-                    \achbotMessage('manual_payment.receipt_helpers.manual_crypto_options.u_s_d_t.1974a6095a').$network];
+            foreach ($definition['choices'] as $tag=>$choice) {
+                if ($choice['network']!==$network) continue;
+                $available[$tag]=['provider'=>$method,'network'=>$network,'label'=>($choice['label'])()];
+            }
         }
     }
     return $available;
@@ -186,7 +185,7 @@ function achbotManualSelectedMethod(mysqli $connection, array $payInfo): ?string
         $row = $stmt->get_result()->fetch_assoc();
         $stmt->close();
         $method = (string)($row['provider'] ?? '');
-        return in_array($method, ['bank_transfer', 'gift_card', 'manual_usdt','manual_trx'], true) ? $method : null;
+        return achbotCreditMethodHas($method,'manual_quote') ? $method : null;
     } catch (Throwable $error) {
         return null;
     }
@@ -195,14 +194,14 @@ function achbotManualSelectedMethod(mysqli $connection, array $payInfo): ?string
 
 function achbotManualClaim(mysqli $connection, array $payInfo, string $method, int $userId,
                            ?string $chosenNetwork = null,?string $expectedMode=null): bool {
-    if (!in_array($method, ['bank_transfer', 'gift_card', 'manual_usdt','manual_trx'], true) ||
+    if (!achbotCreditMethodHas($method,'manual_quote') ||
         (int)$payInfo['user_id'] !== $userId) return false;
     try {
         require_once __DIR__.'/CheckoutAdmission.php';
         achbotCheckoutRequireSchema($connection);
         require_once __DIR__.'/ManualReceipt.php';
         $result=achbotManualReceiptIssue($connection,(int)$payInfo['id'],$userId,$method,
-            null,$chosenNetwork,(array)($GLOBALS['botState']??[]),$expectedMode,(string)$payInfo['hash_id']);
+            $chosenNetwork,$expectedMode,(string)$payInfo['hash_id']);
         return $result['status']==='issued';
     } catch (Throwable $e) {
         if ($e instanceof DomainException && (str_starts_with($e->getMessage(),'discount_') || $e->getMessage()==='checkout_phone_required')) throw $e;

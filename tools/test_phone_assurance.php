@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-require_once __DIR__.'/../src/Finance/PhoneAssurance.php';
+require_once __DIR__.'/legacy_payment_policy_parser.php';
 
 function same(mixed $expected,mixed $actual,string $label): void {
     if ($expected!==$actual) throw new RuntimeException($label);

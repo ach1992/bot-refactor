@@ -44,7 +44,8 @@ function achbotPhoneDraftStateLocked(mysqli $db,array $pay,int $actor,string $ta
         ($choice['network']!==null && !in_array($choice['network'],$options[$method],true)))
         throw new DomainException('checkout_method_unavailable');
     if ($pay['type']!=='INCREASE_WALLET') achbotCheckoutDraftViewLocked($db,$pay,$actor,$states);
-    return achbotPhoneAssuranceDecisionLocked($db,$actor,$states,$method,time());
+    return achbotCheckoutPolicyPhoneState(achbotCheckoutPolicyDecisionLocked(
+        $db,$actor,$pay['type'],(int)$pay['price'],$states,$method,time()));
 }
 
 /** Refresh only the original draft. If it was replaced in place by a
@@ -139,7 +140,7 @@ function achbotPhoneConsumeCheckout(mysqli $db,int $actor,array $cached,array $e
                 if ($pay && hash_equals($editor['quote'],achbotCheckoutDraftFingerprint($pay))) {
                     try {$decision=achbotPhoneDraftStateLocked($db,$pay,$actor,$editor['tag']);}
                     catch (DomainException|InvalidArgumentException $changed) {$decision=null;}
-                    if ($decision && hash_equals($editor['policy'],$decision['fingerprint'])) {
+                    if ($decision && $decision['status']==='needed' && hash_equals($editor['policy'],$decision['fingerprint'])) {
                         $raw=achbotPhoneOwnContact($update,$actor);
                         $phone=$raw===null?null:achbotPhoneInternational($raw);
                         if ($phone===null || !achbotPhoneSatisfiesMode($phone,$decision['mode'])) {

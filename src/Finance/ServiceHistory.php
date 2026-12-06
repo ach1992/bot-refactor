@@ -76,6 +76,12 @@ function achbotServiceHistoryAutomaticPredicate(): string {
     return "o.command_kind='automatic_renewal' AND o.kind='RENEW' AND o.stage='completed'";
 }
 
+function achbotPaymentHistoryLabels(): array {
+    return [
+        'buy'=>\achbotMessage('payment_settings.gateway_rules.gateway_rule_metrics.text.7021d6f38e'),'renew'=>\achbotMessage('payment_settings.gateway_rules.gateway_rule_metrics.text.3225fab3cd'),'volume'=>\achbotMessage('payment_settings.gateway_rules.gateway_rule_metrics.text.4bbbd988ad'),
+        'time'=>\achbotMessage('payment_settings.gateway_rules.gateway_rule_metrics.text.070602773a'),'topup'=>\achbotMessage('labels.labels.payment_type.label.991ae08d64')
+    ];
+}
 /** Source-owned activity facts. Both single-user locked admission and
  * set-based customer selection use these exact completed-service predicates.
  * SQL aliases and fragments are internal, never supplied by configuration. */
