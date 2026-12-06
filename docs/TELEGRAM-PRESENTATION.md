@@ -132,8 +132,9 @@ values. User metrics retain their emojis; sales and subscription metric
 emojis remain in their first groups, with literal server and plan names
 unchanged throughout. Sales opens the first two groups and collapses the
 remaining six; subscriptions opens the first two and collapses the remaining
-two; users opens both. Section and action emojis remain. Top-50 details,
-custom-date and detailed reports retain their existing presentations.
+two; users opens both. Section and action emojis remain. Top-50 and other
+detailed ranking, plan, agent and payment lists use native structured tables;
+the short custom-date summary retains its existing presentation.
 
 Use structured RichBlock tables for these overviews rather than long HTML
 tables: actual Telegram QA returned incomplete HTML rows despite a successful
@@ -145,6 +146,29 @@ with automatic entity detection disabled. Named empty sections are explicit.
 Every page retains its original actions and Back; shared transient editing,
 authorization, and exact callback proof remain unchanged. Native API
 readback is distinct from installed callback and device-rendering acceptance.
+
+### Staff admin reports and policy summaries
+
+The shared literal primitives in `src/Presentation/AdminRich.php` provide
+native RTL headings, paragraphs and compact tables for the approved admin
+payment-policy, statistics, promotion, broadcast, storage and attention
+screens. Domain producers retain their original calculations, authorizations,
+drafts, approval controls and navigation. Use literal structured text for
+dynamic names and identifiers; only bot-owned HTML templates may be converted
+to literal paragraphs. Keep short prompts, tracked financial evidence and
+confirmation flows in their appropriate existing presentation.
+
+Policy previews distinguish first-admission constraints, alternative access
+paths and global requirements. Selected-customer summaries show the distinct
+count and up to the last ten numeric IDs in stored order, without names;
+this is a display-only summary, never a selection or access limit. Other
+audience approval previews and the full selection editor retain complete
+membership. Long reports repeat their headings and table headers at native
+transport boundaries without dropping rows or modifying stored values.
+Delivery acknowledgment, unknown outcomes and attribution remain distinct.
+Storage estimates describe logical records or allocated space, not a
+guarantee of reclaimed disk capacity. No schema or configuration flag is
+required.
 
 ## Message ownership
 
