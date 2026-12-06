@@ -217,7 +217,7 @@ acceptance.
 
 ## One-time conversion to composed payment policies (Issue #296)
 
-The composed policy candidate uses `gatewayPaymentPolicies` in the existing
+The composed payment-policy runtime uses `gatewayPaymentPolicies` in the existing
 `BOT_STATES` settings row. Conversion removes the six old policy keys only;
 unrelated settings, provider flags, receipts, Wallet entries, admitted
 operations, and actual phone identity/provenance are not converted or deleted.
