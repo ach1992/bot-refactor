@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
+require_once __DIR__.'/../Panel/ProviderStorage.php';
 
 /** Use the actual database capacity, never a policy count/depth limit. */
 function achbotSettingsDocumentCapacity(mysqli $db,string $table='setting',string $column='value'): int {
