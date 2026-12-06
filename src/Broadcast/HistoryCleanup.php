@@ -91,7 +91,7 @@ function achbotBroadcastCleanupEstimate(mysqli $db,array $plan): ?int {
     return $bytes;
 }
 function achbotBroadcastCleanupPreview(mysqli $db,int $actor,int $primary,int $mode,string $scope): ?array {
-    if (!achbotAdminCanFor($db,$actor,$primary,'operations')) return null;
+    if (!achbotAdminCanFor($db,$actor,$primary,achbotAdminBroadcastCleanupCapability($scope))) return null;
     try {
         $p=achbotBroadcastCleanupPlan($db,$actor,$mode,$scope);
         $p['estimated_bytes']=achbotBroadcastCleanupEstimate($db,$p);
@@ -122,7 +122,7 @@ function achbotBroadcastCleanupConfirm(mysqli $db,int $actor,int $primary,int $m
             (int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==0 ||
             !$db->begin_transaction()) return ['status'=>'denied'];
         $begun=true;
-        if (!achbotAdminCanLocked($db,$actor,$primary,'operations')) throw new DomainException('broadcast_cleanup_denied');
+        if (!achbotAdminCanLocked($db,$actor,$primary,achbotAdminBroadcastCleanupCapability($scope))) throw new DomainException('broadcast_cleanup_denied');
         $p=achbotBroadcastCleanupPlan($db,$actor,$mode,$scope,true);
         if (!$p['jobs'] || !hash_equals($p['token'],$token)) {
             $db->rollback();return ['status'=>'stale'];

@@ -483,8 +483,8 @@ function achbotBroadcastOpenEditor(mysqli $db,int $actor,int $primary,array $cac
     if ($prompt!==null && (!\AchBot\Telegram\Conversation\isBroadcastInlineEditor($step) ||
         !\AchBot\Telegram\Conversation\verifiedCallback($update,$actor,$prompt))) return false;
     return \AchBot\Telegram\Conversation\transitionEditor($db,$actor,$cached,$step,$event.':'.time().($prompt===null?'':':'.$prompt),
-        static function(mysqli $db) use($actor,$primary): void {
-            if (!achbotAdminCanLocked($db,$actor,$primary,'operations'))
+        static function(mysqli $db) use($actor,$primary,$step): void {
+            if (!achbotAdminCanLocked($db,$actor,$primary,achbotAdminRequestCapability($step)??'operations'))
                 throw new DomainException('broadcast_editor_unauthorized');
         },$update)!==null;
 }

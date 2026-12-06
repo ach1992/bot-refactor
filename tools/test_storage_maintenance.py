@@ -115,7 +115,10 @@ try {
                 eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php',$name)));
             return ['admin'=>json_decode(getAdminKeys(),true),'settings'=>json_decode(getBotSettingKeys(),true),
                 'landing'=>achbotAdminRequestCapability('botSettings'),'toggle'=>achbotAdminRequestCapability('changeBotbotState'),
-                'storage'=>achbotAdminRequestCapability('st|home')];
+                'storage'=>achbotAdminRequestCapability('st|home'),
+                'gate'=>achbotAdminRequestAllowed('botSettings',null,'none'),
+                'stale_storage'=>achbotAdminRequestAllowed('st|home',null,'storageInput_a_-'),
+                'escape'=>achbotAdminRequestAllowed('mainMenu',null,'storageInput_a_-')];
         })(),
         'defaults'=>achbotStoragePolicyRead($db),
         'inventory'=>achbotStorageInventory($db,$actor,$primary),
@@ -255,7 +258,9 @@ def main():
         assert call('history',actor=9003) is None and call('inventory',actor=9003) is None
         assert call('inventory',actor=9004)['estimate'] is True
 
-        assert call('inventory',actor=9002)['physical_bytes'] is None
+        assert call('inventory',actor=9004)['physical_bytes'] is None
+        assert call('inventory',actor=9002) is None and call('history',actor=9002) is None
+        assert call('begin',category='advertising',actor=9002)['status']=='denied'
         assert len(call('inventory')['tables'])==len(owned.current_schema_tables())
         assert call('save',actor=9002,days=defaults['days'],automatic=defaults['automatic'])['status']=='denied'
         cases.append('default_off_metadata_only_inventory_existing_roles')
@@ -273,41 +278,53 @@ def main():
             events=route(action,actor,**kw)
             assert len(events)==1,events
             return events[0]
-        for actor in (9001,9002,9004):
+        for actor in (9001,9004):
             m=call('menus',actor=actor)
             assert 'botSettings' in callbacks(m['admin']) and 'st|home' in callbacks(m['settings']),m
-            assert m['landing']==m['storage']=='operations' and m['toggle']=='bot_settings'
-            if actor==9002: assert callbacks(m['settings'])==['st|home','managePanel'],m
-            else: assert 'changeBotbotState' in callbacks(m['settings']),m
-            assert 'st|manual' in callbacks(view('st|home',actor)['keys'])
-        assert 'botSettings' not in callbacks(call('menus',actor=9003)['admin'])
-        for actor in (1001,9003):
-            assert callbacks(call('menus',actor=actor)['settings'])==['managePanel']
-            assert not route('st|home',actor)
+            assert m['landing']==m['storage']==m['toggle']=='bot_settings'
+            assert m['gate'] and m['stale_storage'] and m['escape']
+            assert 'changeBotbotState' in callbacks(m['settings']),m
+            keys=callbacks(view('st|home',actor)['keys'])
+            assert 'st|manual' in keys and 'botSettings' in keys
+        def storage_denied(actor):
+            m=call('menus',actor=actor)
+            assert 'botSettings' not in callbacks(m['admin']) and 'st|home' not in callbacks(m['admin']),m
+            assert callbacks(m['settings'])==['managePanel']
+            assert not m['gate'] and not m['stale_storage'] and m['escape']
+            for action in ('st|home','st|manual','st|policy','st|physical','st|i|0','st|h|0','st|p|v','st|e|a|-','st|t|a|-'):
+                assert not route(action,actor), (actor,action)
+            assert call('inventory',actor=actor) is None and call('history',actor=actor) is None
+            assert call('begin',category='delivery',actor=actor)['status']=='denied'
+        for actor in (1001,9002,9003):
+            storage_denied(actor)
+        sql("INSERT INTO setting(type,value) VALUES ('ADMIN_ROLE_9002','operator')")
+        storage_denied(9002)
+        assert 'message2All' in callbacks(call('menus',actor=9002)['admin'])
         assert not route('st|home',keyboard='forged') and not route('st|home',sender=9002)
         assert not route('st|home',chat=-1001,chat_type='supergroup')
-        assert callbacks(view('st|policy',9002)['keys'])==['st|home']
-        assert not route('st|t|a|-',9002) and call('defaults')==defaults
+        assert call('defaults')==defaults
         assert 'st|i|1' in callbacks(view('st|i|0')['keys'])
         assert callbacks(view('st|physical')['keys'])==['st|home']
         # One read-only preview, confirmed only by its initiating actor and
         # exact control revision; no data changes when rendering inventory.
-        event=view('st|p|v',actor=9002)
+        event=view('st|p|v',actor=9004)
         refresh=next(b for b in callbacks(event['keys']) if b.startswith('st|r|'))
         token=refresh.split('|')[2]
         r=call('status',token=token);assert r['state']=='previewing'
         drain();ready=call('status',token=token)
-        event=view(refresh,actor=9002)
+        event=view(refresh,actor=9004)
         confirm_cb=next(b for b in callbacks(event['keys']) if b.endswith('|c'))
         assert not any(b.endswith('|c') for b in callbacks(view(refresh,actor=9001)['keys']))
         view(confirm_cb,actor=9001);assert call('status',token=token)==ready
-        view(confirm_cb,actor=9002);queued=call('status',token=token);assert queued['state']=='queued'
-        view(confirm_cb,actor=9002);assert call('status',token=token)==queued
-        event=view(refresh,actor=9002)
+        assert not route(refresh,actor=9002) and not route(confirm_cb,actor=9002)
+        assert control(ready,'confirm',actor=9002)['status']=='denied'
+        view(confirm_cb,actor=9004);queued=call('status',token=token);assert queued['state']=='queued'
+        view(confirm_cb,actor=9004);assert call('status',token=token)==queued
+        event=view(refresh,actor=9004)
         pause_cb=next(b for b in callbacks(event['keys']) if b.endswith('|p'))
-        event=view(pause_cb,actor=9002);assert call('status',token=token)['state']=='paused_cleanup'
+        event=view(pause_cb,actor=9004);assert call('status',token=token)['state']=='paused_cleanup'
         resume_cb=next(b for b in callbacks(event['keys']) if b.endswith('|r'))
-        view(resume_cb,actor=9002);drain()
+        view(resume_cb,actor=9004);drain()
         assert call('status',token=token)['state']=='done'
         assert refresh in callbacks(view('st|h|0')['keys'])
         # Actual generation-bound field edit. Old/forged updates do not
@@ -338,6 +355,11 @@ def main():
         p=call('defaults');view('st|e|v|'+p['revision'],update=2007)
         route(input='/cancel',update=2008)
         assert call('defaults')==p and sql('SELECT step FROM users WHERE userid=9001')=='none'
+        view('st|e|a|'+p['revision'],actor=9004,update=2100)
+        sql("UPDATE setting SET value='operator' WHERE type='ADMIN_ROLE_9004'")
+        assert not route(actor=9004,input='91',update=2101) and call('defaults')==p
+        sql("UPDATE setting SET value='manager' WHERE type='ADMIN_ROLE_9004'")
+        sql("UPDATE users SET step='none',temp=NULL WHERE userid=9004")
         # Reset disposable policy/empty request history for pre-existing
         # coordinator scenarios; no production or real bot mutations.
         sql("DELETE FROM setting WHERE type='STORAGE_RETENTION'; DELETE FROM storage_maintenance")
@@ -353,7 +375,7 @@ def main():
         job(10)
         original_report=call('report',id=10)
         before={t:checksum(t) for t in ['pays','payment_message_refs','wallet_entries','broadcast_ad_entries','send_list','bc_messages']}
-        ad=begin('advertising');draft=begin('abandoned_checkout',actor=9002)
+        ad=begin('advertising');draft=begin('abandoned_checkout',actor=9004)
         assert control(ad,'confirm')['status']=='stale'
         paused=control(ad,'pause')['request'];assert paused['state']=='paused_preview'
         assert control(ad,'resume')['status']=='stale'
@@ -426,17 +448,19 @@ def main():
 
         # Revocation and cancellation leave already committed counts,
         # never run a subsequent destructive chunk.
-        r=begin('abandoned_checkout',actor=9002);drain();r=confirm(r)
-        sql("UPDATE users SET isAdmin=0 WHERE userid=9002")
+        r=begin('abandoned_checkout',actor=9004);drain();r=confirm(r)
+        sql("UPDATE setting SET value='operator' WHERE type='ADMIN_ROLE_9004'")
+        assert control(r,'pause',actor=9004)['status']=='denied'
+        assert not route('st|r|'+r['token'],actor=9004)
         assert call('slice')['status']=='revoked'
         assert status(r)['state']=='revoked' and int(status(r)['processed_count'])==0
         assert sql("SELECT JSON_VALUE(checkout_draft_context,'$.retention') FROM pays WHERE id=11")=='NULL'
-        sql("UPDATE users SET isAdmin=1 WHERE userid=9002")
-        r=begin('advertising',actor=9002);drain();r=confirm(r)
+        sql("UPDATE setting SET value='manager' WHERE type='ADMIN_ROLE_9004'")
+        r=begin('advertising',actor=9004);drain();r=confirm(r)
         assert control(r,'cancel',actor=9001)['status']=='cancelled'
         assert call('slice')['status']=='idle'
         assert sql('SELECT COUNT(*) FROM broadcast_ad_entries WHERE broadcast_id=12')=='3'
-        history=call('history',actor=9002,batch=2)
+        history=call('history',actor=9004,batch=2)
         assert len(history)==2 and all(int(x['id'])<int(history[-1]['id']) for x in call('history',before=int(history[-1]['id']),batch=2))
         cases.append('current_role_revocation_owner_cancel_and_history_keyset')
 
@@ -529,7 +553,7 @@ def main():
             return sql(f"SELECT * FROM payment_followup_intents WHERE id={ident}")
         protected=[recent,broken,mismatch,uncertain,pending,recovered]
         prior=originals();saved={i:followup(i) for i in [old,*protected]}
-        r=begin('delivery',actor=9002)
+        r=begin('delivery',actor=9004)
         pinned=json.loads(r['source_plan'])
         assert [p['source'] for p in pinned]==['terminal-reports-v1','paid-credit-v1','service-delivery-v1','nonpaid-delivery-v1','completed-message-edit-v1','ended-automation-members-v1','discarded-broadcast-draft-v1','terminal-schedule-members-v1','operational-duplicate-v1','service-report-extras-v1']
         assert pinned[0]['ceiling']==pinned[1]['ceiling']==int(r['ceiling_id']) and pinned[2]['ceiling']==pinned[3]['ceiling']==pinned[4]['ceiling']==pinned[5]['ceiling']==0
@@ -682,7 +706,7 @@ def main():
         def planrow(i):return sql(f"SELECT * FROM service_plan_changes WHERE id={i}")
         originals_plan={i:planrow(i) for i in range(101,107)}
         prior=originals()
-        r=begin('service',actor=9002)
+        r=begin('service',actor=9004)
         assert [p['source'] for p in json.loads(r['source_plan'])]==['cancelled-plan-preparation-v1','obsolete-import-preview-v1']
         assert call('plan_busy',id=101)['status']=='deferred'
         assert int(status(r)['cursor_id'])==0 and originals()==prior
@@ -731,7 +755,7 @@ def main():
         sql("INSERT INTO add_link(id,remark,token,added_by,created_at) VALUES (501,'obsolete','fixture-old-cache',1001,NOW()-INTERVAL 120 DAY)")
         sql("UPDATE users SET temp=NULL WHERE userid=1001")
         prior=originals();cache=checksum('add_link')
-        r=begin('service',actor=9002);drain(batch=1)
+        r=begin('service',actor=9004);drain(batch=1)
         r=status(r);assert int(r['preview_eligible'])==1,r
         assert checksum('add_link')==cache
         r=confirm(r)

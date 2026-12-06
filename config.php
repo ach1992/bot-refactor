@@ -1160,14 +1160,9 @@ function getGateWaysKeys(){
 }
 function getBotSettingKeys(){
     global $connection;
-    // Operators reach the same settings destination without unrelated controls.
+    if (!achbotAdminCan('bot_settings'))
+        return json_encode(['inline_keyboard'=>[[['text'=>achbotMessage('legacy_buttons.back_button'),'callback_data'=>'managePanel']]]],JSON_UNESCAPED_UNICODE);
     $storageRow=[['text'=>achbotMessage('broadcast.routes.cleanup_menu'),'callback_data'=>'st|home']];
-    $level=achbotAdminLevel();
-    if (!achbotAdminLevelCan($level,'bot_settings')) {
-        $rows=achbotAdminLevelCan($level,'operations')?[$storageRow]:[];
-        $rows[]=[['text'=>achbotMessage('legacy_buttons.back_button'),'callback_data'=>'managePanel']];
-        return json_encode(['inline_keyboard'=>$rows],JSON_UNESCAPED_UNICODE);
-    }
 
     $stmt = $connection->prepare("SELECT * FROM `setting` WHERE `type` = 'BOT_STATES'");
     $stmt->execute();

@@ -461,9 +461,7 @@ if (achbotHandleInstanceContent($update ?? null,$data ?? null,$text ?? null,$use
 require_once __DIR__.'/src/Admin/RenewalSettings.php';
 if (achbotAutoRenewSettingsRoute($connection,(int)$from_id,$update,$userInfo,$cancelKey)) return;
 if(($data=="botSettings" or preg_match('/^changeBot([A-Za-z0-9_]+)$/D',$data,$match)) && ($from_id == $admin || $userInfo['isAdmin'] == true)){
-    if (!achbotAdminCanFor($connection,(int)$from_id,(int)$admin,$data==="botSettings"?'operations':'bot_settings')) return;
-    if ($data==="botSettings" && !achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'bot_settings') &&
-        !\AchBot\Telegram\Conversation\verifiedCallback($update,(int)$from_id,(int)$message_id)) return;
+    if (!achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'bot_settings')) return;
 
     if($data!="botSettings"){
         // Never persist callback-provided arbitrary BOT_STATES keys.

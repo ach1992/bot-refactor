@@ -605,13 +605,15 @@ No destructive work in preview or confirmation.
 Paused work preserves its cursor. Cancel stops the remaining work,
 without undoing earlier committed mutations. Revocation stops new chunks.
 A settings administrator can pause/cancel another actor's work but cannot
-confirm/resume as that actor. Existing operations capability (and payment
-capability for the closed-checkout handler) owns manual maintenance;
-policy edits require existing bot_settings and operations capabilities.
+confirm/resume as that actor. Global Storage is exclusively a Bot Settings
+destination: current Owners and Managers with bot_settings and operations
+authority can view inventory/history, initiate or control maintenance and
+edit its policy. The closed-checkout handler also retains its payment
+capability check. Operators and Support see neither Bot Settings nor Storage
+and cannot enter via old callbacks or editor input. Demotion revokes remaining
+coordinator work through its existing transaction-bound role check.
 History contains counts and request identities, not invoice or customer
-payloads. The Bot Settings landing projection exposes only Storage and Back
-to Operators; Owners and Managers retain their existing settings controls.
-Other settings actions keep their original capability. Storage routes use
+payloads. Other settings actions keep their original capability. Storage routes use
 the existing verified private callback and generation-bound editor admission,
 with policy revision comparison and actor/authority revalidation inside the
 same transaction as a typed change. Manual preview and control use the
@@ -619,9 +621,13 @@ existing coordinator, not transport inside a transaction. Inventory is
 paginated metadata, previews are estimates, and progress shows the exact
 source phase and committed counters, not an invented percentage. History,
 last automatic run and explicit per-category automatic opt-in use the same
-journal. The former global broadcast cleanup destination remains reachable
-from Storage (including valid old callbacks); per-broadcast scoped actions
-remain in place. Physical reclaim explains the distinct authorized maintenance
+journal. Global broadcast-history cleanup, date-wide admission and request history
+remain inside Storage, including valid old callbacks for settings-capable
+actors. Existing individual-broadcast Smart/Deep and management actions
+retain operations authority, with individual-broadcast return navigation
+for Operators. Admitted manual cleanup journal rows remain independently
+scoped to their broadcast and revalidate operations authority before each
+chunk; no historical request is replayed or reinterpreted. Physical reclaim explains the distinct authorized maintenance
 workflow and does not execute DDL.
 
 Advertising pages use original dispatch and entry IDs; draft history uses

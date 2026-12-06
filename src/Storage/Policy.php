@@ -96,10 +96,10 @@ function achbotStorageRole(mysqli $db,int $actor,int $primary,bool $locked): str
     return $role;
 }
 function achbotStorageCategoryAllowed(string $role,string $category): bool {
-    return isset(achbotStorageCategories()[$category]) && achbotAdminLevelCan($role,'operations') &&
+    return isset(achbotStorageCategories()[$category]) && achbotStorageAllowed($role) &&
         ($category!=='abandoned_checkout' || achbotAdminLevelCan($role,'payments'));
 }
-function achbotStoragePolicyAllowed(string $role): bool {
+function achbotStorageAllowed(string $role): bool {
     return achbotAdminLevelCan($role,'bot_settings') && achbotAdminLevelCan($role,'operations');
 }
 
@@ -137,7 +137,7 @@ function achbotStoragePolicySaveLocked(mysqli $db,int $actor,int $primary,?strin
     if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS n')['n']!==1 ||
         (int)(achbotProviderRow($db,'SELECT IS_USED_LOCK(?)=CONNECTION_ID() AS n','s',[achbotDatabaseLockName($db,'storage-maintenance')])['n']??0)!==1)
         throw new LogicException('storage_policy_requires_lease_transaction');
-    if (!achbotStoragePolicyAllowed(achbotStorageRole($db,$actor,$primary,true)))
+    if (!achbotStorageAllowed(achbotStorageRole($db,$actor,$primary,true)))
         return ['status'=>'denied'];
     $row=achbotStoragePolicyRow($db,true);
     $old=achbotStoragePolicyRead($db);
