@@ -1064,6 +1064,14 @@ def validate_proof(name: str, raw: str) -> dict:
             or set(proof["extension_checks"]) != {"source_registered_method_discovery_and_admission",
                 "source_registered_condition_generic_editor","source_registered_requirement_generic_editor_and_proof_guard"}
             or not isinstance(proof.get("performance"),dict)
+            or set(proof.get("lock_checks",[])) != {
+                "actual_legacy_actor_history_and_settings_lock_scope",
+                "actual_canonical_actor_history_and_settings_lock_scope"}
+            or proof.get("lock_measurement") != {
+                mode: {"unrelated_actor": "writable", "unrelated_history": "writable",
+                       "unrelated_setting": "writable", "current_actor": "blocked",
+                       "current_history": "blocked", "current_setting": "blocked"}
+                for mode in ("legacy","canonical")}
             or proof.get("production_mutations") != 0 or proof.get("external_requests") != 0):
         raise ValueError("payment_policy: missing source-real migration/composition proof")
     if name in ci_impact.SERVICE_VARIANTS:

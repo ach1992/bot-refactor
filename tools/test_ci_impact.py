@@ -431,7 +431,7 @@ class ImpactTests(unittest.TestCase):
         for path, expected in (
             ("src/Finance/PromotionReports.php", {"current_promotion_commerce","current_wallet_promotions"}),
             ("src/Finance/Routes/PromotionAdministration.php", {"current_promotion_commerce","current_wallet_promotions"}),
-            ("src/Finance/PromotionGuidedEditor.php", {"current_promotion_commerce","current_wallet_promotions","current_customer_routes"}),
+            ("src/Finance/PromotionGuidedEditor.php", {"current_promotion_commerce","current_wallet_promotions","current_customer_routes","gateway_admin"}),
             ("src/Finance/PromotionEditor.php", {"current_promotion_commerce","current_wallet_promotions"}),
             ("src/Finance/PromotionDrafts.php", {"current_promotion_commerce","current_wallet_promotions"}),
             ("src/Finance/PromotionAdministration.php", {"current_promotion_commerce","current_wallet_promotions"}),

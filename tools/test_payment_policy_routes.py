@@ -102,6 +102,12 @@ def check_routes(w, env, db=DB):
     cases.append('canonical_admin_actual_editor_preview_save_stale_callbacks')
     # Re-open, preview and save after an independent section changed.
     r=admin(callback='gr|p|open_bank_transfer')
+    initial=editor()['draft']
+    for shortcut in ('cap','alternative','phone_path'):
+        r=action(r,shortcut)
+        assert editor()['screen']=='form',r
+        r=action(r,'back')
+        assert editor()['screen']=='home' and editor()['draft']==initial,r
     r=action(r,'cap')
     r=admin(text='120')
     r=action(r,'back')

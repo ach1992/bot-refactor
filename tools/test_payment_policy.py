@@ -5,6 +5,7 @@ import argparse
 import json
 import subprocess
 import shutil
+import selectors
 import database_fixture as owned
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -75,6 +76,49 @@ if __name__ == "__main__":
         # identity; the fixture cannot reach any installation.
         def sql(statement):
             return owned.sql(work,env,statement,db).strip()
+        # Compare the actual legacy and canonical locked evaluation on
+        # identical history and actor data. Existing unrelated rows must
+        # stay writable; current actor/history/settings writes must wait.
+        sql("DELETE FROM setting WHERE type='BOT_STATES'; INSERT INTO setting(type,value) VALUES ('BOT_STATES','{\"fixture_lock_marker\":1}')")
+        sql("INSERT INTO pays(hash_id,user_id,type,price,request_date,state) VALUES ('policy-lock-owned',1001,'BUY_SUB',100,1700000000,'paid'),('policy-lock-other',9002,'BUY_SUB',100,1700000000,'paid')")
+        ids=sql("SELECT id FROM pays WHERE hash_id IN ('policy-lock-owned','policy-lock-other') ORDER BY hash_id DESC").splitlines()
+        owner_pay,other_pay=map(int,ids)
+        settings_id=int(sql("SELECT id FROM setting WHERE type='BOT_STATES'"))
+        other_setting=int(sql("SELECT id FROM setting WHERE type='TICKETS_CATEGORY' LIMIT 1"))
+        lock_checks=[]
+        lock_measurement={}
+        for mode in ('legacy','canonical'):
+            process=subprocess.Popen(['php','-n','-d','extension=mysqlnd','-d','extension=mysqli',
+                str(ROOT/'tools/test_payment_policy_lock_scope.php'),str(work/'mysql.sock'),db,mode],
+                cwd=work,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+            try:
+                with selectors.DefaultSelector() as ready:
+                    ready.register(process.stdout,selectors.EVENT_READ)
+                    assert ready.select(timeout=10),"policy_lock_owner_timeout"
+                    assert process.stdout.readline().strip()=='LOCKED',(mode,process.poll())
+                probes=[
+                    ('unrelated_actor',"UPDATE users SET name='Unrelated fixture' WHERE userid=9002",False),
+                    ('unrelated_history',f"UPDATE pays SET description='Unrelated fixture' WHERE id={other_pay}",False),
+                    ('unrelated_setting',f"UPDATE setting SET value='Fixture' WHERE id={other_setting}",False),
+                    ('current_actor',"UPDATE users SET name='Owned fixture' WHERE userid=1001",True),
+                    ('current_history',f"UPDATE pays SET description='Owned fixture' WHERE id={owner_pay}",True),
+                    ('current_setting',f"UPDATE setting SET value='Fixture' WHERE id={settings_id}",True)]
+                measured={}
+                for name,statement,expected in probes:
+                    cmd=['mariadb','--no-defaults','--protocol=SOCKET','--socket='+str(work/'mysql.sock'),
+                         '-uroot','--batch','--skip-column-names',db]
+                    attempt=subprocess.run(cmd,input='SET innodb_lock_wait_timeout=1; START TRANSACTION; '+statement+'; ROLLBACK;',
+                                           cwd=work,env=env,capture_output=True,text=True,timeout=8)
+                    blocked=attempt.returncode!=0
+                    assert not blocked or '1205' in attempt.stderr,(mode,name,attempt.stderr)
+                    assert blocked==expected,(mode,name,expected,attempt.stderr)
+                    measured[name]='blocked' if blocked else 'writable'
+                lock_measurement[mode]=measured
+            finally:
+                output,errors=process.communicate(input='release\n',timeout=10)
+            assert process.returncode==0 and output.strip()=='RELEASED' and not errors,(mode,output,errors)
+            lock_checks.append('actual_'+mode+'_actor_history_and_settings_lock_scope')
+        sql("DELETE FROM pays WHERE hash_id IN ('policy-lock-owned','policy-lock-other')")
         private_doc=dict(walletState='on',gatewayRuleExemptUsers={'wallet':[987654321]},
                          opaque={'secret':'SYNTHETIC_PRIVATE_FIELD'})
         sql("DELETE FROM setting WHERE type='BOT_STATES'; INSERT INTO setting(type,value) VALUES ('BOT_STATES',CONVERT(UNHEX('"+json.dumps(private_doc).encode().hex()+"') USING utf8mb4))")
@@ -128,8 +172,9 @@ if __name__ == "__main__":
         migrate('apply',empty['before_sha256'],empty['after_sha256'])
         assert json.loads(sql("SELECT value FROM setting WHERE type='BOT_STATES'"))['gatewayPaymentPolicies']['version']==1
         migration_checks=['explicit_operator_cli_preview_apply_stale_noop_fresh_private_output_and_exact_recovery']
-        proof = {**result, "complete": True, "cases": result["checks"]+len(migration_checks)+len(extension_checks),
+        proof = {**result, "complete": True, "cases": result["checks"]+len(migration_checks)+len(extension_checks)+len(lock_checks),
                  "extension_checks":extension_checks,
+                 "lock_checks":lock_checks,"lock_measurement":lock_measurement,
                  "migration_checks":migration_checks,
                  "owned_database": True, "production_mutations": 0, "external_requests": 0}
         if args.report:

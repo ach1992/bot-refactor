@@ -147,11 +147,11 @@ function achbotMethodPolicyEditorBack(array &$e): void {
     if ($screen==='section' || in_array($screen,['preview','test_input','test_route','test_result'],true)) {
         $e['screen']='home';$e['page']=0;return;
     }
+    if ($screen==='form' && isset($e['shortcut'])) {
+        unset($e['shortcut'],$e['form']);$e['screen']='home';$e['page']=0;return;
+    }
     if ($screen==='form' && ($e['form']['index']??0)>0) {
         $e['form']['index']--;return;
-    }
-    if ($screen==='form' && isset($e['shortcut'])) {
-        unset($e['shortcut'],$e['form']);$e['screen']='home';return;
     }
     if (in_array($screen,['types','form','name','audience'],true)) {
         $e['screen']='tree';unset($e['form'],$e['audience']);return;
