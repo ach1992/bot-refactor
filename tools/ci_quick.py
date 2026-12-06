@@ -39,6 +39,7 @@ NATIVE_TESTS = (
     ("payment_ux", "test_post_v9_payment_ux_lifecycle.py"),
     ("current_wallet_promotions", "test_current_wallet_promotions.py"),
     *((name, "test_post_v9_gateway_rules.py") for name in ci_impact.GATEWAY_VARIANTS),
+    ("payment_policy", "test_payment_policy.py"),
     ("manual_checkout_conversation", "test_manual_checkout_conversation.py"),
     ("wallet_first_hosted", "test_wallet_first_hosted.py"),
     ("current_sales_discount", "test_current_sales_discount.py"),
@@ -1055,6 +1056,12 @@ def validate_proof(name: str, raw: str) -> dict:
     if (proof.get("complete") is not True and proof.get("pass") is not True and
             proof.get("status") != "PASS" and proof.get("result") != "PASS"):
         raise ValueError(f"{name}: no affirmative current functional test result")
+    if name == "payment_policy" and (
+            proof.get("owned_database") is not True
+            or type(proof.get("source_real_parity_cases")) is not int
+            or proof["source_real_parity_cases"] <= 0
+            or proof.get("production_mutations") != 0 or proof.get("external_requests") != 0):
+        raise ValueError("payment_policy: missing source-real migration/composition proof")
     if name in ci_impact.SERVICE_VARIANTS:
         section, mode = ci_impact.SERVICE_VARIANTS[name]
         modes = ["strict", "off"] if mode == "both" else [mode]

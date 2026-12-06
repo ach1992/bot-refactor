@@ -517,11 +517,8 @@ function achbotPayUxAudienceModes(): array {
             'no_active_order'=>\achbotMessage('payment.payment_lifecycle.pay_ux_audience_modes.text.3310f2a1e3'),'off'=>\achbotMessage('payment.payment_lifecycle.pay_ux_audience_modes.text.29dbbef63d')];
 }
 function achbotPayUxAudienceMethods(): array {
-    return [
-        'nowpayments'=>\achbotMessage('payment.payment_lifecycle.pay_ux_audience_methods.n_o_w_payments.83db3cb125'),'zarinpal'=>\achbotMessage('automatic_gateway_review.provider_zarinpal'),'nextpay'=>\achbotMessage('payment.payment_lifecycle.pay_ux_audience_methods.text.d5f4cc2d6e'),
-        'bank_transfer'=>\achbotMessage('automatic_gateway_review.provider_bank_transfer'),'gift_card'=>\achbotMessage('manual_payment.receipt_helpers.manual_label.text.3904ef0f3d'),
-        'manual_usdt'=>\achbotMessage('manual_payment.receipt_helpers.manual_label.text.2f1fd66193'),'manual_trx'=>\achbotMessage('manual_payment.receipt_helpers.manual_label.text.ea9faa7b63'),'wallet'=>\achbotMessage('labels.wallet')
-    ];
+    require_once __DIR__.'/ReceiptMethods.php';
+    return array_map(static fn($definition)=>($definition['label'])(),achbotCheckoutMethodRegistry());
 }
 /** Current exact settings row under the existing owner/setting lock order.
  * Call only inside the caller's admission transaction. */
@@ -552,19 +549,12 @@ function achbotPayUxCurrentDocumentLocked(mysqli $db,string $type): ?array {
 
 /** Single method flag owner for presentation and locked admission. */
 function achbotPayUxMethodFlag(string $method,?string $subjectType): ?string {
-    return match($method) {
-        'wallet'=>'walletState',
-        'bank_transfer'=>'cartToCartState',
-        'gift_card'=>'giftCardState',
-        'manual_usdt','manual_trx'=>'manualUsdtState',
-        'zarinpal'=>'zarinpal',
-        'nextpay'=>'nextpay',
-        'nowpayments'=>$subjectType===null || $subjectType===''?null:
-            ($subjectType==='INCREASE_WALLET'?'nowPaymentWallet':'nowPaymentOther'),
-        default=>null
-    };
+    require_once __DIR__.'/ReceiptMethods.php';
+    $flags=achbotCheckoutMethodDefinition($method)['flags']??[];
+    if (isset($flags['default'])) return $flags['default'];
+    if ($subjectType===null || $subjectType==='') return null;
+    return $flags[$subjectType==='INCREASE_WALLET'?'topup':'service']??null;
 }
-
 /** A shared snapshot is supplied only by a caller owning the current
  * settings lock when $final is true; never pass request state for admission.
  * $amountFallback is an independently satisfied, positive invoice threshold

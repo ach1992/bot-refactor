@@ -524,13 +524,13 @@ function achbotCheckoutPaymentOptionsLocked(mysqli $db,int $actor,string $type,i
     if ($price<=0) return [];
     $states=achbotPayUxCurrentStatesLocked($db)??[];
     $keys=null;$methods=[];
-    foreach (achbotPayUxAudienceMethods() as $method=>$label) {
-        if ($type==='INCREASE_WALLET' && $method==='wallet') continue;
+    foreach (achbotCheckoutMethodRegistry() as $method=>$definition) {
+        if ($type==='INCREASE_WALLET' && !$definition['topup']) continue;
         if (!achbotCheckoutMethodAllowedLocked($db,$method,$actor,$states,$type,$price)) continue;
         $networks=[];
-        if ($method!=='wallet') {
+        if ($definition['kind']!=='wallet') {
             $keys??=achbotPayUxCurrentDocumentLocked($db,'PAYMENT_KEYS')??[];
-            $def=achbotCreditMethodRegistry()[$method]??[];
+            $def=$definition['receipt'];
             if (isset($def['manual_quote'])) {
                 $configured=achbotManualConfigurations($method,$keys);
                 if (!$configured) continue;

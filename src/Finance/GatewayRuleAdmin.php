@@ -417,17 +417,18 @@ function achbotGatewayAdminMarkup(array $rows): string {
     return json_encode(['inline_keyboard'=>$rows],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
 }
 function achbotGatewayAdminMethodFlags(string $method,array $state): string {
-    $flags=[
-        'nowpayments'=>['nowPaymentWallet'=>\achbotMessage('payment_settings.gateway_rule_admin.gateway_admin_method_flags.text.c7cf334c78'),'nowPaymentOther'=>\achbotMessage('payment_settings.gateway_rule_admin.gateway_admin_method_flags.text.452e2203fa')],
-        'zarinpal'=>['zarinpal'=>\achbotMessage('payment_settings.gateway_rule_admin.gateway_admin_method_flags.text.a3fa2a3ffc')],'nextpay'=>['nextpay'=>\achbotMessage('payment_settings.gateway_rule_admin.gateway_admin_method_flags.text.a3fa2a3ffc')],
-        'bank_transfer'=>['cartToCartState'=>\achbotMessage('payment_settings.gateway_rule_admin.gateway_admin_method_flags.text.a3fa2a3ffc')],
-        'gift_card'=>['giftCardState'=>\achbotMessage('payment_settings.gateway_rule_admin.gateway_admin_method_flags.text.a3fa2a3ffc')],
-        'manual_usdt'=>['manualUsdtState'=>\achbotMessage('payment_settings.gateway_rule_admin.gateway_admin_method_flags.text.a3fa2a3ffc')],
-        'manual_trx'=>['manualUsdtState'=>\achbotMessage('payment_settings.gateway_rule_admin.gateway_admin_method_flags.text.a3fa2a3ffc')],
-        'wallet'=>['walletState'=>\achbotMessage('payment_settings.gateway_rule_admin.gateway_admin_method_flags.text.a3fa2a3ffc')]
-    ];
+    require_once __DIR__.'/ReceiptMethods.php';
+    $flags=achbotCheckoutMethodDefinition($method)['flags']??[];
+    $names=[];
+    foreach ($flags as $route=>$flag) {
+        $names[$flag]=match($route) {
+            'topup'=>achbotMessage('payment_settings.gateway_rule_admin.gateway_admin_method_flags.text.c7cf334c78'),
+            'service'=>achbotMessage('payment_settings.gateway_rule_admin.gateway_admin_method_flags.text.452e2203fa'),
+            default=>achbotMessage('payment_settings.gateway_rule_admin.gateway_admin_method_flags.text.a3fa2a3ffc')
+        };
+    }
     $labels=[];
-    foreach ($flags[$method]??[] as $key=>$label) {
+    foreach ($names as $key=>$label) {
         $labels[]=$label.': '.(($state[$key]??'off')==='on'?\achbotMessage('payment_settings.gateway_rule_admin.gateway_admin_method_flags.text.be9fd3bd1b'):\achbotMessage('payment_settings.gateway_rule_admin.gateway_admin_method_flags.text.841b8cb341'));
     }
     return implode(\achbotMessage('payment_settings.gateway_rule_admin.gateway_admin_method_flags.text.11735aabd3'),$labels);

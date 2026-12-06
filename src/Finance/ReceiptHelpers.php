@@ -125,19 +125,16 @@ function achbotManualConfigurations(string $method,array $keys): array {
     return $available;
 }
 
-function achbotManualCryptoTag(string $network): ?string {
-    return match($network) {'BEP20'=>'b','TRC20'=>'c','ERC20'=>'e','TRON'=>'t',default=>null};
-}
 /** Input is the safe current method/network snapshot, not request globals. */
 function achbotManualCryptoOptions(array $methods): array {
     $available=[];
-    foreach (['manual_usdt','manual_trx'] as $method) {
+    foreach (achbotCheckoutMenuMethods() as $method=>$definition) {
+        if (($definition['group']??null)!=='crypto') continue;
         foreach ($methods[$method]??[] as $network) {
-            $tag=achbotManualCryptoTag($network);
-            if ($tag===null) continue;
-            $available[$tag]=['provider'=>$method,'network'=>$network,
-                'label'=>$method==='manual_trx'?\achbotMessage('manual_payment.receipt_helpers.manual_crypto_options.t_r_x__t_r_o_n.e3a2653517'):
-                    \achbotMessage('manual_payment.receipt_helpers.manual_crypto_options.u_s_d_t.1974a6095a').$network];
+            foreach ($definition['choices'] as $tag=>$choice) {
+                if ($choice['network']!==$network) continue;
+                $available[$tag]=['provider'=>$method,'network'=>$network,'label'=>($choice['label'])()];
+            }
         }
     }
     return $available;
@@ -186,7 +183,7 @@ function achbotManualSelectedMethod(mysqli $connection, array $payInfo): ?string
         $row = $stmt->get_result()->fetch_assoc();
         $stmt->close();
         $method = (string)($row['provider'] ?? '');
-        return in_array($method, ['bank_transfer', 'gift_card', 'manual_usdt','manual_trx'], true) ? $method : null;
+        return achbotCreditMethodHas($method,'manual_quote') ? $method : null;
     } catch (Throwable $error) {
         return null;
     }
@@ -195,7 +192,7 @@ function achbotManualSelectedMethod(mysqli $connection, array $payInfo): ?string
 
 function achbotManualClaim(mysqli $connection, array $payInfo, string $method, int $userId,
                            ?string $chosenNetwork = null,?string $expectedMode=null): bool {
-    if (!in_array($method, ['bank_transfer', 'gift_card', 'manual_usdt','manual_trx'], true) ||
+    if (!achbotCreditMethodHas($method,'manual_quote') ||
         (int)$payInfo['user_id'] !== $userId) return false;
     try {
         require_once __DIR__.'/CheckoutAdmission.php';

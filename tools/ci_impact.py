@@ -271,6 +271,8 @@ GROUPS = (
      "current_sales_discount wallet_first_service_execution current_promotion_commerce current_referral_settings"),
     # Actual operations of the shared customer-route driver. A path used
     # by one switch branch is not a dependency of every driver consumer.
+    ("src/Finance/PaymentPolicy*.php src/Finance/GatewayRules.php src/Finance/ReceiptMethods.php src/Finance/PhoneAssurance.php src/Finance/ServiceHistory.php src/Customers/Audience.php src/Customers/PhoneIdentity.php src/Finance/CheckoutAdmission.php src/Finance/PaymentLifecycle.php",
+     "payment_policy"),
     ("src/Customers/PhoneIdentity.php src/Finance/PhoneAssurance.php",
      "phone_assurance"),
     ("src/Finance/PhoneAssurance*.php src/Finance/PhoneCheckout.php src/Finance/Routes/PhoneAssurance.php src/Customers/PhoneIdentity.php",

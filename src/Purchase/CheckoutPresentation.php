@@ -9,41 +9,21 @@ require_once __DIR__.'/Core.php';
 /** Compact UI coordinates for existing method/network routes. They contain
  * no amount or authorization; the selected original draft owns both. */
 function achbotPhoneCheckoutChoice(string $tag): ?array {
-    return match($tag) {
-        'B'=>['method'=>'bank_transfer','network'=>null],
-        'G'=>['method'=>'gift_card','network'=>null],
-        'N'=>['method'=>'nowpayments','network'=>null],
-        'Z'=>['method'=>'zarinpal','network'=>null],
-        'P'=>['method'=>'nextpay','network'=>null],
-        'W'=>['method'=>'wallet','network'=>null],
-        'b'=>['method'=>'manual_usdt','network'=>'BEP20'],
-        'c'=>['method'=>'manual_usdt','network'=>'TRC20'],
-        'e'=>['method'=>'manual_usdt','network'=>'ERC20'],
-        't'=>['method'=>'manual_trx','network'=>'TRON'],
-        default=>null
-    };
+    $choice=achbotCheckoutChoiceDefinition($tag);
+    return $choice===null?null:['method'=>$choice['method'],'network'=>$choice['network']];
 }
 function achbotPhoneCheckoutButton(string $tag,string $hash,string $botUrl,array $needed): ?array {
-    $choice=achbotPhoneCheckoutChoice($tag);
+    $choice=achbotCheckoutChoiceDefinition($tag);
     if (!$choice) return null;
     $method=$choice['method'];
-    $label=match($tag) {
-        'B'=>achbotMessage('legacy_buttons.cart_to_cart'),
-        'G'=>achbotMessage('legacy_buttons.gift_card'),
-        'N'=>achbotMessage('legacy_buttons.now_payment_gateway'),
-        'Z'=>achbotMessage('legacy_buttons.zarinpal_gateway'),
-        'P'=>achbotMessage('legacy_buttons.nextpay_gateway'),
-        'W'=>achbotMessage('legacy_buttons.pay_with_wallet'),
-        default=>achbotManualCryptoOptions([$method=>[$choice['network']]])[$tag]['label']
-    };
+    $label=($choice['label'])();
     if (isset($needed[$method]))
         return ['text'=>$label.achbotMessage('phone_assurance.required_suffix'),'callback_data'=>'pv_'.$tag.'_'.$hash];
-    if (in_array($tag,['N','Z','P'],true)) {
+    if ($choice['kind']==='hosted') {
         $url=achbotPayUxHostedLink($method,$hash,$botUrl);
         return $url===null?null:['text'=>$label,'url'=>$url];
     }
-    $prefix=match($tag) {'B'=>'pm_b_','G'=>'pm_g_','W'=>'pw_',default=>'mc_'.$tag.'_'};
-    return ['text'=>$label,'callback_data'=>$prefix.$hash];
+    return ['text'=>$label,'callback_data'=>$choice['callback_prefix'].$hash];
 }
 
 /** Shared payment rows for every current checkout. Preserve OFF behavior
@@ -65,25 +45,33 @@ function achbotCheckoutPaymentKeyboard(string $mode,string $hash,int $amount,arr
     if ($selected!==null) {
         $choice=achbotPhoneCheckoutChoice($selected);
         if ($choice && in_array($choice['method'],$methods,true) &&
-            !isset($needed[$choice['method']]) && ($mode!=='topup' || $selected!=='W')) {
+            !isset($needed[$choice['method']]) && ($mode!=='topup' || achbotCheckoutMethodDefinition($choice['method'])['topup'])) {
             $button=achbotPhoneCheckoutButton($selected,$hash,$botUrl,$needed);
             if ($button!==null) return [[$button],[['text'=>achbotMessage('phone_assurance.back_methods'),'callback_data'=>'pv_back_'.$hash]]];
         }
     }
-    $keyboard=[];
-    foreach (['B','G'] as $tag)
-        if (in_array(achbotPhoneCheckoutChoice($tag)['method'],$methods,true))
-            $keyboard[]=[achbotPhoneCheckoutButton($tag,$hash,$botUrl,$needed)];
-    $crypto=array_values(array_intersect(['manual_usdt','manual_trx'],$methods));
-    if ($crypto) {
-        $label=achbotMessage('purchase.catalogue.button.e729457ba2');
-        if (!array_diff($crypto,array_keys($needed))) $label.=achbotMessage('phone_assurance.required_suffix');
-        $keyboard[]=[['text'=>$label,'callback_data'=>'mcm_'.$hash]];
-    }
-    foreach (['N','Z','P','W'] as $tag) {
-        if (($tag==='W' && $mode==='topup') || !in_array(achbotPhoneCheckoutChoice($tag)['method'],$methods,true)) continue;
-        $button=achbotPhoneCheckoutButton($tag,$hash,$botUrl,$needed);
-        if ($button!==null) $keyboard[]=[$button];
+    $keyboard=[];$renderedGroups=[];
+    $registered=achbotCheckoutMenuMethods();
+    $groups=achbotCheckoutMenuGroups();
+    foreach ($registered as $method=>$definition) {
+        if (!in_array($method,$methods,true) || ($mode==='topup' && !$definition['topup'])) continue;
+        $group=$definition['group']??null;
+        if ($group!==null) {
+            if (isset($renderedGroups[$group])) continue;
+            $renderedGroups[$group]=true;
+            $members=[];
+            foreach ($registered as $candidate=>$meta)
+                if (($meta['group']??null)===$group && in_array($candidate,$methods,true) &&
+                    ($mode!=='topup' || $meta['topup'])) $members[]=$candidate;
+            $label=($groups[$group]['label'])();
+            if (!array_diff($members,array_keys($needed))) $label.=achbotMessage('phone_assurance.required_suffix');
+            $keyboard[]=[['text'=>$label,'callback_data'=>$groups[$group]['callback_prefix'].$hash]];
+        } else {
+            foreach ($definition['choices'] as $tag=>$unused) {
+                $button=achbotPhoneCheckoutButton($tag,$hash,$botUrl,$needed);
+                if ($button!==null) $keyboard[]=[$button];
+            }
+        }
     }
     return $keyboard;
 }
