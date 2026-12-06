@@ -130,6 +130,34 @@ def main():
                       "gatewayRuleExemptUsers":{"wallet":[123]}},{})
                 assert has(invoke(3),"gateway_policies","BLOCK")
         cases.append("malformed_legacy_map_readiness_rejects_numeric_keys")
+        # Canonical configuration uses the actual source parser and tree
+        # composition; readiness is potential, never an admission proof.
+        def leaf(kind, **args):
+            return {"kind":kind,"args":args or []}
+        def policy(*expr):
+            return {"first_admission_constraints":[],
+                    "access":[{"id":str(i),"name":"","enabled":True,"expression":e}
+                              for i,e in enumerate(expr)],"global_requirements":[]}
+        canonical={"walletState":"on","gatewayPaymentPolicies":{"version":1,
+            "methods":{m:policy(leaf("nobody")) for m in configured["methods"]}}}
+        seed(canonical,{})
+        assert invoke(3)["methods"]["wallet"]["offerability"]=="configured_but_policy_denied"
+        methods=canonical["gatewayPaymentPolicies"]["methods"]
+        methods["wallet"]=policy(leaf("phone",mode="iran_mobile"))
+        seed(canonical,{})
+        assert invoke(0)["methods"]["wallet"]["offerability"]=="potentially_offerable"
+        methods["wallet"]=policy(leaf("route",value="topup"))
+        seed(canonical,{})
+        assert invoke(3)["methods"]["wallet"]["offerability"]=="configured_but_policy_denied"
+        methods["wallet"]=policy(leaf("amount",operator="at_most",amount=0))
+        seed(canonical,{})
+        assert invoke(3)["methods"]["wallet"]["offerability"]=="configured_but_policy_denied"
+        seed({**canonical,"gatewayAudience":{}},{})
+        assert has(invoke(3),"gateway_policies","BLOCK")
+        methods["wallet"]=policy(leaf("unregistered"))
+        seed(canonical,{})
+        assert has(invoke(3),"gateway_policies","BLOCK")
+        cases.append("canonical_policy_readiness_and_mixed_ownership_denial")
         seed({"manualUsdtState":"on"},{"manualUsdtWalletBEP20":"0x"+"a"*40,"manualUsdtRateToman":"1000"})
         r=invoke(0)
         assert r["methods"]["manual_trx"]["offerability"]=="not_offered"
