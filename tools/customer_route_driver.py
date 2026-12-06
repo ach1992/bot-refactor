@@ -550,13 +550,14 @@ case 'selector_recover':
 case 'wallet':
     try {$events[]=['wallet',achbotCheckoutWallet($connection,$spec['hash'],$from_id, $botState)];}
     catch (DomainException $e) {if (empty($spec['expect_denied'])) throw $e; $events[]=['denied',$e->getMessage()];}
-    catch (mysqli_sql_exception $e) {
+    catch (mysqli_sql_exception|AchbotProviderStorageException $e) {
         // MariaDB snapshot isolation may refuse a locking CURRENT read of
         // a concurrently modified row (ER_CHECKREAD). Only that precise
         // refusal is accepted in the synchronized test, followed by a
         // fresh transaction that must observe the revoked policy.
-        if (empty($spec['expect_conflict']) || (int)$e->getCode()!==1020) throw $e;
-        $events[]=['snapshot_conflict',(int)$e->getCode()];
+        $errno=$e instanceof AchbotProviderStorageException?$e->sqlErrno:(int)$e->getCode();
+        if (empty($spec['expect_conflict']) || $errno!==1020) throw $e;
+        $events[]=['snapshot_conflict',$errno];
     }
     break;
 case 'shortcut':

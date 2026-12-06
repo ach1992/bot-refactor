@@ -12,6 +12,7 @@ if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
 require_once __DIR__ . '/../../messages/loader.php'; // ACHBOT_TEXT_CATALOG
 require_once __DIR__.'/../Diagnostics/EventLog.php';
 require_once __DIR__.'/../Telegram/Response.php';
+require_once __DIR__.'/../Panel/ProviderStorage.php';
 
 function achbotPayUxTable(mysqli $db, string $name): bool {
     if (!in_array($name, ['payment_attempts','payment_transactions',

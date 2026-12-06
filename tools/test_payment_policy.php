@@ -183,6 +183,32 @@ if ($argc>1) {
                 }
             }
         }
+        // Same transaction, actor, settings and source facts on both paths.
+        // Use actual statement execution counters, not theoretical estimates.
+        $queryCount=static function() use ($db): int {
+            $row=$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetch_assoc();
+            return (int)$row['Value'];
+        };
+        $performance=[];
+        foreach (['unconfigured'=>0,'shared_history'=>4,'fallback'=>5,'phone'=>6] as $label=>$profileIndex) {
+            $states=$flags+$profiles[$profileIndex];
+            $current=achbotMethodPolicyMigratedStates($states,$keys,$now);
+            $measure=static function(callable $run) use ($queryCount): array {
+                $before=$queryCount();$start=hrtime(true);
+                for ($i=0;$i<10;++$i) $run();
+                return ['selects'=>$queryCount()-$before,'elapsed_ms'=>round((hrtime(true)-$start)/1e6,2)];
+            };
+            $old=$measure(static function() use($db,$keys,$states,$now){
+                foreach ($keys as $key)
+                    if (achbotCheckoutMethodAllowedLocked($db,$key,1001,$states,'BUY_SUB',750000))
+                        achbotPhoneAssuranceDecisionLocked($db,1001,$states,$key,$now);
+            });
+            $new=$measure(static function() use($db,$keys,$current,$now){
+                $snap=achbotCheckoutPolicySnapshotLocked($db,1001,'BUY_SUB',750000,$current,$now);
+                foreach ($keys as $key) achbotCheckoutPolicyDecision($snap,$key);
+            });
+            $performance[$label]=['iterations'=>10,'legacy'=>$old,'canonical'=>$new];
+        }
         $fact=achbotMethodPolicyContext($db,1001,750000,'buy',$now,true);
         policySame(4,($fact['history'])('buy',0,'older'),'all original facts');
         policySame(1,($fact['history'])('buy',90,'older'),'old history');
@@ -219,4 +245,4 @@ if ($argc>1) {
     policySame($after,achbotProviderRow($db,"SELECT value FROM setting WHERE type='BOT_STATES' ORDER BY id LIMIT 1")['value'],'ambiguous migration untouched');
     $db->close();
 }
-echo json_encode(['status'=>'PASS','checks'=>$checks,'source_real_parity_cases'=>$parity??0],JSON_THROW_ON_ERROR),"\n";
+echo json_encode(['status'=>'PASS','checks'=>$checks,'performance'=>$performance??[],'source_real_parity_cases'=>$parity??0],JSON_THROW_ON_ERROR),"\n";

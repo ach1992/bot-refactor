@@ -119,7 +119,7 @@ def extract(bot:bytes,cfg:bytes):
     stop=bot.index(b"require __DIR__ . '/src/Agent/Discounts.php';",start)
     route=b'<?php\n'+bot[start:stop]
     a=bot.index(b'if(($data=="gateWays_Channels"')
-    b=bot.index(b'// Strict, source-authenticated private operator rules.',a)
+    b=bot.index(b'// Unified policy editor is the sole access/requirement writer.',a)
     gateway_menu_route=b'<?php\n'+bot[a:b]
     return webhook,menu,route,gateway_menu_route
 def sql(w,e,q):

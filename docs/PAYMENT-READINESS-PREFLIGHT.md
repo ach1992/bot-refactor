@@ -32,7 +32,7 @@ This is not a full web-server routing or arbitrary extension audit.
 The tool reads BOT_STATES, PAYMENT_KEYS and the payment-key editor source
 marker for configuration checks. Missing settings on a newly initialized
 database mean unconfigured, not invalid schema. Duplicate or malformed
-payment settings documents and invalid current gateway rules are reported.
+payment settings documents and invalid or unmigrated payment policies are reported.
 Editor source-marker findings are independent of payment-processing readiness:
 a missing marker is normal on a fresh installation; well-formed historical
 field revisions do not prevent current field edits. Duplicate or malformed
@@ -41,8 +41,8 @@ processing is broken. The presence of noncurrent keys is reported for
 controlled reconciliation, without listing individual key names. No settings,
 history, or credentials are printed or deleted. A method is potentially
 offerable only with its switch, required local settings and an effective
-policy allowing some audience or an explicit valid user exemption.
-It uses the current manual destination/rate helpers and current gateway-rule
+canonical policy with a potentially satisfiable access path and mandatory conditions.
+It uses the current manual destination/rate helpers and canonical payment-policy
 parser. It does not test a real customer's eligibility, balance or merchant.
 API credentials are checked only for local configuration/envelope presence,
 never decrypted or authenticated. The private webhook encryption key,
