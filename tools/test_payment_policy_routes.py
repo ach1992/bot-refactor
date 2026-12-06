@@ -244,6 +244,84 @@ def check_routes(w, env, db=DB):
     r=action(r,'discard')
     assert r['user']['step']=='none' and document()==old
     cases.append('canonical_admin_transport_ack_replacement_cas_home')
+    # Rejected, uncertain and CAS-drifted forms must not consume text
+    # intended for the last confirmed screen. Refresh is edit-only.
+    for outcome,wire in [(None,{}),(malformed,{}),(ack(81),{'fixture_phone_cas_drift':['edit',0]})]:
+        old=document();r=admin(callback='gr|p|open_gift_card');prior=editor()
+        cap=next(c for c in callbacks(r) if c.endswith('_cap'))
+        r=admin(callback=cap,edit_result=outcome,**wire)
+        current=editor()
+        assert current['screen']=='form' and current['prompt_token']!=current['token'],current
+        draft=current['draft']
+        r=admin(text='750000',edit_result=reject,record_delete=True)
+        assert editor()==current and document()==old and effects()==admitted,r
+        assert len([e for e in r['events'] if e[0]=='edit'])==1,r
+        assert not any(e[0] in ('delete','markup') or (e[0]=='send' and e[2]) for e in r['events']),r
+        # A fresh request may acknowledge the known target but must not
+        # consume the same text that initiated the recovery.
+        r=admin(text='750000')
+        recovered=editor()
+        assert recovered['screen']=='form' and recovered['draft']==draft and recovered['prompt_token']==recovered['token'],r
+        assert recovered['update']>current['update'],recovered
+        r=admin(text='750000',update_id=recovered['update']-1)
+        assert editor()==recovered and document()==old and effects()==admitted,r
+        r=admin(text='750000')
+        assert editor()['draft']['first_admission_constraints'][-1]==leaf('amount',operator='at_most',amount=750000),r
+        r=action(r,'back');r=action(r,'back');r=action(r,'discard')
+        assert r['user']['step']=='none' and document()==old and effects()==admitted,r
+    cases.append('canonical_admin_unconfirmed_form_refresh_never_consumes_input')
+    # Exact current preview token from an authenticated keyboard is a
+    # positive delivery readback. Without it the locked writer must refuse,
+    # even when called directly with otherwise valid role/source/preview.
+    for outcome,wire,readback_id in [(None,{},81),(reject,{'send_result':None},954)]:
+        old=document();r=admin(callback='gr|p|open_gift_card')
+        previous=editor()
+        preset='nobody' if previous['draft']['access'][0]['expression']==leaf('everyone') else 'everyone'
+        r=action(r,preset)
+        preview=next(c for c in callbacks(r) if c.endswith('_preview'))
+        r=admin(callback=preview,edit_result=outcome,record_delete=True,**wire)
+        unbound=editor()
+        assert unbound['ready'] and unbound['screen']=='preview' and unbound['prompt_token']!=unbound['token'],r
+        save=next(c for c in callbacks(r) if c.endswith('_save'))
+        markup=next(e[2] for e in reversed(r['events']) if e[0] in ('edit','send') and e[2] and save in e[2])
+        source_before=sql("SELECT value FROM setting WHERE type='ACHBOT_ADMIN_GATEWAY_SOURCE'")
+        r=admin(callback=save,callback_markup=markup,fixture_direct_policy_save=True)
+        assert r['events']==[['save_denied','payment_policy_editor_stale']] and editor()==unbound,r
+        r=admin(callback=save,unproven_button=True,message_id=readback_id)
+        assert editor()==unbound and document()==old,r
+        assert sql("SELECT value FROM setting WHERE type='ACHBOT_ADMIN_GATEWAY_SOURCE'")==source_before
+        r=admin(callback=save,callback_markup=markup,message_id=readback_id,record_delete=True)
+        assert r['user']['step']=='none' and document()['gatewayPaymentPolicies']['methods']['gift_card']['access'][0]['expression']==leaf(preset),r
+        assert not any(e[0] in ('delete','send') for e in r['events']),r
+        assert effects()==admitted,r
+    # Stale controls can refresh an unconfirmed screen without applying
+    # their old action. Explicit cancel remains possible after recovery.
+    old=document();r=admin(callback='gr|p|open_gift_card')
+    cap=next(c for c in callbacks(r) if c.endswith('_cap'))
+    r=admin(callback=cap,edit_result=None)
+    unbound=editor()
+    r=admin(callback=cap)
+    assert editor()['screen']=='form' and editor()['draft']==unbound['draft'] and editor()['prompt_token']==editor()['token'],r
+    cancel=subprocess.check_output(['php','-r',"require 'messages/loader.php'; echo achbotMessage('legacy_buttons.cancel');"],cwd=ROOT,text=True)
+    r=admin(text=cancel)
+    assert r['user']['step']=='none' and document()==old and effects()==admitted,r
+    cases.append('canonical_admin_unbound_preview_requires_positive_readback_and_cancel')
+    # Actual replacement HTML-mode notices and literal admin input are
+    # the coverage replacing the retired gateway-specific send producers.
+    import html
+    old=document();r=admin(callback='gr|p|open_gift_card')
+    r=action(r,'section_access');r=action(r,'entry_0');r=action(r,'name')
+    name='Fixture <b>name</b> & "literal"'
+    r=admin(text=name)
+    assert editor()['draft']['access'][0]['name']==name,r
+    r=action(r,'back');r=action(r,'back');r=action(r,'preview')
+    notices=[e[1] for e in r['events'] if e[0] in ('send','edit') and e[3]=='HTML']
+    assert any(name in html.unescape(body) and name not in body and '<b>name</b>' not in body for body in notices),r
+    r=action(r,'save')
+    assert r['user']['step']=='none' and any(e[0] in ('send','edit') and e[3]=='HTML' for e in r['events']),r
+    assert document()['gatewayPaymentPolicies']['methods']['gift_card']['access'][0]['name']==name and effects()==admitted
+    cases.append('canonical_admin_literal_preview_and_saved_notice_html')
+
     # Add/remove IDs in the actual shared condition picker, retaining absent
     # customer IDs and the original condition until an explicit Save.
     old=document()

@@ -54,7 +54,8 @@ try {
         return;
     }
     if ($phoneReserved) {
-        if (preg_match('/\Apv_(B|G|N|Z|P|W|b|c|e|t|back)_([A-Za-z0-9_-]{1,50})\z/D',$phoneAction,$m))
+        if (preg_match('/\Apv_([A-Za-z0-9]+)_([A-Za-z0-9_-]{1,50})\z/D',$phoneAction,$m) &&
+            ($m[1]==='back' || achbotPhoneCheckoutChoice($m[1])!==null))
             achbotPhoneOpenCheckout($connection,$phoneActor,$userInfo,$update,$m[2],$m[1]);
         return;
     }

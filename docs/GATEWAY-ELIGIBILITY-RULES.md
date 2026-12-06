@@ -7,8 +7,8 @@ before authorizing installed tests.
 ## Scope and data model
 
 `BOT_STATES.gatewayPaymentPolicies` is the sole persisted access policy:
-version 1, with a complete `methods` map keyed by the source-owned checkout
-registry. Each method has:
+initial roster version 1, with a complete `methods` map for that revision
+of the source-owned checkout registry. Each method has:
 
 - `first_admission_constraints`: conditions which must all pass, such as an
   inclusive maximum final amount. An empty list imposes no constraint.
@@ -130,8 +130,13 @@ Saving requires a current preview and an authenticated private source,
 current role, owned editor step, token and exact prompt identity. The
 acknowledged Telegram message is bound using an exact temporary-state CAS,
 including an edit to the same message. A rejected or uncertain delivery
-does not authorize an invented prompt. Home/Back and stale callbacks cannot
-commit abandoned drafts. The existing named settings writer and actor row
+does not authorize typed input or Save under an unseen form. A verified
+callback from the exact current token on the bot-owned keyboard can recover
+the prompt (including an acknowledged-lost replacement ID). A later
+operator input or verified old button can refresh the known card without
+consuming the input or sending a duplicate form; successful refresh fences
+earlier updates. Home/Cancel remains available; stale callbacks cannot commit
+abandoned drafts. The existing named settings writer and actor row
 locks serialize writes. Independent methods are preserved; disjoint
 section edits can rebase only with a new preview. Overlapping changes
 require explicit discard or a new draft; stale values never overwrite the
@@ -172,7 +177,19 @@ below for the subsequent canonical policy migration.
 
 Register method capabilities and presentation metadata in
 `ReceiptMethods.php`; its actual adapter supplies configuration, invoice
-and proof behavior. Register typed leaves in `PaymentPolicyFacts.php` with
+and proof behavior. A registration declares its immutable `policy_since`
+roster revision and explicit `policy_default` (everyone/nobody). For a new
+method, advance the roster revision; do not edit older introduction
+revisions. The eight initial methods are revision 1. A previous document
+must contain exactly its historical roster with valid policies before any
+later method receives its source default. An incomplete current revision,
+unknown revision or unexpected key remains invalid. A new method still
+needs its availability flag and actual configured adapter; registry
+expansion does not toggle it on. Expansion is read-only until explicit
+policy Save or an operator preview/apply of the evolved document. Removal
+or a change to historical method identity requires a separately designed
+migration, not silent key loss. Compact phone choices use source-registered
+unique alphanumeric tags (the existing `back` action is reserved). Register typed leaves in `PaymentPolicyFacts.php` with
 validation, evaluation and editor metadata. Generic expression evaluation
 and editor navigation need no method-specific or leaf-specific changes.
 A new actionable proof also needs an actual supported customer transport

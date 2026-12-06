@@ -27,23 +27,23 @@ function achbotCreditMethodRegistry(): array {
     $api['api_checker']='achbotCreditCheckGiftApi';
     return [
         'bank_transfer'=>$bank+['manual_configuration'=>'achbotManualBankOptions','label'=>static fn()=>achbotMessage('manual_payment.receipt_helpers.manual_label.text.ace4b5ad89'),
-            'checkout'=>['admin_order'=>40,'menu_order'=>10,'flags'=>['default'=>'cartToCartState'],
+            'checkout'=>['policy_since'=>1,'policy_default'=>'everyone','admin_order'=>40,'menu_order'=>10,'flags'=>['default'=>'cartToCartState'],
                 'label'=>static fn()=>achbotMessage('automatic_gateway_review.provider_bank_transfer'),
                 'choices'=>['B'=>achbotCheckoutChoiceMeta(null,static fn()=>achbotMessage('legacy_buttons.cart_to_cart'),'pm_b_')]]],
         'gift_card'=>$api+['manual_configuration'=>'achbotManualGiftOptions','label'=>static fn()=>achbotMessage('manual_payment.receipt_helpers.manual_label.text.3904ef0f3d'),
-            'checkout'=>['admin_order'=>50,'menu_order'=>20,'flags'=>['default'=>'giftCardState'],
+            'checkout'=>['policy_since'=>1,'policy_default'=>'everyone','admin_order'=>50,'menu_order'=>20,'flags'=>['default'=>'giftCardState'],
                 'choices'=>['G'=>achbotCheckoutChoiceMeta(null,static fn()=>achbotMessage('legacy_buttons.gift_card'),'pm_g_')]]],
         'manual_usdt'=>$manual+['manual_configuration'=>'achbotManualUsdtOptions','label'=>static fn()=>achbotMessage('manual_payment.receipt_helpers.manual_label.text.2f1fd66193'),
-            'checkout'=>['admin_order'=>60,'menu_order'=>30,'flags'=>['default'=>'manualUsdtState'],'group'=>'crypto',
+            'checkout'=>['policy_since'=>1,'policy_default'=>'everyone','admin_order'=>60,'menu_order'=>30,'flags'=>['default'=>'manualUsdtState'],'group'=>'crypto',
                 'choices'=>[
                     'b'=>achbotCheckoutChoiceMeta('BEP20',static fn()=>achbotMessage('manual_payment.receipt_helpers.manual_crypto_options.u_s_d_t.1974a6095a').'BEP20','mc_b_'),
                     'c'=>achbotCheckoutChoiceMeta('TRC20',static fn()=>achbotMessage('manual_payment.receipt_helpers.manual_crypto_options.u_s_d_t.1974a6095a').'TRC20','mc_c_'),
                     'e'=>achbotCheckoutChoiceMeta('ERC20',static fn()=>achbotMessage('manual_payment.receipt_helpers.manual_crypto_options.u_s_d_t.1974a6095a').'ERC20','mc_e_')]]],
         'manual_trx'=>$manual+['manual_configuration'=>'achbotManualTrxOptions','label'=>static fn()=>achbotMessage('manual_payment.receipt_helpers.manual_label.text.ea9faa7b63'),
-            'checkout'=>['admin_order'=>70,'menu_order'=>31,'flags'=>['default'=>'manualUsdtState'],'group'=>'crypto',
+            'checkout'=>['policy_since'=>1,'policy_default'=>'everyone','admin_order'=>70,'menu_order'=>31,'flags'=>['default'=>'manualUsdtState'],'group'=>'crypto',
                 'choices'=>['t'=>achbotCheckoutChoiceMeta('TRON',static fn()=>achbotMessage('manual_payment.receipt_helpers.manual_crypto_options.t_r_x__t_r_o_n.e3a2653517'),'mc_t_')]]],
         'nowpayments'=>['label'=>static fn()=>achbotMessage('automatic_gateway_review.provider_nowpayments'),
-            'checkout'=>['admin_order'=>10,'menu_order'=>40,'flags'=>['topup'=>'nowPaymentWallet','service'=>'nowPaymentOther'],'label'=>static fn()=>achbotMessage('payment.payment_lifecycle.pay_ux_audience_methods.n_o_w_payments.83db3cb125'),
+            'checkout'=>['policy_since'=>1,'policy_default'=>'everyone','admin_order'=>10,'menu_order'=>40,'flags'=>['topup'=>'nowPaymentWallet','service'=>'nowPaymentOther'],'label'=>static fn()=>achbotMessage('payment.payment_lifecycle.pay_ux_audience_methods.n_o_w_payments.83db3cb125'),
                 'choices'=>['N'=>achbotCheckoutChoiceMeta(null,static fn()=>achbotMessage('legacy_buttons.now_payment_gateway'),null)]],
             'invoice'=>'achbotCreditValidateUsdInvoice','proofs'=>[
             'nowpayments'=>'achbotCreditVerifyNowpaymentsLocked','manual'=>'achbotCreditVerifyHostedAttestationLocked'],'additional_evidence'=>true,
@@ -52,7 +52,7 @@ function achbotCreditMethodRegistry(): array {
                 'url'=>'achbotHostedNowpaymentsUrl','reference'=>'achbotHostedChildReference',
                 'child_transactions'=>true]],
         'nextpay'=>['label'=>static fn()=>achbotMessage('automatic_gateway_review.provider_nextpay'),
-            'checkout'=>['admin_order'=>30,'menu_order'=>60,'flags'=>['default'=>'nextpay'],'label'=>static fn()=>achbotMessage('payment.payment_lifecycle.pay_ux_audience_methods.text.d5f4cc2d6e'),
+            'checkout'=>['policy_since'=>1,'policy_default'=>'everyone','admin_order'=>30,'menu_order'=>60,'flags'=>['default'=>'nextpay'],'label'=>static fn()=>achbotMessage('payment.payment_lifecycle.pay_ux_audience_methods.text.d5f4cc2d6e'),
                 'choices'=>['P'=>achbotCheckoutChoiceMeta(null,static fn()=>achbotMessage('legacy_buttons.nextpay_gateway'),null)]],
             'invoice'=>'achbotCreditValidateTomanInvoice','proofs'=>[
             'nextpay'=>'achbotCreditVerifyNextpayLocked','manual'=>'achbotCreditVerifyHostedAttestationLocked'],'additional_evidence'=>true,
@@ -61,7 +61,7 @@ function achbotCreditMethodRegistry(): array {
                 'url'=>'achbotHostedNextpayUrl','reference'=>'achbotHostedExactReference',
                 'child_transactions'=>false]],
         'zarinpal'=>['label'=>static fn()=>achbotMessage('automatic_gateway_review.provider_zarinpal'),
-            'checkout'=>['admin_order'=>20,'menu_order'=>50,'flags'=>['default'=>'zarinpal'],
+            'checkout'=>['policy_since'=>1,'policy_default'=>'everyone','admin_order'=>20,'menu_order'=>50,'flags'=>['default'=>'zarinpal'],
                 'choices'=>['Z'=>achbotCheckoutChoiceMeta(null,static fn()=>achbotMessage('legacy_buttons.zarinpal_gateway'),null)]],
             'invoice'=>'achbotCreditValidateTomanInvoice','proofs'=>[
             'zarinpal'=>'achbotCreditVerifyZarinpalLocked','manual'=>'achbotCreditVerifyHostedAttestationLocked'],'additional_evidence'=>true,
@@ -85,7 +85,7 @@ function achbotCheckoutMethodRegistry(): array {
             'kind'=>isset($receipt['hosted'])?'hosted':'manual',
             'receipt'=>$receipt];
     }
-    $methods['wallet']=['admin_order'=>80,'menu_order'=>70,'flags'=>['default'=>'walletState'],
+    $methods['wallet']=['policy_since'=>1,'policy_default'=>'everyone','admin_order'=>80,'menu_order'=>70,'flags'=>['default'=>'walletState'],
         'label'=>static fn()=>achbotMessage('labels.wallet'),'kind'=>'wallet','topup'=>false,
         'choices'=>['W'=>achbotCheckoutChoiceMeta(null,static fn()=>achbotMessage('legacy_buttons.pay_with_wallet'),'pw_')]];
     uasort($methods,static fn($a,$b)=>$a['admin_order']<=>$b['admin_order']);

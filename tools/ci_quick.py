@@ -811,6 +811,9 @@ REQUIRED_SCENARIOS = {
         "canonical_admin_verification_shortcut_explicit_mode_and_activation",
         "canonical_admin_authentic_source_current_role_and_target",
         "canonical_admin_transport_ack_replacement_cas_home",
+        "canonical_admin_unconfirmed_form_refresh_never_consumes_input",
+        "canonical_admin_unbound_preview_requires_positive_readback_and_cancel",
+        "canonical_admin_literal_preview_and_saved_notice_html",
         "canonical_admin_numeric_ids_atomic_edit_and_full_preview",
         "canonical_admin_history_and_read_only_test",
     ),
@@ -1062,7 +1065,9 @@ def validate_proof(name: str, raw: str) -> dict:
             or "explicit_operator_cli_preview_apply_stale_noop_fresh_private_output_and_exact_recovery" not in proof["migration_checks"]
             or not isinstance(proof.get("extension_checks"),list)
             or set(proof["extension_checks"]) != {"source_registered_method_discovery_and_admission",
-                "source_registered_condition_generic_editor","source_registered_requirement_generic_editor_and_proof_guard"}
+                "source_registered_condition_generic_editor","source_registered_requirement_generic_editor_and_proof_guard",
+                "installed_registry_evolution_preserves_existing_policies_and_decisions",
+                "registered_method_actual_selector_contact_and_back"}
             or not isinstance(proof.get("performance"),dict)
             or set(proof.get("lock_checks",[])) != {
                 "actual_legacy_actor_history_and_settings_lock_scope",

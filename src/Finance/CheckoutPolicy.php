@@ -8,31 +8,64 @@ require_once __DIR__.'/PaymentLifecycle.php';
 /** A source registration is the only place a method can acquire checkout
  * capabilities. Policy controls access, not the underlying availability. */
 function achbotMethodPolicyDefault(string $method): array {
-    if (achbotCheckoutMethodDefinition($method)===null)
+    $definition=achbotCheckoutMethodDefinition($method);
+    if ($definition===null)
         throw new InvalidArgumentException('payment_policy_unknown_method');
+    $initial=$definition['policy_default']??null;
+    if (!in_array($initial,['everyone','nobody'],true))
+        throw new LogicException('payment_policy_source_default');
     return ['first_admission_constraints'=>[],
-        'access'=>[achbotMethodPolicyPath('ordinary_access',achbotMethodPolicyLeaf('everyone'))],
+        'access'=>[achbotMethodPolicyPath('ordinary_access',achbotMethodPolicyLeaf($initial))],
         'global_requirements'=>[]];
 }
-/** Explicit source defaults for a genuinely unconfigured installation.
- * This does not parse or infer any legacy policy representation. */
+/** The source registration declares the document revision in which its
+ * key first became mandatory. Never change an existing key's introduction
+ * revision. A missing method is valid ONLY in an exact earlier roster. */
+function achbotMethodPolicyRegistryRevisions(): array {
+    $revisions=[];
+    foreach (achbotCheckoutMethodRegistry() as $method=>$definition) {
+        $since=$definition['policy_since']??null;
+        if (!is_int($since) || $since<1)
+            throw new LogicException('payment_policy_source_revision');
+        $revisions[$method]=$since;
+    }
+    return $revisions;
+}
+function achbotMethodPolicyRegistryVersion(): int {
+    return max(achbotMethodPolicyRegistryRevisions());
+}
+/** Explicit source defaults for a genuinely unconfigured installation. */
 function achbotMethodPolicyDefaultDocument(): array {
     $methods=[];
     foreach (array_keys(achbotCheckoutMethodRegistry()) as $method)
         $methods[$method]=achbotMethodPolicyDefault($method);
-    return ['version'=>1,'methods'=>$methods];
+    return ['version'=>achbotMethodPolicyRegistryVersion(),'methods'=>$methods];
+}
+/** Validate the exact historical roster BEFORE expanding. Unknown version,
+ * missing historical entries, unexpected keys or invalid existing policies
+ * never receive defaults. Expansion is read-only; a subsequent explicit
+ * editor Save or operator migration persists the current revision. */
+function achbotMethodPolicyRegisteredDocument(mixed $raw,int $now): array {
+    $revisions=achbotMethodPolicyRegistryRevisions();
+    $version=is_array($raw)?($raw['version']??null):null;
+    if (!is_int($version) || !in_array($version,$revisions,true))
+        throw new InvalidArgumentException('payment_policy_methods');
+    $roster=array_keys(array_filter($revisions,static fn($since)=>$since<=$version));
+    $old=achbotMethodPolicyDocument($raw,$roster,achbotMethodPolicyDefinitions($now),$version);
+    $methods=[];
+    foreach ($revisions as $method=>$since)
+        $methods[$method]=$since<=$version?$old['methods'][$method]:achbotMethodPolicyDefault($method);
+    return ['version'=>max($revisions),'methods'=>$methods];
 }
 function achbotMethodPolicyLegacyKeys(): array {
     return ['gatewayAudience','gatewayRules','gatewayRuleExemptUsers',
         'gatewayMaxAmountToman','gatewayAmountMode','gatewayPhoneAssurance'];
 }
 function achbotMethodPolicyCurrent(array $states,int $now): array {
-    $keys=array_keys(achbotCheckoutMethodRegistry());
-    $defs=achbotMethodPolicyDefinitions($now);
     if (array_key_exists('gatewayPaymentPolicies',$states)) {
         if (array_intersect(achbotMethodPolicyLegacyKeys(),array_keys($states)))
             throw new InvalidArgumentException('payment_policy_mixed_documents');
-        return achbotMethodPolicyDocument($states['gatewayPaymentPolicies'],$keys,$defs);
+        return achbotMethodPolicyRegisteredDocument($states['gatewayPaymentPolicies'],$now);
     }
     if (array_intersect(achbotMethodPolicyLegacyKeys(),array_keys($states)))
         throw new InvalidArgumentException('payment_policy_migration_required');

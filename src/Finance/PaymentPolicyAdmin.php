@@ -22,7 +22,9 @@ function achbotMethodPolicyAdminSaveLocked(mysqli $db,array $state,string $key,a
         throw new DomainException('payment_policy_save_action');
     $e=achbotMethodPolicyAdminEditor($row);
     if (!$e || !hash_equals($e['token'],$m[1]) || $e['screen']!=='preview' || ($e['ready']??false)!==true ||
+        !achbotMethodPolicyAdminPromptBound($e) ||
         ($e['prompt']??null)!==($update->callback_query->message->message_id??null) ||
+        !\AchBot\Telegram\Conversation\verifiedCallback($update,(int)$row['userid'],(int)$e['prompt']) ||
         !\AchBot\Telegram\Conversation\editorAcceptsUpdate($row,(int)$row['userid'],$update))
         throw new DomainException('payment_policy_editor_stale');
     $now=time();
@@ -71,29 +73,53 @@ function achbotMethodPolicyAdminList(array $state,int $now): array {
 function achbotMethodPolicyAdminEmit(array $view,int $actor,int $message): void {
     \AchBot\Telegram\Conversation\replaceTransient($actor,$message,$view[0],$view[1]);
 }
+/** A stored current draft is not evidence that its screen was delivered. */
+function achbotMethodPolicyAdminPromptBound(array $e): bool {
+    return is_int($e['prompt']??null) && $e['prompt']>0 &&
+        is_string($e['prompt_token']??null) && hash_equals($e['token'],$e['prompt_token']);
+}
+/** Exact CAS for both acknowledged delivery and positive source readback.
+ * Only callers owning the actor projection and delivery/source evidence
+ * can bind a prompt. No lock is held across Telegram I/O. */
+function achbotMethodPolicyAdminBindPrompt(mysqli $db,int $actor,array $row,array $e,int $id,?int $recoveryUpdate=null): ?array {
+    if ($id<=0 || !\AchBot\Telegram\Conversation\ownsBroadcastProjection($db,$actor)) return null;
+    $next=$e;$next['prompt']=$id;$next['prompt_token']=$e['token'];
+    // A refresh consumes its triggering event without interpreting its
+    // input. Fence delayed events from before that recovered screen too.
+    if ($recoveryUpdate!==null) {
+        $next['update']=$recoveryUpdate;$next['opened_at']=time();
+    }
+    $temp=json_encode($next,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+    if (strlen($temp)>achbotSettingsDocumentCapacity($db,'users','temp')) return null;
+    $q=achbotProviderStatement($db,'UPDATE users SET temp=? WHERE id=? AND userid=? AND BINARY step=BINARY ? AND BINARY temp=BINARY ?',
+        'siiss',[$temp,(int)$row['id'],$actor,$row['step'],$row['temp']]);
+    $ok=$q->affected_rows===1;$q->close();
+    if (!$ok) return null;
+    $row['temp']=$temp;return $row;
+}
 /** Bind an acknowledged replacement only to the exact actor draft that
- * generated it. The shared actor projection lease serializes Home and
- * another input; no row lock spans Telegram I/O. */
-function achbotMethodPolicyAdminRender(mysqli $db,int $actor,array $row,array $state,int $now,array $editors,?int $message=null): void {
+ * generated it. Recovery is an explicit later operator interaction: edit
+ * the known target only, never send a second copy of an uncertain replacement. */
+function achbotMethodPolicyAdminRender(mysqli $db,int $actor,array $row,array $state,int $now,array $editors,?int $message=null,?int $recoveryUpdate=null): bool {
     $fresh=achbotProviderRow($db,'SELECT id,userid,step,temp FROM users WHERE id=? AND userid=?','ii',[(int)$row['id'],$actor]);
     $e=$fresh?achbotMethodPolicyAdminEditor($fresh):null;
-    if (!$e || !\AchBot\Telegram\Conversation\ownsBroadcastProjection($db,$actor)) return;
+    if (!$e || !\AchBot\Telegram\Conversation\ownsBroadcastProjection($db,$actor)) return false;
+    if ($recoveryUpdate!==null && ($fresh['step']!==$row['step'] || $fresh['temp']!==$row['temp']))
+        return false;
     [$body,$keys]=achbotMethodPolicyEditorView($db,$state,$e,$now,$editors);
     $message??=$e['prompt']??null;
-    $bind=static function(int $id) use($db,$actor,$fresh,$e):bool {
-        $next=$e;$next['prompt']=$id;$next['prompt_token']=$e['token'];
-        $temp=json_encode($next,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
-        if (strlen($temp)>achbotSettingsDocumentCapacity($db,'users','temp')) return false;
-        $q=achbotProviderStatement($db,'UPDATE users SET temp=? WHERE id=? AND userid=? AND BINARY step=BINARY ? AND BINARY temp=BINARY ?',
-            'siiss',[$temp,(int)$fresh['id'],$actor,$fresh['step'],$fresh['temp']]);
-        $ok=$q->affected_rows===1;$q->close();return $ok;
-    };
-    if ($message!==null) {
-        \AchBot\Telegram\Conversation\replaceTransientResult($actor,$message,$body,$keys,bind:$bind);
-    } else {
-        $id=\AchBot\Telegram\Conversation\acknowledgedMessage(sendMessage($body,$keys,'HTML',$actor),$actor);
-        if ($id!==null) $bind($id);
+    $bind=static fn(int $id):bool=>achbotMethodPolicyAdminBindPrompt($db,$actor,$fresh,$e,$id,$recoveryUpdate)!==null;
+    if ($recoveryUpdate!==null) {
+        if ($message===null) return false;
+        $body.="\n\n".achbotMessage('method_policy.prompt_refreshed');
+        try {$result=editText($message,$body,$keys,'HTML',$actor);} catch (Throwable $ignored) {$result=null;}
+        $outcome=\AchBot\Telegram\Response\messageDeliveryOutcome($result,(string)$actor,$message);
+        return $outcome['result']==='acknowledged' && $bind($message);
     }
+    if ($message!==null)
+        return \AchBot\Telegram\Conversation\replaceTransientResult($actor,$message,$body,$keys,bind:$bind)['message_id']!==null;
+    $id=\AchBot\Telegram\Conversation\acknowledgedMessage(sendMessage($body,$keys,'HTML',$actor),$actor);
+    return $id!==null && $bind($id);
 }
 /** One owner-bound Telegram draft, with revision-specific controls and
  * actual policy preview. No policy mutation occurs before explicit Save. */
@@ -112,8 +138,13 @@ function achbotMethodPolicyAdminRoute(mysqli $db,int $actor,int $primary,array $
         if ($state===null) throw new DomainException('payment_policy_settings_unavailable');
         $now=time();$editors=achbotMethodPolicyEditors(achbotMethodPolicyDefinitions($now));
         $e=$active?achbotMethodPolicyAdminEditor($row):null;
-        if ($cb && preg_match('/\Agr\|p\|open_([a-z_]+)\z/D',$data,$m)) {
-            if ($active) return true;
+        if ($cb && preg_match('/\Agr\|p\|open_([a-z][a-z0-9_]{0,31})\z/D',$data,$m)) {
+            if ($active) {
+                if ($e && !achbotMethodPolicyAdminPromptBound($e) && ($e['prompt']??null)===$message &&
+                    !achbotMethodPolicyAdminRender($db,$actor,$row,$state,$now,$editors,$message,$update->update_id))
+                    answerCallbackQuery((string)($GLOBALS['callbackId']??''),achbotMessage('method_policy.prompt_unconfirmed'),true);
+                return true;
+            }
             $doc=achbotMethodPolicyCurrent($state,$now);
             $policy=$doc['methods'][$m[1]]??null;
             if ($policy===null) throw new DomainException('payment_policy_unknown_method');
@@ -129,7 +160,24 @@ function achbotMethodPolicyAdminRoute(mysqli $db,int $actor,int $primary,array $
         }
         if (!$e) return true;
         if ($cb && $reserved) {
-            if (!hash_equals($e['token'],$m[1]) || ($e['prompt']??null)!==$message) return true;
+            $currentToken=hash_equals($e['token'],$m[1]);
+            if (!achbotMethodPolicyAdminPromptBound($e)) {
+                if (!$currentToken) {
+                    // A verified old button on the known card is a refresh
+                    // request, not authority to execute the stale action.
+                    if (($e['prompt']??null)===$message &&
+                        !achbotMethodPolicyAdminRender($db,$actor,$row,$state,$now,$editors,$message,$update->update_id))
+                        answerCallbackQuery((string)($GLOBALS['callbackId']??''),achbotMessage('method_policy.prompt_unconfirmed'),true);
+                    return true;
+                }
+                // The authenticated bot-owned keyboard contains the exact
+                // fresh token/action (verified above). This positively
+                // proves delivery even if its ACK or replacement ID was lost.
+                $bound=achbotMethodPolicyAdminBindPrompt($db,$actor,$row,$e,$message);
+                if ($bound===null) return true;
+                $row=$bound;$e=achbotMethodPolicyAdminEditor($row);
+            }
+            if (!$currentToken || ($e['prompt']??null)!==$message) return true;
             $action=$m[2];
             if ($action==='save') {
                 if ($e['screen']!=='preview' || !($e['ready']??false)) return true;
@@ -164,6 +212,13 @@ function achbotMethodPolicyAdminRoute(mysqli $db,int $actor,int $primary,array $
                 return true;
             }
             if (\AchBot\Telegram\Conversation\homeRequested($update,$actor)) return false;
+            if (!achbotMethodPolicyAdminPromptBound($e)) {
+                // Do not interpret this text as an unseen form field.
+                // Attempt only a user-triggered edit of the known card.
+                if (!achbotMethodPolicyAdminRender($db,$actor,$row,$state,$now,$editors,null,$update->update_id))
+                    sendMessage(achbotMessage('method_policy.prompt_unconfirmed'),null,'HTML',$actor);
+                return true;
+            }
             achbotMethodPolicyEditorInput($e,$frame->text,$now,$editors);
         } elseif ($cb && !$reserved) {
             if (!achbotMethodPolicyAdminTransition($db,$actor,$primary,$row,$update,null)) return true;

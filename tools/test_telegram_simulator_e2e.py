@@ -479,12 +479,61 @@ def exercise_payment_policy(base, sql, timeout):
     owner=click(OWNER,owner,"back","discard")
     owner=click(OWNER,owner,"discard","gr|p|open_bank_transfer")
     require(stored()==current and money()==baseline,"policy_discard_changed_state")
+    # Exercise actual Bot API disconnects at the policy editor boundary.
+    # Unlike the recording fixture, the next callback's markup comes from
+    # the simulator's retained bot message, not from a test-built update.
+    def fault_click(view,action,applied):
+        data=next(key for key in keys(view) if isinstance(key,str) and key.startswith("gr|p|") and key.endswith("_"+action))
+        since=max((c["seq"] for c in json_call(base,"/sim/outbox").get("calls",[])),default=0)
+        require(json_call(base,"/sim/fault",{"method":"editMessageText","disconnect":True,
+                    "after_apply":applied,"times":1}).get("ok") is True,"policy_fault_not_scheduled")
+        click_response=json_call(base,"/sim/callback",{"user_id":OWNER,"chat_id":OWNER,
+                          "message_id":view.message_id,"data":data})
+        def observed():
+            calls=json_call(base,f"/sim/outbox?since={since}").get("calls",[])
+            faults=[c for c in calls if c["method"]=="editMessageText" and c.get("fault")]
+            answers=[c for c in calls if c["method"]=="answerCallbackQuery" and
+                        c.get("params",{}).get("callback_query_id")==click_response["callback_query_id"]]
+            return (calls,faults,answers) if faults and answers else None
+        calls,faults,answers=wait_for(observed,"policy_fault_not_observed")
+        require(len(faults)==1 and len(answers)==1 and faults[0]["status"]==0 and
+                faults[0].get("applied") is applied and faults[0].get("response_sent") is False,
+                "policy_fault_semantics")
+        require(len([c for c in calls if c["method"]=="editMessageText"])==1 and
+                not any(c["method"]=="sendMessage" for c in calls),"policy_unexpected_replay")
+        after=state(OWNER)[view.message_id]
+        require((after!=view) is applied,"policy_fault_screen")
+        require(temp(OWNER)["prompt_token"]!=temp(OWNER)["token"],"policy_fault_bound_without_ack")
+        return after
+    owner=click(OWNER,owner,"gr|p|open_bank_transfer","cap")
+    draft=temp(OWNER)["draft"]
+    owner=fault_click(owner,"cap",False)
+    owner=text(OWNER,owner,"750000","back")
+    recovered=temp(OWNER)
+    require(recovered["screen"]=="form" and recovered["draft"]==draft and
+            recovered["prompt_token"]==recovered["token"],"policy_unseen_input_consumed")
+    owner=text(OWNER,owner,"750000","back")
+    require(temp(OWNER)["draft"]["first_admission_constraints"][-1]["args"]["amount"]==750000,
+            "policy_recovered_input_not_applied")
+    owner=click(OWNER,owner,"back","add")
+    owner=click(OWNER,owner,"back","discard")
+    owner=click(OWNER,owner,"discard","gr|p|open_bank_transfer")
+    require(stored()==current and money()==baseline,"policy_fault_discard_changed_state")
+    owner=click(OWNER,owner,"gr|p|open_bank_transfer","nobody")
+    owner=click(OWNER,owner,"nobody","preview")
+    owner=fault_click(owner,"preview",True)
+    require(matches(owner,"save") and stored()==current,"policy_fault_preview_not_visible")
+    owner=click(OWNER,owner,"save","gr|p|open_bank_transfer")
+    require(stored()["gatewayPaymentPolicies"]["methods"]["bank_transfer"]["access"][0]["expression"]["kind"]=="nobody"
+            and money()==baseline,"policy_positive_readback_save_failed")
     # Restore this fixture's initial settings before unrelated journeys.
     raw=json.dumps(original,ensure_ascii=False,separators=(",",":")).encode().hex()
     sql("UPDATE setting SET value=CONVERT(UNHEX('"+raw+"') USING utf8mb4) WHERE type='BOT_STATES'")
     return ["actual_webhook_policy_two_admin_disjoint_save",
             "actual_webhook_policy_composed_amount_and_verification_discard",
-            "actual_webhook_policy_no_financial_effect"]
+            "actual_webhook_policy_no_financial_effect",
+            "actual_webhook_policy_unseen_form_recovery",
+            "actual_webhook_policy_applied_preview_readback_save"]
 
 
 def exercise(args):

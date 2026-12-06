@@ -233,7 +233,18 @@ case 'method_policy_admin':
     require_once $root.'/src/Finance/PaymentPolicyAdmin.php';
     foreach (['achbotMutateBotStates','achbotGatewayToggleFields','achbotAdminGatewayChange'] as $name)
         eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php',$name)));
-    achbotMethodPolicyAdminRoute($connection,$from_id,$admin,$userInfo,$update,$data);break;
+    if (!empty($spec['fixture_direct_policy_save'])) {
+        // Exercise the definitive locked Save owner independently of
+        // positive source-readback recovery at the outer route.
+        $connection->begin_transaction();
+        try {
+            $locked=\AchBot\Telegram\Conversation\lockEditor($connection,$from_id,$userInfo);
+            achbotMethodPolicyAdminSaveLocked($connection,$botState,$data,$locked,$update);
+            $events[]=['save_accepted'];
+        } catch (DomainException $error) {$events[]=['save_denied',$error->getMessage()];}
+        finally {$connection->rollback();}
+    } else achbotMethodPolicyAdminRoute($connection,$from_id,$admin,$userInfo,$update,$data);
+    break;
 case 'phone':
     require $root.'/src/Finance/Routes/PhoneAssurance.php';break;
 case 'profile':

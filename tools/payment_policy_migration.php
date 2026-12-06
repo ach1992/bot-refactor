@@ -37,7 +37,7 @@ function achbotMethodPolicyFromLegacy(array $states,array $methodKeys,int $now):
         // Mixed policy ownership is not a legitimate migration result.
         if (array_intersect(achbotMethodPolicyLegacyKeys(),array_keys($states)))
             throw new InvalidArgumentException('payment_policy_mixed_documents');
-        return achbotMethodPolicyDocument($states['gatewayPaymentPolicies'],$methodKeys,$definitions);
+        return achbotMethodPolicyRegisteredDocument($states['gatewayPaymentPolicies'],$now);
     }
     foreach (['gatewayAudience','gatewayMaxAmountToman','gatewayAmountMode'] as $field) {
         $map=$states[$field]??null;
@@ -54,8 +54,18 @@ function achbotMethodPolicyFromLegacy(array $states,array $methodKeys,int $now):
         ?$states['gatewayRuleExemptUsers']:[]);
     if ($exempt===null) throw new InvalidArgumentException('payment_policy_legacy_exemptions');
     $phone=achbotPhoneAssuranceDocument($states,$now)['methods'];
+    // A post-v1 source registration never had legacy policy settings.
+    // Do not silently discard an unexpected entry for it during conversion.
+    $legacyMethods=array_keys(array_filter(achbotMethodPolicyRegistryRevisions(),static fn($since)=>$since===1));
+    foreach ([$rules['methods']??[],$exempt,$phone,$states['gatewayAudience']??[],
+            $states['gatewayMaxAmountToman']??[],$states['gatewayAmountMode']??[]] as $map)
+        if (is_array($map) && array_diff(array_keys($map),$legacyMethods))
+            throw new InvalidArgumentException('payment_policy_legacy_unknown_method');
     $methods=[];
     foreach ($methodKeys as $method) {
+        if ((achbotCheckoutMethodDefinition($method)['policy_since']??1)>1) {
+            $methods[$method]=achbotMethodPolicyDefault($method);continue;
+        }
         $mode=achbotGatewayAmountMode($states,$method);
         $limit=achbotGatewayAmountLimit($states,$method);
         if ($mode===null || $limit===null) throw new InvalidArgumentException('payment_policy_legacy_amount');
@@ -98,7 +108,8 @@ function achbotMethodPolicyFromLegacy(array $states,array $methodKeys,int $now):
         $methods[$method]=['first_admission_constraints'=>$constraints,'access'=>$paths,
             'global_requirements'=>$requirements];
     }
-    return achbotMethodPolicyDocument(['version'=>1,'methods'=>$methods],$methodKeys,$definitions);
+    $version=achbotMethodPolicyRegistryVersion();
+    return achbotMethodPolicyDocument(['version'=>$version,'methods'=>$methods],$methodKeys,$definitions,$version);
 }
 /** Pure settings transformation; persistence, size/capacity, verification
  * and rollback remain owned by the migration transaction. */
@@ -119,15 +130,23 @@ function achbotMethodPolicyMigrationPlan(string $raw,int $capacity,int $now): ar
         throw new InvalidArgumentException('payment_policy_settings_object');
     $methods=array_keys(achbotCheckoutMethodRegistry());
     $converted=achbotMethodPolicyFromLegacy($states,$methods,$now);
-    if (property_exists($original,'gatewayPaymentPolicies')) {
+    if (property_exists($original,'gatewayPaymentPolicies') &&
+        $states['gatewayPaymentPolicies']['version']===$converted['version']) {
         if (strlen($raw)>$capacity) throw new DomainException('payment_policy_settings_capacity');
         // An already-converted settings row is a no-op, not a rewrite.
         return ['before_sha256'=>hash('sha256',$raw),'after_sha256'=>hash('sha256',$raw),
             'bytes'=>strlen($raw),'value'=>$raw];
     }
-    foreach (achbotMethodPolicyLegacyKeys() as $key) unset($original->{$key});
-    $original->gatewayPaymentPolicies=$converted;
-    $value=json_encode($original,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
+    if (property_exists($original,'gatewayPaymentPolicies')) {
+        // A historical canonical revision was validated before expansion.
+        // Preserve the existing JSON shape and replace only changed fields.
+        $after=$states;$after['gatewayPaymentPolicies']=$converted;
+        $value=achbotSettingsEncodeDelta($raw,$states,$after);
+    } else {
+        foreach (achbotMethodPolicyLegacyKeys() as $key) unset($original->{$key});
+        $original->gatewayPaymentPolicies=$converted;
+        $value=json_encode($original,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
+    }
     if (strlen($value)>$capacity) throw new DomainException('payment_policy_settings_capacity');
     return ['before_sha256'=>hash('sha256',$raw),'after_sha256'=>hash('sha256',$value),
         'bytes'=>strlen($value),'value'=>$value];

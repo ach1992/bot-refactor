@@ -132,9 +132,12 @@ The plan records both selected and skipped checks and affected lint files.
   remain; lost-ACK-only cases use real interrupted loopback responses.
 - Gateway checks separate original-source differential evaluation from the
   current administrative editor. The composition suite additionally runs
-  exact migration/recovery, source-registration extension and SQL-count
-  measurements. Editor scenarios are not duplicated in composition or
-  retired phone-admin suites. All use private socket-only databases.
+  exact migration/recovery, existing-document roster evolution,
+  source-registration extension with the actual Contact route, SQL-count
+  and lock-scope measurements. The current editor suite owns prompt
+  generation recovery and HTML-mode notice coverage (including literal
+  administrator input), replacing retired gateway notice producers.
+  All use private socket-only databases.
 - Customer-route checks are independently selectable as checkout, content,
   catalogue administration and shared commerce. The original all-section
   diagnostic remains available. Customer, checkout and promotion scenarios share a separate route driver

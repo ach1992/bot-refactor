@@ -74,15 +74,15 @@ function achbotMethodPolicyPath(string $id,array $expression,bool $enabled=true)
 function achbotMethodPolicyEnabledExpressions(array $paths): Generator {
     foreach ($paths as $path) if ($path['enabled']) yield $path['expression'];
 }
-function achbotMethodPolicyDocument(mixed $raw,array $methodKeys,array $definitions): array {
+function achbotMethodPolicyDocument(mixed $raw,array $methodKeys,array $definitions,int $version=1): array {
     if (!is_array($raw)) throw new InvalidArgumentException('payment_policy_document');
     achbotMethodPolicyFields($raw,['version','methods']);
-    if ($raw['version']!==1 || !is_array($raw['methods']) ||
+    if ($raw['version']!==$version || !is_array($raw['methods']) ||
         array_diff($methodKeys,array_keys($raw['methods'])) || array_diff(array_keys($raw['methods']),$methodKeys))
         throw new InvalidArgumentException('payment_policy_methods');
     $methods=[];
     foreach ($methodKeys as $key) $methods[$key]=achbotMethodPolicyMethod($raw['methods'][$key],$definitions);
-    return ['version'=>1,'methods'=>$methods];
+    return ['version'=>$version,'methods'=>$methods];
 }
 function achbotMethodPolicyFingerprint(array $value): string {
     return hash('sha256',json_encode($value,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));

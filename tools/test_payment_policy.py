@@ -16,7 +16,8 @@ if __name__ == "__main__":
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     db = owned.NAMES[0]
-    with owned.owned_database(databases=(db,)) as (work, env):
+    route_db = owned.NAMES[1]
+    with owned.owned_database(databases=(db,route_db)) as (work, env):
         p = subprocess.run(
             ["php", "-n", "-d", "extension=mysqlnd", "-d", "extension=mysqli",
              "-d", "allow_url_fopen=0", "-d",
@@ -32,13 +33,27 @@ if __name__ == "__main__":
         extension=work/'extension-source'
         shutil.copytree(ROOT/'src',extension/'src')
         shutil.copytree(ROOT/'messages',extension/'messages')
+        # Existing source-owned route and migration tools are unchanged.
+        for name in ('config.php','bot.php'):
+            shutil.copy2(ROOT/name,extension/name)
+        (extension/'tools').mkdir()
+        for name in ('source_scan.php','payment_policy_migration.php','legacy_payment_policy_parser.php'):
+            shutil.copy2(ROOT/'tools'/name,extension/'tools'/name)
+        baseline_file=work/'extension-baseline.json'
+        php_base=['php','-d','allow_url_fopen=0','-d',
+            'disable_functions=curl_exec,fsockopen,pfsockopen,stream_socket_client,mail,exec,shell_exec,system,passthru,popen,proc_open',
+            str(ROOT/'tools/test_payment_policy_extension.php')]
+        before=subprocess.run(php_base+[str(ROOT),str(work/'mysql.sock'),db,'baseline'],
+            cwd=work,env=env,capture_output=True,text=True,timeout=30)
+        assert before.returncode==0 and not before.stderr,(before.stdout,before.stderr)
+        baseline_file.write_text(before.stdout)
         registry=extension/'src/Finance/ReceiptMethods.php'
         source=registry.read_text()
         marker="    return [\n        'bank_transfer'=>"
         assert source.count(marker)==1
         adapter="""    return [
         'fixture_method'=>['label'=>static fn()=>'Fixture method','checkout'=>[
-            'admin_order'=>99,'menu_order'=>99,'flags'=>['default'=>'fixtureMethodState'],
+            'policy_since'=>2,'policy_default'=>'nobody','admin_order'=>99,'menu_order'=>99,'flags'=>['default'=>'fixtureMethodState'],
             'choices'=>['F'=>achbotCheckoutChoiceMeta(null,static fn()=>'Fixture',null)]],
             'invoice'=>'achbotCreditValidateTomanInvoice','proofs'=>['fixture_method'=>static fn()=>false],
             'additional_evidence'=>false,'hosted'=>['credential_setting'=>'fixtureCredential',
@@ -65,12 +80,76 @@ if __name__ == "__main__":
           'editor'=>static fn()=>['label'=>'Fixture proof','fields'=>['mode'=>['label'=>'Mode','choices'=>['contact'=>'Contact']]]]],
         'everyone'=>"""
         facts.write_text(source.replace(marker,definitions))
-        probe=subprocess.run(['php', '-d','allow_url_fopen=0','-d',
-            'disable_functions=curl_exec,fsockopen,pfsockopen,stream_socket_client,mail,exec,shell_exec,system,passthru,popen,proc_open',
-            str(ROOT/'tools/test_payment_policy_extension.php'),str(extension),str(work/'mysql.sock'),db],
+        probe=subprocess.run(php_base+[str(extension),str(work/'mysql.sock'),db,str(baseline_file)],
             cwd=work,env=env,capture_output=True,text=True,timeout=30)
         assert probe.returncode==0 and not probe.stderr,(probe.returncode,probe.stdout,probe.stderr)
         extension_checks=json.loads(probe.stdout)['cases']
+        # Use the actual ordinary checkout route and subsequent Contact
+        # route against the source extension. Only Telegram I/O is
+        # recorded; all policy/selector/identity SQL is real. Isolate the
+        # fixture actor from the existing parity/lock/migration cases.
+        from customer_route_fixture import seed, write_route_driver
+        def extension_sql(statement):
+            return owned.sql_command(work,env,statement,route_db).strip()
+        seed(extension_sql)
+        states=json.loads(extension_sql("SELECT value FROM setting WHERE type='BOT_STATES'"))
+        keys=json.loads(extension_sql("SELECT value FROM setting WHERE type='PAYMENT_KEYS'"))
+        doc=json.loads(baseline_file.read_text())['states']['gatewayPaymentPolicies']
+        doc['version']=2
+        doc['methods']['fixture_method']={
+            'first_admission_constraints':[],
+            'access':[{'id':'own_contact','name':'','enabled':True,
+                       'expression':{'kind':'phone','args':{'mode':'mobile'}}}],
+            'global_requirements':[]}
+        states['gatewayPaymentPolicies']=doc
+        keys['fixtureCredential']='local-fixture'
+        def store_state(value):
+            extension_sql("UPDATE setting SET value=CONVERT(UNHEX('"+json.dumps(value).encode().hex()+"') USING utf8mb4) WHERE type='BOT_STATES'")
+        extension_sql("UPDATE setting SET value=CONVERT(UNHEX('"+json.dumps(keys).encode().hex()+"') USING utf8mb4) WHERE type='PAYMENT_KEYS'")
+        driver=work/'extension-customer-route.php'
+        write_route_driver(driver)
+        def run_route(op,seq,**kw):
+            run=subprocess.run(['php','-d','allow_url_fopen=0','-d',
+                'disable_functions=curl_exec,fsockopen,pfsockopen,stream_socket_client,mail,exec,shell_exec,system,passthru,popen,proc_open',
+                str(driver),str(extension),str(work/'mysql.sock'),route_db,json.dumps(dict(op=op,actor=2001,update_id=seq,**kw))],
+                env=env,capture_output=True,text=True,timeout=30)
+            assert run.returncode==0 and not run.stderr,(op,run.stdout[-2000:],run.stderr[-2000:])
+            return json.loads(run.stdout)
+        def buttons(result):
+            return [b for e in result['events'] if e[0] in ('send','edit') and len(e)>2 and e[2]
+                    for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row]
+        def current_pay():
+            return extension_sql("SELECT id,hash_id FROM pays WHERE user_id=2001 ORDER BY id DESC LIMIT 1").split('\t')
+        def effects():
+            return tuple(extension_sql("SELECT COUNT(*) FROM "+table) for table in ('payment_attempts','service_operations','wallet_entries'))
+        states['fixtureMethodState']='off'
+        store_state(states)
+        r=run_route('standard',400001,callback='selectPlan7_1_none')
+        _,h=current_pay()
+        assert not any(b.get('callback_data')=='pv_F_'+h or 'fixtureCredential' in b.get('url','') for b in buttons(r)),r
+        states['fixtureMethodState']='on';store_state(states)
+        r=run_route('standard',400002,callback='selectPlan7_1_none')
+        pid,h=current_pay()
+        tag='pv_F_'+h
+        assert any(b.get('callback_data')==tag for b in buttons(r)),r
+        mid=int(extension_sql(f"SELECT message_id FROM payment_message_refs WHERE pay_row_id={pid} AND purpose='selector' AND retired_reason IS NULL ORDER BY id DESC LIMIT 1"))
+        markup=next(e[2] for e in r['events'] if e[0] in ('send','edit') and e[2] and tag in e[2])
+        before_effects=effects()
+        r=run_route('phone',400003,callback=tag,message_id=mid,unproven_button=True)
+        assert r['user']['step']!='phoneCheckout' and effects()==before_effects,r
+        r=run_route('phone',400004,callback=tag,message_id=mid,callback_markup=markup)
+        assert r['user']['step']=='phoneCheckout' and json.loads(extension_sql('SELECT temp FROM users WHERE userid=2001'))['tag']=='F',r
+        r=run_route('phone',400005,contact=dict(user_id=2001,phone_number='+989123456789'))
+        assert r['user']['step']=='none' and effects()==before_effects,r
+        assert any('fixtureCredential&hash_id='+h in b.get('url','') for b in buttons(r)),r
+        back='pv_back_'+h
+        assert any(b.get('callback_data')==back for b in buttons(r)),r
+        mid=int(extension_sql(f"SELECT message_id FROM payment_message_refs WHERE pay_row_id={pid} AND purpose='selector' AND retired_reason IS NULL ORDER BY id DESC LIMIT 1"))
+        markup=next(e[2] for e in r['events'] if e[0] in ('send','edit') and e[2] and back in e[2])
+        r=run_route('phone',400006,callback=back,message_id=mid,callback_markup=markup)
+        assert r['user']['step']=='none' and effects()==before_effects,r
+        extension_checks.append('registered_method_actual_selector_contact_and_back')
+
         # The operator-facing CLI is exercised against the actual private
         # socket DB. It must emit only counts/hashes and require exact preview
         # identity; the fixture cannot reach any installation.
