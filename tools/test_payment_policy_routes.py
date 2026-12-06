@@ -34,7 +34,7 @@ def check_routes(w, env, db=DB):
     p=subprocess.run(['php','-r',"require 'src/Finance/CheckoutPolicy.php'; echo json_encode(array_keys(achbotCheckoutMethodRegistry()));"],
                      cwd=ROOT,env=env,capture_output=True,text=True,check=True)
     keys=json.loads(p.stdout)
-    s=document();s['gatewayPaymentPolicies']={'version':1,'methods':{k:policy(path('ordinary_access',leaf('everyone'))) for k in keys}}
+    s=document();s['fixture_unrelated_shape']={'empty_object':{},'empty_list':[],'numeric_object':{'0':{},'1':[]}};s['gatewayPaymentPolicies']={'version':1,'methods':{k:policy(path('ordinary_access',leaf('everyone'))) for k in keys}}
     methods=s['gatewayPaymentPolicies']['methods']
     methods['bank_transfer']=policy(path('small',leaf('amount',operator='at_most',amount=99)),
         path('verified',dict(kind='all',conditions=[leaf('amount',operator='at_least',amount=100),leaf('phone',mode='iran_mobile')])))

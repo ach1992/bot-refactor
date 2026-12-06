@@ -9,4 +9,4 @@ def extraction(config: bytes, bot: bytes, webhook: bytes) -> tuple[bytes,bytes,b
     b=bot.index(b'// Only actual administrators may change invoice',a)
     wa=webhook.index(b'function achbotWebhookIngressAuthenticated(): bool')
     wb=webhook.index(b'if (!achbotWebhookIngressAuthenticated())',wa)
-    return b'<?php\n'+config[start:stop]+b'\n',b'<?php\n'+bot[a:b]+b'\n',b'<?php\n'+webhook[wa:wb]+b'\n'
+    return b'<?php\n'+config[start:stop].replace(b'__DIR__',b'$GLOBALS["root"]')+b'\n',b'<?php\n'+bot[a:b].replace(b'__DIR__',b'$GLOBALS["root"]')+b'\n',b'<?php\n'+webhook[wa:wb]+b'\n'

@@ -225,3 +225,70 @@ to its parent, not to policy discard; the root alone owns discard.
 Only otherwise eligible methods are offered; unsatisfied methods carry the verification marker and open a private own-contact keyboard. A current editor binds the actor, payment draft, selected method/network, quote fingerprint and policy fingerprint. Valid Contact saves canonical number and actual provenance/time; it does not issue an invoice, fund an operation, or debit Wallet. The customer returns to the selected original payment action. A changed draft or policy refreshes the selector; cancellation removes the temporary keyboard. Existing profile numbers without trusted provenance are not evidence of verification; account summaries show masked numbers and customers can reconfirm or correct their own Contact.
 
 The common first positive checkout admission evaluates current phone policy under the existing actor/payment/settings locks, including direct hosted requests. Already issued/funded obligations, recovery, settlement, zero-price and automatic renewals are not newly gated. The reviewed migration is defined by `tools/phone_286_schema_plan.py` and tested by `tools/test_phone_assurance_migration.py`; it preserves existing numbers, normalizes safe legacy formats without inventing provenance, initializes all methods off for the approved legacy-off baseline, and refuses enabled/ambiguous historical policies pending an explicit mapping. Installed migration/activation is a separate authorization.
+
+
+## One-time conversion to composed payment policies (Issue #296)
+
+The composed policy candidate uses `gatewayPaymentPolicies` in the existing
+`BOT_STATES` settings row. Conversion removes the six old policy keys only;
+unrelated settings, provider flags, receipts, Wallet entries, admitted
+operations, and actual phone identity/provenance are not converted or deleted.
+This is a settings migration, not the historical phone-column migration.
+
+### Operator procedure
+
+Use the exact reviewed source checkout (including `tools/`), not an extracted
+runtime ZIP. Run the following only for an explicitly authorized target. The
+preview uses a read-only transaction and reports method/path counts, exact
+before/after SHA-256 hashes and encoded capacity/size, never the settings
+document or customer IDs. The CLI reads `ACHBOT_MIGRATION_DB_NAME`,
+`ACHBOT_MIGRATION_DB_USER`, `ACHBOT_MIGRATION_DB_PASSWORD` and optional
+`ACHBOT_MIGRATION_DB_SOCKET` from the operator's private environment; use
+the installation host's local database/socket, and keep credentials out of
+command arguments, shell history, shared logs and reports.
+
+```sh
+php tools/payment_policy_migrate.php preview
+```
+
+A BLOCK result is not a partial conversion: resolve the ambiguous/malformed
+setting from original evidence and review any necessary mapping. No silent
+default-open repair or schema change is performed. A PASS is a proposed
+conversion, not authorization to apply or proof of production readiness.
+Before actual cutover:
+
+1. Inventory real outstanding/uncertain payment and service obligations using
+   anonymized counts and status. Keep the financial evidence; resolve actual
+   historical Hosted exceptions under separate Owner authority.
+2. Verify a recoverable private snapshot of the exact previous code and
+   settings row (including whether the row existed, its ID and original raw
+   bytes), and preserve the installed/release record. Fence *all* application,
+   scheduler and direct SQL writers for the cutover.
+3. Repeat the preview in the fenced target. Confirm target identity, source
+   revision, before/after hashes, encoded capacity and migration approval.
+   Apply using the two exact hashes from that preview:
+
+```sh
+php tools/payment_policy_migrate.php apply BEFORE_SHA256 AFTER_SHA256
+```
+
+The named settings writer lock and exact-row transaction coordinate the
+application writer; they do not fence an independent SQL client. Apply
+recalculates the conversion under lock, compares both hashes, writes the
+canonical document and verifies raw readback before commit. A stale preview
+is rejected. A second preview of an already converted document has identical
+before/after hashes; apply is then a no-op. A reported uncertain commit must
+be reconciled by read-only inspection before any repeat attempt. Keep the
+writer fence until the separately authorized runtime deployment and acceptance
+checks have succeeded.
+
+For recovery before any subsequent policy edits or other incompatible
+changes, re-establish the fence, confirm the actual stored document matches
+the expected after-hash and verify the snapshot. Restore the exact prior
+settings row (including absence, if applicable) and matching code as a
+coordinated operation, then verify the raw before-hash and runtime readiness
+before reopening traffic. Never restore the entire database over later
+financial activity just to reverse a settings conversion. If advanced
+policies were edited, the new configuration may not be representable in
+the old format: preserve it and all admitted obligations, and obtain an
+explicit recovery/roll-forward decision rather than silently down-converting.

@@ -63,22 +63,3 @@ function achbotPhoneAssurancePolicy(array $states,string $method,int $now): arra
 function achbotPhoneAssuranceFingerprint(array $policy): string {
     return hash('sha256',json_encode($policy,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
 }
-
-/** Caller holds the current actor and settings lock in the existing first
- * admission transaction. Call only after normal eligibility succeeded.
- * No use of the amount alternative or gateway-access exemption here. */
-function achbotPhoneAssuranceDecisionLocked(mysqli $db,int $actor,array $states,string $method,int $now): array {
-    $policy=achbotPhoneAssurancePolicy($states,$method,$now);
-    $result=['mode'=>$policy['mode'],'fingerprint'=>achbotPhoneAssuranceFingerprint($policy),'status'=>'off'];
-    if ($policy['mode']==='off') return $result;
-    $s=achbotProviderStatement($db,'SELECT * FROM users FORCE INDEX (idx_users_userid_v1) WHERE userid=? LIMIT 2 FOR UPDATE','i',[$actor]);
-    $users=$s->get_result()->fetch_all(MYSQLI_ASSOC);$s->close();
-    if (count($users)!==1 || $actor<=0) throw new DomainException('phone_identity_unavailable');
-    $user=$users[0];
-    if (in_array($actor,$policy['exempt_users'],true) ||
-        ($policy['exemption']!==null && achbotAudienceMatches($db,$actor,$policy['exemption'],$now,true)))
-        $result['status']='exempt';
-    elseif (achbotPhoneIdentitySatisfies($user,$policy['mode'])) $result['status']='satisfied';
-    else $result['status']='needed';
-    return $result;
-}

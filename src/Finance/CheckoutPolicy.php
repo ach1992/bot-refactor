@@ -14,15 +14,28 @@ function achbotMethodPolicyDefault(string $method): array {
         'access'=>[achbotMethodPolicyPath('ordinary_access',achbotMethodPolicyLeaf('everyone'))],
         'global_requirements'=>[]];
 }
+/** Explicit source defaults for a genuinely unconfigured installation.
+ * This does not parse or infer any legacy policy representation. */
+function achbotMethodPolicyDefaultDocument(): array {
+    $methods=[];
+    foreach (array_keys(achbotCheckoutMethodRegistry()) as $method)
+        $methods[$method]=achbotMethodPolicyDefault($method);
+    return ['version'=>1,'methods'=>$methods];
+}
+function achbotMethodPolicyLegacyKeys(): array {
+    return ['gatewayAudience','gatewayRules','gatewayRuleExemptUsers',
+        'gatewayMaxAmountToman','gatewayAmountMode','gatewayPhoneAssurance'];
+}
 function achbotMethodPolicyCurrent(array $states,int $now): array {
     $keys=array_keys(achbotCheckoutMethodRegistry());
     $defs=achbotMethodPolicyDefinitions($now);
     if (array_key_exists('gatewayPaymentPolicies',$states)) {
-        require_once __DIR__.'/PaymentPolicyMigration.php';
         if (array_intersect(achbotMethodPolicyLegacyKeys(),array_keys($states)))
             throw new InvalidArgumentException('payment_policy_mixed_documents');
         return achbotMethodPolicyDocument($states['gatewayPaymentPolicies'],$keys,$defs);
     }
+    if (!array_intersect(achbotMethodPolicyLegacyKeys(),array_keys($states)))
+        return achbotMethodPolicyDefaultDocument();
     // Development bridge until the explicit settings conversion, editor and
     // current fixtures have moved together. Never ship this read conversion.
     require_once __DIR__.'/PaymentPolicyMigration.php';

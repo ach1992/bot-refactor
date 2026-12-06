@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/../src/Finance/PaymentPolicyMigration.php';
+require_once __DIR__.'/legacy_payment_policy_oracle.php';
 
 $checks=0;
 function policySame(mixed $expected,mixed $actual,string $label): void {
@@ -90,6 +91,25 @@ policySame('on',$m['walletState'],'availability independent');
 policySame($m,achbotMethodPolicyMigratedStates($m,$keys,$now),'idempotent conversion');
 policySame(false,$m['gatewayPaymentPolicies']['methods']['bank_transfer']['global_requirements'][0]['enabled'],'saved paused phone exemptions');
 policySame('NEEDS_ACTION',policyStatus($m['gatewayPaymentPolicies']['methods']['wallet'],$defs,array_replace($ctx,['amount'=>750000])),'fallback does not bypass global proof');
+policySame($doc,achbotMethodPolicyDefaultDocument(),'explicit source default matches historical unconfigured access');
+foreach (['gatewayAudience','gatewayMaxAmountToman','gatewayAmountMode'] as $field)
+    policyInvalid(static fn()=>achbotMethodPolicyFromLegacy([$field=>['unregistered'=>'off']],$keys,$now),'unknown legacy method is not silently discarded');
+foreach (['{"gatewayAudience":{},"gatewayAudience":{}}',
+          '{"gatewayAudience":{"wallet":"off","\u0077allet":"all"}}',
+          '{"unrelated":{"key":1,"key":2}}'] as $raw)
+    policyInvalid(static fn()=>achbotMethodPolicyMigrationPlan($raw,65535,$now),'duplicate object name');
+$raw='{"object":{},"list":[],"map":{"0":{},"1":[]},"nested":{"same":{},"edit":1},"value":"escaped \"quote"}';
+$before=json_decode($raw,true,512,JSON_THROW_ON_ERROR);
+$after=$before;$after['nested']['edit']=2;$after['new']='ok';
+$encoded=achbotSettingsEncodeDelta($raw,$before,$after);
+$shaped=json_decode($encoded,false,512,JSON_THROW_ON_ERROR);
+policySame('{}',json_encode($shaped->object),'preserve empty object');
+policySame('[]',json_encode($shaped->list),'preserve empty list');
+policySame('{"0":{},"1":[]}',json_encode($shaped->map),'preserve numeric object keys');
+policySame('{}',json_encode($shaped->nested->same),'preserve nested sibling on changed map');
+policySame(2,$shaped->nested->edit,'apply intended field');
+policySame('ok',$shaped->new,'new field');
+
 // Extension seam: a new source-defined condition, proof and method require
 // no changes to the composition engine. No real method/provider is enabled.
 $extension=$defs+[
@@ -172,7 +192,7 @@ if ($argc>1) {
     } finally {$db->rollback();}
     // Actual explicit atomic migration, not merely a converted array.
     $raw=json_encode((object)($legacy+['object'=>(object)[]]),JSON_THROW_ON_ERROR);
-    $capacity=achbotMethodPolicySettingCapacity($db);
+    $capacity=achbotSettingsDocumentCapacity($db);
     $plan=achbotMethodPolicyMigrationPlan($raw,$capacity,$now);
     $s=achbotProviderStatement($db,"INSERT INTO setting(type,value) VALUES ('BOT_STATES',?)",'s',[$raw]);$s->close();
     $s=achbotProviderStatement($db,"INSERT INTO setting(type,value) VALUES ('PAYMENT_KEYS','{}')");$s->close();

@@ -426,11 +426,15 @@ function achbotMutateBotStates(callable $mutate, ?callable $beforeStateLock = nu
                 throw new RuntimeException('settings_row_changed');
             $rows=[$row];
         }
-        $fresh=$rows===[] ? [] : json_decode((string)$rows[0]['value'],true);
+        require_once __DIR__.'/src/Database/SettingsDocument.php';
+        $raw=$rows===[]?'{}':(string)$rows[0]['value'];
+        $fresh=json_decode($raw,true,512,JSON_THROW_ON_ERROR);
         if (!is_array($fresh)) throw new RuntimeException('settings_malformed');
         $next=$mutate($fresh);
         if (!is_array($next)) throw new RuntimeException('settings_invalid_update');
-        $json=json_encode($next,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
+        $json=achbotSettingsEncodeDelta($raw,$fresh,$next);
+        if (strlen($json)>achbotSettingsDocumentCapacity($connection))
+            throw new DomainException('settings_document_capacity');
         if ($rows) {
             $stmt=$connection->prepare("UPDATE setting SET value=? WHERE id=? AND type='BOT_STATES'");
             if (!$stmt) throw new RuntimeException('settings_write_prepare');

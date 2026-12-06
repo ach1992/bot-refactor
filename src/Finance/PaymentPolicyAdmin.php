@@ -35,8 +35,6 @@ function achbotMethodPolicyAdminSaveLocked(mysqli $db,array $state,string $key,a
     if (array_intersect(achbotMethodPolicyLegacyKeys(),array_keys($state)))
         throw new DomainException('payment_policy_migration_required');
     $state['gatewayPaymentPolicies']=$doc;
-    if (strlen(json_encode($state,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR))>achbotMethodPolicySettingCapacity($db))
-        throw new DomainException('payment_policy_settings_capacity');
     \AchBot\Telegram\Conversation\writeEditorLocked($db,$row,'none',null,$update);
     return $state;
 }
@@ -46,7 +44,7 @@ function achbotMethodPolicyAdminTransition(mysqli $db,int $actor,int $primary,ar
         $e['update']=$update->update_id;$e['opened_at']=time();
         $e['token']=bin2hex(random_bytes(8));
         $encoded=json_encode($e,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
-        if (strlen($encoded)>achbotMethodPolicySettingCapacity($db,'users','temp'))
+        if (strlen($encoded)>achbotSettingsDocumentCapacity($db,'users','temp'))
             throw new DomainException('payment_policy_editor_capacity');
     } else $encoded=null;
     return \AchBot\Telegram\Conversation\transitionEditor($db,$actor,$row,$e===null?'none':'paymentPolicyEdit',$encoded,
@@ -89,7 +87,7 @@ function achbotMethodPolicyAdminRender(mysqli $db,int $actor,array $row,array $s
         $next=$e;$next['prompt']=$id;
         if (($e['prompt']??null)===$id) return true;
         $temp=json_encode($next,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
-        if (strlen($temp)>achbotMethodPolicySettingCapacity($db,'users','temp')) return false;
+        if (strlen($temp)>achbotSettingsDocumentCapacity($db,'users','temp')) return false;
         $q=achbotProviderStatement($db,'UPDATE users SET temp=? WHERE id=? AND userid=? AND BINARY step=BINARY ? AND BINARY temp=BINARY ?',
             'siiss',[$temp,(int)$fresh['id'],$actor,$fresh['step'],$fresh['temp']]);
         $ok=$q->affected_rows===1;$q->close();return $ok;

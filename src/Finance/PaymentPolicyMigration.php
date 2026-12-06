@@ -1,17 +1,14 @@
 <?php
 declare(strict_types=1);
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
-require_once __DIR__.'/PaymentPolicyFacts.php';
+require_once __DIR__.'/CheckoutPolicy.php';
+require_once __DIR__.'/../Database/SettingsDocument.php';
 require_once __DIR__.'/PhoneAssurance.php';
 
 /** One-time conversion of installed policy configuration. This is not a
  * legacy runtime evaluator. Keep original settings until the caller has
  * validated the entire replacement and can commit it atomically.
  */
-function achbotMethodPolicyLegacyKeys(): array {
-    return ['gatewayAudience','gatewayRules','gatewayRuleExemptUsers',
-        'gatewayMaxAmountToman','gatewayAmountMode','gatewayPhoneAssurance'];
-}
 function achbotMethodPolicyFromGatewayRule(array $rule): array {
     $inner=[];$known=[];
     if ($rule['registration_age_days']>0) $inner[]=achbotMethodPolicyFromAudience([
@@ -41,6 +38,12 @@ function achbotMethodPolicyFromLegacy(array $states,array $methodKeys,int $now):
         if (array_intersect(achbotMethodPolicyLegacyKeys(),array_keys($states)))
             throw new InvalidArgumentException('payment_policy_mixed_documents');
         return achbotMethodPolicyDocument($states['gatewayPaymentPolicies'],$methodKeys,$definitions);
+    }
+    foreach (['gatewayAudience','gatewayMaxAmountToman','gatewayAmountMode'] as $field) {
+        $map=$states[$field]??null;
+        if (is_array($map)) foreach ($map as $key=>$unused)
+            if (is_string($key) && !in_array($key,$methodKeys,true))
+                throw new InvalidArgumentException('payment_policy_legacy_unknown_method');
     }
     $rules=null;
     if (array_key_exists('gatewayRules',$states)) {
@@ -106,25 +109,18 @@ function achbotMethodPolicyMigratedStates(array $states,array $methodKeys,int $n
     return $states;
 }
 
-/** Work with the actual TEXT capacity, not a product-imposed rule count.
- * Preserve unrelated JSON objects/arrays and do not silently truncate
- * the transformed settings in non-strict MySQLi/SQL modes. */
-function achbotMethodPolicySettingCapacity(mysqli $db,string $table='setting',string $column='value'): int {
-    $r=achbotProviderRow($db,'SELECT CHARACTER_OCTET_LENGTH AS capacity
-        FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
-        AND TABLE_NAME=? AND COLUMN_NAME=?','ss',[$table,$column]);
-    $capacity=achbotCustomerHistoryInteger($r['capacity']??null);
-    if ($capacity===null || $capacity<=0) throw new RuntimeException('payment_policy_storage_capacity_unknown');
-    return $capacity;
-}
+/** Produce an exact conversion preview; the caller owns authorization,
+ * the target identity, writer fence and recovery snapshot. */
 function achbotMethodPolicyMigrationPlan(string $raw,int $capacity,int $now): array {
     $original=json_decode($raw,false,512,JSON_THROW_ON_ERROR);
+    achbotSettingsRejectDuplicateKeys($raw);
     $states=json_decode($raw,true,512,JSON_THROW_ON_ERROR);
     if (!is_object($original) || !is_array($states))
         throw new InvalidArgumentException('payment_policy_settings_object');
     $methods=array_keys(achbotCheckoutMethodRegistry());
     $converted=achbotMethodPolicyFromLegacy($states,$methods,$now);
-    if (isset($original->gatewayPaymentPolicies)) {
+    if (property_exists($original,'gatewayPaymentPolicies')) {
+        if (strlen($raw)>$capacity) throw new DomainException('payment_policy_settings_capacity');
         // An already-converted settings row is a no-op, not a rewrite.
         return ['before_sha256'=>hash('sha256',$raw),'after_sha256'=>hash('sha256',$raw),
             'bytes'=>strlen($raw),'value'=>$raw];
@@ -163,7 +159,7 @@ function achbotMethodPolicyMigrateSettings(mysqli $db,string $expectedBefore,str
         if ($id!==null && (!$row || $row['type']!=='BOT_STATES'))
             throw new DomainException('payment_policy_settings_changed');
         $raw=$row['value']??'{}';
-        $plan=achbotMethodPolicyMigrationPlan($raw,achbotMethodPolicySettingCapacity($db),$now);
+        $plan=achbotMethodPolicyMigrationPlan($raw,achbotSettingsDocumentCapacity($db),$now);
         if (!hash_equals($expectedBefore,$plan['before_sha256']) || !hash_equals($expectedAfter,$plan['after_sha256']))
             throw new DomainException('payment_policy_migration_preview_changed');
         if ($plan['value']!==$raw) {

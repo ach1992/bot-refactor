@@ -30,6 +30,7 @@ $connection->set_charset('utf8mb4');
 $botState=$spec['snapshot']??[];
 require $argv[1].'/src/Finance/PaymentLifecycle.php';
 require_once $argv[1].'/src/Finance/CheckoutAdmission.php';
+require_once $argv[1].'/tools/legacy_payment_policy_oracle.php';
 if (!empty($spec['history_boundary'])) {
     $result=achbotCustomerHistoryCount(
        $connection,(int)$spec['actor'],'buy',90,

@@ -48,7 +48,7 @@ def main():
     gateway+=b'\n'+bot[page_start:page_stop]
     start=cfg.index(b'function achbotMutateBotStates(')
     stop=cfg.index(b'\nfunction getRejectedAgentList()',start)
-    writers=b'<?php\n'+cfg[start:stop]
+    writers=b'<?php\n'+cfg[start:stop].replace(b'__DIR__',b'$GLOBALS["root"]')
     driver=keys.DRIVER.replace(
         "require $root.'/src/Finance/PaymentKeyAdmin.php';",
         "require_once $root.'/src/Finance/PaymentEvidence.php';\n"

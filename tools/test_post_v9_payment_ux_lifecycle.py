@@ -58,6 +58,7 @@ function sendMessage($text,$keys=null,$mode='HTML',$chat=null) {
 function payTypeToDescription($type){return $type==='INCREASE_WALLET'?'شارژ کیف پول':'خرید اشتراک';}
 require_once $argv[1].'/src/Finance/ReceiptHelpers.php';
 require_once $argv[1].'/src/Finance/PaymentLifecycle.php';
+require_once $argv[1].'/tools/legacy_payment_policy_oracle.php';
 $id=(int)($spec['id']??0);
 $action=(string)$spec['action'];
 $before=null;
