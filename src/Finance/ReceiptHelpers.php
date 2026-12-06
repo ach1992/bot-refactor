@@ -104,24 +104,26 @@ function achbotManualTrxConfiguration(?array $keys=null): ?array {
 /** One configured destination list, shared by the menu and actual quote.
  * Never return these destination details to the method-menu snapshot. */
 function achbotManualConfigurations(string $method,array $keys): array {
-    if ($method==='bank_transfer') {
-        $value=achbotManualBankIdentity($keys);
-        return $value===null?[]:[''=>$value];
-    }
-    if ($method==='gift_card') {
-        $value=achbotManualSellerUrl($keys);
-        return $value===null?[]:[''=>['seller_url'=>$value]];
-    }
-    if ($method==='manual_trx') {
-        $value=achbotManualTrxConfiguration($keys);
-        return $value===null?[]:['TRON'=>$value];
-    }
+    $reader=achbotCreditMethodRegistry()[$method]['manual_configuration']??null;
+    return is_callable($reader)?$reader($keys):[];
+}
+function achbotManualBankOptions(array $keys): array {
+    $value=achbotManualBankIdentity($keys);
+    return $value===null?[]:[''=>$value];
+}
+function achbotManualGiftOptions(array $keys): array {
+    $value=achbotManualSellerUrl($keys);
+    return $value===null?[]:[''=>['seller_url'=>$value]];
+}
+function achbotManualTrxOptions(array $keys): array {
+    $value=achbotManualTrxConfiguration($keys);
+    return $value===null?[]:['TRON'=>$value];
+}
+function achbotManualUsdtOptions(array $keys): array {
     $available=[];
-    if ($method==='manual_usdt') {
-        foreach (['BEP20','TRC20','ERC20'] as $network)
-            if (($value=achbotManualUsdtConfiguration($network,$keys))!==null)
-                $available[$network]=$value;
-    }
+    foreach (['BEP20','TRC20','ERC20'] as $network)
+        if (($value=achbotManualUsdtConfiguration($network,$keys))!==null)
+            $available[$network]=$value;
     return $available;
 }
 

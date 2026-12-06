@@ -540,11 +540,11 @@ function setSettings($field, $value, ?array $editor=null): bool {
  * payment option in the meantime. No schema change, no provider effect.
  */
 function achbotGatewayToggleFields(): array {
-    return [
-        'giftCardState','manualUsdtState','cartToCartState','nextpay',
-        'zarinpal','nowPaymentWallet','nowPaymentOther','walletState',
-        'smsApiVerifyState','giftApiVerifyState'
-    ];
+    require_once __DIR__.'/src/Finance/ReceiptMethods.php';
+    $fields=['smsApiVerifyState','giftApiVerifyState'];
+    foreach (achbotCheckoutMethodRegistry() as $definition)
+        array_push($fields,...array_values($definition['flags']));
+    return array_values(array_unique($fields));
 }
 function achbotAdminGatewayChange($update,int $actor,int $chat,int $message,
                                   int $primary,string $kind,string $key): bool {

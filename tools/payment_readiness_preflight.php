@@ -258,16 +258,9 @@ function methodChecks(array $state, array $keys): void {
     $GLOBALS['paymentKeys']=$keys;
     $trxConfigured=achbotManualTrxConfiguration()!==null;
     $manualOn = flag($state, 'manualUsdtState');
-    $on = [
-        'nowpayments' => flag($state,'nowPaymentWallet') || flag($state,'nowPaymentOther'),
-        'zarinpal' => flag($state,'zarinpal'),
-        'nextpay' => flag($state,'nextpay'),
-        'bank_transfer' => flag($state,'cartToCartState'),
-        'gift_card' => flag($state,'giftCardState'),
-        'manual_usdt' => $manualOn,
-        'manual_trx' => $manualOn,
-        'wallet' => flag($state,'walletState'),
-    ];
+    $methods=achbotCheckoutMethodRegistry();
+    $on=array_map(static fn($def)=>in_array('on',array_map(
+        static fn($key)=>$state[$key]??'off',$def['flags']),true),$methods);
     $offerable = 0;
     foreach ($on as $method => $active) {
         $configured = null;
@@ -275,17 +268,16 @@ function methodChecks(array $state, array $keys): void {
         $offerability = 'disabled';
         $policyPotential = $active && achbotPreflightPolicyPotential($state, $method);
         if ($active) {
-            $configured = match ($method) {
-                'nowpayments' => available($keys['nowpayment'] ?? null) &&
-                    $usdt['rate_configured'],
-                'zarinpal', 'nextpay' => available($keys[$method] ?? null),
-                'bank_transfer' => available($keys['bankAccount']??null) &&
-                    available($keys['holderName']??null) && achbotManualBankIdentity()!==null,
-                'gift_card' => achbotManualGiftSellerUrlValid(
-                    textValue($keys['giftCardUrl'] ?? null)),
-                'manual_usdt' => $usdtConfigured,
-                'manual_trx' => $trxConfigured,
-                'wallet' => true,
+            $def=$methods[$method];
+            $hosted=$def['receipt']['hosted']??null;
+            // Only local settings readiness. The actual hosted admission
+            // additionally owns instance-only secrets and the exact quote.
+            $configured=match($def['kind']) {
+                'wallet'=>true,
+                'manual'=>achbotManualConfigurations($method,$keys)!==[],
+                'hosted'=>is_array($hosted) && available($keys[$hosted['credential_setting']]??null)
+                    && (($hosted['local_rate']??null)!=='usdt' || $usdt['rate_configured']),
+                default=>false
             };
             if ($configured) {
                 $status = 'present_not_verified';

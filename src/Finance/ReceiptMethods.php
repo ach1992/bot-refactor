@@ -26,20 +26,20 @@ function achbotCreditMethodRegistry(): array {
     $bank['api_checker']='achbotCreditCheckBankApi';
     $api['api_checker']='achbotCreditCheckGiftApi';
     return [
-        'bank_transfer'=>$bank+['label'=>static fn()=>achbotMessage('manual_payment.receipt_helpers.manual_label.text.ace4b5ad89'),
+        'bank_transfer'=>$bank+['manual_configuration'=>'achbotManualBankOptions','label'=>static fn()=>achbotMessage('manual_payment.receipt_helpers.manual_label.text.ace4b5ad89'),
             'checkout'=>['admin_order'=>40,'menu_order'=>10,'flags'=>['default'=>'cartToCartState'],
                 'label'=>static fn()=>achbotMessage('automatic_gateway_review.provider_bank_transfer'),
                 'choices'=>['B'=>achbotCheckoutChoiceMeta(null,static fn()=>achbotMessage('legacy_buttons.cart_to_cart'),'pm_b_')]]],
-        'gift_card'=>$api+['label'=>static fn()=>achbotMessage('manual_payment.receipt_helpers.manual_label.text.3904ef0f3d'),
+        'gift_card'=>$api+['manual_configuration'=>'achbotManualGiftOptions','label'=>static fn()=>achbotMessage('manual_payment.receipt_helpers.manual_label.text.3904ef0f3d'),
             'checkout'=>['admin_order'=>50,'menu_order'=>20,'flags'=>['default'=>'giftCardState'],
                 'choices'=>['G'=>achbotCheckoutChoiceMeta(null,static fn()=>achbotMessage('legacy_buttons.gift_card'),'pm_g_')]]],
-        'manual_usdt'=>$manual+['label'=>static fn()=>achbotMessage('manual_payment.receipt_helpers.manual_label.text.2f1fd66193'),
+        'manual_usdt'=>$manual+['manual_configuration'=>'achbotManualUsdtOptions','label'=>static fn()=>achbotMessage('manual_payment.receipt_helpers.manual_label.text.2f1fd66193'),
             'checkout'=>['admin_order'=>60,'menu_order'=>30,'flags'=>['default'=>'manualUsdtState'],'group'=>'crypto',
                 'choices'=>[
                     'b'=>achbotCheckoutChoiceMeta('BEP20',static fn()=>achbotMessage('manual_payment.receipt_helpers.manual_crypto_options.u_s_d_t.1974a6095a').'BEP20','mc_b_'),
                     'c'=>achbotCheckoutChoiceMeta('TRC20',static fn()=>achbotMessage('manual_payment.receipt_helpers.manual_crypto_options.u_s_d_t.1974a6095a').'TRC20','mc_c_'),
                     'e'=>achbotCheckoutChoiceMeta('ERC20',static fn()=>achbotMessage('manual_payment.receipt_helpers.manual_crypto_options.u_s_d_t.1974a6095a').'ERC20','mc_e_')]]],
-        'manual_trx'=>$manual+['label'=>static fn()=>achbotMessage('manual_payment.receipt_helpers.manual_label.text.ea9faa7b63'),
+        'manual_trx'=>$manual+['manual_configuration'=>'achbotManualTrxOptions','label'=>static fn()=>achbotMessage('manual_payment.receipt_helpers.manual_label.text.ea9faa7b63'),
             'checkout'=>['admin_order'=>70,'menu_order'=>31,'flags'=>['default'=>'manualUsdtState'],'group'=>'crypto',
                 'choices'=>['t'=>achbotCheckoutChoiceMeta('TRON',static fn()=>achbotMessage('manual_payment.receipt_helpers.manual_crypto_options.t_r_x__t_r_o_n.e3a2653517'),'mc_t_')]]],
         'nowpayments'=>['label'=>static fn()=>achbotMessage('automatic_gateway_review.provider_nowpayments'),
@@ -47,7 +47,7 @@ function achbotCreditMethodRegistry(): array {
                 'choices'=>['N'=>achbotCheckoutChoiceMeta(null,static fn()=>achbotMessage('legacy_buttons.now_payment_gateway'),null)]],
             'invoice'=>'achbotCreditValidateUsdInvoice','proofs'=>[
             'nowpayments'=>'achbotCreditVerifyNowpaymentsLocked','manual'=>'achbotCreditVerifyHostedAttestationLocked'],'additional_evidence'=>true,
-            'hosted'=>['credential_setting'=>'nowpayment','checkout_input'=>'achbotHostedNowpaymentsCheckoutInput','quote'=>'achbotHostedUsdQuote',
+            'hosted'=>['credential_setting'=>'nowpayment','local_rate'=>'usdt','checkout_input'=>'achbotHostedNowpaymentsCheckoutInput','quote'=>'achbotHostedUsdQuote',
                 'issue'=>'achbotHostedNowpaymentsIssue','verify'=>'achbotHostedNowpaymentsVerify',
                 'url'=>'achbotHostedNowpaymentsUrl','reference'=>'achbotHostedChildReference',
                 'child_transactions'=>true]],

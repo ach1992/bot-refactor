@@ -183,7 +183,7 @@ function achbotMethodPolicyEditorAction(mysqli $db,array &$e,string $action,int 
         }
         if ($action==='test') {$e['screen']='test_input';return;}
     }
-    if (in_array($screen,['section','tree','preview'],true) && preg_match('/\Apage_([0-9]+)\z/D',$action,$m)) {
+    if (in_array($screen,['home','section','tree','preview'],true) && preg_match('/\Apage_([0-9]+)\z/D',$action,$m)) {
         $e['page']=achbotPromotionInputInt($m[1]);return;
     }
     if ($screen==='section') {
@@ -288,7 +288,12 @@ function achbotMethodPolicyEditorPreview(mysqli $db,array $draft,array $editors)
         if ($section==='access' && !array_filter($draft[$section],static fn($path)=>$path['enabled']))
             $lines[]=achbotMessage('method_policy.paths_denied');
         elseif (!$draft[$section]) $lines[]=achbotMessage('method_policy.no_items');
+        $enabledSeen=false;
         foreach ($draft[$section] as $i=>$entry) {
+            if ($section==='access' && $entry['enabled']) {
+                if ($enabledSeen) $lines[]=achbotMessage('method_policy.or_separator');
+                $enabledSeen=true;
+            }
             $node=$section==='first_admission_constraints'?$entry:$entry['expression'];
             if ($section!=='first_admission_constraints')
                 $lines[]=($i+1).'. '.achbotMethodPolicyEditorPathLabel($entry,$editors);
@@ -346,9 +351,11 @@ function achbotMethodPolicyEditorView(mysqli $db,array $state,array $e,int $now,
             $title.="\n".$name.': '.$active.'/'.$n;
             $add($name.' ('.$n.')','section_'.$key);
         }
-        // Full, paginated plain-language expressions remain in the
-        // preview; the method overview shows all section totals.
-        $title.="\n\n".achbotMessage('method_policy.overview_hint');
+        $pages=achbotMethodPolicyEditorPreview($db,$draft,$editors);
+        $page=min($e['page'],count($pages)-1);
+        $title.="\n\n".achbotMessage('method_policy.overview_hint')."\n".
+            achbotMessage('phone_admin.page',['page'=>$page+1,'pages'=>count($pages)])."\n".$pages[$page];
+        $nav($page,count($pages));
         $add(achbotMessage('method_policy.everyone'),'everyone');$add(achbotMessage('method_policy.nobody'),'nobody');
         $add(achbotMessage('method_policy.amount_cap'),'cap');$add(achbotMessage('method_policy.amount_alternative'),'alternative');
         $add(achbotMessage('method_policy.phone_path'),'phone_path');

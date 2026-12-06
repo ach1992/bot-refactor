@@ -388,6 +388,105 @@ foreach (['approve','reject'] as $decision) {
     return checks
 
 
+def exercise_payment_policy(base, sql, timeout):
+    """Actual webhook/menu/editor interactions with two isolated staff.
+    The simulated API, private database and synthetic settings are the
+    only effect owners. No payment is initiated."""
+    actors=(OWNER,9002)
+    def state(actor):
+        return views(json_call(base,f"/sim/chat/{actor}"))
+    def keys(view):
+        return {b[2] for row in view.keys for b in row}
+    def matches(view,action):
+        return any(key==action or (isinstance(key,str) and key.startswith("gr|p|") and key.endswith("_"+action))
+                   for key in keys(view))
+    def wait_for(predicate,label):
+        deadline=time.monotonic()+timeout
+        while time.monotonic()<deadline:
+            value=predicate()
+            if value and api(base,"getWebhookInfo")["pending_update_count"]==0:
+                return value
+            time.sleep(.1)
+        raise AssertionError(label)
+    def fresh(actor):
+        before=state(actor)
+        sent=json_call(base,"/sim/message",{"user_id":actor,"chat_id":actor,"text":"/start"})
+        floor=max([sent["message_id"],*before])
+        return wait_for(lambda:next((v for mid,v in state(actor).items() if mid>floor and matches(v,"managePanel")),None),
+                        "policy_admin_home_missing")
+    def click(actor,view,action,expected):
+        data=[key for key in keys(view) if key==action or (isinstance(key,str) and key.startswith("gr|p|") and key.endswith("_"+action))]
+        require(len(data)==1,"policy_button_missing:"+action)
+        old=state(actor)
+        response=json_call(base,"/sim/callback",{"user_id":actor,"chat_id":actor,
+                          "message_id":view.message_id,"data":data[0]})
+        def done():
+            transcript=json_call(base,f"/sim/chat/{actor}")
+            answers=[a for a in transcript.get("callbacks",[]) if a.get("id")==response.get("callback_query_id")]
+            if len(answers)!=1:return None
+            for mid,v in sorted(views(transcript).items(),reverse=True):
+                if old.get(mid)!=v and matches(v,expected):return v
+        return wait_for(done,"policy_callback_missing:"+action+":"+expected)
+    def text(actor,view,value,expected):
+        old=state(actor)
+        json_call(base,"/sim/message",{"user_id":actor,"chat_id":actor,"text":value})
+        return wait_for(lambda:next((v for mid,v in sorted(state(actor).items(),reverse=True)
+                                     if old.get(mid)!=v and matches(v,expected)),None),"policy_input_missing:"+expected)
+    def stored():
+        return json.loads(sql("SELECT value FROM setting WHERE type='BOT_STATES'"))
+    def temp(actor):
+        return json.loads(sql(f"SELECT temp FROM users WHERE userid={actor}"))
+    def money():
+        return sql("SELECT userid,wallet FROM users ORDER BY userid; SELECT COUNT(*) FROM wallet_entries; "
+                   "SELECT COUNT(*) FROM payment_attempts; SELECT COUNT(*) FROM service_operations; "
+                   "SELECT COUNT(*) FROM pays; SELECT COUNT(*) FROM orders_list")
+    baseline=money(); original=stored()
+    # Two genuine admin navigation sessions, not fabricated callback bodies.
+    sessions={}
+    for actor,method in zip(actors,("bank_transfer","wallet")):
+        v=fresh(actor)
+        v=click(actor,v,"managePanel","userAccess")
+        v=click(actor,v,"userAccess","gr|l")
+        v=click(actor,v,"gr|l","gr|p|open_"+method)
+        v=click(actor,v,"gr|p|open_"+method,"preview")
+        sessions[actor]=v
+        require(temp(actor)["method"]==method,"policy_wrong_actor_method")
+    owner=sessions[OWNER];delegate=sessions[9002]
+    owner=click(OWNER,owner,"alternative","back")
+    owner=text(OWNER,owner,"750,000","toggle")
+    require(temp(OWNER)["draft"]["access"][-1]["expression"]["args"]["amount"]==750000,"policy_amount_not_typed")
+    owner=click(OWNER,owner,"back","add")
+    owner=click(OWNER,owner,"back","preview")
+    require("750000" in owner.text and "— یا —" in owner.text,"policy_overview_not_composed")
+    owner=click(OWNER,owner,"preview","save")
+    require(stored()==original,"policy_saved_before_explicit_confirmation")
+    # Independent methods survive two concurrently open admin drafts.
+    delegate=click(9002,delegate,"nobody","preview")
+    delegate=click(9002,delegate,"preview","save")
+    owner=click(OWNER,owner,"save","gr|p|open_bank_transfer")
+    delegate=click(9002,delegate,"save","gr|p|open_wallet")
+    current=stored()
+    methods=current["gatewayPaymentPolicies"]["methods"]
+    require(methods["bank_transfer"]["access"][-1]["expression"]["args"]["amount"]==750000,"policy_owner_save_missing")
+    require(methods["wallet"]["access"][0]["expression"]["kind"]=="nobody","policy_disjoint_method_lost")
+    require(money()==baseline,"policy_changed_financial_state")
+    # Discard a real nested verification path after selecting a country.
+    owner=click(OWNER,owner,"gr|p|open_bank_transfer","phone_path")
+    owner=click(OWNER,owner,"phone_path","choice_iran_mobile")
+    owner=click(OWNER,owner,"choice_iran_mobile","toggle")
+    require(temp(OWNER)["draft"]["access"][-1]["enabled"] is False,"policy_proof_activated_implicitly")
+    owner=click(OWNER,owner,"back","add")
+    owner=click(OWNER,owner,"back","discard")
+    owner=click(OWNER,owner,"discard","gr|p|open_bank_transfer")
+    require(stored()==current and money()==baseline,"policy_discard_changed_state")
+    # Restore this fixture's initial settings before unrelated journeys.
+    raw=json.dumps(original,ensure_ascii=False,separators=(",",":")).encode().hex()
+    sql("UPDATE setting SET value=CONVERT(UNHEX('"+raw+"') USING utf8mb4) WHERE type='BOT_STATES'")
+    return ["actual_webhook_policy_two_admin_disjoint_save",
+            "actual_webhook_policy_composed_amount_and_verification_discard",
+            "actual_webhook_policy_no_financial_effect"]
+
+
 def exercise(args):
     with owned.owned_database() as (work, env):
         runtime = work / "runtime"
@@ -459,6 +558,7 @@ def exercise(args):
                     require(money_and_rules() == baseline, "journey_changed_financial_or_rule_state")
                     checks.append("real_draft_save_resume_and_unchanged_financial_state")
                     checks.extend(exercise_transport_faults(base,sql,args.timeout))
+                    checks.extend(exercise_payment_policy(base,sql,args.timeout))
                     # Real PHP multipart + getFile + download through the same
                     # endpoint. Bytes are a test literal, never private data.
                     sample = work / "fixture.txt"
