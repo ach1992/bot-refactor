@@ -177,7 +177,7 @@ def main():
         raw_state(duplicate)
         r=invoke(3)
         assert has(r,"gateway_policy_json","BLOCK") and has(r,"gateway_policies","BLOCK")
-        assert sql("SELECT value FROM setting WHERE type='BOT_STATES'")==duplicate
+        assert sql("SELECT HEX(value) FROM setting WHERE type='BOT_STATES'")==duplicate.encode().hex().upper()
         unrelated=allowed_raw[:-1]+',"fixture_unrelated":{"name":1,"name":2}}'
         raw_state(unrelated)
         assert invoke(0)["methods"]["wallet"]["offerability"]=="potentially_offerable"
@@ -189,7 +189,7 @@ def main():
         r=invoke(0)
         assert has(r,"gateway_policy_json","WARN") and r["methods"]["wallet"]["offerability"]=="disabled"
         assert r["methods"]["bank_transfer"]["offerability"]=="potentially_offerable"
-        assert sql("SELECT value FROM setting WHERE type='BOT_STATES'")==flagged
+        assert sql("SELECT HEX(value) FROM setting WHERE type='BOT_STATES'")==flagged.encode().hex().upper()
         cases.append("raw_policy_ambiguity_readiness_and_unrelated_method_isolation")
         seed({"manualUsdtState":"on"},{"manualUsdtWalletBEP20":"0x"+"a"*40,"manualUsdtRateToman":"1000"})
         r=invoke(0)
