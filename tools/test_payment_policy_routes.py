@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Exercise canonical policy via real checkout, Contact and admin routes."""
 import json
+from rich_presentation_fixture import visible_body
+from catalog_fixture import message as catalog_message
 import subprocess
 from itertools import count
 import database_fixture as owned
@@ -315,9 +317,8 @@ def check_routes(w, env, db=DB):
     r=admin(text=cancel)
     assert r['user']['step']=='none' and document()==old and effects()==admitted,r
     cases.append('canonical_admin_unbound_preview_requires_positive_readback_and_cancel')
-    # Actual replacement HTML-mode notices and literal admin input are
-    # the coverage replacing the retired gateway-specific send producers.
-    import html
+    # Native literal admin input and positive saved notice preserve the
+    # same original source-bound publication contract.
     old=document();r=admin(callback='gr|p|open_gift_card')
     r=action(r,'section_access');r=action(r,'entry_0');r=action(r,'name')
     name='Fixture <b>name</b> & "literal"'
@@ -325,12 +326,25 @@ def check_routes(w, env, db=DB):
     assert editor()['draft']['access'][0]['name']==name,r
     r=action(r,'back');r=action(r,'back');r=action(r,'preview')
     notices=[e[1] for e in r['events'] if e[0] in ('send','edit') and e[3]=='HTML']
-    assert any(name in html.unescape(body) and name not in body and '<b>name</b>' not in body for body in notices),r
+    assert any(isinstance(body,dict) and name in visible_body(body) and '&lt;b&gt;' not in visible_body(body) for body in notices),r
     r=action(r,'save')
-    assert r['user']['step']=='none' and any(e[0] in ('send','edit') and e[3]=='HTML' for e in r['events']),r
+    assert r['user']['step']=='none' and any(e[0] in ('send','edit') and isinstance(e[1],dict) and catalog_message('method_policy.saved') in visible_body(e[1]) for e in r['events']),r
     assert document()['gatewayPaymentPolicies']['methods']['gift_card']['access'][0]['name']==name and effects()==admitted
     cases.append('canonical_admin_literal_preview_and_saved_notice_html')
 
+    # The compact projection is display-only and preserves selection order.
+    samples=[[],[8001],list(range(8001,8011)),list(range(8001,8012)),
+             [8013,8002,8013,8001,8010,8007,8004,8005,8003,8006,8008,8009]]
+    projection=subprocess.run(['php','-r',
+        'require "src/Finance/PromotionGuidedEditor.php";'
+        'echo json_encode(array_map("achbotPaymentSelectedUserSummary",json_decode($argv[1],true)),JSON_THROW_ON_ERROR);',
+        json.dumps(samples)],cwd=ROOT,env=env,capture_output=True,text=True,check=True)
+    for ids,summary in zip(samples,json.loads(projection.stdout),strict=True):
+        distinct=list(dict.fromkeys(ids))
+        expected=catalog_message('admin_rich.selected_count')+': '+str(len(distinct))
+        if distinct:
+            expected+='\n'+catalog_message('admin_rich.last_ids')+': '+' | '.join(map(str,distinct[-10:]))
+        assert summary==expected,(ids,summary,expected)
     # Add/remove IDs in the actual shared condition picker, retaining absent
     # customer IDs and the original condition until an explicit Save.
     old=document()
@@ -354,12 +368,14 @@ def check_routes(w, env, db=DB):
     r=action(r,'back');r=action(r,'back');r=action(r,'preview')
     pages=[]
     while True:
-        pages.extend(str(e[1]) for e in r['events'] if e[0] in ('send','edit'))
+        pages.extend(visible_body(e[1]) for e in r['events'] if e[0] in ('send','edit'))
         page=editor()['page']
         if not any(c.endswith('_page_'+str(page+1)) for c in callbacks(r)):break
         r=action(r,'page_'+str(page+1))
     rendered='\n'.join(pages)
-    assert len(pages)>1 and all('#'+str(id) in rendered for id in ids),rendered
+    assert catalog_message('admin_rich.selected_count')+': '+str(len(ids)) in rendered,rendered
+    assert catalog_message('admin_rich.last_ids')+': '+' | '.join(map(str,ids[-10:])) in rendered,rendered
+    assert all(str(i) not in rendered for i in ids[:-10]),rendered
     assert document()==old
     r=action(r,'save')
     assert r['user']['step']=='none' and document()['gatewayPaymentPolicies']['methods']['gift_card']['access'][0]['expression']==expr

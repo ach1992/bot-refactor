@@ -416,6 +416,24 @@ function achbotBroadcastOutcomeText(array $report): string {
     if (!empty($report['downgraded'])) $text.="\n".achbotMessage('broadcast.routes.outcome_downgraded',['count'=>number_format($report['downgraded'])]);
     return $text;
 }
+/** Native staff report from the same authoritative outcome snapshot.
+ * Keep the original text projection for durable reports and other consumers. */
+function achbotBroadcastOutcomeBlocks(array $report): array {
+    require_once __DIR__.'/../Presentation/AdminRich.php';
+    $label=static fn(string $key)=>\AchBot\Presentation\AdminRich\label($key);
+    $c=$report['counts'];
+    $facts=[[$label('total_recipients'),$report['total']===null?achbotMessage('broadcast.routes.outcome_total_unknown'):number_format($report['total'])]];
+    foreach (['telegram_ack'=>'acknowledged','pending'=>'pending','sending'=>'sending','deferred'=>'deferred',
+        'rejected'=>'rejected','delivery_unknown'=>'unknown','skipped'=>'skipped','cancelled'=>'cancelled'] as $name=>$key)
+        $facts[]=[$label($name),number_format($c[$key])];
+    $blocks=[\AchBot\Presentation\AdminRich\heading($label('delivery')),
+        \AchBot\Presentation\AdminRich\facts($facts,'right'),
+        \AchBot\Presentation\AdminRich\paragraph($label('delivery_note'))];
+    if ($report['total']===null) $blocks[]=\AchBot\Presentation\AdminRich\paragraph(achbotMessage('broadcast.routes.outcome_legacy_note'));
+    if (!empty($report['downgraded'])) $blocks[]=\AchBot\Presentation\AdminRich\paragraph(
+        achbotMessage('broadcast.routes.outcome_downgraded',['count'=>number_format($report['downgraded'])]));
+    return $blocks;
+}
 function achbotBroadcastJobLabel(array $job): string {
     $s=achbotBroadcastDraftSnapshot($job);
     return ($s['kind']??null)==='segment'?(string)$s['title']:groupFa($job['target_group']??'all');

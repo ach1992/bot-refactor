@@ -4,6 +4,7 @@ if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(40
 require_once __DIR__.'/PaymentPolicyEditor.php';
 require_once __DIR__.'/../Telegram/Conversation.php';
 require_once __DIR__.'/GatewayRuleAdmin.php';
+use AchBot\Presentation\AdminRich as Rich;
 
 /** Reuse the existing administrator gateway mutation owner and watermark.
  * Authorization, verified callback, current actor row and BOT_STATES
@@ -67,16 +68,18 @@ function achbotMethodPolicyAdminCurrent(mysqli $db): ?array {
 }
 function achbotMethodPolicyAdminList(array $state,int $now): array {
     $doc=achbotMethodPolicyCurrent($state,$now);
-    $title=achbotMessage('method_policy.title')."\n\n".achbotMessage('method_policy.intro');
-    $rows=[];
+    $title=achbotMessage('method_policy.title');
+    $rows=[];$facts=[];
     foreach (achbotPayUxAudienceMethods() as $method=>$label) {
         $paths=$doc['methods'][$method]['access'];
         $count=count(array_filter($paths,static fn($path)=>$path['enabled']));
-        $title.="\n\n".$label.' — '.achbotGatewayAdminMethodFlags($method,$state);
+        $facts[]=[(string)$count,achbotGatewayAdminMethodFlags($method,$state),$label];
         $rows[]=[achbotPromotionButton($label.' | '.$count,'gr|p|open_'.$method)];
     }
     $rows[]=[achbotPromotionButton(achbotMessage('legacy_buttons.back_button'),'userAccess')];
-    return [$title,achbotGatewayAdminMarkup($rows)];
+    return [Rich\document([Rich\heading($title,1),Rich\paragraph(achbotMessage('method_policy.intro')),
+        Rich\table([Rich\label('active_paths'),Rich\label('availability'),Rich\label('method')],$facts)]),
+        achbotGatewayAdminMarkup($rows)];
 }
 function achbotMethodPolicyAdminEmit(array $view,int $actor,int $message): void {
     \AchBot\Telegram\Conversation\replaceTransient($actor,$message,$view[0],$view[1]);
@@ -119,7 +122,7 @@ function achbotMethodPolicyAdminRender(mysqli $db,int $actor,array $row,array $s
     $bind=static fn(int $id):bool=>achbotMethodPolicyAdminBindPrompt($db,$actor,$fresh,$e,$id,$recoveryUpdate)!==null;
     if ($recoveryUpdate!==null) {
         if ($message===null) return false;
-        $body.="\n\n".achbotMessage('method_policy.prompt_refreshed');
+        $body=Rich\notice($body,achbotMessage('method_policy.prompt_refreshed'),false);
         try {$result=editText($message,$body,$keys,'HTML',$actor);} catch (Throwable $ignored) {$result=null;}
         $outcome=\AchBot\Telegram\Response\messageDeliveryOutcome($result,(string)$actor,$message);
         return $outcome['result']==='acknowledged' && $bind($message);
@@ -202,7 +205,7 @@ function achbotMethodPolicyAdminRoute(mysqli $db,int $actor,int $primary,array $
                 $state=achbotMethodPolicyAdminCurrent($db);
                 if ($state!==null) {
                     $view=achbotMethodPolicyAdminList($state,$now);
-                    $view[0]=achbotMessage('method_policy.saved')."\n\n".$view[0];
+                    $view[0]=Rich\notice($view[0],achbotMessage('method_policy.saved'));
                     achbotMethodPolicyAdminEmit($view,$actor,$message);
                 }
                 return true;

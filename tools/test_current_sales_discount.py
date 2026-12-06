@@ -175,13 +175,13 @@ def overview(body):
         assert node['type']=='table'
         assert all(node[k] is True for k in ('is_bordered','is_striped','is_compact'))
         assert node['cells'][0]==[
-            {'text':catalog_message('admin_settings.config.stats.value'),'align':'center','is_header':True},
-            {'text':catalog_message('admin_settings.config.stats.metric'),'align':'center','is_header':True}]
+            {'text':catalog_message('admin_settings.config.stats.value'),'align':'center','valign':'middle','is_header':True},
+            {'text':catalog_message('admin_settings.config.stats.metric'),'align':'center','valign':'middle','is_header':True}]
         rows=[]
         for row in node['cells'][1:]:
             assert len(row)==2
             value,label=row
-            assert all(c['align']=='center' and not c.get('is_header') for c in row)
+            assert all(c['align']=='center' and c['valign']=='middle' and not c.get('is_header') for c in row)
             assert value['text']['type']=='bold' and isinstance(label['text'],str)
             rows.append((label['text'],value['text']['text']))
         groups.append((heading,collapsed,rows))
@@ -374,7 +374,9 @@ def main():
         # Explicit payment history remains receipt-based, including incoming
         # money credited despite invalidated services and independent topups.
         assert invoke('payment_sum',owner=2010).startswith('110,000 ')
-        payment_text=''.join(x[0] for x in invoke('payments'))
+        payment_views=[x[0] for x in invoke('payments')]
+        assert all(v['is_rtl'] and v['skip_entity_detection'] for v in payment_views),payment_views
+        payment_text=' '.join(c['text'] for v in payment_views for b in v['blocks'] if b['type']=='table' for row in b['cells'][1:] for c in row)
         assert '800,000' in payment_text and '110,000' in payment_text and '400,000' not in payment_text,payment_text
         cases.append('actual_payment_reports_preserve_incoming_receipts')
         from datetime import datetime,timedelta,timezone
@@ -591,7 +593,9 @@ def main():
         assert int(labels[catalog_message('admin_settings.config.get_bot_report_keys.button.31f6ac9005')])==int(sql("SELECT COUNT(*) FROM users"))-1,keys
         expected=int(sql("SELECT SUM(wallet) FROM users WHERE isAdmin!=1 AND userid<>9001"))
         assert f'{expected:,} تومان' in labels[catalog_message('admin_settings.config.get_bot_report_keys.button.c86863d416')],keys
-        wallets=''.join(e[0] for e in invoke('stats_menu',menu='top_50_wallet'))
+        wallet_views=[e[0] for e in invoke('stats_menu',menu='top_50_wallet')]
+        assert all(v['is_rtl'] and v['skip_entity_detection'] for v in wallet_views),wallet_views
+        wallets=' '.join(c['text'] for v in wallet_views for b in v['blocks'] if b['type']=='table' for row in b['cells'][1:] for c in row)
         assert '9,000,000' in wallets and '8,000,000' not in wallets and '7,000,000' not in wallets,wallets
         cases.append('customer_inventory_and_wallet_stats_exclude_staff_not_early_customer_ids')
 

@@ -5,6 +5,8 @@ require_once __DIR__.'/CheckoutPolicy.php';
 require_once __DIR__.'/PromotionGuidedEditor.php';
 require_once __DIR__.'/../Database/SettingsDocument.php';
 require_once __DIR__.'/GatewayRuleAdmin.php';
+require_once __DIR__.'/../Presentation/AdminRich.php';
+use AchBot\Presentation\AdminRich as Rich;
 
 /** Source-owned typed leaf editor metadata. All generic navigation and
  * validation uses the registered metadata, not method/requirement names. */
@@ -265,42 +267,67 @@ function achbotMethodPolicyEditorInput(array &$e,string $text,int $now,array $ed
 function achbotMethodPolicyEditorRow(array $e,string $label,string $action): array {
     return [achbotPromotionButton(achbotPromotionEditorLabel($label,64),'gr|p|'.$e['token'].'_'.$action)];
 }
-function achbotMethodPolicyEditorPages(array $lines): array {
-    $pages=[];$page='';
-    foreach ($lines as $line) foreach (mb_str_split($line,1000,'UTF-8')?:[''] as $part) {
-        if ($page!=='' && mb_strlen($page)+mb_strlen($part)+1>1500) {$pages[]=$page;$page='';}
-        $page.=($page===''?'':"\n").$part;
-    }
-    $pages[]=$page;return $pages;
-}
 function achbotMethodPolicyEditorLines(mysqli $db,array $node,array $editors,string $prefix=''): array {
     if ($node['kind']==='customer')
-        return achbotAudienceProjectionLines($db,$node['args'],$prefix,true);
-    $lines=[$prefix.achbotMethodPolicyEditorLabel($node,$editors)];
+        return achbotAudienceProjectionLines($db,$node['args'],$prefix,true,true);
+    $kind=$node['kind'];
+    $label=match($kind) {
+        'all'=>Rich\label('all_conditions'),
+        'any'=>Rich\label('any_condition'),
+        default=>achbotMethodPolicyEditorLabel($node,$editors)
+    };
+    $lines=[$prefix.$label];
     foreach ($node['conditions']??[] as $i=>$child)
         array_push($lines,...achbotMethodPolicyEditorLines($db,$child,$editors,$prefix.($i+1).'. '));
     return $lines;
 }
+/** Sections express different policy quantifiers. Path names/statuses are
+ * separate from their expressions, including unnamed paths. Page only the
+ * rendered facts; never change or cap the draft, its tree or membership. */
 function achbotMethodPolicyEditorPreview(mysqli $db,array $draft,array $editors): array {
-    $lines=[];
+    $pages=[];$blocks=[];$used=0;$units=0;
+    $flush=static function() use(&$pages,&$blocks,&$used,&$units):void {
+        if ($blocks) $pages[]=$blocks;
+        $blocks=[];$used=0;$units=0;
+    };
+    $headers=[Rich\label('condition'),Rich\label('status'),Rich\label('path')];
     foreach (achbotMethodPolicyEditorSections() as $section=>$label) {
-        $lines[]='';$lines[]=$label;
-        if ($section==='access' && !array_filter($draft[$section],static fn($path)=>$path['enabled']))
-            $lines[]=achbotMessage('method_policy.paths_denied');
-        elseif (!$draft[$section]) $lines[]=achbotMessage('method_policy.no_items');
-        $enabledSeen=false;
+        $logic=Rich\label(match($section) {
+            'access'=>'payment_access_logic','global_requirements'=>'payment_requirement_logic',default=>'payment_constraint_logic'
+        });
+        $intro=[Rich\heading($label),Rich\paragraph($logic)];
+        $active=$section==='first_admission_constraints'||array_filter($draft[$section],static fn($p)=>$p['enabled']);
+        if ($section==='access' && !$active) $intro[]=Rich\paragraph(achbotMessage('method_policy.paths_denied'));
+        elseif (!$draft[$section]) $intro[]=Rich\paragraph(achbotMessage('method_policy.no_items'));
+        $batch=[];$base=mb_strlen($label)+mb_strlen($logic)+array_sum(array_map('mb_strlen',$headers))+160;
+        $cost=$base;$introUnits=count($intro)+2;
         foreach ($draft[$section] as $i=>$entry) {
-            if ($section==='access' && $entry['enabled']) {
-                if ($enabledSeen) $lines[]=achbotMessage('method_policy.or_separator');
-                $enabledSeen=true;
+            $constraint=$section==='first_admission_constraints';
+            $node=$constraint?$entry:$entry['expression'];
+            $name=(string)($i+1);
+            if (!$constraint && $entry['name']!=='') $name.=" — ".$entry['name'];
+            $status=achbotMessage(!$constraint&&!$entry['enabled']?'method_policy.paused':'method_policy.enabled');
+            $expression=implode("\n",achbotMethodPolicyEditorLines($db,$node,$editors));
+            // Split a long expression/name only at native presentation boundaries.
+            $parts=Rich\lineChunks($expression,1000);
+            $names=mb_str_split($name,1000,'UTF-8')?:[''];
+            for ($part=0;$part<max(count($parts),count($names));$part++) {
+                $row=[$parts[$part]??'', $status, $names[$part]??(string)($i+1)];
+                $n=array_sum(array_map('mb_strlen',$row));
+                if ($used+$cost+$n>26000 || $units+$introUnits+count($batch)>=470) {
+                    if ($batch) {array_push($blocks,...$intro);$blocks[]=Rich\table($headers,$batch,['right','center','center']);}
+                    $flush();$batch=[];$cost=$base;
+                }
+                $batch[]=$row;$cost+=$n;
             }
-            $node=$section==='first_admission_constraints'?$entry:$entry['expression'];
-            if ($section!=='first_admission_constraints')
-                $lines[]=($i+1).'. '.achbotMethodPolicyEditorPathLabel($entry,$editors);
-            array_push($lines,...achbotMethodPolicyEditorLines($db,$node,$editors,($i+1).'. '));
         }
+        if ($blocks && ($used+$cost>26000 || $units+$introUnits+count($batch)>470)) $flush();
+        array_push($blocks,...$intro);
+        if ($batch) $blocks[]=Rich\table($headers,$batch,['right','center','center']);
+        $used+=$cost;$units+=$introUnits+count($batch);
     }
-    return achbotMethodPolicyEditorPages($lines);
+    $flush();
+    return $pages;
 }
 function achbotMethodPolicyEditorTest(mysqli $db,array $state,array $e,int $now): array {
     $test=$e['test'];$context=achbotMethodPolicyContext($db,$test['actor'],$test['amount'],$test['route'],$now,false);
@@ -333,7 +360,7 @@ function achbotMethodPolicyEditorTest(mysqli $db,array $state,array $e,int $now)
     return $lines;
 }
 function achbotMethodPolicyEditorView(mysqli $db,array $state,array $e,int $now,array $editors): array {
-    $rows=[];$screen=$e['screen'];$draft=$e['draft'];$sections=achbotMethodPolicyEditorSections();
+    $rows=[];$rich=null;$screen=$e['screen'];$draft=$e['draft'];$sections=achbotMethodPolicyEditorSections();
     $label=achbotPayUxAudienceMethods()[$e['method']];
     $title=$label."\n".achbotMessage('method_policy.draft');
     $add=static function(string $label,string $action) use(&$rows,$e): void {$rows[]=achbotMethodPolicyEditorRow($e,$label,$action);};
@@ -343,18 +370,19 @@ function achbotMethodPolicyEditorView(mysqli $db,array $state,array $e,int $now,
     };
     $escape=static fn($s)=>htmlspecialchars((string)$s,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
     if ($screen==='home') {
-        $title.="\n\n".strip_tags(achbotGatewayAdminMethodFlags($e['method'],$state));
+        $facts=[[Rich\label('availability'),strip_tags(achbotGatewayAdminMethodFlags($e['method'],$state))]];
         foreach ($sections as $key=>$name) {
             $n=count($draft[$key]);
             $active=$key==='first_admission_constraints'?$n:
                 count(array_filter($draft[$key],static fn($path)=>$path['enabled']));
-            $title.="\n".$name.': '.$active.'/'.$n;
+            $facts[]=[$name,$active.'/'.$n];
             $add($name.' ('.$n.')','section_'.$key);
         }
         $pages=achbotMethodPolicyEditorPreview($db,$draft,$editors);
         $page=min($e['page'],count($pages)-1);
-        $title.="\n\n".achbotMessage('method_policy.overview_hint')."\n".
-            achbotMessage('phone_admin.page',['page'=>$page+1,'pages'=>count($pages)])."\n".$pages[$page];
+        $rich=Rich\document([Rich\heading($label,1),Rich\paragraph(achbotMessage('method_policy.draft')),
+            Rich\paragraph(Rich\label('payment_count')),Rich\facts($facts),
+            Rich\paragraph(achbotMessage('phone_admin.page',['page'=>$page+1,'pages'=>count($pages)])),...$pages[$page]]);
         $nav($page,count($pages));
         $add(achbotMessage('method_policy.everyone'),'everyone');$add(achbotMessage('method_policy.nobody'),'nobody');
         $add(achbotMessage('method_policy.amount_cap'),'cap');$add(achbotMessage('method_policy.amount_alternative'),'alternative');
@@ -376,7 +404,10 @@ function achbotMethodPolicyEditorView(mysqli $db,array $state,array $e,int $now,
             default=>achbotMessage('method_policy.new_constraint')},'add');
     } elseif ($screen==='tree') {
         $copy=$e;$root=&achbotMethodPolicyEditorRoot($copy);$node=achbotConditionTreeNode($root,$e['path']);
-        $title.="\n\n".$sections[$e['section']]."\n".achbotMethodPolicyEditorLabel($node,$editors);
+        $summary=$node['kind']==='customer' && $node['args']['kind']==='users'
+            ?achbotPaymentSelectedUserSummary($node['args']['ids'])
+            :achbotMethodPolicyEditorLabel($node,$editors);
+        $title.="\n\n".$sections[$e['section']]."\n".$summary;
         if (!$e['path'] && $e['section']!=='first_admission_constraints') {
             $item=$draft[$e['section']][$e['entry']];
             if ($item['name']!=='') $title.="\n".achbotPromotionLiteralExcerpt($item['name'],512);
@@ -423,7 +454,8 @@ function achbotMethodPolicyEditorView(mysqli $db,array $state,array $e,int $now,
     } elseif ($screen==='preview') {
         $pages=achbotMethodPolicyEditorPreview($db,$draft,$editors);
         $page=min($e['page'],count($pages)-1);
-        $title.="\n\n".achbotMessage('phone_admin.page',['page'=>$page+1,'pages'=>count($pages)])."\n".$pages[$page];
+        $rich=Rich\document([Rich\heading($label,1),Rich\paragraph(achbotMessage('method_policy.draft')),
+            Rich\paragraph(achbotMessage('phone_admin.page',['page'=>$page+1,'pages'=>count($pages)])),...$pages[$page]]);
         $nav($page,count($pages));
         $add(achbotMessage('method_policy.save'),'save');
     } elseif ($screen==='test_input') $title.="\n\n".achbotMessage('method_policy.test_input');
@@ -431,7 +463,7 @@ function achbotMethodPolicyEditorView(mysqli $db,array $state,array $e,int $now,
     elseif ($screen==='test_result') $title.="\n\n".implode("\n",achbotMethodPolicyEditorTest($db,$state,$e,$now))."\n\n".achbotMessage('method_policy.test_scope');
     else throw new DomainException('payment_policy_editor_stale');
     if ($screen!=='home') $add(achbotMessage('legacy_buttons.back_button'),'back');
-    return [$escape($title),achbotGatewayAdminMarkup($rows)];
+    return [$rich??$escape($title),achbotGatewayAdminMarkup($rows)];
 }
 
 /** Three-way merge by independent policy sections. A merged meaning must

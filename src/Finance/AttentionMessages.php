@@ -180,7 +180,7 @@ function achbotAttentionCaseView(mysqli $connection,int $payId,bool $retained=fa
             achbotCheckoutReceiptOutcomeText($outcome??'unknown')]):
         achbotMessage('automatic_gateway_review.case_title');
     $body=$title.
-        "\n\n".achbotMessageHtml('automatic_gateway_review.customer',['id'=>$item['user_id']]).
+        "\n\n<b>".achbotMessage('admin_rich.case_identity')."</b>\n".achbotMessageHtml('automatic_gateway_review.customer',['id'=>$item['user_id']]).
         "\n".achbotMessageHtml('automatic_gateway_review.amount',[
             'amount'=>number_format((int)$item['price'])]).
         "\n".achbotMessageHtml('automatic_gateway_review.gateway',[
@@ -202,7 +202,7 @@ function achbotAttentionCaseView(mysqli $connection,int $payId,bool $retained=fa
         "\n".achbotMessageHtml('automatic_gateway_review.request_time',
             ['date'=>$requested]).
         ($walletCase?'':(
-            "\n".achbotMessageHtml(
+            "\n\n<b>".achbotMessage('admin_rich.case_provider')."</b>\n".achbotMessageHtml(
                 in_array($item['provider'],['bank_transfer','gift_card'],true)
                     ?'automatic_gateway_review.api_quote'
                     :'automatic_gateway_review.merchant_quote',[
@@ -212,7 +212,7 @@ function achbotAttentionCaseView(mysqli $connection,int $payId,bool $retained=fa
             "\n".achbotMessageHtml('automatic_gateway_review.payment',
                 ['reference'=>$item['payment_id']?:
                     achbotMessage('automatic_gateway_review.unknown')]))).
-        "\n".achbotMessageHtml('automatic_gateway_review.reference',
+        "\n\n<b>".achbotMessage('admin_rich.case_status')."</b>\n".achbotMessageHtml('automatic_gateway_review.reference',
             ['hash'=>$item['hash_id']]).
         "\n".achbotMessageHtml('automatic_gateway_review.status',[
             'stage'=>$item['state'].' / '.($operation['stage']??$item['stage']??

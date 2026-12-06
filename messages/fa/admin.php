@@ -8,6 +8,169 @@
 if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) { http_response_code(404); exit; }
 
 return [
+    'admin_rich' => [
+        'value' => 'مقدار',
+        'metric' => 'شاخص',
+        'id' => 'شناسه',
+        'customer_id' => 'شناسه عددی مشتری',
+        'status' => 'وضعیت',
+        'condition' => 'شرط',
+        'path' => 'مسیر / شرط',
+        'availability' => 'وضعیت روش',
+        'method' => 'روش پرداخت',
+        'last_ids' => 'آخرین شناسه‌های منتخب (تا 10 مورد)',
+        'selected_count' => 'تعداد مشتریان منتخب',
+        'all_conditions' => 'همهٔ شروط (AND)',
+        'any_condition' => 'حداقل یکی (OR)',
+        'wallet' => 'موجودی (تومان)',
+        'subscriptions' => 'تعداد اشتراک‌ها',
+        'paid' => 'مبلغ پرداختی (تومان)',
+        'agent_since' => 'شروع همکاری',
+        'plan' => 'پلن',
+        'request_date' => 'تاریخ ثبت درخواست پرداخت',
+        'date' => 'تاریخ',
+        'category' => 'دسته',
+        'days' => 'دوره (روز)',
+        'automatic' => 'خودکار',
+        'table' => 'جدول',
+        'estimated_rows' => 'تعداد رکورد (برآورد)',
+        'size' => 'اندازه',
+        'cutoff' => 'حد زمانی ثابت (تهران)',
+        'preview' => 'پیش‌نمایش (برآورد تا این لحظه)',
+        'result' => 'نتیجهٔ ثبت‌شده',
+        'eligible' => 'واجد شرایط',
+        'excluded' => 'کنارگذاشته‌شده',
+        'blocked' => 'از موارد کنارگذاشته‌شده، شواهد ناکافی',
+        'logical_bytes' => 'کاهش محتوای منطقی قابل اندازه‌گیری',
+        'estimated_logical_bytes' => 'کاهش احتمالی محتوای منطقی قابل اندازه‌گیری',
+        'processed' => 'پردازش‌شده',
+        'quota' => 'سهمیه و مصرف',
+        'remaining' => 'سهمیه باقی‌مانده',
+        'available' => 'قابل رزرو',
+        'user_limit' => 'سقف مصرف هر کاربر',
+        'held' => 'رزرو فعال',
+        'consumed' => 'مصرف جاری',
+        'released' => 'آزادشده',
+        'restored' => 'بازگردانده‌شده',
+        'execution' => 'عملیات و تحویل',
+        'funded' => 'سفارش تأمین‌وجه‌شده',
+        'unique' => 'مشتری یکتا',
+        'completed' => 'عملیات تکمیل‌شده',
+        'recorded' => 'تحویل محلی ثبت‌شده',
+        'acknowledged' => 'تأیید ارسال',
+        'financial' => 'مبالغ (تومان)',
+        'base' => 'مبلغ پایه مرحله قانون',
+        'saving' => 'تخفیف ثبت‌شده',
+        'refunded' => 'بازپرداخت',
+        'net' => 'خالص',
+        'benefits' => 'هدیه و مزایا',
+        'volume' => 'حجم تعهدشده (گیگابایت)',
+        'benefit_days' => 'زمان تعهدشده (روز)',
+        'recorded_volume' => 'حجم تحویل محلی (گیگابایت)',
+        'recorded_days' => 'زمان تحویل محلی (روز)',
+        'evidence' => 'شواهد و موارد نیازمند بررسی',
+        'unknown' => 'نیازمند بررسی',
+        'audience_unknown' => 'انتساب مخاطب نامشخص',
+        'principal' => 'اصل پرداخت',
+        'paid_count' => 'شارژ تأییدشده',
+        'bonus' => 'اعتبار هدیه ثبت‌شده',
+        'pending_bonus' => 'هدیه در انتظار اعتباردهی',
+        'recipient_unique' => 'دریافت‌کنندگان یکتا',
+        'delivery' => 'وضعیت ارسال',
+        'total_recipients' => 'گیرندگان ثبت‌شده',
+        'telegram_ack' => 'پذیرش تلگرام',
+        'pending' => 'در صف',
+        'sending' => 'در حال ارسال',
+        'deferred' => 'تأخیر برای تلاش مجدد',
+        'rejected' => 'رد قطعی',
+        'delivery_unknown' => 'نتیجه نامعلوم',
+        'skipped' => 'ردشده از شرایط جاری',
+        'cancelled' => 'لغوشده قبل از ارسال',
+        'tracking' => 'پیگیری ورود و خرید',
+        'tracked_ack' => 'پیام‌های موفق دارای لینک معتبر',
+        'unique_entry' => 'گیرندگان با ورود معتبر',
+        'entry_rate' => 'نرخ ورود (از گیرندگان دارای لینک)',
+        'funded_rate' => 'نرخ مشتریان یکتای تأمین‌مالی‌شده (از گیرندگان واردشده)',
+        'admitted' => 'سفارش‌های منتسب ثبت‌شده',
+        'unique_funded' => 'مشتریان یکتای تأمین مالی‌شده',
+        'paid_orders' => 'دارای پرداخت',
+        'zero_orders' => 'بدون هزینه',
+        'unique_completed' => 'مشتریان یکتای دارای سفارش تکمیل‌شده',
+        'financial_unknown' => 'شواهد مالی نامعلوم',
+        'scope' => 'دامنه',
+        'jobs' => 'ارسال قابل پاک‌سازی',
+        'recipients' => 'رکورد گیرنده قابل حذف',
+        'messages' => 'رکورد پیام قابل حذف',
+        'blocked_jobs' => 'ارسال کنارگذاشته‌شده به دلیل وابستگی یا وضعیت نامعتبر',
+        'empty_jobs' => 'ارسال بدون داده قابل حذف',
+        'estimated_size' => 'برآورد فضای قابل استفاده مجدد',
+        'pinned' => 'رکوردهای پین‌شده محفوظ',
+        'pin_unknown' => 'وضعیت پین نامعلوم',
+        'title' => 'عنوان',
+        'type' => 'نوع',
+        'audience' => 'مخاطب',
+        'sent' => 'ارسال‌شده',
+        'last_processed' => 'آخرین پردازش',
+        'amount' => 'مبلغ (تومان)',
+        'operation' => 'نوع عملیات',
+        'reference' => 'مرجع',
+        'error' => 'آخرین خطا',
+        'updated' => 'آخرین تغییر',
+        'active_paths' => 'مسیرهای فعال',
+        'payment_count' => 'تعداد موارد فعال / کل موارد',
+        'payment_constraint_logic' => 'همهٔ شروط الزامی باید برقرار باشند.',
+        'payment_access_logic' => 'حداقل یکی از مسیرهای فعال باید برقرار باشد (OR).',
+        'payment_requirement_logic' => 'همهٔ الزامات عمومی فعال باید برقرار باشند (AND).',
+        'promotion_report_title' => '📊 گزارش قانون',
+        'wallet_report_title' => '📊 گزارش کیف پول',
+        'gift_report_title' => '📊 گزارش کد هدیه کیف پول',
+        'promotion_report_note' => 'گزارش هر قانون مستقل است؛ سفارش دارای دو قانون یا عضو چند گروه را در جمع گزارش‌ها دوباره نشمارید. فقط سوابق مرتبط با عملیات در این گزارش آمده‌اند. تحویل محلی، وضعیت زنده پنل نیست.',
+        'delivery_note' => 'پذیرش تلگرام به معنی خوانده‌شدن پیام نیست.',
+        'conversion_note' => 'این آمار انتساب ثبت‌شده است، نه اثبات اثر علّی تبلیغ.',
+        'cleanup_note' => 'آمار تاریخی و شواهد ضروری حفظ می‌شوند. این برآورد تضمین کاهش حجم فایل دیتابیس نیست.',
+        'logical_size_note' => 'این شمارش معادل فضای آزادشده روی دیسک نیست.',
+        'storage_request' => 'درخواست پاکسازی',
+        'registered_tehran' => 'زمان ثبت (تهران)',
+        'mode' => 'حالت',
+        'removed_records' => 'رکوردهای حذف‌شده',
+        'excluded_broadcasts' => 'ارسال‌های کنارگذاشته‌شده',
+        'blocked_broadcasts' => 'شواهد ناکافی یا کار فعال',
+        'storage_inventory' => 'وضعیت فضای ذخیره‌سازی دیتابیس',
+        'storage_history' => 'تاریخچه و وضعیت پاکسازی',
+        'storage_policy' => 'دوره‌های نگهداری',
+        'next_occurrence' => 'بررسی / نوبت بعدی (تهران)',
+        'skipped_occurrences' => 'نوبت‌های منقضی یا ردشده به دلیل وقفه',
+        'pin_count' => 'پین‌شده',
+        'deleted_count' => 'حذف‌شده',
+        'service_case' => '⚙️ عملیات سرویس',
+        'order' => 'شناسه اشتراک',
+        'subscription' => 'نام اشتراک',
+        'case_identity' => 'اطلاعات سفارش',
+        'case_provider' => 'اطلاعات درگاه',
+        'case_status' => 'وضعیت و شواهد ثبت‌شده',
+        'filter_guide_title' => 'راهنمای فیلتر گزارش',
+        'filter_guide_intro' => 'فیلترها را با فاصله بنویسید. هر فیلتر اختیاری است.',
+        'filter_guide_last' => 'تعداد روز از زمان رزرو سفارش',
+        'filter_guide_route' => 'نوع مسیر خرید / عملیات',
+        'filter_guide_server' => 'شناسه سرور',
+        'filter_guide_plan' => 'شناسه پلن',
+        'filter_guide_audience' => 'شناسه گروه یا یکی از مقادیر مجاز زیر',
+        'filter_guide_routes' => 'مقادیر مجاز route',
+        'filter_guide_audiences' => 'مقادیر مجاز audience',
+        'filter_guide_audience_special' => 'unknown = نامشخص، unsegmented = بدون گروه، inline = شرط اختصاصی',
+        'filter_guide_reset' => 'all به‌تنهایی یعنی همه.',
+        'broadcast_mode' => 'روش',
+        'broadcast_start' => 'شروع (تهران، میلادی)',
+        'broadcast_cooldown' => 'تکرار در صورت استمرار شرایط',
+        'broadcast_period' => 'تکرار',
+        'broadcast_grace' => 'مهلت اجرای هر نوبت',
+        'broadcast_eligible' => 'گیرندگان واجد شرایط فعلی (برآورد)',
+        'broadcast_estimate' => 'گیرندگان برآوردی (نفر)',
+        'broadcast_settings' => 'تنظیمات ارسال تبلیغاتی',
+        'broadcast_buttons' => 'دکمه‌ها',
+        'case_table_note' => 'برای بررسی جزئیات، پروندهٔ مربوط را با دکمهٔ آن باز کنید.',
+    ],
+
     'method_policy' => [
         'title'=>'💳 قوانین دسترسی به پرداخت',
         'intro'=>'فعال بودن روش پرداخت و شرایط مجاز بودن مشتری مستقل‌اند. برای هر روش، مسیرهای دسترسی و الزامات آن را تنظیم کنید.',
@@ -71,8 +234,6 @@ return [
         'test_current'=>'قوانین ذخیره‌شده',
         'test_draft'=>'پیش‌نویس',
         'test_scope'=>'فقط ارزیابی قوانین و وضعیت روش؛ اعتبارسنجی فاکتور، موجودی، ظرفیت و تنظیمات درگاه در پرداخت واقعی جداگانه انجام می‌شوند.',
-        'overview_hint'=>'تعداد موارد فعال / کل موارد. خلاصهٔ تمام قوانین پیش‌نویس:',
-        'or_separator'=>'— یا —',
         'reason_identity'=>'هویت کاربر موجود یا یکتا نیست',
         'reason_disabled'=>'روش پرداخت برای این عملیات روشن نیست',
         'reason_no_path'=>'هیچ مسیر دسترسی برقرار نیست',
@@ -117,16 +278,10 @@ return [
         'history_mode_off' => 'خاموش',
         'history_mode_smart' => 'هوشمند',
         'history_mode_deep' => 'عمیق',
-        'history_auto_row' => ['text'=>'پاک‌سازی خودکار تاریخچهٔ ارسال‌ها: {mode} | {days} روز','parameters'=>['mode','days']],
         'history_deep_confirm' => ['text'=>"فعال‌سازی پاک‌سازی عمیق خودکار پس از {days} روز از پایان یا آخرین فعالیت مرتبط. شناسه‌های غیرضروری حذف می‌شوند و مدیریت پیام‌های حذف‌شده ممکن نخواهد بود. پیام‌های پین‌شده، وضعیت‌های نامعلوم و آمار اصلی محفوظ می‌مانند. پیام‌های تلگرام حذف نمی‌شوند.",'parameters'=>['days']],
         'history_confirm_deep' => 'تأیید فعال‌سازی عمیق',
-        'history_auto_result' => ['text'=>"حالت: {mode}
-رکوردهای حذف‌شده: {removed}
-ارسال‌های کنارگذاشته‌شده: {excluded} | شواهد ناکافی یا کار فعال: {blocked}
-این شمارش معادل فضای آزادشده روی دیسک نیست.",'parameters'=>['mode','removed','excluded','blocked']],
         'policy_intro' => "<b>دوره‌های نگهداری</b>
 عمر داده برای بررسی پاکسازی، نه مهلت پرداخت یا انقضای سرویس. فقط اطلاعات غیرضروری با شواهد کافی پاکسازی می‌شوند.",
-        'policy_row' => ['text'=>'{category}: {days} روز | خودکار: {state}','parameters'=>['category','days','state']],
         'edit_age' => ['text'=>'{category} | تغییر دوره','parameters'=>['category']],
         'enable_auto' => 'فعال‌سازی خودکار',
         'disable_auto' => 'غیرفعال‌سازی خودکار',
@@ -142,7 +297,6 @@ return [
 تعداد رکوردها و اندازه‌ها برآورد موتور دیتابیس هستند؛ فضای آزادشده روی دیسک نیستند.
 صفحه {page} از {pages}
 ",'parameters'=>['tables','size','page','pages']],
-        'inventory_row' => ['text'=>'<code>{name}</code> | {rows} رکورد | {size}','parameters'=>['name','rows','size']],
         'manual_intro' => "<b>پاکسازی دستی</b>
 دستهٔ داده را انتخاب کنید. ابتدا پیش‌نمایش بدون تغییر داده تهیه می‌شود. اجرای پاکسازی نیازمند تأیید جداگانه است.",
         'manual_category' => ['text'=>'{category} | {days} روز','parameters'=>['category','days']],
@@ -153,22 +307,6 @@ return [
         'state_done' => 'پایان‌یافته',
         'state_cancelled' => 'لغوشده',
         'state_revoked' => 'متوقف به دلیل تغییر مجوز یا سیاست',
-        'request_header' => ['text'=>"<b>درخواست پاکسازی #{id}</b>
-دسته: {category}
-وضعیت: {state}
-دوره: {days} روز
-ثبت: {date} (تهران)
-حد زمانی ثابت: {cutoff} (تهران)",'parameters'=>['id','category','state','days','date','cutoff']],
-        'preview_counts' => ['text'=>"<b>پیش‌نمایش (برآورد تا این لحظه)</b>
-واجد شرایط: {eligible}
-کنارگذاشته‌شده: {excluded}
-از موارد کنارگذاشته‌شده، شواهد ناکافی: {blocked}
-کاهش احتمالی محتوای منطقی قابل اندازه‌گیری: {size}",'parameters'=>['eligible','excluded','blocked','size']],
-        'result_counts' => ['text'=>"<b>نتیجهٔ ثبت‌شده</b>
-پردازش‌شده: {processed}
-کنارگذاشته‌شده: {excluded}
-از موارد کنارگذاشته‌شده، شواهد ناکافی: {blocked}
-کاهش محتوای منطقی قابل اندازه‌گیری: {size}",'parameters'=>['processed','excluded','blocked','size']],
         'phase' => ['text'=>'مرحلهٔ بررسی: {current} از {total}','parameters'=>['current','total']],
         'reason' => ['text'=>'آخرین وضعیت فنی: <code>{code}</code>','parameters'=>['code']],
         'confirm_note' => 'پاکسازی پس از تأیید در صف قرار می‌گیرد. شرایط هر رکورد دوباره بررسی می‌شود؛ نتیجه ممکن است با برآورد متفاوت باشد. لغو درخواست تغییرات ثبت‌شده را بازنمی‌گرداند.',
@@ -177,9 +315,7 @@ return [
         'pause' => 'توقف موقت',
         'resume' => 'ادامه',
         'cancel' => '❌ لغو ادامهٔ درخواست',
-        'history_title' => '<b>تاریخچه و وضعیت پاکسازی</b>',
         'history_empty' => 'هنوز درخواستی ثبت نشده است.',
-        'history_row' => ['text'=>'#{id} | {category} | {state} | {date}','parameters'=>['id','category','state','date']],
         'request_button' => ['text'=>'#{id} | {category}','parameters'=>['id','category']],
         'newest' => 'جدیدترین درخواست‌ها',
         'invalid_number' => '⚠️ مقدار معتبر وارد کنید.',
@@ -284,7 +420,6 @@ return [
         'rejected_report' => ['text' => "❌ سفارش درگاه خودکار توسط مدیر رد شد.\n🗂 شناسه پرونده: <code>{id}</code>\n🎫 شناسه عددی: <code>{user}</code>\n💰 مبلغ: {amount} تومان\n🧾 شناسه سفارش: <code>{hash}</code>", 'parameters' => ['id','user','amount','hash']],
         'title' => '📋 عملیات نیازمند رسیدگی',
         'empty' => '✅ عملیاتی نیازمند رسیدگی نیست.',
-        'service_title' => ['text' => "⚙️ عملیات سرویس #{id}\n👤 کاربر: <code>{user}</code>\n🛍 نوع: {kind}\n💰 مبلغ: {amount} تومان\n📌 وضعیت: <code>{stage}</code>\n🛑 آخرین خطا: <code>{error}</code>\n🕒 آخرین تغییر: {updated}", 'parameters' => ['id','user','kind','amount','stage','error','updated']],
         'service_details' => ['text' => "📦 تعداد درخواست‌شده: {quantity}\n✅ ثبت‌شده: {retained}\n💰 مبلغ قابل استرداد: {amount} تومان", 'parameters' => ['quantity','retained','amount']],
         'view_receipt' => '🧾 مشاهده رسید ثبت‌شده',
         'service_open' => '⚙️ رسیدگی به عملیات سرویس',
@@ -795,7 +930,6 @@ return [
         'promotions.wallet_bonus_amount' => 'جایزه شارژ',
         'promotions.wallet_min' => 'حداقل مبلغ شارژ (تومان)',
         'promotions.wallet_cap' => 'سقف جایزه (تومان)',
-        'promotions.wallet_gift_report' => ['text'=>"📊 گزارش کد هدیه کیف پول: {name}\nسهمیه باقی‌مانده: {remaining} | قابل رزرو: {available}\nسقف هر کاربر: {user_limit}\nرزرو: {held} | مصرف‌شده: {consumed} | آزادشده: {released}\nاعتبار هدیه ثبت‌شده: {bonus} تومان\nدریافت‌کنندگان یکتا: {unique} | نیازمند بررسی: {unknown}", 'parameters'=>['name', 'remaining', 'available', 'user_limit', 'held', 'consumed', 'released', 'bonus', 'unique', 'unknown']],
         'promotions.wallet_estimate' => ['text'=>"👥 تعداد مشتریان مطابق شروط در این لحظه: {count}\nاین برآورد مخاطبان است، نه تعداد دریافت قطعی هدیه.", 'parameters'=>['count']],
         'promotions.wallet_status' => ['text'=>"{kind}: {name}\nوضعیت: {state}", 'parameters'=>['kind', 'name', 'state']],
         'promotions.wallet_confirm_permanent' => 'این اقدام دائمی است. اعتبارهای ثبت‌شده، سهمیه‌های رزروشده و سوابق مالی حفظ می‌شوند. تأیید می‌کنید؟',
@@ -816,7 +950,6 @@ return [
         'promotions.report_filter' => '🎯 فیلتر گزارش',
         'promotions.report_reset' => 'همه سفارش‌ها',
         'promotions.report_clear_filters' => 'حذف فیلترها',
-        'promotions.input_report_filter' => 'فیلترها را با فاصله بنویسید. نمونه: last=30 route=standard server=2 plan=7 audience=3 . هر فیلتر اختیاری است؛ last تعداد روز از زمان رزرو سفارش است. route یکی از standard/custom/renew/volume/day/auto_renew است. audience شناسه گروه یا unknown (نامشخص)، unsegmented (بدون گروه)، inline (شرط اختصاصی)، all، user، agents، non_agents، buyers، non_buyers، has_active_order یا no_active_order است. all به‌تنهایی یعنی همه.',
         'promotions.report_filter_active' => ['text'=>'فیلترهای گزارش: {filter} (سهمیه و محدودیت هر کاربر مربوط به کل قانون هستند.)','parameters'=>['filter']],
 
         'promotions.title' => 'نام',
@@ -1026,9 +1159,6 @@ return [
         'promotions.sample' => ['text'=>'نمونه محاسباتی ({route}، نه قیمت واقعی پلن):' . "\n" . 'قیمت پس از تخفیف همکاری: {base} → {final} تومان' . "\n" . 'حجم: {volume}' . "\n" . 'زمان: {days}','parameters'=>['route','base','final','volume','days']],
         'promotions.current_value' => ['text'=>'مقدار فعلی: {value}','parameters'=>['value']],
         'promotions.scope_examples' => ['text'=>'نمونه شناسه‌های فعال (۲۰ مورد نخست؛ هر شناسه معتبر دیگری نیز قابل ورود است):' . "\n" . '{items}','parameters'=>['items']],
-        'promotions.wallet_report' => ['text'=>"📊 گزارش کیف پول: {name}\nسهمیه باقی‌مانده: {remaining} | قابل رزرو: {available}\nسقف هر کاربر: {user_limit}\nرزرو: {held} | مصرف‌شده: {consumed} | آزادشده: {released}\nشارژ تأییدشده: {paid_count} | اصل پرداخت: {principal} تومان\nاعتبار هدیه ثبت‌شده: {bonus} تومان\nهدیه در انتظار اعتباردهی: {pending} تومان\nدریافت‌کنندگان یکتا: {unique} | نیازمند بررسی: {unknown}",'parameters'=>['name','remaining','available','user_limit','held','consumed','released','paid_count','principal','bonus','pending','unique','unknown']],
-        'promotions.report' => ['text'=>'📊 گزارش قانون {name}' . "\n" . 'سهمیه باقی‌مانده: {remaining} | قابل رزرو: {available}' . "\n" . 'سقف مصرف هر کاربر: {user_limit}' . "\n" . 'رزرو فعال: {held} | مصرف جاری: {consumed}' . "\n" . 'آزادشده: {released} | بازگردانده‌شده: {restored}' . "\n" . 'سفارش تأمین‌وجه‌شده: {funded} | مشتری یکتا: {unique}' . "\n" . 'عملیات تکمیل‌شده: {completed}' . "\n" . 'تحویل محلی ثبت‌شده: {recorded} | تأیید ارسال: {acknowledged}' . "\n" . 'مبلغ پایه مرحله قانون: {base} تومان' . "\n" . 'تخفیف ثبت‌شده: {saving} تومان' . "\n" . 'مبلغ پرداختی سفارش‌ها: {paid} تومان' . "\n" . 'بازپرداخت: {refunded} تومان | خالص: {net} تومان' . "\n" . 'هدیه تعهدشده حجم: {volume} گیگابایت | زمان: {days} روز' . "\n" . 'هدیه تحویل محلی: {recorded_volume} گیگابایت | {recorded_days} روز' . "\n" . 'سوابق نیازمند بررسی: {unknown} | انتساب مخاطب نامشخص: {audience_unknown}' . "\n" . 'گزارش هر قانون مستقل است؛ سفارش دارای دو قانون یا عضو چند گروه را در جمع گزارش‌ها دوباره نشمارید. فقط سوابق مرتبط با عملیات در این گزارش آمده‌اند. تحویل محلی، وضعیت زنده پنل نیست.','parameters'=>['name','remaining','available','user_limit','held','consumed','released','restored','funded','unique','completed','recorded','acknowledged','base','saving','paid','refunded','net','volume','days','recorded_volume','recorded_days','unknown','audience_unknown']],
-        // discounts.get_discount_code_keys
         'discounts.get_discount_code_keys.button.54f0bc3a22' => ['text' => '📋 لیست کدهای تخفیف (صفحه {page})', 'parameters' => ['page']],
         'discounts.get_discount_code_keys.button.7f34ceb3ad' => 'کد',
         'discounts.get_discount_code_keys.button.70fad032e5' => 'مقدار',
@@ -1583,11 +1713,6 @@ return [
         'config.get_bot_setting_keys.button.2d0dc535a6' => '💰 ارسال گزارش درآمد',
         // config.send_chunked_messages
         'config.send_chunked_messages.text.e2f79e5b60' => 'نامشخص',
-        'config.send_chunked_messages.text.833406bb32' => ['text' => '🎫 شناسه عددی: <code>{userId}</code>' . "\n" . '', 'parameters' => ['userId']],
-        'config.send_chunked_messages.text.60cf33455d' => ['text' => '💰 موجودی: <b>{amount} تومان</b>' . "\n" . '' . "\n" . '', 'parameters' => ['amount']],
-        'config.send_chunked_messages.text.5a5302e156' => ['text' => '📦 تعداد اشتراک‌ها: <b>{amount}</b>' . "\n" . '' . "\n" . '', 'parameters' => ['amount']],
-        'config.send_chunked_messages.text.bffd2d6f62' => ['text' => '💰 مبلغ پرداختی: <b>{amount} تومان</b>' . "\n" . '' . "\n" . '', 'parameters' => ['amount']],
-        // config.get_bot_report_keys
         'config.stats.new_users' => '📅 کاربران جدید',
         'config.stats.sales_periods' => '📅 فروش در بازه‌های زمانی',
         'config.stats.wallet_abandoned' => '💳 کیف پول و خریدهای رهاشده',
@@ -1600,9 +1725,6 @@ return [
         'config.get_bot_report_keys.text.178803da84' => '🛍 کاربران با بیشترین حجم خرید',
         'config.get_bot_report_keys.message.eafbeaf37f' => '❌ کوئری مشکلی داشت یا داده‌ها موجود نیستند',
         'config.get_bot_report_keys.text.900e008efe' => '🧑‍💼 لیست کاربران همکار:' . "\n" . '' . "\n" . '',
-        'config.get_bot_report_keys.text.fa6bc48623' => ['text' => '📦 تعداد اشتراک‌ها: <b>{totalOrders}</b>' . "\n" . '', 'parameters' => ['totalOrders']],
-        'config.get_bot_report_keys.text.9a3a995798' => ['text' => '💰 مجموع پرداخت‌ها: <b>{totalPaid} تومان</b>' . "\n" . '', 'parameters' => ['totalPaid']],
-        'config.get_bot_report_keys.text.8fdd85c8a9' => ['text' => '📅 تاریخ شروع همکاری: <b>{formattedDate}</b>' . "\n" . '' . "\n" . '', 'parameters' => ['formattedDate']],
         'config.get_bot_report_keys.message.3bb6042c9e' => '❌ هیچ کاربر همکاری یافت نشد.',
         'config.get_bot_report_keys.button.674417d275' => '👤 تعداد کل کاربران',
         'config.get_bot_report_keys.button.a99b0b7e93' => '🧾 کل اشتراک‌های کاربران',
@@ -1622,8 +1744,6 @@ return [
         'config.get_bot_report_keys.button.c79b329841' => '↪️ بازگشت به آمار',
         'config.get_bot_report_keys.text.696814adc4' => '🧮 تعداد اشتراک‌ها بر اساس پلن:' . "\n" . '' . "\n" . '',
         'config.get_bot_report_keys.text.b91a8cfa14' => 'ناشناس',
-        'config.get_bot_report_keys.text.549ee88ce8' => ['text' => '📝 نام پلن: <b>{planName}</b>' . "\n" . '', 'parameters' => ['planName']],
-        'config.get_bot_report_keys.text.0ad85f8c38' => ['text' => '🔐 تعداد اشتراک‌ها: <b>{planCount}</b>' . "\n" . '' . "\n" . '', 'parameters' => ['planCount']],
         'config.get_bot_report_keys.message.7acd771562' => '❌ هیچ اشتراکی برای پلن‌ها یافت نشد.',
         'config.get_bot_report_keys.button.e6e825f918' => ['text' => '{serverSubscriptions} اشتراک', 'parameters' => ['serverSubscriptions']],
         'config.get_bot_report_keys.button.fc04241ae0' => '🌐 تعداد سرورها',
@@ -1654,8 +1774,6 @@ return [
         'config.get_bot_report_keys.title.f1fb3841fc' => '💎 فهرست 50 مورد با بیشترین پرداخت 7 روز گذشته:',
         'config.get_bot_report_keys.title.3e55e6fad3' => '💎 فهرست 50 مورد با بیشترین پرداخت 24 ساعت گذشته:',
         'config.get_bot_report_keys.text.f07a81a062' => 'نامشخص',
-        'config.get_bot_report_keys.text.540ff4775c' => ['text' => '💰 مبلغ پرداختی: <b>{amount}</b>' . "\n" . '', 'parameters' => ['amount']],
-        'config.get_bot_report_keys.text.7c8cf9ce1b' => ['text' => '📅 تاریخ پرداخت: <b>{payDate}</b>' . "\n" . '' . "\n" . '', 'parameters' => ['payDate']],
         'config.get_bot_report_keys.message.51e32ebcd1' => '❌ هیچ پرداختی با وضعیت مورد نظر در این بازه یافت نشد.',
         // config.get_plan_title
         'config.get_plan_title.unknown__plan.53f2a99925' => 'پلن نامشخص',
@@ -1965,8 +2083,6 @@ return [
         'auto.schedule_heading' => '<b>⏱ زمان‌بندی ارسال</b>',
         'auto.tracking_heading' => '<b>📊 پیگیری خرید</b>',
         'auto.draft_mode' => ['text'=>'<b>روش:</b> {mode}','parameters'=>['mode']],
-        'auto.preview_buttons' => ['text'=>'<b>دکمه‌ها:</b> {summary}','parameters'=>['summary']],
-        'auto.preview_meta' => ['text'=>"<b>عنوان:</b> {title}\n<b>مخاطبان:</b> {group}\n<b>گیرندگان برآوردی:</b> {count} نفر\n<b>نوع:</b> {purpose}",'parameters'=>['title','group','count','purpose']],
         'auto.purpose_marketing_label' => 'تبلیغاتی',
         'auto.purpose_service_label' => 'اطلاع‌رسانی ضروری',
         'auto.immediate' => 'ارسال فوری',
@@ -1995,15 +2111,6 @@ return [
         'auto.older_occurrences' => 'نوبت‌های قدیمی‌تر',
         'auto.latest_occurrences' => 'آخرین نوبت‌ها',
         'auto.finished' => 'پایان‌یافته',
-        'auto.summary' => ['text'=>'<b>تنظیمات ارسال تبلیغاتی</b>
-عنوان: {name}
-مخاطبان: {group}
-روش: {mode}
-شروع (تهران، میلادی): {start}','parameters'=>['name','group','mode','start']],
-        'auto.condition_summary' => ['text'=>'تکرار در صورت استمرار شرایط: {cooldown}','parameters'=>['cooldown']],
-        'auto.schedule_summary' => ['text'=>'تکرار: {period}
-مهلت اجرای هر نوبت: {grace}','parameters'=>['period','grace']],
-        'auto.estimate' => ['text'=>'گیرندگان واجد شرایط فعلی (برآورد): {count}','parameters'=>['count']],
         'auto.tracking_on' => ['text'=>'پیگیری خرید: فعال
 اعتبار لینک از ارسال موفق: {track}
 مهلت انتساب از آخرین ورود معتبر: {attribute}','parameters'=>['track','attribute']],
@@ -2025,30 +2132,11 @@ return [
         'auto.minutes_optional' => 'تعداد دقیقه را وارد کنید. صفر یعنی بدون مهلت اضافی یا بدون تکرار در همان دورهٔ احراز شرایط.',
         'auto.minutes_positive' => 'تعداد دقیقهٔ مثبت را وارد کنید.',
         'auto.empty' => 'موردی وجود ندارد.',
-        'auto.rule_state' => ['text'=>'وضعیت: {state}
-بررسی / نوبت بعدی (تهران): {next}
-نوبت‌های منقضی یا ردشده به دلیل وقفه: {skipped}','parameters'=>['state','next','skipped']],
         'auto.pause' => '⏸ توقف ارسال‌های آینده',
         'auto.review_resume' => '👁 بررسی برای ازسرگیری',
         'auto.report' => '📊 گزارش ارسال و خرید',
         'auto.unmeasurable' => 'انتساب خرید برای این ارسال قابل اندازه‌گیری نیست. آمار ارسال مستقل از آن گزارش شده است.',
         'auto.unavailable' => 'نامشخص',
-        'auto.conversion' => ['text'=>'<b>پیگیری ورود و خرید</b>
-پیام‌های موفق دارای لینک معتبر: {ack}
-گیرندگان با ورود معتبر: {entry}
-نرخ ورود (از گیرندگان دارای لینک): {entry_rate}
-نرخ مشتریان یکتای تأمین‌مالی‌شده (از گیرندگان واردشده): {funded_rate}
-سفارش‌های منتسب ثبت‌شده: {admitted}
-سفارش‌های تأمین مالی‌شده: {funded}
-مشتریان یکتای تأمین مالی‌شده: {unique_funded}
-دارای پرداخت: {paid_orders} | بدون هزینه: {zero}
-اجرای تکمیل‌شده: {completed}
-مشتریان یکتای دارای سفارش تکمیل‌شده: {unique_completed}
-مبلغ پرداخت: {paid} تومان
-بازپرداخت: {refund} تومان
-فروش خالص: {net} تومان
-شواهد مالی نامعلوم: {unknown}
-این آمار انتساب ثبت‌شده است، نه اثبات اثر علّی تبلیغ.','parameters'=>['ack','entry','entry_rate','funded_rate','admitted','funded','paid_orders','zero','completed','unique_funded','unique_completed','paid','refund','net','unknown']],
         'auto.evidence_incomplete' => '⚠️ شواهد پیگیری کامل نیست؛ نرخ‌های نامعتبر نمایش داده نمی‌شوند.',
         'auto.preview_heading' => '👁 پیش‌نمایش — هنوز ارسال نشده',
         'auto.rule_identity' => ['text'=>'قانون ارسال #{id} | وضعیت در {asof} (تهران)','parameters'=>['id','asof']],
@@ -2071,18 +2159,7 @@ return [
         'routes.cleanup_invalid_date' => '⚠️ تاریخ معتبر میلادی مانند 2026-11-29 وارد کنید.',
         'routes.cleanup_scope_date' => ['text'=>'قبل از {date} (تهران)','parameters'=>['date']],
         'routes.cleanup_scope_job' => ['text'=>'ارسال #{id}','parameters'=>['id']],
-        'routes.cleanup_preview' => ['text'=>'<b>{mode}</b>
-دامنه: {scope}
-ارسال قابل پاک‌سازی: {jobs}
-رکورد گیرنده قابل حذف: {recipients}
-رکورد پیام قابل حذف: {messages}
-ارسال کنارگذاشته‌شده به دلیل وابستگی یا وضعیت نامعتبر: {blocked}
-ارسال بدون داده قابل حذف: {empty}
-برآورد فضای قابل استفاده مجدد: {size}
-
-آمار تاریخی و شواهد ضروری حفظ می‌شوند. این برآورد تضمین کاهش حجم فایل دیتابیس نیست.','parameters'=>['mode','scope','jobs','recipients','messages','blocked','empty','size']],
         'routes.cleanup_deep_warning' => '⚠️ پاک‌سازی عمیق شناسه‌های بی‌نیاز را حذف می‌کند؛ لغو پین پیام‌های باقی‌ماندهٔ پین‌شده ممکن است. پیام‌های تلگرام حذف نمی‌شوند.',
-        'routes.cleanup_pin_preserved' => ['text'=>'رکوردهای پین‌شده محفوظ: {pinned} | وضعیت پین نامعلوم: {unknown}','parameters'=>['pinned','unknown']],
         'routes.cleanup_partial_counts' => ['text'=>'شناسه‌های باقی‌مانده: {retained}؛ شمار پین و حذف مربوط به همین شناسه‌ها است.','parameters'=>['retained']],
         'routes.cleanup_pin_unknown' => ['text'=>'وضعیت پین نامعلوم: {count}','parameters'=>['count']],
         'routes.cleanup_management_partial' => 'شناسه‌های پاک‌سازی‌شده قابل مدیریت نیستند؛ لغو پین پیام‌های باقی‌ماندهٔ پین‌شده امکان‌پذیر است.',
@@ -2167,11 +2244,7 @@ return [
         'routes.broadcast_start.text.bddb5c40d4' => 'بدون عنوان',
         'routes.broadcast_start.text.0dc38e658c' => 'فوروارد',
         'routes.broadcast_start.text.f910f3eee6' => 'ارسال',
-        'routes.broadcast_start.id_type.b95c2c743a' => ['text' => '🧾 پیام شماره {id} | نوع: {type} | ', 'parameters' => ['id', 'type']],
-        'routes.broadcast_start.text.2af0046efa' => ['text' => ' | {st} | ارسال‌شده:{sent} | آخرین پردازش:{lastId}' . "\n" . '', 'parameters' => ['st', 'sent', 'lastId']],
-        'routes.broadcast_start.dt.ba0c133dbc' => ['text' => '🕒 زمان: {dt}', 'parameters' => ['dt']],
         'routes.broadcast_start.out.661347ab91' => '📚 تاریخچه ارسال‌ها (صفحه ',
-        'routes.broadcast_start.text.8d78e8b033' => '' . "\n" . '' . "\n" . '────────────' . "\n" . '' . "\n" . '',
         'routes.broadcast_start.text.dd189f637d' => '⚠️ چیزی برای نمایش نیست.',
         'routes.broadcast_start.button.4210cf7432' => '⬅️ قبلی',
         'routes.broadcast_start.button.876ba507e6' => '➡️ بعدی',
@@ -2184,8 +2257,6 @@ return [
         'routes.pin_manage_all.text.3586bc29c6' => '🔖 صفحه ',
         'routes.pin_manage_all.text.a624a1e41f' => ' از ',
         'routes.pin_manage_all.text.58592602aa' => 'ارسال موردنظر را انتخاب کنید:',
-        'routes.pin_manage_all.item' => ['text'=> "#{id} | {title}\nمخاطب: {group} | پین: {state}\nارسال‌شده: {total} | پین‌شده: {pinned} | حذف‌شده: {deleted}",'parameters'=>['id','title','group','state','total','pinned','deleted']],
-        // routes.pm_noop
         'routes.pm_noop.message.dd6f985b6d' => '❌ این ارسال پیدا نشد.',
         'routes.pm_noop.preview_text.6c87d45576' => '— (این پیام متن/کپشن ندارد)',
         'routes.pm_noop.out.94647cb3a5' => ['text' => '🧾 ارسال #{bid}' . "\n" . '', 'parameters' => ['bid']],

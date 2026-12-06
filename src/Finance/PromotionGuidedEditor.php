@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/../Presentation/Text.php';
 require_once __DIR__.'/../Presentation/ConditionTree.php';
+require_once __DIR__.'/../Presentation/AdminRich.php';
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/PromotionEditor.php';
 
@@ -176,14 +177,24 @@ function achbotAudienceProjectionIds(mysqli $db,string $field,array $ids,bool $e
     }
     return $lines;
 }
-function achbotAudienceProjectionLines(mysqli $db,array $node,string $prefix='',bool $operators=false): array {
+/** Compact payment-policy summaries retain the stored order and never query
+ * customer names. The editor and evaluator still own the complete list. */
+function achbotPaymentSelectedUserSummary(array $ids,bool $count=true): string {
+    $ids=array_values(array_unique($ids,SORT_REGULAR));
+    $text=$count?\AchBot\Presentation\AdminRich\label('selected_count').': '.count($ids):'';
+    if ($ids) $text.=($count?"\n":'').\AchBot\Presentation\AdminRich\label('last_ids').': '.implode(' | ',array_slice($ids,-10));
+    return $text;
+}
+function achbotAudienceProjectionLines(mysqli $db,array $node,string $prefix='',bool $operators=false,bool $compactUsers=false): array {
+    if ($compactUsers && $node['kind']==='users')
+        return [$prefix.achbotPaymentSelectedUserSummary($node['ids'])];
     $label=$prefix.achbotPromoGuideNodeLabel($node,true);$kind=$node['kind'];
     if ($operators && in_array($kind,['all','any'],true)) $label.=' — '.strtoupper($kind);
     if (in_array($kind,['history','net_spend','abandoned_buy'],true) && empty($node['days'])) $label.=' — '.achbotMessage('phone_admin.all_history');
     if ($kind==='subscription') $label.=' — '.achbotMessage('phone_admin.local_subscription');
     $lines=[$label];
     foreach ($node['conditions']??[] as $i=>$child)
-        array_push($lines,...achbotAudienceProjectionLines($db,$child,$prefix.($i+1).'. ',$operators));
+        array_push($lines,...achbotAudienceProjectionLines($db,$child,$prefix.($i+1).'. ',$operators,$compactUsers));
     if ($kind==='users') foreach (achbotAudienceProjectionIds($db,'users',$node['ids'],$operators) as $line) $lines[]=$prefix.'  '.$line;
     if ($kind==='referred' && isset($node['referrer'])) foreach (achbotAudienceProjectionIds($db,'users',[$node['referrer']],$operators) as $line) $lines[]=$prefix.'  '.$line;
     if (!empty($node['scope'])) {
@@ -202,18 +213,27 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
     $title=achbotMessage('payment.promotions.editor');
     if ($screen==='home') {
         $heading=match($d['mode']){'segment'=>achbotMessage('payment.promotions.groups'),'coupon'=>achbotMessage('payment.promotions.coupons'),'gift'=>achbotMessage('payment.promotions.wallet_gifts'),'topup'=>achbotMessage('payment.promotions.wallet_topups'),default=>achbotMessage('payment.promotions.campaigns')};
-        $title='<b>'.htmlspecialchars($heading.' — '.($d['title']?:achbotMessage('payment.promotions.draft_untitled')),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8').'</b>'."\n".achbotMessage('payment.promotions.guide_draft_status')."\n\n".$title;
+        $rich=[\AchBot\Presentation\AdminRich\heading($heading.' — '.($d['title']?:achbotMessage('payment.promotions.draft_untitled')),1),
+            \AchBot\Presentation\AdminRich\paragraph(achbotMessage('payment.promotions.guide_draft_status')),
+            \AchBot\Presentation\AdminRich\paragraph($title)];
         if ($d['mode']!=='segment' && $d['id']!==null) {
             $current=achbotPromotionAdminRule($db,$d['id'],$d['mode']);
-            if ($current!==null) $title.="\n\n".achbotPromotionCurrentRuleQuota($current,time());
-            else $title.="\n\n".achbotMessage('payment.promotions.missing_target');
+            $rich[]=\AchBot\Presentation\AdminRich\paragraph($current!==null?
+                \AchBot\Presentation\AdminRich\catalogLiteral(achbotPromotionCurrentRuleQuota($current,time())):
+                achbotMessage('payment.promotions.missing_target'));
         }
         foreach ($sections as $key=>[$label,$fs]) {
             $summary=[];
-            foreach ($fs as $f) $summary[]=$fields[$f].': '.achbotPromotionEditorLabel(achbotPromoGuideValue($db,$d,$f),23);
-            $title.="\n\n<b>".htmlspecialchars($label,ENT_QUOTES,'UTF-8')."</b>\n".htmlspecialchars(implode(' | ',$summary),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+            foreach ($fs as $f) {
+                // This is an editor overview, not the full approval projection.
+                // Existing detailed preview remains complete and independently bound.
+                $summary[]=[$fields[$f],achbotPromotionLiteralExcerpt(achbotPromoGuideValue($db,$d,$f),160)];
+            }
+            $rich[]=\AchBot\Presentation\AdminRich\heading($label);
+            $rich[]=\AchBot\Presentation\AdminRich\facts($summary,'right');
             $rows[]=achbotPromoGuideRow($e,$label,'section_'.$key);
         }
+        $title=\AchBot\Presentation\AdminRich\document($rich);
         $prefix='promoE_'.$e['token'].'_';
         $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.preview'),$prefix.'preview'),achbotPromotionButton(achbotMessage('payment.promotions.save'),$prefix.'save')];
         $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.draft_discard'),$prefix.'discard')];
@@ -226,7 +246,10 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
         $leaf=$screen==='leafscope';$f=$leaf?$n['list_field']:$n['field'];
         $ids=$leaf?($n['leaf_ids']??[]):null;
         $title=$leaf?($f==='users'?achbotPromoGuideMetrics()['users']:($fields[$f]??$f)):$fields[$f];
-        $title.="\n".htmlspecialchars($leaf?achbotPromoGuideScopeName($db,$f,$ids):achbotPromoGuideValue($db,$d,$f),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+        $summary=$leaf && $f==='users' && ($e['numeric_user_ids']??false) && ($n['list_purpose']??null)==='users'
+            ?achbotPaymentSelectedUserSummary($ids):
+            ($leaf?achbotPromoGuideScopeName($db,$f,$ids):achbotPromoGuideValue($db,$d,$f));
+        $title.="\n".htmlspecialchars($summary,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
         if ($screen==='routes') {
             foreach (achbotPromoGuideRoutes() as $k=>$label) {
                 if ($d['mode']==='coupon' && $k==='auto_renew') continue;
@@ -274,7 +297,8 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
         $rows[]=achbotPromoGuideRow($e,achbotMessage('legacy_buttons.back_button'),'return');
     } elseif ($screen==='tree') {
         $root=achbotPromoGuideRoot($d,$n['field']);$path=$n['path']??[];$node=achbotPromoGuideNode($root,$path);
-        $title=htmlspecialchars(achbotPromoGuideNodeLabel($node),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+        $title=htmlspecialchars(($e['numeric_user_ids']??false) && $node['kind']==='users'
+            ?achbotPaymentSelectedUserSummary($node['ids']):achbotPromoGuideNodeLabel($node),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
         if (in_array($node['kind'],['all','any'],true)) {
             $from=$n['after']??0;$children=$node['conditions'];
             foreach (array_slice($children,$from,20,true) as $i=>$child)
@@ -309,7 +333,7 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
         if ($n['choice']==='search') $title=achbotMessage('payment.promotions.search_prompt');
         elseif ($n['choice']==='numeric_ids') $title=achbotMessage('method_policy.ids_prompt',['count'=>count($n['leaf_ids']??[])])."\n\n".
             achbotMessage('phone_admin.ids_format')."\n".achbotMessage('phone_admin.ids_example_add').' 123456 789012'."\n".
-            achbotMessage('phone_admin.ids_example_remove').' -123456';
+            achbotMessage('phone_admin.ids_example_remove').' -123456'."\n\n".achbotPaymentSelectedUserSummary($n['leaf_ids']??[],false);
         elseif (in_array($d['mode'],['gift','topup'],true) && ($n['field']??null)==='money' &&
             in_array($n['choice'],['fixed','percent'],true))
             $title=achbotMessage($n['choice']==='fixed'?'payment.promotions.wallet_fixed':'payment.promotions.wallet_percent')."\n".$title;

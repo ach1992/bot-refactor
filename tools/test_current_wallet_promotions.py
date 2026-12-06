@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Actual wallet promotion routes and financial settlement, isolated MariaDB."""
 from catalog_fixture import message as catalog_message
+from rich_presentation_fixture import visible_body
 import argparse, json, subprocess, time
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -65,7 +66,7 @@ def exercise():
         def current_message(pid):
             return int(sql(f"SELECT message_id FROM payment_message_refs WHERE pay_row_id={pid} AND retired_reason IS NULL ORDER BY id DESC LIMIT 1"))
         def body(r):
-            return '\n'.join('\n'.join(b['text'] for b in e[1]['blocks']) if isinstance(e[1],dict) else e[1] for e in r['events'] if e[0] in ('edit','send'))
+            return '\n'.join(visible_body(e[1]) for e in r['events'] if e[0] in ('edit','send'))
         def status(pid,h,uid=2001):
             return body(run('payment_status',actor=uid,callback='ps_'+h,message_id=current_message(pid)))
         def customer_credit(pid):
@@ -468,13 +469,13 @@ def exercise():
         rep=report(tid)
         assert (rep['bonus'],rep['principal'],rep['paid_count'])==(15000,100000,1),rep
         r=admin(callback='promoReport_'+str(tid))
-        assert 'اصل پرداخت: 100,000 تومان' in body(r) and 'اعتبار هدیه ثبت‌شده: 15,000 تومان' in body(r),r
+        assert 'اصل پرداخت: 100,000' in body(r) and 'اعتبار هدیه ثبت‌شده: 15,000' in body(r),r
         # A typed individual-user condition belongs to the inline
         # attribution, not the legacy classification called user.
         r=click(r,'filters');r=click(r,'field_audience');r=click(r,'pick_user');r=click(r,'result')
-        assert 'اعتبار هدیه ثبت‌شده: 0 تومان' in body(r),r
+        assert 'اعتبار هدیه ثبت‌شده: 0' in body(r),r
         r=click(r,'filters');r=click(r,'field_audience');r=click(r,'pick_inline');r=click(r,'result')
-        assert 'اعتبار هدیه ثبت‌شده: 15,000 تومان' in body(r),r
+        assert 'اعتبار هدیه ثبت‌شده: 15,000' in body(r),r
         r=click(r,'reset');assert catalog_message('payment.promotions.wallet_report_reset') in body(r),r
         cases.append('guided audience cap priority and limits, pause preserves held invoice, archive preserves report')
         # A discarded draft cannot create a rule or erase its already-used target.

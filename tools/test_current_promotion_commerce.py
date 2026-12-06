@@ -2,6 +2,7 @@
 """Real current Telegram admin/checkout routes, DB and financial journal.
 No production data, network, or legacy checkout engine."""
 from catalog_fixture import message as catalog_message
+from rich_presentation_fixture import visible_body
 import argparse
 import html
 import re
@@ -571,7 +572,8 @@ def main():
         def message_field(key,value):
             return catalog_message('payment.promotions.'+key)+': '+str(value)
         def visible(r):
-            return html.unescape(re.sub(r'<[^>]*>','',body(r)))
+            value=body(r)
+            return visible_body(value) if isinstance(value,dict) else html.unescape(re.sub(r'<[^>]*>','',value))
         r=open_edit('campaign')
         assert catalog_message('payment.promotions.guide_no_gift') in visible(r) and catalog_message('payment.promotions.guide_no_expiry') in visible(r) and 'تنظیم نشده' in visible(r),r
         long=('توضیحات <ویژه> & بستهٔ اینترنت پاییزی. '*200)[:4096]
@@ -1046,7 +1048,7 @@ def main():
                     if b.get('callback_data','').startswith('promoRF_') and b['callback_data'].endswith('_reset')]
         rv=admin(callback=f'promoReport_{rid}')
         assert not report_reset_labels(rv),rv
-        assert catalog_message('payment.promotions.report_reset') in rv['events'][-1][1],rv
+        assert catalog_message('payment.promotions.report_reset') in visible_body(rv['events'][-1][1]),rv
         rv=report_click(rv,'filters')
         stale=next(b for b in buttons(rv) if b.endswith('_field_route'))
         rv=report_click(rv,'field_route');rv=report_click(rv,'pick_standard')
@@ -1066,7 +1068,7 @@ def main():
         rv=report_click(rv,'filters')
         assert json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['draft']['filter']==before_filter
         rv=report_click(rv,'result')
-        assert 'سفارش تأمین‌وجه‌شده: 1' in rv['events'][-1][1],rv
+        assert 'سفارش تأمین‌وجه‌شده: 1' in visible_body(rv['events'][-1][1]),rv
         assert report_reset_labels(rv)==[catalog_message('payment.promotions.report_clear_filters')],rv
         nav=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))
         assert nav['draft']['filter']['route']=='standard' and nav['draft']['filter']['server']==2 and nav['draft']['filter']['plan']==7,nav
@@ -1088,7 +1090,7 @@ def main():
         assert json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['draft']['filter']==original_filter
         rv=report_click(rv,'reset')
         assert json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['draft']['filter']==[]
-        assert not report_reset_labels(rv) and catalog_message('payment.promotions.report_reset') in rv['events'][-1][1],rv
+        assert not report_reset_labels(rv) and catalog_message('payment.promotions.report_reset') in visible_body(rv['events'][-1][1]),rv
         cases.append('campaign_actual_report_filters')
         # Original no-effect resolution restores both rule allocations once.
         rr=run('discount_refund_fixture',operation=op)['events'][0][1]
@@ -1298,7 +1300,7 @@ def main():
         view=report_click(view,'field_plan');view=report_click(view,'pick_7')
         view=report_click(view,'field_time');view=report_click(view,'days_7')
         view=report_click(view,'result')
-        assert 'سقف مصرف هر کاربر: 3' in view['events'][-1][1] and 'سفارش تأمین‌وجه‌شده: 1' in view['events'][-1][1],view
+        assert 'سقف مصرف هر کاربر: 3' in visible_body(view['events'][-1][1]) and 'سفارش تأمین‌وجه‌شده: 1' in visible_body(view['events'][-1][1]),view
         # Simulate pre-attribution immutable evidence ONLY in the fixture.
         sql(f"UPDATE service_operations SET quote_payload=JSON_REMOVE(quote_payload,'$.request.policy.promotion_audience'),quote_sha256=SHA2(JSON_REMOVE(quote_payload,'$.request.policy.promotion_audience'),256) WHERE id={op}")
         assert report(audience='unknown')['funded']==1 and report(audience=group)['funded']==0
@@ -1562,8 +1564,8 @@ def main():
             replies=[e for e in r['events'] if e[0]=='ad_reply']
             assert len(replies)==1 and replies[0][1:3]==[actor,mid],r
             _,_,_,text,keys=replies[0]
-            expected=catalog_message('broadcast.auto.preview_buttons',summary=summary)
-            assert expected in text,r
+            expected=catalog_message('admin_rich.broadcast_buttons')+': '+summary
+            assert isinstance(text,dict) and expected in visible_body(text),r
             controls=[b for row in json.loads(keys)['inline_keyboard'] for b in row]
             token=run('automation_approval_fixture',actor=actor,broadcast=ident)['events'][0][1]
             assert controls==[
@@ -1572,7 +1574,7 @@ def main():
             transports=[e for e in r['events'] if e[0]=='ad_transport']
             assert len(transports)==1 and transports[0][1]==method and transports[0][2]['chat_id']==actor,r
             assert not any(x.startswith('yesSend2All') for x in buttons(r)),r
-            return text,transports[0][2],controls[0]['callback_data']
+            return visible_body(text),transports[0][2],controls[0]['callback_data']
 
         def verify_scheduled_cta_modes(ident,action_label,staged=False):
             # All three authored modes, real CTA controls and real Back
@@ -1600,14 +1602,14 @@ def main():
                 replies=[e for e in returned['events'] if e[0]=='ad_reply']
                 assert len(replies)==1 and replies[0][1:3]==[9001,769],returned
                 text=replies[0][3]
-                assert catalog_message('broadcast.auto.preview_buttons',summary=summary) in text,returned
+                assert catalog_message('admin_rich.broadcast_buttons')+': '+summary in visible_body(text),returned
                 assert not any(b.startswith(('yesSend2All','broadcastAutoGo_')) for b in buttons(returned)),returned
                 scheduled_note=catalog_message('broadcast.auto.scheduled_review')
                 if staged:
-                    assert scheduled_note not in text and catalog_message('broadcast.auto.future_edit_note') in text,returned
+                    assert scheduled_note not in visible_body(text) and catalog_message('broadcast.auto.future_edit_note') in visible_body(text),returned
                     assert not any(b.startswith('broadcastPurpose_') for b in buttons(returned)),returned
                 else:
-                    assert scheduled_note in text,returned
+                    assert scheduled_note in visible_body(text),returned
                 menu=auto(callback=cb(returned,'broadcastAutoSchedule_'))
                 assert any(b.startswith('broadcastAutoMode_now_') for b in buttons(menu))== (not staged),menu
                 actual=auto(callback=cb(menu,'broadcastAutoPreview_'),sent_ids=[773,774])
@@ -1638,7 +1640,7 @@ def main():
         assert cb(r,'yesSend2All') and cb(r,'broadcastAutoDraft_')
         assert cb(r,'broadcastAutoSchedule_') and cb(r,'broadcastAutoTracking_')
         assert not any(b.startswith(('broadcastAutoMode_','broadcastAutoTrack_')) for b in buttons(r))
-        assert any('<b>روش:</b> ارسال فوری' in e[1] and '<b>دکمه‌ها:</b>' in e[1] for e in r['events'] if e[0] in ('send','edit')),r
+        assert any(catalog_message('admin_rich.broadcast_mode')+': '+catalog_message('broadcast.auto.immediate') in visible_body(e[1]) and catalog_message('admin_rich.broadcast_buttons')+':' in visible_body(e[1]) for e in r['events'] if e[0] in ('send','edit')),r
         home=auto(callback=cb(r,'broadcastAutoDraft_'))
         assert cb(home,'broadcastDraftTitle_') and cb(home,'broadcastDraftContent_') and cb(home,'broadcastDraftAudience_')
         assert not any(b.startswith(('broadcastAutoMode_','broadcastAutoTrack_')) for b in buttons(home))
@@ -1891,7 +1893,7 @@ def main():
         go2=cb(r,'broadcastAutoGo_')
         assert any(e[0]=='ad_transport' and e[2]['chat_id']==9002 and e[2].get('text')=='Revised advertising content' for e in r['events']),r
         assert sql(f"SELECT CONCAT(tracking_seconds,':',attribution_seconds) FROM send_list WHERE id={stage}")=='7200:10800'
-        assert any(e[0]=='ad_reply' and '120 دقیقه' in e[3] and '180 دقیقه' in e[3] and go2 in e[4] for e in r['events']),r
+        assert any(e[0]=='ad_reply' and '120 دقیقه' in visible_body(e[3]) and '180 دقیقه' in visible_body(e[3]) and go2 in e[4] for e in r['events']),r
         auto(callback=go2)
         assert sql(f"SELECT text FROM send_list WHERE id={j}")=='fixture'
         r=auto(actor=9002,callback=go2)
@@ -2001,8 +2003,8 @@ def main():
         assert any(b['text']=='🗑 حذف همه دکمه‌ها' for b in controls(r))
         assert f'broadcastPreview_{cta}' in buttons(r)
         r=auto(callback=next(x for x in buttons(r) if x==f'broadcastPreview_{cta}'),sent_ids=[765,766])
-        assert any(e[0]=='ad_reply' and e[1:3]==[9001,765] and '<b>روش:</b> ارسال فوری' in e[3] and
-            catalog_message('broadcast.auto.preview_buttons',summary=catalog_message('broadcast.cta.count_default')) in e[3] for e in r['events']),r
+        assert any(e[0]=='ad_reply' and e[1:3]==[9001,765] and catalog_message('admin_rich.broadcast_mode')+': '+catalog_message('broadcast.auto.immediate') in visible_body(e[3]) and
+            catalog_message('admin_rich.broadcast_buttons')+': '+catalog_message('broadcast.cta.count_default') in visible_body(e[3]) for e in r['events']),r
         assert cb(r,'yesSend2All') and cb(r,'broadcastAutoSchedule_')
         assert not any(b.startswith('broadcastAutoGo_') for b in buttons(r))
         r=auto(callback=cb(r,'broadcastCta_'))
@@ -2253,7 +2255,7 @@ def main():
             token=cb(result,'yesSend2All')
             assert token.startswith(f'yesSend2All{ident}_'),result
             reply=[e for e in result['events'] if e[0]=='ad_reply']
-            assert len(reply)==1 and reply[0][1:3]==[9001,mid] and f'Overlap {label}' in reply[0][3] and token in reply[0][4],result
+            assert len(reply)==1 and reply[0][1:3]==[9001,mid] and f'Overlap {label}' in visible_body(reply[0][3]) and token in reply[0][4],result
             assert any(e[0]=='ad_transport' and e[2].get('text')==f'Content {label}' for e in result['events']),result
         assert sql(f'SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id IN ({a},{b})')=='0'
         bad=auto(callback=f'broadcastPreview_{a}',send_results=[None])
@@ -2316,10 +2318,10 @@ def main():
             assert 'broadcastHistory_0' in buttons(r) and not any(catalog_message('broadcast.routes.outcome_legacy_note').strip() in str(e) for e in r['events']),r
         for ident in (legacy,completed):
             r=auto(callback=f'broadcastOutcome_{ident}_0',ad_full_route=True)
-            assert catalog_message('broadcast.routes.outcome_legacy_note').strip() in r['events'][-1][1],r
+            assert catalog_message('broadcast.routes.outcome_legacy_note').strip() in visible_body(r['events'][-1][1]),r
         for ident in (occurrence,job):
             r=auto(callback=f'broadcastOutcome_{ident}_0',ad_full_route=True)
-            assert catalog_message('broadcast.routes.outcome_legacy_note').strip() not in r['events'][-1][1],r
+            assert catalog_message('broadcast.routes.outcome_legacy_note').strip() not in visible_body(r['events'][-1][1]),r
         assert sql(f'SELECT COUNT(*) FROM send_list WHERE id IN ({",".join(map(str,excluded))}) AND state=4 AND draft_revision IS NOT NULL AND audience_frozen_at IS NULL')==str(len(excluded))
         cases.append('actual_discarded_drafts_excluded_from_history_and_stale_report_links')
 
@@ -2328,9 +2330,9 @@ def main():
 
 
         r=auto(callback=f'broadcastAdReport_{job}_h0')
-        assert 'فروش خالص: 0 تومان' in r['events'][-1][1],r
-        assert 'مشتریان یکتای تأمین مالی‌شده: 1' in r['events'][-1][1],r
-        assert 'مشتریان یکتای دارای سفارش تکمیل‌شده: 0' in r['events'][-1][1],r
+        assert catalog_message('admin_rich.net')+': 0' in visible_body(r['events'][-1][1]),r
+        assert 'مشتریان یکتای تأمین مالی‌شده: 1' in visible_body(r['events'][-1][1]),r
+        assert 'مشتریان یکتای دارای سفارش تکمیل‌شده: 0' in visible_body(r['events'][-1][1]),r
         assert 'broadcastHistory_0' in buttons(r),r
         cases.append('actual_automation_draft_buttons_tehran_input_stale_confirm_pause_review_and_report')
         r=auto(callback=f'broadcastAutoRule_{rule}')

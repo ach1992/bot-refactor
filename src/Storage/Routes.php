@@ -4,6 +4,8 @@ if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(40
 require_once __DIR__.'/Maintenance.php';
 require_once __DIR__.'/../Telegram/Conversation.php';
 require_once __DIR__.'/../Broadcast/HistoryCleanupRoutes.php';
+require_once __DIR__.'/../Presentation/AdminRich.php';
+use AchBot\Presentation\AdminRich as Rich;
 
 function achbotStorageFields(): array {
     return ['a'=>['abandoned_checkout',achbotMessage('storage.category_abandoned')],'d'=>['advertising',achbotMessage('storage.category_advertising')],
@@ -23,7 +25,7 @@ function achbotStorageHistoryModeLabel(string $mode): string {
 function achbotStorageButton(string $text,string $callback): array {
     return [['text'=>$text,'callback_data'=>$callback]];
 }
-function achbotStorageEmit(int $actor,?int $message,string $body,array $rows): void {
+function achbotStorageEmit(int $actor,?int $message,string|array $body,array $rows): void {
     achbotBroadcastCleanupEmit($actor,$message,$body,$rows);
 }
 function achbotStorageBack(string $callback='st|home'): array {
@@ -79,27 +81,30 @@ function achbotStorageShowPolicy(mysqli $db,int $actor,int $primary,?int $messag
     if (!achbotStorageAllowed(achbotStorageRole($db,$actor,$primary,false))) return;
     $p=achbotStoragePolicyRead($db);
     $revision=$p['revision']??'-';$rows=[];
-    $body=achbotMessage('storage.policy_intro');
+    [, $guidance]=explode("\n",Rich\catalogLiteral(achbotMessage('storage.policy_intro')),2);
+    $blocks=[Rich\heading(Rich\label('storage_policy'),1),Rich\paragraph($guidance)];
+    $facts=[];
     foreach (achbotStorageFields() as $code=>[$key,$label]) {
         $name=$label;$state=achbotMessage($p['automatic'][$key]?'legacy_buttons.on':'legacy_buttons.off');
-        $body.="\n".achbotMessageHtml('storage.policy_row',['category'=>$name,'days'=>$p['days'][$key],'state'=>$state]);
+        $facts[]=[$state,(string)$p['days'][$key],$name];
         $rows[]=[
             ['text'=>achbotMessage('storage.edit_age',['category'=>$name]),'callback_data'=>'st|e|'.$code.'|'.$revision],
             ['text'=>($p['automatic'][$key]?achbotMessage('storage.disable_auto'):achbotMessage('storage.enable_auto')),'callback_data'=>'st|t|'.$code.'|'.$revision]
         ];
     }
-    $body.="\n\n".achbotMessageHtml('storage.history_auto_row',['days'=>$p['history']['days'],
-        'mode'=>achbotStorageHistoryModeLabel($p['history']['mode'])]);
+    $facts[]=[achbotStorageHistoryModeLabel($p['history']['mode']),(string)$p['history']['days'],achbotMessage('storage.history_auto_title')];
+    $blocks[]=Rich\table([Rich\label('automatic'),Rich\label('days'),Rich\label('category')],$facts);
     $modes=[];
     foreach (['off','smart','deep'] as $mode)
         $modes[]=['text'=>($p['history']['mode']===$mode?'✅ ':'').achbotStorageHistoryModeLabel($mode),
             'callback_data'=>'st|m|'.$mode.'|'.$revision];
     $rows[]=$modes;
     $rows[]=achbotStorageButton(achbotMessage('storage.edit_age',['category'=>achbotMessage('storage.history_auto_title')]),'st|e|b|'.$revision);
-    $body.="\n".achbotMessageHtml('storage.interval_value',['seconds'=>$p['interval_seconds']]);
+    $blocks[]=Rich\paragraph(achbotMessage('storage.interval_value',['seconds'=>$p['interval_seconds']]));
     $rows[]=achbotStorageButton(achbotMessage('storage.interval'),'st|e|i|'.$revision);
     $rows[]=achbotStorageBack();
-    achbotStorageEmit($actor,$message,($notice?$notice."\n\n":'').$body,$rows);
+    $body=Rich\document($blocks);
+    achbotStorageEmit($actor,$message,$notice?Rich\notice($body,$notice):$body,$rows);
 }
 function achbotStorageShowInventory(mysqli $db,int $actor,int $primary,int $message,int $page): void {
     $inv=achbotStorageInventory($db,$actor,$primary);
@@ -107,10 +112,16 @@ function achbotStorageShowInventory(mysqli $db,int $actor,int $primary,int $mess
     $all=$inv['tables'];$size=0;
     foreach ($all as $row) $size+=(int)$row['data_bytes']+(int)$row['index_bytes'];
     $per=10;$last=max(0,(int)ceil(count($all)/$per)-1);$page=min($page,$last);
-    $body=achbotMessageHtml('storage.inventory_intro',['tables'=>count($all),'size'=>achbotStorageBytes($size),'page'=>$page+1,'pages'=>$last+1]);
-    foreach (array_slice($all,$page*$per,$per) as $row) $body.="\n".achbotMessageHtml('storage.inventory_row',[
-        'name'=>$row['name'],'rows'=>$row['estimated_rows']===null?'-':number_format((int)$row['estimated_rows']),
-        'size'=>achbotStorageBytes((int)$row['data_bytes']+(int)$row['index_bytes'])]);
+    $intro=Rich\catalogLiteral(achbotMessageHtml('storage.inventory_intro',[
+        'tables'=>count($all),'size'=>achbotStorageBytes($size),'page'=>$page+1,'pages'=>$last+1]));
+    [, $intro]=explode("\n",$intro,2);
+    $facts=[];
+    foreach (array_slice($all,$page*$per,$per) as $row) $facts[]=[
+        achbotStorageBytes((int)$row['data_bytes']+(int)$row['index_bytes']),
+        $row['estimated_rows']===null?'-':number_format((int)$row['estimated_rows']),$row['name']];
+    $blocks=[Rich\heading(Rich\label('storage_inventory'),1),Rich\paragraph(trim($intro))];
+    if ($facts) $blocks[]=Rich\table([Rich\label('size'),Rich\label('estimated_rows'),Rich\label('table')],$facts);
+    $body=Rich\document($blocks);
     $rows=[];
     if ($page>0) $rows[]=achbotStorageButton(achbotMessage('broadcast.routes.broadcast_start.button.4210cf7432'),'st|i|'.($page-1));
     if ($page<$last) $rows[]=achbotStorageButton(achbotMessage('broadcast.routes.broadcast_start.button.876ba507e6'),'st|i|'.($page+1));
@@ -120,27 +131,49 @@ function achbotStorageShowRequest(mysqli $db,int $actor,int $primary,int $messag
     $role=achbotStorageRole($db,$actor,$primary,false);
     if (!achbotStorageCategoryAllowed($role,$r['category'])) return;
     $token=$r['token'];$version=$r['control_version'];$state=$r['state'];$rows=[];
-    $body=achbotMessageHtml('storage.request_header',['id'=>$r['id'],'category'=>achbotStorageCategoryLabel($r['category']),
-        'state'=>achbotStorageState($state),'days'=>$r['retention_days'],'date'=>achbotStorageDate($r['requested_at']),
-        'cutoff'=>achbotStorageDate(gmdate('Y-m-d H:i:s',(int)$r['cutoff']))]);
-    if ($r['policy_revision']===null) $body.="\n\n".achbotMessageHtml('storage.preview_counts',[
-        'eligible'=>number_format((int)$r['preview_eligible']),'excluded'=>number_format((int)$r['preview_excluded']),
-        'blocked'=>number_format((int)$r['preview_blocked']),'size'=>achbotStorageBytes((int)$r['preview_payload_bytes'])]);
+    $label=static fn(string $key)=>Rich\label($key);
+    $blocks=[Rich\heading(Rich\label('storage_request').' #'.$r['id'],1),Rich\facts([
+        [$label('category'),achbotStorageCategoryLabel($r['category'])],
+        [$label('status'),achbotStorageState($state)],[$label('days'),$r['retention_days']],
+        [$label('registered_tehran'),achbotStorageDate($r['requested_at'])],
+        [$label('cutoff'),achbotStorageDate(gmdate('Y-m-d H:i:s',(int)$r['cutoff']))]
+    ])];
+    if ($r['policy_revision']===null) {
+        $blocks[]=Rich\heading($label('preview'));
+        $blocks[]=Rich\facts([
+            [$label('eligible'),number_format((int)$r['preview_eligible'])],
+            [$label('excluded'),number_format((int)$r['preview_excluded'])],
+            [$label('blocked'),number_format((int)$r['preview_blocked'])],
+            [$label('estimated_logical_bytes'),achbotStorageBytes((int)$r['preview_payload_bytes'])]
+        ],'right');
+    }
     if ($r['category']==='broadcast_history') {
         $source=achbotStorageSource($r);
-        $body.="\n".achbotMessageHtml('storage.history_auto_result',['mode'=>achbotStorageHistoryModeLabel($source['mode']===2?'deep':'smart'),
-            'removed'=>number_format((int)$r['processed_count']),'excluded'=>number_format((int)$r['excluded_count']),'blocked'=>number_format((int)$r['blocked_targets'])]);
-    } elseif (!in_array($state,['previewing','ready','paused_preview'],true)) $body.="\n\n".achbotMessageHtml('storage.result_counts',[
-        'processed'=>number_format((int)$r['processed_count']),'excluded'=>number_format((int)$r['excluded_count']),
-        'blocked'=>number_format((int)$r['blocked_targets']),'size'=>achbotStorageBytes((int)$r['payload_bytes'])]);
+        $blocks[]=Rich\heading($label('result'));
+        $blocks[]=Rich\facts([
+            [$label('mode'),achbotStorageHistoryModeLabel($source['mode']===2?'deep':'smart')],
+            [$label('removed_records'),number_format((int)$r['processed_count'])],
+            [$label('excluded_broadcasts'),number_format((int)$r['excluded_count'])],
+            [$label('blocked_broadcasts'),number_format((int)$r['blocked_targets'])]
+        ],'right');
+        $blocks[]=Rich\paragraph($label('logical_size_note'));
+    } elseif (!in_array($state,['previewing','ready','paused_preview'],true)) {
+        $blocks[]=Rich\heading($label('result'));
+        $blocks[]=Rich\facts([
+            [$label('processed'),number_format((int)$r['processed_count'])],
+            [$label('excluded'),number_format((int)$r['excluded_count'])],
+            [$label('blocked'),number_format((int)$r['blocked_targets'])],
+            [$label('logical_bytes'),achbotStorageBytes((int)$r['payload_bytes'])]
+        ],'right');
+    }
     if (in_array($state,['previewing','queued','paused_preview','paused_cleanup'],true)) {
         try {$plan=achbotStorageReadPlan($r);
-            $body.="\n".achbotMessageHtml('storage.phase',['current'=>(int)$r['source_index']+1,'total'=>count($plan)]);
+            $blocks[]=Rich\paragraph(achbotMessage('storage.phase',['current'=>(int)$r['source_index']+1,'total'=>count($plan)]));
         } catch (RuntimeException $e) {/* An unsupported plan keeps its diagnostic and controls. */}
     }
-    if ($r['last_reason']!==null) $body.="\n".achbotMessageHtml('storage.reason',['code'=>$r['last_reason']]);
-    if ($state==='ready') $body.="\n\n".achbotMessage('storage.confirm_note');
-    elseif (in_array($state,['previewing','queued'],true)) $body.="\n\n".achbotMessage('storage.running_note');
+    if ($r['last_reason']!==null) $blocks[]=Rich\paragraph(Rich\catalogLiteral(achbotMessageHtml('storage.reason',['code'=>$r['last_reason']])));
+    if ($state==='ready') $blocks[]=Rich\paragraph(achbotMessage('storage.confirm_note'));
+    elseif (in_array($state,['previewing','queued'],true)) $blocks[]=Rich\paragraph(achbotMessage('storage.running_note'));
     $own=$actor===(int)$r['actor'];$stop=$own||achbotStorageAllowed($role);
     $actions=[];
     if ($own && $state==='ready') $actions['c']=achbotMessage('storage.confirm');
@@ -150,19 +183,22 @@ function achbotStorageShowRequest(mysqli $db,int $actor,int $primary,int $messag
     foreach ($actions as $code=>$label) $rows[]=achbotStorageButton($label,'st|x|'.$token.'|'.$version.'|'.$code);
     $rows[]=achbotStorageButton(achbotMessage('broadcast.routes.cleanup_refresh'),'st|r|'.$token);
     $rows[]=achbotStorageBack('st|h|0');
-    achbotStorageEmit($actor,$message,($notice?$notice."\n\n":'').$body,$rows);
+    $body=Rich\document($blocks);
+    achbotStorageEmit($actor,$message,$notice?Rich\notice($body,$notice):$body,$rows);
 }
 function achbotStorageShowHistory(mysqli $db,int $actor,int $primary,int $message,int $before): void {
     $all=achbotStorageHistory($db,$actor,$primary,$before?:null,11);
     if ($all===null) return;
     $more=count($all)>10;if ($more) array_pop($all);
-    $body=achbotMessage('storage.history_title');$rows=[];
-    if (!$all) $body.="\n\n".achbotMessage('storage.history_empty');
+    $blocks=[Rich\heading(Rich\label('storage_history'),1)];$rows=[];$facts=[];
+    if (!$all) $blocks[]=Rich\paragraph(achbotMessage('storage.history_empty'));
     foreach ($all as $r) {
-        $body.="\n".achbotMessageHtml('storage.history_row',['id'=>$r['id'],'category'=>achbotStorageCategoryLabel($r['category']),
-            'state'=>achbotStorageState($r['state']),'date'=>achbotStorageDate($r['requested_at'])]);
+        $facts[]=[achbotStorageDate($r['requested_at']),achbotStorageState($r['state']),
+            achbotStorageCategoryLabel($r['category']),'#'.$r['id']];
         $rows[]=achbotStorageButton(achbotMessage('storage.request_button',['id'=>$r['id'],'category'=>achbotStorageCategoryLabel($r['category'])]),'st|r|'.$r['token']);
     }
+    if ($facts) $blocks[]=Rich\table([Rich\label('date'),Rich\label('status'),Rich\label('category'),Rich\label('id')],$facts);
+    $body=Rich\document($blocks);
     if ($more) $rows[]=achbotStorageButton(achbotMessage('broadcast.routes.broadcast_start.button.876ba507e6'),'st|h|'.$all[array_key_last($all)]['id']);
     if ($before) $rows[]=achbotStorageButton(achbotMessage('storage.newest'),'st|h|0');
     $rows[]=achbotStorageBack();achbotStorageEmit($actor,$message,$body,$rows);
