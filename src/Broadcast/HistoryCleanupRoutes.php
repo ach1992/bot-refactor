@@ -101,7 +101,8 @@ function achbotBroadcastCleanupShowPreview(mysqli $db,int $actor,int $primary,?i
         else $body.="\n\n".achbotMessage('broadcast.routes.cleanup_no_data');
     }
     $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.routes.cleanup_refresh'),'broadcastCleanPreview_'.$mode.'_'.$scope);
-    $rows[]=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),'broadcastCleanup');
+    $back=($scope[0]==='j' && !achbotAdminCanFor($db,$actor,$primary,'bot_settings'))?'broadcastOutcome_'.substr($scope,1).'_0':'broadcastCleanup';
+    $rows[]=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),$back);
     achbotBroadcastCleanupEmit($actor,$message,$body,$rows);
 }
 
@@ -114,7 +115,7 @@ function achbotBroadcastCleanupHandle(mysqli $db,int $actor,int $primary,array $
     $callback=is_string($action) && (str_starts_with($action,'broadcastClean'));
     $dateInput=is_string($input) && !isset($update->callback_query) && preg_match('/^broadcastCleanupDate_([12])$/D',$step,$d);
     if (!$callback && !$dateInput) return false;
-    if (!achbotAdminCanFor($db,$actor,$primary,'operations')) return true;
+    if (!achbotAdminCanFor($db,$actor,$primary,achbotAdminRequestCapability($callback?$action:$step)??'bot_settings')) return true;
     $frame=\AchBot\Telegram\Conversation\source($update,$actor,$callback);
     if (!$frame || ($callback && !\AchBot\Telegram\Conversation\verifiedCallback($update,$actor,$frame->message_id))) return true;
     if (!$callback && !\AchBot\Telegram\Conversation\editorAcceptsUpdate($cached,$actor,$update)) return true;
@@ -142,7 +143,7 @@ function achbotBroadcastCleanupHandle(mysqli $db,int $actor,int $primary,array $
         if (\AchBot\Telegram\Conversation\editorOpeningGeneration($cached)===null ||
             \AchBot\Telegram\Conversation\transitionEditor($db,$actor,$cached,'none',null,
                 static function(mysqli $db) use($actor,$primary): void {
-                    if (!achbotAdminCanLocked($db,$actor,$primary,'operations')) throw new DomainException('broadcast_cleanup_denied');
+                    if (!achbotAdminCanLocked($db,$actor,$primary,'bot_settings')) throw new DomainException('broadcast_cleanup_denied');
                 },$update)===null) return true;
         achbotBroadcastCleanupShowPreview($db,$actor,$primary,$message,(int)$d[1],$scope);
     } elseif ($callback && preg_match('/^broadcastCleanPreview_([12])_(j[1-9][0-9]*|d[0-9]{8})$/D',$action,$m)) {
@@ -151,9 +152,14 @@ function achbotBroadcastCleanupHandle(mysqli $db,int $actor,int $primary,array $
         $result=achbotBroadcastCleanupConfirm($db,$actor,$primary,(int)$m[1],$m[2],$m[3]);
         $body=$result['status']==='queued'?achbotMessageHtml('broadcast.routes.cleanup_queued',['count'=>$result['jobs']]):
             achbotMessage($result['status']==='stale'?'broadcast.routes.cleanup_stale':'broadcast.routes.cleanup_unavailable');
-        achbotBroadcastCleanupEmit($actor,$message,$body,[
-            achbotBroadcastCleanupButton(achbotMessage('broadcast.routes.cleanup_refresh'),'broadcastCleanPreview_'.$m[1].'_'.$m[2]),
-            achbotBroadcastCleanupButton(achbotMessage('broadcast.routes.cleanup_requests'),'broadcastCleanupRequests_0'),$back]);
+        $rows=[achbotBroadcastCleanupButton(achbotMessage('broadcast.routes.cleanup_refresh'),'broadcastCleanPreview_'.$m[1].'_'.$m[2])];
+        if (achbotAdminCanFor($db,$actor,$primary,'bot_settings')) {
+            $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.routes.cleanup_requests'),'broadcastCleanupRequests_0');
+            $rows[]=$back;
+        } elseif ($m[2][0]==='j') {
+            $rows[]=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),'broadcastOutcome_'.substr($m[2],1).'_0');
+        }
+        achbotBroadcastCleanupEmit($actor,$message,$body,$rows);
     } elseif ($callback && preg_match('/^broadcastCleanupRequests_([0-9]+)$/D',$action,$m)) {
         $page=filter_var($m[1],FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>intdiv(PHP_INT_MAX,10)]]);
         if ($page===false) return true;

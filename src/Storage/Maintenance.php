@@ -120,7 +120,7 @@ function achbotStorageControl(mysqli $db,int $actor,int $primary,string $token,i
             $row=achbotStorageRequest($db,$token,true);
             $role=achbotStorageRole($db,$actor,$primary,true);
             if (!$row || !achbotStorageCategoryAllowed($role,$row['category']) ||
-                ($actor!==(int)$row['actor'] && !(achbotStoragePolicyAllowed($role) && in_array($action,['pause','cancel'],true))))
+                ($actor!==(int)$row['actor'] && !(achbotStorageAllowed($role) && in_array($action,['pause','cancel'],true))))
                 return ['status'=>'denied'];
             if ((int)$row['control_version']!==$version) return ['status'=>'stale','request'=>$row];
             $state=$row['state'];$next=match($action) {
@@ -149,7 +149,7 @@ function achbotStorageControl(mysqli $db,int $actor,int $primary,string $token,i
 function achbotStorageHistory(mysqli $db,int $actor,int $primary,?int $before,int $batch): ?array {
     if ($batch<=0 || ($before!==null && $before<=0)) throw new InvalidArgumentException('storage_history_page');
     $role=achbotStorageRole($db,$actor,$primary,false);
-    if (!achbotAdminLevelCan($role,'operations')) return null;
+    if (!achbotStorageAllowed($role)) return null;
     $sql='SELECT * FROM storage_maintenance WHERE 1=1';$types='';$values=[];
     if ($before!==null) {$sql.=' AND id<?';$types.='i';$values[]=$before;}
     $q=achbotProviderStatement($db,$sql.' ORDER BY id DESC LIMIT ?',$types.'i',[...$values,$batch]);
@@ -160,7 +160,7 @@ function achbotStorageHistory(mysqli $db,int $actor,int $primary,?int $before,in
 /** Inventory is local metadata only. DATA_FREE can represent shared space
  * and must not be summed or presented as OS disk reclaimed. */
 function achbotStorageInventory(mysqli $db,int $actor,int $primary): ?array {
-    if (!achbotAdminLevelCan(achbotStorageRole($db,$actor,$primary,false),'operations')) return null;
+    if (!achbotStorageAllowed(achbotStorageRole($db,$actor,$primary,false))) return null;
     $q=achbotProviderStatement($db,"SELECT TABLE_NAME AS name,ENGINE AS engine,TABLE_ROWS AS estimated_rows,
         DATA_LENGTH AS data_bytes,INDEX_LENGTH AS index_bytes,DATA_FREE AS reusable_estimate
         FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE'
@@ -220,7 +220,7 @@ function achbotStorageAutoAuthorized(mysqli $db,int $primary,array $row): bool {
         $p['actor']===(int)$row['actor'] && achbotStorageAutoEnabled($p,$row['category']) &&
         ($row['category']!=='broadcast_history' || (achbotStorageSource($row)['mode']===($p['history']['mode']==='deep'?2:1) &&
             (int)$row['retention_days']===$p['history']['days'])) &&
-        achbotStoragePolicyAllowed($role) && achbotStorageCategoryAllowed($role,$row['category']);
+        achbotStorageAllowed($role) && achbotStorageCategoryAllowed($role,$row['category']);
 }
 
 /** Reuse the Cron cadence; schedule at most one due category each turn.
@@ -233,7 +233,7 @@ function achbotStorageScheduleAutomatic(mysqli $db,int $primary): array {
             $p=achbotStoragePolicyRead($db);
             if (!$p['actor'] || (!in_array(true,$p['automatic'],true) && $p['history']['mode']==='off')) return ['status'=>'off'];
             $role=achbotStorageRole($db,$p['actor'],$primary,true);
-            if (!achbotStoragePolicyAllowed($role)) return ['status'=>'revoked'];
+            if (!achbotStorageAllowed($role)) return ['status'=>'revoked'];
             $now=time();
             // Fair choice: enabled category with the oldest last run.
             $due=[];

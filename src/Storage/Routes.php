@@ -76,31 +76,28 @@ function achbotStorageHome(mysqli $db,int $actor,int $primary,int $message): voi
         achbotStorageButton(achbotMessage('storage.physical'),'st|physical'),achbotStorageBack('botSettings')]);
 }
 function achbotStorageShowPolicy(mysqli $db,int $actor,int $primary,?int $message,string $notice=''): void {
+    if (!achbotStorageAllowed(achbotStorageRole($db,$actor,$primary,false))) return;
     $p=achbotStoragePolicyRead($db);
-    $edit=achbotStoragePolicyAllowed(achbotStorageRole($db,$actor,$primary,false));
     $revision=$p['revision']??'-';$rows=[];
     $body=achbotMessage('storage.policy_intro');
     foreach (achbotStorageFields() as $code=>[$key,$label]) {
         $name=$label;$state=achbotMessage($p['automatic'][$key]?'legacy_buttons.on':'legacy_buttons.off');
         $body.="\n".achbotMessageHtml('storage.policy_row',['category'=>$name,'days'=>$p['days'][$key],'state'=>$state]);
-        if ($edit) $rows[]=[
+        $rows[]=[
             ['text'=>achbotMessage('storage.edit_age',['category'=>$name]),'callback_data'=>'st|e|'.$code.'|'.$revision],
             ['text'=>($p['automatic'][$key]?achbotMessage('storage.disable_auto'):achbotMessage('storage.enable_auto')),'callback_data'=>'st|t|'.$code.'|'.$revision]
         ];
     }
     $body.="\n\n".achbotMessageHtml('storage.history_auto_row',['days'=>$p['history']['days'],
         'mode'=>achbotStorageHistoryModeLabel($p['history']['mode'])]);
-    if ($edit) {
-        $modes=[];
-        foreach (['off','smart','deep'] as $mode)
-            $modes[]=['text'=>($p['history']['mode']===$mode?'✅ ':'').achbotStorageHistoryModeLabel($mode),
-                'callback_data'=>'st|m|'.$mode.'|'.$revision];
-        $rows[]=$modes;
-        $rows[]=achbotStorageButton(achbotMessage('storage.edit_age',['category'=>achbotMessage('storage.history_auto_title')]),'st|e|b|'.$revision);
-    }
+    $modes=[];
+    foreach (['off','smart','deep'] as $mode)
+        $modes[]=['text'=>($p['history']['mode']===$mode?'✅ ':'').achbotStorageHistoryModeLabel($mode),
+            'callback_data'=>'st|m|'.$mode.'|'.$revision];
+    $rows[]=$modes;
+    $rows[]=achbotStorageButton(achbotMessage('storage.edit_age',['category'=>achbotMessage('storage.history_auto_title')]),'st|e|b|'.$revision);
     $body.="\n".achbotMessageHtml('storage.interval_value',['seconds'=>$p['interval_seconds']]);
-    if ($edit) $rows[]=achbotStorageButton(achbotMessage('storage.interval'),'st|e|i|'.$revision);
-    else $body.="\n\n".achbotMessage('storage.policy_readonly');
+    $rows[]=achbotStorageButton(achbotMessage('storage.interval'),'st|e|i|'.$revision);
     $rows[]=achbotStorageBack();
     achbotStorageEmit($actor,$message,($notice?$notice."\n\n":'').$body,$rows);
 }
@@ -144,7 +141,7 @@ function achbotStorageShowRequest(mysqli $db,int $actor,int $primary,int $messag
     if ($r['last_reason']!==null) $body.="\n".achbotMessageHtml('storage.reason',['code'=>$r['last_reason']]);
     if ($state==='ready') $body.="\n\n".achbotMessage('storage.confirm_note');
     elseif (in_array($state,['previewing','queued'],true)) $body.="\n\n".achbotMessage('storage.running_note');
-    $own=$actor===(int)$r['actor'];$stop=$own||achbotStoragePolicyAllowed($role);
+    $own=$actor===(int)$r['actor'];$stop=$own||achbotStorageAllowed($role);
     $actions=[];
     if ($own && $state==='ready') $actions['c']=achbotMessage('storage.confirm');
     if ($stop && in_array($state,['previewing','queued'],true)) $actions['p']=achbotMessage('storage.pause');
@@ -180,14 +177,14 @@ function achbotStorageHandle(mysqli $db,int $actor,int $primary,array $cached,$u
     if (!$callback && (!$pending || isset($update->callback_query))) return false;
     try {
         $role=achbotStorageRole($db,$actor,$primary,false);
-        if (!achbotAdminLevelCan($role,'operations')) return true;
+        if (!achbotStorageAllowed($role)) return true;
         $frame=\AchBot\Telegram\Conversation\source($update,$actor,$callback);
         if (!$frame || ($callback && !\AchBot\Telegram\Conversation\verifiedCallback($update,$actor,$frame->message_id)) ||
             ($pending && !\AchBot\Telegram\Conversation\editorAcceptsUpdate($cached,$actor,$update))) return true;
         $message=$callback?$frame->message_id:\AchBot\Telegram\Conversation\broadcastEditorPrompt($cached);
         $fields=achbotStorageFields();
         if (!$callback) {
-            if (!achbotStoragePolicyAllowed($role) || !($generation=\AchBot\Telegram\Conversation\editorOpeningGeneration($cached)) ||
+            if (!achbotStorageAllowed($role) || !($generation=\AchBot\Telegram\Conversation\editorOpeningGeneration($cached)) ||
                 ($generation['prompt']??null)!==$message || $message===null ||
                 !\AchBot\Telegram\Conversation\ownsBroadcastProjection($db,$actor)) return true;
             $input=$frame->text??null;
@@ -255,7 +252,7 @@ function achbotStorageHandle(mysqli $db,int $actor,int $primary,array $cached,$u
                     in_array($result['status'],['stale','busy','denied'],true)?achbotStorageStatusMessage($result['status']):'');
             }
         } elseif (preg_match('/^st\|m\|(off|smart|deep|confirmdeep)\|(-|[a-f0-9]{32})$/D',$action,$m)) {
-            if (!achbotStoragePolicyAllowed($role)) return true;
+            if (!achbotStorageAllowed($role)) return true;
             $p=achbotStoragePolicyRead($db);$expected=$m[2]==='-'?null:$m[2];$choice=$m[1];
             if ($p['revision']!==$expected) {achbotStorageShowPolicy($db,$actor,$primary,$message,achbotMessage('storage.stale'));return true;}
             if ($choice===$p['history']['mode']) {achbotStorageShowPolicy($db,$actor,$primary,$message);return true;}
@@ -268,7 +265,7 @@ function achbotStorageHandle(mysqli $db,int $actor,int $primary,array $cached,$u
             $r=achbotStoragePolicySave($db,$actor,$primary,$expected,$p['days'],$p['automatic'],$p['interval_seconds'],$p['history']);
             achbotStorageShowPolicy($db,$actor,$primary,$message,achbotStorageStatusMessage($r['status']));
         } elseif (preg_match('/^st\|([et])\|([adsvib])\|(-|[a-f0-9]{32})$/D',$action,$m)) {
-            if (!achbotStoragePolicyAllowed($role)) return true;
+            if (!achbotStorageAllowed($role)) return true;
             $p=achbotStoragePolicyRead($db);$expected=$m[3]==='-'?null:$m[3];$code=$m[2];
             if ($p['revision']!==$expected) {achbotStorageShowPolicy($db,$actor,$primary,$message,achbotMessage('storage.stale'));return true;}
             if ($m[1]==='t' && isset($fields[$code])) {
@@ -280,7 +277,7 @@ function achbotStorageHandle(mysqli $db,int $actor,int $primary,array $cached,$u
                 if (!is_int($event) || $event<=0 || !\AchBot\Telegram\Conversation\ownsBroadcastProjection($db,$actor)) return true;
                 $old=\AchBot\Telegram\Conversation\transitionEditor($db,$actor,$cached,$step,$event.':'.time().':'.$message,
                     static function(mysqli $db)use($actor,$primary):void {
-                        if (!achbotStoragePolicyAllowed(achbotStorageRole($db,$actor,$primary,true))) throw new DomainException('storage_policy_denied');
+                        if (!achbotStorageAllowed(achbotStorageRole($db,$actor,$primary,true))) throw new DomainException('storage_policy_denied');
                     },$update);
                 if (!$old) return true;
                 $body=$code==='i'?achbotMessage('storage.interval_prompt'):achbotMessageHtml('storage.age_prompt',['category'=>$code==='b'?achbotMessage('storage.history_auto_title'):$fields[$code][1]]);

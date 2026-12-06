@@ -120,6 +120,25 @@ def main():
         job(15,3,['rejected'],old=False)
         job(16,3,['acknowledged','rejected'])
         job(17,3,['acknowledged','rejected'])
+        # The global Storage cleanup landing/date/history requires Settings
+        # authority. Individual-broadcast operations remain available.
+        for cb in ('broadcastCleanup','broadcastCleanupDate_2','broadcastCleanupRequests_0','broadcastCleanPreview_2_d20260101'):
+            assert not call('route',actor=9002,callback=cb)['events'],cb
+        assert preview(actor=9002,mode=2,scope='d20260101') is None
+        assert preview(actor=9002,mode=2)['jobs']
+        sql("INSERT INTO setting(type,value) VALUES('ADMIN_ROLE_9002','manager')")
+        bulk=preview(actor=9002,mode=2,scope='d20260101')
+        assert bulk['jobs']
+        assert call('route',actor=9002,callback='broadcastCleanup')['events']
+        assert call('route',actor=9002,callback='broadcastCleanupDate_2',update=1500)['events']
+        sql("UPDATE setting SET value='operator' WHERE type='ADMIN_ROLE_9002'")
+        assert not call('route',actor=9002,input='2026-01-01',update=1501)['events']
+        assert confirm(bulk,actor=9002,mode=2,scope='d20260101')['status']=='denied'
+        assert not call('route',actor=9002,callback='broadcastCleanGo_2_d20260101_'+bulk['token'])['events']
+        assert sql('SELECT COUNT(*) FROM broadcast_history_cleanup')=='0'
+        sql("UPDATE users SET step='none',temp=NULL WHERE userid=9002")
+        sql("DELETE FROM setting WHERE type='ADMIN_ROLE_9002'")
+        cases.append('settings_only_global_cleanup_preserves_scoped_operator_actions')
         original=call('report',id=8);before=sql('SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id=8')
         p=preview();assert p['recipients']==4 and p['messages']==0 and len(p['jobs'])==1,p
         assert preview(actor=1001) is None
@@ -202,7 +221,16 @@ def main():
         # Permission changes terminate remaining destructive work without
         # erasing the durable audit; owner can preview the remaining scope.
         p=preview(id=16,mode=2,actor=9002)
-        assert confirm(p,id=16,mode=2,actor=9002)['status']=='queued'
+        res=call('route',actor=9002,callback='broadcastCleanPreview_2_j16')
+        callbacks=lambda r:[b['callback_data'] for row in json.loads(r['events'][0][2])['inline_keyboard'] for b in row]
+        keys=callbacks(res)
+        assert 'broadcastOutcome_16_0' in keys and 'broadcastCleanup' not in keys
+        cb=next(k for k in keys if k.startswith('broadcastCleanGo_2_j16_'))
+        assert cb.endswith(p['token'])
+        res=call('route',actor=9002,callback=cb)
+        keys=callbacks(res)
+        assert 'broadcastOutcome_16_0' in keys and 'st|home' not in keys and 'broadcastCleanupRequests_0' not in keys
+        assert call('status',id=16)['state']=='queued'
         assert call('slice',batch=1) is True
         sql("INSERT INTO setting(type,value) VALUES('ADMIN_ROLE_9002','support')")
         assert call('slice') is True and call('status',id=16)['state']=='revoked'
