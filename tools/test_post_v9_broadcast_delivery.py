@@ -15,6 +15,7 @@ from pathlib import Path
 
 import database_fixture as owned
 from catalog_fixture import message as catalog_message
+from rich_presentation_fixture import visible_body
 
 ROOT = Path(__file__).resolve().parents[1]
 DB = owned.DBS[1]
@@ -1377,7 +1378,8 @@ def main():
         p=events()[0]['payload'];rows=json.loads(p['reply_markup'])['inline_keyboard']
         assert all(b['callback_data']!='pmNoop' for row in rows for b in row),p
         assert rows[0][0]['callback_data']=='pinManageSelect_30' and 'Named <fixture> & item' in rows[0][0]['text'],p
-        assert '#30 | Named &lt;fixture&gt; &amp; item' in p['text'] and 'پین‌شده: 1' in p['text'] and 'حذف‌شده: 1' in p['text'],p
+        body=visible_body(p['text'])
+        assert isinstance(p['text'],dict) and 'Named <fixture> & item' in body and '#30' in body and 'پین‌شده: 1' in body and 'حذف‌شده: 1' in body,p
         pages=[]
         for cb in ('pinManageSelect_30','pinManageSelect_30_p1'):
             trace.write_text('');run(cb);p=events()[0]['payload']
