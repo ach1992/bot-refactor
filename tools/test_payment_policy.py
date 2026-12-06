@@ -4,6 +4,7 @@ from pathlib import Path
 import argparse
 import json
 import subprocess
+import shutil
 import database_fixture as owned
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,6 +26,50 @@ if __name__ == "__main__":
             raise RuntimeError(f"Policy fixture failure {p.returncode}: {p.stdout[-2000:]} {p.stderr[-2000:]}")
         result = json.loads(p.stdout)
         assert result["status"] == "PASS" and result["source_real_parity_cases"] > 0, result
+        # Extend only source registrations in a disposable source copy.
+        # The generic editor/evaluator/admission files remain byte-identical.
+        extension=work/'extension-source'
+        shutil.copytree(ROOT/'src',extension/'src')
+        shutil.copytree(ROOT/'messages',extension/'messages')
+        registry=extension/'src/Finance/ReceiptMethods.php'
+        source=registry.read_text()
+        marker="    return [\n        'bank_transfer'=>"
+        assert source.count(marker)==1
+        adapter="""    return [
+        'fixture_method'=>['label'=>static fn()=>'Fixture method','checkout'=>[
+            'admin_order'=>99,'menu_order'=>99,'flags'=>['default'=>'fixtureMethodState'],
+            'choices'=>['F'=>achbotCheckoutChoiceMeta(null,static fn()=>'Fixture',null)]],
+            'invoice'=>'achbotCreditValidateTomanInvoice','proofs'=>['fixture_method'=>static fn()=>false],
+            'additional_evidence'=>false,'hosted'=>['credential_setting'=>'fixtureCredential',
+                'checkout_input'=>'achbotHostedTomanCheckoutInput','quote'=>'achbotHostedTomanQuote',
+                'issue'=>static fn()=>throw new LogicException('fixture_external_issue'),
+                'verify'=>static fn()=>throw new LogicException('fixture_external_verify'),
+                'url'=>static fn()=>false,'reference'=>'achbotHostedExactReference','child_transactions'=>false]],
+        'bank_transfer'=>"""
+        registry.write_text(source.replace(marker,adapter))
+        facts=extension/'src/Finance/PaymentPolicyFacts.php'
+        source=facts.read_text()
+        marker="    return [\n        'everyone'=>"
+        assert source.count(marker)==1
+        definitions="""    return [
+        'fixture_condition'=>$fact(static function(array $args): array {
+            achbotMethodPolicyFields($args,['minimum']);return ['minimum'=>achbotAudienceInt($args['minimum'])];
+        },static fn($a,$c)=>achbotMethodPolicyBoolean($c['amount']>=$a['minimum']))+
+            ['editor'=>static fn()=>['label'=>'Fixture condition','fields'=>['minimum'=>['label'=>'Minimum','int'=>0]]]],
+        'fixture_proof'=>['type'=>'requirement','validate'=>static function(array $args): array {
+            achbotMethodPolicyFields($args,['mode']);
+            if ($args['mode']!=='contact') throw new InvalidArgumentException('fixture_proof');
+            return $args;
+        },'evaluate'=>static fn($a,$c)=>achbotPhoneIdentitySatisfies($c['user'],'mobile')?'ALLOW':'NEEDS_ACTION',
+          'editor'=>static fn()=>['label'=>'Fixture proof','fields'=>['mode'=>['label'=>'Mode','choices'=>['contact'=>'Contact']]]]],
+        'everyone'=>"""
+        facts.write_text(source.replace(marker,definitions))
+        probe=subprocess.run(['php', '-d','allow_url_fopen=0','-d',
+            'disable_functions=curl_exec,fsockopen,pfsockopen,stream_socket_client,mail,exec,shell_exec,system,passthru,popen,proc_open',
+            str(ROOT/'tools/test_payment_policy_extension.php'),str(extension),str(work/'mysql.sock'),db],
+            cwd=work,env=env,capture_output=True,text=True,timeout=30)
+        assert probe.returncode==0 and not probe.stderr,(probe.returncode,probe.stdout,probe.stderr)
+        extension_checks=json.loads(probe.stdout)['cases']
         # The operator-facing CLI is exercised against the actual private
         # socket DB. It must emit only counts/hashes and require exact preview
         # identity; the fixture cannot reach any installation.
@@ -83,7 +128,8 @@ if __name__ == "__main__":
         migrate('apply',empty['before_sha256'],empty['after_sha256'])
         assert json.loads(sql("SELECT value FROM setting WHERE type='BOT_STATES'"))['gatewayPaymentPolicies']['version']==1
         migration_checks=['explicit_operator_cli_preview_apply_stale_noop_fresh_private_output_and_exact_recovery']
-        proof = {**result, "complete": True, "cases": result["checks"]+len(migration_checks),
+        proof = {**result, "complete": True, "cases": result["checks"]+len(migration_checks)+len(extension_checks),
+                 "extension_checks":extension_checks,
                  "migration_checks":migration_checks,
                  "owned_database": True, "production_mutations": 0, "external_requests": 0}
         if args.report:

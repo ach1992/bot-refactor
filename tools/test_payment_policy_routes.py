@@ -175,6 +175,20 @@ def check_routes(w, env, db=DB):
         r=action(r,'discard')
         assert r['user']['step']=='none'
     cases.append('canonical_admin_all_method_controls')
+    # The proof shortcut exposes the registered mobile choices explicitly;
+    # a new path remains paused until the operator enables and saves it.
+    old=document()
+    r=admin(callback='gr|p|open_bank_transfer')
+    r=action(r,'phone_path')
+    assert any(c.endswith('_choice_mobile') for c in callbacks(r))
+    assert any(c.endswith('_choice_iran_mobile') for c in callbacks(r))
+    r=action(r,'choice_mobile')
+    assert editor()['draft']['access'][-1]['expression']==leaf('phone',mode='mobile')
+    assert editor()['draft']['access'][-1]['enabled'] is False
+    r=action(r,'toggle');r=action(r,'back');r=action(r,'back');r=action(r,'preview')
+    r=action(r,'discard')
+    assert document()==old and effects()==admitted
+    cases.append('canonical_admin_verification_shortcut_explicit_mode_and_activation')
     # Role revocation, forged callback source, wrong target, valid retry.
     sql("UPDATE setting SET value='operator' WHERE type='ADMIN_ROLE_9002'")
     r=admin(9002,callback='gr|p|open_wallet')

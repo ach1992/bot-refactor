@@ -116,7 +116,7 @@ function achbotMethodPolicyEditorFormAdvance(array &$e,array $editors,int $now):
         $shortcut=$e['shortcut'];
         $node=achbotMethodPolicyNode($node,achbotMethodPolicyDefinitions($now),$shortcut!=='cap');
         achbotMethodPolicyEditorAppend($e,$shortcut==='cap'?'first_admission_constraints':'access',$node);
-        if ($shortcut!=='cap') $e['draft']['access'][$e['entry']]['enabled']=true;
+        if ($shortcut==='alternative') $e['draft']['access'][$e['entry']]['enabled']=true;
         unset($e['shortcut'],$e['form']);
     } else achbotMethodPolicyEditorStore($e,$node,$now);
 }
@@ -174,7 +174,8 @@ function achbotMethodPolicyEditorAction(mysqli $db,array &$e,string $action,int 
             $e['form']=['kind'=>'amount','index'=>1,'args'=>['operator'=>'at_most']];$e['screen']='form';return;
         }
         if ($action==='phone_path') {
-            achbotMethodPolicyEditorAppend($e,'access',achbotMethodPolicyLeaf('phone',['mode'=>'iran_mobile']));return;
+            $e['shortcut']='phone';$e['section']='access';
+            $e['form']=['kind'=>'phone','index'=>0,'args'=>[]];$e['screen']='form';return;
         }
         if ($action==='preview') {
             $e['draft']=achbotMethodPolicyMethod($e['draft'],achbotMethodPolicyDefinitions($now));
@@ -311,7 +312,18 @@ function achbotMethodPolicyEditorTest(mysqli $db,array $state,array $e,int $now)
     foreach ([$saved,$policy] as $i=>$p) {
         $d=$context===null?achbotMethodPolicyDecision('DEFERRED','identity_unavailable'):
             (!$available?achbotMethodPolicyDecision('DENY','method_disabled'):achbotMethodPolicyEvaluate($p,$definitions,$context));
-        $lines[]=($i===0?achbotMessage('method_policy.test_current'):achbotMessage('method_policy.test_draft')).' — '.$labels[$d['status']];
+        $reason=match($d['reason']) {
+            'identity_unavailable'=>achbotMessage('method_policy.reason_identity'),
+            'method_disabled'=>achbotMessage('method_policy.reason_disabled'),
+            'no_access_path','nobody'=>achbotMessage('method_policy.reason_no_path'),
+            'mandatory_fact_unavailable','alternative_fact_unavailable'=>achbotMessage('method_policy.test_deferred'),
+            default=>$d['status']==='DENY' && isset($definitions[$d['reason']])?
+                achbotMethodPolicyEditors($definitions)[$d['reason']]['label']:$labels[$d['status']]
+        };
+        $lines[]=($i===0?achbotMessage('method_policy.test_current'):achbotMessage('method_policy.test_draft')).' — '.$labels[$d['status']].
+            ($reason!==$labels[$d['status']]?" — ".$reason:'');
+        foreach ($d['actions'] as $action)
+            $lines[]=achbotMethodPolicyEditorLabel(achbotMethodPolicyLeaf($action['kind'],$action['args']),achbotMethodPolicyEditors($definitions));
     }
     return $lines;
 }
@@ -329,8 +341,14 @@ function achbotMethodPolicyEditorView(mysqli $db,array $state,array $e,int $now,
         $title.="\n\n".strip_tags(achbotGatewayAdminMethodFlags($e['method'],$state));
         foreach ($sections as $key=>$name) {
             $n=count($draft[$key]);
+            $active=$key==='first_admission_constraints'?$n:
+                count(array_filter($draft[$key],static fn($path)=>$path['enabled']));
+            $title.="\n".$name.': '.$active.'/'.$n;
             $add($name.' ('.$n.')','section_'.$key);
         }
+        // Full, paginated plain-language expressions remain in the
+        // preview; the method overview shows all section totals.
+        $title.="\n\n".achbotMessage('method_policy.overview_hint');
         $add(achbotMessage('method_policy.everyone'),'everyone');$add(achbotMessage('method_policy.nobody'),'nobody');
         $add(achbotMessage('method_policy.amount_cap'),'cap');$add(achbotMessage('method_policy.amount_alternative'),'alternative');
         $add(achbotMessage('method_policy.phone_path'),'phone_path');

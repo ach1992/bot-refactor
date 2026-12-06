@@ -62,6 +62,7 @@ function achbotMethodPolicyAdminList(array $state,int $now): array {
     foreach (achbotPayUxAudienceMethods() as $method=>$label) {
         $paths=$doc['methods'][$method]['access'];
         $count=count(array_filter($paths,static fn($path)=>$path['enabled']));
+        $title.="\n\n".$label.' — '.achbotGatewayAdminMethodFlags($method,$state);
         $rows[]=[achbotPromotionButton($label.' | '.$count,'gr|p|open_'.$method)];
     }
     $rows[]=[achbotPromotionButton(achbotMessage('legacy_buttons.back_button'),'userAccess')];
