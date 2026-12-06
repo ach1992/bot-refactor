@@ -233,7 +233,31 @@ case 'method_policy_admin':
     require_once $root.'/src/Finance/PaymentPolicyAdmin.php';
     foreach (['achbotMutateBotStates','achbotGatewayToggleFields','achbotAdminGatewayChange'] as $name)
         eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php',$name)));
-    if (!empty($spec['fixture_direct_policy_save'])) {
+    if (!empty($spec['fixture_locked_policy_save'])) {
+        // Exercise the actual current writer, including raw document
+        // validation under its setting/actor locks, not a cached state.
+        $events[]=['locked_save',achbotAdminGatewayChange($update,$from_id,$from_id,$message_id,$admin,'policy',$data)];
+    } elseif (isset($spec['fixture_settings_update'])) {
+        $field=$spec['fixture_settings_update'];
+        if (!in_array($field,['fixture_unrelated_edit','cartToCartState'],true))
+            throw new LogicException('fixture_setting_field');
+        $events[]=['settings_write',achbotMutateBotStates(static function(array $state) use($field): array {
+            $state[$field]=$field==='cartToCartState'?'off':'updated';
+            return $state;
+        })];
+    } elseif (!empty($spec['fixture_policy_read'])) {
+        $connection->begin_transaction();
+        try {
+            $current=achbotPayUxCurrentStatesLocked($connection);
+            $options=achbotCheckoutPaymentOptionsLocked($connection,2001,'BUY_SUB',100);
+            $events[]=['policy_read',achbotCheckoutPolicyDecisionLocked($connection,2001,'BUY_SUB',100,$current,'bank_transfer',time())['status'],
+                isset($options['bank_transfer']),isset($options['wallet']),$current['fixture_unrelated_edit']??null];
+            try {
+                achbotMethodPolicyCurrent(achbotMethodPolicyAdminCurrent($connection),time());
+                $events[]=['admin_read',true];
+            } catch (InvalidArgumentException $error) {$events[]=['admin_read',false,$error->getMessage()];}
+        } finally {$connection->rollback();}
+    } elseif (!empty($spec['fixture_direct_policy_save'])) {
         // Exercise the definitive locked Save owner independently of
         // positive source-readback recovery at the outer route.
         $connection->begin_transaction();

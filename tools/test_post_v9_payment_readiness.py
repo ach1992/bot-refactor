@@ -162,6 +162,35 @@ def main():
         seed(canonical,{})
         assert has(invoke(3),"gateway_policies","BLOCK")
         cases.append("canonical_policy_readiness_and_mixed_ownership_denial")
+        # Readiness sees the raw duplicate members, not just PHP's
+        # last-wins projection; unrelated or per-flag ambiguity must not
+        # hide otherwise healthy methods.
+        methods["wallet"]=policy(leaf("everyone"))
+        seed(canonical,{})
+        allowed_raw=sql("SELECT value FROM setting WHERE type='BOT_STATES'")
+        wallet_member='"wallet":'+json.dumps(methods["wallet"],separators=(",",":"))
+        assert allowed_raw.count(wallet_member)==1
+        duplicate=allowed_raw.replace(wallet_member,
+            '"wallet":'+json.dumps(policy(leaf("nobody")),separators=(",",":"))+',"\\u0077allet":'+json.dumps(methods["wallet"],separators=(",",":")),1)
+        def raw_state(value):
+            sql("UPDATE setting SET value=CONVERT(UNHEX('"+value.encode().hex()+"') USING utf8mb4) WHERE type='BOT_STATES'")
+        raw_state(duplicate)
+        r=invoke(3)
+        assert has(r,"gateway_policy_json","BLOCK") and has(r,"gateway_policies","BLOCK")
+        assert sql("SELECT value FROM setting WHERE type='BOT_STATES'")==duplicate
+        unrelated=allowed_raw[:-1]+',"fixture_unrelated":{"name":1,"name":2}}'
+        raw_state(unrelated)
+        assert invoke(0)["methods"]["wallet"]["offerability"]=="potentially_offerable"
+        methods["bank_transfer"]=policy(leaf("everyone"))
+        canonical["cartToCartState"]="on"
+        seed(canonical,keys)
+        flagged=sql("SELECT value FROM setting WHERE type='BOT_STATES'")[:-1]+',"walletState":"off","\\u0077alletState":"on"}'
+        raw_state(flagged)
+        r=invoke(0)
+        assert has(r,"gateway_policy_json","WARN") and r["methods"]["wallet"]["offerability"]=="disabled"
+        assert r["methods"]["bank_transfer"]["offerability"]=="potentially_offerable"
+        assert sql("SELECT value FROM setting WHERE type='BOT_STATES'")==flagged
+        cases.append("raw_policy_ambiguity_readiness_and_unrelated_method_isolation")
         seed({"manualUsdtState":"on"},{"manualUsdtWalletBEP20":"0x"+"a"*40,"manualUsdtRateToman":"1000"})
         r=invoke(0)
         assert r["methods"]["manual_trx"]["offerability"]=="not_offered"

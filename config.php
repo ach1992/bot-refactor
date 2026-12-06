@@ -386,7 +386,8 @@ function getAdminKeys(){
  * read the persisted document FOR UPDATE, and change only the intended field.
  * Financially significant audience changes cannot be lost to stale requests.
  */
-function achbotMutateBotStates(callable $mutate, ?callable $beforeStateLock = null): bool {
+function achbotMutateBotStates(callable $mutate, ?callable $beforeStateLock = null,
+                               bool $policyWrite=false): bool {
     global $connection, $botState;
     $lockName=null;
     $ownsLock=false;$started=false;
@@ -430,9 +431,18 @@ function achbotMutateBotStates(callable $mutate, ?callable $beforeStateLock = nu
         $raw=$rows===[]?'{}':(string)$rows[0]['value'];
         $fresh=json_decode($raw,true,512,JSON_THROW_ON_ERROR);
         if (!is_array($fresh)) throw new RuntimeException('settings_malformed');
+        $inspection=achbotSettingsInspectMembers($raw);
+        require_once __DIR__.'/src/Finance/CheckoutPolicy.php';
+        $ambiguities=achbotMethodPolicyAmbiguities($inspection);
+        if ($policyWrite) achbotMethodPolicyAssertUnambiguousDocument($ambiguities);
         $next=$mutate($fresh);
         if (!is_array($next)) throw new RuntimeException('settings_invalid_update');
-        $json=achbotSettingsEncodeDelta($raw,$fresh,$next);
+        // An unrelated edit may proceed, preserving the raw ambiguous
+        // members. Never infer which conflicting policy/flag to replace.
+        foreach ($ambiguities as $key=>$unused)
+            if (!array_key_exists($key,$next) || $next[$key]!==$fresh[$key])
+                throw new InvalidArgumentException('payment_policy_duplicate_json_key');
+        $json=achbotSettingsEncodeDelta($raw,$fresh,$next,$inspection);
         if (strlen($json)>achbotSettingsDocumentCapacity($connection))
             throw new DomainException('settings_document_capacity');
         if ($rows) {
@@ -452,11 +462,13 @@ function achbotMutateBotStates(callable $mutate, ?callable $beforeStateLock = nu
         if (($saved['value']??null)!==$json) throw new RuntimeException('settings_write_readback_failed');
         if (!$connection->commit()) throw new RuntimeException('settings_commit_uncertain');
         $started=false;
-        $botState=$next;
+        $botState=achbotMethodPolicyProjectState($next,$ambiguities);
         return true;
     } catch (Throwable $error) {
         if ($started) {try {$connection->rollback();} catch(Throwable $ignored) {}}
-        error_log('achbot_bot_states_update_deferred code='.(int)$error->getCode());
+        $reason=$error->getMessage()==='payment_policy_duplicate_json_key'
+            ?' reason=payment_policy_duplicate_json_key':'';
+        error_log('achbot_bot_states_update_deferred'.$reason.' code='.(int)$error->getCode());
         return false;
     } finally {
         if ($ownsLock) {
@@ -659,7 +671,7 @@ function achbotAdminGatewayChange($update,int $actor,int $chat,int $message,
                 throw new RuntimeException('gateway_source_commit_unconfirmed');
             return $state;
         };
-        return achbotMutateBotStates($apply,$authorize);
+        return achbotMutateBotStates($apply,$authorize,$kind==='policy');
     } catch (Throwable $error) {
         $reason=($error instanceof RuntimeException &&
             preg_match('/\A[a-z0-9_]{1,100}\z/D',$error->getMessage())===1)

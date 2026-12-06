@@ -54,8 +54,16 @@ function achbotMethodPolicyAdminCurrent(mysqli $db): ?array {
     $q=achbotProviderStatement($db,"SELECT value FROM setting WHERE type='BOT_STATES' ORDER BY id LIMIT 2");
     $rows=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
     if (count($rows)!==1) return null;
-    $value=json_decode((string)$rows[0]['value'],true,512,JSON_THROW_ON_ERROR);
-    return is_array($value)?$value:null;
+    $raw=(string)$rows[0]['value'];
+    $value=json_decode($raw,true,512,JSON_THROW_ON_ERROR);
+    if (!is_array($value)) return null;
+    if (str_starts_with(ltrim($raw),'{')) {
+        $ambiguities=achbotMethodPolicyAmbiguities(achbotSettingsInspectMembers($raw));
+        // Keep cancellation/Home available to an already-open editor.
+        // The projection remains invalid for listing, testing or Save.
+        $value=achbotMethodPolicyProjectState($value,$ambiguities);
+    }
+    return $value;
 }
 function achbotMethodPolicyAdminList(array $state,int $now): array {
     $doc=achbotMethodPolicyCurrent($state,$now);
