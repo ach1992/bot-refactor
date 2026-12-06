@@ -103,13 +103,13 @@
         "پیش‌نویس ذخیره شد"
       ],
       "buttons": [
-        "🎁 کمپین‌های فروش · ACCEPT-E2E-DRAFT"
+        "🎁 کمپین‌های فروش — ACCEPT-E2E-DRAFT"
       ]
     }
   },
   {
     "action": "click",
-    "value": "🎁 کمپین‌های فروش · ACCEPT-E2E-DRAFT",
+    "value": "🎁 کمپین‌های فروش — ACCEPT-E2E-DRAFT",
     "expect": {
       "contains": [
         "ACCEPT-E2E-DRAFT",
