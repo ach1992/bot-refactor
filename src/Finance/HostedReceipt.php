@@ -164,7 +164,6 @@ function achbotHostedReceiptDispatchReserved(mysqli $db,int $payId,int $userId,a
         if ($result['status']==='issued' && achbotPayUxCurrentDraft($r['pay']) &&
             achbotPayUxHasNewer($db,$r['pay'],true)) $result['status']='closed';
         if (!$db->commit()) throw new RuntimeException('hosted_bind_commit');
-        $result['newly_issued']=true;
         return $result;
     } catch (Throwable $e) {$db->rollback();throw $e;}
 }

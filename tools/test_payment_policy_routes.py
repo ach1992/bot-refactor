@@ -118,6 +118,50 @@ def check_routes(w, env, db=DB):
     r=admin(9002,callback='gr|p|open_bank_transfer')
     assert r['user']['step']!='paymentPolicyEdit' and document()==old and effects()==admitted,r
     cases.append('canonical_admin_support_cannot_edit_no_money_effect')
+    # Compose a real nested alternative using the shared audience picker.
+    r=admin(callback='gr|p|open_gift_card')
+    r=action(r,'section_access')
+    r=action(r,'entry_0')
+    r=action(r,'replace_leaf')
+    r=action(r,'type_amount')
+    r=action(r,'choice_at_most')
+    r=admin(text='100')
+    r=action(r,'any')
+    r=action(r,'subgroup')
+    r=action(r,'add_leaf')
+    r=action(r,'type_customer')
+    r=action(r,'aud_metric_add')
+    r=action(r,'aud_pick_agents')
+    r=action(r,'aud_return')
+    r=action(r,'add_leaf')
+    r=action(r,'type_phone')
+    r=action(r,'choice_iran_mobile')
+    r=action(r,'back')
+    expr=editor()['draft']['access'][0]['expression']
+    assert expr==dict(kind='any',conditions=[
+        leaf('amount',operator='at_most',amount=100),
+        dict(kind='all',conditions=[dict(kind='customer',args=dict(kind='agent',value=True)),
+            leaf('phone',mode='iran_mobile')])]),expr
+    r=action(r,'back')
+    r=action(r,'back')
+    r=action(r,'preview')
+    assert document()==old and editor()['ready'],r
+    r=action(r,'save')
+    assert r['user']['step']=='none' and document()['gatewayPaymentPolicies']['methods']['gift_card']['access'][0]['expression']==expr,r
+    assert effects()==admitted
+    cases.append('canonical_admin_nested_group_customer_phone_wizard')
+    # An overlapping edit must not overwrite the changed section.
+    r=admin(callback='gr|p|open_gift_card')
+    r=action(r,'everyone')
+    r=action(r,'preview')
+    latest=document()
+    latest['gatewayPaymentPolicies']['methods']['gift_card']['access']=[path('newer',leaf('nobody'))]
+    store(latest)
+    r=action(r,'save')
+    assert document()==latest and editor()['screen']=='preview',r
+    r=admin(callback='gr|p|'+editor()['token']+'_discard')
+    assert r['user']['step']=='none' and document()==latest and effects()==admitted,r
+    cases.append('canonical_admin_overlap_denied_and_explicit_discard')
     return cases
 
 if __name__=='__main__':
