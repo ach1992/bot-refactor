@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/../Presentation/Text.php';
+require_once __DIR__.'/../Presentation/ConditionTree.php';
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/PromotionEditor.php';
 
@@ -105,18 +106,10 @@ function achbotPromoGuideRoot(array $d,string $field): array {
     return $field==='definition'?$d['definition']:($d['config']['audience']??['kind'=>'everyone']);
 }
 function achbotPromoGuideNode(array $node,array $path): array {
-    foreach ($path as $i) {
-        if (!is_int($i) || !isset($node['conditions'][$i]) || !in_array($node['kind'],['all','any'],true))
-            throw new DomainException('promotion_editor_stale');
-        $node=$node['conditions'][$i];
-    }
-    return $node;
+    return achbotConditionTreeNode($node,$path);
 }
 function achbotPromoGuideReplace(array &$node,array $path,array $new): void {
-    if (!$path) {$node=$new;return;}
-    $i=array_shift($path);
-    if (!isset($node['conditions'][$i])) throw new DomainException('promotion_editor_stale');
-    achbotPromoGuideReplace($node['conditions'][$i],$path,$new);
+    achbotConditionTreeReplace($node,$path,$new);
 }
 function achbotPromoGuideStoreRoot(array &$d,string $field,array $root): void {
     if ($field==='definition') $d['definition']=$root;

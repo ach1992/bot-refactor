@@ -442,7 +442,10 @@ function achbotMutateBotStates(callable $mutate, ?callable $beforeStateLock = nu
             $stmt->bind_param('s',$json);
         }
         if (!$stmt->execute()) throw new RuntimeException('settings_write_failed');
+        $savedId=$rows?(int)$rows[0]['id']:(int)$stmt->insert_id;
         $stmt->close();
+        $saved=achbotProviderRow($connection,'SELECT value FROM setting WHERE id=? FOR UPDATE','i',[$savedId]);
+        if (($saved['value']??null)!==$json) throw new RuntimeException('settings_write_readback_failed');
         if (!$connection->commit()) throw new RuntimeException('settings_commit_uncertain');
         $started=false;
         $botState=$next;
@@ -512,6 +515,8 @@ function setSettings($field, $value, ?array $editor=null): bool {
         if ($value===null) return false;
     }
     return achbotMutateBotStates(static function(array $state) use($field,$value): array {
+        if ($field==='gatewayAudience' && array_key_exists('gatewayPaymentPolicies',$state))
+            throw new DomainException('payment_policy_legacy_writer_retired');
         $state[$field]=$value;
         return $state;
     },$editor===null?null:static function(mysqli $db) use($editor): void {
@@ -545,7 +550,7 @@ function achbotAdminGatewayChange($update,int $actor,int $chat,int $message,
     global $connection;
     try {
         if ($actor<=0 || $primary<=0 || $chat!==$actor || $message<=0 ||
-            !in_array($kind,['toggle','audience','rule','number','phone'],true))
+            !in_array($kind,['toggle','audience','rule','number','phone','policy'],true))
             throw new RuntimeException('gateway_actor_or_operation_invalid');
         if ($kind==='toggle' && !in_array($key,achbotGatewayToggleFields(),true))
             throw new RuntimeException('gateway_toggle_unknown');
@@ -558,7 +563,7 @@ function achbotAdminGatewayChange($update,int $actor,int $chat,int $message,
             $value===null)) throw new RuntimeException('gateway_rule_message_invalid');
         $bound=$kind==='toggle' ? 'changeGateWays'.$key
               : ($kind==='audience' ? 'cycleGatewayAudience_'.$key
-              : (in_array($kind,['rule','phone'],true) ? $key : (string)$value));
+              : (in_array($kind,['rule','phone','policy'],true) ? $key : (string)$value));
         if (($kind!=='number' && strlen($bound)>64) ||
             !function_exists('achbotWebhookIngressAuthenticated') ||
             !achbotWebhookIngressAuthenticated())
@@ -627,6 +632,8 @@ function achbotAdminGatewayChange($update,int $actor,int $chat,int $message,
                     $sourceId<=$old['last_update_id'])
                     throw new RuntimeException('gateway_source_stale_or_invalid');
             }
+            if (array_key_exists('gatewayPaymentPolicies',$state) && in_array($kind,['audience','rule','number','phone'],true))
+                throw new DomainException('payment_policy_legacy_writer_retired');
             if ($kind==='toggle') {
                 $current=$state[$key]??'off';
                 if (!in_array($current,['on','off'],true))
@@ -652,6 +659,12 @@ function achbotAdminGatewayChange($update,int $actor,int $chat,int $message,
                 $map[$key]=$position===false?'off'
                     :$modes[($position+1)%count($modes)];
                 $state['gatewayAudience']=$map;
+            }
+            if ($kind==='policy') {
+                require_once __DIR__.'/src/Finance/PaymentPolicyAdmin.php';
+                if (!\AchBot\Telegram\Conversation\verifiedCallback($update,$actor,$message))
+                    throw new RuntimeException('payment_policy_callback_invalid');
+                $state=achbotMethodPolicyAdminSaveLocked($connection,$state,$key,$currentEditor,$update);
             }
             if ($kind==='phone') {
                 require_once __DIR__.'/src/Finance/PhoneAssuranceAdmin.php';

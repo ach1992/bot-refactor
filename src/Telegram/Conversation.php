@@ -148,7 +148,7 @@ function editorOpeningGeneration(array $cached): ?array {
     $receipt=receiptEditor($step);
     if ($receipt && $receipt['update']>0 && $receipt['opened_at']>0)
         return ['update'=>$receipt['update'],'opened_at'=>$receipt['opened_at']];
-    if (preg_match('/\A(?:phoneCheckout|phoneProfile|phoneRuleEdit|promoEdit|discountCheckout_[1-9][0-9]*|editDiscount[A-Za-z]+[1-9][0-9]*|discount(?:Audience|Target|Archive)[1-9][0-9]*|grantDiscountUser[1-9][0-9]*|addDiscount[A-Za-z]+(?:\{.*\})?)\z/D',$step)) {
+    if (preg_match('/\A(?:phoneCheckout|phoneProfile|phoneRuleEdit|paymentPolicyEdit|promoEdit|discountCheckout_[1-9][0-9]*|editDiscount[A-Za-z]+[1-9][0-9]*|discount(?:Audience|Target|Archive)[1-9][0-9]*|grantDiscountUser[1-9][0-9]*|addDiscount[A-Za-z]+(?:\{.*\})?)\z/D',$step)) {
         $token=json_decode((string)($cached['temp']??''),true);
         if (is_int($token['update']??null) && $token['update']>0 &&
             is_int($token['opened_at']??null) && $token['opened_at']>0)
@@ -178,7 +178,7 @@ function broadcastProjectionApplies(array $row,int $actor,$update): bool {
     $cb=isset($update->callback_query);
     $frame=source($update,$actor,$cb);
     if (!$frame) return false;
-    if (in_array($row['step']??null,['phoneCheckout','phoneProfile','phoneRuleEdit'],true) || isBroadcastInlineEditor((string)($row['step']??''))) return true;
+    if (in_array($row['step']??null,['phoneCheckout','phoneProfile','phoneRuleEdit','paymentPolicyEdit'],true) || isBroadcastInlineEditor((string)($row['step']??''))) return true;
     if (!$cb) return false;
     if (broadcastProjectionEntry($update->callback_query->data)) return true;
     if (!verifiedCallback($update,$actor,$frame->message_id)) return false;
@@ -350,7 +350,7 @@ function transitionEditor(\mysqli $db,int $actor,array $cached,string $next='non
 }
 
 function phoneAdminPrompt(array $row): ?int {
-    if (($row['step']??'')!=='phoneRuleEdit') return null;
+    if (!in_array($row['step']??'',['phoneRuleEdit','paymentPolicyEdit'],true)) return null;
     $editor=json_decode((string)($row['temp']??''),true);
     $prompt=$editor['prompt']??null;
     return is_int($prompt) && $prompt>0?$prompt:null;
@@ -373,7 +373,7 @@ function phoneAdminOwnsIdKeyboard(array $row): bool {
 function abandonedEditorPresentation(array $row,int $actor): string {
     $step=(string)($row['step']??'');
     if (in_array($step,['','none'],true) || str_starts_with($step,'achbotWalletTopup:committed:')) return 'idle';
-    if ($step==='phoneRuleEdit') {
+    if ($step==='phoneRuleEdit' || $step==='paymentPolicyEdit') {
         $prompt=phoneAdminPrompt($row);
         if ($prompt!==null) retireTransientControls($actor,$prompt);
         return phoneAdminOwnsIdKeyboard($row)?'reply':'inline';

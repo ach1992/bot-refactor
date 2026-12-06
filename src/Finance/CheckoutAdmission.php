@@ -9,6 +9,7 @@ require_once __DIR__.'/../Services/Ownership.php';
 require_once __DIR__.'/../Purchase/AgentPricing.php';
 require_once __DIR__.'/PromotionRules.php';
 require_once __DIR__.'/PhoneAssurance.php';
+require_once __DIR__.'/CheckoutPolicy.php';
 
 /** The final schema owns newly selected payment methods. An error is never
  * interpreted as permission to fall back to a legacy balance writer. */
@@ -523,10 +524,12 @@ function achbotCheckoutPaymentOptionsLocked(mysqli $db,int $actor,string $type,i
     if ($projectPhone) $phoneNeeded=[];
     if ($price<=0) return [];
     $states=achbotPayUxCurrentStatesLocked($db)??[];
+    $snapshot=achbotCheckoutPolicySnapshotLocked($db,$actor,$type,$price,$states,time());
     $keys=null;$methods=[];
     foreach (achbotCheckoutMethodRegistry() as $method=>$definition) {
-        if ($type==='INCREASE_WALLET' && !$definition['topup']) continue;
-        if (!achbotCheckoutMethodAllowedLocked($db,$method,$actor,$states,$type,$price)) continue;
+        $decision=achbotCheckoutPolicyDecision($snapshot,$method);
+        if (!in_array($decision['status'],['ALLOW','NEEDS_ACTION'],true)) continue;
+        if ($decision['status']==='NEEDS_ACTION' && achbotCheckoutPolicyPhoneAction($decision)===null) continue;
         $networks=[];
         if ($definition['kind']!=='wallet') {
             $keys??=achbotPayUxCurrentDocumentLocked($db,'PAYMENT_KEYS')??[];
@@ -543,8 +546,7 @@ function achbotCheckoutPaymentOptionsLocked(mysqli $db,int $actor,string $type,i
             } else continue;
         }
         $methods[$method]=$networks;
-        if ($projectPhone && achbotPhoneAssuranceDecisionLocked($db,$actor,$states,$method,time())['status']==='needed')
-            $phoneNeeded[$method]=true;
+        if ($projectPhone && $decision['status']==='NEEDS_ACTION') $phoneNeeded[$method]=true;
     }
     return $methods;
 }
@@ -642,37 +644,38 @@ function achbotCheckoutDraftView(mysqli $db,int $id,int $actor,array $states): ?
     }
 }
 
-/** First method selection owns the command. Original receipt reopens do
- * not mint a different product or require current service availability. */
-function achbotCheckoutAdmitDraftLocked(mysqli $db,array $pay,?array $attempt,
-    string $method,array $states): ?int {
+ /** The issued attempt is its own durable admission; current policy is
+ * deliberately not consulted during continuation. */
+function achbotCheckoutContinueAttemptLocked(mysqli $db,array $pay,array $attempt,string $method): ?int {
+    if (!achbotPayUxCurrentDraft($pay) || $method==='wallet' ||
+        ($attempt['provider']??null)!==$method ||
+        !is_string($attempt['wallet_invoice_sha256']??null) ||
+        (int)($attempt['service_operation_id']??0)!==(int)($pay['checkout_operation_id']??0))
+        throw new DomainException('checkout_original_attempt_conflict');
+    if ($pay['checkout_operation_id']!==null) {
+        [$original,$quote]=achbotCheckoutOriginalCommandLocked($db,$pay);
+        if ($original['stage']==='awaiting_funds') achbotDiscountVerifyStateLocked($db,$original,$quote,'held');
+    }
+    elseif ($pay['type']!=='INCREASE_WALLET') throw new DomainException('checkout_original_command_missing');
+    return $pay['checkout_operation_id']===null?null:(int)$pay['checkout_operation_id'];
+}
+/** First admission. No existing attempt, stale caller policy or supplied
+ * operation identifier can authorize a new invoice. */
+function achbotCheckoutAdmitDraftLocked(mysqli $db,array $pay,string $method): ?int {
     $uid=(int)$pay['user_id'];$id=(int)$pay['id'];
     if (!achbotPayUxCurrentDraft($pay))
         throw new DomainException('checkout_draft_unavailable');
-    if ($attempt!==null) {
-        if ($method==='wallet' || ($attempt['provider']??null)!==$method ||
-            !is_string($attempt['wallet_invoice_sha256']??null) ||
-            (int)($attempt['service_operation_id']??0)!==(int)($pay['checkout_operation_id']??0))
-            throw new DomainException('checkout_original_attempt_conflict');
-        if ($pay['checkout_operation_id']!==null) {
-            [$original,$quote]=achbotCheckoutOriginalCommandLocked($db,$pay);
-            if ($original['stage']==='awaiting_funds') achbotDiscountVerifyStateLocked($db,$original,$quote,'held');
-        }
-        elseif ($pay['type']!=='INCREASE_WALLET') throw new DomainException('checkout_original_command_missing');
-        return $pay['checkout_operation_id']===null?null:(int)$pay['checkout_operation_id'];
-    }
+    $states=achbotPayUxCurrentStatesLocked($db)??[];
+    if (achbotProviderRow($db,'SELECT id FROM payment_attempts WHERE pay_row_id=? FOR UPDATE','i',[$id]))
+        throw new DomainException('checkout_original_attempt_conflict');
     $context=json_decode((string)$pay['checkout_draft_context'],true,32,JSON_THROW_ON_ERROR);
     $freeCommercial=achbotCheckoutZeroAuthorizedLocked($db,$pay,$context);
     if (!achbotPayUxUnclaimedDraftUsable($db,$pay,true) ||
         ((int)$pay['price']<0 || ($method!=='wallet' && (int)$pay['price']===0)) || !preg_match('/\A[A-Za-z0-9_-]{1,50}\z/D',$pay['hash_id']))
         throw new DomainException('checkout_draft_unavailable');
     if (!$freeCommercial) {
-        $currentStates=achbotPayUxCurrentStatesLocked($db)??[];
-        if (!achbotCheckoutMethodAllowedLocked($db,$method,$uid,$currentStates,$pay['type'],(int)$pay['price']))
-            throw new DomainException('checkout_method_unavailable');
-        if ((int)$pay['price']>0 &&
-            achbotPhoneAssuranceDecisionLocked($db,$uid,$currentStates,$method,time())['status']==='needed')
-            throw new DomainException('checkout_phone_required');
+        achbotCheckoutPolicyRequireAllowed(achbotCheckoutPolicyDecisionLocked(
+            $db,$uid,$pay['type'],(int)$pay['price'],$states,$method,time()));
     }
     if (achbotProviderRow($db,'SELECT id FROM service_effects WHERE pay_row_id=? LIMIT 1 FOR UPDATE','i',[$id]))
         throw new DomainException('checkout_historical_effect_pending');
@@ -786,7 +789,7 @@ function achbotCheckoutWallet(mysqli $db,string $hash,int $actor,array $states):
             $db->rollback();
             return ['status'=>'already_funded','operation'=>(int)$op['id'],'stage'=>$op['stage']];
         }
-        $operation=achbotCheckoutAdmitDraftLocked($db,$pay,null,'wallet',$states);
+        $operation=achbotCheckoutAdmitDraftLocked($db,$pay,'wallet');
         if ($operation===null) throw new DomainException('checkout_topup_method_invalid');
         $fund=achbotServiceFundLocked($db,$actor,$operation);
         if ($fund!=='funded') {

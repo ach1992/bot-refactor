@@ -401,7 +401,7 @@ try {
         $uid=(int)$x['actor'];$pid=(int)$x['pay'];
         $method=$x['method']??'zarinpal';
         $r=$x['op']==='checkout_hosted_issue'?
-            achbotHostedReceiptIssue($db,$pid,$uid,$method,null,[],[],'https://bot.fixture.invalid/','Fixture',[],$method==='nowpayments'?'fixture-ipn':null):
+            achbotHostedReceiptIssue($db,$pid,$uid,$method,'https://bot.fixture.invalid/','Fixture',$method==='nowpayments'?'fixture-ipn':null,(string)achbotProviderRow($db,'SELECT hash_id FROM pays WHERE id=?','i',[$pid])['hash_id']):
             achbotHostedReceiptVerify($db,$pid,$uid,$method,$x['reference']??('fixture-addon-'.$pid));
     }
     elseif ($x['op']==='telegram_addon_quote') {
@@ -563,7 +563,8 @@ try {
     elseif ($x['op']==='manual_receipt') {
         require_once $argv[1].'/src/Finance/ManualReceipt.php';
         $pid=$x['pay'];$pay=achbotProviderRow($db,'SELECT * FROM pays WHERE id=?','i',[$pid]);
-        $issued=achbotManualReceiptIssue($db,$pid,1001,'bank_transfer',$x['id']);
+        require_once $argv[1].'/tools/admitted_receipt_fixture.php';
+        $issued=fixtureManualReceiptIssue($db,$pid,1001,'bank_transfer',$x['id']);
         if ($issued['status']!=='issued') throw new RuntimeException('fixture_manual_issue');
         require_once $argv[1].'/src/Finance/ReceiptNotices.php';
         $pay=achbotProviderRow($db,'SELECT * FROM pays WHERE id=?','i',[$pid]);
@@ -1055,6 +1056,8 @@ def main():
                 execution_root=work/'matrix-source'; execution_root.mkdir()
                 for directory in ('src','messages','phpqrcode','third_party'):
                     shutil.copytree(ROOT/directory,execution_root/directory)
+                (execution_root/'tools').mkdir()
+                shutil.copyfile(ROOT/'tools/admitted_receipt_fixture.php',execution_root/'tools/admitted_receipt_fixture.php')
                 for file,replacements in {
                     'src/Finance/HostedMethods.php':{
                         'https://nextpay.org/nx/gateway/token':base+'/matrix/next/issue',

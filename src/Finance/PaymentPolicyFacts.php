@@ -21,20 +21,20 @@ function achbotMethodPolicyDefinitions(int $now): array {
         return $value;
     };
     return [
-        'everyone'=>$fact($noArgs,static fn()=> 'ALLOW'),
-        'nobody'=>$fact($noArgs,static fn()=> 'DENY'),
+        'everyone'=>$fact($noArgs,static fn()=> 'ALLOW')+['editor'=>'achbotMethodPolicyEditorEveryone'],
+        'nobody'=>$fact($noArgs,static fn()=> 'DENY')+['editor'=>'achbotMethodPolicyEditorNobody'],
         'customer'=>$fact(static function(array $args) use ($now): array {
             if (in_array($args['kind']??null,['all','any'],true))
                 throw new InvalidArgumentException('payment_policy_nested_audience');
             achbotAudienceCompile($args,$now);
             return $args;
-        },static fn($args,$ctx)=>achbotMethodPolicyBoolean(($ctx['customer'])($args))),
+        },static fn($args,$ctx)=>achbotMethodPolicyBoolean(($ctx['customer'])($args)))+['editor'=>'achbotMethodPolicyEditorCustomer'],
         'amount'=>$fact(static function(array $args) use ($comparison): array {
             achbotMethodPolicyFields($args,['operator','amount']);
             return ['operator'=>$comparison($args['operator']),
                 'amount'=>achbotAudienceInt($args['amount'])];
         },static fn($args,$ctx)=>achbotMethodPolicyBoolean(
-            achbotMethodPolicyCompare($ctx['amount']??null,$args['operator'],$args['amount']))),
+            achbotMethodPolicyCompare($ctx['amount']??null,$args['operator'],$args['amount'])))+['editor'=>'achbotMethodPolicyEditorAmount'],
         // Existing gateway history counts use original successful facts,
         // inclusive older/recent windows, and exclude invalid window dates.
         // Do not silently substitute the different marketing date policy.
@@ -48,21 +48,27 @@ function achbotMethodPolicyDefinitions(int $now): array {
                 'direction'=>$args['direction']];
         },static fn($args,$ctx)=>achbotMethodPolicyBoolean(achbotMethodPolicyCompare(
             ($ctx['history'])($args['metric'],$args['days'],$args['direction']),
-            $args['operator'],$args['count']))),
+            $args['operator'],$args['count'])))+['editor'=>'achbotMethodPolicyEditorHistory'],
         'route'=>$fact(static function(array $args): array {
             achbotMethodPolicyFields($args,['value']);
             if (!in_array($args['value'],['buy','renew','volume','day','topup'],true))
                 throw new InvalidArgumentException('payment_policy_route');
             return $args;
         },static fn($args,$ctx)=>!isset($ctx['route'])?'DEFERRED':
-            achbotMethodPolicyBoolean($ctx['route']===$args['value'])),
+            achbotMethodPolicyBoolean($ctx['route']===$args['value']))+['editor'=>'achbotMethodPolicyEditorRoute'],
         'phone'=>['type'=>'requirement','validate'=>static function(array $args): array {
             achbotMethodPolicyFields($args,['mode']);
             if (!in_array($args['mode'],['mobile','iran_mobile'],true))
                 throw new InvalidArgumentException('payment_policy_phone_mode');
             return $args;
         },'evaluate'=>static fn($args,$ctx)=>achbotPhoneIdentitySatisfies($ctx['user'],$args['mode'])
-            ?'ALLOW':'NEEDS_ACTION']
+            ?'ALLOW':'NEEDS_ACTION',
+            // Source-declared proof implication, for ordering possible
+            // next actions only. Never feed a hypothetical fact into
+            // admission or persist it as identity evidence.
+            'covers'=>static fn($candidate,$required)=>$candidate['mode']===$required['mode'] ||
+                $candidate['mode']==='iran_mobile',
+            'rank'=>static fn($args)=>$args['mode']==='mobile'?0:1,'editor'=>'achbotMethodPolicyEditorPhone']
     ];
 }
 function achbotMethodPolicyBoolean(?bool $value): string {
@@ -116,4 +122,14 @@ function achbotMethodPolicyContext(mysqli $db,int $actor,int $amount,?string $ro
         return $historyMemo[$key];
     };
     return ['actor'=>$actor,'amount'=>$amount,'route'=>$route,'user'=>$row,'customer'=>$customer,'history'=>$history];
+}
+
+/** Lift groups into the single payment tree; retain the actual leaf meaning
+ * from the shared audience definition. */
+function achbotMethodPolicyFromAudience(array $node): array {
+    $kind=$node['kind'];
+    if ($kind==='all' || $kind==='any')
+        return achbotMethodPolicyGroup($kind,array_map('achbotMethodPolicyFromAudience',$node['conditions']));
+    return $kind==='everyone'?achbotMethodPolicyLeaf('everyone'):
+        achbotMethodPolicyLeaf('customer',$node);
 }

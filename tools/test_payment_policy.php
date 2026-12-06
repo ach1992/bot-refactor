@@ -51,6 +51,15 @@ $exemption=$group('any',[$allow,$mobile]);
 policySame('NEEDS_ACTION',policyStatus($make([$path('proof',$iran)],[],[$path('exempt_global',$exemption)]),$defs,$ctx),'global exemption not path proof');
 $next=achbotMethodPolicyEvaluate(achbotMethodPolicyMethod($make([
     $path('one',$group('all',[$mobile,$iran])),$path('two',$iran)]),$defs),$defs,$ctx);
+$both=$make([$path('both',$group('all',[$mobile,$iran]))]);
+$either=$make([$path('one',$mobile),$path('other',$iran)]);
+foreach ([[$both,'iran_mobile'],[$either,'mobile']] as [$p,$mode]) {
+    $validated=achbotMethodPolicyMethod($p,$defs);
+    $d=achbotMethodPolicyEvaluate($validated,$defs,$ctx);
+    $ranked=achbotMethodPolicyOrderActions($validated,$defs,$ctx,$d);
+    policySame('NEEDS_ACTION',$ranked['status'],'planning never authorizes');
+    policySame($mode,$ranked['actions'][0]['args']['mode'],'choose sufficient least demanding proof');
+}
 policySame(2,count($next['actions']),'deduplicate same proof');
 policySame(['mobile','iran_mobile'],array_column(array_column($next['actions'],'args'),'mode'),'possible next actions');
 policyInvalid(static fn()=>achbotMethodPolicyMethod($make([$path('bad',$leaf('missing'),false)]),$defs),'invalid paused path');
@@ -160,6 +169,34 @@ if ($argc>1) {
         policySame(1,($fact['history'])('buy',90,'recent'),'recent history');
         policySame(null,($fact['customer'])(['kind'=>'history','metric'=>'buy','operator'=>'at_least','count'=>1,'days'=>90]),'different marketing date semantics retained');
         policySame(null,achbotMethodPolicyContext($db,123456789,750000,'buy',$now,true),'missing actor');
-    } finally {$db->rollback();$db->close();}
+    } finally {$db->rollback();}
+    // Actual explicit atomic migration, not merely a converted array.
+    $raw=json_encode((object)($legacy+['object'=>(object)[]]),JSON_THROW_ON_ERROR);
+    $capacity=achbotMethodPolicySettingCapacity($db);
+    $plan=achbotMethodPolicyMigrationPlan($raw,$capacity,$now);
+    $s=achbotProviderStatement($db,"INSERT INTO setting(type,value) VALUES ('BOT_STATES',?)",'s',[$raw]);$s->close();
+    $s=achbotProviderStatement($db,"INSERT INTO setting(type,value) VALUES ('PAYMENT_KEYS','{}')");$s->close();
+    $before=achbotProviderRow($db,"SELECT value FROM setting WHERE type='BOT_STATES'")['value'];
+    try {
+        achbotMethodPolicyMigrateSettings($db,str_repeat('0',64),$plan['after_sha256'],$now);
+        throw new RuntimeException('stale preview accepted');
+    } catch (DomainException $e) {policySame('payment_policy_migration_preview_changed',$e->getMessage(),'stale preview');}
+    policySame($before,achbotProviderRow($db,"SELECT value FROM setting WHERE type='BOT_STATES'")['value'],'stale migration untouched');
+    try {achbotMethodPolicyMigrationPlan($raw,strlen($plan['value'])-1,$now);throw new RuntimeException('oversize accepted');}
+    catch (DomainException $e) {policySame('payment_policy_settings_capacity',$e->getMessage(),'actual storage boundary');}
+    $applied=achbotMethodPolicyMigrateSettings($db,$plan['before_sha256'],$plan['after_sha256'],$now);
+    $after=achbotProviderRow($db,"SELECT value FROM setting WHERE type='BOT_STATES'")['value'];
+    policySame($plan['value'],$after,'exact saved document');
+    policySame('{}',json_encode(json_decode($after)->object),'unrelated object shape');
+    policySame('{}',achbotProviderRow($db,"SELECT value FROM setting WHERE type='PAYMENT_KEYS'")['value'],'unrelated row');
+    policySame($plan['after_sha256'],$applied['after_sha256'],'applied hash');
+    $repeat=achbotMethodPolicyMigrationPlan($after,$capacity,$now);
+    policySame($after,$repeat['value'],'already converted no rewrite');
+    achbotMethodPolicyMigrateSettings($db,$repeat['before_sha256'],$repeat['after_sha256'],$now);
+    $s=achbotProviderStatement($db,"INSERT INTO setting(type,value) VALUES ('BOT_STATES','{}')");$s->close();
+    try {achbotMethodPolicyMigrateSettings($db,$repeat['before_sha256'],$repeat['after_sha256'],$now);throw new RuntimeException('ambiguous row accepted');}
+    catch (DomainException $e) {policySame('payment_policy_settings_ambiguous',$e->getMessage(),'ambiguous row');}
+    policySame($after,achbotProviderRow($db,"SELECT value FROM setting WHERE type='BOT_STATES' ORDER BY id LIMIT 1")['value'],'ambiguous migration untouched');
+    $db->close();
 }
 echo json_encode(['status'=>'PASS','checks'=>$checks,'source_real_parity_cases'=>$parity??0],JSON_THROW_ON_ERROR),"\n";

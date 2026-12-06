@@ -12,15 +12,6 @@ function achbotMethodPolicyLegacyKeys(): array {
     return ['gatewayAudience','gatewayRules','gatewayRuleExemptUsers',
         'gatewayMaxAmountToman','gatewayAmountMode','gatewayPhoneAssurance'];
 }
-/** Lift groups into the single payment tree; retain the actual leaf meaning
- * from the shared audience definition. */
-function achbotMethodPolicyFromAudience(array $node): array {
-    $kind=$node['kind'];
-    if ($kind==='all' || $kind==='any')
-        return achbotMethodPolicyGroup($kind,array_map('achbotMethodPolicyFromAudience',$node['conditions']));
-    return $kind==='everyone'?achbotMethodPolicyLeaf('everyone'):
-        achbotMethodPolicyLeaf('customer',$node);
-}
 function achbotMethodPolicyFromGatewayRule(array $rule): array {
     $inner=[];$known=[];
     if ($rule['registration_age_days']>0) $inner[]=achbotMethodPolicyFromAudience([
@@ -113,4 +104,89 @@ function achbotMethodPolicyMigratedStates(array $states,array $methodKeys,int $n
     foreach (achbotMethodPolicyLegacyKeys() as $key) unset($states[$key]);
     $states['gatewayPaymentPolicies']=$document;
     return $states;
+}
+
+/** Work with the actual TEXT capacity, not a product-imposed rule count.
+ * Preserve unrelated JSON objects/arrays and do not silently truncate
+ * the transformed settings in non-strict MySQLi/SQL modes. */
+function achbotMethodPolicySettingCapacity(mysqli $db,string $table='setting',string $column='value'): int {
+    $r=achbotProviderRow($db,'SELECT CHARACTER_OCTET_LENGTH AS capacity
+        FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
+        AND TABLE_NAME=? AND COLUMN_NAME=?','ss',[$table,$column]);
+    $capacity=achbotCustomerHistoryInteger($r['capacity']??null);
+    if ($capacity===null || $capacity<=0) throw new RuntimeException('payment_policy_storage_capacity_unknown');
+    return $capacity;
+}
+function achbotMethodPolicyMigrationPlan(string $raw,int $capacity,int $now): array {
+    $original=json_decode($raw,false,512,JSON_THROW_ON_ERROR);
+    $states=json_decode($raw,true,512,JSON_THROW_ON_ERROR);
+    if (!is_object($original) || !is_array($states))
+        throw new InvalidArgumentException('payment_policy_settings_object');
+    $methods=array_keys(achbotCheckoutMethodRegistry());
+    $converted=achbotMethodPolicyFromLegacy($states,$methods,$now);
+    if (isset($original->gatewayPaymentPolicies)) {
+        // An already-converted settings row is a no-op, not a rewrite.
+        return ['before_sha256'=>hash('sha256',$raw),'after_sha256'=>hash('sha256',$raw),
+            'bytes'=>strlen($raw),'value'=>$raw];
+    }
+    foreach (achbotMethodPolicyLegacyKeys() as $key) unset($original->{$key});
+    $original->gatewayPaymentPolicies=$converted;
+    $value=json_encode($original,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
+    if (strlen($value)>$capacity) throw new DomainException('payment_policy_settings_capacity');
+    return ['before_sha256'=>hash('sha256',$raw),'after_sha256'=>hash('sha256',$value),
+        'bytes'=>strlen($value),'value'=>$value];
+}
+
+/** Explicit operator-controlled conversion. Require an exact preview hash,
+ * writer fence and verified backup before invocation at cutover. The named
+ * lock coordinates existing application writers; it cannot fence an
+ * external SQL writer or authorize a deployment. No invocation in webhook,
+ * scheduler or checkout. No financial rows are touched. */
+function achbotMethodPolicyMigrateSettings(mysqli $db,string $expectedBefore,string $expectedAfter,int $now): array {
+    require_once __DIR__.'/PaymentEvidence.php';
+    require_once __DIR__.'/../Database/Lock.php';
+    achbotPaymentEvidenceRequireAutocommit($db);
+    if (!preg_match('/\A[a-f0-9]{64}\z/D',$expectedBefore) || !preg_match('/\A[a-f0-9]{64}\z/D',$expectedAfter))
+        throw new InvalidArgumentException('payment_policy_migration_hash');
+    $lock=achbotDatabaseLockName($db,'settings:BOT_STATES');
+    $r=achbotProviderRow($db,'SELECT GET_LOCK(?,10) AS acquired','s',[$lock]);
+    if ((int)($r['acquired']??0)!==1) throw new RuntimeException('payment_policy_migration_lock');
+    $begun=false;
+    try {
+        if (!$db->begin_transaction()) throw new RuntimeException('payment_policy_migration_begin');
+        $begun=true;
+        $s=achbotProviderStatement($db,"SELECT id FROM setting WHERE type='BOT_STATES' ORDER BY id LIMIT 2");
+        $rows=$s->get_result()->fetch_all(MYSQLI_ASSOC);$s->close();
+        if (count($rows)>1) throw new DomainException('payment_policy_settings_ambiguous');
+        $id=$rows?(int)$rows[0]['id']:null;
+        $row=$id===null?null:achbotProviderRow($db,'SELECT type,value FROM setting WHERE id=? FOR UPDATE','i',[$id]);
+        if ($id!==null && (!$row || $row['type']!=='BOT_STATES'))
+            throw new DomainException('payment_policy_settings_changed');
+        $raw=$row['value']??'{}';
+        $plan=achbotMethodPolicyMigrationPlan($raw,achbotMethodPolicySettingCapacity($db),$now);
+        if (!hash_equals($expectedBefore,$plan['before_sha256']) || !hash_equals($expectedAfter,$plan['after_sha256']))
+            throw new DomainException('payment_policy_migration_preview_changed');
+        if ($plan['value']!==$raw) {
+            if ($id===null) {
+                $s=achbotProviderStatement($db,"INSERT INTO setting(type,value) VALUES ('BOT_STATES',?)",'s',[$plan['value']]);
+                $id=(int)$s->insert_id;
+            } else {
+                $s=achbotProviderStatement($db,"UPDATE setting SET value=? WHERE id=? AND type='BOT_STATES' AND BINARY value=BINARY ?",
+                    'sis',[$plan['value'],$id,$raw]);
+            }
+            $changed=$s->affected_rows;$s->close();
+            if ($changed!==1 || $id<=0) throw new RuntimeException('payment_policy_migration_write');
+        }
+        $saved=achbotProviderRow($db,'SELECT value FROM setting WHERE id=? FOR UPDATE','i',[$id]);
+        if (($saved['value']??null)!==$plan['value']) throw new RuntimeException('payment_policy_migration_readback');
+        if (!$db->commit()) throw new RuntimeException('payment_policy_migration_commit_uncertain');
+        $begun=false;
+        unset($plan['value']);
+        return $plan;
+    } catch (Throwable $e) {
+        if ($begun) $db->rollback();
+        throw $e;
+    } finally {
+        achbotProviderRow($db,'SELECT RELEASE_LOCK(?) AS released','s',[$lock]);
+    }
 }

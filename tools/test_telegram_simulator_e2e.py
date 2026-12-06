@@ -303,6 +303,7 @@ def exercise_attention(base, sql, php_cmd, runtime, env, work, timeout):
     sql("UPDATE setting SET value='{\"bankAccount\":\"fixture-bank\",\"holderName\":\"Fixture Holder\"}' WHERE type='PAYMENT_KEYS'")
     script = r"""require 'config.php';
 require_once 'src/Finance/ManualReceipt.php';
+require_once $argv[2];
 require_once 'src/Finance/ReceiptNotices.php';
 $r=\AchBot\Telegram\Transport\sendFileOnce($botToken,__DIR__,'sendPhoto',
     ['chat_id'=>9910,'photo'=>new CURLFile($argv[1],'image/png','receipt.png')]);
@@ -313,7 +314,7 @@ foreach (['approve','reject'] as $decision) {
     $q=achbotProviderStatement($connection,"INSERT INTO pays(hash_id,user_id,type,price,request_date,state)
       VALUES (?,1001,'INCREASE_WALLET',1000,UNIX_TIMESTAMP()-1,'pending')",'s',[$hash]);
     $pid=(int)$q->insert_id;$q->close();
-    $issue=achbotManualReceiptIssue($connection,$pid,1001,'bank_transfer',null);
+    $issue=fixtureManualReceiptIssue($connection,$pid,1001,'bank_transfer',null);
     if ($issue['status']!=='issued') throw new RuntimeException('fixture_invoice');
     $pay=achbotProviderRow($connection,'SELECT * FROM pays WHERE id=?','i',[$pid]);
     if (!achbotManualAdmitReceipt($connection,$pay,'bank_transfer',1001,$file,
@@ -321,7 +322,7 @@ foreach (['approve','reject'] as $decision) {
         throw new RuntimeException('fixture_admission');
 }
 """
-    proc = subprocess.run(php_cmd + ["-r", script, str(photo)], env=env,
+    proc = subprocess.run(php_cmd + ["-r", script, str(photo), str(ROOT / "tools/admitted_receipt_fixture.php")], env=env,
                           cwd=runtime, capture_output=True, timeout=20)
     require(proc.returncode == 0, "attention_fixture_admission:" + proc.stderr.decode(errors="replace")[-1800:])
     def wait_for(predicate, label):

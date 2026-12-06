@@ -1060,6 +1060,8 @@ def validate_proof(name: str, raw: str) -> dict:
             proof.get("owned_database") is not True
             or type(proof.get("source_real_parity_cases")) is not int
             or proof["source_real_parity_cases"] <= 0
+            or not isinstance(proof.get("route_checks"),list)
+            or not proof["route_checks"]
             or proof.get("production_mutations") != 0 or proof.get("external_requests") != 0):
         raise ValueError("payment_policy: missing source-real migration/composition proof")
     if name in ci_impact.SERVICE_VARIANTS:

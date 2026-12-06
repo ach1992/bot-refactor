@@ -229,6 +229,11 @@ case 'ticket':
     achbotSupportRoute($connection,$from_id,$update,$userInfo,$cancelKey,$removeKeyboard);break;
 case 'menu':
     $events[]=['menu',achbotMainMenuForContext($connection,$userInfo,$from_id,$admin,$botState)];break;
+case 'method_policy_admin':
+    require_once $root.'/src/Finance/PaymentPolicyAdmin.php';
+    foreach (['achbotMutateBotStates','achbotGatewayToggleFields','achbotAdminGatewayChange'] as $name)
+        eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php',$name)));
+    achbotMethodPolicyAdminRoute($connection,$from_id,$admin,$userInfo,$update,$data);break;
 case 'phone_admin':
     require_once $root.'/src/Finance/PhoneAssuranceAdmin.php';
     foreach (['achbotMutateBotStates','achbotGatewayToggleFields','achbotAdminGatewayChange'] as $name)
@@ -412,7 +417,7 @@ case 'discount_issue_fixture':
     require_once $root.'/src/Finance/ManualReceipt.php';
     try {
         $events[]=['issue',achbotManualReceiptIssue($connection,(int)$spec['pay'],$from_id,
-            $spec['method']??'bank_transfer',null,$spec['network']??null,$botState,$spec['mode']??'standard',$spec['hash'])['status']];
+            $spec['method']??'bank_transfer',$spec['network']??null,$spec['mode']??'standard',$spec['hash'])['status']];
     } catch (DomainException $e) {$events[]=['denied',$e->getMessage()];}
     catch (AchbotProviderStorageException|mysqli_sql_exception $e) {
         $errno=$e instanceof AchbotProviderStorageException?$e->sqlErrno:(int)$e->getCode();
@@ -435,7 +440,8 @@ case 'legacy_discount_receipt_fixture':
     $op=achbotServiceIssueLocked($connection,$from_id,'checkout',(string)$id,$q);
     $st=achbotProviderStatement($connection,'UPDATE pays SET checkout_operation_id=? WHERE id=?','ii',[$op,$id]);$st->close();
     $connection->commit();
-    $events[]=['legacy_issue',achbotManualReceiptIssue($connection,$id,$from_id,'bank_transfer',$op)['status']];
+    require_once $root.'/tools/admitted_receipt_fixture.php';
+    $events[]=['legacy_issue',fixtureManualReceiptIssue($connection,$id,$from_id,'bank_transfer',$op)['status']];
     break;
 case 'discount_expire_fixture':
     $events[]=['expire',achbotPayUxExpireInvoice($connection,(int)$spec['pay'],(int)$spec['clock'])];break;
@@ -473,8 +479,8 @@ case 'discount':
 case 'phone_hosted_denied':
     require_once $root.'/src/Finance/HostedReceipt.php';
     try {
-        achbotHostedReceiptIssue($connection,(int)$spec['pay'],$from_id,$spec['method'],null,null,null,$botUrl,
-            'Synthetic guarded checkout',$botState,$nowpaymentsIpnSecret,$spec['hash']);
+        achbotHostedReceiptIssue($connection,(int)$spec['pay'],$from_id,$spec['method'],$botUrl,
+            'Synthetic guarded checkout',$nowpaymentsIpnSecret,$spec['hash']);
         throw new RuntimeException('phone_hosted_guard_not_enforced');
     } catch (DomainException $e) {$events[]=['denied',$e->getMessage()];}
     break;

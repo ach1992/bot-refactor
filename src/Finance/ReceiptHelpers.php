@@ -199,7 +199,7 @@ function achbotManualClaim(mysqli $connection, array $payInfo, string $method, i
         achbotCheckoutRequireSchema($connection);
         require_once __DIR__.'/ManualReceipt.php';
         $result=achbotManualReceiptIssue($connection,(int)$payInfo['id'],$userId,$method,
-            null,$chosenNetwork,(array)($GLOBALS['botState']??[]),$expectedMode,(string)$payInfo['hash_id']);
+            $chosenNetwork,$expectedMode,(string)$payInfo['hash_id']);
         return $result['status']==='issued';
     } catch (Throwable $e) {
         if ($e instanceof DomainException && (str_starts_with($e->getMessage(),'discount_') || $e->getMessage()==='checkout_phone_required')) throw $e;

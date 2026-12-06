@@ -104,8 +104,8 @@ if(mysqli_num_rows($payInfo)==0){
         if (mysqli_num_rows($payInfo)!==1)
             throw new RuntimeException('checkout_original_hash_ambiguous');
         $r=achbotHostedReceiptIssue($connection,(int)$payParam['id'],(int)$payParam['user_id'],
-            $checkoutMethod,null,null,null,$botUrl,payTypeToDescription($payParam['type']),
-            $botState,is_string($nowpaymentsIpnSecret??null)?$nowpaymentsIpnSecret:null,(string)$payParam['hash_id']);
+            $checkoutMethod,$botUrl,payTypeToDescription($payParam['type']),
+            is_string($nowpaymentsIpnSecret??null)?$nowpaymentsIpnSecret:null,(string)$payParam['hash_id']);
         // Even a durable but uncertain issuance owns the original payment.
         // The common projector recovers its exact selector.
         if ($r['status']!=='admission_busy')

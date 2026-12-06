@@ -5,6 +5,7 @@ import argparse
 import json
 import subprocess
 import database_fixture as owned
+from test_payment_policy_routes import check_routes, DB as ROUTE_DB
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -14,7 +15,7 @@ if __name__ == "__main__":
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     db = owned.NAMES[0]
-    with owned.owned_database(databases=(db,)) as (work, env):
+    with owned.owned_database(databases=(db,ROUTE_DB)) as (work, env):
         p = subprocess.run(
             ["php", "-n", "-d", "extension=mysqlnd", "-d", "extension=mysqli",
              "-d", "allow_url_fopen=0", "-d",
@@ -25,7 +26,9 @@ if __name__ == "__main__":
             raise RuntimeError(f"Policy fixture failure {p.returncode}: {p.stdout[-2000:]} {p.stderr[-2000:]}")
         result = json.loads(p.stdout)
         assert result["status"] == "PASS" and result["source_real_parity_cases"] > 0, result
-        proof = {**result, "complete": True, "cases": result["checks"],
+        routes=check_routes(work,env)
+        proof = {**result, "complete": True, "cases": result["checks"]+len(routes),
+                 "route_checks":routes,
                  "owned_database": True, "production_mutations": 0, "external_requests": 0}
         if args.report:
             args.report.write_text(json.dumps(proof))

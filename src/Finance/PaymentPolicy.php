@@ -141,3 +141,26 @@ function achbotMethodPolicyEvaluate(array $method,array $definitions,array $cont
     $global=achbotMethodPolicyCombine('all',achbotMethodPolicyEnabledExpressions($method['global_requirements']),$eval);
     return achbotMethodPolicyCombine('all',[$access,$global],static fn($result)=>$result);
 }
+
+/** Rank feasible proof steps without materializing every AND/OR solution.
+ * Simulate only a source-declared requirement implication, never a
+ * customer fact. Returned actions remain unfulfilled; the authoritative
+ * result is unchanged. Memoized facts belong to the original snapshot. */
+function achbotMethodPolicyOrderActions(array $method,array $definitions,array $context,array $decision): array {
+    if ($decision['status']!=='NEEDS_ACTION' || count($decision['actions'])<2) return $decision;
+    $ranked=[];
+    foreach ($decision['actions'] as $action) {
+        $kind=$action['kind'];$def=$definitions[$kind];$hypothetical=$definitions;
+        $covers=$def['covers']??static fn($given,$required)=>$given===$required;
+        $original=$def['evaluate'];
+        $hypothetical[$kind]['evaluate']=static fn($args,$ctx)=>
+            $covers($action['args'],$args)?'ALLOW':$original($args,$ctx);
+        $next=achbotMethodPolicyEvaluate($method,$hypothetical,$context);
+        $ranked[]=['action'=>$action,'remaining'=>$next['status']==='ALLOW'?0:
+            ($next['status']==='NEEDS_ACTION'?count($next['actions']):PHP_INT_MAX),
+            'rank'=>isset($def['rank'])?($def['rank'])($action['args']):0];
+    }
+    usort($ranked,static fn($a,$b)=>[$a['remaining'],$a['rank']]<=>[$b['remaining'],$b['rank']]);
+    $decision['actions']=array_column($ranked,'action');
+    return $decision;
+}
