@@ -532,8 +532,20 @@ function achbotPayUxCurrentDocumentLocked(mysqli $db,string $type): ?array {
     $row=$stmt->get_result()->fetch_assoc();
     $stmt->close();
     if (!$row || $row['type']!==$type) return null;
-    $states=json_decode((string)$row['value'],true);
-    return is_array($states)?$states:null;
+    $raw=(string)$row['value'];
+    $states=json_decode($raw,true);
+    if (!is_array($states)) return null;
+    if ($type==='BOT_STATES' && str_starts_with(ltrim($raw),'{')) {
+        require_once __DIR__.'/../Database/SettingsDocument.php';
+        require_once __DIR__.'/CheckoutPolicy.php';
+        $ambiguities=achbotMethodPolicyAmbiguities(achbotSettingsInspectMembers($raw));
+        if ($ambiguities) {
+            achbotDiagnosticEvent('achbot.finance.payment_policy_settings_ambiguous',
+                ['reason'=>'payment_policy_duplicate_json_key'],'warning');
+            $states=achbotMethodPolicyProjectState($states,$ambiguities);
+        }
+    }
+    return $states;
 }
 
 /** Single method flag owner for presentation and locked admission. */

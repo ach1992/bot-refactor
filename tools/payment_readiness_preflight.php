@@ -142,6 +142,17 @@ function readSettings(mysqli $db): ?array {
             $valid = false;
             continue;
         }
+        if ($type==='BOT_STATES') {
+            require_once dirname(__DIR__).'/src/Database/SettingsDocument.php';
+            $ambiguities=achbotMethodPolicyAmbiguities(achbotSettingsInspectMembers($values[0]));
+            if ($ambiguities) {
+                $status='WARN';
+                try {achbotMethodPolicyAssertUnambiguousDocument($ambiguities);}
+                catch (InvalidArgumentException $error) {$status='BLOCK';}
+                finding('gateway_policy_json',$status,'payment_policy_duplicate_json_key');
+                $decoded=achbotMethodPolicyProjectState($decoded,$ambiguities);
+            }
+        }
         $records[$type] = $decoded;
         finding('setting_' . strtolower($type), 'PASS', 'unique_valid_json_object');
     }

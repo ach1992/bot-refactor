@@ -16,12 +16,20 @@ def check_routes(w, env, db=DB):
     sequence=count(300001)
     cases=[]
     def run(op, **kw):
+        expected_ambiguity=kw.pop('expected_ambiguity',False)
         kw.setdefault('update_id',next(sequence))
         p=subprocess.run(['php','-d','allow_url_fopen=0','-d',
             'disable_functions=curl_exec,fsockopen,pfsockopen,stream_socket_client,mail,exec,shell_exec,system,passthru,popen,proc_open',
             str(driver),str(ROOT),str(w/'mysql.sock'),db,json.dumps(dict(op=op,**kw))],
             env=env,capture_output=True,text=True,timeout=30)
-        assert p.returncode==0 and not p.stderr,(op,kw,p.returncode,p.stdout[-1000:],p.stderr[-2000:])
+        diagnostics=p.stderr.strip().splitlines()
+        if expected_ambiguity:
+            assert diagnostics and all('payment_policy_duplicate_json_key' in line and
+                ('achbot.finance.payment_policy_settings_ambiguous' in line or
+                 'achbot_bot_states_update_deferred' in line) for line in diagnostics),diagnostics
+        else:
+            assert not diagnostics,(op,kw,p.returncode,p.stdout[-1000:],p.stderr[-2000:])
+        assert p.returncode==0,(op,kw,p.returncode,p.stdout[-1000:],p.stderr[-2000:])
         return json.loads(p.stdout)
     def leaf(kind,**args):return dict(kind=kind,args=args or [])
     def path(id,expression,enabled=True):return dict(id=id,name='',enabled=enabled,expression=expression)
@@ -61,6 +69,7 @@ def check_routes(w, env, db=DB):
     assert run('discount_issue_fixture',pay=int(pid),hash=h)['events'][0]==['issue','issued']
     assert effects()==admitted
     cases.append('canonical_amount_or_contact_real_admission_and_original_continuation')
+    original_pay,original_hash=int(pid),h
     def admin(actor=9001,**kw):
         if 'callback' in kw and 'message_id' not in kw:
             raw=sql(f"SELECT temp FROM users WHERE userid={actor} AND step='paymentPolicyEdit'")
@@ -381,6 +390,112 @@ def check_routes(w, env, db=DB):
     assert document()==old and r['user']['step']=='none'
     cases.append('canonical_admin_history_and_read_only_test')
     assert effects()==admitted
+
+    # Raw settings are real stored bytes in the isolated DB. Distinguish
+    # invalid policy from unrelated duplicate-bearing historical fields.
+    def raw_store(raw):
+        sql("UPDATE setting SET value=CONVERT(UNHEX('"+raw.encode().hex()+"') USING utf8mb4) WHERE type='BOT_STATES'")
+    def raw_current():
+        return sql("SELECT value FROM setting WHERE type='BOT_STATES'")
+    dump=lambda value:json.dumps(value,separators=(',',':'))
+    valid=document()
+    valid['cartToCartState']='on';valid['walletState']='on'
+    valid['gatewayPaymentPolicies']['methods']['bank_transfer']=policy(path('ordinary',leaf('everyone')))
+    valid['gatewayPaymentPolicies']['methods']['wallet']=policy(path('ordinary',leaf('everyone')))
+    raw=dump(valid);raw_store(raw)
+    allowed=run('method_policy_admin',actor=9001,fixture_policy_read=True)
+    assert allowed['events']==[['policy_read','ALLOW',True,True,None],['admin_read',True]],allowed
+    r=run('standard',actor=2002,callback='selectPlan7_1_none')
+    fresh_id,fresh_hash=sql("SELECT id,hash_id FROM pays WHERE user_id=2002 ORDER BY id DESC LIMIT 1").split('\t')
+    bank=dump(valid['gatewayPaymentPolicies']['methods']['bank_transfer'])
+    denied=dump(policy(path('off',leaf('nobody'))))
+    member='"bank_transfer":'+bank
+    assert raw.count(member)==1
+    deny_raw=raw.replace(member,'"bank_transfer":'+denied,1)
+    raw_store(deny_raw)
+    assert run('method_policy_admin',actor=9001,fixture_policy_read=True)['events'][0][1:4]==['DENY',False,True]
+    assert run('discount_issue_fixture',actor=2002,pay=int(fresh_id),hash=fresh_hash)['events'][0]==['denied','checkout_method_unavailable']
+    # Both orderings and escaped equivalent spellings of member names are
+    # ambiguous, regardless of which definition PHP would otherwise retain.
+    duplicate_members=[
+        '"bank_transfer":'+denied+','+member,
+        member+',"bank_transfer":'+denied,
+        '"bank_transfer":'+denied+',"\\u0062ank_transfer":'+bank,
+    ]
+    before_effects=effects()
+    duplicates=[raw.replace(member,pair,1) for pair in duplicate_members]
+    doc_member='"gatewayPaymentPolicies":'+dump(valid['gatewayPaymentPolicies'])
+    assert raw.count(doc_member)==1
+    duplicates.append(raw.replace(doc_member,'"gatewayPaymentPolicies":null,'+doc_member,1))
+    # A duplicate inside an inactive branch is still part of the same
+    # invalid canonical document; the last definition must not win.
+    inactive=valid.copy();inactive['gatewayPaymentPolicies']=json.loads(dump(valid['gatewayPaymentPolicies']))
+    inactive['gatewayPaymentPolicies']['methods']['bank_transfer']['access'].append(path('inactive',leaf('nobody'),False))
+    inactive_raw=dump(inactive)
+    target='"id":"inactive","name":"","enabled":false,"expression":{"kind":"nobody","args":[]}'
+    assert inactive_raw.count(target)==1
+    duplicates.append(inactive_raw.replace(target,target.replace('"kind":"nobody"','"kind":"everyone","kind":"nobody"'),1))
+    for ambiguous in duplicates:
+        raw_store(ambiguous)
+        r=run('method_policy_admin',actor=9001,fixture_policy_read=True,expected_ambiguity=True)
+        assert r['events']==[['policy_read','DEFERRED',False,False,None],['admin_read',False,'payment_policy_methods']],r
+        assert run('discount_issue_fixture',actor=2002,pay=int(fresh_id),hash=fresh_hash,
+                   expected_ambiguity=True)['events'][0]==['denied','checkout_method_unavailable']
+        assert run('discount_issue_fixture',pay=original_pay,hash=original_hash)['events'][0]==['issue','issued']
+        assert raw_current()==ambiguous and effects()==before_effects
+    cases.append('canonical_duplicate_policy_raw_selector_first_admission_original_continuation')
+
+    # A valid acknowledged preview can become ambiguous before locked Save.
+    # The authoritative writer must reject even a no-change Save; it cannot
+    # resolve raw data by collapsing duplicates and consuming the editor.
+    raw_store(raw)
+    r=admin(callback='gr|p|open_bank_transfer');r=action(r,'preview')
+    save=next(c for c in callbacks(r) if c.endswith('_save'))
+    prompt=editor()['prompt'];draft_before=editor()
+    marker_before=sql("SELECT HEX(value) FROM setting WHERE type='ACHBOT_ADMIN_GATEWAY_SOURCE'")
+    ambiguous=raw.replace(member,duplicate_members[2],1);raw_store(ambiguous)
+    r=admin(callback=save,message_id=prompt,fixture_locked_policy_save=True,expected_ambiguity=True)
+    assert r['events']==[['locked_save',False]] and editor()==draft_before,r
+    assert raw_current()==ambiguous and sql("SELECT HEX(value) FROM setting WHERE type='ACHBOT_ADMIN_GATEWAY_SOURCE'")==marker_before
+    r=admin(fixture_settings_update='fixture_unrelated_edit')
+    assert r['events']==[['settings_write',True]],r
+    saved=raw_current()
+    assert duplicate_members[2] in saved and json.loads(saved)['fixture_unrelated_edit']=='updated'
+    assert editor()==draft_before and effects()==before_effects
+    raw_store(raw)
+    r=admin(callback=save,message_id=prompt)
+    assert r['user']['step']=='none',r
+    # An already-open draft must still be discardable during ambiguity.
+    r=admin(callback='gr|p|open_bank_transfer');discard=next(c for c in callbacks(r) if c.endswith('_discard'))
+    raw_store(ambiguous)
+    r=admin(callback=discard)
+    assert r['user']['step']=='none' and raw_current()==ambiguous,r
+    cases.append('canonical_duplicate_policy_locked_save_rejected_unrelated_write_preserves_raw')
+
+    # An ambiguity in just one availability flag is not a global deny.
+    # Unrelated duplicate-bearing settings retain their previous semantics
+    # and exact raw members through a normal, authorized policy save.
+    unrelated='"fixture_unrelated_duplicate":{"same":1,"\\u0073ame":2}'
+    flags=raw[:-1]+','+unrelated+',"cartToCartState":"off","\\u0063artToCartState":"on"}'
+    raw_store(flags)
+    r=run('method_policy_admin',actor=9001,fixture_policy_read=True,expected_ambiguity=True)
+    assert r['events']==[['policy_read','DENY',False,True,None],['admin_read',True]],r
+    r=admin(fixture_settings_update='cartToCartState',expected_ambiguity=True)
+    assert r['events']==[['settings_write',False]] and raw_current()==flags,r
+    r=admin(callback='gr|p|open_bank_transfer');r=action(r,'preview')
+    r=action(r,'save')
+    assert r['user']['step']=='none',r
+    saved=raw_current()
+    assert unrelated in saved and '"\\u0063artToCartState":"on"' in saved and '"cartToCartState":"off"' in saved
+    # A valid manual repair immediately restores the normal policy, with
+    # no persistent quarantine, new flag, limit or recovery workflow.
+    raw_store(raw[:-1]+','+unrelated+'}')
+    r=run('method_policy_admin',actor=9001,fixture_policy_read=True)
+    assert r['events']==[['policy_read','ALLOW',True,True,None],['admin_read',True]],r
+    r=admin(callback='gr|p|open_bank_transfer');r=action(r,'preview');r=action(r,'save')
+    assert r['user']['step']=='none' and unrelated in raw_current()
+    assert effects()==before_effects
+    cases.append('canonical_duplicate_flag_isolated_and_unrelated_duplicate_members_preserved')
     return cases
 
 if __name__=='__main__':

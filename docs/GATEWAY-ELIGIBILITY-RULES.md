@@ -52,6 +52,20 @@ additional constraint or requirement). Mixed, unmigrated and malformed
 documents do not grant new monetary access. The converter and historical
 parsers are operator/test tools, not part of the packaged runtime.
 
+Raw duplicate member names (including equivalent escaped names) in the
+canonical or legacy policy fields invalidate new payment authorization;
+ordinary PHP last-member decoding cannot resolve that ambiguity. A duplicate
+method-availability flag affects only methods using that flag. Other
+settings remain readable and unrelated edits remain possible: unchanged
+duplicate-bearing members are retained as raw bytes rather than silently
+normalized. A policy Save or ambiguous flag change cannot resolve conflicting
+values automatically. Repair the actual affected setting explicitly using
+the existing operator maintenance path; a valid document works immediately,
+without a new lockout state. Already admitted originals remain independent.
+Migration continues to reject all duplicate object members before rewriting
+the document. Readiness identifies payment-policy ambiguity without
+printing settings values.
+
 `CheckoutPolicy.php` supplies the common policy snapshot, decision and
 admission guard. Actor, original payment, settings and facts are read under
 the existing transaction locks. The method selector shares one snapshot

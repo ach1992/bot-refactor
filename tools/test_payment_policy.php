@@ -110,6 +110,49 @@ policySame('{}',json_encode($shaped->nested->same),'preserve nested sibling on c
 policySame(2,$shaped->nested->edit,'apply intended field');
 policySame('ok',$shaped->new,'new field');
 
+// The scanner preserves legal repeated names in distinct objects and
+// ignores syntax-like characters inside strings. It does not introduce an
+// artificial size/depth bound or change the underlying JSON decode contract.
+$raw='{"a":{"x":1},"b":{"x":2},"text":"\\\"x\\\":3,{}[]"}';
+policySame([],achbotSettingsInspectMembers($raw)['duplicates'],'distinct object names and escaped text');
+$raw='{"unrelated":{"key":1,"\\u006bey":2},"gatewayPaymentPolicies":{"a":[{"x":1,"x":2}]},"other":"old","\\u006fther":"new"}';
+$inspection=achbotSettingsInspectMembers($raw);
+policySame(['unrelated','gatewayPaymentPolicies','other'],array_keys($inspection['duplicates']),'duplicate owners and escaped key equivalence');
+$before=json_decode($raw,true,512,JSON_THROW_ON_ERROR);
+$after=$before+['unrelated_new'=>true];
+$encoded=achbotSettingsEncodeDelta($raw,$before,$after,$inspection);
+policySame($after,json_decode($encoded,true,512,JSON_THROW_ON_ERROR),'unrelated write retains existing decoded semantics');
+$spans=static function($raw,$inspection,$key): array {
+    return array_map(static fn($span)=>substr($raw,$span[0],$span[1]),$inspection['members'][$key]);
+};
+foreach (array_keys($inspection['duplicates']) as $key)
+    policySame($spans($raw,$inspection,$key),$spans($encoded,achbotSettingsInspectMembers($encoded),$key),'exact retained ambiguous member bytes '.$key);
+policySame(['gatewayPaymentPolicies'=>true],achbotMethodPolicyAmbiguities($inspection),'only policy-owned duplicate roots are relevant');
+$largeEscaped='{"value":"'.str_repeat('\\\"',30000).'"}';
+policySame([],achbotSettingsInspectMembers($largeEscaped)['duplicates'],'large valid escaped settings value');
+$rawChecks=['duplicate_owner_and_escaped_name_equivalence','raw_unchanged_members_and_unrelated_edit','large_valid_escaped_document'];
+
+// Fail CI for actual source-registration identity collisions, without a
+// runtime restriction, arbitrary count limit or frozen provider roster.
+$tags=[];$prefixes=[];$hostedKeys=[];
+foreach (achbotCheckoutMethodRegistry() as $key=>$method) {
+    foreach ($method['choices'] as $tag=>$choice) {
+        policySame(false,(string)$tag==='back'||isset($tags[$tag]),'unique nonreserved choice '.$key);
+        $tags[$tag]=$key;
+        $prefix=$choice['callback_prefix'];
+        if ($prefix!==null) {
+            policySame(false,isset($prefixes[$prefix]),'unique callback prefix '.$key);
+            $prefixes[$prefix]=$key;
+        }
+    }
+    $hostedKey=$method['receipt']['hosted']['credential_setting']??null;
+    if ($hostedKey!==null) {
+        policySame(false,isset($hostedKeys[$hostedKey]),'unique hosted query key '.$key);
+        $hostedKeys[$hostedKey]=$key;
+    }
+}
+$registryChecks=['registered_choice_tag_uniqueness','registered_callback_prefix_uniqueness','registered_hosted_query_key_uniqueness'];
+
 // Extension seam: a new source-defined condition, proof and method require
 // no changes to the composition engine. No real method/provider is enabled.
 $extension=$defs+[
@@ -219,6 +262,33 @@ if ($argc>1) {
     // Actual explicit atomic migration, not merely a converted array.
     $raw=json_encode((object)($legacy+['object'=>(object)[]]),JSON_THROW_ON_ERROR);
     $capacity=achbotSettingsDocumentCapacity($db);
+    // Measure only added CPU parsing work against current normal and
+    // representative near-capacity documents, no latency-based admission.
+    $sample=['gatewayPaymentPolicies'=>achbotMethodPolicyDefaultDocument(),'walletState'=>'on'];
+    $small=json_encode($sample,JSON_THROW_ON_ERROR);
+    $sample['gatewayPaymentPolicies']['methods']['wallet']['access']=[
+        achbotMethodPolicyPath('user_selection',achbotMethodPolicyFromAudience(['kind'=>'users','ids'=>[]]))];
+    $emptyBytes=strlen(json_encode($sample,JSON_THROW_ON_ERROR));
+    $idCount=intdiv($capacity-$emptyBytes+1,10); // nine decimal digits plus comma
+    $sample['gatewayPaymentPolicies']['methods']['wallet']['access'][0]['expression']['args']['ids']=range(100000001,100000000+$idCount);
+    $large=json_encode($sample,JSON_THROW_ON_ERROR);
+    policySame(true,strlen($large)<=$capacity && strlen($large)>$capacity-10,'near actual column capacity');
+    $parsePerformance=[];
+    foreach (['default'=>$small,'near_storage_capacity'=>$large] as $label=>$sampleRaw) {
+        $decoded=json_decode($sampleRaw,true,512,JSON_THROW_ON_ERROR);
+        policySame($decoded,achbotMethodPolicyProjectState($decoded,achbotMethodPolicyAmbiguities(achbotSettingsInspectMembers($sampleRaw))),'valid settings projection '.$label);
+        $times=[];
+        foreach (['decode_only','decode_with_raw_validation'] as $mode) {
+            $start=hrtime(true);
+            for ($n=0;$n<50;$n++) {
+                $state=json_decode($sampleRaw,true,512,JSON_THROW_ON_ERROR);
+                if ($mode==='decode_with_raw_validation')
+                    $state=achbotMethodPolicyProjectState($state,achbotMethodPolicyAmbiguities(achbotSettingsInspectMembers($sampleRaw)));
+            }
+            $times[$mode]=round((hrtime(true)-$start)/1e6/50,4);
+        }
+        $parsePerformance[$label]=['bytes'=>strlen($sampleRaw),'iterations'=>50,'mean_ms'=>$times];
+    }
     $plan=achbotMethodPolicyMigrationPlan($raw,$capacity,$now);
     $s=achbotProviderStatement($db,"INSERT INTO setting(type,value) VALUES ('BOT_STATES',?)",'s',[$raw]);$s->close();
     $s=achbotProviderStatement($db,"INSERT INTO setting(type,value) VALUES ('PAYMENT_KEYS','{}')");$s->close();
@@ -245,4 +315,5 @@ if ($argc>1) {
     policySame($after,achbotProviderRow($db,"SELECT value FROM setting WHERE type='BOT_STATES' ORDER BY id LIMIT 1")['value'],'ambiguous migration untouched');
     $db->close();
 }
-echo json_encode(['status'=>'PASS','checks'=>$checks,'performance'=>$performance??[],'source_real_parity_cases'=>$parity??0],JSON_THROW_ON_ERROR),"\n";
+echo json_encode(['status'=>'PASS','checks'=>$checks, 'performance'=>$performance??[],'source_real_parity_cases'=>$parity??0,
+    'raw_document_checks'=>$rawChecks,'registry_identity_checks'=>$registryChecks,'raw_decode_performance'=>$parsePerformance??[]],JSON_THROW_ON_ERROR),"\n";

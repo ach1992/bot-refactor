@@ -124,10 +124,10 @@ function achbotMethodPolicyMigratedStates(array $states,array $methodKeys,int $n
  * the target identity, writer fence and recovery snapshot. */
 function achbotMethodPolicyMigrationPlan(string $raw,int $capacity,int $now): array {
     $original=json_decode($raw,false,512,JSON_THROW_ON_ERROR);
-    achbotSettingsRejectDuplicateKeys($raw);
     $states=json_decode($raw,true,512,JSON_THROW_ON_ERROR);
     if (!is_object($original) || !is_array($states))
         throw new InvalidArgumentException('payment_policy_settings_object');
+    achbotSettingsRejectDuplicateKeys($raw);
     $methods=array_keys(achbotCheckoutMethodRegistry());
     $converted=achbotMethodPolicyFromLegacy($states,$methods,$now);
     if (property_exists($original,'gatewayPaymentPolicies') &&

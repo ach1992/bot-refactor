@@ -30,30 +30,58 @@ function achbotSettingsPreserveShape(mixed $raw,mixed $before,mixed $after): mix
     }
     return is_object($raw) && (!$result || !array_is_list($result))?(object)$result:$result;
 }
-function achbotSettingsEncodeDelta(string $raw,array $before,array $after): string {
+function achbotSettingsEncodeDelta(string $raw,array $before,array $after,?array $inspection=null): string {
     $object=json_decode($raw,false,512,JSON_THROW_ON_ERROR);
     if (!is_object($object)) throw new InvalidArgumentException('settings_document_object');
-    return json_encode((object)achbotSettingsPreserveShape($object,$before,$after),
-        JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+    $flags=JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR;
+    $next=(object)achbotSettingsPreserveShape($object,$before,$after);
+    $inspection??=achbotSettingsInspectMembers($raw);
+    if (!$inspection['duplicates']) return json_encode($next,$flags);
+    // An unrelated write must not silently resolve duplicate names in an
+    // untouched field. Keep every original member of that field, including
+    // escaped spellings and nested raw values. Only explicitly edited
+    // fields receive a new encoding.
+    $parts=[];
+    foreach ($next as $key=>$value) {
+        if (isset($inspection['duplicates'][$key]) && array_key_exists($key,$before) &&
+            array_key_exists($key,$after) && $before[$key]===$after[$key]) {
+            foreach ($inspection['members'][$key] as [$start,$length])
+                $parts[]=substr($raw,$start,$length);
+        } else $parts[]=json_encode((string)$key,$flags).':'.json_encode($value,$flags);
+    }
+    return '{'.implode(',',$parts).'}';
 }
 
-/** PHP decoders collapse duplicate keys. At one-time migration that would
- * discard original evidence or silently select a conflicting rule. Scan
- * only an already valid JSON document, comparing decoded object names
- * (including escaped spellings). Ordinary runtime decoding is unchanged. */
-function achbotSettingsRejectDuplicateKeys(string $raw): void {
-    if (preg_match_all('~"(?:[^"\x5c]++|\x5c.)*+"|[{}\[\]:,]~s',$raw,$matches)===false)
+/** Inspect an already JSON-decoded object. The existing lexical scanner
+ * distinguishes structural tokens from strings and compares decoded member
+ * names (including escaped spellings). Record top-level owners of duplicate
+ * names and raw member spans, not values or a second decoded document. */
+function achbotSettingsInspectMembers(string $raw): array {
+    if (!str_starts_with(ltrim($raw),'{'))
+        throw new InvalidArgumentException('settings_document_object');
+    if (preg_match_all('~"(?:[^"\x5c]++|\x5c.)*+"|[{}\[\]:,]~s',$raw,$matches,PREG_OFFSET_CAPTURE)===false)
         throw new RuntimeException('payment_policy_json_scan_failed');
-    $stack=[];$tokens=$matches[0];
-    foreach ($tokens as $i=>$token) {
+    $stack=[];$tokens=$matches[0];$root=null;$start=null;$members=[];$duplicates=[];
+    foreach ($tokens as $i=>[$token,$offset]) {
+        $depth=count($stack);
+        if ($depth===1 && $start!==null && ($token===',' || $token==='}')) {
+            $members[$root][]=[$start,$offset-$start];$start=null;
+        }
         if ($token==='{' || $token==='[') $stack[]=$token==='{'?[]:null;
         elseif ($token==='}' || $token===']') array_pop($stack);
-        elseif ($token[0]==='"' && ($tokens[$i+1]??null)===':') {
-            $last=count($stack)-1;
+        elseif ($token[0]==='"' && ($tokens[$i+1][0]??null)===':') {
+            $last=$depth-1;
             $key=json_decode($token,true,512,JSON_THROW_ON_ERROR);
-            if (isset($stack[$last][$key]))
-                throw new InvalidArgumentException('payment_policy_duplicate_json_key');
+            if ($depth===1) {$root=$key;$start=$offset;}
+            if (isset($stack[$last][$key])) $duplicates[$root]=true;
             $stack[$last][$key]=true;
         }
     }
+    return ['members'=>$members,'duplicates'=>$duplicates];
+}
+
+/** Migration must not discard any ambiguous original member. */
+function achbotSettingsRejectDuplicateKeys(string $raw): void {
+    if (achbotSettingsInspectMembers($raw)['duplicates'])
+        throw new InvalidArgumentException('payment_policy_duplicate_json_key');
 }

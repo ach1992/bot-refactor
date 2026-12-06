@@ -787,6 +787,7 @@ REQUIRED_SCENARIOS = {
         "explicit_exemptions_are_potential_not_actual_authorization",
         "explicit_positive_amount_alternative_is_potential_not_actual_authorization",
         "malformed_legacy_map_readiness_rejects_numeric_keys",
+        "raw_policy_ambiguity_readiness_and_unrelated_method_isolation",
         "missing_check_nonunique_command_and_missing_foreign_key_block",
         "untrusted_manifest_commit_or_private_member_rejected_before_db",
         "tampered_and_symlinked_runtime_member_blocked",
@@ -816,6 +817,9 @@ REQUIRED_SCENARIOS = {
         "canonical_admin_literal_preview_and_saved_notice_html",
         "canonical_admin_numeric_ids_atomic_edit_and_full_preview",
         "canonical_admin_history_and_read_only_test",
+        "canonical_duplicate_policy_raw_selector_first_admission_original_continuation",
+        "canonical_duplicate_policy_locked_save_rejected_unrelated_write_preserves_raw",
+        "canonical_duplicate_flag_isolated_and_unrelated_duplicate_members_preserved",
     ),
     "payment_ux": tuple(
         f"cancel_receipt_{mode}_{method}_{api}_actual_route"
@@ -1069,6 +1073,15 @@ def validate_proof(name: str, raw: str) -> dict:
                 "installed_registry_evolution_preserves_existing_policies_and_decisions",
                 "registered_method_actual_selector_contact_and_back"}
             or not isinstance(proof.get("performance"),dict)
+            or set(proof.get("raw_document_checks",[])) != {
+                "duplicate_owner_and_escaped_name_equivalence",
+                "raw_unchanged_members_and_unrelated_edit",
+                "large_valid_escaped_document"}
+            or set(proof.get("registry_identity_checks",[])) != {
+                "registered_choice_tag_uniqueness",
+                "registered_callback_prefix_uniqueness",
+                "registered_hosted_query_key_uniqueness"}
+            or set(proof.get("raw_decode_performance",{})) != {"default","near_storage_capacity"}
             or set(proof.get("lock_checks",[])) != {
                 "actual_legacy_actor_history_and_settings_lock_scope",
                 "actual_canonical_actor_history_and_settings_lock_scope"}

@@ -61,6 +61,39 @@ function achbotMethodPolicyLegacyKeys(): array {
     return ['gatewayAudience','gatewayRules','gatewayRuleExemptUsers',
         'gatewayMaxAmountToman','gatewayAmountMode','gatewayPhoneAssurance'];
 }
+/** The canonical/legacy documents and source-registered availability flags
+ * are the payment policy's raw settings boundary. Other settings retain
+ * their existing semantics; no global duplicate-key restriction in runtime. */
+function achbotMethodPolicyDocumentKeys(): array {
+    return array_merge(['gatewayPaymentPolicies'],achbotMethodPolicyLegacyKeys());
+}
+function achbotMethodPolicyAvailabilityKeys(): array {
+    $keys=[];
+    foreach (achbotCheckoutMethodRegistry() as $definition)
+        foreach ($definition['flags'] as $key) $keys[$key]=true;
+    return array_keys($keys);
+}
+function achbotMethodPolicyAmbiguities(array $inspection): array {
+    if (!$inspection['duplicates']) return [];
+    return array_intersect_key($inspection['duplicates'],array_fill_keys(
+        array_merge(achbotMethodPolicyDocumentKeys(),achbotMethodPolicyAvailabilityKeys()),true));
+}
+function achbotMethodPolicyAssertUnambiguousDocument(array $ambiguities): void {
+    if (array_intersect_key($ambiguities,array_fill_keys(achbotMethodPolicyDocumentKeys(),true)))
+        throw new InvalidArgumentException('payment_policy_duplicate_json_key');
+}
+/** A read-only projection, never written back. Ambiguous policy data is
+ * explicitly invalid (not absent/default); only an ambiguous availability
+ * flag becomes unavailable. Unrelated settings, including original invoice
+ * timing and recovery, remain readable. */
+function achbotMethodPolicyProjectState(array $states,array $ambiguities): array {
+    if (!$ambiguities) return $states;
+    try {achbotMethodPolicyAssertUnambiguousDocument($ambiguities);}
+    catch (InvalidArgumentException $error) {$states['gatewayPaymentPolicies']=null;}
+    foreach (achbotMethodPolicyAvailabilityKeys() as $key)
+        if (isset($ambiguities[$key])) $states[$key]=null;
+    return $states;
+}
 function achbotMethodPolicyCurrent(array $states,int $now): array {
     if (array_key_exists('gatewayPaymentPolicies',$states)) {
         if (array_intersect(achbotMethodPolicyLegacyKeys(),array_keys($states)))
