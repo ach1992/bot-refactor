@@ -641,9 +641,17 @@ def main():
         r=admin(callback=next_button(r,'preview'))
         r=save(r)
         sid2=int(sql("SELECT id FROM customer_segments WHERE title='Rich paging fixture'"))
-        detail=admin(callback=f'promoView_segment_{sid2}')
+        listing=admin(callback='promoList_segment_0')
+        detail=admin(callback=next(b for b in buttons(listing) if b.startswith(f'promoO_segment_{sid2}_')))
         detail_nav=next(b for b in buttons(detail) if b.startswith('promoV_'))
-        assert isinstance(body(admin(callback=detail_nav)),dict)
+        return_list=next(b for b in buttons(detail) if b.startswith('promoBack_'))
+        page=admin(callback=detail_nav)
+        assert isinstance(body(page),dict) and return_list in buttons(page)
+        sql("UPDATE users SET name='Changed fixture label' WHERE userid=2001")
+        assert not buttons(admin(callback=detail_nav))
+        sql("UPDATE users SET name='Fixture' WHERE userid=2001")
+        r=admin(callback=return_list)
+        assert any(b.startswith(f'promoO_segment_{sid2}_') for b in buttons(r)),r
         cases.append('rich_full_audience_paging_captured_count_stale_label_and_saved_detail')
 
         r=open_edit('campaign')
@@ -720,10 +728,20 @@ def main():
         # A dependency is not deleted or silently disabled when its group is
         # archived. Restoration changes group availability, not rule policy.
         dependency=campaign('group-dependency-fixture',rule_config(['standard'],segments=[guided_id]),amount=10)
-        r=admin(callback=f'promoView_segment_{guided_id}')
+        r=admin(callback='promoList_segment_0')
+        r=admin(callback=next(b for b in buttons(r) if b.startswith(f'promoO_segment_{guided_id}_')))
+        parent_back=next(b for b in buttons(r) if b.startswith('promoBack_'))
         dep=next(b for b in buttons(r) if b.startswith('promoDep_'))
         r=admin(callback=dep)
-        assert 'group-dependency-fixture' in visible(r) and f'promoDO_{guided_id}_0_campaign_{dependency}' in buttons(r),r
+        child=f'promoDO_{guided_id}_0_campaign_{dependency}'
+        assert 'group-dependency-fixture' in visible(r) and child in buttons(r),r
+        r=admin(callback=child)
+        r=admin(callback=next(b for b in buttons(r) if b.startswith('promoBack_')))
+        assert child in buttons(r),r
+        r=admin(callback=f'promoView_segment_{guided_id}')
+        assert parent_back in buttons(r),r
+        r=admin(callback=parent_back)
+        assert any(b.startswith(f'promoO_segment_{guided_id}_') for b in buttons(r)),r
         r=admin(callback=f'promoView_segment_{guided_id}')
         r=admin(callback=next(b for b in buttons(r) if b.startswith('promoAsk_segment_archive_')))
         assert catalog_message('payment.promotions.archive_group_note') in visible(r),r
@@ -2281,12 +2299,12 @@ def main():
         cases.append('actual_unicode_title_create_edit_storage_boundary_and_retry')
         # The same original content adapter must handle all supported media
         # and reject unknown/definite/wrong-chat preview ACKs without admission.
-        for field,method in [('document','sendDocument'),('audio','sendAudio'),('video','sendVideo'),('voice','sendVoice')]:
+        for media_field,method in [('document','sendDocument'),('audio','sendAudio'),('video','sendVideo'),('voice','sendVoice')]:
             r=auto(callback=f'broadcastAutoDraft_{unicode_id}')
             auto(callback=cb(r,'broadcastDraftContent_'))
-            r=auto(text='',ad_message={field:{'file_id':'fixture-'+field},'caption':'متن <&> 😀'})
+            r=auto(text='',ad_message={media_field:{'file_id':'fixture-'+media_field},'caption':'متن <&> 😀'})
             assert cb(r,'yesSend2All')
-            assert any(e[0]=='ad_transport' and e[1]==method and e[2][field]=='fixture-'+field and e[2]['caption']=='متن &lt;&amp;&gt; 😀' and e[2]['chat_id']==9001 for e in r['events']),r
+            assert any(e[0]=='ad_transport' and e[1]==method and e[2][media_field]=='fixture-'+media_field and e[2]['caption']=='متن &lt;&amp;&gt; 😀' and e[2]['chat_id']==9001 for e in r['events']),r
             for ack in (None,dict(ok=False,error_code=429),dict(ok=False,error_code=400),dict(ok=True,result=dict(chat=dict(id=9002),message_id=1))):
                 failed=auto(callback=f'broadcastPreview_{unicode_id}',ad_ack=ack)
                 assert not any(x.startswith('yesSend2All') for x in buttons(failed)),failed
@@ -2452,6 +2470,142 @@ def main():
 
 
 
+
+        # Navigation retains the actual cursor and search, including when
+        # a committed new subject only becomes known inside the transaction.
+        def back_button(r):
+            return next(b for b in buttons(r) if b.startswith('promoBack_'))
+        def opens(r,mode):
+            return [b for b in buttons(r) if b.startswith('promoO_'+mode+'_')]
+        def stable_rows(r,mode):
+            return [b.rsplit('_',1)[0] for b in opens(r,mode)]
+        for i in range(25):
+            sql(f"""INSERT INTO customer_segments(title,definition,revision) VALUES ('nav-fixture-{i}','{{"kind":"everyone"}}',REPLACE(UUID(),'-',''))""")
+        ordinary=admin(callback='promoList_segment_0')
+        cursor=next(b for b in buttons(ordinary) if b.startswith('promoList_segment_') and not b.endswith('_0'))
+        ordinary=admin(callback=cursor)
+        expected=stable_rows(ordinary,'segment')
+        assert expected and all(len(b.encode())<=64 for b in buttons(ordinary))
+        r=admin(callback=opens(ordinary,'segment')[0])
+        back=back_button(r)
+        r=admin(callback=back)
+        assert stable_rows(r,'segment')==expected and r['user']['step']=='none',r
+        assert not buttons(admin(callback=back))
+        admin(callback='promoSearch_segment')
+        r=admin(text='nav-fixture-')
+        cursor=next(b for b in buttons(r) if b.startswith('promoSearchPage_'))
+        second=admin(callback=cursor)
+        expected=stable_rows(second,'segment')
+        assert len(expected)==5,expected
+        r=admin(callback=opens(second,'segment')[0])
+        target=int(opens(second,'segment')[0].split('_')[2])
+        back=back_button(r)
+        # Existing draft preview/resume, then discard and re-open/apply.
+        r=admin(callback=f'promoEdit_segment_{target}')
+        key=json.loads(sql('SELECT temp FROM users WHERE userid=9001'))['draft_key']
+        title=sql(f'SELECT title FROM customer_segments WHERE id={target}')
+        r=field(r,'title','nav-fixture-discard')
+        r=admin(callback=next_button(r,'preview'))
+        r=admin(callback='promoResume_'+key)
+        r=admin(callback=next_button(r,'discard'))
+        r=admin(callback=next(b for b in buttons(r) if b.startswith('promoD_')))
+        assert back in buttons(r) and sql(f'SELECT title FROM customer_segments WHERE id={target}')==title
+        assert sql(f"SELECT COUNT(*) FROM promotion_admin_drafts WHERE draft_key='{key}'")=='0'
+        r=admin(callback=f'promoEdit_segment_{target}')
+        r=field(r,'title','nav-fixture-applied')
+        r=save(r)
+        assert back in buttons(r) and sql(f'SELECT title FROM customer_segments WHERE id={target}')=='nav-fixture-applied'
+        r=admin(callback=back)
+        assert stable_rows(r,'segment')==expected,r
+        create=next(b for b in buttons(r) if b.startswith('promoEdit_segment_0_'))
+        r=admin(callback=create)
+        key=json.loads(sql('SELECT temp FROM users WHERE userid=9001'))['draft_key']
+        r=field(r,'title','nav-fixture-never-committed')
+        r=admin(callback=next_button(r,'discard'))
+        r=admin(callback=next(b for b in buttons(r) if b.startswith('promoD_')))
+        assert stable_rows(r,'segment')==expected and sql(f"SELECT COUNT(*) FROM promotion_admin_drafts WHERE draft_key='{key}'")=='0',r
+        r=admin(callback=next(b for b in buttons(r) if b.startswith('promoEdit_segment_0_')))
+        r=field(r,'title','nav-fixture-created')
+        r=save(r)
+        created=int(sql("SELECT id FROM customer_segments WHERE title='nav-fixture-created'"))
+        state=json.loads(sql('SELECT temp FROM users WHERE userid=9001'))
+        assert state['nav']['id']==created,r
+        r=admin(callback=back_button(r))
+        assert stable_rows(r,'segment')==expected+[f'promoO_segment_{created}_'+cursor.rsplit('_',1)[1]],r
+        # A saved/exited draft remains accessible from the drafts hub,
+        # without trapping subsequent typed commands in navigation state.
+        r=admin(callback=next(b for b in buttons(r) if b.startswith('promoEdit_segment_0_')))
+        r=field(r,'title','nav-fixture-saved-draft')
+        key=json.loads(sql('SELECT temp FROM users WHERE userid=9001'))['draft_key']
+        r=admin(callback=next_button(r,'save'))
+        assert 'promoResume_'+key in buttons(r) and r['user']['step']=='none'
+        r=admin(callback='promoResume_'+key)
+        r=admin(callback=next_button(r,'discard'))
+        admin(callback=next(b for b in buttons(r) if b.startswith('promoD_')))
+        cases.append('navigation_keyset_search_create_apply_resume_discard_save_exit')
+
+        # Archive restores the original archived keyset even when the row
+        # is no longer a member of that list after successful restoration.
+        sql("UPDATE customer_segments SET archived_at=UTC_TIMESTAMP(6) WHERE title LIKE 'nav-fixture-%'")
+        r=admin(callback='promoArchive_segment_0')
+        cursor=next(b for b in buttons(r) if b.startswith('promoArchive_segment_') and not b.endswith('_0'))
+        r=admin(callback=cursor)
+        expected=stable_rows(r,'segment')
+        opened=opens(r,'segment')[0];target=int(opened.split('_')[2])
+        r=admin(callback=opened);back=back_button(r)
+        r=admin(callback=next(b for b in buttons(r) if b.startswith('promoAsk_segment_restore_')))
+        r=admin(callback=next(b for b in buttons(r) if b.startswith('promoSegmentRestore_')))
+        assert back in buttons(r) and sql(f'SELECT archived_at IS NULL FROM customer_segments WHERE id={target}')=='1'
+        r=admin(callback=back)
+        assert stable_rows(r,'segment')==expected[1:],r
+        # Actor-specific search tokens and currently authorized roles only.
+        sql("UPDATE setting SET value='operator' WHERE type='ADMIN_ROLE_2003'")
+        r=admin(actor=2003,callback='promoSearch_archived_segment')
+        r=admin(actor=2003,text='nav-fixture')
+        cb=opens(r,'segment')[0]
+        assert not buttons(admin(callback=cb))
+        r=admin(actor=2003,callback=cb);back=back_button(r)
+        sql("UPDATE setting SET value='support' WHERE type='ADMIN_ROLE_2003'")
+        assert not buttons(admin(actor=2003,callback=back))
+        sql("UPDATE users SET step='none',temp=NULL WHERE userid=2003")
+        cases.append('navigation_archive_restore_cursor_actor_role_and_stale_return')
+
+        # Coupon pagination uses its existing descending offset list owner.
+        # The detail links share the same return state with independent
+        # grant and archive operations, retaining their own write guards.
+        def disc(**kw):return run('discount_admin',actor=9001,**kw)
+        for i in range(22):
+            sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use,is_active) VALUES ('nav-coupon-{i}','percent',10,0,50,1,1)")
+        second=disc(callback='discount_codes_2')
+        opened=next(b for b in opens(second,'coupon') if sql(f"SELECT hash_id FROM discounts WHERE id={int(b.split('_')[2])}").startswith('nav-coupon-'))
+        target=int(opened.split('_')[2])
+        assert opened.endswith('_2_n')
+        toggle=next(b for b in buttons(second) if b.startswith(f'toggleDiscount{target}_'))
+        r=disc(callback=toggle)
+        assert opened in buttons(r) and sql(f'SELECT is_active FROM discounts WHERE id={target}')=='0'
+        r=admin(callback=opened);back=back_button(r)
+        r=disc(callback=next(b for b in buttons(r) if b.startswith(f'toggleDiscount{target}_')))
+        assert back in buttons(r) and sql(f'SELECT is_active FROM discounts WHERE id={target}')=='1'
+        r=disc(callback=f'editDGrantUser{target}')
+        assert r['user']['step']==f'grantDiscountUser{target}',r
+        r=disc(text='2001 2')
+        assert back in buttons(r) and r['user']['step']=='promoEdit',r
+        assert sql(f'SELECT COUNT(*) FROM discount_allowance_adjustments WHERE discount_id={target}')=='1'
+        r=disc(callback=f'delDiscountConfirm{target}')
+        assert f'promoView_coupon_{target}' in buttons(r),r
+        r=admin(callback=f'promoView_coupon_{target}')
+        assert back in buttons(r),r
+        r=disc(callback=f'delDiscountConfirm{target}')
+        confirm=next(b for b in buttons(r) if b.startswith(f'delDiscount{target}_'))
+        r=disc(callback=confirm)
+        assert back in buttons(r) and sql(f'SELECT archived_at IS NOT NULL FROM discounts WHERE id={target}')=='1',r
+        r=admin(callback=back)
+        assert opened not in buttons(r) and all(b.endswith('_2_n') for b in opens(r,'coupon')),r
+        r=disc(callback='discount_codes_archived')
+        r=admin(callback=next(b for b in opens(r,'coupon') if b.startswith(f'promoO_coupon_{target}_')))
+        r=admin(callback=back_button(r))
+        assert any(b.startswith(f'promoO_coupon_{target}_') and b.endswith('_a') for b in buttons(r)),r
+        cases.append('navigation_coupon_page_detail_toggle_grant_archive_cancel_and_back')
 
     result=dict(status='PASS',complete=True,cases=len(cases),scenarios=cases,external_requests=0,production_mutations=0)
     if args.report:args.report.write_text(json.dumps(result))

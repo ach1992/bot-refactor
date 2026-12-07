@@ -327,7 +327,7 @@ function writeEditorLocked(\mysqli $db,array $row,string $step,?string $temp,$up
 }
 /** No Telegram request within this transaction. No old-message probe, no
  * durable journal for disposable UI. Return the consumed row on success. */
-function transitionEditor(\mysqli $db,int $actor,array $cached,string $next='none',?string $temp=null,?callable $mutate=null,$update=null): ?array {
+function transitionEditor(\mysqli $db,int $actor,array $cached,string $next='none',string|\Closure|null $temp=null,?callable $mutate=null,$update=null): ?array {
     $started=false;
     try {
         $status=$db->query('SELECT @@in_transaction AS active');
@@ -337,7 +337,9 @@ function transitionEditor(\mysqli $db,int $actor,array $cached,string $next='non
         $row=lockEditor($db,$actor,$cached);
         if (!editorAcceptsUpdate($row,$actor,$update)) throw new \DomainException('conversation_editor_update_stale');
         if ($mutate!==null) $mutate($db,$row);
-        writeEditorLocked($db,$row,$next,$temp,$update);
+        // A local mutation can determine the next subject (e.g. a new rule ID).
+        // Resolve that state under the same actor transaction, not a second update.
+        writeEditorLocked($db,$row,$next,$temp instanceof \Closure?$temp():$temp,$update);
         if (!$db->commit()) throw new \RuntimeException('conversation_commit');
         $started=false;
         return $row;
