@@ -147,7 +147,9 @@ mandatory conditions, alternative paths and global requirements are
 distinct. Nested Back returns to the parent and preserves the page;
 discard is explicit. No business eligibility or capacity limit is
 introduced by presentation paging. Read-only policy testing uses a selected actor, amount and route
-and never creates a payment or service obligation. It shows saved and
+and never creates a payment or service obligation. The test accepts a
+nonnegative amount, including zero to inspect exact numeric boundaries;
+this does not authorize or simulate real checkout admission. It shows saved and
 proposed overall results separately from each condition's own result,
 including unknown facts, using the same policy evaluator. Disabled paths
 are shown but do not count toward eligibility.

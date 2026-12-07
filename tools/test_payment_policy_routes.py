@@ -414,6 +414,33 @@ def check_routes(w, env, db=DB):
     cases.append('canonical_admin_history_and_read_only_test')
     assert effects()==admitted
 
+    # The read-only test must cover the actual nonnegative evaluator domain,
+    # including a zero cap, without admitting any real payment or changing
+    # the active policy. Use an otherwise allowed method to isolate the cap.
+    original=document()
+    fixture=document()
+    fixture['giftCardState']='on'
+    fixture['gatewayPaymentPolicies']['methods']['gift_card']=policy(path('ordinary_access',leaf('everyone')))
+    store(fixture);old=document()
+    r=admin(callback='gr|p|open_gift_card')
+    r=action(r,'cap');r=admin(text='۰')
+    assert editor()['draft']['first_admission_constraints']==[leaf('amount',operator='at_most',amount=0)]
+    r=action(r,'back');r=action(r,'back');r=action(r,'test')
+    draft=editor()['draft']
+    r=admin(text='2001 -1')
+    assert editor()['screen']=='test_input' and editor()['draft']==draft and document()==old and effects()==admitted
+    r=admin(text='2001 ۰');assert editor()['screen']=='test_route' and editor()['test']['amount']==0
+    r=action(r,'route_buy')
+    result=visible_body(next(e[1] for e in reversed(r['events']) if e[0] in ('send','edit')))
+    assert editor()['screen']=='test_result' and catalog_message('method_policy.test_allow') in result and catalog_message('method_policy.test_deny') not in result,result
+    r=action(r,'back');r=action(r,'test');r=admin(text='2001 1');r=action(r,'route_buy')
+    result=visible_body(next(e[1] for e in reversed(r['events']) if e[0] in ('send','edit')))
+    assert editor()['test']['amount']==1 and catalog_message('method_policy.test_allow') in result and catalog_message('method_policy.test_deny') in result,result
+    r=action(r,'back');r=action(r,'discard')
+    assert document()==old and effects()==admitted and r['user']['step']=='none'
+    store(original)
+    cases.append('canonical_read_only_zero_amount_cap_boundary')
+
     # Raw settings are real stored bytes in the isolated DB. Distinguish
     # invalid policy from unrelated duplicate-bearing historical fields.
     def raw_store(raw):

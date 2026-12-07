@@ -292,7 +292,9 @@ function achbotMethodPolicyEditorInput(array &$e,string $text,int $now,array $ed
     if ($e['screen']==='test_input') {
         $values=preg_split('/\s+/u',trim(\AchBot\Presentation\Text\copiedNumericRuns(achbotPromoGuideDigits($text))));
         if (count($values)!==2) throw new InvalidArgumentException('payment_policy_test_input');
-        $e['test']=['actor'=>achbotPromotionInputInt($values[0],1),'amount'=>achbotPromotionInputInt($values[1],1)];
+        // Match the read-only evaluator's nonnegative amount domain.
+        // This is not payment admission: zero can exercise an exact cap.
+        $e['test']=['actor'=>achbotPromotionInputInt($values[0],1),'amount'=>achbotPromotionInputInt($values[1],0)];
         $e['screen']='test_route';return;
     }
     if ($e['screen']==='audience') {achbotPromoGuideInput($e['audience'],$text,$now);return;}
