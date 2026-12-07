@@ -98,8 +98,8 @@ function achbotPromotionDependencyView(mysqli $db,int $id,int $page): array {
     $rows=[];$blocks=[\AchBot\Presentation\AdminRich\heading(achbotMessage('payment.promotions.dependencies').' — '.$s['title'],1)];
     foreach (achbotPromotionDependencyLines($deps) as $line) $blocks[]=\AchBot\Presentation\AdminRich\paragraph($line);
     foreach (array_slice($refs,$page*20,20) as $ref) {
-        $label=achbotPromotionKindLabel($ref['kind']).' — '.$ref['title'];
-        $blocks[]=\AchBot\Presentation\AdminRich\paragraph($label.' (#'.$ref['id'].') — '.
+        $label=\AchBot\Presentation\Text\namedReference((int)$ref['id'],achbotPromotionKindLabel($ref['kind']).' — '.$ref['title']);
+        $blocks[]=\AchBot\Presentation\AdminRich\paragraph($label.' — '.
             ($ref['future']?achbotMessage('payment.promotions.dependency_future'):achbotMessage('payment.promotions.dependency_historical')));
         $action='promoDO_'.$id.'_'.$page.'_'.$ref['kind'].'_'.$ref['id'];
         $rows[]=[achbotPromotionButton(achbotPromotionEditorLabel($label,64),$action)];

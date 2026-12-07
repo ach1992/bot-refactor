@@ -152,7 +152,7 @@ if (preg_match('/^broadcastSegments_([0-9]+)$/D',(string)$data,$m) &&
     foreach ($rows as $row) {
         if (count($keys)===20) {$more=true;break;}
         $last=(int)$row['id'];
-        $keys[]=[['text'=>$row['title'],'callback_data'=>'chooseSendGroup_seg_'.$last]];
+        $keys[]=[['text'=>\AchBot\Presentation\Text\namedReference($last,$row['title'],64),'callback_data'=>'chooseSendGroup_seg_'.$last]];
     }
     $rows->free();
     if ($more) $keys[]=[['text'=>achbotMessage('broadcast.routes.next_segments'),'callback_data'=>'broadcastSegments_'.$last]];

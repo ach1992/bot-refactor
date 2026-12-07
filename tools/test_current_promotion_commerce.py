@@ -773,6 +773,37 @@ def main():
         assert sql(f"SELECT COUNT(*) FROM promotion_admin_drafts WHERE draft_key='{key}'")=='0'
         assert json.loads(sql(f"SELECT definition FROM customer_segments WHERE id={guided_id}"))==guided
         cases.append('direct_leaf_edits_unavailable_selection_readonly_customer_check_discard')
+        # Replace entire nodes through the shared guided UI, without
+        # publishing or rewriting the saved group until explicit Apply.
+        r=open_edit('segment',guided_id)
+        r,target=guide_open(r,'definition');r=admin(callback=target)
+        key=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['draft_key']
+        def tree_definition():
+            return json.loads(sql(f"SELECT payload FROM promotion_admin_drafts WHERE draft_key='{key}'"))['definition']
+        assert tree_definition()==guided
+        r=guide(r,'child_1')
+        assert label(r,'_metric_replace')==catalog_message('payment.promotions.replace_group'),r
+        r=guide(r,'metric_replace')
+        assert catalog_message('payment.promotions.replace_group_help') in visible(r)
+        r=guide(r,'metric_category_finance');r=guide(r,'pick_wallet');r=guide(r,'pick_at_least')
+        assert tree_definition()==guided
+        r=guide(r,'previous');r=guide(r,'previous');r=guide(r,'metric_categories');r=guide(r,'tree')
+        assert tree_definition()==guided
+        r=guide(r,'metric_replace');r=guide(r,'metric_category_identity');r=guide(r,'pick_nonagents')
+        assert tree_definition()=={'kind':'all','conditions':[guided['conditions'][0],{'kind':'agent','value':False}]}
+        r=guide(r,'group_all');r=guide(r,'metric_add');r=guide(r,'metric_category_identity');r=guide(r,'pick_agents')
+        r=guide(r,'metric_replace');r=guide(r,'metric_category_identity');r=guide(r,'pick_everyone')
+        assert tree_definition()=={'kind':'all','conditions':[guided['conditions'][0],{'kind':'everyone'}]}
+        r=guide(r,'parent');r=guide(r,'metric_replace');r=guide(r,'metric_category_identity');r=guide(r,'pick_everyone')
+        assert tree_definition()=={'kind':'everyone'}
+        r=guide(r,'group_any');r=guide(r,'metric_add');r=guide(r,'metric_category_identity');r=guide(r,'pick_agents')
+        r=guide(r,'metric_replace');r=guide(r,'metric_category_finance');r=guide(r,'pick_wallet');r=guide(r,'pick_at_least')
+        r=admin(text='۵۰۰۰۰')
+        assert tree_definition()=={'kind':'wallet','operator':'at_least','amount':50000}
+        assert json.loads(sql(f"SELECT definition FROM customer_segments WHERE id={guided_id}"))==guided
+        r=guide(r,'return');r=guide_home(r);r=admin(callback=next_button(r,'discard'));admin(callback=next(b for b in buttons(r) if b.startswith('promoD_')))
+        assert sql(f"SELECT COUNT(*) FROM promotion_admin_drafts WHERE draft_key='{key}'")=='0'
+        cases.append('guided_whole_root_nested_all_any_replace_cancel_and_saved_invariance')
         # A dependency is not deleted or silently disabled when its group is
         # archived. Restoration changes group availability, not rule policy.
         dependency=campaign('group-dependency-fixture',rule_config(['standard'],segments=[guided_id]),amount=10)
@@ -1755,7 +1786,7 @@ def main():
             schedule=sql(f"SELECT automation_draft_config FROM send_list WHERE id={ident}")
             before_rule=sql(f"SELECT COALESCE(edit_automation_id,0) FROM send_list WHERE id={ident}")
             r=auto(callback=f'broadcastAutoDraft_{ident}')
-            r=auto(callback=cb(r,'broadcastCta_'))
+            r=auto(callback=cb(r,'broadcastCtaOpen_'))
             prior_token=None
             for mode in ('default','none','custom'):
                 if mode=='custom':
@@ -1796,7 +1827,7 @@ def main():
                 assert sql(f"SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id={ident}")=='0'
                 assert sql(f"SELECT COUNT(*) FROM broadcast_ad_entries WHERE broadcast_id={ident}")=='0'
                 r=auto(callback=f'broadcastAutoDraft_{ident}')
-                r=auto(callback=cb(r,'broadcastCta_'))
+                r=auto(callback=cb(r,'broadcastCtaOpen_'))
             # Restore inherited CTA so the existing end-to-end admission
             # and staged edit assertions retain their original fixtures.
             r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaMode_') and x.endswith('_default')))
@@ -2042,9 +2073,39 @@ def main():
         # Staged edit retains stable rule identity, occurrence and recipient
         # evidence. A new preview must use exactly the displayed revision.
         r=auto(callback=f'broadcastAutoRule_{rule}')
+        padding=[]
+        for i in range(21):
+            name='Same long dependency title '+('x'*100)+str(i)
+            sql(f"INSERT INTO send_list(type,title,text,text_html,state,target_group,delivery_purpose,audience_snapshot) SELECT 'text','{name}','fixture','fixture',0,target_group,'marketing',audience_snapshot FROM send_list WHERE id={j}")
+            padding.append(int(sql('SELECT MAX(id) FROM send_list')))
         edit=cb(r,'broadcastAutoEdit_');r=auto(callback=edit)
         stage=int(sql(f"SELECT id FROM send_list WHERE edit_automation_id={rule}"))
         assert stage!=j and sql(f"SELECT text FROM send_list WHERE id={j}")=='fixture'
+        assert f'broadcastAutoRule_{rule}' in buttons(r)
+        dep=admin(callback=f'promoO_segment_{seg}_0_n')
+        dep=admin(callback=f'promoDep_{seg}_0')
+        dep_labels=[b['text'] for e in dep['events'] if e[0] in ('send','edit') and e[2]
+            for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row
+            if b['callback_data'].startswith(f'promoDO_{seg}_0_broadcast_draft_')]
+        assert len(dep_labels)>1 and len(dep_labels)==len(set(dep_labels)),dep_labels
+        assert all(x.startswith('#') for x in dep_labels),dep_labels
+        page=1
+        dep=admin(callback=f'promoDep_{seg}_{page}')
+        target=f'promoDO_{seg}_{page}_broadcast_draft_{stage}'
+        assert target in buttons(dep),dep
+        r=admin(callback=target);back=cb(r,'promoDepReturn_')
+        original_title=sql(f"SELECT title FROM send_list WHERE id={stage}")
+        r=auto(callback=cb(r,'broadcastDraftTitle_'));r=auto(text=original_title)
+        assert back in buttons(r) and f'broadcastAutoRule_{rule}' not in buttons(r),r
+        r=admin(callback=back)
+        assert target in buttons(r) and f'promoDep_{seg}_0' in buttons(r),r
+        r=admin(callback=f'promoView_segment_{seg}')
+        assert any(x.startswith('promoBack_') for x in buttons(r)),r
+        r=admin(callback='promoHome')
+        sql("DELETE FROM send_list WHERE id IN ("+','.join(map(str,padding))+") AND state=0")
+        r=auto(callback=f'broadcastAutoDraft_{stage}')
+        assert f'broadcastAutoRule_{rule}' in buttons(r) and not any(b.startswith('promoDepReturn_') for b in buttons(r)),r
+        cases.append('staged_automation_dependency_back_nonfirst_page_and_normal_rule_fallback')
         old=cb(r,'broadcastDraftContent_')
         auto(callback=old)
         r=auto(text='Revised advertising content')
@@ -2137,6 +2198,48 @@ def main():
         r=admin(callback=f'promoView_segment_{seg}')
         assert any(x.startswith('promoBack_') for x in buttons(r)),r
         cases.append('broadcast_dependency_back_after_title_edit')
+        # Distinct same-name groups and two names that truncate to the
+        # same visible suffix. Verify actual callback/selection identity.
+        duplicate_ids=[]
+        for title in ['QA duplicate group','QA duplicate group','L'*100+' A','L'*100+' B']:
+            sql(f"INSERT INTO customer_segments(title,definition,revision) SELECT '{title}',definition,REPEAT('b',32) FROM customer_segments WHERE id={seg}")
+            duplicate_ids.append(int(sql('SELECT MAX(id) FROM customer_segments')))
+        def callback_labels(result):
+            return {b['callback_data']:b['text'] for e in result['events'] if e[0] in ('send','edit') and e[2]
+                for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row if 'callback_data' in b}
+        r=entry('message2All');exact_edit(r,840);r=entry('broadcastSegments_0');exact_edit(r,840)
+        labels=callback_labels(r)
+        for gid in duplicate_ids:
+            assert labels[f'chooseSendGroup_seg_{gid}'].startswith(f'#{gid} — '),labels
+        assert len({labels[f'chooseSendGroup_seg_{gid}'] for gid in duplicate_ids})==4
+        target=duplicate_ids[1]
+        r=entry(f'chooseSendGroup_seg_{target}');exact_edit(r,840)
+        r=auto(text='QA named reference fixture',ad_full_route=True,message_id=841)
+        created=int(sql('SELECT MAX(id) FROM send_list'))
+        assert sql(f"SELECT target_group FROM send_list WHERE id={created}")=='segment',r
+        assert sql(f"SELECT JSON_VALUE(audience_snapshot,'$.id') FROM send_list WHERE id={created}")==str(target),r
+        r=auto(text='QA named reference content',ad_full_route=True,message_id=842)
+        assert sql(f"SELECT JSON_VALUE(audience_snapshot,'$.id') FROM send_list WHERE id={created}")==str(target)
+        r=auto(callback=f'broadcastAutoDraft_{created}');r=auto(callback=cb(r,'broadcastDraftAudience_'))
+        labels=callback_labels(r)
+        for gid in duplicate_ids:
+            key=next(x for x in labels if x.startswith('broadcastDraftG_') and x.endswith(f'_seg_{gid}'))
+            assert labels[key].startswith(('✅ ' if gid==target else '')+f'#{gid} — '),labels
+        key=next(x for x in labels if x.startswith('broadcastDraftG_') and x.endswith(f'_seg_{duplicate_ids[0]}'))
+        r=auto(callback=key)
+        assert sql(f"SELECT JSON_VALUE(audience_snapshot,'$.id') FROM send_list WHERE id={created}")==str(duplicate_ids[0])
+        assert sql(f"SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id={created}")=='0'
+        auto(callback=discard_confirmation(r))
+        r=entry('broadcastMarketingGroups_0');exact_edit(r,840)
+        labels=callback_labels(r)
+        assert all(labels[f'broadcastMarketingPreview_{gid}'].startswith(f'#{gid} — ') for gid in duplicate_ids),labels
+        r=entry(f'broadcastMarketingPreview_{duplicate_ids[0]}');exact_edit(r,840)
+        assert f'#{duplicate_ids[0]} — QA duplicate group' in visible_body(r['events'][0][1]),r
+        sql("DELETE FROM customer_segments WHERE id IN ("+','.join(map(str,duplicate_ids))+")")
+        cases.append('named_group_reference_identity_creation_edit_preference_no_dispatch')
+        # Confirmed discard retains the minimal replay identity; subsequent
+        # no-new-draft checks use the resulting current row baseline.
+        before=sql("SELECT COUNT(*) FROM send_list")
         r=entry('message2All');exact_edit(r,840)
         r=entry(cb(r,'broadcastStart'));exact_edit(r,840)
         assert 'message2All' in buttons(r)
@@ -2212,7 +2315,7 @@ def main():
             raw=sql(f"SELECT COALESCE(button_definition,'NULL') FROM send_list WHERE id={i}")
             return None if raw=='NULL' else json.loads(raw)
         def cta_home(i=cta):
-            return auto(callback=cb(auto(callback=f'broadcastAutoDraft_{i}'),'broadcastCta_'))
+            return auto(callback=cb(auto(callback=f'broadcastAutoDraft_{i}'),'broadcastCtaOpen_'))
         r=cta_home()
         def controls(result):
             return [b for e in result['events'] if e[0] in ('send','edit') and e[2] for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row]
@@ -2230,7 +2333,7 @@ def main():
             catalog_message('admin_rich.broadcast_buttons')+': '+catalog_message('broadcast.cta.count_default') in visible_body(e[3]) for e in r['events']),r
         assert cb(r,'yesSend2All') and cb(r,'broadcastAutoSchedule_')
         assert not any(b.startswith('broadcastAutoGo_') for b in buttons(r))
-        r=auto(callback=cb(r,'broadcastCta_'))
+        r=auto(callback=cb(r,'broadcastCtaOpen_'))
 
         none=next(x for x in buttons(r) if x.startswith('broadcastCtaMode_') and x.endswith('_none'))
         assert not buttons(auto(actor=2003,callback=none))
@@ -2298,6 +2401,52 @@ def main():
         r=auto(callback=f'broadcastPreview_{cta}')
         assert json.loads(next(e[2]['reply_markup'] for e in r['events'] if e[0]=='ad_transport'))=={'inline_keyboard':[]}
         cases.append('actual_shared_cta_editor_modes_order_preview_and_stale_role_checks')
+        # Exercise both entry contexts and the second CTA page, not only
+        # the underlying layout mutation or a synthetic navigation state.
+        multi=[[{'kind':'buy','text':f'Fixture {i}'}] for i in range(6)]+[[{'kind':'url','text':'Fixture link','url':'https://example.invalid/original'}]]
+        encoded=json.dumps(multi,separators=(',',':')).encode().hex()
+        sql(f"INSERT INTO send_list(type,title,text,text_html,state,target_group,delivery_purpose,button_definition) VALUES ('text','CTA context fixture','fixture','fixture',0,'all','marketing',CONVERT(UNHEX('{encoded}') USING utf8mb4))")
+        contextual=int(sql('SELECT MAX(id) FROM send_list'))
+        r=auto(callback=f'broadcastPreview_{contextual}',sent_ids=[765,766])
+        old_approval=cb(r,'yesSend2All');start_revision=sql(f"SELECT draft_revision FROM send_list WHERE id={contextual}")
+        r=auto(callback=cb(r,'broadcastCtaOpen_'))
+        r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCta_') and x.endswith('_1')))
+        item=next(x for x in buttons(r) if x.startswith('broadcastCtaItem_') and x.endswith('_6'))
+        r=auto(callback=item);r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaInput_') and x.endswith('_link')))
+        r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCta_') and x.endswith('_1')))
+        assert item in buttons(r) and definition(contextual)==multi
+        r=auto(callback=cb(r,'broadcastCtaReturn_'))
+        assert catalog_message('broadcast.cta.review_return') in visible_body(body(r))
+        assert f'broadcastPreview_{contextual}' in buttons(r) and not any(x.startswith(('yesSend2All','broadcastAutoGo_')) for x in buttons(r))
+        assert not any(e[0] in ('ad_reply','ad_transport') for e in r['events']),r
+        assert sql(f"SELECT draft_revision FROM send_list WHERE id={contextual}")==start_revision
+        # Return still opens review without generating content when an edit
+        # changes the revision. The old actual approval cannot admit it.
+        r=auto(callback=cb(r,'broadcastCtaOpen_'))
+        r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCta_') and x.endswith('_1')))
+        r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaItem_') and x.endswith('_6')))
+        r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaInput_') and x.endswith('_label')))
+        r=auto(text='New fixture link')
+        assert any(x.startswith('broadcastCtaItem_') and x.endswith('_6') for x in buttons(r)),r
+        r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaItem_') and x.endswith('_6')))
+        r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaInput_') and x.endswith('_link')))
+        r=auto(text='https://example.invalid/revised')
+        expected=json.loads(json.dumps(multi));expected[6][0]={'kind':'url','text':'New fixture link','url':'https://example.invalid/revised'}
+        assert definition(contextual)==expected
+        r=auto(callback=cb(r,'broadcastCtaReturn_'))
+        assert catalog_message('broadcast.cta.review_return') in visible_body(body(r))
+        assert not any(e[0] in ('ad_reply','ad_transport') for e in r['events']) and not any(x.startswith(('yesSend2All','broadcastAutoGo_')) for x in buttons(r)),r
+        stale=auto(callback=old_approval)
+        assert sql(f"SELECT state FROM send_list WHERE id={contextual}")=='0'
+        assert sql(f"SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id={contextual}")=='0'
+        r=auto(callback=f'broadcastPreview_{contextual}',sent_ids=[765,766]);assert cb(r,'yesSend2All')!=old_approval
+        assert any(e[0]=='ad_transport' for e in r['events'])
+        r=cta_home(contextual)
+        assert f'broadcastAutoDraft_{contextual}' in buttons(r) and not any(x.startswith('broadcastCtaReturn_') for x in buttons(r))
+        r=auto(callback=f'broadcastAutoDraft_{contextual}')
+        assert not any(e[0] in ('ad_reply','ad_transport') for e in r['events'])
+        auto(callback=discard_confirmation(r))
+        cases.append('cta_review_origin_nested_page_cancel_revision_and_no_implicit_preview')
         # Forward stays native unless the owner explicitly selects copy.
         for protected in (False,True):
             r=auto(callback='chooseSendGroup_all',ad_full_route=True)
@@ -2376,7 +2525,7 @@ def main():
             if typ=='once':
                 old=cb(r,'broadcastAutoGo_')
                 r=auto(callback=f'broadcastAutoDraft_{extra}')
-                r=auto(callback=cb(r,'broadcastCta_'))
+                r=auto(callback=cb(r,'broadcastCtaOpen_'))
                 r=auto(callback=f'broadcastAutoDraft_{extra}')
                 r=auto(callback=cb(r,'broadcastAutoSchedule_'))
                 r=auto(callback=cb(r,'broadcastAutoMode_now_'))

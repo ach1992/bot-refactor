@@ -33,7 +33,7 @@ function achbotAutomationStatusLabel(string $s): string {
 /** A native read-only projection of the existing captured schedule and
  * content metadata. The separate content ACK and approval token are unchanged. */
 function achbotAutomationSummaryBlocks(array $job,array $c,array $snapshot,?int $count=null,bool $includeTracking=true): array {
-    $group=$snapshot['kind']==='segment'?$snapshot['title']:groupFa($snapshot['group']);
+    $group=achbotBroadcastAudienceLabel($snapshot);
     $facts=[
         [Rich\label('title'),$job['title'],'right'],[Rich\label('audience'),$group,'right'],
         [achbotMessage('admin_rich.broadcast_mode'),achbotAutomationModeLabel($c)],
@@ -69,7 +69,7 @@ function achbotAutomationDraftView(mysqli $db,int $actor,?int $message,int $id,s
     if (!$job) throw new DomainException('automation_draft_stale');
     $r=achbotBroadcastDraftRevision($job);$c=achbotAutomationDraftConfig($job);
     $snapshot=achbotBroadcastDraftSnapshot($job);
-    $group=$snapshot===null?(in_array($job['target_group'],['all','has','none','agents'],true)?groupFa($job['target_group']):achbotMessage('broadcast.auto.unavailable')):($snapshot['kind']==='segment'?$snapshot['title']:groupFa($snapshot['group']));
+    $group=$snapshot===null?(in_array($job['target_group'],['all','has','none','agents'],true)?groupFa($job['target_group']):achbotMessage('broadcast.auto.unavailable')):achbotBroadcastAudienceLabel($snapshot);
     $complete=$job['type']!=='draft';$staged=$job['edit_automation_id']!==null;
     $marketing=$job['delivery_purpose']==='marketing';
     if (!in_array($section,['draft','schedule','tracking'],true) ||
@@ -90,7 +90,7 @@ function achbotAutomationDraftView(mysqli $db,int $actor,?int $message,int $id,s
             achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.edit_audience'),'broadcastDraftAudience_'.$id.'_'.$r.'_0')
         ];
         if ($complete && $job['type']!=='forwardall')
-            $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.cta.menu'),'broadcastCta_'.$id.'_'.$r.'_0');
+            $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.cta.menu'),'broadcastCtaOpen_'.$id.'_'.$r.'_draft');
         if ($job['type']==='forwardall' && achbotBroadcastCopyAvailable($job)) {
             $body.="\n".achbotMessage('broadcast.cta.forward_copy_hint');
             $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.cta.copy'),'broadcastAutoCopy_'.$id.'_'.$r);
@@ -137,7 +137,7 @@ function achbotAutomationDraftView(mysqli $db,int $actor,?int $message,int $id,s
     $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.routes.broadcast_start.button.5734fc6a07'),'broadcastDraftDiscard_'.$id.'_'.achbotBroadcastDiscardToken($job,$actor));
     if ($section==='draft') {
         $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.saved_draft'),'broadcastAutoDrafts_0');
-        $rows[]=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),$staged?'broadcastAutoRule_'.$job['edit_automation_id']:achbotBroadcastDependencyBack($db,$actor,'broadcast_draft',$id,'message2All'));
+        $rows[]=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),achbotBroadcastDependencyBack($db,$actor,'broadcast_draft',$id,$staged?'broadcastAutoRule_'.$job['edit_automation_id']:'message2All'));
     } else $rows[]=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),'broadcastAutoDraft_'.$id);
     achbotBroadcastCleanupEmit($actor,$message,$body,$rows);
 }
@@ -153,13 +153,13 @@ function achbotBroadcastDraftAudienceView(mysqli $db,int $actor,?int $message,in
         $rows[]=achbotBroadcastCleanupButton(($current===$group?'✅ ':'').groupFa($group),$prefix.$group);
     $q=achbotBroadcastQuery($db,'SELECT id,title FROM customer_segments WHERE archived_at IS NULL AND id>? ORDER BY id LIMIT 21',[$after]);
     $items=$q->fetch_all(MYSQLI_ASSOC);$q->free();$more=count($items)>20;if ($more) array_pop($items);
-    foreach ($items as $row) $rows[]=achbotBroadcastCleanupButton(($current==='seg_'.$row['id']?'✅ ':'').mb_strimwidth($row['title'],0,48,'…','UTF-8'),$prefix.'seg_'.$row['id']);
+    foreach ($items as $row) $rows[]=achbotBroadcastCleanupButton(($current==='seg_'.$row['id']?'✅ ':'').\AchBot\Presentation\Text\namedReference((int)$row['id'],$row['title'],48),$prefix.'seg_'.$row['id']);
     if ($more) $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.routes.next_segments'),$page.end($items)['id']);
     if ($after>0) $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.routes.first_segments'),$page.'0');
     $rows[]=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),'broadcastAutoDraft_'.$id);
     $body=achbotMessage('broadcast.auto.edit_audience');
     if ($snapshot!==null) {
-        $name=$snapshot['kind']==='segment'?$snapshot['title']:groupFa($snapshot['group']);
+        $name=achbotBroadcastAudienceLabel($snapshot);
         $body.="\n".achbotMessage('broadcast.auto.current_audience',['name'=>htmlspecialchars($name,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8')]);
         if ($snapshot['kind']==='segment' && !achbotSegmentRead($db,(int)$snapshot['id'],time()))
             $body.="\n".achbotMessage('broadcast.auto.audience_unavailable');
@@ -178,28 +178,33 @@ function achbotBroadcastEmitApproval(array $job,int $actor,string|array $body,ar
     if ($approval!==null && $previous!==null && $approval!==$previous && $identity['message_id']!==$previous)
         \AchBot\Telegram\Conversation\retireTransientControls($actor,$previous);
 }
-function achbotBroadcastShowPreview(int $id,array $preview,int $actor,?int $previous=null): void {
-    $snapshot=$preview['snapshot'];$job=$preview['job'];
-    $group=$snapshot['kind']==='segment'?$snapshot['title']:groupFa($snapshot['group']);
-    $marketing=$preview['purpose']==='marketing';
+/** One review projection, with admission controls only for an explicitly
+ * requested, freshly prepared preview. Returning from CTA edits is a read
+ * of the current draft, not a new content/approval request. */
+function achbotBroadcastReviewProjection(int $id,int $actor,array $job,?array $snapshot,?array $preview=null): array {
+    $group=$snapshot===null?achbotMessage('broadcast.auto.unavailable'):achbotBroadcastAudienceLabel($snapshot);
+    $marketing=$job['delivery_purpose']==='marketing';
     $c=achbotAutomationDraftConfig($job);
     $blocks=[Rich\heading(achbotMessage('broadcast.auto.preview_heading'),1),
         Rich\facts([
             [Rich\label('title'),(string)$job['title']],[Rich\label('audience'),$group],
-            [achbotMessage('admin_rich.broadcast_estimate'),number_format($preview['count'])],
+            ...($preview===null?[]:[[achbotMessage('admin_rich.broadcast_estimate'),number_format($preview['count'])]]),
             [Rich\label('type'),achbotMessage($marketing?'broadcast.auto.purpose_marketing_label':'broadcast.auto.purpose_service_label')],
             [achbotMessage('admin_rich.broadcast_mode'),$c===null?achbotMessage('broadcast.auto.immediate'):achbotAutomationModeLabel($c)],
             [achbotMessage('admin_rich.broadcast_buttons'),achbotBroadcastButtonSummary($job)]
         ],'right')];
     $rows=[];
-    if (!$preview['scheduled'] && $job['edit_automation_id']===null)
+    if ($preview===null) $blocks[]=Rich\paragraph(achbotMessage('broadcast.cta.review_return'));
+    if ($preview!==null && !$preview['scheduled'] && $job['edit_automation_id']===null)
         $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.routes.broadcast_start.button.8157c7d122'),'yesSend2All'.$id.'_'.$preview['token']);
-    else $blocks[]=Rich\paragraph(achbotMessage($job['edit_automation_id']!==null?
+    elseif ($c!==null || $job['edit_automation_id']!==null) $blocks[]=Rich\paragraph(achbotMessage($job['edit_automation_id']!==null?
         'broadcast.auto.future_edit_note':'broadcast.auto.scheduled_review'));
-    if ($marketing) $blocks[]=Rich\paragraph(!($preview['trackable']??false)?achbotMessage('broadcast.auto.forward_unmeasurable'):
-        ($preview['tracking_seconds']===null?achbotMessage('broadcast.auto.tracking_off'):
-            achbotMessage('broadcast.auto.tracking_on',['track'=>achbotAutomationDuration($preview['tracking_seconds']),
-                'attribute'=>achbotAutomationDuration($preview['attribution_seconds'])])));
+    $trackable=$preview['trackable']??($marketing && $job['type']!=='forwardall');
+    $windows=$job['type']==='forwardall'?null:achbotAdWindows($job);
+    if ($marketing) $blocks[]=Rich\paragraph(!$trackable?achbotMessage('broadcast.auto.forward_unmeasurable'):
+        ($windows===null?achbotMessage('broadcast.auto.tracking_off'):
+            achbotMessage('broadcast.auto.tracking_on',['track'=>achbotAutomationDuration($windows['track']),
+                'attribute'=>achbotAutomationDuration($windows['attribute'])])));
     $blocks[]=Rich\paragraph(achbotMessage($marketing?'broadcast.routes.purpose_marketing':'broadcast.routes.purpose_service'));
     $blocks[]=Rich\paragraph(achbotMessage('broadcast.routes.preview_audience'));
     $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.edit_message_audience'),'broadcastAutoDraft_'.$id);
@@ -208,23 +213,34 @@ function achbotBroadcastShowPreview(int $id,array $preview,int $actor,?int $prev
         $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.cta.copy'),'broadcastAutoCopy_'.$id.'_'.achbotBroadcastDraftRevision($job));
     }
     if ($job['type']!=='forwardall') {
-        $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.cta.menu'),'broadcastCta_'.$id.'_'.achbotBroadcastDraftRevision($job).'_0');
-        if (achbotAdWindows($job)!==null && !achbotBroadcastHasPurchaseButton($job))
+        $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.cta.menu'),'broadcastCtaOpen_'.$id.'_'.achbotBroadcastDraftRevision($job).'_review');
+        if ($windows!==null && !achbotBroadcastHasPurchaseButton($job))
             $blocks[]=Rich\paragraph(achbotMessage('broadcast.cta.tracking_without_buy'));
     }
     if ($marketing) {
         $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.schedule_menu'),'broadcastAutoSchedule_'.$id);
-        if ($preview['trackable']??false)
+        if ($trackable)
             $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.tracking_menu'),'broadcastAutoTracking_'.$id);
     }
     if ($job['edit_automation_id']===null)
         $rows[]=achbotBroadcastCleanupButton(achbotMessage($marketing?'broadcast.routes.switch_service':'broadcast.routes.switch_marketing'),'broadcastPurpose_'.($marketing?'service':'marketing').'_'.$id.'_'.achbotBroadcastDraftRevision($job));
     $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.routes.refresh_preview'),'broadcastPreview_'.$id);
     $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.routes.broadcast_start.button.5734fc6a07'),'broadcastDraftDiscard_'.$id.'_'.achbotBroadcastDiscardToken($job,$actor));
-    achbotBroadcastEmitApproval($job,$actor,Rich\document($blocks),$rows,$previous);
+    return [Rich\document($blocks),$rows];
 }
-function achbotAutomationTransition(mysqli $db,int $actor,int $primary,array $cached,$update,callable $action): void {
-    [$next,$temp]=achbotBroadcastNavigationDestination(achbotBroadcastNavigation($cached),$update);
+function achbotBroadcastShowPreview(int $id,array $preview,int $actor,?int $previous=null): void {
+    $job=$preview['job'];
+    [$body,$rows]=achbotBroadcastReviewProjection($id,$actor,$job,$preview['snapshot'],$preview);
+    achbotBroadcastEmitApproval($job,$actor,$body,$rows,$previous);
+}
+function achbotBroadcastReviewView(mysqli $db,int $actor,?int $message,int $id): void {
+    $job=achbotBroadcastReadDraft($db,$id);
+    if (!$job || $job['type']==='draft') throw new DomainException('broadcast_draft_stale');
+    [$body,$rows]=achbotBroadcastReviewProjection($id,$actor,$job,achbotBroadcastDraftSnapshot($job));
+    achbotBroadcastCleanupEmit($actor,$message,$body,$rows);
+}
+function achbotAutomationTransition(mysqli $db,int $actor,int $primary,array $cached,$update,callable $action,?array $origin=null): void {
+    [$next,$temp]=achbotBroadcastNavigationDestination($origin??achbotBroadcastNavigation($cached),$update);
     if (\AchBot\Telegram\Conversation\transitionEditor($db,$actor,$cached,$next,$temp,
         static function(mysqli $db) use($actor,$primary,$action): void {
             if (achbotAutomationActor($db,$actor,$primary,true)===null) throw new DomainException('automation_denied');
@@ -249,7 +265,7 @@ function achbotAutomationListView(mysqli $db,int $actor,?int $message,string $ty
         "SELECT a.id,a.state,s.title FROM broadcast_automations a JOIN send_list s ON s.id=a.template_job_id WHERE a.id>? AND a.state".($type==='archived'?"='archived'":"<>'archived'")." ORDER BY a.id LIMIT 21",[$after]);
     $items=$q->fetch_all(MYSQLI_ASSOC);$q->free();$more=count($items)>20;if ($more) array_pop($items);
     $rows=[];
-    foreach ($items as $row) $rows[]=achbotBroadcastCleanupButton(mb_strimwidth((string)$row['title'],0,48,'…','UTF-8').
+    foreach ($items as $row) $rows[]=achbotBroadcastCleanupButton(\AchBot\Presentation\Text\namedReference((int)$row['id'],(string)$row['title'],48).
         ($draft?'':' — '.achbotAutomationStatusLabel($row['state'])),($draft?'broadcastAutoDraft_':'broadcastAutoRule_').$row['id']);
     $prefix=$draft?'broadcastAutoDrafts_':($type==='archived'?'broadcastAutoArchived_':'broadcastAutoList_');
     if ($more) $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.routes.next_segments'),$prefix.end($items)['id']);

@@ -15,6 +15,7 @@ function achbotBroadcastQuery(mysqli $db,string $sql,array $params=[]): mysqli_r
 require_once __DIR__.'/../Customers/Segments.php';
 require_once __DIR__.'/../Customers/MarketingPreference.php';
 require_once __DIR__.'/../Telegram/Conversation.php';
+require_once __DIR__.'/../Presentation/Text.php';
 require_once __DIR__.'/Attribution.php';
 require_once __DIR__.'/Buttons.php';
 require_once __DIR__.'/Content.php';
@@ -517,7 +518,12 @@ function achbotBroadcastNavigation(array $row): ?array {
     $token=json_decode((string)($row['temp']??''),true);
     $origin=$token['broadcast_origin']??null;
     if (!is_array($origin)) return null;
-    if (($origin['kind']??null)==='marketing') return ['kind'=>'marketing'];
+    $cta=$origin['cta_review']??null;
+    if ($cta!==null && (!is_int($cta) || $cta<1)) return null;
+    if (in_array($origin['kind']??null,['marketing','admin'],true)) {
+        if ($origin['kind']==='admin' && $cta===null) return null;
+        return ['kind'=>$origin['kind']]+($cta===null?[]:['cta_review'=>$cta]);
+    }
     if (($origin['kind']??null)!=='dependency' ||
         !is_int($origin['group']??null) || $origin['group']<1 ||
         !is_int($origin['page']??null) || $origin['page']<0 ||
@@ -539,7 +545,7 @@ function achbotBroadcastNavigationTemp(?array $origin,int $event,int $opened,?in
     return json_encode($state,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
 }
 function achbotBroadcastNavigationDestination(?array $origin,$update): array {
-    return $origin===null?['none',null]:
+    return $origin===null || (($origin['kind']??null)==='admin' && !isset($origin['cta_review']))?['none',null]:
         ['broadcastBrowse',achbotBroadcastNavigationTemp($origin,(int)$update->update_id,time())];
 }
 function achbotBroadcastRootAction(mysqli $db,int $actor): string {
@@ -555,6 +561,11 @@ function achbotBroadcastDependencyBack(mysqli $db,int $actor,string $subject,int
     if (($origin['kind']??null)==='dependency' && $origin['subject']===$subject && $origin['id']===$id)
         return 'promoDepReturn_'.$origin['token'];
     return $fallback==='message2All' && ($origin['kind']??null)==='marketing'?'broadcastRootMarketing':$fallback;
+}
+
+/** An advertising audience snapshot is a reference, not a unique title. */
+function achbotBroadcastAudienceLabel(array $snapshot): string {
+    return $snapshot['kind']==='segment'?\AchBot\Presentation\Text\namedReference((int)$snapshot['id'],(string)$snapshot['title']):groupFa($snapshot['group']);
 }
 
 /** Fresh, private staff editor with the existing update-generation proof. */

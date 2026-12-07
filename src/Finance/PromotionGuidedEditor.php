@@ -207,7 +207,7 @@ function achbotPromoGuideNodeLabel(array $n,bool $exact=false): string {
 function achbotAudienceProjectionReferenceLine(int $id,?string $title,?bool $available=null,bool $exact=false): string {
     $label=$title??($exact?achbotMessage('payment.promotions.preview_missing_reference'):achbotMessage('payment.promotions.missing_target'));
     if ($title!==null && $available===false) $label.=' — '.achbotMessage('payment.promotions.preview_unavailable_reference');
-    return '#'.$id.' — '.$label;
+    return \AchBot\Presentation\Text\namedReference($id,$label);
 }
 function achbotAudienceProjectionIds(mysqli $db,string $field,array $ids,bool $exact=false): array {
     if ($field==='users') return array_map('strval',$ids);
@@ -571,6 +571,7 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
             if ($from>20) $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.first'),'treepage_0');
             $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.guide_add_condition'),'metric_add');
             $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.guide_add_group'),'subgroup');
+            $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.replace_group'),'metric_replace');
         } else {
             if (in_array($node['kind'],['users','referred'],true))
                 $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.edit_selection'),'edit_selection');
@@ -604,6 +605,10 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
         $title=match($screen){'metrics'=>achbotMessage('payment.promotions.guide_add_condition'),'operators'=>achbotMessage('payment.promotions.guide_operator'),'statuses'=>achbotMessage('payment.promotions.guide_subscription'),default=>achbotMessage('payment.promotions.guide_window')};
         $choices=match($screen){'metrics'=>achbotPromoGuideMetrics(),'operators'=>achbotPromoGuideOps(),'statuses'=>achbotPromoGuideStatuses(),default=>['all'=>achbotMessage('payment.promotions.all'),'days'=>achbotMessage('payment.promotions.guide_duration_days')]};
         if ($screen==='metrics') {
+            if (($n['operation']??null)==='replace' &&
+                isset(achbotPromoGuideNode(achbotPromoGuideRoot($d,$n['field']),$n['path'])['conditions'])) {
+                $title=achbotMessage('payment.promotions.replace_group')."\n".achbotMessage('payment.promotions.replace_group_help');
+            }
             $categories=achbotPromoGuideMetricCategories();
             $category=$n['metric_category']??null;
             if ($category===null) {
@@ -695,7 +700,7 @@ function achbotPromoGuideSetLeaf(array &$d,array &$n,array $leaf,int $now): void
         achbotPromoGuideReplace($root,$path,$node);
     } else achbotPromoGuideReplace($root,$path,$leaf);
     achbotPromoGuideStoreRoot($d,$n['field'],$root);
-    $n=['screen'=>'tree','section'=>$n['section'],'field'=>$n['field'],'path'=>$path,'parent_pages'=>$n['parent_pages']??[],'after'=>$n['tree_after']??$n['after']??0];
+    $n=['screen'=>'tree','section'=>$n['section'],'field'=>$n['field'],'path'=>$path,'parent_pages'=>$n['parent_pages']??[],'after'=>($n['operation']??'replace')==='add'?($n['tree_after']??$n['after']??0):0];
 }
 function achbotPromoGuideMetricLeaf(string $metric): ?array {
     return match($metric) {

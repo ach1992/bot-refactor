@@ -25,6 +25,14 @@ function copiedNumericRuns(string $value): string {
     return preg_replace('/(?<![^\s,\x{060C}])\x{2066}([0-9]+(?:[ \t,\x{060C}]+[0-9]+)*)\x{2069}(?![^\s,\x{060C}])/u','$1',$value)??$value;
 }
 
+/** Stable reference presentation: keep the numeric identity when shortening
+ * a display title. Width is a presentation budget only, never a stored limit. */
+function namedReference(int $id,string $title,?int $width=null): string {
+    $prefix='#'.$id.' — ';
+    if ($width!==null) $title=mb_strimwidth($title,0,max(0,$width-mb_strwidth($prefix,'UTF-8')),'…','UTF-8');
+    return $prefix.$title;
+}
+
 /** Format data at its text sink; never use this for native URL/button values. */
 function destinationText($value,?string $parseMode=null): string {
     $text=(string)$value;

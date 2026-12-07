@@ -25,7 +25,7 @@ function achbotBroadcastPreferenceHandle(mysqli $db,int $actor,int $primary,$upd
         $last=0;$more=false;
         foreach ($r as $row) {
             if (count($rows)===20) {$more=true;break;}
-            $last=(int)$row['id'];$rows[]=achbotBroadcastCleanupButton($row['title'],'broadcastMarketingPreview_'.$last);
+            $last=(int)$row['id'];$rows[]=achbotBroadcastCleanupButton(\AchBot\Presentation\Text\namedReference($last,$row['title'],64),'broadcastMarketingPreview_'.$last);
         }
         $r->free();
         if ($more) $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.routes.next_segments'),'broadcastMarketingGroups_'.$last);
@@ -38,7 +38,7 @@ function achbotBroadcastPreferenceHandle(mysqli $db,int $actor,int $primary,$upd
         $p=achbotMarketingGroupPreview($db,$actor,$primary,$scope);
         if ($p!==null) {
             $body=achbotMessageHtml('broadcast.preference.summary',[
-                'group'=>$p['title']??achbotMessage('labels.all_users_button'),
+                'group'=>$scope===0?achbotMessage('labels.all_users_button'):\AchBot\Presentation\Text\namedReference($scope,$p['title']??''),
                 'enabled'=>number_format($p['enabled']),'disabled'=>number_format($p['disabled']),
                 'excluded'=>number_format($p['excluded'])]);
             if (!$stats) {

@@ -45,7 +45,9 @@ function achbotBroadcastButtonView(mysqli $db,int $actor,?int $message,int $id,i
     $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.cta.add'),'broadcastCtaChoose_'.$p.count($buttons));
     $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.cta.default'),'broadcastCtaMode_'.$p.'default');
     $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.cta.remove_all'),'broadcastCtaMode_'.$p.'none');
-    $rows[]=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),'broadcastAutoDraft_'.$id);
+    $origin=achbotBroadcastNavigationFor($db,$actor);
+    $back=($origin['cta_review']??null)===$id?'broadcastCtaReturn_'.$p.'0':'broadcastAutoDraft_'.$id;
+    $rows[]=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),$back);
     achbotBroadcastCleanupEmit($actor,$message,$body,$rows);
 }
 function achbotBroadcastButtonChoose(int $actor,?int $message,int $id,string $rev,int $index): void {
@@ -71,7 +73,7 @@ function achbotBroadcastButtonHandle(mysqli $db,int $actor,int $primary,array $c
     try {
         if ($input) {
             $id=(int)$m[1];$rev=$m[2];$index=(int)$m[3];$kind=$m[4];
-        } elseif (preg_match('/\\AbroadcastCta(Input|Item|Choose|Move|Mode|Remove)?_([1-9][0-9]*)_([a-f0-9]{16})_([A-Za-z0-9_]+)\\z/D',$action,$parts)) {
+        } elseif (preg_match('/\\AbroadcastCta(Open|Return|Input|Item|Choose|Move|Mode|Remove)?_([1-9][0-9]*)_([a-f0-9]{16})_([A-Za-z0-9_]+)\\z/D',$action,$parts)) {
             $id=(int)$parts[2];$rev=$parts[3];$operation=$parts[1];$value=$parts[4];
         } else throw new DomainException('broadcast_buttons_invalid');
         $back='broadcastAutoDraft_'.$id;
@@ -106,6 +108,18 @@ function achbotBroadcastButtonHandle(mysqli $db,int $actor,int $primary,array $c
             if ($index===count($buttons)) $layout[]=[$button];
             else {[$row,$col]=$positions[$index];$layout[$row][$col]=$button;}
             $save($layout);achbotBroadcastButtonView($db,$actor,$message,$id,intdiv($index,6));
+        } elseif ($operation==='Open' && in_array($value,['draft','review'],true)) {
+            $origin=achbotBroadcastNavigation($cached)??['kind'=>'admin'];
+            unset($origin['cta_review']);
+            if ($value==='review') $origin['cta_review']=$id;
+            achbotAutomationTransition($db,$actor,$primary,$cached,$update,static function(mysqli $db):void{},$origin);
+            achbotBroadcastButtonView($db,$actor,$message,$id);
+        } elseif ($operation==='Return' && $value==='0') {
+            $origin=achbotBroadcastNavigation($cached);
+            if (($origin['cta_review']??null)!==$id) throw new DomainException('broadcast_draft_stale');
+            unset($origin['cta_review']);
+            achbotAutomationTransition($db,$actor,$primary,$cached,$update,static function(mysqli $db):void{},$origin);
+            achbotBroadcastReviewView($db,$actor,$message,$id);
         } elseif ($operation==='') {
             if (preg_match($inputPattern,(string)($cached['step']??'')))
                 achbotAutomationTransition($db,$actor,$primary,$cached,$update,static function(mysqli $db):void{});

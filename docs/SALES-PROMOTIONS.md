@@ -143,6 +143,9 @@ must hold. Numbered controls open the condition shown in the message body.
 Choose the condition category, comparison and time window with contextual
 guidance. Existing conditions expose direct value, operator, period and
 selection editing as applicable; a leaf edit leaves sibling conditions intact.
+An ALL/ANY group, including the root or a nested group, can be replaced
+with one condition or everyone. The original subtree survives navigation
+and cancellation until a valid replacement is completed in the draft.
 Selected customer lists and buttons use numeric IDs only. Name and username
 search remain available internally; a numeric query matches the exact ID,
 including absent IDs already selected. The selector starts with a compact
@@ -189,7 +192,11 @@ coupons, gateway eligibility and broadcasts are preserved. Group detail
 lists referencing rules and draft/automation dependencies. Opening an
 advertising dependency preserves the group's originating list/search cursor
 and dependency page in the actor's temporary navigation state, including
-while editing its draft. Advertising opened from Sales & Marketing returns
+while editing its draft, including staged future automation edits. A
+matching dependency origin takes priority over the ordinary automation-rule
+return. Named advertising group choices and dependency controls preserve
+the numeric reference even for duplicate or shortened titles. Advertising
+opened from Sales & Marketing returns
 there; the direct admin entry returns to the admin panel. Navigation does
 not confer permission or change any stored business definition. Archiving retains
 the definition and historical evidence but makes it unavailable for future
@@ -273,8 +280,12 @@ buttons, scheduling, tracking, purpose, refresh and discard are separate
 applicable actions. The button editor distinguishes the authored label
 from its destination/action; named edit controls identify each button,
 including duplicate-label positions. Edit text or a custom URL independently,
-or explicitly change the button action. Return to the composer without
-generating a new private preview; Preview remains a deliberate action.
+or explicitly change the button action. Return to the originating draft
+or review screen, retaining context across button pages and input edits.
+Returning to review reads the current draft without sending content,
+reusing old approval controls or presenting an obsolete recipient count;
+refreshing the private content preview and obtaining valid approval remain
+deliberate actions.
 Restore default and remove all are
 explicit replacements of the configured layout; the existing empty,
 custom and inherited-default modes and stored button order remain intact.
