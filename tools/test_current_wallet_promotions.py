@@ -318,14 +318,21 @@ def exercise():
             payload=next(e[1] for e in reversed(r['events']) if e[0] in ('edit','send'))
             assert isinstance(payload,dict) and payload['is_rtl'] and payload['skip_entity_detection'],r
             assert not any(b.startswith('promoP_') for b in buttons(r)),r
-            blocks=payload['blocks']
-            assert len(blocks)%2==0
+            # Native previews contain ordered paragraph facts under each
+            # heading. Compare complete section content, not legacy chunks.
             sections={}
-            for i in range(0,len(blocks),2):
-                heading,text=blocks[i:i+2]
-                assert heading['type']=='heading' and text['type']=='paragraph' and heading['text'] not in sections
-                sections[heading['text']]=text['text']
-            return sections
+            heading=None
+            for block in payload['blocks']:
+                if block['type']=='heading':
+                    assert heading is None or sections[heading],payload
+                    heading=block['text']
+                    assert heading not in sections,payload
+                    sections[heading]=[]
+                else:
+                    assert block['type']=='paragraph' and heading is not None,block
+                    sections[heading].append(block['text'])
+            assert sections and sections[heading],payload
+            return {key:'\n'.join(lines) for key,lines in sections.items()}
         msg=lambda key,**kw:catalog_message('payment.promotions.'+key,**kw)
         def value(key,text):return msg(key)+': '+str(text)
         def schedule(d):
