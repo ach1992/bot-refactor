@@ -30,7 +30,7 @@ The plan records both selected and skipped checks and affected lint files.
 
 - Documentation-only changes (including the acceptance scenario guide)
   and identical trees execute no runtime tests. Existing explicitly
-  opt-in benchmark/probe/simulator edits with no registered test consumer
+  opt-in benchmark/probe edits with no registered test consumer
   do not trigger unrelated product tests. Scenario JSON changes select
   the offline driver validation, including glob-discovered scenarios.
   Optional Telegram dependency changes select that same offline check;
@@ -225,18 +225,24 @@ supported by actual evidence and retain the original outcome. Review and
 validation bind an exact source identity; docs-only deltas do not change
 reviewed functional blobs.
 
-## Optional real Telegram functional acceptance
+## Real Telegram functional acceptance
 
 Use the [acceptance scenario catalogue](../tools/ACCEPTANCE.md) to select
 cross-layer journeys and fault variants. Keep actual installed evidence in
 the active acceptance issue, not the product specification.
 
-The opt-in [Telethon driver](../tools/telegram_e2e.py) tests text and
-keyboard behavior through real user messages and callbacks, not fabricated
-webhook updates. It complements the existing deterministic PHP/MariaDB
-fixtures; it does not run on a live merchant/provider, replace the
-ledger assertions or certify visual layout. Normal CI runs its offline
-driver regressions without Telethon, credentials or network calls.
+Use [Telyx](https://github.com/AChWorks/telyx) for actual end-to-end
+interaction on dedicated authorized accounts and the test bot. Recover
+the installed tool's current capabilities, scenario schema and configured
+identities before running; see its [scenario guide](https://github.com/AChWorks/telyx/blob/main/docs/SCENARIOS.md).
+Real message/button observations and backend assertions complement
+deterministic PHP/MariaDB checks. Neither protocol interaction nor
+source validation alone certifies visual layout.
+
+The existing opt-in [Telethon driver](../tools/telegram_e2e.py) is an
+independent direct real-network utility; the following instructions
+apply only when that utility is specifically needed. Normal CI runs its
+offline driver regressions without Telethon, credentials or network calls.
 
 Use a dedicated, operator-owned, authorized test user and isolated bot
 with a fresh disposable canonical-schema database, synthetic providers,
@@ -303,72 +309,37 @@ result is only the Telegram expectation result; correlate with the
 existing source-owned database/ledger assertions, actual installed
 version, Native observations and role-specific state before accepting
 each business case. Extend only for real remaining scenarios, including
-media/receipt and multi-actor flows; they can first be qualified in the isolated simulator.
+media/receipt and multi-actor flows, using Telyx and the existing dedicated QA instance.
 Keep deterministic recovery/interleaving tests in their existing owners.
-
-## Optional stateful Telegram simulator acceptance
-
-Use [tgfake v1.6.0](https://github.com/EvilFreelancer/tgfake/tree/v1.6.0)
-as the current qualified offline interaction backend for AChBot's existing
-journeys. It preserves chat/message state,
-supports real HTTP Bot API calls and webhook delivery with a secret, file
-bytes, exact-label callbacks, and targeted response faults, including a
-disconnect after the effect has been applied. No phone number, Telegram
-account, BotFather token or real Telegram network is needed.
-
-Obtain the versioned Linux binary from its publisher and verify the
-archive against the release checksums. The evaluated linux-amd64 archive
-SHA256 is `edb40e4e3a23119d5c46c0716da4ebf3befc1a128ec8bbaf86929943e82767d7`.
-Use an owned isolated environment with PHP 8.5, its required extensions,
-Python 3 and the MariaDB fixture toolchain. The simulator is not shipped
-in the bot runtime ZIP and is not a mandatory normal-CI dependency.
-
-```sh
-python3 tools/test_telegram_simulator_e2e.py --run-disposable --simulator-binary /path/to/tgfake
-```
-
-The harness creates fresh socket-only canonical-schema databases and an
-ephemeral runtime with synthetic configuration. Both HTTP listeners bind
-to loopback. It registers a secret-authenticated webhook and exercises
-actual `bot.php`, `config.php`, Telegram transport and database state;
-the same JSON journey definitions are shared with Telethon. The initial
-qualification covers customer navigation (two steps), admin draft save/
-resume (eleven steps), actual ingress and webhook configuration, financial
-state invariants, multipart upload and byte-exact file retrieval. The expanded
-qualification also exercises two independent administrator identities, exact
-original operation-detail messages, manual approval/rejection and ledger
-invariants through authenticated webhooks. These are seeded receipt journeys,
-not full customer checkout acceptance. Processes
-and disposable fixtures are cleaned up after the run. No real customer,
-provider, merchant, Telegram identity or production configuration belongs
-in this environment. Keep the simulator control API private.
-
-The simulator does not prove Telegram's actual rendering, HTML parser,
-rate limits, network delivery, client semantics or provider behavior.
-At v1.6.0 it does not implement `pinChatMessage`/`unpinChatMessage`;
-preserve the existing deterministic broadcast regressions and do not
-substitute generic success for missing API behavior. Use the simulator to
-extend functional journeys, and keep real-network/installed acceptance
-and existing deterministic ledger, concurrency and recovery tests separate.
 
 ### Acceptance evidence boundary
 
-General-purpose Telegram tooling evaluation belongs outside AChBot. Keep
-this guide limited to the bot's reproducible tests and their evidence.
-The canonical [#252 continuation](https://github.com/ach1992/bot-refactor/issues/252#issuecomment-7267806084)
-records current AChBot qualification, run identities and remaining bot-specific
-acceptance. No additional normal-CI dependency or duplicate journey suite is
-required. Pin/unpin and targeted fault recovery remain separate qualifications.
+Telyx is the primary tool for actual Telegram end-to-end acceptance.
+Exercise dedicated Main Network or official Test Network identities with
+the [Telyx scenario runner](https://github.com/AChWorks/telyx/blob/main/docs/SCENARIOS.md),
+using explicit actor/target scope, unique operation and run identities,
+message/button observation and configured read-only backend assertions.
+Reuse the established QA resources and the acceptance scenario catalogue.
+The existing direct Telethon journey driver remains an independent
+real-network option and its offline driver checks remain in CI; do not
+create duplicate account sessions or a parallel journey suite by default.
+
+Keep authenticated ingress, webhook configuration, transport response
+classification, targeted before/after-apply failure tests, multipart/file
+byte fidelity, exact two-admin approval/rejection and ledger invariants
+in the appropriate source-owned regression and acceptance families.
+Use controlled local provider-boundary fixtures for fault injection;
+never inject faults into shared real services. Actual installed webhook,
+Telegram file transfer, native interaction, service readback and rendered
+client evidence are separate, not inferred from offline checks.
 
 Distinguish the [official dedicated Test Network](https://core.telegram.org/bots/features#dedicated-test-environment)
 (real Telegram test infrastructure, separate account/bot, test endpoint)
 from the [official Local Bot API Server](https://core.telegram.org/bots/api#using-a-local-bot-api-server)
-(real Telegram transport, not an offline simulator). Local Bot API
-absolute file paths are not qualified by the current AChBot transport.
-Telethon/real-client acceptance requires an independently authorized
-test identity. Neither it nor a personal Telegram account is a
-prerequisite for offline functional testing. Keep real Telegram,
-installed Chili, simulator and R3 Native evidence separate.
+(real Telegram transport). Local Bot API absolute file paths are not
+qualified by the current AChBot transport. Actual Telegram acceptance
+requires independently authorized test identities; those are not
+prerequisites for offline functional testing.
 
 ## Package and operational boundary
 

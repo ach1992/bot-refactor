@@ -37,6 +37,11 @@ Issues, CI, published tags and installed state are different authorities.
 - Current source validation is PHP 8.5 and required `php85-validation`.
   Use the [CI contract](docs/CI-VALIDATION.md) and relevant isolated
   current-source cases; do not revive retired version tests as acceptance.
+- Use Telyx with the authorized dedicated QA bot/accounts for actual Telegram
+  end-to-end acceptance. Use existing focused PHP/MariaDB and transport
+  regressions for offline proof; do not introduce an additional Telegram
+  emulation dependency as an acceptance route. Rendered-client evidence
+  remains distinct. See the CI and acceptance guides.
 - Independent author-separated review, exact candidate/base, Owner
   integration approval, release publication, deployment and live acceptance
   are separate gates. No self-approval or unauthorized production effect.

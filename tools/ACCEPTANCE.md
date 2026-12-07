@@ -11,15 +11,16 @@ unresolved findings. Do not copy changing results or private data here.
 1. Source: current affected/full CI, real PHP and disposable MariaDB;
    controlled loopback providers, deterministic interleavings and failures.
    Reuse exact-source validated reports, not a parallel implementation.
-2. Webhook: tools/test_telegram_simulator_e2e.py --run-disposable
-   --simulator-binary /path/to/qualified/tgfake; actual authenticated PHP
-   webhook, HTTP transport, DB and media. Shared executable journeys are
-   tools/fixtures/telegram_e2e_*.json.
+2. Webhook and transport: existing focused loopback ingress, transport,
+   provider-fault and database checks. Verify actual installed authenticated
+   webhook and byte-exact test file delivery separately in dedicated QA.
 3. Real interaction: dedicated test bot, dedicated accounts, authorized
    test providers and synthetic payment evidence only. Use Telyx's
    declarative runner with unique run and operation IDs, observed exact
    message/button identity, checkpoint, assertions and backend readback;
-   or the existing opt-in telegram_e2e.py. Use known fresh fixtures or
+   as the primary route. The existing opt-in telegram_e2e.py and its
+   tools/fixtures/telegram_e2e_*.json are independent direct real-network
+   utility/expectation fixtures. Use known fresh fixtures or
    reconcile the preceding state. Do not fabricate real webhook updates.
 4. Rendered UX: inspect actual Telegram mobile and desktop screens, light/
    dark and appropriate text sizes, each distinct state. Telegram history

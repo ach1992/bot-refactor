@@ -85,16 +85,17 @@ private `$achbotTelegramTransport` array in `baseInfo.php` controls the
 Bot API origin (methods, multipart uploads and relative file downloads),
 the Telegram test-network path, and the trusted webhook source addresses.
 
-For example, **only in an isolated simulator installation** using synthetic
-bot identities and its own database:
+For an independently authorized official Test Network bot, the test path
+can be selected in that installation's private configuration:
 
 ```php
 $achbotTelegramTransport = [
-    'api_base_url' => 'http://127.0.0.1:18790',
-    'test_network' => false,
-    'webhook_source_cidrs' => ['127.0.0.1/32'],
+    'test_network' => true,
 ];
 ```
+
+Use the actual trusted API origin and sender CIDRs when a non-default
+transport is necessary. Do not copy test routing into another installation.
 
 Omitting these settings preserves the existing official API origin and
 Telegram source ranges. An explicit source list replaces, rather than
@@ -104,7 +105,7 @@ headers. The per-installation webhook secret remains mandatory. Malformed
 configuration fails before database initialization; it never silently
 falls back to the production endpoint. Configure only a trusted API server:
 it receives the bot token and message payloads. Use HTTPS for remote
-connections, and isolate synthetic simulator endpoints from real bots.
+connections, and isolate test endpoints from real bots.
 
 `test_network: true` inserts the test-network path segment in method and
 file URLs. URL construction is regression-tested; authenticated real
