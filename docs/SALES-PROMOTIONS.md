@@ -149,9 +149,15 @@ including absent IDs already selected. The selector starts with a compact
 summary, offers add/remove/replace and optional paged browsing and mixed
 batch input. Searching selected IDs stays within that selection. Explicit
 changes and selection differences apply only to that leaf. Paging is a
-presentation concern, not a membership limit.
+presentation concern, not a membership limit. Generated multi-ID display runs
+and condition coordinates are isolated in RTL text; numeric selection input
+accepts complete copied ID runs without modifying stored identities or joining
+malformed embedded control characters.
 The read-only customer check compares saved and proposed audience conditions
-using the shared evaluator against current local facts. It never admits an
+using the shared evaluator against current local facts. The two overall results
+are shown first and evaluated independently: an incomplete draft or unavailable
+proposed group does not erase the saved result. Unavailable facts remain unknown;
+individual group results never establish full admission. It never admits an
 operation, reserves capacity, sends messages, or creates a trial campaign.
 Audience matching alone does not establish purchase eligibility.
 The optional advanced text editor accepts one condition per line. `ALL` / `ANY` start a group and

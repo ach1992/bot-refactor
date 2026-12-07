@@ -61,7 +61,7 @@ function achbotPromoGuideList(mysqli $db,string $field,int $after,string $query,
     [$table,$id,$name,$where]=achbotPromoGuideListSpec($field);
     $users=$field==='users';
     $search=$users?"CONCAT(COALESCE(name,''),' | ',COALESCE(username,''),' | ',userid)":$name;
-    $digits=$users?achbotPromoGuideDigits($query):$query;
+    $digits=$users?\AchBot\Presentation\Text\copiedNumericRuns(achbotPromoGuideDigits($query)):$query;
     $numeric=$users && $query!=='' && preg_match('/^[0-9]+$/D',$digits);
     $pattern='%'.strtr($query,['!'=>'!!','%'=>'!%','_'=>'!_']).'%';
     if ($only!==null && !$historical) {
@@ -189,7 +189,7 @@ function achbotPromoGuideNodeLabel(array $n,bool $exact=false): string {
     if (isset($n['days']) && $kind!=='registered' &&
         !($n['days']===0 && in_array($kind,['history','net_spend','abandoned_buy'],true))) $s.=' — '.achbotMessageHtml($kind==='subscription'?'payment.promotions.preview_future_days':'payment.promotions.guide_window_days',['days'=>$n['days']]);
     if ($kind==='users') $s.=' ('.count($n['ids']).')';
-    if ($kind==='referred') $s.=' — '.(isset($n['referrer'])?achbotMessage('payment.promotions.specific_referrer',['id'=>$n['referrer']]):achbotMessage('payment.promotions.any_referrer'));
+    if ($kind==='referred') $s.=' — '.(isset($n['referrer'])?achbotMessage('payment.promotions.specific_referrer',['id'=>\AchBot\Presentation\Text\isolateLtr((string)$n['referrer'])]):achbotMessage('payment.promotions.any_referrer'));
     if ($kind==='subscription' && !$exact) foreach ($n['scope']??[] as $field=>$ids)
         $s.=' — '.achbotPromoGuideScopeLabel($field).': '.count($ids);
     return strip_tags($s);
@@ -229,15 +229,10 @@ function achbotPromoGuideScopeLabel(string $field): string {
 function achbotPromoGuideGroupMeaning(string $kind): string {
     return $kind==='all'?achbotMessage('payment.promotions.group_all_help'):achbotMessage('payment.promotions.group_any_help');
 }
-/** Stable condition coordinate, in one logical order rather than reversed
- * repeated numbers. Full ID lists are separate from compact rule summaries. */
-function achbotPromoGuideCoordinate(string $prefix): string {
-    return trim(str_replace('. ','.',trim($prefix)),'. ');
-}
 function achbotAudienceProjectionLines(mysqli $db,array $node,string $prefix='',bool $operators=false,bool $compactUsers=false,?array &$details=null): array {
-    $kind=$node['kind'];$coordinate=achbotPromoGuideCoordinate($prefix);
-    $indent=str_repeat("\u{2002}",max(0,substr_count($coordinate,'.')));
-    $lead=$coordinate!==''?$indent.$coordinate.' — ':'';
+    $kind=$node['kind'];
+    $indent=\AchBot\Presentation\AdminRich\conditionIndent($prefix);
+    $lead=\AchBot\Presentation\AdminRich\conditionPrefix($prefix);
     $label=$lead.($kind==='users'?achbotMessage('payment.promotions.guide_users'):achbotPromoGuideNodeLabel($node,true));
     if (in_array($kind,['all','any'],true)) $label.=' — '.achbotPromoGuideGroupMeaning($kind);
     if (in_array($kind,['history','net_spend','abandoned_buy'],true) && empty($node['days'])) $label.=' — '.achbotMessage('phone_admin.all_history');
@@ -254,7 +249,7 @@ function achbotAudienceProjectionLines(mysqli $db,array $node,string $prefix='',
                 $lines[]=achbotMessage('payment.promotions.full_ids_in_details');
                 $details[]=['label'=>$label,'ids'=>$ids];
             }
-        } else foreach (array_chunk($ids,10) as $chunk) $lines[]=implode(achbotMessage('payment.promotions.guide_separator'),$chunk);
+        } else foreach (array_chunk($ids,10) as $chunk) $lines[]=\AchBot\Presentation\Text\isolateLtr(implode(achbotMessage('payment.promotions.guide_separator'),$chunk));
     }
     if (!empty($node['scope'])) {
         $lines[]=$indent.achbotMessage('phone_admin.scope_and');
@@ -272,7 +267,7 @@ function achbotAudienceIdDetailSections(array $details,string $context=''): arra
     $items=[];
     foreach ($details as $item) {
         $lines=[];
-        foreach (array_chunk($item['ids'],10) as $chunk) $lines[]=implode(achbotMessage('payment.promotions.guide_separator'),$chunk);
+        foreach (array_chunk($item['ids'],10) as $chunk) $lines[]=\AchBot\Presentation\Text\isolateLtr(implode(achbotMessage('payment.promotions.guide_separator'),$chunk));
         $items[]=['intro'=>[\AchBot\Presentation\AdminRich\paragraph(($context!==''?$context.' — ':'').$item['label'])],'lines'=>$lines];
     }
     return [['heading'=>achbotMessage('payment.promotions.full_user_ids'),'items'=>$items,'id_details'=>true]];
@@ -289,67 +284,96 @@ function achbotPromoGuideUserSelection(array &$n,array $node,string $metric): vo
         (isset($node['referrer'])?[$node['referrer']]:[]);
     $n['after']=0;$n['query']='';$n['selected']=false;$n['page_history']=[];$n['user_list']=$metric==='users'?'summary':'all';
 }
-function achbotPromoGuideCheckLines(mysqli $db,int $rowId,array $node,int $now,string $prefix=''): array {
-    $matched=achbotAudienceMatchFact($db,$rowId,$node,$now);
-    $coordinate=achbotPromoGuideCoordinate($prefix);
-    $result=achbotMessage(match($matched){true=>'payment.promotions.check_matches',false=>'payment.promotions.check_not_matches',null=>'payment.promotions.check_unknown'});
-    $line=($coordinate!==''?$coordinate.' — ':'').achbotPromoGuideNodeLabel($node,true).' — '.$result;
-    $lines=$prefix===''?[achbotMessage('payment.promotions.check_overall',['result'=>$result]),$line]:[$line];
+function achbotPromoGuideCheckResult(?bool $matched): string {
+    return achbotMessage(match($matched){
+        true=>'payment.promotions.check_matches',false=>'payment.promotions.check_not_matches',
+        null=>'payment.promotions.check_unknown'});
+}
+function achbotPromoGuideCheckLines(mysqli $db,int $rowId,array $node,int $now,string $prefix='',?string &$overall=null): array {
+    $overall=achbotPromoGuideCheckResult(achbotAudienceMatchFact($db,$rowId,$node,$now));
+    $lines=[\AchBot\Presentation\AdminRich\conditionPrefix($prefix).achbotPromoGuideNodeLabel($node,true).' — '.$overall];
     foreach ($node['conditions']??[] as $i=>$child)
         array_push($lines,...achbotPromoGuideCheckLines($db,$rowId,$child,$now,$prefix.($i+1).'. '));
     return $lines;
 }
+function achbotPromoGuideCheckFailure(string $reason): array {
+    $result=achbotPromoGuideCheckResult(null);
+    $explanation=achbotMessage(match($reason){
+        'promotion_check_identity'=>'payment.promotions.check_identity_unknown',
+        'promotion_group_unavailable'=>'payment.promotions.health_unavailable_group',
+        'audience_empty_group'=>'payment.promotions.empty_group_error',
+        default=>'payment.promotions.check_unknown'
+    });
+    return ['result'=>$result,'lines'=>[$explanation]];
+}
+/** Resolve and evaluate each version independently. A missing proposed
+ * group or incomplete draft cannot erase an actual saved-rule result.
+ * Use the shared policy resolver/evaluator, never a second matcher. */
+function achbotPromoGuideCheckOutcome(mysqli $db,int $rowId,int $now,callable $resolve): array {
+    $groups=[];
+    try {
+        $policy=$resolve();
+        $groups=$policy['references']??[];
+        if ($policy===null) throw new DomainException('promotion_check_definition_unavailable');
+        if ($policy['definition']===null) throw new DomainException('promotion_group_unavailable');
+        $result=null;$lines=achbotPromoGuideCheckLines($db,$rowId,$policy['definition'],$now,'',$result);
+        $out=['result'=>$result,'lines'=>$lines];
+    } catch (DomainException|InvalidArgumentException|JsonException $error) {
+        $out=achbotPromoGuideCheckFailure($error->getMessage());
+    }
+    // Named group context remains inspectable even if one group makes the
+    // overall definition unavailable. Individual results are not admission.
+    if ($groups) {
+        $out['lines'][]=achbotMessage('payment.promotions.segments');
+        foreach ($groups as $group) {
+            $label=achbotAudienceProjectionReferenceLine($group['id'],$group['title'],$group['available'],true);
+            $matched=$group['available']?achbotAudienceMatchFact($db,$rowId,$group['definition'],$now):null;
+            $out['lines'][]=$label.' — '.achbotPromoGuideCheckResult($matched);
+        }
+    }
+    return $out;
+}
 function achbotPromoGuideCheckView(mysqli $db,array $e): array {
-    $d=$e['draft'];$n=$e['guide'];$uid=$n['check_uid'];$now=time();$groups=[];
-    $sections=[['heading'=>achbotMessage('payment.promotions.check_audience'),'lines'=>[
-        achbotMessage('payment.promotions.check_subject',['id'=>$uid]),achbotMessage('payment.promotions.check_scope')]]];
-    $begun=false;
+    $d=$e['draft'];$n=$e['guide'];$uid=$n['check_uid'];$now=time();
+    $summary=[achbotMessage('payment.promotions.check_subject',['id'=>$uid]),achbotMessage('payment.promotions.check_scope')];
+    $outcomes=[];$begun=false;
     try {
         if (!$db->begin_transaction(MYSQLI_TRANS_START_READ_ONLY)) throw new RuntimeException('promotion_check_begin');
         $begun=true;
         $identity=achbotProviderStatement($db,'SELECT id FROM users WHERE userid=? LIMIT 2','i',[$uid]);
         $identities=$identity->get_result()->fetch_all(MYSQLI_ASSOC);$identity->close();
-        if (count($identities)!==1) throw new DomainException('promotion_check_identity');
-        $rowId=(int)$identities[0]['id'];
+        $resolvers=[];
         if ($d['mode']==='segment') {
-            $node=$d['definition'];
-            if ($d['id']!==null && ($current=achbotSegmentRead($db,$d['id'],$now)))
-                $sections[]=['heading'=>achbotMessage('payment.promotions.check_current'),'lines'=>achbotPromoGuideCheckLines($db,$rowId,$current['definition'],$now)];
+            if ($d['id']!==null) $resolvers['current']=static function() use($db,$d,$now): array {
+                $saved=achbotSegmentRead($db,$d['id'],$now);
+                if ($saved===null) throw new DomainException('promotion_group_unavailable');
+                return $saved;
+            };
+            $resolvers['proposed']=static fn()=>['definition'=>$d['definition']];
         } else {
-            $legacy=['audience_type'=>$d['audience_type']??'all','audience_user_id'=>$d['audience_user_id']??null];
-            $definition=achbotPromotionAudienceDefinition($db,$legacy,$d['config'],$now,false,true);
-            if ($definition===null || $definition['definition']===null) throw new DomainException('promotion_group_unavailable');
-            $node=$definition['definition'];$groups=$definition['references'];
-            if ($d['id']!==null && ($current=achbotPromotionAdminRule($db,$d['id'],$d['mode']))) {
-                $saved=achbotPromotionAudienceDefinition($db,$current,achbotPromotionRuleConfig($current,$now),$now,false,true);
-                $sections[]=['heading'=>achbotMessage('payment.promotions.check_current'),'lines'=>
-                    $saved!==null && $saved['definition']!==null?achbotPromoGuideCheckLines($db,$rowId,$saved['definition'],$now):
-                        [achbotMessage('payment.promotions.check_unknown')]];
-            }
+            if ($d['id']!==null) $resolvers['current']=static function() use($db,$d,$now): ?array {
+                $saved=achbotPromotionAdminRule($db,$d['id'],$d['mode']);
+                return $saved===null?null:achbotPromotionAudienceDefinition($db,$saved,achbotPromotionRuleConfig($saved,$now),$now,false,true);
+            };
+            $resolvers['proposed']=static fn()=>achbotPromotionAudienceDefinition($db,
+                ['audience_type'=>$d['audience_type']??'all','audience_user_id'=>$d['audience_user_id']??null],$d['config'],$now,false,true);
         }
-        $sections[]=['heading'=>achbotMessage('payment.promotions.check_proposed'),'lines'=>achbotPromoGuideCheckLines($db,$rowId,$node,$now)];
-        if ($groups) {
-            $lines=[];
-            foreach ($groups as $group) {
-                $lines[]=achbotAudienceProjectionReferenceLine($group['id'],$group['title'],$group['available'],true);
-                if ($group['available']) array_push($lines,...achbotPromoGuideCheckLines($db,$rowId,$group['definition'],$now,'  '));
-            }
-            $sections[]=['heading'=>achbotMessage('payment.promotions.segments'),'lines'=>$lines];
-        }
+        foreach ($resolvers as $key=>$resolve)
+            $outcomes[$key]=count($identities)!==1?achbotPromoGuideCheckFailure('promotion_check_identity'):
+                achbotPromoGuideCheckOutcome($db,(int)$identities[0]['id'],$now,$resolve);
         if (!$db->commit()) throw new RuntimeException('promotion_check_commit');
         $begun=false;
-    } catch (DomainException|InvalidArgumentException|JsonException $error) {
-        if ($begun) $db->rollback();
-        $sections[]=['heading'=>achbotMessage('payment.promotions.check_proposed'),'lines'=>[
-            achbotMessage(match($error->getMessage()){
-                'promotion_check_identity'=>'payment.promotions.check_identity_unknown',
-                'promotion_group_unavailable'=>'payment.promotions.health_unavailable_group',
-                default=>'payment.promotions.check_unknown'
-            })]];
     } catch (Throwable $error) {
         if ($begun) $db->rollback();
         throw $error;
     }
+    $sections=[];
+    foreach ($outcomes as $key=>$outcome) {
+        $heading=achbotMessage($key==='current'?'payment.promotions.check_current':'payment.promotions.check_proposed');
+        $summary[]=$heading.' — '.achbotMessage('payment.promotions.check_overall',['result'=>$outcome['result']]);
+        $sections[]=['heading'=>$heading,'lines'=>$outcome['lines']];
+    }
+    array_unshift($sections,['heading'=>achbotMessage('payment.promotions.check_audience'),'lines'=>$summary]);
     $pages=achbotPromotionRichPreviewPages($sections);
     $page=min($n['after']??0,count($pages)-1);$blocks=$pages[$page];$rows=[];
     if (count($pages)>1) {
@@ -391,14 +415,14 @@ function achbotPromoGuideMetricCategories(): array {
     ];
 }
 function achbotPromoGuideTreeBody(mysqli $db,array $node,array $path,int $from): string {
-    $kind=$node['kind'];$title=achbotPromoGuideNodeLabel($node);
-    if ($path) $title=achbotMessage('payment.promotions.condition_path',['path'=>implode('.',array_map(static fn($i)=>$i+1,$path))])."\n".$title;
+    $kind=$node['kind'];$title=$kind==='users'?achbotMessage('payment.promotions.guide_users'):achbotPromoGuideNodeLabel($node);
+    if ($path) $title=achbotMessage('payment.promotions.condition_path',['path'=>\AchBot\Presentation\Text\isolateLtr(implode('.',array_map(static fn($i)=>$i+1,$path)))])."\n".$title;
     $title.="\n".achbotMessage('payment.promotions.guide_draft_status');
     if (isset($node['conditions'])) {
         $title.="\n\n".achbotPromoGuideGroupMeaning($kind)."\n".achbotMessage('payment.promotions.change_group_help');
         if (!$node['conditions']) return $title."\n".achbotMessage('payment.promotions.group_empty_help');
         foreach (array_slice($node['conditions'],$from,20,true) as $i=>$child)
-            $title.="\n".($i+1).' — '.achbotPromotionLiteralExcerpt(achbotPromoGuideNodeLabel($child),120);
+            $title.="\n".\AchBot\Presentation\AdminRich\conditionPrefix(($i+1).'. ').achbotPromotionLiteralExcerpt(achbotPromoGuideNodeLabel($child),120);
         return $title;
     }
     $title.="\n\n".achbotPromoGuideMetricHelp(achbotPromoGuideMetricForNode($node));
@@ -876,14 +900,14 @@ function achbotPromoGuideInput(array &$e,string $text,int $now): bool {
     if (!$n || $n['screen']!=='input') throw new DomainException('promotion_editor_stale');
     $f=$n['field'];$choice=$n['choice'];$v=$choice==='search'?trim($text):achbotPromoGuideDigits($text);$write=false;
     if ($choice==='audience_check' && empty($e['numeric_user_ids'])) {
-        $n['check_uid']=achbotPromotionInputInt($v,1);$n['screen']='audience_check';$n['tree_after']=$n['tree_after']??$n['after']??0;$n['after']=0;unset($n['choice']);
+        $n['check_uid']=achbotPromotionInputInt(\AchBot\Presentation\Text\copiedNumericRuns($v),1);$n['screen']='audience_check';$n['tree_after']=$n['tree_after']??$n['after']??0;$n['after']=0;unset($n['choice']);
     } elseif ($choice==='search') {
         if ($v==='' || !mb_check_encoding($v,'UTF-8')) throw new InvalidArgumentException('promotion_search');
         if (($n['user_list']??null)==='summary') {$n['user_list']='all';$n['selected']=false;}
         $n['query']=$v;$n['after']=0;$n['page_history']=[];$n['screen']=$n['return_screen'];unset($n['choice'],$n['return_screen']);
     } elseif (in_array($choice,['numeric_ids','numeric_add','numeric_remove','numeric_replace'],true) && ($n['list_purpose']??null)==='users') {
         $ids=$choice==='numeric_replace'?[]:($n['leaf_ids']??[]);
-        $tokens=preg_split('/[\\s,\x{060C}]+/u',trim($v));
+        $tokens=preg_split('/[\\s,\x{060C}]+/u',trim(\AchBot\Presentation\Text\copiedNumericRuns($v)));
         if (!$tokens || $tokens===['']) throw new InvalidArgumentException('promotion_user_ids');
         foreach ($tokens as $token) {
             if (!preg_match('/\A([+-]?)([1-9][0-9]*)\z/D',$token,$m))

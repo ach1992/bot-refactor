@@ -5,6 +5,7 @@ namespace AchBot\Presentation\AdminRich;
 
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/../../messages/loader.php';
+require_once __DIR__.'/Text.php';
 
 /** Shared literal, native staff presentation primitives. No business, query
  * or navigation ownership; structured RichText is never interpreted as HTML. */
@@ -256,8 +257,13 @@ function pageIndicatorReserve(): array {
 }
 /** A stable condition coordinate and visual nesting without consuming
  * Telegram's native block nesting depth or changing any stored tree. */
+function conditionIndent(string $prefix): string {
+    return str_repeat("\u{2002}",max(0,substr_count($prefix,'. ')-1));
+}
 function conditionPrefix(string $prefix): string {
-    return str_repeat("\u{2002}",max(0,substr_count($prefix,'. ')-1)).$prefix;
+    $coordinate=trim(str_replace('. ','.',trim($prefix)),'. ');
+    return $coordinate===''?'':conditionIndent($prefix).
+        \AchBot\Presentation\Text\isolateLtr($coordinate).' — ';
 }
 /** Pack ordered sections of paragraph facts into actual native capacity.
  * Repeat section and item context only on continuation. A whole line that

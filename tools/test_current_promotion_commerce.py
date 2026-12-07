@@ -698,10 +698,10 @@ def main():
         r=open_edit('segment',guided_id)
         r,target=guide_open(r,'definition');r=admin(callback=target)
         r=guide(r,'child_1');r=guide(r,'child_1');r=guide(r,'edit_selection')
-        r=guide(r,'numeric_add');r=admin(text='۸۷۰۰۰۰۰۰۱ ۲۰۰۱')
+        r=guide(r,'numeric_add');r=admin(text='\u2066۸۷۰۰۰۰۰۰۱، ۲۰۰۱\u2069')
         r=guide(r,'selected')
         assert any(b.endswith('_toggle_870000001') for b in buttons(r)),r
-        r=guide(r,'search');r=admin(text='870000001')
+        r=guide(r,'search');r=admin(text='\u2066870000001\u2069')
         assert [b.rsplit('_',1)[-1] for b in buttons(r) if '_toggle_' in b]==['870000001'],r
         assert json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['guide']['selected'] is True
         r=guide(r,'clear_search')
@@ -719,6 +719,18 @@ def main():
         assert sql("CHECKSUM TABLE discounts,promotion_admin_drafts,customer_segments,discount_redemptions,wallet_entries,pays,send_list")==before
         r=guide(r,'check_user');r=admin(text='870000001')
         assert catalog_message('payment.promotions.check_identity_unknown') in visible(r),r
+        r=guide(r,'tree');r=guide(r,'subgroup');r=guide(r,'newgroup_all')
+        r=guide(r,'parent')
+        before=sql("CHECKSUM TABLE discounts,promotion_admin_drafts,customer_segments,discount_redemptions,wallet_entries,pays,send_list")
+        r=guide(r,'check_user');r=admin(text='2002')
+        result=visible(r)
+        current=catalog_message('payment.promotions.check_current')
+        proposed=catalog_message('payment.promotions.check_proposed')
+        assert current+' — '+catalog_message('payment.promotions.check_overall',result=catalog_message('payment.promotions.check_matches')) in result,result
+        assert proposed+' — '+catalog_message('payment.promotions.check_overall',result=catalog_message('payment.promotions.check_unknown')) in result,result
+        assert catalog_message('payment.promotions.empty_group_error') in result,result
+        assert sql("CHECKSUM TABLE discounts,promotion_admin_drafts,customer_segments,discount_redemptions,wallet_entries,pays,send_list")==before
+        cases.append('read_only_incomplete_proposal_keeps_saved_result')
         r=guide(r,'tree');r=guide(r,'return');r=guide_home(r)
         r=field(r,'definition','age >= 30')
         r,target=guide_open(r,'definition');r=admin(callback=target)
@@ -769,7 +781,22 @@ def main():
         assert sql(f"SELECT archived_at IS NULL FROM customer_segments WHERE id={guided_id}")=='1'
         detail=admin(callback=f'promoView_campaign_{dependency}')
         assert catalog_message('payment.promotions.health_unavailable_group') not in visible(detail),detail
+        r=open_edit('campaign',dependency)
+        r=field(r,'segments',f'{guided_id},{sid2}')
+        sql(f"UPDATE customer_segments SET archived_at=UTC_TIMESTAMP(6) WHERE id={sid2}")
+        r,target=guide_open(r,'audience');r=admin(callback=target)
+        before=sql("CHECKSUM TABLE discounts,promotion_admin_drafts,customer_segments,discount_redemptions,wallet_entries,pays,send_list")
+        r=guide(r,'check_user');r=admin(text='2002')
+        result=visible(r)
+        assert current+' — '+catalog_message('payment.promotions.check_overall',result=catalog_message('payment.promotions.check_matches')) in result,result
+        assert proposed+' — '+catalog_message('payment.promotions.check_overall',result=catalog_message('payment.promotions.check_unknown')) in result,result
+        assert catalog_message('payment.promotions.health_unavailable_group') in result and f'#{sid2} — ' in result,result
+        assert sql("CHECKSUM TABLE discounts,promotion_admin_drafts,customer_segments,discount_redemptions,wallet_entries,pays,send_list")==before
+        r=guide(r,'tree');r=guide(r,'return');r=guide_home(r)
+        r=admin(callback=next_button(r,'discard'));r=admin(callback=next(b for b in buttons(r) if b.startswith('promoD_')))
+        sql(f"UPDATE customer_segments SET archived_at=NULL WHERE id={sid2}")
         sql(f"DELETE FROM discounts WHERE id={dependency}")
+        cases.append('read_only_unavailable_proposed_group_keeps_saved_result')
         cases.append('segment_dependency_archive_restore_and_stale_revision')
         # One representative commercial projection covers the complete
         # policy, including literal long text and all reference dimensions.
@@ -833,7 +860,7 @@ def main():
         def selected_summary(ids):
             return catalog_message('admin_rich.selected_count')+': '+str(len(ids))+'\n'+catalog_message('admin_rich.last_ids')+':\n'+'\n'.join(map(str,ids[-10:]))
         def coordinate(path, label):
-            return '\u2002'*path.count('.')+path+' — '+label
+            return '\u2002'*path.count('.')+'\u2066'+path+'\u2069 — '+label
         user_ids=[2001,2002,300001]+extra_ids
         user_label=coordinate('1.1',selected_users)
         scope_lines=[
@@ -865,7 +892,7 @@ def main():
             msg('guide_scope'):'\n'.join(scope_lines),msg('guide_schedule'):schedule,msg('guide_limits'):limits,
             msg('preview_estimate_title'):msg('estimate',count='2')+'\n'+sample,
             msg('full_user_ids'):'\n'.join([msg('audience')+' — '+user_label]+
-                [msg('guide_separator').join(map(str,user_ids[i:i+10])) for i in range(0,len(user_ids),10)])}
+                ['\u2066'+msg('guide_separator').join(map(str,user_ids[i:i+10]))+'\u2069' for i in range(0,len(user_ids),10)])}
         assert sections==expected,(sections,expected)
         assert 'در 0 روز گذشته' not in sections[msg('guide_scope')]
         assert sql(f"SELECT payload FROM promotion_admin_drafts WHERE draft_key='{key}'") and json.loads(sql(f"SELECT payload FROM promotion_admin_drafts WHERE draft_key='{key}'"))==payload

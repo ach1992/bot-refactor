@@ -290,7 +290,7 @@ function achbotMethodPolicyEditorInput(array &$e,string $text,int $now,array $ed
         $e['screen']='tree';$e['ready']=false;return;
     }
     if ($e['screen']==='test_input') {
-        $values=preg_split('/\s+/u',trim(achbotPromoGuideDigits($text)));
+        $values=preg_split('/\s+/u',trim(\AchBot\Presentation\Text\copiedNumericRuns(achbotPromoGuideDigits($text))));
         if (count($values)!==2) throw new InvalidArgumentException('payment_policy_test_input');
         $e['test']=['actor'=>achbotPromotionInputInt($values[0],1),'amount'=>achbotPromotionInputInt($values[1],1)];
         $e['screen']='test_route';return;
@@ -312,13 +312,12 @@ function achbotMethodPolicyEditorRow(array $e,string $label,string $action): arr
 function achbotMethodPolicyEditorLines(mysqli $db,array $node,array $editors,string $prefix='',?array &$details=null): array {
     if ($node['kind']==='customer')
         return achbotAudienceProjectionLines($db,$node['args'],$prefix,true,true,$details);
-    $kind=$node['kind'];$coordinate=achbotPromoGuideCoordinate($prefix);
-    $indent=str_repeat("\u{2002}",max(0,substr_count($coordinate,'.')));
+    $kind=$node['kind'];
     $label=match($kind) {
         'all','any'=>achbotPromoGuideGroupMeaning($kind),
         default=>achbotMethodPolicyEditorLabel($node,$editors)
     };
-    $lines=[($coordinate!==''?$indent.$coordinate.' — ':'').$label];
+    $lines=[Rich\conditionPrefix($prefix).$label];
     foreach ($node['conditions']??[] as $i=>$child)
         array_push($lines,...achbotMethodPolicyEditorLines($db,$child,$editors,$prefix.($i+1).'. ',$details));
     return $lines;
@@ -360,8 +359,7 @@ function achbotMethodPolicyEditorPreview(mysqli $db,array $draft,array $editors,
  * and memoized facts as the overall policy result. Never execute a proof. */
 function achbotMethodPolicyTestLines(array $node,array $definitions,array $context,array $editors,array $labels,string $prefix=''): array {
     $result=achbotMethodPolicyEvaluateNode($node,$definitions,$context);
-    $coordinate=achbotPromoGuideCoordinate($prefix);
-    $lines=[($coordinate!==''?$coordinate.' — ':'').achbotMethodPolicyEditorLabel($node,$editors).' — '.$labels[$result['status']]];
+    $lines=[Rich\conditionPrefix($prefix).achbotMethodPolicyEditorLabel($node,$editors).' — '.$labels[$result['status']]];
     foreach ($node['conditions']??[] as $i=>$child)
         array_push($lines,...achbotMethodPolicyTestLines($child,$definitions,$context,$editors,$labels,$prefix.($i+1).'. '));
     return $lines;
@@ -469,7 +467,7 @@ function achbotMethodPolicyEditorView(mysqli $db,array $state,array $e,int $now,
             ?achbotPaymentSelectedUserSummary($node['args']['ids'])
             :achbotMethodPolicyEditorLabel($node,$editors);
         $title.="\n\n".$sections[$e['section']]."\n".achbotMethodPolicyEditorSectionHelp($e['section']);
-        if ($e['path']) $title.="\n".achbotMessage('payment.promotions.condition_path',['path'=>implode('.',array_map(static fn($i)=>$i+1,$e['path']))]);
+        if ($e['path']) $title.="\n".achbotMessage('payment.promotions.condition_path',['path'=>\AchBot\Presentation\Text\isolateLtr(implode('.',array_map(static fn($i)=>$i+1,$e['path'])))]);
         $title.="\n".$summary;
         if (!$e['path'] && $e['section']!=='first_admission_constraints') {
             $item=$draft[$e['section']][$e['entry']];

@@ -138,7 +138,9 @@ summary in the editor; full selections can be browsed separately.
 Numeric IDs may be added or removed in batches using whitespace or commas,
 with a minus prefix for removal. Invalid input leaves the draft unchanged;
 duplicate IDs are ignored and dedicated preview detail pages retain all
-IDs, including currently absent users. Selection search stays within
+IDs, including currently absent users. Generated numeric display runs retain their
+order in RTL; complete copied ID runs are accepted without altering identities.
+Selection search stays within
 the active selected-only scope. The shared condition editor explains the
 meaning of each group and the input's units, scope and comparison;
 mandatory conditions, alternative paths and global requirements are
