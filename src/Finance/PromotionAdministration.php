@@ -17,10 +17,11 @@ function achbotPromotionAdminRule(mysqli $db,int $id,string $mode,bool $locked=f
     return achbotProviderRow($db,'SELECT * FROM discounts WHERE id=? AND rule_mode=?'.
         ($locked?' FOR UPDATE':''),'is',[$id,$mode]);
 }
-function achbotPromotionAdminDraft(?array $row,string $mode,int $now): array {
+function achbotPromotionAdminDraft(?array $row,string $mode,int $now,bool $inspect=false): array {
     if (!in_array($mode,['campaign','coupon','gift','topup'],true))
         throw new InvalidArgumentException('promotion_editor_kind');
-    if ($row!==null && ($row['rule_mode']!==$mode || $row['archived_at']!==null || $row['ended_at']!==null || ($mode!=='coupon' && achbotPromotionAdminStatus($row,$now)==='ended')))
+    if ($row!==null && ($row['rule_mode']!==$mode || (!$inspect &&
+        ($row['archived_at']!==null || $row['ended_at']!==null || ($mode!=='coupon' && achbotPromotionAdminStatus($row,$now)==='ended')))))
         throw new DomainException('promotion_editor_closed');
     $config=$row===null?(in_array($mode,['gift','topup'],true)?[]:['routes'=>['standard','custom','renew'],'stack'=>false]):achbotPromotionRuleConfig($row,$now);
     $end=isset($row['ends_at'])?(int)$row['ends_at']:null;
@@ -29,7 +30,7 @@ function achbotPromotionAdminDraft(?array $row,string $mode,int $now): array {
         'title'=>(string)($row['title']??$row['hash_id']??''),'code'=>in_array($mode,['coupon','gift'],true)?(string)($row['hash_id']??''):'','config'=>$config,
         'type'=>$row['type']??'amount','amount'=>(int)($row['amount']??0),
         'min'=>(int)($row['min_price']??0),'cap'=>(int)($row['max_discount']??0),
-        'start'=>(int)($row['starts_at']??$now),'end'=>$end,'schedule_changed'=>false,
+        'start'=>(int)($row['starts_at']??0),'end'=>$end,'schedule_changed'=>false,
         'priority'=>(int)($row['priority']??0),'remaining'=>(int)($row['expire_count']??-1),
         'original_remaining'=>(int)($row['expire_count']??-1),'remaining_changed'=>false,'limit'=>(int)($row['can_use']??($mode==='gift'?1:-1)),
         'audience_type'=>$row['audience_type']??'all','audience_user_id'=>(int)($row['audience_user_id']??0),
@@ -38,7 +39,14 @@ function achbotPromotionAdminDraft(?array $row,string $mode,int $now): array {
 
 /** Synthesize a validation row, not a second persistence model. Coupon
  * extensions preserve the original code, eligibility and quota fields. */
-function achbotPromotionAdminValidationRow(array $draft,?array $current=null): array {
+function achbotPromotionAdminValidationRow(array $draft,?array $current,int $now): array {
+    // New relative starts describe activation, not the time the editor opened.
+    // Resolve only a local candidate, leaving the preview token/draft stable.
+    if ($draft['id']===null && $draft['start']===0) $draft['start']=$now;
+    if (isset($draft['relative_duration'])) {
+        $duration=achbotAudienceInt($draft['relative_duration'],1,PHP_INT_MAX-$draft['start']);
+        $draft['end']=$draft['start']+$duration;
+    }
     $mode=$draft['mode'];
     if (!in_array($mode,['coupon','campaign','gift','topup'],true)) throw new InvalidArgumentException('promotion_editor_kind');
     $config=json_encode($draft['config'],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
@@ -144,7 +152,7 @@ function achbotPromotionAdminSaveLocked(mysqli $db,int $actor,int $primary,array
     achbotDiscountRequireStorage($db);
     $id=$draft['id'];$mode=$draft['mode'];
     $current=$id===null?null:achbotPromotionAdminRule($db,$id,$mode);
-    $candidate=achbotPromotionAdminValidationRow($draft,$current);
+    $candidate=achbotPromotionAdminValidationRow($draft,$current,$now);
     $terms=achbotPromotionTerms($candidate,$now);
     if ($terms===null) throw new DomainException('promotion_policy_invalid');
     $config=achbotPromotionRuleConfig($candidate,$now);
@@ -154,7 +162,7 @@ function achbotPromotionAdminSaveLocked(mysqli $db,int $actor,int $primary,array
         if (!$current || $current['archived_at']!==null || $current['ended_at']!==null || ($mode!=='coupon' && achbotPromotionAdminStatus($current,$now)==='ended') ||
             !hash_equals(achbotPromotionRuleRevision($current),(string)$draft['revision']))
             throw new DomainException('promotion_editor_stale');
-        $candidate=achbotPromotionAdminValidationRow($draft,$current);
+        $candidate=achbotPromotionAdminValidationRow($draft,$current,$now);
         if (achbotPromotionTerms($candidate,$now)===null) throw new DomainException('promotion_policy_invalid');
     }
     if (achbotPromotionAudienceDefinition($db,$candidate,$config,$now,true)===null)
@@ -200,9 +208,57 @@ function achbotPromotionAdminStatus(array $r,int $now): string {
     if ($r['archived_at']!==null) return 'archived';
     if ($r['ended_at']!==null || ((int)$r['expire_date']>0 && (int)$r['expire_date']<=$now) ||
         ($r['ends_at']!==null && (int)$r['ends_at']<=$now)) return 'ended';
-    if (!(int)$r['is_active']) return $r['enabled_at']===null?'draft':'paused';
+    if (!(int)$r['is_active']) return $r['enabled_at']===null && $r['rule_mode']!=='coupon'?'draft':'paused';
     if ((int)$r['starts_at']>$now) return 'scheduled';
     return 'active';
+}
+/** Read-only availability is distinct from the configured lifecycle.
+ * No approval or admission rule is changed by this projection. */
+function achbotPromotionAdminHealth(mysqli $db,array $r,int $now): array {
+    $state=achbotPromotionAdminStatus($r,$now);$reasons=[];
+    if (in_array($state,['active','scheduled'],true)) {
+        $terms=achbotPromotionTerms($r,$now);
+        if ($terms===null) $reasons[]='invalid_policy';
+        else {
+            try {
+                $aud=achbotPromotionAudienceDefinition($db,$r,achbotPromotionRuleConfig($r,$now),$now,false,true);
+                if ($aud===null || $aud['definition']===null) $reasons[]='unavailable_group';
+                if (!achbotPromotionAdminTargets($db,$terms['config']??achbotPromotionRuleConfig($r,$now),false,true)['complete'])
+                    $reasons[]='unavailable_target';
+            } catch (DomainException|InvalidArgumentException|JsonException $e) {$reasons[]='invalid_policy';}
+            $remaining=(int)$r['expire_count'];
+            if ($remaining!==-1 && $remaining<=achbotDiscountHeldLocked($db,(int)$r['id'],false))
+                $reasons[]=$remaining===0?'exhausted':'reserved';
+        }
+    }
+    return ['state'=>$state,'reasons'=>$reasons];
+}
+/** Actual named-group consumers. Only open drafts and approved future rule
+ * definitions are mutable dependencies. Admitted sends and redemptions
+ * remain historical evidence, not dependent actions to cancel. */
+function achbotPromotionSegmentDependencies(mysqli $db,int $id,int $now): array {
+    $refs=[];
+    $q=achbotProviderStatement($db,"SELECT id,rule_mode,title,hash_id,is_active,archived_at,ended_at,expire_date,ends_at,enabled_at,starts_at
+        FROM discounts WHERE JSON_CONTAINS(rule_config,?,'$.segments')=1 ORDER BY id",'s',[(string)$id]);
+    foreach ($q->get_result() as $r) {
+        $state=achbotPromotionAdminStatus($r,$now);
+        $refs[]=['id'=>(int)$r['id'],'kind'=>$r['rule_mode'],'title'=>$r['title']??$r['hash_id'],'state'=>$state,
+            'future'=>!in_array($state,['ended','archived'],true)];
+    }$q->close();
+    $q=achbotProviderStatement($db,"SELECT a.id,a.state,s.title FROM broadcast_automations a JOIN send_list s ON s.id=a.template_job_id
+        WHERE JSON_VALUE(s.audience_snapshot,'$.kind')='segment' AND JSON_VALUE(s.audience_snapshot,'$.id')=? ORDER BY a.id",'i',[$id]);
+    foreach ($q->get_result() as $r) $refs[]=['id'=>(int)$r['id'],'kind'=>'automation','title'=>(string)$r['title'],'state'=>$r['state'],
+        'future'=>in_array($r['state'],['active','paused','review'],true)];
+    $q->close();
+    $q=achbotProviderStatement($db,"SELECT id,title FROM send_list WHERE state=0 AND JSON_VALUE(audience_snapshot,'$.kind')='segment'
+        AND JSON_VALUE(audience_snapshot,'$.id')=? ORDER BY id",'i',[$id]);
+    foreach ($q->get_result() as $r) $refs[]=['id'=>(int)$r['id'],'kind'=>'broadcast_draft','title'=>(string)$r['title'],'state'=>'draft','future'=>true];
+    $q->close();
+    // Promotion drafts are actor-private; count them without exposing the
+    // title or contents of another operator's draft.
+    $drafts=(int)achbotProviderRow($db,"SELECT COUNT(*) AS n FROM promotion_admin_drafts WHERE state='open' AND JSON_CONTAINS(payload,?,'$.config.segments')=1",
+        's',[(string)$id])['n'];
+    return ['references'=>$refs,'private_drafts'=>$drafts];
 }
 /** Revision-bound operator preview; include referenced group revisions so
  * a changed definition cannot be implicitly enabled from an older screen. */

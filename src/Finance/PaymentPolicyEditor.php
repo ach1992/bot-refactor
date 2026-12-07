@@ -113,7 +113,7 @@ function achbotMethodPolicyEditorAppend(array &$e,string $section,array $node): 
 function achbotMethodPolicyEditorFormAdvance(array &$e,array $editors,int $now): void {
     $form=$e['form'];$fields=$editors[$form['kind']]['fields'];
     $keys=array_keys($fields);
-    if ($form['index']<count($keys)) {$e['screen']='form';return;}
+    if (empty($form['single_edit']) && $form['index']<count($keys)) {$e['screen']='form';return;}
     $node=achbotMethodPolicyLeaf($form['kind'],$form['args']);
     if (isset($e['shortcut'])) {
         $shortcut=$e['shortcut'];
@@ -153,10 +153,13 @@ function achbotMethodPolicyEditorBack(array &$e): void {
     if ($screen==='form' && isset($e['shortcut'])) {
         unset($e['shortcut'],$e['form']);$e['screen']='home';$e['page']=0;return;
     }
+    if ($screen==='form' && !empty($e['form']['single_edit'])) {
+        unset($e['form']);$e['screen']='fields';return;
+    }
     if ($screen==='form' && ($e['form']['index']??0)>0) {
         $e['form']['index']--;return;
     }
-    if (in_array($screen,['types','form','name','audience'],true)) {
+    if (in_array($screen,['types','form','name','audience','fields'],true)) {
         $e['screen']='tree';unset($e['form'],$e['audience']);return;
     }
     throw new DomainException('payment_policy_editor_stale');
@@ -215,11 +218,25 @@ function achbotMethodPolicyEditorAction(mysqli $db,array &$e,string $action,int 
         } elseif ($action==='subgroup' && isset($node['conditions'])) {
             $node['conditions'][]=['kind'=>'all','conditions'=>[]];achbotConditionTreeReplace($root,$path,$node);
             $e['path'][]=count($node['conditions'])-1;$e['page']=0;
+        } elseif ($action==='edit_leaf' && !isset($node['conditions'])) {
+            $e['operation']='replace';
+            if ($editors[$node['kind']]['audience']??false) achbotMethodPolicyEditorStartLeaf($e,$node['kind'],$editors,$now);
+            elseif (!empty($editors[$node['kind']]['fields'])) $e['screen']='fields';
+            else throw new DomainException('payment_policy_editor_leaf');
+            return;
         } elseif ($action==='add_leaf' || $action==='replace_leaf') {
             if ($action==='add_leaf' && !isset($node['conditions'])) throw new DomainException('payment_policy_editor_stale');
             $e['operation']=$action==='add_leaf'?'add':'replace';$e['screen']='types';return;
         } else throw new DomainException('payment_policy_editor_stale');
         $e['ready']=false;return;
+    }
+    if ($screen==='fields' && str_starts_with($action,'edit_field_')) {
+        $root=&achbotMethodPolicyEditorRoot($e);$node=achbotConditionTreeNode($root,$e['path']);
+        $fields=$editors[$node['kind']]['fields']??[];
+        $index=array_search(substr($action,11),array_keys($fields),true);
+        if ($index===false) throw new DomainException('payment_policy_editor_leaf');
+        $e['operation']='replace';$e['form']=['kind'=>$node['kind'],'index'=>$index,'args'=>$node['args'],'single_edit'=>true];
+        $e['screen']='form';return;
     }
     if ($screen==='types' && str_starts_with($action,'type_')) {
         achbotMethodPolicyEditorStartLeaf($e,substr($action,5),$editors,$now);return;
@@ -368,7 +385,7 @@ function achbotMethodPolicyEditorView(mysqli $db,array $state,array $e,int $now,
         $rich=Rich\document([...$frame,
             Rich\paragraph(achbotMessage('phone_admin.page',['page'=>$page+1,'pages'=>count($pages)])),...$pages[$page]]);
         $nav($page,count($pages));
-        $add(achbotMessage('method_policy.everyone'),'everyone');$add(achbotMessage('method_policy.nobody'),'nobody');
+        $add(achbotMessage('method_policy.replace_access_everyone'),'everyone');$add(achbotMessage('method_policy.replace_access_nobody'),'nobody');
         $add(achbotMessage('method_policy.amount_cap'),'cap');$add(achbotMessage('method_policy.amount_alternative'),'alternative');
         $add(achbotMessage('method_policy.phone_path'),'phone_path');
         $add(achbotMessage('method_policy.preview'),'preview');$add(achbotMessage('method_policy.test'),'test');
@@ -408,10 +425,20 @@ function achbotMethodPolicyEditorView(mysqli $db,array $state,array $e,int $now,
             $add(achbotMessage('payment.promotions.guide_add_condition'),'add_leaf');
             $add(achbotMessage('payment.promotions.guide_add_group'),'subgroup');
         }
-        $add(achbotMessage('payment.promotions.edit'),'replace_leaf');
+        if (!isset($node['conditions']) && (!empty($editors[$node['kind']]['fields']) || ($editors[$node['kind']]['audience']??false)))
+            $add(achbotMessage('payment.promotions.edit_value'),'edit_leaf');
+        $add(achbotMessage(isset($node['conditions'])?'method_policy.replace_group':'payment.promotions.change_condition_type'),'replace_leaf');
         $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.guide_all_conditions'),'gr|p|'.$e['token'].'_all'),
             achbotPromotionButton(achbotMessage('payment.promotions.guide_any_condition'),'gr|p|'.$e['token'].'_any')];
-        $add(achbotMessage('method_policy.remove'),'remove');
+        $add(achbotMessage(!$e['path'] && $e['section']!=='first_admission_constraints'?'method_policy.remove_path':'method_policy.remove'),'remove');
+    } elseif ($screen==='fields') {
+        $copy=$e;$root=&achbotMethodPolicyEditorRoot($copy);$node=achbotConditionTreeNode($root,$e['path']);
+        $title.="\n\n".achbotMethodPolicyEditorLabel($node,$editors);
+        foreach ($editors[$node['kind']]['fields'] as $key=>$field) {
+            $value=$node['args'][$key];
+            $shown=isset($field['choices'])?$field['choices'][$value]:(string)$value;
+            $add($field['label'].': '.$shown,'edit_field_'.$key);
+        }
     } elseif ($screen==='types') {
         $title.="\n\n".achbotMessage('method_policy.choose_type');
         foreach ($editors as $kind=>$meta)
@@ -419,6 +446,10 @@ function achbotMethodPolicyEditorView(mysqli $db,array $state,array $e,int $now,
     } elseif ($screen==='form') {
         $form=$e['form'];$fields=$editors[$form['kind']]['fields'];$field=$fields[array_keys($fields)[$form['index']]];
         $title.="\n\n".$field['label'];
+        if (!empty($form['single_edit'])) {
+            $value=$form['args'][array_keys($fields)[$form['index']]];
+            $title.="\n".achbotMessage('payment.promotions.current_value',['value'=>isset($field['choices'])?$field['choices'][$value]:(string)$value]);
+        }
         if (isset($field['choices'])) foreach ($field['choices'] as $key=>$name) $add($name,'choice_'.$key);
         else $title.="\n".achbotMessage('method_policy.input');
     } elseif ($screen==='name') $title.="\n\n".achbotMessage('method_policy.name_input');

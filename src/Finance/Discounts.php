@@ -174,6 +174,7 @@ function achbotDiscountRevalidateLocked(mysqli $db,array $pay,array &$q): array 
 // END Apply Discount
 function getDiscountCodeKeys($page = 1,bool $archived=false){
     global $connection;
+    require_once __DIR__.'/PromotionEditor.php';
     $perPage = 20;
     $where="rule_mode='coupon' AND ".($archived?"archived_at IS NOT NULL":"archived_at IS NULL");
     $pagePrefix=$archived?"discount_codes_archived_":"discount_codes_";
@@ -199,7 +200,7 @@ function getDiscountCodeKeys($page = 1,bool $archived=false){
     if($total > 0){
 
         $stmt = $connection->prepare("
-            SELECT `id`,`hash_id`,`type`,`amount`,`is_active`,`expire_date`,`expire_count`,`admin_state_token`
+            SELECT *
             FROM `discounts` WHERE $where
             ORDER BY `id` DESC
             LIMIT ?,?
@@ -218,72 +219,22 @@ function getDiscountCodeKeys($page = 1,bool $archived=false){
             ]
         ];
 
-        if (!$archived) $keys[] = [
-            ['text' => \achbotMessage('payment.discounts.get_discount_code_keys.button.7f34ceb3ad'),      'callback_data' => "wizwizch"],
-            ['text' => \achbotMessage('payment.discounts.get_discount_code_keys.button.70fad032e5'),  'callback_data' => "wizwizch"],
-            ['text' => \achbotMessage('labels.status'),  'callback_data' => "wizwizch"],
-            ['text' => \achbotMessage('labels.edit'), 'callback_data' => "wizwizch"],
-            ['text' => \achbotMessage('payment.discounts.admin_archive'),    'callback_data' => "wizwizch"],
-        ];
-
         while($row = $list->fetch_assoc()){
             $id          = (int)$row['id'];
             $hashId      = $row['hash_id'];
             $isActiveFlag = isset($row['is_active']) ? (int)$row['is_active'] : 1;
-            $expireDate  = (int)$row['expire_date'];
-            $expireCount = (int)$row['expire_count'];
-
-            // مقدار تخفیف
-            if($row['type'] == 'percent'){
-                $amountText = $row['amount'] . "%";
-            }else{
-                $amountText = number_format($row['amount']) . \achbotMessage('labels.currency_toman_suffix');
-            }
-
-            $isExpiredDate   = ($expireDate != 0 && $expireDate < $now);
-			$isCountFinished = ($expireCount == 0);
-
-			if ($isExpiredDate) {
-				$statusText = \achbotMessage('payment.discounts.get_discount_code_keys.status_text.83f88b09cc');
-			}
-			elseif ($isCountFinished) {
-				$statusText = \achbotMessage('payment.discounts.get_discount_code_keys.status_text.5136ccff12');
-			}
-			else {
-				$statusText = $isActiveFlag ? \achbotMessage('payment.discounts.get_discount_code_keys.text.96befbea77') : \achbotMessage('payment.discounts.get_discount_code_keys.text.278aabbf79');
-			}
+            $statusText=achbotPromotionHealthLabel(achbotPromotionAdminHealth($connection,$row,$now));
 
             if ($archived) {
                 $keys[]=[['text'=>$hashId,'callback_data'=>"editDiscount".$id]];
                 continue;
             }
-            // ردیف هر کد:
-            $keys[] = [
-                // کد → برای کپی
-                [
-                    'text' => $hashId,
-                    'callback_data' => "copyHashId" . $id
-                ],
-                // مقدار
-                [
-                    'text' => $amountText,
-                    'callback_data' => "wizwizch"
-                ],
-                // وضعیت → برای فعال/غیرفعال کردن
-                [
-                    'text' => $statusText,
-                    'callback_data' => "toggleDiscount" . $id . "_" . $isActiveFlag . "_" . $row['admin_state_token']
-                ],
-                // ویرایش
-                [
-                    'text' => \achbotMessage('payment.discounts.get_discount_code_keys.button.dc31579458'),
-                    'callback_data' => "editDiscount" . $id
-                ],
-                // حذف (با تأیید)
-                [
-                    'text' => \achbotMessage('payment.discounts.admin_archive_button'),
-                    'callback_data' => "delDiscountConfirm" . $id
-                ],
+            $keys[]=[['text'=>achbotPromotionEditorLabel($hashId.' — '.$statusText,64),'callback_data'=>'editDiscount'.$id]];
+            $keys[]=[
+                ['text'=>achbotMessage('payment.promotions.copy_code'),'callback_data'=>'copyHashId'.$id],
+                ['text'=>achbotMessage($isActiveFlag?'payment.promotions.pause':'payment.promotions.enable'),
+                    'callback_data'=>'toggleDiscount'.$id.'_'.$isActiveFlag.'_'.$row['admin_state_token'].'_'.$page],
+                ['text'=>achbotMessage('payment.discounts.admin_archive_button'),'callback_data'=>'delDiscountConfirm'.$id]
             ];
         }
 

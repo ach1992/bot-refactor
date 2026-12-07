@@ -593,7 +593,7 @@ def main():
         assert stored()['config']['public_description']=='توضیحات اصلاح‌شده'
         r=guide_home(r);r=admin(callback=next_button(r,'discard'))
         r=admin(callback=next(b for b in buttons(r) if b.startswith('promoD_')))
-        assert sql(f"SELECT state FROM promotion_admin_drafts WHERE draft_key='{key}'")=='discarded'
+        assert sql(f"SELECT COUNT(*) FROM promotion_admin_drafts WHERE draft_key='{key}'")=='0'
         r=admin(callback='promoSearch_campaign')
         r=admin(text=long)
         assert len(visible(r))==4096 and visible(r).endswith('…') and '&lt;ویژه&gt;' in body(r),r
@@ -604,7 +604,7 @@ def main():
         r=field(r,'title','Target customers')
         r=field(r,'definition','ANY\nusers 2001,2002\nwallet >= 2000000\nEND')
         r=admin(callback=next_button(r,'preview'))
-        assert 'مطابق شروط در این لحظه: 2' in preview_text(r),r
+        assert 'مطابق شرایط در حال حاضر: 2' in preview_text(r),r
         r=save(r)
         sid=int(sql("SELECT id FROM customer_segments WHERE title='Target customers'"))
         assert sid>0 and r['user']['step']=='none',r
@@ -629,7 +629,7 @@ def main():
         joined=''.join(pages)
         assert len(pages)>1 and all('#'+str(i)+' ' in joined for i in ids),joined
         count=int(initial_nav.split('_')[3])
-        assert f'مطابق شروط در این لحظه: {count:,}' in joined,joined
+        assert f'مطابق شرایط در حال حاضر: {count:,}' in joined,joined
         # A selected name changing must not silently replace the old page.
         sql("UPDATE users SET name='Changed fixture label' WHERE userid=2001")
         stale=admin(callback=initial_nav)
@@ -681,6 +681,63 @@ def main():
         guided=json.loads(sql("SELECT definition FROM customer_segments WHERE title='Guided nested group'"))
         assert guided=={'kind':'all','conditions':[{'kind':'agent','value':True},{'kind':'any','conditions':[{'kind':'wallet','operator':'at_least','amount':50000},{'kind':'users','ids':[2002]}]}]},guided
         cases.append('actual_guided_nested_group_named_customer_and_persian_numeric')
+        # Edit an existing leaf without replacing its sibling or enclosing
+        # condition. Retain unavailable selected IDs until deliberately removed.
+        guided_id=int(sql("SELECT id FROM customer_segments WHERE title='Guided nested group'"))
+        r=open_edit('segment',guided_id)
+        r,target=guide_open(r,'definition');r=admin(callback=target)
+        r=guide(r,'child_1');r=guide(r,'child_1');r=guide(r,'edit_selection')
+        r=guide(r,'numeric_add');r=admin(text='۸۷۰۰۰۰۰۰۱ ۲۰۰۱')
+        r=guide(r,'selected')
+        assert any(b.endswith('_toggle_870000001') for b in buttons(r)),r
+        r=guide(r,'numeric_remove');r=admin(text='2002')
+        r=guide(r,'leafdone');r=guide(r,'parent');r=guide(r,'child_0')
+        r=guide(r,'edit_value');r=admin(text='2000000')
+        r=guide(r,'parent');r=guide(r,'parent')
+        key=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['draft_key']
+        payload=sql(f"SELECT payload FROM promotion_admin_drafts WHERE draft_key='{key}'")
+        modified=json.loads(payload)['definition']
+        assert modified=={'kind':'all','conditions':[{'kind':'agent','value':True},{'kind':'any','conditions':[{'kind':'wallet','operator':'at_least','amount':2000000},{'kind':'users','ids':[870000001,2001]}]}]},modified
+        before=sql("CHECKSUM TABLE discounts,promotion_admin_drafts,customer_segments,discount_redemptions,wallet_entries,pays,send_list")
+        r=guide(r,'check_user');r=admin(text='۲۰۰۲')
+        assert all(catalog_message('payment.promotions.'+k) in visible(r) for k in ['check_current','check_proposed','check_matches','check_not_matches']),r
+        assert sql("CHECKSUM TABLE discounts,promotion_admin_drafts,customer_segments,discount_redemptions,wallet_entries,pays,send_list")==before
+        r=guide(r,'check_user');r=admin(text='870000001')
+        assert catalog_message('payment.promotions.check_identity_unknown') in visible(r),r
+        r=guide(r,'tree');r=guide(r,'return');r=guide_home(r)
+        r=admin(callback=next_button(r,'discard'));r=admin(callback=next(b for b in buttons(r) if b.startswith('promoD_')))
+        assert sql(f"SELECT COUNT(*) FROM promotion_admin_drafts WHERE draft_key='{key}'")=='0'
+        assert json.loads(sql(f"SELECT definition FROM customer_segments WHERE id={guided_id}"))==guided
+        cases.append('direct_leaf_edits_unavailable_selection_readonly_customer_check_discard')
+        # A dependency is not deleted or silently disabled when its group is
+        # archived. Restoration changes group availability, not rule policy.
+        dependency=campaign('group-dependency-fixture',rule_config(['standard'],segments=[guided_id]),amount=10)
+        r=admin(callback=f'promoView_segment_{guided_id}')
+        dep=next(b for b in buttons(r) if b.startswith('promoDep_'))
+        r=admin(callback=dep)
+        assert 'group-dependency-fixture' in visible(r) and f'promoView_campaign_{dependency}' in buttons(r),r
+        r=admin(callback=f'promoView_segment_{guided_id}')
+        r=admin(callback=next(b for b in buttons(r) if b.startswith('promoAsk_segment_archive_')))
+        assert catalog_message('payment.promotions.archive_group_note') in visible(r),r
+        archive=next(b for b in buttons(r) if b.startswith('promoSegmentArchive_'))
+        r=admin(callback=archive)
+        assert sql(f"SELECT archived_at IS NOT NULL FROM customer_segments WHERE id={guided_id}")=='1'
+        assert sql(f"SELECT is_active FROM discounts WHERE id={dependency}")=='1'
+        detail=admin(callback=f'promoView_campaign_{dependency}')
+        assert catalog_message('payment.promotions.health_unavailable_group') in visible(detail),detail
+        listing=admin(callback='promoArchive_segment_0')
+        assert f'promoView_segment_{guided_id}' in buttons(listing),listing
+        r=admin(callback=f'promoView_segment_{guided_id}')
+        r=admin(callback=next(b for b in buttons(r) if b.startswith('promoAsk_segment_restore_')))
+        assert catalog_message('payment.promotions.restore_group_note') in visible(r),r
+        r=admin(callback=next(b for b in buttons(r) if b.startswith('promoSegmentRestore_')))
+        assert sql(f"SELECT archived_at IS NULL FROM customer_segments WHERE id={guided_id}")=='1'
+        admin(callback=archive)
+        assert sql(f"SELECT archived_at IS NULL FROM customer_segments WHERE id={guided_id}")=='1'
+        detail=admin(callback=f'promoView_campaign_{dependency}')
+        assert catalog_message('payment.promotions.health_unavailable_group') not in visible(detail),detail
+        sql(f"DELETE FROM discounts WHERE id={dependency}")
+        cases.append('segment_dependency_archive_restore_and_stale_revision')
         # One representative commercial projection covers the complete
         # policy, including literal long text and all reference dimensions.
         # Use real guided route entry, not a parallel renderer or test writer.
@@ -730,8 +787,9 @@ def main():
         msg=lambda key,**kw:catalog_message('payment.promotions.'+key,**kw)
         date=lambda stamp:datetime.fromtimestamp(stamp,ZoneInfo('Asia/Tehran')).strftime('%Y-%m-%d %H:%M')
         identity='\n'.join([message_field('title','Rich complex fixture'),message_field('public_title','Public <literal> &'),message_field('public_description',long_desc)])
-        benefit='\n'.join([message_field('money','20%'),message_field('volume','+1/1 × base'),message_field('days','+5'),message_field('min','10'),message_field('cap','15')])
-        schedule='\n'.join([message_field('start',date(payload['start'])),message_field('end',date(payload['end']))])
+        benefit='\n'.join([message_field('money','20%'),message_field('volume',msg('extra_percent',percent='100')),message_field('days',msg('extra_fixed',value=catalog_message('plan_units.days',value='5'))),message_field('min','10'),message_field('cap','15')])
+        assert payload['start']==0 and payload['relative_duration']==259200,payload
+        schedule='\n'.join([message_field('start',msg('start_on_activation')),message_field('end',msg('duration_from_start_days',duration='3'))])
         limits='\n'.join([message_field('remaining','3'),message_field('limit','2'),message_field('priority','7'),message_field('stack',msg('guide_on'))])
         h_all=msg('guide_all_conditions');h_any=msg('guide_any_condition')
         all_history=catalog_message('phone_admin.all_history')
@@ -795,7 +853,7 @@ def main():
         r,invalid,_=read_preview(r)
         assert not any(b.startswith('promoA_') for b in buttons(r)),r
         assert msg('preview_unavailable') in invalid[msg('preview')]
-        assert msg('preview_estimate_unavailable') in invalid[msg('preview_estimate_title')] and 'مطابق شروط در این لحظه:' not in invalid[msg('preview_estimate_title')]
+        assert msg('preview_estimate_unavailable') in invalid[msg('preview_estimate_title')] and 'مطابق شرایط در حال حاضر:' not in invalid[msg('preview_estimate_title')]
         assert f'#{named} — {group_name} — '+msg('preview_unavailable_reference') in invalid[msg('guide_scope')]
         assert f'#{sid} — Target customers' in invalid[msg('guide_scope')] and '#7007 — '+plan_name in invalid[msg('guide_scope')]
         assert invalid[msg('guide_identity')]==identity and invalid[msg('guide_benefits')]==benefit
@@ -861,7 +919,7 @@ def main():
         r,coupon_view,_=read_preview(r)
         assert message_field('guide_code','Guided_Coupon_252') in coupon_view[msg('guide_identity')]
         assert coupon_view[msg('guide_benefits')]=='\n'.join([
-            message_field('money',msg('guide_no_discount')),message_field('volume','+2'),message_field('days',msg('guide_no_gift')),
+            message_field('money',msg('guide_no_discount')),message_field('volume',msg('extra_fixed',value=catalog_message('plan_units.gb',value='2'))),message_field('days',msg('guide_no_gift')),
             message_field('min',msg('guide_no_min')),message_field('cap',msg('guide_no_cap'))]),coupon_view
         assert coupon_view[msg('guide_scope')]=='\n'.join([
             message_field('routes',msg('guide_separator').join(msg(k) for k in ('guide_standard','guide_custom','guide_renew'))),
@@ -1560,6 +1618,14 @@ def main():
         run('preview_broadcast_fixture',actor=9001,broadcast=j,callback=f'broadcastPreview_{j}')
         def auto(**kw):return run('automation_admin',actor=kw.pop('actor',9001),**kw)
         def cb(r,prefix):return next(b for b in buttons(r) if b.startswith(prefix))
+        def discard_confirmation(r):
+            ask=cb(r,'broadcastDraftDiscard_')
+            ident=int(ask.split('_')[1])
+            before=sql(f'SELECT * FROM send_list WHERE id={ident}')
+            confirm=auto(callback=ask)
+            assert sql(f'SELECT * FROM send_list WHERE id={ident}')==before
+            return cb(confirm,'noDontSend2all')
+
         def approval(r,ident,action_label,summary,mid=773,method='sendMessage',actor=9001):
             # Check the actual reply to the exact original content ACK, not
             # a generic preview card or a source-only string assertion.
@@ -1599,19 +1665,15 @@ def main():
                     auto(callback=prior_token)
                     assert sql(f"SELECT state FROM send_list WHERE id={ident}")=='0'
                 revision=sql(f"SELECT draft_revision FROM send_list WHERE id={ident}")
-                back=next(b for b in buttons(r) if b==f'broadcastPreview_{ident}')
+                back=next(b for b in buttons(r) if b==f'broadcastAutoDraft_{ident}')
                 returned=auto(callback=back,sent_ids=[769,770])
-                replies=[e for e in returned['events'] if e[0]=='ad_reply']
-                assert len(replies)==1 and replies[0][1:3]==[9001,769],returned
-                text=replies[0][3]
-                assert catalog_message('admin_rich.broadcast_buttons')+': '+summary in visible_body(text),returned
+                assert not any(e[0] in ('ad_reply','ad_transport') for e in returned['events']),returned
+                text=next(e[1] for e in reversed(returned['events']) if e[0] in ('send','edit'))
+                assert summary in visible_body(text),returned
                 assert not any(b.startswith(('yesSend2All','broadcastAutoGo_')) for b in buttons(returned)),returned
-                scheduled_note=catalog_message('broadcast.auto.scheduled_review')
                 if staged:
-                    assert scheduled_note not in visible_body(text) and catalog_message('broadcast.auto.future_edit_note') in visible_body(text),returned
+                    assert catalog_message('broadcast.auto.future_edit_note') in visible_body(text),returned
                     assert not any(b.startswith('broadcastPurpose_') for b in buttons(returned)),returned
-                else:
-                    assert scheduled_note in visible_body(text),returned
                 menu=auto(callback=cb(returned,'broadcastAutoSchedule_'))
                 assert any(b.startswith('broadcastAutoMode_now_') for b in buttons(menu))== (not staged),menu
                 actual=auto(callback=cb(menu,'broadcastAutoPreview_'),sent_ids=[773,774])
@@ -1963,7 +2025,7 @@ def main():
         auto(callback=cb(r,'broadcastDraftContent_'))
         r=auto(text='Exact caption',ad_message=dict(photo=[dict(file_id='synthetic-photo')],caption='Exact caption'))
         approve=cb(r,'yesSend2All')
-        discard=cb(r,'noDontSend2all')
+        discard=discard_confirmation(r)
         assert any(e[0]=='ad_transport' and e[1]=='sendPhoto' and e[2]['photo']=='synthetic-photo' and e[2]['caption']=='Exact caption' and e[2]['chat_id']==9001 and json.loads(e[2]['reply_markup'])['inline_keyboard'][0][0]['url'].endswith('?start=buy') for e in r['events']),r
         assert not any(b.startswith('yesSend2All') for b in buttons(auto(callback=f'broadcastPreview_{d}',ad_ack=dict(ok=True,result=dict(chat=dict(id=2001),message_id=1)))))
         r=auto(callback=f'broadcastAutoDraft_{d}')
@@ -1973,7 +2035,7 @@ def main():
         auto(callback=approve);auto(callback=discard)
         assert sql(f"SELECT state FROM send_list WHERE id={d}")=='0'
         r=auto(callback=f'broadcastPreview_{d}')
-        new_approve=cb(r,'yesSend2All');new_discard=cb(r,'noDontSend2all')
+        new_approve=cb(r,'yesSend2All');new_discard=discard_confirmation(r)
         domain_preview=run('preview_broadcast_fixture',actor=9001,broadcast=d)['events'][0][1]
         assert new_approve==f"yesSend2All{d}_{domain_preview['token']}"
         auto(callback=new_approve)
@@ -2003,7 +2065,8 @@ def main():
         assert any(b['text']=='✏️ ویرایش «🛍 خرید اشتراک»' for b in controls(r)),r
         assert any(b['text']=='🔄 بازگردانی دکمه پیش‌فرض' for b in controls(r))
         assert any(b['text']=='🗑 حذف همه دکمه‌ها' for b in controls(r))
-        assert f'broadcastPreview_{cta}' in buttons(r)
+        assert f'broadcastAutoDraft_{cta}' in buttons(r) and f'broadcastPreview_{cta}' not in buttons(r)
+        r=auto(callback=f'broadcastAutoDraft_{cta}')
         r=auto(callback=next(x for x in buttons(r) if x==f'broadcastPreview_{cta}'),sent_ids=[765,766])
         assert any(e[0]=='ad_reply' and e[1:3]==[9001,765] and catalog_message('admin_rich.broadcast_mode')+': '+catalog_message('broadcast.auto.immediate') in visible_body(e[3]) and
             catalog_message('admin_rich.broadcast_buttons')+': '+catalog_message('broadcast.cta.count_default') in visible_body(e[3]) for e in r['events']),r
@@ -2118,7 +2181,7 @@ def main():
             extra=int(sql(f"SELECT id FROM send_list WHERE title='Extra {typ}'"))
             r=auto(callback=f'broadcastAutoDraft_{extra}')
             if typ=='incomplete':
-                auto(callback=cb(r,'noDontSend2all'))
+                auto(callback=discard_confirmation(r))
                 assert sql(f'SELECT state FROM send_list WHERE id={extra}')=='4'
                 continue
             auto(callback=cb(r,'broadcastDraftContent_'))
@@ -2148,7 +2211,7 @@ def main():
                 old=cb(r,'broadcastAutoGo_')
                 r=auto(callback=f'broadcastAutoDraft_{extra}')
                 r=auto(callback=cb(r,'broadcastCta_'))
-                r=auto(callback=next(x for x in buttons(r) if x==f'broadcastPreview_{extra}'))
+                r=auto(callback=f'broadcastAutoDraft_{extra}')
                 r=auto(callback=cb(r,'broadcastAutoSchedule_'))
                 r=auto(callback=cb(r,'broadcastAutoMode_now_'))
                 assert sql(f"SELECT automation_draft_config IS NULL FROM send_list WHERE id={extra}")=='1'
@@ -2158,7 +2221,7 @@ def main():
                 assert sql(f"SELECT state FROM send_list WHERE id={extra}")=='0'
 
             r=auto(callback=f'broadcastAutoDraft_{extra}')
-            auto(callback=cb(r,'noDontSend2all'))
+            auto(callback=discard_confirmation(r))
             assert sql(f'SELECT state FROM send_list WHERE id={extra}')=='4'
             assert sql(f'SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id={extra}')=='0'
         cases.append('actual_all_delivery_modes_private_preview_and_resumable_service_incomplete_discard')
@@ -2224,7 +2287,7 @@ def main():
         r=auto(text='۱۰۰۸۰')
         assert 'broadcastAutoPreview_' in ' '.join(buttons(r)),r
         r=auto(callback=f'broadcastAutoDraft_{unicode_id}')
-        auto(callback=cb(r,'noDontSend2all'))
+        auto(callback=discard_confirmation(r))
         assert sql(f'SELECT state FROM send_list WHERE id={unicode_id}')=='4'
         assert sql(f'SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id={unicode_id}')=='0'
         cases.append('actual_supported_media_ack_failures_retry_and_schedule_input_recovery')
@@ -2291,18 +2354,18 @@ def main():
         sql("INSERT INTO send_list(type,title,text,state,target_group) VALUES ('draft','Old incomplete','',0,'all')")
         incomplete=int(sql('SELECT MAX(id) FROM send_list'))
         r=auto(callback=f'broadcastAutoDraft_{incomplete}')
-        auto(callback=cb(r,'noDontSend2all'))
+        auto(callback=discard_confirmation(r))
         assert sql(f'SELECT draft_revision IS NOT NULL FROM send_list WHERE id={incomplete}')=='1'
         r=auto(callback=f'broadcastAutoRule_{rule}')
         r=auto(callback=cb(r,'broadcastAutoEdit_'))
         discarded_stage=int(sql(f'SELECT id FROM send_list WHERE edit_automation_id={rule}'))
-        auto(callback=cb(r,'noDontSend2all'))
+        auto(callback=discard_confirmation(r))
         assert sql(f'SELECT state FROM broadcast_automations WHERE id={rule}')=='active'
         assert sql(f'SELECT COUNT(*) FROM send_list WHERE edit_automation_id={rule}')=='0'
         assert sql(f'SELECT text FROM send_list WHERE id={j}')=='Revised advertising content'
         r=auto(callback=f'broadcastPreview_{a}')
         old_approval=cb(r,'yesSend2All')
-        auto(callback=cb(r,'noDontSend2all'))
+        auto(callback=discard_confirmation(r))
         r=auto(callback=old_approval)
         assert catalog_message('broadcast.routes.state_discarded') in r['events'][-1][1],r
         sql("INSERT INTO send_list(type,title,text,text_html,state,target_group) VALUES ('text','Legacy cancelled','legacy','legacy',4,'all'),('text','Legacy complete','legacy','legacy',3,'all')")

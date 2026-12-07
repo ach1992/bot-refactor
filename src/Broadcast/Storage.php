@@ -270,7 +270,25 @@ function achbotBroadcastDiscardLocked(mysqli $db,int $actor,int $primary,int $id
         throw new DomainException('broadcast_discard_denied');
     $job=achbotProviderRow($db,'SELECT * FROM send_list WHERE id=? AND state=0 FOR UPDATE','i',[$id]);
     if (!$job || !hash_equals(achbotBroadcastDiscardToken($job,$actor),$token)) return false;
-    achbotBroadcastQuery($db,'UPDATE send_list SET state=4,edit_automation_id=NULL,discarded_not_after=UTC_TIMESTAMP(6),draft_revision=COALESCE(draft_revision,?) WHERE id=? AND state=0',
+    // Retain only the existing non-content creation identity/revision
+    // needed to reject replay and distinguish this from a cancelled send.
+    // Never erase content from an admitted dispatch or a rule template.
+    if ($job['audience_frozen_at']!==null || $job['confirmed_by']!==null ||
+        $job['automation_id']!==null || $job['occurrence_at']!==null ||
+        $job['automation_actor_row_id']!==null || (int)$job['offset']!==0 ||
+        $job['updated_at']!==null || $job['history_summary']!==null ||
+        $job['sample_userid']!==null || $job['sample_message_id']!==null ||
+        (int)$job['ad_compacted_ack']!==0 || (int)$job['ad_compacted_touched']!==0)
+        throw new DomainException('broadcast_discard_evidence');
+    foreach (['broadcast_automations'=>'template_job_id','broadcast_recipients'=>'broadcast_id',
+        'bc_messages'=>'broadcast_id','bc_jobs'=>'broadcast_id','broadcast_history_cleanup'=>'broadcast_id',
+        'broadcast_ad_entries'=>'broadcast_id','broadcast_ad_attributions'=>'broadcast_id'] as $table=>$column)
+        if (achbotProviderRow($db,"SELECT $column FROM $table WHERE $column=? LIMIT 1 FOR UPDATE",'i',[$id]))
+            throw new DomainException('broadcast_discard_evidence');
+    achbotBroadcastQuery($db,"UPDATE send_list SET state=4,type='draft',title=NULL,text=NULL,text_html=NULL,
+        chat_id=NULL,message_id=NULL,file_id=NULL,target_group=NULL,audience_snapshot=NULL,delivery_purpose=NULL,
+        automation_draft_config=NULL,tracking_seconds=NULL,attribution_seconds=NULL,button_definition=NULL,copy_origin=NULL,
+        edit_automation_id=NULL,discarded_not_after=UTC_TIMESTAMP(6),draft_revision=COALESCE(draft_revision,?) WHERE id=? AND state=0",
         [bin2hex(random_bytes(16)),$id]);
     if ($db->affected_rows!==1 || $db->warning_count!==0) throw new RuntimeException('broadcast_discard_write');
     return true;

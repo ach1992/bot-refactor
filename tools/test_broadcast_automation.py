@@ -383,6 +383,10 @@ def main():
             if mode=='discard':
                 assert call('discard',id=d,token=token,tz='+05:30') is True
                 assert sql(f'SELECT ABS(TIMESTAMPDIFF(SECOND,discarded_not_after,UTC_TIMESTAMP()))<10 FROM send_list WHERE id={d}')=='1'
+                assert sql(f"SELECT title IS NULL AND text IS NULL AND text_html IS NULL AND file_id IS NULL AND audience_snapshot IS NULL AND button_definition IS NULL AND target_group IS NULL AND delivery_purpose IS NULL AND automation_draft_config IS NULL FROM send_list WHERE id={d}")=='1'
+                # Explicitly simulate the previous-version retained payload
+                # to preserve the migration/retention oracle below.
+                sql(f"UPDATE send_list SET type='photo',title='Legacy draft',text='Legacy caption',text_html='<b>Legacy caption</b>',file_id='fixture-media-id',target_group='all',delivery_purpose='marketing' WHERE id={d}")
             elif mode=='cancel':
                 f=call('draft_preview',id=d)
                 assert call('immediate',id=d,token=f['token'])=='confirmed'
@@ -398,6 +402,10 @@ def main():
         cancelled,_=discarded_fixture('retention:cancelled','cancel')
         # A real source-owned discard of the automation edit stage can be
         # cleaned too, without erasing its effective template or occurrence.
+        # Staged cancellation is also immediately scrubbed. Model an
+        # installed legacy stage separately for the old retention operation.
+        assert sql(f'SELECT title IS NULL AND text IS NULL AND audience_snapshot IS NULL AND automation_draft_config IS NULL FROM send_list WHERE id={stage}')=='1'
+        sql(f"UPDATE send_list SET type='text',title='Legacy stage',text='Legacy staged fixture',target_group='all',delivery_purpose='marketing' WHERE id={stage}")
         eligible=[old,stage]
         for j in [*eligible,legacy,contradiction]:
             sql(f'UPDATE send_list SET created_at=NOW()-INTERVAL 101 DAY,discarded_not_after=UTC_TIMESTAMP()-INTERVAL 100 DAY WHERE id={j}')

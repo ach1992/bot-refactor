@@ -12,7 +12,7 @@ Preview captures the proposed definition and referenced group revisions;
 explicit confirmation atomically applies that exact revision (or activates
 a new campaign or coupon). Stale drafts and changed group revisions require a fresh
 preview; an altered original target requires a new draft based on the current
-target. Discard removes only the draft payload after confirmation. Completion
+target. Discard removes the uncommitted draft record after confirmation. Save and exit keeps it available for later; navigating within the editor does not discard it. Completion
 receipts retain the result identity and prevent duplicate application.
 An active or scheduled campaign can be paused, resumed within its existing
 window, ended permanently and archived. Archive retains rule identities,
@@ -29,7 +29,9 @@ pausing is never a modification of an issued invoice or funded service.
   payable amount and combined effective units from the original quote.
 - Title, start and end are independent. Select now, an exact Gregorian date
   `YYYY-MM-DD HH:MM` in Asia/Tehran, a duration in hours/days, or no end as appropriate. Schedule instants
-  are epoch seconds; eligibility is start-inclusive, end-exclusive, without
+  are epoch seconds; a new rule set to start upon activation resolves its
+  start and relative duration at activation, not when the draft was opened.
+  Eligibility is start-inclusive, end-exclusive, without
   relying on Cron.
 - Monetary benefit: choose percent or fixed Toman, then enter the value;
   optional minimum and monetary cap. Additional whole GB/days: choose
@@ -129,7 +131,15 @@ are not automatically promoted.
 Create a named group with a typed definition using the nested AND/OR
 condition editor. Add, edit or remove conditions and subgroups; choose
 metrics, comparisons and time windows with buttons and named customer
-selection. The optional advanced text editor accepts one condition per line. `ALL` / `ANY` start a group and
+selection. Existing conditions expose direct value, operator, period and
+selection editing as applicable; a leaf edit leaves sibling conditions intact.
+Selected IDs remain visible even if their rows are unavailable; explicit
+add/remove/replace and selection differences apply only to that leaf.
+The read-only customer check compares saved and proposed audience conditions
+using the shared evaluator against current local facts. It never admits an
+operation, reserves capacity, sends messages, or creates a trial campaign.
+Audience matching alone does not establish purchase eligibility.
+The optional advanced text editor accepts one condition per line. `ALL` / `ANY` start a group and
 `END` closes it. Top-level conditions default to AND. Examples:
 
     ALL
@@ -151,7 +161,13 @@ lists the accepted syntax, status values and scope options. Unknown
 evidence is not a proven zero. A locally date/status-valid subscription
 is not a live provider-quota claim. Saved definitions have content-bound
 revisions and stale edits are rejected. Existing audience meanings in
-coupons, gateway eligibility and broadcasts are preserved. Abandoned
+coupons, gateway eligibility and broadcasts are preserved. Group detail
+lists referencing rules and draft/automation dependencies. Archiving retains
+the definition and historical evidence but makes it unavailable for future
+promotion evaluations. Restoration restores group availability without
+activating paused or ended rules; automations with changed group revisions
+require review. Archive and restore both use revision-bound confirmation.
+Abandoned
 purchase includes expired or explicitly cancelled unadmitted drafts and
 issued original commercial buys conclusively closed without funding or
 service effects. Waiting, uncertain, funded or delivered originals are not
@@ -213,8 +229,7 @@ transition with the shared application command. Other trusted application
 callers use those same actor-authorized transactional commands, not
 Telegram-shaped inputs. Discard can only cancel an unadmitted draft;
 stopping admitted work uses the existing independent dispatch command.
-Known discarded drafts retain their revision and creation identity, but
-are excluded from dispatch history, outcome reports and retention selection.
+A confirmed discard immediately removes the entire unadmitted draft content, including the audience, title, media, controls, and schedule. Only the minimal revision and creation identity remain to reject stale callbacks and prevent replay from recreating it. These markers are excluded from dispatch history and outcome reports.
 Missing admission evidence alone does not classify installed legacy jobs
 as discarded drafts.
 

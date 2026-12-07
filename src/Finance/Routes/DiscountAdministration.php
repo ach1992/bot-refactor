@@ -595,140 +595,9 @@ if(preg_match('/^delDiscount(\d+)_([a-f0-9]{24})$/D',$data,$match) && achbotAdmi
 
 // ✏️ نمایش منوی ویرایش برای یک کد تخفیف
 function achbotDiscountAdminDetails(mysqli $connection,int $discountId): ?array {
-    $stmt = $connection->prepare("SELECT * FROM `discounts` WHERE `id` = ? AND rule_mode='coupon' LIMIT 1");
-    $stmt->bind_param("i", $discountId);
-    $stmt->execute();
-    $row = $stmt->get_result()->fetch_assoc();
-    $stmt->close();
-
-    if(!$row){
-        return null;
-    }
-
-    $hashId = $row['hash_id'];
-
-    // ساخت خلاصه برای نمایش
-    $expiry=$row['ends_at']===null?(int)$row['expire_date']:((int)$row['expire_date']>0?min((int)$row['expire_date'],(int)$row['ends_at']):(int)$row['ends_at']);
-    $dateText  = $expiry != 0 ? jdate("Y/n/j H:i", $expiry) : \achbotMessage('payment.discount_administration.add_discount_code.text.5e6ee5eaa1');
-    $countText = $row['expire_count'] != -1 ? $row['expire_count'] : \achbotMessage('payment.discount_administration.add_discount_code.text.5e6ee5eaa1');
-    $canUse    = $row['can_use'];
-    $canUseText = $canUse != -1 ? $canUse : \achbotMessage('payment.discount_administration.add_discount_code.text.5e6ee5eaa1');
-
-    if($row['type'] == 'percent'){
-        $amountText = $row['amount'] . "%";
-    }else{
-        $amountText = number_format($row['amount']) . \achbotMessage('labels.currency_toman_suffix');
-    }
-
-    $minPrice     = isset($row['min_price']) ? (int)$row['min_price'] : 0;
-    $minPriceText = $minPrice > 0 ? number_format($minPrice) . \achbotMessage('labels.currency_toman_suffix') : \achbotMessage('payment.discount_administration.add_discount_code.text.21799b16ee');
-
-    $maxDiscount     = isset($row['max_discount']) ? (int)$row['max_discount'] : 0;
-    $maxDiscountText = $maxDiscount > 0 ? number_format($maxDiscount) . \achbotMessage('labels.currency_toman_suffix') : \achbotMessage('payment.discount_administration.add_discount_code.text.b86208d3b3');
-
-    $audienceType   = isset($row['audience_type']) ? $row['audience_type'] : 'all';
-    $audienceUserId = isset($row['audience_user_id']) ? (int)$row['audience_user_id'] : 0;
-
-    switch($audienceType){
-        case 'user':
-            $audienceText = \achbotMessage('payment.discount_administration.add_discount_code.audience_text.c193cf44ad', ['audienceUserId' => $audienceUserId]);
-            break;
-        case 'agents':
-            $audienceText = \achbotMessage('labels.labels.audience.label.452a2d6fed');
-            break;
-        case 'non_agents':
-            $audienceText = \achbotMessage('payment.discount_administration.add_discount_code.button.04640cdbe9');
-            break;
-        case 'buyers':
-            $audienceText = \achbotMessage('payment.discount_administration.add_discount_code.audience_text.c94f068cde');
-            break;
-        case 'non_buyers':
-            $audienceText = \achbotMessage('payment.payment_lifecycle.pay_ux_audience_modes.text.711a7d07d3');
-            break;
-        case 'has_active_order':
-            $audienceText = \achbotMessage('payment.discount_administration.add_discount_code.audience_text.515071f607');
-            break;
-        case 'no_active_order':
-            $audienceText = \achbotMessage('payment.discount_administration.add_discount_code.audience_text.499d8f3057');
-            break;
-        case 'all':
-        default:
-            $audienceText = \achbotMessage('labels.all_users_button');
-    }
-
-    $targetType = isset($row['target_type']) ? $row['target_type'] : 'all';
-    $targetId   = isset($row['target_id']) ? (int)$row['target_id'] : 0;
-    $targetText = \achbotMessage('payment.discount_administration.add_discount_code.button.cd7a54c9e2');
-
-    if($targetType == 'server' && $targetId > 0){
-        $stmt2 = $connection->prepare("SELECT `title` FROM `server_info` WHERE `id` = ? LIMIT 1");
-        $stmt2->bind_param("i", $targetId);
-        $stmt2->execute();
-        $res2 = $stmt2->get_result()->fetch_assoc();
-        $stmt2->close();
-        $title = $res2 ? $res2['title'] : (\achbotMessage('payment.discount_administration.add_discount_code.i_d.efb046db8c') . $targetId);
-        $targetText = \achbotMessage('payment.discount_administration.add_discount_code.target_text.415cdbdd27') . $title;
-    }elseif($targetType == 'category' && $targetId > 0){
-        $stmt2 = $connection->prepare("SELECT `title` FROM `server_categories` WHERE `id` = ? LIMIT 1");
-        $stmt2->bind_param("i", $targetId);
-        $stmt2->execute();
-        $res2 = $stmt2->get_result()->fetch_assoc();
-        $stmt2->close();
-        $title = $res2 ? $res2['title'] : (\achbotMessage('payment.discount_administration.add_discount_code.i_d.efb046db8c') . $targetId);
-        $targetText = \achbotMessage('payment.discount_administration.add_discount_code.target_text.88c387668b') . $title;
-    }elseif($targetType == 'plan' && $targetId > 0){
-        $stmt2 = $connection->prepare("SELECT `title` FROM `server_plans` WHERE `id` = ? LIMIT 1");
-        $stmt2->bind_param("i", $targetId);
-        $stmt2->execute();
-        $res2 = $stmt2->get_result()->fetch_assoc();
-        $stmt2->close();
-        $title = $res2 ? $res2['title'] : (\achbotMessage('payment.discount_administration.add_discount_code.i_d.efb046db8c') . $targetId);
-        $targetText = \achbotMessage('payment.discount_administration.add_discount_code.target_text.f172411291') . $title;
-    }
-
-    $text = \achbotMessageHtml('payment.discount_administration.add_discount_code.text.3a4c0517b4', ['hashId' => $hashId]).
-            \achbotMessageHtml('payment.discount_administration.add_discount_code.text.66fafb9fd4', ['amountText' => $amountText]).
-            \achbotMessageHtml('payment.discount_administration.add_discount_code.text.d4169dd62d', ['dateText' => $dateText]).
-            \achbotMessageHtml('payment.discount_administration.add_discount_code.text.9cd9d5658f', ['countText' => $countText]).
-            \achbotMessageHtml('payment.discount_administration.add_discount_code.text.5919cd752d', ['canUseText' => $canUseText]).
-            \achbotMessageHtml('payment.discount_administration.add_discount_code.text.b7cf332a32', ['audienceText' => $audienceText]).
-            \achbotMessageHtml('payment.discount_administration.add_discount_code.text.77f1958ae0', ['targetText' => $targetText]).
-            \achbotMessageHtml('payment.discount_administration.add_discount_code.text.d2d2b624b9', ['minPriceText' => $minPriceText]).
-            \achbotMessageHtml('payment.discount_administration.add_discount_code.text.0b9a6e5bc7', ['maxDiscountText' => $maxDiscountText]);
-
-    $usage=achbotProviderRow($connection,"SELECT COALESCE(SUM(state='held'),0) AS held,
-        COALESCE(SUM(state IN ('consumed','restored')),0) AS consumed,COALESCE(SUM(state='restored'),0) AS restored
-        FROM discount_redemptions WHERE discount_id=?",'i',[$discountId]);
-    try {
-        $legacyCount=count(achbotDiscountLegacyUses($row));
-    } catch (RuntimeException $error) {
-        $legacyCount=achbotMessage('payment.discounts.admin_history_invalid');
-        achbotDiagnosticEvent('achbot.finance.discount_history_invalid',[
-            'discount_id'=>$discountId
-        ]+achbotDiagnosticLocalFailure($error),'warning');
-    }
-    $text.="\n".achbotMessageHtml('payment.discounts.admin_usage',[
-        'available'=>(int)$row['expire_count']===-1?achbotMessage('payment.discount_administration.add_discount_code.text.5e6ee5eaa1'):
-            max(0,(int)$row['expire_count']-(int)$usage['held']),
-        'held'=>(int)$usage['held'],'consumed'=>(int)$usage['consumed'],'restored'=>(int)$usage['restored'],
-        'legacy'=>$legacyCount]);
-    if ($row['archived_at']!==null) return [$text,json_encode(['inline_keyboard'=>[[[
-        'text'=>achbotMessage('legacy_buttons.back_button'),'callback_data'=>'discount_codes_archived'
-    ]]]],JSON_THROW_ON_ERROR)];
-
-    $keys = [
-        'inline_keyboard' => [
-            [['text'=>achbotMessage('payment.promotions.coupon_edit'),'callback_data'=>'promoEdit_coupon_'.$discountId]],
-            [
-                ['text' => \achbotMessage('payment.discount_administration.add_discount_code.button.e6eabe4b9d'), 'callback_data' => "editDGrantUser{$discountId}"],
-            ],
-            [
-                ['text' => \achbotMessage('payment.discount_administration.add_discount_code.button.6b16e7f231'), 'callback_data' => "discount_codes"],
-            ],
-        ]
-    ];
-
-    return [$text,json_encode($keys,JSON_THROW_ON_ERROR)];
+    require_once __DIR__.'/../PromotionEditor.php';
+    if (!achbotPromotionAdminRule($connection,$discountId,'coupon')) return null;
+    return achbotPromotionDetailView($connection,'coupon',$discountId);
 }
 function achbotDiscountAdminShow(mysqli $db,int $discountId,?int $source=null): void {
     $view=achbotDiscountAdminDetails($db,$discountId);
@@ -1341,7 +1210,7 @@ if (isset($update->message->text) && !isset($update->callback_query) &&
 }
 
 // 🔄 فعال / غیرفعال کردن کد تخفیف
-if(preg_match('/^toggleDiscount(\d+)_([01])_([a-f0-9]{16})$/D',$data,$m) && achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'operations')){
+if(preg_match('/^toggleDiscount(\d+)_([01])_([a-f0-9]{16})(?:_([0-9]+))?$/D',$data,$m) && achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'operations')){
     $id=(int)$m[1];$expected=(int)$m[2];$revision=$m[3];$actor=(int)$from_id;
     $begun=false;
     try {
@@ -1356,7 +1225,8 @@ if(preg_match('/^toggleDiscount(\d+)_([01])_([a-f0-9]{16})$/D',$data,$m) && achb
         $begun=false;
         alert(achbotMessage($expected?'payment.discount_administration.add_discount_code.alert.979e079c2c':
             'payment.discount_administration.add_discount_code.alert.8b32b4f3d7'));
-        editText($message_id,achbotMessage('payment.discount_administration.message.bfaa0cb7fb'),getDiscountCodeKeys(1));
+        if (($m[4]??'1')==='0') achbotDiscountAdminShow($connection,$id,(int)$message_id);
+        else editText($message_id,achbotMessage('payment.discount_administration.message.bfaa0cb7fb'),getDiscountCodeKeys((int)($m[4]??1)));
     } catch (Throwable $e) {
         if ($begun) try {$connection->rollback();} catch (Throwable $ignored) {}
         if (!($e instanceof DomainException)) achbotDiagnosticEvent('achbot.finance.discount_admin_deferred',

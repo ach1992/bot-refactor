@@ -45,7 +45,7 @@ function achbotBroadcastButtonView(mysqli $db,int $actor,?int $message,int $id,i
     $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.cta.add'),'broadcastCtaChoose_'.$p.count($buttons));
     $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.cta.default'),'broadcastCtaMode_'.$p.'default');
     $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.cta.remove_all'),'broadcastCtaMode_'.$p.'none');
-    $rows[]=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),'broadcastPreview_'.$id);
+    $rows[]=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),'broadcastAutoDraft_'.$id);
     achbotBroadcastCleanupEmit($actor,$message,$body,$rows);
 }
 function achbotBroadcastButtonChoose(int $actor,?int $message,int $id,string $rev,int $index): void {
