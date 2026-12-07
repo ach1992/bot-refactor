@@ -705,6 +705,14 @@ def main():
         r=guide(r,'check_user');r=admin(text='870000001')
         assert catalog_message('payment.promotions.check_identity_unknown') in visible(r),r
         r=guide(r,'tree');r=guide(r,'return');r=guide_home(r)
+        r=field(r,'definition','age >= 30')
+        r,target=guide_open(r,'definition');r=admin(callback=target)
+        original_date=sql("SELECT date FROM users WHERE userid=2002")
+        sql("UPDATE users SET date='0' WHERE userid=2002")
+        r=guide(r,'check_user');r=admin(text='2002')
+        assert catalog_message('payment.promotions.check_unknown') in visible(r),r
+        sql(f"UPDATE users SET date='{original_date}' WHERE userid=2002")
+        r=guide(r,'tree');r=guide(r,'return');r=guide_home(r)
         r=admin(callback=next_button(r,'discard'));r=admin(callback=next(b for b in buttons(r) if b.startswith('promoD_')))
         assert sql(f"SELECT COUNT(*) FROM promotion_admin_drafts WHERE draft_key='{key}'")=='0'
         assert json.loads(sql(f"SELECT definition FROM customer_segments WHERE id={guided_id}"))==guided
@@ -953,6 +961,7 @@ def main():
         r=admin(callback=next_button(r,'preview'))
         r,legacy_view,_=read_preview(r)
         assert message_field('money','15'+catalog_message('labels.currency_toman_suffix')) in legacy_view[msg('guide_benefits')]
+        assert msg('change_inline',before='10'+catalog_message('labels.currency_toman_suffix'),after='15'+catalog_message('labels.currency_toman_suffix')) in legacy_view[msg('changed_fields')],legacy_view
         assert msg('guide_agents') in legacy_view[msg('guide_scope')] and '#7 — Plan' in legacy_view[msg('guide_scope')]
         assert message_field('remaining','12') in legacy_view[msg('guide_limits')] and message_field('limit','2') in legacy_view[msg('guide_limits')]
         r=save(r)
@@ -1022,16 +1031,16 @@ def main():
         assert plan_label(detail,'selectPlan7_1_none') and plan_label(detail,'selectCategory1_2_none')
         catbulk=run('catalogue',actor=2002,callback='selectCategory1_2_much')
         label=plan_label(catbulk,'catalogueDetail7_1_much_standard_0')
-        assert '⭐' in label and '80' not in label,label
+        assert label.startswith('📃 ') and '80' not in label,label
         body=detail_body(run('catalogue',actor=2002,callback='catalogueDetail7_1_much_standard_0'))
         assert 'پیشنهاد وابسته به مشخصات سفارش' in body and '80' not in body,body
         label=plan_label(run('catalogue',actor=2003,callback='selectCategory1_2_none'),'catalogueDetail7_1_none_standard_0')
-        assert '🎁' not in label,label
+        assert label.startswith('📃 ') and '🎁' not in label,label
         # A description-only plan opens details; no details or eligible offer
         # means direct admission. Preserve the stored name and exact context.
         sql("UPDATE server_plans SET descr='' WHERE id=7")
         plain=run('catalogue',actor=2003,callback='selectCategory1_2_none')
-        assert not plan_label(plain,'selectPlan7_1_none').startswith(('🎁','⭐')),plain
+        assert not plan_label(plain,'selectPlan7_1_none').startswith(('🎁','📃','⭐')),plain
         assert 'catalogueDetail7_1_none_standard_0' not in buttons(plain),plain
         sql("UPDATE server_plans SET descr='description' WHERE id=7")
         assert sql('SELECT COUNT(*) FROM pays')==before and sql('SELECT COUNT(*) FROM discount_redemptions')=='0'
@@ -2106,9 +2115,17 @@ def main():
         # Restore the original label through the actual editor, not a parallel
         # display-only mutation.
         r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaItem_') and x.endswith('_1')))
-        r=auto(callback=cb(r,'broadcastCtaChoose_'))
-        auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaInput_') and x.endswith('_subs')))
+        auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaInput_') and x.endswith('_label')))
         r=auto(text='اشتراک ها')
+        assert definition()==old
+        r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaItem_') and x.endswith('_4')))
+        auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaInput_') and x.endswith('_link')))
+        r=auto(text='https://example.invalid/revised')
+        expected=json.loads(json.dumps(old));expected[4][0]['url']='https://example.invalid/revised'
+        assert definition()==expected
+        r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaItem_') and x.endswith('_4')))
+        auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaInput_') and x.endswith('_link')))
+        r=auto(text=old[4][0]['url'])
         assert definition()==old
         r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaItem_') and x.endswith('_1')))
         r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaMove_') and x.endswith('_up')))

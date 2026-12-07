@@ -143,7 +143,10 @@ function achbotPromotionDraftFacts(mysqli $db,array $row,int $actor,string $acti
     $token=substr(hash('sha256',achbotServiceJson([$row['draft_key'],$row['revision'],$actor,$action,$draft,$groups])),0,24);
     return ['token'=>$complete && $targets['complete']?$token:null,'identity'=>$token,'count'=>$count,'count_available'=>$complete,
         'draft'=>$draft,'candidate'=>$candidate,'action'=>$action,'groups'=>$references,'config'=>$config,
-        'required'=>$required,'targets'=>$targets['references'],'display_remaining'=>$remaining,'dependencies'=>$dependencies];
+        'required'=>$required,'targets'=>$targets['references'],'display_remaining'=>$remaining,'dependencies'=>$dependencies,
+        'previous'=>$inspect && !$locked && $current!==null?
+            ($mode==='segment'?['mode'=>'segment','id'=>$id,'title'=>$current['title'],'definition'=>$current['definition']]:
+                achbotPromotionAdminDraft($current,$mode,$now,true)):null];
 }
 function achbotPromotionDraftPreview(mysqli $db,int $actor,int $primary,string $key,string $action,int $now,bool $measure=true,bool $inspect=false): array {
     if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==0 ||

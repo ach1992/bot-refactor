@@ -105,7 +105,11 @@ without truncating it. Navigation retains the captured count and checks
 the reconstructed projection fingerprint and existing action identity;
 a changed definition, label, sample or action requires a new preview.
 The existing activation/apply token remains the business revision gate,
-and an operator need not visit every page. Compact editor buttons still
+and an operator need not visit every page. Existing-rule previews also show
+only changed fields with their saved and proposed values before the full
+proposal. Unchanged live allowance is not a draft change. Redundant
+unrestricted legacy controls are omitted; actual legacy restrictions
+remain visible and explicitly clearable. Compact editor buttons still
 use display-only excerpts. No new stored preview copy or usage cap.
 Where an applicable paid commercial catalogue plan is available, it displays a
 one-item non-agent sample; for custom/add-on or absent compatible plan,
@@ -243,7 +247,10 @@ non-trackable state. Edit title/content/audience, manage
 buttons, scheduling, tracking, purpose, refresh and discard are separate
 applicable actions. The button editor distinguishes the authored label
 from its destination/action; named edit controls identify each button,
-including duplicate-label positions. Restore default and remove all are
+including duplicate-label positions. Edit text or a custom URL independently,
+or explicitly change the button action. Return to the composer without
+generating a new private preview; Preview remains a deliberate action.
+Restore default and remove all are
 explicit replacements of the configured layout; the existing empty,
 custom and inherited-default modes and stored button order remain intact.
 Forwarded content does not gain custom buttons or tracking unless the
@@ -268,7 +275,7 @@ atomically. Active rules stay active; paused or review-required rules stay
 paused until resumed. Earlier admitted occurrences and eligibility episode
 checkpoints remain intact. Timing changes align to future non-duplicate
 slots; content-only changes preserve the existing due cursor. Returning
-from CTA management to a staged-edit preview explains that only future
+from CTA management to the staged composer explains that only future
 sends may change; the existing schedule is required and immediate
 delivery is not offered. Ordinary scheduled drafts may still explicitly
 switch to immediate delivery in the schedule editor. Discarding a

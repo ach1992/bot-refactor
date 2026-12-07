@@ -138,7 +138,10 @@ with a minus prefix for removal. Invalid input leaves the draft unchanged;
 duplicate IDs are ignored and preview pages retain all IDs, including
 currently absent users. Nested Back returns to the parent; discard is
 explicit. Read-only policy testing uses a selected actor, amount and route
-and never creates a payment or service obligation.
+and never creates a payment or service obligation. It shows saved and
+proposed overall results separately from each condition's own result,
+including unknown facts, using the same policy evaluator. Disabled paths
+are shown but do not count toward eligibility.
 
 Saving requires a current preview and an authenticated private source,
 current role, owned editor step, token and exact prompt identity. The

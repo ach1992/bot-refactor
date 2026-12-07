@@ -431,7 +431,14 @@ function achbotPromotionKindLabel(string $kind): string {
 }
 function achbotPromotionHealthLabel(array $health): string {
     $label=achbotPromotionStatusLabel($health['state']);
-    foreach ($health['reasons'] as $reason) $label.=' — '.achbotMessage('payment.promotions.health_'.$reason);
+    foreach ($health['reasons'] as $reason) $label.=' — '.match($reason) {
+        'invalid_policy'=>achbotMessage('payment.promotions.health_invalid_policy'),
+        'unavailable_target'=>achbotMessage('payment.promotions.health_unavailable_target'),
+        'unavailable_group'=>achbotMessage('payment.promotions.health_unavailable_group'),
+        'exhausted'=>achbotMessage('payment.promotions.health_exhausted'),
+        'reserved'=>achbotMessage('payment.promotions.health_reserved'),
+        default=>throw new LogicException('promotion_health_reason')
+    };
     return $label;
 }
 function achbotPromotionDependencyLines(array $deps): array {
@@ -522,6 +529,58 @@ function achbotPromotionPreviewLiteral(string $html): string {
     return html_entity_decode(strip_tags($html),ENT_QUOTES|ENT_HTML5,'UTF-8');
 }
 
+/** Compare the exact editable values of the captured original and candidate.
+ * Use the same audience and reference projections as the full policy; never
+ * derive a change from a shortened button label or compare live counters
+ * against an untouched allowance field. */
+function achbotPromotionChangeValue(array $d,string $field): mixed {
+    $c=$d['config']??[];
+    return match($field) {
+        'money'=>[$d['type'],$d['amount']],
+        'end'=>[$d['end'],$d['relative_duration']??null],
+        'publictitle'=>$c['public_title']??null,'publicdescription'=>$c['public_description']??null,
+        'routes','stack','volume','days'=>$c[$field]??null,
+        'servers','categories','plans','segments'=>achbotPromoGuideScopeIds($d,$field),
+        'audience'=>$c['audience']??['kind'=>'everyone'],'definition'=>$d['definition'],
+        'legacyaudience'=>[$d['audience_type'],$d['audience_user_id']],
+        'legacytarget'=>[$d['target_type'],$d['target_id']],
+        default=>$d[$field]??null
+    };
+}
+function achbotPromotionChangeLines(mysqli $db,array $d,string $field,mixed $value): array {
+    if (in_array($field,['servers','categories','plans','segments'],true) && $value!==null && $value)
+        $lines=achbotAudienceProjectionIds($db,$field,$value,true);
+    elseif ($field==='audience' || $field==='definition')
+        $lines=achbotAudienceProjectionLines($db,$value,'',true);
+    else {
+        $shown=achbotPromoGuideValue($db,$d,$field);
+        if ($field==='money' && $d['amount']>0 && $d['type']!=='percent' && $d['mode']!=='topup')
+            $shown.=achbotMessage('labels.currency_toman_suffix');
+        $lines=[$shown];
+    }
+    return $lines;
+}
+function achbotPromotionDraftChanges(mysqli $db,array $before,array $after,array $fields): array {
+    $lines=[];
+    foreach ($fields as $field=>$label) {
+        $old=achbotPromotionChangeValue($before,$field);
+        $new=achbotPromotionChangeValue($after,$field);
+        if ($old===$new) continue;
+        $oldLines=achbotPromotionChangeLines($db,$before,$field,$old);
+        $newLines=achbotPromotionChangeLines($db,$after,$field,$new);
+        $lines[]=$label;
+        if (count($oldLines)===1 && count($newLines)===1 && !str_contains($oldLines[0],"\n") && !str_contains($newLines[0],"\n")) {
+            $lines[]=achbotMessage('payment.promotions.change_inline',['before'=>$oldLines[0],'after'=>$newLines[0]]);
+        } else {
+            $lines[]=achbotMessage('payment.promotions.check_current');
+            array_push($lines,...$oldLines);
+            $lines[]=achbotMessage('payment.promotions.check_proposed');
+            array_push($lines,...$newLines);
+        }
+    }
+    return $lines?:[achbotMessage('payment.promotions.no_changes')];
+}
+
 /** Shared exact policy projection. The count and named group definitions
  * come from the captured preview facts, never a second group resolution.
  * Keep the compact editor's labels separate from the approval projection. */
@@ -541,6 +600,8 @@ function achbotPromotionPreviewSections(mysqli $db,array $draft,?array $row,arra
     if ($row!==null && $facts['token']===null) $introLines[]=achbotMessage('payment.promotions.preview_unavailable');
     $sections[]=['heading'=>achbotMessage('payment.promotions.preview'),'lines'=>$introLines];
     $fields=achbotPromotionEditorFields($mode,in_array($mode,['coupon','gift'],true) && ($d['id']??null)===null);
+    if (is_array($facts['previous']??null))
+        $sections[]=['heading'=>achbotMessage('payment.promotions.changed_fields'),'lines'=>achbotPromotionDraftChanges($db,$facts['previous'],$d,$fields)];
     foreach (achbotPromoGuideSections($d+['id'=>null]) as $key=>[$heading,$fs]) {
         $lines=[];
         if ($key==='identity' && in_array($mode,['coupon','gift'],true) && !in_array('code',$fs,true))

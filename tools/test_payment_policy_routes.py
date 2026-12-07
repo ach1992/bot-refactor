@@ -402,6 +402,10 @@ def check_routes(w, env, db=DB):
     r=action(r,'toggle');r=action(r,'back');r=action(r,'back');r=action(r,'test')
     r=admin(text='2001 750000');r=action(r,'route_buy')
     assert editor()['screen']=='test_result' and document()==old and effects()==admitted
+    result=next(e[1] for e in reversed(r['events']) if e[0] in ('send','edit'))
+    assert isinstance(result,dict),r
+    shown=visible_body(result)
+    assert all(catalog_message('method_policy.'+key) in shown for key in ('test_current','test_draft','test_individual','history_count','test_deny')),r
     r=action(r,'back');r=action(r,'discard')
     assert document()==old and r['user']['step']=='none'
     cases.append('canonical_admin_history_and_read_only_test')

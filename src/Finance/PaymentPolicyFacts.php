@@ -108,12 +108,7 @@ function achbotMethodPolicyContext(mysqli $db,int $actor,int $amount,?string $ro
     $customer=static function(array $args) use ($db,$id,$now,$final,&$customerMemo): ?bool {
         $key=achbotMethodPolicyFingerprint($args);
         if (array_key_exists($key,$customerMemo)) return $customerMemo[$key];
-        [$sql,$params]=achbotAudienceCompile($args,$now,$final);
-        $fact=achbotProviderRow($db,'SELECT ('.$sql.') AS matched FROM users u WHERE u.id=?'.
-            ($final?' FOR UPDATE':''),str_repeat('i',count($params)+1),array_merge($params,[$id]));
-        if ($fact===null || !array_key_exists('matched',$fact) || !in_array($fact['matched'],[null,0,1,'0','1'],true))
-            throw new RuntimeException('payment_policy_customer_fact');
-        return $customerMemo[$key]=$fact['matched']===null?null:(bool)$fact['matched'];
+        return $customerMemo[$key]=achbotAudienceMatchFact($db,$id,$args,$now,$final);
     };
     $history=static function(string $metric,int $days,string $direction) use ($db,$actor,$now,$final,&$historyMemo): ?int {
         $key=achbotMethodPolicyFingerprint([$metric,$days,$direction]);

@@ -11,6 +11,8 @@ require_once __DIR__.'/PromotionEditor.php';
  * every field, including optional advanced input. */
 function achbotPromoGuideSections(array $d): array {
     $available=achbotPromotionEditorFields($d['mode'],in_array($d['mode'],['coupon','gift'],true) && $d['id']===null);
+    if (($d['audience_type']??'all')==='all') unset($available['legacyaudience']);
+    if (($d['target_type']??'all')==='all') unset($available['legacytarget']);
     $sections=[
         'identity'=>[achbotMessage('payment.promotions.guide_identity'),['title','code','publictitle','publicdescription']],
         'benefit'=>[achbotMessage(in_array($d['mode'],['gift','topup'],true)?'payment.promotions.wallet_benefits':'payment.promotions.guide_benefits'),['money','volume','days','min','cap']],
@@ -227,13 +229,13 @@ function achbotPromoGuideUserSelection(array &$n,array $node,string $metric): vo
         (isset($node['referrer'])?[$node['referrer']]:[]);
     $n['after']=0;$n['query']='';$n['selected']=false;
 }
-function achbotPromoGuideCheckLines(mysqli $db,int $uid,array $node,int $now,string $prefix=''): array {
-    $matched=achbotAudienceMatches($db,$uid,$node,$now);
+function achbotPromoGuideCheckLines(mysqli $db,int $rowId,array $node,int $now,string $prefix=''): array {
+    $matched=achbotAudienceMatchFact($db,$rowId,$node,$now);
     $line=$prefix.achbotPromoGuideNodeLabel($node,true).' — '.achbotMessage(
-        $matched?'payment.promotions.check_matches':'payment.promotions.check_not_matches');
+        match($matched){true=>'payment.promotions.check_matches',false=>'payment.promotions.check_not_matches',null=>'payment.promotions.check_unknown'});
     $lines=[$line];
     foreach ($node['conditions']??[] as $i=>$child)
-        array_push($lines,...achbotPromoGuideCheckLines($db,$uid,$child,$now,$prefix.($i+1).'. '));
+        array_push($lines,...achbotPromoGuideCheckLines($db,$rowId,$child,$now,$prefix.($i+1).'. '));
     return $lines;
 }
 function achbotPromoGuideCheckView(mysqli $db,array $e): array {
@@ -244,12 +246,14 @@ function achbotPromoGuideCheckView(mysqli $db,array $e): array {
     try {
         if (!$db->begin_transaction(MYSQLI_TRANS_START_READ_ONLY)) throw new RuntimeException('promotion_check_begin');
         $begun=true;
-        $identity=achbotProviderRow($db,'SELECT COUNT(*) AS n FROM users WHERE userid=?','i',[$uid]);
-        if ((int)$identity['n']!==1) throw new DomainException('promotion_check_identity');
+        $identity=achbotProviderStatement($db,'SELECT id FROM users WHERE userid=? LIMIT 2','i',[$uid]);
+        $identities=$identity->get_result()->fetch_all(MYSQLI_ASSOC);$identity->close();
+        if (count($identities)!==1) throw new DomainException('promotion_check_identity');
+        $rowId=(int)$identities[0]['id'];
         if ($d['mode']==='segment') {
             $node=$d['definition'];
             if ($d['id']!==null && ($current=achbotSegmentRead($db,$d['id'],$now)))
-                $sections[]=['heading'=>achbotMessage('payment.promotions.check_current'),'lines'=>achbotPromoGuideCheckLines($db,$uid,$current['definition'],$now)];
+                $sections[]=['heading'=>achbotMessage('payment.promotions.check_current'),'lines'=>achbotPromoGuideCheckLines($db,$rowId,$current['definition'],$now)];
         } else {
             $legacy=['audience_type'=>$d['audience_type']??'all','audience_user_id'=>$d['audience_user_id']??null];
             $definition=achbotPromotionAudienceDefinition($db,$legacy,$d['config'],$now,false,true);
@@ -258,16 +262,16 @@ function achbotPromoGuideCheckView(mysqli $db,array $e): array {
             if ($d['id']!==null && ($current=achbotPromotionAdminRule($db,$d['id'],$d['mode']))) {
                 $saved=achbotPromotionAudienceDefinition($db,$current,achbotPromotionRuleConfig($current,$now),$now,false,true);
                 $sections[]=['heading'=>achbotMessage('payment.promotions.check_current'),'lines'=>
-                    $saved!==null && $saved['definition']!==null?achbotPromoGuideCheckLines($db,$uid,$saved['definition'],$now):
+                    $saved!==null && $saved['definition']!==null?achbotPromoGuideCheckLines($db,$rowId,$saved['definition'],$now):
                         [achbotMessage('payment.promotions.check_unknown')]];
             }
         }
-        $sections[]=['heading'=>achbotMessage('payment.promotions.check_proposed'),'lines'=>achbotPromoGuideCheckLines($db,$uid,$node,$now)];
+        $sections[]=['heading'=>achbotMessage('payment.promotions.check_proposed'),'lines'=>achbotPromoGuideCheckLines($db,$rowId,$node,$now)];
         if ($groups) {
             $lines=[];
             foreach ($groups as $group) {
                 $lines[]=achbotAudienceProjectionReferenceLine($group['id'],$group['title'],$group['available'],true);
-                if ($group['available']) array_push($lines,...achbotPromoGuideCheckLines($db,$uid,$group['definition'],$now,'  '));
+                if ($group['available']) array_push($lines,...achbotPromoGuideCheckLines($db,$rowId,$group['definition'],$now,'  '));
             }
             $sections[]=['heading'=>achbotMessage('payment.promotions.segments'),'lines'=>$lines];
         }
@@ -448,7 +452,11 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
                 ($n['choice']==='numeric_ids'?achbotMessage('phone_admin.ids_format')."\n".
                     achbotMessage('phone_admin.ids_example_add').' 123456 789012'."\n".
                     achbotMessage('phone_admin.ids_example_remove').' -123456':
-                    achbotMessage('payment.promotions.'.$n['choice'].'_prompt'))."\n\n".
+                    match($n['choice']){
+                        'numeric_add'=>achbotMessage('payment.promotions.numeric_add_prompt'),
+                        'numeric_remove'=>achbotMessage('payment.promotions.numeric_remove_prompt'),
+                        'numeric_replace'=>achbotMessage('payment.promotions.numeric_replace_prompt')
+                    })."\n\n".
                 achbotPaymentSelectedUserSummary($n['leaf_ids']??[],false);
         } elseif ($n['choice']==='editvalue') {
             $node=achbotPromoGuideNode(achbotPromoGuideRoot($d,$n['field']),$n['path']);

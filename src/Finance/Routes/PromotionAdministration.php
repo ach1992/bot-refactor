@@ -635,7 +635,17 @@ try {
                 sendMessage(achbotMessage('payment.promotions.input_number_error'),null,'HTML');return;
         }
     }
-    if ($promoCallback) alert(achbotMessage('payment.promotions.invalid'),true);
-    else sendMessage(achbotMessage('payment.promotions.invalid'),null,'HTML');
+    $reasonText=match($error->getMessage()) {
+        'promotion_group_unavailable'=>achbotMessage('payment.promotions.health_unavailable_group'),
+        'promotion_target_unavailable'=>achbotMessage('payment.promotions.health_unavailable_target'),
+        'discount_code_exists'=>achbotMessage('payment.promotions.error_code_exists'),
+        'promotion_draft_target_changed','promotion_editor_stale','promotion_draft_stale','promotion_preview_stale'=>achbotMessage('payment.promotions.error_stale'),
+        'promotion_capacity_changed','promotion_capacity_below_holds_or_restore'=>achbotMessage('payment.promotions.error_capacity_changed'),
+        'audience_empty_group','promotion_user_ids','audience_ids'=>achbotMessage('payment.promotions.error_incomplete'),
+        'promotion_schedule'=>achbotMessage('payment.promotions.error_schedule'),
+        default=>achbotMessage('payment.promotions.invalid')
+    };
+    if ($promoCallback) alert($reasonText,true);
+    else sendMessage($reasonText,null,'HTML');
     return;
 }
