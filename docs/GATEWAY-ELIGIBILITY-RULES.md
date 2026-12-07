@@ -133,11 +133,18 @@ customer selection, amount and history values, route and phone conditions.
 Explicit pause/enable, remove, preview, save and discard are distinct
 actions. Removing a constraint leaves no cap from that constraint; a
 canonical maximum of zero is literally zero, not an unlimited sentinel.
+Customer selections use numeric IDs only, with a count and compact
+summary in the editor; full selections can be browsed separately.
 Numeric IDs may be added or removed in batches using whitespace or commas,
 with a minus prefix for removal. Invalid input leaves the draft unchanged;
-duplicate IDs are ignored and preview pages retain all IDs, including
-currently absent users. Nested Back returns to the parent; discard is
-explicit. Read-only policy testing uses a selected actor, amount and route
+duplicate IDs are ignored and dedicated preview detail pages retain all
+IDs, including currently absent users. Selection search stays within
+the active selected-only scope. The shared condition editor explains the
+meaning of each group and the input's units, scope and comparison;
+mandatory conditions, alternative paths and global requirements are
+distinct. Nested Back returns to the parent and preserves the page;
+discard is explicit. No business eligibility or capacity limit is
+introduced by presentation paging. Read-only policy testing uses a selected actor, amount and route
 and never creates a payment or service obligation. It shows saved and
 proposed overall results separately from each condition's own result,
 including unknown facts, using the same policy evaluator. Disabled paths

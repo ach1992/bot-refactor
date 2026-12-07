@@ -429,7 +429,7 @@ def exercise():
         r=field(r,'schedule','end','24','hours')
         r=click(r,'section_scope')
         assert not any(b.endswith(('_field_routes','_field_servers','_field_categories','_field_plans','_field_stack')) for b in buttons(r)),r
-        for action in ('field_audience','metric_replace','pick_users','toggle_2001','leafdone','return','home'):
+        for action in ('field_audience','metric_replace','metric_category_identity','pick_users','browse_users','toggle_2001','leafdone','return','home'):
             r=click(r,action)
         r=click(r,'save')
         cb=next(b for b in buttons(r) if b.startswith('promoResume_'))
@@ -441,7 +441,7 @@ def exercise():
         assert topup_view=={
             msg('preview'):msg('guide_draft_status'),msg('guide_identity'):value('title','Wallet Topup'),
             msg('wallet_benefits'):'\n'.join([value('wallet_bonus_amount','25%'),value('wallet_min',50000),value('wallet_cap',15000)]),
-            msg('guide_scope'):'\n'.join([msg('audience')+':',msg('guide_all_conditions')+' (1) — ALL','1. '+msg('guide_users')+' (1)','1.   #2001 — Fixture | fixture | 2001']),
+            msg('guide_scope'):'\n'.join([msg('audience')+':',msg('guide_all_conditions')+' (1) — '+msg('group_all_help'),'1 — '+msg('guide_users'),catalog_message('admin_rich.selected_count')+': 1\n'+catalog_message('admin_rich.last_ids')+':\n2001']),
             msg('guide_schedule'):schedule(topup_draft),
             msg('wallet_topup_limits'):'\n'.join([value('remaining',2),value('limit',1),value('priority',10)]),
             msg('preview_estimate_title'):'\n'.join([msg('wallet_estimate',count='1'),msg('wallet_topup_sample',principal='100,000',bonus='15,000',total='115,000'),msg('wallet_priority_note')])

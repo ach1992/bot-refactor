@@ -58,17 +58,21 @@ function achbotBroadcastActionProgressRows(mysqli_result $res,string $txt,int $p
 /** Enter an existing broadcast menu without accumulating transient cards.
  * Back consumes only a broadcast editor, not its saved draft or financial evidence.
  */
-function achbotBroadcastEntryMenu(mysqli $db,int $actor,int $primary,array $cached,$update,string|array $body,array $rows): void {
+function achbotBroadcastEntryMenu(mysqli $db,int $actor,int $primary,array $cached,$update,string|array $body,array $rows,?string $root=null): void {
     $frame=\AchBot\Telegram\Conversation\source($update,$actor,true);
     if (!$frame || !achbotAdminCanFor($db,$actor,$primary,'operations')) return;
     $message=\AchBot\Telegram\Conversation\verifiedCallback($update,$actor,$frame->message_id)?$frame->message_id:null;
     $previous=null;
-    if (\AchBot\Telegram\Conversation\isBroadcastInlineEditor((string)($cached['step']??''))) {
-        $closed=\AchBot\Telegram\Conversation\transitionEditor($db,$actor,$cached,'none',null,
+    $inline=\AchBot\Telegram\Conversation\isBroadcastInlineEditor((string)($cached['step']??''));
+    $oldOrigin=achbotBroadcastNavigation($cached);
+    $origin=match($root) {'marketing'=>['kind'=>'marketing'],'admin'=>null,default=>$oldOrigin};
+    if ($inline || ($root!==null && ($origin!==null || $oldOrigin!==null || ($cached['step']??'')==='promoEdit'))) {
+        [$next,$temp]=achbotBroadcastNavigationDestination($origin,$update);
+        $closed=\AchBot\Telegram\Conversation\transitionEditor($db,$actor,$cached,$next,$temp,
             static fn(mysqli $db)=>achbotBroadcastRequireOperationsLocked($db,$actor,$primary),$update);
         if ($closed===null) return;
         $previous=\AchBot\Telegram\Conversation\broadcastEditorPrompt($closed);
-        if ($previous===null)
+        if ($inline && $previous===null)
             \AchBot\Telegram\Conversation\removeReplyKeyboard(achbotMessage('legacy_messages.operation_canceled'),$actor);
     }
     $new=achbotBroadcastCleanupEmit($actor,$message,$body,$rows);
@@ -76,7 +80,10 @@ function achbotBroadcastEntryMenu(mysqli $db,int $actor,int $primary,array $cach
         \AchBot\Telegram\Conversation\retireTransientControls($actor,$previous);
 }
 // BEGIN send to all
-if($data == 'message2All' && ($from_id == $admin || $userInfo['isAdmin'] == true)){
+if(in_array($data,['message2All','broadcastRootMarketing'],true) && ($from_id == $admin || $userInfo['isAdmin'] == true)){
+    $marketingRoot=$data==='broadcastRootMarketing';
+    $root=$marketingRoot?'marketing':'admin';
+    $rootBack=$marketingRoot?'promoHome':'managePanel';
 
     $stmt = $connection->prepare("SELECT * FROM `send_list` WHERE `state` IN (1,2) AND (type='forwardall' OR text_html IS NOT NULL) ORDER BY `id` ASC LIMIT 1");
     $stmt->execute();
@@ -106,8 +113,8 @@ if($data == 'message2All' && ($from_id == $admin || $userInfo['isAdmin'] == true
                 [['text'=>achbotMessage('broadcast.preference.menu'),'callback_data'=>'broadcastMarketing']],
                 [['text'=>achbotMessage('broadcast.auto.drafts'),'callback_data'=>'broadcastAutoDrafts_0']],
                 [['text'=>\achbotMessage('broadcast.routes.message2_all.button.0bb9320093'), 'callback_data'=>"broadcastHistory_0"]],
-                [['text'=>achbotMessage('legacy_buttons.back_button'), 'callback_data'=>'managePanel']],
-        ]);
+                [['text'=>achbotMessage('legacy_buttons.back_button'), 'callback_data'=>$rootBack]],
+        ],$root);
     } else {
         achbotBroadcastEntryMenu($connection,(int)$from_id,(int)$admin,$userInfo,$update,achbotMessage('broadcast.routes.message2_all.message.3c4afc11a6'), [
                 [['text'=>\achbotMessage('broadcast.routes.message2_all.button.7dba3a00f7'), 'callback_data'=>"broadcastStart"]],
@@ -115,8 +122,8 @@ if($data == 'message2All' && ($from_id == $admin || $userInfo['isAdmin'] == true
                 [['text'=>achbotMessage('broadcast.preference.menu'),'callback_data'=>'broadcastMarketing']],
                 [['text'=>achbotMessage('broadcast.auto.drafts'),'callback_data'=>'broadcastAutoDrafts_0']],
                 [['text'=>\achbotMessage('broadcast.routes.message2_all.button.0bb9320093'), 'callback_data'=>"broadcastHistory_0"]],
-				[['text'=>achbotMessage('legacy_buttons.back_button'),'callback_data'=>'managePanel']],
-        ]);
+				[['text'=>achbotMessage('legacy_buttons.back_button'),'callback_data'=>$rootBack]],
+        ],$root);
     }
     return;
 }
@@ -128,7 +135,7 @@ if($data == 'broadcastStart' && ($from_id == $admin || $userInfo['isAdmin'] == t
             [['text'=>\achbotMessage('broadcast.routes.broadcast_start.button.49b4568f0c'),'callback_data'=>"chooseSendGroup_none"]],
             [['text'=>\achbotMessage('broadcast.routes.broadcast_start.button.706e4a7807'),'callback_data'=>"chooseSendGroup_agents"]],
             [['text'=>achbotMessage('broadcast.routes.saved_segments'),'callback_data'=>'broadcastSegments_0']],
-            achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),'message2All'),
+            achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),achbotBroadcastRootAction($connection,(int)$from_id)),
     ]);
     return;
 }
@@ -257,7 +264,7 @@ if(preg_match('/^broadcastHistory_(\d+)$/', $data, $m) && ($from_id == $admin ||
         $kb[] = [['text'=>\achbotMessage('broadcast.routes.broadcast_start.button.4210cf7432'), 'callback_data'=>"broadcastHistory_".($page-1)]];
     }
     $kb[] = [['text'=>\achbotMessage('broadcast.routes.broadcast_start.button.876ba507e6'), 'callback_data'=>"broadcastHistory_".($page+1)]];
-    $kb[] = [['text'=>\achbotMessage('legacy_buttons.back_button'), 'callback_data'=>"message2All"]];
+    $kb[] = [['text'=>\achbotMessage('legacy_buttons.back_button'), 'callback_data'=>achbotBroadcastRootAction($connection,(int)$from_id)]];
 
     sendMessage($out,json_encode(['inline_keyboard'=>$kb]),'HTML');
 }

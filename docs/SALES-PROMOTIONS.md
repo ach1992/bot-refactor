@@ -104,6 +104,11 @@ subscription expiry expressed in future days. Native Rich blocks page long conte
 without truncating it. Navigation retains the captured count and checks
 the reconstructed projection fingerprint and existing action identity;
 a changed definition, label, sample or action requires a new preview.
+Selected customer references use numeric IDs only, including IDs whose
+customer rows are absent. A name or username change alone does not
+invalidate a numeric-ID projection. The summary shows the selection count
+and the last ten IDs in stored order; complete IDs remain available in
+dedicated preview detail pages and are included in the fingerprint.
 The existing activation/apply token remains the business revision gate,
 and an operator need not visit every page. Existing-rule previews also show
 only changed fields with their saved and proposed values before the full
@@ -132,13 +137,19 @@ are not automatically promoted.
 
 ## Build reusable audiences
 
-Create a named group with a typed definition using the nested AND/OR
-condition editor. Add, edit or remove conditions and subgroups; choose
-metrics, comparisons and time windows with buttons and named customer
-selection. Existing conditions expose direct value, operator, period and
+Create a named group with a typed definition. Each condition screen explains
+its meaning; groups explicitly state whether all or at least one condition
+must hold. Numbered controls open the condition shown in the message body.
+Choose the condition category, comparison and time window with contextual
+guidance. Existing conditions expose direct value, operator, period and
 selection editing as applicable; a leaf edit leaves sibling conditions intact.
-Selected IDs remain visible even if their rows are unavailable; explicit
-add/remove/replace and selection differences apply only to that leaf.
+Selected customer lists and buttons use numeric IDs only. Name and username
+search remain available internally; a numeric query matches the exact ID,
+including absent IDs already selected. The selector starts with a compact
+summary, offers add/remove/replace and optional paged browsing and mixed
+batch input. Searching selected IDs stays within that selection. Explicit
+changes and selection differences apply only to that leaf. Paging is a
+presentation concern, not a membership limit.
 The read-only customer check compares saved and proposed audience conditions
 using the shared evaluator against current local facts. It never admits an
 operation, reserves capacity, sends messages, or creates a trial campaign.
@@ -166,7 +177,12 @@ evidence is not a proven zero. A locally date/status-valid subscription
 is not a live provider-quota claim. Saved definitions have content-bound
 revisions and stale edits are rejected. Existing audience meanings in
 coupons, gateway eligibility and broadcasts are preserved. Group detail
-lists referencing rules and draft/automation dependencies. Archiving retains
+lists referencing rules and draft/automation dependencies. Opening an
+advertising dependency preserves the group's originating list/search cursor
+and dependency page in the actor's temporary navigation state, including
+while editing its draft. Advertising opened from Sales & Marketing returns
+there; the direct admin entry returns to the admin panel. Navigation does
+not confer permission or change any stored business definition. Archiving retains
 the definition and historical evidence but makes it unavailable for future
 promotion evaluations. Restoration restores group availability without
 activating paused or ended rules; automations with changed group revisions

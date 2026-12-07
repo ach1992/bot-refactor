@@ -24,7 +24,7 @@ function achbotPromotionHomeView(): array {
         [achbotPromotionButton(achbotMessage('payment.promotions.wallet_gifts'),'promoList_gift_0')],
         [achbotPromotionButton(achbotMessage('payment.promotions.wallet_topups'),'promoList_topup_0')],
         [achbotPromotionButton(achbotMessage('payment.promotions.groups'),'promoList_segment_0')],
-        [achbotPromotionButton(achbotMessage('broadcast.auto.ads'),'message2All')],
+        [achbotPromotionButton(achbotMessage('broadcast.auto.ads'),'broadcastRootMarketing')],
         [achbotPromotionButton(achbotMessage('payment.promotions.reports'),'promoList_report_0')],
         [achbotPromotionButton(achbotMessage('payment.promotions.drafts'),'promoDrafts_0')],
         [achbotPromotionButton(achbotMessage('legacy_buttons.back_button'),'managePanel')]
@@ -67,9 +67,9 @@ function achbotPromotionListView(mysqli $db,string $mode,int $after,?string $sea
     $keys=[];
     foreach ($list as $row) {
         $id=(int)$row['id'];$name=(string)($row['title']??$row['hash_id']);
-        $label=$segment?$name:$name.' — '.($report?achbotPromotionKindLabel($row['rule_mode']).' — ':'').
-            achbotPromotionHealthLabel(achbotPromotionAdminHealth($db,$row,time()));
-        $keys[]=[achbotPromotionButton(achbotPromotionEditorLabel('#'.$id.' '.$label,64),
+        $label=$segment?achbotPromotionEditorLabel('#'.$id.' '.$name,64):
+            achbotPromotionListLabel('#'.$id.' '.$name,achbotPromotionAdminHealth($db,$row,time()),$report?$row['rule_mode']:null);
+        $keys[]=[achbotPromotionButton($label,
             $report?'promoReport_'.$id.'_'.$after.($token!==null?'_'.$token:''):'promoO_'.$mode.'_'.$id.'_'.$after.'_'.($token??($archived?'a':'n')))];
     }
     $prefix=$token!==null?'promoSearchPage_'.$token.'_':($archived?'promoArchive_':'promoList_').$mode.'_';
@@ -101,10 +101,7 @@ function achbotPromotionDependencyView(mysqli $db,int $id,int $page): array {
         $label=achbotPromotionKindLabel($ref['kind']).' — '.$ref['title'];
         $blocks[]=\AchBot\Presentation\AdminRich\paragraph($label.' (#'.$ref['id'].') — '.
             ($ref['future']?achbotMessage('payment.promotions.dependency_future'):achbotMessage('payment.promotions.dependency_historical')));
-        $action=match($ref['kind']) {
-            'automation'=>'broadcastAutoRule_'.$ref['id'],
-            'broadcast_draft'=>'broadcastAutoDraft_'.$ref['id'],default=>'promoDO_'.$id.'_'.$page.'_'.$ref['kind'].'_'.$ref['id']
-        };
+        $action='promoDO_'.$id.'_'.$page.'_'.$ref['kind'].'_'.$ref['id'];
         $rows[]=[achbotPromotionButton(achbotPromotionEditorLabel($label,64),$action)];
     }
     if ($page>0) $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.first'),'promoDep_'.$id.'_0')];
@@ -218,7 +215,7 @@ function achbotPromoReportEditorView(mysqli $db,array $e): array {
         $rows[]=achbotPromoReportButton($e,achbotMessage($wallet?'payment.promotions.wallet_report_reset':'payment.promotions.report_reset'),'clear');
         if ($f==='time') {
             foreach ([7,30,90] as $days) $rows[]=achbotPromoReportButton($e,achbotMessageHtml('payment.promotions.guide_window_days',['days'=>$days]),'days_'.$days);
-            $rows[]=achbotPromoReportButton($e,achbotMessage('payment.promotions.guide_numeric_input'),'custom');
+            $rows[]=achbotPromoReportButton($e,achbotMessage('payment.promotions.custom_report_days'),'custom');
         } elseif ($f==='route') {
             foreach (achbotPromoGuideRoutes() as $key=>$label) $rows[]=achbotPromoReportButton($e,$label,'pick_'.$key);
         } else {
@@ -382,6 +379,33 @@ try {
         if (!achbotPromotionEditorTransition($userInfo,achbotPromotionBrowseState($nav))) throw new DomainException('promotion_editor_stale');
         achbotPromotionEmit($view,true);return;
     }
+    if ($promoCallback && preg_match('/^promoDO_([1-9][0-9]*)_([0-9]+)_(automation|broadcast_draft)_([1-9][0-9]*)$/D',$data,$m)) {
+        require_once __DIR__.'/../../Broadcast/AutomationRoutes.php';
+        $group=achbotPromotionInputInt($m[1],1);$page=achbotPromotionInputInt($m[2]);
+        $kind=$m[3];$id=achbotPromotionInputInt($m[4],1);
+        $refs=achbotPromotionSegmentDependencies($connection,$group,$promoNow)['references'];
+        if (!array_filter($refs,static fn($r)=>$r['kind']===$kind && (int)$r['id']===$id))
+            throw new DomainException('promotion_editor_stale');
+        $origin=['kind'=>'dependency','group'=>$group,'page'=>$page,'subject'=>$kind,'id'=>$id,
+            'parent'=>achbotPromotionNavigation($promoEditor,'segment',$group),'token'=>bin2hex(random_bytes(8))];
+        [$next,$temp]=achbotBroadcastNavigationDestination($origin,$update);
+        if (\AchBot\Telegram\Conversation\transitionEditor($connection,$promoActor,$userInfo,$next,$temp,
+            static fn(mysqli $db)=>achbotPromotionAdminRequireActor($db,$promoActor,$promoPrimary),$update)===null)
+            throw new DomainException('promotion_editor_stale');
+        if ($kind==='automation') achbotAutomationRuleView($connection,$promoActor,(int)$message_id,$id);
+        else achbotAutomationDraftView($connection,$promoActor,(int)$message_id,$id);
+        return;
+    }
+    if ($promoCallback && preg_match('/^promoDepReturn_([a-f0-9]{16})$/D',$data,$m)) {
+        require_once __DIR__.'/../../Broadcast/Storage.php';
+        $origin=achbotBroadcastNavigation($userInfo);
+        if (($origin['kind']??null)!=='dependency' || !hash_equals($origin['token'],$m[1]))
+            throw new DomainException('promotion_editor_stale');
+        $view=achbotPromotionDependencyView($connection,$origin['group'],$origin['page']);
+        if (!achbotPromotionEditorTransition($userInfo,achbotPromotionBrowseState($origin['parent'])))
+            throw new DomainException('promotion_editor_stale');
+        achbotPromotionEmit($view,true);return;
+    }
     if ($promoCallback && preg_match('/^promoDO_([1-9][0-9]*)_([0-9]+)_(campaign|coupon|gift|topup)_([1-9][0-9]*)$/D',$data,$m)) {
         $group=achbotPromotionInputInt($m[1],1);$page=achbotPromotionInputInt($m[2]);$mode=$m[3];$id=achbotPromotionInputInt($m[4],1);
         $nav=['token'=>bin2hex(random_bytes(8)),'mode'=>$mode,'id'=>$id,
@@ -400,7 +424,7 @@ try {
         achbotPromotionEmit($view,true);return;
     }
     if ($promoCallback && $data==='promoHome') {
-        if ($promoStep && !achbotPromotionEditorTransition($userInfo,null)) throw new DomainException('promotion_editor_stale');
+        if (($promoStep || ($userInfo['step']??null)==='broadcastBrowse') && !achbotPromotionEditorTransition($userInfo,null)) throw new DomainException('promotion_editor_stale');
         achbotPromotionEmit(achbotPromotionHomeView(),true);return;
     }
     if ($promoCallback && preg_match('/^promoDrafts_(0|[a-f0-9]{32})$/D',$data,$m)) {
@@ -728,7 +752,9 @@ try {
         'discount_code_exists'=>achbotMessage('payment.promotions.error_code_exists'),
         'promotion_draft_target_changed','promotion_editor_stale','promotion_draft_stale','promotion_preview_stale'=>achbotMessage('payment.promotions.error_stale'),
         'promotion_capacity_changed','promotion_capacity_below_holds_or_restore'=>achbotMessage('payment.promotions.error_capacity_changed'),
-        'audience_empty_group','promotion_user_ids','audience_ids'=>achbotMessage('payment.promotions.error_incomplete'),
+        'audience_empty_group'=>achbotMessage('payment.promotions.empty_group_error'),
+        'promotion_user_ids'=>achbotMessage('payment.promotions.ids_invalid'),
+        'audience_ids'=>achbotMessage('payment.promotions.selection_not_empty'),
         'promotion_schedule'=>achbotMessage('payment.promotions.error_schedule'),
         default=>achbotMessage('payment.promotions.invalid')
     };

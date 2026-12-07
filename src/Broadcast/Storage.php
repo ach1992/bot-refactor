@@ -510,6 +510,53 @@ function achbotBroadcastStateText(mysqli $db,int $id): string {
     return $text;
 }
 
+/** Context belongs only to the actor's ephemeral conversation. No
+ * financial or broadcast authorization may be inferred from it. */
+function achbotBroadcastNavigation(array $row): ?array {
+    if (!\AchBot\Telegram\Conversation\isBroadcastNavigationStep((string)($row['step']??''))) return null;
+    $token=json_decode((string)($row['temp']??''),true);
+    $origin=$token['broadcast_origin']??null;
+    if (!is_array($origin)) return null;
+    if (($origin['kind']??null)==='marketing') return ['kind'=>'marketing'];
+    if (($origin['kind']??null)!=='dependency' ||
+        !is_int($origin['group']??null) || $origin['group']<1 ||
+        !is_int($origin['page']??null) || $origin['page']<0 ||
+        !in_array($origin['subject']??null,['automation','broadcast_draft'],true) ||
+        !is_int($origin['id']??null) || $origin['id']<1 ||
+        !is_string($origin['token']??null) || !preg_match('/^[a-f0-9]{16}$/D',$origin['token']) ||
+        !array_key_exists('parent',$origin) || ($origin['parent']!==null && !is_array($origin['parent']))) return null;
+    return $origin;
+}
+function achbotBroadcastNavigationFor(mysqli $db,int $actor): ?array {
+    $q=achbotBroadcastQuery($db,'SELECT step,temp FROM users WHERE userid=? LIMIT 2',[$actor]);
+    $rows=$q->fetch_all(MYSQLI_ASSOC);$q->free();
+    return count($rows)===1?achbotBroadcastNavigation($rows[0]):null;
+}
+function achbotBroadcastNavigationTemp(?array $origin,int $event,int $opened,?int $prompt=null): string {
+    if ($origin===null) return $event.':'.$opened.($prompt===null?'':':'.$prompt);
+    $state=['update'=>$event,'opened_at'=>$opened,'broadcast_origin'=>$origin];
+    if ($prompt!==null) $state['prompt']=$prompt;
+    return json_encode($state,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+}
+function achbotBroadcastNavigationDestination(?array $origin,$update): array {
+    return $origin===null?['none',null]:
+        ['broadcastBrowse',achbotBroadcastNavigationTemp($origin,(int)$update->update_id,time())];
+}
+function achbotBroadcastRootAction(mysqli $db,int $actor): string {
+    $origin=achbotBroadcastNavigationFor($db,$actor);
+    return match($origin['kind']??null) {
+        'marketing'=>'broadcastRootMarketing',
+        'dependency'=>'promoDepReturn_'.$origin['token'],
+        default=>'message2All'
+    };
+}
+function achbotBroadcastDependencyBack(mysqli $db,int $actor,string $subject,int $id,string $fallback): string {
+    $origin=achbotBroadcastNavigationFor($db,$actor);
+    if (($origin['kind']??null)==='dependency' && $origin['subject']===$subject && $origin['id']===$id)
+        return 'promoDepReturn_'.$origin['token'];
+    return $fallback==='message2All' && ($origin['kind']??null)==='marketing'?'broadcastRootMarketing':$fallback;
+}
+
 /** Fresh, private staff editor with the existing update-generation proof. */
 function achbotBroadcastOpenEditor(mysqli $db,int $actor,int $primary,array $cached,string $step,$update,?int $prompt=null): bool {
     require_once __DIR__.'/../Admin/Access.php';
@@ -518,7 +565,8 @@ function achbotBroadcastOpenEditor(mysqli $db,int $actor,int $primary,array $cac
     if (!is_int($event) || $event<=0 || !\AchBot\Telegram\Conversation\source($update,$actor,true)) return false;
     if ($prompt!==null && (!\AchBot\Telegram\Conversation\isBroadcastInlineEditor($step) ||
         !\AchBot\Telegram\Conversation\verifiedCallback($update,$actor,$prompt))) return false;
-    return \AchBot\Telegram\Conversation\transitionEditor($db,$actor,$cached,$step,$event.':'.time().($prompt===null?'':':'.$prompt),
+    $origin=\AchBot\Telegram\Conversation\isBroadcastNavigationStep($step)?achbotBroadcastNavigation($cached):null;
+    return \AchBot\Telegram\Conversation\transitionEditor($db,$actor,$cached,$step,achbotBroadcastNavigationTemp($origin,$event,time(),$prompt),
         static function(mysqli $db) use($actor,$primary,$step): void {
             if (!achbotAdminCanLocked($db,$actor,$primary,achbotAdminRequestCapability($step)??'operations'))
                 throw new DomainException('broadcast_editor_unauthorized');
@@ -635,7 +683,7 @@ function achbotBroadcastCreateDraft(mysqli $db,int $actor,int $primary,array $ca
         if (!$draft) throw new DomainException('broadcast_draft_stale');
         $prompt=\AchBot\Telegram\Conversation\broadcastEditorPrompt($row);
         \AchBot\Telegram\Conversation\writeEditorLocked($db,$row,'s2a_msg_'.$id.'_'.achbotBroadcastDraftRevision($draft),
-            $event.':'.time().($prompt===null?'':':'.$prompt),$update);
+            achbotBroadcastNavigationTemp(achbotBroadcastNavigation($row),$event,time(),$prompt),$update);
         if (!$db->commit()) throw new RuntimeException('broadcast_draft_commit_unconfirmed');
         $begun=false;
         return $id;
@@ -654,7 +702,8 @@ function achbotBroadcastSubmitDraft(mysqli $db,int $actor,int $primary,array $ca
     $step=(string)($cached['step']??'');
     if ($id<=0 || !preg_match('/^s2a_msg_'.$id.'_([a-f0-9]{16})$/D',$step,$m) ||
         !\AchBot\Telegram\Conversation\source($update,$actor,false)) return false;
-    return \AchBot\Telegram\Conversation\transitionEditor($db,$actor,$cached,'none',null,
+    [$next,$temp]=achbotBroadcastNavigationDestination(achbotBroadcastNavigation($cached),$update);
+    return \AchBot\Telegram\Conversation\transitionEditor($db,$actor,$cached,$next,$temp,
         static function(mysqli $db,array $row) use($actor,$primary,$id,$payload,$m): void {
             if (\AchBot\Telegram\Conversation\editorOpeningGeneration($row)===null)
                 throw new DomainException('broadcast_submit_stale');
@@ -736,8 +785,10 @@ function achbotBroadcastQueueAction(mysqli $db,int $actor,int $primary,int $id,s
         }:null;
         $result=achbotBroadcastQueueActionLocked($db,$actor,$primary,$id,$action,$input,$html,$replacement);
         $status=$result['status'];$job=$result['job'];
-        if ($editor!==null && $status!=='too_long')
-            \AchBot\Telegram\Conversation\writeEditorLocked($db,$editor,'none',null,$update);
+        if ($editor!==null && $status!=='too_long') {
+            [$next,$temp]=achbotBroadcastNavigationDestination(achbotBroadcastNavigation($editor),$update);
+            \AchBot\Telegram\Conversation\writeEditorLocked($db,$editor,$next,$temp,$update);
+        }
         if (!$db->commit()) throw new RuntimeException('broadcast_action_commit_unconfirmed');
         $begun=false;
         return ['status'=>$status,'job'=>$job];

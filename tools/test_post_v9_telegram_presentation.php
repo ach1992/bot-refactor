@@ -528,9 +528,10 @@ foreach ($entries as $i=>$entry)
     requireSame(true,isset($statuses[($i+1).' — '.achbotMessage($entry['enabled']?'method_policy.enabled':'method_policy.paused')]),'path identity and status retained');
 $tree=['kind'=>'all','conditions'=>[$leaf,['kind'=>'any','conditions'=>[$leaf,$leaf]]]];
 $lines=achbotMethodPolicyEditorLines(new mysqli(),$tree,[]);
-requireSame(\AchBot\Presentation\AdminRich\label('all_conditions'),$lines[0],'root AND');
-requireSame('2. '.\AchBot\Presentation\AdminRich\label('any_condition'),$lines[2],'nested OR');
-requireSame("\u{2002}2. 1. ".achbotPaymentSelectedUserSummary($ids),$lines[3],'nested stable coordinate and indent');
+requireSame(achbotMessage('payment.promotions.group_all_help'),$lines[0],'root AND');
+requireSame('2 — '.achbotMessage('payment.promotions.group_any_help'),$lines[3],'nested OR');
+requireSame("\u{2002}2.1 — ".achbotMessage('payment.promotions.guide_users'),$lines[4],'nested stable coordinate and indent');
+requireSame(achbotPaymentSelectedUserSummary($ids),$lines[5],'nested compact selected IDs');
 foreach ([0,1,15,16,49,50,497,498] as $n) {
     $rows=array_fill(0,$n,['12','ID']);
     $p=\AchBot\Presentation\AdminRich\tablePages('Fixture',$headers,$rows);

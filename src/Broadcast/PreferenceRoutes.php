@@ -17,7 +17,7 @@ function achbotBroadcastPreferenceHandle(mysqli $db,int $actor,int $primary,$upd
             achbotBroadcastCleanupButton(achbotMessage('broadcast.preference.all'),'broadcastMarketingPreview_0'),
             achbotBroadcastCleanupButton(achbotMessage('broadcast.preference.groups'),'broadcastMarketingGroups_0'),
             achbotBroadcastCleanupButton(achbotMessage('broadcast.preference.stats'),'broadcastMarketingStats'),
-            achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),'message2All')];
+            achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),achbotBroadcastRootAction($db,$actor))];
     } elseif (preg_match('/^broadcastMarketingGroups_([0-9]+)$/D',$action,$m)) {
         $after=filter_var($m[1],FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>2147483647]]);
         if ($after===false) return true;

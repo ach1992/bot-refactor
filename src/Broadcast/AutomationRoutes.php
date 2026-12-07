@@ -137,7 +137,7 @@ function achbotAutomationDraftView(mysqli $db,int $actor,?int $message,int $id,s
     $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.routes.broadcast_start.button.5734fc6a07'),'broadcastDraftDiscard_'.$id.'_'.achbotBroadcastDiscardToken($job,$actor));
     if ($section==='draft') {
         $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.saved_draft'),'broadcastAutoDrafts_0');
-        $rows[]=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),$staged?'broadcastAutoRule_'.$job['edit_automation_id']:'message2All');
+        $rows[]=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),$staged?'broadcastAutoRule_'.$job['edit_automation_id']:achbotBroadcastDependencyBack($db,$actor,'broadcast_draft',$id,'message2All'));
     } else $rows[]=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),'broadcastAutoDraft_'.$id);
     achbotBroadcastCleanupEmit($actor,$message,$body,$rows);
 }
@@ -224,7 +224,8 @@ function achbotBroadcastShowPreview(int $id,array $preview,int $actor,?int $prev
     achbotBroadcastEmitApproval($job,$actor,Rich\document($blocks),$rows,$previous);
 }
 function achbotAutomationTransition(mysqli $db,int $actor,int $primary,array $cached,$update,callable $action): void {
-    if (\AchBot\Telegram\Conversation\transitionEditor($db,$actor,$cached,'none',null,
+    [$next,$temp]=achbotBroadcastNavigationDestination(achbotBroadcastNavigation($cached),$update);
+    if (\AchBot\Telegram\Conversation\transitionEditor($db,$actor,$cached,$next,$temp,
         static function(mysqli $db) use($actor,$primary,$action): void {
             if (achbotAutomationActor($db,$actor,$primary,true)===null) throw new DomainException('automation_denied');
             $action($db);
@@ -254,7 +255,7 @@ function achbotAutomationListView(mysqli $db,int $actor,?int $message,string $ty
     if ($more) $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.routes.next_segments'),$prefix.end($items)['id']);
     if ($after>0) $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.routes.first_segments'),$prefix.'0');
     if ($type==='rule') $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.archive_list'),'broadcastAutoArchived_0');
-    $rows[]=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),$type==='archived'?'broadcastAutoList_0':'message2All');
+    $rows[]=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),$type==='archived'?'broadcastAutoList_0':achbotBroadcastRootAction($db,$actor));
     achbotBroadcastCleanupEmit($actor,$message,achbotMessage($draft?'broadcast.auto.drafts':($type==='archived'?'broadcast.auto.archive_list':'broadcast.auto.rules')).(!$items?"\n".achbotMessage('broadcast.auto.empty'):''),$rows);
 }
 function achbotAutomationRuleView(mysqli $db,int $actor,?int $message,int $id,int $before=0): void {
@@ -303,7 +304,7 @@ function achbotAutomationRuleView(mysqli $db,int $actor,?int $message,int $id,in
     if ($more) $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.older_occurrences'),'broadcastAutoRule_'.$id.'_'.end($occurrences)['id']);
     if ($before>0) $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.latest_occurrences'),'broadcastAutoRule_'.$id);
     $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.refresh_status'),'broadcastAutoRule_'.$id.($before>0?'_'.$before:''));
-    $rows[]=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),$rule['state']==='archived'?'broadcastAutoArchived_0':'broadcastAutoList_0');
+    $rows[]=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),achbotBroadcastDependencyBack($db,$actor,'automation',$id,$rule['state']==='archived'?'broadcastAutoArchived_0':'broadcastAutoList_0'));
     achbotBroadcastCleanupEmit($actor,$message,$body,$rows);
 }
 function achbotAdReportView(mysqli $db,int $actor,?int $message,int $id,string $back): void {
@@ -360,7 +361,7 @@ function achbotAutomationHandle(mysqli $db,int $actor,int $primary,array $cached
         !achbotAdminCanFor($db,$actor,$primary,'operations')) return true;
     if (!$cb && !\AchBot\Telegram\Conversation\editorAcceptsUpdate($cached,$actor,$update)) return true;
     $message=$cb?$frame->message_id:\AchBot\Telegram\Conversation\broadcastEditorPrompt($cached);$now=time();
-    $back='message2All';$jobId=null;
+    $back=achbotBroadcastRootAction($db,$actor);$jobId=null;
     try {
         if ($contentInput) {
             $jobId=(int)$content[1];$payload=achbotBroadcastIncomingPayload($frame);
@@ -444,7 +445,7 @@ function achbotAutomationHandle(mysqli $db,int $actor,int $primary,array $cached
             if (!in_array($result,['confirmed','state'],true)) throw new DomainException('broadcast_preview_stale');
             achbotBroadcastCleanupEmit($actor,$message,achbotBroadcastStateText($db,$jobId),[
                 achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.report'),'broadcastAdReport_'.$jobId.'_h0'),
-                achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),'message2All')]);
+                achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),achbotBroadcastRootAction($db,$actor))]);
         } elseif (preg_match('/^broadcastAutoEdit_([1-9][0-9]*)_([a-f0-9]{32})$/D',$action,$m)) {
             $id=(int)$m[1];$rev=$m[2];$back='broadcastAutoRule_'.$id;
             achbotAutomationTransition($db,$actor,$primary,$cached,$update,static function(mysqli $db) use($actor,$primary,$id,$rev,&$jobId):void {

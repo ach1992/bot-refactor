@@ -223,13 +223,13 @@ function getDiscountCodeKeys($page = 1,bool $archived=false){
             $id          = (int)$row['id'];
             $hashId      = $row['hash_id'];
             $isActiveFlag = isset($row['is_active']) ? (int)$row['is_active'] : 1;
-            $statusText=achbotPromotionHealthLabel(achbotPromotionAdminHealth($connection,$row,$now));
+            $health=achbotPromotionAdminHealth($connection,$row,$now);
 
             if ($archived) {
                 $keys[]=[['text'=>$hashId,'callback_data'=>"promoO_coupon_".$id."_".$page."_a"]];
                 continue;
             }
-            $keys[]=[['text'=>achbotPromotionEditorLabel($hashId.' — '.$statusText,64),'callback_data'=>'promoO_coupon_'.$id.'_'.$page.'_n']];
+            $keys[]=[['text'=>achbotPromotionListLabel($hashId,$health),'callback_data'=>'promoO_coupon_'.$id.'_'.$page.'_n']];
             $keys[]=[
                 ['text'=>achbotMessage('payment.promotions.copy_code'),'callback_data'=>'copyHashId'.$id],
                 ['text'=>achbotMessage($isActiveFlag?'payment.promotions.pause':'payment.promotions.enable'),

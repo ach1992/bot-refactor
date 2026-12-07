@@ -49,7 +49,7 @@ function achbotBroadcastEmitBoundPrompt(mysqli $db,int $actor,int $rowId,string 
                 $current=achbotProviderRow($db,'SELECT step,temp FROM users WHERE id=? AND userid=?','ii',[$rowId,$actor]);
                 return $current===$row;
             }
-            $temp=$generation['update'].':'.$generation['opened_at'].':'.$new;
+            $temp=achbotBroadcastNavigationTemp(achbotBroadcastNavigation($row),$generation['update'],$generation['opened_at'],$new);
             $q=achbotProviderStatement($db,'UPDATE users SET temp=? WHERE id=? AND userid=? AND BINARY step=BINARY ? AND BINARY temp=BINARY ?',
                 'siiss',[$temp,$rowId,$actor,$step,$row['temp']]);
             $changed=$q->affected_rows;$q->close();

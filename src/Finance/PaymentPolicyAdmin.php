@@ -243,6 +243,10 @@ function achbotMethodPolicyAdminRoute(mysqli $db,int $actor,int $primary,array $
     } catch (Throwable $error) {
         $label=match($error->getMessage()) {
             'payment_policy_editor_overlap'=>achbotMessage('method_policy.conflict'),
+            'audience_empty_group','payment_policy_empty_group'=>achbotMessage('payment.promotions.empty_group_error'),
+            'promotion_user_ids'=>achbotMessage('payment.promotions.ids_invalid'),
+            'audience_ids'=>achbotMessage('payment.promotions.selection_not_empty'),
+            'promotion_integer','audience_integer'=>achbotMessage('payment.promotions.input_number_error'),
             'settings_document_capacity','payment_policy_settings_capacity','payment_policy_editor_capacity'=>achbotMessage('method_policy.capacity'),
             'payment_policy_settings_unavailable','payment_policy_migration_required'=>achbotMessage('method_policy.unavailable'),
             default=>achbotMessage('method_policy.invalid')

@@ -1496,7 +1496,7 @@ if($data == "managePanel" and (($from_id == $admin || $userInfo['isAdmin'] == tr
         if (!\AchBot\Telegram\Conversation\source($update,(int)$from_id,true)) return;
         $closed=\AchBot\Telegram\Conversation\transitionEditor($connection,(int)$from_id,$userInfo,update:$update);
         if ($closed===null) return;
-        $panelEditorClosed = !in_array($closed['step'],['','none'],true);
+        $panelEditorClosed = !in_array($closed['step'],['','none','broadcastBrowse'],true);
     }
     if ($panelEditorClosed)
         \AchBot\Telegram\Conversation\removeReplyKeyboard(achbotMessage('legacy_messages.operation_canceled'),(int)$from_id);

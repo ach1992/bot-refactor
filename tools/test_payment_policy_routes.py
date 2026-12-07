@@ -149,10 +149,10 @@ def check_routes(w, env, db=DB):
     r=action(r,'choice_at_most')
     r=admin(text='100')
     r=action(r,'any')
-    r=action(r,'subgroup')
+    r=action(r,'subgroup');r=action(r,'newgroup_all')
     r=action(r,'add_leaf')
     r=action(r,'type_customer')
-    r=action(r,'aud_metric_add')
+    r=action(r,'aud_metric_add');r=action(r,'aud_metric_category_identity')
     r=action(r,'aud_pick_agents')
     r=action(r,'aud_return')
     r=action(r,'add_leaf')
@@ -350,7 +350,7 @@ def check_routes(w, env, db=DB):
     old=document()
     r=admin(callback='gr|p|open_gift_card')
     r=action(r,'section_access');r=action(r,'entry_0');r=action(r,'replace_leaf')
-    r=action(r,'type_customer');r=action(r,'aud_metric_add');r=action(r,'aud_pick_users')
+    r=action(r,'type_customer');r=action(r,'aud_metric_add');r=action(r,'aud_metric_category_identity');r=action(r,'aud_pick_users');r=action(r,'aud_browse_users')
     r=action(r,'aud_numeric_ids')
     ids=[2001]+list(range(870000001,870000121))
     r=admin(text=' '.join(map(str,ids)))
@@ -375,16 +375,19 @@ def check_routes(w, env, db=DB):
     rendered='\n'.join(pages)
     assert catalog_message('admin_rich.selected_count')+': '+str(len(ids)) in rendered,rendered
     assert catalog_message('admin_rich.last_ids')+':\n'+'\n'.join(map(str,ids[-10:])) in rendered,rendered
-    assert all(str(i) not in rendered for i in ids[:-10]),rendered
+    assert catalog_message('payment.promotions.full_user_ids') in rendered
+    assert all(str(i) in rendered for i in ids),rendered
+    assert all(str(i) not in pages[0] for i in ids[:-10]),pages[0]
+    assert 'Fixture | fixture' not in rendered
     assert document()==old
     r=action(r,'save')
     assert r['user']['step']=='none' and document()['gatewayPaymentPolicies']['methods']['gift_card']['access'][0]['expression']==expr
     # Editing an existing ID leaf must not discard its earlier IDs.
     r=admin(callback='gr|p|open_gift_card')
     r=action(r,'section_access');r=action(r,'entry_0');r=action(r,'replace_leaf')
-    r=action(r,'type_customer');r=action(r,'aud_metric_replace');r=action(r,'aud_pick_users')
+    r=action(r,'type_customer');r=action(r,'aud_metric_replace');r=action(r,'aud_metric_category_identity');r=action(r,'aud_pick_users')
     assert editor()['audience']['guide']['leaf_ids']==ids
-    r=action(r,'aud_numeric_ids');r=admin(text='-870000002')
+    r=action(r,'aud_numeric_remove');r=admin(text='870000002')
     r=action(r,'aud_leafdone');r=action(r,'aud_return')
     r=action(r,'back');r=action(r,'back');r=action(r,'preview')
     r=action(r,'save')
