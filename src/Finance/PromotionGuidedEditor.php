@@ -103,7 +103,14 @@ function achbotPromoGuideList(mysqli $db,string $field,int $after,string $query,
         $types.=str_repeat('i',count($only));array_push($args,...$only);
     }
     $q=achbotProviderStatement($db,"SELECT ".($users?'DISTINCT ':'')."$id AS id,$name AS label FROM $table WHERE $where ORDER BY $id LIMIT 21",$types,$args);
-    $r=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();return $r;
+    $r=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
+    // All and selected views use the same identity-bearing reference.
+    // A title alone is ambiguous when plans/categories/groups share a name.
+    // Customer choices remain numeric-only.
+    if (!$users) foreach ($r as &$item)
+        $item['label']=achbotAudienceProjectionReferenceLine((int)$item['id'],$item['label'],null,true);
+    unset($item);
+    return $r;
 }
 function achbotPromoGuideScopeName(mysqli $db,string $field,?array $ids): string {
     if ($ids===null) return achbotMessage('payment.promotions.all');
@@ -644,11 +651,28 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
             $node=achbotPromoGuideNode(achbotPromoGuideRoot($d,$n['field']),$n['path']);
             $title=htmlspecialchars(achbotPromoGuideNodeLabel($node,true),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8')."\n".achbotPromoGuideMetricHelp(achbotPromoGuideMetricForNode($node))."\n".$title;
         }
-        elseif (in_array($d['mode'],['gift','topup'],true) && ($n['field']??null)==='money' &&
-            in_array($n['choice'],['fixed','percent'],true))
-            $title=achbotMessage($n['choice']==='fixed'?'payment.promotions.wallet_fixed':'payment.promotions.wallet_percent')."\n".$title;
-        elseif (in_array($d['mode'],['gift','topup'],true) && in_array($n['field']??null,['min','cap','remaining','limit','priority'],true))
-            $title=$fields[$n['field']]."\n".$title;
+        elseif (isset($fields[$n['field']]) && in_array($n['choice'],['fixed','percent','multiplier','unitcap','hours','days','number','exact','text'],true)) {
+            $f=$n['field'];$choice=$n['choice'];
+            // Keep the actual field and chosen representation visible when
+            // the input prompt replaces the preceding card. Reuse the
+            // catalog's unit/field labels; do not invent input limits.
+            $context=match($choice) {
+                'fixed'=>achbotMessage($f==='money'?'payment.promotions.wallet_fixed':'payment.promotions.guide_fixed'),
+                'percent'=>achbotMessage($f==='money' && $d['mode']==='topup'?'payment.promotions.wallet_percent':'payment.promotions.guide_percent'),
+                'multiplier'=>achbotMessage('payment.promotions.guide_multiplier'),
+                'unitcap'=>achbotMessage('payment.promotions.guide_cap'),
+                'hours'=>achbotMessage('payment.promotions.guide_hours'),
+                'days'=>achbotMessage('payment.promotions.guide_duration_days'),
+                default=>''
+            };
+            if (in_array($choice,['hours','days'],true))
+                $context.="\n".achbotMessage('payment.promotions.guide_relative_duration_help');
+            if ($choice==='number' && (in_array($f,['min','cap','priority'],true) ||
+                (in_array($f,['remaining','limit'],true) && in_array($d['mode'],['coupon','campaign'],true))))
+                $title=achbotPromotionEditorPrompt($f,$d['mode']);
+            if ($choice==='text' && $f!=='code') $title=achbotPromotionEditorPrompt($f,$d['mode']);
+            $title=$fields[$f].($context!==''?"\n".$context:'')."\n".$title;
+        }
         $back=match($n['choice']) {
             'search','numeric_ids','numeric_add','numeric_remove','numeric_replace'=>'searchback',
             'editvalue','audience_check'=>'tree',

@@ -148,7 +148,10 @@ search remain available internally; a numeric query matches the exact ID,
 including absent IDs already selected. The selector starts with a compact
 summary, offers add/remove/replace and optional paged browsing and mixed
 batch input. Searching selected IDs stays within that selection. Explicit
-changes and selection differences apply only to that leaf. Paging is a
+changes and selection differences apply only to that leaf. Named service,
+category, plan and group choices retain their numeric reference and title in
+both all/selected views; identical titles cannot hide distinct identities.
+Numeric field prompts retain the selected field and unit. Paging is a
 presentation concern, not a membership limit. Generated multi-ID display runs
 and condition coordinates are isolated in RTL text; numeric selection input
 accepts complete copied ID runs without modifying stored identities or joining

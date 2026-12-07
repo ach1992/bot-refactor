@@ -1079,6 +1079,7 @@ return [
         'promotions.guide_exact_date' => 'تاریخ و ساعت دقیق',
         'promotions.guide_hours' => 'مدت (ساعت)',
         'promotions.guide_duration_days' => 'مدت (روز)',
+        'promotions.guide_relative_duration_help' => 'مدت از زمان شروع قانون محاسبه می‌شود. اگر قانون موجود زمان شروع مشخصی نداشته باشد، مبنا زمان فعلی است.',
         'promotions.guide_no_expiry' => 'بدون پایان',
         'promotions.guide_number' => 'تنظیم عدد',
         'promotions.guide_clear' => 'پاک‌کردن متن',

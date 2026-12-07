@@ -663,9 +663,38 @@ def main():
             return next(b['text'] for e in r['events'] if e[0] in ('send','edit') and e[2]
                 for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row
                 if b.get('callback_data','').endswith(suffix))
+        # Named reference choices must have stable numeric identities in
+        # both list modes, even for two active plans sharing the same name.
+        sql("INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids) VALUES (7006,1,2,'Plan',2592000,2147483648,200,'duplicate-name fixture',1,'fixture','[1]')")
+        r=guide_home(guide(r,'return'))
+        r,target=guide_open(r,'plans');r=admin(callback=target)
+        assert label(r,'_toggle_7')=='⬜ #7 — Plan' and label(r,'_toggle_7006')=='⬜ #7006 — Plan',r
+        r=guide(r,'none');r=guide(r,'toggle_7006');r=guide(r,'selected')
+        assert label(r,'_toggle_7006')=='✅ #7006 — Plan' and not any(b.endswith('_toggle_7') for b in buttons(r)),r
+        r=guide_home(guide(r,'return'))
+        r,target=guide_open(r,'end');r=admin(callback=target);r=guide(r,'choose_days')
+        assert all(catalog_message('payment.promotions.'+key) in visible(r) for key in ('end','guide_duration_days','guide_relative_duration_help','guide_numeric_input')),r
+        r=admin(text='۷')
+        assert catalog_message('payment.promotions.duration_from_start_days',duration='7') in visible(r) or catalog_message('payment.promotions.duration_from_start_days',duration='7') in label(r,'_field_end'),r
+        r=guide_home(r)
+        r,target=guide_open(r,'end');r=admin(callback=target);r=guide(r,'choose_hours')
+        assert catalog_message('payment.promotions.guide_hours') in visible(r),r
+        r=admin(text='12');r=guide_home(r)
+        r,target=guide_open(r,'money');r=admin(callback=target);r=guide(r,'choose_fixed')
+        assert catalog_message('payment.promotions.money') in visible(r) and catalog_message('payment.promotions.wallet_fixed') in visible(r),r
+        r=admin(text='50000');r=guide_home(r)
+        r,target=guide_open(r,'volume');r=admin(callback=target);r=guide(r,'choose_multiplier')
+        assert catalog_message('payment.promotions.volume') in visible(r) and catalog_message('payment.promotions.guide_multiplier') in visible(r),r
+        r=admin(text='2');r=guide_home(r)
+        key=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['draft_key']
+        payload=json.loads(sql(f"SELECT payload FROM promotion_admin_drafts WHERE draft_key='{key}'"))
+        assert payload['config']['scope']['plans']==[7006] and payload['relative_duration']==43200 and payload['amount']==50000 and payload['config']['volume']=={'kind':'ratio','numerator':1,'denominator':1},payload
+        r,target=guide_open(r,'routes');r=admin(callback=target)
         assert catalog_message('payment.promotions.guide_renew') in label(r,'_toggle_renew'),r
         r=guide_home(guide(r,'return'));r=admin(callback=next_button(r,'discard'))
         admin(callback=next(b for b in buttons(r) if b.startswith('promoD_')))
+        sql("DELETE FROM server_plans WHERE id=7006")
+        cases.append('shared_reference_identity_and_contextual_numeric_prompts')
         r=open_edit('segment');r=field(r,'title','Guided nested group')
         r,target=guide_open(r,'definition');r=admin(callback=target)
         before=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))
