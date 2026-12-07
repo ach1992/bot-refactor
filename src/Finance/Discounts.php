@@ -226,15 +226,15 @@ function getDiscountCodeKeys($page = 1,bool $archived=false){
             $statusText=achbotPromotionHealthLabel(achbotPromotionAdminHealth($connection,$row,$now));
 
             if ($archived) {
-                $keys[]=[['text'=>$hashId,'callback_data'=>"editDiscount".$id]];
+                $keys[]=[['text'=>$hashId,'callback_data'=>"promoO_coupon_".$id."_".$page."_a"]];
                 continue;
             }
-            $keys[]=[['text'=>achbotPromotionEditorLabel($hashId.' — '.$statusText,64),'callback_data'=>'editDiscount'.$id]];
+            $keys[]=[['text'=>achbotPromotionEditorLabel($hashId.' — '.$statusText,64),'callback_data'=>'promoO_coupon_'.$id.'_'.$page.'_n']];
             $keys[]=[
                 ['text'=>achbotMessage('payment.promotions.copy_code'),'callback_data'=>'copyHashId'.$id],
                 ['text'=>achbotMessage($isActiveFlag?'payment.promotions.pause':'payment.promotions.enable'),
                     'callback_data'=>'toggleDiscount'.$id.'_'.$isActiveFlag.'_'.$row['admin_state_token'].'_'.$page],
-                ['text'=>achbotMessage('payment.discounts.admin_archive_button'),'callback_data'=>'delDiscountConfirm'.$id]
+                ['text'=>achbotMessage('payment.discounts.admin_archive_button'),'callback_data'=>'delDiscountConfirm'.$id.'_'.$page]
             ];
         }
 

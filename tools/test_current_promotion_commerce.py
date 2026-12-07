@@ -723,7 +723,7 @@ def main():
         r=admin(callback=f'promoView_segment_{guided_id}')
         dep=next(b for b in buttons(r) if b.startswith('promoDep_'))
         r=admin(callback=dep)
-        assert 'group-dependency-fixture' in visible(r) and f'promoView_campaign_{dependency}' in buttons(r),r
+        assert 'group-dependency-fixture' in visible(r) and f'promoDO_{guided_id}_0_campaign_{dependency}' in buttons(r),r
         r=admin(callback=f'promoView_segment_{guided_id}')
         r=admin(callback=next(b for b in buttons(r) if b.startswith('promoAsk_segment_archive_')))
         assert catalog_message('payment.promotions.archive_group_note') in visible(r),r
@@ -734,7 +734,7 @@ def main():
         detail=admin(callback=f'promoView_campaign_{dependency}')
         assert catalog_message('payment.promotions.health_unavailable_group') in visible(detail),detail
         listing=admin(callback='promoArchive_segment_0')
-        assert f'promoView_segment_{guided_id}' in buttons(listing),listing
+        assert f'promoO_segment_{guided_id}_0_a' in buttons(listing),listing
         r=admin(callback=f'promoView_segment_{guided_id}')
         r=admin(callback=next(b for b in buttons(r) if b.startswith('promoAsk_segment_restore_')))
         assert catalog_message('payment.promotions.restore_group_note') in visible(r),r
@@ -1252,11 +1252,21 @@ def main():
         r=admin(callback='promoSearch_campaign')
         assert r['user']['step']=='promoEdit'
         r=admin(text='custom-only')
-        found=[b for b in buttons(r) if b.startswith('promoView_campaign_')]
-        assert found==[f'promoView_campaign_{custom}'],found
+        found=[b for b in buttons(r) if b.startswith('promoO_campaign_')]
+        assert len(found)==1 and found[0].startswith(f'promoO_campaign_{custom}_0_'),found
+        detail=admin(callback=found[0])
+        back=next(b for b in buttons(detail) if b.startswith('promoBack_'))
+        report=admin(callback=f'promoReport_{custom}')
+        detail=admin(callback=next(b for b in buttons(report) if b.startswith('promoRF_') and b.endswith('_list')))
+        assert back in buttons(detail),detail
+        r=admin(callback=back)
+        found=[b for b in buttons(r) if b.startswith('promoO_campaign_')]
+        assert len(found)==1 and found[0].startswith(f'promoO_campaign_{custom}_0_'),r
         admin(callback='promoSearch_campaign')
         r=admin(text='%')
-        assert not any(b.startswith('promoView_campaign_') for b in buttons(r)),r
+        assert not any(b.startswith('promoO_campaign_') for b in buttons(r)),r
+        r=admin(callback=back)
+        assert not any(b.startswith('promoO_campaign_') for b in buttons(r)),r
         r=admin(callback='promoList_campaign_0')
         assert r['user']['step']=='none'
         cases.append('campaign_search_literal_term_and_current_editor')

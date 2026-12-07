@@ -719,7 +719,22 @@ function achbotPromotionInputReportFilter(string $input,int $now): array {
     return $out;
 }
 
-function achbotPromotionDetailView(mysqli $db,string $mode,int $id,int $page=0,?int $capturedCount=null,?string $tag=null): array {
+/** Return location is presentation-only and belongs to the actor's existing
+ * ephemeral editor, never to a persisted promotion or payment rule. */
+function achbotPromotionNavigation(?array $editor,string $mode,int $id): ?array {
+    $nav=$editor['nav']??null;
+    return is_array($nav) && ($nav['mode']??null)===$mode && ($nav['id']??null)===$id &&
+        is_string($nav['token']??null) && is_array($nav['back']??null)?$nav:null;
+}
+function achbotPromotionBrowseState(?array $nav): ?array {
+    return $nav===null?null:['token'=>$nav['token'],'draft'=>['mode'=>'browse'],'field'=>null,'nav'=>$nav];
+}
+function achbotPromotionUserNavigation(array $user,string $mode,int $id): ?array {
+    if (!in_array($user['step']??null,['promoEdit','discountArchive'.$id,'grantDiscountUser'.$id],true)) return null;
+    $editor=json_decode((string)($user['temp']??''),true);
+    return is_array($editor)?achbotPromotionNavigation($editor,$mode,$id):null;
+}
+function achbotPromotionDetailView(mysqli $db,string $mode,int $id,int $page=0,?int $capturedCount=null,?string $tag=null,?array $nav=null): array {
     $now=time();$rows=[];$pages=null;$identity=null;$count=null;$archived=false;
     if ($mode==='segment') {
         $s=achbotSegmentAdminRecord($db,$id,$now);
@@ -778,7 +793,7 @@ function achbotPromotionDetailView(mysqli $db,string $mode,int $id,int $page=0,?
         }
         $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.reports'),'promoReport_'.$id)];
     }
-    $rows[]=[achbotPromotionButton(achbotMessage('legacy_buttons.back_button'),$mode==='coupon'?($archived?'discount_codes_archived':'discount_codes'):($archived?'promoArchive_':'promoList_').$mode.'_0')];
+    $rows[]=[achbotPromotionButton(achbotMessage('legacy_buttons.back_button'),$nav!==null?'promoBack_'.$nav['token']:($mode==='coupon'?($archived?'discount_codes_archived':'discount_codes'):($archived?'promoArchive_':'promoList_').$mode.'_0'))];
     if ($pages!==null) {
         $code=['campaign'=>'c','gift'=>'g','topup'=>'t','segment'=>'s','coupon'=>'o'][$mode];
         return achbotPromotionRichPreviewView($pages,$rows,$identity,'promoV_'.$code.'_'.$id.'_',$count,$page,$tag);
