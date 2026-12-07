@@ -229,28 +229,27 @@ if(preg_match('/^broadcastHistory_(\d+)$/', $data, $m) && ($from_id == $admin ||
     $res = $stmt->get_result();
     $stmt->close();
 
-    $items = [];$details=[];
+    $label=static fn(string $key)=>\AchBot\Presentation\AdminRich\label($key);
+    $heading=trim(\achbotMessage('broadcast.routes.broadcast_start.out.661347ab91').($page+1).")");
+    $blocks=[\AchBot\Presentation\AdminRich\heading($heading,1)];$details=[];
     while($row = $res->fetch_assoc()){
         $id    = (int)$row['id'];
         $title = $row['title'] ?: \achbotMessage('broadcast.routes.broadcast_start.text.bddb5c40d4');
         $type  = ($row['type'] === 'forwardall') ? \achbotMessage('broadcast.routes.broadcast_start.text.0dc38e658c') : \achbotMessage('broadcast.routes.broadcast_start.text.f910f3eee6');
-        $group = $row['target_group'] ?? 'all';
         $st    = stateFa((int)$row['state']);
         $sent = $row['history_summary']!==null?achbotBroadcastReadHistorySummary($row['history_summary'])['counts']['acknowledged']:(int)$row['sent_count'];
-		$lastId = (int)($row['offset'] ?? 0);
+        $lastId = (int)($row['offset'] ?? 0);
         $dt    = $row['created_at'] ?? '';
 
         $details[]=[['text'=>achbotMessage('broadcast.routes.outcome_detail',['id'=>$id,'title'=>mb_strimwidth($title,0,48,'…','UTF-8')]),'callback_data'=>'broadcastOutcome_'.$id.'_'.$page]];
-        $items[]=[
-            $dt,$st."\n".\AchBot\Presentation\AdminRich\label('sent').': '.$sent."\n".\AchBot\Presentation\AdminRich\label('last_processed').': '.$lastId,
-            '#'.$id.' — '.$title."\n".$type.' | '.achbotBroadcastJobLabel($row)
-        ];
+        $blocks[]=\AchBot\Presentation\AdminRich\heading('#'.$id.' — '.$title);
+        $blocks[]=\AchBot\Presentation\AdminRich\paragraph($label('type').': '.$type."\n".$label('audience').': '.achbotBroadcastJobLabel($row));
+        $blocks[]=\AchBot\Presentation\AdminRich\facts([
+            [$label('status'),$st],[$label('telegram_ack'),$sent],[$label('last_processed'),$lastId],
+            [$label('date'),\AchBot\Presentation\AdminRich\dateTime($dt)]
+        ],'right');
     }
-    $label=static fn(string $key)=>\AchBot\Presentation\AdminRich\label($key);
-    $heading=trim(\achbotMessage('broadcast.routes.broadcast_start.out.661347ab91').($page+1).")");
-    $blocks=[\AchBot\Presentation\AdminRich\heading($heading,1)];
-    if ($items) $blocks[]=\AchBot\Presentation\AdminRich\table([$label('date'),$label('delivery'),$label('title')],$items,['center','center','right']);
-    else $blocks[]=\AchBot\Presentation\AdminRich\paragraph(achbotMessage('broadcast.routes.broadcast_start.text.dd189f637d'));
+    if (!$details) $blocks[]=\AchBot\Presentation\AdminRich\paragraph(achbotMessage('broadcast.routes.broadcast_start.text.dd189f637d'));
     $out=\AchBot\Presentation\AdminRich\document($blocks);
 
     $kb = $details;

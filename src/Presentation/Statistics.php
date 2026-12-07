@@ -53,7 +53,7 @@ function overview(string $title,array $lines,array $actions,string $view,int $pa
         if ($body) $pages[]=array_merge([$titleBlock],$body);
         $body=[];$chars=$titleLength;$blocks=1;
     };
-    $fits=static fn(int $text,int $units): bool=>$text<=32768 && $units<=500;
+    $fits=static fn(int $text,int $units): bool=>\AchBot\Presentation\AdminRich\fits($text,$units);
     if (!$fits($chars,$blocks)) throw new \LengthException('statistics_title_exceeds_rich_message_limit');
 
     foreach ($groups as $group) {

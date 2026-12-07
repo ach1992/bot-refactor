@@ -512,20 +512,44 @@ $before=$draft;
 $pages=achbotMethodPolicyEditorPreview(new mysqli(),$draft,[]);
 requireSame(true,count($pages)>1,'payment policy preview crosses native page boundary');
 requireSame($before,$draft,'payment projection never changes stored draft');
-$actual=[];
+$actual=[];$names=[];$statuses=[];$summaries=[];
 foreach ($pages as $page) {
+    requireSame(true,\AchBot\Presentation\AdminRich\fits(...\AchBot\Presentation\AdminRich\cost($page)),'policy native budget');
     foreach ($page as $block) {
-        if ($block['type']!=='table') continue;
-        foreach (array_slice($block['cells'],1) as $row) $actual[]=array_column($row,'text');
+        if ($block['type']==='heading' && $block['size']===4) $statuses[$block['text']]=true;
+        if ($block['type']!=='paragraph') continue;
+        if (str_starts_with($block['text'],'Path-')) $names[]=$block['text'];
+        if ($block['text']===achbotPaymentSelectedUserSummary($ids)) $summaries[]=$block['text'];
     }
 }
-$expected=[];
-foreach ($entries as $i=>$entry) {
-    $expected[]=[achbotPaymentSelectedUserSummary($ids),
-        achbotMessage($entry['enabled']?'method_policy.enabled':'method_policy.paused'),
-        ($i+1).' — '.$entry['name']];
+requireSame(array_column($entries,'name'),$names,'all names retained in order and literal');
+requireSame(count($entries),count($summaries),'all selected-ID summaries retained');
+foreach ($entries as $i=>$entry)
+    requireSame(true,isset($statuses[($i+1).' — '.achbotMessage($entry['enabled']?'method_policy.enabled':'method_policy.paused')]),'path identity and status retained');
+$tree=['kind'=>'all','conditions'=>[$leaf,['kind'=>'any','conditions'=>[$leaf,$leaf]]]];
+$lines=achbotMethodPolicyEditorLines(new mysqli(),$tree,[]);
+requireSame(\AchBot\Presentation\AdminRich\label('all_conditions'),$lines[0],'root AND');
+requireSame('2. '.\AchBot\Presentation\AdminRich\label('any_condition'),$lines[2],'nested OR');
+requireSame("\u{2002}2. 1. ".achbotPaymentSelectedUserSummary($ids),$lines[3],'nested stable coordinate and indent');
+foreach ([0,1,15,16,49,50,497,498] as $n) {
+    $rows=array_fill(0,$n,['12','ID']);
+    $p=\AchBot\Presentation\AdminRich\tablePages('Fixture',$headers,$rows);
+    requireSame($n===0?0:($n<=497?1:2),count($p),'native table row boundary '.$n);
+    foreach ($p as $v) requireSame(true,\AchBot\Presentation\AdminRich\fits(...\AchBot\Presentation\AdminRich\cost($v['blocks'])),'table native budget');
 }
-requireSame($expected,$actual,'all policy rows preserve literal name/status/compact selected-ID order');
+$literal=str_repeat('آ🧪<>&',10000);
+$pages=\AchBot\Presentation\AdminRich\textPages([['intro'=>[\AchBot\Presentation\AdminRich\heading('Section')],
+    'items'=>[['intro'=>[\AchBot\Presentation\AdminRich\heading('Item')],'lines'=>[$literal]]]]]);
+$joined='';
+foreach ($pages as $p) {
+    requireSame(true,\AchBot\Presentation\AdminRich\fits(...\AchBot\Presentation\AdminRich\cost($p)),'text native budget');
+    requireSame('Section',$p[0]['text'],'continuation section');
+    requireSame('Item',$p[1]['text'],'continuation item');
+    foreach (array_slice($p,2) as $block) $joined.=$block['text'];
+}
+requireSame($literal,$joined,'native continuation retains every code point');
+requireSame("2026-12-07\n03:40:12",\AchBot\Presentation\AdminRich\dateTime('2026-12-07 03:40:12'),'date and clock stable');
+requireSame('—',\AchBot\Presentation\AdminRich\dateTime('—'),'unknown date stays unknown');
 
 $guide=achbotPromotionReportFilterGuide();
 requireSame(true,$guide['is_rtl'],'filter guide RTL');

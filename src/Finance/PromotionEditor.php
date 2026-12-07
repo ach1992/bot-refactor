@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/../Presentation/Text.php';
+require_once __DIR__.'/../Presentation/AdminRich.php';
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/PromotionAdministration.php';
 require_once __DIR__.'/../../messages/loader.php';
@@ -551,41 +552,14 @@ function achbotPromotionPreviewSections(mysqli $db,array $draft,?array $row,arra
     return $sections;
 }
 
-/** Structured native blocks, with a conservative page transport budget.
- * Split only presentation, never the stored definition. A long literal
- * line is emitted in full across page boundaries. No total-page cap. */
+/** Preserve the complete approval projection and paginate only when the
+ * native text or block budget requires it. */
 function achbotPromotionRichPreviewPages(array $sections): array {
-    $pages=[];$blocks=[];$used=0;
-    $flush=static function() use(&$pages,&$blocks,&$used):void {
-        if ($blocks) $pages[]=$blocks;$blocks=[];$used=0;
-    };
-    foreach ($sections as $section) {
-        $heading=$section['heading'];$cost=mb_strlen($heading)+2;
-        $text=implode("\n",$section['lines']);
-        // A section heading follows its text onto a fresh page when
-        // necessary. Avoid placing an empty heading at a page's end.
-        // Prefer complete lines. A single long literal may still span
-        // pages; preserve all code points, including line separators.
-        $parts=[];$part='';
-        foreach (preg_split('/(?<=\n)/u',$text) as $line) {
-            foreach (mb_str_split($line,2600,'UTF-8')?:[''] as $piece) {
-                if ($part!=='' && mb_strlen($part)+mb_strlen($piece)>2600) {
-                    $parts[]=$part;$part='';
-                }
-                $part.=$piece;
-            }
-        }
-        $parts[]=$part;
-        foreach ($parts as $part) {
-            $n=$cost+mb_strlen($part)+2;
-            if ($blocks && $used+$n>3000) $flush();
-            $blocks[]=['type'=>'heading','size'=>3,'text'=>$heading];
-            $blocks[]=['type'=>'paragraph','text'=>$part];
-            $used+=$n;
-        }
-    }
-    $flush();
-    return $pages;
+    $groups=[];
+    foreach ($sections as $section)
+        $groups[]=['intro'=>[\AchBot\Presentation\AdminRich\heading($section['heading'])],
+            'items'=>[['intro'=>[],'lines'=>$section['lines']]]];
+    return \AchBot\Presentation\AdminRich\textPages($groups,[\AchBot\Presentation\AdminRich\pageIndicatorReserve()]);
 }
 
 /** Count is captured in the page control, and every current reconstructed

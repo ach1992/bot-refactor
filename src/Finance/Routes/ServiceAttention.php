@@ -81,13 +81,13 @@ try {
         [Rich\label('type'),$kind],
         [Rich\label('amount'),number_format((int)$op['price_toman'])],
         [Rich\label('status'),$op['resolution_kind']??$op['stage']],
-        [Rich\label('error'),$op['failure_code']??'—'],
-        [Rich\label('updated'),$op['updated_at']]
+        [Rich\label('error'),$op['failure_code']??'—','right'],
+        [Rich\label('updated'),Rich\dateTime($op['updated_at'])]
     ];
     $q=json_decode($op['quote_payload'],true,64,JSON_THROW_ON_ERROR)['request'];
     if ((int)$op['subject_order_id']>0) {
         $facts[]=[Rich\label('order'),(string)$op['subject_order_id']];
-        $facts[]=[Rich\label('subscription'),$q['remark']];
+        $facts[]=[Rich\label('subscription'),$q['remark'],'right'];
     }
     $blocks[]=Rich\facts($facts);
     $rows=[];

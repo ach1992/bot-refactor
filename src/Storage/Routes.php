@@ -135,8 +135,8 @@ function achbotStorageShowRequest(mysqli $db,int $actor,int $primary,int $messag
     $blocks=[Rich\heading(Rich\label('storage_request').' #'.$r['id'],1),Rich\facts([
         [$label('category'),achbotStorageCategoryLabel($r['category'])],
         [$label('status'),achbotStorageState($state)],[$label('days'),$r['retention_days']],
-        [$label('registered_tehran'),achbotStorageDate($r['requested_at'])],
-        [$label('cutoff'),achbotStorageDate(gmdate('Y-m-d H:i:s',(int)$r['cutoff']))]
+        [$label('registered_tehran'),Rich\dateTime(achbotStorageDate($r['requested_at']))],
+        [$label('cutoff'),Rich\dateTime(achbotStorageDate(gmdate('Y-m-d H:i:s',(int)$r['cutoff'])))]
     ])];
     if ($r['policy_revision']===null) {
         $blocks[]=Rich\heading($label('preview'));
@@ -193,7 +193,7 @@ function achbotStorageShowHistory(mysqli $db,int $actor,int $primary,int $messag
     $blocks=[Rich\heading(Rich\label('storage_history'),1)];$rows=[];$facts=[];
     if (!$all) $blocks[]=Rich\paragraph(achbotMessage('storage.history_empty'));
     foreach ($all as $r) {
-        $facts[]=[achbotStorageDate($r['requested_at']),achbotStorageState($r['state']),
+        $facts[]=[Rich\dateTime(achbotStorageDate($r['requested_at'])),achbotStorageState($r['state']),
             achbotStorageCategoryLabel($r['category']),'#'.$r['id']];
         $rows[]=achbotStorageButton(achbotMessage('storage.request_button',['id'=>$r['id'],'category'=>achbotStorageCategoryLabel($r['category'])]),'st|r|'.$r['token']);
     }

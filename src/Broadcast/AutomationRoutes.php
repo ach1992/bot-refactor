@@ -35,9 +35,9 @@ function achbotAutomationStatusLabel(string $s): string {
 function achbotAutomationSummaryBlocks(array $job,array $c,array $snapshot,?int $count=null,bool $includeTracking=true): array {
     $group=$snapshot['kind']==='segment'?$snapshot['title']:groupFa($snapshot['group']);
     $facts=[
-        [Rich\label('title'),$job['title']],[Rich\label('audience'),$group],
+        [Rich\label('title'),$job['title'],'right'],[Rich\label('audience'),$group,'right'],
         [achbotMessage('admin_rich.broadcast_mode'),achbotAutomationModeLabel($c)],
-        [achbotMessage('admin_rich.broadcast_start'),achbotAutomationDate($c['start_at'])]
+        [achbotMessage('admin_rich.broadcast_start'),Rich\dateTime(achbotAutomationDate($c['start_at']))]
     ];
     if ($c['mode']==='condition') $facts[]=[achbotMessage('admin_rich.broadcast_cooldown'),
         $c['cooldown_seconds']===0?achbotMessage('broadcast.auto.episode'):achbotAutomationDuration($c['cooldown_seconds'])];
@@ -254,7 +254,7 @@ function achbotAutomationRuleView(mysqli $db,int $actor,?int $message,int $id,in
         Rich\heading(Rich\label('status')),
         Rich\facts([
             [Rich\label('status'),achbotAutomationStatusLabel($rule['state'])],
-            [Rich\label('next_occurrence'),$rule['next_due']===null?achbotMessage('broadcast.auto.no_interval'):achbotAutomationDate((int)$rule['next_due'])],
+            [Rich\label('next_occurrence'),$rule['next_due']===null?achbotMessage('broadcast.auto.no_interval'):Rich\dateTime(achbotAutomationDate((int)$rule['next_due']))],
             [Rich\label('skipped_occurrences'),number_format((int)$rule['skipped_occurrences'])]
         ],'right')];
     $body=Rich\document($blocks);
