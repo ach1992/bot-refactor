@@ -78,7 +78,7 @@ function achbotPromoGuideScopeName(mysqli $db,string $field,?array $ids): string
     return achbotMessage('payment.promotions.guide_selected_count',['count'=>count($ids)]).($r?': '.implode(achbotMessage('payment.promotions.guide_separator'),array_column($r,'label')):': '.achbotMessage('payment.promotions.missing_target'));
 }
 function achbotPromoGuideValue(mysqli $db,array $d,string $f): string {
-    if (in_array($f,['servers','categories','plans','segments'],true)) return strip_tags(achbotPromoGuideScopeName($db,$f,achbotPromoGuideScopeIds($d,$f)));
+    if (in_array($f,['servers','categories','plans','segments'],true)) return achbotPromoGuideScopeName($db,$f,achbotPromoGuideScopeIds($d,$f));
     if ($f==='legacyaudience') {
         $type=$d['audience_type']??'all';
         if ($type==='all') return achbotMessage('payment.promotions.all');
@@ -182,13 +182,13 @@ function achbotAudienceProjectionIds(mysqli $db,string $field,array $ids,bool $e
 function achbotPaymentSelectedUserSummary(array $ids,bool $count=true): string {
     $ids=array_values(array_unique($ids,SORT_REGULAR));
     $text=$count?\AchBot\Presentation\AdminRich\label('selected_count').': '.count($ids):'';
-    if ($ids) $text.=($count?"\n":'').\AchBot\Presentation\AdminRich\label('last_ids').': '.implode(' | ',array_slice($ids,-10));
+    if ($ids) $text.=($count?"\n":'').\AchBot\Presentation\AdminRich\label('last_ids').":\n".implode("\n",array_slice($ids,-10));
     return $text;
 }
 function achbotAudienceProjectionLines(mysqli $db,array $node,string $prefix='',bool $operators=false,bool $compactUsers=false): array {
     if ($compactUsers && $node['kind']==='users')
-        return [$prefix.achbotPaymentSelectedUserSummary($node['ids'])];
-    $label=$prefix.achbotPromoGuideNodeLabel($node,true);$kind=$node['kind'];
+        return [\AchBot\Presentation\AdminRich\conditionPrefix($prefix).achbotPaymentSelectedUserSummary($node['ids'])];
+    $label=($compactUsers?\AchBot\Presentation\AdminRich\conditionPrefix($prefix):$prefix).achbotPromoGuideNodeLabel($node,true);$kind=$node['kind'];
     if ($operators && in_array($kind,['all','any'],true)) $label.=' — '.strtoupper($kind);
     if (in_array($kind,['history','net_spend','abandoned_buy'],true) && empty($node['days'])) $label.=' — '.achbotMessage('phone_admin.all_history');
     if ($kind==='subscription') $label.=' — '.achbotMessage('phone_admin.local_subscription');

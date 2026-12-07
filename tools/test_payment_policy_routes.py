@@ -333,7 +333,7 @@ def check_routes(w, env, db=DB):
     cases.append('canonical_admin_literal_preview_and_saved_notice_html')
 
     # The compact projection is display-only and preserves selection order.
-    samples=[[],[8001],list(range(8001,8011)),list(range(8001,8012)),
+    samples=[[],[8001],list(range(8001,8011)),list(range(8001,8012)),list(range(8001,8015)),list(range(8001,8122)),
              [8013,8002,8013,8001,8010,8007,8004,8005,8003,8006,8008,8009]]
     projection=subprocess.run(['php','-r',
         'require "src/Finance/PromotionGuidedEditor.php";'
@@ -343,7 +343,7 @@ def check_routes(w, env, db=DB):
         distinct=list(dict.fromkeys(ids))
         expected=catalog_message('admin_rich.selected_count')+': '+str(len(distinct))
         if distinct:
-            expected+='\n'+catalog_message('admin_rich.last_ids')+': '+' | '.join(map(str,distinct[-10:]))
+            expected+='\n'+catalog_message('admin_rich.last_ids')+':\n'+'\n'.join(map(str,distinct[-10:]))
         assert summary==expected,(ids,summary,expected)
     # Add/remove IDs in the actual shared condition picker, retaining absent
     # customer IDs and the original condition until an explicit Save.
@@ -374,7 +374,7 @@ def check_routes(w, env, db=DB):
         r=action(r,'page_'+str(page+1))
     rendered='\n'.join(pages)
     assert catalog_message('admin_rich.selected_count')+': '+str(len(ids)) in rendered,rendered
-    assert catalog_message('admin_rich.last_ids')+': '+' | '.join(map(str,ids[-10:])) in rendered,rendered
+    assert catalog_message('admin_rich.last_ids')+':\n'+'\n'.join(map(str,ids[-10:])) in rendered,rendered
     assert all(str(i) not in rendered for i in ids[:-10]),rendered
     assert document()==old
     r=action(r,'save')

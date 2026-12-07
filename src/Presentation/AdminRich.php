@@ -8,10 +8,10 @@ require_once __DIR__.'/../../messages/loader.php';
 
 /** Shared literal, native staff presentation primitives. No business, query
  * or navigation ownership; structured RichText is never interpreted as HTML. */
-function heading(string $text,int $size=3): array {
+function heading(string|array $text,int $size=3): array {
     return ['type'=>'heading','size'=>$size,'text'=>$text];
 }
-function paragraph(string $text): array {return ['type'=>'paragraph','text'=>$text];}
+function paragraph(string|array $text): array {return ['type'=>'paragraph','text'=>$text];}
 function cell(string|array $text,bool $header=false,string $align='center'): array {
     return ['text'=>$text,'align'=>$align,'valign'=>'middle']+($header?['is_header'=>true]:[]);
 }
@@ -187,8 +187,11 @@ function label(string $key): string {
     };
 }
 function facts(array $rows,string $labelAlign='center'): array {
-    return table([label('value'),label('metric')],
+    $result=table([label('value'),label('metric')],
         array_map(static fn($r)=>[(string)$r[1],(string)$r[0]],$rows),['center',$labelAlign]);
+    foreach (array_values($rows) as $i=>$r)
+        if (isset($r[2])) $result['cells'][$i+1][0]['align']=$r[2];
+    return $result;
 }
 function notice(string|array $body,string $text,bool $prepend=true): string|array {
     if (is_string($body)) return $prepend?$text."\n\n".$body:$body."\n\n".$text;
@@ -207,32 +210,118 @@ function length(string $value): int {
     if ($count===false) throw new \UnexpectedValueException('admin_rich_invalid_utf8');
     return $count;
 }
-/** Keep a complete condition or identifier line together whenever it fits. */
-function lineChunks(string $text,int $budget): array {
-    $parts=[];$current='';
-    foreach (explode("\n",$text) as $line) {
-        foreach (mb_str_split($line,$budget,'UTF-8')?:[''] as $piece) {
-            if ($current!=='' && mb_strlen($current)+1+mb_strlen($piece)>$budget) {
-                $parts[]=$current;$current='';
-            }
-            $current.=($current!==''?"\n":'').$piece;
+/** The native budget is shared by structured report projections. Count
+ * Unicode code points and table rows, not bytes or legacy text chunks.
+ * https://core.telegram.org/bots/api#rich-message-limits */
+function fits(int $chars,int $blocks): bool {
+    return $chars<=32768 && $blocks<=500;
+}
+function textLength(string|array $text): int {
+    if (is_string($text)) return length($text);
+    if (array_is_list($text)) return array_sum(array_map(__NAMESPACE__.'\\textLength',$text));
+    return textLength($text['text']);
+}
+/** Cost of the native block types owned by this presenter. */
+function cost(array $blocks): array {
+    $chars=0;$units=0;
+    foreach ($blocks as $block) {
+        $units++;
+        switch ($block['type']) {
+            case 'table':
+                foreach ($block['cells'] as $row) {
+                    $units++;
+                    foreach ($row as $cell) $chars+=textLength($cell['text']);
+                }
+                break;
+            case 'details':
+                [$nestedChars,$nestedUnits]=cost($block['blocks']);
+                $chars+=textLength($block['summary'])+$nestedChars;$units+=$nestedUnits;
+                break;
+            case 'paragraph':
+            case 'heading':
+                $chars+=textLength($block['text']);break;
+            default: throw new \LogicException('admin_rich_unknown_cost');
         }
     }
-    if ($current!=='' || !$parts) $parts[]=$current;
-    return $parts;
+    return [$chars,$units];
 }
-/** Retain all facts, in source order, with repeated headers. The conservative
- * native text/row budget is a transport boundary, not a query or audience cap. */
+/** Keep date and clock on separate visual lines inside RTL cells. No
+ * timezone conversion, date parsing, or alteration of other literals. */
+function dateTime(string $value): string {
+    return preg_replace('/\A([0-9]{4}-[0-9]{2}-[0-9]{2}) ([0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?)\z/D',"$1\n$2",$value)??$value;
+}
+/** Reserve the longest possible PHP integer page indicator, not a page cap. */
+function pageIndicatorReserve(): array {
+    return paragraph(\achbotMessage('phone_admin.page',['page'=>PHP_INT_MAX,'pages'=>PHP_INT_MAX]));
+}
+/** A stable condition coordinate and visual nesting without consuming
+ * Telegram's native block nesting depth or changing any stored tree. */
+function conditionPrefix(string $prefix): string {
+    return str_repeat("\u{2002}",max(0,substr_count($prefix,'. ')-1)).$prefix;
+}
+/** Pack ordered sections of paragraph facts into actual native capacity.
+ * Repeat section and item context only on continuation. A whole line that
+ * fits on a fresh page is never split to fill the previous page. An
+ * exceptionally long literal is continued losslessly, with context.
+ * Frame accounts for the surrounding caller-owned page chrome. */
+function textPages(array $sections,array $frame=[]): array {
+    [$frameChars,$frameUnits]=cost($frame);
+    $pages=[];$page=[];$chars=$frameChars;$units=$frameUnits;
+    $flush=static function() use(&$pages,&$page,&$chars,&$units,$frameChars,$frameUnits):void {
+        if ($page) $pages[]=$page;
+        $page=[];$chars=$frameChars;$units=$frameUnits;
+    };
+    $append=static function(array $blocks) use(&$page,&$chars,&$units):void {
+        [$c,$u]=cost($blocks);array_push($page,...$blocks);$chars+=$c;$units+=$u;
+    };
+    foreach ($sections as $section) {
+        $sectionIntro=$section['intro'];$sectionPlaced=false;
+        foreach ($section['items'] as $item) {
+            $itemIntro=$item['intro'];$itemPlaced=false;
+            $context=array_merge($sectionIntro,$itemIntro);
+            [$contextChars,$contextUnits]=cost($context);
+            $lines=$item['lines'];
+            if (!$lines) $lines=[''];
+            foreach ($lines as $line) {
+                do {
+                    $intro=array_merge($sectionPlaced?[]:$sectionIntro,$itemPlaced?[]:$itemIntro);
+                    [$c,$u]=cost($intro);
+                    $n=length($line);
+                    $wholeFits=fits($frameChars+$contextChars+$n,$frameUnits+$contextUnits+1);
+                    if (!fits($chars+$c+$n,$units+$u+1) && ($page && ($wholeFits || !fits($chars+$c+1,$units+$u+1)))) {
+                        $flush();$sectionPlaced=$itemPlaced=false;
+                        $intro=$context;$c=$contextChars;$u=$contextUnits;
+                    }
+                    $room=32768-$chars-$c;
+                    if ($room<0 || !fits($chars+$c+min($n,1),$units+$u+1))
+                        throw new \LengthException('admin_rich_context_exceeds_native_limit');
+                    $part=$n>$room?mb_substr($line,0,$room,'UTF-8'):$line;
+                    $append($intro);
+                    $sectionPlaced=$itemPlaced=true;
+                    $append([paragraph($part)]);
+                    $line=$n>$room?mb_substr($line,$room,null,'UTF-8'):'';
+                    if ($line!=='') {$flush();$sectionPlaced=$itemPlaced=false;}
+                } while ($line!=='');
+            }
+        }
+    }
+    $flush();
+    return $pages;
+}
+/** Retain all facts, in source order, with repeated headers. Never
+ * pre-chunk rows at legacy text-era thresholds. */
 function tablePages(string $title,array $headers,array $rows,array $align=[]): array {
-    $pages=[];$batch=[];$base=length($title)+array_sum(array_map(__NAMESPACE__.'\\length',$headers));
+    $pages=[];$batch=[];
+    [$base,$baseUnits]=cost([heading($title,1),table($headers,[],$align)]);
     $used=$base;
     foreach ($rows as $row) {
-        $n=array_sum(array_map(static fn($v)=>length((string)$v),$row));
-        if ($batch && ($used+$n>30000 || count($batch)>=480)) {
+        $n=array_sum(array_map(static fn($v)=>textLength(is_array($v)?$v:(string)$v),$row));
+        if ($batch && !fits($used+$n,$baseUnits+count($batch)+1)) {
             $pages[]=document([heading($title,1),table($headers,$batch,$align)]);
             $batch=[];$used=$base;
         }
-        if ($used+$n>32768) throw new \LengthException('admin_rich_fact_exceeds_native_limit');
+        if (!fits($used+$n,$baseUnits+count($batch)+1))
+            throw new \LengthException('admin_rich_fact_exceeds_native_limit');
         $batch[]=$row;$used+=$n;
     }
     if ($batch) $pages[]=document([heading($title,1),table($headers,$batch,$align)]);

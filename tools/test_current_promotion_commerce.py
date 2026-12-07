@@ -557,10 +557,10 @@ def main():
                         name=block['text']
                         if name!=heading:
                             assert name not in sections,(name,sections)
-                            sections[name]='';heading=name
+                            sections[name]=[];heading=name
                     else:
                         assert block['type']=='paragraph' and heading is not None,block
-                        sections[heading]+=block['text']
+                        sections[heading].append(block['text'])
             if reverse:
                 for index in reversed(range(len(views)-1)):
                     back=navigation(result,index)
@@ -568,7 +568,7 @@ def main():
                     result=admin(callback=back[0])
                     assert rich_payload(result)==rich_payload(views[index]),(index,result)
                     assert [b for b in buttons(result) if b.startswith(approval)]==actions,result
-            return result,sections,views
+            return result,{k:'\n'.join(v) for k,v in sections.items()},views
         def message_field(key,value):
             return catalog_message('payment.promotions.'+key)+': '+str(value)
         def visible(r):
@@ -610,7 +610,7 @@ def main():
         assert sid>0 and r['user']['step']=='none',r
         cases.append('actual_admin_group_builder_nested_conditions_and_permissions')
         r=open_edit('segment');r=field(r,'title','Rich paging fixture')
-        ids=list(range(300001,300181))
+        ids=list(range(300001,300551))
         r=field(r,'definition','ANY\nusers '+','.join(map(str,ids+[2001]))+'\nwallet >= 0\nEND')
         r=admin(callback=next_button(r,'preview'))
         first=r;pages=[preview_text(r)]
@@ -693,7 +693,8 @@ def main():
             INSERT INTO customer_segments(title,definition,revision) VALUES ('{group_name}','{{"kind":"users","ids":[2002]}}',REPEAT('d',32))""")
         named=int(sql(f"SELECT id FROM customer_segments WHERE title='{group_name}'"))
         long_desc=('توضیحات <ویژه> & 🧪\nبستهٔ اینترنت. '*200)[:4090]+' END!'
-        expression='ALL\nusers 2001,2002,300001\nwallet >= 1000000\nANY\nbuy >= 0\nvolume >= 2 0\ntime <= 3 30\nnet >= 0 0\nabandoned 0\nsubscription expiring 7 servers=2,702 plans=7,7007,7999 categories=1,701\nEND\nEND'
+        extra_ids=list(range(310001,310481))
+        expression='ALL\nusers '+','.join(map(str,[2001,2002,300001]+extra_ids))+'\nwallet >= 1000000\nANY\nbuy >= 0\nvolume >= 2 0\ntime <= 3 30\nnet >= 0 0\nabandoned 0\nsubscription expiring 7 servers=2,702 plans=7,7007,7999 categories=1,701\nEND\nEND'
         r=open_edit('campaign')
         for field_name,value in [('title','Rich complex fixture'),('publictitle','Public <literal> &'),('publicdescription',long_desc),
             ('money','20%'),('volume','2x'),('days','+5'),('min','10'),('cap','15'),
@@ -706,7 +707,7 @@ def main():
         payload=json.loads(sql(f"SELECT payload FROM promotion_admin_drafts WHERE draft_key='{key}'"))
         cfg=payload['config']
         expected_audience={'kind':'all','conditions':[
-            {'kind':'users','ids':[2001,2002,300001]}, {'kind':'wallet','operator':'at_least','amount':1000000},
+            {'kind':'users','ids':[2001,2002,300001]+extra_ids}, {'kind':'wallet','operator':'at_least','amount':1000000},
             {'kind':'any','conditions':[
                 {'kind':'history','metric':'buy','operator':'at_least','count':0},
                 {'kind':'history','metric':'volume','operator':'at_least','count':2,'days':0},
@@ -725,7 +726,7 @@ def main():
         # Ordinary membership changes do not alter the captured count.
         sql("UPDATE users SET wallet=999999 WHERE userid=2002")
         r,sections,views=read_preview(first)
-        assert len(views)>=3 and business_snapshot()==before,sections
+        assert len(views)>=2 and business_snapshot()==before,sections
         msg=lambda key,**kw:catalog_message('payment.promotions.'+key,**kw)
         date=lambda stamp:datetime.fromtimestamp(stamp,ZoneInfo('Asia/Tehran')).strftime('%Y-%m-%d %H:%M')
         identity='\n'.join([message_field('title','Rich complex fixture'),message_field('public_title','Public <literal> &'),message_field('public_description',long_desc)])
@@ -743,7 +744,8 @@ def main():
             msg('categories')+':','#1 — Category','#701 — Category <two> &',
             msg('plans')+':','#7 — Plan','#7007 — '+plan_name,msg('audience')+':',
             h_all+' — ALL',h_all+' (1) — ALL','1. '+h_all+' (3) — ALL',
-            '1. 1. '+selected_users+' (3)','1. 1.   #2001 — Fixture | fixture | 2001','1. 1.   #2002 — Fixture | fixture | 2002','1. 1.   #300001 — '+missing,
+            '1. 1. '+selected_users+f' ({3+len(extra_ids)})','1. 1.   #2001 — Fixture | fixture | 2001','1. 1.   #2002 — Fixture | fixture | 2002','1. 1.   #300001 — '+missing,
+            *[f'1. 1.   #{i} — '+missing for i in extra_ids],
             '1. 2. '+msg('guide_wallet')+' '+msg('guide_at_least')+' 1000000',
             '1. 3. '+h_any+' (6) — ANY',
             '1. 3. 1. '+msg('guide_buy')+' '+msg('guide_at_least')+' 0 — '+all_history,
@@ -2308,6 +2310,13 @@ def main():
         sql(f'INSERT INTO bc_messages(broadcast_id,userid,message_id) VALUES ({legacy},9001,991)')
         excluded=(a,incomplete,discarded_stage,unicode_id)
         r=auto(callback='broadcastHistory_0',ad_full_route=True)
+        history=body(r)
+        assert history['is_rtl'] and history['skip_entity_detection']
+        record=next(i for i,b in enumerate(history['blocks']) if b['type']=='heading' and b['text']==f'#{legacy} — Legacy cancelled')
+        cells=history['blocks'][record+2]['cells']
+        facts={row[1]['text']:row[0]['text'] for row in cells[1:]}
+        assert facts[catalog_message('admin_rich.telegram_ack')]=='1' and facts[catalog_message('admin_rich.last_processed')]=='0',facts
+        assert '\n' in facts[catalog_message('admin_rich.date')],facts
         visible=buttons(r)
         assert all(f'broadcastOutcome_{ident}_0' not in visible for ident in excluded),r
         assert all(f'broadcastOutcome_{ident}_0' in visible for ident in (legacy,completed,occurrence,job)),r

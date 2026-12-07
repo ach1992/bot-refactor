@@ -110,7 +110,7 @@ return [
         'type' => 'نوع',
         'audience' => 'مخاطب',
         'sent' => 'ارسال‌شده',
-        'last_processed' => 'آخرین پردازش',
+        'last_processed' => 'نشانگر پردازش (شناسهٔ ردیف)',
         'amount' => 'مبلغ (تومان)',
         'operation' => 'نوع عملیات',
         'reference' => 'مرجع',

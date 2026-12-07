@@ -1011,6 +1011,7 @@ REQUIRED_SCENARIOS = {
         "receipt_and_user_history_count_legacy_current_success_decline_once",
         "customer_inventory_and_wallet_stats_exclude_staff_not_early_customer_ids",
         "purchase_quantities_and_renewal_audits_exclude_noncommercial_and_addon_rows",
+        "coherent_rankings_all_periods_and_lossless_native_agent_plan_boundaries",
         "actual_custom_date_sales_and_receipt_count_are_distinct",
         "actual_scheduled_sales_report_uses_same_completed_value",
         "actual_discount_buyer_inverse_matches_completed_history_and_no_ineligible_consumption",

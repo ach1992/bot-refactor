@@ -159,13 +159,22 @@ to literal paragraphs. Keep short prompts, tracked financial evidence and
 confirmation flows in their appropriate existing presentation.
 
 Policy previews distinguish first-admission constraints, alternative access
-paths and global requirements. Selected-customer summaries show the distinct
-count and up to the last ten numeric IDs in stored order, without names;
-this is a display-only summary, never a selection or access limit. Other
-audience approval previews and the full selection editor retain complete
-membership. Long reports repeat their headings and table headers at native
-transport boundaries without dropping rows or modifying stored values.
-Delivery acknowledgment, unknown outcomes and attribution remain distinct.
+paths and global requirements. Use full-width headings for path identity and
+status and separate paragraphs with stable coordinates for nested conditions;
+AND/OR, comparison units and the complete literal path name remain explicit.
+Selected-customer summaries show the distinct count and up to the last ten
+numeric IDs in stored order, one per line, without names; this is a
+display-only summary, never a selection or access limit. Other audience
+approval previews and the full selection editor retain complete membership.
+Ranking, plan, agent and payment lists are packed directly into native Rich
+tables, not pre-chunked at legacy text-message sizes. The shared presentation
+budget counts text (32,768 characters) and blocks (500, including table
+rows); long reports repeat headings and table headers, and long previews
+repeat section/item context, without dropping data. Meaningful interactive
+history pagination and existing controls remain intact. Date and time may
+occupy separate lines for RTL readability without changing their value or
+timezone. Delivery acknowledgment, processing cursor, unknown outcomes
+and attribution remain distinct.
 Storage estimates describe logical records or allocated space, not a
 guarantee of reclaimed disk capacity. No schema or configuration flag is
 required.

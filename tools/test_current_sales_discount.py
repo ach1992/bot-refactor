@@ -48,7 +48,7 @@ function bot($method,$args=[]) {
 function achbotNotifyAdmins(...$a){$GLOBALS['events'][]=$a;return true;}
 function setSettings(...$a){$GLOBALS['events'][]=$a;return true;}
 require_once $root.'/src/Finance/ReceiptHelpers.php';
-foreach (['fetchData','sendChunkedMessages','getBotReportKeys','calculateSalesBetweenDates','getPaymentSumInRange','getOrderCountInRange','getUserInfoKeys'] as $name)
+foreach (['fetchData','sendRankingReport','getBotReportKeys','calculateSalesBetweenDates','getPaymentSumInRange','getOrderCountInRange','getUserInfoKeys'] as $name)
     eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php',$name)));
 $x=json_decode($argv[4],true,512,JSON_THROW_ON_ERROR);
 if ($x['op']==='report') {
@@ -61,6 +61,9 @@ if ($x['op']==='report') {
     $r=json_decode(buildAdminKeyboardWithStats($connection,'approve','decline','fixture',$x['owner']),true,512,JSON_THROW_ON_ERROR);
 } elseif ($x['op']==='user_info') {
     $r=getUserInfoKeys($x['owner']);
+} elseif ($x['op']==='ranking_rows') {
+    sendRankingReport($x['rows'],'Fixture');
+    $r=$events;
 } elseif ($x['op']==='stats_menu') {
     $titles=['stats_users'=>achbotMessage('bot.bot.webhook_ingress_authenticated.text.d4b423ba4f'),
         'stats_orders'=>achbotMessage('labels.admin_subscription_stats'),
@@ -204,7 +207,7 @@ def main():
     with owned.owned_database(databases=(DB,)) as (w,e):
         def sql(q):return sql_command(w,e,"SET time_zone='+03:30'; "+q,DB).strip()
         driver=w/'sales-discount.php';write_extracted_driver(driver, DRIVER, ROOT, {
-            'config.php': ['fetchData','sendChunkedMessages','getBotReportKeys','calculateSalesBetweenDates',
+            'config.php': ['fetchData','sendRankingReport','getBotReportKeys','calculateSalesBetweenDates',
                            'getPaymentSumInRange','getOrderCountInRange','getUserInfoKeys'],
         })
         def command(spec):
@@ -622,6 +625,71 @@ def main():
         assert '9 اشتراک'==labels['تعداد خرید جدید سه ماه'],keys
         assert '2 اشتراک'==labels['تعداد تمدیدهای امروز'],keys
         cases.append('purchase_quantities_and_renewal_audits_exclude_noncommercial_and_addon_rows')
+
+        # Verify real report send counts, exact table order/values, and
+        # both native budget crossings on actual report routes.
+        def report_rows(menu, pages=None):
+            events=invoke('stats_menu',menu=menu)
+            if pages is not None: assert len(events)==pages,(menu,len(events))
+            rows=[]
+            for event in events:
+                doc=event[0]
+                assert doc['is_rtl'] and doc['skip_entity_detection'],menu
+                assert len(doc['blocks'])==2 and doc['blocks'][1]['type']=='table',menu
+                cells=doc['blocks'][1]['cells']
+                assert len(cells)+2<=500
+                assert sum(len(c['text']) for row in cells for c in row)+len(doc['blocks'][0]['text'])<=32768
+                for row in cells[1:]:
+                    assert all(c['valign']=='middle' for c in row)
+                    rows.append([c['text'] for c in row])
+            return rows
+        for n in (0,1,15,16,49,50):
+            for kind in ('wallet','total_orders','total_paid'):
+                rows=[{'userid':870000000+i,kind:i*1000} for i in range(1,n+1)]
+                events=invoke('ranking_rows',rows=rows)
+                assert len(events)==int(n>0),(n,kind,events)
+                if n:
+                    assert [[c['text'] for c in row] for row in events[0][0]['blocks'][1]['cells'][1:]]==[[f'{i*1000:,}',str(870000000+i)] for i in range(1,n+1)]
+        # More than 50 distinct customers with distinct high receipt and
+        # wallet amounts, all in every original time window.
+        count=510
+        stamp=int(time.time())-60
+        sql("INSERT INTO users(userid,name,username,refcode,wallet,date,is_agent,agent_date) VALUES "+
+            ",".join(f"({870000000+i},'Fixture','fixture','0',{10000000+i},'1700000000',1,{stamp})" for i in range(1,count+1)))
+        sql("INSERT INTO pays(hash_id,user_id,type,price,request_date,state,server_id,plan_id) VALUES "+
+            ",".join(f"('rich-rank-{i}',{870000000+i},'INCREASE_WALLET',{10000000+i},{stamp},'paid',0,0)" for i in range(1,61)))
+        for start in range(1,count+1,50):
+            sql("INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids) VALUES "+
+                ",".join(f"({10000+i},1,2,{literal('QA <plan> & '+str(i)+' '+('آ'*120))},2592000,2147483648,100,'',1,'fixture','[1]')" for i in range(start,min(start+50,count+1))))
+        sql("INSERT INTO orders_list(userid,token,transid,fileid,server_id,remark,uuid,expire_date,link,amount,status,date) VALUES "+
+            ",".join(f"({870000000+i},'','',{10000+i},2,'fixture-rich-{i}','',0,'[]',0,1,'{stamp}')" for i in range(1,count+1)))
+        for route,query in [
+            ('top_50_wallet',"SELECT wallet,userid FROM users WHERE isAdmin!=1 AND userid<>9001 ORDER BY wallet DESC LIMIT 50"),
+            ('top_50_orders',"SELECT COUNT(*),userid FROM orders_list GROUP BY userid ORDER BY COUNT(*) DESC"),
+            ('top_50_users_pays',"SELECT SUM(price),user_id FROM pays WHERE state IN ('paid','approved','auto_cart_approved') GROUP BY user_id ORDER BY SUM(price) DESC LIMIT 50")]:
+            got=report_rows(route,1)
+            expected=[[f'{int(v):,}',uid] for v,uid in (line.split('\t') for line in sql(query).splitlines())]
+            if route=='top_50_orders':
+                # The existing SQL does not specify an order between ties.
+                # Verify the selected counts, valid IDs and uniqueness without
+                # imposing a new business ordering or a query-plan dependency.
+                assert [r[0] for r in got]==[r[0] for r in expected[:50]],(route,got)
+                assert len({r[1] for r in got})==50 and all(r in expected for r in got),(route,got)
+            else:
+                assert got==expected,(route,got,expected)
+            assert len(got)==50
+        for route in ('top_50_pays','top_50_pays_month','top_50_pays_week','top_50_pays_24h'):
+            rows=report_rows(route,1)
+            assert len(rows)==50
+            assert [(row[1],row[2]) for row in rows]==[(str(870000000+i),f'{10000000+i:,}') for i in range(60,10,-1)],route
+            assert all('\n' in row[0] for row in rows)
+        agents=report_rows('agent_users_list',2)
+        expected_ids=set(sql("SELECT userid FROM users WHERE is_agent=1").splitlines())
+        assert len(agents)==len(expected_ids) and {r[-1] for r in agents}==expected_ids and all('\n' in r[0] for r in agents)
+        plans=report_rows('plan_sales',3)
+        assert len(plans)==int(sql("SELECT COUNT(DISTINCT fileid) FROM orders_list"))
+        assert all(any(r[1]=='QA <plan> & '+str(i)+' '+('آ'*120) for r in plans) for i in range(1,count+1))
+        cases.append('coherent_rankings_all_periods_and_lossless_native_agent_plan_boundaries')
 
     report={'status':'PASS','complete':True,'cases':len(cases),'scenarios':cases,
         'external_requests':0,'production_mutations':0}
