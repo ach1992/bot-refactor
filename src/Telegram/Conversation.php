@@ -154,12 +154,26 @@ function editorOpeningGeneration(array $cached): ?array {
             is_int($token['opened_at']??null) && $token['opened_at']>0)
             return ['update'=>$token['update'],'opened_at'=>$token['opened_at']];
     }
-    if (!referralSettingEditor($step) && !preg_match('/\AautoRenewThreshold_(?:hours|volume)\z/D',$step) && !preg_match('/\AstorageInput_[adsvib]_(?:-|[a-f0-9]{32})\z/D',$step) && !preg_match('/\A(?:broadcastCleanupDate_[12]|broadcastAutoInput_(?:date|period|grace|cooldown|track|attribute)_[1-9][0-9]*_[a-f0-9]{16}|broadcastCtaInput_[1-9][0-9]*_[a-f0-9]{16}_[0-9]+_(?:buy|subs|wallet|referral|url)|bc_edit_[1-9][0-9]*(?:_(?:buy|none))?|s2a_msg_[1-9][0-9]*(?:_[a-f0-9]{16})?|broadcastDraftTitle_[1-9][0-9]*_[a-f0-9]{16}|s2a_title_(?:all|has|none|agents|seg_[1-9][0-9]*))\z/D',$step)) return null;
+    if (isBroadcastNavigationStep($step)) {
+        $token=json_decode((string)($cached['temp']??''),true);
+        if (is_array($token) && is_array($token['broadcast_origin']??null) &&
+            is_int($token['update']??null) && $token['update']>0 &&
+            is_int($token['opened_at']??null) && $token['opened_at']>0 &&
+            (!isset($token['prompt']) || (is_int($token['prompt']) && $token['prompt']>0))) {
+            $generation=['update'=>$token['update'],'opened_at'=>$token['opened_at']];
+            if (isset($token['prompt'])) $generation['prompt']=$token['prompt'];
+            return $generation;
+        }
+    }
+    if (!referralSettingEditor($step) && !preg_match('/\AautoRenewThreshold_(?:hours|volume)\z/D',$step) && !preg_match('/\AstorageInput_[adsvib]_(?:-|[a-f0-9]{32})\z/D',$step) && !preg_match('/\A(?:broadcastCleanupDate_[12]|broadcastAutoInput_(?:date|period|grace|cooldown|track|attribute)_[1-9][0-9]*_[a-f0-9]{16}|broadcastCtaInput_[1-9][0-9]*_[a-f0-9]{16}_[0-9]+_(?:buy|subs|wallet|referral|url|label|link)|bc_edit_[1-9][0-9]*(?:_(?:buy|none))?|s2a_msg_[1-9][0-9]*(?:_[a-f0-9]{16})?|broadcastDraftTitle_[1-9][0-9]*_[a-f0-9]{16}|s2a_title_(?:all|has|none|agents|seg_[1-9][0-9]*))\z/D',$step)) return null;
     $pattern=isBroadcastInlineEditor($step)?'/^([1-9][0-9]*):([1-9][0-9]*)(?::([1-9][0-9]*))?$/D':'/^([1-9][0-9]*):([1-9][0-9]*)$/D';
     if (preg_match($pattern,(string)($cached['temp']??''),$m)!==1) return null;
     $generation=['update'=>(int)$m[1],'opened_at'=>(int)$m[2]];
     if (isset($m[3])) $generation['prompt']=(int)$m[3];
     return $generation;
+}
+function isBroadcastNavigationStep(string $step): bool {
+    return preg_match('/\A(?:broadcastBrowse\z|broadcastAutoInput_|broadcastCtaInput_|broadcastDraftTitle_|s2a_title_|s2a_msg_|bc_edit_)/D',$step)===1;
 }
 function isBroadcastInlineEditor(string $step): bool {
     return preg_match('/\A(?:storageInput_|broadcastCleanupDate_[12]|broadcastAutoInput_|broadcastCtaInput_|broadcastDraftTitle_|s2a_title_|s2a_msg_)/D',$step)===1;
@@ -171,14 +185,14 @@ function isBroadcastInlineEditor(string $step): bool {
  */
 function broadcastProjectionEntry(string $action): bool {
     return str_starts_with($action,'gr|p') || str_starts_with($action,'pv_') || $action==='phone_profile' || isBroadcastInlineEditor($action) || str_starts_with($action,'st|e|') ||
-        preg_match('/\A(?:chooseSendGroup_|broadcastDraftContent_)/D',$action)===1;
+        preg_match('/\A(?:chooseSendGroup_|broadcastDraftContent_|broadcastCtaOpen_|broadcastRootMarketing\z|promoDO_|promoDepReturn_)/D',$action)===1;
 }
 
 function broadcastProjectionApplies(array $row,int $actor,$update): bool {
     $cb=isset($update->callback_query);
     $frame=source($update,$actor,$cb);
     if (!$frame) return false;
-    if (in_array($row['step']??null,['phoneCheckout','phoneProfile','phoneRuleEdit','paymentPolicyEdit'],true) || isBroadcastInlineEditor((string)($row['step']??''))) return true;
+    if (in_array($row['step']??null,['phoneCheckout','phoneProfile','phoneRuleEdit','paymentPolicyEdit','broadcastBrowse'],true) || isBroadcastInlineEditor((string)($row['step']??''))) return true;
     if (!$cb) return false;
     if (broadcastProjectionEntry($update->callback_query->data)) return true;
     if (!verifiedCallback($update,$actor,$frame->message_id)) return false;
@@ -327,7 +341,7 @@ function writeEditorLocked(\mysqli $db,array $row,string $step,?string $temp,$up
 }
 /** No Telegram request within this transaction. No old-message probe, no
  * durable journal for disposable UI. Return the consumed row on success. */
-function transitionEditor(\mysqli $db,int $actor,array $cached,string $next='none',?string $temp=null,?callable $mutate=null,$update=null): ?array {
+function transitionEditor(\mysqli $db,int $actor,array $cached,string $next='none',string|\Closure|null $temp=null,?callable $mutate=null,$update=null): ?array {
     $started=false;
     try {
         $status=$db->query('SELECT @@in_transaction AS active');
@@ -337,7 +351,9 @@ function transitionEditor(\mysqli $db,int $actor,array $cached,string $next='non
         $row=lockEditor($db,$actor,$cached);
         if (!editorAcceptsUpdate($row,$actor,$update)) throw new \DomainException('conversation_editor_update_stale');
         if ($mutate!==null) $mutate($db,$row);
-        writeEditorLocked($db,$row,$next,$temp,$update);
+        // A local mutation can determine the next subject (e.g. a new rule ID).
+        // Resolve that state under the same actor transaction, not a second update.
+        writeEditorLocked($db,$row,$next,$temp instanceof \Closure?$temp():$temp,$update);
         if (!$db->commit()) throw new \RuntimeException('conversation_commit');
         $started=false;
         return $row;
@@ -372,7 +388,7 @@ function phoneAdminOwnsIdKeyboard(array $row): bool {
  * a shared menu entry or the customer's authored input. */
 function abandonedEditorPresentation(array $row,int $actor): string {
     $step=(string)($row['step']??'');
-    if (in_array($step,['','none'],true) || str_starts_with($step,'achbotWalletTopup:committed:')) return 'idle';
+    if (in_array($step,['','none','broadcastBrowse'],true) || str_starts_with($step,'achbotWalletTopup:committed:')) return 'idle';
     if ($step==='phoneRuleEdit' || $step==='paymentPolicyEdit') {
         $prompt=phoneAdminPrompt($row);
         if ($prompt!==null) retireTransientControls($actor,$prompt);

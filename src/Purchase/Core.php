@@ -466,7 +466,7 @@ function achbotCataloguePlanPresentation(array $plan,int $price,?array $offer,?a
     $conditional=$offer!==null && ($offer['conditional']??true);
     $fact=$offer!==null && !$conditional?$offer['fact']:null;
     $hasDetails=$description!=='' || $offer!==null;
-    $marker=$fact!==null?'🎁 ':($hasDetails?'⭐ ':'');
+    $marker=$fact!==null?'🎁 ':($hasDetails?'📃 ':'');
     $final=$fact!==null?$fact['base']-$fact['saving']:$price;
     $label=$marker.$name.($rates===null?' - '.achbotPurchaseCardMoney($final):'');
     if (!$hasDetails) return ['label'=>$label,'pages'=>[]];

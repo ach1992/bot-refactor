@@ -943,13 +943,13 @@ def main():
             active=callbacks(run('discount_admin',actor=9001,callback='discount_codes'))
             assert active.count('promoHome')==1 and active.count('discount_codes_archived')==1,active
             return c
-        assert any(c.startswith('editDiscount') for c in archive_navigation())
+        assert any(c.startswith('promoO_coupon_') for c in archive_navigation())
         # Temporarily restore the fixture's archived rows in the transaction
         # state only; preserve original fixture history for later cases.
         archived=sql("SELECT id FROM discounts WHERE archived_at IS NOT NULL ORDER BY id").splitlines()
         assert archived
         sql("UPDATE discounts SET archived_at=NULL WHERE archived_at IS NOT NULL")
-        assert not any(c.startswith('editDiscount') for c in archive_navigation())
+        assert not any(c.startswith('promoO_coupon_') for c in archive_navigation())
         sql("UPDATE discounts SET archived_at=NOW() WHERE id IN ("+','.join(archived)+")")
         for i in range(21):
             sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use,archived_at) VALUES ('navfixture{i}','percent',20,0,1,1,NOW())")

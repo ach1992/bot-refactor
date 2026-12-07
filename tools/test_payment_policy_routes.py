@@ -149,10 +149,10 @@ def check_routes(w, env, db=DB):
     r=action(r,'choice_at_most')
     r=admin(text='100')
     r=action(r,'any')
-    r=action(r,'subgroup')
+    r=action(r,'subgroup');r=action(r,'newgroup_all')
     r=action(r,'add_leaf')
     r=action(r,'type_customer')
-    r=action(r,'aud_metric_add')
+    r=action(r,'aud_metric_add');r=action(r,'aud_metric_category_identity')
     r=action(r,'aud_pick_agents')
     r=action(r,'aud_return')
     r=action(r,'add_leaf')
@@ -350,7 +350,7 @@ def check_routes(w, env, db=DB):
     old=document()
     r=admin(callback='gr|p|open_gift_card')
     r=action(r,'section_access');r=action(r,'entry_0');r=action(r,'replace_leaf')
-    r=action(r,'type_customer');r=action(r,'aud_metric_add');r=action(r,'aud_pick_users')
+    r=action(r,'type_customer');r=action(r,'aud_metric_add');r=action(r,'aud_metric_category_identity');r=action(r,'aud_pick_users');r=action(r,'aud_browse_users')
     r=action(r,'aud_numeric_ids')
     ids=[2001]+list(range(870000001,870000121))
     r=admin(text=' '.join(map(str,ids)))
@@ -375,16 +375,19 @@ def check_routes(w, env, db=DB):
     rendered='\n'.join(pages)
     assert catalog_message('admin_rich.selected_count')+': '+str(len(ids)) in rendered,rendered
     assert catalog_message('admin_rich.last_ids')+':\n'+'\n'.join(map(str,ids[-10:])) in rendered,rendered
-    assert all(str(i) not in rendered for i in ids[:-10]),rendered
+    assert catalog_message('payment.promotions.full_user_ids') in rendered
+    assert all(str(i) in rendered for i in ids),rendered
+    assert all(str(i) not in pages[0] for i in ids[:-10]),pages[0]
+    assert 'Fixture | fixture' not in rendered
     assert document()==old
     r=action(r,'save')
     assert r['user']['step']=='none' and document()['gatewayPaymentPolicies']['methods']['gift_card']['access'][0]['expression']==expr
     # Editing an existing ID leaf must not discard its earlier IDs.
     r=admin(callback='gr|p|open_gift_card')
     r=action(r,'section_access');r=action(r,'entry_0');r=action(r,'replace_leaf')
-    r=action(r,'type_customer');r=action(r,'aud_metric_replace');r=action(r,'aud_pick_users')
+    r=action(r,'type_customer');r=action(r,'aud_metric_replace');r=action(r,'aud_metric_category_identity');r=action(r,'aud_pick_users')
     assert editor()['audience']['guide']['leaf_ids']==ids
-    r=action(r,'aud_numeric_ids');r=admin(text='-870000002')
+    r=action(r,'aud_numeric_remove');r=admin(text='870000002')
     r=action(r,'aud_leafdone');r=action(r,'aud_return')
     r=action(r,'back');r=action(r,'back');r=action(r,'preview')
     r=action(r,'save')
@@ -402,10 +405,41 @@ def check_routes(w, env, db=DB):
     r=action(r,'toggle');r=action(r,'back');r=action(r,'back');r=action(r,'test')
     r=admin(text='2001 750000');r=action(r,'route_buy')
     assert editor()['screen']=='test_result' and document()==old and effects()==admitted
+    result=next(e[1] for e in reversed(r['events']) if e[0] in ('send','edit'))
+    assert isinstance(result,dict),r
+    shown=visible_body(result)
+    assert all(catalog_message('method_policy.'+key) in shown for key in ('test_current','test_draft','test_individual','history_count','test_deny')),r
     r=action(r,'back');r=action(r,'discard')
     assert document()==old and r['user']['step']=='none'
     cases.append('canonical_admin_history_and_read_only_test')
     assert effects()==admitted
+
+    # The read-only test must cover the actual nonnegative evaluator domain,
+    # including a zero cap, without admitting any real payment or changing
+    # the active policy. Use an otherwise allowed method to isolate the cap.
+    original=document()
+    fixture=document()
+    fixture['giftCardState']='on'
+    fixture['gatewayPaymentPolicies']['methods']['gift_card']=policy(path('ordinary_access',leaf('everyone')))
+    store(fixture);old=document()
+    r=admin(callback='gr|p|open_gift_card')
+    r=action(r,'cap');r=admin(text='۰')
+    assert editor()['draft']['first_admission_constraints']==[leaf('amount',operator='at_most',amount=0)]
+    r=action(r,'back');r=action(r,'back');r=action(r,'test')
+    draft=editor()['draft']
+    r=admin(text='2001 -1')
+    assert editor()['screen']=='test_input' and editor()['draft']==draft and document()==old and effects()==admitted
+    r=admin(text='2001 ۰');assert editor()['screen']=='test_route' and editor()['test']['amount']==0
+    r=action(r,'route_buy')
+    result=visible_body(next(e[1] for e in reversed(r['events']) if e[0] in ('send','edit')))
+    assert editor()['screen']=='test_result' and catalog_message('method_policy.test_allow') in result and catalog_message('method_policy.test_deny') not in result,result
+    r=action(r,'back');r=action(r,'test');r=admin(text='2001 1');r=action(r,'route_buy')
+    result=visible_body(next(e[1] for e in reversed(r['events']) if e[0] in ('send','edit')))
+    assert editor()['test']['amount']==1 and catalog_message('method_policy.test_allow') in result and catalog_message('method_policy.test_deny') in result,result
+    r=action(r,'back');r=action(r,'discard')
+    assert document()==old and effects()==admitted and r['user']['step']=='none'
+    store(original)
+    cases.append('canonical_read_only_zero_amount_cap_boundary')
 
     # Raw settings are real stored bytes in the isolated DB. Distinguish
     # invalid policy from unrelated duplicate-bearing historical fields.

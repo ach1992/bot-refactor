@@ -230,6 +230,14 @@ function achbotAudienceCategory(string $mode,bool $locallyValid=false): array {
         default=>throw new InvalidArgumentException('audience_category')
     };
 }
+function achbotAudienceMatchFact(mysqli $db,int $userRowId,array $definition,int $now,bool $final=false): ?bool {
+    [$sql,$params]=achbotAudienceCompile($definition,$now,$final);
+    $fact=achbotProviderRow($db,'SELECT ('.$sql.') AS matched FROM users u WHERE u.id=?'.
+        ($final?' FOR UPDATE':''),str_repeat('i',count($params)+1),array_merge($params,[$userRowId]));
+    if ($fact===null || !array_key_exists('matched',$fact) || !in_array($fact['matched'],[null,0,1,'0','1'],true))
+        throw new RuntimeException('payment_policy_customer_fact');
+    return $fact['matched']===null?null:(bool)$fact['matched'];
+}
 function achbotAudienceMatches(mysqli $db,int $userid,array $definition,int $now,bool $final=false): bool {
     if ($userid<=0) return false;
     [$sql,$params]=achbotAudienceCompile($definition,$now,$final);

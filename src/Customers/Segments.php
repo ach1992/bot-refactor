@@ -24,7 +24,24 @@ function achbotSegmentRead(mysqli $db,int $id,int $now,bool $locked=false): ?arr
     return $row===null?null:achbotSegmentSnapshot($row,$now);
 }
 
-/** Storage owner for future Telegram editor and direct reuse in commerce.
+/** Administrative inspection can read an archived definition, but ordinary
+ * consumers always use achbotSegmentRead and never implicitly restore it. */
+function achbotSegmentAdminRecord(mysqli $db,int $id,int $now,bool $locked=false): ?array {
+    $row=achbotProviderRow($db,'SELECT * FROM customer_segments WHERE id=?'.($locked?' FOR UPDATE':''),'i',[$id]);
+    return $row===null?null:achbotSegmentSnapshot($row,$now)+['archived'=>$row['archived_at']!==null];
+}
+function achbotSegmentRestoreLocked(mysqli $db,int $actor,int $primary,int $id,string $expected,int $now): void {
+    if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==1 ||
+        !achbotAdminCanLocked($db,$actor,$primary,'operations')) throw new DomainException('segment_editor_unauthorized');
+    $s=achbotSegmentAdminRecord($db,$id,$now,true);
+    if (!$s || !$s['archived'] || !hash_equals($s['revision'],$expected)) throw new DomainException('segment_editor_stale');
+    $q=achbotProviderStatement($db,'UPDATE customer_segments SET archived_at=NULL,revision=? WHERE id=? AND archived_at IS NOT NULL',
+        'si',[bin2hex(random_bytes(16)),$id]);
+    $n=$q->affected_rows;$q->close();
+    if ($n!==1 || $db->warning_count!==0) throw new RuntimeException('segment_write_unconfirmed');
+}
+
+/** Storage owner for Telegram editor and direct reuse in commerce.
  * Call inside the existing actor/editor transaction. CAS is mandatory for
  * edits; an archive is an explicit revision, not a delete of evidence. */
 function achbotSegmentWriteLocked(mysqli $db,int $actor,int $primary,?int $id,?string $expected,

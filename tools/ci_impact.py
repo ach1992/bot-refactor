@@ -374,7 +374,7 @@ HISTORY_SUITES = {"wallet_first_fresh_schema"}
 OPTIONAL_TOOLS = {
     "tools/benchmark_broadcast_storage.py", "tools/benchmark_draft_retention.py",
     "tools/benchmark_followup_retention.py", "tools/benchmark_mixed_retention.py",
-    "tools/probe_pasarguard_native.php", "tools/test_telegram_simulator_e2e.py",
+    "tools/probe_pasarguard_native.php",
     "tools/storage_reclaim_inventory.sql",
 }
 TELEGRAM_SCENARIOS = "tools/fixtures/telegram_e2e_*.json"

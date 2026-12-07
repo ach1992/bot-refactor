@@ -17,7 +17,7 @@ function achbotBroadcastPreferenceHandle(mysqli $db,int $actor,int $primary,$upd
             achbotBroadcastCleanupButton(achbotMessage('broadcast.preference.all'),'broadcastMarketingPreview_0'),
             achbotBroadcastCleanupButton(achbotMessage('broadcast.preference.groups'),'broadcastMarketingGroups_0'),
             achbotBroadcastCleanupButton(achbotMessage('broadcast.preference.stats'),'broadcastMarketingStats'),
-            achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),'message2All')];
+            achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),achbotBroadcastRootAction($db,$actor))];
     } elseif (preg_match('/^broadcastMarketingGroups_([0-9]+)$/D',$action,$m)) {
         $after=filter_var($m[1],FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>2147483647]]);
         if ($after===false) return true;
@@ -25,7 +25,7 @@ function achbotBroadcastPreferenceHandle(mysqli $db,int $actor,int $primary,$upd
         $last=0;$more=false;
         foreach ($r as $row) {
             if (count($rows)===20) {$more=true;break;}
-            $last=(int)$row['id'];$rows[]=achbotBroadcastCleanupButton($row['title'],'broadcastMarketingPreview_'.$last);
+            $last=(int)$row['id'];$rows[]=achbotBroadcastCleanupButton(\AchBot\Presentation\Text\namedReference($last,$row['title'],64),'broadcastMarketingPreview_'.$last);
         }
         $r->free();
         if ($more) $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.routes.next_segments'),'broadcastMarketingGroups_'.$last);
@@ -38,7 +38,7 @@ function achbotBroadcastPreferenceHandle(mysqli $db,int $actor,int $primary,$upd
         $p=achbotMarketingGroupPreview($db,$actor,$primary,$scope);
         if ($p!==null) {
             $body=achbotMessageHtml('broadcast.preference.summary',[
-                'group'=>$p['title']??achbotMessage('labels.all_users_button'),
+                'group'=>$scope===0?achbotMessage('labels.all_users_button'):\AchBot\Presentation\Text\namedReference($scope,$p['title']??''),
                 'enabled'=>number_format($p['enabled']),'disabled'=>number_format($p['disabled']),
                 'excluded'=>number_format($p['excluded'])]);
             if (!$stats) {

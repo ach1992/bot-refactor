@@ -543,8 +543,7 @@ conversion. Do not change the session timezone globally or reinterpret
 other domains' source-owned clocks.
 The discarded-broadcast-draft-v1 source covers explicitly discarded,
 never-admitted original drafts and discarded automation edit stages.
-The original discard transaction records discarded_not_after in UTC,
-equal to its actual closure time. The additive migration observes the
+The current discard transaction immediately removes draft content and retains only its replay-prevention marker, recording discarded_not_after in UTC. This retention source handles historical markers that still contain obsolete payload. The additive migration observes the
 existing revision-bearing non-admitted discard markers and records the
 current UTC observation as a conservative upper bound, never a fabricated
 old exact closure timestamp. Creation age alone and cancelled state alone

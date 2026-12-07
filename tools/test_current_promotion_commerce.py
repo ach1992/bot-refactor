@@ -523,7 +523,7 @@ def main():
         assert run('promotion_domain')['events']==[['typed_domain',True]]
         cases.append('typed_promotion_commands_actor_instance_revision_replay_and_role')
         home=admin(callback='promoHome')
-        assert set(buttons(home))=={'discount_codes','promoList_campaign_0','promoList_gift_0','promoList_topup_0','promoList_segment_0','promoList_report_0','promoDrafts_0','managePanel','message2All'},home
+        assert set(buttons(home))=={'discount_codes','promoList_campaign_0','promoList_gift_0','promoList_topup_0','promoList_segment_0','promoList_report_0','promoDrafts_0','managePanel','broadcastRootMarketing'},home
         assert not any(b.startswith('promoE_') for b in buttons(admin(actor=2003,callback='promoEdit_campaign_0')))
         # A valid maximum-length public value must remain editable; only its
         # display excerpt is shortened. Search keeps the original predicate.
@@ -593,7 +593,7 @@ def main():
         assert stored()['config']['public_description']=='توضیحات اصلاح‌شده'
         r=guide_home(r);r=admin(callback=next_button(r,'discard'))
         r=admin(callback=next(b for b in buttons(r) if b.startswith('promoD_')))
-        assert sql(f"SELECT state FROM promotion_admin_drafts WHERE draft_key='{key}'")=='discarded'
+        assert sql(f"SELECT COUNT(*) FROM promotion_admin_drafts WHERE draft_key='{key}'")=='0'
         r=admin(callback='promoSearch_campaign')
         r=admin(text=long)
         assert len(visible(r))==4096 and visible(r).endswith('…') and '&lt;ویژه&gt;' in body(r),r
@@ -604,7 +604,7 @@ def main():
         r=field(r,'title','Target customers')
         r=field(r,'definition','ANY\nusers 2001,2002\nwallet >= 2000000\nEND')
         r=admin(callback=next_button(r,'preview'))
-        assert 'مطابق شروط در این لحظه: 2' in preview_text(r),r
+        assert 'مطابق شرایط در حال حاضر: 2' in preview_text(r),r
         r=save(r)
         sid=int(sql("SELECT id FROM customer_segments WHERE title='Target customers'"))
         assert sid>0 and r['user']['step']=='none',r
@@ -627,13 +627,15 @@ def main():
             assert approval in buttons(r)
             pages.append(preview_text(r))
         joined=''.join(pages)
-        assert len(pages)>1 and all('#'+str(i)+' ' in joined for i in ids),joined
+        assert len(pages)>1 and all(re.search(r'(?<!\d)'+str(i)+r'(?!\d)',joined) for i in ids),joined
+        assert all(str(i) not in pages[0] for i in ids[:-10]),pages[0]
+        assert 'Fixture | fixture' not in joined and catalog_message('payment.promotions.full_user_ids') in joined,joined
         count=int(initial_nav.split('_')[3])
-        assert f'مطابق شروط در این لحظه: {count:,}' in joined,joined
-        # A selected name changing must not silently replace the old page.
+        assert f'مطابق شرایط در حال حاضر: {count:,}' in joined,joined
+        # Names no longer form part of the numerical membership projection.
         sql("UPDATE users SET name='Changed fixture label' WHERE userid=2001")
-        stale=admin(callback=initial_nav)
-        assert not any(b.startswith('promoA_') for b in buttons(stale)),stale
+        unchanged=admin(callback=initial_nav)
+        assert approval in buttons(unchanged) and preview_text(unchanged)==pages[1],unchanged
         sql("UPDATE users SET name='Fixture' WHERE userid=2001")
         sql("DELETE FROM users WHERE userid=309999")
         back=next(b for b in buttons(first) if b.startswith('promoResume_'))
@@ -641,9 +643,18 @@ def main():
         r=admin(callback=next_button(r,'preview'))
         r=save(r)
         sid2=int(sql("SELECT id FROM customer_segments WHERE title='Rich paging fixture'"))
-        detail=admin(callback=f'promoView_segment_{sid2}')
+        listing=admin(callback='promoList_segment_0')
+        detail=admin(callback=next(b for b in buttons(listing) if b.startswith(f'promoO_segment_{sid2}_')))
         detail_nav=next(b for b in buttons(detail) if b.startswith('promoV_'))
-        assert isinstance(body(admin(callback=detail_nav)),dict)
+        return_list=next(b for b in buttons(detail) if b.startswith('promoBack_'))
+        page=admin(callback=detail_nav)
+        assert isinstance(body(page),dict) and return_list in buttons(page)
+        sql("UPDATE users SET name='Changed fixture label' WHERE userid=2001")
+        unchanged=admin(callback=detail_nav)
+        assert return_list in buttons(unchanged) and preview_text(unchanged)==preview_text(page)
+        sql("UPDATE users SET name='Fixture' WHERE userid=2001")
+        r=admin(callback=return_list)
+        assert any(b.startswith(f'promoO_segment_{sid2}_') for b in buttons(r)),r
         cases.append('rich_full_audience_paging_captured_count_stale_label_and_saved_detail')
 
         r=open_edit('campaign')
@@ -652,9 +663,38 @@ def main():
             return next(b['text'] for e in r['events'] if e[0] in ('send','edit') and e[2]
                 for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row
                 if b.get('callback_data','').endswith(suffix))
+        # Named reference choices must have stable numeric identities in
+        # both list modes, even for two active plans sharing the same name.
+        sql("INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids) VALUES (7006,1,2,'Plan',2592000,2147483648,200,'duplicate-name fixture',1,'fixture','[1]')")
+        r=guide_home(guide(r,'return'))
+        r,target=guide_open(r,'plans');r=admin(callback=target)
+        assert label(r,'_toggle_7')=='⬜ #7 — Plan' and label(r,'_toggle_7006')=='⬜ #7006 — Plan',r
+        r=guide(r,'none');r=guide(r,'toggle_7006');r=guide(r,'selected')
+        assert label(r,'_toggle_7006')=='✅ #7006 — Plan' and not any(b.endswith('_toggle_7') for b in buttons(r)),r
+        r=guide_home(guide(r,'return'))
+        r,target=guide_open(r,'end');r=admin(callback=target);r=guide(r,'choose_days')
+        assert all(catalog_message('payment.promotions.'+key) in visible(r) for key in ('end','guide_duration_days','guide_relative_duration_help','guide_numeric_input')),r
+        r=admin(text='۷')
+        assert catalog_message('payment.promotions.duration_from_start_days',duration='7') in visible(r) or catalog_message('payment.promotions.duration_from_start_days',duration='7') in label(r,'_field_end'),r
+        r=guide_home(r)
+        r,target=guide_open(r,'end');r=admin(callback=target);r=guide(r,'choose_hours')
+        assert catalog_message('payment.promotions.guide_hours') in visible(r),r
+        r=admin(text='12');r=guide_home(r)
+        r,target=guide_open(r,'money');r=admin(callback=target);r=guide(r,'choose_fixed')
+        assert catalog_message('payment.promotions.money') in visible(r) and catalog_message('payment.promotions.wallet_fixed') in visible(r),r
+        r=admin(text='50000');r=guide_home(r)
+        r,target=guide_open(r,'volume');r=admin(callback=target);r=guide(r,'choose_multiplier')
+        assert catalog_message('payment.promotions.volume') in visible(r) and catalog_message('payment.promotions.guide_multiplier') in visible(r),r
+        r=admin(text='2');r=guide_home(r)
+        key=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['draft_key']
+        payload=json.loads(sql(f"SELECT payload FROM promotion_admin_drafts WHERE draft_key='{key}'"))
+        assert payload['config']['scope']['plans']==[7006] and payload['relative_duration']==43200 and payload['amount']==50000 and payload['config']['volume']=={'kind':'ratio','numerator':1,'denominator':1},payload
+        r,target=guide_open(r,'routes');r=admin(callback=target)
         assert catalog_message('payment.promotions.guide_renew') in label(r,'_toggle_renew'),r
         r=guide_home(guide(r,'return'));r=admin(callback=next_button(r,'discard'))
         admin(callback=next(b for b in buttons(r) if b.startswith('promoD_')))
+        sql("DELETE FROM server_plans WHERE id=7006")
+        cases.append('shared_reference_identity_and_contextual_numeric_prompts')
         r=open_edit('segment');r=field(r,'title','Guided nested group')
         r,target=guide_open(r,'definition');r=admin(callback=target)
         before=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))
@@ -664,23 +704,160 @@ def main():
         after=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))
         assert after['draft_key']==key and sql(f"SELECT payload FROM promotion_admin_drafts WHERE draft_key='{key}'")==payload
         assert any(b.endswith('_advanced_definition') for b in buttons(r)),r
-        r=guide(r,'metric_replace')
+        r=guide(r,'metric_replace');r=guide(r,'metric_category_activity')
         assert label(r,'_pick_renew')==catalog_message('payment.promotions.guide_history_renew'),r
         assert label(r,'_pick_renew')!=catalog_message('payment.promotions.guide_renew'),r
-        r=guide(r,'tree')
+        r=guide(r,'metric_categories');r=guide(r,'tree')
         cases.append('advanced_guide_back_preserves_draft_and_distinct_renew_labels')
         r=guide(r,'group_all')
-        r=guide(r,'metric_add');r=guide(r,'pick_agents')
-        r=guide(r,'subgroup');r=guide(r,'group_any')
-        r=guide(r,'metric_add');r=guide(r,'pick_wallet');r=guide(r,'pick_at_least')
+        r=guide(r,'metric_add');r=guide(r,'metric_category_identity');r=guide(r,'pick_agents')
+        r=guide(r,'subgroup');r=guide(r,'newgroup_any')
+        r=guide(r,'metric_add');r=guide(r,'metric_category_finance');r=guide(r,'pick_wallet');r=guide(r,'pick_at_least')
         r=admin(text='۵۰۰۰۰')
-        r=guide(r,'metric_add');r=guide(r,'pick_users');r=guide(r,'search')
+        r=guide(r,'metric_add');r=guide(r,'metric_category_identity');r=guide(r,'pick_users');r=guide(r,'search')
         r=admin(text='2002');r=guide(r,'toggle_2002');r=guide(r,'leafdone')
         r=guide(r,'parent');r=guide(r,'return');r=guide_home(r)
         r=save(r)
         guided=json.loads(sql("SELECT definition FROM customer_segments WHERE title='Guided nested group'"))
         assert guided=={'kind':'all','conditions':[{'kind':'agent','value':True},{'kind':'any','conditions':[{'kind':'wallet','operator':'at_least','amount':50000},{'kind':'users','ids':[2002]}]}]},guided
         cases.append('actual_guided_nested_group_named_customer_and_persian_numeric')
+        # Edit an existing leaf without replacing its sibling or enclosing
+        # condition. Retain unavailable selected IDs until deliberately removed.
+        guided_id=int(sql("SELECT id FROM customer_segments WHERE title='Guided nested group'"))
+        r=open_edit('segment',guided_id)
+        r,target=guide_open(r,'definition');r=admin(callback=target)
+        r=guide(r,'child_1');r=guide(r,'child_1');r=guide(r,'edit_selection')
+        r=guide(r,'numeric_add');r=admin(text='\u2066۸۷۰۰۰۰۰۰۱، ۲۰۰۱\u2069')
+        r=guide(r,'selected')
+        assert any(b.endswith('_toggle_870000001') for b in buttons(r)),r
+        r=guide(r,'search');r=admin(text='\u2066870000001\u2069')
+        assert [b.rsplit('_',1)[-1] for b in buttons(r) if '_toggle_' in b]==['870000001'],r
+        assert json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['guide']['selected'] is True
+        r=guide(r,'clear_search')
+        r=guide(r,'numeric_remove');r=admin(text='2002')
+        r=guide(r,'leafdone');r=guide(r,'parent');r=guide(r,'child_0')
+        r=guide(r,'edit_value');r=admin(text='2000000')
+        r=guide(r,'parent');r=guide(r,'parent')
+        key=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['draft_key']
+        payload=sql(f"SELECT payload FROM promotion_admin_drafts WHERE draft_key='{key}'")
+        modified=json.loads(payload)['definition']
+        assert modified=={'kind':'all','conditions':[{'kind':'agent','value':True},{'kind':'any','conditions':[{'kind':'wallet','operator':'at_least','amount':2000000},{'kind':'users','ids':[870000001,2001]}]}]},modified
+        before=sql("CHECKSUM TABLE discounts,promotion_admin_drafts,customer_segments,discount_redemptions,wallet_entries,pays,send_list")
+        r=guide(r,'check_user');r=admin(text='۲۰۰۲')
+        assert all(catalog_message('payment.promotions.'+k) in visible(r) for k in ['check_current','check_proposed','check_matches','check_not_matches']),r
+        assert sql("CHECKSUM TABLE discounts,promotion_admin_drafts,customer_segments,discount_redemptions,wallet_entries,pays,send_list")==before
+        r=guide(r,'check_user');r=admin(text='870000001')
+        assert catalog_message('payment.promotions.check_identity_unknown') in visible(r),r
+        r=guide(r,'tree');r=guide(r,'subgroup');r=guide(r,'newgroup_all')
+        r=guide(r,'parent')
+        before=sql("CHECKSUM TABLE discounts,promotion_admin_drafts,customer_segments,discount_redemptions,wallet_entries,pays,send_list")
+        r=guide(r,'check_user');r=admin(text='2002')
+        result=visible(r)
+        current=catalog_message('payment.promotions.check_current')
+        proposed=catalog_message('payment.promotions.check_proposed')
+        assert current+' — '+catalog_message('payment.promotions.check_overall',result=catalog_message('payment.promotions.check_matches')) in result,result
+        assert proposed+' — '+catalog_message('payment.promotions.check_overall',result=catalog_message('payment.promotions.check_unknown')) in result,result
+        assert catalog_message('payment.promotions.empty_group_error') in result,result
+        assert sql("CHECKSUM TABLE discounts,promotion_admin_drafts,customer_segments,discount_redemptions,wallet_entries,pays,send_list")==before
+        cases.append('read_only_incomplete_proposal_keeps_saved_result')
+        r=guide(r,'tree');r=guide(r,'return');r=guide_home(r)
+        r=field(r,'definition','age >= 30')
+        r,target=guide_open(r,'definition');r=admin(callback=target)
+        original_date=sql("SELECT date FROM users WHERE userid=2002")
+        sql("UPDATE users SET date='0' WHERE userid=2002")
+        r=guide(r,'check_user');r=admin(text='2002')
+        assert catalog_message('payment.promotions.check_unknown') in visible(r),r
+        sql(f"UPDATE users SET date='{original_date}' WHERE userid=2002")
+        r=guide(r,'tree');r=guide(r,'return');r=guide_home(r)
+        r=admin(callback=next_button(r,'discard'));r=admin(callback=next(b for b in buttons(r) if b.startswith('promoD_')))
+        assert sql(f"SELECT COUNT(*) FROM promotion_admin_drafts WHERE draft_key='{key}'")=='0'
+        assert json.loads(sql(f"SELECT definition FROM customer_segments WHERE id={guided_id}"))==guided
+        cases.append('direct_leaf_edits_unavailable_selection_readonly_customer_check_discard')
+        # Replace entire nodes through the shared guided UI, without
+        # publishing or rewriting the saved group until explicit Apply.
+        r=open_edit('segment',guided_id)
+        r,target=guide_open(r,'definition');r=admin(callback=target)
+        key=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['draft_key']
+        def tree_definition():
+            return json.loads(sql(f"SELECT payload FROM promotion_admin_drafts WHERE draft_key='{key}'"))['definition']
+        assert tree_definition()==guided
+        r=guide(r,'child_1')
+        assert label(r,'_metric_replace')==catalog_message('payment.promotions.replace_group'),r
+        r=guide(r,'metric_replace')
+        assert catalog_message('payment.promotions.replace_group_help') in visible(r)
+        r=guide(r,'metric_category_finance');r=guide(r,'pick_wallet');r=guide(r,'pick_at_least')
+        assert tree_definition()==guided
+        r=guide(r,'previous');r=guide(r,'previous');r=guide(r,'metric_categories');r=guide(r,'tree')
+        assert tree_definition()==guided
+        r=guide(r,'metric_replace');r=guide(r,'metric_category_identity');r=guide(r,'pick_nonagents')
+        assert tree_definition()=={'kind':'all','conditions':[guided['conditions'][0],{'kind':'agent','value':False}]}
+        r=guide(r,'group_all');r=guide(r,'metric_add');r=guide(r,'metric_category_identity');r=guide(r,'pick_agents')
+        r=guide(r,'metric_replace');r=guide(r,'metric_category_identity');r=guide(r,'pick_everyone')
+        assert tree_definition()=={'kind':'all','conditions':[guided['conditions'][0],{'kind':'everyone'}]}
+        r=guide(r,'parent');r=guide(r,'metric_replace');r=guide(r,'metric_category_identity');r=guide(r,'pick_everyone')
+        assert tree_definition()=={'kind':'everyone'}
+        r=guide(r,'group_any');r=guide(r,'metric_add');r=guide(r,'metric_category_identity');r=guide(r,'pick_agents')
+        r=guide(r,'metric_replace');r=guide(r,'metric_category_finance');r=guide(r,'pick_wallet');r=guide(r,'pick_at_least')
+        r=admin(text='۵۰۰۰۰')
+        assert tree_definition()=={'kind':'wallet','operator':'at_least','amount':50000}
+        assert json.loads(sql(f"SELECT definition FROM customer_segments WHERE id={guided_id}"))==guided
+        r=guide(r,'return');r=guide_home(r);r=admin(callback=next_button(r,'discard'));admin(callback=next(b for b in buttons(r) if b.startswith('promoD_')))
+        assert sql(f"SELECT COUNT(*) FROM promotion_admin_drafts WHERE draft_key='{key}'")=='0'
+        cases.append('guided_whole_root_nested_all_any_replace_cancel_and_saved_invariance')
+        # A dependency is not deleted or silently disabled when its group is
+        # archived. Restoration changes group availability, not rule policy.
+        dependency=campaign('group-dependency-fixture',rule_config(['standard'],segments=[guided_id]),amount=10)
+        r=admin(callback='promoList_segment_0')
+        r=admin(callback=next(b for b in buttons(r) if b.startswith(f'promoO_segment_{guided_id}_')))
+        parent_back=next(b for b in buttons(r) if b.startswith('promoBack_'))
+        dep=next(b for b in buttons(r) if b.startswith('promoDep_'))
+        r=admin(callback=dep)
+        child=f'promoDO_{guided_id}_0_campaign_{dependency}'
+        assert 'group-dependency-fixture' in visible(r) and child in buttons(r),r
+        r=admin(callback=child)
+        r=admin(callback=next(b for b in buttons(r) if b.startswith('promoBack_')))
+        assert child in buttons(r),r
+        r=admin(callback=f'promoView_segment_{guided_id}')
+        assert parent_back in buttons(r),r
+        r=admin(callback=parent_back)
+        assert any(b.startswith(f'promoO_segment_{guided_id}_') for b in buttons(r)),r
+        r=admin(callback=f'promoView_segment_{guided_id}')
+        r=admin(callback=next(b for b in buttons(r) if b.startswith('promoAsk_segment_archive_')))
+        assert catalog_message('payment.promotions.archive_group_note') in visible(r),r
+        archive=next(b for b in buttons(r) if b.startswith('promoSegmentArchive_'))
+        r=admin(callback=archive)
+        assert sql(f"SELECT archived_at IS NOT NULL FROM customer_segments WHERE id={guided_id}")=='1'
+        assert sql(f"SELECT is_active FROM discounts WHERE id={dependency}")=='1'
+        detail=admin(callback=f'promoView_campaign_{dependency}')
+        assert catalog_message('payment.promotions.health_unavailable_group') in visible(detail),detail
+        listing=admin(callback='promoArchive_segment_0')
+        assert f'promoO_segment_{guided_id}_0_a' in buttons(listing),listing
+        r=admin(callback=f'promoView_segment_{guided_id}')
+        r=admin(callback=next(b for b in buttons(r) if b.startswith('promoAsk_segment_restore_')))
+        assert catalog_message('payment.promotions.restore_group_note') in visible(r),r
+        r=admin(callback=next(b for b in buttons(r) if b.startswith('promoSegmentRestore_')))
+        assert sql(f"SELECT archived_at IS NULL FROM customer_segments WHERE id={guided_id}")=='1'
+        admin(callback=archive)
+        assert sql(f"SELECT archived_at IS NULL FROM customer_segments WHERE id={guided_id}")=='1'
+        detail=admin(callback=f'promoView_campaign_{dependency}')
+        assert catalog_message('payment.promotions.health_unavailable_group') not in visible(detail),detail
+        r=open_edit('campaign',dependency)
+        r=field(r,'segments',f'{guided_id},{sid2}')
+        sql(f"UPDATE customer_segments SET archived_at=UTC_TIMESTAMP(6) WHERE id={sid2}")
+        r,target=guide_open(r,'audience');r=admin(callback=target)
+        before=sql("CHECKSUM TABLE discounts,promotion_admin_drafts,customer_segments,discount_redemptions,wallet_entries,pays,send_list")
+        r=guide(r,'check_user');r=admin(text='2002')
+        result=visible(r)
+        assert current+' — '+catalog_message('payment.promotions.check_overall',result=catalog_message('payment.promotions.check_matches')) in result,result
+        assert proposed+' — '+catalog_message('payment.promotions.check_overall',result=catalog_message('payment.promotions.check_unknown')) in result,result
+        assert catalog_message('payment.promotions.health_unavailable_group') in result and f'#{sid2} — ' in result,result
+        assert sql("CHECKSUM TABLE discounts,promotion_admin_drafts,customer_segments,discount_redemptions,wallet_entries,pays,send_list")==before
+        r=guide(r,'tree');r=guide(r,'return');r=guide_home(r)
+        r=admin(callback=next_button(r,'discard'));r=admin(callback=next(b for b in buttons(r) if b.startswith('promoD_')))
+        sql(f"UPDATE customer_segments SET archived_at=NULL WHERE id={sid2}")
+        sql(f"DELETE FROM discounts WHERE id={dependency}")
+        cases.append('read_only_unavailable_proposed_group_keeps_saved_result')
+        cases.append('segment_dependency_archive_restore_and_stale_revision')
         # One representative commercial projection covers the complete
         # policy, including literal long text and all reference dimensions.
         # Use real guided route entry, not a parallel renderer or test writer.
@@ -730,45 +907,52 @@ def main():
         msg=lambda key,**kw:catalog_message('payment.promotions.'+key,**kw)
         date=lambda stamp:datetime.fromtimestamp(stamp,ZoneInfo('Asia/Tehran')).strftime('%Y-%m-%d %H:%M')
         identity='\n'.join([message_field('title','Rich complex fixture'),message_field('public_title','Public <literal> &'),message_field('public_description',long_desc)])
-        benefit='\n'.join([message_field('money','20%'),message_field('volume','+1/1 × base'),message_field('days','+5'),message_field('min','10'),message_field('cap','15')])
-        schedule='\n'.join([message_field('start',date(payload['start'])),message_field('end',date(payload['end']))])
+        benefit='\n'.join([message_field('money','20%'),message_field('volume',msg('extra_percent',percent='100')),message_field('days',msg('extra_fixed',value=catalog_message('plan_units.days',value='5'))),message_field('min','10'),message_field('cap','15')])
+        assert payload['start']==0 and payload['relative_duration']==259200,payload
+        schedule='\n'.join([message_field('start',msg('start_on_activation')),message_field('end',msg('duration_from_start_days',duration='3'))])
         limits='\n'.join([message_field('remaining','3'),message_field('limit','2'),message_field('priority','7'),message_field('stack',msg('guide_on'))])
         h_all=msg('guide_all_conditions');h_any=msg('guide_any_condition')
         all_history=catalog_message('phone_admin.all_history')
         scope_and=catalog_message('phone_admin.scope_and')
         missing=msg('preview_missing_reference')
         selected_users=msg('guide_users')
+        all_help=msg('group_all_help');any_help=msg('group_any_help')
+        def selected_summary(ids):
+            return catalog_message('admin_rich.selected_count')+': '+str(len(ids))+'\n'+catalog_message('admin_rich.last_ids')+':\n'+'\n'.join(map(str,ids[-10:]))
+        def coordinate(path, label):
+            return '\u2002'*path.count('.')+'\u2066'+path+'\u2069 — '+label
+        user_ids=[2001,2002,300001]+extra_ids
+        user_label=coordinate('1.1',selected_users)
         scope_lines=[
             message_field('routes',msg('guide_standard')+msg('guide_separator')+msg('guide_renew')),
             msg('servers')+':','#2 — Server','#702 — Server <two> &',
             msg('categories')+':','#1 — Category','#701 — Category <two> &',
             msg('plans')+':','#7 — Plan','#7007 — '+plan_name,msg('audience')+':',
-            h_all+' — ALL',h_all+' (1) — ALL','1. '+h_all+' (3) — ALL',
-            '1. 1. '+selected_users+f' ({3+len(extra_ids)})','1. 1.   #2001 — Fixture | fixture | 2001','1. 1.   #2002 — Fixture | fixture | 2002','1. 1.   #300001 — '+missing,
-            *[f'1. 1.   #{i} — '+missing for i in extra_ids],
-            '1. 2. '+msg('guide_wallet')+' '+msg('guide_at_least')+' 1000000',
-            '1. 3. '+h_any+' (6) — ANY',
-            '1. 3. 1. '+msg('guide_buy')+' '+msg('guide_at_least')+' 0 — '+all_history,
-            '1. 3. 2. '+msg('preview_volume_count')+' '+msg('guide_at_least')+' 2 — '+all_history,
-            '1. 3. 3. '+msg('preview_time_count')+' '+msg('guide_at_most')+' 3 — '+msg('guide_window_days',days=30),
-            '1. 3. 4. '+msg('guide_net')+' '+msg('guide_at_least')+' 0 — '+all_history,
-            '1. 3. 5. '+msg('guide_abandoned')+' — '+all_history,
-            '1. 3. 6. '+msg('guide_subscription')+' — '+msg('guide_expiring')+' — '+msg('preview_future_days',days=7)+' — '+catalog_message('phone_admin.local_subscription'),
-            '1. 3. 6.   '+scope_and,
-            '1. 3. 6.   '+msg('servers'),'1. 3. 6.     #2 — Server','1. 3. 6.     #702 — Server <two> &',
-            '1. 3. 6.   '+msg('plans'),'1. 3. 6.     #7 — Plan','1. 3. 6.     #7007 — '+plan_name,'1. 3. 6.     #7999 — '+missing,
-            '1. 3. 6.   '+msg('categories'),'1. 3. 6.     #1 — Category','1. 3. 6.     #701 — Category <two> &',
+            msg('commercial_scope_help'),h_all+' (1) — '+all_help,coordinate('1',h_all+' (3) — '+all_help),
+            user_label,selected_summary(user_ids),msg('full_ids_in_details'),
+            coordinate('1.2',msg('guide_wallet')+' '+msg('guide_at_least')+' 1000000'),
+            coordinate('1.3',h_any+' (6) — '+any_help),
+            coordinate('1.3.1',msg('guide_buy')+' '+msg('guide_at_least')+' 0 — '+all_history),
+            coordinate('1.3.2',msg('preview_volume_count')+' '+msg('guide_at_least')+' 2 — '+all_history),
+            coordinate('1.3.3',msg('preview_time_count')+' '+msg('guide_at_most')+' 3 — '+msg('guide_window_days',days=30)),
+            coordinate('1.3.4',msg('guide_net')+' '+msg('guide_at_least')+' 0 — '+all_history),
+            coordinate('1.3.5',msg('guide_abandoned')+' — '+all_history),
+            coordinate('1.3.6',msg('guide_subscription')+' — '+msg('guide_expiring')+' — '+msg('preview_future_days',days=7)+' — '+catalog_message('phone_admin.local_subscription')),
+            '\u2002'*2+scope_and,
+            '\u2002'*2+msg('servers'),'\u2002'*2+'  #2 — Server','\u2002'*2+'  #702 — Server <two> &',
+            '\u2002'*2+msg('plans'),'\u2002'*2+'  #7 — Plan','\u2002'*2+'  #7007 — '+plan_name,'\u2002'*2+'  #7999 — '+missing,
+            '\u2002'*2+msg('categories'),'\u2002'*2+'  #1 — Category','\u2002'*2+'  #701 — Category <two> &',
             msg('preview_any_named_group'),
-            f'#{sid} — Target customers','  '+h_any+' (2) — ANY','  1. '+selected_users+' (2)',
-            '  1.   #2001 — Fixture | fixture | 2001','  1.   #2002 — Fixture | fixture | 2002',
-            '  2. '+msg('guide_wallet')+' '+msg('guide_at_least')+' 2000000',
-            f'#{named} — '+group_name,'  '+selected_users+' (1)','    #2002 — Fixture | fixture | 2002',
-            scope_and]
+            f'#{sid} — Target customers',h_any+' (2) — '+any_help,coordinate('1',selected_users),
+            selected_summary([2001,2002]),coordinate('2',msg('guide_wallet')+' '+msg('guide_at_least')+' 2000000'),
+            f'#{named} — '+group_name,selected_users,selected_summary([2002]),scope_and]
         sample=msg('plan_sample',plan='Plan',route=msg('guide_standard'),base='100',final='85',
             volume=catalog_message('plan_units.gb',value='2 → 4'),days=catalog_message('plan_units.days',value='30 → 35'))
         expected={msg('preview'):msg('guide_draft_status'),msg('guide_identity'):identity,msg('guide_benefits'):benefit,
             msg('guide_scope'):'\n'.join(scope_lines),msg('guide_schedule'):schedule,msg('guide_limits'):limits,
-            msg('preview_estimate_title'):msg('estimate',count='2')+'\n'+sample}
+            msg('preview_estimate_title'):msg('estimate',count='2')+'\n'+sample,
+            msg('full_user_ids'):'\n'.join([msg('audience')+' — '+user_label]+
+                ['\u2066'+msg('guide_separator').join(map(str,user_ids[i:i+10]))+'\u2069' for i in range(0,len(user_ids),10)])}
         assert sections==expected,(sections,expected)
         assert 'در 0 روز گذشته' not in sections[msg('guide_scope')]
         assert sql(f"SELECT payload FROM promotion_admin_drafts WHERE draft_key='{key}'") and json.loads(sql(f"SELECT payload FROM promotion_admin_drafts WHERE draft_key='{key}'"))==payload
@@ -795,7 +979,7 @@ def main():
         r,invalid,_=read_preview(r)
         assert not any(b.startswith('promoA_') for b in buttons(r)),r
         assert msg('preview_unavailable') in invalid[msg('preview')]
-        assert msg('preview_estimate_unavailable') in invalid[msg('preview_estimate_title')] and 'مطابق شروط در این لحظه:' not in invalid[msg('preview_estimate_title')]
+        assert msg('preview_estimate_unavailable') in invalid[msg('preview_estimate_title')] and 'مطابق شرایط در حال حاضر:' not in invalid[msg('preview_estimate_title')]
         assert f'#{named} — {group_name} — '+msg('preview_unavailable_reference') in invalid[msg('guide_scope')]
         assert f'#{sid} — Target customers' in invalid[msg('guide_scope')] and '#7007 — '+plan_name in invalid[msg('guide_scope')]
         assert invalid[msg('guide_identity')]==identity and invalid[msg('guide_benefits')]==benefit
@@ -861,16 +1045,15 @@ def main():
         r,coupon_view,_=read_preview(r)
         assert message_field('guide_code','Guided_Coupon_252') in coupon_view[msg('guide_identity')]
         assert coupon_view[msg('guide_benefits')]=='\n'.join([
-            message_field('money',msg('guide_no_discount')),message_field('volume','+2'),message_field('days',msg('guide_no_gift')),
+            message_field('money',msg('guide_no_discount')),message_field('volume',msg('extra_fixed',value=catalog_message('plan_units.gb',value='2'))),message_field('days',msg('guide_no_gift')),
             message_field('min',msg('guide_no_min')),message_field('cap',msg('guide_no_cap'))]),coupon_view
         assert coupon_view[msg('guide_scope')]=='\n'.join([
             message_field('routes',msg('guide_separator').join(msg(k) for k in ('guide_standard','guide_custom','guide_renew'))),
             msg('servers')+':','#2 — Server',msg('categories')+':','#1 — Category',msg('plans')+':','#7 — Plan',
-            msg('audience')+':',h_all+' — ALL',h_all+' (1) — ALL','1. '+selected_users+' (2)',
-            '1.   #2001 — Fixture | fixture | 2001','1.   #2002 — Fixture | fixture | 2002',
-            msg('preview_any_named_group'),f'#{sid} — Target customers','  '+h_any+' (2) — ANY','  1. '+selected_users+' (2)',
-            '  1.   #2001 — Fixture | fixture | 2001','  1.   #2002 — Fixture | fixture | 2002',
-            '  2. '+msg('guide_wallet')+' '+msg('guide_at_least')+' 2000000',scope_and]),coupon_view
+            msg('audience')+':',msg('commercial_scope_help'),h_all+' (1) — '+all_help,coordinate('1',selected_users),
+            selected_summary([2001,2002]),msg('preview_any_named_group'),f'#{sid} — Target customers',
+            h_any+' (2) — '+any_help,coordinate('1',selected_users),selected_summary([2001,2002]),
+            coordinate('2',msg('guide_wallet')+' '+msg('guide_at_least')+' 2000000'),scope_and]),coupon_view
         assert coupon_view[msg('guide_limits')]=='\n'.join([message_field('remaining','10'),message_field('limit','1'),message_field('stack',msg('guide_off'))]),coupon_view
         assert coupon_view[msg('preview_estimate_title')]=='\n'.join([msg('estimate',count='2'),
             msg('plan_sample',plan='Plan',route=msg('guide_standard'),base='100',final='100',
@@ -895,6 +1078,7 @@ def main():
         r=admin(callback=next_button(r,'preview'))
         r,legacy_view,_=read_preview(r)
         assert message_field('money','15'+catalog_message('labels.currency_toman_suffix')) in legacy_view[msg('guide_benefits')]
+        assert msg('change_inline',before='10'+catalog_message('labels.currency_toman_suffix'),after='15'+catalog_message('labels.currency_toman_suffix')) in legacy_view[msg('changed_fields')],legacy_view
         assert msg('guide_agents') in legacy_view[msg('guide_scope')] and '#7 — Plan' in legacy_view[msg('guide_scope')]
         assert message_field('remaining','12') in legacy_view[msg('guide_limits')] and message_field('limit','2') in legacy_view[msg('guide_limits')]
         r=save(r)
@@ -964,16 +1148,16 @@ def main():
         assert plan_label(detail,'selectPlan7_1_none') and plan_label(detail,'selectCategory1_2_none')
         catbulk=run('catalogue',actor=2002,callback='selectCategory1_2_much')
         label=plan_label(catbulk,'catalogueDetail7_1_much_standard_0')
-        assert '⭐' in label and '80' not in label,label
+        assert label.startswith('📃 ') and '80' not in label,label
         body=detail_body(run('catalogue',actor=2002,callback='catalogueDetail7_1_much_standard_0'))
         assert 'پیشنهاد وابسته به مشخصات سفارش' in body and '80' not in body,body
         label=plan_label(run('catalogue',actor=2003,callback='selectCategory1_2_none'),'catalogueDetail7_1_none_standard_0')
-        assert '🎁' not in label,label
+        assert label.startswith('📃 ') and '🎁' not in label,label
         # A description-only plan opens details; no details or eligible offer
         # means direct admission. Preserve the stored name and exact context.
         sql("UPDATE server_plans SET descr='' WHERE id=7")
         plain=run('catalogue',actor=2003,callback='selectCategory1_2_none')
-        assert not plan_label(plain,'selectPlan7_1_none').startswith(('🎁','⭐')),plain
+        assert not plan_label(plain,'selectPlan7_1_none').startswith(('🎁','📃','⭐')),plain
         assert 'catalogueDetail7_1_none_standard_0' not in buttons(plain),plain
         sql("UPDATE server_plans SET descr='description' WHERE id=7")
         assert sql('SELECT COUNT(*) FROM pays')==before and sql('SELECT COUNT(*) FROM discount_redemptions')=='0'
@@ -1185,11 +1369,21 @@ def main():
         r=admin(callback='promoSearch_campaign')
         assert r['user']['step']=='promoEdit'
         r=admin(text='custom-only')
-        found=[b for b in buttons(r) if b.startswith('promoView_campaign_')]
-        assert found==[f'promoView_campaign_{custom}'],found
+        found=[b for b in buttons(r) if b.startswith('promoO_campaign_')]
+        assert len(found)==1 and found[0].startswith(f'promoO_campaign_{custom}_0_'),found
+        detail=admin(callback=found[0])
+        back=next(b for b in buttons(detail) if b.startswith('promoBack_'))
+        report=admin(callback=f'promoReport_{custom}')
+        detail=admin(callback=next(b for b in buttons(report) if b.startswith('promoRF_') and b.endswith('_list')))
+        assert back in buttons(detail),detail
+        r=admin(callback=back)
+        found=[b for b in buttons(r) if b.startswith('promoO_campaign_')]
+        assert len(found)==1 and found[0].startswith(f'promoO_campaign_{custom}_0_'),r
         admin(callback='promoSearch_campaign')
         r=admin(text='%')
-        assert not any(b.startswith('promoView_campaign_') for b in buttons(r)),r
+        assert not any(b.startswith('promoO_campaign_') for b in buttons(r)),r
+        r=admin(callback=back)
+        assert not any(b.startswith('promoO_campaign_') for b in buttons(r)),r
         r=admin(callback='promoList_campaign_0')
         assert r['user']['step']=='none'
         cases.append('campaign_search_literal_term_and_current_editor')
@@ -1560,6 +1754,14 @@ def main():
         run('preview_broadcast_fixture',actor=9001,broadcast=j,callback=f'broadcastPreview_{j}')
         def auto(**kw):return run('automation_admin',actor=kw.pop('actor',9001),**kw)
         def cb(r,prefix):return next(b for b in buttons(r) if b.startswith(prefix))
+        def discard_confirmation(r):
+            ask=cb(r,'broadcastDraftDiscard_')
+            ident=int(ask.split('_')[1])
+            before=sql(f'SELECT * FROM send_list WHERE id={ident}')
+            confirm=auto(callback=ask)
+            assert sql(f'SELECT * FROM send_list WHERE id={ident}')==before
+            return cb(confirm,'noDontSend2all')
+
         def approval(r,ident,action_label,summary,mid=773,method='sendMessage',actor=9001):
             # Check the actual reply to the exact original content ACK, not
             # a generic preview card or a source-only string assertion.
@@ -1584,7 +1786,7 @@ def main():
             schedule=sql(f"SELECT automation_draft_config FROM send_list WHERE id={ident}")
             before_rule=sql(f"SELECT COALESCE(edit_automation_id,0) FROM send_list WHERE id={ident}")
             r=auto(callback=f'broadcastAutoDraft_{ident}')
-            r=auto(callback=cb(r,'broadcastCta_'))
+            r=auto(callback=cb(r,'broadcastCtaOpen_'))
             prior_token=None
             for mode in ('default','none','custom'):
                 if mode=='custom':
@@ -1599,19 +1801,15 @@ def main():
                     auto(callback=prior_token)
                     assert sql(f"SELECT state FROM send_list WHERE id={ident}")=='0'
                 revision=sql(f"SELECT draft_revision FROM send_list WHERE id={ident}")
-                back=next(b for b in buttons(r) if b==f'broadcastPreview_{ident}')
+                back=next(b for b in buttons(r) if b==f'broadcastAutoDraft_{ident}')
                 returned=auto(callback=back,sent_ids=[769,770])
-                replies=[e for e in returned['events'] if e[0]=='ad_reply']
-                assert len(replies)==1 and replies[0][1:3]==[9001,769],returned
-                text=replies[0][3]
-                assert catalog_message('admin_rich.broadcast_buttons')+': '+summary in visible_body(text),returned
+                assert not any(e[0] in ('ad_reply','ad_transport') for e in returned['events']),returned
+                text=next(e[1] for e in reversed(returned['events']) if e[0] in ('send','edit'))
+                assert summary in visible_body(text),returned
                 assert not any(b.startswith(('yesSend2All','broadcastAutoGo_')) for b in buttons(returned)),returned
-                scheduled_note=catalog_message('broadcast.auto.scheduled_review')
                 if staged:
-                    assert scheduled_note not in visible_body(text) and catalog_message('broadcast.auto.future_edit_note') in visible_body(text),returned
+                    assert catalog_message('broadcast.auto.future_edit_note') in visible_body(text),returned
                     assert not any(b.startswith('broadcastPurpose_') for b in buttons(returned)),returned
-                else:
-                    assert scheduled_note in visible_body(text),returned
                 menu=auto(callback=cb(returned,'broadcastAutoSchedule_'))
                 assert any(b.startswith('broadcastAutoMode_now_') for b in buttons(menu))== (not staged),menu
                 actual=auto(callback=cb(menu,'broadcastAutoPreview_'),sent_ids=[773,774])
@@ -1629,7 +1827,7 @@ def main():
                 assert sql(f"SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id={ident}")=='0'
                 assert sql(f"SELECT COUNT(*) FROM broadcast_ad_entries WHERE broadcast_id={ident}")=='0'
                 r=auto(callback=f'broadcastAutoDraft_{ident}')
-                r=auto(callback=cb(r,'broadcastCta_'))
+                r=auto(callback=cb(r,'broadcastCtaOpen_'))
             # Restore inherited CTA so the existing end-to-end admission
             # and staged edit assertions retain their original fixtures.
             r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaMode_') and x.endswith('_default')))
@@ -1832,6 +2030,21 @@ def main():
         rule=int(sql(f"SELECT id FROM broadcast_automations WHERE template_job_id={j}"))
         assert sql(f"SELECT state FROM send_list WHERE id={j}")=='5'
         assert sql(f"SELECT state FROM broadcast_automations WHERE id={rule}")=='active'
+        # This rule still has the selected segment at this point; later
+        # coverage changes it to all customers intentionally.
+        dep=admin(callback=f'promoO_segment_{seg}_0_n')
+        dep=admin(callback=f'promoDep_{seg}_0')
+        rule_action=f'promoDO_{seg}_0_automation_{rule}'
+        assert rule_action in buttons(dep),dep
+        r=admin(callback=rule_action)
+        back=cb(r,'promoDepReturn_')
+        r=admin(callback=back)
+        assert rule_action in buttons(r),r
+        r=admin(callback=f'promoView_segment_{seg}')
+        assert any(x.startswith('promoBack_') for x in buttons(r)),r
+        r=admin(callback='promoHome')
+        r=auto(callback=f'broadcastAutoRule_{rule}')
+        cases.append('automation_dependency_return_to_exact_group')
         auto(callback=go)
         assert sql(f"SELECT COUNT(*) FROM broadcast_automations WHERE template_job_id={j}")=='1'
         r=auto(callback=cb(r,'broadcastAutoPause_'))
@@ -1860,9 +2073,39 @@ def main():
         # Staged edit retains stable rule identity, occurrence and recipient
         # evidence. A new preview must use exactly the displayed revision.
         r=auto(callback=f'broadcastAutoRule_{rule}')
+        padding=[]
+        for i in range(21):
+            name='Same long dependency title '+('x'*100)+str(i)
+            sql(f"INSERT INTO send_list(type,title,text,text_html,state,target_group,delivery_purpose,audience_snapshot) SELECT 'text','{name}','fixture','fixture',0,target_group,'marketing',audience_snapshot FROM send_list WHERE id={j}")
+            padding.append(int(sql('SELECT MAX(id) FROM send_list')))
         edit=cb(r,'broadcastAutoEdit_');r=auto(callback=edit)
         stage=int(sql(f"SELECT id FROM send_list WHERE edit_automation_id={rule}"))
         assert stage!=j and sql(f"SELECT text FROM send_list WHERE id={j}")=='fixture'
+        assert f'broadcastAutoRule_{rule}' in buttons(r)
+        dep=admin(callback=f'promoO_segment_{seg}_0_n')
+        dep=admin(callback=f'promoDep_{seg}_0')
+        dep_labels=[b['text'] for e in dep['events'] if e[0] in ('send','edit') and e[2]
+            for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row
+            if b['callback_data'].startswith(f'promoDO_{seg}_0_broadcast_draft_')]
+        assert len(dep_labels)>1 and len(dep_labels)==len(set(dep_labels)),dep_labels
+        assert all(x.startswith('#') for x in dep_labels),dep_labels
+        page=1
+        dep=admin(callback=f'promoDep_{seg}_{page}')
+        target=f'promoDO_{seg}_{page}_broadcast_draft_{stage}'
+        assert target in buttons(dep),dep
+        r=admin(callback=target);back=cb(r,'promoDepReturn_')
+        original_title=sql(f"SELECT title FROM send_list WHERE id={stage}")
+        r=auto(callback=cb(r,'broadcastDraftTitle_'));r=auto(text=original_title)
+        assert back in buttons(r) and f'broadcastAutoRule_{rule}' not in buttons(r),r
+        r=admin(callback=back)
+        assert target in buttons(r) and f'promoDep_{seg}_0' in buttons(r),r
+        r=admin(callback=f'promoView_segment_{seg}')
+        assert any(x.startswith('promoBack_') for x in buttons(r)),r
+        r=admin(callback='promoHome')
+        sql("DELETE FROM send_list WHERE id IN ("+','.join(map(str,padding))+") AND state=0")
+        r=auto(callback=f'broadcastAutoDraft_{stage}')
+        assert f'broadcastAutoRule_{rule}' in buttons(r) and not any(b.startswith('promoDepReturn_') for b in buttons(r)),r
+        cases.append('staged_automation_dependency_back_nonfirst_page_and_normal_rule_fallback')
         old=cb(r,'broadcastDraftContent_')
         auto(callback=old)
         r=auto(text='Revised advertising content')
@@ -1916,8 +2159,88 @@ def main():
             return auto(callback=callback,message_id=mid,ad_full_route=True,**kw)
         def exact_edit(r,mid):
             assert len(r['events'])==1 and r['events'][0][0]=='edit' and r['events'][0][4]==mid,r
+        # Marketing entry and direct administration entry have distinct
+        # return locations, including after an inline input is abandoned.
+        r=entry('broadcastRootMarketing');exact_edit(r,840)
+        assert 'promoHome' in buttons(r) and 'managePanel' not in buttons(r)
+        r=entry('broadcastStart');exact_edit(r,840)
+        assert 'broadcastRootMarketing' in buttons(r)
+        r=entry('chooseSendGroup_all');exact_edit(r,840)
+        origin=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))
+        assert origin['broadcast_origin']=={'kind':'marketing'} and origin['prompt']==840,origin
+        r=entry('broadcastStart');exact_edit(r,840)
+        assert 'broadcastRootMarketing' in buttons(r)
+        r=entry('broadcastRootMarketing');exact_edit(r,840)
+        assert 'promoHome' in buttons(r)
+        r=admin(callback='promoHome')
+        assert sql("SELECT step FROM users WHERE userid=9001")=='none'
+        cases.append('marketing_broadcast_entry_preserves_root_through_input')
         r=entry('message2All');exact_edit(r,840)
         assert 'managePanel' in buttons(r)
+        # A dedicated open draft names the group. This test does not
+        # admit a send or change recipients.
+        sql(f"INSERT INTO send_list(type,title,text,text_html,state,target_group,delivery_purpose) VALUES ('text','Dependency navigation fixture','fixture','fixture',0,'seg_{seg}','marketing')")
+        ident=int(sql("SELECT MAX(id) FROM send_list"))
+        run('preview_broadcast_fixture',actor=9001,broadcast=ident)
+        before=sql("SELECT COUNT(*) FROM send_list")
+        dep=admin(callback=f'promoO_segment_{seg}_0_n')
+        dep=admin(callback=f'promoDep_{seg}_0')
+        dep_action=f'promoDO_{seg}_0_broadcast_draft_{ident}'
+        assert dep_action in buttons(dep),dep
+        r=admin(callback=dep_action)
+        back=cb(r,'promoDepReturn_')
+        r=auto(callback=cb(r,'broadcastDraftTitle_'))
+        r=auto(text='Contextual draft fixture')
+        assert back in buttons(r),r
+        assert sql(f"SELECT title FROM send_list WHERE id={ident}")=='Contextual draft fixture'
+        r=admin(callback=back)
+        assert dep_action in buttons(r),r
+        r=admin(callback=f'promoView_segment_{seg}')
+        assert any(x.startswith('promoBack_') for x in buttons(r)),r
+        cases.append('broadcast_dependency_back_after_title_edit')
+        # Distinct same-name groups and two names that truncate to the
+        # same visible suffix. Verify actual callback/selection identity.
+        duplicate_ids=[]
+        for title in ['QA duplicate group','QA duplicate group','L'*100+' A','L'*100+' B']:
+            sql(f"INSERT INTO customer_segments(title,definition,revision) SELECT '{title}',definition,REPEAT('b',32) FROM customer_segments WHERE id={seg}")
+            duplicate_ids.append(int(sql('SELECT MAX(id) FROM customer_segments')))
+        def callback_labels(result):
+            return {b['callback_data']:b['text'] for e in result['events'] if e[0] in ('send','edit') and e[2]
+                for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row if 'callback_data' in b}
+        r=entry('message2All');exact_edit(r,840);r=entry('broadcastSegments_0');exact_edit(r,840)
+        labels=callback_labels(r)
+        for gid in duplicate_ids:
+            assert labels[f'chooseSendGroup_seg_{gid}'].startswith(f'#{gid} — '),labels
+        assert len({labels[f'chooseSendGroup_seg_{gid}'] for gid in duplicate_ids})==4
+        target=duplicate_ids[1]
+        r=entry(f'chooseSendGroup_seg_{target}');exact_edit(r,840)
+        r=auto(text='QA named reference fixture',ad_full_route=True,message_id=841)
+        created=int(sql('SELECT MAX(id) FROM send_list'))
+        assert sql(f"SELECT target_group FROM send_list WHERE id={created}")=='segment',r
+        assert sql(f"SELECT JSON_VALUE(audience_snapshot,'$.id') FROM send_list WHERE id={created}")==str(target),r
+        r=auto(text='QA named reference content',ad_full_route=True,message_id=842)
+        assert sql(f"SELECT JSON_VALUE(audience_snapshot,'$.id') FROM send_list WHERE id={created}")==str(target)
+        r=auto(callback=f'broadcastAutoDraft_{created}');r=auto(callback=cb(r,'broadcastDraftAudience_'))
+        labels=callback_labels(r)
+        for gid in duplicate_ids:
+            key=next(x for x in labels if x.startswith('broadcastDraftG_') and x.endswith(f'_seg_{gid}'))
+            assert labels[key].startswith(('✅ ' if gid==target else '')+f'#{gid} — '),labels
+        key=next(x for x in labels if x.startswith('broadcastDraftG_') and x.endswith(f'_seg_{duplicate_ids[0]}'))
+        r=auto(callback=key)
+        assert sql(f"SELECT JSON_VALUE(audience_snapshot,'$.id') FROM send_list WHERE id={created}")==str(duplicate_ids[0])
+        assert sql(f"SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id={created}")=='0'
+        auto(callback=discard_confirmation(r))
+        r=entry('broadcastMarketingGroups_0');exact_edit(r,840)
+        labels=callback_labels(r)
+        assert all(labels[f'broadcastMarketingPreview_{gid}'].startswith(f'#{gid} — ') for gid in duplicate_ids),labels
+        r=entry(f'broadcastMarketingPreview_{duplicate_ids[0]}');exact_edit(r,840)
+        assert f'#{duplicate_ids[0]} — QA duplicate group' in visible_body(r['events'][0][1]),r
+        sql("DELETE FROM customer_segments WHERE id IN ("+','.join(map(str,duplicate_ids))+")")
+        cases.append('named_group_reference_identity_creation_edit_preference_no_dispatch')
+        # Confirmed discard retains the minimal replay identity; subsequent
+        # no-new-draft checks use the resulting current row baseline.
+        before=sql("SELECT COUNT(*) FROM send_list")
+        r=entry('message2All');exact_edit(r,840)
         r=entry(cb(r,'broadcastStart'));exact_edit(r,840)
         assert 'message2All' in buttons(r)
         r=entry('broadcastSegments_0');exact_edit(r,840)
@@ -1963,7 +2286,7 @@ def main():
         auto(callback=cb(r,'broadcastDraftContent_'))
         r=auto(text='Exact caption',ad_message=dict(photo=[dict(file_id='synthetic-photo')],caption='Exact caption'))
         approve=cb(r,'yesSend2All')
-        discard=cb(r,'noDontSend2all')
+        discard=discard_confirmation(r)
         assert any(e[0]=='ad_transport' and e[1]=='sendPhoto' and e[2]['photo']=='synthetic-photo' and e[2]['caption']=='Exact caption' and e[2]['chat_id']==9001 and json.loads(e[2]['reply_markup'])['inline_keyboard'][0][0]['url'].endswith('?start=buy') for e in r['events']),r
         assert not any(b.startswith('yesSend2All') for b in buttons(auto(callback=f'broadcastPreview_{d}',ad_ack=dict(ok=True,result=dict(chat=dict(id=2001),message_id=1)))))
         r=auto(callback=f'broadcastAutoDraft_{d}')
@@ -1973,7 +2296,7 @@ def main():
         auto(callback=approve);auto(callback=discard)
         assert sql(f"SELECT state FROM send_list WHERE id={d}")=='0'
         r=auto(callback=f'broadcastPreview_{d}')
-        new_approve=cb(r,'yesSend2All');new_discard=cb(r,'noDontSend2all')
+        new_approve=cb(r,'yesSend2All');new_discard=discard_confirmation(r)
         domain_preview=run('preview_broadcast_fixture',actor=9001,broadcast=d)['events'][0][1]
         assert new_approve==f"yesSend2All{d}_{domain_preview['token']}"
         auto(callback=new_approve)
@@ -1992,7 +2315,7 @@ def main():
             raw=sql(f"SELECT COALESCE(button_definition,'NULL') FROM send_list WHERE id={i}")
             return None if raw=='NULL' else json.loads(raw)
         def cta_home(i=cta):
-            return auto(callback=cb(auto(callback=f'broadcastAutoDraft_{i}'),'broadcastCta_'))
+            return auto(callback=cb(auto(callback=f'broadcastAutoDraft_{i}'),'broadcastCtaOpen_'))
         r=cta_home()
         def controls(result):
             return [b for e in result['events'] if e[0] in ('send','edit') and e[2] for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row]
@@ -2003,13 +2326,14 @@ def main():
         assert any(b['text']=='✏️ ویرایش «🛍 خرید اشتراک»' for b in controls(r)),r
         assert any(b['text']=='🔄 بازگردانی دکمه پیش‌فرض' for b in controls(r))
         assert any(b['text']=='🗑 حذف همه دکمه‌ها' for b in controls(r))
-        assert f'broadcastPreview_{cta}' in buttons(r)
+        assert f'broadcastAutoDraft_{cta}' in buttons(r) and f'broadcastPreview_{cta}' not in buttons(r)
+        r=auto(callback=f'broadcastAutoDraft_{cta}')
         r=auto(callback=next(x for x in buttons(r) if x==f'broadcastPreview_{cta}'),sent_ids=[765,766])
         assert any(e[0]=='ad_reply' and e[1:3]==[9001,765] and catalog_message('admin_rich.broadcast_mode')+': '+catalog_message('broadcast.auto.immediate') in visible_body(e[3]) and
             catalog_message('admin_rich.broadcast_buttons')+': '+catalog_message('broadcast.cta.count_default') in visible_body(e[3]) for e in r['events']),r
         assert cb(r,'yesSend2All') and cb(r,'broadcastAutoSchedule_')
         assert not any(b.startswith('broadcastAutoGo_') for b in buttons(r))
-        r=auto(callback=cb(r,'broadcastCta_'))
+        r=auto(callback=cb(r,'broadcastCtaOpen_'))
 
         none=next(x for x in buttons(r) if x.startswith('broadcastCtaMode_') and x.endswith('_none'))
         assert not buttons(auto(actor=2003,callback=none))
@@ -2043,9 +2367,17 @@ def main():
         # Restore the original label through the actual editor, not a parallel
         # display-only mutation.
         r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaItem_') and x.endswith('_1')))
-        r=auto(callback=cb(r,'broadcastCtaChoose_'))
-        auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaInput_') and x.endswith('_subs')))
+        auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaInput_') and x.endswith('_label')))
         r=auto(text='اشتراک ها')
+        assert definition()==old
+        r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaItem_') and x.endswith('_4')))
+        auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaInput_') and x.endswith('_link')))
+        r=auto(text='https://example.invalid/revised')
+        expected=json.loads(json.dumps(old));expected[4][0]['url']='https://example.invalid/revised'
+        assert definition()==expected
+        r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaItem_') and x.endswith('_4')))
+        auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaInput_') and x.endswith('_link')))
+        r=auto(text=old[4][0]['url'])
         assert definition()==old
         r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaItem_') and x.endswith('_1')))
         r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaMove_') and x.endswith('_up')))
@@ -2069,6 +2401,52 @@ def main():
         r=auto(callback=f'broadcastPreview_{cta}')
         assert json.loads(next(e[2]['reply_markup'] for e in r['events'] if e[0]=='ad_transport'))=={'inline_keyboard':[]}
         cases.append('actual_shared_cta_editor_modes_order_preview_and_stale_role_checks')
+        # Exercise both entry contexts and the second CTA page, not only
+        # the underlying layout mutation or a synthetic navigation state.
+        multi=[[{'kind':'buy','text':f'Fixture {i}'}] for i in range(6)]+[[{'kind':'url','text':'Fixture link','url':'https://example.invalid/original'}]]
+        encoded=json.dumps(multi,separators=(',',':')).encode().hex()
+        sql(f"INSERT INTO send_list(type,title,text,text_html,state,target_group,delivery_purpose,button_definition) VALUES ('text','CTA context fixture','fixture','fixture',0,'all','marketing',CONVERT(UNHEX('{encoded}') USING utf8mb4))")
+        contextual=int(sql('SELECT MAX(id) FROM send_list'))
+        r=auto(callback=f'broadcastPreview_{contextual}',sent_ids=[765,766])
+        old_approval=cb(r,'yesSend2All');start_revision=sql(f"SELECT draft_revision FROM send_list WHERE id={contextual}")
+        r=auto(callback=cb(r,'broadcastCtaOpen_'))
+        r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCta_') and x.endswith('_1')))
+        item=next(x for x in buttons(r) if x.startswith('broadcastCtaItem_') and x.endswith('_6'))
+        r=auto(callback=item);r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaInput_') and x.endswith('_link')))
+        r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCta_') and x.endswith('_1')))
+        assert item in buttons(r) and definition(contextual)==multi
+        r=auto(callback=cb(r,'broadcastCtaReturn_'))
+        assert catalog_message('broadcast.cta.review_return') in visible_body(body(r))
+        assert f'broadcastPreview_{contextual}' in buttons(r) and not any(x.startswith(('yesSend2All','broadcastAutoGo_')) for x in buttons(r))
+        assert not any(e[0] in ('ad_reply','ad_transport') for e in r['events']),r
+        assert sql(f"SELECT draft_revision FROM send_list WHERE id={contextual}")==start_revision
+        # Return still opens review without generating content when an edit
+        # changes the revision. The old actual approval cannot admit it.
+        r=auto(callback=cb(r,'broadcastCtaOpen_'))
+        r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCta_') and x.endswith('_1')))
+        r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaItem_') and x.endswith('_6')))
+        r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaInput_') and x.endswith('_label')))
+        r=auto(text='New fixture link')
+        assert any(x.startswith('broadcastCtaItem_') and x.endswith('_6') for x in buttons(r)),r
+        r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaItem_') and x.endswith('_6')))
+        r=auto(callback=next(x for x in buttons(r) if x.startswith('broadcastCtaInput_') and x.endswith('_link')))
+        r=auto(text='https://example.invalid/revised')
+        expected=json.loads(json.dumps(multi));expected[6][0]={'kind':'url','text':'New fixture link','url':'https://example.invalid/revised'}
+        assert definition(contextual)==expected
+        r=auto(callback=cb(r,'broadcastCtaReturn_'))
+        assert catalog_message('broadcast.cta.review_return') in visible_body(body(r))
+        assert not any(e[0] in ('ad_reply','ad_transport') for e in r['events']) and not any(x.startswith(('yesSend2All','broadcastAutoGo_')) for x in buttons(r)),r
+        stale=auto(callback=old_approval)
+        assert sql(f"SELECT state FROM send_list WHERE id={contextual}")=='0'
+        assert sql(f"SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id={contextual}")=='0'
+        r=auto(callback=f'broadcastPreview_{contextual}',sent_ids=[765,766]);assert cb(r,'yesSend2All')!=old_approval
+        assert any(e[0]=='ad_transport' for e in r['events'])
+        r=cta_home(contextual)
+        assert f'broadcastAutoDraft_{contextual}' in buttons(r) and not any(x.startswith('broadcastCtaReturn_') for x in buttons(r))
+        r=auto(callback=f'broadcastAutoDraft_{contextual}')
+        assert not any(e[0] in ('ad_reply','ad_transport') for e in r['events'])
+        auto(callback=discard_confirmation(r))
+        cases.append('cta_review_origin_nested_page_cancel_revision_and_no_implicit_preview')
         # Forward stays native unless the owner explicitly selects copy.
         for protected in (False,True):
             r=auto(callback='chooseSendGroup_all',ad_full_route=True)
@@ -2118,7 +2496,7 @@ def main():
             extra=int(sql(f"SELECT id FROM send_list WHERE title='Extra {typ}'"))
             r=auto(callback=f'broadcastAutoDraft_{extra}')
             if typ=='incomplete':
-                auto(callback=cb(r,'noDontSend2all'))
+                auto(callback=discard_confirmation(r))
                 assert sql(f'SELECT state FROM send_list WHERE id={extra}')=='4'
                 continue
             auto(callback=cb(r,'broadcastDraftContent_'))
@@ -2147,8 +2525,8 @@ def main():
             if typ=='once':
                 old=cb(r,'broadcastAutoGo_')
                 r=auto(callback=f'broadcastAutoDraft_{extra}')
-                r=auto(callback=cb(r,'broadcastCta_'))
-                r=auto(callback=next(x for x in buttons(r) if x==f'broadcastPreview_{extra}'))
+                r=auto(callback=cb(r,'broadcastCtaOpen_'))
+                r=auto(callback=f'broadcastAutoDraft_{extra}')
                 r=auto(callback=cb(r,'broadcastAutoSchedule_'))
                 r=auto(callback=cb(r,'broadcastAutoMode_now_'))
                 assert sql(f"SELECT automation_draft_config IS NULL FROM send_list WHERE id={extra}")=='1'
@@ -2158,7 +2536,7 @@ def main():
                 assert sql(f"SELECT state FROM send_list WHERE id={extra}")=='0'
 
             r=auto(callback=f'broadcastAutoDraft_{extra}')
-            auto(callback=cb(r,'noDontSend2all'))
+            auto(callback=discard_confirmation(r))
             assert sql(f'SELECT state FROM send_list WHERE id={extra}')=='4'
             assert sql(f'SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id={extra}')=='0'
         cases.append('actual_all_delivery_modes_private_preview_and_resumable_service_incomplete_discard')
@@ -2191,12 +2569,12 @@ def main():
         cases.append('actual_unicode_title_create_edit_storage_boundary_and_retry')
         # The same original content adapter must handle all supported media
         # and reject unknown/definite/wrong-chat preview ACKs without admission.
-        for field,method in [('document','sendDocument'),('audio','sendAudio'),('video','sendVideo'),('voice','sendVoice')]:
+        for media_field,method in [('document','sendDocument'),('audio','sendAudio'),('video','sendVideo'),('voice','sendVoice')]:
             r=auto(callback=f'broadcastAutoDraft_{unicode_id}')
             auto(callback=cb(r,'broadcastDraftContent_'))
-            r=auto(text='',ad_message={field:{'file_id':'fixture-'+field},'caption':'متن <&> 😀'})
+            r=auto(text='',ad_message={media_field:{'file_id':'fixture-'+media_field},'caption':'متن <&> 😀'})
             assert cb(r,'yesSend2All')
-            assert any(e[0]=='ad_transport' and e[1]==method and e[2][field]=='fixture-'+field and e[2]['caption']=='متن &lt;&amp;&gt; 😀' and e[2]['chat_id']==9001 for e in r['events']),r
+            assert any(e[0]=='ad_transport' and e[1]==method and e[2][media_field]=='fixture-'+media_field and e[2]['caption']=='متن &lt;&amp;&gt; 😀' and e[2]['chat_id']==9001 for e in r['events']),r
             for ack in (None,dict(ok=False,error_code=429),dict(ok=False,error_code=400),dict(ok=True,result=dict(chat=dict(id=9002),message_id=1))):
                 failed=auto(callback=f'broadcastPreview_{unicode_id}',ad_ack=ack)
                 assert not any(x.startswith('yesSend2All') for x in buttons(failed)),failed
@@ -2224,7 +2602,7 @@ def main():
         r=auto(text='۱۰۰۸۰')
         assert 'broadcastAutoPreview_' in ' '.join(buttons(r)),r
         r=auto(callback=f'broadcastAutoDraft_{unicode_id}')
-        auto(callback=cb(r,'noDontSend2all'))
+        auto(callback=discard_confirmation(r))
         assert sql(f'SELECT state FROM send_list WHERE id={unicode_id}')=='4'
         assert sql(f'SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id={unicode_id}')=='0'
         cases.append('actual_supported_media_ack_failures_retry_and_schedule_input_recovery')
@@ -2291,18 +2669,18 @@ def main():
         sql("INSERT INTO send_list(type,title,text,state,target_group) VALUES ('draft','Old incomplete','',0,'all')")
         incomplete=int(sql('SELECT MAX(id) FROM send_list'))
         r=auto(callback=f'broadcastAutoDraft_{incomplete}')
-        auto(callback=cb(r,'noDontSend2all'))
+        auto(callback=discard_confirmation(r))
         assert sql(f'SELECT draft_revision IS NOT NULL FROM send_list WHERE id={incomplete}')=='1'
         r=auto(callback=f'broadcastAutoRule_{rule}')
         r=auto(callback=cb(r,'broadcastAutoEdit_'))
         discarded_stage=int(sql(f'SELECT id FROM send_list WHERE edit_automation_id={rule}'))
-        auto(callback=cb(r,'noDontSend2all'))
+        auto(callback=discard_confirmation(r))
         assert sql(f'SELECT state FROM broadcast_automations WHERE id={rule}')=='active'
         assert sql(f'SELECT COUNT(*) FROM send_list WHERE edit_automation_id={rule}')=='0'
         assert sql(f'SELECT text FROM send_list WHERE id={j}')=='Revised advertising content'
         r=auto(callback=f'broadcastPreview_{a}')
         old_approval=cb(r,'yesSend2All')
-        auto(callback=cb(r,'noDontSend2all'))
+        auto(callback=discard_confirmation(r))
         r=auto(callback=old_approval)
         assert catalog_message('broadcast.routes.state_discarded') in r['events'][-1][1],r
         sql("INSERT INTO send_list(type,title,text,text_html,state,target_group) VALUES ('text','Legacy cancelled','legacy','legacy',4,'all'),('text','Legacy complete','legacy','legacy',3,'all')")
@@ -2362,6 +2740,142 @@ def main():
 
 
 
+
+        # Navigation retains the actual cursor and search, including when
+        # a committed new subject only becomes known inside the transaction.
+        def back_button(r):
+            return next(b for b in buttons(r) if b.startswith('promoBack_'))
+        def opens(r,mode):
+            return [b for b in buttons(r) if b.startswith('promoO_'+mode+'_')]
+        def stable_rows(r,mode):
+            return [b.rsplit('_',1)[0] for b in opens(r,mode)]
+        for i in range(25):
+            sql(f"""INSERT INTO customer_segments(title,definition,revision) VALUES ('nav-fixture-{i}','{{"kind":"everyone"}}',REPLACE(UUID(),'-',''))""")
+        ordinary=admin(callback='promoList_segment_0')
+        cursor=next(b for b in buttons(ordinary) if b.startswith('promoList_segment_') and not b.endswith('_0'))
+        ordinary=admin(callback=cursor)
+        expected=stable_rows(ordinary,'segment')
+        assert expected and all(len(b.encode())<=64 for b in buttons(ordinary))
+        r=admin(callback=opens(ordinary,'segment')[0])
+        back=back_button(r)
+        r=admin(callback=back)
+        assert stable_rows(r,'segment')==expected and r['user']['step']=='none',r
+        assert not buttons(admin(callback=back))
+        admin(callback='promoSearch_segment')
+        r=admin(text='nav-fixture-')
+        cursor=next(b for b in buttons(r) if b.startswith('promoSearchPage_'))
+        second=admin(callback=cursor)
+        expected=stable_rows(second,'segment')
+        assert len(expected)==5,expected
+        r=admin(callback=opens(second,'segment')[0])
+        target=int(opens(second,'segment')[0].split('_')[2])
+        back=back_button(r)
+        # Existing draft preview/resume, then discard and re-open/apply.
+        r=admin(callback=f'promoEdit_segment_{target}')
+        key=json.loads(sql('SELECT temp FROM users WHERE userid=9001'))['draft_key']
+        title=sql(f'SELECT title FROM customer_segments WHERE id={target}')
+        r=field(r,'title','nav-fixture-discard')
+        r=admin(callback=next_button(r,'preview'))
+        r=admin(callback='promoResume_'+key)
+        r=admin(callback=next_button(r,'discard'))
+        r=admin(callback=next(b for b in buttons(r) if b.startswith('promoD_')))
+        assert back in buttons(r) and sql(f'SELECT title FROM customer_segments WHERE id={target}')==title
+        assert sql(f"SELECT COUNT(*) FROM promotion_admin_drafts WHERE draft_key='{key}'")=='0'
+        r=admin(callback=f'promoEdit_segment_{target}')
+        r=field(r,'title','nav-fixture-applied')
+        r=save(r)
+        assert back in buttons(r) and sql(f'SELECT title FROM customer_segments WHERE id={target}')=='nav-fixture-applied'
+        r=admin(callback=back)
+        assert stable_rows(r,'segment')==expected,r
+        create=next(b for b in buttons(r) if b.startswith('promoEdit_segment_0_'))
+        r=admin(callback=create)
+        key=json.loads(sql('SELECT temp FROM users WHERE userid=9001'))['draft_key']
+        r=field(r,'title','nav-fixture-never-committed')
+        r=admin(callback=next_button(r,'discard'))
+        r=admin(callback=next(b for b in buttons(r) if b.startswith('promoD_')))
+        assert stable_rows(r,'segment')==expected and sql(f"SELECT COUNT(*) FROM promotion_admin_drafts WHERE draft_key='{key}'")=='0',r
+        r=admin(callback=next(b for b in buttons(r) if b.startswith('promoEdit_segment_0_')))
+        r=field(r,'title','nav-fixture-created')
+        r=save(r)
+        created=int(sql("SELECT id FROM customer_segments WHERE title='nav-fixture-created'"))
+        state=json.loads(sql('SELECT temp FROM users WHERE userid=9001'))
+        assert state['nav']['id']==created,r
+        r=admin(callback=back_button(r))
+        assert stable_rows(r,'segment')==expected+[f'promoO_segment_{created}_'+cursor.rsplit('_',1)[1]],r
+        # A saved/exited draft remains accessible from the drafts hub,
+        # without trapping subsequent typed commands in navigation state.
+        r=admin(callback=next(b for b in buttons(r) if b.startswith('promoEdit_segment_0_')))
+        r=field(r,'title','nav-fixture-saved-draft')
+        key=json.loads(sql('SELECT temp FROM users WHERE userid=9001'))['draft_key']
+        r=admin(callback=next_button(r,'save'))
+        assert 'promoResume_'+key in buttons(r) and r['user']['step']=='none'
+        r=admin(callback='promoResume_'+key)
+        r=admin(callback=next_button(r,'discard'))
+        admin(callback=next(b for b in buttons(r) if b.startswith('promoD_')))
+        cases.append('navigation_keyset_search_create_apply_resume_discard_save_exit')
+
+        # Archive restores the original archived keyset even when the row
+        # is no longer a member of that list after successful restoration.
+        sql("UPDATE customer_segments SET archived_at=UTC_TIMESTAMP(6) WHERE title LIKE 'nav-fixture-%'")
+        r=admin(callback='promoArchive_segment_0')
+        cursor=next(b for b in buttons(r) if b.startswith('promoArchive_segment_') and not b.endswith('_0'))
+        r=admin(callback=cursor)
+        expected=stable_rows(r,'segment')
+        opened=opens(r,'segment')[0];target=int(opened.split('_')[2])
+        r=admin(callback=opened);back=back_button(r)
+        r=admin(callback=next(b for b in buttons(r) if b.startswith('promoAsk_segment_restore_')))
+        r=admin(callback=next(b for b in buttons(r) if b.startswith('promoSegmentRestore_')))
+        assert back in buttons(r) and sql(f'SELECT archived_at IS NULL FROM customer_segments WHERE id={target}')=='1'
+        r=admin(callback=back)
+        assert stable_rows(r,'segment')==expected[1:],r
+        # Actor-specific search tokens and currently authorized roles only.
+        sql("UPDATE setting SET value='operator' WHERE type='ADMIN_ROLE_2003'")
+        r=admin(actor=2003,callback='promoSearch_archived_segment')
+        r=admin(actor=2003,text='nav-fixture')
+        cb=opens(r,'segment')[0]
+        assert not buttons(admin(callback=cb))
+        r=admin(actor=2003,callback=cb);back=back_button(r)
+        sql("UPDATE setting SET value='support' WHERE type='ADMIN_ROLE_2003'")
+        assert not buttons(admin(actor=2003,callback=back))
+        sql("UPDATE users SET step='none',temp=NULL WHERE userid=2003")
+        cases.append('navigation_archive_restore_cursor_actor_role_and_stale_return')
+
+        # Coupon pagination uses its existing descending offset list owner.
+        # The detail links share the same return state with independent
+        # grant and archive operations, retaining their own write guards.
+        def disc(**kw):return run('discount_admin',actor=9001,**kw)
+        for i in range(22):
+            sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use,is_active) VALUES ('nav-coupon-{i}','percent',10,0,50,1,1)")
+        second=disc(callback='discount_codes_2')
+        opened=next(b for b in opens(second,'coupon') if sql(f"SELECT hash_id FROM discounts WHERE id={int(b.split('_')[2])}").startswith('nav-coupon-'))
+        target=int(opened.split('_')[2])
+        assert opened.endswith('_2_n')
+        toggle=next(b for b in buttons(second) if b.startswith(f'toggleDiscount{target}_'))
+        r=disc(callback=toggle)
+        assert opened in buttons(r) and sql(f'SELECT is_active FROM discounts WHERE id={target}')=='0'
+        r=admin(callback=opened);back=back_button(r)
+        r=disc(callback=next(b for b in buttons(r) if b.startswith(f'toggleDiscount{target}_')))
+        assert back in buttons(r) and sql(f'SELECT is_active FROM discounts WHERE id={target}')=='1'
+        r=disc(callback=f'editDGrantUser{target}')
+        assert r['user']['step']==f'grantDiscountUser{target}',r
+        r=disc(text='2001 2')
+        assert back in buttons(r) and r['user']['step']=='promoEdit',r
+        assert sql(f'SELECT COUNT(*) FROM discount_allowance_adjustments WHERE discount_id={target}')=='1'
+        r=disc(callback=f'delDiscountConfirm{target}')
+        assert f'promoView_coupon_{target}' in buttons(r),r
+        r=admin(callback=f'promoView_coupon_{target}')
+        assert back in buttons(r),r
+        r=disc(callback=f'delDiscountConfirm{target}')
+        confirm=next(b for b in buttons(r) if b.startswith(f'delDiscount{target}_'))
+        r=disc(callback=confirm)
+        assert back in buttons(r) and sql(f'SELECT archived_at IS NOT NULL FROM discounts WHERE id={target}')=='1',r
+        r=admin(callback=back)
+        assert opened not in buttons(r) and all(b.endswith('_2_n') for b in opens(r,'coupon')),r
+        r=disc(callback='discount_codes_archived')
+        r=admin(callback=next(b for b in opens(r,'coupon') if b.startswith(f'promoO_coupon_{target}_')))
+        r=admin(callback=back_button(r))
+        assert any(b.startswith(f'promoO_coupon_{target}_') and b.endswith('_a') for b in buttons(r)),r
+        cases.append('navigation_coupon_page_detail_toggle_grant_archive_cancel_and_back')
 
     result=dict(status='PASS',complete=True,cases=len(cases),scenarios=cases,external_requests=0,production_mutations=0)
     if args.report:args.report.write_text(json.dumps(result))

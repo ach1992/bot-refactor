@@ -12,7 +12,7 @@ Preview captures the proposed definition and referenced group revisions;
 explicit confirmation atomically applies that exact revision (or activates
 a new campaign or coupon). Stale drafts and changed group revisions require a fresh
 preview; an altered original target requires a new draft based on the current
-target. Discard removes only the draft payload after confirmation. Completion
+target. Discard removes the uncommitted draft record after confirmation. Save and exit keeps it available for later; navigating within the editor does not discard it. Completion
 receipts retain the result identity and prevent duplicate application.
 An active or scheduled campaign can be paused, resumed within its existing
 window, ended permanently and archived. Archive retains rule identities,
@@ -29,7 +29,9 @@ pausing is never a modification of an issued invoice or funded service.
   payable amount and combined effective units from the original quote.
 - Title, start and end are independent. Select now, an exact Gregorian date
   `YYYY-MM-DD HH:MM` in Asia/Tehran, a duration in hours/days, or no end as appropriate. Schedule instants
-  are epoch seconds; eligibility is start-inclusive, end-exclusive, without
+  are epoch seconds; a new rule set to start upon activation resolves its
+  start and relative duration at activation, not when the draft was opened.
+  Eligibility is start-inclusive, end-exclusive, without
   relying on Cron.
 - Monetary benefit: choose percent or fixed Toman, then enter the value;
   optional minimum and monetary cap. Additional whole GB/days: choose
@@ -102,8 +104,17 @@ subscription expiry expressed in future days. Native Rich blocks page long conte
 without truncating it. Navigation retains the captured count and checks
 the reconstructed projection fingerprint and existing action identity;
 a changed definition, label, sample or action requires a new preview.
+Selected customer references use numeric IDs only, including IDs whose
+customer rows are absent. A name or username change alone does not
+invalidate a numeric-ID projection. The summary shows the selection count
+and the last ten IDs in stored order; complete IDs remain available in
+dedicated preview detail pages and are included in the fingerprint.
 The existing activation/apply token remains the business revision gate,
-and an operator need not visit every page. Compact editor buttons still
+and an operator need not visit every page. Existing-rule previews also show
+only changed fields with their saved and proposed values before the full
+proposal. Unchanged live allowance is not a draft change. Redundant
+unrestricted legacy controls are omitted; actual legacy restrictions
+remain visible and explicitly clearable. Compact editor buttons still
 use display-only excerpts. No new stored preview copy or usage cap.
 Where an applicable paid commercial catalogue plan is available, it displays a
 one-item non-agent sample; for custom/add-on or absent compatible plan,
@@ -126,10 +137,36 @@ are not automatically promoted.
 
 ## Build reusable audiences
 
-Create a named group with a typed definition using the nested AND/OR
-condition editor. Add, edit or remove conditions and subgroups; choose
-metrics, comparisons and time windows with buttons and named customer
-selection. The optional advanced text editor accepts one condition per line. `ALL` / `ANY` start a group and
+Create a named group with a typed definition. Each condition screen explains
+its meaning; groups explicitly state whether all or at least one condition
+must hold. Numbered controls open the condition shown in the message body.
+Choose the condition category, comparison and time window with contextual
+guidance. Existing conditions expose direct value, operator, period and
+selection editing as applicable; a leaf edit leaves sibling conditions intact.
+An ALL/ANY group, including the root or a nested group, can be replaced
+with one condition or everyone. The original subtree survives navigation
+and cancellation until a valid replacement is completed in the draft.
+Selected customer lists and buttons use numeric IDs only. Name and username
+search remain available internally; a numeric query matches the exact ID,
+including absent IDs already selected. The selector starts with a compact
+summary, offers add/remove/replace and optional paged browsing and mixed
+batch input. Searching selected IDs stays within that selection. Explicit
+changes and selection differences apply only to that leaf. Named service,
+category, plan and group choices retain their numeric reference and title in
+both all/selected views; identical titles cannot hide distinct identities.
+Numeric field prompts retain the selected field and unit. Paging is a
+presentation concern, not a membership limit. Generated multi-ID display runs
+and condition coordinates are isolated in RTL text; numeric selection input
+accepts complete copied ID runs without modifying stored identities or joining
+malformed embedded control characters.
+The read-only customer check compares saved and proposed audience conditions
+using the shared evaluator against current local facts. The two overall results
+are shown first and evaluated independently: an incomplete draft or unavailable
+proposed group does not erase the saved result. Unavailable facts remain unknown;
+individual group results never establish full admission. It never admits an
+operation, reserves capacity, sends messages, or creates a trial campaign.
+Audience matching alone does not establish purchase eligibility.
+The optional advanced text editor accepts one condition per line. `ALL` / `ANY` start a group and
 `END` closes it. Top-level conditions default to AND. Examples:
 
     ALL
@@ -151,7 +188,22 @@ lists the accepted syntax, status values and scope options. Unknown
 evidence is not a proven zero. A locally date/status-valid subscription
 is not a live provider-quota claim. Saved definitions have content-bound
 revisions and stale edits are rejected. Existing audience meanings in
-coupons, gateway eligibility and broadcasts are preserved. Abandoned
+coupons, gateway eligibility and broadcasts are preserved. Group detail
+lists referencing rules and draft/automation dependencies. Opening an
+advertising dependency preserves the group's originating list/search cursor
+and dependency page in the actor's temporary navigation state, including
+while editing its draft, including staged future automation edits. A
+matching dependency origin takes priority over the ordinary automation-rule
+return. Named advertising group choices and dependency controls preserve
+the numeric reference even for duplicate or shortened titles. Advertising
+opened from Sales & Marketing returns
+there; the direct admin entry returns to the admin panel. Navigation does
+not confer permission or change any stored business definition. Archiving retains
+the definition and historical evidence but makes it unavailable for future
+promotion evaluations. Restoration restores group availability without
+activating paused or ended rules; automations with changed group revisions
+require review. Archive and restore both use revision-bound confirmation.
+Abandoned
 purchase includes expired or explicitly cancelled unadmitted drafts and
 issued original commercial buys conclusively closed without funding or
 service effects. Waiting, uncertain, funded or delivered originals are not
@@ -213,8 +265,7 @@ transition with the shared application command. Other trusted application
 callers use those same actor-authorized transactional commands, not
 Telegram-shaped inputs. Discard can only cancel an unadmitted draft;
 stopping admitted work uses the existing independent dispatch command.
-Known discarded drafts retain their revision and creation identity, but
-are excluded from dispatch history, outcome reports and retention selection.
+A confirmed discard immediately removes the entire unadmitted draft content, including the audience, title, media, controls, and schedule. Only the minimal revision and creation identity remain to reject stale callbacks and prevent replay from recreating it. These markers are excluded from dispatch history and outcome reports.
 Missing admission evidence alone does not classify installed legacy jobs
 as discarded drafts.
 
@@ -228,7 +279,14 @@ non-trackable state. Edit title/content/audience, manage
 buttons, scheduling, tracking, purpose, refresh and discard are separate
 applicable actions. The button editor distinguishes the authored label
 from its destination/action; named edit controls identify each button,
-including duplicate-label positions. Restore default and remove all are
+including duplicate-label positions. Edit text or a custom URL independently,
+or explicitly change the button action. Return to the originating draft
+or review screen, retaining context across button pages and input edits.
+Returning to review reads the current draft without sending content,
+reusing old approval controls or presenting an obsolete recipient count;
+refreshing the private content preview and obtaining valid approval remain
+deliberate actions.
+Restore default and remove all are
 explicit replacements of the configured layout; the existing empty,
 custom and inherited-default modes and stored button order remain intact.
 Forwarded content does not gain custom buttons or tracking unless the
@@ -253,7 +311,7 @@ atomically. Active rules stay active; paused or review-required rules stay
 paused until resumed. Earlier admitted occurrences and eligibility episode
 checkpoints remain intact. Timing changes align to future non-duplicate
 slots; content-only changes preserve the existing due cursor. Returning
-from CTA management to a staged-edit preview explains that only future
+from CTA management to the staged composer explains that only future
 sends may change; the existing schedule is required and immediate
 delivery is not offered. Ordinary scheduled drafts may still explicitly
 switch to immediate delivery in the schedule editor. Discarding a
