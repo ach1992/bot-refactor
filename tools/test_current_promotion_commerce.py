@@ -4,6 +4,7 @@ No production data, network, or legacy checkout engine."""
 from catalog_fixture import message as catalog_message
 from rich_presentation_fixture import visible_body
 from test_current_customer_groups import verify_groups
+from test_current_sales_campaigns import verify_campaigns
 import argparse
 import html
 import re
@@ -408,7 +409,7 @@ def main():
     ap=argparse.ArgumentParser()
     ap.add_argument('--run-disposable',required=True,action='store_true')
     ap.add_argument('--report',type=Path)
-    args=ap.parse_args();cases=verify_groups()
+    args=ap.parse_args();cases=verify_groups()+verify_campaigns()
     with owned.owned_database(ROOT/'database/current-schema.sql') as (w,env):
         def sql(q):return owned.sql_command(w,env,q,DB).strip()
         driver=w/'promotion-routes.php';write_route_driver(driver, DRIVER)
@@ -432,7 +433,7 @@ def main():
         def admin(**kw):return run('promotion_admin',actor=kw.pop('actor',9001),**kw)
         def next_button(r,suffix):return next(x for x in buttons(r) if x.endswith('_'+suffix))
         def guide(r,tail):
-            target=next((x for x in buttons(r) if x.startswith('promoG_') and x.endswith('_'+tail)),None)
+            target=next((x for x in buttons(r) if x.startswith(('promoG_','promoSC_')) and x.split('_',2)[2]==tail),None)
             assert target is not None,(tail,buttons(r),r)
             return admin(callback=target)
         def group_action(r,tail):
@@ -467,9 +468,18 @@ def main():
             if period is not None:r=group_action(r,period)
             return r
         def guide_home(r):
-            return guide(r,'home') if any(x.startswith('promoG_') and x.endswith('_home') for x in buttons(r)) else r
+            return guide(r,'home') if any(x.startswith(('promoG_','promoSC_')) and x.endswith('_home') for x in buttons(r)) else r
         def guide_open(r,name):
             r=guide_home(r)
+            if working().get('campaign_session'):
+                if name in ('title','segments'):
+                    return r,next_button(r,'section_name' if name=='title' else 'section_eligibility')
+                section=next(k for k,fields in {
+                    'copy':['publictitle','publicdescription'],'benefits':['money','volume','days'],
+                    'scope':['routes','servers','categories','plans'],'schedule':['start','end'],
+                    'limits':['remaining','limit','min','cap','priority','stack']}.items() if name in fields)
+                r=guide(r,'section_'+section)
+                return r,next_button(r,'field_'+name)
             section=next(k for k,fields in {
                 'identity':['title','code','publictitle','publicdescription'],
                 'benefit':['money','volume','days','min','cap'],
@@ -483,7 +493,8 @@ def main():
                 return set_group_name(r,value)
             r,target=guide_open(r,name);r=admin(callback=target)
             assert r['user']['step']=='promoEdit',r
-            if name=='stack':return guide_home(r)
+            campaign_editor=working().get('campaign_session',False)
+            if name=='stack':return guide_home(guide(r,'choose_'+value) if campaign_editor else r)
             if name in ('definition','audience'):
                 r=guide(r,'advanced_'+name)
                 event=next(e for e in reversed(r['events']) if e[0] in ('send','edit'))
@@ -495,6 +506,15 @@ def main():
                     'ALL\nbuy >= 1\nANY\nsubscription expired\nwallet >= 50000\nEND\nEND'},r
                 assert any(b.startswith('promoG_') and b.endswith(('_tree','_return')) for b in buttons(r)),r
             elif name in ('segments','plans','servers','categories','routes'):
+                if campaign_editor:
+                    r=guide(r,'all')
+                    if value!='all':
+                        if name=='routes':
+                            for item in ['standard','custom','renew','volume','day','auto_renew']:
+                                if item not in value.split(','):r=guide(r,'toggle_'+item)
+                        else:
+                            for item in value.split(','):r=guide(r,'toggle_'+item)
+                    return guide_home(guide(r,'confirm_selection'))
                 if value=='all':r=guide(r,'all')
                 else:
                     r=guide(r,'none')
@@ -519,18 +539,36 @@ def main():
                 if value=='-1':return guide_home(guide(r,'choose_unlimited'))
                 r=guide(r,'choose_number')
             r=admin(text=value)
-            assert any(b.startswith('promoG_') for b in buttons(r)),(name,value,r)
+            assert any(b.startswith(('promoG_','promoSC_')) for b in buttons(r)),(name,value,r)
             if name in ('definition','audience'):r=guide(r,'return')
             return guide_home(r)
-        def open_edit(mode,id=0):return admin(callback=f'promoEdit_{mode}_{id}')
+        def open_edit(mode,id=0):
+            r=admin(callback=f'promoEdit_{mode}_{id}')
+            if mode=='campaign' and id==0:r=admin(text='Campaign fixture')
+            return r
+        def campaign_discard(r):
+            r=guide_home(r)
+            b=next_button(r,'exit');first=admin(callback=b)
+            if first['events']==[['alert',catalog_message('payment.customer_groups.unsaved_exit'),True]]:
+                return admin(callback=b)
+            return first
         def save(r):
+            if any(b.startswith('promoSC_') for b in buttons(r)):
+                if not any(b.startswith('promoSC_') and b.endswith('_confirm') for b in buttons(r)):r=guide(r,'preview')
+                return guide(r,'confirm')
             if any(b.startswith('promoSG_') for b in buttons(r)):
                 if not any(b.endswith('_confirm') for b in buttons(r)):r=group_action(r,'preview')
                 return group_action(r,'confirm')
             if not any(b.startswith('promoA_') for b in buttons(r)):
                 r=admin(callback=next_button(r,'preview'))
             return admin(callback=next(b for b in buttons(r) if b.startswith('promoA_')))
-        def enable(r):return admin(callback=next(b for b in buttons(r) if b.startswith('promoState_enable_')))
+        def enable(r):
+            result=admin(callback=next(b for b in buttons(r) if b.startswith('promoState_enable_')))
+            if any(b.startswith('promoSC_') and b.endswith('_confirm') for b in buttons(result)):
+                result=guide(result,'confirm')
+                if any(b.startswith('promoView_campaign_') for b in buttons(result)):
+                    result=admin(callback=next(b for b in buttons(result) if b.startswith('promoView_campaign_')))
+            return result
         def latest(uid=2001):
             pid,h,price=sql(f"SELECT id,hash_id,price FROM pays WHERE user_id={uid} ORDER BY id DESC LIMIT 1").split('\t')
             return int(pid),h,int(price)
@@ -562,7 +600,7 @@ def main():
         cases.append('typed_promotion_commands_actor_instance_revision_replay_and_role')
         home=admin(callback='promoHome')
         assert set(buttons(home))=={'discount_codes','promoList_campaign_0','promoList_gift_0','promoList_topup_0','promoList_segment_0','promoList_report_0','promoDrafts_0','managePanel','broadcastRootMarketing'},home
-        assert not any(b.startswith('promoE_') for b in buttons(admin(actor=2003,callback='promoEdit_campaign_0')))
+        assert not buttons(admin(actor=2003,callback='promoEdit_campaign_0'))
         # A valid maximum-length public value must remain editable; only its
         # display excerpt is shortened. Search keeps the original predicate.
         def body(r):
@@ -577,13 +615,15 @@ def main():
             return payload
         def read_preview(r,prefix='promoP_',approval='promoA_',reverse=True):
             """Collect actual Rich route pages; continuation headings are not policy content."""
-            views=[r];actions=[b for b in buttons(r) if b.startswith(approval)]
+            if any(b.startswith('promoSC_') for b in buttons(r)):prefix='promoCP_';approval='promoSC_'
+            def approvals(result):return [b for b in buttons(result) if b.startswith(approval) and (approval!='promoSC_' or b.endswith('_confirm'))]
+            views=[r];actions=approvals(r)
             def navigation(result,index):
                 return [b for b in buttons(result) if b.startswith(prefix) and int(b.split('_')[-3])==index]
             while (forward:=navigation(views[-1],len(views))):
                 assert len(forward)==1 and len(forward[0].encode())<=64,forward
                 views.append(admin(callback=forward[0]))
-                assert [b for b in buttons(views[-1]) if b.startswith(approval)]==actions,views[-1]
+                assert approvals(views[-1])==actions,views[-1]
             result=views[-1];sections={};heading=None
             for index,view in enumerate(views):
                 blocks=rich_payload(view)['blocks']
@@ -605,7 +645,7 @@ def main():
                     assert len(back)==1,buttons(result)
                     result=admin(callback=back[0])
                     assert rich_payload(result)==rich_payload(views[index]),(index,result)
-                    assert [b for b in buttons(result) if b.startswith(approval)]==actions,result
+                    assert approvals(result)==actions,result
             return result,{k:'\n'.join(v) for k,v in sections.items()},views
         def message_field(key,value):
             return catalog_message('payment.promotions.'+key)+': '+str(value)
@@ -619,9 +659,8 @@ def main():
         r,target=guide_open(r,'publicdescription');r=admin(callback=target)
         assert len(visible(r))==4096 and visible(r).endswith('…') and '&lt;ویژه&gt;' in body(r),r
         nav=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))
-        key=nav['draft_key']
-        def stored():
-            return json.loads(sql(f"SELECT payload FROM promotion_admin_drafts WHERE draft_key='{key}'"))
+        key=nav['working_key']
+        def stored():return working()['draft']
         assert stored()['config']['public_description']==long
         r=guide(r,'choose_text')
         r=admin(text='x'*4097)
@@ -629,8 +668,7 @@ def main():
         assert stored()['config']['public_description']==long
         r=admin(text='توضیحات اصلاح‌شده')
         assert stored()['config']['public_description']=='توضیحات اصلاح‌شده'
-        r=guide_home(r);r=admin(callback=next_button(r,'discard'))
-        r=admin(callback=next(b for b in buttons(r) if b.startswith('promoD_')))
+        r=campaign_discard(r)
         assert sql(f"SELECT COUNT(*) FROM promotion_admin_drafts WHERE draft_key='{key}'")=='0'
         r=admin(callback='promoSearch_campaign')
         r=admin(text=long)
@@ -711,9 +749,9 @@ def main():
         r=guide_home(guide(r,'return'))
         r,target=guide_open(r,'plans');r=admin(callback=target)
         assert label(r,'_toggle_7')=='⬜ #7 — Plan' and label(r,'_toggle_7006')=='⬜ #7006 — Plan',r
-        r=guide(r,'none');r=guide(r,'toggle_7006');r=guide(r,'selected')
+        r=guide(r,'all');r=guide(r,'toggle_7006');r=guide(r,'selected')
         assert label(r,'_toggle_7006')=='✅ #7006 — Plan' and not any(b.endswith('_toggle_7') for b in buttons(r)),r
-        r=guide_home(guide(r,'return'))
+        r=guide_home(guide(r,'confirm_selection'))
         r,target=guide_open(r,'end');r=admin(callback=target);r=guide(r,'choose_days')
         assert all(catalog_message('payment.promotions.'+key) in visible(r) for key in ('end','guide_duration_days','guide_relative_duration_help','guide_numeric_input')),r
         r=admin(text='۷')
@@ -728,13 +766,11 @@ def main():
         r,target=guide_open(r,'volume');r=admin(callback=target);r=guide(r,'choose_multiplier')
         assert catalog_message('payment.promotions.volume') in visible(r) and catalog_message('payment.promotions.guide_multiplier') in visible(r),r
         r=admin(text='2');r=guide_home(r)
-        key=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['draft_key']
-        payload=json.loads(sql(f"SELECT payload FROM promotion_admin_drafts WHERE draft_key='{key}'"))
+        payload=working()['draft']
         assert payload['config']['scope']['plans']==[7006] and payload['relative_duration']==43200 and payload['amount']==50000 and payload['config']['volume']=={'kind':'ratio','numerator':1,'denominator':1},payload
         r,target=guide_open(r,'routes');r=admin(callback=target)
         assert catalog_message('payment.promotions.guide_renew') in label(r,'_toggle_renew'),r
-        r=guide_home(guide(r,'return'));r=admin(callback=next_button(r,'discard'))
-        admin(callback=next(b for b in buttons(r) if b.startswith('promoD_')))
+        r=campaign_discard(guide(r,'return'))
         sql("DELETE FROM server_plans WHERE id=7006")
         cases.append('shared_reference_identity_and_contextual_numeric_prompts')
         r=set_group_name(open_edit('segment'),'Guided nested group')
@@ -834,16 +870,13 @@ def main():
         r=open_edit('campaign',dependency)
         r=field(r,'segments',f'{guided_id},{sid2}')
         sql(f"UPDATE customer_segments SET archived_at=UTC_TIMESTAMP(6) WHERE id={sid2}")
-        r,target=guide_open(r,'audience');r=admin(callback=target)
         before=sql("CHECKSUM TABLE discounts,promotion_admin_drafts,customer_segments,discount_redemptions,wallet_entries,pays,send_list")
-        r=guide(r,'check_user');r=admin(text='2002')
-        result=visible(r)
-        assert current+' — '+catalog_message('payment.promotions.check_overall',result=catalog_message('payment.promotions.check_matches')) in result,result
-        assert proposed+' — '+catalog_message('payment.promotions.check_overall',result=catalog_message('payment.promotions.check_unknown')) in result,result
-        assert catalog_message('payment.promotions.health_unavailable_group') in result and f'#{sid2} — ' in result,result
+        r=guide(r,'preview')
+        r,invalid,_=read_preview(r)
+        assert not any(b.endswith('_confirm') for b in buttons(r)),r
+        assert f'#{sid2} — ' in invalid[catalog_message('payment.campaigns.preview_eligibility')],invalid
         assert sql("CHECKSUM TABLE discounts,promotion_admin_drafts,customer_segments,discount_redemptions,wallet_entries,pays,send_list")==before
-        r=guide(r,'tree');r=guide(r,'return');r=guide_home(r)
-        r=admin(callback=next_button(r,'discard'));r=admin(callback=next(b for b in buttons(r) if b.startswith('promoD_')))
+        r=campaign_discard(guide(r,'preview_back'))
         sql(f"UPDATE customer_segments SET archived_at=NULL WHERE id={sid2}")
         sql(f"DELETE FROM discounts WHERE id={dependency}")
         cases.append('read_only_unavailable_proposed_group_keeps_saved_result')
@@ -862,17 +895,6 @@ def main():
         long_desc=('توضیحات <ویژه> & 🧪\nبستهٔ اینترنت. '*200)[:4090]+' END!'
         extra_ids=list(range(310001,310481))
         expression='ALL\nusers '+','.join(map(str,[2001,2002,300001]+extra_ids))+'\nwallet >= 1000000\nANY\nbuy >= 0\nvolume >= 2 0\ntime <= 3 30\nnet >= 0 0\nabandoned 0\nsubscription expiring 7 servers=2,702 plans=7,7007,7999 categories=1,701\nEND\nEND'
-        r=open_edit('campaign')
-        for field_name,value in [('title','Rich complex fixture'),('publictitle','Public <literal> &'),('publicdescription',long_desc),
-            ('money','20%'),('volume','2x'),('days','+5'),('min','10'),('cap','15'),
-            ('routes','standard,renew'),('servers','2,702'),('categories','1,701'),('plans','7,7007'),
-            ('segments',f'{sid},{named}'),('audience',expression),('remaining','3'),('limit','2'),('priority','7'),('stack','yes'),('end','3d')]:
-            r=field(r,field_name,value)
-        key=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['draft_key']
-        def business_snapshot():
-            return sql("CHECKSUM TABLE discounts,promotion_admin_drafts,discount_redemptions,discount_allowance_adjustments,wallet_entries,pays")
-        payload=json.loads(sql(f"SELECT payload FROM promotion_admin_drafts WHERE draft_key='{key}'"))
-        cfg=payload['config']
         expected_audience={'kind':'all','conditions':[
             {'kind':'users','ids':[2001,2002,300001]+extra_ids}, {'kind':'wallet','operator':'at_least','amount':1000000},
             {'kind':'any','conditions':[
@@ -882,136 +904,97 @@ def main():
                 {'kind':'net_spend','operator':'at_least','amount':0,'days':0},
                 {'kind':'abandoned_buy','days':0},
                 {'kind':'subscription','status':'expiring','days':7,'scope':{'servers':[2,702],'plans':[7,7007,7999],'categories':[1,701]}}]}]}
-        assert cfg['audience']==expected_audience,cfg
-        assert cfg['scope']=={'servers':[2,702],'categories':[1,701],'plans':[7,7007]} and cfg['segments']==[sid,named],cfg
+        sql(f"UPDATE customer_segments SET definition='{json.dumps(expected_audience,separators=(',',':'))}' WHERE id={named}")
+        r=open_edit('campaign')
+        for field_name,value in [('title','Rich complex fixture'),('publictitle','Public <literal> &'),('publicdescription',long_desc),
+            ('money','20%'),('volume','2x'),('days','+5'),('min','10'),('cap','15'),
+            ('routes','standard,renew'),('servers','2,702'),('categories','1,701'),('plans','7,7007'),
+            ('segments',f'{sid},{named}'),('remaining','3'),('limit','2'),('priority','7'),('stack','yes'),('end','3d')]:
+            r=field(r,field_name,value)
+        key=working()['working_key'];payload=working()['draft'];cfg=payload['config']
+        assert 'audience' not in cfg and cfg['scope']=={'servers':[2,702],'categories':[1,701],'plans':[7,7007]} and cfg['segments']==[sid,named],cfg
         assert cfg['public_description']==long_desc and cfg['volume']=={'kind':'ratio','numerator':1,'denominator':1} and cfg['days']=={'kind':'fixed','value':5},cfg
-        before=business_snapshot()
-        first=admin(callback=next_button(r,'preview'))
-        old_action=next(b for b in buttons(first) if b.startswith('promoA_'))
-        old_nav=next(b for b in buttons(first) if b.startswith('promoP_'))
-        assert old_nav.split('_')[-2]=='2',first
-        # Ordinary membership changes do not alter the captured count.
+        assert payload['start']==0 and payload['relative_duration']==259200,payload
+        def business_snapshot():
+            return sql("CHECKSUM TABLE discounts,promotion_admin_drafts,discount_redemptions,discount_allowance_adjustments,wallet_entries,pays")
+        before=business_snapshot();first=guide(r,'preview')
+        old_action=next_button(first,'confirm');old_nav=next(b for b in buttons(first) if b.startswith('promoCP_'))
         sql("UPDATE users SET wallet=999999 WHERE userid=2002")
         r,sections,views=read_preview(first)
         assert len(views)>=2 and business_snapshot()==before,sections
         msg=lambda key,**kw:catalog_message('payment.promotions.'+key,**kw)
-        date=lambda stamp:datetime.fromtimestamp(stamp,ZoneInfo('Asia/Tehran')).strftime('%Y-%m-%d %H:%M')
-        identity='\n'.join([message_field('title','Rich complex fixture'),message_field('public_title','Public <literal> &'),message_field('public_description',long_desc)])
-        benefit='\n'.join([message_field('money','20%'),message_field('volume',msg('extra_percent',percent='100')),message_field('days',msg('extra_fixed',value=catalog_message('plan_units.days',value='5'))),message_field('min','10'),message_field('cap','15')])
-        assert payload['start']==0 and payload['relative_duration']==259200,payload
-        schedule='\n'.join([message_field('start',msg('start_on_activation')),message_field('end',msg('duration_from_start_days',duration='3'))])
-        limits='\n'.join([message_field('remaining','3'),message_field('limit','2'),message_field('priority','7'),message_field('stack',msg('guide_on'))])
+        cm=lambda key:catalog_message('payment.campaigns.'+key)
         h_all=msg('guide_all_conditions');h_any=msg('guide_any_condition')
-        all_history=catalog_message('phone_admin.all_history')
-        scope_and=catalog_message('phone_admin.scope_and')
-        missing=msg('preview_missing_reference')
-        selected_users=msg('guide_users')
-        all_help=msg('group_all_help');any_help=msg('group_any_help')
+        scope_and=catalog_message('phone_admin.scope_and');missing=msg('preview_missing_reference')
+        selected_users=msg('guide_users');all_help=msg('group_all_help');any_help=msg('group_any_help')
         def selected_summary(ids):
             return catalog_message('admin_rich.selected_count')+': '+str(len(ids))+'\n'+catalog_message('admin_rich.last_ids')+':\n'+'\n'.join(map(str,ids[-10:]))
-        def coordinate(path, label):
-            return '\u2002'*path.count('.')+'\u2066'+path+'\u2069 — '+label
-        user_ids=[2001,2002,300001]+extra_ids
-        user_label=coordinate('1.1',selected_users)
-        scope_lines=[
-            message_field('routes',msg('guide_standard')+msg('guide_separator')+msg('guide_renew')),
-            msg('servers')+':','#2 — Server','#702 — Server <two> &',
-            msg('categories')+':','#1 — Category','#701 — Category <two> &',
-            msg('plans')+':','#7 — Plan','#7007 — '+plan_name,msg('audience')+':',
-            msg('commercial_scope_help'),h_all+' (1) — '+all_help,coordinate('1',h_all+' (3) — '+all_help),
-            user_label,selected_summary(user_ids),msg('full_ids_in_details'),
-            coordinate('1.2',msg('guide_wallet')+' '+msg('guide_at_least')+' 1000000'),
-            coordinate('1.3',h_any+' (6) — '+any_help),
-            coordinate('1.3.1',msg('guide_buy')+' '+msg('guide_at_least')+' 0 — '+all_history),
-            coordinate('1.3.2',msg('preview_volume_count')+' '+msg('guide_at_least')+' 2 — '+all_history),
-            coordinate('1.3.3',msg('preview_time_count')+' '+msg('guide_at_most')+' 3 — '+msg('guide_window_days',days=30)),
-            coordinate('1.3.4',msg('guide_net')+' '+msg('guide_at_least')+' 0 — '+all_history),
-            coordinate('1.3.5',msg('guide_abandoned')+' — '+all_history),
-            coordinate('1.3.6',msg('guide_subscription')+' — '+msg('guide_expiring')+' — '+msg('preview_future_days',days=7)+' — '+catalog_message('phone_admin.local_subscription')),
-            '\u2002'*2+scope_and,
-            '\u2002'*2+msg('servers'),'\u2002'*2+'  #2 — Server','\u2002'*2+'  #702 — Server <two> &',
-            '\u2002'*2+msg('plans'),'\u2002'*2+'  #7 — Plan','\u2002'*2+'  #7007 — '+plan_name,'\u2002'*2+'  #7999 — '+missing,
-            '\u2002'*2+msg('categories'),'\u2002'*2+'  #1 — Category','\u2002'*2+'  #701 — Category <two> &',
-            msg('preview_any_named_group'),
-            f'#{sid} — Target customers',h_any+' (2) — '+any_help,coordinate('1',selected_users),
-            selected_summary([2001,2002]),coordinate('2',msg('guide_wallet')+' '+msg('guide_at_least')+' 2000000'),
-            f'#{named} — '+group_name,selected_users,selected_summary([2002]),scope_and]
+        def coordinate(path,label):return '\u2002'*path.count('.')+'\u2066'+path+'\u2069 — '+label
+        assert sections[cm('preview_copy')]=='\n'.join([message_field('public_title','Public <literal> &'),message_field('public_description',long_desc)]),sections
+        assert sections[cm('preview_benefits')]=='\n'.join([message_field('money','20%'),message_field('volume',msg('extra_percent',percent='100')),message_field('days',msg('extra_fixed',value=catalog_message('plan_units.days',value='5')))]),sections
+        scope=sections[cm('preview_scope')]
+        for line in ['#2 — Server','#702 — Server <two> &','#1 — Category','#701 — Category <two> &','#7 — Plan','#7007 — '+plan_name,scope_and]:
+            assert line in scope,(line,scope)
+        eligibility=sections[cm('preview_eligibility')]
+        for line in [f'#{sid} — Target customers',f'#{named} — '+group_name,msg('preview_any_named_group'),
+            msg('guide_wallet')+' '+msg('guide_at_least')+' 1000000',msg('preview_volume_count')+' '+msg('guide_at_least')+' 2',
+            msg('preview_time_count')+' '+msg('guide_at_most')+' 3',msg('preview_missing_reference'),'#7999']:
+            assert line in eligibility,(line,eligibility)
+        detail=sections[msg('full_user_ids')]
+        assert all(re.search(r'(?<!\d)'+str(i)+r'(?!\d)',detail) for i in extra_ids),detail
+        assert 'در 0 روز گذشته' not in eligibility
         sample=msg('plan_sample',plan='Plan',route=msg('guide_standard'),base='100',final='85',
             volume=catalog_message('plan_units.gb',value='2 → 4'),days=catalog_message('plan_units.days',value='30 → 35'))
-        expected={msg('preview'):msg('guide_draft_status'),msg('guide_identity'):identity,msg('guide_benefits'):benefit,
-            msg('guide_scope'):'\n'.join(scope_lines),msg('guide_schedule'):schedule,msg('guide_limits'):limits,
-            msg('preview_estimate_title'):msg('estimate',count='2')+'\n'+sample,
-            msg('full_user_ids'):'\n'.join([msg('audience')+' — '+user_label]+
-                ['\u2066'+msg('guide_separator').join(map(str,user_ids[i:i+10]))+'\u2069' for i in range(0,len(user_ids),10)])}
-        assert sections==expected,(sections,expected)
-        assert 'در 0 روز گذشته' not in sections[msg('guide_scope')]
-        assert sql(f"SELECT payload FROM promotion_admin_drafts WHERE draft_key='{key}'") and json.loads(sql(f"SELECT payload FROM promotion_admin_drafts WHERE draft_key='{key}'"))==payload
+        assert sections[cm('preview_sample')]==msg('estimate',count='2')+'\n'+sample,sections
+        assert working()['draft']==payload and sql(f"SELECT COUNT(*) FROM promotion_admin_drafts WHERE draft_key='{key}'")=='0'
         cases.append('rich_nested_exact_history_windows_activity_counts_and_subscription_scope')
-        # A material arithmetic sample change invalidates all old pages.
         sql("UPDATE server_plans SET price=200 WHERE id=7")
-        stale=admin(callback=old_nav);assert not any(b.startswith('promoA_') for b in buttons(stale)),stale
+        stale=admin(callback=old_nav);assert not buttons(stale),stale
         sql("UPDATE server_plans SET price=100 WHERE id=7; UPDATE users SET wallet=1000000 WHERE userid=2002")
-        r=admin(callback=next(b for b in buttons(first) if b.startswith('promoResume_')))
-        r=admin(callback=next_button(r,'preview'))
-        r,again,_=read_preview(r)
-        assert again==expected,(again,expected)
+        r=guide(first,'preview_back');r=guide(r,'preview');r,again,_=read_preview(r)
+        assert again==sections,(again,sections)
         cases.append('rich_commercial_full_literal_policy_forward_backward_sample_and_approval')
-        # R1: both archived and absent groups remain individually visible,
-        # without partial audience estimate or business approval.
-        old_action=next(b for b in buttons(r) if b.startswith('promoA_'))
-        old_nav=next(b for b in buttons(r) if b.startswith('promoP_'))
+        old_action=next_button(r,'confirm');old_nav=next(b for b in buttons(r) if b.startswith('promoCP_'))
         sql(f"UPDATE customer_segments SET archived_at=UTC_TIMESTAMP(6) WHERE id={named}")
         before=business_snapshot()
-        stale=admin(callback=old_nav);assert not any(b.startswith('promoA_') for b in buttons(stale)),stale
+        assert not buttons(admin(callback=old_nav))
         admin(callback=old_action);assert business_snapshot()==before
-        r=admin(callback='promoResume_'+key)
-        r=admin(callback=next_button(r,'preview'))
-        r,invalid,_=read_preview(r)
-        assert not any(b.startswith('promoA_') for b in buttons(r)),r
-        assert msg('preview_unavailable') in invalid[msg('preview')]
-        assert msg('preview_estimate_unavailable') in invalid[msg('preview_estimate_title')] and 'مطابق شرایط در حال حاضر:' not in invalid[msg('preview_estimate_title')]
-        assert f'#{named} — {group_name} — '+msg('preview_unavailable_reference') in invalid[msg('guide_scope')]
-        assert f'#{sid} — Target customers' in invalid[msg('guide_scope')] and '#7007 — '+plan_name in invalid[msg('guide_scope')]
-        assert invalid[msg('guide_identity')]==identity and invalid[msg('guide_benefits')]==benefit
+        r=guide(r,'preview_back');r=guide(r,'preview');r,invalid,_=read_preview(r)
+        assert not any(b.endswith('_confirm') for b in buttons(r)),r
+        assert msg('preview_unavailable') in invalid[cm('preview')]
+        assert msg('preview_estimate_unavailable') in invalid[cm('preview_sample')]
+        assert f'#{named} — {group_name} — '+msg('preview_unavailable_reference') in invalid[cm('preview_eligibility')]
+        assert f'#{sid} — Target customers' in invalid[cm('preview_eligibility')] and '#7007 — '+plan_name in invalid[cm('preview_scope')]
+        assert invalid[cm('preview_copy')]==sections[cm('preview_copy')] and invalid[cm('preview_benefits')]==sections[cm('preview_benefits')]
         assert business_snapshot()==before
         sql(f"DELETE FROM customer_segments WHERE id={named}")
-        r=admin(callback='promoResume_'+key);r=admin(callback=next_button(r,'preview'))
-        r,invalid,_=read_preview(r)
-        assert f'#{named} — '+missing in invalid[msg('guide_scope')] and not any(b.startswith('promoA_') for b in buttons(r)),r
-        r=admin(callback='promoResume_'+key);r=field(r,'segments',str(sid))
+        r=guide(r,'preview_back');r=guide(r,'preview');r,invalid,_=read_preview(r)
+        assert f'#{named} — '+missing in invalid[cm('preview_eligibility')] and not any(b.endswith('_confirm') for b in buttons(r)),r
+        r=guide(r,'preview_back');r=field(r,'segments',str(sid))
         sql("UPDATE server_plans SET active=0 WHERE id=7007")
-        before=business_snapshot()
-        r=admin(callback=next_button(r,'preview'))
-        r,invalid,_=read_preview(r)
-        assert '#7007 — '+plan_name+' — '+msg('preview_unavailable_reference') in invalid[msg('guide_scope')]
-        assert msg('estimate',count='2') in invalid[msg('preview_estimate_title')] and msg('sample_unavailable') in invalid[msg('preview_estimate_title')]
-        assert not any(b.startswith('promoA_') for b in buttons(r)) and business_snapshot()==before
+        before=business_snapshot();r=guide(r,'preview');r,invalid,_=read_preview(r)
+        assert '#7007 — '+plan_name+' — '+msg('preview_unavailable_reference') in invalid[cm('preview_scope')]
+        assert msg('estimate',count='2') in invalid[cm('preview_sample')] and msg('sample_unavailable') in invalid[cm('preview_sample')]
+        assert not any(b.endswith('_confirm') for b in buttons(r)) and business_snapshot()==before
         sql("UPDATE server_plans SET active=1 WHERE id=7007")
-        r=admin(callback='promoResume_'+key);r=save(r)
+        r=guide(r,'preview_back');r=save(r)
         complex_id=int(sql("SELECT id FROM discounts WHERE title='Rich complex fixture'"))
         assert sql(f"SELECT is_active FROM discounts WHERE id={complex_id}")=='1'
-        # An inactive saved rule with a now unavailable commercial plan
-        # must show the exact reference but not Enable.
         r=admin(callback=f'promoView_campaign_{complex_id}')
         r=admin(callback=next(b for b in buttons(r) if b.startswith('promoState_pause_')))
         enabled=next(b for b in buttons(r) if b.startswith('promoState_enable_'))
         sql("UPDATE server_plans SET active=0 WHERE id=7007")
-        before=business_snapshot()
-        r=admin(callback=f'promoView_campaign_{complex_id}')
+        before=business_snapshot();r=admin(callback=f'promoView_campaign_{complex_id}')
         r,invalid,_=read_preview(r,'promoV_','promoState_enable_')
-        assert '#7007 — '+plan_name+' — '+msg('preview_unavailable_reference') in invalid[msg('guide_scope')]
+        assert '#7007 — '+plan_name+' — '+msg('preview_unavailable_reference') in invalid[cm('preview_scope')]
         assert not any(b.startswith('promoState_enable_') for b in buttons(r)) and f'promoEdit_campaign_{complex_id}' in buttons(r),r
         admin(callback=enabled);assert business_snapshot()==before
         sql("DELETE FROM server_plans WHERE id=7007")
-        r=admin(callback=f'promoView_campaign_{complex_id}')
-        r,invalid,_=read_preview(r,'promoV_','promoState_enable_')
-        assert '#7007 — '+missing in invalid[msg('guide_scope')] and not any(b.startswith('promoState_enable_') for b in buttons(r)),r
+        r=admin(callback=f'promoView_campaign_{complex_id}');r,invalid,_=read_preview(r,'promoV_','promoState_enable_')
+        assert '#7007 — '+missing in invalid[cm('preview_scope')] and not any(b.startswith('promoState_enable_') for b in buttons(r)),r
         r=open_edit('campaign',complex_id);r=field(r,'plans','7');r=save(r)
-        r=admin(callback=f'promoView_campaign_{complex_id}')
-        r,repaired,_=read_preview(r,'promoV_','promoState_enable_')
-        # Historical subscription scope still references the absent plan;
-        # that is a valid predicate, not a new approval restriction.
-        assert '#7007 — '+missing in repaired[msg('guide_scope')] and msg('preview_unavailable') not in repaired[msg('preview')]
+        r=admin(callback=f'promoView_campaign_{complex_id}');r,repaired,_=read_preview(r,'promoV_','promoState_enable_')
+        assert msg('preview_unavailable') not in repaired[cm('saved_title')]
         enable(r);assert sql(f"SELECT is_active FROM discounts WHERE id={complex_id}")=='1'
         r=admin(callback=f'promoView_campaign_{complex_id}')
         r=admin(callback=next(b for b in buttons(r) if b.startswith('promoAsk_campaign_end_')))
@@ -1098,21 +1081,17 @@ def main():
         r=field(r,'remaining','2')
         r=field(r,'stack','yes')
         r=field(r,'end','3d')
-        nav=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))
-        assert 'draft' not in nav
-        key=nav['draft_key']
-        r=admin(callback=next_button(r,'save'))
+        nav=working();key=nav['working_key']
+        assert sql(f"SELECT COUNT(*) FROM promotion_admin_drafts WHERE draft_key='{key}'")=='0'
+        r=guide(r,'save')
         assert sql("SELECT COUNT(*) FROM discounts WHERE title='Winter gift'")=='0'
-        assert r['user']['step']=='none' and 'promoResume_'+key in buttons(r),r
-        admin(callback='promoHome')
-        r=admin(callback='promoResume_'+key)
-        r=admin(callback=next_button(r,'preview'))
-        old_apply=next(b for b in buttons(r) if b.startswith('promoA_'))
+        assert r['user']['step']=='none' and 'promoCampaignDrafts' in buttons(r),r
+        r=admin(callback='promoCampaignDrafts');r=group_path(r,'draft_'+key,'resume')
+        r=guide(r,'preview');old_apply=next_button(r,'confirm')
         sql(f"UPDATE customer_segments SET revision=REPEAT('e',32) WHERE id={sid}")
         admin(callback=old_apply)
         assert sql("SELECT COUNT(*) FROM discounts WHERE title='Winter gift'")=='0'
-        r=admin(callback='promoResume_'+key)
-        r=save(r)
+        r=guide(r,'preview_back');r=save(r)
         rid=int(sql("SELECT id FROM discounts WHERE title='Winter gift'"))
         assert rid>0 and sql(f"SELECT is_active,enabled_at IS NOT NULL FROM discounts WHERE id={rid}")=='1\t1',r
         assert sql(f"SELECT state FROM promotion_admin_drafts WHERE draft_key='{key}'")=='applied'
@@ -1245,7 +1224,7 @@ def main():
         assert json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['draft']['filter']==before_filter
         rv=report_click(rv,'result')
         assert 'سفارش تأمین‌وجه‌شده: 1' in visible_body(rv['events'][-1][1]),rv
-        assert report_reset_labels(rv)==[catalog_message('payment.promotions.report_clear_filters')],rv
+        assert report_reset_labels(rv)==[catalog_message('payment.campaigns.report_reset')],rv
         nav=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))
         assert nav['draft']['filter']['route']=='standard' and nav['draft']['filter']['server']==2 and nav['draft']['filter']['plan']==7,nav
         admin(callback=stale)

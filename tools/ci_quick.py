@@ -520,6 +520,11 @@ REQUIRED_SCENARIOS = {
         "wallet specific report filters, truthful labels and safe unused draft discard",
     ),
     "current_promotion_commerce": (
+        "campaign_working_only_confirmed_selection_and_rollback",
+        "campaign_explicit_save_resume_dirty_exit",
+        "campaign_nested_group_stale_preview_and_atomic_activation",
+        "campaign_explicit_resume_end_archive_and_retained_report",
+        "campaign_upgrade_inventory_readonly_legacy_classification_and_inline",
         "group_schema_widen_preserves_live_data_and_unrelated_sessions",
         "group_every_condition_contextual_period_scope_edit_zero_and_preview_integrity",
         "group_equal_size_true_set_delta_restricted_search_readonly_stale_target",

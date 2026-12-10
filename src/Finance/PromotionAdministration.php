@@ -49,6 +49,10 @@ function achbotPromotionAdminValidationRow(array $draft,?array $current,int $now
     }
     $mode=$draft['mode'];
     if (!in_array($mode,['coupon','campaign','gift','topup'],true)) throw new InvalidArgumentException('promotion_editor_kind');
+    if ($mode==='campaign' &&
+        (($draft['audience_type']??'all')!=='all' || (int)($draft['audience_user_id']??0)!==0 ||
+            array_key_exists('audience',$draft['config'])))
+        throw new InvalidArgumentException('promotion_campaign_audience_migration');
     $config=json_encode($draft['config'],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
     if ($mode==='coupon' && $current!==null) {
         if ($current['rule_mode']!=='coupon') throw new DomainException('promotion_editor_closed');
