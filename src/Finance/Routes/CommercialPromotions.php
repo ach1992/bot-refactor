@@ -70,7 +70,9 @@ function achbotCommercialExit(array $cached,array $e,bool $save,int $now): void 
     $actor=(int)$from_id;$primary=(int)$admin;$next=null;$nav=$e['nav']??null;$mode=$e['draft']['mode'];
     if ($save) {
         achbotPromotionEditorApply($e['draft'],'title',$e['draft']['title'],$now);
-        $view=achbotPromotionListView($connection,$mode,0);
+        if ($mode==='coupon' && ($nav['back']['kind']??null)==='list')
+            [$next,$view]=achbotPromotionReturnView($connection,$nav);
+        else $view=achbotPromotionListView($connection,$mode,0);
         $view[0]=achbotMessage('payment.customer_groups.draft_saved')."\n\n".$view[0];
     } elseif (isset($e['return_draft'])) {
         $next=$e['return_draft'];$next['token']=bin2hex(random_bytes(8));$next['screen']='draft_list';
@@ -107,14 +109,14 @@ function achbotCommercialConfirm(array $cached,array $e,int $now): void {
     }
     try {
         if (!achbotPromotionEditorTransition($cached,$next,static function(mysqli $db) use($e,$actor,$primary,$action,$now,&$id):void {
-        if (!empty($e['resume'])) {
-            $id=$e['draft']['id'];
-            achbotPromotionAdminStateLocked($db,$actor,$primary,$id,'enable',$e['preview']['token'],$now);
-            return;
-        }
-        achbotPromotionWorkingSaveLocked($db,$actor,$primary,$e);
-        $id=achbotPromotionDraftApplyLocked($db,$actor,$primary,$e['working_key'],$action,$e['preview']['token'],$now);
-    })) throw new DomainException('promotion_editor_stale');
+            if (!empty($e['resume'])) {
+                $id=$e['draft']['id'];
+                achbotPromotionAdminStateLocked($db,$actor,$primary,$id,'enable',$e['preview']['token'],$now);
+                return;
+            }
+            achbotPromotionWorkingSaveLocked($db,$actor,$primary,$e);
+            $id=achbotPromotionDraftApplyLocked($db,$actor,$primary,$e['working_key'],$action,$e['preview']['token'],$now);
+        })) throw new DomainException('promotion_editor_stale');
     } finally {
         if ($lease!==null) {try {$q=achbotProviderStatement($connection,'SELECT RELEASE_LOCK(?)','s',[$lease]);$q->close();} catch (Throwable $ignored) {}}
     }

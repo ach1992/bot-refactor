@@ -744,7 +744,7 @@ try {
         $id=0;$key=$promoEditor['draft_key'];
         $nav=achbotPromotionNavigation($promoEditor,$draft['mode'],(int)$draft['id']);
         $lease=null;
-        if (in_array($draft['mode'],['coupon','gift'],true) && $draft['id']===null) {
+        if ($draft['mode']==='gift' && $draft['id']===null) {
             $lease=achbotDiscountCodeLease($connection,$draft['code']);
             if ((int)(achbotProviderRow($connection,'SELECT GET_LOCK(?,0) AS acquired','s',[$lease])['acquired']??0)!==1)
                 throw new DomainException('discount_code_busy');
@@ -760,10 +760,7 @@ try {
         } finally {
             if ($lease!==null) {try {$q=achbotProviderStatement($connection,'SELECT RELEASE_LOCK(?)','s',[$lease]);$q->close();} catch (Throwable $e) {}}
         }
-        if ($draft['mode']==='coupon' && $nav===null) {
-            achbotPromotionEmit([achbotMessage('payment.promotions.saved'),achbotPromotionKeyboard([
-                [achbotPromotionButton(achbotMessage('legacy_buttons.back_button'),'editDiscount'.$id)]])],true);
-        } else achbotPromotionEmit(achbotPromotionDetailView($connection,$draft['mode'],$id,nav:$nav),true);
+        achbotPromotionEmit(achbotPromotionDetailView($connection,$draft['mode'],$id,nav:$nav),true);
         return;
     }
     if ($promoCallback && preg_match('/^promoD_([a-f0-9]{16})$/D',$data,$m) &&
@@ -782,7 +779,7 @@ try {
     if ($previewPage || $previewOpen) {
         $token=$previewPage?$pg[1]:$pv[1];
         if (!hash_equals($promoEditor['token'],$token)) throw new DomainException('promotion_editor_stale');
-        $action=in_array($draft['mode'],['campaign','coupon','gift','topup'],true) && $draft['id']===null?'activate':'apply';
+        $action=in_array($draft['mode'],['gift','topup'],true) && $draft['id']===null?'activate':'apply';
         $facts=achbotPromotionDraftPreview($connection,$promoActor,$promoPrimary,$promoEditor['draft_key'],$action,$promoNow,!$previewPage,true);
         if ($facts['draft']!==$draft) throw new DomainException('promotion_editor_stale');
         if ($previewPage) $facts['count']=$facts['count_available'] && $pg[3]!=='x'?achbotPromotionInputInt($pg[3]):null;
@@ -790,7 +787,7 @@ try {
             achbotMessage('payment.promotions.guide_draft_status')));
         $rows=[];
         if ($facts['token']!==null)
-            $rows[]=[achbotPromotionButton($action==='activate'?achbotMessage($draft['mode']==='coupon'?'payment.promotions.activate_coupon':'payment.promotions.draft_activate'):achbotMessage('payment.promotions.draft_apply'),'promoA_'.$promoEditor['token'].'_'.$action.'_'.$facts['token'])];
+            $rows[]=[achbotPromotionButton($action==='activate'?achbotMessage('payment.promotions.draft_activate'):achbotMessage('payment.promotions.draft_apply'),'promoA_'.$promoEditor['token'].'_'.$action.'_'.$facts['token'])];
         $rows[]=[achbotPromotionButton(achbotMessage('legacy_buttons.back_button'),'promoResume_'.$promoEditor['draft_key'])];
         achbotPromotionEmit(achbotPromotionRichPreviewView($pages,$rows,$facts['identity'],'promoP_'.$token.'_',$facts['count'],
             $previewPage?achbotPromotionInputInt($pg[2]):0,$previewPage?$pg[4]:null),true);return;
@@ -807,7 +804,7 @@ try {
                 [achbotPromotionButton(achbotMessage('legacy_buttons.back_button'),'promoResume_'.$promoEditor['draft_key'])]
             ])],true);return;
         }
-        if (!isset(achbotPromotionEditorFields($draft['mode'],in_array($draft['mode'],['coupon','gift'],true) && $draft['id']===null)[$field])) throw new DomainException('promotion_editor_stale');
+        if (!isset(achbotPromotionEditorFields($draft['mode'],$draft['mode']==='gift' && $draft['id']===null)[$field])) throw new DomainException('promotion_editor_stale');
         $promoEditor['field']=$field;$promoEditor['token']=bin2hex(random_bytes(8));
         if (!achbotPromotionBusinessTransition($userInfo,$promoEditor,false)) throw new DomainException('promotion_editor_stale');
         $prompt=achbotPromotionEditorPrompt($field,$draft['mode']);

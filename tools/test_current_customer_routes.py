@@ -892,7 +892,7 @@ def main():
         assert issue(a,2001,ha)==['issue','issued']
         sql(f"UPDATE discounts SET is_active=1,amount=20 WHERE id={ruleid}")
         rr=coupon_quota_preview(ruleid,0)
-        if 'confirm' in promo_actions(rr):rr=coupon_tap(rr,'confirm')
+        assert 'confirm' not in promo_actions(rr),rr
         assert sql(f"SELECT expire_count FROM discounts WHERE id={ruleid}")=='1',rr
         assert sql(f"SELECT COUNT(*) FROM discount_allowance_adjustments WHERE discount_id={ruleid}")=='0'
         sql("UPDATE users SET step='none',temp=NULL WHERE userid=9001")

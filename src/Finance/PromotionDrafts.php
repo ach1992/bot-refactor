@@ -192,7 +192,9 @@ function achbotPromotionDraftFacts(mysqli $db,array $row,int $actor,string $acti
         if ($aud===null) throw new DomainException('promotion_group_unavailable');
         $groups=$aud['segments'];$required=$aud['required'];$references=$aud['references']??$groups;
         $complete=$aud['definition']!==null;
-        $remaining=$current && !$draft['remaining_changed']?(int)$current['expire_count']:$draft['remaining'];
+        $remaining=$mode==='coupon' && $current!==null
+            ?achbotPromotionAdminRemainingValue($db,$current,$draft,$locked)
+            :($current && !$draft['remaining_changed']?(int)$current['expire_count']:$draft['remaining']);
         if (!$locked && $measure && $complete) $count=achbotAudienceCount($db,$aud['definition'],$now);
     }
     $token=substr(hash('sha256',achbotServiceJson([$row['draft_key'],$row['revision'],$actor,$action,$draft,$groups])),0,24);

@@ -1516,7 +1516,6 @@ return [
 
 
         'promotions.coupon_edit' => '✏️ ویرایش کد تخفیف',
-        'promotions.activate_coupon' => '✅ فعال‌سازی کد',
         'promotions.missing_target' => 'مورد تاریخی یا غیرفعال',
         'promotions.guide_code' => 'کد تخفیف',
         'promotions.guide_gift_code' => 'کد هدیه کیف پول',
@@ -1559,7 +1558,6 @@ return [
         'promotions.archive' => '🗃 بایگانی',
         'promotions.confirm' => 'تأیید',
         'promotions.confirm_permanent' => 'این اقدام دائمی است. سوابق سفارش‌ها و سهمیه‌ها باقی می‌مانند. تأیید می‌کنید؟',
-        'promotions.saved' => '✅ تنظیمات ذخیره شد.',
         'promotions.input_saved' => '✅ مقدار ثبت شد.',
         'promotions.invalid' => '⚠️ تنظیمات نامعتبر است، داده‌ها تغییر کرده‌اند یا عملیات تأیید نشد. مقادیر و شرایط را بررسی کنید و دوباره تلاش کنید.',
         'promotions.sample_unavailable' => 'نمونه با این واحدها قابل محاسبه نیست. سازگاری سفارش واقعی هنگام انتخاب بررسی می‌شود.',

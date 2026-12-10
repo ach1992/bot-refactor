@@ -122,20 +122,25 @@ function achbotPromotionAdminTargets(mysqli $db,array $config,bool $locked,bool 
 }
 /** Same quota domain and journal as the existing coupon owner. Do not
  * overwrite a remaining count that changed while an editor was open. */
-function achbotPromotionAdminRemainingLocked(mysqli $db,array $row,array $draft,int $actor,string $source,string $input): int {
+function achbotPromotionAdminRemainingValue(mysqli $db,array $row,array $draft,bool $locked): int {
     $id=(int)$row['id'];$current=(int)$row['expire_count'];
     if (!$draft['remaining_changed']) return $current;
     if ($current!==$draft['original_remaining']) throw new DomainException('promotion_capacity_changed');
     $remaining=$draft['remaining'];
     if ($remaining!==-1) {
-        $held=achbotDiscountHeldLocked($db,$id);
+        $held=achbotDiscountHeldLocked($db,$id,$locked);
         $consumed=(int)achbotProviderRow($db,"SELECT COUNT(*) AS n FROM discount_redemptions FORCE INDEX (idx_discount_quota)
-            WHERE discount_id=? AND state='consumed' FOR UPDATE",'i',[$id])['n'];
+            WHERE discount_id=? AND state='consumed'".($locked?' FOR UPDATE':''),'i',[$id])['n'];
         if ($remaining<$held || $remaining>2147483647-$consumed)
             throw new DomainException('promotion_capacity_below_holds_or_restore');
     }
-    if ($remaining===$current) return $current;
-    achbotDiscountAdjustmentWriteLocked($db,$id,$actor,'remaining_edit',null,$remaining,$current,$source,$input);
+    return $remaining;
+}
+function achbotPromotionAdminRemainingLocked(mysqli $db,array $row,array $draft,int $actor,string $source,string $input): int {
+    $remaining=achbotPromotionAdminRemainingValue($db,$row,$draft,true);
+    $current=(int)$row['expire_count'];
+    if ($remaining!==$current)
+        achbotDiscountAdjustmentWriteLocked($db,(int)$row['id'],$actor,'remaining_edit',null,$remaining,$current,$source,$input);
     return $remaining;
 }
 function achbotPromotionAdminRequireActor(mysqli $db,int $actor,int $primary): void {
