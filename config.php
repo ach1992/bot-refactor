@@ -347,6 +347,7 @@ function getAdminKeys(){
     $level=achbotAdminLevel();
     $rows=[
         [['bot_reports','botReports']],
+        [['admins_list','adminsList']],
         [['user_reports','userReports'],['message_to_user','messageToSpeceficUser']],
         [['increase_wallet','increaseUserWallet'],['decrease_wallet','decreaseUserWallet']],
         [['create_account','createMultipleAccounts'],['gift_volume_day','giftVolumeAndDay']],
@@ -357,7 +358,6 @@ function getAdminKeys(){
         [['discount_settings','promoHome'],['main_button_settings','mainMenuButtons']],
         [['tickets_list','ticketsList'],['message_to_all','message2All']],
         [['agent_list','agentsList']],
-        [['admins_list','adminsList']],
         [['__review','attentionInbox']],
         [['gateway_rules_settings','userAccess']],
         [['gateways_settings','gateWays_Channels'],['bot_settings','botSettings']],

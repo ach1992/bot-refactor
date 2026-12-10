@@ -280,7 +280,15 @@ def main():
             return events[0]
         for actor in (9001,9004):
             m=call('menus',actor=actor)
-            assert 'botSettings' in callbacks(m['admin']) and 'st|home' in callbacks(m['settings']),m
+            admin_rows=m['admin']['inline_keyboard']
+            admin_callbacks=callbacks(m['admin'])
+            if actor==9001:
+                assert [[b['callback_data'] for b in row] for row in admin_rows[:2]]==[['botReports'],['adminsList']],m
+                assert admin_callbacks.count('adminsList')==1 and admin_rows[1][0]['text']=='🔑 لیست ادمین ها',m
+            else:
+                assert 'adminsList' not in admin_callbacks,m
+            assert [b['text'] for row in admin_rows for b in row if b.get('callback_data')=='agentsList']==['🤝 مدیریت همکاران'],m
+            assert 'botSettings' in admin_callbacks and 'st|home' in callbacks(m['settings']),m
             assert m['landing']==m['storage']==m['toggle']=='bot_settings'
             assert m['gate'] and m['stale_storage'] and m['escape']
             assert 'changeBotbotState' in callbacks(m['settings']),m
@@ -288,7 +296,10 @@ def main():
             assert 'st|manual' in keys and 'botSettings' in keys
         def storage_denied(actor):
             m=call('menus',actor=actor)
-            assert 'botSettings' not in callbacks(m['admin']) and 'st|home' not in callbacks(m['admin']),m
+            admin_callbacks=callbacks(m['admin'])
+            assert 'adminsList' not in admin_callbacks,m
+            assert [b['text'] for row in m['admin']['inline_keyboard'] for b in row if b.get('callback_data')=='agentsList']==(['🤝 مدیریت همکاران'] if actor==9002 else []),m
+            assert 'botSettings' not in admin_callbacks and 'st|home' not in admin_callbacks,m
             assert callbacks(m['settings'])==['managePanel']
             assert not m['gate'] and not m['stale_storage'] and m['escape']
             for action in ('st|home','st|manual','st|policy','st|physical','st|i|0','st|h|0','st|p|v','st|e|a|-','st|t|a|-'):
