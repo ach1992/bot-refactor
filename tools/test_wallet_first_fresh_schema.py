@@ -277,11 +277,13 @@ def main():
         from phone_286_schema_plan import statements as phone_statements
         from broadcast_pin_281_schema_plan import statements as pin_statements
         from broadcast_auto_281_schema_plan import statements as auto_statements
+        from customer_group_252_schema_plan import statements as group_statements
         for stmt in lifecycle_statements():sql(upgrade,stmt)
         for stmt in plan_statements():sql(upgrade,stmt)
         for stmt in phone_statements():sql(upgrade,stmt)
         for stmt in pin_statements():sql(upgrade,stmt)
         for stmt in auto_statements():sql(upgrade,stmt)
+        for stmt in group_statements():sql(upgrade,stmt)
         assert old_rows()==before
         assert sql(upgrade,"SELECT COUNT(*) FROM discount_redemptions WHERE id>0 AND wallet_pay_id IS NULL AND gift_message_id IS NULL AND wallet_owner_row_id IS NULL AND wallet_facts IS NULL AND wallet_entry_id IS NULL")=='4'
         assert sql(upgrade,"SELECT COUNT(DISTINCT id) FROM discount_redemptions")=='4'
@@ -332,6 +334,7 @@ def main():
         for stmt in phone_statements():sql(qa,stmt)
         for stmt in pin_statements():sql(qa,stmt)
         for stmt in auto_statements():sql(qa,stmt)
+        for stmt in group_statements():sql(qa,stmt)
         assert sql(qa,projection)==original
         assert sql(qa,"SELECT CONCAT(userid,':',message_id,':',pinned,':',reply_markup IS NULL) FROM bc_messages WHERE broadcast_id=91")=='1002:887:1:1'
         assert sql(qa,"SELECT CONCAT(new_html,':',replacement_markup IS NULL,':',unknown_markup_cnt) FROM bc_jobs WHERE id=91")=='original edit:1:0'
@@ -370,6 +373,7 @@ def main():
         for stmt in phone_statements():sql(lifecycle,stmt)
         for stmt in pin_statements():sql(lifecycle,stmt)
         for stmt in auto_statements():sql(lifecycle,stmt)
+        for stmt in group_statements():sql(lifecycle,stmt)
         assert sql(lifecycle,'SELECT * FROM broadcast_ad_entries')==original_ad
         assert sql(lifecycle,'SELECT id,type,state,title,text,tracking_seconds,attribution_seconds FROM send_list')==original_send
         assert sql(lifecycle,'SELECT COUNT(*) FROM send_list WHERE ad_compacted_ack=0 AND ad_compacted_touched=0')=='5'
@@ -409,6 +413,7 @@ def main():
         for stmt in phone_statements():sql(prior,stmt)
         for stmt in pin_statements():sql(prior,stmt)
         for stmt in auto_statements():sql(prior,stmt)
+        for stmt in group_statements():sql(prior,stmt)
         assert sql(prior,"SELECT "+columns+" FROM server_plans ORDER BY id")==before
         expected_rows=[(1,30*86400,2*1073741824),(2,0,0),(3,24855*86400,16777218*1073741824),(4,86400,1073741824)]
         assert sql(prior,'SELECT id,duration_seconds,volume_bytes FROM server_plans ORDER BY id')=='\n'.join('\t'.join(map(str,r)) for r in expected_rows)

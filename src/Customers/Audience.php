@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/../Finance/ServiceHistory.php';
+require_once __DIR__.'/../Presentation/Text.php';
 
 /**
  * Product-local customer facts, not payment-method or advertising permission.
@@ -259,4 +260,82 @@ function achbotAudienceCount(mysqli $db,array $definition,int $now,int $after=0,
     $count=achbotCustomerHistoryInteger($row['n']??null);
     if ($count===null) throw new RuntimeException('audience_count_unknown');
     return $count;
+}
+
+/** Read a bounded page of tri-state membership facts using the same
+ * compiler as checkout, counts and the eligible list. The caller owns
+ * the consistent read-only snapshot. The page size bounds memory, not
+ * definition size or the number of customers evaluated. */
+function achbotAudienceFactPage(mysqli $db,array $compiled,int $after): array {
+    [$sql,$params]=$compiled;
+    $q=achbotProviderStatement($db,'SELECT u.id,('.$sql.') AS matched FROM users u
+        WHERE u.id>? ORDER BY u.id LIMIT 4096',str_repeat('i',count($params)+1),array_merge($params,[$after]));
+    try {
+        $result=$q->get_result();
+        if (!$result) throw achbotProviderStorageFailure($db,$q);
+        $page=[];
+        foreach ($result as $r) {
+            if (!array_key_exists('matched',$r) || !in_array($r['matched'],[null,0,1,'0','1'],true))
+                throw new RuntimeException('payment_policy_customer_fact');
+            $page[(int)$r['id']]=$r['matched']===null?null:(bool)$r['matched'];
+        }
+        return $page;
+    } finally {$q->close();}
+}
+
+/** Compare the actual positive-member sets under the caller's single
+ * REPEATABLE READ snapshot. Each definition is evaluated independently:
+ * two individually valid parameter lists never share one statement.
+ * NULL remains unknown; no definition or membership-count cap is added. */
+function achbotAudienceSetComparison(mysqli $db,?array $before,array $after,int $now): array {
+    $new=achbotAudienceCompile($after,$now);
+    $same=$before===$after;
+    $old=$before===null||$same?null:achbotAudienceCompile($before,$now);
+    $out=['previous_count'=>0,'proposed_count'=>0,'added'=>0,'removed'=>0,'previous_unknown'=>0,'proposed_unknown'=>0];
+    $cursor=0;
+    do {
+        $proposed=achbotAudienceFactPage($db,$new,$cursor);
+        if (!$proposed) break;
+        $previous=$same?$proposed:($old===null?array_fill_keys(array_keys($proposed),false):achbotAudienceFactPage($db,$old,$cursor));
+        if (array_keys($previous)!==array_keys($proposed))
+            throw new RuntimeException('audience_snapshot_changed');
+        foreach ($proposed as $id=>$newMatch) {
+            $oldMatch=$previous[$id];
+            if ($oldMatch===true) ++$out['previous_count'];
+            elseif ($oldMatch===null) ++$out['previous_unknown'];
+            if ($newMatch===true) ++$out['proposed_count'];
+            elseif ($newMatch===null) ++$out['proposed_unknown'];
+            if ($newMatch===true && $oldMatch!==true) ++$out['added'];
+            if ($oldMatch===true && $newMatch!==true) ++$out['removed'];
+        }
+        $cursor=array_key_last($proposed);
+    } while (count($proposed)===4096);
+    return $out;
+}
+
+/** Read-only eligible-customer projection. Filter on membership before
+ * searching. The cursor is the displayed numeric identity, not a row offset. */
+function achbotAudienceEligiblePage(mysqli $db,array $definition,int $now,int $after,string $query): array {
+    [$sql,$params]=achbotAudienceCompile($definition,$now);
+    $where='('.$sql.') AND u.userid>0';
+    $types=str_repeat('i',count($params));
+    if ($query!=='') {
+        $digits=\AchBot\Presentation\Text\copiedNumericRuns(\AchBot\Presentation\Text\decimalDigits(trim($query)));
+        if (preg_match('/^[0-9]+$/D',$digits)) {
+            $id=filter_var(ltrim($digits,'0'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            if ($id===false) return ['count'=>0,'ids'=>[],'more'=>false];
+            $where.=' AND u.userid=?';$types.='i';$params[]=$id;
+        } else {
+            $where.=" AND CONCAT(COALESCE(u.name,''),' | ',COALESCE(u.username,''),' | ',u.userid) LIKE ? ESCAPE '!'";
+            $types.='s';$params[]='%'.strtr($query,['!'=>'!!','%'=>'!%','_'=>'!_']).'%';
+        }
+    }
+    $row=achbotProviderRow($db,'SELECT COUNT(DISTINCT u.userid) AS n FROM users u WHERE '.$where,$types,$params);
+    $count=achbotCustomerHistoryInteger($row['n']??null);
+    if ($count===null) throw new RuntimeException('audience_count_unknown');
+    $params[]=$after;
+    $q=achbotProviderStatement($db,'SELECT DISTINCT u.userid AS id FROM users u WHERE '.$where.' AND u.userid>? ORDER BY u.userid LIMIT 21',$types.'i',$params);
+    $ids=array_map(static fn($r)=>(int)$r['id'],$q->get_result()->fetch_all(MYSQLI_ASSOC));$q->close();
+    $more=count($ids)>20;if ($more) array_pop($ids);
+    return ['count'=>$count,'ids'=>$ids,'more'=>$more];
 }

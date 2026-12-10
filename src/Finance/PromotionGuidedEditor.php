@@ -54,39 +54,59 @@ function achbotPromoGuideScopeSet(array &$d,string $field,?array $ids): void {
         if (empty($d['config']['scope'])) unset($d['config']['scope']);
     }
 }
-/** Return ID-only customer labels; the search predicate may still match
- * a name or handle. Selected-list queries retain missing identities and
- * fetch only enough matches for one display page. */
-function achbotPromoGuideList(mysqli $db,string $field,int $after,string $query,?array $only,bool $historical=false): array {
+/** Shared typed search specification: preserve numeric exact matching
+ * (including retained missing selected IDs), literal text and RTL input. */
+function achbotPromoGuideSearchSpec(string $field,string $query): array {
     [$table,$id,$name,$where]=achbotPromoGuideListSpec($field);
     $users=$field==='users';
     $search=$users?"CONCAT(COALESCE(name,''),' | ',COALESCE(username,''),' | ',userid)":$name;
     $digits=$users?\AchBot\Presentation\Text\copiedNumericRuns(achbotPromoGuideDigits($query)):$query;
     $numeric=$users && $query!=='' && preg_match('/^[0-9]+$/D',$digits);
     $pattern='%'.strtr($query,['!'=>'!!','%'=>'!%','_'=>'!_']).'%';
-    if ($only!==null && !$historical) {
-        $ids=array_values(array_filter($only,static fn($v)=>$v>$after));sort($ids,SORT_NUMERIC);
-        if ($numeric) $ids=array_values(array_filter($ids,static fn($v)=>(string)$v===ltrim($digits,'0')));
-        if ($query==='' || $numeric) $ids=array_slice($ids,0,21);
-        $out=[];
-        foreach (array_chunk($ids,100) as $chunk) {
-            $params=$chunk;$types=str_repeat('i',count($chunk));
-            $queryFilter='';
-            if ($query!=='' && !$numeric) {$queryFilter=" AND $search LIKE ? ESCAPE '!'";$params[]=$pattern;$types.='s';}
-            $q=achbotProviderStatement($db,"SELECT $id AS id,$name AS label,($where) AS available FROM $table WHERE $id IN (".
-                implode(',',array_fill(0,count($chunk),'?')).')'.$queryFilter,$types,$params);
-            $found=[];foreach ($q->get_result()->fetch_all(MYSQLI_ASSOC) as $r) $found[(int)$r['id']]=$r;$q->close();
-            foreach ($chunk as $v) {
-                if ($query!=='' && !$numeric && !isset($found[$v])) continue;
-                $available=isset($found[$v])?(int)$found[$v]['available']===1:null;
-                $label=$users?(string)$v:achbotAudienceProjectionReferenceLine($v,$found[$v]['label']??null,$available,true);
-                if ($users && $available!==true) $label.=' — '.achbotMessage('payment.promotions.customer_unavailable');
-                $out[]=['id'=>$v,'label'=>$label];
-                if (count($out)===21) return $out;
-            }
+    return [$table,$id,$name,$where,$users,$search,$digits,$numeric,$pattern];
+}
+
+/** Selected identities remain the search domain. Only the new group view
+ * requests the total matched count; older shared consumers keep early page
+ * return and existing semantics. Text matches are counted independently of
+ * the page cursor; exact numeric matches include retained absent IDs. */
+function achbotPromoGuideSelectedPage(mysqli $db,string $field,int $after,string $query,array $only,bool $measure=false): array {
+    [$table,$id,$name,$where,$users,$search,$digits,$numeric,$pattern]=achbotPromoGuideSearchSpec($field,$query);
+    $text=$query!==''&&!$numeric;
+    $ids=$only;
+    if ($numeric) $ids=array_values(array_filter($ids,static fn($v)=>(string)$v===ltrim($digits,'0')));
+    $count=$measure?($text?0:count($ids)):null;
+    if (!$measure||!$text) $ids=array_values(array_filter($ids,static fn($v)=>$v>$after));
+    sort($ids,SORT_NUMERIC);
+    if (!$text) $ids=array_slice($ids,0,21);
+    $out=[];
+    foreach (array_chunk($ids,100) as $chunk) {
+        $params=$chunk;$types=str_repeat('i',count($chunk));$queryFilter='';
+        if ($text) {$queryFilter=" AND $search LIKE ? ESCAPE '!'";$params[]=$pattern;$types.='s';}
+        $q=achbotProviderStatement($db,"SELECT $id AS id,$name AS label,($where) AS available FROM $table WHERE $id IN (".
+            implode(',',array_fill(0,count($chunk),'?')).')'.$queryFilter,$types,$params);
+        $found=[];
+        try {foreach ($q->get_result()->fetch_all(MYSQLI_ASSOC) as $r) $found[(int)$r['id']]=$r;}
+        finally {$q->close();}
+        foreach ($chunk as $v) {
+            if ($text && !isset($found[$v])) continue;
+            if ($measure&&$text) ++$count;
+            if ($v<=$after || count($out)>=21) continue;
+            $available=isset($found[$v])?(int)$found[$v]['available']===1:null;
+            $label=$users?(string)$v:achbotAudienceProjectionReferenceLine($v,$found[$v]['label']??null,$available,true);
+            if ($users && $available!==true) $label.=' — '.achbotMessage('payment.promotions.customer_unavailable');
+            $out[]=['id'=>$v,'label'=>$label];
+            if (count($out)===21&&(!$measure||!$text)) return ['items'=>$out,'count'=>$count];
         }
-        return $out;
     }
+    return ['items'=>$out,'count'=>$count];
+}
+/** Return ID-only customer labels; the search predicate may still match
+ * a name or handle. Selected-list queries retain missing identities and
+ * fetch only enough matches for one display page by default. */
+function achbotPromoGuideList(mysqli $db,string $field,int $after,string $query,?array $only,bool $historical=false): array {
+    if ($only!==null && !$historical) return achbotPromoGuideSelectedPage($db,$field,$after,$query,$only)['items'];
+    [$table,$id,$name,$where,$users,$search,$digits,$numeric,$pattern]=achbotPromoGuideSearchSpec($field,$query);
     if ($historical && !$users) $where='1=1';
     $types='i';$args=[$after];$where.=" AND $id>?";
     if ($query!=='') {
@@ -236,18 +256,18 @@ function achbotPromoGuideScopeLabel(string $field): string {
 function achbotPromoGuideGroupMeaning(string $kind): string {
     return $kind==='all'?achbotMessage('payment.promotions.group_all_help'):achbotMessage('payment.promotions.group_any_help');
 }
-function achbotAudienceProjectionLines(mysqli $db,array $node,string $prefix='',bool $operators=false,bool $compactUsers=false,?array &$details=null): array {
+function achbotAudienceProjectionLines(mysqli $db,array $node,string $prefix='',bool $operators=false,bool $compactUsers=false,?array &$details=null,?callable $labeler=null): array {
     $kind=$node['kind'];
     $indent=\AchBot\Presentation\AdminRich\conditionIndent($prefix);
     $lead=\AchBot\Presentation\AdminRich\conditionPrefix($prefix);
-    $label=$lead.($kind==='users'?achbotMessage('payment.promotions.guide_users'):achbotPromoGuideNodeLabel($node,true));
-    if (in_array($kind,['all','any'],true)) $label.=' — '.achbotPromoGuideGroupMeaning($kind);
-    if (in_array($kind,['history','net_spend','abandoned_buy'],true) && empty($node['days'])) $label.=' — '.achbotMessage('phone_admin.all_history');
+    $label=$lead.($labeler!==null?$labeler($node,$prefix):($kind==='users'?achbotMessage('payment.promotions.guide_users'):achbotPromoGuideNodeLabel($node,true)));
+    if ($labeler===null && in_array($kind,['all','any'],true)) $label.=' — '.achbotPromoGuideGroupMeaning($kind);
+    if ($labeler===null && in_array($kind,['history','net_spend','abandoned_buy'],true) && empty($node['days'])) $label.=' — '.achbotMessage('phone_admin.all_history');
     if ($kind==='subscription') $label.=' — '.achbotMessage('phone_admin.local_subscription');
     $lines=[$label];
     if (in_array($kind,['all','any'],true) && !$node['conditions']) $lines[]=achbotMessage('payment.promotions.group_empty_help');
     foreach ($node['conditions']??[] as $i=>$child)
-        array_push($lines,...achbotAudienceProjectionLines($db,$child,$prefix.($i+1).'. ',$operators,$compactUsers,$details));
+        array_push($lines,...achbotAudienceProjectionLines($db,$child,$prefix.($i+1).'. ',$operators,$compactUsers,$details,$labeler));
     if ($kind==='users') {
         $ids=array_values($node['ids']);
         if ($compactUsers || $details!==null) {
@@ -924,6 +944,23 @@ function achbotPromoGuideAction(mysqli $db,array &$e,string $action,int $now): b
     } else throw new DomainException('promotion_editor_stale');
     $e['guide']=$n;$e['field']=$n['screen']==='input'?'guide':null;return $write;
 }
+/** Shared numeric-ID batch editing. Selection changes never delete users. */
+function achbotPromoGuideParseUserSelection(array $ids,string $choice,string $v): array {
+    if (!in_array($choice,['numeric_ids','numeric_add','numeric_remove','numeric_replace'],true))
+        throw new InvalidArgumentException('promotion_user_ids');
+    $ids=$choice==='numeric_replace'?[]:$ids;
+    $tokens=preg_split('/[\\s,\x{060C}]+/u',trim(\AchBot\Presentation\Text\copiedNumericRuns($v)));
+    if (!$tokens || $tokens===['']) throw new InvalidArgumentException('promotion_user_ids');
+    foreach ($tokens as $token) {
+            if (!preg_match('/\A([+-]?)([1-9][0-9]*)\z/D',$token,$m))
+                throw new InvalidArgumentException('promotion_user_ids');
+            $id=achbotPromotionInputInt($m[2],1);
+            if ($choice!=='numeric_ids' && $m[1]!=='') throw new InvalidArgumentException('promotion_user_ids');
+            if ($choice==='numeric_remove' || $m[1]==='-') $ids=array_values(array_filter($ids,static fn($v)=>$v!==$id));
+            elseif (!in_array($id,$ids,true)) $ids[]=$id;
+    }
+    return $ids;
+}
 function achbotPromoGuideInput(array &$e,string $text,int $now): bool {
     $d=&$e['draft'];$n=$e['guide']??null;
     if (!$n || $n['screen']!=='input') throw new DomainException('promotion_editor_stale');
@@ -935,17 +972,7 @@ function achbotPromoGuideInput(array &$e,string $text,int $now): bool {
         if (($n['user_list']??null)==='summary') {$n['user_list']='all';$n['selected']=false;}
         $n['query']=$v;$n['after']=0;$n['page_history']=[];$n['screen']=$n['return_screen'];unset($n['choice'],$n['return_screen']);
     } elseif (in_array($choice,['numeric_ids','numeric_add','numeric_remove','numeric_replace'],true) && ($n['list_purpose']??null)==='users') {
-        $ids=$choice==='numeric_replace'?[]:($n['leaf_ids']??[]);
-        $tokens=preg_split('/[\\s,\x{060C}]+/u',trim(\AchBot\Presentation\Text\copiedNumericRuns($v)));
-        if (!$tokens || $tokens===['']) throw new InvalidArgumentException('promotion_user_ids');
-        foreach ($tokens as $token) {
-            if (!preg_match('/\A([+-]?)([1-9][0-9]*)\z/D',$token,$m))
-                throw new InvalidArgumentException('promotion_user_ids');
-            $id=achbotPromotionInputInt($m[2],1);
-            if ($choice!=='numeric_ids' && $m[1]!=='') throw new InvalidArgumentException('promotion_user_ids');
-            if ($choice==='numeric_remove' || $m[1]==='-') $ids=array_values(array_filter($ids,static fn($v)=>$v!==$id));
-            elseif (!in_array($id,$ids,true)) $ids[]=$id;
-        }
+        $ids=achbotPromoGuideParseUserSelection($n['leaf_ids']??[],$choice,$v);
         $n['leaf_ids']=$ids;$n['screen']='leafscope';$n['after']=0;$n['page_history']=[];
         unset($n['choice'],$n['return_screen']);
     } elseif ($choice==='editvalue') {

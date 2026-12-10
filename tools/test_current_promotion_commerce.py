@@ -3,6 +3,7 @@
 No production data, network, or legacy checkout engine."""
 from catalog_fixture import message as catalog_message
 from rich_presentation_fixture import visible_body
+from test_current_customer_groups import verify_groups
 import argparse
 import html
 import re
@@ -407,7 +408,7 @@ def main():
     ap=argparse.ArgumentParser()
     ap.add_argument('--run-disposable',required=True,action='store_true')
     ap.add_argument('--report',type=Path)
-    args=ap.parse_args();cases=[]
+    args=ap.parse_args();cases=verify_groups()
     with owned.owned_database(ROOT/'database/current-schema.sql') as (w,env):
         def sql(q):return owned.sql_command(w,env,q,DB).strip()
         driver=w/'promotion-routes.php';write_route_driver(driver, DRIVER)
@@ -434,6 +435,37 @@ def main():
             target=next((x for x in buttons(r) if x.startswith('promoG_') and x.endswith('_'+tail)),None)
             assert target is not None,(tail,buttons(r),r)
             return admin(callback=target)
+        def group_action(r,tail):
+            target=next((x for x in buttons(r) if x.startswith('promoSG_') and x.split('_',2)[2]==tail),None)
+            assert target is not None,(tail,buttons(r),r)
+            return admin(callback=target)
+        def working():
+            return json.loads(sql("SELECT temp FROM users WHERE userid=9001"))
+        def group_definition():
+            return working()['draft']['definition']
+        def group_path(r,*actions):
+            for action in actions:r=group_action(r,action)
+            return r
+        def group_exit(r,dirty=True):
+            b=next_button(r,'back')
+            first=admin(callback=b)
+            if not dirty:return first
+            assert ['alert',catalog_message('payment.customer_groups.unsaved_exit'),True] in first['events'],first
+            return admin(callback=b)
+        def set_group_name(r,name):
+            if any(b.endswith('_name') for b in buttons(r)):r=group_action(r,'name')
+            return admin(text=name)
+        def group_add_users(r,ids):
+            r=group_path(r,'add','customer_type','users','numeric_add')
+            r=admin(text=','.join(map(str,ids)))
+            return group_action(r,'confirm')
+        def group_add_metric(r,category,metric,op,value,period=None):
+            r=group_action(r,'add')
+            if category:r=group_action(r,category)
+            r=group_path(r,metric,op)
+            r=admin(text=str(value))
+            if period is not None:r=group_action(r,period)
+            return r
         def guide_home(r):
             return guide(r,'home') if any(x.startswith('promoG_') and x.endswith('_home') for x in buttons(r)) else r
         def guide_open(r,name):
@@ -446,6 +478,9 @@ def main():
             r=guide(r,'section_'+section)
             return r,next(x for x in buttons(r) if x.startswith('promoG_') and x.endswith('_field_'+name))
         def field(r,name,value):
+            if any(b.startswith('promoSG_') for b in buttons(r)):
+                assert name=='title',name
+                return set_group_name(r,value)
             r,target=guide_open(r,name);r=admin(callback=target)
             assert r['user']['step']=='promoEdit',r
             if name=='stack':return guide_home(r)
@@ -489,6 +524,9 @@ def main():
             return guide_home(r)
         def open_edit(mode,id=0):return admin(callback=f'promoEdit_{mode}_{id}')
         def save(r):
+            if any(b.startswith('promoSG_') for b in buttons(r)):
+                if not any(b.endswith('_confirm') for b in buttons(r)):r=group_action(r,'preview')
+                return group_action(r,'confirm')
             if not any(b.startswith('promoA_') for b in buttons(r)):
                 r=admin(callback=next_button(r,'preview'))
             return admin(callback=next(b for b in buttons(r) if b.startswith('promoA_')))
@@ -600,48 +638,52 @@ def main():
         assert json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['draft']['query']==long
         admin(callback='promoHome')
         cases.append('actual_guided_long_text_and_search_display_budget_exact_storage_error_retry')
+        # The new group editor owns only ephemeral working content until
+        # explicit save or final confirmation. All these are actual callbacks.
+        assert not buttons(admin(actor=2003,callback='promoEdit_segment_0'))
+        before=sql("CHECKSUM TABLE promotion_admin_drafts,customer_segments")
         r=open_edit('segment')
-        r=field(r,'title','Target customers')
-        r=field(r,'definition','ANY\nusers 2001,2002\nwallet >= 2000000\nEND')
-        r=admin(callback=next_button(r,'preview'))
-        assert 'مطابق شرایط در حال حاضر: 2' in preview_text(r),r
+        assert catalog_message('payment.customer_groups.name_prompt') in visible(r)
+        r=set_group_name(r,'Target customers')
+        assert catalog_message('payment.customer_groups.default') in visible(r)
+        r=group_action(r,'conditions')
+        assert [b.split('_',2)[2] for b in buttons(r)]==['add','back'],r
+        r=group_add_users(r,[2001,2002])
+        r=group_add_metric(r,'finance','wallet','at_least',2000000)
+        r=group_action(r,'combination')
+        assert group_definition()=={'kind':'any','conditions':[{'kind':'users','ids':[2001,2002]},{'kind':'wallet','operator':'at_least','amount':2000000}]}
+        r=group_path(r,'back','preview')
+        assert catalog_message('payment.customer_groups.members_count',count=2) in preview_text(r),r
+        assert sql("CHECKSUM TABLE promotion_admin_drafts,customer_segments")==before
         r=save(r)
         sid=int(sql("SELECT id FROM customer_segments WHERE title='Target customers'"))
-        assert sid>0 and r['user']['step']=='none',r
+        assert sid>0 and f'promoView_segment_{sid}' in buttons(r),r
         cases.append('actual_admin_group_builder_nested_conditions_and_permissions')
-        r=open_edit('segment');r=field(r,'title','Rich paging fixture')
+        r=set_group_name(open_edit('segment'),'Rich paging fixture')
         ids=list(range(300001,300551))
-        r=field(r,'definition','ANY\nusers '+','.join(map(str,ids+[2001]))+'\nwallet >= 0\nEND')
-        r=admin(callback=next_button(r,'preview'))
+        r=group_action(r,'conditions');r=group_add_users(r,ids+[2001])
+        r=group_add_metric(r,'finance','wallet','at_least',0)
+        r=group_path(r,'combination','back','preview')
         first=r;pages=[preview_text(r)]
-        approval=next(b for b in buttons(r) if b.startswith('promoA_'))
-        initial_nav=next(b for b in buttons(r) if b.startswith('promoP_'))
-        # Change membership without changing a named ID; the old count
-        # remains bound to the exact projection for all of its pages.
+        count=working()['preview']['stats']['proposed_count']
+        original_preview=working()['preview']
+        # Membership changes do not replace a captured preview count.
         sql("INSERT INTO users(userid,name,username,refcode,date,first_start) VALUES (309999,'New fixture','fixture','0','1700000000','sent')")
-        previous=0
-        while True:
-            nav=[b for b in buttons(r) if b.startswith('promoP_') and int(b.split('_')[2])==previous+1]
-            if not nav:break
-            r=admin(callback=nav[0]);previous+=1
-            assert approval in buttons(r)
+        page_no=0
+        while any(b.endswith('_contentpage_'+str(page_no+1)) for b in buttons(r)):
+            r=group_action(r,'contentpage_'+str(page_no+1));page_no+=1
+            assert working()['preview']==original_preview
             pages.append(preview_text(r))
         joined=''.join(pages)
-        assert len(pages)>1 and all(re.search(r'(?<!\d)'+str(i)+r'(?!\d)',joined) for i in ids),joined
+        assert len(pages)>1 and all(re.search(r'(?<!\\d)'+str(i)+r'(?!\\d)',joined) for i in ids),joined
         assert all(str(i) not in pages[0] for i in ids[:-10]),pages[0]
         assert 'Fixture | fixture' not in joined and catalog_message('payment.promotions.full_user_ids') in joined,joined
-        count=int(initial_nav.split('_')[3])
-        assert f'مطابق شرایط در حال حاضر: {count:,}' in joined,joined
-        # Names no longer form part of the numerical membership projection.
+        assert catalog_message('payment.customer_groups.members_count',count=f'{count:,}') in joined,joined
         sql("UPDATE users SET name='Changed fixture label' WHERE userid=2001")
-        unchanged=admin(callback=initial_nav)
-        assert approval in buttons(unchanged) and preview_text(unchanged)==pages[1],unchanged
+        r=group_action(r,'contentpage_0');assert preview_text(r)==pages[0],r
         sql("UPDATE users SET name='Fixture' WHERE userid=2001")
         sql("DELETE FROM users WHERE userid=309999")
-        back=next(b for b in buttons(first) if b.startswith('promoResume_'))
-        r=admin(callback=back)
-        r=admin(callback=next_button(r,'preview'))
-        r=save(r)
+        r=group_action(r,'back');r=save(r)
         sid2=int(sql("SELECT id FROM customer_segments WHERE title='Rich paging fixture'"))
         listing=admin(callback='promoList_segment_0')
         detail=admin(callback=next(b for b in buttons(listing) if b.startswith(f'promoO_segment_{sid2}_')))
@@ -695,115 +737,63 @@ def main():
         admin(callback=next(b for b in buttons(r) if b.startswith('promoD_')))
         sql("DELETE FROM server_plans WHERE id=7006")
         cases.append('shared_reference_identity_and_contextual_numeric_prompts')
-        r=open_edit('segment');r=field(r,'title','Guided nested group')
-        r,target=guide_open(r,'definition');r=admin(callback=target)
-        before=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))
-        key=before['draft_key']
-        payload=sql(f"SELECT payload FROM promotion_admin_drafts WHERE draft_key='{key}'")
-        r=guide(r,'advanced_definition');r=guide(r,'tree')
-        after=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))
-        assert after['draft_key']==key and sql(f"SELECT payload FROM promotion_admin_drafts WHERE draft_key='{key}'")==payload
-        assert any(b.endswith('_advanced_definition') for b in buttons(r)),r
-        r=guide(r,'metric_replace');r=guide(r,'metric_category_activity')
-        assert label(r,'_pick_renew')==catalog_message('payment.promotions.guide_history_renew'),r
-        assert label(r,'_pick_renew')!=catalog_message('payment.promotions.guide_renew'),r
-        r=guide(r,'metric_categories');r=guide(r,'tree')
-        cases.append('advanced_guide_back_preserves_draft_and_distinct_renew_labels')
-        r=guide(r,'group_all')
-        r=guide(r,'metric_add');r=guide(r,'metric_category_identity');r=guide(r,'pick_agents')
-        r=guide(r,'subgroup');r=guide(r,'newgroup_any')
-        r=guide(r,'metric_add');r=guide(r,'metric_category_finance');r=guide(r,'pick_wallet');r=guide(r,'pick_at_least')
-        r=admin(text='۵۰۰۰۰')
-        r=guide(r,'metric_add');r=guide(r,'metric_category_identity');r=guide(r,'pick_users');r=guide(r,'search')
-        r=admin(text='2002');r=guide(r,'toggle_2002');r=guide(r,'leafdone')
-        r=guide(r,'parent');r=guide(r,'return');r=guide_home(r)
-        r=save(r)
+        r=set_group_name(open_edit('segment'),'Guided nested group')
+        r=group_action(r,'conditions')
+        r=group_path(r,'add','customer_type','agents')
+        r=group_path(r,'subgroup','combination')
+        assert not any(b.endswith('_group_confirm') for b in buttons(r)),r
+        r=group_add_metric(r,'finance','wallet','at_least','۵۰۰۰۰')
+        r=group_path(r,'add','customer_type','users','search')
+        r=admin(text='2002');r=group_path(r,'toggle_2002','back','confirm')
+        assert group_definition()=={'kind':'agent','value':True} # nested edits remain local
+        r=group_path(r,'group_confirm','back');r=save(r)
         guided=json.loads(sql("SELECT definition FROM customer_segments WHERE title='Guided nested group'"))
         assert guided=={'kind':'all','conditions':[{'kind':'agent','value':True},{'kind':'any','conditions':[{'kind':'wallet','operator':'at_least','amount':50000},{'kind':'users','ids':[2002]}]}]},guided
         cases.append('actual_guided_nested_group_named_customer_and_persian_numeric')
-        # Edit an existing leaf without replacing its sibling or enclosing
-        # condition. Retain unavailable selected IDs until deliberately removed.
         guided_id=int(sql("SELECT id FROM customer_segments WHERE title='Guided nested group'"))
         r=open_edit('segment',guided_id)
-        r,target=guide_open(r,'definition');r=admin(callback=target)
-        r=guide(r,'child_1');r=guide(r,'child_1');r=guide(r,'edit_selection')
-        r=guide(r,'numeric_add');r=admin(text='\u2066۸۷۰۰۰۰۰۰۱، ۲۰۰۱\u2069')
-        r=guide(r,'selected')
-        assert any(b.endswith('_toggle_870000001') for b in buttons(r)),r
-        r=guide(r,'search');r=admin(text='\u2066870000001\u2069')
-        assert [b.rsplit('_',1)[-1] for b in buttons(r) if '_toggle_' in b]==['870000001'],r
-        assert json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['guide']['selected'] is True
-        r=guide(r,'clear_search')
-        r=guide(r,'numeric_remove');r=admin(text='2002')
-        r=guide(r,'leafdone');r=guide(r,'parent');r=guide(r,'child_0')
-        r=guide(r,'edit_value');r=admin(text='2000000')
-        r=guide(r,'parent');r=guide(r,'parent')
-        key=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['draft_key']
-        payload=sql(f"SELECT payload FROM promotion_admin_drafts WHERE draft_key='{key}'")
-        modified=json.loads(payload)['definition']
+        before=sql("CHECKSUM TABLE promotion_admin_drafts,customer_segments")
+        r=group_path(r,'conditions','condition_1','nested','condition_1','selection','numeric_add')
+        r=admin(text='\u2066۸۷۰۰۰۰۰۰۱، ۲۰۰۱\u2069')
+        r=group_action(r,'selected')
+        assert label(r,'_toggle_870000001')=='❌ 870000001',r
+        r=group_path(r,'back','numeric_remove');r=admin(text='2002')
+        r=group_path(r,'confirm','condition_0','value');r=admin(text='2000000')
+        r=group_path(r,'group_confirm','back')
+        modified=group_definition()
         assert modified=={'kind':'all','conditions':[{'kind':'agent','value':True},{'kind':'any','conditions':[{'kind':'wallet','operator':'at_least','amount':2000000},{'kind':'users','ids':[870000001,2001]}]}]},modified
-        before=sql("CHECKSUM TABLE discounts,promotion_admin_drafts,customer_segments,discount_redemptions,wallet_entries,pays,send_list")
-        r=guide(r,'check_user');r=admin(text='۲۰۰۲')
-        assert all(catalog_message('payment.promotions.'+k) in visible(r) for k in ['check_current','check_proposed','check_matches','check_not_matches']),r
-        assert sql("CHECKSUM TABLE discounts,promotion_admin_drafts,customer_segments,discount_redemptions,wallet_entries,pays,send_list")==before
-        r=guide(r,'check_user');r=admin(text='870000001')
-        assert catalog_message('payment.promotions.check_identity_unknown') in visible(r),r
-        r=guide(r,'tree');r=guide(r,'subgroup');r=guide(r,'newgroup_all')
-        r=guide(r,'parent')
-        before=sql("CHECKSUM TABLE discounts,promotion_admin_drafts,customer_segments,discount_redemptions,wallet_entries,pays,send_list")
-        r=guide(r,'check_user');r=admin(text='2002')
-        result=visible(r)
+        r=group_action(r,'check');r=admin(text='۲۰۰۲')
         current=catalog_message('payment.promotions.check_current')
         proposed=catalog_message('payment.promotions.check_proposed')
-        assert current+' — '+catalog_message('payment.promotions.check_overall',result=catalog_message('payment.promotions.check_matches')) in result,result
-        assert proposed+' — '+catalog_message('payment.promotions.check_overall',result=catalog_message('payment.promotions.check_unknown')) in result,result
-        assert catalog_message('payment.promotions.empty_group_error') in result,result
-        assert sql("CHECKSUM TABLE discounts,promotion_admin_drafts,customer_segments,discount_redemptions,wallet_entries,pays,send_list")==before
-        cases.append('read_only_incomplete_proposal_keeps_saved_result')
-        r=guide(r,'tree');r=guide(r,'return');r=guide_home(r)
-        r=field(r,'definition','age >= 30')
-        r,target=guide_open(r,'definition');r=admin(callback=target)
+        assert all(k in visible(r) for k in [current,proposed,catalog_message('payment.customer_groups.check_yes'),catalog_message('payment.customer_groups.check_no')]),r
+        assert sql("CHECKSUM TABLE promotion_admin_drafts,customer_segments")==before
+        r=group_action(r,'again');r=admin(text='870000001')
+        assert catalog_message('payment.promotions.check_identity_unknown') in visible(r),r
+        r=group_path(r,'back','conditions','subgroup','back','back')
+        assert group_definition()==modified
+        r=group_exit(r)
+        assert sql("CHECKSUM TABLE promotion_admin_drafts,customer_segments")==before
+        cases.append('direct_leaf_edits_unavailable_selection_readonly_customer_check_discard')
+        r=open_edit('segment',guided_id)
+        r=group_path(r,'conditions','condition_1','type','finance','wallet','at_least')
+        assert group_definition()==guided
+        r=group_path(r,'back','back','back','back','back')
+        assert group_definition()==guided
+        r=group_path(r,'condition_1','type','customer_type','nonagents')
+        assert group_definition()=={'kind':'all','conditions':[guided['conditions'][0],{'kind':'agent','value':False}]}
+        r=group_path(r,'condition_1','remove','confirm_remove','condition_0','remove','confirm_remove')
+        assert group_definition()=={'kind':'everyone'}
+        r=group_add_metric(r,None,'age','at_least',30)
+        r=group_path(r,'back','check')
         original_date=sql("SELECT date FROM users WHERE userid=2002")
         sql("UPDATE users SET date='0' WHERE userid=2002")
-        r=guide(r,'check_user');r=admin(text='2002')
-        assert catalog_message('payment.promotions.check_unknown') in visible(r),r
+        r=admin(text='2002')
+        assert catalog_message('payment.customer_groups.check_unknown') in visible(r),r
         sql(f"UPDATE users SET date='{original_date}' WHERE userid=2002")
-        r=guide(r,'tree');r=guide(r,'return');r=guide_home(r)
-        r=admin(callback=next_button(r,'discard'));r=admin(callback=next(b for b in buttons(r) if b.startswith('promoD_')))
-        assert sql(f"SELECT COUNT(*) FROM promotion_admin_drafts WHERE draft_key='{key}'")=='0'
+        r=group_action(r,'back');group_exit(r)
         assert json.loads(sql(f"SELECT definition FROM customer_segments WHERE id={guided_id}"))==guided
-        cases.append('direct_leaf_edits_unavailable_selection_readonly_customer_check_discard')
-        # Replace entire nodes through the shared guided UI, without
-        # publishing or rewriting the saved group until explicit Apply.
-        r=open_edit('segment',guided_id)
-        r,target=guide_open(r,'definition');r=admin(callback=target)
-        key=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['draft_key']
-        def tree_definition():
-            return json.loads(sql(f"SELECT payload FROM promotion_admin_drafts WHERE draft_key='{key}'"))['definition']
-        assert tree_definition()==guided
-        r=guide(r,'child_1')
-        assert label(r,'_metric_replace')==catalog_message('payment.promotions.replace_group'),r
-        r=guide(r,'metric_replace')
-        assert catalog_message('payment.promotions.replace_group_help') in visible(r)
-        r=guide(r,'metric_category_finance');r=guide(r,'pick_wallet');r=guide(r,'pick_at_least')
-        assert tree_definition()==guided
-        r=guide(r,'previous');r=guide(r,'previous');r=guide(r,'metric_categories');r=guide(r,'tree')
-        assert tree_definition()==guided
-        r=guide(r,'metric_replace');r=guide(r,'metric_category_identity');r=guide(r,'pick_nonagents')
-        assert tree_definition()=={'kind':'all','conditions':[guided['conditions'][0],{'kind':'agent','value':False}]}
-        r=guide(r,'group_all');r=guide(r,'metric_add');r=guide(r,'metric_category_identity');r=guide(r,'pick_agents')
-        r=guide(r,'metric_replace');r=guide(r,'metric_category_identity');r=guide(r,'pick_everyone')
-        assert tree_definition()=={'kind':'all','conditions':[guided['conditions'][0],{'kind':'everyone'}]}
-        r=guide(r,'parent');r=guide(r,'metric_replace');r=guide(r,'metric_category_identity');r=guide(r,'pick_everyone')
-        assert tree_definition()=={'kind':'everyone'}
-        r=guide(r,'group_any');r=guide(r,'metric_add');r=guide(r,'metric_category_identity');r=guide(r,'pick_agents')
-        r=guide(r,'metric_replace');r=guide(r,'metric_category_finance');r=guide(r,'pick_wallet');r=guide(r,'pick_at_least')
-        r=admin(text='۵۰۰۰۰')
-        assert tree_definition()=={'kind':'wallet','operator':'at_least','amount':50000}
-        assert json.loads(sql(f"SELECT definition FROM customer_segments WHERE id={guided_id}"))==guided
-        r=guide(r,'return');r=guide_home(r);r=admin(callback=next_button(r,'discard'));admin(callback=next(b for b in buttons(r) if b.startswith('promoD_')))
-        assert sql(f"SELECT COUNT(*) FROM promotion_admin_drafts WHERE draft_key='{key}'")=='0'
-        cases.append('guided_whole_root_nested_all_any_replace_cancel_and_saved_invariance')
+        cases.append('guided_nested_replace_cancel_remove_last_unknown_and_saved_invariance')
+
         # A dependency is not deleted or silently disabled when its group is
         # archived. Restoration changes group availability, not rule policy.
         dependency=campaign('group-dependency-fixture',rule_config(['standard'],segments=[guided_id]),amount=10)
@@ -2770,48 +2760,46 @@ def main():
         r=admin(callback=opens(second,'segment')[0])
         target=int(opens(second,'segment')[0].split('_')[2])
         back=back_button(r)
-        # Existing draft preview/resume, then discard and re-open/apply.
+        # Back discards only the unsaved working changes after the native
+        # warning. A separate explicit save produces an actor-private snapshot.
         r=admin(callback=f'promoEdit_segment_{target}')
-        key=json.loads(sql('SELECT temp FROM users WHERE userid=9001'))['draft_key']
+        key=working()['working_key']
         title=sql(f'SELECT title FROM customer_segments WHERE id={target}')
-        r=field(r,'title','nav-fixture-discard')
-        r=admin(callback=next_button(r,'preview'))
-        r=admin(callback='promoResume_'+key)
-        r=admin(callback=next_button(r,'discard'))
-        r=admin(callback=next(b for b in buttons(r) if b.startswith('promoD_')))
+        r=set_group_name(r,'nav-fixture-discard');r=group_path(r,'preview','back')
+        r=group_exit(r)
         assert back in buttons(r) and sql(f'SELECT title FROM customer_segments WHERE id={target}')==title
         assert sql(f"SELECT COUNT(*) FROM promotion_admin_drafts WHERE draft_key='{key}'")=='0'
-        r=admin(callback=f'promoEdit_segment_{target}')
-        r=field(r,'title','nav-fixture-applied')
+        r=admin(callback=f'promoEdit_segment_{target}');r=set_group_name(r,'nav-fixture-applied')
         r=save(r)
         assert back in buttons(r) and sql(f'SELECT title FROM customer_segments WHERE id={target}')=='nav-fixture-applied'
         r=admin(callback=back)
         assert stable_rows(r,'segment')==expected,r
         create=next(b for b in buttons(r) if b.startswith('promoEdit_segment_0_'))
-        r=admin(callback=create)
-        key=json.loads(sql('SELECT temp FROM users WHERE userid=9001'))['draft_key']
-        r=field(r,'title','nav-fixture-never-committed')
-        r=admin(callback=next_button(r,'discard'))
-        r=admin(callback=next(b for b in buttons(r) if b.startswith('promoD_')))
+        r=admin(callback=create);key=working()['working_key'];r=set_group_name(r,'nav-fixture-never-committed')
+        r=group_exit(r)
         assert stable_rows(r,'segment')==expected and sql(f"SELECT COUNT(*) FROM promotion_admin_drafts WHERE draft_key='{key}'")=='0',r
         r=admin(callback=next(b for b in buttons(r) if b.startswith('promoEdit_segment_0_')))
-        r=field(r,'title','nav-fixture-created')
-        r=save(r)
+        r=set_group_name(r,'nav-fixture-created');r=save(r)
         created=int(sql("SELECT id FROM customer_segments WHERE title='nav-fixture-created'"))
-        state=json.loads(sql('SELECT temp FROM users WHERE userid=9001'))
+        state=working()
         assert state['nav']['id']==created,r
         r=admin(callback=back_button(r))
         assert stable_rows(r,'segment')==expected+[f'promoO_segment_{created}_'+cursor.rsplit('_',1)[1]],r
-        # A saved/exited draft remains accessible from the drafts hub,
-        # without trapping subsequent typed commands in navigation state.
         r=admin(callback=next(b for b in buttons(r) if b.startswith('promoEdit_segment_0_')))
-        r=field(r,'title','nav-fixture-saved-draft')
-        key=json.loads(sql('SELECT temp FROM users WHERE userid=9001'))['draft_key']
-        r=admin(callback=next_button(r,'save'))
-        assert 'promoResume_'+key in buttons(r) and r['user']['step']=='none'
-        r=admin(callback='promoResume_'+key)
-        r=admin(callback=next_button(r,'discard'))
-        admin(callback=next(b for b in buttons(r) if b.startswith('promoD_')))
+        r=set_group_name(r,'nav-fixture-saved-draft');key=working()['working_key'];r=group_action(r,'save')
+        assert 'promoGroupDrafts' in buttons(r) and r['user']['step']=='none'
+        snapshot=sql(f"SELECT payload FROM promotion_admin_drafts WHERE draft_key='{key}'")
+        r=admin(callback='promoGroupDrafts')
+        r=group_action(r,'search');r=admin(text='nav-fixture-saved-draft')
+        r=group_action(r,'draft_'+key);r=group_action(r,'resume')
+        assert working()['draft']==json.loads(snapshot)
+        r=group_exit(r,False)
+        r=group_action(r,'draft_'+key);r=group_action(r,'resume')
+        r=set_group_name(r,'discard resumed changes');r=group_exit(r)
+        assert sql(f"SELECT payload FROM promotion_admin_drafts WHERE draft_key='{key}'")==snapshot
+        r=group_action(r,'draft_'+key);r=group_path(r,'delete','delete_confirm')
+        assert sql(f"SELECT COUNT(*) FROM promotion_admin_drafts WHERE draft_key='{key}'")=='0'
+        r=group_action(r,'back')
         cases.append('navigation_keyset_search_create_apply_resume_discard_save_exit')
 
         # Archive restores the original archived keyset even when the row
