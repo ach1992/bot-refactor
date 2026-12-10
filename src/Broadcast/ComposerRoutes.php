@@ -309,6 +309,7 @@ function achbotBroadcastWorkingExit(array $cached,array $e,bool $save,int $now):
         $origin=$origin??['kind'=>'admin'];
         if (($origin['list']['kind']??null)!==$scope)
             $origin['list']=['kind'=>$scope,'query'=>'','page'=>0];
+        unset($origin['rule'],$origin['dispatch'],$origin['draft_return']);
     }
     [$next,$temp]=achbotBroadcastNavigationDestination($origin,$update);
     if (\AchBot\Telegram\Conversation\transitionEditor($connection,$actor,$cached,$next,$temp,
@@ -611,6 +612,8 @@ function achbotBroadcastWorkingHandle(mysqli $db,int $actor,int $primary,array $
             $rule=achbotProviderRow($db,'SELECT * FROM broadcast_automations WHERE id=?','i',[(int)$m[1]]);
             if (!$rule||!hash_equals($rule['revision'],$m[2])) throw new DomainException('automation_state_stale');
             $job=achbotProviderRow($db,'SELECT * FROM send_list WHERE id=?','i',[(int)$rule['template_job_id']]);
+            $id=(int)$m[1];
+            $origin=achbotAutomationRuleOrigin($origin??['kind'=>'admin'],$id,achbotAutomationRuleCursor($origin,$id),$rule['state']);
             $draft=achbotBroadcastWorkingDraft($rule,$job);
         }
         achbotBroadcastWorkingShow($cached,achbotBroadcastWorkingSession($draft,null,$origin),true,$now);
@@ -632,4 +635,3 @@ function achbotBroadcastWorkingHandle(mysqli $db,int $actor,int $primary,array $
     }
     return true;
 }
-

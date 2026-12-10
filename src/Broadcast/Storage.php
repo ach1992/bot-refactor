@@ -351,6 +351,25 @@ function achbotBroadcastHistoryManagementState(mysqli $db,int $id): string {
         COALESCE(MAX(mode=2 AND removed_messages>0),0) AS partial FROM broadcast_history_cleanup WHERE broadcast_id=?",'i',[$id]);
     return (int)$r['queued']===1?'queued':((int)$r['partial']===1?'partial':'available');
 }
+/** The management ledger is not the immutable delivery outcome. Deep
+ * cleanup can remove even a previously deleted message's local identity. */
+function achbotBroadcastMessageManagementCounts(mysqli $db,int $id): array {
+    $r=achbotProviderRow($db,'SELECT COUNT(*) AS retained,
+        COALESCE(SUM(pinned=1 AND deleted=0),0) AS pinned,
+        COALESCE(SUM(deleted=1),0) AS deleted,
+        COALESCE(SUM(pin_uncertain=1 AND deleted=0),0) AS uncertain
+        FROM bc_messages WHERE broadcast_id=?','i',[$id]);
+    return array_map('intval',$r);
+}
+function achbotBroadcastActionStateLabel(int $state): string {
+    return match($state) {
+        1=>achbotMessage('broadcast.routes.pm_noop.text.1ebfb10a5f'),
+        2=>achbotMessage('broadcast.routes.pm_noop.text.ba31fd7d85'),
+        3=>achbotMessage('broadcast.routes.pm_noop.text.98a2718667'),
+        4=>achbotMessage('broadcast.routes.pm_noop.text.1704c602b4'),
+        default=>achbotMessage('broadcast.auto.unavailable')
+    };
+}
 function achbotBroadcastHistoryManagementBlocked(mysqli $db,int $id,?string $action=null): bool {
     $state=achbotBroadcastHistoryManagementState($db,$id);
     if ($state==='available') return false;
@@ -393,7 +412,7 @@ function achbotBroadcastOutcomeBlocks(array $report): array {
 }
 function achbotBroadcastJobLabel(array $job): string {
     $s=achbotBroadcastDraftSnapshot($job);
-    return ($s['kind']??null)==='segment'?(string)$s['title']:groupFa($job['target_group']??'all');
+    return $s!==null?achbotBroadcastAudienceLabel($s):groupFa($job['target_group']??'all');
 }
 /** Marketing preference is a delivery condition only, never a financial predicate.
  * NULL purpose is retained for already-admitted installed legacy jobs. */
@@ -448,6 +467,10 @@ function achbotBroadcastNavigation(array $row): ?array {
             is_string($origin['dispatch']['back']??null) &&
             preg_match('/^(?:broadcast(?:History|Current)_[0-9]+|broadcastAutoRule_[1-9][0-9]*(?:_[0-9]+)?)$/D',$origin['dispatch']['back']))
             $nav['dispatch']=$origin['dispatch'];
+        if (is_array($origin['rule']??null) &&
+            is_int($origin['rule']['id']??null) && $origin['rule']['id']>0 &&
+            is_int($origin['rule']['before']??null) && $origin['rule']['before']>=0)
+            $nav['rule']=$origin['rule'];
         if (is_array($origin['draft_return']??null)) $nav['draft_return']=$origin['draft_return'];
         return $nav;
     }

@@ -485,6 +485,8 @@ REQUIRED_SCENARIOS = {
         "actual_media_forward_explicit_copy_and_exact_preview_ack",
         "named_group_identity_search_page_and_consumed_scoped_draft_return",
         "actual_occurrence_history_pagination_private_content_stop_and_future_edit",
+        "rule_management_preserves_occurrence_cursor_and_exact_control_retirement",
+        "rule_archive_retains_origin_search_list_after_state_change",
         "mixed_general_draft_cursor_exit_apply_and_physical_delete",
         "composer_role_and_actor_private_draft_approval_isolation",
         "pre_cutover_pinned_maintenance_continues_without_reinterpreting_removed_target",
@@ -808,6 +810,8 @@ REQUIRED_SCENARIOS = {
         "message_action_unsigned_kill_recovery_no_replay_loosesql_nonthrowing",
         "message_action_unsigned_progress_routes_preserve_exact_identity",
         "named_broadcast_management_rows_native_pagination_and_original_content_preserved",
+        "dispatch_private_content_truthful_current_edit_evidence",
+        "dispatch_retained_management_counts_and_snapshot_group_identity",
     ),
     "nonpaid_trial_bulk": (
         "commercial_positive_price_denied_at_nonpaid_reservation",

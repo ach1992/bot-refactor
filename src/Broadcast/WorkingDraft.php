@@ -128,4 +128,3 @@ function achbotBroadcastWorkingConfirmLocked(mysqli $db,int $actor,int $primary,
     achbotPromotionDraftCompleteLocked($db,$e['working_key'],$e['working_revision'],$action,$token,$id);
     return ['kind'=>$kind,'id'=>$id];
 }
-

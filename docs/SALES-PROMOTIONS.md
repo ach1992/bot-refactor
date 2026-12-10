@@ -373,8 +373,16 @@ The root provides current dispatches, new composition, rules, dispatch history,
 saved drafts and marketing preferences. Common dispatch details expose the
 original purpose and mode when known, outcome evidence, retained content,
 eligible management and cleanup actions, and measurable purchase reporting.
-Historical content inspection is a private projection of stored content,
-not a read of the recipient's current Telegram message. Preference statistics
+Historical content inspection projects the currently stored local body and
+configured buttons, not a read of the recipient's current Telegram message.
+Admission of a delivered-message Edit replaces the local body before the
+worker runs; the original may no longer exist. The latest retained Edit
+status and recorded outcomes describe that operation, not every remote body.
+Message-management counts describe retained IDs only; queued/partial Deep
+cleanup does not redefine immutable delivery totals or attribution. Audience
+labels use the captured group identity and title. Rule inspection and
+lifecycle/edit returns keep the originating search/list and occurrence cursor.
+Preference statistics
 are read-only; restoration is an independent explicit permission-bound action.
 
 Existing active, paused or review-required rules can be opened into a working

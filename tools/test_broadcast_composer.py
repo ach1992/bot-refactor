@@ -479,6 +479,32 @@ def main():
         r=call(callback=older)
         occurrences=[b for b in buttons(r) if b.startswith('broadcastDispatch_')]
         assert len(occurrences)==2
+        content=next(b for b in buttons(r) if b.startswith('broadcastRuleContent_'+rule+'_'))
+        evidence=sql('CHECKSUM TABLE send_list,broadcast_automations,broadcast_recipients,broadcast_ad_entries')
+        failed=call(callback=content,message_id=700,content_result={'ok':False,'error_code':400,'description':'fixture rejected'})
+        assert not any(e[0]=='markup' for e in failed['events']),failed
+        failed=call(callback=content,message_id=700,send_result={'ok':False,'error_code':400,'description':'fixture rejected'},
+                    expected_error='achbot_broadcast_approval_unconfirmed')
+        assert not any(e[0]=='markup' for e in failed['events']),failed
+        r=call(callback=content,message_id=700,sent_id=701)
+        assert older in buttons(r) and ['reply_to',501] in r['events'],r
+        assert [e[1] for e in r['events'] if e[0]=='markup']==[700],r
+        nav=state()
+        stale=call(callback=older,update_id=nav['update']-1)
+        assert not any(e[0] in ('edit','send','transport','markup') for e in stale['events']),stale
+        assert state()==nav
+        assert sql('CHECKSUM TABLE send_list,broadcast_automations,broadcast_recipients,broadcast_ad_entries')==evidence
+        r=call(callback=older,message_id=701)
+        assert [b for b in buttons(r) if b.startswith('broadcastDispatch_')]==occurrences
+        rev=sql('SELECT revision FROM broadcast_automations WHERE id='+rule)
+        call(callback='broadcastAutoEdit_'+rule+'_'+rev)
+        r=tap('back')
+        assert older in buttons(r) and [b for b in buttons(r) if b.startswith('broadcastDispatch_')]==occurrences,r
+        call(callback='broadcastAutoEdit_'+rule+'_'+rev)
+        tap('title');call(text='Discarded future title');tap('back');r=tap('back')
+        assert older in buttons(r) and [b for b in buttons(r) if b.startswith('broadcastDispatch_')]==occurrences,r
+        assert sql('CHECKSUM TABLE send_list,broadcast_automations,broadcast_recipients,broadcast_ad_entries')==evidence
+        cases.append('rule_management_preserves_occurrence_cursor_and_exact_control_retirement')
         selected=occurrences[-1]
         occurrence=selected.split('_')[1]
         r=call(callback=selected)
@@ -500,7 +526,8 @@ def main():
         rev=sql('SELECT revision FROM broadcast_automations WHERE id='+rule)
         call(callback='broadcastAutoEdit_'+rule+'_'+rev)
         tap('content');tap('content_input');call(text='Future content');tap('back')
-        tap('preview');tap('confirm',message_id=502)
+        tap('preview');r=tap('confirm',message_id=502)
+        assert older in buttons(r) and [b for b in buttons(r) if b.startswith('broadcastDispatch_')]==occurrences,r
         assert sql('SELECT * FROM send_list WHERE automation_id='+rule+' ORDER BY id')==history
         assert sql('SELECT s.text FROM send_list s JOIN broadcast_automations a ON a.template_job_id=s.id WHERE a.id='+rule)=='Future content'
         assert sql('SELECT state FROM broadcast_automations WHERE id='+rule)=='active'
@@ -510,8 +537,14 @@ def main():
         back=next(b for b in buttons(r) if b.startswith('promoDepReturn_'))
         r=call(callback=back)
         assert any(b.startswith('promoDO_123_') for b in buttons(r)),r
+        call(callback='broadcastRootMarketing')
+        call(callback='broadcastAutoList_0')
+        call(callback='broadcastListSearch_rule');call(text='Named audience')
+        call(callback='broadcastAutoRule_'+rule);call(callback=older)
+        origin=state()['broadcast_origin']['list']
         rev=sql('SELECT revision FROM broadcast_automations WHERE id='+rule)
         r=call(callback='broadcastAutoA_e_'+rule+'_'+rev)
+        assert older in buttons(r),r
         assert sql('SELECT state FROM broadcast_automations WHERE id='+rule)=='active'
         call(callback=next(b for b in buttons(r) if b.startswith('broadcastAutoD_e_')))
         assert sql('SELECT state FROM broadcast_automations WHERE id='+rule)=='ended'
@@ -520,6 +553,19 @@ def main():
         r=call(callback=next(b for b in buttons(r) if b.startswith('broadcastAutoD_a_')))
         assert sql('SELECT state FROM broadcast_automations WHERE id='+rule)=='archived'
         assert not any(b.startswith(('broadcastAutoEdit_','broadcastAutoPause_','broadcastAutoReview_')) for b in buttons(r))
+        assert older in buttons(r) and 'broadcastAutoList_0' in buttons(r),r
+        r=call(callback='broadcastAutoList_0')
+        assert state()['broadcast_origin']['list']==origin
+        assert 'broadcastAutoRule_'+rule not in buttons(r)
+        assert 'broadcastRootMarketing' in buttons(r),r
+        call(callback='message2All')
+        call(callback='broadcastAutoArchived_0')
+        r=call(callback='broadcastAutoRule_'+rule)
+        assert 'broadcastAutoArchived_0' in buttons(r),r
+        r=call(callback='broadcastAutoArchived_0')
+        r=call(callback='broadcastAutoList_0')
+        assert 'message2All' in buttons(r),r
+        cases.append('rule_archive_retains_origin_search_list_after_state_change')
         cases.append('rule_pause_private_reapproval_changed_group_dependency_end_archive')
 
         # Preference group statistics retain the actual searched page.

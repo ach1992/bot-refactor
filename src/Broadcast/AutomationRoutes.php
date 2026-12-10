@@ -63,9 +63,9 @@ function achbotAutomationApprovalBody(array $f): array {
     return Rich\document([...achbotAutomationSummaryBlocks($f['job'],$f['config'],$f['snapshot'],$f['count']),
         Rich\paragraph(achbotMessage('broadcast.auto.preview_note'))]);
 }
-/** Reply to the exact private content ACK, not the most recent message.
- * Concurrent previews can interleave without confusing their approvals. */
-function achbotBroadcastEmitApproval(array $job,int $actor,string|array $body,array $rows,?int $previous=null): void {
+/** Reply to the exact private content ACK for inspection or approval.
+ * Retire only the verified source controls after positive summary ACK. */
+function achbotBroadcastEmitPrivateContent(array $job,int $actor,string|array $body,array $rows,?int $previous=null): void {
     $identity=achbotBroadcastPresentContent($job,$actor);
     if ($identity===null) throw new DomainException('broadcast_preview_content_unconfirmed');
     if (($identity['fidelity']??null)!==null)
@@ -122,7 +122,24 @@ function achbotAutomationListView(mysqli $db,int $actor,?int $message,string $ty
     else $blocks[]=Rich\paragraph(achbotMessage($query===''?'broadcast.auto.empty':'broadcast.manage.no_match'));
     achbotBroadcastCleanupEmit($actor,$message,Rich\document($blocks),$rows);
 }
-function achbotAutomationRuleView(mysqli $db,int $actor,?int $message,int $id,int $before=0): void {
+/** One actor-private rule cursor shared by inspection, lifecycle actions
+ * and the working editor. The list scope is the origin, not current state. */
+function achbotAutomationRuleCursor(?array $origin,int $id): int {
+    $r=$origin['rule']??null;
+    return is_array($r) && ($r['id']??null)===$id && is_int($r['before']??null) && $r['before']>=0?$r['before']:0;
+}
+function achbotAutomationRuleAction(int $id,int $before=0): string {
+    return 'broadcastAutoRule_'.$id.($before>0?'_'.$before:'');
+}
+function achbotAutomationRuleOrigin(array $origin,int $id,int $before,string $state): array {
+    if (($origin['kind']??null)!=='dependency' && !in_array($origin['list']['kind']??null,['rule','archived'],true))
+        $origin['list']=['kind'=>$state==='archived'?'archived':'rule','query'=>'','page'=>0];
+    $origin['rule']=['id'=>$id,'before'=>$before];
+    return $origin;
+}
+function achbotAutomationRuleView(mysqli $db,int $actor,?int $message,int $id,?int $before=null): void {
+    $origin=achbotBroadcastNavigationFor($db,$actor);
+    $before??=achbotAutomationRuleCursor($origin,$id);
     $rule=achbotProviderRow($db,'SELECT * FROM broadcast_automations WHERE id=?','i',[$id]);
     $job=$rule?achbotProviderRow($db,'SELECT * FROM send_list WHERE id=?','i',[(int)$rule['template_job_id']]):null;
     if (!$job) throw new DomainException('automation_rule_missing');
@@ -157,7 +174,7 @@ function achbotAutomationRuleView(mysqli $db,int $actor,?int $message,int $id,in
         $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.end_rule'),'broadcastAutoA_e_'.$id.'_'.$rule['revision']);
     } elseif (in_array($rule['state'],['ended','finished'],true))
         $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.archive_rule'),'broadcastAutoA_a_'.$id.'_'.$rule['revision']);
-    if (achbotBroadcastDispatchContentAvailable($job)) $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.manage.view_content'),'broadcastRuleContent_'.$id);
+    if (achbotBroadcastDispatchContentAvailable($job)) $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.manage.view_content'),'broadcastRuleContent_'.$id.($before>0?'_'.$before:''));
     $q=achbotBroadcastQuery($db,'SELECT id,occurrence_at,state FROM send_list WHERE automation_id=?'.
         ($before>0?' AND id<?':'').' ORDER BY id DESC LIMIT 11',$before>0?[$id,$before]:[$id]);
     $occurrences=$q->fetch_all(MYSQLI_ASSOC);$q->free();$more=count($occurrences)>10;
@@ -166,11 +183,11 @@ function achbotAutomationRuleView(mysqli $db,int $actor,?int $message,int $id,in
         $rows[]=achbotBroadcastCleanupButton(achbotAutomationDate((int)$occ['occurrence_at']).' — '.stateFa((int)$occ['state']),
             'broadcastDispatch_'.$occ['id'].'_r'.$id.'_'.$before);
     }
-    if ($more) $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.older_occurrences'),'broadcastAutoRule_'.$id.'_'.end($occurrences)['id']);
-    if ($before>0) $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.latest_occurrences'),'broadcastAutoRule_'.$id);
-    $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.refresh_status'),'broadcastAutoRule_'.$id.($before>0?'_'.$before:''));
-    $origin=achbotBroadcastNavigationFor($db,$actor);
-    $kind=$rule['state']==='archived'?'archived':'rule';
+    if ($more) $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.older_occurrences'),achbotAutomationRuleAction($id,(int)end($occurrences)['id']));
+    if ($before>0) $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.latest_occurrences'),achbotAutomationRuleAction($id));
+    $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.refresh_status'),achbotAutomationRuleAction($id,$before));
+    $kind=($origin['rule']['id']??null)===$id && in_array($origin['list']['kind']??null,['rule','archived'],true)?
+        $origin['list']['kind']:($rule['state']==='archived'?'archived':'rule');
     $after=($origin['list']['kind']??null)===$kind?(int)($origin['list']['page']??0):0;
     $back=$origin===null?null:achbotBroadcastDraftReturn($origin,'rule',$id);
     $rows[]=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),$back??
@@ -223,25 +240,39 @@ function achbotAutomationHandle(mysqli $db,int $actor,int $primary,array $cached
     $frame=\AchBot\Telegram\Conversation\source($update,$actor,true);
     if (!$frame || !\AchBot\Telegram\Conversation\verifiedCallback($update,$actor,$frame->message_id) ||
         !achbotAdminCanFor($db,$actor,$primary,'operations')) return true;
+    if (!\AchBot\Telegram\Conversation\editorAcceptsUpdate($cached,$actor,$update)) return true;
     $message=$frame->message_id;$now=time();$back=achbotBroadcastRootAction($db,$actor);
+    $origin=achbotBroadcastListOrigin($cached);
     try {
         if (preg_match('/^broadcastAuto(List|Archived)_([0-9]+)$/D',$action,$m)) {
-            $scope=$m[1]==='Archived'?'archived':'rule';$origin=achbotBroadcastListOrigin($cached);
+            $scope=$m[1]==='Archived'?'archived':'rule';
             if (($origin['list']['kind']??null)!==$scope) $origin['list']=['kind'=>$scope,'query'=>''];
-            $origin['list']['page']=(int)$m[2];unset($origin['dispatch'],$origin['draft_return']);
+            $origin['list']['page']=(int)$m[2];unset($origin['dispatch'],$origin['draft_return'],$origin['rule']);
             achbotAutomationTransition($db,$actor,$primary,$cached,$update,static function(mysqli $db):void{},$origin);
             achbotAutomationListView($db,$actor,$message,$scope,(int)$m[2]);
         }
-        elseif (preg_match('/^broadcastAutoRule_([1-9][0-9]*)(?:_([0-9]+))?$/D',$action,$m)) achbotAutomationRuleView($db,$actor,$message,(int)$m[1],(int)($m[2]??0));
+        elseif (preg_match('/^broadcastAutoRule_([1-9][0-9]*)(?:_([0-9]+))?$/D',$action,$m)) {
+            $id=(int)$m[1];$before=(int)($m[2]??0);
+            $rule=achbotProviderRow($db,'SELECT state FROM broadcast_automations WHERE id=?','i',[$id]);
+            if (!$rule) throw new DomainException('automation_rule_missing');
+            $origin=achbotAutomationRuleOrigin($origin,$id,$before,$rule['state']);
+            achbotAutomationTransition($db,$actor,$primary,$cached,$update,static function(mysqli $db):void{},$origin);
+            achbotAutomationRuleView($db,$actor,$message,$id,$before);
+        }
         elseif (preg_match('/^broadcastAutoA_(e|a)_([1-9][0-9]*)_([a-f0-9]{32})$/D',$action,$m)) {
-            $id=(int)$m[2];$rule=achbotProviderRow($db,'SELECT state,revision FROM broadcast_automations WHERE id=?','i',[$id]);
+            $id=(int)$m[2];$back=achbotAutomationRuleAction($id,achbotAutomationRuleCursor($origin,$id));
+            $rule=achbotProviderRow($db,'SELECT state,revision FROM broadcast_automations WHERE id=?','i',[$id]);
             if (!$rule || !hash_equals($rule['revision'],$m[3])) throw new DomainException('automation_state_stale');
             achbotBroadcastCleanupEmit($actor,$message,achbotMessage($m[1]==='e'?'broadcast.auto.confirm_end':'broadcast.auto.confirm_archive'),[
                 achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.confirm_transition'),'broadcastAutoD_'.$m[1].'_'.$id.'_'.$m[3]),
-                achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),'broadcastAutoRule_'.$id)]);
+                achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),$back)]);
         } elseif (preg_match('/^broadcastAutoD_(e|a)_([1-9][0-9]*)_([a-f0-9]{32})$/D',$action,$m)) {
             $id=(int)$m[2];$rev=$m[3];$change=$m[1]==='e'?'end':'archive';
-            achbotAutomationTransition($db,$actor,$primary,$cached,$update,static fn(mysqli $db)=>achbotAutomationStateLocked($db,$actor,$primary,$id,$rev,$change,$now));
+            $rule=achbotProviderRow($db,'SELECT state FROM broadcast_automations WHERE id=?','i',[$id]);
+            if (!$rule) throw new DomainException('automation_rule_missing');
+            $origin=achbotAutomationRuleOrigin($origin,$id,achbotAutomationRuleCursor($origin,$id),$rule['state']);
+            $back=achbotAutomationRuleAction($id,$origin['rule']['before']);
+            achbotAutomationTransition($db,$actor,$primary,$cached,$update,static fn(mysqli $db)=>achbotAutomationStateLocked($db,$actor,$primary,$id,$rev,$change,$now),$origin);
             achbotAutomationRuleView($db,$actor,$message,$id);
         } elseif (preg_match('/^broadcastAutoStopAsk_([1-9][0-9]*)$/D',$action,$m)) {
             $id=(int)$m[1];
@@ -256,22 +287,22 @@ function achbotAutomationHandle(mysqli $db,int $actor,int $primary,array $cached
             achbotBroadcastDispatchDetail($db,$actor,$message,$id,achbotBroadcastDispatchBack($db,$actor,$id));
         }
         elseif (preg_match('/^broadcastAutoPause_([1-9][0-9]*)_([a-f0-9]{32})$/D',$action,$m)) {
-            $id=(int)$m[1];$back='broadcastAutoRule_'.$id;$rev=$m[2];
+            $id=(int)$m[1];$back=achbotAutomationRuleAction($id,achbotAutomationRuleCursor($origin,$id));$rev=$m[2];
             achbotAutomationTransition($db,$actor,$primary,$cached,$update,static fn(mysqli $db)=>achbotAutomationStateLocked($db,$actor,$primary,$id,$rev,'pause',$now));
             achbotAutomationRuleView($db,$actor,$message,$id);
         } elseif (preg_match('/^broadcastAutoReview_([1-9][0-9]*)$/D',$action,$m)) {
-            $id=(int)$m[1];$back='broadcastAutoRule_'.$id;
+            $id=(int)$m[1];$back=achbotAutomationRuleAction($id,achbotAutomationRuleCursor($origin,$id));
             if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==0 ||
                 !$db->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ') ||
                 !$db->begin_transaction(MYSQLI_TRANS_START_READ_ONLY|MYSQLI_TRANS_START_WITH_CONSISTENT_SNAPSHOT))
                 throw new RuntimeException('automation_review_begin');
             try {$f=achbotAutomationReviewFacts($db,$actor,$primary,$id,$now,false);if (!$db->commit()) throw new RuntimeException('automation_review_commit');}
             catch (Throwable $e) {$db->rollback();throw $e;}
-            achbotBroadcastEmitApproval($f['job'],$actor,achbotAutomationApprovalBody($f),[
+            achbotBroadcastEmitPrivateContent($f['job'],$actor,achbotAutomationApprovalBody($f),[
                 achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.resume'),'broadcastAutoResume_'.$id.'_'.$f['token']),
-                achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),'broadcastAutoRule_'.$id)],$message);
+                achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),$back)],$message);
         } elseif (preg_match('/^broadcastAutoResume_([1-9][0-9]*)_([a-f0-9]{24})$/D',$action,$m)) {
-            $id=(int)$m[1];$back='broadcastAutoRule_'.$id;$token=$m[2];
+            $id=(int)$m[1];$back=achbotAutomationRuleAction($id,achbotAutomationRuleCursor($origin,$id));$token=$m[2];
             achbotAutomationTransition($db,$actor,$primary,$cached,$update,static fn(mysqli $db)=>achbotAutomationReapproveLocked($db,$actor,$primary,$id,$token,$now));
             achbotAutomationRuleView($db,$actor,$message,$id);
         } elseif (preg_match('/^broadcastAdReport_([1-9][0-9]*)_(h[0-9]+|r[1-9][0-9]*(?:_[0-9]+)?)$/D',$action,$m)) {

@@ -35,7 +35,7 @@ function achbotBroadcastActionProgressRows(mysqli_result $res,string $txt,int $p
         $act=$row['action'];
         $actFa=\AchBot\Presentation\Labels\broadcastAction($act);
         $st=(int)$row['state'];
-        $stFa=($st==1?\achbotMessage('broadcast.routes.pm_noop.text.1ebfb10a5f'):($st==2?\achbotMessage('broadcast.routes.pm_noop.text.ba31fd7d85'):($st==3?\achbotMessage('broadcast.routes.pm_noop.text.98a2718667'):\achbotMessage('broadcast.routes.pm_noop.text.1704c602b4'))));
+        $stFa=achbotBroadcastActionStateLabel($st);
         $offx=(string)$row['offset'];
         $okc=(int)($row['ok_cnt']??0);
         $failc=(int)($row['fail_cnt']??0);
@@ -133,26 +133,13 @@ if(preg_match('/^pinManageSelect_(\d+)(?:_p([0-9]+))?$/D', $data, $m) && ($from_
     $sampleU = (int)($info['sample_userid'] ?? 0); 
     $sampleM = (int)($info['sample_message_id'] ?? 0); 
  
-    $st = $connection->prepare(" 
-        SELECT 
-          COUNT(*) AS total_cnt, 
-          SUM(CASE WHEN pinned=1 THEN 1 ELSE 0 END) AS pinned_cnt, 
-          SUM(CASE WHEN deleted=1 THEN 1 ELSE 0 END) AS deleted_cnt,
-          SUM(CASE WHEN pinned=0 AND pin_uncertain<>0 THEN 1 ELSE 0 END) AS pin_uncertain_cnt
-        FROM `bc_messages` 
-        WHERE `broadcast_id`=? 
-    "); 
-    $st->bind_param("i",$bid); 
-    $st->execute(); 
-    $sr = $st->get_result()->fetch_assoc(); 
-    $st->close(); 
- 
-    $retained = (int)($sr['total_cnt'] ?? 0);
+    $counts=achbotBroadcastMessageManagementCounts($connection,$bid);
+    $retained=$counts['retained'];
     $management=achbotBroadcastHistoryManagementState($connection,$bid);
     $total=$management!=='available' && $info['history_summary']!==null?achbotBroadcastReadHistorySummary($info['history_summary'])['counts']['acknowledged']:$retained;
-    $pinned = (int)($sr['pinned_cnt'] ?? 0); 
-    $deleted = (int)($sr['deleted_cnt'] ?? 0); 
- 
+    $pinned=$counts['pinned'];
+    $deleted=$counts['deleted'];
+
     $out = 
         \achbotMessage('broadcast.routes.pm_noop.out.94647cb3a5', ['bid' => $bid]).
         \achbotMessage('broadcast.routes.message2_all.text.b00aae4551', ['title' => $title]).
@@ -169,10 +156,10 @@ if(preg_match('/^pinManageSelect_(\d+)(?:_p([0-9]+))?$/D', $data, $m) && ($from_
     $cleanupBlocked=$management!=='available';
     // A queued request can already have removed a prefix. Show original
     // send facts separately from remaining management identities.
-    if ($retained!==$total || $management==='partial')
+    if ($retained!==$total || $management!=='available')
         $out.="\n".achbotMessage('broadcast.routes.cleanup_partial_counts',['retained'=>$retained]);
-    if ((int)($sr['pin_uncertain_cnt']??0)>0)
-        $out.="\n".achbotMessage('broadcast.routes.cleanup_pin_unknown',['count'=>(int)$sr['pin_uncertain_cnt']]);
+    if ($counts['uncertain']>0)
+        $out.="\n".achbotMessage('broadcast.routes.cleanup_pin_unknown',['count'=>$counts['uncertain']]);
     if ($management==='queued') $out.="\n".achbotMessage('broadcast.routes.cleanup_management_blocked');
     elseif ($management==='partial') $out.="\n".achbotMessage('broadcast.routes.cleanup_management_partial');
 
