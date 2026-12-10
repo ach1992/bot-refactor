@@ -41,7 +41,6 @@ function achbotBroadcastPreferenceHandle(mysqli $db,int $actor,int $primary,$upd
     if (!achbotAdminCanFor($db,$actor,$primary,'operations')) return true;
     $frame=\AchBot\Telegram\Conversation\source($update,$actor,true);
     if (!$frame || !\AchBot\Telegram\Conversation\verifiedCallback($update,$actor,$frame->message_id)) return true;
-    $back=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),'broadcastMarketing');
     $rows=[];$blocks=[Rich\heading(achbotMessage('broadcast.preference.menu'),1)];
     if ($action==='broadcastMarketing') {
         array_push($blocks,...achbotBroadcastPreferenceBlocks(achbotMarketingGroupPreview($db,$actor,$primary,0),0));
@@ -58,6 +57,7 @@ function achbotBroadcastPreferenceHandle(mysqli $db,int $actor,int $primary,$upd
         if (is_array($cached)) {
             $origin=achbotBroadcastListOrigin($cached);$scope='preference_'.$kind;
             if (($origin['list']['kind']??null)!==$scope) $origin['list']=['kind'=>$scope,'query'=>''];
+            $origin['list']['page']=$after;
             achbotAutomationTransition($db,$actor,$primary,$cached,$update,static function(mysqli $db):void{},$origin);
         }
         achbotBroadcastPreferenceList($db,$actor,$frame->message_id,$kind,$after);return true;
@@ -73,7 +73,9 @@ function achbotBroadcastPreferenceHandle(mysqli $db,int $actor,int $primary,$upd
                 $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.preference.confirm'),'broadcastMarketingGo_'.$scope.'_'.$p['token']);
             } else $blocks[]=Rich\paragraph(achbotMessage('broadcast.preference.empty'));
         }
-        $rows[]=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),'broadcastMarketingList_'.($stats?'stats':'restore').'_0');
+        $kind=$stats?'stats':'restore';$nav=achbotBroadcastNavigationFor($db,$actor);
+        $after=($nav['list']['kind']??null)==='preference_'.$kind?(int)($nav['list']['page']??0):0;
+        $rows[]=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),'broadcastMarketingList_'.$kind.'_'.$after);
     } elseif (preg_match('/^broadcastMarketingGo_([0-9]+)_([a-f0-9]{24})$/D',$action,$m)) {
         $scope=filter_var($m[1],FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>2147483647]]);
         if ($scope===false) return true;
@@ -81,7 +83,9 @@ function achbotBroadcastPreferenceHandle(mysqli $db,int $actor,int $primary,$upd
         $blocks[]=Rich\paragraph($r['status']==='restored'?achbotMessage('broadcast.preference.done',['count'=>number_format($r['count'])]):
             achbotMessage($r['status']==='stale'?'broadcast.preference.stale':'broadcast.preference.unavailable'));
         $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.routes.refresh_preview'),'broadcastMarketingPreview_'.$scope);
-        $rows[]=$back;
+        $nav=achbotBroadcastNavigationFor($db,$actor);
+        $after=($nav['list']['kind']??null)==='preference_restore'?(int)($nav['list']['page']??0):0;
+        $rows[]=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),'broadcastMarketingList_restore_'.$after);
     } else return true;
     achbotBroadcastCleanupEmit($actor,$frame->message_id,Rich\document($blocks),$rows);
     return true;

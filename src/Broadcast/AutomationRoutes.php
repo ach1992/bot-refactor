@@ -172,7 +172,9 @@ function achbotAutomationRuleView(mysqli $db,int $actor,?int $message,int $id,in
     $origin=achbotBroadcastNavigationFor($db,$actor);
     $kind=$rule['state']==='archived'?'archived':'rule';
     $after=($origin['list']['kind']??null)===$kind?(int)($origin['list']['page']??0):0;
-    $rows[]=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),achbotBroadcastDependencyBack($db,$actor,'automation',$id,($kind==='archived'?'broadcastAutoArchived_':'broadcastAutoList_').$after));
+    $back=$origin===null?null:achbotBroadcastDraftReturn($origin,'rule',$id);
+    $rows[]=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),$back??
+        achbotBroadcastDependencyBack($db,$actor,'automation',$id,($kind==='archived'?'broadcastAutoArchived_':'broadcastAutoList_').$after));
     achbotBroadcastCleanupEmit($actor,$message,$body,$rows);
 }
 function achbotAdReportView(mysqli $db,int $actor,?int $message,int $id,string $back): void {
@@ -226,7 +228,7 @@ function achbotAutomationHandle(mysqli $db,int $actor,int $primary,array $cached
         if (preg_match('/^broadcastAuto(List|Archived)_([0-9]+)$/D',$action,$m)) {
             $scope=$m[1]==='Archived'?'archived':'rule';$origin=achbotBroadcastListOrigin($cached);
             if (($origin['list']['kind']??null)!==$scope) $origin['list']=['kind'=>$scope,'query'=>''];
-            $origin['list']['page']=(int)$m[2];unset($origin['dispatch']);
+            $origin['list']['page']=(int)$m[2];unset($origin['dispatch'],$origin['draft_return']);
             achbotAutomationTransition($db,$actor,$primary,$cached,$update,static function(mysqli $db):void{},$origin);
             achbotAutomationListView($db,$actor,$message,$scope,(int)$m[2]);
         }

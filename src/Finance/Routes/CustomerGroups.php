@@ -17,6 +17,13 @@ function achbotGroupRouteShow(array $cached,array $e,bool $callback,int $now): v
     achbotGroupRouteTransition($cached,$e);
     achbotPromotionEmit($view,$callback);
 }
+function achbotPromotionGeneralDraftsShow(array $cached,array $page,bool $callback=true,?string $notice=null): void {
+    global $connection,$from_id,$admin;
+    $actor=(int)$from_id;$primary=(int)$admin;
+    $e=achbotPromotionGeneralDraftState($connection,$actor,$primary,$page);
+    $view=achbotPromotionDraftsView($connection,$actor,$primary,$e['general_draft_page']['after'],$notice);
+    achbotGroupRouteTransition($cached,$e);achbotPromotionEmit($view,$callback);
+}
 function achbotGroupRouteExit(array $cached,array $e,bool $save,int $now): void {
     global $connection,$from_id,$admin;
     $actor=(int)$from_id;$primary=(int)$admin;
@@ -98,6 +105,8 @@ function achbotGroupRouteDraft(array $cached,array $e,string $action,?string $in
     if ($input!==null) {
         if ($screen!=='draft_search'||trim($input)===''||!mb_check_encoding($input,'UTF-8')) throw new InvalidArgumentException('promotion_search');
         $e['query']=trim($input);$e['after']=null;$e['history']=[];$e['screen']='draft_list';
+    } elseif ($action==='back' && isset($e['general_page']) && in_array($screen,['draft_list','draft_detail'],true)) {
+        achbotPromotionGeneralDraftsShow($cached,$e['general_page']);return;
     } elseif ($action==='back' && $screen==='draft_list') {
         achbotGroupRouteExit($cached,$e,false,$now);return;
     } elseif ($action==='back') achbotGroupBackAction($e);
@@ -134,13 +143,16 @@ function achbotGroupRouteDraft(array $cached,array $e,string $action,?string $in
     } elseif ($screen==='draft_detail' && $action==='delete') $e['screen']='draft_delete';
     elseif ($screen==='draft_delete' && $action==='delete_confirm') {
         $row=achbotGroupDraftSelected($connection,$actor,$primary,$e);
-        $next=static function() use(&$e,$connection,$actor,$primary):array {
-            $e=achbotGroupDraftListState($connection,$actor,$primary,$e);
+        $general=$e['general_page']??null;
+        $next=static function() use(&$e,$connection,$actor,$primary,$general):array {
+            $e=$general===null?achbotGroupDraftListState($connection,$actor,$primary,$e):
+                achbotPromotionGeneralDraftState($connection,$actor,$primary,$general);
             return $e;
         };
         if (!achbotPromotionEditorTransition($cached,$next,static fn(mysqli $db)=>achbotPromotionDraftDiscardLocked($db,$actor,$primary,$row['draft_key'],$row['revision'])))
             throw new DomainException('promotion_editor_stale');
-        $view=achbotGroupView($connection,$e,$actor,$primary,$now);
+        $view=$general===null?achbotGroupView($connection,$e,$actor,$primary,$now):
+            achbotPromotionDraftsView($connection,$actor,$primary,$e['general_draft_page']['after']);
         $view[0]=achbotMessage('payment.customer_groups.draft_deleted')."\n\n".$view[0];
         achbotPromotionEmit($view,true);return;
     } else throw new DomainException('promotion_editor_stale');

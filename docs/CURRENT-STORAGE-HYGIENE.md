@@ -541,9 +541,16 @@ Terminal automation writers store UTC DATETIME, so compare the pinned
 epoch cutoff as UTC and derive the terminal epoch without session-timezone
 conversion. Do not change the session timezone globally or reinterpret
 other domains' source-owned clocks.
-The discarded-broadcast-draft-v1 source covers explicitly discarded,
-never-admitted original drafts and discarded automation edit stages.
-The current discard transaction immediately removes draft content and retains only its replay-prevention marker, recording discarded_not_after in UTC. This retention source handles historical markers that still contain obsolete payload. The additive migration observes the
+The discarded-broadcast-draft-v1 source covers legacy explicitly discarded,
+never-admitted original drafts and discarded automation edit stages. It retains
+its original meaning and source identity for existing pinned maintenance plans.
+The shared broadcast composer now physically deletes explicitly discarded
+saved drafts; it never creates this legacy marker. The authorized Package 4
+cutover removes only positively identified obsolete unadmitted drafts and
+known discarded markers, subject to its conflict guard. See the [broadcast
+cutover](SALES-PROMOTIONS.md#upgrade-and-validation).
+For legacy rows, the old discard transaction removed content and retained a
+replay marker with discarded_not_after in UTC. The prior additive migration observes the
 existing revision-bearing non-admitted discard markers and records the
 current UTC observation as a conservative upper bound, never a fabricated
 old exact closure timestamp. Creation age alone and cancelled state alone
@@ -558,7 +565,7 @@ definition and automation draft configuration/windows are cleared. The
 same ID, creation identity/hash, revision, original type/title/group/purpose,
 state and times remain; stale callbacks and duplicate creation cannot revive
 the discarded draft. Count actual removed variable-length bytes and eligible
-rows, not estimated physical allocation. Active/open drafts, admitted
+rows, not estimated physical allocation. Current open shared drafts, admitted
 cancelled jobs and unconfirmed legacy records keep their original content.
 The existing 90-day configurable Delivery policy applies; no draft expiry
 or automation admission rule changes. Both sources are additive pinned

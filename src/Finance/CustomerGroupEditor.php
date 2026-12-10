@@ -461,6 +461,45 @@ function achbotGroupDraftType(array $d): string {
         ($new?'payment.campaigns.draft_new':'payment.campaigns.draft_edit'):
         ($new?'payment.customer_groups.draft_new':'payment.customer_groups.draft_edit'));
 }
+function achbotPromotionDraftsView(mysqli $db,int $actor,int $primary,string|array|null $after=null,?string $notice=null): array {
+    $items=achbotPromotionDraftList($db,$actor,$primary,$after);$rows=[];
+    $more=count($items)>20;if ($more) array_pop($items);
+    foreach ($items as $item) {
+        $kind=match($item['mode']) {
+            'campaign'=>achbotMessage('payment.promotions.campaigns'),
+            'coupon'=>achbotMessage('payment.promotions.coupons'),
+            'gift'=>achbotMessage('payment.promotions.wallet_gifts'),
+            'topup'=>achbotMessage('payment.promotions.wallet_topups'),
+            'segment'=>achbotMessage('payment.promotions.groups'),
+            'broadcast'=>achbotMessage('broadcast.auto.ads')
+        };
+        $name=$item['title']!==''?$item['title']:achbotMessage('payment.promotions.draft_untitled');
+        $rows[]=[achbotPromotionButton(achbotPromotionEditorLabel($kind.' — '.$name,64),
+            'promoResume_'.$item['draft_key'])];
+    }
+    if ($more) $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.next'),'promoDrafts_'.end($items)['draft_key'])];
+    if ($after!==null) $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.first'),'promoDrafts_0')];
+    $rows[]=[achbotPromotionButton(achbotMessage('legacy_buttons.back_button'),'promoHome')];
+    return [($notice===null?'':$notice."\n\n").achbotMessage('payment.promotions.drafts'),achbotPromotionKeyboard($rows)];
+}
+/** Preserve the general promotion draft list's original sort position
+ * across a broadcast detail, discard or completed admission. */
+function achbotPromotionGeneralDraftState(mysqli $db,int $actor,int $primary,array $page): array {
+    while ($page['after']!==null && !achbotPromotionDraftList($db,$actor,$primary,$page['after']))
+        $page['after']=$page['history']?array_pop($page['history']):null;
+    return ['token'=>bin2hex(random_bytes(8)),'draft'=>['mode'=>'browse'],'field'=>null,
+        'general_draft_page'=>$page];
+}
+function achbotPromotionGeneralDraftPage(mysqli $db,int $actor,int $primary,?string $key,?array $previous): array {
+    if ($key===null) return ['after'=>null,'history'=>[]];
+    if (($previous['after']['draft_key']??null)===$key) return $previous;
+    $cursor=achbotPromotionDraftRead($db,$actor,$primary,$key);
+    if (!$cursor || $cursor['state']!=='open') throw new DomainException('promotion_draft_stale');
+    $page=$previous??['after'=>null,'history'=>[]];
+    $page['history'][]=$page['after'];
+    $page['after']=array_intersect_key($cursor,array_flip(['draft_key','updated_at']));
+    return $page;
+}
 function achbotGroupDraftBrowse(?array $row=null,string $mode='segment'): array {
     if (!in_array($mode,['segment','campaign','coupon','broadcast'],true)) throw new InvalidArgumentException('promotion_draft_identity');
     $e=['group_session'=>true,'draft_browse'=>true,'token'=>bin2hex(random_bytes(8)),'screen'=>$row?'draft_detail':'draft_list',

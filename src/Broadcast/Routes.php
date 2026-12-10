@@ -84,10 +84,10 @@ function achbotBroadcastEntryMenu(mysqli $db,int $actor,int $primary,array $cach
 // Canonical root and shared management navigation.
 if (in_array($data,['message2All','broadcastRootMarketing'],true) &&
     achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'operations')) {
-    $root=$data==='broadcastRootMarketing'?'marketing':'admin';
-    $origin=$root==='marketing'?['kind'=>'marketing']:null;
+    $broadcastRootKind=$data==='broadcastRootMarketing'?'marketing':'admin';
+    $origin=$broadcastRootKind==='marketing'?['kind'=>'marketing']:null;
     [$body,$rows]=achbotBroadcastRootProjection($connection,(int)$from_id,(int)$admin,$origin);
-    achbotBroadcastEntryMenu($connection,(int)$from_id,(int)$admin,$userInfo,$update,$body,$rows,$root);
+    achbotBroadcastEntryMenu($connection,(int)$from_id,(int)$admin,$userInfo,$update,$body,$rows,$broadcastRootKind);
     return;
 }
 

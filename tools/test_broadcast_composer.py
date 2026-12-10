@@ -17,6 +17,47 @@ def verify_cutover(w,env,db,restore):
         (101,'text',0,'Old incomplete',NULL,NULL),(102,'draft',4,NULL,REPEAT('a',32),UTC_TIMESTAMP(6)),
         (103,'text',4,'Historical unknown',NULL,NULL),(104,'text',1,'Admitted',NULL,NULL),
         (105,'text',5,'Rule template',REPEAT('b',32),NULL)""")
+    # Pin a real previously approved maintenance request before the cutover.
+    # Its discarded-draft target will cease to exist; its source must remain
+    # recognized and its original horizon must not be reinterpreted.
+    sql("UPDATE send_list SET created_at='2020-01-01 00:00:00',discarded_not_after='2020-02-01 00:00:00',text='Legacy payload' WHERE id=102")
+    def maintenance(name,action):
+        code=r'''
+        mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
+        require $argv[1].'/src/Storage/Maintenance.php';
+        $db=new mysqli('localhost','root','',$argv[3],0,$argv[2]);
+        $db->set_charset('utf8mb4');
+        if ($argv[4]==='approve') {
+            $r=achbotStorageBeginPreview($db,9001,9001,'delivery');
+            if ($r['status']!=='previewing') throw new RuntimeException('fixture_preview');
+            $token=$r['request']['token'];
+            for ($i=0;$i<100;$i++) {
+                $r=achbotStorageSlice($db,9001,1);
+                if ($r['status']==='ready') break;
+                if ($r['status']!=='progress') throw new RuntimeException('fixture_preview:'.$r['status']);
+            }
+            $row=achbotStorageRequest($db,$token);
+            if ($row['state']!=='ready' || (int)$row['preview_eligible']!==1)
+                throw new RuntimeException('fixture_ready:'.json_encode($row));
+            $r=achbotStorageControl($db,9001,9001,$token,(int)$row['control_version'],'confirm');
+            if ($r['status']!=='queued') throw new RuntimeException('fixture_confirm');
+            echo json_encode($r['request']);
+        } else {
+            $token=$argv[4];
+            for ($i=0;$i<100;$i++) {
+                $r=achbotStorageSlice($db,9001,1);
+                if ($r['status']==='done') break;
+                if ($r['status']!=='progress') throw new RuntimeException('fixture_continue:'.$r['status']);
+            }
+            echo json_encode(achbotStorageRequest($db,$token));
+        }
+        '''
+        r=subprocess.run(['php','-r',code,str(ROOT),str(w/'mysql.sock'),name,action],
+            env=env,text=True,capture_output=True,timeout=30)
+        assert r.returncode==0 and not r.stderr.strip(),(r.stdout,r.stderr)
+        return json.loads(r.stdout)
+    pinned=maintenance(db,'approve')
+    assert {'source':'discarded-broadcast-draft-v1','ceiling':105} in json.loads(pinned['source_plan'])
     sql(f"""INSERT INTO broadcast_automations(id,template_job_id,actor,actor_row_id,revision,approval_token,mode,
         start_at,period_seconds,grace_seconds,cooldown_seconds,next_due)
         VALUES (9,105,9001,{actor},REPEAT('c',32),REPEAT('d',24),'schedule',1700000000,86400,300,0,1700086400);
@@ -39,8 +80,6 @@ def verify_cutover(w,env,db,restore):
         INSERT INTO broadcast_history_cleanup(broadcast_id,mode,actor,state,planned_recipients,planned_messages) VALUES (107,1,9001,'queued',1,0);
         INSERT INTO promotion_admin_drafts(draft_key,revision,actor,actor_row_id,mode,payload)
         VALUES (REPEAT('1',32),REPEAT('2',32),9001,{actor},'segment','{{"mode":"segment","id":null,"revision":null,"title":"Preserved"}}');
-        INSERT INTO storage_maintenance(token,actor,category,state,retention_days,cutoff,source_plan,ceiling_id)
-        VALUES (REPEAT('3',32),9001,'delivery','queued',90,1700000000,'[{{"source":"discarded-broadcast-draft-v1","ceiling_id":107}}]',107);
         UPDATE users SET step='s2a_title_all',temp='old' WHERE userid=9001""")
     tables='broadcast_automations,broadcast_automation_members,broadcast_recipients,bc_messages,bc_jobs,broadcast_ad_entries,broadcast_ad_attributions,service_operations,broadcast_history_cleanup,promotion_admin_drafts,storage_maintenance'
     def snapshot(name):
@@ -75,6 +114,14 @@ def verify_cutover(w,env,db,restore):
         assert sql("SELECT step FROM users WHERE userid=9001",name)=='none'
         assert "broadcast" in sql("SHOW CREATE TABLE promotion_admin_drafts",name)
         assert "'service'" in sql("SHOW CREATE TABLE send_list",name)
+    # The actual pre-upgrade maintenance request runs unchanged after its
+    # obsolete target was physically removed; no newer evidence is touched.
+    before_run=snapshot(restore)
+    done=maintenance(restore,pinned['token'])
+    assert done['state']=='done' and int(done['processed_count'])==0 and int(done['error_count'])==0,done
+    assert done['source_plan']==pinned['source_plan'] and done['cutoff']==pinned['cutoff']
+    after_run=snapshot(restore)
+    assert before_run[0][:-1]==after_run[0][:-1] and before_run[1]==after_run[1]
     # A service occurrence now satisfies the actual installed constraint.
     sql("UPDATE send_list SET delivery_purpose='service',tracking_seconds=NULL,attribution_seconds=NULL WHERE id=107",restore)
     assert sql("SELECT delivery_purpose FROM send_list WHERE id=107",restore)=='service'
@@ -100,6 +147,7 @@ def main():
             verify_cutover(w,env,DB,owned.NAMES[0])
     cases.append('migration_rejects_conflict_and_preserves_admitted_unknown_history')
     cases.append('exact_pre_p4_populated_schema_backup_restore_stage_and_financial_preservation')
+    cases.append('pre_cutover_pinned_maintenance_continues_without_reinterpreting_removed_target')
     with owned.owned_database(databases=(DB,)) as (w,env):
         sql=lambda q: owned.sql_command(w,env,q,DB).strip()
         sql("INSERT INTO setting(type,value) VALUES ('BOT_STATES','{}'),('PAYMENT_KEYS','{}')")
@@ -292,9 +340,16 @@ def main():
         tap('content');tap('buttons');tap('button_none')
         for kind in ('buy','subs','wallet','referral','url','plan'):
             tap('button_add');tap('kind_'+kind)
-            if kind=='url':call(text='https://example.invalid/path')
+            if kind=='url':
+                old=state()
+                call(text='javascript:invalid')
+                assert state()==old
+                call(text='https://example.invalid/path')
             if kind=='plan':
                 tap('button_plan_search');call(text='Fixture plan')
+                old=state()
+                tap('plan_999999')
+                assert state()==old
                 tap('plan_23')
             call(text='Same label' if kind in ('buy','subs') else kind)
         tap('button_0');tap('button_down')
@@ -344,6 +399,191 @@ def main():
         assert any(e[0]=='transport' and e[1]=='copyMessage' for e in r['events'])
         tap('back',message_id=502);tap('back');tap('back')
         cases.append('actual_media_forward_explicit_copy_and_exact_preview_ack')
+        # Named groups are shared business identities, not duplicated audiences.
+        for i in range(101,124):
+            sql(f"""INSERT INTO customer_segments(id,title,definition,revision) VALUES
+                ({i},'Shared fixture','{{"kind":"users","ids":[1001]}}',REPEAT('a',32))""")
+        r=call(callback='broadcastRootMarketing')
+        assert 'promoHome' in buttons(r),r
+        call(callback='broadcastStart');tap('title');call(text='Named audience rule')
+        tap('content');tap('content_input');call(text='Rule content');tap('back')
+        tap('audience');tap('audience_search');r=call(text='Shared fixture')
+        assert any(b.endswith('_pick_seg_101') for b in buttons(r))
+        next_page=next(b for b in buttons(r) if '_page_' in b and not b.endswith('_previous_page'))
+        r=call(callback=next_page)
+        assert any(b.endswith('_pick_seg_123') for b in buttons(r)),r
+        assert not any(b.endswith('_pick_seg_101') for b in buttons(r)),r
+        tap('pick_seg_123')
+        assert state()['choice']=='seg_123' and state()['draft']['group'] is None
+        tap('audience_confirm');configure_mode('condition')
+        tap('save')
+        key=sql("SELECT draft_key FROM promotion_admin_drafts WHERE state='open' AND mode='broadcast'")
+        call(callback='broadcastAutoDrafts_0');group_tap('search');call(text='Named audience')
+        group_tap('draft_'+key);group_tap('resume')
+        assert state()['draft']['group']=='seg_123'
+        tap('preview');r=tap('confirm',message_id=502)
+        rule=sql("SELECT a.id FROM broadcast_automations a JOIN send_list s ON s.id=a.template_job_id WHERE s.title='Named audience rule'")
+        back=next(b for b in buttons(r) if b.startswith('broadcastDraftReturn_'))
+        call(callback=back)
+        assert state()['screen']=='draft_list' and state()['query']=='Named audience'
+        assert sql("SELECT state FROM promotion_admin_drafts WHERE draft_key='"+key+"'")=='applied'
+        group_tap('back')
+        cases.append('named_group_identity_search_page_and_consumed_scoped_draft_return')
+
+        # Rule lifecycle and private reapproval of a changed shared group.
+        rev=sql('SELECT revision FROM broadcast_automations WHERE id='+rule)
+        call(callback='broadcastAutoPause_'+rule+'_'+rev)
+        assert sql('SELECT state FROM broadcast_automations WHERE id='+rule)=='paused'
+        before=sql('CHECKSUM TABLE send_list,broadcast_automations,broadcast_recipients')
+        r=call(callback='broadcastAutoReview_'+rule,content_result={'ok':False,'error_code':403})
+        assert not any(b.startswith('broadcastAutoResume_') for b in buttons(r))
+        assert sql('CHECKSUM TABLE send_list,broadcast_automations,broadcast_recipients')==before
+        r=call(callback='broadcastAutoReview_'+rule)
+        assert ['reply_to',501] in r['events']
+        resume=next(b for b in buttons(r) if b.startswith('broadcastAutoResume_'))
+        sql("UPDATE customer_segments SET revision=REPEAT('b',32) WHERE id=123")
+        call(callback=resume,message_id=502)
+        assert sql('SELECT state FROM broadcast_automations WHERE id='+rule)=='paused'
+        r=call(callback='broadcastAutoReview_'+rule)
+        new_resume=next(b for b in buttons(r) if b.startswith('broadcastAutoResume_'))
+        assert new_resume!=resume
+        call(callback=new_resume,message_id=502)
+        assert sql('SELECT state FROM broadcast_automations WHERE id='+rule)=='active'
+
+        # Drive only the original queue admission function with an isolated
+        # clock and one selected rule. No worker delivery or external sends.
+        sql("UPDATE broadcast_automations SET state='paused' WHERE id<>"+rule+" AND state='active'")
+        due=int(sql('SELECT next_due FROM broadcast_automations WHERE id='+rule))
+        cooldown=int(sql('SELECT cooldown_seconds FROM broadcast_automations WHERE id='+rule))
+        code=r'''
+        mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
+        require $argv[1].'/src/Broadcast/Automation.php';
+        $db=new mysqli('localhost','root','',$argv[3],0,$argv[2]);
+        $db->set_charset('utf8mb4');
+        $now=(int)$argv[4];$cooldown=(int)$argv[5];
+        for ($i=0;$i<12;$i++) {
+            if (!achbotAutomationSlice($db,9001,$now+$i*$cooldown))
+                throw new RuntimeException('fixture_occurrence');
+        }
+        '''
+        admitted=subprocess.run(['php','-r',code,str(ROOT),str(w/'mysql.sock'),DB,str(due),str(cooldown)],
+            env=env,text=True,capture_output=True,timeout=30)
+        assert admitted.returncode==0 and not admitted.stderr,(admitted.stdout,admitted.stderr)
+        assert sql('SELECT COUNT(*) FROM send_list WHERE automation_id='+rule)=='12'
+        assert sql('SELECT COUNT(*) FROM broadcast_recipients r JOIN send_list s ON s.id=r.broadcast_id WHERE s.automation_id='+rule+' AND r.userid=1001')=='12'
+        r=call(callback='broadcastAutoList_0')
+        call(callback='broadcastListSearch_rule');call(text='Named audience')
+        r=call(callback='broadcastAutoRule_'+rule)
+        older=next(b for b in buttons(r) if b.startswith('broadcastAutoRule_'+rule+'_') and not b.endswith('_0'))
+        r=call(callback=older)
+        occurrences=[b for b in buttons(r) if b.startswith('broadcastDispatch_')]
+        assert len(occurrences)==2
+        selected=occurrences[-1]
+        occurrence=selected.split('_')[1]
+        r=call(callback=selected)
+        assert older in buttons(r),r
+        before=sql('CHECKSUM TABLE send_list,broadcast_automations,broadcast_recipients,broadcast_ad_entries')
+        r=call(callback='broadcastViewContent_'+occurrence)
+        assert any(e[0]=='transport' and e[1]=='sendMessage' and e[2]['chat_id']==9001 for e in r['events'])
+        assert sql('CHECKSUM TABLE send_list,broadcast_automations,broadcast_recipients,broadcast_ad_entries')==before
+        r=call(callback='broadcastDispatch_'+occurrence)
+        assert older in buttons(r),r
+        r=call(callback='broadcastAutoStopAsk_'+occurrence)
+        assert sql('SELECT state FROM send_list WHERE id='+occurrence)=='1'
+        r=call(callback=next(b for b in buttons(r) if b.startswith('broadcastAutoStop_')))
+        assert sql('SELECT state FROM send_list WHERE id='+occurrence)=='4'
+        assert sql('SELECT state FROM broadcast_automations WHERE id='+rule)=='active'
+        assert older in buttons(r),r
+        call(callback=older)
+        history=sql('SELECT * FROM send_list WHERE automation_id='+rule+' ORDER BY id')
+        rev=sql('SELECT revision FROM broadcast_automations WHERE id='+rule)
+        call(callback='broadcastAutoEdit_'+rule+'_'+rev)
+        tap('content');tap('content_input');call(text='Future content');tap('back')
+        tap('preview');tap('confirm',message_id=502)
+        assert sql('SELECT * FROM send_list WHERE automation_id='+rule+' ORDER BY id')==history
+        assert sql('SELECT s.text FROM send_list s JOIN broadcast_automations a ON a.template_job_id=s.id WHERE a.id='+rule)=='Future content'
+        assert sql('SELECT state FROM broadcast_automations WHERE id='+rule)=='active'
+        cases.append('actual_occurrence_history_pagination_private_content_stop_and_future_edit')
+        r=call(callback='promoView_segment_123')
+        r=call(callback='promoDO_123_0_automation_'+rule)
+        back=next(b for b in buttons(r) if b.startswith('promoDepReturn_'))
+        r=call(callback=back)
+        assert any(b.startswith('promoDO_123_') for b in buttons(r)),r
+        rev=sql('SELECT revision FROM broadcast_automations WHERE id='+rule)
+        r=call(callback='broadcastAutoA_e_'+rule+'_'+rev)
+        assert sql('SELECT state FROM broadcast_automations WHERE id='+rule)=='active'
+        call(callback=next(b for b in buttons(r) if b.startswith('broadcastAutoD_e_')))
+        assert sql('SELECT state FROM broadcast_automations WHERE id='+rule)=='ended'
+        rev=sql('SELECT revision FROM broadcast_automations WHERE id='+rule)
+        r=call(callback='broadcastAutoA_a_'+rule+'_'+rev)
+        r=call(callback=next(b for b in buttons(r) if b.startswith('broadcastAutoD_a_')))
+        assert sql('SELECT state FROM broadcast_automations WHERE id='+rule)=='archived'
+        assert not any(b.startswith(('broadcastAutoEdit_','broadcastAutoPause_','broadcastAutoReview_')) for b in buttons(r))
+        cases.append('rule_pause_private_reapproval_changed_group_dependency_end_archive')
+
+        # Preference group statistics retain the actual searched page.
+        call(callback='broadcastMarketingList_stats_0')
+        call(callback='broadcastListSearch_preference_stats');r=call(text='Shared fixture')
+        page=next(b for b in buttons(r) if b.startswith('broadcastMarketingList_stats_') and not b.endswith('_0'))
+        r=call(callback=page)
+        assert 'broadcastMarketingStat_123' in buttons(r)
+        r=call(callback='broadcastMarketingStat_123')
+        assert page in buttons(r),r
+        r=call(callback=page)
+        assert 'broadcastMarketingStat_123' in buttons(r)
+        cases.append('preference_search_and_exact_page_return')
+
+        # General promotion draft list: a second page may disappear when a
+        # broadcast draft is deleted or consumed. Preserve its sort cursor.
+        new_draft('General page target');tap('save')
+        target=sql("SELECT draft_key FROM promotion_admin_drafts WHERE state='open' AND mode='broadcast'")
+        sql(f"UPDATE promotion_admin_drafts SET updated_at='2020-01-01 00:00:00' WHERE draft_key='{target}'")
+        actor_id=sql('SELECT id FROM users WHERE userid=9001')
+        for i in range(1,21):
+            other=f'{i:032x}'
+            sql(f"""INSERT INTO promotion_admin_drafts(draft_key,revision,actor,actor_row_id,mode,payload,updated_at)
+                VALUES ('{other}',REPEAT('a',32),9001,{actor_id},'segment',
+                '{{"mode":"segment","id":null,"revision":null,"title":"General fixture {i}"}}','2021-01-01 00:00:00')""")
+        r=call(callback='promoDrafts_0')
+        page=next(b for b in buttons(r) if b.startswith('promoDrafts_') and b!='promoDrafts_0')
+        r=call(callback=page)
+        assert 'promoResume_'+target in buttons(r)
+        cursor=state()['general_draft_page']['after']
+        call(callback='promoResume_'+target);r=group_tap('back')
+        assert state()['general_draft_page']['after']==cursor and 'promoResume_'+target in buttons(r)
+        call(callback='promoResume_'+target);group_tap('resume');tap('back')
+        assert state()['general_draft_page']['after']==cursor
+        call(callback='promoResume_'+target);group_tap('resume');tap('preview');r=tap('confirm',message_id=502)
+        r=call(callback=next(b for b in buttons(r) if b.startswith('broadcastDraftReturn_')))
+        assert state()['general_draft_page']['after'] is None and 'promoResume_'+target not in buttons(r)
+        assert sql("SELECT state FROM promotion_admin_drafts WHERE draft_key='"+target+"'")=='applied'
+        new_draft('General delete target');tap('save')
+        target=sql("SELECT draft_key FROM promotion_admin_drafts WHERE state='open' AND mode='broadcast'")
+        sql(f"UPDATE promotion_admin_drafts SET updated_at='2020-01-01 00:00:00' WHERE draft_key='{target}'")
+        r=call(callback='promoDrafts_0');r=call(callback=next(b for b in buttons(r) if b.startswith('promoDrafts_') and b!='promoDrafts_0'))
+        call(callback='promoResume_'+target);group_tap('delete');r=group_tap('delete_confirm')
+        assert state()['general_draft_page']['after'] is None
+        assert sql("SELECT COUNT(*) FROM promotion_admin_drafts WHERE draft_key='"+target+"'")=='0'
+        cases.append('mixed_general_draft_cursor_exit_apply_and_physical_delete')
+        # The existing operations role and actor-private draft owner are
+        # reused. A different actor cannot use a saved draft or preview.
+        new_draft('Private draft permission proof');tap('save')
+        private=sql("SELECT draft_key FROM promotion_admin_drafts WHERE state='open' AND mode='broadcast'")
+        call(callback='broadcastAutoDrafts_0');group_tap('draft_'+private);group_tap('resume');tap('preview')
+        confirm='broadcastW_'+state()['token']+'_confirm'
+        before=sql('CHECKSUM TABLE send_list,promotion_admin_drafts,broadcast_automations')
+        for actor in (1001,9002):
+            call(actor=actor,callback=confirm,message_id=502)
+            call(actor=actor,callback='promoResume_'+private)
+        sql("INSERT INTO setting(type,value) VALUES ('ADMIN_ROLE_9002','support')")
+        r=call(actor=9002,callback='broadcastStart')
+        assert not any(b.startswith('broadcastW_') for b in buttons(r))
+        assert sql('CHECKSUM TABLE send_list,promotion_admin_drafts,broadcast_automations')==before
+        assert state()['screen']=='preview'
+        tap('back',message_id=502);tap('back')
+        group_tap('draft_'+private);group_tap('delete');group_tap('delete_confirm')
+        assert sql("SELECT COUNT(*) FROM promotion_admin_drafts WHERE draft_key='"+private+"'")=='0'
+        cases.append('composer_role_and_actor_private_draft_approval_isolation')
         # The old write-capable draft adapters are no longer reachable.
         before=sql('CHECKSUM TABLE send_list,promotion_admin_drafts,broadcast_automations')
         for old in ('chooseSendGroup_all','broadcastAutoDraft_1','broadcastDraftTitle_1_aaaa','broadcastCtaOpen_1','broadcastPreview_1','yesSend2All1','broadcastAutoSchedule_1'):

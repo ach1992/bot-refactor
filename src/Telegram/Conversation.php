@@ -185,7 +185,7 @@ function isBroadcastInlineEditor(string $step): bool {
  */
 function broadcastProjectionEntry(string $action): bool {
     return str_starts_with($action,'gr|p') || str_starts_with($action,'pv_') || $action==='phone_profile' || isBroadcastInlineEditor($action) || str_starts_with($action,'st|e|') ||
-        preg_match('/\A(?:chooseSendGroup_|broadcastDraftContent_|broadcastCtaOpen_|broadcastRootMarketing\z|broadcastStart\z|broadcastAutoEdit_|broadcastAutoDrafts_|broadcastW_|broadcastListSearch_|broadcastHistory_|broadcastCurrent_|broadcastDispatch_|broadcastMarketingList_|promoDO_|promoDepReturn_)/D',$action)===1;
+        preg_match('/\A(?:chooseSendGroup_|broadcastDraftContent_|broadcastCtaOpen_|broadcastRootMarketing\z|broadcastStart\z|broadcastAutoEdit_|broadcastAutoDrafts_|broadcastDraftReturn_|broadcastW_|broadcastListSearch_|broadcastHistory_|broadcastCurrent_|broadcastDispatch_|broadcastMarketingList_|promoDO_|promoDepReturn_)/D',$action)===1;
 }
 
 function broadcastProjectionApplies(array $row,int $actor,$update): bool {

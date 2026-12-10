@@ -27,27 +27,6 @@ function achbotPromotionHomeView(): array {
         [achbotPromotionButton(achbotMessage('legacy_buttons.back_button'),'managePanel')]
     ])];
 }
-function achbotPromotionDraftsView(mysqli $db,int $actor,int $primary,?string $after=null,?string $notice=null): array {
-    $items=achbotPromotionDraftList($db,$actor,$primary,$after);$rows=[];
-    $more=count($items)>20;if ($more) array_pop($items);
-    foreach ($items as $item) {
-        $kind=match($item['mode']) {
-            'campaign'=>achbotMessage('payment.promotions.campaigns'),
-            'coupon'=>achbotMessage('payment.promotions.coupons'),
-            'gift'=>achbotMessage('payment.promotions.wallet_gifts'),
-            'topup'=>achbotMessage('payment.promotions.wallet_topups'),
-            'segment'=>achbotMessage('payment.promotions.groups'),
-            'broadcast'=>achbotMessage('broadcast.auto.ads')
-        };
-        $name=$item['title']!==''?$item['title']:achbotMessage('payment.promotions.draft_untitled');
-        $rows[]=[achbotPromotionButton(achbotPromotionEditorLabel($kind.' — '.$name,64),
-            'promoResume_'.$item['draft_key'])];
-    }
-    if ($more) $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.next'),'promoDrafts_'.end($items)['draft_key'])];
-    if ($after!==null) $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.first'),'promoDrafts_0')];
-    $rows[]=[achbotPromotionButton(achbotMessage('legacy_buttons.back_button'),'promoHome')];
-    return [($notice===null?'':$notice."\n\n").achbotMessage('payment.promotions.drafts'),achbotPromotionKeyboard($rows)];
-}
 function achbotPromotionListView(mysqli $db,string $mode,int $after,?string $search=null,?string $token=null,bool $archived=false): array {
     if ($mode==='coupon') {require_once __DIR__.'/../Discounts.php';return achbotCouponListView($db,$after,$search,$token,$archived);}
     $segment=$mode==='segment';$report=$mode==='report';
@@ -494,15 +473,16 @@ try {
         achbotPromotionEmit(achbotPromotionHomeView(),true);return;
     }
     if ($promoCallback && preg_match('/^promoDrafts_(0|[a-f0-9]{32})$/D',$data,$m)) {
-        if ($promoStep && !achbotPromotionEditorTransition($userInfo,null)) throw new DomainException('promotion_editor_stale');
-        achbotPromotionEmit(achbotPromotionDraftsView($connection,$promoActor,$promoPrimary,$m[1]==='0'?null:$m[1]),true);return;
+        $page=achbotPromotionGeneralDraftPage($connection,$promoActor,$promoPrimary,$m[1]==='0'?null:$m[1],
+            $promoEditor['general_draft_page']??null);
+        achbotPromotionGeneralDraftsShow($userInfo,$page);return;
     }
     if ($promoCallback && preg_match('/^promoResume_([a-f0-9]{32})$/D',$data,$m)) {
         $row=achbotPromotionDraftRead($connection,$promoActor,$promoPrimary,$m[1]);
         if (!$row || $row['state']!=='open') throw new DomainException('promotion_editor_stale');
         if ($row['mode']==='broadcast') {
             $browser=achbotGroupDraftBrowse($row,'broadcast');$browser['broadcast_origin']=['kind'=>'marketing'];
-            $browser['general_drafts']=true;
+            $browser['general_page']=$promoEditor['general_draft_page']??['after'=>null,'history'=>[]];
             achbotGroupRouteShow($userInfo,$browser,true,$promoNow);return;
         }
         if (in_array($row['mode'],['segment','campaign','coupon'],true)) {achbotGroupRouteShow($userInfo,achbotGroupDraftBrowse($row,$row['mode']),true,$promoNow);return;}

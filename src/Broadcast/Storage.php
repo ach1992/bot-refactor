@@ -579,6 +579,7 @@ function achbotBroadcastNavigation(array $row): ?array {
             is_string($origin['dispatch']['back']??null) &&
             preg_match('/^(?:broadcast(?:History|Current)_[0-9]+|broadcastAutoRule_[1-9][0-9]*(?:_[0-9]+)?)$/D',$origin['dispatch']['back']))
             $nav['dispatch']=$origin['dispatch'];
+        if (is_array($origin['draft_return']??null)) $nav['draft_return']=$origin['draft_return'];
         return $nav;
     }
     if (($origin['kind']??null)!=='dependency' ||
@@ -589,6 +590,14 @@ function achbotBroadcastNavigation(array $row): ?array {
         !is_string($origin['token']??null) || !preg_match('/^[a-f0-9]{16}$/D',$origin['token']) ||
         !array_key_exists('parent',$origin) || ($origin['parent']!==null && !is_array($origin['parent']))) return null;
     return $origin;
+}
+/** Return only from the result which consumed this exact saved draft. */
+function achbotBroadcastDraftReturn(array $origin,string $kind,int $id): ?string {
+    $r=$origin['draft_return']??null;
+    if (!is_array($r) || ($r['kind']??null)!==$kind || ($r['id']??null)!==$id ||
+        !is_string($r['token']??null) || !preg_match('/^[a-f0-9]{16}$/D',$r['token']) ||
+        empty($r['browser']['draft_browse']) || ($r['browser']['draft']['mode']??null)!=='broadcast') return null;
+    return 'broadcastDraftReturn_'.$r['token'];
 }
 function achbotBroadcastNavigationFor(mysqli $db,int $actor): ?array {
     $q=achbotBroadcastQuery($db,'SELECT step,temp FROM users WHERE userid=? LIMIT 2',[$actor]);

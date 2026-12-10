@@ -209,7 +209,7 @@ case 'exemption':
 case 'broadcast':
     foreach (['groupFa','stateFa'] as $name)
         eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php',$name)));
-    require $root.'/src/Broadcast/Routes.php';
+    if ((require $root.'/src/Broadcast/Routes.php') === null) return;
     require $root.'/src/Finance/Routes/PromotionAdministration.php';break;
 case 'promotion_admin':
     require $root.'/src/Finance/Routes/PromotionAdministration.php';break;

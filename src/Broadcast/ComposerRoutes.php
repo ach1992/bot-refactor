@@ -298,6 +298,9 @@ function achbotBroadcastWorkingExit(array $cached,array $e,bool $save,int $now):
     global $connection,$from_id,$admin,$update,$message_id;
     $actor=(int)$from_id;$primary=(int)$admin;$origin=$e['broadcast_origin']??null;
     if (!$save && isset($e['return_draft'])) {
+        if (isset($e['return_draft']['general_page'])) {
+            achbotPromotionGeneralDraftsShow($cached,$e['return_draft']['general_page']);return;
+        }
         $browser=achbotGroupDraftListState($connection,$actor,$primary,$e['return_draft']);
         achbotGroupRouteShow($cached,$browser,true,$now);return;
     }
@@ -313,9 +316,6 @@ function achbotBroadcastWorkingExit(array $cached,array $e,bool $save,int $now):
             achbotBroadcastRequireOperationsLocked($db,$actor,$primary);
             if ($save) achbotPromotionWorkingSaveLocked($db,$actor,$primary,$e);
         },$update)===null) throw new DomainException('broadcast_draft_stale');
-    if (!$save && !empty($e['general_drafts'])) {
-        achbotPromotionEmit(achbotPromotionDraftsView($connection,$actor,$primary,$e['general_after']??null),true);return;
-    }
     if (!$save && ($e['draft']['id']??null)!==null) {
         achbotAutomationRuleView($connection,$actor,(int)$message_id,$e['draft']['id']);return;
     }
@@ -362,13 +362,23 @@ function achbotBroadcastWorkingFinal(array $cached,array $e,int $now): void {
     $actor=(int)$from_id;$primary=(int)$admin;$origin=$e['broadcast_origin']??null;$result=null;
     if (!is_string($e['preview']??null) || ($e['preview_message']??null)!==(int)$message_id)
         throw new DomainException('broadcast_preview_stale');
-    [$next,$temp]=achbotBroadcastNavigationDestination($origin,$update);
+    if (isset($e['return_draft'])) {
+        $origin=$origin??['kind'=>'admin'];
+        $browser=$e['return_draft'];
+        unset($browser['broadcast_origin']['draft_return']);
+        $token=bin2hex(random_bytes(8));
+        $next='broadcastBrowse';
+        $temp=static function() use(&$result,$origin,$browser,$token,$update):string {
+            $origin['draft_return']=$result+['token'=>$token,'browser'=>$browser];
+            return achbotBroadcastNavigationTemp($origin,(int)$update->update_id,time());
+        };
+    } else [$next,$temp]=achbotBroadcastNavigationDestination($origin,$update);
     if (\AchBot\Telegram\Conversation\transitionEditor($connection,$actor,$cached,$next,$temp,
         static function(mysqli $db) use($actor,$primary,$e,$now,&$result):void {
             $result=achbotBroadcastWorkingConfirmLocked($db,$actor,$primary,$e,$e['preview'],$now);
         },$update)===null) throw new DomainException('broadcast_preview_stale');
     if ($result['kind']==='rule') achbotAutomationRuleView($connection,$actor,(int)$message_id,$result['id']);
-    else achbotBroadcastDispatchDetail($connection,$actor,(int)$message_id,$result['id'],'broadcastCurrent_0');
+    else achbotBroadcastDispatchDetail($connection,$actor,(int)$message_id,$result['id'],achbotBroadcastDispatchBack($connection,$actor,$result['id']));
 }
 function achbotBroadcastWorkingBack(array &$e): void {
     $screen=$e['screen'];
@@ -539,7 +549,8 @@ function achbotBroadcastWorkingAction(mysqli $db,array &$e,string $action,int $n
 function achbotBroadcastWorkingHandle(mysqli $db,int $actor,int $primary,array $cached,$update): bool {
     $cb=isset($update->callback_query);$action=$update->callback_query->data??null;
     $working=($cached['step']??'')==='broadcastCompose';$entry=$cb&&is_string($action)&&
-        ($action==='broadcastStart'||$action==='broadcastAutoDrafts_0'||preg_match('/^broadcastAutoEdit_[1-9][0-9]*_[a-f0-9]{32}$/D',$action));
+        ($action==='broadcastStart'||$action==='broadcastAutoDrafts_0'||preg_match('/^broadcastAutoEdit_[1-9][0-9]*_[a-f0-9]{32}$/D',$action)||
+            preg_match('/^broadcastDraftReturn_[a-f0-9]{16}$/D',$action));
     $own=$cb&&is_string($action)&&str_starts_with($action,'broadcastW_');
     if (!$entry&&!$own&&!$working) return false;
     $frame=\AchBot\Telegram\Conversation\source($update,$actor,$cb);
@@ -580,6 +591,17 @@ function achbotBroadcastWorkingHandle(mysqli $db,int $actor,int $primary,array $
         }
         if (!$entry) throw new DomainException('broadcast_draft_stale');
         $origin=achbotBroadcastNavigation($cached);
+        if (str_starts_with($action,'broadcastDraftReturn_')) {
+            $r=$origin['draft_return']??null;
+            if (!is_array($r) || achbotBroadcastDraftReturn($origin,$r['kind']??'',(int)($r['id']??0))!==$action)
+                throw new DomainException('broadcast_draft_stale');
+            if (isset($r['browser']['general_page'])) {
+                achbotPromotionGeneralDraftsShow($cached,$r['browser']['general_page']);return true;
+            }
+            $browser=achbotGroupDraftListState($db,$actor,$primary,$r['browser']);
+            achbotGroupRouteShow($cached,$browser,true,$now);return true;
+        }
+        unset($origin['draft_return']);
         if ($action==='broadcastAutoDrafts_0') {
             $browser=achbotGroupDraftBrowse(null,'broadcast');$browser['broadcast_origin']=$origin;
             achbotGroupRouteShow($cached,$browser,true,$now);return true;
