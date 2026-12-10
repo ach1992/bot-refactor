@@ -36,7 +36,7 @@ function wire($kind,$body,$keys,$mode,$to,$mid=null,$reply=null) {
             throw new RuntimeException('fixture_prompt_before_editor_admission');
     }
     $events[]=['kind'=>$kind,'body'=>$body,'keys'=>$keys,'to'=>$to??$from_id,'mode'=>$mode];
-    if ($kind==='edit' && ($spec['ordinary_route']??null)==='chooseSendGroup')
+    if ($kind==='edit' && ($spec['ordinary_route']??null)==='broadcastStart')
         $events[array_key_last($events)]['message_id']=$mid;
     if ($reply!==null) $events[array_key_last($events)]['reply']=$reply;
     if (isset($spec['wire_fail_at']) && $spec['wire_fail_at']===count($events)) {
@@ -135,6 +135,10 @@ $update=$data!==''?(object)['update_id'=>$spec['update'],'callback_query'=>(obje
     'message'=>(object)['chat'=>$chat,'message_id'=>$mid,'from'=>(object)['is_bot'=>true],'text'=>$text]]]:
     (object)['update_id'=>$spec['update'],'message'=>(object)['from'=>$sender,'chat'=>$chat,'message_id'=>$mid,'date'=>$spec['date']??time()]];
 if ($data==='' && $text!==null) $update->message->text=$text;
+if (($spec['ordinary_route']??null)==='broadcastStart' && isset($update->callback_query)) {
+    $update->callback_query->message->from->id=999999;
+    $update->callback_query->message->reply_markup=(object)['inline_keyboard'=>[[(object)['callback_data'=>$data]]]];
+}
 if ($data==='navHome' && ($spec['verified_home']??false)) {
     $update->callback_query->message->from->id=999999;
     $update->callback_query->message->reply_markup=(object)['inline_keyboard'=>[[(object)['callback_data'=>'navHome']]]];
@@ -233,7 +237,6 @@ if (isset($spec['ordinary_route'])) {
         'addNewMainButton'=>['bot.php','if($data == "addNewMainButton"'],
         'giftToAll'=>['bot.php',"if(preg_match('/^giftToAll"],
         'addNewAdmin'=>['src/Admin/Roles.php',"if ((\$data??null)==='addNewAdmin')"],
-        'chooseSendGroup'=>['src/Broadcast/Routes.php',"if(preg_match('/^chooseSendGroup_"],
         'editBroadcastAsk'=>['src/Broadcast/Routes.php',"if(preg_match('/^editBroadcast(?:Ask|Policy)_"],
         'editCustomPrice'=>['src/Plans/Administration.php',"if(preg_match('/^editCustom(gbPrice|dayPrice)"],
         'wizwizplanname'=>['src/Plans/Administration.php',"if(preg_match('/^wizwizplan(name|editdes|rial)"],
@@ -246,14 +249,16 @@ if (isset($spec['ordinary_route'])) {
         'bulkDays'=>['src/Purchase/EntryAndBulk.php',"if(isset(\$update->message->text) && !isset(\$update->callback_query) && preg_match('/^createAccDate"],
         'bulkVolume'=>['src/Purchase/EntryAndBulk.php',"if(isset(\$update->message->text) && !isset(\$update->callback_query) && preg_match('/^createAccVolume"],
     ];
-    if (in_array($route,['editRewardChannel','editLockChannel'],true)) eval(channelRouteBlock());
+    if ($route==='broadcastStart') {
+        require_once $root.'/src/Broadcast/ComposerRoutes.php';
+        achbotBroadcastWorkingHandle($connection,$from_id,$admin,$userInfo,$update);
+    }
+    else if (in_array($route,['editRewardChannel','editLockChannel'],true)) eval(channelRouteBlock());
     else if ($route==='wallet') require $root.'/src/Finance/Routes/AdminWallet.php';
     else {
         require_once $root.'/src/Purchase/Core.php';
-        if (in_array($route,['chooseSendGroup','editBroadcastAsk'],true))
+        if ($route==='editBroadcastAsk')
             require_once $root.'/src/Broadcast/Storage.php';
-        if ($route==='chooseSendGroup')
-            require_once $root.'/src/Broadcast/HistoryCleanupRoutes.php';
         if (!isset($routes[$route])) throw new RuntimeException('fixture_unknown_ordinary_route');
         eval(routeBlock(...$routes[$route]));
     }
@@ -654,7 +659,7 @@ def main():
                 ('addNewMainButton','addNewMainButton','addNewMainButton'),
                 ('giftToAll','giftToAll2','giftServerDay2'),
                 ('addNewAdmin','addNewAdmin','addNewAdmin'),
-                ('chooseSendGroup','chooseSendGroup_all','s2a_title_all'),
+                ('broadcastStart','broadcastStart','broadcastCompose'),
                 ('editBroadcastAsk','editBroadcastAsk_70','bc_edit_70'),
                 ('wallet','increaseUserWallet','increaseUserWallet'),
                 ('wallet','decreaseUserWallet','decreaseUserWallet'),
@@ -672,7 +677,10 @@ def main():
                     g=start(mode,action=action);gen=int(g[1].split(':')[0]);mid=int(g[0].rsplit('_',1)[1])
                     before=value(kind)
                     r=run(mode,callback=callback,ordinary_route=route,update=gen-1,mid=mid)
-                    assert row()==g and value(kind)==before and not r['events'],(route,action,r)
+                    assert row()==g and value(kind)==before,(route,action,r)
+                    if route=='broadcastStart':
+                        assert all(e['kind']=='ack' for e in r['events']),(route,action,r)
+                    else:assert not r['events'],(route,action,r)
                     r=run(mode,text=payload)
                     assert row()==['none',''] and len(saved(r))==1,(route,action,r)
                     assert (value(kind) if kind=='AMOUNT' else json.loads(value(kind))['text'])==payload
@@ -680,15 +688,20 @@ def main():
                 # present the actual prompt only after the accepted state.
                 g=start(mode)
                 r=run(mode,callback=callback,ordinary_route=route,delete_fail=True,expected_prompt_step=expected)
-                inline=route=='chooseSendGroup'
+                inline=route=='broadcastStart'
                 sends=[e for e in r['events'] if e['kind']==('edit' if inline else 'send')]
                 state,generation=row()
                 assert state==expected and len(sends)==1,(route,callback,r)
                 if inline:
-                    event,opened,prompt=map(int,generation.split(':'))
-                    assert event>gen and opened>0 and prompt==sends[0]['message_id'],(route,generation,r)
-                    assert [e['kind'] for e in r['events']]==['edit'],r
-                    assert json.loads(sends[0]['keys'])['inline_keyboard'][0][0]['callback_data']=='broadcastStart',r
+                    e=json.loads(generation)
+                    assert e['update']>gen and e['opened_at']>0 and e['broadcast_session'] and e['screen']=='home',(route,generation,r)
+                    assert e['draft']['mode']=='broadcast' and e['saved_revision'] is None
+                    assert [event['kind'] for event in r['events']]==['edit'],r
+                    callbacks=[button['callback_data'] for buttons in json.loads(sends[0]['keys'])['inline_keyboard'] for button in buttons]
+                    back='broadcastW_'+e['token']+'_back'
+                    assert back in callbacks and 'broadcastW_'+e['token']+'_title' in callbacks,r
+                    assert sql("SELECT COUNT(*) FROM send_list WHERE state=0")=='0'
+                    assert sql("SELECT COUNT(*) FROM promotion_admin_drafts WHERE mode='broadcast'")=='0'
                 elif route=='editBroadcastAsk':
                     event,opened=map(int,generation.split(':'))
                     assert event>gen and opened>0,(route,generation)
@@ -696,7 +709,9 @@ def main():
                 assert sends[0]['to']==9001 and sends[0]['body'],(route,r)
                 if not inline:assert sends[0]['keys']==r['cancel_keys'],(route,r)
                 if route=='userReports':assert sends[0]['body']==r['user_report_prompt'],r
-                run(mode,cancel=True)
+                if inline:
+                    run(mode,callback=back,ordinary_route=route)
+                else:run(mode,cancel=True)
                 assert row()==['none',''],(route,row())
             case('actual_ordinary_starts_require_admission_before_prompt')
             # A genuine SQL rejection and cached-row mismatch are distinct
