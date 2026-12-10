@@ -779,20 +779,8 @@ function achbotPromotionUserNavigation(array $user,string $mode,int $id): ?array
 function achbotPromotionDetailView(mysqli $db,string $mode,int $id,int $page=0,?int $capturedCount=null,?string $tag=null,?array $nav=null): array {
     $now=time();$rows=[];$pages=null;$identity=null;$count=null;$archived=false;
     if ($mode==='segment') {
-        $s=achbotSegmentAdminRecord($db,$id,$now);
-        if (!$s) throw new DomainException('promotion_missing');
-        $draft=['mode'=>'segment','id'=>$id,'title'=>$s['title'],'definition'=>$s['definition']];
-        $count=$tag===null?achbotAudienceCount($db,$s['definition'],$now):$capturedCount;
-        $identity=$s['revision'];
-        $archived=$s['archived'];
-        $deps=achbotPromotionSegmentDependencies($db,$id,$now);
-        $pages=achbotPromotionRichPreviewPages(achbotPromotionPreviewSections($db,$draft,null,['count'=>$count,'dependencies'=>$deps],
-            $now,$s['title'].' — '.achbotMessage($archived?'payment.promotions.archived':'payment.promotions.active')));
-        $body='';
-        if (!$archived) $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.edit'),'promoEdit_segment_'.$id)];
-        $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.dependencies'),'promoDep_'.$id.'_0')];
-        $rows[]=[achbotPromotionButton(achbotMessage($archived?'payment.promotions.restore':'payment.promotions.archive'),
-            'promoAsk_segment_'.($archived?'restore':'archive').'_'.$id.'_'.substr($s['revision'],0,24))];
+        require_once __DIR__.'/CustomerGroupEditor.php';
+        return achbotGroupSavedDetailView($db,$id,$page,$capturedCount,$tag,$nav);
     } else {
         $r=achbotPromotionAdminRule($db,$id,$mode);if (!$r) throw new DomainException('promotion_missing');
         $status=achbotPromotionAdminStatus($r,$now);$archived=$status==='archived';

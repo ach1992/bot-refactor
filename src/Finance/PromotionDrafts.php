@@ -46,11 +46,16 @@ function achbotPromotionDraftRead(mysqli $db,int $actor,int $primary,string $key
     unset($row['payload']);
     return $row;
 }
-function achbotPromotionDraftList(mysqli $db,int $actor,int $primary,?string $after=null): array {
+function achbotPromotionDraftList(mysqli $db,int $actor,int $primary,?string $after=null,?string $mode=null,?string $query=null): array {
     $owner=achbotPromotionDraftActor($db,$actor,$primary,false);
     $sql="SELECT draft_key,revision,mode,subject_id,updated_at,payload
         FROM promotion_admin_drafts WHERE actor=? AND actor_row_id=? AND state='open'";
     $types='ii';$params=[$actor,$owner];
+    if ($mode!==null) {$sql.=' AND mode=?';$types.='s';$params[]=$mode;}
+    if ($query!==null && $query!=='') {
+        $sql.=" AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.title')) LIKE ? ESCAPE '!'";
+        $types.='s';$params[]='%'.strtr($query,['!'=>'!!','%'=>'!%','_'=>'!_']).'%';
+    }
     if ($after!==null) {
         $cursor=achbotPromotionDraftRead($db,$actor,$primary,$after);
         if (!$cursor) throw new DomainException('promotion_draft_missing');
@@ -65,6 +70,16 @@ function achbotPromotionDraftList(mysqli $db,int $actor,int $primary,?string $af
     }
     unset($r);
     return $rows;
+}
+function achbotPromotionDraftCount(mysqli $db,int $actor,int $primary,string $mode,string $query): int {
+    $owner=achbotPromotionDraftActor($db,$actor,$primary,false);
+    $sql="SELECT COUNT(*) AS n FROM promotion_admin_drafts WHERE actor=? AND actor_row_id=? AND state='open' AND mode=?";
+    $types='iis';$params=[$actor,$owner,$mode];
+    if ($query!=='') {
+        $sql.=" AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.title')) LIKE ? ESCAPE '!'";
+        $types.='s';$params[]='%'.strtr($query,['!'=>'!!','%'=>'!%','_'=>'!_']).'%';
+    }
+    return (int)achbotProviderRow($db,$sql,$types,$params)['n'];
 }
 /** Caller owns the existing actor/editor transaction. Keys and revisions
  * may be generated before the transaction to atomically bind navigation. */

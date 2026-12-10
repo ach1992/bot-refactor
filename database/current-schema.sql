@@ -1074,7 +1074,7 @@ CREATE TABLE `users` (
   `freetrial` varchar(10) DEFAULT NULL,
   `isAdmin` tinyint(1) NOT NULL DEFAULT 0,
   `first_start` varchar(10) DEFAULT NULL,
-  `temp` text DEFAULT NULL,
+  `temp` longtext DEFAULT NULL,
   `is_agent` int(11) NOT NULL DEFAULT 0,
   `discount_percent` varchar(1000) DEFAULT NULL,
   `agent_date` int(11) NOT NULL DEFAULT 0,

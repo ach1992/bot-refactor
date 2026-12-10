@@ -15,6 +15,8 @@ if (!str_starts_with((string)($data??''),'promo') &&
 require_once __DIR__.'/../PromotionGuidedEditor.php';
 require_once __DIR__.'/../PromotionDrafts.php';
 require_once __DIR__.'/../PromotionReports.php';
+require_once __DIR__.'/../CustomerGroupEditor.php';
+require_once __DIR__.'/CustomerGroups.php';
 require_once __DIR__.'/../../Panel/ProviderRuntime.php';
 
 function achbotPromotionHomeView(): array {
@@ -23,7 +25,7 @@ function achbotPromotionHomeView(): array {
         [achbotPromotionButton(achbotMessage('payment.promotions.campaigns'),'promoList_campaign_0')],
         [achbotPromotionButton(achbotMessage('payment.promotions.wallet_gifts'),'promoList_gift_0')],
         [achbotPromotionButton(achbotMessage('payment.promotions.wallet_topups'),'promoList_topup_0')],
-        [achbotPromotionButton(achbotMessage('payment.promotions.groups'),'promoList_segment_0')],
+        [achbotPromotionButton(achbotMessage('payment.customer_groups.list'),'promoList_segment_0')],
         [achbotPromotionButton(achbotMessage('broadcast.auto.ads'),'broadcastRootMarketing')],
         [achbotPromotionButton(achbotMessage('payment.promotions.reports'),'promoList_report_0')],
         [achbotPromotionButton(achbotMessage('payment.promotions.drafts'),'promoDrafts_0')],
@@ -75,6 +77,21 @@ function achbotPromotionListView(mysqli $db,string $mode,int $after,?string $sea
     $prefix=$token!==null?'promoSearchPage_'.$token.'_':($archived?'promoArchive_':'promoList_').$mode.'_';
     if ($more) $keys[]=[achbotPromotionButton(achbotMessage('payment.promotions.next'),$prefix.$id)];
     if ($after>0) $keys[]=[achbotPromotionButton(achbotMessage('payment.promotions.first'),$prefix.'0')];
+    if ($segment) {
+        if (!$archived) $keys[]=[achbotPromotionButton(achbotMessage('payment.customer_groups.create'),'promoEdit_segment_0_'.$after.'_'.($token??'n'))];
+        $keys[]=[achbotPromotionButton(achbotMessage('payment.customer_groups.search'),'promoSearch_'.($archived?'archived_':'').'segment')];
+        if ($search!==null) $keys[]=[achbotPromotionButton(achbotMessage('payment.promotions.search_reset'),($archived?'promoArchive_':'promoList_').'segment_0')];
+        if (!$archived) {
+            $keys[]=[achbotPromotionButton(achbotMessage('payment.customer_groups.drafts'),'promoGroupDrafts')];
+            $keys[]=[achbotPromotionButton(achbotMessage('payment.customer_groups.archived'),'promoArchive_segment_0')];
+        }
+        $keys[]=[achbotPromotionButton(achbotMessage('payment.customer_groups.back'),$archived?'promoList_segment_0':'promoHome')];
+        $title=achbotMessage($archived?'payment.customer_groups.archived':'payment.customer_groups.list');
+        if (!$archived) $title.="\n\n".achbotMessage('payment.customer_groups.list_help');
+        if (!$list) $title.="\n".achbotMessage('broadcast.auto.empty');
+        if ($search!==null) $title.="\n".achbotMessageHtml('payment.promotions.search_results',['query'=>achbotPromotionLiteralExcerpt($search,achbotPromotionMessageRoom($title))]);
+        return [$title,achbotPromotionKeyboard($keys)];
+    }
     $keys[]=[achbotPromotionButton(achbotMessage('payment.promotions.search'),'promoSearch_'.($archived?'archived_':'').$mode)];
     if ($search!==null) $keys[]=[achbotPromotionButton(achbotMessage('payment.promotions.search_reset'),($archived?'promoArchive_':'promoList_').$mode.'_0')];
     if (!$report && !$archived) {
@@ -369,6 +386,7 @@ try {
     if (!achbotDiscountStorageReady($connection)) throw new RuntimeException('promotion_storage');
     $promoStep=($userInfo['step']??'')==='promoEdit';
     $promoEditor=$promoStep?json_decode((string)$userInfo['temp'],true,512,JSON_THROW_ON_ERROR):null;
+    if (achbotGroupRoute($userInfo,$promoEditor,$promoCallback,(string)($data??''),(string)($text??''),$promoNow)) return;
     // A detail's return location is carried in the existing actor-bound
     // conversation. The compact callback carries the exact list cursor;
     // search text remains in the private search state, never in callback data.
@@ -434,6 +452,7 @@ try {
     if ($promoCallback && preg_match('/^promoResume_([a-f0-9]{32})$/D',$data,$m)) {
         $row=achbotPromotionDraftRead($connection,$promoActor,$promoPrimary,$m[1]);
         if (!$row || $row['state']!=='open') throw new DomainException('promotion_editor_stale');
+        if ($row['mode']==='segment') {achbotGroupRouteShow($userInfo,achbotGroupDraftBrowse($row),true,$promoNow);return;}
         $e=['token'=>bin2hex(random_bytes(8)),'draft'=>$row['draft'],'field'=>null,
             'draft_key'=>$row['draft_key'],'draft_revision'=>$row['revision']];
         if (($promoEditor['draft_key']??null)===$row['draft_key'] && isset($promoEditor['nav'])) $e['nav']=$promoEditor['nav'];
@@ -545,6 +564,11 @@ try {
             if ($id!==0) throw new DomainException('promotion_editor_stale');
             $nav=achbotPromotionListNavigation($mode,0,achbotPromotionInputInt($m[3]),$m[4],$promoEditor);
         } else $nav=achbotPromotionUserNavigation($userInfo,$mode,$id);
+        if ($mode==='segment') {
+            $e=achbotGroupWorking($draft,null,$nav,$id?'home':'name');
+            if (!$id) $e['initial_name']=true;
+            achbotGroupRouteShow($userInfo,$e,true,$promoNow);return;
+        }
         if ($nav!==null) $e['nav']=$nav;
         if (!achbotPromotionBusinessTransition($userInfo,$e,true)) throw new DomainException('promotion_editor_stale');
         achbotPromotionEmit(achbotPromoGuideView($connection,$e),true);return;
@@ -554,14 +578,16 @@ try {
         if (!$s || $s['archived']!==($m[1]==='restore') || !hash_equals(substr($s['revision'],0,24),$m[3]))
             throw new DomainException('promotion_editor_stale');
         $restore=$m[1]==='restore';$deps=achbotPromotionSegmentDependencies($connection,$id,$promoNow);
-        $blocks=[\AchBot\Presentation\AdminRich\heading(achbotMessage($restore?'payment.promotions.restore':'payment.promotions.archive').' — '.$s['title'],1)];
+        $blocks=[\AchBot\Presentation\AdminRich\heading(achbotMessage($restore?'payment.customer_groups.restore':'payment.customer_groups.archive').' — '.$s['title'],1)];
         foreach (achbotPromotionDependencyLines($deps) as $line) $blocks[]=\AchBot\Presentation\AdminRich\paragraph($line);
+        foreach (array_slice(array_filter($deps['references'],static fn($r)=>$r['future']),0,10) as $ref)
+            $blocks[]=\AchBot\Presentation\AdminRich\paragraph(achbotPromotionKindLabel($ref['kind']).' — '.achbotPromotionEditorLabel($ref['title'],100));
         $blocks[]=\AchBot\Presentation\AdminRich\paragraph(achbotMessage($restore?'payment.promotions.restore_group_note':'payment.promotions.archive_group_note'));
         achbotPromotionEmit([\AchBot\Presentation\AdminRich\document($blocks),achbotPromotionKeyboard([
             [achbotPromotionButton(achbotMessage('payment.promotions.dependencies'),'promoDep_'.$id.'_0')],
-            [achbotPromotionButton(achbotMessage($restore?'payment.promotions.restore':'payment.promotions.archive'),
+            [achbotPromotionButton(achbotMessage($restore?'payment.customer_groups.confirm_restore':'payment.customer_groups.confirm_archive'),
                 ($restore?'promoSegmentRestore_':'promoSegmentArchive_').$id.'_'.$m[3])],
-            [achbotPromotionButton(achbotMessage('legacy_buttons.back_button'),'promoView_segment_'.$id)]
+            [achbotPromotionButton(achbotMessage('payment.customer_groups.back'),'promoView_segment_'.$id)]
         ])],true);return;
     }
     if ($promoCallback && preg_match('/^promoAsk_(campaign|gift|topup)_(archive|end)_([1-9][0-9]*)_([a-f0-9]{24})$/D',$data,$m)) {
@@ -604,6 +630,11 @@ try {
         $row=achbotPromotionDraftRead($connection,$promoActor,$promoPrimary,$promoEditor['draft_key']);
         if (!$row || $row['state']!=='open' || !hash_equals($row['revision'],$promoEditor['draft_revision']))
             throw new DomainException('promotion_editor_stale');
+        if ($row['mode']==='segment') {
+            // Legacy automatically persisted drafts remain resumable, but
+            // old controls cannot silently continue writing their content.
+            achbotGroupRouteShow($userInfo,achbotGroupDraftBrowse($row),$promoCallback,$promoNow);return;
+        }
         $promoEditor['draft']=$row['draft'];
     }
     if (!$promoStep || !is_array($promoEditor) || !is_array($promoEditor['draft']??null))

@@ -520,6 +520,13 @@ REQUIRED_SCENARIOS = {
         "wallet specific report filters, truthful labels and safe unused draft discard",
     ),
     "current_promotion_commerce": (
+        "group_schema_widen_preserves_existing_sessions_drafts_and_definitions",
+        "group_every_condition_contextual_period_scope_edit_zero_and_preview_integrity",
+        "group_equal_size_true_set_delta_restricted_search_readonly_stale_target",
+        "group_existing_draft_migration_resume_explicit_resave",
+        "group_numeric_selection_persian_dedup_paging_selected_only_search_and_exit_reset",
+        "group_archived_similar_independent_creation",
+        "group_large_working_selection_exceeds_legacy_text_capacity",
         "rich_nested_exact_history_windows_activity_counts_and_subscription_scope",
         "rich_commercial_full_literal_policy_forward_backward_sample_and_approval",
         "rich_unavailable_group_and_commercial_target_inspection_repair_no_mutation",

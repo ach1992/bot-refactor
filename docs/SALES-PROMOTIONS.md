@@ -3,11 +3,12 @@
 The current source extends the existing discount and Wallet-first contracts
 ([product specification](PROJECT-SPEC.md), #252 and #236). Use the
 administrative hub «فروش و بازاریابی» with coupons, campaigns, customer groups, advertising,
-reports and saved drafts. Campaign, new and existing coupon, and
-group editors persist their working definitions in promotion_admin_drafts,
-bound to the current authorized actor and actual user row. Telegram stores
-only navigation and the draft identity/revision. Leaving the editor or
-saving does not modify live rules. Resume from the paginated draft list.
+reports and saved drafts. Campaign and coupon editors persist working
+definitions in promotion_admin_drafts, bound to the current authorized
+actor and actual user row; Telegram stores navigation and draft identity.
+Customer-group administration has its own approved explicit-save
+interaction using that same draft storage owner (see below). Leaving an
+editor or saving a temporary draft does not modify live rules.
 Preview captures the proposed definition and referenced group revisions;
 explicit confirmation atomically applies that exact revision (or activates
 a new campaign or coupon). Stale drafts and changed group revisions require a fresh
@@ -137,37 +138,79 @@ are not automatically promoted.
 
 ## Build reusable audiences
 
-Create a named group with a typed definition. Each condition screen explains
-its meaning; groups explicitly state whether all or at least one condition
-must hold. Numbered controls open the condition shown in the message body.
-Choose the condition category, comparison and time window with contextual
-guidance. Existing conditions expose direct value, operator, period and
-selection editing as applicable; a leaf edit leaves sibling conditions intact.
-An ALL/ANY group, including the root or a nested group, can be replaced
-with one condition or everyone. The original subtree survives navigation
-and cancellation until a valid replacement is completed in the draft.
-Selected customer lists and buttons use numeric IDs only. Name and username
-search remain available internally; a numeric query matches the exact ID,
-including absent IDs already selected. The selector starts with a compact
-summary, offers add/remove/replace and optional paged browsing and mixed
-batch input. Searching selected IDs stays within that selection. Explicit
-changes and selection differences apply only to that leaf. Named service,
-category, plan and group choices retain their numeric reference and title in
-both all/selected views; identical titles cannot hide distinct identities.
-Numeric field prompts retain the selected field and unit. Paging is a
-presentation concern, not a membership limit. Generated multi-ID display runs
-and condition coordinates are isolated in RTL text; numeric selection input
-accepts complete copied ID runs without modifying stored identities or joining
-malformed embedded control characters.
-The read-only customer check compares saved and proposed audience conditions
-using the shared evaluator against current local facts. The two overall results
-are shown first and evaluated independently: an incomplete draft or unavailable
-proposed group does not erase the saved result. Unavailable facts remain unknown;
-individual group results never establish full admission. It never admits an
-operation, reserves capacity, sends messages, or creates a trial campaign.
-Audience matching alone does not establish purchase eligibility.
-The optional advanced text editor accepts one condition per line. `ALL` / `ANY` start a group and
-`END` closes it. Top-level conditions default to AND. Examples:
+Customer groups are reusable, dynamically evaluated definitions. The
+group list includes creation, search, actor-private saved drafts and
+archived groups. New creation prompts for a name and starts with implicit
+everyone. Existing edits start from the live revision; similar-group
+creation copies the saved conditions into a separate new definition.
+
+- A working session belongs to the authorized actor's Telegram editor
+  state. Only explicit temporary Save creates or replaces its persistent
+  draft snapshot and returns to the list. Back within the editor keeps
+  completed working edits. Exiting an unchanged session is direct;
+  exiting with unsaved edits requires a second Back after the native
+  warning. Any intervening change invalidates that confirmation. Reopening
+  a saved draft uses that exact snapshot; leaving without saving keeps it
+  intact. Saved-draft detail includes type and last save, resume and
+  confirmed deletion of the draft alone. No new expiry or hard deletion
+  of live groups. Existing persisted segment drafts remain resumable.
+- Each condition is typed and readable. The category screens offer
+  customer type (including numeric identity and referral), membership
+  age, wallet/net spend/successful recharge, successful buy/renew/volume/time,
+  subscription status, delivered trial and conclusively abandoned purchase.
+  Comparators, contextual input and all-history/rolling/custom periods
+  use the existing predicate semantics. Subscription scope selects
+  server/category/plan dimensions, omitted when unrestricted; dimensions
+  combine with AND, identities within a dimension with OR.
+- Numbered condition actions open the selected condition; individual
+  type/comparator/value/period/scope edits preserve siblings and compatible
+  fields. Deletion requires confirmation. Removing the last root condition
+  restores implicit everyone. Nested ALL/ANY trees are staged in the
+  working session and committed to the parent only on nonempty group
+  confirmation. Back without confirmation leaves the original subtree
+  intact. Shared commercial editors retain their existing advanced text
+  editor and root-replacement behavior; the approved group flow uses the
+  guided conditions editor.
+- Numeric customer selection shows a count and offers add/remove/replace,
+  selected-list removal, and search by numeric ID, name or username.
+  Only confirmed selections update the working condition. Selected-list
+  searches stay within that selection. Exact absent positive IDs remain
+  selectable as before; duplicate IDs are deduplicated. No customer account
+  is deleted. Numeric IDs alone label customer choices. Named scope
+  choices retain both reference ID and name. Pagination is not a selection
+  limit, and copied numeric runs preserve exact identity in RTL text.
+- Read-only membership checks use the shared evaluator; where saved and
+  proposed conditions differ, both are evaluated independently against the
+  same customer and local facts. The overall and per-condition outcomes
+  distinguish true, false and unknown. Checking never admits an operation,
+  reserves capacity, sends messages, or writes a saved draft.
+- Creation and edit previews use the same compiler and a consistent
+  evaluation; edit shows actual differences of positively matched sets,
+  not differences of counts. Unknown evidence is separate. A genuine zero
+  count permits confirmation, while an unavailable count does not.
+  Preview navigation retains captured counts and verifies the definition
+  and named-reference projection. The eligible-customer list is read-only,
+  dynamic, searchable only within matching customers, and links to the
+  individual membership check. Explicit confirmation atomically applies
+  the working definition through the existing draft/segment revision
+  owners and completion receipt; changed target revisions are rejected.
+- Saved active groups expose detail, eligible list, check, edit, copy,
+  dependencies and archive. Archived groups retain read-only inspection,
+  copy and restoration, without editing an archived definition. Archive
+  and restore explain future effects and preserve the existing dependency
+  and revision-bound confirmation contracts.
+
+The group working session uses the existing actor conversation field
+(`users.temp`) widened to LONGTEXT so a large selection does not encounter
+the former TEXT capacity. Fresh installs use the consolidated schema.
+Existing instances require the separately authorized, backup-backed
+review-only plan `tools/customer_group_252_schema_plan.py` before the
+new runtime is installed; the plan preserves the existing field and all
+saved definitions/drafts and performs no automatic business-data migration.
+
+The shared commercial advanced text editor accepts one condition per line:
+`ALL` / `ANY` begin a group and `END` closes it. Top-level conditions
+default to AND. For example:
 
     ALL
     age >= 30

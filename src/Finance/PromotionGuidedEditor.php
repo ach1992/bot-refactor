@@ -236,18 +236,18 @@ function achbotPromoGuideScopeLabel(string $field): string {
 function achbotPromoGuideGroupMeaning(string $kind): string {
     return $kind==='all'?achbotMessage('payment.promotions.group_all_help'):achbotMessage('payment.promotions.group_any_help');
 }
-function achbotAudienceProjectionLines(mysqli $db,array $node,string $prefix='',bool $operators=false,bool $compactUsers=false,?array &$details=null): array {
+function achbotAudienceProjectionLines(mysqli $db,array $node,string $prefix='',bool $operators=false,bool $compactUsers=false,?array &$details=null,?callable $labeler=null): array {
     $kind=$node['kind'];
     $indent=\AchBot\Presentation\AdminRich\conditionIndent($prefix);
     $lead=\AchBot\Presentation\AdminRich\conditionPrefix($prefix);
-    $label=$lead.($kind==='users'?achbotMessage('payment.promotions.guide_users'):achbotPromoGuideNodeLabel($node,true));
-    if (in_array($kind,['all','any'],true)) $label.=' — '.achbotPromoGuideGroupMeaning($kind);
-    if (in_array($kind,['history','net_spend','abandoned_buy'],true) && empty($node['days'])) $label.=' — '.achbotMessage('phone_admin.all_history');
+    $label=$lead.($labeler!==null?$labeler($node,$prefix):($kind==='users'?achbotMessage('payment.promotions.guide_users'):achbotPromoGuideNodeLabel($node,true)));
+    if ($labeler===null && in_array($kind,['all','any'],true)) $label.=' — '.achbotPromoGuideGroupMeaning($kind);
+    if ($labeler===null && in_array($kind,['history','net_spend','abandoned_buy'],true) && empty($node['days'])) $label.=' — '.achbotMessage('phone_admin.all_history');
     if ($kind==='subscription') $label.=' — '.achbotMessage('phone_admin.local_subscription');
     $lines=[$label];
     if (in_array($kind,['all','any'],true) && !$node['conditions']) $lines[]=achbotMessage('payment.promotions.group_empty_help');
     foreach ($node['conditions']??[] as $i=>$child)
-        array_push($lines,...achbotAudienceProjectionLines($db,$child,$prefix.($i+1).'. ',$operators,$compactUsers,$details));
+        array_push($lines,...achbotAudienceProjectionLines($db,$child,$prefix.($i+1).'. ',$operators,$compactUsers,$details,$labeler));
     if ($kind==='users') {
         $ids=array_values($node['ids']);
         if ($compactUsers || $details!==null) {
@@ -924,6 +924,23 @@ function achbotPromoGuideAction(mysqli $db,array &$e,string $action,int $now): b
     } else throw new DomainException('promotion_editor_stale');
     $e['guide']=$n;$e['field']=$n['screen']==='input'?'guide':null;return $write;
 }
+/** Shared numeric-ID batch editing. Selection changes never delete users. */
+function achbotPromoGuideParseUserSelection(array $ids,string $choice,string $v): array {
+    if (!in_array($choice,['numeric_ids','numeric_add','numeric_remove','numeric_replace'],true))
+        throw new InvalidArgumentException('promotion_user_ids');
+    $ids=$choice==='numeric_replace'?[]:$ids;
+    $tokens=preg_split('/[\\s,\x{060C}]+/u',trim(\AchBot\Presentation\Text\copiedNumericRuns($v)));
+    if (!$tokens || $tokens===['']) throw new InvalidArgumentException('promotion_user_ids');
+    foreach ($tokens as $token) {
+            if (!preg_match('/\A([+-]?)([1-9][0-9]*)\z/D',$token,$m))
+                throw new InvalidArgumentException('promotion_user_ids');
+            $id=achbotPromotionInputInt($m[2],1);
+            if ($choice!=='numeric_ids' && $m[1]!=='') throw new InvalidArgumentException('promotion_user_ids');
+            if ($choice==='numeric_remove' || $m[1]==='-') $ids=array_values(array_filter($ids,static fn($v)=>$v!==$id));
+            elseif (!in_array($id,$ids,true)) $ids[]=$id;
+    }
+    return $ids;
+}
 function achbotPromoGuideInput(array &$e,string $text,int $now): bool {
     $d=&$e['draft'];$n=$e['guide']??null;
     if (!$n || $n['screen']!=='input') throw new DomainException('promotion_editor_stale');
@@ -935,17 +952,7 @@ function achbotPromoGuideInput(array &$e,string $text,int $now): bool {
         if (($n['user_list']??null)==='summary') {$n['user_list']='all';$n['selected']=false;}
         $n['query']=$v;$n['after']=0;$n['page_history']=[];$n['screen']=$n['return_screen'];unset($n['choice'],$n['return_screen']);
     } elseif (in_array($choice,['numeric_ids','numeric_add','numeric_remove','numeric_replace'],true) && ($n['list_purpose']??null)==='users') {
-        $ids=$choice==='numeric_replace'?[]:($n['leaf_ids']??[]);
-        $tokens=preg_split('/[\\s,\x{060C}]+/u',trim(\AchBot\Presentation\Text\copiedNumericRuns($v)));
-        if (!$tokens || $tokens===['']) throw new InvalidArgumentException('promotion_user_ids');
-        foreach ($tokens as $token) {
-            if (!preg_match('/\A([+-]?)([1-9][0-9]*)\z/D',$token,$m))
-                throw new InvalidArgumentException('promotion_user_ids');
-            $id=achbotPromotionInputInt($m[2],1);
-            if ($choice!=='numeric_ids' && $m[1]!=='') throw new InvalidArgumentException('promotion_user_ids');
-            if ($choice==='numeric_remove' || $m[1]==='-') $ids=array_values(array_filter($ids,static fn($v)=>$v!==$id));
-            elseif (!in_array($id,$ids,true)) $ids[]=$id;
-        }
+        $ids=achbotPromoGuideParseUserSelection($n['leaf_ids']??[],$choice,$v);
         $n['leaf_ids']=$ids;$n['screen']='leafscope';$n['after']=0;$n['page_history']=[];
         unset($n['choice'],$n['return_screen']);
     } elseif ($choice==='editvalue') {
