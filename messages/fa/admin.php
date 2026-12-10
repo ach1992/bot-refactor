@@ -2830,10 +2830,6 @@ return [
         'status_unavailable' => 'ادامهٔ این پرداخت فعلاً تأیید نشد.',
         'status_rejected' => '⚠️ رسید رد شد و سفارش اجرا نشد.',
         'rejected_report' => ['text' => "❌ رسید دستی رد شد.\n🗂 شناسه پرونده: <code>{id}</code>\n🎫 شناسه عددی: <code>{user}</code>\n💰 مبلغ: {amount} تومان\n🧾 شناسه سفارش: <code>{hash}</code>", 'parameters' => ['id','user','amount','hash']],
-        'day_subject'=>['text'=>'حساب {remark} | افزایش {units} روز',
-            'parameters'=>['remark','units']],
-        'volume_subject'=>['text'=>'حساب {remark} | افزایش {units} گیگ',
-            'parameters'=>['remark','units']],
     ],
     // متن‌ها و نشانی‌های قابل تنظیم هر ربات
     'instance_content' => [
