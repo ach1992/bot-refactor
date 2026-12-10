@@ -1185,7 +1185,7 @@ def main():
             seed()
             sql("UPDATE users SET marketing_consent=0 WHERE userid NOT IN (1001,9001,9002); UPDATE send_list SET state=0,delivery_purpose='marketing',tracking_seconds=604800,attribution_seconds=604800 WHERE id=8")
             p=admit(op='domain_preview',id=8,purpose='marketing')
-            assert p['count']==3 and p['trackable'] and p['tracking_seconds']==604800,p
+            assert p['count']==3 and p['windows']=={'track':604800,'attribute':604800},p
             assert admit(op='domain_confirm',id=8,token=p['token'])=='confirmed'
             log=run(mode)+run('normal')
             rows=events()

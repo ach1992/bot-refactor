@@ -33,7 +33,8 @@ function fixtureBroadcastPrepare(mysqli $db,int $actor,int $primary,int $id,?str
         [$projection['audience_snapshot'],$projection['delivery_purpose'],$projection['tracking_seconds'],$projection['attribution_seconds'],$revision??bin2hex(random_bytes(16)),$id]);
     $row=achbotBroadcastReadDraft($db,$id);
     return ['count'=>$facts['count'],'snapshot'=>$facts['snapshot'],'purpose'=>$d['purpose'],
-        'token'=>achbotBroadcastConfirmToken($row,$facts['snapshot'],$actor),'job'=>$row];
+        'token'=>achbotBroadcastConfirmToken($row,$facts['snapshot'],$actor),'job'=>$row,
+        'windows'=>achbotAdDispatchWindows($row)];
 }
 
 function fixtureBroadcastAdmit(mysqli $db,int $actor,int $primary,int $id,?string $token): string {
