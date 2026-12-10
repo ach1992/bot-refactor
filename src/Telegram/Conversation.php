@@ -389,6 +389,12 @@ function phoneAdminOwnsIdKeyboard(array $row): bool {
 function abandonedEditorPresentation(array $row,int $actor): string {
     $step=(string)($row['step']??'');
     if (in_array($step,['','none','broadcastBrowse'],true) || str_starts_with($step,'achbotWalletTopup:committed:')) return 'idle';
+    if ($step==='broadcastCompose') {
+        $editor=json_decode((string)($row['temp']??''),true);
+        $prompt=$editor['preview_message']??null;
+        if (is_int($prompt) && $prompt>0) retireTransientControls($actor,$prompt);
+        return 'inline';
+    }
     if ($step==='phoneRuleEdit' || $step==='paymentPolicyEdit') {
         $prompt=phoneAdminPrompt($row);
         if ($prompt!==null) retireTransientControls($actor,$prompt);

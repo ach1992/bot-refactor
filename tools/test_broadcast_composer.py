@@ -8,44 +8,116 @@ import database_fixture as owned
 from customer_route_driver import ROOT, DB, write_route_driver
 
 
+def verify_cutover(w,env,db,restore):
+    from broadcast_252_schema_plan import statements
+    sql=lambda q,db=db:owned.sql_command(w,env,q,db).strip()
+    user=int(sql('SELECT id FROM users WHERE userid=1001'))
+    actor=int(sql('SELECT id FROM users WHERE userid=9001'))
+    sql("""INSERT INTO send_list(id,type,state,title,draft_revision,discarded_not_after) VALUES
+        (101,'text',0,'Old incomplete',NULL,NULL),(102,'draft',4,NULL,REPEAT('a',32),UTC_TIMESTAMP(6)),
+        (103,'text',4,'Historical unknown',NULL,NULL),(104,'text',1,'Admitted',NULL,NULL),
+        (105,'text',5,'Rule template',REPEAT('b',32),NULL)""")
+    sql(f"""INSERT INTO broadcast_automations(id,template_job_id,actor,actor_row_id,revision,approval_token,mode,
+        start_at,period_seconds,grace_seconds,cooldown_seconds,next_due)
+        VALUES (9,105,9001,{actor},REPEAT('c',32),REPEAT('d',24),'schedule',1700000000,86400,300,0,1700086400);
+        INSERT INTO send_list(id,type,state,title,draft_revision,edit_automation_id) VALUES
+        (106,'text',0,'Staged future edit',REPEAT('e',32),9);
+        INSERT INTO send_list(id,type,state,title,text,text_html,automation_id,occurrence_at,automation_actor_row_id,
+        delivery_purpose,audience_frozen_at,audience_snapshot,confirmed_by,tracking_seconds,attribution_seconds)
+        VALUES (107,'text',3,'Historic occurrence','fixture','fixture',9,1700000000,{actor},
+        'marketing',UTC_TIMESTAMP(6),'{{}}',9001,604800,604800);
+        INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid,delivery_state,attempted_at,resolved_at)
+        VALUES (107,{user},1001,'acknowledged',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6));
+        INSERT INTO bc_messages(broadcast_id,userid,message_id,pinned) VALUES (107,1001,123,1);
+        INSERT INTO bc_jobs(broadcast_id,action,state) VALUES (107,'pin',3);
+        INSERT INTO broadcast_ad_entries(broadcast_id,user_row_id,userid,token_sha256,ack_at,track_until,last_touch_at,last_message_id,touch_until)
+        VALUES (107,{user},1001,REPEAT('f',64),1700000000,1700604800,1700000001,123,1700604801);
+        INSERT INTO service_operations(id,command_kind,command_ref,user_row_id,userid,kind,quote_payload,quote_sha256,price_toman,created_at,updated_at)
+        VALUES (99,'migration','fixture',{user},1001,'BUY','{{"request":{{"order_id":0,"server_id":1}}}}',REPEAT('a',64),1000,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6));
+        INSERT INTO broadcast_ad_attributions(service_operation_id,broadcast_id,user_row_id,touch_at,touch_message_id,admitted_at)
+        VALUES (99,107,{user},1700000001,123,1700000002);
+        INSERT INTO broadcast_history_cleanup(broadcast_id,mode,actor,state,planned_recipients,planned_messages) VALUES (107,1,9001,'queued',1,0);
+        INSERT INTO promotion_admin_drafts(draft_key,revision,actor,actor_row_id,mode,payload)
+        VALUES (REPEAT('1',32),REPEAT('2',32),9001,{actor},'segment','{{"mode":"segment","id":null,"revision":null,"title":"Preserved"}}');
+        INSERT INTO storage_maintenance(token,actor,category,state,retention_days,cutoff,source_plan,ceiling_id)
+        VALUES (REPEAT('3',32),9001,'delivery','queued',90,1700000000,'[{{"source":"discarded-broadcast-draft-v1","ceiling_id":107}}]',107);
+        UPDATE users SET step='s2a_title_all',temp='old' WHERE userid=9001""")
+    tables='broadcast_automations,broadcast_automation_members,broadcast_recipients,bc_messages,bc_jobs,broadcast_ad_entries,broadcast_ad_attributions,service_operations,broadcast_history_cleanup,promotion_admin_drafts,storage_maintenance'
+    def snapshot(name):
+        # CHECKSUM TABLE includes the table name; compare only values.
+        return ([x.split('\t')[-1] for x in sql('CHECKSUM TABLE '+tables,name).splitlines()],
+            sql('SELECT * FROM send_list WHERE id IN (103,104,105,107) ORDER BY id',name))
+    before=snapshot(db)
+    client=['mariadb','--no-defaults','--protocol=SOCKET','--socket='+str(w/'mysql.sock'),'-uroot','--batch']
+    def migrate(name):
+        return subprocess.run(client+[name],input="\n".join(statements()),env=env,text=True,capture_output=True,timeout=30)
+    sql("UPDATE send_list SET `offset`=1 WHERE id=101")
+    rows=sql('SELECT * FROM send_list ORDER BY id')
+    result=migrate(db)
+    assert result.returncode!=0 and 'broadcast_252_conflicting_draft_evidence' in result.stderr,result.stderr
+    assert sql('SELECT * FROM send_list ORDER BY id')==rows and snapshot(db)==before
+    sql("UPDATE send_list SET `offset`=0 WHERE id=101")
+    # A non-FK logical reference is also sufficient to block the cutover.
+    sql("INSERT INTO bc_messages(broadcast_id,userid,message_id) VALUES (101,1001,999)")
+    result=migrate(db);assert result.returncode!=0 and 'broadcast_252_conflicting_draft_evidence' in result.stderr,result.stderr
+    sql("DELETE FROM bc_messages WHERE broadcast_id=101")
+    # Before either DDL or deletion, rehearse backup and restoration.
+    dump=subprocess.run(['mariadb-dump','--no-defaults','--protocol=SOCKET','--socket='+str(w/'mysql.sock'),'-uroot','--single-transaction',db],env=env,capture_output=True,timeout=30)
+    assert dump.returncode==0,dump.stderr
+    loaded=subprocess.run(client+[restore],input=dump.stdout,env=env,capture_output=True,timeout=30)
+    assert loaded.returncode==0,loaded.stderr
+    assert snapshot(restore)==snapshot(db)
+    assert sql('SELECT * FROM send_list ORDER BY id',restore)==sql('SELECT * FROM send_list ORDER BY id')
+    for name in (db,restore):
+        result=migrate(name);assert result.returncode==0,result.stderr
+        assert sql('SELECT GROUP_CONCAT(id ORDER BY id) FROM send_list',name)=='103,104,105,107'
+        assert snapshot(name)==before
+        assert sql("SELECT step FROM users WHERE userid=9001",name)=='none'
+        assert "broadcast" in sql("SHOW CREATE TABLE promotion_admin_drafts",name)
+        assert "'service'" in sql("SHOW CREATE TABLE send_list",name)
+    # A service occurrence now satisfies the actual installed constraint.
+    sql("UPDATE send_list SET delivery_purpose='service',tracking_seconds=NULL,attribution_seconds=NULL WHERE id=107",restore)
+    assert sql("SELECT delivery_purpose FROM send_list WHERE id=107",restore)=='service'
+
+
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--run-disposable',action='store_true',required=True)
     ap.add_argument('--report',type=Path)
     args=ap.parse_args()
     cases=[]
+    import hashlib
+    import tempfile
+    from broadcast_252_schema_plan import statements
+    current=(ROOT/'database/current-schema.sql').read_text()
+    previous=current.replace("'campaign','coupon','segment','gift','topup','broadcast'", "'campaign','coupon','segment','gift','topup'",1)
+    occurrence=next(line for line in previous.splitlines() if 'CONSTRAINT `ck_broadcast_occurrence`' in line)
+    previous=previous.replace(occurrence,occurrence.replace("`delivery_purpose` IS NOT NULL AND `delivery_purpose` IN ('marketing','service')","`delivery_purpose`='marketing'"))
+    assert hashlib.sha256(previous.encode()).hexdigest()=='fbd234a29b130e7d55a7351be4e51cf037cf68a104c27ebc6b835bfd6762df82'
+    with tempfile.TemporaryDirectory(prefix='achbot-p4-exact-schema-') as tmp:
+        path=Path(tmp)/'previous.sql';path.write_text(previous)
+        with owned.owned_database(path,databases=(DB,owned.NAMES[0])) as (w,env):
+            verify_cutover(w,env,DB,owned.NAMES[0])
+    cases.append('migration_rejects_conflict_and_preserves_admitted_unknown_history')
+    cases.append('exact_pre_p4_populated_schema_backup_restore_stage_and_financial_preservation')
     with owned.owned_database(databases=(DB,)) as (w,env):
         sql=lambda q: owned.sql_command(w,env,q,DB).strip()
         sql("INSERT INTO setting(type,value) VALUES ('BOT_STATES','{}'),('PAYMENT_KEYS','{}')")
         sql("UPDATE users SET step='none',marketing_consent=1,marketing_revision=1,marketing_changed_at=UTC_TIMESTAMP(6)")
-        from broadcast_252_schema_plan import statements
-        # Rehearse the exact pre-cutover constraints and legacy row types.
-        sql("ALTER TABLE promotion_admin_drafts DROP CONSTRAINT ck_promotion_drafts_identity, ADD CONSTRAINT ck_promotion_drafts_identity CHECK (actor>0 AND actor_row_id>0 AND mode IN ('campaign','coupon','segment','gift','topup') AND (subject_id IS NULL OR subject_id>0))")
-        sql("ALTER TABLE send_list DROP CONSTRAINT ck_broadcast_occurrence, ADD CONSTRAINT `ck_broadcast_occurrence` CHECK ((`automation_id` IS NULL AND `occurrence_at` IS NULL AND `automation_actor_row_id` IS NULL) OR (`automation_id` IS NOT NULL AND `automation_actor_row_id` IS NOT NULL AND `automation_actor_row_id`>0 AND `occurrence_at` IS NOT NULL AND `occurrence_at`>0 AND `state` IN (1,2,3,4) AND `delivery_purpose`='marketing' AND `audience_frozen_at` IS NOT NULL))")
-        sql("INSERT INTO send_list(id,type,state,title,draft_revision,discarded_not_after) VALUES (101,'text',0,'Old incomplete',NULL,NULL),(102,'draft',4,NULL,REPEAT('a',32),UTC_TIMESTAMP(6)),(103,'text',4,'Historical unknown',NULL,NULL),(104,'text',1,'Admitted',NULL,NULL)")
-        sql("UPDATE send_list SET `offset`=1 WHERE id=101")
-        before=sql("CHECKSUM TABLE send_list,promotion_admin_drafts,users")
-        def migrate():
-            return subprocess.run(['mariadb','--no-defaults','--protocol=SOCKET','--socket='+str(w/'mysql.sock'),'-uroot','--batch',DB],input="\n".join(statements()),env=env,text=True,capture_output=True,timeout=15)
-        result=migrate()
-        assert result.returncode!=0 and 'broadcast_252_conflicting_draft_evidence' in result.stderr,result.stderr
-        assert sql("CHECKSUM TABLE send_list,promotion_admin_drafts,users")==before
-        sql("UPDATE send_list SET `offset`=0 WHERE id=101")
-        result=migrate();assert result.returncode==0,result.stderr
-        assert sql("SELECT GROUP_CONCAT(id ORDER BY id) FROM send_list")=='103,104'
-        cases.append('migration_rejects_conflict_and_preserves_admitted_unknown_history')
-        sql('DELETE FROM send_list WHERE id IN (103,104)')
         driver=w/'composer.php';write_route_driver(driver)
         seq=100000
         def call(**kw):
             nonlocal seq
             seq+=1
-            spec=dict(op='broadcast',actor=9001,update_id=seq,sent_id=502,**kw)
+            spec=dict(op='broadcast',actor=9001,update_id=seq,sent_id=502)|kw
             p=subprocess.run(['php',str(driver),str(ROOT),str(w/'mysql.sock'),DB,json.dumps(spec)],
                 env=env,text=True,capture_output=True,timeout=30)
             assert p.returncode==0,(spec,p.stdout,p.stderr)
             assert not p.stderr.strip(),(spec,p.stderr,p.stdout)
             return json.loads(p.stdout)
+        def buttons(r):
+            return [b['callback_data'] for e in r['events'] if e[0] in ('send','edit') and isinstance(e[2],str)
+                for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row if 'callback_data' in b]
         def state():
             return json.loads(sql("SELECT temp FROM users WHERE userid=9001"))
         def tap(action,**kw):
@@ -117,9 +189,6 @@ def main():
         cases.append('rule_edit_replaces_template_without_duplicate_rule')
         sql("UPDATE users SET marketing_consent=0,marketing_reenabled_by=NULL,marketing_revision=marketing_revision+1 WHERE userid=1001")
         r=call(callback='broadcastMarketing')
-        def buttons(r):
-            return [b['callback_data'] for e in r['events'] if e[0] in ('send','edit') and isinstance(e[2],str)
-                for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row if 'callback_data' in b]
         assert 'broadcastMarketingList_stats_0' in buttons(r),r
         assert 'broadcastMarketingList_restore_0' in buttons(r),r
         r=call(callback='broadcastMarketingList_stats_0')
@@ -136,6 +205,152 @@ def main():
         assert sql("SELECT CONCAT(marketing_consent,':',marketing_reenabled_by) FROM users WHERE userid=1001")=='0:9001'
         assert sql('SELECT COUNT(*) FROM send_list')=='2'
         cases.append('preference_stats_readonly_and_explicit_restore')
+
+        # All purpose/mode pairs go through the actual private composer.
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        date='۲۰۳۰-۰۱-۰۱ ۱۸:۳۰'
+        start=int(datetime(2030,1,1,18,30,tzinfo=ZoneInfo('Asia/Tehran')).timestamp())
+        def new_draft(title,group='all'):
+            call(callback='broadcastStart')
+            tap('title');call(text=title)
+            tap('content');tap('content_input');call(text='Fixture <content>');tap('back')
+            tap('audience');tap('pick_'+group);tap('audience_confirm')
+        def configure_mode(mode):
+            tap('schedule');tap('mode');tap('pick_'+mode);tap('mode_confirm')
+            if mode in ('once','repeat'):
+                tap('date');call(text='2026-02-30 19:00')
+                assert state()['screen']=='date'
+                call(text=date)
+                assert state()['draft']['schedule']['start_at']==start
+            if mode=='repeat':
+                assert state()['draft']['schedule']['period_seconds']==86400
+                tap('duration_period');tap('unit_hour');call(text='۱۲')
+                assert state()['draft']['schedule']['period_seconds']==43200
+            if mode in ('once','repeat'):
+                assert state()['draft']['schedule']['grace_seconds']==300
+                tap('duration_grace');tap('unit_minute');call(text='۱۰')
+                assert state()['draft']['schedule']['grace_seconds']==600
+            if mode=='condition':
+                tap('duration_cooldown');tap('unit_day');call(text='۲')
+                assert state()['draft']['schedule']['cooldown_seconds']==172800
+            tap('back')
+        for purpose in ('marketing','service'):
+            for mode in ('now','once','repeat','condition'):
+                title=f'Actual pair {purpose} {mode}'
+                new_draft(title);configure_mode(mode)
+                tap('tracking');tap('toggle_tracking')
+                assert state()['draft']['tracking']==state()['draft']['attribution']==604800
+                tap('duration_track');tap('unit_hour');call(text='۲')
+                tap('duration_attribute');tap('unit_day');call(text='۳')
+                tap('back')
+                if purpose=='service':
+                    old=state()['draft']['schedule']
+                    tap('purpose');r=tap('pick_service')
+                    assert state()['draft']['purpose']=='marketing'
+                    tap('purpose_confirm')
+                    assert state()['draft']['schedule']==old
+                    assert state()['draft']['tracking'] is None and state()['draft']['attribution'] is None
+                before=sql('CHECKSUM TABLE send_list,broadcast_automations,broadcast_recipients,broadcast_ad_entries,promotion_admin_drafts')
+                r=tap('preview')
+                assert ['reply_to',501] in r['events']
+                assert any(e[0]=='send' and isinstance(e[1],dict) and e[1]['is_rtl'] and e[1]['skip_entity_detection'] for e in r['events']),r
+                old='broadcastW_'+state()['token']+'_confirm'
+                # Unknown summary ACK must not publish/retire an approval.
+                r=tap('preview',message_id=502,send_result=None)
+                assert state()['token']==old.split('_')[1]
+                assert not any(e[0]=='markup' for e in r['events'])
+                r=tap('preview',message_id=502,sent_id=503)
+                assert ['reply_to',501] in r['events']
+                assert state()['preview_message']==503
+                assert [e[1] for e in r['events'] if e[0]=='markup']==[502],r
+                assert not any(e[0]=='delete' for e in r['events']),r
+                call(callback=old,message_id=502)
+                assert sql('CHECKSUM TABLE send_list,broadcast_automations,broadcast_recipients,broadcast_ad_entries,promotion_admin_drafts')==before
+                tap('confirm',message_id=502)
+                assert sql('CHECKSUM TABLE send_list,broadcast_automations,broadcast_recipients,broadcast_ad_entries,promotion_admin_drafts')==before
+                final='broadcastW_'+state()['token']+'_confirm'
+                tap('confirm',message_id=503);call(callback=final,message_id=503)
+                assert sql(f"SELECT COUNT(*) FROM send_list WHERE title='{title}' AND delivery_purpose='{purpose}' AND state={1 if mode=='now' else 5}")=='1'
+                assert sql('SELECT COUNT(*) FROM send_list WHERE state=0')=='0'
+                if purpose=='marketing':
+                    assert sql(f"SELECT CONCAT(tracking_seconds,':',attribution_seconds) FROM send_list WHERE title='{title}'")=='7200:259200'
+                else:
+                    assert sql(f"SELECT tracking_seconds IS NULL AND attribution_seconds IS NULL FROM send_list WHERE title='{title}'")=='1'
+                if mode!='now':
+                    a=sql(f"SELECT CONCAT(a.mode,':',a.period_seconds,':',a.grace_seconds,':',a.cooldown_seconds) FROM broadcast_automations a JOIN send_list s ON s.id=a.template_job_id WHERE s.title='{title}'")
+                    assert a=={'once':'schedule:0:600:0','repeat':'schedule:43200:600:0','condition':'condition:0:0:172800'}[mode],a
+        cases.append('actual_all_eight_purpose_mode_pairs_exact_private_approval_and_stale_replay')
+        cases.append('actual_preview_retires_only_exact_old_controls_after_verified_new_approval')
+        # Exercise the registered destinations and their persisted order, not just
+        # a fabricated keyboard. The actual customer checkout is covered by the
+        # current_customer_routes suite.
+        sql("INSERT INTO server_categories(id,title,parent,active) VALUES (21,'Fixture catalogue',0,1)")
+        sql("INSERT INTO server_info(id,title,ucount,remark,flag,active,state) VALUES (22,'Fixture server','100','fixture','',1,1); INSERT INTO server_config(id,panel_url,type,username,password,provider_connection_id,provider_instance_key,provider_version,provider_enabled) VALUES (22,'https://fixture.invalid','pasarguard','fixture','fixture',22,REPEAT('a',32),'5.5.1',1)")
+        sql("INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids) VALUES (23,21,22,'Fixture plan',2592000,2147483648,100,'fixture',1,'fixture','[1]')")
+        new_draft('CTA proof')
+        tap('content');tap('buttons');tap('button_none')
+        for kind in ('buy','subs','wallet','referral','url','plan'):
+            tap('button_add');tap('kind_'+kind)
+            if kind=='url':call(text='https://example.invalid/path')
+            if kind=='plan':
+                tap('button_plan_search');call(text='Fixture plan')
+                tap('plan_23')
+            call(text='Same label' if kind in ('buy','subs') else kind)
+        tap('button_0');tap('button_down')
+        tap('button_1');tap('button_edit_label');call(text='Buy changed')
+        tap('button_add');tap('kind_url');call(text='https://example.invalid/second');call(text='Second page')
+        assert state()['button_page']==1
+        tap('button_6');tap('button_remove')
+        tap('button_page_0');tap('button_4');tap('button_edit_url');call(text='https://example.invalid/changed')
+        assert [b['kind'] for row in state()['draft']['buttons'] for b in row]==['subs','buy','wallet','referral','url','plan']
+        tap('back');tap('back')
+        before=sql('CHECKSUM TABLE send_list,broadcast_ad_entries')
+        r=tap('preview')
+        wire=next(e[2] for e in r['events'] if e[0]=='transport' and e[1]=='sendMessage')
+        flat=[b for row in json.loads(wire['reply_markup'])['inline_keyboard'] for b in row]
+        assert flat[1]['text']=='Buy changed' and flat[4]['url']=='https://example.invalid/changed'
+        assert flat[5]['url'].endswith('?start=buy_plan_23_21')
+        assert not any('buy_ad_' in b.get('url','') for b in flat)
+        assert sql('CHECKSUM TABLE send_list,broadcast_ad_entries')==before
+        tap('confirm',message_id=502)
+        cases.append('registered_cta_editor_duplicate_labels_order_pages_exact_plan_preview')
+        # Exact native content shapes and wrong-recipient/unknown ACKs.
+        for field,typ,method in [('photo','photo','sendPhoto'),('video','video','sendVideo'),('audio','music','sendAudio'),('voice','voice','sendVoice'),('document','document','sendDocument')]:
+            new_draft('Media '+field)
+            tap('content');tap('content_input')
+            value=[dict(file_id='fixture-file')] if field=='photo' else dict(file_id='fixture-file')
+            call(broadcast_message={field:value,'caption':'Caption'})
+            assert state()['draft']['content']['type']==typ
+            tap('back')
+            r=tap('preview',content_result={'ok':True,'result':{'message_id':501,'chat':{'id':1001}}})
+            assert not any(e[0]=='send' for e in r['events']) and state()['screen']=='home'
+            r=tap('preview',content_result=None)
+            assert not any(e[0]=='send' for e in r['events'])
+            r=tap('preview')
+            assert any(e[0]=='transport' and e[1]==method and e[2]['chat_id']==9001 for e in r['events'])
+            tap('back',message_id=502);tap('back');tap('back')
+        new_draft('Native forward')
+        tap('content');tap('content_input')
+        call(text='Forward fixture',broadcast_message={'forward_origin':{'type':'hidden_user','sender_user_name':'Fixture','date':1700000000},'has_protected_content':True})
+        assert state()['draft']['content']['type']=='forwardall'
+        assert state()['draft']['content']['copy_origin'] is None
+        tap('back');r=tap('preview')
+        assert any(e[0]=='transport' and e[1]=='forwardMessage' for e in r['events'])
+        tap('back',message_id=502);tap('content');tap('content_input')
+        call(text='Copy fixture',broadcast_message={'forward_origin':{'type':'hidden_user','sender_user_name':'Fixture','date':1700000000}})
+        tap('copy');assert state()['draft']['content']['type']=='text'
+        tap('back');r=tap('preview')
+        assert any(e[0]=='transport' and e[1]=='copyMessage' for e in r['events'])
+        tap('back',message_id=502);tap('back');tap('back')
+        cases.append('actual_media_forward_explicit_copy_and_exact_preview_ack')
+        # The old write-capable draft adapters are no longer reachable.
+        before=sql('CHECKSUM TABLE send_list,promotion_admin_drafts,broadcast_automations')
+        for old in ('chooseSendGroup_all','broadcastAutoDraft_1','broadcastDraftTitle_1_aaaa','broadcastCtaOpen_1','broadcastPreview_1','yesSend2All1','broadcastAutoSchedule_1'):
+            call(callback=old)
+        assert sql('CHECKSUM TABLE send_list,promotion_admin_drafts,broadcast_automations')==before
+        cases.append('obsolete_broadcast_authoring_callbacks_cannot_write')
+
 
 
     result=dict(status='PASS',complete=True,cases=len(cases),scenarios=cases,external_requests=0,production_mutations=0)

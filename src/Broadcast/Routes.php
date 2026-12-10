@@ -13,7 +13,6 @@ require_once __DIR__.'/../Telegram/Conversation.php';
 require_once __DIR__.'/Storage.php';
 require_once __DIR__.'/HistoryCleanupRoutes.php';
 require_once __DIR__.'/AutomationRoutes.php';
-require_once __DIR__.'/ButtonRoutes.php';
 require_once __DIR__.'/PreferenceRoutes.php';
 require_once __DIR__.'/ManagementRoutes.php';
 require_once __DIR__.'/ComposerRoutes.php';
@@ -24,7 +23,6 @@ if (achbotBroadcastWorkingHandle($connection,(int)$from_id,(int)$admin,$userInfo
 if (achbotBroadcastManagementHandle($connection,(int)$from_id,(int)$admin,$userInfo,$update)) return;
 if (achbotBroadcastPreferenceHandle($connection,(int)$from_id,(int)$admin,$update)) return;
 if (achbotBroadcastCleanupHandle($connection,(int)$from_id,(int)$admin,$userInfo,$update)) return;
-if (achbotBroadcastButtonHandle($connection,(int)$from_id,(int)$admin,$userInfo,$update)) return;
 if (achbotAutomationHandle($connection,(int)$from_id,(int)$admin,$userInfo,$update)) return;
 
 /** Common action-progress rows and navigation for both report scopes.
@@ -423,6 +421,8 @@ if(isset($update->message) && !isset($update->callback_query) && preg_match('/^b
 
 if(preg_match('/^jobsStatus_(\d+)$/', $data, $m) && ($from_id == $admin || $userInfo['isAdmin'] == true)){
 
+    $origin=achbotBroadcastNavigationFor($connection,(int)$from_id);
+    $historyBack="broadcastHistory_".(($origin['list']['kind']??null)==='history'?(int)($origin['list']['page']??0):0);
     $page = max(0, (int)$m[1]);
     $limit = 10;
     $off = $page * $limit;
@@ -451,14 +451,14 @@ if(preg_match('/^jobsStatus_(\d+)$/', $data, $m) && ($from_id == $admin || $user
     if(!$res || $res->num_rows == 0){
         sendMessage(\achbotMessage('broadcast.routes.pm_noop.message.9bdefaee4b'), json_encode([
             'inline_keyboard'=>[
-                [['text'=>\achbotMessage('legacy_buttons.back_button'),'callback_data'=>"broadcastHistory_0"]],
+                [['text'=>\achbotMessage('legacy_buttons.back_button'),'callback_data'=>$historyBack]],
             ]
         ]), 'HTML');
         return;
     }
 
     $txt = \achbotMessage('broadcast.routes.pm_noop.txt.c79ae91fbd').($page+1).\achbotMessage('broadcast.routes.pin_manage_all.text.a624a1e41f').($maxPage+1)."\n\n";
-    [$txt,$kb]=achbotBroadcastActionProgressRows($res,$txt,$page,$maxPage,"jobsStatus_","broadcastHistory_0");
+    [$txt,$kb]=achbotBroadcastActionProgressRows($res,$txt,$page,$maxPage,"jobsStatus_",$historyBack);
 
     sendMessage(htmlspecialchars(trim($txt),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'), json_encode(['inline_keyboard'=>$kb]), 'HTML');
 }

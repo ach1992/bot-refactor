@@ -64,6 +64,12 @@ function achbotBroadcastDispatchDetail(mysqli $db,int $actor,?int $message,int $
             [Rich\label('audience'),achbotBroadcastJobLabel($job)],
             [Rich\label('date'),Rich\dateTime($job['occurrence_at']===null?(string)$job['created_at']:achbotAutomationDate((int)$job['occurrence_at']))]],'right'),
         ...achbotBroadcastOutcomeBlocks(achbotBroadcastOutcomeCounts($db,$id))];
+    $messages=achbotProviderRow($db,'SELECT COALESCE(SUM(pinned=1 AND deleted=0),0) AS pinned,
+        COALESCE(SUM(deleted=1),0) AS deleted,COALESCE(SUM(pin_uncertain=1 AND deleted=0),0) AS uncertain
+        FROM bc_messages WHERE broadcast_id=?','i',[$id]);
+    $blocks[]=Rich\facts([[Rich\label('pin_count'),number_format((int)$messages['pinned'])],
+        [Rich\label('deleted_count'),number_format((int)$messages['deleted'])],
+        [Rich\label('pin_unknown'),number_format((int)$messages['uncertain'])]],'right');
     $cleanup=achbotBroadcastCleanupStatus($db,$id);
     if ($cleanup!==null) $blocks[]=Rich\paragraph(Rich\catalogLiteral(achbotBroadcastCleanupStatusText($cleanup)));
     $rows=[achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.refresh_status'),'broadcastDispatch_'.$id)];
@@ -124,6 +130,7 @@ function achbotBroadcastDispatchList(mysqli $db,int $actor,?int $message,string 
     if (($page+1)*10<$count) $rows[]=achbotBroadcastCleanupButton(achbotMessage('purchase.catalogue.next_page'),$prefix.($page+1));
     $rows[]=achbotBroadcastCleanupButton(achbotMessage('payment.customer_groups.search'),'broadcastListSearch_'.$scope);
     if ($query!=='') $rows[]=achbotBroadcastCleanupButton(achbotMessage('payment.promotions.search_reset'),'broadcastListReset_'.$scope);
+    if ($scope==='history') $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.routes.pin_manage_all.button.adbdd32809'),'jobsStatus_0');
     $rows[]=achbotBroadcastCleanupButton(achbotMessage($scope==='current'?'broadcast.manage.history':'broadcast.manage.current'),($scope==='current'?'broadcastHistory_':'broadcastCurrent_').'0');
     $rows[]=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),achbotBroadcastRootAction($db,$actor));
     achbotBroadcastCleanupEmit($actor,$message,Rich\document($blocks),$rows);
@@ -145,7 +152,7 @@ function achbotBroadcastManagementHandle(mysqli $db,int $actor,int $primary,arra
             if (!\AchBot\Telegram\Conversation\editorAcceptsUpdate($cached,$actor,$update)) return true;
             $scope=$origin['list']['kind']??null;
             if (!in_array($scope,['current','history','rule','archived','preference_stats','preference_restore'],true)) throw new DomainException('broadcast_draft_stale');
-            $origin['list']['query']=trim($frame->text);
+            $origin['list']['query']=trim($frame->text);$origin['list']['page']=0;
             if ($frame->text===achbotMessage('legacy_buttons.cancel')) $origin['list']['query']='';
             achbotAutomationTransition($db,$actor,$primary,$cached,$update,static function(mysqli $db):void{},$origin);
             if (str_starts_with($scope,'preference_')) achbotBroadcastPreferenceList($db,$actor,null,substr($scope,11),0);
@@ -154,7 +161,7 @@ function achbotBroadcastManagementHandle(mysqli $db,int $actor,int $primary,arra
         } elseif (preg_match('/^broadcast(History|Current)_([0-9]+)$/D',$action,$m)) {
             $scope=$m[1]==='Current'?'current':'history';
             if (($origin['list']['kind']??null)!==$scope) $origin['list']=['kind'=>$scope,'query'=>''];
-            unset($origin['dispatch']);
+            $origin['list']['page']=(int)$m[2];unset($origin['dispatch']);
             achbotAutomationTransition($db,$actor,$primary,$cached,$update,static function(mysqli $db):void{},$origin);
             achbotBroadcastDispatchList($db,$actor,$message,$scope,(int)$m[2]);
         } elseif (preg_match('/^broadcastList(Search|Reset)_(current|history|rule|archived|preference_stats|preference_restore)$/D',$action,$m)) {

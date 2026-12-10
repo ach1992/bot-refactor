@@ -113,7 +113,7 @@ function achbotBroadcastCleanupShowPreview(mysqli $db,int $actor,int $primary,?i
         $body=Rich\document($blocks);
     }
     $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.routes.cleanup_refresh'),'broadcastCleanPreview_'.$mode.'_'.$scope);
-    $back=($scope[0]==='j' && !achbotAdminCanFor($db,$actor,$primary,'bot_settings'))?'broadcastOutcome_'.substr($scope,1).'_0':'broadcastCleanup';
+    $back=$scope[0]==='j'?'broadcastDispatch_'.substr($scope,1):'broadcastCleanup';
     $rows[]=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),$back);
     achbotBroadcastCleanupEmit($actor,$message,$body,$rows);
 }
@@ -168,11 +168,10 @@ function achbotBroadcastCleanupHandle(mysqli $db,int $actor,int $primary,array $
         $body=$result['status']==='queued'?achbotMessageHtml('broadcast.routes.cleanup_queued',['count'=>$result['jobs']]):
             achbotMessage($result['status']==='stale'?'broadcast.routes.cleanup_stale':'broadcast.routes.cleanup_unavailable');
         $rows=[achbotBroadcastCleanupButton(achbotMessage('broadcast.routes.cleanup_refresh'),'broadcastCleanPreview_'.$m[1].'_'.$m[2])];
-        if (achbotAdminCanFor($db,$actor,$primary,'bot_settings')) {
+        if ($m[2][0]==='j') $rows[]=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),'broadcastDispatch_'.substr($m[2],1));
+        elseif (achbotAdminCanFor($db,$actor,$primary,'bot_settings')) {
             $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.routes.cleanup_requests'),'broadcastCleanupRequests_0');
             $rows[]=$back;
-        } elseif ($m[2][0]==='j') {
-            $rows[]=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),'broadcastOutcome_'.substr($m[2],1).'_0');
         }
         achbotBroadcastCleanupEmit($actor,$message,$body,$rows);
     } elseif ($callback && preg_match('/^broadcastCleanupRequests_([0-9]+)$/D',$action,$m)) {

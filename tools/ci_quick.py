@@ -477,6 +477,10 @@ REQUIRED_SCENARIOS = {
         "service_condition_rule_admission_without_draft_leak",
         "rule_edit_replaces_template_without_duplicate_rule",
         "preference_stats_readonly_and_explicit_restore",
+        "exact_pre_p4_populated_schema_backup_restore_stage_and_financial_preservation",
+        "actual_all_eight_purpose_mode_pairs_exact_private_approval_and_stale_replay",
+        "obsolete_broadcast_authoring_callbacks_cannot_write",
+        "actual_preview_retires_only_exact_old_controls_after_verified_new_approval",
     ),
     "broadcast_automation": (
         "oversized_broadcast_preview_exact_frozen_rows_purpose_revision_and_rollback",
@@ -579,7 +583,6 @@ REQUIRED_SCENARIOS = {
         "abandoned_purchase_original_terminal_nonfunding_and_shared_membership",
         "draft_retention_preserves_terminal_successor_statistics_projection_and_atomic_replay",
         "actual_inline_broadcast_prompt_generation_reuse_and_replacement_ack",
-        "actual_preview_retires_only_exact_old_controls_after_verified_new_approval",
     ),
     "current_audience_promotions": (
         "oversized_subscription_scope_cartesian_exists_negation_and_locked_facts",

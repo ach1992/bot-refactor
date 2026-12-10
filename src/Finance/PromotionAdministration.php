@@ -251,14 +251,10 @@ function achbotPromotionSegmentDependencies(mysqli $db,int $id,int $now): array 
     foreach ($q->get_result() as $r) $refs[]=['id'=>(int)$r['id'],'kind'=>'automation','title'=>(string)$r['title'],'state'=>$r['state'],
         'future'=>in_array($r['state'],['active','paused','review'],true)];
     $q->close();
-    $q=achbotProviderStatement($db,"SELECT id,title FROM send_list WHERE state=0 AND JSON_VALUE(audience_snapshot,'$.kind')='segment'
-        AND JSON_VALUE(audience_snapshot,'$.id')=? ORDER BY id",'i',[$id]);
-    foreach ($q->get_result() as $r) $refs[]=['id'=>(int)$r['id'],'kind'=>'broadcast_draft','title'=>(string)$r['title'],'state'=>'draft','future'=>true];
-    $q->close();
     // Promotion drafts are actor-private; count them without exposing the
     // title or contents of another operator's draft.
-    $drafts=(int)achbotProviderRow($db,"SELECT COUNT(*) AS n FROM promotion_admin_drafts WHERE state='open' AND JSON_CONTAINS(payload,?,'$.config.segments')=1",
-        's',[(string)$id])['n'];
+    $drafts=(int)achbotProviderRow($db,"SELECT COUNT(*) AS n FROM promotion_admin_drafts WHERE state='open' AND (JSON_CONTAINS(payload,?,'$.config.segments')=1 OR (mode='broadcast' AND JSON_VALUE(payload,'$.group')=?))",
+        'ss',[(string)$id,'seg_'.$id])['n'];
     return ['references'=>$refs,'private_drafts'=>$drafts];
 }
 /** Revision-bound operator preview; include referenced group revisions so

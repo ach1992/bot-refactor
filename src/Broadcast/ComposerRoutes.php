@@ -45,7 +45,7 @@ function achbotBroadcastWorkingButtonDescription(array $button,?array $plans=nul
     $action=achbotMessage(achbotBroadcastButtonRegistry()[$button['kind']]['label']);
     if ($button['kind']==='url') $action.=' — '.$button['url'];
     elseif ($button['kind']==='plan') {
-        $name=$plans[$button['plan']]??null;
+        $name=$plans[$button['plan'].':'.$button['category']]??null;
         $action.=' — '.($name===null?'#'.$button['plan'].' / #'.$button['category']:$name);
     }
     return $button['text']."\n".$action;
@@ -58,7 +58,7 @@ function achbotBroadcastWorkingPlans(mysqli $db): array {
 function achbotBroadcastWorkingPlanLabels(mysqli $db): array {
     $names=[];
     foreach (achbotBroadcastWorkingPlans($db) as $id=>$p)
-        $names[$id]='#'.$id.' — '.$p['title'].' / '.$p['server_title'].' / '.$p['category_title'];
+        $names[$id.':'.$p['catid']]='#'.$id.' — '.$p['title'].' / '.$p['server_title'].' / '.$p['category_title'];
     return $names;
 }
 function achbotBroadcastWorkingSummary(mysqli $db,array $d,int $now,?array $facts=null): array {
@@ -301,6 +301,12 @@ function achbotBroadcastWorkingExit(array $cached,array $e,bool $save,int $now):
         $browser=achbotGroupDraftListState($connection,$actor,$primary,$e['return_draft']);
         achbotGroupRouteShow($cached,$browser,true,$now);return;
     }
+    if ($save) {
+        $scope=($e['draft']['schedule']??null)!==null?'rule':'current';
+        $origin=$origin??['kind'=>'admin'];
+        if (($origin['list']['kind']??null)!==$scope)
+            $origin['list']=['kind'=>$scope,'query'=>'','page'=>0];
+    }
     [$next,$temp]=achbotBroadcastNavigationDestination($origin,$update);
     if (\AchBot\Telegram\Conversation\transitionEditor($connection,$actor,$cached,$next,$temp,
         static function(mysqli $db) use($actor,$primary,$save,$e):void {
@@ -313,10 +319,14 @@ function achbotBroadcastWorkingExit(array $cached,array $e,bool $save,int $now):
     if (!$save && ($e['draft']['id']??null)!==null) {
         achbotAutomationRuleView($connection,$actor,(int)$message_id,$e['draft']['id']);return;
     }
-    if ($save && ($e['draft']['schedule']??null)!==null) {
-        achbotAutomationListView($connection,$actor,(int)$message_id,'rule',0,achbotMessage('payment.customer_groups.draft_saved'));return;
+    if ($save) {
+        $page=(int)($origin['list']['page']??0);
+        $notice=achbotMessage('payment.customer_groups.draft_saved');
+        if (($e['draft']['schedule']??null)!==null)
+            achbotAutomationListView($connection,$actor,(int)$message_id,'rule',$page,$notice);
+        else achbotBroadcastDispatchList($connection,$actor,(int)$message_id,'current',$page,$notice);
+        return;
     }
-    if ($save) {achbotBroadcastDispatchList($connection,$actor,(int)$message_id,'current',0,achbotMessage('payment.customer_groups.draft_saved'));return;}
     achbotBroadcastRootRender($connection,$actor,$primary,(int)$message_id,$origin);
 }
 function achbotBroadcastWorkingPreviewView(array $cached,array $e,int $now): void {

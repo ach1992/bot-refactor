@@ -569,10 +569,8 @@ function achbotBroadcastNavigation(array $row): ?array {
     if ($step==='promoEdit' && ($token['draft']['mode']??null)!=='broadcast') return null;
     $origin=$token['broadcast_origin']??null;
     if (!is_array($origin)) return null;
-    $cta=$origin['cta_review']??null;
-    if ($cta!==null && (!is_int($cta) || $cta<1)) return null;
     if (in_array($origin['kind']??null,['marketing','admin'],true)) {
-        $nav=['kind'=>$origin['kind']]+($cta===null?[]:['cta_review'=>$cta]);
+        $nav=['kind'=>$origin['kind']];
         if (isset($origin['list']) && is_array($origin['list']) &&
             in_array($origin['list']['kind']??null,['current','history','rule','archived','preference_stats','preference_restore'],true) &&
             is_string($origin['list']['query']??null)) $nav['list']=$origin['list'];
@@ -586,7 +584,7 @@ function achbotBroadcastNavigation(array $row): ?array {
     if (($origin['kind']??null)!=='dependency' ||
         !is_int($origin['group']??null) || $origin['group']<1 ||
         !is_int($origin['page']??null) || $origin['page']<0 ||
-        !in_array($origin['subject']??null,['automation','broadcast_draft'],true) ||
+        !in_array($origin['subject']??null,['automation'],true) ||
         !is_int($origin['id']??null) || $origin['id']<1 ||
         !is_string($origin['token']??null) || !preg_match('/^[a-f0-9]{16}$/D',$origin['token']) ||
         !array_key_exists('parent',$origin) || ($origin['parent']!==null && !is_array($origin['parent']))) return null;

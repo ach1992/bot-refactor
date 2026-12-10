@@ -446,7 +446,7 @@ try {
         if (!achbotPromotionEditorTransition($userInfo,achbotPromotionBrowseState($nav))) throw new DomainException('promotion_editor_stale');
         achbotPromotionEmit($view,true);return;
     }
-    if ($promoCallback && preg_match('/^promoDO_([1-9][0-9]*)_([0-9]+)_(automation|broadcast_draft)_([1-9][0-9]*)$/D',$data,$m)) {
+    if ($promoCallback && preg_match('/^promoDO_([1-9][0-9]*)_([0-9]+)_(automation)_([1-9][0-9]*)$/D',$data,$m)) {
         require_once __DIR__.'/../../Broadcast/AutomationRoutes.php';
         $group=achbotPromotionInputInt($m[1],1);$page=achbotPromotionInputInt($m[2]);
         $kind=$m[3];$id=achbotPromotionInputInt($m[4],1);
@@ -459,8 +459,7 @@ try {
         if (\AchBot\Telegram\Conversation\transitionEditor($connection,$promoActor,$userInfo,$next,$temp,
             static fn(mysqli $db)=>achbotPromotionAdminRequireActor($db,$promoActor,$promoPrimary),$update)===null)
             throw new DomainException('promotion_editor_stale');
-        if ($kind==='automation') achbotAutomationRuleView($connection,$promoActor,(int)$message_id,$id);
-        else achbotAutomationDraftView($connection,$promoActor,(int)$message_id,$id);
+        achbotAutomationRuleView($connection,$promoActor,(int)$message_id,$id);
         return;
     }
     if ($promoCallback && preg_match('/^promoDepReturn_([a-f0-9]{16})$/D',$data,$m)) {

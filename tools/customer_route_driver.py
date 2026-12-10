@@ -68,6 +68,9 @@ if (isset($spec['callback_markup']) && isset($update->callback_query))
 if (isset($spec['source_bot_id']) && isset($update->callback_query))
     $update->callback_query->message->from->id=(int)$spec['source_bot_id'];
 if (!empty($spec['unproven_button']) && isset($update->callback_query)) unset($update->callback_query->message->reply_markup);
+if (($spec['op']??'')==='broadcast' && isset($update->message)) {
+    foreach (($spec['broadcast_message']??[]) as $k=>$v) $update->message->$k=json_decode(json_encode($v));
+}
 if (isset($spec['photo']) && isset($update->message)) $update->message->photo=[(object)['file_id'=>$spec['photo']]];
 if (isset($spec['contact']) && isset($update->message)) $update->message->contact=(object)$spec['contact'];
 // Exercise the same scoped pre-route refresh as authenticated bootstrap.

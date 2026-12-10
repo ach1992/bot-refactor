@@ -31,7 +31,9 @@ EVIDENCE="""(s.audience_frozen_at IS NOT NULL OR s.confirmed_by IS NOT NULL
     OR s.sample_message_id IS NOT NULL OR s.ad_compacted_ack<>0
     OR s.ad_compacted_touched<>0 OR
     (s.state=4 AND (s.edit_automation_id IS NOT NULL
-        OR s.discarded_not_after<s.created_at)))"""
+        OR s.discarded_not_after<s.created_at
+        OR s.draft_revision NOT REGEXP '^[a-f0-9]{32}$'
+        OR (s.draft_create_key IS NOT NULL AND s.draft_create_key NOT REGEXP '^[a-f0-9]{64}$'))))"""
 CONFLICT='('+EVIDENCE+' OR '+' OR '.join(
     f'EXISTS (SELECT 1 FROM {table} r WHERE r.{column}=s.id)'
     for table,column in REFERENCES.items())+')'

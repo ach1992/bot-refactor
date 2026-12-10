@@ -268,10 +268,10 @@ def check_action_progress_routes(sql, run, events, trace):
     before_broadcast=sql("SELECT * FROM send_list ORDER BY id")
     reports={}
     for callback,ids,nav,back in (
-        ('jobsStatus_0',[202,201,*range(122,114,-1)],['jobsStatus_1'],'pinManageAll'),
-        ('jobsStatus_1',list(range(114,104,-1)),['jobsStatus_0','jobsStatus_2'],'pinManageAll'),
-        ('jobsStatus_2',list(range(104,100,-1)),['jobsStatus_1'],'pinManageAll'),
-        ('jobsStatus_3',[],[],'pinManageAll'),
+        ('jobsStatus_0',[202,201,*range(122,114,-1)],['jobsStatus_1'],'broadcastHistory_0'),
+        ('jobsStatus_1',list(range(114,104,-1)),['jobsStatus_0','jobsStatus_2'],'broadcastHistory_0'),
+        ('jobsStatus_2',list(range(104,100,-1)),['jobsStatus_1'],'broadcastHistory_0'),
+        ('jobsStatus_3',[],[],'broadcastHistory_0'),
         ('jobsStatusBid_8_0',list(range(122,112,-1)),['jobsStatusBid_8_1'],'pinManageSelect_8'),
         ('jobsStatusBid_8_1',list(range(112,102,-1)),['jobsStatusBid_8_0','jobsStatusBid_8_2'],'pinManageSelect_8'),
         ('jobsStatusBid_8_2',[102,101],['jobsStatusBid_8_1'],'pinManageSelect_8'),
@@ -1375,12 +1375,29 @@ def main():
         sql("INSERT INTO send_list(id,type,state,title,target_group,text) VALUES (30,'text',3,'Named <fixture> & item','all',REPEAT('آ',4096))")
         sql("INSERT INTO bc_messages(id,broadcast_id,userid,message_id,pinned,deleted) VALUES (1,30,1001,78,1,0),(2,30,9001,79,0,1)")
         before=sql("SELECT * FROM send_list ORDER BY id; SELECT * FROM bc_messages ORDER BY id")
-        trace.write_text('');run('pinManageAllPage_0')
-        p=events()[0]['payload'];rows=json.loads(p['reply_markup'])['inline_keyboard']
+        from customer_route_driver import write_route_driver
+        sql("INSERT INTO setting(type,value) SELECT 'BOT_STATES','{}' WHERE NOT EXISTS (SELECT 1 FROM setting WHERE type='BOT_STATES')")
+        sql("INSERT INTO setting(type,value) SELECT 'PAYMENT_KEYS','{}' WHERE NOT EXISTS (SELECT 1 FROM setting WHERE type='PAYMENT_KEYS')")
+        sql("UPDATE users SET step='none',temp=NULL WHERE userid=9001")
+        mgmt=work/'broadcast-management.php';write_route_driver(mgmt)
+        def management(callback,update_id):
+            result=subprocess.run(['php',str(mgmt),str(ROOT),str(work/'mysql.sock'),DB,
+                json.dumps(dict(op='broadcast',actor=9001,callback=callback,update_id=update_id,sent_id=900001))],
+                env=env,text=True,capture_output=True,timeout=25)
+            assert result.returncode==0 and not result.stderr,(result.stdout,result.stderr)
+            out=json.loads(result.stdout)
+            e=next(e for e in out['events'] if e[0] in ('edit','send') and isinstance(e[2],str))
+            return dict(text=e[1],reply_markup=e[2])
+        p=management('broadcastHistory_0',700001);rows=json.loads(p['reply_markup'])['inline_keyboard']
         assert all(b['callback_data']!='pmNoop' for row in rows for b in row),p
-        assert rows[0][0]['callback_data']=='pinManageSelect_30' and 'Named <fixture> & item' in rows[0][0]['text'],p
+        assert any(b['callback_data']=='broadcastDispatch_30_h0' and 'Named <fixture> & item' in b['text'] for row in rows for b in row),p
         body=visible_body(p['text'])
-        assert isinstance(p['text'],dict) and 'Named <fixture> & item' in body and '#30' in body and 'پین‌شده: 1' in body and 'حذف‌شده: 1' in body,p
+        assert isinstance(p['text'],dict) and 'Named <fixture> & item' in body and '#30' in body,p
+        assert any(b['callback_data']=='jobsStatus_0' for row in rows for b in row),p
+        p=management('broadcastDispatch_30_h0',700002);rows=json.loads(p['reply_markup'])['inline_keyboard']
+        assert any(b['callback_data']=='pinManageSelect_30' for row in rows for b in row),p
+        body=visible_body(p['text'])
+        assert 'پین‌شده: 1' in body and 'حذف‌شده: 1' in body,body
         pages=[]
         for cb in ('pinManageSelect_30','pinManageSelect_30_p1'):
             trace.write_text('');run(cb);p=events()[0]['payload']
