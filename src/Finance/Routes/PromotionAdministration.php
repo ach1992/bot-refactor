@@ -108,6 +108,12 @@ function achbotPromotionListView(mysqli $db,string $mode,int $after,?string $sea
     }
     return [$title,achbotPromotionKeyboard($keys)];
 }
+function achbotPromotionDependencyReferenceLabel(array $ref): string {
+    return \AchBot\Presentation\Text\namedReference((int)$ref['id'],achbotPromotionKindLabel($ref['kind']).' — '.$ref['title']);
+}
+function achbotPromotionDependencyReferenceStatus(array $ref): string {
+    return $ref['future']?achbotMessage('payment.promotions.dependency_future'):achbotMessage('payment.promotions.dependency_historical');
+}
 function achbotPromotionDependencyView(mysqli $db,int $id,int $page): array {
     $s=achbotSegmentAdminRecord($db,$id,time());
     if (!$s) throw new DomainException('promotion_missing');
@@ -115,9 +121,8 @@ function achbotPromotionDependencyView(mysqli $db,int $id,int $page): array {
     $rows=[];$blocks=[\AchBot\Presentation\AdminRich\heading(achbotMessage('payment.promotions.dependencies').' — '.$s['title'],1)];
     foreach (achbotPromotionDependencyLines($deps) as $line) $blocks[]=\AchBot\Presentation\AdminRich\paragraph($line);
     foreach (array_slice($refs,$page*20,20) as $ref) {
-        $label=\AchBot\Presentation\Text\namedReference((int)$ref['id'],achbotPromotionKindLabel($ref['kind']).' — '.$ref['title']);
-        $blocks[]=\AchBot\Presentation\AdminRich\paragraph($label.' — '.
-            ($ref['future']?achbotMessage('payment.promotions.dependency_future'):achbotMessage('payment.promotions.dependency_historical')));
+        $label=achbotPromotionDependencyReferenceLabel($ref);
+        $blocks[]=\AchBot\Presentation\AdminRich\paragraph($label.' — '.achbotPromotionDependencyReferenceStatus($ref));
         $action='promoDO_'.$id.'_'.$page.'_'.$ref['kind'].'_'.$ref['id'];
         $rows[]=[achbotPromotionButton(achbotPromotionEditorLabel($label,64),$action)];
     }
@@ -125,6 +130,34 @@ function achbotPromotionDependencyView(mysqli $db,int $id,int $page): array {
     if (count($refs)>($page+1)*20) $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.next'),'promoDep_'.$id.'_'.($page+1))];
     $rows[]=[achbotPromotionButton(achbotMessage('legacy_buttons.back_button'),'promoView_segment_'.$id)];
     return [\AchBot\Presentation\AdminRich\document($blocks),achbotPromotionKeyboard($rows)];
+}
+/** Revision- and projection-bound archive/restore confirmation.
+ * Reuse the existing rich paginator: there is no top-N dependency cut.
+ * The separate dependency view remains available for deeper inspection. */
+function achbotPromotionGroupStateView(mysqli $db,int $id,bool $restore,int $now,int $page=0,?string $revision=null,?string $tag=null): array {
+    $s=achbotSegmentAdminRecord($db,$id,$now);
+    if (!$s || $s['archived']!==$restore || ($revision!==null && !hash_equals(substr($s['revision'],0,24),$revision)))
+        throw new DomainException('promotion_editor_stale');
+    $deps=achbotPromotionSegmentDependencies($db,$id,$now);
+    $title=achbotMessage($restore?'payment.customer_groups.restore':'payment.customer_groups.archive').' — '.$s['title'];
+    $lines=achbotPromotionDependencyLines($deps);
+    $lines[]=achbotMessage($restore?'payment.promotions.restore_group_note':'payment.promotions.archive_group_note');
+    $sections=[['heading'=>$title,'lines'=>$lines]];
+    if ($deps['references']) {
+        $sections[0]['lines'][]=achbotMessage('payment.customer_groups.dependency_pages');
+        $references=[];
+        foreach ($deps['references'] as $ref)
+            $references[]=achbotPromotionDependencyReferenceLabel($ref).' — '.achbotPromotionDependencyReferenceStatus($ref);
+        $sections[]=['heading'=>achbotMessage('payment.promotions.dependencies'),'lines'=>$references];
+    }
+    $rows=[
+        [achbotPromotionButton(achbotMessage('payment.promotions.dependencies'),'promoDep_'.$id.'_0')],
+        [achbotPromotionButton(achbotMessage($restore?'payment.customer_groups.confirm_restore':'payment.customer_groups.confirm_archive'),
+            ($restore?'promoSegmentRestore_':'promoSegmentArchive_').$id.'_'.substr($s['revision'],0,24))],
+        [achbotPromotionButton(achbotMessage('payment.customer_groups.back'),'promoView_segment_'.$id)]
+    ];
+    return achbotPromotionRichPreviewView(achbotPromotionRichPreviewPages($sections),$rows,$s['revision'],
+        'promoGA_'.($restore?'r':'a').'_'.$id.'_',null,$page,$tag);
 }
 /** Filters project historical, immutable conversion facts. Names are
  * presentation only; archived entities remain selectable in reports. */
@@ -574,21 +607,11 @@ try {
         achbotPromotionEmit(achbotPromoGuideView($connection,$e),true);return;
     }
     if ($promoCallback && preg_match('/^promoAsk_segment_(archive|restore)_([1-9][0-9]*)_([a-f0-9]{24})$/D',$data,$m)) {
-        $id=achbotPromotionInputInt($m[2],1);$s=achbotSegmentAdminRecord($connection,$id,$promoNow);
-        if (!$s || $s['archived']!==($m[1]==='restore') || !hash_equals(substr($s['revision'],0,24),$m[3]))
-            throw new DomainException('promotion_editor_stale');
-        $restore=$m[1]==='restore';$deps=achbotPromotionSegmentDependencies($connection,$id,$promoNow);
-        $blocks=[\AchBot\Presentation\AdminRich\heading(achbotMessage($restore?'payment.customer_groups.restore':'payment.customer_groups.archive').' — '.$s['title'],1)];
-        foreach (achbotPromotionDependencyLines($deps) as $line) $blocks[]=\AchBot\Presentation\AdminRich\paragraph($line);
-        foreach (array_slice(array_filter($deps['references'],static fn($r)=>$r['future']),0,10) as $ref)
-            $blocks[]=\AchBot\Presentation\AdminRich\paragraph(achbotPromotionKindLabel($ref['kind']).' — '.achbotPromotionEditorLabel($ref['title'],100));
-        $blocks[]=\AchBot\Presentation\AdminRich\paragraph(achbotMessage($restore?'payment.promotions.restore_group_note':'payment.promotions.archive_group_note'));
-        achbotPromotionEmit([\AchBot\Presentation\AdminRich\document($blocks),achbotPromotionKeyboard([
-            [achbotPromotionButton(achbotMessage('payment.promotions.dependencies'),'promoDep_'.$id.'_0')],
-            [achbotPromotionButton(achbotMessage($restore?'payment.customer_groups.confirm_restore':'payment.customer_groups.confirm_archive'),
-                ($restore?'promoSegmentRestore_':'promoSegmentArchive_').$id.'_'.$m[3])],
-            [achbotPromotionButton(achbotMessage('payment.customer_groups.back'),'promoView_segment_'.$id)]
-        ])],true);return;
+        achbotPromotionEmit(achbotPromotionGroupStateView($connection,achbotPromotionInputInt($m[2],1),$m[1]==='restore',$promoNow,0,$m[3]),true);return;
+    }
+    if ($promoCallback && preg_match('/^promoGA_([ar])_([1-9][0-9]*)_([0-9]+)_x_([a-f0-9]{16})$/D',$data,$m)) {
+        achbotPromotionEmit(achbotPromotionGroupStateView($connection,achbotPromotionInputInt($m[2],1),$m[1]==='r',$promoNow,
+            achbotPromotionInputInt($m[3]),null,$m[4]),true);return;
     }
     if ($promoCallback && preg_match('/^promoAsk_(campaign|gift|topup)_(archive|end)_([1-9][0-9]*)_([a-f0-9]{24})$/D',$data,$m)) {
         $id=achbotPromotionInputInt($m[3],1);
@@ -630,11 +653,7 @@ try {
         $row=achbotPromotionDraftRead($connection,$promoActor,$promoPrimary,$promoEditor['draft_key']);
         if (!$row || $row['state']!=='open' || !hash_equals($row['revision'],$promoEditor['draft_revision']))
             throw new DomainException('promotion_editor_stale');
-        if ($row['mode']==='segment') {
-            // Legacy automatically persisted drafts remain resumable, but
-            // old controls cannot silently continue writing their content.
-            achbotGroupRouteShow($userInfo,achbotGroupDraftBrowse($row),$promoCallback,$promoNow);return;
-        }
+        if ($row['mode']==='segment') throw new DomainException('promotion_editor_stale');
         $promoEditor['draft']=$row['draft'];
     }
     if (!$promoStep || !is_array($promoEditor) || !is_array($promoEditor['draft']??null))

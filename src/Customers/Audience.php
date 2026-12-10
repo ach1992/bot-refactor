@@ -262,28 +262,54 @@ function achbotAudienceCount(mysqli $db,array $definition,int $now,int $after=0,
     return $count;
 }
 
-/** Evaluate both definitions against the same row set in a single statement.
- * NULL is unknown, never a confirmed negative. Additions/removals describe
- * differences between the sets of positively matched rows, not differences
- * between their cardinalities. Unknown totals remain explicit. */
+/** Read a bounded page of tri-state membership facts using the same
+ * compiler as checkout, counts and the eligible list. The caller owns
+ * the consistent read-only snapshot. The page size bounds memory, not
+ * definition size or the number of customers evaluated. */
+function achbotAudienceFactPage(mysqli $db,array $compiled,int $after): array {
+    [$sql,$params]=$compiled;
+    $q=achbotProviderStatement($db,'SELECT u.id,('.$sql.') AS matched FROM users u
+        WHERE u.id>? ORDER BY u.id LIMIT 4096',str_repeat('i',count($params)+1),array_merge($params,[$after]));
+    try {
+        $result=$q->get_result();
+        if (!$result) throw achbotProviderStorageFailure($db,$q);
+        $page=[];
+        foreach ($result as $r) {
+            if (!array_key_exists('matched',$r) || !in_array($r['matched'],[null,0,1,'0','1'],true))
+                throw new RuntimeException('payment_policy_customer_fact');
+            $page[(int)$r['id']]=$r['matched']===null?null:(bool)$r['matched'];
+        }
+        return $page;
+    } finally {$q->close();}
+}
+
+/** Compare the actual positive-member sets under the caller's single
+ * REPEATABLE READ snapshot. Each definition is evaluated independently:
+ * two individually valid parameter lists never share one statement.
+ * NULL remains unknown; no definition or membership-count cap is added. */
 function achbotAudienceSetComparison(mysqli $db,?array $before,array $after,int $now): array {
-    [$newSql,$newParams]=achbotAudienceCompile($after,$now);
-    [$oldSql,$oldParams]=$before===null?['0',[]]:achbotAudienceCompile($before,$now);
-    $params=array_merge($oldParams,$newParams);
-    $row=achbotProviderRow($db,'SELECT COUNT(CASE WHEN old_match THEN 1 END) AS previous_count,
-        COUNT(CASE WHEN new_match THEN 1 END) AS proposed_count,
-        COUNT(CASE WHEN new_match AND NOT (old_match <=> 1) THEN 1 END) AS added,
-        COUNT(CASE WHEN old_match AND NOT (new_match <=> 1) THEN 1 END) AS removed,
-        COUNT(CASE WHEN old_match IS NULL THEN 1 END) AS previous_unknown,
-        COUNT(CASE WHEN new_match IS NULL THEN 1 END) AS proposed_unknown
-        FROM (SELECT ('.$oldSql.') AS old_match,('.$newSql.') AS new_match FROM users u) membership',
-        str_repeat('i',count($params)),$params);
-    $out=[];
-    foreach (['previous_count','proposed_count','added','removed','previous_unknown','proposed_unknown'] as $field) {
-        $n=achbotCustomerHistoryInteger($row[$field]??null);
-        if ($n===null) throw new RuntimeException('audience_count_unknown');
-        $out[$field]=$n;
-    }
+    $new=achbotAudienceCompile($after,$now);
+    $same=$before===$after;
+    $old=$before===null||$same?null:achbotAudienceCompile($before,$now);
+    $out=['previous_count'=>0,'proposed_count'=>0,'added'=>0,'removed'=>0,'previous_unknown'=>0,'proposed_unknown'=>0];
+    $cursor=0;
+    do {
+        $proposed=achbotAudienceFactPage($db,$new,$cursor);
+        if (!$proposed) break;
+        $previous=$same?$proposed:($old===null?array_fill_keys(array_keys($proposed),false):achbotAudienceFactPage($db,$old,$cursor));
+        if (array_keys($previous)!==array_keys($proposed))
+            throw new RuntimeException('audience_snapshot_changed');
+        foreach ($proposed as $id=>$newMatch) {
+            $oldMatch=$previous[$id];
+            if ($oldMatch===true) ++$out['previous_count'];
+            elseif ($oldMatch===null) ++$out['previous_unknown'];
+            if ($newMatch===true) ++$out['proposed_count'];
+            elseif ($newMatch===null) ++$out['proposed_unknown'];
+            if ($newMatch===true && $oldMatch!==true) ++$out['added'];
+            if ($oldMatch===true && $newMatch!==true) ++$out['removed'];
+        }
+        $cursor=array_key_last($proposed);
+    } while (count($proposed)===4096);
     return $out;
 }
 

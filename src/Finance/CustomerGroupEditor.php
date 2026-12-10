@@ -37,7 +37,10 @@ function achbotGroupSaveLocked(mysqli $db,int $actor,int $primary,array $e): voi
         $e['working_revision'],$e['draft']);
 }
 function achbotGroupPreview(mysqli $db,int $actor,int $primary,array $e,int $now): array {
-    if (!$db->begin_transaction(MYSQLI_TRANS_START_READ_ONLY)) throw new RuntimeException('group_preview_begin');
+    if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==0 ||
+        !$db->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ') ||
+        !$db->begin_transaction(MYSQLI_TRANS_START_READ_ONLY|MYSQLI_TRANS_START_WITH_CONSISTENT_SNAPSHOT))
+        throw new RuntimeException('group_preview_begin');
     try {
         achbotPromotionDraftActor($db,$actor,$primary,false);
         if ($e['saved_revision']!==null) {
@@ -570,7 +573,7 @@ function achbotGroupView(mysqli $db,array $e,int $actor,int $primary,int $now): 
         $more=count($found)>20;if ($more) array_pop($found);
         foreach ($found as $item) $add((in_array((int)$item['id'],$f['scope_ids'],true)?'✅ ':'▫️ ').$item['label'],'toggle_'.$item['id']);
         achbotGroupListNav($e,$f,$found,$more,$rows);
-        if ($f['scope_ids']||!empty($f['selected'])) $add(achbotMessage(!empty($f['selected'])?'payment.promotions.all':'payment.customer_groups.user_selected'),'selected_scope');
+        if ($f['scope_ids']||!empty($f['selected'])) $add(achbotMessage(!empty($f['selected'])?'payment.promotions.all':'payment.promotions.show_selected_choices'),'selected_scope');
         $add(achbotMessage('payment.customer_groups.search'),'search');$add(achbotMessage('payment.customer_groups.confirm_selection'),'confirm');
     } elseif ($screen==='scope_search') $title=achbotMessage('payment.promotions.search');
     elseif ($screen==='users') {
@@ -585,14 +588,15 @@ function achbotGroupView(mysqli $db,array $e,int $actor,int $primary,int $now): 
     elseif ($screen==='users_list') {
         $title=achbotMessage('payment.customer_groups.users');
         if (!empty($f['selected'])) {
-            $found=achbotPromoGuideList($db,'users',$f['after'],$f['query'],$f['ids']);
-            $more=count($found)>20;if ($more) array_pop($found);
-            $count=count($f['ids']);
+            $selection=achbotPromoGuideSelectedPage($db,'users',$f['after'],$f['query'],$f['ids'],true);
+            $found=$selection['items'];$more=count($found)>20;if ($more) array_pop($found);
+            $lines[]=achbotMessage('payment.customer_groups.selected_count',['count'=>achbotGroupNumber(count($f['ids']))]);
+            if ($f['query']!=='') $lines[]=achbotMessage('payment.customer_groups.result_count',['count'=>achbotGroupNumber($selection['count'])]);
         } else {
             $p=achbotAudienceEligiblePage($db,['kind'=>'everyone'],$now,$f['after'],$f['query']);
-            $found=array_map(static fn($id)=>['id'=>$id],$p['ids']);$count=$p['count'];$more=$p['more'];
+            $found=array_map(static fn($id)=>['id'=>$id],$p['ids']);$more=$p['more'];
+            $lines[]=achbotMessage('payment.customer_groups.result_count',['count'=>achbotGroupNumber($p['count'])]);
         }
-        $lines[]=achbotMessage(!empty($f['selected'])?'payment.customer_groups.selected_count':'payment.customer_groups.result_count',['count'=>achbotGroupNumber($count)]);
         if (!$found) $lines[]=achbotMessage('payment.customer_groups.no_customer');
         foreach ($found as $item) $add((!empty($f['selected'])?'❌ ':(in_array((int)$item['id'],$f['ids'],true)?'✅ ':'➕ ')).$item['id'],'toggle_'.$item['id']);
         achbotGroupListNav($e,$f,$found,$more,$rows);

@@ -153,7 +153,9 @@ creation copies the saved conditions into a separate new definition.
   a saved draft uses that exact snapshot; leaving without saving keeps it
   intact. Saved-draft detail includes type and last save, resume and
   confirmed deletion of the draft alone. No new expiry or hard deletion
-  of live groups. Existing persisted segment drafts remain resumable.
+  of live groups. The superseded automatic-persistence editor has no
+  legacy compatibility requirement; existing rows in the current domain
+  format need no special adapter or migration.
 - Each condition is typed and readable. The category screens offer
   customer type (including numeric identity and referral), membership
   age, wallet/net spend/successful recharge, successful buy/renew/volume/time,
@@ -174,7 +176,8 @@ creation copies the saved conditions into a separate new definition.
 - Numeric customer selection shows a count and offers add/remove/replace,
   selected-list removal, and search by numeric ID, name or username.
   Only confirmed selections update the working condition. Selected-list
-  searches stay within that selection. Exact absent positive IDs remain
+  searches stay within that selection and display both the retained total
+  and total matching the search. Exact absent positive IDs remain
   selectable as before; duplicate IDs are deduplicated. No customer account
   is deleted. Numeric IDs alone label customer choices. Named scope
   choices retain both reference ID and name. Pagination is not a selection
@@ -184,8 +187,10 @@ creation copies the saved conditions into a separate new definition.
   same customer and local facts. The overall and per-condition outcomes
   distinguish true, false and unknown. Checking never admits an operation,
   reserves capacity, sends messages, or writes a saved draft.
-- Creation and edit previews use the same compiler and a consistent
-  evaluation; edit shows actual differences of positively matched sets,
+- Creation and edit previews use the same compiler and a single read-only
+  REPEATABLE READ snapshot. Each definition is evaluated separately in
+  bounded pages, so combined parameters cannot impose a new membership
+  limit. Edit shows actual differences of positively matched sets,
   not differences of counts. Unknown evidence is separate. A genuine zero
   count permits confirmation, while an unavailable count does not.
   Preview navigation retains captured counts and verifies the definition
@@ -197,16 +202,19 @@ creation copies the saved conditions into a separate new definition.
 - Saved active groups expose detail, eligible list, check, edit, copy,
   dependencies and archive. Archived groups retain read-only inspection,
   copy and restoration, without editing an archived definition. Archive
-  and restore explain future effects and preserve the existing dependency
-  and revision-bound confirmation contracts.
+  and restore explain future effects, preserved definitions/history and
+  recoverability. The confirmation paginates all named references and
+  retains the existing dependency inspection and revision-bound contract.
 
 The group working session uses the existing actor conversation field
 (`users.temp`) widened to LONGTEXT so a large selection does not encounter
 the former TEXT capacity. Fresh installs use the consolidated schema.
 Existing instances require the separately authorized, backup-backed
 review-only plan `tools/customer_group_252_schema_plan.py` before the
-new runtime is installed; the plan preserves the existing field and all
-saved definitions/drafts and performs no automatic business-data migration.
+new runtime is installed; the plan widens the existing field and performs
+no automatic business-data migration. Live group definitions, history and
+other editors remain protected. No separate old group-draft migration or
+adapter is required.
 
 The shared commercial advanced text editor accepts one condition per line:
 `ALL` / `ANY` begin a group and `END` closes it. Top-level conditions
@@ -508,13 +516,14 @@ using the actual installed schema and not just the reported release label:
 
 | Verified installed schema | Generate review-only SQL |
 | --- | --- |
-| v0.12.7 (37 tables) | `python3 tools/promotion_252_schema_plan.py`, then `python3 tools/lifecycle_281_schema_plan.py`, then `python3 tools/plan_282_schema_plan.py`, then `python3 tools/phone_286_schema_plan.py`, then `python3 tools/broadcast_pin_281_schema_plan.py`, then `python3 tools/broadcast_auto_281_schema_plan.py` |
-| v0.13.0, v0.13.1 or v0.13.2 (45 tables, identical schema Git blob `84950802b91f22e805b0f477deeced587e0b5233`) | `python3 tools/promotion_252_schema_plan.py --from-qa-broadcast`, then `python3 tools/lifecycle_281_schema_plan.py`, then `python3 tools/plan_282_schema_plan.py`, then `python3 tools/phone_286_schema_plan.py`, then `python3 tools/broadcast_pin_281_schema_plan.py`, then `python3 tools/broadcast_auto_281_schema_plan.py` |
-| v0.13.3 or v0.13.4 (verified post-promotion canonical schema, 45 tables) | `python3 tools/lifecycle_281_schema_plan.py`, then `python3 tools/plan_282_schema_plan.py`, then `python3 tools/phone_286_schema_plan.py`, then `python3 tools/broadcast_pin_281_schema_plan.py`, then `python3 tools/broadcast_auto_281_schema_plan.py` |
-| v0.13.5 (46 tables, legacy FLOAT plan units) | `python3 tools/plan_282_schema_plan.py`, then `python3 tools/phone_286_schema_plan.py`, then `python3 tools/broadcast_pin_281_schema_plan.py`, then `python3 tools/broadcast_auto_281_schema_plan.py` |
-| v0.13.6 (46 tables, native plan units, pre-phone/pre-retained-pin) | `python3 tools/phone_286_schema_plan.py`, then `python3 tools/broadcast_pin_281_schema_plan.py`, then `python3 tools/broadcast_auto_281_schema_plan.py` |
-| Exact phone-assurance schema, pre-retained-pin | `python3 tools/broadcast_pin_281_schema_plan.py`, then `python3 tools/broadcast_auto_281_schema_plan.py` |
-| Exact retained-pin schema, pre-automatic-history | `python3 tools/broadcast_auto_281_schema_plan.py` |
+| v0.12.7 (37 tables) | `python3 tools/promotion_252_schema_plan.py`, then `python3 tools/lifecycle_281_schema_plan.py`, then `python3 tools/plan_282_schema_plan.py`, then `python3 tools/phone_286_schema_plan.py`, then `python3 tools/broadcast_pin_281_schema_plan.py`, then `python3 tools/broadcast_auto_281_schema_plan.py`, then `python3 tools/customer_group_252_schema_plan.py` |
+| v0.13.0, v0.13.1 or v0.13.2 (45 tables, identical schema Git blob `84950802b91f22e805b0f477deeced587e0b5233`) | `python3 tools/promotion_252_schema_plan.py --from-qa-broadcast`, then `python3 tools/lifecycle_281_schema_plan.py`, then `python3 tools/plan_282_schema_plan.py`, then `python3 tools/phone_286_schema_plan.py`, then `python3 tools/broadcast_pin_281_schema_plan.py`, then `python3 tools/broadcast_auto_281_schema_plan.py`, then `python3 tools/customer_group_252_schema_plan.py` |
+| v0.13.3 or v0.13.4 (verified post-promotion canonical schema, 45 tables) | `python3 tools/lifecycle_281_schema_plan.py`, then `python3 tools/plan_282_schema_plan.py`, then `python3 tools/phone_286_schema_plan.py`, then `python3 tools/broadcast_pin_281_schema_plan.py`, then `python3 tools/broadcast_auto_281_schema_plan.py`, then `python3 tools/customer_group_252_schema_plan.py` |
+| v0.13.5 (46 tables, legacy FLOAT plan units) | `python3 tools/plan_282_schema_plan.py`, then `python3 tools/phone_286_schema_plan.py`, then `python3 tools/broadcast_pin_281_schema_plan.py`, then `python3 tools/broadcast_auto_281_schema_plan.py`, then `python3 tools/customer_group_252_schema_plan.py` |
+| v0.13.6 (46 tables, native plan units, pre-phone/pre-retained-pin) | `python3 tools/phone_286_schema_plan.py`, then `python3 tools/broadcast_pin_281_schema_plan.py`, then `python3 tools/broadcast_auto_281_schema_plan.py`, then `python3 tools/customer_group_252_schema_plan.py` |
+| Exact phone-assurance schema, pre-retained-pin | `python3 tools/broadcast_pin_281_schema_plan.py`, then `python3 tools/broadcast_auto_281_schema_plan.py`, then `python3 tools/customer_group_252_schema_plan.py` |
+| Exact retained-pin schema, pre-automatic-history | `python3 tools/broadcast_auto_281_schema_plan.py`, then `python3 tools/customer_group_252_schema_plan.py` |
+| Exact automatic-history schema, pre-customer-group working capacity | `python3 tools/customer_group_252_schema_plan.py` |
 | Already upgraded to the exact current canonical schema | No schema transition; verify actual structure and data. |
 
 The broadcast-only option name refers to its original verified QA baseline;

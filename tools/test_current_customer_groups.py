@@ -27,25 +27,21 @@ def verify_groups():
         sql("INSERT INTO server_info(id,title,ucount,remark,flag,active) VALUES (1,'Fixture server','10','','',1),(2,'Fixture server','10','','',1);"
             "INSERT INTO server_categories(id,title,active) VALUES (1,'Fixture category',1);"
             "INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date) VALUES (1,1,1,'Fixture plan',86400,1073741824,1000,'',1,'fixture')")
-        # An exact old session and pre-existing saved draft survive the
-        # schema transition byte for byte. No automatic snapshot rewrite.
+        # Widen the conversation capacity without changing unrelated
+        # sessions or live group data. No legacy group-draft adapter.
         sql("ALTER TABLE users MODIFY COLUMN temp TEXT DEFAULT NULL")
         sql("UPDATE users SET temp='legacy-session-value' WHERE userid=9002")
-        sql("""INSERT INTO promotion_admin_drafts(draft_key,revision,actor,actor_row_id,mode,payload)
-            SELECT REPEAT('a',32),REPEAT('b',32),userid,id,'segment',
-            '{"mode":"segment","id":null,"revision":null,"title":"Legacy saved group","definition":{"kind":"everyone"}}'
-            FROM users WHERE userid=9001""")
         sql("""INSERT INTO customer_segments(title,definition,revision) VALUES ('Existing group','{"kind":"users","ids":[1001]}',REPEAT('c',32))""")
-        old_drafts=sql("CHECKSUM TABLE promotion_admin_drafts,customer_segments")
+        old_data=sql("CHECKSUM TABLE promotion_admin_drafts,customer_segments")
         sql("\n".join(statements()))
         assert sql("SELECT DATA_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='users' AND COLUMN_NAME='temp'")=='longtext'
         assert sql("SELECT temp FROM users WHERE userid=9002")=='legacy-session-value'
-        assert sql("CHECKSUM TABLE promotion_admin_drafts,customer_segments")==old_drafts
+        assert sql("CHECKSUM TABLE promotion_admin_drafts,customer_segments")==old_data
         # A repeated/unexpected baseline must not run the ALTER.
         guard=subprocess.run(['mariadb','--no-defaults','--protocol=SOCKET','--socket='+str(w/'mysql.sock'),'-uroot','--batch',DB],input="\n".join(statements()),env=env,text=True,capture_output=True,timeout=15)
         assert guard.returncode!=0 and 'customer_group_252_temp_baseline' in guard.stderr,guard.stderr
-        assert sql("CHECKSUM TABLE promotion_admin_drafts,customer_segments")==old_drafts
-        cases.append('group_schema_widen_preserves_existing_sessions_drafts_and_definitions')
+        assert sql("CHECKSUM TABLE promotion_admin_drafts,customer_segments")==old_data
+        cases.append('group_schema_widen_preserves_live_data_and_unrelated_sessions')
         driver=w/'group-routes.php';write_route_driver(driver)
         updates=itertools.count(940000)
         def run(**kw):
@@ -56,6 +52,9 @@ def verify_groups():
         def controls(r):
             return [b for ev in r['events'] if ev[0] in ('send','edit') and ev[2]
                 for row in json.loads(ev[2]).get('inline_keyboard',[]) for b in row if 'callback_data' in b]
+        def click_prefix(r,prefix):
+            b=next(b['callback_data'] for b in controls(r) if b['callback_data'].startswith(prefix))
+            return run(callback=b)
         def actions(r):
             return {b['callback_data'].split('_',2)[2]:b for b in controls(r) if b['callback_data'].startswith('promoSG_')}
         def body(r):
@@ -99,7 +98,14 @@ def verify_groups():
             r=tap(r,'add','subscription',status)
             if status=='expiring':r=submit('۷')
             if status=='expired_without_valid':
-                r=tap(r,'servers','toggle_1','toggle_2','confirm','categories','toggle_1','confirm','plans','toggle_1','confirm')
+                for field,ids in [('servers',[1,2]),('categories',[1]),('plans',[1])]:
+                    r=tap(r,field,*['toggle_'+str(i) for i in ids])
+                    assert actions(r)['selected_scope']['text']==message('payment.promotions.show_selected_choices')
+                    assert message(KEY+'user_selected') not in [b['text'] for b in controls(r)]
+                    r=tap(r,'selected_scope')
+                    assert {a for a in actions(r) if a.startswith('toggle_')}=={'toggle_'+str(i) for i in ids}
+                    assert actions(r)['selected_scope']['text']==message('payment.promotions.all')
+                    r=tap(r,'confirm')
             r=tap(r,'confirm')
         tree=definition()
         leaves=tree['conditions']
@@ -153,16 +159,26 @@ def verify_groups():
         r=tap(r,'back');exit_editor(r)
         assert_unchanged(changed)
         cases.append('group_equal_size_true_set_delta_restricted_search_readonly_stale_target')
-        # A saved prior-format snapshot is still resumable and can be
-        # explicitly re-saved; its original key and live data remain intact.
-        r=run(callback='promoGroupDrafts');r=tap(r,'draft_'+'a'*32,'resume')
+        # Current explicit save/resume/resave uses a single durable owner;
+        # no automatic legacy draft is needed for the acceptance fixture.
+        before=no_writes()
+        r=open_group('Explicit saved group')
+        assert_unchanged(before)
+        key=state()['working_key']
+        r=tap(r,'save')
+        original=sql(f"SELECT revision,payload FROM promotion_admin_drafts WHERE draft_key='{key}'")
+        assert original
+        r=run(callback='promoGroupDrafts');r=tap(r,'draft_'+key,'resume')
         assert definition()=={'kind':'everyone'}
-        assert state()['saved_revision']=='b'*32
-        r=tap(r,'name');r=submit('Legacy saved group updated');r=tap(r,'save')
-        assert sql("SELECT revision FROM promotion_admin_drafts WHERE draft_key=REPEAT('a',32)")!='b'*32
-        assert json.loads(sql("SELECT payload FROM promotion_admin_drafts WHERE draft_key=REPEAT('a',32)"))['title']=='Legacy saved group updated'
+        rev=state()['saved_revision']
+        assert rev==original.split('\t',1)[0]
+        r=tap(r,'name');r=submit('Explicit saved group updated')
+        assert sql(f"SELECT revision,payload FROM promotion_admin_drafts WHERE draft_key='{key}'")==original
+        r=tap(r,'save')
+        assert sql(f"SELECT revision FROM promotion_admin_drafts WHERE draft_key='{key}'")!=rev
+        assert json.loads(sql(f"SELECT payload FROM promotion_admin_drafts WHERE draft_key='{key}'"))['title']=='Explicit saved group updated'
         assert sql("SELECT COUNT(*) FROM customer_segments")=='1'
-        cases.append('group_existing_draft_migration_resume_explicit_resave')
+        cases.append('group_explicit_draft_resume_resave')
         # Search results and selected IDs remain independent; absent IDs
         # are valid selections, not eligible customer records.
         before=no_writes()
@@ -174,9 +190,21 @@ def verify_groups():
         r=tap(r,'toggle_1029','previous_page','toggle_1002','back')
         r=tap(r,'numeric_add');r=submit('۱۰۰۲، ۱۲۳۴۵۶۷۸۹۰')
         assert state()['form']['ids']==[1029,1002,1234567890]
-        r=tap(r,'selected','search');r=submit('1234567890')
+        r=tap(r,'selected','search');r=submit('Selected fixture')
+        assert message(KEY+'selected_count',count='3') in body(r)
+        assert message(KEY+'result_count',count='2') in body(r)
+        assert state()['form']['ids']==[1029,1002,1234567890]
+        r=tap(r,'search');r=submit('no such customer')
+        assert message(KEY+'selected_count',count='3') in body(r)
+        assert message(KEY+'result_count',count='0') in body(r)
+        assert not any(a.startswith('toggle_') for a in actions(r))
+        assert state()['form']['ids']==[1029,1002,1234567890]
+        r=tap(r,'search');r=submit('1234567890')
+        assert message(KEY+'selected_count',count='3') in body(r)
+        assert message(KEY+'result_count',count='1') in body(r)
         assert set(a for a in actions(r) if a.startswith('toggle_'))=={'toggle_1234567890'}
         r=tap(r,'toggle_1234567890');assert not any(a.startswith('toggle_') for a in actions(r))
+        assert message(KEY+'selected_count',count='2') in body(r) and message(KEY+'result_count',count='0') in body(r)
         r=tap(r,'back','numeric_replace');r=submit('۱۰۰۱، ۱۰۰۲، ۱۰۰۱')
         assert state()['form']['ids']==[1001,1002]
         r=tap(r,'confirm','back')
@@ -199,6 +227,46 @@ def verify_groups():
         assert sql("SELECT title,definition,revision,archived_at FROM customer_segments WHERE id=1")==source
         assert sql("SELECT COUNT(*) FROM customer_segments WHERE title='گروه مشابه' AND archived_at IS NULL")=='1'
         cases.append('group_archived_similar_independent_creation')
+        # Confirmation displays every named dependency, not just the first
+        # campaigns. Long titles exercise the real transport paginator.
+        dependency_group=int(sql("SELECT id FROM customer_segments WHERE title='گروه مشابه'"))
+        for i in range(150):
+            title=f'Campaign reference {i:02d} '+('x'*220)
+            active=0 if i==1 else 1
+            ended="UTC_TIMESTAMP(6)" if i==2 else "NULL"
+            sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,rule_mode,title,rule_config,is_active,enabled_at,ended_at) VALUES ('dependency-{i}','percent',10,0,10,'campaign','{title}','{{\"segments\":[{dependency_group}]}}',{active},UTC_TIMESTAMP(6),{ended})")
+        sql(f"""INSERT INTO send_list(type,title,state,audience_snapshot) VALUES ('text','Automated reference 01',1,'{{"kind":"segment","id":{dependency_group}}}'),('text','Automated reference 02',1,'{{"kind":"segment","id":{dependency_group}}}')""")
+        for i in [1,2]:
+            sql(f"INSERT INTO broadcast_automations(template_job_id,actor,actor_row_id,revision,approval_token,mode,start_at,period_seconds,grace_seconds,cooldown_seconds,next_due,state) SELECT {i},userid,id,REPEAT('a',32),REPEAT('b',24),'schedule',1700000000,86400,60,0,2000000000,'paused' FROM users WHERE userid=9001")
+        original=sql(f"SELECT definition FROM customer_segments WHERE id={dependency_group}")
+        deps=sql("CHECKSUM TABLE discounts,broadcast_automations,send_list")
+        r=run(callback=f'promoView_segment_{dependency_group}')
+        r=click_prefix(r,'promoAsk_segment_archive_')
+        first=body(r);pages=[first]
+        assert message('payment.promotions.archive_group_note') in first
+        assert message(KEY+'dependency_pages') in first
+        assert message('payment.promotions.campaigns')+': 149' in first
+        assert message('broadcast.auto.rules')+': 2' in first
+        page=0
+        while True:
+            prefix=f'promoGA_a_{dependency_group}_{page+1}_x_'
+            if not any(b['callback_data'].startswith(prefix) for b in controls(r)):break
+            r=click_prefix(r,prefix);pages.append(body(r));page+=1
+        assert page>0 and all(f'Campaign reference {i:02d}' in '\n'.join(pages) for i in range(150)),(page,len(''.join(pages)))
+        assert all(f'Automated reference {i:02d}' in '\n'.join(pages) for i in [1,2]),pages
+        r=click_prefix(r,f'promoGA_a_{dependency_group}_{page-1}_x_')
+        assert body(r)==pages[page-1]
+        r=click_prefix(r,'promoSegmentArchive_')
+        assert sql(f"SELECT archived_at IS NOT NULL FROM customer_segments WHERE id={dependency_group}")=='1'
+        assert sql(f"SELECT definition FROM customer_segments WHERE id={dependency_group}")==original
+        assert sql("CHECKSUM TABLE discounts,broadcast_automations,send_list")==deps
+        r=click_prefix(r,'promoAsk_segment_restore_')
+        assert message('payment.promotions.restore_group_note') in body(r)
+        r=click_prefix(r,'promoSegmentRestore_')
+        assert sql(f"SELECT archived_at IS NULL FROM customer_segments WHERE id={dependency_group}")=='1'
+        assert sql(f"SELECT definition FROM customer_segments WHERE id={dependency_group}")==original
+        assert sql("CHECKSUM TABLE discounts,broadcast_automations,send_list")==deps
+        cases.append('group_archive_complete_paginated_dependencies_restore_no_reactivation')
         # Old TEXT capacity must not become an arbitrary membership limit.
         r=tap(open_group('انتخاب بزرگ'),'conditions','add','customer_type','users')
         ids=list(range(8000000000,8000006500))
@@ -208,6 +276,38 @@ def verify_groups():
         r=tap(r,'confirm','back','save')
         assert json.loads(sql("SELECT payload FROM promotion_admin_drafts WHERE state='open' AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.title'))='انتخاب بزرگ'"))['definition']['ids']==ids
         cases.append('group_large_working_selection_exceeds_legacy_text_capacity')
+        # 33,000 selected IDs per definition individually fit the prepared
+        # statement limit, but the former combined query cannot. Include a
+        # second fact page, equal-cardinality replacement and UNKNOWN.
+        def sql_input(q):
+            p=subprocess.run(['mariadb','--no-defaults','--protocol=SOCKET','--socket='+str(w/'mysql.sock'),'-uroot','--batch',DB],input=q,env=env,text=True,capture_output=True,timeout=45)
+            assert p.returncode==0,p.stderr
+        sql("UPDATE users SET date='0' WHERE userid=1003")
+        sql_input("INSERT INTO users(userid,name,username,refcode,date,first_start) VALUES "+
+            ','.join(f"({i},'Page fixture','','0','1700000000','sent')" for i in range(200000,204100))+";")
+        ids=[1001,1002,1003,204099]+list(range(9100000000,9100032996))
+        old={'kind':'all','conditions':[{'kind':'users','ids':ids},{'kind':'registered','operator':'at_least','days':1}]}
+        old_json=json.dumps(old,separators=(',',':'))
+        sql_input(f"INSERT INTO customer_segments(title,definition,revision) VALUES ('Large existing group','{old_json}',REPEAT('e',32));")
+        large_id=int(sql("SELECT id FROM customer_segments WHERE title='Large existing group'"))
+        r=run(callback=f'promoEdit_segment_{large_id}')
+        r=tap(r,'name');r=submit('Large name only')
+        r=tap(r,'preview')
+        stats=state()['preview']['stats']
+        assert stats=={'previous_count':3,'proposed_count':3,'added':0,'removed':0,'previous_unknown':1,'proposed_unknown':1},stats
+        r=tap(r,'confirm')
+        assert sql(f"SELECT title FROM customer_segments WHERE id={large_id}")=='Large name only'
+        assert json.loads(sql(f"SELECT definition FROM customer_segments WHERE id={large_id}"))==old
+        r=run(callback=f'promoEdit_segment_{large_id}')
+        r=tap(r,'conditions','condition_0','selection','numeric_remove');r=submit('1002')
+        r=tap(r,'numeric_add');r=submit('204098')
+        r=tap(r,'confirm','back','preview')
+        stats=state()['preview']['stats']
+        assert stats=={'previous_count':3,'proposed_count':3,'added':1,'removed':1,'previous_unknown':1,'proposed_unknown':1},stats
+        r=tap(r,'confirm')
+        expected=[v for v in ids if v!=1002]+[204098]
+        assert json.loads(sql(f"SELECT definition FROM customer_segments WHERE id={large_id}"))['conditions'][0]['ids']==expected
+        cases.append('group_large_independent_predicates_preview_confirm_equal_delta_unknown')
     return cases
 
 
