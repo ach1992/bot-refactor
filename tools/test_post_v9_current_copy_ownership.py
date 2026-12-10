@@ -24,6 +24,10 @@ DYNAMIC_PREFIXES = {
     "payment_settings.api.hint.",
     "legacy_messages.",
     "legacy_buttons.",
+    "broadcast.auto.",
+    "broadcast.composer.",
+    "broadcast.composer.type_",
+    "broadcast.composer.unit_",
 }
 KNOWN_NONCOPY = {
     # Locale-specific numeric input parsing, never user-facing copy.
@@ -161,6 +165,31 @@ def finite_dynamic_keys(sources: dict[str, str]) -> set[str]:
           "payment_api_field_mapping_invalid")
     keys |= {"payment_settings.api." + prefix + field
              for prefix in ("field.", "hint.") for field in fields}
+    composer = sources["src/Broadcast/ComposerRoutes.php"]
+    view=php_function(composer,"achbotBroadcastWorkingView")
+    check("achbotMessage('broadcast.composer.'.$key)" in view,"broadcast_field_label_sink")
+    keys |= {"broadcast.composer."+field for field in re.findall(r"\$msg\('([a-z_]+)'\)",view)}
+    modes=re.search(r"foreach \(\[(.*?)\] as \$choice=>\$label\)",view,re.S)
+    check(modes is not None and "achbotMessage('broadcast.auto.'.$label)" in view,"broadcast_mode_label_sink")
+    keys |= {"broadcast.auto."+field for field in re.findall(r"=>'([a-z_]+)'",modes.group(1))}
+    duration=php_function(composer,"achbotBroadcastWorkingDurations")
+    check("achbotMessage('broadcast.composer.unit_'.$unit)" in view and
+          "achbotMessage('broadcast.composer.unit_'.$e['unit'])" in view,"broadcast_unit_label_sinks")
+    keys |= {"broadcast.composer.unit_"+unit for unit in re.findall(r"'([a-z_]+)'\s*=>\s*[0-9]+",duration)}
+    content=sources["src/Broadcast/Content.php"]
+    normal=php_function(content,"achbotBroadcastContentFields")
+    copy=php_function(content,"achbotBroadcastCopyCandidate")
+    types=re.search(r"in_array\(\$type,\[(.*?)\],true\)",normal,re.S)
+    copies=re.search(r"in_array\(\$candidate\['kind'\]\?\?null,\[(.*?)\],true\)",copy,re.S)
+    check(types is not None and copies is not None and
+          "achbotMessage('broadcast.composer.type_'.$job['type'])" in composer,
+          "broadcast_content_type_label_sink")
+    keys |= {"broadcast.composer.type_"+kind for kind in php_literals(types.group(1))|php_literals(copies.group(1))}
+    registry=php_function(sources["src/Broadcast/Buttons.php"],"achbotBroadcastButtonRegistry")
+    check("achbotMessage($descriptor['label'])" in view and
+          "achbotMessage(achbotBroadcastButtonRegistry()[$button['kind']]['label'])" in composer,
+          "broadcast_button_registry_label_sinks")
+    keys |= set(re.findall(r"'label'\s*=>\s*'([^']+)'",registry))
     return keys
 
 
@@ -268,6 +297,9 @@ def source_call_inventory(sources: dict[str, str]) -> dict[str, dict]:
         ("src/Finance/ReceiptHelpers.php", "$codeKey"),
         ("src/Finance/ReceiptHelpers.php", "$key"),
         ("src/Finance/AttentionMessages.php", "$key"),
+        ("src/Broadcast/ComposerRoutes.php", "$key"),
+        ("src/Broadcast/ComposerRoutes.php", "$label"),
+        ("src/Purchase/Core.php", "$label"),
         ("src/Subscription/AccountDeletion.php", "$key"),
         ("src/Subscription/OrderManagement.php", "$key"),
     }
@@ -321,6 +353,19 @@ def finite_indirect_qualified_keys(scans: dict[str, dict]) -> set[str]:
     producer = re.search(r"\$key\s*=\s*\$correct\s*&&.*?;", management, re.S)
     check(producer is not None, "qualified_management_producer_changed")
     result.update(QUALIFIED.findall(producer.group()))
+
+    composer = scans["src/Broadcast/ComposerRoutes.php"]["clean"]
+    approval = php_function(composer,"achbotBroadcastWorkingPreviewView")
+    check("achbotMessage($label)" in approval,"broadcast_approval_label_sink")
+    result.update(assigned(approval,"label"))
+    handler = php_function(composer,"achbotBroadcastWorkingHandle")
+    check(handler.count("achbotMessage($key)")==2,"broadcast_error_key_sinks")
+    result.update(assigned(handler,"key"))
+    shortcut=php_function(scans["src/Purchase/Core.php"]["clean"],"achbotCataloguePlanShortcut")
+    check("achbotMessage($label)" in shortcut,"direct_plan_label_sink")
+    modes=re.search(r"foreach \(\[(.*?)\] as \$m=>\$label\)",shortcut,re.S)
+    check(modes is not None,"direct_plan_mode_producer")
+    result.update(QUALIFIED.findall(modes.group(1)))
 
     gateway = scans["src/Finance/AttentionMessages.php"]["clean"]
     check("foreach ($optional as [$key,$param,$value])" in gateway and

@@ -327,9 +327,14 @@ if (($isStart??false) || (!isset($update->callback_query) && $text==='/start') |
         achbotPayUxRecoverMissingNotices($connection,$menuActor,$update);
     if ($customerShortcut!==null) {
         $userInfo['step']='none';$text='';
-        $data=$customerShortcut==='buy'?'buySubscription':(!empty($userInfo['is_agent'])?'agentConfigsList':'mySubscriptions');
-        if ($customerShortcut==='buy') require __DIR__.'/src/Purchase/EntryAndBulk.php';
-        else require __DIR__.'/src/Subscription/CustomerRoutes.php';
+        if (($destination=achbotPlanDestinationParse($customerShortcut))!==null) {
+            [$body,$keys]=achbotCataloguePlanShortcut($connection,$userInfo,$botState,(int)$from_id,(int)$admin,$destination,time());
+            sendMessage($body,$keys,'HTML');
+        } else {
+            $data=$customerShortcut==='buy'?'buySubscription':(!empty($userInfo['is_agent'])?'agentConfigsList':'mySubscriptions');
+            if ($customerShortcut==='buy') require __DIR__.'/src/Purchase/EntryAndBulk.php';
+            else require __DIR__.'/src/Subscription/CustomerRoutes.php';
+        }
     }
     exit;
 }

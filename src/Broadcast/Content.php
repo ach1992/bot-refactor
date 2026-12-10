@@ -20,13 +20,10 @@ function achbotBroadcastIsCopy(array $job): bool {
     if ($job['type']==='forwardall') return false;
     return ($job['copy_origin']??null)==='{"mode":"copy"}';
 }
-function achbotBroadcastConvertCopyLocked(mysqli $db,int $actor,int $primary,int $id,string $revision): void {
-    $job=achbotBroadcastExpectedDraftLocked($db,$actor,$primary,$id,$revision);
-    if (!achbotBroadcastCopyAvailable($job)) throw new DomainException('broadcast_copy_unavailable');
-    $copy=achbotBroadcastCopyCandidate(json_decode($job['copy_origin'],true,32,JSON_THROW_ON_ERROR));
-    achbotBroadcastQuery($db,'UPDATE send_list SET type=?,text=?,text_html=?,copy_origin=?,draft_revision=? WHERE id=? AND state=0',
-        [$copy['kind'],$copy['text'],$copy['html'],'{"mode":"copy"}',bin2hex(random_bytes(16)),$id]);
-    if ($db->affected_rows!==1 || $db->warning_count!==0) throw new RuntimeException('broadcast_copy_write');
+function achbotBroadcastDispatchContentAvailable(array $job): bool {
+    if ($job['type']==='forwardall'||achbotBroadcastIsCopy($job))
+        return (int)$job['chat_id']!==0 && (int)$job['message_id']>0;
+    return is_string($job['text_html']??null) && ($job['type']==='text'||is_string($job['file_id']??null));
 }
 /** copyMessage returns MessageId, not Message. Its explicit target and
  * native positive integer ACK are the exact protocol evidence. Never
@@ -133,4 +130,22 @@ function achbotBroadcastIncomingPayload(object $message): array {
     }
     if (!is_string($message->text??null)) throw new DomainException('broadcast_content_invalid');
     return ['type'=>'text','text'=>$message->text,'html'=>\AchBot\Telegram\Presentation\incomingHtml($message->text,(array)($message->entities??[]))];
+}
+
+/** Validate captured input once, for both working and persisted content. */
+function achbotBroadcastContentFields(array $payload): array {
+    $type=$payload['type']??null;$text=$payload['text']??null;$html=$payload['html']??null;
+    $file=$payload['file']??null;$chat=$payload['chat']??null;$message=$payload['message']??null;
+    $copy=$type==='forwardall'?($payload['copy_origin']??null):null;
+    if ($copy!==null) achbotBroadcastCopyCandidate($copy);
+    if (!in_array($type,['text','forwardall','document','music','video','voice','photo'],true) || !is_string($text) ||
+        ($type==='forwardall' && (!is_int($chat) || $chat===0 || !is_int($message) || $message<=0)) ||
+        ($type!=='forwardall' && !is_string($html)) ||
+        ($type==='text' && (trim($text)==='' || mb_strlen($text,'UTF-8')>4096)) ||
+        (!in_array($type,['forwardall','text'],true) && (!is_string($file) || $file==='' || strlen($file)>500 || mb_strlen($text,'UTF-8')>1024)))
+        throw new DomainException('broadcast_content_invalid');
+    return ['type'=>$type,'text'=>$text,'text_html'=>$type==='forwardall'?null:$html,
+        'file_id'=>in_array($type,['text','forwardall'],true)?null:$file,
+        'chat_id'=>$type==='forwardall'?$chat:null,'message_id'=>$type==='forwardall'?$message:null,
+        'copy_origin'=>$copy===null?null:achbotBroadcastSnapshotJson($copy)];
 }

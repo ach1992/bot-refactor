@@ -326,72 +326,74 @@ dispatch. Essential payment/service notices remain independent.
 Switching purpose requires a new matching preview and confirmation;
 necessary service notices are not an advertising bypass. Already admitted
 legacy jobs preserve their original identity/authorization and do not
-gain retrospective marketing classification. An unconfirmed legacy draft
-requires the new purpose-bound preview before any admission.
+gain retrospective marketing classification. The Package 4 cutover retires
+obsolete unadmitted legacy drafts rather than migrating them into the new editor.
 
+## Broadcasts and notifications
 
-## Scheduled and conditional advertising
+The shared actor-private working composer opens without a durable draft or
+dispatch. It edits title, original content, audience, purpose, delivery mode,
+settings and recipient controls independently. Only explicit Save creates or
+updates an open shared promotion draft, including incomplete work. Leaving a
+dirty working draft requires confirmation; unsaved edits are discarded. The
+same actor-owned draft appears in the broadcast and general promotion draft
+browsers. Explicit deletion removes the saved row; applying a saved draft
+consumes its payload in the same transaction as the admitted result.
+Previously admitted jobs and historical records are not drafts.
 
-All unadmitted drafts (including incomplete drafts and service notices) can
-be reopened and revised: title, exact original content, audience, and the
-applicable delivery settings. Creation uses a source-qualified request
-identity; edits and discard are bound to the current draft revision. The
-Telegram adapter retains private actor provenance and commits the editor
-transition with the shared application command. Other trusted application
-callers use those same actor-authorized transactional commands, not
-Telegram-shaped inputs. Discard can only cancel an unadmitted draft;
-stopping admitted work uses the existing independent dispatch command.
-A confirmed discard immediately removes the entire unadmitted draft content, including the audience, title, media, controls, and schedule. Only the minimal revision and creation identity remain to reject stale callbacks and prevent replay from recreating it. These markers are excluded from dispatch history and outcome reports.
-Missing admission evidence alone does not classify installed legacy jobs
-as discarded drafts.
+Promotional and necessary service notices both support immediate, one-time,
+repeating and condition-based delivery. Service notices never use marketing
+purchase attribution; selecting service explicitly clears incompatible
+tracking settings while retaining the common schedule. Marketing eligibility
+and consent remain independent of financial audience criteria.
 
-Immediate delivery uses the original confirmation and frozen audience.
-Scheduled or condition-based activation requires its own exact preview and
-confirmation. The private composer preview summarizes title, audience,
-estimated recipients, actual purpose and delivery mode, purchase tracking,
-and recipient button count/mode, including the actual automated approval
-and reapproval summary. Native forward approval explicitly reports its
-non-trackable state. Edit title/content/audience, manage
-buttons, scheduling, tracking, purpose, refresh and discard are separate
-applicable actions. The button editor distinguishes the authored label
-from its destination/action; named edit controls identify each button,
-including duplicate-label positions. Edit text or a custom URL independently,
-or explicitly change the button action. Return to the originating draft
-or review screen, retaining context across button pages and input edits.
-Returning to review reads the current draft without sending content,
-reusing old approval controls or presenting an obsolete recipient count;
-refreshing the private content preview and obtaining valid approval remain
-deliberate actions.
-Restore default and remove all are
-explicit replacements of the configured layout; the existing empty,
-custom and inherited-default modes and stored button order remain intact.
-Forwarded content does not gain custom buttons or tracking unless the
-supported explicit copy alternative is chosen. Service notices retain
-their immediate-only policy and no marketing tracking.
-Operator-only preview presents the same original text, media or forward
-transport and applicable recipient keyboard as dispatch, without minting
-recipient tracking tokens, recipient claims or delivery evidence. An
-identity-bound positive content ACK is required before approval controls;
-the summary replies to that exact acknowledged content message.
-The displayed policy and token come from one captured definition. A scheduled draft cannot be admitted
-immediately: switching explicitly to immediate delivery clears the schedule
-and invalidates the previous approval. The approved source becomes a
-non-sendable template, and each occurrence becomes an ordinary broadcast
-job with a unique (automation, occurrence) identity. No second queue or
-separate sender exists. Preview never sends customer messages.
+The private preview first sends the actual original content to the operator.
+Only a positive identity-bound content ACK permits a separate native Rich
+Message summary replying to that exact message. The summary includes the
+captured audience and estimated count, purpose, mode, schedule and actual
+recipient controls. The working generation and exact acknowledged summary
+message bind final approval. Refresh replaces the approval only after a
+positive replacement ACK. Preview never claims recipients, sends customers
+messages or creates tracking evidence. Confirmation atomically admits an
+immediate dispatch or registers the non-sendable automation template; each
+admitted occurrence uses the existing dispatch queue and unique automation
+occurrence identity.
 
-An existing active, paused or review-required rule can be edited through
-one durable future-definition draft. Applying its exact reviewed content,
-audience, schedule and tracking settings changes the existing rule/template
-atomically. Active rules stay active; paused or review-required rules stay
-paused until resumed. Earlier admitted occurrences and eligibility episode
-checkpoints remain intact. Timing changes align to future non-duplicate
-slots; content-only changes preserve the existing due cursor. Returning
-from CTA management to the staged composer explains that only future
-sends may change; the existing schedule is required and immediate
-delivery is not offered. Ordinary scheduled drafts may still explicitly
-switch to immediate delivery in the schedule editor. Discarding a
-staged edit does not change the effective rule.
+Recipient controls support default, no buttons and ordered custom buttons.
+The registered actions include buy, subscriptions, wallet, referral, URL
+and an exact plan/category purchase destination. The latter uses the
+existing catalogue, customer and agency purchase flow; it does not create
+a separate price or checkout policy. Labels and destinations are distinct.
+Native forwarded content has no custom keyboard or tracking; explicit
+copy is available only for a supported, non-protected received message.
+Tracking is off by default; independent entry and attribution windows default
+to seven days when enabled. Preview uses ordinary links, not tracking tokens.
+
+The root provides current dispatches, new composition, rules, dispatch history,
+saved drafts and marketing preferences. Common dispatch details expose the
+original purpose and mode when known, outcome evidence, retained content,
+eligible management and cleanup actions, and measurable purchase reporting.
+Historical content inspection projects the currently stored local body and
+configured buttons, not a read of the recipient's current Telegram message.
+Admission of a delivered-message Edit replaces the local body before the
+worker runs; the original may no longer exist. The latest retained Edit
+status and recorded outcomes describe that operation, not every remote body.
+Message-management counts describe retained IDs only; queued/partial Deep
+cleanup does not redefine immutable delivery totals or attribution. Audience
+labels use the captured group identity and title. Rule inspection and
+lifecycle/edit returns keep the originating search/list and occurrence cursor.
+Preference statistics
+are read-only; restoration is an independent explicit permission-bound action.
+
+Existing active, paused or review-required rules can be opened into a working
+future-definition draft without changing their effective definition. Applying
+reviewed content, audience, timing and tracking updates the existing
+rule/template atomically. Active rules stay active; paused or review-required
+rules stay paused until resumed. Earlier admitted occurrences and eligibility
+episode checkpoints remain intact. Timing changes align to future non-duplicate
+slots; content-only edits preserve the due cursor. An existing rule cannot be
+converted into an immediate dispatch through its future-definition editor.
+Discarding an unadmitted edit does not alter the effective rule.
 
 Dates are Gregorian with Tehran local time converted to UTC. A scheduled
 rule supports once or repeating with a positive configurable interval and
@@ -410,13 +412,13 @@ never ends the recurrence. Occurrence history is paginated. Resume
 requires a new review if the policy/actor has changed,
 without resetting the rule identity or its prior occurrence/member history.
 Each admission verifies current actor identity, operations permission,
-definition revision and marketing preference; dispatch also rechecks the
+definition revision and applicable marketing preference; dispatch also rechecks the
 recipient and the original approving actor. This is Cron-observed eligibility,
 not a continuous real-time detector.
 
 ### Optional tracked purchase entry
 
-Supported text/photo advertising can include a recipient-specific opaque
+Supported non-forwarded advertising with a registered purchase action can include a recipient-specific opaque
 purchase link, with configurable entry validity and attribution windows
 (default seven days each; tracking is off until explicitly enabled).
 Tracking is effective only when the dispatch actually contains a purchase
@@ -549,7 +551,24 @@ using the actual installed schema and not just the reported release label:
 | Exact phone-assurance schema, pre-retained-pin | `python3 tools/broadcast_pin_281_schema_plan.py`, then `python3 tools/broadcast_auto_281_schema_plan.py`, then `python3 tools/customer_group_252_schema_plan.py` |
 | Exact retained-pin schema, pre-automatic-history | `python3 tools/broadcast_auto_281_schema_plan.py`, then `python3 tools/customer_group_252_schema_plan.py` |
 | Exact automatic-history schema, pre-customer-group working capacity | `python3 tools/customer_group_252_schema_plan.py` |
+| Exact pre-Package 4 canonical schema (SHA-256 `fbd234a29b130e7d55a7351be4e51cf037cf68a104c27ebc6b835bfd6762df82`) | `python3 tools/broadcast_252_schema_plan.py` |
 | Already upgraded to the exact current canonical schema | No schema transition; verify actual structure and data. |
+
+All earlier applicable sequences must reach the exact pre-Package 4
+canonical schema before generating the final broadcast cutover plan.
+Do not run the cutover against an unverified installed schema.
+
+The broadcast cutover requires an independently verified full backup and
+restore rehearsal and an exclusive writer fence (webhook, Cron, administration
+and other application writers stopped) covering inspection, DDL, deletion,
+verification and runtime replacement. Its review-only SQL refuses conflicting
+draft evidence before DDL. It updates the shared draft-mode and occurrence
+constraints and removes only proven obsolete unadmitted drafts, staged edits
+and known discarded-draft markers. It preserves ambiguous historical jobs,
+admitted dispatches, rule templates, occurrences, existing shared drafts,
+financial attribution, pinned messages and retained cleanup requests.
+MariaDB DDL autocommits: on any unexpected failure stop the cutover and use
+the verified backup to recover; do not resume writers on a partial schema.
 
 The broadcast-only option name refers to its original verified QA baseline;
 the same schema is present in the three listed published tags. It adds

@@ -44,6 +44,15 @@ try {
             'issue'=>achbotServiceIssueLocked($db,$user,'fixture',$x['ref'],$x['quote']),
             'fund'=>achbotServiceFundLocked($db,$user,$x['id']),
             'cancel'=>achbotServiceCancelUnfundedLocked($db,$user,$x['id']),
+            'receipt_subject'=>(static function() use ($db,$user,$x) {
+                require_once $GLOBALS['argv'][1].'/src/Finance/ReceiptReports.php';
+                return json_decode(achbotReceiptCreditMarkupLocked($db,[
+                    'pay'=>['user_id'=>$user,'type'=>$x['type'],'hash_id'=>'fixture-subject'],
+                    'attempt'=>['wallet_funding_result'=>'funded','service_operation_id'=>$x['id'],
+                        'wallet_credit_basis'=>$x['basis']],
+                    'entry'=>['actor'=>$x['basis']==='api'?0:9001]
+                ]),true,512,JSON_THROW_ON_ERROR);
+            })(),
             'pin'=>achbotCheckoutPinReceiptLocked($db,$x['pay'],$user),
             'settle'=>achbotCheckoutSettleReceiptLocked($db,$x['pay'],$user,$x['basis']??'nextpay',$x['proof'],(int)($x['actor']??0),(int)($x['primary']??0)),
             'move'=>achbotWalletApplyLocked($db,$user,'fixture',$x['ref'],0,$x['delta']),
@@ -290,6 +299,23 @@ function achbotFixtureVerifyGatewayLocked(mysqli $db,array $pay,array $attempt,a
                     volume=volume,order_id=order,remark=remark,uuid=uuid)
                 b=balance();c=capacity();fund(mode,oid);fund(mode,oid,'already_funded')
                 assert (balance(),capacity())==(b-100,c);case(kind+'-'+variant)
+                # The real locked quote and shared terminal staff keyboard
+                # are identical for the subject in automatic/manual approval.
+                if kind in ('ADD_TIME','ADD_VOLUME','RENEW'):
+                    from catalog_fixture import message as catalog_message
+                    pay_type={'ADD_TIME':'INCREASE_DAY','ADD_VOLUME':'INCREASE_VOLUME','RENEW':'RENEW_ACCOUNT'}[kind]
+                    before=snap()
+                    for basis in ('api','manual'):
+                        r=php(mode,cmd('receipt_subject',id=oid,type=pay_type,basis=basis))
+                        assert r['ok'],r
+                        keys=r['out'][0]['inline_keyboard']
+                        assert [len(row) for row in keys]==[1,1,1],keys
+                        assert keys[1]==[{'text':'🔄 '+remark,'callback_data':'noop_fixture-subject'}],keys
+                        assert all(row[0]['callback_data']=='noop_fixture-subject' for row in keys),keys
+                        assert keys[0][0]['text']==(catalog_message('manual_payment.api_payment.auto_approved') if basis=='api' else
+                            catalog_message('manual_payment.manual_approval.manual_standard_report_delivery.button.139c829462',from_id=9001)),keys
+                    assert snap()==before
+                    case(kind+'_terminal_staff_subject_username_only')
             fail(mode,cmd('issue',ref=mode+'-retired-buy',quote=quote(server_id=3,plan_id=8)),
                  'service_server_unavailable');case('retired_marzban_buy_rejected')
             fail(mode,cmd('issue',ref=mode+'-retired-renew',quote=quote(kind='RENEW',variant='external',

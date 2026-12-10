@@ -27,26 +27,6 @@ function achbotPromotionHomeView(): array {
         [achbotPromotionButton(achbotMessage('legacy_buttons.back_button'),'managePanel')]
     ])];
 }
-function achbotPromotionDraftsView(mysqli $db,int $actor,int $primary,?string $after=null,?string $notice=null): array {
-    $items=achbotPromotionDraftList($db,$actor,$primary,$after);$rows=[];
-    $more=count($items)>20;if ($more) array_pop($items);
-    foreach ($items as $item) {
-        $kind=match($item['mode']) {
-            'campaign'=>achbotMessage('payment.promotions.campaigns'),
-            'coupon'=>achbotMessage('payment.promotions.coupons'),
-            'gift'=>achbotMessage('payment.promotions.wallet_gifts'),
-            'topup'=>achbotMessage('payment.promotions.wallet_topups'),
-            'segment'=>achbotMessage('payment.promotions.groups')
-        };
-        $name=$item['title']!==''?$item['title']:achbotMessage('payment.promotions.draft_untitled');
-        $rows[]=[achbotPromotionButton(achbotPromotionEditorLabel($kind.' — '.$name,64),
-            'promoResume_'.$item['draft_key'])];
-    }
-    if ($more) $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.next'),'promoDrafts_'.end($items)['draft_key'])];
-    if ($after!==null) $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.first'),'promoDrafts_0')];
-    $rows[]=[achbotPromotionButton(achbotMessage('legacy_buttons.back_button'),'promoHome')];
-    return [($notice===null?'':$notice."\n\n").achbotMessage('payment.promotions.drafts'),achbotPromotionKeyboard($rows)];
-}
 function achbotPromotionListView(mysqli $db,string $mode,int $after,?string $search=null,?string $token=null,bool $archived=false): array {
     if ($mode==='coupon') {require_once __DIR__.'/../Discounts.php';return achbotCouponListView($db,$after,$search,$token,$archived);}
     $segment=$mode==='segment';$report=$mode==='report';
@@ -371,27 +351,6 @@ function achbotPromoReportEditorInput(array &$e,string $text,int $now): void {
     }
     $e['report']=$n;$e['field']=null;
 }
-function achbotPromotionEmit(array $view,bool $callback): void {
-    global $from_id,$message_id;
-    if ($callback) \AchBot\Telegram\Conversation\replaceTransient((int)$from_id,(int)$message_id,$view[0],$view[1]);
-    else sendMessage($view[0],$view[1],'HTML');
-}
-function achbotPromotionEditorTransition(array $cached,array|Closure|null $editor,?callable $save=null): bool {
-    global $connection,$from_id,$admin,$update;
-    $actor=(int)$from_id;$primary=(int)$admin;$event=$update->update_id??null;
-    if (!is_int($event) || $event<=0) return false;
-    if (($cached['step']??'')==='promoEdit' && \AchBot\Telegram\Conversation\editorOpeningGeneration($cached)===null) return false;
-    $encode=static function(array $state) use($event): string {
-        $state['update']=$event;$state['opened_at']=time();
-        return achbotServiceJson($state);
-    };
-    $temp=$editor instanceof Closure?static fn()=>$encode($editor()):($editor===null?null:$encode($editor));
-    return \AchBot\Telegram\Conversation\transitionEditor($connection,$actor,$cached,$editor===null?'none':'promoEdit',$temp,
-        static function(mysqli $db,array $locked) use($actor,$primary,$save): void {
-            achbotPromotionAdminRequireActor($db,$actor,$primary);
-            if ($save!==null) $save($db,$locked);
-        },$update)!==null;
-}
 // Keep business content out of Telegram's ephemeral conversation state.
 function achbotPromotionBusinessTransition(array $cached,array &$editor,bool $write): bool {
     global $from_id,$admin;
@@ -466,7 +425,7 @@ try {
         if (!achbotPromotionEditorTransition($userInfo,achbotPromotionBrowseState($nav))) throw new DomainException('promotion_editor_stale');
         achbotPromotionEmit($view,true);return;
     }
-    if ($promoCallback && preg_match('/^promoDO_([1-9][0-9]*)_([0-9]+)_(automation|broadcast_draft)_([1-9][0-9]*)$/D',$data,$m)) {
+    if ($promoCallback && preg_match('/^promoDO_([1-9][0-9]*)_([0-9]+)_(automation)_([1-9][0-9]*)$/D',$data,$m)) {
         require_once __DIR__.'/../../Broadcast/AutomationRoutes.php';
         $group=achbotPromotionInputInt($m[1],1);$page=achbotPromotionInputInt($m[2]);
         $kind=$m[3];$id=achbotPromotionInputInt($m[4],1);
@@ -479,8 +438,7 @@ try {
         if (\AchBot\Telegram\Conversation\transitionEditor($connection,$promoActor,$userInfo,$next,$temp,
             static fn(mysqli $db)=>achbotPromotionAdminRequireActor($db,$promoActor,$promoPrimary),$update)===null)
             throw new DomainException('promotion_editor_stale');
-        if ($kind==='automation') achbotAutomationRuleView($connection,$promoActor,(int)$message_id,$id);
-        else achbotAutomationDraftView($connection,$promoActor,(int)$message_id,$id);
+        achbotAutomationRuleView($connection,$promoActor,(int)$message_id,$id);
         return;
     }
     if ($promoCallback && preg_match('/^promoDepReturn_([a-f0-9]{16})$/D',$data,$m)) {
@@ -515,12 +473,18 @@ try {
         achbotPromotionEmit(achbotPromotionHomeView(),true);return;
     }
     if ($promoCallback && preg_match('/^promoDrafts_(0|[a-f0-9]{32})$/D',$data,$m)) {
-        if ($promoStep && !achbotPromotionEditorTransition($userInfo,null)) throw new DomainException('promotion_editor_stale');
-        achbotPromotionEmit(achbotPromotionDraftsView($connection,$promoActor,$promoPrimary,$m[1]==='0'?null:$m[1]),true);return;
+        $page=achbotPromotionGeneralDraftPage($connection,$promoActor,$promoPrimary,$m[1]==='0'?null:$m[1],
+            $promoEditor['general_draft_page']??null);
+        achbotPromotionGeneralDraftsShow($userInfo,$page);return;
     }
     if ($promoCallback && preg_match('/^promoResume_([a-f0-9]{32})$/D',$data,$m)) {
         $row=achbotPromotionDraftRead($connection,$promoActor,$promoPrimary,$m[1]);
         if (!$row || $row['state']!=='open') throw new DomainException('promotion_editor_stale');
+        if ($row['mode']==='broadcast') {
+            $browser=achbotGroupDraftBrowse($row,'broadcast');$browser['broadcast_origin']=['kind'=>'marketing'];
+            $browser['general_page']=$promoEditor['general_draft_page']??['after'=>null,'history'=>[]];
+            achbotGroupRouteShow($userInfo,$browser,true,$promoNow);return;
+        }
         if (in_array($row['mode'],['segment','campaign','coupon'],true)) {achbotGroupRouteShow($userInfo,achbotGroupDraftBrowse($row,$row['mode']),true,$promoNow);return;}
         $e=['token'=>bin2hex(random_bytes(8)),'draft'=>$row['draft'],'field'=>null,
             'draft_key'=>$row['draft_key'],'draft_revision'=>$row['revision']];

@@ -750,6 +750,27 @@ def main():
             assert [c for c in callbacks(run('catalogue',callback='selectCategory1_2_none')) if c.startswith(('selectPlan','catalogueDetail'))]==['catalogueDetail7_1_none_standard_0']
             assert 'availableServers' not in callbacks(run('menu'))
             cases.append('actual_capacity_entry_catalogue_share_current_native_saleability')
+            # Direct destination is navigation only. No quote/reservation
+            # before the ordinary customer selection callback; agency modes,
+            # join gate and current catalogue checks remain effective.
+            protected=['pays','service_operations','wallet_entries','service_effects','discount_redemptions']
+            before=tuple(sql('SELECT COUNT(*) FROM '+table) for table in protected)
+            for link in ('buy_plan_7_1','buy_ad_'+'a'*32+'_7_1'):
+                r=run('shortcut',text='/start '+link)
+                assert 'selectPlan7_1_none' in callbacks(r) and 'selectServer2_none' not in callbacks(r),r
+            assert 'haveJoined/start buy_plan_7_1' in callbacks(run('shortcut',text='/start buy_ad_'+'a'*32+'_7_1',forced='@fixture',member=False))
+            assert 'selectPlan7_1_none' in callbacks(run('shortcut',callback='haveJoined/start buy_plan_7_1',forced='@fixture',member=True))
+            r=run('shortcut',actor=2002,text='/start buy_plan_7_1')
+            assert set(('catalogueDetail7_1_one_standard_0','catalogueDetail7_1_much_standard_0')).issubset(callbacks(r)),r
+            for link in ('buy_plan_8_1','buy_plan_7_2','buy_plan_999_1'):
+                r=run('shortcut',text='/start '+link)
+                assert 'shortcutBuy' in callbacks(r) and not any(c.startswith('selectPlan') for c in callbacks(r)),r
+            state(sellState='off')
+            assert 'selectPlan7_1_none' not in callbacks(run('shortcut',text='/start buy_plan_7_1'))
+            state()
+            assert tuple(sql('SELECT COUNT(*) FROM '+table) for table in protected)==before
+            cases.append('registered_direct_plan_shortcut_current_catalogue_agent_join_gate_and_no_quote')
+
             # Use precisely the same prompt in single purchase and staff bulk routes.
             for staff,customer,expected in [
                 ('createAccServer2','selectServer2_none','createAccCategory1_2'),

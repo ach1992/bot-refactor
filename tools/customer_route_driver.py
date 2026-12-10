@@ -68,6 +68,9 @@ if (isset($spec['callback_markup']) && isset($update->callback_query))
 if (isset($spec['source_bot_id']) && isset($update->callback_query))
     $update->callback_query->message->from->id=(int)$spec['source_bot_id'];
 if (!empty($spec['unproven_button']) && isset($update->callback_query)) unset($update->callback_query->message->reply_markup);
+if (($spec['op']??'')==='broadcast' && isset($update->message)) {
+    foreach (($spec['broadcast_message']??[]) as $k=>$v) $update->message->$k=json_decode(json_encode($v));
+}
 if (isset($spec['photo']) && isset($update->message)) $update->message->photo=[(object)['file_id'=>$spec['photo']]];
 if (isset($spec['contact']) && isset($update->message)) $update->message->contact=(object)$spec['contact'];
 // Exercise the same scoped pre-route refresh as authenticated bootstrap.
@@ -122,7 +125,8 @@ function fixturePhoneProjectionCAS(string $action,int $ordinal): void {
     $n=$q->affected_rows;$q->close();
     if ($n!==1) throw new RuntimeException('fixture_phone_projection_drift');
 }
-function sendMessage($text,$keys=null,$mode=null,$uid=null){
+function sendMessage($text,$keys=null,$mode=null,$uid=null,$replyTo=null){
+    if (($GLOBALS['spec']['op']??'')==='broadcast') $GLOBALS['events'][]=['reply_to',$replyTo];
     $GLOBALS['events'][]=['send',$text,$keys,$mode];
     $ordinal=($GLOBALS['fixture_send_ordinal']??0);
     $GLOBALS['fixture_send_ordinal']=$ordinal+1;
@@ -144,7 +148,13 @@ function editText($id,$text,$keys=null,$mode=null){$GLOBALS['events'][]=['edit',
         return json_decode(json_encode($GLOBALS['spec']['edit_results'][$ordinal]));
     if (array_key_exists('edit_result',$GLOBALS['spec'])) return json_decode(json_encode($GLOBALS['spec']['edit_result']));
     return (object)['ok'=>true,'result'=>(object)['message_id'=>(int)$id,'chat'=>(object)['id'=>(int)$GLOBALS['from_id']]]];}
+function forwardmessage($to,$from,$id){return bot('forwardMessage',['chat_id'=>$to,'from_chat_id'=>$from,'message_id'=>$id]);}
 function bot($method,$data=[]){
+    if (($GLOBALS['spec']['op']??'')==='broadcast' && in_array($method,['sendMessage','sendPhoto','sendDocument','sendAudio','sendVideo','sendVoice','forwardMessage','copyMessage'],true)) {
+        $GLOBALS['events'][]=['transport',$method,$data];
+        if (array_key_exists('content_result',$GLOBALS['spec'])) return json_decode(json_encode($GLOBALS['spec']['content_result']));
+        return (object)['ok'=>true,'result'=>(object)['message_id'=>501,'chat'=>(object)['id'=>(int)$data['chat_id']]]];
+    }
     if ($method==='getChat' && in_array($GLOBALS['spec']['op'],['recorded_detail','extensions'],true))
         return (object)['ok'=>true,'result'=>(object)['id'=>(int)$data['chat_id'],'first_name'=>'Fixture owner']];
     if ($method==='editMessageText') return editText($data['message_id'],$data['text'],$data['reply_markup']??null,$data['parse_mode']??null);
@@ -196,6 +206,11 @@ case 'exemption':
     eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php','achbotHandleChannelExemption')));
     achbotHandleChannelExemption($data,$text,$userInfo);
     break;
+case 'broadcast':
+    foreach (['groupFa','stateFa'] as $name)
+        eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php',$name)));
+    if ((require $root.'/src/Broadcast/Routes.php') === null) return;
+    require $root.'/src/Finance/Routes/PromotionAdministration.php';break;
 case 'promotion_admin':
     require $root.'/src/Finance/Routes/PromotionAdministration.php';break;
 case 'promotion_report':
@@ -610,6 +625,6 @@ def write_route_driver(path, source=DRIVER):
                        'getCategoriesKeys', 'RandomString', 'achbotHandleChannelExemption',
                        'buildSubscriptionPresentation', 'buildConfigMessage',
                        'getOrderDetailKeys', 'getUserOrderDetailKeys', 'getPlanDetailsKeys', 'achbotSupportsPanel',
-                       'achbotMutateBotStates', 'achbotGatewayToggleFields', 'achbotAdminGatewayChange'],
+                       'achbotMutateBotStates', 'achbotGatewayToggleFields', 'achbotAdminGatewayChange', 'groupFa', 'stateFa'],
         'bot.php': ['achbotWebhookIngressAuthenticated'],
     })

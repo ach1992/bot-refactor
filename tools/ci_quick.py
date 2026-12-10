@@ -77,6 +77,7 @@ NATIVE_TESTS = (
     ("broadcast_history_cleanup", "test_broadcast_history_cleanup.py"),
     ("storage_maintenance", "test_storage_maintenance.py"),
     ("broadcast_automation", "test_broadcast_automation.py"),
+    ("broadcast_composer", "test_broadcast_composer.py"),
 )
 
 OTHER_TESTS = (
@@ -466,12 +467,39 @@ REQUIRED_CURRENT_CASES = {
 
 # These suites expose single-scenario evidence rather than strict/off pairs.
 REQUIRED_SCENARIOS = {
+    "broadcast_composer": (
+        "migration_rejects_conflict_and_preserves_admitted_unknown_history",
+        "working_editor_does_not_create_draft_or_job",
+        "private_preview_requires_ack_and_preserves_database",
+        "approved_immediate_service_admitted_atomically",
+        "dirty_exit_does_not_autosave",
+        "explicit_save_resume_discard_and_physical_delete",
+        "service_condition_rule_admission_without_draft_leak",
+        "rule_edit_replaces_template_without_duplicate_rule",
+        "preference_stats_readonly_and_explicit_restore",
+        "exact_pre_p4_populated_schema_backup_restore_stage_and_financial_preservation",
+        "actual_all_eight_purpose_mode_pairs_exact_private_approval_and_stale_replay",
+        "obsolete_broadcast_authoring_callbacks_cannot_write",
+        "actual_preview_retires_only_exact_old_controls_after_verified_new_approval",
+        "current_composer_generation_editor_and_final_admission_atomic_rollback",
+        "actual_media_forward_explicit_copy_and_exact_preview_ack",
+        "named_group_identity_search_page_and_consumed_scoped_draft_return",
+        "actual_occurrence_history_pagination_private_content_stop_and_future_edit",
+        "rule_management_preserves_occurrence_cursor_and_exact_control_retirement",
+        "rule_archive_retains_origin_search_list_after_state_change",
+        "mixed_general_draft_cursor_exit_apply_and_physical_delete",
+        "composer_role_and_actor_private_draft_approval_isolation",
+        "pre_cutover_pinned_maintenance_continues_without_reinterpreting_removed_target",
+    ),
     "broadcast_automation": (
         "oversized_broadcast_preview_exact_frozen_rows_purpose_revision_and_rollback",
         "oversized_marketing_group_exact_revision_and_recipient_policy",
         "oversized_automation_observe_true_false_unknown_review_and_atomic_occurrence",
         "oversized_automation_consumer_parameter_overhead_and_cooldown",
         "condition_episodes_consent_and_deep_cleanup_independence",
+        "current_typed_working_save_revision_discard_confirm_replay_and_management",
+        "typed_reviewed_future_condition_edit_preserves_existing_episode_and_occurrence",
+        "current_discarded_future_edit_keeps_rule_and_prior_occurrence",
         "permanent_end_archive_and_independent_current_dispatch_stop",
         "terminal_automation_members_retention_preserves_occurrences_and_resume_fences",
         "terminal_automation_multiple_blocked_members_counted_as_records",
@@ -523,6 +551,7 @@ REQUIRED_SCENARIOS = {
     ),
     "current_promotion_commerce": (
         "actual_oversized_automation_review_repeatable_snapshot_and_failure_ownership",
+        "standalone_automation_routes_render_without_dispatch_management",
         "campaign_rich_settings_incomplete_copy_and_list_states",
         "campaign_large_composed_group_union_preview_and_activation",
         "campaign_large_catalogue_admission_historical_attribution_and_live_quota",
@@ -567,7 +596,6 @@ REQUIRED_SCENARIOS = {
         "abandoned_purchase_original_terminal_nonfunding_and_shared_membership",
         "draft_retention_preserves_terminal_successor_statistics_projection_and_atomic_replay",
         "actual_inline_broadcast_prompt_generation_reuse_and_replacement_ack",
-        "actual_preview_retires_only_exact_old_controls_after_verified_new_approval",
     ),
     "current_audience_promotions": (
         "oversized_subscription_scope_cartesian_exists_negation_and_locked_facts",
@@ -720,10 +748,6 @@ REQUIRED_SCENARIOS = {
         "broadcast_edit_current_role_and_real_caption_limit",
         "broadcast_edit_competing_staff_one_current_job",
         "broadcast_management_concurrent_same_action_one_job",
-        "broadcast_title_and_exact_message_editor_commit_or_rollback_together",
-        "broadcast_initial_content_and_editor_commit_or_rollback_together",
-        "broadcast_original_media_forward_and_cancelled_draft_preserved",
-        "broadcast_named_group_editor_generation_and_preview",
         "broadcast_named_group_revision_frozen_identity_and_current_moderation",
         "broadcast_shared_command_actor_content_job_bound_approval",
         "broadcast_marketing_consent_exact_actor_cas_purpose_and_dispatch_recheck",
@@ -787,6 +811,8 @@ REQUIRED_SCENARIOS = {
         "message_action_unsigned_kill_recovery_no_replay_loosesql_nonthrowing",
         "message_action_unsigned_progress_routes_preserve_exact_identity",
         "named_broadcast_management_rows_native_pagination_and_original_content_preserved",
+        "dispatch_private_content_truthful_current_edit_evidence",
+        "dispatch_retained_management_counts_and_snapshot_group_identity",
     ),
     "nonpaid_trial_bulk": (
         "commercial_positive_price_denied_at_nonpaid_reservation",
@@ -944,6 +970,7 @@ REQUIRED_SCENARIOS = {
         "actual_full_discount_zero_price_wallet_admission_and_no_replay",
         "actual_invalid_discount_preserves_card_and_stale_target_consumes_nothing",
         "actual_shortcuts_and_callback_share_purchase_methods_and_entry_gates",
+        "registered_direct_plan_shortcut_current_catalogue_agent_join_gate_and_no_quote",
         "terminal_reply_keyboard_removed_and_idle_cancel_not_false_success",
         "discount_admin_current_editor_atomic_commit_and_single_code",
         "order_agent_callback_namespace_and_idempotent_desired_state",
@@ -1229,7 +1256,7 @@ def validate_proof(name: str, raw: str) -> dict:
         "auto_281:repeat_rejected_and_restore_verified",
     } <= set(proof.get("checks", [])):
         raise ValueError("wallet_first_fresh_schema: missing automatic-history transition evidence")
-    if name == "wallet_first_fresh_schema" and not {"promotion_populated_migration_dump_restore_exact","broadcast_fidelity_populated_qa_upgrade_preserves_original_evidence"} <= set(proof.get("checks", [])):
+    if name == "wallet_first_fresh_schema" and not {"promotion_populated_migration_dump_restore_exact","broadcast_fidelity_populated_qa_upgrade_preserves_original_evidence","full_older_schema_sequence_then_broadcast_cutover_preserves_admitted_and_financial_evidence"} <= set(proof.get("checks", [])):
         raise ValueError("Missing populated migration restore proof")
     if name == "native_import_alias_duplicate" and "pasarguard_legacy_cache_disposition_exact_preserves_aged_live_preview_and_source_replay" not in proof.get("checks", []):
         raise ValueError("Missing source-real import cache retention proof")

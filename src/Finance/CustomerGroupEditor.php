@@ -456,12 +456,52 @@ function achbotGroupMembersPage(mysqli $db,array $e,int $now): array {
 function achbotGroupDraftType(array $d): string {
     $new=($d['id']??$d['subject_id']??null)===null;
     if (($d['mode']??null)==='coupon') return achbotMessage($new?'payment.coupons.draft_new':'payment.coupons.draft_edit');
+    if (($d['mode']??null)==='broadcast') return achbotMessage($new?'broadcast.composer.draft_new':'broadcast.composer.draft_edit');
     return achbotMessage(($d['mode']??'segment')==='campaign'?
         ($new?'payment.campaigns.draft_new':'payment.campaigns.draft_edit'):
         ($new?'payment.customer_groups.draft_new':'payment.customer_groups.draft_edit'));
 }
+function achbotPromotionDraftsView(mysqli $db,int $actor,int $primary,string|array|null $after=null,?string $notice=null): array {
+    $items=achbotPromotionDraftList($db,$actor,$primary,$after);$rows=[];
+    $more=count($items)>20;if ($more) array_pop($items);
+    foreach ($items as $item) {
+        $kind=match($item['mode']) {
+            'campaign'=>achbotMessage('payment.promotions.campaigns'),
+            'coupon'=>achbotMessage('payment.promotions.coupons'),
+            'gift'=>achbotMessage('payment.promotions.wallet_gifts'),
+            'topup'=>achbotMessage('payment.promotions.wallet_topups'),
+            'segment'=>achbotMessage('payment.promotions.groups'),
+            'broadcast'=>achbotMessage('broadcast.auto.ads')
+        };
+        $name=$item['title']!==''?$item['title']:achbotMessage('payment.promotions.draft_untitled');
+        $rows[]=[achbotPromotionButton(achbotPromotionEditorLabel($kind.' — '.$name,64),
+            'promoResume_'.$item['draft_key'])];
+    }
+    if ($more) $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.next'),'promoDrafts_'.end($items)['draft_key'])];
+    if ($after!==null) $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.first'),'promoDrafts_0')];
+    $rows[]=[achbotPromotionButton(achbotMessage('legacy_buttons.back_button'),'promoHome')];
+    return [($notice===null?'':$notice."\n\n").achbotMessage('payment.promotions.drafts'),achbotPromotionKeyboard($rows)];
+}
+/** Preserve the general promotion draft list's original sort position
+ * across a broadcast detail, discard or completed admission. */
+function achbotPromotionGeneralDraftState(mysqli $db,int $actor,int $primary,array $page): array {
+    while ($page['after']!==null && !achbotPromotionDraftList($db,$actor,$primary,$page['after']))
+        $page['after']=$page['history']?array_pop($page['history']):null;
+    return ['token'=>bin2hex(random_bytes(8)),'draft'=>['mode'=>'browse'],'field'=>null,
+        'general_draft_page'=>$page];
+}
+function achbotPromotionGeneralDraftPage(mysqli $db,int $actor,int $primary,?string $key,?array $previous): array {
+    if ($key===null) return ['after'=>null,'history'=>[]];
+    if (($previous['after']['draft_key']??null)===$key) return $previous;
+    $cursor=achbotPromotionDraftRead($db,$actor,$primary,$key);
+    if (!$cursor || $cursor['state']!=='open') throw new DomainException('promotion_draft_stale');
+    $page=$previous??['after'=>null,'history'=>[]];
+    $page['history'][]=$page['after'];
+    $page['after']=array_intersect_key($cursor,array_flip(['draft_key','updated_at']));
+    return $page;
+}
 function achbotGroupDraftBrowse(?array $row=null,string $mode='segment'): array {
-    if (!in_array($mode,['segment','campaign','coupon'],true)) throw new InvalidArgumentException('promotion_draft_identity');
+    if (!in_array($mode,['segment','campaign','coupon','broadcast'],true)) throw new InvalidArgumentException('promotion_draft_identity');
     $e=['group_session'=>true,'draft_browse'=>true,'token'=>bin2hex(random_bytes(8)),'screen'=>$row?'draft_detail':'draft_list',
         'draft'=>['mode'=>$mode],'field'=>null,'query'=>'','after'=>null,'history'=>[]];
     if ($row!==null) {$e['selected_key']=$row['draft_key'];$e['selected_revision']=$row['revision'];}
@@ -635,18 +675,18 @@ function achbotGroupView(mysqli $db,array $e,int $actor,int $primary,int $now): 
         foreach ($found as $item) $add((string)$item['id'],'member_'.$item['id']);
         achbotGroupListNav($e,$e['members'],$found,$page['more'],$rows);$add(achbotMessage('payment.customer_groups.user_search'),'search');
     } elseif ($screen==='draft_list') {
-        $title=achbotMessage($d['mode']==='coupon'?'payment.coupons.draft_list':($d['mode']==='campaign'?'payment.campaigns.draft_list':'payment.customer_groups.draft_list'));
+        $title=achbotMessage(match($d['mode']){'broadcast'=>'broadcast.auto.drafts','coupon'=>'payment.coupons.draft_list','campaign'=>'payment.campaigns.draft_list',default=>'payment.customer_groups.draft_list'});
         $items=achbotPromotionDraftList($db,$actor,$primary,$e['after'],$d['mode'],$e['query']);
         $lines[]=achbotMessage('payment.customer_groups.draft_count',['count'=>achbotGroupNumber(achbotPromotionDraftCount($db,$actor,$primary,$d['mode'],$e['query']))]);
         $more=count($items)>20;if ($more) array_pop($items);
-        if (in_array($d['mode'],['campaign','coupon'],true) && !$items) $lines[]=achbotMessage(empty($e['query'])?'payment.campaigns.draft_empty':'payment.campaigns.draft_no_match');
+        if (in_array($d['mode'],['campaign','coupon','broadcast'],true) && !$items) $lines[]=achbotMessage(empty($e['query'])?'payment.campaigns.draft_empty':'payment.campaigns.draft_no_match');
         foreach ($items as $item) $add(achbotGroupDraftType($item).' — '.($item['mode']==='coupon'?$item['code'].' — ':'').($item['title']!==''?$item['title']:achbotMessage('payment.promotions.draft_untitled')),'draft_'.$item['draft_key']);
         if (!empty($e['history'])) $add(achbotMessage('payment.customer_groups.previous_page'),'previous_page');
         if ($more) $add(achbotMessage('payment.promotions.next'),'next_'.end($items)['draft_key']);
         $add(achbotMessage('payment.customer_groups.search'),'search');
     } elseif ($screen==='draft_search') $title=achbotMessage('payment.customer_groups.search');
     elseif ($screen==='draft_detail'||$screen==='draft_delete') {
-        $row=achbotGroupDraftSelected($db,$actor,$primary,$e);$title=achbotMessage($d['mode']==='coupon'?'payment.coupons.draft_detail':($d['mode']==='campaign'?'payment.campaigns.draft_detail':'payment.customer_groups.draft_detail'));
+        $row=achbotGroupDraftSelected($db,$actor,$primary,$e);$title=achbotMessage(match($d['mode']){'broadcast'=>'broadcast.composer.draft_detail','coupon'=>'payment.coupons.draft_detail','campaign'=>'payment.campaigns.draft_detail',default=>'payment.customer_groups.draft_detail'});
         $lines=[...($d['mode']==='coupon'?[$row['draft']['code']]:[]),$row['draft']['title'],achbotMessage('payment.customer_groups.draft_type',['type'=>achbotGroupDraftType($row['draft'])]),achbotMessage('payment.customer_groups.draft_time',['time'=>$row['updated_at']])];
         if ($screen==='draft_delete') {$lines[]=achbotMessage($d['mode']==='coupon'?'payment.coupons.draft_delete_confirm':($d['mode']==='campaign'?'payment.campaigns.draft_delete_confirm':'payment.customer_groups.draft_delete_confirm'));$add(achbotMessage('payment.customer_groups.draft_delete_button'),'delete_confirm');}
         else {$add(achbotMessage('payment.customer_groups.draft_resume'),'resume');$add(achbotMessage('payment.customer_groups.draft_delete'),'delete');}

@@ -28,8 +28,6 @@ function achbotReceiptCreditMarkupLocked(mysqli $db,array $source): string {
         if ($remark==='') $remark=payTypeToDescription((string)$pay['type']);
         $subject=match($op['kind']) {
             'BUY'=>$q['quantity']>1?achbotMessage('bulk_reporting.bulk_subject'):$remark,
-            'ADD_TIME'=>achbotMessage('manual_receipt_final.day_subject',['remark'=>$remark,'units'=>$q['days']]),
-            'ADD_VOLUME'=>achbotMessage('manual_receipt_final.volume_subject',['remark'=>$remark,'units'=>$q['volume']]),
             default=>$remark
         };
     }

@@ -129,6 +129,7 @@ function deleteOne($uid,$mid) {return \AchBot\Telegram\Messages\deleteOne('bot',
 function sendMessage($text,$keys,$mode,$uid=9001) {return bot('sendMessage',['chat_id'=>$uid,'text'=>$text,'parse_mode'=>$mode,'reply_markup'=>$keys]);}
 function forwardmessage($uid,$chat,$mid) {return bot('forwardMessage',['chat_id'=>$uid,'from_chat_id'=>$chat,'message_id'=>$mid]);}
 if (str_starts_with($mode,'admit:')) {
+    require_once $root.'/tools/fixtures/broadcast_admission.php';
     $spec=json_decode(substr($mode,6),true,32,JSON_THROW_ON_ERROR);
     $actor=(int)($spec['actor']??9001);$action=$spec['action']??'edit';
     $cached=$connection->query("SELECT * FROM users WHERE userid=$actor")->fetch_assoc();
@@ -138,11 +139,8 @@ if (str_starts_with($mode,'admit:')) {
     $update=(object)['update_id'=>$spec['update']??2001];
     $op=$spec['op']??'action';
     $group=$spec['group']??'all';
-    if (in_array($op,['open','confirm'],true) || ($op==='action' && $action!=='edit'))
-        $update->callback_query=(object)['from'=>$frame->from,'message'=>$frame,'data'=>match($op) {
-            'open'=>'chooseSendGroup_'.$group,
-            'confirm'=>'yesSend2All'.($spec['id']??8).(isset($spec['token'])?'_'.$spec['token']:''),
-            default=>'jobCreate_'.$action.'_8'}];
+    if ($op==='action' && $action!=='edit')
+        $update->callback_query=(object)['from'=>$frame->from,'message'=>$frame,'data'=>'jobCreate_'.$action.'_8'];
     else $update->message=$frame;
     if ($op==='preference_admin_route') {
         require_once $root.'/src/Broadcast/PreferenceRoutes.php';
@@ -178,13 +176,8 @@ if (str_starts_with($mode,'admit:')) {
     $body=$spec['body']??'fixture & edited';
     $html=htmlspecialchars($body,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
     $result=match($op) {
-        'open'=>achbotBroadcastOpenEditor($connection,$actor,9001,$cached,'s2a_title_'.$group,$update),
-        'draft'=>achbotBroadcastCreateDraft($connection,$actor,9001,$cached,$group,'Fixture title',$update),
-        'submit'=>achbotBroadcastSubmitDraft($connection,$actor,9001,$cached,(int)$spec['id'],
-            $spec['payload']??['type'=>'text','text'=>$body,'html'=>$html],$update),
-        'confirm'=>achbotBroadcastConfirm($connection,$actor,9001,(int)$spec['id'],$spec['token']??null,$update),
-        'domain_preview'=>achbotBroadcastPreviewDraft($connection,$actor,9001,(int)$spec['id'],$spec['purpose']??null),
-        'domain_confirm'=>achbotBroadcastConfirmDraft($connection,$actor,9001,(int)$spec['id'],$spec['token']??null),
+        'domain_preview'=>fixtureBroadcastPrepare($connection,$actor,9001,(int)$spec['id'],$spec['purpose']??null),
+        'domain_confirm'=>fixtureBroadcastAdmit($connection,$actor,9001,(int)$spec['id'],$spec['token']??null),
         'preference'=>achbotMarketingPreference($connection,$actor),
         'preference_preview'=>achbotMarketingGroupPreview($connection,$actor,9001,$spec['scope']??0),
         'preference_restore'=>achbotMarketingGroupRestore($connection,$actor,9001,$spec['scope']??0,$spec['token']),
@@ -268,10 +261,10 @@ def check_action_progress_routes(sql, run, events, trace):
     before_broadcast=sql("SELECT * FROM send_list ORDER BY id")
     reports={}
     for callback,ids,nav,back in (
-        ('jobsStatus_0',[202,201,*range(122,114,-1)],['jobsStatus_1'],'pinManageAll'),
-        ('jobsStatus_1',list(range(114,104,-1)),['jobsStatus_0','jobsStatus_2'],'pinManageAll'),
-        ('jobsStatus_2',list(range(104,100,-1)),['jobsStatus_1'],'pinManageAll'),
-        ('jobsStatus_3',[],[],'pinManageAll'),
+        ('jobsStatus_0',[202,201,*range(122,114,-1)],['jobsStatus_1'],'broadcastHistory_0'),
+        ('jobsStatus_1',list(range(114,104,-1)),['jobsStatus_0','jobsStatus_2'],'broadcastHistory_0'),
+        ('jobsStatus_2',list(range(104,100,-1)),['jobsStatus_1'],'broadcastHistory_0'),
+        ('jobsStatus_3',[],[],'broadcastHistory_0'),
         ('jobsStatusBid_8_0',list(range(122,112,-1)),['jobsStatusBid_8_1'],'pinManageSelect_8'),
         ('jobsStatusBid_8_1',list(range(112,102,-1)),['jobsStatusBid_8_0','jobsStatusBid_8_2'],'pinManageSelect_8'),
         ('jobsStatusBid_8_2',[102,101],['jobsStatusBid_8_1'],'pinManageSelect_8'),
@@ -357,7 +350,7 @@ def main():
             sql("UPDATE send_list SET state=0 WHERE id=8")
             preview=admit(op='domain_preview',id=8)
             assert preview['count']==3,preview
-            assert admit(op='confirm',id=8,token=preview['token'])=='confirmed'
+            assert admit(op='domain_confirm',id=8,token=preview['token'])=='confirmed'
         def completed(count,kind='text'):
             finished=[json.loads(line) for line in notices.read_text().splitlines()
                       if json.loads(line)['phase']=='completed']
@@ -444,57 +437,8 @@ def main():
         assert sorted(r['status'] for r in results)==['active','created'],results
         assert sql("SELECT COUNT(*) FROM bc_jobs WHERE broadcast_id=8 AND action='pin'")=='1'
         cases.append('broadcast_management_concurrent_same_action_one_job')
-        def seed_draft():
-            seed()
-            sql("DELETE FROM send_list; UPDATE users SET step='none',temp=NULL")
-            assert admit(op='open',update=3000) is True
-            assert sql("SELECT CONCAT(step,':',SUBSTRING_INDEX(temp,':',1)) FROM users WHERE userid=9001")=='s2a_title_all:3000'
-        seed_draft()
-        assert admit(op='draft',update=2999)==0
-        assert admit(op='draft',update=3001,stale=True)==0
-        assert sql("SELECT COUNT(*) FROM send_list")=='0'
-        sql("CREATE TRIGGER fixture_draft_editor_fail BEFORE UPDATE ON users FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture rollback'")
-        try:
-            assert admit(op='draft',update=3001)==0
-            assert sql("SELECT COUNT(*) FROM send_list")=='0'
-            assert sql("SELECT step FROM users WHERE userid=9001")=='s2a_title_all'
-        finally:sql('DROP TRIGGER fixture_draft_editor_fail')
-        bid=admit(op='draft',update=3001)
-        assert bid>0 and sql("SELECT COUNT(*) FROM send_list")=='1'
-        assert re.fullmatch(rf's2a_msg_{bid}_[a-f0-9]{{16}}:3001',sql(f"SELECT CONCAT(step,':',SUBSTRING_INDEX(temp,':',1)) FROM users WHERE userid=9001"))
-        assert admit(op='draft',update=3001)==0
-        cases.append('broadcast_title_and_exact_message_editor_commit_or_rollback_together')
-        assert admit(op='submit',id=bid,update=3001) is False
-        assert admit(op='submit',id=bid,update=3002,actor=9002) is False
-        sql("CREATE TRIGGER fixture_draft_editor_fail BEFORE UPDATE ON users FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture rollback'")
-        try:
-            assert admit(op='submit',id=bid,update=3002) is False
-            assert sql(f"SELECT type FROM send_list WHERE id={bid}")=='draft'
-            assert re.fullmatch(rf's2a_msg_{bid}_[a-f0-9]{{16}}',sql("SELECT step FROM users WHERE userid=9001"))
-        finally:sql('DROP TRIGGER fixture_draft_editor_fail')
-        assert admit(op='submit',id=bid,update=3002) is True
-        assert sql(f"SELECT CONCAT(type,':',text,':',text_html,':',state) FROM send_list WHERE id={bid}")=='text:fixture & edited:fixture &amp; edited:0'
-        assert sql("SELECT CONCAT(step,':',temp IS NULL) FROM users WHERE userid=9001")=='none:1'
-        assert admit(op='submit',id=bid,update=3002,body='replacement') is False
-        cases.append('broadcast_initial_content_and_editor_commit_or_rollback_together')
-        for payload,expected in [
-            (dict(type='forwardall',text='original',chat=9001,message=222),'forwardall:original:9001:222:1:1'),
-            (dict(type='photo',text='original',file='fixture-photo',html='original'),'photo:original:0:0:0:0'),
-        ]:
-            seed_draft()
-            bid=admit(op='draft',update=3001)
-            assert bid>0
-            assert admit(op='submit',id=bid,update=3002,payload=payload) is True
-            assert sql(f"SELECT CONCAT(type,':',text,':',COALESCE(chat_id,0),':',COALESCE(message_id,0),':',file_id IS NULL,':',text_html IS NULL) FROM send_list WHERE id={bid}")==expected
-        seed_draft()
-        bid=admit(op='draft',update=3001)
-        sql(f"UPDATE send_list SET state=4 WHERE id={bid}")
-        assert admit(op='submit',id=bid,update=3002) is False
-        assert sql(f"SELECT CONCAT(type,':',state) FROM send_list WHERE id={bid}")=='draft:4'
-        assert re.fullmatch(rf's2a_msg_{bid}_[a-f0-9]{{16}}',sql("SELECT step FROM users WHERE userid=9001"))
-        cases.append('broadcast_original_media_forward_and_cancelled_draft_preserved')
-        # Exercise the same commands independently of Telegram, and mix
-        # the two entry points. Approval is scoped to the original actor,
+        # Exercise the internal admission independently of Telegram.
+        # Approval is scoped to the original actor,
         # job, content and definition, not merely to a matching audience.
         seed()
         sql("UPDATE send_list SET state=0 WHERE id=8; UPDATE users SET isAdmin=1 WHERE userid=9002")
@@ -505,7 +449,7 @@ def main():
         assert admit(op='domain_preview',id=8)['token']==preview['token']
         assert admit(op='domain_confirm',id=8,actor=9002,token=preview['token'])=='stale'
         sql("UPDATE send_list SET text='changed',text_html='changed' WHERE id=8")
-        assert admit(op='confirm',id=8,token=preview['token'])=='stale'
+        assert admit(op='domain_confirm',id=8,token=preview['token'])=='stale'
         assert sql('SELECT COUNT(*) FROM broadcast_recipients')=='0'
         preview=admit(op='domain_preview',id=8,actor=9002)
         sql("INSERT INTO send_list(id,type,state,title,text,text_html,file_id,chat_id,message_id,target_group,audience_snapshot) SELECT 9,type,state,title,text,text_html,file_id,chat_id,message_id,target_group,audience_snapshot FROM send_list WHERE id=8")
@@ -531,7 +475,7 @@ def main():
         assert admit(op='preference_route',actor=1001,callback='mkpref_0_1')['preference']['enabled'] is False
         assert admit(op='set_preference',actor=9001,enabled=False,expected=0)['enabled'] is False
         assert admit(op='set_preference',actor=9002,enabled=True,expected=0)['enabled'] is True
-        assert admit(op='confirm',id=8)=='stale'
+        assert admit(op='domain_confirm',id=8)=='stale'
         marketing=admit(op='domain_preview',id=8)
         assert marketing['count']==1 and marketing['purpose']=='marketing'
         service=admit(op='domain_preview',id=8,purpose='service')
@@ -562,9 +506,10 @@ def main():
             assert r['handled'] and r['screen'],r
             return [b['callback_data'] for row in r['screen']['keys']['inline_keyboard'] for b in row]
         assert admin_buttons('broadcastMarketing')==[
-            'broadcastMarketingPreview_0','broadcastMarketingGroups_0','broadcastMarketingStats','message2All']
-        assert f'broadcastMarketingPreview_{group}' in admin_buttons('broadcastMarketingGroups_0')
-        assert admin_buttons('broadcastMarketingStats')==['broadcastMarketing']
+            'broadcastMarketingList_stats_0','broadcastMarketingList_restore_0','message2All']
+        assert f'broadcastMarketingPreview_{group}' in admin_buttons('broadcastMarketingList_restore_0')
+        assert f'broadcastMarketingStat_{group}' in admin_buttons('broadcastMarketingList_stats_0')
+        assert admin_buttons(f'broadcastMarketingStat_{group}')==['broadcastMarketingList_stats_0']
         p=admit(op='preference_preview',scope=group)
         assert (p['enabled'],p['disabled'],p['excluded'])==(1,1,1),p
         go=f'broadcastMarketingGo_{group}_{p["token"]}'
@@ -584,7 +529,7 @@ def main():
         assert admit(op='preference_restore',scope=group,token=p['token'])['status']=='stale'
         p=admit(op='preference_preview',scope=group)
         go=f'broadcastMarketingGo_{group}_{p["token"]}'
-        assert admin_buttons(go)==[f'broadcastMarketingPreview_{group}','broadcastMarketing']
+        assert admin_buttons(go)==[f'broadcastMarketingPreview_{group}','broadcastMarketingList_restore_0']
         v=admit(op='preference',actor=9002)
         assert v['enabled'] is True and v['choice'] is False and v['reenabled_by']==9001,v
         assert admit(op='preference',actor=1001)['enabled'] is False
@@ -632,30 +577,20 @@ def main():
             "UPDATE users SET is_agent=1 WHERE userid IN (1001,9002); "
             "INSERT INTO customer_segments(id,title,definition,revision) VALUES "
             "(17,'Fixture agent group','{\"kind\":\"agent\",\"value\":true}',REPEAT('a',32))")
-        # A saved audience uses the same actual editor generation and title
-        # admission as built-ins, including denial of an older update.
-        assert admit(op='open',group='seg_17',update=3100) is True
-        assert admit(op='draft',group='seg_17',update=3099)==0
-        named=admit(op='draft',group='seg_17',update=3101)
-        assert named>0
-        assert sql(f"SELECT CONCAT(target_group,':',JSON_VALUE(audience_snapshot,'$.id')) FROM send_list WHERE id={named}")=='segment:17'
-        assert admit(op='submit',id=named,update=3102) is True
-        assert admit(op='domain_preview',id=named)['count']==2
-        cases.append('broadcast_named_group_editor_generation_and_preview')
         snap=json.dumps(dict(kind='segment',id=17,title='Fixture agent group',revision='placeholder',
             definition=dict(kind='agent',value=True)),separators=(',',':'))
         sql("UPDATE send_list SET target_group='segment',audience_snapshot='"+snap+"' WHERE id=8")
         preview=admit(op='domain_preview',id=8)
         assert preview['count']==2 and preview['snapshot']['id']==17,preview
         sql("UPDATE customer_segments SET definition='{\"kind\":\"everyone\"}' WHERE id=17")
-        assert admit(op='confirm',id=8,token=preview['token'])=='stale'
+        assert admit(op='domain_confirm',id=8,token=preview['token'])=='stale'
         assert sql('SELECT COUNT(*) FROM broadcast_recipients')=='0'
         sql("UPDATE customer_segments SET definition='{\"kind\":\"agent\",\"value\":true}',revision=REPEAT('b',32) WHERE id=17")
         preview=admit(op='domain_preview',id=8)
         assert preview['count']==2
-        assert admit(op='confirm',id=8,token=preview['token'],actor=1001)=='denied'
-        assert admit(op='confirm',id=8,token=preview['token'])=='confirmed'
-        assert admit(op='confirm',id=8,token=preview['token'])=='state'
+        assert admit(op='domain_confirm',id=8,token=preview['token'],actor=1001)=='denied'
+        assert admit(op='domain_confirm',id=8,token=preview['token'])=='confirmed'
+        assert admit(op='domain_confirm',id=8,token=preview['token'])=='state'
         assert sql('SELECT userid FROM broadcast_recipients WHERE broadcast_id=8 ORDER BY userid')=='1001\n9002'
         sql("UPDATE customer_segments SET archived_at=NOW(6) WHERE id=17; "
             "UPDATE users SET is_agent=1 WHERE userid=9001; "
@@ -672,7 +607,7 @@ def main():
             "DELETE FROM setting WHERE type='ADMIN_ROLE_9002'; "
             "INSERT INTO setting(type,value) VALUES ('ADMIN_ROLE_9002','operator')")
         preview=admit(op='domain_preview',id=8,actor=9002)
-        assert admit(op='confirm',id=8,token=preview['token'],actor=9002)=='confirmed'
+        assert admit(op='domain_confirm',id=8,token=preview['token'],actor=9002)=='confirmed'
         sql("UPDATE setting SET value='support' WHERE type='ADMIN_ROLE_9002'")
         run()
         assert events()==[] and sql('SELECT state FROM send_list WHERE id=8')=='4'
@@ -1250,7 +1185,7 @@ def main():
             seed()
             sql("UPDATE users SET marketing_consent=0 WHERE userid NOT IN (1001,9001,9002); UPDATE send_list SET state=0,delivery_purpose='marketing',tracking_seconds=604800,attribution_seconds=604800 WHERE id=8")
             p=admit(op='domain_preview',id=8,purpose='marketing')
-            assert p['count']==3 and p['trackable'] and p['tracking_seconds']==604800,p
+            assert p['count']==3 and p['windows']=={'track':604800,'attribute':604800},p
             assert admit(op='domain_confirm',id=8,token=p['token'])=='confirmed'
             log=run(mode)+run('normal')
             rows=events()
@@ -1277,6 +1212,117 @@ def main():
             completed(expected_ack)
             cases.append('tracked_cta_hash_only_after_positive_ack_'+mode)
 
+        from customer_route_driver import write_route_driver
+        sql("INSERT INTO setting(type,value) SELECT 'BOT_STATES','{}' WHERE NOT EXISTS (SELECT 1 FROM setting WHERE type='BOT_STATES')")
+        sql("INSERT INTO setting(type,value) SELECT 'PAYMENT_KEYS','{}' WHERE NOT EXISTS (SELECT 1 FROM setting WHERE type='PAYMENT_KEYS')")
+        sql("UPDATE users SET step='none',temp=NULL WHERE userid=9001")
+        mgmt=work/'broadcast-management.php';write_route_driver(mgmt)
+        def management(callback,update_id):
+            result=subprocess.run(['php',str(mgmt),str(ROOT),str(work/'mysql.sock'),DB,
+                json.dumps(dict(op='broadcast',actor=9001,callback=callback,update_id=update_id,sent_id=900001))],
+                env=env,text=True,capture_output=True,timeout=25)
+            assert result.returncode==0 and not result.stderr,(result.stdout,result.stderr)
+            out=json.loads(result.stdout)
+            e=next(e for e in out['events'] if e[0] in ('edit','send') and isinstance(e[2],str))
+            return dict(text=e[1],reply_markup=e[2],events=out['events'])
+        # Actual admission, delivery, edit worker and private management views.
+        # Use only the three owned recipients, even after the large-cohort case.
+        seed()
+        sql("UPDATE users SET marketing_consent=0 WHERE userid NOT IN (1001,9001,9002); "
+            """INSERT INTO customer_segments(id,title,definition,revision) VALUES
+            (321,'Shared title fixture','{"kind":"everyone"}',REPEAT('a',32)),
+            (322,'Shared title fixture','{"kind":"everyone"}',REPEAT('b',32))""")
+        for jid,segment,revision in [(8,321,'a'),(9,322,'b')]:
+            snap=json.dumps(dict(kind='segment',id=segment,title='Shared title fixture',revision=revision*32,
+                definition=dict(kind='everyone')),separators=(',',':'))
+            if jid==9:
+                sql("INSERT INTO send_list(id,type,state,title,text,text_html) VALUES(9,'text',0,'Second fixture','Other','Other')")
+            sql(f"UPDATE send_list SET state=0,target_group='segment',audience_snapshot='{snap}',"
+                f"title='Fixture {jid}',delivery_purpose='marketing',tracking_seconds=604800,attribution_seconds=604800 WHERE id={jid}")
+            preview=admit(op='domain_preview',id=jid,purpose='marketing')
+            assert preview['count']==3 and preview['snapshot']['id']==segment,preview
+            if jid==8:
+                assert admit(op='domain_confirm',id=jid,token=preview['token'])=='confirmed'
+        run('normal');run('normal');completed(3)
+        # Do not deliver the second synthetic group: only compare identities.
+        assert admit(op='domain_confirm',id=9,token=preview['token'])=='confirmed'
+        sql("UPDATE customer_segments SET title='Renamed group fixture' WHERE id=321")
+        seq=600000
+        def inspect_dispatch(cb):
+            nonlocal seq
+            seq+=1
+            result=management(cb,seq)
+            return visible_body(result['text']),result
+        evidence=sql('CHECKSUM TABLE broadcast_recipients,broadcast_ad_entries,broadcast_ad_attributions,bc_messages,pays,wallet_entries')
+        original=outcomes()
+        # The dispatch report belongs to management, not a rule lifecycle.
+        # Exercise the actual registered action and exact Back projection.
+        _,detail=inspect_dispatch('broadcastDispatch_8')
+        callbacks=[b['callback_data'] for row in json.loads(detail['reply_markup'])['inline_keyboard'] for b in row]
+        assert 'broadcastAdReport_8_h0' in callbacks,detail
+        body,report=inspect_dispatch('broadcastAdReport_8_h0')
+        assert catalog_message('admin_rich.tracked_ack')+': 3' in body,body
+        assert catalog_message('admin_rich.unique_entry')+': 0' in body,body
+        callbacks=[b['callback_data'] for row in json.loads(report['reply_markup'])['inline_keyboard'] for b in row]
+        assert callbacks==['broadcastDispatch_8'],report
+        assert sql('CHECKSUM TABLE broadcast_recipients,broadcast_ad_entries,broadcast_ad_attributions,bc_messages,pays,wallet_entries')==evidence
+        assert outcomes()==original
+        def inspect_content(expected,state=None,ok=0,fail=0):
+            body,result=inspect_dispatch('broadcastViewContent_8')
+            assert catalog_message('broadcast.manage.dispatch_content_note') in body,body
+            assert 'محتوای اصلی ذخیره' not in body,body
+            wire=[e[2] for e in result['events'] if e[:2]==['transport','sendMessage']]
+            assert len(wire)==1 and wire[0]['chat_id']==9001 and wire[0]['text']==expected,wire
+            assert 'buy_ad_' not in str(wire),wire
+            if state is None:
+                assert catalog_message('broadcast.manage.dispatch_edit_unknown') in body,body
+            else:
+                job=int(sql("SELECT MAX(id) FROM bc_jobs WHERE broadcast_id=8 AND action='edit'"))
+                assert catalog_message('broadcast.manage.dispatch_edit_state',id=job,state=state) in body,body
+                assert catalog_message('broadcast.cta.action_summary',ok=ok,fail=fail) in body,body
+        inspect_content('<b>سلام</b> &amp; &lt;tag&gt;')
+        sql('ALTER TABLE bc_jobs AUTO_INCREMENT=18')
+        for title,mode,ok,fail in [('fixture & edited','normal',3,0),('later rejected edit','all_rejected',0,3)]:
+            sql("UPDATE users SET step='bc_edit_8',temp=CONCAT('2000:',UNIX_TIMESTAMP()) WHERE userid=9001")
+            result=admit(body=title)
+            assert result['status']=='created',result
+            expected=title.replace('&','&amp;')
+            inspect_content(expected,'در صف')
+            run('action:'+mode);run('action:normal')
+            assert sql(f"SELECT CONCAT(state,':',ok_cnt,':',fail_cnt) FROM bc_jobs WHERE id={result['job']}")==f'3:{ok}:{fail}'
+            inspect_content(expected,'تمام شد',ok,fail)
+        assert sql('CHECKSUM TABLE broadcast_recipients,broadcast_ad_entries,broadcast_ad_attributions,bc_messages,pays,wallet_entries')==evidence
+        assert outcomes()==original
+        cases.append('dispatch_private_content_truthful_current_edit_evidence')
+
+        # Flag fixtures represent previously observed message-action results;
+        # Smart and Deep are executed through the actual cleanup owner.
+        sql("UPDATE bc_messages SET deleted=1 WHERE broadcast_id=8 AND userid=1001; "
+            "UPDATE bc_messages SET pinned=1 WHERE broadcast_id=8 AND userid=9001; "
+            "UPDATE bc_messages SET pin_uncertain=1 WHERE broadcast_id=8 AND userid=9002")
+        attribution=sql('CHECKSUM TABLE broadcast_ad_entries,broadcast_ad_attributions,pays,wallet_entries')
+        def check_counts(retained,deleted,phase=None):
+            body,_=inspect_dispatch('broadcastDispatch_8')
+            assert '#321' in body and 'Shared title fixture' in body and 'Renamed group fixture' not in body,body
+            assert 'پین‌شده: 1' in body and f'حذف‌شده: {deleted}' in body and 'وضعیت پین نامعلوم: 1' in body,body
+            assert catalog_message('broadcast.routes.cleanup_partial_counts',retained=retained) in body,body
+            if phase:
+                assert catalog_message('broadcast.routes.cleanup_management_'+phase) in body,body
+            assert outcomes()==original
+            assert sql('CHECKSUM TABLE broadcast_ad_entries,broadcast_ad_attributions,pays,wallet_entries')==attribution
+        body,_=inspect_dispatch('broadcastDispatch_9')
+        assert '#322' in body and 'Shared title fixture' in body and '#321' not in body,body
+        check_counts(3,1)
+        for mode in (1,2):
+            plan=cleanup('preview',mode=mode)
+            assert plan['messages']==(0 if mode==1 else 1),plan
+            assert cleanup('confirm',mode=mode,token=plan['token'])['status']=='queued'
+            check_counts(3,1,'blocked')
+            while cleanup('slice'):pass
+            assert cleanup('status')['state']=='done'
+            check_counts(3 if mode==1 else 2,1 if mode==1 else 0,None if mode==1 else 'partial')
+        cases.append('dispatch_retained_management_counts_and_snapshot_group_identity')
+        # Remove synthetic rows before the unsigned identity fixtures.
         # Exercise real unsigned identity boundaries, not audience size.
         # Keep these last: explicit UINT64_MAX exhausts AUTO_INCREMENT.
         # Explicit IDs let this fixture reach the actual schema maximum
@@ -1374,12 +1420,17 @@ def main():
         sql("INSERT INTO send_list(id,type,state,title,target_group,text) VALUES (30,'text',3,'Named <fixture> & item','all',REPEAT('آ',4096))")
         sql("INSERT INTO bc_messages(id,broadcast_id,userid,message_id,pinned,deleted) VALUES (1,30,1001,78,1,0),(2,30,9001,79,0,1)")
         before=sql("SELECT * FROM send_list ORDER BY id; SELECT * FROM bc_messages ORDER BY id")
-        trace.write_text('');run('pinManageAllPage_0')
-        p=events()[0]['payload'];rows=json.loads(p['reply_markup'])['inline_keyboard']
+        sql("UPDATE users SET step='none',temp=NULL WHERE userid=9001")
+        p=management('broadcastHistory_0',700001);rows=json.loads(p['reply_markup'])['inline_keyboard']
         assert all(b['callback_data']!='pmNoop' for row in rows for b in row),p
-        assert rows[0][0]['callback_data']=='pinManageSelect_30' and 'Named <fixture> & item' in rows[0][0]['text'],p
+        assert any(b['callback_data']=='broadcastDispatch_30_h0' and 'Named <fixture> & item' in b['text'] for row in rows for b in row),p
         body=visible_body(p['text'])
-        assert isinstance(p['text'],dict) and 'Named <fixture> & item' in body and '#30' in body and 'پین‌شده: 1' in body and 'حذف‌شده: 1' in body,p
+        assert isinstance(p['text'],dict) and 'Named <fixture> & item' in body and '#30' in body,p
+        assert any(b['callback_data']=='jobsStatus_0' for row in rows for b in row),p
+        p=management('broadcastDispatch_30_h0',700002);rows=json.loads(p['reply_markup'])['inline_keyboard']
+        assert any(b['callback_data']=='pinManageSelect_30' for row in rows for b in row),p
+        body=visible_body(p['text'])
+        assert 'پین‌شده: 1' in body and 'حذف‌شده: 1' in body,body
         pages=[]
         for cb in ('pinManageSelect_30','pinManageSelect_30_p1'):
             trace.write_text('');run(cb);p=events()[0]['payload']

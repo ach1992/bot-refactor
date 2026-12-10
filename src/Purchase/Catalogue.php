@@ -95,33 +95,10 @@ if(preg_match('/\AselectCustomPlan(?<categoryId>[1-9][0-9]*)_(?<serverId>[1-9][0
 if (preg_match('/\AcatalogueDetail([1-9][0-9]*)_([1-9][0-9]*)_(none|one|much)_(standard|custom)_([0-9]+)\z/D',(string)$data,$detail)) {
     $actor=(int)$from_id;$pid=(int)$detail[1];$cid=(int)$detail[2];$mode=$detail[3];$variant=$detail[4];
     if (!\AchBot\Telegram\Conversation\verifiedCallback($update,$actor,(int)$message_id)) return;
-    $plans=$variant==='custom'
-        ?achbotCustomerCustomPlans($connection,$userInfo,$botState,$mode,$actor,(int)$admin,null,$cid)
-        :achbotCustomerPurchasePlans($connection,$userInfo,$botState,$mode,$actor,(int)$admin,null,$cid);
-    $plan=null;
-    foreach ($plans as $candidate) if ((int)$candidate['id']===$pid) {$plan=$candidate;break;}
-    if (!$plan) {alert(achbotMessage('purchase.catalogue.alert.67fda139df'),true);return;}
-    $sid=(int)$plan['server_id'];
-    $price=achbotStandardPurchasePrice($userInfo,$botState,$pid,$sid,(int)$plan['price'],1,$actor,(int)$admin);
-    if ($price===null) return;
-    require_once __DIR__.'/../Finance/PromotionRules.php';
-    $offer=achbotPromotionCatalogue($connection,$actor,(int)$admin,$userInfo,$botState,[$plan],$mode,$variant,time())[$pid]??null;
-    $rates=$variant==='custom'?[
-        'volume'=>achbotAgencyPrice($userInfo,$botState,$pid,$sid,(int)$botState['gbPrice'])[0],
-        'days'=>achbotAgencyPrice($userInfo,$botState,$pid,$sid,(int)$botState['dayPrice'])[0]]:null;
-    $view=achbotCataloguePlanPresentation($plan,$price,$offer,$rates);
-    $page=(int)$detail[5];
-    $back=$variant==='custom'?"selectCustomPlan{$cid}_{$sid}_{$mode}":"selectCategory{$cid}_{$sid}_{$mode}";
-    $continue=$variant==='custom'?"selectCustomePlan{$pid}_{$cid}_{$mode}":"selectPlan{$pid}_{$cid}_{$mode}";
-    $keys=[[['text'=>achbotMessage('purchase.catalogue.continue_button'),'callback_data'=>$continue]]];
-    $nav=[];
-    $prefix="catalogueDetail{$pid}_{$cid}_{$mode}_{$variant}_";
-    if ($page>0 && isset($view['pages'][$page-1])) $nav[]=['text'=>achbotMessage('purchase.catalogue.previous_page'),'callback_data'=>$prefix.($page-1)];
-    if (isset($view['pages'][$page+1])) $nav[]=['text'=>achbotMessage('purchase.catalogue.next_page'),'callback_data'=>$prefix.($page+1)];
-    if ($nav) $keys[]=$nav;
-    $keys[]=[['text'=>achbotMessage('legacy_buttons.back_button'),'callback_data'=>$back]];
-    $body=$view['pages'][$page]??achbotMessage('purchase.catalogue.details_changed');
-    \AchBot\Telegram\Conversation\replaceTransient($actor,(int)$message_id,$body,json_encode(['inline_keyboard'=>$keys]));
+    $facts=achbotCatalogueDetailFacts($connection,$userInfo,$botState,$actor,(int)$admin,$pid,$cid,$mode,$variant,time());
+    if (!$facts) {alert(achbotMessage('purchase.catalogue.alert.67fda139df'),true);return;}
+    [$body,$keys]=achbotCatalogueDetailProjection($facts,$mode,$variant,(int)$detail[5]);
+    \AchBot\Telegram\Conversation\replaceTransient($actor,(int)$message_id,$body,$keys);
     return;
 }
 if(preg_match('/\AselectCustomePlan(?<planId>[1-9][0-9]*)_(?<categoryId>[1-9][0-9]*)_(?<buyType>none|one)\z/D',$data, $match) && achbotCustomerSaleAllowed($botState,(int)$from_id,(int)$admin)){

@@ -42,7 +42,7 @@ function achbotAutomationFacts(mysqli $db,int $actor,int $primary,int $draft,arr
     }
     $job=achbotBroadcastReadDraft($db,$draft,$locked);
     if (!$job || $job['edit_automation_id']!==($initial['edit_automation_id']??null) ||
-        $job['type']==='draft' || $job['delivery_purpose']!=='marketing' ||
+        $job['type']==='draft' || !in_array($job['delivery_purpose'],['marketing','service'],true) ||
         ($job['type']!=='forwardall' && $job['text_html']===null) ||
         ($rule!==null && $job['automation_draft_config']===null))
         throw new DomainException('automation_template_unavailable');
@@ -59,18 +59,8 @@ function achbotAutomationFacts(mysqli $db,int $actor,int $primary,int $draft,arr
     $token=$rule===null?$approval:substr(hash('sha256',achbotBroadcastSnapshotJson([
         $approval,(int)$rule['id'],$rule['revision']
     ])),0,24);
-    $count=$locked?null:achbotAudienceCountWhere($db,$snapshot['definition'],$now,achbotBroadcastAudienceQuery('marketing',$now));
+    $count=$locked?null:achbotAudienceCountWhere($db,$snapshot['definition'],$now,achbotBroadcastAudienceQuery($job['delivery_purpose'],$now));
     return ['token'=>$token,'template_token'=>$template,'owner'=>$owner,'config'=>$config,'count'=>$count,'snapshot'=>$snapshot,'job'=>$job,'rule'=>$rule];
-}
-function achbotAutomationPreview(mysqli $db,int $actor,int $primary,int $draft,array $config,int $now): array {
-    if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==0 ||
-        !$db->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ') ||
-        !$db->begin_transaction()) throw new RuntimeException('automation_preview_begin');
-    try {
-        $facts=achbotAutomationFacts($db,$actor,$primary,$draft,$config,$now,false);
-        if (!$db->commit()) throw new RuntimeException('automation_preview_commit');
-        return $facts;
-    } catch (Throwable $e) {$db->rollback();throw $e;}
 }
 /** Consume the reviewed content draft into a non-sendable template. Future
  * occurrences never mutate it; a different content/scope needs review. */
@@ -89,28 +79,6 @@ function achbotAutomationConfirmLocked(mysqli $db,int $actor,int $primary,int $d
     achbotBroadcastQuery($db,'UPDATE send_list SET state=5 WHERE id=? AND state=0',[$draft]);
     if ($db->affected_rows!==1) throw new RuntimeException('automation_template_claim');
     return $id;
-}
-/** Create or resume one future-definition draft for a stable automation.
- * The effective template, schedule, current dispatches and membership
- * checkpoints remain unchanged while an operator edits. */
-function achbotAutomationStageEditLocked(mysqli $db,int $actor,int $primary,int $id,string $revision): int {
-    if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==1 ||
-        achbotAutomationActor($db,$actor,$primary,true)===null) throw new DomainException('automation_denied');
-    $rule=achbotProviderRow($db,"SELECT * FROM broadcast_automations WHERE id=? AND state IN ('active','paused','review') FOR UPDATE",'i',[$id]);
-    if (!$rule || !hash_equals($rule['revision'],$revision)) throw new DomainException('automation_state_stale');
-    $existing=achbotProviderRow($db,'SELECT id FROM send_list WHERE edit_automation_id=? AND state=0 FOR UPDATE','i',[$id]);
-    if ($existing) return (int)$existing['id'];
-    $job=achbotProviderRow($db,'SELECT * FROM send_list WHERE id=? AND state=5 FOR UPDATE','i',[(int)$rule['template_job_id']]);
-    if (!$job) throw new DomainException('automation_template_unavailable');
-    achbotBroadcastQuery($db,"INSERT INTO send_list(type,title,text,text_html,file_id,chat_id,message_id,target_group,
-        audience_snapshot,delivery_purpose,tracking_seconds,attribution_seconds,automation_draft_config,draft_revision,edit_automation_id,button_definition,copy_origin,state)
-        VALUES (?,?,?,?,?,?,?,?,?,'marketing',?,?,?,?,?,?,?,0)",[
-        $job['type'],$job['title'],$job['text'],$job['text_html'],$job['file_id'],$job['chat_id'],$job['message_id'],
-        $job['target_group'],$job['audience_snapshot'],$job['tracking_seconds'],$job['attribution_seconds'],
-        achbotBroadcastSnapshotJson(achbotAutomationRuleConfig($rule)),bin2hex(random_bytes(16)),$id,$job['button_definition'],$job['copy_origin']]);
-    $draft=(int)$db->insert_id;
-    if ($draft<=0 || $db->affected_rows!==1 || $db->warning_count!==0) throw new RuntimeException('automation_edit_insert');
-    return $draft;
 }
 /** When timing changes, align a new future slot to the reviewed schedule.
  * Never replay an already admitted slot or an old missed window. Changing
@@ -146,10 +114,10 @@ function achbotAutomationApplyEditLocked(mysqli $db,int $actor,array $facts,int 
         achbotBroadcastConfirmToken($job,$facts['snapshot'],$actor),$facts['owner'],$config
     ])),0,24);
     achbotBroadcastQuery($db,'UPDATE send_list SET type=?,title=?,text=?,text_html=?,file_id=?,chat_id=?,message_id=?,
-        target_group=?,audience_snapshot=?,tracking_seconds=?,attribution_seconds=?,automation_draft_config=?,draft_revision=?,button_definition=?,copy_origin=?
+        target_group=?,audience_snapshot=?,delivery_purpose=?,tracking_seconds=?,attribution_seconds=?,automation_draft_config=?,draft_revision=?,button_definition=?,copy_origin=?
         WHERE id=? AND state=5',[
         $job['type'],$job['title'],$job['text'],$job['text_html'],$job['file_id'],$job['chat_id'],$job['message_id'],
-        $job['target_group'],$job['audience_snapshot'],$job['tracking_seconds'],$job['attribution_seconds'],
+        $job['target_group'],$job['audience_snapshot'],$job['delivery_purpose'],$job['tracking_seconds'],$job['attribution_seconds'],
         $job['automation_draft_config'],$job['draft_revision'],$job['button_definition'],$job['copy_origin'],$templateId]);
     if ($db->warning_count!==0) throw new RuntimeException('automation_edit_template');
     achbotBroadcastQuery($db,'UPDATE broadcast_automations SET actor=?,actor_row_id=?,revision=?,approval_token=?,mode=?,
@@ -168,7 +136,7 @@ function achbotAutomationTemplate(mysqli $db,array $rule,int $now): ?array {
     $job=achbotProviderRow($db,'SELECT * FROM send_list WHERE id=? AND state=5 FOR UPDATE','i',[(int)$rule['template_job_id']]);
     if (!$job) return null;
     $snapshot=achbotBroadcastDraftSnapshot($job);
-    if ($snapshot===null || $job['delivery_purpose']!=='marketing') return null;
+    if ($snapshot===null || !in_array($job['delivery_purpose'],['marketing','service'],true)) return null;
     $c=achbotAutomationConfig(['mode'=>$rule['mode'],'start_at'=>(int)$rule['start_at'],
         'period_seconds'=>(int)$rule['period_seconds'],'grace_seconds'=>(int)$rule['grace_seconds'],
         'cooldown_seconds'=>(int)$rule['cooldown_seconds']]);
@@ -204,10 +172,10 @@ function achbotAutomationStateLocked(mysqli $db,int $actor,int $primary,int $id,
 /** Unknown business facts never create a false -> true episode. Keep a
  * previous true episode during uncertainty, but do not dispatch to UNKNOWN.
  * Cooldown facts survive a false observation and terminal job cleanup. */
-function achbotAutomationObserveLocked(mysqli $db,int $id,array $snapshot,int $now,int $cooldown): void {
+function achbotAutomationObserveLocked(mysqli $db,int $id,array $snapshot,string $purpose,int $now,int $cooldown): void {
     $definition=$snapshot['definition'];
     $plan=achbotAudienceExecutionPlan($definition,$now,false,1);
-    $allowed=achbotBroadcastRecipientPredicate('marketing');
+    $allowed=achbotBroadcastRecipientPredicate($purpose);
     $reset='UPDATE broadcast_automation_members m LEFT JOIN users u ON u.id=m.user_row_id AND u.userid=m.userid
         SET m.eligible=0,m.sent_in_episode=0 WHERE m.automation_id=? AND m.eligible=1';
     $insert='INSERT INTO broadcast_automation_members(automation_id,user_row_id,userid) SELECT ?,u.id,u.userid FROM users u WHERE ';
@@ -249,18 +217,19 @@ function achbotAutomationObserveLocked(mysqli $db,int $id,array $snapshot,int $n
 function achbotAutomationOccurrenceLocked(mysqli $db,array $rule,array $job,int $slot,int $now): ?int {
     $id=(int)$rule['id'];$condition=$rule['mode']==='condition';$cooldown=(int)$rule['cooldown_seconds'];
     $snapshot=achbotBroadcastDraftSnapshot($job);
+    $purpose=$job['delivery_purpose'];
     if ($condition) {
-        achbotAutomationObserveLocked($db,$id,$snapshot,$now,$cooldown);
-        if (!achbotBroadcastAudienceHasRecipient($db,$snapshot,'marketing',$now,$id,$cooldown)) return null;
+        achbotAutomationObserveLocked($db,$id,$snapshot,$purpose,$now,$cooldown);
+        if (!achbotBroadcastAudienceHasRecipient($db,$snapshot,$purpose,$now,$id,$cooldown)) return null;
     }
     achbotBroadcastQuery($db,"INSERT INTO send_list(type,title,text,text_html,chat_id,message_id,file_id,state,target_group,
-        audience_snapshot,audience_frozen_at,confirmed_by,delivery_purpose,automation_id,occurrence_at,automation_actor_row_id,tracking_seconds,attribution_seconds,button_definition,copy_origin)
-        VALUES (?,?,?,?,?,?,?,1,?,?,UTC_TIMESTAMP(6),?,'marketing',?,?,?,?,?,?,?)",[
+        audience_snapshot,audience_frozen_at,confirmed_by,delivery_purpose,automation_id,occurrence_at,automation_actor_row_id,tracking_seconds,attribution_seconds,button_definition,copy_origin,automation_draft_config)
+        VALUES (?,?,?,?,?,?,?,1,?,?,UTC_TIMESTAMP(6),?,?,?,?,?,?,?,?,?,?)",[
         $job['type'],$job['title'],$job['text'],$job['text_html'],$job['chat_id'],$job['message_id'],$job['file_id'],
-        $job['target_group'],$job['audience_snapshot'],(int)$rule['actor'],$id,$slot,(int)$rule['actor_row_id'],$job['tracking_seconds'],$job['attribution_seconds'],$job['button_definition'],$job['copy_origin']]);
+        $job['target_group'],$job['audience_snapshot'],(int)$rule['actor'],$purpose,$id,$slot,(int)$rule['actor_row_id'],$job['tracking_seconds'],$job['attribution_seconds'],$job['button_definition'],$job['copy_origin'],achbotBroadcastSnapshotJson(achbotAutomationRuleConfig($rule))]);
     $dispatch=(int)$db->insert_id;
     if ($dispatch<=0 || $db->affected_rows!==1 || $db->warning_count!==0) throw new RuntimeException('automation_occurrence_insert');
-    $n=achbotBroadcastFreezeRecipientsLocked($db,$dispatch,$snapshot,'marketing',$now,$condition?$id:null,$cooldown);
+    $n=achbotBroadcastFreezeRecipientsLocked($db,$dispatch,$snapshot,$purpose,$now,$condition?$id:null,$cooldown);
     if ($condition) {
         achbotBroadcastQuery($db,'UPDATE broadcast_automation_members m JOIN broadcast_recipients r
             ON r.broadcast_id=? AND r.user_row_id=m.user_row_id AND r.userid=m.userid
@@ -316,31 +285,8 @@ function achbotAutomationSlice(mysqli $db,int $primary,int $now): bool {
     } catch (Throwable $e) {$db->rollback();throw $e;}
 }
 
-/** The content draft owns its editable delivery definition. A compact
- * revision binds each editor action to exactly the content/config it saw. */
-function achbotAutomationDraftRevision(array $job): string {
-    return achbotBroadcastDraftRevision($job);
-}
-function achbotAutomationReadDraft(mysqli $db,int $id,bool $locked=false): ?array {
-    return achbotProviderRow($db,"SELECT * FROM send_list WHERE id=? AND state=0 AND delivery_purpose='marketing'".
-        ($locked?' FOR UPDATE':''),'i',[$id]);
-}
 function achbotAutomationDraftConfig(array $job): ?array {
     return $job['automation_draft_config']===null?null:json_decode($job['automation_draft_config'],true,32,JSON_THROW_ON_ERROR);
-}
-function achbotAutomationSaveDraftLocked(mysqli $db,int $actor,int $primary,int $id,string $revision,?array $config): void {
-    if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==1 ||
-        achbotAutomationActor($db,$actor,$primary,true)===null) throw new DomainException('automation_denied');
-    $job=achbotAutomationReadDraft($db,$id,true);
-    if (!$job || !hash_equals(achbotAutomationDraftRevision($job),$revision)) throw new DomainException('automation_draft_stale');
-    // A not-yet-entered date may be 0 in a draft, never in confirmation.
-    if ($config===null) {if ($job['edit_automation_id']!==null) throw new DomainException('automation_edit_requires_schedule');}
-    elseif (($config['start_at']??null)===0 && ($config['mode']??null)==='schedule') {
-        $config['start_at']=1;$config=achbotAutomationConfig($config);$config['start_at']=0;
-    } else $config=achbotAutomationConfig($config);
-    achbotBroadcastQuery($db,'UPDATE send_list SET automation_draft_config=?,draft_revision=? WHERE id=? AND state=0',
-        [$config===null?null:achbotBroadcastSnapshotJson($config),bin2hex(random_bytes(16)),$id]);
-    if ($db->warning_count!==0) throw new RuntimeException('automation_draft_warning');
 }
 function achbotAutomationRuleConfig(array $rule): array {
     return achbotAutomationConfig(['mode'=>$rule['mode'],'start_at'=>(int)$rule['start_at'],
@@ -357,14 +303,14 @@ function achbotAutomationReviewFacts(mysqli $db,int $actor,int $primary,int $id,
     if (!$rule) throw new DomainException('automation_state_stale');
     $job=achbotProviderRow($db,'SELECT * FROM send_list WHERE id=? AND state=5'.($locked?' FOR UPDATE':''),'i',[(int)$rule['template_job_id']]);
     $snapshot=$job?achbotBroadcastDraftSnapshot($job):null;
-    if (!$snapshot || $job['delivery_purpose']!=='marketing') throw new DomainException('automation_template_unavailable');
+    if (!$snapshot || !in_array($job['delivery_purpose'],['marketing','service'],true)) throw new DomainException('automation_template_unavailable');
     $current=achbotBroadcastSnapshot($db,achbotBroadcastSnapshotGroup($snapshot),$now,$locked);
     if (!$current) throw new DomainException('automation_audience_changed');
     $config=achbotAutomationRuleConfig($rule);
     $template=achbotBroadcastConfirmToken($job,$current,$actor);
     $approval=substr(hash('sha256',achbotBroadcastSnapshotJson([$template,$owner,$config])),0,24);
     $token=substr(hash('sha256',achbotBroadcastSnapshotJson([$id,$rule['revision'],$approval])),0,24);
-    $count=$locked?null:achbotAudienceCountWhere($db,$current['definition'],$now,achbotBroadcastAudienceQuery('marketing',$now));
+    $count=$locked?null:achbotAudienceCountWhere($db,$current['definition'],$now,achbotBroadcastAudienceQuery($job['delivery_purpose'],$now));
     return ['rule'=>$rule,'job'=>$job,'snapshot'=>$current,'config'=>$config,'token'=>$token,'approval'=>$approval,'owner'=>$owner,'count'=>$count];
 }
 function achbotAutomationReapproveLocked(mysqli $db,int $actor,int $primary,int $id,string $token,int $now): void {

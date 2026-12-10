@@ -58,7 +58,7 @@ try {
         'ad_report'=>achbotAdReport($db,$id),
         'ad_preview'=>achbotAdRetentionPreview($db,$id,$spec['cutoff']),
         'ad_slice'=>adSlice($db,$id,$spec),
-        'ad_touch'=>achbotAdTouch($db,$actor,$spec['token'],1000,$spec['event'],$spec['now']),
+        'ad_touch'=>achbotAdTouch($db,$actor,$spec['token'],$spec['message']??1000,$spec['event'],$spec['now'],$spec['destination']??null),
 
         'status'=>achbotBroadcastCleanupStatus($db,$id),
         'action'=>achbotBroadcastQueueAction($db,$actor,$primary,$id,$spec['action']??'pin',update:$update),
@@ -224,12 +224,12 @@ def main():
         res=call('route',actor=9002,callback='broadcastCleanPreview_2_j16')
         callbacks=lambda r:[b['callback_data'] for row in json.loads(r['events'][0][2])['inline_keyboard'] for b in row]
         keys=callbacks(res)
-        assert 'broadcastOutcome_16_0' in keys and 'broadcastCleanup' not in keys
+        assert 'broadcastDispatch_16' in keys and 'broadcastCleanup' not in keys
         cb=next(k for k in keys if k.startswith('broadcastCleanGo_2_j16_'))
         assert cb.endswith(p['token'])
         res=call('route',actor=9002,callback=cb)
         keys=callbacks(res)
-        assert 'broadcastOutcome_16_0' in keys and 'st|home' not in keys and 'broadcastCleanupRequests_0' not in keys
+        assert 'broadcastDispatch_16' in keys and 'st|home' not in keys and 'broadcastCleanupRequests_0' not in keys
         assert call('status',id=16)['state']=='queued'
         assert call('slice',batch=1) is True
         sql("INSERT INTO setting(type,value) VALUES('ADMIN_ROLE_9002','support')")
@@ -434,6 +434,32 @@ def main():
         assert call('status',id=51)['state']=='done'
         assert sql('SELECT COUNT(*) FROM bc_messages WHERE broadcast_id=51')=='2'
         cases.append('legacy_deep_reconfirmation_preserves_committed_prefix_and_smart_resumes')
+        # A tracked plan uses the original acknowledged purchase action.
+        # Rejected destination mismatches neither create nor refresh a touch.
+        job(52,3,['acknowledged'])
+        tracking(52)
+        entry(52,1001,1700000000,100)
+        definition=json.dumps([[{'kind':'plan','text':'Selected plan','plan':7,'category':3}]])
+        sql(f"UPDATE send_list SET button_definition='{definition}' WHERE id=52")
+        t=hashlib.md5(b'52:1001').hexdigest()
+        kw=dict(id=52,actor=1001,token=t,event=1700000050,now=1700000051)
+        before=sql('SELECT * FROM broadcast_ad_entries WHERE broadcast_id=52')
+        for destination in (None,{'plan':8,'category':3},{'plan':7,'category':4}):
+            assert call('ad_touch',**kw,destination=destination) is False
+            assert sql('SELECT * FROM broadcast_ad_entries WHERE broadcast_id=52')==before
+        assert call('ad_touch',**kw,destination={'plan':7,'category':3}) is True
+        before=sql('SELECT * FROM broadcast_ad_entries WHERE broadcast_id=52')
+        assert call('ad_touch',**kw,destination={'plan':7,'category':3}) is False
+        assert call('ad_touch',**dict(kw,event=1700000055,now=1700000056),message=1001,destination={'plan':8,'category':3}) is False
+        assert sql('SELECT * FROM broadcast_ad_entries WHERE broadcast_id=52')==before
+        job(53,3,['acknowledged'])
+        tracking(53)
+        entry(53,1001,1700000000,100)
+        kw=dict(id=53,actor=1001,token=hashlib.md5(b'53:1001').hexdigest(),event=1700000050,now=1700000051)
+        assert call('ad_touch',**kw,destination={'plan':7,'category':3}) is False
+        assert call('ad_touch',**kw) is True
+        cases.append('original_purchase_destination_required_for_attribution')
+
 
 
     result=dict(status='PASS',complete=True,cases=len(cases),scenarios=cases,external_requests=0,production_mutations=0)

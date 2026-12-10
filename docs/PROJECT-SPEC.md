@@ -43,7 +43,7 @@ Each guide owns its detailed contract; do not repeat those rules here.
 | Shared finance, execution, recovery and reports | [Wallet-first architecture](WALLET-FIRST-ARCHITECTURE.md) |
 | Plans, imports, transfers, subscriptions and lifecycle | [Service management](UNIFIED-SERVICE-MANAGEMENT.md), [Native API](PASARGUARD-CONTRACT.md), [scoped add-ons](ADDON-SCOPES.md), [automatic renewal](AUTOMATIC-RENEWAL-SAFETY.md), [gifts](DIRECT-GIFT-RECOVERY.md) |
 | Sales, checkout and original-payment presentation | [Payment UX](PAYMENT-UX-LIFECYCLE.md), [gateway rules](GATEWAY-ELIGIBILITY-RULES.md), [API evidence](API-PAYMENT-EVIDENCE.md), [operations inbox](OPERATIONS-INBOX.md) |
-| Promotions, audience, advertising and history | [Sales promotions](SALES-PROMOTIONS.md), [storage lifecycle](CURRENT-STORAGE-HYGIENE.md) |
+| Promotions, audience, broadcasts and notifications, advertising and history | [Sales promotions](SALES-PROMOTIONS.md), [storage lifecycle](CURRENT-STORAGE-HYGIENE.md) |
 | Telegram, support and subscription display | [Telegram presentation](TELEGRAM-PRESENTATION.md), [subscription presentation](SUBSCRIPTION-PRESENTATION.md), [message catalogs](../messages/README.md) |
 | Wallet adjustment and transfer | [Administrator Wallet adjustments](ADMIN-WALLET-ADJUSTMENTS.md) |
 
