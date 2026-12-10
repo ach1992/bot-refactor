@@ -224,12 +224,12 @@ def main():
         res=call('route',actor=9002,callback='broadcastCleanPreview_2_j16')
         callbacks=lambda r:[b['callback_data'] for row in json.loads(r['events'][0][2])['inline_keyboard'] for b in row]
         keys=callbacks(res)
-        assert 'broadcastOutcome_16_0' in keys and 'broadcastCleanup' not in keys
+        assert 'broadcastDispatch_16' in keys and 'broadcastCleanup' not in keys
         cb=next(k for k in keys if k.startswith('broadcastCleanGo_2_j16_'))
         assert cb.endswith(p['token'])
         res=call('route',actor=9002,callback=cb)
         keys=callbacks(res)
-        assert 'broadcastOutcome_16_0' in keys and 'st|home' not in keys and 'broadcastCleanupRequests_0' not in keys
+        assert 'broadcastDispatch_16' in keys and 'st|home' not in keys and 'broadcastCleanupRequests_0' not in keys
         assert call('status',id=16)['state']=='queued'
         assert call('slice',batch=1) is True
         sql("INSERT INTO setting(type,value) VALUES('ADMIN_ROLE_9002','support')")
