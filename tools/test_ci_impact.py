@@ -412,7 +412,7 @@ class ImpactTests(unittest.TestCase):
                          set(ci_impact.CUSTOMER_VARIANTS))
         self.assertEqual(set(self.plan(("M","tools/customer_route_driver.py"))["selected"]),
                          set(ci_impact.CUSTOMER_VARIANTS) | {"current_promotion_commerce",
-                          "current_wallet_promotions","manual_checkout_conversation","payment_ux","current_channel_exemption","gateway_admin","gateway_rules","payment_policy"})
+                          "current_wallet_promotions","manual_checkout_conversation","payment_ux","current_channel_exemption","gateway_admin","gateway_rules","payment_policy","broadcast_composer"})
         self.assertIn("current_customer_routes", self.plan(("M","src/Telegram/UserProfile.php"))["selected"])
         self.assertEqual(self.plan(("M","tools/web_login_fixture.js"))["selected"],["current_web_copy_parity"])
 

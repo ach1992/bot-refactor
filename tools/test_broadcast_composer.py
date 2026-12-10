@@ -21,7 +21,7 @@ def main():
         from broadcast_252_schema_plan import statements
         # Rehearse the exact pre-cutover constraints and legacy row types.
         sql("ALTER TABLE promotion_admin_drafts DROP CONSTRAINT ck_promotion_drafts_identity, ADD CONSTRAINT ck_promotion_drafts_identity CHECK (actor>0 AND actor_row_id>0 AND mode IN ('campaign','coupon','segment','gift','topup') AND (subject_id IS NULL OR subject_id>0))")
-        sql("ALTER TABLE send_list DROP CONSTRAINT ck_broadcast_occurrence, ADD CONSTRAINT ck_broadcast_occurrence CHECK (automation_id IS NULL OR delivery_purpose='marketing')")
+        sql("ALTER TABLE send_list DROP CONSTRAINT ck_broadcast_occurrence, ADD CONSTRAINT `ck_broadcast_occurrence` CHECK ((`automation_id` IS NULL AND `occurrence_at` IS NULL AND `automation_actor_row_id` IS NULL) OR (`automation_id` IS NOT NULL AND `automation_actor_row_id` IS NOT NULL AND `automation_actor_row_id`>0 AND `occurrence_at` IS NOT NULL AND `occurrence_at`>0 AND `state` IN (1,2,3,4) AND `delivery_purpose`='marketing' AND `audience_frozen_at` IS NOT NULL))")
         sql("INSERT INTO send_list(id,type,state,title,draft_revision,discarded_not_after) VALUES (101,'text',0,'Old incomplete',NULL,NULL),(102,'draft',4,NULL,REPEAT('a',32),UTC_TIMESTAMP(6)),(103,'text',4,'Historical unknown',NULL,NULL),(104,'text',1,'Admitted',NULL,NULL)")
         sql("UPDATE send_list SET `offset`=1 WHERE id=101")
         before=sql("CHECKSUM TABLE send_list,promotion_admin_drafts,users")
@@ -138,7 +138,7 @@ def main():
         cases.append('preference_stats_readonly_and_explicit_restore')
 
 
-    result={'status':'PASS','cases':cases}
+    result=dict(status='PASS',complete=True,cases=len(cases),scenarios=cases,external_requests=0,production_mutations=0)
     if args.report: args.report.write_text(json.dumps(result))
     print(json.dumps(result))
 

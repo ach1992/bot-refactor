@@ -562,9 +562,10 @@ def main():
             assert r['handled'] and r['screen'],r
             return [b['callback_data'] for row in r['screen']['keys']['inline_keyboard'] for b in row]
         assert admin_buttons('broadcastMarketing')==[
-            'broadcastMarketingPreview_0','broadcastMarketingGroups_0','broadcastMarketingStats','message2All']
-        assert f'broadcastMarketingPreview_{group}' in admin_buttons('broadcastMarketingGroups_0')
-        assert admin_buttons('broadcastMarketingStats')==['broadcastMarketing']
+            'broadcastMarketingList_stats_0','broadcastMarketingList_restore_0','message2All']
+        assert f'broadcastMarketingPreview_{group}' in admin_buttons('broadcastMarketingList_restore_0')
+        assert f'broadcastMarketingStat_{group}' in admin_buttons('broadcastMarketingList_stats_0')
+        assert admin_buttons(f'broadcastMarketingStat_{group}')==['broadcastMarketingList_stats_0']
         p=admit(op='preference_preview',scope=group)
         assert (p['enabled'],p['disabled'],p['excluded'])==(1,1,1),p
         go=f'broadcastMarketingGo_{group}_{p["token"]}'

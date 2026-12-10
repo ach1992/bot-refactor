@@ -77,6 +77,7 @@ NATIVE_TESTS = (
     ("broadcast_history_cleanup", "test_broadcast_history_cleanup.py"),
     ("storage_maintenance", "test_storage_maintenance.py"),
     ("broadcast_automation", "test_broadcast_automation.py"),
+    ("broadcast_composer", "test_broadcast_composer.py"),
 )
 
 OTHER_TESTS = (
@@ -466,6 +467,17 @@ REQUIRED_CURRENT_CASES = {
 
 # These suites expose single-scenario evidence rather than strict/off pairs.
 REQUIRED_SCENARIOS = {
+    "broadcast_composer": (
+        "migration_rejects_conflict_and_preserves_admitted_unknown_history",
+        "working_editor_does_not_create_draft_or_job",
+        "private_preview_requires_ack_and_preserves_database",
+        "approved_immediate_service_admitted_atomically",
+        "dirty_exit_does_not_autosave",
+        "explicit_save_resume_discard_and_physical_delete",
+        "service_condition_rule_admission_without_draft_leak",
+        "rule_edit_replaces_template_without_duplicate_rule",
+        "preference_stats_readonly_and_explicit_restore",
+    ),
     "broadcast_automation": (
         "oversized_broadcast_preview_exact_frozen_rows_purpose_revision_and_rollback",
         "oversized_marketing_group_exact_revision_and_recipient_policy",

@@ -59,7 +59,7 @@ function achbotAdRecordAckLocked(mysqli $db,array $job,int $row,int $uid,?string
 /** A private authenticated actor touches their own positively acknowledged
  * CTA. Telegram's original message ID/date prevent webhook replay from
  * refreshing a window. Time comes from the authenticated event, not its URL. */
-function achbotAdTouch(mysqli $db,int $actor,string $token,int $message,int $eventAt,int $now): bool {
+function achbotAdTouch(mysqli $db,int $actor,string $token,int $message,int $eventAt,int $now,?array $destination=null): bool {
     if ($actor<=0 || $message<=0 || $eventAt<=0 || $eventAt>$now ||
         !preg_match('/^[a-f0-9]{32}$/D',$token)) return false;
     if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==0 ||
@@ -82,6 +82,17 @@ function achbotAdTouch(mysqli $db,int $actor,string $token,int $message,int $eve
         $job=achbotProviderRow($db,'SELECT * FROM send_list WHERE id=?','i',[$id]);
         $w=$job?achbotAdWindows($job):null;
         if ($w===null) throw new RuntimeException('ad_original_policy_missing');
+        // A shared recipient token identifies the acknowledged dispatch, not
+        // an arbitrary destination. Only an original purchase action can
+        // establish attribution; ordinary catalogue entry is independent.
+        $matched=false;
+        foreach (achbotBroadcastButtonRows($job) as $row) foreach ($row as $button) {
+            if ($destination===null && $button['kind']==='buy') $matched=true;
+            if ($destination!==null && $button['kind']==='plan' &&
+                $button['plan']===($destination['plan']??null) &&
+                $button['category']===($destination['category']??null)) $matched=true;
+        }
+        if (!$matched) {$db->rollback();return false;}
         $s=achbotProviderStatement($db,'UPDATE broadcast_ad_entries SET last_touch_at=?,last_message_id=?,touch_until=?
             WHERE broadcast_id=? AND user_row_id=?','iiiii',[$eventAt,$message,achbotAdWindowEnd($eventAt,$w['attribute']),$id,$owner]);
         $n=$s->affected_rows;$s->close();
@@ -98,10 +109,11 @@ function achbotAdTouchUpdate(mysqli $db,int $actor,$update,int $now): void {
     if (!$m || !is_string($m->text??null) || !str_starts_with($m->text,'/start ') ||
         !is_int($m->date??null)) return;
     $payload=substr($m->text,7);
+    $destination=achbotPlanDestinationParse($payload);
     $token=preg_match('/^buy_ad_([a-f0-9]{32})$/D',$payload,$parts)?$parts[1]:
-        (achbotPlanDestinationParse($payload)['tracking']??null);
+        ($destination['tracking']??null);
     if ($token===null) return;
-    try {achbotAdTouch($db,$actor,$token,$m->message_id,$m->date,$now);}
+    try {achbotAdTouch($db,$actor,$token,$m->message_id,$m->date,$now,$destination);}
     catch (Throwable $e) {error_log('achbot_ad_touch_deferred actor='.$actor.' class='.get_class($e));}
 }
 /** Exact per-dispatch ACK and distinct-touch counts. Each removed entry
