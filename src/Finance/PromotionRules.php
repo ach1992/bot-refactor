@@ -70,7 +70,7 @@ function achbotPromotionTerms(array $rule,int $now): ?array {
                 ($mode==='gift' && ($terms['type']!=='amount' || $terms['min']!==0 || $terms['max']!==0))))
             return null;
         if ($terms['amount']===0 && !isset($c['volume']) && !isset($c['days'])) return null;
-        return $terms+['mode'=>$mode,'config'=>$c,'title'=>(string)$rule['title'],
+        return $terms+['mode'=>$mode,'config'=>$c,'title'=>(string)($rule['title']??($mode==='coupon'?$rule['hash_id']:'')),
             'start'=>$start,'end'=>$end,'priority'=>(int)$rule['priority']];
     } catch (InvalidArgumentException|TypeError|JsonException|DomainException $e) {return null;}
 }
