@@ -3,12 +3,14 @@
 The current source extends the existing discount and Wallet-first contracts
 ([product specification](PROJECT-SPEC.md), #252 and #236). Use the
 administrative hub «فروش و بازاریابی» with coupons, campaigns, customer groups, advertising,
-reports and saved drafts. Campaign and coupon editors persist working
-definitions in promotion_admin_drafts, bound to the current authorized
-actor and actual user row; Telegram stores navigation and draft identity.
-Customer-group administration has its own approved explicit-save
-interaction using that same draft storage owner (see below). Leaving an
-editor or saving a temporary draft does not modify live rules.
+reports and saved drafts. Campaign and customer-group editors share the explicit-save working-draft
+foundation: private working state is separate from the durable snapshot.
+Only explicit save or final confirmation writes a draft. Back from a dirty
+editor requires confirmation; resuming a saved draft does not replace its
+stored revision until save or apply. Coupon and other promotion modes retain
+their existing interaction. All modes use the same actor-bound draft owner.
+See [campaign upgrade reconciliation](SALES-CAMPAIGN-UPGRADE.md) for the
+manual transition of legacy campaign eligibility before upgrade.
 Preview captures the proposed definition and referenced group revisions;
 explicit confirmation atomically applies that exact revision (or activates
 a new campaign or coupon). Stale drafts and changed group revisions require a fresh
@@ -60,8 +62,12 @@ pausing is never a modification of an issued invoice or funded service.
   to the entire checkout; bonuses are per acquired subscription.
 - Scope: choose current server/category/plan/segment names from searchable,
   paginated lists, or explicitly select all. Dimensions combine with AND, values inside each list with OR.
-  Categories are exact. Named segment definitions and any inline condition
-  must both match. Pagination is not a selection limit. An incomplete empty selection cannot
+  Categories are exact. Campaign customer eligibility is authored only through
+  named customer groups (union/OR), or explicit all customers. Groups may
+  contain nested dynamic conditions. Inline and legacy campaign classification
+  are not accepted by the new campaign engine. Other promotion modes retain
+  their existing audience behavior. Selection changes remain pending until
+  confirmed; Back leaves the working definition unchanged. Pagination is not a selection limit. An incomplete empty selection cannot
   activate a policy and is never silently widened to all. Current target and group identities
   are checked during authoring and admission.
 - Combination defaults off. Both the selected automatic campaign and
@@ -143,6 +149,21 @@ group list includes creation, search, actor-private saved drafts and
 archived groups. New creation prompts for a name and starts with implicit
 everyone. Existing edits start from the live revision; similar-group
 creation copies the saved conditions into a separate new definition.
+
+Reusable-definition consumers use the same typed audience compiler and
+execution planner.
+A definition that exceeds the native prepared-statement parameter budget
+(including each consumer's join, search, cursor and write parameters) is
+evaluated in bounded, row-aligned pages, without limiting the configured
+audience or materializing a second membership store. Ordinary definitions
+retain the single-statement path. Subscription scope dimensions remain
+AND-constrained on the same order; negative/expired-without-valid facts
+apply to the complete existential scope. Eligible-member inspection
+deduplicates numeric identities after matching the same physical row.
+Broadcast recipient purpose, conditional episodes and cooldown, and
+marketing-preference restoration remain separate consumer policies.
+Partitioned admission writes stay in the original owning transaction;
+failure rolls back all pages and their checkpoints.
 
 - A working session belongs to the authorized actor's Telegram editor
   state. Only explicit temporary Save creates or replaces its persistent

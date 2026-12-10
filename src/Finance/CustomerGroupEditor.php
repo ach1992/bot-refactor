@@ -9,32 +9,20 @@ require_once __DIR__.'/PromotionDrafts.php';
  * snapshots explicitly saved through PromotionDrafts. All effective writes
  * use the same actor transaction and revision-bound draft/segment owners. */
 function achbotGroupWorking(array $draft,?array $saved=null,?array $nav=null,string $screen='home'): array {
-    $e=['group_session'=>true,'token'=>bin2hex(random_bytes(8)),'draft'=>$draft,'screen'=>$screen,
-        'field'=>null,'working_key'=>$saved['draft_key']??bin2hex(random_bytes(16)),
-        'working_revision'=>bin2hex(random_bytes(16)),'saved_revision'=>$saved['revision']??null,
-        'baseline'=>achbotGroupContentHash($draft),'stages'=>[],'page'=>0];
+    $e=['group_session'=>true,'token'=>bin2hex(random_bytes(8)),'screen'=>$screen,
+        'field'=>null,'stages'=>[],'page'=>0]+achbotPromotionWorkingState($draft,$saved);
     if ($nav!==null) $e['nav']=$nav;
     return $e;
-}
-function achbotGroupContentHash(array $draft): string {
-    return hash('sha256',achbotServiceJson($draft));
-}
-function achbotGroupDirty(array $e): bool {
-    return !hash_equals($e['baseline'],achbotGroupContentHash($e['draft']));
 }
 function achbotGroupDraft(array $record, bool $similar=false): array {
     return ['mode'=>'segment','id'=>$similar?null:$record['id'],'revision'=>$similar?null:$record['revision'],
         'title'=>$similar?'':$record['title'],'definition'=>$record['definition']];
 }
-function achbotGroupWorkingRow(array $e): array {
-    return ['state'=>'open','draft_key'=>$e['working_key'],'revision'=>$e['working_revision'],'draft'=>$e['draft']];
-}
 function achbotGroupSaveLocked(mysqli $db,int $actor,int $primary,array $e): void {
     $draft=$e['draft'];
     achbotPromotionEditorApply($draft,'title',$draft['title'],time());
     achbotAudienceCompile($draft['definition'],time());
-    achbotPromotionDraftWriteLocked($db,$actor,$primary,$e['working_key'],$e['saved_revision'],
-        $e['working_revision'],$e['draft']);
+    achbotPromotionWorkingSaveLocked($db,$actor,$primary,$e);
 }
 function achbotGroupPreview(mysqli $db,int $actor,int $primary,array $e,int $now): array {
     if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==0 ||
@@ -42,21 +30,15 @@ function achbotGroupPreview(mysqli $db,int $actor,int $primary,array $e,int $now
         !$db->begin_transaction(MYSQLI_TRANS_START_READ_ONLY|MYSQLI_TRANS_START_WITH_CONSISTENT_SNAPSHOT))
         throw new RuntimeException('group_preview_begin');
     try {
-        achbotPromotionDraftActor($db,$actor,$primary,false);
-        if ($e['saved_revision']!==null) {
-            $row=achbotPromotionDraftRead($db,$actor,$primary,$e['working_key']);
-            if (!$row || $row['state']!=='open' || !hash_equals($row['revision'],$e['saved_revision']))
-                throw new DomainException('promotion_draft_stale');
-        }
-        $facts=achbotPromotionDraftFacts($db,achbotGroupWorkingRow($e),$actor,'apply',$now,false,false,true);
+        $facts=achbotPromotionWorkingFacts($db,$actor,$primary,$e,'apply',$now,false);
         $stats=achbotAudienceSetComparison($db,$facts['previous']['definition']??null,$e['draft']['definition'],$now);
         $projection=achbotGroupProjectionHash($db,$e['draft']['definition']);
         if (!$db->commit()) throw new RuntimeException('group_preview_commit');
-        return ['token'=>$facts['token'],'stats'=>$stats,'content'=>achbotGroupContentHash($e['draft']),'projection'=>$projection];
+        return ['token'=>$facts['token'],'stats'=>$stats,'content'=>achbotPromotionWorkingHash($e['draft']),'projection'=>$projection];
     } catch (Throwable $error) {$db->rollback();throw $error;}
 }
 function achbotGroupConfirmLocked(mysqli $db,int $actor,int $primary,array $e,int $now): int {
-    if (!isset($e['preview']['token']) || !hash_equals($e['preview']['content'],achbotGroupContentHash($e['draft'])))
+    if (!isset($e['preview']['token']) || !hash_equals($e['preview']['content'],achbotPromotionWorkingHash($e['draft'])))
         throw new DomainException('promotion_preview_stale');
     achbotGroupVerifyProjection($db,$e);
     // The saved snapshot (if any) and final completion receipt change only
@@ -418,15 +400,8 @@ function achbotGroupWorkingInput(array &$e,string $text,int $now): void {
 /** Presentation adapter: all controls have the current actor-session token.
  * Long condition projections use the existing rich-text paginator. */
 function achbotGroupRichView(array $e,array $sections,array $rows): array {
-    $pages=achbotPromotionRichPreviewPages($sections);
-    $page=min(max(0,$e['content_page']??0),count($pages)-1);
-    $blocks=$pages[$page];
-    if (count($pages)>1) {
-        $blocks[]=['type'=>'paragraph','text'=>achbotMessage('phone_admin.page',['page'=>$page+1,'pages'=>count($pages)])];
-        if ($page>0) array_unshift($rows,achbotGroupRow($e,'‹ '.$page,'contentpage_'.($page-1)));
-        if ($page+1<count($pages)) array_unshift($rows,achbotGroupRow($e,($page+2).' ›','contentpage_'.($page+1)));
-    }
-    return [\AchBot\Presentation\AdminRich\document($blocks),achbotPromotionKeyboard($rows)];
+    return achbotPromotionContentView(achbotPromotionRichPreviewPages($sections),$rows,$e['content_page']??0,
+        static fn($label,$page)=>achbotGroupRow($e,$label,'contentpage_'.$page));
 }
 function achbotGroupCheckLines(mysqli $db,?int $row,array $node,int $now,string $prefix=''): array {
     $match=$row===null?null:achbotAudienceMatchFact($db,$row,$node,$now);
@@ -438,7 +413,10 @@ function achbotGroupCheckLines(mysqli $db,?int $row,array $node,int $now,string 
     return $lines;
 }
 function achbotGroupCheckSections(mysqli $db,array $e,int $now): array {
-    if (!$db->begin_transaction(MYSQLI_TRANS_START_READ_ONLY)) throw new RuntimeException('group_check_begin');
+    if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==0 ||
+        !$db->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ') ||
+        !$db->begin_transaction(MYSQLI_TRANS_START_READ_ONLY|MYSQLI_TRANS_START_WITH_CONSISTENT_SNAPSHOT))
+        throw new RuntimeException('group_check_begin');
     try {
         $q=achbotProviderStatement($db,'SELECT id FROM users WHERE userid=? LIMIT 2','i',[$e['check_uid']]);
         $ids=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
@@ -459,7 +437,10 @@ function achbotGroupCheckSections(mysqli $db,array $e,int $now): array {
     } catch (Throwable $error) {$db->rollback();throw $error;}
 }
 function achbotGroupMembersPage(mysqli $db,array $e,int $now): array {
-    if (!$db->begin_transaction(MYSQLI_TRANS_START_READ_ONLY)) throw new RuntimeException('group_members_begin');
+    if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==0 ||
+        !$db->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ') ||
+        !$db->begin_transaction(MYSQLI_TRANS_START_READ_ONLY|MYSQLI_TRANS_START_WITH_CONSISTENT_SNAPSHOT))
+        throw new RuntimeException('group_members_begin');
     try {
         $f=$e['members']??[];$draft=$e['draft'];
         if (!empty($e['read_only'])) {
@@ -473,17 +454,21 @@ function achbotGroupMembersPage(mysqli $db,array $e,int $now): array {
     } catch (Throwable $error) {$db->rollback();throw $error;}
 }
 function achbotGroupDraftType(array $d): string {
-    return achbotMessage(($d['id']??$d['subject_id']??null)===null?'payment.customer_groups.draft_new':'payment.customer_groups.draft_edit');
+    $new=($d['id']??$d['subject_id']??null)===null;
+    return achbotMessage(($d['mode']??'segment')==='campaign'?
+        ($new?'payment.campaigns.draft_new':'payment.campaigns.draft_edit'):
+        ($new?'payment.customer_groups.draft_new':'payment.customer_groups.draft_edit'));
 }
-function achbotGroupDraftBrowse(?array $row=null): array {
+function achbotGroupDraftBrowse(?array $row=null,string $mode='segment'): array {
+    if (!in_array($mode,['segment','campaign'],true)) throw new InvalidArgumentException('promotion_draft_identity');
     $e=['group_session'=>true,'draft_browse'=>true,'token'=>bin2hex(random_bytes(8)),'screen'=>$row?'draft_detail':'draft_list',
-        'draft'=>['mode'=>'segment'],'field'=>null,'query'=>'','after'=>null,'history'=>[]];
+        'draft'=>['mode'=>$mode],'field'=>null,'query'=>'','after'=>null,'history'=>[]];
     if ($row!==null) {$e['selected_key']=$row['draft_key'];$e['selected_revision']=$row['revision'];}
     return $e;
 }
 function achbotGroupDraftSelected(mysqli $db,int $actor,int $primary,array $e): array {
     $row=achbotPromotionDraftRead($db,$actor,$primary,$e['selected_key']);
-    if (!$row || $row['mode']!=='segment' || $row['state']!=='open' || !hash_equals($row['revision'],$e['selected_revision']))
+    if (!$row || $row['mode']!==$e['draft']['mode'] || $row['state']!=='open' || !hash_equals($row['revision'],$e['selected_revision']))
         throw new DomainException('promotion_draft_stale');
     return $row;
 }
@@ -637,19 +622,20 @@ function achbotGroupView(mysqli $db,array $e,int $actor,int $primary,int $now): 
         foreach ($found as $item) $add((string)$item['id'],'member_'.$item['id']);
         achbotGroupListNav($e,$e['members'],$found,$page['more'],$rows);$add(achbotMessage('payment.customer_groups.user_search'),'search');
     } elseif ($screen==='draft_list') {
-        $title=achbotMessage('payment.customer_groups.draft_list');
-        $items=achbotPromotionDraftList($db,$actor,$primary,$e['after'],'segment',$e['query']);
-        $lines[]=achbotMessage('payment.customer_groups.draft_count',['count'=>achbotGroupNumber(achbotPromotionDraftCount($db,$actor,$primary,'segment',$e['query']))]);
+        $title=achbotMessage($d['mode']==='campaign'?'payment.campaigns.draft_list':'payment.customer_groups.draft_list');
+        $items=achbotPromotionDraftList($db,$actor,$primary,$e['after'],$d['mode'],$e['query']);
+        $lines[]=achbotMessage('payment.customer_groups.draft_count',['count'=>achbotGroupNumber(achbotPromotionDraftCount($db,$actor,$primary,$d['mode'],$e['query']))]);
         $more=count($items)>20;if ($more) array_pop($items);
+        if ($d['mode']==='campaign' && !$items) $lines[]=achbotMessage(empty($e['query'])?'payment.campaigns.draft_empty':'payment.campaigns.draft_no_match');
         foreach ($items as $item) $add(achbotGroupDraftType($item).' — '.($item['title']!==''?$item['title']:achbotMessage('payment.promotions.draft_untitled')),'draft_'.$item['draft_key']);
         if (!empty($e['history'])) $add(achbotMessage('payment.customer_groups.previous_page'),'previous_page');
         if ($more) $add(achbotMessage('payment.promotions.next'),'next_'.end($items)['draft_key']);
         $add(achbotMessage('payment.customer_groups.search'),'search');
     } elseif ($screen==='draft_search') $title=achbotMessage('payment.customer_groups.search');
     elseif ($screen==='draft_detail'||$screen==='draft_delete') {
-        $row=achbotGroupDraftSelected($db,$actor,$primary,$e);$title=achbotMessage('payment.customer_groups.draft_detail');
+        $row=achbotGroupDraftSelected($db,$actor,$primary,$e);$title=achbotMessage($d['mode']==='campaign'?'payment.campaigns.draft_detail':'payment.customer_groups.draft_detail');
         $lines=[$row['draft']['title'],achbotMessage('payment.customer_groups.draft_type',['type'=>achbotGroupDraftType($row['draft'])]),achbotMessage('payment.customer_groups.draft_time',['time'=>$row['updated_at']])];
-        if ($screen==='draft_delete') {$lines[]=achbotMessage('payment.customer_groups.draft_delete_confirm');$add(achbotMessage('payment.customer_groups.draft_delete_button'),'delete_confirm');}
+        if ($screen==='draft_delete') {$lines[]=achbotMessage($d['mode']==='campaign'?'payment.campaigns.draft_delete_confirm':'payment.customer_groups.draft_delete_confirm');$add(achbotMessage('payment.customer_groups.draft_delete_button'),'delete_confirm');}
         else {$add(achbotMessage('payment.customer_groups.draft_resume'),'resume');$add(achbotMessage('payment.customer_groups.draft_delete'),'delete');}
     } else throw new DomainException('promotion_editor_stale');
     $rows[]=achbotGroupBack($e);

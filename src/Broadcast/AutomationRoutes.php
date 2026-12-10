@@ -555,7 +555,11 @@ function achbotAutomationHandle(mysqli $db,int $actor,int $primary,array $cached
             achbotAutomationTransition($db,$actor,$primary,$cached,$update,static fn(mysqli $db)=>achbotAutomationStateLocked($db,$actor,$primary,$id,$rev,'pause',$now));
             achbotAutomationRuleView($db,$actor,$message,$id);
         } elseif (preg_match('/^broadcastAutoReview_([1-9][0-9]*)$/D',$action,$m)) {
-            $id=(int)$m[1];$back='broadcastAutoRule_'.$id;$db->begin_transaction();
+            $id=(int)$m[1];$back='broadcastAutoRule_'.$id;
+            if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==0 ||
+                !$db->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ') ||
+                !$db->begin_transaction(MYSQLI_TRANS_START_READ_ONLY|MYSQLI_TRANS_START_WITH_CONSISTENT_SNAPSHOT))
+                throw new RuntimeException('automation_review_begin');
             try {$f=achbotAutomationReviewFacts($db,$actor,$primary,$id,$now,false);if (!$db->commit()) throw new RuntimeException('automation_review_commit');}
             catch (Throwable $e) {$db->rollback();throw $e;}
             achbotBroadcastEmitApproval($f['job'],$actor,achbotAutomationApprovalBody($f),[

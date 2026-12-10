@@ -10,6 +10,17 @@ require_once __DIR__.'/PromotionEditor.php';
  * durable business draft. Use the same parser/typed evaluator and CAS for
  * every field, including optional advanced input. */
 function achbotPromoGuideSections(array $d): array {
+    if ($d['mode']==='campaign') {
+        return [
+            'name'=>[achbotMessage('payment.campaigns.name'),['title']],
+            'copy'=>[achbotMessage('payment.campaigns.copy'),['publictitle','publicdescription']],
+            'benefits'=>[achbotMessage('payment.campaigns.benefits'),['money','volume','days']],
+            'eligibility'=>[achbotMessage('payment.campaigns.eligibility'),['segments']],
+            'scope'=>[achbotMessage('payment.campaigns.scope'),['routes','servers','categories','plans']],
+            'schedule'=>[achbotMessage('payment.campaigns.schedule'),['start','end']],
+            'limits'=>[achbotMessage('payment.campaigns.limits'),['remaining','limit','min','cap','priority','stack']]
+        ];
+    }
     $available=achbotPromotionEditorFields($d['mode'],in_array($d['mode'],['coupon','gift'],true) && $d['id']===null);
     if (($d['audience_type']??'all')==='all') unset($available['legacyaudience']);
     if (($d['target_type']??'all')==='all') unset($available['legacytarget']);
@@ -27,10 +38,10 @@ function achbotPromoGuideSections(array $d): array {
     unset($section);
     return $sections;
 }
-function achbotPromoGuideRoutes(): array {
-    return ['standard'=>achbotMessage('payment.promotions.guide_standard'),'custom'=>achbotMessage('payment.promotions.guide_custom'),
-        'renew'=>achbotMessage('payment.promotions.guide_renew'),'volume'=>achbotMessage('payment.promotions.guide_volume_route'),
-        'day'=>achbotMessage('payment.promotions.guide_day_route'),'auto_renew'=>achbotMessage('payment.promotions.guide_auto_renew')];
+function achbotPromoGuideRoutes(bool $campaign=false): array {
+    return ['standard'=>achbotMessage($campaign?'payment.campaigns.route_standard':'payment.promotions.guide_standard'),'custom'=>achbotMessage('payment.promotions.guide_custom'),
+        'renew'=>achbotMessage($campaign?'payment.campaigns.route_renew':'payment.promotions.guide_renew'),'volume'=>achbotMessage('payment.promotions.guide_volume_route'),
+        'day'=>achbotMessage('payment.promotions.guide_day_route'),'auto_renew'=>achbotMessage($campaign?'payment.campaigns.route_auto_renew':'payment.promotions.guide_auto_renew')];
 }
 function achbotPromoGuideListSpec(string $field): array {
     return match($field) {
@@ -365,7 +376,10 @@ function achbotPromoGuideCheckView(mysqli $db,array $e): array {
     $summary=[achbotMessage('payment.promotions.check_subject',['id'=>$uid]),achbotMessage('payment.promotions.check_scope')];
     $outcomes=[];$begun=false;
     try {
-        if (!$db->begin_transaction(MYSQLI_TRANS_START_READ_ONLY)) throw new RuntimeException('promotion_check_begin');
+        if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==0 ||
+            !$db->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ') ||
+            !$db->begin_transaction(MYSQLI_TRANS_START_READ_ONLY|MYSQLI_TRANS_START_WITH_CONSISTENT_SNAPSHOT))
+            throw new RuntimeException('promotion_check_begin');
         $begun=true;
         $identity=achbotProviderStatement($db,'SELECT id FROM users WHERE userid=? LIMIT 2','i',[$uid]);
         $identities=$identity->get_result()->fetch_all(MYSQLI_ASSOC);$identity->close();
@@ -461,19 +475,112 @@ function achbotPromoGuideTreeBody(mysqli $db,array $node,array $path,int $from):
     }
     return $title;
 }
+/** Full settings inspection is independent of activation validity. Keep
+ * complete selected references and public literals in the same native
+ * paginator used by approval/group projections. Only navigation lives here. */
+function achbotPromoGuideCampaignFieldAction(array $d,string $field): string {
+    return match($field) {
+        'routes'=>achbotMessage('payment.campaigns.choose_routes'),
+        'servers'=>achbotMessage('payment.campaigns.choose_servers'),
+        'categories'=>achbotMessage('payment.campaigns.choose_categories'),
+        'plans'=>achbotMessage('payment.campaigns.choose_plans'),
+        'start'=>achbotMessage('payment.campaigns.set_start'),
+        'end'=>achbotMessage('payment.campaigns.set_end'),
+        'remaining'=>achbotMessage($d['id']===null?'payment.campaigns.set_quota_total':'payment.campaigns.set_quota_remaining'),
+        'limit'=>achbotMessage('payment.campaigns.set_limit'),
+        'min'=>achbotMessage('payment.campaigns.set_min'),
+        'cap'=>achbotMessage('payment.campaigns.set_cap'),
+        'priority'=>achbotMessage('payment.campaigns.set_priority'),
+        'stack'=>achbotMessage('payment.campaigns.set_stack'),
+        'publictitle'=>achbotMessage('payment.campaigns.set_publictitle'),
+        'publicdescription'=>achbotMessage('payment.campaigns.set_publicdescription')
+    };
+}
+function achbotPromoGuideCampaignCopyValue(array $d,string $field): string {
+    return $d['config'][$field==='publictitle'?'public_title':'public_description']??achbotMessage('payment.campaigns.copy_unset');
+}
+function achbotPromoGuideCampaignAllLabel(string $field): string {
+    return match($field) {
+        'routes'=>achbotMessage('payment.campaigns.all_routes'),
+        'servers'=>achbotMessage('payment.campaigns.all_servers'),
+        'categories'=>achbotMessage('payment.campaigns.all_categories'),
+        'plans'=>achbotMessage('payment.campaigns.all_plans'),
+        'segments'=>achbotMessage('payment.campaigns.all_customers')
+    };
+}
+function achbotPromoGuideCampaignRich(array $e,array $sections,array $rows): array {
+    return achbotPromotionContentView(achbotPromotionRichPreviewPages($sections),$rows,$e['guide']['content_page']??0,
+        static fn($label,$page)=>achbotPromoGuideRow($e,$label,'contentpage_'.$page));
+}
+function achbotPromoGuideCampaignSettings(mysqli $db,array $e,array $fields,array $section): array {
+    $d=$e['draft'];$kind=$e['guide']['section'];[$heading,$fs]=$section;
+    $help=match($kind) {
+        'scope'=>[achbotMessage('phone_admin.scope_and')],
+        'schedule'=>[achbotMessage('payment.campaigns.schedule_help')],
+        'limits'=>[achbotMessage('payment.campaigns.quota_help'),achbotMessage('payment.campaigns.priority_help'),achbotMessage('payment.campaigns.stack_help')],
+        'copy'=>[achbotMessage('payment.campaigns.copy_help')]
+    };
+    $sections=[['heading'=>$kind==='scope'?achbotMessage('payment.campaigns.preview_scope'):$heading,'lines'=>$help]];
+    $rows=[];
+    if ($kind==='limits' && $d['id']!==null) {
+        $quota=achbotDiscountQuotaFacts($db,$d['id']);
+        $format=static fn(int $n):string=>$n===-1?achbotMessage('payment.promotions.none'):number_format($n);
+        $sections[]=['heading'=>achbotMessage('payment.campaigns.quota_live'),'lines'=>$quota===null?
+            [achbotMessage('payment.promotions.missing_target')]:[
+                $fields['remaining'].': '.$format($quota['remaining']),
+                achbotMessage('payment.campaigns.quota_reserved').': '.$format($quota['held']),
+                achbotMessage('payment.campaigns.quota_available').': '.$format($quota['available']),
+                $fields['limit'].': '.$format($quota['user_limit'])
+            ]];
+        $sections[]=['heading'=>achbotMessage('payment.campaigns.quota_working'),'lines'=>[
+            $d['remaining_changed']?achbotMessage('payment.campaigns.quota_proposed').': '.$format($d['remaining']):
+                achbotMessage('payment.campaigns.quota_unchanged')
+        ]];
+    }
+    foreach ($fs as $f) {
+        $rows[]=achbotPromoGuideRow($e,achbotPromoGuideCampaignFieldAction($d,$f),'field_'.$f);
+        if ($f==='remaining' && $d['id']!==null) continue;
+        if (in_array($f,['servers','categories','plans'],true)) {
+            $ids=achbotPromoGuideScopeIds($d,$f);
+            $lines=$ids===null?[achbotPromoGuideCampaignAllLabel($f)]:
+                ($ids?array_merge([achbotMessage('payment.promotions.guide_selected_count',['count'=>count($ids)])],
+                    achbotAudienceProjectionIds($db,$f,$ids,true)):[achbotMessage('payment.promotions.guide_no_selection')]);
+        } elseif ($f==='routes') {
+            $labels=achbotPromoGuideRoutes(true);
+            $lines=array_map(static fn($route)=>$labels[$route],$d['config']['routes']);
+        } elseif (in_array($f,['publictitle','publicdescription'],true)) $lines=[achbotPromoGuideCampaignCopyValue($d,$f)];
+        else {
+            $v=achbotPromoGuideValue($db,$d,$f);
+            if (in_array($f,['min','cap'],true) && $d[$f]>0) $v=number_format($d[$f]).achbotMessage('labels.currency_toman_suffix');
+            $lines=[$v];
+        }
+        $sections[]=['heading'=>$fields[$f],'lines'=>$lines];
+    }
+    $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.customer_groups.back'),'home');
+    return achbotPromoGuideCampaignRich($e,$sections,$rows);
+}
 function achbotPromoGuideView(mysqli $db,array $e): array {
     $d=$e['draft'];$n=$e['guide']??['screen'=>'home'];$screen=$n['screen'];$rows=[];
+    $campaign=$d['mode']==='campaign';
+    if ($campaign && array_key_exists('selection',$n)) {
+        if ($n['field']==='routes') $d['config']['routes']=$n['selection'];
+        else achbotPromoGuideScopeSet($d,$n['field'],$n['selection']);
+    }
     $fields=achbotPromotionEditorFields($d['mode'],in_array($d['mode'],['coupon','gift'],true) && $d['id']===null);
+    if ($campaign && $d['id']===null) $fields['remaining']=achbotMessage('payment.campaigns.quota_total');
     $sections=achbotPromoGuideSections($d);
     $title=achbotMessage('payment.promotions.editor');
     if ($screen==='audience_check') return achbotPromoGuideCheckView($db,$e);
     if ($screen==='home') {
         $heading=match($d['mode']){'segment'=>achbotMessage('payment.promotions.groups'),'coupon'=>achbotMessage('payment.promotions.coupons'),'gift'=>achbotMessage('payment.promotions.wallet_gifts'),'topup'=>achbotMessage('payment.promotions.wallet_topups'),default=>achbotMessage('payment.promotions.campaigns')};
+        if ($campaign) $heading=achbotMessage($d['id']===null?'payment.campaigns.new_title':'payment.campaigns.edit_title');
         $rich=[\AchBot\Presentation\AdminRich\heading($heading.' — '.($d['title']?:achbotMessage('payment.promotions.draft_untitled')),1),
-            \AchBot\Presentation\AdminRich\paragraph(achbotMessage('payment.promotions.guide_draft_status')),
+            \AchBot\Presentation\AdminRich\paragraph(achbotMessage($campaign&&$d['id']===null?'payment.campaigns.activation_status':'payment.promotions.guide_draft_status')),
             \AchBot\Presentation\AdminRich\paragraph($title)];
         if ($d['mode']!=='segment' && $d['id']!==null) {
             $current=achbotPromotionAdminRule($db,$d['id'],$d['mode']);
+            if ($campaign && $current!==null) $rich[]=\AchBot\Presentation\AdminRich\paragraph(
+                achbotPromotionHealthLabel(achbotPromotionAdminHealth($db,$current,time())));
             $rich[]=\AchBot\Presentation\AdminRich\paragraph($current!==null?
                 \AchBot\Presentation\AdminRich\catalogLiteral(achbotPromotionCurrentRuleQuota($current,time())):
                 achbotMessage('payment.promotions.missing_target'));
@@ -491,12 +598,20 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
         }
         $title=\AchBot\Presentation\AdminRich\document($rich);
         $prefix='promoE_'.$e['token'].'_';
+        if ($campaign) {
+            $rows[]=achbotPromoGuideRow($e,achbotMessage($d['id']===null?'payment.campaigns.preview_create':'payment.campaigns.preview_edit'),'preview');
+            $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.customer_groups.save_draft'),'save');
+            $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.customer_groups.back'),'exit');
+            return [$title,achbotPromotionKeyboard($rows)];
+        }
         $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.preview'),$prefix.'preview'),achbotPromotionButton(achbotMessage('payment.promotions.save'),$prefix.'save')];
         $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.draft_discard'),$prefix.'discard')];
         $rows[]=[achbotPromotionButton(achbotMessage('legacy_buttons.back_button'),'promoHome')];
     } elseif ($screen==='section') {
         [$title,$fs]=$sections[$n['section']];
-        if ($n['section']==='scope') $title.="\n\n".achbotMessage($d['mode']==='segment'?'payment.promotions.group_scope_help':'payment.promotions.commercial_scope_help');
+        if ($campaign && in_array($n['section'],['scope','schedule','limits','copy'],true))
+            return achbotPromoGuideCampaignSettings($db,$e,$fields,$sections[$n['section']]);
+        if ($n['section']==='scope' && !$campaign) $title.="\n\n".achbotMessage($d['mode']==='segment'?'payment.promotions.group_scope_help':'payment.promotions.commercial_scope_help');
         foreach ($fs as $f) $rows[]=achbotPromoGuideRow($e,achbotPromotionEditorLabel($fields[$f].': '.achbotPromoGuideValue($db,$d,$f),64),'field_'.$f);
         $rows=array_merge($rows,achbotPromoGuideNav($e));
     } elseif (in_array($screen,['scope','routes','leafscope'],true)) {
@@ -508,6 +623,10 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
             ($leaf?achbotPromoGuideScopeName($db,$f,$ids):achbotPromoGuideValue($db,$d,$f));
         if ($leaf && !$ids && ($n['list_purpose']??'users')!=='users')
             $summary=achbotMessage(($n['list_purpose']??null)==='referrer'?'payment.promotions.any_referrer':'payment.promotions.all');
+        if ($campaign && $f==='segments') {
+            if ($ids===null && achbotPromoGuideScopeIds($d,$f)===null) $summary=achbotMessage('payment.campaigns.all_customers');
+            $title.="\n".achbotMessage('payment.campaigns.group_help');
+        }
         $title.="\n".htmlspecialchars($summary,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
         if ($userList) $title.="\n\n".achbotMessage('payment.promotions.help_users');
         if ($leaf && ($n['list_purpose']??null)==='users' && ($n['operation']??null)==='replace') {
@@ -516,7 +635,8 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
                 'added'=>count(array_diff($ids,$old['ids'])),'removed'=>count(array_diff($old['ids'],$ids))]);
         }
         if ($screen==='routes') {
-            foreach (achbotPromoGuideRoutes() as $k=>$label) {
+            if ($campaign) $rows[]=achbotPromoGuideRow($e,(count($d['config']['routes'])===count(achbotPromoGuideRoutes())?'✅ ':'⬜ ').achbotPromoGuideCampaignAllLabel('routes'),'all');
+            foreach (achbotPromoGuideRoutes($campaign) as $k=>$label) {
                 if ($d['mode']==='coupon' && $k==='auto_renew') continue;
                 $rows[]=achbotPromoGuideRow($e,(in_array($k,$d['config']['routes'],true)?'✅ ':'⬜ ').$label,'toggle_'.$k);
             }
@@ -550,6 +670,14 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
                 if ($userList) $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.selection_summary'),'user_summary');
             }
         }
+        if ($campaign && !$leaf) {
+            $all=$screen==='routes'?count($d['config']['routes'])===count(achbotPromoGuideRoutes()):achbotPromoGuideScopeIds($d,$f)===null;
+            if ($screen!=='routes') $rows[]=achbotPromoGuideRow($e,($all?'✅ ':'⬜ ').achbotPromoGuideCampaignAllLabel($f),'all');
+            if ($f==='segments') $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.campaigns.new_group'),'create_group');
+            $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.campaigns.selection_confirm'),'confirm_selection');
+            $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.customer_groups.back'),'return');
+            return [$title,achbotPromotionKeyboard($rows)];
+        }
         $rows[]=$leaf?[achbotPromotionButton(achbotMessage(match($n['list_purpose']??'users'){'users'=>'payment.promotions.clear_ids','referrer'=>'payment.promotions.any_referrer',default=>'payment.promotions.all'}),achbotPromoGuideCallback($e,'none'))]:[achbotPromotionButton(achbotMessage('payment.promotions.all'),achbotPromoGuideCallback($e,'all')),achbotPromotionButton(achbotMessage('payment.promotions.guide_no_selection'),achbotPromoGuideCallback($e,'none'))];
         $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.guide_done'),$leaf?'leafdone':'return');
         if ($leaf) $rows[]=achbotPromoGuideRow($e,achbotMessage('legacy_buttons.back_button'),
@@ -561,8 +689,10 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
         $rows[]=achbotPromoGuideRow($e,achbotMessage('legacy_buttons.back_button'),'return');
     } elseif ($screen==='choice') {
         $f=$n['field'];$title=$fields[$f]."\n";
+        if ($campaign && $f==='stack') $title.=achbotMessage('payment.campaigns.stack_help')."\n";
         $title.=htmlspecialchars(achbotPromotionLiteralExcerpt(achbotPromoGuideValue($db,$d,$f),achbotPromotionMessageRoom($title)),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
         $choices=match($f) {
+            'stack'=>['yes'=>achbotMessage('payment.promotions.guide_on'),'no'=>achbotMessage('payment.promotions.guide_off')],
             'money'=>['fixed'=>achbotMessage('payment.promotions.guide_fixed'),'percent'=>achbotMessage('payment.promotions.guide_percent'),'zero'=>achbotMessage('payment.promotions.guide_no_discount')],
             'days','volume'=>['fixed'=>achbotMessage('payment.promotions.guide_fixed'),'percent'=>achbotMessage('payment.promotions.guide_percent'),'multiplier'=>achbotMessage('payment.promotions.guide_multiplier'),'zero'=>achbotMessage('payment.promotions.guide_no_gift'),'unitcap'=>achbotMessage('payment.promotions.guide_cap'),'uncap'=>achbotMessage('payment.promotions.guide_no_cap')],
             'start'=>['now'=>achbotMessage($d['id']===null?'payment.promotions.start_on_activation':'payment.promotions.guide_now'),'exact'=>achbotMessage('payment.promotions.guide_exact_date')],
@@ -572,6 +702,24 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
             'publictitle','publicdescription'=>['text'=>achbotMessage('payment.promotions.edit'),'clear'=>achbotMessage('payment.promotions.guide_clear')],
             default=>throw new LogicException('promotion_field')
         };
+        if ($campaign && in_array($f,['start','end'],true)) {
+            $title=achbotMessage($f==='start'?'payment.campaigns.start_title':'payment.campaigns.end_title')."\n".
+                htmlspecialchars(achbotPromoGuideValue($db,$d,$f),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8')."\n".
+                achbotMessage('payment.campaigns.schedule_help');
+            $choices=$f==='start'?['now'=>achbotMessage($d['id']===null?'payment.campaigns.start_activation':'payment.promotions.guide_now'),
+                'exact'=>achbotMessage('payment.campaigns.exact_date')]:
+                ['hours'=>achbotMessage('payment.campaigns.end_hours'),'days'=>achbotMessage('payment.campaigns.end_days'),
+                'exact'=>achbotMessage('payment.campaigns.exact_date'),'unlimited'=>achbotMessage('payment.campaigns.end_unlimited')];
+        }
+        if ($campaign && in_array($f,['publictitle','publicdescription'],true)) {
+            $choices=['text'=>achbotMessage('payment.promotions.edit')];
+            if (isset($d['config'][$f==='publictitle'?'public_title':'public_description']))
+                $choices['clear']=achbotMessage('payment.promotions.guide_clear');
+            foreach ($choices as $k=>$v) $rows[]=achbotPromoGuideRow($e,$v,'choose_'.$k);
+            $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.customer_groups.back'),'return');
+            return achbotPromoGuideCampaignRich($e,[['heading'=>$fields[$f],'lines'=>[
+                achbotMessage('payment.campaigns.copy_help'),achbotPromoGuideCampaignCopyValue($d,$f)]]],$rows);
+        }
         if ($f==='money' && in_array($d['mode'],['gift','topup'],true)) {
             $choices=['fixed'=>achbotMessage('payment.promotions.wallet_fixed')];
             if ($d['mode']==='topup') $choices['percent']=achbotMessage('payment.promotions.wallet_percent');
@@ -698,6 +846,7 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
             if ($choice==='text' && $f!=='code') $title=achbotPromotionEditorPrompt($f,$d['mode']);
             $title=$fields[$f].($context!==''?"\n".$context:'')."\n".$title;
         }
+        if ($campaign && $n['field']==='title') $title=achbotMessage('payment.campaigns.name_prompt')."\n\n".achbotMessage('payment.campaigns.internal_name');
         $back=match($n['choice']) {
             'search','numeric_ids','numeric_add','numeric_remove','numeric_replace'=>'searchback',
             'editvalue','audience_check'=>'tree',
@@ -747,7 +896,22 @@ function achbotPromoGuideDigits(string $value): string {
 function achbotPromoGuideAction(mysqli $db,array &$e,string $action,int $now): bool {
     $d=&$e['draft'];$n=$e['guide']??['screen'=>'home'];$screen=$n['screen'];$write=false;
     $sections=achbotPromoGuideSections($d);
-    if ($action==='searchback' && $screen==='input' && in_array($n['choice'],['search','numeric_ids','numeric_add','numeric_remove','numeric_replace'],true)) {$n['screen']=$n['return_screen'];unset($n['choice'],$n['return_screen']);}
+    if ($d['mode']==='campaign' && preg_match('/^contentpage_([0-9]+)$/D',$action,$m)) {
+        if (!(($screen==='section' && in_array($n['section'],['scope','schedule','limits','copy'],true)) ||
+            ($screen==='choice' && in_array($n['field'],['publictitle','publicdescription'],true))))
+            throw new DomainException('promotion_editor_stale');
+        $n['content_page']=achbotPromotionInputInt($m[1]);$e['guide']=$n;return false;
+    }
+    unset($n['content_page']);
+    if ($d['mode']==='campaign' && $screen==='home' && in_array($action,['section_name','section_eligibility'],true)) {
+        $n=$action==='section_name'?['screen'=>'input','section'=>'name','field'=>'title','choice'=>'text']:
+            ['screen'=>'scope','section'=>'eligibility','field'=>'segments','after'=>0,'selection'=>achbotPromoGuideScopeIds($d,'segments')];
+    } elseif ($d['mode']==='campaign' && $action==='return' && in_array($n['section']??null,['name','eligibility'],true)) $n=['screen'=>'home'];
+    elseif ($d['mode']==='campaign' && $action==='confirm_selection' && in_array($screen,['scope','routes'],true) && array_key_exists('selection',$n)) {
+        $ids=$n['selection'];if ($ids===[]) throw new InvalidArgumentException('campaign_empty_selection');
+        if ($screen==='routes') $d['config']['routes']=$ids;else achbotPromoGuideScopeSet($d,$n['field'],$ids);
+        $n=$n['section']==='eligibility'?['screen'=>'home']:['screen'=>'section','section'=>$n['section']];$write=true;
+    } elseif ($action==='searchback' && $screen==='input' && in_array($n['choice'],['search','numeric_ids','numeric_add','numeric_remove','numeric_replace'],true)) {$n['screen']=$n['return_screen'];unset($n['choice'],$n['return_screen']);}
     elseif ($action==='check_user' && in_array($screen,['tree','audience_check'],true) && empty($n['path']) && empty($e['numeric_user_ids'])) {
         $n['screen']='input';$n['choice']='audience_check';
     }
@@ -781,16 +945,20 @@ function achbotPromoGuideAction(mysqli $db,array &$e,string $action,int $now): b
     elseif ($screen==='section' && preg_match('/^field_([a-z]+)$/D',$action,$m) && in_array($m[1],$sections[$n['section']][1],true)) {
         $f=$m[1];$n['field']=$f;
         if (in_array($f,['legacyaudience','legacytarget'],true)) $n['screen']='legacy_scope';
+        elseif ($f==='stack' && $d['mode']==='campaign') $n['screen']='choice';
         elseif ($f==='stack') {$d['config']['stack']=!$d['config']['stack'];$write=true;}
         elseif (in_array($f,['servers','plans','categories','segments'],true)) {$n['screen']='scope';$n['after']=0;}
         elseif ($f==='routes') $n['screen']='routes';
         elseif (in_array($f,['audience','definition'],true)) {$n['screen']='tree';$n['path']=[];}
         elseif (in_array($f,['title','code','priority'],true)) {$n['screen']='input';$n['choice']=$f==='priority'?'number':'text';}
         else $n['screen']='choice';
+        if ($d['mode']==='campaign' && in_array($n['screen'],['scope','routes'],true))
+            $n['selection']=$f==='routes'?$d['config']['routes']:achbotPromoGuideScopeIds($d,$f);
     } elseif (in_array($screen,['scope','routes','leafscope'],true)) {
         $leaf=$screen==='leafscope';
         $f=$leaf?$n['list_field']:$n['field'];$routes=$screen==='routes';
-        $ids=$leaf?($n['leaf_ids']??[]):($routes?$d['config']['routes']:achbotPromoGuideScopeIds($d,$f));
+        $pending=$d['mode']==='campaign' && array_key_exists('selection',$n);
+        $ids=$pending?$n['selection']:($leaf?($n['leaf_ids']??[]):($routes?$d['config']['routes']:achbotPromoGuideScopeIds($d,$f)));
         if (preg_match('/^toggle_([a-z_0-9]+)$/D',$action,$m)) {
             $value=$routes?$m[1]:achbotPromotionInputInt($m[1],1);
             if ($routes) {
@@ -805,13 +973,15 @@ function achbotPromoGuideAction(mysqli $db,array &$e,string $action,int $now): b
             $ids=in_array($value,$ids,true)?array_values(array_filter($ids,fn($id)=>$id!==$value)):array_merge($ids,[$value]);
             if ($leaf && ($n['single']??false) && in_array($value,$ids,true)) $ids=[$value];
             if (!$routes && !($leaf && ($n['list_purpose']??null)==='users')) sort($ids,SORT_NUMERIC);
-            if ($leaf) $n['leaf_ids']=$ids;
+            if ($pending) $n['selection']=$ids;
+            elseif ($leaf) $n['leaf_ids']=$ids;
             else {
                 if ($routes) $d['config']['routes']=$ids;else achbotPromoGuideScopeSet($d,$f,$ids);
                 $write=true;
             }
         } elseif (in_array($action,['all','none'],true)) {
-            if ($leaf) $n['leaf_ids']=[];else {
+            if ($pending) $n['selection']=$action==='none'?[]:($routes?array_keys(achbotPromoGuideRoutes()):null);
+            elseif ($leaf) $n['leaf_ids']=[];else {
                 if ($routes) {$r=array_keys(achbotPromoGuideRoutes());if ($d['mode']==='coupon') $r=array_values(array_diff($r,['auto_renew']));$d['config']['routes']=$action==='all'?$r:[];}
                 else achbotPromoGuideScopeSet($d,$f,$action==='all'?null:[]);
                 $write=true;
@@ -856,13 +1026,15 @@ function achbotPromoGuideAction(mysqli $db,array &$e,string $action,int $now): b
     } elseif ($screen==='choice' && preg_match('/^choose_([a-z]+)$/D',$action,$m)) {
         $f=$n['field'];$v=$m[1];
         $allowed=match($f) {
-            'money'=>['fixed','percent','zero'],'volume','days'=>['fixed','percent','multiplier','zero','unitcap','uncap'],
+            'stack'=>['yes','no'],'money'=>['fixed','percent','zero'],'volume','days'=>['fixed','percent','multiplier','zero','unitcap','uncap'],
             'start'=>['now','exact'],'end'=>['exact','hours','days','unlimited'],'remaining','limit'=>['number','unlimited'],
             'min','cap'=>['number','zero'],'publictitle','publicdescription'=>['text','clear'],default=>[]
         };
         if ($f==='money' && in_array($d['mode'],['gift','topup'],true)) $allowed=$d['mode']==='gift'?['fixed']:['fixed','percent'];
         if (!in_array($v,$allowed,true)) throw new DomainException('promotion_editor_stale');
-        if (in_array($v,['zero','now','unlimited','clear','uncap'],true)) {
+        if ($f==='stack' && $d['mode']==='campaign') {
+            $d=achbotPromotionEditorApply($d,$f,$v,$now);$n=['screen'=>'section','section'=>$n['section']];$write=true;
+        } elseif (in_array($v,['zero','now','unlimited','clear','uncap'],true)) {
             if ($v==='uncap') unset($d['config'][$f]['cap']);
             else $d=achbotPromotionEditorApply($d,$f,match($v){'zero'=>'0','now'=>'now','clear'=>'-','unlimited'=>$f==='end'?'none':'-1'},$now);
             $n=['screen'=>'section','section'=>$n['section']];$write=true;
@@ -1000,7 +1172,8 @@ function achbotPromoGuideInput(array &$e,string $text,int $now): bool {
             if (in_array($f,['volume','days'],true) && $cap!==null && in_array($choice,['fixed','percent','multiplier'],true)) $value.=' '.$cap;
             $d=achbotPromotionEditorApply($d,$f,$value,$now);
         }
-        $n=$choice==='advanced'?['screen'=>'tree','section'=>$n['section'],'field'=>$f,'path'=>[]]:['screen'=>'section','section'=>$n['section']];
+        $n=$d['mode']==='campaign' && $f==='title'?['screen'=>'home']:
+            ($choice==='advanced'?['screen'=>'tree','section'=>$n['section'],'field'=>$f,'path'=>[]]:['screen'=>'section','section'=>$n['section']]);
         $write=true;
     }
     $e['guide']=$n;$e['field']=$n['screen']==='input'?'guide':null;return $write;

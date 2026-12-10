@@ -469,6 +469,10 @@ REQUIRED_CURRENT_CASES = {
 # These suites expose single-scenario evidence rather than strict/off pairs.
 REQUIRED_SCENARIOS = {
     "broadcast_automation": (
+        "oversized_broadcast_preview_exact_frozen_rows_purpose_revision_and_rollback",
+        "oversized_marketing_group_exact_revision_and_recipient_policy",
+        "oversized_automation_observe_true_false_unknown_review_and_atomic_occurrence",
+        "oversized_automation_consumer_parameter_overhead_and_cooldown",
         "condition_episodes_consent_and_deep_cleanup_independence",
         "permanent_end_archive_and_independent_current_dispatch_stop",
         "terminal_automation_members_retention_preserves_occurrences_and_resume_fences",
@@ -520,6 +524,15 @@ REQUIRED_SCENARIOS = {
         "wallet specific report filters, truthful labels and safe unused draft discard",
     ),
     "current_promotion_commerce": (
+        "actual_oversized_automation_review_repeatable_snapshot_and_failure_ownership",
+        "campaign_rich_settings_incomplete_copy_and_list_states",
+        "campaign_large_composed_group_union_preview_and_activation",
+        "campaign_large_catalogue_admission_historical_attribution_and_live_quota",
+        "campaign_working_only_confirmed_selection_and_rollback",
+        "campaign_explicit_save_resume_dirty_exit",
+        "campaign_nested_group_stale_preview_and_atomic_activation",
+        "campaign_explicit_resume_end_archive_and_retained_report",
+        "campaign_upgrade_inventory_readonly_legacy_classification_and_inline",
         "group_schema_widen_preserves_live_data_and_unrelated_sessions",
         "group_every_condition_contextual_period_scope_edit_zero_and_preview_integrity",
         "group_equal_size_true_set_delta_restricted_search_readonly_stale_target",
@@ -528,6 +541,7 @@ REQUIRED_SCENARIOS = {
         "group_archived_similar_independent_creation",
         "group_large_working_selection_exceeds_legacy_text_capacity",
         "group_large_independent_predicates_preview_confirm_equal_delta_unknown",
+        "group_oversized_composition_preview_confirm_saved_members_search_and_keyset",
         "group_archive_complete_paginated_dependencies_restore_no_reactivation",
         "rich_nested_exact_history_windows_activity_counts_and_subscription_scope",
         "rich_commercial_full_literal_policy_forward_backward_sample_and_approval",
@@ -558,6 +572,8 @@ REQUIRED_SCENARIOS = {
         "actual_preview_retires_only_exact_old_controls_after_verified_new_approval",
     ),
     "current_audience_promotions": (
+        "oversized_subscription_scope_cartesian_exists_negation_and_locked_facts",
+        "oversized_query_overhead_and_distinct_numeric_physical_row_identity",
         "individual_locked_and_set_selection_same_facts_and_keyset",
         "count_zero_window_unknown_and_registration_composition",
         "stored_local_valid_expiring_unlimited_and_exact_multi_scope",

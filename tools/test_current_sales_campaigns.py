@@ -1,0 +1,304 @@
+#!/usr/bin/env python3
+"""Source-real explicit-save campaign UX, using the existing isolated route fixture."""
+import itertools
+import json
+import subprocess
+from pathlib import Path
+import database_fixture as owned
+from customer_route_driver import DRIVER,write_route_driver
+from catalog_fixture import message
+from rich_presentation_fixture import visible_body
+
+ROOT=Path(__file__).resolve().parents[1]
+DB=owned.NAMES[1]
+
+def verify_campaigns():
+    cases=[]
+    with owned.owned_database(databases=(DB,)) as (w,env):
+        def sql(q):return owned.sql_command(w,env,q,DB).strip()
+        sql("INSERT INTO setting(type,value) VALUES ('BOT_STATES','{}'),('PAYMENT_KEYS','{}') ON DUPLICATE KEY UPDATE value=VALUES(value)")
+        sql("""INSERT INTO customer_segments(title,definition,revision) VALUES ('Group one','{"kind":"users","ids":[1001]}',REPEAT('a',32)),('Group two','{"kind":"everyone"}',REPEAT('b',32))""")
+        sql("INSERT INTO server_info(id,title,ucount,remark,flag,active) VALUES (1,'Fixture server','10','','',1),(2,'Second server','10','','',1);"
+            "INSERT INTO server_categories(id,title,active) VALUES (1,'Fixture category',1);"
+            "INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date) VALUES (1,1,1,'Fixture plan',86400,1073741824,1000,'',1,'fixture')")
+        driver=w/'campaign-routes.php'
+        probe="""case 'audience_probe':
+    require_once $root.'/src/Finance/PromotionRules.php';
+    $now=time();
+    $rule=achbotProviderRow($connection,'SELECT * FROM discounts WHERE id=?','i',[(int)$spec['rule']]);
+    $policy=achbotPromotionAudienceDefinition($connection,$rule,json_decode($rule['rule_config'],true,512,JSON_THROW_ON_ERROR),$now);
+    if ($policy===null) {$events[]=['probe',null];break;}
+    $facts=[];
+    foreach ($spec['uids'] as $uid) {
+        $id=(int)achbotProviderRow($connection,'SELECT id FROM users WHERE userid=?','i',[$uid])['id'];
+        $facts[]=achbotAudienceMatchFact($connection,$id,$policy['definition'],$now);
+    }
+    $events[]=['probe',$facts];break;
+"""
+        write_route_driver(driver,DRIVER.replace("case 'promotion_report':",probe+"case 'promotion_report':"))
+        updates=itertools.count(970000)
+        def run(op="promotion_admin",**kw):
+            kw.setdefault('actor',9001)
+            p=subprocess.run(['php','-d','allow_url_fopen=0','-d','disable_functions=curl_exec,fsockopen,pfsockopen,stream_socket_client,mail,exec,shell_exec,system,passthru,popen,proc_open',str(driver),str(ROOT),str(w/'mysql.sock'),DB,json.dumps(dict(op=op,update_id=next(updates),**kw))],env=env,capture_output=True,text=True,timeout=25)
+            assert p.returncode==0,(kw,p.stdout[-2500:],p.stderr[-2500:])
+            return json.loads(p.stdout)
+        def controls(r):
+            return [b for ev in r['events'] if ev[0] in ('send','edit') and ev[2]
+                for row in json.loads(ev[2]).get('inline_keyboard',[]) for b in row if 'callback_data' in b]
+        def body(r):
+            return json.dumps([ev[1] for ev in r['events'] if ev[0] in ('send','edit')],ensure_ascii=False)
+        def rich(r):
+            payload=next(ev[1] for ev in reversed(r['events']) if ev[0] in ('send','edit'))
+            assert isinstance(payload,dict),payload
+            return visible_body(payload)
+        def actions(r):
+            return {b['callback_data'].split('_',2)[2]:b for b in controls(r) if b['callback_data'].startswith(('promoSC_','promoSG_'))}
+        def tap(r,*aa):
+            for a in aa:
+                assert a in actions(r),(a,list(actions(r)),r)
+                r=run(callback=actions(r)[a]['callback_data'])
+            return r
+        def state():return json.loads(sql("SELECT temp FROM users WHERE userid=9001"))
+        def business():return sql("CHECKSUM TABLE customer_segments,promotion_admin_drafts,discounts,pays,wallet_entries")
+        def open_campaign(title):
+            r=run(callback='promoEdit_campaign_0')
+            assert list(actions(r))==['return'],r
+            return run(text=title)
+        before=business()
+        r=run(callback='promoList_campaign_0')
+        assert message('payment.campaigns.list_empty') in body(r)
+        r=run(callback='promoSearch_campaign');r=run(text='no fixture matches')
+        assert message('payment.campaigns.list_no_match') in body(r)
+        assert message('payment.campaigns.list_empty') not in body(r)
+        run(callback='promoList_campaign_0')
+        r=open_campaign('Campaign one')
+        assert list(actions(r))==['section_name','section_copy','section_benefits','section_eligibility','section_scope','section_schedule','section_limits','preview','save','exit'],r
+        assert business()==before
+        assert state()['draft']['config']=={'routes':['standard','custom','renew'],'stack':False}
+        # The four native settings views must be complete even when no
+        # benefits are configured. Literal customer copy is not HTML.
+        r=tap(r,'section_scope')
+        scope=rich(r)
+        for key in ('route_standard','route_renew','all_servers','all_categories','all_plans'):
+            assert message('payment.campaigns.'+key) in scope,scope
+        r=tap(r,'home','section_schedule')
+        assert message('payment.campaigns.schedule_help') in rich(r)
+        r=tap(r,'field_start','choose_exact')
+        r=tap(r,'previous','return')
+        assert state()['draft']['config']=={'routes':['standard','custom','renew'],'stack':False}
+        r=tap(r,'home','section_limits')
+        assert message('payment.campaigns.quota_total') in rich(r)
+        assert message('payment.campaigns.stack_help') in rich(r)
+        r=tap(r,'home','section_copy')
+        assert rich(r).count(message('payment.campaigns.copy_unset'))==2
+        long_copy=('توضیح <A> & 😀 café | '*180)+'END'
+        r=tap(r,'field_publicdescription','choose_text');r=run(text=long_copy)
+        r=tap(r,'home','section_copy')
+        assert long_copy in rich(r)
+        r=tap(r,'field_publicdescription')
+        assert long_copy in rich(r)
+        r=tap(r,'choose_clear','home','section_copy')
+        assert rich(r).count(message('payment.campaigns.copy_unset'))==2
+        r=tap(r,'home')
+        assert business()==before
+        cases.append('campaign_rich_settings_incomplete_copy_and_list_states')
+        r=tap(r,'section_eligibility','toggle_1')
+        assert 'segments' not in state()['draft']['config'] and state()['guide']['selection']==[1]
+        r=tap(r,'return')
+        assert 'segments' not in state()['draft']['config']
+        r=tap(r,'section_eligibility','toggle_1','toggle_2','confirm_selection')
+        assert state()['draft']['config']['segments']==[1,2]
+        r=tap(r,'section_scope','field_routes','toggle_volume','return','home')
+        assert state()['draft']['config']['routes']==['standard','custom','renew']
+        r=tap(r,'section_scope','field_servers','toggle_2','confirm_selection')
+        assert 'Second server' in rich(r)
+        r=tap(r,'home')
+        assert state()['draft']['config']['scope']=={'servers':[2]}
+        assert business()==before
+        cases.append('campaign_working_only_confirmed_selection_and_rollback')
+        r=tap(r,'section_benefits','field_money','choose_percent');r=run(text='۳۵')
+        r=tap(r,'field_volume','choose_fixed');r=run(text='۲')
+        r=tap(r,'home','section_limits','field_stack','choose_yes','home')
+        r=tap(r,'section_copy','field_publictitle','choose_text');r=run(text='عنوان <literal>')
+        r=tap(r,'home','section_schedule','field_end','choose_hours');r=run(text='۷۲')
+        r=tap(r,'home')
+        assert state()['draft']['amount']==35
+        assert state()['draft']['config']['stack'] is True
+        assert business()==before
+        key=state()['working_key']
+        r=tap(r,'save')
+        original=sql(f"SELECT revision,payload FROM promotion_admin_drafts WHERE draft_key='{key}'")
+        assert original and sql("SELECT COUNT(*) FROM discounts")=='0'
+        r=run(callback='promoCampaignDrafts')
+        assert message('payment.campaigns.draft_list') in body(r),r
+        assert message('payment.customer_groups.draft_list') not in body(r),r
+        r=tap(r,'draft_'+key,'resume')
+        r=tap(r,'section_name');r=run(text='Changed')
+        assert sql(f"SELECT revision,payload FROM promotion_admin_drafts WHERE draft_key='{key}'")==original
+        cb=actions(r)['exit']['callback_data']
+        first=run(callback=cb);assert ['alert',message('payment.customer_groups.unsaved_exit'),True] in first['events'],first
+        r=run(callback=cb)
+        assert sql(f"SELECT revision,payload FROM promotion_admin_drafts WHERE draft_key='{key}'")==original
+        cases.append('campaign_explicit_save_resume_dirty_exit')
+        r=tap(r,'draft_'+key,'resume','section_eligibility','create_group')
+        r=run(text='Created in campaign');r=tap(r,'preview','confirm')
+        assert state()['guide']['selection']==[1,2,3],state()
+        assert state()['draft']['config']['segments']==[1,2]
+        r=tap(r,'confirm_selection')
+        assert state()['draft']['config']['segments']==[1,2,3]
+        r=tap(r,'section_scope','field_servers','all','confirm_selection','home')
+        saved=sql(f"SELECT revision,payload FROM promotion_admin_drafts WHERE draft_key='{key}'")
+        r=tap(r,'preview')
+        assert 'confirm' in actions(r),r
+        assert sql(f"SELECT revision,payload FROM promotion_admin_drafts WHERE draft_key='{key}'")==saved
+        cb=actions(r)['confirm']['callback_data']
+        sql("UPDATE customer_segments SET title='Changed group',revision=REPEAT('c',32) WHERE id=3")
+        assert not controls(run(callback=cb))
+        assert sql("SELECT COUNT(*) FROM discounts")=='0'
+        r=tap(r,'preview_back','preview','confirm')
+        assert sql("SELECT COUNT(*) FROM discounts WHERE rule_mode='campaign' AND is_active=1")=='1',r
+        assert sql(f"SELECT state FROM promotion_admin_drafts WHERE draft_key='{key}'")=='applied'
+        assert sql("SELECT JSON_EXTRACT(rule_config,'$.segments') FROM discounts WHERE rule_mode='campaign'").replace(' ','')=='[1,2,3]'
+        cases.append('campaign_nested_group_stale_preview_and_atomic_activation')
+        # Exercise the committed result through actual lifecycle controls.
+        def follow(r,prefix):
+            b=next(b for b in controls(r) if b['callback_data'].startswith(prefix))
+            return run(callback=b['callback_data'])
+        r=follow(r,'promoView_campaign_')
+        assert 'زمان باقی‌مانده تا پایان' in body(r),r
+        ident=sql("SELECT id FROM discounts WHERE rule_mode='campaign'")
+        original=sql(f"SELECT starts_at,ends_at,expire_count FROM discounts WHERE id={ident}")
+        r=follow(r,'promoState_pause_')
+        assert sql(f"SELECT is_active FROM discounts WHERE id={ident}")=='0'
+        r=follow(r,'promoState_enable_')
+        assert sql(f"SELECT is_active FROM discounts WHERE id={ident}")=='0'
+        r=tap(r,'confirm')
+        assert sql(f"SELECT is_active FROM discounts WHERE id={ident}")=='1'
+        assert sql(f"SELECT starts_at,ends_at,expire_count FROM discounts WHERE id={ident}")==original
+        r=follow(r,'promoView_campaign_')
+        r=follow(r,'promoAsk_campaign_end_')
+        assert sql(f"SELECT is_active FROM discounts WHERE id={ident}")=='1'
+        r=follow(r,'promoState_end_')
+        assert sql(f"SELECT is_active,ended_at IS NOT NULL FROM discounts WHERE id={ident}")=='0\t1'
+        r=follow(r,'promoAsk_campaign_archive_')
+        r=follow(r,'promoState_archive_')
+        assert sql(f"SELECT archived_at IS NOT NULL FROM discounts WHERE id={ident}")=='1'
+        r=follow(r,'promoReport_')
+        assert controls(r)
+        assert sql(f"SELECT starts_at,ends_at,expire_count FROM discounts WHERE id={ident}")==original
+        cases.append('campaign_explicit_resume_end_archive_and_retained_report')
+        # Deletion is explicit and never changes the saved campaign.
+        r=run(callback='promoCampaignDrafts')
+        assert message('payment.campaigns.draft_empty') in body(r),r
+        r=tap(r,'back')
+        r=follow(r,'promoEdit_campaign_0_');r=run(text='Temporary deletion fixture')
+        temporary=state()['working_key'];r=tap(r,'save')
+        r=run(callback='promoCampaignDrafts');r=tap(r,'draft_'+temporary,'delete')
+        assert message('payment.campaigns.draft_delete_confirm') in body(r),r
+        assert sql(f"SELECT state FROM promotion_admin_drafts WHERE draft_key='{temporary}'")=='open'
+        rule=sql("CHECKSUM TABLE discounts,pays,wallet_entries")
+        r=tap(r,'delete_confirm')
+        assert sql("CHECKSUM TABLE discounts,pays,wallet_entries")==rule
+        assert sql(f"SELECT COUNT(*) FROM promotion_admin_drafts WHERE draft_key='{temporary}' AND state='open'")=='0'
+        assert message('payment.campaigns.draft_empty') in body(r),r
+        # Two individually valid groups whose combined parameter count
+        # exceeds the native prepared-statement protocol boundary.
+        def sql_input(q):
+            subprocess.run(['mariadb','--no-defaults','--default-character-set=utf8mb4','--protocol=SOCKET','--socket='+str(w/'mysql.sock'),'-uroot',DB],
+                input=q,text=True,env=env,check=True,timeout=30)
+        ids=[2001,2002,2003,2004]+list(range(200000,204100))
+        sql_input("INSERT INTO users(userid,name,username,refcode,wallet,date,first_start) VALUES "+
+            ','.join(f"({uid},'Fixture','fixture','0',50000,'{'' if uid==2004 else '1700000000'}','sent')" for uid in ids)+";")
+        a=list(range(100000,132997))+[1001,9001,2001]
+        b=list(range(200000,232996))+[1001,9002,2002,2004]
+        for title,definition,rev in [('Large A',{'kind':'users','ids':a},'a'),('Large B',
+            {'kind':'all','conditions':[{'kind':'users','ids':b},{'kind':'registered','operator':'at_least','days':1}]},'b')]:
+            definition=json.dumps(definition,separators=(',',':'))
+            sql_input(f"INSERT INTO customer_segments(title,definition,revision) VALUES ('{title}','{definition}',REPEAT('{rev}',32));")
+        a_id=int(sql("SELECT id FROM customer_segments WHERE title='Large A'"))
+        b_id=int(sql("SELECT id FROM customer_segments WHERE title='Large B'"))
+        r=tap(r,'back');r=follow(r,'promoEdit_campaign_0_');r=run(text='Large combined fixture')
+        r=tap(r,'section_benefits','field_money','choose_percent');r=run(text='10');r=tap(r,'home')
+        r=tap(r,'section_eligibility','toggle_'+str(a_id),'toggle_'+str(b_id),'confirm_selection')
+        r=tap(r,'section_limits','field_remaining','choose_number');r=run(text='3');r=tap(r,'home')
+        before=business()
+        r=tap(r,'preview')
+        assert 'confirm' in actions(r),r
+        expected=4105
+        assert state()['preview']['count']==expected,state()['preview']
+        assert business()==before
+        r=tap(r,'confirm')
+        assert sql("SELECT COUNT(*) FROM discounts WHERE title='Large combined fixture' AND is_active=1")=='1'
+        rid=int(sql("SELECT id FROM discounts WHERE title='Large combined fixture'"))
+        assert run('audience_probe',rule=rid,uids=[1001,2001,2002,2003,2004])['events'][0]==['probe',[True,True,True,False,None]]
+        # Exercise normal catalogue, checkout and admission using the real
+        # source routes; only the owned socket fixture has synthetic rows.
+        settings=dict(sellState='on',walletState='on',remark='digits',agencyState='on',agencyPlanDiscount='off',plandelkhahState='on',gbPrice=10,dayPrice=20,individualExistence='on',renewAccountState='on',increaseTimeState='on',increaseVolumeState='on',cartToCartState='on')
+        sql("UPDATE setting SET value='"+json.dumps(settings)+"' WHERE type='BOT_STATES'")
+        sql("""UPDATE setting SET value='{"bankAccount":"fixture-bank","holderName":"fixture-holder"}' WHERE type='PAYMENT_KEYS';
+            UPDATE server_info SET state=1,ucount='100',remark='fixture' WHERE id=2;
+            INSERT INTO server_config(id,panel_url,type,username,password,provider_connection_id,provider_instance_key,provider_version,provider_enabled)
+            VALUES (2,'https://fixture.invalid','pasarguard','fixture','fixture',2,REPEAT('a',32),'5.5.1',1);
+            INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids)
+            VALUES (7,1,2,'Large fixture plan',2592000,2147483648,100,'description',1,'fixture','[1]');""")
+        def plan_label(uid):
+            result=run('catalogue',actor=uid,callback='selectCategory1_2_none')
+            return next(b['text'] for b in controls(result) if b['callback_data']=='catalogueDetail7_1_none_standard_0')
+        assert '🎁' in plan_label(2001)
+        assert '🎁' in plan_label(2002)
+        assert '🎁' not in plan_label(2003)
+        assert '🎁' not in plan_label(2004)
+        def checkout(uid,expected_price):
+            r=run('standard',actor=uid,callback='selectPlan7_1_none')
+            pay,h,price=sql(f"SELECT id,hash_id,price FROM pays WHERE user_id={uid} ORDER BY id DESC LIMIT 1").split('\t')
+            assert int(price)==expected_price,r
+            return int(pay),h
+        pay,h=checkout(1001,90)
+        issued=run('discount_issue_fixture',actor=1001,pay=pay,hash=h)['events'][0]
+        assert issued==['issue','issued'],issued
+        op=int(sql(f"SELECT checkout_operation_id FROM pays WHERE id={pay}"))
+        original_quote=sql(f"SELECT quote_payload FROM service_operations WHERE id={op}")
+        quote=json.loads(original_quote)
+        attr=quote['request']['policy']['promotion_audience'][0]
+        assert attr['rule_id']==rid and [x['id'] for x in attr['segments']]==[a_id,b_id],attr
+        assert all(len(x['revision'])==64 for x in attr['segments'])
+        assert {x['id']:x['revision'] for x in attr['segments']}=={x['id']:x['revision'] for x in quote['request']['policy']['campaign']['segments']}
+        assert sql(f"SELECT state FROM discount_redemptions WHERE discount_id={rid}")=='held'
+        before=business()
+        r=run(callback=f'promoEdit_campaign_{rid}');r=tap(r,'section_limits')
+        live=rich(r)
+        assert message('payment.campaigns.quota_reserved')+': 1' in live,live
+        assert message('payment.campaigns.quota_available')+': 2' in live,live
+        r=tap(r,'field_remaining','choose_number');r=run(text='7')
+        proposed=rich(r)
+        assert message('payment.campaigns.quota_proposed')+': 7' in proposed,proposed
+        assert message('payment.campaigns.quota_available')+': 2' in proposed,proposed
+        r=tap(r,'home')
+        cb=actions(r)['exit']['callback_data'];run(callback=cb);run(callback=cb)
+        assert business()==before
+        assert sql(f"SELECT expire_count FROM discounts WHERE id={rid}")=='3'
+        sql(f"UPDATE customer_segments SET archived_at=UTC_TIMESTAMP() WHERE id={b_id}")
+        assert run('audience_probe',rule=rid,uids=[1001])['events'][0]==['probe',None]
+        assert '🎁' not in plan_label(2001)
+        assert sql(f"SELECT quote_payload FROM service_operations WHERE id={op}")==original_quote
+        for group in (a_id,b_id):
+            report=run('promotion_report',rule=rid,filter={'audience':group})['events'][0][1]
+            assert report['held']==1,report
+        assert run('discount_issue_fixture',actor=1001,pay=pay,hash=h)['events'][0]==['issue','issued']
+        cases.append('campaign_large_composed_group_union_preview_and_activation')
+        cases.append('campaign_large_catalogue_admission_historical_attribution_and_live_quota')
+        # Inventory is read-only even with both obsolete audience forms.
+        sql("""UPDATE discounts SET audience_type='user',audience_user_id=1001,
+        rule_config=JSON_SET(rule_config,'$.audience',JSON_OBJECT('kind','everyone'))
+        WHERE rule_mode='campaign'""")
+        before=business()
+        inv=sql((ROOT/'tools/sales_campaign_252_inventory.sql').read_text())
+        assert '\t1\t1\t' in inv,inv
+        assert business()==before
+        cases.append('campaign_upgrade_inventory_readonly_legacy_classification_and_inline')
+    return cases
+
+if __name__=='__main__':
+    import argparse
+    parser=argparse.ArgumentParser();parser.add_argument('--run-disposable',action='store_true',required=True);parser.parse_args()
+    print(json.dumps({'cases':verify_campaigns()},ensure_ascii=False))

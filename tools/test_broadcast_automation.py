@@ -41,7 +41,13 @@ try {
         'discard'=>locked($db,fn()=>achbotBroadcastDiscardLocked($db,$actor,$primary,$id,$spec['token'])),
         'manage'=>locked($db,fn()=>achbotBroadcastQueueActionLocked($db,$actor,$primary,$id,$spec['action'],$spec['input']??null,$spec['html']??null)),
         'stage'=>locked($db,fn()=>achbotAutomationStageEditLocked($db,$actor,$primary,$id,$spec['revision'])),
-        'draft_preview'=>achbotBroadcastPreviewDraft($db,$actor,$primary,$id,'marketing'),
+        'draft_preview'=>achbotBroadcastPreviewDraft($db,$actor,$primary,$id,$spec['purpose']??'marketing'),
+        'review'=>achbotAutomationReviewFacts($db,$actor,$primary,$id,$now,false),
+        'reapprove'=>locked($db,function() use($db,$actor,$primary,$id,$spec,$now) {
+            achbotAutomationReapproveLocked($db,$actor,$primary,$id,$spec['token'],$now);return true;
+        }),
+        'marketing_group_preview'=>achbotMarketingGroupPreview($db,$actor,$primary,$id),
+        'marketing_group_restore'=>achbotMarketingGroupRestore($db,$actor,$primary,$id,$spec['token']),
         'save_draft'=>locked($db,function() use($db,$actor,$primary,$id,$spec) {
             $job=achbotAutomationReadDraft($db,$id,true);
             achbotAutomationSaveDraftLocked($db,$actor,$primary,$id,achbotAutomationDraftRevision($job),$spec['config']);return true;
@@ -538,7 +544,164 @@ def main():
 
 
 
+    cases.extend(verify_large_consumers())
     result=dict(status='PASS',complete=True,cases=len(cases),scenarios=cases,external_requests=0,retention_metrics=retention_metrics)
     if args.report:args.report.write_text(json.dumps(result,indent=2)+'\n')
     print(json.dumps(result,ensure_ascii=False))
+def verify_large_consumers():
+    """Real admission, no transport. All users, groups and jobs are synthetic."""
+    cases=[]
+    with owned.owned_database(databases=(DB,)) as (w,env):
+        sql=lambda q: owned.sql_command(w,env,q,DB).strip()
+        driver=w/'large-automation.php';driver.write_text(DRIVER)
+        def call(op,**kw):
+            p=subprocess.run(['php',str(driver),str(ROOT),str(w/'mysql.sock'),DB,json.dumps(dict(op=op,**kw))],
+                env=env,text=True,capture_output=True,timeout=90)
+            assert p.returncode==0,(op,p.stdout[-1500:],p.stderr[-2500:])
+            return json.loads(p.stdout)
+        def sql_input(q):
+            p=subprocess.run(['mariadb','--no-defaults','--protocol=SOCKET','--socket='+str(w/'mysql.sock'),'-uroot','--batch',DB],
+                input=q,env=env,text=True,capture_output=True,timeout=45)
+            assert p.returncode==0,p.stderr[-2000:]
+        t=1790000000
+        sql("""UPDATE users SET step='none',marketing_consent=0,marketing_revision=1,marketing_changed_at=UTC_TIMESTAMP(6);
+            UPDATE users SET marketing_consent=1 WHERE userid=1001;
+            INSERT INTO users(userid,name,username,refcode,date,step,marketing_consent,marketing_revision,marketing_changed_at) VALUES
+            (1002,'Second','fixture','0','1700000000','none',1,1,UTC_TIMESTAMP(6)),
+            (1003,'Blocked','fixture','0','1700000000','banned',0,1,UTC_TIMESTAMP(6)),
+            (1004,'Opted out','fixture','0','1700000000','none',0,1,UTC_TIMESTAMP(6)),
+            (1005,'Outside','fixture','0','1700000000','none',1,1,UTC_TIMESTAMP(6)),
+            (1006,'Unknown','fixture','0','invalid','none',1,1,UTC_TIMESTAMP(6))""")
+        bulk=list(range(300000,304100))
+        sql_input("INSERT INTO users(userid,name,username,refcode,date,marketing_consent,marketing_revision,marketing_changed_at) VALUES "+
+            ','.join(f"({uid},'Page fixture','fixture','0','1700000000',1,1,UTC_TIMESTAMP(6))" for uid in bulk)+";")
+        a=[1001,1002,1003,1004]+bulk+list(range(400000,428896))
+        b=[1001,1002,1006]+list(range(500000,532997))
+        assert len(a)==len(b)==33000
+        definition={'kind':'all','conditions':[{'kind':'any','conditions':[{'kind':'users','ids':a},{'kind':'users','ids':b}]},
+            {'kind':'registered','operator':'at_least','days':1}]}
+        def group(title,d):
+            sql_input(f"INSERT INTO customer_segments(title,definition,revision) VALUES ('{title}','{json.dumps(d,separators=(',',':'))}',REPEAT('a',32));")
+            return int(sql('SELECT MAX(id) FROM customer_segments'))
+        g=group('Oversized shared group',definition)
+        def draft(g,purpose='marketing'):
+            sql(f"INSERT INTO send_list(type,title,text,text_html,state,target_group,delivery_purpose) VALUES ('text','Large fixture','fixture','fixture',0,'seg_{g}','{purpose}')")
+            j=int(sql('SELECT MAX(id) FROM send_list'))
+            p=call('draft_preview',id=j,purpose=purpose)
+            assert p is not None,'large preview unavailable'
+            return j,p
+        def recipients(j):
+            raw=sql(f'SELECT userid FROM broadcast_recipients WHERE broadcast_id={j} ORDER BY userid')
+            return list(map(int,raw.splitlines())) if raw else []
+        def occurrences(i):
+            raw=sql(f'SELECT id FROM send_list WHERE automation_id={i} ORDER BY occurrence_at')
+            return list(map(int,raw.splitlines())) if raw else []
+        def member(i,uid):
+            return sql(f"SELECT CONCAT(eligible,':',sent_in_episode,':',COALESCE(last_admitted_at,'null')) FROM broadcast_automation_members WHERE automation_id={i} AND userid={uid}")
+        def set_consent(uid,on):
+            sql(f"UPDATE users SET marketing_consent={int(on)},marketing_reenabled_by=NULL,marketing_revision=marketing_revision+1,marketing_changed_at=UTC_TIMESTAMP(6) WHERE userid={uid}")
+        def config(start,cooldown):
+            return dict(mode='condition',start_at=start,period_seconds=0,grace_seconds=0,cooldown_seconds=cooldown)
+        def add(g,c,expected):
+            j,p=draft(g)
+            assert p['count']==expected
+            f=call('preview',id=j,config=c,now=c['start_at'])
+            assert f['count']==expected
+            i=call('confirm',id=j,config=c,token=f['token'],now=c['start_at'])
+            assert isinstance(i,int),i
+            return i,j
+        def transition(i,action,now):
+            return call('state',id=i,action=action,revision=sql(f'SELECT revision FROM broadcast_automations WHERE id={i}'),now=now)
+        j,p=draft(g)
+        assert p['count']==4102 and call('draft_preview',id=j,actor=1005) is None
+        assert call('immediate',id=j,token=p['token'],actor=1005)=='denied'
+        sql(f"UPDATE customer_segments SET revision=REPEAT('b',32) WHERE id={g}")
+        assert call('immediate',id=j,token=p['token'])=='stale'
+        assert recipients(j)==[]
+        p=call('draft_preview',id=j)
+        # Fail on the second physical page; the FIRST page must roll back.
+        sql_input("""DELIMITER //
+CREATE TRIGGER fixture_large_freeze_failure BEFORE INSERT ON broadcast_recipients FOR EACH ROW
+BEGIN IF NEW.userid=304099 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture second page'; END IF; END//
+DELIMITER ;
+""")
+        try:
+            assert call('immediate',id=j,token=p['token'])=='denied'
+            assert recipients(j)==[] and sql(f'SELECT state FROM send_list WHERE id={j}')=='0'
+        finally:sql('DROP TRIGGER fixture_large_freeze_failure')
+        assert call('immediate',id=j,token=p['token'])=='confirmed'
+        assert recipients(j)==[1001,1002]+bulk
+        assert call('immediate',id=j,token=p['token'])=='state'
+        service,sp=draft(g,'service')
+        assert sp['count']==4103
+        assert call('immediate',id=service,token=sp['token'])=='confirmed'
+        assert recipients(service)==[1001,1002,1004]+bulk
+        cases.append('oversized_broadcast_preview_exact_frozen_rows_purpose_revision_and_rollback')
+
+        # Restore uses the same group, physical IDs and exact revision-bound
+        # token. Blocked and unknown customers must never be included.
+        m=call('marketing_group_preview',id=g)
+        assert (m['enabled'],m['disabled'],m['excluded'])==(4102,1,1),m
+        assert call('marketing_group_restore',id=g,actor=1005,token=m['token'])['status']=='denied'
+        set_consent(1004,False)
+        assert call('marketing_group_restore',id=g,token=m['token'])['status']=='stale'
+        m=call('marketing_group_preview',id=g)
+        assert call('marketing_group_restore',id=g,token=m['token'])=={'status':'restored','count':1}
+        assert sql("SELECT CONCAT(marketing_consent,':',marketing_reenabled_by) FROM users WHERE userid=1004")=='0:9001'
+        assert sql("SELECT marketing_reenabled_by IS NULL FROM users WHERE userid=1003")=='1'
+        set_consent(1004,False)
+        cases.append('oversized_marketing_group_exact_revision_and_recipient_policy')
+
+        sql("UPDATE users SET marketing_consent=0,marketing_revision=marketing_revision+1,marketing_changed_at=UTC_TIMESTAMP(6) WHERE userid BETWEEN 300000 AND 304099")
+        i,template=add(g,config(t,0),2)
+        sql_input("""DELIMITER //
+CREATE TRIGGER fixture_large_occurrence_failure BEFORE INSERT ON broadcast_recipients FOR EACH ROW
+BEGIN IF NEW.userid=1002 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture occurrence rollback'; END IF; END//
+DELIMITER ;
+""")
+        try:
+            assert 'error' in call('slice',now=t)
+            assert occurrences(i)==[] and member(i,1001)=='' and sql(f'SELECT next_due FROM broadcast_automations WHERE id={i}')==str(t)
+        finally:sql('DROP TRIGGER fixture_large_occurrence_failure')
+        assert call('slice',now=t) is True
+        first=occurrences(i)[0];assert recipients(first)==[1001,1002]
+        assert member(i,1001)==f'1:1:{t}'
+        sql(f"UPDATE users SET date='invalid' WHERE userid=1001; UPDATE users SET date='{t}' WHERE userid=1002")
+        assert call('slice',now=t+60) is True and occurrences(i)==[first]
+        assert member(i,1001)==f'1:1:{t}' and member(i,1002)==''
+        sql("UPDATE users SET date='1700000000' WHERE userid IN (1001,1002)")
+        assert call('slice',now=t+120) is True
+        assert len(occurrences(i))==2 and recipients(occurrences(i)[1])==[1002]
+        sql("UPDATE users SET date='1700000000' WHERE userid=1006")
+        assert call('slice',now=t+180) is True
+        assert len(occurrences(i))==3 and recipients(occurrences(i)[2])==[1006]
+        assert transition(i,'pause',t+180) is True
+        review=call('review',id=i,now=t+180)
+        assert review['count']==3
+        sql(f"UPDATE customer_segments SET revision=REPEAT('c',32) WHERE id={g}")
+        assert 'error' in call('reapprove',id=i,token=review['token'],now=t+180)
+        review=call('review',id=i,now=t+180)
+        assert review['count']==3 and call('reapprove',id=i,token=review['token'],now=t+180) is True
+        assert transition(i,'pause',t+180) is True
+        assert recipients(first)==[1001,1002] and recipients(j)==[1001,1002]+bulk and recipients(service)==[1001,1002,1004]+bulk
+        cases.append('oversized_automation_observe_true_false_unknown_review_and_atomic_occurrence')
+
+        # Exactly 65,534 predicate parameters fit observation with one
+        # extra parameter, but not the occurrence JOIN/cooldown or freeze.
+        edge=group('Overhead fixture',{'kind':'users','ids':[1001]+list(range(600000,665533))})
+        k,_=add(edge,config(t+300,180),1)
+        assert call('slice',now=t+300) is True
+        assert len(occurrences(k))==1 and recipients(occurrences(k)[0])==[1001]
+        set_consent(1001,False)
+        assert call('slice',now=t+360) is True and len(occurrences(k))==1
+        assert member(k,1001)==f'0:0:{t+300}'
+        set_consent(1001,True)
+        assert call('slice',now=t+420) is True and len(occurrences(k))==1
+        assert member(k,1001)==f'1:0:{t+300}'
+        assert call('slice',now=t+480) is True and len(occurrences(k))==2
+        assert recipients(occurrences(k)[1])==[1001] and member(k,1001)==f'1:1:{t+480}'
+        cases.append('oversized_automation_consumer_parameter_overhead_and_cooldown')
+    return cases
+
+
 if __name__=='__main__':main()

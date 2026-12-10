@@ -22,7 +22,11 @@ function achbotPromotionRuleConfig(array $rule,int $now): array {
         if (isset($c['segments'])) $c['segments']=achbotAudienceIds($c['segments']);
         return $c;
     }
-    achbotAudienceFields($c,['routes','stack'],['scope','audience','segments','volume','days','public_title','public_description']);
+    $optional=['scope','segments','volume','days','public_title','public_description'];
+    if ($mode!=='campaign') $optional[]='audience';
+    elseif (($rule['audience_type']??'all')!=='all' || (int)($rule['audience_user_id']??0)!==0 || array_key_exists('audience',$c))
+        throw new InvalidArgumentException('promotion_campaign_audience_migration');
+    achbotAudienceFields($c,['routes','stack'],$optional);
     foreach (['public_title','public_description'] as $key) if (array_key_exists($key,$c)) {
         if (!is_string($c[$key]) || !mb_check_encoding($c[$key],'UTF-8') ||
             trim($c[$key])==='' || mb_strlen($c[$key],'UTF-8')>($key==='public_title'?255:4096))
@@ -93,6 +97,9 @@ function achbotPromotionTargetAllowed(array $rule,array $q,array $plan,array $co
 function achbotPromotionAudienceDefinition(mysqli $db,array $rule,array $config,int $now,bool $locked=false,bool $inspect=false): ?array {
     if ($inspect && $locked) throw new LogicException('promotion_inspection_readonly');
     $mode=$rule['audience_type']?:'all';
+    if (($rule['rule_mode']??'coupon')==='campaign' &&
+        ($mode!=='all' || (int)($rule['audience_user_id']??0)!==0 || array_key_exists('audience',$config)))
+        return null;
     $parts=[];
     if ($mode==='user') {
         if ((int)$rule['audience_user_id']<=0) return null;

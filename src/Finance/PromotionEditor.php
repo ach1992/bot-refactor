@@ -152,6 +152,7 @@ function achbotPromotionEditorFields(string $mode,bool $newCoupon=false): array 
         'money'=>achbotMessage('payment.promotions.money'),'volume'=>achbotMessage('payment.promotions.volume'),
         'days'=>achbotMessage('payment.promotions.days'),'min'=>achbotMessage('payment.promotions.min'),'cap'=>achbotMessage('payment.promotions.cap')]+$scope+
         ($newCoupon?[]:['legacyaudience'=>achbotMessage('payment.promotions.legacy_audience'),'legacytarget'=>achbotMessage('payment.promotions.legacy_target')]);
+    unset($scope['audience']);
     return ['title'=>achbotMessage('payment.promotions.title'),'publictitle'=>achbotMessage('payment.promotions.public_title'),
         'publicdescription'=>achbotMessage('payment.promotions.public_description'),'start'=>achbotMessage('payment.promotions.start'),
         'end'=>achbotMessage('payment.promotions.end'),'money'=>achbotMessage('payment.promotions.money'),
@@ -286,7 +287,7 @@ function achbotPromotionEditorApply(array $draft,string $field,string $input,int
         $draft['code']=$v;return $draft;
     }
     if ($field==='title') {
-        if ($v==='' || mb_strlen($v)>255) throw new InvalidArgumentException('promotion_title');
+        if ($v==='' || !mb_check_encoding($v,'UTF-8') || mb_strlen($v)>255) throw new InvalidArgumentException('promotion_title');
         $draft['title']=$v;return $draft;
     }
     if (in_array($field,['publictitle','publicdescription'],true)) {
@@ -609,7 +610,7 @@ function achbotPromotionDraftChanges(mysqli $db,array $before,array $after,array
 /** Shared exact policy projection. The count and named group definitions
  * come from the captured preview facts, never a second group resolution.
  * Keep the compact editor's labels separate from the approval projection. */
-function achbotPromotionPreviewSections(mysqli $db,array $draft,?array $row,array $facts,int $now,string $intro): array {
+function achbotPromotionPreviewSections(mysqli $db,array $draft,?array $row,array $facts,int $now,string $intro,bool $campaignWorking=false): array {
     require_once __DIR__.'/PromotionGuidedEditor.php';
     $mode=$draft['mode'];$sections=[];$details=[];
     $d=$draft;
@@ -623,11 +624,22 @@ function achbotPromotionPreviewSections(mysqli $db,array $draft,?array $row,arra
     }
     $introLines=[$intro];
     if ($row!==null && $facts['token']===null) $introLines[]=achbotMessage('payment.promotions.preview_unavailable');
-    $sections[]=['heading'=>achbotMessage('payment.promotions.preview'),'lines'=>$introLines];
+    $sections[]=['heading'=>achbotMessage($mode==='campaign'?($campaignWorking||$draft['id']===null?'payment.campaigns.preview':'payment.campaigns.saved_title'):'payment.promotions.preview'),'lines'=>$introLines];
     $fields=achbotPromotionEditorFields($mode,in_array($mode,['coupon','gift'],true) && ($d['id']??null)===null);
     if (is_array($facts['previous']??null))
         $sections[]=['heading'=>achbotMessage('payment.promotions.changed_fields'),'lines'=>achbotPromotionDraftChanges($db,$facts['previous'],$d,$fields,$details)];
-    foreach (achbotPromoGuideSections($d+['id'=>null]) as $key=>[$heading,$fs]) {
+    $groups=achbotPromoGuideSections($d+['id'=>null]);
+    if ($mode==='campaign') {
+        $fields['remaining']=achbotMessage($draft['id']===null?'payment.campaigns.quota_total':'payment.promotions.remaining');
+        // Approval order follows commercial meaning, with literal copy last.
+        $groups=array_replace(array_flip(['name','benefits','eligibility','scope','schedule','limits','copy']),$groups);
+    }
+    foreach ($groups as $key=>[$heading,$fs]) {
+        if ($mode==='campaign' && $key!=='name') $heading=achbotMessage(match($key) {
+            'benefits'=>'payment.campaigns.preview_benefits','eligibility'=>'payment.campaigns.preview_eligibility',
+            'scope'=>'payment.campaigns.preview_scope','schedule'=>'payment.campaigns.preview_schedule',
+            'limits'=>'payment.campaigns.preview_limits','copy'=>'payment.campaigns.preview_copy'
+        });
         $lines=[];
         if ($key==='identity' && in_array($mode,['coupon','gift'],true) && !in_array('code',$fs,true))
             $lines[]=achbotMessage($mode==='gift'?'payment.promotions.guide_gift_code':'payment.promotions.guide_code').': '.$d['code'];
@@ -645,14 +657,16 @@ function achbotPromotionPreviewSections(mysqli $db,array $draft,?array $row,arra
                     $lines[]=$label.':';
                     array_push($lines,...achbotAudienceProjectionIds($db,match($target){'server'=>'servers','plan'=>'plans','category'=>'categories'},[(int)$d['target_id']],true));
                 }
-            } elseif ($field==='definition' || $field==='audience') {
+            } elseif ($field==='definition' || $field==='audience' || ($mode==='campaign' && $field==='segments')) {
                 $lines[]=$label.':';
                 if ($mode==='segment') array_push($lines,...achbotAudienceProjectionLines($db,$d['definition'],'',true,true,$details));
                 else {
-                    if ($facts['groups']) $lines[]=achbotMessage('payment.promotions.commercial_scope_help');
-                    $requiredDetails=[];
-                    array_push($lines,...achbotAudienceProjectionLines($db,$facts['required'],'',true,true,$requiredDetails));
-                    foreach ($requiredDetails as $item) $details[]=['label'=>$label.' — '.$item['label'],'ids'=>$item['ids']];
+                    if ($mode!=='campaign' || !$facts['groups']) {
+                        if ($facts['groups']) $lines[]=achbotMessage('payment.promotions.commercial_scope_help');
+                        $requiredDetails=[];
+                        array_push($lines,...achbotAudienceProjectionLines($db,$facts['required'],'',true,true,$requiredDetails));
+                        foreach ($requiredDetails as $item) $details[]=['label'=>$label.' — '.$item['label'],'ids'=>$item['ids']];
+                    }
                     if ($facts['groups']) {
                         $lines[]=achbotMessage('payment.promotions.preview_any_named_group');
                         foreach ($facts['groups'] as $group) {
@@ -695,23 +709,35 @@ function achbotPromotionPreviewSections(mysqli $db,array $draft,?array $row,arra
         if ($mode==='coupon') $lines[]=achbotMessage('payment.promotions.coupon_scope_note');
         elseif ($mode==='topup') $lines[]=achbotMessage('payment.promotions.wallet_priority_note');
     }
-    $sections[]=['heading'=>achbotMessage('payment.promotions.preview_estimate_title'),'lines'=>$lines];
+    $sections[]=['heading'=>achbotMessage($mode==='campaign'?'payment.campaigns.preview_sample':'payment.promotions.preview_estimate_title'),'lines'=>$lines];
     return [...$sections,...achbotAudienceIdDetailSections($details)];
 }
 
 /** Preserve the complete approval projection and paginate only when the
  * native text or block budget requires it. */
-function achbotPromotionRichPreviewPages(array $sections): array {
+function achbotPromotionRichPreviewPages(array $sections,array $displayReserve=[]): array {
     $groups=[];$details=[];
     foreach ($sections as $section) {
         $group=['intro'=>[\AchBot\Presentation\AdminRich\heading($section['heading'])],
             'items'=>$section['items']??[['intro'=>[],'lines'=>$section['lines']]]];
         if (!empty($section['id_details'])) $details[]=$group;else $groups[]=$group;
     }
-    $frame=[\AchBot\Presentation\AdminRich\pageIndicatorReserve()];
+    $frame=[\AchBot\Presentation\AdminRich\pageIndicatorReserve(),...$displayReserve];
     $pages=\AchBot\Presentation\AdminRich\textPages($groups,$frame);
     if ($details) array_push($pages,...\AchBot\Presentation\AdminRich\textPages($details,$frame));
     return $pages;
+}
+
+/** Session-bound inspection pages, shared by working group/campaign
+ * settings. The caller owns the token, page action and business state. */
+function achbotPromotionContentView(array $pages,array $rows,int $page,callable $pageRow): array {
+    $page=min(max(0,$page),count($pages)-1);$blocks=$pages[$page];
+    if (count($pages)>1) {
+        $blocks[]=\AchBot\Presentation\AdminRich\paragraph(achbotMessage('phone_admin.page',['page'=>$page+1,'pages'=>count($pages)]));
+        if ($page>0) array_unshift($rows,$pageRow('‹ '.$page,$page-1));
+        if ($page+1<count($pages)) array_unshift($rows,$pageRow(($page+2).' ›',$page+1));
+    }
+    return [\AchBot\Presentation\AdminRich\document($blocks),achbotPromotionKeyboard($rows)];
 }
 
 /** Count is captured in the page control, and every current reconstructed
@@ -777,7 +803,7 @@ function achbotPromotionUserNavigation(array $user,string $mode,int $id): ?array
     return is_array($editor)?achbotPromotionNavigation($editor,$mode,$id):null;
 }
 function achbotPromotionDetailView(mysqli $db,string $mode,int $id,int $page=0,?int $capturedCount=null,?string $tag=null,?array $nav=null): array {
-    $now=time();$rows=[];$pages=null;$identity=null;$count=null;$archived=false;
+    $now=time();$rows=[];$pages=null;$identity=null;$count=null;$archived=false;$durationNote=null;
     if ($mode==='segment') {
         require_once __DIR__.'/CustomerGroupEditor.php';
         return achbotGroupSavedDetailView($db,$id,$page,$capturedCount,$tag,$nav);
@@ -785,11 +811,20 @@ function achbotPromotionDetailView(mysqli $db,string $mode,int $id,int $page=0,?
         $r=achbotPromotionAdminRule($db,$id,$mode);if (!$r) throw new DomainException('promotion_missing');
         $status=achbotPromotionAdminStatus($r,$now);$archived=$status==='archived';
         $health=achbotPromotionHealthLabel(achbotPromotionAdminHealth($db,$r,$now));
+        // Observation-only countdown. Reserve native page capacity, but never
+        // bind elapsed time into the definition or the pagination fingerprint.
+        if ($mode==='campaign' && in_array($status,['active','scheduled','paused'],true) &&
+            $r['ends_at']!==null && (int)$r['ends_at']>$now) {
+            $minutes=intdiv((int)$r['ends_at']-$now,60);
+            $duration=$minutes===0?achbotMessage('payment.campaigns.duration_short'):
+                achbotMessage('payment.campaigns.duration',['days'=>intdiv($minutes,1440),'hours'=>intdiv($minutes%1440,60),'minutes'=>$minutes%60]);
+            $durationNote=achbotMessage('payment.campaigns.remaining_duration',['duration'=>$duration]);
+        }
         $draftTitle=(string)($r['title']??$r['hash_id']);
         $body=in_array($mode,['coupon','gift','topup'],true)
             ?achbotMessageHtml('payment.promotions.wallet_status',['kind'=>achbotPromotionKindLabel($mode),
                 'name'=>$draftTitle,'state'=>$health])
-            :achbotMessageHtml('payment.promotions.status',['name'=>$draftTitle,'state'=>$health]);
+            :achbotMessageHtml('payment.promotions.status',['name'=>$draftTitle,'state'=>$health])."\n#".$id;
         try {
                 $draft=achbotPromotionAdminDraft($r,$mode,$now,true);
                 $preview=achbotPromotionAdminPreview($db,$r,$now,false,$tag===null,true);
@@ -798,9 +833,9 @@ function achbotPromotionDetailView(mysqli $db,string $mode,int $id,int $page=0,?
                 $preview['count']=$count;$identity=$preview['identity'];
                 $sections=achbotPromotionPreviewSections($db,$draft,$r,$preview,$now,achbotPromotionPreviewLiteral($body));
                 if ($mode==='coupon') $sections[]=['heading'=>achbotMessage('payment.promotions.reports'),'lines'=>[achbotPromotionCouponUsage($db,$r)]];
-                $pages=achbotPromotionRichPreviewPages($sections);
+                $pages=achbotPromotionRichPreviewPages($sections,$durationNote===null?[]:[\AchBot\Presentation\AdminRich\paragraph(str_repeat('0',200))]);
                 if ($mode!=='coupon' && !in_array($status,['ended','archived'],true) && $preview['token']!==null && !(int)$r['is_active'])
-                    $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.enable'),'promoState_enable_'.$id.'_'.$preview['token'])];
+                    $rows[]=[achbotPromotionButton(achbotMessage($mode==='campaign'?($status==='paused'?'payment.campaigns.resume':'payment.campaigns.enable'):'payment.promotions.enable'),'promoState_enable_'.$id.'_'.$preview['token'])];
             } catch (DomainException|InvalidArgumentException|JsonException $e) {
                 $body.="\n".achbotPromotionCurrentRuleQuota($r,$now)."\n".achbotMessage('payment.promotions.invalid');
             }
@@ -815,18 +850,24 @@ function achbotPromotionDetailView(mysqli $db,string $mode,int $id,int $page=0,?
             }
         } elseif (!in_array($status,['ended','archived'],true)) {
             $token=substr(achbotPromotionRuleRevision($r),0,24);
-            $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.edit'),'promoEdit_'.$mode.'_'.$id)];
-            if ((int)$r['is_active']) $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.pause'),'promoState_pause_'.$id.'_'.$token)];
-            $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.end_now'),'promoAsk_'.$mode.'_end_'.$id.'_'.$token)];
+            $rows[]=[achbotPromotionButton(achbotMessage($mode==='campaign'?'payment.campaigns.edit':'payment.promotions.edit'),'promoEdit_'.$mode.'_'.$id)];
+            if ((int)$r['is_active']) $rows[]=[achbotPromotionButton(achbotMessage($mode==='campaign'?'payment.campaigns.pause':'payment.promotions.pause'),'promoState_pause_'.$id.'_'.$token)];
+            $rows[]=[achbotPromotionButton(achbotMessage($mode==='campaign'?'payment.campaigns.end':'payment.promotions.end_now'),'promoAsk_'.$mode.'_end_'.$id.'_'.$token)];
         } elseif ($status==='ended') {
-            $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.archive'),'promoAsk_'.$mode.'_archive_'.$id.'_'.substr(achbotPromotionRuleRevision($r),0,24))];
+            $rows[]=[achbotPromotionButton(achbotMessage($mode==='campaign'?'payment.campaigns.archive_rule':'payment.promotions.archive'),'promoAsk_'.$mode.'_archive_'.$id.'_'.substr(achbotPromotionRuleRevision($r),0,24))];
         }
-        $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.reports'),'promoReport_'.$id)];
+        if ($mode==='campaign') {
+            // Report, edit, pause/resume, end/archive, Back.
+            usort($rows,static fn($a,$b)=>(int)str_starts_with($b[0]['callback_data'],'promoEdit_')<=>(int)str_starts_with($a[0]['callback_data'],'promoEdit_'));
+            array_unshift($rows,[achbotPromotionButton(achbotMessage('payment.campaigns.report'),'promoReport_'.$id)]);
+        } else $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.reports'),'promoReport_'.$id)];
     }
-    $rows[]=[achbotPromotionButton(achbotMessage('legacy_buttons.back_button'),$nav!==null?'promoBack_'.$nav['token']:($mode==='coupon'?($archived?'discount_codes_archived':'discount_codes'):($archived?'promoArchive_':'promoList_').$mode.'_0'))];
+    $rows[]=[achbotPromotionButton(achbotMessage($mode==='campaign'?'payment.customer_groups.back':'legacy_buttons.back_button'),$nav!==null?'promoBack_'.$nav['token']:($mode==='coupon'?($archived?'discount_codes_archived':'discount_codes'):($archived?'promoArchive_':'promoList_').$mode.'_0'))];
     if ($pages!==null) {
         $code=['campaign'=>'c','gift'=>'g','topup'=>'t','segment'=>'s','coupon'=>'o'][$mode];
-        return achbotPromotionRichPreviewView($pages,$rows,$identity,'promoV_'.$code.'_'.$id.'_',$count,$page,$tag);
+        $view=achbotPromotionRichPreviewView($pages,$rows,$identity,'promoV_'.$code.'_'.$id.'_',$count,$page,$tag);
+        if ($page===0 && $durationNote!==null) array_splice($view[0]['blocks'],2,0,[\AchBot\Presentation\AdminRich\paragraph($durationNote)]);
+        return $view;
     }
     if ($tag!==null) throw new DomainException('promotion_preview_stale');
     return [$body,achbotPromotionKeyboard($rows)];

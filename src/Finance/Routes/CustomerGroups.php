@@ -19,6 +19,16 @@ function achbotGroupRouteShow(array $cached,array $e,bool $callback,int $now): v
 function achbotGroupRouteExit(array $cached,array $e,bool $save,int $now): void {
     global $connection,$from_id,$admin;
     $actor=(int)$from_id;$primary=(int)$admin;
+    if (isset($e['campaign_parent'])) {
+        $parent=$e['campaign_parent'];$parent['token']=bin2hex(random_bytes(8));
+        $view=achbotPromoGuideView($connection,$parent);
+        achbotGroupRouteTransition($cached,$parent,$save?static fn(mysqli $db)=>achbotGroupSaveLocked($db,$actor,$primary,$e):null);
+        achbotPromotionEmit($view,true);return;
+    }
+    if (!empty($e['draft_browse']) && $e['draft']['mode']==='campaign') {
+        $view=achbotPromotionListView($connection,'campaign',0);
+        achbotGroupRouteTransition($cached,null);achbotPromotionEmit($view,true);return;
+    }
     // Explicit save always returns to the group list. Exiting an edit or
     // a copy returns to the original saved group; reopening a saved draft
     // retains its own list origin.
@@ -42,6 +52,19 @@ function achbotGroupRouteExit(array $cached,array $e,bool $save,int $now): void 
 function achbotGroupRouteConfirm(array $cached,array $e,int $now): void {
     global $connection,$from_id,$admin;
     $actor=(int)$from_id;$primary=(int)$admin;$id=0;
+    if (isset($e['campaign_parent'])) {
+        $parent=$e['campaign_parent'];
+        $next=static function() use(&$parent,&$id):array {
+            $ids=$parent['guide']['selection']??[];$ids[]=$id;
+            $parent['guide']['selection']=achbotAudienceIds($ids);
+            $parent['token']=bin2hex(random_bytes(8));
+            return $parent;
+        };
+        if (!achbotPromotionEditorTransition($cached,$next,static function(mysqli $db) use($e,$actor,$primary,$now,&$id):void {
+            $id=achbotGroupConfirmLocked($db,$actor,$primary,$e,$now);
+        })) throw new DomainException('promotion_editor_stale');
+        achbotPromotionEmit(achbotPromoGuideView($connection,$parent),true);return;
+    }
     $nav=$e['nav']??null;
     if (isset($e['similar_source'])) $nav=null;
     if ($nav!==null && $nav['id']!==($e['draft']['id']??0)) $nav=null;
@@ -83,11 +106,15 @@ function achbotGroupRouteDraft(array $cached,array $e,string $action,?string $in
             $e['history'][]=$e['after'];$e['after']=$m[1];
         } elseif (preg_match('/^draft_([a-f0-9]{32})$/D',$action,$m)) {
             $row=achbotPromotionDraftRead($connection,$actor,$primary,$m[1]);
-            if (!$row||$row['mode']!=='segment'||$row['state']!=='open') throw new DomainException('promotion_draft_stale');
+            if (!$row||$row['mode']!==$e['draft']['mode']||$row['state']!=='open') throw new DomainException('promotion_draft_stale');
             $e['selected_key']=$row['draft_key'];$e['selected_revision']=$row['revision'];$e['screen']='draft_detail';
         } else throw new DomainException('promotion_editor_stale');
     } elseif ($screen==='draft_detail' && $action==='resume') {
         $row=achbotGroupDraftSelected($connection,$actor,$primary,$e);
+        if ($row['mode']==='campaign') {
+            $working=achbotCampaignWorking($row['draft'],$row);$working['return_draft']=$e;
+            achbotCampaignShow($cached,$working,true,$now);return;
+        }
         $working=achbotGroupWorking($row['draft'],$row,null,trim($row['draft']['title'])===''?'name':'home');
         $working['return_draft']=$e;
         if ($working['screen']==='name') $working['initial_name']=true;
@@ -95,7 +122,7 @@ function achbotGroupRouteDraft(array $cached,array $e,string $action,?string $in
     } elseif ($screen==='draft_detail' && $action==='delete') $e['screen']='draft_delete';
     elseif ($screen==='draft_delete' && $action==='delete_confirm') {
         $row=achbotGroupDraftSelected($connection,$actor,$primary,$e);
-        $e=achbotGroupDraftBrowse();
+        $e=achbotGroupDraftBrowse(null,$row['mode']);
         achbotGroupRouteTransition($cached,$e,static fn(mysqli $db)=>achbotPromotionDraftDiscardLocked($db,$actor,$primary,$row['draft_key'],$row['revision']));
         $view=achbotGroupView($connection,$e,$actor,$primary,$now);
         $view[0]=achbotMessage('payment.customer_groups.draft_deleted')."\n\n".$view[0];
@@ -116,7 +143,7 @@ function achbotGroupRouteSession(array $cached,array $e,string $action,?string $
     if ($input===null && $action==='back' && ($screen==='home'||($screen==='name'&&!empty($e['initial_name']))||
         ($read && ($screen==='members'&&($e['members_return']??null)==='detail' ||
             in_array($screen,['check_input','check_result'],true)&&($e['check_return']??null)==='detail')))) {
-        if (!$read && achbotGroupDirty($e) && empty($e['exit_confirm'])) {
+        if (!$read && achbotPromotionWorkingDirty($e) && empty($e['exit_confirm'])) {
             $e['exit_confirm']=true;achbotGroupRouteTransition($cached,$e);
             alert(achbotMessage('payment.customer_groups.unsaved_exit'),true);return;
         }

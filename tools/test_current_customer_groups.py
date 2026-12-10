@@ -308,6 +308,45 @@ def verify_groups():
         expected=[v for v in ids if v!=1002]+[204098]
         assert json.loads(sql(f"SELECT definition FROM customer_segments WHERE id={large_id}"))['conditions'][0]['ids']==expected
         cases.append('group_large_independent_predicates_preview_confirm_equal_delta_unknown')
+        # Seed only the synthetic working input of a new group. The actual
+        # preview, inspection, confirmation and persisted revision are
+        # exercised through the production Telegram route. Numeric entry
+        # batching is already covered above.
+        r=open_group('Composed oversized fixture')
+        a=[1001,1002]+list(range(200000,204100))+list(range(9200000000,9200028898))
+        b=[1001,1003,1004]+list(range(9300000000,9300032997))
+        assert len(a)==len(b)==33000
+        composed={'kind':'any','conditions':[{'kind':'users','ids':a},
+            {'kind':'all','conditions':[{'kind':'users','ids':b},{'kind':'registered','operator':'at_least','days':1}]}]}
+        e=state();e['draft']['definition']=composed
+        sql_input("UPDATE users SET temp='"+json.dumps(e,separators=(',',':'),ensure_ascii=False).replace("'","''")+"' WHERE userid=9001;")
+        before=no_writes()
+        r=tap(r,'preview')
+        stats=state()['preview']['stats']
+        assert stats['proposed_count']==4103 and stats['proposed_unknown']==1,stats
+        expected=[1001,1002,1004]+list(range(200000,204100))
+        def member_ids(r):return [int(k.split('_',1)[1]) for k in actions(r) if k.startswith('member_')]
+        r=tap(r,'members')
+        assert member_ids(r)==expected[:20],r
+        r=tap(r,next(k for k in actions(r) if k.startswith('page_')))
+        assert member_ids(r)==expected[20:40],r
+        r=tap(r,'search');r=submit('۲۰۴۰۹۹')
+        assert member_ids(r)==[204099],r
+        r=tap(r,'search');r=submit('handle1004')
+        assert member_ids(r)==[1004],r
+        r=tap(r,'search');r=submit('1003')
+        assert not member_ids(r),r
+        r=tap(r,'back');assert 'confirm' in actions(r)
+        assert_unchanged(before)
+        r=tap(r,'confirm')
+        composed_id=int(sql("SELECT id FROM customer_segments WHERE title='Composed oversized fixture'"))
+        assert json.loads(sql(f"SELECT definition FROM customer_segments WHERE id={composed_id}"))==composed
+        r=run(callback=f'promoGroupMembers_{composed_id}')
+        assert member_ids(r)==expected[:20],r
+        r=tap(r,'search');r=submit('Page fixture')
+        assert member_ids(r)==list(range(200000,200020)),r
+        cases.append('group_oversized_composition_preview_confirm_saved_members_search_and_keyset')
+
     return cases
 
 
