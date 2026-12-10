@@ -107,7 +107,8 @@ function achbotPromotionListView(mysqli $db,string $mode,int $after,?string $sea
         $keys[]=[achbotPromotionButton(achbotMessage('payment.customer_groups.back'),$archived?'promoList_campaign_0':'promoHome')];
         $title=achbotMessage($archived?'payment.campaigns.archive':'payment.promotions.campaigns');
         if (!$archived) $title.="\n\n".achbotMessage('payment.campaigns.list_help');
-        if (!$list) $title.="\n".achbotMessage('broadcast.auto.empty');
+        if (!$list) $title.="\n".achbotMessage($search!==null?'payment.campaigns.list_no_match':
+            ($after>0?'payment.campaigns.list_page_empty':($archived?'payment.campaigns.archive_empty':'payment.campaigns.list_empty')));
         if ($search!==null) {
             $fixed=$title."\n".achbotMessageHtml('payment.promotions.search_results',['query'=>'']);
             $title.="\n".achbotMessageHtml('payment.promotions.search_results',['query'=>achbotPromotionLiteralExcerpt($search,achbotPromotionMessageRoom($fixed))]);
@@ -282,7 +283,7 @@ function achbotPromoReportEditorView(mysqli $db,array $e): array {
 ".htmlspecialchars(achbotPromoReportFilterText($db,$filter,$wallet),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
         foreach (achbotPromoReportFilterLabels() as $k=>$label) {
             if (!empty($e['draft']['wallet']) && in_array($k,['route','server','plan'],true)) continue;
-            $rows[]=achbotPromoReportButton($e,$campaign?achbotMessage('payment.campaigns.filter_'.$k):$label,'field_'.$k);}
+            $rows[]=achbotPromoReportButton($e,$campaign?achbotMessage(match($k){'time'=>'payment.campaigns.filter_time','route'=>'payment.campaigns.filter_route','server'=>'payment.campaigns.filter_server','plan'=>'payment.campaigns.filter_plan','audience'=>'payment.campaigns.filter_audience'}):$label,'field_'.$k);}
         $rows[]=achbotPromoReportButton($e,achbotMessage($campaign?'payment.campaigns.filter_show':'payment.promotions.show_report'),'result');
         if (empty($e['draft']['wallet'])) $rows[]=achbotPromoReportButton($e,achbotMessage('payment.promotions.guide_advanced'),'advanced');
     } elseif ($n['screen']==='input') {
@@ -655,7 +656,7 @@ try {
     if ($promoCallback && preg_match('/^promoAsk_(campaign|gift|topup)_(archive|end)_([1-9][0-9]*)_([a-f0-9]{24})$/D',$data,$m)) {
         $id=achbotPromotionInputInt($m[3],1);
         $action='promoState_'.$m[2].'_'.$id.'_'.$m[4];
-        achbotPromotionEmit([achbotMessage($m[1]==='campaign'?('payment.campaigns.confirm_'.$m[2]):(in_array($m[1],['gift','topup'],true)?'payment.promotions.wallet_confirm_permanent':'payment.promotions.confirm_permanent')),achbotPromotionKeyboard([
+        achbotPromotionEmit([achbotMessage($m[1]==='campaign'?($m[2]==='end'?'payment.campaigns.confirm_end':'payment.campaigns.confirm_archive'):(in_array($m[1],['gift','topup'],true)?'payment.promotions.wallet_confirm_permanent':'payment.promotions.confirm_permanent')),achbotPromotionKeyboard([
             [achbotPromotionButton(achbotMessage('payment.promotions.confirm'),$action)],
             [achbotPromotionButton(achbotMessage('legacy_buttons.back_button'),'promoView_'.$m[1].'_'.$id)]
         ])],true);return;

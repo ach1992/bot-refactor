@@ -169,6 +169,16 @@ function achbotDiscountHeldLocked(mysqli $db,int $rule,bool $locked=true): int {
     return (int)achbotProviderRow($db,"SELECT COUNT(*) AS n FROM discount_redemptions FORCE INDEX (idx_discount_quota)
         WHERE discount_id=? AND state='held'".($locked?' FOR UPDATE':''),'i',[$rule])['n'];
 }
+/** One read-only snapshot of whole-rule capacity, shared by settings
+ * and reports. No reservation, adjustment or eligibility side effect. */
+function achbotDiscountQuotaFacts(mysqli $db,int $id): ?array {
+    $row=achbotProviderRow($db,"SELECT r.expire_count,r.can_use,
+        (SELECT COUNT(*) FROM discount_redemptions FORCE INDEX (idx_discount_quota)
+            WHERE discount_id=r.id AND state='held') AS held FROM discounts r WHERE r.id=?",'i',[$id]);
+    if ($row===null) return null;
+    $remaining=(int)$row['expire_count'];$held=(int)$row['held'];
+    return ['remaining'=>$remaining,'held'=>$held,'available'=>$remaining===-1?-1:max(0,$remaining-$held),'user_limit'=>(int)$row['can_use']];
+}
 function achbotDiscountUserGrantLocked(mysqli $db,int $rule,int $uid,bool $locked=true): int {
     return (int)achbotProviderRow($db,"SELECT COALESCE(SUM(amount),0) AS n FROM discount_allowance_adjustments FORCE INDEX (idx_discount_allowance_user)
         WHERE discount_id=? AND userid=? AND kind='user_grant'".($locked?' FOR UPDATE':''),'ii',[$rule,$uid])['n'];

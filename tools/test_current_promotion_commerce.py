@@ -601,8 +601,8 @@ def main():
         home=admin(callback='promoHome')
         assert set(buttons(home))=={'discount_codes','promoList_campaign_0','promoList_gift_0','promoList_topup_0','promoList_segment_0','promoList_report_0','promoDrafts_0','managePanel','broadcastRootMarketing'},home
         assert not buttons(admin(actor=2003,callback='promoEdit_campaign_0'))
-        # A valid maximum-length public value must remain editable; only its
-        # display excerpt is shortened. Search keeps the original predicate.
+        # A valid maximum-length public value must remain fully inspectable and
+        # editable. Search keeps the original predicate and message budget.
         def body(r):
             return next(e[1] for e in reversed(r['events']) if e[0] in ('send','edit'))
         def preview_text(r):
@@ -657,7 +657,7 @@ def main():
         long=('توضیحات <ویژه> & بستهٔ اینترنت پاییزی. '*200)[:4096]
         r=field(r,'publicdescription',long)
         r,target=guide_open(r,'publicdescription');r=admin(callback=target)
-        assert len(visible(r))==4096 and visible(r).endswith('…') and '&lt;ویژه&gt;' in body(r),r
+        assert long in visible(r) and isinstance(body(r),dict),r
         nav=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))
         key=nav['working_key']
         def stored():return working()['draft']

@@ -15,7 +15,22 @@ Authority: [approved campaign contract](https://github.com/ach1992/bot-refactor/
    status and draft revision. Do not treat an ended/archived rule as an
    active rule. Reconcile the author's open drafts individually; do not
    replace a saved revision with an unreviewed working copy.
-3. For an affected future rule, author equivalent reusable group definitions
+3. Inventory integration dependencies read-only, not only database rows.
+   Inspect the installed API contracts/routes and enabled integrations,
+   automation definitions, scheduled jobs, imports/exports and operator
+   scripts for consumers of campaign eligibility (including
+   `audience_type`, `audience_user_id`, `rule_config.audience` and
+   open-draft payloads). Record consumer identity, owner, actual installed
+   version/configuration, affected read/write contract, and any queued
+   operation or payload that could still use the retired representation.
+   Distinguish immutable historical readers from future rule authors.
+   Confirm absence with the inspected route/configuration/job inventory
+   rather than assuming no consumers exist. Reconcile every affected
+   consumer to the group-only contract, rehearse its interaction and
+   preserve historical readers. An unavailable inventory or unresolved
+   dependency is a cutover blocker. Do not publish credentials or customer
+   payloads in the project record.
+4. For an affected future rule, author equivalent reusable group definitions
    using the existing group engine. The former predicate is the AND of
    legacy classification/user, inline predicate, and the OR of referenced
    groups, omitting only genuinely absent constraints. Preserve nested
@@ -25,10 +40,10 @@ Authority: [approved campaign contract](https://github.com/ach1992/bot-refactor/
    silently widen to everyone, or silently change another rule's audience.
    Where exact equivalence cannot be maintained without changing another
    group's behavior, stop and obtain a migration decision from the Owner.
-4. Rehearse the manual reconciliation on a private restored database and
+5. Rehearse the manual reconciliation on a private restored database and
    verify representative positives, negatives, overlapping groups, missing
    references, schedule boundaries and old/new evaluation equivalence.
-   Record the reviewed mapping per campaign and draft. No compatibility
+   Record the reviewed mapping per campaign and draft, integration dependency inventory and reconciliation evidence. No compatibility
    adapter or automatic conversion is part of the runtime.
 
 ## Authorized cutover
@@ -50,7 +65,7 @@ receipts, never replay an applied draft. Clear only superseded campaign
 editor navigation after preserving any required private working evidence.
 
 Compare before/after configuration with the reviewed mapping. Repeat the
-inventory; resolve any remaining incompatible future rule or open draft.
+inventory (including API/automation/integration dependencies); resolve any remaining incompatible future rule, open draft or consumer.
 Keep historical rule evidence and original quote attribution, redemptions,
 holds, invoices, service operations, financial ledger, adjustment and
 delivery records intact; do not rewrite their predicates, identities or

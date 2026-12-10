@@ -520,6 +520,9 @@ REQUIRED_SCENARIOS = {
         "wallet specific report filters, truthful labels and safe unused draft discard",
     ),
     "current_promotion_commerce": (
+        "campaign_rich_settings_incomplete_copy_and_list_states",
+        "campaign_large_composed_group_union_preview_and_activation",
+        "campaign_large_catalogue_admission_historical_attribution_and_live_quota",
         "campaign_working_only_confirmed_selection_and_rollback",
         "campaign_explicit_save_resume_dirty_exit",
         "campaign_nested_group_stale_preview_and_atomic_activation",

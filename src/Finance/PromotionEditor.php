@@ -635,7 +635,11 @@ function achbotPromotionPreviewSections(mysqli $db,array $draft,?array $row,arra
         $groups=array_replace(array_flip(['name','benefits','eligibility','scope','schedule','limits','copy']),$groups);
     }
     foreach ($groups as $key=>[$heading,$fs]) {
-        if ($mode==='campaign' && $key!=='name') $heading=achbotMessage('payment.campaigns.preview_'.$key);
+        if ($mode==='campaign' && $key!=='name') $heading=achbotMessage(match($key) {
+            'benefits'=>'payment.campaigns.preview_benefits','eligibility'=>'payment.campaigns.preview_eligibility',
+            'scope'=>'payment.campaigns.preview_scope','schedule'=>'payment.campaigns.preview_schedule',
+            'limits'=>'payment.campaigns.preview_limits','copy'=>'payment.campaigns.preview_copy'
+        });
         $lines=[];
         if ($key==='identity' && in_array($mode,['coupon','gift'],true) && !in_array('code',$fs,true))
             $lines[]=achbotMessage($mode==='gift'?'payment.promotions.guide_gift_code':'payment.promotions.guide_code').': '.$d['code'];
@@ -722,6 +726,18 @@ function achbotPromotionRichPreviewPages(array $sections,array $displayReserve=[
     $pages=\AchBot\Presentation\AdminRich\textPages($groups,$frame);
     if ($details) array_push($pages,...\AchBot\Presentation\AdminRich\textPages($details,$frame));
     return $pages;
+}
+
+/** Session-bound inspection pages, shared by working group/campaign
+ * settings. The caller owns the token, page action and business state. */
+function achbotPromotionContentView(array $pages,array $rows,int $page,callable $pageRow): array {
+    $page=min(max(0,$page),count($pages)-1);$blocks=$pages[$page];
+    if (count($pages)>1) {
+        $blocks[]=\AchBot\Presentation\AdminRich\paragraph(achbotMessage('phone_admin.page',['page'=>$page+1,'pages'=>count($pages)]));
+        if ($page>0) array_unshift($rows,$pageRow('‹ '.$page,$page-1));
+        if ($page+1<count($pages)) array_unshift($rows,$pageRow(($page+2).' ›',$page+1));
+    }
+    return [\AchBot\Presentation\AdminRich\document($blocks),achbotPromotionKeyboard($rows)];
 }
 
 /** Count is captured in the page control, and every current reconstructed

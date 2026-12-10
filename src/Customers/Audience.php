@@ -231,21 +231,87 @@ function achbotAudienceCategory(string $mode,bool $locallyValid=false): array {
         default=>throw new InvalidArgumentException('audience_category')
     };
 }
+/** The native MariaDB/MySQL prepared-statement parameter counter is
+ * 16 bits. Preserve one parameter for the user/keyset identity. This is
+ * an execution partition, not an audience/selection limit. Ordinary
+ * definitions still execute through a single compiled SQL predicate.
+ * Only oversized boolean compositions are decomposed; all leaf facts
+ * continue to be produced by the same typed compiler. */
+function achbotAudienceExecutionPlan(array $definition,int $now,bool $final=false): array {
+    $compiled=achbotAudienceCompile($definition,$now,$final);
+    if (count($compiled[1])<65535) return ['compiled'=>$compiled];
+    if (in_array($definition['kind'],['all','any'],true))
+        return ['kind'=>$definition['kind'],'children'=>array_map(
+            static fn($node)=>achbotAudienceExecutionPlan($node,$now,$final),$definition['conditions'])];
+    if ($definition['kind']==='users')
+        return ['kind'=>'any','children'=>array_map(
+            static fn($ids)=>achbotAudienceExecutionPlan(['kind'=>'users','ids'=>$ids],$now,$final),
+            array_chunk(achbotAudienceIds($definition['ids']),65534))];
+    // A non-composite leaf retains the compiler's existing storage and
+    // execution semantics; do not reinterpret its business predicate.
+    return ['compiled'=>$compiled];
+}
+/** SQL three-valued AND/OR: a definite false/true dominates unknown
+ * respectively. Never treat NULL as a negative observation. */
+function achbotAudienceCombineFact(string $kind,?bool $a,?bool $b): ?bool {
+    return $kind==='all'?
+        ($a===false||$b===false?false:($a===null||$b===null?null:true)):
+        ($a===true||$b===true?true:($a===null||$b===null?null:false));
+}
+/** Own a consistent snapshot only for standalone decomposed evaluation.
+ * Existing preview/admission transactions retain their ownership. */
+function achbotAudienceConsistent(mysqli $db,bool $final,callable $read): mixed {
+    if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']===1) return $read();
+    if (!$db->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ') ||
+        !$db->begin_transaction($final?0:MYSQLI_TRANS_START_READ_ONLY|MYSQLI_TRANS_START_WITH_CONSISTENT_SNAPSHOT))
+        throw new RuntimeException('audience_snapshot_begin');
+    try {
+        $result=$read();
+        if (!$db->commit()) throw new RuntimeException('audience_snapshot_commit');
+        return $result;
+    } catch (Throwable $e) {$db->rollback();throw $e;}
+}
+function achbotAudiencePlanMatchFact(mysqli $db,int $userRowId,array $plan,bool $final): ?bool {
+    if (isset($plan['compiled'])) {
+        [$sql,$params]=$plan['compiled'];
+        $fact=achbotProviderRow($db,'SELECT ('.$sql.') AS matched FROM users u WHERE u.id=?'.
+            ($final?' FOR UPDATE':''),str_repeat('i',count($params)+1),array_merge($params,[$userRowId]));
+        if ($fact===null || !array_key_exists('matched',$fact) || !in_array($fact['matched'],[null,0,1,'0','1'],true))
+            throw new RuntimeException('payment_policy_customer_fact');
+        return $fact['matched']===null?null:(bool)$fact['matched'];
+    }
+    $kind=$plan['kind'];$matched=$kind==='all';
+    foreach ($plan['children'] as $child)
+        $matched=achbotAudienceCombineFact($kind,$matched,achbotAudiencePlanMatchFact($db,$userRowId,$child,$final));
+    return $matched;
+}
 function achbotAudienceMatchFact(mysqli $db,int $userRowId,array $definition,int $now,bool $final=false): ?bool {
-    [$sql,$params]=achbotAudienceCompile($definition,$now,$final);
-    $fact=achbotProviderRow($db,'SELECT ('.$sql.') AS matched FROM users u WHERE u.id=?'.
-        ($final?' FOR UPDATE':''),str_repeat('i',count($params)+1),array_merge($params,[$userRowId]));
-    if ($fact===null || !array_key_exists('matched',$fact) || !in_array($fact['matched'],[null,0,1,'0','1'],true))
-        throw new RuntimeException('payment_policy_customer_fact');
-    return $fact['matched']===null?null:(bool)$fact['matched'];
+    $plan=achbotAudienceExecutionPlan($definition,$now,$final);
+    $read=static fn()=>achbotAudiencePlanMatchFact($db,$userRowId,$plan,$final);
+    return isset($plan['compiled'])?$read():achbotAudienceConsistent($db,$final,$read);
 }
 function achbotAudienceMatches(mysqli $db,int $userid,array $definition,int $now,bool $final=false): bool {
     if ($userid<=0) return false;
-    [$sql,$params]=achbotAudienceCompile($definition,$now,$final);
-    $row=achbotProviderRow($db,'SELECT u.id FROM users u'.($final?' FORCE INDEX (idx_users_userid_v1)':'').
-        ' WHERE u.userid=? AND ('.$sql.')'.($final?' FOR UPDATE':''),
-        str_repeat('i',1+count($params)),array_merge([$userid],$params));
-    return $row!==null;
+    $plan=achbotAudienceExecutionPlan($definition,$now,$final);
+    if (isset($plan['compiled'])) {
+        [$sql,$params]=$plan['compiled'];
+        $row=achbotProviderRow($db,'SELECT u.id FROM users u'.($final?' FORCE INDEX (idx_users_userid_v1)':'').
+            ' WHERE u.userid=? AND ('.$sql.')'.($final?' FOR UPDATE':''),
+            str_repeat('i',1+count($params)),array_merge([$userid],$params));
+        return $row!==null;
+    }
+    // Match the same physical user row across every child, including
+    // installations with duplicate numeric identities. An AND may not
+    // accidentally combine positive facts belonging to different rows.
+    return achbotAudienceConsistent($db,$final,static function() use($db,$userid,$plan,$final):bool {
+        $q=achbotProviderStatement($db,'SELECT u.id FROM users u'.($final?' FORCE INDEX (idx_users_userid_v1)':'').
+            ' WHERE u.userid=? ORDER BY u.id'.($final?' FOR UPDATE':''),'i',[$userid]);
+        try {$rows=$q->get_result()->fetch_all(MYSQLI_ASSOC);}
+        finally {$q->close();}
+        foreach ($rows as $row)
+            if (achbotAudiencePlanMatchFact($db,(int)$row['id'],$plan,$final)===true) return true;
+        return false;
+    });
 }
 /** Shared set selection. Advertising moderation is deliberately additional
  * to segment membership and must also be checked at actual dispatch. */
@@ -253,23 +319,34 @@ function achbotAudienceRecipientPredicate(): string {
     return "(u.step IS NULL OR u.step NOT IN ('Bot_Blocked','banned'))";
 }
 function achbotAudienceCount(mysqli $db,array $definition,int $now,int $after=0,bool $recipients=false): int {
-    [$sql,$params]=achbotAudienceCompile($definition,$now);
-    $row=achbotProviderRow($db,'SELECT COUNT(*) AS n FROM users u WHERE u.id>? AND ('.$sql.')'.
-        ($recipients?' AND '.achbotAudienceRecipientPredicate():''),
-        str_repeat('i',1+count($params)),array_merge([$after],$params));
-    $count=achbotCustomerHistoryInteger($row['n']??null);
-    if ($count===null) throw new RuntimeException('audience_count_unknown');
-    return $count;
+    $plan=achbotAudienceExecutionPlan($definition,$now);
+    if (isset($plan['compiled'])) {
+        [$sql,$params]=$plan['compiled'];
+        $row=achbotProviderRow($db,'SELECT COUNT(*) AS n FROM users u WHERE u.id>? AND ('.$sql.')'.
+            ($recipients?' AND '.achbotAudienceRecipientPredicate():''),
+            str_repeat('i',1+count($params)),array_merge([$after],$params));
+        $count=achbotCustomerHistoryInteger($row['n']??null);
+        if ($count===null) throw new RuntimeException('audience_count_unknown');
+        return $count;
+    }
+    return achbotAudienceConsistent($db,false,static function() use($db,$plan,$after,$recipients):int {
+        $count=0;
+        while ($page=achbotAudiencePlanPage($db,$plan,$after,$recipients)) {
+            foreach ($page as $match) if ($match===true) ++$count;
+            $after=array_key_last($page);
+        }
+        return $count;
+    });
 }
 
 /** Read a bounded page of tri-state membership facts using the same
  * compiler as checkout, counts and the eligible list. The caller owns
  * the consistent read-only snapshot. The page size bounds memory, not
  * definition size or the number of customers evaluated. */
-function achbotAudienceFactPage(mysqli $db,array $compiled,int $after): array {
+function achbotAudienceFactPage(mysqli $db,array $compiled,int $after,bool $recipients=false): array {
     [$sql,$params]=$compiled;
     $q=achbotProviderStatement($db,'SELECT u.id,('.$sql.') AS matched FROM users u
-        WHERE u.id>? ORDER BY u.id LIMIT 4096',str_repeat('i',count($params)+1),array_merge($params,[$after]));
+        WHERE u.id>?'.($recipients?' AND '.achbotAudienceRecipientPredicate():'').' ORDER BY u.id LIMIT 4096',str_repeat('i',count($params)+1),array_merge($params,[$after]));
     try {
         $result=$q->get_result();
         if (!$result) throw achbotProviderStorageFailure($db,$q);
@@ -283,20 +360,34 @@ function achbotAudienceFactPage(mysqli $db,array $compiled,int $after): array {
     } finally {$q->close();}
 }
 
+/** Combine bounded row-aligned pages under the same snapshot. The
+ * working set is one page, irrespective of the total cohort size. */
+function achbotAudiencePlanPage(mysqli $db,array $plan,int $after,bool $recipients=false): array {
+    if (isset($plan['compiled'])) return achbotAudienceFactPage($db,$plan['compiled'],$after,$recipients);
+    $page=null;$kind=$plan['kind'];
+    foreach ($plan['children'] as $child) {
+        $next=achbotAudiencePlanPage($db,$child,$after,$recipients);
+        if ($page===null) {$page=$next;continue;}
+        if (array_keys($page)!==array_keys($next)) throw new RuntimeException('audience_snapshot_changed');
+        foreach ($next as $id=>$fact) $page[$id]=achbotAudienceCombineFact($kind,$page[$id],$fact);
+    }
+    return $page??[];
+}
+
 /** Compare the actual positive-member sets under the caller's single
  * REPEATABLE READ snapshot. Each definition is evaluated independently:
  * two individually valid parameter lists never share one statement.
  * NULL remains unknown; no definition or membership-count cap is added. */
 function achbotAudienceSetComparison(mysqli $db,?array $before,array $after,int $now): array {
-    $new=achbotAudienceCompile($after,$now);
+    $new=achbotAudienceExecutionPlan($after,$now);
     $same=$before===$after;
-    $old=$before===null||$same?null:achbotAudienceCompile($before,$now);
+    $old=$before===null||$same?null:achbotAudienceExecutionPlan($before,$now);
     $out=['previous_count'=>0,'proposed_count'=>0,'added'=>0,'removed'=>0,'previous_unknown'=>0,'proposed_unknown'=>0];
     $cursor=0;
     do {
-        $proposed=achbotAudienceFactPage($db,$new,$cursor);
+        $proposed=achbotAudiencePlanPage($db,$new,$cursor);
         if (!$proposed) break;
-        $previous=$same?$proposed:($old===null?array_fill_keys(array_keys($proposed),false):achbotAudienceFactPage($db,$old,$cursor));
+        $previous=$same?$proposed:($old===null?array_fill_keys(array_keys($proposed),false):achbotAudiencePlanPage($db,$old,$cursor));
         if (array_keys($previous)!==array_keys($proposed))
             throw new RuntimeException('audience_snapshot_changed');
         foreach ($proposed as $id=>$newMatch) {

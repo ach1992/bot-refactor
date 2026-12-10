@@ -400,15 +400,8 @@ function achbotGroupWorkingInput(array &$e,string $text,int $now): void {
 /** Presentation adapter: all controls have the current actor-session token.
  * Long condition projections use the existing rich-text paginator. */
 function achbotGroupRichView(array $e,array $sections,array $rows): array {
-    $pages=achbotPromotionRichPreviewPages($sections);
-    $page=min(max(0,$e['content_page']??0),count($pages)-1);
-    $blocks=$pages[$page];
-    if (count($pages)>1) {
-        $blocks[]=['type'=>'paragraph','text'=>achbotMessage('phone_admin.page',['page'=>$page+1,'pages'=>count($pages)])];
-        if ($page>0) array_unshift($rows,achbotGroupRow($e,'‹ '.$page,'contentpage_'.($page-1)));
-        if ($page+1<count($pages)) array_unshift($rows,achbotGroupRow($e,($page+2).' ›','contentpage_'.($page+1)));
-    }
-    return [\AchBot\Presentation\AdminRich\document($blocks),achbotPromotionKeyboard($rows)];
+    return achbotPromotionContentView(achbotPromotionRichPreviewPages($sections),$rows,$e['content_page']??0,
+        static fn($label,$page)=>achbotGroupRow($e,$label,'contentpage_'.$page));
 }
 function achbotGroupCheckLines(mysqli $db,?int $row,array $node,int $now,string $prefix=''): array {
     $match=$row===null?null:achbotAudienceMatchFact($db,$row,$node,$now);
@@ -455,8 +448,10 @@ function achbotGroupMembersPage(mysqli $db,array $e,int $now): array {
     } catch (Throwable $error) {$db->rollback();throw $error;}
 }
 function achbotGroupDraftType(array $d): string {
-    $prefix=($d['mode']??'segment')==='campaign'?'payment.campaigns.':'payment.customer_groups.';
-    return achbotMessage($prefix.(($d['id']??$d['subject_id']??null)===null?'draft_new':'draft_edit'));
+    $new=($d['id']??$d['subject_id']??null)===null;
+    return achbotMessage(($d['mode']??'segment')==='campaign'?
+        ($new?'payment.campaigns.draft_new':'payment.campaigns.draft_edit'):
+        ($new?'payment.customer_groups.draft_new':'payment.customer_groups.draft_edit'));
 }
 function achbotGroupDraftBrowse(?array $row=null,string $mode='segment'): array {
     if (!in_array($mode,['segment','campaign'],true)) throw new InvalidArgumentException('promotion_draft_identity');
