@@ -144,11 +144,12 @@ function achbotBroadcastManagementHandle(mysqli $db,int $actor,int $primary,arra
         if ($input) {
             if (!\AchBot\Telegram\Conversation\editorAcceptsUpdate($cached,$actor,$update)) return true;
             $scope=$origin['list']['kind']??null;
-            if (!in_array($scope,['current','history','rule','archived'],true)) throw new DomainException('broadcast_draft_stale');
+            if (!in_array($scope,['current','history','rule','archived','preference_stats','preference_restore'],true)) throw new DomainException('broadcast_draft_stale');
             $origin['list']['query']=trim($frame->text);
             if ($frame->text===achbotMessage('legacy_buttons.cancel')) $origin['list']['query']='';
             achbotAutomationTransition($db,$actor,$primary,$cached,$update,static function(mysqli $db):void{},$origin);
-            if (in_array($scope,['rule','archived'],true)) achbotAutomationListView($db,$actor,null,$scope,0);
+            if (str_starts_with($scope,'preference_')) achbotBroadcastPreferenceList($db,$actor,null,substr($scope,11),0);
+            elseif (in_array($scope,['rule','archived'],true)) achbotAutomationListView($db,$actor,null,$scope,0);
             else achbotBroadcastDispatchList($db,$actor,null,$scope,0);
         } elseif (preg_match('/^broadcast(History|Current)_([0-9]+)$/D',$action,$m)) {
             $scope=$m[1]==='Current'?'current':'history';
@@ -156,19 +157,20 @@ function achbotBroadcastManagementHandle(mysqli $db,int $actor,int $primary,arra
             unset($origin['dispatch']);
             achbotAutomationTransition($db,$actor,$primary,$cached,$update,static function(mysqli $db):void{},$origin);
             achbotBroadcastDispatchList($db,$actor,$message,$scope,(int)$m[2]);
-        } elseif (preg_match('/^broadcastList(Search|Reset)_(current|history|rule|archived)$/D',$action,$m)) {
+        } elseif (preg_match('/^broadcastList(Search|Reset)_(current|history|rule|archived|preference_stats|preference_restore)$/D',$action,$m)) {
             $scope=$m[2];$origin['list']=['kind'=>$scope,'query'=>''];unset($origin['dispatch']);
             if ($m[1]==='Search') {
                 $temp=achbotBroadcastNavigationTemp($origin,$update->update_id,time());
                 if (\AchBot\Telegram\Conversation\transitionEditor($db,$actor,$cached,'broadcastListSearch',$temp,
                     static fn(mysqli $db)=>achbotBroadcastRequireOperationsLocked($db,$actor,$primary),$update)===null)
                     throw new DomainException('broadcast_draft_stale');
-                $back=match($scope){'rule'=>'broadcastAutoList_0','archived'=>'broadcastAutoArchived_0','current'=>'broadcastCurrent_0',default=>'broadcastHistory_0'};
+                $back=match($scope){'rule'=>'broadcastAutoList_0','archived'=>'broadcastAutoArchived_0','current'=>'broadcastCurrent_0','preference_stats'=>'broadcastMarketingList_stats_0','preference_restore'=>'broadcastMarketingList_restore_0',default=>'broadcastHistory_0'};
                 achbotBroadcastCleanupEmit($actor,$message,achbotMessage('broadcast.composer.search_prompt'),[
                     achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),$back)]);
             } else {
                 achbotAutomationTransition($db,$actor,$primary,$cached,$update,static function(mysqli $db):void{},$origin);
-                if (in_array($scope,['rule','archived'],true)) achbotAutomationListView($db,$actor,$message,$scope,0);
+                if (str_starts_with($scope,'preference_')) achbotBroadcastPreferenceList($db,$actor,$message,substr($scope,11),0);
+                elseif (in_array($scope,['rule','archived'],true)) achbotAutomationListView($db,$actor,$message,$scope,0);
                 else achbotBroadcastDispatchList($db,$actor,$message,$scope,0);
             }
         } elseif (preg_match('/^broadcastDispatch_([1-9][0-9]*)(?:_([ch][0-9]+|r[1-9][0-9]*(?:_[0-9]+)?))?$/D',$action,$m) ||

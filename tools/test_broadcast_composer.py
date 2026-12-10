@@ -18,6 +18,23 @@ def main():
         sql=lambda q: owned.sql_command(w,env,q,DB).strip()
         sql("INSERT INTO setting(type,value) VALUES ('BOT_STATES','{}'),('PAYMENT_KEYS','{}')")
         sql("UPDATE users SET step='none',marketing_consent=1,marketing_revision=1,marketing_changed_at=UTC_TIMESTAMP(6)")
+        from broadcast_252_schema_plan import statements
+        # Rehearse the exact pre-cutover constraints and legacy row types.
+        sql("ALTER TABLE promotion_admin_drafts DROP CONSTRAINT ck_promotion_drafts_identity, ADD CONSTRAINT ck_promotion_drafts_identity CHECK (actor>0 AND actor_row_id>0 AND mode IN ('campaign','coupon','segment','gift','topup') AND (subject_id IS NULL OR subject_id>0))")
+        sql("ALTER TABLE send_list DROP CONSTRAINT ck_broadcast_occurrence, ADD CONSTRAINT ck_broadcast_occurrence CHECK (automation_id IS NULL OR delivery_purpose='marketing')")
+        sql("INSERT INTO send_list(id,type,state,title,draft_revision,discarded_not_after) VALUES (101,'text',0,'Old incomplete',NULL,NULL),(102,'draft',4,NULL,REPEAT('a',32),UTC_TIMESTAMP(6)),(103,'text',4,'Historical unknown',NULL,NULL),(104,'text',1,'Admitted',NULL,NULL)")
+        sql("UPDATE send_list SET `offset`=1 WHERE id=101")
+        before=sql("CHECKSUM TABLE send_list,promotion_admin_drafts,users")
+        def migrate():
+            return subprocess.run(['mariadb','--no-defaults','--protocol=SOCKET','--socket='+str(w/'mysql.sock'),'-uroot','--batch',DB],input="\n".join(statements()),env=env,text=True,capture_output=True,timeout=15)
+        result=migrate()
+        assert result.returncode!=0 and 'broadcast_252_conflicting_draft_evidence' in result.stderr,result.stderr
+        assert sql("CHECKSUM TABLE send_list,promotion_admin_drafts,users")==before
+        sql("UPDATE send_list SET `offset`=0 WHERE id=101")
+        result=migrate();assert result.returncode==0,result.stderr
+        assert sql("SELECT GROUP_CONCAT(id ORDER BY id) FROM send_list")=='103,104'
+        cases.append('migration_rejects_conflict_and_preserves_admitted_unknown_history')
+        sql('DELETE FROM send_list WHERE id IN (103,104)')
         driver=w/'composer.php';write_route_driver(driver)
         seq=100000
         def call(**kw):
@@ -98,6 +115,28 @@ def main():
         assert sql("SELECT title FROM send_list WHERE state=5")=='Updated service'
         assert sql("SELECT COUNT(*) FROM send_list WHERE state=0")=='0'
         cases.append('rule_edit_replaces_template_without_duplicate_rule')
+        sql("UPDATE users SET marketing_consent=0,marketing_reenabled_by=NULL,marketing_revision=marketing_revision+1 WHERE userid=1001")
+        r=call(callback='broadcastMarketing')
+        def buttons(r):
+            return [b['callback_data'] for e in r['events'] if e[0] in ('send','edit') and isinstance(e[2],str)
+                for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row if 'callback_data' in b]
+        assert 'broadcastMarketingList_stats_0' in buttons(r),r
+        assert 'broadcastMarketingList_restore_0' in buttons(r),r
+        r=call(callback='broadcastMarketingList_stats_0')
+        assert 'broadcastMarketingStat_0' in buttons(r),r
+        r=call(callback='broadcastMarketingStat_0')
+        assert not any(b.startswith('broadcastMarketingGo_') for b in buttons(r)),r
+        assert sql("SELECT marketing_consent FROM users WHERE userid=1001")=='0'
+        r=call(callback='broadcastMarketingList_restore_0')
+        assert 'broadcastMarketingPreview_0' in buttons(r),r
+        r=call(callback='broadcastMarketingPreview_0')
+        confirm=next(b for b in buttons(r) if b.startswith('broadcastMarketingGo_'))
+        assert sql("SELECT marketing_reenabled_by IS NULL FROM users WHERE userid=1001")=='1'
+        call(callback=confirm)
+        assert sql("SELECT CONCAT(marketing_consent,':',marketing_reenabled_by) FROM users WHERE userid=1001")=='0:9001'
+        assert sql('SELECT COUNT(*) FROM send_list')=='2'
+        cases.append('preference_stats_readonly_and_explicit_restore')
+
 
     result={'status':'PASS','cases':cases}
     if args.report: args.report.write_text(json.dumps(result))
