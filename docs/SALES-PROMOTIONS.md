@@ -3,14 +3,13 @@
 The current source extends the existing discount and Wallet-first contracts
 ([product specification](PROJECT-SPEC.md), #252 and #236). Use the
 administrative hub «فروش و بازاریابی» with coupons, campaigns, customer groups, advertising,
-reports and saved drafts. Campaign and customer-group editors share the explicit-save working-draft
+reports and saved drafts. Campaign, coupon and customer-group editors share the explicit-save working-draft
 foundation: private working state is separate from the durable snapshot.
 Only explicit save or final confirmation writes a draft. Back from a dirty
 editor requires confirmation; resuming a saved draft does not replace its
-stored revision until save or apply. Coupon and other promotion modes retain
-their existing interaction. All modes use the same actor-bound draft owner.
-See [campaign upgrade reconciliation](SALES-CAMPAIGN-UPGRADE.md) for the
-manual transition of legacy campaign eligibility before upgrade.
+stored revision until save or apply. Other promotion modes retain their existing interaction. All modes use the same actor-bound draft owner.
+See [commercial promotion upgrade reconciliation](SALES-CAMPAIGN-UPGRADE.md) for the
+manual transition of retired eligibility and coupon scope before upgrade.
 Preview captures the proposed definition and referenced group revisions;
 explicit confirmation atomically applies that exact revision (or activates
 a new campaign or coupon). Stale drafts and changed group revisions require a fresh
@@ -62,10 +61,10 @@ pausing is never a modification of an issued invoice or funded service.
   to the entire checkout; bonuses are per acquired subscription.
 - Scope: choose current server/category/plan/segment names from searchable,
   paginated lists, or explicitly select all. Dimensions combine with AND, values inside each list with OR.
-  Categories are exact. Campaign customer eligibility is authored only through
+  Categories are exact. Campaign and coupon customer eligibility is authored only through
   named customer groups (union/OR), or explicit all customers. Groups may
-  contain nested dynamic conditions. Inline and legacy campaign classification
-  are not accepted by the new campaign engine. Other promotion modes retain
+  contain nested dynamic conditions. Inline and retired classification are not accepted by commercial
+  promotion admission. Other promotion modes retain
   their existing audience behavior. Selection changes remain pending until
   confirmed; Back leaves the working definition unchanged. Pagination is not a selection limit. An incomplete empty selection cannot
   activate a policy and is never silently widened to all. Current target and group identities
@@ -79,20 +78,19 @@ pausing is never a modification of an issued invoice or funded service.
   coupon public title and description render only after a valid applied
   coupon in the existing checkout summary; they do not advertise a code
   in browsing, expose the private title, or affect price or eligibility. Coupon
-  auto-renewal is not part of this contract. New coupon creation starts
-  a durable draft; enter its code and choose the intended benefits, schedule,
-  limits and scope. Confirming the exact preview creates the coupon once;
-  saving or leaving the draft creates no live code. The old in-flight wizard
-  and existing coupon editor share the same case-insensitive code insertion
-  lease and validation owner. All newly opened coupon edits, including
-  retired basic-edit callbacks on installed Telegram messages, enter the
-  durable editor. Legacy input sessions already in progress can finish
-  through the existing authorized owner; no new direct edit session is
-  opened by the current route. Unrelated edits preserve the original
-  expiry and legacy target/audience restrictions. An explicit change of
-  schedule or clearing a legacy restriction is reviewed with the other
-  draft changes. Remaining allowance uses the original adjustment journal
-  and must not overwrite concurrent consumption or reserved capacity.
+  auto-renewal is not part of this contract. New coupon creation opens
+  the shared commercial working editor with code entry. The code is immutable
+  after creation; code/title search and the separate coupon draft list use the
+  same durable draft owner. Confirming the exact preview creates the coupon
+  once under the case-insensitive code lease; explicit save keeps a draft only.
+  Retired wizard, direct-edit callbacks and legacy eligibility/target execution
+  are removed. Reconcile old live rule data and discard affected pre-upgrade
+  open legacy coupon drafts during the authorized migration; follow the
+  [upgrade runbook](SALES-CAMPAIGN-UPGRADE.md). Missing canonical
+  configuration is not an implicit all-customers rule.
+  Unrelated edits preserve the actual expiry and financial evidence.
+  Remaining allowance uses the original adjustment journal and must not
+  overwrite concurrent consumption or reserved capacity.
 
 The preview captures the definition and named-segment revisions once for
 its estimated audience and activation token. Activation revalidates those

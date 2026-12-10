@@ -46,27 +46,39 @@ function achbotPromotionDraftRead(mysqli $db,int $actor,int $primary,string $key
     unset($row['payload']);
     return $row;
 }
-function achbotPromotionDraftList(mysqli $db,int $actor,int $primary,?string $after=null,?string $mode=null,?string $query=null): array {
+function achbotPromotionDraftSearch(?string $mode,string $query): array {
+    $pattern='%'.strtr($query,['!'=>'!!','%'=>'!%','_'=>'!_']).'%';
+    $title="JSON_UNQUOTE(JSON_EXTRACT(payload,'$.title')) LIKE ? ESCAPE '!'";
+    $code="JSON_UNQUOTE(JSON_EXTRACT(payload,'$.code')) LIKE ? ESCAPE '!'";
+    if ($mode==='coupon') return [" AND ($title OR $code)",'ss',[$pattern,$pattern]];
+    return [" AND $title",'s',[$pattern]];
+}
+function achbotPromotionDraftList(mysqli $db,int $actor,int $primary,string|array|null $after=null,?string $mode=null,?string $query=null): array {
     $owner=achbotPromotionDraftActor($db,$actor,$primary,false);
     $sql="SELECT draft_key,revision,mode,subject_id,updated_at,payload
         FROM promotion_admin_drafts WHERE actor=? AND actor_row_id=? AND state='open'";
     $types='ii';$params=[$actor,$owner];
     if ($mode!==null) {$sql.=' AND mode=?';$types.='s';$params[]=$mode;}
     if ($query!==null && $query!=='') {
-        $sql.=" AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.title')) LIKE ? ESCAPE '!'";
-        $types.='s';$params[]='%'.strtr($query,['!'=>'!!','%'=>'!%','_'=>'!_']).'%';
+        [$predicate,$signature,$values]=achbotPromotionDraftSearch($mode,$query);
+        $sql.=$predicate;$types.=$signature;array_push($params,...$values);
     }
     if ($after!==null) {
-        $cursor=achbotPromotionDraftRead($db,$actor,$primary,$after);
+        // The scoped browser captures the original sort position. A saved
+        // draft can subsequently move, be applied or disappear.
+        $cursor=is_array($after)?$after:achbotPromotionDraftRead($db,$actor,$primary,$after);
         if (!$cursor) throw new DomainException('promotion_draft_missing');
+        achbotPromotionDraftKey($cursor['draft_key']);
         $sql.=' AND (updated_at<? OR (updated_at=? AND draft_key<?))';
-        $types.='sss';array_push($params,$cursor['updated_at'],$cursor['updated_at'],$after);
+        $types.='sss';array_push($params,$cursor['updated_at'],$cursor['updated_at'],$cursor['draft_key']);
     }
     $q=achbotProviderStatement($db,$sql.' ORDER BY updated_at DESC,draft_key DESC LIMIT 21',$types,$params);
     $rows=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
     foreach ($rows as &$r) {
         $draft=json_decode($r['payload'],true,512,JSON_THROW_ON_ERROR);
-        $r['title']=(string)($draft['title']??'');unset($r['payload']);
+        $r['title']=(string)($draft['title']??'');
+        if ($r['mode']==='coupon') $r['code']=(string)($draft['code']??'');
+        unset($r['payload']);
     }
     unset($r);
     return $rows;
@@ -76,8 +88,8 @@ function achbotPromotionDraftCount(mysqli $db,int $actor,int $primary,string $mo
     $sql="SELECT COUNT(*) AS n FROM promotion_admin_drafts WHERE actor=? AND actor_row_id=? AND state='open' AND mode=?";
     $types='iis';$params=[$actor,$owner,$mode];
     if ($query!=='') {
-        $sql.=" AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.title')) LIKE ? ESCAPE '!'";
-        $types.='s';$params[]='%'.strtr($query,['!'=>'!!','%'=>'!%','_'=>'!_']).'%';
+        [$predicate,$signature,$values]=achbotPromotionDraftSearch($mode,$query);
+        $sql.=$predicate;$types.=$signature;array_push($params,...$values);
     }
     return (int)achbotProviderRow($db,$sql,$types,$params)['n'];
 }
@@ -183,7 +195,9 @@ function achbotPromotionDraftFacts(mysqli $db,array $row,int $actor,string $acti
         if ($aud===null) throw new DomainException('promotion_group_unavailable');
         $groups=$aud['segments'];$required=$aud['required'];$references=$aud['references']??$groups;
         $complete=$aud['definition']!==null;
-        $remaining=$current && !$draft['remaining_changed']?(int)$current['expire_count']:$draft['remaining'];
+        $remaining=$mode==='coupon' && $current!==null
+            ?achbotPromotionAdminRemainingValue($db,$current,$draft,$locked)
+            :($current && !$draft['remaining_changed']?(int)$current['expire_count']:$draft['remaining']);
         if (!$locked && $measure && $complete) $count=achbotAudienceCount($db,$aud['definition'],$now);
     }
     $token=substr(hash('sha256',achbotServiceJson([$row['draft_key'],$row['revision'],$actor,$action,$draft,$groups])),0,24);

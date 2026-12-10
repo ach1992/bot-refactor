@@ -1450,7 +1450,7 @@ def main():
                     base=100*quantity
                     pid=php(mode,'checkout_insert',hash=code,type='BUY_SUB',price=base,quantity=quantity)
                     assert pid>0,pid
-                    sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{code}','percent',{percent},0,1,1)")
+                    sql(f"INSERT INTO discounts(rule_config,hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{{\"routes\":[\"standard\",\"custom\",\"renew\"],\"stack\":false}}','{code}','percent',{percent},0,1,1)")
                     r=php(mode,'checkout_discount',pay=pid,code=code)
                     assert r['success'] and r['price']==base-base*percent//100,r
                     h=sql(f"SELECT hash_id FROM pays WHERE id={pid}")
@@ -3453,7 +3453,7 @@ DELIMITER ;
                 sql("UPDATE server_plans SET duration_seconds=2592000 WHERE id=7")
                 cases.append(mode+'_displayed_plan_cannot_be_silently_requoted')
                 code=mode+'-discount'
-                sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{code}','percent',20,0,2,1)")
+                sql(f"INSERT INTO discounts(rule_config,hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{{\"routes\":[\"standard\",\"custom\",\"renew\"],\"stack\":false}}','{code}','percent',20,0,2,1)")
                 h,pid=draft('discount')
                 assert not php(mode,'checkout_discount',pay=pid,code=code,actor=9002)['success']
                 assert sql(f"SELECT expire_count FROM discounts WHERE hash_id='{code}'")=='2'
@@ -3632,7 +3632,7 @@ DELIMITER ;
                 # on a verified plan change; preserve and credit late proof.
                 h,pid=insert_checkout('plan-unpaid-receipt','RENEW_ACCOUNT',order=order)
                 code=mode+'-supersession-coupon'
-                sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{code}','percent',20,0,1,1)")
+                sql(f"INSERT INTO discounts(rule_config,hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{{\"routes\":[\"standard\",\"custom\",\"renew\"],\"stack\":false}}','{code}','percent',20,0,1,1)")
                 r=php(mode,'checkout_discount',pay=pid,code=code)
                 assert r['success'] and r['price']==80,r
                 h=sql(f"SELECT hash_id FROM pays WHERE id={pid}")
@@ -4567,7 +4567,7 @@ DELIMITER ;
                         ('discount-bulk',3,300,299,[1,0,0]),
                     ):
                         h=mode+'-'+label;code=h+'-code'
-                        sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{code}','amount',{discount},0,1,1)")
+                        sql(f"INSERT INTO discounts(rule_config,hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{{\"routes\":[\"standard\",\"custom\",\"renew\"],\"stack\":false}}','{code}','amount',{discount},0,1,1)")
                         actor=1001 if quantity==1 else 9002
                         if quantity==3: sql("""UPDATE users SET is_agent=1,discount_percent='{"normal":0}' WHERE userid=9002""")
                         else: sql("UPDATE users SET is_agent=0 WHERE userid=1001")

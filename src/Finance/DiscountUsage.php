@@ -91,8 +91,8 @@ function achbotDiscountInteger(mixed $value,int $min,int $max): ?int {
 function achbotDiscountTerms(array $rule): ?array {
     $type=$rule['type']??null;
     if (!in_array($type,['percent','amount'],true)) return null;
-    // Unextended installed coupons retain the original positive monetary
-    // contract. Expanded zero-money rules require a validated unit effect.
+    // Zero-money coupon terms require a unit benefit; actual admission
+    // validates the canonical rule configuration and benefit.
     $allowsZero=($rule['rule_mode']??'coupon')==='campaign';
     if (!$allowsZero && is_string($rule['rule_config']??null)) {
         $config=json_decode($rule['rule_config'],true);
@@ -111,8 +111,8 @@ function achbotDiscountTerms(array $rule): ?array {
         'code'=>(string)$rule['hash_id']];
 }
 
-/** Both the installed creator and durable editor serialize the same code.
- * Caller holds the case-insensitive lease through transaction commit. */
+/** The shared durable editor serializes the case-insensitive code namespace.
+ * Caller holds the lease through transaction commit. */
 function achbotDiscountCodeLease(mysqli $db,string $code): string {
     require_once __DIR__.'/../Database/Lock.php';
     if (!preg_match('/\A[A-Za-z0-9_]{1,100}\z/D',$code)) throw new InvalidArgumentException('discount_code_invalid');

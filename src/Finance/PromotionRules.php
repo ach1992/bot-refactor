@@ -4,16 +4,13 @@ if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(40
 require_once __DIR__.'/DiscountUsage.php';
 require_once __DIR__.'/../Customers/Segments.php';
 
-/** Current rule configuration. Missing extension on an existing coupon
- * means its actual previously supported routes, never all future routes.
- * An explicit new definition is validated before it becomes usable. */
+/** Canonical rule configuration. Missing or retired commercial policy
+ * must be reconciled before cutover, never inferred at admission. */
 function achbotPromotionRuleConfig(array $rule,int $now): array {
     $mode=$rule['rule_mode']??'coupon';
     if (!in_array($mode,['coupon','campaign','gift','topup'],true)) throw new InvalidArgumentException('promotion_rule_mode');
-    if (($rule['rule_config']??null)===null) {
-        if ($mode!=='coupon') throw new InvalidArgumentException('promotion_rule_config_missing');
-        return ['routes'=>['standard','custom','renew'],'stack'=>false];
-    }
+    if (($rule['rule_config']??null)===null)
+        throw new InvalidArgumentException('promotion_rule_config_missing');
     $c=json_decode((string)$rule['rule_config'],true,512,JSON_THROW_ON_ERROR);
     if (!is_array($c)) throw new InvalidArgumentException('promotion_rule_config');
     if (in_array($mode,['gift','topup'],true)) {
@@ -23,9 +20,10 @@ function achbotPromotionRuleConfig(array $rule,int $now): array {
         return $c;
     }
     $optional=['scope','segments','volume','days','public_title','public_description'];
-    if ($mode!=='campaign') $optional[]='audience';
-    elseif (($rule['audience_type']??'all')!=='all' || (int)($rule['audience_user_id']??0)!==0 || array_key_exists('audience',$c))
-        throw new InvalidArgumentException('promotion_campaign_audience_migration');
+    if (achbotCommercialAudienceMigrationRequired($rule,$c))
+        throw new InvalidArgumentException($mode==='coupon'?'promotion_coupon_audience_migration':'promotion_campaign_audience_migration');
+    if ($mode==='coupon' && achbotCouponTargetMigrationRequired($rule))
+        throw new InvalidArgumentException('promotion_coupon_target_migration');
     achbotAudienceFields($c,['routes','stack'],$optional);
     foreach (['public_title','public_description'] as $key) if (array_key_exists($key,$c)) {
         if (!is_string($c[$key]) || !mb_check_encoding($c[$key],'UTF-8') ||
@@ -37,7 +35,6 @@ function achbotPromotionRuleConfig(array $rule,int $now): array {
         throw new InvalidArgumentException('promotion_rule_routes');
     achbotPromotionValidateRoutes($c['routes'],$c['volume']??null,$c['days']??null);
     if (array_key_exists('scope',$c)) achbotAudienceOrderScope($c['scope']);
-    if (array_key_exists('audience',$c)) achbotAudienceCompile($c['audience'],$now);
     if (array_key_exists('segments',$c)) $c['segments']=achbotAudienceIds($c['segments']);
     foreach (['volume','days'] as $field)
         if (array_key_exists($field,$c)) {
@@ -64,7 +61,6 @@ function achbotPromotionTerms(array $rule,int $now): ?array {
     if ($terms===null) return null;
     try {
         $c=achbotPromotionRuleConfig($rule,$now);
-        if (($rule['rule_config']??null)===null && ($rule['rule_mode']??'coupon')==='coupon') return $terms;
         $start=achbotDiscountInteger($rule['starts_at']??null,0,PHP_INT_MAX);
         $end=$rule['ends_at']===null?null:achbotDiscountInteger($rule['ends_at'],1,PHP_INT_MAX);
         if ($start===null || ($rule['ends_at']!==null && ($end===null || $end<=$start))) return null;
@@ -74,7 +70,7 @@ function achbotPromotionTerms(array $rule,int $now): ?array {
                 ($mode==='gift' && ($terms['type']!=='amount' || $terms['min']!==0 || $terms['max']!==0))))
             return null;
         if ($terms['amount']===0 && !isset($c['volume']) && !isset($c['days'])) return null;
-        return $terms+['mode'=>$mode,'config'=>$c,'title'=>(string)$rule['title'],
+        return $terms+['mode'=>$mode,'config'=>$c,'title'=>(string)($rule['title']??($mode==='coupon'?$rule['hash_id']:'')),
             'start'=>$start,'end'=>$end,'priority'=>(int)$rule['priority']];
     } catch (InvalidArgumentException|TypeError|JsonException|DomainException $e) {return null;}
 }
@@ -84,22 +80,33 @@ function achbotPromotionRuleActive(array $rule,array $terms,int $now): bool {
         ($terms['start']??0)<=$now && (($terms['end']??null)===null || $terms['end']>$now);
 }
 function achbotPromotionTargetAllowed(array $rule,array $q,array $plan,array $config): bool {
-    // The actual checkout server, rather than the plan's alias, is the
-    // explicit server scope. Existing coupons retain their original scope.
-    require_once __DIR__.'/Discounts.php';
-    if (!achbotDiscountTargetAllowed($rule,$plan)) return false;
+    // The actual checkout server, rather than a stored plan-server alias,
+    // is the canonical server dimension. Retired targets are reconciled
+    // before cutover, never interpreted as an alternate execution policy.
+    if (($rule['target_type']??'all')!=='all' || (int)($rule['target_id']??0)!==0) return false;
     foreach (['servers'=>$q['server_id'],'plans'=>$q['plan_id'],'categories'=>(int)$plan['catid']] as $field=>$value)
         if (isset($config['scope'][$field]) && !in_array($value,$config['scope'][$field],true)) return false;
     return true;
 }
-/** Combined policy for preview and actual admission. The simple coupon
- * setting remains an explicit AND constraint, not silently overridden. */
+/** Retired audience forms are valid historical evidence, not a future
+ * coupon/campaign authoring contract. Other modes keep their own policy. */
+function achbotCommercialAudienceMigrationRequired(array $rule,array $config): bool {
+    return in_array($rule['rule_mode']??$rule['mode']??'coupon',['campaign','coupon'],true) &&
+        (($rule['audience_type']??'all')!=='all' || (int)($rule['audience_user_id']??0)!==0 ||
+            array_key_exists('audience',$config));
+}
+
+function achbotCouponTargetMigrationRequired(array $rule): bool {
+    return ($rule['rule_mode']??$rule['mode']??'coupon')==='coupon' &&
+        (($rule['target_type']??'all')!=='all' || (int)($rule['target_id']??0)!==0);
+}
+
+/** Shared audience evaluator. Commercial authoring/admission uses named
+ * groups; the other supported modes retain their existing policy. */
 function achbotPromotionAudienceDefinition(mysqli $db,array $rule,array $config,int $now,bool $locked=false,bool $inspect=false): ?array {
     if ($inspect && $locked) throw new LogicException('promotion_inspection_readonly');
     $mode=$rule['audience_type']?:'all';
-    if (($rule['rule_mode']??'coupon')==='campaign' &&
-        ($mode!=='all' || (int)($rule['audience_user_id']??0)!==0 || array_key_exists('audience',$config)))
-        return null;
+    if (achbotCommercialAudienceMigrationRequired($rule,$config)) return null;
     $parts=[];
     if ($mode==='user') {
         if ((int)$rule['audience_user_id']<=0) return null;
@@ -169,7 +176,7 @@ function achbotPromotionEvaluateLocked(mysqli $db,array $rule,int $uid,array $q,
     $reason='discount_not_found';
     $terms=achbotPromotionTerms($rule,$now);
     if ($terms===null || !achbotPromotionRuleActive($rule,$terms,$now)) return null;
-    $config=$terms['config']??['routes'=>['standard','custom','renew'],'stack'=>false];
+    $config=$terms['config'];
     if (in_array($terms['mode']??'coupon',['gift','topup'],true)) return null;
     $route=achbotPromotionRoute($q,$automatic);
     if (!in_array($route,$config['routes'],true) || !achbotPromotionTargetAllowed($rule,$q,$plan,$config)) {
@@ -193,8 +200,7 @@ function achbotPromotionEligibleFact(array $rule,array $terms,array $config,stri
     } catch (DomainException $e) {$reason='discount_not_for_service';return null;}
     if ($benefits['saving']===0 && $benefits['bonus_days']===0 && $benefits['bonus_volume']===0) return null;
     $fact=['id'=>(int)$rule['id'],'base'=>$q['price'],'saving'=>$benefits['saving'],'terms'=>$terms];
-    // Keep the exact shape of previously issued monetary-only coupon facts.
-    if ($mode==='campaign' || isset($terms['config'])) $fact+=['route'=>$route,'segments'=>$segments];
+    $fact+=['route'=>$route,'segments'=>$segments];
     if ($mode==='campaign' || isset($config['days']) || isset($config['volume']))
         $fact+=['base_days'=>$q['days'],'base_volume'=>$q['volume'],
             'days'=>$benefits['days'],'volume'=>$benefits['volume']];

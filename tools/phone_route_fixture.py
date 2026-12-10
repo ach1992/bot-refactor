@@ -82,7 +82,7 @@ def check_phone_routes(sql,run,w,env,db):
     # original removal callback was already dispatched when phone opening
     # won its actor transition. No artificial pay-row/fingerprint write.
     pid,h,r=draft()
-    sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('phone-requote','percent',20,0,2,-1)")
+    sql("INSERT INTO discounts(rule_config,hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{\"routes\":[\"standard\",\"custom\",\"renew\"],\"stack\":false}','phone-requote','percent',20,0,2,-1)")
     r=run('discount',callback='dsc_'+h)
     assert r['user']['step']=='discountCheckout_'+str(pid),r
     r=run('discount',text='phone-requote')

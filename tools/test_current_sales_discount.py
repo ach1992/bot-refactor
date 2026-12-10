@@ -395,12 +395,20 @@ def main():
         # has its own counter and a fresh sealed draft; rejected applications
         # must leave both original amount and counter unchanged.
         buyers={2003,2004,2006,2007}
+        group_ids={}
+        for audience in ('buyers','non_buyers'):
+            definition=json.dumps(dict(kind='history',metric='buy',operator='at_least' if audience=='buyers' else 'exactly',count=1 if audience=='buyers' else 0))
+            sql(f"INSERT INTO customer_segments(title,definition,revision) VALUES ('{audience}','{definition}',REPEAT('a',32))")
+            group_ids[audience]=int(sql(f"SELECT id FROM customer_segments WHERE title='{audience}'"))
+        def coupon_group_config(audience):
+            return json.dumps(dict(routes=['standard','custom','renew'],stack=False,segments=[group_ids[audience]]))
         for uid in range(2001,2009):
             assert (invoke('history',owner=uid)>0)==(uid in buyers)
             for audience in ('buyers','non_buyers'):
                 code=f'disc-{uid}-{audience}'
                 pid=pay(uid,f'draft-{uid}-{audience}',100,'pending',context={'version':1})
-                sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use,audience_type) VALUES ('{code}','percent',20,0,2,1,'{audience}')")
+                config=coupon_group_config(audience)
+                sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use,rule_config) VALUES ('{code}','percent',20,0,2,1,'{config}')")
                 result=invoke('discount',owner=uid,pay=pid,code=code)
                 wanted=(uid in buyers)==(audience=='buyers')
                 assert result['success']==wanted,(uid,audience,result)
@@ -411,7 +419,8 @@ def main():
                 ('category',1,True),('category',99,False),('plan',7,True),('plan',8,False)]:
             code=f'target-{target}-{target_id}'
             pid=pay(2011,'draft-'+code,100,'pending',context={'version':1})
-            sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use,target_type,target_id) VALUES ('{code}','percent',20,0,2,1,'{target}',{target_id})")
+            config=json.dumps(dict(routes=['standard','custom','renew'],stack=False,scope={target+'s' if target!='category' else 'categories':[target_id]}))
+            sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use,rule_config) VALUES ('{code}','percent',20,0,2,1,'{config}')")
             result=invoke('discount',owner=2011,pay=pid,code=code)
             assert result['success']==wanted,(target,target_id,result)
             assert sql(f"SELECT price FROM pays WHERE id={pid}")==('80' if wanted else '100')
@@ -447,7 +456,7 @@ def main():
             pid=pay(2011,'quote-'+code,price,'pending',context={'version':1})
             cap_sql='NULL' if cap is None else str(cap)
             history_sql='NULL' if history is None else literal(history)
-            sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use,min_price,max_discount,used_by) VALUES ('{code}','{typ}',{amount},0,{remaining},{limit},{minimum},{cap_sql},{history_sql})")
+            sql(f"INSERT INTO discounts(rule_config,hash_id,type,amount,expire_date,expire_count,can_use,min_price,max_discount,used_by) VALUES ('{{\"routes\":[\"standard\",\"custom\",\"renew\"],\"stack\":false}}','{code}','{typ}',{amount},0,{remaining},{limit},{minimum},{cap_sql},{history_sql})")
             before=sql(f"SELECT expire_count,COALESCE(used_by,'NULL') FROM discounts WHERE hash_id='{code}'")
             before_draft=sql(f"SELECT hash_id,price,checkout_draft_context FROM pays WHERE id={pid}")
             result=invoke('discount',owner=2011,pay=pid,code=code)
@@ -464,7 +473,8 @@ def main():
         p=pay(2009,'race-funded',100,'paid_with_wallet')
         operation(2009,'race-funded',100,'funded',pid=p)
         pid=pay(2009,'race-draft',100,'pending',context={'version':1})
-        sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use,audience_type) VALUES ('race-code','percent',20,0,2,1,'non_buyers')")
+        config=coupon_group_config('non_buyers')
+        sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use,rule_config) VALUES ('race-code','percent',20,0,2,1,'{config}')")
         locker=w/'locker.php';locker.write_text(LOCKER);ready=w/'ready';release=w/'release'
         first=subprocess.Popen(['php',str(locker),str(w/'mysql.sock'),DB,str(ready),str(release)],env=e,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
         second=None
@@ -500,7 +510,7 @@ def main():
         # Hold one owner before redemption while the other uses the code.
         a=pay(2010,'shared-discount-a',100,'pending',context={'version':1})
         b=pay(2011,'shared-discount-b',100,'pending',context={'version':1})
-        sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('shared-code','percent',20,0,2,1)")
+        sql("INSERT INTO discounts(rule_config,hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{\"routes\":[\"standard\",\"custom\",\"renew\"],\"stack\":false}','shared-code','percent',20,0,2,1)")
         locker.write_text(LOCKER.replace('WHERE userid=2009 FOR UPDATE','FORCE INDEX (idx_users_userid_v1) WHERE userid=2010 FOR UPDATE').replace('$db->query("UPDATE service_operations SET stage=\'completed\' WHERE userid=2009 AND command_kind=\'checkout\'");',''))
         ready.unlink();release.unlink()
         first=subprocess.Popen(['php',str(locker),str(w/'mysql.sock'),DB,str(ready),str(release)],env=e,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
@@ -532,7 +542,7 @@ def main():
         # A superseded editor cannot mutate the draft; failure closing the
         # current editor must roll back its counter and price as well.
         pid=pay(2010,'editor-atomic-draft',100,'pending',context={'version':1})
-        sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('editor-code','percent',20,0,2,1)")
+        sql("INSERT INTO discounts(rule_config,hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{\"routes\":[\"standard\",\"custom\",\"renew\"],\"stack\":false}','editor-code','percent',20,0,2,1)")
         editor=dict(id=int(sql("SELECT id FROM users WHERE userid=2010")),userid=2010,step=f'discountCheckout_{pid}',temp=None)
         sql("UPDATE users SET step='searchAgentConfig_81',temp=NULL WHERE userid=2010")
         r=invoke('discount',owner=2010,pay=pid,code='editor-code',editor=editor)
