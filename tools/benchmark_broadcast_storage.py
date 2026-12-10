@@ -21,25 +21,34 @@ declare(strict_types=1);
 $root=$argv[1];$db=new mysqli('localhost','root','',$argv[3],0,$argv[2]);
 $db->set_charset('utf8mb4');
 require_once $root.'/src/Admin/Access.php';
-require_once $root.'/src/Broadcast/Automation.php';
+require_once $root.'/src/Broadcast/WorkingDraft.php';
 require_once $root.'/src/Broadcast/AdvertisingReports.php';
 $n=(int)$argv[4];$samples=[];$tracked=($argv[5]??'')==='tracked';$clock=time();$rule=null;
 function timed(callable $fn): array {
     $start=hrtime(true);$v=$fn();
     return ['ms'=>(hrtime(true)-$start)/1e6,'value'=>$v];
 }
-if ($tracked) {
-    achbotBroadcastQuery($db,"INSERT INTO send_list(type,title,text,text_html,state,target_group,delivery_purpose,tracking_seconds,attribution_seconds)
-        VALUES ('text','Synthetic automation','Synthetic','Synthetic',0,'all','marketing',604800,604800)");
-    $template=(int)$db->insert_id;
-    if (!achbotBroadcastPreviewDraft($db,9001,9001,$template)) throw new RuntimeException('template preview');
-    $config=['mode'=>'condition','start_at'=>$clock,'period_seconds'=>0,'grace_seconds'=>0,'cooldown_seconds'=>60];
-    $approval=timed(fn()=>achbotAutomationPreview($db,9001,9001,$template,$config,$clock));
+function editor(string $title,bool $tracked,?array $config=null): array {
+    $d=achbotBroadcastWorkingDraft();
+    $d['title']=$title;$d['group']='all';
+    $d['content']=achbotBroadcastContentFields(['type'=>'text','text'=>'Synthetic','html'=>'Synthetic']);
+    $d['schedule']=$config;
+    if ($tracked) {$d['tracking']=604800;$d['attribution']=604800;}
+    return achbotPromotionWorkingState($d);
+}
+function admit(mysqli $db,array $editor,array $preview,int $clock): int {
     if (!$db->begin_transaction()) throw new RuntimeException('benchmark_confirm_begin');
     try {
-        $rule=achbotAutomationConfirmLocked($db,9001,9001,$template,$config,$approval['value']['token'],$clock);
+        $r=achbotBroadcastWorkingConfirmLocked($db,9001,9001,$editor,$preview['token'],$clock);
         if (!$db->commit()) throw new RuntimeException('benchmark_confirm_commit');
+        return $r['id'];
     } catch (Throwable $error) {$db->rollback();throw $error;}
+}
+if ($tracked) {
+    $config=['mode'=>'condition','start_at'=>$clock,'period_seconds'=>0,'grace_seconds'=>0,'cooldown_seconds'=>60];
+    $e=editor('Synthetic automation',true,$config);
+    $approval=timed(fn()=>achbotBroadcastWorkingPreview($db,9001,9001,$e,$clock));
+    $rule=admit($db,$e,$approval['value'],$clock);
 }
 for ($i=0;$i<$n;$i++) {
     if ($tracked) {
@@ -49,13 +58,10 @@ for ($i=0;$i<$n;$i++) {
         $id=(int)achbotProviderRow($db,'SELECT id FROM send_list WHERE automation_id=? AND occurrence_at=?','ii',[$rule,$clock+$i*60])['id'];
         $recipients=$p['value']['count'];
     } else {
-        achbotBroadcastQuery($db,"INSERT INTO send_list(type,title,text,text_html,state,target_group)
-            VALUES ('text','Synthetic benchmark','Synthetic','Synthetic',0,'all')");
-        $id=(int)$db->insert_id;
-        $p=timed(fn()=>achbotBroadcastPreviewDraft($db,9001,9001,$id));
-        if (!$p['value']) throw new RuntimeException('preview failed');
-        $c=timed(fn()=>achbotBroadcastConfirmDraft($db,9001,9001,$id,$p['value']['token']));
-        if ($c['value']!=='confirmed') throw new RuntimeException('confirm failed');
+        $e=editor('Synthetic benchmark',false);
+        $p=timed(fn()=>achbotBroadcastWorkingPreview($db,9001,9001,$e,$clock));
+        $c=timed(fn()=>admit($db,$e,$p['value'],$clock));
+        $id=$c['value'];
         $recipients=$p['value']['count'];
     }
     // Mixed synthetic historical outcomes, written set-wise solely to
@@ -78,13 +84,9 @@ for ($i=0;$i<$n;$i++) {
     if ($r['value']['outcome']['total']!==$recipients || ($tracked && !$r['value']['evidence_complete'])) throw new RuntimeException('cohort drift');
     $samples[]=['id'=>$id,'preview_ms'=>$p['ms'],'freeze_ms'=>$c['ms'],'report_ms'=>$r['ms'],'recipients'=>$recipients];
 }
-achbotBroadcastQuery($db,"INSERT INTO send_list(type,title,text,text_html,state,target_group)
-    VALUES ('text','Synthetic active','Synthetic','Synthetic',0,'all')");
-$id=(int)$db->insert_id;
-if ($tracked) achbotBroadcastQuery($db,"UPDATE send_list SET delivery_purpose='marketing',tracking_seconds=604800,attribution_seconds=604800 WHERE id=?",[$id]);
-$p=achbotBroadcastPreviewDraft($db,9001,9001,$id);
-if (!$p || achbotBroadcastConfirmDraft($db,9001,9001,$id,$p['token'])!=='confirmed')
-    throw new RuntimeException('active confirm failed');
+$e=editor('Synthetic active',$tracked);
+$p=achbotBroadcastWorkingPreview($db,9001,9001,$e,$clock);
+$id=admit($db,$e,$p,$clock);
 achbotBroadcastQuery($db,'UPDATE send_list SET state=2 WHERE id=?',[$id]);
 $job=achbotProviderRow($db,'SELECT * FROM send_list WHERE id=?','i',[$id]);
 $select=timed(function() use($db,$job) {

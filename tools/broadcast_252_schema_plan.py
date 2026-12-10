@@ -39,6 +39,16 @@ CONFLICT='('+EVIDENCE+' OR '+' OR '.join(
     for table,column in REFERENCES.items())+')'
 
 
+def pre_cutover_schema():
+    """Exact schema at the end of all previously published transitions."""
+    schema=(ROOT/'database/current-schema.sql').read_text()
+    schema=schema.replace("'campaign','coupon','segment','gift','topup','broadcast'",
+        "'campaign','coupon','segment','gift','topup'",1)
+    occurrence=next(line for line in schema.splitlines() if 'CONSTRAINT `ck_broadcast_occurrence`' in line)
+    return schema.replace(occurrence,occurrence.replace("`delivery_purpose` IS NOT NULL AND `delivery_purpose` IN ('marketing','service')",
+        "`delivery_purpose`='marketing'"),1)
+
+
 def constraint(table,name):
     schema=(ROOT/'database/current-schema.sql').read_text()
     ddl=re.search(r'^CREATE TABLE `'+table+r'` \(\n.*?^\) ENGINE=.*?;',schema,re.M|re.S)

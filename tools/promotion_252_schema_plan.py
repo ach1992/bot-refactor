@@ -8,7 +8,8 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 
 def statements(from_rc1: bool=False, from_qa_broadcast: bool=False) -> list[str]:
-    source = (ROOT / "database/current-schema.sql").read_text()
+    from broadcast_252_schema_plan import pre_cutover_schema
+    source = pre_cutover_schema()
     def table(name: str) -> str:
         m = re.search(r"^CREATE TABLE `" + re.escape(name) + r"` \(\n.*?^\) ENGINE=.*?;", source, re.M | re.S)
         if not m:

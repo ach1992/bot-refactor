@@ -20,14 +20,6 @@ function achbotBroadcastIsCopy(array $job): bool {
     if ($job['type']==='forwardall') return false;
     return ($job['copy_origin']??null)==='{"mode":"copy"}';
 }
-function achbotBroadcastConvertCopyLocked(mysqli $db,int $actor,int $primary,int $id,string $revision): void {
-    $job=achbotBroadcastExpectedDraftLocked($db,$actor,$primary,$id,$revision);
-    if (!achbotBroadcastCopyAvailable($job)) throw new DomainException('broadcast_copy_unavailable');
-    $copy=achbotBroadcastCopyCandidate(json_decode($job['copy_origin'],true,32,JSON_THROW_ON_ERROR));
-    achbotBroadcastQuery($db,'UPDATE send_list SET type=?,text=?,text_html=?,copy_origin=?,draft_revision=? WHERE id=? AND state=0',
-        [$copy['kind'],$copy['text'],$copy['html'],'{"mode":"copy"}',bin2hex(random_bytes(16)),$id]);
-    if ($db->affected_rows!==1 || $db->warning_count!==0) throw new RuntimeException('broadcast_copy_write');
-}
 /** copyMessage returns MessageId, not Message. Its explicit target and
  * native positive integer ACK are the exact protocol evidence. Never
  * infer an ACK from a missing/ambiguous response or replay an unknown. */

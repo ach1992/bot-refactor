@@ -25,22 +25,6 @@ function achbotAdDispatchWindows(array $job): ?array {
     $windows=achbotAdWindows($job);
     return $windows!==null && achbotBroadcastHasPurchaseButton($job)?$windows:null;
 }
-/** Only a reviewed mutable draft may receive or remove the optional CTA.
- * The next regular preview binds both windows and the new content facts. */
-function achbotAdConfigureLocked(mysqli $db,int $actor,int $primary,int $job,?int $tracking,?int $attribution,int $now): void {
-    if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==1 ||
-        !achbotAdminCanLocked($db,$actor,$primary,'operations')) throw new DomainException('ad_config_denied');
-    $j=achbotProviderRow($db,'SELECT * FROM send_list WHERE id=? AND state=0 FOR UPDATE','i',[$job]);
-    if (!$j || $j['type']==='draft') throw new DomainException('ad_config_stale');
-    $j['tracking_seconds']=$tracking;$j['attribution_seconds']=$attribution;
-    $windows=achbotAdWindows($j);
-    if ($windows!==null) {
-        achbotAdWindowEnd($now,$windows['track']);achbotAdWindowEnd($now,$windows['attribute']);
-    }
-    $s=achbotProviderStatement($db,'UPDATE send_list SET tracking_seconds=?,attribution_seconds=?,draft_revision=? WHERE id=? AND state=0',
-        'iisi',[$tracking,$attribution,bin2hex(random_bytes(16)),$job]);$s->close();
-    if ($db->warning_count!==0) throw new RuntimeException('ad_config_warning');
-}
 /** A unique random link is prepared before send. No link or raw token is
  * stored for a rejected/unknown delivery; a hash is committed only with ACK. */
 function achbotAdRecordAckLocked(mysqli $db,array $job,int $row,int $uid,?string $token,int $now): void {

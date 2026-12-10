@@ -160,32 +160,6 @@ function bot($method,$data=[]){
         return json_decode(json_encode(array_key_exists('ad_ack',$GLOBALS['spec'])?$GLOBALS['spec']['ad_ack']:['ok'=>true,'result'=>['chat'=>['id'=>(int)$data['chat_id']],'message_id'=>333]]));
     }
 """,1)
-# The interleaving is between the initial draft lookup and the authoritative
-# transaction, not inside a held row lock. The second session changes only
-# tracking, so the schedule equality test cannot accidentally catch it.
-DRIVER=DRIVER.replace("    public function prepare(string $query): mysqli_stmt|false {",r"""
-    public function prepare(string $query): mysqli_stmt|false {
-        // Both the first read and the subsequent recovery lookup may be
-        // unavailable. The existing Back-to-drafts path must still render.
-        if (!empty($GLOBALS['spec']['ad_db_unavailable']) &&
-            (str_starts_with($query,'SELECT * FROM send_list WHERE id=? AND state=0') ||
-             str_starts_with($query,'SELECT state,automation_id,edit_automation_id FROM send_list WHERE id=?')))
-            throw new RuntimeException('fixture_ad_read_failed');
-        $change=$GLOBALS['spec']['preview_tracking_edit']??null;
-        if (!$this->edited && $change && str_starts_with($query,'SELECT id,isAdmin,step FROM users WHERE userid=?')) {
-            // Wait until the authoritative automation preview is entered.
-            $frames=debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS);
-            if (in_array('achbotAutomationFacts',array_column($frames,'function'),true)) {
-                $this->edited=true;
-                $other=new mysqli('localhost','root','',$GLOBALS['dbName'],0,$GLOBALS['argv'][2]);
-                require_once $GLOBALS['root'].'/src/Broadcast/Attribution.php';
-                $other->begin_transaction();
-                achbotAdConfigureLocked($other,9001,9001,(int)$change['id'],(int)$change['track'],(int)$change['attribute'],time());
-                $other->commit();$other->close();
-            }
-        }
-""",1)
-
 DRIVER=DRIVER.replace("case 'promotion_report':",r'''
 case 'promotion_domain':
     // Use the paired, independently seeded socket-only fixture instance;
@@ -288,13 +262,13 @@ case 'abandoned_audience':
     $events[]=['audience',['set'=>$set,'individual'=>$individual,'count'=>achbotAudienceCount($connection,$d,$clock,0,true)]];
     break;
 case 'freeze_abandoned_fixture':
-    require_once $root.'/src/Broadcast/Storage.php';
+    require_once $root.'/tools/fixtures/broadcast_admission.php';
     $id=(int)$spec['broadcast'];
-    $result=achbotBroadcastConfirm($connection,$from_id,9001,$id,$spec['token'],$update);
+    $result=fixtureBroadcastAdmit($connection,$from_id,9001,$id,$spec['token']);
     $events[]=['freeze',$result];break;
 case 'preview_broadcast_fixture':
-    require_once $root.'/src/Broadcast/Storage.php';
-    $preview=achbotBroadcastPreviewDraft($connection,$from_id,9001,(int)$spec['broadcast']);
+    require_once $root.'/tools/fixtures/broadcast_admission.php';
+    $preview=fixtureBroadcastPrepare($connection,$from_id,9001,(int)$spec['broadcast']);
     $events[]=['preview',$preview];break;
 case 'expire_draft_fixture':
     $events[]=['expire',achbotPayUxExpireDraft($connection,(int)$spec['pay'],(int)$spec['clock'])];break;
@@ -327,9 +301,9 @@ case 'automation_admin':
         achbotAutomationHandle($connection,$from_id,9001,$userInfo,$update);
     }break;
 case 'automation_approval_fixture':
-    require_once $root.'/src/Broadcast/Automation.php';
-    $id=(int)$spec['broadcast'];$job=achbotAutomationReadDraft($connection,$id);
-    $f=achbotAutomationPreview($connection,$from_id,9001,$id,achbotAutomationDraftConfig($job),time());
+    require_once $root.'/tools/fixtures/broadcast_admission.php';
+    $id=(int)$spec['broadcast'];$job=achbotBroadcastReadDraft($connection,$id);
+    $f=fixtureAutomationApproval($connection,$from_id,9001,$id,achbotAutomationDraftConfig($job),time());
     $events[]=['automation_token',$f['token']];break;
 case 'automation_slice':
     require_once $root.'/src/Broadcast/Automation.php';
@@ -343,13 +317,11 @@ case 'ad_fixture_ack':
     achbotBroadcastResolveRecipient($connection,$id,$row,$uid,'acknowledged',null,123456,0,$spec['token'],$spec['clock']);
     $events[]=['ack',true];break;
 case 'ad_fixture_configure':
-    require_once $root.'/src/Broadcast/Storage.php';
+    require_once $root.'/tools/fixtures/broadcast_admission.php';
     $id=(int)$spec['broadcast'];
-    $connection->begin_transaction();
-    achbotAdConfigureLocked($connection,9001,9001,$id,$spec['track'],$spec['attribute'],$spec['clock']);
-    $connection->commit();
-    $p=achbotBroadcastPreviewDraft($connection,9001,9001,$id,'marketing');
-    $events[]=['configure',achbotBroadcastConfirmDraft($connection,9001,9001,$id,$p['token'])];break;
+    achbotBroadcastQuery($connection,'UPDATE send_list SET tracking_seconds=?,attribution_seconds=? WHERE id=? AND state=0',[$spec['track'],$spec['attribute'],$id]);
+    $p=fixtureBroadcastPrepare($connection,9001,9001,$id,'marketing');
+    $events[]=['configure',fixtureBroadcastAdmit($connection,9001,9001,$id,$p['token'])];break;
 case 'ad_touch':
     require_once $root.'/src/Broadcast/Attribution.php';
     $events[]=['touch',achbotAdTouch($connection,$from_id,$spec['token'],$spec['message'],$spec['clock'],$spec['now'])];break;

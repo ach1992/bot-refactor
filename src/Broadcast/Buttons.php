@@ -114,14 +114,3 @@ function achbotBroadcastKnownMarkup(?string $saved): ?string {
         return $saved;
     } catch (Throwable $e) {return null;}
 }
-
-/** Shared write boundary for both immediate and future-template drafts. */
-function achbotBroadcastSaveButtonsLocked(mysqli $db,int $actor,int $primary,int $id,string $revision,?array $rows): void {
-    $job=achbotBroadcastExpectedDraftLocked($db,$actor,$primary,$id,$revision);
-    if (in_array($job['type'],['draft','forwardall'],true)) throw new DomainException('broadcast_buttons_unavailable');
-    $json=$rows===null?null:achbotBroadcastSnapshotJson($rows);
-    achbotBroadcastButtonDefinition($json);
-    achbotBroadcastQuery($db,'UPDATE send_list SET button_definition=?,draft_revision=? WHERE id=? AND state=0',
-        [$json,bin2hex(random_bytes(16)),$id]);
-    if ($db->affected_rows!==1 || $db->warning_count!==0) throw new RuntimeException('broadcast_buttons_write');
-}

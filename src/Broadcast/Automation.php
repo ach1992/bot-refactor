@@ -62,16 +62,6 @@ function achbotAutomationFacts(mysqli $db,int $actor,int $primary,int $draft,arr
     $count=$locked?null:achbotAudienceCountWhere($db,$snapshot['definition'],$now,achbotBroadcastAudienceQuery($job['delivery_purpose'],$now));
     return ['token'=>$token,'template_token'=>$template,'owner'=>$owner,'config'=>$config,'count'=>$count,'snapshot'=>$snapshot,'job'=>$job,'rule'=>$rule];
 }
-function achbotAutomationPreview(mysqli $db,int $actor,int $primary,int $draft,array $config,int $now): array {
-    if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==0 ||
-        !$db->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ') ||
-        !$db->begin_transaction()) throw new RuntimeException('automation_preview_begin');
-    try {
-        $facts=achbotAutomationFacts($db,$actor,$primary,$draft,$config,$now,false);
-        if (!$db->commit()) throw new RuntimeException('automation_preview_commit');
-        return $facts;
-    } catch (Throwable $e) {$db->rollback();throw $e;}
-}
 /** Consume the reviewed content draft into a non-sendable template. Future
  * occurrences never mutate it; a different content/scope needs review. */
 function achbotAutomationConfirmLocked(mysqli $db,int $actor,int $primary,int $draft,array $config,string $token,int $now): int {
@@ -89,28 +79,6 @@ function achbotAutomationConfirmLocked(mysqli $db,int $actor,int $primary,int $d
     achbotBroadcastQuery($db,'UPDATE send_list SET state=5 WHERE id=? AND state=0',[$draft]);
     if ($db->affected_rows!==1) throw new RuntimeException('automation_template_claim');
     return $id;
-}
-/** Create or resume one future-definition draft for a stable automation.
- * The effective template, schedule, current dispatches and membership
- * checkpoints remain unchanged while an operator edits. */
-function achbotAutomationStageEditLocked(mysqli $db,int $actor,int $primary,int $id,string $revision): int {
-    if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==1 ||
-        achbotAutomationActor($db,$actor,$primary,true)===null) throw new DomainException('automation_denied');
-    $rule=achbotProviderRow($db,"SELECT * FROM broadcast_automations WHERE id=? AND state IN ('active','paused','review') FOR UPDATE",'i',[$id]);
-    if (!$rule || !hash_equals($rule['revision'],$revision)) throw new DomainException('automation_state_stale');
-    $existing=achbotProviderRow($db,'SELECT id FROM send_list WHERE edit_automation_id=? AND state=0 FOR UPDATE','i',[$id]);
-    if ($existing) return (int)$existing['id'];
-    $job=achbotProviderRow($db,'SELECT * FROM send_list WHERE id=? AND state=5 FOR UPDATE','i',[(int)$rule['template_job_id']]);
-    if (!$job) throw new DomainException('automation_template_unavailable');
-    achbotBroadcastQuery($db,"INSERT INTO send_list(type,title,text,text_html,file_id,chat_id,message_id,target_group,
-        audience_snapshot,delivery_purpose,tracking_seconds,attribution_seconds,automation_draft_config,draft_revision,edit_automation_id,button_definition,copy_origin,state)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)",[
-        $job['type'],$job['title'],$job['text'],$job['text_html'],$job['file_id'],$job['chat_id'],$job['message_id'],
-        $job['target_group'],$job['audience_snapshot'],$job['delivery_purpose'],$job['tracking_seconds'],$job['attribution_seconds'],
-        achbotBroadcastSnapshotJson(achbotAutomationRuleConfig($rule)),bin2hex(random_bytes(16)),$id,$job['button_definition'],$job['copy_origin']]);
-    $draft=(int)$db->insert_id;
-    if ($draft<=0 || $db->affected_rows!==1 || $db->warning_count!==0) throw new RuntimeException('automation_edit_insert');
-    return $draft;
 }
 /** When timing changes, align a new future slot to the reviewed schedule.
  * Never replay an already admitted slot or an old missed window. Changing
@@ -317,31 +285,8 @@ function achbotAutomationSlice(mysqli $db,int $primary,int $now): bool {
     } catch (Throwable $e) {$db->rollback();throw $e;}
 }
 
-/** The content draft owns its editable delivery definition. A compact
- * revision binds each editor action to exactly the content/config it saw. */
-function achbotAutomationDraftRevision(array $job): string {
-    return achbotBroadcastDraftRevision($job);
-}
-function achbotAutomationReadDraft(mysqli $db,int $id,bool $locked=false): ?array {
-    return achbotProviderRow($db,"SELECT * FROM send_list WHERE id=? AND state=0 AND delivery_purpose IN ('marketing','service')".
-        ($locked?' FOR UPDATE':''),'i',[$id]);
-}
 function achbotAutomationDraftConfig(array $job): ?array {
     return $job['automation_draft_config']===null?null:json_decode($job['automation_draft_config'],true,32,JSON_THROW_ON_ERROR);
-}
-function achbotAutomationSaveDraftLocked(mysqli $db,int $actor,int $primary,int $id,string $revision,?array $config): void {
-    if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==1 ||
-        achbotAutomationActor($db,$actor,$primary,true)===null) throw new DomainException('automation_denied');
-    $job=achbotAutomationReadDraft($db,$id,true);
-    if (!$job || !hash_equals(achbotAutomationDraftRevision($job),$revision)) throw new DomainException('automation_draft_stale');
-    // A not-yet-entered date may be 0 in a draft, never in confirmation.
-    if ($config===null) {if ($job['edit_automation_id']!==null) throw new DomainException('automation_edit_requires_schedule');}
-    elseif (($config['start_at']??null)===0 && ($config['mode']??null)==='schedule') {
-        $config['start_at']=1;$config=achbotAutomationConfig($config);$config['start_at']=0;
-    } else $config=achbotAutomationConfig($config);
-    achbotBroadcastQuery($db,'UPDATE send_list SET automation_draft_config=?,draft_revision=? WHERE id=? AND state=0',
-        [$config===null?null:achbotBroadcastSnapshotJson($config),bin2hex(random_bytes(16)),$id]);
-    if ($db->warning_count!==0) throw new RuntimeException('automation_draft_warning');
 }
 function achbotAutomationRuleConfig(array $rule): array {
     return achbotAutomationConfig(['mode'=>$rule['mode'],'start_at'=>(int)$rule['start_at'],

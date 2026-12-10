@@ -135,11 +135,8 @@ def main():
     cases=[]
     import hashlib
     import tempfile
-    from broadcast_252_schema_plan import statements
-    current=(ROOT/'database/current-schema.sql').read_text()
-    previous=current.replace("'campaign','coupon','segment','gift','topup','broadcast'", "'campaign','coupon','segment','gift','topup'",1)
-    occurrence=next(line for line in previous.splitlines() if 'CONSTRAINT `ck_broadcast_occurrence`' in line)
-    previous=previous.replace(occurrence,occurrence.replace("`delivery_purpose` IS NOT NULL AND `delivery_purpose` IN ('marketing','service')","`delivery_purpose`='marketing'"))
+    from broadcast_252_schema_plan import pre_cutover_schema
+    previous=pre_cutover_schema()
     assert hashlib.sha256(previous.encode()).hexdigest()=='fbd234a29b130e7d55a7351be4e51cf037cf68a104c27ebc6b835bfd6762df82'
     with tempfile.TemporaryDirectory(prefix='achbot-p4-exact-schema-') as tmp:
         path=Path(tmp)/'previous.sql';path.write_text(previous)
@@ -154,14 +151,18 @@ def main():
         sql("UPDATE users SET step='none',marketing_consent=1,marketing_revision=1,marketing_changed_at=UTC_TIMESTAMP(6)")
         driver=w/'composer.php';write_route_driver(driver)
         seq=100000
-        def call(**kw):
+        def call(expected_error=None,**kw):
             nonlocal seq
             seq+=1
             spec=dict(op='broadcast',actor=9001,update_id=seq,sent_id=502)|kw
             p=subprocess.run(['php',str(driver),str(ROOT),str(w/'mysql.sock'),DB,json.dumps(spec)],
                 env=env,text=True,capture_output=True,timeout=30)
             assert p.returncode==0,(spec,p.stdout,p.stderr)
-            assert not p.stderr.strip(),(spec,p.stderr,p.stdout)
+            if expected_error is None:
+                assert not p.stderr.strip(),(spec,p.stderr,p.stdout)
+            else:
+                assert expected_error in p.stderr,(spec,p.stderr,p.stdout)
+                assert all(expected_error in line for line in p.stderr.splitlines()),p.stderr
             return json.loads(p.stdout)
         def buttons(r):
             return [b['callback_data'] for e in r['events'] if e[0] in ('send','edit') and isinstance(e[2],str)
@@ -584,6 +585,43 @@ def main():
         group_tap('draft_'+private);group_tap('delete');group_tap('delete_confirm')
         assert sql("SELECT COUNT(*) FROM promotion_admin_drafts WHERE draft_key='"+private+"'")=='0'
         cases.append('composer_role_and_actor_private_draft_approval_isolation')
+        # Current working-editor generations and final admission must be
+        # atomic even if the user's conversation write fails after admission.
+        call(callback='broadcastStart');tap('title')
+        opened=state()
+        before=sql('CHECKSUM TABLE users,send_list,promotion_admin_drafts,broadcast_automations,broadcast_recipients')
+        call(text='Stale title',update_id=opened['update']-1)
+        assert sql('CHECKSUM TABLE users,send_list,promotion_admin_drafts,broadcast_automations,broadcast_recipients')==before
+        sql("CREATE TRIGGER fixture_broadcast_editor_fail BEFORE UPDATE ON users FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture editor rollback'")
+        try:
+            call(text='Uncommitted title',expected_error='achbot_conversation_transition_unconfirmed actor=9001')
+            assert sql('CHECKSUM TABLE users,send_list,promotion_admin_drafts,broadcast_automations,broadcast_recipients')==before
+        finally:sql('DROP TRIGGER fixture_broadcast_editor_fail')
+        call(text='Atomic working editor')
+        tap('content');tap('content_input')
+        before=sql('CHECKSUM TABLE users,send_list,promotion_admin_drafts')
+        sql("CREATE TRIGGER fixture_broadcast_editor_fail BEFORE UPDATE ON users FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture editor rollback'")
+        try:
+            call(text='Uncommitted content',expected_error='achbot_conversation_transition_unconfirmed actor=9001')
+            assert sql('CHECKSUM TABLE users,send_list,promotion_admin_drafts')==before
+        finally:sql('DROP TRIGGER fixture_broadcast_editor_fail')
+        call(text='Fixture & edited')
+        assert state()['draft']['content']['text_html']=='Fixture &amp; edited'
+        tap('back');tap('audience');tap('pick_all');tap('audience_confirm')
+        tap('preview')
+        before=sql('CHECKSUM TABLE users,send_list,promotion_admin_drafts,broadcast_automations,broadcast_recipients')
+        sql("CREATE TRIGGER fixture_broadcast_editor_fail BEFORE UPDATE ON users FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture final rollback'")
+        try:
+            tap('confirm',message_id=502,expected_error='achbot_conversation_transition_unconfirmed actor=9001')
+            assert sql('CHECKSUM TABLE users,send_list,promotion_admin_drafts,broadcast_automations,broadcast_recipients')==before
+        finally:sql('DROP TRIGGER fixture_broadcast_editor_fail')
+        cb='broadcastW_'+state()['token']+'_confirm'
+        tap('confirm',message_id=502)
+        assert sql("SELECT COUNT(*) FROM send_list WHERE title='Atomic working editor' AND state=1")=='1'
+        after=sql('CHECKSUM TABLE send_list,promotion_admin_drafts,broadcast_automations,broadcast_recipients')
+        call(callback=cb,message_id=502)
+        assert sql('CHECKSUM TABLE send_list,promotion_admin_drafts,broadcast_automations,broadcast_recipients')==after
+        cases.append('current_composer_generation_editor_and_final_admission_atomic_rollback')
         # The old write-capable draft adapters are no longer reachable.
         before=sql('CHECKSUM TABLE send_list,promotion_admin_drafts,broadcast_automations')
         for old in ('chooseSendGroup_all','broadcastAutoDraft_1','broadcastDraftTitle_1_aaaa','broadcastCtaOpen_1','broadcastPreview_1','yesSend2All1','broadcastAutoSchedule_1'):

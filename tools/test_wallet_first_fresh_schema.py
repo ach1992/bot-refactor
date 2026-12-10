@@ -239,6 +239,27 @@ def main():
                     for table in sql(database,'SHOW TABLES').splitlines()}
         assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_COLLATION<>'utf8mb4_unicode_ci'")=='0'
         assert sql('fresh_single',"SELECT COLLATION_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='add_link' AND COLUMN_NAME='token'")=='utf8mb4_bin'
+        from broadcast_252_schema_plan import statements as broadcast_cutover, pre_cutover_schema
+        sql(None,'CREATE DATABASE pre_broadcast_cutover CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
+        sql('pre_broadcast_cutover',pre_cutover_schema())
+        def finish_broadcast_cutover(database,removed):
+            assert table_definitions(database)==table_definitions('pre_broadcast_cutover')
+            before=sql(database,'SELECT * FROM send_list ORDER BY id')
+            protected=sql(database,'SELECT * FROM send_list WHERE id NOT IN ('+(','.join(map(str,removed)) or '0')+') ORDER BY id')
+            sql(database,'\n'.join(broadcast_cutover()))
+            assert sql(database,'SELECT * FROM send_list ORDER BY id')==protected
+            # ALTER DROP/ADD appends the two replaced CHECK clauses.
+            # Compare their complete named expressions independent of order;
+            # all other DDL, including columns/indexes/FKs, remains exact.
+            def normalized(ddl):
+                lines=ddl.split(r'\n')
+                checks=[line.rstrip(',') for line in lines if re.match(r'^  CONSTRAINT `[^`]+` CHECK ',line)]
+                rest=[line for line in lines if not re.match(r'^  CONSTRAINT `[^`]+` CHECK ',line)]
+                return rest,sorted(checks)
+            actual={t:normalized(v) for t,v in table_definitions(database).items()}
+            expected={t:normalized(v) for t,v in table_definitions('fresh_single').items()}
+            assert actual==expected,[t for t in sorted(set(actual)|set(expected)) if actual.get(t)!=expected.get(t)]
+            if not removed:assert before==protected
         # Retain the v0.12.7 upgrade still required by the installed baseline.
         stable_schema=subprocess.check_output(['git','show','a29efb2fecf6d5f46ad9b3d79996cab94e0478e1:database/current-schema.sql'],cwd=ROOT,text=True)
         # New additive transition rehearsed separately from the actual
@@ -298,7 +319,7 @@ def main():
         for table in ('broadcast_automations','broadcast_automation_members','broadcast_ad_entries','broadcast_ad_attributions'):
             assert sql(upgrade,f"SELECT COUNT(*) FROM {table}")=='0'
         assert sql(upgrade,"SELECT COUNT(*) FROM send_list WHERE history_summary IS NULL AND draft_revision IS NULL AND draft_create_key IS NULL AND edit_automation_id IS NULL")=='3'
-        assert table_definitions(upgrade)==table_definitions('fresh_single')
+        assert table_definitions(upgrade)==table_definitions('pre_broadcast_cutover')
         checks.append('promotion_additive_upgrade_preserves_original_broadcast_and_coupon_evidence')
         restored='promotion_restore_fixture'
         snapshot=subprocess.run(['mariadb-dump','--no-defaults','--protocol=SOCKET',
@@ -311,6 +332,12 @@ def main():
         assert sql(restored,'SELECT * FROM discount_redemptions ORDER BY id')==sql(upgrade,'SELECT * FROM discount_redemptions ORDER BY id')
         assert table_definitions(restored)==table_definitions(upgrade)
         checks.append('promotion_populated_migration_dump_restore_exact')
+        finish_broadcast_cutover(upgrade,[83])
+        finish_broadcast_cutover(restored,[83])
+        assert old_rows(upgrade)==old_rows(restored)
+        assert old_rows(upgrade)[1:]==before[1:]
+        assert sql(upgrade,'SELECT GROUP_CONCAT(id ORDER BY id) FROM send_list')=='81,82'
+        checks.append('full_older_schema_sequence_then_broadcast_cutover_preserves_admitted_and_financial_evidence')
         # Rehearse the exact earlier QA schema transition with real original
         # recipient states, not just the empty schema's total column count.
         qa='broadcast_qa_upgrade'
@@ -341,7 +368,7 @@ def main():
         assert sql(qa,"SELECT COUNT(*) FROM send_list WHERE button_definition IS NULL AND copy_origin IS NULL")=='1'
 
         assert sql(qa,"SELECT COUNT(*) FROM broadcast_recipients WHERE content_fidelity IS NULL")=='5'
-        assert table_definitions(qa)==table_definitions('fresh_single')
+        finish_broadcast_cutover(qa,[])
         sql(qa,"UPDATE broadcast_recipients SET error_code=NULL WHERE user_row_id=4")
         sql(qa,"UPDATE broadcast_recipients SET content_fidelity='plain' WHERE user_row_id=2")
         for query in ("UPDATE broadcast_recipients SET content_fidelity='plain' WHERE user_row_id=3",
@@ -383,7 +410,9 @@ def main():
         checks.append('legacy_discard_bound_observed_not_backdated_original_rows_preserved')
         assert sql(lifecycle,'SELECT id,broadcast_id,action,state,new_text,new_html,ok_cnt FROM bc_jobs')==original_actions
         assert sql(lifecycle,'SELECT body_source_action_id IS NULL FROM bc_jobs WHERE id=1')=='1'
-        assert table_definitions(lifecycle)==table_definitions('fresh_single')
+        finish_broadcast_cutover(lifecycle,[2,5])
+        assert sql(lifecycle,'SELECT GROUP_CONCAT(id ORDER BY id) FROM send_list')=='1,3,4'
+        assert sql(lifecycle,'SELECT * FROM broadcast_ad_entries')==original_ad
         checks.append('lifecycle_stable_additive_migration_preserves_original_ad_evidence')
 
         # Exact v0.13.5 catalogue conversion: preserve IDs, money, groups,
@@ -417,7 +446,7 @@ def main():
         assert sql(prior,"SELECT "+columns+" FROM server_plans ORDER BY id")==before
         expected_rows=[(1,30*86400,2*1073741824),(2,0,0),(3,24855*86400,16777218*1073741824),(4,86400,1073741824)]
         assert sql(prior,'SELECT id,duration_seconds,volume_bytes FROM server_plans ORDER BY id')=='\n'.join('\t'.join(map(str,r)) for r in expected_rows)
-        assert table_definitions(prior)==table_definitions('fresh_single')
+        finish_broadcast_cutover(prior,[])
         checks.append('plan_native_units_exact_migration_and_preflight_guard')
 
 

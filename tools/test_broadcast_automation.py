@@ -14,7 +14,7 @@ DRIVER=r'''<?php
 declare(strict_types=1);
 $root=$argv[1];$db=new mysqli('localhost','root','',$argv[3],0,$argv[2]);
 $db->set_charset('utf8mb4');$spec=json_decode($argv[4],true,32,JSON_THROW_ON_ERROR);
-require_once $root.'/src/Broadcast/Automation.php';
+require_once $root.'/tools/fixtures/broadcast_admission.php';
 require_once $root.'/src/Broadcast/HistoryCleanup.php';
 require_once $root.'/src/Storage/Maintenance.php';
 $actor=$spec['actor']??9001;$primary=9001;$now=$spec['now']??1700000000;
@@ -31,30 +31,38 @@ try {
         $db->query("SET time_zone='$zone'");
     }
     $out=match($spec['op']) {
-        'create'=>locked($db,fn()=>achbotBroadcastCreateDraftLocked($db,$actor,$primary,$spec['group'],$spec['title'],$spec['key'])),
+        'working_new'=>achbotPromotionWorkingState(array_replace(achbotBroadcastWorkingDraft(),[
+            'title'=>$spec['title']??'Fixture','group'=>$spec['group']??'all',
+            'content'=>achbotBroadcastContentFields(['type'=>'text','text'=>'fixture','html'=>'fixture'])
+        ])),
+        'working_stage'=>(function() use($db,$actor,$primary,$id,$spec) {
+            achbotPromotionDraftActor($db,$actor,$primary,false);
+            $rule=achbotProviderRow($db,'SELECT * FROM broadcast_automations WHERE id=?','i',[$id]);
+            if (!$rule || !hash_equals($rule['revision'],$spec['revision'])) throw new DomainException('automation_state_stale');
+            $job=achbotProviderRow($db,'SELECT * FROM send_list WHERE id=?','i',[(int)$rule['template_job_id']]);
+            return achbotPromotionWorkingState(achbotBroadcastWorkingDraft($rule,$job));
+        })(),
+        'working_resume'=>(function() use($db,$actor,$primary,$spec) {
+            $saved=achbotPromotionDraftRead($db,$actor,$primary,$spec['key']);
+            if (!$saved || $saved['state']!=='open') throw new DomainException('promotion_draft_stale');
+            return achbotPromotionWorkingState($saved['draft'],$saved);
+        })(),
+        'working_save'=>locked($db,function() use($db,$actor,$primary,$spec) {achbotPromotionWorkingSaveLocked($db,$actor,$primary,$spec['editor']);return true;}),
+        'working_discard'=>locked($db,function() use($db,$actor,$primary,$spec) {achbotPromotionDraftDiscardLocked($db,$actor,$primary,$spec['key'],$spec['revision']);return true;}),
+        'working_preview'=>achbotBroadcastWorkingPreview($db,$actor,$primary,$spec['editor'],$now),
+        'working_confirm'=>locked($db,fn()=>achbotBroadcastWorkingConfirmLocked($db,$actor,$primary,$spec['editor'],$spec['token'],$now)),
         'read'=>achbotBroadcastReadDraft($db,$id),
-        'buttons'=>locked($db,function() use($db,$actor,$primary,$id,$spec) {achbotBroadcastSaveButtonsLocked($db,$actor,$primary,$id,$spec['revision'],$spec['rows']);return true;}),
-        'draft_revision'=>achbotBroadcastDraftRevision(achbotBroadcastReadDraft($db,$id)),
-        'edit'=>locked($db,function() use($db,$actor,$primary,$id,$spec) {achbotBroadcastEditDraftLocked($db,$actor,$primary,$id,$spec['revision'],$spec['title']??null,$spec['group']??null);return true;}),
-        'content'=>locked($db,function() use($db,$actor,$primary,$id,$spec) {achbotBroadcastWriteContentLocked($db,$actor,$primary,$id,$spec['revision'],$spec['payload']);return true;}),
-        'discard_token'=>achbotBroadcastDiscardToken(achbotBroadcastReadDraft($db,$id),$actor),
-        'discard'=>locked($db,fn()=>achbotBroadcastDiscardLocked($db,$actor,$primary,$id,$spec['token'])),
         'manage'=>locked($db,fn()=>achbotBroadcastQueueActionLocked($db,$actor,$primary,$id,$spec['action'],$spec['input']??null,$spec['html']??null)),
-        'stage'=>locked($db,fn()=>achbotAutomationStageEditLocked($db,$actor,$primary,$id,$spec['revision'])),
-        'draft_preview'=>achbotBroadcastPreviewDraft($db,$actor,$primary,$id,$spec['purpose']??'marketing'),
+        'draft_preview'=>fixtureBroadcastPrepare($db,$actor,$primary,$id,$spec['purpose']??'marketing'),
         'review'=>achbotAutomationReviewFacts($db,$actor,$primary,$id,$now,false),
         'reapprove'=>locked($db,function() use($db,$actor,$primary,$id,$spec,$now) {
             achbotAutomationReapproveLocked($db,$actor,$primary,$id,$spec['token'],$now);return true;
         }),
         'marketing_group_preview'=>achbotMarketingGroupPreview($db,$actor,$primary,$id),
         'marketing_group_restore'=>achbotMarketingGroupRestore($db,$actor,$primary,$id,$spec['token']),
-        'save_draft'=>locked($db,function() use($db,$actor,$primary,$id,$spec) {
-            $job=achbotAutomationReadDraft($db,$id,true);
-            achbotAutomationSaveDraftLocked($db,$actor,$primary,$id,achbotAutomationDraftRevision($job),$spec['config']);return true;
-        }),
-        'preview'=>achbotAutomationPreview($db,$actor,$primary,$id,$spec['config'],$now),
+        'preview'=>fixtureAutomationApproval($db,$actor,$primary,$id,$spec['config'],$now),
         'confirm'=>locked($db,fn()=>achbotAutomationConfirmLocked($db,$actor,$primary,$id,$spec['config'],$spec['token'],$now)),
-        'immediate'=>achbotBroadcastConfirmDraft($db,$actor,$primary,$id,$spec['token']),
+        'immediate'=>fixtureBroadcastAdmit($db,$actor,$primary,$id,$spec['token']),
         'slice'=>achbotAutomationSlice($db,$primary,$now),
         'state'=>locked($db,function() use($db,$actor,$primary,$id,$spec,$now) {
             achbotAutomationStateLocked($db,$actor,$primary,$id,$spec['revision'],$spec['action'],$now);return true;
@@ -138,15 +146,14 @@ def main():
         assert call('slice',now=t+120) is False
         assert sql(f'SELECT state FROM broadcast_automations WHERE id={i}')=='finished'
         cases.append('once_exact_preview_owner_concurrency_and_restart')
-        j,p=draft();c=config(start=t+60)
-        assert call('save_draft',id=j,config=c) is True
-        reviewed=call('draft_preview',id=j)
-        assert reviewed['scheduled'] and call('immediate',id=j,token=reviewed['token'])=='stale'
-        assert call('save_draft',id=j,config=None) is True
-        fresh=call('draft_preview',id=j)
-        assert not fresh['scheduled'] and call('immediate',id=j,token=reviewed['token'])=='stale'
-        assert call('immediate',id=j,token=fresh['token'])=='confirmed'
-        assert sql(f'SELECT state FROM send_list WHERE id={j}')=='1'
+        editor=call('working_new')
+        editor['draft']['schedule']=config(start=t+60)
+        reviewed=call('working_preview',editor=editor,now=t)
+        editor['draft']['schedule']=None
+        assert 'error' in call('working_confirm',editor=editor,token=reviewed['token'],now=t)
+        fresh=call('working_preview',editor=editor,now=t)
+        result=call('working_confirm',editor=editor,token=fresh['token'],now=t)
+        assert result['kind']=='dispatch' and sql(f"SELECT state FROM send_list WHERE id={result['id']}")=='1'
         cases.append('explicit_delivery_mode_prevents_immediate_confirmation_of_scheduled_draft')
         # Latest recurring slot, no accumulated missed dispatches.
         i,_=add(config(start=t+100,period=100,grace=15))
@@ -233,43 +240,48 @@ def main():
         assert call('slice',now=t+2300) is False and ids(i)==[j]
         assert 'error' in transition(i,'resume')
         cases.append('permanent_end_archive_and_independent_current_dispatch_stop')
-        # Application commands need no Telegram message, callback or step.
-        create=dict(title='Typed draft',group='all',key='app:fixture:1')
-        assert 'error' in call('create',actor=1001,**create)
-        d=call('create',**create);assert isinstance(d,int),d
-        assert call('create',**create)==d
-        assert call('read',id=d)['type']=='draft'
-        rev=call('draft_revision',id=d);old_discard=call('discard_token',id=d)
-        assert call('edit',id=d,revision=rev,title='New title',group='seg_1') is True
-        assert 'error' in call('edit',id=d,revision=rev,title='Stale')
-        rev=call('draft_revision',id=d)
-        assert 'error' in call('content',id=d,actor=1001,revision=rev,payload=dict(type='text',text='text',html='text'))
-        assert call('content',id=d,revision=rev,payload=dict(type='text',text='content',html='<b>content</b>')) is True
-        assert call('create',**create)==d
-        assert call('read',id=d)['text_html']=='<b>content</b>'
-        assert call('discard',id=d,token=old_discard) is False
-        p=call('draft_preview',id=d);discard=call('discard_token',id=d)
-        assert call('immediate',id=d,token=p['token'],actor=9002)!='confirmed'
-        assert call('immediate',id=d,token=p['token'])=='confirmed'
-        assert call('discard',id=d,token=discard) is False
+        # Exercise the actual common working draft and admission commands
+        # independently of Telegram. Persist only explicit saves; a final
+        # receipt makes an identical replay idempotent.
+        editor=call('working_new',title='Typed draft',group='all')
+        assert 'error' in call('working_save',editor=editor,actor=1001)
+        assert call('working_save',editor=editor) is True
+        assert 'error' in call('working_save',editor=editor)
+        key=editor['working_key'];old_revision=editor['working_revision']
+        editor=call('working_resume',key=key)
+        assert editor['draft']['title']=='Typed draft'
+        editor['draft']['title']='New title';editor['draft']['group']='seg_1'
+        editor['draft']['content']['text']='content';editor['draft']['content']['text_html']='<b>content</b>'
+        assert 'error' in call('working_save',editor=editor,actor=1001)
+        assert call('working_save',editor=editor) is True
+        assert 'error' in call('working_discard',key=key,revision=old_revision)
+        assert 'error' in call('working_save',editor=editor)
+        editor=call('working_resume',key=key)
+        assert editor['draft']['content']['text_html']=='<b>content</b>'
+        p=call('working_preview',editor=editor,now=t)
+        assert 'error' in call('working_confirm',editor=editor,token=p['token'],actor=9002,now=t)
+        result=call('working_confirm',editor=editor,token=p['token'],now=t)
+        d=result['id'];assert result['kind']=='dispatch'
+        assert call('working_confirm',editor=editor,token=p['token'],now=t)==result
+        assert 'error' in call('working_discard',key=key,revision=editor['working_revision'])
         assert recipients(d)=='1001'
         finish(d)
         assert 'error' in call('manage',id=d,action='pin',actor=1001)
         assert call('manage',id=d,action='pin')['status']=='created'
         assert call('manage',id=d,action='pin')['status']=='active'
         assert call('manage',id=compacted,action='pin')['status']=='history_compacted'
-        unused=call('create',title='Unused',group='all',key='app:fixture:2')
-        token=call('discard_token',id=unused)
-        assert 'error' in call('discard',id=unused,token=token,actor=1001)
-        assert call('discard',id=unused,token=token) is True
-        assert call('discard',id=unused,token=token) is False
-        assert call('create',title='Unused',group='all',key='app:fixture:2')==unused
-        assert call('cleanup_preview',id=unused)['empty']==0 and call('cleanup_preview',id=unused)['jobs']==[]
-        cases.append('typed_create_edit_content_revision_discard_confirm_and_management_without_transport')
+        editor=call('working_new',title='Unused')
+        key=editor['working_key'];rev=editor['working_revision']
+        assert call('working_save',editor=editor) is True
+        assert 'error' in call('working_discard',key=key,revision=rev,actor=1001)
+        assert call('working_discard',key=key,revision=rev) is True
+        assert 'error' in call('working_discard',key=key,revision=rev)
+        assert sql(f"SELECT COUNT(*) FROM promotion_admin_drafts WHERE draft_key='{key}'")=='0'
+        cases.append('current_typed_working_save_revision_discard_confirm_replay_and_management')
         # Edit a paused future condition without replacing its earlier episode.
         template,_=draft()
         old_buttons=[[dict(kind='buy',text='Original action')]]
-        assert call('buttons',id=template,revision=call('draft_revision',id=template),rows=old_buttons) is True
+        sql(f"UPDATE send_list SET button_definition='{json.dumps(old_buttons)}' WHERE id={template}")
         c=config('condition',start=t+2400,grace=0)
         f=call('preview',id=template,config=c,now=t)
         i=call('confirm',id=template,config=c,token=f['token'],now=t)
@@ -277,16 +289,15 @@ def main():
         assert call('slice',now=t+2400) is True
         occurrence=ids(i)[0];finish(occurrence)
         assert transition(i,'pause') is True
-        stage=call('stage',id=i,revision=revision(i));assert isinstance(stage,int),stage
-        assert call('stage',id=i,revision=revision(i))==stage
-        rev=call('draft_revision',id=stage)
-        assert call('content',id=stage,revision=rev,payload=dict(type='text',text='future',html='future')) is True
+        editor=call('working_stage',id=i,revision=revision(i))
+        editor['draft']['content']['text']='future';editor['draft']['content']['text_html']='future'
         new_buttons=[[dict(kind='url',text='Future link',url='https://example.invalid/future')]]
-        assert call('buttons',id=stage,revision=call('draft_revision',id=stage),rows=new_buttons) is True
+        editor['draft']['buttons']=new_buttons
         c=config('condition',start=t+2400,grace=0)
-        f=call('preview',id=stage,config=c,now=t+2401)
+        editor['draft']['schedule']=c
+        f=call('working_preview',editor=editor,now=t+2401)
         assert f['job']['text']=='future',f
-        assert call('confirm',id=stage,config=c,token=f['token'],now=t+2401)==i
+        assert call('working_confirm',editor=editor,token=f['token'],now=t+2401)=={'kind':'rule','id':i}
         assert sql(f'SELECT state FROM broadcast_automations WHERE id={i}')=='paused'
         assert sql(f'SELECT text FROM send_list WHERE id={template}')=='future'
         assert sql(f'SELECT text FROM send_list WHERE id={occurrence}')=='fixture'
@@ -295,16 +306,15 @@ def main():
         assert transition(i,'resume') is True
         assert call('slice',now=t+2460) is True and ids(i)==[occurrence]
         cases.append('typed_reviewed_future_condition_edit_preserves_existing_episode_and_occurrence')
-        stage=call('stage',id=i,revision=revision(i))
-        assert isinstance(stage,int),stage
-        assert call('discard',id=stage,token=call('discard_token',id=stage)) is True
-        p=call('cleanup_preview',id=stage)
-        assert p['jobs']==[] and p['empty']==0,p
-        assert sql(f'SELECT COUNT(*) FROM send_list WHERE id={stage} AND state=4 AND draft_revision IS NOT NULL AND audience_frozen_at IS NULL AND edit_automation_id IS NULL')=='1'
-        assert call('stage',id=i,revision=revision(i))!=stage
+        editor=call('working_stage',id=i,revision=revision(i))
+        assert call('working_save',editor=editor) is True
+        key=editor['working_key']
+        assert call('working_discard',key=key,revision=editor['working_revision']) is True
+        assert sql(f"SELECT COUNT(*) FROM promotion_admin_drafts WHERE draft_key='{key}'")=='0'
+        assert sql('SELECT COUNT(*) FROM send_list WHERE state=0 AND edit_automation_id IS NOT NULL')=='0'
         assert sql(f'SELECT text FROM send_list WHERE id={template}')=='future'
         assert ids(i)==[occurrence]
-        cases.append('discarded_stage_excluded_from_retention_keeps_rule_and_prior_occurrence')
+        cases.append('current_discarded_future_edit_keeps_rule_and_prior_occurrence')
         # Real condition admission for a second member leaves an independent
         # frozen queued occurrence, which must remain deliverable after End.
         sql("UPDATE users SET marketing_consent=1,marketing_revision=marketing_revision+1,marketing_changed_at=UTC_TIMESTAMP(6) WHERE userid=1002")
@@ -353,7 +363,7 @@ def main():
         assert sql('CHECKSUM TABLE '+protected)==before
         assert call('outcomes',id=occurrence)==report and call('outcomes',id=queued)==pending
         assert call('dispatch_authorized',id=queued) is True
-        assert 'error' in transition(i,'resume') and 'error' in call('stage',id=i,revision=revision(i))
+        assert 'error' in transition(i,'resume') and 'error' in call('working_stage',id=i,revision=revision(i))
         again=drain_retention(retention_begin(),'ready')
         assert int(again['preview_eligible'])==0 and int(again['preview_blocked'])==1,again
         retention_metrics=[dict(kind='ended_automation_members',original_population=3,
@@ -361,10 +371,9 @@ def main():
             reason='fixed identity/timestamp membership rows; future admission timestamp contradictory')]
         cases.append('terminal_automation_members_retention_preserves_occurrences_and_resume_fences')
 
-        # Independent disposition oracle: choose fixture histories from
-        # the original create/discard/admission commands, not from the
-        # retention SELECT. The full protected rows and payload values are
-        # captured before preview and compared after execution.
+        # Independent historical disposition oracle: explicit installed
+        # legacy row shapes, not the removed authoring implementation or
+        # the retention SELECT, determine expected eligible/protected rows.
         assert retention_control(again,'cancel')['status']=='cancelled'
         # A whole page of contradictory member records must count records,
         # not just one blocked rule. Preserve exact original membership bytes.
@@ -381,39 +390,34 @@ def main():
         # Keep the subsequent independently measured fixture population intact.
         sql(f"DELETE FROM broadcast_automation_members WHERE automation_id={i} AND userid=9002")
         def discarded_fixture(key,mode='discard'):
-            d=call('create',title='Original draft',group='all',key=key)
-            assert isinstance(d,int),d
-            assert call('content',id=d,revision=call('draft_revision',id=d),
-                payload=dict(type='photo',text='Original caption',html='<b>Original caption</b>',file='fixture-media-id')) is True
-            assert call('buttons',id=d,revision=call('draft_revision',id=d),
-                rows=[[dict(kind='url',text='Link',url='https://example.invalid/fixture')]]) is True
-            token=call('discard_token',id=d)
-            if mode=='discard':
-                assert call('discard',id=d,token=token,tz='+05:30') is True
-                assert sql(f'SELECT ABS(TIMESTAMPDIFF(SECOND,discarded_not_after,UTC_TIMESTAMP()))<10 FROM send_list WHERE id={d}')=='1'
-                assert sql(f"SELECT title IS NULL AND text IS NULL AND text_html IS NULL AND file_id IS NULL AND audience_snapshot IS NULL AND button_definition IS NULL AND target_group IS NULL AND delivery_purpose IS NULL AND automation_draft_config IS NULL FROM send_list WHERE id={d}")=='1'
-                # Explicitly simulate the previous-version retained payload
-                # to preserve the migration/retention oracle below.
-                sql(f"UPDATE send_list SET type='photo',title='Legacy draft',text='Legacy caption',text_html='<b>Legacy caption</b>',file_id='fixture-media-id',target_group='all',delivery_purpose='marketing' WHERE id={d}")
-            elif mode=='cancel':
+            # A legacy fixture is historical data, not a reachable authoring
+            # path. Seed original identity and retained content explicitly.
+            state=4 if mode=='discard' else 0
+            closed='UTC_TIMESTAMP(6)' if mode=='discard' else 'NULL'
+            buttons=json.dumps([[dict(kind='url',text='Link',url='https://example.invalid/fixture')]])
+            sql(f"""INSERT INTO send_list(type,title,text,text_html,file_id,state,target_group,delivery_purpose,
+                draft_revision,draft_create_key,discarded_not_after,button_definition)
+                VALUES ('photo','Legacy draft','Legacy caption','<b>Legacy caption</b>','fixture-media-id',
+                    {state},'all','marketing',REPEAT('a',32),SHA2('{key}',256),{closed},'{buttons}')""")
+            d=int(sql('SELECT MAX(id) FROM send_list'))
+            if mode=='cancel':
                 f=call('draft_preview',id=d)
                 assert call('immediate',id=d,token=f['token'])=='confirmed'
                 assert call('cancel',id=d) is True
                 assert sql(f'SELECT discarded_not_after IS NULL FROM send_list WHERE id={d}')=='1'
-            return d,token
-        old,old_token=discarded_fixture('retention:old')
-        recent,_=discarded_fixture('retention:recent')
-        legacy,_=discarded_fixture('retention:legacy')
-        contradiction,_=discarded_fixture('retention:contradiction')
-        bad_time,_=discarded_fixture('retention:bad-time')
-        opened,_=discarded_fixture('retention:open','open')
-        cancelled,_=discarded_fixture('retention:cancelled','cancel')
-        # A real source-owned discard of the automation edit stage can be
-        # cleaned too, without erasing its effective template or occurrence.
-        # Staged cancellation is also immediately scrubbed. Model an
-        # installed legacy stage separately for the old retention operation.
-        assert sql(f'SELECT title IS NULL AND text IS NULL AND audience_snapshot IS NULL AND automation_draft_config IS NULL FROM send_list WHERE id={stage}')=='1'
-        sql(f"UPDATE send_list SET type='text',title='Legacy stage',text='Legacy staged fixture',target_group='all',delivery_purpose='marketing' WHERE id={stage}")
+            return d
+        old=discarded_fixture('retention:old')
+        recent=discarded_fixture('retention:recent')
+        legacy=discarded_fixture('retention:legacy')
+        contradiction=discarded_fixture('retention:contradiction')
+        bad_time=discarded_fixture('retention:bad-time')
+        opened=discarded_fixture('retention:open','open')
+        cancelled=discarded_fixture('retention:cancelled','cancel')
+        stage=discarded_fixture('retention:old-stage')
+        unused=discarded_fixture('retention:scrubbed')
+        sql(f"UPDATE send_list SET type='draft',title=NULL,text=NULL,text_html=NULL,file_id=NULL,button_definition=NULL,target_group=NULL,delivery_purpose=NULL WHERE id={unused}")
+        assert call('cleanup_preview',id=stage)['jobs']==[]
+        assert call('cleanup_preview',id=unused)['jobs']==[]
         eligible=[old,stage]
         for j in [*eligible,legacy,contradiction]:
             sql(f'UPDATE send_list SET created_at=NOW()-INTERVAL 101 DAY,discarded_not_after=UTC_TIMESTAMP()-INTERVAL 100 DAY WHERE id={j}')
@@ -439,7 +443,7 @@ def main():
         r=drain_retention(retention_begin(),'ready',tz='+05:30')
         assert int(r['preview_eligible'])==len(eligible) and int(r['preview_payload_bytes'])==expected_bytes,r
         assert all(row(j)==v for j,v in saved.items())
-        later,_=discarded_fixture('retention:later')
+        later=discarded_fixture('retention:later')
         sql(f'UPDATE send_list SET created_at=NOW()-INTERVAL 101 DAY,discarded_not_after=UTC_TIMESTAMP()-INTERVAL 100 DAY WHERE id={later}')
         saved[later]=row(later);unchanged.append(later)
         assert retention_control(r,'confirm')['status']=='queued'
@@ -453,8 +457,6 @@ def main():
             assert 'error' in call('outcomes',id=j)
         assert all(row(j)==saved[j] for j in unchanged)
         assert sql('CHECKSUM TABLE '+protected_no_draft+',bc_jobs,broadcast_history_cleanup,broadcast_automation_members')==checksums
-        assert call('create',title='Original draft',group='all',key='retention:old')==old
-        assert call('discard',id=old,token=old_token) is False
         assert call('outcomes',id=occurrence)==report and call('outcomes',id=queued)==pending
         r=drain_retention(retention_begin(),'ready')
         assert int(r['preview_eligible'])==1,r
@@ -482,12 +484,12 @@ def main():
                 assert call('slice',now=slot) is True
             assert ids(rule) and int(sql(f'SELECT COUNT(*) FROM broadcast_automation_members WHERE automation_id={rule}'))==1
             assert transition(rule,'pause') is True
-            stage_id=call('stage',id=rule,revision=revision(rule))
+            editor=call('working_stage',id=rule,revision=revision(rule))
             c=config('schedule',start=slot+60)
-            assert call('save_draft',id=stage_id,config=c) is True
-            f=call('preview',id=stage_id,config=c,now=slot+1)
+            editor['draft']['schedule']=c
+            f=call('working_preview',editor=editor,now=slot+1)
             assert 'token' in f,f
-            assert call('confirm',id=stage_id,config=c,token=f['token'],now=slot+1)==rule
+            assert call('working_confirm',editor=editor,token=f['token'],now=slot+1)=={'kind':'rule','id':rule}
             assert sql(f'SELECT mode FROM broadcast_automations WHERE id={rule}')=='schedule'
             assert int(sql(f'SELECT COUNT(*) FROM broadcast_automation_members WHERE automation_id={rule}'))==1
             if terminal=='finished':
@@ -531,7 +533,7 @@ def main():
         assert other_members()==before_other and sql('CHECKSUM TABLE '+tables)==checks
         for rule in terminal_rules:
             assert 'error' in transition(rule,'resume')
-            assert 'error' in call('stage',id=rule,revision=revision(rule))
+            assert 'error' in call('working_stage',id=rule,revision=revision(rule))
         # A fresh request with reversed session offset also finds no eligible
         # residual: the archived rule just inside the cutoff remains intact.
         again=drain_retention(retention_begin(),'ready',tz='-05:30')
@@ -582,18 +584,16 @@ def verify_service_modes():
         # Both delivery purposes use the same rule engine; only marketing
         # consults the recipient's marketing preference. Preserve timing
         # when switching purpose and bind it to a new review.
-        j,p=draft();c=config(start=t-600,period=120,grace=60)
-        assert call('save_draft',id=j,config=c) is True
-        sql(f'UPDATE send_list SET tracking_seconds=600,attribution_seconds=600 WHERE id={j}')
-        m=call('preview',id=j,config=c,now=t-600)
+        editor=call('working_new');c=config(start=t-600,period=120,grace=60)
+        editor['draft'].update(schedule=c,tracking=600,attribution=600)
+        m=call('working_preview',editor=editor,now=t-600)
         assert m['count']==1
-        p=call('draft_preview',id=j,purpose='service')
-        assert p['scheduled'] and p['count']==4 and p['tracking_seconds'] is None and p['attribution_seconds'] is None,p
-        f=call('preview',id=j,config=c,now=t-600)
+        editor['draft'].update(purpose='service',tracking=None,attribution=None)
+        f=call('working_preview',editor=editor,now=t-600)
         assert f['count']==4 and f['token']!=m['token'],f
-        assert 'error' in call('confirm',id=j,config=c,token=m['token'],now=t-600)
-        service_rule=call('confirm',id=j,config=c,token=f['token'],now=t-600)
-        assert isinstance(service_rule,int),service_rule
+        assert 'error' in call('working_confirm',editor=editor,token=m['token'],now=t-600)
+        result=call('working_confirm',editor=editor,token=f['token'],now=t-600)
+        service_rule=result['id'];assert result['kind']=='rule'
         assert call('slice',now=t-600) is True
         first=ids(service_rule)[0]
         assert recipients(first)=='1001\n1002\n9001\n9002'
@@ -605,13 +605,12 @@ def verify_service_modes():
         assert re['count']==4 and re['job']['delivery_purpose']=='service',re
         assert call('reapprove',id=service_rule,token=re['token'],now=t-480) is True
         assert transition(service_rule,'pause') is True
-        staged=call('stage',id=service_rule,revision=revision(service_rule))
-        assert isinstance(staged,int),staged
-        assert call('read',id=staged)['delivery_purpose']=='service'
-        p=call('draft_preview',id=staged,purpose='marketing')
-        assert p['scheduled'] and p['count']==1
-        review=call('preview',id=staged,config=c,now=t-480)
-        assert call('confirm',id=staged,config=c,token=review['token'],now=t-480)==service_rule
+        editor=call('working_stage',id=service_rule,revision=revision(service_rule))
+        assert editor['draft']['purpose']=='service'
+        editor['draft']['purpose']='marketing'
+        review=call('working_preview',editor=editor,now=t-480)
+        assert review['count']==1
+        assert call('working_confirm',editor=editor,token=review['token'],now=t-480)=={'kind':'rule','id':service_rule}
         assert sql(f"SELECT delivery_purpose FROM send_list WHERE id={first}")=='service'
         assert sql(f"SELECT s.delivery_purpose FROM send_list s JOIN broadcast_automations a ON a.template_job_id=s.id WHERE a.id={service_rule}")=='marketing'
         j,p=draft(purpose='service');c=config(start=t-360)

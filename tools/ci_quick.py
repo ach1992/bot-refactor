@@ -481,6 +481,13 @@ REQUIRED_SCENARIOS = {
         "actual_all_eight_purpose_mode_pairs_exact_private_approval_and_stale_replay",
         "obsolete_broadcast_authoring_callbacks_cannot_write",
         "actual_preview_retires_only_exact_old_controls_after_verified_new_approval",
+        "current_composer_generation_editor_and_final_admission_atomic_rollback",
+        "actual_media_forward_explicit_copy_and_exact_preview_ack",
+        "named_group_identity_search_page_and_consumed_scoped_draft_return",
+        "actual_occurrence_history_pagination_private_content_stop_and_future_edit",
+        "mixed_general_draft_cursor_exit_apply_and_physical_delete",
+        "composer_role_and_actor_private_draft_approval_isolation",
+        "pre_cutover_pinned_maintenance_continues_without_reinterpreting_removed_target",
     ),
     "broadcast_automation": (
         "oversized_broadcast_preview_exact_frozen_rows_purpose_revision_and_rollback",
@@ -488,6 +495,9 @@ REQUIRED_SCENARIOS = {
         "oversized_automation_observe_true_false_unknown_review_and_atomic_occurrence",
         "oversized_automation_consumer_parameter_overhead_and_cooldown",
         "condition_episodes_consent_and_deep_cleanup_independence",
+        "current_typed_working_save_revision_discard_confirm_replay_and_management",
+        "typed_reviewed_future_condition_edit_preserves_existing_episode_and_occurrence",
+        "current_discarded_future_edit_keeps_rule_and_prior_occurrence",
         "permanent_end_archive_and_independent_current_dispatch_stop",
         "terminal_automation_members_retention_preserves_occurrences_and_resume_fences",
         "terminal_automation_multiple_blocked_members_counted_as_records",
@@ -735,10 +745,6 @@ REQUIRED_SCENARIOS = {
         "broadcast_edit_current_role_and_real_caption_limit",
         "broadcast_edit_competing_staff_one_current_job",
         "broadcast_management_concurrent_same_action_one_job",
-        "broadcast_title_and_exact_message_editor_commit_or_rollback_together",
-        "broadcast_initial_content_and_editor_commit_or_rollback_together",
-        "broadcast_original_media_forward_and_cancelled_draft_preserved",
-        "broadcast_named_group_editor_generation_and_preview",
         "broadcast_named_group_revision_frozen_identity_and_current_moderation",
         "broadcast_shared_command_actor_content_job_bound_approval",
         "broadcast_marketing_consent_exact_actor_cas_purpose_and_dispatch_recheck",
@@ -959,6 +965,7 @@ REQUIRED_SCENARIOS = {
         "actual_full_discount_zero_price_wallet_admission_and_no_replay",
         "actual_invalid_discount_preserves_card_and_stale_target_consumes_nothing",
         "actual_shortcuts_and_callback_share_purchase_methods_and_entry_gates",
+        "registered_direct_plan_shortcut_current_catalogue_agent_join_gate_and_no_quote",
         "terminal_reply_keyboard_removed_and_idle_cancel_not_false_success",
         "discount_admin_current_editor_atomic_commit_and_single_code",
         "order_agent_callback_namespace_and_idempotent_desired_state",
@@ -1244,7 +1251,7 @@ def validate_proof(name: str, raw: str) -> dict:
         "auto_281:repeat_rejected_and_restore_verified",
     } <= set(proof.get("checks", [])):
         raise ValueError("wallet_first_fresh_schema: missing automatic-history transition evidence")
-    if name == "wallet_first_fresh_schema" and not {"promotion_populated_migration_dump_restore_exact","broadcast_fidelity_populated_qa_upgrade_preserves_original_evidence"} <= set(proof.get("checks", [])):
+    if name == "wallet_first_fresh_schema" and not {"promotion_populated_migration_dump_restore_exact","broadcast_fidelity_populated_qa_upgrade_preserves_original_evidence","full_older_schema_sequence_then_broadcast_cutover_preserves_admitted_and_financial_evidence"} <= set(proof.get("checks", [])):
         raise ValueError("Missing populated migration restore proof")
     if name == "native_import_alias_duplicate" and "pasarguard_legacy_cache_disposition_exact_preserves_aged_live_preview_and_source_replay" not in proof.get("checks", []):
         raise ValueError("Missing source-real import cache retention proof")
