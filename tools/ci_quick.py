@@ -551,6 +551,7 @@ REQUIRED_SCENARIOS = {
     ),
     "current_promotion_commerce": (
         "actual_oversized_automation_review_repeatable_snapshot_and_failure_ownership",
+        "standalone_automation_routes_render_without_dispatch_management",
         "campaign_rich_settings_incomplete_copy_and_list_states",
         "campaign_large_composed_group_union_preview_and_activation",
         "campaign_large_catalogue_admission_historical_attribution_and_live_quota",

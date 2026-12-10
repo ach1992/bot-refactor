@@ -410,6 +410,10 @@ function achbotBroadcastOutcomeBlocks(array $report): array {
         achbotMessage('broadcast.routes.outcome_downgraded',['count'=>number_format($report['downgraded'])]));
     return $blocks;
 }
+function achbotBroadcastDispatchPurpose(array $job): string {
+    return $job['delivery_purpose']===null?achbotMessage('broadcast.auto.unavailable'):
+        achbotMessage($job['delivery_purpose']==='marketing'?'broadcast.auto.purpose_marketing_label':'broadcast.auto.purpose_service_label');
+}
 function achbotBroadcastJobLabel(array $job): string {
     $s=achbotBroadcastDraftSnapshot($job);
     return $s!==null?achbotBroadcastAudienceLabel($s):groupFa($job['target_group']??'all');
@@ -483,6 +487,10 @@ function achbotBroadcastNavigation(array $row): ?array {
         !array_key_exists('parent',$origin) || ($origin['parent']!==null && !is_array($origin['parent']))) return null;
     return $origin;
 }
+/** Default root for an actor who has not entered a scoped list. */
+function achbotBroadcastListOrigin(array $cached): array {
+    return achbotBroadcastNavigation($cached)??['kind'=>'admin'];
+}
 /** Return only from the result which consumed this exact saved draft. */
 function achbotBroadcastDraftReturn(array $origin,string $kind,int $id): ?string {
     $r=$origin['draft_return']??null;
@@ -490,6 +498,14 @@ function achbotBroadcastDraftReturn(array $origin,string $kind,int $id): ?string
         !is_string($r['token']??null) || !preg_match('/^[a-f0-9]{16}$/D',$r['token']) ||
         empty($r['browser']['draft_browse']) || ($r['browser']['draft']['mode']??null)!=='broadcast') return null;
     return 'broadcastDraftReturn_'.$r['token'];
+}
+function achbotBroadcastListFilter(string $query,string $title,string $id): array {
+    if ($query==='') return ['',[]];
+    $pattern='%'.strtr($query,['!'=>'!!','%'=>'!%','_'=>'!_']).'%';
+    $digits=\AchBot\Presentation\Text\decimalDigits(trim($query));
+    if (preg_match('/^#?([1-9][0-9]{0,9})$/D',$digits,$m) && (int)$m[1]<=2147483647)
+        return [" AND ($title LIKE ? ESCAPE '!' OR $id=?)",[$pattern,(int)$m[1]]];
+    return [" AND $title LIKE ? ESCAPE '!'",[$pattern]];
 }
 function achbotBroadcastNavigationFor(mysqli $db,int $actor): ?array {
     $q=achbotBroadcastQuery($db,'SELECT step,temp FROM users WHERE userid=? LIMIT 2',[$actor]);

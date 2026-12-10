@@ -194,49 +194,18 @@ function achbotAutomationRuleView(mysqli $db,int $actor,?int $message,int $id,?i
         achbotBroadcastDependencyBack($db,$actor,'automation',$id,($kind==='archived'?'broadcastAutoArchived_':'broadcastAutoList_').$after));
     achbotBroadcastCleanupEmit($actor,$message,$body,$rows);
 }
-function achbotAdReportView(mysqli $db,int $actor,?int $message,int $id,string $back): void {
-    $report=achbotAdReport($db,$id);
-    $label=static fn(string $key)=>Rich\label($key);
-    $blocks=[Rich\heading(achbotMessage('broadcast.auto.report'),1),...achbotBroadcastOutcomeBlocks($report['outcome'])];
-    if (!$report['measurable']) $blocks[]=Rich\paragraph(achbotMessage('broadcast.auto.unmeasurable'));
-    else {
-        $c=$report['conversion'];
-        $rate=static fn(?array $r): string=>$r===null?achbotMessage('broadcast.auto.unavailable'):number_format($r['numerator']/$r['denominator']*100,1).'%';
-        $blocks[]=Rich\heading($label('tracking'));
-        $blocks[]=Rich\facts([
-            [$label('tracked_ack'),number_format($report['tracked_ack'])],
-            [$label('unique_entry'),number_format($report['unique_entry'])],
-            [$label('entry_rate'),$rate($report['entry_rate'])],
-            [$label('funded_rate'),$rate($report['funded_rate'])]
-        ],'right');
-        $blocks[]=Rich\heading($label('execution'));
-        $facts=[];
-        foreach (['admitted'=>'admitted','funded'=>'funded','unique_funded'=>'unique_funded','paid_orders'=>'paid_operations',
-            'zero_orders'=>'zero_operations','completed'=>'completed','unique_completed'=>'unique_completed'] as $name=>$key)
-            $facts[]=[$label($name),number_format($c[$key])];
-        $blocks[]=Rich\facts($facts,'right');
-        $blocks[]=Rich\heading($label('financial'));
-        $blocks[]=Rich\facts([
-            [$label('paid'),number_format($c['paid'])],[$label('refunded'),number_format($c['refunded'])],
-            [$label('net'),number_format($c['net'])],[$label('financial_unknown'),number_format($c['unknown'])]
-        ],'right');
-        $blocks[]=Rich\paragraph($label('conversion_note'));
-        $blocks[]=Rich\paragraph(achbotMessage('broadcast.auto.tracking_on',['track'=>achbotAutomationDuration($report['windows']['track']),
-            'attribute'=>achbotAutomationDuration($report['windows']['attribute'])]));
-        if (!$report['evidence_complete']) $blocks[]=Rich\paragraph(achbotMessage('broadcast.auto.evidence_incomplete'));
-    }
-    $body=Rich\document($blocks);
-    $rows=[];
-    $job=achbotProviderRow($db,'SELECT state FROM send_list WHERE id=?','i',[$id]);
-    if ($job && in_array((int)$job['state'],[1,2],true))
-        $rows[]=achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.stop_current'),'broadcastAutoStopAsk_'.$id);
-    $rows[]=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),$back);
-    achbotBroadcastCleanupEmit($actor,$message,$body,$rows);
+/** Preserve the existing lifecycle error presentation for rule and dispatch actions. */
+function achbotBroadcastActionRouteError(int $actor,int $message,string $back,Throwable $e): void {
+    if (!($e instanceof DomainException) && !($e instanceof InvalidArgumentException))
+        error_log('achbot_automation_route actor='.$actor.' class='.get_class($e));
+    $error=achbotMessage($e->getMessage()==='broadcast_preview_content_unconfirmed'?
+        'broadcast.routes.preview_unavailable':'broadcast.auto.invalid_or_stale');
+    achbotBroadcastCleanupEmit($actor,$message,$error,[
+        achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),$back)]);
 }
 function achbotAutomationHandle(mysqli $db,int $actor,int $primary,array $cached,$update): bool {
     $action=$update->callback_query->data??null;
-    if (is_string($action) && preg_match('/^cancelBroadcast([1-9][0-9]*)$/D',$action,$legacy)) $action='broadcastAutoStopAsk_'.$legacy[1];
-    if (!is_string($action) || !preg_match('/^(?:broadcastAuto|broadcastAdReport_|broadcastDraft|broadcastCta|broadcastPreview_|broadcastPurpose|yesSend2All|noDontSend2all|chooseSendGroup_|pinManageAll)/D',$action)) return false;
+    if (!is_string($action) || !preg_match('/^(?:broadcastAuto|broadcastDraft|broadcastCta|broadcastPreview_|broadcastPurpose|yesSend2All|noDontSend2all|chooseSendGroup_|pinManageAll)/D',$action)) return false;
     $frame=\AchBot\Telegram\Conversation\source($update,$actor,true);
     if (!$frame || !\AchBot\Telegram\Conversation\verifiedCallback($update,$actor,$frame->message_id) ||
         !achbotAdminCanFor($db,$actor,$primary,'operations')) return true;
@@ -250,16 +219,14 @@ function achbotAutomationHandle(mysqli $db,int $actor,int $primary,array $cached
             $origin['list']['page']=(int)$m[2];unset($origin['dispatch'],$origin['draft_return'],$origin['rule']);
             achbotAutomationTransition($db,$actor,$primary,$cached,$update,static function(mysqli $db):void{},$origin);
             achbotAutomationListView($db,$actor,$message,$scope,(int)$m[2]);
-        }
-        elseif (preg_match('/^broadcastAutoRule_([1-9][0-9]*)(?:_([0-9]+))?$/D',$action,$m)) {
+        } elseif (preg_match('/^broadcastAutoRule_([1-9][0-9]*)(?:_([0-9]+))?$/D',$action,$m)) {
             $id=(int)$m[1];$before=(int)($m[2]??0);
             $rule=achbotProviderRow($db,'SELECT state FROM broadcast_automations WHERE id=?','i',[$id]);
             if (!$rule) throw new DomainException('automation_rule_missing');
             $origin=achbotAutomationRuleOrigin($origin,$id,$before,$rule['state']);
             achbotAutomationTransition($db,$actor,$primary,$cached,$update,static function(mysqli $db):void{},$origin);
             achbotAutomationRuleView($db,$actor,$message,$id,$before);
-        }
-        elseif (preg_match('/^broadcastAutoA_(e|a)_([1-9][0-9]*)_([a-f0-9]{32})$/D',$action,$m)) {
+        } elseif (preg_match('/^broadcastAutoA_(e|a)_([1-9][0-9]*)_([a-f0-9]{32})$/D',$action,$m)) {
             $id=(int)$m[2];$back=achbotAutomationRuleAction($id,achbotAutomationRuleCursor($origin,$id));
             $rule=achbotProviderRow($db,'SELECT state,revision FROM broadcast_automations WHERE id=?','i',[$id]);
             if (!$rule || !hash_equals($rule['revision'],$m[3])) throw new DomainException('automation_state_stale');
@@ -274,19 +241,7 @@ function achbotAutomationHandle(mysqli $db,int $actor,int $primary,array $cached
             $back=achbotAutomationRuleAction($id,$origin['rule']['before']);
             achbotAutomationTransition($db,$actor,$primary,$cached,$update,static fn(mysqli $db)=>achbotAutomationStateLocked($db,$actor,$primary,$id,$rev,$change,$now),$origin);
             achbotAutomationRuleView($db,$actor,$message,$id);
-        } elseif (preg_match('/^broadcastAutoStopAsk_([1-9][0-9]*)$/D',$action,$m)) {
-            $id=(int)$m[1];
-            $job=achbotProviderRow($db,'SELECT state,automation_id FROM send_list WHERE id=?','i',[$id]);
-            if (!$job || !in_array((int)$job['state'],[1,2],true)) throw new DomainException('automation_state_stale');
-            achbotBroadcastCleanupEmit($actor,$message,achbotMessage('broadcast.auto.confirm_stop'),[
-                achbotBroadcastCleanupButton(achbotMessage('broadcast.auto.confirm_transition'),'broadcastAutoStop_'.$id),
-                achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),'broadcastDispatch_'.$id)]);
-        } elseif (preg_match('/^broadcastAutoStop_([1-9][0-9]*)$/D',$action,$m)) {
-            $id=(int)$m[1];
-            achbotAutomationTransition($db,$actor,$primary,$cached,$update,static fn(mysqli $db)=>achbotBroadcastCancelLocked($db,$actor,$primary,$id));
-            achbotBroadcastDispatchDetail($db,$actor,$message,$id,achbotBroadcastDispatchBack($db,$actor,$id));
-        }
-        elseif (preg_match('/^broadcastAutoPause_([1-9][0-9]*)_([a-f0-9]{32})$/D',$action,$m)) {
+        } elseif (preg_match('/^broadcastAutoPause_([1-9][0-9]*)_([a-f0-9]{32})$/D',$action,$m)) {
             $id=(int)$m[1];$back=achbotAutomationRuleAction($id,achbotAutomationRuleCursor($origin,$id));$rev=$m[2];
             achbotAutomationTransition($db,$actor,$primary,$cached,$update,static fn(mysqli $db)=>achbotAutomationStateLocked($db,$actor,$primary,$id,$rev,'pause',$now));
             achbotAutomationRuleView($db,$actor,$message,$id);
@@ -305,17 +260,9 @@ function achbotAutomationHandle(mysqli $db,int $actor,int $primary,array $cached
             $id=(int)$m[1];$back=achbotAutomationRuleAction($id,achbotAutomationRuleCursor($origin,$id));$token=$m[2];
             achbotAutomationTransition($db,$actor,$primary,$cached,$update,static fn(mysqli $db)=>achbotAutomationReapproveLocked($db,$actor,$primary,$id,$token,$now));
             achbotAutomationRuleView($db,$actor,$message,$id);
-        } elseif (preg_match('/^broadcastAdReport_([1-9][0-9]*)_(h[0-9]+|r[1-9][0-9]*(?:_[0-9]+)?)$/D',$action,$m)) {
-            if (!achbotBroadcastDispatchRead($db,(int)$m[1])) throw new DomainException('broadcast_report_missing');
-            achbotAdReportView($db,$actor,$message,(int)$m[1],'broadcastDispatch_'.$m[1]);
         } else throw new DomainException('broadcast_draft_stale');
     } catch (Throwable $e) {
-        if (!($e instanceof DomainException) && !($e instanceof InvalidArgumentException))
-            error_log('achbot_automation_route actor='.$actor.' class='.get_class($e));
-        $error=achbotMessage($e->getMessage()==='broadcast_preview_content_unconfirmed'?
-            'broadcast.routes.preview_unavailable':'broadcast.auto.invalid_or_stale');
-        achbotBroadcastCleanupEmit($actor,$message,$error,[
-            achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),$back)]);
+        achbotBroadcastActionRouteError($actor,$message,$back,$e);
     }
     return true;
 }

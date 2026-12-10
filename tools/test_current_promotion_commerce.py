@@ -462,7 +462,9 @@ def verify_automation_review_snapshot():
                 env=env,text=True,capture_output=True,timeout=90)
             assert p.returncode==0,(p.stdout[-1000:],p.stderr[-2000:])
             return json.loads(p.stdout)
+        events=itertools.count(700000)
         def route(callback,**kw):
+            kw.setdefault('update_id',next(events))
             p=subprocess.run(['php','-d','allow_url_fopen=0','-d','disable_functions=curl_exec,fsockopen,pfsockopen,stream_socket_client,mail,exec,shell_exec,system,passthru,popen,proc_open',
                 str(driver),str(ROOT),str(w/'mysql.sock'),DB,json.dumps(dict(op='automation_admin',actor=kw.pop('actor',9001),callback=callback,**kw))],
                 env=env,text=True,capture_output=True,timeout=90)
@@ -508,6 +510,16 @@ def verify_automation_review_snapshot():
         assert isinstance(rule,int),rule
         assert call('state',id=rule,revision=sql(f'SELECT revision FROM broadcast_automations WHERE id={rule}'),action='pause',now=t) is True
         before=preserved()
+        # A standalone AutomationRoutes entry point is also used by the
+        # promotion dependency view. Do not mask missing shared dependencies
+        # by loading the complete Broadcast dispatcher in this fixture.
+        listed=route('broadcastAutoList_0')
+        assert f'broadcastAutoRule_{rule}' in buttons(listed),listed
+        detail=route(f'broadcastAutoRule_{rule}')
+        assert f'broadcastRuleContent_{rule}' in buttons(detail),detail
+        assert f'broadcastAutoReview_{rule}' in buttons(detail),detail
+        assert 'broadcastAutoList_0' in buttons(detail),detail
+        assert preserved()==before
         r=review(rule,review_wallet_change=True)
         assert ['review_concurrent_commit'] in r['events'],r
         assert [e[1] for e in r['events'] if e[0]=='review_partition']==[1,2,3,4],r
@@ -534,10 +546,14 @@ def verify_automation_review_snapshot():
         r=review(rule,actor=1001)
         assert not any(b.startswith('broadcastAutoResume_') for b in buttons(r)) and preserved()==before
         resume=count_and_token(review(rule),rule,0)
-        route(resume)
+        resumed=route(resume)
+        assert f'broadcastRuleContent_{rule}' in buttons(resumed),resumed
+        assert any(b.startswith(f'broadcastAutoPause_{rule}_') for b in buttons(resumed)),resumed
+        assert 'broadcastAutoList_0' in buttons(resumed),resumed
         assert sql(f'SELECT state FROM broadcast_automations WHERE id={rule}')=='active'
         assert sql(f'SELECT COUNT(*) FROM send_list WHERE automation_id={rule}')=='0'
-    return ['actual_oversized_automation_review_repeatable_snapshot_and_failure_ownership']
+    return ['actual_oversized_automation_review_repeatable_snapshot_and_failure_ownership',
+            'standalone_automation_routes_render_without_dispatch_management']
 
 
 def main():

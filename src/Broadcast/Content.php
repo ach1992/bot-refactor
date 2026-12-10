@@ -20,6 +20,11 @@ function achbotBroadcastIsCopy(array $job): bool {
     if ($job['type']==='forwardall') return false;
     return ($job['copy_origin']??null)==='{"mode":"copy"}';
 }
+function achbotBroadcastDispatchContentAvailable(array $job): bool {
+    if ($job['type']==='forwardall'||achbotBroadcastIsCopy($job))
+        return (int)$job['chat_id']!==0 && (int)$job['message_id']>0;
+    return is_string($job['text_html']??null) && ($job['type']==='text'||is_string($job['file_id']??null));
+}
 /** copyMessage returns MessageId, not Message. Its explicit target and
  * native positive integer ACK are the exact protocol evidence. Never
  * infer an ACK from a missing/ambiguous response or replay an unknown. */

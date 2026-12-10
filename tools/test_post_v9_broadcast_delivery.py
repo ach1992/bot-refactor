@@ -1255,6 +1255,18 @@ def main():
             return visible_body(result['text']),result
         evidence=sql('CHECKSUM TABLE broadcast_recipients,broadcast_ad_entries,broadcast_ad_attributions,bc_messages,pays,wallet_entries')
         original=outcomes()
+        # The dispatch report belongs to management, not a rule lifecycle.
+        # Exercise the actual registered action and exact Back projection.
+        _,detail=inspect_dispatch('broadcastDispatch_8')
+        callbacks=[b['callback_data'] for row in json.loads(detail['reply_markup'])['inline_keyboard'] for b in row]
+        assert 'broadcastAdReport_8_h0' in callbacks,detail
+        body,report=inspect_dispatch('broadcastAdReport_8_h0')
+        assert catalog_message('admin_rich.tracked_ack')+': 3' in body,body
+        assert catalog_message('admin_rich.unique_entry')+': 0' in body,body
+        callbacks=[b['callback_data'] for row in json.loads(report['reply_markup'])['inline_keyboard'] for b in row]
+        assert callbacks==['broadcastDispatch_8'],report
+        assert sql('CHECKSUM TABLE broadcast_recipients,broadcast_ad_entries,broadcast_ad_attributions,bc_messages,pays,wallet_entries')==evidence
+        assert outcomes()==original
         def inspect_content(expected,state=None,ok=0,fail=0):
             body,result=inspect_dispatch('broadcastViewContent_8')
             assert catalog_message('broadcast.manage.dispatch_content_note') in body,body
