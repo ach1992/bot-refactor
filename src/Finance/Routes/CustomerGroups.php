@@ -116,7 +116,7 @@ function achbotGroupRouteSession(array $cached,array $e,string $action,?string $
     if ($input===null && $action==='back' && ($screen==='home'||($screen==='name'&&!empty($e['initial_name']))||
         ($read && ($screen==='members'&&($e['members_return']??null)==='detail' ||
             in_array($screen,['check_input','check_result'],true)&&($e['check_return']??null)==='detail')))) {
-        if (!$read && achbotGroupDirty($e) && empty($e['exit_confirm'])) {
+        if (!$read && achbotPromotionWorkingDirty($e) && empty($e['exit_confirm'])) {
             $e['exit_confirm']=true;achbotGroupRouteTransition($cached,$e);
             alert(achbotMessage('payment.customer_groups.unsaved_exit'),true);return;
         }

@@ -106,6 +106,37 @@ function achbotPromotionDraftWriteLocked(mysqli $db,int $actor,int $primary,stri
     $n=$q->affected_rows;$q->close();
     if ($n!==1 || $db->warning_count!==0) throw new RuntimeException('promotion_draft_write');
 }
+/** Explicit-save editors keep the working definition and its last saved
+ * identity separate. The working row is only a preview input; it is not
+ * a durable draft until the editor explicitly saves or confirms it. */
+function achbotPromotionWorkingState(array $draft,?array $saved=null): array {
+    return ['draft'=>$draft,'working_key'=>$saved['draft_key']??bin2hex(random_bytes(16)),
+        'working_revision'=>bin2hex(random_bytes(16)),'saved_revision'=>$saved['revision']??null,
+        'baseline'=>achbotPromotionWorkingHash($draft)];
+}
+function achbotPromotionWorkingHash(array $draft): string {
+    return hash('sha256',achbotServiceJson($draft));
+}
+function achbotPromotionWorkingDirty(array $e): bool {
+    return !hash_equals($e['baseline'],achbotPromotionWorkingHash($e['draft']));
+}
+function achbotPromotionWorkingSaveLocked(mysqli $db,int $actor,int $primary,array $e): void {
+    achbotPromotionDraftWriteLocked($db,$actor,$primary,$e['working_key'],$e['saved_revision'],
+        $e['working_revision'],$e['draft']);
+}
+/** Called within the editor's preview snapshot. Reuse the exact existing
+ * business preview, including original target and named-group revisions. */
+function achbotPromotionWorkingFacts(mysqli $db,int $actor,int $primary,array $e,string $action,int $now,bool $measure=true): array {
+    achbotPromotionDraftActor($db,$actor,$primary,false);
+    if ($e['saved_revision']!==null) {
+        $row=achbotPromotionDraftRead($db,$actor,$primary,$e['working_key']);
+        if (!$row || $row['state']!=='open' || !hash_equals($row['revision'],$e['saved_revision']))
+            throw new DomainException('promotion_draft_stale');
+    }
+    return achbotPromotionDraftFacts($db,[
+        'state'=>'open','draft_key'=>$e['working_key'],'revision'=>$e['working_revision'],'draft'=>$e['draft']
+    ],$actor,$action,$now,false,$measure,true);
+}
 /** Validate the proposed business definition against its original revision.
  * A preview binds the exact draft and all current named-group revisions.
  * Ordinary membership movement does not change the token. */

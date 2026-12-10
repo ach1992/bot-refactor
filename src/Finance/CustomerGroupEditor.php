@@ -9,32 +9,20 @@ require_once __DIR__.'/PromotionDrafts.php';
  * snapshots explicitly saved through PromotionDrafts. All effective writes
  * use the same actor transaction and revision-bound draft/segment owners. */
 function achbotGroupWorking(array $draft,?array $saved=null,?array $nav=null,string $screen='home'): array {
-    $e=['group_session'=>true,'token'=>bin2hex(random_bytes(8)),'draft'=>$draft,'screen'=>$screen,
-        'field'=>null,'working_key'=>$saved['draft_key']??bin2hex(random_bytes(16)),
-        'working_revision'=>bin2hex(random_bytes(16)),'saved_revision'=>$saved['revision']??null,
-        'baseline'=>achbotGroupContentHash($draft),'stages'=>[],'page'=>0];
+    $e=['group_session'=>true,'token'=>bin2hex(random_bytes(8)),'screen'=>$screen,
+        'field'=>null,'stages'=>[],'page'=>0]+achbotPromotionWorkingState($draft,$saved);
     if ($nav!==null) $e['nav']=$nav;
     return $e;
-}
-function achbotGroupContentHash(array $draft): string {
-    return hash('sha256',achbotServiceJson($draft));
-}
-function achbotGroupDirty(array $e): bool {
-    return !hash_equals($e['baseline'],achbotGroupContentHash($e['draft']));
 }
 function achbotGroupDraft(array $record, bool $similar=false): array {
     return ['mode'=>'segment','id'=>$similar?null:$record['id'],'revision'=>$similar?null:$record['revision'],
         'title'=>$similar?'':$record['title'],'definition'=>$record['definition']];
 }
-function achbotGroupWorkingRow(array $e): array {
-    return ['state'=>'open','draft_key'=>$e['working_key'],'revision'=>$e['working_revision'],'draft'=>$e['draft']];
-}
 function achbotGroupSaveLocked(mysqli $db,int $actor,int $primary,array $e): void {
     $draft=$e['draft'];
     achbotPromotionEditorApply($draft,'title',$draft['title'],time());
     achbotAudienceCompile($draft['definition'],time());
-    achbotPromotionDraftWriteLocked($db,$actor,$primary,$e['working_key'],$e['saved_revision'],
-        $e['working_revision'],$e['draft']);
+    achbotPromotionWorkingSaveLocked($db,$actor,$primary,$e);
 }
 function achbotGroupPreview(mysqli $db,int $actor,int $primary,array $e,int $now): array {
     if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==0 ||
@@ -42,21 +30,15 @@ function achbotGroupPreview(mysqli $db,int $actor,int $primary,array $e,int $now
         !$db->begin_transaction(MYSQLI_TRANS_START_READ_ONLY|MYSQLI_TRANS_START_WITH_CONSISTENT_SNAPSHOT))
         throw new RuntimeException('group_preview_begin');
     try {
-        achbotPromotionDraftActor($db,$actor,$primary,false);
-        if ($e['saved_revision']!==null) {
-            $row=achbotPromotionDraftRead($db,$actor,$primary,$e['working_key']);
-            if (!$row || $row['state']!=='open' || !hash_equals($row['revision'],$e['saved_revision']))
-                throw new DomainException('promotion_draft_stale');
-        }
-        $facts=achbotPromotionDraftFacts($db,achbotGroupWorkingRow($e),$actor,'apply',$now,false,false,true);
+        $facts=achbotPromotionWorkingFacts($db,$actor,$primary,$e,'apply',$now,false);
         $stats=achbotAudienceSetComparison($db,$facts['previous']['definition']??null,$e['draft']['definition'],$now);
         $projection=achbotGroupProjectionHash($db,$e['draft']['definition']);
         if (!$db->commit()) throw new RuntimeException('group_preview_commit');
-        return ['token'=>$facts['token'],'stats'=>$stats,'content'=>achbotGroupContentHash($e['draft']),'projection'=>$projection];
+        return ['token'=>$facts['token'],'stats'=>$stats,'content'=>achbotPromotionWorkingHash($e['draft']),'projection'=>$projection];
     } catch (Throwable $error) {$db->rollback();throw $error;}
 }
 function achbotGroupConfirmLocked(mysqli $db,int $actor,int $primary,array $e,int $now): int {
-    if (!isset($e['preview']['token']) || !hash_equals($e['preview']['content'],achbotGroupContentHash($e['draft'])))
+    if (!isset($e['preview']['token']) || !hash_equals($e['preview']['content'],achbotPromotionWorkingHash($e['draft'])))
         throw new DomainException('promotion_preview_stale');
     achbotGroupVerifyProjection($db,$e);
     // The saved snapshot (if any) and final completion receipt change only
