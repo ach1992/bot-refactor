@@ -286,6 +286,21 @@ function textPages(array $sections,array $frame=[]): array {
             $itemIntro=$item['intro'];$itemPlaced=false;
             $context=array_merge($sectionIntro,$itemIntro);
             [$contextChars,$contextUnits]=cost($context);
+            // An already structured, bounded item (for example a scalar
+            // fact table) shares the same page budget and continuation context.
+            if (isset($item['blocks'])) {
+                $intro=array_merge($sectionPlaced?[]:$sectionIntro,$itemIntro);
+                [$c,$u]=cost(array_merge($intro,$item['blocks']));
+                if (!fits($chars+$c,$units+$u) && $page) {
+                    $flush();$sectionPlaced=false;
+                    $intro=$context;
+                    [$c,$u]=cost(array_merge($intro,$item['blocks']));
+                }
+                if (!fits($chars+$c,$units+$u))
+                    throw new \LengthException('admin_rich_context_exceeds_native_limit');
+                $append(array_merge($intro,$item['blocks']));$sectionPlaced=true;
+                continue;
+            }
             $lines=$item['lines'];
             if (!$lines) $lines=[''];
             foreach ($lines as $line) {

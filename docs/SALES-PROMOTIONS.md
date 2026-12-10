@@ -108,7 +108,13 @@ validation contract. Historical/absent predicate identities remain valid
 where the compiler already accepts them. Zero/omitted activity windows
 mean all history, with activity counts distinct from granted units and
 subscription expiry expressed in future days. Native Rich blocks page long content
-without truncating it. Navigation retains the captured count and checks
+without truncating it. Saved campaign detail uses native fact tables for
+identity, lifecycle and bounded policy values, with literal text and full
+reference/condition pages for long details. A malformed policy retains its
+known identity, status, stored quota and correction controls in native Rich
+presentation without inventing a valid projection. The live countdown is
+observation-only, not part of the approval or paging identity.
+Navigation retains the captured count and checks
 the reconstructed projection fingerprint and existing action identity;
 a changed definition, label, sample or action requires a new preview.
 Selected customer references use numeric IDs only, including IDs whose
