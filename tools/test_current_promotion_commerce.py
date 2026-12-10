@@ -765,7 +765,7 @@ def main():
         def preview_text(r):
             b=next(e[1] for e in reversed(r["events"]) if e[0] in ("send","edit"))
             assert isinstance(b,dict) and b['is_rtl'] is True and b['skip_entity_detection'] is True,b
-            return '\n'.join(x['text'] for x in b['blocks'])
+            return visible_body(b)
         def rich_payload(r):
             payload=next(e[1] for e in reversed(r['events']) if e[0] in ('send','edit'))
             assert isinstance(payload,dict) and payload['is_rtl'] and payload['skip_entity_detection'],r
@@ -794,8 +794,8 @@ def main():
                             assert name not in sections,(name,sections)
                             sections[name]=[];heading=name
                     else:
-                        assert block['type']=='paragraph' and heading is not None,block
-                        sections[heading].append(block['text'])
+                        assert (block['type']=='paragraph' or (prefix=='promoV_' and block['type']=='table')) and heading is not None,block
+                        sections[heading].append(visible_body(dict(rich_payload(view),blocks=[block])))
             if reverse:
                 for index in reversed(range(len(views)-1)):
                     back=navigation(result,index)

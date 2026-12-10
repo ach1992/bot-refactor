@@ -47,10 +47,18 @@ def verify_campaigns():
                 for row in json.loads(ev[2]).get('inline_keyboard',[]) for b in row if 'callback_data' in b]
         def body(r):
             return json.dumps([ev[1] for ev in r['events'] if ev[0] in ('send','edit')],ensure_ascii=False)
-        def rich(r):
+        def rich_payload(r):
             payload=next(ev[1] for ev in reversed(r['events']) if ev[0] in ('send','edit'))
             assert isinstance(payload,dict),payload
-            return visible_body(payload)
+            return payload
+        def rich(r):
+            return visible_body(rich_payload(r))
+        def saved_facts(r):
+            payload=rich_payload(r)
+            visible_body(payload)  # RTL, literal content and cell shape
+            tables=[b for b in payload['blocks'] if b['type']=='table']
+            assert tables, 'saved campaign requires native fact tables'
+            return {row[1]['text']:row[0]['text'] for table in tables for row in table['cells'][1:]}
         def actions(r):
             return {b['callback_data'].split('_',2)[2]:b for b in controls(r) if b['callback_data'].startswith(('promoSC_','promoSG_'))}
         def tap(r,*aa):
@@ -120,6 +128,7 @@ def verify_campaigns():
         r=tap(r,'field_volume','choose_fixed');r=run(text='۲')
         r=tap(r,'home','section_limits','field_stack','choose_yes','home')
         r=tap(r,'section_copy','field_publictitle','choose_text');r=run(text='عنوان <literal>')
+        r=tap(r,'field_publicdescription','choose_text');r=run(text=long_copy)
         r=tap(r,'home','section_schedule','field_end','choose_hours');r=run(text='۷۲')
         r=tap(r,'home')
         assert state()['draft']['amount']==35
@@ -164,12 +173,44 @@ def verify_campaigns():
         def follow(r,prefix):
             b=next(b for b in controls(r) if b['callback_data'].startswith(prefix))
             return run(callback=b['callback_data'])
+        before=business()
         r=follow(r,'promoView_campaign_')
-        assert 'زمان باقی‌مانده تا پایان' in body(r),r
         ident=sql("SELECT id FROM discounts WHERE rule_mode='campaign'")
+        facts=saved_facts(r)
+        assert facts[message('payment.promotions.title')]=='Campaign one'
+        assert facts[message('admin_rich.id')]=='#'+ident
+        assert facts[message('admin_rich.status')]==message('payment.promotions.active')
+        assert facts[message('payment.promotions.money')]=='35%'
+        assert facts[message('payment.promotions.remaining')]==message('payment.promotions.none')
+        assert facts[message('payment.promotions.stack')]==message('payment.promotions.guide_on')
+        assert facts[message('payment.promotions.volume')]==message('payment.promotions.extra_fixed',value=message('plan_units.gb',value='2'))
+        assert facts[message('payment.promotions.days')]==message('payment.promotions.guide_no_gift')
+        assert facts[message('payment.promotions.min')]==message('payment.promotions.guide_no_min')
+        assert facts[message('payment.promotions.cap')]==message('payment.promotions.guide_no_cap')
+        assert facts[message('payment.promotions.servers')]==message('payment.promotions.all')
+        assert facts[message('payment.promotions.categories')]==message('payment.promotions.all')
+        assert facts[message('payment.promotions.plans')]==message('payment.promotions.all')
+        assert all(k in facts for k in [message('payment.promotions.start'),message('payment.promotions.end'),message('payment.promotions.priority'),message('payment.promotions.limit'),message('payment.promotions.routes')])
+        assert all(x in rich(r) for x in ['زمان باقی‌مانده تا پایان','عنوان <literal>',long_copy,'Group one','Group two','Changed group'])
+        assert [b['callback_data'].split('_')[0] for b in controls(r)]==['promoReport','promoEdit','promoState','promoAsk','promoBack'],controls(r)
+        assert business()==before
         original=sql(f"SELECT starts_at,ends_at,expire_count FROM discounts WHERE id={ident}")
+        # The fixture changes only its stored start to exercise a future
+        # schedule through the same saved-detail route, then restores it.
+        start,end,_=original.split('\t')
+        sql(f"UPDATE discounts SET starts_at=UNIX_TIMESTAMP()+3600 WHERE id={ident}")
+        before=business()
+        scheduled=run(callback=f'promoView_campaign_{ident}')
+        assert saved_facts(scheduled)[message('admin_rich.status')]==message('payment.promotions.scheduled')
+        assert business()==before
+        sql(f"UPDATE discounts SET starts_at={start} WHERE id={ident}")
+        r=run(callback=f'promoView_campaign_{ident}')
+        back=next(b['callback_data'] for b in controls(r) if b['callback_data'].startswith('promoBack_'))
+        assert any(b['callback_data'].startswith('promoO_campaign_') for b in controls(run(callback=back)))
+        r=run(callback=f'promoView_campaign_{ident}')
         r=follow(r,'promoState_pause_')
         assert sql(f"SELECT is_active FROM discounts WHERE id={ident}")=='0'
+        assert saved_facts(r)[message('admin_rich.status')]==message('payment.promotions.paused')
         r=follow(r,'promoState_enable_')
         assert sql(f"SELECT is_active FROM discounts WHERE id={ident}")=='0'
         r=tap(r,'confirm')
@@ -180,9 +221,13 @@ def verify_campaigns():
         assert sql(f"SELECT is_active FROM discounts WHERE id={ident}")=='1'
         r=follow(r,'promoState_end_')
         assert sql(f"SELECT is_active,ended_at IS NOT NULL FROM discounts WHERE id={ident}")=='0\t1'
+        assert saved_facts(r)[message('admin_rich.status')]==message('payment.promotions.ended')
+        assert not any(b['callback_data'].startswith(('promoEdit_','promoState_enable_','promoState_pause_')) for b in controls(r))
         r=follow(r,'promoAsk_campaign_archive_')
         r=follow(r,'promoState_archive_')
         assert sql(f"SELECT archived_at IS NOT NULL FROM discounts WHERE id={ident}")=='1'
+        assert saved_facts(r)[message('admin_rich.status')]==message('payment.promotions.archived')
+        assert not any(b['callback_data'].startswith(('promoEdit_','promoState_','promoAsk_')) for b in controls(r))
         r=follow(r,'promoReport_')
         assert controls(r)
         assert sql(f"SELECT starts_at,ends_at,expire_count FROM discounts WHERE id={ident}")==original
@@ -277,7 +322,48 @@ def verify_campaigns():
         cb=actions(r)['exit']['callback_data'];run(callback=cb);run(callback=cb)
         assert business()==before
         assert sql(f"SELECT expire_count FROM discounts WHERE id={rid}")=='3'
+        # A saved campaign's mixed native projection must preserve all IDs
+        # across actual navigation, and reject a changed saved definition.
+        before=business()
+        r=run(callback=f'promoView_campaign_{rid}')
+        assert saved_facts(r)[message('payment.promotions.remaining')]=='3'
+        nav=next(b['callback_data'] for b in controls(r) if b['callback_data'].startswith('promoV_'))
+        assert len(nav.encode())<=64
+        # The full detail pages use numeric runs of ten IDs, never an excerpt.
+        import re
+        collected=[]
+        pages=0
+        while True:
+            payload=rich_payload(r)
+            chars=units=0
+            for block in payload['blocks']:
+                units+=1
+                if block['type']=='table':
+                    units+=len(block['cells'])
+                    chars+=sum(len(c['text']) for row in block['cells'] for c in row)
+                else:
+                    chars+=len(block['text'])
+                    if payload['blocks'][0]['text']==message('payment.promotions.full_user_ids') and block['type']=='paragraph':
+                        literal=block['text']
+                        if literal.startswith('\u2066') and literal.endswith('\u2069'):
+                            collected.extend(int(x) for x in re.findall(r'\d+',literal))
+            assert chars<=32768 and units<=500,(chars,units)
+            pages+=1
+            forward=[b['callback_data'] for b in controls(r) if b['callback_data'].startswith('promoV_') and int(b['callback_data'].split('_')[-3])==pages]
+            if not forward:break
+            assert len(forward)==1 and len(forward[0].encode())<=64
+            r=run(callback=forward[0])
+        assert pages>2
+        assert collected==a+b,(len(collected),len(a)+len(b))
+        assert business()==before
         sql(f"UPDATE customer_segments SET archived_at=UTC_TIMESTAMP() WHERE id={b_id}")
+        before=business()
+        assert not controls(run(callback=nav))
+        r=run(callback=f'promoView_campaign_{rid}')
+        assert message('payment.promotions.health_unavailable_group') in rich(r)
+        assert message('payment.promotions.preview_estimate_unavailable') in rich(r)
+        assert not any(b['callback_data'].startswith('promoState_enable_') for b in controls(r))
+        assert business()==before
         assert run('audience_probe',rule=rid,uids=[1001])['events'][0]==['probe',None]
         assert '🎁' not in plan_label(2001)
         assert sql(f"SELECT quote_payload FROM service_operations WHERE id={op}")==original_quote
@@ -287,6 +373,16 @@ def verify_campaigns():
         assert run('discount_issue_fixture',actor=1001,pay=pay,hash=h)['events'][0]==['issue','issued']
         cases.append('campaign_large_composed_group_union_preview_and_activation')
         cases.append('campaign_large_catalogue_admission_historical_attribution_and_live_quota')
+        # A malformed historical configuration has no truthful decoded policy.
+        # Retain known saved identity/quota and correction controls in Rich.
+        sql(f"UPDATE discounts SET rule_config=JSON_SET(rule_config,'$.routes',JSON_ARRAY('not_a_route')) WHERE id={rid}")
+        before=business()
+        r=run(callback=f'promoView_campaign_{rid}')
+        assert saved_facts(r)[message('payment.promotions.remaining')]=='3'
+        assert message('payment.promotions.invalid') in rich(r)
+        assert message('payment.promotions.health_invalid_policy') in rich(r)
+        assert not any(b['callback_data'].startswith('promoState_enable_') for b in controls(r))
+        assert business()==before
         # Inventory is read-only even with both obsolete audience forms.
         sql("""UPDATE discounts SET audience_type='user',audience_user_id=1001,
         rule_config=JSON_SET(rule_config,'$.audience',JSON_OBJECT('kind','everyone'))

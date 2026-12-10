@@ -544,6 +544,17 @@ foreach ([0,1,15,16,49,50,497,498] as $n) {
     requireSame($n===0?0:($n<=497?1:2),count($p),'native table row boundary '.$n);
     foreach ($p as $v) requireSame(true,\AchBot\Presentation\AdminRich\fits(...\AchBot\Presentation\AdminRich\cost($v['blocks'])),'table native budget');
 }
+// Mixed structured facts and paragraphs share the same budget and
+// continuation heading; the table is not repeated or silently split.
+$fact=\AchBot\Presentation\AdminRich\facts([['Fact','<literal> &']],'right');
+$section=\AchBot\Presentation\AdminRich\heading('Mixed section');
+$frame=[\AchBot\Presentation\AdminRich\pageIndicatorReserve()];
+$mixed=\AchBot\Presentation\AdminRich\textPages([['intro'=>[$section],
+    'items'=>[['intro'=>[],'lines'=>array_fill(0,497,'line')],
+        ['intro'=>[],'blocks'=>[$fact]],['intro'=>[],'lines'=>['after']]]]],$frame);
+requireSame(2,count($mixed),'mixed pagination respects reserved units');
+requireSame([$section,$fact,\AchBot\Presentation\AdminRich\paragraph('after')],$mixed[1],'mixed continuation preserves native table and text order');
+foreach ($mixed as $page) requireSame(true,\AchBot\Presentation\AdminRich\fits(...\AchBot\Presentation\AdminRich\cost([...$page,...$frame])),'mixed page budget');
 $literal=str_repeat('آ🧪<>&',10000);
 $pages=\AchBot\Presentation\AdminRich\textPages([['intro'=>[\AchBot\Presentation\AdminRich\heading('Section')],
     'items'=>[['intro'=>[\AchBot\Presentation\AdminRich\heading('Item')],'lines'=>[$literal]]]]]);
