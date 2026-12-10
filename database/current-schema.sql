@@ -129,7 +129,7 @@ CREATE TABLE `promotion_admin_drafts` (
   `updated_at` datetime(6) NOT NULL DEFAULT current_timestamp(6),
   PRIMARY KEY (`draft_key`),
   KEY `idx_promotion_drafts_actor` (`actor_row_id`,`state`,`updated_at`,`draft_key`),
-  CONSTRAINT `ck_promotion_drafts_identity` CHECK (`actor`>0 AND `actor_row_id`>0 AND `mode` IN ('campaign','coupon','segment','gift','topup') AND (`subject_id` IS NULL OR `subject_id`>0)),
+  CONSTRAINT `ck_promotion_drafts_identity` CHECK (`actor`>0 AND `actor_row_id`>0 AND `mode` IN ('campaign','coupon','segment','gift','topup','broadcast') AND (`subject_id` IS NULL OR `subject_id`>0)),
   CONSTRAINT `ck_promotion_drafts_state` CHECK ((`state`='open' AND `payload` IS NOT NULL AND json_valid(`payload`) AND `result_id` IS NULL AND `completion_token` IS NULL AND `completion_action` IS NULL) OR (`state`='discarded' AND `payload` IS NULL AND `result_id` IS NULL AND `completion_token` IS NULL AND `completion_action` IS NULL) OR (`state`='applied' AND `payload` IS NULL AND `result_id` IS NOT NULL AND `result_id`>0 AND `completion_token` IS NOT NULL AND `completion_action` IS NOT NULL AND `completion_action` IN ('apply','activate')))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE `discounts` (
@@ -639,7 +639,7 @@ CREATE TABLE `send_list` (
   CONSTRAINT `ck_broadcast_frozen_owner` CHECK ((`audience_frozen_at` IS NULL AND `confirmed_by` IS NULL) OR (`audience_frozen_at` IS NOT NULL AND `audience_snapshot` IS NOT NULL AND `confirmed_by` IS NOT NULL AND `confirmed_by`>0)),
   CONSTRAINT `ck_broadcast_automation_draft` CHECK (`automation_draft_config` IS NULL OR json_valid(`automation_draft_config`)),
   CONSTRAINT `ck_broadcast_tracking` CHECK ((`tracking_seconds` IS NULL AND `attribution_seconds` IS NULL) OR (`tracking_seconds` IS NOT NULL AND `tracking_seconds`>0 AND `attribution_seconds` IS NOT NULL AND `attribution_seconds`>0 AND `delivery_purpose` IS NOT NULL AND `delivery_purpose`='marketing' AND `type` NOT IN ('draft','forwardall'))),
-  CONSTRAINT `ck_broadcast_occurrence` CHECK ((`automation_id` IS NULL AND `occurrence_at` IS NULL AND `automation_actor_row_id` IS NULL) OR (`automation_id` IS NOT NULL AND `automation_actor_row_id` IS NOT NULL AND `automation_actor_row_id`>0 AND `occurrence_at` IS NOT NULL AND `occurrence_at`>0 AND `state` IN (1,2,3,4) AND `delivery_purpose`='marketing' AND `audience_frozen_at` IS NOT NULL)),
+  CONSTRAINT `ck_broadcast_occurrence` CHECK ((`automation_id` IS NULL AND `occurrence_at` IS NULL AND `automation_actor_row_id` IS NULL) OR (`automation_id` IS NOT NULL AND `automation_actor_row_id` IS NOT NULL AND `automation_actor_row_id`>0 AND `occurrence_at` IS NOT NULL AND `occurrence_at`>0 AND `state` IN (1,2,3,4) AND `delivery_purpose` IS NOT NULL AND `delivery_purpose` IN ('marketing','service') AND `audience_frozen_at` IS NOT NULL)),
   CONSTRAINT `ck_broadcast_rule_edit` CHECK (`edit_automation_id` IS NULL OR (`state`=0 AND `automation_id` IS NULL)),
   CONSTRAINT `ck_broadcast_ad_compacted` CHECK (`ad_compacted_touched`<=`ad_compacted_ack` AND (`ad_compacted_ack`=0 OR (`state` IN (3,4) AND `audience_frozen_at` IS NOT NULL AND `tracking_seconds` IS NOT NULL AND `history_summary` IS NOT NULL)))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -3,6 +3,7 @@
 if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) { http_response_code(404); exit; }
 
 require_once __DIR__.'/../Database/Lock.php';
+require_once __DIR__.'/../Purchase/PlanDestination.php';
 
 /**
  * Keep the existing users.name HTML-encoded storage convention. Read the raw
@@ -68,12 +69,21 @@ function achbotCustomerShortcut($update,int $actor): ?string {
         $input=$message->text??null;
         if (!is_string($input) || !preg_match('~\A(?:/(buy|mysubs)|/start (buy|mysubs)(?:_[A-Za-z0-9_-]+)?)\z~D',$input,$m)) return null;
         $command=$m[1]?:$m[2];
+        if ($command==='buy' && str_starts_with($input,'/start ')) {
+            $plan=achbotPlanDestinationParse(substr($input,7));
+            if ($plan!==null) $command=achbotPlanDestinationPayload($plan['plan'],$plan['category']);
+        }
     } elseif (is_object($callback) && !is_object($message)) {
         $sender=$callback->from??null;$chat=$callback->message->chat??null;
         $command=match($callback->data??null) {
             'shortcutBuy'=>'buy', 'shortcutMySubs'=>'mysubs',
             default=>preg_match('~\AhaveJoined/start (buy|mysubs)\z~D',(string)($callback->data??''),$m)?$m[1]:null
         };
+        if ($command===null && is_string($callback->data??null) && str_starts_with($callback->data,'haveJoined/start ')) {
+            $plan=achbotPlanDestinationParse(substr($callback->data,17));
+            if ($plan!==null && $plan['tracking']===null)
+                $command=achbotPlanDestinationPayload($plan['plan'],$plan['category']);
+        }
         if ($command===null) return null;
     } else return null;
     if ($actor<=0 || ($sender->id??null)!==$actor || ($sender->is_bot??false)===true ||

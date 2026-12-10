@@ -7,11 +7,7 @@ require_once __DIR__.'/Buttons.php';
  * authored action starts on a full-width row; no guessed label/count cap.
  * Pagination bounds the admin screen, not the authored keyboard. */
 function achbotBroadcastButtonKinds(): array {
-    return ['buy'=>achbotMessage('legacy_buttons.buy_subscriptions'),
-        'subs'=>achbotMessage('legacy_buttons.my_subscriptions'),
-        'wallet'=>achbotMessage('legacy_buttons.sharj'),
-        'referral'=>achbotMessage('legacy_buttons.invite_friends'),
-        'url'=>achbotMessage('broadcast.cta.url')];
+    return array_map(static fn(array $action):string=>achbotMessage($action['label']),achbotBroadcastButtonRegistry());
 }
 function achbotBroadcastButtonFlat(array $job): array {
     $flat=[];
@@ -52,8 +48,10 @@ function achbotBroadcastButtonView(mysqli $db,int $actor,?int $message,int $id,i
 }
 function achbotBroadcastButtonChoose(int $actor,?int $message,int $id,string $rev,int $index): void {
     $rows=[];
-    foreach (achbotBroadcastButtonKinds() as $kind=>$label)
+    foreach (achbotBroadcastButtonKinds() as $kind=>$label) {
+        if ($kind==='plan') continue; // Selected by the shared working composer, not the old text prompt.
         $rows[]=achbotBroadcastCleanupButton($label,'broadcastCtaInput_'.$id.'_'.$rev.'_'.$index.'_'.$kind);
+    }
     $rows[]=achbotBroadcastCleanupButton(achbotMessage('legacy_buttons.back_button'),'broadcastCta_'.$id.'_'.$rev.'_'.intdiv($index,6));
     achbotBroadcastCleanupEmit($actor,$message,achbotMessage('broadcast.cta.choose'),$rows);
 }

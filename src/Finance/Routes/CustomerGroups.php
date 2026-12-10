@@ -26,6 +26,10 @@ function achbotGroupRouteExit(array $cached,array $e,bool $save,int $now): void 
         achbotGroupRouteTransition($cached,$parent,$save?static fn(mysqli $db)=>achbotGroupSaveLocked($db,$actor,$primary,$e):null);
         achbotPromotionEmit($view,true);return;
     }
+    if (!empty($e['draft_browse']) && $e['draft']['mode']==='broadcast') {
+        require_once __DIR__.'/../../Broadcast/ComposerRoutes.php';
+        achbotBroadcastWorkingExit($cached,$e,false,$now);return;
+    }
     if (!empty($e['draft_browse']) && in_array($e['draft']['mode'],['campaign','coupon'],true)) {
         $view=achbotPromotionListView($connection,$e['draft']['mode'],0);
         achbotGroupRouteTransition($cached,null);achbotPromotionEmit($view,true);return;
@@ -113,6 +117,12 @@ function achbotGroupRouteDraft(array $cached,array $e,string $action,?string $in
         } else throw new DomainException('promotion_editor_stale');
     } elseif ($screen==='draft_detail' && $action==='resume') {
         $row=achbotGroupDraftSelected($connection,$actor,$primary,$e);
+        if ($row['mode']==='broadcast') {
+            require_once __DIR__.'/../../Broadcast/ComposerRoutes.php';
+            $working=achbotBroadcastWorkingSession($row['draft'],$row,$e['broadcast_origin']??null);
+            $working['return_draft']=$e;
+            achbotBroadcastWorkingShow($cached,$working,true,$now);return;
+        }
         if (in_array($row['mode'],['campaign','coupon'],true)) {
             $working=achbotCommercialWorking($row['draft'],$row);$working['return_draft']=$e;
             achbotCommercialShow($cached,$working,true,$now);return;

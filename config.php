@@ -356,7 +356,7 @@ function getAdminKeys(){
         [['categories_settings','categoriesSetting'],['plan_settings','backplan']],
         [['discount_settings','promoHome'],['main_button_settings','mainMenuButtons']],
         [['tickets_list','ticketsList'],['message_to_all','message2All']],
-        [['agent_list','agentsList'],['pin_manage_all','pinManageAll']],
+        [['agent_list','agentsList']],
         [['admins_list','adminsList']],
         [['__review','attentionInbox']],
         [['gateway_rules_settings','userAccess']],

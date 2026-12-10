@@ -122,7 +122,8 @@ function fixturePhoneProjectionCAS(string $action,int $ordinal): void {
     $n=$q->affected_rows;$q->close();
     if ($n!==1) throw new RuntimeException('fixture_phone_projection_drift');
 }
-function sendMessage($text,$keys=null,$mode=null,$uid=null){
+function sendMessage($text,$keys=null,$mode=null,$uid=null,$replyTo=null){
+    if (($GLOBALS['spec']['op']??'')==='broadcast') $GLOBALS['events'][]=['reply_to',$replyTo];
     $GLOBALS['events'][]=['send',$text,$keys,$mode];
     $ordinal=($GLOBALS['fixture_send_ordinal']??0);
     $GLOBALS['fixture_send_ordinal']=$ordinal+1;
@@ -144,7 +145,13 @@ function editText($id,$text,$keys=null,$mode=null){$GLOBALS['events'][]=['edit',
         return json_decode(json_encode($GLOBALS['spec']['edit_results'][$ordinal]));
     if (array_key_exists('edit_result',$GLOBALS['spec'])) return json_decode(json_encode($GLOBALS['spec']['edit_result']));
     return (object)['ok'=>true,'result'=>(object)['message_id'=>(int)$id,'chat'=>(object)['id'=>(int)$GLOBALS['from_id']]]];}
+function forwardmessage($to,$from,$id){return bot('forwardMessage',['chat_id'=>$to,'from_chat_id'=>$from,'message_id'=>$id]);}
 function bot($method,$data=[]){
+    if (($GLOBALS['spec']['op']??'')==='broadcast' && in_array($method,['sendMessage','sendPhoto','sendDocument','sendAudio','sendVideo','sendVoice','forwardMessage','copyMessage'],true)) {
+        $GLOBALS['events'][]=['transport',$method,$data];
+        if (array_key_exists('content_result',$GLOBALS['spec'])) return json_decode(json_encode($GLOBALS['spec']['content_result']));
+        return (object)['ok'=>true,'result'=>(object)['message_id'=>501,'chat'=>(object)['id'=>(int)$data['chat_id']]]];
+    }
     if ($method==='getChat' && in_array($GLOBALS['spec']['op'],['recorded_detail','extensions'],true))
         return (object)['ok'=>true,'result'=>(object)['id'=>(int)$data['chat_id'],'first_name'=>'Fixture owner']];
     if ($method==='editMessageText') return editText($data['message_id'],$data['text'],$data['reply_markup']??null,$data['parse_mode']??null);
@@ -196,6 +203,11 @@ case 'exemption':
     eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php','achbotHandleChannelExemption')));
     achbotHandleChannelExemption($data,$text,$userInfo);
     break;
+case 'broadcast':
+    foreach (['groupFa','stateFa'] as $name)
+        eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php',$name)));
+    require $root.'/src/Broadcast/Routes.php';
+    require $root.'/src/Finance/Routes/PromotionAdministration.php';break;
 case 'promotion_admin':
     require $root.'/src/Finance/Routes/PromotionAdministration.php';break;
 case 'promotion_report':
@@ -610,6 +622,6 @@ def write_route_driver(path, source=DRIVER):
                        'getCategoriesKeys', 'RandomString', 'achbotHandleChannelExemption',
                        'buildSubscriptionPresentation', 'buildConfigMessage',
                        'getOrderDetailKeys', 'getUserOrderDetailKeys', 'getPlanDetailsKeys', 'achbotSupportsPanel',
-                       'achbotMutateBotStates', 'achbotGatewayToggleFields', 'achbotAdminGatewayChange'],
+                       'achbotMutateBotStates', 'achbotGatewayToggleFields', 'achbotAdminGatewayChange', 'groupFa', 'stateFa'],
         'bot.php': ['achbotWebhookIngressAuthenticated'],
     })

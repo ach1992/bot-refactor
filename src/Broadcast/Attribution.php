@@ -95,9 +95,13 @@ function achbotAdTouchUpdate(mysqli $db,int $actor,$update,int $now): void {
     if (!function_exists('achbotWebhookIngressAuthenticated') || !achbotWebhookIngressAuthenticated()) return;
     require_once __DIR__.'/../Telegram/Conversation.php';
     $m=\AchBot\Telegram\Conversation\source($update,$actor,false);
-    if (!$m || !is_string($m->text??null) || !preg_match('/^\/start buy_ad_([a-f0-9]{32})$/D',$m->text,$parts) ||
+    if (!$m || !is_string($m->text??null) || !str_starts_with($m->text,'/start ') ||
         !is_int($m->date??null)) return;
-    try {achbotAdTouch($db,$actor,$parts[1],$m->message_id,$m->date,$now);}
+    $payload=substr($m->text,7);
+    $token=preg_match('/^buy_ad_([a-f0-9]{32})$/D',$payload,$parts)?$parts[1]:
+        (achbotPlanDestinationParse($payload)['tracking']??null);
+    if ($token===null) return;
+    try {achbotAdTouch($db,$actor,$token,$m->message_id,$m->date,$now);}
     catch (Throwable $e) {error_log('achbot_ad_touch_deferred actor='.$actor.' class='.get_class($e));}
 }
 /** Exact per-dispatch ACK and distinct-touch counts. Each removed entry

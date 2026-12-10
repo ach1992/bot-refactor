@@ -36,7 +36,8 @@ function achbotPromotionDraftsView(mysqli $db,int $actor,int $primary,?string $a
             'coupon'=>achbotMessage('payment.promotions.coupons'),
             'gift'=>achbotMessage('payment.promotions.wallet_gifts'),
             'topup'=>achbotMessage('payment.promotions.wallet_topups'),
-            'segment'=>achbotMessage('payment.promotions.groups')
+            'segment'=>achbotMessage('payment.promotions.groups'),
+            'broadcast'=>achbotMessage('broadcast.auto.ads')
         };
         $name=$item['title']!==''?$item['title']:achbotMessage('payment.promotions.draft_untitled');
         $rows[]=[achbotPromotionButton(achbotPromotionEditorLabel($kind.' — '.$name,64),
@@ -371,27 +372,6 @@ function achbotPromoReportEditorInput(array &$e,string $text,int $now): void {
     }
     $e['report']=$n;$e['field']=null;
 }
-function achbotPromotionEmit(array $view,bool $callback): void {
-    global $from_id,$message_id;
-    if ($callback) \AchBot\Telegram\Conversation\replaceTransient((int)$from_id,(int)$message_id,$view[0],$view[1]);
-    else sendMessage($view[0],$view[1],'HTML');
-}
-function achbotPromotionEditorTransition(array $cached,array|Closure|null $editor,?callable $save=null): bool {
-    global $connection,$from_id,$admin,$update;
-    $actor=(int)$from_id;$primary=(int)$admin;$event=$update->update_id??null;
-    if (!is_int($event) || $event<=0) return false;
-    if (($cached['step']??'')==='promoEdit' && \AchBot\Telegram\Conversation\editorOpeningGeneration($cached)===null) return false;
-    $encode=static function(array $state) use($event): string {
-        $state['update']=$event;$state['opened_at']=time();
-        return achbotServiceJson($state);
-    };
-    $temp=$editor instanceof Closure?static fn()=>$encode($editor()):($editor===null?null:$encode($editor));
-    return \AchBot\Telegram\Conversation\transitionEditor($connection,$actor,$cached,$editor===null?'none':'promoEdit',$temp,
-        static function(mysqli $db,array $locked) use($actor,$primary,$save): void {
-            achbotPromotionAdminRequireActor($db,$actor,$primary);
-            if ($save!==null) $save($db,$locked);
-        },$update)!==null;
-}
 // Keep business content out of Telegram's ephemeral conversation state.
 function achbotPromotionBusinessTransition(array $cached,array &$editor,bool $write): bool {
     global $from_id,$admin;
@@ -521,6 +501,11 @@ try {
     if ($promoCallback && preg_match('/^promoResume_([a-f0-9]{32})$/D',$data,$m)) {
         $row=achbotPromotionDraftRead($connection,$promoActor,$promoPrimary,$m[1]);
         if (!$row || $row['state']!=='open') throw new DomainException('promotion_editor_stale');
+        if ($row['mode']==='broadcast') {
+            $browser=achbotGroupDraftBrowse($row,'broadcast');$browser['broadcast_origin']=['kind'=>'marketing'];
+            $browser['general_drafts']=true;
+            achbotGroupRouteShow($userInfo,$browser,true,$promoNow);return;
+        }
         if (in_array($row['mode'],['segment','campaign','coupon'],true)) {achbotGroupRouteShow($userInfo,achbotGroupDraftBrowse($row,$row['mode']),true,$promoNow);return;}
         $e=['token'=>bin2hex(random_bytes(8)),'draft'=>$row['draft'],'field'=>null,
             'draft_key'=>$row['draft_key'],'draft_revision'=>$row['revision']];

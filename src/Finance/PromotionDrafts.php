@@ -21,7 +21,7 @@ function achbotPromotionDraftActor(mysqli $db,int $actor,int $primary,bool $lock
 }
 function achbotPromotionDraftIdentity(array $draft): array {
     $mode=$draft['mode']??null;$id=$draft['id']??null;$revision=$draft['revision']??null;
-    if (!in_array($mode,['campaign','coupon','segment','gift','topup'],true) ||
+    if (!in_array($mode,['campaign','coupon','segment','gift','topup','broadcast'],true) ||
         ($id===null ? $revision!==null :
             !is_int($id) || $id<=0 || !is_string($revision) || !preg_match('/^[a-f0-9]{64}$/D',$revision)))
         throw new InvalidArgumentException('promotion_draft_identity');
@@ -156,6 +156,7 @@ function achbotPromotionDraftFacts(mysqli $db,array $row,int $actor,string $acti
     if ($inspect && $locked) throw new LogicException('promotion_inspection_readonly');
     if ($row['state']!=='open') throw new DomainException('promotion_draft_stale');
     $draft=$row['draft'];[$mode,$id,$revision]=achbotPromotionDraftIdentity($draft);
+    if ($mode==='broadcast') throw new LogicException('broadcast_draft_owner');
     $groups=[];$count=null;$candidate=null;$config=null;$required=null;$remaining=null;
     $references=[];$targets=['references'=>[],'complete'=>true];$complete=true;$dependencies=null;
     if ($mode==='segment') {
@@ -245,12 +246,17 @@ function achbotPromotionDraftApplyLocked(mysqli $db,int $actor,int $primary,stri
             achbotPromotionAdminStateLocked($db,$actor,$primary,$id,'enable',$preview['token'],$now);
         }
     }
+    achbotPromotionDraftCompleteLocked($db,$key,$row['revision'],$action,$token,$id);
+    return $id;
+}
+/** The final non-content receipt belongs to the common draft lifecycle.
+ * The caller has already locked the exact actor-owned open revision. */
+function achbotPromotionDraftCompleteLocked(mysqli $db,string $key,string $revision,string $action,string $token,int $id): void {
     $q=achbotProviderStatement($db,"UPDATE promotion_admin_drafts SET state='applied',payload=NULL,result_id=?,
         completion_token=?,completion_action=?,updated_at=UTC_TIMESTAMP(6) WHERE draft_key=? AND revision=? AND state='open'",
-        'issss',[$id,$token,$action,$key,$row['revision']]);
+        'issss',[$id,$token,$action,$key,$revision]);
     $n=$q->affected_rows;$q->close();
     if ($n!==1 || $db->warning_count!==0) throw new RuntimeException('promotion_draft_apply');
-    return $id;
 }
 function achbotPromotionDraftDiscardLocked(mysqli $db,int $actor,int $primary,string $key,string $expected): void {
     $row=achbotPromotionDraftRead($db,$actor,$primary,$key,true);
@@ -263,4 +269,26 @@ function achbotPromotionDraftDiscardLocked(mysqli $db,int $actor,int $primary,st
         WHERE draft_key=? AND revision=? AND state='open'",'ss',[$key,$expected]);
     $n=$q->affected_rows;$q->close();
     if ($n!==1) throw new RuntimeException('promotion_draft_discard');
+}
+
+function achbotPromotionEmit(array $view,bool $callback): void {
+    global $from_id,$message_id;
+    if ($callback) \AchBot\Telegram\Conversation\replaceTransient((int)$from_id,(int)$message_id,$view[0],$view[1]);
+    else sendMessage($view[0],$view[1],'HTML');
+}
+function achbotPromotionEditorTransition(array $cached,array|Closure|null $editor,?callable $save=null,string $step='promoEdit'): bool {
+    global $connection,$from_id,$admin,$update;
+    $actor=(int)$from_id;$primary=(int)$admin;$event=$update->update_id??null;
+    if (!is_int($event) || $event<=0) return false;
+    if (in_array($cached['step']??'', ['promoEdit','broadcastCompose'],true) && \AchBot\Telegram\Conversation\editorOpeningGeneration($cached)===null) return false;
+    $encode=static function(array $state) use($event): string {
+        $state['update']=$event;$state['opened_at']=time();
+        return achbotServiceJson($state);
+    };
+    $temp=$editor instanceof Closure?static fn()=>$encode($editor()):($editor===null?null:$encode($editor));
+    return \AchBot\Telegram\Conversation\transitionEditor($connection,$actor,$cached,$editor===null?'none':$step,$temp,
+        static function(mysqli $db,array $locked) use($actor,$primary,$save): void {
+            achbotPromotionAdminRequireActor($db,$actor,$primary);
+            if ($save!==null) $save($db,$locked);
+        },$update)!==null;
 }

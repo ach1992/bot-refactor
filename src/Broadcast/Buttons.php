@@ -2,6 +2,22 @@
 declare(strict_types=1);
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/../../messages/loader.php';
+require_once __DIR__.'/../Purchase/PlanDestination.php';
+
+/** Each supported action declares its authoring parameters and rendering.
+ * A new action must explicitly implement its destination, never accept a
+ * caller-supplied callback. Purchase attribution is shared by buy actions. */
+function achbotBroadcastButtonRegistry(): array {
+    return [
+        'buy'=>['label'=>'legacy_buttons.buy_subscriptions','fields'=>[],'purchase'=>true],
+        'subs'=>['label'=>'legacy_buttons.my_subscriptions','fields'=>[]],
+        'wallet'=>['label'=>'legacy_buttons.sharj','fields'=>[]],
+        'referral'=>['label'=>'legacy_buttons.invite_friends','fields'=>[]],
+        'url'=>['label'=>'broadcast.cta.url','fields'=>['url']],
+        'plan'=>['label'=>'broadcast.cta.plan','fields'=>['plan','category'],'purchase'=>true]
+    ];
+}
+
 
 /** null inherits the original purchase CTA; [] explicitly means no CTA.
  * Ordered rows belong to the immutable dispatch/template revision. Never
@@ -18,10 +34,14 @@ function achbotBroadcastButtonDefinition(?string $json): ?array {
         foreach ($row as $button) {
             if (!is_array($button) || !is_string($button['text']??null) ||
                 trim($button['text'])==='' || !mb_check_encoding($button['text'],'UTF-8') ||
-                !in_array($button['kind']??null,['buy','subs','wallet','referral','url'],true))
+                !is_string($button['kind']??null) || !isset(achbotBroadcastButtonRegistry()[$button['kind']]))
                 throw new DomainException('broadcast_buttons_invalid');
             if ($button['kind']==='url' && !achbotBroadcastButtonUrl($button['url']??null))
                 throw new DomainException('broadcast_button_url');
+            if ($button['kind']==='plan' && (!is_int($button['plan']??null) || !is_int($button['category']??null) ||
+                achbotPlanDestinationId($button['plan'])===null || achbotPlanDestinationId($button['category'])===null))
+                throw new DomainException('broadcast_button_plan');
+
         }
     }
     return $rows;
@@ -48,7 +68,7 @@ function achbotBroadcastButtonSummary(array $job): string {
 }
 function achbotBroadcastHasPurchaseButton(array $job): bool {
     foreach (achbotBroadcastButtonRows($job) as $row)
-        foreach ($row as $b) if ($b['kind']==='buy') return true;
+        foreach ($row as $b) if (achbotBroadcastButtonRegistry()[$b['kind']]['purchase']??false) return true;
     return false;
 }
 /** Preview uses the same real layout/actions, without minting an attribution
@@ -62,6 +82,7 @@ function achbotBroadcastButtonMarkup(array $job,string $username,?string $token=
         foreach ($row as $b) {
             $buttons[]=['text'=>$b['text']]+match($b['kind']) {
                 'buy'=>['url'=>$base.($token===null?'buy':'buy_ad_'.$token)],
+                'plan'=>['url'=>$base.achbotPlanDestinationPayload($b['plan'],$b['category'],$token)],
                 'subs'=>['url'=>$base.'mysubs'],
                 'wallet'=>['callback_data'=>'increaseMyWallet'],
                 'referral'=>['callback_data'=>'inviteFriendsEvidence'],

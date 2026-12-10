@@ -148,7 +148,7 @@ function editorOpeningGeneration(array $cached): ?array {
     $receipt=receiptEditor($step);
     if ($receipt && $receipt['update']>0 && $receipt['opened_at']>0)
         return ['update'=>$receipt['update'],'opened_at'=>$receipt['opened_at']];
-    if (preg_match('/\A(?:phoneCheckout|phoneProfile|phoneRuleEdit|paymentPolicyEdit|promoEdit|discountCheckout_[1-9][0-9]*|discountArchive[1-9][0-9]*|grantDiscountUser[1-9][0-9]*)\z/D',$step)) {
+    if (preg_match('/\A(?:phoneCheckout|phoneProfile|phoneRuleEdit|paymentPolicyEdit|promoEdit|broadcastCompose|discountCheckout_[1-9][0-9]*|discountArchive[1-9][0-9]*|grantDiscountUser[1-9][0-9]*)\z/D',$step)) {
         $token=json_decode((string)($cached['temp']??''),true);
         if (is_int($token['update']??null) && $token['update']>0 &&
             is_int($token['opened_at']??null) && $token['opened_at']>0)
@@ -173,7 +173,7 @@ function editorOpeningGeneration(array $cached): ?array {
     return $generation;
 }
 function isBroadcastNavigationStep(string $step): bool {
-    return preg_match('/\A(?:broadcastBrowse\z|broadcastAutoInput_|broadcastCtaInput_|broadcastDraftTitle_|s2a_title_|s2a_msg_|bc_edit_)/D',$step)===1;
+    return preg_match('/\A(?:broadcastBrowse\z|broadcastListSearch\z|broadcastAutoInput_|broadcastCtaInput_|broadcastDraftTitle_|s2a_title_|s2a_msg_|bc_edit_)/D',$step)===1;
 }
 function isBroadcastInlineEditor(string $step): bool {
     return preg_match('/\A(?:storageInput_|broadcastCleanupDate_[12]|broadcastAutoInput_|broadcastCtaInput_|broadcastDraftTitle_|s2a_title_|s2a_msg_)/D',$step)===1;
@@ -185,14 +185,14 @@ function isBroadcastInlineEditor(string $step): bool {
  */
 function broadcastProjectionEntry(string $action): bool {
     return str_starts_with($action,'gr|p') || str_starts_with($action,'pv_') || $action==='phone_profile' || isBroadcastInlineEditor($action) || str_starts_with($action,'st|e|') ||
-        preg_match('/\A(?:chooseSendGroup_|broadcastDraftContent_|broadcastCtaOpen_|broadcastRootMarketing\z|promoDO_|promoDepReturn_)/D',$action)===1;
+        preg_match('/\A(?:chooseSendGroup_|broadcastDraftContent_|broadcastCtaOpen_|broadcastRootMarketing\z|broadcastStart\z|broadcastAutoEdit_|broadcastAutoDrafts_|broadcastW_|broadcastListSearch_|broadcastHistory_|broadcastCurrent_|broadcastDispatch_|promoDO_|promoDepReturn_)/D',$action)===1;
 }
 
 function broadcastProjectionApplies(array $row,int $actor,$update): bool {
     $cb=isset($update->callback_query);
     $frame=source($update,$actor,$cb);
     if (!$frame) return false;
-    if (in_array($row['step']??null,['phoneCheckout','phoneProfile','phoneRuleEdit','paymentPolicyEdit','broadcastBrowse'],true) || isBroadcastInlineEditor((string)($row['step']??''))) return true;
+    if (in_array($row['step']??null,['phoneCheckout','phoneProfile','phoneRuleEdit','paymentPolicyEdit','broadcastBrowse','broadcastCompose','broadcastListSearch'],true) || isBroadcastInlineEditor((string)($row['step']??''))) return true;
     if (!$cb) return false;
     if (broadcastProjectionEntry($update->callback_query->data)) return true;
     if (!verifiedCallback($update,$actor,$frame->message_id)) return false;

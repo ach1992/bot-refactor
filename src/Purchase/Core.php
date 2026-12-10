@@ -504,3 +504,66 @@ function achbotCustomerPurchasePlans(mysqli $db,array $user,array $states,string
     if (!achbotCustomerSaleAllowed($states,$actor,$primary) || !achbotPurchaseModeAllowed($user,$states,$mode)) return [];
     return achbotSaleablePlans($db,$server,$category);
 }
+
+/** Resolve and price one current offering for both the catalogue detail
+ * and a registered deep-link destination. No quote or operation is created. */
+function achbotCatalogueDetailFacts(mysqli $db,array $user,array $state,int $actor,int $primary,int $pid,int $cid,string $mode,string $variant,int $now): ?array {
+    $plans=$variant==='custom'
+        ?achbotCustomerCustomPlans($db,$user,$state,$mode,$actor,$primary,null,$cid)
+        :achbotCustomerPurchasePlans($db,$user,$state,$mode,$actor,$primary,null,$cid);
+    $plan=null;
+    foreach ($plans as $candidate) if ((int)$candidate['id']===$pid) {$plan=$candidate;break;}
+    if (!$plan) return null;
+    $sid=(int)$plan['server_id'];
+    $price=achbotStandardPurchasePrice($user,$state,$pid,$sid,(int)$plan['price'],1,$actor,$primary);
+    if ($price===null) return null;
+    require_once __DIR__.'/../Finance/PromotionRules.php';
+    $offer=achbotPromotionCatalogue($db,$actor,$primary,$user,$state,[$plan],$mode,$variant,$now)[$pid]??null;
+    $rates=$variant==='custom'?[
+        'volume'=>achbotAgencyPrice($user,$state,$pid,$sid,(int)$state['gbPrice'])[0],
+        'days'=>achbotAgencyPrice($user,$state,$pid,$sid,(int)$state['dayPrice'])[0]]:null;
+    return ['plan'=>$plan,'price'=>$price,'view'=>achbotCataloguePlanPresentation($plan,$price,$offer,$rates)];
+}
+function achbotCatalogueDetailProjection(array $facts,string $mode,string $variant,int $page,bool $entry=false): array {
+    $plan=$facts['plan'];$pid=(int)$plan['id'];$cid=(int)$plan['catid'];$sid=(int)$plan['server_id'];$view=$facts['view'];
+    $back=$variant==='custom'?"selectCustomPlan{$cid}_{$sid}_{$mode}":"selectCategory{$cid}_{$sid}_{$mode}";
+    $continue=$variant==='custom'?"selectCustomePlan{$pid}_{$cid}_{$mode}":"selectPlan{$pid}_{$cid}_{$mode}";
+    $keys=[[['text'=>achbotMessage('purchase.catalogue.continue_button'),'callback_data'=>$continue]]];
+    $nav=[];$prefix="catalogueDetail{$pid}_{$cid}_{$mode}_{$variant}_";
+    if ($page>0 && isset($view['pages'][$page-1])) $nav[]=['text'=>achbotMessage('purchase.catalogue.previous_page'),'callback_data'=>$prefix.($page-1)];
+    if (isset($view['pages'][$page+1])) $nav[]=['text'=>achbotMessage('purchase.catalogue.next_page'),'callback_data'=>$prefix.($page+1)];
+    if ($nav) $keys[]=$nav;
+    $keys[]=[['text'=>achbotMessage('legacy_buttons.back_button'),'callback_data'=>$back]];
+    $body=$view['pages'][$page]??($entry && $page===0?
+        achbotPurchaseCardSections([achbotCatalogueContextHtml($plan['server_title'],$plan['category_title']),
+            \AchBot\Subscription\Presentation\escape($view['label'])]):achbotMessage('purchase.catalogue.details_changed'));
+    return [$body,json_encode(['inline_keyboard'=>$keys],JSON_THROW_ON_ERROR)];
+}
+
+/** A deep link opens an ordinary current catalogue/selection projection,
+ * retaining agent purchase modes and all checkout-side revalidation. */
+function achbotCataloguePlanShortcut(mysqli $db,array $user,array $state,int $actor,int $primary,array $destination,int $now): array {
+    if (!achbotCustomerSaleAllowed($state,$actor,$primary)) return [achbotMessage('legacy_messages.selling_is_off'),null];
+    $pid=$destination['plan'];$cid=$destination['category'];
+    $agent=achbotAgencyActive($user,$state);$mode=$agent?'one':'none';
+    $facts=achbotCatalogueDetailFacts($db,$user,$state,$actor,$primary,$pid,$cid,$mode,'standard',$now);
+    if (!$facts) return [achbotMessage('legacy_messages.no_plan_available'),json_encode(['inline_keyboard'=>[
+        [['text'=>achbotMessage('legacy_buttons.buy_subscriptions'),'callback_data'=>'shortcutBuy']],
+        [['text'=>achbotMessage('legacy_buttons.back_to_main'),'callback_data'=>'navHome']]
+    ]],JSON_THROW_ON_ERROR)];
+    if (!$agent) return achbotCatalogueDetailProjection($facts,$mode,'standard',0,true);
+    // The existing agency single/bulk modes remain the customer's choice.
+    // Only the already selected service/category/plan steps are skipped.
+    $keys=[];
+    foreach (['one'=>'legacy_buttons.agent_one_buy','much'=>'legacy_buttons.agent_much_buy'] as $m=>$label) {
+        $f=$m===$mode?$facts:achbotCatalogueDetailFacts($db,$user,$state,$actor,$primary,$pid,$cid,$m,'standard',$now);
+        if (!$f) continue;
+        $keys[]=[['text'=>achbotMessage($label),'callback_data'=>$f['view']['pages']?
+            "catalogueDetail{$pid}_{$cid}_{$m}_standard_0":"selectPlan{$pid}_{$cid}_{$m}"]];
+    }
+    $keys[]=[['text'=>achbotMessage('legacy_buttons.back_to_main'),'callback_data'=>'navHome']];
+    return [achbotPurchaseCardSections([achbotCatalogueContextHtml($facts['plan']['server_title'],$facts['plan']['category_title']),
+        \AchBot\Subscription\Presentation\escape($facts['view']['label']),
+        achbotMessage('admin_settings.config.get_callback_from_command.message.ce7759512b')]),
+        json_encode(['inline_keyboard'=>$keys],JSON_THROW_ON_ERROR)];
+}

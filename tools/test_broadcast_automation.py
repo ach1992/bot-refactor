@@ -68,6 +68,7 @@ try {
         'retention_slice'=>achbotStorageSlice($db,$primary,(int)($spec['batch']??1)),
         'retention_status'=>achbotStorageRequest($db,$spec['token']),
         'retention_control'=>achbotStorageControl($db,$actor,$primary,$spec['token'],$spec['version'],$spec['action']),
+        'terminal_members'=>locked($db,fn()=>achbotAutomationRetentionPageLocked($db,$id,$now,0,100,$spec['preview'])),
         'outcomes'=>achbotBroadcastOutcomeCounts($db,$id),
         default=>throw new RuntimeException('fixture_op')
     };
@@ -90,10 +91,11 @@ def main():
         t=1700000000
         sql("UPDATE users SET step='none',marketing_consent=0,marketing_revision=1,marketing_changed_at=UTC_TIMESTAMP(6); UPDATE users SET marketing_consent=1 WHERE userid=1001")
         sql("INSERT INTO users(userid,name,username,refcode,wallet,date,first_start,marketing_consent,marketing_revision,marketing_changed_at) VALUES (1002,'Other','fixture','0',50000,'1700000000','sent',0,1,UTC_TIMESTAMP(6))")
-        def draft(group='all'):
-            sql(f"INSERT INTO send_list(type,title,text,text_html,state,target_group,delivery_purpose) VALUES ('text','Fixture','fixture','fixture',0,'{group}','marketing')")
+        def draft(group='all',purpose='marketing'):
+            assert purpose in ('marketing','service')
+            sql(f"INSERT INTO send_list(type,title,text,text_html,state,target_group,delivery_purpose) VALUES ('text','Fixture','fixture','fixture',0,'{group}','{purpose}')")
             j=int(sql('SELECT MAX(id) FROM send_list'))
-            p=call('draft_preview',id=j)
+            p=call('draft_preview',id=j,purpose=purpose)
             assert p is not None,p
             return j,p
         def config(mode='schedule',start=t,period=0,grace=60,cooldown=0):
@@ -544,10 +546,102 @@ def main():
 
 
 
+    cases.extend(verify_service_modes())
     cases.extend(verify_large_consumers())
     result=dict(status='PASS',complete=True,cases=len(cases),scenarios=cases,external_requests=0,retention_metrics=retention_metrics)
     if args.report:args.report.write_text(json.dumps(result,indent=2)+'\n')
     print(json.dumps(result,ensure_ascii=False))
+def verify_service_modes():
+    with owned.owned_database(databases=(DB,)) as (w,env):
+        sql=lambda q: owned.sql_command(w,env,q,DB).strip()
+        driver=w/'automation.php';driver.write_text(DRIVER)
+        def call(op,**kw):
+            p=subprocess.run(['php',str(driver),str(ROOT),str(w/'mysql.sock'),DB,json.dumps(dict(op=op,**kw))],
+                env=env,text=True,capture_output=True,timeout=30)
+            assert p.returncode==0,(p.stdout,p.stderr)
+            return json.loads(p.stdout)
+        t=1700000000
+        sql("UPDATE users SET step='none',marketing_consent=0,marketing_revision=1,marketing_changed_at=UTC_TIMESTAMP(6); UPDATE users SET marketing_consent=1 WHERE userid=1001")
+        sql("INSERT INTO users(userid,name,username,refcode,wallet,date,first_start,marketing_consent,marketing_revision,marketing_changed_at) VALUES (1002,'Other','fixture','0',50000,'1700000000','sent',0,1,UTC_TIMESTAMP(6))")
+        def draft(group='all',purpose='marketing'):
+            assert purpose in ('marketing','service')
+            sql(f"INSERT INTO send_list(type,title,text,text_html,state,target_group,delivery_purpose) VALUES ('text','Fixture','fixture','fixture',0,'{group}','{purpose}')")
+            j=int(sql('SELECT MAX(id) FROM send_list'))
+            p=call('draft_preview',id=j,purpose=purpose)
+            assert p is not None,p
+            return j,p
+        def config(mode='schedule',start=t,period=0,grace=60,cooldown=0):
+            return dict(mode=mode,start_at=start,period_seconds=period,grace_seconds=grace,cooldown_seconds=cooldown)
+        def ids(i):
+            return [int(x) for x in sql(f'SELECT id FROM send_list WHERE automation_id={i} ORDER BY occurrence_at').splitlines()]
+        def recipients(j):
+            return sql(f'SELECT userid FROM broadcast_recipients WHERE broadcast_id={j} ORDER BY userid')
+        def revision(i):return sql(f'SELECT revision FROM broadcast_automations WHERE id={i}')
+        def transition(i,action,actor=9001):
+            return call('state',id=i,action=action,revision=revision(i),actor=actor,now=t)
+        # Both delivery purposes use the same rule engine; only marketing
+        # consults the recipient's marketing preference. Preserve timing
+        # when switching purpose and bind it to a new review.
+        j,p=draft();c=config(start=t-600,period=120,grace=60)
+        assert call('save_draft',id=j,config=c) is True
+        sql(f'UPDATE send_list SET tracking_seconds=600,attribution_seconds=600 WHERE id={j}')
+        m=call('preview',id=j,config=c,now=t-600)
+        assert m['count']==1
+        p=call('draft_preview',id=j,purpose='service')
+        assert p['scheduled'] and p['count']==4 and p['tracking_seconds'] is None and p['attribution_seconds'] is None,p
+        f=call('preview',id=j,config=c,now=t-600)
+        assert f['count']==4 and f['token']!=m['token'],f
+        assert 'error' in call('confirm',id=j,config=c,token=m['token'],now=t-600)
+        service_rule=call('confirm',id=j,config=c,token=f['token'],now=t-600)
+        assert isinstance(service_rule,int),service_rule
+        assert call('slice',now=t-600) is True
+        first=ids(service_rule)[0]
+        assert recipients(first)=='1001\n1002\n9001\n9002'
+        assert sql(f"SELECT CONCAT(delivery_purpose,':',tracking_seconds IS NULL,':',attribution_seconds IS NULL) FROM send_list WHERE id={first}")=='service:1:1'
+        assert call('slice',now=t-480) is True
+        assert len(ids(service_rule))==2
+        assert transition(service_rule,'pause') is True
+        re=call('review',id=service_rule,now=t-480)
+        assert re['count']==4 and re['job']['delivery_purpose']=='service',re
+        assert call('reapprove',id=service_rule,token=re['token'],now=t-480) is True
+        assert transition(service_rule,'pause') is True
+        staged=call('stage',id=service_rule,revision=revision(service_rule))
+        assert isinstance(staged,int),staged
+        assert call('read',id=staged)['delivery_purpose']=='service'
+        p=call('draft_preview',id=staged,purpose='marketing')
+        assert p['scheduled'] and p['count']==1
+        review=call('preview',id=staged,config=c,now=t-480)
+        assert call('confirm',id=staged,config=c,token=review['token'],now=t-480)==service_rule
+        assert sql(f"SELECT delivery_purpose FROM send_list WHERE id={first}")=='service'
+        assert sql(f"SELECT s.delivery_purpose FROM send_list s JOIN broadcast_automations a ON a.template_job_id=s.id WHERE a.id={service_rule}")=='marketing'
+        j,p=draft(purpose='service');c=config(start=t-360)
+        f=call('preview',id=j,config=c,now=t-360)
+        rule=call('confirm',id=j,config=c,token=f['token'],now=t-360)
+        assert isinstance(rule,int),rule
+        assert call('slice',now=t-360) is True and recipients(ids(rule)[0])=='1001\n1002\n9001\n9002'
+        j,p=draft(purpose='service');c=config('condition',start=t-240,grace=0)
+        f=call('preview',id=j,config=c,now=t-240)
+        rule=call('confirm',id=j,config=c,token=f['token'],now=t-240)
+        assert isinstance(rule,int),rule
+        assert call('slice',now=t-240) is True and recipients(ids(rule)[0])=='1001\n1002\n9001\n9002'
+        sql("UPDATE users SET marketing_consent=1,marketing_revision=marketing_revision+1,marketing_changed_at=UTC_TIMESTAMP(6) WHERE userid=1002")
+        assert call('slice',now=t-180) is True and len(ids(rule))==1
+        sql("UPDATE users SET marketing_consent=0,marketing_revision=marketing_revision+1,marketing_changed_at=UTC_TIMESTAMP(6) WHERE userid=1002")
+        assert call('slice',now=t-120) is True and len(ids(rule))==1
+        assert transition(rule,'pause') is True
+        assert transition(rule,'end') is True
+        protected='broadcast_automations,send_list,broadcast_recipients,broadcast_ad_entries,broadcast_ad_attributions,users,pays,wallet_entries'
+        before=sql('CHECKSUM TABLE '+protected)
+        cutoff=int(sql('SELECT UNIX_TIMESTAMP(UTC_TIMESTAMP())'))+86400
+        preview=call('terminal_members',id=rule,now=cutoff,preview=True)
+        assert preview['eligible']==4 and preview['removed']==0,preview
+        removed=call('terminal_members',id=rule,now=cutoff,preview=False)
+        assert removed['removed']==4 and removed['done'],removed
+        assert sql('CHECKSUM TABLE '+protected)==before
+        return ['service_once_recurring_condition_preference_independence_purpose_switch_and_review',
+                'service_terminal_checkpoint_retention_preserves_admitted_and_financial_history']
+
+
 def verify_large_consumers():
     """Real admission, no transport. All users, groups and jobs are synthetic."""
     cases=[]

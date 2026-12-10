@@ -29,7 +29,7 @@ function achbotAutomationRetentionPageLocked(mysqli $db,int $id,int $cutoff,int 
         FROM broadcast_automations WHERE id=? AND (".achbotAutomationRetentionTerminalSql($schedule).")
         AND next_due IS NULL AND updated_at<=? FOR UPDATE",'is',[$id,gmdate('Y-m-d H:i:s',$cutoff)]);
     if (!$rule || (int)$rule['terminal_time']<=0 || !achbotProviderRow($db,"SELECT id FROM send_list WHERE id=? AND state=5
-        AND delivery_purpose='marketing' FOR UPDATE",'i',[(int)$rule['template_job_id']]) ||
+        AND delivery_purpose IN ('marketing','service') FOR UPDATE",'i',[(int)$rule['template_job_id']]) ||
         achbotProviderRow($db,"SELECT id FROM send_list WHERE automation_id=?
         AND (audience_frozen_at IS NULL OR confirmed_by IS NULL) LIMIT 1",'i',[$id])) {
         $r['reason']='automation_terminal_unconfirmed';
