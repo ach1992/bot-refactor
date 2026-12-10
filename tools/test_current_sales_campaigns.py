@@ -30,6 +30,8 @@ def verify_campaigns():
         def controls(r):
             return [b for ev in r['events'] if ev[0] in ('send','edit') and ev[2]
                 for row in json.loads(ev[2]).get('inline_keyboard',[]) for b in row if 'callback_data' in b]
+        def body(r):
+            return json.dumps([ev[1] for ev in r['events'] if ev[0] in ('send','edit')],ensure_ascii=False)
         def actions(r):
             return {b['callback_data'].split('_',2)[2]:b for b in controls(r) if b['callback_data'].startswith(('promoSC_','promoSG_'))}
         def tap(r,*aa):
@@ -73,7 +75,10 @@ def verify_campaigns():
         r=tap(r,'save')
         original=sql(f"SELECT revision,payload FROM promotion_admin_drafts WHERE draft_key='{key}'")
         assert original and sql("SELECT COUNT(*) FROM discounts")=='0'
-        r=run(callback='promoCampaignDrafts');r=tap(r,'draft_'+key,'resume')
+        r=run(callback='promoCampaignDrafts')
+        assert message('payment.campaigns.draft_list') in body(r),r
+        assert message('payment.customer_groups.draft_list') not in body(r),r
+        r=tap(r,'draft_'+key,'resume')
         r=tap(r,'section_name');r=run(text='Changed')
         assert sql(f"SELECT revision,payload FROM promotion_admin_drafts WHERE draft_key='{key}'")==original
         cb=actions(r)['exit']['callback_data']
@@ -106,6 +111,7 @@ def verify_campaigns():
             b=next(b for b in controls(r) if b['callback_data'].startswith(prefix))
             return run(callback=b['callback_data'])
         r=follow(r,'promoView_campaign_')
+        assert 'زمان باقی‌مانده تا پایان' in body(r),r
         ident=sql("SELECT id FROM discounts WHERE rule_mode='campaign'")
         original=sql(f"SELECT starts_at,ends_at,expire_count FROM discounts WHERE id={ident}")
         r=follow(r,'promoState_pause_')
@@ -127,6 +133,20 @@ def verify_campaigns():
         assert controls(r)
         assert sql(f"SELECT starts_at,ends_at,expire_count FROM discounts WHERE id={ident}")==original
         cases.append('campaign_explicit_resume_end_archive_and_retained_report')
+        # Deletion is explicit and never changes the saved campaign.
+        r=run(callback='promoCampaignDrafts')
+        assert message('payment.campaigns.draft_empty') in body(r),r
+        r=tap(r,'back')
+        r=follow(r,'promoEdit_campaign_0_');r=run(text='Temporary deletion fixture')
+        temporary=state()['working_key'];r=tap(r,'save')
+        r=run(callback='promoCampaignDrafts');r=tap(r,'draft_'+temporary,'delete')
+        assert message('payment.campaigns.draft_delete_confirm') in body(r),r
+        assert sql(f"SELECT state FROM promotion_admin_drafts WHERE draft_key='{temporary}'")=='open'
+        rule=sql("CHECKSUM TABLE discounts,pays,wallet_entries")
+        r=tap(r,'delete_confirm')
+        assert sql("CHECKSUM TABLE discounts,pays,wallet_entries")==rule
+        assert sql(f"SELECT COUNT(*) FROM promotion_admin_drafts WHERE draft_key='{temporary}' AND state='open'")=='0'
+        assert message('payment.campaigns.draft_empty') in body(r),r
         # Inventory is read-only even with both obsolete audience forms.
         sql("""UPDATE discounts SET audience_type='user',audience_user_id=1001,
         rule_config=JSON_SET(rule_config,'$.audience',JSON_OBJECT('kind','everyone'))

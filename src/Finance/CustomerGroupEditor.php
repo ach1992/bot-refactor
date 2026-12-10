@@ -621,11 +621,11 @@ function achbotGroupView(mysqli $db,array $e,int $actor,int $primary,int $now): 
         foreach ($found as $item) $add((string)$item['id'],'member_'.$item['id']);
         achbotGroupListNav($e,$e['members'],$found,$page['more'],$rows);$add(achbotMessage('payment.customer_groups.user_search'),'search');
     } elseif ($screen==='draft_list') {
-        $title=achbotMessage('payment.customer_groups.draft_list');
-        if ($d['mode']==='campaign') $title=achbotMessage('payment.promotions.campaigns').' — '.$title;
+        $title=achbotMessage($d['mode']==='campaign'?'payment.campaigns.draft_list':'payment.customer_groups.draft_list');
         $items=achbotPromotionDraftList($db,$actor,$primary,$e['after'],$d['mode'],$e['query']);
         $lines[]=achbotMessage('payment.customer_groups.draft_count',['count'=>achbotGroupNumber(achbotPromotionDraftCount($db,$actor,$primary,$d['mode'],$e['query']))]);
         $more=count($items)>20;if ($more) array_pop($items);
+        if ($d['mode']==='campaign' && !$items) $lines[]=achbotMessage(empty($e['query'])?'payment.campaigns.draft_empty':'payment.campaigns.draft_no_match');
         foreach ($items as $item) $add(achbotGroupDraftType($item).' — '.($item['title']!==''?$item['title']:achbotMessage('payment.promotions.draft_untitled')),'draft_'.$item['draft_key']);
         if (!empty($e['history'])) $add(achbotMessage('payment.customer_groups.previous_page'),'previous_page');
         if ($more) $add(achbotMessage('payment.promotions.next'),'next_'.end($items)['draft_key']);
@@ -634,7 +634,7 @@ function achbotGroupView(mysqli $db,array $e,int $actor,int $primary,int $now): 
     elseif ($screen==='draft_detail'||$screen==='draft_delete') {
         $row=achbotGroupDraftSelected($db,$actor,$primary,$e);$title=achbotMessage($d['mode']==='campaign'?'payment.campaigns.draft_detail':'payment.customer_groups.draft_detail');
         $lines=[$row['draft']['title'],achbotMessage('payment.customer_groups.draft_type',['type'=>achbotGroupDraftType($row['draft'])]),achbotMessage('payment.customer_groups.draft_time',['time'=>$row['updated_at']])];
-        if ($screen==='draft_delete') {$lines[]=achbotMessage('payment.customer_groups.draft_delete_confirm');$add(achbotMessage('payment.customer_groups.draft_delete_button'),'delete_confirm');}
+        if ($screen==='draft_delete') {$lines[]=achbotMessage($d['mode']==='campaign'?'payment.campaigns.draft_delete_confirm':'payment.customer_groups.draft_delete_confirm');$add(achbotMessage('payment.customer_groups.draft_delete_button'),'delete_confirm');}
         else {$add(achbotMessage('payment.customer_groups.draft_resume'),'resume');$add(achbotMessage('payment.customer_groups.draft_delete'),'delete');}
     } else throw new DomainException('promotion_editor_stale');
     $rows[]=achbotGroupBack($e);
