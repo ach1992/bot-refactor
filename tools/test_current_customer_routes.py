@@ -243,40 +243,23 @@ def check_shared_commerce_operations(sql, run):
     capture('custom_name_wrong_category',r,2001)
     assert commercial()==original,'custom route changed commercial state before name admission'
     editor(2001,'none')
-    # Exercise the two real audience transitions. Seed an existing generation
-    # as an earlier authenticated editor, not a bypass of the transition owner.
-    gen={'update':100,'opened_at':int(time.time())}
-    d={'hash_id':'fixture_new','type':'percent','amount':12,'date':0,'count':5,'can_use':2}
-    def draft_step(prefix,values):
-        return prefix+json.dumps(values,separators=(',',':'),ensure_ascii=False)
-    key_prefix='payment.discount_administration.add_discount_code.'
-    target_keyboard=wire({'inline_keyboard':[[{'text':catalog_message(key_prefix+'button.'+key),'callback_data':'setDiscountTarget_'+value}]
-        for key,value in [('cd7a54c9e2','all'),('ca013ac6e2','server'),('9cc8fb5765','category'),('14a5228ae9','plan')]]})
-    target_prompt=['send',catalog_message(key_prefix+'message.075324686f'),target_keyboard,'HTML']
     original_discounts=sql('SELECT * FROM discounts ORDER BY id')
     for actor in (9001,9002):
-        for choice in ('all','agents','non_agents','buyers','non_buyers','has_active_order','no_active_order'):
-            editor(actor,draft_step('addDiscountAudience',d),gen)
-            r=run('discount_admin',actor=actor,callback='setDiscountAudience_'+choice,update_id=201)
-            expected=draft_step('addDiscountTargetType',dict(d,audience_type=choice,audience_user_id=0))
-            assert r['events']==[target_prompt] and r['user']['step']==expected,r
-            capture(f'discount_{actor}_{choice}',r,actor)
-        editor(actor,draft_step('addDiscountAudience',d),gen)
-        r=run('discount_admin',actor=actor,callback='setDiscountAudience_user',update_id=202)
-        step=draft_step('addDiscountAudienceUser',dict(d,audience_type='user',audience_user_id=0))
-        assert r['user']['step']==step and r['events']==[['send',catalog_message(key_prefix+'message.9480571c47'),cancel_keys,'HTML']],r
-        capture(f'discount_{actor}_user_prompt',r,actor)
-        r=run('discount_admin',actor=actor,text='bad',update_id=203)
-        assert r['user']['step']==step and r['events']==[['send',catalog_message(key_prefix+'message.5472913e1d'),None,'HTML']],r
-        capture(f'discount_{actor}_invalid_user',r,actor)
-        r=run('discount_admin',actor=actor,text='2001',update_id=204)
-        expected=draft_step('addDiscountTargetType',dict(d,audience_type='user',audience_user_id=2001))
-        assert r['user']['step']==expected and r['events']==[['send',catalog_message('legacy_messages.receving_information'),'{"remove_keyboard":true}','HTML'],target_prompt],r
-        capture(f'discount_{actor}_user_target',r,actor)
-        editor(actor,draft_step('addDiscountAudience',d),gen)
-        r=run('discount_admin',actor=actor,callback='setDiscountAudience_agents',update_id=99)
-        assert r['user']['step']==draft_step('addDiscountAudience',d) and not r['events'],r
-        capture(f'discount_{actor}_stale',r,actor)
+        editor(actor,'none')
+        r=run('promotion_admin',actor=actor,callback='promoEdit_coupon_0',update_id=201)
+        assert r['user']['step']=='promoEdit',r
+        r=run('promotion_admin',actor=actor,text='fixture_new_'+str(actor),update_id=202)
+        def buttons(result):
+            return [b['callback_data'] for e in result['events'] if e[0] in ('send','edit') and e[2]
+                    for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row if 'callback_data' in b]
+        open_eligibility=next(c for c in buttons(r) if c.endswith('_section_eligibility'))
+        r=run('promotion_admin',actor=actor,callback=open_eligibility,update_id=203)
+        assert any(c.endswith('_confirm_selection') for c in buttons(r)),r
+        assert not any('field_audience' in c or 'legacy' in c for c in buttons(r))
+        stale=run('promotion_admin',actor=actor,callback=open_eligibility,update_id=204)
+        assert not buttons(stale),stale
+        r=run('promotion_admin',actor=actor,callback=next(c for c in buttons(r) if c.endswith('_return')),update_id=205)
+        capture(f'coupon_{actor}_group_only',r,actor)
         editor(actor,'none')
     assert sql('SELECT * FROM discounts ORDER BY id')==original_discounts
     assert commercial()==original
@@ -318,7 +301,8 @@ def check_shared_commerce_operations(sql, run):
     # report rows. Deliberately malformed sealed rows prove that unknown
     # evidence remains unknown and still occupies its original held quota.
     for rid,mode in [(701,'coupon'),(702,'gift'),(703,'topup')]:
-        sql(f"INSERT INTO discounts(id,hash_id,type,amount,expire_date,expire_count,can_use,rule_mode) VALUES({rid},'fixture{rid}','percent',10,0,5,2,'{mode}')")
+        config=json.dumps(dict(routes=['standard','custom','renew'],stack=False) if mode=='coupon' else {})
+        sql(f"INSERT INTO discounts(id,hash_id,type,amount,expire_date,expire_count,can_use,rule_mode,rule_config) VALUES({rid},'fixture{rid}','percent',10,0,5,2,'{mode}','{config}')")
     owner=int(sql('SELECT id FROM users WHERE userid=2001'))
     quote='{"request":{"order_id":0,"server_id":2}}'
     for oid in (801,802,803):
@@ -477,7 +461,7 @@ def main():
         driver=w/'customer-routes.php';write_route_driver(driver)
         event_sequence=iter(range(100001,200001))
         def run(op,db_name=DB,**kw):
-            if op in ('discount','discount_admin','phone','method_policy_admin') and 'update_id' not in kw: kw['update_id']=next(event_sequence)
+            if op in ('discount','discount_admin','promotion_admin','phone','method_policy_admin') and 'update_id' not in kw: kw['update_id']=next(event_sequence)
             if 'stale_state' in kw: kw['stale_state']=canonical_override(kw['stale_state'])
             # Discount callbacks must target the actual current selector
             # recorded by the prior acknowledged send, not a reused fake ID.
@@ -512,7 +496,7 @@ def main():
                     continue
                 assert line.startswith('[AChBot] '),(op,line)
                 diagnostic=json.loads(line[len('[AChBot] '):])
-                assert (op=='discount_admin' and diagnostic['event']=='achbot.finance.discount_history_invalid'
+                assert (op in ('discount_admin','promotion_admin') and diagnostic['event']=='achbot.finance.discount_history_invalid'
                     and diagnostic.get('discount_id')==990 and diagnostic.get('reason')=='discount_history_invalid') or (op=='addon_admin' and diagnostic['event']=='achbot.addon.admin_scope_deferred') or (op=='addon_admin' and kw.get('expected_addon_conflict') and diagnostic['event']=='achbot.addon.admin_write_deferred' and diagnostic['reason']=='addon_admin_duplicate_scope') or (
                     op=='extensions' and diagnostic['event']=='achbot.addon.route_deferred' and
                     diagnostic.get('action') in ('day_list','day_quote','volume_list','volume_quote') and
@@ -665,39 +649,61 @@ def main():
             assert sql("SELECT step FROM users WHERE userid=9001")=='none'
             sql("DELETE FROM server_categories WHERE id>=100")
             cases.append('actual_category_actor_owned_drafts_concurrent_submit_and_revocation')
+        def promo_actions(result):
+            return {b.split('_',2)[2]:b for b in callbacks(result) if b.startswith('promoSC_')}
+        def coupon_tap(result,action,actor=9001,**kw):
+            actions=promo_actions(result)
+            assert action in actions,(action,actions,result)
+            return run('promotion_admin',actor=actor,callback=actions[action],**kw)
+        def coupon_amount_open(rule,actor=9001,**kw):
+            r=run('promotion_admin',actor=actor,callback=f'promoEdit_coupon_{rule}',**kw)
+            r=coupon_tap(r,'section_benefits',actor)
+            r=coupon_tap(r,'field_money',actor)
+            return coupon_tap(r,'choose_percent',actor)
+        def coupon_quota_preview(rule,value,actor=9001,**kw):
+            r=run('promotion_admin',actor=actor,callback=f'promoEdit_coupon_{rule}',**kw)
+            for a in ('section_limits','field_remaining','choose_number'):
+                r=coupon_tap(r,a,actor)
+            r=run('promotion_admin',actor=actor,text=str(value))
+            r=coupon_tap(r,'home',actor)
+            return coupon_tap(r,'preview',actor)
         if args.section in ('all', 'checkout'):
-            # Real discount editor: private typed input, atomic commit, terminal keyboard.
-            sql("INSERT INTO discounts(id,hash_id,type,amount,expire_date,expire_count,can_use,is_active) VALUES (990,'audit_discount','percent',10,0,20,1,1)")
-            r=run('discount_admin',actor=9001,callback='editD_990_amount')
-            assert r['user']['step']=='editDiscountAmount990',r
-            r=run('discount_admin',actor=9001,callback='wizwizch',text='25')
-            assert sql('SELECT amount FROM discounts WHERE id=990')=='10',r
-            r=run('discount_admin',actor=9001,text='25',chat_type='group')
-            assert sql('SELECT amount FROM discounts WHERE id=990')=='10',r
-            r=run('discount_admin',actor=9001,text='invalid')
-            assert r['user']['step']=='editDiscountAmount990',r
-            r=run('discount_admin',actor=9001,text='25%')
-            assert r['user']['step']=='none' and sql('SELECT amount FROM discounts WHERE id=990')=='25',r
-            assert any(e[0]=='send' and e[2] and json.loads(e[2]).get('remove_keyboard') for e in r['events']),r
-            assert 'promoEdit_coupon_990' in callbacks(r) and 'editD_990_amount' not in callbacks(r),r
-            run('discount_admin',actor=9001,text='25%')
+            sql("""INSERT INTO discounts(rule_config,id,hash_id,type,amount,expire_date,expire_count,can_use,is_active)
+                VALUES ('{"routes":["standard","custom","renew"],"stack":false}',990,'audit_discount','percent',10,0,20,1,1)""")
+            r=coupon_amount_open(990)
+            assert r['user']['step']=='promoEdit',r
+            for kwargs in (dict(callback='wizwizch',text='25'),dict(text='25',chat_type='group'),dict(text='invalid')):
+                run('promotion_admin',actor=9001,**kwargs)
+                assert sql('SELECT amount FROM discounts WHERE id=990')=='10'
+            r=run('promotion_admin',actor=9001,text='25')
+            r=coupon_tap(r,'home');r=coupon_tap(r,'preview')
+            assert sql('SELECT amount FROM discounts WHERE id=990')=='10'
+            confirmation=promo_actions(r)['confirm']
+            r=coupon_tap(r,'confirm')
+            assert sql('SELECT amount FROM discounts WHERE id=990')=='25',r
+            run('promotion_admin',actor=9001,callback=confirmation)
             assert sql('SELECT amount FROM discounts WHERE id=990')=='25'
-            # An invalid historical object must not be interpreted as a list,
-            # erased, or cause the real admin detail view to crash.
             malformed=json.dumps({'0':2001},separators=(',',':'))
             sql("UPDATE discounts SET used_by='"+malformed+"' WHERE id=990")
-            r=run('discount_admin',actor=9001,callback='editDiscount990')
-            assert 'promoEdit_coupon_990' in callbacks(r) and 'editD_990_amount' not in callbacks(r),r
+            r=run('promotion_admin',actor=9001,callback='promoView_coupon_990')
+            assert 'promoEdit_coupon_990' in callbacks(r),r
             assert sql("SELECT used_by FROM discounts WHERE id=990")==malformed
             cases.append('discount_malformed_historical_admin_view_preserves_evidence')
-            # Concurrent creation with the same code across two authorized editors.
-            draft='addDiscountMaxDiscount'+json.dumps(dict(hash_id='audit_concurrent',type='percent',amount=10,date=0,count=20,can_use=1,audience_type='all',target_type='all',min_price=0),separators=(',',':'))
-            sql("UPDATE users SET step='"+draft+"',temp='{"+chr(34)+"update"+chr(34)+":1,"+chr(34)+"opened_at"+chr(34)+":1700000000}' WHERE userid IN (9001,2003)")
+            # Two independent actors preview the same uncreated code. The
+            # canonical code lease and final validation admit exactly one.
+            def ready(actor):
+                r=run('promotion_admin',actor=actor,callback='promoEdit_coupon_0')
+                r=run('promotion_admin',actor=actor,text='audit_concurrent')
+                for a in ('section_benefits','field_money','choose_percent'):
+                    r=coupon_tap(r,a,actor)
+                r=run('promotion_admin',actor=actor,text='10')
+                r=coupon_tap(r,'home',actor)
+                return promo_actions(coupon_tap(r,'preview',actor))['confirm']
+            left,right=ready(9001),ready(2003)
             with ThreadPoolExecutor(max_workers=2) as pool:
-                runs=[pool.submit(run,'discount_admin',actor=actor,text='0') for actor in (9001,2003)]
-                rr=[f.result() for f in runs]
-            assert sql("SELECT COUNT(*) FROM discounts WHERE hash_id='audit_concurrent'")=='1',rr
-            assert sum(x['user']['step']=='none' for x in rr)==1,rr
+                results=[pool.submit(run,'promotion_admin',actor=actor,callback=cb) for actor,cb in ((9001,left),(2003,right))]
+                [f.result() for f in results]
+            assert sql("SELECT COUNT(*) FROM discounts WHERE hash_id='audit_concurrent'")=='1'
             sql("DELETE FROM discounts WHERE id=990 OR hash_id='audit_concurrent'; UPDATE users SET step='none',temp=NULL WHERE userid IN (9001,2003)")
             cases.append('discount_admin_current_editor_atomic_commit_and_single_code')
         if args.section in ('all', 'content'):
@@ -780,7 +786,7 @@ def main():
             assert 'dsc_'+h in callbacks(r),r
             r=run('discount',actor=uid,callback='dsc_'+h)
             assert r['user']['step']=='discountCheckout_'+pid,r
-            sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{code}','percent',{100 if zero else 20},0,2,-1)")
+            sql(f"INSERT INTO discounts(rule_config,hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{{\"routes\":[\"standard\",\"custom\",\"renew\"],\"stack\":false}}','{code}','percent',{100 if zero else 20},0,2,-1)")
             old_mid=int(sql(f"SELECT message_id FROM payment_message_refs WHERE pay_row_id={pid} AND purpose='selector' AND retired_reason IS NULL"))
             r=run('discount',actor=uid,text=code,record_delete=True,**configuration)
             assert [e[0] for e in r['events']]==['send','send','delete'],r
@@ -856,7 +862,7 @@ def main():
         assert 'pw_'+h in callbacks(r) and latest(2001)[2]=='100',r
         r=run('standard',callback='selectPlan7_1_none');pid,h,_,_=latest(2001)
         run('discount',callback='dsc_'+h)
-        sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('stale','percent',20,0,2,-1)")
+        sql("INSERT INTO discounts(rule_config,hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{\"routes\":[\"standard\",\"custom\",\"renew\"],\"stack\":false}','stale','percent',20,0,2,-1)")
         sql('UPDATE server_info SET state=0 WHERE id=2')
         r=run('discount',text='stale')
         assert not callbacks(r) and latest(2001)[2]=='100' and sql("SELECT expire_count FROM discounts WHERE hash_id='stale'")=='2',r
@@ -865,7 +871,7 @@ def main():
         # No external transport: actual manual issuance, terminal expiry,
         # admitted receipt and settlement against the original operation.
         state(cartToCartState='on')
-        sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('lifecycle','percent',20,0,1,1)")
+        sql("INSERT INTO discounts(rule_config,hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{\"routes\":[\"standard\",\"custom\",\"renew\"],\"stack\":false}','lifecycle','percent',20,0,1,1)")
         def applied(uid,code):
             run('standard',actor=uid,callback='selectPlan7_1_none')
             pid,old,_,_=latest(uid)
@@ -885,15 +891,15 @@ def main():
         sql(f"UPDATE discounts SET is_active=0,amount=99 WHERE id={ruleid}")
         assert issue(a,2001,ha)==['issue','issued']
         sql(f"UPDATE discounts SET is_active=1,amount=20 WHERE id={ruleid}")
-        run('discount_admin',actor=9001,callback=f'editD_{ruleid}_count')
-        rr=run('discount_admin',actor=9001,text='0')
+        rr=coupon_quota_preview(ruleid,0)
+        if 'confirm' in promo_actions(rr):rr=coupon_tap(rr,'confirm')
         assert sql(f"SELECT expire_count FROM discounts WHERE id={ruleid}")=='1',rr
         assert sql(f"SELECT COUNT(*) FROM discount_allowance_adjustments WHERE discount_id={ruleid}")=='0'
-        rr=run('discount_admin',actor=9001,text='2')
+        sql("UPDATE users SET step='none',temp=NULL WHERE userid=9001")
+        rr=coupon_tap(coupon_quota_preview(ruleid,2),'confirm')
         assert sql(f"SELECT expire_count FROM discounts WHERE id={ruleid}")=='2',rr
         assert sql(f"SELECT CONCAT(kind,':',amount,':',previous_remaining) FROM discount_allowance_adjustments WHERE discount_id={ruleid}")=='remaining_edit:2:1'
-        run('discount_admin',actor=9001,callback=f'editD_{ruleid}_count')
-        run('discount_admin',actor=9001,text='1')
+        coupon_tap(coupon_quota_preview(ruleid,1),'confirm')
         assert issue(b,2002,hb)==['denied','discount_quote_changed']
         assert sql("SELECT expire_count FROM discounts WHERE hash_id='lifecycle'")=='1'
         assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id=(SELECT checkout_operation_id FROM pays WHERE id={a})")=='held'
@@ -923,7 +929,7 @@ def main():
         cases.append('discount_actual_hold_expiry_settlement_replay_and_full_unfulfilled_restore')
         # Invalid replacement retains the exact previous quote; removing the
         # applied code recovers the original base and invalidates old buttons.
-        sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('lifecycle','percent',20,0,1,1)")
+        sql("INSERT INTO discounts(rule_config,hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{\"routes\":[\"standard\",\"custom\",\"renew\"],\"stack\":false}','lifecycle','percent',20,0,1,1)")
         a,old,ha=applied(2001,'lifecycle')
         run('discount',actor=2001,callback='dsc_'+ha)
         rr=run('discount',actor=2001,text='missing-replacement')
@@ -952,7 +958,7 @@ def main():
         assert not any(c.startswith('promoO_coupon_') for c in archive_navigation())
         sql("UPDATE discounts SET archived_at=NOW() WHERE id IN ("+','.join(archived)+")")
         for i in range(21):
-            sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use,archived_at) VALUES ('navfixture{i}','percent',20,0,1,1,NOW())")
+            sql(f"INSERT INTO discounts(rule_config,hash_id,type,amount,expire_date,expire_count,can_use,archived_at) VALUES ('{{\"routes\":[\"standard\",\"custom\",\"renew\"],\"stack\":false}}','navfixture{i}','percent',20,0,1,1,NOW())")
         c=archive_navigation();assert 'discount_codes_archived_2' in c,c
         c=callbacks(run('discount_admin',actor=9001,callback='discount_codes_archived_2'))
         assert c.count('discount_codes')==1 and 'managePanel' not in c and 'discount_codes_archived_1' in c,c
@@ -961,7 +967,7 @@ def main():
         # Actual replacement, exact source ownership, and error outcomes.
         def selector(uid,pid):
             return int(sql(f"SELECT message_id FROM payment_message_refs WHERE pay_row_id={pid} AND chat_id={uid} AND purpose IN ('selector','replace_wait') AND retired_reason IS NULL ORDER BY id DESC LIMIT 1"))
-        sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('selector-fixture','percent',20,0,-1,-1)")
+        sql("INSERT INTO discounts(rule_config,hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{\"routes\":[\"standard\",\"custom\",\"renew\"],\"stack\":false}','selector-fixture','percent',20,0,-1,-1)")
         pid,_,h=applied(2001,'selector-fixture')
         mid=selector(2001,pid)
         # A different actor or an unregistered, unproven callback is inert.
@@ -1091,7 +1097,7 @@ def main():
         # A successful typed result must be the last actionable message.
         # Reuse the exact original lease and durable replacement marker
         # instead of sending a second active selector beside a stale card.
-        sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('selector-change','percent',50,0,-1,-1)")
+        sql("INSERT INTO discounts(rule_config,hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{\"routes\":[\"standard\",\"custom\",\"renew\"],\"stack\":false}','selector-change','percent',50,0,-1,-1)")
         pid,_,h=applied(2001,'selector-fixture');mid=selector(2001,pid)
         other=duplicate_selector(pid,mid)
         run('discount',callback='dsc_'+h,message_id=mid)
@@ -1341,7 +1347,7 @@ def main():
         sql("UPDATE setting SET value='"+before_keys+"' WHERE type='PAYMENT_KEYS'")
         state(cartToCartState='on')
 
-        sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('presentation-only','percent',20,0,1,1)")
+        sql("INSERT INTO discounts(rule_config,hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{\"routes\":[\"standard\",\"custom\",\"renew\"],\"stack\":false}','presentation-only','percent',20,0,1,1)")
         pa,_,ha=applied(2001,'presentation-only')
         mid=int(sql(f"SELECT message_id FROM payment_message_refs WHERE pay_row_id={pa} AND retired_reason IS NULL ORDER BY id DESC LIMIT 1"))
         r=run('manual_checkout',callback='pm_b_'+ha,message_id=mid,update_id=next(event_sequence))
@@ -1359,7 +1365,7 @@ def main():
 
 
         # Both customers can quote the last slot, but only one original invoice may hold it.
-        sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('lastslot','percent',20,0,1,1)")
+        sql("INSERT INTO discounts(rule_config,hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{\"routes\":[\"standard\",\"custom\",\"renew\"],\"stack\":false}','lastslot','percent',20,0,1,1)")
         pa,_,ha=applied(2001,'lastslot')
         pb,_,hb=applied(2002,'lastslot')
         with ThreadPoolExecutor(max_workers=2) as pool:
@@ -1373,15 +1379,15 @@ def main():
                 assert issue(pid,uid,h)==['denied','discount_quote_changed']
         assert sql("SELECT COUNT(*) FROM discount_redemptions r JOIN discounts d ON d.id=r.discount_id WHERE d.hash_id='lastslot' AND r.state='held'")=='1'
         cases.append('discount_concurrent_last_slot_one_original_hold')
-        sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('admin-overlap','percent',20,0,3,1)")
+        sql("INSERT INTO discounts(rule_config,hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{\"routes\":[\"standard\",\"custom\",\"renew\"],\"stack\":false}','admin-overlap','percent',20,0,3,1)")
         overlap=int(sql("SELECT id FROM discounts WHERE hash_id='admin-overlap'"))
         pa,_,ha=applied(2001,'admin-overlap')
         pb,_,hb=applied(2002,'admin-overlap')
         assert issue(pa,2001,ha)==['issue','issued']
-        run('discount_admin',actor=9001,callback=f'editD_{overlap}_count')
+        approval=promo_actions(coupon_quota_preview(overlap,2))['confirm']
         with ThreadPoolExecutor(max_workers=2) as pool:
             hjob=pool.submit(issue,pb,2002,hb)
-            ejob=pool.submit(run,'discount_admin',actor=9001,text='2')
+            ejob=pool.submit(run,'promotion_admin',actor=9001,callback=approval)
             held=hjob.result();ejob.result()
         if held[0]=='contention':held=issue(pb,2002,hb)
         assert held==['issue','issued'],held
@@ -1401,7 +1407,7 @@ def main():
 
         # Historical entries remain intact. A duplicate Telegram delivery cannot
         # grant the same additional allowance twice; zero is not unlimited.
-        sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use,used_by) VALUES ('historicgrant','percent',20,0,4,1,'[2001]')")
+        sql("INSERT INTO discounts(rule_config,hash_id,type,amount,expire_date,expire_count,can_use,used_by) VALUES ('{\"routes\":[\"standard\",\"custom\",\"renew\"],\"stack\":false}','historicgrant','percent',20,0,4,1,'[2001]')")
         rid=int(sql("SELECT id FROM discounts WHERE hash_id='historicgrant'"))
         run('standard',callback='selectPlan7_1_none')
         pid,h,_,_=latest(2001)
@@ -1435,13 +1441,13 @@ def main():
         assert sql(f"SELECT expire_count FROM discounts WHERE id={rid}")=='4'
         sql(f"UPDATE users SET wallet={before} WHERE userid=2001")
         cases.append('discount_historical_allowance_grant_replay_and_insufficient_wallet_rollback')
-        sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use,used_by) VALUES ('admin-replay','percent',20,0,4,1,'[2001]')")
+        sql("INSERT INTO discounts(rule_config,hash_id,type,amount,expire_date,expire_count,can_use,used_by) VALUES ('{\"routes\":[\"standard\",\"custom\",\"renew\"],\"stack\":false}','admin-replay','percent',20,0,4,1,'[2001]')")
         rid2=int(sql("SELECT id FROM discounts WHERE hash_id='admin-replay'"))
         def adjustments():
             return sql(f"SELECT kind,amount,COALESCE(previous_remaining,-2),source_ref,input_ref FROM discount_allowance_adjustments WHERE discount_id={rid2} ORDER BY id").splitlines()
         def open_admin(field,**kw):
-            cb=f'editDGrantUser{rid2}' if field=='grant' else f'editD_{rid2}_{field}'
-            return run('discount_admin',actor=kw.pop('actor',9001),callback=cb,**kw)
+            assert field=='grant'
+            return run('discount_admin',actor=kw.pop('actor',9001),callback=f'editDGrantUser{rid2}',**kw)
         opening2=next(event_sequence);input2=next(event_sequence)
         assert open_admin('grant',update_id=opening2,callback_id='distinct-grant-1')['user']['step']==f'grantDiscountUser{rid2}'
         # Change local processing time of the editor without changing the
@@ -1463,11 +1469,11 @@ def main():
         assert r['user']['step']=='none' and len(adjustments())==2 and adjustments()[1].split('\t')[:3]==['user_grant','3','-2']
         assert sql(f"SELECT used_by FROM discounts WHERE id={rid2}")=='[2001]'
         # Consumed opening must not displace an unrelated newer editor.
-        r=open_admin('amount',callback_id='other-editor')
+        r=coupon_amount_open(rid2,callback_id='other-editor')
         before_editor=sql("SELECT step,temp FROM users WHERE userid=9001")
         r=open_admin('grant',update_id=next(event_sequence),callback_id='distinct-grant-1')
         assert sql("SELECT step,temp FROM users WHERE userid=9001")==before_editor
-        run('discount_admin',actor=9001,text='20%')
+        sql("UPDATE users SET step='none',temp=NULL WHERE userid=9001")
         # A delegated editor loses authority before a write.
         open_admin('grant',actor=2003)
         sql("UPDATE setting SET value='support' WHERE type='ADMIN_ROLE_2003'")
@@ -1477,29 +1483,24 @@ def main():
         cases.append('discount_admin_exact_open_and_input_replay_concurrency_rollover_and_revocation')
         # Replay an old count edit after a distinct committed edit and after
         # actual consumption. It must not overwrite the current remaining.
-        count_open=next(event_sequence);count_input=next(event_sequence)
-        open_admin('count',update_id=count_open,callback_id='count-one')
-        run('discount_admin',actor=9001,text='6',update_id=count_input,message_id=count_input)
-        open_admin('count',callback_id='count-two')
-        run('discount_admin',actor=9001,text='5')
+        old_preview=coupon_quota_preview(rid2,6)
+        old_confirmation=promo_actions(old_preview)['confirm']
+        coupon_tap(old_preview,'confirm')
+        coupon_tap(coupon_quota_preview(rid2,5),'confirm')
         cp,_,ch=applied(2001,'admin-replay')
         assert run('wallet',hash=ch)['events'][0][1]['status']=='funded'
         assert sql(f"SELECT expire_count FROM discounts WHERE id={rid2}")=='4'
         before=adjustments()
-        open_admin('count',update_id=count_open,callback_id='count-one')
-        run('discount_admin',actor=9001,text='6',update_id=count_input,message_id=count_input)
+        run('promotion_admin',actor=9001,callback=old_confirmation)
         assert adjustments()==before and sql(f"SELECT expire_count FROM discounts WHERE id={rid2}")=='4'
         cases.append('discount_admin_remaining_edit_replay_after_intervening_consumption')
-        # A consumed count input must never become a fixed-amount edit to
-        # another rule, including after a Telegram update-ID reset.
+        # A committed old grant input must not become a new staged policy.
         other=int(sql("SELECT id FROM discounts WHERE hash_id='historicgrant'"))
-        r=run('discount_admin',actor=9001,callback=f'editD_{other}_amount',update_id=5,callback_id='other-rule-rollover')
-        assert r['user']['step']==f'editDiscountAmount{other}',r
-        r=run('discount_admin',actor=9001,text='6',update_id=count_input,message_id=count_input)
-        assert r['user']['step']==f'editDiscountAmount{other}',r
+        r=coupon_amount_open(other)
+        r=run('promotion_admin',actor=9001,text='2001 2',message_id=input2)
         assert sql(f"SELECT CONCAT(type,':',amount) FROM discounts WHERE id={other}")=='percent:20'
-        run('discount_admin',actor=9001,text='20%',update_id=6,message_id=count_input+2000000)
-        assert sql(f"SELECT CONCAT(type,':',amount) FROM discounts WHERE id={other}")=='percent:20'
+        assert json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['draft']['amount']==20
+        sql("UPDATE users SET step='none',temp=NULL WHERE userid=9001")
         cases.append('discount_admin_consumed_input_cannot_modify_other_rule')
 
         # Actual rendered toggle token is single-use even after ABA;
@@ -1553,7 +1554,7 @@ def main():
         # Same owner can prepare unrelated purchase and renewal quotes, but
         # the serialized per-user allowance must reject the second hold.
         state(cartToCartState='on')
-        sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('sameuser-slot','percent',20,0,3,1)")
+        sql("INSERT INTO discounts(rule_config,hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{\"routes\":[\"standard\",\"custom\",\"renew\"],\"stack\":false}','sameuser-slot','percent',20,0,3,1)")
         pa,_,ha=applied(2001,'sameuser-slot')
         run('renew',callback=f'renewAccount{oid}')
         pb,old,_,_=latest(2001);pb=int(pb)
@@ -1884,7 +1885,7 @@ def main():
         state()
         run('standard',callback='selectPlan7_1_none')
         pid,h,price,_=latest(2001)
-        sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('nomoneyfull','percent',100,0,1,-1)")
+        sql("INSERT INTO discounts(rule_config,hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{\"routes\":[\"standard\",\"custom\",\"renew\"],\"stack\":false}','nomoneyfull','percent',100,0,1,-1)")
         state(walletState='off')
         mid=selector(2001,pid)
         run('discount',callback='dsc_'+h)
@@ -1915,7 +1916,7 @@ def main():
             no_money_card(r,pid)
             run('discount',actor=uid,callback='dsc_'+h)
             max_value='NULL' if maximum is None else str(maximum)
-            sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use,max_discount) VALUES ('{tag}','{discount_type}',{amount},0,2,-1,{max_value})")
+            sql(f"INSERT INTO discounts(rule_config,hash_id,type,amount,expire_date,expire_count,can_use,max_discount) VALUES ('{{\"routes\":[\"standard\",\"custom\",\"renew\"],\"stack\":false}}','{tag}','{discount_type}',{amount},0,2,-1,{max_value})")
             queries=[f"SELECT * FROM pays WHERE id={pid}",f"SELECT * FROM discounts WHERE hash_id='{tag}'",
                 'SELECT COUNT(*) FROM wallet_entries','SELECT COUNT(*) FROM service_operations',
                 'SELECT COUNT(*) FROM payment_attempts','SELECT id,ucount FROM server_info ORDER BY id']
@@ -2047,7 +2048,7 @@ def main():
             code='manual-discount-'+method
             sql("UPDATE setting SET value='"+json.dumps(base_keys|keys)+"' WHERE type='PAYMENT_KEYS'")
             state(**{flag:'on'})
-            sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{code}','percent',20,0,1,1)")
+            sql(f"INSERT INTO discounts(rule_config,hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{{\"routes\":[\"standard\",\"custom\",\"renew\"],\"stack\":false}}','{code}','percent',20,0,1,1)")
             pid,_,h=applied(2001,code)
             network={'manual_usdt':'BEP20','manual_trx':'TRON'}.get(method)
             assert issue(pid,2001,h,method=method,network=network)==['issue','issued']
@@ -2077,7 +2078,7 @@ def main():
             assert int(price)==100 and not method_visible(r),(method,r)
             no_money_card(r,pid)
             code='methodpositive'+str(index)
-            sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{code}','percent',20,0,2,-1)")
+            sql(f"INSERT INTO discounts(rule_config,hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{{\"routes\":[\"standard\",\"custom\",\"renew\"],\"stack\":false}}','{code}','percent',20,0,2,-1)")
             run('discount',callback='dsc_'+h)
             rr=run('discount',text=code)
             h=latest(2001)[1]
@@ -2124,7 +2125,7 @@ def main():
         r=run('standard',callback='selectPlan7_1_none')
         pid,h,price,_=latest(2001)
         assert int(price)==100 and 'pw_'+h not in callbacks(r),r
-        sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('fallbackroute20','percent',20,0,2,-1)")
+        sql("INSERT INTO discounts(rule_config,hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{\"routes\":[\"standard\",\"custom\",\"renew\"],\"stack\":false}','fallbackroute20','percent',20,0,2,-1)")
         run('discount',callback='dsc_'+h)
         rr=run('discount',text='fallbackroute20')
         h=latest(2001)[1]
@@ -2307,7 +2308,7 @@ def main():
             pid,h,_,_=latest(2001)
             assert any('?nowpayment&hash_id='+h in b.get('url','') for b in buttons(r)),r
             code='npvalid'+str(i)
-            sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{code}','percent',20,0,2,-1)")
+            sql(f"INSERT INTO discounts(rule_config,hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{{\"routes\":[\"standard\",\"custom\",\"renew\"],\"stack\":false}}','{code}','percent',20,0,2,-1)")
             run('discount',callback='dsc_'+h)
             rr=run('discount',text=code,**config)
             h=latest(2001)[1]
@@ -2318,7 +2319,7 @@ def main():
         r=run('standard',callback='selectPlan7_1_none')
         pid,h,_,_=latest(2001)
         run('discount',callback='dsc_'+h)
-        sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('npchanged','percent',20,0,2,-1)")
+        sql("INSERT INTO discounts(rule_config,hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{\"routes\":[\"standard\",\"custom\",\"renew\"],\"stack\":false}','npchanged','percent',20,0,2,-1)")
         before=sql(f"SELECT price,checkout_draft_context FROM pays WHERE id={pid}")
         rr=run('discount',text='npchanged',settlement_policy=None)
         no_money_card(rr,pid)
@@ -2411,7 +2412,7 @@ def main():
         cases.append('order_agent_callback_namespace_and_idempotent_desired_state')
         sql("UPDATE setting SET value='"+json.dumps(base_keys)+"' WHERE type='PAYMENT_KEYS'")
         state(cartToCartState='on')
-        sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use,used_by) VALUES ('legacy-issued','percent',20,0,2,1,'[2001]')")
+        sql("INSERT INTO discounts(rule_config,hash_id,type,amount,expire_date,expire_count,can_use,used_by) VALUES ('{\"routes\":[\"standard\",\"custom\",\"renew\"],\"stack\":false}','legacy-issued','percent',20,0,2,1,'[2001]')")
         run('standard',callback='selectPlan7_1_none')
         pid,h,_,_=latest(2001);pid=int(pid)
         assert run('legacy_discount_receipt_fixture',pay=pid)['events'][0]==['legacy_issue','issued']

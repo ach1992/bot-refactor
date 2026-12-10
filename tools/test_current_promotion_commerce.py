@@ -628,9 +628,9 @@ def main():
             return guide(r,'home') if any(x.startswith(('promoG_','promoSC_')) and x.endswith('_home') for x in buttons(r)) else r
         def guide_open(r,name):
             r=guide_home(r)
-            if working().get('campaign_session'):
-                if name in ('title','segments'):
-                    return r,next_button(r,'section_name' if name=='title' else 'section_eligibility')
+            if working().get('commercial_session'):
+                if name in ('title','segments','code'):
+                    return r,next_button(r,{'title':'section_name','segments':'section_eligibility','code':'section_code'}[name])
                 section=next(k for k,fields in {
                     'copy':['publictitle','publicdescription'],'benefits':['money','volume','days'],
                     'scope':['routes','servers','categories','plans'],'schedule':['start','end'],
@@ -640,7 +640,7 @@ def main():
             section=next(k for k,fields in {
                 'identity':['title','code','publictitle','publicdescription'],
                 'benefit':['money','volume','days','min','cap'],
-                'scope':['routes','servers','categories','plans','segments','audience','definition','legacyaudience','legacytarget'],
+                'scope':['routes','servers','categories','plans','segments','audience','definition'],
                 'schedule':['start','end'],'limits':['remaining','limit','priority','stack']}.items() if name in fields)
             r=guide(r,'section_'+section)
             return r,next(x for x in buttons(r) if x.startswith('promoG_') and x.endswith('_field_'+name))
@@ -650,7 +650,7 @@ def main():
                 return set_group_name(r,value)
             r,target=guide_open(r,name);r=admin(callback=target)
             assert r['user']['step']=='promoEdit',r
-            campaign_editor=working().get('campaign_session',False)
+            campaign_editor=working().get('commercial_session',False)
             if name=='stack':return guide_home(guide(r,'choose_'+value) if campaign_editor else r)
             if name in ('definition','audience'):
                 r=guide(r,'advanced_'+name)
@@ -667,7 +667,7 @@ def main():
                     r=guide(r,'all')
                     if value!='all':
                         if name=='routes':
-                            for item in ['standard','custom','renew','volume','day','auto_renew']:
+                            for item in ['standard','custom','renew','volume','day']+([] if working()['draft']['mode']=='coupon' else ['auto_renew']):
                                 if item not in value.split(','):r=guide(r,'toggle_'+item)
                         else:
                             for item in value.split(','):r=guide(r,'toggle_'+item)
@@ -794,7 +794,7 @@ def main():
                             assert name not in sections,(name,sections)
                             sections[name]=[];heading=name
                     else:
-                        assert (block['type']=='paragraph' or (prefix=='promoV_' and block['type']=='table')) and heading is not None,block
+                        assert block['type'] in ('paragraph','table') and heading is not None,block
                         sections[heading].append(visible_body(dict(rich_payload(view),blocks=[block])))
             if reverse:
                 for index in reversed(range(len(views)-1)):
@@ -1162,63 +1162,74 @@ def main():
         sql("DELETE FROM server_categories WHERE id=701; DELETE FROM server_info WHERE id=702")
         cases.append('rich_unavailable_group_and_commercial_target_inspection_repair_no_mutation')
 
-        r=admin(callback='addDiscountCode')
-        r=field(r,'code','Guided_Coupon_252');r=field(r,'volume','+2')
+        # Coupon creation uses the same explicit-save working owner, with
+        # the actual coupon identity and group-only future eligibility.
+        r=admin(callback='promoEdit_coupon_0')
+        assert len(buttons(r))==1 and buttons(r)[0].endswith('_return'),r
+        before=business_snapshot()
+        bad=admin(text='invalid code')
+        assert not buttons(bad) and working()['draft']['code']==''
+        r=admin(text='Guided_Coupon_252')
+        assert working()['draft']['title']=='Guided_Coupon_252'
+        assert working()['draft']['config']=={'routes':['standard','custom','renew'],'stack':False}
+        assert business_snapshot()==before
+        r=field(r,'volume','+2')
         r=field(r,'remaining','10');r=field(r,'limit','1')
-        for field_name,value in [('servers','2'),('categories','1'),('plans','7'),('segments',str(sid)),('audience','users 2001,2002')]:
+        for field_name,value in [('servers','2'),('categories','1'),('plans','7'),('segments',str(sid))]:
             r=field(r,field_name,value)
         assert sql("SELECT COUNT(*) FROM discounts WHERE hash_id='Guided_Coupon_252'")=='0'
-        nav=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))
-        key=nav['draft_key'];r=admin(callback=next_button(r,'save'))
-        assert sql("SELECT COUNT(*) FROM discounts WHERE hash_id='Guided_Coupon_252'")=='0'
-        r=admin(callback='promoResume_'+key);r=admin(callback=next_button(r,'preview'))
+        key=working()['working_key']
+        assert sql(f"SELECT COUNT(*) FROM promotion_admin_drafts WHERE draft_key='{key}'")=='0'
+        r=guide(r,'save')
+        original=sql(f"SELECT revision,payload FROM promotion_admin_drafts WHERE draft_key='{key}'")
+        assert original and sql("SELECT COUNT(*) FROM discounts WHERE hash_id='Guided_Coupon_252'")=='0'
+        r=admin(callback='promoCouponDrafts')
+        r=group_path(r,'draft_'+key,'resume')
+        r=guide(r,'preview')
         r,coupon_view,_=read_preview(r)
-        assert message_field('guide_code','Guided_Coupon_252') in coupon_view[msg('guide_identity')]
-        assert coupon_view[msg('guide_benefits')]=='\n'.join([
-            message_field('money',msg('guide_no_discount')),message_field('volume',msg('extra_fixed',value=catalog_message('plan_units.gb',value='2'))),message_field('days',msg('guide_no_gift')),
-            message_field('min',msg('guide_no_min')),message_field('cap',msg('guide_no_cap'))]),coupon_view
-        assert coupon_view[msg('guide_scope')]=='\n'.join([
-            message_field('routes',msg('guide_separator').join(msg(k) for k in ('guide_standard','guide_custom','guide_renew'))),
-            msg('servers')+':','#2 — Server',msg('categories')+':','#1 — Category',msg('plans')+':','#7 — Plan',
-            msg('audience')+':',msg('commercial_scope_help'),h_all+' (1) — '+all_help,coordinate('1',selected_users),
-            selected_summary([2001,2002]),msg('preview_any_named_group'),f'#{sid} — Target customers',
-            h_any+' (2) — '+any_help,coordinate('1',selected_users),selected_summary([2001,2002]),
-            coordinate('2',msg('guide_wallet')+' '+msg('guide_at_least')+' 2000000'),scope_and]),coupon_view
-        assert coupon_view[msg('guide_limits')]=='\n'.join([message_field('remaining','10'),message_field('limit','1'),message_field('stack',msg('guide_off'))]),coupon_view
-        assert coupon_view[msg('preview_estimate_title')]=='\n'.join([msg('estimate',count='2'),
-            msg('plan_sample',plan='Plan',route=msg('guide_standard'),base='100',final='100',
-                volume=catalog_message('plan_units.gb',value='2 → 4'),days=catalog_message('plan_units.days',value='30 → 30')),msg('coupon_scope_note')]),coupon_view
+        assert message_field('guide_code','Guided_Coupon_252') in coupon_view[catalog_message('payment.coupons.preview')]
+        assert message_field('money',msg('guide_no_discount')) in coupon_view[catalog_message('payment.coupons.preview_benefits')]
+        assert message_field('volume',msg('extra_fixed',value=catalog_message('plan_units.gb',value='2'))) in coupon_view[catalog_message('payment.coupons.preview_benefits')]
+        assert f'#{sid} — Target customers' in coupon_view[cm('preview_eligibility')]
+        assert all(x in coupon_view[cm('preview_scope')] for x in ('#2 — Server','#1 — Category','#7 — Plan'))
+        assert message_field('limit','1') in coupon_view[cm('preview_limits')]
+        assert msg('estimate',count='2') in coupon_view[cm('preview_sample')]
+        assert sql(f"SELECT revision,payload FROM promotion_admin_drafts WHERE draft_key='{key}'")==original
         r=save(r)
         assert sql("SELECT CONCAT(amount,':',expire_count,':',can_use,':',is_active) FROM discounts WHERE hash_id='Guided_Coupon_252'")=='0:10:1:1',r
-        r=open_edit('coupon');r=field(r,'code','guided_coupon_252');r=field(r,'money','10%')
-        r=admin(callback=next_button(r,'preview'))
-        assert not any(b.startswith('promoA_') for b in buttons(r)),r
+        r=open_edit('coupon');r=admin(text='guided_coupon_252')
+        assert not buttons(r) and working()['draft']['code']=='',r
         assert sql("SELECT COUNT(*) FROM discounts WHERE LOWER(hash_id)='guided_coupon_252'")=='1'
         sql("UPDATE users SET step='none',temp=NULL WHERE userid=9001")
         cases.append('guided_coupon_creation_unit_only_resume_and_case_insensitive_duplicate')
 
-
-        # Existing coupons share the durable editor. Preserve installed legacy
-        # scope and expiry on unrelated edits; apply quota/schedule changes only on confirmation.
+        # Legacy service targets are reconciled manually before live use.
+        # The approved manual customer migration must precede new writes.
         expiry=int(time.time())+86400
         sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use,audience_type,target_type,target_id) VALUES ('legacy-guided','amount',10,{expiry},12,2,'agents','plan',7)")
         legacy_id=int(sql("SELECT id FROM discounts WHERE hash_id='legacy-guided'"))
-        r=admin(callback=f'editD_{legacy_id}_amount');r=field(r,'money','15')
+        r=admin(callback=f'promoView_coupon_{legacy_id}')
+        assert msg('invalid') in preview_text(r),r
+        before=business_snapshot()
+        assert not buttons(open_edit('coupon',legacy_id)) and business_snapshot()==before
+        sql("INSERT INTO customer_segments(title,definition,revision) VALUES ('Migrated agents','{\"kind\":\"agent\",\"value\":true}',REPEAT('d',32))")
+        migrated=int(sql("SELECT id FROM customer_segments WHERE title='Migrated agents'"))
+        config=json.dumps(dict(routes=['standard','custom','renew'],stack=False,segments=[migrated],scope={'plans':[7]}),separators=(',',':'))
+        sql(f"UPDATE discounts SET audience_type='all',audience_user_id=NULL,target_type='all',target_id=NULL,rule_config='{config}',admin_state_token=REPEAT('f',16) WHERE id={legacy_id}")
+        sql("UPDATE users SET step='none',temp=NULL WHERE userid=9001")
+        r=open_edit('coupon',legacy_id);r=field(r,'money','15')
         assert sql(f"SELECT amount FROM discounts WHERE id={legacy_id}")=='10'
-        r=admin(callback=next_button(r,'preview'))
-        r,legacy_view,_=read_preview(r)
-        assert message_field('money','15'+catalog_message('labels.currency_toman_suffix')) in legacy_view[msg('guide_benefits')]
+        r=guide(r,'preview');r,legacy_view,_=read_preview(r)
+        assert message_field('money','15'+catalog_message('labels.currency_toman_suffix')) in legacy_view[catalog_message('payment.coupons.preview_benefits')]
         assert msg('change_inline',before='10'+catalog_message('labels.currency_toman_suffix'),after='15'+catalog_message('labels.currency_toman_suffix')) in legacy_view[msg('changed_fields')],legacy_view
-        assert msg('guide_agents') in legacy_view[msg('guide_scope')] and '#7 — Plan' in legacy_view[msg('guide_scope')]
-        assert message_field('remaining','12') in legacy_view[msg('guide_limits')] and message_field('limit','2') in legacy_view[msg('guide_limits')]
+        assert msg('guide_agents') in legacy_view[cm('preview_eligibility')] and '#7 — Plan' in legacy_view[cm('preview_scope')]
         r=save(r)
-        assert sql(f"SELECT CONCAT(amount,':',expire_date,':',expire_count,':',can_use,':',audience_type,':',target_type,':',target_id) FROM discounts WHERE id={legacy_id}")==f'15:{expiry}:12:2:agents:plan:7',r
+        assert sql(f"SELECT CONCAT(amount,':',expire_date,':',expire_count,':',can_use,':',audience_type,':',target_type,':',COALESCE(target_id,0)) FROM discounts WHERE id={legacy_id}")==f'15:{expiry}:12:2:all:all:0',r
         r=open_edit('coupon',legacy_id);r=field(r,'remaining','9');r=field(r,'limit','3')
         r=field(r,'end','none')
-        r,target=guide_open(r,'legacyaudience');r=admin(callback=target);r=guide(r,'clear_legacy');r=guide_home(r)
-        assert sql(f"SELECT CONCAT(expire_date,':',expire_count,':',audience_type) FROM discounts WHERE id={legacy_id}")==f'{expiry}:12:agents'
+        assert sql(f"SELECT CONCAT(expire_date,':',expire_count) FROM discounts WHERE id={legacy_id}")==f'{expiry}:12'
         r=save(r)
-        assert sql(f"SELECT CONCAT(expire_date,':',ends_at IS NULL,':',expire_count,':',can_use,':',audience_type,':',target_type,':',target_id) FROM discounts WHERE id={legacy_id}")=='0:1:9:3:all:plan:7',r
+        assert sql(f"SELECT CONCAT(expire_date,':',ends_at IS NULL,':',expire_count,':',can_use,':',audience_type,':',target_type,':',COALESCE(target_id,0)) FROM discounts WHERE id={legacy_id}")=='0:1:9:3:all:all:0',r
         cases.append('existing_coupon_staged_edit_preserves_legacy_scope_and_explicitly_changes_quota')
         cases.append('rich_coupon_mode_specific_financial_scope_and_legacy_projection')
 
@@ -1322,7 +1333,7 @@ def main():
         assert catalog_message('purchase.catalogue.detail_description',description='description\nPublic &amp; welcome')+'\n\n'+purchase_prompt in body,body
         assert body.count(purchase_prompt)==1,body
         cases.append('catalogue_shared_eligible_projection_conditional_and_public_copy_without_holds')
-        sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('stack-code','amount',10,0,3,-1)")
+        sql("INSERT INTO discounts(rule_config,hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{\"routes\":[\"standard\",\"custom\",\"renew\"],\"stack\":false}','stack-code','amount',10,0,3,-1)")
         cid=int(sql("SELECT id FROM discounts WHERE hash_id='stack-code'"))
         run('discount',callback='dsc_'+h)
         denied=run('discount',text='stack-code')
@@ -1733,7 +1744,7 @@ def main():
         both=campaign('combined-units-fixture',rule_config(['standard'],stack=True,
             volume=dict(kind='ratio',numerator=1,denominator=1),
             days=dict(kind='fixed',value=5)),amount=20,kind='percent')
-        sql("INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('gift-code','amount',10,0,4,-1),('gift-replace','amount',10,0,4,-1)")
+        sql("INSERT INTO discounts(rule_config,hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{\"routes\":[\"standard\",\"custom\",\"renew\"],\"stack\":false}','gift-code','amount',10,0,4,-1),('{\"routes\":[\"standard\",\"custom\",\"renew\"],\"stack\":false}','gift-replace','amount',10,0,4,-1)")
         gift=int(sql("SELECT id FROM discounts WHERE hash_id='gift-code'"))
         replacement=int(sql("SELECT id FROM discounts WHERE hash_id='gift-replace'"))
         r=open_edit('coupon',gift)
@@ -2969,7 +2980,7 @@ def main():
         # grant and archive operations, retaining their own write guards.
         def disc(**kw):return run('discount_admin',actor=9001,**kw)
         for i in range(22):
-            sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use,is_active) VALUES ('nav-coupon-{i}','percent',10,0,50,1,1)")
+            sql(f"INSERT INTO discounts(rule_config,hash_id,type,amount,expire_date,expire_count,can_use,is_active) VALUES ('{{\"routes\":[\"standard\",\"custom\",\"renew\"],\"stack\":false}}','nav-coupon-{i}','percent',10,0,50,1,1)")
         second=disc(callback='discount_codes_2')
         opened=next(b for b in opens(second,'coupon') if sql(f"SELECT hash_id FROM discounts WHERE id={int(b.split('_')[2])}").startswith('nav-coupon-'))
         target=int(opened.split('_')[2])

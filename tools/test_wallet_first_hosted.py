@@ -657,7 +657,7 @@ $id=achbotServiceIssueLocked($db,1001,'fixture',$argv[4],$q);$db->commit();echo 
                     name=mode+'-coupon-'+label
                     pid=seed(name,kind='BUY_SUB')
                     sql(f"UPDATE pays SET server_id=2,plan_id=7,checkout_draft_context=NULL,draft_expires_at=NULL WHERE id={pid}")
-                    sql(f"INSERT INTO discounts(hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{name}','percent',20,0,1,1)")
+                    sql(f"INSERT INTO discounts(rule_config,hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{{\"routes\":[\"standard\",\"custom\",\"renew\"],\"stack\":false}}','{name}','percent',20,0,1,1)")
                     applied=result(mode,'discount_draft',id=pid,code=name)
                     assert applied['success'] and applied['price']==80,applied
                     h=sql(f'SELECT hash_id FROM pays WHERE id={pid}')

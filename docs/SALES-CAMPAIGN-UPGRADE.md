@@ -1,15 +1,16 @@
-# Sales campaign eligibility upgrade (#252)
+# Commercial promotion eligibility and coupon scope upgrade (#252)
 
-Authority: [approved campaign contract](https://github.com/ach1992/bot-refactor/issues/252#issuecomment-7570299199), Decision 4. This is an operator procedure, not an automatic migration or permission to upgrade a deployment.
+Authority: [approved campaign contract](https://github.com/ach1992/bot-refactor/issues/252#issuecomment-7570299199), Decision 4; [approved coupon contract](https://github.com/ach1992/bot-refactor/issues/252#issuecomment-7576686187), including the explicit retirement of obsolete execution and manual data reconciliation. This is an operator procedure, not an automatic migration or permission to upgrade a deployment.
 
 ## Before an authorized upgrade
 
 1. Inventory each installation separately with the read-only
-   [SQL inventory](../tools/sales_campaign_252_inventory.sql). Keep private
+   [campaign SQL inventory](../tools/sales_campaign_252_inventory.sql) and
+   [coupon SQL inventory](../tools/sales_coupon_252_inventory.sql). Keep private
    row-level results and original definitions in the protected recovery
    location; report only aggregate counts, status, verification results and
    unresolved rule identities to the project. Never assume an empty inventory.
-2. Review all campaign lifecycle states, open drafts, referenced group
+2. Review all campaign and coupon lifecycle states, open drafts, referenced group
    identities/revisions, unavailable references and malformed definitions.
    Record the exact previous predicate, scope, dates, priority, capacity,
    status and draft revision. Do not treat an ended/archived rule as an
@@ -18,7 +19,7 @@ Authority: [approved campaign contract](https://github.com/ach1992/bot-refactor/
 3. Inventory integration dependencies read-only, not only database rows.
    Inspect the installed API contracts/routes and enabled integrations,
    automation definitions, scheduled jobs, imports/exports and operator
-   scripts for consumers of campaign eligibility (including
+   scripts for consumers of commercial eligibility (including
    `audience_type`, `audience_user_id`, `rule_config.audience` and
    open-draft payloads). Record consumer identity, owner, actual installed
    version/configuration, affected read/write contract, and any queued
@@ -43,8 +44,38 @@ Authority: [approved campaign contract](https://github.com/ach1992/bot-refactor/
 5. Rehearse the manual reconciliation on a private restored database and
    verify representative positives, negatives, overlapping groups, missing
    references, schedule boundaries and old/new evaluation equivalence.
-   Record the reviewed mapping per campaign and draft, integration dependency inventory and reconciliation evidence. No compatibility
+   Record the reviewed mapping per rule and draft, integration dependency inventory and reconciliation evidence. No compatibility
    adapter or automatic conversion is part of the runtime.
+
+## Coupon-specific mapping
+
+- Preserve the original rule ID, code, monetary terms, start/end and effective
+  expiry, active/archive state, remaining allowance, per-customer limit and
+  usage evidence. For an original NULL policy, explicitly enter the original
+  standard/custom/renew routes with stacking disabled; do not extend to volume
+  or day add-ons merely because the new editor can offer them.
+- Use named groups for the exact old eligibility. A personal user maps to an
+  exact users group; buyer/non-buyer conditions use the historical buy-count
+  predicate. Old has/no-active-order conditions mean stored subscription
+  presence/absence, not the valid-subscription predicate. Preserve conjunctions
+  with old inline conditions and existing groups. An incomplete empty ANY/ALL
+  draft requires its owner's disposition, not a guessed mapping.
+- Reconcile old target_type/target_id into canonical scope, preserving any
+  existing scope conjunction. Exact plan and category restrictions map to the
+  corresponding IDs. The old server restriction used the plan's stored server;
+  the new server dimension uses the actual checkout server. Do not equate them
+  blindly. A snapshot of plan IDs is not dynamically equivalent if plans can
+  change. Where the intended mapping is not equivalent, retain private original
+  evidence and obtain explicit owner disposition before future use.
+- Set legacy audience/target columns to neutral values only after the mapping
+  is verified. All coupons needing future execution must have a valid explicit
+  canonical rule_config. Reconcile historical/expired definitions before any
+  reactivation; retain the historical evidence. Do not introduce a legacy
+  execution branch. Old transient editor sessions must be reconciled or cleared
+  after their working evidence is preserved.
+- Check external personal-offer discovery, notably CRM consumers of the former
+  audience_type=user contract; coordinate qualification with the integration
+  owner before cutover. Read-only inspection is not integration clearance.
 
 ## Authorized cutover
 
@@ -52,7 +83,7 @@ Fence admissions and administrative writes, drain active work, preserve the
 existing coordinator and take a fresh private runtime/config/database
 backup. Verify integrity and independent restore before changing data.
 Apply only the reviewed rule/draft mappings using an authorized operator
-procedure on the fenced installation. For campaigns using the retired
+procedure on the fenced installation. For campaigns and coupons using the retired
 authoring path, store the selected named-group IDs in rule_config.segments,
 remove rule_config.audience and normalize audience_type to all and
 audience_user_id to NULL. Explicit all customers is valid only if the old
@@ -61,7 +92,7 @@ benefits, schedule, remaining quota, priority, stack setting and lifecycle.
 Advance the normal revision/state identity so stale previews cannot apply.
 An incompatible open draft must be explicitly reconciled or recreated by
 its authorized owner against the current rule revision; retain completion
-receipts, never replay an applied draft. Clear only superseded campaign
+receipts, never replay an applied draft. Clear only superseded commercial
 editor navigation after preserving any required private working evidence.
 
 Compare before/after configuration with the reviewed mapping. Repeat the

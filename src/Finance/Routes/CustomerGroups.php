@@ -19,14 +19,14 @@ function achbotGroupRouteShow(array $cached,array $e,bool $callback,int $now): v
 function achbotGroupRouteExit(array $cached,array $e,bool $save,int $now): void {
     global $connection,$from_id,$admin;
     $actor=(int)$from_id;$primary=(int)$admin;
-    if (isset($e['campaign_parent'])) {
-        $parent=$e['campaign_parent'];$parent['token']=bin2hex(random_bytes(8));
+    if (isset($e['commercial_parent'])) {
+        $parent=$e['commercial_parent'];$parent['token']=bin2hex(random_bytes(8));
         $view=achbotPromoGuideView($connection,$parent);
         achbotGroupRouteTransition($cached,$parent,$save?static fn(mysqli $db)=>achbotGroupSaveLocked($db,$actor,$primary,$e):null);
         achbotPromotionEmit($view,true);return;
     }
-    if (!empty($e['draft_browse']) && $e['draft']['mode']==='campaign') {
-        $view=achbotPromotionListView($connection,'campaign',0);
+    if (!empty($e['draft_browse']) && in_array($e['draft']['mode'],['campaign','coupon'],true)) {
+        $view=achbotPromotionListView($connection,$e['draft']['mode'],0);
         achbotGroupRouteTransition($cached,null);achbotPromotionEmit($view,true);return;
     }
     // Explicit save always returns to the group list. Exiting an edit or
@@ -52,8 +52,8 @@ function achbotGroupRouteExit(array $cached,array $e,bool $save,int $now): void 
 function achbotGroupRouteConfirm(array $cached,array $e,int $now): void {
     global $connection,$from_id,$admin;
     $actor=(int)$from_id;$primary=(int)$admin;$id=0;
-    if (isset($e['campaign_parent'])) {
-        $parent=$e['campaign_parent'];
+    if (isset($e['commercial_parent'])) {
+        $parent=$e['commercial_parent'];
         $next=static function() use(&$parent,&$id):array {
             $ids=$parent['guide']['selection']??[];$ids[]=$id;
             $parent['guide']['selection']=achbotAudienceIds($ids);
@@ -111,9 +111,9 @@ function achbotGroupRouteDraft(array $cached,array $e,string $action,?string $in
         } else throw new DomainException('promotion_editor_stale');
     } elseif ($screen==='draft_detail' && $action==='resume') {
         $row=achbotGroupDraftSelected($connection,$actor,$primary,$e);
-        if ($row['mode']==='campaign') {
-            $working=achbotCampaignWorking($row['draft'],$row);$working['return_draft']=$e;
-            achbotCampaignShow($cached,$working,true,$now);return;
+        if (in_array($row['mode'],['campaign','coupon'],true)) {
+            $working=achbotCommercialWorking($row['draft'],$row);$working['return_draft']=$e;
+            achbotCommercialShow($cached,$working,true,$now);return;
         }
         $working=achbotGroupWorking($row['draft'],$row,null,trim($row['draft']['title'])===''?'name':'home');
         $working['return_draft']=$e;

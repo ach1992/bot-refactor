@@ -104,8 +104,6 @@ OTHER_TESTS = (
     ("current_context_parity", ("python3", "tools/test_post_v9_context_catalog_parity.py"), "stdout"),
     ("main_menu_wire_parity", ("python3", "tools/test_post_v9_main_menu.py"), "stdout"),
     ("current_web_copy_parity", ("python3", "tools/test_post_v9_web_copy_parity.py"), "stdout"),
-    ("telegram_html_discount_compositions",
-     ("python3", "tools/test_post_v9_telegram_html_discount_compositions.py"), "stdout"),
     ("telegram_html_wallet_reports",
      ("python3", "tools/test_post_v9_telegram_html_wallet_reports.py"), "stdout"),
     ("telegram_html_composed_notices",

@@ -46,6 +46,13 @@ function achbotPromotionDraftRead(mysqli $db,int $actor,int $primary,string $key
     unset($row['payload']);
     return $row;
 }
+function achbotPromotionDraftSearch(?string $mode,string $query): array {
+    $pattern='%'.strtr($query,['!'=>'!!','%'=>'!%','_'=>'!_']).'%';
+    $title="JSON_UNQUOTE(JSON_EXTRACT(payload,'$.title')) LIKE ? ESCAPE '!'";
+    $code="JSON_UNQUOTE(JSON_EXTRACT(payload,'$.code')) LIKE ? ESCAPE '!'";
+    if ($mode==='coupon') return [" AND ($title OR $code)",'ss',[$pattern,$pattern]];
+    return [" AND $title",'s',[$pattern]];
+}
 function achbotPromotionDraftList(mysqli $db,int $actor,int $primary,?string $after=null,?string $mode=null,?string $query=null): array {
     $owner=achbotPromotionDraftActor($db,$actor,$primary,false);
     $sql="SELECT draft_key,revision,mode,subject_id,updated_at,payload
@@ -53,8 +60,8 @@ function achbotPromotionDraftList(mysqli $db,int $actor,int $primary,?string $af
     $types='ii';$params=[$actor,$owner];
     if ($mode!==null) {$sql.=' AND mode=?';$types.='s';$params[]=$mode;}
     if ($query!==null && $query!=='') {
-        $sql.=" AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.title')) LIKE ? ESCAPE '!'";
-        $types.='s';$params[]='%'.strtr($query,['!'=>'!!','%'=>'!%','_'=>'!_']).'%';
+        [$predicate,$signature,$values]=achbotPromotionDraftSearch($mode,$query);
+        $sql.=$predicate;$types.=$signature;array_push($params,...$values);
     }
     if ($after!==null) {
         $cursor=achbotPromotionDraftRead($db,$actor,$primary,$after);
@@ -66,7 +73,9 @@ function achbotPromotionDraftList(mysqli $db,int $actor,int $primary,?string $af
     $rows=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
     foreach ($rows as &$r) {
         $draft=json_decode($r['payload'],true,512,JSON_THROW_ON_ERROR);
-        $r['title']=(string)($draft['title']??'');unset($r['payload']);
+        $r['title']=(string)($draft['title']??'');
+        if ($r['mode']==='coupon') $r['code']=(string)($draft['code']??'');
+        unset($r['payload']);
     }
     unset($r);
     return $rows;
@@ -76,8 +85,8 @@ function achbotPromotionDraftCount(mysqli $db,int $actor,int $primary,string $mo
     $sql="SELECT COUNT(*) AS n FROM promotion_admin_drafts WHERE actor=? AND actor_row_id=? AND state='open' AND mode=?";
     $types='iis';$params=[$actor,$owner,$mode];
     if ($query!=='') {
-        $sql.=" AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.title')) LIKE ? ESCAPE '!'";
-        $types.='s';$params[]='%'.strtr($query,['!'=>'!!','%'=>'!%','_'=>'!_']).'%';
+        [$predicate,$signature,$values]=achbotPromotionDraftSearch($mode,$query);
+        $sql.=$predicate;$types.=$signature;array_push($params,...$values);
     }
     return (int)achbotProviderRow($db,$sql,$types,$params)['n'];
 }

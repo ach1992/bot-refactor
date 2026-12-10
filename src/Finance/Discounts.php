@@ -8,19 +8,6 @@ require_once __DIR__ . '/../../messages/loader.php'; // ACHBOT_TEXT_CATALOG
 require_once __DIR__.'/PromotionRules.php';
 
 
-/** The checkout view already holds the exact current plan row. */
-function achbotDiscountTargetAllowed(array $discount,array $plan): bool {
-    $mode=$discount['target_type']?:'all';
-    $id=(int)$discount['target_id'];
-    return match($mode) {
-        'all'=>true,
-        'plan'=>(int)$plan['id']===$id,
-        'server'=>(int)$plan['server_id']===$id,
-        'category'=>(int)$plan['catid']===$id,
-        default=>false,
-    };
-}
-
 /** One current non-consuming application transaction. Consumption by another eligible
  * buyer is not itself a conflict. When a conversational editor is supplied,
  * its exact ownership and terminal state share this commit. */
@@ -172,121 +159,53 @@ function achbotDiscountRevalidateLocked(mysqli $db,array $pay,array &$q): array 
 }
 
 // END Apply Discount
-function getDiscountCodeKeys($page = 1,bool $archived=false){
-    global $connection;
+/** One newest-first list for ordinary, archived and literal search views. */
+function achbotCouponListView(mysqli $db,int $page,?string $search=null,?string $token=null,bool $archived=false): array {
     require_once __DIR__.'/PromotionEditor.php';
-    $perPage = 20;
-    $where="rule_mode='coupon' AND ".($archived?"archived_at IS NOT NULL":"archived_at IS NULL");
-    $pagePrefix=$archived?"discount_codes_archived_":"discount_codes_";
-    if($page < 1) $page = 1;
-
-    // ✅ شمارش همه کدهای تخفیف (بدون فیلتر تاریخ و تعداد)
-    $stmt = $connection->prepare("
-        SELECT COUNT(*) AS c 
-        FROM `discounts` WHERE $where
-    ");
-    $stmt->execute();
-    $res = $stmt->get_result()->fetch_assoc();
-    $stmt->close();
-
-    $total = $res ? (int)$res['c'] : 0;
-    $totalPages = $total > 0 ? ceil($total / $perPage) : 1;
-    if($page > $totalPages) $page = $totalPages;
-
-    $offset = ($page - 1) * $perPage;
-
-    $keys = [];
-
-    if($total > 0){
-
-        $stmt = $connection->prepare("
-            SELECT *
-            FROM `discounts` WHERE $where
-            ORDER BY `id` DESC
-            LIMIT ?,?
-        ");
-        $stmt->bind_param("ii", $offset, $perPage);
-        $stmt->execute();
-        $list = $stmt->get_result();
-        $stmt->close();
-
-        $now = time();
-		
-        $keys[] = [
-            [
-                'text' => \achbotMessage('payment.discounts.get_discount_code_keys.button.54f0bc3a22', ['page' => $page]),
-                'callback_data' => "wizwizch"
-            ]
-        ];
-
-        while($row = $list->fetch_assoc()){
-            $id          = (int)$row['id'];
-            $hashId      = $row['hash_id'];
-            $isActiveFlag = isset($row['is_active']) ? (int)$row['is_active'] : 1;
-            $health=achbotPromotionAdminHealth($connection,$row,$now);
-
-            if ($archived) {
-                $keys[]=[['text'=>$hashId,'callback_data'=>"promoO_coupon_".$id."_".$page."_a"]];
-                continue;
-            }
-            $keys[]=[['text'=>achbotPromotionListLabel($hashId,$health),'callback_data'=>'promoO_coupon_'.$id.'_'.$page.'_n']];
-            $keys[]=[
-                ['text'=>achbotMessage('payment.promotions.copy_code'),'callback_data'=>'copyHashId'.$id],
-                ['text'=>achbotMessage($isActiveFlag?'payment.promotions.pause':'payment.promotions.enable'),
-                    'callback_data'=>'toggleDiscount'.$id.'_'.$isActiveFlag.'_'.$row['admin_state_token'].'_'.$page],
-                ['text'=>achbotMessage('payment.discounts.admin_archive_button'),'callback_data'=>'delDiscountConfirm'.$id.'_'.$page]
-            ];
-        }
-
-        if($totalPages > 1){
-            $navRow = [];
-
-            if($page > 1){
-                $prevPage = $page - 1;
-                $navRow[] = [
-                    'text' => \achbotMessage('payment.discounts.get_discount_code_keys.button.68f5beb4a0'),
-                    'callback_data' => $pagePrefix . $prevPage
-                ];
-            }
-
-            if($page < $totalPages){
-                $nextPage = $page + 1;
-                $navRow[] = [
-                    'text' => \achbotMessage('payment.discounts.get_discount_code_keys.button.b32013f76e'),
-                    'callback_data' => $pagePrefix . $nextPage
-                ];
-            }
-
-            if(!empty($navRow)){
-                $keys[] = $navRow;
-            }
-
-            $keys[] = [
-                [
-                    'text' => \achbotMessage('payment.discounts.get_discount_code_keys.button.b5534c44c8', ['page' => $page, 'totalPages' => $totalPages]),
-                    'callback_data' => "wizwizch"
-                ]
-            ];
-        }
-
-    }else{
-        $keys[] = [
-            [
-                'text'=>\achbotMessage('payment.discounts.get_discount_code_keys.button.8817b56474'),'callback_data'=>"wizwizch"
-            ]
-        ];
+    $where="rule_mode='coupon' AND ".($archived?'archived_at IS NOT NULL':'archived_at IS NULL');
+    $types='';$params=[];
+    if ($search!==null) {
+        $pattern='%'.strtr($search,['!'=>'!!','%'=>'!%','_'=>'!_']).'%';
+        $where.=" AND (hash_id LIKE ? ESCAPE '!' OR COALESCE(title,'') LIKE ? ESCAPE '!' OR CAST(id AS CHAR)=?)";
+        $types='sss';$params=[$pattern,$pattern,\AchBot\Presentation\Text\decimalDigits(trim($search))];
     }
-
-    // دکمه افزودن + برگشت
-    if (!$archived) $keys[] = [
-        ['text'=>\achbotMessage('payment.discounts.get_discount_code_keys.button.87e5644bfa'), 'callback_data'=>"promoEdit_coupon_0_".$page."_n"]
-    ];
-    if (!$archived) $keys[]=[['text'=>achbotMessage('payment.discounts.admin_archived'),
-        'callback_data'=>'discount_codes_archived']];
-    $keys[] = [
-        ['text'=>\achbotMessage('legacy_buttons.back_button'),'callback_data'=>$archived?'discount_codes':'promoHome']
-    ];
-
-    return json_encode(['inline_keyboard'=>$keys]);
+    $total=(int)achbotProviderRow($db,"SELECT COUNT(*) AS c FROM discounts WHERE $where",$types,$params)['c'];
+    $pages=max(1,(int)ceil($total/20));$page=max(1,min($page,$pages));
+    $q=achbotProviderStatement($db,"SELECT * FROM discounts WHERE $where ORDER BY id DESC LIMIT ?,20",
+        $types.'i',[...$params,($page-1)*20]);
+    $list=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
+    $keys=[];$now=time();$marker=$token??($archived?'a':'n');
+    foreach ($list as $r) {
+        $id=(int)$r['id'];$active=(int)$r['is_active'];
+        $label=achbotPromotionListLabel('✏️ '.$r['hash_id'],achbotPromotionAdminHealth($db,$r,$now));
+        $detail=achbotPromotionButton($label,'promoO_coupon_'.$id.'_'.$page.'_'.$marker);
+        if ($archived) {$keys[]=[$detail];continue;}
+        $toggle=$token===null?'toggleDiscount'.$id.'_'.$active.'_'.$r['admin_state_token'].'_'.$page:
+            'promoCT_'.$id.'_'.$active.'_'.$r['admin_state_token'].'_'.$page.'_'.$token;
+        $keys[]=[achbotPromotionButton(achbotMessage('payment.coupons.copy_short'),'copyHashId'.$id),$detail,
+            achbotPromotionButton(achbotMessage($active?'payment.coupons.pause_short':'payment.coupons.resume_short'),$toggle)];
+    }
+    $prefix=$token!==null?'promoSearchPage_'.$token.'_':($archived?'discount_codes_archived_':'discount_codes_');
+    $paging=[];
+    if ($page>1) $paging[]=achbotPromotionButton(achbotMessage('payment.promotions.previous_page'),$prefix.($page-1));
+    if ($page<$pages) $paging[]=achbotPromotionButton(achbotMessage('payment.promotions.next'),$prefix.($page+1));
+    if ($paging) $keys[]=$paging;
+    if (!$archived) $keys[]=[achbotPromotionButton(achbotMessage('payment.coupons.create'),'promoEdit_coupon_0_'.$page.'_'.$marker)];
+    $keys[]=[achbotPromotionButton(achbotMessage('payment.customer_groups.search'),'promoSearch_'.($archived?'archived_':'').'coupon')];
+    if ($search!==null) $keys[]=[achbotPromotionButton(achbotMessage('payment.promotions.search_reset'),$archived?'discount_codes_archived':'discount_codes')];
+    if (!$archived) {
+        $keys[]=[achbotPromotionButton(achbotMessage('payment.customer_groups.drafts'),'promoCouponDrafts')];
+        $keys[]=[achbotPromotionButton(achbotMessage('payment.discounts.admin_archived'),'discount_codes_archived')];
+    }
+    $keys[]=[achbotPromotionButton(achbotMessage('payment.customer_groups.back'),$archived?'discount_codes':'promoHome')];
+    $title=achbotMessage($archived?'payment.discounts.admin_archived':'payment.promotions.coupons');
+    if (!$archived) $title.="\n\n".achbotMessage('payment.coupons.list_help');
+    if (!$list) $title.="\n".achbotMessage($search!==null?'payment.coupons.list_no_match':'payment.coupons.list_empty');
+    if ($pages>1) $title.="\n".achbotMessage('payment.discounts.get_discount_code_keys.button.b5534c44c8',['page'=>$page,'totalPages'=>$pages]);
+    if ($search!==null) {
+        $fixed=$title."\n".achbotMessageHtml('payment.promotions.search_results',['query'=>'']);
+        $title.="\n".achbotMessageHtml('payment.promotions.search_results',['query'=>achbotPromotionLiteralExcerpt($search,achbotPromotionMessageRoom($fixed))]);
+    }
+    return [$title,achbotPromotionKeyboard($keys)];
 }
 

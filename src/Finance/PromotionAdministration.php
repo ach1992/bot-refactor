@@ -49,10 +49,11 @@ function achbotPromotionAdminValidationRow(array $draft,?array $current,int $now
     }
     $mode=$draft['mode'];
     if (!in_array($mode,['coupon','campaign','gift','topup'],true)) throw new InvalidArgumentException('promotion_editor_kind');
-    if ($mode==='campaign' &&
-        (($draft['audience_type']??'all')!=='all' || (int)($draft['audience_user_id']??0)!==0 ||
-            array_key_exists('audience',$draft['config'])))
-        throw new InvalidArgumentException('promotion_campaign_audience_migration');
+    if (achbotCommercialAudienceMigrationRequired($draft,$draft['config']))
+        throw new InvalidArgumentException($mode==='coupon'?'promotion_coupon_audience_migration':'promotion_campaign_audience_migration');
+    if ($mode==='coupon' && (achbotCouponTargetMigrationRequired($draft) ||
+        ($current!==null && achbotCouponTargetMigrationRequired($current))))
+        throw new InvalidArgumentException('promotion_coupon_target_migration');
     $config=json_encode($draft['config'],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
     if ($mode==='coupon' && $current!==null) {
         if ($current['rule_mode']!=='coupon') throw new DomainException('promotion_editor_closed');
@@ -64,15 +65,6 @@ function achbotPromotionAdminValidationRow(array $draft,?array $current,int $now
         $row['title']=trim($draft['title']);$row['can_use']=$draft['limit'];
         if ($row['title']==='' || !mb_check_encoding($row['title'],'UTF-8') || mb_strlen($row['title'],'UTF-8')>255)
             throw new InvalidArgumentException('promotion_title');
-        // Keep the original legacy restrictions unless the operator explicitly
-        // clears one in this draft. Modern scope is additive, never a silent
-        // replacement for legacy plan-server semantics.
-        foreach (['audience'=>['audience_type','audience_user_id'],'target'=>['target_type','target_id']] as [$type,$identity]) {
-            if (($draft[$type]??null)===($current[$type]??null) &&
-                (int)($draft[$identity]??0)===(int)($current[$identity]??0)) continue;
-            if (($draft[$type]??null)==='all' && (int)($draft[$identity]??0)===0) {$row[$type]='all';$row[$identity]=null;}
-            else throw new DomainException('promotion_original_scope');
-        }
         if (!empty($draft['schedule_changed'])) {
             achbotAudienceInt($draft['start']);
             if ($draft['end']!==null && (!is_int($draft['end']) || $draft['end']<=$draft['start']))
@@ -311,4 +303,21 @@ function achbotPromotionAdminStateLocked(mysqli $db,int $actor,int $primary,int 
         'sis',[bin2hex(random_bytes(8)),$id,$before['rule_mode']]);
     $n=$q->affected_rows;$q->close();
     if ($n!==1) throw new RuntimeException('promotion_admin_state');
+}
+
+
+/** Existing coupon toggle semantics, shared by ordinary/detail/search views. */
+function achbotDiscountAdminToggle(mysqli $db,int $actor,int $primary,int $id,int $expected,string $revision): void {
+    if (!$db->begin_transaction()) throw new RuntimeException('discount_admin_begin');
+    try {
+        achbotPromotionAdminRequireActor($db,$actor,$primary);
+        $rule=achbotProviderRow($db,"SELECT * FROM discounts WHERE id=? AND rule_mode='coupon' AND archived_at IS NULL FOR UPDATE",'i',[$id]);
+        if (!$rule || (int)$rule['is_active']!==$expected || !hash_equals($rule['admin_state_token'],$revision) ||
+            (!$expected && achbotPromotionTerms($rule,time())===null)) throw new DomainException('discount_editor_target_changed');
+        $q=achbotProviderStatement($db,'UPDATE discounts SET is_active=?,admin_state_token=? WHERE id=?','isi',[1-$expected,bin2hex(random_bytes(8)),$id]);$q->close();
+        if (!$db->commit()) throw new RuntimeException('discount_admin_commit');
+    } catch (Throwable $e) {
+        try {$db->rollback();} catch (Throwable $ignored) {}
+        throw $e;
+    }
 }

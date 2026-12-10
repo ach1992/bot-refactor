@@ -293,7 +293,7 @@ GROUPS = (
     # administrator route. A narrow future projection edit must cover it.
     ("src/Finance/PromotionGuidedEditor.php","current_customer_routes gateway_admin"),
     ("src/Finance/PromotionRules.php src/Finance/PromotionBenefits.php src/Finance/Discount* src/Finance/Routes/Discount*",
-     "current_sales_discount current_promotion_commerce current_customer_routes current_audience_promotions current_wallet_promotions wallet_first_service_execution wallet_first_funding wallet_first_manual wallet_first_hosted telegram_html_discount_compositions"),
+     "current_sales_discount current_promotion_commerce current_customer_routes current_audience_promotions current_wallet_promotions wallet_first_service_execution wallet_first_funding wallet_first_manual wallet_first_hosted"),
     ("src/Finance/WalletPromotions.php src/Finance/Routes/WalletGift.php src/Finance/Routes/WalletRecharge.php src/Finance/WalletStart.php",
      "current_wallet_promotions wallet_first_credit wallet_first_funding wallet_first_manual wallet_first_hosted current_customer_routes gateway_rules manual_checkout_conversation current_promotion_commerce admin_wallet"),
     ("src/Finance/WalletAdjustments.php src/Finance/WalletReports.php src/Finance/Routes/AdminWallet.php src/Finance/WalletTransferFlow.php src/Finance/Routes/WalletTransfer.php",
