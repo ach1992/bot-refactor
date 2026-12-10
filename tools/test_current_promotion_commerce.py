@@ -405,11 +405,168 @@ case 'promotion_report':
 ROOT=Path(__file__).resolve().parents[1]
 DB=owned.NAMES[1]
 
+# Actual automation re-review: force READ COMMITTED at the connection
+# default, and deterministically change a synthetic wallet between
+# predicate partitions. Record owned transaction calls/failure boundaries.
+DRIVER=DRIVER.replace("    private bool $edited=false;",r'''
+    private bool $edited=false;
+    private int $reviewPartitions=0;
+    private bool $reviewStarted=false;
+    public function begin_transaction(int $flags=0,?string $name=null): bool {
+        if (!empty($GLOBALS['spec']['review_snapshot_fixture'])) {
+            $GLOBALS['events'][]=['review_begin',$flags];
+            if (($GLOBALS['spec']['review_fault']??null)==='begin') return false;
+            $this->reviewStarted=true;
+        }
+        return parent::begin_transaction($flags,$name);
+    }
+    public function commit(int $flags=0,?string $name=null): bool {
+        if ($this->reviewStarted) {
+            $GLOBALS['events'][]=['review_commit'];
+            if (($GLOBALS['spec']['review_fault']??null)==='commit') return false;
+        }
+        $ok=parent::commit($flags,$name);$this->reviewStarted=false;return $ok;
+    }
+    public function rollback(int $flags=0,?string $name=null): bool {
+        if ($this->reviewStarted) $GLOBALS['events'][]=['review_rollback'];
+        $ok=parent::rollback($flags,$name);$this->reviewStarted=false;return $ok;
+    }
+''',1)
+DRIVER=DRIVER.replace("    public function prepare(string $query): mysqli_stmt|false {",r'''
+    public function prepare(string $query): mysqli_stmt|false {
+        if (!empty($GLOBALS['spec']['review_snapshot_fixture']) &&
+            str_starts_with($query,'SELECT u.id,u.userid,') && str_contains($query,' AS matched')) {
+            $GLOBALS['events'][]=['review_partition',++$this->reviewPartitions];
+            if ($this->reviewPartitions===2) {
+                if (($GLOBALS['spec']['review_fault']??null)==='read')
+                    throw new RuntimeException('fixture_review_read_failure');
+                if (!empty($GLOBALS['spec']['review_wallet_change'])) {
+                    $other=new mysqli('localhost','root','',$GLOBALS['dbName'],0,$GLOBALS['argv'][2]);
+                    $other->query("UPDATE users SET wallet=-10 WHERE userid=1001");
+                    if ($other->affected_rows!==1) throw new RuntimeException('fixture_wallet_not_changed');
+                    $other->close();
+                    $GLOBALS['events'][]=['review_concurrent_commit'];
+                }
+            }
+        }
+''',1)
+DRIVER=DRIVER.replace("    if (!empty($spec['ad_full_route'])) require",r'''
+    if (!empty($spec['review_snapshot_fixture'])) {
+        $connection->query('SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED');
+        if (($spec['review_fault']??null)==='active') {
+            // The route must neither commit nor roll back its caller's transaction.
+            $connection->query('START TRANSACTION');
+            $connection->query("UPDATE users SET wallet=123 WHERE userid=9002");
+        }
+    }
+    if (!empty($spec['ad_full_route'])) require''',1)
+DRIVER=DRIVER.replace("    }break;\ncase 'automation_approval_fixture':",r'''
+    }
+    if (!empty($spec['review_snapshot_fixture'])) {
+        $active=(int)achbotProviderRow($connection,'SELECT @@in_transaction AS active')['active'];
+        $wallet=(int)achbotProviderRow($connection,'SELECT wallet FROM users WHERE userid=9002')['wallet'];
+        $events[]=['review_after',$active,$wallet];
+        if (($spec['review_fault']??null)==='active' && $active===1) $connection->query('ROLLBACK');
+    }
+    break;
+case 'automation_approval_fixture':''',1)
+
+def verify_automation_review_snapshot():
+    # Reuse the exact typed domain fixture for constructing a real paused
+    # rule; the affected read/approval route below is the recording route.
+    from test_broadcast_automation import DRIVER as AUTOMATION_DRIVER
+    with owned.owned_database(databases=(DB,)) as (w,env):
+        sql=lambda q:owned.sql_command(w,env,q,DB).strip()
+        driver=w/'review-route.php';write_route_driver(driver,DRIVER)
+        domain=w/'review-setup.php';domain.write_text(AUTOMATION_DRIVER)
+        def call(op,**kw):
+            p=subprocess.run(['php',str(domain),str(ROOT),str(w/'mysql.sock'),DB,json.dumps(dict(op=op,**kw))],
+                env=env,text=True,capture_output=True,timeout=90)
+            assert p.returncode==0,(p.stdout[-1000:],p.stderr[-2000:])
+            return json.loads(p.stdout)
+        def route(callback,**kw):
+            p=subprocess.run(['php','-d','allow_url_fopen=0','-d','disable_functions=curl_exec,fsockopen,pfsockopen,stream_socket_client,mail,exec,shell_exec,system,passthru,popen,proc_open',
+                str(driver),str(ROOT),str(w/'mysql.sock'),DB,json.dumps(dict(op='automation_admin',actor=kw.pop('actor',9001),callback=callback,**kw))],
+                env=env,text=True,capture_output=True,timeout=90)
+            assert p.returncode==0,(p.stdout[-1000:],p.stderr[-2000:])
+            return json.loads(p.stdout)
+        def buttons(r):
+            return [b['callback_data'] for e in r['events'] if e[0] in ('send','edit') and e[2]
+                for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row if 'callback_data' in b]
+        def review(rule,**kw):
+            return route(f'broadcastAutoReview_{rule}',review_snapshot_fixture=True,**kw)
+        def preserved():
+            return sql('CHECKSUM TABLE send_list,broadcast_automations,broadcast_automation_members,broadcast_recipients,discounts,wallet_entries,pays')
+        def count_and_token(r,rule,n):
+            replies=[e for e in r['events'] if e[0]=='ad_reply']
+            assert len(replies)==1,r
+            assert catalog_message('admin_rich.broadcast_eligible')+': '+str(n) in visible_body(replies[0][3]),r
+            assert ['review_after',0,0] in r['events'],r
+            return next(b for b in buttons(r) if b.startswith(f'broadcastAutoResume_{rule}_'))
+        # Two individually valid branches force separate native statements.
+        # 4100 real selected rows force a second physical page. The wallet
+        # predicates cannot both be true at any single instant.
+        bulk=list(range(300000,304100))
+        a=[1001]+bulk+list(range(400000,428899))
+        b=[1001]+bulk+list(range(500000,528899))
+        assert len(a)==len(b)==33000
+        definition={'kind':'all','conditions':[
+            {'kind':'all','conditions':[{'kind':'users','ids':a},{'kind':'wallet','operator':'at_least','amount':1}]},
+            {'kind':'all','conditions':[{'kind':'users','ids':b},{'kind':'wallet','operator':'at_most','amount':0}]}]}
+        sql("INSERT INTO setting(type,value) VALUES ('BOT_STATES','{}'),('PAYMENT_KEYS','{}')")
+        sql("UPDATE users SET step='none',marketing_consent=1,marketing_revision=1,marketing_changed_at=UTC_TIMESTAMP(6); UPDATE users SET wallet=10 WHERE userid=1001")
+        p=subprocess.run(['mariadb','--no-defaults','--protocol=SOCKET','--socket='+str(w/'mysql.sock'),'-uroot','--batch',DB],
+            input="INSERT INTO users(userid,name,username,refcode,wallet,date,step,marketing_consent,marketing_revision,marketing_changed_at) VALUES "+
+                ','.join(f"({u},'Fixture','fixture','0',10,'1700000000','none',1,1,UTC_TIMESTAMP(6))" for u in bulk)+";\n"+
+                "INSERT INTO customer_segments(id,title,definition,revision) VALUES (1,'Large review','"+json.dumps(definition,separators=(',',':'))+"',REPEAT('a',32));",
+            env=env,text=True,capture_output=True,timeout=45)
+        assert p.returncode==0,p.stderr[-1000:]
+        sql("INSERT INTO send_list(type,title,text,text_html,state,target_group,delivery_purpose) VALUES ('text','Review fixture','fixture','fixture',0,'seg_1','marketing')")
+        j=int(sql('SELECT MAX(id) FROM send_list'))
+        assert call('draft_preview',id=j)['count']==0
+        t=int(time.time());c=dict(mode='condition',start_at=t,period_seconds=0,grace_seconds=0,cooldown_seconds=0)
+        f=call('preview',id=j,config=c,now=t);assert f['count']==0
+        rule=call('confirm',id=j,config=c,token=f['token'],now=t)
+        assert isinstance(rule,int),rule
+        assert call('state',id=rule,revision=sql(f'SELECT revision FROM broadcast_automations WHERE id={rule}'),action='pause',now=t) is True
+        before=preserved()
+        r=review(rule,review_wallet_change=True)
+        assert ['review_concurrent_commit'] in r['events'],r
+        assert [e[1] for e in r['events'] if e[0]=='review_partition']==[1,2,3,4],r
+        # Before the fix READ COMMITTED combines positive observations
+        # from two different committed versions and displays count=1.
+        resume=count_and_token(r,rule,0)
+        assert sql('SELECT wallet FROM users WHERE userid=1001')=='-10' and preserved()==before
+        # Stale approval still cannot resume the changed group.
+        sql("UPDATE customer_segments SET revision=REPEAT('b',32) WHERE id=1")
+        route(resume)
+        assert sql(f'SELECT state FROM broadcast_automations WHERE id={rule}')=='paused'
+        before=preserved()
+        for fault in ('begin','read','commit','active'):
+            r=review(rule,review_fault=fault)
+            assert not any(b.startswith('broadcastAutoResume_') for b in buttons(r)),(fault,r)
+            assert not any(e[0]=='ad_reply' for e in r['events']),(fault,r)
+            assert f'broadcastAutoRule_{rule}' in buttons(r),(fault,r)
+            assert ['review_after',1,123] in r['events'] if fault=='active' else ['review_after',0,0] in r['events'],(fault,r)
+            assert sql('SELECT wallet FROM users WHERE userid=9002')=='0' and preserved()==before,(fault,r)
+            names=[e[0] for e in r['events']]
+            if fault=='active':assert not any(k in names for k in ('review_begin','review_commit','review_rollback')),(fault,r)
+            elif fault=='begin':assert names.count('review_begin')==1 and 'review_partition' not in names and 'review_commit' not in names and 'review_rollback' not in names,(fault,r)
+            else:assert names.count('review_begin')==names.count('review_rollback')==1,(fault,r)
+        r=review(rule,actor=1001)
+        assert not any(b.startswith('broadcastAutoResume_') for b in buttons(r)) and preserved()==before
+        resume=count_and_token(review(rule),rule,0)
+        route(resume)
+        assert sql(f'SELECT state FROM broadcast_automations WHERE id={rule}')=='active'
+        assert sql(f'SELECT COUNT(*) FROM send_list WHERE automation_id={rule}')=='0'
+    return ['actual_oversized_automation_review_repeatable_snapshot_and_failure_ownership']
+
+
 def main():
     ap=argparse.ArgumentParser()
     ap.add_argument('--run-disposable',required=True,action='store_true')
     ap.add_argument('--report',type=Path)
-    args=ap.parse_args();cases=verify_groups()+verify_campaigns()
+    args=ap.parse_args();cases=verify_groups()+verify_campaigns()+verify_automation_review_snapshot()
     with owned.owned_database(ROOT/'database/current-schema.sql') as (w,env):
         def sql(q):return owned.sql_command(w,env,q,DB).strip()
         driver=w/'promotion-routes.php';write_route_driver(driver, DRIVER)
