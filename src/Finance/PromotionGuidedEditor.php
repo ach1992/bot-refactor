@@ -376,7 +376,10 @@ function achbotPromoGuideCheckView(mysqli $db,array $e): array {
     $summary=[achbotMessage('payment.promotions.check_subject',['id'=>$uid]),achbotMessage('payment.promotions.check_scope')];
     $outcomes=[];$begun=false;
     try {
-        if (!$db->begin_transaction(MYSQLI_TRANS_START_READ_ONLY)) throw new RuntimeException('promotion_check_begin');
+        if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==0 ||
+            !$db->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ') ||
+            !$db->begin_transaction(MYSQLI_TRANS_START_READ_ONLY|MYSQLI_TRANS_START_WITH_CONSISTENT_SNAPSHOT))
+            throw new RuntimeException('promotion_check_begin');
         $begun=true;
         $identity=achbotProviderStatement($db,'SELECT id FROM users WHERE userid=? LIMIT 2','i',[$uid]);
         $identities=$identity->get_result()->fetch_all(MYSQLI_ASSOC);$identity->close();

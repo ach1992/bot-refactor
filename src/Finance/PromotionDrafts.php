@@ -196,6 +196,7 @@ function achbotPromotionDraftFacts(mysqli $db,array $row,int $actor,string $acti
 }
 function achbotPromotionDraftPreview(mysqli $db,int $actor,int $primary,string $key,string $action,int $now,bool $measure=true,bool $inspect=false): array {
     if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==0 ||
+        !$db->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ') ||
         !$db->begin_transaction()) throw new RuntimeException('promotion_draft_preview_begin');
     try {
         $row=achbotPromotionDraftRead($db,$actor,$primary,$key);

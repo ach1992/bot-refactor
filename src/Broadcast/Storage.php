@@ -74,29 +74,70 @@ function achbotBroadcastSnapshotGroup(array $snapshot): string {
     return $snapshot['kind']==='segment'?'seg_'.(int)$snapshot['id']:(string)$snapshot['group'];
 }
 
-/** Shared set-based recipient admission. The automation member filter is
- * source-owned and only selected by the locked automation command. */
+/** Source-owned member/episode selection is shared by occurrence checks
+ * and freezing. The parameter order is JOIN then WHERE, not audience. */
+function achbotBroadcastAudienceQuery(string $purpose,int $now,?int $rule=null,int $cooldown=0): array {
+    $query=['where'=>achbotBroadcastRecipientPredicate($purpose)];
+    if ($rule!==null) {
+        $query['from']='users u JOIN broadcast_automation_members m ON m.automation_id=? AND m.user_row_id=u.id AND m.userid=u.userid';
+        $query['where'].=' AND m.eligible=1 AND (m.sent_in_episode=0 OR ?>0) AND
+            (m.last_admitted_at IS NULL OR ?=0 OR m.last_admitted_at<=?)';
+        $query['params']=[$rule,$cooldown,$cooldown,$now-$cooldown];
+    }
+    return $query;
+}
+function achbotBroadcastAudienceHasRecipient(mysqli $db,array $snapshot,string $purpose,int $now,?int $rule=null,int $cooldown=0): bool {
+    $query=achbotBroadcastAudienceQuery($purpose,$now,$rule,$cooldown);
+    [$from,$where,$params,$types]=achbotAudienceQueryParts($query);
+    $plan=achbotAudienceExecutionPlan($snapshot['definition'],$now,false,count($params));
+    if (isset($plan['compiled'])) {
+        [$sql,$values]=$plan['compiled'];
+        return achbotProviderRow($db,'SELECT u.id FROM '.$from.' WHERE ('.$where.') AND ('.$sql.') LIMIT 1',
+            $types.str_repeat('i',count($values)),array_merge($params,$values))!==null;
+    }
+    $found=false;
+    achbotAudienceVisit($db,$snapshot['definition'],$now,$query,static function(array $page) use(&$found):bool {
+        foreach ($page as $row) if ($row['matched']===true) {$found=true;return false;}
+        return true;
+    },true);
+    return $found;
+}
+/** Keep the normal INSERT SELECT. For an oversized definition the shared
+ * bounded evaluator locks exact physical users in the original admission
+ * transaction and freezes only positive facts, in bounded SQL batches.
+ * No external delivery or persistent intermediate cohort is introduced. */
 function achbotBroadcastFreezeRecipientsLocked(mysqli $db,int $id,array $snapshot,string $purpose,int $now,
     ?int $rule=null,int $cooldown=0): int {
-    [$where,$params]=achbotAudienceCompile($snapshot['definition'],$now);
-    $join='';
-    if ($rule!==null) {
-        $join=' JOIN broadcast_automation_members m ON m.automation_id=? AND m.user_row_id=u.id AND m.userid=u.userid';
-        array_unshift($params,$rule);
-        $where.=' AND m.eligible=1 AND (m.sent_in_episode=0 OR ?>0) AND
-            (m.last_admitted_at IS NULL OR ?=0 OR m.last_admitted_at<=?)';
-        array_push($params,$cooldown,$cooldown,$now-$cooldown);
+    $query=achbotBroadcastAudienceQuery($purpose,$now,$rule,$cooldown);
+    [$from,$where,$params,$types]=achbotAudienceQueryParts($query);
+    $plan=achbotAudienceExecutionPlan($snapshot['definition'],$now,false,count($params)+1);
+    $insert='INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid) SELECT ?,u.id,u.userid FROM ';
+    if (isset($plan['compiled'])) {
+        [$sql,$values]=$plan['compiled'];
+        $q=achbotProviderStatement($db,$insert.$from.' WHERE ('.$where.') AND ('.$sql.')',
+            'i'.$types.str_repeat('i',count($values)),array_merge([$id],$params,$values));
+        $n=$q->affected_rows;$q->close();
+        if ($n<0 || $db->warning_count!==0) throw new RuntimeException('broadcast_snapshot_write_warning');
+        return $n;
     }
-    $q=achbotProviderStatement($db,'INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid)
-        SELECT ?,u.id,u.userid FROM users u'.$join.' WHERE ('.$where.') AND '.achbotBroadcastRecipientPredicate($purpose),
-        str_repeat('i',1+count($params)),array_merge([$id],$params));
-    $n=$q->affected_rows;$q->close();
-    if ($n<0 || $db->warning_count!==0) throw new RuntimeException('broadcast_snapshot_write_warning');
+    $n=0;
+    achbotAudienceVisit($db,$snapshot['definition'],$now,$query,static function(array $page) use($db,$id,$insert,&$n):bool {
+        $ids=[];
+        foreach ($page as $row) if ($row['matched']===true) $ids[]=$row['id'];
+        if ($ids) {
+            [$where,$values]=achbotAudienceIn('u.id',$ids);
+            $q=achbotProviderStatement($db,$insert.'users u WHERE '.$where,
+                str_repeat('i',1+count($values)),array_merge([$id],$values));
+            $changed=$q->affected_rows;$q->close();
+            if ($changed!==count($ids) || $db->warning_count!==0) throw new RuntimeException('broadcast_snapshot_write_warning');
+            $n+=$changed;
+        }
+        return true;
+    },true);
     return $n;
 }
 
-/** Freeze exact recipients in one INSERT SELECT and the original job
- * admission transaction. A stale named-group revision requires preview
+/** Freeze exact recipients in the original job admission transaction. A stale named-group revision requires preview
  * again; it can never silently authorize a different audience. */
 function achbotBroadcastConfirm(mysqli $db,int $actor,int $primary,int $id,?string $token,$update): string {
     $expectedAction='yesSend2All'.$id.($token===null?'':'_'.$token);
@@ -153,7 +194,9 @@ function achbotBroadcastPreviewDraft(mysqli $db,int $actor,int $primary,int $id,
     if ($id<=0 || $actor<=0 || $primary<=0 || ($purpose!==null && !in_array($purpose,['marketing','service'],true))) return null;
     $begun=false;
     try {
-        if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==0 || !$db->begin_transaction()) return null;
+        if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==0 ||
+            !$db->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ') ||
+            !$db->begin_transaction()) return null;
         $begun=true;
         if (!achbotAdminCanLocked($db,$actor,$primary,'operations')) throw new DomainException('broadcast_preview_unauthorized');
         $job=achbotProviderRow($db,'SELECT * FROM send_list WHERE id=? AND state=0 FOR UPDATE','i',[$id]);
@@ -173,11 +216,7 @@ function achbotBroadcastPreviewDraft(mysqli $db,int $actor,int $primary,int $id,
         $job['audience_snapshot']=achbotBroadcastSnapshotJson($snapshot);
         $job['delivery_purpose']=$purpose;
         if ($purpose==='service') {$job['tracking_seconds']=null;$job['attribution_seconds']=null;$job['automation_draft_config']=null;}
-        [$where,$params]=achbotAudienceCompile($snapshot['definition'],$now);
-        $r=achbotProviderRow($db,'SELECT COUNT(*) AS n FROM users u WHERE ('.$where.') AND '.achbotBroadcastRecipientPredicate($purpose),
-            str_repeat('i',count($params)),$params);
-        if (!$r) throw new RuntimeException('broadcast_count_unknown');
-        $count=(int)$r['n'];
+        $count=achbotAudienceCountWhere($db,$snapshot['definition'],$now,achbotBroadcastAudienceQuery($purpose,$now));
         $q=achbotProviderStatement($db,'UPDATE send_list SET audience_snapshot=?,delivery_purpose=?,tracking_seconds=?,attribution_seconds=?,automation_draft_config=?,draft_revision=? WHERE id=? AND state=0',
             'ssiissi',[$job['audience_snapshot'],$purpose,$job['tracking_seconds'],$job['attribution_seconds'],$job['automation_draft_config'],$job['draft_revision'],$id]);$q->close();
         if (!$db->commit()) throw new RuntimeException('broadcast_preview_commit_unconfirmed');

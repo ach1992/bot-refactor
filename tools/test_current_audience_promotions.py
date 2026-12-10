@@ -83,6 +83,57 @@ if ($x['op']==='sets') {
     catch (InvalidArgumentException $e) {$db->rollback();$result=['denied'=>$e->getMessage()];}
 } elseif ($x['op']==='segment_read') {
     $result=achbotSegmentRead($db,$x['id'],$now);
+} elseif ($x['op']==='large_scope') {
+    // Exact compact oracle on the same fixture facts. Padding IDs have
+    // no matching orders/plans. Real scope IDs lie in different partitions.
+    $small=['servers'=>[2,3],'plans'=>[11,12,13],'categories'=>[5,6]];
+    $big=['servers'=>array_merge([2],range(100000,132997),[3]),
+        'plans'=>array_merge([11],range(200000,232996),[12,13]),'categories'=>[5,6]];
+    $facts=static function(array $d,bool $locked=false) use($db,$now):array {
+        $rows=[];
+        achbotAudienceVisit($db,$d,$now,[],static function(array $page) use(&$rows):bool {
+            foreach ($page as $r) $rows[$r['userid']]=$r['matched'];
+            return true;
+        },$locked);
+        return $rows;
+    };
+    $result=[];
+    foreach (['stored','no_stored','valid','no_valid','expired','expired_without_valid','expiring'] as $status) {
+        $a=['kind'=>'subscription','status'=>$status,'scope'=>$small];
+        $b=array_replace($a,['scope'=>$big]);
+        if ($status==='expiring') {$a['days']=7;$b['days']=7;}
+        if (count(achbotAudienceCompile($b,$now)[1])<=65535)
+            throw new RuntimeException('fixture_scope_not_oversized');
+        $oracle=$facts($a);
+        $observed=$facts($b);
+        if ($oracle!==$observed || achbotAudienceCount($db,$b,$now)!==count(array_filter($oracle)))
+            throw new RuntimeException('fixture_scope_set_mismatch_'.$status);
+        $result[$status]=array_keys(array_filter($observed));
+        if ($status==='expired_without_valid') {
+            $db->begin_transaction();
+            try {
+                if ($facts($b,true)!==$oracle ||
+                    achbotAudienceMatches($db,1001,$b,$now,true) ||
+                    !achbotAudienceMatches($db,2004,$b,$now,true))
+                    throw new RuntimeException('fixture_scope_locked_mismatch');
+            } finally {$db->rollback();}
+        }
+    }
+} elseif ($x['op']==='large_identity') {
+    $ids=array_merge([1001,2001],range(100000,165531)); // exactly 65,534 parameters
+    $leaf=['kind'=>'users','ids'=>$ids];
+    if (!isset(achbotAudienceExecutionPlan($leaf,$now,false,1)['compiled']) ||
+        isset(achbotAudienceExecutionPlan($leaf,$now,false,2)['compiled']))
+        throw new RuntimeException('fixture_parameter_overhead');
+    $result=['overhead'=>achbotAudienceEligiblePage($db,$leaf,$now,0,'buyer')];
+    $d=['kind'=>'all','conditions'=>[$leaf,['kind'=>'registered','operator'=>'at_least','days'=>1]]];
+    $result['all']=achbotAudienceEligiblePage($db,$d,$now,0,'');
+    $result['after']=achbotAudienceEligiblePage($db,$d,$now,1001,'');
+    $result['search_same_row']=achbotAudienceEligiblePage($db,$d,$now,0,'needle');
+    $result['search_numeric']=achbotAudienceEligiblePage($db,$d,$now,0,'۲۰۰۱');
+    $d['conditions'][]=['kind'=>'agent','value'=>true];
+    $result['and_no_cross_row']=achbotAudienceMatches($db,2001,$d,$now);
+    $result['and_no_cross_row_page']=achbotAudienceEligiblePage($db,$d,$now,0,'2001');
 } elseif ($x['op']==='ratio') {
     $result=[];
     foreach ($x['cases'] as $case) $result[]=achbotPromotionRatio(...$case);
@@ -121,7 +172,7 @@ def main():
         def command(op,**kw):
             return base+[json.dumps(dict(op=op,now=now,**kw))]
         def run(op,**kw):
-            p=subprocess.run(command(op,**kw),env=env,capture_output=True,text=True,timeout=35)
+            p=subprocess.run(command(op,**kw),env=env,capture_output=True,text=True,timeout=120 if op in ('large_scope','large_identity') else 35)
             assert p.returncode==0,(op,p.stdout[-2000:],p.stderr[-3000:])
             return json.loads(p.stdout)
         sql("UPDATE users SET date='"+str(now-100*day)+"' WHERE userid=1001")
@@ -276,6 +327,36 @@ def main():
         cases.append('fixed_cross_addon_arithmetic_without_ratio_on_absent_dimension')
         cases.extend(['combined_money_volume_days_exact_and_per_item','explicit_caps_zero_unlimited_and_real_native_bound',
             'authoritative_commercial_routes_and_native_dimension_matrix'])
+        # Oversized independent dimensions are AND on the SAME order.
+        # The valid order for 1001 is in a different partition than expiry.
+        sql(f"""INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids)
+            VALUES (13,7,2,'Out of category',86400,1073741824,100,'',1,'fixture','[2]');
+            INSERT INTO orders_list(userid,token,transid,fileid,server_id,remark,expire_date,link,amount,status,date) VALUES
+            (1001,'extra-a','t',12,3,'valid-other-partition',{now+86400},'',100,1,'fixture'),
+            (2002,'extra-b','t',999,2,'wrong-plan',{now+86400},'',100,1,'fixture'),
+            (2002,'extra-c','t',11,99,'wrong-server',{now+86400},'',100,1,'fixture'),
+            (2003,'extra-d','t',13,2,'wrong-category',{now+86400},'',100,1,'fixture')""")
+        scope_result=run('large_scope')
+        assert scope_result['expired_without_valid']==[2004],scope_result
+        assert 1001 in scope_result['valid'] and 1001 in scope_result['expired']
+        assert 2002 not in scope_result['stored'] and 2003 not in scope_result['stored']
+        assert 2002 in scope_result['no_stored'] and 2003 in scope_result['no_valid']
+        cases.append('oversized_subscription_scope_cartesian_exists_negation_and_locked_facts')
+        # Exercise legacy duplicate numeric identity only on this disposable
+        # fixture. A search cannot combine the name from one physical row
+        # with a positive fact from another. Distinct numeric results remain
+        # sorted and unique; the actual admission path stays row-aligned.
+        sql("ALTER TABLE users DROP INDEX idx_users_userid_v1, ADD INDEX idx_users_userid_v1(userid)")
+        sql("INSERT INTO users(userid,name,username,refcode,date,is_agent) VALUES (2001,'needle','needle','0','invalid',1),(1001,'Duplicate','duplicate','0','1700000000',0)")
+        edge=run('large_identity')
+        assert edge=={'overhead':{'count':1,'ids':[2001],'more':False},
+            'all':{'count':2,'ids':[1001,2001],'more':False},
+            'after':{'count':2,'ids':[2001],'more':False},
+            'search_same_row':{'count':0,'ids':[],'more':False},
+            'search_numeric':{'count':1,'ids':[2001],'more':False},
+            'and_no_cross_row':False,'and_no_cross_row_page':{'count':0,'ids':[],'more':False}},edge
+        cases.append('oversized_query_overhead_and_distinct_numeric_physical_row_identity')
+
     result={'status':'PASS','complete':True,'cases':len(cases),'scenarios':cases,
         'audience_sets':{'unmoderated':all_members,'service_recipients':service_members},
         'external_requests':0,'production_mutations':0}

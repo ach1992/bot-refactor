@@ -59,13 +59,12 @@ function achbotAutomationFacts(mysqli $db,int $actor,int $primary,int $draft,arr
     $token=$rule===null?$approval:substr(hash('sha256',achbotBroadcastSnapshotJson([
         $approval,(int)$rule['id'],$rule['revision']
     ])),0,24);
-    [$where,$params]=achbotAudienceCompile($snapshot['definition'],$now);
-    $count=$locked?null:(int)achbotProviderRow($db,'SELECT COUNT(*) AS n FROM users u WHERE ('.$where.') AND '.
-        achbotBroadcastRecipientPredicate('marketing'),str_repeat('i',count($params)),$params)['n'];
+    $count=$locked?null:achbotAudienceCountWhere($db,$snapshot['definition'],$now,achbotBroadcastAudienceQuery('marketing',$now));
     return ['token'=>$token,'template_token'=>$template,'owner'=>$owner,'config'=>$config,'count'=>$count,'snapshot'=>$snapshot,'job'=>$job,'rule'=>$rule];
 }
 function achbotAutomationPreview(mysqli $db,int $actor,int $primary,int $draft,array $config,int $now): array {
     if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==0 ||
+        !$db->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ') ||
         !$db->begin_transaction()) throw new RuntimeException('automation_preview_begin');
     try {
         $facts=achbotAutomationFacts($db,$actor,$primary,$draft,$config,$now,false);
@@ -206,19 +205,44 @@ function achbotAutomationStateLocked(mysqli $db,int $actor,int $primary,int $id,
  * previous true episode during uncertainty, but do not dispatch to UNKNOWN.
  * Cooldown facts survive a false observation and terminal job cleanup. */
 function achbotAutomationObserveLocked(mysqli $db,int $id,array $snapshot,int $now,int $cooldown): void {
-    [$where,$params]=achbotAudienceCompile($snapshot['definition'],$now);
+    $definition=$snapshot['definition'];
+    $plan=achbotAudienceExecutionPlan($definition,$now,false,1);
     $allowed=achbotBroadcastRecipientPredicate('marketing');
-    achbotBroadcastQuery($db,'UPDATE broadcast_automation_members m LEFT JOIN users u
-        ON u.id=m.user_row_id AND u.userid=m.userid
-        SET m.eligible=0,m.sent_in_episode=0 WHERE m.automation_id=? AND m.eligible=1
-        AND (u.id IS NULL OR NOT COALESCE(('.$allowed.'),0) OR ('.$where.') IS FALSE)',[$id,...$params]);
+    $reset='UPDATE broadcast_automation_members m LEFT JOIN users u ON u.id=m.user_row_id AND u.userid=m.userid
+        SET m.eligible=0,m.sent_in_episode=0 WHERE m.automation_id=? AND m.eligible=1';
+    $insert='INSERT INTO broadcast_automation_members(automation_id,user_row_id,userid) SELECT ?,u.id,u.userid FROM users u WHERE ';
+    if (isset($plan['compiled'])) {
+        [$where,$params]=$plan['compiled'];
+        achbotBroadcastQuery($db,$reset.' AND (u.id IS NULL OR NOT COALESCE(('.$allowed.'),0) OR ('.$where.') IS FALSE)',[$id,...$params]);
+    } else achbotBroadcastQuery($db,$reset.' AND (u.id IS NULL OR NOT COALESCE(('.$allowed.'),0))',[$id]);
     // An externally replaced row is no longer the same recipient.
     achbotBroadcastQuery($db,'DELETE m FROM broadcast_automation_members m JOIN users u ON u.id=m.user_row_id
         WHERE m.automation_id=? AND m.userid<>u.userid',[$id]);
-    achbotBroadcastQuery($db,'INSERT INTO broadcast_automation_members(automation_id,user_row_id,userid)
-        SELECT ?,u.id,u.userid FROM users u WHERE ('.$where.') AND '.$allowed.'
-        ON DUPLICATE KEY UPDATE eligible=1',[$id,...$params]);
-    if ($db->warning_count!==0) throw new RuntimeException('automation_membership_warning');
+    if (isset($plan['compiled'])) {
+        achbotBroadcastQuery($db,$insert.'('.$where.') AND '.$allowed.' ON DUPLICATE KEY UPDATE eligible=1',[$id,...$params]);
+        if ($db->warning_count!==0) throw new RuntimeException('automation_membership_warning');
+    } else {
+        // Both false resets and true admissions use the same observation
+        // per locked row. UNKNOWN leaves the previous episode untouched.
+        achbotAudienceVisit($db,$definition,$now,['where'=>$allowed],static function(array $page) use($db,$id,$reset,$insert):bool {
+            $positive=[];$negative=[];
+            foreach ($page as $row) {
+                if ($row['matched']===true) $positive[]=$row['id'];
+                elseif ($row['matched']===false) $negative[]=$row['id'];
+            }
+            if ($negative) {
+                [$where,$params]=achbotAudienceIn('u.id',$negative);
+                achbotBroadcastQuery($db,$reset.' AND '.$where,[$id,...$params]);
+                if ($db->warning_count!==0) throw new RuntimeException('automation_membership_warning');
+            }
+            if ($positive) {
+                [$where,$params]=achbotAudienceIn('u.id',$positive);
+                achbotBroadcastQuery($db,$insert.$where.' ON DUPLICATE KEY UPDATE eligible=1',[$id,...$params]);
+                if ($db->warning_count!==0) throw new RuntimeException('automation_membership_warning');
+            }
+            return true;
+        },true);
+    }
     achbotBroadcastQuery($db,'DELETE FROM broadcast_automation_members WHERE automation_id=? AND eligible=0
         AND (last_admitted_at IS NULL OR ?=0 OR last_admitted_at<=?)',[$id,$cooldown,$now-$cooldown]);
 }
@@ -227,12 +251,7 @@ function achbotAutomationOccurrenceLocked(mysqli $db,array $rule,array $job,int 
     $snapshot=achbotBroadcastDraftSnapshot($job);
     if ($condition) {
         achbotAutomationObserveLocked($db,$id,$snapshot,$now,$cooldown);
-        [$where,$params]=achbotAudienceCompile($snapshot['definition'],$now);
-        if (!achbotProviderRow($db,'SELECT m.user_row_id FROM broadcast_automation_members m JOIN users u ON u.id=m.user_row_id AND u.userid=m.userid
-            WHERE m.automation_id=? AND m.eligible=1 AND (m.sent_in_episode=0 OR ?>0)
-            AND (m.last_admitted_at IS NULL OR ?=0 OR m.last_admitted_at<=?) AND ('.$where.') AND '.
-            achbotBroadcastRecipientPredicate('marketing').' LIMIT 1',str_repeat('i',4+count($params)),[$id,$cooldown,$cooldown,$now-$cooldown,...$params]))
-            return null;
+        if (!achbotBroadcastAudienceHasRecipient($db,$snapshot,'marketing',$now,$id,$cooldown)) return null;
     }
     achbotBroadcastQuery($db,"INSERT INTO send_list(type,title,text,text_html,chat_id,message_id,file_id,state,target_group,
         audience_snapshot,audience_frozen_at,confirmed_by,delivery_purpose,automation_id,occurrence_at,automation_actor_row_id,tracking_seconds,attribution_seconds,button_definition,copy_origin)
@@ -345,9 +364,7 @@ function achbotAutomationReviewFacts(mysqli $db,int $actor,int $primary,int $id,
     $template=achbotBroadcastConfirmToken($job,$current,$actor);
     $approval=substr(hash('sha256',achbotBroadcastSnapshotJson([$template,$owner,$config])),0,24);
     $token=substr(hash('sha256',achbotBroadcastSnapshotJson([$id,$rule['revision'],$approval])),0,24);
-    [$where,$params]=achbotAudienceCompile($current['definition'],$now);
-    $count=$locked?null:(int)achbotProviderRow($db,'SELECT COUNT(*) AS n FROM users u WHERE ('.$where.') AND '.
-        achbotBroadcastRecipientPredicate('marketing'),str_repeat('i',count($params)),$params)['n'];
+    $count=$locked?null:achbotAudienceCountWhere($db,$current['definition'],$now,achbotBroadcastAudienceQuery('marketing',$now));
     return ['rule'=>$rule,'job'=>$job,'snapshot'=>$current,'config'=>$config,'token'=>$token,'approval'=>$approval,'owner'=>$owner,'count'=>$count];
 }
 function achbotAutomationReapproveLocked(mysqli $db,int $actor,int $primary,int $id,string $token,int $now): void {

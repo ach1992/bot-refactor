@@ -59,26 +59,34 @@ function achbotMarketingSetPreference(mysqli $db,int $actor,bool $enabled,?int $
 function achbotMarketingGroupPlan(mysqli $db,int $actor,int $scope,int $now,bool $locked=false): array {
     $segment=$scope===0?null:achbotSegmentRead($db,$scope,$now,$locked);
     if ($scope<0 || ($scope!==0 && !$segment)) throw new DomainException('marketing_group_unavailable');
-    [$where,$params]=achbotAudienceCompile($segment['definition']??['kind'=>'everyone'],$now,$locked);
-    if ($locked) $where='('.$where.') AND '.achbotAudienceRecipientPredicate().' AND NOT '.achbotMarketingEnabledSql();
-    $s=achbotProviderStatement($db,'SELECT u.id,u.userid,u.marketing_revision, '.
-        achbotMarketingEnabledSql().' AS enabled, '.achbotAudienceRecipientPredicate().' AS eligible
-        FROM users u WHERE ('.$where.') ORDER BY u.id'.($locked?' FOR UPDATE':''),
-        str_repeat('i',count($params)),$params);
+    $definition=$segment['definition']??['kind'=>'everyone'];
+    $filter=$locked?achbotAudienceRecipientPredicate().' AND NOT '.achbotMarketingEnabledSql():'1';
+    $fields='u.marketing_revision, '.achbotMarketingEnabledSql().' AS enabled, '.achbotAudienceRecipientPredicate().' AS eligible';
+    $plan=achbotAudienceExecutionPlan($definition,$now,$locked,0);
     $enabled=0;$excluded=0;$ids=[];
     $hash=hash_init('sha256');
     hash_update($hash,json_encode([$actor,$scope,$segment['revision']??null],JSON_THROW_ON_ERROR));
-    try {
-        $rows=$s->get_result();
-        if (!$rows) throw new RuntimeException('marketing_group_read_failed');
-        while ($row=$rows->fetch_assoc()) {
-            if (!(int)$row['eligible']) {$excluded++;continue;}
-            if ((int)$row['enabled']) {$enabled++;continue;}
-            $ids[]=(int)$row['id'];
-            hash_update($hash,json_encode([(int)$row['id'],(int)$row['userid'],(int)$row['marketing_revision']],JSON_THROW_ON_ERROR));
-        }
-        $rows->free();
-    } finally {$s->close();}
+    $observe=static function(array $row) use(&$enabled,&$excluded,&$ids,$hash):void {
+        if (!(int)$row['eligible']) {$excluded++;return;}
+        if ((int)$row['enabled']) {$enabled++;return;}
+        $ids[]=(int)$row['id'];
+        hash_update($hash,json_encode([(int)$row['id'],(int)$row['userid'],(int)$row['marketing_revision']],JSON_THROW_ON_ERROR));
+    };
+    if (isset($plan['compiled'])) {
+        [$where,$params]=$plan['compiled'];
+        $s=achbotProviderStatement($db,'SELECT u.id,u.userid, '.$fields.' FROM users u WHERE ('.$where.') AND ('.$filter.') ORDER BY u.id'.($locked?' FOR UPDATE':''),
+            str_repeat('i',count($params)),$params);
+        try {
+            $rows=$s->get_result();
+            if (!$rows) throw new RuntimeException('marketing_group_read_failed');
+            while ($row=$rows->fetch_assoc()) $observe($row);
+            $rows->free();
+        } finally {$s->close();}
+    } else achbotAudienceVisit($db,$definition,$now,['where'=>$filter,'fields'=>$fields],
+        static function(array $page) use($observe):bool {
+            foreach ($page as $row) if ($row['matched']===true) $observe($row);
+            return true;
+        },$locked);
     return ['title'=>$segment['title']??null,'enabled'=>$enabled,'disabled'=>count($ids),
         'excluded'=>$excluded,'ids'=>$ids,'token'=>substr(hash_final($hash),0,24)];
 }

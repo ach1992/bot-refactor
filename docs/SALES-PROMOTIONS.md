@@ -150,6 +150,21 @@ archived groups. New creation prompts for a name and starts with implicit
 everyone. Existing edits start from the live revision; similar-group
 creation copies the saved conditions into a separate new definition.
 
+Reusable-definition consumers use the same typed audience compiler and
+execution planner.
+A definition that exceeds the native prepared-statement parameter budget
+(including each consumer's join, search, cursor and write parameters) is
+evaluated in bounded, row-aligned pages, without limiting the configured
+audience or materializing a second membership store. Ordinary definitions
+retain the single-statement path. Subscription scope dimensions remain
+AND-constrained on the same order; negative/expired-without-valid facts
+apply to the complete existential scope. Eligible-member inspection
+deduplicates numeric identities after matching the same physical row.
+Broadcast recipient purpose, conditional episodes and cooldown, and
+marketing-preference restoration remain separate consumer policies.
+Partitioned admission writes stay in the original owning transaction;
+failure rolls back all pages and their checkpoints.
+
 - A working session belongs to the authorized actor's Telegram editor
   state. Only explicit temporary Save creates or replaces its persistent
   draft snapshot and returns to the list. Back within the editor keeps

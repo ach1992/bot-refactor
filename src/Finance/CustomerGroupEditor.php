@@ -413,7 +413,10 @@ function achbotGroupCheckLines(mysqli $db,?int $row,array $node,int $now,string 
     return $lines;
 }
 function achbotGroupCheckSections(mysqli $db,array $e,int $now): array {
-    if (!$db->begin_transaction(MYSQLI_TRANS_START_READ_ONLY)) throw new RuntimeException('group_check_begin');
+    if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==0 ||
+        !$db->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ') ||
+        !$db->begin_transaction(MYSQLI_TRANS_START_READ_ONLY|MYSQLI_TRANS_START_WITH_CONSISTENT_SNAPSHOT))
+        throw new RuntimeException('group_check_begin');
     try {
         $q=achbotProviderStatement($db,'SELECT id FROM users WHERE userid=? LIMIT 2','i',[$e['check_uid']]);
         $ids=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
@@ -434,7 +437,10 @@ function achbotGroupCheckSections(mysqli $db,array $e,int $now): array {
     } catch (Throwable $error) {$db->rollback();throw $error;}
 }
 function achbotGroupMembersPage(mysqli $db,array $e,int $now): array {
-    if (!$db->begin_transaction(MYSQLI_TRANS_START_READ_ONLY)) throw new RuntimeException('group_members_begin');
+    if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==0 ||
+        !$db->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ') ||
+        !$db->begin_transaction(MYSQLI_TRANS_START_READ_ONLY|MYSQLI_TRANS_START_WITH_CONSISTENT_SNAPSHOT))
+        throw new RuntimeException('group_members_begin');
     try {
         $f=$e['members']??[];$draft=$e['draft'];
         if (!empty($e['read_only'])) {
