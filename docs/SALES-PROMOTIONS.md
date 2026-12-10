@@ -84,8 +84,10 @@ pausing is never a modification of an issued invoice or funded service.
   same durable draft owner. Confirming the exact preview creates the coupon
   once under the case-insensitive code lease; explicit save keeps a draft only.
   Retired wizard, direct-edit callbacks and legacy eligibility/target execution
-  are removed. Reconcile old rule data and unfinished drafts before upgrade;
-  missing canonical configuration is not an implicit all-customers rule.
+  are removed. Reconcile old live rule data and discard affected pre-upgrade
+  open legacy coupon drafts during the authorized migration; follow the
+  [upgrade runbook](SALES-CAMPAIGN-UPGRADE.md). Missing canonical
+  configuration is not an implicit all-customers rule.
   Unrelated edits preserve the actual expiry and financial evidence.
   Remaining allowance uses the original adjustment journal and must not
   overwrite concurrent consumption or reserved capacity.
