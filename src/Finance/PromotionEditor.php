@@ -817,6 +817,18 @@ function achbotPromotionNavigation(?array $editor,string $mode,int $id): ?array 
     return is_array($nav) && ($nav['mode']??null)===$mode && ($nav['id']??null)===$id &&
         is_string($nav['token']??null) && is_array($nav['back']??null)?$nav:null;
 }
+function achbotPromotionConfirmationNavigation(string $mode,int $id,?array $nav,?array $browser): array {
+    if ($browser!==null) {
+        unset($browser['selected_key'],$browser['selected_revision']);
+        $browser['screen']='draft_list';$browser['field']=null;
+        return ['token'=>bin2hex(random_bytes(8)),'mode'=>$mode,'id'=>$id,
+            'back'=>['kind'=>'drafts','browser'=>$browser]];
+    }
+    if ($nav===null) return ['token'=>bin2hex(random_bytes(8)),'mode'=>$mode,'id'=>$id,
+        'back'=>['kind'=>'list','after'=>0,'query'=>null,'archived'=>false]];
+    $nav['id']=$id;
+    return $nav;
+}
 function achbotPromotionBrowseState(?array $nav): ?array {
     return $nav===null?null:['token'=>$nav['token'],'draft'=>['mode'=>'browse'],'field'=>null,'nav'=>$nav];
 }
@@ -826,6 +838,20 @@ function achbotPromotionUserNavigation(array $user,string $mode,int $id): ?array
     return is_array($editor)?achbotPromotionNavigation($editor,$mode,$id):null;
 }
 function achbotPromotionDetailView(mysqli $db,string $mode,int $id,int $page=0,?int $capturedCount=null,?string $tag=null,?array $nav=null): array {
+    if ($mode!=='coupon') return achbotPromotionDetailSnapshot($db,$mode,$id,$page,$capturedCount,$tag,$nav);
+    // Like the financial report, the saved coupon's rule, references and
+    // usage must belong to one read-only consistent database observation.
+    if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==0 ||
+        !$db->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ') ||
+        !$db->begin_transaction(MYSQLI_TRANS_START_READ_ONLY|MYSQLI_TRANS_START_WITH_CONSISTENT_SNAPSHOT))
+        throw new RuntimeException('promotion_detail_snapshot');
+    try {
+        $view=achbotPromotionDetailSnapshot($db,$mode,$id,$page,$capturedCount,$tag,$nav);
+        if (!$db->commit()) throw new RuntimeException('promotion_detail_snapshot');
+        return $view;
+    } catch (Throwable $error) {$db->rollback();throw $error;}
+}
+function achbotPromotionDetailSnapshot(mysqli $db,string $mode,int $id,int $page,?int $capturedCount,?string $tag,?array $nav): array {
     $now=time();$rows=[];$pages=null;$identity=null;$count=null;$archived=false;$durationNote=null;
     if ($mode==='segment') {
         require_once __DIR__.'/CustomerGroupEditor.php';
@@ -876,7 +902,7 @@ function achbotPromotionDetailView(mysqli $db,string $mode,int $id,int $page=0,?
                             [achbotMessage('payment.campaigns.quota_available'),$format($quota['available'])]
                         ]);
                     }
-                    $sections[]=['heading'=>achbotMessage('payment.promotions.reports'),'lines'=>[achbotPromotionCouponUsage($db,$r)]];
+                    $sections[]=['heading'=>achbotMessage('payment.promotions.reports'),'lines'=>[achbotPromotionCouponUsage($db,$r,$quota)]];
                 }
                 $pages=achbotPromotionRichPreviewPages($sections,$durationNote===null?[]:[\AchBot\Presentation\AdminRich\paragraph(str_repeat('0',200))]);
                 if ($mode!=='coupon' && !in_array($status,['ended','archived'],true) && $preview['token']!==null && !(int)$r['is_active'])
@@ -934,7 +960,7 @@ function achbotPromotionDetailView(mysqli $db,string $mode,int $id,int $page=0,?
     return [$body,achbotPromotionKeyboard($rows)];
 }
 
-function achbotPromotionCouponUsage(mysqli $db,array $row): string {
+function achbotPromotionCouponUsage(mysqli $db,array $row,?array $quota=null): string {
     $usage=achbotProviderRow($db,"SELECT COALESCE(SUM(state='held'),0) AS held,
         COALESCE(SUM(state IN ('consumed','restored')),0) AS consumed,COALESCE(SUM(state='restored'),0) AS restored
         FROM discount_redemptions WHERE discount_id=?",'i',[(int)$row['id']]);
@@ -946,9 +972,10 @@ function achbotPromotionCouponUsage(mysqli $db,array $row): string {
             'discount_id'=>(int)$row['id']
         ]+achbotDiagnosticLocalFailure($error),'warning');
     }
+    $held=$quota['held']??(int)$usage['held'];
+    $available=$quota['available']??((int)$row['expire_count']===-1?-1:max(0,(int)$row['expire_count']-$held));
     return achbotPromotionPreviewLiteral(achbotMessageHtml('payment.discounts.admin_usage',[
-        'available'=>(int)$row['expire_count']===-1?achbotMessage('payment.discount_administration.add_discount_code.text.5e6ee5eaa1'):
-            max(0,(int)$row['expire_count']-(int)$usage['held']),
-        'held'=>(int)$usage['held'],'consumed'=>(int)$usage['consumed'],'restored'=>(int)$usage['restored'],
+        'available'=>$available===-1?achbotMessage('payment.discount_administration.add_discount_code.text.5e6ee5eaa1'):$available,
+        'held'=>$held,'consumed'=>(int)$usage['consumed'],'restored'=>(int)$usage['restored'],
         'legacy'=>$legacyCount]));
 }

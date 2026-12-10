@@ -71,17 +71,16 @@ function achbotCommercialExit(array $cached,array $e,bool $save,int $now): void 
     if ($save) {
         achbotPromotionEditorApply($e['draft'],'title',$e['draft']['title'],$now);
         if ($mode==='coupon' && ($nav['back']['kind']??null)==='list')
-            [$next,$view]=achbotPromotionReturnView($connection,$nav);
+            [$next,$view]=achbotPromotionReturnView($connection,$nav,$actor,$primary);
         else $view=achbotPromotionListView($connection,$mode,0);
         $view[0]=achbotMessage('payment.customer_groups.draft_saved')."\n\n".$view[0];
     } elseif (isset($e['return_draft'])) {
-        $next=$e['return_draft'];$next['token']=bin2hex(random_bytes(8));$next['screen']='draft_list';
-        unset($next['selected_key'],$next['selected_revision']);
+        $next=achbotGroupDraftListState($connection,$actor,$primary,$e['return_draft']);
         $view=achbotGroupView($connection,$next,$actor,$primary,$now);
     } elseif ($e['draft']['id']!==null) {
         $next=achbotPromotionBrowseState($nav);
         $view=achbotPromotionDetailView($connection,$mode,$e['draft']['id'],nav:$nav);
-    } elseif ($nav!==null) [$next,$view]=achbotPromotionReturnView($connection,$nav);
+    } elseif ($nav!==null) [$next,$view]=achbotPromotionReturnView($connection,$nav,$actor,$primary);
     else $view=achbotPromotionListView($connection,$mode,0);
     achbotGroupRouteTransition($cached,$next,$save?static fn(mysqli $db)=>achbotPromotionWorkingSaveLocked($db,$actor,$primary,$e):null);
     achbotPromotionEmit($view,true);
@@ -95,10 +94,8 @@ function achbotCommercialConfirm(array $cached,array $e,int $now): void {
         !hash_equals($e['preview']['token'],$current['token']??''))
         throw new DomainException('promotion_preview_stale');
     $action=$e['draft']['id']===null?'activate':'apply';
-    $next=static function() use(&$id,&$nav,$mode): array {
-        if ($nav===null) $nav=['token'=>bin2hex(random_bytes(8)),'mode'=>$mode,'id'=>$id,
-            'back'=>['kind'=>'list','after'=>0,'query'=>null,'archived'=>false]];
-        else $nav['id']=$id;
+    $next=static function() use(&$id,&$nav,$mode,$e): array {
+        $nav=achbotPromotionConfirmationNavigation($mode,$id,$nav,$e['return_draft']??null);
         return achbotPromotionBrowseState($nav);
     };
     $lease=null;

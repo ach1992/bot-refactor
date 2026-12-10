@@ -39,6 +39,15 @@ class PromotionPreviewRaceConnection extends mysqli {
                 file_put_contents(dirname($GLOBALS['argv'][2]).'/projection_'.$GLOBALS['spec']['projection_wait'].'.waiting','waiting');
             }
         }
+        $gate=$GLOBALS['spec']['coupon_detail_gate']??null;
+        if (!$this->edited && $gate && str_starts_with($query,'SELECT r.expire_count,r.can_use,')) {
+            $this->edited=true;
+            $path=dirname($GLOBALS['argv'][2]).'/coupon_detail_'.$gate;
+            file_put_contents($path.'.ready','rule already read');
+            $until=microtime(true)+14;
+            while (!is_file($path.'.go') && microtime(true)<$until) usleep(20000);
+            if (!is_file($path.'.go')) throw new RuntimeException('fixture_coupon_detail_gate_timeout');
+        }
         $edit=$GLOBALS['spec']['preview_segment_edit']??null;
         if (!$this->edited && $edit && str_starts_with($query,'SELECT COUNT(*) AS n FROM users u WHERE')) {
             $this->edited=true;
@@ -1184,6 +1193,7 @@ def main():
         original=sql(f"SELECT revision,payload FROM promotion_admin_drafts WHERE draft_key='{key}'")
         assert original and sql("SELECT COUNT(*) FROM discounts WHERE hash_id='Guided_Coupon_252'")=='0'
         r=admin(callback='promoCouponDrafts')
+        r=group_action(r,'search');r=admin(text='Guided_Coupon_252')
         r=group_path(r,'draft_'+key,'resume')
         r=guide(r,'preview')
         r,coupon_view,_=read_preview(r)
@@ -1197,6 +1207,14 @@ def main():
         assert sql(f"SELECT revision,payload FROM promotion_admin_drafts WHERE draft_key='{key}'")==original
         r=save(r)
         assert sql("SELECT CONCAT(amount,':',expire_count,':',can_use,':',is_active) FROM discounts WHERE hash_id='Guided_Coupon_252'")=='0:10:1:1',r
+        created=int(sql("SELECT id FROM discounts WHERE hash_id='Guided_Coupon_252'"))
+        back=next(b for b in buttons(r) if b.startswith('promoBack_'))
+        r=admin(callback=f'promoView_coupon_{created}')
+        assert back in buttons(r),r
+        r=admin(callback=back)
+        assert working()['screen']=='draft_list' and working()['query']=='Guided_Coupon_252'
+        assert not any(b.split('_',2)[-1].startswith('draft_') for b in buttons(r)),r
+        r=group_action(r,'back')
         r=open_edit('coupon');r=admin(text='guided_coupon_252')
         assert not buttons(r) and working()['draft']['code']=='',r
         assert sql("SELECT COUNT(*) FROM discounts WHERE LOWER(hash_id)='guided_coupon_252'")=='1'
@@ -1254,7 +1272,8 @@ def main():
         r=guide(r,'save')
         assert sql("SELECT COUNT(*) FROM discounts WHERE title='Winter gift'")=='0'
         assert r['user']['step']=='none' and 'promoCampaignDrafts' in buttons(r),r
-        r=admin(callback='promoCampaignDrafts');r=group_path(r,'draft_'+key,'resume')
+        r=admin(callback='promoCampaignDrafts');r=group_action(r,'search');r=admin(text='Winter gift')
+        r=group_path(r,'draft_'+key,'resume')
         r=guide(r,'preview');old_apply=next_button(r,'confirm')
         sql(f"UPDATE customer_segments SET revision=REPEAT('e',32) WHERE id={sid}")
         admin(callback=old_apply)
@@ -1263,8 +1282,11 @@ def main():
         rid=int(sql("SELECT id FROM discounts WHERE title='Winter gift'"))
         assert rid>0 and sql(f"SELECT is_active,enabled_at IS NOT NULL FROM discounts WHERE id={rid}")=='1\t1',r
         assert sql(f"SELECT state FROM promotion_admin_drafts WHERE draft_key='{key}'")=='applied'
+        r=admin(callback=next(b for b in buttons(r) if b.startswith('promoBack_')))
+        assert working()['screen']=='draft_list' and working()['query']=='Winter gift',r
         admin(callback=old_apply)
         assert sql("SELECT COUNT(*) FROM discounts WHERE title='Winter gift'")=='1'
+        r=group_action(r,'back')
         cases.append('actual_admin_campaign_draft_preview_explicit_enable_and_stale_editor')
         before=sql('SELECT COUNT(*) FROM pays')
         cat=run('catalogue',callback='selectCategory1_2_none')
@@ -1415,9 +1437,36 @@ def main():
         assert json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['draft']['filter']==[]
         assert not report_reset_labels(rv) and catalog_message('payment.promotions.report_reset') in visible_body(rv['events'][-1][1]),rv
         cases.append('campaign_actual_report_filters')
-        # Original no-effect resolution restores both rule allocations once.
-        rr=run('discount_refund_fixture',operation=op)['events'][0][1]
-        assert rr['status']=='refunded' and rr['retained']==0,rr
+        # Interleave the actual authorized refund between the saved coupon
+        # rule read and the quota query. The rendered view must remain at
+        # its original observation, then a fresh view sees the refund.
+        assert sql(f"SELECT expire_count FROM discounts WHERE id={cid}")=='2'
+        old_detail=admin(callback=f'promoView_coupon_{cid}')
+        gate=w/'coupon_detail_refund'
+        with ThreadPoolExecutor(1) as pool:
+            f=pool.submit(admin,callback=f'promoView_coupon_{cid}',coupon_detail_gate='refund')
+            try:
+                deadline=time.monotonic()+10
+                while not gate.with_suffix('.ready').exists() and time.monotonic()<deadline and not f.done():time.sleep(.02)
+                assert gate.with_suffix('.ready').exists(),'coupon detail did not reach quota read'
+                rr=run('discount_refund_fixture',operation=op)['events'][0][1]
+                assert rr['status']=='refunded' and rr['retained']==0,rr
+                assert sql(f"SELECT expire_count FROM discounts WHERE id={cid}")=='3'
+                after_refund=business_snapshot()
+            finally:gate.with_suffix('.go').write_text('go')
+            during=f.result()
+        assert rich_payload(during)==rich_payload(old_detail),(during,old_detail)
+        assert business_snapshot()==after_refund
+        fresh=admin(callback=f'promoView_coupon_{cid}')
+        assert rich_payload(fresh)!=rich_payload(old_detail)
+        assert not any(b.startswith('promoV_') for b in buttons(old_detail)+buttons(fresh))
+        quota_heading=catalog_message('payment.coupons.quota_current')
+        _,old_sections,_=read_preview(old_detail,'promoV_',reverse=False)
+        _,new_sections,_=read_preview(fresh,'promoV_',reverse=False)
+        assert message_field('remaining','2') in old_sections[quota_heading],old_sections
+        assert message_field('remaining','3') in new_sections[quota_heading],new_sections
+        assert business_snapshot()==after_refund
+        cases.append('coupon_saved_detail_consistent_snapshot_across_actual_refund')
         assert sql(f"SELECT GROUP_CONCAT(state ORDER BY discount_id) FROM discount_redemptions WHERE service_operation_id={op}")=='restored,restored'
         assert sql(f"SELECT expire_count FROM discounts WHERE id={rid}")=='2'
         rep=run('promotion_report',rule=rid)['events'][0][1]
@@ -2946,6 +2995,7 @@ def main():
         assert sql(f"SELECT payload FROM promotion_admin_drafts WHERE draft_key='{key}'")==snapshot
         r=group_action(r,'draft_'+key);r=group_path(r,'delete','delete_confirm')
         assert sql(f"SELECT COUNT(*) FROM promotion_admin_drafts WHERE draft_key='{key}'")=='0'
+        assert working()['screen']=='draft_list' and working()['query']=='nav-fixture-saved-draft',r
         r=group_action(r,'back')
         cases.append('navigation_keyset_search_create_apply_resume_discard_save_exit')
 
@@ -3011,6 +3061,48 @@ def main():
         r=admin(callback=back_button(r))
         assert any(b.startswith(f'promoO_coupon_{target}_') and b.endswith('_a') for b in buttons(r)),r
         cases.append('navigation_coupon_page_detail_toggle_grant_archive_cancel_and_back')
+
+        # Three bottom drafts are authored through the actual editor.
+        # Newer synthetic drafts supply the page boundary without repeating
+        # the same native input workflow twenty times.
+        existing=int(sql("SELECT id FROM discounts WHERE hash_id='nav-coupon-0'"))
+        r=open_edit('coupon');r=admin(text='DRAFT_ORIGIN_NEW');r=field(r,'money','10')
+        new_key=working()['working_key'];r=guide(r,'save')
+        r=open_edit('coupon',existing);r=field(r,'title','DRAFT_ORIGIN_EDIT')
+        edit_key=working()['working_key'];r=guide(r,'save')
+        r=open_edit('coupon');r=admin(text='DRAFT_ORIGIN_DELETE');r=field(r,'money','11')
+        delete_key=working()['working_key'];r=guide(r,'save')
+        for i in range(20):
+            name=f'DRAFT_ORIGIN_PAGE_{i:02}'
+            sql(f"""INSERT INTO promotion_admin_drafts(draft_key,revision,actor,actor_row_id,mode,subject_id,payload)
+                SELECT REPLACE(UUID(),'-',''),REPLACE(UUID(),'-',''),actor,actor_row_id,mode,subject_id,
+                JSON_SET(payload,'$.code','{name}','$.title','{name}') FROM promotion_admin_drafts WHERE draft_key='{new_key}'""")
+        r=admin(callback='promoCouponDrafts');r=group_action(r,'search');r=admin(text='DRAFT_ORIGIN')
+        next_action=next(b.split('_',2)[-1] for b in buttons(r) if b.split('_',2)[-1].startswith('next_'))
+        r=group_action(r,next_action);origin=working()
+        assert origin['after']['draft_key']==next_action[5:] and origin['history']==[None]
+        assert all(any(b.endswith('_draft_'+k) for b in buttons(r)) for k in (new_key,edit_key,delete_key))
+        # A different task-owned synthetic draft at the previous page
+        # boundary disappears. The captured position must remain usable.
+        sql(f"DELETE FROM promotion_admin_drafts WHERE draft_key='{origin['after']['draft_key']}' AND state='open'")
+        r=group_path(r,'draft_'+new_key,'resume');r=save(r)
+        new_id=int(sql("SELECT id FROM discounts WHERE hash_id='DRAFT_ORIGIN_NEW'"))
+        r=admin(callback=f'promoView_coupon_{new_id}')
+        r=admin(callback=back_button(r));state=working()
+        assert state['query']==origin['query'] and state['after']==origin['after'] and state['history']==origin['history']
+        assert not any(b.endswith('_draft_'+new_key) for b in buttons(r))
+        r=group_path(r,'draft_'+edit_key,'resume');r=save(r)
+        assert sql(f"SELECT title FROM discounts WHERE id={existing}")=='DRAFT_ORIGIN_EDIT'
+        r=admin(callback=back_button(r));state=working()
+        assert state['after']==origin['after'] and state['query']==origin['query']
+        assert any(b.endswith('_draft_'+delete_key) for b in buttons(r))
+        r=group_path(r,'draft_'+delete_key,'delete','delete_confirm');state=working()
+        assert state['after'] is None and not state['history'] and state['query']==origin['query']
+        assert 'selected_key' not in state and 'selected_revision' not in state
+        assert sql(f"SELECT COUNT(*) FROM promotion_admin_drafts WHERE draft_key='{delete_key}'")=='0'
+        assert len([b for b in buttons(r) if b.split('_',2)[-1].startswith('draft_')])==19,r
+        cases.append('shared_draft_origin_search_page_apply_delete_and_missing_cursor')
+
 
     result=dict(status='PASS',complete=True,cases=len(cases),scenarios=cases,external_requests=0,production_mutations=0)
     if args.report:args.report.write_text(json.dumps(result))

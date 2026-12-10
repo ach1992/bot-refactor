@@ -429,9 +429,12 @@ function achbotPromotionListNavigation(string $mode,int $id,int $after,string $m
     return ['token'=>bin2hex(random_bytes(8)),'mode'=>$mode,'id'=>$id,
         'back'=>['kind'=>'list','after'=>$after,'query'=>$query,'archived'=>$archived]];
 }
-function achbotPromotionReturnView(mysqli $db,array $nav): array {
+function achbotPromotionReturnView(mysqli $db,array $nav,int $actor,int $primary): array {
     $back=$nav['back'];$mode=$nav['mode'];$e=null;
-    if ($back['kind']==='dependency') {
+    if ($back['kind']==='drafts') {
+        $e=achbotGroupDraftListState($db,$actor,$primary,$back['browser']);
+        $view=achbotGroupView($db,$e,$actor,$primary,time());
+    } elseif ($back['kind']==='dependency') {
         $e=achbotPromotionBrowseState($back['parent']);
         $view=achbotPromotionDependencyView($db,$back['group'],$back['page']);
     } else {
@@ -503,7 +506,7 @@ try {
         $nav=$promoEditor['nav']??null;
         if (!$promoStep || ($promoEditor['draft']['mode']??null)!=='browse' || !is_array($nav) ||
             !hash_equals($nav['token'],$m[1])) throw new DomainException('promotion_editor_stale');
-        [$e,$view]=achbotPromotionReturnView($connection,$nav);
+        [$e,$view]=achbotPromotionReturnView($connection,$nav,$promoActor,$promoPrimary);
         if (!achbotPromotionEditorTransition($userInfo,$e)) throw new DomainException('promotion_editor_stale');
         achbotPromotionEmit($view,true);return;
     }
@@ -766,7 +769,7 @@ try {
     if ($promoCallback && preg_match('/^promoD_([a-f0-9]{16})$/D',$data,$m) &&
         hash_equals($promoEditor['token'],$m[1])) {
         $nav=achbotPromotionNavigation($promoEditor,$draft['mode'],(int)$draft['id']);
-        if ($nav!==null && $nav['id']===0) [$next,$view]=achbotPromotionReturnView($connection,$nav);
+        if ($nav!==null && $nav['id']===0) [$next,$view]=achbotPromotionReturnView($connection,$nav,$promoActor,$promoPrimary);
         else {$next=achbotPromotionBrowseState($nav);$view=null;}
         if (!achbotPromotionEditorTransition($userInfo,$next,static function(mysqli $db) use($promoActor,$promoPrimary,$promoEditor):void {
             achbotPromotionDraftDiscardLocked($db,$promoActor,$promoPrimary,$promoEditor['draft_key'],$promoEditor['draft_revision']);

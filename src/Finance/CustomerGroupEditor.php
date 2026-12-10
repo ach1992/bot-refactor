@@ -467,6 +467,18 @@ function achbotGroupDraftBrowse(?array $row=null,string $mode='segment'): array 
     if ($row!==null) {$e['selected_key']=$row['draft_key'];$e['selected_revision']=$row['revision'];}
     return $e;
 }
+/** Restore a browser, not its now-consumed selection. If its last page
+ * disappeared, walk back to the nearest populated page without losing search. */
+function achbotGroupDraftListState(mysqli $db,int $actor,int $primary,array $e): array {
+    $e['screen']='draft_list';$e['field']=null;$e['token']=bin2hex(random_bytes(8));
+    unset($e['selected_key'],$e['selected_revision']);
+    while ($e['after']!==null) {
+        if (is_array($e['after']) &&
+            achbotPromotionDraftList($db,$actor,$primary,$e['after'],$e['draft']['mode'],$e['query'])) break;
+        $e['after']=$e['history']?array_pop($e['history']):null;
+    }
+    return $e;
+}
 function achbotGroupDraftSelected(mysqli $db,int $actor,int $primary,array $e): array {
     $row=achbotPromotionDraftRead($db,$actor,$primary,$e['selected_key']);
     if (!$row || $row['mode']!==$e['draft']['mode'] || $row['state']!=='open' || !hash_equals($row['revision'],$e['selected_revision']))

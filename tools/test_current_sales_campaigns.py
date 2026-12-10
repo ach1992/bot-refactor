@@ -206,7 +206,10 @@ def verify_campaigns():
         sql(f"UPDATE discounts SET starts_at={start} WHERE id={ident}")
         r=run(callback=f'promoView_campaign_{ident}')
         back=next(b['callback_data'] for b in controls(r) if b['callback_data'].startswith('promoBack_'))
-        assert any(b['callback_data'].startswith('promoO_campaign_') for b in controls(run(callback=back)))
+        r=run(callback=back)
+        assert state()['screen']=='draft_list' and state()['query']=='',r
+        assert message('payment.campaigns.draft_empty') in body(r),r
+        assert any(b['callback_data'].startswith('promoO_campaign_') for b in controls(tap(r,'back')))
         r=run(callback=f'promoView_campaign_{ident}')
         r=follow(r,'promoState_pause_')
         assert sql(f"SELECT is_active FROM discounts WHERE id={ident}")=='0'

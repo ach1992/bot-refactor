@@ -53,7 +53,7 @@ function achbotPromotionDraftSearch(?string $mode,string $query): array {
     if ($mode==='coupon') return [" AND ($title OR $code)",'ss',[$pattern,$pattern]];
     return [" AND $title",'s',[$pattern]];
 }
-function achbotPromotionDraftList(mysqli $db,int $actor,int $primary,?string $after=null,?string $mode=null,?string $query=null): array {
+function achbotPromotionDraftList(mysqli $db,int $actor,int $primary,string|array|null $after=null,?string $mode=null,?string $query=null): array {
     $owner=achbotPromotionDraftActor($db,$actor,$primary,false);
     $sql="SELECT draft_key,revision,mode,subject_id,updated_at,payload
         FROM promotion_admin_drafts WHERE actor=? AND actor_row_id=? AND state='open'";
@@ -64,10 +64,13 @@ function achbotPromotionDraftList(mysqli $db,int $actor,int $primary,?string $af
         $sql.=$predicate;$types.=$signature;array_push($params,...$values);
     }
     if ($after!==null) {
-        $cursor=achbotPromotionDraftRead($db,$actor,$primary,$after);
+        // The scoped browser captures the original sort position. A saved
+        // draft can subsequently move, be applied or disappear.
+        $cursor=is_array($after)?$after:achbotPromotionDraftRead($db,$actor,$primary,$after);
         if (!$cursor) throw new DomainException('promotion_draft_missing');
+        achbotPromotionDraftKey($cursor['draft_key']);
         $sql.=' AND (updated_at<? OR (updated_at=? AND draft_key<?))';
-        $types.='sss';array_push($params,$cursor['updated_at'],$cursor['updated_at'],$after);
+        $types.='sss';array_push($params,$cursor['updated_at'],$cursor['updated_at'],$cursor['draft_key']);
     }
     $q=achbotProviderStatement($db,$sql.' ORDER BY updated_at DESC,draft_key DESC LIMIT 21',$types,$params);
     $rows=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
