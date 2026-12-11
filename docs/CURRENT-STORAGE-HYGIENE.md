@@ -81,6 +81,12 @@ not conflated. Root lifetime is governed by actual references, not the root's
 own acknowledgement state. Referenced content is never erased while a live
 or historical dependent still needs it. A customer delivery stores its original
 binding and exact wire parts once, without the redundant rendering packet.
+Historical packet conversion classifies the original text fields (with or
+without the historical keyboard field) and the original six QR fields before
+discarding the redundant packet. Owner identity and exact wire parts remain;
+the legacy bot URL is renderer context, not a journaled wire effect.
+An unclassified authenticated packet field blocks offline conversion rather
+than being silently lost. This does not change ordinary runtime admission.
 
 For an existing v0.16.1 database, review the constraint-only plan emitted by
 `python3 tools/message_281_schema_plan.py`. The CLI

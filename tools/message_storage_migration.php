@@ -135,6 +135,24 @@ function achbotMessageMigrationDeliveryBinding(mysqli $db,array $d,array $b): bo
     }
     return true;
 }
+/** Classify every field discarded with a legacy rendering packet.
+ * Historical text writers before 5d3eaa2f emitted no keys; subsequent
+ * writers included keys (nullable). The QR writers use the same six
+ * fields for paid BUY and nonpaid delivery. The original packet reader
+ * already validates kind, owner and field types; the original wire part
+ * comparison below preserves text, caption splitting, keyboard, mode and
+ * QR bytes. UID is retained by the binding. bot_url was renderer context,
+ * not part of any journaled wire effect. Do not silently drop an unknown
+ * authenticated field just because the splitter does not consume it.
+ * This is an offline migration guard, not a new runtime admission rule. */
+function achbotMessageMigrationLegacyPacketClassified(array $packet,bool $buy): bool {
+    $expected=$buy?['bot_url','caption','keys','kind','qr','uid']:['kind','mode','text','uid'];
+    if (!$buy && array_key_exists('keys',$packet)) $expected[]='keys';
+    $actual=array_keys($packet);
+    sort($expected,SORT_STRING);sort($actual,SORT_STRING);
+    return $actual===$expected;
+}
+
 function achbotMessageMigrationDeliveries(mysqli $db,bool $apply,HashContext $digest,array &$stats): void {
     $after=0;
     do {
@@ -167,8 +185,11 @@ function achbotMessageMigrationDeliveries(mysqli $db,bool $apply,HashContext $di
                 if (str_starts_with($saved,'achpe1:')) {
                     $old=achbotPaymentEvidenceUnprotect($purpose,$saved);
                     if (!is_array($old) || array_keys($old)!==['binding','packet','parts'] ||
-                        $old['binding']!==$body['binding'] || $old['parts']!==$body['parts'] ||
-                        achbotSubscriptionDeliveryParts($old['packet'])!==$body['parts'])
+                        $old['binding']!==$body['binding'] || $old['parts']!==$body['parts'])
+                        throw new RuntimeException('message_migration_delivery_legacy_shape');
+                    if (!achbotMessageMigrationLegacyPacketClassified($old['packet'],$buy))
+                        throw new RuntimeException('message_migration_delivery_packet_unclassified');
+                    if (achbotSubscriptionDeliveryParts($old['packet'])!==$body['parts'])
                         throw new RuntimeException('message_migration_delivery_legacy_shape');
                     $payload=achbotPaymentEvidenceMigratePlain($purpose,$d['payload_sha256'],$body);
                     $disposition='migrated_plain';

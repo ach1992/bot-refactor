@@ -7,11 +7,14 @@ import json
 from pathlib import Path
 import subprocess
 import tarfile
+import shutil
+import zipfile
 import tempfile
 import time
 
 import database_fixture as owned
 from message_281_schema_plan import statements
+from test_current_automatic_backup import DRIVER as BACKUP_DRIVER
 
 ROOT=Path(__file__).resolve().parents[1]
 BASE='5a24af8a000b5c717b5e8bc6b93658f757e6eb88'
@@ -121,7 +124,7 @@ if ($argv[4]==='seed') {
     $db->commit();
     // Real delivery storage/journal functions, with a synthetic original
     // binding at the storage boundary (no provider or financial effect).
-    for ($i=1;$i<=2;++$i) {
+    for ($i=1;$i<=3;++$i) {
         $quote=['request'=>['kind'=>'RENEW','quantity'=>1,'order_id'=>10+$i,'server_id'=>3,'price'=>0],'target'=>[]];
         $serialized=achbotServiceJson($quote);$sha=hash('sha256',$serialized);
         $q=achbotProviderStatement($db,"INSERT INTO service_operations(id,command_kind,command_ref,user_row_id,userid,
@@ -133,6 +136,9 @@ if ($argv[4]==='seed') {
             'account_effect_id'=>1,'audit_id'=>$i,'intent_sha256'=>str_repeat('c',64),'result_sha256'=>str_repeat('d',64)];
         $packet=['kind'=>'text','uid'=>1001,'text'=>str_repeat('original renewal notice '.$i.' ',45),
             'mode'=>'HTML','keys'=>'{"inline_keyboard":[]}'];
+        // The pre-keyboard journal writer emitted precisely these four
+        // text fields; the v0.16.1 storage writer still accepts them.
+        if ($i===3) {unset($packet['keys']);$packet['mode']='plain';}
         $db->begin_transaction();$id=achbotServiceDeliveryInsertBindingLocked($db,$b,$packet);$db->commit();
         if ($i===2) {
             $db->begin_transaction();
@@ -152,7 +158,47 @@ if ($argv[4]==='seed') {
                 'si',[$proof,$id]);$q->close();
         }
     }
+    // Original QR renderer + previous storage/journal writer at the
+    // synthetic nonpaid binding boundary. Real purchase/nonpaid lifecycle
+    // recovery is separately qualified; this covers discarded packet fields.
+    $db->query("INSERT INTO service_effects(id,source_kind,source_ref,actor_userid,ordinal,
+        operation_id,target_server_id,target_key,endpoint_sha256,plan_id,remote_username,
+        requested_expire,requested_bytes,request_sha256,state,order_id)
+        VALUES(70,'free_trial','trial:1001',1001,1,REPEAT('a',32),3,'fixture-native',
+        REPEAT('b',64),7,'fixture-qr',1800000000,1073741824,REPEAT('c',64),'local_recorded',70)");
+    $b=['v'=>3,'service_id'=>null,'source_kind'=>'free_trial','source_ref'=>'trial:1001','ordinal'=>1,
+        'user_id'=>1001,'effect_id'=>70,'order_id'=>70,'server_id'=>3,'native_operation'=>str_repeat('a',32),
+        'native_target_key'=>'fixture-native','native_request_sha256'=>str_repeat('c',64),
+        'native_user_id'=>70,'native_created_at'=>'2026-01-01T00:00:00Z','remark'=>'fixture-qr',
+        'uuid'=>'fixture-uuid','expire'=>1800000000,'link_sha256'=>hash('sha256','[]'),
+        'token_sha256'=>hash('sha256','fixture-token')];
+    $backup=[];
+    for ($i=1;$i<=3;++$i) $backup[]='https://fixture.invalid/sub/'.str_repeat((string)$i,1450);
+    $packet=['kind'=>'qr','uid'=>1001,'bot_url'=>'https://t.me/fixture_bot']+
+        achbotPurchaseRenderPacket('pasarguard',['links'=>[],
+            'subscription_url'=>'https://fixture.invalid/sub/synthetic','backup_urls'=>$backup],
+            [],[],'fixture_bot','fixture-qr',1,1);
+    $parts=achbotSubscriptionDeliveryParts($packet);
+    check(count($parts)>=3 && $parts[0]['kind']==='qr','fixture_qr_multipart');
+    $db->begin_transaction();achbotServiceDeliveryInsertBindingLocked($db,$b,$packet);$db->commit();
     echo json_encode(evidence($db),JSON_THROW_ON_ERROR);exit;
+}
+if ($argv[4]==='unclassified') {
+    // Synthetic authenticated historical metadata, not a broken MAC.
+    // Prove the old reader/splitter ignored the extra nested packet field.
+    $id=(int)$argv[5];
+    $d=achbotProviderRow($db,'SELECT * FROM payment_delivery_intents WHERE id=?','i',[$id]);
+    $purpose=achbotServiceDeliveryPurpose((int)$d['service_operation_id'],(int)$d['ordinal'],
+        (int)$d['effect_id'],(int)$d['order_id']);
+    $body=achbotPaymentEvidenceUnprotect($purpose,$d['sealed_payload']);
+    $body['packet']['fixture_original_metadata']='unclassified historical value';
+    $valid=$d['effect_id']===null?achbotServiceTextPacketValid($body['packet'],(int)$d['user_id']):
+        achbotServiceBuyPacketValid($body['packet'],(int)$d['user_id']);
+    check($valid && achbotSubscriptionDeliveryParts($body['packet'])===$body['parts'],'fixture_old_packet_ignored_metadata');
+    $saved=achbotPaymentEvidenceProtect($purpose,$body);
+    $q=achbotProviderStatement($db,'UPDATE payment_delivery_intents SET sealed_payload=?,payload_sha256=?,
+        updated_at=updated_at WHERE id=?','ssi',[$saved,hash('sha256',$saved),$id]);$q->close();
+    echo json_encode(['status'=>'PASS']);exit;
 }
 if ($argv[4]==='evidence') {
     echo json_encode(evidence($db),JSON_THROW_ON_ERROR);exit;
@@ -217,7 +263,8 @@ def main():
                     for table in ('payment_followup_intents','payment_delivery_intents')]
             def protected(db=DB):
                 tables=[t for t in sql('SHOW TABLES',db).splitlines() if t not in ('payment_followup_intents','payment_delivery_intents')]
-                return sql('CHECKSUM TABLE '+','.join(tables),db)
+                return [(name.removeprefix(db+'.'),checksum) for name,checksum in
+                    (line.split('\t',1) for line in sql('CHECKSUM TABLE '+','.join(tables),db).splitlines())]
             before=php(prior,'seed');original=snapshot();other=protected()
             old_dump=dump()
             start=time.monotonic();plan=php(ROOT,'preview');preview_seconds=time.monotonic()-start
@@ -225,7 +272,58 @@ def main():
             assert cli('preview')==(0,plan)
             checks.append('actual_previous_writer_read_only_preview_preserves_every_original')
             assert plan['tables']['payment_followup_intents']['dispositions']['migrated_reference']>0
-            assert plan['tables']['payment_delivery_intents']['dispositions']=={'migrated_plain':1,'migrated_terminal_proof':1}
+            assert plan['tables']['payment_delivery_intents']['dispositions']=={'migrated_plain':3,'migrated_terminal_proof':1}
+            restored=owned.NAMES[1]
+            def restore(data):
+                subprocess.run(['mariadb','--no-defaults','--socket='+str(w/'mysql.sock'),'-uroot',restored],
+                    input=data,env=env,capture_output=True,check=True,timeout=60)
+            # Reuse the existing real dump/ZIP/scheduler delivery fixture.
+            # Capture only the local ZIP; no Telegram or external provider.
+            backup_driver=w/'message_backup.php';backup_driver.write_text(BACKUP_DRIVER)
+            backup_temp=w/'message-backup-temp';backup_temp.mkdir(mode=0o700)
+            binary=shutil.which('mariadb-dump',path=env['PATH'])
+            assert binary
+            def backup(root,label):
+                app=w/('message-backup-'+label);app.mkdir(mode=0o700)
+                archive=w/('message-backup-'+label+'.zip')
+                child={**env,'TMPDIR':str(backup_temp),'FIXTURE_DB':restored,
+                    'FIXTURE_USER':'root','FIXTURE_PASSWORD':'','FIXTURE_CHANNEL':'fixture-channel',
+                    'ACHBOT_MYSQLDUMP_BIN':binary,'ACHBOT_MYSQLDUMP_SOCKET':str(w/'mysql.sock')}
+                p=subprocess.run(['php',str(backup_driver),str(root),str(app),'success',str(archive)],
+                    env=child,cwd=app,capture_output=True,text=True,timeout=60)
+                assert p.returncode==0,(label,p.stderr[-2000:])
+                assert json.loads(p.stdout)==dict(result=True,attempts=1,deliveries=1)
+                assert not list(backup_temp.glob('achbot-backup-[0-9a-f]*'))
+                with zipfile.ZipFile(archive) as z:
+                    assert z.testzip() is None and z.namelist()==['bot_backup.sql']
+                    raw=z.read('bot_backup.sql')
+                size=archive.stat().st_size
+                archive.unlink()
+                return size,raw
+            restore(old_dump)
+            assert snapshot(restored)==original and protected(restored)==other
+            assert php(prior,'evidence',db=restored)==before
+            zip_before,backup_original=backup(prior,'before')
+            restore(backup_original)
+            assert snapshot(restored)==original and protected(restored)==other
+            assert php(prior,'evidence',db=restored)==before
+            checks.append('original_runtime_database_key_pairing_restores')
+            # Exercise both text and QR rejection through the actual CLI.
+            # Earlier followups and deliveries would already have been
+            # updated when apply reaches the bad packet; the entire SQL
+            # dump must remain byte-identical after the failed transaction.
+            for selector in ('service_operation_id=1','service_operation_id IS NULL'):
+                restore(old_dump)
+                for statement in statements():sql(statement,restored)
+                old_plan=php(ROOT,'preview',db=restored)
+                ident=sql('SELECT id FROM payment_delivery_intents WHERE '+selector,restored)
+                assert php(prior,'unclassified',ident,db=restored)=={'status':'PASS'}
+                unchanged=dump(restored)
+                for mode,extra in (('preview',()),('apply',(old_plan['plan_sha256'],))):
+                    code,blocked=cli(mode,*extra,db=restored)
+                    assert code==2 and blocked['reason']=='message_migration_delivery_packet_unclassified',blocked
+                    assert dump(restored)==unchanged
+            checks.append('authenticated_unclassified_text_and_qr_packet_fields_block_atomic_conversion')
             for statement in statements():sql(statement)
             code,blocked=cli('apply','0'*64)
             assert code==2 and blocked['status']=='BLOCK' and blocked['reason']=='message_migration_preview_changed'
@@ -236,6 +334,9 @@ def main():
             assert result['tables']==plan['tables'] and result['plan_sha256']==plan['plan_sha256']
             assert php(ROOT,'evidence')==before and protected()==other
             checks.append('exact_source_wire_digest_and_conversion_facts_preserved')
+            assert sql("SELECT COUNT(*) FROM payment_delivery_intents WHERE sealed_payload LIKE 'achpm1:%' AND service_operation_id=3")=='1'
+            assert sql("SELECT COUNT(*) FROM payment_delivery_intents WHERE sealed_payload LIKE 'achpm1:%' AND service_operation_id IS NULL AND part_count>=3")=='1'
+            checks.append('classified_keyless_text_and_qr_multipart_originals_preserved')
             assert sql("SELECT COUNT(*) FROM payment_followup_intents WHERE sealed_payload LIKE '%FIXTURE_ONLY_GIFT_CODE%'")=='0'
             assert sql("SELECT COUNT(*) FROM payment_followup_intents WHERE pay_row_id=100 AND sealed_payload LIKE 'achpe1:%'")=='1'
             assert sql("SELECT COUNT(*) FROM payment_followup_intents WHERE pay_row_id=100 AND body_source_intent_id IS NOT NULL")=='1'
@@ -247,11 +348,14 @@ def main():
             assert snapshot()==migrated and php(ROOT,'evidence')==before
             checks.append('idempotent_conversion_no_rewrite_or_replay')
             new_dump=dump()
-            restored=owned.NAMES[1]
-            subprocess.run(['mariadb','--no-defaults','--socket='+str(w/'mysql.sock'),'-uroot',restored],
-                input=new_dump,env=env,capture_output=True,check=True,timeout=60)
+            restore(new_dump)
             assert snapshot(restored)==migrated and php(ROOT,'evidence',db=restored)==before
             checks.append('actual_sql_dump_restore_preserves_mixed_original_proofs')
+            zip_after,backup_converted=backup(ROOT,'after')
+            restore(backup_converted)
+            assert snapshot(restored)==migrated and protected(restored)==other
+            assert php(ROOT,'evidence',db=restored)==before
+            checks.append('actual_application_zip_restores_original_and_converted_pairings')
             # Unknown or corrupted input is not disposable. The failed
             # preview is read-only and the previously validated data remains.
             sql("UPDATE payment_followup_intents SET sealed_payload='corrupt',updated_at=updated_at WHERE id=1")
@@ -264,8 +368,10 @@ def main():
                 'logical_after':sum(t['after_bytes'] for t in plan['tables'].values()),
                 'dump_before':len(old_dump),'dump_after':len(new_dump),
                 'gzip_before':len(gzip.compress(old_dump,mtime=0)),'gzip_after':len(gzip.compress(new_dump,mtime=0)),
+                'app_zip_before':zip_before,'app_zip_after':zip_after,
                 'preview_seconds':preview_seconds,'apply_seconds':apply_seconds}
             assert metrics['logical_after']<metrics['logical_before'] and metrics['gzip_after']<metrics['gzip_before'],metrics
+            assert 0<zip_after<zip_before,metrics
             report={'complete':True,'cases':len(checks),'checks':checks,'metrics':metrics,'source':BASE}
             args.report.write_text(json.dumps(report,indent=2)+'\n')
             print(json.dumps(report))
