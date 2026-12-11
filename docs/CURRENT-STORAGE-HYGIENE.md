@@ -66,6 +66,18 @@ v0.12.7 baseline is described below.
 
 ## Current persisted data and integrity
 
+Historical receipt mirrors in `pays.admins_messages` may use the versioned
+`achrm1:` compact ordered numeric pair list. This format preserves per-payment
+message identity, including duplicates and historical cross-payment collisions;
+it does not assert global message ownership or authorize an ACK. Unrecognized,
+opaque and ambiguous legacy documents remain unchanged. Current staff message
+references continue to be recorded by the ACK journal, not a second mirror
+writer. The offline conversion component
+`tools/order_receipt_281_migration.php` requires a matching read-only preview,
+an exact write transaction and readback. It is not a standalone deployment
+command; integrate it into the separately approved #281 migration, with
+writer fencing, backup/restore and reader compatibility verification.
+
 - Discount rule identity is preserved on archival. Existing `used_by`
   values remain frozen historical allowance evidence; do not infer
   completed purchases or manufacture operation links. New uses are

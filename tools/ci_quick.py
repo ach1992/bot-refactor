@@ -50,6 +50,7 @@ NATIVE_TESTS = (
     ("wallet_first_funding", "test_wallet_first_funding.py"),
     ("wallet_first_retirement", "test_wallet_first_retirement.py"),
     ("wallet_first_fresh_schema", "test_wallet_first_fresh_schema.py"),
+    ("order_receipt_storage", "test_order_receipt_storage.py"),
     ("current_database_isolation", "test_current_database_isolation.py"),
     ("current_storage_integrity", "test_current_storage_integrity.py"),
     ("current_automatic_backup", "test_current_automatic_backup.py"),
