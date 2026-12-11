@@ -25,6 +25,29 @@ INSERT INTO chats (id,user_id,create_date,title,category,state,rate) VALUES(7,10
 INSERT INTO chats_info (id,chat_id,sent_date,msg_type,text) VALUES (70,7,1700000000,'USER','Existing message');
 """
 
+def owned_table_file_metrics(work:Path,db:str,table:str,metadata:dict) -> dict:
+    """Measure an owned file separately from MariaDB's metadata observation.
+
+    InnoDB can allocate/extend a tablespace in the background, and metadata
+    and stat are not one atomic sample. Keep both observations, but use the
+    filesystem's actual length and allocated blocks for physical metrics.
+    An inconsistent table identity/layout is still a hard failure.
+    """
+    assert (work/'.achbot-access-db').is_file() and db in NAMES
+    assert metadata['schema']==db and metadata['table']==table
+    assert metadata['engine']=='InnoDB' and metadata['layout']=='file_per_table',metadata
+    path=Path(metadata['filename'])
+    if not path.is_absolute():path=work/'data'/path
+    assert path.resolve()==(work/'data'/db/(table+'.ibd')).resolve(),metadata
+    st=path.stat()
+    observed_file=int(metadata['file_bytes'])
+    observed_allocated=int(metadata['allocated_bytes'])
+    assert st.st_size>0 and st.st_blocks>=0 and observed_file>0 and observed_allocated>=0,metadata
+    return {'file_bytes':st.st_size,'allocated_bytes':st.st_blocks*512,
+        'metadata_file_bytes':observed_file,'metadata_allocated_bytes':observed_allocated,
+        'metadata_matches_filesystem':observed_file==st.st_size and observed_allocated==st.st_blocks*512}
+
+
 def current_schema_tables() -> set[str]:
     """Use the exact canonical DDL projection, never a copied table count."""
     from payment_readiness_preflight import schema_contract

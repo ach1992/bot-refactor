@@ -810,11 +810,9 @@ def main():
                 result={}
                 for row in rows:
                     if row['table'] not in tables:continue
-                    assert row['schema']==db and row['layout']=='file_per_table',row
-                    path=Path(row['filename']);path=path if path.is_absolute() else w/'data'/path
-                    assert path.resolve()==(w/'data'/db/(row['table']+'.ibd')).resolve()
-                    st=path.stat();assert int(row['file_bytes'])==st.st_size and int(row['allocated_bytes'])==st.st_blocks*512,row
-                    result[row['table']]={key:int(row[key]) for key in ('estimated_rows','data_bytes','index_bytes','free_bytes','file_bytes','allocated_bytes')}
+                    physical=owned.owned_table_file_metrics(w,db,row['table'],row)
+                    result[row['table']]={**{key:int(row[key]) for key in
+                        ('estimated_rows','data_bytes','index_bytes','free_bytes')},**physical}
                 assert set(result)==set(tables)
                 return result
             before=php(prior,'seed',str(args.events),str(args.deliveries));original=snapshot();other=protected()

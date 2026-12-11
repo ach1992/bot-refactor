@@ -118,17 +118,15 @@ def main():
             inv=inventory()
             assert set(inv)==fixture.current_schema_tables()
             meta=inv[table]
-            assert meta['engine']=='InnoDB' and meta['layout']=='file_per_table',meta
-            reported=Path(meta['filename'])
-            if not reported.is_absolute():reported=w/'data'/reported
-            f=reported.stat()
-            assert reported.resolve()==(w/'data'/DB/(table+'.ibd')).resolve()
-            assert int(meta['file_bytes'])==f.st_size and int(meta['allocated_bytes'])==f.st_blocks*512,meta
+            physical=fixture.owned_table_file_metrics(w,DB,table,meta)
+            reported=w/'data'/DB/(table+'.ibd')
             vals=sql(f'SELECT COUNT(*),SUM(OCTET_LENGTH(sealed_payload)) FROM {table}').split('\t')
             fs=reported.parent.stat()
             v=os.statvfs(reported.parent)
-            return dict(rows=int(vals[0]),payload_bytes=int(vals[1]),physical_file_bytes=f.st_size,
-                        allocated_bytes=f.st_blocks*512,metadata_free_bytes=int(meta['estimated_free_bytes']),
+            return dict(rows=int(vals[0]),payload_bytes=int(vals[1]),physical_file_bytes=physical['file_bytes'],
+                        allocated_bytes=physical['allocated_bytes'],metadata_file_bytes=physical['metadata_file_bytes'],
+                        metadata_allocated_bytes=physical['metadata_allocated_bytes'],
+                        metadata_matches_filesystem=physical['metadata_matches_filesystem'],metadata_free_bytes=int(meta['estimated_free_bytes']),
                         metadata_data_bytes=int(meta['data_bytes']),metadata_index_bytes=int(meta['index_bytes']),
                         tablespace_id=int(meta['space']),layout=meta['layout'],
                         filesystem_available_bytes=v.f_bavail*v.f_frsize,filesystem_device=fs.st_dev)
