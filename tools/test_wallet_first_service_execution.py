@@ -33,6 +33,18 @@ import database_fixture as owned
 from payment_policy_fixture import canonical_override, sql_value
 import import_occupancy_fixture as imports
 
+WIRE_SCHEMA="""
+CREATE TABLE fixture_markup(id INT AUTO_INCREMENT PRIMARY KEY,
+                chat_id BIGINT NOT NULL,message_id BIGINT NOT NULL,markup TEXT NULL) ENGINE=InnoDB;
+CREATE TABLE fixture_receipt_projection(id INT AUTO_INCREMENT PRIMARY KEY,
+                pay_id BIGINT NOT NULL,chat_id BIGINT NOT NULL,message_id BIGINT NOT NULL,body TEXT,keys_json TEXT) ENGINE=InnoDB;
+CREATE TABLE fixture_followup(id INT AUTO_INCREMENT PRIMARY KEY,intent_id BIGINT UNSIGNED NOT NULL,
+                recipient VARCHAR(128),text TEXT,mode VARCHAR(20),keys_json TEXT) ENGINE=InnoDB;
+CREATE TABLE fixture_telegram (
+                id INT AUTO_INCREMENT PRIMARY KEY, intent_id BIGINT UNSIGNED NOT NULL,
+                user_id BIGINT NOT NULL, part_no INT NOT NULL,kind VARCHAR(12), qr TEXT, caption TEXT, keys_json TEXT, mode VARCHAR(12)) ENGINE=InnoDB;
+"""
+
 ROOT=Path(__file__).resolve().parents[1]
 DB=owned.NAMES[1]
 PHP=r'''<?php
@@ -47,7 +59,7 @@ require_once $argv[1].'/src/Purchase/OrderWrites.php';
 require_once $argv[1].'/src/Finance/FundingCheckout.php';
 $data='';
 require_once $argv[1].'/src/Subscription/AccountDeletion.php';
-$GLOBALS['telegramWebhookSecret']='SyntheticServiceDeliveryKey_2026';
+$GLOBALS['telegramWebhookSecret']=getenv('ACHBOT_FIXTURE_EVIDENCE_KEY')?:'SyntheticServiceDeliveryKey_2026';
 function setUser(...$args) {if (($GLOBALS['x']['op']??null)==='telegram_wallet') throw new RuntimeException('unexpected_wallet_wizard_reset');}
 function RandomString(...$args) {return bin2hex(random_bytes(10));}
 function getServerListKeys() {return '{}';}
@@ -833,6 +845,13 @@ def catalogue_baseline(legacy):
         yield root
 
 
+def run_fixture_php(work,env,driver,source_root,fixture_db,mysqli_mode,op,**kw):
+    return subprocess.run(['php','-n','-d','extension=mysqlnd','-d','extension=mysqli','-d','extension=curl','-d','extension=gd','-d','extension=mbstring','-d','extension=ctype',
+        '-d','allow_url_fopen=0','-d','disable_functions=exec,shell_exec,system,passthru,popen,proc_open,mail',
+        str(driver),str(source_root),str(work/'mysql.sock'),fixture_db,mysqli_mode,json.dumps(dict(op=op,**kw))],
+        env=env,text=True,encoding="utf-8",capture_output=True,timeout=25)
+
+
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--run-disposable',required=True,action='store_true')
@@ -1093,15 +1112,7 @@ def main():
             assert sql("SELECT COUNT(*) FROM referral_awards WHERE service_operation_id IS NOT NULL")=='0'
             assert sql("SELECT COUNT(*) FROM pays WHERE checkout_operation_id IS NOT NULL")=='0'
 
-            sql("""CREATE TABLE fixture_markup(id INT AUTO_INCREMENT PRIMARY KEY,
-                chat_id BIGINT NOT NULL,message_id BIGINT NOT NULL,markup TEXT NULL) ENGINE=InnoDB""")
-            sql("""CREATE TABLE fixture_receipt_projection(id INT AUTO_INCREMENT PRIMARY KEY,
-                pay_id BIGINT NOT NULL,chat_id BIGINT NOT NULL,message_id BIGINT NOT NULL,body TEXT,keys_json TEXT) ENGINE=InnoDB""")
-            sql("""CREATE TABLE fixture_followup(id INT AUTO_INCREMENT PRIMARY KEY,intent_id BIGINT UNSIGNED NOT NULL,
-                recipient VARCHAR(128),text TEXT,mode VARCHAR(20),keys_json TEXT) ENGINE=InnoDB""")
-            sql("""CREATE TABLE fixture_telegram (
-                id INT AUTO_INCREMENT PRIMARY KEY, intent_id BIGINT UNSIGNED NOT NULL,
-                user_id BIGINT NOT NULL, part_no INT NOT NULL,kind VARCHAR(12), qr TEXT, caption TEXT, keys_json TEXT, mode VARCHAR(12)) ENGINE=InnoDB""")
+            sql(WIRE_SCHEMA)
 
             sql("INSERT INTO server_categories(id,title,parent,active) VALUES (1,'Fixture category',0,1)")
             sql("INSERT INTO setting(type,value) VALUES ('PAYMENT_KEYS','{\"bankAccount\":\"fixture-bank\",\"holderName\":\"fixture-holder\"}')")
@@ -1130,10 +1141,7 @@ def main():
             def php(mysqli_mode,op,*,return_diagnostics=False,fixture_db=DB,**kw):
                 if fixture_report_channel is not None:
                     kw['menu_state']={'rewardChannel':fixture_report_channel,**kw.get('menu_state',{})}
-                p=subprocess.run(['php','-n','-d','extension=mysqlnd','-d','extension=mysqli','-d','extension=curl','-d','extension=gd','-d','extension=mbstring','-d','extension=ctype',
-                    '-d','allow_url_fopen=0','-d','disable_functions=exec,shell_exec,system,passthru,popen,proc_open,mail',
-                    str(driver),str(execution_root),str(work/'mysql.sock'),fixture_db,mysqli_mode,json.dumps(dict(op=op,**kw))],
-                    env=env,text=True,encoding="utf-8",capture_output=True,timeout=25)
+                p=run_fixture_php(work,env,driver,execution_root,fixture_db,mysqli_mode,op,**kw)
                 if kw.get('crash_after_part'):
                     assert p.returncode==29 and not p.stdout,(p.returncode,p.stdout,p.stderr)
                     return None

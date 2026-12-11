@@ -1214,7 +1214,9 @@ def validate_proof(name: str, raw: str) -> dict:
             "unknown_root_independent_recipient", "original_runtime_database_key_pairing_restores",
             "authenticated_unclassified_text_and_qr_packet_fields_block_atomic_conversion",
             "classified_keyless_text_and_qr_multipart_originals_preserved",
-            "actual_application_zip_restores_original_and_converted_pairings"}
+            "actual_application_zip_restores_original_and_converted_pairings",
+            "restored_original_claim_rejection_explicit_recovery_and_terminal_replay",
+            "real_checkout_native_restore_recovers_all_original_wire_and_journals"}
         checks = proof.get("checks")
         metrics = proof.get("metrics")
         if (not isinstance(checks, list) or set(checks) != expected
@@ -1222,7 +1224,10 @@ def validate_proof(name: str, raw: str) -> dict:
                 or not isinstance(metrics, dict) or not metrics.get("rows")
                 or not 0 < metrics.get("logical_after", 0) < metrics.get("logical_before", 0)
                 or not 0 < metrics.get("gzip_after", 0) < metrics.get("gzip_before", 0)
-                or not 0 < metrics.get("app_zip_after", 0) < metrics.get("app_zip_before", 0)):
+                or not 0 < metrics.get("app_zip_after", 0) < metrics.get("app_zip_before", 0)
+                or not isinstance(metrics.get("real_lifecycle"), dict)
+                or not metrics["real_lifecycle"].get("rows")
+                or not metrics["real_lifecycle"].get("wire_rows")):
             raise ValueError(f"{name}: missing original migration, recovery or storage evidence")
         return {"cases": len(checks), "case_names": checks, "metrics": metrics}
     if name in REQUIRED_CURRENT_CASES:

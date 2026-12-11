@@ -26,7 +26,7 @@ mysqli_report(($spec['mysqli_mode']??'strict')==='strict'?MYSQLI_REPORT_ERROR|MY
 $connection=new mysqli('localhost','root','',$argv[3],0,$argv[2]);
 $connection->set_charset('utf8mb4');
 $actor=(int)($spec['actor']??1001);
-$from_id=$actor;$admin=9001;$telegramWebhookSecret='FixtureNonpaidReportSecret2026';$chat_id=(int)($spec['wire_chat']??$actor);$message_id=92;$callbackId='fixture-callback';
+$from_id=$actor;$admin=9001;$telegramWebhookSecret=getenv('ACHBOT_FIXTURE_EVIDENCE_KEY')?:'FixtureNonpaidReportSecret2026';$chat_id=(int)($spec['wire_chat']??$actor);$message_id=92;$callbackId='fixture-callback';
 $data=(string)($spec['data']??'freeTrial8_normal');
 $text=(string)($spec['text']??'');
 $updateId=(int)($spec['update_id']??987650);
@@ -233,7 +233,7 @@ def sql(work,env,cmd):
         '--socket='+str(work/'mysql.sock'),'-uroot','--batch','--skip-column-names',DB],
         input=cmd,env=env,capture_output=True,text=True,check=True,timeout=30).stdout.strip()
 
-def php(work,env,driver,**spec):
+def php(work,env,driver,*,source_root=ROOT,**spec):
     actor=spec.get('actor',1001)
     update=spec.get('update_id',987650)
     route=spec.get('route','trial')
@@ -245,7 +245,7 @@ def php(work,env,driver,**spec):
     p=subprocess.run(['php','-n','-d','extension=mysqlnd','-d','extension=mysqli',
         '-d','extension=curl','-d','extension=gd','-d','allow_url_fopen=0',
         '-d','disable_functions=exec,shell_exec,system,passthru,popen,proc_open,mail',
-        str(driver),str(ROOT),str(work/'mysql.sock'),DB,json.dumps(spec)],
+        str(driver),str(source_root),str(work/'mysql.sock'),DB,json.dumps(spec)],
         cwd=work,env=env,capture_output=True,text=True,timeout=25)
     if p.returncode:raise RuntimeError('PHP fatal '+repr((p.returncode,p.stderr[-900:],p.stdout[-700:])))
     data=json.loads(p.stdout)
@@ -323,6 +323,18 @@ def provider(work,env):
     try:yield 'http://127.0.0.1:'+str(PEER.server_port)
     finally:PEER.shutdown();PEER.server_close();thread.join(5)
 
+def configure_pg(work,env,url):
+    sql(work,env,"INSERT INTO server_config(id,panel_url,type,username,password) VALUES (2,"+
+        storage.text(url)+",'pasarguard','','fixture-private-key');"
+        "INSERT INTO server_info(id,title,ucount,remark,flag,active,state) VALUES(2,'Fixture purchase server',10,'buyfixture','',1,1);"
+        "INSERT INTO server_categories(id,title,parent,active) VALUES(1,'Fixture category',0,1);"
+        "INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids) VALUES "
+        "(7,1,2,'Fixture',2592000,2147483648,100,'description',1,'fixture','[1,2]'),"
+        "(8,1,2,'Free fixture',2592000,2147483648,0,'fixture-free',1,'fixture','[1,2]');")
+    sql(work,env,storage.connection(2,2,url))
+    sql(work,env,"UPDATE users SET step='none',freetrial=NULL,temp=NULL,wallet=50000,is_agent=0,discount_percent=NULL; "
+        "UPDATE users SET is_agent=1,discount_percent='{\"normal\":10,\"plans\":{},\"servers\":{}}' WHERE userid=9002")
+
 def check():
     cases=[]
     # Current Native Marzban/PasarGuard creation must never depend on the
@@ -336,18 +348,7 @@ def check():
     assert not obsolete,obsolete
     cases.append('native_create_routes_do_not_use_mutable_temp_port_allocator')
     with owned.owned_database(databases=(DB,)) as (work,env),provider(work,env) as url:
-        def configure_pg():
-            sql(work,env,"INSERT INTO server_config(id,panel_url,type,username,password) VALUES (2,"+
-                storage.text(url)+",'pasarguard','','fixture-private-key');"
-                "INSERT INTO server_info(id,title,ucount,remark,flag,active,state) VALUES(2,'Fixture purchase server',10,'buyfixture','',1,1);"
-                "INSERT INTO server_categories(id,title,parent,active) VALUES(1,'Fixture category',0,1);"
-                "INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids) VALUES "
-                "(7,1,2,'Fixture',2592000,2147483648,100,'description',1,'fixture','[1,2]'),"
-                "(8,1,2,'Free fixture',2592000,2147483648,0,'fixture-free',1,'fixture','[1,2]');")
-            sql(work,env,storage.connection(2,2,url))
-            sql(work,env,"UPDATE users SET step='none',freetrial=NULL,temp=NULL,wallet=50000,is_agent=0,discount_percent=NULL; "
-                "UPDATE users SET is_agent=1,discount_percent='{\"normal\":10,\"plans\":{},\"servers\":{}}' WHERE userid=9002")
-        configure_pg()
+        configure_pg(work,env,url)
         sql(work,env,"INSERT INTO setting(type,value) VALUES ('BOT_STATES','{\"testAccount\":\"on\"}')")
         driver=work/'nonpaid-route.php';driver.write_text(PHP)
         observed=php(work,env,driver,route='alias_identity')
@@ -388,7 +389,7 @@ def check():
         def reset():
             sql(work,env,'DELETE FROM payment_followup_attempts; DELETE FROM payment_followup_intents WHERE body_source_intent_id IS NOT NULL; DELETE FROM payment_followup_intents; DELETE FROM payment_delivery_attempts; DELETE FROM payment_delivery_parts; DELETE FROM payment_delivery_intents; DELETE FROM service_effects')
             sql(work,env,"DELETE FROM orders_list; DELETE FROM add_link; DELETE FROM setting WHERE type LIKE 'ACHBOT_SERVICE_ORIGIN:%'; DELETE FROM server_plans; DELETE FROM server_categories; DELETE FROM server_info; DELETE FROM server_config")
-            configure_pg()
+            configure_pg(work,env,url)
             with PEER.lock:PEER.users.clear();PEER.sources.clear();PEER.trace.clear();PEER.faults.clear()
             sql(work,env,'UPDATE users SET freetrial=NULL WHERE userid=1001')
         def capacity():
