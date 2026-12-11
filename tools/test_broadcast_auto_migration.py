@@ -11,11 +11,12 @@ from broadcast_auto_281_schema_plan import statements
 ROOT=Path(__file__).resolve().parents[1]
 
 def run():
+    revision='cee2d3e6bb897e21831d3a9a03197962dd577353'
     with tempfile.TemporaryDirectory(prefix='achbot-auto-baseline-') as temp:
         baseline=Path(temp)/'baseline.sql'
         baseline.write_bytes(subprocess.check_output(
-            ['git','show','cee2d3e6bb897e21831d3a9a03197962dd577353:database/current-schema.sql'],cwd=ROOT))
-        with owned.owned_database(baseline,databases=owned.NAMES) as (work,env):
+            ['git','show',revision+':database/current-schema.sql'],cwd=ROOT))
+        with owned.owned_database(baseline,databases=owned.NAMES, seed_sql=owned.seed_at_revision(revision)) as (work,env):
             old,restored=owned.NAMES
             cli=['mariadb','--no-defaults','--protocol=SOCKET','--socket='+str(work/'mysql.sock'),'-uroot','--batch']
             def sql(statement,db=old):

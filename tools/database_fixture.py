@@ -25,6 +25,19 @@ INSERT INTO chats (id,user_id,create_date,title,category,state,rate) VALUES(7,10
 INSERT INTO chats_info (id,chat_id,sent_date,msg_type,text) VALUES (70,7,1700000000,'USER','Existing message');
 """
 
+def historical_seed(source: str) -> str:
+    """Load the historical fixture's literal seed without executing old code."""
+    import ast
+    tree=ast.parse(source)
+    return next(ast.literal_eval(node.value) for node in tree.body
+        if isinstance(node,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='SEED' for t in node.targets))
+
+
+def seed_at_revision(revision: str) -> str:
+    return historical_seed(subprocess.check_output(
+        ['git','show',revision+':tools/database_fixture.py'],cwd=ROOT,text=True))
+
+
 def current_schema_tables() -> set[str]:
     """Use the exact canonical DDL projection, never a copied table count."""
     from payment_readiness_preflight import schema_contract

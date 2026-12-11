@@ -831,13 +831,6 @@ def catalogue_baseline(legacy):
         yield root
 
 
-def historical_seed(root):
-    import ast
-    tree=ast.parse((root/'tools/database_fixture.py').read_text())
-    return next(ast.literal_eval(node.value) for node in tree.body
-        if isinstance(node,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='SEED' for t in node.targets))
-
-
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--run-disposable',required=True,action='store_true')
@@ -864,7 +857,7 @@ def main():
     legacy=args.section=='catalogue-migration'
     with catalogue_baseline(legacy) as baseline_root, owned.owned_database(
             baseline_root/'database/current-schema.sql',databases=(DB,),
-            seed_sql=historical_seed(baseline_root) if legacy else owned.SEED) as (work,env):
+            seed_sql=owned.historical_seed((baseline_root/'tools/database_fixture.py').read_text()) if legacy else owned.SEED) as (work,env):
         client=['mariadb','--no-defaults','--default-character-set=utf8mb4','--protocol=SOCKET','--socket='+str(work/'mysql.sock'),'-uroot','--batch','--skip-column-names',DB]
         def sql(q):
             p=subprocess.run(client,input=q,text=True,encoding="utf-8",env=env,capture_output=True,timeout=15)

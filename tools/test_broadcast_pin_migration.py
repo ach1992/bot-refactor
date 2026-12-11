@@ -12,11 +12,12 @@ ROOT=Path(__file__).resolve().parents[1]
 
 
 def run():
+    revision='0c5fee0a9a91b07e968b1ffef0eb426aed155d1f'
     with tempfile.TemporaryDirectory(prefix='achbot-pin-baseline-') as temp:
         baseline=Path(temp)/'stable.sql'
         baseline.write_bytes(subprocess.check_output(
-            ['git','show','0c5fee0a9a91b07e968b1ffef0eb426aed155d1f:database/current-schema.sql'],cwd=ROOT))
-        with owned.owned_database(baseline,databases=owned.NAMES) as (work,env):
+            ['git','show',revision+':database/current-schema.sql'],cwd=ROOT))
+        with owned.owned_database(baseline,databases=owned.NAMES, seed_sql=owned.seed_at_revision(revision)) as (work,env):
             old,restored=owned.NAMES
             cli=['mariadb','--no-defaults','--protocol=SOCKET','--socket='+str(work/'mysql.sock'),'-uroot','--batch']
             def sql(statement,db=old):
