@@ -150,6 +150,23 @@ def verify_campaigns():
         assert sql(f"SELECT revision,payload FROM promotion_admin_drafts WHERE draft_key='{key}'")==original
         cases.append('campaign_explicit_save_resume_dirty_exit')
         r=tap(r,'draft_'+key,'resume','section_eligibility','create_group')
+        r=run(text='Created in campaign');r=tap(r,'conditions','add','customer_type','users','numeric_add')
+        r=run(text='1001');r=tap(r,'confirm')
+        selected={'kind':'users','ids':[1001]}
+        assert state()['draft']['definition']==selected
+        r=tap(r,'combination')
+        assert state()['draft']['definition']=={'kind':'any','conditions':[selected]}
+        r=tap(r,'subgroup')
+        assert state()['stages'][-1]['tree']=={'kind':'all','conditions':[]}
+        r=tap(r,'combination','add','customer_type','users','numeric_add')
+        r=run(text='1002');r=tap(r,'confirm','group_confirm')
+        assert state()['draft']['definition']=={'kind':'any','conditions':[selected,{'kind':'any','conditions':[{'kind':'users','ids':[1002]}]}]}
+        r=tap(r,'back')
+        cb=actions(r)['back']['callback_data']
+        first=run(callback=cb);assert ['alert',message('payment.customer_groups.unsaved_exit'),True] in first['events'],first
+        r=run(callback=cb)
+        assert state()['guide']['selection']==[1,2] and sql("SELECT COUNT(*) FROM customer_segments")== '2'
+        r=tap(r,'create_group')
         r=run(text='Created in campaign');r=tap(r,'preview','confirm')
         assert state()['guide']['selection']==[1,2,3],state()
         assert state()['draft']['config']['segments']==[1,2]

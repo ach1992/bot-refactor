@@ -440,16 +440,25 @@ def exercise():
                 if b.get('callback_data','').endswith('_combination'))
         initial_tree=audience_tree()
         assert initial_tree=={'kind':'users','ids':[2001]},initial_tree
-        r=click(r,'make_group')
+        assert all(any(b.endswith('_group_'+kind) for b in buttons(r)) for kind in ('all','any'))
+        r=click(r,'group_any')
         original_tree=audience_tree()
-        assert original_tree=={'kind':'all','conditions':[initial_tree]},original_tree
-        assert combination_label(r)==catalog_message('payment.customer_groups.group_all')
+        assert original_tree=={'kind':'any','conditions':[initial_tree]},original_tree
+        assert combination_label(r)==catalog_message('payment.customer_groups.group_any')
         assert not any(b.endswith(('_group_all','_group_any')) for b in buttons(r))
         r=click(r,'combination')
-        assert audience_tree()==dict(original_tree,kind='any')
-        assert combination_label(r)==catalog_message('payment.customer_groups.group_any')
+        assert audience_tree()==dict(original_tree,kind='all')
+        assert combination_label(r)==catalog_message('payment.customer_groups.group_all')
         r=click(r,'combination')
         assert audience_tree()==original_tree
+        r=click(r,'combination')
+        # A newly added subgroup retains both initial choices.
+        r=click(r,'subgroup')
+        assert all(any(b.endswith('_newgroup_'+kind) for b in buttons(r)) for kind in ('all','any'))
+        r=click(r,'newgroup_any')
+        assert audience_tree()['conditions'][1]=={'kind':'any','conditions':[]}
+        r=click(r,'remove')
+        assert audience_tree()==dict(original_tree,kind='all')
         r=click(r,'return');r=click(r,'home')
         r=click(r,'save')
         cb=next(b for b in buttons(r) if b.startswith('promoResume_'))

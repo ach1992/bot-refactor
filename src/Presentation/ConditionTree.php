@@ -30,11 +30,16 @@ function achbotConditionTreeToggleCombination(array $node): array {
 function achbotConditionTreeCombinationLabel(array $node): string {
     return achbotMessage($node['kind']==='all'?'payment.customer_groups.group_all':'payment.customer_groups.group_any');
 }
-/** A leaf has no connective yet. Start an ALL group; domain owners may
- * treat their own initial placeholder as an empty group. */
-function achbotConditionTreeMakeGroup(array $node,bool $emptyPlaceholder=false): array {
-    if (isset($node['conditions'])) throw new DomainException('promotion_editor_stale');
-    return ['kind'=>'all','conditions'=>$emptyPlaceholder?[]:[$node]];
+/** Initial choice remains explicit; only an existing group's
+ * connective is changed by the single combination toggle. */
+function achbotConditionTreeGroupChoices(): array {
+    return ['all'=>achbotMessage('payment.promotions.guide_all_conditions'),
+        'any'=>achbotMessage('payment.promotions.guide_any_condition')];
+}
+function achbotConditionTreeMakeGroup(array $node,string $kind,bool $emptyPlaceholder=false): array {
+    if (isset($node['conditions']) || !in_array($kind,['all','any'],true))
+        throw new DomainException('promotion_editor_stale');
+    return ['kind'=>$kind,'conditions'=>$emptyPlaceholder?[]:[$node]];
 }
 
 /** Shared structural operations; domain validation and draft publication

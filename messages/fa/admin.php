@@ -1489,7 +1489,6 @@ return [
         'promotions.choose_group_help' => 'نحوهٔ ترکیب شرایط زیرگروه را انتخاب کنید.',
         'promotions.edit_condition_number' => ['text'=>'شرط {number}','parameters'=>['number']],
         'promotions.change_group_help' => 'نوع ترکیب را تغییر دهید؛ شرط‌های داخل گروه حفظ می‌شوند.',
-        'promotions.guide_convert_group' => '➕ تبدیل به گروه شروط',
         'promotions.convert_group_help' => 'با ساخت گروه از این شرط، شرط فعلی حفظ می‌شود و می‌توانید شرط دیگری اضافه کنید.',
         'promotions.clear_search' => 'پاک‌کردن جستجو',
         'promotions.custom_report_days' => 'بازهٔ دلخواه (روز)',

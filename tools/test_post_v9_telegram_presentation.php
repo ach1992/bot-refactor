@@ -526,12 +526,51 @@ requireSame(array_column($entries,'name'),$names,'all names retained in order an
 requireSame(count($entries),count($summaries),'all selected-ID summaries retained');
 foreach ($entries as $i=>$entry)
     requireSame(true,isset($statuses[($i+1).' — '.achbotMessage($entry['enabled']?'method_policy.enabled':'method_policy.paused')]),'path identity and status retained');
+// A complete multi-path exemption delta can exceed one native page.
+$baseline=['mandatory'=>[],'access'=>[]];$after=[];$expectedRuns=[];
+$separator=achbotMessage('payment.promotions.guide_separator');
+foreach (range(1,140) as $n) {
+    $oldIds=range(100000+$n*100,100011+$n*100);
+    $newIds=range(200000+$n*100,200011+$n*100);
+    $path=['id'=>'delta-'.$n,'name'=>'Delta-'.$n,'enabled'=>$n%2===0,
+        'expression'=>['kind'=>'customer','args'=>['kind'=>'users','ids'=>$oldIds]]];
+    $baseline['access'][]=$path;
+    $path['enabled']=!$path['enabled'];$path['expression']['args']['ids']=$newIds;
+    $after[]=$path;
+    foreach ([$newIds,$oldIds] as $set) foreach (array_chunk($set,10) as $chunk)
+        $expectedRuns[]=\AchBot\Presentation\Text\isolateLtr(implode($separator,$chunk));
+}
+$exemption=achbotMethodPolicyExemptionNew('wallet',$baseline,'list');
+$exemption['draft']['access']=$after;
+$unchanged=$exemption;
+$changes=achbotMethodPolicyExemptionDeltas($exemption);
+requireSame(140,count($changes),'complete delta keyed by path identity');
+$frame=[\AchBot\Presentation\AdminRich\heading('Fixture')];
+$deltaPages=achbotMethodPolicyExemptionDeltaPages($exemption,$frame,[]);
+requireSame(true,count($deltaPages)>1,'multi-path delta paginates');
+$actualRuns=[];$contexts=[];
+foreach ($deltaPages as $page) {
+    requireSame(true,\AchBot\Presentation\AdminRich\fits(...\AchBot\Presentation\AdminRich\cost([...$frame,...$page])),'delta page budget');
+    foreach ($page as $block) {
+        if ($block['type']!=='paragraph') continue;
+        $text=$block['text'];
+        if (str_starts_with($text,"\u{2066}")) $actualRuns[]=$text;
+        if (str_contains($text,'Delta-')) $contexts[$text]=true;
+    }
+}
+requireSame($expectedRuns,$actualRuns,'all added and removed IDs retained in complete delta');
+requireSame(140,count($contexts),'each changed path has distinct before/after context');
+requireSame($unchanged,$exemption,'delta projection never mutates editor');
 $tree=['kind'=>'all','conditions'=>[$leaf,['kind'=>'any','conditions'=>[$leaf,$leaf]]]];
 requireSame(array_replace($tree,['kind'=>'any']),achbotConditionTreeToggleCombination($tree),'shared group toggle preserves all children');
 requireSame($tree,achbotConditionTreeToggleCombination(achbotConditionTreeToggleCombination($tree)),'shared group toggle round trip');
 requireSame(achbotMessage('payment.customer_groups.group_all'),achbotConditionTreeCombinationLabel($tree),'shared current group label');
 requireSame(achbotMessage('payment.customer_groups.group_any'),achbotConditionTreeCombinationLabel(achbotConditionTreeToggleCombination($tree)),'shared alternate group label');
-requireSame(['kind'=>'all','conditions'=>[$leaf]],achbotConditionTreeMakeGroup($leaf),'leaf conversion preserves existing condition');
+foreach (['all','any'] as $kind) {
+    requireSame(['kind'=>$kind,'conditions'=>[$leaf]],achbotConditionTreeMakeGroup($leaf,$kind),'explicit leaf conversion preserves existing condition');
+    requireSame(['kind'=>$kind,'conditions'=>[]],achbotConditionTreeMakeGroup(['kind'=>'everyone'],$kind,true),'promotion placeholder group retains domain semantics');
+}
+requireSame(['all','any'],array_keys(achbotConditionTreeGroupChoices()),'both initial group choices exist');
 $lines=achbotMethodPolicyEditorLines(new mysqli(),$tree,[]);
 requireSame(achbotMessage('payment.promotions.group_all_help'),$lines[0],'root AND');
 requireSame("\u{2066}2\u{2069} — ".achbotMessage('payment.promotions.group_any_help'),$lines[3],'nested OR');

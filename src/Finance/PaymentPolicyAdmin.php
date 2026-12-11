@@ -236,7 +236,9 @@ function achbotMethodPolicyAdminRoute(mysqli $db,int $actor,int $primary,array $
                 $current=achbotMethodPolicyCurrent($state,$now)['methods'][$e['method']];
                 if (achbotMethodPolicyEditorRebase($e,$current)) {
                     if (achbotMethodPolicyAdminTransition($db,$actor,$primary,$row,$update,$e)) {
-                        answerCallbackQuery((string)($GLOBALS['callbackId']??''),achbotMessage('method_policy.rebased'),true);
+                        $notice=(($e['mode']??null)==='exemption' && !achbotMethodPolicyExemptionChanged($e))
+                            ?achbotMessage('payment.promotions.no_changes'):achbotMessage('method_policy.rebased');
+                        answerCallbackQuery((string)($GLOBALS['callbackId']??''),$notice,true);
                         achbotMethodPolicyAdminRender($db,$actor,$row,$state,$now,$editors,$message);
                     }
                     return true;

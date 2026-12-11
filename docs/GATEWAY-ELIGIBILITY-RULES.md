@@ -132,20 +132,28 @@ an editor draft. Edit opens a separate unsaved draft with active/paused
 counts for mandatory rules and alternative access paths. The common typed
 tree controls support nested groups, customer selection, amount/history
 values, route and phone conditions. The existing ALL/ANY toggle changes
-only the current group connective; group creation retains the initial
-choice. Pause/enable, rename, remove, preview, Save and discard are
+only the current group connective; both leaf-to-group conversion and
+subgroup creation retain the initial ALL/ANY choice. Pause/enable, rename, remove, preview, Save and discard are
 distinct actions. Removing a cap rule removes that cap; zero is literally
 zero, not an unlimited sentinel. Back returns to the parent and its page.
 
 The saved detail also provides quick numeric Telegram ID exemptions and
 a selected-path ID list with search, add and remove. This edits ordinary
 independent customer/users access rules, never a separate bypass or user
-record. If there are multiple such paths, select one explicitly. A paused
-path requires an explicit choice to enable the entire path or create a
-separate active path. Compound paths remain unchanged. Removing the last
-ID removes that simple path; duplicate additions and missing removals
-are no-ops. The precise ID/status delta and proposed policy are previewed
-before explicit Save. An access exemption does not bypass mandatory rules,
+record. If there are multiple such paths, select one explicitly using
+its access-section coordinate, status, name and membership summary; the
+selected list retains every ID. A paused path requires an explicit choice
+to enable the entire path or create a separate active path. The activation
+choice belongs only to that Add form; Back abandons it, and Remove cannot
+enable a path. Compound paths remain unchanged. Removing the last ID
+ends that simple path's identity; a later Add creates an active path
+rather than resurrecting a removed paused rule. Duplicate additions and
+missing removals are no-ops unless a status change was explicitly chosen.
+Preview compares all affected simple paths against the saved baseline,
+including additions, removals, creation, deletion and status transitions.
+An accepted rebase refreshes that baseline; an already-converged edit
+does not require another Save. The complete delta and proposed policy are
+previewed before explicit Save. An access exemption does not bypass mandatory rules,
 method/route availability, identity or admission controls.
 
 Customer selections use numeric IDs only; whitespace and commas support

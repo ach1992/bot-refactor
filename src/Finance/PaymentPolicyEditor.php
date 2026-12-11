@@ -152,9 +152,7 @@ function achbotMethodPolicyEditorStartLeaf(array &$e,string $kind,array $editors
 function achbotMethodPolicyEditorReturnsToDetail(array $e): bool {
     if (($e['mode']??null)==='saved_test') return true;
     if (($e['mode']??null)!=='exemption') return false;
-    if (in_array($e['screen'],['preview','exempt_search','exempt_remove_input'],true) ||
-        ($e['screen']==='exempt_add_input' && $e['exemption']['intent']==='list')) return false;
-    return !achbotMethodPolicyExemptionChanged($e);
+    return achbotMethodPolicyExemptionBackTarget($e)==='detail';
 }
 function achbotMethodPolicyEditorBack(array &$e): void {
     $screen=$e['screen'];
@@ -215,8 +213,9 @@ function achbotMethodPolicyEditorAction(mysqli $db,array &$e,string $action,int 
                 achbotConditionTreeReplace($root,$path,$p);$e['path']=$path;
                 $previous=!empty($e['parent_pages'])?array_pop($e['parent_pages']):0;
                 $e['page']=min($previous,intdiv(max(0,count($p['conditions'])-1),10));}
-        } elseif ($action==='combination' || $action==='make_group') {
-            $node=$action==='combination'?achbotConditionTreeToggleCombination($node):achbotConditionTreeMakeGroup($node);
+        } elseif ($action==='combination' || in_array($action,['group_all','group_any'],true)) {
+            $node=$action==='combination'?achbotConditionTreeToggleCombination($node):
+                achbotConditionTreeMakeGroup($node,substr($action,6));
             achbotConditionTreeReplace($root,$path,$node);
         } elseif ($action==='subgroup' && isset($node['conditions'])) {
             $e['screen']='group_choice';return;
@@ -470,11 +469,11 @@ function achbotMethodPolicyEditorView(mysqli $db,array $state,array $e,int $now,
         $add(achbotMessage(isset($node['conditions'])?'method_policy.replace_group':'payment.promotions.change_condition_type'),'replace_leaf');
         if (!isset($node['conditions'])) $title.="\n".achbotMessage('payment.promotions.convert_group_help');
         if (isset($node['conditions'])) $add(achbotConditionTreeCombinationLabel($node),'combination');
-        else $add(achbotMessage('payment.promotions.guide_convert_group'),'make_group');
+        else foreach (achbotConditionTreeGroupChoices() as $kind=>$name) $add($name,'group_'.$kind);
         $add(achbotMessage(!$e['path']?'method_policy.remove_path':'method_policy.remove'),'remove');
     } elseif ($screen==='group_choice') {
         $title=achbotMessage('payment.promotions.choose_group_help');
-        foreach (['all'=>achbotMessage('payment.promotions.guide_all_conditions'),'any'=>achbotMessage('payment.promotions.guide_any_condition')] as $kind=>$name) {
+        foreach (achbotConditionTreeGroupChoices() as $kind=>$name) {
             $title.="\n\n".$name.': '.achbotPromoGuideGroupMeaning($kind);
             $add($name,'newgroup_'.$kind);
         }
@@ -516,7 +515,7 @@ function achbotMethodPolicyEditorView(mysqli $db,array $state,array $e,int $now,
     } elseif ($screen==='preview') {
         $frame=[Rich\heading($label,1),Rich\paragraph(achbotMessage('method_policy.draft'))];
         $pages=achbotMethodPolicyEditorPreview($db,$draft,$editors,$frame);
-        if (($e['mode']??null)==='exemption') $pages=[...achbotMethodPolicyExemptionDeltaPages($e,$frame),...$pages];
+        if (($e['mode']??null)==='exemption') $pages=[...achbotMethodPolicyExemptionDeltaPages($e,$frame,$editors),...$pages];
         $page=min($e['page'],count($pages)-1);
         $rich=Rich\document([...$frame,
             Rich\paragraph(achbotMessage('phone_admin.page',['page'=>$page+1,'pages'=>count($pages)])),...$pages[$page]]);
@@ -566,7 +565,7 @@ function achbotMethodPolicyEditorRebase(array &$e,array $current): bool {
     $e['baseline']=$hashes;$e['draft']=$merged;$e['page']=0;
     // A disjoint mandatory edit changes the overall preview, not the quick
     // access edit. Require a fresh token and a fresh explicit Save.
-    if (($e['mode']??null)==='exemption') {$e['ready']=true;$e['screen']='preview';}
+    if (($e['mode']??null)==='exemption') achbotMethodPolicyExemptionRebased($e,$current);
     else {$e['ready']=false;$e['screen']='home';}
     return true;
 }
