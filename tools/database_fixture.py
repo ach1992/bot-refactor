@@ -175,11 +175,15 @@ def current_table_ddl(name):
 
 
 @contextlib.contextmanager
-def owned_database(schema_path=ROOT/'database/current-schema.sql', *, databases=tuple(NAMES), seed_sql=SEED):
+def owned_database(schema_path=ROOT/'database/current-schema.sql', *, databases=tuple(NAMES), seed_sql=None):
     # Use two databases only for suites that exercise cross-database behavior.
     databases=tuple(databases)
     if len(set(databases))!=len(databases) or not set(databases)<=set(NAMES):
         raise ValueError('Unexpected disposable fixture database selection')
+    if seed_sql is None:
+        if databases and schema_path.resolve()!=(ROOT/'database/current-schema.sql').resolve():
+            raise ValueError('Historical fixture schema requires its explicit matching seed')
+        seed_sql=SEED
     for tool in ['mariadb-install-db','mariadbd','mariadb','php']:
         if not shutil.which(tool):raise RuntimeError('Missing existing prerequisite: '+tool)
     env={'PATH':os.environ.get('PATH','/usr/bin:/bin'),'LANG':'C.UTF-8','HOME':'/nonexistent'}
