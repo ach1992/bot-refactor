@@ -72,11 +72,12 @@ message identity, including duplicates and historical cross-payment collisions;
 it does not assert global message ownership or authorize an ACK. Unrecognized,
 opaque and ambiguous legacy documents remain unchanged. Current staff message
 references continue to be recorded by the ACK journal, not a second mirror
-writer. The offline conversion component
-`tools/order_receipt_281_migration.php` requires a matching read-only preview,
-an exact write transaction and readback. It is not a standalone deployment
-command; integrate it into the separately approved #281 migration, with
-writer fencing, backup/restore and reader compatibility verification.
+writer. The offline operator CLI
+`tools/order_receipt_281_migrate.php` uses explicit local database environment
+variables, read-only `preview` and `apply <preview-sha256>`. It changes only
+proven equivalent receipt mirrors in one transaction with exact readback.
+Use it only in the separately authorized #281 migration, with writer fencing,
+backup/restore and reader compatibility verification.
 
 The current schema no longer has the obsolete constant writer slots
 `users.refcode` and `orders_list.transid`. Referral ownership remains

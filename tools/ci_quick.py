@@ -1207,7 +1207,8 @@ def validate_proof(name: str, raw: str) -> dict:
             "changed_plan_rolls_back_all_rows", "exact_order_role_duplicates_and_cross_payment_pairs_preserved",
             "opaque_unknown_duplicate_key_and_empty_originals_unchanged", "no_new_global_message_ownership_or_dispatch",
             "repeat_conversion_is_exact_noop", "both_nondefault_legacy_values_block_before_any_ddl",
-            "retired_slots_exact_schema_and_all_surviving_values", "original_schema_backup_restores_retired_slots"}
+            "retired_slots_exact_schema_and_all_surviving_values", "original_schema_backup_restores_retired_slots",
+            "compact_receipt_backup_restores_exact_reader_targets"}
         checks = proof.get("checks")
         metrics = proof.get("metrics")
         if (not isinstance(checks, list) or set(checks) != expected

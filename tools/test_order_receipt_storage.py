@@ -27,12 +27,7 @@ if ($argv[4]==='read') {
         $out[(int)$pay['id']]=achbotReceiptMessageTargets($db,$pay);
     echo json_encode($out,JSON_THROW_ON_ERROR);exit;
 }
-require_once $root.'/tools/order_receipt_281_migration.php';
-try {
-    echo json_encode(achbotOrderReceiptMirrorMigrate($db,$argv[4]==='apply'?$argv[5]:null),JSON_THROW_ON_ERROR);
-} catch (RuntimeException $e) {
-    echo json_encode(['status'=>'BLOCK','reason'=>$e->getMessage()],JSON_THROW_ON_ERROR);exit(2);
-}
+throw new RuntimeException('fixture_reader_only');
 '''
 
 def main():
@@ -54,6 +49,13 @@ def main():
             def php(root,mode,*extra,code=0):
                 p=subprocess.run(['php',str(driver),str(root),str(w/'mysql.sock'),db,mode,*extra],
                     env=env,capture_output=True,text=True,timeout=90)
+                assert p.returncode==code,(mode,p.stderr[-3000:],p.stdout[:400])
+                return json.loads(p.stdout)
+            def migrate(mode,*extra,code=0):
+                config=dict(env,ACHBOT_MIGRATION_DB_NAME=db,ACHBOT_MIGRATION_DB_USER='root',
+                    ACHBOT_MIGRATION_DB_PASSWORD='',ACHBOT_MIGRATION_DB_SOCKET=str(w/'mysql.sock'))
+                p=subprocess.run(['php',str(ROOT/'tools/order_receipt_281_migrate.php'),mode,*extra],
+                    env=config,capture_output=True,text=True,timeout=90)
                 assert p.returncode==code,(mode,p.stderr[-3000:],p.stdout[:400])
                 return json.loads(p.stdout)
             def seed(i,body,primary=(9001,71000)):
@@ -91,15 +93,15 @@ def main():
                     '--single-transaction','--skip-lock-tables','--skip-dump-date','--hex-blob',db],env=env,timeout=60)
             facts=original_facts();before=bodies();old_dump=dump()
             original=php(prior,'read')
-            t=time.monotonic();plan=php(ROOT,'preview');preview=time.monotonic()-t
+            t=time.monotonic();plan=migrate('preview');preview=time.monotonic()-t
             assert bodies()==before and original_facts()==facts
             checks.append('exact_previous_reader_and_read_only_preview')
             assert plan['stats']['dispositions']['converted']==1004,plan['stats']
             assert plan['stats']['dispositions']['preserved_unknown']==5,plan['stats']
-            assert php(ROOT,'apply','0'*64,code=2)['reason']=='receipt_mirror_preview_changed'
+            assert migrate('apply','0'*64,code=2)['reason']=='receipt_mirror_preview_changed'
             assert bodies()==before and original_facts()==facts
             checks.append('changed_plan_rolls_back_all_rows')
-            t=time.monotonic();result=php(ROOT,'apply',plan['plan_sha256']);elapsed=time.monotonic()-t
+            t=time.monotonic();result=migrate('apply',plan['plan_sha256']);elapsed=time.monotonic()-t
             assert result['stats']==plan['stats']
             assert original_facts()==facts and php(ROOT,'read')==original
             assert original['1']==[dict(chat_id=9001,message_id=71000,role='receipt_primary'),
@@ -114,9 +116,9 @@ def main():
             assert sql("SELECT COUNT(*) FROM payment_message_refs")=='0'
             assert sql("SELECT COUNT(*) FROM payment_followup_intents")=='0'
             checks.append('no_new_global_message_ownership_or_dispatch')
-            after=bodies();again=php(ROOT,'preview')
+            after=bodies();again=migrate('preview')
             assert again['stats']['before_bytes']==again['stats']['after_bytes']
-            assert php(ROOT,'apply',again['plan_sha256'])['status']=='PASS'
+            assert migrate('apply',again['plan_sha256'])['status']=='PASS'
             assert bodies()==after and original_facts()==facts and php(ROOT,'read')==original
             checks.append('repeat_conversion_is_exact_noop')
             new_dump=dump()
@@ -125,6 +127,15 @@ def main():
                 dump_before=len(old_dump),dump_after=len(new_dump),gzip_before=len(gzip.compress(old_dump,mtime=0)),
                 gzip_after=len(gzip.compress(new_dump,mtime=0)),preview_seconds=preview,apply_seconds=elapsed)
             assert metrics['logical_after']<metrics['logical_before'] and metrics['gzip_after']<metrics['gzip_before'],metrics
+            restored_mirrors='fixture_receipt_restore'
+            sql('CREATE DATABASE '+restored_mirrors+' CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
+            subprocess.run(['mariadb','--no-defaults','--socket='+str(w/'mysql.sock'),'-uroot',restored_mirrors],
+                input=new_dump,env=env,check=True,capture_output=True,timeout=60)
+            assert owned.sql_command(w,env,"SELECT id,IFNULL(HEX(admins_messages),'NULL') FROM pays ORDER BY id",restored_mirrors).rstrip('\n')==after
+            restored_reader=subprocess.run(['php',str(driver),str(ROOT),str(w/'mysql.sock'),restored_mirrors,'read'],
+                env=env,capture_output=True,text=True,timeout=90,check=True)
+            assert json.loads(restored_reader.stdout)==original
+            checks.append('compact_receipt_backup_restores_exact_reader_targets')
             from legacy_281_schema_plan import statements as legacy_plan
             old_db='fixture_retired_slots'
             old_schema=(prior/'database/current-schema.sql').read_text()
