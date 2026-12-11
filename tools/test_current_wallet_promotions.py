@@ -333,6 +333,30 @@ def exercise():
             assert all(v in text for v in values),(values,text,r)
             assert sql("CHECKSUM TABLE discounts,promotion_admin_drafts,discount_redemptions,wallet_entries")==before
             return r
+        msg=lambda key,**kw:catalog_message('payment.promotions.'+key,**kw)
+        def value(key,text):return msg(key)+': '+str(text)
+        def preview_sections(r):
+            payload=next(e[1] for e in reversed(r['events']) if e[0] in ('edit','send'))
+            sections={};heading=None
+            for block in payload['blocks']:
+                if block['type']=='heading':
+                    assert heading is None or sections[heading],payload
+                    heading=block['text']
+                    assert heading not in sections,payload
+                    sections[heading]=[]
+                else:
+                    assert heading is not None,block
+                    sections[heading].append(visible_body(dict(payload,blocks=[block])))
+            assert sections and sections[heading],payload
+            return {key:'\n'.join(lines) for key,lines in sections.items()}
+        def schedule(d):
+            date=lambda stamp:datetime.fromtimestamp(stamp,ZoneInfo('Asia/Tehran')).strftime('%Y-%m-%d %H:%M')
+            duration=d.get('relative_duration')
+            end=msg('guide_no_expiry') if d['end'] is None else date(d['end'])
+            if duration is not None:
+                unit=86400 if duration%86400==0 else 3600
+                end=msg('duration_from_start_days' if unit==86400 else 'duration_from_start_hours',duration=f'{duration//unit:,}')
+            return value('start',msg('start_on_activation') if d['start']==0 else date(d['start']))+'\n'+value('end',end)
         def resume_saved(mode,key):
             r=admin(callback='promo'+('Gift' if mode=='gift' else 'Topup')+'Drafts')
             r=click(r,'draft_'+key)
@@ -357,13 +381,23 @@ def exercise():
         assert sql(f"SELECT COUNT(*) FROM promotion_admin_drafts WHERE draft_key='{key}'")=='0'
         r=field(r,'name','title','Wallet Gift')
         r=click(r,'section_benefits');r=click(r,'field_money')
-        assert not any(b.endswith('_choose_percent') for b in buttons(r)),r
+        assert msg('guide_unset') in body(r) and not any(b.endswith('_choose_percent') for b in buttons(r)),r
         r=click(r,'choose_fixed');r=admin(text='2500');r=click(r,'home')
         r=field(r,'limits','remaining','2','number')
         assert sql(f"SELECT COUNT(*) FROM promotion_admin_drafts WHERE draft_key='{key}'")=='0'
         key,r=save(r)
         r=resume_saved('gift',key)
+        gift_draft=working()['draft']
+        count=int(sql("SELECT COUNT(*) FROM users"))
         r=preview(r,['ADMIN_GIFT','Wallet Gift','2,500','تعداد دریافت قطعی هدیه'])
+        gift_view=preview_sections(r)
+        assert gift_view[msg('wallet_benefits')]==value('wallet_gift_amount','2,500'+catalog_message('labels.currency_toman_suffix')),gift_view
+        assert gift_view[catalog_message('payment.campaigns.schedule')]==schedule(gift_draft),gift_view
+        assert gift_view[msg('wallet_limits')]==catalog_message('payment.campaigns.quota_total')+': 2\n'+value('limit',1),gift_view
+        assert gift_view[msg('preview_estimate_title')]==msg('wallet_estimate',count=f'{count:,}')+'\n'+msg('wallet_gift_sample',bonus='2,500'),gift_view
+        assert msg('guide_everyone') in gift_view[catalog_message('payment.campaigns.eligibility')],gift_view
+        assert value('guide_gift_code','ADMIN_GIFT') in gift_view[msg('preview')] and value('title','Wallet Gift') in gift_view[msg('preview')],gift_view
+        assert msg('wallet_topup_benefits') not in gift_view and msg('wallet_topup_limits') not in gift_view,gift_view
         r=click(r,'confirm')
         gid=int(sql("SELECT id FROM discounts WHERE hash_id='ADMIN_GIFT'"))
         assert sql(f'SELECT CONCAT(rule_mode,":",amount,":",can_use,":",is_active) FROM discounts WHERE id={gid}')=='gift:2500:1:1',r
@@ -400,14 +434,20 @@ def exercise():
         r=click(r,'filters')
         assert not any(b.endswith(('_field_route','_field_server','_field_plan','_advanced')) for b in buttons(r)),r
         r=click(r,'field_time');r=click(r,'days_7');r=click(r,'result')
-        assert '2,500' in body(r),r
+        assert '2,500' in body(r) and msg('wallet_report_reset') not in body(r),r
         r=click(r,'reset');assert catalog_message('payment.promotions.wallet_report_reset') in body(r),r
-        cases.append('gift working draft, shared namespace, immutable code, quota, list pause/preview resume, archive and report')
+        cases.append('gift guided draft, save/resume, preview, activate, pause, resume, end, archive')
         # Select a real named customer group; its typed condition is owned by P1.
         sql("""INSERT INTO customer_segments(title,definition,revision) VALUES ('Wallet recipients','{"kind":"users","ids":[2001]}',REPEAT('c',32))""")
         sid=int(sql("SELECT id FROM customer_segments WHERE title='Wallet recipients'"))
         r=admin(callback='promoEdit_topup_0');r=admin(text='Wallet Topup')
-        r=field(r,'benefits','money','25','percent')
+        assert msg('guide_no_min') in body(r) and msg('guide_no_cap') in body(r),r
+        r=click(r,'section_benefits');r=click(r,'field_money')
+        assert msg('guide_unset') in body(r) and msg('guide_no_discount') not in body(r),r
+        assert any(b.endswith('_choose_fixed') for b in buttons(r)),r
+        r=click(r,'choose_percent')
+        assert msg('wallet_percent') in body(r),r
+        r=click(admin(text='25'),'home')
         r=field(r,'benefits','min','50000','number')
         r=field(r,'benefits','cap','15000','number')
         r=field(r,'limits','priority','10')
@@ -429,14 +469,23 @@ def exercise():
         r=click(r,'toggle_'+str(extra));r=click(r,'confirm_selection')
         assert working()['draft']['config']['segments']==[sid]
         assert 'audience' not in working()['draft']['config']
+        topup_draft=working()['draft']
         r=preview(r,['Wallet Topup','25%','15,000','115,000','Wallet recipients','تعداد دریافت قطعی هدیه'])
+        topup_view=preview_sections(r)
+        assert topup_view[msg('wallet_topup_benefits')]=='\n'.join([value('wallet_bonus_amount','25%'),value('wallet_min',50000),value('wallet_cap',15000)]),topup_view
+        assert topup_view[catalog_message('payment.campaigns.schedule')]==schedule(topup_draft),topup_view
+        assert topup_view[msg('wallet_topup_limits')]=='\n'.join([catalog_message('payment.campaigns.quota_total')+': 2',value('limit',1),value('priority',10)]),topup_view
+        assert topup_view[msg('preview_estimate_title')]=='\n'.join([msg('wallet_estimate',count='1'),msg('wallet_topup_sample',principal='100,000',bonus='15,000',total='115,000'),msg('wallet_priority_note')]),topup_view
+        assert msg('preview_any_named_group') in topup_view[catalog_message('payment.campaigns.eligibility')] and 'Wallet recipients revised' in topup_view[catalog_message('payment.campaigns.eligibility')],topup_view
+        assert msg('wallet_benefits') not in topup_view and msg('wallet_limits') not in topup_view,topup_view
         r=click(r,'confirm')
         tid=int(sql("SELECT id FROM discounts WHERE title='Wallet Topup'"))
         assert sql(f'SELECT CONCAT(rule_mode,":",type,":",amount,":",is_active,":",min_price,":",max_discount,":",priority,":",expire_count,":",can_use) FROM discounts WHERE id={tid}')=='topup:percent:25:1:50000:15000:10:2:1',r
         r=admin(callback='promoList_topup_0')
         assert next(b for b in buttons(r) if b.startswith('promoO_topup_')).startswith('promoO_topup_'+str(tid)+'_'),r
         assert not any(b.startswith('copyHashId') for b in buttons(r)),r
-        cases.append('top-up working preview, named group, exact cap/minimum/priority/limits, priority order')
+        cases.append('top-up guided preview and activation')
+        cases.append('rich_wallet_gift_and_topup_mode_specific_terms_and_samples')
         fallback=rule('topup','topup:fallback',5000,quota=-1,limit=-1)
         # Real customer drafts must choose exactly one eligible reward.
         pid,h,r=draft(2002)
@@ -473,7 +522,7 @@ def exercise():
         r=click(r,'filters');r=click(r,'field_audience');r=click(r,'groups');r=click(r,'pick_'+str(sid));r=click(r,'result')
         assert 'اعتبار هدیه ثبت‌شده: 15,000' in body(r),r
         r=click(r,'reset');assert catalog_message('payment.promotions.wallet_report_reset') in body(r),r
-        cases.append('named audience attribution, pause preserves held invoice, archive preserves report')
+        cases.append('guided audience cap priority and limits, pause preserves held invoice, archive preserves report')
         # P8 historical categories include archived rules and maintain search,
         # page and filter state, without requiring activation.
         r=admin(callback='promoList_report_0')
@@ -498,9 +547,14 @@ def exercise():
         r=admin(callback='promoEdit_gift_0');r=admin(text='DISCARD_ME')
         r=field(r,'benefits','money','1000','fixed')
         cb=next(b for b in buttons(r) if b.endswith('_exit'))
-        admin(callback=cb);r=admin(callback=cb)
+        admin(callback=cb)
+        assert working()['draft']['code']=='DISCARD_ME',r
+        r=admin(callback=cb)
         assert sql("CHECKSUM TABLE discounts,promotion_admin_drafts,discount_redemptions,wallet_entries")==before,r
-        cases.append('dirty working state exits only on confirmation and never creates a durable draft')
+        admin(callback=cb)
+        assert sql("CHECKSUM TABLE discounts,promotion_admin_drafts,discount_redemptions,wallet_entries")==before
+        assert report(gid)['bonus']==2500
+        cases.append('wallet specific report filters, truthful labels and safe unused draft discard')
         # Invalid input leaves a usable prompt; a service coupon cannot
         # masquerade as a wallet gift and overflow never spends allowance.
         coupon=rule('coupon','SERVICE_ONLY',1000)
