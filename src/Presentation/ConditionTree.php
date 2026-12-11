@@ -18,3 +18,21 @@ function achbotConditionTreeReplace(array &$node,array $path,array $new): void {
     if (!isset($node['conditions'][$i])) throw new DomainException('promotion_editor_stale');
     achbotConditionTreeReplace($node['conditions'][$i],$path,$new);
 }
+
+/** One combination control for every existing ALL/ANY group. A toggle
+ * only changes the connective; children, order and literal values survive. */
+function achbotConditionTreeToggleCombination(array $node): array {
+    if (!in_array($node['kind']??null,['all','any'],true) || !is_array($node['conditions']??null))
+        throw new DomainException('promotion_editor_stale');
+    $node['kind']=$node['kind']==='all'?'any':'all';
+    return $node;
+}
+function achbotConditionTreeCombinationLabel(array $node): string {
+    return achbotMessage($node['kind']==='all'?'payment.customer_groups.group_all':'payment.customer_groups.group_any');
+}
+/** A leaf has no connective yet. Start an ALL group; domain owners may
+ * treat their own initial placeholder as an empty group. */
+function achbotConditionTreeMakeGroup(array $node,bool $emptyPlaceholder=false): array {
+    if (isset($node['conditions'])) throw new DomainException('promotion_editor_stale');
+    return ['kind'=>'all','conditions'=>$emptyPlaceholder?[]:[$node]];
+}

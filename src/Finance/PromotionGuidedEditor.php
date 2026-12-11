@@ -769,8 +769,9 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
             if ($node['kind']==='subscription') foreach (['servers','categories','plans'] as $scope)
                 $rows[]=achbotPromoGuideRow($e,match($scope){'servers'=>achbotMessage('payment.promotions.servers'),'categories'=>achbotMessage('payment.promotions.categories'),'plans'=>achbotMessage('payment.promotions.plans')},'nodescope_'.$scope);
         }
-        foreach (['all'=>achbotMessage('payment.promotions.guide_all_conditions'),'any'=>achbotMessage('payment.promotions.guide_any_condition')] as $kind=>$label)
-            $rows[]=achbotPromoGuideRow($e,($node['kind']===$kind?'✅ ':'').$label,'group_'.$kind);
+        $rows[]=isset($node['conditions'])
+            ?achbotPromoGuideRow($e,achbotConditionTreeCombinationLabel($node),'combination')
+            :achbotPromoGuideRow($e,achbotMessage('payment.promotions.guide_convert_group'),'make_group');
         if ($path) {
             $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.guide_remove'),'remove');
             $rows[]=achbotPromoGuideRow($e,achbotMessage('legacy_buttons.back_button'),'parent');
@@ -1064,10 +1065,9 @@ function achbotPromoGuideAction(mysqli $db,array &$e,string $action,int $now): b
         if (preg_match('/^child_([0-9]+)$/D',$action,$m) && isset($node['conditions'][(int)$m[1]])) {$n['parent_pages'][]=$n['after']??0;$n['path'][]=(int)$m[1];$n['after']=0;}
         elseif (preg_match('/^treepage_([0-9]+)$/D',$action,$m)) $n['after']=(int)$m[1];
         elseif ($action==='parent' && $path) {array_pop($n['path']);$n['after']=!empty($n['parent_pages'])?array_pop($n['parent_pages']):0;}
-        elseif (in_array($action,['group_all','group_any'],true)) {
-            $kind=substr($action,6);
-            $node=in_array($node['kind'],['all','any'],true)?['kind'=>$kind,'conditions'=>$node['conditions']]:
-                ['kind'=>$kind,'conditions'=>$node['kind']==='everyone'?[]:[$node]];
+        elseif ($action==='combination' || $action==='make_group') {
+            $node=$action==='combination'?achbotConditionTreeToggleCombination($node):
+                achbotConditionTreeMakeGroup($node,$node['kind']==='everyone');
             achbotPromoGuideReplace($root,$path,$node);achbotPromoGuideStoreRoot($d,$n['field'],$root);$write=true;
         } elseif ($action==='subgroup' && isset($node['conditions'])) {
             $n['screen']='group_choice';

@@ -260,7 +260,7 @@ function achbotGroupWorkingAction(mysqli $db,array &$e,string $action,int $now):
         elseif ($action==='subgroup' && $node['conditions']) {
             $e['stages'][]=['tree'=>['kind'=>'all','conditions'=>[]],'index'=>null,'parent_page'=>$page];$e['page']=0;
         } elseif ($action==='combination' && ($node['conditions']||$e['stages'])) {
-            $node['kind']=$node['kind']==='all'?'any':'all';achbotGroupStoreTree($e,$node);
+            achbotGroupStoreTree($e,achbotConditionTreeToggleCombination($node));
         } elseif ($action==='group_confirm' && $e['stages']) {
             achbotAudienceCompile($node,$now);$stage=array_pop($e['stages']);$e['page']=$stage['parent_page'];
             $e['form']=['index'=>$stage['index']];achbotGroupCommitLeaf($e,$node,$now);
@@ -549,7 +549,7 @@ function achbotGroupView(mysqli $db,array $e,int $actor,int $primary,int $now): 
         if ($offset+20<count($children)) $add(achbotMessage('payment.promotions.next'),'treepage_'.($offset+20));
         $add(achbotMessage('payment.customer_groups.add_condition'),'add');
         if ($children) $add(achbotMessage('payment.customer_groups.add_group'),'subgroup');
-        if ($children||$nested) $add(achbotMessage($node['kind']==='all'?'payment.customer_groups.group_all':'payment.customer_groups.group_any'),'combination');
+        if ($children||$nested) $add(achbotConditionTreeCombinationLabel($node),'combination');
         if ($nested&&$children) $add(achbotMessage('payment.customer_groups.group_confirm'),'group_confirm');
     } elseif ($screen==='condition'||$screen==='remove') {
         $leaf=$f['original'];$title=achbotMessage('payment.customer_groups.condition');$lines=achbotGroupTreeLines($leaf);

@@ -527,6 +527,11 @@ requireSame(count($entries),count($summaries),'all selected-ID summaries retaine
 foreach ($entries as $i=>$entry)
     requireSame(true,isset($statuses[($i+1).' — '.achbotMessage($entry['enabled']?'method_policy.enabled':'method_policy.paused')]),'path identity and status retained');
 $tree=['kind'=>'all','conditions'=>[$leaf,['kind'=>'any','conditions'=>[$leaf,$leaf]]]];
+requireSame(array_replace($tree,['kind'=>'any']),achbotConditionTreeToggleCombination($tree),'shared group toggle preserves all children');
+requireSame($tree,achbotConditionTreeToggleCombination(achbotConditionTreeToggleCombination($tree)),'shared group toggle round trip');
+requireSame(achbotMessage('payment.customer_groups.group_all'),achbotConditionTreeCombinationLabel($tree),'shared current group label');
+requireSame(achbotMessage('payment.customer_groups.group_any'),achbotConditionTreeCombinationLabel(achbotConditionTreeToggleCombination($tree)),'shared alternate group label');
+requireSame(['kind'=>'all','conditions'=>[$leaf]],achbotConditionTreeMakeGroup($leaf),'leaf conversion preserves existing condition');
 $lines=achbotMethodPolicyEditorLines(new mysqli(),$tree,[]);
 requireSame(achbotMessage('payment.promotions.group_all_help'),$lines[0],'root AND');
 requireSame("\u{2066}2\u{2069} — ".achbotMessage('payment.promotions.group_any_help'),$lines[3],'nested OR');

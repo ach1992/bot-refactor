@@ -82,8 +82,14 @@ def check_routes(w, env, db=DB):
         cb=next(c for c in callbacks(r) if c.endswith('_'+tail) and c.startswith('gr|p|'))
         return admin(actor,callback=cb)
     def editor(actor=9001):return json.loads(sql(f"SELECT temp FROM users WHERE userid={actor}"))
+    def choose_access(r,kind,actor=9001):
+        # Replace only the explicitly selected rule, never the whole list.
+        for tail in ('section_access','entry_0','replace_leaf','type_'+kind,'back','back'):
+            r=action(r,tail,actor)
+        return r
     r=admin(callback='gr|p|open_bank_transfer')
     assert r['user']['step']=='paymentPolicyEdit' and callbacks(r),r
+    assert not any(c.endswith(('_everyone','_nobody')) for c in callbacks(r)),r
     r=action(r,'section_access')
     r=action(r,'entry_0')
     r=action(r,'replace_leaf')
@@ -148,7 +154,15 @@ def check_routes(w, env, db=DB):
     r=action(r,'type_amount')
     r=action(r,'choice_at_most')
     r=admin(text='100')
-    r=action(r,'any')
+    r=action(r,'make_group')
+    before_toggle=editor()['draft']['access'][0]['expression']
+    assert before_toggle['kind']=='all'
+    assert not any(c.endswith(('_all','_any')) for c in callbacks(r)),r
+    r=action(r,'combination')
+    assert editor()['draft']['access'][0]['expression']==dict(before_toggle,kind='any')
+    r=action(r,'combination')
+    assert editor()['draft']['access'][0]['expression']==before_toggle
+    r=action(r,'combination')
     r=action(r,'subgroup');r=action(r,'newgroup_all')
     r=action(r,'add_leaf')
     r=action(r,'type_customer')
@@ -174,7 +188,7 @@ def check_routes(w, env, db=DB):
     cases.append('canonical_admin_nested_group_customer_phone_wizard')
     # An overlapping edit must not overwrite the changed section.
     r=admin(callback='gr|p|open_gift_card')
-    r=action(r,'everyone')
+    r=choose_access(r,'everyone')
     r=action(r,'preview')
     latest=document()
     latest['gatewayPaymentPolicies']['methods']['gift_card']['access']=[path('newer',leaf('nobody'))]
@@ -209,7 +223,7 @@ def check_routes(w, env, db=DB):
     # Role revocation, forged callback source, wrong target, valid retry.
     sql("UPDATE setting SET value='operator' WHERE type='ADMIN_ROLE_9002'")
     r=admin(9002,callback='gr|p|open_wallet')
-    r=action(r,'nobody',9002);r=action(r,'preview',9002)
+    r=choose_access(r,'nobody',9002);r=action(r,'preview',9002)
     save=next(c for c in callbacks(r) if c.endswith('_save'))
     old=document();pending=editor(9002)
     for extra in ({'unproven_button':True},{'source_bot_id':12345},{'chat_type':'group'},{'message_id':pending['prompt']+100}):
@@ -236,7 +250,7 @@ def check_routes(w, env, db=DB):
         (ack(81),{'fixture_phone_cas_drift':['edit',0]},0),
     ]:
         r=admin(callback='gr|p|open_gift_card');prior=editor()
-        cb=next(c for c in callbacks(r) if c.endswith('_everyone'))
+        cb=next(c for c in callbacks(r) if c.endswith('_section_access'))
         r=admin(callback=cb,edit_result=outcome,record_delete=True,**wire)
         current=editor()
         assert current['prompt']==prior['prompt'] and current['prompt_token']==prior['token'],(current,prior,r)
@@ -248,11 +262,11 @@ def check_routes(w, env, db=DB):
         assert r['user']['step']=='none' and document()==old,r
         assert any(e[0]=='markup' and e[1]==prior['prompt'] for e in r['events']),r
     r=admin(callback='gr|p|open_gift_card');prior=editor()
-    cb=next(c for c in callbacks(r) if c.endswith('_everyone'))
+    cb=next(c for c in callbacks(r) if c.endswith('_section_access'))
     r=admin(callback=cb,edit_result=reject,send_result=ack(953),record_delete=True)
     assert editor()['prompt']==953 and editor()['prompt_token']==editor()['token'],r
     assert ['delete',prior['prompt'],9001] in r['events'],r
-    r=action(r,'discard')
+    r=action(r,'back');r=action(r,'discard')
     assert r['user']['step']=='none' and document()==old
     cases.append('canonical_admin_transport_ack_replacement_cas_home')
     # Rejected, uncertain and CAS-drifted forms must not consume text
@@ -288,7 +302,7 @@ def check_routes(w, env, db=DB):
         old=document();r=admin(callback='gr|p|open_gift_card')
         previous=editor()
         preset='nobody' if previous['draft']['access'][0]['expression']==leaf('everyone') else 'everyone'
-        r=action(r,preset)
+        r=choose_access(r,preset)
         preview=next(c for c in callbacks(r) if c.endswith('_preview'))
         r=admin(callback=preview,edit_result=outcome,record_delete=True,**wire)
         unbound=editor()

@@ -187,9 +187,6 @@ function achbotMethodPolicyEditorAction(mysqli $db,array &$e,string $action,int 
         if (str_starts_with($action,'section_') && isset($sections[substr($action,8)])) {
             $e['section']=substr($action,8);$e['screen']='section';$e['page']=0;return;
         }
-        if ($action==='everyone' || $action==='nobody') {
-            $e['draft']['access']=[achbotMethodPolicyPath('ordinary_access',achbotMethodPolicyLeaf($action))];$e['ready']=false;return;
-        }
         if (in_array($action,['cap','alternative'],true)) {
             $e['shortcut']=$action;$e['section']=$action==='cap'?'first_admission_constraints':'access';
             $e['form']=['kind'=>'amount','index'=>1,'args'=>['operator'=>'at_most']];$e['screen']='form';return;
@@ -229,8 +226,8 @@ function achbotMethodPolicyEditorAction(mysqli $db,array &$e,string $action,int 
                 achbotConditionTreeReplace($root,$path,$p);$e['path']=$path;
                 $previous=!empty($e['parent_pages'])?array_pop($e['parent_pages']):0;
                 $e['page']=min($previous,intdiv(max(0,count($p['conditions'])-1),10));}
-        } elseif (in_array($action,['all','any'],true)) {
-            $node=['kind'=>$action,'conditions'=>$node['conditions']??[$node]];
+        } elseif ($action==='combination' || $action==='make_group') {
+            $node=$action==='combination'?achbotConditionTreeToggleCombination($node):achbotConditionTreeMakeGroup($node);
             achbotConditionTreeReplace($root,$path,$node);
         } elseif ($action==='subgroup' && isset($node['conditions'])) {
             $e['screen']='group_choice';return;
@@ -437,14 +434,12 @@ function achbotMethodPolicyEditorView(mysqli $db,array $state,array $e,int $now,
         }
         $frame=[Rich\heading($label,1),Rich\paragraph(achbotMessage('method_policy.draft')),
             Rich\paragraph(achbotMessage('method_policy.help_home')),
-            Rich\paragraph(Rich\label('payment_count')),Rich\facts($facts),
-            Rich\paragraph(achbotMessage('method_policy.help_access_replace'))];
+            Rich\paragraph(Rich\label('payment_count')),Rich\facts($facts)];
         $pages=achbotMethodPolicyEditorPreview($db,$draft,$editors,$frame,false);
         $page=min($e['page'],count($pages)-1);
         $rich=Rich\document([...$frame,
             Rich\paragraph(achbotMessage('phone_admin.page',['page'=>$page+1,'pages'=>count($pages)])),...$pages[$page]]);
         $nav($page,count($pages));
-        $add(achbotMessage('method_policy.replace_access_everyone'),'everyone');$add(achbotMessage('method_policy.replace_access_nobody'),'nobody');
         $add(achbotMessage('method_policy.amount_cap'),'cap');$add(achbotMessage('method_policy.amount_alternative'),'alternative');
         $add(achbotMessage('method_policy.phone_path'),'phone_path');
         $add(achbotMessage('method_policy.preview'),'preview');$add(achbotMessage('method_policy.test'),'test');
@@ -494,8 +489,8 @@ function achbotMethodPolicyEditorView(mysqli $db,array $state,array $e,int $now,
             $add(achbotMessage('payment.promotions.edit_value'),'edit_leaf');
         $add(achbotMessage(isset($node['conditions'])?'method_policy.replace_group':'payment.promotions.change_condition_type'),'replace_leaf');
         if (!isset($node['conditions'])) $title.="\n".achbotMessage('payment.promotions.convert_group_help');
-        foreach (['all'=>achbotMessage('payment.promotions.guide_all_conditions'),'any'=>achbotMessage('payment.promotions.guide_any_condition')] as $kind=>$name)
-            $add(($node['kind']===$kind?'✅ ':'').$name,$kind);
+        if (isset($node['conditions'])) $add(achbotConditionTreeCombinationLabel($node),'combination');
+        else $add(achbotMessage('payment.promotions.guide_convert_group'),'make_group');
         $add(achbotMessage(!$e['path'] && $e['section']!=='first_admission_constraints'?'method_policy.remove_path':'method_policy.remove'),'remove');
     } elseif ($screen==='group_choice') {
         $title=achbotMessage('payment.promotions.choose_group_help');

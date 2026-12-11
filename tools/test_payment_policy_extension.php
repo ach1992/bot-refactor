@@ -86,7 +86,7 @@ try {
     $defs=achbotMethodPolicyDefinitions($now);
     $editors=achbotMethodPolicyEditors($defs);
     $e=achbotMethodPolicyEditorNew($method,$doc['methods'][$method]);
-    foreach (['section_access','entry_0','all','child_0','replace_leaf','type_fixture_condition'] as $action)
+    foreach (['section_access','entry_0','make_group','child_0','replace_leaf','type_fixture_condition'] as $action)
         achbotMethodPolicyEditorAction($db,$e,$action,$now,$editors);
     achbotMethodPolicyEditorInput($e,'120',$now,$editors);
     foreach (['back','add_leaf','type_fixture_proof','choice_contact','back','back','preview'] as $action)
