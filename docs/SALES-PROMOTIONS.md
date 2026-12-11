@@ -522,7 +522,13 @@ immutable. Saved details distinguish current allowance and historical
 credit evidence. Pause is explicit; reactivation requires a fresh
 revision-bound preview. New eligibility uses named groups; existing
 inline/legacy predicates and open drafts are retained for separately
-authorized reconciliation, not silently removed or expanded. Gift codes share the coupon namespace, default to
+authorized reconciliation, not silently removed or expanded. The group
+selector distinguishes no named-group requirement from unrestricted
+eligibility and displays any retained mandatory predicates. Unrelated
+edits preserve the stored legacy expiry and schedule; an explicitly
+confirmed schedule change replaces the effective cutoff using the shared
+schedule representation. This is not an installed-data migration.
+Gift codes share the coupon namespace, default to
 one redemption per customer, and credit the existing Wallet without
 manufacturing a sale, service or payment. Both credit kinds are fungible.
 A recharge reward uses the original nominal amount (not a bank transfer

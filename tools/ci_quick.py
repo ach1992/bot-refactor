@@ -548,6 +548,9 @@ REQUIRED_SCENARIOS = {
         "guided audience cap priority and limits, pause preserves held invoice, archive preserves report",
         "invalid gift retry, coupon separation, overflow preserves allowance and back cancels",
         "wallet specific report filters, truthful labels and safe unused draft discard",
+        "wallet allowance terminology is mode specific for new and saved rules",
+        "legacy inline/classification and raw schedule retained; eligibility not broadened",
+        "explicit legacy wallet expiry replacement agrees with preview, saved policy and admitted evidence",
     ),
     "current_promotion_commerce": (
         "actual_oversized_automation_review_repeatable_snapshot_and_failure_ownership",

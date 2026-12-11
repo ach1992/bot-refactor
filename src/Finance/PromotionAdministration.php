@@ -96,11 +96,15 @@ function achbotPromotionAdminValidationRow(array $draft,?array $current,int $now
     if ($current!==null && in_array($mode,['gift','topup'],true)) {
         // Existing legacy predicates and identity are not editable here. Preview
         // exactly the policy that the shared update command will retain.
-        foreach (['hash_id','audience_type','audience_user_id','target_type','target_id','expire_date','used_by'] as $key)
+        foreach (['hash_id','audience_type','audience_user_id','target_type','target_id','used_by'] as $key)
             $row[$key]=$current[$key];
         if (empty($draft['schedule_changed'])) {
+            // An unrelated edit retains the exact original representation.
+            $row['expire_date']=$current['expire_date'];
             $row['starts_at']=$current['starts_at'];$row['ends_at']=$current['ends_at'];
         }
+        // An explicitly confirmed schedule replaces the effective legacy
+        // cutoff, just as a coupon schedule edit does. No background migration.
     }
     return $row;
 }
@@ -205,9 +209,10 @@ function achbotPromotionAdminSaveLocked(mysqli $db,int $actor,int $primary,array
     } else {
         $remaining=achbotPromotionAdminRemainingLocked($db,$current,$draft,$actor,$source,$input);
         $q=achbotProviderStatement($db,"UPDATE discounts SET title=?,rule_config=?,type=?,amount=?,min_price=?,max_discount=?,
-            expire_count=?,can_use=?,starts_at=?,ends_at=?,priority=?,admin_state_token=? WHERE id=? AND rule_mode=?",
-            'sssiiiiiiiisis',[$candidate['title'],$candidate['rule_config'],$candidate['type'],$candidate['amount'],
-                $candidate['min_price'],$candidate['max_discount'],$remaining,$candidate['can_use'],$candidate['starts_at'],
+            expire_count=?,can_use=?,expire_date=?,starts_at=?,ends_at=?,priority=?,admin_state_token=? WHERE id=? AND rule_mode=?",
+            'sssiiiiiiiiisis',[$candidate['title'],$candidate['rule_config'],$candidate['type'],$candidate['amount'],
+                $candidate['min_price'],$candidate['max_discount'],$remaining,$candidate['can_use'],
+                $mode==='campaign'?$current['expire_date']:$candidate['expire_date'],$candidate['starts_at'],
                 $candidate['ends_at'],$candidate['priority'],$revision,$id,$mode]);
     }
     $n=$q->affected_rows;$q->close();
