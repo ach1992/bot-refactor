@@ -1396,7 +1396,8 @@ def main():
             return [b['text'] for e in r['events'] if e[0] in ('send','edit') and e[2]
                     for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row
                     if b.get('callback_data','').startswith('promoRF_') and b['callback_data'].endswith('_reset')]
-        rv=admin(callback=f'promoReport_{rid}')
+        rv=admin(callback='promoList_report_campaign_0')
+        rv=admin(callback=next(b for b in buttons(rv) if b.startswith(f'promoReport_{rid}_')))
         assert not report_reset_labels(rv),rv
         assert catalog_message('payment.promotions.report_reset') in visible_body(rv['events'][-1][1]),rv
         rv=report_click(rv,'filters')
@@ -1419,7 +1420,7 @@ def main():
         assert json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['draft']['filter']==before_filter
         rv=report_click(rv,'result')
         assert 'سفارش تأمین‌وجه‌شده: 1' in visible_body(rv['events'][-1][1]),rv
-        assert report_reset_labels(rv)==[catalog_message('payment.campaigns.report_reset')],rv
+        assert report_reset_labels(rv)==[catalog_message('payment.promotions.report_clear_filters')],rv
         nav=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))
         assert nav['draft']['filter']['route']=='standard' and nav['draft']['filter']['server']==2 and nav['draft']['filter']['plan']==7,nav
         admin(callback=stale)
@@ -1432,7 +1433,7 @@ def main():
         rv=report_click(rv,'list')
         rv=admin(callback=next(b for b in buttons(rv) if b.startswith(f'promoReport_{rid}_')))
         assert json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['draft']['filter']==original_filter
-        rv=report_click(rv,'list');rv=admin(callback='promoSearch_report');rv=admin(text='Winter')
+        rv=report_click(rv,'list');rv=admin(callback='promoSearch_report_campaign');rv=admin(text='Winter')
         search_back=next(b for b in buttons(rv) if b.startswith(f'promoReport_{rid}_'))
         rv=admin(callback=search_back);rv=report_click(rv,'list')
         assert any(b.startswith(f'promoReport_{rid}_') for b in buttons(rv)),rv

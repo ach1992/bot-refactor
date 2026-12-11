@@ -99,6 +99,7 @@ function label(string $key): string {
         'paid_count'=>\achbotMessage('admin_rich.paid_count'),
         'bonus'=>\achbotMessage('admin_rich.bonus'),
         'pending_bonus'=>\achbotMessage('admin_rich.pending_bonus'),
+        'gift_redemptions'=>\achbotMessage('admin_rich.gift_redemptions'),
         'recipient_unique'=>\achbotMessage('admin_rich.recipient_unique'),
         'delivery'=>\achbotMessage('admin_rich.delivery'),
         'total_recipients'=>\achbotMessage('admin_rich.total_recipients'),

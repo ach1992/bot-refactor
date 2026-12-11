@@ -450,6 +450,20 @@ case 'wallet_bonus_recovery_fixture':
     $events[]=['recovered',achbotWalletTopupRecoverBatch($connection,9001,45)];break;
 case 'wallet_gift':
     require $root.'/src/Finance/Routes/WalletGift.php';break;
+case 'wallet_promotion_policy_fixture':
+    // Evaluate the real locked policy at an explicit test clock; no clock
+    // change, simulated evaluator or persisted financial mutation.
+    require_once $root.'/src/Finance/WalletPromotions.php';
+    $connection->begin_transaction();
+    try {
+        achbotWalletLockOwnerLocked($connection,$from_id);
+        $rule=achbotPromotionAdminRule($connection,(int)$spec['rule'],$spec['mode'],true);
+        if (!$rule) throw new RuntimeException('fixture_promotion_missing');
+        $fact=achbotWalletPromotionEvaluateLocked($connection,$rule,$from_id,
+            $spec['mode']==='gift'?0:100000,(int)$spec['clock']);
+        $events[]=['eligible',$fact!==null];
+    } finally {$connection->rollback();}
+    break;
 case 'wallet_recharge':
     require $root.'/src/Finance/Routes/WalletRecharge.php';break;
 case 'manual_checkout':

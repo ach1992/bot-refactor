@@ -461,7 +461,7 @@ function achbotBroadcastNavigation(array $row): ?array {
     if ($step==='promoEdit' && ($token['draft']['mode']??null)!=='broadcast') return null;
     $origin=$token['broadcast_origin']??null;
     if (!is_array($origin)) return null;
-    if (in_array($origin['kind']??null,['marketing','admin'],true)) {
+    if (in_array($origin['kind']??null,['marketing','admin','marketing_reports'],true)) {
         $nav=['kind'=>$origin['kind']];
         if (isset($origin['list']) && is_array($origin['list']) &&
             in_array($origin['list']['kind']??null,['current','history','rule','archived','preference_stats','preference_restore'],true) &&
@@ -525,7 +525,7 @@ function achbotBroadcastNavigationDestination(?array $origin,$update): array {
 function achbotBroadcastRootAction(mysqli $db,int $actor): string {
     $origin=achbotBroadcastNavigationFor($db,$actor);
     return match($origin['kind']??null) {
-        'marketing'=>'broadcastRootMarketing',
+        'marketing'=>'broadcastRootMarketing','marketing_reports'=>'promoList_report_0',
         'dependency'=>'promoDepReturn_'.$origin['token'],
         default=>'message2All'
     };
