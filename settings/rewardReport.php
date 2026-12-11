@@ -16,8 +16,7 @@ if($rewaredTime>0){
         $time = time() - ($rewaredTime * 60 * 60);
         
         require_once __DIR__.'/../src/Finance/ServiceHistory.php';
-        $excluded=achbotStatisticsExcludedIds($connection,(int)$admin,$botState);
-        $totalRewards=number_format(achbotServiceSalesTotal($connection,$time+1,null,$excluded));
+        $totalRewards=number_format(achbotServiceSalesTotal($connection,$time+1));
 
         // BOT_STATES must be updated from its locked persisted document:
         // this Cron request may have a stale in-memory $botState. Never

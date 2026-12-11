@@ -876,6 +876,66 @@ def case_shared_expired_reference():
     return checks
 
 
+def case_shared_expiry_secondary_work():
+    # Shape-valid fixture rows exercise the scheduled route's real shared
+    # ownership and retirement guard, not the full checkout settlement path.
+    # Late-credit execution remains covered by the existing service suite.
+    checks=[]
+    for funded in (True,False):
+        with current_delete_sandbox() as (sql,run,provider,epoch):
+            setup_shared_legacy(sql,sql('SELECT panel_url FROM server_config WHERE id=2'),epoch,1002)
+            sql('UPDATE orders_list SET date=1700000000,expire_date=1700000000,'
+                'notif=UNIX_TIMESTAMP()-1 WHERE id=41')
+            sql('UPDATE orders_list SET notif=0 WHERE id=42')
+            provider.user['status']='expired'
+            provider.user['expire']='2025-01-01T00:00:00Z'
+            owner=int(sql('SELECT id FROM users WHERE userid=1002'))
+            quote=api.quote_sql(json.dumps({'request':{'order_id':42,'server_id':2,
+                'kind':'ADD_TIME','price':1200,'quantity':1}},separators=(',',':')))
+            sql("INSERT INTO service_operations(command_kind,command_ref,user_row_id,userid,kind,"
+                "quote_payload,quote_sha256,price_toman,created_at,updated_at) VALUES "
+                f"('checkout','fixture-peer',{owner},1002,'ADD_TIME',{quote},SHA2({quote},256),1200,NOW(6),NOW(6))")
+            op=int(sql("SELECT id FROM service_operations WHERE command_ref='fixture-peer'"))
+            sql("INSERT INTO pays(hash_id,user_id,type,price,request_date,state,server_id,order_id,"
+                "checkout_draft_context,draft_expires_at,checkout_operation_id) VALUES "
+                f"('fixture-peer',1002,'INCREASE_DAY_42_1',1200,UNIX_TIMESTAMP(),'pending',2,42,"
+                "'{\"version\":1}',UNIX_TIMESTAMP()+1800,"+str(op)+")")
+            if funded:
+                sql("INSERT INTO wallet_entries(source_kind,source_ref,leg,user_row_id,userid,delta_toman,"
+                    "balance_before,balance_after,actor_userid,created_at) VALUES "
+                    f"('service_debit','{op}',0,{owner},1002,-1200,60000,58800,0,NOW(6))")
+                debit=int(sql(f"SELECT id FROM wallet_entries WHERE source_kind='service_debit' AND source_ref='{op}'"))
+                sql(f"UPDATE users SET wallet=58800 WHERE id={owner}; "
+                    f"UPDATE service_operations SET stage='funded',debit_entry_id={debit} WHERE id={op}")
+            wallet=sql('SELECT userid,wallet FROM users ORDER BY id')
+            ledger=sql('SELECT * FROM wallet_entries ORDER BY id')
+            original=sql(f'SELECT quote_payload,quote_sha256,price_toman,userid FROM service_operations WHERE id={op}')
+            payment=sql("SELECT id,hash_id,user_id,type,price,request_date,order_id,checkout_draft_context,"
+                "checkout_operation_id FROM pays WHERE hash_id='fixture-peer'")
+            result=driver(run,'fixture-scheduled')
+            assert outcome(result)=='cron_done',result
+            if funded:
+                assert provider.write_count==0 and provider.user is not None
+                assert sql('SELECT COUNT(*) FROM orders_list WHERE status=1 AND id IN (41,42)')=='2'
+                assert sql(f'SELECT stage FROM service_operations WHERE id={op}')=='funded'
+                assert sql("SELECT state FROM pays WHERE hash_id='fixture-peer'")=='pending'
+                assert sql('SELECT provider_state FROM service_effects WHERE id=1')=='linked'
+                checks.append('shared_physical_expiry_secondary_funded_work_defers')
+            else:
+                assert provider.write_count==1 and provider.user is None
+                assert sql('SELECT COUNT(*) FROM orders_list WHERE id IN (41,42)')=='0'
+                assert sql(f'SELECT stage FROM service_operations WHERE id={op}')=='cancelled'
+                assert sql(f'SELECT failure_code FROM service_operations WHERE id={op}')=='service_subject_superseded'
+                assert sql("SELECT state FROM pays WHERE hash_id='fixture-peer'")=='service_superseded'
+                checks.append('shared_physical_expiry_secondary_unpaid_work_retires_preserving_invoice')
+            assert sql('SELECT userid,wallet FROM users ORDER BY id')==wallet
+            assert sql('SELECT * FROM wallet_entries ORDER BY id')==ledger
+            assert sql(f'SELECT quote_payload,quote_sha256,price_toman,userid FROM service_operations WHERE id={op}')==original
+            assert sql("SELECT id,hash_id,user_id,type,price,request_date,order_id,checkout_draft_context,"
+                "checkout_operation_id FROM pays WHERE hash_id='fixture-peer'")==payment
+    return checks
+
+
 def case_unauthorized():
     with current_delete_sandbox() as (sql, run, provider, epoch):
         url=sql('SELECT panel_url FROM server_config WHERE id=2')
@@ -980,6 +1040,7 @@ def main():
         checks.extend(case_cron_local_finalizer_failure())
     if 'shared_expired' in selected:
         checks.extend(case_shared_expired_reference())
+        checks.extend(case_shared_expiry_secondary_work())
     if 'shared' in selected:
         checks.extend(case_shared_historical_reference())
     if 'native_finality' in selected:

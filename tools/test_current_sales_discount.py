@@ -46,9 +46,8 @@ function bot($method,$args=[]) {
     return (object)['ok'=>true,'result'=>(object)['first_name'=>'Fixture','username'=>'fixture']];
 }
 function achbotNotifyAdmins(...$a){$GLOBALS['events'][]=$a;return true;}
-function setSettings(...$a){$GLOBALS['events'][]=$a;return true;}
 require_once $root.'/src/Finance/ReceiptHelpers.php';
-foreach (['fetchData','sendRankingReport','getBotReportKeys','calculateSalesBetweenDates','getPaymentSumInRange','getOrderCountInRange','getUserInfoKeys','achbotMutateBotStates'] as $name)
+foreach (['fetchData','sendRankingReport','getBotReportKeys','calculateSalesBetweenDates','getPaymentSumInRange','getOrderCountInRange','getUserInfoKeys','achbotMutateBotStates','achbotBotToggleDefinitions','setSettings'] as $name)
     eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php',$name)));
 $x=json_decode($argv[4],true,512,JSON_THROW_ON_ERROR);
 if (in_array($x['op'],['report','stats_menu','stats_route','range','payments','scheduled','exclusions_route'],true))
@@ -114,6 +113,7 @@ if ($x['op']==='report') {
 } elseif ($x['op']==='payments') {
     getBotReportKeys('top_50_pays');$r=$events;
  } elseif ($x['op']==='scheduled') {
+    require_once $root.'/src/Database/Lock.php';
     $botState=['rewaredTime'=>24,'rewardChannel'=>'@fixture','lastRewardMessage'=>0]+$botState;
     $channelLock='Fixture';
     $source=file_get_contents($root.'/settings/rewardReport.php');
@@ -227,7 +227,7 @@ def main():
         def sql(q):return sql_command(w,e,"SET time_zone='+03:30'; "+q,DB).strip()
         driver=w/'sales-discount.php';write_extracted_driver(driver, DRIVER, ROOT, {
             'config.php': ['fetchData','sendRankingReport','getBotReportKeys','calculateSalesBetweenDates',
-                           'getPaymentSumInRange','getOrderCountInRange','getUserInfoKeys','achbotMutateBotStates'],
+                           'getPaymentSumInRange','getOrderCountInRange','getUserInfoKeys','achbotMutateBotStates','achbotBotToggleDefinitions','setSettings'],
         })
         def command(spec):
             return ['php','-n','-d','extension=mysqlnd','-d','extension=mysqli','-d','extension=tokenizer',
@@ -407,7 +407,8 @@ def main():
         assert '800,000' in txt and '<b>4</b>' in txt,txt
         cases.append('actual_custom_date_sales_and_receipt_count_are_distinct')
         scheduled=invoke('scheduled')
-        assert scheduled[0][0]=='lastRewardMessage' and '800,000' in scheduled[1][1]['text'],scheduled
+        assert scheduled[0][0]=='sendMessage' and '800,000' in scheduled[0][1]['text'],scheduled
+        assert json.loads(sql("SELECT value FROM setting WHERE type='BOT_STATES'"))['lastRewardMessage']>now
         cases.append('actual_scheduled_sales_report_uses_same_completed_value')
 
         # Actual discount application, not just a pure predicate. Each code
@@ -732,6 +733,7 @@ def main():
         menu=invoke('stats_menu',menu='show_stats_menu')
         assert actions(menu)==['stats_users','stats_orders','stats_sales','stats_exclusions','managePanel']
         before=invoke('report')['body']
+        scheduled_before=invoke('scheduled')
         assert '77,777,777' not in str(before)
         assert not exclusions(9002,callback='stats_exclusions',keys=menu['inline_keyboard'],update=100)['events']
         opened=exclusions(callback='stats_exclusions',keys=menu['inline_keyboard'],update=101)
@@ -757,7 +759,7 @@ def main():
         assert len(report_rows('top_50_pays'))==50
         assert '2 اشتراک'==facts(overview(invoke('stats_menu',menu='stats_orders')['body']))['تعداد تمدیدهای امروز']
         assert '88,888,888' not in invoke('range',start=today,end=today)[0][0]
-        assert '88,888,888' not in invoke('scheduled')[1][1]['text']
+        assert invoke('scheduled')==scheduled_before
         assert invoke('payment_sum',owner=test_id).startswith('98,888,948 '),invoke('payment_sum',owner=test_id)
         # Re-open and clear the explicit list; staff remain automatic.
         exclusions(callback='stats_exclusions_edit',keys=edit_keys,update=106)
@@ -766,6 +768,19 @@ def main():
         assert facts(overview(invoke('report')['body']))['📈 فروش کل']==prev['📈 فروش کل']
         assert all(sql(f'SELECT * FROM {t} ORDER BY id')==v for t,v in immutable.items())
         cases.append('statistics_exclusions_editor_and_reports_preserve_original_facts')
+        # A malformed exclusion value is a recoverable Statistics setting,
+        # not a dependency of the scheduled reward/backup/merchant worker.
+        # Execute the real reward prelude and its real locked settings writer;
+        # the unchanged worker tail remains independently owned.
+        sql("UPDATE setting SET value=JSON_SET(value,'$.statisticsExcludedUserIds','invalid-list') WHERE type='BOT_STATES'")
+        malformed_before=json.loads(sql("SELECT value FROM setting WHERE type='BOT_STATES'"))
+        assert invoke('scheduled')==scheduled_before
+        malformed_after=json.loads(sql("SELECT value FROM setting WHERE type='BOT_STATES'"))
+        assert malformed_after['lastRewardMessage']>=malformed_before['lastRewardMessage']
+        assert {k:v for k,v in malformed_after.items() if k!='lastRewardMessage'}=={
+            k:v for k,v in malformed_before.items() if k!='lastRewardMessage'}
+        cases.append('scheduled_reward_report_independent_of_statistics_exclusions')
+
 
 
     report={'status':'PASS','complete':True,'cases':len(cases),'scenarios':cases,
