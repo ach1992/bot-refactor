@@ -47,9 +47,6 @@ function achbotMethodPolicyExemptionChoose(array &$e,?int $index): void {
     if ($x['intent']==='list') $e['screen']='exempt_list';
     else achbotMethodPolicyExemptionBeginAdd($e);
 }
-function achbotMethodPolicyExemptionChanged(array $e): bool {
-    return achbotMethodPolicyEditorHashes($e['draft'])!==$e['baseline'];
-}
 function achbotMethodPolicyExemptionResume(array &$e): void {
     $x=&$e['exemption'];unset($x['add'],$x['no_change']);
     if (achbotMethodPolicyExemptionCurrent($e)===null) $x['id']=null;
@@ -59,7 +56,7 @@ function achbotMethodPolicyExemptionResume(array &$e): void {
 }
 function achbotMethodPolicyExemptionPreview(array &$e,int $now): void {
     unset($e['exemption']['add']);
-    if (!achbotMethodPolicyExemptionChanged($e)) {
+    if (!achbotMethodPolicyEditorDirty($e)) {
         achbotMethodPolicyExemptionResume($e);
         $e['exemption']['no_change']=true;
         return;
@@ -127,7 +124,7 @@ function achbotMethodPolicyExemptionBackTarget(array $e): string {
     $paths=achbotMethodPolicyExemptionPaths($e['draft']);
     if (in_array($screen,['exempt_list','exempt_add_input','exempt_paused'],true) &&
         (count($paths)>1 || ($paths && $e['exemption']['id']===null))) return 'exempt_select';
-    return achbotMethodPolicyExemptionChanged($e)?'preview':'detail';
+    return achbotMethodPolicyEditorDirty($e)?'preview':'detail';
 }
 function achbotMethodPolicyExemptionAction(array &$e,string $action,int $now): void {
     $screen=$e['screen'];$x=&$e['exemption'];
@@ -176,7 +173,7 @@ function achbotMethodPolicyExemptionRebased(array &$e,array $current): void {
     $x=&$e['exemption'];$x['baseline_paths']=achbotMethodPolicyExemptionPaths($current);
     $x['query']=[];unset($x['add'],$x['no_change']);
     if (achbotMethodPolicyExemptionCurrent($e)===null) $x['id']=null;
-    if (!achbotMethodPolicyExemptionChanged($e)) {
+    if (!achbotMethodPolicyEditorDirty($e)) {
         achbotMethodPolicyExemptionResume($e);$x['no_change']=true;
     } else {$e['ready']=true;$e['screen']='preview';}
 }
@@ -229,7 +226,7 @@ function achbotMethodPolicyExemptionView(array $e,array $editors): array {
     $blocks=[Rich\heading(achbotPayUxAudienceMethods()[$e['method']],1),
         Rich\heading(achbotMessage('method_policy.exempt_users')),
         Rich\paragraph(achbotMessage('method_policy.exempt_help'))];
-    if (achbotMethodPolicyExemptionChanged($e)) $blocks[]=Rich\paragraph(achbotMessage('method_policy.draft'));
+    if (achbotMethodPolicyEditorDirty($e)) $blocks[]=Rich\paragraph(achbotMessage('method_policy.draft'));
     if ($x['no_change']??false) $blocks[]=Rich\paragraph(achbotMessage('method_policy.exempt_no_change'));
     $nav=static function(int $page,int $pages) use($add):void {
         if ($page>0) $add('‹ '.achbotMessage('payment.promotions.first'),'page_'.($page-1));
@@ -246,7 +243,7 @@ function achbotMethodPolicyExemptionView(array $e,array $editors): array {
             $add($label,'exempt_path_'.$index);
         }
         $nav($page,$pages);
-        if (achbotMethodPolicyExemptionChanged($e)) $add(achbotMessage('method_policy.preview'),'preview');
+        if (achbotMethodPolicyEditorDirty($e)) $add(achbotMessage('method_policy.preview'),'preview');
     } elseif ($screen==='exempt_paused') {
         $entry=achbotMethodPolicyExemptionEntry($e['draft'],$x['id']);
         if ($entry===null) throw new DomainException('payment_policy_editor_stale');
@@ -275,7 +272,7 @@ function achbotMethodPolicyExemptionView(array $e,array $editors): array {
                 if ($x['query']) $add(achbotMessage('method_policy.exempt_clear_search'),'exempt_clear_search');
                 $add(achbotMessage('payment.promotions.remove_user_ids'),'exempt_remove_input');
             }
-            if (achbotMethodPolicyExemptionChanged($e)) $add(achbotMessage('method_policy.preview'),'preview');
+            if (achbotMethodPolicyEditorDirty($e)) $add(achbotMessage('method_policy.preview'),'preview');
         } elseif (in_array($screen,['exempt_add_input','exempt_remove_input','exempt_search'],true)) {
             $prompt=match($screen) {
                 'exempt_add_input'=>achbotMessage('method_policy.exempt_add_prompt'),
@@ -286,6 +283,6 @@ function achbotMethodPolicyExemptionView(array $e,array $editors): array {
         } else throw new DomainException('payment_policy_editor_stale');
     }
     $add(achbotMessage('legacy_buttons.back_button'),'back');
-    if (achbotMethodPolicyExemptionChanged($e)) $add(achbotMessage('method_policy.discard'),'discard');
+    if (achbotMethodPolicyEditorDirty($e)) $add(achbotMessage('method_policy.discard'),'discard');
     return [Rich\document($blocks),achbotGatewayAdminMarkup($rows)];
 }

@@ -856,6 +856,8 @@ REQUIRED_SCENARIOS = {
         "canonical_admin_no_financial_side_effects",
         "canonical_amount_or_contact_real_admission_and_original_continuation",
         "canonical_admin_actual_editor_preview_save_stale_callbacks",
+        "canonical_admin_named_staged_rule_create_cancel_confirm_dirty_exit",
+        "canonical_admin_customer_subgroup_staged_confirm_cancel",
         "canonical_admin_rebase_requires_new_preview",
         "canonical_admin_support_cannot_edit_no_money_effect",
         "canonical_admin_nested_group_customer_phone_wizard",
