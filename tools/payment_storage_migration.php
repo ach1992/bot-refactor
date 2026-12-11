@@ -16,6 +16,58 @@ function achbotPaymentStorageMigrationOldColumns(mysqli $db): bool {
 function achbotPaymentStorageMigrationHash(HashContext $digest,string $table,array $row,array $changed): void {
     hash_update($digest,json_encode([$table,$row,$changed],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)."\n");
 }
+/** Offline historical integrity, not a current payment eligibility test.
+ * A NULL pin is historical; an empty pin is an unfinished admission.
+ * Neither is upgraded or treated as an executable invoice by conversion. */
+function achbotPaymentStorageValidateAttempt(array $pay,array $a): void {
+    $profile=null;
+    try {
+        if ($a['evidence_profile']!==null) {
+            if (achbotCreditMethodHas($a['provider'],'hosted')) {
+                $profile=achbotHostedMerchantSnapshot($pay,$a);
+            } elseif (achbotCreditMethodHas($a['provider'],'api_checker')) {
+                $profile=achbotPaymentEvidenceSnapshot($pay,$a);
+                if (!$profile || ($profile['pay_sha256']??null)!==achbotPaymentEvidencePayFingerprint($pay))
+                    throw new RuntimeException('api_profile_binding');
+            } else throw new RuntimeException('unknown_profile_method');
+        }
+    } catch (Throwable $e) {throw new RuntimeException('payment_storage_migration_profile_original_invalid');}
+    $pin=$a['wallet_invoice_sha256'];
+    if ($pin!==null && $pin!=='') {
+        try {
+            if (!hash_equals($pin,achbotCreditInvoiceFingerprint($pay,$a)))
+                throw new RuntimeException('invoice_pin_changed');
+        } catch (Throwable $e) {throw new RuntimeException('payment_storage_migration_invoice_pin_invalid');}
+    }
+    // Historical readability does not imply current gift-code format
+    // eligibility. Use the existing authenticated code/owner/digest reader.
+    if ($a['evidence_code']!==null || $a['evidence_code_sha256']!==null) {
+        if (($profile['method']??null)!=='gift_card' ||
+            !is_string($a['evidence_code_sha256']) ||
+            achbotPaymentEvidenceOperationCode($pay,$a,$a['evidence_code_sha256'])===null)
+            throw new RuntimeException('payment_storage_migration_code_original_invalid');
+    }
+}
+function achbotPaymentStorageValidateOperation(array $pay,array $a,array $t,array $payload): void {
+    $profile=achbotPaymentEvidenceSnapshot($pay,$a);
+    if (!$profile || ($profile['pay_sha256']??null)!==achbotPaymentEvidencePayFingerprint($pay) ||
+        ($payload['pay_sha256']??null)!==$profile['pay_sha256'] ||
+        ($payload['quote_sha256']??null)!==$profile['quote_sha256'] ||
+        ($payload['profile_sha256']??null)!==$profile['profile_sha256'] ||
+        ($payload['operation']??null)!==$t['evidence_operation'] ||
+        ($payload['actor']??null)!==(int)$pay['user_id'] ||
+        !is_string($payload['expected']['identity']??null) ||
+        $t['payment_id']!=='api1:'.$payload['expected']['identity'] ||
+        ($payload['expected']['source_key']??null)!==($profile['source_key']??null))
+        throw new RuntimeException('payment_storage_migration_transaction_binding_invalid');
+    // Match the protected original code without imposing today's format
+    // or making a provider request for an already admitted operation.
+    if ($a['provider']==='gift_card' &&
+        (!is_string($a['evidence_code_sha256']) ||
+         !is_string($payload['code']??null) ||
+         achbotPaymentEvidenceOperationCode($pay,$a,$a['evidence_code_sha256'])!==$payload['code']))
+        throw new RuntimeException('payment_storage_migration_transaction_binding_invalid');
+}
 function achbotPaymentStorageMigrate(mysqli $db,?string $expected=null): array {
     $apply=$expected!==null;
     if ($apply && !preg_match('/\A[a-f0-9]{64}\z/D',$expected))
@@ -26,7 +78,8 @@ function achbotPaymentStorageMigrate(mysqli $db,?string $expected=null): array {
     $name=achbotProviderRow($db,'SELECT DATABASE() AS name')['name'];
     $digest=hash_init('sha256');hash_update($digest,"AChBot/payment-storage-migration/v1\n".$name."\n");
     $stats=['profiles'=>0,'moved_profiles'=>0,'transactions'=>0,'converted_transactions'=>0,
-        'before_bytes'=>0,'after_bytes'=>0];
+        'before_bytes'=>0,'after_bytes'=>0,'pinned'=>0,'historical_unpinned'=>0,
+        'unfinished_admission'=>0,'protected_codes'=>0];
     $old=achbotPaymentStorageMigrationOldColumns($db);
     hash_update($digest,$old?"legacy-column\n":"current-column\n");
     if (!$db->begin_transaction(MYSQLI_TRANS_START_WITH_CONSISTENT_SNAPSHOT|($apply?0:MYSQLI_TRANS_START_READ_ONLY)))
@@ -53,15 +106,10 @@ function achbotPaymentStorageMigrate(mysqli $db,?string $expected=null): array {
                     $candidate['evidence_profile']=$legacy;
                     $candidate['wallet_merchant_profile']=null;
                 }
-                if ($hosted && $candidate['evidence_profile']!==null) {
-                    try {
-                        achbotHostedMerchantSnapshot($pay,$candidate);
-                        // Preserve the exact old two-slot invoice fingerprint.
-                        if (achbotCurrentReceiptPin($a) &&
-                            !hash_equals($a['wallet_invoice_sha256'],achbotCreditInvoiceFingerprint($pay,$candidate)))
-                            throw new RuntimeException('profile_invoice_changed');
-                    } catch (Throwable $e) {throw new RuntimeException('payment_storage_migration_profile_original_invalid');}
-                }
+                achbotPaymentStorageValidateAttempt($pay,$candidate);
+                $pin=$candidate['wallet_invoice_sha256'];
+                $stats[$pin===null?'historical_unpinned':($pin===''?'unfinished_admission':'pinned')]++;
+                if ($candidate['evidence_code']!==null) $stats['protected_codes']++;
                 achbotPaymentStorageMigrationHash($digest,'payment_attempts',[$a,$pay],$candidate);
                 if ($candidate['evidence_profile']!==null) $stats['profiles']++;
                 $stats['before_bytes']+=strlen((string)$profile)+strlen((string)$legacy)+($old?strlen($a['order_hash'])+4:0);
@@ -94,6 +142,7 @@ function achbotPaymentStorageMigrate(mysqli $db,?string $expected=null): array {
                     throw new RuntimeException('payment_storage_migration_transaction_original_missing');
                 $decoded=achbotPaymentEvidenceDecodeOperation($pay,$a,$t);
                 if (!$decoded) throw new RuntimeException('payment_storage_migration_transaction_original_invalid');
+                achbotPaymentStorageValidateOperation($pay,$a,$t,$decoded['payload']);
                 $candidate=$t;
                 if (str_starts_with($saved,'achpe1:')) {
                     $new=achbotPaymentEvidenceEncodeOperation($pay,$a,$t,$decoded['payload'],$decoded['sha256']);

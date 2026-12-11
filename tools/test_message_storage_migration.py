@@ -3,7 +3,6 @@
 from __future__ import annotations
 import argparse
 import gzip
-import resource
 import json
 from pathlib import Path
 import subprocess
@@ -740,58 +739,8 @@ def main():
                     return
                 assert p.returncode==0,(mode,p.stderr[-3000:])
                 return json.loads(p.stdout)
-            def file_bytes(directory,exclude=()):
-                total=0
-                for path in directory.rglob('*'):
-                    if any(base==path or base in path.parents for base in exclude):continue
-                    try:
-                        if path.is_file():total+=path.stat().st_blocks*512
-                    except FileNotFoundError:pass
-                return total
             resources={}
-            db_pid=int((w/'mysql.pid').read_text())
-            def rss_bytes(pid,key):
-                try:
-                    for line in Path(f'/proc/{pid}/status').read_text().splitlines():
-                        if line.startswith(key+':'):return int(line.split()[1])*1024
-                except (FileNotFoundError,ProcessLookupError):pass
-                return 0
-            status_names=('Created_tmp_tables','Created_tmp_disk_tables','Innodb_os_log_written','Innodb_data_written')
-            def server_status():
-                rows=sql("SHOW GLOBAL STATUS WHERE Variable_name IN ("+','.join("'"+k+"'" for k in status_names)+")")
-                return {k:int(v) for line in rows.splitlines() for k,v in [line.split('\t')]}
-            def measured_run(cmd,child_env,label):
-                # Linux process samples and actual owned workspace/data file
-                # allocations, plus MariaDB counters. Unlinked temporary files
-                # and between-sample peaks are not measured file allocations.
-                tmpdir=Path(sql('SELECT @@tmpdir')).resolve()
-                assert tmpdir==w or w in tmpdir.parents
-                db_before=server_status()
-                with tempfile.TemporaryFile() as out,tempfile.TemporaryFile() as err:
-                    start=time.monotonic();usage=resource.getrusage(resource.RUSAGE_CHILDREN)
-                    initial=file_bytes(w/'data');peak=initial
-                    nondata_initial=file_bytes(w,exclude=(w/'data',))
-                    nondata_peak=nondata_initial;rss=0
-                    db_rss_initial=rss_bytes(db_pid,'VmRSS');db_rss_peak=db_rss_initial
-                    proc=subprocess.Popen(cmd,env=child_env,stdout=out,stderr=err)
-                    while proc.poll() is None:
-                        rss=max(rss,rss_bytes(proc.pid,'VmHWM'))
-                        db_rss_peak=max(db_rss_peak,rss_bytes(db_pid,'VmRSS'))
-                        peak=max(peak,file_bytes(w/'data'))
-                        nondata_peak=max(nondata_peak,file_bytes(w,exclude=(w/'data',)))
-                        if time.monotonic()-start>600:
-                            proc.kill();proc.wait();raise RuntimeError('disposable measurement timed out')
-                        time.sleep(.025)
-                    end=resource.getrusage(resource.RUSAGE_CHILDREN);seconds=time.monotonic()-start
-                    db_after=server_status()
-                    resources[label]={'seconds':seconds,'peak_rss_bytes_sampled':rss,
-                        'db_rss_initial_bytes':db_rss_initial,'db_rss_peak_bytes_sampled':db_rss_peak,
-                        'data_bytes_initial':initial,'data_bytes_peak_sampled':peak,
-                        'nondata_bytes_initial':nondata_initial,'nondata_bytes_peak_sampled':nondata_peak,
-                        'server_status_delta':{key:db_after[key]-value for key,value in db_before.items() if key in db_after},
-                        'cpu_user_seconds':end.ru_utime-usage.ru_utime,'cpu_system_seconds':end.ru_stime-usage.ru_stime}
-                    out.seek(0);err.seek(0)
-                    return subprocess.CompletedProcess(cmd,proc.returncode,out.read().decode(),err.read().decode())
+            measured_run=owned.owned_resource_measurement(w,env,DB,resources)
             def cli(mode,*extra,db=DB,measure=None):
                 cmd,env_cli=migration_command(w,env,db,mode,*extra)
                 p=measured_run(cmd,env_cli,measure) if measure else subprocess.run(cmd,
@@ -803,18 +752,7 @@ def main():
             def snapshot(db=DB):return message_snapshot(w,env,db)
             def protected(db=DB):return protected_checksums(w,env,db)
             def inventory(db):
-                tables=('payment_followup_intents','payment_followup_attempts','payment_delivery_intents','payment_delivery_parts','payment_delivery_attempts')
-                sql('ANALYZE TABLE '+','.join(tables),db)
-                fields=('schema','table','engine','estimated_rows','data_bytes','index_bytes','free_bytes','space','file_bytes','allocated_bytes','filename','layout')
-                rows=[dict(zip(fields,line.split('\t'),strict=True)) for line in sql((ROOT/'tools/storage_reclaim_inventory.sql').read_text(),db).splitlines()]
-                result={}
-                for row in rows:
-                    if row['table'] not in tables:continue
-                    physical=owned.owned_table_file_metrics(w,db,row['table'],row)
-                    result[row['table']]={**{key:int(row[key]) for key in
-                        ('estimated_rows','data_bytes','index_bytes','free_bytes')},**physical}
-                assert set(result)==set(tables)
-                return result
+                return owned.owned_table_inventory(w,env,db,('payment_followup_intents','payment_followup_attempts','payment_delivery_intents','payment_delivery_parts','payment_delivery_attempts'))
             before=php(prior,'seed',str(args.events),str(args.deliveries));original=snapshot();other=protected()
             distributions={}
             for table in ('payment_followup_intents','payment_delivery_intents'):

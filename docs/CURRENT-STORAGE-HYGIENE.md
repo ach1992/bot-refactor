@@ -166,6 +166,40 @@ runtime/database/key backups remain paired; do not activate an older
 writer against the converted schema. No live API, credit, consumption or
 message is performed by either storage conversion.
 
+Preflight authenticates retained method-specific hosted and API profiles,
+original quote/pay binding and any existing nonempty invoice pin. A NULL
+pin is historical; an empty pin is an unfinished admission. Neither is
+upgraded into an executable receipt by conversion. Inactive, declined and
+superseded originals are not subjected to current checkout eligibility.
+Protected gift-code ownership and digest and transaction/profile/invoice
+identity are validated with the existing readers. Unverifiable originals
+stop preview/apply; investigate with the original key and restorable
+runtime/database pairing rather than rewriting the financial facts.
+
+Run the shared source-real qualification with
+`python3 tools/test_payment_storage_migration.py --run-disposable`.
+For a volume qualification use `--benchmark-attempts 600 --report <path>`.
+It restores the actual archived predecessor schema and writer, exercises
+historical API and hosted originals, migrates with the real CLI and
+guarded DDL, restores both application Backup ZIPs, then exercises
+original settlement, duplicate callbacks, provider replay and interrupted
+dispatch. The volume uses synthetic identities/values only. Its parent
+invoice/attempt and transaction/attempt ratios approximate the aggregate
+counts recorded in [#281's audit](https://github.com/ach1992/bot-refactor/issues/281#issuecomment-7609874946);
+method/state mix is modeled, not a measured installed distribution.
+It measures changed-field logical bytes, SQL and application ZIP bytes,
+InnoDB metadata and separately sampled actual allocated filesystem
+blocks on restored identical populations, affected query plans, and
+nearest-rank latency percentiles for matched original/current reads,
+mixed bank/gift issue/reservation and proven settlement. The read
+samples are in-process; write/settlement samples include fixture process
+and SQL client startup. Migration preview, apply and DDL are separately
+sampled for subprocess CPU/RSS, MariaDB RSS and counters, and data/nondata
+file allocation. The 25ms samples cannot establish unobserved short
+peaks or unlinked file allocation. Results identify the exact tested
+commit and tree; retain the representative run in PR qualification.
+No extrapolated production reclaim or throughput is asserted.
+
 ## Current persisted data and integrity
 
 - Discount rule identity is preserved on archival. Existing `used_by`

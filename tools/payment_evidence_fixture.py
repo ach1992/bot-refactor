@@ -163,7 +163,7 @@ class Server(http.server.ThreadingHTTPServer):
         self.card={};self.gift_refs={};self.gift_consumes=0
         self.nonces=set();self.fail_once=False;self.gift_fail_once=False
         self.redirect=False;self.overflow=False;self.dbcheck=dbcheck;self.lock_checks=0
-        self.gift_idempotent_first=False
+        self.gift_idempotent_first=False;self.after_commit=None
         self.read_faults=[];self.read_requests=0
         self.verify_faults=[];self.verify_requests=0;self.verify_responses=[]
         self.direct_not_found=set();self.direct_reads={}
@@ -172,8 +172,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self,*args):pass
     def send(self,status,data):
         raw=json.dumps(data).encode()
-        self.send_response(status);self.send_header('Content-Type','application/json')
-        self.send_header('Content-Length',str(len(raw)));self.end_headers();self.wfile.write(raw)
+        try:
+            self.send_response(status);self.send_header('Content-Type','application/json')
+            self.send_header('Content-Length',str(len(raw)));self.end_headers();self.wfile.write(raw)
+        except (BrokenPipeError,ConnectionResetError):
+            pass
     def do_GET(self):
         s=self.server
         if self.headers.get('Authorization')!='Bearer fixture-sms-secret':
@@ -235,6 +238,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             row['status']='used';s.consumes[ident]=s.consumes.get(ident,0)+1
             response={'data':dict(row),'request_id':'sms-fixture-'+ident}
             s.cache[key]=response
+            if s.after_commit:s.after_commit()
             if s.fail_once:s.fail_once=False;return self.send(503,{'code':'fixture_after_commit'})
             return self.send(200,response)
         stamp=self.headers.get('X-ACH-Timestamp','');nonce=self.headers.get('X-ACH-Nonce','')
@@ -268,6 +272,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send(409,{'api_version':'2','ok':False,'code':'already_redeemed','data':None})
         if not already:
             s.card['status']='redeemed';s.gift_refs[s.card['card_uuid']]=ref;s.gift_consumes+=1
+            if s.after_commit:s.after_commit()
         if s.gift_idempotent_first:
             already=True;s.gift_idempotent_first=False
         response={'api_version':'2','ok':True,

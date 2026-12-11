@@ -1205,14 +1205,25 @@ def validate_proof(name: str, raw: str) -> dict:
             raise ValueError(f"{name}: missing, extra or incorrect section/case evidence")
         return {"cases": len(reported), "case_names": reported}
     if name == "payment_storage_migration":
-        expected = {"original_runtime_read_only_preview", "ddl_rejects_unmoved_profile",
+        expected = {"api_only_unreserved_wrong_key_rejected_atomically",
+            "api_original_quote_pay_pin_and_gift_code_validation",
+            "api_only_inactive_and_unpinned_original_identity_preserved",
+            "original_transaction_external_identity_binding",
+            "original_runtime_read_only_preview", "ddl_rejects_unmoved_profile",
             "wrong_preview_atomic_rollback", "wrong_key_preserves_original",
             "original_application_backup_restore", "unequal_original_invoice_facts_never_dropped",
             "unknown_authenticated_fact_not_discarded", "original_profile_invoice_operation_and_proof_identity",
             "canonical_invoice_facts_one_profile_no_raw_code_copy", "repeat_conversion_no_rewrite",
             "converted_application_backup_restore", "canonical_code_binding_rejects_drift",
             "canonical_parent_drift_cannot_credit", "transaction_mac_and_context_reject_changed_or_transplanted_body",
-            "restored_proof_settlement_exactly_once", "original_pending_operation_resumes_once"}
+            "restored_proof_settlement_exactly_once", "original_pending_operation_resumes_once",
+            "original_uncertain_bank_and_dispatched_gift_resume_after_restore",
+            "recovered_operations_settle_exactly_once", "historical_remote_proof_not_only_status_delta",
+            "historical_evidence_only_preserves_manual_credit",
+            "restored_late_hosted_original_merchant_credit_once",
+            "restored_signed_hosted_child_and_duplicate_callbacks",
+            "restored_uncertain_hosted_issuance_original_secret_recovery",
+            "representative_storage_query_and_matched_business_benchmark"}
         checks = proof.get("checks")
         metrics = proof.get("metrics")
         if (not isinstance(checks, list) or set(checks) != expected or len(checks) != len(expected)
@@ -1223,7 +1234,29 @@ def validate_proof(name: str, raw: str) -> dict:
                 or not 0 < metrics.get("logical_after", 0) < metrics.get("logical_before", 0)
                 or not 0 < metrics.get("app_zip_after", 0) < metrics.get("app_zip_before", 0)):
             raise ValueError(f"{name}: missing canonical invoice, migration or original proof evidence")
-        return {"cases": len(checks), "case_names": checks, "metrics": metrics}
+        benchmark = proof.get("benchmark", {})
+        for side in ("before", "after"):
+            physical = benchmark.get("physical_"+side, {})
+            perf = benchmark.get("performance_"+side, {})
+            if set(physical) != {"payment_attempts", "payment_transactions", "pays"}:
+                raise ValueError(f"{name}: missing physical measurement")
+            for table in physical.values():
+                for field in ("file_bytes", "allocated_bytes", "data_bytes", "index_bytes", "free_bytes"):
+                    if not isinstance(table.get(field), int) or table[field] < 0:
+                        raise ValueError(f"{name}: missing physical metric {field}")
+            if set(benchmark.get("queries_"+side, {})) != {"hosted_invoice", "gift_code", "proof"}:
+                raise ValueError(f"{name}: missing affected query plans")
+            latency = perf.get("latency", {})
+            if set(latency) != {"proof_ms", "gift_code_ms", "hosted_invoice_ms", "issue_ms", "reserve_ms", "settle_ms"}:
+                raise ValueError(f"{name}: missing operational measurements")
+            for sample in latency.values():
+                if sample.get("n", 0) <= 0 or not 0 <= sample["p50_ms"] <= sample["p95_ms"] <= sample["p99_ms"]:
+                    raise ValueError(f"{name}: invalid latency distribution")
+        if (set(benchmark.get("migration_resources", {})) != {"preview", "apply", "ddl"}
+                or benchmark["performance_before"]["business"] != benchmark["performance_after"]["business"]
+                or benchmark.get("workload", {}).get("counts", [0,0,0])[1] < 60):
+            raise ValueError(f"{name}: missing matched workload or migration-resource evidence")
+        return {"cases": len(checks), "case_names": checks, "metrics": metrics, "benchmark": benchmark}
     if name == "message_storage_migration":
         expected = {"actual_previous_writer_read_only_preview_preserves_every_original",
             "wrong_preview_rolls_back_entire_conversion",
