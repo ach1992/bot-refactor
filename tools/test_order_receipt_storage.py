@@ -145,6 +145,11 @@ def main():
                     for t in owned.sql_command(w,env,'SHOW TABLES',database).splitlines()}
             sql('CREATE DATABASE '+old_db+' CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
             legacy(old_schema)
+            # The integrated Package I constraint transition precedes
+            # Package III's guarded retirement. No original message rows
+            # exist in this isolated schema-equivalence fixture.
+            from message_281_schema_plan import statements as message_transition
+            for statement in message_transition():legacy(statement)
             legacy("""INSERT INTO users(id,userid,name,username,refcode,date,wallet,refered_by)
                 VALUES (1,1001,'Fixture','fixture','0','1700000000',-120,NULL),
                        (2,1002,'Second','second','','1700000001',300,1001);
@@ -181,9 +186,9 @@ def main():
             assert facts_projection()==original
             assert legacy("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND COLUMN_NAME IN ('refcode','transid')")=='0'
             assert legacy("SELECT TABLE_NAME,AUTO_INCREMENT FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('users','orders_list') ORDER BY TABLE_NAME")=='orders_list\t400\nusers\t300'
-            import re
-            normalize=lambda ddl:re.sub(r' AUTO_INCREMENT=\d+','',ddl)
-            assert {k:normalize(v) for k,v in defs(old_db).items()}=={k:normalize(v) for k,v in defs(db).items()}
+            actual={k:owned.normalized_create_table(v) for k,v in defs(old_db).items()}
+            expected={k:owned.normalized_create_table(v) for k,v in defs(db).items()}
+            assert actual==expected,[t for t in sorted(set(actual)|set(expected)) if actual.get(t)!=expected.get(t)]
             checks.append('retired_slots_exact_schema_and_all_surviving_values')
             restored='fixture_retired_restore'
             sql('CREATE DATABASE '+restored+' CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')

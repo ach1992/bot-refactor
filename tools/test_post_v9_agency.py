@@ -421,9 +421,11 @@ def main():
             original,duplicate=[int(x.split('\t')[0]) for x in admin_rows]
             sql(f"UPDATE payment_followup_intents SET created_at=created_at-INTERVAL 100 DAY,updated_at=updated_at-INTERVAL 100 DAY,dispatched_at=dispatched_at-INTERVAL 100 DAY,acknowledged_at=acknowledged_at-INTERVAL 100 DAY WHERE operational_ref='{reference}';"
                 f"UPDATE payment_followup_attempts a JOIN payment_followup_intents r ON r.id=a.intent_id SET a.started_at=a.started_at-INTERVAL 100 DAY,a.finished_at=a.finished_at-INTERVAL 100 DAY WHERE r.operational_ref='{reference}'")
+            check(tag+':agency_original_generation_shared_at_creation',
+                  sql(f"SELECT body_source_intent_id FROM payment_followup_intents WHERE id={duplicate}").strip()==str(original))
             events,_=run(9001,retention=True,strict=strict)
-            check(tag+':agency_original_generation_survives_duplicate_compaction',
-                  len(events)==1 and events[0][0]=='retention' and int(events[0][2]['processed_count'])==1 and
+            check(tag+':agency_original_generation_survives_retention',
+                  len(events)==1 and events[0][0]=='retention' and int(events[0][2]['processed_count'])==0 and
                   sql(f"SELECT body_source_intent_id FROM payment_followup_intents WHERE id={duplicate}").strip()==str(original))
             decline(gen,strict=strict)
             check(tag+':agency_decision_uses_compacted_original_generation',

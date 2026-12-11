@@ -3,7 +3,7 @@ declare(strict_types=1);
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/ServiceDelivery.php';
 
-/** Preserve the original source and packet digests. The compact AEAD body
+/** Preserve the original source and packet digests. The compact authenticated body
  * authenticates the original binding, terminal parent and exact original
  * part/attempt journal, but cannot be used to send a customer packet. */
 function achbotDeliveryRetentionParent(array $d): string {
@@ -29,7 +29,9 @@ function achbotDeliveryRetentionPurpose(array $d): string {
 }
 function achbotDeliveryRetainedDecode(array $d): ?array {
     if (!achbotDeliveryRetainedMarker($d) || !achbotDeliveryRetentionTerminal($d)) return null;
-    $proof=achbotPaymentEvidenceUnprotect(achbotDeliveryRetentionPurpose($d),substr($d['sealed_payload'],7));
+    $saved=substr($d['sealed_payload'],7);$purpose=achbotDeliveryRetentionPurpose($d);
+    $proof=str_starts_with($saved,'achpa1:')?achbotPaymentEvidenceOpenAuthenticated($purpose,$saved):
+        achbotPaymentEvidenceUnprotect($purpose,$saved);
     if (!is_array($proof['binding']??null) ||
         !is_string($proof['parent']??null) || !hash_equals(achbotDeliveryRetentionParent($d),$proof['parent']) ||
         !is_string($proof['journal']??null) || !preg_match('/^[a-f0-9]{64}$/D',$proof['journal']) ||
@@ -39,9 +41,9 @@ function achbotDeliveryRetainedDecode(array $d): ?array {
 
 /** No inferred ACKs, no prior UNKNOWN, no missing or contradictory history.
  * One ordered traversal binds every original part and attempt; no copies. */
-function achbotDeliveryRetentionHistoryLocked(mysqli $db,array $d,?int $cutoff=null): ?string {
+function achbotDeliveryRetentionHistoryLocked(mysqli $db,array $d,?int $cutoff=null,bool $locking=true): ?string {
     if (!achbotDeliveryRetentionTerminal($d)) return null;
-    $q=achbotProviderStatement($db,'SELECT * FROM payment_delivery_parts WHERE intent_id=? ORDER BY part_no FOR UPDATE','i',[(int)$d['id']]);
+    $q=achbotProviderStatement($db,'SELECT * FROM payment_delivery_parts WHERE intent_id=? ORDER BY part_no'.($locking?' FOR UPDATE':''),'i',[(int)$d['id']]);
     $parts=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
     if (count($parts)!==(int)$d['part_count']) return null;
     $h=hash_init('sha256');$last=[];
@@ -56,7 +58,7 @@ function achbotDeliveryRetentionHistoryLocked(mysqli $db,array $d,?int $cutoff=n
         $last[$i+1]=(int)$p['last_attempt_no'];
     }
     $q=achbotProviderStatement($db,'SELECT a.*,finished_at>FROM_UNIXTIME(?) AS too_new
-        FROM payment_delivery_attempts a WHERE intent_id=? ORDER BY attempt_no FOR UPDATE',
+        FROM payment_delivery_attempts a WHERE intent_id=? ORDER BY attempt_no'.($locking?' FOR UPDATE':''),
         'ii',[$cutoff,(int)$d['id']]);
     $seen=0;$acked=[];$final=null;$previous=[];
     try {
@@ -158,8 +160,7 @@ function achbotDeliveryRetentionLeaseNames(mysqli $db,array $target): array {
  * pinned at the original committed CREATE and authenticated original packet.
  * Active/uncertain provider mutations remain outside this cleanup pass. */
 function achbotNonpaidDeliveryRetentionBodyLocked(mysqli $db,array $d,int $cutoff): ?array {
-    if ($d['service_operation_id']!==null || (int)$d['effect_id']<=0 || (int)$d['order_id']<=0 ||
-        !hash_equals($d['payload_sha256'],hash('sha256',$d['sealed_payload']))) return null;
+    if ($d['service_operation_id']!==null || (int)$d['effect_id']<=0 || (int)$d['order_id']<=0) return null;
     $e=achbotProviderRow($db,'SELECT * FROM service_effects WHERE id=? AND verified_at<=FROM_UNIXTIME(?)
         AND provider_verified_at IS NOT NULL FOR UPDATE','ii',[(int)$d['effect_id'],$cutoff]);
     if (!$e || $e['pay_row_id']!==null || $e['effect_kind']!=='create' || $e['state']!=='local_recorded' ||
@@ -176,12 +177,9 @@ function achbotNonpaidDeliveryRetentionBodyLocked(mysqli $db,array $d,int $cutof
     if (!$account || $account['operation_marker']!=='achbot:v1:'.$e['operation_id']) return null;
     $uid=(int)$d['user_id'];$ordinal=(int)$d['ordinal'];$kind=$e['source_kind'];$ref=$e['source_ref'];
     if (!achbotNonpaidDeliverySourceValid($uid,$ordinal,$kind,$ref)) return null;
-    $body=achbotPaymentEvidenceUnprotect(achbotServiceDeliveryPurpose(0,$ordinal,(int)$d['effect_id'],
-        (int)$d['order_id']),$d['sealed_payload']);
+    $body=achbotServiceDeliveryOpenOriginal($d,true);
     $b=$body['binding']??null;
-    if (!is_array($b) || !is_array($body['packet']??null) ||
-        !achbotServiceBuyPacketValid($body['packet'],$uid) ||
-        !hash_equals($d['source_digest'],hash('sha256',achbotServiceJson($b)))) return null;
+    if (!is_array($b) || !hash_equals($d['source_digest'],hash('sha256',achbotServiceJson($b)))) return null;
     $original=['v'=>3,'service_id'=>null,'source_kind'=>$kind,'source_ref'=>$ref,'ordinal'=>$ordinal,
         'user_id'=>$uid,'effect_id'=>(int)$e['id'],'order_id'=>(int)$e['order_id'],
         'server_id'=>(int)$e['target_server_id'],'native_operation'=>$e['operation_id'],
@@ -241,7 +239,7 @@ function achbotDeliveryRetentionFactLocked(mysqli $db,array $target,int $cutoff,
         if (!achbotServiceDeliveryAcknowledgedLocked($db,$d,$body)) return $blocked;
         $history=achbotDeliveryRetentionHistoryLocked($db,$d,$cutoff);
         if ($history===null) return $blocked;
-        $proof='achdr1:'.achbotPaymentEvidenceProtect(achbotDeliveryRetentionPurpose($d),
+        $proof='achdr1:'.achbotPaymentEvidenceAuthenticate(achbotDeliveryRetentionPurpose($d),
             ['binding'=>$body['binding'],'parent'=>achbotDeliveryRetentionParent($d),'journal'=>$history]);
         $bytes=strlen($d['sealed_payload'])-strlen($proof);
         if ($bytes<=0) return $skip;

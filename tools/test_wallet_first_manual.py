@@ -1333,13 +1333,14 @@ DELIMITER ;
                 # A forged original report digest must be preserved as a
                 # blocked target, without preventing other valid compaction.
                 def packets():
-                    return {int(fid): (stage,state,body,digest) for fid,stage,state,body,digest in
-                        (line.split('\t') for line in sql(f"SELECT id,stage,state,sealed_payload,payload_sha256 FROM payment_followup_intents WHERE pay_row_id={pid} ORDER BY id").splitlines())}
+                    return {int(fid): (stage,state,bytes.fromhex(body).decode('utf-8'),digest) for fid,stage,state,body,digest in
+                        (line.split('\t') for line in sql(f"SELECT id,stage,state,HEX(sealed_payload),payload_sha256 FROM payment_followup_intents WHERE pay_row_id={pid} ORDER BY id").splitlines())}
                 original=packets()
                 sql(f"UPDATE payment_followup_intents SET payload_sha256=REPEAT('f',64),updated_at=updated_at WHERE id={admin_report}")
                 before=packets()
                 def wallet_projection(ref):
-                    fid=result(mode,'retention_wallet_fixture',ref=mode+'-'+ref)
+                    fid=result(mode,'retention_wallet_fixture',ref=mode+'-'+ref,report_channel='')
+                    assert sql(f'SELECT COUNT(*) FROM payment_followup_intents WHERE body_source_intent_id={fid}')=='0'
                     rr=result(mode,'report',pid,report=fid)
                     assert rr['status']=='acknowledged' and len(rr['sends'])==1,rr
                     sql(f"UPDATE payment_followup_intents SET created_at=created_at-INTERVAL 100 DAY,updated_at=updated_at-INTERVAL 100 DAY,dispatched_at=dispatched_at-INTERVAL 100 DAY,acknowledged_at=acknowledged_at-INTERVAL 100 DAY WHERE id={fid}; UPDATE payment_followup_attempts SET started_at=started_at-INTERVAL 100 DAY,finished_at=finished_at-INTERVAL 100 DAY WHERE intent_id={fid}")
@@ -1376,15 +1377,17 @@ DELIMITER ;
                         rr=result(mode,'report',pid,report=fid)
                         assert rr['status']=='acknowledged' and not rr['sends'],rr
                     else: assert after[fid]==fields,(fid,fields,after[fid])
-                assert int(r['done']['payload_bytes'])==mixed_bytes+sum(len(before[f][2])-71 for f in (iid,edit)),r
+                assert int(r['done']['payload_bytes'])==mixed_bytes+sum(len(before[f][2].encode('utf-8'))-71 for f in (iid,edit)),r
                 assert sql('CHECKSUM TABLE pays,payment_attempts,payment_transactions,wallet_entries,payment_followup_attempts')==money
                 assert result(mode,'approve',pid)['credit']['replayed'] and balance()==b+94731
                 assert not result(mode,'status_click',pid,message_id=view[0])['sends']
-                # Restore the synthetic digest fault and verify the next
-                # preview only selects the previously blocked original.
+                # Repair the synthetic fault, but preserve the root while
+                # the independent UNKNOWN channel send needs its exact body.
                 sql(f"UPDATE payment_followup_intents SET payload_sha256='{original[admin_report][3]}',updated_at=updated_at WHERE id={admin_report}")
+                assert sql(f"SELECT body_source_intent_id FROM payment_followup_intents WHERE id={channel}")==str(admin_report)
                 r=result(mode,'retention',pid)
-                assert int(r['preview']['preview_eligible'])==1 and int(r['done']['processed_count'])==1 and not r['sends'],r
+                assert int(r['preview']['preview_eligible'])==0 and int(r['done']['processed_count'])==0 and not r['sends'],r
+                assert packets()[admin_report]==original[admin_report] and packets()[channel]==original[channel]
                 assert result(mode,'report',pid,report=admin_report)['sends']==[]
                 # The original ACK is part of the retained proof.
                 ack=int(sql(f"SELECT ack_message_id FROM payment_followup_attempts WHERE intent_id={iid}"))

@@ -33,6 +33,18 @@ import database_fixture as owned
 from payment_policy_fixture import canonical_override, sql_value
 import import_occupancy_fixture as imports
 
+WIRE_SCHEMA="""
+CREATE TABLE fixture_markup(id INT AUTO_INCREMENT PRIMARY KEY,
+                chat_id BIGINT NOT NULL,message_id BIGINT NOT NULL,markup TEXT NULL) ENGINE=InnoDB;
+CREATE TABLE fixture_receipt_projection(id INT AUTO_INCREMENT PRIMARY KEY,
+                pay_id BIGINT NOT NULL,chat_id BIGINT NOT NULL,message_id BIGINT NOT NULL,body TEXT,keys_json TEXT) ENGINE=InnoDB;
+CREATE TABLE fixture_followup(id INT AUTO_INCREMENT PRIMARY KEY,intent_id BIGINT UNSIGNED NOT NULL,
+                recipient VARCHAR(128),text TEXT,mode VARCHAR(20),keys_json TEXT) ENGINE=InnoDB;
+CREATE TABLE fixture_telegram (
+                id INT AUTO_INCREMENT PRIMARY KEY, intent_id BIGINT UNSIGNED NOT NULL,
+                user_id BIGINT NOT NULL, part_no INT NOT NULL,kind VARCHAR(12), qr TEXT, caption TEXT, keys_json TEXT, mode VARCHAR(12)) ENGINE=InnoDB;
+"""
+
 ROOT=Path(__file__).resolve().parents[1]
 DB=owned.NAMES[1]
 PHP=r'''<?php
@@ -47,7 +59,7 @@ require_once $argv[1].'/src/Purchase/OrderWrites.php';
 require_once $argv[1].'/src/Finance/FundingCheckout.php';
 $data='';
 require_once $argv[1].'/src/Subscription/AccountDeletion.php';
-$GLOBALS['telegramWebhookSecret']='SyntheticServiceDeliveryKey_2026';
+$GLOBALS['telegramWebhookSecret']=getenv('ACHBOT_FIXTURE_EVIDENCE_KEY')?:'SyntheticServiceDeliveryKey_2026';
 function setUser(...$args) {if (($GLOBALS['x']['op']??null)==='telegram_wallet') throw new RuntimeException('unexpected_wallet_wizard_reset');}
 function RandomString(...$args) {return bin2hex(random_bytes(10));}
 function getServerListKeys() {return '{}';}
@@ -66,8 +78,10 @@ function fixtureDeliverySend(string $kind,int $uid,?string $text,?string $keys,?
         $a['dispatch_token']!==$d['dispatch_token'] || (int)$a['part_no']!==$ctx['delivery_part'] ||
         (int)$a['actor_userid']!==(int)($x['op']==='telegram_review' && str_starts_with($x['callback'],'attentionService')?0:($x['actor']??0)) || (int)$d['user_id']!==$uid)
         throw new RuntimeException('fixture_telegram_claim_not_committed');
-    $body=achbotPaymentEvidenceUnprotect(achbotServiceDeliveryPurpose((int)$d['service_operation_id'],
-        (int)$d['ordinal'],(int)$d['effect_id'],(int)$d['order_id']),$d['sealed_payload']);
+    $body=function_exists('achbotServiceDeliveryOpenOriginal')?
+        achbotServiceDeliveryOpenOriginal($d,$d['effect_id']!==null):
+        achbotPaymentEvidenceUnprotect(achbotServiceDeliveryPurpose((int)$d['service_operation_id'],
+            (int)$d['ordinal'],(int)$d['effect_id'],(int)$d['order_id']),$d['sealed_payload']);
     $part=$body['parts'][$ctx['delivery_part']-1];
     if ($part['kind']!==$kind || !hash_equals($p['payload_sha256'],achbotDeliveryPartDigest($part)))
         throw new RuntimeException('fixture_part_source');
@@ -831,6 +845,13 @@ def catalogue_baseline(legacy):
         yield root
 
 
+def run_fixture_php(work,env,driver,source_root,fixture_db,mysqli_mode,op,**kw):
+    return subprocess.run(['php','-n','-d','extension=mysqlnd','-d','extension=mysqli','-d','extension=curl','-d','extension=gd','-d','extension=mbstring','-d','extension=ctype',
+        '-d','allow_url_fopen=0','-d','disable_functions=exec,shell_exec,system,passthru,popen,proc_open,mail',
+        str(driver),str(source_root),str(work/'mysql.sock'),fixture_db,mysqli_mode,json.dumps(dict(op=op,**kw))],
+        env=env,text=True,encoding="utf-8",capture_output=True,timeout=25)
+
+
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--run-disposable',required=True,action='store_true')
@@ -1092,15 +1113,7 @@ def main():
             assert sql("SELECT COUNT(*) FROM referral_awards WHERE service_operation_id IS NOT NULL")=='0'
             assert sql("SELECT COUNT(*) FROM pays WHERE checkout_operation_id IS NOT NULL")=='0'
 
-            sql("""CREATE TABLE fixture_markup(id INT AUTO_INCREMENT PRIMARY KEY,
-                chat_id BIGINT NOT NULL,message_id BIGINT NOT NULL,markup TEXT NULL) ENGINE=InnoDB""")
-            sql("""CREATE TABLE fixture_receipt_projection(id INT AUTO_INCREMENT PRIMARY KEY,
-                pay_id BIGINT NOT NULL,chat_id BIGINT NOT NULL,message_id BIGINT NOT NULL,body TEXT,keys_json TEXT) ENGINE=InnoDB""")
-            sql("""CREATE TABLE fixture_followup(id INT AUTO_INCREMENT PRIMARY KEY,intent_id BIGINT UNSIGNED NOT NULL,
-                recipient VARCHAR(128),text TEXT,mode VARCHAR(20),keys_json TEXT) ENGINE=InnoDB""")
-            sql("""CREATE TABLE fixture_telegram (
-                id INT AUTO_INCREMENT PRIMARY KEY, intent_id BIGINT UNSIGNED NOT NULL,
-                user_id BIGINT NOT NULL, part_no INT NOT NULL,kind VARCHAR(12), qr TEXT, caption TEXT, keys_json TEXT, mode VARCHAR(12)) ENGINE=InnoDB""")
+            sql(WIRE_SCHEMA)
 
             sql("INSERT INTO server_categories(id,title,parent,active) VALUES (1,'Fixture category',0,1)")
             sql("INSERT INTO setting(type,value) VALUES ('PAYMENT_KEYS','{\"bankAccount\":\"fixture-bank\",\"holderName\":\"fixture-holder\"}')")
@@ -1125,11 +1138,11 @@ def main():
             sql("CREATE TABLE fixture_addon_merchant(id INT AUTO_INCREMENT PRIMARY KEY,action VARCHAR(10),amount INT) ENGINE=InnoDB")
             driver=work/'execution.php';driver.write_text(PHP)
             last_diagnostics=[]
+            fixture_report_channel=None
             def php(mysqli_mode,op,*,return_diagnostics=False,fixture_db=DB,**kw):
-                p=subprocess.run(['php','-n','-d','extension=mysqlnd','-d','extension=mysqli','-d','extension=curl','-d','extension=gd','-d','extension=mbstring','-d','extension=ctype',
-                    '-d','allow_url_fopen=0','-d','disable_functions=exec,shell_exec,system,passthru,popen,proc_open,mail',
-                    str(driver),str(execution_root),str(work/'mysql.sock'),fixture_db,mysqli_mode,json.dumps(dict(op=op,**kw))],
-                    env=env,text=True,encoding="utf-8",capture_output=True,timeout=25)
+                if fixture_report_channel is not None:
+                    kw['menu_state']={'rewardChannel':fixture_report_channel,**kw.get('menu_state',{})}
+                p=run_fixture_php(work,env,driver,execution_root,fixture_db,mysqli_mode,op,**kw)
                 if kw.get('crash_after_part'):
                     assert p.returncode==29 and not p.stdout,(p.returncode,p.stdout,p.stderr)
                     return None
@@ -1196,12 +1209,23 @@ def main():
                 sql(f"UPDATE service_operations SET updated_at=updated_at-INTERVAL 100 DAY WHERE id={op}; "
                     f"UPDATE payment_followup_intents SET created_at=created_at-INTERVAL 100 DAY,updated_at=updated_at-INTERVAL 100 DAY,dispatched_at=dispatched_at-INTERVAL 100 DAY,acknowledged_at=acknowledged_at-INTERVAL 100 DAY WHERE id IN ({targets}); "
                     f"UPDATE payment_followup_attempts SET started_at=started_at-INTERVAL 100 DAY,finished_at=finished_at-INTERVAL 100 DAY WHERE intent_id IN ({targets})")
+            # MariaDB batch output escapes backslashes. Read the actual
+            # stored bytes via HEX, not escaped terminal output, for both
+            # byte accounting and exact proof comparisons.
+            def followup_packet(i):
+                fields=sql(f"SELECT HEX(sealed_payload),payload_sha256,state,COALESCE(body_source_intent_id,0) FROM payment_followup_intents WHERE id={i}").split('\t')
+                fields[0]=bytes.fromhex(fields[0]).decode('utf-8')
+                return fields
+            def delivery_packet(i):
+                fields=sql(f"SELECT HEX(sealed_payload),payload_sha256,source_digest FROM payment_delivery_intents WHERE id={i}").split('\t')
+                fields[0]=bytes.fromhex(fields[0]).decode('utf-8')
+                return fields
             def audit_followups(mode,op,dispositions,kind):
                 # Expected outcomes are provided by the originating fixture's
                 # exact business events, audience, body and attempt history;
                 # never infer eligibility from the retention result.
                 def packet(i):
-                    return sql(f"SELECT sealed_payload,payload_sha256,state,COALESCE(body_source_intent_id,0) FROM payment_followup_intents WHERE id={i}").split('\t')
+                    return followup_packet(i)
                 before={i:packet(i) for i in dispositions}
                 domain=sql('CHECKSUM TABLE service_operations,service_effects,service_mutations,orders_list,wallet_entries,pays,payment_delivery_intents,payment_delivery_parts,payment_delivery_attempts,payment_followup_attempts')
                 wire=sql('SELECT COUNT(*) FROM fixture_followup');n=len(requests)
@@ -1216,7 +1240,7 @@ def main():
                     assert packet(i)==before[i]
                     actual=php(mode,'historical_followup_fact',id=i,preview=False)
                     assert actual==preview,(kind,i,actual,preview)
-                    after=packet(i);delta=len(before[i][0])-len(after[0])
+                    after=packet(i);delta=len(before[i][0].encode('utf-8'))-len(after[0].encode('utf-8'))
                     assert delta==actual['payload_bytes'] and after[1:3]==before[i][1:3],(kind,i,actual,after[1:])
                     if not eligible:assert after==before[i]
                     elif expected=='projection':assert after[0].startswith('achfr1:') and after[3]=='0'
@@ -1224,7 +1248,7 @@ def main():
                     if eligible:
                         assert not php(mode,'historical_followup_fact',id=i,preview=True)['eligible']
                         assert php(mode,'followup',id=i)=='acknowledged' or before[i][2]=='superseded'
-                    measured.append(dict(id=i,disposition=expected,original_bytes=len(before[i][0]),retained_bytes=len(after[0]),saved_bytes=delta))
+                    measured.append(dict(id=i,disposition=expected,original_bytes=len(before[i][0].encode('utf-8')),retained_bytes=len(after[0].encode('utf-8')),saved_bytes=delta))
                 assert sql('CHECKSUM TABLE service_operations,service_effects,service_mutations,orders_list,wallet_entries,pays,payment_delivery_intents,payment_delivery_parts,payment_delivery_attempts,payment_followup_attempts')==domain
                 assert len(requests)==n and sql('SELECT COUNT(*) FROM fixture_followup')==wire
                 retention_metrics.append(dict(mode=mode,kind=kind,original_population=len(measured),dispositions=measured,
@@ -1287,6 +1311,7 @@ def main():
                 remark=sql(f"SELECT remark FROM orders_list WHERE id={order}")
                 return users[remark]
             def report_revision_cases(mode):
+                nonlocal fixture_report_channel
                 def stage_id(op,stage,role='service_admin'):
                     return int(sql(f"SELECT id FROM payment_followup_intents WHERE service_operation_id={op} AND stage='{stage}' AND role='{role}'"))
                 def state(rid):
@@ -1298,6 +1323,11 @@ def main():
                 def due(rid):
                     sql(f"UPDATE payment_followup_intents SET next_attempt_at=NOW(6) WHERE id={rid}")
                 def create(label):
+                    nonlocal fixture_report_channel
+                    # Projection-only cases use a single original recipient.
+                    # The ambiguous-send case explicitly exercises shared
+                    # content and independent recipient dispatch.
+                    fixture_report_channel='@fixture_report' if label=='ambiguous-send' else ''
                     op=issue(mode,'report-revision-'+label)
                     receipt=invoice(mode,'report-revision-'+label,op)
                     assert settle(mode,receipt)['funding']=='funded'
@@ -1440,8 +1470,10 @@ def main():
                 restore_followups(saved)
                 cases.append(mode+'_logical_report_transport_lease_independent_of_native')
                 complete(op)
+                fixture_report_channel=None
 
             def discount_lifecycle_cases(mode):
+                nonlocal fixture_report_channel
                 # All facts come from the real checkout and original service
                 # operation; the provider is the existing owned loopback peer.
                 def quota(op):
@@ -1543,7 +1575,7 @@ def main():
                 age_deliveries(op,delivery_ids)
                 before=finance();n=len(requests)
                 protected=protected_history()
-                originals={did:sql(f"SELECT sealed_payload,payload_sha256,source_digest FROM payment_delivery_intents WHERE id={did}").split('	') for did in delivery_ids}
+                originals={did:delivery_packet(did) for did in delivery_ids}
                 history=php(mode,'delivery_historical',id=op);assert history['delivered']
                 conversion=php(mode,'delivery_conversion',id=op)
                 assert conversion['recorded']==conversion['acknowledged']==3,conversion
@@ -1563,12 +1595,12 @@ def main():
                 assert dids==set(ambiguous_deliveries)|set(delivery_ids),(mode,'delivery identities',dids,ambiguous_deliveries)
                 def assert_ambiguous():
                     for i,original in ambiguous_followups.items():
-                        packet=sql(f"SELECT sealed_payload,payload_sha256,state,COALESCE(body_source_intent_id,0) FROM payment_followup_intents WHERE id={i}").split('\t')
+                        packet=followup_packet(i)
                         assert packet==original['packet'],(mode,i,original['kind'])
                         fact=php(mode,'historical_followup_fact',id=i,preview=True)
                         assert not fact['eligible'] and fact['reason']==original['reason'],(mode,i,fact)
                     for i,original in ambiguous_deliveries.items():
-                        assert sql(f"SELECT sealed_payload,payload_sha256,source_digest FROM payment_delivery_intents WHERE id={i}").split('\t')==original['packet'],(mode,i)
+                        assert delivery_packet(i)==original['packet'],(mode,i)
                         assert sql(f"SELECT COUNT(*) FROM payment_delivery_attempts WHERE intent_id={i} AND result='unknown'")=='1',(mode,i)
                 assert_ambiguous()
                 expected_blocked=len(ambiguous_followups)+len(ambiguous_deliveries)
@@ -1583,20 +1615,21 @@ def main():
                 assert r['done']['state']=='done' and int(r['done']['processed_count'])==2 and int(r['done']['blocked_targets'])==int(r['done']['excluded_count'])==expected_blocked,r
                 assert_ambiguous()
                 assert int(r['done']['source_index'])==9 and json.loads(r['done']['source_plan'])[2]['ceiling']>=max(delivery_ids),r
+                # Plain UTF-8 originals may contain Persian; measure bytes, not characters.
                 saved=0;markers={}
                 for did in delivery_ids:
-                    fields=sql(f"SELECT sealed_payload,payload_sha256,source_digest FROM payment_delivery_intents WHERE id={did}").split('	')
+                    fields=delivery_packet(did)
                     if did==delivery_ids[1]:
                         assert fields==originals[did]
                     else:
-                        assert fields[0].startswith('achdr1:achpe1:') and fields[1:]==originals[did][1:]
-                        saved+=len(originals[did][0])-len(fields[0])
+                        assert fields[0].startswith('achdr1:achpa1:') and fields[1:]==originals[did][1:]
+                        saved+=len(originals[did][0].encode('utf-8'))-len(fields[0].encode('utf-8'))
                         markers[did]=fields[0]
                     assert php(mode,'deliver',id=did)=='acknowledged'
                 assert saved>0 and saved==int(r['done']['payload_bytes'])==int(r['preview']['preview_payload_bytes'])
                 retention_metrics.append(dict(mode=mode,kind='bulk_buy',count=len(markers),
-                    original_bytes=sum(len(originals[k][0]) for k in markers),
-                    retained_bytes=sum(len(v) for v in markers.values()),saved_bytes=saved))
+                    original_bytes=sum(len(originals[k][0].encode('utf-8')) for k in markers),
+                    retained_bytes=sum(len(v.encode('utf-8')) for v in markers.values()),saved_bytes=saved))
                 assert php(mode,'delivery_historical',id=op)==history
                 assert php(mode,'delivery_conversion',id=op)==conversion
                 assert php(mode,'delivery_promotion_report',rule=rule)==promotion
@@ -1613,7 +1646,7 @@ def main():
                 assert php(mode,'delivery_promotion_report',rule=rule)['recorded']==2
                 sql(f"UPDATE payment_delivery_intents SET payload_sha256=SHA2(sealed_payload,256),updated_at=updated_at WHERE id={did}")
                 assert php(mode,'delivery_conversion',id=op)['recorded']==2
-                sql(f"UPDATE payment_delivery_intents SET sealed_payload='{markers[did]}',payload_sha256='{originals[did][1]}',updated_at=updated_at WHERE id={did}")
+                sql(f"UPDATE payment_delivery_intents SET sealed_payload=UNHEX('{markers[did].encode('utf-8').hex()}'),payload_sha256='{originals[did][1]}',updated_at=updated_at WHERE id={did}")
                 ackid=int(sql(f"SELECT ack_message_id FROM payment_delivery_attempts WHERE intent_id={did} AND part_no=1 AND result='acknowledged'"))
                 sql(f"UPDATE payment_delivery_attempts SET ack_message_id={ackid+1} WHERE intent_id={did} AND part_no=1 AND result='acknowledged'")
                 assert php(mode,'delivery_historical',id=op,expect_error='service_delivery_retained_evidence_conflict')
@@ -1701,6 +1734,7 @@ def main():
                 # Two independent real completed report chains. The second
                 # one's ACK is internally consistent but references a wire
                 # message other than its original predecessor.
+                fixture_report_channel=''
                 for broken in (False,True):
                     x,code=funded('historic-wire-'+str(int(broken)))
                     f=intent(x,'service_funded')
@@ -1715,6 +1749,7 @@ def main():
                     if broken:sql(f"UPDATE payment_followup_attempts SET wire_message_id=wire_message_id+1,ack_message_id=ack_message_id+1 WHERE intent_id={c}")
                     audit_followups(mode,x,{f:'projection',c:'ambiguous' if broken else 'projection',d:'ambiguous' if broken else 'projection'},'revision_predecessor_negative' if broken else 'revision_predecessor_positive')
                 cases.append(mode+'_historical_revision_original_predecessor_and_ack_binding')
+                fixture_report_channel=None
 
 
             def agent_referral_cases(mode):
@@ -2344,7 +2379,7 @@ def main():
                 assert sql(f"SELECT COUNT(*) FROM fixture_telegram WHERE intent_id={delivery_ids[0]}")=='2'
                 wire=sql(f"SELECT user_id,qr,caption,keys_json FROM fixture_telegram WHERE intent_id={delivery_ids[0]} ORDER BY part_no")
                 assert wire.startswith('1001\t') and 'fixture_bot' in wire,wire
-                assert sql(f"SELECT sealed_payload FROM payment_delivery_intents WHERE id={delivery_ids[0]}").startswith('achpe1:')
+                assert sql(f"SELECT sealed_payload FROM payment_delivery_intents WHERE id={delivery_ids[0]}").startswith('achpa1:')
                 assert php(mode,'deliver',id=delivery_ids[1],responses={2:None})=='unknown'
                 assert php(mode,'deliver',id=delivery_ids[1])=='unknown'
                 assert sql(f"SELECT GROUP_CONCAT(CONCAT(part_no,':',state) ORDER BY part_no) FROM payment_delivery_parts WHERE intent_id={delivery_ids[1]}")=='1:acknowledged,2:unknown'
@@ -2741,7 +2776,9 @@ DELIMITER ;
                 auto_reports=[int(v) for v in sql(f"SELECT id FROM payment_followup_intents WHERE service_operation_id={aid} AND stage='auto_renewal_report' ORDER BY id").splitlines()]
                 assert auto_reports
                 age_followups(aid,auto_reports)
-                audit_followups(mode,aid,{i:'projection' for i in auto_reports},'auto_renewal_report')
+                # Terminal dependents release their direct reference before
+                # the canonical reproducible body can be compacted.
+                audit_followups(mode,aid,{i:'projection' for i in reversed(auto_reports)},'auto_renewal_report')
                 # Original source-derived event, staged by the production sealed
                 # writer under a historical wording. Two equal copies, a distinct
                 # body and a recovered UNKNOWN are separate known dispositions.
@@ -2815,7 +2852,11 @@ DELIMITER ;
                     retention_metrics.append(dict(mode=mode,kind='historical_auto_blocked_source_continues',eligible_id=tail,blocked_ids=[first,old_ids[3]],original_bytes=tail_size,retained_bytes=kept_size,saved_bytes=tail_size-kept_size))
                 finally:
                     sql(f"UPDATE service_operations SET quote_payload=UNHEX('{original_quote[0]}'),quote_sha256='{original_quote[1]}',updated_at=updated_at WHERE id={winner}")
-                audit_followups(mode,winner,{first:'projection'},'valid_elapsed_auto_report_retry')
+                # The peer still retains its original UNKNOWN attempt even
+                # after explicit recovery. Its shared content root cannot be
+                # retired merely because the owner's source is now valid.
+                assert sql(f"SELECT body_source_intent_id FROM payment_followup_intents WHERE id={int(reports[1].split(chr(9))[0])}")==str(first)
+                audit_followups(mode,winner,{first:'canonical'},'valid_elapsed_auto_report_retry')
                 # Subsequent business scenarios use the original audience.
                 sql("UPDATE users SET isAdmin=0 WHERE userid IN ("+','.join(map(str,staff))+")")
                 cases.append(mode+'_historical_automatic_report_duplicate_original_restore_and_blocked_source')
@@ -4175,6 +4216,8 @@ DELIMITER ;
                 assert [sql(q) for q in (quote_query,pay_query,proof_query,delivery_query)]==originals
                 assert sql(catalog_query)==catalogue
                 assert sql("SELECT COUNT(*) FROM server_plans WHERE duration_seconds=2592000 AND volume_bytes=2147483648")=='4'
+                from message_281_schema_plan import statements as message_transition
+                for statement in message_transition():sql(statement)
                 from legacy_281_schema_plan import statements as retire_legacy
                 for statement in retire_legacy():sql(statement)
                 execution_root=ROOT
@@ -5222,9 +5265,14 @@ DELIMITER ;
                         assert php(mode,'followup',id=ident)=='acknowledged'
                         wire=sql(f"SELECT HEX(text),COALESCE(HEX(keys_json),'NULL') FROM fixture_followup WHERE intent_id={ident}")
                         key=(page,wire)
-                        expected[ident]='duplicate' if key in original else 'canonical'
+                        reference=sql(f"SELECT COALESCE(body_source_intent_id,0) FROM payment_followup_intents WHERE id={ident}")
+                        if key in original and reference!='0':
+                            assert int(reference)==original[key],(ident,reference,original[key])
+                            expected[ident]='shared'
+                        else:
+                            expected[ident]='duplicate' if key in original else 'canonical'
                         original.setdefault(key,ident)
-                    assert 'duplicate' in expected.values(),expected
+                    assert 'shared' in expected.values() or 'duplicate' in expected.values(),expected
                     return expected
                 completed=page_dispositions(op,'service_completed')
                 age_followups(op,completed)

@@ -53,6 +53,29 @@ ensure(countRows('payment_followup_intents')===6 && countRows('payment_followup_
     row("SELECT temp FROM users WHERE userid=1001")['temp']==='fixture-commit','committed_outbox_survives_missing_immediate_send');
 ensure(countRows('pays')===0 && countRows('wallet_entries')===0 && countRows('service_operations')===0,
     'no_synthetic_payment_wallet_or_service_source');
+$generated=query("SELECT * FROM payment_followup_intents ORDER BY id")->fetch_all(MYSQLI_ASSOC);
+$roots=0;$references=0;$legacy=[];
+foreach ($generated as $r) {
+    $event=null;$packet=achbotFollowupDecodePacket($connection,null,$r,$r['pay_fingerprint'],$event);
+    ensure($event!==null && $packet!==null,'new_original_packet_roundtrip_'.(int)$r['id']);
+    $roots+=$r['body_source_intent_id']===null?1:0;
+    $references+=$r['body_source_intent_id']!==null?1:0;
+    $body=achbotFollowupLegacyBody(null,null,null,$event,$r['stage'],$r['role'],$r['kind'],
+        $r['recipient'],null,$r['pay_fingerprint'],$packet);
+    $legacy[(int)$r['id']]=achbotPaymentEvidenceProtect(achbotFollowupOperationalPurpose(
+        $r['operational_ref'],$r['stage'],$r['intent_key']),$body);
+}
+ensure($roots===3 && $references===3,'generation_deduplicates_exact_body_not_audience');
+ensure(array_sum(array_map('strlen',$legacy))>
+    array_sum(array_map(static fn($r)=>strlen($r['sealed_payload']),$generated)),
+    'generation_stores_fewer_bytes_than_legacy');
+ // The remaining historical-retention scenario explicitly exercises the
+ // prior v6 envelope before its first wire attempt.
+foreach ($legacy as $id=>$payload) {
+    $q=achbotProviderStatement($connection,'UPDATE payment_followup_intents SET sealed_payload=?,
+        payload_sha256=?,body_source_intent_id=NULL,updated_at=updated_at WHERE id=?',
+        'ssi',[$payload,hash('sha256',$payload),$id]);$q->close();
+}
 $drained=achbotFollowupMaintainOriginalPending($connection,10,8.0);
 ensure(count($drained)===6 && count(array_filter($drained,fn($s)=>$s==='acknowledged'))===6,
     'common_worker_delivers_all_original_pages');
@@ -402,7 +425,7 @@ foreach ($originals as $r) {
     $id=(int)$r['id'];$actual=row('SELECT * FROM payment_followup_intents WHERE id='.$id);
     if (!isset($want[$id])) {if ($r!==$actual) throw new RuntimeException('fixture_protected_operational_changed');continue;}
     $source=$want[$id];
-    $event=null;$content=achbotFollowupDecodePacket(null,$r,$r['pay_fingerprint'],$event);
+    $event=null;$content=achbotFollowupDecodePacket($connection,null,$r,$r['pay_fingerprint'],$event);
     $retained=achbotOperationalRetainedEvidence($connection,$actual,false);
     if ($retained!==['event'=>$event,'content'=>$content] ||
         (int)$actual['body_source_intent_id']!==(int)$source['id'] ||
@@ -411,7 +434,7 @@ foreach ($originals as $r) {
             array_diff_key($actual,['sealed_payload'=>true,'body_source_intent_id'=>true]) ||
         achbotFollowupDispatchOne($connection,$id)!=='acknowledged')
         throw new RuntimeException('fixture_operational_original_evidence');
-    if (achbotFollowupDecodePacket(null,$actual,$actual['pay_fingerprint'])!==null)
+    if (achbotFollowupDecodePacket($connection,null,$actual,$actual['pay_fingerprint'])!==null)
         throw new RuntimeException('fixture_operational_proof_is_executable');
 }
 ensure($protected===query("CHECKSUM TABLE users,orders_list,pays,wallet_entries,service_operations,service_effects,payment_followup_attempts")->fetch_all(MYSQLI_ASSOC)

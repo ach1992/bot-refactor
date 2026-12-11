@@ -91,8 +91,10 @@ function achbotManualAdmitReceipt(mysqli $db,array $original,string $method,int 
                 $targets[]=(int)$recipient;
             if (!$complete) throw new RuntimeException('receipt_admission_audience_unavailable');
         }
+        $bodySources=[];
         foreach ($targets as $recipient)
-            achbotFollowupStoreLocked($db,$id,null,$stage,'receipt_notice','send',(string)$recipient,null,$fingerprint,$packet);
+            achbotFollowupStoreLocked($db,$id,null,$stage,'receipt_notice','send',(string)$recipient,null,$fingerprint,
+                $packet,bodySources:$bodySources);
         if ($expectedStep!==null) {
             $s=achbotProviderStatement($db,"UPDATE users SET step='none' WHERE userid=? AND BINARY step=BINARY ?",'is',[$actor,$expectedStep]);
             $changed=$s->affected_rows;$s->close();
@@ -167,7 +169,7 @@ function achbotReceiptNoticeValidateLocked(mysqli $db,array $pay,array $r): ?arr
     $a=achbotProviderRow($db,'SELECT * FROM payment_attempts WHERE pay_row_id=? FOR UPDATE','i',[(int)$pay['id']]);
     $proof=$a?achbotManualAdmittedEvidence($pay,$a):null;
     if (!$proof) return null;
-    $packet=achbotFollowupDecodePacket($pay,$r,$proof['fingerprint']);
+    $packet=achbotFollowupDecodePacket($db,$pay,$r,$proof['fingerprint']);
     if (!$packet) return null;
     if ($r['role']==='customer') {
         if ($r['recipient']!==(string)(int)$pay['user_id'] || isset($packet['photo'])) return null;

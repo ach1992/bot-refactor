@@ -10,7 +10,8 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 
 def statements() -> list[str]:
-    source = (ROOT / "database/current-schema.sql").read_text()
+    from broadcast_252_schema_plan import pre_cutover_schema
+    source = pre_cutover_schema()
     def add_columns(table: str, names: tuple[str, ...]) -> str:
         ddl = re.search(r"^CREATE TABLE `" + table + r"` \(\n.*?^\) ENGINE=.*?;", source, re.M | re.S)
         if not ddl:

@@ -13,13 +13,13 @@ function achbotServiceConversionColumns(): string {
         f.id AS refund_id,f.source_kind AS refund_kind,f.source_ref AS refund_ref,f.leg AS refund_leg,
         f.user_row_id AS refund_owner,f.userid AS refund_uid,f.delta_toman AS refund_delta,
         (SELECT COUNT(*) FROM payment_delivery_intents i WHERE i.service_operation_id=o.id
-            AND i.user_id=o.userid AND i.server_id=o.target_server_id AND i.sealed_payload NOT LIKE 'achdr1:%' AND SHA2(i.sealed_payload,256)=i.payload_sha256) AS recorded,
+            AND i.user_id=o.userid AND i.server_id=o.target_server_id AND i.sealed_payload NOT LIKE 'achdr1:%' AND i.sealed_payload NOT LIKE 'achpm1:%' AND SHA2(i.sealed_payload,256)=i.payload_sha256) AS recorded,
         (SELECT COUNT(*) FROM payment_delivery_intents i WHERE i.service_operation_id=o.id
-            AND i.user_id=o.userid AND i.server_id=o.target_server_id AND i.sealed_payload NOT LIKE 'achdr1:%' AND SHA2(i.sealed_payload,256)=i.payload_sha256
+            AND i.user_id=o.userid AND i.server_id=o.target_server_id AND i.sealed_payload NOT LIKE 'achdr1:%' AND i.sealed_payload NOT LIKE 'achpm1:%' AND SHA2(i.sealed_payload,256)=i.payload_sha256
             AND i.state='acknowledged' AND i.acknowledged_at IS NOT NULL) AS acknowledged";
 }
-/** SQL retains the original checksum fast path. Compact packets carry an
- * authenticated original digest instead of the original bytes. Read those
+/** SQL retains the original checksum fast path. Migrated and compact
+ * packets carry an authenticated original digest instead of the original bytes. Read those
  * in one additional indexed query per report page, in the same snapshot,
  * not one query per operation, and never count a marker by prefix alone.
  * Historical statistics use the same parent-level integrity semantics;
@@ -31,7 +31,7 @@ function achbotServiceConversionRetainedPage(mysqli $db,array $rows): array {
     $ids=array_keys($byId);
     $slots=implode(',',array_fill(0,count($ids),'?'));
     $q=achbotProviderStatement($db,"SELECT * FROM payment_delivery_intents WHERE service_operation_id IN ($slots)
-        AND sealed_payload LIKE 'achdr1:%'",str_repeat('i',count($ids)),$ids);
+        AND (sealed_payload LIKE 'achdr1:%' OR sealed_payload LIKE 'achpm1:%')",str_repeat('i',count($ids)),$ids);
     try {
         foreach ($q->get_result() as $d) {
             require_once __DIR__.'/DeliveryRetention.php';
@@ -40,7 +40,8 @@ function achbotServiceConversionRetainedPage(mysqli $db,array $rows): array {
             $i=$byId[(int)$d['service_operation_id']];
             $row=$rows[$i];
             if ((int)$d['user_id']!==(int)$row['userid'] || (int)$d['server_id']!==(int)$row['target_server_id']) continue;
-            $proof=achbotDeliveryRetainedDecode($d);
+            $compact=achbotDeliveryRetainedMarker($d);
+            $proof=$compact?achbotDeliveryRetainedDecode($d):achbotServiceDeliveryOpenOriginal($d,$row['kind']==='BUY');
             if (!$proof) continue;
             try {
                 $quote=$quotes[$i]??=achbotServiceConversionQuote($row);
@@ -49,7 +50,8 @@ function achbotServiceConversionRetainedPage(mysqli $db,array $rows): array {
                 achbotServiceDeliveryOriginalBinding($row,$quote,$d,(int)$d['ordinal'],$proof['binding']);
             } catch (DomainException|JsonException|RuntimeException $e) {continue;}
             $rows[$i]['recorded']=(int)$row['recorded']+1;
-            $rows[$i]['acknowledged']=(int)$row['acknowledged']+1;
+            if ($compact || ($d['state']==='acknowledged' && $d['acknowledged_at']!==null))
+                $rows[$i]['acknowledged']=(int)$row['acknowledged']+1;
         }
     } finally {$q->close();}
     return $rows;

@@ -24,7 +24,7 @@ function achbotFollowupStorageReady(mysqli $db): bool {
             'payment_followup_intents'=>[
                 'columns'=>'id,pay_row_id,service_operation_id,wallet_entry_id,operational_ref,intent_key,stage,kind,role,recipient,'.
                     'message_id,pay_fingerprint,sealed_payload,payload_sha256,state,attempt_count,dispatch_token,'.
-                    'dispatched_at,acknowledged_at,last_result,created_at,updated_at,next_attempt_at',
+                    'dispatched_at,acknowledged_at,last_result,created_at,updated_at,next_attempt_at,body_source_intent_id',
                 'unique'=>['uq_followup_pay_key'=>['pay_row_id','intent_key'],
                     'uq_followup_service_key'=>['service_operation_id','intent_key'],
                     'uq_followup_wallet_key'=>['wallet_entry_id','intent_key'],
@@ -61,6 +61,9 @@ function achbotFollowupStorageReady(mysqli $db): bool {
         }
         // The same read-only schema proof as the delivery journal: a
         // SELECT-only preflight can inspect SHOW CREATE TABLE.
+        $sourceDdl=achbotProviderRow($db,'SHOW CREATE TABLE payment_followup_intents');
+        if (preg_match('/CONSTRAINT `ck_followup_body_source` CHECK[^\\n]*achpa1:/i',
+            (string)($sourceDdl['Create Table']??''))!==1) return false;
         $ddl=achbotProviderRow($db,'SHOW CREATE TABLE payment_followup_attempts');
         foreach (['ck_followup_attempt_ack_identity','ck_followup_attempt_wire'] as $constraint)
             if (preg_match('/\bCONSTRAINT `'.preg_quote($constraint,'/').'` CHECK\s*\(/i',
@@ -125,7 +128,8 @@ function achbotFollowupInsertLocked(mysqli $db,array $pay,string $stage,string $
 /** Existing 020 storage for an actual payment, actual service, or both.
  * The historical pay_fingerprint column carries the source digest for v3/v4. */
 function achbotFollowupStoreLocked(mysqli $db,?int $payId,?int $serviceId,string $stage,string $role,
-    string $kind,string $recipient,?int $messageId,string $fingerprint,array $content,?int $walletId=null,?array $event=null): void {
+    string $kind,string $recipient,?int $messageId,string $fingerprint,array $content,?int $walletId=null,?array $event=null,
+    ?array &$bodySources=null): void {
     $ref=$event['reference']??null;
     $tx=$db->query('SELECT @@in_transaction AS tx');
     if (!$tx || (int)($tx->fetch_assoc()['tx']??0)!==1 ||
@@ -150,29 +154,79 @@ function achbotFollowupStoreLocked(mysqli $db,?int $payId,?int $serviceId,string
             !is_string($content['photo']) || $content['photo']==='')))
         throw new RuntimeException('followup_source_packet_invalid');
     $key=achbotFollowupIntentKey($stage,$role,$kind,$recipient,$messageId);
-    $body=['v'=>$event!==null?6:($walletId!==null?5:($stage==='wallet_credit'?4:($payId===null?3:($serviceId===null?1:2)))),'pay_id'=>$payId,'stage'=>$stage,'role'=>$role,
-           'kind'=>$kind,'recipient'=>$recipient,'message_id'=>$messageId,
-           'pay_fingerprint'=>$fingerprint,'content'=>$content];
-    if ($serviceId!==null) $body['service_operation_id']=$serviceId;
-    if ($walletId!==null) $body['wallet_entry_id']=$walletId;
-    if ($event!==null) $body['operational_event']=$event;
-    $purpose=$event!==null?achbotFollowupOperationalPurpose($ref,$stage,$key):
-        ($walletId!==null?achbotFollowupWalletPurpose($walletId,$stage,$key):
-        ($payId===null?achbotFollowupServicePurpose($serviceId,$stage,$key):
-        achbotFollowupPurpose($payId,$stage,$key)));
-    $sealed=achbotPaymentEvidenceProtect($purpose,$body);
+    $body=achbotFollowupLegacyBody($payId,$serviceId,$walletId,$event,$stage,$role,$kind,
+        $recipient,$messageId,$fingerprint,$content);
+    $purpose=achbotFollowupLegacyPurpose($payId,$serviceId,$walletId,$ref,$stage,$key);
+    $context=achbotFollowupAuthenticatedContext($payId,$serviceId,$walletId,$ref,$stage,$role,$kind,
+        $recipient,$messageId,$fingerprint);
+    $shared=['content'=>$content];
+    if ($event!==null) $shared['operational_event']=$event;
+    // The batch already owns the original source transaction. Only exactly
+    // identical content and source facts may share a root, never a guess
+    // from a common stage, a recipient role, or a ciphertext checksum.
+    $protected=achbotFollowupContentConfidential($stage,$role,$content);
+    $signature=null;$source=null;
+    if ($bodySources!==null && $kind==='send') {
+        $signature=achbotFollowupSharedSignature($payId,$serviceId,$walletId,$ref,$stage,$fingerprint,$protected,$shared);
+        $source=$bodySources[$signature]??null;
+    }
+    $sourceId=null;
+    if ($source!==null) {
+        $pointer=achbotPaymentEvidenceAuthenticate($context,
+            ['source_id'=>$source['id'],'source_sha256'=>$source['sha256']]);
+        if (strlen($pointer)<$source['bytes']) {
+            $sourceId=$source['id'];$sealed=$pointer;
+        }
+    }
+    if ($sourceId===null) {
+        // Typed manual gift evidence may contain a redeemable credential.
+        // Keep its existing confidentiality; ordinary bodies are MAC-only.
+        $sealed=$protected?achbotPaymentEvidenceProtect($purpose,$body):
+            achbotPaymentEvidenceAuthenticate($context,$shared);
+    }
     $sha=hash('sha256',$sealed);
     // A newly queued original is immediately eligible for its first attempt.
     $q=$db->prepare("INSERT INTO payment_followup_intents
         (pay_row_id,service_operation_id,wallet_entry_id,operational_ref,intent_key,stage,kind,role,
-         recipient,message_id,pay_fingerprint,sealed_payload,payload_sha256,state,next_attempt_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'pending',NOW(6))");
+         recipient,message_id,pay_fingerprint,sealed_payload,payload_sha256,body_source_intent_id,state,next_attempt_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'pending',NOW(6))");
     if (!$q) throw new RuntimeException('followup_insert_prepare');
-    $q->bind_param('iiissssssisss',$payId,$serviceId,$walletId,$ref,$key,$stage,$kind,$role,
-        $recipient,$messageId,$fingerprint,$sealed,$sha);
-    if (!$q->execute() || $q->affected_rows!==1)
+    $q->bind_param('iiissssssisssi',$payId,$serviceId,$walletId,$ref,$key,$stage,$kind,$role,
+        $recipient,$messageId,$fingerprint,$sealed,$sha,$sourceId);
+    if (!$q->execute() || $q->affected_rows!==1 || (int)$q->insert_id<=0)
         throw new RuntimeException('followup_insert_unconfirmed');
-    $q->close();
+    $id=(int)$q->insert_id;$q->close();
+    if ($signature!==null && $source===null) $bodySources[$signature]=['id'=>$id,'sha256'=>$sha,'bytes'=>strlen($sealed)];
+}
+function achbotFollowupContentConfidential(string $stage,string $role,array $content): bool {
+    return $stage==='receipt_admitted' && achbotFollowupReceiptStaffRole($role) && !isset($content['photo']);
+}
+function achbotFollowupSharedSignature(?int $payId,?int $serviceId,?int $walletId,?string $ref,string $stage,
+    string $fingerprint,bool $protected,array $shared): string {
+    return json_encode([[$payId,$serviceId,$walletId,$ref,$stage,$fingerprint,$protected],$shared],
+        JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
+}
+/** The legacy envelope is retained only for encrypted typed evidence and
+ * for proving the complete old field mapping during migration. */
+function achbotFollowupLegacyBody(?int $payId,?int $serviceId,?int $walletId,?array $event,string $stage,
+    string $role,string $kind,string $recipient,?int $messageId,string $fingerprint,array $content): array {
+    $body=['v'=>$event!==null?6:($walletId!==null?5:($stage==='wallet_credit'?4:($payId===null?3:($serviceId===null?1:2)))),
+        'pay_id'=>$payId,'stage'=>$stage,'role'=>$role,'kind'=>$kind,'recipient'=>$recipient,'message_id'=>$messageId,
+        'pay_fingerprint'=>$fingerprint,'content'=>$content];
+    if ($serviceId!==null) $body['service_operation_id']=$serviceId;
+    if ($walletId!==null) $body['wallet_entry_id']=$walletId;
+    if ($event!==null) $body['operational_event']=$event;
+    return $body;
+}
+function achbotFollowupLegacyPurpose(?int $payId,?int $serviceId,?int $walletId,?string $ref,string $stage,string $key): string {
+    return $ref!==null?achbotFollowupOperationalPurpose($ref,$stage,$key):
+        ($walletId!==null?achbotFollowupWalletPurpose($walletId,$stage,$key):
+        ($payId===null?achbotFollowupServicePurpose($serviceId,$stage,$key):achbotFollowupPurpose($payId,$stage,$key)));
+}
+function achbotFollowupAuthenticatedContext(?int $payId,?int $serviceId,?int $walletId,?string $ref,
+    string $stage,string $role,string $kind,string $recipient,?int $messageId,string $fingerprint): string {
+    return 'followup-content:v1:'.json_encode([$payId,$serviceId,$walletId,$ref,$stage,$role,$kind,$recipient,
+        $messageId,$fingerprint],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
 }
 function achbotFollowupServicePurpose(int $id,string $stage,string $key): string {
     return 'service-followup:v3:'.$id.':'.$stage.':'.$key;
@@ -268,7 +322,8 @@ function achbotFollowupRecipientAllowed(mysqli $db,array $pay,array $r): bool {
     return false;
 }
 /** Shared sealed original packet verification for historical and service sources. */
-function achbotFollowupDecodePacket(?array $pay,array $r,?string $sourceFingerprint=null,?array &$event=null): ?array {
+function achbotFollowupDecodePacket(mysqli $db,?array $pay,array $r,?string $sourceFingerprint=null,?array &$event=null): ?array {
+    $event=null;
     $serviceId=isset($r['service_operation_id'])?(int)$r['service_operation_id']:null;
     $walletId=isset($r['wallet_entry_id'])?(int)$r['wallet_entry_id']:null;
     $ref=$r['operational_ref']??null;
@@ -281,26 +336,58 @@ function achbotFollowupDecodePacket(?array $pay,array $r,?string $sourceFingerpr
             !achbotFollowupOperationalStage($r['stage']))) ||
         !is_string($fingerprint) ||
         !hash_equals((string)$r['pay_fingerprint'],$fingerprint) ||
-        !hash_equals((string)$r['payload_sha256'],hash('sha256',(string)$r['sealed_payload'])) ||
         !hash_equals((string)$r['intent_key'],achbotFollowupIntentKey(
             (string)$r['stage'],(string)$r['role'],(string)$r['kind'],
             (string)$r['recipient'],$r['message_id']===null?null:(int)$r['message_id'])))
         return null;
-    $purpose=$ref!==null?achbotFollowupOperationalPurpose($ref,(string)$r['stage'],(string)$r['intent_key']):
-        ($walletId!==null?achbotFollowupWalletPurpose($walletId,(string)$r['stage'],(string)$r['intent_key']):
-        ($payId===null?achbotFollowupServicePurpose($serviceId,(string)$r['stage'],(string)$r['intent_key']):
-        achbotFollowupPurpose($payId,(string)$r['stage'],(string)$r['intent_key'])));
-    $body=achbotPaymentEvidenceUnprotect($purpose,(string)$r['sealed_payload']);
-    $version=$ref!==null?6:($walletId!==null?5:($r['stage']==='wallet_credit'?4:($payId===null?3:($serviceId===null?1:2))));
-    if (!is_array($body) || ($body['v']??null)!==$version ||
-        ($walletId!==null && ($body['wallet_entry_id']??null)!==$walletId) ||
-        ($serviceId!==null && ($body['service_operation_id']??null)!==$serviceId)) return null;
-    foreach (['pay_id'=>$payId,'stage'=>(string)$r['stage'],
-       'kind'=>(string)$r['kind'],'role'=>(string)$r['role'],
-       'recipient'=>(string)$r['recipient'],
-       'message_id'=>$r['message_id']===null?null:(int)$r['message_id'],
-       'pay_fingerprint'=>(string)$r['pay_fingerprint']] as $key=>$value)
-        if (($body[$key]??null)!==$value) return null;
+    $purpose=achbotFollowupLegacyPurpose($payId,$serviceId,$walletId,$ref,(string)$r['stage'],(string)$r['intent_key']);
+    $sourceId=$r['body_source_intent_id']??null;
+    if (achbotPaymentEvidencePlainMarker((string)$r['sealed_payload'])) {
+        $context=achbotFollowupAuthenticatedContext($payId,$serviceId,$walletId,$ref,(string)$r['stage'],
+            (string)$r['role'],(string)$r['kind'],(string)$r['recipient'],
+            $r['message_id']===null?null:(int)$r['message_id'],$fingerprint);
+        $body=achbotPaymentEvidenceOpenPlainOriginal($context,(string)$r['sealed_payload'],(string)$r['payload_sha256']);
+        if (!is_array($body)) return null;
+        if ($sourceId!==null) {
+            // Immutable direct root: independent recipient states/leases.
+            // No recursive chains, and no borrowing another operation's data.
+            if ($r['kind']!=='send' || $r['message_id']!==null ||
+                array_keys($body)!==['source_id','source_sha256'] ||
+                $body['source_id']!==(int)$sourceId || (int)$sourceId<=0 ||
+                (int)$sourceId>=(int)$r['id'] || !is_string($body['source_sha256'])) return null;
+            // A live FK dependency keeps root content immutable. No lock
+            // on another recipient's mutable dispatch/ACK journal is needed.
+            $root=achbotProviderRow($db,'SELECT * FROM payment_followup_intents WHERE id=?','i',[(int)$sourceId]);
+            if (!$root || $root['body_source_intent_id']!==null || $root['kind']!=='send' ||
+                $root['message_id']!==null || !hash_equals((string)$root['payload_sha256'],$body['source_sha256'])) return null;
+            foreach (['pay_row_id','service_operation_id','wallet_entry_id'] as $field)
+                if (($root[$field]===null)!==($r[$field]===null) ||
+                    (string)$root[$field]!== (string)$r[$field]) return null;
+            foreach (['operational_ref','stage','pay_fingerprint'] as $field)
+                if ($root[$field]!==$r[$field]) return null;
+            $originalEvent=null;
+            $packet=achbotFollowupDecodePacket($db,$pay,$root,$fingerprint,$originalEvent);
+            if ($packet===null) return null;
+            $body=['content'=>$packet];
+            if ($originalEvent!==null) $body['operational_event']=$originalEvent;
+        } elseif (array_keys($body)!==($ref===null?['content']:['content','operational_event'])) return null;
+    } else {
+        // Historical full originals use their original AEAD and digest.
+        // Compact terminal markers are never executable bodies.
+        if ($sourceId!==null ||
+            !hash_equals((string)$r['payload_sha256'],hash('sha256',(string)$r['sealed_payload']))) return null;
+        $body=achbotPaymentEvidenceUnprotect($purpose,(string)$r['sealed_payload']);
+        $version=$ref!==null?6:($walletId!==null?5:($r['stage']==='wallet_credit'?4:($payId===null?3:($serviceId===null?1:2))));
+        if (!is_array($body) || ($body['v']??null)!==$version ||
+            ($walletId!==null && ($body['wallet_entry_id']??null)!==$walletId) ||
+            ($serviceId!==null && ($body['service_operation_id']??null)!==$serviceId)) return null;
+        foreach (['pay_id'=>$payId,'stage'=>(string)$r['stage'],
+           'kind'=>(string)$r['kind'],'role'=>(string)$r['role'],
+           'recipient'=>(string)$r['recipient'],
+           'message_id'=>$r['message_id']===null?null:(int)$r['message_id'],
+           'pay_fingerprint'=>(string)$r['pay_fingerprint']] as $key=>$value)
+            if (($body[$key]??null)!==$value) return null;
+    }
     if ($ref!==null) {
         $event=$body['operational_event']??null;
         if (!is_array($event) || !achbotFollowupOperationalEventValid($event) ||
@@ -329,7 +416,7 @@ function achbotFollowupValidateLocked(mysqli $db,array $pay,array $r): ?array {
     if (isset($r['service_operation_id'])) {
         require_once __DIR__.'/ServicePurchaseReferral.php';
         if (!achbotServiceReferralReportValid($db,$pay,$r)) return null;
-        return achbotFollowupDecodePacket($pay,$r);
+        return achbotFollowupDecodePacket($db,$pay,$r);
     }
     // Historical approved-purchase/edit and referral notices are evidence
     // only. Current service and receipt reports have their own validators.
@@ -346,7 +433,7 @@ function achbotFollowupValidateLocked(mysqli $db,array $pay,array $r): ?array {
         !in_array((string)$r['kind'],['send','edit'],true) ||
         (int)$pay['approved_by']<=0) return null;
     if (!achbotFollowupRecipientAllowed($db,$pay,$r)) return null;
-    return achbotFollowupDecodePacket($pay,$r);
+    return achbotFollowupDecodePacket($db,$pay,$r);
 
 }
 /** A service summary is one logical report, with sealed source revisions.
@@ -381,7 +468,7 @@ function achbotFollowupRevisionRowsLocked(mysqli $db,array $r): array {
     foreach ($s->get_result()->fetch_all(MYSQLI_ASSOC) as $row) {
         $rank=achbotFollowupRevisionRank($row);
         $valid=achbotFollowupRetentionMarker($row)?achbotFollowupRetainedValidLocked($db,$row):
-            achbotFollowupDecodePacket(null,$row,$row['pay_fingerprint'])!==null;
+            achbotFollowupDecodePacket($db,null,$row,$row['pay_fingerprint'])!==null;
         if (isset($rows[$rank]) || !$valid)
             throw new RuntimeException('followup_revision_identity_invalid');
         $rows[$rank]=$row;
@@ -573,7 +660,7 @@ function achbotFollowupDispatchOne(mysqli $db,int $id,int $actor=0,?string $conf
         } catch (AchbotFollowupRecipientIneligible $denied) {
             // Never discard a corrupt or forged packet as an authorization
             // decision. Keep all original attempt evidence, including UNKNOWN.
-            if (!achbotFollowupDecodePacket($pay,$r,(string)$r['pay_fingerprint']))
+            if (!achbotFollowupDecodePacket($db,$pay,$r,(string)$r['pay_fingerprint']))
                 throw new RuntimeException('followup_identity_invalid');
             if ($actor>0) {
                 $primary=(int)($GLOBALS['admin']??0);
@@ -807,16 +894,17 @@ function achbotFollowupStageAdminReportLocked(mysqli $db,?int $payId,?int $servi
     if ($pages!==[] && $event===null && ($serviceId===null || $payId!==null || $walletId!==null ||
         !in_array($stage,['service_completed','service_resolution'],true)))
         throw new RuntimeException('followup_report_pages_source_invalid');
+    $bodySources=[];
     foreach ($targets as $recipient=>$role) {
         $role=$role===true?'service_admin':$role;
         $packet=$content;
         if ($staffKeys!==null && $role!=='service_channel') $packet['keys']=$staffKeys;
         if ($actorKeys!==null && (string)$recipient===(string)$actor) $packet['keys']=$actorKeys;
         achbotFollowupStoreLocked($db,$payId,$serviceId,$stage,$role,'send',
-            (string)$recipient,null,$fingerprint,$packet,$walletId,$event);
+            (string)$recipient,null,$fingerprint,$packet,$walletId,$event,$bodySources);
         foreach (array_values($pages) as $i=>$page) {
             achbotFollowupStoreLocked($db,null,$serviceId,$stage.'_p'.($i+1),$role,'send',
-                (string)$recipient,null,$fingerprint,['text'=>$page,'keys'=>null,'mode'=>$content['mode']],null,$event);
+                (string)$recipient,null,$fingerprint,['text'=>$page,'keys'=>null,'mode'=>$content['mode']],null,$event,$bodySources);
         }
     }
 }

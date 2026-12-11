@@ -460,7 +460,7 @@ CREATE TABLE `payment_followup_intents` (
   CONSTRAINT `fk_followup_service` FOREIGN KEY (`service_operation_id`) REFERENCES `service_operations` (`id`),
   CONSTRAINT `fk_followup_wallet` FOREIGN KEY (`wallet_entry_id`) REFERENCES `wallet_entries` (`id`),
   CONSTRAINT `ck_followup_original_source` CHECK (`operational_ref` is null and (`wallet_entry_id` is null and (`pay_row_id` is not null or `service_operation_id` is not null) or `wallet_entry_id` is not null and `pay_row_id` is null and `service_operation_id` is null) or `operational_ref` is not null and `wallet_entry_id` is null and `pay_row_id` is null and `service_operation_id` is null),
-  CONSTRAINT `ck_followup_body_source` CHECK (`body_source_intent_id` IS NULL OR ((`operational_ref` IS NOT NULL OR (`service_operation_id` IS NOT NULL AND (`stage`='auto_renewal_report' OR `stage` REGEXP '^(service_completed|service_resolution)_p[1-9][0-9]{0,9}$'))) AND `state`='acknowledged' AND `kind`='send' AND `message_id` IS NULL))
+  CONSTRAINT `ck_followup_body_source` CHECK (`body_source_intent_id` IS NULL OR (`kind`='send' AND `message_id` IS NULL AND (`sealed_payload` LIKE 'achpa1:%' OR `sealed_payload` LIKE 'achpm1:%' OR ((`operational_ref` IS NOT NULL OR (`service_operation_id` IS NOT NULL AND (`stage`='auto_renewal_report' OR `stage` REGEXP '^(service_completed|service_resolution)_p[1-9][0-9]{0,9}$'))) AND `state`='acknowledged'))))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;

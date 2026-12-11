@@ -253,16 +253,11 @@ def main():
             protected=sql(database,'SELECT * FROM send_list WHERE id NOT IN ('+(','.join(map(str,removed)) or '0')+') ORDER BY id')
             sql(database,'\n'.join(broadcast_cutover()))
             assert sql(database,'SELECT * FROM send_list ORDER BY id')==protected
-            # ALTER DROP/ADD appends the two replaced CHECK clauses.
-            # Compare their complete named expressions independent of order;
-            # all other DDL, including columns/indexes/FKs, remains exact.
-            def normalized(ddl):
-                lines=ddl.split(r'\n')
-                checks=[line.rstrip(',') for line in lines if re.match(r'^  CONSTRAINT `[^`]+` CHECK ',line)]
-                rest=[line for line in lines if not re.match(r'^  CONSTRAINT `[^`]+` CHECK ',line)]
-                return rest,sorted(checks)
-            actual={t:normalized(v) for t,v in table_definitions(database).items()}
-            expected={t:normalized(v) for t,v in table_definitions('post_broadcast_cutover').items()}
+            # This historical cutover stops at its released target.
+            # The later message/legacy-column transitions have their own
+            # combined exact-current schema check in order_receipt_storage.
+            actual={t:owned.normalized_create_table(v) for t,v in table_definitions(database).items()}
+            expected={t:owned.normalized_create_table(v) for t,v in table_definitions('post_broadcast_cutover').items()}
             assert actual==expected,[t for t in sorted(set(actual)|set(expected)) if actual.get(t)!=expected.get(t)]
             if not removed:assert before==protected
         # Retain the v0.12.7 upgrade still required by the installed baseline.

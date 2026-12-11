@@ -3,7 +3,7 @@ declare(strict_types=1);
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/FollowupAttempts.php';
 
-/** A compact proof is not an original encrypted packet. Keep its original
+/** A compact proof is not an original message packet. Keep its original
  * payload_sha256, source fingerprint, routing and attempt journal exactly.
  * Only source-owned terminal readers may accept this representation. */
 function achbotFollowupRetentionMarker(array $r): bool {
@@ -96,8 +96,8 @@ function achbotFollowupHistoricalInitialWire(mysqli $db,array $r,array $first,bo
     foreach ($prior as $older) {
         $count=(int)$older['attempt_count'];
         if (achbotFollowupRetentionMarker($older)) {
-            if (!achbotFollowupRetainedValidLocked($db,$older)) return null;
-        } elseif (!achbotFollowupDecodePacket(null,$older,$older['pay_fingerprint'])) return null;
+            if (!achbotFollowupRetainedValidLocked($db,$older,$locking)) return null;
+        } elseif (!achbotFollowupDecodePacket($db,null,$older,$older['pay_fingerprint'])) return null;
         // A skipped never-attempted revision supplies no wire. All other
         // predecessors must have a positively closed original journal.
         if ($count===0 && $older['state']==='skipped') {
@@ -210,17 +210,17 @@ function achbotFollowupRetentionProof(array $r,string $history): string {
     return 'achfr1:'.hash_hmac('sha256',json_encode(['AChBot/followup-terminal-retention/v1',$values,$history],
         JSON_THROW_ON_ERROR),achbotPaymentEvidenceKey());
 }
-function achbotFollowupRetainedValidLocked(mysqli $db,array $r): bool {
+function achbotFollowupRetainedValidLocked(mysqli $db,array $r,bool $locking=true): bool {
     if (str_starts_with((string)$r['sealed_payload'],'achfs1:')) {
         require_once __DIR__.'/OperationalRetention.php';
-        return achbotFollowupDuplicateRetainedEvidence($db,$r,true)!==null;
+        return achbotFollowupDuplicateRetainedEvidence($db,$r,true,$locking)!==null;
     }
     if (str_starts_with((string)$r['sealed_payload'],'achfo1:')) {
         require_once __DIR__.'/OperationalRetention.php';
-        return achbotOperationalRetainedEvidence($db,$r)!==null;
+        return achbotOperationalRetainedEvidence($db,$r,$locking)!==null;
     }
     if (!preg_match('/^achfr1:[a-f0-9]{64}$/D',(string)$r['sealed_payload'])) return false;
-    $history=achbotFollowupRetentionHistoryLocked($db,$r);
+    $history=achbotFollowupRetentionHistoryLocked($db,$r,null,false,$locking);
     return $history!==null && hash_equals($r['sealed_payload'],achbotFollowupRetentionProof($r,$history));
 }
 
@@ -312,7 +312,7 @@ function achbotFollowupRetentionFactLocked(mysqli $db,array $target,int $cutoff,
                 $bonus=achbotWalletTopupResultLocked($db,$pay);
                 if ($bonus!==null) {
                     if ($bonus['state']==='held') return $skip;
-                    $original=achbotFollowupDecodePacket($pay,$r,$r['pay_fingerprint']);
+                    $original=achbotFollowupDecodePacket($db,$pay,$r,$r['pay_fingerprint']);
                     if (!$original) return $blocked;
                     if ($original!==$packet) return $skip;
                 }
@@ -349,10 +349,6 @@ function achbotFollowupRetentionFactLocked(mysqli $db,array $target,int $cutoff,
                     return achbotFollowupDuplicateBodyLocked($db,$r,$history,$packet,null,$preview,
                         static fn(array $source): ?array=>achbotServiceReportValidateLocked($db,$op,$quote,$source));
                 }
-                // A previously linked historical original must survive
-                // even if its text happens to match a later catalogue.
-                if (achbotProviderRow($db,'SELECT id FROM payment_followup_intents WHERE body_source_intent_id=? LIMIT 1 FOR UPDATE',
-                    'i',[(int)$r['id']])) return $skip;
             }
             if ($r['state']==='superseded') {
                 $rows=achbotFollowupRevisionRowsLocked($db,$r);
@@ -360,11 +356,15 @@ function achbotFollowupRetentionFactLocked(mysqli $db,array $target,int $cutoff,
                     return $blocked;
             }
         }
+        // A root remains original content evidence independent of its own
+        // delivery state. Compact a dependent only after proving finality.
+        if (achbotProviderRow($db,'SELECT id FROM payment_followup_intents WHERE body_source_intent_id=? LIMIT 1 FOR UPDATE',
+            'i',[(int)$r['id']])) return $skip;
         $proof=achbotFollowupRetentionProof($r,$history);
         $bytes=strlen($r['sealed_payload'])-strlen($proof);
         if ($bytes<=0) return $skip;
         if (!$preview) {
-            $s=achbotProviderStatement($db,'UPDATE payment_followup_intents SET sealed_payload=?,updated_at=updated_at WHERE id=?',
+            $s=achbotProviderStatement($db,'UPDATE payment_followup_intents SET sealed_payload=?,body_source_intent_id=NULL,updated_at=updated_at WHERE id=?',
                 'si',[$proof,(int)$r['id']]);
             $n=$s->affected_rows;$s->close();
             if ($n!==1 || $db->warning_count!==0) throw new RuntimeException('followup_retention_write');

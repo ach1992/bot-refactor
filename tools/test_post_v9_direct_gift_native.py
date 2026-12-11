@@ -117,7 +117,7 @@ def claim_safety_cases(work,env,stage,server,url_pg,checks,observations):
     account=lambda:direct.rows(work,env,'ACCOUNT')
     created='2026-10-26T05:00:00.123456Z'
     def seed(alias=False):
-        q("DELETE FROM payment_followup_attempts; DELETE FROM payment_followup_intents; "
+        q("DELETE FROM payment_followup_attempts; DELETE FROM payment_followup_intents WHERE body_source_intent_id IS NOT NULL; DELETE FROM payment_followup_intents; "
           "DELETE FROM setting WHERE type='ACHBOT_SERVICE_ORIGIN:92'; "
           "UPDATE orders_list SET userid=1001,notif=1 WHERE id=91")
         direct.reset(work,env)
@@ -274,7 +274,7 @@ def main():
             negative+=['unlimited_time','unlimited_volume']
             cases += [(name,2,1024,0) for name in negative]
             for name,days,volume,local_delta in cases:
-                direct.q(work,env,'DELETE FROM payment_followup_attempts; DELETE FROM payment_followup_intents')
+                direct.q(work,env,'DELETE FROM payment_followup_attempts; DELETE FROM payment_followup_intents WHERE body_source_intent_id IS NOT NULL; DELETE FROM payment_followup_intents')
                 direct.reset(work,env)
                 local_expire=direct.OLD_EXPIRY+local_delta
                 direct.q(work,env,'UPDATE orders_list SET expire_date='+str(local_expire)+',notif=1 WHERE id=91')

@@ -38,6 +38,21 @@ def seed_at_revision(revision: str) -> str:
         ['git','show',revision+':tools/database_fixture.py'],cwd=ROOT,text=True))
 
 
+def normalized_create_table(ddl: str):
+    """Compare exact SHOW CREATE definitions, ignoring counter and CHECK order.
+
+    The legacy mysql batch driver escapes newlines; the raw driver does not.
+    Constraint names and complete expressions still participate in equality.
+    AUTO_INCREMENT preservation is asserted separately by migration fixtures.
+    """
+    import re
+    ddl=re.sub(r' AUTO_INCREMENT=\d+','',ddl).strip()
+    lines=ddl.splitlines() if '\n' in ddl else ddl.split(r'\n')
+    checks=[line.rstrip(',') for line in lines if re.match(r'^  CONSTRAINT `[^`]+` CHECK ',line)]
+    rest=[line for line in lines if not re.match(r'^  CONSTRAINT `[^`]+` CHECK ',line)]
+    return rest,sorted(checks)
+
+
 def current_schema_tables() -> set[str]:
     """Use the exact canonical DDL projection, never a copied table count."""
     from payment_readiness_preflight import schema_contract

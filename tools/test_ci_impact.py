@@ -586,6 +586,7 @@ class ImpactTests(unittest.TestCase):
         self.assertEqual(plan["selected"], ["ci_impact"])
         self.assertFalse(plan["requires_mariadb"] or plan["package"])
         full = self.plan(full=True)
+        self.assertGreaterEqual(sum(s["requires_history"] for s in full["shards"]), 1)
         for shard in full["shards"]:
             self.assertEqual(shard["requires_history"],
                              bool(ci_impact.HISTORY_SUITES & set(shard["selected"])))
