@@ -221,7 +221,7 @@ def main():
         def literal(value):return "'"+str(value).replace("'","''")+"'"
         sql("INSERT INTO setting(type,value) VALUES ('BOT_STATES','{\"walletState\":\"on\",\"sellState\":\"on\"}')")
         for uid in range(2001,2012):
-            sql(f"INSERT INTO users(userid,name,username,refcode,wallet,date,is_agent) VALUES({uid},'Fixture','fixture{uid}','0',1000000,'1700000000',{int(uid==2003)})")
+            sql(f"INSERT INTO users(userid,name,username,wallet,date,is_agent) VALUES({uid},'Fixture','fixture{uid}',1000000,'1700000000',{int(uid==2003)})")
         sql("INSERT INTO server_info(id,title,ucount,remark,flag,active,state) VALUES (2,'Fixture A','100','a','',1,1),(3,'Fixture B','100','b','',1,1),(4,'Fixture Empty','100','c','',1,1)")
         sql("INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids) VALUES (7,1,2,'Plan A',2592000,2147483648,100,'',1,'fixture','[1]'),(8,1,3,'Plan B',2592000,2147483648,100,'',1,'fixture','[1]')")
         sql("INSERT INTO server_categories(id,title,parent,active) VALUES (1,'Fixture category',0,1)")
@@ -592,7 +592,7 @@ def main():
         # Early ordinary customer IDs are not reserved; exclude actual
         # primary and delegated staff from customer Wallet rankings.
         sql("UPDATE users SET wallet=9000000 WHERE userid=1001; UPDATE users SET wallet=8000000 WHERE userid=9001; UPDATE users SET wallet=7000000 WHERE userid=9002")
-        sql(f"INSERT INTO orders_list(userid,token,transid,fileid,server_id,remark,uuid,expire_date,link,amount,status,date) VALUES (1001,'','',0,2,'fixture-import','',0,'[]',0,1,'{now}'),(99999,'','',0,2,'fixture-orphan','',0,'[]',0,1,'{now}')")
+        sql(f"INSERT INTO orders_list(userid,token,fileid,server_id,remark,uuid,expire_date,link,amount,status,date) VALUES (1001,'',0,2,'fixture-import','',0,'[]',0,1,'{now}'),(99999,'',0,2,'fixture-orphan','',0,'[]',0,1,'{now}')")
         view=invoke('stats_menu',menu='stats_users')
         keys=view['inline_keyboard']
         user_groups=overview(view['body'])
@@ -664,15 +664,15 @@ def main():
         # wallet amounts, all in every original time window.
         count=510
         stamp=int(time.time())-60
-        sql("INSERT INTO users(userid,name,username,refcode,wallet,date,is_agent,agent_date) VALUES "+
-            ",".join(f"({870000000+i},'Fixture','fixture','0',{10000000+i},'1700000000',1,{stamp})" for i in range(1,count+1)))
+        sql("INSERT INTO users(userid,name,username,wallet,date,is_agent,agent_date) VALUES "+
+            ",".join(f"({870000000+i},'Fixture','fixture',{10000000+i},'1700000000',1,{stamp})" for i in range(1,count+1)))
         sql("INSERT INTO pays(hash_id,user_id,type,price,request_date,state,server_id,plan_id) VALUES "+
             ",".join(f"('rich-rank-{i}',{870000000+i},'INCREASE_WALLET',{10000000+i},{stamp},'paid',0,0)" for i in range(1,61)))
         for start in range(1,count+1,50):
             sql("INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids) VALUES "+
                 ",".join(f"({10000+i},1,2,{literal('QA <plan> & '+str(i)+' '+('آ'*120))},2592000,2147483648,100,'',1,'fixture','[1]')" for i in range(start,min(start+50,count+1))))
-        sql("INSERT INTO orders_list(userid,token,transid,fileid,server_id,remark,uuid,expire_date,link,amount,status,date) VALUES "+
-            ",".join(f"({870000000+i},'','',{10000+i},2,'fixture-rich-{i}','',0,'[]',0,1,'{stamp}')" for i in range(1,count+1)))
+        sql("INSERT INTO orders_list(userid,token,fileid,server_id,remark,uuid,expire_date,link,amount,status,date) VALUES "+
+            ",".join(f"({870000000+i},'',{10000+i},2,'fixture-rich-{i}','',0,'[]',0,1,'{stamp}')" for i in range(1,count+1)))
         for route,query in [
             ('top_50_wallet',"SELECT wallet,userid FROM users WHERE isAdmin!=1 AND userid<>9001 ORDER BY wallet DESC LIMIT 50"),
             ('top_50_orders',"SELECT COUNT(*),userid FROM orders_list GROUP BY userid ORDER BY COUNT(*) DESC"),

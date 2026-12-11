@@ -585,8 +585,8 @@ def main():
 
         # Deliberately weaken the current unique index for corrupt-storage cases.
         sql(work,env,"ALTER TABLE users DROP INDEX idx_users_userid_v1, ADD KEY idx_users_userid_v1(userid)")
-        sql(work,env,"INSERT INTO users (userid,name,username,refcode,wallet,date) "
-            "VALUES (1001,'Fixture duplicate','ambiguous-target','0',99,'1700000000')")
+        sql(work,env,"INSERT INTO users (userid,name,username,wallet,date) "
+            "VALUES (1001,'Fixture duplicate','ambiguous-target',99,'1700000000')")
         setstep(work,env,9001,'increaseUserWallet')
         selection=execute(work,env,text='1001',update_id=760)
         assert step(work,env,9001)=='none'
@@ -601,8 +601,8 @@ def main():
         sql(work,env,"DELETE FROM users WHERE username='ambiguous-target'")
         cases.append('duplicate_target_rejected_before_financial_change')
 
-        sql(work,env,"INSERT INTO users (userid,name,username,refcode,wallet,date,isAdmin) "
-            "VALUES (9001,'Fixture admin duplicate','ambiguous-admin','0',1,'1700000000',1)")
+        sql(work,env,"INSERT INTO users (userid,name,username,wallet,date,isAdmin) "
+            "VALUES (9001,'Fixture admin duplicate','ambiguous-admin',1,'1700000000',1)")
         move_to_reason(work,env,'credit',10,target=9002)
         target_before=balance(work,env,9002)
         result=execute(work,env,text='ambiguous operator',update_id=762)

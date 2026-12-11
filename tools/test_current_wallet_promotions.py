@@ -170,7 +170,7 @@ def exercise():
         assert '100,000' in shown and '30,000' not in shown,shown
         cases.append('expired invoice releases allowance, late verified principal only')
         # New fixture owner starts near the real signed INT balance limit.
-        sql("INSERT INTO users(userid,name,username,refcode,wallet,date,isAdmin,is_agent,discount_percent,first_start) VALUES (2003,'Overflow','fixture','0',2147373647,'1700000000',0,0,'{}','sent')")
+        sql("INSERT INTO users(userid,name,username,wallet,date,isAdmin,is_agent,discount_percent,first_start) VALUES (2003,'Overflow','fixture',2147373647,'1700000000',0,0,'{}','sent')")
         pid,h,_=draft(2003)
         assert run('discount_issue_fixture',actor=2003,pay=pid,hash=h,mode='topup')['events'][0]==['issue','issued']
         assert run('discount_evidence_fixture',actor=2003,pay=pid,mode='topup')['events'][0]==['admit',True]
@@ -199,7 +199,7 @@ def exercise():
         cases.append('principal survives overflow, fungible transfer, exact pending recovery')
         # Recovery AFTER the original pending notice was acknowledged must
         # produce one separate bonus notice through the same outbox.
-        sql("INSERT INTO users(userid,name,username,refcode,wallet,date,isAdmin,is_agent,discount_percent,first_start) VALUES (2004,'Pending','fixture','0',2147373647,'1700000000',0,0,'{}','sent')")
+        sql("INSERT INTO users(userid,name,username,wallet,date,isAdmin,is_agent,discount_percent,first_start) VALUES (2004,'Pending','fixture',2147373647,'1700000000',0,0,'{}','sent')")
         pid,h,_=draft(2004)
         assert run('discount_issue_fixture',actor=2004,pay=pid,hash=h,mode='topup')['events'][0]==['issue','issued']
         assert run('discount_evidence_fixture',actor=2004,pay=pid,mode='topup')['events'][0]==['admit',True]
@@ -232,7 +232,7 @@ def exercise():
             (2005,{'ok':False,'error_code':429,'description':'Too Many Requests','parameters':{'retry_after':30}},('pending','rejected',429)),
             (2006,{},('unknown','unknown',None)),
         ]:
-            sql(f"INSERT INTO users(userid,name,username,refcode,wallet,date,isAdmin,is_agent,discount_percent,first_start) VALUES ({uid},'Pending','fixture','0',2147373647,'1700000000',0,0,'{{}}','sent')")
+            sql(f"INSERT INTO users(userid,name,username,wallet,date,isAdmin,is_agent,discount_percent,first_start) VALUES ({uid},'Pending','fixture',2147373647,'1700000000',0,0,'{{}}','sent')")
             pid,h,_=draft(uid)
             assert run('discount_issue_fixture',actor=uid,pay=pid,hash=h,mode='topup')['events'][0]==['issue','issued']
             assert run('discount_evidence_fixture',actor=uid,pay=pid,mode='topup')['events'][0]==['admit',True]

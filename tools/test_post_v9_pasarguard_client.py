@@ -311,9 +311,9 @@ INSERT INTO service_effects (id,source_kind,source_ref,actor_userid,ordinal,oper
  VALUES(1,'trial','fixture-trial',1001,1,REPEAT('a',32),2,'pg:fixture',
  SHA2('https://panel.example.invalid',256),7,'fixture_user',2000000000,2147483648,
  REPEAT('c',64),'"""+quoted+"""');
-INSERT INTO orders_list(id,userid,token,transid,fileid,server_id,remark,
+INSERT INTO orders_list(id,userid,token,fileid,server_id,remark,
  uuid,expire_date,link,amount,status,date)
- VALUES(91,1001,'fixture-token','',7,2,'fixture_user','native-placeholder',2000000000,'[]',100,1,'fixture');
+ VALUES(91,1001,'fixture-token',7,2,'fixture_user','native-placeholder',2000000000,'[]',100,1,'fixture');
 """,db)
     assert not native.sql(work,env,"SHOW COLUMNS FROM server_info LIKE 'provider_group_ids'",db)
     # Deliberately construct incompatible storage in this disposable DB only;

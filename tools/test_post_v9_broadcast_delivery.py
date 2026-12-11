@@ -494,10 +494,10 @@ def main():
         seed()
         sql("UPDATE send_list SET state=0 WHERE id=8; UPDATE users SET marketing_consent=0 WHERE userid IN (1001,9002); "
             "UPDATE users SET marketing_consent=NULL,marketing_revision=0,marketing_changed_at=NULL WHERE userid=9001; "
-            "INSERT INTO users(userid,name,username,refcode,date,step,marketing_consent,marketing_revision,marketing_changed_at) "
-            "VALUES(1002,'Fixture blocked','fixture','0','1700000000','Bot_Blocked',0,1,UTC_TIMESTAMP(6)); "
-            "INSERT INTO orders_list(id,userid,token,transid,fileid,server_id,remark,uuid,expire_date,link,amount,status,date) "
-            "VALUES(891,1001,REPEAT('a',30),'fixture',7,3,'fixture-user','fixture-uuid',0,'[]',100,1,'fixture'); "
+            "INSERT INTO users(userid,name,username,date,step,marketing_consent,marketing_revision,marketing_changed_at) "
+            "VALUES(1002,'Fixture blocked','fixture','1700000000','Bot_Blocked',0,1,UTC_TIMESTAMP(6)); "
+            "INSERT INTO orders_list(id,userid,token,fileid,server_id,remark,uuid,expire_date,link,amount,status,date) "
+            "VALUES(891,1001,REPEAT('a',30),7,3,'fixture-user','fixture-uuid',0,'[]',100,1,'fixture'); "
             "INSERT INTO customer_segments(id,title,definition,revision) VALUES "
             "(891,'No valid service','" + json.dumps(dict(kind='subscription',status='no_valid')) + "',REPEAT('a',32))")
         group=891
@@ -861,9 +861,9 @@ def main():
         # Count and select the same current audience, including users with
         # multiple subscriptions (one recipient, not one row per order).
         sql("DELETE FROM orders_list; UPDATE users SET is_agent=0; UPDATE users SET is_agent=1 WHERE userid=9002; "
-            "INSERT INTO orders_list(userid,token,transid,fileid,server_id,remark,expire_date,link,amount,status,date) VALUES "
-            "(1001,'fixture','fixture-a',1,1,'fixture-a',0,'',0,1,'1700000000'),"
-            "(1001,'fixture','fixture-b',1,1,'fixture-b',0,'',0,1,'1700000000')")
+            "INSERT INTO orders_list(userid,token,fileid,server_id,remark,expire_date,link,amount,status,date) VALUES "
+            "(1001,'fixture',1,1,'fixture-a',0,'',0,1,'1700000000'),"
+            "(1001,'fixture',1,1,'fixture-b',0,'',0,1,'1700000000')")
         for group,expected in [('has',[1001]),('none',[9001,9002]),('agents',[9002]),('all',[1001,9001,9002])]:
             seed()
             sql(f"UPDATE send_list SET target_group='{group}' WHERE id=8")
@@ -1166,8 +1166,8 @@ def main():
         # Cross the actual production page boundary without changing the
         # batch size or pacing. Every eligible user must be reached once.
         seed()
-        sql("INSERT INTO users(userid,name,username,refcode,date) VALUES "+
-            ','.join(f"({20000+i},'Fixture','fixture','0','1700000000')" for i in range(402)))
+        sql("INSERT INTO users(userid,name,username,date) VALUES "+
+            ','.join(f"({20000+i},'Fixture','fixture','1700000000')" for i in range(402)))
         expected_users=[int(v) for v in sql('SELECT userid FROM users ORDER BY id').splitlines()]
         assert len(expected_users)==405
         run()

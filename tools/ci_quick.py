@@ -1202,6 +1202,21 @@ def validate_proof(name: str, raw: str) -> dict:
                 or Counter(reported) != Counter(DELETE_REQUIRED_CASES[section])):
             raise ValueError(f"{name}: missing, extra or incorrect section/case evidence")
         return {"cases": len(reported), "case_names": reported}
+    if name == "order_receipt_storage":
+        expected = {"exact_previous_reader_and_read_only_preview",
+            "changed_plan_rolls_back_all_rows", "exact_order_role_duplicates_and_cross_payment_pairs_preserved",
+            "opaque_unknown_duplicate_key_and_empty_originals_unchanged", "no_new_global_message_ownership_or_dispatch",
+            "repeat_conversion_is_exact_noop", "both_nondefault_legacy_values_block_before_any_ddl",
+            "retired_slots_exact_schema_and_all_surviving_values", "original_schema_backup_restores_retired_slots"}
+        checks = proof.get("checks")
+        metrics = proof.get("metrics")
+        if (not isinstance(checks, list) or set(checks) != expected
+                or len(checks) != len(expected) or proof.get("cases") != len(expected)
+                or not isinstance(metrics, dict) or not metrics.get("converted")
+                or not 0 < metrics.get("logical_after", 0) < metrics.get("logical_before", 0)
+                or not 0 < metrics.get("gzip_after", 0) < metrics.get("gzip_before", 0)):
+            raise ValueError(f"{name}: missing schema retirement, original receipt or restore evidence")
+        return {"cases": len(checks), "case_names": checks, "metrics": metrics}
     if name in REQUIRED_CURRENT_CASES:
         reported = proof.get("checks", proof.get("case_names", []))
         if not isinstance(reported, list):

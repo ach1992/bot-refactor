@@ -134,10 +134,10 @@ def setup(w,e):
     raw=json.dumps(flags).replace("'","''")
     sql(w,e,"INSERT INTO setting(type,value) VALUES ('BOT_STATES','"+raw+"')")
     sql(w,e,'DELETE FROM users WHERE userid IN (9001,9002,9003)')
-    sql(w,e,"INSERT INTO users(userid,name,username,refcode,date,isAdmin) VALUES "
-        "(9001,'Primary','first','0','1700000000',1),"
-        "(9002,'Delegate','second','0','1700000000',1),"
-        "(9003,'Delegate2','third','0','1700000000',1)")
+    sql(w,e,"INSERT INTO users(userid,name,username,date,isAdmin) VALUES "
+        "(9001,'Primary','first','1700000000',1),"
+        "(9002,'Delegate','second','1700000000',1),"
+        "(9003,'Delegate2','third','1700000000',1)")
     sql(w,e,"INSERT INTO setting(type,value) VALUES ('PAYMENT_KEYS','{}')")
 
     # Deliberately privileged delegated editors, not untyped legacy Operators.

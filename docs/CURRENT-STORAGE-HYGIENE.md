@@ -78,6 +78,18 @@ an exact write transaction and readback. It is not a standalone deployment
 command; integrate it into the separately approved #281 migration, with
 writer fencing, backup/restore and reader compatibility verification.
 
+The current schema no longer has the obsolete constant writer slots
+\`users.refcode\` and \`orders_list.transid\`. Referral ownership remains
+\`users.refered_by\` and immutable wallet/referral history; original receipt
+identity remains in the financial tables. For a previously installed schema,
+\`tools/legacy_281_schema_plan.py\` checks both old columns before either
+DDL statement; nondefault historical values stop the migration without
+discarding them. Do not execute it against an unverified or active writer.
+DDL autocommits; use the approved fenced restore/reconciliation procedure
+on partial application. The original source/schema and backup remain the
+recovery pairing. Historical migrations are tested against their original
+target schemas rather than a moving latest-schema comparison.
+
 - Discount rule identity is preserved on archival. Existing `used_by`
   values remain frozen historical allowance evidence; do not infer
   completed purchases or manufacture operation links. New uses are

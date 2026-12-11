@@ -134,12 +134,12 @@ def seed_subscription_fixture(sql,url):
         INSERT INTO server_info(id,title,ucount,remark,flag,active,state) VALUES(2,'Fixture','100','pg','',1,1);
         INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids)
         VALUES(7,1,2,'Fixture',2592000,2147483648,100,'description',1,'fixture','[2,5]');
-        INSERT INTO orders_list(id,userid,token,transid,fileid,server_id,remark,uuid,expire_date,link,amount,status,date,agent_bought)
-        VALUES (91,1001,'original','fixture',7,2,'fixture_user','fixture-uuid',2000000000,'["vless://original"]',100,1,'fixture',0),
-        (92,1001,'token','fixture',7,2,'fixture_user_extra','fixture-uuid',2000000000,'[]',100,1,'fixture',1),
-        (93,9002,'token','fixture',7,2,'fixture_user','fixture-uuid',2000000000,'[]',100,1,'fixture',0),
-        (94,1001,'token','fixture',7,2,'retired','fixture-uuid',2000000000,'[]',100,0,'fixture',0),
-        (95,1001,'token','fixture',7,2,'percent%literal','fixture-uuid',2000000000,'[]',100,1,'fixture',0);""")
+        INSERT INTO orders_list(id,userid,token,fileid,server_id,remark,uuid,expire_date,link,amount,status,date,agent_bought)
+        VALUES (91,1001,'original',7,2,'fixture_user','fixture-uuid',2000000000,'["vless://original"]',100,1,'fixture',0),
+        (92,1001,'token',7,2,'fixture_user_extra','fixture-uuid',2000000000,'[]',100,1,'fixture',1),
+        (93,9002,'token',7,2,'fixture_user','fixture-uuid',2000000000,'[]',100,1,'fixture',0),
+        (94,1001,'token',7,2,'retired','fixture-uuid',2000000000,'[]',100,0,'fixture',0),
+        (95,1001,'token',7,2,'percent%literal','fixture-uuid',2000000000,'[]',100,1,'fixture',0);""")
     sql(storage.connection(2,1,url))
     sql(storage.identity(1,91,1,url,17,'2026-10-26T05:00:00.123456Z','fixture_user',MARKER,dict(group_ids=[2,5],data_limit=2147483648,expire=2000000000,status='active')))
     sql("UPDATE service_effects SET actor_userid=1001,source_kind='free_trial',source_ref='trial:1001' WHERE id=1")

@@ -33,7 +33,7 @@ def main():
             return [b.get('callback_data','') for e in r['events'] if e[0] in ('send','edit','photo') and e[2]
                     for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row]
         sql("""INSERT INTO setting(type,value) VALUES ('BOT_STATES','{"walletState":"on","cartToCartState":"on","sellState":"on"}'),('PAYMENT_KEYS','{"bankAccount":"fixture-bank","holderName":"fixture-holder"}');
-        INSERT INTO users(userid,name,username,refcode,wallet,date) VALUES (2001,'Fixture <&','fixture','0',0,'1700000000'),(2002,'Foreign','foreign','0',0,'1700000000');
+        INSERT INTO users(userid,name,username,wallet,date) VALUES (2001,'Fixture <&','fixture',0,'1700000000'),(2002,'Foreign','foreign',0,'1700000000');
         """)
         # A committed top-up with an ambiguous/mismatched Telegram send
         # is recoverable via a fresh exact customer action, not a new draft.
@@ -395,7 +395,7 @@ def main():
         # Failure modes and races on an actual issued top-up with
         # independent actors; no fixture rewrites of financial state.
         def new_invoice(actor,mid):
-            sql(f"INSERT INTO users(userid,name,username,refcode,wallet,date,first_start) VALUES ({actor},'Fixture','fixture','0',0,'1700000000',1)")
+            sql(f"INSERT INTO users(userid,name,username,wallet,date,first_start) VALUES ({actor},'Fixture','fixture',0,'1700000000',1)")
             sql(f"UPDATE users SET step='achbotWalletTopup:amount:{mid}:81:{int(time.time())}' WHERE userid={actor}")
             r=run('topup',actor=actor,sent_id=mid,update_id=mid+1)
             assert ['topup','created'] in r['events'],r
@@ -578,7 +578,7 @@ def main():
         # R3: explicit Cancel closes the one original draft even when
         # the clicked Home edit and duplicate cleanup fail.
         actor=3040;mid=850
-        sql(f"INSERT INTO users(userid,name,username,refcode,wallet,date,first_start) VALUES ({actor},'Fixture','fixture','0',0,'1700000000',1)")
+        sql(f"INSERT INTO users(userid,name,username,wallet,date,first_start) VALUES ({actor},'Fixture','fixture',0,'1700000000',1)")
         sql(f"UPDATE users SET step='achbotWalletTopup:amount:{mid}:81:{int(time.time())}' WHERE userid={actor}")
         created=run('topup',actor=actor,sent_id=mid,update_id=mid+1)
         assert ['topup','created'] in created['events'],created
@@ -604,7 +604,7 @@ def main():
         cases.extend(['explicit_draft_cancel_fences_registered_and_unknown_duplicate_methods','cancelled_committed_topup_never_represented_fresh_checkout_available'])
 
         actor=3041;mid=870
-        sql(f"INSERT INTO users(userid,name,username,refcode,wallet,date,first_start) VALUES ({actor},'Fixture','fixture','0',0,'1700000000',1)")
+        sql(f"INSERT INTO users(userid,name,username,wallet,date,first_start) VALUES ({actor},'Fixture','fixture',0,'1700000000',1)")
         sql(f"UPDATE users SET step='achbotWalletTopup:amount:{mid}:81:{int(time.time())}' WHERE userid={actor}")
         created=run('topup',actor=actor,sent_id=mid,update_id=mid+1)
         assert ['topup','created'] in created['events'],created

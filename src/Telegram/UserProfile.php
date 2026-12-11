@@ -187,13 +187,13 @@ function achbotRegisterStartUser(
         if ($referrer !== null) {
             $step = 'referedBy' . $inviter;
             $stmt = $db->prepare(
-                'INSERT INTO users (userid,name,username,refcode,wallet,date,refered_by,step) '
-                . 'VALUES (?,?,?,0,0,?,?,?)'
+                'INSERT INTO users (userid,name,username,wallet,date,refered_by,step) '
+                . 'VALUES (?,?,?,0,?,?,?)'
             );
             $stmt->bind_param('issiis', $actor, $name, $username, $date, $inviter, $step);
         } else {
             $stmt = $db->prepare(
-                'INSERT INTO users (userid,name,username,refcode,wallet,date) VALUES (?,?,?,0,0,?)'
+                'INSERT INTO users (userid,name,username,wallet,date) VALUES (?,?,?,0,?)'
             );
             $stmt->bind_param('issi', $actor, $name, $username, $date);
         }

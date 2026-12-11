@@ -499,7 +499,7 @@ def main():
             'manual_trx':{'v':1,'method':'manual_trx','network':'TRON','wallet':'TJRabPrwbZy45sbavfcjinPJC18kjpRTv8'},
         }
         for who in (9431,9432,9444,9455,9466,9467,9499):
-            sql(w,e,f"INSERT INTO users(userid,name,username,refcode,date) VALUES ({who},'Fixture','fixture','0','1700000000')")
+            sql(w,e,f"INSERT INTO users(userid,name,username,date) VALUES ({who},'Fixture','fixture','1700000000')")
         def quote(key,provider,who,age=0,kind='INCREASE_WALLET',custom=False,api=False):
             pay_id=add(w,e,key,who=who,kind=kind,old=int(time.time()))
             if custom:
@@ -672,10 +672,10 @@ def main():
         sql(w,e,"CREATE DATABASE "+audience_db+" CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci")
         def audience_sql(q): return native.sql(w,e,q,audience_db)
         audience_sql((ROOT/'database/current-schema.sql').read_text())
-        audience_sql("INSERT INTO users (userid,name,username,refcode,date,is_agent) "
-            "VALUES (9501,'Agent fixture','synthetic_agent','0','1700000000',1),"
-            "(9502,'Buyer fixture','synthetic_buyer','0','1700000000',0),"
-            "(9503,'Ordinary fixture','synthetic_ordinary','0','1700000000',0)")
+        audience_sql("INSERT INTO users (userid,name,username,date,is_agent) "
+            "VALUES (9501,'Agent fixture','synthetic_agent','1700000000',1),"
+            "(9502,'Buyer fixture','synthetic_buyer','1700000000',0),"
+            "(9503,'Ordinary fixture','synthetic_ordinary','1700000000',0)")
         audience_sql("INSERT INTO pays "
             "(hash_id,user_id,type,plan_id,server_id,volume,day,price,request_date,state) "
             "VALUES ('synthetic-paid-buyer',9502,'BUY_SUB',7,2,0,0,100,1700000000,'paid')")
@@ -811,7 +811,7 @@ def main():
         for mode,kind,custom in families:
             for method,api,label in methods:
                 idx+=1;actor=9600+idx
-                sql(w,e,f"INSERT INTO users(userid,name,username,refcode,date,first_start) VALUES ({actor},'Fixture','fixture','0','1700000000',1)")
+                sql(w,e,f"INSERT INTO users(userid,name,username,date,first_start) VALUES ({actor},'Fixture','fixture','1700000000',1)")
                 h=f'cancel-{mode}-{method}-{int(api)}'
                 pid=quote(h,method,actor,kind=kind,custom=custom,api=api)
                 if mode=='standard' and idx%2==0:
@@ -845,7 +845,7 @@ def main():
         # R1: delayed typed API gift evidence cannot enter a new editor,
         # even when Telegram did not acknowledge that editor's prompt.
         actor=9790;h='delayed-typed-gift'
-        sql(w,e,f"INSERT INTO users(userid,name,username,refcode,date,first_start) VALUES ({actor},'Fixture','fixture','0','1700000000',1)")
+        sql(w,e,f"INSERT INTO users(userid,name,username,date,first_start) VALUES ({actor},'Fixture','fixture','1700000000',1)")
         pid=quote(h,'gift_card',actor,api=True)
         assert run(w,e,dict(action='track',id=pid,chat_id=actor,message_id=7201,purpose='invoice'))['result'] is True
         opened=route_call(actor,callback='rs_'+h,message_id=7201,sent_id=7202,update_id=3700001)

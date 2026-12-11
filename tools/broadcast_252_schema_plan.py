@@ -6,6 +6,7 @@ The same shared schema must already include the preceding upgrade plans.
 """
 from pathlib import Path
 import re
+import subprocess
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -41,7 +42,7 @@ CONFLICT='('+EVIDENCE+' OR '+' OR '.join(
 
 def pre_cutover_schema():
     """Exact schema at the end of all previously published transitions."""
-    schema=(ROOT/'database/current-schema.sql').read_text()
+    schema=subprocess.check_output(['git','show','5a24af8a000b5c717b5e8bc6b93658f757e6eb88:database/current-schema.sql'],cwd=ROOT,text=True)
     schema=schema.replace("'campaign','coupon','segment','gift','topup','broadcast'",
         "'campaign','coupon','segment','gift','topup'",1)
     occurrence=next(line for line in schema.splitlines() if 'CONSTRAINT `ck_broadcast_occurrence`' in line)

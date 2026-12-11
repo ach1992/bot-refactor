@@ -36,8 +36,8 @@ if (!function_exists('insertOrder')) {
         $requireConfirmed = false
     ) {
         $stmt = $connection->prepare("INSERT INTO `orders_list`
-            (`userid`, `token`, `transid`, `fileid`, `server_id`, `remark`, `uuid`, `expire_date`, `link`, `amount`, `status`, `date`, `notif`, `agent_bought`)
-            VALUES (?, ?, '', ?, ?, ?, ?, ?, ?, ?, 1, ?, 0, ?);");
+            (`userid`, `token`, `fileid`, `server_id`, `remark`, `uuid`, `expire_date`, `link`, `amount`, `status`, `date`, `notif`, `agent_bought`)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 0, ?);");
         $stmt->bind_param(
             "ssiissisiii",
             $uid,

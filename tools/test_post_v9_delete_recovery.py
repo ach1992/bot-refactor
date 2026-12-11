@@ -769,10 +769,10 @@ def case_shared_historical_reference():
         digest=hashlib.sha256(encoded.encode()).hexdigest()
         sql('UPDATE service_effects SET provider_snapshot='+api.quote_sql(encoded)+
             ',request_sha256='+api.quote_sql(digest)+' WHERE id=1')
-        sql("INSERT INTO orders_list (id,userid,token,transid,fileid,server_id,"
+        sql("INSERT INTO orders_list (id,userid,token,fileid,server_id,"
             "remark,uuid,expire_date,link,amount,status,date,autoRenew,"
             "provider_effect_id,provider_remote_user_id,provider_remote_created_at) VALUES "
-            "(42,1001,'second-local-token','',7,2,'fixture_user',"
+            "(42,1001,'second-local-token',7,2,'fixture_user',"
             "'second-proxy',0,'[]',1200,1,'fixture','off',1,17,"+
             api.quote_sql(CREATED)+")")
         first=driver(run,'yesDeleteUserConfig41',9001)

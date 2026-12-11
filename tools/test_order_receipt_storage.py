@@ -125,6 +125,62 @@ def main():
                 dump_before=len(old_dump),dump_after=len(new_dump),gzip_before=len(gzip.compress(old_dump,mtime=0)),
                 gzip_after=len(gzip.compress(new_dump,mtime=0)),preview_seconds=preview,apply_seconds=elapsed)
             assert metrics['logical_after']<metrics['logical_before'] and metrics['gzip_after']<metrics['gzip_before'],metrics
+            from legacy_281_schema_plan import statements as legacy_plan
+            old_db='fixture_retired_slots'
+            old_schema=(prior/'database/current-schema.sql').read_text()
+            def legacy(q):return owned.sql_command(w,env,q,old_db).rstrip('\n')
+            def defs(database):
+                return {t:owned.sql_command(w,env,'SHOW CREATE TABLE '+t,database).strip()
+                    for t in owned.sql_command(w,env,'SHOW TABLES',database).splitlines()}
+            sql('CREATE DATABASE '+old_db+' CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
+            legacy(old_schema)
+            legacy("""INSERT INTO users(id,userid,name,username,refcode,date,wallet,refered_by)
+                VALUES (1,1001,'Fixture','fixture','0','1700000000',-120,NULL),
+                       (2,1002,'Second','second','','1700000001',300,1001);
+                INSERT INTO orders_list(id,userid,token,transid,fileid,server_id,remark,uuid,expire_date,link,amount,status,date)
+                VALUES (1,1001,'original-token','',7,2,'original-account','original-uuid',1900000000,'["vless://fixture"]',100,1,'1700000000');
+                ALTER TABLE users AUTO_INCREMENT=300;
+                ALTER TABLE orders_list AUTO_INCREMENT=400;""")
+            def facts_projection():
+                data={}
+                for table in ('users','orders_list'):
+                    columns=legacy("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='"+table+"' ORDER BY ORDINAL_POSITION").splitlines()
+                    columns=[c for c in columns if c not in ('refcode','transid')]
+                    expressions=','.join("IFNULL(HEX(CAST("+chr(96)+c+chr(96)+" AS BINARY)),'NULL')" for c in columns)
+                    data[table]=legacy("SELECT "+expressions+" FROM "+table+" ORDER BY id")
+                return data
+            original=facts_projection()
+            def assert_guard(column,table,reason):
+                legacy("UPDATE "+table+" SET "+column+"='historical-nondefault' WHERE id=1")
+                # The CLI runner handles DELIMITER exactly as deployment SQL does.
+                try:
+                    for statement in legacy_plan():legacy(statement)
+                except RuntimeError as err:assert reason in str(err),str(err)
+                else:raise AssertionError('unsafe drop accepted')
+                assert legacy("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND COLUMN_NAME IN ('refcode','transid')")=='2'
+                assert legacy("SELECT "+column+" FROM "+table+" WHERE id=1")=='historical-nondefault'
+                assert facts_projection()==original
+                legacy("UPDATE "+table+" SET "+column+"="+("'0'" if column=='refcode' else "''")+" WHERE id=1")
+            assert_guard('refcode','users','legacy_281_meaningful_refcode')
+            assert_guard('transid','orders_list','legacy_281_meaningful_transid')
+            checks.append('both_nondefault_legacy_values_block_before_any_ddl')
+            backup=subprocess.check_output(['mariadb-dump','--no-defaults','--socket='+str(w/'mysql.sock'),'-uroot',
+                '--single-transaction','--skip-lock-tables','--hex-blob',old_db],env=env,timeout=60)
+            for statement in legacy_plan():legacy(statement)
+            assert facts_projection()==original
+            assert legacy("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND COLUMN_NAME IN ('refcode','transid')")=='0'
+            assert legacy("SELECT TABLE_NAME,AUTO_INCREMENT FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('users','orders_list') ORDER BY TABLE_NAME")=='orders_list\t400\nusers\t300'
+            import re
+            normalize=lambda ddl:re.sub(r' AUTO_INCREMENT=\d+','',ddl)
+            assert {k:normalize(v) for k,v in defs(old_db).items()}=={k:normalize(v) for k,v in defs(db).items()}
+            checks.append('retired_slots_exact_schema_and_all_surviving_values')
+            restored='fixture_retired_restore'
+            sql('CREATE DATABASE '+restored+' CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
+            subprocess.run(['mariadb','--no-defaults','--socket='+str(w/'mysql.sock'),'-uroot',restored],
+                input=backup,env=env,check=True,capture_output=True,timeout=60)
+            assert owned.sql_command(w,env,"SELECT refcode,wallet FROM users ORDER BY id",restored).rstrip('\n')=='0\t-120\n\t300'
+            assert owned.sql_command(w,env,"SELECT transid,token FROM orders_list",restored).rstrip('\n')=='\toriginal-token'
+            checks.append('original_schema_backup_restores_retired_slots')
             report=dict(complete=True,status='PASS',cases=len(checks),checks=checks,metrics=metrics,source=BASE)
             args.report.write_text(json.dumps(report,indent=2)+'\n')
             print(json.dumps(report))

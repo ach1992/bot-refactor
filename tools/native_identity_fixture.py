@@ -195,15 +195,15 @@ def sandbox(*, imported_empty=False):
                 sql("INSERT INTO add_link(remark,token,added_by) "
                     "VALUES ('fixture_user','fixture-import-token',1001)")
                 sql("INSERT INTO orders_list "
-                    "(id,userid,token,transid,fileid,server_id,remark,"
+                    "(id,userid,token,fileid,server_id,remark,"
                     "uuid,expire_date,link,amount,status,date,autoRenew) VALUES "
-                    f"(41,1001,'fixture-import-token','',0,2,'fixture_user',"
+                    f"(41,1001,'fixture-import-token',0,2,'fixture_user',"
                     f"'fixture-native-uuid',{epoch},'[]',0,1,'fixture','off')")
             else:
                 sql("INSERT INTO orders_list "
-                    "(id,userid,token,transid,fileid,server_id,remark,"
+                    "(id,userid,token,fileid,server_id,remark,"
                     "uuid,expire_date,link,amount,status,date) VALUES "
-                    f"(41,1001,'fixture-token','',7,2,'fixture_user',"
+                    f"(41,1001,'fixture-token',7,2,'fixture_user',"
                     f"'fixture-native-uuid',{epoch},'[]',100,1,'fixture')")
                 sql("INSERT INTO service_effects "
                     "(id,source_kind,source_ref,actor_userid,ordinal,operation_id,"

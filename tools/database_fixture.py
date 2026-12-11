@@ -16,10 +16,10 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 NAMES=['achbot_v4_old','achbot_v4_new']
 SEED="""
-INSERT INTO users (userid,name,username,refcode,wallet,date,isAdmin,first_start) VALUES
-(1001,'Fixture','fixture_user','0',50000,'1700000000',0,'sent'),
-(9001,'Fixture Admin','fixture_admin','0',0,'1700000000',0,'sent'),
-(9002,'Fixture Delegate','fixture_delegate','0',0,'1700000000',1,'sent');
+INSERT INTO users (userid,name,username,wallet,date,isAdmin,first_start) VALUES
+(1001,'Fixture','fixture_user',50000,'1700000000',0,'sent'),
+(9001,'Fixture Admin','fixture_admin',0,'1700000000',0,'sent'),
+(9002,'Fixture Delegate','fixture_delegate',0,'1700000000',1,'sent');
 INSERT INTO setting (id,type,value) VALUES (50,'TICKETS_CATEGORY','Technical');
 INSERT INTO chats (id,user_id,create_date,title,category,state,rate) VALUES(7,1001,1700000000,'Existing fixture','Technical',0,0);
 INSERT INTO chats_info (id,chat_id,sent_date,msg_type,text) VALUES (70,7,1700000000,'USER','Existing message');
@@ -42,7 +42,7 @@ def current_table_ddl(name):
 
 
 @contextlib.contextmanager
-def owned_database(schema_path=ROOT/'database/current-schema.sql', *, databases=tuple(NAMES)):
+def owned_database(schema_path=ROOT/'database/current-schema.sql', *, databases=tuple(NAMES), seed_sql=SEED):
     # Use two databases only for suites that exercise cross-database behavior.
     databases=tuple(databases)
     if len(set(databases))!=len(databases) or not set(databases)<=set(NAMES):
@@ -84,7 +84,7 @@ def owned_database(schema_path=ROOT/'database/current-schema.sql', *, databases=
                     if (d/'mysql.sock').exists() and subprocess.run(client+['-e','SELECT 1'],env=env,capture_output=True,timeout=3).returncode==0:break
                     time.sleep(.1)
                 else:raise RuntimeError('Owned fixture not ready')
-                sql=schema_path.read_bytes()+SEED.encode() if databases else b''
+                sql=schema_path.read_bytes()+seed_sql.encode() if databases else b''
                 for name in databases:
                     subprocess.run(client+['-e','CREATE DATABASE '+name+' CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'],env=env,check=True,capture_output=True,timeout=5)
                     # MariaDB DDL on a shared development VM may briefly be
@@ -134,7 +134,7 @@ def seed(work,env,url,*,databases=DBS):
             safe=url.replace("'","''")
             sql(work,env,f"INSERT INTO server_config (id,panel_url,type,username,password,sub_links) VALUES ({ident},'{safe}','{typ}','fixture-admin','fixture-password','');",db)
         sql(work,env,"INSERT INTO server_plans (id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids) VALUES (7,1,3,'Fixture',2592000,2147483648,100,'description',1,'fixture','[2,5]');",db)
-        sql(work,env,"INSERT INTO orders_list (id,userid,token,transid,fileid,server_id,remark,uuid,expire_date,link,amount,status,date) VALUES (91,1001,REPEAT('a',30),'fixture',7,3,'fixture-user','fixture-uuid',1800000100,'[\"vless://fixture\"]',100,1,'fixture');",db)
+        sql(work,env,"INSERT INTO orders_list (id,userid,token,fileid,server_id,remark,uuid,expire_date,link,amount,status,date) VALUES (91,1001,REPEAT('a',30),7,3,'fixture-user','fixture-uuid',1800000100,'[\"vless://fixture\"]',100,1,'fixture');",db)
 
 def init(work:Path,env:dict,url:str,*,databases=SIDE):
     for db in databases:

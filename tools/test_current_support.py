@@ -79,7 +79,7 @@ def main():
         cli=['mariadb','--no-defaults','--protocol=SOCKET','--socket='+str(work/'mysql.sock'),'-uroot','--batch','--skip-column-names',DB]
         def sql(q):
             return subprocess.run(cli,input=q,text=True,encoding='utf-8',env=env,check=True,capture_output=True,timeout=20).stdout.strip()
-        sql("INSERT INTO setting(type,value) VALUES ('ADMIN_ROLE_9002','manager'); INSERT INTO users(userid,name,username,refcode,wallet,date,isAdmin,first_start) VALUES(1002,'Other','other','0',0,'1700000000',0,'sent'),(9003,'Support','support','0',0,'1700000000',1,'sent'); INSERT INTO setting(type,value) VALUES ('ADMIN_ROLE_9003','support')")
+        sql("INSERT INTO setting(type,value) VALUES ('ADMIN_ROLE_9002','manager'); INSERT INTO users(userid,name,username,wallet,date,isAdmin,first_start) VALUES(1002,'Other','other',0,'1700000000',0,'sent'),(9003,'Support','support',0,'1700000000',1,'sent'); INSERT INTO setting(type,value) VALUES ('ADMIN_ROLE_9003','support')")
         def run(mode,**spec):
             r=subprocess.run(['php',str(driver),str(ROOT),str(work/'mysql.sock'),DB,mode,json.dumps(spec,ensure_ascii=False)],env=env,text=True,capture_output=True,timeout=25)
             assert r.returncode==0,(r.stdout,r.stderr)

@@ -420,9 +420,9 @@ def main() -> None:
         yes(r['rows']==[] and r['registered'] is None,
             "different_sender_cannot_claim_actor")
         native.sql(w,env,"ALTER TABLE users DROP INDEX idx_users_userid_v1, ADD KEY idx_users_userid_v1(userid)",DB)
-        native.sql(w,env,"INSERT INTO users(userid,name,username,refcode,wallet,date) VALUES "
-                       "(2413,'first','first','0',0,'1700000000'),"
-                       "(2413,'second','second','0',0,'1700000000')",DB)
+        native.sql(w,env,"INSERT INTO users(userid,name,username,wallet,date) VALUES "
+                       "(2413,'first','first',0,'1700000000'),"
+                       "(2413,'second','second',0,'1700000000')",DB)
         r=run(actor=2413,mode='helper')
         yes(len(r['rows'])==2 and r['registered'] is None,
             "ambiguous_legacy_identity_never_overwritten")
@@ -431,8 +431,8 @@ def main() -> None:
             "class=RuntimeException" in log and "fixture_user" not in log,
             "ambiguous_registration_retains_actor_stage_and_safe_error_diagnostics")
         native.sql(w,env,"DELETE FROM users WHERE userid=2413; ALTER TABLE users DROP INDEX idx_users_userid_v1, ADD UNIQUE KEY idx_users_userid_v1(userid)",DB)
-        native.sql(w,env,"INSERT INTO users(userid,name,username,refcode,wallet,date) VALUES "
-                       "(2414,'prior','prior','0',0,'1700000000')",DB)
+        native.sql(w,env,"INSERT INTO users(userid,name,username,wallet,date) VALUES "
+                       "(2414,'prior','prior',0,'1700000000')",DB)
         native.sql(w,env,"DELETE FROM users WHERE userid=2414",DB)
         r=run(actor=2414)
         yes(len(r['rows'])==1 and any(e['text'] in ('HOME','WELCOME') for e in r['events'] if e['kind']=='send'),
@@ -553,8 +553,8 @@ def main() -> None:
         for offset,callback_name in enumerate(('mainMenu','evidenceHome','ph_invoiceFixture','navHome')):
             user=2450+offset
             native.sql(w,env,
-                "INSERT INTO users(userid,name,username,refcode,wallet,date,first_start) "
-                +f"VALUES ({user},'prior','prior',0,0,1700000000,NULL)",DB)
+                "INSERT INTO users(userid,name,username,wallet,date,first_start) "
+                +f"VALUES ({user},'prior','prior',0,1700000000,NULL)",DB)
             r=run(actor=user,callback=callback_name)
             yes(len(r['rows'])==1 and r['rows'][0]['first_start'] is None and
                 [e['text'] for e in r['events'] if e['kind']=='send']==['RETURN_HOME'] and
@@ -574,8 +574,8 @@ def main() -> None:
             'require "messages/loader.php"; echo achbotMessage("legacy_buttons.back_to_main");'],
             cwd=ROOT,text=True)
         native.sql(w,env,
-            "INSERT INTO users(userid,name,username,refcode,wallet,date,first_start) "
-            "VALUES (2454,'prior','prior',0,0,1700000000,NULL)",DB)
+            "INSERT INTO users(userid,name,username,wallet,date,first_start) "
+            "VALUES (2454,'prior','prior',0,1700000000,NULL)",DB)
         r=run(actor=2454,text=typed_home)
         yes(r['rows'][0]['first_start'] is None and
             [e['text'] for e in r['events'] if e['kind']=='send']==['RETURN_HOME'] and
@@ -596,8 +596,8 @@ def main() -> None:
             not any(e['kind']=='admin' for e in r['events']),
             'repeat_start_after_typed_home_uses_start_copy')
         native.sql(w,env,
-            "INSERT INTO users(userid,name,username,refcode,wallet,date,first_start) "
-            "VALUES (2455,'prior','prior',0,0,1700000000,NULL)",DB)
+            "INSERT INTO users(userid,name,username,wallet,date,first_start) "
+            "VALUES (2455,'prior','prior',0,1700000000,NULL)",DB)
         with ThreadPoolExecutor(max_workers=2) as pool:
             tasks=[pool.submit(run,actor=2455) for _ in range(2)]
             concurrent=[job.result(timeout=25) for job in tasks]
@@ -618,8 +618,8 @@ def main() -> None:
         # Home is a real private navigation event; it clears only its own
         # support draft and preserves history and the already-sent welcome flag.
         native.sql(w,env,
-            "INSERT INTO users(userid,name,username,refcode,wallet,date,first_start,step,temp) "
-            "VALUES (2460,'prior','prior',0,0,1700000000,'sent','sendTicket_50_70','Draft')",DB)
+            "INSERT INTO users(userid,name,username,wallet,date,first_start,step,temp) "
+            "VALUES (2460,'prior','prior',0,1700000000,'sent','sendTicket_50_70','Draft')",DB)
         r=run(actor=2460,callback='mainMenu')
         yes(r['rows'][0]['step']=='none' and
             native.sql(w,env,"SELECT temp IS NULL FROM users WHERE userid=2460",DB).strip()=='1' and

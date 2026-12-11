@@ -338,7 +338,7 @@ def check_phone_routes(sql,run,w,env,db):
     # explicit historic/order rows are synthetic facts in the fixture DB.
     reset_identity()
     sql("INSERT INTO pays(hash_id,user_id,type,plan_id,server_id,price,request_date,state) VALUES ('phone-history-known',2001,'BUY_SUB',7,2,100,UNIX_TIMESTAMP()-60,'paid')")
-    sql("INSERT INTO orders_list(userid,token,transid,fileid,server_id,remark,expire_date,link,amount,status,date) VALUES(2001,'fixture','fixture',7,2,'phone-history-order',UNIX_TIMESTAMP()+86400,'',100,1,'fixture')")
+    sql("INSERT INTO orders_list(userid,token,fileid,server_id,remark,expire_date,link,amount,status,date) VALUES(2001,'fixture',7,2,'phone-history-order',UNIX_TIMESTAMP()+86400,'',100,1,'fixture')")
     history=dict(kind='history',metric='buy',operator='at_least',count=1,days=30)
     scope=dict(kind='subscription',status='valid',scope={'servers':[2],'plans':[7],'categories':[1]})
     nested=dict(kind='all',conditions=[history,scope,{'kind':'any','conditions':[{'kind':'users','ids':[2002]},{'kind':'users','ids':[2001]}]}])

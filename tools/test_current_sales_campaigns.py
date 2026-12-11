@@ -272,8 +272,8 @@ def verify_campaigns():
             subprocess.run(['mariadb','--no-defaults','--default-character-set=utf8mb4','--protocol=SOCKET','--socket='+str(w/'mysql.sock'),'-uroot',DB],
                 input=q,text=True,env=env,check=True,timeout=30)
         ids=[2001,2002,2003,2004]+list(range(200000,204100))
-        sql_input("INSERT INTO users(userid,name,username,refcode,wallet,date,first_start) VALUES "+
-            ','.join(f"({uid},'Fixture','fixture','0',50000,'{'' if uid==2004 else '1700000000'}','sent')" for uid in ids)+";")
+        sql_input("INSERT INTO users(userid,name,username,wallet,date,first_start) VALUES "+
+            ','.join(f"({uid},'Fixture','fixture',50000,'{'' if uid==2004 else '1700000000'}','sent')" for uid in ids)+";")
         a=list(range(100000,132997))+[1001,9001,2001]
         b=list(range(200000,232996))+[1001,9002,2002,2004]
         for title,definition,rev in [('Large A',{'kind':'users','ids':a},'a'),('Large B',

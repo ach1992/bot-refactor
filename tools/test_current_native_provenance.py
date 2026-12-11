@@ -44,11 +44,11 @@ def fixture_effect(sql, *, original_planless=False):
     marker="achbot:adopt:"+marker_id
     digest=hashlib.sha256(json.dumps(snap,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()
     source_ref="legacy:2:"+hashlib.sha256(USER.encode()).hexdigest()
-    sql("INSERT INTO orders_list (id,userid,token,transid,fileid,server_id,remark,"
+    sql("INSERT INTO orders_list (id,userid,token,fileid,server_id,remark,"
         "uuid,expire_date,link,amount,status,date,autoRenew) VALUES "
-        "(101,1001,'historic-token-1','',"+('0' if original_planless else '7')+",2,'historical_fixture','original-uuid-1',"
+        "(101,1001,'historic-token-1',"+('0' if original_planless else '7')+",2,'historical_fixture','original-uuid-1',"
         "0,'[]',10000,1,'fixture','on'),"
-        "(102,1001,'historic-token-2','',7,2,'historical_fixture','original-uuid-2',"
+        "(102,1001,'historic-token-2',7,2,'historical_fixture','original-uuid-2',"
         "0,'[]',20000,1,'fixture','off')")
     sql("INSERT INTO service_effects (source_kind,source_ref,actor_userid,ordinal,"
         "reserved_count,operation_id,effect_kind,target_server_id,target_key,"
@@ -157,10 +157,10 @@ def run():
                 sqlquote(json.dumps(old_origin,separators=(",",":")))+
                 " WHERE type='ACHBOT_SERVICE_ORIGIN:101'")
             checks.append("foreign_provider_origin_refused")
-            sql("INSERT INTO orders_list (id,userid,token,transid,fileid,server_id,"
+            sql("INSERT INTO orders_list (id,userid,token,fileid,server_id,"
                 "remark,uuid,expire_date,link,amount,status,date,autoRenew,provider_effect_id,"
                 "provider_remote_user_id,provider_remote_created_at) VALUES "
-                "(103,1001,'bad','',7,2,'historical_fixture','original-uuid-3',"
+                "(103,1001,'bad',7,2,'historical_fixture','original-uuid-3',"
                 "0,'[]',10000,1,'fixture','off',"
                 "(SELECT id FROM service_effects WHERE source_kind='legacy_migration'),72,"
                 +sqlquote(CREATED)+")")

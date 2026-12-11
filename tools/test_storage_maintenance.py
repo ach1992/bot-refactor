@@ -246,7 +246,7 @@ def main():
                 sql(f"INSERT INTO bc_messages(broadcast_id,userid,message_id) VALUES ({id},{uid},{uid+100})")
                 sql(f"INSERT INTO broadcast_ad_entries(broadcast_id,user_row_id,userid,token_sha256,ack_at,track_until,last_touch_at,last_message_id,touch_until) SELECT {id},id,userid,SHA2(CONCAT('{id}:',userid),256),{ack},{ack+60}{tail} FROM users WHERE userid={uid}")
 
-        sql("INSERT INTO users(userid,name,username,refcode,date,isAdmin,first_start) VALUES (9003,'Support fixture','support','0','1700000000',1,'sent'),(9004,'Manager fixture','manager','0','1700000000',1,'sent')")
+        sql("INSERT INTO users(userid,name,username,date,isAdmin,first_start) VALUES (9003,'Support fixture','support','1700000000',1,'sent'),(9004,'Manager fixture','manager','1700000000',1,'sent')")
         sql("INSERT INTO setting(type,value) VALUES ('ADMIN_ROLE_9003','support'),('ADMIN_ROLE_9004','manager')")
         defaults=call('defaults')
         assert defaults['days']==dict(abandoned_checkout=7,advertising=30,delivery=90,service=90)

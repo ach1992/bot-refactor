@@ -537,7 +537,7 @@ def main():
         sql("INSERT INTO setting(id,type,value) VALUES (1,'BOT_STATES','{}'),(2,'PAYMENT_KEYS','{\"bankAccount\":\"fixture-bank\",\"holderName\":\"fixture-holder\",\"private\":\"PRIVATE_SYNTHETIC\"}'),(3,'MAIN_BUTTONSVisible','Public answer'),(4,'XMAIN_BUTTONSBad','PRIVATE_SYNTHETIC'),(5,'MAINXBUTTONSBad','PRIVATE_SYNTHETIC'),(6,'main_buttonsBad','PRIVATE_SYNTHETIC'),(7,'TICKETS_CATEGORY','Ticket'),(8,'tickets_category','PRIVATE_SYNTHETIC'),(9,'MAIN_BUTTONSDelete','Public second'),(10,'TICKETS_CATEGORY','Ticket second')")
         state()
         for uid,admin,agent in [(2001,0,0),(2002,0,1),(2003,1,0),(2004,1,0)]:
-            sql(f"INSERT INTO users(userid,name,username,refcode,wallet,date,isAdmin,is_agent,discount_percent,first_start) VALUES ({uid},'Fixture','fixture','0',1000000,'1700000000',{admin},{agent},'{{\"normal\":0}}','sent')")
+            sql(f"INSERT INTO users(userid,name,username,wallet,date,isAdmin,is_agent,discount_percent,first_start) VALUES ({uid},'Fixture','fixture',1000000,'1700000000',{admin},{agent},'{{\"normal\":0}}','sent')")
         sql("INSERT INTO setting(type,value) VALUES ('ADMIN_ROLE_2003','operator'),('ADMIN_ROLE_2004','support')")
         if args.section in ('all', 'content'):
             for id in (2,4,5,6,7,8,999):
@@ -2420,7 +2420,7 @@ def main():
         assert not any(catalog_message('payment.payment_lifecycle.draft_closed').strip() in e[1] for e in r['events'] if e[0]=='edit'),r
         cases.append('expired_unadmitted_current_draft_only_home_and_uncertain_retains_recovery')
         # Same numeric identity in two distinct namespaces must not cross-mutate.
-        sql("INSERT INTO orders_list(id,userid,token,transid,fileid,server_id,remark,expire_date,link,amount,status,date,agent_bought) VALUES(2001,2002,'fixture','fixture',7,2,'collision-fixture',2000000000,'fixture',100,1,'fixture',0)")
+        sql("INSERT INTO orders_list(id,userid,token,fileid,server_id,remark,expire_date,link,amount,status,date,agent_bought) VALUES(2001,2002,'fixture',7,2,'collision-fixture',2000000000,'fixture',100,1,'fixture',0)")
         role=sql("SELECT is_agent FROM users WHERE userid=2001")
         for actor,cb in ((2001,'toggleOrderAgent_2001_1'),(2004,'toggleOrderAgent_2001_1'),(9001,'toggleAgent_2001')):
             run('order_agent',actor=actor,callback=cb)

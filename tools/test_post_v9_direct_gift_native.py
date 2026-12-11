@@ -133,9 +133,9 @@ def claim_safety_cases(work,env,stage,server,url_pg,checks,observations):
             q("INSERT INTO server_info(id,title,ucount,remark,flag,active,state) VALUES(4,'Alias',5,'fixture','',1,1) "
               "ON DUPLICATE KEY UPDATE active=1,state=1")
             q(storage.connection(4,1,url_pg))
-            q("INSERT INTO orders_list(id,userid,token,transid,fileid,server_id,remark,uuid,expire_date,link,amount,status,date,"
+            q("INSERT INTO orders_list(id,userid,token,fileid,server_id,remark,uuid,expire_date,link,amount,status,date,"
               "provider_effect_id,provider_remote_user_id,provider_remote_created_at) "
-              "SELECT 92,userid,'alias-token','alias',0,4,remark,'alias-uuid',expire_date,link,0,1,date,"
+              "SELECT 92,userid,'alias-token',0,4,remark,'alias-uuid',expire_date,link,0,1,date,"
               "provider_effect_id,provider_remote_user_id,provider_remote_created_at FROM orders_list WHERE id=91")
             # Persist the current external-import reference contract, not a
             # migration or a second originating physical account.

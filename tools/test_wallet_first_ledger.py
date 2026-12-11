@@ -84,10 +84,10 @@ def main():
 
         # Persisted opening evidence is valid signed data; the live command
         # cannot create another opening or overwrite a reconciled balance.
-        sql("""INSERT INTO users(userid,name,username,refcode,wallet,date) VALUES
-            (5001,'positive','opening-pos','0',100,'0'),
-            (5002,'zero','opening-zero','0',0,'0'),
-            (5003,'debt','opening-debt','0',-100,'0');
+        sql("""INSERT INTO users(userid,name,username,wallet,date) VALUES
+            (5001,'positive','opening-pos',100,'0'),
+            (5002,'zero','opening-zero',0,'0'),
+            (5003,'debt','opening-debt',-100,'0');
             INSERT INTO wallet_entries(source_kind,source_ref,leg,user_row_id,userid,
                 delta_toman,balance_before,balance_after,actor_userid,created_at)
             SELECT 'opening',CAST(id AS CHAR),0,id,userid,wallet,0,wallet,0,UTC_TIMESTAMP(6)
@@ -166,13 +166,13 @@ def main():
             # Ambiguous local identities must never select an arbitrary row.
             # Current unique owner contract rejects duplicates in storage.
             try:
-                sql("INSERT INTO users (userid,name,username,refcode,wallet,date) VALUES (1001,'Duplicate','fixturedup','0',7,'0')")
+                sql("INSERT INTO users (userid,name,username,wallet,date) VALUES (1001,'Duplicate','fixturedup',7,'0')")
             except subprocess.CalledProcessError:
                 pass
             else:
                 raise AssertionError('current unique owner index accepted duplicate')
             sql("ALTER TABLE users DROP INDEX idx_users_userid_v1, ADD KEY idx_users_userid_v1(userid)")
-            sql("INSERT INTO users (userid,name,username,refcode,wallet,date) VALUES (1001,'Duplicate','fixturedup','0',7,'0')")
+            sql("INSERT INTO users (userid,name,username,wallet,date) VALUES (1001,'Duplicate','fixturedup',7,'0')")
             try:
                 reject('duplicate_user',[entry(1001,'payment_credit',prefix+'dupe',7)],mode,'wallet_owner_not_unique')
             finally:
