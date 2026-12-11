@@ -227,6 +227,21 @@ on partial application. The original source/schema and backup remain the
 recovery pairing. Historical migrations are tested against their original
 target schemas rather than a moving latest-schema comparison.
 
+For receipt/retirement qualification run
+`python3 tools/test_order_receipt_storage.py --run-disposable --report <owned-report.json>`.
+Use `--benchmark-mirrors 10000` for the larger synthetic workload (the default
+CI workload uses 1000 ordinary mirrors). The pay/user/order counts and one/two
+mirror mix approximate the audited aggregate ratios; they do not model exact
+installed identity entropy, ACK distribution or concurrent throughput.
+The fixture uses the exact preceding runtime and schema, original journal
+writers with synthetic outcomes, matched target and locked-authorization
+reads, actual application ZIP restores and separate restored filesystem/InnoDB
+measurements. It compares all surviving values and untouched table checksums,
+tests both DDL guards and original backup recovery after partial DDL, and
+compares both historical transitions against the fresh canonical schema.
+Migration resource sampling shares the existing 25ms fixture measurement;
+report observed costs, not unobserved peak guarantees or production reclaim.
+
 - Discount rule identity is preserved on archival. Existing `used_by`
   values remain frozen historical allowance evidence; do not infer
   completed purchases or manufacture operation links. New uses are

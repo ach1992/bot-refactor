@@ -76,6 +76,15 @@ def owned_table_file_metrics(work:Path,db:str,table:str,metadata:dict) -> dict:
         'metadata_matches_filesystem':observed_file==st.st_size and observed_allocated==st.st_blocks*512}
 
 
+def latency_distribution(samples):
+    """Nearest-rank percentiles with actual sample count and observed range."""
+    import math
+    values=sorted(samples)
+    assert values and all(math.isfinite(x) and x>=0 for x in values)
+    return dict(n=len(values),**{f'p{p}_ms':round(values[math.ceil(p/100*len(values))-1],4)
+        for p in (50,95,99)},min_ms=round(values[0],4),max_ms=round(values[-1],4))
+
+
 def owned_resource_measurement(w,env,db,resources):
     """Sample existing isolated migration subprocess and MariaDB resource costs."""
     import resource
