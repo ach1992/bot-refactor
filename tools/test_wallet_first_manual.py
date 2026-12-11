@@ -1377,7 +1377,7 @@ DELIMITER ;
                         rr=result(mode,'report',pid,report=fid)
                         assert rr['status']=='acknowledged' and not rr['sends'],rr
                     else: assert after[fid]==fields,(fid,fields,after[fid])
-                assert int(r['done']['payload_bytes'])==mixed_bytes+sum(len(before[f][2])-71 for f in (iid,edit)),r
+                assert int(r['done']['payload_bytes'])==mixed_bytes+sum(len(before[f][2].encode('utf-8'))-71 for f in (iid,edit)),r
                 assert sql('CHECKSUM TABLE pays,payment_attempts,payment_transactions,wallet_entries,payment_followup_attempts')==money
                 assert result(mode,'approve',pid)['credit']['replayed'] and balance()==b+94731
                 assert not result(mode,'status_click',pid,message_id=view[0])['sends']

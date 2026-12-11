@@ -1220,7 +1220,7 @@ def main():
                     assert packet(i)==before[i]
                     actual=php(mode,'historical_followup_fact',id=i,preview=False)
                     assert actual==preview,(kind,i,actual,preview)
-                    after=packet(i);delta=len(before[i][0])-len(after[0])
+                    after=packet(i);delta=len(before[i][0].encode('utf-8'))-len(after[0].encode('utf-8'))
                     assert delta==actual['payload_bytes'] and after[1:3]==before[i][1:3],(kind,i,actual,after[1:])
                     if not eligible:assert after==before[i]
                     elif expected=='projection':assert after[0].startswith('achfr1:') and after[3]=='0'
@@ -1228,7 +1228,7 @@ def main():
                     if eligible:
                         assert not php(mode,'historical_followup_fact',id=i,preview=True)['eligible']
                         assert php(mode,'followup',id=i)=='acknowledged' or before[i][2]=='superseded'
-                    measured.append(dict(id=i,disposition=expected,original_bytes=len(before[i][0]),retained_bytes=len(after[0]),saved_bytes=delta))
+                    measured.append(dict(id=i,disposition=expected,original_bytes=len(before[i][0].encode('utf-8')),retained_bytes=len(after[0].encode('utf-8')),saved_bytes=delta))
                 assert sql('CHECKSUM TABLE service_operations,service_effects,service_mutations,orders_list,wallet_entries,pays,payment_delivery_intents,payment_delivery_parts,payment_delivery_attempts,payment_followup_attempts')==domain
                 assert len(requests)==n and sql('SELECT COUNT(*) FROM fixture_followup')==wire
                 retention_metrics.append(dict(mode=mode,kind=kind,original_population=len(measured),dispositions=measured,
@@ -1594,6 +1594,7 @@ def main():
                 assert r['done']['state']=='done' and int(r['done']['processed_count'])==2 and int(r['done']['blocked_targets'])==int(r['done']['excluded_count'])==expected_blocked,r
                 assert_ambiguous()
                 assert int(r['done']['source_index'])==9 and json.loads(r['done']['source_plan'])[2]['ceiling']>=max(delivery_ids),r
+                # Plain UTF-8 originals may contain Persian; measure bytes, not characters.
                 saved=0;markers={}
                 for did in delivery_ids:
                     fields=sql(f"SELECT sealed_payload,payload_sha256,source_digest FROM payment_delivery_intents WHERE id={did}").split('	')
@@ -1601,13 +1602,13 @@ def main():
                         assert fields==originals[did]
                     else:
                         assert fields[0].startswith('achdr1:achpa1:') and fields[1:]==originals[did][1:]
-                        saved+=len(originals[did][0])-len(fields[0])
+                        saved+=len(originals[did][0].encode('utf-8'))-len(fields[0].encode('utf-8'))
                         markers[did]=fields[0]
                     assert php(mode,'deliver',id=did)=='acknowledged'
                 assert saved>0 and saved==int(r['done']['payload_bytes'])==int(r['preview']['preview_payload_bytes'])
                 retention_metrics.append(dict(mode=mode,kind='bulk_buy',count=len(markers),
-                    original_bytes=sum(len(originals[k][0]) for k in markers),
-                    retained_bytes=sum(len(v) for v in markers.values()),saved_bytes=saved))
+                    original_bytes=sum(len(originals[k][0].encode('utf-8')) for k in markers),
+                    retained_bytes=sum(len(v.encode('utf-8')) for v in markers.values()),saved_bytes=saved))
                 assert php(mode,'delivery_historical',id=op)==history
                 assert php(mode,'delivery_conversion',id=op)==conversion
                 assert php(mode,'delivery_promotion_report',rule=rule)==promotion
