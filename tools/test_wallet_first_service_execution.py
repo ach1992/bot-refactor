@@ -1094,9 +1094,15 @@ def main():
                         ss=ss.replace(before,after)
                     pp.write_text(ss)
             sql("""INSERT INTO pays(hash_id,user_id,type,price,request_date,state)
-                VALUES ('legacy-delivery-fixture',1001,'INCREASE_WALLET',100,1700000000,'paid');
-                INSERT INTO payment_attempts(pay_row_id,provider,order_hash,quote_amount,quote_currency,local_amount_toman,stage)
-                SELECT id,'nextpay',hash_id,price,'toman',price,'done' FROM pays WHERE hash_id='legacy-delivery-fixture';""")
+                VALUES ('legacy-delivery-fixture',1001,'INCREASE_WALLET',100,1700000000,'paid');""")
+            # Seed the actual selected source schema, including the
+            # original duplicated fields only on the historical runtime.
+            fields='pay_row_id,provider,quote_amount,quote_currency,stage'
+            values="id,'nextpay',price,'toman','done'"
+            if legacy:
+                fields+=',order_hash,local_amount_toman'
+                values+=',hash_id,price'
+            sql(f"INSERT INTO payment_attempts({fields}) SELECT {values} FROM pays WHERE hash_id='legacy-delivery-fixture'")
             sql("""INSERT INTO referral_awards(pay_row_id,buyer_userid,inviter_userid,amount_toman,state,before_balance,after_balance)
                 SELECT id,1001,9002,50,'CONFIRMED',0,50 FROM pays WHERE hash_id='legacy-delivery-fixture';
                 INSERT INTO payment_followup_intents(pay_row_id,intent_key,stage,kind,role,recipient,pay_fingerprint,sealed_payload,payload_sha256,state)
@@ -1267,8 +1273,8 @@ def main():
                 ref=mode+'-'+ref
                 sql(f"""INSERT INTO pays(hash_id,user_id,type,price,request_date,state,payid)
                     VALUES ('{ref}',1001,'INCREASE_WALLET',100,UNIX_TIMESTAMP(),'pending','inv-{ref}');
-                    INSERT INTO payment_attempts(pay_row_id,provider,order_hash,provider_reference,quote_amount,quote_currency,local_amount_toman,checkout_url,wallet_invoice_sha256,service_operation_id)
-                    SELECT id,'nextpay',hash_id,'inv-{ref}',100,'toman',100,'https://fixture.invalid/checkout','',{op if op is not None else 'NULL'} FROM pays WHERE hash_id='{ref}';""")
+                    INSERT INTO payment_attempts(pay_row_id,provider,provider_reference,quote_amount,quote_currency,checkout_url,wallet_invoice_sha256,service_operation_id)
+                    SELECT id,'nextpay','inv-{ref}',100,'toman','https://fixture.invalid/checkout','',{op if op is not None else 'NULL'} FROM pays WHERE hash_id='{ref}';""")
                 pid=int(sql(f"SELECT id FROM pays WHERE hash_id='{ref}'"))
                 php(mode,'pin',pay=pid)
                 return pid,'inv-'+ref
@@ -2951,8 +2957,8 @@ DELIMITER ;
                 ref=mode+'-late-lifecycle'
                 sql(f"""INSERT INTO pays(hash_id,user_id,type,price,request_date,state,payid)
                     VALUES ('{ref}',1001,'INCREASE_WALLET',100,UNIX_TIMESTAMP(),'pending','inv-{ref}');
-                    INSERT INTO payment_attempts(pay_row_id,provider,order_hash,provider_reference,quote_amount,quote_currency,local_amount_toman,checkout_url,wallet_invoice_sha256,service_operation_id)
-                    SELECT id,'nextpay',hash_id,'inv-{ref}',100,'toman',100,'https://fixture.invalid/checkout','',{unpaid} FROM pays WHERE hash_id='{ref}';""")
+                    INSERT INTO payment_attempts(pay_row_id,provider,provider_reference,quote_amount,quote_currency,checkout_url,wallet_invoice_sha256,service_operation_id)
+                    SELECT id,'nextpay','inv-{ref}',100,'toman','https://fixture.invalid/checkout','',{unpaid} FROM pays WHERE hash_id='{ref}';""")
                 pid=int(sql(f"SELECT id FROM pays WHERE hash_id='{ref}'"))
                 php(mode,'pin',pay=pid)
                 f=finance()
@@ -4217,6 +4223,23 @@ DELIMITER ;
                 assert sql("SELECT COUNT(*) FROM server_plans WHERE duration_seconds=2592000 AND volume_bytes=2147483648")=='4'
                 from message_281_schema_plan import statements as message_transition
                 for statement in message_transition():sql(statement)
+                # The earlier catalogue proof is complete above. Transition
+                # the original payment representation before current replay,
+                # using the same fixture key and reviewed DML/DDL as the
+                # dedicated payment migration suite.
+                migration_env={**env,'ACHBOT_MIGRATION_DB_NAME':DB,'ACHBOT_MIGRATION_DB_USER':'root',
+                    'ACHBOT_MIGRATION_DB_PASSWORD':'','ACHBOT_MIGRATION_DB_SOCKET':str(work/'mysql.sock'),
+                    'ACHBOT_MIGRATION_WEBHOOK_SECRET':env.get('ACHBOT_FIXTURE_EVIDENCE_KEY','SyntheticServiceDeliveryKey_2026')}
+                def payment_migrate(mode,*extra):
+                    result=subprocess.run(['php',str(ROOT/'tools/payment_storage_migrate.php'),mode,*extra],
+                        env=migration_env,text=True,capture_output=True,timeout=60)
+                    assert result.returncode==0,(result.stdout,result.stderr)
+                    return json.loads(result.stdout)
+                payment_preview=payment_migrate('preview')
+                assert payment_migrate('apply',payment_preview['plan_sha256'])['status']=='PASS'
+                from payment_281_schema_plan import statements as payment_transition
+                for statement in payment_transition():sql(statement)
+                assert [sql(q) for q in (quote_query,pay_query,proof_query,delivery_query)]==originals
                 execution_root=ROOT
                 assert php(mode,'historical_checkout',pay=unissued) is True
                 assert php(mode,'original_receipt_quote',pay=awaiting,mode='standard')==old_quote

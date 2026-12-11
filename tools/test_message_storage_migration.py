@@ -3,7 +3,6 @@
 from __future__ import annotations
 import argparse
 import gzip
-import resource
 import json
 from pathlib import Path
 import subprocess
@@ -386,9 +385,9 @@ def message_snapshot(w,env,db):
         for table in ('payment_followup_intents','payment_delivery_intents')]
 
 
-def protected_checksums(w,env,db):
+def protected_checksums(w,env,db,exclude=()):
     def sql(q):return owned.sql_command(w,env,q,db).strip()
-    tables=[t for t in sql('SHOW TABLES').splitlines() if t not in ('payment_followup_intents','payment_delivery_intents')]
+    tables=[t for t in sql('SHOW TABLES').splitlines() if t not in ('payment_followup_intents','payment_delivery_intents',*exclude)]
     return [(name.removeprefix(db+'.'),checksum) for name,checksum in
         (line.split('\t',1) for line in sql('CHECKSUM TABLE '+','.join(tables)).splitlines())]
 
@@ -597,13 +596,48 @@ def real_lifecycle(prior):
         assert migration_evidence(w,env,evidence_driver,ROOT,source)==before
         assert protected_checksums(w,env,source)==protected
         converted=message_snapshot(w,env,source)
+        # The current runtime also uses the canonical payment schema.
+        # Prove message-only equivalence first (above); then perform the
+        # exact separately reviewed payment transition before current replay.
+        # Compare every surviving payment-attempt value with the original
+        # profile bytes, not a misleading checksum across different DDL.
+        def payment_attempt_facts(database):
+            cols=sql("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='payment_attempts' ORDER BY ORDINAL_POSITION",database).splitlines()
+            old='wallet_merchant_profile' in cols
+            expr=[('COALESCE(wallet_merchant_profile,evidence_profile)' if old and c=='evidence_profile' else '`'+c+'`')
+                for c in cols if c not in ('wallet_merchant_profile','order_hash','local_amount_toman')]
+            return sql('SELECT '+','.join("IFNULL(HEX(CAST("+c+" AS BINARY)),'NULL')" for c in expr)+' FROM payment_attempts ORDER BY id',database)
+        original_attempts=payment_attempt_facts(source)
+        other=protected_checksums(w,env,source,('payment_attempts',))
+        # This source-real hosted/Wallet/receipt fixture has no API
+        # consumption payloads; the separate payment suite proves those.
+        assert sql("SELECT COUNT(*) FROM payment_transactions WHERE evidence_payload IS NOT NULL")=='0'
+        def payment_cli(mode,*extra):
+            cmd,child=migration_command(w,env,source,mode,*extra)
+            cmd[1]=str(ROOT/'tools/payment_storage_migrate.php')
+            p=subprocess.run(cmd,env=child,capture_output=True,text=True,timeout=60)
+            assert p.returncode==0,(p.returncode,p.stdout,p.stderr)
+            return json.loads(p.stdout)
+        payment_plan=payment_cli('preview')
+        assert payment_cli('apply',payment_plan['plan_sha256'])['status']=='PASS'
+        from payment_281_schema_plan import statements as payment_transition
+        for statement in payment_transition():
+            # DELIMITER is understood by the mysql client script parser,
+            # not by a statement passed as a raw server query.
+            result=subprocess.run(['mariadb','--no-defaults','--socket='+str(w/'mysql.sock'),'-uroot',source],
+                input=statement,env=env,text=True,capture_output=True,timeout=30)
+            assert result.returncode==0,result.stderr
+        assert payment_attempt_facts(source)==original_attempts
+        assert protected_checksums(w,env,source,('payment_attempts',))==other
+        assert migration_evidence(w,env,evidence_driver,ROOT,source)==before
         restore_database(w,env,restored,dump_database(w,env,source))
         new_zip,new_sql=application_backup(w,env,restored,ROOT,'real-after')
 
         def recover(root,backup,expected):
             restore_database(w,env,restored,backup)
             assert message_snapshot(w,env,restored)==expected
-            assert protected_checksums(w,env,restored)==protected
+            assert payment_attempt_facts(restored)==original_attempts
+            assert protected_checksums(w,env,restored,('payment_attempts',))==other
             assert migration_evidence(w,env,evidence_driver,root,restored)==before
             def run(op,**kw):return call(root,restored,op,**kw)
             def q(statement):return sql(statement,restored)
@@ -705,58 +739,8 @@ def main():
                     return
                 assert p.returncode==0,(mode,p.stderr[-3000:])
                 return json.loads(p.stdout)
-            def file_bytes(directory,exclude=()):
-                total=0
-                for path in directory.rglob('*'):
-                    if any(base==path or base in path.parents for base in exclude):continue
-                    try:
-                        if path.is_file():total+=path.stat().st_blocks*512
-                    except FileNotFoundError:pass
-                return total
             resources={}
-            db_pid=int((w/'mysql.pid').read_text())
-            def rss_bytes(pid,key):
-                try:
-                    for line in Path(f'/proc/{pid}/status').read_text().splitlines():
-                        if line.startswith(key+':'):return int(line.split()[1])*1024
-                except (FileNotFoundError,ProcessLookupError):pass
-                return 0
-            status_names=('Created_tmp_tables','Created_tmp_disk_tables','Innodb_os_log_written','Innodb_data_written')
-            def server_status():
-                rows=sql("SHOW GLOBAL STATUS WHERE Variable_name IN ("+','.join("'"+k+"'" for k in status_names)+")")
-                return {k:int(v) for line in rows.splitlines() for k,v in [line.split('\t')]}
-            def measured_run(cmd,child_env,label):
-                # Linux process samples and actual owned workspace/data file
-                # allocations, plus MariaDB counters. Unlinked temporary files
-                # and between-sample peaks are not measured file allocations.
-                tmpdir=Path(sql('SELECT @@tmpdir')).resolve()
-                assert tmpdir==w or w in tmpdir.parents
-                db_before=server_status()
-                with tempfile.TemporaryFile() as out,tempfile.TemporaryFile() as err:
-                    start=time.monotonic();usage=resource.getrusage(resource.RUSAGE_CHILDREN)
-                    initial=file_bytes(w/'data');peak=initial
-                    nondata_initial=file_bytes(w,exclude=(w/'data',))
-                    nondata_peak=nondata_initial;rss=0
-                    db_rss_initial=rss_bytes(db_pid,'VmRSS');db_rss_peak=db_rss_initial
-                    proc=subprocess.Popen(cmd,env=child_env,stdout=out,stderr=err)
-                    while proc.poll() is None:
-                        rss=max(rss,rss_bytes(proc.pid,'VmHWM'))
-                        db_rss_peak=max(db_rss_peak,rss_bytes(db_pid,'VmRSS'))
-                        peak=max(peak,file_bytes(w/'data'))
-                        nondata_peak=max(nondata_peak,file_bytes(w,exclude=(w/'data',)))
-                        if time.monotonic()-start>600:
-                            proc.kill();proc.wait();raise RuntimeError('disposable measurement timed out')
-                        time.sleep(.025)
-                    end=resource.getrusage(resource.RUSAGE_CHILDREN);seconds=time.monotonic()-start
-                    db_after=server_status()
-                    resources[label]={'seconds':seconds,'peak_rss_bytes_sampled':rss,
-                        'db_rss_initial_bytes':db_rss_initial,'db_rss_peak_bytes_sampled':db_rss_peak,
-                        'data_bytes_initial':initial,'data_bytes_peak_sampled':peak,
-                        'nondata_bytes_initial':nondata_initial,'nondata_bytes_peak_sampled':nondata_peak,
-                        'server_status_delta':{key:db_after[key]-value for key,value in db_before.items() if key in db_after},
-                        'cpu_user_seconds':end.ru_utime-usage.ru_utime,'cpu_system_seconds':end.ru_stime-usage.ru_stime}
-                    out.seek(0);err.seek(0)
-                    return subprocess.CompletedProcess(cmd,proc.returncode,out.read().decode(),err.read().decode())
+            measured_run=owned.owned_resource_measurement(w,env,DB,resources)
             def cli(mode,*extra,db=DB,measure=None):
                 cmd,env_cli=migration_command(w,env,db,mode,*extra)
                 p=measured_run(cmd,env_cli,measure) if measure else subprocess.run(cmd,
@@ -768,20 +752,7 @@ def main():
             def snapshot(db=DB):return message_snapshot(w,env,db)
             def protected(db=DB):return protected_checksums(w,env,db)
             def inventory(db):
-                tables=('payment_followup_intents','payment_followup_attempts','payment_delivery_intents','payment_delivery_parts','payment_delivery_attempts')
-                sql('ANALYZE TABLE '+','.join(tables),db)
-                fields=('schema','table','engine','estimated_rows','data_bytes','index_bytes','free_bytes','space','file_bytes','allocated_bytes','filename','layout')
-                rows=[dict(zip(fields,line.split('\t'),strict=True)) for line in sql((ROOT/'tools/storage_reclaim_inventory.sql').read_text(),db).splitlines()]
-                result={}
-                for row in rows:
-                    if row['table'] not in tables:continue
-                    assert row['schema']==db and row['layout']=='file_per_table',row
-                    path=Path(row['filename']);path=path if path.is_absolute() else w/'data'/path
-                    assert path.resolve()==(w/'data'/db/(row['table']+'.ibd')).resolve()
-                    st=path.stat();assert int(row['file_bytes'])==st.st_size and int(row['allocated_bytes'])==st.st_blocks*512,row
-                    result[row['table']]={key:int(row[key]) for key in ('estimated_rows','data_bytes','index_bytes','free_bytes','file_bytes','allocated_bytes')}
-                assert set(result)==set(tables)
-                return result
+                return owned.owned_table_inventory(w,env,db,('payment_followup_intents','payment_followup_attempts','payment_delivery_intents','payment_delivery_parts','payment_delivery_attempts'))
             before=php(prior,'seed',str(args.events),str(args.deliveries));original=snapshot();other=protected()
             distributions={}
             for table in ('payment_followup_intents','payment_delivery_intents'):

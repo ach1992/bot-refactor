@@ -608,7 +608,6 @@ function achbotPayUxAbandonedBuySql(bool $locked=false): string {
                 AND BINARY JSON_VALUE(o.quote_payload,'$.request.policy.checkout.hash')=BINARY p.hash_id
                 AND JSON_VALUE(o.quote_payload,'$.request.policy.checkout.type')=p.type
                 AND JSON_VALUE(o.quote_payload,'$.request.policy.checkout.fingerprint') REGEXP '^[a-f0-9]{64}$'
-                AND BINARY a.order_hash=BINARY p.hash_id AND a.local_amount_toman=p.price
                 AND a.wallet_invoice_sha256 REGEXP '^[a-f0-9]{64}$' AND a.invoice_expires_at>0
                 AND a.wallet_credit_entry_id IS NULL AND a.wallet_credit_transaction_id IS NULL
                 AND a.evidence_claim_token IS NULL

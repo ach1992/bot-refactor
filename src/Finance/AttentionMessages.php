@@ -81,7 +81,7 @@ function achbotAttentionCaseView(mysqli $connection,int $payId,bool $retained=fa
         ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
     $q=$connection->prepare("SELECT p.id,p.user_id,p.hash_id,p.type,p.price,p.state,
         p.checkout_operation_id,p.plan_id,p.order_id,p.server_id,p.day,p.volume,p.description,\n                p.agent_count,p.request_date,p.approved_by,
-        a.id AS attempt_id,COALESCE(a.provider,'wallet') AS provider,a.order_hash,a.provider_reference,
+        a.id AS attempt_id,COALESCE(a.provider,'wallet') AS provider,a.provider_reference,
         a.payment_id,a.quote_amount,a.quote_currency,a.stage,a.provider_status,
         a.created_at,a.updated_at,a.last_checked_at,(".achbotGatewayAttentionReceiptScope().") AS financial_review
         FROM pays p LEFT JOIN payment_attempts a ON a.pay_row_id=p.id

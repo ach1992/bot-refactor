@@ -207,11 +207,19 @@ function achbotPaymentEvidencePayFingerprint(array $pay): string {
         $out['addon_scope_snapshot']=(string)$pay['addon_scope_snapshot'];
     return hash('sha256',json_encode($out,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
 }
-function achbotPaymentEvidenceQuoteFingerprint(array $attempt): string {
+function achbotPaymentEvidenceQuoteFingerprint(array $pay,array $attempt): string {
+    // Keep the original digest layout; the repeated values come from their
+    // sole persisted invoice owner, never from a second mutable SQL copy.
+    if ((int)($attempt['pay_row_id']??0)!==(int)($pay['id']??0))
+        throw new RuntimeException('payment_evidence_quote_owner_mismatch');
     $out=[];
     foreach (['id','pay_row_id','provider','order_hash','quote_amount','quote_currency',
         'local_amount_toman','provider_reference','payment_id','settlement_currency'] as $field)
-        $out[$field]=(string)($attempt[$field]??'');
+        $out[$field]=(string)(match($field) {
+            'order_hash'=>$pay['hash_id']??'',
+            'local_amount_toman'=>$pay['price']??'',
+            default=>$attempt[$field]??'',
+        });
     // receipt_file_id is the one existing permitted mutation of manual intent.
     $intent=json_decode((string)($attempt['checkout_url']??''),true);
     if (is_array($intent)) { unset($intent['receipt_file_id']); ksort($intent); }
@@ -238,9 +246,8 @@ function achbotPaymentEvidenceSchemaReady(mysqli $db): bool {
             $row=$engine?$engine->fetch_assoc():null;
             if (!$row || strtolower((string)$row['Engine'])!=='innodb') return false;
         }
-        $indexes=['payment_attempts'=>[
+        $indexes=['pays'=>['hash_id'=>['hash_id']], 'payment_attempts'=>[
             'uq_payment_attempt_pay_row'=>['pay_row_id'],
-            'uq_payment_attempt_order_hash'=>['order_hash'],
             'uq_payment_attempt_ref'=>['provider','provider_reference'],
             'uq_payment_attempt_payment'=>['provider','payment_id'],
             'uq_payment_attempt_provider'=>['id','provider']],
@@ -275,8 +282,7 @@ function achbotPaymentEvidencePinLocked(mysqli $db,array $pay,array $attempt,?ar
     $id=(int)($attempt['id']??0); $payId=(int)($pay['id']??0);
     if ($id<=0 || $payId<=0 || (int)($attempt['pay_row_id']??0)!==$payId ||
         ($attempt['provider']??'')!==($profile['method']??'') ||
-        ($attempt['order_hash']??'')!==($pay['hash_id']??'') ||
-        (int)($attempt['local_amount_toman']??0)!==(int)($pay['price']??0)) return false;
+        (string)($pay['hash_id']??'')==='' || (int)($pay['price']??0)<=0) return false;
     $stmt=$db->prepare('SELECT *,UNIX_TIMESTAMP(created_at) AS evidence_issued_unix
         FROM payment_attempts WHERE id=? AND pay_row_id=? FOR UPDATE');
     $stmt->bind_param('ii',$id,$payId); $stmt->execute();
@@ -293,7 +299,7 @@ function achbotPaymentEvidencePinLocked(mysqli $db,array $pay,array $attempt,?ar
         $profile['search_expires_at']=achbotPayUxInvoiceDeadline($current)+3600*achbotPayUxPolicyNumber('paymentSmsReviewHours',$states);
     }
     $profile['pay_sha256']=achbotPaymentEvidencePayFingerprint($pay);
-    $profile['quote_sha256']=achbotPaymentEvidenceQuoteFingerprint($current);
+    $profile['quote_sha256']=achbotPaymentEvidenceQuoteFingerprint($pay,$current);
     $sealed=achbotPaymentEvidenceProtect('profile:'.$id.':'.$payId,$profile);
     $stmt=$db->prepare("UPDATE payment_attempts SET evidence_profile=?,
         evidence_state='monitoring',evidence_next_check_at=NOW()
@@ -301,14 +307,14 @@ function achbotPaymentEvidencePinLocked(mysqli $db,array $pay,array $attempt,?ar
     $stmt->bind_param('sii',$sealed,$id,$payId); $stmt->execute();
     $ok=$stmt->affected_rows===1; $stmt->close(); return $ok;
 }
-function achbotPaymentEvidenceSnapshot(array $attempt): ?array {
-    $id=(int)($attempt['id']??0); $pay=(int)($attempt['pay_row_id']??0);
+function achbotPaymentEvidenceSnapshot(array $pay,array $attempt): ?array {
+    $id=(int)($attempt['id']??0); $payId=(int)($attempt['pay_row_id']??0);
     $saved=$attempt['evidence_profile']??null;
-    if ($id<=0 || $pay<=0 || !is_string($saved)) return null;
-    $p=achbotPaymentEvidenceUnprotect('profile:'.$id.':'.$pay,$saved);
+    if ($id<=0 || $payId<=0 || (int)($pay['id']??0)!==$payId || !is_string($saved)) return null;
+    $p=achbotPaymentEvidenceUnprotect('profile:'.$id.':'.$payId,$saved);
     if (!$p || (($p['method']??'')==='gift_card' && ($p['amount_field']??'')!=='redeem_amount') ||
         ($p['method']??'')!==($attempt['provider']??'') ||
-        !hash_equals((string)($p['quote_sha256']??''),achbotPaymentEvidenceQuoteFingerprint($attempt)))
+        !hash_equals((string)($p['quote_sha256']??''),achbotPaymentEvidenceQuoteFingerprint($pay,$attempt)))
         return null;
     $p['profile_sha256']=hash('sha256',$saved);
     return $p;
@@ -738,7 +744,7 @@ function achbotPaymentEvidenceClaim(mysqli $db,int $payId): ?array {
     try {
         achbotPaymentEvidenceRequireAutocommit($db); $db->begin_transaction();
         [$pay,$a]=achbotPaymentEvidenceReadLocked($db,$payId);
-        $p=$a?achbotPaymentEvidenceSnapshot($a):null;
+        $p=$a && $pay?achbotPaymentEvidenceSnapshot($pay,$a):null;
         if (!$pay || !$p || $pay['state']==='declined' ||
             !hash_equals($p['pay_sha256'],achbotPaymentEvidencePayFingerprint($pay))) {
             $db->rollback(); return null;
@@ -803,7 +809,7 @@ function achbotPaymentEvidenceCodeDigest(string $code): string {
 function achbotPaymentEvidenceSaveGiftCodeLocked(mysqli $db,array $pay,array $a,int $actor,string $code): array {
     $bad=['status'=>'invalid'];
     $payId=(int)$pay['id'];$code=trim($code);
-    $profile=achbotPaymentEvidenceSnapshot($a);
+    $profile=achbotPaymentEvidenceSnapshot($pay,$a);
     if ($payId<=0 || $actor<=0 || !achbotPaymentEvidenceGiftCodeFormatValid($code) ||
         !$profile || $profile['method']!=='gift_card' ||
         (int)$pay['user_id']!==$actor || (int)$a['pay_row_id']!==$payId ||
@@ -841,9 +847,9 @@ function achbotPaymentEvidenceReadGiftCode(mysqli $db,int $payId): ?string {
     // values for authorized reconciliation; consumers enforce current format.
     try {
         if (!achbotPaymentEvidenceSchemaReady($db)) return null;
-        $q=$db->prepare('SELECT * FROM payment_attempts WHERE pay_row_id=?');
+        $q=$db->prepare('SELECT a.*,p.hash_id AS pay_hash,p.price AS pay_price FROM payment_attempts a JOIN pays p ON p.id=a.pay_row_id WHERE a.pay_row_id=?');
         $q->bind_param('i',$payId);$q->execute();$a=$q->get_result()->fetch_assoc();$q->close();
-        if (!$a || !achbotPaymentEvidenceSnapshot($a)) return null;
+        if (!$a || !achbotPaymentEvidenceSnapshot(['id'=>$payId,'hash_id'=>$a['pay_hash'],'price'=>$a['pay_price']],$a)) return null;
         $d=achbotPaymentEvidenceUnprotect('code:'.$a['id'].':'.$payId,(string)($a['evidence_code']??''));
         return is_string($d['code']??null) &&
             hash_equals((string)$a['evidence_code_sha256'],achbotPaymentEvidenceCodeDigest($d['code']))
@@ -873,7 +879,7 @@ function achbotPaymentEvidenceRejectGiftCode(mysqli $db,int $payId,string $code,
 }
 /** Authenticate the typed original code and its owner from the sealed attempt. */
 function achbotPaymentEvidenceTypedCode(array $pay,array $a): ?string {
-    $profile=achbotPaymentEvidenceSnapshot($a);$payId=(int)$pay['id'];
+    $profile=achbotPaymentEvidenceSnapshot($pay,$a);$payId=(int)$pay['id'];
     if (!$profile || $profile['method']!=='gift_card' || (int)$a['pay_row_id']!==$payId ||
         !hash_equals($profile['pay_sha256'],achbotPaymentEvidencePayFingerprint($pay))) return null;
     $d=achbotPaymentEvidenceUnprotect('code:'.$a['id'].':'.$payId,(string)($a['evidence_code']??''));
@@ -882,6 +888,146 @@ function achbotPaymentEvidenceTypedCode(array $pay,array $a): ?string {
         (int)($d['actor']??0)===(int)$pay['user_id'] &&
         hash_equals((string)$a['evidence_code_sha256'],achbotPaymentEvidenceCodeDigest($code))?$code:null;
 }
+/**
+ * A transaction owns original external evidence, not another copy of the
+ * invoice owner, operation ID or redeemable code. The receipt already
+ * pins the code and forbids replacement after a reservation. Bind the
+ * reference to that exact authenticated code digest, never live settings.
+ */
+function achbotPaymentEvidenceOperationContext(array $pay,array $a,array $t): ?string {
+    $id=(int)($pay['id']??0);$aid=(int)($a['id']??0);$actor=(int)($pay['user_id']??0);
+    $op=$t['evidence_operation']??null;
+    if ($id<=0 || $aid<=0 || $actor<=0 || (int)($a['pay_row_id']??0)!==$id ||
+        (int)($t['attempt_id']??0)!==$aid || ($t['provider']??null)!==($a['provider']??null) ||
+        !is_string($op) || !preg_match('/\A[a-f0-9]{64}\z/D',$op)) return null;
+    return 'payment-operation:v2:'.$id.':'.$aid.':'.$actor.':'.$a['provider'].':'.$op;
+}
+/** Only the existing normalizers' ordinary scalar evidence is eligible
+ * for authenticated plaintext. Unknown historical fields are not assumed
+ * to be nonsecret, and may never be silently discarded. */
+function achbotPaymentEvidenceOperationOrdinary(array $value,string $method): bool {
+    $fields=$method==='bank_transfer'?
+        ['kind','identity','remote_id','public_uid','status','amount_toman','amount_rial','transfer_at',
+         'time_precision_seconds','source_key','fingerprint']:
+        ($method==='gift_card'?['kind','identity','card_uuid','status','amount_toman','source_key',
+         'game_key','redeem_value_id','amount_field','amount_unit','fingerprint']:[]);
+    if (!$fields || array_diff(array_keys($value),$fields)) return false;
+    // Older normalized SMS evidence predates the precision field.
+    foreach ($fields as $field) {
+        if ($field==='time_precision_seconds' && !array_key_exists($field,$value)) continue;
+        if (!array_key_exists($field,$value)) return false;
+        if (in_array($field,['transfer_at','time_precision_seconds'],true)) {
+            if (!is_int($value[$field])) return false;
+        } elseif (!is_string($value[$field])) return false;
+    }
+    return $value['kind']===($method==='bank_transfer'?'sms':'gift');
+}
+function achbotPaymentEvidenceOperationCode(array $pay,array $a,string $digest): ?string {
+    if (!hash_equals((string)($a['evidence_code_sha256']??''),$digest)) return null;
+    $d=achbotPaymentEvidenceUnprotect('code:'.$a['id'].':'.$pay['id'],(string)($a['evidence_code']??''));
+    $code=$d['code']??null;
+    return is_string($code) && (int)($d['actor']??0)===(int)$pay['user_id'] &&
+        hash_equals($digest,achbotPaymentEvidenceCodeDigest($code))?$code:null;
+}
+function achbotPaymentEvidenceOperationExpand(array $pay,array $a,array $t,array $body): ?array {
+    if (($body['v']??null)!==2 || !is_array($body['expected']??null) ||
+        !achbotPaymentEvidenceOperationOrdinary($body['expected'],(string)$a['provider']) ||
+        !in_array($body['mode']??null,['settle','evidence_only','consume_only'],true) ||
+        array_diff(array_keys($body),['v','expected','mode','pay_sha256','quote_sha256','profile_sha256',
+            'code_sha256','proof','reason','last_http'])) return null;
+    foreach (['pay_sha256','quote_sha256','profile_sha256'] as $key)
+        if (!is_string($body[$key]??null) || !preg_match('/\A[a-f0-9]{64}\z/D',$body[$key])) return null;
+    $code=null;
+    if (array_key_exists('code_sha256',$body)) {
+        if ($a['provider']!=='gift_card' || !is_string($body['code_sha256']) ||
+            ($code=achbotPaymentEvidenceOperationCode($pay,$a,$body['code_sha256']))===null) return null;
+    } elseif ($a['provider']==='gift_card') return null;
+    $op=$t['evidence_operation'];
+    $out=['v'=>1,'expected'=>$body['expected'],'mode'=>$body['mode'],'operation'=>$op,
+        'code'=>$code,'pay_sha256'=>$body['pay_sha256'],'quote_sha256'=>$body['quote_sha256'],
+        'profile_sha256'=>$body['profile_sha256'],'actor'=>(int)$pay['user_id']];
+    // Preserve the insertion order of optional historical facts and all
+    // different remote values. A delta is used only when exact reconstruction
+    // was possible; neither equal fingerprints nor status alone prove it.
+    foreach ($body as $key=>$value) {
+        if ($key==='proof') {
+            if (!is_array($value) || !is_string($value['request_id']??null)) return null;
+            if (array_keys($value)===['request_id','delta'] && is_array($value['delta']) &&
+                !array_diff_key($value['delta'],$body['expected']))
+                $remote=array_replace($body['expected'],$value['delta']);
+            elseif (array_keys($value)===['request_id','remote'] && is_array($value['remote']))
+                $remote=$value['remote'];
+            else return null;
+            if (!achbotPaymentEvidenceOperationOrdinary($remote,(string)$a['provider'])) return null;
+            $out['proof']=['request_id'=>$value['request_id'],'remote'=>$remote,'operation'=>$op,
+                'reference'=>$a['provider']==='gift_card'?'achbot-'.$op:null];
+        } elseif ($key==='reason') {
+            // The current writer's classified nonsecret reason codes.
+            if ($value!==null && !in_array($value,['sms_replay_window_unproven','sms_readback_http_404',
+                'sms_readback_access_denied','sms_readback_unproven','sms_already_used',
+                'gift_readback_unproven','consumption_unproven'],true)) return null;
+            $out[$key]=$value;
+        } elseif ($key==='last_http') {
+            if (!is_int($value)) return null;
+            $out[$key]=$value;
+        }
+    }
+    return $out;
+}
+/** Return null for an unclassified original. Current unusual extensions
+ * can retain the original confidential format; an offline conversion
+ * must report such a row rather than silently deleting unknown evidence. */
+function achbotPaymentEvidenceOperationCompact(array $pay,array $a,array $t,array $payload): ?array {
+    if (achbotPaymentEvidenceOperationContext($pay,$a,$t)===null) return null;
+    $body=$payload;$body['v']=2;
+    unset($body['operation'],$body['actor'],$body['code']);
+    if (($payload['code']??null)!==null) {
+        if (!is_string($payload['code'])) return null;
+        $body['code_sha256']=achbotPaymentEvidenceCodeDigest($payload['code']);
+    }
+    if (isset($body['proof'])) {
+        $p=$body['proof'];$expected=$body['expected']??null;
+        if (!is_array($p) || !is_array($p['remote']??null) || !is_array($expected)) return null;
+        $remote=$p['remote'];
+        $delta=[];
+        if (array_keys($expected)===array_keys($remote)) {
+            foreach ($remote as $key=>$value) if ($value!==$expected[$key]) $delta[$key]=$value;
+            $body['proof']=['request_id'=>$p['request_id']??null,'delta'=>$delta];
+        } else $body['proof']=['request_id'=>$p['request_id']??null,'remote'=>$remote];
+    }
+    return achbotPaymentEvidenceOperationExpand($pay,$a,$t,$body)===$payload?$body:null;
+}
+function achbotPaymentEvidenceEncodeOperation(array $pay,array $a,array $t,array $payload,?string $original=null): ?string {
+    $purpose=achbotPaymentEvidenceOperationContext($pay,$a,$t);
+    $body=$purpose===null?null:achbotPaymentEvidenceOperationCompact($pay,$a,$t,$payload);
+    if ($body===null) return $original===null?
+        achbotPaymentEvidenceProtect('operation:'.$t['evidence_operation'],$payload):null;
+    $envelope=['body'=>$body];
+    if ($original!==null) {
+        if (!preg_match('/\A[a-f0-9]{64}\z/D',$original)) return null;
+        $envelope['original_sha256']=$original;
+    }
+    return achbotPaymentEvidenceAuthenticate($purpose,$envelope);
+}
+/** Original proof identity survives offline representation conversion.
+ * An ordinary new outcome uses its own stored bytes as before. */
+function achbotPaymentEvidenceDecodeOperation(array $pay,array $a,array $t): ?array {
+    $saved=$t['evidence_payload']??null;
+    if (!is_string($saved)) return null;
+    if (str_starts_with($saved,'achpe1:')) {
+        $payload=achbotPaymentEvidenceUnprotect('operation:'.$t['evidence_operation'],$saved);
+        return $payload===null?null:['payload'=>$payload,'sha256'=>hash('sha256',$saved)];
+    }
+    $purpose=achbotPaymentEvidenceOperationContext($pay,$a,$t);
+    $envelope=$purpose===null?null:achbotPaymentEvidenceOpenAuthenticated($purpose,$saved);
+    if (!$envelope || !is_array($envelope['body']??null) ||
+        array_diff(array_keys($envelope),['body','original_sha256'])) return null;
+    $digest=$envelope['original_sha256']??hash('sha256',$saved);
+    if (!is_string($digest) || !preg_match('/\A[a-f0-9]{64}\z/D',$digest)) return null;
+    $payload=achbotPaymentEvidenceOperationExpand($pay,$a,$t,$envelope['body']);
+    return $payload===null?null:['payload'=>$payload,'sha256'=>$digest];
+}
+
 /** Reserve identity and original intent BEFORE any outbound mutation.
  * Optional guard is a SQL-only, current collision recheck owned by coordinator.
  */
@@ -892,7 +1038,7 @@ function achbotPaymentEvidenceReserve(mysqli $db,int $payId,array $evidence,stri
     try {
         achbotPaymentEvidenceRequireAutocommit($db);$db->begin_transaction();
         [$pay,$a]=achbotPaymentEvidenceReadLocked($db,$payId);
-        $p=$a?achbotPaymentEvidenceSnapshot($a):null;
+        $p=$a && $pay?achbotPaymentEvidenceSnapshot($pay,$a):null;
         if (!$pay || !$p || $pay['state']==='declined' ||
             !hash_equals($p['pay_sha256'],achbotPaymentEvidencePayFingerprint($pay)) ||
             !in_array($pay['state'],['pending','have_sent','service_superseded','approved','auto_cart_approved','paid','paid_with_wallet'],true) ||
@@ -932,7 +1078,8 @@ function achbotPaymentEvidenceReserve(mysqli $db,int $payId,array $evidence,stri
             $payload=['v'=>1,'expected'=>$evidence,'mode'=>$mode,'operation'=>$op,
                 'code'=>$code,'pay_sha256'=>$p['pay_sha256'],'quote_sha256'=>$p['quote_sha256'],
                 'profile_sha256'=>$p['profile_sha256'],'actor'=>(int)$pay['user_id']];
-            $sealed=achbotPaymentEvidenceProtect('operation:'.$op,$payload);
+            $sealed=achbotPaymentEvidenceEncodeOperation($pay,$a,
+                ['attempt_id'=>$aid,'provider'=>$provider,'evidence_operation'=>$op],$payload);
             $q=$db->prepare("INSERT INTO payment_transactions
                 (attempt_id,provider,payment_id,observed_status,evidence_state,evidence_operation,evidence_payload)
                 VALUES (?,?,?,'reserved','reserved',?,?)");
@@ -994,31 +1141,35 @@ function achbotPaymentEvidenceStoreOutcome(mysqli $db,array $handle,string $stat
     try {
         achbotPaymentEvidenceRequireAutocommit($db);$db->begin_transaction();
         $payId=(int)$handle['pay_id'];$tid=(int)$handle['transaction_id'];$op=(string)$handle['operation'];
-        $q=$db->prepare('SELECT id FROM pays WHERE id=? FOR UPDATE');
-        $q->bind_param('i',$payId);$q->execute();$q->get_result();$q->close();
+        $q=$db->prepare('SELECT * FROM pays WHERE id=? FOR UPDATE');
+        $q->bind_param('i',$payId);$q->execute();$pay=$q->get_result()->fetch_assoc();$q->close();
         $q=$db->prepare('SELECT * FROM payment_attempts WHERE pay_row_id=? FOR UPDATE');
         $q->bind_param('i',$payId);$q->execute();$a=$q->get_result()->fetch_assoc();$q->close();
         // Persist the actual outcome of the original evidence operation.
-        if (!$a) {
+        if (!$a || !$pay) {
             $db->rollback();return false;
         }
         $q=$db->prepare('SELECT * FROM payment_transactions WHERE id=? AND attempt_id=? AND evidence_operation=? FOR UPDATE');
         $q->bind_param('iis',$tid,$a['id'],$op);$q->execute();$t=$q->get_result()->fetch_assoc();$q->close();
         if (!$t) {$db->rollback();return false;}
         if ($t['evidence_state']==='proven') {$db->rollback();return $state==='proven';}
-        $payload=achbotPaymentEvidenceUnprotect('operation:'.$op,(string)$t['evidence_payload']);
+        $decoded=achbotPaymentEvidenceDecodeOperation($pay,$a,$t);
+        $payload=$decoded['payload']??null;
         if (!$payload) {$db->rollback();return false;}
         foreach ($changes as $k=>$v) {
             if (!in_array($k,['proof','reason','last_http'],true)) continue;
             $payload[$k]=$v;
         }
-        $saved=achbotPaymentEvidenceProtect('operation:'.$op,$payload);
-        $q=$db->prepare("UPDATE payment_transactions SET evidence_state=?,observed_status=?,
-            evidence_payload=?,evidence_proven_at=CASE WHEN ?='proven' THEN NOW() ELSE NULL END
-            WHERE id=? AND evidence_operation=? AND evidence_state<>'proven'");
-        $q->bind_param('ssssis',$state,$state,$saved,$state,$tid,$op);
-        if (!$q->execute() || $q->affected_rows!==1) throw new RuntimeException('payment_evidence_outcome_unconfirmed');
-        $q->close();
+        $saved=achbotPaymentEvidenceEncodeOperation($pay,$a,$t,$payload);
+        if ($saved!==$t['evidence_payload'] || $state!==$t['evidence_state'] ||
+            $state!==$t['observed_status'] || $t['evidence_proven_at']!==null) {
+            $q=$db->prepare("UPDATE payment_transactions SET evidence_state=?,observed_status=?,
+                evidence_payload=?,evidence_proven_at=CASE WHEN ?='proven' THEN NOW() ELSE NULL END
+                WHERE id=? AND evidence_operation=? AND evidence_state<>'proven'");
+            $q->bind_param('ssssis',$state,$state,$saved,$state,$tid,$op);
+            if (!$q->execute() || $q->affected_rows!==1) throw new RuntimeException('payment_evidence_outcome_unconfirmed');
+            $q->close();
+        }
         $aid=(int)$a['id'];
         $q=$db->prepare("UPDATE payment_attempts SET evidence_state=? WHERE id=? AND evidence_state<>'proven'");
         $q->bind_param('si',$state,$aid);$q->execute();$q->close();
@@ -1039,8 +1190,9 @@ function achbotPaymentEvidenceConsume(mysqli $db,array $handle): array {
         $q=$db->prepare('SELECT *,TIMESTAMPDIFF(SECOND,evidence_dispatched_at,NOW()) AS dispatch_age
             FROM payment_transactions WHERE id=? AND attempt_id=? AND evidence_operation=? FOR UPDATE');
         $q->bind_param('iis',$tid,$a['id'],$op);$q->execute();$t=$q->get_result()->fetch_assoc();$q->close();
-        $p=$a?achbotPaymentEvidenceSnapshot($a):null;
-        $payload=$t?achbotPaymentEvidenceUnprotect('operation:'.$op,(string)$t['evidence_payload']):null;
+        $p=$a && $pay?achbotPaymentEvidenceSnapshot($pay,$a):null;
+        $decoded=$t?achbotPaymentEvidenceDecodeOperation($pay,$a,$t):null;
+        $payload=$decoded['payload']??null;
         if (!$pay || !$p || !$payload || $payload['profile_sha256']!==$p['profile_sha256'] ||
             $payload['pay_sha256']!==achbotPaymentEvidencePayFingerprint($pay) ||
             $payload['quote_sha256']!==$p['quote_sha256']) {$db->rollback();return $bad;}
@@ -1154,19 +1306,22 @@ function achbotPaymentEvidenceConsume(mysqli $db,array $handle): array {
 function achbotPaymentEvidenceGetProof(mysqli $db,int $payId): ?array {
     if ($payId<=0 || !achbotPaymentEvidenceSchemaReady($db)) return null;
     try {
-        $q=$db->prepare("SELECT t.*,a.pay_row_id,a.evidence_profile
-            FROM payment_transactions t JOIN payment_attempts a ON a.id=t.attempt_id
+        $q=$db->prepare("SELECT t.*,a.pay_row_id,a.evidence_profile,a.evidence_code,a.evidence_code_sha256,p.user_id
+            FROM payment_transactions t JOIN payment_attempts a ON a.id=t.attempt_id JOIN pays p ON p.id=a.pay_row_id
             WHERE a.pay_row_id=? AND t.evidence_state='proven' ORDER BY t.id LIMIT 2");
         $q->bind_param('i',$payId);$q->execute();$rows=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
         if (count($rows)!==1) return null;
         $t=$rows[0];$op=(string)$t['evidence_operation'];
-        $payload=achbotPaymentEvidenceUnprotect('operation:'.$op,(string)$t['evidence_payload']);
+        $a=['id'=>$t['attempt_id'],'pay_row_id'=>$t['pay_row_id'],'provider'=>$t['provider'],
+            'evidence_code'=>$t['evidence_code'],'evidence_code_sha256'=>$t['evidence_code_sha256']];
+        $decoded=achbotPaymentEvidenceDecodeOperation(['id'=>$payId,'user_id'=>$t['user_id']],$a,$t);
+        $payload=$decoded['payload']??null;
         if (!$payload || !is_array($payload['proof']??null) ||
             $payload['profile_sha256']!==hash('sha256',(string)$t['evidence_profile'])) return null;
         return ['transaction_id'=>(int)$t['id'],'pay_id'=>$payId,'attempt_id'=>(int)$t['attempt_id'],
             'operation'=>$op,'mode'=>$payload['mode'],'pay_sha256'=>$payload['pay_sha256'],
             'quote_sha256'=>$payload['quote_sha256'],'profile_sha256'=>$payload['profile_sha256'],
-            'proof_sha256'=>hash('sha256',(string)$t['evidence_payload']),
+            'proof_sha256'=>$decoded['sha256'],
             'evidence'=>$payload['expected'],'consumption'=>$payload['proof']];
     } catch (Throwable $e) {return null;}
 }
@@ -1179,16 +1334,17 @@ function achbotPaymentEvidenceValidateProofLocked(mysqli $db,array $pay,array $p
         $payId=(int)$pay['id'];$tid=(int)($proof['transaction_id']??0);
         $q=$db->prepare('SELECT * FROM payment_attempts WHERE pay_row_id=? FOR UPDATE');
         $q->bind_param('i',$payId);$q->execute();$a=$q->get_result()->fetch_assoc();$q->close();
-        $p=$a?achbotPaymentEvidenceSnapshot($a):null;
+        $p=$a && $pay?achbotPaymentEvidenceSnapshot($pay,$a):null;
         // Previously proven money stays valid even after service invalidation.
         if (!$p ||
             $p['pay_sha256']!==achbotPaymentEvidencePayFingerprint($pay)) return false;
         $q=$db->prepare('SELECT * FROM payment_transactions WHERE id=? AND attempt_id=? FOR UPDATE');
         $q->bind_param('ii',$tid,$a['id']);$q->execute();$t=$q->get_result()->fetch_assoc();$q->close();
         if (!$t || $t['evidence_state']!=='proven' || $t['evidence_proven_at']===null ||
-            ($proof['operation']??null)!==$t['evidence_operation'] ||
-            ($proof['proof_sha256']??null)!==hash('sha256',(string)$t['evidence_payload'])) return false;
-        $payload=achbotPaymentEvidenceUnprotect('operation:'.$t['evidence_operation'],(string)$t['evidence_payload']);
+            ($proof['operation']??null)!==$t['evidence_operation']) return false;
+        $decoded=achbotPaymentEvidenceDecodeOperation($pay,$a,$t);
+        if (!$decoded || ($proof['proof_sha256']??null)!==$decoded['sha256']) return false;
+        $payload=$decoded['payload'];
         return $payload && is_array($payload['proof']??null) &&
             $payload['profile_sha256']===$p['profile_sha256'] &&
             $payload['pay_sha256']===$p['pay_sha256'] && $payload['quote_sha256']===$p['quote_sha256'] &&

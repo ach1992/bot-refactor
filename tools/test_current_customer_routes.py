@@ -1242,7 +1242,7 @@ def main():
         def browser(pid,h,**opts):
             return run('browser_issue',pay=int(pid),hash=h,**opts)
         def facts(pid):
-            return sql(f"SELECT p.hash_id,p.price,COALESCE(p.checkout_operation_id,0),COALESCE(a.id,0),COALESCE(a.stage,''),COALESCE(a.local_amount_toman,0) FROM pays p LEFT JOIN payment_attempts a ON a.pay_row_id=p.id WHERE p.id={pid}").split('\t')
+            return sql(f"SELECT p.hash_id,p.price,COALESCE(p.checkout_operation_id,0),COALESCE(a.id,0),COALESCE(a.stage,''),CASE WHEN a.id IS NULL THEN 0 ELSE p.price END FROM pays p LEFT JOIN payment_attempts a ON a.pay_row_id=p.id WHERE p.id={pid}").split('\t')
         def wait_gate(key,job):
             path=w/('gate_'+key+'.ready')
             until=time.monotonic()+10

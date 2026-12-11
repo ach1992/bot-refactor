@@ -128,9 +128,9 @@ def main():
             currency='usd' if method=='nowpayments' else ('USDT' if method=='manual_usdt' else ('TRX' if method=='manual_trx' else 'toman'))
             amount='2.05' if currency.lower() in ('usd','usdt','trx') else '100001'
             checkout='https://fixture.invalid/checkout' if hosted else json.dumps(intent,separators=(',',':'))
-            sql(f"""INSERT INTO payment_attempts(pay_row_id,provider,order_hash,provider_reference,
-                 quote_amount,quote_currency,local_amount_toman,checkout_url,created_at,wallet_invoice_sha256)
-                 VALUES ({pid},'{method}','{name}',{reference},{amount},'{currency}',100001,
+            sql(f"""INSERT INTO payment_attempts(pay_row_id,provider,provider_reference,
+                 quote_amount,quote_currency,checkout_url,created_at,wallet_invoice_sha256)
+                 VALUES ({pid},'{method}',{reference},{amount},'{currency}',
                  '{checkout}',UTC_TIMESTAMP()-INTERVAL 10 MINUTE,{chr(39)+chr(39) if admit else 'NULL'})""")
             if admit:
                 assert php('issue',pid,method=method,api=api)=={'ok':True}
@@ -245,6 +245,7 @@ def main():
                 server.messages[str(ident)]=dict(row)
                 assert php('reserve',pid,mode,row=row),pid
                 assert php('consume',pid,mode)['status']=='proven'
+                assert sql(f"SELECT LEFT(t.evidence_payload,7) FROM payment_transactions t JOIN payment_attempts a ON a.id=t.attempt_id WHERE a.pay_row_id={pid}")=='achpa1:'
                 rejected('tampered_api_proof',pid,mode,'payment_credit_api_proof',basis='api',stored_proof=True,tamper=True)
                 accept('consumed_sms_proven',pid,mode,basis='api',stored_proof=True)
                 pid,_=seed('gift_card',mode+'-giftapi',api=True,receipt=False)
@@ -257,6 +258,8 @@ def main():
                 assert php('giftverify',pid,mode,method='gift_card')['status']=='active'
                 assert php('giftreserve',pid,mode,method='gift_card',card=server.card)
                 assert php('consume',pid,mode,method='gift_card')['status']=='proven'
+                stored=sql(f"SELECT t.evidence_payload FROM payment_transactions t JOIN payment_attempts a ON a.id=t.attempt_id WHERE a.pay_row_id={pid}")
+                assert stored.startswith('achpa1:') and code not in stored
                 accept('consumed_gift_api',pid,mode,basis='api',stored_proof=True,method='gift_card')
             assert sql('SELECT COUNT(*) FROM wallet_entries WHERE balance_after<>balance_before+delta_toman')=='0'
             assert sql("SELECT COUNT(*) FROM wallet_entries w LEFT JOIN payment_attempts a ON a.wallet_credit_entry_id=w.id WHERE a.id IS NULL")=='0'

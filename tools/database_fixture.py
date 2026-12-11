@@ -25,6 +25,102 @@ INSERT INTO chats (id,user_id,create_date,title,category,state,rate) VALUES(7,10
 INSERT INTO chats_info (id,chat_id,sent_date,msg_type,text) VALUES (70,7,1700000000,'USER','Existing message');
 """
 
+def owned_table_file_metrics(work:Path,db:str,table:str,metadata:dict) -> dict:
+    """Measure an owned file separately from MariaDB's metadata observation.
+
+    InnoDB can allocate/extend a tablespace in the background, and metadata
+    and stat are not one atomic sample. Keep both observations, but use the
+    filesystem's actual length and allocated blocks for physical metrics.
+    An inconsistent table identity/layout is still a hard failure.
+    """
+    assert (work/'.achbot-access-db').is_file() and db in NAMES
+    assert metadata['schema']==db and metadata['table']==table
+    assert metadata['engine']=='InnoDB' and metadata['layout']=='file_per_table',metadata
+    path=Path(metadata['filename'])
+    if not path.is_absolute():path=work/'data'/path
+    assert path.resolve()==(work/'data'/db/(table+'.ibd')).resolve(),metadata
+    st=path.stat()
+    observed_file=int(metadata['file_bytes'])
+    observed_allocated=int(metadata['allocated_bytes'])
+    assert st.st_size>0 and st.st_blocks>=0 and observed_file>0 and observed_allocated>=0,metadata
+    return {'file_bytes':st.st_size,'allocated_bytes':st.st_blocks*512,
+        'metadata_file_bytes':observed_file,'metadata_allocated_bytes':observed_allocated,
+        'metadata_matches_filesystem':observed_file==st.st_size and observed_allocated==st.st_blocks*512}
+
+
+def owned_resource_measurement(w,env,db,resources):
+    """Sample existing isolated migration subprocess and MariaDB resource costs."""
+    import resource
+    assert (w/'.achbot-access-db').is_file() and db in NAMES
+    def sql(q):return sql_command(w,env,q,db).strip()
+    def file_bytes(directory,exclude=()):
+        total=0
+        for path in directory.rglob('*'):
+            if any(base==path or base in path.parents for base in exclude):continue
+            try:
+                if path.is_file():total+=path.stat().st_blocks*512
+            except FileNotFoundError:pass
+        return total
+    db_pid=int((w/'mysql.pid').read_text())
+    def rss_bytes(pid,key):
+        try:
+            for line in Path(f'/proc/{pid}/status').read_text().splitlines():
+                if line.startswith(key+':'):return int(line.split()[1])*1024
+        except (FileNotFoundError,ProcessLookupError):pass
+        return 0
+    status_names=('Created_tmp_tables','Created_tmp_disk_tables','Innodb_os_log_written','Innodb_data_written')
+    def server_status():
+        rows=sql("SHOW GLOBAL STATUS WHERE Variable_name IN ("+','.join("'"+k+"'" for k in status_names)+")")
+        return {k:int(v) for line in rows.splitlines() for k,v in [line.split('\t')]}
+    def measured_run(cmd,child_env,label,stdin=None):
+        # Linux process samples and actual owned workspace/data file
+        # allocations, plus MariaDB counters. Unlinked temporary files
+        # and between-sample peaks are not measured file allocations.
+        tmpdir=Path(sql('SELECT @@tmpdir')).resolve()
+        assert tmpdir==w or w in tmpdir.parents
+        db_before=server_status()
+        with tempfile.TemporaryFile() as out,tempfile.TemporaryFile() as err:
+            start=time.monotonic();usage=resource.getrusage(resource.RUSAGE_CHILDREN)
+            initial=file_bytes(w/'data');peak=initial
+            nondata_initial=file_bytes(w,exclude=(w/'data',))
+            nondata_peak=nondata_initial;rss=0
+            db_rss_initial=rss_bytes(db_pid,'VmRSS');db_rss_peak=db_rss_initial
+            proc=subprocess.Popen(cmd,env=child_env,stdin=stdin,stdout=out,stderr=err)
+            while proc.poll() is None:
+                rss=max(rss,rss_bytes(proc.pid,'VmHWM'))
+                db_rss_peak=max(db_rss_peak,rss_bytes(db_pid,'VmRSS'))
+                peak=max(peak,file_bytes(w/'data'))
+                nondata_peak=max(nondata_peak,file_bytes(w,exclude=(w/'data',)))
+                if time.monotonic()-start>600:
+                    proc.kill();proc.wait();raise RuntimeError('disposable measurement timed out')
+                time.sleep(.025)
+            end=resource.getrusage(resource.RUSAGE_CHILDREN);seconds=time.monotonic()-start
+            db_after=server_status()
+            resources[label]={'seconds':seconds,'peak_rss_bytes_sampled':rss,
+                'db_rss_initial_bytes':db_rss_initial,'db_rss_peak_bytes_sampled':db_rss_peak,
+                'data_bytes_initial':initial,'data_bytes_peak_sampled':peak,
+                'nondata_bytes_initial':nondata_initial,'nondata_bytes_peak_sampled':nondata_peak,
+                'server_status_delta':{key:db_after[key]-value for key,value in db_before.items() if key in db_after},
+                'cpu_user_seconds':end.ru_utime-usage.ru_utime,'cpu_system_seconds':end.ru_stime-usage.ru_stime}
+            out.seek(0);err.seek(0)
+            return subprocess.CompletedProcess(cmd,proc.returncode,out.read().decode(),err.read().decode())
+    return measured_run
+
+def owned_table_inventory(w,env,db,tables):
+    def sql(q,db):return sql_command(w,env,q,db).strip()
+    sql('ANALYZE TABLE '+','.join(tables),db)
+    fields=('schema','table','engine','estimated_rows','data_bytes','index_bytes','free_bytes','space','file_bytes','allocated_bytes','filename','layout')
+    rows=[dict(zip(fields,line.split('\t'),strict=True)) for line in sql((ROOT/'tools/storage_reclaim_inventory.sql').read_text(),db).splitlines()]
+    result={}
+    for row in rows:
+        if row['table'] not in tables:continue
+        physical=owned_table_file_metrics(w,db,row['table'],row)
+        result[row['table']]={**{key:int(row[key]) for key in
+            ('estimated_rows','data_bytes','index_bytes','free_bytes')},**physical}
+    assert set(result)==set(tables)
+    return result
+
+
 def current_schema_tables() -> set[str]:
     """Use the exact canonical DDL projection, never a copied table count."""
     from payment_readiness_preflight import schema_contract
