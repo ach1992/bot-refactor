@@ -88,7 +88,7 @@ $notifyHold=static function(string $remark,int $index,string $reason) use (
 
 
 /**
- * R1-A: Freeze initial batch membership by Marzban username, not numeric
+ * Freeze initial batch membership by Native username, not numeric
  * position in a later /api/users response. Store a compact durable manifest
  * plus bounded chunks in original setting rows (TEXT <= 65535 bytes).
  *

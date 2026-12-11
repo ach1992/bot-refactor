@@ -23,6 +23,7 @@ $report = [
     'scope' => 'read_only_local_source_and_database',
     'checks' => &$checks,
     'schema' => [],
+    'schema_surplus' => null,
     'methods' => [],
     'payment_apis' => [],
     'limitations' => [
@@ -57,6 +58,12 @@ function available($value): bool {
 function textValue($value): string {
     return is_string($value) ? $value : '';
 }
+/** Report observed names absent from the canonical metadata contract. */
+function surplusSchemaNames(array $actual,array $expected): array {
+    $names=array_map('strval',array_keys(array_diff_key($actual,$expected)));
+    sort($names,SORT_STRING);
+    return $names;
+}
 /** Compare the metadata projection generated from the exact consolidated DDL.
  * No SQL from the contract is executed and no arbitrary table names are queried. */
 function inspectSchema(mysqli $db,array $expected): bool {
@@ -74,6 +81,24 @@ function inspectSchema(mysqli $db,array $expected): bool {
         $indexes[$r['TABLE_NAME']][$r['INDEX_NAME']][]=
             [$r['COLUMN_NAME'],(int)$r['NON_UNIQUE']===0,$r['SUB_PART']];
     }
+    // Reuse the existing metadata reads. An extra base table is reported
+    // once, not as a second list of its columns and indexes.
+    $extraTables=surplusSchemaNames($tables,$expected);
+    $extraColumns=[];$extraIndexes=[];
+    foreach ($expected as $table=>$spec) {
+        if (!isset($tables[$table])) continue;
+        $names=surplusSchemaNames($columns[$table]??[],$spec['columns']);
+        if ($names) $extraColumns[$table]=$names;
+        $names=surplusSchemaNames($indexes[$table]??[],$spec['indexes']);
+        if ($names) $extraIndexes[$table]=$names;
+    }
+    ksort($extraColumns,SORT_STRING);ksort($extraIndexes,SORT_STRING);
+    $report['schema_surplus']=['tables'=>$extraTables,
+        'columns'=>(object)$extraColumns,'indexes'=>(object)$extraIndexes];
+    $surplus=(bool)($extraTables || $extraColumns || $extraIndexes);
+    finding('schema_surplus',$surplus?'WARN':'PASS',
+        $surplus?'surplus_database_objects_observed':'no_surplus_base_tables_columns_indexes_observed');
+    // Surplus is inventory, not a new readiness restriction.
     $ready=true;
     foreach ($expected as $table=>$spec) {
         $issues=[];

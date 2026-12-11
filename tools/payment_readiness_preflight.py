@@ -105,7 +105,8 @@ def main() -> int:
     report = {"tool": "achbot-payment-readiness-preflight", "report_version": 2,
               "completed": True, "structure_ready": False,
               "payment_configuration_ready": False, "ready_for_isolated_operator_smoke": False,
-              "scope": "read_only_local_source_and_database", "checks": []}
+              "scope": "read_only_local_source_and_database", "checks": [],
+              "schema_surplus": None}
     try:
         head, tree, _ = package_current.identity()
         metadata = authenticate_manifest(args.manifest.read_bytes(),

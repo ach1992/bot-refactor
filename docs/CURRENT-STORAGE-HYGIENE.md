@@ -61,8 +61,9 @@ receipt and operation evidence must not be reset or inferred.
 The database and table defaults are `utf8mb4 / utf8mb4_unicode_ci`.
 Explicit `utf8mb4_bin` and `ascii_bin` identity columns retain their
 semantics; `add_link.token` is binary and `add_link.remark` remains
-case-insensitive. The current supported additive upgrade from the installed
-v0.12.7 baseline is described below.
+case-insensitive. The [earlier upgrade paths](SALES-PROMOTIONS.md#upgrade-and-validation)
+identify the applicable intermediate schema transitions. The current
+v0.16.1 storage cutover is coordinated as described below.
 
 ## Message representation and v0.16.1 transition (#281)
 
@@ -265,9 +266,12 @@ three previews must bind the actual fenced instance. Stop on changed plans or
 any error; neither rerunning partially committed DDL nor enabling a mismatched
 runtime is recovery. Verify no-change previews, exact canonical definitions,
 surviving identities, original evidence and allocation counters before
-activating the new writer. Reconcile and rehearse the original and converted
-backup/runtime/key pairings. The actual installation and release are separate
-owner-authorized gates under #183.
+activating the new writer. The [read-only readiness diagnostic](PAYMENT-READINESS-PREFLIGHT.md)
+reports observed surplus schema objects; its readiness result is not a
+substitute for the exact post-cutover definition and data comparison.
+Reconcile and rehearse the original and converted backup/runtime/key pairings.
+The actual installation and release are separate owner-authorized gates
+under #183.
 
 The existing `tools/test_message_storage_migration.py` qualification exercises
 this combined sequence with the actual archived v0.16.1 checkout, its original

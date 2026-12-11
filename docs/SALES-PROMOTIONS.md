@@ -562,11 +562,14 @@ credit or a proven sale.
 
 ## Upgrade and validation
 
-The consolidated fresh schema is canonical. For existing installations,
-generate review-only migration plans from the exact target release checkout,
-using the actual installed schema and not just the reported release label:
+The consolidated fresh schema is canonical. Existing installations must
+select the transition by verified source, schema and data, not just the
+reported release label. The current storage transition is the coordinated
+v0.16.1 cutover; the earlier promotion and lifecycle transitions below are
+intermediate steps, not direct upgrades to the current schema. Use the
+matching private source checkout and review the applicable plans.
 
-| Verified installed schema | Generate review-only SQL |
+| Verified installed baseline | Applicable transition or review-only plan |
 | --- | --- |
 | v0.12.7 (37 tables) | `python3 tools/promotion_252_schema_plan.py`, then `python3 tools/lifecycle_281_schema_plan.py`, then `python3 tools/plan_282_schema_plan.py`, then `python3 tools/phone_286_schema_plan.py`, then `python3 tools/broadcast_pin_281_schema_plan.py`, then `python3 tools/broadcast_auto_281_schema_plan.py`, then `python3 tools/customer_group_252_schema_plan.py` |
 | v0.13.0, v0.13.1 or v0.13.2 (45 tables, identical schema Git blob `84950802b91f22e805b0f477deeced587e0b5233`) | `python3 tools/promotion_252_schema_plan.py --from-qa-broadcast`, then `python3 tools/lifecycle_281_schema_plan.py`, then `python3 tools/plan_282_schema_plan.py`, then `python3 tools/phone_286_schema_plan.py`, then `python3 tools/broadcast_pin_281_schema_plan.py`, then `python3 tools/broadcast_auto_281_schema_plan.py`, then `python3 tools/customer_group_252_schema_plan.py` |
@@ -577,11 +580,15 @@ using the actual installed schema and not just the reported release label:
 | Exact retained-pin schema, pre-automatic-history | `python3 tools/broadcast_auto_281_schema_plan.py`, then `python3 tools/customer_group_252_schema_plan.py` |
 | Exact automatic-history schema, pre-customer-group working capacity | `python3 tools/customer_group_252_schema_plan.py` |
 | Exact pre-Package 4 canonical schema (SHA-256 `fbd234a29b130e7d55a7351be4e51cf037cf68a104c27ebc6b835bfd6762df82`) | `python3 tools/broadcast_252_schema_plan.py` |
-| Already upgraded to the exact current canonical schema | No schema transition; verify actual structure and data. |
+| Verified v0.16.1 source/schema and original data | [Coordinated storage cutover (#281)](CURRENT-STORAGE-HYGIENE.md#coordinated-v0161-cutover-281); review all three previews and guarded transitions together, not runtime-only. |
+| Already upgraded to the exact current canonical schema | No DDL replay; verify actual structure, data and conversion provenance (schema identity alone does not prove the data transition). |
 
-All earlier applicable sequences must reach the exact pre-Package 4
-canonical schema before generating the final broadcast cutover plan.
-Do not run the cutover against an unverified installed schema.
+The earlier applicable sequences must reach the exact pre-Package 4
+canonical schema before generating the broadcast cutover plan. That plan
+targets the published predecessor schema, not the latest consolidated DDL.
+Reconcile the actual v0.16.1 source/schema/data and settings before selecting
+the coordinated storage cutover. Do not assume that applying the older
+schema plans establishes v0.16.1 data or runtime readiness.
 
 The broadcast cutover requires an independently verified full backup and
 restore rehearsal and an exclusive writer fence (webhook, Cron, administration
@@ -608,7 +615,9 @@ value exactly, and only then retires the old catalogue columns. Legacy zero
 values are retained; no financial or original quote/evidence rows are rewritten.
 Use the MariaDB client without --force and stop on error; DDL autocommits,
 so a partially applied transition needs explicit reconciliation/recovery.
-Check final canonical structure and data before resuming writers.
+Check the exact intended intermediate schema and preserved data after each
+transition; before resuming writers, verify the final target schema and
+the corresponding runtime/data pairing.
 The phone transition is only for the approved legacy-OFF mapping; enabled,
 ambiguous or already converted phone policy requires its own disposition.
 The retained-pin transition preserves recorded flags, historical action
