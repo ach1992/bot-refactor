@@ -20,7 +20,7 @@ function achbotHostedBrowserReturn(mysqli $db,string $method,string $reference,s
             // authenticated merchant IPN can admit the child for verification.
             $p=achbotProviderRow($db,"SELECT p.state,a.wallet_credit_entry_id
                 FROM pays p JOIN payment_attempts a ON a.pay_row_id=p.id
-                WHERE p.hash_id=? AND a.order_hash=? AND a.provider='nowpayments'",'ss',[$hash,$hash]);
+                WHERE p.hash_id=? AND a.provider='nowpayments'",'s',[$hash]);
             if ($p && $p['wallet_credit_entry_id']!==null && $p['state']==='paid') $state='paid';
             elseif ($p && in_array($p['state'],['pending','send'],true)) $state='pending';
         } elseif (in_array($method,['zarinpal','nextpay'],true) &&

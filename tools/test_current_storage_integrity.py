@@ -26,8 +26,8 @@ INSERT INTO orders_list(id,userid,token,fileid,server_id,remark,uuid,expire_date
 INSERT INTO increase_order(id,userid,server_id,remark,amount,date,volume,day) VALUES(22,'1001',3,'fixture-account',100,'1700000000',2,NULL);
 INSERT INTO pays(id,hash_id,user_id,type,price,request_date,state,description,admins_messages,approved_by)
  VALUES(23,'fixture-payment',1001,'INCREASE_WALLET',100,1700000000,'paid','original receipt text','original staff receipt',9001);
-INSERT INTO payment_attempts(id,pay_row_id,provider,order_hash,quote_amount,quote_currency,stage,review_notice_claim_token,evidence_review_sent_at,evidence_projection_checked_at)
- VALUES(24,23,'bank_transfer','fixture-payment',100,'toman','done',REPEAT('b',32),'2026-10-26 05:01:00','2026-10-26 05:02:00');
+INSERT INTO payment_attempts(id,pay_row_id,provider,quote_amount,quote_currency,stage,review_notice_claim_token,evidence_review_sent_at,evidence_projection_checked_at)
+ VALUES(24,23,'bank_transfer',100,'toman','done',REPEAT('b',32),'2026-10-26 05:01:00','2026-10-26 05:02:00');
 UPDATE users SET wallet=-100 WHERE userid=1001;
 INSERT INTO wallet_entries(id,source_kind,source_ref,leg,user_row_id,userid,delta_toman,balance_before,balance_after,actor_userid,created_at)
  SELECT 25,'opening','fixture-opening',1,id,userid,-100,0,-100,9001,'2026-10-26 05:00:00' FROM users WHERE userid=1001;

@@ -54,7 +54,7 @@ function achbotApiPaymentContext(mysqli $db,string $hash,int $actor=0): ?array {
         $q->execute();$pay=$q->get_result()->fetch_assoc();$q->close();
         if (!$pay || ($actor>0 && (int)$pay['user_id']!==$actor)) return null;
         $attempt=achbotApiPaymentAttempt($db,(int)$pay['id']);
-        $profile=$attempt && achbotCurrentReceiptPin($attempt)?achbotPaymentEvidenceSnapshot($attempt):null;
+        $profile=$attempt && achbotCurrentReceiptPin($attempt)?achbotPaymentEvidenceSnapshot($pay,$attempt):null;
         return $profile===null?null:['pay'=>$pay,'attempt'=>$attempt,'profile'=>$profile];
     } catch (Throwable $e) {return null;}
 }
@@ -144,7 +144,7 @@ function achbotApiPaymentSmsUniqueLocked(mysqli $db,array $evidence,int $id): bo
     // fail once 201 issued the same exact amount.
     $cursor=0;$matches=[];
     do {
-        $q=$db->prepare("SELECT a.*,p.state AS pay_state
+        $q=$db->prepare("SELECT a.*,p.state AS pay_state,p.hash_id AS pay_hash,p.price AS pay_price
             FROM payment_attempts a JOIN pays p ON p.id=a.pay_row_id
             WHERE a.provider='bank_transfer' AND a.evidence_profile IS NOT NULL
               AND a.quote_currency='toman' AND a.quote_amount=?
@@ -158,7 +158,7 @@ function achbotApiPaymentSmsUniqueLocked(mysqli $db,array $evidence,int $id): bo
             // independently proven consumed via the original evidence journal.
             if(in_array($a['pay_state'],['approved','auto_cart_approved','paid','paid_with_wallet'],true) &&
                 achbotPaymentEvidenceGetProof($db,$cursor)!==null)continue;
-            $p=achbotPaymentEvidenceSnapshot($a);
+            $p=achbotPaymentEvidenceSnapshot(['id'=>$cursor,'hash_id'=>$a['pay_hash'],'price'=>$a['pay_price']],$a);
             if($p===null)return false;
             if(achbotPaymentEvidenceSmsMatches($evidence,$a,$p)) {
                 if($cursor!==$id || $matches) return false;

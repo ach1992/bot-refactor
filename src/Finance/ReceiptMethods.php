@@ -297,7 +297,7 @@ function achbotCreditVerifyApiLocked(mysqli $db,array $pay,array $attempt,array 
 function achbotCreditVerifyNowpaymentsLocked(mysqli $db,array $pay,array $attempt,array $proof,int $actor,int $primary): ?int {
     if ($actor!==0 || !achbotNpValidFinalAmount($attempt,$proof) ||
         (string)($proof['invoice_id']??'')!==(string)$attempt['provider_reference'] ||
-        (string)($proof['order_id']??'')!==(string)$attempt['order_hash'] ||
+        (string)($proof['order_id']??'')!==(string)$pay['hash_id'] ||
         achbotHasUnscopedPaymentReferenceCollision($db,(string)$attempt['provider_reference'],(int)$pay['id']))
         throw new RuntimeException('payment_credit_nowpayments_proof');
     return achbotCreditHostedEvidenceLocked($db,$attempt,(string)($proof['payment_id']??''));
@@ -320,7 +320,7 @@ function achbotCreditVerifyZarinpalLocked(mysqli $db,array $pay,array $attempt,a
     // 101 recovery is permitted only for the newly issued merchant-pinned
     // contract. The common credit path also checks the captured profile.
     $verified=in_array($status,[100,'100'],true) ||
-        (in_array($status,[101,'101'],true) && !empty($attempt['wallet_merchant_profile']));
+        (in_array($status,[101,'101'],true) && !empty($attempt['evidence_profile']));
     return achbotCreditVerifyReferenceLocked($db,$pay,$attempt,$proof,$actor,$verified);
 }
 

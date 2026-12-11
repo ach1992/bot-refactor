@@ -54,6 +54,7 @@ class SoapClient {
 }
 $db=new mysqli('localhost','root','',$argv[3],0,$argv[2]);$db->set_charset('utf8mb4');
 $c=json_decode($argv[5],true,512,JSON_THROW_ON_ERROR);
+if (isset($c['webhook'])) $GLOBALS['telegramWebhookSecret']=$c['webhook'];
 $connection=$db;$botUrl='https://bot.fixture.invalid/';$botUsername='fixture_bot';
 $paymentKeys=['nextpay'=>'next-original','zarinpal'=>'zarin-original','nowpayment'=>'np-original','manualUsdtRateToman'=>100];
 $nowpaymentsIpnSecret='fixture-ipn';
@@ -175,6 +176,69 @@ try {
 from operational_report_fixture import with_message_ack
 PHP=with_message_ack(PHP)
 
+def start_merchant_peer(dbcheck):
+    calls=[];responses={};errors=[];lock=threading.Lock()
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self,*a):pass
+        def dispatch(self):
+            try:
+                wire=self.rfile.read(int(self.headers.get('Content-Length',0)))
+                if self.path.startswith('/next/'):
+                    body={k:v[0] for k,v in parse_qs(wire.decode()).items()}
+                else:body=json.loads(wire) if wire else {}
+                with lock:
+                    calls.append((self.command,self.path,body,self.headers.get('X-Api-Key')))
+                    response=responses[self.path]
+                # A second DB session can write the original rows during
+                # HTTP. This is a real check for released SQL row locks.
+                dbcheck()
+                if callable(response):response=response()
+                http,payload=response
+                data=json.dumps(payload).encode()
+                self.send_response(http);self.send_header('Content-Type','application/json')
+                self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
+            except Exception as e:
+                errors.append(repr(e));self.send_error(500)
+        do_POST=dispatch
+        do_GET=dispatch
+    server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
+    thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+    base='http://127.0.0.1:'+str(server.server_port)
+    return server,thread,base,calls,responses,errors
+
+def copy_hosted_source(root,source):
+    members=set(package.members())|{'src/Finance/WalletReports.php','src/Panel/PasarGuardServiceExecution.php','src/Finance/HostedMethods.php','src/Finance/HostedReceipt.php','src/Finance/ReceiptReports.php','tools/admitted_receipt_fixture.php'}
+    for member in members:
+        target=source/member;target.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(root/member,target)
+
+def redirect_hosted_endpoints(source,base):
+    for file,replacements in {
+        'src/Finance/HostedMethods.php':{
+            'https://nextpay.org/nx/gateway/token':base+'/next/issue',
+            'https://nextpay.org/nx/gateway/verify':base+'/next/verify',
+            'https://api.nowpayments.io/v1/invoice':base+'/np/issue'},
+        'src/Finance/GatewayClient.php':{
+            'https://api.nowpayments.io/v1/payment/':base+'/np/payment/'},
+    }.items():
+        p=source/file;s=p.read_text()
+        for before,after in replacements.items():
+            assert s.count(before)==1,(file,before)
+            s=s.replace(before,after)
+        p.write_text(s)
+
+def run_hosted(work,env,driver,source,db,base,mode,op,**kw):
+    p=subprocess.run(['php','-n','-d','extension=mysqlnd','-d','extension=mysqli','-d','extension=curl',
+        '-d','allow_url_fopen=0','-d','disable_functions=exec,shell_exec,system,passthru,popen,proc_open,mail',
+        str(driver),str(source),str(work/'mysql.sock'),db,mode,json.dumps(dict(op=op,**kw)),base],
+        env=env,capture_output=True,text=True,timeout=25)
+    if kw.get('lost_ack'):
+        assert p.returncode==19 and not p.stdout,(p.returncode,p.stdout,p.stderr)
+        return None
+    assert p.returncode==0,(p.returncode,p.stderr)
+    assert all(x.startswith('[AChBot] ') for x in p.stderr.splitlines()),p.stderr
+    try:return json.loads(p.stdout)
+    except json.JSONDecodeError as exc:raise AssertionError((op,p.stdout[-1800:],p.stderr[-1800:])) from exc
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run-disposable',required=True,action='store_true')
@@ -193,63 +257,14 @@ def main():
             UPDATE server_config SET provider_connection_id=2,provider_instance_key=REPEAT('a',32),provider_version='5.5.1',provider_enabled=1 WHERE id=2;
             INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids)
             VALUES(7,1,2,'Fixture',2592000,2147483648,100,'description',1,'fixture','[1,2]');""")
-        calls=[];responses={};errors=[];lock=threading.Lock()
-        class Handler(BaseHTTPRequestHandler):
-            def log_message(self,*a):pass
-            def dispatch(self):
-                try:
-                    wire=self.rfile.read(int(self.headers.get('Content-Length',0)))
-                    if self.path.startswith('/next/'):
-                        body={k:v[0] for k,v in parse_qs(wire.decode()).items()}
-                    else:body=json.loads(wire) if wire else {}
-                    with lock:
-                        calls.append((self.command,self.path,body,self.headers.get('X-Api-Key')))
-                        response=responses[self.path]
-                    # A second DB session can write the original rows during
-                    # HTTP. This is a real check for released SQL row locks.
-                    sql('SET innodb_lock_wait_timeout=1; UPDATE pays SET updated_at=NOW()')
-                    if callable(response):response=response()
-                    http,payload=response
-                    data=json.dumps(payload).encode()
-                    self.send_response(http);self.send_header('Content-Type','application/json')
-                    self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
-                except Exception as e:
-                    errors.append(repr(e));self.send_error(500)
-            do_POST=dispatch
-            do_GET=dispatch
-        server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
-        thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
-        base='http://127.0.0.1:'+str(server.server_port)
+        server,thread,base,calls,responses,errors=start_merchant_peer(
+            lambda:sql('SET innodb_lock_wait_timeout=1; UPDATE pays SET updated_at=NOW()'))
         try:
-            source=work/'source';members=set(package.members())|{'src/Finance/WalletReports.php','src/Panel/PasarGuardServiceExecution.php','src/Finance/HostedMethods.php','src/Finance/HostedReceipt.php','src/Finance/ReceiptReports.php','tools/admitted_receipt_fixture.php'}
-            for member in members:
-                target=source/member;target.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/member,target)
-            for file,replacements in {
-                'src/Finance/HostedMethods.php':{
-                    'https://nextpay.org/nx/gateway/token':base+'/next/issue',
-                    'https://nextpay.org/nx/gateway/verify':base+'/next/verify',
-                    'https://api.nowpayments.io/v1/invoice':base+'/np/issue'},
-                'src/Finance/GatewayClient.php':{
-                    'https://api.nowpayments.io/v1/payment/':base+'/np/payment/'},
-            }.items():
-                p=source/file;s=p.read_text()
-                for before,after in replacements.items():
-                    assert s.count(before)==1,(file,before)
-                    s=s.replace(before,after)
-                p.write_text(s)
+            source=work/'source';copy_hosted_source(ROOT,source)
+            redirect_hosted_endpoints(source,base)
             driver=work/'driver.php';driver.write_text(PHP)
             def run(mode,op,**kw):
-                p=subprocess.run(['php','-n','-d','extension=mysqlnd','-d','extension=mysqli','-d','extension=curl',
-                    '-d','allow_url_fopen=0','-d','disable_functions=exec,shell_exec,system,passthru,popen,proc_open,mail',
-                    str(driver),str(source),str(work/'mysql.sock'),DB,mode,json.dumps(dict(op=op,**kw)),base],
-                    env=env,capture_output=True,text=True,timeout=25)
-                if kw.get('lost_ack'):
-                    assert p.returncode==19 and not p.stdout,(p.returncode,p.stdout,p.stderr)
-                    return None
-                assert p.returncode==0,(p.returncode,p.stderr)
-                assert all(x.startswith('[AChBot] ') for x in p.stderr.splitlines()),p.stderr
-                try:return json.loads(p.stdout)
-                except json.JSONDecodeError as exc:raise AssertionError((op,p.stdout[-1800:],p.stderr[-1800:])) from exc
+                return run_hosted(work,env,driver,source,DB,base,mode,op,**kw)
             def result(mode,op,**kw):
                 r=run(mode,op,**kw);assert r['ok'],r
                 return r['result']
@@ -310,8 +325,8 @@ def main():
                 assert calls[-1][2]==dict(api_key='next-original',amount='100',order_id=str(pid),currency='IRT',
                     callback_uri='https://bot.fixture.invalid/pay/back.php?nextpay&hash_id='+mode+'-next')
                 assert issue(mode,pid,'nextpay')==r and len(calls)==start+1 and bal()==b
-                assert sql(f"SELECT wallet_merchant_profile FROM payment_attempts WHERE pay_row_id={pid}").startswith('achpe1:')
-                assert 'next-original' not in sql(f"SELECT wallet_merchant_profile FROM payment_attempts WHERE pay_row_id={pid}")
+                assert sql(f"SELECT evidence_profile FROM payment_attempts WHERE pay_row_id={pid}").startswith('achpe1:')
+                assert 'next-original' not in sql(f"SELECT evidence_profile FROM payment_attempts WHERE pay_row_id={pid}")
                 case('nextpay_issue_once')
                 reject(mode,'verify','hosted_reference_mismatch',id=pid,method='nextpay',ref='wrong-ref')
                 reject(mode,'verify','payment_credit_owner_mismatch',id=pid,method='nextpay',ref=ref,owner=9002)

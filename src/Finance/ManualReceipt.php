@@ -28,10 +28,10 @@ function achbotManualReceiptReserveLocked(mysqli $db,array $pay,?array $a,string
         achbotCheckoutValidateOriginalLocked($db,$pay,$userId,$operationId);
         $money=($def['manual_quote'])((int)$pay['price'],$method,$network,$keys);
         $s=achbotProviderStatement($db,"INSERT INTO payment_attempts
-            (pay_row_id,provider,order_hash,quote_amount,quote_currency,local_amount_toman,
+            (pay_row_id,provider,quote_amount,quote_currency,
             settlement_currency,checkout_url,stage,wallet_invoice_sha256,service_operation_id)
-            VALUES (?,?,?,?,?,?,?,?,'pending','',?)",'issssissi',
-            [$payId,$method,$pay['hash_id'],$money['amount'],$money['currency'],(int)$pay['price'],
+            VALUES (?,?,?,?,?,?,'pending','',?)",'isssssi',
+            [$payId,$method,$money['amount'],$money['currency'],
             $money['settlement_currency'],$money['destination'],$operationId]);
         $aid=(int)$s->insert_id;$s->close();
         if ($aid<=0) throw new RuntimeException('manual_invoice_insert');
@@ -97,7 +97,7 @@ function achbotManualReceiptCheckApi(mysqli $db,int $payId): string {
                 $def=achbotCreditMethodDefinition((string)$a['provider']);
                 if (!$def || !isset($def['api_checker']) ||
                     !achbotCurrentReceiptPin($a) || !hash_equals($pin,achbotCreditInvoiceFingerprint($pay,$a)) ||
-                    !achbotPaymentEvidenceSnapshot($a))
+                    !achbotPaymentEvidenceSnapshot($pay,$a))
                     throw new DomainException('api_receipt_unadmitted');
                 if (!$db->commit()) throw new RuntimeException('api_receipt_check_commit');
             } catch (Throwable $e) {$db->rollback();throw $e;}

@@ -33,8 +33,6 @@ function achbotGatewayReviewEligible(mysqli $db,int $attemptId,
     if (!$pay || !$a ||
         !in_array((string)$pay['state'],['pending','send','expired','service_superseded'],true) ||
         (int)$pay['price']<=0 ||
-        (int)$a['local_amount_toman']!==(int)$pay['price'] ||
-        !hash_equals((string)$pay['hash_id'],(string)$a['order_hash']) ||
         !hash_equals((string)$pay['payid'],(string)$a['provider_reference']) ||
         (string)$a['provider_reference']==='' ||
         achbotHasUnscopedPaymentReferenceCollision($db,(string)$a['provider_reference'],$payId))
@@ -119,7 +117,7 @@ function achbotGatewayReviewCommit(mysqli $db,int $actor,int $attemptId,
                 if ($decision==='approve') {
                     achbotHostedMerchantSnapshot($current,$attempt);
                     $r=achbotCheckoutSettleReceiptLocked($db,$id,$uid,'manual',[
-                        'merchant_profile_sha256'=>hash('sha256',$attempt['wallet_merchant_profile']),
+                        'merchant_profile_sha256'=>hash('sha256',$attempt['evidence_profile']),
                         'review_digest'=>$locked['digest']],$actor,$primaryOwner);
                 } else {
                     $pay=achbotCheckoutRejectUnfundedLocked($db,$current,$attempt,$actor,$primaryOwner);

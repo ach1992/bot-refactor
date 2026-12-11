@@ -150,6 +150,8 @@ def main():
             # exist in this isolated schema-equivalence fixture.
             from message_281_schema_plan import statements as message_transition
             for statement in message_transition():legacy(statement)
+            from payment_281_schema_plan import statements as payment_transition
+            for statement in payment_transition():legacy(statement)
             legacy("""INSERT INTO users(id,userid,name,username,refcode,date,wallet,refered_by)
                 VALUES (1,1001,'Fixture','fixture','0','1700000000',-120,NULL),
                        (2,1002,'Second','second','','1700000001',300,1001);

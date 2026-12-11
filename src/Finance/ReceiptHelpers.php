@@ -221,7 +221,7 @@ function achbotManualReceiptEligible(array $pay,array $attempt,string $method): 
             achbotCurrentReceiptPin($attempt) && $attempt['provider']===$method &&
             $attempt['stage']==='pending' &&
             hash_equals($attempt['wallet_invoice_sha256'],achbotCreditInvoiceFingerprint($pay,$attempt)) &&
-            ($attempt['evidence_profile']===null || achbotPaymentEvidenceSnapshot($attempt)!==null);
+            ($attempt['evidence_profile']===null || achbotPaymentEvidenceSnapshot($pay,$attempt)!==null);
     } catch (Throwable $error) {return false;}
 }
 function achbotManualReceiptAllowed(mysqli $connection, array $payInfo, string $method, int $userId,?string $expectedMode=null): bool {
@@ -457,8 +457,6 @@ function achbotManualInvoiceText(array $pay,array $attempt): string {
         $method=(string)$attempt['provider'];$priceToman=(int)$pay['price'];
         if (!achbotPayUxManualProvider($method) ||
             (int)$attempt['pay_row_id']!==(int)$pay['id'] ||
-            $attempt['order_hash']!==$pay['hash_id'] ||
-            (int)$attempt['local_amount_toman']!==$priceToman ||
             !achbotCurrentReceiptPin($attempt) ||
             !hash_equals($attempt['wallet_invoice_sha256'],achbotCreditInvoiceFingerprint($pay,$attempt))) return '';
         $intent = achbotManualIntentDecode((string)$attempt['checkout_url'], $method);

@@ -18,7 +18,7 @@ function achbotApiPaymentPresentation(mysqli $db,array $pay,array $attempt): arr
         $orderId=(int)$m[1];
     $label=payTypeToDescription($type);
     $display=$label;
-    $profile=achbotPaymentEvidenceSnapshot($attempt);
+    $profile=achbotPaymentEvidenceSnapshot($pay,$attempt);
     $terms=is_array($profile['subject']??null)?$profile['subject']:[];
     require_once __DIR__.'/../Plans/Units.php';
     $days=$terms['days']??0;$volume=$terms['volume']??0;

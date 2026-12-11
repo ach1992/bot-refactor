@@ -63,8 +63,8 @@ def main():
         'day'=>0,'volume'=>0,'price'=>100,'state'=>'pending','payid'=>null];
     $keyboards=[];
     foreach (['bank_transfer','gift_card'] as $method) {
-        $attempt=['id'=>43,'pay_row_id'=>42,'order_hash'=>'owned-quote',
-            'provider'=>$method,'local_amount_toman'=>100,'quote_amount'=>'100',
+        $attempt=['id'=>43,'pay_row_id'=>42,
+            'provider'=>$method,'quote_amount'=>'100',
             'quote_currency'=>'toman','stage'=>'pending','evidence_profile'=>null,
             'invoice_expires_at'=>time()+1000,'receipt_grace_seconds'=>900,
             'checkout_url'=>achbotManualIntentEncode(['method'=>$method,

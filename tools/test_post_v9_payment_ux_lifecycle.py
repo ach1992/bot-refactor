@@ -292,8 +292,8 @@ def main():
         cases.append('provider_payid_never_cancelled')
         uncertain=add(w,e,'remote-uncertain',kind='INCREASE_WALLET')
         sql(w,e,f"INSERT INTO payment_attempts "
-            f"(pay_row_id,provider,order_hash,quote_amount,quote_currency,stage) "
-            f"VALUES ({uncertain},'nowpayments','remote-uncertain',100,'toman','review')")
+            f"(pay_row_id,provider,quote_amount,quote_currency,stage) "
+            f"VALUES ({uncertain},'nowpayments',100,'toman','review')")
         assert run(w,e,dict(action='expire',id=uncertain,clock=1800000000))['result'] is False
         cases.append('provider_ledger_review_never_expired_or_deleted')
         manual=add(w,e,'manual-review',kind='INCREASE_WALLET')
@@ -511,8 +511,8 @@ def main():
             if not manual:
                 sql(w,e,f"UPDATE pays SET payid='{key}' WHERE id={pay_id}")
             sql(w,e,f"INSERT INTO payment_attempts "
-                f"(pay_row_id,provider,order_hash,quote_amount,quote_currency,local_amount_toman,checkout_url,provider_reference,stage,wallet_invoice_sha256,created_at) "
-                f"VALUES ({pay_id},'{provider}','{key}',100,'toman',100,{literal},{ref},'pending','',DATE_SUB(NOW(),INTERVAL {age} SECOND))")
+                f"(pay_row_id,provider,quote_amount,quote_currency,checkout_url,provider_reference,stage,wallet_invoice_sha256,created_at) "
+                f"VALUES ({pay_id},'{provider}',100,'toman',{literal},{ref},'pending','',DATE_SUB(NOW(),INTERVAL {age} SECOND))")
             assert run(w,e,dict(action='pin',id=pay_id,actor=who,api=api))['result'] is True
             return pay_id
         def deadline(pid):

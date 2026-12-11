@@ -90,7 +90,7 @@ def main():
         r=run(label='New status');assert r['events']==[[9001,71],[9003,73]],r;cases.append('new_status_converges_live_targets_only')
         r=run(caller_tx=True);assert r=={'blocked':True,'active':1,'events':[]},r;cases.append('caller_transaction_preserved')
         # Use the real notice entry, not a supplied stale keyboard.
-        sql("INSERT INTO payment_attempts(pay_row_id,provider,order_hash,quote_amount,quote_currency,local_amount_toman,evidence_state) VALUES (7701,'bank_transfer','fixture-7701',200,'toman',200,'uncertain')")
+        sql("INSERT INTO payment_attempts(pay_row_id,provider,quote_amount,quote_currency,evidence_state) VALUES (7701,'bank_transfer',200,'toman','uncertain')")
         sql("UPDATE pays SET state='processing' WHERE id=7701")
         r=run(notice=True,busy=True);assert r['edited']==0 and not r['events'],r
         cases.append('original_payment_lease_prevents_stale_notice')
