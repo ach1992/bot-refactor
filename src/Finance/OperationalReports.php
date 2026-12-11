@@ -58,7 +58,7 @@ function achbotOperationalGiftCustomerAllowedLocked(mysqli $db,array $r,array $e
 }
 function achbotOperationalReportValidateLocked(mysqli $db,array $r): ?array {
     $event=null;
-    $packet=achbotFollowupDecodePacket(null,$r,(string)$r['pay_fingerprint'],$event);
+    $packet=achbotFollowupDecodePacket($db,null,$r,(string)$r['pay_fingerprint'],$event);
     if ($packet===null || $event===null) return null;
     if (isset($event['user_row_id'])) {
         require_once __DIR__.'/../Telegram/UserEvents.php';
@@ -159,13 +159,16 @@ function achbotOperationalReportCompactBatch(mysqli $db,string $reference,int $a
                 !preg_match('/^operational_report_p[1-9][0-9]*$/D',$row['stage']))
                 throw new RuntimeException('followup_bulk_already_attempted');
             $original=null;
-            $packet=achbotFollowupDecodePacket(null,$row,(string)$row['pay_fingerprint'],$original);
+            $packet=achbotFollowupDecodePacket($db,null,$row,(string)$row['pay_fingerprint'],$original);
             if ($packet===null || $original===null || $original['reference']!==$reference || $original['actor']!==$actor)
                 throw new RuntimeException('followup_bulk_original_invalid');
             $audiences[$row['stage']][]=$row['role'].':'.$row['recipient'];
         }
         foreach ($audiences as &$targets) {sort($targets);}
         unset($targets);
+        // Remove direct references before their roots in the proven never-attempted batch.
+        $s=achbotProviderStatement($db,'DELETE FROM payment_followup_intents WHERE operational_ref=?
+            AND body_source_intent_id IS NOT NULL','s',[$reference]);$s->close();
         $s=achbotProviderStatement($db,'DELETE FROM payment_followup_intents WHERE operational_ref=?','s',[$reference]);$s->close();
         achbotOperationalReportStageLocked($db,$reference,$actor,$actor,'operations',$text,null,$pages);
         $s=achbotProviderStatement($db,"SELECT role,recipient FROM payment_followup_intents WHERE operational_ref=? AND stage='operational_report'",'s',[$reference]);

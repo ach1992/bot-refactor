@@ -586,10 +586,10 @@ class ImpactTests(unittest.TestCase):
         self.assertEqual(plan["selected"], ["ci_impact"])
         self.assertFalse(plan["requires_mariadb"] or plan["package"])
         full = self.plan(full=True)
-        self.assertEqual(sum(s["requires_history"] for s in full["shards"]), 1)
+        self.assertGreaterEqual(sum(s["requires_history"] for s in full["shards"]), 1)
         for shard in full["shards"]:
             self.assertEqual(shard["requires_history"],
-                             "wallet_first_fresh_schema" in shard["selected"])
+                             bool(ci_impact.HISTORY_SUITES & set(shard["selected"])))
         for raw in ('[]','{"ci_impact":0}','{"ci_impact":true}'):
             with self.assertRaises(ValueError):
                 ci_impact.timing_hints(raw)

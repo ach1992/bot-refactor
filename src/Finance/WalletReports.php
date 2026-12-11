@@ -114,8 +114,8 @@ function achbotWalletReportValidateLocked(mysqli $db,array $e,array $r): ?array 
             $r['recipient']!==(string)$e['userid'] || $r['kind']!=='send') return null;
         $u=achbotProviderRow($db,'SELECT id FROM users WHERE userid=? AND id=?','ii',[(int)$e['userid'],(int)$e['user_row_id']]);
         if (!$u) return null;
-        return achbotFollowupDecodePacket(null,$r,$context['fingerprint']);
+        return achbotFollowupDecodePacket($db,null,$r,$context['fingerprint']);
     }
     if (!achbotFollowupAdminReportAllowed($db,$r,$context['actor'],$e['source_kind']==='wallet_topup_bonus'?'payments':'operations')) return null;
-    return achbotFollowupDecodePacket(null,$r,$context['fingerprint']);
+    return achbotFollowupDecodePacket($db,null,$r,$context['fingerprint']);
 }

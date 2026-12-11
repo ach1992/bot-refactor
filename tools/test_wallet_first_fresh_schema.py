@@ -247,6 +247,8 @@ def main():
             before=sql(database,'SELECT * FROM send_list ORDER BY id')
             protected=sql(database,'SELECT * FROM send_list WHERE id NOT IN ('+(','.join(map(str,removed)) or '0')+') ORDER BY id')
             sql(database,'\n'.join(broadcast_cutover()))
+            from message_281_schema_plan import statements as message_transition
+            for stmt in message_transition():sql(database,stmt)
             assert sql(database,'SELECT * FROM send_list ORDER BY id')==protected
             # ALTER DROP/ADD appends the two replaced CHECK clauses.
             # Compare their complete named expressions independent of order;

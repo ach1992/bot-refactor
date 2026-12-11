@@ -64,6 +64,56 @@ semantics; `add_link.token` is binary and `add_link.remark` remains
 case-insensitive. The current supported additive upgrade from the installed
 v0.12.7 baseline is described below.
 
+## Message representation and v0.16.1 transition (#281)
+
+Ordinary delivery and followup bodies use authenticated plaintext (`achpa1:`),
+not application-level encryption. The existing private evidence key remains
+required for integrity. This does not change current receipt authorization,
+credential-rotation guards, original-recipient identity or delivery retry rules.
+Actual merchant/API credentials and redeemable typed receipt evidence retain
+confidentiality; their payment-source lifecycle is distinct from message storage.
+
+Each original send retains its independent intent and attempt/ACK journal.
+Exact identical bodies within one source, stage and fingerprint can use one
+immutable root plus an authenticated direct `body_source_intent_id` reference
+when that is smaller than a full body. Different content and edit targets are
+not conflated. Root lifetime is governed by actual references, not the root's
+own acknowledgement state. Referenced content is never erased while a live
+or historical dependent still needs it. A customer delivery stores its original
+binding and exact wire parts once, without the redundant rendering packet.
+Historical packet conversion classifies the original text fields (with or
+without the historical keyboard field) and the original six QR fields before
+discarding the redundant packet. Owner identity and exact wire parts remain;
+the legacy bot URL is renderer context, not a journaled wire effect.
+An unclassified authenticated packet field blocks offline conversion rather
+than being silently lost. This does not change ordinary runtime admission.
+
+For an existing v0.16.1 database, review the constraint-only plan emitted by
+`python3 tools/message_281_schema_plan.py`. The CLI
+`php tools/message_storage_migrate.php preview` is a read-only conversion
+preflight; `apply <plan_sha256>` requires the separately authorized exact
+instance, original key, verified restorable private backup, reviewed constraint
+transition, and quiesced webhook/Cron/other writers. Supply the actual local
+connection and original key through the documented `ACHBOT_MIGRATION_DB_NAME`,
+`ACHBOT_MIGRATION_DB_USER`, `ACHBOT_MIGRATION_DB_PASSWORD`, optional
+`ACHBOT_MIGRATION_DB_SOCKET` and `ACHBOT_MIGRATION_WEBHOOK_SECRET` environment
+inputs, using the existing private secret-loading mechanism, not command-line
+secrets. Preview and apply use the same verified source representation and
+compare the complete conversion digest. On failure roll back DML; do not
+interpret a changed plan, unreadable historical record or missing key as
+permission to delete data. The separate DDL is not transactional with DML.
+
+Converted ordinary originals use `achpm1:` to authenticate the new body
+with the unchanged historical `payload_sha256`. Old terminal attestations
+and original identities stay valid; an older runtime is not a valid rollback
+against the converted database. Preserve the verified pre-transition
+runtime/database pairing for recovery. No second encrypted copy of migrated
+ordinary content is stored. The old reader is still needed for actual
+confidential records and verified historical restore; it is not a parallel
+ordinary-message writer. After apply verify the same business facts, message
+identities, attempt history and reports, and a no-change repeat preview.
+No Telegram, provider or monetary operation is part of conversion.
+
 ## Current persisted data and integrity
 
 - Discount rule identity is preserved on archival. Existing `used_by`
@@ -258,7 +308,7 @@ result. Original admitted receipts, rejection reports and original credential-be
 delivery packets remain intact under this source. Operational and agency event
 packets are not erased by this projection rule. Original row IDs,
 routing, stage, timestamps, source fingerprint, payload SHA256 and every
-attempt/ACK row remain unchanged. Replace only `sealed_payload` with a
+attempt/ACK row remain unchanged. A dependent projection can release its body reference when its own original evidence qualifies. Replace `sealed_payload` with a
 71-byte `achfr1:` proof authenticated by the existing evidence key, bound to
 the original identity, terminal projection and digest of every ordered
 attempt. This is not an encrypted message or a recoverable copy of the
@@ -281,7 +331,7 @@ An earlier UNKNOWN attempt prevents compacting that original packet; a
 separate later revision may still use its predecessor's subsequently proven
 ACK when the complete original predecessor journal remains intact. This
 is retention evidence classification, not a new authorization/retry
-restriction. No schema change is required for this representation.
+restriction. The terminal proof itself needs no new table or column.
 
 Operational delivery has its own pinned `operational-duplicate-v1` source.
 An acknowledged original event may be the sole surviving historical evidence
@@ -324,8 +374,7 @@ record, not the next eligible record; unknown execution/SQL failures
 continue through the normal failure boundary.
 The writer and retention use the same pure rendering helpers, with the
 original source validator retaining all financial, service and routing
-identity. No re-rendered message is sent. The additive unpublished
-migration extends the existing body-source CHECK to the page and automatic-renewal report families.
+identity. No re-rendered message is sent. The current body-source CHECK includes the original terminal proof families and authenticated direct references.
 
 Issued-payment dependency boundary: locally expired issued invoices are not
 never-issued drafts. Original pay description, provider/add-on snapshots and
@@ -349,19 +398,19 @@ sealed binding, packet/part digests, account identity, and acknowledgement
 journal are also consumed by historical service/receipt and conversion
 readers. `src/Finance/DeliveryRetention.php` owns a distinct, non-executable
 `achdr1:` representation for positively acknowledged paid and nonpaid customer delivery.
-It preserves the original immutable source binding in an authenticated,
-encrypted compact envelope, the original `payload_sha256` and
+It preserves the original immutable source binding in an authenticated
+compact envelope, the original `payload_sha256` and
 `source_digest`, and every original part/attempt row; the proof authenticates
 the terminal parent metadata and the digest of that exact ordered journal.
 Original QR/config URLs, text, reply markup and redundant part bodies are
-discarded, not copied to an archive. The original binding can contain
-sensitive account identity, so it stays encrypted. Retention must produce
+discarded, not copied to an archive. The original binding is retained as authenticated data. The legacy encrypted
+compact envelope is readable for migration and recovery. Retention must produce
 an actual positive byte saving. No change to the delivery schema.
 
 The paid source-owned candidate must be an old completed operation, with its
 original quote/funding/discount evidence and, for a partial resolved BUY,
 original refund and retained ordinal verified. For service edits the original
-mutation result and local audit must still validate. The original encrypted
+mutation result and local audit must still validate. The original authenticated
 packet and every part digest are checked before replacement. Each part must
 have a positive Telegram message/chat ACK, with a complete consistent
 attempt sequence and no unresolved or previously UNKNOWN send. Parent
@@ -387,9 +436,9 @@ credentials or later entitlement changes are not historical packet evidence.
 Advertising and promotion conversion statistics preserve their original
 checksum-based SQL projection for untouched packets. In the same repeatable
 read report snapshot, one indexed query per existing report page retrieves
-only compact envelopes for the page's service IDs, verifies their AEAD,
-original digest, terminal parent and original operation binding, and adds
-each valid retained line exactly once. Never count a marker by prefix or
+compact envelopes and migrated originals for the page's service IDs, verifies
+their authentication, original digest and original operation binding (including
+terminal parent for compact proofs), and adds each valid line exactly once. Never count a marker by prefix or
 by a recomputed original hash. The detailed report reader additionally
 checks the original part/attempt journal; conversion retains its existing
 parent-level integrity semantics, not a new definition of delivered revenue.

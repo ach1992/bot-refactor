@@ -58,7 +58,7 @@ function achbotAgencyOriginalRequest(mysqli $db,array $user): ?array {
     if (str_starts_with((string)$r['sealed_payload'],'achfo1:')) {
         $evidence=achbotOperationalRetainedEvidence($db,$r,false);
         $event=$evidence['event']??null;
-    } elseif (!achbotFollowupDecodePacket(null,$r,(string)$r['pay_fingerprint'],$event)) $event=null;
+    } elseif (!achbotFollowupDecodePacket($db,null,$r,(string)$r['pay_fingerprint'],$event)) $event=null;
     if (($event['event']??null)!=='agency_request' || $event['user']!==(int)$user['userid'] ||
         $event['user_row_id']!==(int)$user['id'])
         throw new RuntimeException('agency_original_request_invalid');

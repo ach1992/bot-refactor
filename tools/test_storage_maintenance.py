@@ -536,6 +536,9 @@ def main():
 
         # Real Wallet ledger, outbox staging and dispatch use the existing
         # source/attempt owner. Only old proven terminal projections qualify.
+        # This oracle intentionally follows one recipient's independent
+        # lifecycle. Keep staff permissions while opting out of report copies.
+        sql("INSERT INTO setting(type,value) VALUES ('ADMIN_NOTIFY_9002','off'),('ADMIN_NOTIFY_9003','off'),('ADMIN_NOTIFY_9004','off')")
         def report(ref,age=True,send=True,**kw):
             result=call('wallet_report',ref=ref,send=send,**kw)
             assert 'error' not in result,result

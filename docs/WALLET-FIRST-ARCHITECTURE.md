@@ -508,6 +508,14 @@ a transient unreadable role defers only its recipient, while a committed
 revocation or opt-out skips the original intent. The snapshot is a staging
 input, never permission to disclose a report.
 
+Identical source-owned report bodies may share an immutable direct body root
+at staging, while every destination keeps its own routing, authorization,
+lease and attempt/ACK journal. Ordinary messages are authenticated plaintext;
+only actually confidential typed evidence requires encryption. Customer delivery
+retains the original binding and exact wire parts without a second rendering
+copy. The original source and digest remain stable during historical conversion.
+See the [message representation transition](CURRENT-STORAGE-HYGIENE.md#message-representation-and-v0161-transition-281).
+
 Each logical summary/destination has its own transport lease, rather than
 holding a payment or Native service lease across Telegram I/O. Ordinary
 operational report destinations use independent intent leases; batch compaction

@@ -66,7 +66,7 @@ function sendMessage(...$args){
     if (isset($ctx['operational_ref'])) {
         $r=achbotProviderRow($GLOBALS['connection'],'SELECT * FROM payment_followup_intents WHERE id=?','i',[$ctx['followup_id']]);
         $event=null;
-        $packet=achbotFollowupDecodePacket(null,$r,$r['pay_fingerprint'],$event);
+        $packet=achbotFollowupDecodePacket($GLOBALS['connection'],null,$r,$r['pay_fingerprint'],$event);
         if (!$packet || $r['state']!=='dispatching') throw new RuntimeException('fixture_uncommitted_report');
         $GLOBALS['events'][]=['type'=>'staff_notice','data'=>['text'=>$args[0],'parse_mode'=>$args[2]],
             'options'=>['report_ref'=>$event['reference'],'report_actor'=>$event['actor']]];

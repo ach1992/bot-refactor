@@ -50,6 +50,7 @@ NATIVE_TESTS = (
     ("wallet_first_funding", "test_wallet_first_funding.py"),
     ("wallet_first_retirement", "test_wallet_first_retirement.py"),
     ("wallet_first_fresh_schema", "test_wallet_first_fresh_schema.py"),
+    ("message_storage_migration", "test_message_storage_migration.py"),
     ("current_database_isolation", "test_current_database_isolation.py"),
     ("current_storage_integrity", "test_current_storage_integrity.py"),
     ("current_automatic_backup", "test_current_automatic_backup.py"),
@@ -315,7 +316,8 @@ REQUIRED_CURRENT_CASES = {
         "same_actor_decline_retires_editor_independent_cleanup","decline_replay_no_second_notice_or_cleanup",
         "approval_cleanup_failure_does_not_block_result","stale_decline_retires_editor_without_false_rejection",
         "decline_preserves_unrelated_editor","stale_approval_preserves_newer_editor",
-        "agency_original_generation_survives_duplicate_compaction","agency_decision_uses_compacted_original_generation",
+        "agency_original_generation_shared_at_creation","agency_original_generation_survives_retention",
+        "agency_decision_uses_compacted_original_generation",
     ),
     "operational_report_outbox": (
         "independent_original_operational_duplicate_oracle",
@@ -1201,6 +1203,33 @@ def validate_proof(name: str, raw: str) -> dict:
                 or Counter(reported) != Counter(DELETE_REQUIRED_CASES[section])):
             raise ValueError(f"{name}: missing, extra or incorrect section/case evidence")
         return {"cases": len(reported), "case_names": reported}
+    if name == "message_storage_migration":
+        expected = {"actual_previous_writer_read_only_preview_preserves_every_original",
+            "wrong_preview_rolls_back_entire_conversion",
+            "exact_source_wire_digest_and_conversion_facts_preserved",
+            "typed_gift_confidentiality_and_ordinary_photo_migration",
+            "idempotent_conversion_no_rewrite_or_replay",
+            "actual_sql_dump_restore_preserves_mixed_original_proofs",
+            "unverifiable_original_blocks_without_mutation", "new_plain_shared_writer",
+            "unknown_root_independent_recipient", "original_runtime_database_key_pairing_restores",
+            "authenticated_unclassified_text_and_qr_packet_fields_block_atomic_conversion",
+            "classified_keyless_text_and_qr_multipart_originals_preserved",
+            "actual_application_zip_restores_original_and_converted_pairings",
+            "restored_original_claim_rejection_explicit_recovery_and_terminal_replay",
+            "real_checkout_native_restore_recovers_all_original_wire_and_journals"}
+        checks = proof.get("checks")
+        metrics = proof.get("metrics")
+        if (not isinstance(checks, list) or set(checks) != expected
+                or proof.get("cases") != len(expected) or len(checks) != len(expected)
+                or not isinstance(metrics, dict) or not metrics.get("rows")
+                or not 0 < metrics.get("logical_after", 0) < metrics.get("logical_before", 0)
+                or not 0 < metrics.get("gzip_after", 0) < metrics.get("gzip_before", 0)
+                or not 0 < metrics.get("app_zip_after", 0) < metrics.get("app_zip_before", 0)
+                or not isinstance(metrics.get("real_lifecycle"), dict)
+                or not metrics["real_lifecycle"].get("rows")
+                or not metrics["real_lifecycle"].get("wire_rows")):
+            raise ValueError(f"{name}: missing original migration, recovery or storage evidence")
+        return {"cases": len(checks), "case_names": checks, "metrics": metrics}
     if name in REQUIRED_CURRENT_CASES:
         reported = proof.get("checks", proof.get("case_names", []))
         if not isinstance(reported, list):

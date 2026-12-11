@@ -97,7 +97,7 @@ def roster_cases(work,env,stage,checks):
                     f"SELECT {order},{owner},'fixture-{order}','fixture',7,2,{storage.text(name)},'fixture-{order}',expire_date,link,100,1,date,1 FROM orders_list WHERE id=91;")
             return sql+storage.identity(effect,order,1,url,remote,created,name,marker,entitlement)
         def reset(second=True,second_status='active'):
-            q("DELETE FROM payment_followup_attempts; DELETE FROM payment_followup_intents; "
+            q("DELETE FROM payment_followup_attempts; DELETE FROM payment_followup_intents WHERE body_source_intent_id IS NOT NULL; DELETE FROM payment_followup_intents; "
               "DELETE FROM gift_list; DELETE FROM setting WHERE type LIKE 'ACHBOT_GIFT_%' OR type LIKE 'ACHBOT_SERVICE_ORIGIN:%'; "
               "DELETE FROM orders_list WHERE id<>91; UPDATE orders_list SET provider_effect_id=NULL,provider_remote_user_id=NULL,provider_remote_created_at=NULL,notif=1,status=1 WHERE id=91; "
               "DELETE FROM service_effects;")

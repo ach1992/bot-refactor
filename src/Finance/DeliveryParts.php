@@ -31,9 +31,9 @@ function achbotDeliveryPartsInsertLocked(mysqli $db,int $id,array $parts): void 
 }
 
 /** A part projection must agree with its latest durable attempt. */
-function achbotDeliveryPartHistoryLocked(mysqli $db,array $d,array $p): ?array {
+function achbotDeliveryPartHistoryLocked(mysqli $db,array $d,array $p,bool $locking=true): ?array {
     $last=achbotProviderRow($db,'SELECT * FROM payment_delivery_attempts
-        WHERE intent_id=? AND part_no=? ORDER BY attempt_no DESC LIMIT 1 FOR UPDATE',
+        WHERE intent_id=? AND part_no=? ORDER BY attempt_no DESC LIMIT 1'.($locking?' FOR UPDATE':''),
         'ii',[(int)$d['id'],(int)$p['part_no']]);
     if (($last===null)!==($p['last_attempt_no']===null) ||
         ($last!==null && ((int)$last['attempt_no']!==(int)$p['last_attempt_no'] ||
@@ -62,13 +62,13 @@ function achbotDeliveryPartHistoryLocked(mysqli $db,array $d,array $p): ?array {
 
 /** All part identities are verified against the original sealed manifest,
  * never reconstructed from current display settings or a new splitter. */
-function achbotDeliveryPartsValidateLocked(mysqli $db,array $d,array $parts): array {
+function achbotDeliveryPartsValidateLocked(mysqli $db,array $d,array $parts,bool $locking=true): array {
     $id=(int)$d['id'];
     if (!isset($d['part_count']) || (int)$d['part_count']<=0 ||
         !array_is_list($parts) || count($parts)!==(int)$d['part_count'])
         throw new RuntimeException('delivery_parts_manifest_invalid');
     $s=achbotProviderStatement($db,'SELECT *,next_attempt_at IS NULL OR next_attempt_at<=NOW(6) AS due
-        FROM payment_delivery_parts WHERE intent_id=? ORDER BY part_no FOR UPDATE','i',[$id]);
+        FROM payment_delivery_parts WHERE intent_id=? ORDER BY part_no'.($locking?' FOR UPDATE':''),'i',[$id]);
     $rows=$s->get_result()->fetch_all(MYSQLI_ASSOC);$s->close();
     if (count($rows)!==count($parts)) throw new RuntimeException('delivery_parts_count_conflict');
     foreach ($rows as $i=>$r) {
@@ -76,7 +76,7 @@ function achbotDeliveryPartsValidateLocked(mysqli $db,array $d,array $parts): ar
             !hash_equals($r['payload_sha256'],achbotDeliveryPartDigest($parts[$i])) ||
             !in_array($r['state'],['pending','dispatching','acknowledged','unknown','rejected'],true))
             throw new RuntimeException('delivery_part_identity_conflict');
-        achbotDeliveryPartHistoryLocked($db,$d,$r);
+        achbotDeliveryPartHistoryLocked($db,$d,$r,$locking);
     }
     return $rows;
 }

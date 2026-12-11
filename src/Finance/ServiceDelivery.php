@@ -155,9 +155,11 @@ function achbotServiceDeliveryInsertBindingLocked(mysqli $db,array $b,array $pac
         throw new RuntimeException('delivery_insert_requires_transaction');
     $source=hash('sha256',achbotServiceJson($b));
     $parts=achbotSubscriptionDeliveryParts($packet);
-    $sealed=achbotPaymentEvidenceProtect(achbotServiceDeliveryPurpose(
+    // The part list is the immutable wire representation. The render packet
+    // has no remaining consumer after splitting; do not persist a second copy.
+    $sealed=achbotPaymentEvidenceAuthenticate(achbotServiceDeliveryPurpose(
         $b['service_id']??0,$b['ordinal'],$b['effect_id']??0,$b['order_id']),
-        ['binding'=>$b,'packet'=>$packet,'parts'=>$parts]);
+        ['binding'=>$b,'parts'=>$parts]);
     $s=achbotProviderStatement($db,"INSERT INTO payment_delivery_intents
         (service_operation_id,ordinal,effect_id,order_id,user_id,server_id,source_digest,
          native_operation,native_target_key,sealed_payload,payload_sha256,part_count)
@@ -210,20 +212,45 @@ function achbotNonpaidDeliveryInsertLocked(mysqli $db,int $effectId,int $orderId
         throw new RuntimeException('delivery_nonpaid_packet_invalid');
     return achbotServiceDeliveryInsertBindingLocked($db,$b,$packet);
 }
+/** Read an original manifest, not a compact terminal attestation.
+ * Legacy full packets retain their original digest and wire parts, including
+ * historical report fingerprints. Never re-render an old wire manifest. */
+function achbotServiceDeliveryOpenOriginal(array $d,bool $buy): ?array {
+    $saved=$d['sealed_payload']??null;
+    if (!is_string($saved) || !is_string($d['payload_sha256']??null)) return null;
+    $purpose=achbotServiceDeliveryPurpose((int)$d['service_operation_id'],(int)$d['ordinal'],
+        (int)$d['effect_id'],(int)$d['order_id']);
+    if (achbotPaymentEvidencePlainMarker($saved)) {
+        $body=achbotPaymentEvidenceOpenPlainOriginal($purpose,$saved,$d['payload_sha256']);
+        if (!is_array($body) || array_keys($body)!==['binding','parts']) return null;
+    } else {
+        if (!hash_equals($d['payload_sha256'],hash('sha256',$saved))) return null;
+        $body=achbotPaymentEvidenceUnprotect($purpose,$saved);
+        if (!is_array($body) || !is_array($body['packet']??null) ||
+            !($buy?achbotServiceBuyPacketValid($body['packet'],(int)$d['user_id']):
+                achbotServiceTextPacketValid($body['packet'],(int)$d['user_id']))) return null;
+    }
+    $parts=$body['parts']??null;
+    if (!is_array($body['binding']??null) || !is_array($parts) || !array_is_list($parts) ||
+        !$parts || count($parts)!==(int)$d['part_count']) return null;
+    foreach ($parts as $i=>$part) {
+        if (!is_array($part) || !achbotDeliveryPartValid($part) ||
+            ($part['kind']==='qr' && (!$buy || $i!==0 || count($parts)<2))) return null;
+    }
+    if (!$buy && count($parts)!==1) return null;
+    return ['binding'=>$body['binding'],'parts'=>$parts];
+}
 function achbotNonpaidDeliveryValidateLocked(mysqli $db,array $d): array {
     if ($d['service_operation_id']!==null ||
-        (int)$d['effect_id']<=0 || (int)$d['order_id']<=0 ||
-        !hash_equals($d['payload_sha256'],hash('sha256',$d['sealed_payload'])))
+        (int)$d['effect_id']<=0 || (int)$d['order_id']<=0)
         throw new RuntimeException('delivery_nonpaid_intent_invalid');
     $b=achbotNonpaidDeliveryBinding($db,(int)$d['effect_id'],(int)$d['order_id']);
     foreach (['ordinal','user_id','server_id'] as $key)
         if ($b[$key]!==(int)$d[$key]) throw new RuntimeException('delivery_nonpaid_binding_conflict');
     foreach (['native_operation','native_target_key'] as $key)
         if ($b[$key]!==$d[$key]) throw new RuntimeException('delivery_nonpaid_binding_conflict');
-    $body=achbotPaymentEvidenceUnprotect(achbotServiceDeliveryPurpose(0,$b['ordinal'],$b['effect_id'],$b['order_id']),$d['sealed_payload']);
-    if (($body['binding']??null)!==$b || !hash_equals($d['source_digest'],hash('sha256',achbotServiceJson($b))) ||
-        !is_array($body['packet']??null) || !achbotServiceBuyPacketValid($body['packet'],$b['user_id']) ||
-        !is_array($body['parts']??null))
+    $body=achbotServiceDeliveryOpenOriginal($d,true);
+    if (($body['binding']??null)!==$b || !hash_equals($d['source_digest'],hash('sha256',achbotServiceJson($b))))
         throw new RuntimeException('delivery_nonpaid_binding_conflict');
     return $body['parts'];
 }
@@ -262,14 +289,9 @@ function achbotServiceDeliveryOriginalBinding(array $op,array $quote,array $d,in
 }
 function achbotServiceDeliveryOriginalBody(array $op,array $quote,array $d,int $ordinal): array {
     achbotServiceDeliveryOriginalLine($op,$quote,$d,$ordinal);
-    if (!hash_equals($d['payload_sha256'],hash('sha256',$d['sealed_payload'])))
-        throw new RuntimeException('service_delivery_original_line_conflict');
-    $body=achbotPaymentEvidenceUnprotect(achbotServiceDeliveryPurpose((int)$op['id'],$ordinal,
-        (int)$d['effect_id'],(int)$d['order_id']),$d['sealed_payload']);
-    $b=$body['binding']??null;$packet=$body['packet']??null;
-    if (!is_array($b) || !is_array($packet) ||
-        !($op['kind']==='BUY'?achbotServiceBuyPacketValid($packet,(int)$op['userid']):
-            achbotServiceTextPacketValid($packet,(int)$op['userid'])))
+    $body=achbotServiceDeliveryOpenOriginal($d,$op['kind']==='BUY');
+    $b=$body['binding']??null;
+    if (!is_array($b))
         throw new RuntimeException('service_delivery_original_binding_conflict');
     achbotServiceDeliveryOriginalBinding($op,$quote,$d,$ordinal,$b);
     return $body;
