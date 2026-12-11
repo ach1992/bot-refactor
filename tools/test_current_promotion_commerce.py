@@ -1167,6 +1167,26 @@ def main():
         assert working()['draft']['title']=='Guided_Coupon_252'
         assert working()['draft']['config']=={'routes':['standard','custom','renew'],'stack':False}
         assert business_snapshot()==before
+        # Current coupons and campaigns reference saved groups; exercise the
+        # actual shared group editor through this parent, not retired inline
+        # audience editing. Back abandons the group without touching coupon.
+        r=guide(r,'section_eligibility');r=guide(r,'create_group')
+        r=admin(text='Discarded coupon condition fixture')
+        r=group_action(r,'conditions');r=group_add_users(r,[2001])
+        selected={'kind':'users','ids':[2001]}
+        assert group_definition()==selected
+        r=group_action(r,'combination')
+        assert group_definition()=={'kind':'any','conditions':[selected]}
+        r=group_action(r,'subgroup')
+        assert working()['stages'][-1]['tree']=={'kind':'all','conditions':[]}
+        r=group_add_users(r,[2002]);r=group_action(r,'combination')
+        assert working()['stages'][-1]['tree']=={'kind':'any','conditions':[{'kind':'users','ids':[2002]}]}
+        r=group_action(r,'group_confirm')
+        assert group_definition()=={'kind':'any','conditions':[selected,{'kind':'any','conditions':[{'kind':'users','ids':[2002]}]}]}
+        r=group_action(r,'back');r=group_exit(r)
+        assert working()['commercial_session'] and working()['draft']['code']=='Guided_Coupon_252'
+        assert business_snapshot()==before
+        r=guide(r,'return')
         r=field(r,'volume','+2')
         r=field(r,'remaining','10');r=field(r,'limit','1')
         for field_name,value in [('servers','2'),('categories','1'),('plans','7'),('segments',str(sid))]:

@@ -17,8 +17,8 @@ if (($argv[4]??null)==='baseline') {
             achbotMethodPolicyPath('amount_or_phone',achbotMethodPolicyGroup('any',[
                 achbotMethodPolicyLeaf('amount',['operator'=>'at_most','amount'=>120]),
                 achbotMethodPolicyLeaf('phone',['mode'=>'mobile'])]))];
-        if ($key==='wallet') $doc['methods'][$key]['first_admission_constraints']=[
-            achbotMethodPolicyLeaf('amount',['operator'=>'at_most','amount'=>200])];
+        if ($key==='wallet') $doc['methods'][$key]['mandatory']=[
+            achbotMethodPolicyPath('cap',achbotMethodPolicyLeaf('amount',['operator'=>'at_most','amount'=>200]))];
     }
     $states['gatewayPaymentPolicies']=$doc;
     $decisions=[];
@@ -86,7 +86,7 @@ try {
     $defs=achbotMethodPolicyDefinitions($now);
     $editors=achbotMethodPolicyEditors($defs);
     $e=achbotMethodPolicyEditorNew($method,$doc['methods'][$method]);
-    foreach (['section_access','entry_0','all','child_0','replace_leaf','type_fixture_condition'] as $action)
+    foreach (['section_access','entry_0','group_all','child_0','replace_leaf','type_fixture_condition'] as $action)
         achbotMethodPolicyEditorAction($db,$e,$action,$now,$editors);
     achbotMethodPolicyEditorInput($e,'120',$now,$editors);
     foreach (['back','add_leaf','type_fixture_proof','choice_contact','back','back','preview'] as $action)

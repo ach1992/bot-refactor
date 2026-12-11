@@ -429,8 +429,37 @@ def exercise():
         r=field(r,'schedule','end','24','hours')
         r=click(r,'section_scope')
         assert not any(b.endswith(('_field_routes','_field_servers','_field_categories','_field_plans','_field_stack')) for b in buttons(r)),r
-        for action in ('field_audience','metric_replace','metric_category_identity','pick_users','browse_users','toggle_2001','leafdone','return','home'):
+        for action in ('field_audience','metric_replace','metric_category_identity','pick_users','browse_users','toggle_2001','leafdone'):
             r=click(r,action)
+        def audience_tree():
+            draft_key=json.loads(sql("SELECT temp FROM users WHERE userid=9001"))['draft_key']
+            return json.loads(sql(f"SELECT payload FROM promotion_admin_drafts WHERE draft_key='{draft_key}'"))['config']['audience']
+        def combination_label(result):
+            return next(b['text'] for e in result['events'] if e[0] in ('send','edit') and e[2]
+                for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row
+                if b.get('callback_data','').endswith('_combination'))
+        initial_tree=audience_tree()
+        assert initial_tree=={'kind':'users','ids':[2001]},initial_tree
+        assert all(any(b.endswith('_group_'+kind) for b in buttons(r)) for kind in ('all','any'))
+        r=click(r,'group_any')
+        original_tree=audience_tree()
+        assert original_tree=={'kind':'any','conditions':[initial_tree]},original_tree
+        assert combination_label(r)==catalog_message('payment.customer_groups.group_any')
+        assert not any(b.endswith(('_group_all','_group_any')) for b in buttons(r))
+        r=click(r,'combination')
+        assert audience_tree()==dict(original_tree,kind='all')
+        assert combination_label(r)==catalog_message('payment.customer_groups.group_all')
+        r=click(r,'combination')
+        assert audience_tree()==original_tree
+        r=click(r,'combination')
+        # A newly added subgroup retains both initial choices.
+        r=click(r,'subgroup')
+        assert all(any(b.endswith('_newgroup_'+kind) for b in buttons(r)) for kind in ('all','any'))
+        r=click(r,'newgroup_any')
+        assert audience_tree()['conditions'][1]=={'kind':'any','conditions':[]}
+        r=click(r,'remove')
+        assert audience_tree()==dict(original_tree,kind='all')
+        r=click(r,'return');r=click(r,'home')
         r=click(r,'save')
         cb=next(b for b in buttons(r) if b.startswith('promoResume_'))
         key=cb.removeprefix('promoResume_')
@@ -441,7 +470,7 @@ def exercise():
         assert topup_view=={
             msg('preview'):msg('guide_draft_status'),msg('guide_identity'):value('title','Wallet Topup'),
             msg('wallet_benefits'):'\n'.join([value('wallet_bonus_amount','25%'),value('wallet_min',50000),value('wallet_cap',15000)]),
-            msg('guide_scope'):'\n'.join([msg('audience')+':',msg('guide_all_conditions')+' (1) — '+msg('group_all_help'),'\u20661\u2069 — '+msg('guide_users'),catalog_message('admin_rich.selected_count')+': 1\n'+catalog_message('admin_rich.last_ids')+':\n2001']),
+            msg('guide_scope'):'\n'.join([msg('audience')+':',msg('guide_all_conditions')+' (1) — '+msg('group_all_help'),'\u20661\u2069 — '+msg('guide_all_conditions')+' (1) — '+msg('group_all_help'),'\u2002\u20661.1\u2069 — '+msg('guide_users'),catalog_message('admin_rich.selected_count')+': 1\n'+catalog_message('admin_rich.last_ids')+':\n2001']),
             msg('guide_schedule'):schedule(topup_draft),
             msg('wallet_topup_limits'):'\n'.join([value('remaining',2),value('limit',1),value('priority',10)]),
             msg('preview_estimate_title'):'\n'.join([msg('wallet_estimate',count='1'),msg('wallet_topup_sample',principal='100,000',bonus='15,000',total='115,000'),msg('wallet_priority_note')])

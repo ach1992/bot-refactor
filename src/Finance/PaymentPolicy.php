@@ -12,7 +12,7 @@ function achbotMethodPolicyFields(array $value,array $fields): void {
     if (array_diff($fields,array_keys($value)) || array_diff(array_keys($value),$fields))
         throw new InvalidArgumentException('payment_policy_fields');
 }
-function achbotMethodPolicyNode(mixed $raw,array $definitions,bool $allowRequirements=true): array {
+function achbotMethodPolicyNode(mixed $raw,array $definitions): array {
     if (!is_array($raw) || !is_string($raw['kind']??null))
         throw new InvalidArgumentException('payment_policy_node');
     $kind=$raw['kind'];
@@ -22,21 +22,15 @@ function achbotMethodPolicyNode(mixed $raw,array $definitions,bool $allowRequire
             throw new InvalidArgumentException('payment_policy_empty_group');
         $children=[];
         foreach ($raw['conditions'] as $child)
-            $children[]=achbotMethodPolicyNode($child,$definitions,$allowRequirements);
+            $children[]=achbotMethodPolicyNode($child,$definitions);
         return ['kind'=>$kind,'conditions'=>$children];
     }
     achbotMethodPolicyFields($raw,['kind','args']);
     $definition=$definitions[$kind]??null;
     if (!is_array($raw['args']) || !is_array($definition) ||
-        !in_array($definition['type']??null,['condition','requirement'],true) ||
-        (!$allowRequirements && $definition['type']==='requirement'))
+        !in_array($definition['type']??null,['condition','requirement'],true))
         throw new InvalidArgumentException('payment_policy_leaf');
     return ['kind'=>$kind,'args'=>($definition['validate'])($raw['args'])];
-}
-function achbotMethodPolicyNodeList(mixed $raw,array $definitions,bool $allowRequirements=true): array {
-    if (!is_array($raw) || !array_is_list($raw))
-        throw new InvalidArgumentException('payment_policy_node_list');
-    return array_map(static fn($node)=>achbotMethodPolicyNode($node,$definitions,$allowRequirements),$raw);
 }
 function achbotMethodPolicyPaths(mixed $raw,array $definitions): array {
     if (!is_array($raw) || !array_is_list($raw))
@@ -56,10 +50,9 @@ function achbotMethodPolicyPaths(mixed $raw,array $definitions): array {
 }
 function achbotMethodPolicyMethod(mixed $raw,array $definitions): array {
     if (!is_array($raw)) throw new InvalidArgumentException('payment_policy_method');
-    achbotMethodPolicyFields($raw,['first_admission_constraints','access','global_requirements']);
-    return ['first_admission_constraints'=>achbotMethodPolicyNodeList($raw['first_admission_constraints'],$definitions,false),
-        'access'=>achbotMethodPolicyPaths($raw['access'],$definitions),
-        'global_requirements'=>achbotMethodPolicyPaths($raw['global_requirements'],$definitions)];
+    achbotMethodPolicyFields($raw,['mandatory','access']);
+    return ['mandatory'=>achbotMethodPolicyPaths($raw['mandatory'],$definitions),
+        'access'=>achbotMethodPolicyPaths($raw['access'],$definitions)];
 }
 function achbotMethodPolicyLeaf(string $kind,array $args=[]): array {
     return ['kind'=>$kind,'args'=>$args];
@@ -129,17 +122,15 @@ function achbotMethodPolicyEvaluateNode(array $node,array $definitions,array $co
 }
 
 /** Only use this pure result after outer capability, unique actor and
- * immutable commercial context checks. Global constraints and requirements
- * are AND with the enabled alternative paths. No execution/settlement
+ * immutable commercial context checks. Enabled mandatory rules are AND
+ * with the enabled alternative paths. No execution/settlement
  * state belongs in this evaluator. Empty access is an explicit deny. */
 function achbotMethodPolicyEvaluate(array $method,array $definitions,array $context): array {
     $eval=static fn($node)=>achbotMethodPolicyEvaluateNode($node,$definitions,$context);
-    $constraints=achbotMethodPolicyCombine('all',$method['first_admission_constraints'],$eval);
-    if ($constraints['status']!=='ALLOW') return $constraints;
+    $mandatory=achbotMethodPolicyCombine('all',achbotMethodPolicyEnabledExpressions($method['mandatory']),$eval);
+    if ($mandatory['status']==='DENY') return $mandatory;
     $access=achbotMethodPolicyCombine('any',achbotMethodPolicyEnabledExpressions($method['access']),$eval);
-    if (in_array($access['status'],['DENY','DEFERRED'],true)) return $access;
-    $global=achbotMethodPolicyCombine('all',achbotMethodPolicyEnabledExpressions($method['global_requirements']),$eval);
-    return achbotMethodPolicyCombine('all',[$access,$global],static fn($result)=>$result);
+    return achbotMethodPolicyCombine('all',[$mandatory,$access],static fn($result)=>$result);
 }
 
 /** Rank feasible proof steps without materializing every AND/OR solution.

@@ -40,8 +40,8 @@ try {
         foreach ($state['gatewayPaymentPolicies']['methods'] as $key=>$policy)
             $counts[$key]=['access_paths'=>count($policy['access']),
                 'active_access_paths'=>count(array_filter($policy['access'],static fn($p)=>$p['enabled'])),
-                'constraints'=>count($policy['first_admission_constraints']),
-                'requirements'=>count($policy['global_requirements'])];
+                'mandatory_rules'=>count($policy['mandatory']),
+                'active_mandatory_rules'=>count(array_filter($policy['mandatory'],static fn($p)=>$p['enabled']))];
         $db->rollback();
         unset($plan['value']);
         migrationReport(['status'=>'PASS','mode'=>'preview','settings_row_present'=>(bool)$rows,

@@ -28,8 +28,7 @@ $high=$leaf('amount',['operator'=>'at_least','amount'=>750001]);
 $unknown=$leaf('history_count',['metric'=>'buy','operator'=>'at_least','count'=>1,'days'=>90,'direction'=>'recent']);
 $ctx=['amount'=>750001,'route'=>'buy','actor'=>1001,'user'=>[],
     'customer'=>static fn()=>false,'history'=>static fn()=>null];
-$make=static fn($paths,$constraints=[],$requirements=[])=>
-    ['first_admission_constraints'=>$constraints,'access'=>$paths,'global_requirements'=>$requirements];
+$make=static fn($paths,$mandatory=[])=>['mandatory'=>$mandatory,'access'=>$paths];
 $p=$make([$path('low',$low),$path('verification',$group('all',[$high,$iran]))]);
 foreach ([749999,750000,750001] as $amount) {
     $x=array_replace($ctx,['amount'=>$amount]);
@@ -45,11 +44,18 @@ policySame('ALLOW',policyStatus($make([$path('proof',$mobile),$path('direct',$al
 policySame('NEEDS_ACTION',policyStatus($make([$path('unknown',$unknown),$path('proof',$mobile)]),$defs,$ctx),'feasible alternative');
 policySame('DENY',policyStatus($make([$path('proof',$mobile,false)]),$defs,$ctx),'paused access');
 policySame('DENY',policyStatus($make([]),$defs,$ctx),'empty access');
-policySame('DENY',policyStatus($make([$path('allowed',$allow)],[$low]),$defs,$ctx),'cap nonbypassable');
-policySame('NEEDS_ACTION',policyStatus($make([$path('allowed',$allow)],[],[$path('global',$iran)]),$defs,$ctx),'global requirement');
-policySame('ALLOW',policyStatus($make([$path('allowed',$allow)],[],[$path('global',$iran,false)]),$defs,$ctx),'paused global requirement');
+policySame('DENY',policyStatus($make([$path('allowed',$allow)],[$path('cap',$low)]),$defs,$ctx),'cap nonbypassable');
+policySame('NEEDS_ACTION',policyStatus($make([$path('allowed',$allow)],[$path('global',$iran)]),$defs,$ctx),'global requirement');
+policySame('ALLOW',policyStatus($make([$path('allowed',$allow)],[$path('global',$iran,false)]),$defs,$ctx),'paused global requirement');
 $exemption=$group('any',[$allow,$mobile]);
-policySame('NEEDS_ACTION',policyStatus($make([$path('proof',$iran)],[],[$path('exempt_global',$exemption)]),$defs,$ctx),'global exemption not path proof');
+policySame('NEEDS_ACTION',policyStatus($make([$path('proof',$iran)],[$path('exempt_global',$exemption)]),$defs,$ctx),'global exemption not path proof');
+policySame('DENY',policyStatus($make([$path('denied',$deny)],[$path('proof',$mobile)]),$defs,$ctx),'no mandatory challenge without access');
+policySame('DEFERRED',policyStatus($make([$path('proof',$mobile)],[$path('unknown',$unknown)]),$defs,$ctx),'no challenge with indeterminate mandatory condition');
+policySame('ALLOW',policyStatus($make([$path('allowed',$allow)],[$path('nested',$group('any',[$low,$group('all',[$high,$allow])]))]),$defs,$ctx),'nested mandatory alternatives');
+$selected=$leaf('customer',['kind'=>'users','ids'=>[1001]]);
+$selectedCtx=array_replace($ctx,['customer'=>static fn()=>true]);
+policySame('DENY',policyStatus($make([$path('access_exempt_users',$selected)],[$path('cap',$low)]),$defs,$selectedCtx),'quick exemption cannot bypass cap');
+policySame('NEEDS_ACTION',policyStatus($make([$path('access_exempt_users',$selected)],[$path('phone',$iran)]),$defs,$selectedCtx),'quick exemption cannot bypass mandatory phone');
 $next=achbotMethodPolicyEvaluate(achbotMethodPolicyMethod($make([
     $path('one',$group('all',[$mobile,$iran])),$path('two',$iran)]),$defs),$defs,$ctx);
 $both=$make([$path('both',$group('all',[$mobile,$iran]))]);
@@ -64,7 +70,7 @@ foreach ([[$both,'iran_mobile'],[$either,'mobile']] as [$p,$mode]) {
 policySame(2,count($next['actions']),'deduplicate same proof');
 policySame(['mobile','iran_mobile'],array_column(array_column($next['actions'],'args'),'mode'),'possible next actions');
 policyInvalid(static fn()=>achbotMethodPolicyMethod($make([$path('bad',$leaf('missing'),false)]),$defs),'invalid paused path');
-policyInvalid(static fn()=>achbotMethodPolicyMethod($make([$path('bad',$allow)],[$mobile]),$defs),'proof as first-admission constraint');
+policyInvalid(static fn()=>achbotMethodPolicyMethod(['first_admission_constraints'=>[$low],'access'=>[$path('old',$allow)],'global_requirements'=>[]],$defs),'obsolete three-section shape');
 policyInvalid(static fn()=>achbotMethodPolicyMethod($make([$path('duplicate',$allow),$path('duplicate',$deny)]),$defs),'duplicate path identity');
 policyInvalid(static fn()=>achbotMethodPolicyNode(['kind'=>'any','conditions'=>[]],$defs),'empty group');
 policyInvalid(static fn()=>achbotMethodPolicyNode($leaf('phone',['mode'=>'off']),$defs),'off cannot masquerade as proof');
@@ -89,7 +95,7 @@ policySame([],array_values(array_intersect(achbotMethodPolicyLegacyKeys(),array_
 policySame('preserve',$m['unrelated'],'unrelated state');
 policySame('on',$m['walletState'],'availability independent');
 policySame($m,achbotMethodPolicyMigratedStates($m,$keys,$now),'idempotent conversion');
-policySame(false,$m['gatewayPaymentPolicies']['methods']['bank_transfer']['global_requirements'][0]['enabled'],'saved paused phone exemptions');
+policySame(false,$m['gatewayPaymentPolicies']['methods']['bank_transfer']['mandatory'][0]['enabled'],'saved paused phone exemptions');
 policySame('NEEDS_ACTION',policyStatus($m['gatewayPaymentPolicies']['methods']['wallet'],$defs,array_replace($ctx,['amount'=>750000])),'fallback does not bypass global proof');
 policySame($doc,achbotMethodPolicyDefaultDocument(),'explicit source default matches historical unconfigured access');
 foreach (['gatewayAudience','gatewayMaxAmountToman','gatewayAmountMode'] as $field)
@@ -152,6 +158,51 @@ foreach (achbotCheckoutMethodRegistry() as $key=>$method) {
     }
 }
 $registryChecks=['registered_choice_tag_uniqueness','registered_callback_prefix_uniqueness','registered_hosted_query_key_uniqueness'];
+
+// Representative manual P5 mapping from the approved #296 shape. This
+// fixture is an explicit pair, not a runtime converter or dual reader.
+$oldPolicy=['first_admission_constraints'=>[$low,$group('any',[$allow,$deny])],
+    'access'=>[$path('ordinary',$group('any',[$low,$mobile])),$path('paused_access',$deny,false)],
+    'global_requirements'=>[
+        array_replace($path('global_phone',$group('any',[$selected,$iran])),['name'=>'Phone or selected']),
+        array_replace($path('paused_global',$deny,false),['name'=>'Paused'])]];
+$mappedPolicy=['mandatory'=>[
+    array_replace($path('mandatory_constraint_1',$low),['name'=>'Amount cap']),
+    $path('mandatory_constraint_2',$group('any',[$allow,$deny])),
+    $oldPolicy['global_requirements'][0],$oldPolicy['global_requirements'][1]],
+    'access'=>$oldPolicy['access']];
+policySame($mappedPolicy,achbotMethodPolicyMethod($mappedPolicy,$defs),'manual mapping exact canonical typed shape');
+policyInvalid(static fn()=>achbotMethodPolicyMethod($oldPolicy,$defs),'no compatibility reader for prior canonical policy');
+$oldState=achbotMethodPolicyDefaultDocument();$oldState['methods']['wallet']=$oldPolicy;
+$newState=$oldState;$newState['methods']['wallet']=$mappedPolicy;
+$oldRaw=json_encode(['gatewayPaymentPolicies'=>$oldState,'unrelated'=>(object)[],'walletState'=>'on'],JSON_THROW_ON_ERROR);
+$oldDecoded=json_decode($oldRaw,true,512,JSON_THROW_ON_ERROR);
+$newDecoded=$oldDecoded;$newDecoded['gatewayPaymentPolicies']=$newState;
+$newRaw=achbotSettingsEncodeDelta($oldRaw,$oldDecoded,$newDecoded);
+policySame('{}',json_encode(json_decode($newRaw)->unrelated),'manual mapping retains unrelated object');
+policySame('on',json_decode($newRaw)->walletState,'manual mapping retains availability');
+$mappingCases=0;
+// Old three-section precedence is reproduced here only as the test oracle.
+$oldDecision=static function(array $old,array $defs,array $context): array {
+    $evaluate=static fn($n)=>achbotMethodPolicyEvaluateNode($n,$defs,$context);
+    $constraints=achbotMethodPolicyCombine('all',$old['first_admission_constraints'],$evaluate);
+    if ($constraints['status']!=='ALLOW') return $constraints;
+    $access=achbotMethodPolicyCombine('any',achbotMethodPolicyEnabledExpressions($old['access']),$evaluate);
+    if ($access['status']==='DENY' || $access['status']==='DEFERRED') return $access;
+    return achbotMethodPolicyCombine('all',[$access,
+        achbotMethodPolicyCombine('all',achbotMethodPolicyEnabledExpressions($old['global_requirements']),$evaluate)],
+        static fn($result)=>$result);
+};
+foreach ([749999,750000,750001] as $amount) foreach ([[], $verified,$foreign] as $user) foreach ([true,false,null] as $selection) {
+    $context=array_replace($ctx,['amount'=>$amount,'user'=>$user,'customer'=>static fn()=>$selection]);
+    $before=$oldDecision($oldPolicy,$defs,$context);
+    $after=achbotMethodPolicyEvaluate($mappedPolicy,$defs,$context);
+    policySame($before['status'],$after['status'],'manual mapping status parity');
+    $oldActions=array_column($before['actions'],'id');$newActions=array_column($after['actions'],'id');
+    sort($oldActions);sort($newActions);
+    policySame($oldActions,$newActions,'manual mapping proof parity');
+    ++$mappingCases;
+}
 
 // Extension seam: a new source-defined condition, proof and method require
 // no changes to the composition engine. No real method/provider is enabled.
@@ -226,6 +277,12 @@ if ($argc>1) {
                 }
             }
         }
+        foreach ([1001,9002] as $actor) foreach ([749999,750000,750001] as $amount) {
+            $fact=achbotMethodPolicyContext($db,$actor,$amount,'buy',$now,true);
+            policySame($oldDecision($oldPolicy,$defs,$fact)['status'],
+                achbotMethodPolicyEvaluate($mappedPolicy,$defs,$fact)['status'],'manual mapping source-real parity');
+            ++$mappingCases;
+        }
         // Same transaction, actor, settings and source facts on both paths.
         // Use actual statement execution counters, not theoretical estimates.
         $queryCount=static function() use ($db): int {
@@ -262,6 +319,7 @@ if ($argc>1) {
     // Actual explicit atomic migration, not merely a converted array.
     $raw=json_encode((object)($legacy+['object'=>(object)[]]),JSON_THROW_ON_ERROR);
     $capacity=achbotSettingsDocumentCapacity($db);
+    policySame(true,strlen($newRaw)<=$capacity,'manual mapping actual setting capacity');
     // Measure only added CPU parsing work against current normal and
     // representative near-capacity documents, no latency-based admission.
     $sample=['gatewayPaymentPolicies'=>achbotMethodPolicyDefaultDocument(),'walletState'=>'on'];
@@ -315,5 +373,5 @@ if ($argc>1) {
     policySame($after,achbotProviderRow($db,"SELECT value FROM setting WHERE type='BOT_STATES' ORDER BY id LIMIT 1")['value'],'ambiguous migration untouched');
     $db->close();
 }
-echo json_encode(['status'=>'PASS','checks'=>$checks, 'performance'=>$performance??[],'source_real_parity_cases'=>$parity??0,
+echo json_encode(['status'=>'PASS','checks'=>$checks, 'performance'=>$performance??[],'source_real_parity_cases'=>$parity??0,'manual_mapping_cases'=>$mappingCases,
     'raw_document_checks'=>$rawChecks,'registry_identity_checks'=>$registryChecks,'raw_decode_performance'=>$parsePerformance??[]],JSON_THROW_ON_ERROR),"\n";

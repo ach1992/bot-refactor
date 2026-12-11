@@ -27,7 +27,7 @@ if __name__ == "__main__":
         if p.returncode or p.stderr:
             raise RuntimeError(f"Policy fixture failure {p.returncode}: {p.stdout[-2000:]} {p.stderr[-2000:]}")
         result = json.loads(p.stdout)
-        assert result["status"] == "PASS" and result["source_real_parity_cases"] > 0, result
+        assert result["status"] == "PASS" and result["source_real_parity_cases"] > 0 and result["manual_mapping_cases"] == 33, result
         # Extend only source registrations in a disposable source copy.
         # The generic editor/evaluator/admission files remain byte-identical.
         extension=work/'extension-source'
@@ -97,10 +97,9 @@ if __name__ == "__main__":
         doc=json.loads(baseline_file.read_text())['states']['gatewayPaymentPolicies']
         doc['version']=2
         doc['methods']['fixture_method']={
-            'first_admission_constraints':[],
+            'mandatory':[],
             'access':[{'id':'own_contact','name':'','enabled':True,
-                       'expression':{'kind':'phone','args':{'mode':'mobile'}}}],
-            'global_requirements':[]}
+                       'expression':{'kind':'phone','args':{'mode':'mobile'}}}]}
         states['gatewayPaymentPolicies']=doc
         keys['fixtureCredential']='local-fixture'
         def store_state(value):

@@ -35,7 +35,7 @@ def check_routes(w, env, db=DB):
         return json.loads(p.stdout)
     def leaf(kind,**args):return dict(kind=kind,args=args or [])
     def path(id,expression,enabled=True):return dict(id=id,name='',enabled=enabled,expression=expression)
-    def policy(*access):return dict(first_admission_constraints=[],access=list(access),global_requirements=[])
+    def policy(*access):return dict(mandatory=[],access=list(access))
     def document():
         return json.loads(sql("SELECT value FROM setting WHERE type='BOT_STATES'"))
     def store(s):
@@ -82,8 +82,22 @@ def check_routes(w, env, db=DB):
         cb=next(c for c in callbacks(r) if c.endswith('_'+tail) and c.startswith('gr|p|'))
         return admin(actor,callback=cb)
     def editor(actor=9001):return json.loads(sql(f"SELECT temp FROM users WHERE userid={actor}"))
-    r=admin(callback='gr|p|open_bank_transfer')
+    def open_editor(method,actor=9001):
+        r=admin(actor,callback='gr|p|open_'+method)
+        assert r['user']['step']!='paymentPolicyEdit' and 'gr|p|edit_'+method in callbacks(r),r
+        return admin(actor,callback='gr|p|edit_'+method)
+    def cap_form(r):
+        for tail in ('section_mandatory','add','replace_leaf','type_amount'):
+            r=action(r,tail)
+        return r
+    def choose_access(r,kind,actor=9001):
+        # Replace only the explicitly selected rule, never the whole list.
+        for tail in ('section_access','entry_0','replace_leaf','type_'+kind,'back','back'):
+            r=action(r,tail,actor)
+        return r
+    r=open_editor('bank_transfer')
     assert r['user']['step']=='paymentPolicyEdit' and callbacks(r),r
+    assert not any(c.endswith(('_everyone','_nobody')) for c in callbacks(r)),r
     r=action(r,'section_access')
     r=action(r,'entry_0')
     r=action(r,'replace_leaf')
@@ -112,20 +126,13 @@ def check_routes(w, env, db=DB):
     assert document()==new and effects()==admitted
     cases.append('canonical_admin_actual_editor_preview_save_stale_callbacks')
     # Re-open, preview and save after an independent section changed.
-    r=admin(callback='gr|p|open_bank_transfer')
-    initial=editor()['draft']
-    for shortcut in ('cap','alternative','phone_path'):
-        r=action(r,shortcut)
-        assert editor()['screen']=='form',r
-        r=action(r,'back')
-        assert editor()['screen']=='home' and editor()['draft']==initial,r
-    r=action(r,'cap')
-    r=admin(text='120')
-    r=action(r,'back')
-    r=action(r,'back')
+    r=open_editor('bank_transfer')
+    assert not any(c.endswith(('_cap','_alternative','_phone_path')) for c in callbacks(r)),r
+    r=cap_form(r);r=action(r,'choice_at_most');r=admin(text='120')
+    r=action(r,'toggle');r=action(r,'back');r=action(r,'back')
     r=action(r,'preview')
     other=document()
-    other['gatewayPaymentPolicies']['methods']['bank_transfer']['global_requirements']=[path('proof',leaf('phone',mode='mobile'))]
+    other['gatewayPaymentPolicies']['methods']['bank_transfer']['access'].append(path('proof',leaf('phone',mode='mobile')))
     store(other)
     r=action(r,'save')
     assert document()==other and editor()['screen']=='home' and not editor()['ready'],r
@@ -133,23 +140,42 @@ def check_routes(w, env, db=DB):
     r=action(r,'save')
     assert r['user']['step']=='none',r
     saved=document()['gatewayPaymentPolicies']['methods']['bank_transfer']
-    assert saved['first_admission_constraints']==[leaf('amount',operator='at_most',amount=120)] and saved['global_requirements']==[path('proof',leaf('phone',mode='mobile'))]
+    assert saved['mandatory'][0]['expression']==leaf('amount',operator='at_most',amount=120) and saved['mandatory'][0]['enabled'] and saved['access'][-1]==path('proof',leaf('phone',mode='mobile'))
     cases.append('canonical_admin_rebase_requires_new_preview')
     sql("INSERT INTO setting(type,value) VALUES ('ADMIN_ROLE_9002','support')")
     old=document()
-    r=admin(9002,callback='gr|p|open_bank_transfer')
+    r=admin(9002,callback='gr|p|edit_bank_transfer')
     assert r['user']['step']!='paymentPolicyEdit' and document()==old and effects()==admitted,r
     cases.append('canonical_admin_support_cannot_edit_no_money_effect')
     # Compose a real nested alternative using the shared audience picker.
-    r=admin(callback='gr|p|open_gift_card')
+    r=open_editor('gift_card')
     r=action(r,'section_access')
     r=action(r,'entry_0')
     r=action(r,'replace_leaf')
     r=action(r,'type_amount')
     r=action(r,'choice_at_most')
     r=admin(text='100')
-    r=action(r,'any')
-    r=action(r,'subgroup');r=action(r,'newgroup_all')
+    initial=editor()['draft']['access'][0]['expression']
+    assert all(any(c.endswith('_group_'+kind) for c in callbacks(r)) for kind in ('all','any')),r
+    r=action(r,'group_all')
+    before_toggle=editor()['draft']['access'][0]['expression']
+    assert before_toggle==dict(kind='all',conditions=[initial])
+    assert not any(c.endswith(('_group_all','_group_any')) for c in callbacks(r)),r
+    r=action(r,'combination')
+    assert editor()['draft']['access'][0]['expression']==dict(before_toggle,kind='any')
+    r=action(r,'child_0')
+    assert all(any(c.endswith('_group_'+kind) for c in callbacks(r)) for kind in ('all','any')),r
+    r=action(r,'group_any')
+    nested=editor()['draft']['access'][0]['expression']['conditions'][0]
+    assert nested==dict(kind='any',conditions=[initial])
+    r=action(r,'combination')
+    assert editor()['draft']['access'][0]['expression']['conditions'][0]==dict(nested,kind='all')
+    r=action(r,'replace_leaf');r=action(r,'type_amount');r=action(r,'choice_at_most');r=admin(text='100')
+    r=action(r,'back')
+    assert editor()['draft']['access'][0]['expression']==dict(before_toggle,kind='any')
+    r=action(r,'subgroup')
+    assert all(any(c.endswith('_newgroup_'+kind) for c in callbacks(r)) for kind in ('all','any')),r
+    r=action(r,'newgroup_all')
     r=action(r,'add_leaf')
     r=action(r,'type_customer')
     r=action(r,'aud_metric_add');r=action(r,'aud_metric_category_identity')
@@ -173,8 +199,8 @@ def check_routes(w, env, db=DB):
     assert effects()==admitted
     cases.append('canonical_admin_nested_group_customer_phone_wizard')
     # An overlapping edit must not overwrite the changed section.
-    r=admin(callback='gr|p|open_gift_card')
-    r=action(r,'everyone')
+    r=open_editor('gift_card')
+    r=choose_access(r,'everyone')
     r=action(r,'preview')
     latest=document()
     latest['gatewayPaymentPolicies']['methods']['gift_card']['access']=[path('newer',leaf('nobody'))]
@@ -187,16 +213,16 @@ def check_routes(w, env, db=DB):
     # All methods actually render source-registered controls, and all
     # callback payloads remain within Telegram's transport limit.
     for method in keys:
-        r=admin(callback='gr|p|open_'+method)
+        r=open_editor(method)
         assert r['user']['step']=='paymentPolicyEdit' and all(len(c.encode())<=64 for c in callbacks(r)),r
         r=action(r,'discard')
         assert r['user']['step']=='none'
     cases.append('canonical_admin_all_method_controls')
-    # The proof shortcut exposes the registered mobile choices explicitly;
+    # The ordinary typed rule editor exposes registered mobile choices;
     # a new path remains paused until the operator enables and saves it.
     old=document()
-    r=admin(callback='gr|p|open_bank_transfer')
-    r=action(r,'phone_path')
+    r=open_editor('bank_transfer')
+    r=action(r,'section_access');r=action(r,'add');r=action(r,'replace_leaf');r=action(r,'type_phone')
     assert any(c.endswith('_choice_mobile') for c in callbacks(r))
     assert any(c.endswith('_choice_iran_mobile') for c in callbacks(r))
     r=action(r,'choice_mobile')
@@ -205,11 +231,11 @@ def check_routes(w, env, db=DB):
     r=action(r,'toggle');r=action(r,'back');r=action(r,'back');r=action(r,'preview')
     r=action(r,'back');r=action(r,'discard')
     assert document()==old and effects()==admitted
-    cases.append('canonical_admin_verification_shortcut_explicit_mode_and_activation')
+    cases.append('canonical_admin_typed_verification_path_explicit_mode_and_activation')
     # Role revocation, forged callback source, wrong target, valid retry.
     sql("UPDATE setting SET value='operator' WHERE type='ADMIN_ROLE_9002'")
-    r=admin(9002,callback='gr|p|open_wallet')
-    r=action(r,'nobody',9002);r=action(r,'preview',9002)
+    r=open_editor('wallet',9002)
+    r=choose_access(r,'nobody',9002);r=action(r,'preview',9002)
     save=next(c for c in callbacks(r) if c.endswith('_save'))
     old=document();pending=editor(9002)
     for extra in ({'unproven_button':True},{'source_bot_id':12345},{'chat_type':'group'},{'message_id':pending['prompt']+100}):
@@ -235,8 +261,8 @@ def check_routes(w, env, db=DB):
         (reject,{'send_result':ack(952),'fixture_phone_cas_drift':['send',0]},1),
         (ack(81),{'fixture_phone_cas_drift':['edit',0]},0),
     ]:
-        r=admin(callback='gr|p|open_gift_card');prior=editor()
-        cb=next(c for c in callbacks(r) if c.endswith('_everyone'))
+        r=open_editor('gift_card');prior=editor()
+        cb=next(c for c in callbacks(r) if c.endswith('_section_access'))
         r=admin(callback=cb,edit_result=outcome,record_delete=True,**wire)
         current=editor()
         assert current['prompt']==prior['prompt'] and current['prompt_token']==prior['token'],(current,prior,r)
@@ -247,19 +273,19 @@ def check_routes(w, env, db=DB):
         r=run('shortcut',actor=9001,callback='mainMenu',message_id=700,record_delete=True)
         assert r['user']['step']=='none' and document()==old,r
         assert any(e[0]=='markup' and e[1]==prior['prompt'] for e in r['events']),r
-    r=admin(callback='gr|p|open_gift_card');prior=editor()
-    cb=next(c for c in callbacks(r) if c.endswith('_everyone'))
+    r=open_editor('gift_card');prior=editor()
+    cb=next(c for c in callbacks(r) if c.endswith('_section_access'))
     r=admin(callback=cb,edit_result=reject,send_result=ack(953),record_delete=True)
     assert editor()['prompt']==953 and editor()['prompt_token']==editor()['token'],r
     assert ['delete',prior['prompt'],9001] in r['events'],r
-    r=action(r,'discard')
+    r=action(r,'back');r=action(r,'discard')
     assert r['user']['step']=='none' and document()==old
     cases.append('canonical_admin_transport_ack_replacement_cas_home')
     # Rejected, uncertain and CAS-drifted forms must not consume text
     # intended for the last confirmed screen. Refresh is edit-only.
     for outcome,wire in [(None,{}),(malformed,{}),(ack(81),{'fixture_phone_cas_drift':['edit',0]})]:
-        old=document();r=admin(callback='gr|p|open_gift_card');prior=editor()
-        cap=next(c for c in callbacks(r) if c.endswith('_cap'))
+        old=document();r=cap_form(open_editor('gift_card'));prior=editor()
+        cap=next(c for c in callbacks(r) if c.endswith('_choice_at_most'))
         r=admin(callback=cap,edit_result=outcome,**wire)
         current=editor()
         assert current['screen']=='form' and current['prompt_token']!=current['token'],current
@@ -277,7 +303,7 @@ def check_routes(w, env, db=DB):
         r=admin(text='750000',update_id=recovered['update']-1)
         assert editor()==recovered and document()==old and effects()==admitted,r
         r=admin(text='750000')
-        assert editor()['draft']['first_admission_constraints'][-1]==leaf('amount',operator='at_most',amount=750000),r
+        assert editor()['draft']['mandatory'][-1]['expression']==leaf('amount',operator='at_most',amount=750000),r
         r=action(r,'back');r=action(r,'back');r=action(r,'discard')
         assert r['user']['step']=='none' and document()==old and effects()==admitted,r
     cases.append('canonical_admin_unconfirmed_form_refresh_never_consumes_input')
@@ -285,10 +311,10 @@ def check_routes(w, env, db=DB):
     # positive delivery readback. Without it the locked writer must refuse,
     # even when called directly with otherwise valid role/source/preview.
     for outcome,wire,readback_id in [(None,{},81),(reject,{'send_result':None},954)]:
-        old=document();r=admin(callback='gr|p|open_gift_card')
+        old=document();r=open_editor('gift_card')
         previous=editor()
         preset='nobody' if previous['draft']['access'][0]['expression']==leaf('everyone') else 'everyone'
-        r=action(r,preset)
+        r=choose_access(r,preset)
         preview=next(c for c in callbacks(r) if c.endswith('_preview'))
         r=admin(callback=preview,edit_result=outcome,record_delete=True,**wire)
         unbound=editor()
@@ -307,8 +333,8 @@ def check_routes(w, env, db=DB):
         assert effects()==admitted,r
     # Stale controls can refresh an unconfirmed screen without applying
     # their old action. Explicit cancel remains possible after recovery.
-    old=document();r=admin(callback='gr|p|open_gift_card')
-    cap=next(c for c in callbacks(r) if c.endswith('_cap'))
+    old=document();r=cap_form(open_editor('gift_card'))
+    cap=next(c for c in callbacks(r) if c.endswith('_choice_at_most'))
     r=admin(callback=cap,edit_result=None)
     unbound=editor()
     r=admin(callback=cap)
@@ -319,7 +345,7 @@ def check_routes(w, env, db=DB):
     cases.append('canonical_admin_unbound_preview_requires_positive_readback_and_cancel')
     # Native literal admin input and positive saved notice preserve the
     # same original source-bound publication contract.
-    old=document();r=admin(callback='gr|p|open_gift_card')
+    old=document();r=open_editor('gift_card')
     r=action(r,'section_access');r=action(r,'entry_0');r=action(r,'name')
     name='Fixture <b>name</b> & "literal"'
     r=admin(text=name)
@@ -348,7 +374,7 @@ def check_routes(w, env, db=DB):
     # Add/remove IDs in the actual shared condition picker, retaining absent
     # customer IDs and the original condition until an explicit Save.
     old=document()
-    r=admin(callback='gr|p|open_gift_card')
+    r=open_editor('gift_card')
     r=action(r,'section_access');r=action(r,'entry_0');r=action(r,'replace_leaf')
     r=action(r,'type_customer');r=action(r,'aud_metric_add');r=action(r,'aud_metric_category_identity');r=action(r,'aud_pick_users');r=action(r,'aud_browse_users')
     r=action(r,'aud_numeric_ids')
@@ -383,7 +409,7 @@ def check_routes(w, env, db=DB):
     r=action(r,'save')
     assert r['user']['step']=='none' and document()['gatewayPaymentPolicies']['methods']['gift_card']['access'][0]['expression']==expr
     # Editing an existing ID leaf must not discard its earlier IDs.
-    r=admin(callback='gr|p|open_gift_card')
+    r=open_editor('gift_card')
     r=action(r,'section_access');r=action(r,'entry_0');r=action(r,'replace_leaf')
     r=action(r,'type_customer');r=action(r,'aud_metric_replace');r=action(r,'aud_metric_category_identity');r=action(r,'aud_pick_users')
     assert editor()['audience']['guide']['leaf_ids']==ids
@@ -397,11 +423,11 @@ def check_routes(w, env, db=DB):
     # Read-only policy test and typed history predicate through the actual
     # editor. A multi-condition requirement remains separate from access.
     old=document()
-    r=admin(callback='gr|p|open_gift_card')
-    r=action(r,'section_global_requirements')
+    r=open_editor('gift_card')
+    r=action(r,'section_mandatory')
     r=action(r,'add');r=action(r,'replace_leaf');r=action(r,'type_history_count')
     r=action(r,'choice_buy');r=action(r,'choice_at_least');r=admin(text='17');r=admin(text='30');r=action(r,'choice_recent')
-    assert editor()['draft']['global_requirements'][0]['expression']==leaf('history_count',metric='buy',operator='at_least',count=17,days=30,direction='recent')
+    assert editor()['draft']['mandatory'][0]['expression']==leaf('history_count',metric='buy',operator='at_least',count=17,days=30,direction='recent')
     r=action(r,'toggle');r=action(r,'back');r=action(r,'back');r=action(r,'test')
     r=admin(text='2001 750000');r=action(r,'route_buy')
     assert editor()['screen']=='test_result' and document()==old and effects()==admitted
@@ -422,9 +448,9 @@ def check_routes(w, env, db=DB):
     fixture['giftCardState']='on'
     fixture['gatewayPaymentPolicies']['methods']['gift_card']=policy(path('ordinary_access',leaf('everyone')))
     store(fixture);old=document()
-    r=admin(callback='gr|p|open_gift_card')
-    r=action(r,'cap');r=admin(text='۰')
-    assert editor()['draft']['first_admission_constraints']==[leaf('amount',operator='at_most',amount=0)]
+    r=open_editor('gift_card')
+    r=cap_form(r);r=action(r,'choice_at_most');r=admin(text='۰');r=action(r,'toggle')
+    assert editor()['draft']['mandatory'][0]['expression']==leaf('amount',operator='at_most',amount=0)
     r=action(r,'back');r=action(r,'back');r=action(r,'test')
     draft=editor()['draft']
     r=admin(text='2001 -1')
@@ -440,6 +466,193 @@ def check_routes(w, env, db=DB):
     assert document()==old and effects()==admitted and r['user']['step']=='none'
     store(original)
     cases.append('canonical_read_only_zero_amount_cap_boundary')
+
+    # Saved detail never opens a draft; testing it is read-only and shows
+    # only the saved decision. Quick exemption is an ordinary access path.
+    original=document()
+    fixture=document();fixture['giftCardState']='on'
+    compound=path('compound',dict(kind='all',conditions=[{'kind':'customer','args':{'kind':'users','ids':[2002]}},leaf('nobody')]))
+    fixture['gatewayPaymentPolicies']['methods']['gift_card']=dict(
+        mandatory=[path('cap',leaf('amount',operator='at_most',amount=100)),path('phone',leaf('phone',mode='mobile'))],
+        access=[path('ordinary',leaf('nobody')),compound])
+    store(fixture);old=document()
+    r=admin(callback='gr|p|open_gift_card')
+    assert r['user']['step']=='none' and {'gr|p|edit_gift_card','gr|p|test_gift_card','gr|p|exempt_gift_card','gr|p|users_gift_card'}<=set(callbacks(r)),r
+    assert isinstance(next(e[1] for e in r['events'] if e[0] in ('send','edit')),dict)
+    r=admin(callback='gr|p|test_gift_card')
+    assert editor()['mode']=='saved_test' and 'draft' not in editor()
+    r=admin(text='2001 101');r=action(r,'route_buy')
+    shown=visible_body(next(e[1] for e in reversed(r['events']) if e[0] in ('send','edit')))
+    assert catalog_message('method_policy.test_current') in shown and catalog_message('method_policy.test_draft') not in shown
+    assert catalog_message('method_policy.test_deny') in shown and document()==old
+    r=action(r,'back');assert r['user']['step']=='none'
+    r=admin(callback='gr|p|exempt_gift_card');assert editor()['screen']=='exempt_add_input'
+    pending=editor()
+    r=admin(text='2001 invalid');assert editor()==pending and document()==old
+    r=admin(text='۲۰۰۱، 99999999 2001')
+    assert editor()['screen']=='preview' and editor()['ready'] and document()==old
+    expected=old['gatewayPaymentPolicies']['methods']['gift_card']
+    added=editor()['draft']['access'][-1]
+    assert added==path('access_exempt_users',{'kind':'customer','args':{'kind':'users','ids':[2001,99999999]}})
+    assert editor()['draft']==dict(mandatory=expected['mandatory'],access=expected['access']+[added])
+    r=action(r,'save');assert r['user']['step']=='none' and 'gr|p|users_gift_card' in callbacks(r)
+    saved=document()
+    r=admin(callback='gr|p|exempt_gift_card');r=admin(text='2001 99999999')
+    assert not editor()['ready'] and not any(c.endswith('_save') for c in callbacks(r)) and document()==saved
+    r=action(r,'back')
+    r=admin(callback='gr|p|users_gift_card');assert editor()['screen']=='exempt_list'
+    r=action(r,'exempt_search');r=admin(text='99999999')
+    shown=visible_body(next(e[1] for e in reversed(r['events']) if e[0] in ('send','edit')))
+    assert '99999999' in shown and '2001' not in shown
+    r=action(r,'exempt_remove_input');r=admin(text='2001 99999999')
+    assert editor()['draft']==expected and document()==saved
+    r=action(r,'save');assert r['user']['step']=='none' and document()==old and effects()==admitted
+    cases.append('canonical_saved_detail_test_and_quick_exemption_add_search_remove_no_money')
+    # Paused and multiple independent paths are never merged implicitly.
+    fixture=document()
+    rules=fixture['gatewayPaymentPolicies']['methods']['gift_card']['access']
+    selected={'kind':'customer','args':{'kind':'users','ids':[99999999]}}
+    rules.extend([path('paused',selected,False),path('active',{'kind':'customer','args':{'kind':'users','ids':[2002]}})])
+    store(fixture);old=document()
+    r=admin(callback='gr|p|exempt_gift_card');assert editor()['screen']=='exempt_select'
+    r=action(r,'exempt_path_2');assert editor()['screen']=='exempt_paused'
+    r=action(r,'exempt_new');r=admin(text='2001')
+    assert editor()['draft']['access'][2]==rules[2] and editor()['draft']['access'][3]==rules[3]
+    r=action(r,'discard');assert document()==old
+    r=admin(callback='gr|p|exempt_gift_card');r=action(r,'exempt_path_2');r=action(r,'exempt_enable');r=admin(text='2001')
+    assert editor()['draft']['access'][2]['enabled'] and editor()['draft']['access'][2]['expression']['args']['ids']==[99999999,2001]
+    changed=document();changed['gatewayPaymentPolicies']['methods']['gift_card']['mandatory'].append(path('extra',leaf('everyone')))
+    store(changed);r=action(r,'save')
+    assert document()==changed and editor()['screen']=='preview' and editor()['ready']
+    r=action(r,'save');assert r['user']['step']=='none' and document()['gatewayPaymentPolicies']['methods']['gift_card']['access'][2]['enabled']
+    assert document()['gatewayPaymentPolicies']['methods']['gift_card']['mandatory']==changed['gatewayPaymentPolicies']['methods']['gift_card']['mandatory']
+    assert effects()==admitted
+    store(original)
+    cases.append('canonical_quick_exemption_explicit_paused_multiple_and_rebase')
+
+    # A paused activation belongs only to the confirmed add form. Back
+    # must cancel that choice; removing IDs may never activate a path.
+    fixture=document()
+    original_fixture=fixture
+    def users_rule(key,ids,enabled=True,name=''):
+        return dict(path(key,{'kind':'customer','args':{'kind':'users','ids':ids}},enabled),name=name)
+    def gift_policy(value):return value['gatewayPaymentPolicies']['methods']['gift_card']
+    def body(r):
+        return visible_body(next(e[1] for e in reversed(r['events']) if e[0] in ('send','edit')))
+    def delta_head(key,n):
+        return catalog_message('method_policy.'+key)+': '+str(n)
+    base_rules=[path('ordinary',leaf('nobody')),compound,users_rule('access_exempt_users',[1001,1002],False,'Paused path')]
+    fixture=json.loads(json.dumps(original_fixture))
+    gift_policy(fixture)['access']=base_rules
+    store(fixture);old=document()
+    r=admin(callback='gr|p|users_gift_card')
+    r=action(r,'exempt_add_input');r=action(r,'exempt_enable')
+    assert editor()['exemption']['add']=={'id':'access_exempt_users','activate':True}
+    r=action(r,'back')
+    assert editor()['screen']=='exempt_list' and 'add' not in editor()['exemption']
+    # Abandon choosing a separate active path as well; the old list is
+    # still selected, not silently switched to a prospective new path.
+    r=action(r,'exempt_add_input');r=action(r,'exempt_new');r=action(r,'back')
+    assert editor()['exemption']['id']=='access_exempt_users' and 'add' not in editor()['exemption']
+    r=action(r,'exempt_remove_input');r=admin(text='1001')
+    assert editor()['draft']['access'][2]==users_rule('access_exempt_users',[1002],False,'Paused path')
+    assert delta_head('exempt_removed',1) in body(r) and '1001' in body(r)
+    paused=catalog_message('method_policy.paused')
+    assert paused+' ← '+paused in body(r) and document()==old
+    r=action(r,'save')
+    assert gift_policy(document())['access'][2]==users_rule('access_exempt_users',[1002],False,'Paused path')
+    saved=document()
+    # Removing the last ID terminates this paused identity. Adding after
+    # Back creates an active path with a fresh identity, not the old status.
+    r=admin(callback='gr|p|users_gift_card')
+    r=action(r,'exempt_remove_input');r=admin(text='1002')
+    assert editor()['draft']['access']==base_rules[:2] and editor()['exemption']['id'] is None
+    r=action(r,'back');r=action(r,'exempt_add_input');r=admin(text='1005')
+    added=editor()['draft']['access'][-1]
+    assert added['id']!='access_exempt_users' and added==users_rule(added['id'],[1005])
+    assert editor()['draft']['access']==base_rules[:2]+[added] and document()==saved
+    shown=body(r)
+    assert delta_head('exempt_removed',1) in shown and delta_head('exempt_added',1) in shown and '1002' in shown and '1005' in shown
+    assert catalog_message('method_policy.no_items')+' ← '+catalog_message('method_policy.enabled') in shown
+    r=action(r,'discard');assert document()==saved
+    # Repeat to commit and verify exact path status and unaffected paths.
+    r=admin(callback='gr|p|users_gift_card');r=action(r,'exempt_remove_input');r=admin(text='1002')
+    r=action(r,'back');r=action(r,'exempt_add_input');r=admin(text='1005')
+    expected=editor()['draft'];r=action(r,'save')
+    assert gift_policy(document())==expected and expected['access'][-1]['enabled'] and effects()==admitted
+    cases.append('canonical_quick_exemption_abandoned_activation_and_deleted_path_recreation')
+
+    # Cross-path preview covers the complete saved baseline, not just
+    # the last selected origin. Rebase and discard retain exact semantics.
+    fixture=json.loads(json.dumps(original_fixture));gift_policy(fixture)['access']=base_rules
+    store(fixture);old=document()
+    def two_changes():
+        r=admin(callback='gr|p|users_gift_card')
+        r=action(r,'exempt_remove_input');r=admin(text='1001')
+        r=action(r,'back');r=action(r,'exempt_add_input');r=action(r,'exempt_new');r=admin(text='1003')
+        return r
+    def check_two_changes(r):
+        shown=body(r);draft=editor()['draft']
+        assert draft['access'][2]==users_rule('access_exempt_users',[1002],False,'Paused path')
+        assert draft['access'][-1]==users_rule(draft['access'][-1]['id'],[1003])
+        assert delta_head('exempt_removed',1) in shown and delta_head('exempt_added',1) in shown
+        assert '1001' in shown and '1003' in shown and paused+' ← '+paused in shown,shown
+        assert shown.count(catalog_message('method_policy.exempt_change'))==2,shown
+        return draft
+    r=two_changes();check_two_changes(r)
+    r=action(r,'discard');assert document()==old
+    r=two_changes();expected=check_two_changes(r)
+    # A non-overlapping mandatory edit requires a fresh preview of the
+    # combined policy while retaining every access delta.
+    changed=document();gift_policy(changed)['mandatory'].append(path('extra_delta',leaf('everyone')))
+    store(changed);r=action(r,'save')
+    assert document()==changed and editor()['screen']=='preview' and editor()['ready']
+    rebased=check_two_changes(r)
+    assert rebased['mandatory']==gift_policy(changed)['mandatory']
+    r=action(r,'save');assert gift_policy(document())==rebased and effects()==admitted
+    # A concurrent identical edit has no remaining delta to save.
+    fixture=json.loads(json.dumps(original_fixture));gift_policy(fixture)['access']=base_rules
+    store(fixture)
+    r=two_changes();expected=check_two_changes(r)
+    convergent=document();convergent['gatewayPaymentPolicies']['methods']['gift_card']=expected
+    store(convergent);r=action(r,'save')
+    assert document()==convergent and not editor()['ready'] and not any(c.endswith('_save') for c in callbacks(r))
+    assert any(e[0]=='ack' and catalog_message('payment.promotions.no_changes') in e for e in r['events']),r
+    assert editor()['exemption']['baseline_paths']=={'2':expected['access'][2],'3':expected['access'][3]},editor()
+    r=action(r,'back');assert editor()['screen']=='exempt_select'
+    r=action(r,'back');assert r['user']['step']=='none' and document()==convergent
+    cases.append('canonical_quick_exemption_full_delta_across_paths_and_rebase')
+
+    # Same names, equal counts and different memberships remain
+    # distinguishable on every page, including paused and unnamed paths.
+    fixture=json.loads(json.dumps(original_fixture))
+    members=[users_rule('select_'+str(i),[31000+i,32000+i],i%3!=0,'Same name' if i<6 else '') for i in range(12)]
+    gift_policy(fixture)['access']=base_rules[:2]+members
+    store(fixture);old=document()
+    def selection_buttons(r):
+        return [b for e in r['events'] if e[0] in ('send','edit') and e[2]
+            for row in json.loads(e[2]).get('inline_keyboard',[]) for b in row
+            if 'exempt_path_' in b.get('callback_data','')]
+    r=admin(callback='gr|p|users_gift_card')
+    keys=selection_buttons(r);assert len(keys)==10 and len(set(b['text'] for b in keys))==10
+    assert all(b['text'].startswith(str(i+3)+' — ') for i,b in enumerate(keys))
+    shown=body(r)
+    assert all(str(31000+i) in shown and str(32000+i) in shown for i in range(10))
+    assert '31010' not in shown and '31011' not in shown
+    r=action(r,'page_1');keys=selection_buttons(r)
+    assert len(keys)==2 and len(set(b['text'] for b in keys))==2
+    assert keys[0]['text'].startswith('13 — ') and keys[1]['text'].startswith('14 — ')
+    shown=body(r);assert all(str(31000+i) in shown and str(32000+i) in shown for i in (10,11))
+    r=action(r,'exempt_path_12');assert editor()['exemption']['id']=='select_10'
+    r=action(r,'back');assert editor()['screen']=='exempt_select' and editor()['page']==1
+    r=action(r,'exempt_path_13');assert editor()['exemption']['id']=='select_11'
+    r=action(r,'exempt_remove_input');r=admin(text='31011')
+    target=users_rule('select_11',[32011],True)
+    assert editor()['draft']['access']==base_rules[:2]+members[:-1]+[target]
+    r=action(r,'save')
+    assert gift_policy(document())['access']==base_rules[:2]+members[:-1]+[target] and effects()==admitted
+    store(original_fixture)
+    cases.append('canonical_quick_exemption_distinct_paginated_selection_exact_target')
 
     # Raw settings are real stored bytes in the isolated DB. Distinguish
     # invalid policy from unrelated duplicate-bearing historical fields.
@@ -499,7 +712,7 @@ def check_routes(w, env, db=DB):
     # The authoritative writer must reject even a no-change Save; it cannot
     # resolve raw data by collapsing duplicates and consuming the editor.
     raw_store(raw)
-    r=admin(callback='gr|p|open_bank_transfer');r=action(r,'preview')
+    r=open_editor('bank_transfer');r=action(r,'preview')
     save=next(c for c in callbacks(r) if c.endswith('_save'))
     prompt=editor()['prompt'];draft_before=editor()
     marker_before=sql("SELECT HEX(value) FROM setting WHERE type='ACHBOT_ADMIN_GATEWAY_SOURCE'")
@@ -516,7 +729,7 @@ def check_routes(w, env, db=DB):
     r=admin(callback=save,message_id=prompt)
     assert r['user']['step']=='none',r
     # An already-open draft must still be discardable during ambiguity.
-    r=admin(callback='gr|p|open_bank_transfer');discard=next(c for c in callbacks(r) if c.endswith('_discard'))
+    r=open_editor('bank_transfer');discard=next(c for c in callbacks(r) if c.endswith('_discard'))
     raw_store(ambiguous)
     r=admin(callback=discard)
     assert r['user']['step']=='none' and raw_current()==ambiguous,r
@@ -532,7 +745,7 @@ def check_routes(w, env, db=DB):
     assert r['events']==[['policy_read','DENY',False,True,None],['admin_read',True]],r
     r=admin(fixture_settings_update='cartToCartState',expected_ambiguity=True)
     assert r['events']==[['settings_write',False]] and raw_current()==flags,r
-    r=admin(callback='gr|p|open_bank_transfer');r=action(r,'preview')
+    r=open_editor('bank_transfer');r=action(r,'preview')
     r=action(r,'save')
     assert r['user']['step']=='none',r
     saved=raw_current()
@@ -542,7 +755,7 @@ def check_routes(w, env, db=DB):
     raw_store(raw[:-1]+','+unrelated+'}')
     r=run('method_policy_admin',actor=9001,fixture_policy_read=True)
     assert r['events']==[['policy_read','ALLOW',True,True,None],['admin_read',True]],r
-    r=admin(callback='gr|p|open_bank_transfer');r=action(r,'preview');r=action(r,'save')
+    r=open_editor('bank_transfer');r=action(r,'preview');r=action(r,'save')
     assert r['user']['step']=='none' and unrelated in raw_current()
     assert effects()==before_effects
     cases.append('canonical_duplicate_flag_isolated_and_unrelated_duplicate_members_preserved')

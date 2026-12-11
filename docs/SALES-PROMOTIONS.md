@@ -614,8 +614,8 @@ instance-specific webhook/Cron fencing and rollback or forward recovery.
 Publication does not authorize deployment or DDL. Preserve existing
 financial and Native evidence, private configuration and historical
 packets; do not transfer synthetic QA fixtures to production.
-For existing legacy gateway settings, the separate
-[one-time payment-policy conversion](GATEWAY-ELIGIBILITY-RULES.md#one-time-conversion-to-composed-payment-policies-issue-296)
+For existing three-section gateway policies, the separately authorized
+[manual P5 settings mapping](GATEWAY-ELIGIBILITY-RULES.md#manual-p5-settings-mapping-issue-252)
 is part of the coordinated runtime cutover even when no DDL is required.
 The disposable PHP/MariaDB/loopback-provider suites test the original
 command path, policy and delivery; [CI](CI-VALIDATION.md) and independent
