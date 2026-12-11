@@ -310,8 +310,8 @@ def main():
                 assert calls[-1][2]==dict(api_key='next-original',amount='100',order_id=str(pid),currency='IRT',
                     callback_uri='https://bot.fixture.invalid/pay/back.php?nextpay&hash_id='+mode+'-next')
                 assert issue(mode,pid,'nextpay')==r and len(calls)==start+1 and bal()==b
-                assert sql(f"SELECT wallet_merchant_profile FROM payment_attempts WHERE pay_row_id={pid}").startswith('achpe1:')
-                assert 'next-original' not in sql(f"SELECT wallet_merchant_profile FROM payment_attempts WHERE pay_row_id={pid}")
+                assert sql(f"SELECT evidence_profile FROM payment_attempts WHERE pay_row_id={pid}").startswith('achpe1:')
+                assert 'next-original' not in sql(f"SELECT evidence_profile FROM payment_attempts WHERE pay_row_id={pid}")
                 case('nextpay_issue_once')
                 reject(mode,'verify','hosted_reference_mismatch',id=pid,method='nextpay',ref='wrong-ref')
                 reject(mode,'verify','payment_credit_owner_mismatch',id=pid,method='nextpay',ref=ref,owner=9002)

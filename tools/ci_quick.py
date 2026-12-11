@@ -51,6 +51,7 @@ NATIVE_TESTS = (
     ("wallet_first_retirement", "test_wallet_first_retirement.py"),
     ("wallet_first_fresh_schema", "test_wallet_first_fresh_schema.py"),
     ("message_storage_migration", "test_message_storage_migration.py"),
+    ("payment_storage_migration", "test_payment_storage_migration.py"),
     ("current_database_isolation", "test_current_database_isolation.py"),
     ("current_storage_integrity", "test_current_storage_integrity.py"),
     ("current_automatic_backup", "test_current_automatic_backup.py"),
@@ -1203,6 +1204,26 @@ def validate_proof(name: str, raw: str) -> dict:
                 or Counter(reported) != Counter(DELETE_REQUIRED_CASES[section])):
             raise ValueError(f"{name}: missing, extra or incorrect section/case evidence")
         return {"cases": len(reported), "case_names": reported}
+    if name == "payment_storage_migration":
+        expected = {"original_runtime_read_only_preview", "ddl_rejects_unmoved_profile",
+            "wrong_preview_atomic_rollback", "wrong_key_preserves_original",
+            "original_application_backup_restore", "unequal_original_invoice_facts_never_dropped",
+            "unknown_authenticated_fact_not_discarded", "original_profile_invoice_operation_and_proof_identity",
+            "canonical_invoice_facts_one_profile_no_raw_code_copy", "repeat_conversion_no_rewrite",
+            "converted_application_backup_restore", "canonical_code_binding_rejects_drift",
+            "canonical_parent_drift_cannot_credit", "transaction_mac_and_context_reject_changed_or_transplanted_body",
+            "restored_proof_settlement_exactly_once", "original_pending_operation_resumes_once"}
+        checks = proof.get("checks")
+        metrics = proof.get("metrics")
+        if (not isinstance(checks, list) or set(checks) != expected or len(checks) != len(expected)
+                or proof.get("cases") != len(expected)
+                or proof.get("owned_socket_only") is not True or proof.get("loopback_evidence") is not True
+                or proof.get("production_effects") != 0
+                or not isinstance(metrics, dict) or not metrics.get("profiles") or not metrics.get("transactions")
+                or not 0 < metrics.get("logical_after", 0) < metrics.get("logical_before", 0)
+                or not 0 < metrics.get("app_zip_after", 0) < metrics.get("app_zip_before", 0)):
+            raise ValueError(f"{name}: missing canonical invoice, migration or original proof evidence")
+        return {"cases": len(checks), "case_names": checks, "metrics": metrics}
     if name == "message_storage_migration":
         expected = {"actual_previous_writer_read_only_preview_preserves_every_original",
             "wrong_preview_rolls_back_entire_conversion",

@@ -114,6 +114,58 @@ ordinary-message writer. After apply verify the same business facts, message
 identities, attempt history and reports, and a no-change repeat preview.
 No Telegram, provider or monetary operation is part of conversion.
 
+## Canonical payment storage (#281)
+
+`pays.hash_id` and `pays.price` own the original invoice identity and
+Toman amount. `payment_attempts` is the optional one-to-one external
+receipt/verification lifecycle; its exact provider quote and original
+admission fingerprint remain separate facts. The former attempt
+`order_hash` and `local_amount_toman` columns and redundant unique hash
+index are retired. The original fingerprint's byte layout is unchanged:
+both former values are read from their authoritative invoice. The existing
+unique invoice hash, attempt-to-invoice FK and unique pay-row reference
+provide the relational identity. Do not change an admitted invoice's
+amount/hash; the original pin still detects a changed invoice. Direct
+Wallet-funded drafts need not manufacture a provider attempt.
+
+Mutually exclusive hosted merchant and bank/gift API snapshots use the
+same `payment_attempts.evidence_profile` column, with their original
+purpose separation and exact sealed bytes. The immutable snapshot still
+owns the configuration at issuance, not today's mutable PAYMENT_KEYS.
+Genuine credentials and gift codes remain protected with the existing
+private evidence key. No new key lifecycle, table, column, vault or
+settings-revision registry is introduced.
+
+The `payment_transactions` journal owns original external operation,
+identity, dispatch and outcome. Ordinary normalized evidence uses
+authenticated plaintext in a versioned body; operation and actor come
+from the bound original row/invoice, and the gift code is recovered from
+the authenticated attempt code with its exact keyed digest. A remote
+result stores a delta only when the exact original normalized result can
+be reconstructed; different field layouts/values remain intact. Historical
+conversion authenticates the unchanged original proof digest. Unclassified
+originals remain evidence, never assumed removable. Independent Wallet
+and provider transaction identities and provider-scoped uniqueness remain.
+
+On an existing v0.16.1 database with the previous payment columns, use
+`php tools/payment_storage_migrate.php preview` with the same private
+connection/key inputs and separately authorized backup/writer fence
+described above. Review the projected logical byte counts and conflicts;
+`apply <plan_sha256>` moves the original merchant profile bytes, converts
+classified evidence and verifies lossless readback in one DML transaction.
+A non-equal old attempt hash or amount, conflicting profile, unclassified
+or unverifiable original, or changed preview stops conversion without
+discarding data. The separate `python3 tools/payment_281_schema_plan.py`
+DDL is reviewed and applied only after successful conversion. It rechecks
+exact byte/value equality with the invoice, and that no old merchant
+profile remains, before the single ALTER removes the three columns.
+Stop on any error; never bypass the guards. The DDL itself is not part
+of the DML transaction. A final no-change preview and exact matching
+runtime/schema preflight are required before writer activation. Earlier
+runtime/database/key backups remain paired; do not activate an older
+writer against the converted schema. No live API, credit, consumption or
+message is performed by either storage conversion.
+
 ## Current persisted data and integrity
 
 - Discount rule identity is preserved on archival. Existing `used_by`

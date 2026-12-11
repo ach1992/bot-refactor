@@ -32,8 +32,8 @@ function achbotHostedReceiptDefinition(string $method): ?array {
 function achbotHostedReservationIdentity(array $pay,array $a): string {
     return hash('sha256',json_encode([
         (int)$pay['id'],(int)$pay['user_id'],(string)$pay['hash_id'],(int)$pay['price'],
-        (int)$a['id'],(string)$a['provider'],(string)$a['order_hash'],
-        (string)$a['quote_amount'],(string)$a['quote_currency'],(int)$a['local_amount_toman'],
+        (int)$a['id'],(string)$a['provider'],(string)$pay['hash_id'],
+        (string)$a['quote_amount'],(string)$a['quote_currency'],(int)$pay['price'],
         (string)($a['settlement_currency']??''),(string)$a['minimum_settlement_amount'],
         (int)($a['service_operation_id']??0),(int)($a['invoice_expires_at']??0),
     ],JSON_THROW_ON_ERROR));
@@ -42,7 +42,7 @@ function achbotHostedMerchantPurpose(array $a): string {
     return 'wallet-hosted:'.$a['id'].':'.$a['pay_row_id'];
 }
 function achbotHostedMerchantSnapshot(array $pay,array $a): array {
-    $p=achbotPaymentEvidenceUnprotect(achbotHostedMerchantPurpose($a),(string)($a['wallet_merchant_profile']??''));
+    $p=achbotPaymentEvidenceUnprotect(achbotHostedMerchantPurpose($a),(string)($a['evidence_profile']??''));
     if (!$p || ($p['v']??null)!==1 ||
         ($p['method']??null)!==$a['provider'] ||
         !is_string($p['credential']??null) || $p['credential']==='' ||
@@ -80,10 +80,10 @@ function achbotHostedReceiptReserveLocked(mysqli $db,int $payId,int $userId,stri
     achbotCheckoutValidateOriginalLocked($db,$pay,$userId,$operationId);
     $money=($def['quote'])($pay,$quote);
     $s=achbotProviderStatement($db,"INSERT INTO payment_attempts
-        (pay_row_id,provider,order_hash,quote_amount,quote_currency,local_amount_toman,
+        (pay_row_id,provider,quote_amount,quote_currency,
         settlement_currency,minimum_settlement_amount,stage,wallet_invoice_sha256,service_operation_id)
-        VALUES (?,?,?,?,?,?,?,?,'creating','',?)",'issssissi',
-        [$payId,$method,$pay['hash_id'],$money['amount'],$money['currency'],(int)$pay['price'],
+        VALUES (?,?,?,?,?,?,'creating','',?)",'isssssi',
+        [$payId,$method,$money['amount'],$money['currency'],
         $money['settlement_currency'],$money['minimum'],$operationId]);
     $aid=(int)$s->insert_id;$s->close();
     if ($aid<=0) throw new RuntimeException('hosted_reservation_insert');
@@ -93,13 +93,13 @@ function achbotHostedReceiptReserveLocked(mysqli $db,int $payId,int $userId,stri
         'v'=>1,'method'=>$method,'credential'=>$credential,
         'identity'=>achbotHostedReservationIdentity($pay,$a)] + ($ipnSecret===null?[]:['ipn_secret'=>$ipnSecret]));
     $marker='achbot_'.$method.'_creating_'.$payId;
-    $s=achbotProviderStatement($db,'UPDATE payment_attempts SET wallet_merchant_profile=? WHERE id=?','si',[$profile,$aid]);
+    $s=achbotProviderStatement($db,'UPDATE payment_attempts SET evidence_profile=? WHERE id=?','si',[$profile,$aid]);
     $n=$s->affected_rows;$s->close();
     if ($n!==1) throw new RuntimeException('hosted_merchant_pin_write');
     $s=achbotProviderStatement($db,"UPDATE pays SET payid=? WHERE id=? AND state='pending' AND (payid IS NULL OR payid='')",'si',[$marker,$payId]);
     $n=$s->affected_rows;$s->close();
     if ($n!==1) throw new RuntimeException('hosted_reservation_write');
-    $a['wallet_merchant_profile']=$profile;$pay['payid']=$marker;
+    $a['evidence_profile']=$profile;$pay['payid']=$marker;
     return ['status'=>'reserved','pay'=>$pay,'attempt'=>$a];
 }
 /** Bind a response from the original reserved merchant request, even when
@@ -109,7 +109,7 @@ function achbotHostedReceiptBindLocked(mysqli $db,int $payId,int $userId,array $
     $method=(string)$a['provider'];
     $def=achbotHostedReceiptDefinition($method);
     if ($def===null || ($reservation['attempt']['id']??null)!==$a['id'] ||
-        $reservation['attempt']['wallet_merchant_profile']!==$a['wallet_merchant_profile'])
+        $reservation['attempt']['evidence_profile']!==$a['evidence_profile'])
         throw new RuntimeException('hosted_reservation_changed');
     achbotHostedMerchantSnapshot($pay,$a);
     $reference=(string)($remote['reference']??'');$url=(string)($remote['url']??'');
@@ -265,7 +265,7 @@ function achbotHostedReceiptVerify(mysqli $db,int $payId,int $userId,string $met
             return $verified;
         }
         $proof=$verified['proof'];
-        $proof['merchant_profile_sha256']=hash('sha256',$a['wallet_merchant_profile']);
+        $proof['merchant_profile_sha256']=hash('sha256',$a['evidence_profile']);
     }
     if (!$db->begin_transaction()) throw new RuntimeException('hosted_credit_begin');
     try {
@@ -295,12 +295,12 @@ function achbotHostedReceiptIngestIpn(mysqli $db,string $raw,string $signature):
         $hash=(string)$hint['order_id'];
         if ($hash==='' || strlen($hash)>50) return 422;
         $loc=achbotProviderRow($db,"SELECT a.pay_row_id,p.user_id FROM payment_attempts a
-            JOIN pays p ON p.id=a.pay_row_id WHERE a.provider='nowpayments' AND a.order_hash=?",'s',[$hash]);
+            JOIN pays p ON p.id=a.pay_row_id WHERE a.provider='nowpayments' AND p.hash_id=?",'s',[$hash]);
         if (!$loc) return 409;
         $id=(int)$loc['pay_row_id'];$uid=(int)$loc['user_id'];
         if (!$db->begin_transaction()) throw new RuntimeException('hosted_ipn_begin');
         [$pay,$a]=achbotCreditInvoiceLocked($db,$id,$uid);
-        if ($a['provider']!=='nowpayments' || $a['order_hash']!==$hash)
+        if ($a['provider']!=='nowpayments' || $pay['hash_id']!==$hash)
             throw new RuntimeException('hosted_ipn_locator_changed');
         $profile=achbotHostedMerchantSnapshot($pay,$a);
         $signed=achbotNpValidIpn($raw,$signature,(string)($profile['ipn_secret']??''));

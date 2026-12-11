@@ -109,7 +109,7 @@ def check_phone_routes(sql,run,w,env,db):
     r=contact()
     assert r['user']['step']=='none' and 'pm_b_'+fresh in callbacks(r) and admission()==before,r
     assert run('discount_issue_fixture',pay=pid,hash=fresh)['events'][0]==['issue','issued']
-    assert sql(f"SELECT local_amount_toman FROM payment_attempts WHERE pay_row_id={pid}")=='100'
+    assert sql(f"SELECT p.price FROM payment_attempts a JOIN pays p ON p.id=a.pay_row_id WHERE a.pay_row_id={pid}")=='100'
     sql("UPDATE users SET phone=NULL,phone_verification_source=NULL,phone_verified_at=NULL WHERE userid=2001")
     cases.append('phone_changed_discount_quote_discards_contact_and_restores_current_selector')
     settings(dict(methods,wallet=policy(ids=[2001])))
@@ -289,7 +289,7 @@ def check_phone_routes(sql,run,w,env,db):
             else:
                 r=run('manual_checkout',callback=expected,message_id=mid(pid))
             assert counts()==(old[0]+1,old[1]+1,old[2]) and balance_now()==money,(method,tag,r)
-            facts=sql(f"SELECT a.provider,a.order_hash,a.local_amount_toman,COALESCE(a.settlement_currency,''),a.stage,a.service_operation_id,COALESCE(a.provider_reference,''),a.quote_currency,a.quote_amount FROM payment_attempts a WHERE a.pay_row_id={pid}").split('\t')
+            facts=sql(f"SELECT a.provider,p.hash_id,p.price,COALESCE(a.settlement_currency,''),a.stage,a.service_operation_id,COALESCE(a.provider_reference,''),a.quote_currency,a.quote_amount FROM payment_attempts a JOIN pays p ON p.id=a.pay_row_id WHERE a.pay_row_id={pid}").split('\t')
             assert facts[:5]==[method,h,str(price),network or '','pending'],(method,tag,facts,r)
             op=int(facts[5]);assert op>0
             if method in hosted_queries:

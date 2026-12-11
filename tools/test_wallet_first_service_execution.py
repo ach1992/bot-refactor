@@ -1095,8 +1095,8 @@ def main():
                     pp.write_text(ss)
             sql("""INSERT INTO pays(hash_id,user_id,type,price,request_date,state)
                 VALUES ('legacy-delivery-fixture',1001,'INCREASE_WALLET',100,1700000000,'paid');
-                INSERT INTO payment_attempts(pay_row_id,provider,order_hash,quote_amount,quote_currency,local_amount_toman,stage)
-                SELECT id,'nextpay',hash_id,price,'toman',price,'done' FROM pays WHERE hash_id='legacy-delivery-fixture';""")
+                INSERT INTO payment_attempts(pay_row_id,provider,quote_amount,quote_currency,stage)
+                SELECT id,'nextpay',price,'toman','done' FROM pays WHERE hash_id='legacy-delivery-fixture';""")
             sql("""INSERT INTO referral_awards(pay_row_id,buyer_userid,inviter_userid,amount_toman,state,before_balance,after_balance)
                 SELECT id,1001,9002,50,'CONFIRMED',0,50 FROM pays WHERE hash_id='legacy-delivery-fixture';
                 INSERT INTO payment_followup_intents(pay_row_id,intent_key,stage,kind,role,recipient,pay_fingerprint,sealed_payload,payload_sha256,state)
@@ -1267,8 +1267,8 @@ def main():
                 ref=mode+'-'+ref
                 sql(f"""INSERT INTO pays(hash_id,user_id,type,price,request_date,state,payid)
                     VALUES ('{ref}',1001,'INCREASE_WALLET',100,UNIX_TIMESTAMP(),'pending','inv-{ref}');
-                    INSERT INTO payment_attempts(pay_row_id,provider,order_hash,provider_reference,quote_amount,quote_currency,local_amount_toman,checkout_url,wallet_invoice_sha256,service_operation_id)
-                    SELECT id,'nextpay',hash_id,'inv-{ref}',100,'toman',100,'https://fixture.invalid/checkout','',{op if op is not None else 'NULL'} FROM pays WHERE hash_id='{ref}';""")
+                    INSERT INTO payment_attempts(pay_row_id,provider,provider_reference,quote_amount,quote_currency,checkout_url,wallet_invoice_sha256,service_operation_id)
+                    SELECT id,'nextpay','inv-{ref}',100,'toman','https://fixture.invalid/checkout','',{op if op is not None else 'NULL'} FROM pays WHERE hash_id='{ref}';""")
                 pid=int(sql(f"SELECT id FROM pays WHERE hash_id='{ref}'"))
                 php(mode,'pin',pay=pid)
                 return pid,'inv-'+ref
@@ -2951,8 +2951,8 @@ DELIMITER ;
                 ref=mode+'-late-lifecycle'
                 sql(f"""INSERT INTO pays(hash_id,user_id,type,price,request_date,state,payid)
                     VALUES ('{ref}',1001,'INCREASE_WALLET',100,UNIX_TIMESTAMP(),'pending','inv-{ref}');
-                    INSERT INTO payment_attempts(pay_row_id,provider,order_hash,provider_reference,quote_amount,quote_currency,local_amount_toman,checkout_url,wallet_invoice_sha256,service_operation_id)
-                    SELECT id,'nextpay',hash_id,'inv-{ref}',100,'toman',100,'https://fixture.invalid/checkout','',{unpaid} FROM pays WHERE hash_id='{ref}';""")
+                    INSERT INTO payment_attempts(pay_row_id,provider,provider_reference,quote_amount,quote_currency,checkout_url,wallet_invoice_sha256,service_operation_id)
+                    SELECT id,'nextpay','inv-{ref}',100,'toman','https://fixture.invalid/checkout','',{unpaid} FROM pays WHERE hash_id='{ref}';""")
                 pid=int(sql(f"SELECT id FROM pays WHERE hash_id='{ref}'"))
                 php(mode,'pin',pay=pid)
                 f=finance()

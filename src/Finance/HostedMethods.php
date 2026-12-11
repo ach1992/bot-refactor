@@ -170,7 +170,7 @@ function achbotHostedNowpaymentsVerify(array $pay,array $a,string $credential,st
     if ($r===null) return ['status'=>'unavailable'];
     if ((string)($r['payment_id']??'')!==$reference ||
         (string)($r['invoice_id']??'')!==(string)$a['provider_reference'] ||
-        (string)($r['order_id']??'')!==(string)$a['order_hash'])
+        (string)($r['order_id']??'')!==(string)$pay['hash_id'])
         return ['status'=>'review','reason'=>'nowpayments_identity_mismatch'];
     $outcome=achbotVerifiedGatewayOutcome('nowpayment',$r['payment_status']??null);
     if ($outcome!=='verified') return ['status'=>$outcome,'reason'=>'nowpayments_not_verified','observed_status'=>$r['payment_status']??null];

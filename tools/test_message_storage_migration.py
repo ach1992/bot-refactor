@@ -386,9 +386,9 @@ def message_snapshot(w,env,db):
         for table in ('payment_followup_intents','payment_delivery_intents')]
 
 
-def protected_checksums(w,env,db):
+def protected_checksums(w,env,db,exclude=()):
     def sql(q):return owned.sql_command(w,env,q,db).strip()
-    tables=[t for t in sql('SHOW TABLES').splitlines() if t not in ('payment_followup_intents','payment_delivery_intents')]
+    tables=[t for t in sql('SHOW TABLES').splitlines() if t not in ('payment_followup_intents','payment_delivery_intents',*exclude)]
     return [(name.removeprefix(db+'.'),checksum) for name,checksum in
         (line.split('\t',1) for line in sql('CHECKSUM TABLE '+','.join(tables)).splitlines())]
 
@@ -597,13 +597,48 @@ def real_lifecycle(prior):
         assert migration_evidence(w,env,evidence_driver,ROOT,source)==before
         assert protected_checksums(w,env,source)==protected
         converted=message_snapshot(w,env,source)
+        # The current runtime also uses the canonical payment schema.
+        # Prove message-only equivalence first (above); then perform the
+        # exact separately reviewed payment transition before current replay.
+        # Compare every surviving payment-attempt value with the original
+        # profile bytes, not a misleading checksum across different DDL.
+        def payment_attempt_facts(database):
+            cols=sql("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='payment_attempts' ORDER BY ORDINAL_POSITION",database).splitlines()
+            old='wallet_merchant_profile' in cols
+            expr=[('COALESCE(wallet_merchant_profile,evidence_profile)' if old and c=='evidence_profile' else '`'+c+'`')
+                for c in cols if c not in ('wallet_merchant_profile','order_hash','local_amount_toman')]
+            return sql('SELECT '+','.join("IFNULL(HEX(CAST("+c+" AS BINARY)),'NULL')" for c in expr)+' FROM payment_attempts ORDER BY id',database)
+        original_attempts=payment_attempt_facts(source)
+        other=protected_checksums(w,env,source,('payment_attempts',))
+        # This source-real hosted/Wallet/receipt fixture has no API
+        # consumption payloads; the separate payment suite proves those.
+        assert sql("SELECT COUNT(*) FROM payment_transactions WHERE evidence_payload IS NOT NULL")=='0'
+        def payment_cli(mode,*extra):
+            cmd,child=migration_command(w,env,source,mode,*extra)
+            cmd[1]=str(ROOT/'tools/payment_storage_migrate.php')
+            p=subprocess.run(cmd,env=child,capture_output=True,text=True,timeout=60)
+            assert p.returncode==0,(p.returncode,p.stdout,p.stderr)
+            return json.loads(p.stdout)
+        payment_plan=payment_cli('preview')
+        assert payment_cli('apply',payment_plan['plan_sha256'])['status']=='PASS'
+        from payment_281_schema_plan import statements as payment_transition
+        for statement in payment_transition():
+            # DELIMITER is understood by the mysql client script parser,
+            # not by a statement passed as a raw server query.
+            result=subprocess.run(['mariadb','--no-defaults','--socket='+str(w/'mysql.sock'),'-uroot',source],
+                input=statement,env=env,text=True,capture_output=True,timeout=30)
+            assert result.returncode==0,result.stderr
+        assert payment_attempt_facts(source)==original_attempts
+        assert protected_checksums(w,env,source,('payment_attempts',))==other
+        assert migration_evidence(w,env,evidence_driver,ROOT,source)==before
         restore_database(w,env,restored,dump_database(w,env,source))
         new_zip,new_sql=application_backup(w,env,restored,ROOT,'real-after')
 
         def recover(root,backup,expected):
             restore_database(w,env,restored,backup)
             assert message_snapshot(w,env,restored)==expected
-            assert protected_checksums(w,env,restored)==protected
+            assert payment_attempt_facts(restored)==original_attempts
+            assert protected_checksums(w,env,restored,('payment_attempts',))==other
             assert migration_evidence(w,env,evidence_driver,root,restored)==before
             def run(op,**kw):return call(root,restored,op,**kw)
             def q(statement):return sql(statement,restored)

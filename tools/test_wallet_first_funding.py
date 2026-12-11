@@ -146,9 +146,9 @@ def main():
             sql(f"""INSERT INTO pays(hash_id,user_id,type,price,request_date,state,payid)
                 VALUES ('{ref}',1001,'INCREASE_WALLET',{amount},UNIX_TIMESTAMP(),'pending','inv-{ref}')""")
             pid=int(sql(f"SELECT id FROM pays WHERE hash_id='{ref}'"))
-            sql(f"""INSERT INTO payment_attempts(pay_row_id,provider,order_hash,provider_reference,
-                quote_amount,quote_currency,local_amount_toman,checkout_url,wallet_invoice_sha256,service_operation_id)
-                VALUES ({pid},'{provider}','{ref}','inv-{ref}',{amount},'toman',{amount},'https://fixture.invalid/checkout','',{oid or 'NULL'})""")
+            sql(f"""INSERT INTO payment_attempts(pay_row_id,provider,provider_reference,
+                quote_amount,quote_currency,checkout_url,wallet_invoice_sha256,service_operation_id)
+                VALUES ({pid},'{provider}','inv-{ref}',{amount},'toman','https://fixture.invalid/checkout','',{oid or 'NULL'})""")
             if pin:
                 r=php(mode,cmd('pin',pay=pid));assert r['ok'],r
             return cmd('settle',pay=pid,basis=provider,proof=dict(reference='inv-'+ref,status=0,amount=amount))
@@ -451,7 +451,7 @@ function achbotFixtureVerifyGatewayLocked(mysqli $db,array $pay,array $attempt,a
             intent=json.dumps(dict(v=1,method='fixture_receipt'),separators=(',',':'))
             sql(f"INSERT INTO pays(hash_id,user_id,type,price,request_date,state,payid) VALUES ('{ref}',1001,'INCREASE_WALLET',100,UNIX_TIMESTAMP(),'pending',NULL)")
             pid=int(sql(f"SELECT id FROM pays WHERE hash_id='{ref}'"))
-            sql(f"INSERT INTO payment_attempts(pay_row_id,provider,order_hash,quote_amount,quote_currency,local_amount_toman,checkout_url,wallet_invoice_sha256) VALUES ({pid},'fixture_receipt','{ref}',100,'toman',100,'{intent}','')")
+            sql(f"INSERT INTO payment_attempts(pay_row_id,provider,quote_amount,quote_currency,checkout_url,wallet_invoice_sha256) VALUES ({pid},'fixture_receipt',100,'toman','{intent}','')")
             fail(mode,cmd('pin',pay=pid),'payment_credit_method_unsupported')
             assert php(mode,cmd('pin',pay=pid),source_root=fixture)['ok']
             intent=json.dumps(dict(v=1,method='fixture_receipt',receipt_file_id='fixture'),separators=(',',':'))

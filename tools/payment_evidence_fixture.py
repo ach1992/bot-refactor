@@ -36,7 +36,7 @@ $p=achbotPaymentEvidenceProfile($method,$keys,$states);
 $id=(int)($spec['pay_id']??0);
 $pay=$id?$db->query('SELECT * FROM pays WHERE id='.$id)->fetch_assoc():null;
 $a=$id?$db->query('SELECT * FROM payment_attempts WHERE pay_row_id='.$id)->fetch_assoc():null;
-$profile=$a?achbotPaymentEvidenceSnapshot($a):$p;
+$profile=$a?achbotPaymentEvidenceSnapshot($pay,$a):$p;
 if(isset($spec['hostile_field']) && $profile)$profile['amount_field']=$spec['hostile_field'];
 if(isset($spec['pin_hostile']) && $p)$p['amount_field']=$spec['pin_hostile'];
 $result=null;
