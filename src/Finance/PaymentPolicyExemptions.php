@@ -125,9 +125,9 @@ function achbotMethodPolicyExemptionDeltaPages(array $e,array $frame): array {
     $before=$origin['expression']['args']['ids']??[];$after=$current['expression']['args']['ids']??[];
     $added=array_values(array_diff($after,$before));$removed=array_values(array_diff($before,$after));
     $items=[];
-    foreach (['exempt_added'=>$added,'exempt_removed'=>$removed] as $key=>$ids) {
-        $lines=array_map(static fn($chunk)=>\AchBot\Presentation\Text\isolateLtr(implode('، ',$chunk)),array_chunk($ids,10));
-        $items[]=['intro'=>[Rich\heading(achbotMessage('method_policy.'.$key).': '.count($ids),4)],
+    foreach ([[achbotMessage('method_policy.exempt_added'),$added],[achbotMessage('method_policy.exempt_removed'),$removed]] as [$label,$ids]) {
+        $lines=array_map(static fn($chunk)=>\AchBot\Presentation\Text\isolateLtr(implode(achbotMessage('payment.promotions.guide_separator'),$chunk)),array_chunk($ids,10));
+        $items[]=['intro'=>[Rich\heading($label.': '.count($ids),4)],
             'lines'=>$lines?:[achbotMessage('method_policy.no_items')]];
     }
     $status=static fn(?array $path)=>$path===null?achbotMessage('method_policy.no_items'):
@@ -186,12 +186,12 @@ function achbotMethodPolicyExemptionView(array $e,array $editors): array {
             }
             if (achbotMethodPolicyExemptionChanged($e)) $add(achbotMessage('method_policy.preview'),'preview');
         } elseif (in_array($screen,['exempt_add_input','exempt_remove_input','exempt_search'],true)) {
-            $key=match($screen) {
-                'exempt_add_input'=>'exempt_add_prompt',
-                'exempt_remove_input'=>'exempt_remove_prompt',
-                'exempt_search'=>'exempt_search_prompt'
+            $prompt=match($screen) {
+                'exempt_add_input'=>achbotMessage('method_policy.exempt_add_prompt'),
+                'exempt_remove_input'=>achbotMessage('method_policy.exempt_remove_prompt'),
+                'exempt_search'=>achbotMessage('method_policy.exempt_search_prompt')
             };
-            $blocks[]=Rich\paragraph(achbotMessage('method_policy.'.$key));
+            $blocks[]=Rich\paragraph($prompt);
         } else throw new DomainException('payment_policy_editor_stale');
     }
     $add(achbotMessage('legacy_buttons.back_button'),'back');
