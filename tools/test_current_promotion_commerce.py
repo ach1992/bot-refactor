@@ -496,8 +496,8 @@ def verify_automation_review_snapshot():
         sql("INSERT INTO setting(type,value) VALUES ('BOT_STATES','{}'),('PAYMENT_KEYS','{}')")
         sql("UPDATE users SET step='none',marketing_consent=1,marketing_revision=1,marketing_changed_at=UTC_TIMESTAMP(6); UPDATE users SET wallet=10 WHERE userid=1001")
         p=subprocess.run(['mariadb','--no-defaults','--protocol=SOCKET','--socket='+str(w/'mysql.sock'),'-uroot','--batch',DB],
-            input="INSERT INTO users(userid,name,username,refcode,wallet,date,step,marketing_consent,marketing_revision,marketing_changed_at) VALUES "+
-                ','.join(f"({u},'Fixture','fixture','0',10,'1700000000','none',1,1,UTC_TIMESTAMP(6))" for u in bulk)+";\n"+
+            input="INSERT INTO users(userid,name,username,wallet,date,step,marketing_consent,marketing_revision,marketing_changed_at) VALUES "+
+                ','.join(f"({u},'Fixture','fixture',10,'1700000000','none',1,1,UTC_TIMESTAMP(6))" for u in bulk)+";\n"+
                 "INSERT INTO customer_segments(id,title,definition,revision) VALUES (1,'Large review','"+json.dumps(definition,separators=(',',':'))+"',REPEAT('a',32));",
             env=env,text=True,capture_output=True,timeout=45)
         assert p.returncode==0,p.stderr[-1000:]
@@ -739,7 +739,7 @@ def main():
         state=dict(sellState='on',walletState='on',remark='digits',agencyState='on',agencyPlanDiscount='off',plandelkhahState='on',gbPrice=10,dayPrice=20,individualExistence='on',renewAccountState='on',increaseTimeState='on',increaseVolumeState='on',cartToCartState='on')
         sql("INSERT INTO setting(type,value) VALUES ('BOT_STATES','"+json.dumps(state)+"'),('PAYMENT_KEYS','{\"bankAccount\":\"fixture-bank\",\"holderName\":\"fixture-holder\"}') ON DUPLICATE KEY UPDATE value=VALUES(value)")
         for uid,agent,staff in [(2001,0,0),(2002,1,0),(2003,0,1)]:
-            sql(f"""INSERT INTO users(userid,name,username,refcode,wallet,date,isAdmin,is_agent,discount_percent,first_start) VALUES ({uid},'Fixture','fixture','0',1000000,'1700000000',{staff},{agent},'{{"normal":0}}','sent')""")
+            sql(f"""INSERT INTO users(userid,name,username,wallet,date,isAdmin,is_agent,discount_percent,first_start) VALUES ({uid},'Fixture','fixture',1000000,'1700000000',{staff},{agent},'{{"normal":0}}','sent')""")
         sql("INSERT INTO setting(type,value) VALUES ('ADMIN_ROLE_2003','support')")
         sql("""INSERT INTO server_categories(id,title,parent,active) VALUES (1,'Category',0,1);
             INSERT INTO server_info(id,title,ucount,remark,flag,active,state) VALUES (2,'Server','100','fixture','',1,1);
@@ -857,7 +857,7 @@ def main():
         count=working()['preview']['stats']['proposed_count']
         original_preview=working()['preview']
         # Membership changes do not replace a captured preview count.
-        sql("INSERT INTO users(userid,name,username,refcode,date,first_start) VALUES (309999,'New fixture','fixture','0','1700000000','sent')")
+        sql("INSERT INTO users(userid,name,username,date,first_start) VALUES (309999,'New fixture','fixture','1700000000','sent')")
         page_no=0
         while any(b.endswith('_contentpage_'+str(page_no+1)) for b in buttons(r)):
             r=group_action(r,'contentpage_'+str(page_no+1));page_no+=1
@@ -1700,7 +1700,7 @@ def main():
         sql("UPDATE discounts SET is_active=0 WHERE rule_mode='campaign'")
         actors=list(range(2010,2016))
         for uid in actors:
-            sql(f"INSERT INTO users(userid,name,username,refcode,wallet,date,is_agent,first_start) VALUES ({uid},'Fixture','fixture','0',1000000,'1700000000',0,'sent')")
+            sql(f"INSERT INTO users(userid,name,username,wallet,date,is_agent,first_start) VALUES ({uid},'Fixture','fixture',1000000,'1700000000',0,'sent')")
         drafts={uid:draft(uid)[1:] for uid in actors}
         def issue_actor(uid):
             p,h,_=drafts[uid]
@@ -1751,7 +1751,7 @@ def main():
         # in-place fact, not a removed invoice. Preserve the precise
         # stale-selector, audience and reporting contract under real routes.
         uid=2016
-        sql(f"INSERT INTO users(userid,name,username,refcode,wallet,date,is_agent,first_start) VALUES ({uid},'Fixture','fixture','0',1000000,'1700000000',0,'sent')")
+        sql(f"INSERT INTO users(userid,name,username,wallet,date,is_agent,first_start) VALUES ({uid},'Fixture','fixture',1000000,'1700000000',0,'sent')")
         _,older,oldhash,_=draft(uid)
         _,compact,h,_=draft(uid)
         mid=int(sql(f"SELECT message_id FROM payment_message_refs WHERE pay_row_id={compact} AND purpose='selector' AND retired_reason IS NULL"))
@@ -1810,7 +1810,7 @@ def main():
         sql(f"UPDATE discounts SET rule_config='{cfg}' WHERE id={replacement}")
         # Distinct customer avoids test fixture dependence on earlier drafts.
         uid=2020
-        sql(f"INSERT INTO users(userid,name,username,refcode,wallet,date,is_agent,first_start) VALUES ({uid},'Fixture','fixture','0',1000000,'1700000000',0,'sent')")
+        sql(f"INSERT INTO users(userid,name,username,wallet,date,is_agent,first_start) VALUES ({uid},'Fixture','fixture',1000000,'1700000000',0,'sent')")
         _,p,h,price=draft(uid)
         assert price==80
         run('discount',actor=uid,callback='dsc_'+h)
@@ -1846,7 +1846,7 @@ def main():
         # explicitly compatible extra-unit coupon; no fake debit.
         sql(f"UPDATE discounts SET amount=100 WHERE id={both}")
         uid=2021
-        sql(f"INSERT INTO users(userid,name,username,refcode,wallet,date,is_agent,first_start) VALUES ({uid},'Fixture','fixture','0',1000000,'1700000000',0,'sent')")
+        sql(f"INSERT INTO users(userid,name,username,wallet,date,is_agent,first_start) VALUES ({uid},'Fixture','fixture',1000000,'1700000000',0,'sent')")
         r,p,h,price=draft(uid)
         assert price==0 and 'dsc_'+h in buttons(r),r
         run('discount',actor=uid,callback='dsc_'+h)
@@ -1872,7 +1872,7 @@ def main():
             (2025,{'edit_result':{'ok':False,'error_code':400,'description':"Bad Request: message can't be edited"},'delete_result':None},['edit','send','delete','markup','ack']),
             (2026,{'edit_result':{'ok':False,'error_code':429,'description':'Too Many Requests','parameters':{'retry_after':10}}},['edit','alert']),
         ]:
-            sql(f"INSERT INTO users(userid,name,username,refcode,wallet,date,is_agent,first_start,step) VALUES ({uid},'Fixture','fixture','0',1000000,'1700000000',0,'sent','enterCustomPlanName7_1_2_3_none')")
+            sql(f"INSERT INTO users(userid,name,username,wallet,date,is_agent,first_start,step) VALUES ({uid},'Fixture','fixture',1000000,'1700000000',0,'sent','enterCustomPlanName7_1_2_3_none')")
             r=run('catalogue',actor=uid,text=f'cancel{uid}')
             p,h,price=latest(uid)
             assert 'dc_'+h in buttons(r),r
@@ -1894,7 +1894,7 @@ def main():
 
         # Real ad admission and ACK commands; only synthetic Telegram evidence.
         uid=2030
-        sql(f"INSERT INTO users(userid,name,username,refcode,wallet,date,first_start,marketing_consent,marketing_revision,marketing_changed_at) VALUES ({uid},'Fixture','fixture','0',1000000,'1700000000','sent',1,1,UTC_TIMESTAMP(6))")
+        sql(f"INSERT INTO users(userid,name,username,wallet,date,first_start,marketing_consent,marketing_revision,marketing_changed_at) VALUES ({uid},'Fixture','fixture',1000000,'1700000000','sent',1,1,UTC_TIMESTAMP(6))")
         definition=json.dumps({'kind':'users','ids':[uid]})
         sql("INSERT INTO customer_segments(title,definition,revision) VALUES ('ad fixture','"+definition+"',REPEAT('a',32))")
         seg=int(sql("SELECT MAX(id) FROM customer_segments"))

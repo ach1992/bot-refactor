@@ -200,7 +200,7 @@ def main():
             return subprocess.run(args,env=env,check=True,timeout=600,**kwargs)
         def measure(fn):
             t=time.monotonic();v=fn();return v,round(time.monotonic()-t,3)
-        sql(f"INSERT INTO users(userid,name,username,refcode,wallet,date,first_start) SELECT 1000000+seq,'Synthetic','synthetic','0',0,'1700000000','sent' FROM seq_1_to_{args.users}")
+        sql(f"INSERT INTO users(userid,name,username,wallet,date,first_start) SELECT 1000000+seq,'Synthetic','synthetic',0,'1700000000','sent' FROM seq_1_to_{args.users}")
         # Synthetic worst-case fully opted-in cohort. Never infer consent
         # from installed membership; this database is fixture-owned.
         sql("UPDATE users SET marketing_consent=1,marketing_revision=1,marketing_changed_at=UTC_TIMESTAMP(6)")

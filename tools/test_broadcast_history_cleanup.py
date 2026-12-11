@@ -92,7 +92,7 @@ def main():
                 if r is False:return
                 assert r is True,r
             raise AssertionError('fixture did not drain')
-        sql("INSERT INTO users(userid,name,username,refcode,wallet,date,first_start) VALUES (1002,'Fixture','fixture','0',0,'1700000000','sent'),(1003,'Fixture','fixture','0',0,'1700000000','sent')")
+        sql("INSERT INTO users(userid,name,username,wallet,date,first_start) VALUES (1002,'Fixture','fixture',0,'1700000000','sent'),(1003,'Fixture','fixture',0,'1700000000','sent')")
         sql("UPDATE users SET step='none'")
         def job(id,state,states=None,old=True):
             created='2025-01-01 00:00:00' if old else '2026-11-29 00:00:00'

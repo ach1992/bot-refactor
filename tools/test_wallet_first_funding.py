@@ -93,9 +93,9 @@ def main():
             INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids)
             VALUES (7,1,2,'Fixture PG',2592000,2147483648,100,'description',1,'fixture','[1,2]'),
                    (8,1,3,'Retired M',2592000,2147483648,100,'description',1,'fixture',NULL);
-            INSERT INTO orders_list(id,userid,token,transid,fileid,server_id,remark,uuid,expire_date,link,amount,status,date,
+            INSERT INTO orders_list(id,userid,token,fileid,server_id,remark,uuid,expire_date,link,amount,status,date,
                 provider_effect_id,provider_remote_user_id,provider_remote_created_at)
-            VALUES (91,1001,REPEAT('a',30),'fixture',7,2,'fixture-user','fixture-uuid',1800000100,'["vless://fixture"]',100,1,'fixture',
+            VALUES (91,1001,REPEAT('a',30),7,2,'fixture-user','fixture-uuid',1800000100,'["vless://fixture"]',100,1,'fixture',
                 91,17,'2026-10-26T05:00:00Z');
             INSERT INTO service_effects(id,source_kind,source_ref,actor_userid,ordinal,reserved_count,operation_id,effect_kind,
                 target_server_id,target_key,endpoint_sha256,plan_id,remote_username,requested_expire,requested_bytes,request_sha256,

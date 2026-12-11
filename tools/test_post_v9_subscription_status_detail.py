@@ -43,9 +43,9 @@ def main() -> None:
             return native.sql(work, env, query, db)
 
         sql("INSERT INTO orders_list("
-            "id,userid,token,transid,fileid,server_id,remark,"
+            "id,userid,token,fileid,server_id,remark,"
             "uuid,expire_date,link,amount,status,date)"
-            " VALUES(91,1001,'fixture','','7',2,'fixture_user',"
+            " VALUES(91,1001,'fixture','7',2,'fixture_user',"
             "'fixture',1900000000,'[]',100,1,'1700000000')")
         category = "دسته QA & A"
         plan = "پلن QA <Mixed> " + "الف" * 40

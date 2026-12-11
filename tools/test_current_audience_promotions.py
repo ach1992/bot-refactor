@@ -176,15 +176,15 @@ def main():
             assert p.returncode==0,(op,p.stdout[-2000:],p.stderr[-3000:])
             return json.loads(p.stdout)
         sql("UPDATE users SET date='"+str(now-100*day)+"' WHERE userid=1001")
-        sql(f"""INSERT INTO users(userid,name,username,refcode,wallet,date,is_agent,step,refered_by,freetrial) VALUES
-            (2001,'buyer','buyer','x',90000,'{now-90*day}',0,'none',1001,NULL),
-            (2002,'recent','recent','x',1000,'{now-2*day}',1,'none',NULL,NULL),
-            (2003,'unknown','unknown','x',0,'not-a-date',0,'none',NULL,'used'),
-            (2004,'expired','expired','x',-500,'{now-180*day}',0,'none',NULL,'reserved'),
-            (2005,'blocked','blocked','x',0,'{now-80*day}',1,'banned',NULL,NULL),
-            (2006,'unlimited','unlimited','x',0,'{now-80*day}',0,'none',NULL,NULL),
-            (2007,'legacy','legacy','x',0,'{now-80*day}',0,'none',NULL,NULL),
-            (2008,'funded','funded','x',0,'{now-80*day}',0,'none',NULL,NULL);
+        sql(f"""INSERT INTO users(userid,name,username,wallet,date,is_agent,step,refered_by,freetrial) VALUES
+            (2001,'buyer','buyer',90000,'{now-90*day}',0,'none',1001,NULL),
+            (2002,'recent','recent',1000,'{now-2*day}',1,'none',NULL,NULL),
+            (2003,'unknown','unknown',0,'not-a-date',0,'none',NULL,'used'),
+            (2004,'expired','expired',-500,'{now-180*day}',0,'none',NULL,'reserved'),
+            (2005,'blocked','blocked',0,'{now-80*day}',1,'banned',NULL,NULL),
+            (2006,'unlimited','unlimited',0,'{now-80*day}',0,'none',NULL,NULL),
+            (2007,'legacy','legacy',0,'{now-80*day}',0,'none',NULL,NULL),
+            (2008,'funded','funded',0,'{now-80*day}',0,'none',NULL,NULL);
             INSERT INTO pays(hash_id,user_id,type,price,request_date,state,checkout_draft_context) VALUES
             ('older',1001,'BUY_SUB',1000,{now-90*day},'paid',NULL),
             ('older2',2001,'BUY_SUB',2000,{now-60*day},'paid',NULL),
@@ -196,12 +196,12 @@ def main():
             ('uncertain',2003,'BUY_SUB',500,{now-day},'expired_have_sent','{{"version":1}}');
             INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids)
             VALUES (11,5,2,'Fixture',2592000,2147483648,100,'',1,'fixture','[2]'),(12,6,3,'Other',2592000,2147483648,100,'',1,'fixture','[2]');
-            INSERT INTO orders_list(id,userid,token,transid,fileid,server_id,remark,expire_date,link,amount,status,date) VALUES
-            (11,1001,'a','t',11,2,'old',{now-1},'',100,1,'fixture'),
-            (12,2001,'b','t',11,2,'valid',{now+5*day},'',100,1,'fixture'),
-            (13,2004,'c','t',12,3,'expired',{now-1},'',100,0,'fixture'),
-            (14,2005,'d','t',11,2,'blocked',{now+2*day},'',100,1,'fixture'),
-            (15,2006,'e','t',11,2,'unlimited',0,'',100,1,'fixture');
+            INSERT INTO orders_list(id,userid,token,fileid,server_id,remark,expire_date,link,amount,status,date) VALUES
+            (11,1001,'a',11,2,'old',{now-1},'',100,1,'fixture'),
+            (12,2001,'b',11,2,'valid',{now+5*day},'',100,1,'fixture'),
+            (13,2004,'c',12,3,'expired',{now-1},'',100,0,'fixture'),
+            (14,2005,'d',11,2,'blocked',{now+2*day},'',100,1,'fixture'),
+            (15,2006,'e',11,2,'unlimited',0,'',100,1,'fixture');
         """)
         def h(metric,op,count,days=0):return dict(kind='history',metric=metric,operator=op,count=count,days=days)
         def sub(status,**kw):return dict(kind='subscription',status=status,**kw)
@@ -331,11 +331,11 @@ def main():
         # The valid order for 1001 is in a different partition than expiry.
         sql(f"""INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids)
             VALUES (13,7,2,'Out of category',86400,1073741824,100,'',1,'fixture','[2]');
-            INSERT INTO orders_list(userid,token,transid,fileid,server_id,remark,expire_date,link,amount,status,date) VALUES
-            (1001,'extra-a','t',12,3,'valid-other-partition',{now+86400},'',100,1,'fixture'),
-            (2002,'extra-b','t',999,2,'wrong-plan',{now+86400},'',100,1,'fixture'),
-            (2002,'extra-c','t',11,99,'wrong-server',{now+86400},'',100,1,'fixture'),
-            (2003,'extra-d','t',13,2,'wrong-category',{now+86400},'',100,1,'fixture')""")
+            INSERT INTO orders_list(userid,token,fileid,server_id,remark,expire_date,link,amount,status,date) VALUES
+            (1001,'extra-a',12,3,'valid-other-partition',{now+86400},'',100,1,'fixture'),
+            (2002,'extra-b',999,2,'wrong-plan',{now+86400},'',100,1,'fixture'),
+            (2002,'extra-c',11,99,'wrong-server',{now+86400},'',100,1,'fixture'),
+            (2003,'extra-d',13,2,'wrong-category',{now+86400},'',100,1,'fixture')""")
         scope_result=run('large_scope')
         assert scope_result['expired_without_valid']==[2004],scope_result
         assert 1001 in scope_result['valid'] and 1001 in scope_result['expired']
@@ -347,7 +347,7 @@ def main():
         # with a positive fact from another. Distinct numeric results remain
         # sorted and unique; the actual admission path stays row-aligned.
         sql("ALTER TABLE users DROP INDEX idx_users_userid_v1, ADD INDEX idx_users_userid_v1(userid)")
-        sql("INSERT INTO users(userid,name,username,refcode,date,is_agent) VALUES (2001,'needle','needle','0','invalid',1),(1001,'Duplicate','duplicate','0','1700000000',0)")
+        sql("INSERT INTO users(userid,name,username,date,is_agent) VALUES (2001,'needle','needle','invalid',1),(1001,'Duplicate','duplicate','1700000000',0)")
         edge=run('large_identity')
         assert edge=={'overhead':{'count':1,'ids':[2001],'more':False},
             'all':{'count':2,'ids':[1001,2001],'more':False},

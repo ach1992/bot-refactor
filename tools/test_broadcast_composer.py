@@ -135,12 +135,13 @@ def main():
     cases=[]
     import hashlib
     import tempfile
-    from broadcast_252_schema_plan import pre_cutover_schema
+    from broadcast_252_schema_plan import PRE_CUTOVER_SCHEMA_REVISION,pre_cutover_schema
     previous=pre_cutover_schema()
     assert hashlib.sha256(previous.encode()).hexdigest()=='fbd234a29b130e7d55a7351be4e51cf037cf68a104c27ebc6b835bfd6762df82'
     with tempfile.TemporaryDirectory(prefix='achbot-p4-exact-schema-') as tmp:
         path=Path(tmp)/'previous.sql';path.write_text(previous)
-        with owned.owned_database(path,databases=(DB,owned.NAMES[0])) as (w,env):
+        with owned.owned_database(path,databases=(DB,owned.NAMES[0]),
+                seed_sql=owned.seed_at_revision(PRE_CUTOVER_SCHEMA_REVISION)) as (w,env):
             verify_cutover(w,env,DB,owned.NAMES[0])
     cases.append('migration_rejects_conflict_and_preserves_admitted_unknown_history')
     cases.append('exact_pre_p4_populated_schema_backup_restore_stage_and_financial_preservation')

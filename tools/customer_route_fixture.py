@@ -25,7 +25,7 @@ def seed(sql):
     for ident, kind, value in [(1, 'BOT_STATES', STATE), (2, 'PAYMENT_KEYS', KEYS)]:
         sql(f"INSERT INTO setting(id,type,value) VALUES ({ident},'{kind}','{json.dumps(value)}')")
     for uid, agent in [(2001, 0), (2002, 1)]:
-        sql(f"INSERT INTO users(userid,name,username,refcode,wallet,date,isAdmin,is_agent,discount_percent,first_start) VALUES ({uid},'Fixture','fixture','0',1000000,'1700000000',0,{agent},'{{\"normal\":0}}','sent')")
+        sql(f"INSERT INTO users(userid,name,username,wallet,date,isAdmin,is_agent,discount_percent,first_start) VALUES ({uid},'Fixture','fixture',1000000,'1700000000',0,{agent},'{{\"normal\":0}}','sent')")
     sql("INSERT INTO server_categories(id,title,parent,active) VALUES (1,'Category',0,1)")
     sql("INSERT INTO server_info(id,title,ucount,remark,flag,active,state) VALUES (2,'Server 2','100','fixture','',1,1)")
     sql("INSERT INTO server_config(id,panel_url,type,username,password,provider_connection_id,provider_instance_key,provider_version,provider_enabled) VALUES (2,'https://fixture.invalid','pasarguard','fixture','fixture',2,REPEAT('a',32),'5.5.1',1)")

@@ -442,7 +442,8 @@ def real_lifecycle(prior):
     import test_wallet_first_service_execution as paid
     source=nonpaid.DB
     restored=DB
-    with owned.owned_database(prior/'database/current-schema.sql') as (w,env), nonpaid.provider(w,env) as url:
+    with owned.owned_database(prior/'database/current-schema.sql',
+            seed_sql=owned.historical_seed((prior/'tools/database_fixture.py').read_text())) as (w,env), nonpaid.provider(w,env) as url:
         env={**env,'ACHBOT_FIXTURE_EVIDENCE_KEY':FIXTURE_KEY}
         def sql(q,db=source):return owned.sql_command(w,env,q,db).strip()
         nonpaid.configure_pg(w,env,url)
@@ -630,6 +631,25 @@ def real_lifecycle(prior):
         assert payment_attempt_facts(source)==original_attempts
         assert protected_checksums(w,env,source,('payment_attempts',))==other
         assert migration_evidence(w,env,evidence_driver,ROOT,source)==before
+        # The previous source's mandatory writer slots do not exist in the
+        # new schema. Preserve every surviving value across this distinct
+        # retirement before restoring the complete current schema.
+        def surviving_order_user_facts(database):
+            result={}
+            for table,retired in (('users','refcode'),('orders_list','transid')):
+                cols=sql("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='"+table+"' ORDER BY ORDINAL_POSITION",database).splitlines()
+                expressions=["IFNULL(HEX(CAST(`"+c+"` AS BINARY)),'NULL')" for c in cols if c!=retired]
+                result[table]=sql('SELECT '+','.join(expressions)+' FROM '+table+' ORDER BY id',database)
+            return result
+        old_user_order=surviving_order_user_facts(source)
+        from legacy_281_schema_plan import statements as retire_legacy
+        for statement in retire_legacy():
+            result=subprocess.run(['mariadb','--no-defaults','--socket='+str(w/'mysql.sock'),'-uroot',source],
+                input=statement,env=env,text=True,capture_output=True,timeout=30)
+            assert result.returncode==0,result.stderr
+        assert surviving_order_user_facts(source)==old_user_order
+        surviving_other=[(t,c) for t,c in other if t not in ('users','orders_list')]
+        assert protected_checksums(w,env,source,('payment_attempts','users','orders_list'))==surviving_other
         restore_database(w,env,restored,dump_database(w,env,source))
         new_zip,new_sql=application_backup(w,env,restored,ROOT,'real-after')
 
@@ -637,7 +657,8 @@ def real_lifecycle(prior):
             restore_database(w,env,restored,backup)
             assert message_snapshot(w,env,restored)==expected
             assert payment_attempt_facts(restored)==original_attempts
-            assert protected_checksums(w,env,restored,('payment_attempts',))==other
+            assert protected_checksums(w,env,restored,('payment_attempts','users','orders_list'))==surviving_other
+            assert surviving_order_user_facts(restored)==old_user_order
             assert migration_evidence(w,env,evidence_driver,root,restored)==before
             def run(op,**kw):return call(root,restored,op,**kw)
             def q(statement):return sql(statement,restored)
@@ -728,7 +749,8 @@ def main():
         (prior/'source.tar').unlink()
         lifecycle=real_lifecycle(prior)
         checks.append('real_checkout_native_restore_recovers_all_original_wire_and_journals')
-        with owned.owned_database(prior/'database/current-schema.sql',databases=tuple(owned.NAMES)) as (w,env):
+        with owned.owned_database(prior/'database/current-schema.sql',databases=tuple(owned.NAMES),
+                seed_sql=owned.historical_seed((prior/'tools/database_fixture.py').read_text())) as (w,env):
             driver=w/'message_migration_fixture.php';driver.write_text(PHP)
             def sql(q,db=DB):return owned.sql_command(w,env,q,db).strip()
             def php(root,mode,*extra,db=DB,fail=None):

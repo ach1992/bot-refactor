@@ -98,7 +98,7 @@ def main():
             return json.loads(p.stdout)
         t=1700000000
         sql("UPDATE users SET step='none',marketing_consent=0,marketing_revision=1,marketing_changed_at=UTC_TIMESTAMP(6); UPDATE users SET marketing_consent=1 WHERE userid=1001")
-        sql("INSERT INTO users(userid,name,username,refcode,wallet,date,first_start,marketing_consent,marketing_revision,marketing_changed_at) VALUES (1002,'Other','fixture','0',50000,'1700000000','sent',0,1,UTC_TIMESTAMP(6))")
+        sql("INSERT INTO users(userid,name,username,wallet,date,first_start,marketing_consent,marketing_revision,marketing_changed_at) VALUES (1002,'Other','fixture',50000,'1700000000','sent',0,1,UTC_TIMESTAMP(6))")
         def draft(group='all',purpose='marketing'):
             assert purpose in ('marketing','service')
             sql(f"INSERT INTO send_list(type,title,text,text_html,state,target_group,delivery_purpose) VALUES ('text','Fixture','fixture','fixture',0,'{group}','{purpose}')")
@@ -564,7 +564,7 @@ def verify_service_modes():
             return json.loads(p.stdout)
         t=1700000000
         sql("UPDATE users SET step='none',marketing_consent=0,marketing_revision=1,marketing_changed_at=UTC_TIMESTAMP(6); UPDATE users SET marketing_consent=1 WHERE userid=1001")
-        sql("INSERT INTO users(userid,name,username,refcode,wallet,date,first_start,marketing_consent,marketing_revision,marketing_changed_at) VALUES (1002,'Other','fixture','0',50000,'1700000000','sent',0,1,UTC_TIMESTAMP(6))")
+        sql("INSERT INTO users(userid,name,username,wallet,date,first_start,marketing_consent,marketing_revision,marketing_changed_at) VALUES (1002,'Other','fixture',50000,'1700000000','sent',0,1,UTC_TIMESTAMP(6))")
         def draft(group='all',purpose='marketing'):
             assert purpose in ('marketing','service')
             sql(f"INSERT INTO send_list(type,title,text,text_html,state,target_group,delivery_purpose) VALUES ('text','Fixture','fixture','fixture',0,'{group}','{purpose}')")
@@ -659,15 +659,15 @@ def verify_large_consumers():
         t=1790000000
         sql("""UPDATE users SET step='none',marketing_consent=0,marketing_revision=1,marketing_changed_at=UTC_TIMESTAMP(6);
             UPDATE users SET marketing_consent=1 WHERE userid=1001;
-            INSERT INTO users(userid,name,username,refcode,date,step,marketing_consent,marketing_revision,marketing_changed_at) VALUES
-            (1002,'Second','fixture','0','1700000000','none',1,1,UTC_TIMESTAMP(6)),
-            (1003,'Blocked','fixture','0','1700000000','banned',0,1,UTC_TIMESTAMP(6)),
-            (1004,'Opted out','fixture','0','1700000000','none',0,1,UTC_TIMESTAMP(6)),
-            (1005,'Outside','fixture','0','1700000000','none',1,1,UTC_TIMESTAMP(6)),
-            (1006,'Unknown','fixture','0','invalid','none',1,1,UTC_TIMESTAMP(6))""")
+            INSERT INTO users(userid,name,username,date,step,marketing_consent,marketing_revision,marketing_changed_at) VALUES
+            (1002,'Second','fixture','1700000000','none',1,1,UTC_TIMESTAMP(6)),
+            (1003,'Blocked','fixture','1700000000','banned',0,1,UTC_TIMESTAMP(6)),
+            (1004,'Opted out','fixture','1700000000','none',0,1,UTC_TIMESTAMP(6)),
+            (1005,'Outside','fixture','1700000000','none',1,1,UTC_TIMESTAMP(6)),
+            (1006,'Unknown','fixture','invalid','none',1,1,UTC_TIMESTAMP(6))""")
         bulk=list(range(300000,304100))
-        sql_input("INSERT INTO users(userid,name,username,refcode,date,marketing_consent,marketing_revision,marketing_changed_at) VALUES "+
-            ','.join(f"({uid},'Page fixture','fixture','0','1700000000',1,1,UTC_TIMESTAMP(6))" for uid in bulk)+";")
+        sql_input("INSERT INTO users(userid,name,username,date,marketing_consent,marketing_revision,marketing_changed_at) VALUES "+
+            ','.join(f"({uid},'Page fixture','fixture','1700000000',1,1,UTC_TIMESTAMP(6))" for uid in bulk)+";")
         a=[1001,1002,1003,1004]+bulk+list(range(400000,428896))
         b=[1001,1002,1006]+list(range(500000,532997))
         assert len(a)==len(b)==33000

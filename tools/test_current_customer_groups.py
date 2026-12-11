@@ -22,8 +22,8 @@ def verify_groups():
     with owned.owned_database(databases=(DB,)) as (w,env):
         def sql(q):return owned.sql_command(w,env,q,DB).strip()
         sql("INSERT INTO setting(type,value) VALUES ('BOT_STATES','{}'),('PAYMENT_KEYS','{}') ON DUPLICATE KEY UPDATE value=VALUES(value)")
-        sql("INSERT INTO users(userid,name,username,refcode,date,first_start) VALUES "+','.join(
-            f"({i},'Selected fixture {i}','handle{i}','0','1700000000','sent')" for i in range(1002,1030)))
+        sql("INSERT INTO users(userid,name,username,date,first_start) VALUES "+','.join(
+            f"({i},'Selected fixture {i}','handle{i}','1700000000','sent')" for i in range(1002,1030)))
         sql("INSERT INTO server_info(id,title,ucount,remark,flag,active) VALUES (1,'Fixture server','10','','',1),(2,'Fixture server','10','','',1);"
             "INSERT INTO server_categories(id,title,active) VALUES (1,'Fixture category',1);"
             "INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date) VALUES (1,1,1,'Fixture plan',86400,1073741824,1000,'',1,'fixture')")
@@ -283,8 +283,8 @@ def verify_groups():
             p=subprocess.run(['mariadb','--no-defaults','--protocol=SOCKET','--socket='+str(w/'mysql.sock'),'-uroot','--batch',DB],input=q,env=env,text=True,capture_output=True,timeout=45)
             assert p.returncode==0,p.stderr
         sql("UPDATE users SET date='0' WHERE userid=1003")
-        sql_input("INSERT INTO users(userid,name,username,refcode,date,first_start) VALUES "+
-            ','.join(f"({i},'Page fixture','','0','1700000000','sent')" for i in range(200000,204100))+";")
+        sql_input("INSERT INTO users(userid,name,username,date,first_start) VALUES "+
+            ','.join(f"({i},'Page fixture','','1700000000','sent')" for i in range(200000,204100))+";")
         ids=[1001,1002,1003,204099]+list(range(9100000000,9100032996))
         old={'kind':'all','conditions':[{'kind':'users','ids':ids},{'kind':'registered','operator':'at_least','days':1}]}
         old_json=json.dumps(old,separators=(',',':'))

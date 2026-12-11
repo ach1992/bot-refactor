@@ -80,7 +80,7 @@ def roster_cases(work,env,stage,checks):
     q=lambda sql:direct.q(work,env,sql)
     created='2026-10-26T05:00:00.123456Z'
     with multi.existing_panel() as (server,url):
-        q("INSERT INTO users(userid,name,username,refcode,wallet,date) VALUES(1002,'Second','fixture-second','0',0,'1700000000')")
+        q("INSERT INTO users(userid,name,username,wallet,date) VALUES(1002,'Second','fixture-second',0,'1700000000')")
         money=q('SELECT userid,wallet FROM users ORDER BY id; SELECT * FROM pays ORDER BY id; SELECT * FROM wallet_entries ORDER BY id')
         update=800
         def write_ids():
@@ -93,8 +93,8 @@ def roster_cases(work,env,stage,checks):
             entitlement=dict(data_limit=2147483648,expire=direct.OLD_EXPIRY,group_ids=[2,5],status=status)
             sql=''
             if order!=91:
-                sql=("INSERT INTO orders_list(id,userid,token,transid,fileid,server_id,remark,uuid,expire_date,link,amount,status,date,notif) "
-                    f"SELECT {order},{owner},'fixture-{order}','fixture',7,2,{storage.text(name)},'fixture-{order}',expire_date,link,100,1,date,1 FROM orders_list WHERE id=91;")
+                sql=("INSERT INTO orders_list(id,userid,token,fileid,server_id,remark,uuid,expire_date,link,amount,status,date,notif) "
+                    f"SELECT {order},{owner},'fixture-{order}',7,2,{storage.text(name)},'fixture-{order}',expire_date,link,100,1,date,1 FROM orders_list WHERE id=91;")
             return sql+storage.identity(effect,order,1,url,remote,created,name,marker,entitlement)
         def reset(second=True,second_status='active'):
             q("DELETE FROM payment_followup_attempts; DELETE FROM payment_followup_intents WHERE body_source_intent_id IS NOT NULL; DELETE FROM payment_followup_intents; "
@@ -136,9 +136,9 @@ def roster_cases(work,env,stage,checks):
         def reorder():
             # Earlier local alias makes Bob first in the actual Native list,
             # retaining the same physical account and original owner.
-            q("INSERT INTO orders_list(id,userid,token,transid,fileid,server_id,remark,uuid,expire_date,link,amount,status,date,notif,"
+            q("INSERT INTO orders_list(id,userid,token,fileid,server_id,remark,uuid,expire_date,link,amount,status,date,notif,"
               "provider_effect_id,provider_remote_user_id,provider_remote_created_at) "
-              "SELECT 90,userid,'alias-token','alias',0,2,remark,'alias-uuid',expire_date,link,0,1,date,notif,"
+              "SELECT 90,userid,'alias-token',0,2,remark,'alias-uuid',expire_date,link,0,1,date,notif,"
               "provider_effect_id,provider_remote_user_id,provider_remote_created_at FROM orders_list WHERE id=92")
             origin=dict(version=1,kind='external_import',order_id=90,owner_userid=1002,actor_userid=9002,
                 provider='pasarguard',server_id=2,remark='bob',proof_sha256='c'*64,

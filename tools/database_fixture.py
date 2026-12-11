@@ -16,14 +16,42 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 NAMES=['achbot_v4_old','achbot_v4_new']
 SEED="""
-INSERT INTO users (userid,name,username,refcode,wallet,date,isAdmin,first_start) VALUES
-(1001,'Fixture','fixture_user','0',50000,'1700000000',0,'sent'),
-(9001,'Fixture Admin','fixture_admin','0',0,'1700000000',0,'sent'),
-(9002,'Fixture Delegate','fixture_delegate','0',0,'1700000000',1,'sent');
+INSERT INTO users (userid,name,username,wallet,date,isAdmin,first_start) VALUES
+(1001,'Fixture','fixture_user',50000,'1700000000',0,'sent'),
+(9001,'Fixture Admin','fixture_admin',0,'1700000000',0,'sent'),
+(9002,'Fixture Delegate','fixture_delegate',0,'1700000000',1,'sent');
 INSERT INTO setting (id,type,value) VALUES (50,'TICKETS_CATEGORY','Technical');
 INSERT INTO chats (id,user_id,create_date,title,category,state,rate) VALUES(7,1001,1700000000,'Existing fixture','Technical',0,0);
 INSERT INTO chats_info (id,chat_id,sent_date,msg_type,text) VALUES (70,7,1700000000,'USER','Existing message');
 """
+
+def historical_seed(source: str) -> str:
+    """Load the historical fixture's literal seed without executing old code."""
+    import ast
+    tree=ast.parse(source)
+    return next(ast.literal_eval(node.value) for node in tree.body
+        if isinstance(node,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='SEED' for t in node.targets))
+
+
+def seed_at_revision(revision: str) -> str:
+    return historical_seed(subprocess.check_output(
+        ['git','show',revision+':tools/database_fixture.py'],cwd=ROOT,text=True))
+
+
+def normalized_create_table(ddl: str):
+    """Compare exact SHOW CREATE definitions, ignoring counter and CHECK order.
+
+    The legacy mysql batch driver escapes newlines; the raw driver does not.
+    Constraint names and complete expressions still participate in equality.
+    AUTO_INCREMENT preservation is asserted separately by migration fixtures.
+    """
+    import re
+    ddl=re.sub(r' AUTO_INCREMENT=\d+','',ddl).strip()
+    lines=ddl.splitlines() if '\n' in ddl else ddl.split(r'\n')
+    checks=[line.rstrip(',') for line in lines if re.match(r'^  CONSTRAINT `[^`]+` CHECK ',line)]
+    rest=[line for line in lines if not re.match(r'^  CONSTRAINT `[^`]+` CHECK ',line)]
+    return rest,sorted(checks)
+
 
 def owned_table_file_metrics(work:Path,db:str,table:str,metadata:dict) -> dict:
     """Measure an owned file separately from MariaDB's metadata observation.
@@ -46,6 +74,15 @@ def owned_table_file_metrics(work:Path,db:str,table:str,metadata:dict) -> dict:
     return {'file_bytes':st.st_size,'allocated_bytes':st.st_blocks*512,
         'metadata_file_bytes':observed_file,'metadata_allocated_bytes':observed_allocated,
         'metadata_matches_filesystem':observed_file==st.st_size and observed_allocated==st.st_blocks*512}
+
+
+def latency_distribution(samples):
+    """Nearest-rank percentiles with actual sample count and observed range."""
+    import math
+    values=sorted(samples)
+    assert values and all(math.isfinite(x) and x>=0 for x in values)
+    return dict(n=len(values),**{f'p{p}_ms':round(values[math.ceil(p/100*len(values))-1],4)
+        for p in (50,95,99)},min_ms=round(values[0],4),max_ms=round(values[-1],4))
 
 
 def owned_resource_measurement(w,env,db,resources):
@@ -138,11 +175,15 @@ def current_table_ddl(name):
 
 
 @contextlib.contextmanager
-def owned_database(schema_path=ROOT/'database/current-schema.sql', *, databases=tuple(NAMES)):
+def owned_database(schema_path=ROOT/'database/current-schema.sql', *, databases=tuple(NAMES), seed_sql=None):
     # Use two databases only for suites that exercise cross-database behavior.
     databases=tuple(databases)
     if len(set(databases))!=len(databases) or not set(databases)<=set(NAMES):
         raise ValueError('Unexpected disposable fixture database selection')
+    if seed_sql is None:
+        if databases and schema_path.resolve()!=(ROOT/'database/current-schema.sql').resolve():
+            raise ValueError('Historical fixture schema requires its explicit matching seed')
+        seed_sql=SEED
     for tool in ['mariadb-install-db','mariadbd','mariadb','php']:
         if not shutil.which(tool):raise RuntimeError('Missing existing prerequisite: '+tool)
     env={'PATH':os.environ.get('PATH','/usr/bin:/bin'),'LANG':'C.UTF-8','HOME':'/nonexistent'}
@@ -180,7 +221,7 @@ def owned_database(schema_path=ROOT/'database/current-schema.sql', *, databases=
                     if (d/'mysql.sock').exists() and subprocess.run(client+['-e','SELECT 1'],env=env,capture_output=True,timeout=3).returncode==0:break
                     time.sleep(.1)
                 else:raise RuntimeError('Owned fixture not ready')
-                sql=schema_path.read_bytes()+SEED.encode() if databases else b''
+                sql=schema_path.read_bytes()+seed_sql.encode() if databases else b''
                 for name in databases:
                     subprocess.run(client+['-e','CREATE DATABASE '+name+' CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'],env=env,check=True,capture_output=True,timeout=5)
                     # MariaDB DDL on a shared development VM may briefly be
@@ -230,7 +271,7 @@ def seed(work,env,url,*,databases=DBS):
             safe=url.replace("'","''")
             sql(work,env,f"INSERT INTO server_config (id,panel_url,type,username,password,sub_links) VALUES ({ident},'{safe}','{typ}','fixture-admin','fixture-password','');",db)
         sql(work,env,"INSERT INTO server_plans (id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids) VALUES (7,1,3,'Fixture',2592000,2147483648,100,'description',1,'fixture','[2,5]');",db)
-        sql(work,env,"INSERT INTO orders_list (id,userid,token,transid,fileid,server_id,remark,uuid,expire_date,link,amount,status,date) VALUES (91,1001,REPEAT('a',30),'fixture',7,3,'fixture-user','fixture-uuid',1800000100,'[\"vless://fixture\"]',100,1,'fixture');",db)
+        sql(work,env,"INSERT INTO orders_list (id,userid,token,fileid,server_id,remark,uuid,expire_date,link,amount,status,date) VALUES (91,1001,REPEAT('a',30),7,3,'fixture-user','fixture-uuid',1800000100,'[\"vless://fixture\"]',100,1,'fixture');",db)
 
 def init(work:Path,env:dict,url:str,*,databases=SIDE):
     for db in databases:

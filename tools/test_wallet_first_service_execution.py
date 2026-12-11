@@ -877,7 +877,8 @@ def main():
     cases=[];retention_metrics=[]
     legacy=args.section=='catalogue-migration'
     with catalogue_baseline(legacy) as baseline_root, owned.owned_database(
-            baseline_root/'database/current-schema.sql',databases=(DB,)) as (work,env):
+            baseline_root/'database/current-schema.sql',databases=(DB,),
+            seed_sql=owned.historical_seed((baseline_root/'tools/database_fixture.py').read_text()) if legacy else owned.SEED) as (work,env):
         client=['mariadb','--no-defaults','--default-character-set=utf8mb4','--protocol=SOCKET','--socket='+str(work/'mysql.sock'),'-uroot','--batch','--skip-column-names',DB]
         def sql(q):
             p=subprocess.run(client,input=q,text=True,encoding="utf-8",env=env,capture_output=True,timeout=15)
@@ -2246,8 +2247,8 @@ def main():
                     ref=mode+'-prepaid-custom'
                     # Persist the original financial projection (1000 less the
                     # already-paid 100) and its opening evidence. No old writer.
-                    sql(f"""INSERT INTO users(userid,name,username,refcode,wallet,date)
-                        VALUES ({uid},'Historical owner','historical-{uid}','0',900,'0');
+                    sql(f"""INSERT INTO users(userid,name,username,wallet,date)
+                        VALUES ({uid},'Historical owner','historical-{uid}',900,'0');
                         INSERT INTO wallet_entries(source_kind,source_ref,leg,user_row_id,userid,
                         delta_toman,balance_before,balance_after,actor_userid,created_at)
                         SELECT 'opening',CAST(id AS CHAR),0,id,userid,wallet,0,wallet,0,UTC_TIMESTAMP(6)
@@ -2789,7 +2790,7 @@ DELIMITER ;
                 # body and a recovered UNKNOWN are separate known dispositions.
                 staff=list(range(9121 if mode=='strict' else 9131,9126 if mode=='strict' else 9136))
                 for user in staff:
-                    sql(f"INSERT INTO users(userid,name,username,refcode,wallet,date,isAdmin,first_start) VALUES ({user},'Historical report staff','staff_{user}','0',0,'1700000000',1,'sent'); "
+                    sql(f"INSERT INTO users(userid,name,username,wallet,date,isAdmin,first_start) VALUES ({user},'Historical report staff','staff_{user}',0,'1700000000',1,'sent'); "
                         f"INSERT INTO setting(type,value) VALUES ('ADMIN_ROLE_{user}','manager')")
                 old_ids=[]
                 for j,user in enumerate(staff):
@@ -3161,12 +3162,12 @@ DELIMITER ;
                 sql("UPDATE setting SET value='100' WHERE type='INVITE_BANNER_AMOUNT'")
                 assert php(mode,'referral',id=op)=='disabled'
                 cases.append(mode+'_disabled_reward_decision_is_not_backfilled')
-                sql("INSERT INTO users(userid,name,username,refcode,wallet,date,isAdmin,first_start) VALUES (8888,'Reward identity','reward_identity','0',0,'1700000000',0,'sent'); UPDATE users SET refered_by=8888 WHERE userid=1001")
+                sql("INSERT INTO users(userid,name,username,wallet,date,isAdmin,first_start) VALUES (8888,'Reward identity','reward_identity',0,'1700000000',0,'sent'); UPDATE users SET refered_by=8888 WHERE userid=1001")
                 op=issue(mode,'referral-identity');receipt=invoice(mode,'referral-identity',op)
                 assert settle(mode,receipt)['funding']=='funded'
                 step(mode,op,'applied');step(mode,op,'completed')
                 assert award(op)==f'{receipt[0]}:100:NOT_ATTEMPTED'
-                sql("DELETE FROM users WHERE userid=8888; INSERT INTO users(userid,name,username,refcode,wallet,date,isAdmin,first_start) VALUES (8888,'Replacement','replacement','0',0,'1700000000',0,'sent')")
+                sql("DELETE FROM users WHERE userid=8888; INSERT INTO users(userid,name,username,wallet,date,isAdmin,first_start) VALUES (8888,'Replacement','replacement',0,'1700000000',0,'sent')")
                 assert php(mode,'referral',id=op)=='needs_review'
                 assert award(op)==f'{receipt[0]}:100:NEEDS_REVIEW' and sql("SELECT wallet FROM users WHERE userid=8888")=='0'
                 assert sql(f"SELECT COUNT(*) FROM wallet_entries WHERE source_kind='purchase_referral' AND source_ref='{op}'")=='0'
@@ -4240,6 +4241,8 @@ DELIMITER ;
                 from payment_281_schema_plan import statements as payment_transition
                 for statement in payment_transition():sql(statement)
                 assert [sql(q) for q in (quote_query,pay_query,proof_query,delivery_query)]==originals
+                from legacy_281_schema_plan import statements as retire_legacy
+                for statement in retire_legacy():sql(statement)
                 execution_root=ROOT
                 assert php(mode,'historical_checkout',pay=unissued) is True
                 assert php(mode,'original_receipt_quote',pay=awaiting,mode='standard')==old_quote
@@ -4450,7 +4453,7 @@ DELIMITER ;
                         sql("INSERT INTO setting(type,value) VALUES ('PAYMENT_KEYS','"+addon_keys_value+"')")
                     cases.append(mode+'_positive_addons_shared_configured_method_eligibility')
                     # #240: genuine admin routes after noncanonical direct SQL.
-                    sql("INSERT INTO users(userid,name,username,refcode,wallet,date,isAdmin,first_start) VALUES (9011,'Fixture manager','fixture_manager','0',0,'1700000000',1,'sent'); INSERT INTO setting(type,value) VALUES ('ADMIN_ROLE_9011','manager')")
+                    sql("INSERT INTO users(userid,name,username,wallet,date,isAdmin,first_start) VALUES (9011,'Fixture manager','fixture_manager',0,'1700000000',1,'sent'); INSERT INTO setting(type,value) VALUES ('ADMIN_ROLE_9011','manager')")
                     admin_seq=200000
                     def admin_call(actor=9001,callback='',text='',**kwargs):
                         nonlocal admin_seq

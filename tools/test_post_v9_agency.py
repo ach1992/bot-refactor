@@ -135,7 +135,7 @@ def main():
         def trigger(ddl):
             code='$c=new mysqli("localhost","root","",$argv[1],0,$argv[2]);$c->query($argv[3]);'
             subprocess.run(['php','-r',code,DB,str(w/'mysql.sock'),ddl],check=True,capture_output=True,timeout=10)
-        sql("INSERT INTO users(userid,name,username,refcode,wallet,date,isAdmin,first_start) VALUES(1003,'Other','other','0',0,'1700000000',0,'sent')")
+        sql("INSERT INTO users(userid,name,username,wallet,date,isAdmin,first_start) VALUES(1003,'Other','other',0,'1700000000',0,'sent')")
         # Initial selection and historical pagination callbacks share the same
         # catalog, exclusions, original navigation payloads and read-only state.
         labels=json.loads(subprocess.check_output(['php','-r',
@@ -261,8 +261,8 @@ def main():
             (1001,month-86400,9999,1,1),
             (1001,tomorrow+3600,9999,0,1),
             (1003,tomorrow+3600,9999,1,1)]
-        sql("INSERT INTO orders_list(userid,token,transid,fileid,server_id,remark,expire_date,link,amount,status,date,agent_bought) VALUES "+
-            ','.join(f"({uid},'fixture','',1,1,'report-{i}',1900000000,'[]',{amount},{status},'{when}',{agent})"
+        sql("INSERT INTO orders_list(userid,token,fileid,server_id,remark,expire_date,link,amount,status,date,agent_bought) VALUES "+
+            ','.join(f"({uid},'fixture',1,1,'report-{i}',1900000000,'[]',{amount},{status},'{when}',{agent})"
                 for i,(uid,when,amount,agent,status) in enumerate(sales)))
         report_labels=json.loads(subprocess.check_output(['php','-r',
             'require '+json.dumps(str(ROOT/'messages/loader.php'))+';echo json_encode(['

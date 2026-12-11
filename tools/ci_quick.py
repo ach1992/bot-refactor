@@ -51,6 +51,7 @@ NATIVE_TESTS = (
     ("wallet_first_retirement", "test_wallet_first_retirement.py"),
     ("wallet_first_fresh_schema", "test_wallet_first_fresh_schema.py"),
     ("message_storage_migration", "test_message_storage_migration.py"),
+    ("order_receipt_storage", "test_order_receipt_storage.py"),
     ("payment_storage_migration", "test_payment_storage_migration.py"),
     ("current_database_isolation", "test_current_database_isolation.py"),
     ("current_storage_integrity", "test_current_storage_integrity.py"),
@@ -1284,6 +1285,47 @@ def validate_proof(name: str, raw: str) -> dict:
                 or not metrics["real_lifecycle"].get("wire_rows")):
             raise ValueError(f"{name}: missing original migration, recovery or storage evidence")
         return {"cases": len(checks), "case_names": checks, "metrics": metrics}
+    if name == "order_receipt_storage":
+        expected = {"exact_previous_reader_and_read_only_preview",
+            "changed_plan_rolls_back_all_rows", "exact_order_role_duplicates_and_cross_payment_pairs_preserved",
+            "opaque_unknown_duplicate_key_and_empty_originals_unchanged", "no_new_global_message_ownership_or_dispatch",
+            "repeat_conversion_is_exact_noop", "both_nondefault_legacy_values_block_before_any_ddl",
+            "retired_slots_exact_schema_and_all_surviving_values", "original_schema_backup_restores_retired_slots",
+            "compact_receipt_backup_restores_exact_reader_targets",
+            "actual_ack_journal_and_per_payment_target_authorization_preserved",
+            "representative_matched_storage_query_and_resource_benchmark",
+            "interrupted_legacy_ddl_recovers_original_backup"}
+        checks = proof.get("checks")
+        metrics = proof.get("metrics")
+        if (not isinstance(checks, list) or set(checks) != expected
+                or len(checks) != len(expected) or proof.get("cases") != len(expected)
+                or proof.get("owned_socket_only") is not True or proof.get("production_effects") != 0
+                or not isinstance(metrics, dict) or not metrics.get("converted")
+                or not 0 < metrics.get("logical_after", 0) < metrics.get("logical_before", 0)
+                or not 0 < metrics.get("gzip_after", 0) < metrics.get("gzip_before", 0)
+                or not 0 < metrics.get("app_zip_after", 0) or not 0 < metrics.get("app_zip_before", 0)):
+            raise ValueError(f"{name}: missing schema retirement, original receipt or restore evidence")
+        benchmark = proof.get("benchmark", {})
+        if (benchmark.get("workload", {}).get("synthetic_mirror_documents", 0) < 1000
+                or set(benchmark.get("migration_resources", {})) != {"preview", "apply", "retire_legacy"}):
+            raise ValueError(f"{name}: missing receipt workload or migration-resource evidence")
+        for side in ("before", "after"):
+            physical = benchmark.get("physical_"+side, {})
+            if set(physical) != {"pays", "users", "orders_list", "payment_followup_intents", "payment_followup_attempts"}:
+                raise ValueError(f"{name}: missing physical measurement")
+            for table in physical.values():
+                for field in ("file_bytes", "allocated_bytes", "data_bytes", "index_bytes", "free_bytes"):
+                    if not isinstance(table.get(field), int) or table[field] < 0:
+                        raise ValueError(f"{name}: missing physical metric {field}")
+            if set(benchmark.get("query_plans_"+side, {})) != {"pay", "journal"}:
+                raise ValueError(f"{name}: missing receipt query plans")
+            latency = benchmark.get("performance_"+side, {})
+            if set(latency) != {"read_targets_ms", "locked_authorization_ms"}:
+                raise ValueError(f"{name}: missing reader/authorization measurements")
+            for sample in latency.values():
+                if sample.get("n") != 100 or not 0 <= sample["p50_ms"] <= sample["p95_ms"] <= sample["p99_ms"]:
+                    raise ValueError(f"{name}: invalid latency distribution")
+        return {"cases": len(checks), "case_names": checks, "metrics": metrics, "benchmark": benchmark}
     if name in REQUIRED_CURRENT_CASES:
         reported = proof.get("checks", proof.get("case_names", []))
         if not isinstance(reported, list):

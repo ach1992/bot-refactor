@@ -80,8 +80,8 @@ echo json_encode(['before'=>$before,'after'=>$after,'preview'=>$preview,'cleanup
 '''
 
 def seed_history(sql,n,clock,w,env,db):
-    sql(f"""INSERT INTO users(userid,name,username,refcode,date,is_agent,first_start)
-        SELECT 100000+seq,'Synthetic','synthetic','0','1700000000',MOD(seq,5)=0,'sent'
+    sql(f"""INSERT INTO users(userid,name,username,date,is_agent,first_start)
+        SELECT 100000+seq,'Synthetic','synthetic','1700000000',MOD(seq,5)=0,'sent'
         FROM seq_1_to_{n}""")
     # Every owner has a stale pending predecessor, an old positively
     # unissued terminal draft, and a distinct uncertain issued-reference

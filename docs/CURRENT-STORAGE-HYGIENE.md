@@ -202,6 +202,46 @@ No extrapolated production reclaim or throughput is asserted.
 
 ## Current persisted data and integrity
 
+Historical receipt mirrors in `pays.admins_messages` may use the versioned
+`achrm1:` compact ordered numeric pair list. This format preserves per-payment
+message identity, including duplicates and historical cross-payment collisions;
+it does not assert global message ownership or authorize an ACK. Unrecognized,
+opaque and ambiguous legacy documents remain unchanged. Current staff message
+references continue to be recorded by the ACK journal, not a second mirror
+writer. The offline operator CLI
+`tools/order_receipt_281_migrate.php` uses explicit local database environment
+variables, read-only `preview` and `apply <preview-sha256>`. It changes only
+proven equivalent receipt mirrors in one transaction with exact readback.
+Use it only in the separately authorized #281 migration, with writer fencing,
+backup/restore and reader compatibility verification.
+
+The current schema no longer has the obsolete constant writer slots
+`users.refcode` and `orders_list.transid`. Referral ownership remains
+`users.refered_by` and immutable wallet/referral history; original receipt
+identity remains in the financial tables. For a previously installed schema,
+`tools/legacy_281_schema_plan.py` checks both old columns before either
+DDL statement; nondefault historical values stop the migration without
+discarding them. Do not execute it against an unverified or active writer.
+DDL autocommits; use the approved fenced restore/reconciliation procedure
+on partial application. The original source/schema and backup remain the
+recovery pairing. Historical migrations are tested against their original
+target schemas rather than a moving latest-schema comparison.
+
+For receipt/retirement qualification run
+`python3 tools/test_order_receipt_storage.py --run-disposable --report <owned-report.json>`.
+Use `--benchmark-mirrors 10000` for the larger synthetic workload (the default
+CI workload uses 1000 ordinary mirrors). The pay/user/order counts and one/two
+mirror mix approximate the audited aggregate ratios; they do not model exact
+installed identity entropy, ACK distribution or concurrent throughput.
+The fixture uses the exact preceding runtime and schema, original journal
+writers with synthetic outcomes, matched target and locked-authorization
+reads, actual application ZIP restores and separate restored filesystem/InnoDB
+measurements. It compares all surviving values and untouched table checksums,
+tests both DDL guards and original backup recovery after partial DDL, and
+compares both historical transitions against the fresh canonical schema.
+Migration resource sampling shares the existing 25ms fixture measurement;
+report observed costs, not unobserved peak guarantees or production reclaim.
+
 - Discount rule identity is preserved on archival. Existing `used_by`
   values remain frozen historical allowance evidence; do not infer
   completed purchases or manufacture operation links. New uses are

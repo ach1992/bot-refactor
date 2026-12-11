@@ -172,7 +172,7 @@ def main():
         new=set(sql('fresh_single','SHOW TABLES').splitlines())
         expected={'storage_maintenance','broadcast_automations','broadcast_automation_members','broadcast_ad_entries','broadcast_ad_attributions','promotion_admin_drafts', 'customer_segments', 'broadcast_recipients', 'broadcast_history_cleanup', 'add_link', 'bc_jobs', 'bc_messages', 'chats', 'chats_info', 'discounts', 'discount_redemptions', 'discount_allowance_adjustments', 'gift_list', 'increase_day', 'increase_order', 'increase_plan', 'needed_sofwares', 'orders_list', 'payment_attempts', 'payment_delivery_attempts', 'payment_delivery_intents', 'payment_delivery_parts', 'payment_followup_attempts', 'payment_followup_intents', 'payment_message_refs', 'payment_transactions', 'pays', 'referral_awards', 'send_list', 'server_categories', 'server_config', 'server_info', 'server_plans', 'service_effects', 'service_mutations', 'service_operations', 'service_plan_changes', 'setting', 'users', 'wallet_adjustments', 'wallet_entries'}
         assert new==expected and not (new & RETIRED),(new-expected,expected-new)
-        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()")=='642'
+        assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()")=='640'
         assert sql('fresh_single',"SELECT COUNT(*) FROM (SELECT TABLE_NAME,INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() GROUP BY TABLE_NAME,INDEX_NAME) AS indexes")=='182'
         assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_TYPE='CHECK'")=='60'
         assert sql('fresh_single',"SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE()")=='40'
@@ -242,26 +242,22 @@ def main():
         from broadcast_252_schema_plan import statements as broadcast_cutover, pre_cutover_schema
         sql(None,'CREATE DATABASE pre_broadcast_cutover CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
         sql('pre_broadcast_cutover',pre_cutover_schema())
+        # Historical transitions are verified against their own released
+        # target, not a moving schema containing subsequent retirements.
+        sql(None,'CREATE DATABASE post_broadcast_cutover CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
+        sql('post_broadcast_cutover',subprocess.check_output(
+            ['git','show','5a24af8a000b5c717b5e8bc6b93658f757e6eb88:database/current-schema.sql'],cwd=ROOT,text=True))
         def finish_broadcast_cutover(database,removed):
             assert table_definitions(database)==table_definitions('pre_broadcast_cutover')
             before=sql(database,'SELECT * FROM send_list ORDER BY id')
             protected=sql(database,'SELECT * FROM send_list WHERE id NOT IN ('+(','.join(map(str,removed)) or '0')+') ORDER BY id')
             sql(database,'\n'.join(broadcast_cutover()))
-            from message_281_schema_plan import statements as message_transition
-            for stmt in message_transition():sql(database,stmt)
-            from payment_281_schema_plan import statements as payment_transition
-            for stmt in payment_transition():sql(database,stmt)
             assert sql(database,'SELECT * FROM send_list ORDER BY id')==protected
-            # ALTER DROP/ADD appends the two replaced CHECK clauses.
-            # Compare their complete named expressions independent of order;
-            # all other DDL, including columns/indexes/FKs, remains exact.
-            def normalized(ddl):
-                lines=ddl.split(r'\n')
-                checks=[line.rstrip(',') for line in lines if re.match(r'^  CONSTRAINT `[^`]+` CHECK ',line)]
-                rest=[line for line in lines if not re.match(r'^  CONSTRAINT `[^`]+` CHECK ',line)]
-                return rest,sorted(checks)
-            actual={t:normalized(v) for t,v in table_definitions(database).items()}
-            expected={t:normalized(v) for t,v in table_definitions('fresh_single').items()}
+            # This historical cutover stops at its released target.
+            # The later message/legacy-column transitions have their own
+            # combined exact-current schema check in order_receipt_storage.
+            actual={t:owned.normalized_create_table(v) for t,v in table_definitions(database).items()}
+            expected={t:owned.normalized_create_table(v) for t,v in table_definitions('post_broadcast_cutover').items()}
             assert actual==expected,[t for t in sorted(set(actual)|set(expected)) if actual.get(t)!=expected.get(t)]
             if not removed:assert before==protected
         # Retain the v0.12.7 upgrade still required by the installed baseline.

@@ -509,8 +509,8 @@ def main():
 
         prepare(work, env)
         query(work, env,
-              "INSERT INTO users (userid,name,username,refcode,wallet,date,step) "
-              "VALUES (1001,'Collision','collision','0',900000,'1700000000','different_step')")
+              "INSERT INTO users (userid,name,username,wallet,date,step) "
+              "VALUES (1001,'Collision','collision',900000,'1700000000','different_step')")
         try:
             assert_ambiguous_identity("sender", "transfer_sender_identity_ambiguous")
         finally:
@@ -518,8 +518,8 @@ def main():
 
         prepare(work, env)
         query(work, env,
-              "INSERT INTO users (userid,name,username,refcode,wallet,date,step) "
-              "VALUES (9002,'Collision','collision','0',-900,'1700000000','unrelated_step')")
+              "INSERT INTO users (userid,name,username,wallet,date,step) "
+              "VALUES (9002,'Collision','collision',-900,'1700000000','unrelated_step')")
         try:
             assert_ambiguous_identity("recipient", "transfer_recipient_identity_ambiguous")
         finally:
@@ -537,8 +537,8 @@ def main():
             "while(!file_exists($argv[3])){"
             "if(microtime(true)>$until)throw new Exception('registration_timeout');"
             "usleep(10000);}"
-            "$db->query(\"INSERT INTO users (userid,name,username,refcode,wallet,date,step) "
-            "VALUES (77777,'Concurrent','concurrent','0',120,'1700000000','none')\");"
+            "$db->query(\"INSERT INTO users (userid,name,username,wallet,date,step) "
+            "VALUES (77777,'Concurrent','concurrent',120,'1700000000','none')\");"
         )
         reg_workers = []
         try:

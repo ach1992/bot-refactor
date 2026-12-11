@@ -109,6 +109,27 @@ function achbotManualAdmitReceipt(mysqli $db,array $original,string $method,int 
     }
 }
 
+/** Historical mirror identity, not current receipt authorization.
+ * A version prefix distinguishes compact pairs from old arrays which the
+ * historical reader ignored. Preserve legacy interpretation for exceptional
+ * unmigrated documents; new delivery references still belong to the ACK journal. */
+function achbotReceiptMirrorPairs(?string $saved): array {
+    $saved=(string)$saved;
+    if (str_starts_with($saved,'achrm1:')) {
+        $pairs=json_decode(substr($saved,7),true);
+        if (!is_array($pairs) || !array_is_list($pairs)) return [];
+        foreach ($pairs as $pair) {
+            if (!is_array($pair) || !array_is_list($pair) || count($pair)!==2 ||
+                !is_int($pair[0]) || !is_int($pair[1]) || $pair[0]<=0 || $pair[1]<=0) return [];
+        }
+        return $pairs;
+    }
+    $copies=json_decode($saved,true);$pairs=[];
+    if (is_array($copies)) foreach ($copies as $copy)
+        if (is_array($copy)) $pairs[]=[$copy['chat_id']??0,$copy['message_id']??0];
+    return $pairs;
+}
+
 /** Exact original receipt message references. Historical delivered refs remain
  * readable; new unsolicited copies are owned only by the ACK journal. */
 function achbotReceiptMessageTargets(mysqli $db,array $pay,bool $locked=false): array {
@@ -119,9 +140,8 @@ function achbotReceiptMessageTargets(mysqli $db,array $pay,bool $locked=false): 
         $seen[$key]=true;$targets[]=['chat_id'=>$chat,'message_id'=>$message,'role'=>$role];
     };
     $add($pay['chat_id']??0,$pay['message_id']??0,'receipt_primary');
-    $copies=json_decode((string)($pay['admins_messages']??''),true);
-    if (is_array($copies)) foreach ($copies as $copy)
-        if (is_array($copy)) $add($copy['chat_id']??0,$copy['message_id']??0,'receipt_mirror');
+    foreach (achbotReceiptMirrorPairs($pay['admins_messages']??null) as [$chat,$message])
+        $add($chat,$message,'receipt_mirror');
     $s=achbotProviderStatement($db,"SELECT a.ack_chat_id,a.ack_message_id
         FROM payment_followup_intents f JOIN payment_followup_attempts a ON a.intent_id=f.id
         WHERE f.pay_row_id=? AND f.stage='receipt_admitted' AND (f.role='receipt_notice' OR f.role REGEXP '^view_[1-9][0-9]{0,18}$')

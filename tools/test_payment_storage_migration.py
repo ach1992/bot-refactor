@@ -17,7 +17,6 @@ import subprocess
 import tarfile
 import tempfile
 import threading
-import math
 import time
 
 import database_fixture as owned
@@ -117,13 +116,6 @@ case 'unknown_original':
 case 'ready':""")
 
 
-def latency(samples):
-    values=sorted(samples)
-    assert values and all(math.isfinite(x) and x>=0 for x in values)
-    return dict(n=len(values),**{f'p{p}_ms':round(values[math.ceil(p/100*len(values))-1],4)
-        for p in (50,95,99)},min_ms=round(values[0],4),max_ms=round(values[-1],4))
-
-
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run-disposable',required=True,action='store_true')
@@ -139,7 +131,8 @@ def main():
             with tarfile.open(fileobj=archive.stdout,mode='r|') as t:
                 t.extractall(prior,filter='data')
             assert archive.wait()==0
-        with owned.owned_database(prior/'database/current-schema.sql') as (w,env):
+        with owned.owned_database(prior/'database/current-schema.sql',
+            seed_sql=owned.historical_seed((prior/'tools/database_fixture.py').read_text())) as (w,env):
             def sql(query,db=DB):
                 return owned.sql_command(w,env,"SET time_zone='+00:00';"+query,db).strip()
             resources={}
@@ -251,7 +244,7 @@ def main():
                 # startup, not a pure MariaDB engine microbenchmark.
                 reads=php('benchmark_reads',root=root,db=db,ids=(proof_ids*100)[:100],
                     gifts=(gift_ids*100)[:100])
-                samples={k:latency(v) for k,v in reads.items()}
+                samples={k:owned.latency_distribution(v) for k,v in reads.items()}
                 durations={k:[] for k in ('issue','reserve','settle')}
                 journal_before=int(sql('SELECT COUNT(*) FROM wallet_entries',db))
                 tx_before=int(sql('SELECT COUNT(*) FROM payment_transactions',db))
@@ -279,7 +272,7 @@ def main():
                 assert int(sql('SELECT wallet FROM users WHERE userid=1001',db))==balance_before+100001*len(settle_ids)
                 assert int(sql('SELECT COUNT(*) FROM payment_transactions',db))==tx_before+30
                 assert len(server.posts)+len(mcalls)==remote_before
-                samples.update({k+'_ms':latency(v) for k,v in durations.items()})
+                samples.update({k+'_ms':owned.latency_distribution(v) for k,v in durations.items()})
                 return dict(latency=samples,
                     business=dict(credit_entries=len(settle_ids),credited_toman=100001*len(settle_ids),new_reservations=30))
             try:

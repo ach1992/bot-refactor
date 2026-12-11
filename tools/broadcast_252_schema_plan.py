@@ -9,6 +9,7 @@ import re
 import subprocess
 
 ROOT=Path(__file__).resolve().parents[1]
+PRE_CUTOVER_SCHEMA_REVISION='5a24af8a000b5c717b5e8bc6b93658f757e6eb88'
 
 # A state-zero row is a previous working draft. A state-four row is
 # removable only with the independently observed legacy discard bound.
@@ -42,7 +43,7 @@ CONFLICT='('+EVIDENCE+' OR '+' OR '.join(
 
 def pre_cutover_schema():
     """Exact schema at the end of all previously published transitions."""
-    schema=subprocess.check_output(['git','show','5a24af8a000b5c717b5e8bc6b93658f757e6eb88:database/current-schema.sql'],
+    schema=subprocess.check_output(['git','show',PRE_CUTOVER_SCHEMA_REVISION+':database/current-schema.sql'],
         cwd=ROOT,text=True)
     schema=schema.replace("'campaign','coupon','segment','gift','topup','broadcast'",
         "'campaign','coupon','segment','gift','topup'",1)

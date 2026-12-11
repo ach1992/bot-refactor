@@ -72,7 +72,7 @@ def main():
             r=subprocess.run(['php','-d','allow_url_fopen=0','-d','disable_functions=curl_exec,fsockopen,pfsockopen,stream_socket_client,exec,shell_exec,system,passthru,popen,proc_open',str(driver),str(ROOT),str(w/'mysql.sock'),DB,json.dumps(spec)],env=env,capture_output=True,text=True,timeout=20)
             assert r.returncode==0,(r.returncode,r.stderr,r.stdout)
             return json.loads(r.stdout)
-        sql("INSERT INTO users(userid,name,username,refcode,wallet,date,isAdmin,first_start) VALUES(9003,'Fixture','fixture3','0',0,'1700000000',1,'sent'),(9004,'Fixture','fixture4','0',0,'1700000000',1,'sent')")
+        sql("INSERT INTO users(userid,name,username,wallet,date,isAdmin,first_start) VALUES(9003,'Fixture','fixture3',0,'1700000000',1,'sent'),(9004,'Fixture','fixture4',0,'1700000000',1,'sent')")
         mirrors=json.dumps([{'chat_id':9002,'message_id':72},{'chat_id':9003,'message_id':73},{'chat_id':9004,'message_id':74}])
         sql("INSERT INTO pays(id,hash_id,user_id,type,price,request_date,state,chat_id,message_id,admins_messages) VALUES(7701,'fixture-7701',1001,'INCREASE_WALLET',200,1700000000,'have_sent',9001,71,'"+mirrors+"')")
         r=run(modes={'9002':'missing','9003':'limited','9004':'wrong_ack'})

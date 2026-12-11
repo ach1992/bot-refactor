@@ -100,8 +100,8 @@ def main():
 
         # Native schema fixture has user1001 (non-agent), 9001 primary, 9002 delegate.
         sql(w,e,f"UPDATE users SET date='{now-140*86400}',is_agent=0 WHERE userid=1001")
-        sql(w,e,f"INSERT INTO users (userid,name,username,refcode,wallet,date,is_agent) "
-            f"VALUES (1002,'Agent','agent','0',0,'{now-160*86400}',1)")
+        sql(w,e,f"INSERT INTO users (userid,name,username,wallet,date,is_agent) "
+            f"VALUES (1002,'Agent','agent',0,'{now-160*86400}',1)")
         kinds=['BUY_SUB','RENEW_ACCOUNT','RENEW_SCONFIG',
             'INCREASE_VOLUME_20','INCREASE_DAY_10','INCREASE_WALLET']
         for i,kind in enumerate(kinds):
@@ -117,15 +117,15 @@ def main():
         # An exactly equal cutoff satisfies both directions (inclusive).
         clock=now
         boundary=clock-90*86400
-        sql(w,e,f"INSERT INTO users(userid,name,username,refcode,wallet,date) "
-            f"VALUES(1200,'Boundary','boundary','0',0,'{clock-150*86400}')")
+        sql(w,e,f"INSERT INTO users(userid,name,username,wallet,date) "
+            f"VALUES(1200,'Boundary','boundary',0,'{clock-150*86400}')")
         sql(w,e,f"INSERT INTO pays(hash_id,user_id,type,price,request_date,state)"
             f" VALUES('rules-exact-cutoff',1200,'BUY_SUB',100,{boundary},'paid')")
         # B1 original historical classification must include terminal BUY_SUB
         # with malformed/zero/future REQUEST dates when no window is asked for.
         for user,date in [(1400,0),(1401,now+60*86400)]:
-            sql(w,e,f"INSERT INTO users(userid,name,username,refcode,wallet,date,is_agent) "
-                f"VALUES ({user},'Legacy buyer','legacy_buyer_{user}','0',1000000,'{now-200*86400}',0)")
+            sql(w,e,f"INSERT INTO users(userid,name,username,wallet,date,is_agent) "
+                f"VALUES ({user},'Legacy buyer','legacy_buyer_{user}',1000000,'{now-200*86400}',0)")
             sql(w,e,f"INSERT INTO pays(hash_id,user_id,type,price,request_date,state) "
                 f"VALUES ('legacy-zero-future-{user}',{user},'BUY_SUB',100,{date},'paid')")
             # A properly dated pending record never qualifies as purchased.
@@ -183,8 +183,8 @@ def main():
             # Preserve completed-service eligibility after the receipt/service
             # split. These are shape-valid local history fixtures, not Native
             # execution claims. Existing terminal unbound rows remain history.
-            sql(w,e,"INSERT INTO users(userid,name,username,refcode,wallet,date,is_agent) "
-                f"VALUES(1450,'Current history','history_fixture','0',0,'{now-200*86400}',0)")
+            sql(w,e,"INSERT INTO users(userid,name,username,wallet,date,is_agent) "
+                f"VALUES(1450,'Current history','history_fixture',0,'{now-200*86400}',0)")
             sql(w,e,f"INSERT INTO pays(hash_id,user_id,type,price,request_date,state) "
                 f"VALUES('history-funding-only',1450,'BUY_SUB',0,{now-5*86400},'paid'),"
                 f"('history-complete',1450,'BUY_SUB',0,{now-5*86400},'paid_with_wallet')")
@@ -280,9 +280,9 @@ def main():
                 assert allowed(policy('wallet',[blank(category)])) is expected,category
                 cases.append('new_category_'+category)
             sql(w,e,("INSERT INTO orders_list "
-                "(userid,token,transid,fileid,server_id,remark,uuid,"
+                "(userid,token,fileid,server_id,remark,uuid,"
                 "expire_date,link,amount,status,date) "
-                "VALUES(1001,'synthetic','',7,2,'rules-active-order',"
+                "VALUES(1001,'synthetic',7,2,'rules-active-order',"
                 "'rules-active-uuid',2000000000,'[]',100,1,'synthetic')"))
             assert allowed(policy('wallet',[blank('has_active_order')]))
             assert not allowed(policy('wallet',[blank('no_active_order')]))
@@ -374,8 +374,8 @@ def main():
             # The current schema prohibits duplicate IDs. Deliberately degrade
             # only this isolated index for the corrupt-schema denial regression.
             sql(w,e,"ALTER TABLE users DROP INDEX idx_users_userid_v1, ADD INDEX idx_users_userid_v1(userid)")
-            sql(w,e,"INSERT INTO users(userid,name,username,refcode,wallet,date) "
-                "VALUES (1001,'Duplicate','duplicate','0',0,'1700000000')")
+            sql(w,e,"INSERT INTO users(userid,name,username,wallet,date) "
+                "VALUES (1001,'Duplicate','duplicate',0,'1700000000')")
             assert not allowed(s)
             sql(w,e,"DELETE FROM users WHERE username='duplicate'")
             sql(w,e,"ALTER TABLE users DROP INDEX idx_users_userid_v1, ADD UNIQUE INDEX idx_users_userid_v1(userid)")
@@ -525,8 +525,8 @@ def main():
             # Deliberately degrade the isolated unique index, as in the
             # existing corrupt-schema identity regression above.
             sql(w,e,"ALTER TABLE users DROP INDEX idx_users_userid_v1, ADD INDEX idx_users_userid_v1(userid)")
-            sql(w,e,f"INSERT INTO users(userid,name,username,refcode,wallet,date,is_agent) "
-                f"VALUES(1002,'Duplicate','duplicate_gateway_fixture','0',0,'{now}',1)")
+            sql(w,e,f"INSERT INTO users(userid,name,username,wallet,date,is_agent) "
+                f"VALUES(1002,'Duplicate','duplicate_gateway_fixture',0,'{now}',1)")
             assert not amount_allowed(s,1,'bank_transfer',who=1002)
             sql(w,e,"DELETE FROM users WHERE username='duplicate_gateway_fixture'")
             sql(w,e,"ALTER TABLE users DROP INDEX idx_users_userid_v1, ADD UNIQUE INDEX idx_users_userid_v1(userid)")

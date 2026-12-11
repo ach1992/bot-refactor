@@ -35,7 +35,7 @@ $a=db('lock_a');$b=db('lock_b');$peer=db('lock_a');$connection=$b;$botState=[];$
 foreach ([$a,$b] as $d) {
     foreach (['setting','users','server_info','server_config','service_plan_changes'] as $table)
         $d->query('DELETE FROM '.$table);
-    $d->query("INSERT INTO users(userid,name,username,refcode,date,isAdmin) VALUES(9001,'owner','owner','0','0',1)");
+    $d->query("INSERT INTO users(userid,name,username,date,isAdmin) VALUES(9001,'owner','owner','0',1)");
     $d->query("INSERT INTO server_info(id,title,ucount,remark,flag,active) VALUES(1,'fixture','10','','',1)");
     $d->query("INSERT INTO server_config(id,panel_url,type,username,password) VALUES(1,'https://fixture.invalid','pasarguard','fixture','fixture')");
 }

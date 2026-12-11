@@ -65,10 +65,10 @@ def run() -> list[str]:
                "INSERT INTO server_categories(id,title,parent,active) VALUES(1,'Fixture category',0,1);"
                "INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids)"
                " VALUES(7,1,2,'Fixture',2592000,2147483648,100,'description',1,'fixture','[1,2]');")
-            db("INSERT INTO users(userid,name,username,refcode,wallet,date,isAdmin,first_start,step)"
-               " VALUES (1002,'B','b','0',50000,'1700000000',0,'sent','none'),"
-               "(1003,'C','c','0',50000,'1700000000',0,'sent','none'),"
-               "(1004,'D','d','0',50000,'1700000000',0,'sent','none');"
+            db("INSERT INTO users(userid,name,username,wallet,date,isAdmin,first_start,step)"
+               " VALUES (1002,'B','b',50000,'1700000000',0,'sent','none'),"
+               "(1003,'C','c',50000,'1700000000',0,'sent','none'),"
+               "(1004,'D','d',50000,'1700000000',0,'sent','none');"
                "INSERT INTO server_info(id,title,ucount,remark,flag,active,state)"
                " VALUES(5,'Shared alias',10,'alias','',1,1);"
                + storage.clone(5, 2, current=True) +
