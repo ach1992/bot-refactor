@@ -25,9 +25,22 @@ report, service mutation, add-on and transfer storage guards. These checks
 are read-only, not a full DDL/type/check-expression/row-integrity certificate.
 Unlisted PHP entries in package-owned directories or at the runtime root,
 extra directory symlinks there, and a root index.html shadow block the source
-check without opening their contents. Extra database objects and files are not
-deleted; reconcile them separately against the release and actual webroot.
-This is not a full web-server routing or arbitrary extension audit.
+check without opening their contents.
+
+The same metadata reads populate `schema_surplus`: sorted names of observed
+extra base tables and, on canonical base tables, extra columns and indexes
+(grouped by table). An extra table is listed once, without enumerating its
+columns, indexes or data. A null field means the inventory was not obtained;
+empty lists/maps mean no such surplus was observed with the supplied account.
+A `schema_surplus` WARN is diagnostic only and does not change readiness or
+exit codes. Existing runtime storage gates may independently reject an
+incompatible shape. The surplus inventory does not inspect extra row
+contents or delete objects.
+Reconcile the names and exact DDL separately against the release, including
+the [coordinated storage cutover](CURRENT-STORAGE-HYGIENE.md#coordinated-v0161-cutover-281).
+A PASS does not certify exact schema definitions, views, other database
+objects, data conversion or metadata hidden from the account. This is not a
+full web-server routing or arbitrary extension audit.
 
 The tool reads BOT_STATES, PAYMENT_KEYS and the payment-key editor source
 marker for configuration checks. Missing settings on a newly initialized
@@ -97,6 +110,8 @@ without identifying the actual target and approved operation.
 
 The required CI test runs this exact operator entrypoint on the actual
 package and consolidated schema with a SELECT-only disposable account,
-including fresh, configured, invalid configuration, missing constraint,
-nonunique command index, missing foreign key, and tampered/unsafe manifest
-or runtime evidence. No production or external payment tests are performed.
+including fresh, configured, invalid configuration, observed retired and
+arbitrary surplus schema objects (without readiness or data changes),
+missing constraint, nonunique command index, missing foreign key, and
+tampered/unsafe manifest or runtime evidence. No production or external
+payment tests are performed.

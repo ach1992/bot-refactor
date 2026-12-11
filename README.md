@@ -51,11 +51,13 @@ current schema. Preserve actual balances, identities, credentials, entitlements
 and original evidence. Verify source identity and recovery before any separately
 authorized deployment or schema change. Never apply fresh-install SQL to an
 existing database or replay historical pending workflows. See the
-[installed-baseline upgrade guide](docs/SALES-PROMOTIONS.md#upgrade-and-validation)
-for the ordered transitions to the current schema, including retention and
-exact plan-unit conversion. Plan creation/edit accepts whole GB/day or explicit
-MB/hour (e.g. 500 MB and 12 h); amounts are stored in bytes/seconds.
-Before upgrading payment-policy settings, follow the
+[coordinated v0.16.1 storage cutover](docs/CURRENT-STORAGE-HYGIENE.md#coordinated-v0161-cutover-281)
+for the message, payment and receipt conversions and guarded schema changes.
+The [earlier upgrade paths](docs/SALES-PROMOTIONS.md#upgrade-and-validation)
+identify intermediate schemas; reconcile the actual baseline before choosing
+a transition. Plan creation/edit accepts whole GB/day or explicit MB/hour
+(e.g. 500 MB and 12 h); amounts are stored in bytes/seconds.
+If an older payment-policy transition is still applicable, follow the
 [manual P5 mapping](docs/GATEWAY-ELIGIBILITY-RULES.md#manual-p5-settings-mapping-issue-252)
 under the separately authorized writer fence. The
 [historical six-key conversion](docs/GATEWAY-ELIGIBILITY-RULES.md#historical-six-key-conversion-issue-296)

@@ -44,7 +44,7 @@ def main():
         with zipfile.ZipFile(io.BytesIO(zipped)) as archive: archive.extractall(runtime)
         manifest=work/"manifest.json";manifest.write_bytes(raw)
         (runtime/"baseInfo.php").write_text("<?php throw new RuntimeException('"+SECRET+"');")
-        database_env=dict(env, ACHBOT_PREFLIGHT_DB_NAME=DB,
+        database_env=dict(env, PYTHONDONTWRITEBYTECODE="1", ACHBOT_PREFLIGHT_DB_NAME=DB,
             ACHBOT_PREFLIGHT_DB_USER="readiness_ro", ACHBOT_PREFLIGHT_DB_PASSWORD=PASSWORD,
             ACHBOT_PREFLIGHT_DB_SOCKET=str(work/"mysql.sock"))
         def invoke(expected, digest=trusted, candidate=metadata["candidate"], overrides=None):
@@ -72,6 +72,8 @@ def main():
         assert before=="0" and sql("SELECT COUNT(*) FROM setting")=="0"
         assert has(empty,"consolidated_schema","PASS") and has(empty,"method_selection","BLOCK")
         assert has(empty,"achbotDiscountStorageReady","PASS")
+        no_surplus={"tables":[],"columns":{},"indexes":{}}
+        assert empty["schema_surplus"]==no_surplus and has(empty,"schema_surplus","PASS")
         assert empty["source_file_count"]==len(metadata["files"])
         cases.append("fresh_empty_structure_ready_not_payment_configured")
         # Actual SELECT-only account cannot write; do not depend on the
@@ -96,6 +98,69 @@ def main():
         assert stored==sql("SELECT type,value FROM setting ORDER BY id")
         assert "1234567890" not in json.dumps(configured)
         cases.append("configured_current_methods_and_no_private_output_or_database_writes")
+        # Both known retired objects and arbitrary extensions must be found
+        # from the same canonical metadata, not from a fixed legacy list.
+        sql("CREATE TABLE z_fixture_extra (id INT PRIMARY KEY, note TEXT); "
+            "CREATE TABLE admins (id INT PRIMARY KEY); "
+            "INSERT INTO z_fixture_extra VALUES (1,'"+SECRET+"'); "
+            "INSERT INTO admins VALUES (1); "
+            "ALTER TABLE users ADD refcode VARCHAR(50) NOT NULL DEFAULT '0'; "
+            "ALTER TABLE orders_list ADD transid VARCHAR(150) NOT NULL DEFAULT ''; "
+            "ALTER TABLE payment_attempts ADD order_hash VARCHAR(50) NOT NULL DEFAULT '', "
+            "ADD local_amount_toman INT NOT NULL DEFAULT 0, ADD wallet_merchant_profile TEXT NULL, "
+            "ADD UNIQUE INDEX uq_payment_attempt_order_hash(order_hash); "
+            "ALTER TABLE orders_list ADD z_fixture_note VARCHAR(100) NULL, ADD INDEX idx_fixture_note(z_fixture_note)")
+        extra={"tables":["admins","z_fixture_extra"],
+            "columns":{"orders_list":["transid","z_fixture_note"],
+                "payment_attempts":["local_amount_toman","order_hash","wallet_merchant_profile"],
+                "users":["refcode"]},
+            "indexes":{"orders_list":["idx_fixture_note"],
+                "payment_attempts":["uq_payment_attempt_order_hash"]}}
+        affected=extra["tables"]+list(extra["columns"])
+        def schema_snapshot():
+            return {table:sql("SHOW CREATE TABLE "+table) for table in affected}
+        def data_snapshot():
+            return (sql("SELECT id,type,HEX(value) FROM setting ORDER BY id"),
+                sql("SELECT * FROM admins"),sql("SELECT id,HEX(note) FROM z_fixture_extra"))
+        original_schema=schema_snapshot();original_data=data_snapshot()
+        warned=invoke(0)
+        assert warned["schema_surplus"]==extra and has(warned,"schema_surplus","WARN")
+        assert has(warned,"consolidated_schema","PASS")
+        assert warned["methods"]==configured["methods"],warned
+        assert warned["blocking_checks"]==configured["blocking_checks"]
+        assert schema_snapshot()==original_schema and data_snapshot()==original_data
+        assert SECRET not in json.dumps(warned)
+        cases.append("surplus_retired_and_generic_objects_warn_without_readiness_or_data_changes")
+        # Existing domain-specific shape checks remain independently blocking.
+        # In particular, the Wallet Transfer cursor requires the original
+        # three-column setting table; the advisory inventory must not bypass it.
+        sql("ALTER TABLE setting ADD z_fixture_guard VARCHAR(100) NULL; "
+            "UPDATE setting SET z_fixture_guard='"+SECRET+"'")
+        guard_before=sql("SELECT id,type,HEX(value),HEX(z_fixture_guard) FROM setting ORDER BY id")
+        guard_schema=sql("SHOW CREATE TABLE setting")
+        guarded=invoke(2)
+        assert guarded["schema_surplus"]==dict(extra,columns=dict(extra["columns"],setting=["z_fixture_guard"]))
+        assert has(guarded,"schema_surplus","WARN") and has(guarded,"consolidated_schema","PASS")
+        assert has(guarded,"achbotWalletTransferFlowReady","BLOCK")
+        assert guard_schema==sql("SHOW CREATE TABLE setting")
+        assert guard_before==sql("SELECT id,type,HEX(value),HEX(z_fixture_guard) FROM setting ORDER BY id")
+        sql("ALTER TABLE setting DROP COLUMN z_fixture_guard")
+        # Missing required objects remain blocking even with surplus present.
+        sql("ALTER TABLE service_operations DROP INDEX uq_service_command, ADD INDEX uq_service_command(command_kind,command_ref)")
+        mixed=invoke(2)
+        assert mixed["schema_surplus"]==extra and has(mixed,"schema_surplus","WARN")
+        assert "index:uq_service_command" in mixed["schema"]["service_operations"]
+        sql("ALTER TABLE service_operations DROP INDEX uq_service_command, ADD UNIQUE INDEX uq_service_command(command_kind,command_ref)")
+        assert schema_snapshot()==original_schema and data_snapshot()==original_data
+        sql("DROP TABLE admins,z_fixture_extra; "
+            "ALTER TABLE users DROP COLUMN refcode; "
+            "ALTER TABLE orders_list DROP INDEX idx_fixture_note, DROP COLUMN transid, DROP COLUMN z_fixture_note; "
+            "ALTER TABLE payment_attempts DROP INDEX uq_payment_attempt_order_hash, DROP COLUMN order_hash, "
+            "DROP COLUMN local_amount_toman, DROP COLUMN wallet_merchant_profile")
+        clean=invoke(0)
+        assert clean["schema_surplus"]==no_surplus and has(clean,"schema_surplus","PASS")
+        assert stored==sql("SELECT type,value FROM setting ORDER BY id")
+        cases.append("surplus_inventory_independent_of_required_schema_failure_and_reconciled_clean")
         seed({"cartToCartState":"on"},{"bankAccount":"1234567890"})
         assert has(invoke(3),"method_bank_transfer","BLOCK")
         cases.append("missing_required_payment_setting_not_schema_failure")
@@ -272,7 +337,11 @@ def main():
         def source_failure(digest=trusted,candidate=metadata["candidate"]):
             report=invoke(2,digest,candidate,bad_env)
             assert has(report,"source_identity","BLOCK")
+            assert report["schema_surplus"] is None
             assert not any(c["id"]=="database_read_only" for c in report["checks"])
+        unavailable=invoke(2,overrides=bad_env)
+        assert has(unavailable,"source_identity","PASS") and unavailable["schema_surplus"] is None
+        cases.append("unavailable_database_inventory_distinguished_from_no_surplus")
         source_failure("0"*64)
         source_failure(candidate="0"*40)
         changed=dict(metadata,files=dict(metadata["files"]))
