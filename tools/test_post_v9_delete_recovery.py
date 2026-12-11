@@ -70,7 +70,7 @@ function sendMessage(...$args){
         if (!$packet || $r['state']!=='dispatching') throw new RuntimeException('fixture_uncommitted_report');
         $GLOBALS['events'][]=['type'=>'staff_notice','data'=>['text'=>$args[0],'parse_mode'=>$args[2]],
             'options'=>['report_ref'=>$event['reference'],'report_actor'=>$event['actor']]];
-    } else $GLOBALS['events'][]=['type'=>'message'];
+    } else $GLOBALS['events'][]=['type'=>'message','recipient'=>$args[3]??null];
     return isset($ctx['followup_id'])?fixtureMessageAck($args[3]):(object)['ok'=>true];
 }
 register_shutdown_function(static function() {
@@ -756,25 +756,30 @@ def case_native_finality_retry():
     return ['lost_remote_ack_and_failed_native_finality_recovered_without_second_delete']
 
 
+def setup_shared_legacy(sql, url, epoch, owner=1001):
+    setup_legacy(sql,url,epoch)
+    if owner!=1001:
+        sql("INSERT INTO users (userid,name,username,wallet,date,isAdmin,first_start) "
+            "VALUES (1002,'Peer','peer',60000,'1700000000',0,'sent')")
+    snapshot=json.loads(sql('SELECT provider_snapshot FROM service_effects WHERE id=1'))
+    snapshot['migration']['references'].append(
+        {'order_id':42,'owner_id':owner,'plan_id':7})
+    encoded=json.dumps(snapshot,separators=(',',':'))
+    digest=hashlib.sha256(encoded.encode()).hexdigest()
+    sql('UPDATE service_effects SET provider_snapshot='+api.quote_sql(encoded)+
+        ',request_sha256='+api.quote_sql(digest)+' WHERE id=1')
+    sql("INSERT INTO orders_list (id,userid,token,fileid,server_id,"
+        "remark,uuid,expire_date,link,amount,status,date,autoRenew,"
+        "provider_effect_id,provider_remote_user_id,provider_remote_created_at) VALUES "
+        f"(42,{owner},'second-local-token',7,2,'fixture_user',"
+        "'second-proxy',0,'[]',1200,1,'1700000000','off',1,17,"+
+        api.quote_sql(CREATED)+")")
+
+
 def case_shared_historical_reference():
-    # A legitimate second order points at the SAME historical physical ID.
-    # Neither its owner nor staff may fence one order then delete both users.
+    # Manual deletion must still not silently delete a second live reference.
     with current_delete_sandbox() as (sql,run,provider,epoch):
-        url=sql('SELECT panel_url FROM server_config WHERE id=2')
-        setup_legacy(sql,url,epoch)
-        snapshot=json.loads(sql('SELECT provider_snapshot FROM service_effects WHERE id=1'))
-        snapshot['migration']['references'].append(
-            {'order_id':42,'owner_id':1001,'plan_id':7})
-        encoded=json.dumps(snapshot,separators=(',',':'))
-        digest=hashlib.sha256(encoded.encode()).hexdigest()
-        sql('UPDATE service_effects SET provider_snapshot='+api.quote_sql(encoded)+
-            ',request_sha256='+api.quote_sql(digest)+' WHERE id=1')
-        sql("INSERT INTO orders_list (id,userid,token,fileid,server_id,"
-            "remark,uuid,expire_date,link,amount,status,date,autoRenew,"
-            "provider_effect_id,provider_remote_user_id,provider_remote_created_at) VALUES "
-            "(42,1001,'second-local-token',7,2,'fixture_user',"
-            "'second-proxy',0,'[]',1200,1,'fixture','off',1,17,"+
-            api.quote_sql(CREATED)+")")
+        setup_shared_legacy(sql,sql('SELECT panel_url FROM server_config WHERE id=2'),epoch)
         first=driver(run,'yesDeleteUserConfig41',9001)
         assert outcome(first)=='alert',first
         expect_review(first,staff=True)
@@ -783,6 +788,152 @@ def case_shared_historical_reference():
         assert sql('SELECT provider_state FROM service_effects WHERE id=1')=='linked'
         assert provider.write_count==0
     return ['shared_historical_physical_identity_blocks_before_order_fence_and_native_claim']
+
+
+def case_shared_expired_reference():
+    checks=[]
+    for mode in ('ok','write_timeout','local_failure','reactivated','late_reactivated'):
+        with current_delete_sandbox() as (sql,run,provider,epoch):
+            setup_shared_legacy(sql,sql('SELECT panel_url FROM server_config WHERE id=2'),epoch,1002)
+            # One matured grace admits the expired physical account; another
+            # intentional reference need not have its own matured timer.
+            sql('UPDATE orders_list SET date=1700000000,expire_date=1700000000,'
+                'notif=UNIX_TIMESTAMP()-1 WHERE id=41')
+            sql('UPDATE orders_list SET notif=0 WHERE id=42')
+            keys={'pays':'id','wallet_entries':'id','service_operations':'id',
+                'service_mutations':'service_operation_id','increase_order':'id'}
+            before={t:sql(f'SELECT * FROM {t} ORDER BY {key}') for t,key in keys.items()}
+            capacity=sql('SELECT ucount FROM server_info WHERE id=2')
+            provenance=sql('SELECT provider_snapshot FROM service_effects WHERE id=1')
+            if mode!='reactivated':
+                provider.user['status']='expired'
+                provider.user['expire']='2025-01-01T00:00:00Z'
+            if mode=='write_timeout':
+                provider.mode='write_timeout'
+            if mode=='local_failure':
+                sql("DELIMITER //\nCREATE TRIGGER fixture_block_peer_delete BEFORE DELETE ON orders_list "
+                    "FOR EACH ROW BEGIN IF OLD.id=42 THEN SIGNAL SQLSTATE '45000' "
+                    "SET MESSAGE_TEXT='fixture_block_peer_delete'; END IF; END//\nDELIMITER ;")
+            original=api.DriftHandler.handle_request
+            reads=[0]
+            def reactivate_before_write(self):
+                if (self.command=='GET' and urlsplit(self.path).path=='/api/user/by-id/17' and
+                    sql('SELECT COUNT(*) FROM orders_list WHERE status=0 AND id IN (41,42)')=='2'):
+                    reads[0]+=1
+                    if reads[0]==2:
+                        provider.user['status']='active'
+                        provider.user['expire']='2100-01-01T00:00:00Z'
+                return original(self)
+            if mode=='late_reactivated':
+                api.DriftHandler.handle_request=reactivate_before_write
+            try: first=driver(run,'fixture-scheduled')
+            finally: api.DriftHandler.handle_request=original
+            assert any(e['type']=='cron_done' for e in first['events']),first
+            if mode=='late_reactivated':
+                assert reads[0]>=2 and provider.write_count==0 and provider.user is not None
+                assert sql('SELECT COUNT(*) FROM orders_list WHERE status=0 AND id IN (41,42)')=='2'
+                assert outcome(driver(run,'yesDeleteConfig42',1002))=='alert'
+                assert provider.write_count==0 and provider.user is not None
+                checks.append('shared_physical_reactivated_final_read_and_recovery_do_not_delete')
+                continue
+            if mode=='reactivated':
+                assert provider.write_count==0 and provider.user is not None
+                assert sql('SELECT COUNT(*) FROM orders_list WHERE status=1 AND id IN (41,42)')=='2'
+                checks.append('shared_physical_active_observation_prevents_expiry_deletion')
+                continue
+            assert provider.user is None and provider.write_count==1,(mode,provider.trace)
+            if mode!='ok':
+                assert sql('SELECT COUNT(*) FROM orders_list WHERE status=0 AND id IN (41,42)')=='2'
+                assert sql('SELECT provider_state FROM service_effects WHERE id=1')==(
+                    'deleted' if mode=='local_failure' else 'mutating')
+                assert not sql("SELECT id FROM payment_followup_intents WHERE operational_ref IN ('delete:41','delete:42')")
+                if mode=='local_failure':
+                    sql('DROP TRIGGER fixture_block_peer_delete')
+                provider.mode='ok'
+                driver(run,'fixture-scheduled')
+                assert provider.write_count==1
+                # Recovery by the second actual owner, not the original row.
+                recovered=driver(run,'yesDeleteConfig42',1002)
+                assert any(deleted_message(e) for e in recovered['events']),recovered
+            else:
+                assert {int(e['recipient']) for e in first['events']
+                    if e['type']=='message' and e.get('recipient') is not None}=={1001,1002},first
+            assert sql('SELECT COUNT(*) FROM orders_list WHERE id IN (41,42)')=='0'
+            assert sql('SELECT provider_state FROM service_effects WHERE id=1')=='deleted'
+            journal=json.loads(sql('SELECT provider_mutation_snapshot FROM service_effects WHERE id=1'))
+            assert journal['delete_restore_capacity'] is False
+            assert journal['delete_subjects']==[
+                {'order_id':41,'userid':1001,'server_id':2},
+                {'order_id':42,'userid':1002,'server_id':2}],journal
+            assert sql('SELECT provider_snapshot FROM service_effects WHERE id=1')==provenance
+            assert sql('SELECT ucount FROM server_info WHERE id=2')==capacity
+            assert all(sql(f'SELECT * FROM {t} ORDER BY {keys[t]}')==v for t,v in before.items())
+            assert sql("SELECT COUNT(DISTINCT operational_ref) FROM payment_followup_intents "
+                "WHERE operational_ref IN ('delete:41','delete:42')")=='2'
+            driver(run,'fixture-scheduled')
+            assert provider.write_count==1
+            checks.append('shared_physical_expiry_'+mode+'_finalizes_all_references_once')
+    return checks
+
+
+def case_shared_expiry_secondary_work():
+    # Shape-valid fixture rows exercise the scheduled route's real shared
+    # ownership and retirement guard, not the full checkout settlement path.
+    # Late-credit execution remains covered by the existing service suite.
+    checks=[]
+    for funded in (True,False):
+        with current_delete_sandbox() as (sql,run,provider,epoch):
+            setup_shared_legacy(sql,sql('SELECT panel_url FROM server_config WHERE id=2'),epoch,1002)
+            sql('UPDATE orders_list SET date=1700000000,expire_date=1700000000,'
+                'notif=UNIX_TIMESTAMP()-1 WHERE id=41')
+            sql('UPDATE orders_list SET notif=0 WHERE id=42')
+            provider.user['status']='expired'
+            provider.user['expire']='2025-01-01T00:00:00Z'
+            owner=int(sql('SELECT id FROM users WHERE userid=1002'))
+            quote=api.quote_sql(json.dumps({'request':{'order_id':42,'server_id':2,
+                'kind':'ADD_TIME','price':1200,'quantity':1}},separators=(',',':')))
+            sql("INSERT INTO service_operations(command_kind,command_ref,user_row_id,userid,kind,"
+                "quote_payload,quote_sha256,price_toman,created_at,updated_at) VALUES "
+                f"('checkout','fixture-peer',{owner},1002,'ADD_TIME',{quote},SHA2({quote},256),1200,NOW(6),NOW(6))")
+            op=int(sql("SELECT id FROM service_operations WHERE command_ref='fixture-peer'"))
+            sql("INSERT INTO pays(hash_id,user_id,type,price,request_date,state,server_id,order_id,"
+                "checkout_draft_context,draft_expires_at,checkout_operation_id) VALUES "
+                f"('fixture-peer',1002,'INCREASE_DAY_42_1',1200,UNIX_TIMESTAMP(),'pending',2,42,"
+                "'{\"version\":1}',UNIX_TIMESTAMP()+1800,"+str(op)+")")
+            if funded:
+                sql("INSERT INTO wallet_entries(source_kind,source_ref,leg,user_row_id,userid,delta_toman,"
+                    "balance_before,balance_after,actor_userid,created_at) VALUES "
+                    f"('service_debit','{op}',0,{owner},1002,-1200,60000,58800,0,NOW(6))")
+                debit=int(sql(f"SELECT id FROM wallet_entries WHERE source_kind='service_debit' AND source_ref='{op}'"))
+                sql(f"UPDATE users SET wallet=58800 WHERE id={owner}; "
+                    f"UPDATE service_operations SET stage='funded',debit_entry_id={debit} WHERE id={op}")
+            wallet=sql('SELECT userid,wallet FROM users ORDER BY id')
+            ledger=sql('SELECT * FROM wallet_entries ORDER BY id')
+            original=sql(f'SELECT quote_payload,quote_sha256,price_toman,userid FROM service_operations WHERE id={op}')
+            payment=sql("SELECT id,hash_id,user_id,type,price,request_date,order_id,checkout_draft_context,"
+                "checkout_operation_id FROM pays WHERE hash_id='fixture-peer'")
+            result=driver(run,'fixture-scheduled')
+            assert outcome(result)=='cron_done',result
+            if funded:
+                assert provider.write_count==0 and provider.user is not None
+                assert sql('SELECT COUNT(*) FROM orders_list WHERE status=1 AND id IN (41,42)')=='2'
+                assert sql(f'SELECT stage FROM service_operations WHERE id={op}')=='funded'
+                assert sql("SELECT state FROM pays WHERE hash_id='fixture-peer'")=='pending'
+                assert sql('SELECT provider_state FROM service_effects WHERE id=1')=='linked'
+                checks.append('shared_physical_expiry_secondary_funded_work_defers')
+            else:
+                assert provider.write_count==1 and provider.user is None
+                assert sql('SELECT COUNT(*) FROM orders_list WHERE id IN (41,42)')=='0'
+                assert sql(f'SELECT stage FROM service_operations WHERE id={op}')=='cancelled'
+                assert sql(f'SELECT failure_code FROM service_operations WHERE id={op}')=='service_subject_superseded'
+                assert sql("SELECT state FROM pays WHERE hash_id='fixture-peer'")=='service_superseded'
+                checks.append('shared_physical_expiry_secondary_unpaid_work_retires_preserving_invoice')
+            assert sql('SELECT userid,wallet FROM users ORDER BY id')==wallet
+            assert sql('SELECT * FROM wallet_entries ORDER BY id')==ledger
+            assert sql(f'SELECT quote_payload,quote_sha256,price_toman,userid FROM service_operations WHERE id={op}')==original
+            assert sql("SELECT id,hash_id,user_id,type,price,request_date,order_id,checkout_draft_context,"
+                "checkout_operation_id FROM pays WHERE hash_id='fixture-peer'")==payment
+    return checks
 
 
 def case_unauthorized():
@@ -837,7 +988,7 @@ SECTIONS = {
     'callback': ('owner','admin','legacy','unauthorized','concurrent'),
     'recovery': ('local','drift','authority','readback_identity','shared','native_finality'),
     'claims': ('claimed','capacity_claims','old_unpinned'),
-    'cron': ('cron_race','cron_drift','cron_finality'),
+    'cron': ('cron_race','cron_drift','cron_finality','shared_expired'),
 }
 
 
@@ -887,6 +1038,9 @@ def main():
         checks.extend(case_cron_native_reactivated_before_delete())
     if 'cron_finality' in selected:
         checks.extend(case_cron_local_finalizer_failure())
+    if 'shared_expired' in selected:
+        checks.extend(case_shared_expired_reference())
+        checks.extend(case_shared_expiry_secondary_work())
     if 'shared' in selected:
         checks.extend(case_shared_historical_reference())
     if 'native_finality' in selected:

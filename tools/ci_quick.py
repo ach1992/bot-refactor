@@ -291,6 +291,13 @@ DELETE_REQUIRED_CASES = {
         'cron_final_by_id_read_rejects_reactivated_native_before_remote_delete',
         'cron_native_deleted_sql_finality_failure_recovered_by_owner_without_capacity_change_or_second_delete',
         'cron_native_deleted_sql_finality_failure_recovered_by_admin_without_capacity_change_or_second_delete',
+        'shared_physical_expiry_ok_finalizes_all_references_once',
+        'shared_physical_expiry_write_timeout_finalizes_all_references_once',
+        'shared_physical_expiry_local_failure_finalizes_all_references_once',
+        'shared_physical_active_observation_prevents_expiry_deletion',
+        'shared_physical_reactivated_final_read_and_recovery_do_not_delete',
+        'shared_physical_expiry_secondary_funded_work_defers',
+        'shared_physical_expiry_secondary_unpaid_work_retires_preserving_invoice',
     ),
 }
 
@@ -1081,6 +1088,8 @@ REQUIRED_SCENARIOS = {
         "customer_inventory_and_wallet_stats_exclude_staff_not_early_customer_ids",
         "purchase_quantities_and_renewal_audits_exclude_noncommercial_and_addon_rows",
         "coherent_rankings_all_periods_and_lossless_native_agent_plan_boundaries",
+        "statistics_exclusions_editor_and_reports_preserve_original_facts",
+        "scheduled_reward_report_independent_of_statistics_exclusions",
         "actual_custom_date_sales_and_receipt_count_are_distinct",
         "actual_scheduled_sales_report_uses_same_completed_value",
         "actual_discount_buyer_inverse_matches_completed_history_and_no_ineligible_consumption",

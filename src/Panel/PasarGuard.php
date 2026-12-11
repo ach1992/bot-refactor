@@ -280,10 +280,17 @@ function achbotPgModify(array $panel,array $identity,array $absoluteChanges,
     } catch (Throwable $e) {return achbotPgFailure($dispatched?'pg_modify_unconfirmed':'pg_modify_invalid',$dispatched);}
 }
 function achbotPgAction(array $panel,array $identity,string $action,
-                       ?array $expectedNativeEntitlement=null,?callable $beforeWrite=null): array {
+                       ?array $expectedNativeEntitlement=null,?callable $beforeWrite=null,
+                       bool $requireEnded=false): array {
     $before=achbotPgRead($panel,$identity);
     if (!$before['success']) return $before;
     if (!achbotPgManaged($before['user'])) return achbotPgFailure('pg_native_schedule_conflict');
+    if ($action==='delete' && $requireEnded) {
+        require_once __DIR__.'/ServiceLifecycle.php';
+        $observation=achbotServiceObservation((object)$before['user'],(string)$before['user']['username']);
+        if (!achbotServiceLifecycle($observation,time())['ended'])
+            return achbotPgFailure('pg_delete_cron_observation_changed');
+    }
     if ($expectedNativeEntitlement!==null &&
         ($action!=='reset' ||
          !achbotPgExpectedEntitlementMatches($before['user'],$expectedNativeEntitlement)))
@@ -326,7 +333,7 @@ function achbotPgReset(array $panel,array $identity,
     return achbotPgAction($panel,$identity,'reset',$expectedNativeEntitlement,$beforeWrite);
 }
 function achbotPgRevoke(array $panel,array $identity): array {return achbotPgAction($panel,$identity,'revoke_sub');}
-function achbotPgDelete(array $panel,array $identity): array {return achbotPgAction($panel,$identity,'delete');}
+function achbotPgDelete(array $panel,array $identity,bool $requireEnded=false): array {return achbotPgAction($panel,$identity,'delete',null,null,$requireEnded);}
 function achbotPgLinks(array $panel,array $identity,string $format='links'): array {
     if (!in_array($format,['links','links_base64'],true)) return achbotPgFailure('pg_format_unsupported');
     $read=achbotPgRead($panel,$identity);if (!$read['success']) return $read;

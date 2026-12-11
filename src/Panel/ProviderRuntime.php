@@ -324,31 +324,61 @@ function achbotPasarGuardActionAdapter($serverId,$remark,string $action,?array $
     } catch (Throwable $e) { return achbotProviderFailure('pg_action_requires_review'); }
 }
 
+/** Exact ordered set of local references to the pinned physical incarnation.
+ * Recovery never silently adopts a newly attached or changed reference. */
+function achbotPgDeleteReferences(mysqli $db,array $ctx,bool $lock,bool $recover): array {
+    $effect=(int)$ctx['account']['effect_id'];
+    $s=achbotProviderStatement($db,'SELECT * FROM orders_list WHERE provider_effect_id=? ORDER BY id'.
+        ($lock?' FOR UPDATE':''),'i',[$effect]);
+    $rows=$s->get_result()->fetch_all(MYSQLI_ASSOC);$s->close();
+    $found=false;
+    foreach ($rows as $row) {
+        if ((int)$row['id']===(int)$ctx['order_id']) $found=true;
+        if ((int)$row['status']!==($recover?0:1) ||
+            ($recover && $row['autoRenew']!=='off'))
+            throw new RuntimeException('pg_delete_reference_state_changed');
+        $peer=achbotPgOrderContext($db,(int)$row['id'],$lock,false,$recover);
+        if ($peer['account']['id']!==$ctx['account']['id'] ||
+            $peer['identity']!==$ctx['identity'])
+            throw new RuntimeException('pg_delete_reference_identity_changed');
+    }
+    if (!$found) throw new RuntimeException('pg_delete_reference_missing');
+    return $rows;
+}
+function achbotPgDeleteSubjects(array $rows): array {
+    return array_map(static fn($row)=>[
+        'order_id'=>(int)$row['id'],'userid'=>(int)$row['userid'],'server_id'=>(int)$row['server_id']
+    ],$rows);
+}
+
 /**
  * Atomically claim the original DELETE inside the caller's order-fence
  * transaction. The capacity policy belongs to this ORIGINAL operation, not
  * whichever owner/staff actor eventually confirms its finalization.
  */
 function achbotPgClaimOriginalDelete(mysqli $db,array $order,array $target,
-    bool $restoreCapacity): void {
+    bool $restoreCapacity,?array $expiredPeers=null): void {
     $orderId=(int)$order['id'];$serverId=(int)$order['server_id'];
     $remark=(string)$order['remark'];
     $ctx=achbotPgOrderContext($db,$orderId,true);
     if ((int)$order['status']!==1 ||
         achbotPgDeletionContextTarget($ctx,$serverId,$remark)!==$target)
         throw new RuntimeException('pg_delete_original_target_changed');
-    // A second local owner of this physical Native account must never lose
-    // their account when only one order was authorized for deletion.
-    $effectId=(int)$ctx['account']['effect_id'];
-    $peers=$db->prepare('SELECT id FROM orders_list WHERE provider_effect_id=? AND id<>? LIMIT 1 FOR UPDATE');
-    $peers->bind_param('ii',$effectId,$orderId);
-    $peers->execute();$other=$peers->get_result()->fetch_assoc();$peers->close();
-    if ($other) throw new RuntimeException('pg_delete_shared_account_reference');
+    // Explicit manual deletion retains its existing single-reference gate.
+    // A matured scheduled expiration owns the physical account, not one
+    // subscriber. Claim the exact already-locked reference set together.
+    $rows=achbotPgDeleteReferences($db,$ctx,true,false);
+    $subjects=achbotPgDeleteSubjects($rows);
+    if (count($rows)>1 && ($restoreCapacity || $expiredPeers===null))
+        throw new RuntimeException('pg_delete_shared_account_reference');
+    if ($expiredPeers!==null && ($restoreCapacity || achbotPgDeleteSubjects($expiredPeers)!==$subjects))
+        throw new RuntimeException('pg_delete_reference_scope_changed');
+    $shared=count($rows)>1?$subjects:null;
     // Prove the original capacity disposition before the irreversible
     // Native request, not only after the remote account has gone.
     if ($restoreCapacity && $ctx['account']['source_kind']==='service_operation') achbotOrderCapacityServerLocked($db,$ctx['order']);
     $key='delete:'.(int)$ctx['account']['id'];
-    achbotPgBeginMutation($db,$ctx,$key,'delete',['phase'=>'claimed'],true,$restoreCapacity);
+    achbotPgBeginMutation($db,$ctx,$key,'delete',['phase'=>'claimed'],true,$restoreCapacity,$shared);
 }
 
 /**
@@ -375,7 +405,16 @@ function achbotPgResumeDelete(mysqli $db,int $orderId,int $serverId,string $rema
         // subject, not necessarily the originating BUY order. OrderContext
         // has independently verified the original reference or import proof.
         // Preserve the historical recovery contract for old purchase rows.
-        if ($account['source_kind']==='service_operation') {
+        $shared=$saved['delete_subjects']??null;
+        if (array_key_exists('delete_subjects',$saved)) {
+            if (!is_array($shared) || !array_is_list($shared) || count($shared)<2 ||
+                ($saved['delete_restore_capacity']??null)!==false ||
+                achbotPgDeleteSubjects(achbotPgDeleteReferences($db,$ctx,false,true))!==$shared)
+                throw new RuntimeException('pg_delete_recovery_shared_reference');
+            // This is the original scheduled physical expiry claim. A peer
+            // may resume it, but cannot turn it into an active-account DELETE.
+            $requireEnded=true;
+        } elseif ($account['source_kind']==='service_operation') {
             if (($saved['delete_subject']??null)!==[
                 'order_id'=>$orderId,'userid'=>(int)$order['userid'],'server_id'=>$serverId])
                 throw new RuntimeException('pg_delete_recovery_origin_changed');
@@ -401,7 +440,7 @@ function achbotPgResumeDelete(mysqli $db,int $orderId,int $serverId,string $rema
         $s=$db->prepare('SELECT id FROM orders_list WHERE provider_effect_id=? AND id<>? LIMIT 1');
         $effectId=(int)$account['effect_id'];$s->bind_param('ii',$effectId,$orderId);
         $s->execute();$peer=$s->get_result()->fetch_assoc();$s->close();
-        if ($peer) throw new RuntimeException('pg_delete_recovery_shared_reference');
+        if ($peer && $shared===null) throw new RuntimeException('pg_delete_recovery_shared_reference');
         // Version-1 Native journals already persist the original claim.
         // No schema migration or separate per-order state is necessary.
         // Old, unpinned claims are safe only when original order provenance
@@ -451,7 +490,7 @@ function achbotPgResumeDelete(mysqli $db,int $orderId,int $serverId,string $rema
             }
             // The ORIGINAL identity is still present. GET/identity recheck and
             // a DELETE by pinned Native ID make an explicit retry safe.
-            $result=achbotPgDelete($ctx['panel'],$ctx['identity']);
+            $result=achbotPgDelete($ctx['panel'],$ctx['identity'],$requireEnded);
             if (($result['success']??false)!==true) {
                 $reason=(string)($result['reason']??'');
                 if (preg_match('/^pg_[a-z0-9_]{2,85}$/D',$reason)!==1)
@@ -477,7 +516,7 @@ function achbotPgResumeDelete(mysqli $db,int $orderId,int $serverId,string $rema
             'order_id'=>$orderId,'server_id'=>$serverId,
             'outcome'=>$absent?'verified_absent':'verified_repeated_delete'],'info');
         return (object)['success'=>true,'verified'=>true,'reconciled'=>true,
-            'delete_restore_capacity'=>$restoreCapacity];
+            'delete_restore_capacity'=>$restoreCapacity,'delete_subjects'=>$shared];
     } catch (Throwable $error) {
         $reason=(string)$error->getMessage();
         if (preg_match('/^pg_[a-z0-9_]{2,85}$/D',$reason)!==1)
@@ -767,11 +806,14 @@ function achbotPgMutationAdmission(array $account,string $key): array {
 
 /** One durable account fence spans reset+modify and survives lost responses. */
 function achbotPgBeginMutation(mysqli $db,array $ctx,string $key,string $action,array $changes,
-    bool $useExistingTransaction=false,?bool $deleteRestoreCapacity=null): array {
+    bool $useExistingTransaction=false,?bool $deleteRestoreCapacity=null,?array $deleteSubjects=null): array {
     if (!achbotPgValidMutationKey($key)) throw new RuntimeException('pg_mutation_source_invalid');
     if ($deleteRestoreCapacity!==null &&
         ($action!=='delete' || $changes!==['phase'=>'claimed'] || !$useExistingTransaction))
         throw new RuntimeException('pg_delete_capacity_claim_invalid');
+    if ($deleteSubjects!==null && ($deleteRestoreCapacity!==false ||
+        !array_is_list($deleteSubjects) || count($deleteSubjects)<2))
+        throw new RuntimeException('pg_delete_reference_claim_invalid');
     $tx=$db->query('SELECT @@in_transaction AS tx');
     $active=$tx?(int)($tx->fetch_assoc()['tx']??-1):-1;
     if ($active!==($useExistingTransaction?1:0))
@@ -790,6 +832,7 @@ function achbotPgBeginMutation(mysqli $db,array $ctx,string $key,string $action,
             'requested_at'=>gmdate('c')];
         if ($deleteRestoreCapacity!==null) {
             $intent['delete_restore_capacity']=$deleteRestoreCapacity;
+            if ($deleteSubjects!==null) $intent['delete_subjects']=$deleteSubjects;
             if ($ctx['account']['source_kind']==='service_operation')
                 $intent['delete_subject']=[
                     'order_id'=>(int)$ctx['order_id'],'userid'=>(int)$ctx['order']['userid'],

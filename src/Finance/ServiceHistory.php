@@ -3,18 +3,57 @@ declare(strict_types=1);
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/../Panel/ProviderStorage.php';
 
+/** Reporting-only exclusions. Canonical positive BIGINT values are the
+ * only values allowed into the generated fixed-column SQL predicate. */
+function achbotStatisticsNormalizeIds(array $ids): array {
+    $result=[];
+    foreach ($ids as $id) {
+        if (!is_int($id) && !is_string($id)) throw new InvalidArgumentException('statistics_user_id');
+        $id=ltrim((string)$id,'0');
+        if (!preg_match('/\A[1-9][0-9]*\z/D',$id) ||
+            strlen($id)>strlen((string)PHP_INT_MAX) ||
+            (strlen($id)===strlen((string)PHP_INT_MAX) && strcmp($id,(string)PHP_INT_MAX)>0))
+            throw new InvalidArgumentException('statistics_user_id');
+        $result[$id]=$id;
+    }
+    return array_values($result);
+}
+function achbotStatisticsConfiguredIds(array $state): array {
+    $ids=array_key_exists('statisticsExcludedUserIds',$state)?$state['statisticsExcludedUserIds']:[];
+    if (!is_array($ids) || !array_is_list($ids)) throw new InvalidArgumentException('statistics_user_ids');
+    return achbotStatisticsNormalizeIds($ids);
+}
+function achbotStatisticsExcludedIds(mysqli $db,int $owner,array $state): array {
+    $ids=achbotStatisticsConfiguredIds($state);
+    if ($owner>0) $ids[]=(string)$owner;
+    $s=achbotProviderStatement($db,'SELECT DISTINCT userid FROM users WHERE isAdmin=1 AND userid>0');
+    foreach ($s->get_result()->fetch_all(MYSQLI_ASSOC) as $row) $ids[]=(string)$row['userid'];
+    $s->close();
+    return achbotStatisticsNormalizeIds($ids);
+}
+/** Column is an internal fixed identifier; all IDs are range-checked digits. */
+function achbotStatisticsScope(string $column,array $excluded): string {
+    if (!in_array($column,['userid','user_id','u.userid','o.userid','p.user_id','s.user_id','increase_order.userid'],true))
+        throw new InvalidArgumentException('statistics_column');
+    $ids=achbotStatisticsNormalizeIds($excluded);
+    // The historical renewal audit stores the same decimal ID as VARCHAR.
+    // Compare it as text, avoiding floating-point coercion of large IDs.
+    if ($column==='increase_order.userid') $ids=array_map(static fn($id)=>"'".$id."'",$ids);
+    return $ids?$column.' NOT IN ('.implode(',',$ids).')':'1=1';
+}
+
 /** Incoming money, not spending a previously credited Wallet balance.
  * Historical terminal receipt states remain reportable without executing
  * any historical settlement workflow. One invoice contributes once. */
 function achbotIncomingPaymentPredicate(): string {
     return "state IN ('paid','approved','auto_cart_approved')";
 }
-function achbotIncomingPaymentSummary(mysqli $db,?int $userId=null,?int $from=null,?int $to=null): array {
+function achbotIncomingPaymentSummary(mysqli $db,?int $userId=null,?int $from=null,?int $to=null,array $excluded=[]): array {
     $paid=achbotIncomingPaymentPredicate();
     $sql="SELECT COUNT(CASE WHEN $paid THEN 1 END) AS approved_count,
         COUNT(CASE WHEN state='declined' THEN 1 END) AS declined_count,
         COALESCE(SUM(CASE WHEN $paid THEN price ELSE 0 END),0) AS approved_total
-        FROM pays WHERE ($paid OR state='declined')";
+        FROM pays WHERE ($paid OR state='declined') AND ".achbotStatisticsScope('user_id',$excluded);
     $types='';$values=[];
     if ($userId!==null) {$sql.=' AND user_id=?';$types.='i';$values[]=$userId;}
     if ($from!==null) {$sql.=' AND request_date>=?';$types.='i';$values[]=$from;}
@@ -26,23 +65,23 @@ function achbotIncomingPaymentSummary(mysqli $db,?int $userId=null,?int $from=nu
  * invoices even after their local order references have been removed.
  * A completed partial refund contributes only its retained ordinals.
  * Trials/imports/admin provisioning are not purchase invoices. */
-function achbotServicePurchaseCount(mysqli $db,int $from,int $to): int {
+function achbotServicePurchaseCount(mysqli $db,int $from,int $to,array $excluded=[]): int {
     $row=achbotProviderRow($db,"SELECT COALESCE(SUM(CASE
         WHEN p.checkout_operation_id IS NULL THEN GREATEST(p.agent_count,1)
         ELSE GREATEST(CAST(JSON_VALUE(o.quote_payload,'$.request.quantity') AS SIGNED)-CAST(o.cancelled_count AS SIGNED),0)
         END),0) AS total FROM pays p
         LEFT JOIN service_operations o ON o.id=p.checkout_operation_id
         WHERE ".achbotServiceHistoryCheckoutPredicate('buy')."
-        AND p.request_date BETWEEN ? AND ?",'ii',[$from,$to]);
+        AND p.request_date BETWEEN ? AND ? AND ".achbotStatisticsScope('p.user_id',$excluded),'ii',[$from,$to]);
     return (int)$row['total'];
 }
 
 /** Renewal audits record neither add-on dimension, even for renewal
  * campaigns. A cross-dimensional add-on records positive units. */
-function achbotServiceRenewalCount(mysqli $db,int $from,int $to): int {
+function achbotServiceRenewalCount(mysqli $db,int $from,int $to,array $excluded=[]): int {
     $row=achbotProviderRow($db,"SELECT COUNT(*) AS total FROM increase_order
         WHERE COALESCE(day,0)=0 AND COALESCE(volume,0)=0
-        AND date BETWEEN ? AND ?",'ii',[$from,$to]);
+        AND date BETWEEN ? AND ? AND ".achbotStatisticsScope('increase_order.userid',$excluded),'ii',[$from,$to]);
     return (int)$row['total'];
 }
 
@@ -177,21 +216,21 @@ function achbotServiceSalesSources(bool $final=false): array {
     ];
 }
 
-function achbotServiceSalesSql(): string {
+function achbotServiceSalesSql(array $excluded=[]): string {
     $selects=[];
     foreach (achbotServiceSalesSources() as $source)
         $selects[]='SELECT '.$source['owner'].' AS user_id,'.$source['server'].' AS server_id,'.
             $source['plan'].' AS plan_id,'.$source['date'].' AS request_date,'.
             $source['amount'].' AS amount,'.$source['wallet'].' AS wallet_origin FROM '.
-            $source['from'].' WHERE '.$source['predicate'];
+            $source['from'].' WHERE ('.$source['predicate'].') AND '.achbotStatisticsScope($source['owner'],$excluded);
     return implode(' UNION ALL ',$selects);
 }
 
 /** Existing report date windows use request time. All-time includes retained
  * historical records with no usable timestamp. Incoming payment counts and
  * amounts are separate queries over receipt facts, never this projection. */
-function achbotServiceSalesTotal(mysqli $db,?int $from=null,?int $to=null): int {
-    $sql='SELECT COALESCE(SUM(s.amount),0) AS total FROM ('.achbotServiceSalesSql().') s WHERE 1=1';
+function achbotServiceSalesTotal(mysqli $db,?int $from=null,?int $to=null,array $excluded=[]): int {
+    $sql='SELECT COALESCE(SUM(s.amount),0) AS total FROM ('.achbotServiceSalesSql($excluded).') s WHERE 1=1';
     $types='';$values=[];
     if ($from!==null) {$sql.=' AND s.request_date>=?';$types.='i';$values[]=$from;}
     if ($to!==null) {$sql.=' AND s.request_date<=?';$types.='i';$values[]=$to;}
@@ -200,8 +239,8 @@ function achbotServiceSalesTotal(mysqli $db,?int $from=null,?int $to=null): int 
 
 /** One aggregate scan per dimension rather than two per configured server.
  * User classification is the same current is_agent setting as before. */
-function achbotServiceSalesSummary(mysqli $db,array $windows,int $now): array {
-    $sql=achbotServiceSalesSql();
+function achbotServiceSalesSummary(mysqli $db,array $windows,int $now,array $excluded=[]): array {
+    $sql=achbotServiceSalesSql($excluded);
     $select=['COUNT(*) AS operation_count','COALESCE(SUM(s.amount),0) AS total',
         'COALESCE(SUM(CASE WHEN s.wallet_origin THEN 1 ELSE 0 END),0) AS wallet_count',
         'COALESCE(SUM(CASE WHEN s.wallet_origin THEN s.amount ELSE 0 END),0) AS wallet_total'];
@@ -233,7 +272,7 @@ function achbotServiceSalesSummary(mysqli $db,array $windows,int $now): array {
     // An incoming receipt or top-up alone does not remove this user.
     $unfinished=achbotProviderRow($db,"SELECT COUNT(DISTINCT p.user_id) AS total
         FROM pays p LEFT JOIN service_operations o ON o.id=p.checkout_operation_id
-        WHERE p.type='BUY_SUB' AND (p.state IN ('expired_pending','expired','service_superseded','expired_have_sent')
+        WHERE ".achbotStatisticsScope('p.user_id',$excluded)." AND p.type='BUY_SUB' AND (p.state IN ('expired_pending','expired','service_superseded','expired_have_sent')
             OR (o.userid=p.user_id AND o.command_kind='checkout' AND o.command_ref=CAST(p.id AS CHAR)
                 AND o.kind='BUY' AND o.stage='cancelled'))
         AND p.user_id NOT IN (SELECT p.user_id FROM pays p
