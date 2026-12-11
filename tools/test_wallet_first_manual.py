@@ -1333,8 +1333,8 @@ DELIMITER ;
                 # A forged original report digest must be preserved as a
                 # blocked target, without preventing other valid compaction.
                 def packets():
-                    return {int(fid): (stage,state,body,digest) for fid,stage,state,body,digest in
-                        (line.split('\t') for line in sql(f"SELECT id,stage,state,sealed_payload,payload_sha256 FROM payment_followup_intents WHERE pay_row_id={pid} ORDER BY id").splitlines())}
+                    return {int(fid): (stage,state,bytes.fromhex(body).decode('utf-8'),digest) for fid,stage,state,body,digest in
+                        (line.split('\t') for line in sql(f"SELECT id,stage,state,HEX(sealed_payload),payload_sha256 FROM payment_followup_intents WHERE pay_row_id={pid} ORDER BY id").splitlines())}
                 original=packets()
                 sql(f"UPDATE payment_followup_intents SET payload_sha256=REPEAT('f',64),updated_at=updated_at WHERE id={admin_report}")
                 before=packets()

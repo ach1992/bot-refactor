@@ -411,8 +411,12 @@ def check():
             r=php(work,env,driver,route='delivery_replay',actor=9001,intent=ident,**opts)
             assert len(r)==1 and r[0]['name']=='REPLAY',r
             return r[0]['status']
+        def packet(i):
+            fields=sql(work,env,f"SELECT HEX(sealed_payload),payload_sha256,source_digest FROM payment_delivery_intents WHERE id={i}").split('\t')
+            fields[0]=bytes.fromhex(fields[0]).decode('utf-8')
+            return fields
         def compact(ids,mode='strict',blocked=0):
-            originals={i:sql(work,env,f"SELECT sealed_payload,payload_sha256,source_digest FROM payment_delivery_intents WHERE id={i}").split('	') for i in ids}
+            originals={i:packet(i) for i in ids}
             prior=protect();n=len(PEER.trace)
             p=retention(preview=True,mysqli_mode=mode)
             assert int(p['preview_eligible'])==len(ids) and int(p['preview_blocked'])==blocked,p
@@ -422,9 +426,9 @@ def check():
             assert int(r['done']['blocked_targets'])==blocked and int(r['done']['source_index'])==9,r
             before=after=0;markers={}
             for i in ids:
-                fields=sql(work,env,f"SELECT sealed_payload,payload_sha256,source_digest FROM payment_delivery_intents WHERE id={i}").split('	')
+                fields=packet(i)
                 assert fields[0].startswith('achdr1:achpa1:') and fields[1:]==originals[i][1:],fields[1:]
-                markers[i]=fields[0];before+=len(originals[i][0]);after+=len(fields[0])
+                markers[i]=fields[0];before+=len(originals[i][0].encode('utf-8'));after+=len(fields[0].encode('utf-8'))
                 assert replay(i,mysqli_mode=mode)=='acknowledged'
                 assert replay(i,redrive_actor=9001,mysqli_mode=mode)=='stale'
             assert before-after==int(p['preview_payload_bytes'])==int(r['done']['payload_bytes'])>0,r
@@ -460,7 +464,7 @@ def check():
         # A retained proof never sends even if damaged or its old ACK changes.
         sql(work,env,f"UPDATE payment_delivery_intents SET sealed_payload='achdr1:bad',updated_at=updated_at WHERE id={did}")
         assert replay(did)=='deferred'
-        sql(work,env,f"UPDATE payment_delivery_intents SET sealed_payload='{marker}',updated_at=updated_at WHERE id={did}")
+        sql(work,env,f"UPDATE payment_delivery_intents SET sealed_payload=UNHEX('{marker.encode('utf-8').hex()}'),updated_at=updated_at WHERE id={did}")
         mid=int(sql(work,env,f"SELECT ack_message_id FROM payment_delivery_attempts WHERE intent_id={did} AND part_no=1"))
         sql(work,env,f"UPDATE payment_delivery_attempts SET ack_message_id={mid+1} WHERE intent_id={did} AND part_no=1")
         assert replay(did)=='deferred'
