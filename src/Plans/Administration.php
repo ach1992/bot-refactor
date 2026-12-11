@@ -122,7 +122,7 @@ if(preg_match('/planDetails(\d+)/', $data,$match) && achbotAdminCanFor($connecti
     }else editText($message_id, \achbotMessage('plans.administration.edit_custom_plan.message.06d5c646c1'), $keys, "HTML");
 }
 if(preg_match('/^wizwizplanacclist(\d+)/',$data,$match) and achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'plans')){
-    $stmt = $connection->prepare("SELECT * FROM `orders_list` WHERE `status`=1 AND `fileid`=?");
+    $stmt = $connection->prepare("SELECT id,userid,date,remark,server_id FROM `orders_list` WHERE `status`=1 AND `fileid`=?");
     $stmt->bind_param("i", $match[1]);
     $stmt->execute();
     $res = $stmt->get_result();
@@ -135,7 +135,7 @@ if(preg_match('/^wizwizplanacclist(\d+)/',$data,$match) and achbotAdminCanFor($c
     $txt = '';
     while($order = $res->fetch_assoc()){
 		$suid = $order['userid'];
-		$stmt = $connection->prepare("SELECT * FROM `users` WHERE `userid`=?");
+		$stmt = $connection->prepare("SELECT name FROM `users` WHERE `userid`=?");
         $stmt->bind_param("i", $suid);
         $stmt->execute();
         $ures = $stmt->get_result()->fetch_assoc();
@@ -147,8 +147,6 @@ if(preg_match('/^wizwizplanacclist(\d+)/',$data,$match) and achbotAdminCanFor($c
         $date = jdate('Y-m-d H:i', $date);
         $uname = $ures['name'];
         $sold = \achbotMessage('plans.administration.edit_custom_plan.sold.caead5bf3e').$uname. " ($date)";
-        $accid = $order['id'];
-        $orderLink = json_decode($order['link'],true);
         $txt = \achbotMessage('plans.administration.edit_custom_plan.sold_remark.908883cc30', ['sold' => $sold, 'remark' => $remark]);
         $server=getServerConfigById((int)$order['server_id']);
         $presentation=achbotOrderPresentation($connection,$order,$server,$botState);
