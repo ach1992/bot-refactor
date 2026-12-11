@@ -386,12 +386,12 @@ function achbotServiceReportValidateLocked(mysqli $db,array $op,array $quote,arr
         } elseif (!achbotFollowupAdminReportAllowed($db,$r,(int)$op['resolved_by'],'payments',
             [achbotServiceFundingReceiptLocked($db,$op)['entry']['actor']??0])) return null;
         $e=achbotServiceResolutionEvidenceLocked($db,$op,$quote);
-        return achbotFollowupDecodePacket(null,$r,$e['fingerprint']);
+        return achbotFollowupDecodePacket($db,null,$r,$e['fingerprint']);
     }
     if ($stage==='service_funded') {
         $funding=achbotServiceReportFundingLocked($db,$op,$quote);
         if (!achbotFollowupAdminReportAllowed($db,$r,$funding['actor'])) return null;
-        return achbotFollowupDecodePacket(null,$r,$funding['fingerprint']);
+        return achbotFollowupDecodePacket($db,null,$r,$funding['fingerprint']);
     }
     if (in_array($stage,['service_completed','service_delivered'],true)) {
         if ($op['stage']!=='completed' || $op['resolution_kind']!==null ||
@@ -405,7 +405,7 @@ function achbotServiceReportValidateLocked(mysqli $db,array $op,array $quote,arr
         if ($r['kind']==='edit') {
             if ($requiresAck || $receipt===null || !achbotReceiptReportEditAllowed($db,$receipt,$r)) return null;
         } elseif (!achbotFollowupAdminReportAllowed($db,$r,$source['funding']['actor'])) return null;
-        return achbotFollowupDecodePacket(null,$r,$source['fingerprint']);
+        return achbotFollowupDecodePacket($db,null,$r,$source['fingerprint']);
     }
     if ($r['kind']!=='send' || $r['message_id']!==null) return null;
     $recipient=(string)$r['recipient'];$owner=(int)($GLOBALS['admin']??0);
@@ -420,5 +420,5 @@ function achbotServiceReportValidateLocked(mysqli $db,array $op,array $quote,arr
         if ($r['role']!=='service_customer' || $recipient!==(string)(int)$op['userid']) return null;
     } else return null;
     $fingerprint=achbotServiceReportFingerprintLocked($db,$op,$quote,$r['stage']);
-    return achbotFollowupDecodePacket(null,$r,$fingerprint);
+    return achbotFollowupDecodePacket($db,null,$r,$fingerprint);
 }

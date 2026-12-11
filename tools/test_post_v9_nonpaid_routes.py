@@ -386,7 +386,7 @@ def check():
         cases.append('configured_single_style_and_source_stable_bulk_decimal_identifiers')
         cases.append('pasarguard_forced_random_collision_source_bound_bulk_and_provider_limits')
         def reset():
-            sql(work,env,'DELETE FROM payment_followup_attempts; DELETE FROM payment_followup_intents; DELETE FROM payment_delivery_attempts; DELETE FROM payment_delivery_parts; DELETE FROM payment_delivery_intents; DELETE FROM service_effects')
+            sql(work,env,'DELETE FROM payment_followup_attempts; DELETE FROM payment_followup_intents WHERE body_source_intent_id IS NOT NULL; DELETE FROM payment_followup_intents; DELETE FROM payment_delivery_attempts; DELETE FROM payment_delivery_parts; DELETE FROM payment_delivery_intents; DELETE FROM service_effects')
             sql(work,env,"DELETE FROM orders_list; DELETE FROM add_link; DELETE FROM setting WHERE type LIKE 'ACHBOT_SERVICE_ORIGIN:%'; DELETE FROM server_plans; DELETE FROM server_categories; DELETE FROM server_info; DELETE FROM server_config")
             configure_pg()
             with PEER.lock:PEER.users.clear();PEER.sources.clear();PEER.trace.clear();PEER.faults.clear()
@@ -423,7 +423,7 @@ def check():
             before=after=0;markers={}
             for i in ids:
                 fields=sql(work,env,f"SELECT sealed_payload,payload_sha256,source_digest FROM payment_delivery_intents WHERE id={i}").split('	')
-                assert fields[0].startswith('achdr1:achpe1:') and fields[1:]==originals[i][1:],fields[1:]
+                assert fields[0].startswith('achdr1:achpa1:') and fields[1:]==originals[i][1:],fields[1:]
                 markers[i]=fields[0];before+=len(originals[i][0]);after+=len(fields[0])
                 assert replay(i,mysqli_mode=mode)=='acknowledged'
                 assert replay(i,redrive_actor=9001,mysqli_mode=mode)=='stale'

@@ -250,6 +250,8 @@ GROUPS = (
      "current_promotion_commerce current_sales_discount current_customer_routes wallet_first_service_execution"),
     ("src/Finance/DraftRetention.php",
      "current_promotion_commerce payment_ux current_audience_promotions current_wallet_promotions storage_maintenance"),
+    ("src/Finance/PaymentEvidence.php src/Finance/FollowupOutbox.php src/Finance/FollowupRetention.php src/Finance/OperationalRetention.php src/Finance/OperationalReports.php src/Finance/ReceiptNotices.php src/Finance/ServiceConversionFacts.php src/Finance/ServiceDelivery.php src/Finance/DeliveryParts.php src/Finance/DeliveryRetention.php",
+     "message_storage_migration"),
     ("src/Finance/DeliveryRetention.php",
      "storage_maintenance current_promotion_commerce wallet_first_manual wallet_first_service_execution nonpaid_trial_bulk"),
     ("src/Finance/FollowupRetention.php src/Finance/FollowupOutbox.php src/Finance/OperationalRetention.php src/Telegram/UserEvents.php",
@@ -367,7 +369,7 @@ OTHER_DB = {"wallet_transfer", "current_native_provenance"}
 # Declarative scheduling weights do not change test selection or proof
 # semantics. Only the planner test consumes a timing-data-only change.
 TIMING_DATA = "tools/ci_timings.json"
-HISTORY_SUITES = {"wallet_first_fresh_schema"}
+HISTORY_SUITES = {"wallet_first_fresh_schema", "message_storage_migration"}
 
 # Existing opt-in tools are not production or registered regression inputs.
 # A real transitive suite dependency always takes precedence over this fallback.

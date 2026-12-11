@@ -96,6 +96,41 @@ function achbotPaymentEvidenceUnprotect(string $purpose,string $saved): ?array {
         return is_array($decoded)?$decoded:null;
     } catch (Throwable $error) { return null; }
 }
+/** Ordinary durable content needs authenticity, not confidentiality.
+ * Separate the MAC purpose from legacy AEAD; never accept this format in
+ * credential/proof readers that require encrypted data. */
+function achbotPaymentEvidenceAuthenticate(string $purpose,array $payload): string {
+    $json=json_encode($payload,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
+    $mac=hash_hmac('sha256',"AChBot/authenticated-packet/v1\0".$purpose."\0".$json,hash_hmac('sha256','AChBot/authenticated-packet/key/v1',achbotPaymentEvidenceKey(),true));
+    return 'achpa1:'.$mac.':'.$json;
+}
+function achbotPaymentEvidenceOpenAuthenticated(string $purpose,string $saved): ?array {
+    if (!str_starts_with($saved,'achpa1:') || strlen($saved)<74 || $saved[71]!==':') return null;
+    $mac=substr($saved,7,64);$json=substr($saved,72);
+    try {
+        $expected=hash_hmac('sha256',"AChBot/authenticated-packet/v1\0".$purpose."\0".$json,hash_hmac('sha256','AChBot/authenticated-packet/key/v1',achbotPaymentEvidenceKey(),true));
+        if (!hash_equals($expected,$mac)) return null;
+        $body=json_decode($json,true,512,JSON_THROW_ON_ERROR|JSON_BIGINT_AS_STRING);
+        return is_array($body)?$body:null;
+    } catch (Throwable $e) {return null;}
+}
+/** Preserve the original digest used by reports, retries and historical
+ * attestations. Authenticate that stable identity with the migrated bytes. */
+function achbotPaymentEvidencePlainMarker(string $saved): bool {
+    return str_starts_with($saved,'achpa1:') || str_starts_with($saved,'achpm1:');
+}
+function achbotPaymentEvidenceMigratePlain(string $purpose,string $originalDigest,array $body): string {
+    if (!preg_match('/^[a-f0-9]{64}$/D',$originalDigest))
+        throw new RuntimeException('original_payload_digest_invalid');
+    return 'achpm1:'.achbotPaymentEvidenceAuthenticate('migration:v1:'.$originalDigest.':'.$purpose,$body);
+}
+function achbotPaymentEvidenceOpenPlainOriginal(string $purpose,string $saved,string $originalDigest): ?array {
+    if (!preg_match('/^[a-f0-9]{64}$/D',$originalDigest)) return null;
+    if (str_starts_with($saved,'achpm1:'))
+        return achbotPaymentEvidenceOpenAuthenticated('migration:v1:'.$originalDigest.':'.$purpose,substr($saved,7));
+    return hash_equals($originalDigest,hash('sha256',$saved))?
+        achbotPaymentEvidenceOpenAuthenticated($purpose,$saved):null;
+}
 function achbotPaymentEvidenceSecret(array $keys,string $field): ?string {
     $saved=$keys[$field]??null;
     if (!is_string($saved)) return null;

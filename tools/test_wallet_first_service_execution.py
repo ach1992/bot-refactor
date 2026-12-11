@@ -66,8 +66,10 @@ function fixtureDeliverySend(string $kind,int $uid,?string $text,?string $keys,?
         $a['dispatch_token']!==$d['dispatch_token'] || (int)$a['part_no']!==$ctx['delivery_part'] ||
         (int)$a['actor_userid']!==(int)($x['op']==='telegram_review' && str_starts_with($x['callback'],'attentionService')?0:($x['actor']??0)) || (int)$d['user_id']!==$uid)
         throw new RuntimeException('fixture_telegram_claim_not_committed');
-    $body=achbotPaymentEvidenceUnprotect(achbotServiceDeliveryPurpose((int)$d['service_operation_id'],
-        (int)$d['ordinal'],(int)$d['effect_id'],(int)$d['order_id']),$d['sealed_payload']);
+    $body=function_exists('achbotServiceDeliveryOpenOriginal')?
+        achbotServiceDeliveryOpenOriginal($d,$d['effect_id']!==null):
+        achbotPaymentEvidenceUnprotect(achbotServiceDeliveryPurpose((int)$d['service_operation_id'],
+            (int)$d['ordinal'],(int)$d['effect_id'],(int)$d['order_id']),$d['sealed_payload']);
     $part=$body['parts'][$ctx['delivery_part']-1];
     if ($part['kind']!==$kind || !hash_equals($p['payload_sha256'],achbotDeliveryPartDigest($part)))
         throw new RuntimeException('fixture_part_source');
@@ -1124,7 +1126,10 @@ def main():
             sql("CREATE TABLE fixture_addon_merchant(id INT AUTO_INCREMENT PRIMARY KEY,action VARCHAR(10),amount INT) ENGINE=InnoDB")
             driver=work/'execution.php';driver.write_text(PHP)
             last_diagnostics=[]
+            fixture_report_channel=None
             def php(mysqli_mode,op,*,return_diagnostics=False,fixture_db=DB,**kw):
+                if fixture_report_channel is not None:
+                    kw['menu_state']={'rewardChannel':fixture_report_channel,**kw.get('menu_state',{})}
                 p=subprocess.run(['php','-n','-d','extension=mysqlnd','-d','extension=mysqli','-d','extension=curl','-d','extension=gd','-d','extension=mbstring','-d','extension=ctype',
                     '-d','allow_url_fopen=0','-d','disable_functions=exec,shell_exec,system,passthru,popen,proc_open,mail',
                     str(driver),str(execution_root),str(work/'mysql.sock'),fixture_db,mysqli_mode,json.dumps(dict(op=op,**kw))],
@@ -1286,6 +1291,7 @@ def main():
                 remark=sql(f"SELECT remark FROM orders_list WHERE id={order}")
                 return users[remark]
             def report_revision_cases(mode):
+                nonlocal fixture_report_channel
                 def stage_id(op,stage,role='service_admin'):
                     return int(sql(f"SELECT id FROM payment_followup_intents WHERE service_operation_id={op} AND stage='{stage}' AND role='{role}'"))
                 def state(rid):
@@ -1297,6 +1303,11 @@ def main():
                 def due(rid):
                     sql(f"UPDATE payment_followup_intents SET next_attempt_at=NOW(6) WHERE id={rid}")
                 def create(label):
+                    nonlocal fixture_report_channel
+                    # Projection-only cases use a single original recipient.
+                    # The ambiguous-send case explicitly exercises shared
+                    # content and independent recipient dispatch.
+                    fixture_report_channel='@fixture_report' if label=='ambiguous-send' else ''
                     op=issue(mode,'report-revision-'+label)
                     receipt=invoice(mode,'report-revision-'+label,op)
                     assert settle(mode,receipt)['funding']=='funded'
@@ -1439,6 +1450,7 @@ def main():
                 restore_followups(saved)
                 cases.append(mode+'_logical_report_transport_lease_independent_of_native')
                 complete(op)
+                fixture_report_channel=None
 
             def discount_lifecycle_cases(mode):
                 # All facts come from the real checkout and original service
@@ -1588,7 +1600,7 @@ def main():
                     if did==delivery_ids[1]:
                         assert fields==originals[did]
                     else:
-                        assert fields[0].startswith('achdr1:achpe1:') and fields[1:]==originals[did][1:]
+                        assert fields[0].startswith('achdr1:achpa1:') and fields[1:]==originals[did][1:]
                         saved+=len(originals[did][0])-len(fields[0])
                         markers[did]=fields[0]
                     assert php(mode,'deliver',id=did)=='acknowledged'
@@ -2343,7 +2355,7 @@ def main():
                 assert sql(f"SELECT COUNT(*) FROM fixture_telegram WHERE intent_id={delivery_ids[0]}")=='2'
                 wire=sql(f"SELECT user_id,qr,caption,keys_json FROM fixture_telegram WHERE intent_id={delivery_ids[0]} ORDER BY part_no")
                 assert wire.startswith('1001\t') and 'fixture_bot' in wire,wire
-                assert sql(f"SELECT sealed_payload FROM payment_delivery_intents WHERE id={delivery_ids[0]}").startswith('achpe1:')
+                assert sql(f"SELECT sealed_payload FROM payment_delivery_intents WHERE id={delivery_ids[0]}").startswith('achpa1:')
                 assert php(mode,'deliver',id=delivery_ids[1],responses={2:None})=='unknown'
                 assert php(mode,'deliver',id=delivery_ids[1])=='unknown'
                 assert sql(f"SELECT GROUP_CONCAT(CONCAT(part_no,':',state) ORDER BY part_no) FROM payment_delivery_parts WHERE intent_id={delivery_ids[1]}")=='1:acknowledged,2:unknown'
@@ -4174,6 +4186,8 @@ DELIMITER ;
                 assert [sql(q) for q in (quote_query,pay_query,proof_query,delivery_query)]==originals
                 assert sql(catalog_query)==catalogue
                 assert sql("SELECT COUNT(*) FROM server_plans WHERE duration_seconds=2592000 AND volume_bytes=2147483648")=='4'
+                from message_281_schema_plan import statements as message_transition
+                for statement in message_transition():sql(statement)
                 execution_root=ROOT
                 assert php(mode,'historical_checkout',pay=unissued) is True
                 assert php(mode,'original_receipt_quote',pay=awaiting,mode='standard')==old_quote
