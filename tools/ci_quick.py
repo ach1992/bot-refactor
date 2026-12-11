@@ -627,7 +627,8 @@ REQUIRED_SCENARIOS = {
         "changed_owner_denied","tampered_historical_provenance_denied"),
     "current_storage_integrity": ("complete_source_dump_restores_original_evidence",
         "all_current_table_values_and_generated_columns_preserved",
-        "identity_allocation_counters_preserved","all_declared_foreign_key_relationships_verified"),
+        "identity_allocation_counters_preserved","all_declared_foreign_key_relationships_verified",
+        "expired_spam_state_compacts_without_policy_change"),
 
     "current_automatic_backup": (
         "invalid_dump_junk_no_delivery_no_timestamp_advance",
@@ -1023,6 +1024,7 @@ REQUIRED_SCENARIOS = {
         "topup_manual_cap_uses_invoice_amount_and_preserves_admitted_receipt",
     ),
     "customer_route_content": (
+        'order_counts_and_list_scopes_preserve_historical_links',
         'actual_public_content_namespace_exact_and_no_private_values',
         'actual_content_deletion_scope_and_staff_capability',
         'disposable_home_reuses_screen_retained_home_preserves_record',
@@ -1259,6 +1261,7 @@ def validate_proof(name: str, raw: str) -> dict:
             raise ValueError(f"{name}: missing matched workload or migration-resource evidence")
         return {"cases": len(checks), "case_names": checks, "metrics": metrics, "benchmark": benchmark}
     if name == "message_storage_migration":
+        from payment_readiness_preflight import schema_contract
         expected = {"actual_previous_writer_read_only_preview_preserves_every_original",
             "wrong_preview_rolls_back_entire_conversion",
             "exact_source_wire_digest_and_conversion_facts_preserved",
@@ -1271,7 +1274,8 @@ def validate_proof(name: str, raw: str) -> dict:
             "classified_keyless_text_and_qr_multipart_originals_preserved",
             "actual_application_zip_restores_original_and_converted_pairings",
             "restored_original_claim_rejection_explicit_recovery_and_terminal_replay",
-            "real_checkout_native_restore_recovers_all_original_wire_and_journals"}
+            "real_checkout_native_restore_recovers_all_original_wire_and_journals",
+            "combined_cutover_previews_receipts_schema_and_counters"}
         checks = proof.get("checks")
         metrics = proof.get("metrics")
         if (not isinstance(checks, list) or set(checks) != expected
@@ -1282,7 +1286,11 @@ def validate_proof(name: str, raw: str) -> dict:
                 or not 0 < metrics.get("app_zip_after", 0) < metrics.get("app_zip_before", 0)
                 or not isinstance(metrics.get("real_lifecycle"), dict)
                 or not metrics["real_lifecycle"].get("rows")
-                or not metrics["real_lifecycle"].get("wire_rows")):
+                or not metrics["real_lifecycle"].get("wire_rows")
+                or metrics["real_lifecycle"].get("receipt_rows_converted")!=2
+                or metrics["real_lifecycle"].get("canonical_tables")!=len(schema_contract())
+                or not all(metrics["real_lifecycle"].get(k) is True for k in
+                    ("all_previews_read_only","final_previews_no_change","all_identity_counters_preserved"))):
             raise ValueError(f"{name}: missing original migration, recovery or storage evidence")
         return {"cases": len(checks), "case_names": checks, "metrics": metrics}
     if name == "order_receipt_storage":

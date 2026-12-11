@@ -795,10 +795,10 @@ if($data=="inviteFriends" || $data==="inviteFriendsEvidence"){
 if ((require __DIR__ . '/src/Finance/Routes/WalletGift.php') === null) return;
 if($data=="myInfo"){
     require_once __DIR__.'/src/Finance/PhoneCheckout.php';
-    $stmt = $connection->prepare("SELECT * FROM `orders_list` WHERE `userid` = ?");
+    $stmt = $connection->prepare("SELECT COUNT(*) AS total FROM `orders_list` WHERE `userid` = ?");
     $stmt->bind_param("i", $from_id);
     $stmt->execute();
-    $totalBuys = $stmt->get_result()->num_rows;
+    $totalBuys = (int)$stmt->get_result()->fetch_assoc()['total'];
     $stmt->close();
 
     $myWallet = number_format($userInfo['wallet']) . \achbotMessage('labels.currency_toman_suffix');

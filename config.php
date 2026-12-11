@@ -329,10 +329,10 @@ function getMainKeys(){
 function getAgentKeys(){
     global $from_id, $userInfo, $connection;    $agencyDate = jdate("Y-m-d H:i:s",$userInfo['agent_date']);
     $joinedDate = jdate("Y-m-d H:i:s",$userInfo['date']);
-    $stmt = $connection->prepare("SELECT * FROM `orders_list` WHERE `userid` = ? AND `agent_bought` = 1");
+    $stmt = $connection->prepare("SELECT COUNT(*) AS total FROM `orders_list` WHERE `userid` = ? AND `agent_bought` = 1");
     $stmt->bind_param("i", $from_id);
     $stmt->execute();
-    $boughtAccounts = $stmt->get_result()->num_rows;
+    $boughtAccounts = (int)$stmt->get_result()->fetch_assoc()['total'];
     $stmt->close();
     
     return json_encode(['inline_keyboard'=>[
@@ -748,6 +748,13 @@ function checkSpam(){
         $spamDate = (int)($spamInfo['date']??0);
         if(isset($spamInfo['banned'])){
             if(time() <= $spamInfo['banned']) return $spamInfo['banned'];
+            // The existing comparison has established expiry. Compact only
+            // the recognized writer shape during its normal update, without
+            // altering the current counter, window, or any historical fields.
+            if (count($spamInfo)===3 && is_int($spamInfo['banned']) && $spamInfo['banned']>0 &&
+                is_int($spamInfo['date']??null) && $spamInfo['date']>0 &&
+                is_int($spamInfo['count']??null) && $spamInfo['count']>0)
+                unset($spamInfo['banned']);
         }
         
         if(time() <= $spamDate) $spamInfo['count'] = (int)($spamInfo['count']??0) + 1;

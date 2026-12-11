@@ -242,6 +242,51 @@ compares both historical transitions against the fresh canonical schema.
 Migration resource sampling shares the existing 25ms fixture measurement;
 report observed costs, not unobserved peak guarantees or production reclaim.
 
+### Coordinated v0.16.1 cutover (#281)
+
+The three representation transitions above form one installed cutover, not
+three independently deployable runtime upgrades. With separately authorized
+instance access and all writers quiesced, reconcile the actual installed
+source/schema/key, verify a restorable private backup with its original
+runtime, and review all three read-only previews on the original data before
+any DDL. Evaluate both obsolete-column predicates from the legacy plan early.
+On an untouched v0.16.1 source, the compact receipt marker must not be present:
+the historical reader did not interpret it as a mirror list. Check the count
+with `SELECT COUNT(*) FROM pays WHERE BINARY LEFT(admins_messages,7)=BINARY 'achrm1:'`.
+If nonzero, reconcile exact conversion provenance against the prior verified
+backup and completed migration evidence; do not silently reinterpret old
+opaque documents as current references. Preview reports do not establish that
+provenance themselves.
+
+Use the reviewed message constraint transition, then its exact digest-bound
+message apply; apply the reviewed payment conversion and its guarded DDL;
+apply the receipt conversion and then the guarded obsolete-slot DDL. The
+three previews must bind the actual fenced instance. Stop on changed plans or
+any error; neither rerunning partially committed DDL nor enabling a mismatched
+runtime is recovery. Verify no-change previews, exact canonical definitions,
+surviving identities, original evidence and allocation counters before
+activating the new writer. Reconcile and rehearse the original and converted
+backup/runtime/key pairings. The actual installation and release are separate
+owner-authorized gates under #183.
+
+The existing `tools/test_message_storage_migration.py` qualification exercises
+this combined sequence with the actual archived v0.16.1 checkout, its original
+business writers and journal, legacy mirror documents, all three CLI
+conversions, guarded DDL, application Backup ZIP restores, and matched old/new
+recovery. The individual migration suites cover additional negative cases and
+volume workloads. These are disposable synthetic tests, not proof of a live
+installation.
+
+Historical `orders_list.link` is original evidence, not a cache of the
+currently verified Native link. It remains stored exactly; normal list/count
+queries use only their required projections and reports use the existing
+verified Native presentation. Expired `spam_info.banned` is compacted only
+for the known three-field positive-integer writer shape on its ordinary
+update. The existing active-ban comparison, counter, window, threshold and
+ban duration remain unchanged; unknown extra fields and historical types
+are not specially compacted. No background sweep or retention restriction
+is introduced.
+
 - Discount rule identity is preserved on archival. Existing `used_by`
   values remain frozen historical allowance evidence; do not infer
   completed purchases or manufacture operation links. New uses are

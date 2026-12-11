@@ -286,6 +286,13 @@ if ($argv[4]==='unclassified') {
 if ($argv[4]==='evidence') {
     echo json_encode(evidence($db),JSON_THROW_ON_ERROR);exit;
 }
+if ($argv[4]==='receipt_targets') {
+    require_once $root.'/src/Finance/ReceiptNotices.php';
+    $targets=[];
+    foreach ($db->query('SELECT id,chat_id,message_id,admins_messages FROM pays ORDER BY id') as $pay)
+        $targets[(int)$pay['id']]=achbotReceiptMessageTargets($db,$pay);
+    echo json_encode($targets,JSON_THROW_ON_ERROR);exit;
+}
 if ($argv[4]==='profile') {
     // Same independently restored dataset, real source-owned readers and
     // outbox writers with a local transport; no external latency claims.
@@ -579,20 +586,63 @@ def real_lifecycle(prior):
             WHEN wallet_entry_id IS NOT NULL THEN 5 WHEN stage='wallet_credit' THEN 4
             WHEN pay_row_id IS NULL THEN 3 WHEN service_operation_id IS NOT NULL THEN 2 ELSE 1 END
             ORDER BY 1) FROM payment_followup_intents WHERE sealed_payload LIKE 'achpe1:%'""").split(','))=={'1','2','3','4','6'}
+        # Historical mirrors supplement the actual predecessor's ACK journal.
+        # Only synthetic legacy documents are seeded; the old reader is the oracle.
+        for pay,mirrors in ((first,[{'chat_id':9001,'message_id':71000},
+                                    {'chat_id':9002,'message_id':71001},
+                                    {'chat_id':9002,'message_id':71001}]),
+                            (late,[{'chat_id':9002,'message_id':71001}]),
+                            (rejected_pay,[{'chat_id':9002,'message_id':71002,'original':'unknown'}])):
+            assert sql(f"SELECT COALESCE(admins_messages,'') IN ('','[]') FROM pays WHERE id={pay}")=='1'
+            encoded=json.dumps(mirrors,separators=(',',':')).encode().hex()
+            sql(f"UPDATE pays SET admins_messages=UNHEX('{encoded}'),updated_at=updated_at WHERE id={pay}")
+        def receipt_targets(root,database):
+            p=subprocess.run(['php',str(evidence_driver),str(root),str(w/'mysql.sock'),database,'receipt_targets'],
+                env=env,capture_output=True,text=True,timeout=60)
+            assert p.returncode==0,p.stderr
+            return json.loads(p.stdout)
+        def table_facts(database,table,retired):
+            cols=sql("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='"+table+"' ORDER BY ORDINAL_POSITION",database).splitlines()
+            expressions=["IFNULL(HEX(CAST("+chr(96)+c+chr(96)+" AS BINARY)),'NULL')" for c in cols if c not in retired]
+            return sql('SELECT '+','.join(expressions)+' FROM '+table+' ORDER BY id',database)
+        def receipt_bodies(database):
+            return dict(row.split('\t',1) for row in sql("SELECT id,IFNULL(HEX(admins_messages),'NULL') FROM pays ORDER BY id",database).splitlines())
+        def counters(database):
+            return sql("SELECT TABLE_NAME,AUTO_INCREMENT FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND AUTO_INCREMENT IS NOT NULL ORDER BY TABLE_NAME",database)
         original=message_snapshot(w,env,source)
         protected=protected_checksums(w,env,source)
         before=migration_evidence(w,env,evidence_driver,prior,source)
-        restore_database(w,env,restored,dump_database(w,env,source))
+        original_pays=table_facts(source,'pays',{'admins_messages'})
+        original_receipts=receipt_bodies(source)
+        original_targets=receipt_targets(prior,source)
+        original_counters=counters(source)
+        initial_dump=dump_database(w,env,source)
+        restore_database(w,env,restored,initial_dump)
         old_zip,old_sql=application_backup(w,env,restored,prior,'real-before')
-        def cli(mode,*extra):
+        def storage_cli(tool,mode,*extra):
             cmd,child=migration_command(w,env,source,mode,*extra)
+            cmd[1]=str(ROOT/'tools'/tool)
             p=subprocess.run(cmd,env=child,capture_output=True,text=True,timeout=60)
             assert p.returncode==0,(p.returncode,p.stdout,p.stderr)
             return json.loads(p.stdout)
+        def cli(mode,*extra):return storage_cli('message_storage_migrate.php',mode,*extra)
+        def payment_cli(mode,*extra):return storage_cli('payment_storage_migrate.php',mode,*extra)
+        def receipt_cli(mode,*extra):return storage_cli('order_receipt_281_migrate.php',mode,*extra)
+        def ddl(statement):
+            result=subprocess.run(['mariadb','--no-defaults','--socket='+str(w/'mysql.sock'),'-uroot',source],
+                input=statement,env=env,text=True,capture_output=True,timeout=30)
+            assert result.returncode==0,result.stderr
+        from legacy_281_schema_plan import statements as retire_legacy
+        # The exact untouched predecessor has no compact-receipt marker.
+        assert sql("SELECT COUNT(*) FROM pays WHERE BINARY LEFT(admins_messages,7)=BINARY 'achrm1:'")=='0'
         plan=cli('preview')
-        assert message_snapshot(w,env,source)==original
-        assert protected_checksums(w,env,source)==protected
-        for statement in statements():sql(statement)
+        payment_plan=payment_cli('preview')
+        receipt_plan=receipt_cli('preview')
+        assert receipt_plan['stats']['dispositions'].get('converted')==2,receipt_plan
+        assert receipt_plan['stats']['dispositions'].get('preserved_unknown',0)>=1
+        ddl(retire_legacy()[0])
+        assert dump_database(w,env,source)==initial_dump
+        for statement in statements():ddl(statement)
         assert cli('apply',plan['plan_sha256'])['status']=='PASS'
         assert migration_evidence(w,env,evidence_driver,ROOT,source)==before
         assert protected_checksums(w,env,source)==protected
@@ -613,21 +663,9 @@ def real_lifecycle(prior):
         # This source-real hosted/Wallet/receipt fixture has no API
         # consumption payloads; the separate payment suite proves those.
         assert sql("SELECT COUNT(*) FROM payment_transactions WHERE evidence_payload IS NOT NULL")=='0'
-        def payment_cli(mode,*extra):
-            cmd,child=migration_command(w,env,source,mode,*extra)
-            cmd[1]=str(ROOT/'tools/payment_storage_migrate.php')
-            p=subprocess.run(cmd,env=child,capture_output=True,text=True,timeout=60)
-            assert p.returncode==0,(p.returncode,p.stdout,p.stderr)
-            return json.loads(p.stdout)
-        payment_plan=payment_cli('preview')
         assert payment_cli('apply',payment_plan['plan_sha256'])['status']=='PASS'
         from payment_281_schema_plan import statements as payment_transition
-        for statement in payment_transition():
-            # DELIMITER is understood by the mysql client script parser,
-            # not by a statement passed as a raw server query.
-            result=subprocess.run(['mariadb','--no-defaults','--socket='+str(w/'mysql.sock'),'-uroot',source],
-                input=statement,env=env,text=True,capture_output=True,timeout=30)
-            assert result.returncode==0,result.stderr
+        for statement in payment_transition():ddl(statement)
         assert payment_attempt_facts(source)==original_attempts
         assert protected_checksums(w,env,source,('payment_attempts',))==other
         assert migration_evidence(w,env,evidence_driver,ROOT,source)==before
@@ -635,30 +673,50 @@ def real_lifecycle(prior):
         # new schema. Preserve every surviving value across this distinct
         # retirement before restoring the complete current schema.
         def surviving_order_user_facts(database):
-            result={}
-            for table,retired in (('users','refcode'),('orders_list','transid')):
-                cols=sql("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='"+table+"' ORDER BY ORDINAL_POSITION",database).splitlines()
-                expressions=["IFNULL(HEX(CAST(`"+c+"` AS BINARY)),'NULL')" for c in cols if c!=retired]
-                result[table]=sql('SELECT '+','.join(expressions)+' FROM '+table+' ORDER BY id',database)
-            return result
+            return {t:table_facts(database,t,{c}) for t,c in (('users','refcode'),('orders_list','transid'))}
         old_user_order=surviving_order_user_facts(source)
-        from legacy_281_schema_plan import statements as retire_legacy
-        for statement in retire_legacy():
-            result=subprocess.run(['mariadb','--no-defaults','--socket='+str(w/'mysql.sock'),'-uroot',source],
-                input=statement,env=env,text=True,capture_output=True,timeout=30)
-            assert result.returncode==0,result.stderr
+        receipt_applied=receipt_cli('apply',receipt_plan['plan_sha256'])
+        assert receipt_applied['stats']==receipt_plan['stats']
+        assert table_facts(source,'pays',{'admins_messages'})==original_pays
+        assert receipt_targets(ROOT,source)==original_targets
+        converted_receipts=receipt_bodies(source)
+        assert original_receipts.keys()==converted_receipts.keys()
+        assert {i for i in original_receipts if original_receipts[i]!=converted_receipts[i]}=={str(first),str(late)}
+        for statement in retire_legacy():ddl(statement)
         assert surviving_order_user_facts(source)==old_user_order
-        surviving_other=[(t,c) for t,c in other if t not in ('users','orders_list')]
-        assert protected_checksums(w,env,source,('payment_attempts','users','orders_list'))==surviving_other
-        restore_database(w,env,restored,dump_database(w,env,source))
+        surviving_other=[(t,c) for t,c in other if t not in ('users','orders_list','pays')]
+        assert protected_checksums(w,env,source,('payment_attempts','users','orders_list','pays'))==surviving_other
+        assert counters(source)==original_counters
+        canonical_tables=owned.current_schema_tables()
+        # The restored database is disposable and owned by this fixture.
+        # Compare actual migrated definitions against a fresh empty schema.
+        sql('DROP DATABASE '+restored+'; CREATE DATABASE '+restored+' CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
+        restore_database(w,env,restored,(ROOT/'database/current-schema.sql').read_bytes())
+        def definitions(database):
+            return {t:owned.normalized_create_table(sql('SHOW CREATE TABLE '+t,database)) for t in canonical_tables}
+        assert definitions(source)==definitions(restored)
+        final_dump=dump_database(w,env,source)
+        for value in cli('preview')['tables'].values():
+            assert value['before_bytes']==value['after_bytes']
+        remaining_payment=payment_cli('preview')['stats']
+        assert remaining_payment['moved_profiles']==remaining_payment['converted_transactions']==0
+        remaining_receipt=receipt_cli('preview')['stats']
+        assert not remaining_receipt['dispositions'].get('converted')
+        assert remaining_receipt['before_bytes']==remaining_receipt['after_bytes']
+        assert dump_database(w,env,source)==final_dump
+        restore_database(w,env,restored,final_dump)
         new_zip,new_sql=application_backup(w,env,restored,ROOT,'real-after')
 
-        def recover(root,backup,expected):
+        def recover(root,backup,expected,expected_receipts):
             restore_database(w,env,restored,backup)
             assert message_snapshot(w,env,restored)==expected
             assert payment_attempt_facts(restored)==original_attempts
-            assert protected_checksums(w,env,restored,('payment_attempts','users','orders_list'))==surviving_other
+            assert protected_checksums(w,env,restored,('payment_attempts','users','orders_list','pays'))==surviving_other
             assert surviving_order_user_facts(restored)==old_user_order
+            assert table_facts(restored,'pays',{'admins_messages'})==original_pays
+            assert receipt_bodies(restored)==expected_receipts
+            assert receipt_targets(root,restored)==original_targets
+            assert counters(restored)==original_counters
             assert migration_evidence(w,env,evidence_driver,root,restored)==before
             def run(op,**kw):return call(root,restored,op,**kw)
             def q(statement):return sql(statement,restored)
@@ -722,14 +780,18 @@ def real_lifecycle(prior):
                 "SELECT intent_id,attempt_no,actor_userid,part_no,result,telegram_error_code,retry_after_seconds,ack_chat_id,ack_message_id FROM payment_delivery_attempts ORDER BY id",
                 "SELECT intent_id,attempt_no,actor_userid,wire_action,wire_recipient,wire_message_id,result,ack_chat_id,ack_message_id FROM payment_followup_attempts ORDER BY id")]
         with nonpaid.PEER.lock:trace=list(nonpaid.PEER.trace)
-        old_result=recover(prior,old_sql,original)
-        new_result=recover(ROOT,new_sql,converted)
+        old_result=recover(prior,old_sql,original,original_receipts)
+        new_result=recover(ROOT,new_sql,converted,converted_receipts)
         assert old_result==new_result,'real_source_restored_wire_or_journal_changed'
         with nonpaid.PEER.lock:
             assert nonpaid.PEER.trace==trace and not nonpaid.PEER.errors
         return {'rows':sum(t['rows'] for t in plan['tables'].values()),
             'original_zip_bytes':old_zip,'converted_zip_bytes':new_zip,
-            'wire_rows':len(new_result[0].splitlines())+len(new_result[1].splitlines())}
+            'wire_rows':len(new_result[0].splitlines())+len(new_result[1].splitlines()),
+            'receipt_rows_converted':receipt_applied['stats']['dispositions']['converted'],
+            'canonical_tables':len(canonical_tables),
+            'all_previews_read_only':True,'final_previews_no_change':True,
+            'all_identity_counters_preserved':True}
 
 
 def main():
@@ -749,6 +811,7 @@ def main():
         (prior/'source.tar').unlink()
         lifecycle=real_lifecycle(prior)
         checks.append('real_checkout_native_restore_recovers_all_original_wire_and_journals')
+        checks.append('combined_cutover_previews_receipts_schema_and_counters')
         with owned.owned_database(prior/'database/current-schema.sql',databases=tuple(owned.NAMES),
                 seed_sql=owned.historical_seed((prior/'tools/database_fixture.py').read_text())) as (w,env):
             driver=w/'message_migration_fixture.php';driver.write_text(PHP)

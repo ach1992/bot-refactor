@@ -45,7 +45,7 @@ if (
     if ((int)$page<1 || ((int)$page>max(1,$number_of_page))) return;
     $page_first_result = ((int)$page - 1) * $results_per_page;
 
-    $stmt = $connection->prepare("SELECT * FROM `orders_list` WHERE `userid`=? AND `status`=1 ORDER BY `id` DESC LIMIT ?, ?");
+    $stmt = $connection->prepare("SELECT id,remark FROM `orders_list` WHERE `userid`=? AND `status`=1 ORDER BY `id` DESC LIMIT ?, ?");
     $stmt->bind_param("iii", $from_id, $page_first_result, $results_per_page);
     $stmt->execute();
     $orders = $stmt->get_result();

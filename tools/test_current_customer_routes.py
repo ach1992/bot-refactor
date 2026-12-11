@@ -540,6 +540,48 @@ def main():
             sql(f"INSERT INTO users(userid,name,username,wallet,date,isAdmin,is_agent,discount_percent,first_start) VALUES ({uid},'Fixture','fixture',1000000,'1700000000',{admin},{agent},'{{\"normal\":0}}','sent')")
         sql("INSERT INTO setting(type,value) VALUES ('ADMIN_ROLE_2003','operator'),('ADMIN_ROLE_2004','support')")
         if args.section in ('all', 'content'):
+            # The historical links remain stored; the list/count paths
+            # must not need to transfer them. Preserve the original scopes:
+            # profile counts all orders, agency counts its purchased subset,
+            # subscription lists show only active owned references.
+            original_orders=sql('CHECKSUM TABLE orders_list')
+            counter=int(sql("SELECT AUTO_INCREMENT FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='orders_list'"))
+            assert sql('SELECT COUNT(*) FROM orders_list WHERE userid=2002')=='0'
+            assert '<b>0</b>' in run('profile',actor=2002,callback='myInfo')['events'][0][1]
+            assert json.loads(run('agent_info',actor=2002)['events'][0][1])['inline_keyboard'][0][0]['text']==0
+            sql("""INSERT INTO orders_list(id,userid,token,fileid,server_id,remark,expire_date,link,amount,status,date,agent_bought)
+                SELECT 920000+seq,2002,CONCAT('fixture-',seq),9200,9200,CONCAT('fixture-order-',seq),
+                    1900000000,CONCAT('historical-fixture-',REPEAT('a',7500)),100,IF(seq=53,0,1),'1700000000',MOD(seq,2)
+                FROM seq_1_to_53;
+                INSERT INTO orders_list(id,userid,token,fileid,server_id,remark,expire_date,link,amount,status,date,agent_bought)
+                VALUES(920054,2001,'fixture-other',9201,9200,'fixture-foreign',1900000000,'fixture-historical-foreign',100,1,'1700000000',1)""")
+            order_before=sql('CHECKSUM TABLE orders_list')
+            profile=run('profile',actor=2002,callback='myInfo')
+            assert '<b>53</b>' in profile['events'][0][1],profile
+            assert json.loads(run('agent_info',actor=2002)['events'][0][1])['inline_keyboard'][0][0]['text']==27
+            for first,second in (('mySubscriptions','changeOrdersPage2'),('agentConfigsList','changeAgentOrder2')):
+                a=run('subscription_list',actor=2002,callback=first)
+                b=run('subscription_list',actor=2002,callback=second)
+                assert a['events'][0][0]=='send' and b['events'][0][0]=='edit',(a,b)
+                def buttons(result):
+                    return [button for row in json.loads(result['events'][0][2])['inline_keyboard'] for button in row]
+                for result,expected in ((a,range(52,2,-1)),(b,range(2,0,-1))):
+                    actual=[(x['text'],x['callback_data']) for x in buttons(result) if x['callback_data'].startswith('orderDetails')]
+                    assert actual==[(f'fixture-order-{n}',f'orderDetails{920000+n}') for n in expected],result
+                assert second in [x['callback_data'] for x in buttons(a)],a
+            server_counters={t:int(sql("SELECT AUTO_INCREMENT FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='"+t+"'")) for t in ('server_info','server_config')}
+            sql("INSERT INTO server_config(id,panel_url,type,username,password) VALUES(9200,'https://fixture.invalid','pasarguard','fixture','fixture-only'); INSERT INTO server_info(id,title,ucount,remark,flag,active) VALUES(9200,'fixture','10','fixture','',1)")
+            staff=run('plan_admin',actor=9001,callback='wizwizplanacclist9201')
+            assert len(staff['events'])==1 and staff['events'][0][0]=='send' and 'fixture-foreign' in staff['events'][0][1],staff
+            assert 'fixture-historical-foreign' not in staff['events'][0][1],staff
+            denied=run('plan_admin',actor=2002,callback='wizwizplanacclist9201')
+            assert not any(e[0]=='send' for e in denied['events']),denied
+            assert sql('CHECKSUM TABLE orders_list')==order_before
+            sql("DELETE FROM orders_list WHERE id BETWEEN 920001 AND 920054; ALTER TABLE orders_list AUTO_INCREMENT="+str(counter))
+            for table,value in server_counters.items():
+                sql("DELETE FROM "+table+" WHERE id=9200; ALTER TABLE "+table+" AUTO_INCREMENT="+str(value))
+            assert sql('CHECKSUM TABLE orders_list')==original_orders
+            cases.append('order_counts_and_list_scopes_preserve_historical_links')
             for id in (2,4,5,6,7,8,999):
                 r=run('public',callback=f'showMainButtonAns{id}')
                 assert not r['events'],r

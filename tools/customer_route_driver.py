@@ -222,6 +222,11 @@ case 'discount_admin':
     require $root.'/src/Finance/Routes/DiscountAdministration.php';
     break;
 case 'plan_admin':
+    if (str_starts_with($data,'wizwizplanacclist')) {
+        require_once $root.'/settings/jdf.php';
+        foreach (['getServerConfigById','buildSubscriptionPresentation'] as $name)
+            eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php',$name)));
+    }
     foreach (['achbotSupportsPanel','getPlanDetailsKeys'] as $name)
         eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php',$name)));
     require $root.'/src/Plans/Administration.php';
@@ -288,6 +293,12 @@ case 'phone':
     require $root.'/src/Finance/Routes/PhoneAssurance.php';break;
 case 'profile':
     eval(fixtureSection('if($data=="myInfo"){', "if ((\$achbotV8Result = require __DIR__ . '/src/Finance/Routes/WalletTransfer.php')"));break;
+case 'agent_info':
+    require_once $root.'/settings/jdf.php';
+    eval(str_replace('__DIR__',var_export($root,true),achbotExtractFunction($root.'/config.php','getAgentKeys')));
+    $events[]=['agent_info',getAgentKeys()];break;
+case 'subscription_list':
+    require $root.'/src/Subscription/CustomerRoutes.php';break;
 case 'wallet_transfer':
     require $root.'/src/Finance/Routes/WalletTransfer.php';break;
 case 'capacity':
@@ -637,6 +648,7 @@ def write_route_driver(path, source=DRIVER):
     return write_extracted_driver(path, source, ROOT, {
         'config.php': ['setUser', 'getMainKeys', 'getMainMenuButtonsKeys',
                        'getCategoriesKeys', 'RandomString', 'achbotHandleChannelExemption',
+                       'getAgentKeys', 'getServerConfigById',
                        'buildSubscriptionPresentation', 'buildConfigMessage',
                        'getOrderDetailKeys', 'getUserOrderDetailKeys', 'getPlanDetailsKeys', 'achbotSupportsPanel',
                        'achbotMutateBotStates', 'achbotGatewayToggleFields', 'achbotAdminGatewayChange', 'groupFa', 'stateFa'],
