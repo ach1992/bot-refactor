@@ -139,9 +139,9 @@ def main():
         def leaf(kind, **args):
             return {"kind":kind,"args":args or []}
         def policy(*expr):
-            return {"first_admission_constraints":[],
+            return {"mandatory":[],
                     "access":[{"id":str(i),"name":"","enabled":True,"expression":e}
-                              for i,e in enumerate(expr)],"global_requirements":[]}
+                              for i,e in enumerate(expr)]}
         canonical={"walletState":"on","gatewayPaymentPolicies":{"version":1,
             "methods":{m:policy(leaf("nobody")) for m in configured["methods"]}}}
         seed(canonical,{})

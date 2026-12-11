@@ -69,10 +69,10 @@ function achbotMethodPolicyFromLegacy(array $states,array $methodKeys,int $now):
         $mode=achbotGatewayAmountMode($states,$method);
         $limit=achbotGatewayAmountLimit($states,$method);
         if ($mode===null || $limit===null) throw new InvalidArgumentException('payment_policy_legacy_amount');
-        $constraints=[];$paths=[];$requirements=[];
+        $mandatory=[];$paths=[];
         if ($limit>0) {
             $amount=achbotMethodPolicyLeaf('amount',['operator'=>'at_most','amount'=>$limit]);
-            if ($mode==='cap') $constraints[]=$amount;
+            if ($mode==='cap') $mandatory[]=achbotMethodPolicyPath('amount_cap',$amount);
             else $paths[]=achbotMethodPolicyPath('amount_alternative',$amount);
         }
         if (!empty($exempt[$method])) $paths[]=achbotMethodPolicyPath('access_exempt_users',
@@ -102,11 +102,10 @@ function achbotMethodPolicyFromLegacy(array $states,array $methodKeys,int $now):
             // There is no active old mode to preserve: mobile is only a
             // draft choice, requiring a later explicit enable/save.
             $alternatives[]=achbotMethodPolicyLeaf('phone',['mode'=>$p['mode']==='off'?'mobile':$p['mode']]);
-            $requirements[]=achbotMethodPolicyPath('phone_requirement',
+            $mandatory[]=achbotMethodPolicyPath('phone_requirement',
                 achbotMethodPolicyGroup('any',$alternatives),$p['mode']!=='off');
         }
-        $methods[$method]=['first_admission_constraints'=>$constraints,'access'=>$paths,
-            'global_requirements'=>$requirements];
+        $methods[$method]=['mandatory'=>$mandatory,'access'=>$paths];
     }
     $version=achbotMethodPolicyRegistryVersion();
     return achbotMethodPolicyDocument(['version'=>$version,'methods'=>$methods],$methodKeys,$definitions,$version);

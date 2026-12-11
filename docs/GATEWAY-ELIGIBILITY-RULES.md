@@ -10,32 +10,31 @@ before authorizing installed tests.
 initial roster version 1, with a complete `methods` map for that revision
 of the source-owned checkout registry. Each method has:
 
-- `first_admission_constraints`: conditions which must all pass, such as an
-  inclusive maximum final amount. An empty list imposes no constraint.
-- `access`: named, individually enabled paths. At least one enabled path
-  must pass. An empty list or all paused paths denies new admission.
-- `global_requirements`: named, individually enabled expressions which must
-  all pass in addition to an access path. A requirement can contain a typed
-  exemption condition as an ANY alternative to the proof.
+- `mandatory`: named, individually enabled rules, all of which must pass.
+  An empty list or all-paused rules adds no condition.
+- `access`: the same named, individually enabled rule structure, evaluated
+  as alternatives. At least one enabled path must pass; an empty list or
+  all-paused paths denies new admission.
 
-Every path has a stable ID, name, enabled state and expression. Expressions
-are nested ALL/ANY groups of source-registered typed leaves. Supported
-leaves include everyone/nobody, shared customer conditions, final Toman
-amount, route, history count/window and actionable phone proof. Empty
-groups, unknown types, invalid arguments, duplicate path IDs, unknown
-methods and incomplete method documents are invalid. Paused paths are
-validated too. Conditions cannot hide actionable requirements inside the
-first-admission constraints. Values are structured data, not executable
-code or SQL.
+Each rule has a stable ID (unique within its section), name, enabled state
+and expression. Both sections support nested ALL/ANY groups of the same
+source-registered typed leaves: everyone/nobody, shared customer conditions,
+final Toman amount, route, history count/window and actionable phone proof.
+Empty groups, unknown types, invalid arguments, duplicate rule IDs,
+unknown methods and incomplete method documents are invalid. Paused rules
+are validated too. Values are structured data, not executable code or SQL.
+The registry revision tracks method identity, not the editor format. P5
+requires the two-section representation for every registered method; the
+superseded three-section document is invalid and is not read or converted
+by the runtime.
 
-For example, the bank-transfer method's policy can grant ordinary
-customer access OR access for amounts at or below 750000 Toman OR access
-after an own-contact verification. An independently enabled global phone
-requirement still applies to every path. A cap is instead a mandatory
-first-admission constraint. A direct match wins over an unnecessary proof
-challenge; an impossible or indeterminate path cannot trigger a misleading
-challenge. An indeterminate path does not defeat another definite match.
-These example values are not defaults or limits.
+For example, the bank-transfer method can grant ordinary customer access
+OR access for an amount at or below 750000 Toman OR access after own-contact
+verification. An independently enabled mandatory phone rule still applies
+to every access path. A cap is another mandatory rule. A direct match
+wins over an unnecessary proof; a decisive disqualifier or an unknown
+mandatory fact prevents a misleading challenge. These example amounts
+are not defaults or limits.
 
 The final discounted original invoice amount is used (bulk total, recharge,
 renewal, extension), not the randomized bank transfer amount, converted
@@ -127,32 +126,43 @@ Owner, Manager and Operator can open the payment access editor from the
 administrator menu; Support cannot. This authority is separate from
 general gateway credential/availability administration.
 
-Choose the method, then edit constraints, alternative access paths and
-global requirements. The shared typed editor supports nested groups,
-customer selection, amount and history values, route and phone conditions.
-Explicit pause/enable, remove, preview, save and discard are distinct
-actions. Removing a constraint leaves no cap from that constraint; a
-canonical maximum of zero is literally zero, not an unlimited sentinel.
-Customer selections use numeric IDs only, with a count and compact
-summary in the editor; full selections can be browsed separately.
-Numeric IDs may be added or removed in batches using whitespace or commas,
-with a minus prefix for removal. Invalid input leaves the draft unchanged;
-duplicate IDs are ignored and dedicated preview detail pages retain all
-IDs, including currently absent users. Generated numeric display runs retain their
-order in RTL; complete copied ID runs are accepted without altering identities.
-Selection search stays within
-the active selected-only scope. The shared condition editor explains the
-meaning of each group and the input's units, scope and comparison;
-mandatory conditions, alternative paths and global requirements are
-distinct. Nested Back returns to the parent and preserves the page;
-discard is explicit. No business eligibility or capacity limit is
-introduced by presentation paging. Read-only policy testing uses a selected actor, amount and route
-and never creates a payment or service obligation. The test accepts a
-nonnegative amount, including zero to inspect exact numeric boundaries;
-this does not authorize or simulate real checkout admission. It shows saved and
-proposed overall results separately from each condition's own result,
-including unknown facts, using the same policy evaluator. Disabled paths
-are shown but do not count toward eligibility.
+The method list shows actual availability and active-access-path counts.
+Opening a method displays the saved rules and availability without opening
+an editor draft. Edit opens a separate unsaved draft with active/paused
+counts for mandatory rules and alternative access paths. The common typed
+tree controls support nested groups, customer selection, amount/history
+values, route and phone conditions. The existing ALL/ANY toggle changes
+only the current group connective; group creation retains the initial
+choice. Pause/enable, rename, remove, preview, Save and discard are
+distinct actions. Removing a cap rule removes that cap; zero is literally
+zero, not an unlimited sentinel. Back returns to the parent and its page.
+
+The saved detail also provides quick numeric Telegram ID exemptions and
+a selected-path ID list with search, add and remove. This edits ordinary
+independent customer/users access rules, never a separate bypass or user
+record. If there are multiple such paths, select one explicitly. A paused
+path requires an explicit choice to enable the entire path or create a
+separate active path. Compound paths remain unchanged. Removing the last
+ID removes that simple path; duplicate additions and missing removals
+are no-ops. The precise ID/status delta and proposed policy are previewed
+before explicit Save. An access exemption does not bypass mandatory rules,
+method/route availability, identity or admission controls.
+
+Customer selections use numeric IDs only; whitespace and commas support
+batches, and the shared numeric selection editor also supports minus-prefix
+removal. Invalid input leaves the draft unchanged. Full preview detail
+pages retain all IDs, including currently absent users. Generated numeric
+display runs preserve RTL ordering; copied ID runs preserve identities.
+Search remains within the selected scope. Presentation paging introduces
+no business or membership cap.
+
+Read-only testing accepts an actor, amount and route and never creates
+a payment or service obligation. A test from saved detail uses only the
+saved policy; a test from a draft separately shows saved/proposed overall
+decisions and individual conditions using the same evaluator. Nonnegative
+amounts include zero to inspect boundaries; no real admission is simulated
+or authorized. Paused rules are shown but do not count. Save and discard
+return to fresh saved method detail.
 
 Saving requires a current preview and an authenticated private source,
 current role, owned editor step, token and exact prompt identity. The
@@ -176,9 +186,8 @@ are preserved.
 The registered phone requirement supports `mobile` (own Telegram Contact,
 international-format number) and `iran_mobile` (+98 and ten-digit national
 number). It is not SIM ownership, OTP or KYC. A requirement can be paused
-without deleting its expression. Global exemptions are ANY alternatives
-inside that requirement, not bypasses of the method's access paths or
-mandatory conditions.
+without deleting its expression. Mandatory rule-specific exemptions are ANY alternatives inside that rule,
+not bypasses of alternative access or other mandatory rules.
 
 A feasible unproven path may be offered with the existing verification
 marker. Its editor binds actor, original draft, selected method/network,
@@ -198,8 +207,7 @@ Historical actual outstanding exceptions are an operator cutover concern.
 The separate reviewed phone-column migration is defined by
 `tools/phone_286_schema_plan.py` and tested by
 `tools/test_phone_assurance_migration.py`. It preserves existing numbers
-without inventing verification provenance. See the settings conversion
-below for the subsequent canonical policy migration.
+without inventing verification provenance. See the manual P5 mapping below for the current settings contract.
 
 ## Extension and verification
 
@@ -229,8 +237,70 @@ evaluation, migration/recovery, current editor and customer admission.
 See [CI validation](CI-VALIDATION.md); a synthetic test is not installed
 acceptance.
 
-## One-time conversion to composed payment policies (Issue #296)
+## Manual P5 settings mapping (Issue #252)
 
+P5 supersedes the three-section representation introduced by #296. The
+Owner transfers existing settings manually during a separately authorized
+upgrade; there is no P5 compatibility reader, automatic converter, dual
+writer, or new settings table. Do not run the historic six-key converter
+on a P5-incompatible three-section document.
+
+For **each** method in the existing roster, retain `version` and the method
+key, and map the old method object as follows:
+
+| Previous field | Current representation |
+| --- | --- |
+| `first_admission_constraints[i]` | Add an enabled rule to `mandatory`: assign a unique nonempty ID (for example `mandatory_constraint_1`, avoiding existing requirement IDs), a descriptive name or empty string, `enabled: true`, and the unchanged expression. |
+| `global_requirements[i]` | Append to `mandatory` with the exact existing ID, name, enabled flag and expression. |
+| `access` | Copy the entire ordered array unchanged, including paused paths and IDs. |
+
+Remove both old section keys. Keep empty sections as arrays. Preserve
+nested ALL/ANY connectives, integer values/units, customer IDs, proof
+mode, and all availability flags. For example, an old cap expression
+`{"kind":"amount","args":{"operator":"at_most","amount":750000}}`
+becomes an enabled mandatory rule with that same expression; a paused
+phone rule remains paused. An existing `access_exempt_users` path stays
+in access. Never move an access alternative into mandatory or broaden an
+exemption. Example IDs/amounts are illustrative, not a migration default.
+
+Before any live cutover:
+
+1. Inventory outstanding/uncertain obligations and capture the exact prior
+   code, complete raw settings row (including row ID/absence), hashes and
+   private recovery evidence. Preserve receipts, balances, service history,
+   phone identity and provenance, admitted operations, and unrelated settings.
+2. Rehearse the manual mapping in a disposable copy. Validate all method
+   documents against the target registry and typed definitions, actual
+   `BOT_STATES.value` column capacity in bytes, and the exact intended
+   before/after policy (including paused rules and literal IDs). Compare
+   decisions and proof choices at boundaries for representative actual
+   actors, routes, and configurations, without performing payment. A
+   definitive disqualifier in a combined policy may now take precedence over
+   an unknown fact; neither is an authorization or proof challenge.
+   The source-real fixture `tools/test_payment_policy.php` tests explicit
+   paired mappings, original-source parity and actual setting capacity.
+3. Under a separately approved cutover, fence all application, scheduler
+   and direct SQL writers. Recheck exact target identity, source revision,
+   original raw hash, mapped bytes and capacity. Coordinate the reviewed
+   settings-only change with the matching runtime and discard any
+   incompatible transient policy-edit drafts using the existing owner
+   cancellation path. Read back the exact result and verify readiness and
+   acceptance before reopening traffic. Do not run an automatic converter
+   for the three-section format. No manual live transfer is implied by
+   development or test approval.
+
+For recovery before incompatible subsequent edits, re-establish the fence,
+confirm the expected after-hash, and restore the exact prior settings row
+and matching code together. Never restore the entire database over later
+financial activity just to reverse settings. If policies were edited after
+cutover, preserve them and all admitted obligations and obtain a separate
+recovery/roll-forward decision.
+
+## Historical six-key conversion (Issue #296)
+
+The historical operator tool is retained for explicitly authorized
+upgrades from the older six separate gateway setting keys, not for the
+three-section P5 manual transfer. Its target is the sole current shape.
 The composed payment-policy runtime uses `gatewayPaymentPolicies` in the existing
 `BOT_STATES` settings row. Conversion removes the six old policy keys only;
 unrelated settings, provider flags, receipts, Wallet entries, admitted

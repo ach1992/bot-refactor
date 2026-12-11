@@ -55,10 +55,12 @@ existing database or replay historical pending workflows. See the
 for the ordered transitions to the current schema, including retention and
 exact plan-unit conversion. Plan creation/edit accepts whole GB/day or explicit
 MB/hour (e.g. 500 MB and 12 h); amounts are stored in bytes/seconds.
-Before upgrading from legacy gateway settings, follow the
-[one-time payment-policy conversion](docs/GATEWAY-ELIGIBILITY-RULES.md#one-time-conversion-to-composed-payment-policies-issue-296)
-under the same authorized writer fence; unchanged database schema does not
-mean that the settings are already compatible.
+Before upgrading payment-policy settings, follow the
+[manual P5 mapping](docs/GATEWAY-ELIGIBILITY-RULES.md#manual-p5-settings-mapping-issue-252)
+under the separately authorized writer fence. The
+[historical six-key conversion](docs/GATEWAY-ELIGIBILITY-RULES.md#historical-six-key-conversion-issue-296)
+is a distinct older upgrade path, not a three-section compatibility layer.
+Unchanged database schema does not imply compatible settings.
 
 For scheduled Telegram backups, see [multipart delivery and verified restore](docs/FRESH-INSTALL.md#telegram-database-backup-delivery).
 For cancellation and genuine original-payment recovery, see

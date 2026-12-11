@@ -14,9 +14,8 @@ function achbotMethodPolicyDefault(string $method): array {
     $initial=$definition['policy_default']??null;
     if (!in_array($initial,['everyone','nobody'],true))
         throw new LogicException('payment_policy_source_default');
-    return ['first_admission_constraints'=>[],
-        'access'=>[achbotMethodPolicyPath('ordinary_access',achbotMethodPolicyLeaf($initial))],
-        'global_requirements'=>[]];
+    return ['mandatory'=>[],
+        'access'=>[achbotMethodPolicyPath('ordinary_access',achbotMethodPolicyLeaf($initial))]];
 }
 /** The source registration declares the document revision in which its
  * key first became mandatory. Never change an existing key's introduction

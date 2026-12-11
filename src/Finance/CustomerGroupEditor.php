@@ -120,8 +120,8 @@ function achbotGroupLeafLabel(array $node): string {
 function achbotGroupTreeLines(array $node,string $prefix=''): array {
     if ($prefix==='' && $node['kind']==='everyone') return [achbotMessage('payment.customer_groups.default')];
     $lines=[\AchBot\Presentation\AdminRich\conditionPrefix($prefix).achbotGroupLeafLabel($node)];
-    foreach ($node['conditions']??[] as $i=>$child)
-        array_push($lines,...achbotGroupTreeLines($child,$prefix.($i+1).'. '));
+    foreach (achbotConditionTreeChildren($node,$prefix) as $coordinate=>$child)
+        array_push($lines,...achbotGroupTreeLines($child,$coordinate));
     return $lines;
 }
 function achbotGroupDefinitionSections(mysqli $db,array $definition,string $heading,array $prefix=[],array $suffix=[]): array {
@@ -160,9 +160,7 @@ function achbotGroupStoreTree(array &$e,array $node): void {
 function achbotGroupCommitLeaf(array &$e,array $leaf,int $now): void {
     achbotAudienceCompile($leaf,$now);
     $node=achbotGroupTree($e);$index=$e['form']['index']??null;
-    if ($index===null) $node['conditions'][]=$leaf;
-    elseif (isset($node['conditions'][$index])) $node['conditions'][$index]=$leaf;
-    else throw new DomainException('promotion_editor_stale');
+    $node=achbotConditionTreePutChild($node,$index,$leaf);
     achbotGroupStoreTree($e,$node);$e['screen']='tree';unset($e['form']);
 }
 function achbotGroupForm(array &$e,?int $index,string $screen='metrics'): void {
@@ -292,7 +290,7 @@ function achbotGroupWorkingAction(mysqli $db,array &$e,string $action,int $now):
             $f['leaf']=$leaf;$f['direct']='expiry';$e['screen']='expiry_days';
         } else throw new DomainException('promotion_editor_stale');
     } elseif ($screen==='remove' && $action==='confirm_remove') {
-        $node=achbotGroupTree($e);array_splice($node['conditions'],$f['index'],1);achbotGroupStoreTree($e,$node);
+        $node=achbotConditionTreeRemoveChild(achbotGroupTree($e),$f['index']);achbotGroupStoreTree($e,$node);
         $e['page']=min($e['page'],intdiv(max(0,count($node['conditions'])-1),20)*20);
         $e['screen']='tree';unset($e['form']);
     } elseif ($screen==='metrics') {

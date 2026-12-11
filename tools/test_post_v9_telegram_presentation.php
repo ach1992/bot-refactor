@@ -507,7 +507,7 @@ $entries=[];
 foreach (range(1,140) as $n) {
     $entries[]=['enabled'=>$n%2===1,'name'=>'Path-'.$n.' <b>& '.str_repeat('آ',170),'expression'=>$leaf];
 }
-$draft=['first_admission_constraints'=>[],'access'=>$entries,'global_requirements'=>[]];
+$draft=['mandatory'=>[],'access'=>$entries];
 $before=$draft;
 $pages=achbotMethodPolicyEditorPreview(new mysqli(),$draft,[]);
 requireSame(true,count($pages)>1,'payment policy preview crosses native page boundary');

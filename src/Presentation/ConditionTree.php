@@ -36,3 +36,34 @@ function achbotConditionTreeMakeGroup(array $node,bool $emptyPlaceholder=false):
     if (isset($node['conditions'])) throw new DomainException('promotion_editor_stale');
     return ['kind'=>'all','conditions'=>$emptyPlaceholder?[]:[$node]];
 }
+
+/** Shared structural operations; domain validation and draft publication
+ * remain with the caller. Empty groups are allowed only in an editor. */
+function achbotConditionTreePutChild(array $group,?int $index,array $child): array {
+    if (!in_array($group['kind']??null,['all','any'],true) || !is_array($group['conditions']??null))
+        throw new DomainException('promotion_editor_stale');
+    if ($index===null) $group['conditions'][]=$child;
+    elseif (isset($group['conditions'][$index])) $group['conditions'][$index]=$child;
+    else throw new DomainException('promotion_editor_stale');
+    return $group;
+}
+function achbotConditionTreeRemoveChild(array $group,int $index): array {
+    achbotConditionTreeNode($group,[$index]);
+    array_splice($group['conditions'],$index,1);
+    return $group;
+}
+/** Common parent/child cursor, independent of page-number or offset units. */
+function achbotConditionTreeEnter(array &$cursor,array $node,int $index,string $pageKey): void {
+    achbotConditionTreeNode($node,[$index]);
+    $cursor['parent_pages'][]=$cursor[$pageKey]??0;
+    $cursor['path'][]=$index;$cursor[$pageKey]=0;
+}
+function achbotConditionTreeLeave(array &$cursor,string $pageKey): void {
+    if (empty($cursor['path'])) throw new DomainException('promotion_editor_stale');
+    array_pop($cursor['path']);
+    $cursor[$pageKey]=!empty($cursor['parent_pages'])?array_pop($cursor['parent_pages']):0;
+}
+/** Iterate children with consistent stable hierarchical display coordinates. */
+function achbotConditionTreeChildren(array $node,string $prefix): Generator {
+    foreach ($node['conditions']??[] as $i=>$child) yield $prefix.($i+1).'. '=>$child;
+}

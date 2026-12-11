@@ -144,7 +144,6 @@ function label(string $key): string {
         'payment_count'=>\achbotMessage('admin_rich.payment_count'),
         'payment_constraint_logic'=>\achbotMessage('admin_rich.payment_constraint_logic'),
         'payment_access_logic'=>\achbotMessage('admin_rich.payment_access_logic'),
-        'payment_requirement_logic'=>\achbotMessage('admin_rich.payment_requirement_logic'),
         'promotion_report_title'=>\achbotMessage('admin_rich.promotion_report_title'),
         'wallet_report_title'=>\achbotMessage('admin_rich.wallet_report_title'),
         'gift_report_title'=>\achbotMessage('admin_rich.gift_report_title'),

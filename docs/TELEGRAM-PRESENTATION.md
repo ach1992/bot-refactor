@@ -158,8 +158,9 @@ dynamic names and identifiers; only bot-owned HTML templates may be converted
 to literal paragraphs. Keep short prompts, tracked financial evidence and
 confirmation flows in their appropriate existing presentation.
 
-Policy previews distinguish first-admission constraints, alternative access
-paths and global requirements. Use full-width headings for path identity and
+Policy previews distinguish mandatory rules and alternative access paths.
+Saved detail and quick numeric-ID exemption previews are Rich Messages;
+quick exemptions change only a selected simple access path. Use full-width headings for rule identity and
 status and separate paragraphs with stable coordinates for nested conditions;
 AND/OR, comparison units and the complete literal path name remain explicit.
 Selected-customer summaries show the distinct count and up to the last ten

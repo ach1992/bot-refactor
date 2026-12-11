@@ -14,15 +14,18 @@ function achbotMethodPolicyAdminEditor(array $row): ?array {
     $e=json_decode((string)($row['temp']??''),true);
     if (!is_array($e) || !is_string($e['method']??null) || achbotCheckoutMethodDefinition($e['method'])===null ||
         !is_string($e['token']??null) || !preg_match('/\A[a-f0-9]{16}\z/D',$e['token']) ||
-        !is_array($e['baseline']??null) || !is_array($e['draft']??null) ||
         !is_string($e['screen']??null)) return null;
+    if (($e['mode']??null)==='saved_test') {
+        if (!in_array($e['screen'],['test_input','test_route','test_result'],true) ||
+            isset($e['draft']) || isset($e['baseline'])) return null;
+    } elseif (!is_array($e['baseline']??null) || !is_array($e['draft']??null)) return null;
     return $e;
 }
 function achbotMethodPolicyAdminSaveLocked(mysqli $db,array $state,string $key,array $row,$update): array {
     if (!preg_match('/\Agr\|p\|([a-f0-9]{16})_save\z/D',$key,$m))
         throw new DomainException('payment_policy_save_action');
     $e=achbotMethodPolicyAdminEditor($row);
-    if (!$e || !hash_equals($e['token'],$m[1]) || $e['screen']!=='preview' || ($e['ready']??false)!==true ||
+    if (!$e || ($e['mode']??null)==='saved_test' || !hash_equals($e['token'],$m[1]) || $e['screen']!=='preview' || ($e['ready']??false)!==true ||
         !achbotMethodPolicyAdminPromptBound($e) ||
         ($e['prompt']??null)!==($update->callback_query->message->message_id??null) ||
         !\AchBot\Telegram\Conversation\verifiedCallback($update,(int)$row['userid'],(int)$e['prompt']) ||
@@ -74,12 +77,36 @@ function achbotMethodPolicyAdminList(array $state,int $now): array {
         $paths=$doc['methods'][$method]['access'];
         $count=count(array_filter($paths,static fn($path)=>$path['enabled']));
         $facts[]=[(string)$count,achbotGatewayAdminMethodFlags($method,$state),$label];
-        $rows[]=[achbotPromotionButton($label.' | '.$count,'gr|p|open_'.$method)];
+        $rows[]=[achbotPromotionButton($label,'gr|p|open_'.$method)];
     }
     $rows[]=[achbotPromotionButton(achbotMessage('legacy_buttons.back_button'),'userAccess')];
     return [Rich\document([Rich\heading($title,1),Rich\paragraph(achbotMessage('method_policy.intro')),
         Rich\table([Rich\label('active_paths'),Rich\label('availability'),Rich\label('method')],$facts)]),
         achbotGatewayAdminMarkup($rows)];
+}
+/** Read-only projection of the current saved method. Opening it does not
+ * allocate an editor draft. Every editing entry reads the current policy. */
+function achbotMethodPolicyAdminDetail(mysqli $db,array $state,string $method,int $now,int $page=0): array {
+    $policy=achbotMethodPolicyCurrent($state,$now)['methods'][$method]??null;
+    if ($policy===null) throw new DomainException('payment_policy_unknown_method');
+    $editors=achbotMethodPolicyEditors(achbotMethodPolicyDefinitions($now));
+    $frame=[Rich\heading(achbotPayUxAudienceMethods()[$method],1),
+        Rich\paragraph(achbotMessage('method_policy.test_current')),
+        Rich\facts([[Rich\label('availability'),achbotGatewayAdminMethodFlags($method,$state)]])];
+    $pages=achbotMethodPolicyEditorPreview($db,$policy,$editors,$frame,false);
+    $page=min($page,count($pages)-1);$rows=[];
+    $add=static function(string $label,string $action) use(&$rows,$method): void {
+        $rows[]=[achbotPromotionButton($label,'gr|p|'.$action.'_'.$method)];
+    };
+    if ($page>0) $rows[]=[achbotPromotionButton('‹ '.achbotMessage('payment.promotions.first'),'gr|p|detail_'.$method.'_'.($page-1))];
+    if ($page+1<count($pages)) $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.next').' ›','gr|p|detail_'.$method.'_'.($page+1))];
+    $add(achbotMessage('method_policy.exempt_add'),'exempt');
+    $add(achbotMessage('method_policy.exempt_users'),'users');
+    $add(achbotMessage('method_policy.edit'),'edit');
+    $add(achbotMessage('method_policy.test'),'test');
+    $rows[]=[achbotPromotionButton(achbotMessage('legacy_buttons.back_button'),'gatewayAudienceSettings')];
+    return [Rich\document([...$frame,Rich\paragraph(achbotMessage('phone_admin.page',['page'=>$page+1,'pages'=>count($pages)])),
+        ...$pages[$page]]),achbotGatewayAdminMarkup($rows)];
 }
 function achbotMethodPolicyAdminEmit(array $view,int $actor,int $message): void {
     \AchBot\Telegram\Conversation\replaceTransient($actor,$message,$view[0],$view[1]);
@@ -149,19 +176,33 @@ function achbotMethodPolicyAdminRoute(mysqli $db,int $actor,int $primary,array $
         if ($state===null) throw new DomainException('payment_policy_settings_unavailable');
         $now=time();$editors=achbotMethodPolicyEditors(achbotMethodPolicyDefinitions($now));
         $e=$active?achbotMethodPolicyAdminEditor($row):null;
-        if ($cb && preg_match('/\Agr\|p\|open_([a-z][a-z0-9_]{0,31})\z/D',$data,$m)) {
+        if ($cb && preg_match('/\Agr\|p\|(open|edit|test|exempt|users)_([a-z][a-z0-9_]{0,31})\z/D',$data,$m)) {
             if ($active) {
                 if ($e && !achbotMethodPolicyAdminPromptBound($e) && ($e['prompt']??null)===$message &&
                     !achbotMethodPolicyAdminRender($db,$actor,$row,$state,$now,$editors,$message,$update->update_id))
                     answerCallbackQuery((string)($GLOBALS['callbackId']??''),achbotMessage('method_policy.prompt_unconfirmed'),true);
                 return true;
             }
-            $doc=achbotMethodPolicyCurrent($state,$now);
-            $policy=$doc['methods'][$m[1]]??null;
+            $method=$m[2];
+            $policy=achbotMethodPolicyCurrent($state,$now)['methods'][$method]??null;
             if ($policy===null) throw new DomainException('payment_policy_unknown_method');
-            $next=achbotMethodPolicyEditorNew($m[1],$policy);$next['prompt']=$message;
+            if ($m[1]==='open') {
+                achbotMethodPolicyAdminEmit(achbotMethodPolicyAdminDetail($db,$state,$method,$now),$actor,$message);
+                return true;
+            }
+            $next=match($m[1]) {
+                'test'=>['method'=>$method,'mode'=>'saved_test','screen'=>'test_input','page'=>0],
+                'exempt','users'=>achbotMethodPolicyExemptionNew($method,$policy,$m[1]==='exempt'?'add':'list'),
+                'edit'=>achbotMethodPolicyEditorNew($method,$policy)
+            };
+            $next['prompt']=$message;
             if (achbotMethodPolicyAdminTransition($db,$actor,$primary,$row,$update,$next))
                 achbotMethodPolicyAdminRender($db,$actor,$row,$state,$now,$editors,$message);
+            return true;
+        }
+        if ($cb && preg_match('/\Agr\|p\|detail_([a-z][a-z0-9_]{0,31})_([0-9]+)\z/D',$data,$detail)) {
+            if (!$active) achbotMethodPolicyAdminEmit(achbotMethodPolicyAdminDetail($db,$state,$detail[1],$now,
+                achbotPromotionInputInt($detail[2])),$actor,$message);
             return true;
         }
         if ($cb && $reserved && !preg_match('/\Agr\|p\|([a-f0-9]{16})_([a-z0-9_]+)\z/D',$data,$m)) {
@@ -204,22 +245,22 @@ function achbotMethodPolicyAdminRoute(mysqli $db,int $actor,int $primary,array $
                     throw new DomainException('payment_policy_save_unconfirmed');
                 $state=achbotMethodPolicyAdminCurrent($db);
                 if ($state!==null) {
-                    $view=achbotMethodPolicyAdminList($state,$now);
+                    $view=achbotMethodPolicyAdminDetail($db,$state,$e['method'],$now);
                     $view[0]=Rich\notice($view[0],achbotMessage('method_policy.saved'));
                     achbotMethodPolicyAdminEmit($view,$actor,$message);
                 }
                 return true;
             }
-            if ($action==='discard') {
+            if ($action==='discard' || ($action==='back' && achbotMethodPolicyEditorReturnsToDetail($e))) {
                 if (achbotMethodPolicyAdminTransition($db,$actor,$primary,$row,$update,null))
-                    achbotMethodPolicyAdminEmit(achbotMethodPolicyAdminList($state,$now),$actor,$message);
+                    achbotMethodPolicyAdminEmit(achbotMethodPolicyAdminDetail($db,$state,$e['method'],$now),$actor,$message);
                 return true;
             }
             achbotMethodPolicyEditorAction($db,$e,$action,$now,$editors);
         } elseif (!$cb && is_string($frame->text??null)) {
             if ($frame->text===achbotMessage('legacy_buttons.cancel')) {
                 if (achbotMethodPolicyAdminTransition($db,$actor,$primary,$row,$update,null) && isset($e['prompt']))
-                    achbotMethodPolicyAdminEmit(achbotMethodPolicyAdminList($state,$now),$actor,$e['prompt']);
+                    achbotMethodPolicyAdminEmit(achbotMethodPolicyAdminDetail($db,$state,$e['method'],$now),$actor,$e['prompt']);
                 return true;
             }
             if (\AchBot\Telegram\Conversation\homeRequested($update,$actor)) return false;
