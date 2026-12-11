@@ -57,6 +57,36 @@ function achbotConditionTreeRemoveChild(array $group,int $index): array {
     array_splice($group['conditions'],$index,1);
     return $group;
 }
+/** Append within an already selected group; the root remains domain-owned. */
+function achbotConditionTreeAppendChild(array &$root,array $path,array $child): void {
+    $parent=achbotConditionTreeNode($root,$path);
+    achbotConditionTreeReplace($root,$path,achbotConditionTreePutChild($parent,null,$child));
+}
+
+/** A nested construction is separate from its parent until confirmation.
+ * The frame also owns the exact navigation origin (page or offset).
+ * Domain editors validate the resulting tree before inserting/replacing it. */
+function achbotConditionTreeBeginStage(array &$cursor,array $tree,?int $index,string $pageKey): void {
+    $frame=['tree'=>$tree,'index'=>$index,'parent_page'=>$cursor[$pageKey]??0];
+    if (isset($cursor['path'])) {
+        $frame['parent_path']=$cursor['path'];$frame['parent_pages']=$cursor['parent_pages']??[];
+        $cursor['path']=[];$cursor['parent_pages']=[];
+    }
+    $cursor['stages'][]=$frame;$cursor[$pageKey]=0;
+}
+function &achbotConditionTreeStagedRoot(array &$cursor): array {
+    if (empty($cursor['stages'])) throw new DomainException('promotion_editor_stale');
+    return $cursor['stages'][array_key_last($cursor['stages'])]['tree'];
+}
+function achbotConditionTreeEndStage(array &$cursor,string $pageKey): array {
+    if (empty($cursor['stages'])) throw new DomainException('promotion_editor_stale');
+    $frame=array_pop($cursor['stages']);$cursor[$pageKey]=$frame['parent_page'];
+    if (isset($frame['parent_path'])) {
+        $cursor['path']=$frame['parent_path'];$cursor['parent_pages']=$frame['parent_pages'];
+    }
+    return $frame;
+}
+
 /** Common parent/child cursor, independent of page-number or offset units. */
 function achbotConditionTreeEnter(array &$cursor,array $node,int $index,string $pageKey): void {
     achbotConditionTreeNode($node,[$index]);

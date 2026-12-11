@@ -236,7 +236,7 @@ function achbotMethodPolicyAdminRoute(mysqli $db,int $actor,int $primary,array $
                 $current=achbotMethodPolicyCurrent($state,$now)['methods'][$e['method']];
                 if (achbotMethodPolicyEditorRebase($e,$current)) {
                     if (achbotMethodPolicyAdminTransition($db,$actor,$primary,$row,$update,$e)) {
-                        $notice=(($e['mode']??null)==='exemption' && !achbotMethodPolicyExemptionChanged($e))
+                        $notice=(($e['mode']??null)==='exemption' && !achbotMethodPolicyEditorDirty($e))
                             ?achbotMessage('payment.promotions.no_changes'):achbotMessage('method_policy.rebased');
                         answerCallbackQuery((string)($GLOBALS['callbackId']??''),$notice,true);
                         achbotMethodPolicyAdminRender($db,$actor,$row,$state,$now,$editors,$message);
@@ -253,7 +253,9 @@ function achbotMethodPolicyAdminRoute(mysqli $db,int $actor,int $primary,array $
                 }
                 return true;
             }
-            if ($action==='discard' || ($action==='back' && achbotMethodPolicyEditorReturnsToDetail($e))) {
+            if (($action==='discard' && ($e['mode']??null)==='exemption') ||
+                ($action==='discard_confirm' && $e['screen']==='discard_confirm') ||
+                ($action==='back' && achbotMethodPolicyEditorReturnsToDetail($e))) {
                 if (achbotMethodPolicyAdminTransition($db,$actor,$primary,$row,$update,null))
                     achbotMethodPolicyAdminEmit(achbotMethodPolicyAdminDetail($db,$state,$e['method'],$now),$actor,$message);
                 return true;

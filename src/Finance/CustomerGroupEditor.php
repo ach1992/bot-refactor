@@ -142,13 +142,13 @@ function achbotGroupVerifyProjection(mysqli $db,array $e): void {
 /** Single leaves remain intact until an actual edit. Root "everyone" is
  * the implicit empty tree; a nested explicit everyone is an ordinary leaf. */
 function achbotGroupTree(array $e): array {
-    if ($e['stages']) return $e['stages'][array_key_last($e['stages'])]['tree'];
+    if ($e['stages']) return achbotConditionTreeStagedRoot($e);
     $node=$e['draft']['definition'];
     if (isset($node['conditions'])) return $node;
     return ['kind'=>'all','conditions'=>$node['kind']==='everyone'?[]:[$node]];
 }
 function achbotGroupStoreTree(array &$e,array $node): void {
-    if ($e['stages']) $e['stages'][array_key_last($e['stages'])]['tree']=$node;
+    if ($e['stages']) {$root=&achbotConditionTreeStagedRoot($e);$root=$node;}
     else {
         $previous=$e['draft']['definition'];
         if (!$node['conditions']) $e['draft']['definition']=['kind'=>'everyone'];
@@ -211,7 +211,7 @@ function achbotGroupBackAction(array &$e): void {
     switch ($screen) {
         case 'name': $e['screen']='home';break;
         case 'tree':
-            if ($e['stages']) {$stage=array_pop($e['stages']);$e['page']=$stage['parent_page'];
+            if ($e['stages']) {$stage=achbotConditionTreeEndStage($e,'page');
                 if ($stage['index']!==null) achbotGroupForm($e,$stage['index'],'condition');}
             else $e['screen']='home';
             break;
@@ -253,14 +253,14 @@ function achbotGroupWorkingAction(mysqli $db,array &$e,string $action,int $now):
         elseif ($action==='check') {$e['screen']='check_input';$e['check_return']='home';}
         else throw new DomainException('promotion_editor_stale');
     } elseif ($screen==='tree') {
-        $node=achbotGroupTree($e);$page=$e['page'];
+        $node=achbotGroupTree($e);
         if ($action==='add') achbotGroupForm($e,null);
         elseif ($action==='subgroup' && $node['conditions']) {
-            $e['stages'][]=['tree'=>['kind'=>'all','conditions'=>[]],'index'=>null,'parent_page'=>$page];$e['page']=0;
+            achbotConditionTreeBeginStage($e,['kind'=>'all','conditions'=>[]],null,'page');
         } elseif ($action==='combination' && ($node['conditions']||$e['stages'])) {
             achbotGroupStoreTree($e,achbotConditionTreeToggleCombination($node));
         } elseif ($action==='group_confirm' && $e['stages']) {
-            achbotAudienceCompile($node,$now);$stage=array_pop($e['stages']);$e['page']=$stage['parent_page'];
+            achbotAudienceCompile($node,$now);$stage=achbotConditionTreeEndStage($e,'page');
             $e['form']=['index'=>$stage['index']];achbotGroupCommitLeaf($e,$node,$now);
         } elseif (preg_match('/^condition_([0-9]+)$/D',$action,$m)) {
             $index=achbotPromotionInputInt($m[1]);$child=$node['conditions'][$index]??null;
@@ -273,7 +273,7 @@ function achbotGroupWorkingAction(mysqli $db,array &$e,string $action,int $now):
         if ($action==='type') {$e['screen']='metrics';unset($f['direct']);}
         elseif ($action==='remove') $e['screen']='remove';
         elseif ($action==='nested' && isset($leaf['conditions'])) {
-            $e['stages'][]=['tree'=>$leaf,'index'=>$f['index'],'parent_page'=>$e['page']];$e['page']=0;$e['screen']='tree';unset($e['form']);
+            achbotConditionTreeBeginStage($e,$leaf,$f['index'],'page');$e['screen']='tree';unset($e['form']);
         } elseif ($action==='operator' && isset($leaf['operator'])) {
             $f['metric']=$metric;$f['direct']='operator';$e['screen']='operator';
         } elseif ($action==='value' && achbotPromoGuideLeafValueKey($leaf)!==null) {

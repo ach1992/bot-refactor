@@ -129,13 +129,29 @@ general gateway credential/availability administration.
 The method list shows actual availability and active-access-path counts.
 Opening a method displays the saved rules and availability without opening
 an editor draft. Edit opens a separate unsaved draft with active/paused
-counts for mandatory rules and alternative access paths. The common typed
-tree controls support nested groups, customer selection, amount/history
-values, route and phone conditions. The existing ALL/ANY toggle changes
-only the current group connective; both leaf-to-group conversion and
-subgroup creation retain the initial ALL/ANY choice. Pause/enable, rename, remove, preview, Save and discard are
-distinct actions. Removing a cap rule removes that cap; zero is literally
-zero, not an unlimited sentinel. Back returns to the parent and its page.
+counts for mandatory rules and alternative access paths. With no actual
+changes, Back exits to saved detail; after a change, Discard presents an
+explicit confirmation and Back preserves the working draft. Add Path and
+Add Mandatory Rule request a name first, then open a transient empty ALL
+condition tree. The new path is absent from the draft until its explicit
+confirmation; a single completed leaf retains its ordinary simple-path
+shape, while an authored multi-condition expression retains its grouping.
+New rules start paused unless explicitly enabled. No implicit everyone or
+nobody condition is inserted. Back abandons an unconfirmed construction
+and restores the original section and page. The common typed tree controls
+support nested groups, customer selection, amount/history values, route
+and phone conditions. New subgroups are staged independently until a valid
+explicit group confirmation; Back abandons that subgroup without changing
+its parent. The embedded customer-condition guide uses the same staged
+group behavior as the customer group editor. The existing ALL/ANY toggle
+changes only the current group connective; intentional leaf-to-group
+conversion and subgroup creation retain the initial ALL/ANY choice.
+Pause/enable, rename, remove, preview, Save and discard are distinct
+actions. Removing a cap rule removes that cap; zero is literally zero,
+not an unlimited sentinel. Back returns to the actual preceding step or
+parent and its page; read-only test results return through route and input
+before leaving the test. Final policy Save still requires an explicit
+validated preview.
 
 The saved detail also provides quick numeric Telegram ID exemptions and
 a selected-path ID list with search, add and remove. This edits ordinary
