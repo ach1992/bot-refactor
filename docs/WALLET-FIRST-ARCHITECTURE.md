@@ -582,8 +582,16 @@ successful payment counts and stored-order inventory remain separate measures.
 All receipt and incoming-payment reports share the terminal states paid,
 approved, and auto_cart_approved; declined is a rejected payment,
 not expiry or abandonment. Wallet spending is not another incoming payment.
-Customer Wallet totals/rankings exclude the configured owner and staff,
-not arbitrary early database IDs. New-purchase statistics use one combined purchase count: current completed
+All aggregate bot statistics (including scheduled aggregate sales reports)
+exclude the configured owner, current staff and explicitly excluded
+Telegram user IDs, not arbitrary early database IDs. The authorized
+Statistics menu edits the complete per-instance exclusion list in
+`BOT_STATES.statisticsExcludedUserIds`. It accepts normalized positive
+decimal IDs, deduplicates them, and clears the explicit list with zero.
+The current list applies to historical and current aggregates, before
+grouping, ranking and limiting. It does not change individual customer
+history, financial facts, payment eligibility, actual operational reports,
+or infrastructure counts. New-purchase statistics use one combined purchase count: current completed
 BUY operations contribute the original frozen quantity less cancelled
 ordinals, while historical unbound successful BUY invoices contribute the
 recorded requested quantity (at least one). The latter is the accepted

@@ -701,7 +701,8 @@ function achbotSharedAccountWorkSettledLocked(mysqli $db,array $peers): bool {
 }
 
 /** Original order deletion gate: optionally atomically claim the Native DELETE. */
-function achbotAutoRenewPrepareDeletion(mysqli $db, int $orderId,?array $expected=null,?callable $nativeClaim=null): bool {
+function achbotAutoRenewPrepareDeletion(mysqli $db, int $orderId,?array $expected=null,?callable $nativeClaim=null,
+    bool $expiredPhysical=false): bool {
     if ($orderId<=0) return false;
     try {
         $db->begin_transaction();
@@ -726,20 +727,26 @@ function achbotAutoRenewPrepareDeletion(mysqli $db, int $orderId,?array $expecte
         // For PasarGuard, atomically persist the original Native claim with
         // this local fence. A crash before remote preflight/DELETE is resumable
         // without guessing whether an unmarked external write happened.
-        if (!achbotServiceSubjectWorkSettledLocked($db,array_values(array_filter($peerOrders,
-            static fn($r)=>(int)$r['id']===$orderId)),true)) {
+        $subjects=$expiredPhysical?$peerOrders:array_values(array_filter($peerOrders,
+            static fn($r)=>(int)$r['id']===$orderId));
+        if (!achbotServiceSubjectWorkSettledLocked($db,$subjects,true)) {
             $db->rollback();return false;
         }
-        if ($nativeClaim!==null) $nativeClaim($db,$order);
+        if ($expiredPhysical && ($expected===null || $nativeClaim===null))
+            throw new RuntimeException('delete_physical_claim_missing');
+        if ($nativeClaim!==null) $nativeClaim($db,$order,$expiredPhysical?$subjects:null);
         // Durable deletion fence before remote DELETE. Any uncertain remote
         // result cannot cause an unattended repeated delete or new renewal.
         $stmt=$db->prepare("UPDATE orders_list SET status=0,autoRenew='off'
             WHERE id=? AND status=1");
-        $stmt->bind_param('i',$orderId);
-        $stmt->execute();
-        $changed=$stmt->affected_rows;
+        foreach ($subjects as $subject) {
+            $id=(int)$subject['id'];
+            $stmt->bind_param('i',$id);
+            if (!$stmt->execute() || $stmt->affected_rows!==1)
+                throw new RuntimeException('delete_guard_fence_unknown');
+        }
         $stmt->close();
-        if ($changed!==1 || $db->commit()!==true) throw new RuntimeException('delete_guard_commit_unknown');
+        if ($db->commit()!==true) throw new RuntimeException('delete_guard_commit_unknown');
         return true;
     } catch (Throwable $error) {
         try {$db->rollback();} catch (Throwable $ignored) {}
@@ -835,7 +842,8 @@ function achbotOrderRestoresCapacity(mysqli $db,array $order): bool {
  * eligible for a Cron-driven second remote deletion.
  */
 function achbotAutoRenewFinalizeDeletion(
-    mysqli $db, int $orderId, int $serverId, bool $restoreCapacity,string $reportMode,int $reportActor=0
+    mysqli $db, int $orderId, int $serverId, bool $restoreCapacity,string $reportMode,int $reportActor=0,
+    ?array $deleteSubjects=null,?array &$removedOrders=null
 ): bool {
     if ($orderId<=0 || $serverId<=0) return false;
     try {
@@ -849,13 +857,30 @@ function achbotAutoRenewFinalizeDeletion(
             (int)$row['server_id']!==$serverId) {
             $db->rollback(); return false;
         }
+        $rows=[$row];
+        if ($deleteSubjects!==null) {
+            // Only the verified, terminal original physical DELETE can remove
+            // the whole pinned set. This is never a local-only removal.
+            $ctx=achbotPgOrderContext($db,$orderId,true,false,true);
+            $saved=json_decode((string)$ctx['account']['mutation_snapshot'],true,64,JSON_THROW_ON_ERROR);
+            $rows=achbotPgDeleteReferences($db,$ctx,true,true);
+            if ($restoreCapacity || $ctx['account']['state']!=='deleted' ||
+                ($saved['action']??null)!=='delete' || ($saved['result']??null)!=='verified' ||
+                ($saved['delete_restore_capacity']??null)!==false ||
+                ($saved['delete_subjects']??null)!==$deleteSubjects ||
+                achbotPgDeleteSubjects($rows)!==$deleteSubjects)
+                throw new RuntimeException('pg_delete_local_scope_changed');
+            // A later user/staff recovery keeps the original expired outcome.
+            $reportMode='expired';$reportActor=0;
+        }
         $restoreServer=$restoreCapacity?achbotOrderCapacityServerLocked($db,$row,true):null;
         $stmt=$db->prepare("DELETE FROM orders_list WHERE id=? AND status=0");
-        $stmt->bind_param('i',$orderId);
-        $stmt->execute();
-        $removed=$stmt->affected_rows;
+        foreach ($rows as $removedRow) {
+            $id=(int)$removedRow['id'];$stmt->bind_param('i',$id);
+            if (!$stmt->execute() || $stmt->affected_rows!==1)
+                throw new RuntimeException('local_deletion_unconfirmed');
+        }
         $stmt->close();
-        if ($removed!==1) { $db->rollback(); return false; }
         if ($restoreServer!==null) {
             $stmt=$db->prepare("UPDATE server_info SET ucount=ucount+1
                 WHERE id=? AND ucount<2147483647");
@@ -866,8 +891,9 @@ function achbotAutoRenewFinalizeDeletion(
             if ($saved!==1) { $db->rollback(); return false; }
         }
         require_once __DIR__.'/OperationalReports.php';
-        achbotDeletionReportStageLocked($db,$row,$reportMode,$reportActor);
+        foreach ($rows as $removedRow) achbotDeletionReportStageLocked($db,$removedRow,$reportMode,$reportActor);
         if ($db->commit()!==true) throw new RuntimeException('delete_commit_unknown');
+        $removedOrders=$rows;
         return true;
     } catch (Throwable $error) {
         try {$db->rollback();} catch (Throwable $ignored) {}
@@ -875,5 +901,20 @@ function achbotAutoRenewFinalizeDeletion(
         if (preg_match('/^[a-z][a-z0-9_]{2,90}$/D',$reason)!==1) $reason='local_deletion_failed';
         error_log('achbot_auto_renew_local_deletion_deferred order_id='.$orderId.' code='.$reason);
         return false;
+    }
+}
+
+
+/** Notice only after verified physical absence and committed local removal. */
+function achbotExpiredSubscriptionDeletionNotice(array $order): void {
+    $msg=achbotMessage('notifications.warnings.msg.c7907b6342',[
+        'remark'=>htmlspecialchars((string)$order['remark'],ENT_QUOTES,'UTF-8')]);
+    try {
+        sendMessage($msg,json_encode(['inline_keyboard'=>[[[
+            'text'=>achbotMessage('legacy_buttons.back_to_main'),'callback_data'=>'mainMenu'
+        ]]]]),'HTML',(int)$order['userid']);
+    } catch (Throwable $error) {
+        error_log('achbot_expired_subscription_notice_deferred order_id='.(int)$order['id'].
+            ' class='.get_class($error));
     }
 }

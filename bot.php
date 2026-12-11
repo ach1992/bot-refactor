@@ -413,6 +413,8 @@ if (
 
 
 // تعریف آرایه‌ای برای تمام گزینه‌های آماری
+require_once __DIR__.'/src/Admin/StatisticsSettings.php';
+if (achbotStatisticsExclusionsRoute($connection,(int)$from_id,$update,$userInfo,$cancelKey)) return;
 $statOptions = [
     'botReports',
     'show_stats_menu',

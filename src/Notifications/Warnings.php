@@ -85,7 +85,7 @@ foreach ($deletions as $order) {
     // outbound owner. Manual recovery already uses this physical-account lease;
     // hold the SAME lease from the original Cron fence until remote/local
     // finality, not merely through the SQL claim. Never auto-replay a timeout.
-    $deleteLease=null;$deletionComplete=false;
+    $deleteLease=null;$deletionComplete=false;$removedOrders=[];
     try {
         require_once __DIR__.'/../Finance/OperationalReports.php';
         achbotOperationalReportRequireReady($connection);
@@ -104,11 +104,11 @@ foreach ($deletions as $order) {
         // Persist Cron's original no-restoration policy in the Native claim
         // IN THE SAME TRANSACTION as its order fence. A later explicit user
         // or staff recovery must honor this exact original decision.
-        $claim=$native?static function(mysqli $db,array $lockedOrder) use ($target): void {
-            achbotPgClaimOriginalDelete($db,$lockedOrder,$target,false);
+        $claim=$native?static function(mysqli $db,array $lockedOrder,?array $peers=null) use ($target): void {
+            achbotPgClaimOriginalDelete($db,$lockedOrder,$target,false,$peers);
         }:null;
         if (!achbotProviderDeletionTargetMatches($connection,$serverId,$remark,$target) ||
-            !achbotAutoRenewPrepareDeletion($connection,$id,$order,$claim)) continue;
+            !achbotAutoRenewPrepareDeletion($connection,$id,$order,$claim,$native)) continue;
         if (!$native) {
             $latest=achbotServiceObserve($serverId,$remark);
             if (!achbotServiceLifecycle($latest,time())['ended']) {
@@ -129,7 +129,8 @@ foreach ($deletions as $order) {
         }
         if (!is_object($result) || ($result->success??false)!==true ||
             ($native && ($result->delete_restore_capacity??null)!==false) ||
-            !achbotAutoRenewFinalizeDeletion($connection,$id,$serverId,false,'expired')) {
+            !achbotAutoRenewFinalizeDeletion($connection,$id,$serverId,false,'expired',0,
+                $result->delete_subjects??null,$removedOrders)) {
             error_log('achbot_warning_local_delete_deferred order_id='.$id);continue;
         }
         $deletionComplete=true;
@@ -142,11 +143,10 @@ foreach ($deletions as $order) {
         if ($deleteLease!==null) achbotPhysicalReleaseLock($connection,$deleteLease);
     }
     if (!$deletionComplete) continue;
-    achbotOperationalReportDispatch($connection,'delete:'.$id);
-    $msg=achbotMessage('notifications.warnings.msg.c7907b6342',['remark'=>htmlspecialchars($remark,ENT_QUOTES,'UTF-8')]);
-    sendMessage($msg,json_encode(['inline_keyboard'=>[[[
-        'text'=>\achbotMessage('legacy_buttons.back_to_main'),'callback_data'=>'mainMenu'
-    ]]]]),'HTML',(int)$order['userid']);
+    foreach ($removedOrders as $removed) {
+        achbotOperationalReportDispatch($connection,'delete:'.(int)$removed['id']);
+        achbotExpiredSubscriptionDeletionNotice($removed);
+    }
 
 }
 

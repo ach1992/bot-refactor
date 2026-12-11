@@ -83,8 +83,18 @@ function achbotSubscriptionDeleteConfirmed(mysqli $db,array $original,bool $owne
         $stage='local';
         $restoreCapacity=$result->delete_restore_capacity??null;
         if (!is_bool($restoreCapacity)) return 'review';
-        if (!achbotAutoRenewFinalizeDeletion($db,$orderId,$serverId,$restoreCapacity,$ownerView?'customer':'admin',$ownerView?0:$actor))
+        $removedOrders=[];
+        if (!achbotAutoRenewFinalizeDeletion($db,$orderId,$serverId,$restoreCapacity,$ownerView?'customer':'admin',$ownerView?0:$actor,
+            $result->delete_subjects??null,$removedOrders))
             return $provider==='pasarguard'?'local':'review';
+        // The caller still sends its ordinary confirmation/report. Other
+        // references of the original scheduled expiry receive their notices.
+        if (($result->delete_subjects??null)!==null) foreach ($removedOrders as $removed) {
+            if ((int)$removed['id']!==$orderId)
+                achbotOperationalReportDispatch($db,'delete:'.(int)$removed['id']);
+            if (!$ownerView || (int)$removed['id']!==$orderId)
+                achbotExpiredSubscriptionDeletionNotice($removed);
+        }
         return 'complete';
     } catch (Throwable $error) {
         $code=(string)$error->getMessage();

@@ -171,9 +171,20 @@ the same service engine and current agency pricing. The actual readback,
 ownership, original journal and reservation decide all effects; see
 [automatic renewal](AUTOMATIC-RENEWAL-SAFETY.md) and [Native API](PASARGUARD-CONTRACT.md).
 DELETE removes the actual verified remote account when permitted, not a
-silent transfer/detachment; preserve other references' evidence and
-capacity provenance. Import does not reserve capacity and cannot restore
-an unreserved slot. Nonpaid provisioning retains its own actor/entitlement
+silent transfer/detachment. An ended PasarGuard physical account with a
+matured existing deletion grace is claimed once regardless of how many
+intentional local subscriber references share it. Under the physical
+lease, lock and verify every current reference, retire unpaid subject work,
+defer unsettled funded/provider work, and pin the exact shared set in the
+original Native claim and local fences. Verify the original remote absence,
+then remove all pinned local order references and stage their reports in
+one transaction. An interrupted shared expiry may resume through an
+authorized original reference, not silently expand the claim or convert
+it to deletion of a reactivated account. Preserve financial history,
+Native provenance, replay evidence and the original scheduled no-capacity-
+restoration decision. Explicit manual deletion of a shared active account
+retains its existing protection. Import does not reserve capacity and
+cannot restore an unreserved slot. Nonpaid provisioning retains its own actor/entitlement
 and capacity rules without fictitious invoices.
 
 ## Verification

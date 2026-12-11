@@ -1232,19 +1232,24 @@ function getBotReportKeys($data = null, string|array|null &$reportBody=null, int
             [['text' => \achbotMessage('admin_settings.config.get_bot_report_keys.button.6d1fec5b8b'), 'callback_data' => 'stats_users']],
             [['text' => \achbotMessage('labels.admin_subscription_stats'), 'callback_data' => 'stats_orders']],
             [['text' => \achbotMessage('labels.admin_sales_stats'), 'callback_data' => 'stats_sales']],
+            [['text' => \achbotMessage('admin_settings.statistics_exclusions.menu'), 'callback_data' => 'stats_exclusions']],
             [['text' => \achbotMessage('labels.back_to_admin'), 'callback_data' => 'managePanel']]
         ]]);
     }
 
+    $excluded=achbotStatisticsExcludedIds($connection,(int)$admin,$GLOBALS['botState']??[]);
+    $userScope=achbotStatisticsScope('userid',$excluded);
+    $paymentScope=achbotStatisticsScope('user_id',$excluded);
+
     // بررسی دکمه‌ها
     $queries = [
-        'top_50_wallet' => "SELECT userid, wallet FROM users WHERE isAdmin != 1 AND userid<>? ORDER BY wallet DESC LIMIT 50",
-        'top_50_orders' => "SELECT userid, COUNT(*) as total_orders FROM orders_list GROUP BY userid ORDER BY total_orders DESC LIMIT 50",
-        'top_50_users_pays' => "SELECT user_id, SUM(price) as total_paid FROM pays WHERE ".achbotIncomingPaymentPredicate()." GROUP BY user_id ORDER BY total_paid DESC LIMIT 50"
+        'top_50_wallet' => "SELECT userid, wallet FROM users WHERE $userScope ORDER BY wallet DESC LIMIT 50",
+        'top_50_orders' => "SELECT userid, COUNT(*) as total_orders FROM orders_list WHERE $userScope GROUP BY userid ORDER BY total_orders DESC LIMIT 50",
+        'top_50_users_pays' => "SELECT user_id, SUM(price) as total_paid FROM pays WHERE ".achbotIncomingPaymentPredicate()." AND $paymentScope GROUP BY user_id ORDER BY total_paid DESC LIMIT 50"
     ];
 
     if (isset($queries[$data])) {
-        $result = fetchData($queries[$data],$data==='top_50_wallet'?['i',(int)$admin]:[]);
+        $result = fetchData($queries[$data]);
         if ($result->num_rows > 0) {
             $users = [];
             while ($row = $result->fetch_assoc()) {
@@ -1267,7 +1272,7 @@ function getBotReportKeys($data = null, string|array|null &$reportBody=null, int
 
     // بررسی دکمه 'agent_users_list'
     if ($data == 'agent_users_list') {
-        $sql = "SELECT userid, agent_date FROM users WHERE is_agent = 1";
+        $sql = "SELECT userid, agent_date FROM users WHERE is_agent = 1 AND $userScope";
         $result = fetchData($sql);
 
         if ($result->num_rows > 0) {
@@ -1300,24 +1305,24 @@ function getBotReportKeys($data = null, string|array|null &$reportBody=null, int
 
     // بررسی دکمه 'stats_users'
     if ($data == 'stats_users') {
-        $allUsers = fetchData("SELECT COUNT(*) AS total FROM users")->fetch_assoc()['total'];
-        $allOrders = fetchData("SELECT COUNT(*) AS total FROM orders_list")->fetch_assoc()['total'];
-        $usersWithOrders = fetchData("SELECT COUNT(*) AS total FROM users u WHERE EXISTS (SELECT 1 FROM orders_list o WHERE o.userid=u.userid)")->fetch_assoc()['total'];
+        $allUsers = fetchData("SELECT COUNT(*) AS total FROM users WHERE $userScope")->fetch_assoc()['total'];
+        $allOrders = fetchData("SELECT COUNT(*) AS total FROM orders_list WHERE $userScope")->fetch_assoc()['total'];
+        $usersWithOrders = fetchData("SELECT COUNT(*) AS total FROM users u WHERE ".achbotStatisticsScope('u.userid',$excluded)." AND EXISTS (SELECT 1 FROM orders_list o WHERE o.userid=u.userid)")->fetch_assoc()['total'];
         $usersWithoutOrders = $allUsers - $usersWithOrders;
-        $walletSum=number_format(fetchData("SELECT COALESCE(SUM(wallet),0) AS total FROM users WHERE isAdmin != 1 AND userid<>?",['i',(int)$admin])->fetch_assoc()['total']);
-        $agentUsers = fetchData("SELECT COUNT(*) as total FROM users WHERE is_agent = 1")->fetch_assoc()['total'];
+        $walletSum=number_format(fetchData("SELECT COALESCE(SUM(wallet),0) AS total FROM users WHERE $userScope")->fetch_assoc()['total']);
+        $agentUsers = fetchData("SELECT COUNT(*) as total FROM users WHERE is_agent = 1 AND $userScope")->fetch_assoc()['total'];
         
         $dayStart = strtotime("today");
-        $newToday = fetchData("SELECT COUNT(*) as total FROM users WHERE date >= ?", ["i", $dayStart])->fetch_assoc()['total'];
+        $newToday = fetchData("SELECT COUNT(*) as total FROM users WHERE date >= ? AND $userScope", ["i", $dayStart])->fetch_assoc()['total'];
 
         $weekStart = strtotime("-7 days");
-        $newWeek = fetchData("SELECT COUNT(*) as total FROM users WHERE date >= ?", ["i", $weekStart])->fetch_assoc()['total'];
+        $newWeek = fetchData("SELECT COUNT(*) as total FROM users WHERE date >= ? AND $userScope", ["i", $weekStart])->fetch_assoc()['total'];
 
         $monthStart = strtotime("-30 days");
-        $newMonth = fetchData("SELECT COUNT(*) as total FROM users WHERE date >= ?", ["i", $monthStart])->fetch_assoc()['total'];
+        $newMonth = fetchData("SELECT COUNT(*) as total FROM users WHERE date >= ? AND $userScope", ["i", $monthStart])->fetch_assoc()['total'];
 
         $month3Start = strtotime("-90 days");
-        $new3Month = fetchData("SELECT COUNT(*) as total FROM users WHERE date >= ?", ["i", $month3Start])->fetch_assoc()['total'];
+        $new3Month = fetchData("SELECT COUNT(*) as total FROM users WHERE date >= ? AND $userScope", ["i", $month3Start])->fetch_assoc()['total'];
 
         return $render([
             $fact(\achbotMessage('admin_settings.config.get_bot_report_keys.button.674417d275'),"$allUsers"),
@@ -1342,7 +1347,7 @@ function getBotReportKeys($data = null, string|array|null &$reportBody=null, int
 	
 	// بررسی دکمه 'plan_sales'
 	if ($data == 'plan_sales') {
-		$sql = "SELECT fileid, COUNT(*) as plan_count FROM orders_list GROUP BY fileid ORDER BY plan_count DESC";
+		$sql = "SELECT fileid, COUNT(*) as plan_count FROM orders_list WHERE $userScope GROUP BY fileid ORDER BY plan_count DESC";
 		$result = fetchData($sql);
 
 		if ($result->num_rows > 0) {
@@ -1381,20 +1386,20 @@ function getBotReportKeys($data = null, string|array|null &$reportBody=null, int
 		
         $reportNow=time();
         // تعداد خرید جدید در بازه زمانی مختلف
-        $ordersToday = achbotServicePurchaseCount($connection,$todayStart,$reportNow);
-        $ordersWeek = achbotServicePurchaseCount($connection,$weekStart,$reportNow);
-        $ordersMonth = achbotServicePurchaseCount($connection,$monthStart,$reportNow);
-        $ordersThreeMonth = achbotServicePurchaseCount($connection,$threeMonthStart,$reportNow);
+        $ordersToday = achbotServicePurchaseCount($connection,$todayStart,$reportNow,$excluded);
+        $ordersWeek = achbotServicePurchaseCount($connection,$weekStart,$reportNow,$excluded);
+        $ordersMonth = achbotServicePurchaseCount($connection,$monthStart,$reportNow,$excluded);
+        $ordersThreeMonth = achbotServicePurchaseCount($connection,$threeMonthStart,$reportNow,$excluded);
 
         // Renewal audits have neither add-on dimension, even for renewal
         // campaigns. A cross-dimensional add-on records positive units.
-        $renewalsToday = achbotServiceRenewalCount($connection,$todayStart,$reportNow);
-        $renewalsWeek = achbotServiceRenewalCount($connection,$weekStart,$reportNow);
-        $renewalsMonth = achbotServiceRenewalCount($connection,$monthStart,$reportNow);
-        $renewalsThreeMonth = achbotServiceRenewalCount($connection,$threeMonthStart,$reportNow);
+        $renewalsToday = achbotServiceRenewalCount($connection,$todayStart,$reportNow,$excluded);
+        $renewalsWeek = achbotServiceRenewalCount($connection,$weekStart,$reportNow,$excluded);
+        $renewalsMonth = achbotServiceRenewalCount($connection,$monthStart,$reportNow,$excluded);
+        $renewalsThreeMonth = achbotServiceRenewalCount($connection,$threeMonthStart,$reportNow,$excluded);
 
         $servers=fetchData("SELECT s.id,s.title,COUNT(o.server_id) AS subscriptions FROM server_info s
-            LEFT JOIN orders_list o ON o.server_id=s.id GROUP BY s.id,s.title ORDER BY s.id")->fetch_all(MYSQLI_ASSOC);
+            LEFT JOIN orders_list o ON o.server_id=s.id AND ".achbotStatisticsScope('o.userid',$excluded)." GROUP BY s.id,s.title ORDER BY s.id")->fetch_all(MYSQLI_ASSOC);
         $serverFacts=[];
         foreach ($servers as $server) {
             $serverFacts[]=$fact($server['title'].' (#'.$server['id'].')',
@@ -1429,7 +1434,7 @@ function getBotReportKeys($data = null, string|array|null &$reportBody=null, int
 		$endTimestamp = time();
 		$params = [];
 		$title = \achbotMessage('admin_settings.config.get_bot_report_keys.title.cbbecc9fa5');
-		$sql = "SELECT price, user_id, request_date FROM pays WHERE ".achbotIncomingPaymentPredicate();
+		$sql = "SELECT price, user_id, request_date FROM pays WHERE ".achbotIncomingPaymentPredicate()." AND $paymentScope";
 
 		if ($data == 'top_50_pays_month') {
 			$startTimestamp = strtotime('-30 days');
@@ -1483,7 +1488,7 @@ function getBotReportKeys($data = null, string|array|null &$reportBody=null, int
         $sales=achbotServiceSalesSummary($connection,[
             'today'=>$todayStart,'week'=>$weekStart,'month'=>$monthStart,
             'three'=>$threeMonthStart,'six'=>$sixMonthStart,'year'=>$oneYearStart
-        ],time());
+        ],time(),$excluded);
         $t=$sales['totals'];
         $salesTotal=$t['total'];
         $salesToday=$t['total_today'];$salesWeek=$t['total_week'];$salesMonth=$t['total_month'];
@@ -1624,7 +1629,7 @@ if (!function_exists('parseStatsDateRange')) {
 
 
 function calculateSalesBetweenDates($startDate, $endDate,?array $editor=null): bool {
-    global $connection, $cancelKey, $removeKeyboard;
+    global $connection, $cancelKey, $removeKeyboard, $admin;
 
     if (empty($startDate) || empty($endDate)) {
         sendMessage(\achbotMessage('admin_settings.config.calculate_sales_between_dates.message.91315a4cbe'), $cancelKey, "HTML");
@@ -1641,8 +1646,9 @@ function calculateSalesBetweenDates($startDate, $endDate,?array $editor=null): b
 
     require_once __DIR__.'/src/Finance/ServiceHistory.php';
     try {
-        $totalSales=achbotServiceSalesTotal($connection,$startTimestamp,$endTimestamp);
-        $totalPayments=achbotIncomingPaymentSummary($connection,null,$startTimestamp,$endTimestamp)['approved_count'];
+        $excluded=achbotStatisticsExcludedIds($connection,(int)$admin,$GLOBALS['botState']??[]);
+        $totalSales=achbotServiceSalesTotal($connection,$startTimestamp,$endTimestamp,$excluded);
+        $totalPayments=achbotIncomingPaymentSummary($connection,null,$startTimestamp,$endTimestamp,$excluded)['approved_count'];
     } catch (Throwable $e) {
         sendMessage(\achbotMessage('admin_settings.config.calculate_sales_between_dates.message.85858f5676'), $cancelKey, "HTML");
         error_log('achbot_sales_range_deferred class='.get_class($e));
