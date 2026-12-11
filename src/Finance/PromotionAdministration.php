@@ -25,7 +25,7 @@ function achbotPromotionAdminDraft(?array $row,string $mode,int $now,bool $inspe
         throw new DomainException('promotion_editor_closed');
     $config=$row===null?(in_array($mode,['gift','topup'],true)?[]:['routes'=>['standard','custom','renew'],'stack'=>false]):achbotPromotionRuleConfig($row,$now);
     $end=isset($row['ends_at'])?(int)$row['ends_at']:null;
-    if ($mode==='coupon' && (int)($row['expire_date']??0)>0) $end=$end===null?(int)$row['expire_date']:min($end,(int)$row['expire_date']);
+    if (in_array($mode,['coupon','gift','topup'],true) && (int)($row['expire_date']??0)>0) $end=$end===null?(int)$row['expire_date']:min($end,(int)$row['expire_date']);
     return ['id'=>$row===null?null:(int)$row['id'],'mode'=>$mode,'revision'=>$row===null?null:achbotPromotionRuleRevision($row),
         'title'=>(string)($row['title']??$row['hash_id']??''),'code'=>in_array($mode,['coupon','gift'],true)?(string)($row['hash_id']??''):'','config'=>$config,
         'type'=>$row['type']??'amount','amount'=>(int)($row['amount']??0),
@@ -93,6 +93,15 @@ function achbotPromotionAdminValidationRow(array $draft,?array $current,int $now
         'audience_type'=>'all','audience_user_id'=>null,'target_type'=>'all','target_id'=>null,
         'hash_id'=>in_array($mode,['coupon','gift'],true)?$draft['code']:($current['hash_id']??'draft'),'is_active'=>$current['is_active']??($mode==='coupon'?1:0),
         'archived_at'=>null,'ended_at'=>null];
+    if ($current!==null && in_array($mode,['gift','topup'],true)) {
+        // Existing legacy predicates and identity are not editable here. Preview
+        // exactly the policy that the shared update command will retain.
+        foreach (['hash_id','audience_type','audience_user_id','target_type','target_id','expire_date','used_by'] as $key)
+            $row[$key]=$current[$key];
+        if (empty($draft['schedule_changed'])) {
+            $row['starts_at']=$current['starts_at'];$row['ends_at']=$current['ends_at'];
+        }
+    }
     return $row;
 }
 /** Validate selected target identities at authoring/activation, before

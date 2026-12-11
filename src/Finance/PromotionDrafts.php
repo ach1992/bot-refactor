@@ -50,7 +50,7 @@ function achbotPromotionDraftSearch(?string $mode,string $query): array {
     $pattern='%'.strtr($query,['!'=>'!!','%'=>'!%','_'=>'!_']).'%';
     $title="JSON_UNQUOTE(JSON_EXTRACT(payload,'$.title')) LIKE ? ESCAPE '!'";
     $code="JSON_UNQUOTE(JSON_EXTRACT(payload,'$.code')) LIKE ? ESCAPE '!'";
-    if ($mode==='coupon') return [" AND ($title OR $code)",'ss',[$pattern,$pattern]];
+    if (in_array($mode,['coupon','gift'],true)) return [" AND ($title OR $code)",'ss',[$pattern,$pattern]];
     return [" AND $title",'s',[$pattern]];
 }
 function achbotPromotionDraftList(mysqli $db,int $actor,int $primary,string|array|null $after=null,?string $mode=null,?string $query=null): array {
@@ -77,7 +77,7 @@ function achbotPromotionDraftList(mysqli $db,int $actor,int $primary,string|arra
     foreach ($rows as &$r) {
         $draft=json_decode($r['payload'],true,512,JSON_THROW_ON_ERROR);
         $r['title']=(string)($draft['title']??'');
-        if ($r['mode']==='coupon') $r['code']=(string)($draft['code']??'');
+        if (in_array($r['mode'],['coupon','gift'],true)) $r['code']=(string)($draft['code']??'');
         unset($r['payload']);
     }
     unset($r);
@@ -196,9 +196,9 @@ function achbotPromotionDraftFacts(mysqli $db,array $row,int $actor,string $acti
         if ($aud===null) throw new DomainException('promotion_group_unavailable');
         $groups=$aud['segments'];$required=$aud['required'];$references=$aud['references']??$groups;
         $complete=$aud['definition']!==null;
-        $remaining=$mode==='coupon' && $current!==null
+        $remaining=$current!==null
             ?achbotPromotionAdminRemainingValue($db,$current,$draft,$locked)
-            :($current && !$draft['remaining_changed']?(int)$current['expire_count']:$draft['remaining']);
+            :$draft['remaining'];
         if (!$locked && $measure && $complete) $count=achbotAudienceCount($db,$aud['definition'],$now);
     }
     $token=substr(hash('sha256',achbotServiceJson([$row['draft_key'],$row['revision'],$actor,$action,$draft,$groups])),0,24);

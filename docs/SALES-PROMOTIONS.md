@@ -3,7 +3,7 @@
 The current source extends the existing discount and Wallet-first contracts
 ([product specification](PROJECT-SPEC.md), #252 and #236). Use the
 administrative hub «فروش و بازاریابی» with coupons, campaigns, customer groups, advertising,
-reports and saved drafts. Campaign, coupon and customer-group editors share the explicit-save working-draft
+reports and saved drafts. Campaign, coupon, Wallet gift, recharge bonus and customer-group editors share the explicit-save working-draft
 foundation: private working state is separate from the durable snapshot.
 Only explicit save or final confirmation writes a draft. Back from a dirty
 editor requires confirmation; resuming a saved draft does not replace its
@@ -474,9 +474,14 @@ file rebuild is part of ordinary cleanup.
 
 ## Reports and operational boundaries
 
-Search campaign/group/report lists by literal name. Per-rule report
-filters combine named route, server, plan and historical audience choices
-with preset or custom time windows. Archived entities remain selectable.
+Search campaign/group lists by literal name. The marketing report entry
+separates campaigns, coupons, Wallet gifts and recharge bonuses, with an
+advertising shortcut to the existing dispatch history. Per-kind report
+lists include terminal and archived rules and support literal search by
+name, numeric ID and (where applicable) code. Per-rule report filters
+combine historical audience choices with preset or custom time windows;
+route, server and plan apply only to commercial service rules. Archived
+entities remain selectable.
 Filter edits preserve the other choices; return to the originating
 search/page from the report, retaining the selected filters when reopening
 a report or selecting another rule in that list context. Optional advanced input accepts e.g.
@@ -505,9 +510,19 @@ or uncertain outcomes do not restore it.
 
 ## Wallet-only promotions
 
-The existing marketing editor supports gift codes and recharge rewards as
-separate rule kinds, using the same audience, schedule, revision, priority
-and allowance owners. Gift codes share the coupon namespace, default to
+The marketing editor supports gift codes and recharge rewards as separate
+rule kinds, using the common explicit-save working editor, named customer
+group selector, revision-bound previews and existing financial owners.
+Gift lists are code-centered, newest first, with copy/open and lifecycle
+actions. Recharge lists are title-centered and sorted by descending
+priority, then ascending ID; each shows its benefit and priority. Both
+support literal search, pagination, dedicated drafts and archive. Creation
+begins with code (gift) or name (recharge); existing gift codes are
+immutable. Saved details distinguish current allowance and historical
+credit evidence. Pause is explicit; reactivation requires a fresh
+revision-bound preview. New eligibility uses named groups; existing
+inline/legacy predicates and open drafts are retained for separately
+authorized reconciliation, not silently removed or expanded. Gift codes share the coupon namespace, default to
 one redemption per customer, and credit the existing Wallet without
 manufacturing a sale, service or payment. Both credit kinds are fungible.
 A recharge reward uses the original nominal amount (not a bank transfer
@@ -534,6 +549,10 @@ or authenticated gift-message sources, preserving unique original
 service identity and linking actual wallet credit. No separate balance
 or allowance engine is introduced. Gift and recharge reports distinguish
 verified principal, awarded and pending reward, and unique recipients.
+Gift reports count successful credit-backed redemptions, not paid orders.
+Current whole-rule capacity is separate from the filtered journal.
+Inconsistent original evidence is unknown, not a confirmed zero-value
+credit or a proven sale.
 
 ## Upgrade and validation
 

@@ -159,21 +159,28 @@ function achbotDiscountRevalidateLocked(mysqli $db,array $pay,array &$q): array 
 }
 
 // END Apply Discount
-/** One newest-first list for ordinary, archived and literal search views. */
-function achbotCouponListView(mysqli $db,int $page,?string $search=null,?string $token=null,bool $archived=false): array {
-    require_once __DIR__.'/PromotionEditor.php';
-    $where="rule_mode='coupon' AND ".($archived?'archived_at IS NOT NULL':'archived_at IS NULL');
-    $types='';$params=[];
+/** Shared ordered rule browser for management and historical reporting. */
+function achbotPromotionRulePage(mysqli $db,string $mode,int $page,?string $search,?bool $archived): array {
+    $where="rule_mode=?";$types='s';$params=[$mode];
+    if ($archived!==null) $where.=" AND ".($archived?'archived_at IS NOT NULL':'archived_at IS NULL');
     if ($search!==null) {
         $pattern='%'.strtr($search,['!'=>'!!','%'=>'!%','_'=>'!_']).'%';
-        $where.=" AND (hash_id LIKE ? ESCAPE '!' OR COALESCE(title,'') LIKE ? ESCAPE '!' OR CAST(id AS CHAR)=?)";
-        $types='sss';$params=[$pattern,$pattern,\AchBot\Presentation\Text\decimalDigits(trim($search))];
+        $where.=" AND (COALESCE(title,'') LIKE ? ESCAPE '!' OR CAST(id AS CHAR)=?";
+        $types.='ss';array_push($params,$pattern,\AchBot\Presentation\Text\decimalDigits(trim($search)));
+        if (in_array($mode,['coupon','gift'],true)) {$where.=" OR hash_id LIKE ? ESCAPE '!'";$types.='s';$params[]=$pattern;}
+        $where.=')';
     }
     $total=(int)achbotProviderRow($db,"SELECT COUNT(*) AS c FROM discounts WHERE $where",$types,$params)['c'];
     $pages=max(1,(int)ceil($total/20));$page=max(1,min($page,$pages));
-    $q=achbotProviderStatement($db,"SELECT * FROM discounts WHERE $where ORDER BY id DESC LIMIT ?,20",
+    $order=$mode==='topup'?'priority DESC,id ASC':'id DESC';
+    $q=achbotProviderStatement($db,"SELECT * FROM discounts WHERE $where ORDER BY $order LIMIT ?,20",
         $types.'i',[...$params,($page-1)*20]);
     $list=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
+    return [$list,$page,$pages];
+}
+function achbotCouponListView(mysqli $db,int $page,?string $search=null,?string $token=null,bool $archived=false): array {
+    require_once __DIR__.'/PromotionEditor.php';
+    [$list,$page,$pages]=achbotPromotionRulePage($db,'coupon',$page,$search,$archived);
     $keys=[];$now=time();$marker=$token??($archived?'a':'n');
     foreach ($list as $r) {
         $id=(int)$r['id'];$active=(int)$r['is_active'];

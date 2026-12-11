@@ -231,7 +231,7 @@ if(preg_match('/^toggleDiscount(\d+)_([01])_([a-f0-9]{16})(?:_([0-9]+))?$/D',$da
     return;
 }
 if(preg_match('/^copyHashId(\d+)$/D',$data,$m) && achbotAdminCanFor($connection,(int)$from_id,(int)$admin,'operations')){
-    $row=achbotProviderRow($connection,"SELECT hash_id FROM discounts WHERE id=? AND rule_mode='coupon'",'i',[(int)$m[1]]);
+    $row=achbotProviderRow($connection,"SELECT hash_id FROM discounts WHERE id=? AND rule_mode IN ('coupon','gift')",'i',[(int)$m[1]]);
     if ($row) sendMessage('<code>'.htmlspecialchars($row['hash_id'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8').'</code>',null,'HTML');
     return;
 }
