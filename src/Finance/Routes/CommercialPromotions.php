@@ -233,7 +233,7 @@ function achbotCommercialRoute(array $cached,?array $e,bool $callback,string $da
         $write=achbotPromoGuideInput($e,$input,$now);
         if (in_array($old['mode'],['coupon','gift'],true) && $old['id']===null && $field==='code') {
             $code=$e['draft']['code'];
-            if (achbotProviderRow($connection,"SELECT id FROM discounts WHERE hash_id=? AND rule_mode IN ('coupon','gift') AND archived_at IS NULL LIMIT 1",'s',[$code]))
+            if (achbotDiscountCodeConflict($connection,$code))
                 throw new DomainException('discount_code_exists');
             if ($old['title']==='' || $old['title']===$old['code']) $e['draft']['title']=$code;
         }

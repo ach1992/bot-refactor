@@ -118,13 +118,22 @@ function achbotDiscountCodeLease(mysqli $db,string $code): string {
     if (!preg_match('/\A[A-Za-z0-9_]{1,100}\z/D',$code)) throw new InvalidArgumentException('discount_code_invalid');
     return achbotDatabaseLockName($db,'discount-code:'.strtolower($code));
 }
+/** Observe the shared case-insensitive namespace without taking a
+ * lease or mutating allowance. Creation still holds its existing lease
+ * and uses the locking form at the definitive write. */
+function achbotDiscountCodeConflict(mysqli $db,string $code,bool $locked=false,?int $exceptId=null): bool {
+    $sql="SELECT id FROM discounts WHERE hash_id=? AND rule_mode IN ('coupon','gift') AND archived_at IS NULL";
+    $types='s';$values=[$code];
+    if ($exceptId!==null) {$sql.=' AND id<>?';$types.='i';$values[]=$exceptId;}
+    return achbotProviderRow($db,$sql.' LIMIT 1'.($locked?' FOR UPDATE':''),$types,$values)!==null;
+}
 function achbotDiscountInsertCouponLocked(mysqli $db,array $c): int {
     $lease=achbotDiscountCodeLease($db,$c['hash_id']);
     if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==1 ||
         (int)(achbotProviderRow($db,'SELECT IS_USED_LOCK(?)=CONNECTION_ID() AS held','s',[$lease])['held']??0)!==1)
         throw new DomainException('discount_code_lease_required');
     if (achbotDiscountTerms($c)===null) throw new DomainException('discount_configuration_invalid');
-    if (achbotProviderRow($db,"SELECT id FROM discounts WHERE hash_id=? AND rule_mode IN ('coupon','gift') AND archived_at IS NULL LIMIT 1 FOR UPDATE",'s',[$c['hash_id']]))
+    if (achbotDiscountCodeConflict($db,$c['hash_id'],true))
         throw new DomainException('discount_code_exists');
     $q=achbotProviderStatement($db,"INSERT INTO discounts
         (hash_id,type,amount,expire_date,expire_count,can_use,audience_type,audience_user_id,target_type,target_id,min_price,max_discount,

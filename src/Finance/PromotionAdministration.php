@@ -188,7 +188,7 @@ function achbotPromotionAdminSaveLocked(mysqli $db,int $actor,int $primary,array
             $lease=achbotDiscountCodeLease($db,$candidate['hash_id']);
             if ((int)(achbotProviderRow($db,'SELECT IS_USED_LOCK(?)=CONNECTION_ID() AS held','s',[$lease])['held']??0)!==1)
                 throw new DomainException('discount_code_lease_required');
-            if (achbotProviderRow($db,"SELECT id FROM discounts WHERE hash_id=? AND rule_mode IN ('coupon','gift') AND archived_at IS NULL LIMIT 1 FOR UPDATE",'s',[$candidate['hash_id']]))
+            if (achbotDiscountCodeConflict($db,$candidate['hash_id'],true))
                 throw new DomainException('discount_code_exists');
         }
         $q=achbotProviderStatement($db,"INSERT INTO discounts(hash_id,rule_mode,title,rule_config,type,amount,

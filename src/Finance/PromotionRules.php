@@ -235,7 +235,7 @@ function achbotPromotionEvaluate(mysqli $db,array $rule,int $uid,array $q,array 
     }
     if ($capacity!==null) {$reason=$capacity;return null;}
     $detail=null;
-    $fact=achbotPromotionEligibleFact($rule,$terms,$config,$route,$q,$segments,$reason,$now,$detail);
+    $fact=achbotPromotionEligibleFact($rule,$terms,$config,$route,$q,$segments,$now,$reason,$detail);
     if (!$locked && $audienceUnknown!==null && ($fact!==null || $detail==='promotion_cross_addon_native_unavailable')) {
         $uncertain=true;$reason=$audienceUnknown;return null;
     }
@@ -248,8 +248,8 @@ function achbotPromotionEvaluate(mysqli $db,array $rule,int $uid,array $q,array 
 
 /** Pure shared fact composition after the same target, audience and
  * capacity policy is established. Browsing never reserves allowance. */
-function achbotPromotionEligibleFact(array $rule,array $terms,array $config,string $route,array $q,array $segments,?string &$reason=null,?int $now=null,?string &$detail=null): ?array {
-    $now??=time();$detail=null;
+function achbotPromotionEligibleFact(array $rule,array $terms,array $config,string $route,array $q,array $segments,int $now,?string &$reason=null,?string &$detail=null): ?array {
+    $detail=null;
     $mode=$rule['rule_mode']??'coupon';
     $effects=achbotPromotionEffects($terms,$config);
     try {
@@ -310,8 +310,8 @@ function achbotPromotionCatalogue(mysqli $db,int $uid,int $primary,array $user,a
     foreach ($plans as $p) {
         $id=(int)$p['id'];$sid=(int)$p['server_id'];
         $price=achbotStandardPurchasePrice($user,$states,$id,$sid,(int)$p['price'],1,$uid,$primary);
-        $days=achbotPlanUnit($p,'days');
-        $volume=achbotPlanUnit($p,'volume');
+        $days=achbotPlanUnit($p,'days',false,$now);
+        $volume=achbotPlanUnit($p,'volume',false,$now);
         if ($price===null || (!$conditional && ($days===null || $volume===null))) continue;
         $pending[$id]=['plan'=>$p,'quote'=>['kind'=>'BUY','variant'=>$variant,'plan_id'=>$id,
             'server_id'=>$sid,'price'=>$price,'days'=>$days,'volume'=>$volume]];
@@ -331,7 +331,7 @@ function achbotPromotionCatalogue(mysqli $db,int $uid,int $primary,array $user,a
             achbotDiscountCapacityLocked($db,$rule,$uid,false)!==null) continue;
         foreach ($matching as $id) {
             $q=$pending[$id]['quote'];
-            $fact=$conditional?null:achbotPromotionEligibleFact($rule,$terms,$config,$variant,$q,$aud['segments']);
+            $fact=$conditional?null:achbotPromotionEligibleFact($rule,$terms,$config,$variant,$q,$aud['segments'],$now);
             if (!$conditional && $fact===null) continue;
             $results[$id]=['conditional'=>$conditional,'fact'=>$fact];
             unset($pending[$id]);

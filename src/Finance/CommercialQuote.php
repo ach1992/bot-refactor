@@ -12,19 +12,18 @@ require_once __DIR__.'/../Services/AutomaticRenewal.php';
  * Caller authorizes the instance and supplies its trusted primary identity.
  * No Telegram conversation, payment draft, provider call or hold is needed. */
 function achbotCommercialQuoteRequest(array $r): array {
-    achbotAudienceFields($r,['customer_id','route'],['plan_id','server_id','category_id','purchase_mode','quantity','days','volume','order_id','offer_id','coupon_code']);
-    $uid=achbotAudienceInt($r['customer_id'],1);
-    $route=$r['route'];
+    $route=$r['route']??null;
     if (!is_string($route)||!in_array($route,achbotPromotionRoutes(),true))
         throw new InvalidArgumentException('commercial_quote_route');
     $buy=in_array($route,['standard','custom'],true);
     $addon=in_array($route,['day','volume'],true);
-    $allowed=['customer_id','route','coupon_code'];
-    if ($buy) array_push($allowed,'plan_id','server_id','category_id','purchase_mode','quantity');
-    if ($route==='custom') array_push($allowed,'days','volume');
-    if (!$buy) $allowed[]='order_id';
-    if ($addon) $allowed[]='offer_id';
-    achbotAudienceFields($r,['customer_id','route'],array_values(array_diff($allowed,['customer_id','route'])));
+    $optional=['coupon_code'];
+    if ($buy) array_push($optional,'plan_id','server_id','category_id','purchase_mode','quantity');
+    if ($route==='custom') array_push($optional,'days','volume');
+    if (!$buy) $optional[]='order_id';
+    if ($addon) $optional[]='offer_id';
+    achbotAudienceFields($r,['customer_id','route'],$optional);
+    achbotAudienceInt($r['customer_id'],1);
     foreach (['plan_id','server_id','category_id','order_id','offer_id'] as $key)
         if (array_key_exists($key,$r)) achbotAudienceInt($r[$key],1,2147483647);
     if ($buy) {
@@ -60,8 +59,8 @@ function achbotCommercialQuoteUser(mysqli $db,int $uid): ?array {
 
 /** Resolve the actual current local offering, not caller-supplied prices.
  * Provider-dependent add-on conditions deliberately stay conditional.
- * The selected configured offer is evidence for a possible price, not
- * proof it wins the account's current exact Native Group scope. */
+ * Native local selection proves the price when scope precedence is
+ * decisive; otherwise the selected offer is a conditional candidate. */
 function achbotCommercialQuoteBase(mysqli $db,array $r,array $u,array $states,int $primary,int $now,array &$planMemo): array {
     $uid=$r['customer_id'];$route=$r['route'];
     $buy=in_array($route,['standard','custom'],true);$automatic=$route==='auto_renew';
@@ -218,9 +217,8 @@ function achbotCommercialScenario(mysqli $db,array $scenario,int $now): array {
     if ($mode==='coupon') {
         // Same nonarchived code namespace as authoring; a real rule edit
         // keeps its original code. No advisory lease or write is acquired.
-        $q=achbotProviderStatement($db,"SELECT id FROM discounts WHERE hash_id=? AND rule_mode IN ('coupon','gift') AND archived_at IS NULL",'s',[$row['hash_id']]);
-        try {foreach ($q->get_result() as $r) if ((int)$r['id']!==$id) throw new DomainException('discount_code_exists');}
-        finally {$q->close();}
+        if (achbotDiscountCodeConflict($db,$row['hash_id'],false,$id))
+            throw new DomainException('discount_code_exists');
     }
     return ['rule'=>$row,'group'=>$group,'at'=>$at,'mode'=>$mode,'id'=>$id,
         'revision'=>hash('sha256',achbotServiceJson([$draft,$group,$at]))];
