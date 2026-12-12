@@ -374,8 +374,8 @@ before release; do not rename or reuse another candidate's manifest as proof. Us
 diagnostics](INSTALL-DIAGNOSTICS.md) for the selected release's matching
 schema and source. Source test results never authorize a real financial,
 Native, Telegram, Cron, migration or deployment effect. Maintain distinct
-publication and installed acceptance in [#204](https://github.com/ach1992/bot-refactor/issues/204)
-and [#183](https://github.com/ach1992/bot-refactor/issues/183).
+publication and installed acceptance in [#204](https://github.com/ach1992/freedom-shop/issues/204)
+and [#183](https://github.com/ach1992/freedom-shop/issues/183).
 
 Current subscription-action and agency tests cover both SQL reporting modes,
 literal scoped search, actual private update identity and stale editor

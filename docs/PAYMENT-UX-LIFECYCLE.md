@@ -70,7 +70,7 @@ checkout/message projection and the merchant configuration workflow.
   quote, financial journal, Native identity/effect and historical evidence;
   refresh stale unissued quotes rather than silently repricing them.
   Concurrent editors must not overwrite a newer relevant business value.
-  [Owner decision #236](https://github.com/ach1992/bot-refactor/issues/236#issuecomment-7227556409).
+  [Owner decision #236](https://github.com/ach1992/freedom-shop/issues/236#issuecomment-7227556409).
 
 - Positive base-price plans are commercial offerings; zero-base-price
   plans are dedicated to trials. Ordinary, custom, bulk and representative

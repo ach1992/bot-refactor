@@ -16,7 +16,7 @@ Extract **only the verified runtime ZIP** into the chosen bot directory. Keep th
 
 ## 2. Match and verify the package
 
-Obtain the release's runtime ZIP, manifest and checksum list from [GitHub Releases](https://github.com/ach1992/bot-refactor/releases). GitHub's automatic Source code archive is a setup-source snapshot, not the verified runtime ZIP. Obtain a private repository checkout at the manifest's exact `candidate` commit for schema files and verification tools; do not use latest main with an older runtime.
+Obtain the release's runtime ZIP, manifest and checksum list from [GitHub Releases](https://github.com/ach1992/freedom-shop/releases). GitHub's automatic Source code archive is a setup-source snapshot, not the verified runtime ZIP. Obtain a private repository checkout at the manifest's exact `candidate` commit for schema files and verification tools; do not use latest main with an older runtime.
 
 Verify the trusted checksum list and run the matching verifier from that private checkout:
 

@@ -1391,7 +1391,11 @@ def validate_proof(name: str, raw: str) -> dict:
             return {"cases": len(reported), "case_names": reported}
     if name == "updater_foundation" and (
             proof.get("owned_fixture") is not True or proof.get("production_mutations") != 0
-            or not {"adjacent_stable", "corrupt_archive", "active_writer_drain",
+            or not {"adjacent_stable", "immutable_repository_asset_endpoint",
+                    "rename_and_transfer_preserve_pins", "replaced_asset_changes_pin",
+                    "changed_asset_size_changes_pin", "changed_asset_digest_changes_pin",
+                    "unpublished_asset_rejected", "duplicate_asset_name_rejected",
+                    "corrupt_archive", "active_writer_drain",
                     "interrupted_mixed_runtime_resumed", "private_and_unknown_preserved",
                     "runtime_rollback_exact_modes", "third_version_not_overwritten",
                     "single_operation_lease", "independent_private_state",

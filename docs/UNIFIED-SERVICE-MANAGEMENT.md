@@ -1,8 +1,8 @@
 # Server, plan and subscription lifecycle
 
 This is the Owner-approved management and user-visible lifecycle contract
-([original management decisions](https://github.com/ach1992/bot-refactor/issues/37),
-[physical transfer #112](https://github.com/ach1992/bot-refactor/issues/112)).
+([original management decisions](https://github.com/ach1992/freedom-shop/issues/37),
+[physical transfer #112](https://github.com/ach1992/freedom-shop/issues/112)).
 The Wallet-first implementation ships PasarGuard only; source-owned provider
 registration keeps common server/plan/account workflows extensible.
 
@@ -98,7 +98,7 @@ diagnosis, not an old migration or a synthetic success.
 ### Transfer verification
 
 Use the [fresh schema](FRESH-INSTALL.md), [Native API contract](PASARGUARD-CONTRACT.md)
-and [CI validation](CI-VALIDATION.md). The [installed acceptance #183](https://github.com/ach1992/bot-refactor/issues/183)
+and [CI validation](CI-VALIDATION.md). The [installed acceptance #183](https://github.com/ach1992/freedom-shop/issues/183)
 owns separately authorized operator/provider validation.
 
 ## Import and subscription views
@@ -192,5 +192,5 @@ and capacity rules without fictitious invoices.
 The current [CI contract](CI-VALIDATION.md) covers onboarding,
 provider/account identity, management permissions, stale updates, import
 aliases, ownership, lifecycle, scoped plans and presentation. The [installed
-acceptance work item](https://github.com/ach1992/bot-refactor/issues/183)
+acceptance work item](https://github.com/ach1992/freedom-shop/issues/183)
 owns actual operator/Native/Telegram proof.

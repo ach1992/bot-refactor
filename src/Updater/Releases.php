@@ -13,8 +13,9 @@ require_once __DIR__ . '/Package.php';
 /** Official, public AChBot release catalog. No user-supplied package URL. */
 final class Releases
 {
-    private const API = 'https://api.github.com/repos/ach1992/bot-refactor';
-    private const DOWNLOAD = 'https://github.com/ach1992/bot-refactor/releases/download/';
+    // GitHub's repository identity survives owner/name changes. Asset IDs
+    // belong to this catalog; mutable browser download URLs are not identity.
+    private const API = 'https://api.github.com/repositories/1414837380';
 
     /**
      * Select the next published Stable, not merely the latest.
@@ -75,8 +76,7 @@ final class Releases
                 throw new \RuntimeException('release_asset_missing:' . $kind);
             }
             $a = $matches[0];
-            $url = self::DOWNLOAD . $tag . '/' . $name;
-            if (($a['browser_download_url'] ?? null) !== $url || ($a['state'] ?? null) !== 'uploaded' ||
+            if (($a['state'] ?? null) !== 'uploaded' ||
                 !is_int($a['id'] ?? null) || $a['id'] <= 0 || !is_int($a['size'] ?? null) || $a['size'] <= 0) {
                 throw new \RuntimeException('release_asset_invalid:' . $kind);
             }
@@ -84,7 +84,8 @@ final class Releases
             if ($digest !== null && (!is_string($digest) || preg_match('/\Asha256:[0-9a-f]{64}\z/D', $digest) !== 1)) {
                 throw new \RuntimeException('release_asset_digest_invalid:' . $kind);
             }
-            $result[$kind] = ['id' => $a['id'], 'name' => $name, 'size' => $a['size'], 'url' => $url,
+            $result[$kind] = ['id' => $a['id'], 'name' => $name, 'size' => $a['size'],
+                'url' => self::API . '/releases/assets/' . $a['id'],
                 'sha256' => $digest === null ? null : substr($digest, 7)];
         }
         return $result;
@@ -141,7 +142,9 @@ final class Releases
                 CURLOPT_SSL_VERIFYPEER => true, CURLOPT_SSL_VERIFYHOST => 2,
                 CURLOPT_USERAGENT => 'AChBot-Updater', CURLOPT_CONNECTTIMEOUT => 15,
                 CURLOPT_LOW_SPEED_LIMIT => 1, CURLOPT_LOW_SPEED_TIME => 60,
-                CURLOPT_HTTPHEADER => ['Accept: application/vnd.github+json', 'X-GitHub-Api-Version: 2022-11-28'],
+                CURLOPT_HTTPHEADER => [
+                    'Accept: ' . ($expectedSize === null ? 'application/vnd.github+json' : 'application/octet-stream'),
+                    'X-GitHub-Api-Version: 2022-11-28'],
                 CURLOPT_WRITEFUNCTION => static function ($handle, string $bytes) use ($output, $expectedSize, &$written, &$oversized): int {
                     $len = strlen($bytes);
                     if ($expectedSize !== null && $len > $expectedSize - $written) {
