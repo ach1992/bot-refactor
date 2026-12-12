@@ -96,6 +96,10 @@ def classify_unowned_copy(tokens: list[dict]) -> tuple[list[str], int]:
         path = item["path"]
         if path == "index.php":
             standalone_web += 1
+        elif path == "src/Updater/Panel.php":
+            # The independent recovery surface explicitly owns its minimal
+            # copy (AGENTS.md); it must work without a bot catalog/bootstrap.
+            continue
         elif (path, raw) not in KNOWN_NONCOPY:
             violations.append(f"{path}:{item['line']}:{raw[:120]}")
     return violations, standalone_web
@@ -292,7 +296,7 @@ def source_call_inventory(sources: dict[str, str]) -> dict[str, dict]:
     scans = _scan_php_calls(payload)
     check(set(scans) == set(sources), "source_call_inventory_incomplete")
     expected_indirect = {
-        ("bot.php", "$label"),
+        ("botRuntime.php", "$label"),
         ("messages/loader.php", "$key"),
         ("src/Finance/ReceiptHelpers.php", "$codeKey"),
         ("src/Finance/ReceiptHelpers.php", "$key"),
@@ -545,6 +549,13 @@ def main() -> None:
     else:
         raise AssertionError("missing_key_negative_not_rejected")
     check(web_literal_count == 0, "uncatalogued_standalone_web_copy")
+    recovery_panel=sources["src/Updater/Panel.php"]
+    check("messages/loader.php" not in recovery_panel and
+          "achbotMessage(" not in recovery_panel and
+          "src/Updater/Preparation.php" in recovery_panel,
+          "updater_panel_coupled_to_bot_catalog")
+    check(len(classify_unowned_copy([dict(fake[0],path="src/Updater/Package.php")])[0])==1,
+          "updater_nonpanel_copy_negative")
     check(not PERSIAN.search(sources["index.php"]),
           "index_inline_HTML_or_JS_copy_outside_catalog")
     check('placeholder="example@email.com"' not in sources["index.php"] and

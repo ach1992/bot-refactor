@@ -3,7 +3,8 @@
 
 The current tracked PHP entrypoints and application directories define the
 runtime. No archived source, legacy V9 member inventory, old baseInfo template,
-customer data, SQL migrations, or private config is read.
+customer data, consolidated installer SQL, or private config is packaged.
+A declared adjacent release-owned migration may be included.
 """
 from __future__ import annotations
 
@@ -20,9 +21,10 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 ROOT_FILES = frozenset({
-    "baseInfo.example.php", "bot.php", "config.php", "health.php", "index.php"
+    "baseInfo.example.php", "bot.php", "botRuntime.php", "config.php", "health.php", "index.php"
 })
-RUNTIME_DIRS = ("src/", "pay/", "phpqrcode/", "settings/", "messages/")
+RUNTIME_DIRS = ("src/", "pay/", "phpqrcode/", "settings/", "messages/", "update/")
+IDENTITY_MEMBER = "update/identity.php"
 # Canonical source inputs; the install ZIP carries just one legal file.
 NOTICE_FILES = frozenset({
     "LICENSE", "THIRD-PARTY-NOTICES.md", "LICENSES/WizWiz-MIT.txt",
@@ -80,6 +82,8 @@ def member_blobs(*, include_notices: bool = False) -> dict[str, str]:
         raise RuntimeError("Missing Stable user/admin language catalog")
     if not any(n.startswith("src/") for n in names):
         raise RuntimeError("Missing Stable application source")
+    if IDENTITY_MEMBER in names:
+        raise RuntimeError("Runtime identity is generated from the exact candidate, not tracked source")
     if (ROOT / "baseInfo.php").exists():
         raise RuntimeError("Private baseInfo.php is present in source checkout")
     if any((ROOT / name).is_symlink() or not (ROOT / name).is_file() for name in names):
@@ -94,8 +98,8 @@ def members() -> list[str]:
 
 def package_members() -> list[str]:
     """Executable members and the single consolidated LICENSE."""
-    return [name for name in member_blobs(include_notices=True)
-            if name == "LICENSE" or name not in NOTICE_FILES]
+    return sorted([name for name in member_blobs(include_notices=True)
+            if name == "LICENSE" or name not in NOTICE_FILES] + [IDENTITY_MEMBER])
 
 
 def committed_bytes(name: str, blob: str) -> bytes:
@@ -124,6 +128,49 @@ def license_record(data: bytes, inputs: dict[str, str]) -> dict:
     return {"size": len(data), "sha256": sha256(data), "source_git_blobs": inputs}
 
 
+def update_transition(files: dict) -> dict:
+    """Release-owned adjacent transition; target commit/tree live in the manifest."""
+    path = "update/transition.json"
+    raw = committed_bytes(path, git("rev-parse", "HEAD:" + path).decode().strip())
+    spec = json.loads(raw)
+    if (not isinstance(spec, dict)
+            or set(spec) != {"predecessor", "predecessor_schema_sha256",
+                             "migration", "rollback_compatible"}
+            or not isinstance(spec["predecessor"], str)
+            or not re.fullmatch(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", spec["predecessor"])
+            or not isinstance(spec["predecessor_schema_sha256"], str)
+            or not re.fullmatch("[0-9a-f]{64}", spec["predecessor_schema_sha256"])
+            or type(spec["rollback_compatible"]) is not bool):
+        raise ValueError("Invalid adjacent release transition")
+    schema = sha256(git("show", "HEAD:database/current-schema.sql"))
+    migration = spec["migration"]
+    if migration is None:
+        if schema != spec["predecessor_schema_sha256"]:
+            raise ValueError("Schema changed without an adjacent migration")
+        if "update/migration.php" in files:
+            raise ValueError("Undeclared migration payload")
+    elif migration != "update/migration.php" or migration not in files:
+        raise ValueError("Missing release-owned adjacent migration")
+    return {"protocol": 1, **spec, "target_schema_sha256": schema}
+
+
+def runtime_identity(candidate: str, tree: str) -> bytes:
+    # One executable, deterministic identity marker, like the generated
+    # distribution LICENSE. A real web request returns these compiled bytes,
+    # never the candidate supplied by an operation or HTTP request.
+    if not all(re.fullmatch("[0-9a-f]{40}", v) for v in (candidate, tree)):
+        raise ValueError("Invalid runtime identity")
+    return ("<?php\n"
+            "if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}\n"
+            "return ['candidate'=>'"+candidate+"','tree'=>'"+tree+"'];\n").encode("ascii")
+
+
+def runtime_identity_record(candidate: str, tree: str) -> dict:
+    data = runtime_identity(candidate, tree)
+    return {"size": len(data), "sha256": sha256(data),
+            "generated_from": {"candidate": candidate, "tree": tree}}
+
+
 def build() -> tuple[bytes, dict]:
     head, tree, stamp = identity()
     files = {}
@@ -131,8 +178,12 @@ def build() -> tuple[bytes, dict]:
     with zipfile.ZipFile(binary, "w", compression=zipfile.ZIP_DEFLATED,
                          compresslevel=9) as archive:
         blobs = member_blobs(include_notices=True)
-        for name, actual in blobs.items():
-            if name == "LICENSE":
+        for name in sorted(set(blobs) | {IDENTITY_MEMBER}):
+            actual = blobs.get(name)
+            if name == IDENTITY_MEMBER:
+                data = runtime_identity(head, tree)
+                files[name] = runtime_identity_record(head, tree)
+            elif name == "LICENSE":
                 data, inputs = license_bundle(blobs)
                 files[name] = license_record(data, inputs)
             elif name in NOTICE_FILES:
@@ -158,7 +209,8 @@ def build() -> tuple[bytes, dict]:
         "files": files,
         "private_config_included": False,
         "sql_data_included": False,
-        "schema_migration_included": False,
+        "schema_migration_included": "update/migration.php" in files,
+        "update": update_transition(files),
         "production_approved": False,
         "deploy_approved": False,
     }

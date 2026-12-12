@@ -153,7 +153,7 @@ require $root.'/src/Finance/Routes/AdminWallet.php';
 // matching their actual order in bot.php. Do not recreate a test-only
 // approximation of the cancellation behavior.
 if (!empty($spec['run_real_manage_panel_route'])) {
-    $botSource=file_get_contents($root.'/bot.php');
+    $botSource=file_get_contents($root.'/botRuntime.php');
     $marker='if($data == "managePanel"';
     $following="if(\$data == 'reciveApplications')";
     if (substr_count($botSource,$marker)!==1 ||

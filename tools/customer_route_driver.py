@@ -173,7 +173,7 @@ function answerCallbackQuery(...$a){$GLOBALS['events'][]=['ack',...$a];}
 function sendAction(...$a){}
 function achbotNotifyAdmins(...$a){$GLOBALS['events'][]=['notice'];return true;}
 function fixtureSection($start,$end){
-    $source=file_get_contents($GLOBALS['root'].'/bot.php');
+    $source=file_get_contents($GLOBALS['root'].'/botRuntime.php');
     $a=strpos($source,$start);$b=strpos($source,$end,$a);
     if ($a===false || $b===false) throw new RuntimeException('fixture_source_boundary');
     return str_replace('__DIR__',var_export($GLOBALS['root'],true),substr($source,$a,$b-$a));

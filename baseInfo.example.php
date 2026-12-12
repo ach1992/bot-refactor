@@ -11,6 +11,11 @@ $admin = 0;
 $botUsername = 'REPLACE_WITH_BOT_USERNAME';
 $joinLink = 'https://t.me/REPLACE_WITH_PRIVATE_CHANNEL';
 
+// Optional per-installation updater login. Provision privately through the
+// trusted local administration path; there is no default credential.
+// $updaterUsername = 'YOUR_PRIVATE_UPDATER_USERNAME';
+// $updaterPasswordHash = 'PHP_PASSWORD_HASH_FROM_LOCAL_ADMINISTRATION';
+
 // Optional per-installation Telegram Bot API routing; omit for Telegram's
 // normal hosted API and its existing webhook source ranges. Use only a trusted
 // server; the bot's token and messages are sent to this endpoint.

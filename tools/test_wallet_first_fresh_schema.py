@@ -121,7 +121,7 @@ if (($argv[4]??'')==='settings_menu') {
     $db->query("DELETE FROM setting WHERE type='BOT_STATES'");
     // Exercise the actual toggle route and writer on the empty document.
     // No real webhook or Telegram requests leave the disposable harness.
-    $source=file_get_contents($root.'/bot.php');
+    $source=file_get_contents($root.'/botRuntime.php');
     $start=strpos($source,'if(($data=="botSettings"');
     $end=strpos($source,'if(($data=="gateWays_Channels"',$start);
     if ($start===false || $end===false) throw new RuntimeException('settings_route_missing');

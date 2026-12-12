@@ -3,7 +3,8 @@
 This guide is for a **new bot with a new, empty database**. Select a published
 Stable release and its exact tagged runtime manifest and setup source.
 Existing instances continue on their current database; this guide is not
-an upgrade or data repair procedure. There is no automatic schema upgrade.
+an upgrade or data repair procedure. For updater-capable Stable releases, see
+[per-instance adoption and adjacent upgrades](UPDATER.md).
 
 ## 1. Prepare the installation
 

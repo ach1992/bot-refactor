@@ -39,7 +39,7 @@ class ImpactTests(unittest.TestCase):
         notices = set(package_current.NOTICE_FILES)
         self.assertTrue(runtime.isdisjoint(notices))
         self.assertTrue(all(path.endswith(".php") for path in runtime))
-        expected = runtime | {"LICENSE"}
+        expected = runtime | {"LICENSE", package_current.IDENTITY_MEMBER}
         self.assertEqual(set(package_current.package_members()), expected)
         zipped, metadata = package_current.build()
         self.assertEqual(set(metadata["files"]), expected)
@@ -61,6 +61,10 @@ class ImpactTests(unittest.TestCase):
                 self.assertIn((ROOT / path).read_bytes(), bundled)
             for path in runtime:
                 self.assertEqual(archive.read(path), (ROOT / path).read_bytes())
+            self.assertEqual(archive.read(package_current.IDENTITY_MEMBER),
+                package_current.runtime_identity(metadata["candidate"],metadata["tree"]))
+            self.assertEqual(metadata["files"][package_current.IDENTITY_MEMBER],
+                package_current.runtime_identity_record(metadata["candidate"],metadata["tree"]))
             # Prove the simple country check runs from the deployed package.
             with tempfile.TemporaryDirectory(prefix="achbot-phone-package-") as temp:
                 archive.extractall(temp)
@@ -164,12 +168,21 @@ class ImpactTests(unittest.TestCase):
 
     def test_cron_worker_ownership_not_stub_paths(self):
         for path, suite in (("settings/cronRunner.php","cron_runner"),
+                            ("settings/CronExecution.php","cron_runner"),
                             ("src/Jobs/Checkpoint.php","broadcast_delivery"),
                             ("src/Notifications/Warnings.php","delete_reconfirmation_cron")):
             plan=self.plan(("M",path))
+            expected={suite}
+            if path=="settings/cronRunner.php":
+                expected.update({"updater_foundation","updater_database"})
+            elif path=="settings/CronExecution.php":
+                expected.add("updater_database")
             self.assertEqual(set(plan["selected"]) - ci_impact.SOURCE_AUDITS,
-                             {suite},path)
+                             expected,path)
         self.assertNotIn("cron_runner",self.plan(("M","src/Finance/AutomaticRenewal.php"))["selected"])
+        for path in ("src/Updater/Gate.php","src/Updater/CronQualification.php"):
+            self.assertIn("cron_runner",self.plan(("M",path))["selected"])
+
 
     def test_full_and_unknown_base(self):
         plan = self.plan(full=True)
@@ -703,7 +716,7 @@ class ImpactTests(unittest.TestCase):
         self.assertIn("current_copy_ownership",display["selected"])
 
     def test_php_fixture_comment_boundaries_are_not_inert(self):
-        path = "bot.php"
+        path = "botRuntime.php"
         marker = "// Final ordinary-editor cancellation"
         original = (ROOT / path).read_text()
         self.assertIn(marker, self.sources["tools/customer_route_driver.py"])

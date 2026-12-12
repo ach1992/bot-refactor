@@ -342,7 +342,7 @@ def check():
     # The archived utility definition in Core.php is not an active call.
     runtime=(ROOT/'src',ROOT/'pay',ROOT/'settings')
     active=[p for base in runtime for p in base.rglob('*.php')]
-    active.extend(ROOT/name for name in ('bot.php','config.php','index.php','health.php'))
+    active.extend(ROOT/name for name in ('bot.php','botRuntime.php','config.php','index.php','health.php'))
     obsolete=[str(p.relative_to(ROOT)) for p in active
               if 'getNextPortAndIncrease(' in p.read_text()]
     assert not obsolete,obsolete

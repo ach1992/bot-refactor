@@ -113,7 +113,8 @@ def main() -> int:
                                          args.trusted_manifest_sha256, args.expect_commit)
         # Reject arbitrary paths before opening even one installed file.
         if (head != metadata["candidate"] or tree != metadata["tree"] or
-                metadata.get("schema_migration_included") is not False or
+                metadata.get("schema_migration_included") is not ("update/migration.php" in metadata["files"]) or
+                metadata.get("update") != package_current.update_transition(metadata["files"]) or
                 set(metadata["files"]) != set(package_current.package_members())):
             raise ValueError("not the exact current source inventory")
         # The root LICENSE in the archive is assembled from verbatim
@@ -123,8 +124,10 @@ def main() -> int:
             package_current.member_blobs(include_notices=True))
         if metadata["files"]["LICENSE"] != package_current.license_record(license_data, inputs):
             raise ValueError("generated license differs from exact source notices")
+        if metadata["files"].get(package_current.IDENTITY_MEMBER) != package_current.runtime_identity_record(head,tree):
+            raise ValueError("generated serving identity differs from exact source")
         source_files = {name: value for name, value in metadata["files"].items()
-                        if name != "LICENSE"}
+                        if name not in {"LICENSE", package_current.IDENTITY_MEMBER}}
         source_metadata = dict(metadata, files=source_files, file_count=len(source_files))
         for path, manifest in ((ROOT, source_metadata), (args.runtime_dir, metadata)):
             verified = verify_install(path, manifest, head)

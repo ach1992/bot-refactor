@@ -6,6 +6,7 @@
 
 # Runtime state, logs and backups
 /backup/
+/.achbot-updater/
 /error_log*
 /settings/error_log*
 /admins_list_check.txt

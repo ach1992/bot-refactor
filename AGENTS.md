@@ -23,7 +23,10 @@ Issues, CI, published tags and installed state are different authorities.
 - Preserve approved user/admin-visible wording, navigation, naming, reports
   and business policies unless explicitly approved first. The two
   [message catalogs](messages/README.md) own static copy; preserve incoming
-  administrator messages and literal native config bytes. Permissions are
+  administrator messages and literal native config bytes. The standalone
+  updater recovery panel keeps its minimal interface copy independent of
+  the replaceable bot catalogs so a broken runtime cannot disable recovery.
+  Permissions are
   enforced independently of notification receiving.
 - Require current actor/owner/instance, immutable original amount/target
   and durable once-only evidence before financial or Native effects.

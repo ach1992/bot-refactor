@@ -82,7 +82,8 @@ DELETE_VARIANTS = {
 }
 # The actual coordinator test copies the coordinator/catalogs but replaces
 # worker bodies. Literal paths of synthetic stand-ins are not runtime coverage.
-CRON_FIXTURE_RUNTIME = {"settings/cronRunner.php"}
+CRON_FIXTURE_RUNTIME = {"settings/cronRunner.php", "settings/CronExecution.php",
+                        "src/Updater/Gate.php", "src/Updater/CronQualification.php"}
 # The single deletion driver contains the actual warning route only in Cron.
 DELETE_ROUTE_SECTIONS = {"src/Notifications/Warnings.php": {"cron"}}
 
@@ -97,7 +98,7 @@ def expand_families(names):
 
 # Modules that define the shared runtime contract rather than a leaf feature.
 SHARED = (
-    "bot.php", "config.php", "baseInfo.example.php", "database/*",
+    "bot.php", "botRuntime.php", "config.php", "baseInfo.example.php", "database/*",
     "src/Database/*", "src/Admin/Access.php", "messages/loader.php",
     "src/Telegram/UpdateBindings.php", "src/Telegram/Conversation.php",
     "src/Telegram/UserProfile.php", "src/Telegram/Transport.php",
@@ -267,7 +268,7 @@ GROUPS = (
      "storage_maintenance wallet_first_service_execution wallet_first_fresh_schema wallet_first_manual wallet_first_hosted broadcast_delivery broadcast_automation operational_report_outbox agency_current native_import_alias_duplicate nonpaid_trial_bulk current_wallet_promotions"),
     ("src/Jobs/Checkpoint.php",
      "broadcast_delivery"),
-    ("settings/cronRunner.php",
+    ("settings/cronRunner.php settings/CronExecution.php src/Updater/Gate.php src/Updater/CronQualification.php",
      "cron_runner"),
     ("src/Notifications/Warnings.php",
      "delete_reconfirmation_cron"),
@@ -366,7 +367,7 @@ BEHAVIORAL_CATALOG_SUITES = {
 }
 NO_PHP = {"telegram_e2e_driver", "installed_runtime_verification"}
 # Only the listed non-native checks actually use a MariaDB fixture.
-OTHER_DB = {"wallet_transfer", "current_native_provenance"}
+OTHER_DB = {"wallet_transfer", "current_native_provenance", "updater_database"}
 
 
 # Declarative scheduling weights do not change test selection or proof
@@ -439,8 +440,8 @@ def docs_only(path):
 
 def runtime_path(path):
     return path.endswith(".php") and (path in {
-        "bot.php", "config.php", "baseInfo.example.php", "index.php", "health.php"}
-        or path.startswith(("src/", "pay/", "settings/", "messages/", "phpqrcode/")))
+        "bot.php", "botRuntime.php", "config.php", "baseInfo.example.php", "index.php", "health.php"}
+        or path.startswith(("src/", "pay/", "settings/", "messages/", "phpqrcode/", "update/")))
 
 
 def git(*args):

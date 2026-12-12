@@ -86,7 +86,7 @@ if ($x['op']==='report') {
     $sourceMessage+=($x['rich']??false)?['rich_message'=>['blocks'=>[]]]:['text'=>'Fixture'];
     $update=json_decode(json_encode(['callback_query'=>['data'=>$data,'from'=>['id'=>$from_id,'is_bot'=>false],
         'message'=>$sourceMessage]],JSON_THROW_ON_ERROR));
-    $source=file_get_contents($root.'/bot.php');
+    $source=file_get_contents($root.'/botRuntime.php');
     $start=strpos($source,'$statOptions = [');$end=strpos($source,"require __DIR__ . '/src/Admin/Roles.php';",$start);
     if ($start===false || $end===false) throw new RuntimeException('stats_route_boundary');
     register_shutdown_function(static function(){echo json_encode(['result'=>$GLOBALS['events']],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);});

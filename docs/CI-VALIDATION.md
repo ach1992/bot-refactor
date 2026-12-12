@@ -367,7 +367,9 @@ repository source, not the served runtime. The planner regression proof
 rebuilds that library and checks byte-for-byte identity. When publishing
 a release, accompany the runtime ZIP with access to its exact corresponding
 source archive (including build scripts and component source), excluding
-private configuration and customer data. Verify the archive and checksums
+private configuration and customer data. The release-owned adjacent
+transition metadata and optional migration contract are defined in
+[Updater](UPDATER.md). Verify the archive and checksums
 before release; do not rename or reuse another candidate's manifest as proof. Use [fresh installation](FRESH-INSTALL.md) and [installed-runtime
 diagnostics](INSTALL-DIAGNOSTICS.md) for the selected release's matching
 schema and source. Source test results never authorize a real financial,

@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TARGETS = (
     # Retired gateway-editor sends are replaced by the actual canonical
     # editor HTML/notice regression in the gateway_admin suite.
-    ('bot.php', 'add_panel_group.message.01f02c2ac6'),
+    ('botRuntime.php', 'add_panel_group.message.01f02c2ac6'),
     ('src/Finance/Routes/WalletTransfer.php', 'wallet_transfer_restart.message.1286cd29ed'),
     ('src/Finance/Routes/ManualReceipts.php', 'broadcast.routes.pm_noop.message.72fe3f7c5d'),
     ('src/Plans/Intervals.php', 'admin_settings.management.review_required'),
