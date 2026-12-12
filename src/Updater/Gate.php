@@ -38,8 +38,8 @@ final class Gate
             ($before['mode'] & 0077) !== 0 || $before['uid'] !== $parent['uid']) {
             throw new \RuntimeException('activation_lock_unsafe');
         }
-        // Read-only even when the existing scheduler runs as root.
-        $fp = @fopen($path, 'rn');
+        // Read-only and close-on-exec. Cron explicitly passes its worker lease.
+        $fp = @fopen($path, 'rne');
         if ($fp === false) throw new \RuntimeException('activation_lock_unavailable');
         $actual = fstat($fp);
         clearstatcache(true, $path);

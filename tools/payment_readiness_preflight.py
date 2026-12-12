@@ -113,7 +113,8 @@ def main() -> int:
                                          args.trusted_manifest_sha256, args.expect_commit)
         # Reject arbitrary paths before opening even one installed file.
         if (head != metadata["candidate"] or tree != metadata["tree"] or
-                metadata.get("schema_migration_included") is not False or
+                metadata.get("schema_migration_included") is not ("update/migration.php" in metadata["files"]) or
+                metadata.get("update") != package_current.update_transition(metadata["files"]) or
                 set(metadata["files"]) != set(package_current.package_members())):
             raise ValueError("not the exact current source inventory")
         # The root LICENSE in the archive is assembled from verbatim

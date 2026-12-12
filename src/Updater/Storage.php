@@ -52,16 +52,16 @@ final class Storage
         return $path;
     }
 
-    /** Exclusive-create private lock inode; never remove or replace it. */
+    /** Exclusive-create a close-on-exec private lock inode; never replace it. */
     public function lock(string $name, bool $blocking = true)
     {
         $path = $this->file($name);
         $old = umask(0077);
         try {
-            $fp = @fopen($path, 'xn');
+            $fp = @fopen($path, 'xne');
             if ($fp === false) {
                 $path = $this->file($name);
-                $fp = @fopen($path, 'rn');
+                $fp = @fopen($path, 'rne');
             }
         } finally { umask($old); }
         if ($fp === false) throw new \RuntimeException('private_lock_unavailable');

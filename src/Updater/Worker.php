@@ -56,8 +56,8 @@ final class Worker
         $log = $directory.'/worker.log';
         $old = umask(0077);
         try {
-            if (is_file($log) && !is_link($log)) $fp=@fopen($log,'ab');
-            else $fp=@fopen($log,'xb');
+            if (is_file($log) && !is_link($log)) $fp=@fopen($log,'abe');
+            else $fp=@fopen($log,'xbe');
         } finally { umask($old); }
         if ($fp === false) throw new \RuntimeException('worker_log_unavailable');
         try {
