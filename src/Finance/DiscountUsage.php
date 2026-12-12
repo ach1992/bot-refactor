@@ -121,11 +121,9 @@ function achbotDiscountCodeLease(mysqli $db,string $code): string {
 /** Observe the shared case-insensitive namespace without taking a
  * lease or mutating allowance. Creation still holds its existing lease
  * and uses the locking form at the definitive write. */
-function achbotDiscountCodeConflict(mysqli $db,string $code,bool $locked=false,?int $exceptId=null): bool {
-    $sql="SELECT id FROM discounts WHERE hash_id=? AND rule_mode IN ('coupon','gift') AND archived_at IS NULL";
-    $types='s';$values=[$code];
-    if ($exceptId!==null) {$sql.=' AND id<>?';$types.='i';$values[]=$exceptId;}
-    return achbotProviderRow($db,$sql.' LIMIT 1'.($locked?' FOR UPDATE':''),$types,$values)!==null;
+function achbotDiscountCodeConflict(mysqli $db,string $code,bool $locked=false): bool {
+    return achbotProviderRow($db,"SELECT id FROM discounts WHERE hash_id=? AND rule_mode IN ('coupon','gift')
+        AND archived_at IS NULL LIMIT 1".($locked?' FOR UPDATE':''),'s',[$code])!==null;
 }
 function achbotDiscountInsertCouponLocked(mysqli $db,array $c): int {
     $lease=achbotDiscountCodeLease($db,$c['hash_id']);

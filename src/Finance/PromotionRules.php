@@ -198,7 +198,7 @@ function achbotPromotionEvaluateLocked(mysqli $db,array $rule,int $uid,array $q,
  * accepts it. The persisted representation and lock order are unchanged. */
 function achbotPromotionEvaluate(mysqli $db,array $rule,int $uid,array $q,array $plan,int $now,bool $automatic,
     bool $locked,?int $userRowId,?string &$reason,bool &$uncertain,?array &$attribution=null,bool $capture=false,
-    ?array $prospectiveGroup=null): ?array {
+    ?array $prospectiveGroup=null,?array &$audienceMemo=null): ?array {
     $uncertain=false;
     if ($locked && (!isset($rule['id']) || $prospectiveGroup!==null))
         throw new LogicException('promotion_hypothetical_admission');
@@ -210,7 +210,16 @@ function achbotPromotionEvaluate(mysqli $db,array $rule,int $uid,array $q,array 
         $segments=achbotPromotionAudienceLocked($db,$rule,$config,$uid,$now,$attribution,$capture);
         if ($segments===null) {$reason='discount_not_for_user';return null;}
     } else {
-        $policy=achbotPromotionAudienceDefinition($db,$rule,$config,$now,false,true);
+        // This memo is scoped to one read-only snapshot and one scenario.
+        // Cache only the finite discovered campaign policies, never user
+        // membership/capacity or arbitrary coupon requests.
+        $cache=$audienceMemo!==null&&($rule['rule_mode']??null)==='campaign';
+        $key=$rule['id']??'prospective';
+        if ($cache&&array_key_exists($key,$audienceMemo)) $policy=$audienceMemo[$key];
+        else {
+            $policy=achbotPromotionAudienceDefinition($db,$rule,$config,$now,false,true);
+            if ($cache) $audienceMemo[$key]=$policy;
+        }
         $segments=$policy['segments']??[];
         if ($policy===null || $policy['definition']===null || $userRowId===null) {
             $audienceUnknown='promotion_audience_unavailable';

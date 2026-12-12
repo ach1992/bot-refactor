@@ -161,8 +161,10 @@ admission-time validation.
 - `achbotCommercialQuoteVisit($db, $primary, $requests, $visit,
   $scenario = null, $configuration = null)` streams an iterable of
   requests to a callback and returns counts. It shares one consistent
-  read-only SQL snapshot and the active campaign lookup, and reuses the
-  latest identical plan lookup. An existing caller-owned transaction must
+  read-only SQL snapshot and the active campaign lookup, reuses immutable
+  observed campaign definitions within each ordinary/prospective context,
+  and reuses the latest identical plan lookup. Customer-specific facts
+  and capacity eligibility are not cached across customers. An existing caller-owned transaction must
   already be a consistent read-only snapshot. The visitor does not impose a
   record count limit or retain the results. The caller owns external
   delivery, authorization, pagination, deduplication and batch failure
@@ -253,7 +255,8 @@ The scenario uses the same authoring validation row and typed rule/group
 owner. It may name an existing `rule_id` with optional
 `expected_revision` to compare an edit against its current policy,
 retaining original usage and holds. Existing coupon codes are immutable;
-new coupon scenarios use `mode: "coupon"` and a new `terms.code`,
+an ambiguous existing code remains ambiguous in the scenario, just as
+in actual Checkout. New coupon scenarios use `mode: "coupon"` and a new `terms.code`,
 entered explicitly in the quote request to apply. Accepted terms are the
 native title, config, monetary type/amount/min/cap, schedule start/end,
 priority and remaining/per-user limit. A new scenario may specify

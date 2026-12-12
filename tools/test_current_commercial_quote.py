@@ -3,6 +3,7 @@
 No production data, provider transport, or new payment/discount implementation."""
 from __future__ import annotations
 import itertools
+import hashlib
 import json
 import subprocess
 import time
@@ -27,15 +28,17 @@ if ($op==='read' || $op==='batch') {
     if ($op==='read')
         $out=achbotCommercialQuoteRead($db,$admin,$x['request'],$scenario,[]);
     else {
-        $counts=[];$sum=0;$start=hrtime(true);
+        $counts=[];$sum=0;$digest=hash_init('sha256');$bytes=0;$start=hrtime(true);
         $summary=achbotCommercialQuoteVisit($db,$admin,$x['requests'],
-            static function(array $row)use(&$counts,&$sum):void{
+            static function(array $row)use(&$counts,&$sum,$digest,&$bytes):void{
                 $v=$row['ordinary']['final_price_toman']??null;
                 if ($v!==null) $sum+=$v;
                 $status=$row['ordinary']['status'];$counts[$status]=($counts[$status]??0)+1;
+                hash_update($digest,$row['customer_id'].':'.$status.':'.($v===null?'null':$v)."\n");
+                $bytes+=strlen(json_encode($row,JSON_THROW_ON_ERROR));
             },$scenario,[]);
         $out=['summary'=>$summary,'observed'=>$counts,'sum'=>$sum,
-            'seconds'=>(hrtime(true)-$start)/1e9,'peak_bytes'=>memory_get_peak_usage(true)];
+            'seconds'=>(hrtime(true)-$start)/1e9,'peak_bytes'=>memory_get_peak_usage(true),'digest'=>hash_final($digest),'result_bytes'=>$bytes];
     }
 } elseif ($op==='activate_oracle') {
     // Separate disposable-fixture operation, never part of the read contract.
@@ -49,6 +52,18 @@ if ($op==='read' || $op==='batch') {
         $preview=achbotPromotionAdminPreview($db,$row,$now,true);
         achbotPromotionAdminStateLocked($db,$admin,$admin,$id,'enable',$preview['token'],$now);
         $db->commit();$out=['id'=>$id,'group'=>$g['id']];
+    } catch (Throwable $e) {$db->rollback();throw $e;}
+} elseif ($op==='edit_oracle') {
+    // Existing rule edit through Native authoring, independent of simulation.
+    $s=$x['scenario'];$now=time();$db->begin_transaction();
+    try {
+        $row=achbotPromotionAdminRule($db,$s['rule_id'],$s['mode'],true);
+        $draft=array_replace(achbotPromotionAdminDraft($row,$s['mode'],$now),$s['terms']);
+        $draft['remaining_changed']=array_key_exists('remaining',$s['terms']);
+        $draft['schedule_changed']=array_key_exists('start',$s['terms'])||array_key_exists('end',$s['terms']);
+        $id=achbotPromotionAdminSaveLocked($db,$admin,$admin,$draft,$now,
+            hash('sha256','fixture-edit:'.json_encode($s)),hash('sha256','fixture-input:'.json_encode($s)));
+        $db->commit();$out=['id'=>$id];
     } catch (Throwable $e) {$db->rollback();throw $e;}
 } elseif ($op==='actual') {
     $id=$x['pay'];$uid=$x['uid'];$states=achbotPayUxCurrentDocument($db,'BOT_STATES',false);
@@ -233,6 +248,39 @@ def verify_quotes():
         assert checksum()==before
         sql("UPDATE discounts SET expire_count=-1 WHERE id=21")
         cases.append('commercial_quote_scenario_priority_explicit_coupon_legacy_usage_and_cap_explanations')
+        # Edit the actual existing rule, then compare a fresh real Checkout
+        # with the preceding read-only hypothetical result. No new rule ID.
+        coupon_edit={'mode':'coupon','rule_id':21,'terms':{'title':'Edited coupon','amount':35,'cap':12}}
+        before=checksum()
+        hypothetical=read(request(coupon_code='QUOTE_CODE'),scenario=coupon_edit,reader=True)['prospective']
+        assert hypothetical['coupon']['rule_id']==21 and hypothetical['coupon']['prospective'],hypothetical
+        assert checksum()==before
+        assert call('edit_oracle',scenario=coupon_edit)=={'id':21}
+        actual=oracle(request(coupon_code='QUOTE_CODE'),1001,'standard',callback='selectPlan7_1_none')
+        assert actual['final_price_toman']==hypothetical['final_price_toman'] and actual['units']==hypothetical['units']
+        assert actual['coupon']['rule_id']==21 and actual['coupon']['capped_fields']==hypothetical['coupon']['capped_fields']
+        # Existing ambiguous codes do not acquire a winner merely because
+        # one of their definitions is edited in a hypothetical scenario.
+        sql(f"""INSERT INTO discounts(id,hash_id,type,amount,expire_date,expire_count,can_use,rule_mode,title,rule_config)
+            VALUES (91,'quote_code','percent',15,0,-1,-1,'coupon','Collision','{js(coupon)}')""")
+        before=checksum()
+        ambiguous=read(request(coupon_code='QUOTE_CODE'),scenario=coupon_edit,reader=True)
+        assert ambiguous['ordinary']['coupon_reason']=='discount_not_found',ambiguous
+        assert ambiguous['prospective']['coupon_reason']=='discount_not_found' and ambiguous['prospective']['offer_outcome']['status']=='ineligible',ambiguous
+        assert checksum()==before
+        assert call('edit_oracle',scenario=coupon_edit)=={'id':21}
+        assert read(request(coupon_code='QUOTE_CODE'),reader=True)['ordinary']['coupon_reason']=='discount_not_found'
+        sql("DELETE FROM discounts WHERE id=91; UPDATE discounts SET amount=10,max_discount=0,title='Explicit coupon' WHERE id=21")
+        campaign_edit={'mode':'campaign','rule_id':11,'terms':{'title':'Edited campaign','amount':30,'cap':0,'priority':21}}
+        before=checksum()
+        hypothetical=read(request(),scenario=campaign_edit,reader=True)['prospective']
+        assert checksum()==before and hypothetical['campaign']['rule_id']==11,hypothetical
+        assert call('edit_oracle',scenario=campaign_edit)=={'id':11}
+        actual=oracle(request(),1001,'standard',callback='selectPlan7_1_none')
+        assert actual['final_price_toman']==hypothetical['final_price_toman'] and actual['units']==hypothetical['units']
+        sql("UPDATE discounts SET amount=20,max_discount=15,priority=20,title='Current' WHERE id=11")
+        cases.append('commercial_quote_existing_rule_edit_native_checkout_and_ambiguous_code_parity')
+
         # Unknown original timestamp cannot become a negative audience fact.
         sql("""INSERT INTO customer_segments(id,title,definition,revision) VALUES
             (71,'Unknown history','{"kind":"history","metric":"buy","operator":"at_least","count":1,"days":30}',REPEAT('a',32));
@@ -264,7 +312,64 @@ def verify_quotes():
         assert large['summary']['count']==1000 and large['observed']=={'qualified':1000},large
         assert large['sum']==86000 and checksum()==before,large
         cases.append('commercial_quote_stream_distinct_customers_no_mutation')
-        print(json.dumps({'measurement_repeated':batch,'measurement_distinct':large},separators=(',',':')))
+        # Distinct scoped history, positive/negative/unknown membership.
+        # Match each streamed result to an independent expected digest.
+        sql("""INSERT INTO customer_segments(id,title,definition,revision) VALUES
+            (72,'Scoped history','{"kind":"all","conditions":[{"kind":"history","metric":"buy","operator":"at_least","count":6,"days":30},{"kind":"net_spend","operator":"at_least","amount":600,"days":30}]}',REPEAT('a',32));
+            UPDATE discounts SET rule_config=JSON_SET(rule_config,'$.segments',JSON_ARRAY(72)) WHERE id=11""")
+        stamp=int(time.time())
+        for start in range(3000,4000,100):
+            rows=[]
+            for uid in range(start,start+100):
+                for i in range(8):
+                    ts=0 if uid%3==2 and i<4 else stamp-(i+1)*86400
+                    rows.append(f"('quote-scale-{uid}-{i}',{uid},'BUY_SUB',{100 if uid%3!=1 else 25},{ts},'paid',7,2)")
+            sql("INSERT INTO pays(hash_id,user_id,type,price,request_date,state,plan_id,server_id) VALUES "+",".join(rows))
+        before=checksum()
+        rich=call('batch',requests=[request(uid) for uid in range(3000,4000)],reader=True)
+        counts={};total=0;digest=hashlib.sha256()
+        for uid in range(3000,4000):
+            status='conditional' if uid%3==2 else 'qualified'
+            price=86 if uid%3==0 else (101 if uid%3==1 else None)
+            counts[status]=counts.get(status,0)+1
+            total+=price or 0
+            digest.update(f"{uid}:{status}:{price if price is not None else 'null'}\n".encode())
+        assert rich['summary']['count']==1000 and rich['observed']==counts and rich['sum']==total,rich
+        assert rich['digest']==digest.hexdigest() and checksum()==before,rich
+        cases.append('commercial_quote_complex_history_stream_complete_digest')
+        # Restore the rule's ordinary audience for the integrated harness.
+        sql("UPDATE discounts SET rule_config=JSON_REMOVE(rule_config,'$.segments') WHERE id=11")
+
+        # The advanced fact module is introduced by the separate #321 package.
+        if (ROOT/"src/Customers/HistoryFacts.php").is_file():
+            # Effective combined candidate: native graph and commercial reads.
+            sql("""INSERT INTO customer_segments(id,title,definition,revision) VALUES
+                (81,'Native leaf','{"kind":"users","ids":[1001]}',REPEAT('a',32)),
+                (82,'Native parent','{"kind":"segment_ref","segments":[81]}',REPEAT('b',32)),
+                (83,'Extra group','{"kind":"users","ids":[2002]}',REPEAT('c',32));
+                UPDATE discounts SET rule_config=JSON_SET(rule_config,'$.segments',JSON_ARRAY(82)) WHERE id=11;""")
+            before=checksum()
+            q=read(request(),reader=True)['ordinary']
+            assert q['status']=='qualified' and q['campaign']['rule_id']==11,q
+            original_revision=q['campaign']['group_revisions'][0]['revision']
+            p2=dict(proposal,terms=dict(proposal['terms'],config={'routes':['standard'],'stack':True,'segments':[82]}),
+                    prospective_group={'kind':'segment_ref','segments':[83]})
+            for uid in (1001,2002):
+                q=read(request(uid),scenario=p2,reader=True)['prospective']
+                assert q['offer_outcome']['status']=='applied',q
+            assert checksum()==before
+            sql("""UPDATE customer_segments SET definition='{"kind":"users","ids":[2002]}' WHERE id=81""")
+            before=checksum()
+            q=read(request(2002),reader=True)['ordinary']
+            assert q['campaign']['group_revisions'][0]['revision']!=original_revision,q
+            assert checksum()==before
+            sql("UPDATE customer_segments SET archived_at=UTC_TIMESTAMP(6) WHERE id=81")
+            before=checksum()
+            q=read(request(2002),reader=True)['ordinary']
+            assert q['final_price_toman'] is None and 'promotion_audience_unknown' in q['conditional_reasons'],q
+            assert checksum()==before
+            cases.append('combined_native_graph_commercial_revision_unknown_and_prospective_reference')
+        print(json.dumps({'measurement_repeated':batch,'measurement_distinct':large,'measurement_history':rich},separators=(',',':')))
     return cases
 
 if __name__=='__main__':
