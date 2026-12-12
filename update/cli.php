@@ -10,12 +10,13 @@ require_once dirname(__DIR__).'/src/Updater/Preparation.php';
 use AchBot\Updater\Instance;
 use AchBot\Updater\Storage;
 use AchBot\Updater\Preparation;
+use AchBot\Updater\Worker;
 
 try {
     $root=dirname(__DIR__);
     $action=$argv[1]??'status';
-    if (!in_array($action,['doctor','adopt','check','status','prepare'],true) ||
-        count($argv)!==($action==='adopt'?3:2) && !(count($argv)===1&&$action==='status')) {
+    if (!in_array($action,['doctor','adopt','check','status','prepare','worker','recover-preparation'],true) ||
+        count($argv)!==(in_array($action,['adopt','worker'],true)?3:2) && !(count($argv)===1&&$action==='status')) {
         throw new RuntimeException('usage: php update/cli.php doctor|adopt VERSION|check|status|prepare');
     }
     $instance=Instance::read($root);
@@ -25,11 +26,14 @@ try {
         'doctor'=>(static function() use ($instance,$storage):array {
             $storage->qualifyPrivacy($instance->url);
             return ['storage_http_denied'=>true,'credentials_configured'=>$instance->configured(),
-                'php'=>PHP_VERSION,'curl'=>extension_loaded('curl'),'zip'=>extension_loaded('zip')];
+                'php'=>PHP_VERSION,'curl'=>extension_loaded('curl'),'zip'=>extension_loaded('zip'),
+                'detached_worker_capability'=>Worker::capabilities()!==[]];
         })(),
         'adopt'=>$engine->adopt($argv[2]),
         'check'=>$engine->check(),
-        'prepare'=>$engine->prepare(),
+        'prepare'=>$engine->start(),
+        'worker'=>$engine->prepareWorker($argv[2]),
+        'recover-preparation'=>$engine->recoverPreparation(),
         'status'=>$engine->status(),
     };
     echo json_encode($result,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE).PHP_EOL;

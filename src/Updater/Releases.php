@@ -253,25 +253,29 @@ final class Releases
     /** No runtime changes; caller owns a fresh, private operation directory. */
     public static function download(array $release, string $directory, bool $archive = true): array
     {
+        return self::downloadPinned($release['id'],$release['tag_name'],self::assets($release),$directory,$archive);
+    }
+
+    public static function downloadPinned(int $releaseId,string $tag,array $assets,string $directory,bool $archive=true): array
+    {
         if (!is_dir($directory) || realpath($directory) !== $directory || count(scandir($directory)) !== 2) {
             throw new \RuntimeException('download_directory_invalid');
         }
-        $assets = self::assets($release);
-        $current = self::byId($release['id']);
-        if ($current['tag_name'] !== $release['tag_name'] || self::assets($current) !== $assets) {
+        $current = self::byId($releaseId);
+        if ($current['tag_name'] !== $tag || self::assets($current) !== $assets) {
             throw new \RuntimeException('release_assets_changed');
         }
         self::asset($assets['sums'], $directory . '/SHA256SUMS');
         $assets = self::checksums((string)file_get_contents($directory . '/SHA256SUMS'), $assets);
         self::asset($assets['manifest'], $directory . '/manifest.json');
         $manifest = Package::manifest((string)file_get_contents($directory . '/manifest.json'), $assets['manifest']['sha256']);
-        if ($manifest['candidate'] !== self::tagCommit($release['tag_name'])) {
+        if ($manifest['candidate'] !== self::tagCommit($tag)) {
             throw new \RuntimeException('manifest_release_commit_mismatch');
         }
         if ($manifest['zip_sha256'] !== $assets['archive']['sha256']) {
             throw new \RuntimeException('manifest_archive_digest_mismatch');
         }
         if ($archive) self::asset($assets['archive'], $directory . '/runtime.zip');
-        return ['tag' => $release['tag_name'], 'release_id' => $release['id'], 'assets' => $assets, 'manifest' => $manifest];
+        return ['tag' => $tag, 'release_id' => $releaseId, 'assets' => $assets, 'manifest' => $manifest];
     }
 }

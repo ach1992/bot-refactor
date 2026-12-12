@@ -1394,7 +1394,8 @@ def validate_proof(name: str, raw: str) -> dict:
                     "interrupted_mixed_runtime_resumed", "private_and_unknown_preserved",
                     "runtime_rollback_exact_modes", "third_version_not_overwritten",
                     "single_operation_lease", "independent_private_state",
-                    "independent_local_credentials"} <= set(proof.get("checks", []))):
+                    "independent_local_credentials", "worker_survives_launch_process_exit",
+                    "worker_log_private"} <= set(proof.get("checks", []))):
         raise ValueError("updater foundation evidence incomplete")
     if name == "bootstrap_privacy" and (
             proof.get("cases") != 14 or proof.get("actual_bootstrap_prefix") is not True

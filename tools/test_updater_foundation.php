@@ -5,6 +5,7 @@ require __DIR__.'/../src/Updater/Gate.php';
 require __DIR__.'/../src/Updater/RuntimeFiles.php';
 require __DIR__.'/../src/Updater/Storage.php';
 require __DIR__.'/../src/Updater/Instance.php';
+require __DIR__.'/../src/Updater/Worker.php';
 
 use AchBot\Updater\Package;
 use AchBot\Updater\Releases;
@@ -12,6 +13,7 @@ use AchBot\Updater\Gate;
 use AchBot\Updater\RuntimeFiles;
 use AchBot\Updater\Storage;
 use AchBot\Updater\Instance;
+use AchBot\Updater\Worker;
 
 function expect(bool $value, string $case): void {
     if (!$value) throw new RuntimeException($case);
@@ -158,6 +160,31 @@ try {
     $instance=Instance::read($active);
     expect($instance->configured() && $instance->authenticated('owner','fixture-password') &&
         !$instance->authenticated('other','fixture-password') && !$instance->authenticated('owner','wrong'),'independent_local_credentials');
+    // Launch from a separate PHP request process, let it exit, then allow
+    // the detached owned fixture worker to finish. No external service.
+    mkdir($active.'/update',0700);
+    $id=bin2hex(random_bytes(16));
+    $job=$storage->operation($id,true);
+    file_put_contents($active.'/update/cli.php', <<<'FIXTURE'
+<?php
+$dir=dirname(__DIR__).'/.achbot-updater/operation-'.$argv[2];
+if ($argv[1]!=='worker') exit(1);
+$deadline=microtime(true)+8;
+while (!is_file($dir.'/parent-exited') && microtime(true)<$deadline) usleep(20000);
+if (!is_file($dir.'/parent-exited')) exit(2);
+file_put_contents($dir.'/receipt','detached-worker-completed');
+FIXTURE);
+    $launcher=proc_open([PHP_BINARY,'-r',
+        'require $argv[1];$s=new AchBot\Updater\Storage($argv[2]);AchBot\Updater\Worker::launch($s,$argv[3]);',
+        __DIR__.'/../src/Updater/Worker.php',$active,$id],
+        [0=>['file','/dev/null','r'],1=>['file','/dev/null','a'],2=>['file','/dev/null','a']],$pipes);
+    expect(is_resource($launcher) && proc_close($launcher)===0,'detached_launch_receipt');
+    touch($job.'/parent-exited');
+    $deadline=microtime(true)+8;
+    while (!is_file($job.'/receipt') && microtime(true)<$deadline) usleep(20000);
+    expect(is_file($job.'/receipt') && file_get_contents($job.'/receipt')==='detached-worker-completed',
+        'worker_survives_launch_process_exit');
+    expect((fileperms($job.'/worker.log')&0777)===0600,'worker_log_private');
     echo json_encode(['complete'=>true,'cases'=>count($GLOBALS['cases']),'checks'=>$GLOBALS['cases'],
         'owned_fixture'=>true,'production_mutations'=>0],JSON_THROW_ON_ERROR).PHP_EOL;
 
