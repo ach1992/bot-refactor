@@ -15,10 +15,11 @@ ROOT=Path(__file__).resolve().parents[1]
 DB=owned.NAMES[1]
 DRIVER=r'''<?php
 declare(strict_types=1);
-mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
-set_error_handler(static function($n,$s){throw new ErrorException($s,0,$n);});
 $root=$argv[1];$x=json_decode($argv[4],true,512,JSON_THROW_ON_ERROR);
-$db=new mysqli('localhost',$x['reader']??false?'quote_reader':'root','',$argv[3],0,$argv[2]);
+mysqli_report(($x['mode']??'strict')==='strict'?MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT:MYSQLI_REPORT_OFF);
+set_error_handler(static function($n,$s){throw new ErrorException($s,0,$n);});
+$reader=$x['reader']??false;
+$db=new mysqli('localhost',$reader==='partial'?'quote_partial':($reader?'quote_reader':'root'),'',$argv[3],0,$argv[2]);
 $db->set_charset('utf8mb4');
 $admin=9001;
 require_once $root.'/src/Finance/CommercialQuote.php';
@@ -55,6 +56,28 @@ if ($op==='read' || $op==='batch') {
         $out=['summary'=>$summary,'observed'=>$counts,'sum'=>$sum,'seconds'=>$elapsed,'php_cpu_seconds'=>$cpu,
             'peak_bytes'=>memory_get_peak_usage(true),'digest'=>hash_final($digest),'full_digest'=>hash_final($full),
             'result_bytes'=>$bytes,'sql'=>$traffic];
+    }
+} elseif ($op==='support_failure') {
+    // The default boolean support contract still refuses a failed read;
+    // the strict consumer receives the same actual storage exception.
+    $out=[];
+    $checks=[
+        'plan'=>static fn($strict)=>achbotSupportsPlan($db,7,2,false,false,$strict),
+        'order'=>static fn($strict)=>achbotSupportsOrder($db,$x['order_id'],7,1001,false,$strict),
+        'same_panel'=>static fn($strict)=>achbotSameProviderPanel($db,2,2,$strict)
+    ];
+    foreach ($checks as $name=>$check) {
+        $out[$name]=['boolean'=>$check(false),'sql_errno'=>null];
+        try {$check(true);}
+        catch (AchbotProviderStorageException $e) {$out[$name]['sql_errno']=$e->sqlErrno;}
+    }
+} elseif ($op==='storage_failure') {
+    $out=['count'=>0,'storage_failure'=>false,'summary'=>null,'sql_errno'=>null];
+    try {
+        $out['summary']=achbotCommercialQuoteVisit($db,$admin,$x['requests'],
+            static function(array $row)use(&$out):void {++$out['count'];},$x['scenario']??null,[]);
+    } catch (AchbotProviderStorageException $e) {
+        $out['storage_failure']=true;$out['sql_errno']=$e->sqlErrno;
     }
 } elseif ($op==='capacity_parity') {
     $db->begin_transaction();
@@ -160,6 +183,15 @@ def verify_quotes():
              VALUES (11,'campaign_test','percent',20,0,-1,-1,'campaign','Current', '{js(config)}',20,15),
                     (12,'campaign_later','percent',50,0,-1,-1,'campaign','Lower priority','{js(config)}',20,0),
                     (21,'QUOTE_CODE','percent',10,0,-1,-1,'coupon','Explicit coupon','{js(coupon)}',0,0);""")
+        # Real MariaDB permission failure after structural plan selection:
+        # the schema identity columns are visible, but SELECT c.* cannot
+        # read one non-schema-probe column. No provider/network is involved.
+        sql("CREATE USER 'quote_partial'@'localhost'")
+        for table in sql("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()").splitlines():
+            if table!='server_config':
+                sql(f"GRANT SELECT ON {DB}.`{table}` TO 'quote_partial'@'localhost'")
+        columns=sql("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='server_config' AND COLUMN_NAME<>'username'").splitlines()
+        sql(f"GRANT SELECT ({','.join(columns)}) ON {DB}.server_config TO 'quote_partial'@'localhost'")
         driver=w/'quote-read.php';driver.write_text(DRIVER)
         routes=w/'quote-routes.php';write_route_driver(routes)
         updates=itertools.count(710000)
@@ -248,6 +280,39 @@ def verify_quotes():
         q=volume_quote(10)
         assert q['final_price_toman'] is None and q['conditional_price_toman']==65,q
         assert checksum()==before
+        # Known structural exclusions differ from unresolved Native facts.
+        renew_request=dict(customer_id=1001,route='renew',order_id=oid)
+        for mode in ('strict','off'):
+            sql("UPDATE server_info SET state=0 WHERE id=2")
+            before=checksum()
+            for spec in (request(),renew_request):
+                assert read(spec,reader=True,mode=mode)['ordinary']['status']=='ineligible'
+            assert checksum()==before
+            sql("UPDATE server_info SET state=1 WHERE id=2")
+            sql("UPDATE server_config SET provider_instance_key=NULL WHERE id=2")
+            before=checksum()
+            for spec in (request(),renew_request):
+                assert read(spec,reader=True,mode=mode)['ordinary']['status']=='unavailable'
+            assert checksum()==before
+            sql("UPDATE server_config SET provider_instance_key=REPEAT('a',32) WHERE id=2")
+            effect=sql(f"SELECT provider_effect_id FROM orders_list WHERE id={oid}")
+            sql(f"UPDATE orders_list SET provider_effect_id=NULL WHERE id={oid}")
+            before=checksum()
+            assert read(renew_request,reader=True,mode=mode)['ordinary']['status']=='unavailable'
+            assert checksum()==before
+            sql(f"UPDATE orders_list SET provider_effect_id={effect} WHERE id={oid}")
+            before=checksum()
+            support=call('support_failure',order_id=oid,reader='partial',mode=mode)
+            assert set(support)=={'plan','order','same_panel'} and all(
+                v['boolean'] is False and v['sql_errno'] in (1142,1143) for v in support.values()),support
+            for spec in (request(),renew_request):
+                outcome=call('storage_failure',requests=[dict(request(),plan_id=999),spec],
+                             reader='partial',mode=mode)
+                assert outcome['count']==1 and outcome['storage_failure'] and outcome['summary'] is None,outcome
+                assert outcome['sql_errno'] in (1142,1143),outcome
+                assert read(spec,reader=True,mode=mode)['ordinary']['status']=='qualified'
+            assert checksum()==before
+        cases.append('commercial_quote_strict_observation_identity_and_storage_failure_both_modes')
         cases.append('commercial_quote_actual_renewal_conditional_auto_and_addon_no_provider')
         cases.append('commercial_quote_addon_scope_precedence_and_price_qualification')
         # Scenario has an explicit hypothetical group, no persisted ID,
@@ -339,6 +404,39 @@ def verify_quotes():
         sql("UPDATE discounts SET amount=20,max_discount=15,priority=20,title='Current' WHERE id=11")
         cases.append('commercial_quote_existing_rule_edit_native_checkout_and_ambiguous_code_parity')
 
+        # Resolve the common base before independently evaluating policies.
+        # A malformed legacy usage list is not zero usage; a proposed route
+        # change can nevertheless remove dependence on that evidence.
+        sql("UPDATE discounts SET used_by='{}',can_use=1 WHERE id=11")
+        before=checksum()
+        route_edit={'mode':'campaign','rule_id':11,'terms':{'config':{'routes':['renew'],'stack':True}}}
+        v=read(request(),scenario=route_edit,reader=True)
+        assert v['ordinary']=={'status':'unavailable','reason':'discount_history_invalid'},v
+        assert v['prospective']['campaign']['rule_id']==12 and v['prospective']['final_price_toman']==51,v
+        assert v['prospective']['offer_outcome']['status']=='ineligible' and v['incremental_saving_toman'] is None,v
+        assert v['prospective']['units']['volume_bytes']['effective_per_item']==3*1073741824,v
+        applied=read(request(),scenario=proposal,reader=True)
+        assert applied['ordinary']['status']=='unavailable' and applied['prospective']['offer_outcome']['status']=='applied',applied
+        assert applied['prospective']['final_price_toman']==61 and applied['incremental_saving_toman'] is None,applied
+        outcomes=call('batch',requests=[request(),request(2002)],scenario=proposal,reader=True)
+        assert outcomes['summary']['scenario_counts']['outcomes']=={'applied':1,'unknown':1},outcomes
+        batch=call('batch',requests=[request(),dict(request(),plan_id=999),request(2002)],scenario=route_edit,reader=True)
+        assert batch['summary']['count']==3 and batch['observed']=={'unavailable':2,'ineligible':1},batch
+        assert batch['summary']['scenario_counts']['outcomes']=={'ineligible':3},batch
+        assert checksum()==before
+        missing=read(dict(request(),plan_id=999),scenario=route_edit,reader=True)
+        assert missing['ordinary']==missing['prospective'] and missing['ordinary']['status']=='ineligible',missing
+        sql("UPDATE discounts SET can_use=-1 WHERE id=11")
+        before=checksum()
+        limit_edit={'mode':'campaign','rule_id':11,'terms':{'limit':1}}
+        v=read(request(),scenario=limit_edit,reader=True)
+        assert v['ordinary']['final_price_toman']==86 and v['prospective']['status']=='unavailable',v
+        assert v['incremental_saving_toman'] is None,v
+        outcome=call('storage_failure',requests=[request()],scenario=limit_edit,reader='partial')
+        assert outcome['count']==0 and outcome['storage_failure'] and outcome['summary'] is None,outcome
+        assert checksum()==before
+        sql("UPDATE discounts SET used_by=NULL,can_use=-1 WHERE id=11")
+        cases.append('commercial_quote_independent_policy_failures_and_shared_base')
         # Unknown original timestamp cannot become a negative audience fact.
         sql("""INSERT INTO customer_segments(id,title,definition,revision) VALUES
             (71,'Unknown history','{"kind":"history","metric":"buy","operator":"at_least","count":1,"days":30}',REPEAT('a',32));

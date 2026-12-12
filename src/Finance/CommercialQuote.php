@@ -105,7 +105,7 @@ function achbotCommercialQuoteBase(mysqli $db,array $r,array $u,array $states,in
         $selector=[$r['plan_id'],$r['server_id']??null,$r['category_id']??null];
         $key=achbotServiceJson($selector);
         if (!array_key_exists($key,$planMemo))
-            $planMemo[$key]=achbotAvailablePlans($db,$selector[1],$selector[2],'standard',$selector[0])[0]??null;
+            $planMemo[$key]=achbotAvailablePlans($db,$selector[1],$selector[2],'standard',$selector[0],true)[0]??null;
         $plan=$planMemo[$key];
         if ($plan===null) throw new DomainException('service_plan_unavailable');
         if ((int)$plan['capacity']<$quantity) throw new DomainException('checkout_view_target_unavailable');
@@ -124,10 +124,10 @@ function achbotCommercialQuoteBase(mysqli $db,array $r,array $u,array $states,in
             throw new DomainException('checkout_order_changed');
         if ($automatic&&!achbotServiceAutoRenewOrderEligible($order,$uid))
             throw new DomainException('service_auto_ineligible');
-        $plan=achbotManagedServicePlan($db,$order,$kind,$states,false,$automatic);
+        $plan=achbotManagedServicePlan($db,$order,$kind,$states,false,$automatic,true);
         if ($plan===null) throw new DomainException('checkout_managed_service_unavailable');
         $pid=(int)$order['fileid'];$sid=(int)$order['server_id'];
-        if (!achbotSupportsOrder($db,(int)$order['id'],$pid,$uid))
+        if (!achbotSupportsOrder($db,(int)$order['id'],$pid,$uid,false,true))
             throw new RuntimeException('checkout_order_identity_unavailable');
         if ($kind==='RENEW') {
             $catalogue=(int)$plan['price'];$days=achbotPlanUnit($plan,'days',false,$now);
@@ -397,7 +397,7 @@ function achbotCommercialQuoteTerms(mysqli $db,array $r,array $u,array $base,arr
     }
     if ($coupon!==null) $q['price']-=$coupon['saving'];
     $q=achbotPromotionProjectUnits($q,array_values(array_filter([$campaign,$coupon])),$now);
-    $projection=$automatic?['availability'=>'wallet_only','methods'=>['wallet'],'wallet_sufficient'=>(int)$u['wallet']>=$q['price']]:$payment($q['price']);
+    $projection=$automatic?['availability'=>'wallet_only','methods'=>['wallet'],'wallet_sufficient'=>achbotServiceWalletSufficient((int)$u['wallet'],$q['price'])]:$payment($q['price']);
     if ($scenario!==null) {
         $conditional[]='prospective_policy_not_activated';
         if ($scenario['id']===null&&$scenario['mode']==='campaign')
@@ -477,6 +477,8 @@ function achbotCommercialQuoteVisit(mysqli $db,int $primary,iterable $requests,c
             foreach ($page as $raw) {
                 $r=achbotCommercialQuoteRequest($raw);$uid=$r['customer_id'];
                 $result=['customer_id'=>$uid,'route'=>$r['route'],'observed_at'=>$observed,'evaluated_at'=>$at];
+                // Shared base availability is independent of either policy result.
+                $base=null;
                 try {
                     $u=$users[$uid]??null;
                     if ($u===null) throw new RuntimeException('commercial_customer_identity_unavailable');
@@ -502,7 +504,7 @@ function achbotCommercialQuoteVisit(mysqli $db,int $primary,iterable $requests,c
                 if ($hypothetical!==null) {
                     $result['scenario_revision']=$hypothetical['revision'];
                     $result['prospective_group_revisions']=$hypothetical['group_revisions'];
-                    if (!isset($result['ordinary']['base_toman'])) $result['prospective']=$result['ordinary'];
+                    if ($base===null) $result['prospective']=$result['ordinary'];
                     else {
                         try {$result['prospective']=achbotCommercialQuoteTerms($db,$r,$u,$base,$scenarioRules,$at,$payment,$scenarioAudiences,$codeMemo,$hypothetical);}
                         catch (DomainException $e) {$result['prospective']=achbotCommercialQuoteResult('ineligible',$e->getMessage());}

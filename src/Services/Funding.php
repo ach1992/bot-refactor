@@ -174,6 +174,10 @@ function achbotServiceVerifyFundingLocked(mysqli $db,array $op,array $owner): vo
     } elseif ($op['debit_entry_id']!==null) throw new RuntimeException('service_zero_debit_conflict');
 }
 
+/** Zero-price service funding never debits or increases existing debt. */
+function achbotServiceWalletSufficient(int $wallet,int $price): bool {
+    return $price===0 || $wallet>=$price;
+}
 /** Only this transition reserves service money and BUY capacity. No Native
  * execution is authorized by a payment method or an unfunded operation. */
 function achbotServiceFundLocked(mysqli $db,int $userId,int $operationId): string {
@@ -191,7 +195,7 @@ function achbotServiceFundLocked(mysqli $db,int $userId,int $operationId): strin
     catch (DomainException $invalid) {return achbotServiceFundingRefusedLocked($db,$operationId,'request_invalidated',$invalid->getMessage());}
     if ($quote['target']!==$local['identity'])
         return achbotServiceFundingRefusedLocked($db,$operationId,'request_invalidated','service_target_changed');
-    if ($price>0 && $owner['wallet']<$price)
+    if (!achbotServiceWalletSufficient($owner['wallet'],$price))
         return achbotServiceFundingRefusedLocked($db,$operationId,'insufficient_funds','wallet_balance_insufficient');
     if ($count>0) {
         $available=filter_var($local['capacity'],FILTER_VALIDATE_INT);

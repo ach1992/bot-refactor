@@ -217,7 +217,11 @@ and optionally `prospective`. Each result distinguishes:
 - `ineligible` or `unavailable`: respectively a rejected local
   condition or evidence that cannot be resolved. Invalid requests and
   invalid scenario definitions raise validation errors; source storage
-  failure is not converted into a negative eligibility fact.
+  failure is not converted into a negative eligibility fact. A known
+  unsupported/disabled offering is distinct from missing or inconsistent
+  Native identity evidence; the latter remains unavailable. A failed
+  storage observation interrupts the result stream rather than completing
+  it with a false negative or an invented summary.
 
 The quote projects base after native agency pricing, final amount,
 catalogue reference, selected rule and group revisions, monetary savings,
@@ -236,9 +240,11 @@ change that selection, while execution remains conditional on Native
 entitlement. A possibly stronger group-specific offer or unresolved
 cross-dimensional benefit makes the price conditional. No fabricated
 Native observation is used to qualify that price. Payment projection
-carries the same price qualification. Automatic renewal reports local price and wallet sufficiency,
-not whether the actual renewal cycle is due or claimable. Actual
-checkout/admission still obtains its required authenticated evidence
+carries the same price qualification. Automatic renewal reports local
+price and wallet sufficiency, not whether the actual renewal cycle is due or claimable. A valid
+zero-price renewal needs no debit even for a customer with existing
+signed debt; positive-price renewal requires sufficient Wallet balance.
+Actual checkout/admission still obtains its required authenticated evidence
 and revalidates all current policies. The read contract does not require
 a separate provider check by the CRM.
 
@@ -283,9 +289,12 @@ database snapshot or guarantee of eligibility.
 
 Ordinary and prospective prices are independently evaluated at the same
 instant with the same current inputs. `incremental_saving_toman` is null
-when either final amount is unknown. `offer_outcome` distinguishes an
-applied, displaced, ineligible, unknown or not explicitly requested
-proposal, and includes eligibility evidence and binding caps. A higher
+when either final amount is unknown. Once the shared offering and
+customer facts are resolved, an unavailable ordinary rule does not
+prevent independent evaluation of the proposed terms, or vice versa.
+A failed shared base remains unavailable or ineligible on both sides.
+`offer_outcome` distinguishes an applied, displaced, ineligible, unknown
+or not explicitly requested proposal, and includes eligibility evidence and binding caps. A higher
 priority uncertain candidate is not misrepresented as a definitive
 lower-priority winner. Stream counts count requests, not unique people;
 each hypothetical request observes the same available allowance. They do

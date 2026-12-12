@@ -1210,6 +1210,13 @@ def main():
                 return tuple(sql(q) for q in ('SELECT userid,wallet FROM users ORDER BY id',
                     'SELECT source_kind,source_ref,delta_toman FROM wallet_entries ORDER BY id',
                     'SELECT id,ucount FROM server_info ORDER BY id'))
+            def observed_auto(mode,order,owner=1001):
+                tables='CHECKSUM TABLE users,orders_list,pays,service_operations,service_effects,service_mutations,wallet_entries,discount_redemptions,discounts'
+                before=sql(tables);traffic=len(requests)
+                q=php(mode,'commercial_quote',request=dict(customer_id=owner,route='auto_renew',order_id=order))['ordinary']
+                assert len(requests)==traffic and sql(tables)==before
+                assert q['status']=='conditional' and q['final_price_toman'] is not None,q
+                return q
             # Independent oracle accumulated from the actual fixture events,
             # not from the retention selection or an expected aggregate.
             ambiguous_followups={}
@@ -2643,6 +2650,8 @@ DELIMITER ;
                 assert php(mode,'auto',order=ao,bot_state={'renewAutoState':'off'})['status']=='ineligible'
                 assert finance()==f0
                 # Both competing owners hold active local aliases.
+                projected={1001:observed_auto(mode,ao),9002:observed_auto(mode,alias,9002)}
+                assert all(q['final_price_toman']>0 and q['payment']['wallet_sufficient'] is True for q in projected.values()),projected
                 with ThreadPoolExecutor(max_workers=2) as ex:
                     a=ex.submit(php,mode,'auto',order=ao,bot_state=expanded)
                     b=ex.submit(php,mode,'auto',order=alias,owner=9002,bot_state=expanded)
@@ -2681,6 +2690,7 @@ DELIMITER ;
                 assert all(php(mode,'gateway_history',owner=u,metric='renew')==v+int(u==uid) for u,v in histories.items())
                 cases.append(mode+'_gateway_history_counts_only_actual_completed_automatic_renewal')
                 auto_price=int(sql(f"SELECT price_toman FROM service_operations WHERE id={winner}"))
+                assert projected[uid]['final_price_toman']==auto_price,projected[uid]
                 auto_sales=dict(sales_before)
                 auto_sales['n']+=1;auto_sales['total']+=auto_price
                 auto_sales['wallet_count']+=1;auto_sales['wallet_total']+=auto_price
@@ -2751,6 +2761,8 @@ DELIMITER ;
                 saved=sql("SELECT wallet FROM users WHERE userid=1001")
                 sql("UPDATE users SET wallet=0 WHERE userid=1001")
                 before=finance();n=len(writes())
+                projected_low=observed_auto(mode,lo)
+                assert projected_low['final_price_toman']>0 and projected_low['payment']['wallet_sufficient'] is False,projected_low
                 sql("CREATE TRIGGER fixture_low_report_fail BEFORE INSERT ON payment_followup_intents FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture rollback'")
                 try:
                     assert php(mode,'auto',order=lo)['status']=='deferred'
@@ -2764,6 +2776,7 @@ DELIMITER ;
                 assert finance()==before and len(writes())==n
                 sql(f"UPDATE users SET wallet={saved} WHERE userid=1001")
                 refusal=int(sql(f"SELECT id FROM service_operations WHERE command_kind='automatic_renewal_refusal' AND subject_order_id={lo}"))
+                assert int(sql(f"SELECT price_toman FROM service_operations WHERE id={refusal}"))==projected_low['final_price_toman'],projected_low
                 assert sql(f"SELECT CONCAT(stage,':',failure_code,':',COALESCE(debit_entry_id,0)) FROM service_operations WHERE id={refusal}")=='cancelled:wallet_balance_insufficient:0'
                 notice=int(sql(f"SELECT id FROM payment_followup_intents WHERE service_operation_id={refusal} AND pay_row_id IS NULL AND stage='auto_renewal_low_wallet'"))
                 assert php(mode,'auto',order=lo)['status']=='ineligible'
@@ -2901,11 +2914,16 @@ DELIMITER ;
                 before=finance();n=len(writes())
                 saved_states=sql("SELECT value FROM setting WHERE type='BOT_STATES'")
                 sql("UPDATE setting SET value='"+json.dumps({'renewAutoState':'on','agencyState':'on'})+"' WHERE type='BOT_STATES'")
+                projected_free=observed_auto(mode,od)
+                assert projected_free['final_price_toman']==0 and projected_free['payment']['wallet_sufficient'] is True,projected_free
+                ledger_before=sql('CHECKSUM TABLE wallet_entries')
                 r=php(mode,'auto',order=od,bot_state={'renewAutoState':'on'});assert r['status']=='funded',r
                 sql("UPDATE setting SET value='"+saved_states+"' WHERE type='BOT_STATES'")
                 aid=r['id'];step(mode,aid,'progressed');step(mode,aid,'applied');step(mode,aid,'completed')
                 assert finance()==before and len(writes())==n+2
                 assert sql(f"SELECT price_toman,debit_entry_id FROM service_operations WHERE id={aid}")=='0\tNULL'
+                assert sql('CHECKSUM TABLE wallet_entries')==ledger_before and sql("SELECT wallet FROM users WHERE userid=1001")=='-10'
+                cases.append(mode+'_commercial_quote_auto_wallet_sufficiency_native_oracle')
                 did=int(sql(f"SELECT id FROM payment_delivery_intents WHERE service_operation_id={aid}"))
                 assert php(mode,'deliver',id=did)=='acknowledged'
                 sql(f"UPDATE users SET wallet={saved},is_agent=0,discount_percent='' WHERE userid=1001")
