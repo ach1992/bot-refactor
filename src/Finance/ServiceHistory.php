@@ -206,12 +206,14 @@ function achbotServiceSalesSources(bool $final=false,?array $metrics=null): arra
         AND (o.refund_entry_id IS NULL OR r.id IS NOT NULL)";
     $net="CAST(o.price_toman AS SIGNED)-COALESCE(r.delta_toman,0)";
     $pays='pays p'.($final?' FORCE INDEX (idx_pays_user_v1)':'');
+    $checkoutFrom=$pays.' JOIN service_operations o ON o.id=p.checkout_operation_id';
+    $automaticFrom='service_operations o'.($final?' FORCE INDEX (idx_service_owner)':'');
     $sources=[
-        'historical'=>['from'=>$pays,'owner'=>'p.user_id','server'=>'p.server_id','plan'=>'p.plan_id',
+        'historical'=>['from'=>$pays,'completed_from'=>$pays,'owner'=>'p.user_id','server'=>'p.server_id','plan'=>'p.plan_id',
             'date'=>'p.request_date','amount'=>'p.price','wallet'=>"p.state='paid_with_wallet'",
             'completed'=>$historical,'predicate'=>$metrics===null?$historical:$historical.' AND p.price>=0',
             'quantity'=>"CASE WHEN p.type='BUY_SUB' THEN GREATEST(p.agent_count,1) ELSE NULL END"],
-        'checkout'=>['from'=>$pays.' JOIN service_operations o ON o.id=p.checkout_operation_id'.$ledger,
+        'checkout'=>['from'=>$checkoutFrom.$ledger,'completed_from'=>$checkoutFrom,
             'owner'=>'p.user_id','server'=>'o.target_server_id',
             'plan'=>"CAST(JSON_VALUE(o.quote_payload,'$.request.plan_id') AS UNSIGNED)",
             'date'=>'p.request_date','amount'=>$net,'wallet'=>"p.state='paid_with_wallet'",
@@ -224,7 +226,7 @@ function achbotServiceSalesSources(bool $final=false,?array $metrics=null): arra
     // service selection has a typed scope and records invalid amount proof.
     if ($metrics!==null) $sources['historical']['unknown']=$historical.' AND p.price<0';
     if ($metrics===null||in_array('renew',$metrics,true))
-        $sources['automatic']=['from'=>'service_operations o'.($final?' FORCE INDEX (idx_service_owner)':'').$ledger,
+        $sources['automatic']=['from'=>$automaticFrom.$ledger,'completed_from'=>$automaticFrom,
             'owner'=>'o.userid','server'=>'o.target_server_id',
             'plan'=>"CAST(JSON_VALUE(o.quote_payload,'$.request.plan_id') AS UNSIGNED)",
             'date'=>'FLOOR(UNIX_TIMESTAMP(o.created_at))','amount'=>$net,'wallet'=>'1',
@@ -235,19 +237,24 @@ function achbotServiceSalesSources(bool $final=false,?array $metrics=null): arra
 /** The sales owner supplies both completed originals and net-amount proof.
  * Retain a proven operation when its monetary evidence is incomplete;
  * never substitute the invoice amount or gross debit for that evidence. */
-function achbotServiceActivitySources(array $metrics,bool $final=false): array {
+function achbotServiceActivitySources(array $metrics,bool $final=false,bool $amountProof=true): array {
     $serviceMetrics=array_values(array_diff($metrics,['topup']));
     $out=[];
     if ($serviceMetrics) {
         foreach (achbotServiceSalesSources($final,$serviceMetrics) as $source) {
-            $source['amount']='CASE WHEN ('.$source['predicate'].') AND ('.$source['amount'].')>=0 THEN ('.$source['amount'].') ELSE NULL END';
+            // A count or interval only needs the completed-original
+            // predicate. Preserve the definitive locked reader's scope,
+            // but don't join the monetary ledger for non-money observation.
+            if (!$amountProof&&!$final) $source['from']=$source['completed_from'];
+            $source['amount']=$amountProof?
+                'CASE WHEN ('.$source['predicate'].') AND ('.$source['amount'].')>=0 THEN ('.$source['amount'].') ELSE NULL END':'NULL';
             $source['predicate']=$source['completed'];
             $out[]=$source;
         }
     }
     if (in_array('topup',$metrics,true))
         foreach (achbotCustomerHistorySources('topup',$final) as $source)
-            $out[]=$source+['amount'=>'CASE WHEN p.price>=0 THEN p.price ELSE NULL END','quantity'=>'NULL','server'=>'NULL','plan'=>'NULL'];
+            $out[]=$source+['amount'=>$amountProof?'CASE WHEN p.price>=0 THEN p.price ELSE NULL END':'NULL','quantity'=>'NULL','server'=>'NULL','plan'=>'NULL'];
     return $out;
 }
 

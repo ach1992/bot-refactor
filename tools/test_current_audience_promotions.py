@@ -186,7 +186,7 @@ if ($x['op']==='sets') {
     $result=[];
     foreach ($x['definitions'] as $definition) {
         $digest=hash_init('sha256');$counts=['true'=>0,'false'=>0,'unknown'=>0];$pages=0;
-        $start=hrtime(true);
+        $before=mysqli_get_connection_stats($db);$cpuBefore=getrusage();$start=hrtime(true);
         achbotAudienceVisit($db,$definition,$now,$query,static function(array $page) use(&$counts,&$pages,$digest):bool {
             ++$pages;
             foreach ($page as $row) {
@@ -196,11 +196,18 @@ if ($x['op']==='sets') {
             }
             return true;
         });
-        $seconds=(hrtime(true)-$start)/1e9;
+        $seconds=(hrtime(true)-$start)/1e9;$after=mysqli_get_connection_stats($db);$cpuAfter=getrusage();
+        $cpu=0;
+        foreach (['utime','stime'] as $kind)
+            $cpu+=($cpuAfter['ru_'.$kind.'.tv_sec']-$cpuBefore['ru_'.$kind.'.tv_sec'])+
+                ($cpuAfter['ru_'.$kind.'.tv_usec']-$cpuBefore['ru_'.$kind.'.tv_usec'])/1e6;
+        $traffic=[];
+        foreach (['com_stmt_execute','com_query','bytes_sent','bytes_received'] as $key)
+            $traffic[$key]=(int)$after[$key]-(int)$before[$key];
         $count=achbotAudienceCountWhere($db,$definition,$now,$query);
         if ($count!==$counts['true']) throw new RuntimeException('measure_count_mismatch');
         $result[]=['counts'=>$counts,'digest'=>hash_final($digest),'pages'=>$pages,'seconds'=>$seconds,
-            'peak_bytes'=>memory_get_peak_usage(true)];
+            'peak_bytes'=>memory_get_peak_usage(true),'php_cpu_seconds'=>$cpu,'sql'=>$traffic];
     }
 } elseif ($x['op']==='ratio') {
     $result=[];
@@ -262,6 +269,51 @@ def measure_history_scale(run,sql,now,day,fixture_rows):
     for i,observation in enumerate(measured):
         counts,digest=expected(i==2)
         assert observation['counts']==counts and observation['digest']==digest and observation['pages']==2,observation
+    assert fixture_rows()==before
+    return measured
+
+def measure_delivery_scale(run,sql,now,fixture_rows):
+    # Reuse the multi-page customer population from the history fixture.
+    # Complete original jobs, retained recipient, advertising and legacy
+    # ACK evidence, unknown delivery, and incomplete compacted history.
+    first=60000;last=64199;ids=list(range(50000,50128));compacted=50128
+    before=fixture_rows()
+    sql("INSERT INTO send_list(id,type,title,state,audience_frozen_at,audience_snapshot,confirmed_by) VALUES "+",".join(
+        f"({bid},'text','Scale delivery',3,FROM_UNIXTIME({now-86400}),'{{}}',9001)" for bid in ids+[compacted]))
+    for bid in ids[:12]:
+        if bid%3==0:
+            sql(f"""INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid,delivery_state,attempted_at,resolved_at)
+                SELECT {bid},id,userid,'acknowledged',FROM_UNIXTIME({now-3600}),FROM_UNIXTIME({now-3500})
+                FROM users WHERE userid BETWEEN {first} AND {last} AND MOD(userid,3)=0""")
+        elif bid%3==1:
+            sql(f"""INSERT INTO broadcast_ad_entries(broadcast_id,user_row_id,userid,token_sha256,ack_at,track_until)
+                SELECT {bid},id,userid,SHA2(CONCAT({bid},':',userid),256),{now-3500},{now}
+                FROM users WHERE userid BETWEEN {first} AND {last} AND MOD(userid,3)=0""")
+        else:
+            sql(f"""INSERT INTO bc_messages(broadcast_id,userid,message_id,sent_at)
+                SELECT {bid},userid,id,FROM_UNIXTIME({now-3500})
+                FROM users WHERE userid BETWEEN {first} AND {last} AND MOD(userid,3)=0""")
+    sql(f"""INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid,delivery_state,attempted_at,resolved_at)
+        SELECT {ids[12]},id,userid,'unknown',FROM_UNIXTIME({now-3600}),FROM_UNIXTIME({now-3500})
+        FROM users WHERE userid BETWEEN {first} AND {last} AND MOD(userid,3)=2;
+        INSERT INTO bc_messages(broadcast_id,userid,message_id,sent_at)
+        SELECT {compacted},userid,id,FROM_UNIXTIME({now-3500}) FROM users
+        WHERE userid BETWEEN {first} AND {last} AND MOD(userid,3)=0;
+        UPDATE send_list SET history_summary='{{"total":4200,"counts":{{"pending":0,"sending":0,"deferred":0,"acknowledged":4200,"rejected":0,"unknown":0,"skipped":0,"cancelled":0}}}}' WHERE id={compacted}""")
+    ordinary=dict(kind='broadcast_delivery',broadcasts=ids,operator='at_least',value=12)
+    mixed=dict(ordinary,broadcasts=ids+[compacted,50129])
+    timed=dict(ordinary,period={'kind':'rolling','seconds':7200})
+    measured=[run('measure',first=first,last=last,definitions=[d])[0] for d in (ordinary,mixed,timed)]
+    for i,observation in enumerate(measured):
+        counts={'true':0,'false':0,'unknown':0};digest=hashlib.sha256()
+        for uid in range(first,last+1):
+            state='true' if uid%3==0 else ('false' if uid%3==1 and i!=1 else 'unknown')
+            counts[state]+=1;digest.update(f"{uid}:{state}\n".encode())
+        assert observation['counts']==counts and observation['digest']==digest.hexdigest() and observation['pages']==2,observation
+    sql(f"""DELETE FROM broadcast_recipients WHERE broadcast_id BETWEEN {ids[0]} AND {compacted};
+        DELETE FROM broadcast_ad_entries WHERE broadcast_id BETWEEN {ids[0]} AND {compacted};
+        DELETE FROM bc_messages WHERE broadcast_id BETWEEN {ids[0]} AND {compacted};
+        DELETE FROM send_list WHERE id BETWEEN {ids[0]} AND {compacted}""")
     assert fixture_rows()==before
     return measured
 
@@ -338,9 +390,10 @@ def main():
             return [sql(f'SELECT COUNT(*) FROM {table}') for table in
                     ('customer_segments','send_list','broadcast_recipients')]
         if args.history_scale_only:
-            result={'status':'PASS','complete':True,'cases':1,
-                'scenarios':['audience_multi_page_scoped_history_benchmark_complete_digest'],
+            result={'status':'PASS','complete':True,'cases':2,
+                'scenarios':['audience_multi_page_scoped_history_benchmark_complete_digest','audience_multi_page_delivery_benchmark_complete_digest'],
                 'history_measurements':measure_history_scale(run,sql,now,day,fixture_rows),
+                'delivery_measurements':measure_delivery_scale(run,sql,now,fixture_rows),
                 'external_requests':0,'production_mutations':0}
             if args.report:args.report.write_text(json.dumps(result))
             print(json.dumps(result))
@@ -411,7 +464,28 @@ def main():
             FROM_UNIXTIME({now-3600}),FROM_UNIXTIME({now-3500}) FROM users WHERE userid IN (1001,2001);
           INSERT INTO bc_messages(broadcast_id,userid,message_id,sent_at) VALUES
           (102,1001,101,FROM_UNIXTIME({now-3500}));
-          UPDATE send_list SET history_summary='{{"total":2,"counts":{{"pending":0,"sending":0,"deferred":0,"acknowledged":2,"rejected":0,"unknown":0,"skipped":0,"cancelled":0}}}}' WHERE id=102;""")
+          UPDATE send_list SET history_summary='{{"total":2,"counts":{{"pending":0,"sending":0,"deferred":0,"acknowledged":2,"rejected":0,"unknown":0,"skipped":0,"cancelled":0}}}}' WHERE id=102;
+          INSERT INTO send_list(id,type,title,state,audience_frozen_at,audience_snapshot,confirmed_by) VALUES
+          (103,'text','Conflicting ACK',3,FROM_UNIXTIME({now-day}),'{{"kind":"everyone"}}',9001),
+          (104,'text','Historical ACK',3,FROM_UNIXTIME({now-day}),'{{"kind":"everyone"}}',9001),
+          (105,'text','Complete summary',3,FROM_UNIXTIME({now-day}),'{{"kind":"everyone"}}',9001);
+          INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid,delivery_state,attempted_at,resolved_at)
+          SELECT 103,id,userid,'unknown',FROM_UNIXTIME({now-3600}),FROM_UNIXTIME({now-3500}) FROM users WHERE userid=1001;
+          INSERT INTO broadcast_ad_entries(broadcast_id,user_row_id,userid,token_sha256,ack_at,track_until)
+          SELECT 103,id,userid,SHA2(CONCAT('conflict:',userid),256),{now-3500},{now}
+          FROM users WHERE userid=1001;
+          INSERT INTO broadcast_ad_entries(broadcast_id,user_row_id,userid,token_sha256,ack_at,track_until)
+          SELECT 104,id,userid,SHA2(CONCAT('source-precedence:',userid),256),{now-2*day},{now}
+          FROM users WHERE userid IN (1001,2001);
+          INSERT INTO broadcast_ad_entries(broadcast_id,user_row_id,userid,token_sha256,ack_at,track_until)
+          SELECT 104,id+100000,userid,SHA2(CONCAT('historical-duplicate:',userid),256),{now-3600},{now}
+          FROM users WHERE userid=1001;
+          INSERT INTO bc_messages(broadcast_id,userid,message_id,sent_at) VALUES
+          (104,1001,104,FROM_UNIXTIME({now-3500}));
+          INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid,delivery_state,attempted_at,resolved_at)
+          SELECT 105,id,userid,'acknowledged',FROM_UNIXTIME({now-3600}),FROM_UNIXTIME({now-3500})
+          FROM users WHERE userid=2002;
+          UPDATE send_list SET history_summary='{{"total":1,"counts":{{"pending":0,"sending":0,"deferred":0,"acknowledged":1,"rejected":0,"unknown":0,"skipped":0,"cancelled":0}}}}' WHERE id=105;""")
         hist=[
             (dict(kind='subscription_count',status='valid',operator='at_least',value=1),[False,True,False,False]),
             (dict(kind='subscription_count',status='stored',operator='exactly',value=1,scope={'plans':[11]}),[True,True,False,False]),
@@ -422,12 +496,16 @@ def main():
             (dict(kind='broadcast_delivery',broadcasts=[101],operator='at_least',value=1,negated=True),[False,None,True,True]),
             (dict(kind='broadcast_delivery',broadcasts=[102],operator='at_least',value=1),[True,None,None,None]),
             (dict(kind='broadcast_delivery',broadcasts=[101,102],operator='at_least',value=2),[True,None,None,None]),
+            (dict(kind='broadcast_delivery',broadcasts=[103],operator='at_least',value=1),[None,False,False,False]),
+            (dict(kind='broadcast_delivery',broadcasts=[104],operator='at_least',value=1),[True,True,False,False]),
+            (dict(kind='broadcast_delivery',broadcasts=[104],operator='at_least',value=1,period={'kind':'rolling','seconds':86400}),[False,False,False,False]),
+            (dict(kind='broadcast_delivery',broadcasts=[105],operator='at_least',value=1),[False,False,True,False]),
         ]
         assert run('facts',definitions=[d for d,_ in hist],users=[1001,2001,2002,2007])==[e for _,e in hist]
         roundtrip=[d for d,_ in new+hist]
         assert run('roundtrip',definitions=roundtrip)==roundtrip
         cases.append('rich_history_tristate_compacted_delivery_and_typed_text_roundtrip')
-        sql("DELETE FROM broadcast_recipients WHERE broadcast_id IN (101,102); DELETE FROM bc_messages WHERE broadcast_id IN (101,102); DELETE FROM send_list WHERE id IN (101,102); DELETE FROM discounts WHERE id IN (101,102);")
+        sql("DELETE FROM broadcast_recipients WHERE broadcast_id BETWEEN 101 AND 105; DELETE FROM broadcast_ad_entries WHERE broadcast_id BETWEEN 101 AND 105; DELETE FROM bc_messages WHERE broadcast_id BETWEEN 101 AND 105; DELETE FROM send_list WHERE id BETWEEN 101 AND 105; DELETE FROM discounts WHERE id IN (101,102);")
 
         # Preserve the original regression fixture below.
         sql("DELETE FROM pays WHERE hash_id IN ('renew1','buy2','other-plan')")
@@ -595,11 +673,13 @@ def main():
         cases.append('oversized_query_overhead_and_distinct_numeric_physical_row_identity')
         measured=measure_history_scale(run,sql,now,day,fixture_rows)
         cases.append('audience_multi_page_scoped_history_benchmark_complete_digest')
+        delivery=measure_delivery_scale(run,sql,now,fixture_rows)
+        cases.append('audience_multi_page_delivery_benchmark_complete_digest')
 
 
     result={'status':'PASS','complete':True,'cases':len(cases),'scenarios':cases,
         'audience_sets':{'unmoderated':all_members,'service_recipients':service_members},
-        'external_requests':0,'production_mutations':0,'history_measurements':measured}
+        'external_requests':0,'production_mutations':0,'history_measurements':measured,'delivery_measurements':delivery}
     if args.report:args.report.write_text(json.dumps(result))
     print(json.dumps(result))
 

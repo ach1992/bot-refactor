@@ -104,6 +104,9 @@ function achbotAudienceActivityInteger(mixed $value): ?int {
     if (!is_string($value) || !preg_match('/^[0-9]+$/D',$value)) return null;
     return achbotCustomerHistoryInteger(ltrim($value,'0')?:'0');
 }
+function achbotAudienceActivityChronological(string $measure): bool {
+    return in_array($measure,['first_age','last_age','first_time','last_time','last_gap','mean_gap','median_gap'],true);
+}
 function achbotAudienceActivityAccumulator(): array {
     return ['unknown'=>false,'count'=>0,'total'=>0,'first'=>null,'last'=>null,'last_gap'=>null,'gaps'=>[]];
 }
@@ -143,7 +146,7 @@ function achbotAudienceActivityObserve(array &$a,array $node,int $now,array $sco
     $scopeFact=achbotAudienceScopeFact($scope,$server,$plan,$category);
     $periodFact=achbotAudiencePeriodFact($period,$ts,$now);
     if ($scopeFact===false||$periodFact===false) return;
-    $timed=$period!==null||in_array($measure,['first_age','last_age','first_time','last_time','last_gap','mean_gap','median_gap'],true);
+    $chronological=achbotAudienceActivityChronological($measure);$timed=$period!==null||$chronological;
     $validTime=$ts!==null&&$ts>0&&$ts<=$now;
     if ($scopeFact===null||$periodFact===null||($timed&&!$validTime)) {$a['unknown']=true;return;}
     $a['count']=achbotAudienceActivityAdd($a['count'],1);
@@ -152,7 +155,7 @@ function achbotAudienceActivityObserve(array &$a,array $node,int $now,array $sco
         if ($v===null) {$a['unknown']=true;return;}
         $a['total']=achbotAudienceActivityAdd($a['total'],$v);
     }
-    if ($timed) {
+    if ($chronological) {
         if ($a['first']===null) $a['first']=$ts;
         if ($a['last']!==null) {
             $gap=$ts-$a['last'];
@@ -172,19 +175,25 @@ function achbotAudienceActivityFacts(mysqli $db,array $node,int $now,array $uids
     $uids=achbotAudienceIds(array_values(array_unique($uids,SORT_REGULAR)));
     $result=array_fill_keys($uids,achbotAudienceActivityResult(achbotAudienceActivityAccumulator(),$node,$now));
     $scope=[];foreach ($node['scope']??[] as $field=>$ids) $scope[$field]=array_fill_keys($ids,true);
-    $sources=achbotServiceActivitySources($node['metrics'],$locked);
+    $measure=$node['measure'];$chronological=achbotAudienceActivityChronological($measure);
+    $timed=$chronological||isset($node['period']);
+    $sources=achbotServiceActivitySources($node['metrics'],$locked,in_array($measure,['sum','mean'],true));
     $sql=[];$params=[];
     foreach ($sources as $source) {
         [$owner,$values]=achbotAudienceIn($source['owner'],$uids);
         $category=isset($scope['categories'])?
             '(SELECT sp.catid FROM server_plans sp WHERE sp.id=('.$source['plan'].')'.($locked?' FOR UPDATE':'').')':'NULL';
-        $sql[]='(SELECT '.$source['owner'].' AS uid,FLOOR('.$source['date'].') AS ts,'.
-            $source['server'].' AS server_id,'.$source['plan'].' AS plan_id,'.$category.' AS category_id,'.
-            $source['amount'].' AS amount,'.$source['quantity'].' AS quantity FROM '.$source['from'].
+        $date=$timed?'FLOOR('.$source['date'].')':'NULL';
+        $server=isset($scope['servers'])?$source['server']:'NULL';
+        $plan=isset($scope['plans'])?$source['plan']:'NULL';
+        $quantity=$measure==='quantity'?$source['quantity']:'NULL';
+        $sql[]='(SELECT '.$source['owner'].' AS uid,'.$date.' AS ts,'.
+            $server.' AS server_id,'.$plan.' AS plan_id,'.$category.' AS category_id,'.
+            $source['amount'].' AS amount,'.$quantity.' AS quantity FROM '.$source['from'].
             ' WHERE ('.$owner.') AND ('.$source['predicate'].')'.($locked?' FOR UPDATE':'').')';
         array_push($params,...$values);
     }
-    $stmt=achbotProviderStatement($db,implode(' UNION ALL ',$sql).' ORDER BY uid,ts',str_repeat('i',count($params)),$params);
+    $stmt=achbotProviderStatement($db,implode(' UNION ALL ',$sql).' ORDER BY uid'.($chronological?',ts':''),str_repeat('i',count($params)),$params);
     $last=null;$a=achbotAudienceActivityAccumulator();
     try {
         if (!$stmt->bind_result($uid,$ts,$server,$plan,$category,$amount,$quantity))

@@ -168,7 +168,14 @@ Broadcast recipient purpose, conditional episodes and cooldown, and
 marketing-preference restoration remain separate consumer policies.
 Partitioned admission writes stay in the original owning transaction;
 failure rolls back all pages and their checkpoints.
-
+Historical activity reads project only the evidence used by the selected
+measure; monetary facts retain the original debit/refund proof, and
+chronological measures retain ordered timestamps. Delivery history
+batches selected originals and streams the three native ACK sources,
+retaining one job's owner evidence at a time. Incomplete/compacted
+history and conflicting delivery evidence remain UNKNOWN. Internal work
+pages are not user-facing limits; definitive admission retains its
+source locks and original result semantics.
 
 Saved-group membership is a typed condition:
 `{"kind":"segment_ref","segments":[12,34]}` matches ANY selected

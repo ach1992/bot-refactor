@@ -121,6 +121,68 @@ function achbotAudiencePromotionUses(mysqli $db,array $node,int $now,array $uids
     }
     return achbotAudienceEvidenceResults($counts,$node);
 }
+/** Merge source evidence in original recipient, advertising, message
+ * order. Conflicting journal states remain unknown, not positive ACKs. */
+function achbotAudienceBroadcastEvidenceRow(array &$facts,int $uid,int $source,string $state,mixed $rawTime): void {
+    $ts=achbotAudienceActivityInteger($rawTime);
+    if ($source===0||!isset($facts[$uid])) $facts[$uid]=['state'=>$state,'ts'=>$ts];
+    elseif ($facts[$uid]['state']!=='acknowledged') $facts[$uid]=['state'=>'unknown','ts'=>null];
+    elseif ($facts[$uid]['ts']===null) $facts[$uid]['ts']=$ts;
+}
+function achbotAudienceBroadcastObserveJob(array &$counts,array $facts,bool $complete,?array $period,int $now): void {
+    foreach ($facts as $uid=>$r) {
+        $fact=match($r['state']) {
+            'acknowledged'=>achbotAudiencePeriodFact($period,$r['ts'],$now),
+            'unknown','sending'=>null,
+            default=>false
+        };
+        achbotAudienceEvidenceObserve($counts,$uid,$fact);
+    }
+    // A complete job's missing owners are definite negatives; no work is
+    // needed for them. Incomplete history cannot establish absence.
+    if (!$complete) foreach ($counts as $uid=>&$a)
+        if (!isset($facts[$uid])) $a['unknown']=true;
+    unset($a);
+}
+function achbotAudienceBroadcastComplete(array $job,?array $live): bool {
+    if ($job['history_summary']===null) return $job['audience_frozen_at']!==null;
+    $summary=achbotBroadcastReadHistorySummary($job['history_summary']);
+    $c=$summary['counts'];
+    return $summary['total']!==null&&(int)($live['n']??0)<=$summary['total']&&
+        (int)($live['possible']??0)===$c['acknowledged']+$c['unknown']+$c['sending'];
+}
+/** One evidence reader for both paths. Definitive admission keeps the
+ * original per-job lock order. Observation batches sources and retains
+ * only one job's owner facts at a time. */
+function achbotAudienceBroadcastEvidence(mysqli $db,array $ids,array $uids,bool $locked): iterable {
+    [$job,$jobParams]=achbotAudienceIn('broadcast_id',$ids);
+    [$owner,$ownerParams]=achbotAudienceIn('userid',$uids);
+    $params=[...$jobParams,...$ownerParams];$types=str_repeat('i',count($params));
+    $parts=[];
+    foreach ([
+        ['broadcast_recipients','delivery_state','FLOOR(UNIX_TIMESTAMP(resolved_at))','1','user_row_id'],
+        ['broadcast_ad_entries',"'acknowledged'",'ack_at','1','user_row_id'],
+        ['bc_messages',"'acknowledged'",'FLOOR(UNIX_TIMESTAMP(sent_at))','message_id>0','id']
+    ] as $source=>[$table,$state,$date,$positive,$entry]) {
+        $parts[]='SELECT broadcast_id,userid,'.$source.' AS source,'.$state.' AS state,'.$date.' AS ts,'.$entry.' AS entry_id FROM '.
+            $table.' WHERE '.$job.' AND '.$owner.' AND '.$positive.($locked?' ORDER BY entry_id FOR UPDATE':'');
+    }
+    // Native owner pages and the small internal job batch keep this UNION
+    // below the statement parameter budget. It never limits selected jobs.
+    if (!$locked) {
+        $parts=[implode(' UNION ALL ',$parts).' ORDER BY broadcast_id,source,entry_id'];
+        $params=[...$params,...$params,...$params];$types=str_repeat('i',count($params));
+    }
+    foreach ($parts as $sql) {
+        $q=achbotProviderStatement($db,$sql,$types,$params);
+        try {
+            if (!$q->bind_result($bid,$uid,$source,$state,$ts,$entry))
+                throw new RuntimeException('audience_broadcast_read');
+            while (($ok=$q->fetch())===true) yield [(int)$bid,(int)$uid,(int)$source,$state,$ts];
+            if ($ok===false||$q->errno) throw new RuntimeException('audience_broadcast_read');
+        } finally {$q->close();}
+    }
+}
 /** ACK is not reading. A retained per-user ACK remains positive, while
  * a compacted original may have an aggregate without its identities. */
 function achbotAudienceBroadcastDelivery(mysqli $db,array $node,int $now,array $uids,bool $locked): array {
@@ -128,53 +190,56 @@ function achbotAudienceBroadcastDelivery(mysqli $db,array $node,int $now,array $
     $counts=achbotAudienceEvidenceCounts($uids);
     $ids=achbotAudienceIds($node['broadcasts']);sort($ids,SORT_NUMERIC);
     $lock=$locked?' FOR UPDATE':'';$period=$node['period']??null;
-    foreach ($ids as $id) {
-        $job=achbotProviderRow($db,'SELECT id,state,audience_frozen_at,history_summary FROM send_list
-            WHERE id=? AND state IN (1,2,3,4) AND NOT '.achbotBroadcastDiscardedDraftSql().$lock,'i',[$id]);
-        if (!$job) {
-            foreach ($counts as &$a) $a['unknown']=true;unset($a);
-            continue;
-        }
-        $complete=$job['audience_frozen_at']!==null;
-        if ($job['history_summary']!==null) {
-            $summary=achbotBroadcastReadHistorySummary($job['history_summary']);
-            $live=achbotProviderRow($db,"SELECT COUNT(*) AS n,COALESCE(SUM(delivery_state IN ('acknowledged','unknown','sending')),0) AS possible
-                FROM broadcast_recipients WHERE broadcast_id=?".$lock,'i',[$id]);
-            $c=$summary['counts'];
-            $complete=$summary['total']!==null&&(int)$live['n']<=$summary['total']&&
-                (int)$live['possible']===$c['acknowledged']+$c['unknown']+$c['sending'];
-        }
-        [$owner,$values]=achbotAudienceIn('userid',$uids);
-        $params=[$id,...$values];$types=str_repeat('i',count($params));$facts=[];
-        $q=achbotProviderStatement($db,'SELECT userid,delivery_state,FLOOR(UNIX_TIMESTAMP(resolved_at)) AS ts
-            FROM broadcast_recipients WHERE broadcast_id=? AND '.$owner.$lock,$types,$params);
+    foreach (array_chunk($ids,$locked?1:32) as $chunk) {
+        [$where,$params]=achbotAudienceIn('id',$chunk);
+        $q=achbotProviderStatement($db,'SELECT id,state,audience_frozen_at,history_summary FROM send_list
+            WHERE '.$where.' AND state IN (1,2,3,4) AND NOT '.achbotBroadcastDiscardedDraftSql().' ORDER BY id'.$lock,
+            str_repeat('i',count($params)),$params);
+        $jobs=[];$summarized=[];
         try {
-            foreach ($q->get_result() as $r)
-                $facts[(int)$r['userid']]=['state'=>$r['delivery_state'],'ts'=>achbotAudienceActivityInteger($r['ts'])];
+            foreach ($q->get_result() as $job) {
+                $id=(int)$job['id'];$jobs[$id]=$job;
+                if ($job['history_summary']!==null) $summarized[]=$id;
+            }
         } finally {$q->close();}
-        foreach ([
-            'broadcast_ad_entries'=>['ack_at','1'],
-            'bc_messages'=>['FLOOR(UNIX_TIMESTAMP(sent_at))','message_id>0']
-        ] as $table=>[$date,$positive]) {
-            $q=achbotProviderStatement($db,'SELECT userid,'.$date.' AS ts FROM '.$table.' WHERE broadcast_id=? AND '.$owner.' AND '.$positive.$lock,$types,$params);
-            try {
-                foreach ($q->get_result() as $r) {
-                    $uid=(int)$r['userid'];$ts=achbotAudienceActivityInteger($r['ts']);
-                    if (!isset($facts[$uid])) $facts[$uid]=['state'=>'acknowledged','ts'=>$ts];
-                    elseif ($facts[$uid]['state']!=='acknowledged') $facts[$uid]=['state'=>'unknown','ts'=>null];
-                    elseif ($facts[$uid]['ts']===null) $facts[$uid]['ts']=$ts;
+        if (count($jobs)!==count($chunk)) {
+            foreach ($counts as &$a) $a['unknown']=true;
+            unset($a);
+        }
+        if (!$jobs) continue;
+        $live=[];
+        if ($summarized) {
+            // Preserve the original definitive aggregate/locking read.
+            $aggregate="COUNT(*) AS n,COALESCE(SUM(delivery_state IN ('acknowledged','unknown','sending')),0) AS possible";
+            if ($locked) {
+                $live[$summarized[0]]=achbotProviderRow($db,'SELECT '.$aggregate.
+                    ' FROM broadcast_recipients WHERE broadcast_id=? FOR UPDATE','i',$summarized);
+            } else {
+                [$where,$params]=achbotAudienceIn('broadcast_id',$summarized);
+                $q=achbotProviderStatement($db,'SELECT broadcast_id,'.$aggregate.' FROM broadcast_recipients WHERE '.$where.
+                    ' GROUP BY broadcast_id',str_repeat('i',count($params)),$params);
+                try {foreach ($q->get_result() as $r) $live[(int)$r['broadcast_id']]=$r;}
+                finally {$q->close();}
+            }
+        }
+        $complete=[];
+        foreach ($jobs as $id=>$job) $complete[$id]=achbotAudienceBroadcastComplete($job,$live[$id]??null);
+        $current=null;$facts=[];
+        foreach (achbotAudienceBroadcastEvidence($db,array_keys($jobs),$uids,$locked) as [$bid,$uid,$source,$state,$ts]) {
+            if ($current!==$bid) {
+                if ($current!==null) {
+                    achbotAudienceBroadcastObserveJob($counts,$facts,$complete[$current],$period,$now);
+                    unset($complete[$current]);
                 }
-            } finally {$q->close();}
+                $current=$bid;$facts=[];
+            }
+            achbotAudienceBroadcastEvidenceRow($facts,$uid,$source,$state,$ts);
         }
-        foreach ($uids as $uid) {
-            $r=$facts[$uid]??null;
-            $fact=$r===null?($complete?false:null):match($r['state']) {
-                'acknowledged'=>achbotAudiencePeriodFact($period,$r['ts'],$now),
-                'unknown','sending'=>null,
-                default=>false
-            };
-            achbotAudienceEvidenceObserve($counts,$uid,$fact);
+        if ($current!==null) {
+            achbotAudienceBroadcastObserveJob($counts,$facts,$complete[$current],$period,$now);
+            unset($complete[$current]);
         }
+        foreach ($complete as $known) achbotAudienceBroadcastObserveJob($counts,[],$known,$period,$now);
     }
     return achbotAudienceEvidenceResults($counts,$node);
 }
