@@ -54,6 +54,8 @@ def main():
             folder = root / name
             folder.mkdir()
             shutil.copytree(ROOT / "messages", folder / "messages")
+            (folder / "src/Updater").mkdir(parents=True)
+            shutil.copyfile(ROOT / "src/Updater/Gate.php", folder / "src/Updater/Gate.php")
             (folder / "bot.php").write_text(prefix(bot))
             if config is not None:
                 (folder / "baseInfo.php").write_text(
@@ -102,6 +104,22 @@ def main():
                     require((root / name / "bootstrap.marker").exists(),
                             "Valid header failed to reach globally bound config")
                     scenarios.append(name + "_own_file_secret_global_config_pass")
+                # A prepared activation affects only its own installation.
+                gate = root / "alpha/.achbot-updater"
+                gate.mkdir(mode=0o700)
+                (gate / "activation.lock").touch(mode=0o600)
+                (gate / "activation.pending").touch(mode=0o600)
+                marker = root / "alpha/bootstrap.marker"
+                marker.unlink()
+                require(request(port, "/alpha/bot.php", SECRET_A)[0] == 503
+                        and not marker.exists(), "Maintenance accepted Telegram update")
+                require(request(port, "/alpha/bot.php", SECRET_B)[0] == 403,
+                        "Maintenance weakened original webhook authentication")
+                require(request(port, "/beta/bot.php", SECRET_B) == (200, "owned_beta"),
+                        "Other instance was fenced")
+                (gate / "activation.pending").unlink()
+                require(request(port, "/alpha/bot.php", SECRET_A) == (200, "owned_alpha"),
+                        "Recovered activation did not resume webhook")
                 # Same process and environment serve both bots. Each accepts
                 # ONLY its own file secret. Shared environment cannot grant access.
                 for name, secret in [("alpha", SECRET_B), ("beta", SECRET_A),

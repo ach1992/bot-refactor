@@ -352,6 +352,18 @@ if (!@flock($lockHandle, LOCK_EX | LOCK_NB, $wouldBlock)) {
 }
 
 
+// Preserve the original private Cron lease. The optional updater barrier
+// coordinates with the web execution account; its descriptor is inherited
+// by every worker, just as fd 3 protects orphaned workers after parent death.
+require_once dirname(__DIR__).'/src/Updater/Gate.php';
+$activationLease = \AchBot\Updater\Gate::enter($installDirectory);
+if ($activationLease === false) {
+    fwrite(STDERR, "AChBot Cron: instance activation pending; skipping this tick\n");
+    exit(0);
+}
+$descriptors = [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR,3=>$lockHandle];
+if (is_resource($activationLease)) $descriptors[4] = $activationLease;
+
 // These are the same four business jobs in the observed Chili order.
 // Relocated compositions run as admitted modes of this actual coordinator;
 // no old-filename wrapper or replacement thin worker alias is retained.
@@ -374,7 +386,7 @@ foreach ($jobs as $job) {
     try {
         $process=proc_open(
             array_merge([PHP_BINARY,$file],$job['arguments']),
-            [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR,3=>$lockHandle],
+            $descriptors,
             $pipes
         );
     } catch (Throwable $exception) {$process=false;}

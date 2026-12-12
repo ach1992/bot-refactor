@@ -129,6 +129,8 @@ def setup(root: Path) -> tuple[Path, Path]:
     (settings/'jdf.php').write_text('<?php /* owned fixture */')
     for rel in ['src/Jobs','src/Notifications','src/Finance']:
         (root/rel).mkdir(parents=True,exist_ok=True)
+    (root/'src/Updater').mkdir(parents=True,exist_ok=True)
+    (root/'src/Updater/Gate.php').write_bytes((ROOT/'src/Updater/Gate.php').read_bytes())
     (root/'src/Jobs/Checkpoint.php').write_text('<?php /* owned fixture */')
     action=CHILD_PHP.replace('$name = basename(__FILE__);',"$name = 'broadcast';")
     action=action.replace('echo "owned fixture success',r'''if (is_file(getenv('ACHBOT_TEST_ONLY_TRACE').'.action-failure'))
@@ -606,6 +608,19 @@ def main() -> None:
               after.returncode == 0 and len(trace.read_text().splitlines()) == len(JOBS))
         trace.unlink()
 
+        # The updater's activation gate shares the existing batch lifetime.
+        # Both files retain their own inode; no system Cron permissions change.
+        private = root / ".achbot-updater"
+        private.mkdir(mode=0o700)
+        activation = private / "activation.lock"
+        activation.touch(mode=0o600)
+        pending = private / "activation.pending"
+        pending.touch(mode=0o600)
+        paused = cmd(php, entrypoint, work, env)
+        if not (paused.returncode == 0 and "instance activation pending" in paused.stderr
+                and not trace.exists() and lock_file.is_file()):
+            raise RuntimeError("Updater did not fence the existing coordinator")
+        pending.unlink()
         # Simulate a hard coordinator crash DURING a financial worker. The
         # orphan child must retain fd 3's kernel lease until that child exits.
         crash_release = root / "release-orphan"
@@ -632,6 +647,13 @@ def main() -> None:
                   in_flight.returncode == 0
                   and "previous invocation active; skipping" in in_flight.stderr
                   and len(trace.read_text().splitlines()) == 1)
+            with activation.open("rb") as gate:
+                try:
+                    fcntl.flock(gate.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    pass
+                else:
+                    raise RuntimeError("Orphaned Cron worker lost updater barrier")
             crash_release.touch()
             # Wait for the orphaned fixture to exit and release its kernel fd.
             for _ in range(200):

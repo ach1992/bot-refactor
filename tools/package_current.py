@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ROOT_FILES = frozenset({
     "baseInfo.example.php", "bot.php", "config.php", "health.php", "index.php"
 })
-RUNTIME_DIRS = ("src/", "pay/", "phpqrcode/", "settings/", "messages/")
+RUNTIME_DIRS = ("src/", "pay/", "phpqrcode/", "settings/", "messages/", "update/")
 # Canonical source inputs; the install ZIP carries just one legal file.
 NOTICE_FILES = frozenset({
     "LICENSE", "THIRD-PARTY-NOTICES.md", "LICENSES/WizWiz-MIT.txt",
@@ -124,6 +124,32 @@ def license_record(data: bytes, inputs: dict[str, str]) -> dict:
     return {"size": len(data), "sha256": sha256(data), "source_git_blobs": inputs}
 
 
+def update_transition(files: dict) -> dict:
+    """Release-owned adjacent transition; target commit/tree live in the manifest."""
+    path = "update/transition.json"
+    raw = committed_bytes(path, git("rev-parse", "HEAD:" + path).decode().strip())
+    spec = json.loads(raw)
+    if (not isinstance(spec, dict)
+            or set(spec) != {"predecessor", "predecessor_schema_sha256",
+                             "migration", "rollback_compatible"}
+            or not isinstance(spec["predecessor"], str)
+            or not re.fullmatch(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", spec["predecessor"])
+            or not isinstance(spec["predecessor_schema_sha256"], str)
+            or not re.fullmatch("[0-9a-f]{64}", spec["predecessor_schema_sha256"])
+            or type(spec["rollback_compatible"]) is not bool):
+        raise ValueError("Invalid adjacent release transition")
+    schema = sha256(git("show", "HEAD:database/current-schema.sql"))
+    migration = spec["migration"]
+    if migration is None:
+        if schema != spec["predecessor_schema_sha256"]:
+            raise ValueError("Schema changed without an adjacent migration")
+        if "update/migration.php" in files:
+            raise ValueError("Undeclared migration payload")
+    elif migration != "update/migration.php" or migration not in files:
+        raise ValueError("Missing release-owned adjacent migration")
+    return {"protocol": 1, **spec, "target_schema_sha256": schema}
+
+
 def build() -> tuple[bytes, dict]:
     head, tree, stamp = identity()
     files = {}
@@ -158,7 +184,8 @@ def build() -> tuple[bytes, dict]:
         "files": files,
         "private_config_included": False,
         "sql_data_included": False,
-        "schema_migration_included": False,
+        "schema_migration_included": "update/migration.php" in files,
+        "update": update_transition(files),
         "production_approved": False,
         "deploy_approved": False,
     }

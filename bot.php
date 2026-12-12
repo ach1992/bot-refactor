@@ -1,6 +1,4 @@
 <?php
-require_once __DIR__ . '/messages/loader.php'; // ACHBOT_TEXT_CATALOG
-
 
 // ACHBOT_WEBHOOK_INGRESS_BEGIN
 // All webhook-driven mutations must be authenticated BEFORE loading config.php:
@@ -24,6 +22,16 @@ if (!achbotWebhookIngressAuthenticated()) {
     return;
 }
 // ACHBOT_WEBHOOK_INGRESS_END
+// The per-instance updater only fences authenticated requests while replacing
+// runtime. Non-2xx leaves unaccepted Telegram updates with their sender.
+require_once __DIR__.'/src/Updater/Gate.php';
+$achbotActivationLease = \AchBot\Updater\Gate::enter(__DIR__);
+if ($achbotActivationLease === false) {
+    http_response_code(503);
+    header('Cache-Control: no-store');
+    return;
+}
+require_once __DIR__ . '/messages/loader.php'; // ACHBOT_TEXT_CATALOG
 // Included configuration can run old request routes during initialization;
 // it must enforce the existing Telegram IP allowlist before those routes.
 define('ACHBOT_VERIFIED_WEBHOOK_ENTRYPOINT', true);

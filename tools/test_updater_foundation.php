@@ -1,0 +1,164 @@
+<?php
+declare(strict_types=1);
+require __DIR__.'/../src/Updater/Releases.php';
+require __DIR__.'/../src/Updater/Gate.php';
+require __DIR__.'/../src/Updater/RuntimeFiles.php';
+require __DIR__.'/../src/Updater/Storage.php';
+require __DIR__.'/../src/Updater/Instance.php';
+
+use AchBot\Updater\Package;
+use AchBot\Updater\Releases;
+use AchBot\Updater\Gate;
+use AchBot\Updater\RuntimeFiles;
+use AchBot\Updater\Storage;
+use AchBot\Updater\Instance;
+
+function expect(bool $value, string $case): void {
+    if (!$value) throw new RuntimeException($case);
+    $GLOBALS['cases'][]=$case;
+}
+function rejected(callable $op, string $case): void {
+    try { $op(); } catch (Throwable) { $GLOBALS['cases'][]=$case; return; }
+    throw new RuntimeException($case);
+}
+function fixtureRelease(string $tag, int $id, bool $draft=false, bool $pre=false): array {
+    return ['tag_name'=>$tag, 'id'=>$id, 'draft'=>$draft, 'prerelease'=>$pre,
+        'published_at'=>'2026-12-12T00:00:00Z'];
+}
+function cleanFixture(string $path): void {
+    if (is_link($path) || is_file($path)) { unlink($path); return; }
+    if (!is_dir($path)) return;
+    foreach (scandir($path) as $part) if ($part!=='.' && $part!=='..') cleanFixture($path.'/'.$part);
+    rmdir($path);
+}
+$root = sys_get_temp_dir().'/achbot-updater-fixture-'.bin2hex(random_bytes(10));
+if (!mkdir($root,0700)) throw new RuntimeException('fixture_create_failed');
+$oldUmask=umask(0077);
+try {
+    $r = [fixtureRelease('v0.17.3',3),fixtureRelease('v0.17.1',1),fixtureRelease('v0.17.2',2),
+        fixtureRelease('v0.17.4',4,false,true),fixtureRelease('v0.17.5',5,true)];
+    $sel=Releases::selection($r,'v0.17.1');
+    expect($sel['latest']['tag_name']==='v0.17.3' && $sel['next']['tag_name']==='v0.17.2','adjacent_stable');
+    expect(Releases::selection($r,'v0.17.0')['next']===null,'no_invented_adoption');
+    expect(Releases::selection($r,'v0.17.3')['next']===null,'latest_noop');
+    rejected(fn()=>Releases::selection([$r[0],$r[0]],'v0.17.1'),'ambiguous_release');
+    $files=['LICENSE'=>'fixture','bot.php'=>'<?php /* bot */','config.php'=>'<?php /* config */',
+        'health.php'=>'<?php /* health */','baseInfo.example.php'=>'<?php /* example */',
+        'src/Updater/Gate.php'=>'<?php /* gate */'];
+    $records=[];
+    $zip=new ZipArchive();
+    expect($zip->open($root.'/runtime.zip',ZipArchive::CREATE|ZipArchive::EXCL)===true,'zip_create');
+    foreach($files as $name=>$bytes){
+        $zip->addFromString($name,$bytes);
+        $zip->setExternalAttributesName($name,ZipArchive::OPSYS_UNIX,0100644<<16);
+        $records[$name]=['size'=>strlen($bytes),'sha256'=>hash('sha256',$bytes)];
+    }
+    $zip->close();
+    $m=['candidate'=>str_repeat('a',40),'tree'=>str_repeat('b',40),'files'=>$records,
+        'file_count'=>count($records),'zip_sha256'=>hash_file('sha256',$root.'/runtime.zip'),
+        'private_config_included'=>false,'sql_data_included'=>false,'schema_migration_included'=>false,
+        'update'=>['protocol'=>1,'predecessor'=>'v0.17.1','predecessor_schema_sha256'=>str_repeat('c',64),
+            'target_schema_sha256'=>str_repeat('c',64),'migration'=>null,'rollback_compatible'=>true]];
+    $raw=json_encode($m,JSON_THROW_ON_ERROR);
+    expect(Package::manifest($raw,hash('sha256',$raw))===$m,'manifest_accept');
+    rejected(fn()=>Package::manifest($raw,str_repeat('d',64)),'manifest_bad_digest');
+    rejected(fn()=>Package::transition($m,'v0.17.0'),'nonadjacent');
+    $changed=$m;$changed['update']['target_schema_sha256']=str_repeat('d',64);
+    rejected(fn()=>Package::transition($changed),'missing_migration');
+    foreach(['../baseInfo.php','baseInfo.php','update/baseInfo.php','src/.hidden.php','src//file.php','src/../../file.php','src/file.sql'] as $name)
+        expect(!Package::member($name),'unsafe_member');
+    mkdir($root.'/stage',0700);
+    Package::stage($root.'/runtime.zip',$m,$root.'/stage');
+    Package::verifyInstalled($root.'/stage',$m);
+    file_put_contents($root.'/stage/config.php','drift');
+    rejected(fn()=>Package::verifyInstalled($root.'/stage',$m),'installed_drift');
+    mkdir($root.'/badstage',0700);
+    file_put_contents($root.'/bad.zip','truncated');
+    rejected(fn()=>Package::stage($root.'/bad.zip',$m,$root.'/badstage'),'corrupt_archive');
+    mkdir($root.'/one',0700);mkdir($root.'/two',0700);
+    expect(Gate::enter($root.'/one')===null,'unadopted_no_gate');
+    $private=Gate::directory($root.'/one');
+    mkdir($private,0700);touch($private.'/activation.lock');
+    chmod($private.'/activation.lock',0600);
+    $shared=Gate::enter($root.'/one');
+    expect(is_resource($shared),'adopted_shared');
+    touch($private.'/activation.pending');
+    expect(Gate::enter($root.'/one')===false && Gate::enter($root.'/two')===null,'isolated_gate');
+    $second=fopen($private.'/activation.lock','r');
+    expect(!flock($second,LOCK_EX|LOCK_NB),'active_writer_drain');
+    fclose($shared);
+    expect(flock($second,LOCK_EX|LOCK_NB),'drained_writer');
+    fclose($second);
+    $exclusive=Gate::exclusive($root.'/one');
+    expect(is_resource($exclusive),'exclusive_gate');
+    unlink($private.'/activation.pending');
+    expect(Gate::enter($root.'/one')===false,'lock_blocks_until_release');
+    fclose($exclusive);
+    $resumed=Gate::enter($root.'/one');
+    expect(is_resource($resumed),'resumed_writer');
+    fclose($resumed);
+    // Runtime-only replacement/recovery is tested on a disposable installation.
+    // Source bytes, private configuration and unknown local members remain distinct.
+    $active=$root.'/active';mkdir($active,0700);
+    foreach($files as $name=>$bytes) {
+        $path=Package::path($active,$name,true);
+        file_put_contents($path,$bytes);
+    }
+    chmod($active.'/src/Updater/Gate.php',0640);
+    $privateBytes='<?php /* synthetic private config */';
+    file_put_contents($active.'/baseInfo.php',$privateBytes);
+    file_put_contents($active.'/custom.php','<?php /* keep custom */');
+    $targetFiles=$files;
+    $targetFiles['config.php']='<?php /* config updated */';
+    $targetFiles['src/Updater/New.php']='<?php /* new module */';
+    unset($targetFiles['src/Updater/Gate.php']);
+    $target=$m;$target['files']=[];
+    mkdir($root.'/target',0700);
+    foreach($targetFiles as $name=>$bytes) {
+        $target['files'][$name]=['size'=>strlen($bytes),'sha256'=>hash('sha256',$bytes)];
+        file_put_contents(Package::path($root.'/target',$name,true),$bytes);
+    }
+    $target['file_count']=count($target['files']);
+    mkdir($root.'/backup',0700);
+    RuntimeFiles::prepare($active,$m,$target);
+    $modes=RuntimeFiles::backup($active,$m,$root.'/backup');
+    file_put_contents($active.'/src/Updater/New.php','<?php /* unmanaged collision */');
+    rejected(fn()=>RuntimeFiles::prepare($active,$m,$target),'unmanaged_collision');
+    unlink($active.'/src/Updater/New.php');
+    file_put_contents($active.'/config.php',$targetFiles['config.php']);
+    RuntimeFiles::replace($active,$m,$target,$root.'/target');
+    expect(!is_file($active.'/src/Updater/Gate.php') && is_file($active.'/src/Updater/New.php'),'interrupted_mixed_runtime_resumed');
+    expect(file_get_contents($active.'/baseInfo.php')===$privateBytes &&
+        file_get_contents($active.'/custom.php')==='<?php /* keep custom */','private_and_unknown_preserved');
+    RuntimeFiles::replace($active,$target,$m,$root.'/backup',$modes);
+    expect(!is_file($active.'/src/Updater/New.php') && is_file($active.'/src/Updater/Gate.php') &&
+        (fileperms($active.'/src/Updater/Gate.php')&0777)===0640,'runtime_rollback_exact_modes');
+    file_put_contents($active.'/config.php','<?php /* unknown third version */');
+    rejected(fn()=>RuntimeFiles::replace($active,$m,$target,$root.'/target'),'unknown_runtime_preserved');
+    expect(file_get_contents($active.'/config.php')==='<?php /* unknown third version */','third_version_not_overwritten');
+
+    $storage=new Storage($active,true);
+    $storage->write('operation.json',['id'=>'synthetic','phase'=>'download']);
+    expect($storage->read('operation.json')['phase']==='download','durable_operation_readback');
+    $storage->write('operation.json',['id'=>'synthetic','phase'=>'prepared']);
+    expect($storage->read('operation.json')['phase']==='prepared','atomic_operation_transition');
+    $first=$storage->lock('operation.lock');
+    expect($storage->lock('operation.lock',false)===false,'single_operation_lease');
+    fclose($first);
+    $reopened=$storage->lock('operation.lock',false);
+    expect(is_resource($reopened),'operation_recovery_lease');
+    fclose($reopened);
+    $storage->enableGate();
+    $other=new Storage($root.'/two',true);
+    expect($other->read('operation.json')===null && Gate::enter($root.'/two')===null,'independent_private_state');
+    rejected(fn()=> $storage->remove('operation.lock'),'lock_inode_retained');
+    $hash=password_hash('fixture-password',PASSWORD_DEFAULT);
+    file_put_contents($active.'/baseInfo.php','<?php $botUrl="https://example.invalid/one";$botUsername="fixture";'.
+        '$updaterUsername="owner";$updaterPasswordHash='.var_export($hash,true).';');
+    $instance=Instance::read($active);
+    expect($instance->configured() && $instance->authenticated('owner','fixture-password') &&
+        !$instance->authenticated('other','fixture-password') && !$instance->authenticated('owner','wrong'),'independent_local_credentials');
+    echo json_encode(['complete'=>true,'cases'=>count($GLOBALS['cases']),'checks'=>$GLOBALS['cases'],
+        'owned_fixture'=>true,'production_mutations'=>0],JSON_THROW_ON_ERROR).PHP_EOL;
+
+} finally { umask($oldUmask);cleanFixture($root); }

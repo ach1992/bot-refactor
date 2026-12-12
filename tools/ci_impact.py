@@ -440,7 +440,7 @@ def docs_only(path):
 def runtime_path(path):
     return path.endswith(".php") and (path in {
         "bot.php", "config.php", "baseInfo.example.php", "index.php", "health.php"}
-        or path.startswith(("src/", "pay/", "settings/", "messages/", "phpqrcode/")))
+        or path.startswith(("src/", "pay/", "settings/", "messages/", "phpqrcode/", "update/")))
 
 
 def git(*args):
