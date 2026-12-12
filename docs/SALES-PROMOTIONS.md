@@ -321,6 +321,32 @@ Broadcast recipient purpose, conditional episodes and cooldown, and
 marketing-preference restoration remain separate consumer policies.
 Partitioned admission writes stay in the original owning transaction;
 failure rolls back all pages and their checkpoints.
+Historical activity reads project only the evidence used by the selected
+measure; monetary facts retain the original debit/refund proof, and
+chronological measures retain ordered timestamps. Delivery history
+batches selected originals and streams the three native ACK sources,
+retaining one job's owner evidence at a time. Incomplete/compacted
+history and conflicting delivery evidence remain UNKNOWN. All-time
+promotion usage and unscoped subscription counts aggregate positive
+originals at the indexed source; scoped or time-dependent observations
+retain the evidence needed to distinguish UNKNOWN. Internal work pages
+are not user-facing limits; definitive admission retains its source
+locks and original result semantics.
+
+Saved-group membership is a typed condition:
+`{"kind":"segment_ref","segments":[12,34]}` matches ANY selected
+group, with the same optional `negated: true` as other conditions.
+Group authoring retains references, rejects direct/transitive cycles,
+and binds previews to every reachable source revision. Archived or
+missing dependencies yield UNKNOWN rather than a negative match.
+Consumers resolve one consistent, compact graph of definitions and
+revisions, batching sibling source reads during observation and reusing
+shared subgraphs within evaluation. Definitive admission retains its
+depth-first source locking order. Actual admission
+uses the same evaluator under its owning transaction; admitted broadcast
+snapshots and captured commercial revisions are historical evidence,
+not retroactively updated memberships. The editable source definition
+and resolved graph are distinct; no second membership table is needed.
 
 - A working session belongs to the authorized actor's Telegram editor
   state. Only explicit temporary Save creates or replaces its persistent
@@ -395,8 +421,9 @@ other editors remain protected. No separate old group-draft migration or
 adapter is required.
 
 The shared commercial advanced text editor accepts one condition per line:
-`ALL` / `ANY` begin a group and `END` closes it. Top-level conditions
-default to AND. For example:
+`ALL` / `ANY` begin a group and `END` closes it. `NOT` followed by
+exactly one condition or subgroup and `END` inverts its result, preserving
+UNKNOWN. Top-level conditions default to AND. For example:
 
     ALL
     age >= 30
@@ -412,9 +439,39 @@ Available facts include everyone/agents/non_agents, explicit Telegram user
 IDs, completed buy/renew/volume/time counts, top-up history, net service
 spend, Wallet, registration age, trial evidence, abandoned purchases,
 referrals and local subscription states. Optional days after a
-history/spend condition define a rolling time window. The in-bot prompt
-lists the accepted syntax, status values and scope options. Unknown
-evidence is not a proven zero. A locally date/status-valid subscription
+history/spend condition define a rolling time window. The in-bot text
+help covers these basic forms; the guided editor also exposes advanced
+facts. Its structured definitions round-trip through the text editor as
+`FACT ` followed by one compact JSON object per line. For example:
+
+```text
+FACT {"kind":"activity","metrics":["buy","renew"],"measure":"count","operator":"at_least","value":2,"period":{"kind":"rolling","seconds":7776000}}
+NOT
+FACT {"kind":"segment_ref","segments":[12,34]}
+END
+```
+
+Native PHP consumers use the same typed objects (without the `FACT `
+prefix) and `achbotAudienceValidate($definition, $now)` before evaluation.
+The source validators in [ActivityFacts.php](../src/Customers/ActivityFacts.php),
+[HistoryFacts.php](../src/Customers/HistoryFacts.php) and
+[Audience.php](../src/Customers/Audience.php) own the supported fields,
+comparators, and composition. Example advanced leaves include:
+
+- `{"kind":"subscription_count","status":"valid","operator":"at_least","value":2}`
+- `{"kind":"promotion_use","rules":[11],"status":"ever_consumed","operator":"at_least","value":1}`
+- `{"kind":"broadcast_delivery","broadcasts":[21],"operator":"exactly","value":0}`
+
+`activity` supports operation counts, purchased quantity (buy only),
+net amounts/means, first/last request time or age, and purchase intervals.
+A rolling period uses seconds; an absolute period uses inclusive Unix
+seconds. Historical server/plan scope refers to the original recorded
+identities; category scope uses the current category of the original plan,
+not a fabricated historical category snapshot. Wallet credits are separate
+from service expenditure. Promotion history distinguishes consumed,
+ever-consumed and restored redemptions; advertising uses acknowledged
+Telegram delivery, not message reading. Missing or compacted evidence
+is not a proven zero. A locally date/status-valid subscription
 is not a live provider-quota claim. Saved definitions have content-bound
 revisions and stale edits are rejected. Existing audience meanings in
 coupons, gateway eligibility and broadcasts are preserved. Group detail
@@ -691,8 +748,11 @@ No-reward checkout presentation stays unchanged apart from explicitly
 approved profile navigation.
 
 Admission revalidates the displayed reward and reserves capacity for that
-original payment. Changed quotes require deliberate reselection; issued
-terms survive subsequent policy edits. Verified principal and reward
+original payment. Retained inline saved-group conditions pin their exact
+resolved graph and dependency revisions in the original Wallet promotion
+fact, separately from the matched named-group attribution. Existing admitted
+facts are not reconstructed from current group membership. Changed quotes
+require deliberate reselection; issued terms survive subsequent policy edits. Verified principal and reward
 have separate ledger sources. Definitive expiry/rejection releases the
 reservation; later verified principal is credited without the expired
 reward. Balance overflow retains a paid reward claim for local recovery

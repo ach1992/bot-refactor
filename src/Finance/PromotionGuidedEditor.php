@@ -5,6 +5,7 @@ require_once __DIR__.'/../Presentation/ConditionTree.php';
 require_once __DIR__.'/../Presentation/AdminRich.php';
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/PromotionEditor.php';
+require_once __DIR__.'/AudienceConditionEditor.php';
 
 /** Telegram navigation is ephemeral, the actual edited policy is still the
  * durable business draft. Use the same parser/typed evaluator and CAS for
@@ -72,6 +73,8 @@ function achbotPromoGuideListSpec(string $field): array {
         'categories'=>['server_categories','id','title','active=1'],
         'plans'=>['server_plans','id','title','active=1'],
         'segments'=>['customer_segments','id','title','archived_at IS NULL'],
+        'rules'=>['discounts','id',"CONCAT(COALESCE(NULLIF(title,''),hash_id),' #',id)",'1=1'],
+        'broadcasts'=>['send_list','id',"CONCAT(COALESCE(title,''),' #',id)",'state IN (1,2,3,4) AND NOT (state=4 AND draft_revision IS NOT NULL AND audience_frozen_at IS NULL)'],
         'users'=>['users','userid',"CAST(userid AS CHAR)",'userid>0'],
         default=>throw new InvalidArgumentException('promotion_scope')
     };
@@ -220,7 +223,7 @@ function achbotPromoGuideMetrics(): array {
         'volume'=>achbotMessage('payment.promotions.preview_volume_count'),'time'=>achbotMessage('payment.promotions.preview_time_count'),
         'topup'=>achbotMessage('payment.promotions.guide_topup'),'net'=>achbotMessage('payment.promotions.guide_net'),
         'trial'=>achbotMessage('payment.promotions.guide_trial'),'abandoned'=>achbotMessage('payment.promotions.guide_abandoned'),
-        'referred'=>achbotMessage('payment.promotions.guide_referred'),'subscription'=>achbotMessage('payment.promotions.guide_subscription')];
+        'referred'=>achbotMessage('payment.promotions.guide_referred'),'subscription'=>achbotMessage('payment.promotions.guide_subscription')]+achbotRichConditionKinds();
 }
 function achbotPromoGuideOps(): array {
     return ['at_least'=>achbotMessage('payment.promotions.guide_at_least'),'at_most'=>achbotMessage('payment.promotions.guide_at_most'),'exactly'=>achbotMessage('payment.promotions.guide_exactly')];
@@ -232,8 +235,14 @@ function achbotPromoGuideStatuses(): array {
         'expiring'=>achbotMessage('payment.promotions.guide_expiring')];
 }
 function achbotPromoGuideNodeLabel(array $n,bool $exact=false): string {
+    if (isset($n['negated'])) {
+        $positive=$n;unset($positive['negated']);
+        return achbotConditionTreeNegationSummary(achbotPromoGuideNodeLabel($positive,$exact),$n);
+    }
     $m=achbotPromoGuideMetrics();$o=achbotPromoGuideOps();
     $kind=$n['kind'];
+    if ($kind==='segment_frozen') return achbotPromoGuideNodeLabel($n['root'],$exact);
+    if (achbotAudienceRichConditionKind($kind)) return achbotRichConditionLabel($n);
     if (in_array($kind,['all','any'],true)) return achbotMessage($kind==='all'?'payment.promotions.guide_all_conditions':'payment.promotions.guide_any_condition').' ('.count($n['conditions']).')';
     $k=match($kind){'agent'=>$n['value']?'agents':'nonagents','registered'=>'age','history'=>$n['metric'],'net_spend'=>'net','trial_received'=>'trial','abandoned_buy'=>'abandoned',default=>$kind};
     $s=$m[$k]??$kind;
@@ -284,16 +293,17 @@ function achbotPaymentSelectedUserSummary(array $ids,bool $count=true): string {
 }
 function achbotPromoGuideScopeLabel(string $field): string {
     return match($field){'servers'=>achbotMessage('payment.promotions.servers'),'plans'=>achbotMessage('payment.promotions.plans'),
-        'categories'=>achbotMessage('payment.promotions.categories'),default=>achbotMessage('payment.promotions.segments')};
+        'categories'=>achbotMessage('payment.promotions.categories'),'rules'=>achbotMessage('payment.promotions.rich_promotions'),'broadcasts'=>achbotMessage('payment.promotions.rich_broadcasts'),default=>achbotMessage('payment.promotions.segments')};
 }
 function achbotPromoGuideGroupMeaning(string $kind): string {
     return $kind==='all'?achbotMessage('payment.promotions.group_all_help'):achbotMessage('payment.promotions.group_any_help');
 }
 function achbotAudienceProjectionLines(mysqli $db,array $node,string $prefix='',bool $operators=false,bool $compactUsers=false,?array &$details=null,?callable $labeler=null): array {
+    if ($node['kind']==='segment_frozen') $node=$node['root'];
     $kind=$node['kind'];
     $indent=\AchBot\Presentation\AdminRich\conditionIndent($prefix);
     $lead=\AchBot\Presentation\AdminRich\conditionPrefix($prefix);
-    $label=$lead.($labeler!==null?$labeler($node,$prefix):($kind==='users'?achbotMessage('payment.promotions.guide_users'):achbotPromoGuideNodeLabel($node,true)));
+    $label=$lead.($labeler!==null?$labeler($node,$prefix):($kind==='users'?achbotConditionTreeNegationSummary(achbotMessage('payment.promotions.guide_users'),$node):achbotPromoGuideNodeLabel($node,true)));
     if ($labeler===null && in_array($kind,['all','any'],true)) $label.=' — '.achbotPromoGuideGroupMeaning($kind);
     if ($labeler===null && in_array($kind,['history','net_spend','abandoned_buy'],true) && empty($node['days'])) $label.=' — '.achbotMessage('phone_admin.all_history');
     if ($kind==='subscription') $label.=' — '.achbotMessage('phone_admin.local_subscription');
@@ -310,6 +320,10 @@ function achbotAudienceProjectionLines(mysqli $db,array $node,string $prefix='',
                 $details[]=['label'=>$label,'ids'=>$ids];
             }
         } else foreach (array_chunk($ids,10) as $chunk) $lines[]=\AchBot\Presentation\Text\isolateLtr(implode(achbotMessage('payment.promotions.guide_separator'),$chunk));
+    }
+    foreach (['rules','broadcasts','segments'] as $field) if (isset($node[$field])) {
+        $lines[]=$indent.achbotPromoGuideScopeLabel($field);
+        foreach (achbotAudienceProjectionIds($db,$field,$node[$field],$operators) as $line) $lines[]=$indent.'  '.$line;
     }
     if (!empty($node['scope'])) {
         $lines[]=$indent.achbotMessage('phone_admin.scope_and');
@@ -350,10 +364,13 @@ function achbotPromoGuideCheckResult(?bool $matched): string {
         null=>'payment.promotions.check_unknown'});
 }
 function achbotPromoGuideCheckLines(mysqli $db,int $rowId,array $node,int $now,string $prefix='',?string &$overall=null): array {
-    $overall=achbotPromoGuideCheckResult(achbotAudienceMatchFact($db,$rowId,$node,$now));
-    $lines=[\AchBot\Presentation\AdminRich\conditionPrefix($prefix).achbotPromoGuideNodeLabel($node,true).' — '.$overall];
-    foreach ($node['conditions']??[] as $i=>$child)
-        array_push($lines,...achbotPromoGuideCheckLines($db,$rowId,$child,$now,$prefix.($i+1).'. '));
+    $lines=[];
+    foreach (achbotAudienceConditionFacts($db,$rowId,$node,$now,$prefix) as $fact) {
+        $result=achbotPromoGuideCheckResult($fact['matched']);
+        if (!$lines) $overall=$result;
+        $lines[]=\AchBot\Presentation\AdminRich\conditionPrefix($fact['prefix']).
+            achbotPromoGuideNodeLabel($fact['node'],true).' — '.$result;
+    }
     return $lines;
 }
 function achbotPromoGuideCheckFailure(string $reason): array {
@@ -449,6 +466,7 @@ function achbotPromoGuideCheckView(mysqli $db,array $e): array {
     return [\AchBot\Presentation\AdminRich\document($blocks),achbotPromotionKeyboard($rows)];
 }
 function achbotPromoGuideMetricHelp(string $metric): string {
+    if (achbotAudienceRichConditionKind($metric)) return achbotRichConditionHelp($metric);
     return match($metric) {
         'users'=>achbotMessage('payment.promotions.help_users'),
         'age'=>achbotMessage('payment.promotions.help_age'),
@@ -467,8 +485,8 @@ function achbotPromoGuideMetricForNode(array $node): string {
         'registered'=>'age','net_spend'=>'net','history'=>$node['metric'],'trial_received'=>'trial',
         'abandoned_buy'=>'abandoned',default=>$node['kind']};
 }
-function achbotPromoGuideMetricCategories(): array {
-    return [
+function achbotPromoGuideMetricCategories(bool $rich=true): array {
+    $categories=[
         'identity'=>[achbotMessage('payment.promotions.metrics_identity'),['everyone','agents','nonagents','users','referred']],
         'membership'=>[achbotMessage('payment.promotions.metrics_membership'),['age']],
         'finance'=>[achbotMessage('payment.promotions.metrics_finance'),['wallet','net','topup']],
@@ -476,9 +494,16 @@ function achbotPromoGuideMetricCategories(): array {
         'subscription'=>[achbotMessage('payment.promotions.metrics_subscription'),['subscription']],
         'other'=>[achbotMessage('payment.promotions.metrics_other'),['trial','abandoned']]
     ];
+    if ($rich) {
+        $categories['activity'][1][]='activity';$categories['subscription'][1][]='subscription_count';
+        $categories['promotions']=[achbotMessage('payment.promotions.rich_promotions'),['promotion_use']];
+        $categories['broadcasts']=[achbotMessage('payment.promotions.rich_broadcasts'),['broadcast_delivery']];
+        $categories['segments']=[achbotMessage('payment.promotions.groups'),['segment_ref']];
+    }
+    return $categories;
 }
 function achbotPromoGuideTreeBody(mysqli $db,array $node,array $path,int $from): string {
-    $kind=$node['kind'];$title=$kind==='users'?achbotMessage('payment.promotions.guide_users'):achbotPromoGuideNodeLabel($node);
+    $kind=$node['kind'];$title=$kind==='users'?achbotConditionTreeNegationSummary(achbotMessage('payment.promotions.guide_users'),$node):achbotPromoGuideNodeLabel($node);
     if ($path) $title=achbotMessage('payment.promotions.condition_path',['path'=>\AchBot\Presentation\Text\isolateLtr(implode('.',array_map(static fn($i)=>$i+1,$path)))])."\n".$title;
     $title.="\n".achbotMessage('payment.promotions.guide_draft_status');
     if (isset($node['conditions'])) {
@@ -617,6 +642,10 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
     if ($commercial && $d['id']===null) $fields['remaining']=achbotMessage('payment.campaigns.quota_total');
     $sections=achbotPromoGuideSections($d);
     $title=achbotMessage('payment.promotions.editor');
+    if ($screen==='rich_fact') {
+        [$title,$lines,$actions]=achbotRichConditionView($db,$n['rich'],time());
+        return [htmlspecialchars(achbotPromotionLiteralExcerpt($title."\n\n".implode("\n",$lines),4096),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'),achbotPromotionKeyboard(array_map(static fn($a)=>achbotPromoGuideRow($e,achbotPromotionEditorLabel($a[0],64),$a[1]),$actions))];
+    }
     if ($screen==='audience_check') return achbotPromoGuideCheckView($db,$e);
     if ($screen==='home') {
         $heading=match($d['mode']){'segment'=>achbotMessage('payment.promotions.groups'),'coupon'=>achbotMessage('payment.promotions.coupons'),'gift'=>achbotMessage('payment.promotions.wallet_gifts'),'topup'=>achbotMessage('payment.promotions.wallet_topups'),default=>achbotMessage('payment.promotions.campaigns')};
@@ -813,7 +842,8 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
         } else {
             if (in_array($node['kind'],['users','referred'],true))
                 $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.edit_selection'),'edit_selection');
-            if (isset($node['operator'])) $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.edit_operator'),'edit_operator');
+            if (achbotAudienceRichConditionKind($node['kind'])) $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.rich_edit'),'edit_rich');
+            elseif (isset($node['operator'])) $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.edit_operator'),'edit_operator');
             if (achbotPromoGuideLeafValueKey($node)!==null || ($node['kind']==='subscription' && $node['status']==='expiring'))
                 $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.edit_value'),'edit_value');
             if (achbotPromoGuideLeafHasWindow($node)) $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.edit_window'),'edit_window');
@@ -825,6 +855,8 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
         if (isset($node['conditions'])) $rows[]=achbotPromoGuideRow($e,achbotConditionTreeCombinationLabel($node),'combination');
         else foreach (achbotConditionTreeGroupChoices() as $kind=>$label)
             $rows[]=achbotPromoGuideRow($e,$label,'group_'.$kind);
+        if (empty($e['numeric_user_ids']) && (!isset($node['conditions']) || $node['conditions']))
+            $rows[]=achbotPromoGuideRow($e,achbotConditionTreeNegationLabel($node),'negation');
         if ($path) {
             $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.guide_remove'),'remove');
             $rows[]=achbotPromoGuideRow($e,achbotMessage('legacy_buttons.back_button'),'parent');
@@ -852,7 +884,7 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
                 isset(achbotPromoGuideNode(achbotPromoGuideRoot($d,$n['field'],$n),$n['path'])['conditions'])) {
                 $title=achbotMessage('payment.promotions.replace_group')."\n".achbotMessage('payment.promotions.replace_group_help');
             }
-            $categories=achbotPromoGuideMetricCategories();
+            $categories=achbotPromoGuideMetricCategories(empty($e['numeric_user_ids']));
             $category=$n['metric_category']??null;
             if ($category===null) {
                 $title.="\n".achbotMessage('payment.promotions.choose_metric_help');
@@ -937,11 +969,15 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
 }
 
 function achbotPromoGuideSetLeaf(array &$d,array &$n,array $leaf,int $now): void {
-    achbotAudienceCompile($leaf,$now);
+    achbotAudienceValidate($leaf,$now);
     $root=achbotPromoGuideRoot($d,$n['field'],$n);$path=$n['path']??[];
     if (($n['operation']??'replace')==='add') {
         achbotConditionTreeAppendChild($root,$path,$leaf);
-    } else achbotPromoGuideReplace($root,$path,$leaf);
+    } else {
+        $previous=achbotPromoGuideNode($root,$path);
+        if (isset($previous['negated'])) $leaf['negated']=true;
+        achbotPromoGuideReplace($root,$path,$leaf);
+    }
     achbotPromoGuideStoreRoot($d,$n['field'],$root,$n);
     $n=['screen'=>'tree','section'=>$n['section'],'field'=>$n['field'],'path'=>$path,'parent_pages'=>$n['parent_pages']??[],'after'=>($n['operation']??'replace')==='add'?($n['tree_after']??$n['after']??0):0]+array_intersect_key($n,['stages'=>true]);
 }
@@ -978,6 +1014,14 @@ function achbotPromoGuideAction(mysqli $db,array &$e,string $action,int $now): b
         $n['content_page']=achbotPromotionInputInt($m[1]);$e['guide']=$n;return false;
     }
     unset($n['content_page']);
+    if ($screen==='rich_fact') {
+        if (!empty($e['numeric_user_ids'])) throw new DomainException('promotion_editor_stale');
+        $result=achbotRichConditionAction($db,$n['rich'],$action,$now);
+        if ($result==='commit') {achbotPromoGuideSetLeaf($d,$n,$n['rich']['leaf'],$now);$write=true;}
+        elseif ($result==='cancel') {$n['screen']=$n['rich_return'];unset($n['rich'],$n['rich_return']);}
+        $e['guide']=$n;$e['field']=$n['screen']==='rich_fact'&&achbotRichConditionInputStep($n['rich'])?'guide':null;
+        return $write&&empty($n['stages']);
+    }
     if (in_array($d['mode'],['coupon','gift'],true) && $d['id']===null && $screen==='home' && $action==='section_code') {
         $n=['screen'=>'input','section'=>'code','field'=>'code','choice'=>'text'];
     } elseif ($commercial && $screen==='home' && in_array($action,['section_name','section_eligibility'],true)) {
@@ -1090,7 +1134,7 @@ function achbotPromoGuideAction(mysqli $db,array &$e,string $action,int $now): b
                 $root=achbotPromoGuideRoot($d,$n['field'],$n);$node=achbotPromoGuideNode($root,$n['path']);
                 if ($ids) $node['scope'][$f]=achbotAudienceIds($ids);else unset($node['scope'][$f]);
                 if (empty($node['scope'])) unset($node['scope']);
-                achbotAudienceCompile($node,$now);achbotPromoGuideReplace($root,$n['path'],$node);achbotPromoGuideStoreRoot($d,$n['field'],$root,$n);
+                achbotAudienceValidate($node,$now);achbotPromoGuideReplace($root,$n['path'],$node);achbotPromoGuideStoreRoot($d,$n['field'],$root,$n);
                 $n=['screen'=>'tree','section'=>$n['section'],'field'=>$n['field'],'path'=>$n['path'],'parent_pages'=>$n['parent_pages']??[],'after'=>$n['tree_after']??0]+array_intersect_key($n,['stages'=>true]);
             }
             $write=true;
@@ -1119,7 +1163,7 @@ function achbotPromoGuideAction(mysqli $db,array &$e,string $action,int $now): b
         $root=achbotPromoGuideRoot($d,$n['field'],$n);$path=$n['path'];$node=achbotPromoGuideNode($root,$path);
         $stageRoot=!$path && !empty($n['stages']);
         if ($stageRoot && in_array($action,['confirm_group','cancel_group'],true)) {
-            if ($action==='confirm_group') achbotAudienceCompile($node,$now);
+            if ($action==='confirm_group') achbotAudienceValidate($node,$now);
             achbotConditionTreeEndStage($n,'after');
             if ($action==='confirm_group') {
                 $root=achbotPromoGuideRoot($d,$n['field'],$n);
@@ -1134,12 +1178,17 @@ function achbotPromoGuideAction(mysqli $db,array &$e,string $action,int $now): b
                 achbotConditionTreeMakeGroup($node,substr($action,6),!$path && !$stageRoot &&
                     $n['field']==='audience' && !array_key_exists('audience',$d['config']??[]));
             achbotPromoGuideReplace($root,$path,$node);achbotPromoGuideStoreRoot($d,$n['field'],$root,$n);$write=true;
+        } elseif ($action==='negation' && empty($e['numeric_user_ids']) && (!isset($node['conditions']) || $node['conditions'])) {
+            $node=achbotConditionTreeToggleNegation($node);
+            achbotPromoGuideReplace($root,$path,$node);achbotPromoGuideStoreRoot($d,$n['field'],$root,$n);$write=true;
         } elseif ($action==='subgroup' && isset($node['conditions'])) {
             $n['screen']='group_choice';
         } elseif ($action==='remove' && $path) {
             $i=array_pop($path);$p=achbotPromoGuideNode($root,$path);$p=achbotConditionTreeRemoveChild($p,$i);
             achbotPromoGuideReplace($root,$path,$p);achbotPromoGuideStoreRoot($d,$n['field'],$root,$n);$n['path']=$path;$previous=!empty($n['parent_pages'])?array_pop($n['parent_pages']):0;$n['after']=min($previous,max(0,intdiv(max(0,count($p['conditions'])-1),20)*20));$write=true;
-        } elseif (in_array($action,['edit_selection','edit_operator','edit_value','edit_window','edit_status'],true)) {
+        } elseif ($action==='edit_rich'&&empty($e['numeric_user_ids'])&&achbotAudienceRichConditionKind($node['kind'])) {
+            $n['operation']='replace';$n['rich']=achbotRichConditionStart($node['kind'],$node);$n['rich_return']='tree';$n['screen']='rich_fact';
+        } elseif (in_array($action,['edit_selection','edit_operator','edit_value','edit_window','edit_status'],true)&&!achbotAudienceRichConditionKind($node['kind'])) {
             $n['operation']='replace';$n['direct_edit']=true;
             if ($action==='edit_selection' && in_array($node['kind'],['users','referred'],true))
                 achbotPromoGuideUserSelection($n,$node,$node['kind']);
@@ -1160,12 +1209,15 @@ function achbotPromoGuideAction(mysqli $db,array &$e,string $action,int $now): b
         $root=achbotPromoGuideRoot($d,$n['field'],$n);$path=$n['path'];$node=achbotPromoGuideNode($root,$path);
         if (!isset($node['conditions'])) throw new DomainException('promotion_editor_stale');
         achbotConditionTreeBeginStage($n,['kind'=>substr($action,9),'conditions'=>[]],null,'after');$n['screen']='tree';
-    } elseif ($screen==='metrics' && preg_match('/^metric_category_([a-z]+)$/D',$action,$m) && isset(achbotPromoGuideMetricCategories()[$m[1]])) {
+    } elseif ($screen==='metrics' && preg_match('/^metric_category_([a-z]+)$/D',$action,$m) && isset(achbotPromoGuideMetricCategories(empty($e['numeric_user_ids']))[$m[1]])) {
         $n['metric_category']=$m[1];
     } elseif ($screen==='metrics' && $action==='metric_categories') unset($n['metric_category']);
-    elseif ($screen==='metrics' && preg_match('/^pick_([a-z]+)$/D',$action,$m) && isset(achbotPromoGuideMetrics()[$m[1]])) {
+    elseif ($screen==='metrics' && preg_match('/^pick_([a-z_]+)$/D',$action,$m) && isset(achbotPromoGuideMetrics()[$m[1]])) {
         $metric=$m[1];$n['metric']=$metric;
-        if ($metric==='users'||$metric==='referred') {
+        if (achbotAudienceRichConditionKind($metric)) {
+            if (!empty($e['numeric_user_ids'])) throw new DomainException('promotion_editor_stale');
+            $n['rich']=achbotRichConditionStart($metric);$n['rich_return']='metrics';$n['screen']='rich_fact';
+        } elseif ($metric==='users'||$metric==='referred') {
             $node=$n['operation']==='replace'?achbotPromoGuideNode(achbotPromoGuideRoot($d,$n['field'],$n),$n['path']):[];
             achbotPromoGuideUserSelection($n,($node['kind']??null)===$metric?$node:[],$metric);
         } elseif ($metric==='subscription') $n['screen']='statuses';
@@ -1214,6 +1266,9 @@ function achbotPromoGuideParseUserSelection(array $ids,string $choice,string $v)
 }
 function achbotPromoGuideInput(array &$e,string $text,int $now): bool {
     $d=&$e['draft'];$n=$e['guide']??null;
+    if ($n&&$n['screen']==='rich_fact'&&empty($e['numeric_user_ids'])&&achbotRichConditionInputStep($n['rich'])) {
+        achbotRichConditionInput($n['rich'],$text,$now);$e['guide']=$n;$e['field']=null;return false;
+    }
     if (!$n || $n['screen']!=='input') throw new DomainException('promotion_editor_stale');
     $f=$n['field'];$choice=$n['choice'];$v=$choice==='search'?trim($text):achbotPromoGuideDigits($text);$write=false;
     if ($choice==='audience_check' && empty($e['numeric_user_ids'])) {

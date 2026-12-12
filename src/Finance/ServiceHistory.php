@@ -95,11 +95,13 @@ function achbotServiceHistoryTypes(): array {
         'time'=>["p.type LIKE 'INCREASE!_DAY!_%' ESCAPE '!'",'ADD_TIME']
     ];
 }
-function achbotServiceHistoryCheckoutPredicate(?string $metric=null): string {
+function achbotServiceHistoryCheckoutPredicate(string|array|null $metric=null): string {
     $types=achbotServiceHistoryTypes();
     if ($metric!==null) {
-        if (!isset($types[$metric])) throw new InvalidArgumentException('service_history_metric');
-        $types=[$types[$metric]];
+        $metrics=is_array($metric)?$metric:[$metric];
+        if (!$metrics || array_diff($metrics,array_keys($types)))
+            throw new InvalidArgumentException('service_history_metric');
+        $types=array_intersect_key($types,array_fill_keys($metrics,true));
     }
     $cases=[];
     foreach ($types as [$type,$kind]) {
@@ -183,9 +185,15 @@ function achbotCustomerHistoryInteger($value): ?int {
  * terminal historical sales remain evidence, not executable operations.
  * Wallet-origin means selected Wallet checkout or scheduled Wallet renewal,
  * not every receipt whose funds pass through the Wallet ledger. */
-function achbotServiceSalesSources(bool $final=false): array {
-    $checkout=achbotServiceHistoryCheckoutPredicate();
+function achbotServiceSalesSources(bool $final=false,?array $metrics=null): array {
+    $checkout=achbotServiceHistoryCheckoutPredicate($metrics);
     $auto=achbotServiceHistoryAutomaticPredicate();
+    $historical="p.checkout_operation_id IS NULL AND p.type<>'INCREASE_WALLET'
+        AND p.state IN ('paid','approved','auto_cart_approved','paid_with_wallet')";
+    if ($metrics!==null) {
+        $types=array_intersect_key(achbotServiceHistoryTypes(),array_fill_keys($metrics,true));
+        $historical.=' AND ('.implode(' OR ',array_column($types,0)).')';
+    }
     $ledger=" LEFT JOIN wallet_entries d ON d.id=o.debit_entry_id
         AND d.user_row_id=o.user_row_id AND d.userid=o.userid
         AND d.source_kind='service_debit' AND d.source_ref=CAST(o.id AS CHAR) AND d.leg=0
@@ -198,22 +206,56 @@ function achbotServiceSalesSources(bool $final=false): array {
         AND (o.refund_entry_id IS NULL OR r.id IS NOT NULL)";
     $net="CAST(o.price_toman AS SIGNED)-COALESCE(r.delta_toman,0)";
     $pays='pays p'.($final?' FORCE INDEX (idx_pays_user_v1)':'');
-    return [
-        ['from'=>$pays,'owner'=>'p.user_id','server'=>'p.server_id','plan'=>'p.plan_id',
+    $checkoutFrom=$pays.' JOIN service_operations o ON o.id=p.checkout_operation_id';
+    $automaticFrom='service_operations o'.($final?' FORCE INDEX (idx_service_owner)':'');
+    $sources=[
+        'historical'=>['from'=>$pays,'completed_from'=>$pays,'owner'=>'p.user_id','server'=>'p.server_id','plan'=>'p.plan_id',
             'date'=>'p.request_date','amount'=>'p.price','wallet'=>"p.state='paid_with_wallet'",
-            'predicate'=>"p.checkout_operation_id IS NULL AND p.type<>'INCREASE_WALLET'
-                AND p.state IN ('paid','approved','auto_cart_approved','paid_with_wallet')"],
-        ['from'=>$pays.' JOIN service_operations o ON o.id=p.checkout_operation_id'.$ledger,
+            'completed'=>$historical,'predicate'=>$metrics===null?$historical:$historical.' AND p.price>=0',
+            'quantity'=>"CASE WHEN p.type='BUY_SUB' THEN GREATEST(p.agent_count,1) ELSE NULL END"],
+        'checkout'=>['from'=>$checkoutFrom.$ledger,'completed_from'=>$checkoutFrom,
             'owner'=>'p.user_id','server'=>'o.target_server_id',
             'plan'=>"CAST(JSON_VALUE(o.quote_payload,'$.request.plan_id') AS UNSIGNED)",
             'date'=>'p.request_date','amount'=>$net,'wallet'=>"p.state='paid_with_wallet'",
-            'predicate'=>$checkout.' AND '.$valid,'unknown'=>$checkout.' AND NOT ('.$valid.')'],
-        ['from'=>'service_operations o'.($final?' FORCE INDEX (idx_service_owner)':'').$ledger,
+            'completed'=>$checkout,'predicate'=>$checkout.' AND '.$valid,'unknown'=>$checkout.' AND NOT ('.$valid.')',
+            'quantity'=>"CASE WHEN o.kind='BUY' AND JSON_VALUE(o.quote_payload,'$.request.quantity') REGEXP '^[1-9][0-9]*$'
+                AND CAST(JSON_VALUE(o.quote_payload,'$.request.quantity') AS DECIMAL(65,0))>=o.cancelled_count
+                THEN CAST(JSON_VALUE(o.quote_payload,'$.request.quantity') AS DECIMAL(65,0))-o.cancelled_count ELSE NULL END"]
+    ];
+    // Unrestricted reporting preserves its historical inclusion. Customer
+    // service selection has a typed scope and records invalid amount proof.
+    if ($metrics!==null) $sources['historical']['unknown']=$historical.' AND p.price<0';
+    if ($metrics===null||in_array('renew',$metrics,true))
+        $sources['automatic']=['from'=>$automaticFrom.$ledger,'completed_from'=>$automaticFrom,
             'owner'=>'o.userid','server'=>'o.target_server_id',
             'plan'=>"CAST(JSON_VALUE(o.quote_payload,'$.request.plan_id') AS UNSIGNED)",
             'date'=>'FLOOR(UNIX_TIMESTAMP(o.created_at))','amount'=>$net,'wallet'=>'1',
-            'predicate'=>$auto.' AND '.$valid,'unknown'=>$auto.' AND NOT ('.$valid.')']
-    ];
+            'completed'=>$auto,'predicate'=>$auto.' AND '.$valid,'unknown'=>$auto.' AND NOT ('.$valid.')','quantity'=>'NULL'];
+    return $sources;
+}
+
+/** The sales owner supplies both completed originals and net-amount proof.
+ * Retain a proven operation when its monetary evidence is incomplete;
+ * never substitute the invoice amount or gross debit for that evidence. */
+function achbotServiceActivitySources(array $metrics,bool $final=false,bool $amountProof=true): array {
+    $serviceMetrics=array_values(array_diff($metrics,['topup']));
+    $out=[];
+    if ($serviceMetrics) {
+        foreach (achbotServiceSalesSources($final,$serviceMetrics) as $source) {
+            // A count or interval only needs the completed-original
+            // predicate. Preserve the definitive locked reader's scope,
+            // but don't join the monetary ledger for non-money observation.
+            if (!$amountProof&&!$final) $source['from']=$source['completed_from'];
+            $source['amount']=$amountProof?
+                'CASE WHEN ('.$source['predicate'].') AND ('.$source['amount'].')>=0 THEN ('.$source['amount'].') ELSE NULL END':'NULL';
+            $source['predicate']=$source['completed'];
+            $out[]=$source;
+        }
+    }
+    if (in_array('topup',$metrics,true))
+        foreach (achbotCustomerHistorySources('topup',$final) as $source)
+            $out[]=$source+['amount'=>$amountProof?'CASE WHEN p.price>=0 THEN p.price ELSE NULL END':'NULL','quantity'=>'NULL','server'=>'NULL','plan'=>'NULL'];
+    return $out;
 }
 
 function achbotServiceSalesSql(array $excluded=[]): string {

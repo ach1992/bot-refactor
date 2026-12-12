@@ -251,24 +251,67 @@ function achbotPromotionAdminHealth(mysqli $db,array $r,int $now): array {
 /** Actual named-group consumers. Only open drafts and approved future rule
  * definitions are mutable dependencies. Admitted sends and redemptions
  * remain historical evidence, not dependent actions to cancel. */
+/** Direct and transitive reverse references, from the existing definitions.
+ * Walk each group once; historical jobs keep their frozen evidence and do
+ * not become mutable dependencies. No persisted reverse membership index. */
 function achbotPromotionSegmentDependencies(mysqli $db,int $id,int $now): array {
-    $refs=[];
-    $q=achbotProviderStatement($db,"SELECT id,rule_mode,title,hash_id,is_active,archived_at,ended_at,expire_date,ends_at,enabled_at,starts_at
-        FROM discounts WHERE JSON_CONTAINS(rule_config,?,'$.segments')=1 ORDER BY id",'s',[(string)$id]);
-    foreach ($q->get_result() as $r) {
-        $state=achbotPromotionAdminStatus($r,$now);
-        $refs[]=['id'=>(int)$r['id'],'kind'=>$r['rule_mode'],'title'=>$r['title']??$r['hash_id'],'state'=>$state,
-            'future'=>!in_array($state,['ended','archived'],true)];
-    }$q->close();
-    $q=achbotProviderStatement($db,"SELECT a.id,a.state,s.title FROM broadcast_automations a JOIN send_list s ON s.id=a.template_job_id
-        WHERE JSON_VALUE(s.audience_snapshot,'$.kind')='segment' AND JSON_VALUE(s.audience_snapshot,'$.id')=? ORDER BY a.id",'i',[$id]);
-    foreach ($q->get_result() as $r) $refs[]=['id'=>(int)$r['id'],'kind'=>'automation','title'=>(string)$r['title'],'state'=>$r['state'],
-        'future'=>in_array($r['state'],['active','paused','review'],true)];
-    $q->close();
-    // Promotion drafts are actor-private; count them without exposing the
-    // title or contents of another operator's draft.
-    $drafts=(int)achbotProviderRow($db,"SELECT COUNT(*) AS n FROM promotion_admin_drafts WHERE state='open' AND (JSON_CONTAINS(payload,?,'$.config.segments')=1 OR (mode='broadcast' AND JSON_VALUE(payload,'$.group')=?))",
-        'ss',[(string)$id,'seg_'.$id])['n'];
+    $refs=[];$reverse=[];$groups=[];
+    $q=achbotProviderStatement($db,'SELECT id,title,archived_at,definition FROM customer_segments ORDER BY id');
+    try {
+        $q->bind_result($groupId,$title,$archived,$json);
+        while ($q->fetch()) {
+            $gid=(int)$groupId;
+            $groups[$gid]=['id'=>$gid,'kind'=>'segment','title'=>$title,'state'=>$archived===null?'active':'archived','future'=>$archived===null];
+            foreach (achbotAudienceReferenceIds(json_decode($json,true,512,JSON_THROW_ON_ERROR)) as $child)
+                $reverse[$child][]=$gid;
+        }
+    } finally {$q->close();}
+    $affected=[$id=>true];$queue=[$id];
+    for ($i=0;$i<count($queue);++$i) foreach ($reverse[$queue[$i]]??[] as $gid) {
+        if (isset($affected[$gid])) continue;
+        $affected[$gid]=true;$queue[]=$gid;$refs[]=$groups[$gid];
+    }
+    $uses=static function(array $config) use($affected):bool {
+        foreach (is_array($config['segments']??null)?$config['segments']:[] as $gid)
+            if (is_int($gid)&&isset($affected[$gid])) return true;
+        if (is_array($config['audience']??null))
+            foreach (achbotAudienceReferenceIds($config['audience']) as $gid) if (isset($affected[$gid])) return true;
+        return false;
+    };
+    $q=achbotProviderStatement($db,"SELECT id,rule_mode,title,hash_id,is_active,archived_at,ended_at,expire_date,ends_at,enabled_at,starts_at,rule_config
+        FROM discounts WHERE rule_config IS NOT NULL ORDER BY id");
+    try {
+        foreach ($q->get_result() as $r) {
+            $config=json_decode($r['rule_config'],true,512,JSON_THROW_ON_ERROR);
+            if (!is_array($config)||!$uses($config)) continue;
+            $state=achbotPromotionAdminStatus($r,$now);
+            $refs[]=['id'=>(int)$r['id'],'kind'=>$r['rule_mode'],'title'=>$r['title']??$r['hash_id'],'state'=>$state,
+                'future'=>!in_array($state,['ended','archived'],true)];
+        }
+    } finally {$q->close();}
+    $q=achbotProviderStatement($db,"SELECT a.id,a.state,s.title,JSON_VALUE(s.audience_snapshot,'$.id') AS group_id
+        FROM broadcast_automations a JOIN send_list s ON s.id=a.template_job_id
+        WHERE JSON_VALUE(s.audience_snapshot,'$.kind')='segment' ORDER BY a.id");
+    try {
+        foreach ($q->get_result() as $r) if (isset($affected[(int)$r['group_id']]))
+            $refs[]=['id'=>(int)$r['id'],'kind'=>'automation','title'=>(string)$r['title'],'state'=>$r['state'],
+                'future'=>in_array($r['state'],['active','paused','review'],true)];
+    } finally {$q->close();}
+    // Count private drafts without projecting any actor, title or content.
+    $drafts=0;
+    $q=achbotProviderStatement($db,"SELECT mode,payload FROM promotion_admin_drafts WHERE state='open'");
+    try {
+        $q->bind_result($mode,$json);
+        while ($q->fetch()) {
+            $draft=json_decode($json,true,512,JSON_THROW_ON_ERROR);
+            $found=is_array($draft['config']??null)&&$uses($draft['config']);
+            if (!$found&&$mode==='segment'&&is_array($draft['definition']??null))
+                foreach (achbotAudienceReferenceIds($draft['definition']) as $gid) if (isset($affected[$gid])) {$found=true;break;}
+            if (!$found&&$mode==='broadcast'&&preg_match('/^seg_([1-9][0-9]*)$/D',$draft['group']??'',$m))
+                $found=isset($affected[(int)$m[1]]);
+            if ($found) ++$drafts;
+        }
+    } finally {$q->close();}
     return ['references'=>$refs,'private_drafts'=>$drafts];
 }
 /** Revision-bound operator preview; include referenced group revisions so
@@ -283,7 +326,9 @@ function achbotPromotionAdminPreview(mysqli $db,array $r,int $now,bool $locked=f
     if ($aud===null) return null;
     $complete=$aud['definition']!==null;
     $approvable=$complete && $targets['complete'];
-    $identity=substr(hash('sha256',json_encode([achbotPromotionRuleRevision($r),$aud['segments']],JSON_THROW_ON_ERROR)),0,24);
+    $evidence=[achbotPromotionRuleRevision($r),$aud['segments']];
+    if (!empty($aud['inline_dependencies'])) $evidence[]=$aud['inline_dependencies'];
+    $identity=substr(hash('sha256',json_encode($evidence,JSON_THROW_ON_ERROR)),0,24);
     return ['token'=>$approvable?$identity:null,'identity'=>$identity,
         'count'=>$locked || !$measure || !$complete?null:achbotAudienceCount($db,$aud['definition'],$now),
         'count_available'=>$complete,'terms'=>$terms,'config'=>$config,

@@ -1,0 +1,214 @@
+<?php
+declare(strict_types=1);
+
+if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
+require_once __DIR__.'/../Finance/ServiceHistory.php';
+
+/** Typed measures over original successful activity. Execution uses bounded
+ * user pages, not one query per customer, and the same fact reader for
+ * locked single-customer admission and set/preview selection. */
+function achbotAudienceActivityMeasures(): array {
+    return ['count','quantity','sum','mean','first_age','last_age','first_time','last_time','last_gap','mean_gap','median_gap'];
+}
+function achbotAudienceActivityDefinition(array $node,int $now): array {
+    achbotAudienceFields($node,['kind','metrics','measure','operator','value'],['upper','period','scope']);
+    $metrics=$node['metrics'];
+    if (!is_array($metrics)||!array_is_list($metrics)||!$metrics ||
+        count(array_filter($metrics,'is_string'))!==count($metrics) ||
+        array_diff($metrics,array_merge(array_keys(achbotServiceHistoryTypes()),['topup'])) ||
+        count(array_unique($metrics))!==count($metrics))
+        throw new InvalidArgumentException('audience_activity_metrics');
+    if (!is_string($node['measure']) || !in_array($node['measure'],achbotAudienceActivityMeasures(),true))
+        throw new InvalidArgumentException('audience_activity_measure');
+    $measure=$node['measure'];
+    if ($measure==='quantity' && $metrics!==['buy']) throw new InvalidArgumentException('audience_activity_quantity');
+    // Incoming Wallet credit and outgoing service expenditure are distinct
+    // economic measures; adding them is not a meaningful net amount.
+    if (in_array($measure,['sum','mean'],true) && in_array('topup',$metrics,true) && count($metrics)!==1)
+        throw new InvalidArgumentException('audience_activity_money_basis');
+    achbotAudienceMeasureFields($node);
+    if (isset($node['scope'])) {
+        if (!is_array($node['scope'])) throw new InvalidArgumentException('audience_activity_scope');
+        achbotAudienceFields($node['scope'],[],['servers','plans','categories']);
+        foreach ($node['scope'] as $ids) achbotAudienceIds($ids);
+        if (in_array('topup',$metrics,true)) throw new InvalidArgumentException('audience_activity_scope');
+    } elseif (array_key_exists('scope',$node)) throw new InvalidArgumentException('audience_activity_scope');
+    return $node;
+}
+
+function achbotAudienceMeasureFields(array $node): void {
+    achbotAudienceInt($node['value']);
+    if (!is_string($node['operator'])) throw new InvalidArgumentException('audience_comparison');
+    if ($node['operator']==='between') {
+        if (!array_key_exists('upper',$node)) throw new InvalidArgumentException('audience_activity_range');
+        achbotAudienceInt($node['upper'],$node['value']);
+    } else {
+        achbotAudienceCompare($node['operator']);
+        if (array_key_exists('upper',$node)) throw new InvalidArgumentException('audience_activity_range');
+    }
+    if (isset($node['period'])) {
+        $period=$node['period'];
+        if (!is_array($period)) throw new InvalidArgumentException('audience_activity_period');
+        if (($period['kind']??null)==='rolling') {
+            achbotAudienceFields($period,['kind','seconds']);
+            achbotAudienceInt($period['seconds'],1);
+        } elseif (($period['kind']??null)==='absolute') {
+            achbotAudienceFields($period,['kind','from','to']);
+            achbotAudienceInt($period['from'],1);
+            achbotAudienceInt($period['to'],$period['from']);
+        } else throw new InvalidArgumentException('audience_activity_period');
+    } elseif (array_key_exists('period',$node)) throw new InvalidArgumentException('audience_activity_period');
+}
+function achbotAudiencePeriodFact(?array $period,?int $ts,int $now): ?bool {
+    if ($period===null) return true;
+    if ($ts===null||$ts<=0||$ts>$now) return null;
+    $from=$period['kind']==='rolling'?$now-$period['seconds']:$period['from'];
+    $to=$period['kind']==='rolling'?$now:$period['to'];
+    return $ts>=$from && $ts<=$to;
+}
+function achbotAudienceScopeFact(array $scope,mixed $server,mixed $plan,mixed $category): ?bool {
+    $unknown=false;
+    foreach (['servers'=>$server,'plans'=>$plan,'categories'=>$category] as $key=>$value) {
+        if (!isset($scope[$key])) continue;
+        $v=achbotAudienceActivityInteger($value);
+        if ($v===null||$v===0) $unknown=true;
+        elseif (!isset($scope[$key][$v])) return false;
+    }
+    return $unknown?null:true;
+}
+function achbotAudienceLowerBoundFact(int $lower,bool $unknown,array $node): ?bool {
+    if (!$unknown) return achbotAudienceRatioCompare($lower,1,$node);
+    if ($node['operator']==='at_least' && $lower>=$node['value']) return true;
+    if (in_array($node['operator'],['at_most','exactly'],true) && $lower>$node['value']) return false;
+    if ($node['operator']==='between' && $lower>$node['upper']) return false;
+    return null;
+}
+/** Compare exact nonnegative rational measures without rounding or multiplying
+ * a large monetary threshold by a large sample count. */
+function achbotAudienceRatioCompare(int $numerator,int $denominator,array $node): ?bool {
+    if ($denominator<=0) return null;
+    $whole=intdiv($numerator,$denominator);$rem=$numerator%$denominator;
+    $cmp=static fn(int $v):int=>($whole<=>$v) ?: ($rem===0?0:1);
+    $c=$cmp($node['value']);
+    return match($node['operator']) {
+        'at_least'=>$c>=0,'at_most'=>$c<=0,'exactly'=>$c===0,
+        'between'=>$c>=0&&$cmp($node['upper'])<=0
+    };
+}
+function achbotAudienceActivityAdd(int $a,int $b): int {
+    if ($a<0||$b<0||$a>PHP_INT_MAX-$b) throw new RuntimeException('audience_activity_numeric_capacity');
+    return $a+$b;
+}
+function achbotAudienceActivityInteger(mixed $value): ?int {
+    if (is_int($value)) return $value>=0?$value:null;
+    if (!is_string($value) || !preg_match('/^[0-9]+$/D',$value)) return null;
+    return achbotCustomerHistoryInteger(ltrim($value,'0')?:'0');
+}
+function achbotAudienceActivityChronological(string $measure): bool {
+    return in_array($measure,['first_age','last_age','first_time','last_time','last_gap','mean_gap','median_gap'],true);
+}
+function achbotAudienceActivityAccumulator(): array {
+    return ['unknown'=>false,'count'=>0,'total'=>0,'first'=>null,'last'=>null,'last_gap'=>null,'gaps'=>[]];
+}
+function achbotAudienceActivityResult(array $a,array $node,int $now): ?bool {
+    $n=$a['count'];$m=$node['measure'];
+    if (in_array($m,['count','quantity','sum'],true))
+        return achbotAudienceLowerBoundFact($m==='count'?$n:$a['total'],$a['unknown'],$node);
+    if ($a['unknown']) return null;
+    $den=1;$value=null;
+    switch ($m) {
+        case 'mean':$value=$a['total'];$den=$n;break;
+        case 'first_age':$value=$a['first']===null?null:$now-$a['first'];break;
+        case 'last_age':$value=$a['last']===null?null:$now-$a['last'];break;
+        case 'first_time':$value=$a['first'];break;
+        case 'last_time':$value=$a['last'];break;
+        case 'last_gap':$value=$a['last_gap'];break;
+        case 'mean_gap':if ($n>1) {$value=$a['last']-$a['first'];$den=$n-1;}break;
+        case 'median_gap':
+            if ($a['gaps']) {
+                sort($a['gaps'],SORT_NUMERIC);$k=count($a['gaps']);$i=intdiv($k,2);
+                if ($k%2) $value=$a['gaps'][$i];
+                else {
+                    // Compare the sum of the two central values over two.
+                    // Timestamp values are bounded by the observation instant.
+                    $value=achbotAudienceActivityAdd($a['gaps'][$i-1],$a['gaps'][$i]);$den=2;
+                }
+            }
+            break;
+    }
+    return $value===null?null:achbotAudienceRatioCompare($value,$den,$node);
+}
+/** A known mismatch dominates incomplete scope or time evidence; an
+ * otherwise possible event is UNKNOWN, not proof of absence. Historical
+ * category is explicitly the current category of the original plan ID. */
+function achbotAudienceActivityObserve(array &$a,array $node,int $now,array $scope,?int $ts,mixed $server,mixed $plan,mixed $category,mixed $amount,mixed $quantity): void {
+    $measure=$node['measure'];$period=$node['period']??null;
+    $scopeFact=achbotAudienceScopeFact($scope,$server,$plan,$category);
+    $periodFact=achbotAudiencePeriodFact($period,$ts,$now);
+    if ($scopeFact===false||$periodFact===false) return;
+    $chronological=achbotAudienceActivityChronological($measure);$timed=$period!==null||$chronological;
+    $validTime=$ts!==null&&$ts>0&&$ts<=$now;
+    if ($scopeFact===null||$periodFact===null||($timed&&!$validTime)) {$a['unknown']=true;return;}
+    $a['count']=achbotAudienceActivityAdd($a['count'],1);
+    if (in_array($measure,['sum','mean','quantity'],true)) {
+        $v=achbotAudienceActivityInteger($measure==='quantity'?$quantity:$amount);
+        if ($v===null) {$a['unknown']=true;return;}
+        $a['total']=achbotAudienceActivityAdd($a['total'],$v);
+    }
+    if ($chronological) {
+        if ($a['first']===null) $a['first']=$ts;
+        if ($a['last']!==null) {
+            $gap=$ts-$a['last'];
+            if ($gap<0) throw new RuntimeException('audience_activity_order');
+            $a['last_gap']=$gap;
+            if ($measure==='median_gap') $a['gaps'][]=$gap;
+        }
+        $a['last']=$ts;
+    }
+}
+/** A single stream per bounded physical user page; each source locks only
+ * the requested owners in definitive admission. SQL sorting merges native
+ * checkout and automatic renewal events. The PHP stream retains one
+ * customer's interval distribution, never a second membership store. */
+function achbotAudienceActivityFacts(mysqli $db,array $node,int $now,array $uids,bool $locked): array {
+    if (!$uids) return [];
+    $uids=achbotAudienceIds(array_values(array_unique($uids,SORT_REGULAR)));
+    $result=array_fill_keys($uids,achbotAudienceActivityResult(achbotAudienceActivityAccumulator(),$node,$now));
+    $scope=[];foreach ($node['scope']??[] as $field=>$ids) $scope[$field]=array_fill_keys($ids,true);
+    $measure=$node['measure'];$chronological=achbotAudienceActivityChronological($measure);
+    $timed=$chronological||isset($node['period']);
+    $sources=achbotServiceActivitySources($node['metrics'],$locked,in_array($measure,['sum','mean'],true));
+    $sql=[];$params=[];
+    foreach ($sources as $source) {
+        [$owner,$values]=achbotAudienceIn($source['owner'],$uids);
+        $category=isset($scope['categories'])?
+            '(SELECT sp.catid FROM server_plans sp WHERE sp.id=('.$source['plan'].')'.($locked?' FOR UPDATE':'').')':'NULL';
+        $date=$timed?'FLOOR('.$source['date'].')':'NULL';
+        $server=isset($scope['servers'])?$source['server']:'NULL';
+        $plan=isset($scope['plans'])?$source['plan']:'NULL';
+        $quantity=$measure==='quantity'?$source['quantity']:'NULL';
+        $sql[]='(SELECT '.$source['owner'].' AS uid,'.$date.' AS ts,'.
+            $server.' AS server_id,'.$plan.' AS plan_id,'.$category.' AS category_id,'.
+            $source['amount'].' AS amount,'.$quantity.' AS quantity FROM '.$source['from'].
+            ' WHERE ('.$owner.') AND ('.$source['predicate'].')'.($locked?' FOR UPDATE':'').')';
+        array_push($params,...$values);
+    }
+    $stmt=achbotProviderStatement($db,implode(' UNION ALL ',$sql).' ORDER BY uid'.($chronological?',ts':''),str_repeat('i',count($params)),$params);
+    $last=null;$a=achbotAudienceActivityAccumulator();
+    try {
+        if (!$stmt->bind_result($uid,$ts,$server,$plan,$category,$amount,$quantity))
+            throw new RuntimeException('audience_activity_read');
+        while (($ok=$stmt->fetch())===true) {
+            $id=(int)$uid;
+            if (!array_key_exists($id,$result)) throw new RuntimeException('audience_activity_identity');
+            if ($last!==$id) {
+                if ($last!==null) $result[$last]=achbotAudienceActivityResult($a,$node,$now);
+                $last=$id;$a=achbotAudienceActivityAccumulator();
+            }
+            achbotAudienceActivityObserve($a,$node,$now,$scope,achbotAudienceActivityInteger($ts),$server,$plan,$category,$amount,$quantity);
+        }
+        if ($ok===false || $stmt->errno) throw new RuntimeException('audience_activity_read');
+        if ($last!==null) $result[$last]=achbotAudienceActivityResult($a,$node,$now);
+    } finally {$stmt->close();}
+    return $result;
+}

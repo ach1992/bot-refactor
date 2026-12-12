@@ -7,11 +7,14 @@ coupon and Broadcast regression suites exercise the integrated consumers.
 from __future__ import annotations
 import argparse
 import json
+import hashlib
 from pathlib import Path
 import random
 import subprocess
 import time
 import database_fixture as owned
+from catalog_fixture import message as catalog_message
+from rich_presentation_fixture import visible_body
 
 ROOT=Path(__file__).resolve().parents[1]
 DB=owned.NAMES[1]
@@ -38,11 +41,20 @@ if ($x['op']==='sets') {
         } else {
             // Observe unmoderated business membership independently of
             // recipient admission, using the real compiled condition.
-            [$predicate,$params]=achbotAudienceCompile($definition,$now);
+            $plan=achbotAudienceHasReferences($definition)?[]:achbotAudienceExecutionPlan($definition,$now);
+            if (!isset($plan['compiled'])) {
+                $ids=[];
+                achbotAudienceVisit($db,$definition,$now,[],static function(array $page) use(&$ids):bool {
+                    foreach ($page as $row) if ($row['matched']===true) $ids[]=$row['userid'];
+                    return true;
+                });
+            } else {
+            [$predicate,$params]=$plan['compiled'];
             $stmt=achbotProviderStatement($db,'SELECT u.userid FROM users u WHERE ('.$predicate.') ORDER BY u.id',
                 str_repeat('i',count($params)),$params);
             try {$ids=array_map(static fn($r)=>(int)$r['userid'],$stmt->get_result()->fetch_all(MYSQLI_ASSOC));}
             finally {$stmt->close();}
+            }
         }
         $q=$db->query('SELECT userid,step FROM users ORDER BY id');
         $matched=[];
@@ -57,6 +69,66 @@ if ($x['op']==='sets') {
         if ($ids!==$matched || $count!==count($ids)) throw new RuntimeException('audience_individual_set_mismatch');
         sort($ids);$result[]=$ids;
     }
+} elseif ($x['op']==='facts') {
+    $result=[];
+    foreach ($x['definitions'] as $definition) {
+        $facts=[];
+        achbotAudienceVisit($db,$definition,$now,[],static function(array $page)use(&$facts):bool {
+            foreach ($page as $r) $facts[$r['userid']]=$r['matched'];return true;
+        });
+        foreach ($db->query('SELECT id,userid FROM users') as $r) {
+            $db->begin_transaction();
+            try {
+                if (achbotAudienceMatchFact($db,(int)$r['id'],$definition,$now,true)!==$facts[(int)$r['userid']])
+                    throw new RuntimeException('advanced_history_locked_mismatch');
+            } finally {$db->rollback();}
+        }
+        $result[]=array_map(static fn($uid)=>$facts[$uid],$x['users']);
+    }
+} elseif ($x['op']==='roundtrip') {
+    require_once $root.'/src/Finance/PromotionEditor.php';
+    $result=[];
+    foreach ($x['definitions'] as $definition) $result[]=achbotPromotionInputAudience(achbotPromotionAudienceInputText($definition),$now);
+} elseif ($x['op']==='parse_text') {
+    require_once $root.'/src/Finance/PromotionEditor.php';
+    $result=[];
+    foreach ($x['texts'] as $text) {
+        try {$result[]=achbotPromotionInputAudience($text,$now);}
+        catch (InvalidArgumentException|DomainException $e) {$result[]=['rejected'=>$e->getMessage()];}
+    }
+} elseif ($x['op']==='guided_check') {
+    require_once $root.'/src/Finance/PromotionGuidedEditor.php';
+    $rule=achbotPromotionAdminRule($db,$x['rule'],'campaign');
+    $draft=achbotPromotionAdminDraft($rule,'campaign',time());
+    $draft['config']['segments']=$x['proposed'];
+    $e=['draft'=>$draft,'token'=>str_repeat('a',16),'guide'=>['screen'=>'tree','field'=>'audience','section'=>'scope','path'=>[]]];
+    if (achbotPromoGuideAction($db,$e,'check_user',time()) ||
+        achbotPromoGuideInput($e,(string)$x['uid'],time()))
+        throw new RuntimeException('fixture_check_wrote');
+    $result=['views'=>[],'oracle'=>[]];
+    // Actual guided check view, including the existing pagination controls.
+    do {
+        [$body,$keyboard]=achbotPromoGuideView($db,$e);
+        $result['views'][]=$body;
+        $next=null;
+        foreach (json_decode($keyboard,true,512,JSON_THROW_ON_ERROR)['inline_keyboard'] as $row)
+            foreach ($row as $button)
+                if (preg_match('/^promoG_[a-f0-9]{16}_(checkpage_([0-9]+))$/D',$button['callback_data'],$m) &&
+                    (int)$m[2]>($e['guide']['after']??0)) $next=$m[1];
+        if ($next!==null && achbotPromoGuideAction($db,$e,$next,time())) throw new RuntimeException('fixture_check_wrote');
+    } while ($next!==null);
+    // Independently evaluate each authored probe with the native single
+    // condition evaluator, not the new explanatory traversal.
+    $row=(int)achbotProviderRow($db,'SELECT id FROM users WHERE userid=?','i',[$x['uid']])['id'];
+    $result['oracle']=achbotAudienceConsistent($db,false,static function() use($db,$row,$x):array {
+        $out=[];
+        foreach ($x['probes'] as $probe) {
+            $matched=achbotAudienceMatchFact($db,$row,$probe['node'],time());
+            $out[]=['matched'=>$matched,'line'=>\AchBot\Presentation\AdminRich\conditionPrefix($probe['prefix']).
+                achbotPromoGuideNodeLabel($probe['node'],true).' — '.achbotPromoGuideCheckResult($matched)];
+        }
+        return $out;
+    });
 } elseif ($x['op']==='hold') {
     $db->begin_transaction();
     $db->query('SELECT id FROM users WHERE userid=1001 FOR UPDATE');
@@ -70,7 +142,7 @@ if ($x['op']==='sets') {
 } elseif ($x['op']==='invalid') {
     $result=[];
     foreach ($x['definitions'] as $definition) {
-        try {achbotAudienceCompile($definition,$now);$result[]=false;}
+        try {achbotAudienceValidate($definition,$now);$result[]=false;}
         catch (InvalidArgumentException|TypeError|DomainException $e) {$result[]=true;}
     }
 } elseif ($x['op']==='segment') {
@@ -83,6 +155,34 @@ if ($x['op']==='sets') {
     catch (InvalidArgumentException $e) {$db->rollback();$result=['denied'=>$e->getMessage()];}
 } elseif ($x['op']==='segment_read') {
     $result=achbotSegmentRead($db,$x['id'],$now);
+} elseif ($x['op']==='graph_measure') {
+    $result=[];
+    foreach ([false,true] as $locked) {
+        $before=mysqli_get_connection_stats($db);$start=hrtime(true);
+        $graph=achbotAudienceConsistent($db,$locked,static fn()=>achbotSegmentResolveGraph($db,$x['definition'],$now,$locked));
+        $after=mysqli_get_connection_stats($db);
+        $result[]=['seconds'=>(hrtime(true)-$start)/1e9,'peak_bytes'=>memory_get_peak_usage(true),
+            'queries'=>$after['com_stmt_execute']-$before['com_stmt_execute'],
+            'groups'=>count($graph['definition']['groups']),
+            'digest'=>hash('sha256',json_encode($graph,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE))];
+    }
+} elseif ($x['op']==='segment_admin') {
+    $result=achbotSegmentAdminRecord($db,$x['id'],$now);
+} elseif ($x['op']==='segment_restore') {
+    $db->begin_transaction();
+    try {
+        achbotSegmentRestoreLocked($db,9001,9001,$x['id'],$x['expected'],$now);
+        $db->commit();$result=achbotSegmentRead($db,$x['id'],$now);
+    } catch (DomainException $e) {$db->rollback();$result=['denied'=>$e->getMessage()];}
+} elseif ($x['op']==='segment_dependencies') {
+    require_once $root.'/src/Finance/PromotionAdministration.php';
+    $result=achbotPromotionSegmentDependencies($db,$x['id'],$now);
+} elseif ($x['op']==='segment_preview') {
+    require_once $root.'/src/Finance/PromotionDrafts.php';
+    $result=achbotAudienceConsistent($db,false,static fn()=>achbotPromotionDraftFacts($db,
+        ['state'=>'open','draft_key'=>'fixture','revision'=>'fixture',
+        'draft'=>['mode'=>'segment','id'=>null,'revision'=>null,'title'=>'Preview','definition'=>$x['definition']]],
+        9001,'apply',$now,false));
 } elseif ($x['op']==='large_scope') {
     // Exact compact oracle on the same fixture facts. Padding IDs have
     // no matching orders/plans. Real scope IDs lie in different partitions.
@@ -134,6 +234,34 @@ if ($x['op']==='sets') {
     $d['conditions'][]=['kind'=>'agent','value'=>true];
     $result['and_no_cross_row']=achbotAudienceMatches($db,2001,$d,$now);
     $result['and_no_cross_row_page']=achbotAudienceEligiblePage($db,$d,$now,0,'2001');
+} elseif ($x['op']==='measure') {
+    $query=['where'=>'u.userid BETWEEN ? AND ?','params'=>[$x['first'],$x['last']]];
+    $result=[];
+    foreach ($x['definitions'] as $definition) {
+        $digest=hash_init('sha256');$counts=['true'=>0,'false'=>0,'unknown'=>0];$pages=0;
+        $before=mysqli_get_connection_stats($db);$cpuBefore=getrusage();$start=hrtime(true);
+        achbotAudienceVisit($db,$definition,$now,$query,static function(array $page) use(&$counts,&$pages,$digest):bool {
+            ++$pages;
+            foreach ($page as $row) {
+                $state=match($row['matched']) {true=>'true',false=>'false',null=>'unknown'};
+                ++$counts[$state];
+                hash_update($digest,$row['userid'].':'.$state."\n");
+            }
+            return true;
+        });
+        $seconds=(hrtime(true)-$start)/1e9;$after=mysqli_get_connection_stats($db);$cpuAfter=getrusage();
+        $cpu=0;
+        foreach (['utime','stime'] as $kind)
+            $cpu+=($cpuAfter['ru_'.$kind.'.tv_sec']-$cpuBefore['ru_'.$kind.'.tv_sec'])+
+                ($cpuAfter['ru_'.$kind.'.tv_usec']-$cpuBefore['ru_'.$kind.'.tv_usec'])/1e6;
+        $traffic=[];
+        foreach (['com_stmt_execute','com_query','bytes_sent','bytes_received'] as $key)
+            $traffic[$key]=(int)$after[$key]-(int)$before[$key];
+        $count=achbotAudienceCountWhere($db,$definition,$now,$query);
+        if ($count!==$counts['true']) throw new RuntimeException('measure_count_mismatch');
+        $result[]=['counts'=>$counts,'digest'=>hash_final($digest),'pages'=>$pages,'seconds'=>$seconds,
+            'peak_bytes'=>memory_get_peak_usage(true),'php_cpu_seconds'=>$cpu,'sql'=>$traffic];
+    }
 } elseif ($x['op']==='ratio') {
     $result=[];
     foreach ($x['cases'] as $case) $result[]=achbotPromotionRatio(...$case);
@@ -157,10 +285,181 @@ if ($x['op']==='sets') {
 echo json_encode($result,JSON_THROW_ON_ERROR);
 '''
 
+def activity(metrics,measure,operator,value,**kw):
+    return dict(kind='activity',metrics=metrics,measure=measure,operator=operator,value=value,**kw)
+
+def measure_history_scale(run,sql,now,day,fixture_rows):
+    def h(metric,op,count,days=0):
+        return dict(kind='history',metric=metric,operator=op,count=count,days=days)
+    # A representative multi-page cohort and nontrivial scoped histories,
+    # checked against a deterministic independent oracle, not just time.
+    first=60000;size=4200;last=first+size-1
+    before=fixture_rows()
+    for start in range(first,last+1,80):
+        uids=range(start,min(start+80,last+1))
+        sql("INSERT INTO users(userid,name,username,date) VALUES "+",".join(
+            f"({uid},'Scale fixture','','{now-120*day}')" for uid in uids))
+        rows=[]
+        for uid in uids:
+            for i in range(12):
+                stamp=0 if uid%3==2 and i==0 else now-(12-i)*day
+                rows.append(f"('scale-{uid}-{i}',{uid},'BUY_SUB',{100 if uid%3!=1 else 50},{stamp},'paid',11,2,1)")
+        sql("INSERT INTO pays(hash_id,user_id,type,price,request_date,state,plan_id,server_id,agent_count) VALUES "+",".join(rows))
+    scoped_history={'servers':[2],'plans':[11],'categories':[5]}
+    simple=h('buy','exactly',12)
+    rich=activity(['buy'],'count','exactly',12,scope=scoped_history)
+    complex_def=dict(kind='all',conditions=[
+        rich,activity(['buy'],'sum','at_least',1200,scope=scoped_history),
+        activity(['buy'],'median_gap','exactly',day,scope=scoped_history),
+        dict(activity(['buy'],'count','exactly',0,period={'kind':'rolling','seconds':30*day}),negated=True)])
+    measured=run('measure',first=first,last=last,definitions=[simple,rich,complex_def])
+    def expected(complex=False):
+        counts={'true':0,'false':0,'unknown':0};digest=hashlib.sha256()
+        for uid in range(first,last+1):
+            state=('true' if not complex or uid%3==0 else ('false' if uid%3==1 else 'unknown'))
+            counts[state]+=1;digest.update(f"{uid}:{state}\n".encode())
+        return counts,digest.hexdigest()
+    for i,observation in enumerate(measured):
+        counts,digest=expected(i==2)
+        assert observation['counts']==counts and observation['digest']==digest and observation['pages']==2,observation
+    assert fixture_rows()==before
+    return measured
+
+def measure_delivery_scale(run,sql,now,fixture_rows):
+    # Reuse the multi-page customer population from the history fixture.
+    # Complete original jobs, retained recipient, advertising and legacy
+    # ACK evidence, unknown delivery, and incomplete compacted history.
+    first=60000;last=64199;ids=list(range(50000,50128));compacted=50128
+    before=fixture_rows()
+    sql("INSERT INTO send_list(id,type,title,state,audience_frozen_at,audience_snapshot,confirmed_by) VALUES "+",".join(
+        f"({bid},'text','Scale delivery',3,FROM_UNIXTIME({now-86400}),'{{}}',9001)" for bid in ids+[compacted]))
+    for bid in ids[:12]:
+        if bid%3==0:
+            sql(f"""INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid,delivery_state,attempted_at,resolved_at)
+                SELECT {bid},id,userid,'acknowledged',FROM_UNIXTIME({now-3600}),FROM_UNIXTIME({now-3500})
+                FROM users WHERE userid BETWEEN {first} AND {last} AND MOD(userid,3)=0""")
+        elif bid%3==1:
+            sql(f"""INSERT INTO broadcast_ad_entries(broadcast_id,user_row_id,userid,token_sha256,ack_at,track_until)
+                SELECT {bid},id,userid,SHA2(CONCAT({bid},':',userid),256),{now-3500},{now}
+                FROM users WHERE userid BETWEEN {first} AND {last} AND MOD(userid,3)=0""")
+        else:
+            sql(f"""INSERT INTO bc_messages(broadcast_id,userid,message_id,sent_at)
+                SELECT {bid},userid,id,FROM_UNIXTIME({now-3500})
+                FROM users WHERE userid BETWEEN {first} AND {last} AND MOD(userid,3)=0""")
+    sql(f"""INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid,delivery_state,attempted_at,resolved_at)
+        SELECT {ids[12]},id,userid,'unknown',FROM_UNIXTIME({now-3600}),FROM_UNIXTIME({now-3500})
+        FROM users WHERE userid BETWEEN {first} AND {last} AND MOD(userid,3)=2;
+        INSERT INTO bc_messages(broadcast_id,userid,message_id,sent_at)
+        SELECT {compacted},userid,id,FROM_UNIXTIME({now-3500}) FROM users
+        WHERE userid BETWEEN {first} AND {last} AND MOD(userid,3)=0;
+        UPDATE send_list SET history_summary='{{"total":4200,"counts":{{"pending":0,"sending":0,"deferred":0,"acknowledged":4200,"rejected":0,"unknown":0,"skipped":0,"cancelled":0}}}}' WHERE id={compacted}""")
+    ordinary=dict(kind='broadcast_delivery',broadcasts=ids,operator='at_least',value=12)
+    mixed=dict(ordinary,broadcasts=ids+[compacted,50129])
+    timed=dict(ordinary,period={'kind':'rolling','seconds':7200})
+    measured=[run('measure',first=first,last=last,definitions=[d])[0] for d in (ordinary,mixed,timed)]
+    for i,observation in enumerate(measured):
+        counts={'true':0,'false':0,'unknown':0};digest=hashlib.sha256()
+        for uid in range(first,last+1):
+            state='true' if uid%3==0 else ('false' if uid%3==1 and i!=1 else 'unknown')
+            counts[state]+=1;digest.update(f"{uid}:{state}\n".encode())
+        assert observation['counts']==counts and observation['digest']==digest.hexdigest() and observation['pages']==2,observation
+    sql(f"""DELETE FROM broadcast_recipients WHERE broadcast_id BETWEEN {ids[0]} AND {compacted};
+        DELETE FROM broadcast_ad_entries WHERE broadcast_id BETWEEN {ids[0]} AND {compacted};
+        DELETE FROM bc_messages WHERE broadcast_id BETWEEN {ids[0]} AND {compacted};
+        DELETE FROM send_list WHERE id BETWEEN {ids[0]} AND {compacted}""")
+    assert fixture_rows()==before
+    return measured
+
+def measure_journal_scale(run,sql,now):
+    # Reuse the same 4200 customers and 50400 originals; shape-valid
+    # native journals, with all four outcomes, imported positive history,
+    # malformed and missing rule evidence, and local subscription states.
+    first=60000;last=64199;rule=53000
+    tables=('discounts','discount_redemptions','service_operations','orders_list')
+    def counts():return [sql(f'SELECT COUNT(*) FROM {table}') for table in tables]
+    before=counts()
+    payload='{"request":{"order_id":0,"server_id":2,"plan_id":11,"quantity":1,"kind":"BUY","price":0}}'
+    sql(f"""INSERT INTO discounts(id,hash_id,type,amount,expire_date,expire_count,used_by)
+        VALUES ({rule},'scale-journal','percent',5,0,-1,'[60000,60001,60001]'),
+        ({rule+1},'scale-malformed','percent',5,0,-1,'{{"unexpected":1}}');
+        INSERT INTO service_operations(command_kind,command_ref,user_row_id,userid,kind,quote_payload,quote_sha256,price_toman,stage,created_at,updated_at)
+        SELECT 'checkout',CONCAT('scale-journal-',p.id),u.id,u.userid,'BUY','{payload}',SHA2('{payload}',256),0,
+            CASE MOD(u.userid,4) WHEN 2 THEN 'funded' WHEN 3 THEN 'cancelled' ELSE 'completed' END,
+            FROM_UNIXTIME({now-86400}),FROM_UNIXTIME({now-3600})
+        FROM pays p JOIN users u ON u.userid=p.user_id WHERE p.user_id BETWEEN {first} AND {last};
+        INSERT INTO discount_redemptions(discount_id,service_operation_id,userid,state,held_at,consumed_at,released_at,restored_at,terminal_reason)
+        SELECT {rule},id,userid,CASE MOD(userid,4) WHEN 0 THEN 'consumed' WHEN 1 THEN 'restored' WHEN 2 THEN 'held' ELSE 'released' END,
+            created_at,CASE WHEN MOD(userid,4) IN (0,1) THEN created_at END,
+            CASE WHEN MOD(userid,4)=3 THEN updated_at END,CASE WHEN MOD(userid,4)=1 THEN updated_at END,
+            CASE WHEN MOD(userid,4) IN (1,3) THEN 'fixture' END
+        FROM service_operations WHERE command_kind='checkout' AND command_ref LIKE 'scale-journal-%';
+        INSERT INTO orders_list(userid,token,fileid,server_id,remark,expire_date,link,amount,status,date)
+        SELECT user_id,CONCAT('scale-sub-',id),11,2,CONCAT('scale-sub-',id),{now+86400},'',100,IF(MOD(user_id,3)=0,1,0),'fixture'
+        FROM pays WHERE user_id BETWEEN {first} AND {last}""")
+    def usage(status,**kw):return dict(kind='promotion_use',rules=[rule],status=status,operator='at_least',value=12,**kw)
+    definitions=[usage('consumed'),dict(usage('ever_consumed'),rules=[rule,rule+1,rule+2]),
+        usage('restored'),dict(usage('ever_consumed',period={'kind':'rolling','seconds':172800}),operator='exactly'),
+        dict(kind='subscription_count',status='valid',operator='at_least',value=12)]
+    seeded=counts()
+    measured=[run('measure',first=first,last=last,definitions=[d])[0] for d in definitions]
+    for i,observation in enumerate(measured):
+        expected={'true':0,'false':0,'unknown':0};digest=hashlib.sha256()
+        for uid in range(first,last+1):
+            if i==0:state='true' if uid%4==0 else 'false'
+            elif i==1:state='true' if uid%4 in (0,1) else 'unknown'
+            elif i==2:state='true' if uid%4==1 else 'false'
+            elif i==3:state='unknown' if uid in (60000,60001) else ('true' if uid%4 in (0,1) else 'false')
+            else:state='true' if uid%3==0 else 'false'
+            expected[state]+=1;digest.update(f"{uid}:{state}\n".encode())
+        assert observation['counts']==expected and observation['digest']==digest.hexdigest() and observation['pages']==2,observation
+    assert counts()==seeded
+    sql(f"""DELETE FROM discount_redemptions WHERE discount_id={rule};
+        DELETE FROM service_operations WHERE command_kind='checkout' AND command_ref LIKE 'scale-journal-%';
+        DELETE FROM discounts WHERE id IN ({rule},{rule+1});
+        DELETE FROM orders_list WHERE userid BETWEEN {first} AND {last} AND token LIKE 'scale-sub-%'""")
+    assert counts()==before
+    return measured
+
+def measure_graph_scale(run,sql,fixture_rows):
+    # Wide nested graph with shared descendants, a forward sibling edge,
+    # missing and archived dependencies. Independent source-revision oracle.
+    before=fixture_rows()
+    direct=list(range(50000,50600));shared=list(range(51000,51024));missing=52000
+    def ref(*ids):return dict(kind='segment_ref',segments=list(ids))
+    sources={sid:dict(kind='users',ids=[1001]) for sid in shared}
+    for i,sid in enumerate(direct):
+        sources[sid]=dict(kind='all',conditions=[ref(shared[i%24]),ref(shared[(i+1)%24])])
+    sources[direct[0]]['conditions'].append(ref(direct[-1]))
+    definition=ref(*reversed(direct),missing)
+    archived=shared[-1]
+    ordered=sorted(sources)
+    def js(x):return json.dumps(x,ensure_ascii=False,separators=(',',':'))
+    token='fixture-graph-revision'
+    for start in range(0,len(ordered),80):
+        rows=[f"({sid},'Group {sid}','{js(sources[sid])}','{token}',"+
+              ("FROM_UNIXTIME(1790000000)" if sid==archived else "NULL")+")"
+              for sid in ordered[start:start+80]]
+        sql("INSERT INTO customer_segments(id,title,definition,revision,archived_at) VALUES "+",".join(rows))
+    all_ids=sorted(ordered+[missing])
+    groups={str(sid):None if sid in (archived,missing) else sources[sid] for sid in all_ids}
+    deps=[{'id':sid,'revision':None if sid in (archived,missing) else
+        hashlib.sha256(js([sid,token,f'Group {sid}',sources[sid],None]).encode()).hexdigest()} for sid in all_ids]
+    expected={'definition':{'kind':'segment_frozen','root':definition,'groups':groups},'dependencies':deps}
+    digest=hashlib.sha256(js(expected).encode()).hexdigest()
+    after_seed=fixture_rows()
+    measured=run('graph_measure',definition=definition)
+    assert all(row['groups']==len(all_ids) and row['digest']==digest for row in measured),measured
+    assert fixture_rows()==after_seed
+    sql(f"DELETE FROM customer_segments WHERE id BETWEEN {direct[0]} AND {shared[-1]}")
+    assert fixture_rows()==before
+    return measured
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run-disposable',action='store_true',required=True)
     parser.add_argument('--report',type=Path)
+    parser.add_argument('--history-scale-only',action='store_true',help='Qualify the multi-page history fixture independently of earlier scenarios')
+    parser.add_argument('--graph-scale-only',action='store_true',help='Qualify the wide graph read independently')
     args=parser.parse_args()
     cases=[]
     now=1_790_000_000
@@ -228,6 +527,21 @@ def main():
         def fixture_rows():
             return [sql(f'SELECT COUNT(*) FROM {table}') for table in
                     ('customer_segments','send_list','broadcast_recipients')]
+        if args.graph_scale_only:
+            print(json.dumps({'status':'PASS','complete':True,'cases':1,'graph_measurements':measure_graph_scale(run,sql,fixture_rows),
+                'external_requests':0,'production_mutations':0}))
+            return
+        if args.history_scale_only:
+            result={'status':'PASS','complete':True,'cases':3,
+                'scenarios':['audience_multi_page_scoped_history_benchmark_complete_digest','audience_multi_page_delivery_benchmark_complete_digest',
+                    'audience_multi_page_journal_subscription_count_benchmark_complete_digest'],
+                'history_measurements':measure_history_scale(run,sql,now,day,fixture_rows),
+                'delivery_measurements':measure_delivery_scale(run,sql,now,fixture_rows),
+                'journal_measurements':measure_journal_scale(run,sql,now),
+                'external_requests':0,'production_mutations':0}
+            if args.report:args.report.write_text(json.dumps(result))
+            print(json.dumps(result))
+            return
         before=fixture_rows()
         all_members=run('sets',definitions=list(map(scoped,defs)),recipients=False)
         assert all_members==expected,(all_members,expected)
@@ -244,6 +558,101 @@ def main():
             {'kind':'history','metric':'buy','operator':'exactly','count':0,'days':2**63-1},
             {'kind':'everyone','ignore':True}])==[True]*7
         cases.append('malformed_policy_never_broadens_audience')
+        # Full tri-state NOT and selected successful activity share the
+        # exact native page/locked-single/admission paths.
+        sql(f"""INSERT INTO pays(hash_id,user_id,type,price,request_date,state,plan_id,server_id,agent_count) VALUES
+            ('renew1',1001,'RENEW_ACCOUNT',1500,{now-50*day},'paid',11,2,0),
+            ('buy2',1001,'BUY_SUB',2500,{now-20*day},'paid',11,2,3),
+            ('other-plan',2001,'BUY_SUB',3000,{now-20*day},'paid',12,3,1)""")
+        rolling=dict(kind='rolling',seconds=70*day)
+        absolute=dict(kind='absolute',**{'from':now-60*day,'to':now-20*day})
+        new=[
+            (dict(h('buy','exactly',0,45),negated=True),[1001,2001,2002]),
+            (dict(kind='any',conditions=[h('buy','exactly',0,45),dict(kind='agent',value=True)],negated=True),[1001,2001]),
+            (activity(['buy','renew'],'count','at_least',3),[1001]),
+            (activity(['buy','renew'],'count','exactly',2,period=rolling),[1001,2001]),
+            (activity(['buy','renew'],'count','exactly',2,period=absolute),[1001,2001]),
+            (activity(['buy'],'quantity','at_least',4),[1001]),
+            (activity(['buy','renew'],'sum','exactly',5000),[1001,2001]),
+            (activity(['buy','renew'],'mean','at_most',2000),[1001,2007]),
+            (activity(['buy','renew'],'first_age','at_least',80*day),[1001]),
+            (activity(['buy','renew'],'last_age','between',20*day,upper=21*day),[1001,2001]),
+            (activity(['buy','renew'],'last_gap','exactly',30*day),[1001]),
+            (activity(['buy','renew'],'mean_gap','exactly',35*day),[1001]),
+            (activity(['buy','renew'],'median_gap','exactly',35*day),[1001]),
+            (activity(['buy'],'count','at_least',1,scope={'servers':[2],'plans':[11],'categories':[5]}),[1001]),
+            (activity(['topup'],'sum','exactly',80000),[2001]),
+        ]
+        # 2007 has an undated historical paid original: a time-bounded
+        # count/age/interval is unknown, but all-time value is retained.
+        out=run('sets',definitions=[scoped(d) for d,_ in new],recipients=False)
+        assert out==[v for _,v in new],(out,[v for _,v in new])
+        out=run('sets',definitions=[scoped(d) for d,_ in new],recipients=True)
+        assert out==[[i for i in v if i!=2005] for _,v in new],out
+        assert run('invalid',definitions=[
+            dict(kind='everyone',negated=False),dict(kind='everyone',negated='true'),
+            activity(['buy','buy'],'count','at_least',1),
+            activity(['buy','topup'],'sum','at_least',1),
+            activity(['buy'],'count','between',3,upper=2),
+            activity(['buy'],'count','at_least',1,period={'kind':'rolling','seconds':0})
+        ])==[True]*6
+        cases.append('advanced_activity_measures_and_negation_match_set_and_locked_individual')
+        sql(f"""INSERT INTO discounts(id,hash_id,type,amount,expire_date,expire_count,used_by,title) VALUES
+          (101,'old-history','percent',5,{now+day},10,'[1001,"1001",2001]','Old'),
+          (102,'bad-history','percent',5,{now+day},10,'{{"unexpected":1}}','Invalid');
+          INSERT INTO send_list(id,type,title,state,audience_frozen_at,audience_snapshot,confirmed_by) VALUES
+          (101,'text','Observed',3,FROM_UNIXTIME({now-day}),'{{"kind":"everyone"}}',9001),
+          (102,'text','Compacted',3,FROM_UNIXTIME({now-day}),'{{"kind":"everyone"}}',9001);
+          INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid,delivery_state,attempted_at,resolved_at)
+          SELECT 101,id,userid,CASE WHEN userid=1001 THEN 'acknowledged' ELSE 'unknown' END,
+            FROM_UNIXTIME({now-3600}),FROM_UNIXTIME({now-3500}) FROM users WHERE userid IN (1001,2001);
+          INSERT INTO bc_messages(broadcast_id,userid,message_id,sent_at) VALUES
+          (102,1001,101,FROM_UNIXTIME({now-3500}));
+          UPDATE send_list SET history_summary='{{"total":2,"counts":{{"pending":0,"sending":0,"deferred":0,"acknowledged":2,"rejected":0,"unknown":0,"skipped":0,"cancelled":0}}}}' WHERE id=102;
+          INSERT INTO send_list(id,type,title,state,audience_frozen_at,audience_snapshot,confirmed_by) VALUES
+          (103,'text','Conflicting ACK',3,FROM_UNIXTIME({now-day}),'{{"kind":"everyone"}}',9001),
+          (104,'text','Historical ACK',3,FROM_UNIXTIME({now-day}),'{{"kind":"everyone"}}',9001),
+          (105,'text','Complete summary',3,FROM_UNIXTIME({now-day}),'{{"kind":"everyone"}}',9001);
+          INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid,delivery_state,attempted_at,resolved_at)
+          SELECT 103,id,userid,'unknown',FROM_UNIXTIME({now-3600}),FROM_UNIXTIME({now-3500}) FROM users WHERE userid=1001;
+          INSERT INTO broadcast_ad_entries(broadcast_id,user_row_id,userid,token_sha256,ack_at,track_until)
+          SELECT 103,id,userid,SHA2(CONCAT('conflict:',userid),256),{now-3500},{now}
+          FROM users WHERE userid=1001;
+          INSERT INTO broadcast_ad_entries(broadcast_id,user_row_id,userid,token_sha256,ack_at,track_until)
+          SELECT 104,id,userid,SHA2(CONCAT('source-precedence:',userid),256),{now-2*day},{now}
+          FROM users WHERE userid IN (1001,2001);
+          INSERT INTO broadcast_ad_entries(broadcast_id,user_row_id,userid,token_sha256,ack_at,track_until)
+          SELECT 104,id+100000,userid,SHA2(CONCAT('historical-duplicate:',userid),256),{now-3600},{now}
+          FROM users WHERE userid=1001;
+          INSERT INTO bc_messages(broadcast_id,userid,message_id,sent_at) VALUES
+          (104,1001,104,FROM_UNIXTIME({now-3500}));
+          INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid,delivery_state,attempted_at,resolved_at)
+          SELECT 105,id,userid,'acknowledged',FROM_UNIXTIME({now-3600}),FROM_UNIXTIME({now-3500})
+          FROM users WHERE userid=2002;
+          UPDATE send_list SET history_summary='{{"total":1,"counts":{{"pending":0,"sending":0,"deferred":0,"acknowledged":1,"rejected":0,"unknown":0,"skipped":0,"cancelled":0}}}}' WHERE id=105;""")
+        hist=[
+            (dict(kind='subscription_count',status='valid',operator='at_least',value=1),[False,True,False,False]),
+            (dict(kind='subscription_count',status='stored',operator='exactly',value=1,scope={'plans':[11]}),[True,True,False,False]),
+            (dict(kind='promotion_use',rules=[101],status='consumed',operator='exactly',value=2),[True,False,False,False]),
+            (dict(kind='promotion_use',rules=[101],status='ever_consumed',operator='at_least',value=1,period=rolling),[None,None,False,False]),
+            (dict(kind='promotion_use',rules=[102],status='consumed',operator='at_least',value=1,negated=True),[None,None,None,None]),
+            (dict(kind='broadcast_delivery',broadcasts=[101],operator='at_least',value=1),[True,None,False,False]),
+            (dict(kind='broadcast_delivery',broadcasts=[101],operator='at_least',value=1,negated=True),[False,None,True,True]),
+            (dict(kind='broadcast_delivery',broadcasts=[102],operator='at_least',value=1),[True,None,None,None]),
+            (dict(kind='broadcast_delivery',broadcasts=[101,102],operator='at_least',value=2),[True,None,None,None]),
+            (dict(kind='broadcast_delivery',broadcasts=[103],operator='at_least',value=1),[None,False,False,False]),
+            (dict(kind='broadcast_delivery',broadcasts=[104],operator='at_least',value=1),[True,True,False,False]),
+            (dict(kind='broadcast_delivery',broadcasts=[104],operator='at_least',value=1,period={'kind':'rolling','seconds':86400}),[False,False,False,False]),
+            (dict(kind='broadcast_delivery',broadcasts=[105],operator='at_least',value=1),[False,False,True,False]),
+        ]
+        assert run('facts',definitions=[d for d,_ in hist],users=[1001,2001,2002,2007])==[e for _,e in hist]
+        roundtrip=[d for d,_ in new+hist]
+        assert run('roundtrip',definitions=roundtrip)==roundtrip
+        cases.append('rich_history_tristate_compacted_delivery_and_typed_text_roundtrip')
+        sql("DELETE FROM broadcast_recipients WHERE broadcast_id BETWEEN 101 AND 105; DELETE FROM broadcast_ad_entries WHERE broadcast_id BETWEEN 101 AND 105; DELETE FROM bc_messages WHERE broadcast_id BETWEEN 101 AND 105; DELETE FROM send_list WHERE id BETWEEN 101 AND 105; DELETE FROM discounts WHERE id IN (101,102);")
+
+        # Preserve the original regression fixture below.
+        sql("DELETE FROM pays WHERE hash_id IN ('renew1','buy2','other-plan')")
         release=w/'release-lock'
         proc=subprocess.Popen(command('hold',definition=h('buy','at_least',1),release=str(release)),
             env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
@@ -274,6 +683,110 @@ def main():
             definition=edited['definition'],archive=True)
         assert archived['revision']!=edited['revision'] and run('segment_read',id=sid) is None
         cases.append('named_segment_authorized_cas_direct_edit_and_archive')
+        def new_group(title,definition):
+            return run('segment',actor=9001,title=title,definition=definition)
+        def ref(*ids,negated=False):
+            return dict(kind='segment_ref',segments=list(ids),**({'negated':True} if negated else {}))
+        def fact_for(*defs):
+            return run('facts',definitions=list(defs),users=[1001,2001])
+        first=new_group('Graph leaf',dict(kind='users',ids=[1001]))
+        second=new_group('Graph parent',ref(first['id']))
+        third=new_group('Graph root',dict(kind='all',conditions=[ref(second['id']),ref(first['id'])]))
+        root=third['id'];leaf=first['id']
+        assert third['definition']['root']['kind']=='all' and 'source_definition' not in third
+        assert third['definition']['kind']=='segment_frozen'
+        assert len(third['definition']['groups'])==2 and len(third['dependencies'])==2
+        assert fact_for(ref(root),ref(root,negated=True),third['definition'])==[[True,False],[False,True],[True,False]]
+        assert fact_for(dict(kind='any',conditions=[ref(root),third['definition']]))==[[True,False]]
+        before=fixture_rows()
+        assert run('sets',definitions=[ref(root)],recipients=False)==[[1001]]
+        assert run('sets',definitions=[ref(root)],recipients=True)==[[1001]]
+        assert fixture_rows()==before
+        assert run('roundtrip',definitions=[ref(root,negated=True)])==[ref(root,negated=True)]
+        valid='FACT '+json.dumps(ref(root),separators=(',',':'))
+        negated='NOT\n'+valid+'\nEND'
+        malformed=['FACT '+json.dumps(dict(ref(root),negated=v),separators=(',',':'))
+            for v in (False,'true',None,0,1,[],{})]
+        invalid=[s for fact in malformed for s in (fact,'NOT\n'+fact+'\nEND','NOT\nNOT\n'+fact+'\nEND\nEND')]
+        assert all(x=={'rejected':'audience_negation'} for x in run('parse_text',texts=invalid))
+        assert run('parse_text',texts=[valid,negated,'NOT\n'+negated+'\nEND'])==[ref(root),ref(root,negated=True),ref(root)]
+        cases.append('advanced_fact_invalid_negation_rejected_before_text_not')
+
+        # The shared promotion check must display every authored condition
+        # of frozen named groups, not just the aggregate wrapper result.
+        # Keep transitive references as leaves and compare to native facts.
+        ordinary=dict(kind='users',ids=[1001])
+        advanced=dict(kind='subscription_count',status='stored',operator='at_least',value=99)
+        absent=ref(987654321)
+        nested=dict(kind='any',conditions=[absent,dict(kind='users',ids=[2001])],negated=True)
+        inverse=ref(second['id'],negated=True)
+        current_definition=dict(kind='any',conditions=[ordinary,advanced,nested,inverse])
+        proposed_definition=dict(kind='all',conditions=[ordinary,advanced,nested])
+        current_group=new_group('Guide check current',current_definition)
+        proposed_group=new_group('Guide check proposed',proposed_definition)
+        config=json.dumps(dict(routes=['standard'],stack=False,segments=[current_group['id']]),separators=(',',':'))
+        sql(f"INSERT INTO discounts(hash_id,rule_mode,title,rule_config,type,amount,expire_date,expire_count,can_use,is_active,starts_at) VALUES ('graph-check','campaign','Graph check','{config}','amount',1,0,-1,-1,1,0)")
+        rule=int(sql("SELECT id FROM discounts WHERE hash_id='graph-check'"))
+        def check_probes(definition):
+            out=[dict(node=definition,prefix='1. 1. ')]
+            def walk(node,prefix):
+                for i,child in enumerate(node.get('conditions',[]),1):
+                    path=prefix+str(i)+'. '
+                    out.append(dict(node=child,prefix=path));walk(child,path)
+            walk(definition,'1. 1. ')
+            return out
+        probes=check_probes(current_definition)+check_probes(proposed_definition)
+        def verify_check(expected):
+            before=fixture_rows()
+            observed=run('guided_check',rule=rule,proposed=[proposed_group['id']],uid=1001,probes=probes)
+            assert fixture_rows()==before
+            assert [o['matched'] for o in observed['oracle']]==expected,observed
+            text='\n'.join(visible_body(v) for v in observed['views'])
+            current=catalog_message('payment.promotions.check_current')
+            proposed=catalog_message('payment.promotions.check_proposed')
+            assert current in text and proposed in text,text
+            current_text,proposed_text=text.rsplit(proposed,1)
+            split=len(check_probes(current_definition))
+            for o in observed['oracle'][:split]:assert o['line'] in current_text,(o,current_text)
+            for o in observed['oracle'][split:]:assert o['line'] in proposed_text,(o,proposed_text)
+        verify_check([True,True,False,None,None,False,False,False,True,False,None,None,False])
+        sql(f"UPDATE customer_segments SET archived_at=UTC_TIMESTAMP(6) WHERE id={leaf}")
+        verify_check([True,True,False,None,None,False,None,False,True,False,None,None,False])
+        sql(f"UPDATE customer_segments SET archived_at=NULL WHERE id={leaf}; DELETE FROM discounts WHERE id={rule}; DELETE FROM customer_segments WHERE id IN ({current_group['id']},{proposed_group['id']})")
+        cases.append('guided_promotion_frozen_condition_results_current_proposed_and_unknown')
+        deps=run('segment_dependencies',id=leaf)
+        assert {r['id'] for r in deps['references'] if r['kind']=='segment'}=={second['id'],root},deps
+        preview=run('segment_preview',definition=ref(root))
+        rejected=run('segment',actor=9001,id=leaf,expected=first['revision'],title='Cycle',definition=ref(root))
+        assert rejected=={'denied':'segment_reference_cycle'},rejected
+        leaf_now=run('segment',actor=9001,id=leaf,expected=first['revision'],title='Changed',definition=dict(kind='users',ids=[2001]))
+        root_now=run('segment_read',id=root)
+        assert root_now['revision']!=third['revision']
+        assert fact_for(ref(root),third['definition'])==[[False,True],[True,False]]
+        assert fact_for(dict(kind='any',conditions=[ref(root),third['definition']]))==[[True,True]]
+        assert run('sets',definitions=[ref(root)],recipients=True)==[[2001]]
+        assert run('segment_preview',definition=ref(root))['token']!=preview['token']
+        stale=run('segment',actor=9001,id=root,expected=third['revision'],title='Stale',definition=third['definition']['root'])
+        assert stale=={'denied':'segment_editor_stale'},stale
+        arc=run('segment',actor=9001,id=leaf,expected=leaf_now['revision'],title='Changed',definition=leaf_now['definition'],archive=True)
+        assert run('segment_read',id=root)['revision']!=root_now['revision']
+        assert fact_for(ref(root),ref(root,negated=True),third['definition'])==[[None,None],[None,None],[True,False]]
+        assert fact_for(*run('parse_text',texts=[valid,negated,'NOT\n'+negated+'\nEND']))==[[None,None]]*3
+        restored=run('segment_restore',id=leaf,expected=run('segment_admin',id=leaf)['revision'])
+        assert restored['revision']!=arc['revision'] and fact_for(ref(root))==[[False,True]]
+        cases.append('segment_graph_transitive_revision_cycle_archive_restore_frozen_snapshot')
+        # A diamond repeated over many levels must freeze each group once,
+        # rather than expand exponentially or read repeated facts per path.
+        tail=leaf
+        for level in range(12):
+            node=new_group(f'Shared graph {level}',dict(kind='all',conditions=[ref(tail),ref(tail)]))
+            tail=node['id']
+        assert len(node['definition']['groups'])==12
+        assert len(json.dumps(node['definition']))<10000
+        assert fact_for(ref(tail),node['definition'])==[[False,True],[False,True]]
+        cases.append('segment_graph_compact_diamond_shared_evaluation')
+        graph_measurement=measure_graph_scale(run,sql,fixture_rows)
+        cases.append('segment_graph_wide_nested_source_revision_complete_digest')
         maxint=2**63-1
         rng=random.Random(252)
         ratios=[[a,b,d,limit] for a,b,d,limit in [
@@ -356,10 +869,16 @@ def main():
             'search_numeric':{'count':1,'ids':[2001],'more':False},
             'and_no_cross_row':False,'and_no_cross_row_page':{'count':0,'ids':[],'more':False}},edge
         cases.append('oversized_query_overhead_and_distinct_numeric_physical_row_identity')
+        measured=measure_history_scale(run,sql,now,day,fixture_rows)
+        cases.append('audience_multi_page_scoped_history_benchmark_complete_digest')
+        delivery=measure_delivery_scale(run,sql,now,fixture_rows)
+        cases.append('audience_multi_page_delivery_benchmark_complete_digest')
+        journal=measure_journal_scale(run,sql,now)
+        cases.append('audience_multi_page_journal_subscription_count_benchmark_complete_digest')
 
     result={'status':'PASS','complete':True,'cases':len(cases),'scenarios':cases,
         'audience_sets':{'unmoderated':all_members,'service_recipients':service_members},
-        'external_requests':0,'production_mutations':0}
+        'external_requests':0,'production_mutations':0,'history_measurements':measured,'delivery_measurements':delivery,'graph_measurements':graph_measurement,'journal_measurements':journal}
     if args.report:args.report.write_text(json.dumps(result))
     print(json.dumps(result))
 

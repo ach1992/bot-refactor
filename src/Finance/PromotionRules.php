@@ -15,7 +15,7 @@ function achbotPromotionRuleConfig(array $rule,int $now): array {
     if (!is_array($c)) throw new InvalidArgumentException('promotion_rule_config');
     if (in_array($mode,['gift','topup'],true)) {
         achbotAudienceFields($c,[],['audience','segments']);
-        if (isset($c['audience'])) achbotAudienceCompile($c['audience'],$now);
+        if (isset($c['audience'])) achbotAudienceValidate($c['audience'],$now);
         if (isset($c['segments'])) $c['segments']=achbotAudienceIds($c['segments']);
         return $c;
     }
@@ -114,7 +114,11 @@ function achbotPromotionAudienceDefinition(mysqli $db,array $rule,array $config,
     } elseif ($mode!=='all') {
         try {$parts[]=achbotAudienceCategory($mode);} catch (InvalidArgumentException $e) {return null;}
     }
-    if (isset($config['audience'])) $parts[]=$config['audience'];
+    $inlineDependencies=[];
+    if (isset($config['audience'])) {
+        $inline=achbotAudienceResolveReferences($db,$config['audience'],$now,$locked);
+        $parts[]=$inline['definition'];$inlineDependencies=$inline['dependencies'];
+    }
     $required=$parts?['kind'=>'all','conditions'=>$parts]:['kind'=>'everyone'];
     $snapshots=[];$references=[];$complete=true;
     if (isset($config['segments'])) {
@@ -140,6 +144,10 @@ function achbotPromotionAudienceDefinition(mysqli $db,array $rule,array $config,
     }
     $result=['definition'=>$complete?($parts?['kind'=>'all','conditions'=>$parts]:['kind'=>'everyone']):null,
         'segments'=>$snapshots,'required'=>$required];
+    if ($inlineDependencies) {
+        $result['inline_definition']=$inline['definition'];
+        $result['inline_dependencies']=$inlineDependencies;
+    }
     if ($inspect) $result['references']=$references;
     return $result;
 }
@@ -160,6 +168,13 @@ function achbotPromotionAudienceLocked(mysqli $db,array $rule,array $config,int 
     if ($policy['segments'] && !$matched) return null;
     $attribution=['rule_id'=>(int)$rule['id'],'classification'=>$rule['audience_type']?:'all',
         'inline'=>isset($config['audience']),'segments'=>$matched];
+    // Required inline references are not optional named-group attribution.
+    // Preserve their actual frozen graph and revisions in the admitted
+    // fact; existing claims without inline references keep their shape.
+    if (isset($policy['inline_dependencies'])) {
+        $attribution['inline_definition']=$policy['inline_definition'];
+        $attribution['inline_dependencies']=$policy['inline_dependencies'];
+    }
     return $policy['segments'];
 }
 /** Shared effect definition for preview, campaign and coupon calculation. */
