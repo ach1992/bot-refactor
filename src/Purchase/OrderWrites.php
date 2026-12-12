@@ -316,24 +316,45 @@ function achbotValidPlanForOrder(\mysqli $db,array $order,int $planId,bool $lock
     bool $sameLogicalServer=true,bool $allowCurrentInactive=false,bool $allowUnlimitedVolume=false,bool $strictObservation=false): ?array {
     if ($planId<=0 || (int)($order['status']??0)!==1) return null;
     $historical=$allowCurrentInactive && (int)($order['fileid']??0)===$planId;
+    $join=$strictObservation?'LEFT JOIN':'JOIN';
     $plan=achbotProviderRow($db,'SELECT p.*,c.type AS provider_type,i.active AS server_active,i.state AS server_state
-        FROM server_plans p JOIN server_info i ON i.id=p.server_id
-        JOIN server_config c ON c.id=p.server_id
+        FROM server_plans p '.$join.' server_info i ON i.id=p.server_id
+        '.$join.' server_config c ON c.id=p.server_id
         WHERE p.id=? AND p.price>0'.($historical?'':' AND p.active=1').($lock?' FOR UPDATE':''),'i',[$planId]);
-    if (!$plan || (int)$plan['server_active']!==1 ||
-        !achbotSupportsProviderType($plan['provider_type']) ||
+    if (!$plan || ($plan['server_active']!==null &&
+        ((int)$plan['server_active']!==1 || !in_array((int)$plan['server_state'],[1,2],true))) ||
         achbotPlanUnit($plan,'days')===null ||
-        achbotPlanUnit($plan,'volume',$allowUnlimitedVolume)===null ||
-        !in_array((int)$plan['server_state'],[1,2],true) ||
-        !achbotSupportsPlan($db,$planId,(int)$plan['server_id'],$lock,$historical,$strictObservation))
-        return null;
+        achbotPlanUnit($plan,'volume',$allowUnlimitedVolume)===null) return null;
     $orderServer=(int)($order['server_id']??0);$planServer=(int)$plan['server_id'];
+    // A relocated reference must still have both its historical plan and
+    // its current logical server observed. Observe known local exclusions
+    // before missing registry evidence; the ordinary lock/read order stays
+    // unchanged for admission.
+    $readServer=static fn()=>achbotProviderRow($db,'SELECT i.active,i.state,c.type FROM server_info i '.
+        $join.' server_config c ON c.id=i.id WHERE i.id=?'.($lock?' FOR UPDATE':''),'i',[$orderServer]);
+    $server=null;
+    if ($strictObservation) {
+        if ($sameLogicalServer && $orderServer!==$planServer) return null;
+        $server=$orderServer===$planServer?
+            ['active'=>$plan['server_active'],'state'=>$plan['server_state'],'type'=>$plan['provider_type']]:$readServer();
+        if ($server!==null && $server['active']!==null &&
+            ((int)$server['active']!==1 || !in_array((int)$server['state'],[1,2],true))) return null;
+    }
+    if (!achbotSupportsProviderType($plan['provider_type'],$strictObservation)) return null;
+    if ($strictObservation) {
+        if ($server===null || $server['active']===null || $plan['server_active']===null)
+            throw new RuntimeException('provider_server_identity_unavailable');
+        if ($orderServer!==$planServer && !achbotSupportsProviderType($server['type'],true)) return null;
+    }
+    if (!achbotSupportsPlan($db,$planId,$planServer,$lock,$historical,$strictObservation)) return null;
     if ($orderServer!==$planServer &&
         ($sameLogicalServer || !achbotSameProviderPanel($db,$orderServer,$planServer,$strictObservation))) return null;
-    $server=achbotProviderRow($db,'SELECT i.active,i.state,c.type FROM server_info i JOIN server_config c ON c.id=i.id WHERE i.id=?'.($lock?' FOR UPDATE':''),'i',[$orderServer]);
-    if (!$server || (int)$server['active']!==1 ||
-        !achbotSupportsProviderType($server['type']) ||
-        !in_array((int)$server['state'],[1,2],true)) return null;
+    if (!$strictObservation) {
+        $server=$readServer();
+        if (!$server || (int)$server['active']!==1 ||
+            !achbotSupportsProviderType($server['type']) ||
+            !in_array((int)$server['state'],[1,2],true)) return null;
+    }
     return $plan;
 }
 function achbotPaidPlanForOrder(\mysqli $db,array $order,int $planId,bool $lock=false,

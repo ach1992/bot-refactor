@@ -57,6 +57,25 @@ if ($op==='read' || $op==='batch') {
             'peak_bytes'=>memory_get_peak_usage(true),'digest'=>hash_final($digest),'full_digest'=>hash_final($full),
             'result_bytes'=>$bytes,'sql'=>$traffic];
     }
+} elseif ($op==='registry_observation') {
+    $order=achbotProviderRow($db,'SELECT * FROM orders_list WHERE id=?','i',[$x['order_id']]);
+    $pid=$x['plan_id']??7;$server=$x['server_id']??2;
+    $checks=[
+        'catalogue'=>static fn($strict)=>achbotAvailablePlans($db,null,null,'standard',$pid,$strict)!==[],
+        'plan'=>static fn($strict)=>achbotSupportsPlan($db,$pid,$server,false,false,$strict),
+        'managed'=>static fn($strict)=>achbotSelectedPaidPlan($db,$order,false,$strict)!==null,
+        'order'=>static fn($strict)=>achbotSupportsOrder($db,$x['order_id'],$x['order_plan_id']??7,$x['user_id']??1001,false,$strict),
+        'same_panel'=>static fn($strict)=>achbotSameProviderPanel($db,$server,$x['other_server_id']??$server,$strict)
+    ];
+    $out=[];
+    foreach ($checks as $name=>$check) {
+        $out[$name]=['boolean'=>$check(false),'strict'=>null];
+        try {$out[$name]['strict']=$check(true)?'supported':'rejected';}
+        catch (RuntimeException $e) {
+            if ($e instanceof AchbotProviderStorageException) throw $e;
+            $out[$name]['strict']='unavailable';
+        }
+    }
 } elseif ($op==='support_failure') {
     // The default boolean support contract still refuses a failed read;
     // the strict consumer receives the same actual storage exception.
@@ -204,7 +223,7 @@ def verify_quotes():
         def call(op,**kw):return execute(driver,dict(op=op,**kw))
         def run(op,**kw):return execute(routes,dict(op=op,update_id=next(updates),**kw))
         def read(r,**kw):return call('read',request=r,**kw)
-        def checksum():return sql("CHECKSUM TABLE users,setting,server_plans,increase_day,increase_plan,orders_list,pays,discounts,discount_redemptions,discount_allowance_adjustments,service_operations,service_effects,wallet_entries,promotion_admin_drafts,customer_segments,send_list,payment_attempts")
+        def checksum():return sql("CHECKSUM TABLE users,setting,server_config,server_info,server_categories,server_plans,increase_day,increase_plan,orders_list,pays,discounts,discount_redemptions,discount_allowance_adjustments,service_operations,service_effects,wallet_entries,promotion_admin_drafts,customer_segments,send_list,payment_attempts")
         def request(uid=1001,**kw):return dict(customer_id=uid,route='standard',plan_id=7,**kw)
         def oracle(r,actor,op,**route_input):
             before=checksum()
@@ -312,7 +331,124 @@ def verify_quotes():
                 assert outcome['sql_errno'] in (1142,1143),outcome
                 assert read(spec,reader=True,mode=mode)['ordinary']['status']=='qualified'
             assert checksum()==before
+        # Registry absence must not be confused with a known unsupported
+        # or disabled offering. Exercise all commercial routes in the real
+        # nullable schema, on both reporting modes, with no write authority.
+        custom_request=dict(customer_id=2002,route='custom',plan_id=7,days=3,volume=2,purchase_mode='one')
+        managed_requests=[renew_request,dict(customer_id=1001,route='auto_renew',order_id=oid),
+            dict(customer_id=1001,route='day',order_id=oid,offer_id=7),
+            dict(customer_id=1001,route='volume',order_id=oid,offer_id=10)]
+        registry_cases=[
+            ('absent_config','UPDATE server_config SET id=900002 WHERE id=2',
+             'UPDATE server_config SET id=2 WHERE id=900002','unavailable'),
+            ('null_type','UPDATE server_config SET type=NULL WHERE id=2',
+             "UPDATE server_config SET type='pasarguard' WHERE id=2",'unavailable'),
+            ('blank_type',"UPDATE server_config SET type='' WHERE id=2",
+             "UPDATE server_config SET type='pasarguard' WHERE id=2",'unavailable'),
+            ('whitespace_type',"UPDATE server_config SET type='   ' WHERE id=2",
+             "UPDATE server_config SET type='pasarguard' WHERE id=2",'unavailable'),
+            ('absent_server','UPDATE server_info SET id=900002 WHERE id=2',
+             'UPDATE server_info SET id=2 WHERE id=900002','unavailable'),
+            ('unsupported_type',"UPDATE server_config SET type='fixture-unsupported' WHERE id=2",
+             "UPDATE server_config SET type='pasarguard' WHERE id=2",'ineligible'),
+            ('disabled_server','UPDATE server_info SET state=0 WHERE id=2',
+             'UPDATE server_info SET state=1 WHERE id=2','ineligible'),
+            ('disabled_without_registry','UPDATE server_info SET state=0 WHERE id=2; UPDATE server_config SET type=NULL WHERE id=2',
+             "UPDATE server_info SET state=1 WHERE id=2; UPDATE server_config SET type='pasarguard' WHERE id=2",'ineligible'),
+        ]
+        for mode in ('strict','off'):
+            before=checksum()
+            for spec in (dict(request(),plan_id=999),dict(custom_request,plan_id=999)):
+                assert read(spec,reader=True,mode=mode)['ordinary']['status']=='ineligible'
+            assert checksum()==before
+            for label,damage,restore,status in registry_cases:
+                sql(damage)
+                try:
+                    before=checksum()
+                    for spec in [request(),custom_request,*managed_requests]:
+                        result=read(spec,reader=True,mode=mode)['ordinary']
+                        assert result['status']==status,(mode,label,spec,result)
+                    observed=call('registry_observation',order_id=oid,reader=True,mode=mode)
+                    for name in ('catalogue','managed'):
+                        assert observed[name]=={'boolean':False,'strict':'unavailable' if status=='unavailable' else 'rejected'},(mode,label,name,observed)
+                    if label in ('absent_config','null_type','blank_type','whitespace_type','absent_server','unsupported_type'):
+                        for name in ('plan','order','same_panel'):
+                            assert observed[name]=={'boolean':False,'strict':'unavailable' if status=='unavailable' else 'rejected'},(mode,label,name,observed)
+                    assert checksum()==before
+                finally:sql(restore)
+            # A nonexistent plan or a wrong explicit selector remains a
+            # known negative even if an unrelated registry row is unresolved.
+            sql('UPDATE server_config SET type=NULL WHERE id=2')
+            try:
+                before=checksum()
+                for spec in (dict(request(),plan_id=999),dict(request(),server_id=999),dict(request(),category_id=999),
+                             dict(renew_request,customer_id=2002),dict(renew_request,order_id=999)):
+                    assert read(spec,reader=True,mode=mode)['ordinary']['status']=='ineligible'
+                rejected={'boolean':False,'strict':'rejected'}
+                for selectors in (dict(plan_id=999,order_plan_id=999),dict(server_id=999,user_id=2002)):
+                    observed=call('registry_observation',order_id=oid,reader=True,mode=mode,**selectors)
+                    assert observed['plan']==observed['order']==rejected,observed
+                # A valid prospective offer cannot turn an unknown shared
+                # base into a known negative or a fabricated saving.
+                proposal={'mode':'campaign','terms':{'title':'Registry observation','type':'percent','amount':40,
+                    'priority':30,'config':{'routes':['standard'],'stack':True}}}
+                unavailable=read(request(),scenario=proposal,mode=mode)
+                assert unavailable['ordinary']==unavailable['prospective'] and unavailable['ordinary']['status']=='unavailable',unavailable
+                assert unavailable['incremental_saving_toman'] is None,unavailable
+                mixed=call('batch',requests=[request(),dict(request(),plan_id=999),request()],scenario=proposal,reader=True,mode=mode)
+                assert mixed['summary']['count']==3 and mixed['observed']=={'unavailable':2,'ineligible':1},mixed
+                assert mixed['summary']['scenario_counts']['outcomes']=={'unknown':2,'ineligible':1},mixed
+                assert checksum()==before
+            finally:sql("UPDATE server_config SET type='pasarguard' WHERE id=2")
+            # A disabled plan is a known catalogue rejection even if its
+            # provider identity cannot be observed. Historical renewal may
+            # still use its current inactive plan by the established policy.
+            sql("UPDATE server_plans SET active=0 WHERE id=7; UPDATE server_config SET type=NULL WHERE id=2")
+            try:
+                before=checksum()
+                assert read(request(),reader=True,mode=mode)['ordinary']['status']=='ineligible'
+                observed=call('registry_observation',order_id=oid,reader=True,mode=mode)
+                assert observed['catalogue']==observed['plan']==rejected,observed
+                assert observed['managed']=={'boolean':False,'strict':'unavailable'},observed
+                assert checksum()==before
+            finally:sql("UPDATE server_plans SET active=1 WHERE id=7; UPDATE server_config SET type='pasarguard' WHERE id=2")
+        # A transferred logical reference keeps its original paid plan on
+        # the same physical connection. Exercise both sides independently.
+        sql('''INSERT INTO server_info(id,title,ucount,remark,flag,active,state) VALUES (3,'Relocated fixture','100','fixture','',1,1);
+            INSERT INTO server_config(id,panel_url,type,username,password,provider_connection_id,provider_instance_key,provider_version,provider_enabled)
+                SELECT 3,panel_url,type,username,password,provider_connection_id,provider_instance_key,provider_version,provider_enabled FROM server_config WHERE id=2;
+            UPDATE increase_plan SET server_id=3 WHERE id IN (9,10)''')
+        sql(f"UPDATE orders_list SET server_id=3 WHERE id={oid}")
+        try:
+            for mode in ('strict','off'):
+                before=checksum()
+                for spec in managed_requests:
+                    baseline=read(spec,reader=True,mode=mode)['ordinary']
+                    assert baseline['status'] in ('qualified','conditional'),(mode,spec,baseline)
+                observed=call('registry_observation',order_id=oid,other_server_id=3,reader=True,mode=mode)
+                assert all(v=={'boolean':True,'strict':'supported'} for v in observed.values()),observed
+                assert checksum()==before
+                for sid in (2,3):
+                    for label,damage,restore,status in registry_cases:
+                        damage=damage.replace('900002',str(900000+sid)).replace('id=2',f'id={sid}')
+                        restore=restore.replace('900002',str(900000+sid)).replace('id=2',f'id={sid}')
+                        sql(damage)
+                        try:
+                            before=checksum()
+                            for spec in managed_requests:
+                                outcome=read(spec,reader=True,mode=mode)['ordinary']
+                                assert outcome['status']==status,(mode,sid,label,spec,outcome)
+                            observed=call('registry_observation',order_id=oid,other_server_id=3,reader=True,mode=mode)
+                            assert observed['managed']=={'boolean':False,'strict':'unavailable' if status=='unavailable' else 'rejected'},observed
+                            if label not in ('disabled_server','disabled_without_registry'):
+                                for name in ('order','same_panel'):
+                                    assert observed[name]=={'boolean':False,'strict':'unavailable' if status=='unavailable' else 'rejected'},(mode,sid,label,name,observed)
+                            assert checksum()==before
+                        finally:sql(restore)
+        finally:
+            sql(f"UPDATE orders_list SET server_id=2 WHERE id={oid}; UPDATE increase_plan SET server_id=2 WHERE id IN (9,10); DELETE FROM server_config WHERE id=3; DELETE FROM server_info WHERE id=3")
         cases.append('commercial_quote_strict_observation_identity_and_storage_failure_both_modes')
+        cases.append('commercial_quote_missing_registry_identity_vs_known_rejection_both_modes')
         cases.append('commercial_quote_actual_renewal_conditional_auto_and_addon_no_provider')
         cases.append('commercial_quote_addon_scope_precedence_and_price_qualification')
         # Scenario has an explicit hypothetical group, no persisted ID,

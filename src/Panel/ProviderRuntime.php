@@ -11,11 +11,16 @@ require_once __DIR__.'/PasarGuardServiceExecution.php';
 require_once __DIR__.'/PasarGuardServiceEdit.php';
 require_once __DIR__.'/PasarGuardServiceResolution.php';
 
+/** Registry absence is unresolved evidence, not an implemented-provider rejection. */
+function achbotProviderTypeEvidence(mixed $type,bool $strictObservation=false): mixed {
+    if ($strictObservation && ($type===null || (is_string($type) && trim($type)==='')))
+        throw new RuntimeException('provider_server_identity_unavailable');
+    return $type;
+}
 function achbotProviderType(mysqli $db,int $serverId,bool $strictObservation=false): string {
     if ($strictObservation) {
         $row=achbotProviderRow($db,'SELECT type FROM server_config WHERE id=?','i',[$serverId]);
-        if ($row===null) throw new RuntimeException('provider_server_identity_unavailable');
-        return (string)$row['type'];
+        return (string)achbotProviderTypeEvidence($row['type']??null,true);
     }
     $s=$db->prepare('SELECT type FROM server_config WHERE id=?');
     if (!$s) return '';
@@ -46,8 +51,15 @@ function achbotServerCommerceAvailable(mysqli $db,int $serverId,bool $newPurchas
 function achbotSupportsPlan($db,$planId,$serverId=null,bool $lock=false,bool $allowInactive=false,bool $strictObservation=false): bool {
     if (!($db instanceof mysqli) || (int)$planId<=0) return false;
     try {
-        $row=achbotProviderRow($db,'SELECT c.type FROM server_plans p JOIN server_config c ON c.id=p.server_id WHERE p.id=?','i',[(int)$planId]);
-        $adapter=achbotProviderDefinition($row['type']??null);
+        // Preserve the selected plan and its known local predicates before
+        // interpreting a missing registry reference. The adapter still
+        // rechecks the actual plan under the caller's original lock policy.
+        $columns=$strictObservation?'p.server_id,p.active,c.type':'c.type';
+        $row=achbotProviderRow($db,'SELECT '.$columns.' FROM server_plans p '.
+            ($strictObservation?'LEFT JOIN':'JOIN').' server_config c ON c.id=p.server_id WHERE p.id=?','i',[(int)$planId]);
+        if (!$row || ($strictObservation && ((!$allowInactive && (int)$row['active']!==1) ||
+            ($serverId!==null && (int)$serverId!==0 && (int)$serverId!==(int)$row['server_id'])))) return false;
+        $adapter=achbotProviderDefinition($row['type'],$strictObservation);
         return $adapter!==null && ($adapter['plan'])($db,$planId,$serverId,$lock,$allowInactive,$strictObservation)===true;
     } catch (Throwable $error) {
         if ($strictObservation) throw $error;
@@ -57,10 +69,11 @@ function achbotSupportsPlan($db,$planId,$serverId=null,bool $lock=false,bool $al
 function achbotPasarGuardSupportsPlan($db,$planId,$serverId=null,bool $lock=false,bool $allowInactive=false,bool $strictObservation=false): bool {
     if ((int)$planId<=0) return false;
     try {
-        $r=achbotProviderRow($db,'SELECT p.server_id,p.active,c.type FROM server_plans p JOIN server_config c ON c.id=p.server_id WHERE p.id=?'.($lock?' FOR UPDATE':''),'i',[(int)$planId]);
+        $r=achbotProviderRow($db,'SELECT p.server_id,p.active,c.type FROM server_plans p '.
+            ($strictObservation?'LEFT JOIN':'JOIN').' server_config c ON c.id=p.server_id WHERE p.id=?'.($lock?' FOR UPDATE':''),'i',[(int)$planId]);
         if (!$r || (!$allowInactive && (int)$r['active']!==1) ||
-            $r['type']!=='pasarguard' ||
-            ($serverId!==null && (int)$serverId!==0 && (int)$serverId!==(int)$r['server_id'])) return false;
+            ($serverId!==null && (int)$serverId!==0 && (int)$serverId!==(int)$r['server_id']) ||
+            achbotProviderTypeEvidence($r['type'],$strictObservation)!=='pasarguard') return false;
         achbotPgPlanSnapshot($db,(int)$r['server_id'],(int)$planId,$lock);
         return true;
     } catch (Throwable $error) {
@@ -101,8 +114,12 @@ function achbotSupportsOrderObservation(mysqli $db,int $orderId,?int $userId=nul
 function achbotSupportsOrder($db,$orderId,$planId=null,$userId=null,bool $lock=false,bool $strictObservation=false): bool {
     if (!($db instanceof mysqli) || (int)$orderId<=0) return false;
     try {
-        $row=achbotProviderRow($db,'SELECT c.type FROM orders_list o JOIN server_config c ON c.id=o.server_id WHERE o.id=?','i',[(int)$orderId]);
-        $adapter=achbotProviderDefinition($row['type']??null);
+        $columns=$strictObservation?'o.fileid,o.userid,c.type':'c.type';
+        $row=achbotProviderRow($db,'SELECT '.$columns.' FROM orders_list o '.
+            ($strictObservation?'LEFT JOIN':'JOIN').' server_config c ON c.id=o.server_id WHERE o.id=?','i',[(int)$orderId]);
+        if (!$row || ($strictObservation && (($planId!==null && (int)$row['fileid']!==(int)$planId) ||
+            ($userId!==null && (int)$row['userid']!==(int)$userId)))) return false;
+        $adapter=achbotProviderDefinition($row['type'],$strictObservation);
         return $adapter!==null && ($adapter['order'])($db,$orderId,$planId,$userId,$lock,$strictObservation)===true;
     } catch (Throwable $error) {
         if ($strictObservation) throw $error;
@@ -111,10 +128,11 @@ function achbotSupportsOrder($db,$orderId,$planId=null,$userId=null,bool $lock=f
 }
 function achbotPasarGuardSupportsOrder($db,$orderId,$planId=null,$userId=null,bool $lock=false,bool $strictObservation=false): bool {
     try {
-        $r=achbotProviderRow($db,'SELECT o.*,c.type,p.server_id AS plan_server FROM orders_list o JOIN server_config c ON c.id=o.server_id LEFT JOIN server_plans p ON p.id=o.fileid WHERE o.id=?'.($lock?' FOR UPDATE':''),'i',[(int)$orderId]);
-        if (!$r || $r['type']!=='pasarguard' ||
-            ($planId!==null && (int)$r['fileid']!==(int)$planId) ||
-            ($userId!==null && (int)$r['userid']!==(int)$userId)) return false;
+        $r=achbotProviderRow($db,'SELECT o.*,c.type,p.server_id AS plan_server FROM orders_list o '.
+            ($strictObservation?'LEFT JOIN':'JOIN').' server_config c ON c.id=o.server_id LEFT JOIN server_plans p ON p.id=o.fileid WHERE o.id=?'.($lock?' FOR UPDATE':''),'i',[(int)$orderId]);
+        if (!$r || ($planId!==null && (int)$r['fileid']!==(int)$planId) ||
+            ($userId!==null && (int)$r['userid']!==(int)$userId) ||
+            achbotProviderTypeEvidence($r['type'],$strictObservation)!=='pasarguard') return false;
         achbotPgOrderContext($db,(int)$orderId,$lock);
         return (int)$r['fileid']===0 ? $planId===null :
             achbotSameProviderPanel($db,(int)$r['server_id'],(int)$r['plan_server'],$strictObservation);
@@ -1288,13 +1306,14 @@ function achbotProviderRegistryEntryValid($type,$adapter): bool {
         if (!is_string($adapter[$operation]) || !is_callable($adapter[$operation])) return false;
     return true;
 }
-function achbotProviderDefinition($type): ?array {
+function achbotProviderDefinition($type,bool $strictObservation=false): ?array {
+    $type=achbotProviderTypeEvidence($type,$strictObservation);
     if (!is_string($type)) return null;
     $adapter=achbotProviderRegistry()[$type]??null;
     return achbotProviderRegistryEntryValid($type,$adapter)?$adapter:null;
 }
-function achbotSupportsProviderType($type): bool {
-    return achbotProviderDefinition($type)!==null;
+function achbotSupportsProviderType($type,bool $strictObservation=false): bool {
+    return achbotProviderDefinition($type,$strictObservation)!==null;
 }
 function achbotProviderTypes(): array {
     $types=[];

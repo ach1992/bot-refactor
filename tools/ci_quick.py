@@ -596,6 +596,7 @@ REQUIRED_SCENARIOS = {
         "catalogue_shared_eligible_projection_conditional_and_public_copy_without_holds",
         "actual_checkout_stacked_coupon_campaign_one_funding_and_report",
         "commercial_quote_strict_observation_identity_and_storage_failure_both_modes",
+        "commercial_quote_missing_registry_identity_vs_known_rejection_both_modes",
         "commercial_quote_independent_policy_failures_and_shared_base",
         "coupon_unit_grants_independent_base_replace_remove_funding_and_report",
         "compatible_unit_coupon_on_zero_commercial_quote_no_debit",
