@@ -168,11 +168,15 @@ class ImpactTests(unittest.TestCase):
 
     def test_cron_worker_ownership_not_stub_paths(self):
         for path, suite in (("settings/cronRunner.php","cron_runner"),
+                            ("settings/CronExecution.php","cron_runner"),
                             ("src/Jobs/Checkpoint.php","broadcast_delivery"),
                             ("src/Notifications/Warnings.php","delete_reconfirmation_cron")):
             plan=self.plan(("M",path))
+            expected={suite}
+            if path=="settings/cronRunner.php":
+                expected.update({"updater_foundation","updater_database"})
             self.assertEqual(set(plan["selected"]) - ci_impact.SOURCE_AUDITS,
-                             {suite},path)
+                             expected,path)
         self.assertNotIn("cron_runner",self.plan(("M","src/Finance/AutomaticRenewal.php"))["selected"])
 
     def test_full_and_unknown_base(self):
@@ -707,7 +711,7 @@ class ImpactTests(unittest.TestCase):
         self.assertIn("current_copy_ownership",display["selected"])
 
     def test_php_fixture_comment_boundaries_are_not_inert(self):
-        path = "bot.php"
+        path = "botRuntime.php"
         marker = "// Final ordinary-editor cancellation"
         original = (ROOT / path).read_text()
         self.assertIn(marker, self.sources["tools/customer_route_driver.py"])
