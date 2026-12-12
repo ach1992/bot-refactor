@@ -268,8 +268,9 @@ other editors remain protected. No separate old group-draft migration or
 adapter is required.
 
 The shared commercial advanced text editor accepts one condition per line:
-`ALL` / `ANY` begin a group and `END` closes it. Top-level conditions
-default to AND. For example:
+`ALL` / `ANY` begin a group and `END` closes it. `NOT` followed by
+exactly one condition or subgroup and `END` inverts its result, preserving
+UNKNOWN. Top-level conditions default to AND. For example:
 
     ALL
     age >= 30
@@ -285,9 +286,39 @@ Available facts include everyone/agents/non_agents, explicit Telegram user
 IDs, completed buy/renew/volume/time counts, top-up history, net service
 spend, Wallet, registration age, trial evidence, abandoned purchases,
 referrals and local subscription states. Optional days after a
-history/spend condition define a rolling time window. The in-bot prompt
-lists the accepted syntax, status values and scope options. Unknown
-evidence is not a proven zero. A locally date/status-valid subscription
+history/spend condition define a rolling time window. The in-bot text
+help covers these basic forms; the guided editor also exposes advanced
+facts. Its structured definitions round-trip through the text editor as
+`FACT ` followed by one compact JSON object per line. For example:
+
+```text
+FACT {"kind":"activity","metrics":["buy","renew"],"measure":"count","operator":"at_least","value":2,"period":{"kind":"rolling","seconds":7776000}}
+NOT
+FACT {"kind":"segment_ref","segments":[12,34]}
+END
+```
+
+Native PHP consumers use the same typed objects (without the `FACT `
+prefix) and `achbotAudienceValidate($definition, $now)` before evaluation.
+The source validators in [ActivityFacts.php](../src/Customers/ActivityFacts.php),
+[HistoryFacts.php](../src/Customers/HistoryFacts.php) and
+[Audience.php](../src/Customers/Audience.php) own the supported fields,
+comparators, and composition. Example advanced leaves include:
+
+- `{"kind":"subscription_count","status":"valid","operator":"at_least","value":2}`
+- `{"kind":"promotion_use","rules":[11],"status":"ever_consumed","operator":"at_least","value":1}`
+- `{"kind":"broadcast_delivery","broadcasts":[21],"operator":"exactly","value":0}`
+
+`activity` supports operation counts, purchased quantity (buy only),
+net amounts/means, first/last request time or age, and purchase intervals.
+A rolling period uses seconds; an absolute period uses inclusive Unix
+seconds. Historical server/plan scope refers to the original recorded
+identities; category scope uses the current category of the original plan,
+not a fabricated historical category snapshot. Wallet credits are separate
+from service expenditure. Promotion history distinguishes consumed,
+ever-consumed and restored redemptions; advertising uses acknowledged
+Telegram delivery, not message reading. Missing or compacted evidence
+is not a proven zero. A locally date/status-valid subscription
 is not a live provider-quota claim. Saved definitions have content-bound
 revisions and stale edits are rejected. Existing audience meanings in
 coupons, gateway eligibility and broadcasts are preserved. Group detail
