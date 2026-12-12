@@ -162,11 +162,18 @@ admission-time validation.
   $scenario = null, $configuration = null)` streams an iterable of
   requests to a callback and returns counts. It shares one consistent
   read-only SQL snapshot and the active campaign lookup, reuses immutable
-  observed campaign definitions within each ordinary/prospective context,
-  and reuses the latest identical plan lookup. Customer-specific facts
-  and capacity eligibility are not cached across customers. An existing caller-owned transaction must
-  already be a consistent read-only snapshot. The visitor does not impose a
-  record count limit or retain the results. The caller owns external
+  observed campaign definitions, ordering, hold totals and normalized
+  payment configuration within the snapshot. Internal work pages share
+  native audience selection, unique owner reads, indexed allowance
+  aggregation and matching plan lookups. Each customer retains its own
+  eligibility, price, capacity and payment evidence; repeated requests
+  are returned in their original order. Page observations are released
+  as the stream advances. An existing caller-owned transaction must
+  already be a consistent read-only snapshot. The visitor may buffer an
+  internal page of requests; it does not impose a record count limit or
+  retain the results. A failing input iterator preserves the produced
+  prefix and propagates the failure rather than returning a complete
+  summary. The caller owns external
   delivery, authorization, pagination, deduplication and batch failure
   handling. Optional configuration is trusted local configuration, never
   a client-supplied credential; missing hosted evidence stays unknown.

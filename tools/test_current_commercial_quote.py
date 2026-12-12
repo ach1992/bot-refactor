@@ -28,18 +28,67 @@ if ($op==='read' || $op==='batch') {
     if ($op==='read')
         $out=achbotCommercialQuoteRead($db,$admin,$x['request'],$scenario,[]);
     else {
-        $counts=[];$sum=0;$digest=hash_init('sha256');$bytes=0;$start=hrtime(true);
-        $summary=achbotCommercialQuoteVisit($db,$admin,$x['requests'],
-            static function(array $row)use(&$counts,&$sum,$digest,&$bytes):void{
+        $counts=[];$sum=0;$digest=hash_init('sha256');$full=hash_init('sha256');$bytes=0;
+        $before=mysqli_get_connection_stats($db);$cpuBefore=getrusage();$start=hrtime(true);
+        $requests=(static function()use($x):iterable {foreach ($x['requests'] as $request) yield $request;})();
+        $summary=achbotCommercialQuoteVisit($db,$admin,$requests,
+            static function(array $row)use(&$counts,&$sum,$digest,$full,&$bytes):void{
                 $v=$row['ordinary']['final_price_toman']??null;
                 if ($v!==null) $sum+=$v;
                 $status=$row['ordinary']['status'];$counts[$status]=($counts[$status]??0)+1;
                 hash_update($digest,$row['customer_id'].':'.$status.':'.($v===null?'null':$v)."\n");
                 $bytes+=strlen(json_encode($row,JSON_THROW_ON_ERROR));
+                // The clock-dependent locator is tested separately. All
+                // substantive price, eligibility, units and evidence fields
+                // must otherwise remain identical across implementations.
+                unset($row['observed_at'],$row['evaluated_at'],$row['scenario_revision']);
+                hash_update($full,json_encode($row,JSON_THROW_ON_ERROR)."\n");
             },$scenario,[]);
-        $out=['summary'=>$summary,'observed'=>$counts,'sum'=>$sum,
-            'seconds'=>(hrtime(true)-$start)/1e9,'peak_bytes'=>memory_get_peak_usage(true),'digest'=>hash_final($digest),'result_bytes'=>$bytes];
+        $elapsed=(hrtime(true)-$start)/1e9;$after=mysqli_get_connection_stats($db);$cpuAfter=getrusage();
+        $cpu=0;
+        foreach (['utime','stime'] as $kind)
+            $cpu+=($cpuAfter['ru_'.$kind.'.tv_sec']-$cpuBefore['ru_'.$kind.'.tv_sec'])+
+                ($cpuAfter['ru_'.$kind.'.tv_usec']-$cpuBefore['ru_'.$kind.'.tv_usec'])/1e6;
+        $traffic=[];
+        foreach (['com_stmt_execute','com_query','com_stmt_prepare','bytes_sent','bytes_received'] as $key)
+            $traffic[$key]=(int)$after[$key]-(int)$before[$key];
+        $out=['summary'=>$summary,'observed'=>$counts,'sum'=>$sum,'seconds'=>$elapsed,'php_cpu_seconds'=>$cpu,
+            'peak_bytes'=>memory_get_peak_usage(true),'digest'=>hash_final($digest),'full_digest'=>hash_final($full),
+            'result_bytes'=>$bytes,'sql'=>$traffic];
     }
+} elseif ($op==='capacity_parity') {
+    $db->begin_transaction();
+    try {
+        $rule=achbotProviderRow($db,'SELECT * FROM discounts WHERE id=? FOR UPDATE','i',[$x['rule_id']]);
+        $held=achbotDiscountHeldLocked($db,$x['rule_id'],true);
+        $facts=achbotDiscountCapacityPage($db,$rule,$x['users'],$held);
+        $out=[];
+        foreach ($x['users'] as $uid) {
+            $single=achbotDiscountCapacityLocked($db,$rule,$uid,true);
+            if ($facts[$uid]!==$single) throw new RuntimeException('capacity_page_single_mismatch');
+            $out[]=$single;
+        }
+    } finally {$db->rollback();}
+} elseif ($op==='parity') {
+    $scenario=$x['scenario']??null;
+    $out=achbotAudienceConsistent($db,false,static function()use($db,$admin,$x,$scenario):array {
+        $i=0;
+        achbotCommercialQuoteVisit($db,$admin,$x['requests'],static function(array $row)use($db,$admin,$x,$scenario,&$i):void {
+            $single=achbotCommercialQuoteRead($db,$admin,$x['requests'][$i++],$scenario,[]);
+            foreach (['observed_at','evaluated_at','scenario_revision'] as $key) {unset($single[$key],$row[$key]);}
+            if ($single!==$row) throw new RuntimeException('quote_page_single_mismatch');
+        },$scenario,[]);
+        return ['count'=>$i];
+    });
+} elseif ($op==='iterator_failure') {
+    $requests=(static function()use($x):iterable {
+        foreach ($x['requests'] as $request) yield $request;
+        throw new RuntimeException('fixture_iterator_failed');
+    })();
+    $out=['count'=>0,'reason'=>null];
+    try {
+        achbotCommercialQuoteVisit($db,$admin,$requests,static function(array $row)use(&$out):void {++$out['count'];},null,[]);
+    } catch (RuntimeException $e) {$out['reason']=$e->getMessage();}
 } elseif ($op==='activate_oracle') {
     // Separate disposable-fixture operation, never part of the read contract.
     $s=$x['scenario'];$now=time();$draft=array_replace(achbotPromotionAdminDraft(null,'campaign',$now),$s['terms']);
@@ -298,6 +347,9 @@ def verify_quotes():
         assert checksum()==before
         cases.append('commercial_quote_exhausted_unknown_audience_not_price_critical')
         sql("UPDATE discounts SET is_active=0 WHERE id=12")
+        # Pin synthetic authoring tokens after the real edit/activation
+        # tests so complete benchmark digests are comparable across runs.
+        sql("UPDATE discounts SET admin_state_token='fixture-perf' WHERE id IN (11,12,21)")
         # Bounded stream with one source snapshot; no implicit row limit.
         requests=[request(1001) for _ in range(100)]
         before=checksum()
@@ -337,8 +389,70 @@ def verify_quotes():
         assert rich['summary']['count']==1000 and rich['observed']==counts and rich['sum']==total,rich
         assert rich['digest']==digest.hexdigest() and checksum()==before,rich
         cases.append('commercial_quote_complex_history_stream_complete_digest')
-        # Restore the rule's ordinary audience for the integrated harness.
-        sql("UPDATE discounts SET rule_config=JSON_REMOVE(rule_config,'$.segments') WHERE id=11")
+        # Multi-rule finite allowance, explicitly entered coupons, varying
+        # plans, ordinary/prospective comparisons and duplicate requests.
+        # All reads must preserve the independently observed complete result.
+        sql(f"""INSERT INTO server_plans(id,catid,server_id,title,duration_seconds,volume_bytes,price,descr,active,date,provider_group_ids)
+            VALUES (8,1,2,'Second plan',1296000,1073741824,201,'description',1,'fixture','[1]');
+            UPDATE discounts SET expire_count=500,can_use=1,used_by='[3000,3001,3003]' WHERE id=11;
+            UPDATE discounts SET is_active=1,priority=30,expire_count=100,can_use=1,used_by='[3000,3002]',
+                rule_config=JSON_SET(rule_config,'$.segments',JSON_ARRAY(72)) WHERE id=12;
+            INSERT INTO discount_allowance_adjustments(discount_id,userid,actor_userid,kind,source_ref,input_ref,amount,created_at)
+            VALUES (11,3000,9001,'user_grant',SHA2('perf-grant-11',256),SHA2('perf-input-11',256),1,NOW(6)),
+                   (12,3000,9001,'user_grant',SHA2('perf-grant-12',256),SHA2('perf-input-12',256),1,NOW(6))""")
+        nested={'kind':'all','conditions':[{'kind':'history','metric':'buy','operator':'at_least','count':6,'days':30},
+            {'kind':'net_spend','operator':'at_least','amount':600,'days':30}]}
+        if (ROOT/"src/Customers/HistoryFacts.php").is_file():
+            nested={'kind':'all','conditions':[{'kind':'segment_ref','segments':[72]},
+                {'kind':'activity','metrics':['buy'],'measure':'median_gap','operator':'exactly','value':86400}]}
+        sql(f"""INSERT INTO customer_segments(id,title,definition,revision) VALUES
+            (73,'Nested workload','{js(nested)}',REPEAT('c',32))""")
+        edit={'mode':'campaign','rule_id':11,'terms':{'title':'Performance scenario','priority':40,'amount':30,
+            'config':dict(config,segments=[73])}}
+        requests=[dict(customer_id=uid,route='standard',plan_id=7+uid%2,**({'coupon_code':'QUOTE_CODE'} if uid%2==0 else {}))
+            for uid in range(3000,3300)]
+        requests+=requests[:20]+[request(999999)]
+        before=checksum()
+        complex_stream=call('batch',requests=requests,scenario=edit,reader=True)
+        assert complex_stream['summary']['count']==len(requests),complex_stream
+        assert sum(complex_stream['summary']['scenario_counts']['outcomes'].values())==len(requests),complex_stream
+        assert complex_stream['observed']['unavailable']==1 and complex_stream['observed']['conditional']>0,complex_stream
+        assert checksum()==before
+        cases.append('commercial_quote_multi_rule_finite_quota_scenario_varied_plan_complete_stream')
+        # Exercise the real indexed journal, not just legacy usage and
+        # grant-only arithmetic. Shape-valid rows in this private fixture.
+        payload=js({'request':{'order_id':0,'server_id':2,'plan_id':7,'quantity':1,'price':0,'kind':'BUY'}})
+        sql(f"""INSERT INTO service_operations(command_kind,command_ref,user_row_id,userid,kind,quote_payload,quote_sha256,price_toman,stage,created_at,updated_at)
+            SELECT 'checkout',CONCAT('quote-capacity-',userid),id,userid,'BUY','{payload}',SHA2('{payload}',256),0,
+                CASE WHEN userid=3000 THEN 'funded' WHEN userid=3003 THEN 'cancelled' ELSE 'completed' END,NOW(6),NOW(6)
+            FROM users WHERE userid IN (3000,3001,3002,3003);
+            INSERT INTO discount_redemptions(discount_id,service_operation_id,userid,state,held_at,consumed_at,released_at,restored_at,terminal_reason)
+            SELECT 11,id,userid,CASE userid WHEN 3000 THEN 'held' WHEN 3001 THEN 'consumed' WHEN 3002 THEN 'restored' ELSE 'released' END,
+                created_at,CASE WHEN userid IN (3001,3002) THEN created_at END,
+                CASE WHEN userid=3003 THEN created_at END,CASE WHEN userid=3002 THEN created_at END,
+                CASE WHEN userid IN (3002,3003) THEN 'fixture' END
+            FROM service_operations WHERE command_kind='checkout' AND command_ref LIKE 'quote-capacity-%'""")
+        before=checksum()
+        owners=[3000,3001,3002,3003,3004,3005]
+        assert call('capacity_parity',rule_id=11,users=owners)==[
+            'discount_user_limit','discount_user_limit',None,'discount_user_limit',None,None]
+        # The observed hold counts against global remaining even with
+        # user grants. Restored/released do not count as live holds.
+        sql("UPDATE discounts SET expire_count=1 WHERE id=11")
+        assert call('capacity_parity',rule_id=11,users=owners)==['discount_not_found']*len(owners)
+        sql("UPDATE discounts SET expire_count=500 WHERE id=11")
+        before=checksum()
+        sample=requests[:12]+requests[254:259]+requests[-3:]
+        assert call('parity',requests=sample,scenario=dict(edit,evaluation_at=int(time.time())+60),reader=True)=={'count':len(sample)}
+        assert checksum()==before
+        sql("""DELETE FROM discount_redemptions WHERE service_operation_id IN
+                (SELECT id FROM service_operations WHERE command_kind='checkout' AND command_ref LIKE 'quote-capacity-%');
+            DELETE FROM service_operations WHERE command_kind='checkout' AND command_ref LIKE 'quote-capacity-%'""")
+        cases.append('commercial_quote_page_capacity_matches_locked_journal_and_individual')
+        # Restore the ordinary audience/capacity for the integrated harness.
+        sql("""UPDATE discounts SET rule_config=JSON_REMOVE(rule_config,'$.segments'),expire_count=-1,can_use=-1,used_by=NULL WHERE id=11;
+            UPDATE discounts SET is_active=0,expire_count=0,can_use=-1,used_by=NULL WHERE id=12;
+            DELETE FROM discount_allowance_adjustments WHERE source_ref IN (SHA2('perf-grant-11',256),SHA2('perf-grant-12',256))""")
 
         # The advanced fact module is introduced by the separate #321 package.
         if (ROOT/"src/Customers/HistoryFacts.php").is_file():
@@ -384,7 +498,18 @@ def verify_quotes():
             assert q['final_price_toman'] is None and 'promotion_audience_unknown' in q['conditional_reasons'],q
             assert checksum()==before
             cases.append('combined_native_graph_commercial_revision_unknown_and_prospective_reference')
-        print(json.dumps({'measurement_repeated':batch,'measurement_distinct':large,'measurement_history':rich},separators=(',',':')))
+        # Duplicate owner identity and mid-page iterator failure cannot
+        # silently become an admitted customer or a complete batch.
+        sql("ALTER TABLE users DROP INDEX idx_users_userid_v1, ADD INDEX idx_users_userid_v1(userid)")
+        sql("INSERT INTO users(userid,name,username,date) VALUES (3000,'Duplicate','','1700000000')")
+        before=checksum()
+        duplicate=call('batch',requests=[request(3000),request(3001),request(3000)],reader=True)
+        assert duplicate['summary']['count']==3 and duplicate['observed']['unavailable']==2,duplicate
+        assert read(request(3000),reader=True)['ordinary']['reason']=='commercial_customer_identity_unavailable'
+        assert call('iterator_failure',requests=[request(3001),request(3002)],reader=True)=={'count':2,'reason':'fixture_iterator_failed'}
+        assert checksum()==before
+        cases.append('commercial_quote_duplicate_identity_and_failing_iterator_prefix')
+        print(json.dumps({'measurement_repeated':batch,'measurement_distinct':large,'measurement_history':rich,'measurement_scenario':complex_stream},separators=(',',':')))
     return cases
 
 if __name__=='__main__':

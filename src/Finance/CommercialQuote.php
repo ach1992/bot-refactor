@@ -50,11 +50,40 @@ function achbotCommercialQuoteRequest(array $r): array {
 function achbotCommercialQuoteResult(string $status,string $reason,array $fields=[]): array {
     return ['status'=>$status,'reason'=>$reason]+$fields;
 }
-function achbotCommercialQuoteUser(mysqli $db,int $uid): ?array {
-    $s=achbotProviderStatement($db,'SELECT id,userid,step,is_agent,discount_percent,wallet FROM users WHERE userid=? LIMIT 2','i',[$uid]);
-    try {$rows=$s->get_result()->fetch_all(MYSQLI_ASSOC);}
+/** Internal work pages bound observation memory, not supported request
+ * count. Keep input order and duplicate requests; only source reads dedupe. */
+function achbotCommercialRequestPages(iterable $requests): iterable {
+    $page=[];
+    try {
+        foreach ($requests as $request) {
+            $page[]=$request;
+            if (count($page)===256) {yield $page;$page=[];}
+        }
+    } catch (Throwable $error) {
+        // Retain the already-produced prefix of a failing source iterator;
+        // the caller still receives the failure, not a complete summary.
+        if ($page) yield $page;
+        throw $error;
+    }
+    if ($page) yield $page;
+}
+function achbotCommercialQuoteUsers(mysqli $db,array $requests): array {
+    $ids=[];
+    foreach ($requests as $r)
+        if (is_array($r)&&is_int($r['customer_id']??null)&&$r['customer_id']>0)
+            $ids[$r['customer_id']]=$r['customer_id'];
+    if (!$ids) return [];
+    [$where,$values]=achbotAudienceIn('userid',array_values($ids));
+    // Exactly one physical owner per requested identity, including
+    // imported duplicate rows. Never buffer every duplicate in PHP.
+    $s=achbotProviderStatement($db,'SELECT u.id,u.userid,u.step,u.is_agent,u.discount_percent,u.wallet,
+        u.phone,u.phone_verification_source,u.phone_verified_at FROM users u
+        JOIN (SELECT MIN(id) AS id FROM users WHERE '.$where.' GROUP BY userid HAVING COUNT(*)=1) owner ON owner.id=u.id',
+        str_repeat('i',count($values)),$values);
+    $users=[];
+    try {foreach ($s->get_result() as $row) $users[(int)$row['userid']]=$row;}
     finally {$s->close();}
-    return count($rows)===1?$rows[0]:null;
+    return $users;
 }
 
 /** Resolve the actual current local offering, not caller-supplied prices.
@@ -73,10 +102,11 @@ function achbotCommercialQuoteBase(mysqli $db,array $r,array $u,array $states,in
             throw new DomainException('checkout_sales_disabled');
         if ($route==='custom'&&!achbotCustomPurchaseEnabled($states,$mode))
             throw new DomainException('checkout_custom_unavailable');
-        $key=[$r['plan_id'],$r['server_id']??null,$r['category_id']??null];
-        if (($planMemo['key']??null)!==$key)
-            $planMemo=['key'=>$key,'plan'=>achbotAvailablePlans($db,$key[1],$key[2],'standard',$key[0])[0]??null];
-        $plan=$planMemo['plan'];
+        $selector=[$r['plan_id'],$r['server_id']??null,$r['category_id']??null];
+        $key=achbotServiceJson($selector);
+        if (!array_key_exists($key,$planMemo))
+            $planMemo[$key]=achbotAvailablePlans($db,$selector[1],$selector[2],'standard',$selector[0])[0]??null;
+        $plan=$planMemo[$key];
         if ($plan===null) throw new DomainException('service_plan_unavailable');
         if ((int)$plan['capacity']<$quantity) throw new DomainException('checkout_view_target_unavailable');
         $pid=(int)$plan['id'];$sid=(int)$plan['server_id'];
@@ -161,7 +191,7 @@ function achbotCommercialRuleProjection(mysqli $db,array $rule,array $fact,bool 
         }
     }
     $remaining=(int)$rule['expire_count'];
-    $held=isset($rule['id'])?achbotDiscountHeldLocked($db,(int)$rule['id'],false):0;
+    $held=$fact['observed_held']??(isset($rule['id'])?achbotDiscountHeldLocked($db,(int)$rule['id'],false):0);
     return ['rule_id'=>isset($rule['id'])?(int)$rule['id']:null,'prospective'=>$prospective,
         'revision'=>$prospective?null:achbotPromotionRuleRevision($rule),
         'terms'=>$terms,'saving_toman'=>$fact['saving'],'capped_fields'=>$capped,
@@ -226,9 +256,9 @@ function achbotCommercialScenario(mysqli $db,array $scenario,int $now): array {
     return ['rule'=>$row,'group'=>$group,'at'=>$at,'mode'=>$mode,'id'=>$id,'group_revisions'=>$groupRevisions,
         'revision'=>hash('sha256',achbotServiceJson([$draft,$group,$at,$namedRevisions,$groupRevisions]))];
 }
-function achbotCommercialPaymentProjection(mysqli $db,int $uid,string $type,int $price,array $states,int $now,?array $configuration): array {
+function achbotCommercialPaymentProjection(mysqli $db,array $u,string $type,int $price,array $states,int $now,?array $configuration,array &$paymentMemo): array {
     $needed=[];$evidence=[];
-    $options=achbotCheckoutPaymentOptions($db,$uid,$type,$price,$now,false,$needed,$states,$configuration,$evidence);
+    $options=achbotCheckoutPaymentOptions($db,(int)$u['userid'],$type,$price,$now,false,$needed,$states,$configuration,$evidence,$u,$paymentMemo);
     return ['methods'=>array_keys($options),'networks'=>$options,'phone_needed'=>$needed,'evidence'=>$evidence,
         'availability'=>$price===0?'not_required':($options?'available':
             (in_array('DEFERRED',array_column($evidence,'status'),true)?'unknown':'unavailable'))];
@@ -248,27 +278,18 @@ function achbotCommercialUnitTotal(int $value,int $quantity): string {
 /** Compare existing and virtual candidates using the same Native policy.
  * A newly allocated ID is not guessed; equal-priority placement after
  * existing IDs is explicitly a scenario assumption, never a current fact. */
-function achbotCommercialQuoteTerms(mysqli $db,array $r,array $u,array $base,array $states,array $rules,
-    int $now,?array $configuration,array &$audienceMemo,?array $scenario=null): array {
+function achbotCommercialQuoteTerms(mysqli $db,array $r,array $u,array $base,array $rules,
+    int $now,callable $payment,array &$ruleMemo,?array $scenario=null): array {
     $q=$base['quote'];$uid=$r['customer_id'];$automatic=$r['route']==='auto_renew';
     $conditional=$base['conditional'];$campaign=null;$coupon=null;$campaignProjection=null;$couponProjection=null;$considered=[];
     $outcome=$scenario===null?null:['status'=>'not_requested','eligible'=>null,'reason'=>'coupon_not_explicitly_entered','capped_fields'=>[]];
     $scenarioSeen=false;$higherUnknown=false;
-    if ($scenario!==null&&$scenario['mode']==='campaign') {
-        $id=$scenario['id'];
-        $rules=array_values(array_filter($rules,static fn($row)=>$id===null||(int)$row['id']!==$id));
-        $rules[]=$scenario['rule'];
-    }
-    usort($rules,static function(array $a,array $b):int {
-        if (isset($a['id'],$b['id'])) return achbotPromotionPriorityCompare($a,$b);
-        return ((int)$b['priority']<=>(int)$a['priority'])?: (isset($a['id'])?-1:1);
-    });
     $isScenario=static fn(array $rule):bool=>$scenario!==null&&
         ($scenario['id']===null?!isset($rule['id']):isset($rule['id'])&&(int)$rule['id']===$scenario['id']);
     foreach ($rules as $rule) {
         $virtual=$isScenario($rule);$reason=null;$unknown=false;$attribution=null;
         $fact=achbotPromotionEvaluate($db,$rule,$uid,$q,$base['plan'],$now,$automatic,false,(int)$u['id'],
-            $reason,$unknown,$attribution,false,$virtual?$scenario['group']:null,$audienceMemo);
+            $reason,$unknown,$attribution,false,$virtual?$scenario['group']:null,$ruleMemo);
         $status=$fact!==null?($higherUnknown?'conditional_candidate':'applied'):($unknown?'unknown':'not_applied');
         $considered[]=['rule_id'=>isset($rule['id'])?(int)$rule['id']:null,'prospective'=>$virtual,
             'status'=>$status,'reason'=>$fact!==null?'eligible':$reason];
@@ -290,14 +311,13 @@ function achbotCommercialQuoteTerms(mysqli $db,array $r,array $u,array $base,arr
         // changing the winner or making its lower-priority evidence price-critical.
         $reason=null;$unknown=false;$attribution=null;$rule=$scenario['rule'];
         $fact=achbotPromotionEvaluate($db,$rule,$uid,$q,$base['plan'],$now,$automatic,false,(int)$u['id'],
-            $reason,$unknown,$attribution,false,$scenario['group'],$audienceMemo);
+            $reason,$unknown,$attribution,false,$scenario['group'],$ruleMemo);
         $outcome=['status'=>$fact!==null?'displaced':($unknown?'unknown':'ineligible'),
             'eligible'=>$fact!==null?true:($unknown?null:false),'reason'=>$fact!==null?'higher_priority_campaign':$reason,'capped_fields'=>[]];
         if ($fact!==null) $outcome['capped_fields']=achbotCommercialRuleProjection($db,$rule,$fact,true,$q,$now)['capped_fields'];
     }
     $original=$q;
     if ($campaign!==null) $q['price']-=$campaign['saving'];
-    $payment=static fn(int $price):array=>achbotCommercialPaymentProjection($db,$uid,$base['type'],$price,$states,$now,$configuration);
     $couponReason=null;$couponUnknown=false;
     if (isset($r['coupon_code'])) {
         $code=$r['coupon_code'];
@@ -318,7 +338,7 @@ function achbotCommercialQuoteTerms(mysqli $db,array $r,array $u,array $base,arr
         elseif (achbotDiscountCouponTerms($rule,$campaign,$now,$couponReason)!==null) {
             $virtual=$isScenario($rule);$attribution=null;
             $fact=achbotPromotionEvaluate($db,$rule,$uid,$q,$base['plan'],$now,false,false,(int)$u['id'],
-                $couponReason,$couponUnknown,$attribution,false,$virtual?$scenario['group']:null,$audienceMemo);
+                $couponReason,$couponUnknown,$attribution,false,$virtual?$scenario['group']:null,$ruleMemo);
             if ($fact!==null) {
                 try {
                     achbotPromotionProjectUnits($original,array_values(array_filter([$campaign,$fact])),$now);
@@ -393,50 +413,76 @@ function achbotCommercialQuoteVisit(mysqli $db,int $primary,iterable $requests,c
         achbotDiscountRequireStorage($db);
         $hypothetical=$scenario===null?null:achbotCommercialScenario($db,$scenario,$observed);
         $at=$hypothetical['at']??$observed;
-        $rules=achbotPromotionActiveCandidates($db,$at);
-        $n=0;$counts=[];$planMemo=[];$ordinaryAudiences=[];$scenarioAudiences=[];$offerCounts=[];$capped=0;$unchanged=0;
-        foreach ($requests as $raw) {
-            $r=achbotCommercialQuoteRequest($raw);$uid=$r['customer_id'];
-            $result=['customer_id'=>$uid,'route'=>$r['route'],'observed_at'=>$observed,'evaluated_at'=>$at];
-            try {
-                $u=achbotCommercialQuoteUser($db,$uid);
-                if ($u===null) throw new RuntimeException('commercial_customer_identity_unavailable');
-                $base=achbotCommercialQuoteBase($db,$r,$u,$states,$primary,$at,$planMemo);
-                if ($at!==$observed) $base['conditional'][]='future_current_facts_assumption';
-                $ordinary=achbotCommercialQuoteTerms($db,$r,$u,$base,$states,$rules,$at,$configuration,$ordinaryAudiences);
-                $result['ordinary']=$ordinary;
-            } catch (DomainException $e) {
-                $result['ordinary']=achbotCommercialQuoteResult('ineligible',$e->getMessage());
-            } catch (RuntimeException $e) {
-                // Do not return SQL/provider diagnostics or sensitive raw data.
-                if ($e instanceof AchbotProviderStorageException) throw $e;
-                $reason=$e->getMessage();
-                $result['ordinary']=achbotCommercialQuoteResult('unavailable',
-                    preg_match('/^[a-z][a-z0-9_]+$/D',$reason)?$reason:'commercial_evidence_unavailable');
-            }
-            if ($hypothetical!==null) {
-                $result['scenario_revision']=$hypothetical['revision'];
-                $result['prospective_group_revisions']=$hypothetical['group_revisions'];
-                if (!isset($result['ordinary']['base_toman'])) $result['prospective']=$result['ordinary'];
-                else {
-                    try {$result['prospective']=achbotCommercialQuoteTerms($db,$r,$u,$base,$states,$rules,$at,$configuration,$scenarioAudiences,$hypothetical);}
-                    catch (DomainException $e) {$result['prospective']=achbotCommercialQuoteResult('ineligible',$e->getMessage());}
-                    catch (RuntimeException $e) {
-                        if ($e instanceof AchbotProviderStorageException) throw $e;
-                        $result['prospective']=achbotCommercialQuoteResult('unavailable','commercial_evidence_unavailable');
-                    }
+        $rules=achbotPromotionActiveCandidates($db,$at);usort($rules,'achbotPromotionPriorityCompare');
+        $scenarioRules=$rules;
+        if ($hypothetical!==null&&$hypothetical['mode']==='campaign') {
+            $id=$hypothetical['id'];
+            $scenarioRules=array_values(array_filter($rules,static fn($row)=>$id===null||(int)$row['id']!==$id));
+            $scenarioRules[]=$hypothetical['rule'];
+            usort($scenarioRules,static function(array $a,array $b):int {
+                if (isset($a['id'],$b['id'])) return achbotPromotionPriorityCompare($a,$b);
+                return ((int)$b['priority']<=>(int)$a['priority'])?: (isset($a['id'])?-1:1);
+            });
+        }
+        $n=0;$counts=[];$ordinaryAudiences=[];$scenarioAudiences=[];$paymentMemo=[];$offerCounts=[];$capped=0;$unchanged=0;
+        // All observations share the existing read-only snapshot. Page
+        // data is discarded after use; immutable policy/hold facts survive
+        // only until the visitor returns. Never reserve any allowance.
+        foreach (achbotCommercialRequestPages($requests) as $page) {
+            $users=achbotCommercialQuoteUsers($db,$page);$planMemo=[];
+            $rows=array_map('intval',array_column($users,'id'));
+            $uids=array_keys($users);
+            foreach (['rows'=>$rows,'uids'=>$uids,'matches'=>[],'capacities'=>[]] as $key=>$value)
+                $ordinaryAudiences[$key]=$scenarioAudiences[$key]=$value;
+            foreach ($page as $raw) {
+                $r=achbotCommercialQuoteRequest($raw);$uid=$r['customer_id'];
+                $result=['customer_id'=>$uid,'route'=>$r['route'],'observed_at'=>$observed,'evaluated_at'=>$at];
+                try {
+                    $u=$users[$uid]??null;
+                    if ($u===null) throw new RuntimeException('commercial_customer_identity_unavailable');
+                    $base=achbotCommercialQuoteBase($db,$r,$u,$states,$primary,$at,$planMemo);
+                    if ($at!==$observed) $base['conditional'][]='future_current_facts_assumption';
+                    // Reuse equal price/payment projections only for this
+                    // actual source owner/route/request and observation.
+                    $payments=[];
+                    $payment=static function(int $price) use($db,$u,$base,$states,$at,$configuration,&$paymentMemo,&$payments):array {
+                        return $payments[$price]??=achbotCommercialPaymentProjection($db,$u,$base['type'],$price,$states,$at,$configuration,$paymentMemo);
+                    };
+                    $ordinary=achbotCommercialQuoteTerms($db,$r,$u,$base,$rules,$at,$payment,$ordinaryAudiences);
+                    $result['ordinary']=$ordinary;
+                } catch (DomainException $e) {
+                    $result['ordinary']=achbotCommercialQuoteResult('ineligible',$e->getMessage());
+                } catch (RuntimeException $e) {
+                    // Do not return SQL/provider diagnostics or sensitive raw data.
+                    if ($e instanceof AchbotProviderStorageException) throw $e;
+                    $reason=$e->getMessage();
+                    $result['ordinary']=achbotCommercialQuoteResult('unavailable',
+                        preg_match('/^[a-z][a-z0-9_]+$/D',$reason)?$reason:'commercial_evidence_unavailable');
                 }
-                $a=$result['ordinary']['final_price_toman']??null;$b=$result['prospective']['final_price_toman']??null;
-                $result['incremental_saving_toman']=$a===null||$b===null?null:$a-$b;
-                $outcome=$result['prospective']['offer_outcome']??null;
-                $outcomeStatus=$outcome['status']??($result['prospective']['status']==='ineligible'?'ineligible':'unknown');
-                $offerCounts[$outcomeStatus]=($offerCounts[$outcomeStatus]??0)+1;
-                if (!empty($outcome['capped_fields'])&&$outcomeStatus==='applied') ++$capped;
-                if ($a!==null&&$b!==null&&$a===$b&&
-                    $result['ordinary']['units']===$result['prospective']['units']) ++$unchanged;
+                if ($hypothetical!==null) {
+                    $result['scenario_revision']=$hypothetical['revision'];
+                    $result['prospective_group_revisions']=$hypothetical['group_revisions'];
+                    if (!isset($result['ordinary']['base_toman'])) $result['prospective']=$result['ordinary'];
+                    else {
+                        try {$result['prospective']=achbotCommercialQuoteTerms($db,$r,$u,$base,$scenarioRules,$at,$payment,$scenarioAudiences,$hypothetical);}
+                        catch (DomainException $e) {$result['prospective']=achbotCommercialQuoteResult('ineligible',$e->getMessage());}
+                        catch (RuntimeException $e) {
+                            if ($e instanceof AchbotProviderStorageException) throw $e;
+                            $result['prospective']=achbotCommercialQuoteResult('unavailable','commercial_evidence_unavailable');
+                        }
+                    }
+                    $a=$result['ordinary']['final_price_toman']??null;$b=$result['prospective']['final_price_toman']??null;
+                    $result['incremental_saving_toman']=$a===null||$b===null?null:$a-$b;
+                    $outcome=$result['prospective']['offer_outcome']??null;
+                    $outcomeStatus=$outcome['status']??($result['prospective']['status']==='ineligible'?'ineligible':'unknown');
+                    $offerCounts[$outcomeStatus]=($offerCounts[$outcomeStatus]??0)+1;
+                    if (!empty($outcome['capped_fields'])&&$outcomeStatus==='applied') ++$capped;
+                    if ($a!==null&&$b!==null&&$a===$b&&
+                        $result['ordinary']['units']===$result['prospective']['units']) ++$unchanged;
+                }
+                $status=$result['ordinary']['status'];$counts[$status]=($counts[$status]??0)+1;
+                ++$n;$visit($result);
             }
-            $status=$result['ordinary']['status'];$counts[$status]=($counts[$status]??0)+1;
-            ++$n;$visit($result);
         }
         return ['observed_at'=>$observed,'evaluated_at'=>$at,'count'=>$n,'status_counts'=>$counts,
             'scenario_revision'=>$hypothetical['revision']??null,

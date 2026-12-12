@@ -501,14 +501,16 @@ function achbotCheckoutDraftRequestLocked(mysqli $db,array $pay,array $states): 
 function achbotCheckoutPaymentOptionsLocked(mysqli $db,int $actor,string $type,int $price,?array &$phoneNeeded=null): array {
     return achbotCheckoutPaymentOptions($db,$actor,$type,$price,time(),true,$phoneNeeded);
 }
-function achbotCheckoutPaymentOptions(mysqli $db,int $actor,string $type,int $price,int $now,bool $locked,?array &$phoneNeeded=null,?array $states=null,?array $configuration=null,?array &$evidence=null): array {
+function achbotCheckoutPaymentOptions(mysqli $db,int $actor,string $type,int $price,int $now,bool $locked,?array &$phoneNeeded=null,?array $states=null,?array $configuration=null,?array &$evidence=null,
+    ?array $observedUser=null,?array &$readMemo=null): array {
+    if ($locked&&($observedUser!==null||$readMemo!==null)) throw new LogicException('payment_policy_observation_context');
     $collect=$evidence!==null;if ($collect) $evidence=[];
     $projectPhone=$phoneNeeded!==null;
     if ($projectPhone) $phoneNeeded=[];
     if ($price<=0) return [];
     $states??=achbotPayUxCurrentDocument($db,'BOT_STATES',$locked)??[];
-    $snapshot=achbotCheckoutPolicySnapshot($db,$actor,$type,$price,$states,$now,$locked);
-    $keys=null;$methods=[];
+    $snapshot=achbotCheckoutPolicySnapshot($db,$actor,$type,$price,$states,$now,$locked,$observedUser,$readMemo);
+    $keys=$readMemo['keys']??null;$methods=[];
     foreach (achbotCheckoutMethodRegistry() as $method=>$definition) {
         $decision=achbotCheckoutPolicyDecision($snapshot,$method);
         if ($collect) $evidence[$method]=['status'=>$decision['status'],'reason'=>$decision['reason'],
@@ -517,7 +519,10 @@ function achbotCheckoutPaymentOptions(mysqli $db,int $actor,string $type,int $pr
         if ($decision['status']==='NEEDS_ACTION' && achbotCheckoutPolicyPhoneAction($decision)===null) continue;
         $networks=[];
         if ($definition['kind']!=='wallet') {
-            $keys??=achbotPayUxCurrentDocument($db,'PAYMENT_KEYS',$locked)??[];
+            if ($keys===null) {
+                $keys=achbotPayUxCurrentDocument($db,'PAYMENT_KEYS',$locked)??[];
+                if ($readMemo!==null) $readMemo['keys']=$keys;
+            }
             $def=$definition['receipt'];
             if (isset($def['manual_quote'])) {
                 $configured=achbotManualConfigurations($method,$keys);

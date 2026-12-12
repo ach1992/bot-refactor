@@ -198,27 +198,26 @@ function achbotPromotionEvaluateLocked(mysqli $db,array $rule,int $uid,array $q,
  * accepts it. The persisted representation and lock order are unchanged. */
 function achbotPromotionEvaluate(mysqli $db,array $rule,int $uid,array $q,array $plan,int $now,bool $automatic,
     bool $locked,?int $userRowId,?string &$reason,bool &$uncertain,?array &$attribution=null,bool $capture=false,
-    ?array $prospectiveGroup=null,?array &$audienceMemo=null): ?array {
+    ?array $prospectiveGroup=null,?array &$ruleMemo=null): ?array {
     $uncertain=false;
     if ($locked && (!isset($rule['id']) || $prospectiveGroup!==null))
         throw new LogicException('promotion_hypothetical_admission');
     $terms=achbotPromotionQuoteTerms($rule,$q,$plan,$now,$automatic,$reason);
     if ($terms===null) return null;
     $config=$terms['config'];$route=achbotPromotionRoute($q,$automatic);
-    $audienceUnknown=null;
+    $audienceUnknown=null;$held=null;
+    $cache=!$locked&&$ruleMemo!==null&&($rule['rule_mode']??null)==='campaign';
+    $key=$rule['id']??'prospective';
     if ($locked) {
         $segments=achbotPromotionAudienceLocked($db,$rule,$config,$uid,$now,$attribution,$capture);
         if ($segments===null) {$reason='discount_not_for_user';return null;}
     } else {
-        // This memo is scoped to one read-only snapshot and one scenario.
-        // Cache only the finite discovered campaign policies, never user
-        // membership/capacity or arbitrary coupon requests.
-        $cache=$audienceMemo!==null&&($rule['rule_mode']??null)==='campaign';
-        $key=$rule['id']??'prospective';
-        if ($cache&&array_key_exists($key,$audienceMemo)) $policy=$audienceMemo[$key];
+        // Immutable campaign policies survive this one read snapshot.
+        // Per-customer observations are confined to the current work page.
+        if ($cache&&array_key_exists($key,$ruleMemo['policies']??[])) $policy=$ruleMemo['policies'][$key];
         else {
             $policy=achbotPromotionAudienceDefinition($db,$rule,$config,$now,false,true);
-            if ($cache) $audienceMemo[$key]=$policy;
+            if ($cache) $ruleMemo['policies'][$key]=$policy;
         }
         $segments=$policy['segments']??[];
         if ($policy===null || $policy['definition']===null || $userRowId===null) {
@@ -229,15 +228,48 @@ function achbotPromotionEvaluate(mysqli $db,array $rule,int $uid,array $q,array 
                 $groups=array_column($segments,'definition');$groups[]=$prospectiveGroup;
                 $definition=['kind'=>'all','conditions'=>[$policy['required'],['kind'=>'any','conditions'=>$groups]]];
             }
-            $matched=achbotAudienceMatchFact($db,$userRowId,$definition,$now);
+            if ($cache&&!array_key_exists($key,$ruleMemo['matches'])) {
+                try {
+                    [$where,$params]=achbotAudienceIn('u.id',$ruleMemo['rows']);
+                    $matches=[];
+                    achbotAudienceVisit($db,$definition,$now,['where'=>$where,'params'=>$params],
+                        static function(array $page)use(&$matches):bool {
+                            foreach ($page as $row) $matches[$row['id']]=$row['matched'];
+                            return true;
+                        });
+                    $ruleMemo['matches'][$key]=$matches;
+                } catch (RuntimeException $e) {
+                    if ($e instanceof AchbotProviderStorageException) throw $e;
+                    // A customer-specific unusable fact must not poison
+                    // unrelated requests in this page. Evaluate those
+                    // actual candidates individually with the same owner.
+                    $ruleMemo['matches'][$key]=null;
+                }
+            }
+            $pageFacts=$cache?$ruleMemo['matches'][$key]:null;
+            if ($pageFacts!==null) {
+                if (!array_key_exists($userRowId,$pageFacts)) throw new RuntimeException('payment_policy_customer_fact');
+                $matched=$pageFacts[$userRowId];
+            } else $matched=achbotAudienceMatchFact($db,$userRowId,$definition,$now);
             if ($matched===false) {$reason='discount_not_for_user';return null;}
             if ($matched===null) $audienceUnknown='promotion_audience_unknown';
         }
         // An unresolved audience cannot affect the quote when independent
         // capacity or benefit evidence already rules this candidate out.
     }
-    if (isset($rule['id'])) $capacity=achbotDiscountCapacityLocked($db,$rule,$uid,$locked);
-    else {
+    if (isset($rule['id'])) {
+        if ($cache) {
+            $held=$ruleMemo['held'][$key]??=achbotDiscountHeldLocked($db,(int)$rule['id'],false);
+            if (!array_key_exists($key,$ruleMemo['capacities']))
+                $ruleMemo['capacities'][$key]=achbotDiscountCapacityPage($db,$rule,$ruleMemo['uids'],$held);
+            if (!array_key_exists($uid,$ruleMemo['capacities'][$key])) throw new RuntimeException('payment_policy_customer_fact');
+            $capacity=$ruleMemo['capacities'][$key][$uid];
+        } else {
+            if (!$locked&&(int)$rule['expire_count']!==-1)
+                $held=achbotDiscountHeldLocked($db,(int)$rule['id'],false);
+            $capacity=achbotDiscountCapacityLocked($db,$rule,$uid,$locked,$held);
+        }
+    } else {
         // An uncreated rule has no reservation journal or grants.
         $capacity=(int)$rule['expire_count']===0?'discount_not_found':
             ((int)$rule['can_use']===0?'discount_user_limit':null);
@@ -252,6 +284,8 @@ function achbotPromotionEvaluate(mysqli $db,array $rule,int $uid,array $q,array 
         $uncertain=true;$reason=$detail;
     }
     if (!$locked && $detail==='promotion_no_effect') $reason=$detail;
+    if (!$locked&&$fact!==null&&isset($rule['id']))
+        $fact['observed_held']=$held??achbotDiscountHeldLocked($db,(int)$rule['id'],false);
     return $fact;
 }
 
