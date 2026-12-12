@@ -371,7 +371,11 @@ def verify_groups():
         saved=json.loads(sql("SELECT definition FROM customer_segments WHERE title='Advanced native history fixture'"))
         assert saved==dict(rich,negated=True),saved
         cases.append('group_advanced_native_form_multiselect_range_scope_not_cancel_confirm')
-        existing=int(sql("SELECT id FROM customer_segments WHERE title='Existing group'"))
+        # Earlier lifecycle cases renamed/archived the original fixture.
+        # Use an independent, currently active source group here.
+        sql("""INSERT INTO customer_segments(title,definition,revision)
+            VALUES ('Reference leaf fixture','{"kind":"users","ids":[1001]}',REPEAT('a',32))""")
+        existing=int(sql("SELECT id FROM customer_segments WHERE title='Reference leaf fixture'"))
         before=no_writes()
         r=tap(open_group('Nested group fixture'),'conditions','add','segment_ref','rich_list_segments','rich_ids')
         r=submit(str(existing));r=tap(r,'rich_done','rich_confirm')
