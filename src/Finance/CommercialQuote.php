@@ -67,7 +67,7 @@ function achbotCommercialQuoteBase(mysqli $db,array $r,array $u,array $states,in
     $buy=in_array($route,['standard','custom'],true);$automatic=$route==='auto_renew';
     $kind=match($route){'standard','custom'=>'BUY','renew','auto_renew'=>'RENEW','day'=>'ADD_TIME','volume'=>'ADD_VOLUME'};
     if ($u['step']==='banned') throw new DomainException('checkout_owner_unavailable');
-    $conditional=[];$quantity=$r['quantity']??1;$order=null;$offer=null;$catalogue=null;
+    $conditional=[];$quantity=$r['quantity']??1;$order=null;$offer=null;$catalogue=null;$scopeSelection=null;
     if ($buy) {
         $mode=$r['purchase_mode'];
         if (!achbotCustomerSaleAllowed($states,$uid,$primary)||!achbotPurchaseModeAllowed($u,$states,$mode))
@@ -104,21 +104,13 @@ function achbotCommercialQuoteBase(mysqli $db,array $r,array $u,array $states,in
             $catalogue=(int)$plan['price'];$days=achbotPlanUnit($plan,'days',false,$now);
             $volume=achbotPlanUnit($plan,'volume',true,$now);
         } else {
-            // Inspect the exact chosen row and original commercial scope.
-            // Do not pass invented pg_groups_checked to the native catalogue.
-            achbotAddonSchema($db);
-            $table=achbotAddonTable($route);
-            $offer=achbotProviderRow($db,"SELECT * FROM ".$table." WHERE id=?",'i',[$r['offer_id']]);
-            if ($offer===null) throw new DomainException('checkout_addon_changed');
-            $scope=achbotAddonScopeRow($offer);
-            if ($scope['server_id']!==null&&$scope['server_id']!==$sid)
-                throw new DomainException('checkout_addon_changed');
-            $units=achbotWholeServiceUnits($offer['volume'],$route==='day'?achbotServiceDaysMax($now):achbotServiceVolumeMax());
-            $catalogue=achbotServiceNonnegative($offer['price']);
-            if ($units===null||$catalogue===null||$catalogue>2147483647)
-                throw new DomainException('checkout_addon_changed');
+            $scopeSelection=achbotAddonLocalSelection($db,$route,$sid,$r['offer_id'],$now);
+            if ($scopeSelection===null) throw new DomainException('checkout_addon_changed');
+            $offer=$scopeSelection['row'];$selected=$scopeSelection['offer'];
+            $units=$selected['volume'];$catalogue=$selected['price'];
             $days=$route==='day'?$units:0;$volume=$route==='volume'?$units:0;
-            $conditional[]='addon_current_native_scope_and_entitlement_unobserved';
+            $conditional[]='addon_current_native_entitlement_unobserved';
+            if ($scopeSelection['scope_conditional']) $conditional[]='addon_current_native_scope_unobserved';
         }
         $price=achbotExistingServicePrice($u,$states,$order,$catalogue);
         if ($automatic) {
@@ -140,7 +132,9 @@ function achbotCommercialQuoteBase(mysqli $db,array $r,array $u,array $states,in
     $type=match($kind){'BUY'=>'BUY_SUB','RENEW'=>'RENEW_ACCOUNT','ADD_TIME'=>'INCREASE_DAY_'.$q['order_id'].'_'.$r['offer_id'],
         'ADD_VOLUME'=>'INCREASE_VOLUME_'.$q['order_id'].'_'.$r['offer_id']};
     return ['quote'=>$q,'plan'=>$plan,'type'=>$type,'agency'=>$agency,'catalogue_unit_price_toman'=>$catalogue,
-        'conditional'=>$conditional,'offer'=>$offer===null?null:['id'=>(int)$offer['id'],'revision'=>achbotAddonOfferRevision($route,$offer)]];
+        'conditional'=>$conditional,'offer'=>$offer===null?null:['id'=>(int)$offer['id'],'revision'=>achbotAddonOfferRevision($route,$offer),
+            'scope_revision'=>$scopeSelection['scope_revision'],
+            'scope_qualification'=>$scopeSelection['scope_conditional']?'conditional':'known_under_stated_terms']];
 }
 
 /** Only public commercial terms and opaque revision locators leave the
@@ -219,7 +213,7 @@ function achbotCommercialScenario(mysqli $db,array $scenario,int $now): array {
     $group=$scenario['prospective_group']??null;
     if (array_key_exists('prospective_group',$scenario)) {
         if (!is_array($group)) throw new InvalidArgumentException('commercial_scenario_group');
-        achbotAudienceExecutionPlan($group,$at);
+        achbotAudienceValidate($group,$at);
     }
     if ($mode==='coupon') {
         // Same nonarchived code namespace as authoring; a real rule edit
@@ -350,7 +344,7 @@ function achbotCommercialQuoteTerms(mysqli $db,array $r,array $u,array $base,arr
     // Unknown candidate eligibility and add-on scope can change price or
     // units. Auto-renew trigger alone does not change the local price.
     $uncertainPrice=(bool)array_filter($conditional,static fn($reason)=>!in_array($reason,[
-        'automatic_renewal_cycle_and_threshold_unobserved','prospective_policy_not_activated',
+        'automatic_renewal_cycle_and_threshold_unobserved','addon_current_native_entitlement_unobserved','prospective_policy_not_activated',
         'new_rule_after_existing_equal_priority_assumption','future_current_facts_assumption'],true));
     if ($uncertainPrice) {
         if ($campaignProjection!==null) $campaignProjection['application_status']='conditional_candidate';
@@ -359,6 +353,7 @@ function achbotCommercialQuoteTerms(mysqli $db,array $r,array $u,array $base,arr
             $outcome['status']='unknown';$outcome['reason']='commercial_quote_conditional';
         }
     }
+    $projection['price_qualification']=$uncertainPrice?'conditional':'known_under_stated_terms';
     $units=[];
     foreach (['days'=>'duration_seconds','volume'=>'volume_bytes'] as $field=>$key) {
         $b=achbotUnitNative($original[$field],$field);$v=achbotUnitNative($q[$field],$field);

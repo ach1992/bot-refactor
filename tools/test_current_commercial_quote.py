@@ -108,7 +108,7 @@ def verify_quotes():
         def call(op,**kw):return execute(driver,dict(op=op,**kw))
         def run(op,**kw):return execute(routes,dict(op=op,update_id=next(updates),**kw))
         def read(r,**kw):return call('read',request=r,**kw)
-        def checksum():return sql("CHECKSUM TABLE users,setting,server_plans,orders_list,pays,discounts,discount_redemptions,discount_allowance_adjustments,service_operations,service_effects,wallet_entries,promotion_admin_drafts,customer_segments,send_list,payment_attempts")
+        def checksum():return sql("CHECKSUM TABLE users,setting,server_plans,increase_day,increase_plan,orders_list,pays,discounts,discount_redemptions,discount_allowance_adjustments,service_operations,service_effects,wallet_entries,promotion_admin_drafts,customer_segments,send_list,payment_attempts")
         def request(uid=1001,**kw):return dict(customer_id=uid,route='standard',plan_id=7,**kw)
         def oracle(r,actor,op,**route_input):
             before=checksum()
@@ -150,13 +150,33 @@ def verify_quotes():
         before=checksum()
         auto=read(dict(customer_id=1001,route='auto_renew',order_id=oid),reader=True)['ordinary']
         assert auto['status']=='conditional' and auto['final_price_toman']==renew['final_price_toman'],auto
-        # The volume gift on a day add-on needs Native scope/entitlement.
-        for route,offer in [('day',7),('volume',8)]:
-            q=read(dict(customer_id=1001,route=route,order_id=oid,offer_id=offer),reader=True)['ordinary']
-            assert q['status']=='conditional' and q['final_price_toman'] is None,q
-            assert 'addon_current_native_scope_and_entitlement_unobserved' in q['conditional_reasons'],q
+        # A cross-dimensional gift still needs Native entitlement. An
+        # unambiguous local offer with same-dimension units has a known price.
+        day=read(dict(customer_id=1001,route='day',order_id=oid,offer_id=7),reader=True)['ordinary']
+        assert day['status']=='conditional' and day['final_price_toman'] is None,day
+        assert 'promotion_cross_addon_native_unavailable' in day['conditional_reasons'],day
+        def volume_quote(offer):
+            return read(dict(customer_id=1001,route='volume',order_id=oid,offer_id=offer),reader=True)['ordinary']
+        q=volume_quote(8)
+        assert q['status']=='conditional' and q['final_price_toman']==48,q
+        assert 'addon_current_native_entitlement_unobserved' in q['conditional_reasons'],q
+        assert q['offer']['scope_qualification']=='known_under_stated_terms',q
+        assert checksum()==before
+        sql("INSERT INTO increase_plan(id,volume,price,server_id) VALUES (9,3,70,2)")
+        before=checksum()
+        assert volume_quote(8)['status']=='ineligible'
+        assert volume_quote(9)['final_price_toman']==56
+        assert checksum()==before
+        sql("INSERT INTO increase_plan(id,volume,price,server_id,group_ids) VALUES (10,3,80,2,'[1]')")
+        before=checksum()
+        q=volume_quote(9)
+        assert q['final_price_toman'] is None and q['conditional_price_toman']==56,q
+        assert 'addon_current_native_scope_unobserved' in q['conditional_reasons'],q
+        q=volume_quote(10)
+        assert q['final_price_toman'] is None and q['conditional_price_toman']==65,q
         assert checksum()==before
         cases.append('commercial_quote_actual_renewal_conditional_auto_and_addon_no_provider')
+        cases.append('commercial_quote_addon_scope_precedence_and_price_qualification')
         # Scenario has an explicit hypothetical group, no persisted ID,
         # and a higher priority. Compare against the actual normal coupon.
         proposal=dict(mode='campaign',terms=dict(title='Prospective',type='percent',amount=40,priority=30,remaining=1,limit=1,
@@ -223,6 +243,12 @@ def verify_quotes():
         assert q['status']=='conditional' and q['final_price_toman'] is None,q
         assert 'promotion_audience_unknown' in q['conditional_reasons'],q
         cases.append('commercial_quote_unknown_higher_priority_not_exact_lower_price')
+        sql("UPDATE discounts SET expire_count=0 WHERE id=12")
+        before=checksum()
+        q=read(request(2002),reader=True)['ordinary']
+        assert q['status']=='qualified' and q['campaign']['rule_id']==11,q
+        assert checksum()==before
+        cases.append('commercial_quote_exhausted_unknown_audience_not_price_critical')
         sql("UPDATE discounts SET is_active=0 WHERE id=12")
         # Bounded stream with one source snapshot; no implicit row limit.
         requests=[request(1001) for _ in range(100)]

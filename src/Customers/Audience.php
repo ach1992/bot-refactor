@@ -234,6 +234,10 @@ function achbotAudienceCategory(string $mode,bool $locallyValid=false): array {
 /** The native prepared-statement parameter counter is 16 bits. The
  * caller accounts for its actual query parameters; partition execution,
  * never restrict the definition. All leaves use the original compiler. */
+function achbotAudienceValidate(array $definition,int $now): void {
+    achbotAudienceExecutionPlan($definition,$now);
+}
+
 function achbotAudienceExecutionPlan(array $definition,int $now,bool $final=false,int $overhead=1): array {
     $budget=65535-$overhead;
     if ($budget<=0) throw new LogicException('audience_execution_budget');

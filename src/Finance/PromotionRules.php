@@ -205,23 +205,27 @@ function achbotPromotionEvaluate(mysqli $db,array $rule,int $uid,array $q,array 
     $terms=achbotPromotionQuoteTerms($rule,$q,$plan,$now,$automatic,$reason);
     if ($terms===null) return null;
     $config=$terms['config'];$route=achbotPromotionRoute($q,$automatic);
+    $audienceUnknown=null;
     if ($locked) {
         $segments=achbotPromotionAudienceLocked($db,$rule,$config,$uid,$now,$attribution,$capture);
         if ($segments===null) {$reason='discount_not_for_user';return null;}
     } else {
         $policy=achbotPromotionAudienceDefinition($db,$rule,$config,$now,false,true);
+        $segments=$policy['segments']??[];
         if ($policy===null || $policy['definition']===null || $userRowId===null) {
-            $reason='promotion_audience_unavailable';$uncertain=true;return null;
+            $audienceUnknown='promotion_audience_unavailable';
+        } else {
+            $definition=$policy['definition'];
+            if ($prospectiveGroup!==null) {
+                $groups=array_column($segments,'definition');$groups[]=$prospectiveGroup;
+                $definition=['kind'=>'all','conditions'=>[$policy['required'],['kind'=>'any','conditions'=>$groups]]];
+            }
+            $matched=achbotAudienceMatchFact($db,$userRowId,$definition,$now);
+            if ($matched===false) {$reason='discount_not_for_user';return null;}
+            if ($matched===null) $audienceUnknown='promotion_audience_unknown';
         }
-        $definition=$policy['definition'];$segments=$policy['segments'];
-        if ($prospectiveGroup!==null) {
-            $groups=array_column($segments,'definition');$groups[]=$prospectiveGroup;
-            $definition=['kind'=>'all','conditions'=>[$policy['required'],['kind'=>'any','conditions'=>$groups]]];
-        }
-        $matched=achbotAudienceMatchFact($db,$userRowId,$definition,$now);
-        if ($matched!==true) {
-            $uncertain=$matched===null;$reason=$uncertain?'promotion_audience_unknown':'discount_not_for_user';return null;
-        }
+        // An unresolved audience cannot affect the quote when independent
+        // capacity or benefit evidence already rules this candidate out.
     }
     if (isset($rule['id'])) $capacity=achbotDiscountCapacityLocked($db,$rule,$uid,$locked);
     else {
@@ -232,6 +236,9 @@ function achbotPromotionEvaluate(mysqli $db,array $rule,int $uid,array $q,array 
     if ($capacity!==null) {$reason=$capacity;return null;}
     $detail=null;
     $fact=achbotPromotionEligibleFact($rule,$terms,$config,$route,$q,$segments,$reason,$now,$detail);
+    if (!$locked && $audienceUnknown!==null && ($fact!==null || $detail==='promotion_cross_addon_native_unavailable')) {
+        $uncertain=true;$reason=$audienceUnknown;return null;
+    }
     if (!$locked && $detail==='promotion_cross_addon_native_unavailable') {
         $uncertain=true;$reason=$detail;
     }

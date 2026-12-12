@@ -219,10 +219,13 @@ Unlimited renewal volume is represented explicitly. Conditional units
 and candidate campaigns/coupons are labeled. Private coupon codes,
 provider connection data and payment hashes are not returned.
 
-For an add-on, its configured row and local scope are known; current
-provider group precedence, entitlement and cross-dimensional eligibility
-may not be. No fabricated Native observation is used to qualify that
-price. Automatic renewal reports local price and wallet sufficiency,
+For an add-on, Native resolves the selected row and local scope
+precedence. A price can be known when no possible stronger scope can
+change that selection, while execution remains conditional on Native
+entitlement. A possibly stronger group-specific offer or unresolved
+cross-dimensional benefit makes the price conditional. No fabricated
+Native observation is used to qualify that price. Payment projection
+carries the same price qualification. Automatic renewal reports local price and wallet sufficiency,
 not whether the actual renewal cycle is due or claimable. Actual
 checkout/admission still obtains its required authenticated evidence
 and revalidates all current policies. The read contract does not require

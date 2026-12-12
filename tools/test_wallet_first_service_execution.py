@@ -4790,7 +4790,7 @@ DELIMITER ;
                         read=php(mode,'commercial_quote',request=spec)['ordinary']
                         assert len(requests)==traffic and sql("CHECKSUM TABLE pays,orders_list,service_operations,wallet_entries,discount_redemptions,discounts")==financial
                         assert read['status']==('qualified' if route=='renew' else 'conditional'),read
-                        assert (read['final_price_toman'] if route=='renew' else read['conditional_price_toman'])==80,read
+                        assert read['final_price_toman']==80,read
                         r=php(mode,'telegram_addon_quote',actor=9002,callback=callback)
                         assert r['messages'],r
                         h,pid,price=sql("SELECT hash_id,id,price FROM pays WHERE user_id=9002 ORDER BY id DESC LIMIT 1").split('\t')
