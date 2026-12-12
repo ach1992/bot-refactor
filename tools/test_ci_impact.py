@@ -175,6 +175,8 @@ class ImpactTests(unittest.TestCase):
             expected={suite}
             if path=="settings/cronRunner.php":
                 expected.update({"updater_foundation","updater_database"})
+            elif path=="settings/CronExecution.php":
+                expected.add("updater_database")
             self.assertEqual(set(plan["selected"]) - ci_impact.SOURCE_AUDITS,
                              expected,path)
         self.assertNotIn("cron_runner",self.plan(("M","src/Finance/AutomaticRenewal.php"))["selected"])
