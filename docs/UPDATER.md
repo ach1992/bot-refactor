@@ -155,8 +155,12 @@ DDL implicit commits must be reflected in the inspection and recovery
 instructions. Test exact restore in isolation; a dump integrity check
 is not itself a restore proof. A no-migration update does not dump the DB.
 
-Use the official release assets and existing checksum contract, not
-arbitrary download URLs or signing infrastructure. Qualification includes
+Use the official GitHub repository ID (1414837380) for release metadata,
+tags and binary asset downloads by asset ID. Owner/repository names and
+browser download URLs are display links, not package identity. A rename
+or transfer of the same public repository needs no instance configuration
+change. The existing checksum, tag and manifest contract remains in force.
+Do not use arbitrary download URLs or signing infrastructure. Qualification includes
 the current CI updater foundation and database cases, plus the actual
 HTTPS handler/OPcache and isolated populated adjacent activation test
 when the host provides Nginx/PHP-FPM:

@@ -49,10 +49,10 @@ are not permission to delete or reinterpret them.
 
 Discount-allowance additions and collation normalization delivered through
 v0.12.7 must not be replayed. Installed and recovery evidence belongs to
-[#183](https://github.com/ach1992/bot-refactor/issues/183). The historical
-[operator procedure](https://github.com/ach1992/bot-refactor/blob/a29efb2fecf6d5f46ad9b3d79996cab94e0478e1/docs/post-v9/CURRENT-STORAGE-HYGIENE.md)
-and exact [discount DDL generator](https://github.com/ach1992/bot-refactor/blob/a29efb2fecf6d5f46ad9b3d79996cab94e0478e1/tools/discount_251_schema_plan.py)
-and [collation DDL generator](https://github.com/ach1992/bot-refactor/blob/a29efb2fecf6d5f46ad9b3d79996cab94e0478e1/tools/storage_collation_plan.py)
+[#183](https://github.com/ach1992/freedom-shop/issues/183). The historical
+[operator procedure](https://github.com/ach1992/freedom-shop/blob/a29efb2fecf6d5f46ad9b3d79996cab94e0478e1/docs/post-v9/CURRENT-STORAGE-HYGIENE.md)
+and exact [discount DDL generator](https://github.com/ach1992/freedom-shop/blob/a29efb2fecf6d5f46ad9b3d79996cab94e0478e1/tools/discount_251_schema_plan.py)
+and [collation DDL generator](https://github.com/ach1992/freedom-shop/blob/a29efb2fecf6d5f46ad9b3d79996cab94e0478e1/tools/storage_collation_plan.py)
 remain available in the immutable v0.12.7 source. They are historical
 evidence, not current upgrade commands. Do not replay completed DDL or
 reactivate an incompatible earlier writer. Unknown historical allowance,
@@ -186,7 +186,7 @@ guarded DDL, restores both application Backup ZIPs, then exercises
 original settlement, duplicate callbacks, provider replay and interrupted
 dispatch. The volume uses synthetic identities/values only. Its parent
 invoice/attempt and transaction/attempt ratios approximate the aggregate
-counts recorded in [#281's audit](https://github.com/ach1992/bot-refactor/issues/281#issuecomment-7609874946);
+counts recorded in [#281's audit](https://github.com/ach1992/freedom-shop/issues/281#issuecomment-7609874946);
 method/state mix is modeled, not a measured installed distribution.
 It measures changed-field logical bytes, SQL and application ZIP bytes,
 InnoDB metadata and separately sampled actual allocated filesystem
@@ -314,8 +314,8 @@ is introduced.
   opening entries, debt and original ledger/receipt evidence remain valid data.
   Never resurrect retired providers, invent proof or replay old effects.
 - Actual unresolved financial exceptions remain tracked in
-  [#26](https://github.com/ach1992/bot-refactor/issues/26) and
-  [#157](https://github.com/ach1992/bot-refactor/issues/157).
+  [#26](https://github.com/ach1992/freedom-shop/issues/26) and
+  [#157](https://github.com/ach1992/freedom-shop/issues/157).
 
 Fresh installations use database/current-schema.sql. Existing databases are
 not fresh installations. Before any authorized future database change verify
@@ -362,7 +362,7 @@ and execute it only with separate Owner authorization.
 
 The shared request coordinator, existing Cron lane, Bot Settings entrypoint
 and source-owned retention handlers below are available from v0.13.5.
-See the [active retention acceptance record](https://github.com/ach1992/bot-refactor/issues/281)
+See the [active retention acceptance record](https://github.com/ach1992/freedom-shop/issues/281)
 for verified installed state and remaining acceptance. Release publication
 does not authorize migration, activation or compaction of an installed instance.
 
@@ -1191,6 +1191,6 @@ under mixed Native/provider traffic or installed capacity.
 Exact integration CI and independent HIGH_ASSURANCE review establish
 source evidence; they do not establish installed acceptance. Track the
 separately authorized installed migration, readback, and target-specific
-physical reclamation rehearsal in [#281](https://github.com/ach1992/bot-refactor/issues/281).
+physical reclamation rehearsal in [#281](https://github.com/ach1992/freedom-shop/issues/281).
 Never install a schema transition, execute cleanup on installed data,
 or release merely because the isolated fixture passed.

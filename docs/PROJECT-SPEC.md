@@ -49,7 +49,7 @@ Each guide owns its detailed contract; do not repeat those rules here.
 
 ## Supported baseline and delivery
 
-[First Stable v0.10.0](https://github.com/ach1992/bot-refactor/releases/tag/v0.10.0)
+[First Stable v0.10.0](https://github.com/ach1992/freedom-shop/releases/tag/v0.10.0)
 starts the official release line. Develop and validate the current stable
 architecture. Earlier stable versions use exact tag-matched documentation
 for their actual installation or recovery. Pre-stable implementations are
@@ -69,5 +69,5 @@ publication, installation and live acceptance are distinct gates.
 
 [Contributor rules](../AGENTS.md) own development and delivery requirements;
 [CI validation](CI-VALIDATION.md) owns the executable validation contract.
-Unresolved work belongs in [Issues](https://github.com/ach1992/bot-refactor/issues),
-published history in [Releases](https://github.com/ach1992/bot-refactor/releases).
+Unresolved work belongs in [Issues](https://github.com/ach1992/freedom-shop/issues),
+published history in [Releases](https://github.com/ach1992/freedom-shop/releases).

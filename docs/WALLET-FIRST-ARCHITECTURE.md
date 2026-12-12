@@ -5,7 +5,7 @@ funded services and transport effects have separate durable identities.
 PasarGuard is the only shipped Native adapter, not an architectural
 restriction. The [product contract](PROJECT-SPEC.md) governs business
 policy and permissions. Source integration, release and production installation are
-separate gates; see [Issue #204](https://github.com/ach1992/bot-refactor/issues/204).
+separate gates; see [Issue #204](https://github.com/ach1992/freedom-shop/issues/204).
 
 ## Current baseline and retained evidence
 
@@ -21,10 +21,10 @@ zero or intentional debt. Preserve authentic original references, capacity,
 Native identity and entitlement. Never invent proof, repeat a terminal effect,
 merge distinct identities or charge an already debited operation again.
 Unknown claims stay isolated until reconciled. Actual financial exceptions
-remain in [#26](https://github.com/ach1992/bot-refactor/issues/26) and
-[#157](https://github.com/ach1992/bot-refactor/issues/157).
+remain in [#26](https://github.com/ach1992/freedom-shop/issues/26) and
+[#157](https://github.com/ach1992/freedom-shop/issues/157).
 Installed acceptance and current baseline are recorded in
-[#183](https://github.com/ach1992/bot-refactor/issues/183).
+[#183](https://github.com/ach1992/freedom-shop/issues/183).
 Any future live change requires its own authorization and verified recovery.
 
 ## Domain ownership and extension boundaries
@@ -380,7 +380,7 @@ Do not version-gate adapters based on the reviewed reference commit.
 
 ## Recovery and terminal disposition
 
-The approved recovery contract is recorded in [Issue #204](https://github.com/ach1992/bot-refactor/issues/204#issuecomment-7135092291). A new operation observes the actual Native entitlement; a completed prior operation is not an entitlement precondition. While an operation is in flight, only its owned fields, physical identity, and applicable authorization are frozen for replay/readback. Unrelated Native changes do not invalidate an otherwise valid add-on.
+The approved recovery contract is recorded in [Issue #204](https://github.com/ach1992/freedom-shop/issues/204#issuecomment-7135092291). A new operation observes the actual Native entitlement; a completed prior operation is not an entitlement precondition. While an operation is in flight, only its owned fields, physical identity, and applicable authorization are frozen for replay/readback. Unrelated Native changes do not invalidate an otherwise valid add-on.
 
 The common service attention surface is keyed by service operation, including scheduled renewals with no payment row. Retry continues the original operation immediately without another debit. Closing without a refund is available only for edits. Cancellation/refund is an explicit terminal decision: BUY retains each successfully recorded ordinal and its delivery intent, and returns only the unfulfilled original allocation through the common wallet ledger. Each ordinal is finalized before attempting the next. No refund may conceal an existing unrecorded Native account; reconcile it first. An uncertain outcome requires an explicit operator assertion based on external verification, not an assumption of failure. Remote requests are not guaranteed to be quiescent merely because a local request timed out. Automatic renewal refund disables automatic renewal until deliberately enabled again.
 
@@ -647,9 +647,9 @@ exactly-once or remote quiescence.
 surface. [Project spec](PROJECT-SPEC.md) owns user-facing policy; [payment
 UX](PAYMENT-UX-LIFECYCLE.md), [Native API](PASARGUARD-CONTRACT.md) and
 [service management](UNIFIED-SERVICE-MANAGEMENT.md) own specialized contracts.
-[Issue #204](https://github.com/ach1992/bot-refactor/issues/204) owns outstanding
+[Issue #204](https://github.com/ach1992/freedom-shop/issues/204) owns outstanding
 delivery, not a second implementation roadmap. The approved implementation
-and historical design trail are available in [PR #234](https://github.com/ach1992/bot-refactor/pull/234)
+and historical design trail are available in [PR #234](https://github.com/ach1992/freedom-shop/pull/234)
 and its Git history.
 
 ### Subscription credentials and user event boundary

@@ -1,6 +1,6 @@
 # Commercial promotion eligibility and coupon scope upgrade (#252)
 
-Authority: [approved campaign contract](https://github.com/ach1992/bot-refactor/issues/252#issuecomment-7570299199), Decision 4; [approved coupon contract](https://github.com/ach1992/bot-refactor/issues/252#issuecomment-7576686187), including the explicit retirement of obsolete execution and manual data reconciliation. This is an operator procedure, not an automatic migration or permission to upgrade a deployment.
+Authority: [approved campaign contract](https://github.com/ach1992/freedom-shop/issues/252#issuecomment-7570299199), Decision 4; [approved coupon contract](https://github.com/ach1992/freedom-shop/issues/252#issuecomment-7576686187), including the explicit retirement of obsolete execution and manual data reconciliation. This is an operator procedure, not an automatic migration or permission to upgrade a deployment.
 
 ## Before an authorized upgrade
 

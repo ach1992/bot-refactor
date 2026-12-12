@@ -44,6 +44,31 @@ try {
     expect(Releases::selection($r,'v0.17.0')['next']===null,'no_invented_adoption');
     expect(Releases::selection($r,'v0.17.3')['next']===null,'latest_noop');
     rejected(fn()=>Releases::selection([$r[0],$r[0]],'v0.17.1'),'ambiguous_release');
+    $release=fixtureRelease('v0.18.1',7);
+    $name='achbot-v0.18.1-runtime.zip';
+    foreach ([$name,$name.'.manifest.json','SHA256SUMS'] as $i=>$n) {
+        $release['assets'][]=['id'=>70+$i,'name'=>$n,'size'=>100,
+            'state'=>'uploaded','digest'=>'sha256:'.str_repeat('a',64),
+            'browser_download_url'=>'https://github.com/owned-fixture/old/releases/download/v0.18.1/'.$n];
+    }
+    $pinned=Releases::assets($release);
+    expect($pinned['archive']['url']==='https://api.github.com/repositories/1414837380/releases/assets/70',
+        'immutable_repository_asset_endpoint');
+    $renamed=$release;
+    foreach ($renamed['assets'] as &$asset)
+        $asset['browser_download_url']=str_replace('owned-fixture/old','new-owner/renamed',$asset['browser_download_url']);
+    unset($asset);
+    expect(Releases::assets($renamed)===$pinned,'rename_and_transfer_preserve_pins');
+    $changed=$renamed;$changed['assets'][0]['id']=99;
+    expect(Releases::assets($changed)!==$pinned,'replaced_asset_changes_pin');
+    $changed=$renamed;$changed['assets'][0]['size']=101;
+    expect(Releases::assets($changed)!==$pinned,'changed_asset_size_changes_pin');
+    $changed=$renamed;$changed['assets'][0]['digest']='sha256:'.str_repeat('b',64);
+    expect(Releases::assets($changed)!==$pinned,'changed_asset_digest_changes_pin');
+    $changed=$renamed;$changed['assets'][0]['state']='new';
+    rejected(fn()=>Releases::assets($changed),'unpublished_asset_rejected');
+    $changed=$renamed;$changed['assets'][]=$changed['assets'][0];
+    rejected(fn()=>Releases::assets($changed),'duplicate_asset_name_rejected');
     $files=['LICENSE'=>'fixture','bot.php'=>'<?php /* bot */','config.php'=>'<?php /* config */',
         'health.php'=>'<?php /* health */','baseInfo.example.php'=>'<?php /* example */',
         'src/Updater/Gate.php'=>'<?php /* gate */'];

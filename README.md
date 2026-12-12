@@ -6,10 +6,10 @@ financial ledger, one funded service engine and independent delivery. PasarGuard
 is the shipped Native adapter; additional providers and payment methods use the
 same registered extension boundaries.
 
-[Latest published release](https://github.com/ach1992/bot-refactor/releases/latest) · [Releases](https://github.com/ach1992/bot-refactor/releases) · [Issues](https://github.com/ach1992/bot-refactor/issues)
+[Latest published release](https://github.com/ach1992/freedom-shop/releases/latest) · [Releases](https://github.com/ach1992/freedom-shop/releases) · [Issues](https://github.com/ach1992/freedom-shop/issues)
 
 **This README describes current Wallet-first source.** The official release
-line starts at [First Stable v0.10.0](https://github.com/ach1992/bot-refactor/releases/tag/v0.10.0).
+line starts at [First Stable v0.10.0](https://github.com/ach1992/freedom-shop/releases/tag/v0.10.0).
 For an installed earlier stable version, use its exact tag-matched
 documentation. Release publication is not installation or activation. See
 the [product contract](docs/PROJECT-SPEC.md) for the support boundary.
@@ -93,6 +93,6 @@ Build from a clean committed checkout using `tools/package_current.py`
 commit, not a fixed historical inventory. Do not commit credentials, private
 configuration, customer records, logs or generated release files.
 
-Active release and installed-acceptance work lives in [GitHub Issues](https://github.com/ach1992/bot-refactor/issues).
-Use [Releases](https://github.com/ach1992/bot-refactor/releases) for published
+Active release and installed-acceptance work lives in [GitHub Issues](https://github.com/ach1992/freedom-shop/issues).
+Use [Releases](https://github.com/ach1992/freedom-shop/releases) for published
 versions and their matching source and checksums.

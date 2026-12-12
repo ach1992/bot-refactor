@@ -4,7 +4,7 @@ Native gifts are non-financial service edits, independent of receipt/
 gift-card verification and original purchase plan. Genuine imported
 planless subscriptions remain eligible under actual Native capabilities.
 One verified physical gift can have multiple authorized local references.
-Do not create fake Wallet/receipt records. See the [Owner gift decision](https://github.com/ach1992/bot-refactor/issues/57#issuecomment-6521175942).
+Do not create fake Wallet/receipt records. See the [Owner gift decision](https://github.com/ach1992/freedom-shop/issues/57#issuecomment-6521175942).
 
 ## Admission and identity
 

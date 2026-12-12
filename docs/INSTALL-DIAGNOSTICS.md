@@ -1,6 +1,6 @@
 # AChBot — verify installed runtime before any change
 
-Identify the actual installed release using its source evidence, not the latest published tag. Use its exact Manifest/SHA256SUMS and matching installed-runtime verifier from [Releases](https://github.com/ach1992/bot-refactor/releases). This is a **read-only disk source identity check**, not a database migration, live webhook test or deployment.
+Identify the actual installed release using its source evidence, not the latest published tag. Use its exact Manifest/SHA256SUMS and matching installed-runtime verifier from [Releases](https://github.com/ach1992/freedom-shop/releases). This is a **read-only disk source identity check**, not a database migration, live webhook test or deployment.
 
 ## Verify exact installed source
 

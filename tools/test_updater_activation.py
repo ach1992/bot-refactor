@@ -305,8 +305,8 @@ def ordinary_update(work,env,www,base,ctx,zipped,source,checks):
     prior=copy.deepcopy(source)
     target=copy.deepcopy(source)
     rows=[];responses={}
-    api='https://api.github.com/repos/ach1992/bot-refactor'
-    downloads='https://github.com/ach1992/bot-refactor/releases/download/'
+    api='https://api.github.com/repositories/1414837380'
+    downloads='https://github.com/owned-fixture/before-rename/releases/download/'
     def response(url,body):
         filename=fixture/('response-'+sha(url.encode()))
         filename.write_bytes(body)
@@ -322,16 +322,16 @@ def ordinary_update(work,env,www,base,ctx,zipped,source,checks):
             'SHA256SUMS':(sha(runtime)+'  '+name+'\n'+sha(metadata)+'  '+name+'.manifest.json\n').encode()}
         assets=[]
         for i,(n,body) in enumerate(payloads.items()):
-            url=downloads+tag+'/'+n
-            response(url,body)
-            assets.append(dict(id=rid*10+i+1,name=n,size=len(body),browser_download_url=url,
+            asset_id=rid*10+i+1
+            response(api+'/releases/assets/'+str(asset_id),body)
+            assets.append(dict(id=asset_id,name=n,size=len(body),browser_download_url=downloads+tag+'/'+n,
                 digest='sha256:'+sha(body),state='uploaded'))
         row=dict(id=rid,tag_name=tag,draft=False,prerelease=False,
             published_at='2026-12-12T00:00:00Z',body='Owned fixture release',assets=assets)
         rows.append(row)
         response(api+'/releases/'+str(rid),json.dumps(row).encode())
         response(api+'/git/ref/tags/'+tag,json.dumps({'object':{'type':'commit','sha':manifest['candidate']}}).encode())
-        return downloads+tag+'/'+name
+        return api+'/releases/assets/'+str(rid*10+1)
     # Rebuild only the synthetic prior package after substituting the
     # transport boundary. Its manifest describes every actual fixture byte.
     path='src/Updater/Releases.php';data=transport.read_bytes()
@@ -344,6 +344,14 @@ def ordinary_update(work,env,www,base,ctx,zipped,source,checks):
     archive_url=release('v99.0.1',9901,target,target_zip)
     catalog_url=api+'/releases?per_page=100&page=1'
     response(catalog_url,json.dumps(rows).encode())
+    # The catalog and subsequent pinned-release read may straddle an
+    # owner/name change. Neither metadata URL nor browser path is identity.
+    for row in rows:
+        renamed=copy.deepcopy(row)
+        for asset in renamed['assets']:
+            asset['browser_download_url']=asset['browser_download_url'].replace(
+                'owned-fixture/before-rename','new-owner/after-rename')
+        response(api+'/releases/'+str(row['id']),json.dumps(renamed).encode())
     mapping.write_text(json.dumps(responses))
     original_data=digest_rows(work,env,owned.NAMES[0])
     # The actual coordinator, not the web worker, must qualify its lease.

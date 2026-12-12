@@ -364,7 +364,7 @@ Telegram entities without modifying the incoming text.
 `php tools/test_post_v9_telegram_presentation.php` exercises the
 transport identity, formatting, keyboard and known-rejection fallback
 without a real Telegram request. Current catalog and wire/HTML parity
-fixtures are part of [CI validation](CI-VALIDATION.md). HTML conversion and acceptance are tracked in [#209](https://github.com/ach1992/bot-refactor/issues/209).
+fixtures are part of [CI validation](CI-VALIDATION.md). HTML conversion and acceptance are tracked in [#209](https://github.com/ach1992/freedom-shop/issues/209).
 Any visible change or real transport activation needs separate approval.
 
 ### Local conversation ownership and original user events
