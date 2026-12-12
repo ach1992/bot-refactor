@@ -328,7 +328,9 @@ def web_cases(work,env,checks):
             marker=roots['alpha']/'.achbot-updater/activation.pending'
             deadline=time.monotonic()+20
             while not marker.exists() and time.monotonic()<deadline:time.sleep(.05)
-            assert marker.exists(),state('alpha').get('error')
+            assert marker.exists(),(state('alpha')['phase'],state('alpha').get('error'),
+                (roots['alpha']/'.achbot-updater'/('operation-'+a)/'worker.log').read_text()[-2000:],
+                (work/'webhost'/'fpm.log').read_text()[-2000:])
             assert req('alpha','bot.php',b'{}',{'X-Telegram-Bot-Api-Secret-Token':SECRET})[0]==503
             assert req('alpha','pay/back.php?nowpayment_ipn=1',raw,{'X-NOWPAYMENTS-SIG':sig})[0]==503
             assert req('alpha','pay/checkout.php')[0]==503
