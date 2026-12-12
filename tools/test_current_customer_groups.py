@@ -346,6 +346,7 @@ def verify_groups():
         r=tap(r,'search');r=submit('Page fixture')
         assert member_ids(r)==list(range(200000,200020)),r
         cases.append('group_oversized_composition_preview_confirm_saved_members_search_and_keyset')
+        r=tap(r,'back')
         # Real Telegram adapter: new condition stays in working state
         # until confirm, supports multiple operation kinds and NOT, and
         # preserves the unchanged condition on cancel/edit back.
