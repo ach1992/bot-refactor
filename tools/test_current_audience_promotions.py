@@ -7,6 +7,7 @@ coupon and Broadcast regression suites exercise the integrated consumers.
 from __future__ import annotations
 import argparse
 import json
+import hashlib
 from pathlib import Path
 import random
 import subprocess
@@ -180,6 +181,27 @@ if ($x['op']==='sets') {
     $d['conditions'][]=['kind'=>'agent','value'=>true];
     $result['and_no_cross_row']=achbotAudienceMatches($db,2001,$d,$now);
     $result['and_no_cross_row_page']=achbotAudienceEligiblePage($db,$d,$now,0,'2001');
+} elseif ($x['op']==='measure') {
+    $query=['where'=>'u.userid BETWEEN ? AND ?','params'=>[$x['first'],$x['last']]];
+    $result=[];
+    foreach ($x['definitions'] as $definition) {
+        $digest=hash_init('sha256');$counts=['true'=>0,'false'=>0,'unknown'=>0];$pages=0;
+        $start=hrtime(true);
+        achbotAudienceVisit($db,$definition,$now,$query,static function(array $page) use(&$counts,&$pages,$digest):bool {
+            ++$pages;
+            foreach ($page as $row) {
+                $state=match($row['matched']) {true=>'true',false=>'false',null=>'unknown'};
+                ++$counts[$state];
+                hash_update($digest,$row['userid'].':'.$state."\n");
+            }
+            return true;
+        });
+        $seconds=(hrtime(true)-$start)/1e9;
+        $count=achbotAudienceCountWhere($db,$definition,$now,$query);
+        if ($count!==$counts['true']) throw new RuntimeException('measure_count_mismatch');
+        $result[]=['counts'=>$counts,'digest'=>hash_final($digest),'pages'=>$pages,'seconds'=>$seconds,
+            'peak_bytes'=>memory_get_peak_usage(true)];
+    }
 } elseif ($x['op']==='ratio') {
     $result=[];
     foreach ($x['cases'] as $case) $result[]=achbotPromotionRatio(...$case);
@@ -203,10 +225,51 @@ if ($x['op']==='sets') {
 echo json_encode($result,JSON_THROW_ON_ERROR);
 '''
 
+def activity(metrics,measure,operator,value,**kw):
+    return dict(kind='activity',metrics=metrics,measure=measure,operator=operator,value=value,**kw)
+
+def measure_history_scale(run,sql,now,day,fixture_rows):
+    def h(metric,op,count,days=0):
+        return dict(kind='history',metric=metric,operator=op,count=count,days=days)
+    # A representative multi-page cohort and nontrivial scoped histories,
+    # checked against a deterministic independent oracle, not just time.
+    first=60000;size=4200;last=first+size-1
+    before=fixture_rows()
+    for start in range(first,last+1,80):
+        uids=range(start,min(start+80,last+1))
+        sql("INSERT INTO users(userid,name,username,date) VALUES "+",".join(
+            f"({uid},'Scale fixture','','{now-120*day}')" for uid in uids))
+        rows=[]
+        for uid in uids:
+            for i in range(12):
+                stamp=0 if uid%3==2 and i==0 else now-(12-i)*day
+                rows.append(f"('scale-{uid}-{i}',{uid},'BUY_SUB',{100 if uid%3!=1 else 50},{stamp},'paid',11,2,1)")
+        sql("INSERT INTO pays(hash_id,user_id,type,price,request_date,state,plan_id,server_id,agent_count) VALUES "+",".join(rows))
+    scoped_history={'servers':[2],'plans':[11],'categories':[5]}
+    simple=h('buy','exactly',12)
+    rich=activity(['buy'],'count','exactly',12,scope=scoped_history)
+    complex_def=dict(kind='all',conditions=[
+        rich,activity(['buy'],'sum','at_least',1200,scope=scoped_history),
+        activity(['buy'],'median_gap','exactly',day,scope=scoped_history),
+        dict(activity(['buy'],'count','exactly',0,period={'kind':'rolling','seconds':30*day}),negated=True)])
+    measured=run('measure',first=first,last=last,definitions=[simple,rich,complex_def])
+    def expected(complex=False):
+        counts={'true':0,'false':0,'unknown':0};digest=hashlib.sha256()
+        for uid in range(first,last+1):
+            state=('true' if not complex or uid%3==0 else ('false' if uid%3==1 else 'unknown'))
+            counts[state]+=1;digest.update(f"{uid}:{state}\n".encode())
+        return counts,digest.hexdigest()
+    for i,observation in enumerate(measured):
+        counts,digest=expected(i==2)
+        assert observation['counts']==counts and observation['digest']==digest and observation['pages']==2,observation
+    assert fixture_rows()==before
+    return measured
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run-disposable',action='store_true',required=True)
     parser.add_argument('--report',type=Path)
+    parser.add_argument('--history-scale-only',action='store_true',help='Qualify the multi-page history fixture independently of earlier scenarios')
     args=parser.parse_args()
     cases=[]
     now=1_790_000_000
@@ -274,6 +337,14 @@ def main():
         def fixture_rows():
             return [sql(f'SELECT COUNT(*) FROM {table}') for table in
                     ('customer_segments','send_list','broadcast_recipients')]
+        if args.history_scale_only:
+            result={'status':'PASS','complete':True,'cases':1,
+                'scenarios':['audience_multi_page_scoped_history_benchmark_complete_digest'],
+                'history_measurements':measure_history_scale(run,sql,now,day,fixture_rows),
+                'external_requests':0,'production_mutations':0}
+            if args.report:args.report.write_text(json.dumps(result))
+            print(json.dumps(result))
+            return
         before=fixture_rows()
         all_members=run('sets',definitions=list(map(scoped,defs)),recipients=False)
         assert all_members==expected,(all_members,expected)
@@ -292,8 +363,6 @@ def main():
         cases.append('malformed_policy_never_broadens_audience')
         # Full tri-state NOT and selected successful activity share the
         # exact native page/locked-single/admission paths.
-        def activity(metrics,measure,operator,value,**kw):
-            return dict(kind='activity',metrics=metrics,measure=measure,operator=operator,value=value,**kw)
         sql(f"""INSERT INTO pays(hash_id,user_id,type,price,request_date,state,plan_id,server_id,agent_count) VALUES
             ('renew1',1001,'RENEW_ACCOUNT',1500,{now-50*day},'paid',11,2,0),
             ('buy2',1001,'BUY_SUB',2500,{now-20*day},'paid',11,2,3),
@@ -524,10 +593,13 @@ def main():
             'search_numeric':{'count':1,'ids':[2001],'more':False},
             'and_no_cross_row':False,'and_no_cross_row_page':{'count':0,'ids':[],'more':False}},edge
         cases.append('oversized_query_overhead_and_distinct_numeric_physical_row_identity')
+        measured=measure_history_scale(run,sql,now,day,fixture_rows)
+        cases.append('audience_multi_page_scoped_history_benchmark_complete_digest')
+
 
     result={'status':'PASS','complete':True,'cases':len(cases),'scenarios':cases,
         'audience_sets':{'unmoderated':all_members,'service_recipients':service_members},
-        'external_requests':0,'production_mutations':0}
+        'external_requests':0,'production_mutations':0,'history_measurements':measured}
     if args.report:args.report.write_text(json.dumps(result))
     print(json.dumps(result))
 
