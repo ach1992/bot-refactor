@@ -238,6 +238,12 @@ function achbotAudienceValidate(array $definition,int $now): void {
     achbotAudienceExecutionPlan($definition,$now);
 }
 
+/** A validated baseline definition has no saved-group reference leaves.
+ * The advanced audience package extends this observation contract. */
+function achbotAudienceResolveReferences(mysqli $db,array $node,int $now,bool $locked=false,?int $rootId=null): array {
+    return ['definition'=>$node,'dependencies'=>[]];
+}
+
 function achbotAudienceExecutionPlan(array $definition,int $now,bool $final=false,int $overhead=1): array {
     $budget=65535-$overhead;
     if ($budget<=0) throw new LogicException('audience_execution_budget');

@@ -355,8 +355,23 @@ def verify_quotes():
             p2=dict(proposal,terms=dict(proposal['terms'],config={'routes':['standard'],'stack':True,'segments':[82]}),
                     prospective_group={'kind':'segment_ref','segments':[83]})
             for uid in (1001,2002):
-                q=read(request(uid),scenario=p2,reader=True)['prospective']
+                result=read(request(uid),scenario=p2,reader=True)
+                q=result['prospective']
                 assert q['offer_outcome']['status']=='applied',q
+                assert result['prospective_group_revisions'][0]['id']==83
+                assert result['prospective_group_revisions'][0]['revision']
+            assert checksum()==before
+            at=int(time.time())+60
+            versioned=dict(p2,evaluation_at=at)
+            before=checksum()
+            original=read(request(2002),scenario=versioned,reader=True)
+            assert checksum()==before
+            sql('''UPDATE customer_segments SET definition='{"kind":"users","ids":[1001]}' WHERE id=83''')
+            before=checksum()
+            changed=read(request(2002),scenario=versioned,reader=True)
+            assert changed['scenario_revision']!=original['scenario_revision']
+            assert changed['prospective_group_revisions']!=original['prospective_group_revisions']
+            assert changed['prospective']['offer_outcome']['status']=='ineligible',changed
             assert checksum()==before
             sql("""UPDATE customer_segments SET definition='{"kind":"users","ids":[2002]}' WHERE id=81""")
             before=checksum()

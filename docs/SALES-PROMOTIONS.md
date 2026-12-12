@@ -263,6 +263,10 @@ priority and remaining/per-user limit. A new scenario may specify
 `relative_duration` (seconds). Other terms retain their current/default
 native values. `prospective_group` is an optional transient typed
 definition OR-composed with the named groups; it creates no saved group.
+The observation resolves its reachable saved-group definitions once.
+`prospective_group_revisions` records their actual revisions (null for
+unavailable dependencies); the scenario revision binds both named and
+transitive prospective group evidence.
 A new campaign has no persisted ID: when priorities tie, the scenario
 assumes it sorts after existing rules. Optional future `evaluation_at`
 uses current observed facts with hypothetical time, not a future

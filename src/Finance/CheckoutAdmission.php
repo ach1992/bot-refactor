@@ -511,7 +511,8 @@ function achbotCheckoutPaymentOptions(mysqli $db,int $actor,string $type,int $pr
     $keys=null;$methods=[];
     foreach (achbotCheckoutMethodRegistry() as $method=>$definition) {
         $decision=achbotCheckoutPolicyDecision($snapshot,$method);
-        if ($collect) $evidence[$method]=['status'=>$decision['status'],'reason'=>$decision['reason']];
+        if ($collect) $evidence[$method]=['status'=>$decision['status'],'reason'=>$decision['reason'],
+            'policy_fingerprint'=>$decision['fingerprint']??null];
         if (!in_array($decision['status'],['ALLOW','NEEDS_ACTION'],true)) continue;
         if ($decision['status']==='NEEDS_ACTION' && achbotCheckoutPolicyPhoneAction($decision)===null) continue;
         $networks=[];
@@ -520,15 +521,15 @@ function achbotCheckoutPaymentOptions(mysqli $db,int $actor,string $type,int $pr
             $def=$definition['receipt'];
             if (isset($def['manual_quote'])) {
                 $configured=achbotManualConfigurations($method,$keys);
-                if (!$configured) {if ($collect) $evidence[$method]=['status'=>'DENY','reason'=>'payment_method_unconfigured'];continue;}
+                if (!$configured) {if ($collect) $evidence[$method]=array_replace($evidence[$method],['status'=>'DENY','reason'=>'payment_method_unconfigured']);continue;}
                 $networks=array_values(array_filter(array_keys($configured),static fn($network)=>$network!==''));
             } elseif (isset($def['hosted'])) {
                 try {
                     $inputs=achbotHostedCheckoutInputs($def['hosted'],$price,$keys,$configuration??($locked?$GLOBALS:[]));
                     ($def['hosted']['quote'])(['price'=>$price],$inputs['quote']);
                 } catch (DomainException $e) {
-                    if ($collect) $evidence[$method]=['status'=>(!$locked && $configuration===null &&
-                        $e->getMessage()==='checkout_ipn_secret_unavailable')?'DEFERRED':'DENY','reason'=>$e->getMessage()];
+                    if ($collect) $evidence[$method]=array_replace($evidence[$method],['status'=>(!$locked && $configuration===null &&
+                        $e->getMessage()==='checkout_ipn_secret_unavailable')?'DEFERRED':'DENY','reason'=>$e->getMessage()]);
                     continue;
                 }
             } else continue;

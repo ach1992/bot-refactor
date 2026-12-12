@@ -207,20 +207,24 @@ function achbotCommercialScenario(mysqli $db,array $scenario,int $now): array {
     $terms=achbotPromotionTerms($row,$at);
     if ($terms===null) throw new DomainException('promotion_policy_invalid');
     achbotPromotionAdminTargets($db,$terms['config'],false);
-    if (achbotPromotionAudienceDefinition($db,$row,$terms['config'],$at)===null)
-        throw new DomainException('promotion_group_unavailable');
+    $policy=achbotPromotionAudienceDefinition($db,$row,$terms['config'],$at);
+    if ($policy===null) throw new DomainException('promotion_group_unavailable');
     $group=$scenario['prospective_group']??null;
+    $groupRevisions=[];
     if (array_key_exists('prospective_group',$scenario)) {
         if (!is_array($group)) throw new InvalidArgumentException('commercial_scenario_group');
         achbotAudienceValidate($group,$at);
+        $graph=achbotAudienceResolveReferences($db,$group,$at);
+        $group=$graph['definition'];$groupRevisions=$graph['dependencies'];
     }
+    $namedRevisions=array_map(static fn($s)=>['id'=>$s['id'],'revision'=>$s['revision']],$policy['segments']);
     // Creation needs an unused code. Editing keeps the original code
     // exactly as Native authoring does; Checkout's ambiguity decision
     // still applies when that code is entered.
     if ($mode==='coupon'&&$id===null&&achbotDiscountCodeConflict($db,$row['hash_id']))
         throw new DomainException('discount_code_exists');
-    return ['rule'=>$row,'group'=>$group,'at'=>$at,'mode'=>$mode,'id'=>$id,
-        'revision'=>hash('sha256',achbotServiceJson([$draft,$group,$at]))];
+    return ['rule'=>$row,'group'=>$group,'at'=>$at,'mode'=>$mode,'id'=>$id,'group_revisions'=>$groupRevisions,
+        'revision'=>hash('sha256',achbotServiceJson([$draft,$group,$at,$namedRevisions,$groupRevisions]))];
 }
 function achbotCommercialPaymentProjection(mysqli $db,int $uid,string $type,int $price,array $states,int $now,?array $configuration): array {
     $needed=[];$evidence=[];
@@ -412,6 +416,7 @@ function achbotCommercialQuoteVisit(mysqli $db,int $primary,iterable $requests,c
             }
             if ($hypothetical!==null) {
                 $result['scenario_revision']=$hypothetical['revision'];
+                $result['prospective_group_revisions']=$hypothetical['group_revisions'];
                 if (!isset($result['ordinary']['base_toman'])) $result['prospective']=$result['ordinary'];
                 else {
                     try {$result['prospective']=achbotCommercialQuoteTerms($db,$r,$u,$base,$states,$rules,$at,$configuration,$scenarioAudiences,$hypothetical);}
@@ -434,7 +439,8 @@ function achbotCommercialQuoteVisit(mysqli $db,int $primary,iterable $requests,c
             ++$n;$visit($result);
         }
         return ['observed_at'=>$observed,'evaluated_at'=>$at,'count'=>$n,'status_counts'=>$counts,
-            'scenario_revision'=>$hypothetical['revision']??null,'capacity_reserved'=>false,
+            'scenario_revision'=>$hypothetical['revision']??null,
+            'prospective_group_revisions'=>$hypothetical['group_revisions']??null,'capacity_reserved'=>false,
             'scenario_counts'=>$hypothetical===null?null:['outcomes'=>$offerCounts,'applied_capped'=>$capped,
                 'unchanged_price_and_units'=>$unchanged,'count_basis'=>'requests_independent_no_capacity_allocation']];
     });
