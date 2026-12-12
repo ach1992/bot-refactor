@@ -5,6 +5,7 @@ from catalog_fixture import message as catalog_message
 from rich_presentation_fixture import visible_body
 from test_current_customer_groups import verify_groups
 from test_current_sales_campaigns import verify_campaigns
+from test_current_commercial_quote import verify_quotes
 import argparse
 import html
 import re
@@ -560,7 +561,7 @@ def main():
     ap=argparse.ArgumentParser()
     ap.add_argument('--run-disposable',required=True,action='store_true')
     ap.add_argument('--report',type=Path)
-    args=ap.parse_args();cases=verify_groups()+verify_campaigns()+verify_automation_review_snapshot()
+    args=ap.parse_args();cases=verify_quotes()+verify_groups()+verify_campaigns()+verify_automation_review_snapshot()
     with owned.owned_database(ROOT/'database/current-schema.sql') as (w,env):
         def sql(q):return owned.sql_command(w,env,q,DB).strip()
         driver=w/'promotion-routes.php';write_route_driver(driver, DRIVER)

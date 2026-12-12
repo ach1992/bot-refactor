@@ -515,6 +515,9 @@ function achbotPayUxCurrentStatesLocked(mysqli $db): ?array {
     return achbotPayUxCurrentDocumentLocked($db,'BOT_STATES');
 }
 function achbotPayUxCurrentDocumentLocked(mysqli $db,string $type): ?array {
+    return achbotPayUxCurrentDocument($db,$type,true);
+}
+function achbotPayUxCurrentDocument(mysqli $db,string $type,bool $locked): ?array {
     $stmt=$db->prepare("SELECT id FROM setting
         WHERE type=? ORDER BY id LIMIT 2");
     if (!$stmt || !$stmt->bind_param('s',$type) || !$stmt->execute())
@@ -524,7 +527,7 @@ function achbotPayUxCurrentDocumentLocked(mysqli $db,string $type): ?array {
     if (count($ids)!==1) return null;
     $id=(int)$ids[0]['id'];
     $stmt=$db->prepare("SELECT type,value FROM setting
-        WHERE id=? LOCK IN SHARE MODE");
+        WHERE id=?".($locked?" LOCK IN SHARE MODE":""));
     if (!$stmt) throw new RuntimeException('audience_settings_lock_prepare');
     $stmt->bind_param('i',$id);
     if (!$stmt->execute())

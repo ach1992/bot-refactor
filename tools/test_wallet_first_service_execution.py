@@ -262,6 +262,10 @@ try {
     elseif ($x['op']==='resolve') $r=achbotServiceResolve($db,$x['id'],(int)($x['actor']??9001),9001,$x['decision'],$x['token']);
     elseif ($x['op']==='service_attention') $r=achbotServiceAttentionCaseOpen($db,$x['id']);
     elseif ($x['op']==='auto') $r=achbotServiceAutoRenewAdmit($db,$x['order'],(int)($x['owner']??1001),$x['bot_state']??['renewAutoState'=>'on']);
+    elseif ($x['op']==='commercial_quote') {
+        require_once $argv[1].'/src/Finance/CommercialQuote.php';
+        $r=achbotCommercialQuoteRead($db,9001,$x['request'],null,[]);
+    }
     elseif ($x['op']==='auto_thresholds') {
         $policy=achbotAutoRenewThresholds($x['bot_state']??[]);
         $r=['policy'=>$policy,'lifecycle'=>$policy===null?null:
@@ -4780,6 +4784,13 @@ DELIMITER ;
                     ]:
                         rid=promo_rule(route,[route],bonus)
                         quota=native(target)['data_limit'];expiry=promo_epoch(native(target)['expire'])
+                        spec=dict(customer_id=9002,route=route,order_id=target)
+                        if route!='renew':spec['offer_id']=int(callback.rsplit('_',1)[1])
+                        traffic=len(requests);financial=sql("CHECKSUM TABLE pays,orders_list,service_operations,wallet_entries,discount_redemptions,discounts")
+                        read=php(mode,'commercial_quote',request=spec)['ordinary']
+                        assert len(requests)==traffic and sql("CHECKSUM TABLE pays,orders_list,service_operations,wallet_entries,discount_redemptions,discounts")==financial
+                        assert read['status']==('qualified' if route=='renew' else 'conditional'),read
+                        assert (read['final_price_toman'] if route=='renew' else read['conditional_price_toman'])==80,read
                         r=php(mode,'telegram_addon_quote',actor=9002,callback=callback)
                         assert r['messages'],r
                         h,pid,price=sql("SELECT hash_id,id,price FROM pays WHERE user_id=9002 ORDER BY id DESC LIMIT 1").split('\t')
@@ -4798,6 +4809,8 @@ DELIMITER ;
                         q=promo_quote(op)
                         expected={'renew':(3,33),'day':(0,99),'volume':(100,0)}[route]
                         assert (q['volume'],q['days'])==expected,q
+                        assert read['units']['volume_bytes']['effective_per_item']==expected[0]*1073741824,read
+                        assert read['units']['duration_seconds']['effective_per_item']==expected[1]*86400,read
                         promo_pause(rid);promo_complete(op);promo_one_usage(rid,op)
                         if route=='renew':assert native(target)['data_limit']==3*1073741824
                         elif route=='volume':assert native(target)['data_limit']==quota+100*1073741824
@@ -4813,6 +4826,11 @@ DELIMITER ;
                         rid=promo_rule('cross-'+route,[route],{'days':{'kind':'fixed','value':2},'volume':{'kind':'fixed','value':3}})
                         n=native(subject);oldquota=n['data_limit'];oldexpiry=promo_epoch(n['expire'])
                         oldwallet=int(sql("SELECT wallet FROM users WHERE userid=9002"))
+                        traffic=len(requests);financial=sql("CHECKSUM TABLE pays,orders_list,service_operations,wallet_entries,discount_redemptions,discounts")
+                        observed=php(mode,'commercial_quote',request=dict(customer_id=9002,route=route,order_id=subject,offer_id=int(offer)))['ordinary']
+                        assert observed['status']=='conditional' and observed['final_price_toman'] is None,observed
+                        assert 'promotion_cross_addon_native_unavailable' in observed['conditional_reasons'],observed
+                        assert len(requests)==traffic and sql("CHECKSUM TABLE pays,orders_list,service_operations,wallet_entries,discount_redemptions,discounts")==financial
                         r=php(mode,'telegram_addon_quote',actor=9002,callback=callback)
                         assert r['messages'],r
                         h,pid,price=sql("SELECT hash_id,id,price FROM pays WHERE user_id=9002 ORDER BY id DESC LIMIT 1").split('\t')
@@ -4864,14 +4882,21 @@ DELIMITER ;
                     rid=promo_rule('auto',['auto_renew'],{'volume':{'kind':'fixed','value':2},'days':{'kind':'fixed','value':4}})
                     sql(f"UPDATE orders_list SET notif=1,autoRenew='on' WHERE id={target}")
                     native(target)['used_traffic']=native(target)['data_limit']
+                    traffic=len(requests);financial=sql("CHECKSUM TABLE pays,orders_list,service_operations,wallet_entries,discount_redemptions,discounts")
+                    observed=php(mode,'commercial_quote',request=dict(customer_id=9002,route='auto_renew',order_id=target))['ordinary']
+                    assert observed['status']=='conditional' and observed['final_price_toman']==80,observed
+                    assert len(requests)==traffic and sql("CHECKSUM TABLE pays,orders_list,service_operations,wallet_entries,discount_redemptions,discounts")==financial
                     r=php(mode,'auto',order=target,owner=9002,bot_state={'renewAutoState':'on','agencyState':'off'})
                     assert r['status']=='funded',r
                     op=r['id'];q=promo_quote(op)
+                    assert observed['units']['volume_bytes']['effective_per_item']==q['volume']*1073741824,observed
+                    assert observed['units']['duration_seconds']['effective_per_item']==q['days']*86400,observed
                     assert (q['price'],q['volume'],q['days'])==(80,4,34),q
                     promo_pause(rid);promo_complete(op);promo_one_usage(rid,op)
                     assert native(target)['data_limit']==4*1073741824
                     assert sql("SELECT CONCAT(price,':',volume_bytes,':',duration_seconds) FROM server_plans WHERE id=7")=='100:2147483648:2592000'
                     cases.append(mode+'_campaign_auto_renewal_uses_same_funding_and_native_pipeline')
+                    cases.append(mode+'_commercial_quote_managed_and_automatic_native_oracle_no_provider_reads_or_writes')
                     pid=php(mode,'checkout_insert',hash=mode+'-receipt-labels',type='BUY_SUB',price=100)
                     assert pid>0 and php(mode,'checkout_manual',pay=pid,submit=False)
                     quote=php(mode,'original_receipt_quote',pay=pid,mode='standard')

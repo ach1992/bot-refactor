@@ -332,7 +332,7 @@ require_once __DIR__.'/../Finance/ReceiptHelpers.php';
 
 /** Shared current structural offering selection. The purpose determines
  * commercial eligibility, not provider compatibility alone. */
-function achbotAvailablePlans(mysqli $db,?int $server=null,?int $category=null,string $purpose='standard'): array {
+function achbotAvailablePlans(mysqli $db,?int $server=null,?int $category=null,string $purpose='standard',?int $planId=null): array {
     require_once __DIR__.'/../Panel/ProviderRuntime.php';
     $price=match($purpose) {
         'standard'=>' AND p.price>0',
@@ -349,6 +349,7 @@ function achbotAvailablePlans(mysqli $db,?int $server=null,?int $category=null,s
     $types='';$values=[];
     if ($server!==null) {$sql.=' AND p.server_id=?';$types.='i';$values[]=$server;}
     if ($category!==null) {$sql.=' AND p.catid=?';$types.='i';$values[]=$category;}
+    if ($planId!==null) {$sql.=' AND p.id=?';$types.='i';$values[]=$planId;}
     $s=achbotProviderStatement($db,$sql.' ORDER BY p.id',$types,$values);
     $rows=$s->get_result()->fetch_all(MYSQLI_ASSOC);$s->close();
     return array_values(array_filter($rows,static fn($p)=>achbotSupportsPlan($db,(int)$p['id'],(int)$p['server_id'])));

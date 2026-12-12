@@ -170,9 +170,8 @@ function achbotPromotionEffects(array $terms,array $config): array {
     return $effects;
 }
 
-/** Same rule evaluation for campaign selection and definitive admission.
- * One quote is the base stage, not the mutable displayed final amount. */
-function achbotPromotionEvaluateLocked(mysqli $db,array $rule,int $uid,array $q,array $plan,int $now,bool $automatic=false,?string &$reason=null,?array &$attribution=null,bool $capture=false): ?array {
+/** Shared route, target, time and monetary preconditions. */
+function achbotPromotionQuoteTerms(array $rule,array $q,array $plan,int $now,bool $automatic,?string &$reason=null): ?array {
     $reason='discount_not_found';
     $terms=achbotPromotionTerms($rule,$now);
     if ($terms===null || !achbotPromotionRuleActive($rule,$terms,$now)) return null;
@@ -183,23 +182,75 @@ function achbotPromotionEvaluateLocked(mysqli $db,array $rule,int $uid,array $q,
         $reason='discount_not_for_service';return null;
     }
     if ($q['price']<$terms['min']) {$reason='discount_min_price';return null;}
-    $segments=achbotPromotionAudienceLocked($db,$rule,$config,$uid,$now,$attribution,$capture);
-    if ($segments===null) {$reason='discount_not_for_user';return null;}
-    if (($capacity=achbotDiscountCapacityLocked($db,$rule,$uid))!==null) {$reason=$capacity;return null;}
-    return achbotPromotionEligibleFact($rule,$terms,$config,$route,$q,$segments,$reason);
+    return $terms;
+}
+
+/** Same rule evaluation for campaign selection and definitive admission.
+ * One quote is the base stage, not the mutable displayed final amount. */
+function achbotPromotionEvaluateLocked(mysqli $db,array $rule,int $uid,array $q,array $plan,int $now,bool $automatic=false,?string &$reason=null,?array &$attribution=null,bool $capture=false): ?array {
+    $uncertain=false;
+    return achbotPromotionEvaluate($db,$rule,$uid,$q,$plan,$now,$automatic,true,null,$reason,$uncertain,$attribution,$capture);
+}
+
+/** The same policy sequence is used in admission and observation. A
+ * prospective group is transient and is OR-composed with named groups,
+ * just as a future additional saved group would be. Only observation
+ * accepts it. The persisted representation and lock order are unchanged. */
+function achbotPromotionEvaluate(mysqli $db,array $rule,int $uid,array $q,array $plan,int $now,bool $automatic,
+    bool $locked,?int $userRowId,?string &$reason,bool &$uncertain,?array &$attribution=null,bool $capture=false,
+    ?array $prospectiveGroup=null): ?array {
+    $uncertain=false;
+    if ($locked && (!isset($rule['id']) || $prospectiveGroup!==null))
+        throw new LogicException('promotion_hypothetical_admission');
+    $terms=achbotPromotionQuoteTerms($rule,$q,$plan,$now,$automatic,$reason);
+    if ($terms===null) return null;
+    $config=$terms['config'];$route=achbotPromotionRoute($q,$automatic);
+    if ($locked) {
+        $segments=achbotPromotionAudienceLocked($db,$rule,$config,$uid,$now,$attribution,$capture);
+        if ($segments===null) {$reason='discount_not_for_user';return null;}
+    } else {
+        $policy=achbotPromotionAudienceDefinition($db,$rule,$config,$now,false,true);
+        if ($policy===null || $policy['definition']===null || $userRowId===null) {
+            $reason='promotion_audience_unavailable';$uncertain=true;return null;
+        }
+        $definition=$policy['definition'];$segments=$policy['segments'];
+        if ($prospectiveGroup!==null) {
+            $groups=array_column($segments,'definition');$groups[]=$prospectiveGroup;
+            $definition=['kind'=>'all','conditions'=>[$policy['required'],['kind'=>'any','conditions'=>$groups]]];
+        }
+        $matched=achbotAudienceMatchFact($db,$userRowId,$definition,$now);
+        if ($matched!==true) {
+            $uncertain=$matched===null;$reason=$uncertain?'promotion_audience_unknown':'discount_not_for_user';return null;
+        }
+    }
+    if (isset($rule['id'])) $capacity=achbotDiscountCapacityLocked($db,$rule,$uid,$locked);
+    else {
+        // An uncreated rule has no reservation journal or grants.
+        $capacity=(int)$rule['expire_count']===0?'discount_not_found':
+            ((int)$rule['can_use']===0?'discount_user_limit':null);
+    }
+    if ($capacity!==null) {$reason=$capacity;return null;}
+    $detail=null;
+    $fact=achbotPromotionEligibleFact($rule,$terms,$config,$route,$q,$segments,$reason,$now,$detail);
+    if (!$locked && $detail==='promotion_cross_addon_native_unavailable') {
+        $uncertain=true;$reason=$detail;
+    }
+    if (!$locked && $detail==='promotion_no_effect') $reason=$detail;
+    return $fact;
 }
 
 /** Pure shared fact composition after the same target, audience and
  * capacity policy is established. Browsing never reserves allowance. */
-function achbotPromotionEligibleFact(array $rule,array $terms,array $config,string $route,array $q,array $segments,?string &$reason=null): ?array {
+function achbotPromotionEligibleFact(array $rule,array $terms,array $config,string $route,array $q,array $segments,?string &$reason=null,?int $now=null,?string &$detail=null): ?array {
+    $now??=time();$detail=null;
     $mode=$rule['rule_mode']??'coupon';
     $effects=achbotPromotionEffects($terms,$config);
     try {
-        $benefits=achbotPromotionBenefits($q,$effects,achbotUnitDurationLimit(),achbotQuoteVolumeLimit($q));
-        achbotPromotionRequireCrossAddon($q,$benefits,time());
-    } catch (DomainException $e) {$reason='discount_not_for_service';return null;}
-    if ($benefits['saving']===0 && $benefits['bonus_days']===0 && $benefits['bonus_volume']===0) return null;
-    $fact=['id'=>(int)$rule['id'],'base'=>$q['price'],'saving'=>$benefits['saving'],'terms'=>$terms];
+        $benefits=achbotPromotionBenefits($q,$effects,achbotUnitDurationLimit($now),achbotQuoteVolumeLimit($q));
+        achbotPromotionRequireCrossAddon($q,$benefits,$now);
+    } catch (DomainException $e) {$reason='discount_not_for_service';$detail=$e->getMessage();return null;}
+    if ($benefits['saving']===0 && $benefits['bonus_days']===0 && $benefits['bonus_volume']===0) {$detail='promotion_no_effect';return null;}
+    $fact=(isset($rule['id'])?['id'=>(int)$rule['id']]:[])+['base'=>$q['price'],'saving'=>$benefits['saving'],'terms'=>$terms];
     $fact+=['route'=>$route,'segments'=>$segments];
     if ($mode==='campaign' || isset($config['days']) || isset($config['volume']))
         $fact+=['base_days'=>$q['days'],'base_volume'=>$q['volume'],
@@ -334,12 +385,16 @@ function achbotPromotionRequireCrossAddon(array $q,array $units,?int $now=null):
  * previous coupon's effective amount. All unit facts use the original
  * purchase dimensions; monetary stages remain independent. */
 function achbotPromotionApplyQuoteUnits(array $q): array {
-    $facts=achbotDiscountQuoteFacts(['request'=>$q]);
+    return achbotPromotionProjectUnits($q,achbotDiscountQuoteFacts(['request'=>$q]),time());
+}
+/** Pure composition also accepts a transient fact without an operation id.
+ * Real persisted quotes still validate through achbotDiscountQuoteFacts. */
+function achbotPromotionProjectUnits(array $q,array $facts,int $now): array {
     $units=achbotPromotionComposeUnits($facts,$q);
-    if ($units['has_unit_facts'] && (!achbotQuoteUnitValid($q,$units['days'],'days') ||
-        !achbotQuoteUnitValid($q,$units['volume'],'volume')))
+    if ($units['has_unit_facts'] && (!achbotQuoteUnitValid($q,$units['days'],'days',$now) ||
+        !achbotQuoteUnitValid($q,$units['volume'],'volume',$now)))
         throw new DomainException('promotion_combined_units_invalid');
-    achbotPromotionRequireCrossAddon($q,$units,time());
+    achbotPromotionRequireCrossAddon($q,$units,$now);
     $q['days']=$units['days'];$q['volume']=$units['volume'];
     return $q;
 }

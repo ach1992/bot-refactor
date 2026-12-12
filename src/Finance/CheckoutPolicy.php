@@ -106,9 +106,12 @@ function achbotMethodPolicyCurrent(array $states,int $now): array {
 /** Current settings and actor facts belong to this transaction snapshot;
  * all method projections share the same clock and memoized facts. */
 function achbotCheckoutPolicySnapshotLocked(mysqli $db,int $actor,string $type,int $amount,array $states,int $now): ?array {
+    return achbotCheckoutPolicySnapshot($db,$actor,$type,$amount,$states,$now,true);
+}
+function achbotCheckoutPolicySnapshot(mysqli $db,int $actor,string $type,int $amount,array $states,int $now,bool $locked): ?array {
     $route=achbotMethodPolicyRoute($type);
     if ($route===null || $amount<=0) return null;
-    $context=achbotMethodPolicyContext($db,$actor,$amount,$route,$now,true);
+    $context=achbotMethodPolicyContext($db,$actor,$amount,$route,$now,$locked);
     if ($context===null) return null;
     try {$document=achbotMethodPolicyCurrent($states,$now);}
     catch (InvalidArgumentException $error) {

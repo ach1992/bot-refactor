@@ -37,17 +37,10 @@ function achbotDiscountApplyCode(mysqli $db,int $id,string $code,int $actor,arra
                 // Resolve all non-archived matches before checking eligibility.
                 // Ambiguous historical names never pick a rule based on status.
                 // Do not lock every row through an unindexed code scan.
-                $q=achbotProviderStatement($db,"SELECT id FROM discounts WHERE hash_id=? AND rule_mode='coupon'
-                    AND archived_at IS NULL LIMIT 2",'s',[$code]);
-                $locators=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
-                $discount=count($locators)===1?achbotProviderRow($db,
-                    "SELECT * FROM discounts WHERE id=? AND hash_id=? AND rule_mode='coupon' FOR UPDATE",'is',
-                    [(int)$locators[0]['id'],$code]):null;
+                $discount=achbotDiscountResolveCode($db,$code,true);
                 $price=(int)$pay['price'];
                 $result=['success'=>false,'reason'=>'discount_not_found','price'=>$price,'view'=>$view];
-                if ($discount && $discount['archived_at']===null && (int)$discount['is_active']===1 &&
-                    ((int)$discount['expire_date']===0 || (int)$discount['expire_date']>time()) &&
-                    ((int)$discount['expire_count']===-1 || (int)$discount['expire_count']>0))
+                if (achbotDiscountCodeAvailable($discount,time()))
                     $result=achbotDiscountApplyLocked($db,$pay,$view,$discount,$actor);
                 if (!$result['success'])
                     $result['view']=array_replace($result['view'],achbotCheckoutPaymentProjectionLocked($db,$actor,$pay['type'],$price));
@@ -70,16 +63,41 @@ function achbotDiscountApplyCode(mysqli $db,int $id,string $code,int $actor,arra
     }
 }
 
+/** Coupon code resolution shares actual Checkout's ambiguity policy. */
+function achbotDiscountResolveCode(mysqli $db,string $code,bool $locked): ?array {
+    $q=achbotProviderStatement($db,"SELECT id FROM discounts WHERE hash_id=? AND rule_mode='coupon'
+        AND archived_at IS NULL LIMIT 2",'s',[$code]);
+    $locators=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
+    return count($locators)===1?achbotProviderRow($db,
+        "SELECT * FROM discounts WHERE id=? AND hash_id=? AND rule_mode='coupon'".($locked?' FOR UPDATE':''),'is',
+        [(int)$locators[0]['id'],$code]):null;
+}
+
+/** The original explicit-code admission gate, shared by observation. */
+function achbotDiscountCodeAvailable(?array $rule,int $now): bool {
+    return $rule!==null && $rule['archived_at']===null && (int)$rule['is_active']===1 &&
+        ((int)$rule['expire_date']===0 || (int)$rule['expire_date']>$now) &&
+        ((int)$rule['expire_count']===-1 || (int)$rule['expire_count']>0);
+}
+
+/** Coupon selection is explicit and stacking requires both policies. */
+function achbotDiscountCouponTerms(array $rule,?array $campaign,int $now,?string &$reason): ?array {
+    $terms=achbotPromotionTerms($rule,$now);
+    if ($terms===null) {$reason='discount_not_found';return null;}
+    if ($campaign!==null && !achbotPromotionCanStack($campaign,$terms)) {
+        $reason='discount_campaign_incompatible';return null;
+    }
+    return $terms;
+}
+
 /** Original owner, quote and discount are already locked. No messaging or
  * independent transaction; evaluate current policy, counters and quote. */
 function achbotDiscountApplyLocked(mysqli $db,array $pay,array $view,array $discount,int $actor): array {
     $price=achbotPromotionCouponBase($view['context'],(int)$pay['price']);
     $result=['success'=>false,'price'=>(int)$pay['price'],'view'=>$view];
-    $now=time();$terms=achbotPromotionTerms($discount,$now);
-    if ($terms===null) return $result+['reason'=>'discount_not_found'];
-    $campaign=$view['context']['campaign']??null;
-    if ($campaign!==null && !achbotPromotionCanStack($campaign,$terms))
-        return $result+['reason'=>'discount_campaign_incompatible'];
+    $now=time();$campaign=$view['context']['campaign']??null;$reason=null;
+    $terms=achbotDiscountCouponTerms($discount,$campaign,$now,$reason);
+    if ($terms===null) return $result+['reason'=>$reason];
     $q=array_replace($view['quote'],achbotPromotionOriginalQuoteUnits($view['quote']));
     $q['price']=$price;
     $reason=null;
