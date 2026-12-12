@@ -247,10 +247,147 @@ http {{
             try:p.wait(timeout=8)
             except subprocess.TimeoutExpired:p.kill();p.wait()
 
+def ordinary_update(work,env,www,base,ctx,zipped,source,checks):
+    """Substitute only the external response transport in a disposable copy.
+    The exact production catalog, pinning, checksum, ZIP staging, panel, CLI
+    and activation logic must consume these synthetic adjacent releases.
+    No fixture release is published; actual official TLS delivery is separate.
+    """
+    root=www/'ordinary';root.mkdir()
+    with zipfile.ZipFile(io.BytesIO(zipped)) as archive:archive.extractall(root)
+    config(root,base+'/ordinary',owned.NAMES[0])
+    fixture=work/'release-responses';fixture.mkdir()
+    mapping=fixture/'responses.json'
+    transport=root/'src/Updater/Releases.php'
+    code=transport.read_text()
+    start=code.index('    private static function request(')
+    end=code.index('    private static function json(',start)
+    substitute=r"""
+    private static function request(string $url, $output, ?int $expectedSize = null): void
+    {
+        $responses=json_decode(file_get_contents(FIXTURE_MAP),true,512,JSON_THROW_ON_ERROR);
+        if (!self::trustedUrl($url) || !isset($responses[$url]))
+            throw new \RuntimeException('github_unavailable:http_0:curl_7');
+        $bytes=file_get_contents($responses[$url]);
+        if ($bytes===false || ($expectedSize!==null && strlen($bytes)!==$expectedSize))
+            throw new \RuntimeException('release_asset_size_mismatch');
+        if (fwrite($output,$bytes)!==strlen($bytes) || !fflush($output))
+            throw new \RuntimeException('download_storage_unavailable');
+    }
+
+""".replace('FIXTURE_MAP',json.dumps(str(mapping)))
+    transport.write_text(code[:start]+substitute+code[end:])
+    prior=copy.deepcopy(source)
+    target=copy.deepcopy(source)
+    rows=[];responses={}
+    api='https://api.github.com/repos/ach1992/bot-refactor'
+    downloads='https://github.com/ach1992/bot-refactor/releases/download/'
+    def response(url,body):
+        filename=fixture/('response-'+sha(url.encode()))
+        filename.write_bytes(body)
+        responses[url]=str(filename)
+        return filename
+    def release(tag,rid,manifest,runtime):
+        manifest['candidate']=sha(tag.encode())[:40]
+        manifest['tree']=sha(('tree:'+tag).encode())[:40]
+        manifest['zip_sha256']=sha(runtime)
+        manifest['update']['predecessor']='v98.9.9' if rid==9900 else 'v99.0.0'
+        manifest['update']['predecessor_schema_sha256']=source['update']['target_schema_sha256']
+        name='achbot-'+tag+'-runtime.zip'
+        metadata=json.dumps(manifest,ensure_ascii=False).encode()
+        payloads={name:runtime,name+'.manifest.json':metadata,
+            'SHA256SUMS':(sha(runtime)+'  '+name+'\n'+sha(metadata)+'  '+name+'.manifest.json\n').encode()}
+        assets=[]
+        for i,(n,body) in enumerate(payloads.items()):
+            url=downloads+tag+'/'+n
+            response(url,body)
+            assets.append(dict(id=rid*10+i+1,name=n,size=len(body),browser_download_url=url,
+                digest='sha256:'+sha(body),state='uploaded'))
+        row=dict(id=rid,tag_name=tag,draft=False,prerelease=False,
+            published_at='2026-12-12T00:00:00Z',body='Owned fixture release',assets=assets)
+        rows.append(row)
+        response(api+'/releases/'+str(rid),json.dumps(row).encode())
+        response(api+'/git/ref/tags/'+tag,json.dumps({'object':{'type':'commit','sha':manifest['candidate']}}).encode())
+        return downloads+tag+'/'+name
+    # Rebuild only the synthetic prior package after substituting the
+    # transport boundary. Its manifest describes every actual fixture byte.
+    path='src/Updater/Releases.php';data=transport.read_bytes()
+    prior['files'][path].update(size=len(data),sha256=sha(data))
+    buf=io.BytesIO()
+    with zipfile.ZipFile(buf,'w',zipfile.ZIP_DEFLATED) as archive:
+        for name in prior['files']:
+            item=zipfile.ZipInfo(name);item.create_system=3;item.external_attr=0o100644<<16
+            archive.writestr(item,(root/name).read_bytes())
+    release('v99.0.0',9900,prior,buf.getvalue())
+    archive_url=release('v99.0.1',9901,target,zipped)
+    catalog_url=api+'/releases?per_page=100&page=1'
+    response(catalog_url,json.dumps(rows).encode())
+    mapping.write_text(json.dumps(responses))
+    original_data=digest_rows(work,env,owned.NAMES[0])
+    assert json.loads(php(env,str(root/'update/cli.php'),'adopt','v99.0.0'))['tag']=='v99.0.0'
+    storage=root/'.achbot-updater'
+    installed=lambda:json.loads((storage/'installed.json').read_text())
+    assert installed()['manifest']['candidate']==prior['candidate']
+    opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),
+        urllib.request.HTTPSHandler(context=ctx),urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    def req(data=None):
+        request=urllib.request.Request(base+'/ordinary/update/',
+            data=urllib.parse.urlencode(data).encode() if data else None)
+        with opener.open(request,timeout=25) as result:return result.read().decode()
+    def token():
+        return re.search(r'name="csrf" value="([^"]+)"',req()).group(1)
+    assert 'name="username"' not in req({'action':'login','csrf':token(),
+        'username':'fixture-owner','password':'owned-updater-password'})
+    # No release response may not launch an operation or change the runtime.
+    missing=dict(responses);missing.pop(catalog_url)
+    mapping.write_text(json.dumps(missing))
+    assert 'github_unavailable' in req({'action':'check','csrf':token()})
+    assert not (storage/'operation.json').exists() and not (storage/'activation.pending').exists()
+    mapping.write_text(json.dumps(responses))
+    html=req({'action':'check','csrf':token()})
+    assert 'v99.0.1' in html and 'value="9901"' in html
+    def wait(phases):
+        deadline=time.monotonic()+55
+        while time.monotonic()<deadline:
+            if (storage/'operation.json').exists():
+                op=json.loads((storage/'operation.json').read_text())
+                if op['phase'] in phases and not (storage/'activation.pending').exists():
+                    # Wait for the detached worker's operation lease too.
+                    with (storage/'operation.lock').open('rb') as lease:
+                        try:
+                            fcntl.flock(lease,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                            return op
+                        except BlockingIOError:pass
+                if op['phase']=='recovery_required':raise AssertionError(op['error'])
+            time.sleep(.05)
+        raise AssertionError(json.loads((storage/'operation.json').read_text()).get('error'))
+    # Same-size corrupt archive reaches real asset checksum verification.
+    corrupted=fixture/'corrupt.zip';corrupted.write_bytes(bytes([zipped[0]^1])+zipped[1:])
+    bad=dict(responses);bad[archive_url]=str(corrupted)
+    mapping.write_text(json.dumps(bad))
+    req({'action':'update','csrf':token(),'release_id':'9901'})
+    failed=wait({'failed_before_activation'})
+    assert failed['error']=='release_asset_digest_mismatch',failed.get('error')
+    assert installed()['manifest']['candidate']==prior['candidate']
+    assert digest_rows(work,env,owned.NAMES[0])==original_data
+    mapping.write_text(json.dumps(responses))
+    req({'action':'update','csrf':token(),'release_id':'9901'})
+    # The completed POST can disappear; the actual detached operation
+    # continues without browser polling or another management action.
+    done=wait({'complete'})
+    assert done['id']!=failed['id']
+    assert installed()['manifest']['candidate']==target['candidate']
+    assert transport.read_bytes()==zipfile.ZipFile(io.BytesIO(zipped)).read(path)
+    assert digest_rows(work,env,owned.NAMES[0])==original_data
+    checks.extend(['actual_panel_check_adopt_and_one_click_update_with_fixture_release_transport',
+        'unavailable_release_and_corrupt_download_no_activation',
+        'detached_update_completes_without_browser_polling'])
+
 def web_cases(work,env,checks):
     zipped,before=package_current.build()
     before_file=work/'before.json';before_file.write_text(json.dumps(before))
     with web_host(work,env) as (www,base,env,ctx):
+        ordinary_update(work,env,www,base,ctx,zipped,before,checks)
         roots={};openers={}
         for name,db in zip(('alpha','beta'),owned.NAMES):
             r=www/name;r.mkdir();roots[name]=r
