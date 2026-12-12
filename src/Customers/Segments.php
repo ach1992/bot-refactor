@@ -22,22 +22,43 @@ function achbotSegmentSnapshot(array $row,int $now): array {
  * observation. Dependencies are source revisions, not cached memberships.
  * Missing/archived references freeze UNKNOWN, including under NOT. */
 function achbotSegmentResolveGraph(mysqli $db,array $definition,int $now,bool $locked=false,?int $rootId=null): array {
-    $visiting=$rootId===null?[]:[$rootId=>true];$groups=[];$revisions=[];
-    $walk=static function(array $node) use($db,$now,$locked,&$visiting,&$groups,&$revisions,&$walk):void {
+    $visiting=$rootId===null?[]:[$rootId=>true];$groups=[];$revisions=[];$pending=[];
+    $walk=static function(array $node) use($db,$now,$locked,&$visiting,&$groups,&$revisions,&$pending,&$walk):void {
         $ids=achbotAudienceReferenceIds($node);sort($ids,SORT_NUMERIC);
-        foreach ($ids as $id) {
-            if (isset($visiting[$id])) throw new DomainException('segment_reference_cycle');
-            if (array_key_exists($id,$groups)) continue;
-            $row=achbotProviderRow($db,'SELECT * FROM customer_segments WHERE id=?'.($locked?' FOR UPDATE':''),'i',[$id]);
-            if (!$row||$row['archived_at']!==null) {
-                $revisions[$id]=null;$groups[$id]=null;
-                continue;
+        // Batch sibling source reads only in the consistent observation.
+        // Admission retains its original depth-first row locking order.
+        // Pending rows are consumed once, even across a forward sibling
+        // reference; only the actual reachable graph is retained.
+        foreach (array_chunk($ids,$locked?1:128) as $chunk) {
+            if (!$locked) {
+                $unread=[];
+                foreach ($chunk as $id)
+                    if (!isset($visiting[$id])&&!array_key_exists($id,$groups)&&!array_key_exists($id,$pending))
+                        $unread[]=$id;
+                if ($unread) {
+                    foreach ($unread as $id) $pending[$id]=null;
+                    [$where,$params]=achbotAudienceIn('id',$unread);
+                    $q=achbotProviderStatement($db,'SELECT * FROM customer_segments WHERE '.$where.' AND archived_at IS NULL',
+                        str_repeat('i',count($params)),$params);
+                    try {foreach ($q->get_result() as $row) $pending[(int)$row['id']]=$row;}
+                    finally {$q->close();}
+                }
             }
-            $source=achbotSegmentSnapshot($row,$now);
-            $revisions[$id]=$source['revision'];$visiting[$id]=true;
-            $walk($source['definition']);
-            unset($visiting[$id]);
-            $groups[$id]=$source['definition'];
+            foreach ($chunk as $id) {
+                if (isset($visiting[$id])) throw new DomainException('segment_reference_cycle');
+                if (array_key_exists($id,$groups)) continue;
+                if ($locked) $row=achbotProviderRow($db,'SELECT * FROM customer_segments WHERE id=? FOR UPDATE','i',[$id]);
+                else {$row=$pending[$id];unset($pending[$id]);}
+                if (!$row||$row['archived_at']!==null) {
+                    $revisions[$id]=null;$groups[$id]=null;
+                    continue;
+                }
+                $source=achbotSegmentSnapshot($row,$now);
+                $revisions[$id]=$source['revision'];$visiting[$id]=true;
+                $walk($source['definition']);
+                unset($visiting[$id]);
+                $groups[$id]=$source['definition'];
+            }
         }
     };
     $walk($definition);

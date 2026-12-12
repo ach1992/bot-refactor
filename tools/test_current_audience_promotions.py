@@ -113,6 +113,17 @@ if ($x['op']==='sets') {
     catch (InvalidArgumentException $e) {$db->rollback();$result=['denied'=>$e->getMessage()];}
 } elseif ($x['op']==='segment_read') {
     $result=achbotSegmentRead($db,$x['id'],$now);
+} elseif ($x['op']==='graph_measure') {
+    $result=[];
+    foreach ([false,true] as $locked) {
+        $before=mysqli_get_connection_stats($db);$start=hrtime(true);
+        $graph=achbotAudienceConsistent($db,$locked,static fn()=>achbotSegmentResolveGraph($db,$x['definition'],$now,$locked));
+        $after=mysqli_get_connection_stats($db);
+        $result[]=['seconds'=>(hrtime(true)-$start)/1e9,'peak_bytes'=>memory_get_peak_usage(true),
+            'queries'=>$after['com_stmt_execute']-$before['com_stmt_execute'],
+            'groups'=>count($graph['definition']['groups']),
+            'digest'=>hash('sha256',json_encode($graph,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE))];
+    }
 } elseif ($x['op']==='segment_admin') {
     $result=achbotSegmentAdminRecord($db,$x['id'],$now);
 } elseif ($x['op']==='segment_restore') {
@@ -317,11 +328,96 @@ def measure_delivery_scale(run,sql,now,fixture_rows):
     assert fixture_rows()==before
     return measured
 
+def measure_journal_scale(run,sql,now):
+    # Reuse the same 4200 customers and 50400 originals; shape-valid
+    # native journals, with all four outcomes, imported positive history,
+    # malformed and missing rule evidence, and local subscription states.
+    first=60000;last=64199;rule=53000
+    tables=('discounts','discount_redemptions','service_operations','orders_list')
+    def counts():return [sql(f'SELECT COUNT(*) FROM {table}') for table in tables]
+    before=counts()
+    payload='{"request":{"order_id":0,"server_id":2,"plan_id":11,"quantity":1,"kind":"BUY","price":0}}'
+    sql(f"""INSERT INTO discounts(id,hash_id,type,amount,expire_date,expire_count,used_by)
+        VALUES ({rule},'scale-journal','percent',5,0,-1,'[60000,60001,60001]'),
+        ({rule+1},'scale-malformed','percent',5,0,-1,'{{"unexpected":1}}');
+        INSERT INTO service_operations(command_kind,command_ref,user_row_id,userid,kind,quote_payload,quote_sha256,price_toman,stage,created_at,updated_at)
+        SELECT 'checkout',CONCAT('scale-journal-',p.id),u.id,u.userid,'BUY','{payload}',SHA2('{payload}',256),0,
+            CASE MOD(u.userid,4) WHEN 2 THEN 'funded' WHEN 3 THEN 'cancelled' ELSE 'completed' END,
+            FROM_UNIXTIME({now-86400}),FROM_UNIXTIME({now-3600})
+        FROM pays p JOIN users u ON u.userid=p.user_id WHERE p.user_id BETWEEN {first} AND {last};
+        INSERT INTO discount_redemptions(discount_id,service_operation_id,userid,state,held_at,consumed_at,released_at,restored_at,terminal_reason)
+        SELECT {rule},id,userid,CASE MOD(userid,4) WHEN 0 THEN 'consumed' WHEN 1 THEN 'restored' WHEN 2 THEN 'held' ELSE 'released' END,
+            created_at,CASE WHEN MOD(userid,4) IN (0,1) THEN created_at END,
+            CASE WHEN MOD(userid,4)=3 THEN updated_at END,CASE WHEN MOD(userid,4)=1 THEN updated_at END,
+            CASE WHEN MOD(userid,4) IN (1,3) THEN 'fixture' END
+        FROM service_operations WHERE command_kind='checkout' AND command_ref LIKE 'scale-journal-%';
+        INSERT INTO orders_list(userid,token,fileid,server_id,remark,expire_date,link,amount,status,date)
+        SELECT user_id,CONCAT('scale-sub-',id),11,2,CONCAT('scale-sub-',id),{now+86400},'',100,IF(MOD(user_id,3)=0,1,0),'fixture'
+        FROM pays WHERE user_id BETWEEN {first} AND {last}""")
+    def usage(status,**kw):return dict(kind='promotion_use',rules=[rule],status=status,operator='at_least',value=12,**kw)
+    definitions=[usage('consumed'),dict(usage('ever_consumed'),rules=[rule,rule+1,rule+2]),
+        usage('restored'),dict(usage('ever_consumed',period={'kind':'rolling','seconds':172800}),operator='exactly'),
+        dict(kind='subscription_count',status='valid',operator='at_least',value=12)]
+    seeded=counts()
+    measured=[run('measure',first=first,last=last,definitions=[d])[0] for d in definitions]
+    for i,observation in enumerate(measured):
+        expected={'true':0,'false':0,'unknown':0};digest=hashlib.sha256()
+        for uid in range(first,last+1):
+            if i==0:state='true' if uid%4==0 else 'false'
+            elif i==1:state='true' if uid%4 in (0,1) else 'unknown'
+            elif i==2:state='true' if uid%4==1 else 'false'
+            elif i==3:state='unknown' if uid in (60000,60001) else ('true' if uid%4 in (0,1) else 'false')
+            else:state='true' if uid%3==0 else 'false'
+            expected[state]+=1;digest.update(f"{uid}:{state}\n".encode())
+        assert observation['counts']==expected and observation['digest']==digest.hexdigest() and observation['pages']==2,observation
+    assert counts()==seeded
+    sql(f"""DELETE FROM discount_redemptions WHERE discount_id={rule};
+        DELETE FROM service_operations WHERE command_kind='checkout' AND command_ref LIKE 'scale-journal-%';
+        DELETE FROM discounts WHERE id IN ({rule},{rule+1});
+        DELETE FROM orders_list WHERE userid BETWEEN {first} AND {last} AND token LIKE 'scale-sub-%'""")
+    assert counts()==before
+    return measured
+
+def measure_graph_scale(run,sql,fixture_rows):
+    # Wide nested graph with shared descendants, a forward sibling edge,
+    # missing and archived dependencies. Independent source-revision oracle.
+    before=fixture_rows()
+    direct=list(range(50000,50600));shared=list(range(51000,51024));missing=52000
+    def ref(*ids):return dict(kind='segment_ref',segments=list(ids))
+    sources={sid:dict(kind='users',ids=[1001]) for sid in shared}
+    for i,sid in enumerate(direct):
+        sources[sid]=dict(kind='all',conditions=[ref(shared[i%24]),ref(shared[(i+1)%24])])
+    sources[direct[0]]['conditions'].append(ref(direct[-1]))
+    definition=ref(*reversed(direct),missing)
+    archived=shared[-1]
+    ordered=sorted(sources)
+    def js(x):return json.dumps(x,ensure_ascii=False,separators=(',',':'))
+    token='fixture-graph-revision'
+    for start in range(0,len(ordered),80):
+        rows=[f"({sid},'Group {sid}','{js(sources[sid])}','{token}',"+
+              ("FROM_UNIXTIME(1790000000)" if sid==archived else "NULL")+")"
+              for sid in ordered[start:start+80]]
+        sql("INSERT INTO customer_segments(id,title,definition,revision,archived_at) VALUES "+",".join(rows))
+    all_ids=sorted(ordered+[missing])
+    groups={str(sid):None if sid in (archived,missing) else sources[sid] for sid in all_ids}
+    deps=[{'id':sid,'revision':None if sid in (archived,missing) else
+        hashlib.sha256(js([sid,token,f'Group {sid}',sources[sid],None]).encode()).hexdigest()} for sid in all_ids]
+    expected={'definition':{'kind':'segment_frozen','root':definition,'groups':groups},'dependencies':deps}
+    digest=hashlib.sha256(js(expected).encode()).hexdigest()
+    after_seed=fixture_rows()
+    measured=run('graph_measure',definition=definition)
+    assert all(row['groups']==len(all_ids) and row['digest']==digest for row in measured),measured
+    assert fixture_rows()==after_seed
+    sql(f"DELETE FROM customer_segments WHERE id BETWEEN {direct[0]} AND {shared[-1]}")
+    assert fixture_rows()==before
+    return measured
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run-disposable',action='store_true',required=True)
     parser.add_argument('--report',type=Path)
     parser.add_argument('--history-scale-only',action='store_true',help='Qualify the multi-page history fixture independently of earlier scenarios')
+    parser.add_argument('--graph-scale-only',action='store_true',help='Qualify the wide graph read independently')
     args=parser.parse_args()
     cases=[]
     now=1_790_000_000
@@ -389,11 +485,17 @@ def main():
         def fixture_rows():
             return [sql(f'SELECT COUNT(*) FROM {table}') for table in
                     ('customer_segments','send_list','broadcast_recipients')]
+        if args.graph_scale_only:
+            print(json.dumps({'status':'PASS','complete':True,'cases':1,'graph_measurements':measure_graph_scale(run,sql,fixture_rows),
+                'external_requests':0,'production_mutations':0}))
+            return
         if args.history_scale_only:
-            result={'status':'PASS','complete':True,'cases':2,
-                'scenarios':['audience_multi_page_scoped_history_benchmark_complete_digest','audience_multi_page_delivery_benchmark_complete_digest'],
+            result={'status':'PASS','complete':True,'cases':3,
+                'scenarios':['audience_multi_page_scoped_history_benchmark_complete_digest','audience_multi_page_delivery_benchmark_complete_digest',
+                    'audience_multi_page_journal_subscription_count_benchmark_complete_digest'],
                 'history_measurements':measure_history_scale(run,sql,now,day,fixture_rows),
                 'delivery_measurements':measure_delivery_scale(run,sql,now,fixture_rows),
+                'journal_measurements':measure_journal_scale(run,sql,now),
                 'external_requests':0,'production_mutations':0}
             if args.report:args.report.write_text(json.dumps(result))
             print(json.dumps(result))
@@ -589,6 +691,8 @@ def main():
         assert len(json.dumps(node['definition']))<10000
         assert fact_for(ref(tail),node['definition'])==[[False,True],[False,True]]
         cases.append('segment_graph_compact_diamond_shared_evaluation')
+        graph_measurement=measure_graph_scale(run,sql,fixture_rows)
+        cases.append('segment_graph_wide_nested_source_revision_complete_digest')
         maxint=2**63-1
         rng=random.Random(252)
         ratios=[[a,b,d,limit] for a,b,d,limit in [
@@ -675,11 +779,12 @@ def main():
         cases.append('audience_multi_page_scoped_history_benchmark_complete_digest')
         delivery=measure_delivery_scale(run,sql,now,fixture_rows)
         cases.append('audience_multi_page_delivery_benchmark_complete_digest')
-
+        journal=measure_journal_scale(run,sql,now)
+        cases.append('audience_multi_page_journal_subscription_count_benchmark_complete_digest')
 
     result={'status':'PASS','complete':True,'cases':len(cases),'scenarios':cases,
         'audience_sets':{'unmoderated':all_members,'service_recipients':service_members},
-        'external_requests':0,'production_mutations':0,'history_measurements':measured,'delivery_measurements':delivery}
+        'external_requests':0,'production_mutations':0,'history_measurements':measured,'delivery_measurements':delivery,'graph_measurements':graph_measurement,'journal_measurements':journal}
     if args.report:args.report.write_text(json.dumps(result))
     print(json.dumps(result))
 

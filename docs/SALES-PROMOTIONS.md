@@ -173,9 +173,12 @@ measure; monetary facts retain the original debit/refund proof, and
 chronological measures retain ordered timestamps. Delivery history
 batches selected originals and streams the three native ACK sources,
 retaining one job's owner evidence at a time. Incomplete/compacted
-history and conflicting delivery evidence remain UNKNOWN. Internal work
-pages are not user-facing limits; definitive admission retains its
-source locks and original result semantics.
+history and conflicting delivery evidence remain UNKNOWN. All-time
+promotion usage and unscoped subscription counts aggregate positive
+originals at the indexed source; scoped or time-dependent observations
+retain the evidence needed to distinguish UNKNOWN. Internal work pages
+are not user-facing limits; definitive admission retains its source
+locks and original result semantics.
 
 Saved-group membership is a typed condition:
 `{"kind":"segment_ref","segments":[12,34]}` matches ANY selected
@@ -184,7 +187,9 @@ Group authoring retains references, rejects direct/transitive cycles,
 and binds previews to every reachable source revision. Archived or
 missing dependencies yield UNKNOWN rather than a negative match.
 Consumers resolve one consistent, compact graph of definitions and
-revisions, reusing shared subgraphs within evaluation. Actual admission
+revisions, batching sibling source reads during observation and reusing
+shared subgraphs within evaluation. Definitive admission retains its
+depth-first source locking order. Actual admission
 uses the same evaluator under its owning transaction; admitted broadcast
 snapshots and captured commercial revisions are historical evidence,
 not retroactively updated memberships. The editable source definition

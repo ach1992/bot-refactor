@@ -48,10 +48,24 @@ function achbotAudienceRichFactRead(mysqli $db,array $node,int $now,array $uids,
 function achbotAudienceEvidenceCounts(array $uids): array {
     return array_fill_keys($uids,['count'=>0,'unknown'=>false]);
 }
-function achbotAudienceEvidenceObserve(array &$counts,int $uid,?bool $fact): void {
+function achbotAudienceEvidenceObserve(array &$counts,int $uid,?bool $fact,int $number=1): void {
     if (!isset($counts[$uid])) throw new RuntimeException('audience_history_identity');
     if ($fact===null) $counts[$uid]['unknown']=true;
-    elseif ($fact) $counts[$uid]['count']=achbotAudienceActivityAdd($counts[$uid]['count'],1);
+    elseif ($fact) $counts[$uid]['count']=achbotAudienceActivityAdd($counts[$uid]['count'],$number);
+}
+/** Read exact grouped counts when every selected original is positive.
+ * Apply the same lower-bound accumulator, not a second policy evaluator. */
+function achbotAudienceEvidenceCountRows(mysqli $db,string $sql,array $params,array &$counts): void {
+    $q=achbotProviderStatement($db,$sql,str_repeat('i',count($params)),$params);
+    try {
+        if (!$q->bind_result($uid,$number)) throw new RuntimeException('audience_history_read');
+        while (($ok=$q->fetch())===true) {
+            $n=achbotCustomerHistoryInteger($number);
+            if ($n===null) throw new RuntimeException('audience_activity_numeric_capacity');
+            achbotAudienceEvidenceObserve($counts,(int)$uid,true,$n);
+        }
+        if ($ok===false||$q->errno) throw new RuntimeException('audience_history_read');
+    } finally {$q->close();}
 }
 function achbotAudienceEvidenceResults(array $counts,array $node): array {
     return array_map(static fn($a)=>achbotAudienceLowerBoundFact($a['count'],$a['unknown'],$node),$counts);
@@ -62,9 +76,13 @@ function achbotAudienceSubscriptionCounts(mysqli $db,array $node,int $now,array 
     [$owner,$params]=achbotAudienceIn('o.userid',$uids);
     [$where,$timeParams]=achbotAudienceOrderStatus($node['status'],$now,$node['days']??0);
     array_push($params,...$timeParams);
+    $from=' FROM orders_list o'.($locked?' FORCE INDEX (idx_orders_userid_v1)':'').' WHERE '.$owner.' AND ('.$where.')';
+    if (!$locked&&!$scope) {
+        achbotAudienceEvidenceCountRows($db,'SELECT o.userid,COUNT(*)'.$from.' GROUP BY o.userid',$params,$counts);
+        return achbotAudienceEvidenceResults($counts,$node);
+    }
     $category=isset($scope['categories'])?'(SELECT sp.catid FROM server_plans sp WHERE sp.id=o.fileid'.($locked?' FOR UPDATE':'').')':'NULL';
-    $q=achbotProviderStatement($db,'SELECT o.userid,o.server_id,o.fileid,'.$category.' AS category FROM orders_list o'.
-        ($locked?' FORCE INDEX (idx_orders_userid_v1)':'').' WHERE '.$owner.' AND ('.$where.')'.($locked?' FOR UPDATE':''),
+    $q=achbotProviderStatement($db,'SELECT o.userid,o.server_id,o.fileid,'.$category.' AS category'.$from.($locked?' FOR UPDATE':''),
         str_repeat('i',count($params)),$params);
     try {
         $q->bind_result($uid,$server,$plan,$cat);
@@ -86,7 +104,8 @@ function achbotAudiencePromotionUses(mysqli $db,array $node,int $now,array $uids
     };
     foreach (array_chunk($ids,4096) as $chunk) {
         [$where,$params]=achbotAudienceIn('id',$chunk);
-        $q=achbotProviderStatement($db,'SELECT id,used_by FROM discounts WHERE '.$where.' ORDER BY id'.$lock,
+        $fields=$node['status']==='restored'&&!$locked?'id':'id,used_by';
+        $q=achbotProviderStatement($db,'SELECT '.$fields.' FROM discounts WHERE '.$where.' ORDER BY id'.$lock,
             str_repeat('i',count($params)),$params);
         $seen=[];
         try {
@@ -110,8 +129,13 @@ function achbotAudiencePromotionUses(mysqli $db,array $node,int $now,array $uids
             'ever_consumed'=>["state IN ('consumed','restored')",'consumed_at'],
             'restored'=>["state='restored'",'restored_at']
         };
-        $q=achbotProviderStatement($db,'SELECT userid,FLOOR(UNIX_TIMESTAMP('.$date.')) AS ts FROM discount_redemptions
-            WHERE '.$rules.' AND '.$owners.' AND '.$state.$lock,str_repeat('i',count($params)),$params);
+        $from=' FROM discount_redemptions WHERE '.$rules.' AND '.$owners.' AND '.$state;
+        if (!$locked&&$period===null) {
+            achbotAudienceEvidenceCountRows($db,'SELECT userid,COUNT(*)'.$from.' GROUP BY userid',$params,$counts);
+            continue;
+        }
+        $q=achbotProviderStatement($db,'SELECT userid,FLOOR(UNIX_TIMESTAMP('.$date.')) AS ts'.$from.$lock,
+            str_repeat('i',count($params)),$params);
         try {
             $q->bind_result($uid,$ts);
             while (($ok=$q->fetch())===true)
