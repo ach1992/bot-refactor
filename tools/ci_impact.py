@@ -82,7 +82,8 @@ DELETE_VARIANTS = {
 }
 # The actual coordinator test copies the coordinator/catalogs but replaces
 # worker bodies. Literal paths of synthetic stand-ins are not runtime coverage.
-CRON_FIXTURE_RUNTIME = {"settings/cronRunner.php", "settings/CronExecution.php"}
+CRON_FIXTURE_RUNTIME = {"settings/cronRunner.php", "settings/CronExecution.php",
+                        "src/Updater/Gate.php", "src/Updater/CronQualification.php"}
 # The single deletion driver contains the actual warning route only in Cron.
 DELETE_ROUTE_SECTIONS = {"src/Notifications/Warnings.php": {"cron"}}
 
@@ -267,7 +268,7 @@ GROUPS = (
      "storage_maintenance wallet_first_service_execution wallet_first_fresh_schema wallet_first_manual wallet_first_hosted broadcast_delivery broadcast_automation operational_report_outbox agency_current native_import_alias_duplicate nonpaid_trial_bulk current_wallet_promotions"),
     ("src/Jobs/Checkpoint.php",
      "broadcast_delivery"),
-    ("settings/cronRunner.php settings/CronExecution.php",
+    ("settings/cronRunner.php settings/CronExecution.php src/Updater/Gate.php src/Updater/CronQualification.php",
      "cron_runner"),
     ("src/Notifications/Warnings.php",
      "delete_reconfirmation_cron"),

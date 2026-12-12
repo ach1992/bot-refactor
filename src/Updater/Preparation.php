@@ -72,7 +72,12 @@ final class Preparation
                 Serving::verify($this->instance,$this->storage,$pinned['manifest'],array_keys($pinned['manifest']['files']));
             }
             $this->storage->write('installed.json',$installed);
-            return ['tag'=>$tag,'legacy'=>$legacy,'commit'=>$installed['manifest']['candidate']];
+            $result=['tag'=>$tag,'legacy'=>$legacy,'commit'=>$installed['manifest']['candidate']];
+            // Successful adoption has no recovery payload; the exact
+            // manifest/identity is now owned by installed.json.
+            try { $this->storage->retireOperation($id); }
+            catch (\Throwable) { $result['cleanup_warning']='adoption_artifact_cleanup_failed'; }
+            return $result;
         } finally { fclose($lock); }
     }
 

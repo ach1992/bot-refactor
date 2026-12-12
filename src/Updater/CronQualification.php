@@ -19,42 +19,37 @@ final class CronQualification
         $path=$dir.'/cron-qualified.json';
         clearstatcache(true,$path);
         $existing=@lstat($path);
-        if ($existing && (($existing['mode']&0170000)!==0100000 || $existing['nlink']!==1 ||
-            ($existing['mode']&0077)!==0 || $existing['uid']!==$parent['uid']))
+        if (!$existing || ($existing['mode']&0170000)!==0100000 || $existing['nlink']!==1 ||
+            ($existing['mode']&0077)!==0 || $existing['uid']!==$parent['uid'])
             throw new \RuntimeException('cron_qualification_file_unsafe');
-        if ($existing && json_decode((string)file_get_contents($path),true)===$record) return;
-
-        $temp=$dir.'/cron-proof-'.bin2hex(random_bytes(16));
-        $old=umask(0077);
-        try { $fp=@fopen($temp,'xbe'); } finally { umask($old); }
+        // Update only the web-owner-provisioned, verified descriptor. No
+        // privileged chown/chmod/rename. A torn receipt is not proof and the
+        // next actual tick can rewrite it. The original Cron lease serializes
+        // writers; the reader accepts only a complete matching identity.
+        $fp=@fopen($path,'r+ne');
         if (!$fp) throw new \RuntimeException('cron_qualification_write_failed');
         try {
+            $opened=fstat($fp);
+            clearstatcache(true,$path);
+            $current=@lstat($path);
+            if (!$opened || !$current || $opened['dev']!==$existing['dev'] ||
+                $opened['ino']!==$existing['ino'] || $opened['dev']!==$current['dev'] ||
+                $opened['ino']!==$current['ino'] || $opened['nlink']!==1 ||
+                ($opened['mode']&0170000)!==0100000 || ($opened['mode']&0077)!==0 ||
+                $opened['uid']!==$parent['uid'])
+                throw new \RuntimeException('cron_qualification_file_unsafe');
+            if (json_decode((string)stream_get_contents($fp),true)===$record) return;
             $raw=json_encode($record,JSON_THROW_ON_ERROR)."\n";
-            if (fwrite($fp,$raw)!==strlen($raw) || !fflush($fp))
+            if (!rewind($fp) || !ftruncate($fp,0) || fwrite($fp,$raw)!==strlen($raw) ||
+                !fflush($fp) || (function_exists('fsync') && !fsync($fp)))
                 throw new \RuntimeException('cron_qualification_write_failed');
-            // Root Cron already owns its external lease. Only the new
-            // receipt is assigned to this exact private directory's owner.
-            if ($parent['uid']!==posix_geteuid() && !@chown($temp,$parent['uid']))
-                throw new \RuntimeException('cron_qualification_owner_failed');
-            if (function_exists('fsync') && !fsync($fp))
-                throw new \RuntimeException('cron_qualification_write_failed');
-            fclose($fp);$fp=null;
-            if (!rename($temp,$path)) throw new \RuntimeException('cron_qualification_write_failed');
-            $directory=@fopen($dir,'r');
-            if (!is_resource($directory)) throw new \RuntimeException('cron_qualification_write_failed');
-            try {
-                if (function_exists('fsync') && !fsync($directory))
-                    throw new \RuntimeException('cron_qualification_write_failed');
-            } finally { fclose($directory); }
-        } finally {
-            if (is_resource($fp)) fclose($fp);
-            if (is_file($temp)) unlink($temp);
-        }
+        } finally { fclose($fp); }
     }
 
     public static function requireProof(Storage $storage): void
     {
-        $receipt=$storage->read('cron-qualified.json');
+        try { $receipt=$storage->read('cron-qualified.json'); }
+        catch (\Throwable) { throw new \RuntimeException('cron_activation_participation_unproven'); }
         if (($receipt['gate']??null)!==Gate::identity($storage->root) ||
             !is_int($receipt['uid']??null) || !is_string($receipt['php']??null))
             throw new \RuntimeException('cron_activation_participation_unproven');

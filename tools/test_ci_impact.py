@@ -178,6 +178,9 @@ class ImpactTests(unittest.TestCase):
             self.assertEqual(set(plan["selected"]) - ci_impact.SOURCE_AUDITS,
                              expected,path)
         self.assertNotIn("cron_runner",self.plan(("M","src/Finance/AutomaticRenewal.php"))["selected"])
+        for path in ("src/Updater/Gate.php","src/Updater/CronQualification.php"):
+            self.assertIn("cron_runner",self.plan(("M",path))["selected"])
+
 
     def test_full_and_unknown_base(self):
         plan = self.plan(full=True)

@@ -218,6 +218,12 @@ final class Storage
     public function enableGate(): void
     {
         $fp = $this->lock('activation.lock');
-        fclose($fp);
+        try {
+            // The web owner creates the proof inode. A separately privileged
+            // Cron account can update this exact file without changing owner
+            // or creating privileged files in the web-owned directory.
+            if ($this->read('cron-qualified.json')===null)
+                $this->write('cron-qualified.json',[]);
+        } finally { fclose($fp); }
     }
 }

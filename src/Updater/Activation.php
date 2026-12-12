@@ -82,10 +82,10 @@ final class Activation
         return is_file($dump) && hash_equals($backup['sha256'],(string)hash_file('sha256',$dump));
     }
 
-    private static function appliedEvidence(array $op,string $dir,Migration $migration,\mysqli $db): bool
+    private static function appliedEvidence(array $op,string $dir): bool
     {
         return (($op['migration_started']??false)===true && self::verifiedBackup($op,$dir)) ||
-            (self::retainedMigration($op) && $migration->rollbackCompatible($db));
+            self::retainedMigration($op);
     }
 
     /** Check before and again after draining; only the latter authorizes effects. */
@@ -107,7 +107,7 @@ final class Activation
             }
         }
         if (!$transition['rollback_compatible']) throw new \RuntimeException('rollback_incompatible');
-        if ($state!=='after' || !$migration->rollbackCompatible($db) || !self::appliedEvidence($op,$dir,$migration,$db))
+        if ($state!=='after' || !$migration->rollbackCompatible($db) || !self::appliedEvidence($op,$dir))
             throw new \RuntimeException('rollback_data_compatibility_unproven');
     }
 
@@ -136,7 +136,7 @@ final class Activation
                 self::checkRollback($op,$migration,$db,$schema,$fenced,$transition,$root,$dir);
             } elseif (!$fenced && $migration!==null) {
                 $state=$migration->inspect($db);
-                if ($state!=='before' && ($state!=='after' || !self::appliedEvidence($op,$dir,$migration,$db)))
+                if ($state!=='before' && ($state!=='after' || !self::appliedEvidence($op,$dir)))
                     throw new \RuntimeException('migration_state_requires_recovery');
             }
             if (!$fenced) {
@@ -199,7 +199,7 @@ final class Activation
                     $op['migration_started']=true;
                     $this->phase($op,'migrating');
                     $migration->apply($db);
-                } elseif ($state!=='after' || !self::appliedEvidence($op,$dir,$migration,$db)) {
+                } elseif ($state!=='after' || !self::appliedEvidence($op,$dir)) {
                     // A partial or unknown DDL/DML effect is not retried blindly.
                     throw new \RuntimeException('migration_state_requires_recovery');
                 }
@@ -226,7 +226,7 @@ final class Activation
                 'manifest'=>$after,'legacy'=>false,'adopted_at'=>gmdate('c')];
             $new['actual_schema']=$schemaAfter;
             if ($rollback && $migration!==null && $migration->inspect($db)==='after') {
-                if (!$migration->rollbackCompatible($db) || !self::appliedEvidence($op,$dir,$migration,$db))
+                if (!$migration->rollbackCompatible($db) || !self::appliedEvidence($op,$dir))
                     throw new \RuntimeException('rollback_migration_evidence_unproven');
                 $new['retained_migration']=self::migrationIdentity($op);
             }

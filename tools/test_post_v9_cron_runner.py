@@ -616,6 +616,8 @@ def main() -> None:
         private.mkdir(mode=0o700)
         activation = private / "activation.lock"
         activation.touch(mode=0o600)
+        proof_path=private/'cron-qualified.json'
+        proof_path.write_text('[]');proof_path.chmod(0o600)
         pending = private / "activation.pending"
         pending.touch(mode=0o600)
         paused = cmd(php, entrypoint, work, env)
@@ -632,12 +634,13 @@ def main() -> None:
                 check('inaccessible_adopted_gate_denies_cron',
                       not trace.exists() and 'achbot_activation_gate_unavailable' in inaccessible.stderr)
             finally: private.chmod(0o700)
+        proof_inode=proof_path.stat().st_ino
         proof=cmd(php,entrypoint,work,env,'--updater-doctor')
         receipt=json.loads((private/'cron-qualified.json').read_text())
         check('actual_coordinator_qualifies_both_leases_without_business_jobs',
               proof.returncode==0 and not trace.exists() and receipt['uid']==os.geteuid() and
               receipt['gate']['ino']==str(activation.stat().st_ino) and
-              (private/'cron-qualified.json').stat().st_mode&0o777==0o600)
+              proof_path.stat().st_mode&0o777==0o600 and proof_path.stat().st_ino==proof_inode)
         # Simulate a hard coordinator crash DURING a financial worker. The
         # orphan child must retain fd 3's kernel lease until that child exits.
         crash_release = root / "release-orphan"

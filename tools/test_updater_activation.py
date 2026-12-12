@@ -357,6 +357,9 @@ def ordinary_update(work,env,www,base,ctx,zipped,source,checks):
     storage=root/'.achbot-updater'
     installed=lambda:json.loads((storage/'installed.json').read_text())
     assert installed()['manifest']['candidate']==prior['candidate']
+    # The first failed attempt remains diagnostic; successful adoption adds
+    # no second redundant package directory.
+    assert len(list(storage.glob('operation-*/adoption')))==1
     opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),
         urllib.request.HTTPSHandler(context=ctx),urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
     def req(data=None):
@@ -513,6 +516,9 @@ def web_cases(work,env,checks):
             assert req(n,'health.php')[0]==200
             assert req(n,'health.php')[0]==200
             login(n)
+        for path in ('botRuntime.php','pay/Return.php','pay/Checkout.php','settings/CronExecution.php','update/identity.php'):
+            assert req('alpha',path)[0]==404,path
+        checks.append('internal_compositions_and_identity_not_public_endpoints')
         raw=json.dumps(dict(payment_id='owned-child',invoice_id='owned-invoice',order_id='updater-first-ipn',
             price_amount='2.05',price_currency='usd',payment_status='finished'),sort_keys=True,separators=(',',':')).encode()
         sig=hmac.new(MERCHANT.encode(),raw,hashlib.sha512).hexdigest()
