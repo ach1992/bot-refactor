@@ -9,6 +9,7 @@ if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
 require_once __DIR__.'/Database.php';
 require_once __DIR__.'/Migration.php';
 require_once __DIR__.'/Serving.php';
+require_once __DIR__.'/ArtifactLifecycle.php';
 
 /**
  * One activation state machine, called under the existing operation lease.
@@ -231,6 +232,12 @@ final class Activation
                 $new['retained_migration']=self::migrationIdentity($op);
             }
             $previousRecovery=$this->storage->read('recovery.json');
+            if (!$rollback && is_string($previousRecovery['id']??null) && $previousRecovery['id']!==$op['id']) {
+                // Record the obsolete point before replacing its pointer.
+                // Failure to record optional cleanup cannot invalidate an
+                // already verified activation; retain the old artifacts.
+                $op=(new ArtifactLifecycle($this->storage))->preserveBeforeReplacement($previousRecovery,$op,true);
+            }
             $this->storage->write('installed.json',$new);
             $this->phase($op,$rollback?'rolled_back':'complete');
             if (!$rollback) $this->storage->write('recovery.json',$op);
@@ -239,15 +246,6 @@ final class Activation
             // Release only after durable completion and actual web readiness.
             $this->storage->remove('activation.pending');
             $fenced=false;
-            if (!$rollback && is_string($previousRecovery['id']??null) && $previousRecovery['id']!==$op['id']) {
-                try { $this->storage->retireOperation($previousRecovery['id']); }
-                catch (\Throwable) {
-                    // Successful activation must not be misreported as
-                    // failed merely because older recovery cleanup failed.
-                    $op['cleanup_warning']='previous_recovery_cleanup_failed';
-                    $this->phase($op,'complete');
-                }
-            }
         } catch (\Throwable $e) {
             $pending=Gate::pending($root);
             $op['predecessor_recovery_available']=false;

@@ -1400,7 +1400,31 @@ def validate_proof(name: str, raw: str) -> dict:
                     "runtime_rollback_exact_modes", "third_version_not_overwritten",
                     "single_operation_lease", "independent_private_state",
                     "independent_local_credentials", "worker_survives_launch_process_exit",
-                    "worker_log_private"} <= set(proof.get("checks", []))):
+                    "worker_log_private", "active_lease_preserves_artifacts",
+                    "pending_activation_preserves_artifacts", "completed_artifacts_and_empty_orphan_retired",
+                    "recovery_diagnostics_and_unknown_files_preserved", "artifact_cleanup_idempotent",
+                    "exact_target_stage_rebuilt_before_rollback", "interrupted_stage_rebuild_resumes_exactly",
+                    "stage_rebuild_refuses_unknown_member", "stage_rebuild_failure_preserves_unknown_and_no_fence",
+                    "cleanup_failure_keeps_success_and_diagnostic", "cleanup_failure_retried_without_activation",
+                    "retirement_receipt_cannot_override_recovery_pointer",
+                    "superseded_recovery_retired_preserving_migration_evidence",
+                    "abandoned_preparation_reconciled_without_losing_recovery",
+                    "queued_worker_not_mistaken_for_abandonment",
+                    "failed_operation_diagnostic_survives_pointer_replacement",
+                    "predecessor_preservation_leaves_live_recovery_intact",
+                    "predecessor_preservation_copies_unique_evidence_not_verified_duplicates",
+                    "leaf_directory_sync_failure", "sync_failure_preserves_intent_and_no_fence",
+                    "resumed_reconstruction_syncs_leaf_root_and_parent",
+                    "resumed_retirement_keeps_changed_regular_member",
+                    "resumed_retirement_finishes_verified_members",
+                    "superseded_retirement_keeps_changed_regular_member",
+                    "abandoned_partial_operation_retires_only_proven_members",
+                    "pre_log_launch_error_retained_before_pointer_replacement",
+                    "historical_recovery_does_not_overwrite_later_failure",
+                    "receipt_updates_terminal_outcome_preserving_earlier_error",
+                    "receipt_failure_carries_exact_diagnostic_without_veto",
+                    "deferred_diagnostic_survives_failed_retry",
+                    "deferred_diagnostic_durably_reconciled_without_cleanup_authority"} <= set(proof.get("checks", []))):
         raise ValueError("updater foundation evidence incomplete")
     if name == "updater_database" and (
             proof.get("owned_database") is not True or proof.get("production_mutations") != 0

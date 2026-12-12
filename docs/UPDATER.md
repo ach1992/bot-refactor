@@ -232,6 +232,88 @@ update; an unexplained already-applied state is refused before maintenance. The 
 update replaces it. Failed/incomplete operation evidence is not removed
 as if it were a verified successful recovery.
 
+### Private artifact lifecycle
+
+After durable activation, the Updater verifies the installed target and
+retained predecessor, then retires redundant managed stage and download
+members. The recovery record keeps the exact manifests, transition and
+retirement intent. Each remaining file must match its recorded size and
+SHA-256 immediately before removal, including resumed and superseded
+cleanup. Unproven partial bytes and changed files remain in place with
+a specific cleanup reason; exact completed members of an interrupted
+preparation can still be retired. Before a normal rollback, the current
+Updater rebuilds, verifies and synchronizes the exact target stage and
+its directory entries from the installed managed files under the
+operation lease; the prior known-good worker therefore still
+has both identities for an interrupted rollback. Never manually remove
+the stage or backup from a pending operation. Use the installed Updater
+for normal rollback; the saved CLI remains the recovery route while
+activation is pending.
+
+The first transition into a lifecycle-aware release is still performed
+by its predecessor's worker. Complete the one-time evidence preservation
+below before that transition. Reconciliation runs automatically on the
+first authenticated normal panel load or the next CLI check/update.
+CLI status remains passive. Later lifecycle-aware workers also reconcile
+after completion. No time-based retention limit is imposed. Abandoned
+download/stage phases are reconciled only when the operation lease and
+exact installed identity prove preparation stopped; queued workers are
+not assumed abandoned. A valid recovery point, pending operation,
+migration dumps, useful diagnostics and unrecognized local files are
+preserved. Superseded recorded managed runtime members are retired
+when their references have been released; the just-completed rollback
+worker's backup is retained until superseded. A rollback into a release
+without lifecycle support may leave its reconstructed stage until the
+next lifecycle-aware installation; the current engine records the
+retirement receipt before dispatch. Terminal operation errors are retained
+before replacement of either operation or recovery pointers, even if a
+worker never created its log. A later terminal outcome updates the receipt
+without erasing distinct earlier errors. If the optional receipt cannot
+be written, compact evidence and a cleanup warning travel in durable
+operation state until reconciliation succeeds. Unclassified nonempty
+legacy operation directories remain available for diagnosis. Cleanup
+failures are separately reported and can be retried without changing a
+verified activation result. Private configuration and the original Cron
+lease are never managed by this cleanup.
+
+#### One-time transition from v0.18.2
+
+The published v0.18.2 worker recursively removes its superseded recovery
+directory after successful activation. The incoming runtime cannot
+intercept that behavior. Before updating a v0.18.2 installation (also
+after rolling back into that older engine), preserve its unique local
+recovery and terminal-operation evidence using the **incoming release's
+verified matching source archive**, extracted outside the served root.
+Use the existing web filesystem owner and qualified PHP CLI:
+
+```sh
+BOT_ROOT=/absolute/bot/path
+SOURCE_ROOT=/private/verified/incoming-release-source
+runuser -u "$WEB_USER" -- "$PHP_BIN" \
+  "$SOURCE_ROOT/tools/preserve_updater_predecessor.php" "$BOT_ROOT"
+```
+
+The source-only helper uses the installation operation lease, verifies
+the installed managed identity, copies the current recovery/terminal
+metadata and unique local files (including diagnostics and migration
+dumps), and excludes byte-identical managed stage, backup and pinned
+download duplicates. It neither patches the published predecessor nor
+changes its live recovery pointer or managed files. A successful result
+names a private `preserved-...` directory with a verified inventory in
+`receipt.json`; a fresh installation without previous operations returns
+`no_previous_operation`. The saved directory is diagnostic/recovery
+evidence, **not** a directly executable rollback point.
+
+Run immediately before the ordinary update, with no intervening
+update/rollback or manual artifact changes; if the referenced operation
+changes, repeat preservation for the new state. Keep the existing
+private-path denial. If preservation fails, resolve the reported issue
+or manually preserve the needed evidence before proceeding; an incomplete
+`preserving-...` directory is not a completed receipt. Never remove the
+original active recovery directory yourself. Once the new installation
+is verified, use its normal Updater. This procedure is not a recurring
+runtime dependency, a new updater admission gate, or a database restore.
+
 ## Release-owned transition
 
 Maintain update/transition.json in the matching source for each new

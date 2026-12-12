@@ -270,6 +270,9 @@ final class Releases
         }
         self::asset($assets['sums'], $directory . '/SHA256SUMS');
         $assets = self::checksums((string)file_get_contents($directory . '/SHA256SUMS'), $assets);
+        // Record the observed identity of a successfully obtained checksum
+        // list even if GitHub did not advertise its digest.
+        $assets['sums']['sha256'] ??= hash_file('sha256',$directory.'/SHA256SUMS');
         self::asset($assets['manifest'], $directory . '/manifest.json');
         $manifest = Package::manifest((string)file_get_contents($directory . '/manifest.json'), $assets['manifest']['sha256']);
         if ($manifest['candidate'] !== self::tagCommit($tag)) {

@@ -12,6 +12,7 @@ use AchBot\Updater\Instance;
 use AchBot\Updater\Storage;
 use AchBot\Updater\Preparation;
 use AchBot\Updater\Releases;
+use AchBot\Updater\ArtifactLifecycle;
 
 header('Cache-Control: no-store, max-age=0');
 header('Referrer-Policy: no-referrer');
@@ -99,11 +100,16 @@ if ($authorized) {
     try {
         $storage=new Storage($root);
         $engine=new Preparation($instance,$storage);
+        // The first transition into this release may have been performed
+        // by its older predecessor worker. Reconcile on the first normal
+        // authenticated panel load, never from the pending backup panel.
+        if ($method==='GET' && $codeRoot===$root)
+            (new ArtifactLifecycle($storage))->reconcile();
         $check=$storage->read('check.json');
         $status=$engine->status();
         if ($method==='POST' && $error===null) {
             $action=$_POST['action']??null;
-            if ($action==='check') $check=$engine->check();
+            if ($action==='check') {$check=$engine->check();$status=$engine->status();}
             elseif (in_array($action,['update','recover','rollback'],true)) {
                 if ($action==='update') {
                     if ($codeRoot!==$root) { header('Location: ./',true,303);exit; }
@@ -141,17 +147,46 @@ function achbotUpdaterPhaseLabel(string $phase): string {
         'postflight'=>'Verifying installation',
         'recover_queued'=>'Recovery queued',
         'rollback_queued'=>'Rollback queued',
-        'failed_before_activation'=>'Update failed before activation',
+        'failed_before_activation'=>'Failed before activation',
         'recovery_required'=>'Recovery required',
-        'complete'=>'Update completed',
-        'rolled_back'=>'Rollback completed',
+        'complete'=>'Installation verified',
+        'rolled_back'=>'Previous installation verified',
         default=>'Operation status unavailable',
     };
 }
 
+function achbotUpdaterErrorAdvice(string $error,bool $pending): string {
+    $code=explode(':',$error,2)[0];
+    return match($code) {
+        'worker_php_cli_unavailable','worker_process_unavailable','worker_detach_unavailable','worker_launch_failed'
+            =>'The update worker could not start. Verify the PHP CLI and Updater host setup before retrying.',
+        'github_unavailable','release_assets_changed','release_selection_changed_check_again'
+            =>'The release information could not be confirmed. Check for updates again before retrying.',
+        'release_asset_digest_mismatch','release_asset_size_mismatch','archive_digest_mismatch','manifest_digest_mismatch'
+            =>'The downloaded release could not be verified. Check for updates and retry with the official release.',
+        'private_storage_http_unproven','private_storage_unsafe','private_storage_file_unsafe'
+            =>'Updater private storage could not be verified. Check the host privacy and file permissions before retrying.',
+        'cron_activation_participation_unproven'
+            =>'The scheduler participation is not verified. Complete the Updater and Cron doctor checks.',
+        'installed_member_mismatch','managed_member_unknown','managed_member_missing','stage_restore_identity_changed','stage_restore_member_mismatch'
+            =>'Managed files do not match the expected release. Verify the installation before continuing.',
+        'interrupted_preparation'
+            =>'Preparation was interrupted before activation. Check for updates and retry when ready.',
+        'database_dump_failed','database_dump_incomplete','migration_backup_unverified'
+            =>'The database backup could not be verified. Check the backup setup before continuing.',
+        'rollback_incompatible','rollback_data_compatibility_unproven','rollback_unavailable'
+            =>'Rollback could not be verified for the current installation and data. Review the recovery details.',
+        'migration_state_requires_recovery','migration_apply_failed','migration_after_state_unproven'
+            =>'The migration state needs attention. Follow the release-specific recovery instructions; do not replay the migration blindly.',
+        default=>$pending
+            ?'The operation could not finish. Review the recovery details and use an available recovery action.'
+            :'The request could not finish. Review the technical details before trying again.',
+    };
+}
+
 $installed=$status['installed']??null;
-$latest=$check['latest']??null;
 $matchingCheck=is_array($check) && ($check['installed']??null)===$installed;
+$latest=$matchingCheck?($check['latest']??null):null;
 $next=$matchingCheck?($check['next']??null):null;
 $canUpdate=!empty($status['can_update']) && $matchingCheck && $next!==null;
 $op=is_array($status['operation']??null)?$status['operation']:null;
@@ -161,19 +196,39 @@ $canRecover=!empty($status['can_recover']);
 $canRollback=!empty($status['can_rollback']);
 $pending=!empty($status['activation_pending']);
 $terminal=in_array($phase,['complete','rolled_back','failed_before_activation'],true);
+$direction=$op['direction']??'forward';
+$destination=$op['destination']??$op['target']??null;
+$operationError=is_string($op['error']??null)?$op['error']:null;
+$cleanupWarning=is_string($op['cleanup_warning']??null)?$op['cleanup_warning']:null;
+$requestCode=is_string($error)&&preg_match('/\A[a-z][a-z0-9_]*(?::[A-Za-z0-9_.\/-]+){0,3}\z/D',$error)?$error:null;
 $tone='neutral';
+$phaseLabel=$op===null?($installed!==null?'No update in progress':'Operation status not verified')
+    :achbotUpdaterPhaseLabel((string)$phase);
 if ($active) {
-    $headline='Update in progress';
-    $description='The operation is running. Follow its status below.';
+    $headline=$direction==='rollback'?'Rollback in progress':($pending&&$phase==='recover_queued'?'Recovery in progress':'Update in progress');
+    if ($pending&&$terminal) $phaseLabel='Finalizing activation';
+    $description='The operation is running. You may safely close this page; status refreshes automatically.';
     $tone='accent';
 } elseif ($pending || $phase==='recovery_required') {
     $headline='Recovery required';
-    $description='Review the operation details and available recovery actions below.';
+    $description='Activation is not complete. Use an available recovery action before normal service resumes.';
     $tone='warning';
 } elseif ($op!==null && !$terminal) {
     $headline='Operation awaiting continuation';
-    $description='No active operation was observed. Refresh the status or use an available recovery action.';
+    $description='No active worker was observed. Refresh the status or use an available recovery action.';
     $tone='warning';
+} elseif ($phase==='failed_before_activation') {
+    $headline=$direction==='rollback'?'Rollback failed':'Update failed';
+    $description='The operation failed before activation. The existing installation was not replaced by this operation.';
+    $tone='danger';
+} elseif ($phase==='complete') {
+    $headline='Update completed';
+    $description='The new release has been installed and verified.';
+    $tone='success';
+} elseif ($phase==='rolled_back') {
+    $headline='Rollback completed';
+    $description='The previous release has been restored and verified.';
+    $tone='success';
 } elseif (($status['legacy']??null)===true) {
     $headline='Local setup required';
     $description='Complete the initial Updater adoption on the server before installing updates.';
@@ -233,29 +288,27 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #769c
 .panel-body{padding:24px}.panel h2{margin-bottom:10px}
 .state{display:flex;align-items:center;gap:8px;font-size:.88rem;font-weight:680;color:var(--muted);margin-bottom:15px}
 .state::before{content:"";display:block;width:9px;height:9px;border-radius:50%;background:currentColor;flex:0 0 9px}
-.state.accent{color:#2854b8}.state.success{color:var(--success)}.state.warning{color:var(--warning)}
-.versions{display:grid;grid-template-columns:minmax(0,1fr) 32px minmax(0,1fr);gap:16px;align-items:center;margin:23px 0 18px}
+.state.accent{color:#2854b8}.state.success{color:var(--success)}.state.warning{color:var(--warning)}.state.danger{color:var(--danger)}
+.versions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;align-items:start;margin:18px 0 4px}
 .version-label{font-size:.84rem;color:var(--muted);margin-bottom:6px}
 .version-value{font-size:clamp(1.3rem,4vw,1.9rem);line-height:1.2;letter-spacing:-.045em;font-weight:740;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-.version-arrow{text-align:center;color:#75849b;font-size:1.5rem}
-.panel-footer{background:#fbfcfe;border-top:1px solid var(--border);padding:16px 24px;display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
 .actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.actions form,.topbar form,.page-heading form{margin:0}
 .status-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap}
-.status-heading h2{margin-bottom:5px}
+.status-heading h2{margin-bottom:5px;font-size:1.22rem;line-height:1.35}.status-copy{margin:14px 0 17px}.status-copy p+p{margin-top:7px}.status-copy .notice{margin-top:12px;margin-bottom:0}.status-phase{font-weight:650;color:var(--ink)}.progress{height:6px;background:#e3eaf4;border-radius:99px;overflow:hidden;margin-top:15px}.progress span{display:block;width:34%;height:100%;background:var(--accent);border-radius:99px;animation:updater-progress 1.8s ease-in-out infinite alternate}@keyframes updater-progress{from{transform:translateX(0)}to{transform:translateX(194%)}}@media(prefers-reduced-motion:reduce){.progress span{animation:none;width:100%;background:repeating-linear-gradient(135deg,var(--accent),var(--accent) 8px,#9eb5eb 8px,#9eb5eb 15px)}}
 .facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 24px;margin:20px 0}
 .facts dt{color:var(--muted);font-size:.82rem;margin-bottom:4px}.facts dd{margin:0;font-size:.91rem;font-weight:560;overflow-wrap:anywhere}
 .release-notes{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;color:#34455d;font:inherit;font-size:.9rem}
 .notice{border:1px solid #edc9c9;background:#fff5f5;color:var(--danger);padding:12px 15px;border-radius:9px;overflow-wrap:anywhere;margin-bottom:16px;font-size:.88rem}
 .notice p+p{margin-top:4px}
 .panel .notice{margin:0 0 16px}.login-card .notice{margin:0 0 20px}
-.footer-note{font-size:.78rem;color:var(--muted);overflow-wrap:anywhere;margin-top:17px}
+.warning-note{color:var(--warning);font-size:.85rem;margin:12px 0}.disclosure summary{padding:18px 24px;cursor:pointer;font-weight:680;list-style-position:inside;overflow-wrap:anywhere}.disclosure summary:focus-visible{outline:3px solid #769cf8;outline-offset:-4px}.disclosure[open] summary{border-bottom:1px solid var(--border)}.disclosure .panel-body{padding-top:16px}.disclosure .facts{margin:0}.footer-note{font-size:.78rem;color:var(--muted);overflow-wrap:anywhere;margin-top:17px}
 @media(max-width:520px){
 .topbar-inner{padding:12px 16px;min-height:64px}.brand-meta{gap:2px 10px}.brand-mark{width:30px;height:30px;flex-basis:30px}
 main{padding:28px 16px 40px}.login-area{padding:22px 16px 40px}.login-card{padding:24px}
-.panel-body{padding:18px}.panel-footer{padding:14px 18px}.versions{grid-template-columns:minmax(0,1fr) 22px minmax(0,1fr);gap:9px}
+.panel-body{padding:18px}.versions{grid-template-columns:minmax(0,1fr);gap:12px}.versions>div{display:flex;justify-content:space-between;align-items:center;gap:16px}.version-label{margin:0}.version-value{font-size:1.2rem;text-align:right}.disclosure summary{padding:16px 18px}.actions form,.actions .button{max-width:100%}
 .facts{grid-template-columns:minmax(0,1fr);gap:12px}.page-heading{margin-bottom:18px}
 }
-@media(max-width:340px){.versions{grid-template-columns:1fr;gap:12px}.version-arrow{text-align:left;transform:none}.brand-meta .muted{display:none}}
+@media(max-width:340px){.versions>div{align-items:flex-start;flex-direction:column;gap:4px}.version-value{text-align:left}.brand-meta .muted{display:none}}
 </style>
 </head>
 <body>
@@ -285,48 +338,54 @@ main{padding:28px 16px 40px}.login-area{padding:22px 16px 40px}.login-card{paddi
 </main>
 <?php else:?>
 <main>
-<div class="page-heading"><div><h1>Software updates</h1><p class="muted">Installation: <bdi><?=achbotUpdaterEscape($instance->identity)?></bdi></p></div>
-<form method="post"><?php achbotUpdaterCsrf($csrf);?><button class="secondary" name="action" value="check">Check for updates</button></form></div>
-<?php if($error!==null):?><div class="notice" role="alert"><p>Request could not be completed.</p><?php if(preg_match('/\A[a-z][a-z0-9_]*(?::[A-Za-z0-9_.\/-]+){0,3}\z/D',$error)):?><code><?=achbotUpdaterEscape($error)?></code><?php else:?><p><?=achbotUpdaterEscape($error)?></p><?php endif;?></div><?php endif;?>
+<div class="page-heading"><div><h1>Software updates</h1><p class="muted">Installation: <bdi><?=achbotUpdaterEscape($instance->identity)?></bdi></p></div></div>
 <div class="stack">
-<section class="panel" aria-labelledby="version-heading">
-<div class="panel-body">
-<h2 id="version-heading" class="state <?=$tone?>"><?=achbotUpdaterEscape($headline)?></h2>
+<section class="panel" aria-labelledby="operation-heading"><div class="panel-body">
+<div class="status-heading"><div>
+<h2 id="operation-heading" class="state <?=$tone?>"><?=achbotUpdaterEscape($headline)?></h2>
+<p class="status-phase"><?=achbotUpdaterEscape($phaseLabel)?><?php if($destination!==null && ($active || !$terminal || $pending)):?> &middot; <bdi><?=achbotUpdaterEscape($destination)?></bdi><?php endif;?></p>
+</div></div>
+<?php if($active):?><div class="progress" role="progressbar" aria-label="Operation in progress"><span></span></div><?php endif;?>
+<div class="status-copy"><p><?=achbotUpdaterEscape($description)?></p>
+<?php if($operationError!==null):?><div class="notice" role="alert"><p><?=achbotUpdaterEscape(achbotUpdaterErrorAdvice($operationError,$pending))?></p></div><?php endif;?>
+<?php if($error!==null):?><div class="notice" role="alert"><p><?=achbotUpdaterEscape($requestCode!==null?achbotUpdaterErrorAdvice($requestCode,$pending):$error)?></p></div><?php endif;?>
+<?php if($cleanupWarning!==null):?><p class="warning-note">Artifact cleanup is incomplete. The recorded operation result is unchanged; details are available below.</p><?php endif;?>
+<?php if($canUpdate && $terminal):?><p class="muted">The next stable release is available to install.</p><?php endif;?>
+</div>
+<div class="actions">
+<?php if($canRecover):?><form method="post"><?php achbotUpdaterCsrf($csrf);?><button name="action" value="recover">Resume / recover</button></form><?php endif;?>
+<?php if($canUpdate):?><form method="post"><?php achbotUpdaterCsrf($csrf);?><input type="hidden" name="release_id" value="<?=achbotUpdaterEscape($check['next_release_id'])?>"><button name="action" value="update">Update to <bdi><?=achbotUpdaterEscape($next)?></bdi></button></form><?php endif;?>
+<?php if($canRollback):?><form method="post"><?php achbotUpdaterCsrf($csrf);?><button class="secondary" name="action" value="rollback">Rollback to previous version</button></form><?php endif;?>
+<a class="button <?=$active?'':'secondary'?>" href="./">Refresh status</a>
+<form method="post"><?php achbotUpdaterCsrf($csrf);?><button class="<?=!$active&&!$canRecover&&!$canUpdate?'':'secondary'?>" name="action" value="check">Check for updates</button></form>
+</div>
+<?php if($canRollback && !empty($status['rollback_requires_data_check'])):?><p class="footer-note">Database compatibility is checked before rollback.</p><?php endif;?>
+</div></section>
+<section class="panel" aria-labelledby="version-heading"><div class="panel-body">
+<div class="status-heading"><h2 id="version-heading">Versions</h2><span class="muted">Stable channel</span></div>
 <div class="versions">
 <div><div class="version-label">Installed version</div><div class="version-value"><bdi><?=achbotUpdaterEscape($installed??'Not verified')?></bdi></div></div>
-<div class="version-arrow" aria-hidden="true">&#8594;</div>
-<div><div class="version-label"><?=$next!==null?'Next stable version':'Latest stable version'?></div><div class="version-value"><bdi><?=achbotUpdaterEscape($next??$latest??'Not checked')?></bdi></div></div>
+<div><div class="version-label">Next stable version</div><div class="version-value"><bdi><?=achbotUpdaterEscape($next??($matchingCheck?'None':'Not checked'))?></bdi></div></div>
+<div><div class="version-label">Latest stable version</div><div class="version-value"><bdi><?=achbotUpdaterEscape($latest??'Not checked')?></bdi></div></div>
 </div>
-<p class="muted"><?=achbotUpdaterEscape($description)?></p>
-</div>
-<div class="panel-footer">
-<span class="muted"><?php if($next!==null):?>Latest stable: <bdi><?=achbotUpdaterEscape($latest??'Not checked')?></bdi><?php else:?>Stable release channel<?php endif;?></span>
-<?php if($canUpdate):?>
-<form method="post"><?php achbotUpdaterCsrf($csrf);?><input type="hidden" name="release_id" value="<?=achbotUpdaterEscape($check['next_release_id'])?>"><button name="action" value="update">Update to <bdi><?=achbotUpdaterEscape($next)?></bdi></button></form>
-<?php endif;?>
-</div>
-</section>
-<section class="panel" aria-labelledby="operation-heading"><div class="panel-body">
-<div class="status-heading"><div><h2 id="operation-heading">Update status</h2><p class="muted"><?php if($op!==null):?><?=achbotUpdaterEscape(achbotUpdaterPhaseLabel((string)$phase))?><?php else:?><?=$installed!==null?'No update in progress':'Operation status not verified'?><?php endif;?></p></div><a class="button secondary" href="./">Refresh status</a></div>
-<?php if($op!==null):?>
-<dl class="facts"><div><dt>Phase</dt><dd><code><?=achbotUpdaterEscape($phase)?></code></dd></div>
-<div><dt>Target version</dt><dd><bdi><?=achbotUpdaterEscape($op['target']??'Not available')?></bdi></dd></div>
-<div><dt>Operation ID</dt><dd><code><?=achbotUpdaterEscape($op['id'])?></code></dd></div>
-<div><dt>Last activity (UTC)</dt><dd><bdi><?=achbotUpdaterEscape($op['updated_at'])?></bdi></dd></div></dl>
-<?php if($op['error']!==null):?><div class="notice" role="alert"><p>Operation reported an error.</p><code><?=achbotUpdaterEscape($op['error'])?></code></div><?php endif;?>
-<?php if($active):?><p class="muted">Status refreshes automatically while the operation is running.</p><?php endif;?>
-<?php if($canRecover || $canRollback):?><div class="actions">
-<?php if($canRecover):?><form method="post"><?php achbotUpdaterCsrf($csrf);?><button name="action" value="recover">Resume / recover</button></form><?php endif;?>
-<?php if($canRollback):?><form method="post"><?php achbotUpdaterCsrf($csrf);?><button class="secondary" name="action" value="rollback">Rollback to previous version</button></form><?php endif;?>
-</div><?php endif;?>
-<?php if($canRollback):?><p class="footer-note">Rollback available.<?php if(!empty($status['rollback_requires_data_check'])):?> Database compatibility is checked before rollback.<?php endif;?></p><?php endif;?>
-<?php endif;?>
 </div></section>
+<?php if($op!==null || $requestCode!==null):?>
+<details class="panel disclosure"><summary>Technical details</summary><div class="panel-body">
+<dl class="facts">
+<?php if($op!==null):?><div><dt>Phase</dt><dd><code><?=achbotUpdaterEscape($phase)?></code></dd></div>
+<div><dt>Target version</dt><dd><bdi><?=achbotUpdaterEscape($destination??'Not available')?></bdi></dd></div>
+<div><dt>Operation ID</dt><dd><code><?=achbotUpdaterEscape($op['id'])?></code></dd></div>
+<div><dt>Last activity (UTC)</dt><dd><bdi><?=achbotUpdaterEscape($op['updated_at'])?></bdi></dd></div><?php endif;?>
+<?php if($operationError!==null):?><div><dt>Operation error</dt><dd><code><?=achbotUpdaterEscape($operationError)?></code></dd></div><?php endif;?>
+<?php if($requestCode!==null):?><div><dt>Request error</dt><dd><code><?=achbotUpdaterEscape($requestCode)?></code></dd></div><?php endif;?>
+<?php if($cleanupWarning!==null):?><div><dt>Cleanup warning</dt><dd><code><?=achbotUpdaterEscape($cleanupWarning)?></code></dd></div><?php endif;?>
+</dl></div></details>
+<?php endif;?>
 <?php if($matchingCheck && is_string($check['notes']??null)&&$check['notes']!==''):?>
-<section class="panel" aria-labelledby="notes-heading"><div class="panel-body"><h2 id="notes-heading">Release notes<?php if($next!==null):?> &middot; <bdi><?=achbotUpdaterEscape($next)?></bdi><?php endif;?></h2><pre class="release-notes" dir="auto"><?=achbotUpdaterEscape($check['notes'])?></pre></div></section>
+<details class="panel disclosure"><summary>Release notes<?php if($next!==null):?> &middot; <bdi><?=achbotUpdaterEscape($next)?></bdi><?php endif;?></summary><div class="panel-body"><pre class="release-notes" dir="auto"><?=achbotUpdaterEscape($check['notes'])?></pre></div></details>
 <?php endif;?>
 </div>
-<p class="footer-note">Stable channel &middot; Last checked: <?php if(is_string($check['checked_at']??null)):?><bdi><?=achbotUpdaterEscape($check['checked_at'])?></bdi><?php else:?>Not checked<?php endif;?></p>
+<p class="footer-note">Stable channel &middot; Last checked: <?php if($matchingCheck && is_string($check['checked_at']??null)):?><bdi><?=achbotUpdaterEscape($check['checked_at'])?></bdi><?php else:?>Not checked<?php endif;?></p>
 </main>
 <?php endif;?>
 </body></html>

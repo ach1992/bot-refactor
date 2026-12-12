@@ -16,7 +16,7 @@ require_once __DIR__.'/Package.php';
  */
 final class RuntimeFiles
 {
-    private static function matches(string $file, array $record): bool
+    public static function matches(string $file, array $record): bool
     {
         clearstatcache(true, $file);
         return is_file($file) && filesize($file) === $record['size'] &&
@@ -86,8 +86,13 @@ final class RuntimeFiles
 
     private static function syncParent(string $path): void
     {
+        self::syncDirectory(dirname($path));
+    }
+
+    private static function syncDirectory(string $directory): void
+    {
         if (!function_exists('fsync')) return;
-        $fp=@fopen(dirname($path),'r');
+        $fp=@fopen($directory,'r');
         if (!$fp) throw new \RuntimeException('runtime_directory_sync_failed');
         try {
             if (!fsync($fp)) throw new \RuntimeException('runtime_directory_sync_failed');
@@ -143,6 +148,36 @@ final class RuntimeFiles
         }
         Package::verifyInstalled($backup,$manifest);
         return $modes;
+    }
+
+    /**
+     * Complete an intentionally retired target stage from the verified live
+     * target before rollback is admitted. Existing members must match; an
+     * interrupted reconstruction can resume without overwriting unknown data.
+     */
+    public static function restoreStage(string $root,array $manifest,string $stage): void
+    {
+        Package::verifyInstalled($root,$manifest);
+        if (!is_dir($stage) || realpath($stage)!==$stage)
+            throw new \RuntimeException('stage_restore_directory_invalid');
+        $directories=[$stage=>true];
+        foreach ($manifest['files'] as $name=>$record) {
+            $target=Package::path($stage,$name,true);
+            for ($dir=dirname($target);$dir!==$stage;$dir=dirname($dir)) $directories[$dir]=true;
+            if (is_file($target)) {
+                if (!self::matches($target,$record))
+                    throw new \RuntimeException('stage_restore_member_mismatch:'.$name);
+                continue;
+            }
+            self::copy(Package::path($root,$name),$target,$record,0600,false);
+        }
+        Package::verifyInstalled($stage,$manifest);
+        // Persist the reconstructed directory entries before the recovery
+        // record can declare the stage fully available again.
+        $paths=array_keys($directories);
+        usort($paths,static fn(string $a,string $b):int=>strlen($b)<=>strlen($a));
+        foreach ($paths as $dir) self::syncDirectory($dir);
+        self::syncParent($stage);
     }
 
     /**

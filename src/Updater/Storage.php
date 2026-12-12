@@ -37,16 +37,17 @@ final class Storage
         }
     }
 
-    private function file(string $name): string
+    private function file(string $name, ?string $directory = null): string
     {
         if (preg_match('/\A[A-Za-z0-9][A-Za-z0-9_.-]*\z/D', $name) !== 1) {
             throw new \RuntimeException('private_storage_name_invalid');
         }
-        $path = $this->directory.'/'.$name;
+        $directory ??= $this->directory;
+        $path = $directory.'/'.$name;
         clearstatcache(true, $path);
         $stat = @lstat($path);
         if ($stat && (($stat['mode'] & 0170000) !== 0100000 || $stat['nlink'] !== 1 ||
-            ($stat['mode'] & 0077) !== 0 || $stat['uid'] !== fileowner($this->directory))) {
+            ($stat['mode'] & 0077) !== 0 || $stat['uid'] !== fileowner($directory))) {
             throw new \RuntimeException('private_storage_file_unsafe');
         }
         return $path;
@@ -85,7 +86,11 @@ final class Storage
 
     public function read(string $name): ?array
     {
-        $path = $this->file($name);
+        return $this->readPath($this->file($name));
+    }
+
+    private function readPath(string $path): ?array
+    {
         if (!is_file($path)) return null;
         $raw = file_get_contents($path);
         if ($raw === false) throw new \RuntimeException('private_state_unreadable');
@@ -97,8 +102,12 @@ final class Storage
     /** Atomic replacement; a crash can never publish a half JSON document. */
     public function write(string $name, array $value): void
     {
-        $path = $this->file($name);
-        $temp = $this->directory.'/write-'.bin2hex(random_bytes(16));
+        $this->writePath($this->file($name),$value);
+    }
+
+    private function writePath(string $path,array $value): void
+    {
+        $temp = dirname($path).'/write-'.bin2hex(random_bytes(16));
         $old = umask(0077);
         try { $fp = @fopen($temp, 'xb'); } finally { umask($old); }
         if ($fp === false) throw new \RuntimeException('private_state_create_failed');
@@ -111,17 +120,17 @@ final class Storage
             fclose($fp);
             $fp = null;
             if (!rename($temp, $path)) throw new \RuntimeException('private_state_publish_failed');
-            $this->syncDirectory();
+            $this->syncDirectory(dirname($path));
         } finally {
             if (is_resource($fp)) fclose($fp);
             if (is_file($temp)) @unlink($temp);
         }
     }
 
-    private function syncDirectory(): void
+    public function syncDirectory(?string $directory = null): void
     {
         if (!function_exists('fsync')) return;
-        $fp = @fopen($this->directory, 'r');
+        $fp = @fopen($directory ?? $this->directory, 'r');
         if ($fp === false) throw new \RuntimeException('private_directory_sync_failed');
         try {
             if (!fsync($fp)) throw new \RuntimeException('private_directory_sync_failed');
@@ -151,22 +160,36 @@ final class Storage
         return $path;
     }
 
-    /** Retire only a superseded, updater-owned recovery operation. */
-    public function retireOperation(string $id): void
+    /** Durable, operation-local cleanup/evidence record, separate from active state. */
+    public function retirement(string $id): ?array
+    {
+        return $this->readPath($this->file('retirement.json',$this->operation($id)));
+    }
+
+    public function writeRetirement(string $id,array $record): void
+    {
+        $this->writePath($this->file('retirement.json',$this->operation($id)),$record);
+    }
+
+    public function removeRetirement(string $id): void
+    {
+        $directory=$this->operation($id);
+        $path=$this->file('retirement.json',$directory);
+        if (is_file($path)) {
+            if (!unlink($path)) throw new \RuntimeException('operation_cleanup_failed');
+            $this->syncDirectory($directory);
+        }
+    }
+
+    /** Only remove a proven unreferenced, empty operation directory. */
+    public function removeEmptyOperation(string $id): void
     {
         foreach (['operation.json','recovery.json','activation.pending'] as $record)
-            if (($this->read($record)['id']??null)===$id)
-                throw new \RuntimeException('active_operation_retention_required');
+            if (($this->read($record)['id']??null)===$id) return;
+        $path=$this->directory.'/operation-'.$id;
+        if (@lstat($path)===false) return;
         $dir=$this->operation($id);
-        $iterator=new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator($dir,\FilesystemIterator::SKIP_DOTS),
-            \RecursiveIteratorIterator::CHILD_FIRST);
-        foreach ($iterator as $entry) {
-            $path=$entry->getPathname();
-            if ($entry->isDir() && !$entry->isLink()) {
-                if (!rmdir($path)) throw new \RuntimeException('operation_cleanup_failed');
-            } elseif (!unlink($path)) throw new \RuntimeException('operation_cleanup_failed');
-        }
+        if (scandir($dir)!==['.','..']) return;
         if (!rmdir($dir)) throw new \RuntimeException('operation_cleanup_failed');
         $this->syncDirectory();
     }

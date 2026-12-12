@@ -272,14 +272,16 @@ def qualify_cron(env,root):
     proof=json.loads((root/'.achbot-updater/cron-qualified.json').read_text())
     assert proof['uid']==os.geteuid() and proof['gate']['ino']==str((root/'.achbot-updater/activation.lock').stat().st_ino)
 
-def ordinary_update(work,env,www,base,ctx,zipped,source,checks):
+def ordinary_update(work,env,www,base,ctx,zipped,source,checks,predecessor=None):
     """Substitute only the external response transport in a disposable copy.
     The exact production catalog, pinning, checksum, ZIP staging, panel, CLI
     and activation logic must consume these synthetic adjacent releases.
     No fixture release is published; actual official TLS delivery is separate.
     """
     root=www/'ordinary';root.mkdir()
-    with zipfile.ZipFile(io.BytesIO(zipped)) as archive:archive.extractall(root)
+    prior_zip,prior_source=predecessor or (zipped,source)
+    with zipfile.ZipFile(io.BytesIO(prior_zip)) as archive:archive.extractall(root)
+    (root/'update/.user.ini').write_text('fixture local setting')
     config(root,base+'/ordinary',owned.NAMES[0])
     fixture=work/'release-responses';fixture.mkdir()
     mapping=fixture/'responses.json'
@@ -302,7 +304,7 @@ def ordinary_update(work,env,www,base,ctx,zipped,source,checks):
 
 """.replace('FIXTURE_MAP',json.dumps(str(mapping)))
     transport.write_text(code[:start]+substitute+code[end:])
-    prior=copy.deepcopy(source)
+    prior=copy.deepcopy(prior_source)
     target=copy.deepcopy(source)
     rows=[];responses={}
     api='https://api.github.com/repositories/1414837380'
@@ -433,6 +435,54 @@ def ordinary_update(work,env,www,base,ctx,zipped,source,checks):
     assert failed['error']=='release_asset_digest_mismatch',failed.get('error')
     assert installed()['manifest']['candidate']==prior['candidate']
     assert digest_rows(work,env,owned.NAMES[0])==original_data
+    preserved=None
+    if predecessor:
+        # An installed predecessor is normally not freshly adopted: it has
+        # a retained completed recovery point. Model a previously verified
+        # adjacent activation, including unique local and migration evidence.
+        rid='c'*32;rd=storage/('operation-'+rid);rd.mkdir(mode=0o700)
+        previous=copy.deepcopy(prior)
+        previous_identity=identify(previous,'v98.9.9')
+        previous_zip=fixture_zip(lambda name:previous_identity if name==package_current.IDENTITY_MEMBER
+            else (root/name).read_bytes(),previous)
+        previous['zip_sha256']=sha(previous_zip)
+        for folder,payload in [('backup',previous_zip),('stage',fixture_zip(
+                lambda name:(root/name).read_bytes(),prior))]:
+            dest=rd/folder;dest.mkdir(mode=0o700)
+            with zipfile.ZipFile(io.BytesIO(payload)) as archive:archive.extractall(dest)
+        (rd/'worker.log').write_bytes(b'predecessor diagnostic evidence')
+        (rd/'backup/operator-note.txt').write_bytes(b'unmanaged predecessor evidence')
+        dbdir='database-'+'d'*24;(rd/dbdir).mkdir(mode=0o700)
+        dump=b'-- representative prior migration recovery evidence\n'
+        (rd/dbdir/'database.sql').write_bytes(dump)
+        (rd/'stage/operator-note.txt').write_bytes(b'unclassified local evidence')
+        # Both managed identities remain exact before the predecessor's
+        # recursive retirement. The migration dump is representative evidence.
+        for folder,manifest in [('backup',previous),('stage',prior)]:
+            assert all(sha((rd/folder/name).read_bytes())==record['sha256']
+                for name,record in manifest['files'].items())
+        rec={'id':rid,'phase':'complete','direction':'forward','target':'v99.0.0',
+            'before':{'tag':'v98.9.9','manifest':previous,'legacy':False},
+            'after':{'tag':'v99.0.0','manifest':prior},'error':None,
+            'serving':{'candidate':prior['candidate'],'tree':prior['tree']},
+            'database_backup':{'directory':dbdir,'sha256':sha(dump)},
+            'updated_at':'2026-12-12T00:00:00Z'}
+        recpath=storage/'recovery.json'
+        recpath.write_text(json.dumps(rec));recpath.chmod(0o600)
+        opbytes=(storage/'operation.json').read_bytes()
+        recbytes=recpath.read_bytes()
+        receipt=json.loads(php(env,str(ROOT/'tools/preserve_updater_predecessor.php'),str(root)))
+        preserved=storage/receipt['preserved'];evidence=preserved/('operation-'+rid)
+        assert receipt['recovery_id']==rid and receipt['operation_id']==failed['id']
+        assert recpath.read_bytes()==recbytes and (storage/'operation.json').read_bytes()==opbytes
+        assert (rd/'backup/update/cli.php').is_file() and (rd/'stage/update/cli.php').is_file()
+        assert (evidence/'worker.log').read_bytes()==b'predecessor diagnostic evidence'
+        assert (evidence/'backup/operator-note.txt').read_bytes()==b'unmanaged predecessor evidence'
+        assert (evidence/dbdir/'database.sql').read_bytes()==dump
+        assert (evidence/'stage/operator-note.txt').read_bytes()==b'unclassified local evidence'
+        assert not (evidence/'backup/update/cli.php').exists() and not (evidence/'stage/update/cli.php').exists()
+        assert json.loads((preserved/'operation.json').read_text())['error']==failed['error']
+        checks.append('actual_predecessor_preserves_existing_recovery_evidence_before_transition')
     mapping.write_text(json.dumps(responses))
     req({'action':'update','csrf':token(),'release_id':'9901'})
     # The completed POST can disappear; the actual detached operation
@@ -445,6 +495,46 @@ def ordinary_update(work,env,www,base,ctx,zipped,source,checks):
     dashboard=req()
     assert 'Update completed' in dashboard and 'value="rollback"' in dashboard
     assert 'value="update"' not in dashboard
+    assert dashboard.index('id="operation-heading"')<dashboard.index('id="version-heading"')<dashboard.index('Technical details')
+    opdir=storage/('operation-'+done['id'])
+    assert not (opdir/'stage').exists() and not (opdir/'download').exists()
+    assert (opdir/'backup/update/cli.php').is_file()
+    assert json.loads((storage/'recovery.json').read_text())['artifact_retirement']=='retired'
+    assert (root/'update/.user.ini').read_text()=='fixture local setting'
+    if predecessor:
+        # The v0.18.2 worker removed its obsolete recovery directory; the
+        # separately verified evidence copy survives, without the redundant
+        # executable stage/backup. New recovery remains available.
+        assert preserved is not None and not rd.exists()
+        assert (evidence/'worker.log').read_bytes()==b'predecessor diagnostic evidence'
+        assert (evidence/dbdir/'database.sql').read_bytes()==dump
+        assert (evidence/'stage/operator-note.txt').read_bytes()==b'unclassified local evidence'
+        checks.append('actual_old_worker_retirement_keeps_preserved_unique_evidence')
+        # A startup failure before worker.log, and a blocked optional receipt,
+        # must not prevent a valid rollback or lose the original error.
+        displaced='e'*32;displacedDir=storage/('operation-'+displaced)
+        displacedDir.mkdir(mode=0o700)
+        (displacedDir/'retirement.json').symlink_to(preserved/'receipt.json')
+        failedLaunch={'id':displaced,'phase':'failed_before_activation','target':'v99.0.2',
+            'from_tag':'v99.0.1','from_commit':target['candidate'],
+            'error':'worker_php_cli_unavailable','updated_at':'2026-12-12T00:00:00Z'}
+        (storage/'operation.json').write_text(json.dumps(failedLaunch))
+        assert not (displacedDir/'worker.log').exists()
+        # Direct authenticated rollback request uses the new runtime; the
+        # restored stage allows the exact prior worker to execute unchanged.
+        req({'action':'rollback','csrf':token()})
+        rollback=wait({'rolled_back'})
+        assert displaced in rollback['deferred_diagnostics']
+        assert any(d['error']=='worker_php_cli_unavailable' for d in
+            rollback['deferred_diagnostics'][displaced].values())
+        assert rollback['cleanup_warning']=='retirement_record_failed:'+displaced
+        assert (displacedDir/'retirement.json').is_symlink()
+        checks.append('actual_rollback_preserves_displaced_launch_error_when_receipt_write_fails')
+        assert rollback['id']==done['id'] and installed()['manifest']['candidate']==prior['candidate']
+        assert (root/'update/.user.ini').read_text()=='fixture local setting'
+        assert digest_rows(work,env,owned.NAMES[0])==original_data
+        checks.append('actual_predecessor_worker_new_panel_cleanup_and_old_engine_rollback')
+    checks.append('actual_completed_stage_and_download_retirement_status_first')
     signed_out=req({'action':'logout','csrf':token()})
     assert 'name="username"' in signed_out and 'Software updates' not in signed_out
     checks.append('english_terminal_and_up_to_date_and_logout')
@@ -453,12 +543,12 @@ def ordinary_update(work,env,www,base,ctx,zipped,source,checks):
         'unavailable_release_and_corrupt_download_no_activation',
         'detached_update_completes_without_browser_polling'])
 
-def web_cases(work,env,checks):
+def web_cases(work,env,checks,predecessor=None):
     zipped,before=package_current.build()
     before_file=work/'before.json';before_file.write_text(json.dumps(before))
     with web_host(work,env) as (www,base,env,ctx):
         env['ACHBOT_CRON_LOCK_DIR']=str(work/'cron-locks')
-        ordinary_update(work,env,www,base,ctx,zipped,before,checks)
+        ordinary_update(work,env,www,base,ctx,zipped,before,checks,predecessor)
         roots={};openers={}
         def add_root(name,db,user='root',password=''):
             r=www/name;r.mkdir();roots[name]=r
@@ -503,7 +593,7 @@ def web_cases(work,env,checks):
                     raise AssertionError((name,op['phase'],op.get('error')))
                 time.sleep(.05)
             raise AssertionError((name,'phase timeout',state(name)['phase']))
-        def prepare(name,kind='plain',revision=None,prior=None,prior_file=None,fixture_edit=None):
+        def prepare(name,kind='plain',revision=None,prior=None,prior_file=None,fixture_edit=None,predecessor_tag='v99.0.0',target_tag='v99.0.1'):
             r=roots[name];identifier=os.urandom(16).hex()
             revision=revision or identifier
             prior=prior or before
@@ -520,7 +610,7 @@ def web_cases(work,env,checks):
             panel.write_text(panel_source.replace(marker,'<title>Freedom Shop | Updater '+revision+'</title>'))
             m=copy.deepcopy(prior)
             (stage/package_current.IDENTITY_MEMBER).write_bytes(identify(m,revision))
-            m['update']['predecessor']='v99.0.0'
+            m['update']['predecessor']=predecessor_tag
             m['update']['predecessor_schema_sha256']=prior['update']['target_schema_sha256']
             if kind=='postflight_failure':
                 hp.write_text('<?php http_response_code(503);echo "owned fixture failed health";')
@@ -540,7 +630,7 @@ def web_cases(work,env,checks):
                 p=stage/file;raw=p.read_bytes()
                 m['files'][file].update(size=len(raw),sha256=sha(raw))
             m['file_count']=len(m['files'])
-            target={'tag':'v99.0.1','release_id':9901,'manifest':m}
+            target={'tag':target_tag,'release_id':9900+int(target_tag.rsplit('.',1)[1]),'manifest':m}
             mf=work/('manifest-'+revision+'.json');mf.write_text(json.dumps(target))
             assert php(env,'-r',PREPARE,str(ROOT),str(r),str(prior_file),str(mf),str(stage),identifier)=='prepared'
             qualify_cron(env,r)
@@ -625,7 +715,48 @@ def web_cases(work,env,checks):
         checks.extend(['actual_shared_gate_payment_and_webhook','parallel_independent_instances','actual_fpm_opcache_self_update',
             'first_signed_ipn_retry_after_fence_once','exact_populated_data_unchanged_on_runtime_update'])
         for n in roots:
-            assert action(n,'rollback')[0]==200
+            op=state(n)
+            directory=roots[n]/'.achbot-updater'/('operation-'+op['id'])
+            assert not (directory/'stage').exists()
+            assert (directory/'backup/update/cli.php').exists()
+            if n=='alpha':
+                # Interrupt a real rollback after the fence, proving the
+                # retired target was rebuilt before the old runtime changes.
+                with (roots[n]/'.achbot-updater/activation.lock').open('rb') as lease:
+                    fcntl.flock(lease,fcntl.LOCK_SH)
+                    assert action(n,'rollback')[0]==200
+                    marker=roots[n]/'.achbot-updater/activation.pending'
+                    deadline=time.monotonic()+20
+                    while not marker.exists():
+                        assert time.monotonic()<deadline
+                        time.sleep(.05)
+                    assert (directory/'stage/update/cli.php').is_file()
+                    dashboard=req(n,'update/')[1]
+                    assert 'Rollback in progress' in dashboard and 'role="progressbar"' in dashboard
+                    assert dashboard.index('id="operation-heading"')<dashboard.index('id="version-heading"')
+                    workers=[];entry=str(directory/'backup/update/cli.php').encode()
+                    for proc in Path('/proc').iterdir():
+                        if not proc.name.isdigit():continue
+                        try:
+                            cmd=(proc/'cmdline').read_bytes().split(b'\0')
+                            if entry in cmd and b'rollback-worker' in cmd and op['id'].encode() in cmd and proc.stat().st_uid==os.getuid():
+                                workers.append(int(proc.name))
+                        except (FileNotFoundError,PermissionError,ProcessLookupError):pass
+                    assert len(workers)==1,workers
+                    os.kill(workers[0],signal.SIGKILL)
+                    with (roots[n]/'.achbot-updater/operation.lock').open('rb') as operation_lease:
+                        deadline=time.monotonic()+10
+                        while True:
+                            try:fcntl.flock(operation_lease,fcntl.LOCK_EX|fcntl.LOCK_NB);break
+                            except BlockingIOError:
+                                assert time.monotonic()<deadline
+                                time.sleep(.05)
+                    assert marker.exists()
+                    assert (directory/'stage/update/cli.php').is_file()
+                assert action(n,'recover')[0]==200
+                checks.append('interrupted_rollback_after_stage_retirement_recovers')
+            else:
+                assert action(n,'rollback')[0]==200
             wait(n,{'rolled_back'})
             assert 'fixture_revision' not in json.loads(req(n,'health.php')[1])
             assert sha((roots[n]/'baseInfo.php').read_bytes())==private[n]
@@ -662,8 +793,11 @@ def web_cases(work,env,checks):
         a,am=prepare('alpha','migration');b,bm=prepare('beta','partial')
         assert action('alpha','recover')[0]==200
         done=wait('alpha',{'complete'})
-        dump=roots['alpha']/'.achbot-updater'/('operation-'+a)/done['database_backup']['directory']/'database.sql'
+        migration_dir=roots['alpha']/'.achbot-updater'/('operation-'+a)
+        dump=migration_dir/done['database_backup']['directory']/'database.sql'
+        assert not (migration_dir/'stage').exists() and dump.is_file()
         restore(work,env,dump)
+        checks.append('migration_dump_preserved_after_target_stage_retirement')
         assert digest_rows(work,env,'updater_restore_fixture')==after_ipn
         assert sql(work,env,alpha,'SELECT COUNT(*) FROM users WHERE updater_fixture_mark<>1')=='0'
         assert sql(work,env,alpha,'SELECT wallet FROM users WHERE userid=1001')=='50000'
@@ -739,6 +873,28 @@ def web_cases(work,env,checks):
         checks.extend(['compatible_migrated_rollback_forward_preserves_new_payment_and_native_data',
             'unexplained_after_state_refused_before_fence'])
 
+        # A second adjacent activation retires only the superseded point.
+        chain=add_root('chain',alpha)
+        first,first_manifest=prepare('chain')
+        login('chain')
+        assert action('chain','recover')[0]==200
+        wait('chain',{'complete'})
+        first_dir=chain/'.achbot-updater'/('operation-'+first)
+        assert (first_dir/'backup').is_dir() and not (first_dir/'stage').exists()
+        first_file=work/'chain-prior.json';first_file.write_text(json.dumps(first_manifest))
+        second,second_manifest=prepare('chain',prior=first_manifest,prior_file=first_file,
+            predecessor_tag='v99.0.1',target_tag='v99.0.2')
+        assert action('chain','recover')[0]==200
+        wait('chain',{'complete'})
+        second_dir=chain/'.achbot-updater'/('operation-'+second)
+        assert not (first_dir/'backup').exists() and (second_dir/'backup').is_dir()
+        assert not (second_dir/'stage').exists()
+        assert state('chain','recovery.json')['id']==second
+        assert action('chain','rollback')[0]==200
+        wait('chain',{'rolled_back'})
+        assert state('chain','installed.json')['manifest']['candidate']==first_manifest['candidate']
+        checks.append('next_adjacent_activation_retires_only_superseded_recovery')
+
         # R1: hold an actual predecessor dispatcher before shared admission.
         # Both fixture generations have identical admission bytes, but their
         # business compositions require different actual DB structures.
@@ -795,11 +951,26 @@ if (is_file($fixture.'pause-fixture')) {
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--http',action='store_true')
-    p.add_argument('--report',type=Path);args=p.parse_args()
+    p.add_argument('--report',type=Path)
+    p.add_argument('--predecessor-runtime',type=Path)
+    p.add_argument('--predecessor-manifest',type=Path)
+    args=p.parse_args()
+    if bool(args.predecessor_runtime)!=bool(args.predecessor_manifest) or (args.predecessor_runtime and not args.http):
+        p.error('provide both predecessor assets with --http')
+    predecessor=None
+    if args.predecessor_runtime:
+        archive=args.predecessor_runtime.read_bytes()
+        manifest=json.loads(args.predecessor_manifest.read_text())
+        assert sha(archive)==manifest['zip_sha256']
+        with zipfile.ZipFile(io.BytesIO(archive)) as zipped:
+            assert set(zipped.namelist())==set(manifest['files'])
+            assert all(len(zipped.read(name))==record['size'] and sha(zipped.read(name))==record['sha256']
+                for name,record in manifest['files'].items())
+        predecessor=(archive,manifest)
     checks=[]
     with owned.owned_database(databases=tuple(owned.NAMES) if args.http else (owned.NAMES[0],)) as (work,env):
         database_cases(work,env,checks)
-        if args.http:web_cases(work,env,checks)
+        if args.http:web_cases(work,env,checks,predecessor)
     result={'complete':True,'cases':len(checks),'checks':checks,'owned_database':True,
         'actual_nginx_php_fpm':args.http,'production_mutations':0,'external_provider_calls':0}
     raw=json.dumps(result)
