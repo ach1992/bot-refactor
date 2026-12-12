@@ -287,21 +287,26 @@ def setup(work: Path, env: dict) -> Path:
     set_start=config.index("function setUser($value = 'none', $field = 'step'){")
     set_end=config.index('function sumerize(',set_start)
     (stage/'legacy-set-user.php').write_text('<?php\n'+config[set_start:set_end])
-    guard_start=bot.index('// ACHBOT_WEBHOOK_INGRESS_BEGIN')
-    guard_end=bot.index('if (!achbotWebhookIngressAuthenticated())',guard_start)
+    ingress=(ROOT/'bot.php').read_text()
+    guard_start=ingress.index('// ACHBOT_WEBHOOK_INGRESS_BEGIN')
+    guard_end=ingress.index('if (!achbotWebhookIngressAuthenticated())',guard_start)
+    admission=ingress.index('Gate::enter(__DIR__)',guard_end)
+    dispatch=ingress.index("require __DIR__.'/botRuntime.php';",admission)
     # The secret is verified in bot.php. The included config now owns
     # actual socket-peer validation *before* DB bootstrap or request
     # binding; the endpoint tests exercise this path on real HTTP.
     verified=bot.index("define('ACHBOT_VERIFIED_WEBHOOK_ENTRYPOINT', true);")
     config_include=bot.index("require_once 'config.php';")
     peer_guard=config.index("if (defined('ACHBOT_VERIFIED_WEBHOOK_ENTRYPOINT')) check();")
-    ensure(guard_start<guard_end<verified<config_include<bot.index('if (handleToggleCallbacks(') and
-           "return;" in bot[guard_end:verified] and
+    ensure(guard_start<guard_end<admission<dispatch and
+           "return;" in ingress[guard_end:admission] and
+           "return;" in ingress[admission:dispatch] and
+           verified<config_include<bot.index('if (handleToggleCallbacks(') and
            config.index('Transport\\endpointSettings();')<peer_guard<
                config.index('new mysqli(')<config.index('$update = defined(') and
            'handleToggleCallbacks($data, $chat_id, $message_id);' not in config,
            'Moderation can run before HTTP provenance/IP checks')
-    (stage/'ingress-source.php').write_text('<?php\n'+bot[guard_start:guard_end])
+    (stage/'ingress-source.php').write_text('<?php\n'+ingress[guard_start:guard_end])
     (stage/'baseInfo.php').write_text("<?php\n$telegramWebhookSecret='"+SECRET+"';\n")
     moderation_start=config.index('function handleToggleCallbacks(')
     moderation_end=config.index('\n//---',moderation_start)
