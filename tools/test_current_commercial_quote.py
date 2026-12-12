@@ -356,6 +356,7 @@ def verify_quotes():
             ('disabled_without_registry','UPDATE server_info SET state=0 WHERE id=2; UPDATE server_config SET type=NULL WHERE id=2',
              "UPDATE server_info SET state=1 WHERE id=2; UPDATE server_config SET type='pasarguard' WHERE id=2",'ineligible'),
         ]
+        registry_batch_metrics={}
         for mode in ('strict','off'):
             before=checksum()
             for spec in (dict(request(),plan_id=999),dict(custom_request,plan_id=999)):
@@ -398,6 +399,16 @@ def verify_quotes():
                 mixed=call('batch',requests=[request(),dict(request(),plan_id=999),request()],scenario=proposal,reader=True,mode=mode)
                 assert mixed['summary']['count']==3 and mixed['observed']=={'unavailable':2,'ineligible':1},mixed
                 assert mixed['summary']['scenario_counts']['outcomes']=={'unknown':2,'ineligible':1},mixed
+                # Missing evidence is also stable within the read-only
+                # work page. Repeated selectors must not turn it into N+1.
+                repeated=call('batch',requests=[request(),dict(request(),plan_id=999),request()]*50,
+                              scenario=proposal,reader=True,mode=mode)
+                assert repeated['summary']['count']==150 and repeated['observed']=={'unavailable':100,'ineligible':50},repeated
+                assert repeated['summary']['scenario_counts']['outcomes']=={'unknown':100,'ineligible':50},repeated
+                assert repeated['sql']['com_stmt_execute']==mixed['sql']['com_stmt_execute'],(mode,mixed,repeated)
+                registry_batch_metrics[mode]={'small':mixed['sql']['com_stmt_execute'],
+                    'repeated':repeated['sql']['com_stmt_execute'],'count':repeated['summary']['count'],
+                    'digest':repeated['full_digest']}
                 assert checksum()==before
             finally:sql("UPDATE server_config SET type='pasarguard' WHERE id=2")
             # A disabled plan is a known catalogue rejection even if its
@@ -769,7 +780,7 @@ def verify_quotes():
         assert call('iterator_failure',requests=[request(3001),request(3002)],reader=True)=={'count':2,'reason':'fixture_iterator_failed'}
         assert checksum()==before
         cases.append('commercial_quote_duplicate_identity_and_failing_iterator_prefix')
-        print(json.dumps({'measurement_repeated':batch,'measurement_distinct':large,'measurement_history':rich,'measurement_scenario':complex_stream},separators=(',',':')))
+        print(json.dumps({'measurement_repeated':batch,'measurement_distinct':large,'measurement_history':rich,'measurement_scenario':complex_stream,'measurement_registry_batch':registry_batch_metrics},separators=(',',':')))
     return cases
 
 if __name__=='__main__':

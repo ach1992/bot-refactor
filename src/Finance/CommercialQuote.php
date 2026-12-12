@@ -104,9 +104,19 @@ function achbotCommercialQuoteBase(mysqli $db,array $r,array $u,array $states,in
             throw new DomainException('checkout_custom_unavailable');
         $selector=[$r['plan_id'],$r['server_id']??null,$r['category_id']??null];
         $key=achbotServiceJson($selector);
-        if (!array_key_exists($key,$planMemo))
-            $planMemo[$key]=achbotAvailablePlans($db,$selector[1],$selector[2],'standard',$selector[0],true)[0]??null;
+        if (!array_key_exists($key,$planMemo)) {
+            try {
+                $planMemo[$key]=achbotAvailablePlans($db,$selector[1],$selector[2],'standard',$selector[0],true)[0]??null;
+            } catch (RuntimeException $error) {
+                // Unresolved identity is stable inside this read-only page,
+                // just like an observed plan or a known negative selector.
+                // Never cache a source storage failure as a quote outcome.
+                if ($error instanceof AchbotProviderStorageException) throw $error;
+                $planMemo[$key]=$error;
+            }
+        }
         $plan=$planMemo[$key];
+        if ($plan instanceof RuntimeException) throw $plan;
         if ($plan===null) throw new DomainException('service_plan_unavailable');
         if ((int)$plan['capacity']<$quantity) throw new DomainException('checkout_view_target_unavailable');
         $pid=(int)$plan['id'];$sid=(int)$plan['server_id'];
