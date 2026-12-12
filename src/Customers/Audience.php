@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
-require_once __DIR__.'/../Finance/ServiceHistory.php';
+require_once __DIR__.'/HistoryFacts.php';
 require_once __DIR__.'/../Presentation/Text.php';
 
 /**
@@ -57,8 +57,7 @@ function achbotAudienceOrderScope(array $scope): array {
     }
     return $parts?achbotAudienceJoin('AND',$parts):['1',[]];
 }
-function achbotAudienceOrderExists(string $mode,array $scope,int $now,int $days,bool $final): array {
-    [$where,$params]=achbotAudienceOrderScope($scope);
+function achbotAudienceOrderStatus(string $mode,int $now,int $days): array {
     $condition=match($mode) {
         'stored'=>'1',
         'valid'=>'o.status=1 AND (o.expire_date=0 OR o.expire_date>?)',
@@ -66,6 +65,7 @@ function achbotAudienceOrderExists(string $mode,array $scope,int $now,int $days,
         'expiring'=>'o.status=1 AND o.expire_date>? AND o.expire_date<=?',
         default=>throw new InvalidArgumentException('audience_subscription_status')
     };
+    $params=[];
     if ($mode!=='stored') $params[]=$now;
     if ($mode==='expiring') {
         // No arbitrary horizon; clamp only to the representable expiry
@@ -73,6 +73,12 @@ function achbotAudienceOrderExists(string $mode,array $scope,int $now,int $days,
         $remaining=max(0,2147483647-$now);
         $params[]=$days>intdiv($remaining,86400)?2147483647:$now+$days*86400;
     }
+    return [$condition,$params];
+}
+function achbotAudienceOrderExists(string $mode,array $scope,int $now,int $days,bool $final): array {
+    [$where,$params]=achbotAudienceOrderScope($scope);
+    [$condition,$timeParams]=achbotAudienceOrderStatus($mode,$now,$days);
+    array_push($params,...$timeParams);
     return ['EXISTS (SELECT 1 FROM orders_list o'.($final?' FORCE INDEX (idx_orders_userid_v1)':'').
         ' WHERE o.userid=u.userid AND '.$where.' AND '.$condition.($final?' LIMIT 1 FOR UPDATE':'').')',$params];
 }
@@ -119,6 +125,12 @@ function achbotAudienceAggregate(array $sources,string $operator,int $threshold,
 function achbotAudienceCompile(array $node,int $now,bool $final=false): array {
     if ($now<=0 || !is_string($node['kind']??null))
         throw new InvalidArgumentException('audience_kind');
+    if (array_key_exists('negated',$node)) {
+        if ($node['negated']!==true) throw new InvalidArgumentException('audience_negation');
+        unset($node['negated']);
+        [$sql,$params]=achbotAudienceCompile($node,$now,$final);
+        return ['NOT ('.$sql.')',$params];
+    }
     switch ($node['kind']) {
         case 'all':
         case 'any':
@@ -237,15 +249,27 @@ function achbotAudienceCategory(string $mode,bool $locallyValid=false): array {
 function achbotAudienceExecutionPlan(array $definition,int $now,bool $final=false,int $overhead=1): array {
     $budget=65535-$overhead;
     if ($budget<=0) throw new LogicException('audience_execution_budget');
-    $compiled=achbotAudienceCompile($definition,$now,$final);
-    if (count($compiled[1])<=$budget) return ['compiled'=>$compiled];
+    if ($now<=0 || !is_string($definition['kind']??null)) throw new InvalidArgumentException('audience_kind');
     $plan=static fn($node)=>achbotAudienceExecutionPlan($node,$now,$final,$overhead);
     $kind=$definition['kind'];
+    if (array_key_exists('negated',$definition)) {
+        if ($definition['negated']!==true) throw new InvalidArgumentException('audience_negation');
+        unset($definition['negated']);
+        $child=$plan($definition);
+        if (isset($child['compiled'])) {
+            [$sql,$params]=$child['compiled'];return ['compiled'=>['NOT ('.$sql.')',$params]];
+        }
+        return ['kind'=>'not','children'=>[$child]];
+    }
     if ($kind==='all'||$kind==='any') {
-        // Combine consecutive small predicates into native statements too.
-        // Do not execute one query for each ordinary scalar condition.
+        achbotAudienceFields($definition,['kind','conditions']);
+        if (!is_array($definition['conditions']) || !array_is_list($definition['conditions']) || !$definition['conditions'])
+            throw new InvalidArgumentException('audience_empty_group');
+        // Combine consecutive small SQL predicates. Rich facts enter the
+        // same row-aligned plan, never an independent membership evaluator.
         $children=[];$batch=[];$size=0;
         foreach ($definition['conditions'] as $node) {
+            if (!is_array($node)) throw new InvalidArgumentException('audience_condition');
             $part=$plan($node);
             $n=isset($part['compiled'])?count($part['compiled'][1]):null;
             if ($batch && ($n===null||$size+$n>$budget)) {
@@ -256,8 +280,13 @@ function achbotAudienceExecutionPlan(array $definition,int $now,bool $final=fals
             else {$batch[]=$part['compiled'];$size+=$n;}
         }
         if ($batch) $children[]=['compiled'=>achbotAudienceJoin($kind==='all'?'AND':'OR',$batch)];
+        if (count($children)===1) return $children[0];
         return ['kind'=>$kind,'children'=>$children];
     }
+    if (achbotAudienceRichFactKind($kind))
+        return ['kind'=>'fact','definition'=>achbotAudienceRichFactDefinition($definition,$now),'now'=>$now];
+    $compiled=achbotAudienceCompile($definition,$now,$final);
+    if (count($compiled[1])<=$budget) return ['compiled'=>$compiled];
     if ($kind==='users') return ['kind'=>'any','children'=>array_map(
         static fn($ids)=>$plan(['kind'=>'users','ids'=>$ids]),
         array_chunk(achbotAudienceIds($definition['ids']),$budget))];
@@ -292,6 +321,11 @@ function achbotAudienceExecutionPlan(array $definition,int $now,bool $final=fals
     // This is an internal query-budget invariant, not a selection limit.
     throw new LogicException('audience_execution_leaf_budget');
 }
+/** Validate a typed definition, including facts that need a bounded
+ * execution plan rather than one correlated SQL scalar. */
+function achbotAudienceValidate(array $definition,int $now): void {
+    achbotAudienceExecutionPlan($definition,$now);
+}
 /** SQL three-valued AND/OR: a definite false/true dominates unknown
  * respectively. Never treat NULL as a negative observation. */
 function achbotAudienceCombineFact(string $kind,?bool $a,?bool $b): ?bool {
@@ -320,6 +354,14 @@ function achbotAudiencePlanMatchFact(mysqli $db,int $userRowId,array $plan,bool 
         if ($fact===null || !array_key_exists('matched',$fact) || !in_array($fact['matched'],[null,0,1,'0','1'],true))
             throw new RuntimeException('payment_policy_customer_fact');
         return $fact['matched']===null?null:(bool)$fact['matched'];
+    }
+    if ($plan['kind']==='fact') {
+        $row=achbotProviderRow($db,'SELECT userid FROM users WHERE id=?'.($final?' FOR UPDATE':''),'i',[$userRowId]);
+        if (!$row) throw new RuntimeException('payment_policy_customer_fact');
+        $uid=(int)$row['userid'];
+        if ($uid<=0) return null;
+        $facts=achbotAudienceRichFactRead($db,$plan['definition'],$plan['now'],[$uid],$final);
+        return $facts[$uid];
     }
     $kind=$plan['kind'];
     if ($kind==='not') {
@@ -430,6 +472,14 @@ function achbotAudienceFactPage(mysqli $db,array $compiled,?array $after,array $
 }
 function achbotAudiencePlanPage(mysqli $db,array $plan,?array $after,array $query=[],bool $locked=false): array {
     if (isset($plan['compiled'])) return achbotAudienceFactPage($db,$plan['compiled'],$after,$query,$locked);
+    if ($plan['kind']==='fact') {
+        $page=achbotAudienceFactPage($db,['1',[]],$after,$query,$locked);
+        $uids=array_values(array_unique(array_filter(array_column($page,'userid'),static fn($id)=>$id>0)));
+        $facts=achbotAudienceRichFactRead($db,$plan['definition'],$plan['now'],$uids,$locked);
+        foreach ($page as &$row) $row['matched']=$facts[$row['userid']]??null;
+        unset($row);
+        return $page;
+    }
     $page=null;$kind=$plan['kind'];
     foreach ($plan['children'] as $child) {
         $next=achbotAudiencePlanPage($db,$child,$after,$query,$locked);
@@ -508,7 +558,7 @@ function achbotAudienceEligiblePage(mysqli $db,array $definition,int $now,int $a
         $digits=\AchBot\Presentation\Text\copiedNumericRuns(\AchBot\Presentation\Text\decimalDigits(trim($query)));
         if (preg_match('/^[0-9]+$/D',$digits)) {
             $id=filter_var(ltrim($digits,'0'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
-            if ($id===false) {achbotAudienceCompile($definition,$now);return ['count'=>0,'ids'=>[],'more'=>false];}
+            if ($id===false) {achbotAudienceValidate($definition,$now);return ['count'=>0,'ids'=>[],'more'=>false];}
             $where.=' AND u.userid=?';$types='i';$params[]=$id;
         } else {
             $where.=" AND CONCAT(COALESCE(u.name,''),' | ',COALESCE(u.username,''),' | ',u.userid) LIKE ? ESCAPE '!'";

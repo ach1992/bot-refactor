@@ -165,7 +165,7 @@ function achbotPromotionDraftFacts(mysqli $db,array $row,int $actor,string $acti
             !mb_check_encoding($draft['title'],'UTF-8') || mb_strlen(trim($draft['title']),'UTF-8')>255 ||
             !is_array($draft['definition']??null))
             throw new InvalidArgumentException('segment_title_invalid');
-        achbotAudienceCompile($draft['definition'],$now);
+        achbotAudienceValidate($draft['definition'],$now);
         $current=$id===null?null:achbotSegmentRead($db,$id,$now,$locked);
         if ($id!==null && (!$current || !hash_equals($current['revision'],$revision)))
             throw new DomainException('promotion_draft_target_changed');

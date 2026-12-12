@@ -38,11 +38,20 @@ if ($x['op']==='sets') {
         } else {
             // Observe unmoderated business membership independently of
             // recipient admission, using the real compiled condition.
-            [$predicate,$params]=achbotAudienceCompile($definition,$now);
+            $plan=achbotAudienceExecutionPlan($definition,$now);
+            if (!isset($plan['compiled'])) {
+                $ids=[];
+                achbotAudienceVisit($db,$definition,$now,[],static function(array $page) use(&$ids):bool {
+                    foreach ($page as $row) if ($row['matched']===true) $ids[]=$row['userid'];
+                    return true;
+                });
+            } else {
+            [$predicate,$params]=$plan['compiled'];
             $stmt=achbotProviderStatement($db,'SELECT u.userid FROM users u WHERE ('.$predicate.') ORDER BY u.id',
                 str_repeat('i',count($params)),$params);
             try {$ids=array_map(static fn($r)=>(int)$r['userid'],$stmt->get_result()->fetch_all(MYSQLI_ASSOC));}
             finally {$stmt->close();}
+            }
         }
         $q=$db->query('SELECT userid,step FROM users ORDER BY id');
         $matched=[];
@@ -57,6 +66,26 @@ if ($x['op']==='sets') {
         if ($ids!==$matched || $count!==count($ids)) throw new RuntimeException('audience_individual_set_mismatch');
         sort($ids);$result[]=$ids;
     }
+} elseif ($x['op']==='facts') {
+    $result=[];
+    foreach ($x['definitions'] as $definition) {
+        $facts=[];
+        achbotAudienceVisit($db,$definition,$now,[],static function(array $page)use(&$facts):bool {
+            foreach ($page as $r) $facts[$r['userid']]=$r['matched'];return true;
+        });
+        foreach ($db->query('SELECT id,userid FROM users') as $r) {
+            $db->begin_transaction();
+            try {
+                if (achbotAudienceMatchFact($db,(int)$r['id'],$definition,$now,true)!==$facts[(int)$r['userid']])
+                    throw new RuntimeException('advanced_history_locked_mismatch');
+            } finally {$db->rollback();}
+        }
+        $result[]=array_map(static fn($uid)=>$facts[$uid],$x['users']);
+    }
+} elseif ($x['op']==='roundtrip') {
+    require_once $root.'/src/Finance/PromotionEditor.php';
+    $result=[];
+    foreach ($x['definitions'] as $definition) $result[]=achbotPromotionInputAudience(achbotPromotionAudienceInputText($definition),$now);
 } elseif ($x['op']==='hold') {
     $db->begin_transaction();
     $db->query('SELECT id FROM users WHERE userid=1001 FOR UPDATE');
@@ -70,7 +99,7 @@ if ($x['op']==='sets') {
 } elseif ($x['op']==='invalid') {
     $result=[];
     foreach ($x['definitions'] as $definition) {
-        try {achbotAudienceCompile($definition,$now);$result[]=false;}
+        try {achbotAudienceValidate($definition,$now);$result[]=false;}
         catch (InvalidArgumentException|TypeError|DomainException $e) {$result[]=true;}
     }
 } elseif ($x['op']==='segment') {
@@ -244,6 +273,78 @@ def main():
             {'kind':'history','metric':'buy','operator':'exactly','count':0,'days':2**63-1},
             {'kind':'everyone','ignore':True}])==[True]*7
         cases.append('malformed_policy_never_broadens_audience')
+        # Full tri-state NOT and selected successful activity share the
+        # exact native page/locked-single/admission paths.
+        def activity(metrics,measure,operator,value,**kw):
+            return dict(kind='activity',metrics=metrics,measure=measure,operator=operator,value=value,**kw)
+        sql(f"""INSERT INTO pays(hash_id,user_id,type,price,request_date,state,plan_id,server_id,agent_count) VALUES
+            ('renew1',1001,'RENEW_ACCOUNT',1500,{now-50*day},'paid',11,2,0),
+            ('buy2',1001,'BUY_SUB',2500,{now-20*day},'paid',11,2,3),
+            ('other-plan',2001,'BUY_SUB',3000,{now-20*day},'paid',12,3,1)""")
+        rolling=dict(kind='rolling',seconds=70*day)
+        absolute=dict(kind='absolute',**{'from':now-60*day,'to':now-20*day})
+        new=[
+            (dict(h('buy','exactly',0,45),negated=True),[1001,2001,2002]),
+            (dict(kind='any',conditions=[h('buy','exactly',0,45),dict(kind='agent',value=True)],negated=True),[1001,2001]),
+            (activity(['buy','renew'],'count','at_least',3),[1001]),
+            (activity(['buy','renew'],'count','exactly',2,period=rolling),[1001,2001]),
+            (activity(['buy','renew'],'count','exactly',2,period=absolute),[1001,2001]),
+            (activity(['buy'],'quantity','at_least',4),[1001]),
+            (activity(['buy','renew'],'sum','exactly',5000),[1001,2001]),
+            (activity(['buy','renew'],'mean','at_most',2000),[1001,2007]),
+            (activity(['buy','renew'],'first_age','at_least',80*day),[1001]),
+            (activity(['buy','renew'],'last_age','between',20*day,upper=21*day),[1001,2001]),
+            (activity(['buy','renew'],'last_gap','exactly',30*day),[1001]),
+            (activity(['buy','renew'],'mean_gap','exactly',35*day),[1001]),
+            (activity(['buy','renew'],'median_gap','exactly',35*day),[1001]),
+            (activity(['buy'],'count','at_least',1,scope={'servers':[2],'plans':[11],'categories':[5]}),[1001]),
+            (activity(['topup'],'sum','exactly',80000),[2001]),
+        ]
+        # 2007 has an undated historical paid original: a time-bounded
+        # count/age/interval is unknown, but all-time value is retained.
+        out=run('sets',definitions=[scoped(d) for d,_ in new],recipients=False)
+        assert out==[v for _,v in new],(out,[v for _,v in new])
+        out=run('sets',definitions=[scoped(d) for d,_ in new],recipients=True)
+        assert out==[[i for i in v if i!=2005] for _,v in new],out
+        assert run('invalid',definitions=[
+            dict(kind='everyone',negated=False),dict(kind='everyone',negated='true'),
+            activity(['buy','buy'],'count','at_least',1),
+            activity(['buy','topup'],'sum','at_least',1),
+            activity(['buy'],'count','between',3,upper=2),
+            activity(['buy'],'count','at_least',1,period={'kind':'rolling','seconds':0})
+        ])==[True]*6
+        cases.append('advanced_activity_measures_and_negation_match_set_and_locked_individual')
+        sql(f"""INSERT INTO discounts(id,hash_id,type,amount,expire_date,expire_count,used_by,title) VALUES
+          (101,'old-history','percent',5,{now+day},10,'[1001,"1001",2001]','Old'),
+          (102,'bad-history','percent',5,{now+day},10,'{{"unexpected":1}}','Invalid');
+          INSERT INTO send_list(id,type,title,state,audience_frozen_at,audience_snapshot,confirmed_by) VALUES
+          (101,'text','Observed',3,FROM_UNIXTIME({now-day}),'{{"kind":"everyone"}}',9001),
+          (102,'text','Compacted',3,FROM_UNIXTIME({now-day}),'{{"kind":"everyone"}}',9001);
+          INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid,delivery_state,attempted_at,resolved_at)
+          SELECT 101,id,userid,CASE WHEN userid=1001 THEN 'acknowledged' ELSE 'unknown' END,
+            FROM_UNIXTIME({now-3600}),FROM_UNIXTIME({now-3500}) FROM users WHERE userid IN (1001,2001);
+          INSERT INTO bc_messages(broadcast_id,userid,message_id,sent_at) VALUES
+          (102,1001,101,FROM_UNIXTIME({now-3500}));
+          UPDATE send_list SET history_summary='{{"total":2,"counts":{{"pending":0,"sending":0,"deferred":0,"acknowledged":2,"rejected":0,"unknown":0,"skipped":0,"cancelled":0}}}}' WHERE id=102;""")
+        hist=[
+            (dict(kind='subscription_count',status='valid',operator='at_least',value=1),[False,True,False,False]),
+            (dict(kind='subscription_count',status='stored',operator='exactly',value=1,scope={'plans':[11]}),[True,True,False,False]),
+            (dict(kind='promotion_use',rules=[101],status='consumed',operator='exactly',value=2),[True,False,False,False]),
+            (dict(kind='promotion_use',rules=[101],status='ever_consumed',operator='at_least',value=1,period=rolling),[None,None,False,False]),
+            (dict(kind='promotion_use',rules=[102],status='consumed',operator='at_least',value=1,negated=True),[None,None,None,None]),
+            (dict(kind='broadcast_delivery',broadcasts=[101],operator='at_least',value=1),[True,None,False,False]),
+            (dict(kind='broadcast_delivery',broadcasts=[101],operator='at_least',value=1,negated=True),[False,None,True,True]),
+            (dict(kind='broadcast_delivery',broadcasts=[102],operator='at_least',value=1),[True,None,None,None]),
+            (dict(kind='broadcast_delivery',broadcasts=[101,102],operator='at_least',value=2),[True,None,None,None]),
+        ]
+        assert run('facts',definitions=[d for d,_ in hist],users=[1001,2001,2002,2007])==[e for _,e in hist]
+        roundtrip=[d for d,_ in new+hist]
+        assert run('roundtrip',definitions=roundtrip)==roundtrip
+        cases.append('rich_history_tristate_compacted_delivery_and_typed_text_roundtrip')
+        sql("DELETE FROM broadcast_recipients WHERE broadcast_id IN (101,102); DELETE FROM bc_messages WHERE broadcast_id IN (101,102); DELETE FROM send_list WHERE id IN (101,102); DELETE FROM discounts WHERE id IN (101,102);")
+
+        # Preserve the original regression fixture below.
+        sql("DELETE FROM pays WHERE hash_id IN ('renew1','buy2','other-plan')")
         release=w/'release-lock'
         proc=subprocess.Popen(command('hold',definition=h('buy','at_least',1),release=str(release)),
             env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)

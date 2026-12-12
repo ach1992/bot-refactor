@@ -15,7 +15,7 @@ function achbotPromotionRuleConfig(array $rule,int $now): array {
     if (!is_array($c)) throw new InvalidArgumentException('promotion_rule_config');
     if (in_array($mode,['gift','topup'],true)) {
         achbotAudienceFields($c,[],['audience','segments']);
-        if (isset($c['audience'])) achbotAudienceCompile($c['audience'],$now);
+        if (isset($c['audience'])) achbotAudienceValidate($c['audience'],$now);
         if (isset($c['segments'])) $c['segments']=achbotAudienceIds($c['segments']);
         return $c;
     }

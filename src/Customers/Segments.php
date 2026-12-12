@@ -11,7 +11,7 @@ require_once __DIR__.'/../Admin/Access.php';
 function achbotSegmentSnapshot(array $row,int $now): array {
     $definition=json_decode((string)$row['definition'],true,512,JSON_THROW_ON_ERROR);
     if (!is_array($definition)) throw new DomainException('segment_definition_invalid');
-    achbotAudienceCompile($definition,$now);
+    achbotAudienceValidate($definition,$now);
     $id=achbotAudienceInt((int)$row['id'],1);
     $title=(string)$row['title'];
     $revision=hash('sha256',json_encode([$id,$row['revision'],$title,$definition,$row['archived_at']],
@@ -54,7 +54,7 @@ function achbotSegmentWriteLocked(mysqli $db,int $actor,int $primary,?int $id,?s
     // conditions limit; the compiler checks actual supported predicates.
     if ($title==='' || !mb_check_encoding($title,'UTF-8') || mb_strlen($title,'UTF-8')>255)
         throw new InvalidArgumentException('segment_title_invalid');
-    achbotAudienceCompile($definition,$now);
+    achbotAudienceValidate($definition,$now);
     $json=json_encode($definition,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
     $revision=bin2hex(random_bytes(16));
     if ($id===null) {

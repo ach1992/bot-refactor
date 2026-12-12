@@ -216,6 +216,44 @@ function achbotServiceSalesSources(bool $final=false): array {
     ];
 }
 
+/** Canonical completed operation projection for richer customer facts.
+ * The original sales owner supplies net amount proof, including historical
+ * paid invoices and automatic renewals. Missing proof affects only amount,
+ * not the existence of an otherwise proven completed operation. */
+function achbotServiceActivitySources(array $metrics,bool $final=false): array {
+    $types=achbotServiceHistoryTypes();
+    $selected=array_intersect_key($types,array_fill_keys($metrics,true));
+    $out=[];
+    if ($selected) {
+        $sales=achbotServiceSalesSources($final);
+        foreach ($sales as $i=>$source) {
+            if ($i===2 && !isset($selected['renew'])) continue;
+            $predicate=$source['predicate'];
+            if ($i!==2) $predicate='('.$predicate.') AND ('.implode(' OR ',array_column($selected,0)).')';
+            $original=$i===0?$predicate:
+                (($i===1)?'('.achbotServiceHistoryCheckoutPredicate().') AND ('.implode(' OR ',array_column($selected,0)).')':
+                    achbotServiceHistoryAutomaticPredicate());
+            // Retain a known completed original even when its amount proof
+            // is incomplete. Do not substitute invoice or gross debit.
+            $source['amount']='CASE WHEN ('.$predicate.') AND ('.$source['amount'].')>=0 THEN ('.$source['amount'].') ELSE NULL END';
+            $source['predicate']=$original;
+            $source['quantity']=match($i) {
+                0=>"CASE WHEN p.type='BUY_SUB' THEN GREATEST(p.agent_count,1) ELSE NULL END",
+                1=>"CASE WHEN o.kind='BUY' AND JSON_VALUE(o.quote_payload,'$.request.quantity') REGEXP '^[1-9][0-9]*$'
+                    AND CAST(JSON_VALUE(o.quote_payload,'$.request.quantity') AS DECIMAL(65,0))>=o.cancelled_count
+                    THEN CAST(JSON_VALUE(o.quote_payload,'$.request.quantity') AS DECIMAL(65,0))-o.cancelled_count ELSE NULL END",
+                default=>'NULL'
+            };
+            $out[]=$source;
+        }
+    }
+    if (in_array('topup',$metrics,true)) {
+        $source=achbotCustomerHistorySources('topup',$final)[0];
+        $out[]=$source+['amount'=>'CASE WHEN p.price>=0 THEN p.price ELSE NULL END','quantity'=>'NULL','server'=>'NULL','plan'=>'NULL'];
+    }
+    return $out;
+}
+
 function achbotServiceSalesSql(array $excluded=[]): string {
     $selects=[];
     foreach (achbotServiceSalesSources() as $source)

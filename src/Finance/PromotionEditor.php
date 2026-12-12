@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/../Presentation/Text.php';
+require_once __DIR__.'/../Presentation/ConditionTree.php';
 require_once __DIR__.'/../Presentation/AdminRich.php';
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/PromotionAdministration.php';
@@ -78,12 +79,20 @@ function achbotPromotionInputAudience(string $v,int $now): array {
     $stack=[];$root=[];
     foreach ($lines as $line) {
         $line=trim($line);if ($line==='') continue;
-        if (in_array(strtoupper($line),['ALL','ANY'],true)) {
+        if (in_array(strtoupper($line),['ALL','ANY','NOT'],true)) {
             $stack[]=['kind'=>strtolower($line),'conditions'=>[]];continue;
         }
         if (strtoupper($line)==='END') {
             if (!$stack) throw new InvalidArgumentException('promotion_group_end');
             $node=array_pop($stack);
+            if ($node['kind']==='not') {
+                if (count($node['conditions'])!==1) throw new InvalidArgumentException('audience_negation');
+                $node=achbotConditionTreeToggleNegation($node['conditions'][0]);
+            }
+        } elseif (str_starts_with($line,'FACT ')) {
+            try {$node=json_decode(substr($line,5),true,512,JSON_THROW_ON_ERROR);}
+            catch (JsonException $e) {throw new InvalidArgumentException('promotion_condition',0,$e);}
+            if (!is_array($node)||!is_string($node['kind']??null)||!achbotAudienceRichFactKind($node['kind'])) throw new InvalidArgumentException('promotion_condition');
         } else {
             $p=preg_split('/\s+/u',$line);$key=array_shift($p);
             $compare=['>='=>'at_least','<='=>'at_most','='=>'exactly'];
@@ -121,11 +130,16 @@ function achbotPromotionInputAudience(string $v,int $now): array {
     }
     if ($stack || !$root) throw new InvalidArgumentException('promotion_group_unclosed');
     $definition=count($root)===1?$root[0]:['kind'=>'all','conditions'=>$root];
-    achbotAudienceCompile($definition,$now);
+    achbotAudienceValidate($definition,$now);
     return $definition;
 }
 function achbotPromotionAudienceInputText(array $d): string {
+    if (isset($d['negated'])) {
+        unset($d['negated']);
+        return "NOT\n".achbotPromotionAudienceInputText($d)."\nEND";
+    }
     $kind=$d['kind'];
+    if (achbotAudienceRichFactKind($kind)) return 'FACT '.json_encode($d,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
     if (in_array($kind,['all','any'],true))
         return strtoupper($kind)."\n".implode("\n",array_map('achbotPromotionAudienceInputText',$d['conditions']))."\nEND";
     $cmp=['at_least'=>'>=','at_most'=>'<=','exactly'=>'='];
