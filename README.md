@@ -1,4 +1,4 @@
-# AChBot
+# Freedom Shop
 
 A Persian-language PHP Telegram bot for VPN subscriptions, wallets, payments,
 Native account management, staff operations and support. Wallet-first uses one
