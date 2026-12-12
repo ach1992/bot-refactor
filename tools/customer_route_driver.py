@@ -473,6 +473,14 @@ case 'wallet_promotion_policy_fixture':
         $fact=achbotWalletPromotionEvaluateLocked($connection,$rule,$from_id,
             $spec['mode']==='gift'?0:100000,(int)$spec['clock']);
         $events[]=['eligible',$fact!==null];
+        if (!empty($spec['evidence'])) {
+            $revisions=[];
+            foreach ($spec['evidence'] as $id) {
+                $source=achbotProviderRow($connection,'SELECT * FROM customer_segments WHERE id=?','i',[$id]);
+                $revisions[]=['id'=>$id,'revision'=>achbotSegmentSnapshot($source,(int)$spec['clock'])['revision']];
+            }
+            $events[]=['fact',$fact,$revisions];
+        }
     } finally {$connection->rollback();}
     break;
 case 'wallet_recharge':

@@ -134,6 +134,25 @@ if ($x['op']==='report') {
 } elseif ($x['op']==='discount') {
     $from_id=$x['owner'];
     $r=achbotDiscountApplyCode($connection,$x['pay'],$x['code'],$from_id,$botState,$x['editor']??null);
+} elseif ($x['op']==='audience_facts') {
+    require_once $root.'/src/Customers/Audience.php';
+    $r=[];
+    foreach ($x['definitions'] as $definition) {
+        $facts=[];
+        achbotAudienceVisit($connection,$definition,$x['now'],[],static function(array $page)use(&$facts):bool {
+            foreach ($page as $row) $facts[$row['userid']]=$row['matched'];
+            return true;
+        });
+        $connection->begin_transaction();
+        try {
+            foreach ($x['users'] as $uid) {
+                $row=achbotProviderRow($connection,'SELECT id FROM users WHERE userid=?','i',[$uid]);
+                if (achbotAudienceMatchFact($connection,(int)$row['id'],$definition,$x['now'],true)!==$facts[$uid])
+                    throw new RuntimeException('native_activity_locked_parity');
+            }
+        } finally {$connection->rollback();}
+        $r[]=array_map(static fn($uid)=>$facts[$uid],$x['users']);
+    }
 } elseif ($x['op']==='history') {
     $r=achbotCustomerHistoryCount($connection,$x['owner'],'buy',0,'older',false,time());
 } else throw new RuntimeException('unknown fixture operation');
@@ -293,6 +312,55 @@ def main():
         p=pay(2010,'late-credit',110000,'paid')
         op=operation(2010,'late-credit',110000,'awaiting_funds',pid=p)
         sql(f"UPDATE service_operations SET stage='cancelled',failure_code='service_subject_superseded' WHERE id={op}")
+        # Reuse the same Native originals and ledger evidence as reporting.
+        # Count operations separately from retained quantities and net money.
+        def activity(metrics,measure,value,**extra):
+            return dict(kind='activity',metrics=metrics,measure=measure,operator='exactly',value=value,**extra)
+        def af(definitions,users):
+            return invoke('audience_facts',definitions=definitions,users=users,now=now)
+        scope={'servers':[3],'plans':[8],'categories':[1]}
+        window={'kind':'absolute','from':now,'to':now}
+        owners=[2001,2002,2003,2004,2005,2006,2007,2008]
+        actual=af([activity(['buy'],'count',1),activity(['buy'],'quantity',1),
+            activity(['buy','renew'],'sum',450000),activity(['buy','renew'],'count',2,scope=scope,period=window),
+            activity(['buy','renew'],'mean',225000,scope=scope),
+            activity(['buy','renew'],'last_gap',0,scope=scope),
+            activity(['buy'],'sum',50000),activity(['topup'],'sum',800000)],owners)
+        assert actual==[
+            [False,False,True,True,False,True,True,False],
+            [False,False,True,True,False,True,True,False],
+            [False,False,False,True,False,False,False,False],
+            [False,False,False,True,False,False,False,False],
+            [None,None,None,True,None,None,None,None],
+            [None,None,None,True,None,None,None,None],
+            [False,False,False,False,False,True,False,False],
+            [False,False,False,False,False,False,False,True]],actual
+        # Journal states have distinct semantics: a reservation or released
+        # benefit is not consumption; a restored use remains historical.
+        sql("""INSERT INTO discounts(id,hash_id,type,amount,expire_date,expire_count,used_by)
+            VALUES (991,'audience-journal-fixture','percent',5,0,10,'[2007]');
+            INSERT INTO discount_redemptions(discount_id,service_operation_id,userid,state,held_at,consumed_at,released_at,restored_at,terminal_reason)
+            SELECT 991,id,userid,
+              CASE userid WHEN 2001 THEN 'restored' WHEN 2002 THEN 'held' WHEN 2003 THEN 'consumed' ELSE 'released' END,
+              created_at,CASE WHEN userid IN (2001,2003) THEN created_at END,
+              CASE WHEN userid=2005 THEN created_at END,CASE WHEN userid=2001 THEN created_at END,
+              CASE WHEN userid IN (2001,2005) THEN 'fixture' END
+            FROM service_operations WHERE userid IN (2001,2002,2003,2005)""")
+        def used(status,**extra):
+            return dict(kind='promotion_use',rules=[991],status=status,operator='at_least',value=1,**extra)
+        actual=af([used('consumed'),used('ever_consumed'),used('restored'),used('ever_consumed',period=window),
+            dict(used('consumed'),negated=True)],[2001,2002,2003,2005,2007])
+        assert actual==[
+            [False,False,True,False,True],[True,False,True,False,True],
+            [True,False,False,False,False],[True,False,True,False,None],[True,True,False,True,False]],actual
+        sql("DELETE FROM discount_redemptions WHERE discount_id=991; DELETE FROM discounts WHERE id=991")
+        # Incomplete ledger proof cannot be substituted with receipt value.
+        op=int(sql("SELECT id FROM service_operations WHERE userid=2006 AND stage='completed'"))
+        sql(f"UPDATE wallet_entries SET delta_toman=-90000,balance_after=910000 WHERE source_kind='service_debit' AND source_ref='{op}'")
+        assert af([activity(['buy'],'count',1),activity(['buy'],'quantity',1),activity(['buy'],'sum',50000),
+            dict(activity(['buy'],'sum',50000),negated=True)],[2006])==[[True],[True],[None],[None]]
+        sql(f"UPDATE wallet_entries SET delta_toman=-100000,balance_after=900000 WHERE source_kind='service_debit' AND source_ref='{op}'")
+        cases.append('advanced_audience_native_refund_automatic_renewal_and_journal_evidence')
         # Distinct report date windows and original plan/server ownership.
         report=invoke('report')
         body=report['body']

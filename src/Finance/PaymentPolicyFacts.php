@@ -24,7 +24,7 @@ function achbotMethodPolicyDefinitions(int $now): array {
         'everyone'=>$fact($noArgs,static fn()=> 'ALLOW')+['editor'=>'achbotMethodPolicyEditorEveryone'],
         'nobody'=>$fact($noArgs,static fn()=> 'DENY')+['editor'=>'achbotMethodPolicyEditorNobody'],
         'customer'=>$fact(static function(array $args) use ($now): array {
-            if (in_array($args['kind']??null,['all','any'],true))
+            if (array_key_exists('negated',$args) || in_array($args['kind']??null,['all','any'],true))
                 throw new InvalidArgumentException('payment_policy_nested_audience');
             achbotAudienceCompile($args,$now);
             return $args;
@@ -122,6 +122,7 @@ function achbotMethodPolicyContext(mysqli $db,int $actor,int $amount,?string $ro
 /** Lift groups into the single payment tree; retain the actual leaf meaning
  * from the shared audience definition. */
 function achbotMethodPolicyFromAudience(array $node): array {
+    if (array_key_exists('negated',$node)) throw new InvalidArgumentException('payment_policy_nested_audience');
     $kind=$node['kind'];
     if ($kind==='all' || $kind==='any')
         return achbotMethodPolicyGroup($kind,array_map('achbotMethodPolicyFromAudience',$node['conditions']));

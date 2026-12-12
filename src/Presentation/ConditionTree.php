@@ -27,6 +27,18 @@ function achbotConditionTreeToggleCombination(array $node): array {
     $node['kind']=$node['kind']==='all'?'any':'all';
     return $node;
 }
+// Inversion is independent of a group's ALL/ANY connective.
+function achbotConditionTreeToggleNegation(array $node): array {
+    if (isset($node['negated'])) unset($node['negated']);
+    else $node['negated']=true;
+    return $node;
+}
+function achbotConditionTreeNegationLabel(array $node): string {
+    return achbotMessage(isset($node['negated'])?'payment.promotions.negation_on':'payment.promotions.negation_off');
+}
+function achbotConditionTreeNegationSummary(string $label,array $node): string {
+    return isset($node['negated'])?achbotMessage('payment.promotions.negation_summary',['condition'=>$label]):$label;
+}
 function achbotConditionTreeCombinationLabel(array $node): string {
     return achbotMessage($node['kind']==='all'?'payment.customer_groups.group_all':'payment.customer_groups.group_any');
 }

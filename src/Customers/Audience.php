@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
-require_once __DIR__.'/../Finance/ServiceHistory.php';
+require_once __DIR__.'/HistoryFacts.php';
 require_once __DIR__.'/../Presentation/Text.php';
 
 /**
@@ -57,8 +57,7 @@ function achbotAudienceOrderScope(array $scope): array {
     }
     return $parts?achbotAudienceJoin('AND',$parts):['1',[]];
 }
-function achbotAudienceOrderExists(string $mode,array $scope,int $now,int $days,bool $final): array {
-    [$where,$params]=achbotAudienceOrderScope($scope);
+function achbotAudienceOrderStatus(string $mode,int $now,int $days): array {
     $condition=match($mode) {
         'stored'=>'1',
         'valid'=>'o.status=1 AND (o.expire_date=0 OR o.expire_date>?)',
@@ -66,6 +65,7 @@ function achbotAudienceOrderExists(string $mode,array $scope,int $now,int $days,
         'expiring'=>'o.status=1 AND o.expire_date>? AND o.expire_date<=?',
         default=>throw new InvalidArgumentException('audience_subscription_status')
     };
+    $params=[];
     if ($mode!=='stored') $params[]=$now;
     if ($mode==='expiring') {
         // No arbitrary horizon; clamp only to the representable expiry
@@ -73,6 +73,12 @@ function achbotAudienceOrderExists(string $mode,array $scope,int $now,int $days,
         $remaining=max(0,2147483647-$now);
         $params[]=$days>intdiv($remaining,86400)?2147483647:$now+$days*86400;
     }
+    return [$condition,$params];
+}
+function achbotAudienceOrderExists(string $mode,array $scope,int $now,int $days,bool $final): array {
+    [$where,$params]=achbotAudienceOrderScope($scope);
+    [$condition,$timeParams]=achbotAudienceOrderStatus($mode,$now,$days);
+    array_push($params,...$timeParams);
     return ['EXISTS (SELECT 1 FROM orders_list o'.($final?' FORCE INDEX (idx_orders_userid_v1)':'').
         ' WHERE o.userid=u.userid AND '.$where.' AND '.$condition.($final?' LIMIT 1 FOR UPDATE':'').')',$params];
 }
@@ -119,6 +125,12 @@ function achbotAudienceAggregate(array $sources,string $operator,int $threshold,
 function achbotAudienceCompile(array $node,int $now,bool $final=false): array {
     if ($now<=0 || !is_string($node['kind']??null))
         throw new InvalidArgumentException('audience_kind');
+    if (array_key_exists('negated',$node)) {
+        if ($node['negated']!==true) throw new InvalidArgumentException('audience_negation');
+        unset($node['negated']);
+        [$sql,$params]=achbotAudienceCompile($node,$now,$final);
+        return ['NOT ('.$sql.')',$params];
+    }
     switch ($node['kind']) {
         case 'all':
         case 'any':
@@ -192,12 +204,7 @@ function achbotAudienceCompile(array $node,int $now,bool $final=false): array {
                 ($final?' LIMIT 1 FOR UPDATE':'').')',[]];
         case 'net_spend':
             achbotAudienceFields($node,['kind','operator','amount'],['days']);
-            $sources=achbotServiceSalesSources($final);
-            // Sales reports retain their established historical inclusion.
-            // New commercial segments are expressly about known service types.
-            $sources[0]['predicate'].=' AND ('.implode(' OR ',array_column(achbotServiceHistoryTypes(),0)).')';
-            $sources[0]['unknown']=$sources[0]['predicate'].' AND p.price<0';
-            $sources[0]['predicate'].=' AND p.price>=0';
+            $sources=achbotServiceSalesSources($final,array_keys(achbotServiceHistoryTypes()));
             return achbotAudienceAggregate($sources,$node['operator'],achbotAudienceInt($node['amount']),
                 achbotAudienceDays($node['days']??0),$now,$final,true,true);
         case 'abandoned_buy':
@@ -234,18 +241,56 @@ function achbotAudienceCategory(string $mode,bool $locallyValid=false): array {
 /** The native prepared-statement parameter counter is 16 bits. The
  * caller accounts for its actual query parameters; partition execution,
  * never restrict the definition. All leaves use the original compiler. */
-function achbotAudienceExecutionPlan(array $definition,int $now,bool $final=false,int $overhead=1): array {
+function achbotAudienceExecutionPlan(array $definition,int $now,bool $final=false,int $overhead=1,bool $inGraph=false): array {
     $budget=65535-$overhead;
     if ($budget<=0) throw new LogicException('audience_execution_budget');
-    $compiled=achbotAudienceCompile($definition,$now,$final);
-    if (count($compiled[1])<=$budget) return ['compiled'=>$compiled];
-    $plan=static fn($node)=>achbotAudienceExecutionPlan($node,$now,$final,$overhead);
+    if ($now<=0 || !is_string($definition['kind']??null)) throw new InvalidArgumentException('audience_kind');
+    $plan=static fn($node)=>achbotAudienceExecutionPlan($node,$now,$final,$overhead,$inGraph);
     $kind=$definition['kind'];
+    if (array_key_exists('negated',$definition)) {
+        if ($definition['negated']!==true) throw new InvalidArgumentException('audience_negation');
+        unset($definition['negated']);
+        $child=$plan($definition);
+        if (isset($child['compiled'])) {
+            [$sql,$params]=$child['compiled'];return ['compiled'=>['NOT ('.$sql.')',$params]];
+        }
+        return ['kind'=>'not','children'=>[$child]];
+    }
+    if ($kind==='segment_frozen') {
+        // A resolved named group and a prospective raw reference can be
+        // composed in the same observation. Each frozen graph owns its
+        // independent reference scope and memo, including nested graphs.
+        achbotAudienceFields($definition,['kind','root','groups']);
+        if (!is_array($definition['root'])||!is_array($definition['groups'])||!$definition['groups'])
+            throw new InvalidArgumentException('segment_snapshot_invalid');
+        $groups=[];$uses=[];
+        $build=static function(array $node) use($now,$final,$overhead,&$uses):array {
+            achbotAudienceCollectReferences($node,$uses);
+            return achbotAudienceExecutionPlan($node,$now,$final,$overhead,true);
+        };
+        foreach ($definition['groups'] as $id=>$node) {
+            achbotAudienceInt($id,1);
+            if ($node!==null&&!is_array($node)) throw new InvalidArgumentException('segment_snapshot_invalid');
+            $groups[$id]=$node===null?['compiled'=>['NULL',[]]]:$build($node);
+        }
+        $root=$build($definition['root']);
+        return ['kind'=>'frozen','root'=>$root,'groups'=>$groups,'uses'=>$uses];
+    }
+    if ($kind==='segment_ref') {
+        if (!$inGraph) throw new InvalidArgumentException('segment_reference_unresolved');
+        achbotAudienceFields($definition,['kind','segments']);
+        $children=array_map(static fn($id)=>['kind'=>'reference','id'=>$id],achbotAudienceIds($definition['segments']));
+        return count($children)===1?$children[0]:['kind'=>'any','children'=>$children];
+    }
     if ($kind==='all'||$kind==='any') {
-        // Combine consecutive small predicates into native statements too.
-        // Do not execute one query for each ordinary scalar condition.
+        achbotAudienceFields($definition,['kind','conditions']);
+        if (!is_array($definition['conditions']) || !array_is_list($definition['conditions']) || !$definition['conditions'])
+            throw new InvalidArgumentException('audience_empty_group');
+        // Combine consecutive small SQL predicates. Rich facts enter the
+        // same row-aligned plan, never an independent membership evaluator.
         $children=[];$batch=[];$size=0;
         foreach ($definition['conditions'] as $node) {
+            if (!is_array($node)) throw new InvalidArgumentException('audience_condition');
             $part=$plan($node);
             $n=isset($part['compiled'])?count($part['compiled'][1]):null;
             if ($batch && ($n===null||$size+$n>$budget)) {
@@ -256,8 +301,13 @@ function achbotAudienceExecutionPlan(array $definition,int $now,bool $final=fals
             else {$batch[]=$part['compiled'];$size+=$n;}
         }
         if ($batch) $children[]=['compiled'=>achbotAudienceJoin($kind==='all'?'AND':'OR',$batch)];
+        if (count($children)===1) return $children[0];
         return ['kind'=>$kind,'children'=>$children];
     }
+    if (achbotAudienceRichFactKind($kind))
+        return ['kind'=>'fact','definition'=>achbotAudienceRichFactDefinition($definition,$now),'now'=>$now];
+    $compiled=achbotAudienceCompile($definition,$now,$final);
+    if (count($compiled[1])<=$budget) return ['compiled'=>$compiled];
     if ($kind==='users') return ['kind'=>'any','children'=>array_map(
         static fn($ids)=>$plan(['kind'=>'users','ids'=>$ids]),
         array_chunk(achbotAudienceIds($definition['ids']),$budget))];
@@ -292,6 +342,55 @@ function achbotAudienceExecutionPlan(array $definition,int $now,bool $final=fals
     // This is an internal query-budget invariant, not a selection limit.
     throw new LogicException('audience_execution_leaf_budget');
 }
+/** Validate a typed definition, including facts that need a bounded
+ * execution plan rather than one correlated SQL scalar. */
+function achbotAudienceValidate(array $definition,int $now): void {
+    // Source validation can compile reference nodes without resolving their
+    // membership. Frozen graphs are internal evaluation evidence only.
+    $references=[];
+    achbotAudienceCollectReferences($definition,$references,true);
+    achbotAudienceExecutionPlan($definition,$now,false,1,true);
+}
+/** Count reference occurrences without copying or rewriting condition trees.
+ * Only condition children are visited, not potentially large scalar lists. */
+function achbotAudienceCollectReferences(array $node,array &$counts,bool $authoring=false): void {
+    $kind=$node['kind']??null;
+    if ($kind==='segment_ref') {
+        achbotAudienceFields($node,['kind','segments'],['negated']);
+        if (array_key_exists('negated',$node)&&$node['negated']!==true)
+            throw new InvalidArgumentException('audience_negation');
+        foreach (achbotAudienceIds($node['segments']) as $id)
+            $counts[$id]=($counts[$id]??0)+1;
+        return;
+    }
+    if ($authoring && $kind==='segment_frozen')
+        throw new InvalidArgumentException('audience_kind');
+    if (($kind==='all'||$kind==='any') && is_array($node['conditions']??null))
+        foreach ($node['conditions'] as $child)
+            if (is_array($child)) achbotAudienceCollectReferences($child,$counts,$authoring);
+}
+function achbotAudienceRichConditionKind(string $kind): bool {
+    return $kind==='segment_ref'||achbotAudienceRichFactKind($kind);
+}
+function achbotAudienceHasReferences(array $node): bool {
+    if (($node['kind']??null)==='segment_ref') return true;
+    if (in_array($node['kind']??null,['all','any'],true) && is_array($node['conditions']??null))
+        foreach ($node['conditions'] as $child)
+            if (is_array($child)&&achbotAudienceHasReferences($child)) return true;
+    return false;
+}
+function achbotAudienceReferenceIds(array $node): array {
+    $counts=[];
+    achbotAudienceCollectReferences($node,$counts);
+    return array_keys($counts);
+}
+/** Lazy load the existing segment owner only for definitions that need it.
+ * The caller owns the same observation/admission transaction as the facts. */
+function achbotAudienceResolveReferences(mysqli $db,array $node,int $now,bool $locked=false,?int $rootId=null): array {
+    if (!achbotAudienceHasReferences($node)) return ['definition'=>$node,'dependencies'=>[]];
+    require_once __DIR__.'/Segments.php';
+    return achbotSegmentResolveGraph($db,$node,$now,$locked,$rootId);
+}
 /** SQL three-valued AND/OR: a definite false/true dominates unknown
  * respectively. Never treat NULL as a negative observation. */
 function achbotAudienceCombineFact(string $kind,?bool $a,?bool $b): ?bool {
@@ -312,7 +411,33 @@ function achbotAudienceConsistent(mysqli $db,bool $final,callable $read): mixed 
         return $result;
     } catch (Throwable $e) {$db->rollback();throw $e;}
 }
-function achbotAudiencePlanMatchFact(mysqli $db,int $userRowId,array $plan,bool $final): ?bool {
+/** Memoized reference evaluation is confined to one customer or one
+ * physical page of a frozen graph. Retain repeated results only until their
+ * last reference; never persist a second membership store. */
+function achbotAudienceReferenceResult(int $id,?array $references,?array &$memo,callable $evaluate): mixed {
+    if ($references===null||!array_key_exists($id,$references)||$memo===null)
+        throw new RuntimeException('segment_snapshot_invalid');
+    if (isset($memo['active'][$id])) throw new DomainException('segment_reference_cycle');
+    if (array_key_exists($id,$memo['values'])) $value=$memo['values'][$id];
+    else {
+        $memo['active'][$id]=true;
+        try {$value=$evaluate($references[$id]);}
+        finally {unset($memo['active'][$id]);}
+        if (($memo['uses'][$id]??0)>1) $memo['values'][$id]=$value;
+    }
+    if (--$memo['uses'][$id]===0) unset($memo['values'][$id]);
+    return $value;
+}
+function achbotAudiencePlanMatchFact(mysqli $db,int $userRowId,array $plan,bool $final,?array $references=null,?array &$memo=null): ?bool {
+    if (($plan['kind']??null)==='frozen') {
+        $cache=['active'=>[],'values'=>[],'uses'=>$plan['uses']];
+        return achbotAudiencePlanMatchFact($db,$userRowId,$plan['root'],$final,$plan['groups'],$cache);
+    }
+    if (($plan['kind']??null)==='reference')
+        return achbotAudienceReferenceResult($plan['id'],$references,$memo,
+            static function($child) use($db,$userRowId,$final,$references,&$memo):?bool {
+                return achbotAudiencePlanMatchFact($db,$userRowId,$child,$final,$references,$memo);
+            });
     if (isset($plan['compiled'])) {
         [$sql,$params]=$plan['compiled'];
         $fact=achbotProviderRow($db,'SELECT ('.$sql.') AS matched FROM users u WHERE u.id=?'.
@@ -321,23 +446,65 @@ function achbotAudiencePlanMatchFact(mysqli $db,int $userRowId,array $plan,bool 
             throw new RuntimeException('payment_policy_customer_fact');
         return $fact['matched']===null?null:(bool)$fact['matched'];
     }
+    if ($plan['kind']==='fact') {
+        $row=achbotProviderRow($db,'SELECT userid FROM users WHERE id=?'.($final?' FOR UPDATE':''),'i',[$userRowId]);
+        if (!$row) throw new RuntimeException('payment_policy_customer_fact');
+        $uid=(int)$row['userid'];
+        if ($uid<=0) return null;
+        $facts=achbotAudienceRichFactRead($db,$plan['definition'],$plan['now'],[$uid],$final);
+        return $facts[$uid];
+    }
     $kind=$plan['kind'];
     if ($kind==='not') {
-        $fact=achbotAudiencePlanMatchFact($db,$userRowId,$plan['children'][0],$final);
+        $fact=achbotAudiencePlanMatchFact($db,$userRowId,$plan['children'][0],$final,$references,$memo);
         return $fact===null?null:!$fact;
     }
     $matched=$kind==='all';
     foreach ($plan['children'] as $child)
-        $matched=achbotAudienceCombineFact($kind,$matched,achbotAudiencePlanMatchFact($db,$userRowId,$child,$final));
+        $matched=achbotAudienceCombineFact($kind,$matched,achbotAudiencePlanMatchFact($db,$userRowId,$child,$final,$references,$memo));
     return $matched;
 }
 function achbotAudienceMatchFact(mysqli $db,int $userRowId,array $definition,int $now,bool $final=false): ?bool {
+    if (achbotAudienceHasReferences($definition))
+        return achbotAudienceConsistent($db,$final,static fn()=>achbotAudienceMatchFact($db,$userRowId,
+            achbotAudienceResolveReferences($db,$definition,$now,$final)['definition'],$now,$final));
     $plan=achbotAudienceExecutionPlan($definition,$now,$final);
     $read=static fn()=>achbotAudiencePlanMatchFact($db,$userRowId,$plan,$final);
     return isset($plan['compiled'])?$read():achbotAudienceConsistent($db,$final,$read);
 }
+/** Explain the displayed condition tree within the caller's consistent
+ * observation. A frozen wrapper contributes its root, not a second label.
+ * Reuse compiled reference plans for its children; references remain
+ * individual displayed leaves, never an expanded dependency graph. */
+function achbotAudienceConditionFacts(mysqli $db,int $rowId,array $definition,int $now,string $prefix=''): iterable {
+    $definition=achbotAudienceResolveReferences($db,$definition,$now)['definition'];
+    $walk=static function(array $node,string $path,?array $graph=null) use($db,$rowId,$now,&$walk):iterable {
+        if ($node['kind']==='segment_frozen') {
+            $plan=achbotAudienceExecutionPlan($node,$now);
+            // Native resolution places negation on the original root.
+            // An explicitly inverted internal wrapper is equivalent.
+            $inverted=($node['negated']??false)===true;
+            $graph=$inverted?$plan['children'][0]:$plan;
+            $node=$node['root'];
+            if ($inverted) {
+                if (isset($node['negated'])) unset($node['negated']);
+                else $node['negated']=true;
+                $plan=['kind'=>'not','children'=>[$graph['root']]];
+            } else $plan=$graph['root'];
+        } else $plan=achbotAudienceExecutionPlan($node,$now,false,1,$graph!==null);
+        $memo=$graph===null?null:['active'=>[],'values'=>[],'uses'=>$graph['uses']];
+        yield ['node'=>$node,'prefix'=>$path,'matched'=>achbotAudiencePlanMatchFact(
+            $db,$rowId,$plan,false,$graph['groups']??null,$memo)];
+        foreach ($node['conditions']??[] as $i=>$child)
+            yield from $walk($child,$path.($i+1).'. ',$graph);
+    };
+    yield from $walk($definition,$prefix);
+}
 function achbotAudienceMatches(mysqli $db,int $userid,array $definition,int $now,bool $final=false): bool {
     if ($userid<=0) return false;
+    if (achbotAudienceHasReferences($definition))
+        return achbotAudienceConsistent($db,$final,static fn()=>achbotAudienceMatches($db,$userid,
+            achbotAudienceResolveReferences($db,$definition,$now,$final)['definition'],$now,$final));
     $plan=achbotAudienceExecutionPlan($definition,$now,$final);
     if (isset($plan['compiled'])) {
         [$sql,$params]=$plan['compiled'];
@@ -374,6 +541,9 @@ function achbotAudienceQueryParts(array $query): array {
         $query['types']??str_repeat('i',count($params))];
 }
 function achbotAudienceCountWhere(mysqli $db,array $definition,int $now,array $query=[]): int {
+    if (achbotAudienceHasReferences($definition))
+        return achbotAudienceConsistent($db,false,static fn()=>achbotAudienceCountWhere($db,
+            achbotAudienceResolveReferences($db,$definition,$now)['definition'],$now,$query));
     [$from,$where,$params,$types]=achbotAudienceQueryParts($query);
     $plan=achbotAudienceExecutionPlan($definition,$now,false,count($params));
     if (isset($plan['compiled'])) {
@@ -428,11 +598,28 @@ function achbotAudienceFactPage(mysqli $db,array $compiled,?array $after,array $
         return $page;
     } finally {$q->close();}
 }
-function achbotAudiencePlanPage(mysqli $db,array $plan,?array $after,array $query=[],bool $locked=false): array {
+function achbotAudiencePlanPage(mysqli $db,array $plan,?array $after,array $query=[],bool $locked=false,?array $references=null,?array &$memo=null): array {
+    if (($plan['kind']??null)==='frozen') {
+        $cache=['active'=>[],'values'=>[],'uses'=>$plan['uses']];
+        return achbotAudiencePlanPage($db,$plan['root'],$after,$query,$locked,$plan['groups'],$cache);
+    }
+    if (($plan['kind']??null)==='reference')
+        return achbotAudienceReferenceResult($plan['id'],$references,$memo,
+            static function($child) use($db,$after,$query,$locked,$references,&$memo):array {
+                return achbotAudiencePlanPage($db,$child,$after,$query,$locked,$references,$memo);
+            });
     if (isset($plan['compiled'])) return achbotAudienceFactPage($db,$plan['compiled'],$after,$query,$locked);
+    if ($plan['kind']==='fact') {
+        $page=achbotAudienceFactPage($db,['1',[]],$after,$query,$locked);
+        $uids=array_values(array_unique(array_filter(array_column($page,'userid'),static fn($id)=>$id>0)));
+        $facts=achbotAudienceRichFactRead($db,$plan['definition'],$plan['now'],$uids,$locked);
+        foreach ($page as &$row) $row['matched']=$facts[$row['userid']]??null;
+        unset($row);
+        return $page;
+    }
     $page=null;$kind=$plan['kind'];
     foreach ($plan['children'] as $child) {
-        $next=achbotAudiencePlanPage($db,$child,$after,$query,$locked);
+        $next=achbotAudiencePlanPage($db,$child,$after,$query,$locked,$references,$memo);
         if ($page===null) {$page=$next;continue;}
         if (array_keys($page)!==array_keys($next)) throw new RuntimeException('audience_snapshot_changed');
         foreach ($next as $id=>$row) {
@@ -453,6 +640,13 @@ function achbotAudiencePlanPage(mysqli $db,array $plan,?array $after,array $quer
  * transaction; reads reuse that transaction or own a consistent snapshot.
  * Include the actual join, filter and cursor overhead in every plan. */
 function achbotAudienceVisit(mysqli $db,array $definition,int $now,array $query,callable $visit,bool $locked=false): void {
+    if (achbotAudienceHasReferences($definition)) {
+        if ($locked && (int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==1)
+            throw new LogicException('audience_transaction_required');
+        achbotAudienceConsistent($db,$locked,static fn()=>achbotAudienceVisit($db,
+            achbotAudienceResolveReferences($db,$definition,$now,$locked)['definition'],$now,$query,$visit,$locked));
+        return;
+    }
     $overhead=count($query['params']??[])+(!empty($query['numeric'])?3:1);
     $plan=achbotAudienceExecutionPlan($definition,$now,$locked,$overhead);
     $read=static function() use($db,$plan,$query,$visit,$locked):void {
@@ -473,6 +667,10 @@ function achbotAudienceVisit(mysqli $db,array $definition,int $now,array $query,
 /** Compare exact positive-member sets under the caller's one REPEATABLE
  * READ snapshot; unknown observations remain distinct from negatives. */
 function achbotAudienceSetComparison(mysqli $db,?array $before,array $after,int $now): array {
+    if (achbotAudienceHasReferences($after)||($before!==null&&achbotAudienceHasReferences($before)))
+        return achbotAudienceConsistent($db,false,static fn()=>achbotAudienceSetComparison($db,
+            $before===null?null:achbotAudienceResolveReferences($db,$before,$now)['definition'],
+            achbotAudienceResolveReferences($db,$after,$now)['definition'],$now));
     $new=achbotAudienceExecutionPlan($after,$now);
     $same=$before===$after;
     $old=$before===null||$same?null:achbotAudienceExecutionPlan($before,$now);
@@ -503,12 +701,15 @@ function achbotAudienceSetComparison(mysqli $db,?array $before,array $after,int 
  * match the same physical row; the displayed set uses distinct numeric
  * identity, including installed duplicate numeric identities. */
 function achbotAudienceEligiblePage(mysqli $db,array $definition,int $now,int $after,string $query): array {
+    if (achbotAudienceHasReferences($definition))
+        return achbotAudienceConsistent($db,false,static fn()=>achbotAudienceEligiblePage($db,
+            achbotAudienceResolveReferences($db,$definition,$now)['definition'],$now,$after,$query));
     $where='u.userid>0';$types='';$params=[];
     if ($query!=='') {
         $digits=\AchBot\Presentation\Text\copiedNumericRuns(\AchBot\Presentation\Text\decimalDigits(trim($query)));
         if (preg_match('/^[0-9]+$/D',$digits)) {
             $id=filter_var(ltrim($digits,'0'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
-            if ($id===false) {achbotAudienceCompile($definition,$now);return ['count'=>0,'ids'=>[],'more'=>false];}
+            if ($id===false) {achbotAudienceExecutionPlan($definition,$now);return ['count'=>0,'ids'=>[],'more'=>false];}
             $where.=' AND u.userid=?';$types='i';$params[]=$id;
         } else {
             $where.=" AND CONCAT(COALESCE(u.name,''),' | ',COALESCE(u.username,''),' | ',u.userid) LIKE ? ESCAPE '!'";

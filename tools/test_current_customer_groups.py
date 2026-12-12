@@ -346,6 +346,48 @@ def verify_groups():
         r=tap(r,'search');r=submit('Page fixture')
         assert member_ids(r)==list(range(200000,200020)),r
         cases.append('group_oversized_composition_preview_confirm_saved_members_search_and_keyset')
+        r=tap(r,'back')
+        # Real Telegram adapter: new condition stays in working state
+        # until confirm, supports multiple operation kinds and NOT, and
+        # preserves the unchanged condition on cancel/edit back.
+        before=no_writes()
+        r=tap(open_group('Advanced native history fixture'),'conditions','add','activity','rich_activity')
+        r=tap(r,'rich_measure','rich_pick_count','rich_metrics','rich_pick_buy','rich_pick_renew','rich_done')
+        r=tap(r,'rich_operator','rich_pick_between','rich_value');r=submit('۱\n۳')
+        r=tap(r,'rich_period','rich_rolling');r=submit('90d')
+        r=tap(r,'rich_list_plans','rich_ids');r=submit('1 2')
+        r=tap(r,'rich_done','rich_confirm')
+        rich={'kind':'activity','measure':'count','metrics':['buy','renew'],'operator':'between',
+              'value':1,'upper':3,'period':{'kind':'rolling','seconds':90*86400},'scope':{'plans':[1,2]}}
+        assert definition()==rich,definition()
+        r=tap(r,'condition_0','negation')
+        assert definition()==dict(rich,negated=True),definition()
+        r=tap(r,'edit_rich','rich_measure','rich_pick_last_age','rich_back')
+        assert definition()==dict(rich,negated=True),definition()
+        r=tap(r,'back','back','preview')
+        assert 'confirm' in actions(r),r
+        assert_unchanged(before)
+        r=tap(r,'confirm')
+        saved=json.loads(sql("SELECT definition FROM customer_segments WHERE title='Advanced native history fixture'"))
+        assert saved==dict(rich,negated=True),saved
+        cases.append('group_advanced_native_form_multiselect_range_scope_not_cancel_confirm')
+        # Earlier lifecycle cases renamed/archived the original fixture.
+        # Use an independent, currently active source group here.
+        sql("""INSERT INTO customer_segments(title,definition,revision)
+            VALUES ('Reference leaf fixture','{"kind":"users","ids":[1001]}',REPEAT('a',32))""")
+        existing=int(sql("SELECT id FROM customer_segments WHERE title='Reference leaf fixture'"))
+        before=no_writes()
+        r=tap(open_group('Nested group fixture'),'conditions','add','segment_ref','rich_list_segments','rich_ids')
+        r=submit(str(existing));r=tap(r,'rich_done','rich_confirm')
+        assert definition()=={'kind':'segment_ref','segments':[existing]},definition()
+        r=tap(r,'back','preview')
+        assert state()['preview']['stats']['proposed_count']==1
+        assert_unchanged(before)
+        r=tap(r,'confirm')
+        assert json.loads(sql("SELECT definition FROM customer_segments WHERE title='Nested group fixture'"))=={'kind':'segment_ref','segments':[existing]}
+        cases.append('group_reference_real_editor_preview_confirm')
+
+
 
     return cases
 

@@ -714,6 +714,57 @@ def exercise():
         cases.append('legacy inline/classification and raw schedule retained; eligibility not broadened')
         cases.append('explicit legacy wallet expiry replacement agrees with preview, saved policy and admitted evidence')
 
+        # Inline references in Wallet benefits are required conditions,
+        # distinct from the optional top-level named-group OR attribution.
+        def new_group(title,definition):
+            sql(f"INSERT INTO customer_segments(title,definition,revision) VALUES ('{title}','{json.dumps(definition,separators=(',',':'))}',REPEAT('e',32))")
+            return int(sql(f"SELECT id FROM customer_segments WHERE title='{title}'"))
+        leaf_definition={'kind':'users','ids':[2002]}
+        leaf=new_group('Wallet inline leaf',leaf_definition)
+        parent_definition={'kind':'segment_ref','segments':[leaf]}
+        parent=new_group('Wallet inline parent',parent_definition)
+        inline={'kind':'all','conditions':[{'kind':'users','ids':[2001,2002]},dict(parent_definition,segments=[parent],negated=True)]}
+        graph={'kind':'segment_frozen','root':inline,'groups':{str(leaf):leaf_definition,str(parent):parent_definition}}
+        config={'audience':inline,'segments':[sid]}
+        originals=[]
+        for mode,code in [('gift','INLINE_GRAPH_GIFT'),('topup','topup:inline-graph')]:
+            rid=rule(mode,code,1000,quota=3,limit=2,priority=1000)
+            sql(f"UPDATE discounts SET rule_config='{json.dumps(config,separators=(',',':'))}' WHERE id={rid}")
+            clock=int(time.time())
+            admitted=run('wallet_promotion_policy_fixture',actor=2001,rule=rid,mode=mode,clock=clock,evidence=[leaf,parent])['events']
+            assert admitted[0]==['eligible',True] and admitted[1][0]=='fact',admitted
+            fact,revisions=admitted[1][1:]
+            assert fact['audience']['inline_definition']==graph and fact['audience']['inline_dependencies']==revisions,fact
+            assert fact['audience']['inline'] is True and len(fact['segments'])==1 and fact['segments'][0]['id']==sid,fact
+            assert fact['audience']['segments']==[{'id':sid,'revision':fact['segments'][0]['revision']}],fact
+            assert not policy(rid,mode,2002,clock)
+            if mode=='gift':
+                a=balance();gift(code);assert balance()==a+1000
+                pid=None
+            else:
+                pid,h,quote=draft()
+                assert '101,000' in body(quote),quote
+                assert run('discount_issue_fixture',pay=pid,hash=h,mode='topup')['events'][0]==['issue','issued']
+            raw=sql(f"SELECT wallet_facts FROM discount_redemptions WHERE discount_id={rid}")
+            assert json.loads(raw)==fact,(mode,json.loads(raw),fact)
+            originals.append((mode,rid,pid,raw))
+        # The original claim and held top-up must not follow later group edits.
+        sql(f"""UPDATE customer_segments SET definition='{{"kind":"users","ids":[2001]}}' WHERE id={leaf}""")
+        assert all(not policy(rid,mode,2001,int(time.time())) for mode,rid,_,_ in originals)
+        sql(f"UPDATE customer_segments SET archived_at=UTC_TIMESTAMP(6) WHERE id={leaf}")
+        assert all(not policy(rid,mode,2001,int(time.time())) for mode,rid,_,_ in originals)
+        for mode,rid,pid,raw in originals:
+            if mode=='topup':
+                a=balance()
+                assert run('discount_evidence_fixture',pay=pid,mode='topup')['events'][0]==['admit',True]
+                run('settle_fixture',pay=pid)
+                assert balance()==a+101000
+                assert run('settle_fixture',pay=pid)['events'][0][1]['credit']['replayed'] and balance()==a+101000
+            assert sql(f"SELECT wallet_facts FROM discount_redemptions WHERE discount_id={rid}")==raw
+            assert sql(f"SELECT state FROM discount_redemptions WHERE discount_id={rid}")=='consumed'
+            sql(f"UPDATE discounts SET is_active=0 WHERE id={rid}")
+        cases.append('wallet_inline_reference_graph_revision_original_gift_and_topup')
+
         # One more-than-page historical list exercises native paging, archived
         # search by numeric ID, and report Back from the selected list cursor.
         for n in range(23):
