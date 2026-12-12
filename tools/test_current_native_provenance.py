@@ -79,6 +79,7 @@ set_error_handler(static function($level,$message){throw new ErrorException($mes
 $_SERVER['SCRIPT_FILENAME']=__FILE__;
 require_once $argv[1].'/src/Panel/ProviderStorage.php';
 $db=new mysqli('localhost','root','',$argv[3],0,$argv[2]);
+if (!$db->set_charset('utf8mb4')) throw new RuntimeException('fixture_charset_failed');
 $op=$argv[4];
 try {
     if ($op==='existing') {
@@ -151,7 +152,8 @@ def run():
                     ",request_sha256="+sqlquote(digest)+" WHERE id="+effect_id)
             for label in ("independent-installation", "Original Brand / 2026", "Installation \u03b1"):
                 set_tenant(label)
-                assert check("existing")["shared"] is True
+                result=check("existing")
+                assert result.get("shared") is True,(label,result)
             for invalid in (None, 42, "", "   "):
                 set_tenant(invalid)
                 assert check("provenance")["blocked"] is True
