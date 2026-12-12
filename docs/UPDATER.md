@@ -7,60 +7,146 @@ next published Stable only; it does not automatically chain releases.
 
 ## Adopt a trusted installation
 
-A release predating the updater cannot run it or participate in its
-activation barrier. For first adoption, obtain the exact official runtime
-ZIP, manifest and SHA256SUMS. Verify the actual installed predecessor with
-the matching source diagnostics. Use the existing trusted local
-installation procedure for the first updater-capable Stable, under a
-separately authorized short ingress/Cron maintenance window; preserve
-pending deliveries, the original private config and external Cron lease.
-Follow the release's adjacent migration instructions if any. Do not copy a
-new updater into an old runtime and assume it can fence the old code.
-Thereafter adopt the exact installed Stable using the PHP CLI under the
-web application's filesystem account; a manual first transition is not
-an automatic legacy executor.
+For a fresh bot, complete the [host/runtime/DB setup](FRESH-INSTALL.md)
+first. For a moved bot, use [Server migration](SERVER-MIGRATION.md).
+This is initial setup and host qualification, not a version upgrade.
 
-In the existing private baseInfo.php, add a dedicated updaterUsername and
-updaterPasswordHash generated using PHP password_hash through the trusted
-local administration path. Never use a default password or put the
-plaintext password in shell history or a public file. The updater does not
-modify baseInfo.php. Its HTTPS URL is the existing botUrl.
+For a bot predating the updater, verify its actual predecessor with
+matching [release diagnostics](INSTALL-DIAGNOSTICS.md). Follow the
+trusted local transition to the first updater-capable Stable under a
+coordinated ingress/Cron maintenance window; preserve original private
+config, pending deliveries and external Cron lease. Follow applicable
+adjacent migration instructions. Do not copy a new updater into an old
+runtime and assume its old writers can be fenced.
 
-Run the matching PHP CLI from the actual bot root as the same application
-account that owns the private updater storage, replacing VERSION with the
-actual published installed tag:
+### 1. Configure login and HTTPS privacy
 
-```sh
-php update/cli.php doctor
-# From the ACTUAL configured Cron account, using its normal PHP and
-# ACHBOT_CRON_LOCK_DIR (or wait for its real scheduled coordinator tick):
-php settings/cronRunner.php --updater-doctor
-# Return to the web application's filesystem account:
-php update/cli.php doctor
-php update/cli.php adopt VERSION
-php update/cli.php status
-php update/cli.php check
+Use the actual HTTPS `$botUrl` and configure
+[private-path denial](FRESH-INSTALL.md#protect-private-paths).
+Generate a password hash in a trusted local Bash terminal using the
+actual PHP CLI, without putting the password in command history/argv:
+
+```bash
+read -rsp 'Updater password: ' pw
+echo
+printf '%s' "$pw" | php -r 'echo password_hash(stream_get_contents(STDIN), PASSWORD_DEFAULT), PHP_EOL;'
+unset pw
 ```
 
-The doctor checks the actual HTTPS denial of non-secret static and PHP
-probes under .achbot-updater and the detached PHP CLI capabilities, and
-provisions the shared instance lease. The real Cron coordinator records
-its participation only after acquiring that lease and its existing system
-lease. The explicit Cron doctor performs no business jobs. Require
-cron_participation_qualified=true before adoption; a different execution
-account that cannot reach the private gate is not an unadopted bot.
-Requalify after changing the scheduler account or PHP/lease arrangement.
-If qualification fails, stop initial adoption and resolve the concrete
-host capability in the authorized maintenance window, not by weakening
-private directory or system lock permissions. Ensure
-the server denies the entire private updater directory (including PHP
-execution, directory indexes and aliases), not merely files with a
-particular extension. The dot prefix and Unix mode alone do not protect
-against a PHP/webserver account that can read the files. On a host without
-a qualified private directory or independently executable CLI, do not
-enable the updater. Do not weaken access permissions or restart shared
-services to bypass a failed check. OLS/LSAPI, Nginx/FPM and other actual
-hosting arrangements require their own qualification.
+Add these inside the existing private `baseInfo.php`:
+
+```php
+$updaterUsername = 'YOUR_PRIVATE_USERNAME';
+$updaterPasswordHash = 'GENERATED_PASSWORD_HASH';
+```
+
+Do not overwrite other settings or use default credentials. The updater
+does not modify baseInfo.php. Preserve these values when moving a bot.
+
+### 2. Qualify the host
+
+Example for aaPanel with web filesystem owner `www` and scheduler account
+`root`. Use a trusted administrator terminal, substituting the actual
+bot root, web account and PHP CLI. Every `update/cli.php` invocation,
+including recovery from a saved runtime, runs as the **web filesystem
+owner** with its qualified PHP CLI, not as the scheduler account. If
+already logged in as the web owner, omit the `runuser -u "$WEB_USER" --`
+prefix.
+
+```sh
+cd /absolute/bot/path
+PHP_BIN=/www/server/php/85/bin/php
+WEB_USER=www
+CRON_PHP_BIN=/www/server/php/85/bin/php
+
+runuser -u "$WEB_USER" -- "$PHP_BIN" update/cli.php doctor
+```
+
+Next, run **Cron doctor as the actual scheduler account**, using its
+normal PHP binary, bot-root working directory and lock environment,
+regardless of whether that account is root. Use the same lock arrangement
+as the real one-minute Cron task in [Cron setup](FRESH-INSTALL.md#6-configure-cron-and-its-private-lock).
+Choose just the matching invocation below. For root Cron
+using the default `/var/lib/achbot/cron-locks` with no override:
+
+```sh
+env -u ACHBOT_CRON_LOCK_DIR "$CRON_PHP_BIN" settings/cronRunner.php --updater-doctor
+```
+
+For root Cron configured with a custom lock directory, use the actual
+configured value instead:
+
+```sh
+ACHBOT_CRON_LOCK_DIR=/private/cron-user/bot-locks "$CRON_PHP_BIN" settings/cronRunner.php --updater-doctor
+```
+
+For a different scheduler user, run the same command in that user's
+actual execution context. For example, from the administrator terminal
+with a custom lock directory:
+
+```sh
+CRON_USER=YOUR_CRON_ACCOUNT
+runuser -u "$CRON_USER" -- env ACHBOT_CRON_LOCK_DIR=/private/cron-user/bot-locks "$CRON_PHP_BIN" settings/cronRunner.php --updater-doctor
+```
+
+For that account's default-lock arrangement use `env -u ACHBOT_CRON_LOCK_DIR`
+instead of the custom assignment. Set `CRON_PHP_BIN` to the actual scheduled
+PHP binary in every case (it may differ from `PHP_BIN`); preserve any other
+relevant scheduler environment. The first doctor prepares the private
+storage and shared lease. Cron doctor records participation after acquiring
+both leases; it exits before business jobs. Require the message
+`AChBot Cron: updater participation qualified`. A busy Cron tick may skip
+rather than issue proof; retry the doctor when the scheduler is idle.
+A real scheduled coordinator tick can also record proof, but do not start
+business Cron just as a test. Finally, return to the web-account command:
+
+```sh
+runuser -u "$WEB_USER" -- "$PHP_BIN" update/cli.php doctor
+```
+
+The second doctor must report:
+
+- `storage_http_denied: true`
+- `credentials_configured: true`
+- `detached_worker_capability: true`
+- `cron_participation_qualified: true`
+
+The HTTPS probes test both static and PHP files. For
+`private_storage_http_unproven:http_200`, check the real HTTPS route and
+Nginx precedence in [private-path denial](FRESH-INSTALL.md#protect-private-paths).
+For unproven Cron participation, check the real account, PHP and lock
+path. The stored receipt identifies the instance gate, scheduler UID and
+PHP binary; it does not establish the external lock-directory path. Always
+use the actual scheduler environment above. Requalify after a host,
+scheduler, PHP or lease change; an inaccessible gate does not mean
+unadopted. Never weaken permissions or restart shared
+services to bypass a check. Qualify the actual OLS/LSAPI, Nginx/FPM or
+other hosting arrangement.
+
+### 3. Adopt or resume
+
+For first adoption, use the **actual installed published tag**, not
+merely the latest available tag. Adoption verifies official installed
+members, actual storage and serving handler, and Cron participation
+before recording the baseline. In the same terminal:
+
+```sh
+runuser -u "$WEB_USER" -- "$PHP_BIN" update/cli.php adopt VERSION
+runuser -u "$WEB_USER" -- "$PHP_BIN" update/cli.php status
+runuser -u "$WEB_USER" -- "$PHP_BIN" update/cli.php check
+```
+
+If already adopted, including coherent restored state, skip adopt; run
+status and check after qualification. Do not delete state to repeat
+adoption. Expect the actual installed tag/commit, `legacy:false`,
+`can_update:true` and no incomplete operation/pending activation. Check
+reports latest and next Stable (next is null when up to date).
+Rollback is available only when a compatible recovery point exists.
+
+### 4. Open the panel
+
+Open `https://YOUR_HOST/YOUR_BOT_DIRECTORY/update/` and log in.
+Routine later updates use this panel, without repeating adoption.
 
 ## Update and recovery
 
@@ -69,15 +155,30 @@ and select the displayed next Stable. The private detached worker records
 the release and asset identity before downloading and stages the verified
 runtime. Refreshing, logging out or closing the browser does not cancel it.
 
-CLI equivalents (the commands return a status or launch receipt, not
-a guarantee that activation completed):
+CLI equivalents: use the same qualified bot root, web filesystem account
+and PHP CLI from [host qualification](#2-qualify-the-host). In a new
+administrator terminal, set those values again, for example:
 
 ```sh
-php update/cli.php update
-php update/cli.php status
-php update/cli.php recover
-php update/cli.php rollback
+cd /absolute/bot/path
+PHP_BIN=/www/server/php/85/bin/php
+WEB_USER=www
 ```
+
+Choose the command for the intended action; these are alternatives, not
+an update/recovery sequence. The result is a status or launch receipt,
+not a guarantee that activation completed.
+
+```sh
+runuser -u "$WEB_USER" -- "$PHP_BIN" update/cli.php update
+runuser -u "$WEB_USER" -- "$PHP_BIN" update/cli.php status
+runuser -u "$WEB_USER" -- "$PHP_BIN" update/cli.php recover
+runuser -u "$WEB_USER" -- "$PHP_BIN" update/cli.php rollback
+```
+
+Do not run updater commands as root just because the scheduler runs as
+root. The Cron doctor is the scheduler-owned exception, not an updater
+CLI command.
 
 Only actual activation holds the temporary per-instance barrier. Telegram,
 the existing four-job Cron coordinator and direct payment entrypoints
@@ -109,15 +210,17 @@ pools/hosts and actual provider/Cron delivery must be qualified as applicable.
 While activation is pending, the browser panel uses the known-good prior
 runtime from private recovery storage. If the serving updater entrypoint
 itself is unavailable, the trusted local operator can use its verified
-previous CLI from that operation directory:
+previous CLI from that operation directory. Stay in the actual bot root
+with the same qualified `WEB_USER` and `PHP_BIN` as above:
 
 ```sh
-php .achbot-updater/operation-OPERATION_ID/backup/update/cli.php status
-php .achbot-updater/operation-OPERATION_ID/backup/update/cli.php recover
+runuser -u "$WEB_USER" -- "$PHP_BIN" .achbot-updater/operation-OPERATION_ID/backup/update/cli.php status
+runuser -u "$WEB_USER" -- "$PHP_BIN" .achbot-updater/operation-OPERATION_ID/backup/update/cli.php recover
 ```
 
-Use the actual ID from durable operation state. Never expose the private
-directory or its backups/logs over HTTP. Rollback is a separate operation:
+Use the actual ID from durable operation state. The storage owner and PHP
+execution convention still apply when the live updater is unavailable.
+Never expose the private directory or its backups/logs over HTTP. Rollback is a separate operation:
 the immediate previous release must be compatible with current data and
 schema. A failed update may return to its exact predecessor before an
 incompatible migration took effect, even when post-success rollback

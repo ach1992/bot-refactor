@@ -1,24 +1,89 @@
 # AChBot fresh installation
 
-This guide is for a **new bot with a new, empty database**. Select a published
-Stable release and its exact tagged runtime manifest and setup source.
-Existing instances continue on their current database; this guide is not
-an upgrade or data repair procedure. For updater-capable Stable releases, see
-[per-instance adoption and adjacent upgrades](UPDATER.md).
+For a **new bot with a new, empty database**. For an existing bot use
+[Server migration](SERVER-MIGRATION.md) or [Backup and restore](BACKUP-RESTORE.md).
+Select the published Stable and its exact matching source and assets.
 
 ## 1. Prepare the installation
 
-Prepare a dedicated HTTPS bot URL, a private setup directory outside the webroot, and a dedicated MariaDB database/account. PHP web and CLI must have the bot's existing extensions (`mysqli`/mysqlnd, `curl`, `zip`, `gd`, `mbstring`, `openssl`). Text/editor handling and Telegram presentation use `mbstring`; bulk/trial identifiers and encrypted financial evidence/delivery use OpenSSL, including AES-256-GCM. The Zarinpal hosted method also needs the `soap` extension (`SoapClient`) in the PHP handler executing that method; it is not a prerequisite for other payment methods. Current-source CI runs under PHP 8.5 only (this does not establish the installed web/CLI version or live PHP compatibility). The CLI Cron additionally needs `posix_geteuid`, `flock`, `proc_open`, an executable `PHP_BINARY` and Linux `/proc` descriptor information. Choose the actual CLI binary explicitly; it may differ from the web handler.
+- Linux, HTTPS, MariaDB, and PHP web/CLI. PHP 8.5 is the current source
+  CI version; verify the actual handler and CLI.
+- PHP extensions: mysqli/mysqlnd, curl, zip, gd, mbstring and openssl
+  (including AES-256-GCM); SOAP only if using Zarinpal.
+- CLI posix_geteuid, flock, proc_open, executable PHP_BINARY and Linux
+  /proc. The updater needs HTTPS access to the bot URL and official GitHub
+  releases. Git, Python 3, unzip and MariaDB client/dump tools are needed
+  for setup/verification/recovery.
 
-Create a Telegram bot through BotFather and privately retain its token, username and the Owner's numeric Telegram ID. Use separate identities and databases for separate installations. Keep Cron disabled while preparing the database and files; register the webhook only after that preparation is complete.
+**aaPanel example:**
 
-Extract **only the verified runtime ZIP** into the chosen bot directory. Keep the matching repository setup checkout, SQL, verification tools, credentials, dumps, backups and Cron logs outside served paths. Configure HTTPS and restrict private/internal files in the webserver; do not publish the complete development checkout. Use permissions appropriate to the actual PHP/Cron accounts, never a blanket `chmod 777`.
+1. In Website, create the site, choose PHP, configure DNS and SSL. Create
+   an empty bot directory, e.g. `/bot/` below the document root.
+2. In Database, create a dedicated MariaDB database and scoped user
+   (utf8mb4, utf8mb4_unicode_ci).
+3. In PHP, enable the extensions. Identify the actual web filesystem
+   user, CLI path and scheduler account. Typical aaPanel values are
+   `www`, `/www/server/php/85/bin/php` and `root`; verify yours.
+4. Keep business Cron disabled until setup/readiness is complete. Create
+   the bot in BotFather; retain its token, username and Owner's numeric
+   Telegram ID privately.
+
+A plain Nginx/PHP-FPM or another hosting setup uses the same requirements;
+aaPanel is not required.
+
+### Protect private paths
+
+Keep source checkout, downloaded archives, SQL, backups and private logs
+outside all served paths. The app requires `baseInfo.php` in the bot
+root: protect it with appropriate ownership/mode (normally 0600) and
+deny direct HTTP access. Deny the entire private updater directory,
+including PHP files, indexes and aliases.
+
+For Nginx, put these rules in the actual HTTPS vhost (aaPanel **URL Rewrite**
+is suitable). Replace `/bot` with the actual URL path prefix, or omit it
+for a bot at the domain root. Repeat for each bot in a shared vhost and
+preserve unrelated rules.
+
+```nginx
+location = /bot/baseInfo.php { return 404; }
+location = /bot/full_log.txt { return 404; }
+location = /bot/.achbot-updater { return 404; }
+location ^~ /bot/.achbot-updater/ { return 404; }
+```
+
+Exact and `^~` locations take precedence over a regex PHP handler even
+when the handler is declared earlier. A later ordinary regex deny can
+lose to PHP. Test the Nginx configuration before applying it. The
+[updater doctor](UPDATER.md#2-qualify-the-host) verifies actual HTTPS
+denial of static and PHP probes. For other handlers configure equivalent
+denial and qualify the actual environment. Dot-prefix/Unix permissions
+alone are not HTTP access control. Never use blanket chmod 777.
 
 ## 2. Match and verify the package
 
-Obtain the release's runtime ZIP, manifest and checksum list from [GitHub Releases](https://github.com/ach1992/freedom-shop/releases). GitHub's automatic Source code archive is a setup-source snapshot, not the verified runtime ZIP. Obtain a private repository checkout at the manifest's exact `candidate` commit for schema files and verification tools; do not use latest main with an older runtime.
+Download the intended published Stable's runtime ZIP, matching ZIP
+manifest and SHA256SUMS from
+[GitHub Releases](https://github.com/ach1992/freedom-shop/releases).
+The GitHub source archive/full checkout is not a runtime installer.
 
-Verify the trusted checksum list and run the matching verifier from that private checkout:
+Obtain a clean private checkout of the same tag (replace VERSION and
+the private path):
+
+```sh
+git clone --branch VERSION --single-branch \
+  https://github.com/ach1992/freedom-shop.git /private/setup/source
+```
+
+In the private directory containing the assets, verify the official
+release checksum list:
+
+```sh
+sha256sum --ignore-missing -c SHA256SUMS
+```
+
+Both the runtime ZIP and its manifest must exist and report OK. From
+the matching clean source checkout, verify the exact package (replace
+these example file paths with the actual names):
 
 ```sh
 python3 tools/package_current.py verify \
@@ -26,7 +91,18 @@ python3 tools/package_current.py verify \
   --manifest /private/setup/runtime.zip.manifest.json
 ```
 
-Expected: `verified:true`, the intended candidate/tree and the archive member count declared by that exact source manifest (do not rely on a historical fixed count). Verify every extracted member against the same manifest using the [installed-runtime verifier](INSTALL-DIAGNOSTICS.md), not just a file count. Keep the consolidated root `LICENSE` accompanying the runtime. The runtime ZIP excludes the separate `LICENSES/` directory, `THIRD-PARTY-NOTICES.md`, `baseInfo.php` and database installer. The matching source revision retains the original license documents, editable third-party source and build materials; retain it separately from the served runtime.
+Expected: `verified:true` and the intended candidate. Extract only the
+verified runtime ZIP into the empty bot directory:
+
+```sh
+unzip /private/setup/runtime.zip -d /absolute/bot/path
+```
+
+Set ownership/modes for the actual required web/Cron accounts. Retain
+the root LICENSE and matching private source, including source-only
+license materials. The runtime excludes baseInfo.php, installer SQL and
+development tools. Verify extracted files with
+[installed-runtime diagnostics](INSTALL-DIAGNOSTICS.md).
 
 ## 3. Initialize only the new empty database
 
@@ -69,13 +145,30 @@ Copy the selected runtime's `baseInfo.example.php` to `baseInfo.php` **only for 
 | `$dbUserName`, `$dbPassword`, `$dbName` | This installation's dedicated MariaDB credentials/database; runtime connects to `localhost` |
 | `$telegramWebhookSecret` | A unique random per-bot secret matching Telegram webhook registration |
 
-Replace the empty `$telegramWebhookSecret` in the example with a unique
-random secret generated locally from 32 random bytes encoded as hexadecimal.
-AChBot requires 16–256 ASCII letters, digits, `_` or `-`; no shared PHP
+Set `$telegramWebhookSecret` (add it if absent from the selected tagged
+example) to a unique random secret generated locally from 32 random bytes:
+
+```sh
+php -r 'echo bin2hex(random_bytes(32)), PHP_EOL;'
+```
+
+Use the actual PHP CLI. AChBot requires 16–256 ASCII letters, digits, `_` or `-`; no shared PHP
 environment fallback is read. Keep the secret and token out of public outputs,
 Git and shared logs. Preserve the existing secret during upgrades because it
 also protects persisted evidence. Run PHP syntax checking locally without
-printing the file. Restrict file access to the accounts that actually need it.
+printing the file (`php -l baseInfo.php`). Restrict file access to the accounts
+that actually need it. If installing under aaPanel as root, for example,
+with a verified www:www web owner and root-run Cron, set the ownership of
+**only the newly prepared bot directory** and protect the private config:
+
+```sh
+chown -R www:www /absolute/bot/path
+chmod 600 /absolute/bot/path/baseInfo.php
+```
+
+Use the actual account/group and path. An updater-enabled bot's filesystem
+account must be able to replace its managed runtime files. Do not apply
+these commands to a shared parent or unrelated installation.
 
 The example documents optional per-instance settings as well. If using
 NOWPayments, set `$nowpaymentsIpnSecret` to the merchant's IPN secret in
@@ -134,7 +227,40 @@ Using a trusted private Bot API client, call Telegram [`setWebhook`](https://cor
 | `url` | `https://YOUR_HOST/YOUR_BOT_DIRECTORY/bot.php` |
 | `secret_token` | Exactly the private `$telegramWebhookSecret` value |
 
-Telegram sends HTTPS POST updates with `X-Telegram-Bot-Api-Secret-Token`. AChBot checks that header before database initialization. Keep the HTTP header intact through any proxy and preserve the actual trusted sender IP for the configured ingress allowlist (Telegram's existing ranges by default); do not disable authentication/IP checks to make a proxy work. Ensure delivery includes `message` and `callback_query` updates. Do not casually drop pending updates or share this bot token with another running deployment.
+For example, from the bot root using its actual PHP CLI/application account,
+the existing private configuration and Telegram transport can register and
+verify the webhook without printing the bot token or secret:
+
+```sh
+cd /absolute/bot/path
+php <<'PHP'
+<?php
+require __DIR__ . '/baseInfo.php';
+require __DIR__ . '/src/Telegram/Transport.php';
+$url = rtrim($botUrl, '/') . '/bot.php';
+$r = \AchBot\Telegram\Transport\requestOnce($botToken, __DIR__, 'setWebhook', [
+    'url' => $url,
+    'secret_token' => $telegramWebhookSecret,
+    'drop_pending_updates' => false,
+]);
+if (($r->ok ?? false) !== true || ($r->result ?? false) !== true) {
+    fwrite(STDERR, "Webhook registration not confirmed.\n");
+    exit(1);
+}
+$i = \AchBot\Telegram\Transport\requestOnce($botToken, __DIR__, 'getWebhookInfo');
+if (($i->ok ?? false) !== true || ($i->result->url ?? null) !== $url) {
+    fwrite(STDERR, "Webhook verification not confirmed.\n");
+    exit(1);
+}
+echo "Webhook URL verified.\n";
+PHP
+```
+
+Execute registration only for the intended bot and cutover. If confirmation
+fails, inspect private getWebhookInfo and transport diagnostics rather than
+assuming the previous webhook was unchanged.
+
+Telegram sends HTTPS POST updates with `X-Telegram-Bot-Api-Secret-Token`. AChBot checks that header before database initialization. Keep the HTTP header intact through any proxy and preserve the actual trusted sender IP for the configured ingress allowlist (Telegram's existing ranges by default); do not disable authentication/IP checks to make a proxy work. Ensure delivery includes `message` and `callback_query` updates. Keep drop_pending_updates false during a move; never share this bot token with another running deployment.
 
 Expected: `setWebhook` succeeds; private `getWebhookInfo` reports the exact intended URL and no continuing delivery error; Owner sends `/start` and receives the ordinary menu. A browser GET or a request without the secret should return 403, not a setup page. If delivery fails, inspect the actual web PHP handler, file provenance and private logs using [installation diagnostics](INSTALL-DIAGNOSTICS.md). Never post token-bearing API URLs or secrets in an Issue.
 
@@ -169,19 +295,19 @@ For aaPanel-managed Cron logs, configure log rotation in the **host scheduler** 
 
 Cron diagnostics should remain enabled. The corrected shared `config.php` does not perform Telegram membership lookups or use unbound callback variables during CLI runs. An unsynchronized customer payment message emits `achbot_payment_telegram_edit_deferred` with `pay_id`, `ref_id`, `kind`, `category`, bounded `tg_code` and `markup_only` (a repaired keyboard does **not** prove the old text was changed). Definite missing/non-editable originals are retired without an ACK; forbidden originals retry no sooner than six hours, transient failures after three minutes, and Telegram retry_after is honored. These are per-attempt failure signals, not routine success prints. Native diagnostics use the current PasarGuard adapter and original account identity. Never log credentials or token-bearing links. Preserve financial and provider failure logs; investigate persistent categories instead of muting them or clearing the log.
 
-After settings/readiness preparation, schedule **one invocation per minute**. In aaPanel select the one-minute schedule and put only the command below in its command field. In a normal crontab, prefix the command with `* * * * *`. Replace paths with this installation's actual paths and pre-create its private writable log directory:
+Prepare **one invocation per minute**. In aaPanel Cron use a one-minute shell script task with the actual command below. Leave it disabled until the readiness and optional updater setup are complete. In a normal crontab, prefix the command with `* * * * *`. Replace paths with this installation's actual paths and pre-create its private writable log directory:
 
 ```sh
 cd /absolute/bot/path && /absolute/path/to/php /absolute/bot/path/settings/cronRunner.php >> /private/log/path/cron.log 2>&1
 ```
 
-For a custom lock directory, the command form is:
+For a custom lock directory (root or non-root scheduler), the command form is:
 
 ```sh
 cd /absolute/bot/path && ACHBOT_CRON_LOCK_DIR=/private/cron-user/bot-locks /absolute/path/to/php /absolute/bot/path/settings/cronRunner.php >> /private/log/path/cron.log 2>&1
 ```
 
-The CLI working directory must be that bot's root. Verify the actual scheduled account, PHP extensions/functions and private path/log permissions. An unavailable or unsafe lock stops before workers with exit `78`; the current coordinator includes the failing path and reason in its private Cron diagnostic. Do not run the real runner manually as a harmless readiness check: its workers have service, reward and financial effects.
+The CLI working directory must be that bot's root. Verify the actual scheduled account, PHP extensions/functions and private path/log permissions. For [Updater qualification](UPDATER.md#2-qualify-the-host), use the scheduler's same account, PHP, working directory and lock environment, including any `ACHBOT_CRON_LOCK_DIR` override. An unavailable or unsafe lock stops before workers with exit `78`; the current coordinator includes the failing path and reason in its private Cron diagnostic. Do not run the real runner manually as a harmless readiness check: its workers have service, reward and financial effects.
 
 The coordinator runs four separate processes, in order: `gift2all.php`, admitted `broadcast`, `rewardReport.php`, admitted `services`. Schedule none of those separately alongside it. Retired scheduler entrypoints are not part of the runtime. Do not rely on aaPanel's saved `flock` checkbox as evidence that external locking is active; the coordinator enforces its own lease.
 
@@ -189,56 +315,22 @@ The coordinator runs four separate processes, in order: `gift2all.php`, admitted
 
 ### Telegram database backup delivery
 
-The backup worker automatically discovers a supported dump executable and uses
-the database client's default socket. If the actual host requires overrides,
-set `ACHBOT_MYSQLDUMP_BIN` to the absolute executable path and/or
-`ACHBOT_MYSQLDUMP_SOCKET` to the absolute existing database socket in the
-Cron process environment. Do not define these as ordinary PHP variables.
+See [Backup and restore](BACKUP-RESTORE.md#4-scheduled-telegram-database-backup-delivery).
 
-The existing backup worker sends a verified ZIP to the configured backup chat.
-The public Telegram Bot API supports uploads up to 50 MB; ZIPs up to 50,000,000
-bytes remain single-file backups. Larger archives are split into 45,000,000-byte
-parts by default, with the same backup ID, sequence and complete ZIP SHA-256 in
-each caption. Set `ACHBOT_BACKUP_PART_BYTES` in the Cron environment to a smaller
-positive byte limit if necessary (for example 19,000,000 for bot-based retrieval
-under the separate 20 MB public getFile limit). This is a part-size limit, not
-a total backup-size limit.
+## 7. Verify and start the bot
 
-The worker keeps at most one incomplete archive and its progress manifest in
-the installation's private backup-state directory, outside the served paths
-(directory 0700, files 0600). SQL and dump credentials are not retained there.
-One part is attempted per existing Cron invocation, with a minimum 60-second
-retry interval and Telegram retry_after respected. A backup is recorded
-successful only after all parts are acknowledged. An uncertain acknowledgement
-may cause a duplicate identical part; the same ID and file name identify it.
-A lost/corrupt archive or changed destination starts a new ID, never mixing
-snapshots. A confirmed malformed manifest or invalid checkpoint structure is
-retired with its verified owned spool, then a new backup ID is staged. An
-uncertain/short read or failed checkpoint write preserves the existing archive
-and last durable progress; after acknowledgement uncertainty the identical part
-may be repeated. Unknown children, symlinks or unsafe ownership block cleanup
-without deleting them. Inspect the private reason logs and resolve the specific
-ownership/path issue before retry; never manually advance the due timestamp.
-A slow upload may extend a Cron run and delay the next batch.
-The backup upload timeout defaults to 20 seconds plus one second per 512 KiB
-of transmitted file size (rounded up); `ACHBOT_BACKUP_UPLOAD_TIMEOUT_SECONDS`
-overrides it for slow hosts. Ordinary Telegram request timeouts are unchanged.
+For an updater-capable release, optionally set up the per-instance
+[Updater](UPDATER.md) now. Doctor and Cron doctor can qualify the host
+with business Cron disabled. Complete adoption before relying on the panel.
 
-Restore only a complete set of parts with one matching ID. Download them with
-their original names, order by the zero-padded part number, discard identical
-duplicates, concatenate and verify the caption's complete SHA-256 before
-extracting (replace ID with the actual backup ID):
+Check the actual public HTTPS health endpoint (replace the URL):
 
 ```sh
-cat backup-ID.zip.part* > backup.zip
-sha256sum backup.zip
-unzip -t backup.zip
+curl -fsS https://example.invalid/bot/health.php
 ```
 
-Never restore a partial set or a mismatched checksum. Actual DB restoration
-must first be rehearsed on an isolated database.
-
-## 7. Verify before customer use
+Expected: HTTP 200, `app: ok` and `checks.db: ok`. This is local health,
+not proof of Telegram or merchant connectivity.
 
 Confirm the exact runtime/manifest, expected schema and intended settings with the
 [read-only readiness preflight](PAYMENT-READINESS-PREFLIGHT.md). It binds the trusted
@@ -251,7 +343,7 @@ workers or certify live provider access. Validate actual Native plan groups,
 private configuration and real operational acceptance separately. See the
 [current automatic renewal contract](AUTOMATIC-RENEWAL-SAFETY.md).
 
-On the selected isolated bot, verify Owner access, ordinary-user restrictions, current server/config display, explicit QR actions, cancellation and safe invalid-input behavior. Observe the actual scheduler's private logs and absence of overlapping batches. Use a separately authorized representative provider/payment acceptance plan with controlled accounts and funds; this source guide does not execute or approve live tests. A successful browser payment return is not settlement proof; never automatically retry a transaction or provider mutation after an ambiguous result.
+On the selected isolated bot, verify Owner access, ordinary-user restrictions, current server/config display, explicit QR actions, cancellation and safe invalid-input behavior. When ready, enable the single one-minute Cron task and observe its private logs and absence of overlapping batches. Use a separately authorized representative provider/payment acceptance plan with controlled accounts and funds; this source guide does not execute or approve live tests. A successful browser payment return is not settlement proof; never automatically retry a transaction or provider mutation after an ambiguous result.
 
 Keep a private installation record: release/source/tree, manifest/checksum, database initialization results, PHP web/CLI identities, webhook URL (no token/secret), Cron user/command/lock path, verification results and recovery location. Real source/config/database backups need protected storage and a rehearsed restore; do not publish them in GitHub.
 
