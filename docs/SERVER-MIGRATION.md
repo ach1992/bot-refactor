@@ -140,9 +140,31 @@ before use. Keep old business writers stopped.
 - Confirm no old business writers remain active. Keep the old host and
   backups protected until the new operating state is accepted.
 
-**If cutover fails:** before new business writes/effects, stop the new
-instance and return to the unchanged verified old one if its recovery
-boundary is still valid. After new effects, do not blindly switch back
-to old data. Stop competing writers, reconcile actual effects and use
-the latest consistent state in a controlled return or roll-forward.
+### If cutover fails: return to the old server
+
+Return to the unchanged old instance only if its recovery boundary is
+still valid and no new business writes or external effects have occurred:
+
+1. Fence the destination's business ingress, disable its Cron and verify
+   that admitted requests/workers have drained. Keep both instances fenced
+   while restoring routing; confirm the old runtime/DB is still consistent.
+2. Restore the original DNS/reverse-proxy routes to the old host, including
+   the original merchant callback/return routes and any changed provider
+   host/IP authorization. If the URL stayed the same, the webhook URL
+   normally needs no change. Keep the destination fenced during propagation.
+3. If the Telegram webhook was changed, restore its original HTTPS URL
+   using the old instance's private configuration and original secret,
+   with `drop_pending_updates` false. Follow [Webhook setup](FRESH-INSTALL.md#5-register-the-webhook-and-configure-the-bot).
+   In either URL case, verify the original webhook URL with private
+   `getWebhookInfo`.
+4. Verify the actual restored ingress/callback routing to the old host
+   and expected HTTPS health before reopening old business ingress and
+   enabling its single Cron coordinator. Keep permanent private-path
+   denial. Verify Telegram delivery, provider callback continuity and Cron
+   after resuming; reconcile delayed deliveries without blind replay.
+   Keep the destination's business writers disabled.
+
+After new effects or if their absence is uncertain, do not blindly
+switch back to old data. Stop competing writers, reconcile actual effects
+and use the latest consistent state in a controlled return or roll-forward.
 For a lost server use [Disaster recovery](BACKUP-RESTORE.md#disaster-recovery).

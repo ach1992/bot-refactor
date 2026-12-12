@@ -45,27 +45,65 @@ does not modify baseInfo.php. Preserve these values when moving a bot.
 
 ### 2. Qualify the host
 
-Example for aaPanel with verified web owner `www`, PHP CLI
-`/www/server/php/85/bin/php` and scheduler account `root`. Use a trusted
-administrator terminal, replacing paths/account with actual values.
-If the scheduler is not root, run the Cron doctor as its actual account,
-using its normal PHP and ACHBOT_CRON_LOCK_DIR environment. When already
-using the web account, omit runuser for its commands.
+Example for aaPanel with web filesystem owner `www` and scheduler account
+`root`. Use a trusted administrator terminal, substituting the actual
+bot root, web account and PHP CLI. Every `update/cli.php` invocation,
+including recovery from a saved runtime, runs as the **web filesystem
+owner** with its qualified PHP CLI, not as the scheduler account. If
+already logged in as the web owner, omit the `runuser -u "$WEB_USER" --`
+prefix.
 
 ```sh
 cd /absolute/bot/path
 PHP_BIN=/www/server/php/85/bin/php
 WEB_USER=www
+CRON_PHP_BIN=/www/server/php/85/bin/php
 
-runuser -u "$WEB_USER" -- "$PHP_BIN" update/cli.php doctor
-"$PHP_BIN" settings/cronRunner.php --updater-doctor
 runuser -u "$WEB_USER" -- "$PHP_BIN" update/cli.php doctor
 ```
 
-The first doctor prepares private storage and the shared lease. Cron
-doctor records participation after acquiring the existing system lease;
-it runs no business jobs. A real scheduled coordinator tick can also
-record this proof, but do not start business Cron just as a test.
+Next, run **Cron doctor as the actual scheduler account**, using its
+normal PHP binary, bot-root working directory and lock environment,
+regardless of whether that account is root. Use the same lock arrangement
+as the real one-minute Cron task in [Cron setup](FRESH-INSTALL.md#6-configure-cron-and-its-private-lock).
+Choose just the matching invocation below. For root Cron
+using the default `/var/lib/achbot/cron-locks` with no override:
+
+```sh
+env -u ACHBOT_CRON_LOCK_DIR "$CRON_PHP_BIN" settings/cronRunner.php --updater-doctor
+```
+
+For root Cron configured with a custom lock directory, use the actual
+configured value instead:
+
+```sh
+ACHBOT_CRON_LOCK_DIR=/private/cron-user/bot-locks "$CRON_PHP_BIN" settings/cronRunner.php --updater-doctor
+```
+
+For a different scheduler user, run the same command in that user's
+actual execution context. For example, from the administrator terminal
+with a custom lock directory:
+
+```sh
+CRON_USER=YOUR_CRON_ACCOUNT
+runuser -u "$CRON_USER" -- env ACHBOT_CRON_LOCK_DIR=/private/cron-user/bot-locks "$CRON_PHP_BIN" settings/cronRunner.php --updater-doctor
+```
+
+For that account's default-lock arrangement use `env -u ACHBOT_CRON_LOCK_DIR`
+instead of the custom assignment. Set `CRON_PHP_BIN` to the actual scheduled
+PHP binary in every case (it may differ from `PHP_BIN`); preserve any other
+relevant scheduler environment. The first doctor prepares the private
+storage and shared lease. Cron doctor records participation after acquiring
+both leases; it exits before business jobs. Require the message
+`AChBot Cron: updater participation qualified`. A busy Cron tick may skip
+rather than issue proof; retry the doctor when the scheduler is idle.
+A real scheduled coordinator tick can also record proof, but do not start
+business Cron just as a test. Finally, return to the web-account command:
+
+```sh
+runuser -u "$WEB_USER" -- "$PHP_BIN" update/cli.php doctor
+```
+
 The second doctor must report:
 
 - `storage_http_denied: true`
@@ -77,8 +115,11 @@ The HTTPS probes test both static and PHP files. For
 `private_storage_http_unproven:http_200`, check the real HTTPS route and
 Nginx precedence in [private-path denial](FRESH-INSTALL.md#protect-private-paths).
 For unproven Cron participation, check the real account, PHP and lock
-path. Requalify after a host/scheduler/PHP/lease change; an inaccessible
-gate does not mean unadopted. Never weaken permissions or restart shared
+path. The stored receipt identifies the instance gate, scheduler UID and
+PHP binary; it does not establish the external lock-directory path. Always
+use the actual scheduler environment above. Requalify after a host,
+scheduler, PHP or lease change; an inaccessible gate does not mean
+unadopted. Never weaken permissions or restart shared
 services to bypass a check. Qualify the actual OLS/LSAPI, Nginx/FPM or
 other hosting arrangement.
 
@@ -114,15 +155,30 @@ and select the displayed next Stable. The private detached worker records
 the release and asset identity before downloading and stages the verified
 runtime. Refreshing, logging out or closing the browser does not cancel it.
 
-CLI equivalents (the commands return a status or launch receipt, not
-a guarantee that activation completed):
+CLI equivalents: use the same qualified bot root, web filesystem account
+and PHP CLI from [host qualification](#2-qualify-the-host). In a new
+administrator terminal, set those values again, for example:
 
 ```sh
-php update/cli.php update
-php update/cli.php status
-php update/cli.php recover
-php update/cli.php rollback
+cd /absolute/bot/path
+PHP_BIN=/www/server/php/85/bin/php
+WEB_USER=www
 ```
+
+Choose the command for the intended action; these are alternatives, not
+an update/recovery sequence. The result is a status or launch receipt,
+not a guarantee that activation completed.
+
+```sh
+runuser -u "$WEB_USER" -- "$PHP_BIN" update/cli.php update
+runuser -u "$WEB_USER" -- "$PHP_BIN" update/cli.php status
+runuser -u "$WEB_USER" -- "$PHP_BIN" update/cli.php recover
+runuser -u "$WEB_USER" -- "$PHP_BIN" update/cli.php rollback
+```
+
+Do not run updater commands as root just because the scheduler runs as
+root. The Cron doctor is the scheduler-owned exception, not an updater
+CLI command.
 
 Only actual activation holds the temporary per-instance barrier. Telegram,
 the existing four-job Cron coordinator and direct payment entrypoints
@@ -154,15 +210,17 @@ pools/hosts and actual provider/Cron delivery must be qualified as applicable.
 While activation is pending, the browser panel uses the known-good prior
 runtime from private recovery storage. If the serving updater entrypoint
 itself is unavailable, the trusted local operator can use its verified
-previous CLI from that operation directory:
+previous CLI from that operation directory. Stay in the actual bot root
+with the same qualified `WEB_USER` and `PHP_BIN` as above:
 
 ```sh
-php .achbot-updater/operation-OPERATION_ID/backup/update/cli.php status
-php .achbot-updater/operation-OPERATION_ID/backup/update/cli.php recover
+runuser -u "$WEB_USER" -- "$PHP_BIN" .achbot-updater/operation-OPERATION_ID/backup/update/cli.php status
+runuser -u "$WEB_USER" -- "$PHP_BIN" .achbot-updater/operation-OPERATION_ID/backup/update/cli.php recover
 ```
 
-Use the actual ID from durable operation state. Never expose the private
-directory or its backups/logs over HTTP. Rollback is a separate operation:
+Use the actual ID from durable operation state. The storage owner and PHP
+execution convention still apply when the live updater is unavailable.
+Never expose the private directory or its backups/logs over HTTP. Rollback is a separate operation:
 the immediate previous release must be compatible with current data and
 schema. A failed update may return to its exact predecessor before an
 incompatible migration took effect, even when post-success rollback

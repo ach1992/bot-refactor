@@ -301,13 +301,13 @@ Prepare **one invocation per minute**. In aaPanel Cron use a one-minute shell sc
 cd /absolute/bot/path && /absolute/path/to/php /absolute/bot/path/settings/cronRunner.php >> /private/log/path/cron.log 2>&1
 ```
 
-For a custom lock directory, the command form is:
+For a custom lock directory (root or non-root scheduler), the command form is:
 
 ```sh
 cd /absolute/bot/path && ACHBOT_CRON_LOCK_DIR=/private/cron-user/bot-locks /absolute/path/to/php /absolute/bot/path/settings/cronRunner.php >> /private/log/path/cron.log 2>&1
 ```
 
-The CLI working directory must be that bot's root. Verify the actual scheduled account, PHP extensions/functions and private path/log permissions. An unavailable or unsafe lock stops before workers with exit `78`; the current coordinator includes the failing path and reason in its private Cron diagnostic. Do not run the real runner manually as a harmless readiness check: its workers have service, reward and financial effects.
+The CLI working directory must be that bot's root. Verify the actual scheduled account, PHP extensions/functions and private path/log permissions. For [Updater qualification](UPDATER.md#2-qualify-the-host), use the scheduler's same account, PHP, working directory and lock environment, including any `ACHBOT_CRON_LOCK_DIR` override. An unavailable or unsafe lock stops before workers with exit `78`; the current coordinator includes the failing path and reason in its private Cron diagnostic. Do not run the real runner manually as a harmless readiness check: its workers have service, reward and financial effects.
 
 The coordinator runs four separate processes, in order: `gift2all.php`, admitted `broadcast`, `rewardReport.php`, admitted `services`. Schedule none of those separately alongside it. Retired scheduler entrypoints are not part of the runtime. Do not rely on aaPanel's saved `flock` checkbox as evidence that external locking is active; the coordinator enforces its own lease.
 
