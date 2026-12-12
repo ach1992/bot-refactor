@@ -75,7 +75,7 @@ final class Preparation
             $result=['tag'=>$tag,'legacy'=>$legacy,'commit'=>$installed['manifest']['candidate']];
             // Successful adoption has no recovery payload; the exact
             // manifest/identity is now owned by installed.json.
-            try { (new ArtifactLifecycle($this->storage))->retireAdoption($id); }
+            try { (new ArtifactLifecycle($this->storage))->retireAdoption($id,$pinned['assets']); }
             catch (\Throwable) { $result['cleanup_warning']='adoption_artifact_cleanup_failed'; }
             return $result;
         } finally { fclose($lock); }
@@ -176,6 +176,7 @@ final class Preparation
                 'release_id'=>$next['id'],'assets'=>Releases::assets($next),
                 'from_tag'=>$installed['tag'],'from_commit'=>$installed['manifest']['candidate'],
                 'updated_at'=>gmdate('c')];
+            $operation=(new ArtifactLifecycle($this->storage))->preserveBeforeReplacement($old,$operation);
             $this->storage->write('operation.json',$operation);
             try { Worker::launch($this->storage,$id); }
             catch (\Throwable $e) { $this->phase($operation,'failed_before_activation',self::safeError($e)); }
@@ -232,6 +233,13 @@ final class Preparation
         try {
             $pending=Gate::pending($this->instance->root);
             $op=$this->storage->read('operation.json');
+            // Direct CLI rollback may follow an abandoned preparation
+            // without the normal panel-load reconciliation.
+            if ($rollback && !$pending && in_array($op['phase']??null,['download','stage'],true)) {
+                (new ArtifactLifecycle($this->storage))->reconcileLocked();
+                $op=$this->storage->read('operation.json');
+            }
+            $displaced=$op;
             if ($rollback && !$pending) {
                 $op=$this->storage->read('recovery.json');
                 $installed=$this->storage->read('installed.json');
@@ -256,7 +264,9 @@ final class Preparation
                 $op=$lifecycle->prepareRollback($op,$installed);
                 // A rollback may install the previous, pre-cleanup engine.
                 // Keep an exact retirement receipt for later reconciliation.
-                try { $lifecycle->remember($op); } catch (\Throwable) {}
+                $op=$lifecycle->preserveBeforeReplacement($displaced,$op);
+                if (($displaced['id']??null)!==$op['id'])
+                    $op=$lifecycle->preserveBeforeReplacement($op,$op,true);
             }
             $direction=$rollback?'rollback':($op['direction']??'forward');
             $op['direction']=$direction;

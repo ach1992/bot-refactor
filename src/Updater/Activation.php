@@ -236,8 +236,7 @@ final class Activation
                 // Record the obsolete point before replacing its pointer.
                 // Failure to record optional cleanup cannot invalidate an
                 // already verified activation; retain the old artifacts.
-                try { (new ArtifactLifecycle($this->storage))->remember($previousRecovery); }
-                catch (\Throwable) { $op['cleanup_warning']='previous_recovery_record_failed'; }
+                $op=(new ArtifactLifecycle($this->storage))->preserveBeforeReplacement($previousRecovery,$op,true);
             }
             $this->storage->write('installed.json',$new);
             $this->phase($op,$rollback?'rolled_back':'complete');

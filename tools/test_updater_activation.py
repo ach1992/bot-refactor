@@ -435,6 +435,54 @@ def ordinary_update(work,env,www,base,ctx,zipped,source,checks,predecessor=None)
     assert failed['error']=='release_asset_digest_mismatch',failed.get('error')
     assert installed()['manifest']['candidate']==prior['candidate']
     assert digest_rows(work,env,owned.NAMES[0])==original_data
+    preserved=None
+    if predecessor:
+        # An installed predecessor is normally not freshly adopted: it has
+        # a retained completed recovery point. Model a previously verified
+        # adjacent activation, including unique local and migration evidence.
+        rid='c'*32;rd=storage/('operation-'+rid);rd.mkdir(mode=0o700)
+        previous=copy.deepcopy(prior)
+        previous_identity=identify(previous,'v98.9.9')
+        previous_zip=fixture_zip(lambda name:previous_identity if name==package_current.IDENTITY_MEMBER
+            else (root/name).read_bytes(),previous)
+        previous['zip_sha256']=sha(previous_zip)
+        for folder,payload in [('backup',previous_zip),('stage',fixture_zip(
+                lambda name:(root/name).read_bytes(),prior))]:
+            dest=rd/folder;dest.mkdir(mode=0o700)
+            with zipfile.ZipFile(io.BytesIO(payload)) as archive:archive.extractall(dest)
+        (rd/'worker.log').write_bytes(b'predecessor diagnostic evidence')
+        (rd/'backup/operator-note.txt').write_bytes(b'unmanaged predecessor evidence')
+        dbdir='database-'+'d'*24;(rd/dbdir).mkdir(mode=0o700)
+        dump=b'-- representative prior migration recovery evidence\n'
+        (rd/dbdir/'database.sql').write_bytes(dump)
+        (rd/'stage/operator-note.txt').write_bytes(b'unclassified local evidence')
+        # Both managed identities remain exact before the predecessor's
+        # recursive retirement. The migration dump is representative evidence.
+        for folder,manifest in [('backup',previous),('stage',prior)]:
+            assert all(sha((rd/folder/name).read_bytes())==record['sha256']
+                for name,record in manifest['files'].items())
+        rec={'id':rid,'phase':'complete','direction':'forward','target':'v99.0.0',
+            'before':{'tag':'v98.9.9','manifest':previous,'legacy':False},
+            'after':{'tag':'v99.0.0','manifest':prior},'error':None,
+            'serving':{'candidate':prior['candidate'],'tree':prior['tree']},
+            'database_backup':{'directory':dbdir,'sha256':sha(dump)},
+            'updated_at':'2026-12-12T00:00:00Z'}
+        recpath=storage/'recovery.json'
+        recpath.write_text(json.dumps(rec));recpath.chmod(0o600)
+        opbytes=(storage/'operation.json').read_bytes()
+        recbytes=recpath.read_bytes()
+        receipt=json.loads(php(env,str(ROOT/'tools/preserve_updater_predecessor.php'),str(root)))
+        preserved=storage/receipt['preserved'];evidence=preserved/('operation-'+rid)
+        assert receipt['recovery_id']==rid and receipt['operation_id']==failed['id']
+        assert recpath.read_bytes()==recbytes and (storage/'operation.json').read_bytes()==opbytes
+        assert (rd/'backup/update/cli.php').is_file() and (rd/'stage/update/cli.php').is_file()
+        assert (evidence/'worker.log').read_bytes()==b'predecessor diagnostic evidence'
+        assert (evidence/'backup/operator-note.txt').read_bytes()==b'unmanaged predecessor evidence'
+        assert (evidence/dbdir/'database.sql').read_bytes()==dump
+        assert (evidence/'stage/operator-note.txt').read_bytes()==b'unclassified local evidence'
+        assert not (evidence/'backup/update/cli.php').exists() and not (evidence/'stage/update/cli.php').exists()
+        assert json.loads((preserved/'operation.json').read_text())['error']==failed['error']
+        checks.append('actual_predecessor_preserves_existing_recovery_evidence_before_transition')
     mapping.write_text(json.dumps(responses))
     req({'action':'update','csrf':token(),'release_id':'9901'})
     # The completed POST can disappear; the actual detached operation
@@ -454,11 +502,34 @@ def ordinary_update(work,env,www,base,ctx,zipped,source,checks,predecessor=None)
     assert json.loads((storage/'recovery.json').read_text())['artifact_retirement']=='retired'
     assert (root/'update/.user.ini').read_text()=='fixture local setting'
     if predecessor:
-        # The exact preceding release's worker initially keeps both copies;
-        # the current panel retires them, then rebuilds stage before running
-        # the older rollback engine. No external release access or DB restore.
+        # The v0.18.2 worker removed its obsolete recovery directory; the
+        # separately verified evidence copy survives, without the redundant
+        # executable stage/backup. New recovery remains available.
+        assert preserved is not None and not rd.exists()
+        assert (evidence/'worker.log').read_bytes()==b'predecessor diagnostic evidence'
+        assert (evidence/dbdir/'database.sql').read_bytes()==dump
+        assert (evidence/'stage/operator-note.txt').read_bytes()==b'unclassified local evidence'
+        checks.append('actual_old_worker_retirement_keeps_preserved_unique_evidence')
+        # A startup failure before worker.log, and a blocked optional receipt,
+        # must not prevent a valid rollback or lose the original error.
+        displaced='e'*32;displacedDir=storage/('operation-'+displaced)
+        displacedDir.mkdir(mode=0o700)
+        (displacedDir/'retirement.json').symlink_to(preserved/'receipt.json')
+        failedLaunch={'id':displaced,'phase':'failed_before_activation','target':'v99.0.2',
+            'from_tag':'v99.0.1','from_commit':target['candidate'],
+            'error':'worker_php_cli_unavailable','updated_at':'2026-12-12T00:00:00Z'}
+        (storage/'operation.json').write_text(json.dumps(failedLaunch))
+        assert not (displacedDir/'worker.log').exists()
+        # Direct authenticated rollback request uses the new runtime; the
+        # restored stage allows the exact prior worker to execute unchanged.
         req({'action':'rollback','csrf':token()})
         rollback=wait({'rolled_back'})
+        assert displaced in rollback['deferred_diagnostics']
+        assert any(d['error']=='worker_php_cli_unavailable' for d in
+            rollback['deferred_diagnostics'][displaced].values())
+        assert rollback['cleanup_warning']=='retirement_record_failed:'+displaced
+        assert (displacedDir/'retirement.json').is_symlink()
+        checks.append('actual_rollback_preserves_displaced_launch_error_when_receipt_write_fails')
         assert rollback['id']==done['id'] and installed()['manifest']['candidate']==prior['candidate']
         assert (root/'update/.user.ini').read_text()=='fixture local setting'
         assert digest_rows(work,env,owned.NAMES[0])==original_data

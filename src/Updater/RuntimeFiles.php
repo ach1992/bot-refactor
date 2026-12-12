@@ -16,7 +16,7 @@ require_once __DIR__.'/Package.php';
  */
 final class RuntimeFiles
 {
-    private static function matches(string $file, array $record): bool
+    public static function matches(string $file, array $record): bool
     {
         clearstatcache(true, $file);
         return is_file($file) && filesize($file) === $record['size'] &&
@@ -86,8 +86,13 @@ final class RuntimeFiles
 
     private static function syncParent(string $path): void
     {
+        self::syncDirectory(dirname($path));
+    }
+
+    private static function syncDirectory(string $directory): void
+    {
         if (!function_exists('fsync')) return;
-        $fp=@fopen(dirname($path),'r');
+        $fp=@fopen($directory,'r');
         if (!$fp) throw new \RuntimeException('runtime_directory_sync_failed');
         try {
             if (!fsync($fp)) throw new \RuntimeException('runtime_directory_sync_failed');
@@ -169,7 +174,10 @@ final class RuntimeFiles
         Package::verifyInstalled($stage,$manifest);
         // Persist the reconstructed directory entries before the recovery
         // record can declare the stage fully available again.
-        foreach (array_keys($directories) as $dir) self::syncParent($dir);
+        $paths=array_keys($directories);
+        usort($paths,static fn(string $a,string $b):int=>strlen($b)<=>strlen($a));
+        foreach ($paths as $dir) self::syncDirectory($dir);
+        self::syncParent($stage);
     }
 
     /**
