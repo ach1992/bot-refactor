@@ -292,7 +292,7 @@ function achbotPaymentSelectedUserSummary(array $ids,bool $count=true): string {
 }
 function achbotPromoGuideScopeLabel(string $field): string {
     return match($field){'servers'=>achbotMessage('payment.promotions.servers'),'plans'=>achbotMessage('payment.promotions.plans'),
-        'categories'=>achbotMessage('payment.promotions.categories'),'rules'=>achbotRichConditionText('promotions'),'broadcasts'=>achbotRichConditionText('broadcasts'),default=>achbotMessage('payment.promotions.segments')};
+        'categories'=>achbotMessage('payment.promotions.categories'),'rules'=>achbotMessage('payment.promotions.rich_promotions'),'broadcasts'=>achbotMessage('payment.promotions.rich_broadcasts'),default=>achbotMessage('payment.promotions.segments')};
 }
 function achbotPromoGuideGroupMeaning(string $kind): string {
     return $kind==='all'?achbotMessage('payment.promotions.group_all_help'):achbotMessage('payment.promotions.group_any_help');
@@ -461,7 +461,7 @@ function achbotPromoGuideCheckView(mysqli $db,array $e): array {
     return [\AchBot\Presentation\AdminRich\document($blocks),achbotPromotionKeyboard($rows)];
 }
 function achbotPromoGuideMetricHelp(string $metric): string {
-    if (achbotAudienceRichFactKind($metric)) return achbotRichConditionText('help_'.$metric);
+    if (achbotAudienceRichFactKind($metric)) return achbotRichConditionHelp($metric);
     return match($metric) {
         'users'=>achbotMessage('payment.promotions.help_users'),
         'age'=>achbotMessage('payment.promotions.help_age'),
@@ -491,8 +491,8 @@ function achbotPromoGuideMetricCategories(bool $rich=true): array {
     ];
     if ($rich) {
         $categories['activity'][1][]='activity';$categories['subscription'][1][]='subscription_count';
-        $categories['promotions']=[achbotRichConditionText('promotions'),['promotion_use']];
-        $categories['broadcasts']=[achbotRichConditionText('broadcasts'),['broadcast_delivery']];
+        $categories['promotions']=[achbotMessage('payment.promotions.rich_promotions'),['promotion_use']];
+        $categories['broadcasts']=[achbotMessage('payment.promotions.rich_broadcasts'),['broadcast_delivery']];
     }
     return $categories;
 }
@@ -836,7 +836,7 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
         } else {
             if (in_array($node['kind'],['users','referred'],true))
                 $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.edit_selection'),'edit_selection');
-            if (achbotAudienceRichFactKind($node['kind'])) $rows[]=achbotPromoGuideRow($e,achbotRichConditionText('edit'),'edit_rich');
+            if (achbotAudienceRichFactKind($node['kind'])) $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.rich_edit'),'edit_rich');
             elseif (isset($node['operator'])) $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.edit_operator'),'edit_operator');
             if (achbotPromoGuideLeafValueKey($node)!==null || ($node['kind']==='subscription' && $node['status']==='expiring'))
                 $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.edit_value'),'edit_value');

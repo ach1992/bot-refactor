@@ -591,7 +591,7 @@ function achbotGroupView(mysqli $db,array $e,int $actor,int $primary,int $now): 
         else {
             $add(achbotMessage('payment.customer_groups.change_type'),'type');
             if (isset($leaf['conditions'])) $add(achbotMessage('payment.customer_groups.group_title'),'nested');
-            if (achbotAudienceRichFactKind($leaf['kind'])) $add(achbotRichConditionText('edit'),'edit_rich');
+            if (achbotAudienceRichFactKind($leaf['kind'])) $add(achbotMessage('payment.promotions.rich_edit'),'edit_rich');
             elseif (isset($leaf['operator'])) $add(achbotMessage('payment.customer_groups.change_operator'),'operator');
             if (achbotPromoGuideLeafValueKey($leaf)!==null)
                 $add(achbotMessage($leaf['kind']==='history'&&$leaf['metric']==='buy'?'payment.customer_groups.change_buy':'payment.customer_groups.change_value'),'value');
