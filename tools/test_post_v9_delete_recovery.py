@@ -131,7 +131,7 @@ def setup_legacy(sql, provider_url: str, epoch: int):
         'provider':'pasarguard','panel_id':1,'instance_key':api.INSTANCE,
         'endpoint_sha256':hashlib.sha256(provider_url.encode()).hexdigest(),
         'group_ids':[2,5],'identity_mode':'historical_cutover',
-        'migration':{'version':1,'tenant':'hell','source_server_id':2,
+        'migration':{'version':1,'tenant':'fixture-installation','source_server_id':2,
             'source_input_sha256':'a'*64,'native_input_sha256':'b'*64,
             'mapping_input_sha256':'c'*64,
             'references':[{'order_id':41,'owner_id':1001,'plan_id':7}]}}

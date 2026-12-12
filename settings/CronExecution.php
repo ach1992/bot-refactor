@@ -340,7 +340,7 @@ if (is_resource($activationLease) || $updaterDoctor) {
 $descriptors = [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR,3=>$lockHandle];
 if (is_resource($activationLease)) $descriptors[4] = $activationLease;
 
-// These are the same four business jobs in the observed Chili order.
+// These are the four business jobs in the established execution order.
 // Relocated compositions run as admitted modes of this actual coordinator;
 // no old-filename wrapper or replacement thin worker alias is retained.
 $jobs=[

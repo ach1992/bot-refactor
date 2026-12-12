@@ -51,13 +51,13 @@ Each guide owns its detailed contract; do not repeat those rules here.
 
 [First Stable v0.10.0](https://github.com/ach1992/freedom-shop/releases/tag/v0.10.0)
 starts the official release line. Develop and validate the current stable
-architecture. Earlier stable versions use exact tag-matched documentation
-for their actual installation or recovery. Pre-stable implementations are
-not current distribution, migration or compatibility targets; this neither
-promises direct upgrades between arbitrary releases nor invalidates genuine
-persisted evidence or third-party rights. Historical retired-provider work
-may be retired without replay, never by misclassifying migrated PasarGuard
-accounts or discarding original money/evidence.
+architecture. New installations use the current published Stable; normal
+updates follow its declared adjacent release transitions. Historical
+pre-Updater migrations and retired implementations are not current
+compatibility targets. This does not invalidate original persisted
+evidence, existing Native accounts, historical financial records or
+third-party rights. Retire obsolete migration work without replaying it
+or misclassifying current records.
 
 Use the [fresh installation](FRESH-INSTALL.md) and [security](SECURITY.md)
 contracts. Existing installations preserve data and require separate

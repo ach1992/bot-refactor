@@ -338,7 +338,7 @@ def configure_pg(work,env,url):
 def check():
     cases=[]
     # Current Native Marzban/PasarGuard creation must never depend on the
-    # mutable settings/temp.txt auto-port cursor (root-owned on Hell).
+    # mutable settings/temp.txt auto-port cursor (root-owned in a historical installation).
     # The archived utility definition in Core.php is not an active call.
     runtime=(ROOT/'src',ROOT/'pay',ROOT/'settings')
     active=[p for base in runtime for p in base.rglob('*.php')]

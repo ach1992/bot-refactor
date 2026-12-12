@@ -251,7 +251,7 @@ The official [Telegram bot testing guide](https://core.telegram.org/bots/feature
 describes a separate test bot in the main network and the isolated Test
 Network. The latter requires an authenticated test-network user and bot,
 plus verification of AChBot's environment-specific method/file transport.
-Do not point the runner at Chili, Hell or Vivan as a substitute for that
+Do not point the runner at any production instance as a substitute for that
 isolated setup; any controlled installed acceptance is a distinct
 Owner-approved operation.
 

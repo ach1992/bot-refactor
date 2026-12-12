@@ -10,8 +10,9 @@ same registered extension boundaries.
 
 **This README describes current Wallet-first source.** The official release
 line starts at [First Stable v0.10.0](https://github.com/ach1992/freedom-shop/releases/tag/v0.10.0).
-For an installed earlier stable version, use its exact tag-matched
-documentation. Release publication is not installation or activation. See
+New installations use the selected current Stable. Routine upgrades
+use its declared adjacent release transition through the Updater.
+Release publication is not installation or activation. See
 the [product contract](docs/PROJECT-SPEC.md) for the support boundary.
 
 ## License
@@ -51,14 +52,10 @@ For verification use [installed identity diagnostics](docs/INSTALL-DIAGNOSTICS.m
 and [read-only readiness](docs/PAYMENT-READINESS-PREFLIGHT.md).
 These do not by themselves prove actual provider or customer acceptance.
 
-For older supported Stable releases, use their exact tagged instructions.
-Relevant older transitions are described in the
-[storage cutover](docs/CURRENT-STORAGE-HYGIENE.md#coordinated-v0161-cutover-281),
-[earlier upgrade paths](docs/SALES-PROMOTIONS.md#upgrade-and-validation),
-[manual P5 settings mapping](docs/GATEWAY-ELIGIBILITY-RULES.md#manual-p5-settings-mapping-issue-252)
-and distinct [historical six-key conversion](docs/GATEWAY-ELIGIBILITY-RULES.md#historical-six-key-conversion-issue-296).
-Identify the actual baseline; do not replay historical workflows.
-Unchanged schema does not imply compatible settings.
+Current upgrade support is the release-owned adjacent transition described
+in the Updater guide. Historical pre-Updater migration procedures and
+retired implementation evidence are not current upgrade instructions;
+do not replay them. Existing original records remain valid data.
 
 Plan creation/edit accepts whole GB/day or explicit MB/hour (for example,
 500 MB and 12 h); amounts are stored in bytes/seconds.

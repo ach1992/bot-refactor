@@ -18,8 +18,11 @@ Issues, CI, published tags and installed state are different authorities.
   version gate, arbitrary operational limit, obsolete compatibility
   executor or historical pending-workflow replay.
 - Never use production customer SQL, private baseInfo.php, tokens or logs
-  as fixtures. No provider-side development or direct internal writes.
-  Keep historical evidence separate from executable current work.
+  as fixtures. Do not commit operator-specific installation names, private
+  domains, host paths or credentials; use neutral examples and private
+  per-installation configuration or authorized local operations records.
+  No provider-side development or direct internal writes. Keep historical
+  evidence separate from executable current work.
 - Preserve approved user/admin-visible wording, navigation, naming, reports
   and business policies unless explicitly approved first. The two
   [message catalogs](messages/README.md) own static copy; preserve incoming

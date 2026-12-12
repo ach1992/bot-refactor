@@ -296,7 +296,10 @@ function achbotProviderLegacyCutoverEvidence(mysqli $db,array $e,array $account)
         if (!is_array($snap) || !is_array($native) || !is_array($migration) ||
             ($snap['identity_mode']??null)!=='historical_cutover' ||
             ($migration['version']??null)!==1 ||
-            !in_array($migration['tenant']??null,['vivan','hell'],true) ||
+            // The original tenant label is evidence, not an authorization
+            // boundary. The exact instance, source, physical identity, ledger,
+            // references and snapshot digest are verified independently below.
+            !is_string($migration['tenant']??null) || trim($migration['tenant'])==='' ||
             !is_int($migration['source_server_id']??null) || $migration['source_server_id']<=0 ||
             !preg_match('/^[a-f0-9]{64}$/D',(string)($migration['source_input_sha256']??'')) ||
             !preg_match('/^[a-f0-9]{64}$/D',(string)($migration['native_input_sha256']??'')) ||

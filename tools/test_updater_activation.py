@@ -376,16 +376,39 @@ def ordinary_update(work,env,www,base,ctx,zipped,source,checks):
         with opener.open(request,timeout=25) as result:return result.read().decode()
     def token():
         return re.search(r'name="csrf" value="([^"]+)"',req()).group(1)
-    assert 'name="username"' not in req({'action':'login','csrf':token(),
+    login_html=req()
+    assert 'lang="en" dir="ltr"' in login_html and 'Sign in' in login_html
+    assert 'name="username"' in login_html and 'name="password"' in login_html
+    assert not re.search(r'[\u0600-\u06ff]',login_html)
+    try:
+        req({'action':'login','csrf':token(),'username':'fixture-owner','password':'invalid-fixture-password'})
+        raise AssertionError('invalid credentials accepted')
+    except urllib.error.HTTPError as rejected:
+        assert rejected.code==401 and 'Incorrect username or password.' in rejected.read().decode()
+    dashboard=req({'action':'login','csrf':token(),
         'username':'fixture-owner','password':'owned-updater-password'})
+    assert 'name="username"' not in dashboard
+    assert 'Software updates' in dashboard and 'Check for updates' in dashboard
+    assert 'lang="en" dir="ltr"' in dashboard and not re.search(r'[\u0600-\u06ff]',dashboard)
+    assert 'No update in progress' in dashboard
+    checks.append('english_login_and_dashboard_real_https')
     # No release response may not launch an operation or change the runtime.
     missing=dict(responses);missing.pop(catalog_url)
     mapping.write_text(json.dumps(missing))
     assert 'github_unavailable' in req({'action':'check','csrf':token()})
     assert not (storage/'operation.json').exists() and not (storage/'activation.pending').exists()
+    # Current release only: exercise the up-to-date presentation without
+    # allowing the later real transport to contact an external catalog.
+    prior_only=response(catalog_url,json.dumps(rows[:1]).encode())
     mapping.write_text(json.dumps(responses))
     html=req({'action':'check','csrf':token()})
+    assert 'Up to date' in html and 'value="update"' not in html
+    prior_only.write_bytes(json.dumps(rows).encode())
+    html=req({'action':'check','csrf':token()})
     assert 'v99.0.1' in html and 'value="9901"' in html
+    assert 'Update available' in html and 'Update to <bdi>v99.0.1</bdi>' in html
+    assert 'Next stable version' in html and 'value="update"' in html
+    assert 'Release notes' in html
     def wait(phases):
         deadline=time.monotonic()+55
         while time.monotonic()<deadline:
@@ -419,6 +442,12 @@ def ordinary_update(work,env,www,base,ctx,zipped,source,checks):
     assert installed()['manifest']['candidate']==target['candidate']
     assert done['serving']['candidate']==target['candidate'] and done['serving']['tree']==target['tree']
     assert transport.read_bytes()==zipfile.ZipFile(io.BytesIO(zipped)).read(path)
+    dashboard=req()
+    assert 'Update completed' in dashboard and 'value="rollback"' in dashboard
+    assert 'value="update"' not in dashboard
+    signed_out=req({'action':'logout','csrf':token()})
+    assert 'name="username"' in signed_out and 'Software updates' not in signed_out
+    checks.append('english_terminal_and_up_to_date_and_logout')
     assert digest_rows(work,env,owned.NAMES[0])==original_data
     checks.extend(['actual_panel_check_adopt_and_one_click_update_with_fixture_release_transport',
         'unavailable_release_and_corrupt_download_no_activation',
@@ -484,7 +513,11 @@ def web_cases(work,env,checks):
             # A fixture-only source revision makes stale OPcache observable.
             hp=stage/'health.php'
             text=hp.read_text();hp.write_text(text.replace("'app' => $ready ?", "'fixture_revision' => '"+revision+"',\n    'app' => $ready ?"))
-            panel=stage/'src/Updater/Panel.php';panel.write_text(panel.read_text().replace('به‌روزرسانی AChBot','به‌روزرسانی AChBot '+revision))
+            panel=stage/'src/Updater/Panel.php'
+            panel_source=panel.read_text()
+            marker='<title>Freedom Shop | Updater</title>'
+            assert panel_source.count(marker)==1
+            panel.write_text(panel_source.replace(marker,'<title>Freedom Shop | Updater '+revision+'</title>'))
             m=copy.deepcopy(prior)
             (stage/package_current.IDENTITY_MEMBER).write_bytes(identify(m,revision))
             m['update']['predecessor']='v99.0.0'
