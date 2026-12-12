@@ -562,6 +562,7 @@ REQUIRED_SCENARIOS = {
         "wallet allowance terminology is mode specific for new and saved rules",
         "legacy inline/classification and raw schedule retained; eligibility not broadened",
         "explicit legacy wallet expiry replacement agrees with preview, saved policy and admitted evidence",
+        "wallet_inline_reference_graph_revision_original_gift_and_topup",
     ),
     "current_promotion_commerce": (
         "actual_oversized_automation_review_repeatable_snapshot_and_failure_ownership",
@@ -627,6 +628,8 @@ REQUIRED_SCENARIOS = {
         "combined_money_volume_days_exact_and_per_item",
         "explicit_caps_zero_unlimited_and_real_native_bound",
         "authoritative_commercial_routes_and_native_dimension_matrix",
+        "advanced_fact_invalid_negation_rejected_before_text_not",
+        "guided_promotion_frozen_condition_results_current_proposed_and_unknown",
     ),
     "current_native_provenance": ("full_schema_shared_legacy_refs_and_native_identity",
         "historical_marzban_import_origin_survives_transfer","foreign_provider_origin_refused",

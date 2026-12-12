@@ -364,10 +364,13 @@ function achbotPromoGuideCheckResult(?bool $matched): string {
         null=>'payment.promotions.check_unknown'});
 }
 function achbotPromoGuideCheckLines(mysqli $db,int $rowId,array $node,int $now,string $prefix='',?string &$overall=null): array {
-    $overall=achbotPromoGuideCheckResult(achbotAudienceMatchFact($db,$rowId,$node,$now));
-    $lines=[\AchBot\Presentation\AdminRich\conditionPrefix($prefix).achbotPromoGuideNodeLabel($node,true).' — '.$overall];
-    foreach ($node['conditions']??[] as $i=>$child)
-        array_push($lines,...achbotPromoGuideCheckLines($db,$rowId,$child,$now,$prefix.($i+1).'. '));
+    $lines=[];
+    foreach (achbotAudienceConditionFacts($db,$rowId,$node,$now,$prefix) as $fact) {
+        $result=achbotPromoGuideCheckResult($fact['matched']);
+        if (!$lines) $overall=$result;
+        $lines[]=\AchBot\Presentation\AdminRich\conditionPrefix($fact['prefix']).
+            achbotPromoGuideNodeLabel($fact['node'],true).' — '.$result;
+    }
     return $lines;
 }
 function achbotPromoGuideCheckFailure(string $reason): array {

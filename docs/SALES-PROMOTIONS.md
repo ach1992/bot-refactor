@@ -595,8 +595,11 @@ No-reward checkout presentation stays unchanged apart from explicitly
 approved profile navigation.
 
 Admission revalidates the displayed reward and reserves capacity for that
-original payment. Changed quotes require deliberate reselection; issued
-terms survive subsequent policy edits. Verified principal and reward
+original payment. Retained inline saved-group conditions pin their exact
+resolved graph and dependency revisions in the original Wallet promotion
+fact, separately from the matched named-group attribution. Existing admitted
+facts are not reconstructed from current group membership. Changed quotes
+require deliberate reselection; issued terms survive subsequent policy edits. Verified principal and reward
 have separate ledger sources. Definitive expiry/rejection releases the
 reservation; later verified principal is credited without the expired
 reward. Balance overflow retains a paid reward claim for local recovery

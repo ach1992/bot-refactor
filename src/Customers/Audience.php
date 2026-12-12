@@ -472,6 +472,34 @@ function achbotAudienceMatchFact(mysqli $db,int $userRowId,array $definition,int
     $read=static fn()=>achbotAudiencePlanMatchFact($db,$userRowId,$plan,$final);
     return isset($plan['compiled'])?$read():achbotAudienceConsistent($db,$final,$read);
 }
+/** Explain the displayed condition tree within the caller's consistent
+ * observation. A frozen wrapper contributes its root, not a second label.
+ * Reuse compiled reference plans for its children; references remain
+ * individual displayed leaves, never an expanded dependency graph. */
+function achbotAudienceConditionFacts(mysqli $db,int $rowId,array $definition,int $now,string $prefix=''): iterable {
+    $definition=achbotAudienceResolveReferences($db,$definition,$now)['definition'];
+    $walk=static function(array $node,string $path,?array $graph=null) use($db,$rowId,$now,&$walk):iterable {
+        if ($node['kind']==='segment_frozen') {
+            $plan=achbotAudienceExecutionPlan($node,$now);
+            // Native resolution places negation on the original root.
+            // An explicitly inverted internal wrapper is equivalent.
+            $inverted=($node['negated']??false)===true;
+            $graph=$inverted?$plan['children'][0]:$plan;
+            $node=$node['root'];
+            if ($inverted) {
+                if (isset($node['negated'])) unset($node['negated']);
+                else $node['negated']=true;
+                $plan=['kind'=>'not','children'=>[$graph['root']]];
+            } else $plan=$graph['root'];
+        } else $plan=achbotAudienceExecutionPlan($node,$now,false,1,$graph!==null);
+        $memo=$graph===null?null:['active'=>[],'values'=>[],'uses'=>$graph['uses']];
+        yield ['node'=>$node,'prefix'=>$path,'matched'=>achbotAudiencePlanMatchFact(
+            $db,$rowId,$plan,false,$graph['groups']??null,$memo)];
+        foreach ($node['conditions']??[] as $i=>$child)
+            yield from $walk($child,$path.($i+1).'. ',$graph);
+    };
+    yield from $walk($definition,$prefix);
+}
 function achbotAudienceMatches(mysqli $db,int $userid,array $definition,int $now,bool $final=false): bool {
     if ($userid<=0) return false;
     if (achbotAudienceHasReferences($definition))

@@ -13,6 +13,8 @@ import random
 import subprocess
 import time
 import database_fixture as owned
+from catalog_fixture import message as catalog_message
+from rich_presentation_fixture import visible_body
 
 ROOT=Path(__file__).resolve().parents[1]
 DB=owned.NAMES[1]
@@ -87,6 +89,46 @@ if ($x['op']==='sets') {
     require_once $root.'/src/Finance/PromotionEditor.php';
     $result=[];
     foreach ($x['definitions'] as $definition) $result[]=achbotPromotionInputAudience(achbotPromotionAudienceInputText($definition),$now);
+} elseif ($x['op']==='parse_text') {
+    require_once $root.'/src/Finance/PromotionEditor.php';
+    $result=[];
+    foreach ($x['texts'] as $text) {
+        try {$result[]=achbotPromotionInputAudience($text,$now);}
+        catch (InvalidArgumentException|DomainException $e) {$result[]=['rejected'=>$e->getMessage()];}
+    }
+} elseif ($x['op']==='guided_check') {
+    require_once $root.'/src/Finance/PromotionGuidedEditor.php';
+    $rule=achbotPromotionAdminRule($db,$x['rule'],'campaign');
+    $draft=achbotPromotionAdminDraft($rule,'campaign',time());
+    $draft['config']['segments']=$x['proposed'];
+    $e=['draft'=>$draft,'token'=>str_repeat('a',16),'guide'=>['screen'=>'tree','field'=>'audience','section'=>'scope','path'=>[]]];
+    if (achbotPromoGuideAction($db,$e,'check_user',time()) ||
+        achbotPromoGuideInput($e,(string)$x['uid'],time()))
+        throw new RuntimeException('fixture_check_wrote');
+    $result=['views'=>[],'oracle'=>[]];
+    // Actual guided check view, including the existing pagination controls.
+    do {
+        [$body,$keyboard]=achbotPromoGuideView($db,$e);
+        $result['views'][]=$body;
+        $next=null;
+        foreach (json_decode($keyboard,true,512,JSON_THROW_ON_ERROR)['inline_keyboard'] as $row)
+            foreach ($row as $button)
+                if (preg_match('/^promoG_[a-f0-9]{16}_(checkpage_([0-9]+))$/D',$button['callback_data'],$m) &&
+                    (int)$m[2]>($e['guide']['after']??0)) $next=$m[1];
+        if ($next!==null && achbotPromoGuideAction($db,$e,$next,time())) throw new RuntimeException('fixture_check_wrote');
+    } while ($next!==null);
+    // Independently evaluate each authored probe with the native single
+    // condition evaluator, not the new explanatory traversal.
+    $row=(int)achbotProviderRow($db,'SELECT id FROM users WHERE userid=?','i',[$x['uid']])['id'];
+    $result['oracle']=achbotAudienceConsistent($db,false,static function() use($db,$row,$x):array {
+        $out=[];
+        foreach ($x['probes'] as $probe) {
+            $matched=achbotAudienceMatchFact($db,$row,$probe['node'],time());
+            $out[]=['matched'=>$matched,'line'=>\AchBot\Presentation\AdminRich\conditionPrefix($probe['prefix']).
+                achbotPromoGuideNodeLabel($probe['node'],true).' — '.achbotPromoGuideCheckResult($matched)];
+        }
+        return $out;
+    });
 } elseif ($x['op']==='hold') {
     $db->begin_transaction();
     $db->query('SELECT id FROM users WHERE userid=1001 FOR UPDATE');
@@ -661,6 +703,57 @@ def main():
         assert run('sets',definitions=[ref(root)],recipients=True)==[[1001]]
         assert fixture_rows()==before
         assert run('roundtrip',definitions=[ref(root,negated=True)])==[ref(root,negated=True)]
+        valid='FACT '+json.dumps(ref(root),separators=(',',':'))
+        negated='NOT\n'+valid+'\nEND'
+        malformed=['FACT '+json.dumps(dict(ref(root),negated=v),separators=(',',':'))
+            for v in (False,'true',None,0,1,[],{})]
+        invalid=[s for fact in malformed for s in (fact,'NOT\n'+fact+'\nEND','NOT\nNOT\n'+fact+'\nEND\nEND')]
+        assert all(x=={'rejected':'audience_negation'} for x in run('parse_text',texts=invalid))
+        assert run('parse_text',texts=[valid,negated,'NOT\n'+negated+'\nEND'])==[ref(root),ref(root,negated=True),ref(root)]
+        cases.append('advanced_fact_invalid_negation_rejected_before_text_not')
+
+        # The shared promotion check must display every authored condition
+        # of frozen named groups, not just the aggregate wrapper result.
+        # Keep transitive references as leaves and compare to native facts.
+        ordinary=dict(kind='users',ids=[1001])
+        advanced=dict(kind='subscription_count',status='stored',operator='at_least',value=99)
+        absent=ref(987654321)
+        nested=dict(kind='any',conditions=[absent,dict(kind='users',ids=[2001])],negated=True)
+        inverse=ref(second['id'],negated=True)
+        current_definition=dict(kind='any',conditions=[ordinary,advanced,nested,inverse])
+        proposed_definition=dict(kind='all',conditions=[ordinary,advanced,nested])
+        current_group=new_group('Guide check current',current_definition)
+        proposed_group=new_group('Guide check proposed',proposed_definition)
+        config=json.dumps(dict(routes=['standard'],stack=False,segments=[current_group['id']]),separators=(',',':'))
+        sql(f"INSERT INTO discounts(hash_id,rule_mode,title,rule_config,type,amount,expire_date,expire_count,can_use,is_active,starts_at) VALUES ('graph-check','campaign','Graph check','{config}','amount',1,0,-1,-1,1,0)")
+        rule=int(sql("SELECT id FROM discounts WHERE hash_id='graph-check'"))
+        def check_probes(definition):
+            out=[dict(node=definition,prefix='1. 1. ')]
+            def walk(node,prefix):
+                for i,child in enumerate(node.get('conditions',[]),1):
+                    path=prefix+str(i)+'. '
+                    out.append(dict(node=child,prefix=path));walk(child,path)
+            walk(definition,'1. 1. ')
+            return out
+        probes=check_probes(current_definition)+check_probes(proposed_definition)
+        def verify_check(expected):
+            before=fixture_rows()
+            observed=run('guided_check',rule=rule,proposed=[proposed_group['id']],uid=1001,probes=probes)
+            assert fixture_rows()==before
+            assert [o['matched'] for o in observed['oracle']]==expected,observed
+            text='\n'.join(visible_body(v) for v in observed['views'])
+            current=catalog_message('payment.promotions.check_current')
+            proposed=catalog_message('payment.promotions.check_proposed')
+            assert current in text and proposed in text,text
+            current_text,proposed_text=text.rsplit(proposed,1)
+            split=len(check_probes(current_definition))
+            for o in observed['oracle'][:split]:assert o['line'] in current_text,(o,current_text)
+            for o in observed['oracle'][split:]:assert o['line'] in proposed_text,(o,proposed_text)
+        verify_check([True,True,False,None,None,False,False,False,True,False,None,None,False])
+        sql(f"UPDATE customer_segments SET archived_at=UTC_TIMESTAMP(6) WHERE id={leaf}")
+        verify_check([True,True,False,None,None,False,None,False,True,False,None,None,False])
+        sql(f"UPDATE customer_segments SET archived_at=NULL WHERE id={leaf}; DELETE FROM discounts WHERE id={rule}; DELETE FROM customer_segments WHERE id IN ({current_group['id']},{proposed_group['id']})")
+        cases.append('guided_promotion_frozen_condition_results_current_proposed_and_unknown')
         deps=run('segment_dependencies',id=leaf)
         assert {r['id'] for r in deps['references'] if r['kind']=='segment'}=={second['id'],root},deps
         preview=run('segment_preview',definition=ref(root))
@@ -678,6 +771,7 @@ def main():
         arc=run('segment',actor=9001,id=leaf,expected=leaf_now['revision'],title='Changed',definition=leaf_now['definition'],archive=True)
         assert run('segment_read',id=root)['revision']!=root_now['revision']
         assert fact_for(ref(root),ref(root,negated=True),third['definition'])==[[None,None],[None,None],[True,False]]
+        assert fact_for(*run('parse_text',texts=[valid,negated,'NOT\n'+negated+'\nEND']))==[[None,None]]*3
         restored=run('segment_restore',id=leaf,expected=run('segment_admin',id=leaf)['revision'])
         assert restored['revision']!=arc['revision'] and fact_for(ref(root))==[[False,True]]
         cases.append('segment_graph_transitive_revision_cycle_archive_restore_frozen_snapshot')

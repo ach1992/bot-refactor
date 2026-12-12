@@ -93,6 +93,9 @@ function achbotPromotionInputAudience(string $v,int $now): array {
             try {$node=json_decode(substr($line,5),true,512,JSON_THROW_ON_ERROR);}
             catch (JsonException $e) {throw new InvalidArgumentException('promotion_condition',0,$e);}
             if (!is_array($node)||!is_string($node['kind']??null)||!achbotAudienceRichConditionKind($node['kind'])) throw new InvalidArgumentException('promotion_condition');
+            // Validate the authored representation before a surrounding NOT
+            // can remove or normalize its explicit negation field.
+            achbotAudienceValidate($node,$now);
         } else {
             $p=preg_split('/\s+/u',$line);$key=array_shift($p);
             $compare=['>='=>'at_least','<='=>'at_most','='=>'exactly'];

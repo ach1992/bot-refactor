@@ -144,7 +144,10 @@ function achbotPromotionAudienceDefinition(mysqli $db,array $rule,array $config,
     }
     $result=['definition'=>$complete?($parts?['kind'=>'all','conditions'=>$parts]:['kind'=>'everyone']):null,
         'segments'=>$snapshots,'required'=>$required];
-    if ($inlineDependencies) $result['inline_dependencies']=$inlineDependencies;
+    if ($inlineDependencies) {
+        $result['inline_definition']=$inline['definition'];
+        $result['inline_dependencies']=$inlineDependencies;
+    }
     if ($inspect) $result['references']=$references;
     return $result;
 }
@@ -165,6 +168,13 @@ function achbotPromotionAudienceLocked(mysqli $db,array $rule,array $config,int 
     if ($policy['segments'] && !$matched) return null;
     $attribution=['rule_id'=>(int)$rule['id'],'classification'=>$rule['audience_type']?:'all',
         'inline'=>isset($config['audience']),'segments'=>$matched];
+    // Required inline references are not optional named-group attribution.
+    // Preserve their actual frozen graph and revisions in the admitted
+    // fact; existing claims without inline references keep their shape.
+    if (isset($policy['inline_dependencies'])) {
+        $attribution['inline_definition']=$policy['inline_definition'];
+        $attribution['inline_dependencies']=$policy['inline_dependencies'];
+    }
     return $policy['segments'];
 }
 /** Shared effect definition for preview, campaign and coupon calculation. */
