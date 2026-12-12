@@ -51,11 +51,11 @@ final class RuntimeFiles
     }
 
     /** Preflight before any activation. Refuse unknown local files at new paths. */
-    public static function prepare(string $root, array $before, array $after): void
+    public static function prepare(string $root, array $before, array $after, bool $backupRequired = true): void
     {
         Package::verifyInstalled($root,$before);
         $need = 0;
-        foreach ($before['files'] as $record) {
+        foreach ($backupRequired?$before['files']:[] as $record) {
             if ($record['size'] > PHP_INT_MAX-$need) throw new \RuntimeException('backup_size_overflow');
             $need += $record['size'];
         }
@@ -74,6 +74,16 @@ final class RuntimeFiles
         if ($free === false || $free < $need || $free-$need < $largest) {
             throw new \RuntimeException('runtime_backup_capacity_unavailable');
         }
+    }
+
+    private static function syncParent(string $path): void
+    {
+        if (!function_exists('fsync')) return;
+        $fp=@fopen(dirname($path),'r');
+        if (!$fp) throw new \RuntimeException('runtime_directory_sync_failed');
+        try {
+            if (!fsync($fp)) throw new \RuntimeException('runtime_directory_sync_failed');
+        } finally { fclose($fp); }
     }
 
     /** Copy and verify without following symlinks or exposing a partial file. */
@@ -103,6 +113,7 @@ final class RuntimeFiles
                 throw new \RuntimeException('runtime_new_member_exists');
             }
             if (!rename($temp,$to)) throw new \RuntimeException('runtime_copy_publish_failed');
+            self::syncParent($to);
         } finally {
             fclose($input);
             if (is_resource($output)) fclose($output);
@@ -162,8 +173,10 @@ final class RuntimeFiles
         foreach ($changed as $name) {
             if (isset($to['files'][$name])) continue;
             $current = self::existing($root,$name);
-            if ($current !== null && (!self::matches($current,$from['files'][$name]) || !unlink($current))) {
-                throw new \RuntimeException('managed_member_retire_failed:'.$name);
+            if ($current !== null) {
+                if (!self::matches($current,$from['files'][$name]) || !unlink($current))
+                    throw new \RuntimeException('managed_member_retire_failed:'.$name);
+                self::syncParent($current);
             }
         }
         Package::verifyInstalled($root,$to);

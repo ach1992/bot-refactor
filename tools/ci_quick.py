@@ -88,6 +88,7 @@ OTHER_TESTS = (
     ("ci_impact", ("python3", "tools/test_ci_impact.py"), "stdout"),
     ("installed_runtime_verification", ("python3", "tools/test_verify_installed_runtime.py"), "stdout"),
     ("updater_foundation", ("php", "tools/test_updater_foundation.php"), "stdout"),
+    ("updater_database", ("python3", "tools/test_updater_activation.py"), "stdout"),
     ("public_health", ("python3", "tools/test_post_v9_public_health.py"), "stdout"),
     ("bootstrap_privacy", ("python3", "tools/test_next_bootstrap_privacy.py"), "stdout"),
     ("webhook_config", ("python3", "tools/test_post_v9_webhook_config.py", "--run-disposable"), "stdout"),
@@ -1397,6 +1398,12 @@ def validate_proof(name: str, raw: str) -> dict:
                     "independent_local_credentials", "worker_survives_launch_process_exit",
                     "worker_log_private"} <= set(proof.get("checks", []))):
         raise ValueError("updater foundation evidence incomplete")
+    if name == "updater_database" and (
+            proof.get("owned_database") is not True or proof.get("production_mutations") != 0
+            or proof.get("external_provider_calls") != 0
+            or not {"actual_adjacent_ddl_dml", "actual_private_snapshot_restore",
+                    "incompatible_rollback_unavailable"} <= set(proof.get("checks", []))):
+        raise ValueError("updater database evidence incomplete")
     if name == "bootstrap_privacy" and (
             proof.get("cases") != 14 or proof.get("actual_bootstrap_prefix") is not True
             or proof.get("exception_and_nonthrowing_connection_charset") is not True

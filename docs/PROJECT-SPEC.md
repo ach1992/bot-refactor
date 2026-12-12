@@ -62,7 +62,9 @@ accounts or discarding original money/evidence.
 Use the [fresh installation](FRESH-INSTALL.md) and [security](SECURITY.md)
 contracts. Existing installations preserve data and require separate
 authorization for deployment or schema changes. The fresh schema is not
-an upgrade script. Source validation, independent review, integration,
+an upgrade script. The [per-instance updater](UPDATER.md) preserves the
+installation, uses adjacent published Stable transitions and does not
+blindly restore old financial or Native data. Source validation, independent review, integration,
 publication, installation and live acceptance are distinct gates.
 
 [Contributor rules](../AGENTS.md) own development and delivery requirements;

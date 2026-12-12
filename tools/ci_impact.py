@@ -366,7 +366,7 @@ BEHAVIORAL_CATALOG_SUITES = {
 }
 NO_PHP = {"telegram_e2e_driver", "installed_runtime_verification"}
 # Only the listed non-native checks actually use a MariaDB fixture.
-OTHER_DB = {"wallet_transfer", "current_native_provenance"}
+OTHER_DB = {"wallet_transfer", "current_native_provenance", "updater_database"}
 
 
 # Declarative scheduling weights do not change test selection or proof

@@ -46,7 +46,7 @@ corresponding source from the exact release revision, not a moving branch.
    and [read-only readiness checks](docs/PAYMENT-READINESS-PREFLIGHT.md).
    Source checks do not prove live customer, merchant or Native acceptance.
 
-**Existing bots:** continue from the published Stable baseline using the matching
+**Existing bots:** see the [per-instance updater](docs/UPDATER.md) for trusted first adoption, adjacent Stable updates and recovery. Continue from the published Stable baseline using the matching
 current schema. Preserve actual balances, identities, credentials, entitlements
 and original evidence. Verify source identity and recovery before any separately
 authorized deployment or schema change. Never apply fresh-install SQL to an

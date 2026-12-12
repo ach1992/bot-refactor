@@ -12,6 +12,7 @@ require_once __DIR__.'/Storage.php';
 require_once __DIR__.'/Releases.php';
 require_once __DIR__.'/RuntimeFiles.php';
 require_once __DIR__.'/Worker.php';
+require_once __DIR__.'/Activation.php';
 
 /**
  * The single source-owned preparation path used before an activation worker.
@@ -61,7 +62,13 @@ final class Preparation
             }
             $installed = ['tag'=>$pinned['tag'],'release_id'=>$pinned['release_id'],
                 'manifest'=>$pinned['manifest'],'adopted_at'=>gmdate('c'),'legacy'=>$legacy];
-            if (!$legacy) $this->storage->enableGate();
+            if (!$legacy) {
+                $db=Database::read($this->instance->root)->connect();
+                try { $installed['actual_schema']=Database::schema($db); }
+                finally { $db->close(); }
+                $this->storage->enableGate();
+                Serving::verify($this->instance,$this->storage,$pinned['manifest'],array_keys($pinned['manifest']['files']));
+            }
             $this->storage->write('installed.json',$installed);
             return ['tag'=>$tag,'legacy'=>$legacy,'commit'=>$installed['manifest']['candidate']];
         } finally { fclose($lock); }
@@ -72,12 +79,22 @@ final class Preparation
         $installed = $this->storage->read('installed.json');
         $operation = $this->storage->read('operation.json');
         $active = null;
-        if ($operation!==null && in_array($operation['phase'],['queued','download','stage'],true)) {
+        $pending=Gate::pending($this->instance->root);
+        $terminal=['failed_before_activation','complete','rolled_back'];
+        if ($operation!==null && ($pending || !in_array($operation['phase'],$terminal,true))) {
             $lease=$this->storage->lock('operation.lock',false);
             $active=$lease===false;
             if (is_resource($lease)) fclose($lease);
         }
-        return ['installed'=>$installed['tag']??null,'commit'=>$installed['manifest']['candidate']??null,
+        $recovery=$pending?$operation:$this->storage->read('recovery.json');
+        $canRollback=$active!==true && ($recovery['after']['manifest']['update']['rollback_compatible']??false)===true &&
+            ($pending || ($recovery['after']['manifest']['candidate']??null)===($installed['manifest']['candidate']??null));
+        return ['can_update'=>!$pending && $installed!==null && !($installed['legacy']??true) &&
+                    ($operation===null || in_array($operation['phase'],$terminal,true)),
+                'can_recover'=>$active!==true && $operation!==null && ($pending || !in_array($operation['phase'],$terminal,true)),
+                'can_rollback'=>$canRollback,'activation_pending'=>$pending,
+                'rollback_requires_data_check'=>$canRollback && ($recovery['after']['manifest']['update']['migration']??null)!==null,
+                'installed'=>$installed['tag']??null,'commit'=>$installed['manifest']['candidate']??null,
             'legacy'=>$installed['legacy']??null,'operation'=>$operation===null?null:[
                 'id'=>$operation['id'],'phase'=>$operation['phase'],'target'=>$operation['target']??null,
                 'updated_at'=>$operation['updated_at'],'error'=>$operation['error']??null,
@@ -120,7 +137,7 @@ final class Preparation
      * Repeated starts observe the existing operation rather than spawning
      * parallel installers. No maintenance during catalog/download/backup.
      */
-    public function start(): array
+    public function start(?int $expectedReleaseId=null): array
     {
         $lock=$this->storage->lock('operation.lock',false);
         if ($lock===false) return $this->status();
@@ -129,12 +146,14 @@ final class Preparation
             if ($installed===null) throw new \RuntimeException('instance_adoption_required');
             if ($installed['legacy']??true) throw new \RuntimeException('manual_initial_transition_required');
             $old=$this->storage->read('operation.json');
-            if ($old!==null && !in_array($old['phase'],['failed_before_activation','complete'],true)) {
+            if (Gate::pending($this->instance->root) || ($old!==null && !in_array($old['phase'],['failed_before_activation','complete','rolled_back'],true))) {
                 return $this->status();
             }
             $this->storage->qualifyPrivacy($this->instance->url);
             $next=Releases::catalog($installed['tag'])['next'];
             if ($next===null) return $this->status();
+            if ($expectedReleaseId!==null && $next['id']!==$expectedReleaseId)
+                throw new \RuntimeException('release_selection_changed_check_again');
             $id=bin2hex(random_bytes(16));
             $this->storage->operation($id,true);
             $operation=['id'=>$id,'phase'=>'queued','target'=>$next['tag_name'],
@@ -174,7 +193,10 @@ final class Preparation
                 $operation['backup_modes']=RuntimeFiles::backup($this->instance->root,$installed['manifest'],$backup);
                 $operation['before']=$installed;
                 $operation['after']=$package;
-                $this->phase($operation,'prepared');
+                $operation=$this->phase($operation,'prepared');
+                // Continue in the detached CLI process while still holding
+                // the single operation lease.
+                (new Activation($this->instance,$this->storage))->run($operation);
             } catch (\Throwable $e) {
                 $this->phase($operation,'failed_before_activation',self::safeError($e));
             }
@@ -182,20 +204,53 @@ final class Preparation
         } finally { fclose($lock); }
     }
 
-    /** Only discard a preparation attempt proven to have no activation effects. */
-    public function recoverPreparation(): array
+    /** Resume the exact durable operation or request a compatible rollback. */
+    public function requestRecovery(bool $rollback=false): array
     {
         $lock=$this->storage->lock('operation.lock',false);
         if ($lock===false) return $this->status();
         try {
+            $pending=Gate::pending($this->instance->root);
             $op=$this->storage->read('operation.json');
-            if ($op===null) return $this->status();
-            if (Gate::pending($this->instance->root) ||
-                !in_array($op['phase'],['queued','download','stage'],true)) {
-                throw new \RuntimeException('activation_recovery_required');
+            if ($rollback && !$pending) {
+                $op=$this->storage->read('recovery.json');
+                $installed=$this->storage->read('installed.json');
+                if ($op===null || ($op['after']['manifest']['candidate']??null)!==($installed['manifest']['candidate']??null))
+                    throw new \RuntimeException('rollback_unavailable');
             }
-            // Preserve the original evidence; a new attempt gets its own ID.
-            $this->phase($op,'failed_before_activation','interrupted_preparation');
+            if ($op===null) return $this->status();
+            if (!$pending && !$rollback && in_array($op['phase'],['queued','download','stage'],true)) {
+                // Interrupted preparation has not changed runtime or DB.
+                $this->phase($op,'failed_before_activation','interrupted_preparation');
+                return $this->status();
+            }
+            if (!$pending && !$rollback && !in_array($op['phase'],['prepared','fencing','recover_queued','rollback_queued'],true))
+                return $this->status();
+            if ($rollback && ($op['after']['manifest']['update']['rollback_compatible']??false)!==true)
+                throw new \RuntimeException('rollback_incompatible');
+            if (!isset($op['before'],$op['after']))
+                throw new \RuntimeException('activation_recovery_state_missing');
+            $direction=$rollback?'rollback':($op['direction']??'forward');
+            $op['direction']=$direction;
+            $phase=$direction==='rollback'?'rollback_queued':'recover_queued';
+            $op=$this->phase($op,$phase);
+            try {
+                Worker::launch($this->storage,$op['id'],$direction==='rollback'?'rollback-worker':'recover-worker',true);
+            } catch (\Throwable $e) {
+                $this->phase($op,$pending?'recovery_required':'failed_before_activation',self::safeError($e));
+            }
+            return $this->status();
+        } finally { fclose($lock); }
+    }
+
+    public function recoveryWorker(string $id,bool $rollback): array
+    {
+        $lock=$this->storage->lock('operation.lock');
+        try {
+            $op=$this->storage->read('operation.json');
+            if ($op===null || $op['id']!==$id || $op['phase']!==($rollback?'rollback_queued':'recover_queued'))
+                return $this->status();
+            (new Activation($this->instance,$this->storage))->run($op,$rollback);
             return $this->status();
         } finally { fclose($lock); }
     }

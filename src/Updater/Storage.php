@@ -7,7 +7,7 @@ if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
     http_response_code(404);
     exit;
 }
-require_once __DIR__.'/Gate.php';
+if (!class_exists(Gate::class,false)) require_once __DIR__.'/Gate.php';
 
 /** Private, per-installation storage. Never fall back to a served temp path. */
 final class Storage
@@ -149,6 +149,26 @@ final class Storage
         }
         $this->privateDirectory($path);
         return $path;
+    }
+
+    /** Retire only a superseded, updater-owned recovery operation. */
+    public function retireOperation(string $id): void
+    {
+        foreach (['operation.json','recovery.json','activation.pending'] as $record)
+            if (($this->read($record)['id']??null)===$id)
+                throw new \RuntimeException('active_operation_retention_required');
+        $dir=$this->operation($id);
+        $iterator=new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($dir,\FilesystemIterator::SKIP_DOTS),
+            \RecursiveIteratorIterator::CHILD_FIRST);
+        foreach ($iterator as $entry) {
+            $path=$entry->getPathname();
+            if ($entry->isDir() && !$entry->isLink()) {
+                if (!rmdir($path)) throw new \RuntimeException('operation_cleanup_failed');
+            } elseif (!unlink($path)) throw new \RuntimeException('operation_cleanup_failed');
+        }
+        if (!rmdir($dir)) throw new \RuntimeException('operation_cleanup_failed');
+        $this->syncDirectory();
     }
 
     /** No credentials or backup bytes are created until non-secret probes fail closed. */

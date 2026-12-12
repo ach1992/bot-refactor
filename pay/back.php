@@ -1,5 +1,14 @@
 <?php
 
+// The same short per-instance activation barrier also protects settlement.
+require_once dirname(__DIR__).'/src/Updater/Gate.php';
+$achbotPaymentActivationLease = \AchBot\Updater\Gate::enter(dirname(__DIR__));
+if ($achbotPaymentActivationLease === false) {
+    http_response_code(503);
+    header('Cache-Control: no-store');
+    exit;
+}
+
 // NOWPayments IPN must bypass Telegram update bootstrap: the callback has
 // no Telegram from_id, and its 3-second delivery window must stay bounded.
 if (isset($_GET['nowpayment_ipn'])) {

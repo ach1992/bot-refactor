@@ -3,7 +3,8 @@
 
 The current tracked PHP entrypoints and application directories define the
 runtime. No archived source, legacy V9 member inventory, old baseInfo template,
-customer data, SQL migrations, or private config is read.
+customer data, consolidated installer SQL, or private config is packaged.
+A declared adjacent release-owned migration may be included.
 """
 from __future__ import annotations
 

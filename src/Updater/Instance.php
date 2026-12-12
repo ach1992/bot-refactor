@@ -29,7 +29,9 @@ final class Instance
         // inherit config.php's database, Telegram or request side effects.
         $level = error_reporting();
         $display = ini_get('display_errors');
+        $logging = ini_get('log_errors');
         ini_set('display_errors','0');
+        ini_set('log_errors','0');
         ob_start();
         try {
             $data = (static function (string $file): array {
@@ -43,6 +45,7 @@ final class Instance
             ob_end_clean();
             error_reporting($level);
             if ($display !== false) ini_set('display_errors',$display);
+            if ($logging !== false) ini_set('log_errors',$logging);
         }
         [$url,$identity,$username,$hash] = $data;
         $parts = is_string($url) ? parse_url($url) : false;

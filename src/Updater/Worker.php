@@ -30,7 +30,7 @@ final class Worker
             $raw = stream_get_contents($pipes[1]);fclose($pipes[1]);
             $exit = proc_close($p);
             $capabilities=json_decode((string)$raw,true);
-            if ($exit===0 && is_array($capabilities) && ($capabilities[0]??null)==='cli' &&
+            if ($exit===0 && is_array($capabilities) && array_slice($capabilities,0,3)===['cli',PHP_MAJOR_VERSION,PHP_MINOR_VERSION] &&
                 array_slice($capabilities,3)===[true,true,true]) {
                 $php = $resolved;break;
             }
@@ -45,19 +45,24 @@ final class Worker
     }
 
     /** The returned result is a launch receipt, never an update success. */
-    public static function launch(Storage $storage, string $id): void
+    public static function launch(Storage $storage, string $id, string $action='worker', bool $knownGood=false): void
     {
         $directory = $storage->operation($id);
-        $cli = $storage->root.'/update/cli.php';
+        if (!in_array($action,['worker','recover-worker','rollback-worker'],true))
+            throw new \RuntimeException('worker_action_invalid');
+        $cli = ($knownGood?$directory.'/backup':$storage->root).'/update/cli.php';
         if (!is_file($cli) || is_link($cli)) throw new \RuntimeException('worker_entrypoint_unavailable');
         $tools = self::capabilities();
         $log = $directory.'/worker.log';
         $old = umask(0077);
-        try { $fp = @fopen($log,'xb'); } finally { umask($old); }
+        try {
+            if (is_file($log) && !is_link($log)) $fp=@fopen($log,'ab');
+            else $fp=@fopen($log,'xb');
+        } finally { umask($old); }
         if ($fp === false) throw new \RuntimeException('worker_log_unavailable');
         try {
             $process = @proc_open([$tools['setsid'],'--fork',$tools['php'],'-d','opcache.enable_cli=0',
-                $cli,'worker',$id],
+                $cli,$action,$id],
                 [0=>['file','/dev/null','r'],1=>$fp,2=>$fp],$pipes,$storage->root);
             if (!is_resource($process) || proc_close($process)!==0) {
                 throw new \RuntimeException('worker_launch_failed');
