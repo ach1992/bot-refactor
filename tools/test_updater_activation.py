@@ -116,7 +116,7 @@ def config(path,url,db):
     (path/'baseInfo.php').write_text("<?php $botUrl="+json.dumps(url)+";$botUsername='owned_fixture';"+
         "$botToken='synthetic-never-real';$telegramWebhookSecret="+json.dumps(SECRET)+
         ";$dbName="+json.dumps(db)+";$dbUserName='root';$dbPassword='';"+
-        "$updaterUsername='fixture-owner';$updaterPasswordHash="+json.dumps(password_hash)+";")
+        "$updaterUsername='fixture-owner';$updaterPasswordHash='"+password_hash+"';")
     (path/'baseInfo.php').chmod(0o600)
 
 def database_cases(work,env,checks):
@@ -257,7 +257,9 @@ def web_cases(work,env,checks):
         def token(name):
             code,html=req(name,'update/')
             assert code==200,(name,code)
-            return re.search(r'name="csrf" value="([^"]+)"',html).group(1)
+            match=re.search(r'name="csrf" value="([^"]+)"',html)
+            assert match is not None,(name,"login/status form unavailable",html[:1200])
+            return match.group(1)
         def login(name):
             code,html=req(name,'update/',{'action':'login','csrf':token(name),'username':'fixture-owner','password':'owned-updater-password'})
             assert code==200 and 'name="username"' not in html,(name,code)
