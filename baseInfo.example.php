@@ -1,20 +1,45 @@
 <?php
-// Local-only secrets and deployment settings. Copy to baseInfo.php and fill in locally.
-// Never commit baseInfo.php or production credentials.
+// Local-only secrets and deployment settings. Copy to baseInfo.php for a new
+// installation and fill in privately. Never replace an existing baseInfo.php
+// with this example or commit real credentials. See docs/FRESH-INSTALL.md.
 error_reporting(0);
+
+// Required bot and local MariaDB configuration.
 $botToken = 'REPLACE_WITH_TELEGRAM_BOT_TOKEN';
+$botUsername = 'REPLACE_WITH_BOT_USERNAME'; // Without @.
+$botUrl = 'https://example.invalid/your/bot/'; // HTTPS bot root, trailing slash.
+$admin = 0; // Replace with the Owner's positive numeric Telegram ID.
 $dbUserName = 'REPLACE_WITH_DB_USER';
 $dbPassword = 'REPLACE_WITH_DB_PASSWORD';
-$dbName = 'REPLACE_WITH_EXISTING_DB_NAME';
-$botUrl = 'https://example.invalid/your/bot';
-$admin = 0;
-$botUsername = 'REPLACE_WITH_BOT_USERNAME';
-$joinLink = 'https://t.me/REPLACE_WITH_PRIVATE_CHANNEL';
+$dbName = 'REPLACE_WITH_DB_NAME';
 
-// Optional per-installation updater login. Provision privately through the
-// trusted local administration path; there is no default credential.
-// $updaterUsername = 'YOUR_PRIVATE_UPDATER_USERNAME';
-// $updaterPasswordHash = 'PHP_PASSWORD_HASH_FROM_LOCAL_ADMINISTRATION';
+// Required: generate a unique secret locally (e.g. bin2hex(random_bytes(32))).
+// Use the same value as Telegram setWebhook's secret_token. The empty value
+// cannot authenticate requests. Preserve the existing secret on upgrades:
+// it also protects persisted financial/Native evidence.
+$telegramWebhookSecret = '';
+
+// Optional private-channel invite fallback. Configure channels in the bot UI.
+$joinLink = '';
+
+// Required only when using NOWPayments. Use the merchant's IPN secret,
+// not its API key (the latter is configured in the gateway settings).
+// Leave empty if NOWPayments is not used. Keep the original secret private.
+$nowpaymentsIpnSecret = '';
+
+// Optional NOWPayments settlement quote metadata. Leave UNSET unless an
+// actual merchant policy is configured. It is not a second payout threshold
+// for an authenticated, matching finished invoice.
+// $nowpaymentsSettlementPolicy = [
+//     'outcome_currency' => 'REPLACE_WITH_ACTUAL_ASSET_CODE',
+//     'minimum_outcome_per_usd' => 'REPLACE_WITH_POSITIVE_DECIMAL',
+// ];
+
+// Optional per-installation updater login. Both fields are required to use
+// the updater panel. Generate the hash privately using PHP password_hash;
+// there is no default credential. See docs/UPDATER.md.
+// $updaterUsername = '';
+// $updaterPasswordHash = '';
 
 // Optional per-installation Telegram Bot API routing; omit for Telegram's
 // normal hosted API and its existing webhook source ranges. Use only a trusted
@@ -37,4 +62,12 @@ $achbotTelegramPresentation = [
         'reply_text' => [],     // exact reply labels; never changes their text
     ],
 ];
-?>
+
+// Optional PROCESS ENVIRONMENT overrides (NOT PHP variables). Configure
+// these only in the relevant PHP/Cron execution environment when needed.
+// ACHBOT_CRON_LOCK_DIR: default /var/lib/achbot/cron-locks
+// ACHBOT_MYSQLDUMP_BIN: absolute dump executable; default auto-discovery
+// ACHBOT_MYSQLDUMP_SOCKET: absolute database socket; default client settings
+// ACHBOT_BACKUP_PART_BYTES: default 45,000,000 for split archives (50 MB cap)
+// ACHBOT_BACKUP_UPLOAD_TIMEOUT_SECONDS: default size-dependent timeout
+// ACHBOT_TELEGRAM_LOG_SUCCESS: 1 enables routine successful transport logs
