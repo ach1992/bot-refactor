@@ -92,7 +92,7 @@ function achbotPromotionInputAudience(string $v,int $now): array {
         } elseif (str_starts_with($line,'FACT ')) {
             try {$node=json_decode(substr($line,5),true,512,JSON_THROW_ON_ERROR);}
             catch (JsonException $e) {throw new InvalidArgumentException('promotion_condition',0,$e);}
-            if (!is_array($node)||!is_string($node['kind']??null)||!achbotAudienceRichFactKind($node['kind'])) throw new InvalidArgumentException('promotion_condition');
+            if (!is_array($node)||!is_string($node['kind']??null)||!achbotAudienceRichConditionKind($node['kind'])) throw new InvalidArgumentException('promotion_condition');
         } else {
             $p=preg_split('/\s+/u',$line);$key=array_shift($p);
             $compare=['>='=>'at_least','<='=>'at_most','='=>'exactly'];
@@ -139,7 +139,7 @@ function achbotPromotionAudienceInputText(array $d): string {
         return "NOT\n".achbotPromotionAudienceInputText($d)."\nEND";
     }
     $kind=$d['kind'];
-    if (achbotAudienceRichFactKind($kind)) return 'FACT '.json_encode($d,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
+    if (achbotAudienceRichConditionKind($kind)) return 'FACT '.json_encode($d,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
     if (in_array($kind,['all','any'],true))
         return strtoupper($kind)."\n".implode("\n",array_map('achbotPromotionAudienceInputText',$d['conditions']))."\nEND";
     $cmp=['at_least'=>'>=','at_most'=>'<=','exactly'=>'='];

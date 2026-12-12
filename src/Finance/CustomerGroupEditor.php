@@ -16,7 +16,7 @@ function achbotGroupWorking(array $draft,?array $saved=null,?array $nav=null,str
 }
 function achbotGroupDraft(array $record, bool $similar=false): array {
     return ['mode'=>'segment','id'=>$similar?null:$record['id'],'revision'=>$similar?null:$record['revision'],
-        'title'=>$similar?'':$record['title'],'definition'=>$record['definition']];
+        'title'=>$similar?'':$record['title'],'definition'=>$record['source_definition']??$record['definition']];
 }
 function achbotGroupSaveLocked(mysqli $db,int $actor,int $primary,array $e): void {
     $draft=$e['draft'];
@@ -100,7 +100,7 @@ function achbotGroupLeafLabel(array $node): string {
         $positive=$node;unset($positive['negated']);
         return achbotConditionTreeNegationSummary(achbotGroupLeafLabel($positive),$node);
     }
-    $kind=$node['kind'];if (achbotAudienceRichFactKind($kind)) return achbotRichConditionLabel($node);
+    $kind=$node['kind'];if (achbotAudienceRichConditionKind($kind)) return achbotRichConditionLabel($node);
     $metric=achbotPromoGuideMetricForNode($node);
     if ($kind==='trial_received') return achbotMessage('payment.customer_groups.trial_line');
     if ($kind==='abandoned_buy') return achbotMessage('payment.customer_groups.abandoned_line',['period'=>achbotGroupPeriodLabel($node)]);
@@ -291,7 +291,7 @@ function achbotGroupWorkingAction(mysqli $db,array &$e,string $action,int $now):
             $node=achbotConditionTreePutChild(achbotGroupTree($e),$f['index'],achbotConditionTreeToggleNegation($leaf));
             achbotGroupStoreTree($e,$node);$f['original']=$node['conditions'][$f['index']];
         } elseif ($action==='remove') $e['screen']='remove';
-        elseif ($action==='edit_rich'&&achbotAudienceRichFactKind($leaf['kind'])) {
+        elseif ($action==='edit_rich'&&achbotAudienceRichConditionKind($leaf['kind'])) {
             $f['rich']=achbotRichConditionStart($leaf['kind'],$leaf);$f['rich_return']='condition';$e['screen']='rich_fact';
         }
         elseif ($action==='nested' && isset($leaf['conditions'])) {
@@ -317,7 +317,7 @@ function achbotGroupWorkingAction(mysqli $db,array &$e,string $action,int $now):
         $e['screen']='tree';unset($e['form']);
     } elseif ($screen==='metrics') {
         if (in_array($action,['customer_type','finance','activity'],true)) $e['screen']=$action;
-        elseif (achbotAudienceRichFactKind($action)&&$action!=='activity') {
+        elseif (achbotAudienceRichConditionKind($action)&&$action!=='activity') {
             $f['rich']=achbotRichConditionStart($action);$f['rich_return']='metrics';$e['screen']='rich_fact';
         }
         elseif (in_array($action,['age','subscription','trial','abandoned'],true)) achbotGroupOpenMetric($e,$action,$now);
@@ -591,7 +591,7 @@ function achbotGroupView(mysqli $db,array $e,int $actor,int $primary,int $now): 
         else {
             $add(achbotMessage('payment.customer_groups.change_type'),'type');
             if (isset($leaf['conditions'])) $add(achbotMessage('payment.customer_groups.group_title'),'nested');
-            if (achbotAudienceRichFactKind($leaf['kind'])) $add(achbotMessage('payment.promotions.rich_edit'),'edit_rich');
+            if (achbotAudienceRichConditionKind($leaf['kind'])) $add(achbotMessage('payment.promotions.rich_edit'),'edit_rich');
             elseif (isset($leaf['operator'])) $add(achbotMessage('payment.customer_groups.change_operator'),'operator');
             if (achbotPromoGuideLeafValueKey($leaf)!==null)
                 $add(achbotMessage($leaf['kind']==='history'&&$leaf['metric']==='buy'?'payment.customer_groups.change_buy':'payment.customer_groups.change_value'),'value');
@@ -739,7 +739,7 @@ function achbotGroupSavedDetailView(mysqli $db,int $id,int $page,?int $capturedC
     if (!$s) throw new DomainException('promotion_missing');
     $count=$capturedCount;
     if ($tag===null) {
-        try {$count=achbotAudienceCount($db,$s['definition'],$now);}
+        try {$count=achbotAudienceCount($db,$s['resolved_definition']??$s['definition'],$now);}
         catch (mysqli_sql_exception|RuntimeException $error) {
             error_log('achbot_group_count_deferred class='.get_class($error));$count=null;
         }

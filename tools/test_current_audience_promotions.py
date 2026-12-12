@@ -38,7 +38,7 @@ if ($x['op']==='sets') {
         } else {
             // Observe unmoderated business membership independently of
             // recipient admission, using the real compiled condition.
-            $plan=achbotAudienceExecutionPlan($definition,$now);
+            $plan=achbotAudienceHasReferences($definition)?[]:achbotAudienceExecutionPlan($definition,$now);
             if (!isset($plan['compiled'])) {
                 $ids=[];
                 achbotAudienceVisit($db,$definition,$now,[],static function(array $page) use(&$ids):bool {
@@ -112,6 +112,23 @@ if ($x['op']==='sets') {
     catch (InvalidArgumentException $e) {$db->rollback();$result=['denied'=>$e->getMessage()];}
 } elseif ($x['op']==='segment_read') {
     $result=achbotSegmentRead($db,$x['id'],$now);
+} elseif ($x['op']==='segment_admin') {
+    $result=achbotSegmentAdminRecord($db,$x['id'],$now);
+} elseif ($x['op']==='segment_restore') {
+    $db->begin_transaction();
+    try {
+        achbotSegmentRestoreLocked($db,9001,9001,$x['id'],$x['expected'],$now);
+        $db->commit();$result=achbotSegmentRead($db,$x['id'],$now);
+    } catch (DomainException $e) {$db->rollback();$result=['denied'=>$e->getMessage()];}
+} elseif ($x['op']==='segment_dependencies') {
+    require_once $root.'/src/Finance/PromotionAdministration.php';
+    $result=achbotPromotionSegmentDependencies($db,$x['id'],$now);
+} elseif ($x['op']==='segment_preview') {
+    require_once $root.'/src/Finance/PromotionDrafts.php';
+    $result=achbotAudienceConsistent($db,false,static fn()=>achbotPromotionDraftFacts($db,
+        ['state'=>'open','draft_key'=>'fixture','revision'=>'fixture',
+        'draft'=>['mode'=>'segment','id'=>null,'revision'=>null,'title'=>'Preview','definition'=>$x['definition']]],
+        9001,'apply',$now,false));
 } elseif ($x['op']==='large_scope') {
     // Exact compact oracle on the same fixture facts. Padding IDs have
     // no matching orders/plans. Real scope IDs lie in different partitions.
@@ -375,6 +392,56 @@ def main():
             definition=edited['definition'],archive=True)
         assert archived['revision']!=edited['revision'] and run('segment_read',id=sid) is None
         cases.append('named_segment_authorized_cas_direct_edit_and_archive')
+        def new_group(title,definition):
+            return run('segment',actor=9001,title=title,definition=definition)
+        def ref(*ids,negated=False):
+            return dict(kind='segment_ref',segments=list(ids),**({'negated':True} if negated else {}))
+        def fact_for(*defs):
+            return run('facts',definitions=list(defs),users=[1001,2001])
+        first=new_group('Graph leaf',dict(kind='users',ids=[1001]))
+        second=new_group('Graph parent',ref(first['id']))
+        third=new_group('Graph root',dict(kind='all',conditions=[ref(second['id']),ref(first['id'])]))
+        root=third['id'];leaf=first['id']
+        assert third['source_definition']['kind']=='all'
+        assert third['definition']['kind']=='segment_frozen'
+        assert len(third['definition']['groups'])==2 and len(third['dependencies'])==2
+        assert fact_for(ref(root),ref(root,negated=True),third['definition'])==[[True,False],[False,True],[True,False]]
+        assert fact_for(dict(kind='any',conditions=[ref(root),third['definition']]))==[[True,False]]
+        before=fixture_rows()
+        assert run('sets',definitions=[ref(root)],recipients=False)==[[1001]]
+        assert run('sets',definitions=[ref(root)],recipients=True)==[[1001]]
+        assert fixture_rows()==before
+        assert run('roundtrip',definitions=[ref(root,negated=True)])==[ref(root,negated=True)]
+        deps=run('segment_dependencies',id=leaf)
+        assert {r['id'] for r in deps['references'] if r['kind']=='segment'}=={second['id'],root},deps
+        preview=run('segment_preview',definition=ref(root))
+        rejected=run('segment',actor=9001,id=leaf,expected=first['revision'],title='Cycle',definition=ref(root))
+        assert rejected=={'denied':'segment_reference_cycle'},rejected
+        leaf_now=run('segment',actor=9001,id=leaf,expected=first['revision'],title='Changed',definition=dict(kind='users',ids=[2001]))
+        root_now=run('segment_read',id=root)
+        assert root_now['revision']!=third['revision']
+        assert fact_for(ref(root),third['definition'])==[[False,True],[True,False]]
+        assert fact_for(dict(kind='any',conditions=[ref(root),third['definition']]))==[[True,True]]
+        assert run('sets',definitions=[ref(root)],recipients=True)==[[2001]]
+        assert run('segment_preview',definition=ref(root))['token']!=preview['token']
+        stale=run('segment',actor=9001,id=root,expected=third['revision'],title='Stale',definition=third['source_definition'])
+        assert stale=={'denied':'segment_editor_stale'},stale
+        arc=run('segment',actor=9001,id=leaf,expected=leaf_now['revision'],title='Changed',definition=leaf_now['definition'],archive=True)
+        assert run('segment_read',id=root)['revision']!=root_now['revision']
+        assert fact_for(ref(root),ref(root,negated=True),third['definition'])==[[None,None],[None,None],[True,False]]
+        restored=run('segment_restore',id=leaf,expected=run('segment_admin',id=leaf)['revision'])
+        assert restored['revision']!=arc['revision'] and fact_for(ref(root))==[[False,True]]
+        cases.append('segment_graph_transitive_revision_cycle_archive_restore_frozen_snapshot')
+        # A diamond repeated over many levels must freeze each group once,
+        # rather than expand exponentially or read repeated facts per path.
+        tail=leaf
+        for level in range(12):
+            node=new_group(f'Shared graph {level}',dict(kind='all',conditions=[ref(tail),ref(tail)]))
+            tail=node['id']
+        assert len(node['definition']['groups'])==12
+        assert len(json.dumps(node['definition']))<10000
+        assert fact_for(ref(tail),node['definition'])==[[False,True],[False,True]]
+        cases.append('segment_graph_compact_diamond_shared_evaluation')
         maxint=2**63-1
         rng=random.Random(252)
         ratios=[[a,b,d,limit] for a,b,d,limit in [

@@ -487,8 +487,13 @@ try {
             throw new DomainException('promotion_editor_stale');
         achbotPromotionEmit($view,true);return;
     }
-    if ($promoCallback && preg_match('/^promoDO_([1-9][0-9]*)_([0-9]+)_(campaign|coupon|gift|topup)_([1-9][0-9]*)$/D',$data,$m)) {
+    if ($promoCallback && preg_match('/^promoDO_([1-9][0-9]*)_([0-9]+)_(campaign|coupon|gift|topup|segment)_([1-9][0-9]*)$/D',$data,$m)) {
         $group=achbotPromotionInputInt($m[1],1);$page=achbotPromotionInputInt($m[2]);$mode=$m[3];$id=achbotPromotionInputInt($m[4],1);
+        if ($mode==='segment') {
+            $deps=achbotPromotionSegmentDependencies($connection,$group,$promoNow);
+            if (!array_filter($deps['references'],static fn($r)=>$r['kind']==='segment'&&$r['id']===$id))
+                throw new DomainException('promotion_editor_stale');
+        }
         $nav=['token'=>bin2hex(random_bytes(8)),'mode'=>$mode,'id'=>$id,
             'back'=>['kind'=>'dependency','group'=>$group,'page'=>$page,
                 'parent'=>achbotPromotionNavigation($promoEditor,'segment',$group)]];
@@ -666,7 +671,7 @@ try {
             $s=$id?achbotSegmentRead($connection,$id,$promoNow):null;
             if ($id && !$s) throw new DomainException('promotion_missing');
             $draft=['mode'=>'segment','id'=>$id?:null,'revision'=>$s['revision']??null,'title'=>$s['title']??'',
-                'definition'=>$s['definition']??['kind'=>'everyone']];
+                'definition'=>$s['source_definition']??$s['definition']??['kind'=>'everyone']];
         } else {
             $r=$id?achbotPromotionAdminRule($connection,$id,$mode):null;
             if ($id && !$r) throw new DomainException('promotion_missing');
@@ -772,6 +777,7 @@ try {
         'promotion_coupon_audience_migration','promotion_coupon_target_migration','promotion_rule_config_missing'=>achbotMessage('payment.coupons.migration_required'),
         'discount_code_invalid'=>achbotMessage('payment.promotions.guide_code_input'),
         'promotion_group_unavailable'=>achbotMessage('payment.promotions.health_unavailable_group'),
+        'segment_reference_cycle'=>achbotMessage('payment.promotions.rich_group_cycle'),
         'promotion_target_unavailable'=>achbotMessage('payment.promotions.health_unavailable_target'),
         'discount_code_exists'=>achbotMessage('payment.promotions.error_code_exists'),
         'promotion_draft_target_changed','promotion_editor_stale','promotion_draft_stale','promotion_preview_stale'=>achbotMessage('payment.promotions.error_stale'),

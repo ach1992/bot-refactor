@@ -169,6 +169,20 @@ marketing-preference restoration remain separate consumer policies.
 Partitioned admission writes stay in the original owning transaction;
 failure rolls back all pages and their checkpoints.
 
+
+Saved-group membership is a typed condition:
+`{"kind":"segment_ref","segments":[12,34]}` matches ANY selected
+group, with the same optional `negated: true` as other conditions.
+Group authoring retains references, rejects direct/transitive cycles,
+and binds previews to every reachable source revision. Archived or
+missing dependencies yield UNKNOWN rather than a negative match.
+Consumers resolve one consistent, compact graph of definitions and
+revisions, reusing shared subgraphs within evaluation. Actual admission
+uses the same evaluator under its owning transaction; admitted broadcast
+snapshots and captured commercial revisions are historical evidence,
+not retroactively updated memberships. The editable source definition
+and resolved graph are distinct; no second membership table is needed.
+
 - A working session belongs to the authorized actor's Telegram editor
   state. Only explicit temporary Save creates or replaces its persistent
   draft snapshot and returns to the list. Back within the editor keeps

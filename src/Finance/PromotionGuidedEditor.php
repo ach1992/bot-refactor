@@ -241,7 +241,8 @@ function achbotPromoGuideNodeLabel(array $n,bool $exact=false): string {
     }
     $m=achbotPromoGuideMetrics();$o=achbotPromoGuideOps();
     $kind=$n['kind'];
-    if (achbotAudienceRichFactKind($kind)) return achbotRichConditionLabel($n);
+    if ($kind==='segment_frozen') return achbotPromoGuideNodeLabel($n['root'],$exact);
+    if (achbotAudienceRichConditionKind($kind)) return achbotRichConditionLabel($n);
     if (in_array($kind,['all','any'],true)) return achbotMessage($kind==='all'?'payment.promotions.guide_all_conditions':'payment.promotions.guide_any_condition').' ('.count($n['conditions']).')';
     $k=match($kind){'agent'=>$n['value']?'agents':'nonagents','registered'=>'age','history'=>$n['metric'],'net_spend'=>'net','trial_received'=>'trial','abandoned_buy'=>'abandoned',default=>$kind};
     $s=$m[$k]??$kind;
@@ -298,6 +299,7 @@ function achbotPromoGuideGroupMeaning(string $kind): string {
     return $kind==='all'?achbotMessage('payment.promotions.group_all_help'):achbotMessage('payment.promotions.group_any_help');
 }
 function achbotAudienceProjectionLines(mysqli $db,array $node,string $prefix='',bool $operators=false,bool $compactUsers=false,?array &$details=null,?callable $labeler=null): array {
+    if ($node['kind']==='segment_frozen') $node=$node['root'];
     $kind=$node['kind'];
     $indent=\AchBot\Presentation\AdminRich\conditionIndent($prefix);
     $lead=\AchBot\Presentation\AdminRich\conditionPrefix($prefix);
@@ -319,7 +321,7 @@ function achbotAudienceProjectionLines(mysqli $db,array $node,string $prefix='',
             }
         } else foreach (array_chunk($ids,10) as $chunk) $lines[]=\AchBot\Presentation\Text\isolateLtr(implode(achbotMessage('payment.promotions.guide_separator'),$chunk));
     }
-    foreach (['rules','broadcasts'] as $field) if (isset($node[$field])) {
+    foreach (['rules','broadcasts','segments'] as $field) if (isset($node[$field])) {
         $lines[]=$indent.achbotPromoGuideScopeLabel($field);
         foreach (achbotAudienceProjectionIds($db,$field,$node[$field],$operators) as $line) $lines[]=$indent.'  '.$line;
     }
@@ -461,7 +463,7 @@ function achbotPromoGuideCheckView(mysqli $db,array $e): array {
     return [\AchBot\Presentation\AdminRich\document($blocks),achbotPromotionKeyboard($rows)];
 }
 function achbotPromoGuideMetricHelp(string $metric): string {
-    if (achbotAudienceRichFactKind($metric)) return achbotRichConditionHelp($metric);
+    if (achbotAudienceRichConditionKind($metric)) return achbotRichConditionHelp($metric);
     return match($metric) {
         'users'=>achbotMessage('payment.promotions.help_users'),
         'age'=>achbotMessage('payment.promotions.help_age'),
@@ -493,6 +495,7 @@ function achbotPromoGuideMetricCategories(bool $rich=true): array {
         $categories['activity'][1][]='activity';$categories['subscription'][1][]='subscription_count';
         $categories['promotions']=[achbotMessage('payment.promotions.rich_promotions'),['promotion_use']];
         $categories['broadcasts']=[achbotMessage('payment.promotions.rich_broadcasts'),['broadcast_delivery']];
+        $categories['segments']=[achbotMessage('payment.promotions.groups'),['segment_ref']];
     }
     return $categories;
 }
@@ -836,7 +839,7 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
         } else {
             if (in_array($node['kind'],['users','referred'],true))
                 $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.edit_selection'),'edit_selection');
-            if (achbotAudienceRichFactKind($node['kind'])) $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.rich_edit'),'edit_rich');
+            if (achbotAudienceRichConditionKind($node['kind'])) $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.rich_edit'),'edit_rich');
             elseif (isset($node['operator'])) $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.edit_operator'),'edit_operator');
             if (achbotPromoGuideLeafValueKey($node)!==null || ($node['kind']==='subscription' && $node['status']==='expiring'))
                 $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.edit_value'),'edit_value');
@@ -1180,9 +1183,9 @@ function achbotPromoGuideAction(mysqli $db,array &$e,string $action,int $now): b
         } elseif ($action==='remove' && $path) {
             $i=array_pop($path);$p=achbotPromoGuideNode($root,$path);$p=achbotConditionTreeRemoveChild($p,$i);
             achbotPromoGuideReplace($root,$path,$p);achbotPromoGuideStoreRoot($d,$n['field'],$root,$n);$n['path']=$path;$previous=!empty($n['parent_pages'])?array_pop($n['parent_pages']):0;$n['after']=min($previous,max(0,intdiv(max(0,count($p['conditions'])-1),20)*20));$write=true;
-        } elseif ($action==='edit_rich'&&empty($e['numeric_user_ids'])&&achbotAudienceRichFactKind($node['kind'])) {
+        } elseif ($action==='edit_rich'&&empty($e['numeric_user_ids'])&&achbotAudienceRichConditionKind($node['kind'])) {
             $n['operation']='replace';$n['rich']=achbotRichConditionStart($node['kind'],$node);$n['rich_return']='tree';$n['screen']='rich_fact';
-        } elseif (in_array($action,['edit_selection','edit_operator','edit_value','edit_window','edit_status'],true)&&!achbotAudienceRichFactKind($node['kind'])) {
+        } elseif (in_array($action,['edit_selection','edit_operator','edit_value','edit_window','edit_status'],true)&&!achbotAudienceRichConditionKind($node['kind'])) {
             $n['operation']='replace';$n['direct_edit']=true;
             if ($action==='edit_selection' && in_array($node['kind'],['users','referred'],true))
                 achbotPromoGuideUserSelection($n,$node,$node['kind']);
@@ -1208,7 +1211,7 @@ function achbotPromoGuideAction(mysqli $db,array &$e,string $action,int $now): b
     } elseif ($screen==='metrics' && $action==='metric_categories') unset($n['metric_category']);
     elseif ($screen==='metrics' && preg_match('/^pick_([a-z_]+)$/D',$action,$m) && isset(achbotPromoGuideMetrics()[$m[1]])) {
         $metric=$m[1];$n['metric']=$metric;
-        if (achbotAudienceRichFactKind($metric)) {
+        if (achbotAudienceRichConditionKind($metric)) {
             if (!empty($e['numeric_user_ids'])) throw new DomainException('promotion_editor_stale');
             $n['rich']=achbotRichConditionStart($metric);$n['rich_return']='metrics';$n['screen']='rich_fact';
         } elseif ($metric==='users'||$metric==='referred') {

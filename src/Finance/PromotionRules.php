@@ -114,7 +114,11 @@ function achbotPromotionAudienceDefinition(mysqli $db,array $rule,array $config,
     } elseif ($mode!=='all') {
         try {$parts[]=achbotAudienceCategory($mode);} catch (InvalidArgumentException $e) {return null;}
     }
-    if (isset($config['audience'])) $parts[]=$config['audience'];
+    $inlineDependencies=[];
+    if (isset($config['audience'])) {
+        $inline=achbotAudienceResolveReferences($db,$config['audience'],$now,$locked);
+        $parts[]=$inline['definition'];$inlineDependencies=$inline['dependencies'];
+    }
     $required=$parts?['kind'=>'all','conditions'=>$parts]:['kind'=>'everyone'];
     $snapshots=[];$references=[];$complete=true;
     if (isset($config['segments'])) {
@@ -140,6 +144,7 @@ function achbotPromotionAudienceDefinition(mysqli $db,array $rule,array $config,
     }
     $result=['definition'=>$complete?($parts?['kind'=>'all','conditions'=>$parts]:['kind'=>'everyone']):null,
         'segments'=>$snapshots,'required'=>$required];
+    if ($inlineDependencies) $result['inline_dependencies']=$inlineDependencies;
     if ($inspect) $result['references']=$references;
     return $result;
 }

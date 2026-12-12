@@ -8,14 +8,16 @@ function achbotRichConditionKinds(): array {
     return ['activity'=>achbotMessage('payment.promotions.rich_activity'),
         'subscription_count'=>achbotMessage('payment.promotions.rich_subscription_count'),
         'promotion_use'=>achbotMessage('payment.promotions.rich_promotion_use'),
-        'broadcast_delivery'=>achbotMessage('payment.promotions.rich_broadcast_delivery')];
+        'broadcast_delivery'=>achbotMessage('payment.promotions.rich_broadcast_delivery'),
+        'segment_ref'=>achbotMessage('payment.promotions.groups')];
 }
 function achbotRichConditionHelp(string $kind): string {
     return match($kind) {
         'activity'=>achbotMessage('payment.promotions.rich_help_activity'),
         'subscription_count'=>achbotMessage('payment.promotions.rich_help_subscription_count'),
         'promotion_use'=>achbotMessage('payment.promotions.rich_help_promotion_use'),
-        'broadcast_delivery'=>achbotMessage('payment.promotions.rich_help_broadcast_delivery')
+        'broadcast_delivery'=>achbotMessage('payment.promotions.rich_help_broadcast_delivery'),
+        'segment_ref'=>achbotMessage('payment.promotions.rich_help_group_ref')
     };
 }
 function achbotRichConditionMeasures(): array {
@@ -42,7 +44,7 @@ function achbotRichConditionStatuses(string $kind): array {
 }
 function achbotRichConditionOps(): array {return achbotPromoGuideOps()+['between'=>achbotMessage('payment.promotions.rich_between')];}
 function achbotRichConditionStart(string $kind,?array $existing=null): array {
-    if (!achbotAudienceRichFactKind($kind)) throw new InvalidArgumentException('audience_kind');
+    if (!achbotAudienceRichConditionKind($kind)) throw new InvalidArgumentException('audience_kind');
     $leaf=($existing['kind']??null)===$kind?$existing:['kind'=>$kind];
     unset($leaf['negated']);
     return ['leaf'=>$leaf,'step'=>'home'];
@@ -74,33 +76,37 @@ function achbotRichConditionLabel(array $n): string {
         $s.=' — '.achbotRichConditionOps()[$n['operator']].' '.achbotRichConditionValueLabel($n,$n['value']);
         if (isset($n['upper'])) $s.=' / '.achbotRichConditionValueLabel($n,$n['upper']);
     }
-    if ($n['kind']!=='subscription_count') {
+    if (!in_array($n['kind'],['subscription_count','segment_ref'],true)) {
         $p=$n['period']??null;
         $s.=' — '.($p===null?achbotMessage('phone_admin.all_history'):
             ($p['kind']==='rolling'?achbotMessage('payment.promotions.rich_rolling_label',['value'=>(string)$p['seconds']]):
                 achbotRichConditionDate($p['from']).' / '.achbotRichConditionDate($p['to'])));
     }
-    foreach (['rules','broadcasts'] as $k) if (isset($n[$k])) $s.=' — '.achbotPromoGuideScopeLabel($k).': '.count($n[$k]);
+    foreach (['rules','broadcasts','segments'] as $k) if (isset($n[$k])) $s.=' — '.achbotPromoGuideScopeLabel($k).': '.count($n[$k]);
     foreach ($n['scope']??[] as $k=>$ids) $s.=' — '.achbotPromoGuideScopeLabel($k).': '.count($ids);
     return $s;
 }
 function achbotRichConditionListIds(array $n,string $field): array {
-    return in_array($field,['rules','broadcasts'],true)?($n[$field]??[]):($n['scope'][$field]??[]);
+    return in_array($field,['rules','broadcasts','segments'],true)?($n[$field]??[]):($n['scope'][$field]??[]);
 }
 function achbotRichConditionListFields(array $n): array {
     return match($n['kind']){
         'activity'=>in_array('topup',$n['metrics']??[],true)&&empty($n['scope'])?[]:['servers','categories','plans'],
         'subscription_count'=>['servers','categories','plans'],
-        'promotion_use'=>['rules'],'broadcast_delivery'=>['broadcasts']};
+        'promotion_use'=>['rules'],'broadcast_delivery'=>['broadcasts'],'segment_ref'=>['segments']};
 }
 function achbotRichConditionListSet(array &$n,string $field,array $ids): void {
     if (!in_array($field,achbotRichConditionListFields($n),true)) throw new DomainException('promotion_editor_stale');
-    if (in_array($field,['rules','broadcasts'],true)) {if ($ids) $n[$field]=$ids;else unset($n[$field]);}
+    if (in_array($field,['rules','broadcasts','segments'],true)) {if ($ids) $n[$field]=$ids;else unset($n[$field]);}
     else {if ($ids) $n['scope'][$field]=$ids;else unset($n['scope'][$field]);if (empty($n['scope'])) unset($n['scope']);}
 }
 function achbotRichConditionListReset(array &$f): void {$f['after']=0;$f['history']=[];}
 function achbotRichConditionReady(array $n,int $now): bool {
     try {
+        if ($n['kind']==='segment_ref') {
+            if (empty($n['segments'])) return false;
+            achbotAudienceValidate($n,$now);return true;
+        }
         if (!isset($n['operator'],$n['value'])) return false;
         if ($n['kind']==='activity' && !isset($n['metrics'],$n['measure'])) return false;
         if ($n['kind']==='subscription_count' && !isset($n['status'])) return false;
@@ -120,9 +126,9 @@ function achbotRichConditionView(mysqli $db,array $f,int $now): array {
         }
         if (in_array($n['kind'],['subscription_count','promotion_use'],true)) $add(achbotMessage('payment.promotions.rich_choose_status'),'rich_status');
         if (($n['status']??null)==='expiring') $add(achbotMessage('payment.promotions.rich_expiry'),'rich_expiry');
-        $add(achbotMessage('payment.promotions.rich_choose_operator'),'rich_operator');
+        if ($n['kind']!=='segment_ref') $add(achbotMessage('payment.promotions.rich_choose_operator'),'rich_operator');
         if (isset($n['operator']) && ($n['kind']!=='activity'||isset($n['measure']))) $add(achbotMessage('payment.promotions.rich_choose_value'),'rich_value');
-        if ($n['kind']!=='subscription_count') $add(achbotMessage('payment.promotions.rich_choose_period'),'rich_period');
+        if (!in_array($n['kind'],['subscription_count','segment_ref'],true)) $add(achbotMessage('payment.promotions.rich_choose_period'),'rich_period');
         foreach (achbotRichConditionListFields($n) as $k) $add(achbotPromoGuideScopeLabel($k).' ('.count(achbotRichConditionListIds($n,$k)).')','rich_list_'.$k);
         if (achbotRichConditionReady($n,$now)) $add(achbotMessage('payment.customer_groups.group_confirm'),'rich_confirm');
         else $lines[]=achbotMessage('payment.promotions.rich_incomplete');
@@ -185,16 +191,16 @@ function achbotRichConditionAction(mysqli $db,array &$f,string $action,int $now)
     }
     if ($step==='home') {
         if ($action==='rich_confirm') {achbotAudienceValidate($n,$now);return 'commit';}
-        if (preg_match('/^rich_list_(servers|categories|plans|rules|broadcasts)$/D',$action,$m)&&in_array($m[1],achbotRichConditionListFields($n),true)) {
+        if (preg_match('/^rich_list_(servers|categories|plans|rules|broadcasts|segments)$/D',$action,$m)&&in_array($m[1],achbotRichConditionListFields($n),true)) {
             $f['step']='list';$f['list']=$m[1];$f['query']='';$f['selected']=false;achbotRichConditionListReset($f);return 'stay';
         }
         $next=substr($action,5);
-        $allowed=['operator'];
+        $allowed=$n['kind']==='segment_ref'?[]:['operator'];
         if (isset($n['operator'])&&($n['kind']!=='activity'||isset($n['measure']))) $allowed[]='value';
         if ($n['kind']==='activity') array_push($allowed,'measure','metrics');
         if (in_array($n['kind'],['subscription_count','promotion_use'],true)) $allowed[]='status';
         if (($n['status']??null)==='expiring') $allowed[]='expiry';
-        if ($n['kind']!=='subscription_count') $allowed[]='period';
+        if (!in_array($n['kind'],['subscription_count','segment_ref'],true)) $allowed[]='period';
         if (str_starts_with($action,'rich_')&&in_array($next,$allowed,true)) {$f['step']=$next;return 'stay';}
     } elseif (in_array($step,['measure','metrics','status','operator'],true)) {
         if ($step==='metrics'&&$action==='rich_done') {$f['step']='home';return 'stay';}

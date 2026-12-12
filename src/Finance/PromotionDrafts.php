@@ -158,7 +158,7 @@ function achbotPromotionDraftFacts(mysqli $db,array $row,int $actor,string $acti
     $draft=$row['draft'];[$mode,$id,$revision]=achbotPromotionDraftIdentity($draft);
     if ($mode==='broadcast') throw new LogicException('broadcast_draft_owner');
     $groups=[];$count=null;$candidate=null;$config=null;$required=null;$remaining=null;
-    $references=[];$targets=['references'=>[],'complete'=>true];$complete=true;$dependencies=null;
+    $references=[];$targets=['references'=>[],'complete'=>true];$complete=true;$dependencies=null;$referenceRevisions=[];
     if ($mode==='segment') {
         if ($action!=='apply') throw new InvalidArgumentException('promotion_draft_action');
         if (!is_string($draft['title']??null) || trim($draft['title'])==='' ||
@@ -169,7 +169,9 @@ function achbotPromotionDraftFacts(mysqli $db,array $row,int $actor,string $acti
         $current=$id===null?null:achbotSegmentRead($db,$id,$now,$locked);
         if ($id!==null && (!$current || !hash_equals($current['revision'],$revision)))
             throw new DomainException('promotion_draft_target_changed');
-        if (!$locked && $measure) $count=achbotAudienceCount($db,$draft['definition'],$now);
+        $resolved=achbotAudienceResolveReferences($db,$draft['definition'],$now,$locked,$id);
+        $referenceRevisions=$resolved['dependencies'];
+        if (!$locked && $measure) $count=achbotAudienceCount($db,$resolved['definition'],$now);
         if (!$locked && $id!==null) $dependencies=achbotPromotionSegmentDependencies($db,$id,$now);
     } else {
         if (!in_array($action,['apply','activate'],true) || ($action==='activate' && $mode==='coupon' && $id!==null) || ($mode==='coupon' && $id===null && $action!=='activate'))
@@ -195,18 +197,21 @@ function achbotPromotionDraftFacts(mysqli $db,array $row,int $actor,string $acti
         $aud=achbotPromotionAudienceDefinition($db,$candidate,$config,$now,$locked,$inspect);
         if ($aud===null) throw new DomainException('promotion_group_unavailable');
         $groups=$aud['segments'];$required=$aud['required'];$references=$aud['references']??$groups;
+        $referenceRevisions=$aud['inline_dependencies']??[];
         $complete=$aud['definition']!==null;
         $remaining=$current!==null
             ?achbotPromotionAdminRemainingValue($db,$current,$draft,$locked)
             :$draft['remaining'];
         if (!$locked && $measure && $complete) $count=achbotAudienceCount($db,$aud['definition'],$now);
     }
-    $token=substr(hash('sha256',achbotServiceJson([$row['draft_key'],$row['revision'],$actor,$action,$draft,$groups])),0,24);
+    $identity=[$row['draft_key'],$row['revision'],$actor,$action,$draft,$groups];
+    if ($referenceRevisions) $identity[]=$referenceRevisions;
+    $token=substr(hash('sha256',achbotServiceJson($identity)),0,24);
     return ['token'=>$complete && $targets['complete']?$token:null,'identity'=>$token,'count'=>$count,'count_available'=>$complete,
         'draft'=>$draft,'candidate'=>$candidate,'action'=>$action,'groups'=>$references,'config'=>$config,
         'required'=>$required,'targets'=>$targets['references'],'display_remaining'=>$remaining,'dependencies'=>$dependencies,
         'previous'=>$inspect && !$locked && $current!==null?
-            ($mode==='segment'?['mode'=>'segment','id'=>$id,'title'=>$current['title'],'definition'=>$current['definition']]:
+            ($mode==='segment'?['mode'=>'segment','id'=>$id,'title'=>$current['title'],'definition'=>$current['source_definition']??$current['definition']]:
                 achbotPromotionAdminDraft($current,$mode,$now,true)):null];
 }
 function achbotPromotionDraftPreview(mysqli $db,int $actor,int $primary,string $key,string $action,int $now,bool $measure=true,bool $inspect=false): array {

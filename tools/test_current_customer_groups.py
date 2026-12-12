@@ -371,6 +371,18 @@ def verify_groups():
         saved=json.loads(sql("SELECT definition FROM customer_segments WHERE title='Advanced native history fixture'"))
         assert saved==dict(rich,negated=True),saved
         cases.append('group_advanced_native_form_multiselect_range_scope_not_cancel_confirm')
+        existing=int(sql("SELECT id FROM customer_segments WHERE title='Existing group'"))
+        before=no_writes()
+        r=tap(open_group('Nested group fixture'),'conditions','add','segment_ref','rich_list_segments','rich_ids')
+        r=submit(str(existing));r=tap(r,'rich_done','rich_confirm')
+        assert definition()=={'kind':'segment_ref','segments':[existing]},definition()
+        r=tap(r,'back','preview')
+        assert state()['preview']['stats']['proposed_count']==1
+        assert_unchanged(before)
+        r=tap(r,'confirm')
+        assert json.loads(sql("SELECT definition FROM customer_segments WHERE title='Nested group fixture'"))=={'kind':'segment_ref','segments':[existing]}
+        cases.append('group_reference_real_editor_preview_confirm')
+
 
 
     return cases
