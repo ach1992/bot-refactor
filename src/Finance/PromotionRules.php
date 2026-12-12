@@ -206,13 +206,13 @@ function achbotPromotionEvaluate(mysqli $db,array $rule,int $uid,array $q,array 
     if ($terms===null) return null;
     $config=$terms['config'];$route=achbotPromotionRoute($q,$automatic);
     $audienceUnknown=null;$held=null;
-    $cache=!$locked&&$ruleMemo!==null&&($rule['rule_mode']??null)==='campaign';
+    $cache=!$locked&&$ruleMemo!==null&&in_array($rule['rule_mode']??null,['campaign','coupon'],true);
     $key=$rule['id']??'prospective';
     if ($locked) {
         $segments=achbotPromotionAudienceLocked($db,$rule,$config,$uid,$now,$attribution,$capture);
         if ($segments===null) {$reason='discount_not_for_user';return null;}
     } else {
-        // Immutable campaign policies survive this one read snapshot.
+        // Immutable policies survive their caller-owned read scope.
         // Per-customer observations are confined to the current work page.
         if ($cache&&array_key_exists($key,$ruleMemo['policies']??[])) $policy=$ruleMemo['policies'][$key];
         else {

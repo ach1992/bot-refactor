@@ -195,7 +195,16 @@ def verify_quotes():
         assert first['final_price_toman']==78 and first['campaign']['rule_id']==11 and first['coupon']['rule_id']==21
         assert first['campaign']['capped_fields']==['price']
         assert 'code' not in first['coupon']['terms']
+        for title in ('NULL',"'QUOTE_CODE'","'quote_code'"):
+            sql("UPDATE discounts SET title="+title+" WHERE id=21")
+            before=checksum()
+            observed=read(request(coupon_code='quote_code'),reader=True)['ordinary']
+            assert observed['final_price_toman']==78 and observed['coupon']['rule_id']==21,observed
+            assert observed['coupon']['terms']['title']=='' and 'quote_code' not in js(observed).lower(),observed
+            assert checksum()==before
+        sql("UPDATE discounts SET title='Explicit coupon' WHERE id=21")
         cases.append('commercial_quote_actual_checkout_coupon_cap_priority_original_units_and_select_only')
+        cases.append('commercial_quote_legacy_coupon_fallback_does_not_echo_private_code')
         oracle(request(2002,purchase_mode='one'),2002,'standard',callback='selectPlan7_1_one')
         sql("UPDATE users SET step='selectPlan7_1_much' WHERE userid=2002")
         bulk=oracle(request(2002,quantity=3,purchase_mode='much'),2002,'standard',text='3')
@@ -419,6 +428,23 @@ def verify_quotes():
         assert complex_stream['observed']['unavailable']==1 and complex_stream['observed']['conditional']>0,complex_stream
         assert checksum()==before
         cases.append('commercial_quote_multi_rule_finite_quota_scenario_varied_plan_complete_stream')
+        # Batch only the actual explicit-code owners, including exact
+        # strings that are equivalent under Native SQL collation.
+        sql("UPDATE discounts SET expire_count=500,can_use=1,used_by='[3000,3002]' WHERE id=21")
+        variants=[request(uid,coupon_code=code) for uid,code in [
+            (3000,'QUOTE_CODE'),(3002,'QUOTE_CODE'),(3004,'QUOTE_CODE'),
+            (3000,'quote_code'),(3006,'quote_code'),(3004,'MISSING_CODE'),
+            (3005,'MISSING_CODE'),(3006,'NEW_CODE'),(3009,'NEW_CODE'),
+            (3000,'QUOTE_CODE'),(3004,'new_code')]]
+        variants+=[request(3000),request(3006)]
+        before=checksum()
+        fixed=int(time.time())+60
+        assert call('parity',requests=variants,scenario=dict(coupon_edit,evaluation_at=fixed),reader=True)=={'count':len(variants)}
+        assert call('parity',requests=variants,scenario=dict(cp,evaluation_at=fixed),reader=True)=={'count':len(variants)}
+        assert checksum()==before
+        assert read(request(3000,coupon_code='QUOTE_CODE'),reader=True)['ordinary']['coupon_reason']=='discount_user_limit'
+        sql("UPDATE discounts SET expire_count=-1,can_use=-1,used_by=NULL WHERE id=21")
+        cases.append('commercial_quote_explicit_coupon_page_collation_quota_and_scenario_parity')
         # Exercise the real indexed journal, not just legacy usage and
         # grant-only arithmetic. Shape-valid rows in this private fixture.
         payload=js({'request':{'order_id':0,'server_id':2,'plan_id':7,'quantity':1,'price':0,'kind':'BUY'}})

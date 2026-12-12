@@ -165,7 +165,9 @@ admission-time validation.
   observed campaign definitions, ordering, hold totals and normalized
   payment configuration within the snapshot. Internal work pages share
   native audience selection, unique owner reads, indexed allowance
-  aggregation and matching plan lookups. Each customer retains its own
+  aggregation and matching plan lookups. Explicit coupon lookup and
+  shared-code owner facts are reused only within the work page, retaining
+  the Native code collation and ambiguity behavior. Each customer retains its own
   eligibility, price, capacity and payment evidence; repeated requests
   are returned in their original order. Page observations are released
   as the stream advances. An existing caller-owned transaction must
