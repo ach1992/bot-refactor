@@ -67,17 +67,27 @@ Copy the selected runtime's `baseInfo.example.php` to `baseInfo.php` **only for 
 | `$botUrl` | Its absolute HTTPS bot-root URL, without `/bot.php` and **with a trailing `/`**, e.g. `https://example.invalid/bot-a/` |
 | `$admin` | Owner's positive numeric Telegram ID |
 | `$dbUserName`, `$dbPassword`, `$dbName` | This installation's dedicated MariaDB credentials/database; runtime connects to `localhost` |
-| `$telegramWebhookSecret` | A unique random per-bot secret, added manually to the private file |
+| `$telegramWebhookSecret` | A unique random per-bot secret matching Telegram webhook registration |
 
-The example does not provide `$telegramWebhookSecret`. Generate 32 random bytes locally and encode as hexadecimal, then insert the resulting 64-character string **inside PHP, before the closing `?>`**:
+Replace the empty `$telegramWebhookSecret` in the example with a unique
+random secret generated locally from 32 random bytes encoded as hexadecimal.
+AChBot requires 16–256 ASCII letters, digits, `_` or `-`; no shared PHP
+environment fallback is read. Keep the secret and token out of public outputs,
+Git and shared logs. Preserve the existing secret during upgrades because it
+also protects persisted evidence. Run PHP syntax checking locally without
+printing the file. Restrict file access to the accounts that actually need it.
 
-```php
-$telegramWebhookSecret = 'REPLACE_WITH_YOUR_UNIQUE_64_CHARACTER_HEX_SECRET';
-```
+The example documents optional per-instance settings as well. If using
+NOWPayments, set `$nowpaymentsIpnSecret` to the merchant's IPN secret in
+the private file; the gateway API key is separate and configured in the
+bot UI. Without the IPN secret, new NOWPayments checkout is unavailable.
+Leave `$nowpaymentsSettlementPolicy` unset unless an actual merchant
+settlement quote policy is configured. It is optional quote metadata, not a
+secondary deposit or payout requirement for an authenticated matching
+finished invoice. For updater access, configure both private login fields
+as described in [Updater](UPDATER.md).
 
-The placeholder is not usable. AChBot requires 16–256 ASCII letters, digits, `_` or `-`; no shared PHP environment fallback is read. Keep the secret and token out of public outputs, Git and shared logs. Run PHP syntax checking locally without printing the file. Restrict file access to the accounts that actually need it.
-
-Only primary `$admin` belongs in private staff configuration; use the administrator list for other staff. Use the gateway/channel UI for destinations, credentials and rates. `$joinLink` is an optional private-channel join fallback; do not leave the example's fake link as a configured destination. Private `$inviteReward` is ignored: configure invitation gifts after Wallet in gateway/channel settings; unset/invalid/zero disables future gifts.
+Only primary `$admin` belongs in private staff configuration; use the administrator list for other staff. Use the gateway/channel UI for destinations, credentials and rates. `$joinLink` is an optional private-channel join fallback; leave it empty if not used. Private `$inviteReward` is ignored: configure invitation gifts after Wallet in gateway/channel settings; unset/invalid/zero disables future gifts.
 
 ### Optional Telegram transport routing
 
@@ -178,6 +188,12 @@ The coordinator runs four separate processes, in order: `gift2all.php`, admitted
 **Multiple bots:** same server + same effective OS user may share one private lock directory. Each canonical absolute bot directory hashes to its own `achbot-cron-<hash>.lock`, so bots do not block each other's Cron. Different OS users need separate owned directories. On a new server the coordinator creates missing paths when its OS user has permission. An overlapping invocation of the same bot is skipped, not queued. Never delete, rotate or recreate its lock file while any coordinator/child is active. Moving an active installation or changing its lock directory requires a coordinated stop/cutover so old and new paths cannot run together. The lease prevents overlapping batches, not every duplicate financial effect after an uncertain partial operation.
 
 ### Telegram database backup delivery
+
+The backup worker automatically discovers a supported dump executable and uses
+the database client's default socket. If the actual host requires overrides,
+set `ACHBOT_MYSQLDUMP_BIN` to the absolute executable path and/or
+`ACHBOT_MYSQLDUMP_SOCKET` to the absolute existing database socket in the
+Cron process environment. Do not define these as ordinary PHP variables.
 
 The existing backup worker sends a verified ZIP to the configured backup chat.
 The public Telegram Bot API supports uploads up to 50 MB; ZIPs up to 50,000,000
