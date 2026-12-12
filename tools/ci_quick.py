@@ -1400,7 +1400,17 @@ def validate_proof(name: str, raw: str) -> dict:
                     "runtime_rollback_exact_modes", "third_version_not_overwritten",
                     "single_operation_lease", "independent_private_state",
                     "independent_local_credentials", "worker_survives_launch_process_exit",
-                    "worker_log_private"} <= set(proof.get("checks", []))):
+                    "worker_log_private", "active_lease_preserves_artifacts",
+                    "pending_activation_preserves_artifacts", "completed_artifacts_and_empty_orphan_retired",
+                    "recovery_diagnostics_and_unknown_files_preserved", "artifact_cleanup_idempotent",
+                    "exact_target_stage_rebuilt_before_rollback", "interrupted_stage_rebuild_resumes_exactly",
+                    "stage_rebuild_refuses_unknown_member", "stage_rebuild_failure_preserves_unknown_and_no_fence",
+                    "cleanup_failure_keeps_success_and_diagnostic", "cleanup_failure_retried_without_activation",
+                    "retirement_receipt_cannot_override_recovery_pointer",
+                    "superseded_recovery_retired_preserving_migration_evidence",
+                    "abandoned_preparation_reconciled_without_losing_recovery",
+                    "queued_worker_not_mistaken_for_abandonment",
+                    "failed_operation_diagnostic_survives_pointer_replacement"} <= set(proof.get("checks", []))):
         raise ValueError("updater foundation evidence incomplete")
     if name == "updater_database" and (
             proof.get("owned_database") is not True or proof.get("production_mutations") != 0

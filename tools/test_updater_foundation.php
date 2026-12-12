@@ -6,6 +6,7 @@ require __DIR__.'/../src/Updater/RuntimeFiles.php';
 require __DIR__.'/../src/Updater/Storage.php';
 require __DIR__.'/../src/Updater/Instance.php';
 require __DIR__.'/../src/Updater/Worker.php';
+require __DIR__.'/../src/Updater/ArtifactLifecycle.php';
 
 use AchBot\Updater\Package;
 use AchBot\Updater\Releases;
@@ -14,6 +15,7 @@ use AchBot\Updater\RuntimeFiles;
 use AchBot\Updater\Storage;
 use AchBot\Updater\Instance;
 use AchBot\Updater\Worker;
+use AchBot\Updater\ArtifactLifecycle;
 
 function expect(bool $value, string $case): void {
     if (!$value) throw new RuntimeException($case);
@@ -222,6 +224,136 @@ FIXTURE);
     expect(is_file($job.'/receipt') && file_get_contents($job.'/receipt')==='detached-worker-completed',
         'worker_survives_launch_process_exit');
     expect((fileperms($job.'/worker.log')&0777)===0600,'worker_log_private');
+    // The completed runtime, retained predecessor and stage have distinct
+    // manifests. Exercise the same private lifecycle and operation lease.
+    $lifeRoot=$root.'/lifecycle';mkdir($lifeRoot,0700);
+    $beforeRoot=$root.'/lifecycle-before';mkdir($beforeRoot,0700);
+    foreach ($files as $name=>$bytes) file_put_contents(Package::path($beforeRoot,$name,true),$bytes);
+    $target['candidate']=str_repeat('e',40);$target['tree']=str_repeat('f',40);
+    RuntimeFiles::backup($root.'/target',$target,$lifeRoot);
+    file_put_contents($lifeRoot.'/baseInfo.php',$privateBytes);
+    mkdir($lifeRoot.'/update',0700);
+    file_put_contents($lifeRoot.'/update/.user.ini','fixture-local-setting');
+    $ls=new Storage($lifeRoot,true);$lifecycle=new ArtifactLifecycle($ls);
+    $prior=['tag'=>'v0.17.1','manifest'=>$m,'legacy'=>false];
+    $live=['tag'=>'v0.17.2','manifest'=>$target,'legacy'=>false];
+    $ls->write('installed.json',$live);
+    $lid=bin2hex(random_bytes(16));$ld=$ls->operation($lid,true);
+    mkdir($ld.'/backup',0700);mkdir($ld.'/stage',0700);mkdir($ld.'/download',0700);
+    RuntimeFiles::backup($beforeRoot,$m,$ld.'/backup');
+    RuntimeFiles::backup($lifeRoot,$target,$ld.'/stage');
+    foreach (['runtime.zip','manifest.json','SHA256SUMS'] as $name)
+        file_put_contents($ld.'/download/'.$name,'owned artifact');
+    file_put_contents($ld.'/stage/unmanaged.txt','preserve');
+    file_put_contents($ld.'/download/operator.txt','preserve');
+    file_put_contents($ld.'/worker.log','useful diagnostic');
+    $dbdir='database-'.str_repeat('a',24);mkdir($ld.'/'.$dbdir,0700);
+    file_put_contents($ld.'/'.$dbdir.'/database.sql','synthetic backup');
+    $op=['id'=>$lid,'phase'=>'complete','target'=>$live['tag'],'before'=>$prior,
+        'after'=>['tag'=>$live['tag'],'manifest'=>$target],
+        'serving'=>['candidate'=>$target['candidate'],'tree'=>$target['tree']],
+        'database_backup'=>['directory'=>$dbdir,'sha256'=>hash_file('sha256',$ld.'/'.$dbdir.'/database.sql')],
+        'error'=>null,'updated_at'=>gmdate('c')];
+    $ls->write('operation.json',$op);$ls->write('recovery.json',$op);
+    $emptyId=bin2hex(random_bytes(16));$empty=$ls->operation($emptyId,true);
+    $unknownId=bin2hex(random_bytes(16));$unknown=$ls->operation($unknownId,true);
+    file_put_contents($unknown.'/unknown.txt','unique evidence');
+    $lease=$ls->lock('operation.lock');
+    $lifecycle->reconcile();
+    expect(is_file($ld.'/download/runtime.zip') && is_dir($empty),'active_lease_preserves_artifacts');
+    fclose($lease);
+    $ls->write('activation.pending',['id'=>$lid]);
+    $lifecycle->reconcile();
+    expect(is_file($ld.'/stage/config.php') && is_dir($empty),'pending_activation_preserves_artifacts');
+    $ls->remove('activation.pending');
+    $lifecycle->reconcile();
+    expect($ls->read('recovery.json')['artifact_retirement']==='retired' &&
+        !is_file($ld.'/stage/config.php') && !is_file($ld.'/download/runtime.zip') &&
+        !is_dir($empty),'completed_artifacts_and_empty_orphan_retired');
+    expect(is_file($ld.'/backup/config.php') && is_file($ld.'/'.$dbdir.'/database.sql') &&
+        is_file($ld.'/worker.log') && is_file($ld.'/stage/unmanaged.txt') &&
+        is_file($ld.'/download/operator.txt') && is_file($unknown.'/unknown.txt') &&
+        file_get_contents($lifeRoot.'/update/.user.ini')==='fixture-local-setting' &&
+        file_get_contents($lifeRoot.'/baseInfo.php')===$privateBytes,'recovery_diagnostics_and_unknown_files_preserved');
+    $receipt=$ls->read('recovery.json');
+    $lifecycle->reconcile();
+    expect($ls->read('recovery.json')===$receipt,'artifact_cleanup_idempotent');
+    $lease=$ls->lock('operation.lock');
+    $restored=$lifecycle->prepareRollback($receipt,$live);
+    Package::verifyInstalled($ld.'/stage',$target);
+    expect(!isset($restored['artifact_retirement']) &&
+        is_file($ld.'/stage/unmanaged.txt'),'exact_target_stage_rebuilt_before_rollback');
+    $restored['artifact_retirement']='retiring';$ls->write('recovery.json',$restored);
+    unlink($ld.'/stage/config.php');
+    $restored=$lifecycle->prepareRollback($restored,$live);
+    Package::verifyInstalled($ld.'/stage',$target);
+    expect(!isset($restored['artifact_retirement']),'interrupted_stage_rebuild_resumes_exactly');
+    $restored['artifact_retirement']='retiring';$ls->write('recovery.json',$restored);
+    file_put_contents($ld.'/stage/config.php','unexpected staged content');
+    rejected(fn()=> $lifecycle->prepareRollback($restored,$live),'stage_rebuild_refuses_unknown_member');
+    expect(file_get_contents($ld.'/stage/config.php')==='unexpected staged content' &&
+        !is_file($ls->directory.'/activation.pending'),'stage_rebuild_failure_preserves_unknown_and_no_fence');
+    file_put_contents($ld.'/stage/config.php',$targetFiles['config.php']);
+    $lifecycle->prepareRollback($restored,$live);
+    fclose($lease);
+    // Cleanup failure is separate from successful activation. A symlink
+    // at a known artifact path must not be traversed or removed.
+    symlink($unknown.'/unknown.txt',$ld.'/download/runtime.zip');
+    $lifecycle->reconcile();
+    expect($ls->read('operation.json')['phase']==='complete' &&
+        $ls->read('operation.json')['cleanup_warning']==='artifact_cleanup_incomplete' &&
+        $ls->read('recovery.json')['artifact_retirement']==='retiring' &&
+        is_link($ld.'/download/runtime.zip') && file_get_contents($unknown.'/unknown.txt')==='unique evidence',
+        'cleanup_failure_keeps_success_and_diagnostic');
+    unlink($ld.'/download/runtime.zip');
+    $lifecycle->reconcile();
+    expect(!isset($ls->read('operation.json')['cleanup_warning']) &&
+        $ls->read('recovery.json')['artifact_retirement']==='retired','cleanup_failure_retried_without_activation');
+    // Replacing the recovery point preserves the old migration dump and
+    // its compact identity but retires its now-redundant runtime backup.
+    $lease=$ls->lock('operation.lock');
+    $lifecycle->remember($ls->read('recovery.json'));
+    fclose($lease);
+    $lifecycle->reconcile();
+    expect(is_file($ld.'/backup/config.php'),'retirement_receipt_cannot_override_recovery_pointer');
+    $next=$target;$next['candidate']=str_repeat('8',40);$next['tree']=str_repeat('9',40);
+    $nextLive=['tag'=>'v0.17.3','manifest'=>$next,'legacy'=>false];
+    $nid=bin2hex(random_bytes(16));$nd=$ls->operation($nid,true);
+    mkdir($nd.'/backup',0700);mkdir($nd.'/stage',0700);
+    RuntimeFiles::backup($lifeRoot,$target,$nd.'/backup');
+    RuntimeFiles::backup($lifeRoot,$next,$nd.'/stage');
+    $newOp=['id'=>$nid,'phase'=>'complete','target'=>$nextLive['tag'],'before'=>$live,
+        'after'=>['tag'=>$nextLive['tag'],'manifest'=>$next],
+        'serving'=>['candidate'=>$next['candidate'],'tree'=>$next['tree']],
+        'error'=>null,'updated_at'=>gmdate('c')];
+    $ls->write('installed.json',$nextLive);$ls->write('operation.json',$newOp);$ls->write('recovery.json',$newOp);
+    $lifecycle->reconcile();
+    expect(!is_dir($ld.'/backup') && is_file($ld.'/'.$dbdir.'/database.sql') &&
+        $ls->retirement($lid)['retired']===true && is_dir($nd.'/backup') &&
+        $ls->read('recovery.json')['id']===$nid,'superseded_recovery_retired_preserving_migration_evidence');
+    // A stopped preparation is distinguishable from a worker merely
+    // queued for launch, and from an interrupted activation.
+    $fid=bin2hex(random_bytes(16));$fd=$ls->operation($fid,true);
+    mkdir($fd.'/download',0700);mkdir($fd.'/stage',0700);
+    file_put_contents($fd.'/download/runtime.zip','partial archive');
+    file_put_contents(Package::path($fd.'/stage','config.php',true),'partial file');
+    $failed=['id'=>$fid,'phase'=>'stage','target'=>'v0.17.4','from_commit'=>$next['candidate'],
+        'from_tag'=>$nextLive['tag'],'before'=>$nextLive,
+        'after'=>['manifest'=>$next],'updated_at'=>gmdate('c')];
+    $ls->write('operation.json',$failed);
+    $lifecycle->reconcile();
+    expect($ls->read('operation.json')['phase']==='failed_before_activation' &&
+        $ls->read('operation.json')['error']==='interrupted_preparation' &&
+        !is_dir($fd.'/download') && !is_dir($fd.'/stage') &&
+        $ls->read('recovery.json')['id']===$nid,'abandoned_preparation_reconciled_without_losing_recovery');
+    $qid=bin2hex(random_bytes(16));$qd=$ls->operation($qid,true);
+    $ls->write('operation.json',['id'=>$qid,'phase'=>'queued','from_commit'=>$next['candidate'],'updated_at'=>gmdate('c')]);
+    $lifecycle->reconcile();
+    expect($ls->read('operation.json')['phase']==='queued' && is_dir($qd),'queued_worker_not_mistaken_for_abandonment');
+    $ls->write('operation.json',$newOp);
+    $lifecycle->reconcile();
+    expect($ls->retirement($fid)['retired']===true &&
+        $ls->retirement($fid)['error']==='interrupted_preparation','failed_operation_diagnostic_survives_pointer_replacement');
     echo json_encode(['complete'=>true,'cases'=>count($GLOBALS['cases']),'checks'=>$GLOBALS['cases'],
         'owned_fixture'=>true,'production_mutations'=>0],JSON_THROW_ON_ERROR).PHP_EOL;
 

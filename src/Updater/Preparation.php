@@ -75,7 +75,7 @@ final class Preparation
             $result=['tag'=>$tag,'legacy'=>$legacy,'commit'=>$installed['manifest']['candidate']];
             // Successful adoption has no recovery payload; the exact
             // manifest/identity is now owned by installed.json.
-            try { $this->storage->retireOperation($id); }
+            try { (new ArtifactLifecycle($this->storage))->retireAdoption($id); }
             catch (\Throwable) { $result['cleanup_warning']='adoption_artifact_cleanup_failed'; }
             return $result;
         } finally { fclose($lock); }
@@ -107,12 +107,17 @@ final class Preparation
             'legacy'=>$installed['legacy']??null,'operation'=>$operation===null?null:[
                 'id'=>$operation['id'],'phase'=>$operation['phase'],'target'=>$operation['target']??null,
                 'updated_at'=>$operation['updated_at'],'error'=>$operation['error']??null,
+                'cleanup_warning'=>$operation['cleanup_warning']??null,
+                'direction'=>$operation['direction']??'forward',
+                'destination'=>($operation['direction']??null)==='rollback'
+                    ?($operation['before']['tag']??null):($operation['target']??null),
                 'operation_lease_held'=>$active,
             ]];
     }
 
     public function check(): array
     {
+        (new ArtifactLifecycle($this->storage))->reconcile();
         $installed = $this->storage->read('installed.json');
         $catalog = Releases::catalog($installed['tag']??null);
         $result=['installed'=>$installed['tag']??null,'legacy'=>$installed['legacy']??null,
@@ -154,6 +159,7 @@ final class Preparation
             $installed=$this->storage->read('installed.json');
             if ($installed===null) throw new \RuntimeException('instance_adoption_required');
             if ($installed['legacy']??true) throw new \RuntimeException('manual_initial_transition_required');
+            (new ArtifactLifecycle($this->storage))->reconcileLocked();
             $old=$this->storage->read('operation.json');
             if (Gate::pending($this->instance->root) || ($old!==null && !in_array($old['phase'],['failed_before_activation','complete','rolled_back'],true))) {
                 return $this->status();
@@ -196,21 +202,24 @@ final class Preparation
                     $operation['assets'],self::directory($dir,'download'));
                 Package::transition($package['manifest'],$installed['tag']);
                 Package::stableBoundary($installed['manifest'],$package['manifest']);
+                // Durable manifests identify even an interrupted partial
+                // stage/backup without keeping redundant download files.
+                $operation['before']=$installed;
+                $operation['after']=$package;
                 $operation=$this->phase($operation,'stage');
                 $stage=self::directory($dir,'stage');
                 Package::stage($dir.'/download/runtime.zip',$package['manifest'],$stage);
                 RuntimeFiles::prepare($this->instance->root,$installed['manifest'],$package['manifest']);
                 $backup=self::directory($dir,'backup');
                 $operation['backup_modes']=RuntimeFiles::backup($this->instance->root,$installed['manifest'],$backup);
-                $operation['before']=$installed;
-                $operation['after']=$package;
                 $operation=$this->phase($operation,'prepared');
                 // Continue in the detached CLI process while still holding
                 // the single operation lease.
                 (new Activation($this->instance,$this->storage))->run($operation);
             } catch (\Throwable $e) {
-                $this->phase($operation,'failed_before_activation',self::safeError($e));
+                $this->phase($operation,Gate::pending($this->instance->root)?'recovery_required':'failed_before_activation',self::safeError($e));
             }
+            (new ArtifactLifecycle($this->storage))->reconcileLocked();
             return $this->status();
         } finally { fclose($lock); }
     }
@@ -233,6 +242,7 @@ final class Preparation
             if (!$pending && !$rollback && in_array($op['phase'],['queued','download','stage'],true)) {
                 // Interrupted preparation has not changed runtime or DB.
                 $this->phase($op,'failed_before_activation','interrupted_preparation');
+                (new ArtifactLifecycle($this->storage))->reconcileLocked();
                 return $this->status();
             }
             if (!$pending && !$rollback && !in_array($op['phase'],['prepared','fencing','recover_queued','rollback_queued'],true))
@@ -241,6 +251,13 @@ final class Preparation
                 throw new \RuntimeException('rollback_incompatible');
             if (!isset($op['before'],$op['after']))
                 throw new \RuntimeException('activation_recovery_state_missing');
+            if ($rollback && !$pending) {
+                $lifecycle=new ArtifactLifecycle($this->storage);
+                $op=$lifecycle->prepareRollback($op,$installed);
+                // A rollback may install the previous, pre-cleanup engine.
+                // Keep an exact retirement receipt for later reconciliation.
+                try { $lifecycle->remember($op); } catch (\Throwable) {}
+            }
             $direction=$rollback?'rollback':($op['direction']??'forward');
             $op['direction']=$direction;
             $phase=$direction==='rollback'?'rollback_queued':'recover_queued';
@@ -262,6 +279,7 @@ final class Preparation
             if ($op===null || $op['id']!==$id || $op['phase']!==($rollback?'rollback_queued':'recover_queued'))
                 return $this->status();
             (new Activation($this->instance,$this->storage))->run($op,$rollback);
+            (new ArtifactLifecycle($this->storage))->reconcileLocked();
             return $this->status();
         } finally { fclose($lock); }
     }

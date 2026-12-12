@@ -232,6 +232,39 @@ update; an unexplained already-applied state is refused before maintenance. The 
 update replaces it. Failed/incomplete operation evidence is not removed
 as if it were a verified successful recovery.
 
+### Private artifact lifecycle
+
+After durable activation, the Updater verifies the installed target and
+retained predecessor, then retires redundant managed stage and download
+members. The recovery record keeps the exact manifests, transition and
+retirement intent. Before a normal rollback, the current Updater rebuilds
+and verifies the exact target stage from the installed managed files
+under the operation lease; the prior known-good worker therefore still
+has both identities for an interrupted rollback. Never manually remove
+the stage or backup from a pending operation. Use the installed Updater
+for normal rollback; the saved CLI remains the recovery route while
+activation is pending.
+
+The first transition into a lifecycle-aware release is still performed
+by its predecessor's worker. Reconciliation runs automatically on the
+first authenticated normal panel load or the next CLI check/update.
+CLI status remains passive. Later lifecycle-aware workers also reconcile
+after completion. No time-based retention limit is imposed. Abandoned
+download/stage phases are reconciled only when the operation lease and
+exact installed identity prove preparation stopped; queued workers are
+not assumed abandoned. A valid recovery point, pending operation,
+migration dumps, useful diagnostics and unrecognized local files are
+preserved. Superseded recorded managed runtime members are retired
+when their references have been released; the just-completed rollback
+worker's backup is retained until superseded. A rollback into a release
+without lifecycle support may leave its reconstructed stage until the
+next lifecycle-aware installation; the current engine records the
+retirement receipt before dispatch. Unclassified nonempty
+legacy operation directories remain available for diagnosis. Cleanup
+failures are separately reported and can be retried without changing a
+verified activation result. Private configuration and the original Cron
+lease are never managed by this cleanup.
+
 ## Release-owned transition
 
 Maintain update/transition.json in the matching source for each new
