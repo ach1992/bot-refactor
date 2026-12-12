@@ -78,10 +78,10 @@ environment, then disable it after investigation; it does not alter sends.
 ## Where to look on aaPanel/production
 
 The actual active PHP-FPM / Nginx configuration decides the physical
-`error_log()` destination. For the known host, the observed Nginx/PHP
-error sink was `/www/wwwlogs/host.hellservice.top.error.log`, while
-PHP-FPM's master log was `/www/server/php/85/var/log/php-fpm.log`.
-**Validate live configuration before relying on these historical paths.**
+`error_log()` destination. On an aaPanel installation the Nginx/PHP error sink may be
+`/www/wwwlogs/bot.example.invalid.error.log`, while a PHP 8.5 FPM master
+log may be `/www/server/php/85/var/log/php-fpm.log`.
+**Resolve the actual configured paths for the target installation.**
 Cron CLI error logs normally go to stderr, which must be captured by
 that installation's existing scheduler service/log destination; never
 assume the webserver log contains its Cron messages.
@@ -94,7 +94,7 @@ Use UTC timestamps in structured logs and the DB instance's timezone
 when reconciling older SQL records; be explicit about conversions.
 
 The webroot's historical `error_log.txt` is **not** a general PHP log.
-Vivan/Hell/Chili historical root-owned copies remain useful evidence.
+Historical root-owned copies at existing installations may remain useful evidence.
 Do not delete them automatically during upgrade. First verify:
 (1) the new source is installed on that bot, (2) both webhook and
 Cron workers emit to observable private sinks, (3) failures are
@@ -122,9 +122,9 @@ logging every successful low-value operation in a busy bot.
 ## Security and deployment boundary
 
 Log files must remain **outside** the public Webroot and accessible only
-to authorized operator/service identities. The owner already blocked
-public HTTP access to the historical Chili `error_log.txt`; re-verify
-before deleting the old file. Moving logs in source is **not** a deploy:
+to authorized operator/service identities. Verify that public HTTP access to any historical `error_log.txt`
+is denied and preserve necessary evidence before separately authorizing
+removal of the old file. Moving logs in source is **not** a deploy:
 production may continue writing legacy files until the installed runtime
 is explicitly updated. No Nginx/aaPanel changes, log deletion,
 database migration, Cron/webhook edits, financial/Native calls or live

@@ -25,7 +25,7 @@ def sqlquote(s):
     return api.quote_sql(s)
 
 
-def fixture_effect(sql, *, original_planless=False):
+def fixture_effect(sql, *, original_planless=False, tenant="fixture-installation"):
     endpoint=hashlib.sha256(sql("SELECT panel_url FROM server_config WHERE id=2").rstrip("/").encode()).hexdigest()
     native={"version":1,"id":REMOTE_ID,"username":USER,"created_at":CREATED,
             "group_ids":[2,5],"data_limit":123400000,"used_traffic":20123,
@@ -35,7 +35,7 @@ def fixture_effect(sql, *, original_planless=False):
     snap={"provider":"pasarguard","panel_id":1,"instance_key":INSTANCE,
           "endpoint_sha256":endpoint,"group_ids":[2,5],
           "identity_mode":"historical_cutover",
-          "migration":{"version":1,"tenant":"hell","source_server_id":SOURCE_ID,
+          "migration":{"version":1,"tenant":tenant,"source_server_id":SOURCE_ID,
                        "source_input_sha256":"a"*64,
                        "native_input_sha256":"b"*64,
                        "mapping_input_sha256":"c"*64,
@@ -79,6 +79,7 @@ set_error_handler(static function($level,$message){throw new ErrorException($mes
 $_SERVER['SCRIPT_FILENAME']=__FILE__;
 require_once $argv[1].'/src/Panel/ProviderStorage.php';
 $db=new mysqli('localhost','root','',$argv[3],0,$argv[2]);
+if (!$db->set_charset('utf8mb4')) throw new RuntimeException('fixture_charset_failed');
 $op=$argv[4];
 try {
     if ($op==='existing') {
@@ -135,6 +136,31 @@ def run():
                 "shared":True,"native_valid":True,"native_drift_denied":True,
                 "order_id_null":True,"identity_mode":"adopted"}
             checks.append("full_schema_shared_legacy_refs_and_native_identity")
+            # A historical label belongs to the original snapshot. It is not
+            # a deployment name allowlist; all remaining evidence still binds.
+            def set_tenant(value):
+                raw=json.loads(sql("SELECT provider_snapshot FROM service_effects WHERE id="+effect_id))
+                raw["migration"]["tenant"]=value
+                encoded=json.dumps(raw,separators=(",",":"),ensure_ascii=False)
+                # Match PHP's original canonical snapshot digest, including
+                # slash and Unicode escaping; the stored input stays unchanged.
+                canonical=subprocess.run(
+                    ["php","-r","echo json_encode(json_decode(stream_get_contents(STDIN),true,64,JSON_THROW_ON_ERROR),JSON_THROW_ON_ERROR);"],
+                    input=encoded,text=True,capture_output=True,check=True).stdout
+                digest=hashlib.sha256(canonical.encode()).hexdigest()
+                sql("UPDATE service_effects SET provider_snapshot="+sqlquote(encoded)+
+                    ",request_sha256="+sqlquote(digest)+" WHERE id="+effect_id)
+            for label in ("independent-installation", "Original Brand / 2026", "Installation \u03b1"):
+                set_tenant(label)
+                result=check("existing")
+                assert result.get("shared") is True,(label,result)
+            for invalid in (None, 42, "", "   "):
+                set_tenant(invalid)
+                assert check("provenance")["blocked"] is True
+            set_tenant("fixture-installation")
+            assert check("existing")["shared"] is True
+            checks.append("historical_tenant_label_is_deployment_independent")
+
             # A legitimate Marzban import may have been moved to a different
             # current logical server/plan long before the PasarGuard cutover.
             # Its immutable original provider and source server must survive.

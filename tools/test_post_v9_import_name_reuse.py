@@ -83,7 +83,7 @@ def run() -> list[str]:
     checks: list[str] = []
     with fixtures.sandbox() as (sql, runner, provider, _epoch):
         # Use the same historical-cutover provenance constructor as the
-        # original Hell/Vivan acceptance suite (two locally linked references).
+        # original historical migration acceptance suite (two locally linked references).
         old_effect = int(historical.fixture_effect(sql))
         old_snapshot = sql(
             "SELECT provider_snapshot FROM service_effects WHERE id=" + str(old_effect))

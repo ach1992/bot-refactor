@@ -710,7 +710,7 @@ def main():
         cases.append('per_method_audience_all_agent_buyer_none_fail_closed')
         # Current pinned-receipt cooldown policy is exercised in
         # test_wallet_first_manual.py on the canonical installation schema.
-        # The installed Hell incident had hundreds of historical payment
+        # The historical installed incident had hundreds of historical payment
         # messages awaiting projection while a newly auto-approved payment
         # had four unsynced receipt/invoice copies. Reserve newer terminal
         # work without starving the oldest backlog; never change paid state.
@@ -737,7 +737,7 @@ def main():
         second=run(w,e,dict(action='maintain',limit=8))
         assert all(e['message_id']!=6199 for e in second['events']),second
         cases.append('recent_approved_receipt_projects_immediately_while_oldest_backlog_progresses')
-        # Real installed Hell had seven already-ACKed payments among the first
+        # The historical installed instance had seven already-ACKed payments among the first
         # eight oldest due candidates; the bounded worker wasted its capacity
         # scanning them instead of reconciling later unacknowledged payments.
         # Keep the old synced receipts available for future state changes,

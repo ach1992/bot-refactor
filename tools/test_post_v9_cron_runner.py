@@ -1029,7 +1029,7 @@ def main() -> None:
             input=json.dumps({'pattern':lock_pattern,'records':records}).encode()))
         check('inherited_lease_fdinfo_parser_native_spaces_and_negative_controls',
               parsed==[ok for _,ok in records])
-        check("observed_chili_order_bounded_and_explicit",
+        check("established_cron_order_bounded_and_explicit",
               all(text[text.index('$jobs=['):].count("'name'=>'"+x+"'")==1 for x in JOBS)
               and text.index("'name'=>'"+JOBS[0]+"'") < text.index("'name'=>'"+JOBS[1]+"'") <
                   text.index("'name'=>'"+JOBS[2]+"'") < text.index("'name'=>'"+JOBS[3]+"'")
