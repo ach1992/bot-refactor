@@ -32,7 +32,7 @@ final class Package
             basename($path) === 'baseInfo.php') {
             return false;
         }
-        return in_array($path, ['LICENSE', 'bot.php', 'config.php', 'index.php', 'health.php', 'baseInfo.example.php'], true) ||
+        return in_array($path, ['LICENSE', 'bot.php', 'botRuntime.php', 'config.php', 'index.php', 'health.php', 'baseInfo.example.php'], true) ||
             (str_ends_with($path, '.php') && preg_match('~\A(?:src|pay|settings|messages|phpqrcode|update)/~D', $path) === 1);
     }
 
@@ -96,6 +96,23 @@ final class Package
             throw new \RuntimeException('transition_migration_invalid');
         }
         return $t;
+    }
+
+    /**
+     * Protocol 1 admission code can already be executing when activation
+     * begins. Keep that small dispatch boundary identical; mutable business
+     * compositions are loaded only after the same shared lease is held.
+     * A changed boundary needs an explicitly qualified protocol handoff.
+     */
+    public static function stableBoundary(array $before,array $after): void
+    {
+        foreach (['bot.php','pay/back.php','pay/checkout.php','settings/cronRunner.php',
+            'src/Updater/Gate.php','update/index.php'] as $name) {
+            $left=$before['files'][$name]['sha256']??null;
+            $right=$after['files'][$name]['sha256']??null;
+            if (!self::digest($left) || $left!==$right)
+                throw new \RuntimeException('admission_protocol_handoff_required:'.$name);
+        }
     }
 
     /** No symlink or non-directory component is traversed. */

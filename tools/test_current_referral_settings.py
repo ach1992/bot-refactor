@@ -99,7 +99,7 @@ $telegramWebhookSecret='Synthetic_Referral_Settings_2026';
 $_SERVER['REQUEST_METHOD']='POST';$_SERVER['HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN']=$telegramWebhookSecret;
 $first_name='Fixture';$username='fixture';$removeKeyboard='{"remove_keyboard":true}';$botToken='999999:fixture';
 eval(section('$cancelKey=json_encode(', '$removeKeyboard =', 'config.php'));
-function section($start,$end,$path='bot.php') {
+function section($start,$end,$path='botRuntime.php') {
     $file=$GLOBALS['root'].'/'.$path;
     $source=file_get_contents($file);
     $a=strpos($source,$start);$b=strpos($source,$end,$a);
@@ -230,12 +230,12 @@ if (isset($spec['channel_route'])) {
 if (isset($spec['ordinary_route'])) {
     $route=$spec['ordinary_route'];
     $routes=[
-        'userReports'=>['bot.php','if ($data == "userReports"'],
-        'editRewaredTime'=>['bot.php',"if(preg_match('/^edit(RewaredTime)"],
-        'editSupportID'=>['bot.php','if($data=="editSupportID"'],
-        'messageToSpeceficUser'=>['bot.php','if($data=="messageToSpeceficUser"'],
-        'addNewMainButton'=>['bot.php','if($data == "addNewMainButton"'],
-        'giftToAll'=>['bot.php',"if(preg_match('/^giftToAll"],
+        'userReports'=>['botRuntime.php','if ($data == "userReports"'],
+        'editRewaredTime'=>['botRuntime.php',"if(preg_match('/^edit(RewaredTime)"],
+        'editSupportID'=>['botRuntime.php','if($data=="editSupportID"'],
+        'messageToSpeceficUser'=>['botRuntime.php','if($data=="messageToSpeceficUser"'],
+        'addNewMainButton'=>['botRuntime.php','if($data == "addNewMainButton"'],
+        'giftToAll'=>['botRuntime.php',"if(preg_match('/^giftToAll"],
         'addNewAdmin'=>['src/Admin/Roles.php',"if ((\$data??null)==='addNewAdmin')"],
         'editBroadcastAsk'=>['src/Broadcast/Routes.php',"if(preg_match('/^editBroadcast(?:Ask|Policy)_"],
         'editCustomPrice'=>['src/Plans/Administration.php',"if(preg_match('/^editCustom(gbPrice|dayPrice)"],
@@ -243,9 +243,9 @@ if (isset($spec['ordinary_route'])) {
         'wizwizplaneditdes'=>['src/Plans/Administration.php',"if(preg_match('/^wizwizplan(name|editdes|rial)"],
         'wizwizplanrial'=>['src/Plans/Administration.php',"if(preg_match('/^wizwizplan(name|editdes|rial)"],
         'createAccPlan'=>['src/Purchase/EntryAndBulk.php',"if(preg_match('/\AcreateAccPlan"],
-        'messageAdvance'=>['bot.php','if(isset($update->message->text) && !isset($update->callback_query) && $userInfo[\'step\'] == "messageToSpeceficUser"'],
-        'buttonAdvance'=>['bot.php','if(isset($update->message->text) && !isset($update->callback_query) && $userInfo[\'step\'] == "addNewMainButton"'],
-        'giftAdvance'=>['bot.php',"if(preg_match('/^giftServerDay"],
+        'messageAdvance'=>['botRuntime.php','if(isset($update->message->text) && !isset($update->callback_query) && $userInfo[\'step\'] == "messageToSpeceficUser"'],
+        'buttonAdvance'=>['botRuntime.php','if(isset($update->message->text) && !isset($update->callback_query) && $userInfo[\'step\'] == "addNewMainButton"'],
+        'giftAdvance'=>['botRuntime.php',"if(preg_match('/^giftServerDay"],
         'bulkDays'=>['src/Purchase/EntryAndBulk.php',"if(isset(\$update->message->text) && !isset(\$update->callback_query) && preg_match('/^createAccDate"],
         'bulkVolume'=>['src/Purchase/EntryAndBulk.php',"if(isset(\$update->message->text) && !isset(\$update->callback_query) && preg_match('/^createAccVolume"],
     ];
@@ -273,7 +273,7 @@ if ($spec['renewal_route']??false) {
 $status=achbotReferralSettingsRoute($connection,$from_id,$update,$userInfo,$cancelKey);
 if ($status) return;
 if (in_array($data,['inviteFriends','inviteFriendsEvidence'],true)) {
-    eval(routeBlock('bot.php','if($data=="inviteFriends" || $data==="inviteFriendsEvidence"){'));
+    eval(routeBlock('botRuntime.php','if($data=="inviteFriends" || $data==="inviteFriendsEvidence"){'));
 } elseif ($data==='managePanel') {
     eval(section('if($data == "managePanel"','if($data == \'reciveApplications\')'));
 } elseif ($spec['cancel']??false) {

@@ -40,9 +40,9 @@ def main():
     evidence_bytes=evidence.read_bytes()
     evidence_sha256=hashlib.sha256(evidence_bytes).hexdigest()
     checks=[]
-    bot=(ROOT/'bot.php').read_bytes()
+    bot=(ROOT/'botRuntime.php').read_bytes()
     cfg=(ROOT/'config.php').read_bytes()
-    webhook,menu,route,gateway=keys.extract(bot,cfg)
+    webhook,menu,route,gateway=keys.extract((ROOT/'bot.php').read_bytes()+bot,cfg)
     page_start=bot.index(b'// Existing API settings use the same current private gateway authority.')
     page_stop=bot.index(b'// Privileged PAYMENT_KEYS editor:',page_start)
     gateway+=b'\n'+bot[page_start:page_stop]

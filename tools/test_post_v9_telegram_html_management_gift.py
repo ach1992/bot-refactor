@@ -22,12 +22,12 @@ TARGETS = (
     ('src/Admin/ManagementFlow.php', "achbotManagementText('review_required')"),
     ('src/Admin/ManagementFlow.php', 'achbotManagementText($public)'),
     ('src/Admin/ManagementFlow.php', 'achbotManagementText(in_array($code'),
-    ('bot.php', 'webhook_ingress_authenticated.message.5e45680470'),
-    ('bot.php', 'payment_policy_settings.message.0aef5ea61e'),
-    ('bot.php', 'change_config_remark_type.message.8f40ac53e7'),
-    ('bot.php', 'gift_volume_and_day.message.71a178ae08'),
-    ('bot.php', 'gift_volume_and_day.message.5999ce86f9'),
-    ('bot.php', 'gift_volume_and_day.message.df8d2180ae'),
+    ('botRuntime.php', 'webhook_ingress_authenticated.message.5e45680470'),
+    ('botRuntime.php', 'payment_policy_settings.message.0aef5ea61e'),
+    ('botRuntime.php', 'change_config_remark_type.message.8f40ac53e7'),
+    ('botRuntime.php', 'gift_volume_and_day.message.71a178ae08'),
+    ('botRuntime.php', 'gift_volume_and_day.message.5999ce86f9'),
+    ('botRuntime.php', 'gift_volume_and_day.message.df8d2180ae'),
 )
 HTML_UNSAFE = re.compile(r"[<>&]")
 

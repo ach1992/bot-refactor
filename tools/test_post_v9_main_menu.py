@@ -76,7 +76,7 @@ function editText($messageId,$body,$keys,$mode) {
 }
 $education=null;
 $data='reciveApplications';$message_id=100;$supportID=$botState['supportID']??'';
-$source=file_get_contents($root.'/bot.php');
+$source=file_get_contents($root.'/botRuntime.php');
 $start=strpos($source,"if(\$data == 'reciveApplications')");
 $end=strpos($source,'// Final ordinary-editor cancellation',$start);
 if ($start===false || $end===false) throw new RuntimeException('fixture_education_source_missing');

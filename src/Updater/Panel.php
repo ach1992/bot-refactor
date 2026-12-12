@@ -106,6 +106,7 @@ if ($authorized) {
             if ($action==='check') $check=$engine->check();
             elseif (in_array($action,['update','recover','rollback'],true)) {
                 if ($action==='update') {
+                    if ($codeRoot!==$root) { header('Location: ./',true,303);exit; }
                     $releaseId=$_POST['release_id']??null;
                     if (!is_string($releaseId) || !ctype_digit($releaseId) ||
                         (string)(int)$releaseId!==$releaseId || (int)$releaseId!==($check['next_release_id']??null))

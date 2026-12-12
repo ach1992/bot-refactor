@@ -142,7 +142,7 @@ foreach ([2] as $sid) {
 // Retired wizard starts are inert and old group aliases are absent.
 require_once $root.'/src/Admin/ManagementFlow.php';
 $userInfo=['step'=>'none'];$text=null;
-$botSource=file_get_contents($root.'/bot.php');
+$botSource=file_get_contents($root.'/botRuntime.php');
 foreach (['manageMarzbanPanelGroups','editMarzbanGroup','addMarzbanPanelGroup',
     'newMarzbanPanelGroup','deleteMarzbanPanelGroup_'] as $old) {
     yes(!str_contains($botSource,$old),'retired_group_route_absent_'.$old);

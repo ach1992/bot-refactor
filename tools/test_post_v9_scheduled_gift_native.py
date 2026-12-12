@@ -269,7 +269,7 @@ def main():
         (stage/'config.php').write_text(CONFIG+'\n'+supports+'\n')
         (stage/'enqueue.php').write_text(ENQUEUE)
         (stage/'worker.php').write_text(worker.RUNNER)
-        bot=(ROOT/'bot.php').read_text()
+        bot=(ROOT/'botRuntime.php').read_text()
         start=bot.index("if(preg_match('/^giftServerDay")
         end=bot.index("if(preg_match('/^giftServerVolume",start)
         (stage/'day-route.php').write_text('<?php\n'+bot[start:end])

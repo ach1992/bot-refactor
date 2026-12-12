@@ -260,7 +260,7 @@ def setup(work: Path, env: dict) -> Path:
     # fixture; route extraction, authority/effect spies and RED checks stay exact.
     shutil.copytree(ROOT/'src',stage/'src')
     shutil.copytree(ROOT/'messages',stage/'messages')
-    bot=(ROOT/'bot.php').read_text()
+    bot=(ROOT/'botRuntime.php').read_text()
     begin=bot.index('// ACHBOT_DIRECT_GIFT_ROUTE_BEGIN')
     end=bot.index('// ACHBOT_DIRECT_GIFT_ROUTE_END',begin)+len('// ACHBOT_DIRECT_GIFT_ROUTE_END')
     route=bot[begin:end]

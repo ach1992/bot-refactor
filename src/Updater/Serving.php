@@ -36,7 +36,7 @@ final class Serving
                 }
             }
         }
-        return ['candidate'=>$manifest['candidate'],'sapi'=>PHP_SAPI,
+        return ['sapi'=>PHP_SAPI,
             'opcache_enabled'=>$enabled,'invalidated'=>$count];
     }
 
@@ -71,19 +71,19 @@ final class Serving
         $storage->write('serving-probe.json',['token'=>$token,'manifest'=>$manifest,'paths'=>$paths]);
         try {
             $receipt=self::http($instance->url.'/update/probe.php',$token);
-            if (($receipt['candidate']??null)!==$manifest['candidate'] ||
-                !is_string($receipt['sapi']??null) || $receipt['sapi']==='cli' ||
+            if (!is_string($receipt['sapi']??null) || $receipt['sapi']==='cli' ||
                 !is_bool($receipt['opcache_enabled']??null) || !is_int($receipt['invalidated']??null))
                 throw new \RuntimeException('serving_receipt_invalid');
             // Use a separate request after invalidation, so old cached
             // health.php cannot be mistaken for new serving readiness.
             $ready=self::http($instance->url.'/update/probe.php',$token,true);
-            if (($ready['candidate']??null)!==$manifest['candidate'] || ($ready['storage_ready']??null)!==true)
+            if (($ready['identity']??null)!==['candidate'=>$manifest['candidate'],'tree'=>$manifest['tree']] ||
+                ($ready['storage_ready']??null)!==true)
                 throw new \RuntimeException('serving_storage_readiness_failed');
             $health=self::http($instance->url.'/health.php');
             if (($health['app']??null)!=='ok' || ($health['checks']['db']??null)!=='ok')
                 throw new \RuntimeException('serving_health_failed');
-            return $receipt;
+            return $receipt+$ready['identity'];
         } finally { $storage->remove('serving-probe.json'); }
     }
 }

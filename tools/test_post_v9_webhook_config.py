@@ -48,6 +48,7 @@ def main():
     opts = ap.parse_args()
     scenarios = []
     source = (ROOT / "bot.php").read_text()
+    runtime = (ROOT / "botRuntime.php").read_text()
     with tempfile.TemporaryDirectory(prefix="achbot-webhook-owned-") as temp:
         root = Path(temp)
         def stage(name, config, bot=source):
@@ -56,7 +57,10 @@ def main():
             shutil.copytree(ROOT / "messages", folder / "messages")
             (folder / "src/Updater").mkdir(parents=True)
             shutil.copyfile(ROOT / "src/Updater/Gate.php", folder / "src/Updater/Gate.php")
-            (folder / "bot.php").write_text(prefix(bot))
+            prefix(bot+runtime)  # Verify actual authentication-before-bootstrap ordering.
+            (folder / "bot.php").write_text(bot)
+            end=runtime.index("require_once 'config.php';")+len("require_once 'config.php';")
+            (folder / "botRuntime.php").write_text(runtime[:end])
             if config is not None:
                 (folder / "baseInfo.php").write_text(
                     "<?php\n$dbName='owned_" + name + "';\n" + config + "\n")

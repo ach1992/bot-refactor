@@ -82,7 +82,7 @@ DELETE_VARIANTS = {
 }
 # The actual coordinator test copies the coordinator/catalogs but replaces
 # worker bodies. Literal paths of synthetic stand-ins are not runtime coverage.
-CRON_FIXTURE_RUNTIME = {"settings/cronRunner.php"}
+CRON_FIXTURE_RUNTIME = {"settings/cronRunner.php", "settings/CronExecution.php"}
 # The single deletion driver contains the actual warning route only in Cron.
 DELETE_ROUTE_SECTIONS = {"src/Notifications/Warnings.php": {"cron"}}
 
@@ -97,7 +97,7 @@ def expand_families(names):
 
 # Modules that define the shared runtime contract rather than a leaf feature.
 SHARED = (
-    "bot.php", "config.php", "baseInfo.example.php", "database/*",
+    "bot.php", "botRuntime.php", "config.php", "baseInfo.example.php", "database/*",
     "src/Database/*", "src/Admin/Access.php", "messages/loader.php",
     "src/Telegram/UpdateBindings.php", "src/Telegram/Conversation.php",
     "src/Telegram/UserProfile.php", "src/Telegram/Transport.php",
@@ -267,7 +267,7 @@ GROUPS = (
      "storage_maintenance wallet_first_service_execution wallet_first_fresh_schema wallet_first_manual wallet_first_hosted broadcast_delivery broadcast_automation operational_report_outbox agency_current native_import_alias_duplicate nonpaid_trial_bulk current_wallet_promotions"),
     ("src/Jobs/Checkpoint.php",
      "broadcast_delivery"),
-    ("settings/cronRunner.php",
+    ("settings/cronRunner.php settings/CronExecution.php",
      "cron_runner"),
     ("src/Notifications/Warnings.php",
      "delete_reconfirmation_cron"),
@@ -439,7 +439,7 @@ def docs_only(path):
 
 def runtime_path(path):
     return path.endswith(".php") and (path in {
-        "bot.php", "config.php", "baseInfo.example.php", "index.php", "health.php"}
+        "bot.php", "botRuntime.php", "config.php", "baseInfo.example.php", "index.php", "health.php"}
         or path.startswith(("src/", "pay/", "settings/", "messages/", "phpqrcode/", "update/")))
 
 

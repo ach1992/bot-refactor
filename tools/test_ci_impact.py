@@ -39,7 +39,7 @@ class ImpactTests(unittest.TestCase):
         notices = set(package_current.NOTICE_FILES)
         self.assertTrue(runtime.isdisjoint(notices))
         self.assertTrue(all(path.endswith(".php") for path in runtime))
-        expected = runtime | {"LICENSE"}
+        expected = runtime | {"LICENSE", package_current.IDENTITY_MEMBER}
         self.assertEqual(set(package_current.package_members()), expected)
         zipped, metadata = package_current.build()
         self.assertEqual(set(metadata["files"]), expected)
@@ -61,6 +61,10 @@ class ImpactTests(unittest.TestCase):
                 self.assertIn((ROOT / path).read_bytes(), bundled)
             for path in runtime:
                 self.assertEqual(archive.read(path), (ROOT / path).read_bytes())
+            self.assertEqual(archive.read(package_current.IDENTITY_MEMBER),
+                package_current.runtime_identity(metadata["candidate"],metadata["tree"]))
+            self.assertEqual(metadata["files"][package_current.IDENTITY_MEMBER],
+                package_current.runtime_identity_record(metadata["candidate"],metadata["tree"]))
             # Prove the simple country check runs from the deployed package.
             with tempfile.TemporaryDirectory(prefix="achbot-phone-package-") as temp:
                 archive.extractall(temp)

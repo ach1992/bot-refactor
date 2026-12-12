@@ -183,10 +183,10 @@ def write_runtime(w: Path) -> None:
         "get-main-keys.php": '<?php\n'+extract_function(ROOT/"src/Presentation/MainMenu.php","achbotMainButtonNamespace")+'\n'+extract_function(ROOT/"src/Presentation/MainMenu.php","achbotReferralBannerAvailable")+'\n'+extract_function(ROOT/"src/Presentation/MainMenu.php","achbotMainMenuForContext")+'\n'+extract_function(ROOT/"config.php","getMainKeys"),
         "membership-source.php":current_section("config.php",
             "$joniedState = null;", "// Channel exemption is dispatched"),
-        "onboarding-source.php":current_section("bot.php",
+        "onboarding-source.php":current_section("botRuntime.php",
             '// "عضو شدم" is a navigation continuation',
             "$paymentHomeMatch=[];"),
-        "menu-source.php":current_section("bot.php",
+        "menu-source.php":current_section("botRuntime.php",
             "$paymentHomeMatch=[];",
             "if ((require __DIR__.'/src/Finance/Routes/PhoneAssurance.php')"),
     }
@@ -255,7 +255,7 @@ def main() -> None:
             raise AssertionError(label+' synthetic_case='+json.dumps(last_case,
                 ensure_ascii=False,sort_keys=True,default=str)[-1800:])
         checks.append(label)
-    auth=(ROOT/"bot.php").read_text(encoding="utf-8")
+    auth=(ROOT/"bot.php").read_text(encoding="utf-8")+(ROOT/"botRuntime.php").read_text(encoding="utf-8")
     yes(auth.index("if (!achbotWebhookIngressAuthenticated())") <
         auth.index("require_once 'config.php';"),
         "real_webhook_ingress_precedes_config_and_reg")

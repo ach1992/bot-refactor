@@ -22,7 +22,7 @@ TARGETS = (
     "src/Plans/Administration.php",
     "src/Plans/AddonAdmin.php",
     "src/Plans/Categories.php",
-    "bot.php",
+    "botRuntime.php",
     "config.php",
     "src/Subscription/CustomerRoutes.php",
     "src/Purchase/Catalogue.php",
@@ -271,7 +271,7 @@ def test_source_scanner_regressions(data: dict[str, tuple[str, bool]]) -> None:
     All variants are constructed in memory. No runtime PHP, customer fixture
     or source file is modified. The baseline fingerprints stay unchanged.
     """
-    source = (ROOT / "bot.php").read_text()
+    source = (ROOT / "botRuntime.php").read_text()
     baseline = list(inventory(source, data))
     baseline_digest = audit_digest(baseline, data)
     selected = None

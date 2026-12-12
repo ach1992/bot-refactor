@@ -296,7 +296,7 @@ def source_call_inventory(sources: dict[str, str]) -> dict[str, dict]:
     scans = _scan_php_calls(payload)
     check(set(scans) == set(sources), "source_call_inventory_incomplete")
     expected_indirect = {
-        ("bot.php", "$label"),
+        ("botRuntime.php", "$label"),
         ("messages/loader.php", "$key"),
         ("src/Finance/ReceiptHelpers.php", "$codeKey"),
         ("src/Finance/ReceiptHelpers.php", "$key"),

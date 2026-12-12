@@ -8,6 +8,7 @@ Default CI runs the same DB snapshot/migration and exact restore boundary.
 from __future__ import annotations
 import argparse
 import contextlib
+import concurrent.futures
 import copy
 import fcntl
 import hashlib
@@ -63,8 +64,11 @@ $stage=$argv[5];$id=$argv[6];
 $instance=Instance::read($root);$storage=new Storage($root,true);
 $storage->qualifyPrivacy($instance->url);$storage->enableGate();
 $db=Database::read($root)->connect();
-$prior=['tag'=>'v99.0.0','release_id'=>9900,'manifest'=>$before,'legacy'=>false,
-    'actual_schema'=>Database::schema($db)];$db->close();
+$prior=$storage->read('installed.json');
+if (($prior['manifest']['candidate']??null)!==$before['candidate'])
+    $prior=['tag'=>'v99.0.0','release_id'=>9900,'manifest'=>$before,'legacy'=>false,
+        'actual_schema'=>Database::schema($db)];
+$db->close();
 Package::transition($after['manifest'],$prior['tag']);
 RuntimeFiles::prepare($root,$before,$after['manifest']);
 $opDir=$storage->operation($id,true);
@@ -112,11 +116,11 @@ def restore(work,env,dump,name='updater_restore_fixture'):
         subprocess.run(['mariadb','--no-defaults','--protocol=SOCKET','--socket='+str(work/'mysql.sock'),
             '-uroot',name],env=env,stdin=fp,capture_output=True,check=True,timeout=30)
 
-def config(path,url,db):
+def config(path,url,db,user='root',password=''):
     password_hash=php(os.environ,'-r','echo password_hash("owned-updater-password",PASSWORD_DEFAULT);')
     (path/'baseInfo.php').write_text("<?php $botUrl="+json.dumps(url)+";$botUsername='owned_fixture';"+
         "$botToken='synthetic-never-real';$telegramWebhookSecret="+json.dumps(SECRET)+
-        ";$dbName="+json.dumps(db)+";$dbUserName='root';$dbPassword='';"+
+        ";$dbName="+json.dumps(db)+";$dbUserName="+json.dumps(user)+";$dbPassword="+json.dumps(password)+";"+
         "$updaterUsername='fixture-owner';$updaterPasswordHash='"+password_hash+"';")
     (path/'baseInfo.php').chmod(0o600)
 
@@ -247,6 +251,27 @@ http {{
             try:p.wait(timeout=8)
             except subprocess.TimeoutExpired:p.kill();p.wait()
 
+def identify(manifest,revision):
+    manifest['candidate']=sha(revision.encode())[:40]
+    manifest['tree']=sha(('tree:'+revision).encode())[:40]
+    manifest['files'][package_current.IDENTITY_MEMBER]=package_current.runtime_identity_record(
+        manifest['candidate'],manifest['tree'])
+    return package_current.runtime_identity(manifest['candidate'],manifest['tree'])
+
+def fixture_zip(source,manifest):
+    output=io.BytesIO()
+    with zipfile.ZipFile(output,'w',zipfile.ZIP_DEFLATED) as archive:
+        for name in manifest['files']:
+            item=zipfile.ZipInfo(name);item.create_system=3;item.external_attr=0o100644<<16
+            archive.writestr(item,source(name))
+    return output.getvalue()
+
+def qualify_cron(env,root):
+    result=php(env,str(root/'settings/cronRunner.php'),'--updater-doctor')
+    assert 'participation qualified' in result
+    proof=json.loads((root/'.achbot-updater/cron-qualified.json').read_text())
+    assert proof['uid']==os.geteuid() and proof['gate']['ino']==str((root/'.achbot-updater/activation.lock').stat().st_ino)
+
 def ordinary_update(work,env,www,base,ctx,zipped,source,checks):
     """Substitute only the external response transport in a disposable copy.
     The exact production catalog, pinning, checksum, ZIP staging, panel, CLI
@@ -288,8 +313,6 @@ def ordinary_update(work,env,www,base,ctx,zipped,source,checks):
         responses[url]=str(filename)
         return filename
     def release(tag,rid,manifest,runtime):
-        manifest['candidate']=sha(tag.encode())[:40]
-        manifest['tree']=sha(('tree:'+tag).encode())[:40]
         manifest['zip_sha256']=sha(runtime)
         manifest['update']['predecessor']='v98.9.9' if rid==9900 else 'v99.0.0'
         manifest['update']['predecessor_schema_sha256']=source['update']['target_schema_sha256']
@@ -313,18 +336,24 @@ def ordinary_update(work,env,www,base,ctx,zipped,source,checks):
     # transport boundary. Its manifest describes every actual fixture byte.
     path='src/Updater/Releases.php';data=transport.read_bytes()
     prior['files'][path].update(size=len(data),sha256=sha(data))
-    buf=io.BytesIO()
-    with zipfile.ZipFile(buf,'w',zipfile.ZIP_DEFLATED) as archive:
-        for name in prior['files']:
-            item=zipfile.ZipInfo(name);item.create_system=3;item.external_attr=0o100644<<16
-            archive.writestr(item,(root/name).read_bytes())
-    release('v99.0.0',9900,prior,buf.getvalue())
-    archive_url=release('v99.0.1',9901,target,zipped)
+    (root/package_current.IDENTITY_MEMBER).write_bytes(identify(prior,'v99.0.0'))
+    release('v99.0.0',9900,prior,fixture_zip(lambda name:(root/name).read_bytes(),prior))
+    identity=identify(target,'v99.0.1')
+    with zipfile.ZipFile(io.BytesIO(zipped)) as original:
+        target_zip=fixture_zip(lambda name:identity if name==package_current.IDENTITY_MEMBER else original.read(name),target)
+    archive_url=release('v99.0.1',9901,target,target_zip)
     catalog_url=api+'/releases?per_page=100&page=1'
     response(catalog_url,json.dumps(rows).encode())
     mapping.write_text(json.dumps(responses))
     original_data=digest_rows(work,env,owned.NAMES[0])
+    # The actual coordinator, not the web worker, must qualify its lease.
+    rejected=subprocess.run(['php',str(root/'update/cli.php'),'adopt','v99.0.0'],
+        env=env,capture_output=True,text=True,timeout=30)
+    assert rejected.returncode!=0 and 'cron_activation_participation_unproven' in rejected.stderr,rejected.stderr
+    assert not (root/'.achbot-updater/installed.json').exists()
+    qualify_cron(env,root)
     assert json.loads(php(env,str(root/'update/cli.php'),'adopt','v99.0.0'))['tag']=='v99.0.0'
+    checks.append('adoption_requires_actual_cron_qualification')
     storage=root/'.achbot-updater'
     installed=lambda:json.loads((storage/'installed.json').read_text())
     assert installed()['manifest']['candidate']==prior['candidate']
@@ -362,7 +391,7 @@ def ordinary_update(work,env,www,base,ctx,zipped,source,checks):
             time.sleep(.05)
         raise AssertionError(json.loads((storage/'operation.json').read_text()).get('error'))
     # Same-size corrupt archive reaches real asset checksum verification.
-    corrupted=fixture/'corrupt.zip';corrupted.write_bytes(bytes([zipped[0]^1])+zipped[1:])
+    corrupted=fixture/'corrupt.zip';corrupted.write_bytes(bytes([target_zip[0]^1])+target_zip[1:])
     bad=dict(responses);bad[archive_url]=str(corrupted)
     mapping.write_text(json.dumps(bad))
     req({'action':'update','csrf':token(),'release_id':'9901'})
@@ -377,6 +406,7 @@ def ordinary_update(work,env,www,base,ctx,zipped,source,checks):
     done=wait({'complete'})
     assert done['id']!=failed['id']
     assert installed()['manifest']['candidate']==target['candidate']
+    assert done['serving']['candidate']==target['candidate'] and done['serving']['tree']==target['tree']
     assert transport.read_bytes()==zipfile.ZipFile(io.BytesIO(zipped)).read(path)
     assert digest_rows(work,env,owned.NAMES[0])==original_data
     checks.extend(['actual_panel_check_adopt_and_one_click_update_with_fixture_release_transport',
@@ -387,15 +417,18 @@ def web_cases(work,env,checks):
     zipped,before=package_current.build()
     before_file=work/'before.json';before_file.write_text(json.dumps(before))
     with web_host(work,env) as (www,base,env,ctx):
+        env['ACHBOT_CRON_LOCK_DIR']=str(work/'cron-locks')
         ordinary_update(work,env,www,base,ctx,zipped,before,checks)
         roots={};openers={}
-        for name,db in zip(('alpha','beta'),owned.NAMES):
+        def add_root(name,db,user='root',password=''):
             r=www/name;r.mkdir();roots[name]=r
             with zipfile.ZipFile(io.BytesIO(zipped)) as archive:archive.extractall(r)
-            config(r,base+'/'+name,db)
+            config(r,base+'/'+name,db,user,password)
             (r/'custom.php').write_text('<?php /* private fixture custom file */')
             openers[name]=urllib.request.build_opener(urllib.request.ProxyHandler({}),
                 urllib.request.HTTPSHandler(context=ctx),urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+            return r
+        for name,db in zip(('alpha','beta'),owned.NAMES):add_root(name,db)
         def req(name,path,data=None,headers=None):
             if isinstance(data,dict):data=urllib.parse.urlencode(data).encode()
             request=urllib.request.Request(base+'/'+name+'/'+path,data=data,headers=headers or {})
@@ -422,40 +455,51 @@ def web_cases(work,env,checks):
                 if op['phase'] in phases:
                     if op['phase'] in ('complete','rolled_back') and (roots[name]/'.achbot-updater/activation.pending').exists():
                         time.sleep(.05);continue
-                    return op
+                    with (roots[name]/'.achbot-updater/operation.lock').open('rb') as lease:
+                        try:fcntl.flock(lease,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                        except BlockingIOError:time.sleep(.05);continue
+                        return op
                 if op['phase'] in ('recovery_required','failed_before_activation'):
                     raise AssertionError((name,op['phase'],op.get('error')))
                 time.sleep(.05)
             raise AssertionError((name,'phase timeout',state(name)['phase']))
-        def prepare(name,kind='plain'):
+        def prepare(name,kind='plain',revision=None,prior=None,prior_file=None,fixture_edit=None):
             r=roots[name];identifier=os.urandom(16).hex()
+            revision=revision or identifier
+            prior=prior or before
+            prior_file=prior_file or before_file
             stage=work/('stage-'+identifier);stage.mkdir()
             with zipfile.ZipFile(io.BytesIO(zipped)) as archive:archive.extractall(stage)
             # A fixture-only source revision makes stale OPcache observable.
             hp=stage/'health.php'
-            text=hp.read_text();hp.write_text(text.replace("'app' => $ready ?", "'fixture_revision' => '"+identifier+"',\n    'app' => $ready ?"))
-            panel=stage/'src/Updater/Panel.php';panel.write_text(panel.read_text().replace('به‌روزرسانی AChBot','به‌روزرسانی AChBot '+identifier))
-            m=copy.deepcopy(before)
-            m['candidate']=sha(identifier.encode())[:40];m['tree']=sha((identifier+'tree').encode())[:40]
+            text=hp.read_text();hp.write_text(text.replace("'app' => $ready ?", "'fixture_revision' => '"+revision+"',\n    'app' => $ready ?"))
+            panel=stage/'src/Updater/Panel.php';panel.write_text(panel.read_text().replace('به‌روزرسانی AChBot','به‌روزرسانی AChBot '+revision))
+            m=copy.deepcopy(prior)
+            (stage/package_current.IDENTITY_MEMBER).write_bytes(identify(m,revision))
             m['update']['predecessor']='v99.0.0'
-            m['update']['predecessor_schema_sha256']=before['update']['target_schema_sha256']
+            m['update']['predecessor_schema_sha256']=prior['update']['target_schema_sha256']
             if kind=='postflight_failure':
                 hp.write_text('<?php http_response_code(503);echo "owned fixture failed health";')
-            if kind in ('migration','partial'):
+            if kind in ('migration','partial','compatible'):
                 payload=stage/'update/migration.php'
-                payload.write_text(MIGRATION.replace('/* FIXTURE_EFFECT */',"throw new RuntimeException('fixture_partial_ddl');" if kind=='partial' else ''))
+                migration=MIGRATION.replace('/* FIXTURE_EFFECT */',"throw new RuntimeException('fixture_partial_ddl');" if kind=='partial' else '')
+                if kind=='compatible':
+                    migration=migration.replace('DEFAULT 0','DEFAULT 1').replace("    'apply'=>","    'rollbackCompatible'=>static fn(mysqli $db):bool => true,\n    'apply'=>")
+                payload.write_text(migration)
                 m['update']['migration']='update/migration.php'
-                m['update']['rollback_compatible']=False
+                m['update']['rollback_compatible']=kind=='compatible'
                 m['update']['target_schema_sha256']=sha(payload.read_bytes())
                 m['schema_migration_included']=True
                 m['files']['update/migration.php']={}
+            if fixture_edit:fixture_edit(stage,m)
             for file in m['files']:
                 p=stage/file;raw=p.read_bytes()
                 m['files'][file].update(size=len(raw),sha256=sha(raw))
             m['file_count']=len(m['files'])
             target={'tag':'v99.0.1','release_id':9901,'manifest':m}
-            mf=work/('manifest-'+identifier+'.json');mf.write_text(json.dumps(target))
-            assert php(env,'-r',PREPARE,str(ROOT),str(r),str(before_file),str(mf),str(stage),identifier)=='prepared'
+            mf=work/('manifest-'+revision+'.json');mf.write_text(json.dumps(target))
+            assert php(env,'-r',PREPARE,str(ROOT),str(r),str(prior_file),str(mf),str(stage),identifier)=='prepared'
+            qualify_cron(env,r)
             return identifier,m
         # Real original merchant reservation and a signed first IPN. The
         # fixture stops before any provider dispatch.
@@ -554,6 +598,18 @@ def web_cases(work,env,checks):
         assert req('alpha','health.php')[0]==200
         assert digest_rows(work,env,alpha)==after_ipn
         checks.append('actual_failed_postflight_and_compatible_recovery')
+        # Prove that the actual PHP handler identity is not supplied by the
+        # manifest. The deliberately inconsistent fixture must not reopen.
+        def wrong_identity(stage,m):
+            (stage/package_current.IDENTITY_MEMBER).write_bytes(package_current.runtime_identity(before['candidate'],before['tree']))
+        a,am=prepare('alpha',fixture_edit=wrong_identity)
+        assert action('alpha','recover')[0]==200
+        failed=wait('alpha',{'recovery_required'})
+        assert failed['error']=='serving_storage_readiness_failed',failed.get('error')
+        assert state('alpha','installed.json')['manifest']['candidate']==before['candidate']
+        assert action('alpha','rollback')[0]==200
+        wait('alpha',{'rolled_back'})
+        checks.append('actual_executing_identity_mismatch_refuses_activation')
         # Full adjacent migration with actual backup and restore evidence,
         # plus interruption after implicit-commit DDL on the other instance.
         a,am=prepare('alpha','migration');b,bm=prepare('beta','partial')
@@ -581,6 +637,114 @@ def web_cases(work,env,checks):
         assert json.loads(req('beta','health.php')[1])['fixture_revision']==b
         checks.extend(['actual_fpm_migration_and_restore','implicit_commit_partial_migration_retains_fence',
             'verified_after_state_recovers_without_replay','private_configuration_and_custom_files_preserved'])
+        # R3: actual insufficient snapshot privileges after fencing. The
+        # predecessor is still exact and the incompatible migration never ran.
+        owned.restore_empty_fixture(work,env,alpha)
+        owned.sql_command(work,env,"CREATE USER 'updater_fixture_reader'@'localhost' IDENTIFIED BY 'fixture-only'; GRANT SELECT ON `"+alpha+"`.* TO 'updater_fixture_reader'@'localhost'")
+        add_root('abort',alpha,'updater_fixture_reader','fixture-only')
+        initial=digest_rows(work,env,alpha)
+        aid,am=prepare('abort','migration')
+        login('abort')
+        assert action('abort','recover')[0]==200
+        failed=wait('abort',{'recovery_required'})
+        assert failed['error']=='database_dump_failed' and not failed.get('migration_started'),failed
+        assert 'value="rollback"' in req('abort','update/')[1]
+        assert action('abort','rollback')[0]==200
+        wait('abort',{'rolled_back'})
+        assert req('abort','health.php')[0]==200 and digest_rows(work,env,alpha)==initial
+        assert sql(work,env,alpha,"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='users' AND COLUMN_NAME='updater_fixture_mark'")=='0'
+        checks.append('failed_incompatible_migration_snapshot_can_reopen_exact_predecessor')
+
+        # R4: actual compatible migration, legitimate new payment evidence,
+        # runtime-only rollback and ordinary re-activation of the same target.
+        r=add_root('compatible',alpha)
+        revision='owned-compatible-adjacent-target'
+        cid,cm=prepare('compatible','compatible',revision=revision)
+        login('compatible')
+        assert action('compatible','recover')[0]==200
+        completed=wait('compatible',{'complete'})
+        assert completed['migration_started'] and completed['serving']['candidate']==cm['candidate']
+        sql(work,env,alpha,"INSERT INTO pays(hash_id,user_id,type,price,request_date,state,checkout_draft_context,draft_expires_at) VALUES ('updater-first-ipn',1001,'INCREASE_WALLET',205,UNIX_TIMESTAMP(),'pending',JSON_OBJECT('version',1),UNIX_TIMESTAMP()+1800)")
+        assert php(env,'-r',RESERVE,str(ROOT),str(r),MERCHANT)=='reserved'
+        code,body=req('compatible','pay/back.php?nowpayment_ipn=1',raw,{'X-NOWPAYMENTS-SIG':sig})
+        assert code==200 and json.loads(body)['accepted'],(code,body)
+        newer=digest_rows(work,env,alpha)
+        assert action('compatible','rollback')[0]==200
+        wait('compatible',{'rolled_back'})
+        prior=state('compatible','installed.json')
+        assert prior['retained_migration']['target']==cm['candidate']
+        assert digest_rows(work,env,alpha)==newer
+        # A separate installation with no historical effect receipt cannot
+        # assume that an already-after DB was migrated by this operation.
+        add_root('unexplained',alpha)
+        uid,um=prepare('unexplained','compatible',revision=revision)
+        login('unexplained')
+        assert action('unexplained','recover')[0]==200
+        denied=wait('unexplained',{'failed_before_activation'})
+        assert denied['error']=='migration_state_requires_recovery' and not (roots['unexplained']/'.achbot-updater/activation.pending').exists()
+        rid,rm=prepare('compatible','compatible',revision=revision)
+        assert rid!=cid and rm==cm
+        assert action('compatible','recover')[0]==200
+        replay=wait('compatible',{'complete'})
+        assert not replay.get('migration_started') and not replay.get('database_backup')
+        assert replay['serving']['candidate']==cm['candidate'] and replay['serving']['tree']==cm['tree']
+        assert digest_rows(work,env,alpha)==newer
+        checks.extend(['compatible_migrated_rollback_forward_preserves_new_payment_and_native_data',
+            'unexplained_after_state_refused_before_fence'])
+
+        # R1: hold an actual predecessor dispatcher before shared admission.
+        # Both fixture generations have identical admission bytes, but their
+        # business compositions require different actual DB structures.
+        owned.restore_empty_fixture(work,env,beta)
+        r=add_root('generation',beta)
+        source=copy.deepcopy(before)
+        wrapper=(r/'bot.php').read_text()
+        admission="require_once __DIR__.'/src/Updater/Gate.php';"
+        pause=r"""$fixture=__DIR__.'/.achbot-updater/';
+if (is_file($fixture.'pause-fixture')) {
+    file_put_contents($fixture.'entered-fixture','entered');
+    $deadline=microtime(true)+30;
+    while (!is_file($fixture.'release-fixture') && microtime(true)<$deadline) usleep(10000);
+    if (!is_file($fixture.'release-fixture')) {http_response_code(500);exit;}
+}
+"""
+        assert wrapper.count(admission)==1
+        wrapper=wrapper.replace(admission,pause+admission)
+        def business(target):
+            return r'''<?php
+            require_once __DIR__.'/baseInfo.php';
+            $db=new mysqli('localhost',$dbUserName,$dbPassword,$dbName);
+            $n=(int)$db->query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='users' AND COLUMN_NAME='updater_fixture_mark'")->fetch_row()[0];
+            if ($n!==EXPECTED) {http_response_code(500);echo 'wrong-generation';exit;}
+            echo 'LABEL';'''.replace('EXPECTED','1' if target else '0').replace('LABEL','target' if target else 'predecessor')
+        (r/'bot.php').write_text(wrapper)
+        (r/'botRuntime.php').write_text(business(False))
+        (r/package_current.IDENTITY_MEMBER).write_bytes(identify(source,'owned-pre-admission-predecessor'))
+        for path in ('bot.php','botRuntime.php'):
+            data=(r/path).read_bytes();source['files'][path].update(size=len(data),sha256=sha(data))
+        source_file=work/'generation-predecessor.json';source_file.write_text(json.dumps(source))
+        def target_body(stage,m):
+            (stage/'bot.php').write_text(wrapper)
+            (stage/'botRuntime.php').write_text(business(True))
+        gid,gm=prepare('generation','migration',prior=source,prior_file=source_file,fixture_edit=target_body)
+        login('generation')
+        auth={'X-Telegram-Bot-Api-Secret-Token':SECRET}
+        assert req('generation','bot.php',b'{}',auth)==(200,'predecessor')
+        private=r/'.achbot-updater'
+        (private/'pause-fixture').touch()
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            pending=pool.submit(req,'generation','bot.php',b'{}',auth)
+            try:
+                deadline=time.monotonic()+10
+                while not (private/'entered-fixture').exists() and time.monotonic()<deadline:time.sleep(.02)
+                assert (private/'entered-fixture').exists() and not pending.done()
+                assert action('generation','recover')[0]==200
+                completed=wait('generation',{'complete'})
+                assert completed['serving']['candidate']==gm['candidate'] and not pending.done()
+            finally:(private/'release-fixture').touch()
+            assert pending.result(timeout=10)==(200,'target')
+        checks.append('pre_admission_predecessor_dispatch_executes_only_target_after_incompatible_migration')
+
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--http',action='store_true')

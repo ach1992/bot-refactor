@@ -32,13 +32,27 @@ actual published installed tag:
 
 ```sh
 php update/cli.php doctor
+# From the ACTUAL configured Cron account, using its normal PHP and
+# ACHBOT_CRON_LOCK_DIR (or wait for its real scheduled coordinator tick):
+php settings/cronRunner.php --updater-doctor
+# Return to the web application's filesystem account:
+php update/cli.php doctor
 php update/cli.php adopt VERSION
 php update/cli.php status
 php update/cli.php check
 ```
 
 The doctor checks the actual HTTPS denial of non-secret static and PHP
-probes under .achbot-updater and the detached PHP CLI capabilities. Ensure
+probes under .achbot-updater and the detached PHP CLI capabilities, and
+provisions the shared instance lease. The real Cron coordinator records
+its participation only after acquiring that lease and its existing system
+lease. The explicit Cron doctor performs no business jobs. Require
+cron_participation_qualified=true before adoption; a different execution
+account that cannot reach the private gate is not an unadopted bot.
+Requalify after changing the scheduler account or PHP/lease arrangement.
+If qualification fails, stop initial adoption and resolve the concrete
+host capability in the authorized maintenance window, not by weakening
+private directory or system lock permissions. Ensure
 the server denies the entire private updater directory (including PHP
 execution, directory indexes and aliases), not merely files with a
 particular extension. The dot prefix and Unix mode alone do not protect
@@ -72,7 +86,13 @@ schedule remain unchanged. A callback rejected during maintenance is not
 acknowledged as accepted. Qualify actual payment-provider retry settings
 and first/late callback delivery before using this on a live installation;
 a local retry test does not guarantee external provider redelivery.
-No new broker or independent payment lock is installed.
+No new broker or independent payment lock is installed. Protocol 1 keeps
+the small admission dispatchers and Gate unchanged across an adjacent
+activation: requests already executing a dispatcher cannot load
+replaceable business compositions until admitted. A change to that
+boundary requires a separately qualified protocol handoff, not an ordinary
+business-runtime migration. The original public routes and the four-job
+Cron schedule remain the same.
 
 Recovery reuses the recorded operation ID, prior runtime and pinned staged
 target. A partial/unknown migration remains recovery-required; do not
@@ -81,7 +101,9 @@ release-owned migration inspection and supported operator recovery path.
 No old database snapshot is automatically restored over newer or unknown
 payment effects. The runtime is reopened only after exact managed files,
 required storage, actual HTTPS health and targeted web-handler OPcache
-invalidation are verified. The receipt is for the tested handler; separate
+invalidation are verified. A fresh web request executes the generated
+package identity marker (candidate and tree); it does not echo the
+operation's requested identity. The receipt is for the tested handler; separate
 pools/hosts and actual provider/Cron delivery must be qualified as applicable.
 
 While activation is pending, the browser panel uses the known-good prior
@@ -97,8 +119,13 @@ php .achbot-updater/operation-OPERATION_ID/backup/update/cli.php recover
 Use the actual ID from durable operation state. Never expose the private
 directory or its backups/logs over HTTP. Rollback is a separate operation:
 the immediate previous release must be compatible with current data and
-schema. Runtime rollback does not undo a committed payment or restore an
-old database. The prior recovery point is retained until a newer verified
+schema. A failed update may return to its exact predecessor before an
+incompatible migration took effect, even when post-success rollback
+would be unavailable. The engine proves the actual before state again
+under the fence. Runtime rollback does not undo a committed payment or
+restore an old database. A proven compatible migrated rollback retains
+only the exact adjacent migration identity needed for a later forward
+update; an unexplained already-applied state is refused before maintenance. The prior recovery point is retained until a newer verified
 update replaces it. Failed/incomplete operation evidence is not removed
 as if it were a verified successful recovery.
 
@@ -109,7 +136,8 @@ Stable: predecessor (the immediate preceding published Stable tag),
 predecessor_schema_sha256 (SHA256 of its exact database/current-schema.sql),
 migration (null or update/migration.php), rollback_compatible (boolean).
 The existing packager binds this metadata to the exact candidate/tree and
-target schema digest. A changed schema requires its adjacent migration;
+target schema digest and generates the executable update/identity.php
+member from those exact commit/tree identities. A changed schema requires its adjacent migration;
 a data-only migration may also be declared. Do not package private
 config, customer SQL or historical migration chains. Never import the
 fresh consolidated schema over an existing database.

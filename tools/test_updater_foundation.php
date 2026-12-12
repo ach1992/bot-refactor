@@ -65,6 +65,13 @@ try {
     expect(Package::manifest($raw,hash('sha256',$raw))===$m,'manifest_accept');
     rejected(fn()=>Package::manifest($raw,str_repeat('d',64)),'manifest_bad_digest');
     rejected(fn()=>Package::transition($m,'v0.17.0'),'nonadjacent');
+    $boundary=['files'=>[]];
+    foreach (['bot.php','pay/back.php','pay/checkout.php','settings/cronRunner.php','src/Updater/Gate.php','update/index.php'] as $name)
+        $boundary['files'][$name]=['sha256'=>hash('sha256',$name)];
+    Package::stableBoundary($boundary,$boundary);
+    $different=$boundary;$different['files']['bot.php']['sha256']=str_repeat('d',64);
+    rejected(fn()=>Package::stableBoundary($boundary,$different),'changed_admission_requires_protocol_handoff');
+
     $changed=$m;$changed['update']['target_schema_sha256']=str_repeat('d',64);
     rejected(fn()=>Package::transition($changed),'missing_migration');
     foreach(['../baseInfo.php','baseInfo.php','update/baseInfo.php','src/.hidden.php','src//file.php','src/../../file.php','src/file.sql'] as $name)

@@ -34,7 +34,7 @@ if __name__ == "__main__":
         shutil.copytree(ROOT/'src',extension/'src')
         shutil.copytree(ROOT/'messages',extension/'messages')
         # Existing source-owned route and migration tools are unchanged.
-        for name in ('config.php','bot.php'):
+        for name in ('config.php','bot.php','botRuntime.php'):
             shutil.copy2(ROOT/name,extension/name)
         (extension/'tools').mkdir()
         for name in ('source_scan.php','payment_policy_migration.php','legacy_payment_policy_parser.php'):

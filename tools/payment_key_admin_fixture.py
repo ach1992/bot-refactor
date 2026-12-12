@@ -84,7 +84,7 @@ require $root.'/src/Finance/PaymentKeyAdmin.php';
 require $root.'/src/Finance/GatewayRuleAdmin.php';
 if ($kind==='reward_value') {
     $inviteReward=777777; // Retired private value must never authorize a gift.
-    $source=file_get_contents($root.'/bot.php');
+    $source=file_get_contents($root.'/botRuntime.php');
     $binding='$inviteReward = achbotInviteReward($connection);';
     if (substr_count($source,$binding)!==1) throw new RuntimeException('managed_reward_binding_missing');
     eval($binding);

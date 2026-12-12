@@ -13,6 +13,7 @@ require_once __DIR__.'/Releases.php';
 require_once __DIR__.'/RuntimeFiles.php';
 require_once __DIR__.'/Worker.php';
 require_once __DIR__.'/Activation.php';
+require_once __DIR__.'/CronQualification.php';
 
 /**
  * The single source-owned preparation path used before an activation worker.
@@ -67,6 +68,7 @@ final class Preparation
                 try { $installed['actual_schema']=Database::schema($db); }
                 finally { $db->close(); }
                 $this->storage->enableGate();
+                CronQualification::requireProof($this->storage);
                 Serving::verify($this->instance,$this->storage,$pinned['manifest'],array_keys($pinned['manifest']['files']));
             }
             $this->storage->write('installed.json',$installed);
@@ -87,7 +89,9 @@ final class Preparation
             if (is_resource($lease)) fclose($lease);
         }
         $recovery=$pending?$operation:$this->storage->read('recovery.json');
-        $canRollback=$active!==true && ($recovery['after']['manifest']['update']['rollback_compatible']??false)===true &&
+        $canRollback=$active!==true && $recovery!==null &&
+            (($recovery['after']['manifest']['update']['rollback_compatible']??false)===true ||
+                ($pending && (!($recovery['migration_started']??false) || ($recovery['predecessor_recovery_available']??false)))) &&
             ($pending || ($recovery['after']['manifest']['candidate']??null)===($installed['manifest']['candidate']??null));
         return ['can_update'=>!$pending && $installed!==null && !($installed['legacy']??true) &&
                     ($operation===null || in_array($operation['phase'],$terminal,true)),
@@ -150,6 +154,7 @@ final class Preparation
                 return $this->status();
             }
             $this->storage->qualifyPrivacy($this->instance->url);
+            CronQualification::requireProof($this->storage);
             $next=Releases::catalog($installed['tag'])['next'];
             if ($next===null) return $this->status();
             if ($expectedReleaseId!==null && $next['id']!==$expectedReleaseId)
@@ -185,6 +190,7 @@ final class Preparation
                 $package=Releases::downloadPinned($operation['release_id'],$operation['target'],
                     $operation['assets'],self::directory($dir,'download'));
                 Package::transition($package['manifest'],$installed['tag']);
+                Package::stableBoundary($installed['manifest'],$package['manifest']);
                 $operation=$this->phase($operation,'stage');
                 $stage=self::directory($dir,'stage');
                 Package::stage($dir.'/download/runtime.zip',$package['manifest'],$stage);
@@ -226,7 +232,7 @@ final class Preparation
             }
             if (!$pending && !$rollback && !in_array($op['phase'],['prepared','fencing','recover_queued','rollback_queued'],true))
                 return $this->status();
-            if ($rollback && ($op['after']['manifest']['update']['rollback_compatible']??false)!==true)
+            if ($rollback && !$pending && ($op['after']['manifest']['update']['rollback_compatible']??false)!==true)
                 throw new \RuntimeException('rollback_incompatible');
             if (!isset($op['before'],$op['after']))
                 throw new \RuntimeException('activation_recovery_state_missing');

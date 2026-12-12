@@ -27,7 +27,8 @@ try {
         $db=AchBot\Updater\Database::read($root)->connect();
         try { AchBot\Updater\Database::readiness($db,$root); }
         finally { $db->close(); }
-        echo json_encode(['candidate'=>$state['manifest']['candidate'],'storage_ready'=>true],JSON_THROW_ON_ERROR);
+        $identity=require $root.'/update/identity.php';
+        echo json_encode(['identity'=>$identity,'storage_ready'=>true],JSON_THROW_ON_ERROR);
     } else {
         echo json_encode(AchBot\Updater\Serving::invalidate($root,$state['manifest'],$state['paths']),
             JSON_THROW_ON_ERROR);

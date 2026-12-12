@@ -34,9 +34,12 @@ try {
     $result=match($action){
         'doctor'=>(static function() use ($instance,$storage):array {
             $storage->qualifyPrivacy($instance->url);
+            $storage->enableGate();
+            $cron=false;
+            try { AchBot\Updater\CronQualification::requireProof($storage);$cron=true; } catch (Throwable) {}
             return ['storage_http_denied'=>true,'credentials_configured'=>$instance->configured(),
                 'php'=>PHP_VERSION,'curl'=>extension_loaded('curl'),'zip'=>extension_loaded('zip'),
-                'detached_worker_capability'=>Worker::capabilities()!==[]];
+                'detached_worker_capability'=>Worker::capabilities()!==[],'cron_participation_qualified'=>$cron];
         })(),
         'adopt'=>$engine->adopt($argv[2]),
         'check'=>$engine->check(),

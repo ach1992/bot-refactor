@@ -38,7 +38,7 @@ final class Activation
     private static function compatibleSurface(array $manifest): void
     {
         // Required entrypoints for the declared adjacent updater protocol.
-        foreach (['update/index.php','update/cli.php','update/probe.php','src/Updater/Gate.php','src/Updater/Panel.php'] as $path)
+        foreach (['update/index.php','update/cli.php','update/probe.php','src/Updater/Gate.php','src/Updater/Panel.php','update/identity.php'] as $path)
             if (!isset($manifest['files'][$path])) throw new \RuntimeException('updater_protocol_entrypoint_missing');
     }
 
@@ -51,9 +51,64 @@ final class Activation
         if (($before['update']['target_schema_sha256']??null)!==$transition['predecessor_schema_sha256'])
             throw new \RuntimeException('transition_schema_identity_mismatch');
         self::compatibleSurface($before);self::compatibleSurface($after);
+        Package::stableBoundary($before,$after);
         Package::verifyInstalled($directory.'/backup',$before);
         Package::verifyInstalled($directory.'/stage',$after);
         return [$directory,$before,$after,$transition];
+    }
+
+    /** Evidence is adjacent, exact-target and carried only by the installed
+     * predecessor after a proven compatible runtime-only rollback. */
+    private static function migrationIdentity(array $op): array
+    {
+        return ['predecessor'=>$op['before']['manifest']['candidate'],
+            'target'=>$op['after']['manifest']['candidate'],
+            'release_id'=>$op['after']['release_id'],
+            'migration_sha256'=>$op['after']['manifest']['files']['update/migration.php']['sha256']];
+    }
+
+    private static function retainedMigration(array $op): bool
+    {
+        return ($op['before']['retained_migration']??null)===self::migrationIdentity($op);
+    }
+
+    private static function verifiedBackup(array $op,string $dir): bool
+    {
+        $backup=$op['database_backup']??null;
+        $name=$backup['directory']??null;
+        if (!is_string($name) || preg_match('/\Adatabase-[0-9a-f]{24}\z/D',$name)!==1 ||
+            !is_string($backup['sha256']??null)) return false;
+        $dump=$dir.'/'.$name.'/database.sql';
+        return is_file($dump) && hash_equals($backup['sha256'],(string)hash_file('sha256',$dump));
+    }
+
+    private static function appliedEvidence(array $op,string $dir,Migration $migration,\mysqli $db): bool
+    {
+        return (($op['migration_started']??false)===true && self::verifiedBackup($op,$dir)) ||
+            (self::retainedMigration($op) && $migration->rollbackCompatible($db));
+    }
+
+    /** Check before and again after draining; only the latter authorizes effects. */
+    private static function checkRollback(array $op,?Migration $migration,\mysqli $db,string $schema,
+        bool $pending,array $transition,string $root,string $dir): void
+    {
+        if ($migration===null) {
+            if ($schema!==($op['schema_before']??null)) throw new \RuntimeException('rollback_schema_changed');
+            if (!$pending && !$transition['rollback_compatible']) throw new \RuntimeException('rollback_incompatible');
+            return;
+        }
+        $state=$migration->inspect($db);
+        if ($state==='before' && $schema===($op['schema_before']??null)) {
+            if ($pending) {
+                // Abandon a failed update only when incompatible effects have
+                // not happened and the exact predecessor is still installed.
+                if (!$transition['rollback_compatible']) Package::verifyInstalled($root,$op['before']['manifest']);
+                return;
+            }
+        }
+        if (!$transition['rollback_compatible']) throw new \RuntimeException('rollback_incompatible');
+        if ($state!=='after' || !$migration->rollbackCompatible($db) || !self::appliedEvidence($op,$dir,$migration,$db))
+            throw new \RuntimeException('rollback_data_compatibility_unproven');
     }
 
     /**
@@ -66,6 +121,7 @@ final class Activation
         $gate=null;$db=null;$fenced=Gate::pending($root);
         $requested=$rollback?'rollback':'forward';
         try {
+            CronQualification::requireProof($this->storage);
             [$dir,$before,$after,$transition]=$this->identities($op);
             $pending=$this->storage->read('activation.pending');
             if ($pending!==null && ($pending['id']??null)!==$op['id'])
@@ -77,13 +133,11 @@ final class Activation
             $migration=$transition['migration']===null?null:new Migration($dir.'/stage',$after);
 
             if ($rollback) {
-                if (!$transition['rollback_compatible'])
-                    throw new \RuntimeException('rollback_incompatible');
-                if ($migration!==null && $migration->inspect($db)!=='before' &&
-                    !$migration->rollbackCompatible($db))
-                    throw new \RuntimeException('rollback_data_compatibility_unproven');
-                if ($migration===null && $schema!==($op['schema_before']??null))
-                    throw new \RuntimeException('rollback_schema_changed');
+                self::checkRollback($op,$migration,$db,$schema,$fenced,$transition,$root,$dir);
+            } elseif (!$fenced && $migration!==null) {
+                $state=$migration->inspect($db);
+                if ($state!=='before' && ($state!=='after' || !self::appliedEvidence($op,$dir,$migration,$db)))
+                    throw new \RuntimeException('migration_state_requires_recovery');
             }
             if (!$fenced) {
                 $source=$rollback?$after:$before;
@@ -140,24 +194,19 @@ final class Activation
                         $op['database_backup']['directory']=$attempt;
                         $this->phase($op,'migration_ready');
                     }
-                    $backupDirectory=$op['database_backup']['directory']??'';
-                    if (!is_string($backupDirectory) || preg_match('/\Adatabase-[0-9a-f]{24}\z/D',$backupDirectory)!==1)
+                    if (!self::verifiedBackup($op,$dir))
                         throw new \RuntimeException('migration_backup_unverified');
-                    $dump=$dir.'/'.$backupDirectory.'/database.sql';
-                    if (!is_file($dump) || !hash_equals($op['database_backup']['sha256'],(string)hash_file('sha256',$dump)))
-                        throw new \RuntimeException('migration_backup_unverified');
+                    $op['migration_started']=true;
                     $this->phase($op,'migrating');
                     $migration->apply($db);
-                } elseif ($state!=='after' || !isset($op['database_backup'])) {
+                } elseif ($state!=='after' || !self::appliedEvidence($op,$dir,$migration,$db)) {
                     // A partial or unknown DDL/DML effect is not retried blindly.
                     throw new \RuntimeException('migration_state_requires_recovery');
                 }
                 if ($migration->inspect($db)!=='after')
                     throw new \RuntimeException('migration_after_state_unproven');
             } else {
-                $state=$migration->inspect($db);
-                if ($state!=='before' && !$migration->rollbackCompatible($db))
-                    throw new \RuntimeException('rollback_data_compatibility_unproven');
+                self::checkRollback($op,$migration,$db,$schema,$fenced,$transition,$root,$dir);
             }
 
             $schemaAfter=Database::schema($db);
@@ -176,11 +225,16 @@ final class Activation
                 'tag'=>$op['after']['tag'],'release_id'=>$op['after']['release_id'],
                 'manifest'=>$after,'legacy'=>false,'adopted_at'=>gmdate('c')];
             $new['actual_schema']=$schemaAfter;
+            if ($rollback && $migration!==null && $migration->inspect($db)==='after') {
+                if (!$migration->rollbackCompatible($db) || !self::appliedEvidence($op,$dir,$migration,$db))
+                    throw new \RuntimeException('rollback_migration_evidence_unproven');
+                $new['retained_migration']=self::migrationIdentity($op);
+            }
             $previousRecovery=$this->storage->read('recovery.json');
             $this->storage->write('installed.json',$new);
             $this->phase($op,$rollback?'rolled_back':'complete');
             if (!$rollback) $this->storage->write('recovery.json',$op);
-            else $this->storage->remove('recovery.json');
+            elseif (($previousRecovery['id']??null)===$op['id']) $this->storage->remove('recovery.json');
             $this->storage->remove('check.json');
             // Release only after durable completion and actual web readiness.
             $this->storage->remove('activation.pending');
@@ -195,7 +249,15 @@ final class Activation
                 }
             }
         } catch (\Throwable $e) {
-            $this->phase($op,Gate::pending($root)?'recovery_required':'failed_before_activation',self::reason($e));
+            $pending=Gate::pending($root);
+            $op['predecessor_recovery_available']=false;
+            if ($pending && is_resource($gate) && $db instanceof \mysqli && isset($transition,$dir)) {
+                try {
+                    self::checkRollback($op,$migration,$db,Database::schema($db),true,$transition,$root,$dir);
+                    $op['predecessor_recovery_available']=true;
+                } catch (\Throwable) {}
+            }
+            $this->phase($op,$pending?'recovery_required':'failed_before_activation',self::reason($e));
         } finally {
             if ($db instanceof \mysqli) $db->close();
             if (is_resource($gate)) fclose($gate);

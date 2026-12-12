@@ -124,8 +124,10 @@ def main() -> int:
             package_current.member_blobs(include_notices=True))
         if metadata["files"]["LICENSE"] != package_current.license_record(license_data, inputs):
             raise ValueError("generated license differs from exact source notices")
+        if metadata["files"].get(package_current.IDENTITY_MEMBER) != package_current.runtime_identity_record(head,tree):
+            raise ValueError("generated serving identity differs from exact source")
         source_files = {name: value for name, value in metadata["files"].items()
-                        if name != "LICENSE"}
+                        if name not in {"LICENSE", package_current.IDENTITY_MEMBER}}
         source_metadata = dict(metadata, files=source_files, file_count=len(source_files))
         for path, manifest in ((ROOT, source_metadata), (args.runtime_dir, metadata)):
             verified = verify_install(path, manifest, head)

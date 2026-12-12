@@ -114,6 +114,7 @@ def setup(root: Path) -> tuple[Path, Path]:
     settings.mkdir()
     entrypoint = settings / RUNNER.name
     entrypoint.write_bytes(RUNNER.read_bytes())
+    (settings/"CronExecution.php").write_bytes((RUNNER.parent/"CronExecution.php").read_bytes())
     for name in JOBS:
         if name.endswith('.php'):
             (settings/name).write_text(CHILD_PHP,encoding='utf-8')
@@ -130,7 +131,8 @@ def setup(root: Path) -> tuple[Path, Path]:
     for rel in ['src/Jobs','src/Notifications','src/Finance']:
         (root/rel).mkdir(parents=True,exist_ok=True)
     (root/'src/Updater').mkdir(parents=True,exist_ok=True)
-    (root/'src/Updater/Gate.php').write_bytes((ROOT/'src/Updater/Gate.php').read_bytes())
+    for part in ("Gate.php","CronQualification.php"):
+        (root/"src/Updater"/part).write_bytes((ROOT/"src/Updater"/part).read_bytes())
     (root/'src/Jobs/Checkpoint.php').write_text('<?php /* owned fixture */')
     action=CHILD_PHP.replace('$name = basename(__FILE__);',"$name = 'broadcast';")
     action=action.replace('echo "owned fixture success',r'''if (is_file(getenv('ACHBOT_TEST_ONLY_TRACE').'.action-failure'))
@@ -621,6 +623,21 @@ def main() -> None:
                 and not trace.exists() and lock_file.is_file()):
             raise RuntimeError("Updater did not fence the existing coordinator")
         pending.unlink()
+        # An inaccessible adopted gate must never be treated as absent.
+        # The disposable runner is non-root; no privilege/host mutation.
+        if os.geteuid()!=0:
+            private.chmod(0o600)
+            try:
+                inaccessible=cmd(php,entrypoint,work,env)
+                check('inaccessible_adopted_gate_denies_cron',
+                      not trace.exists() and 'achbot_activation_gate_unavailable' in inaccessible.stderr)
+            finally: private.chmod(0o700)
+        proof=cmd(php,entrypoint,work,env,'--updater-doctor')
+        receipt=json.loads((private/'cron-qualified.json').read_text())
+        check('actual_coordinator_qualifies_both_leases_without_business_jobs',
+              proof.returncode==0 and not trace.exists() and receipt['uid']==os.geteuid() and
+              receipt['gate']['ino']==str(activation.stat().st_ino) and
+              (private/'cron-qualified.json').stat().st_mode&0o777==0o600)
         # Simulate a hard coordinator crash DURING a financial worker. The
         # orphan child must retain fd 3's kernel lease until that child exits.
         crash_release = root / "release-orphan"
@@ -850,10 +867,21 @@ def main() -> None:
               direct.returncode==78 and not trace.exists())
         wrong=cmd(php,entrypoint,work,env,'--job=unknown')
         check('unknown_child_mode_denied',wrong.returncode==64 and not trace.exists())
-        def child_with_fd(fd,job='broadcast',php_options=()):
-            return subprocess.run([php,*PHP_CLI_OPTS,*php_options,str(entrypoint),'--job='+job],
-                cwd=work,env=env,capture_output=True,text=True,timeout=18,
-                pass_fds=(fd,),preexec_fn=lambda:os.dup2(fd,3,inheritable=True))
+        def child_with_fd(fd,job='broadcast',php_options=(),include_gate=True):
+            # Use PHP's production descriptor mapping, not preexec dup2
+            # against Python subprocess's closing of non-pass_fds.
+            with activation.open('rb') as gate:
+                fcntl.flock(gate.fileno(),fcntl.LOCK_SH)
+                launch=r'''$a=fopen('php://fd/'.$argv[1],'r');
+                $descs=[0=>STDIN,1=>STDOUT,2=>STDERR,3=>$a];
+                if ($argv[2]!=='-') $descs[4]=fopen('php://fd/'.$argv[2],'r');
+                $p=proc_open(json_decode($argv[3],true),$descs,$pipes);
+                exit(is_resource($p)?proc_close($p):99);'''
+                cmdline=[php,*PHP_CLI_OPTS,*php_options,str(entrypoint),'--job='+job]
+                return subprocess.run([php,*PHP_CLI_OPTS,'-r',launch,str(fd),
+                    str(gate.fileno()) if include_gate else '-',json.dumps(cmdline)],
+                    cwd=work,env=env,capture_output=True,text=True,timeout=18,
+                    pass_fds=(fd,gate.fileno()) if include_gate else (fd,))
         lock_file.write_text('');lock_file.chmod(0o600)
         with lock_file.open('rb') as independent_fd:
             unheld=child_with_fd(independent_fd.fileno())
@@ -876,6 +904,8 @@ def main() -> None:
             no_fdinfo=child_with_fd(held_fd.fileno(),php_options=('-d','disable_functions=file_get_contents'))
             check('missing_kernel_fdinfo_capability_denies_child',
                   no_fdinfo.returncode==78 and not trace.exists())
+            ungated=child_with_fd(held_fd.fileno(),include_gate=False)
+            check('adopted_child_without_shared_inherited_gate_denied',ungated.returncode==78 and not trace.exists())
             admitted=child_with_fd(held_fd.fileno())
             check('canonical_broadcast_child_runs_only_under_inherited_lease',
                   admitted.returncode==0 and len(trace.read_text().splitlines())==1 and
@@ -975,7 +1005,7 @@ def main() -> None:
         check("anonymous_http_returns_404_without_running_workers",
               http_rejection(php, root, env) and not trace.exists())
 
-        text = RUNNER.read_text()
+        text = (RUNNER.parent/"CronExecution.php").read_text()
         pattern_start=text.index(chr(39)+'/^lock:')+1
         lock_pattern=text[pattern_start:text.index(chr(39)+',',pattern_start)]
         records=[
@@ -1079,6 +1109,7 @@ def main() -> None:
         "scenarios": result_names,
         "source_only": True,
         "runner_sha256": hashlib.sha256(RUNNER.read_bytes()).hexdigest(),
+        "execution_sha256": hashlib.sha256((RUNNER.parent/"CronExecution.php").read_bytes()).hexdigest(),
         "actual_directory_autoprovisioning": True,
         "actual_current_runner_executed": True,
         "isolated_child_php_processes": True,
