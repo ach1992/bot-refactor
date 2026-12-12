@@ -332,7 +332,7 @@ require_once __DIR__.'/../Finance/ReceiptHelpers.php';
 
 /** Shared current structural offering selection. The purpose determines
  * commercial eligibility, not provider compatibility alone. */
-function achbotAvailablePlans(mysqli $db,?int $server=null,?int $category=null,string $purpose='standard'): array {
+function achbotAvailablePlans(mysqli $db,?int $server=null,?int $category=null,string $purpose='standard',?int $planId=null,bool $strictObservation=false): array {
     require_once __DIR__.'/../Panel/ProviderRuntime.php';
     $price=match($purpose) {
         'standard'=>' AND p.price>0',
@@ -340,18 +340,26 @@ function achbotAvailablePlans(mysqli $db,?int $server=null,?int $category=null,s
         'admin'=>' AND p.price>=0',
         default=>throw new InvalidArgumentException('offering_purpose_invalid')
     };
+    // The ordinary catalogue keeps its existing fail-closed filters.
+    // Observation retains an orphaned logical/config identity until the
+    // shared Native support reader can classify it. Known local negatives
+    // (including an explicitly disabled server) still exclude the plan.
+    $join=$strictObservation?'LEFT JOIN':'JOIN';
+    $serverCondition='si.active=1 AND si.state=1 AND si.ucount>0';
+    $providerCondition=$strictObservation?'':'sc.type IN ('.achbotProviderSqlTypes().') AND ';
+    if ($strictObservation) $serverCondition='(si.id IS NULL OR ('.$serverCondition.'))';
     $sql="SELECT p.*,si.title AS server_title,si.flag AS server_flag,si.ucount AS capacity,
         cat.title AS category_title
-        FROM server_plans p JOIN server_config sc ON sc.id=p.server_id
-        JOIN server_info si ON si.id=p.server_id JOIN server_categories cat ON cat.id=p.catid
-        WHERE sc.type IN (".achbotProviderSqlTypes().")
-        AND si.active=1 AND si.state=1 AND si.ucount>0 AND p.active=1 AND cat.active=1 AND cat.parent=0".$price;
+        FROM server_plans p $join server_config sc ON sc.id=p.server_id
+        $join server_info si ON si.id=p.server_id JOIN server_categories cat ON cat.id=p.catid
+        WHERE ".$providerCondition.$serverCondition." AND p.active=1 AND cat.active=1 AND cat.parent=0".$price;
     $types='';$values=[];
     if ($server!==null) {$sql.=' AND p.server_id=?';$types.='i';$values[]=$server;}
     if ($category!==null) {$sql.=' AND p.catid=?';$types.='i';$values[]=$category;}
+    if ($planId!==null) {$sql.=' AND p.id=?';$types.='i';$values[]=$planId;}
     $s=achbotProviderStatement($db,$sql.' ORDER BY p.id',$types,$values);
     $rows=$s->get_result()->fetch_all(MYSQLI_ASSOC);$s->close();
-    return array_values(array_filter($rows,static fn($p)=>achbotSupportsPlan($db,(int)$p['id'],(int)$p['server_id'])));
+    return array_values(array_filter($rows,static fn($p)=>achbotSupportsPlan($db,(int)$p['id'],(int)$p['server_id'],false,false,$strictObservation)));
 }
 
 /** Existing custom purchasing is a separate enabled offering, with configured

@@ -262,6 +262,10 @@ try {
     elseif ($x['op']==='resolve') $r=achbotServiceResolve($db,$x['id'],(int)($x['actor']??9001),9001,$x['decision'],$x['token']);
     elseif ($x['op']==='service_attention') $r=achbotServiceAttentionCaseOpen($db,$x['id']);
     elseif ($x['op']==='auto') $r=achbotServiceAutoRenewAdmit($db,$x['order'],(int)($x['owner']??1001),$x['bot_state']??['renewAutoState'=>'on']);
+    elseif ($x['op']==='commercial_quote') {
+        require_once $argv[1].'/src/Finance/CommercialQuote.php';
+        $r=achbotCommercialQuoteRead($db,9001,$x['request'],null,[]);
+    }
     elseif ($x['op']==='auto_thresholds') {
         $policy=achbotAutoRenewThresholds($x['bot_state']??[]);
         $r=['policy'=>$policy,'lifecycle'=>$policy===null?null:
@@ -1206,6 +1210,13 @@ def main():
                 return tuple(sql(q) for q in ('SELECT userid,wallet FROM users ORDER BY id',
                     'SELECT source_kind,source_ref,delta_toman FROM wallet_entries ORDER BY id',
                     'SELECT id,ucount FROM server_info ORDER BY id'))
+            def observed_auto(mode,order,owner=1001):
+                tables='CHECKSUM TABLE users,orders_list,pays,service_operations,service_effects,service_mutations,wallet_entries,discount_redemptions,discounts'
+                before=sql(tables);traffic=len(requests)
+                q=php(mode,'commercial_quote',request=dict(customer_id=owner,route='auto_renew',order_id=order))['ordinary']
+                assert len(requests)==traffic and sql(tables)==before
+                assert q['status']=='conditional' and q['final_price_toman'] is not None,q
+                return q
             # Independent oracle accumulated from the actual fixture events,
             # not from the retention selection or an expected aggregate.
             ambiguous_followups={}
@@ -2639,6 +2650,8 @@ DELIMITER ;
                 assert php(mode,'auto',order=ao,bot_state={'renewAutoState':'off'})['status']=='ineligible'
                 assert finance()==f0
                 # Both competing owners hold active local aliases.
+                projected={1001:observed_auto(mode,ao),9002:observed_auto(mode,alias,9002)}
+                assert all(q['final_price_toman']>0 and q['payment']['wallet_sufficient'] is True for q in projected.values()),projected
                 with ThreadPoolExecutor(max_workers=2) as ex:
                     a=ex.submit(php,mode,'auto',order=ao,bot_state=expanded)
                     b=ex.submit(php,mode,'auto',order=alias,owner=9002,bot_state=expanded)
@@ -2677,6 +2690,7 @@ DELIMITER ;
                 assert all(php(mode,'gateway_history',owner=u,metric='renew')==v+int(u==uid) for u,v in histories.items())
                 cases.append(mode+'_gateway_history_counts_only_actual_completed_automatic_renewal')
                 auto_price=int(sql(f"SELECT price_toman FROM service_operations WHERE id={winner}"))
+                assert projected[uid]['final_price_toman']==auto_price,projected[uid]
                 auto_sales=dict(sales_before)
                 auto_sales['n']+=1;auto_sales['total']+=auto_price
                 auto_sales['wallet_count']+=1;auto_sales['wallet_total']+=auto_price
@@ -2747,6 +2761,8 @@ DELIMITER ;
                 saved=sql("SELECT wallet FROM users WHERE userid=1001")
                 sql("UPDATE users SET wallet=0 WHERE userid=1001")
                 before=finance();n=len(writes())
+                projected_low=observed_auto(mode,lo)
+                assert projected_low['final_price_toman']>0 and projected_low['payment']['wallet_sufficient'] is False,projected_low
                 sql("CREATE TRIGGER fixture_low_report_fail BEFORE INSERT ON payment_followup_intents FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture rollback'")
                 try:
                     assert php(mode,'auto',order=lo)['status']=='deferred'
@@ -2760,6 +2776,7 @@ DELIMITER ;
                 assert finance()==before and len(writes())==n
                 sql(f"UPDATE users SET wallet={saved} WHERE userid=1001")
                 refusal=int(sql(f"SELECT id FROM service_operations WHERE command_kind='automatic_renewal_refusal' AND subject_order_id={lo}"))
+                assert int(sql(f"SELECT price_toman FROM service_operations WHERE id={refusal}"))==projected_low['final_price_toman'],projected_low
                 assert sql(f"SELECT CONCAT(stage,':',failure_code,':',COALESCE(debit_entry_id,0)) FROM service_operations WHERE id={refusal}")=='cancelled:wallet_balance_insufficient:0'
                 notice=int(sql(f"SELECT id FROM payment_followup_intents WHERE service_operation_id={refusal} AND pay_row_id IS NULL AND stage='auto_renewal_low_wallet'"))
                 assert php(mode,'auto',order=lo)['status']=='ineligible'
@@ -2897,11 +2914,16 @@ DELIMITER ;
                 before=finance();n=len(writes())
                 saved_states=sql("SELECT value FROM setting WHERE type='BOT_STATES'")
                 sql("UPDATE setting SET value='"+json.dumps({'renewAutoState':'on','agencyState':'on'})+"' WHERE type='BOT_STATES'")
+                projected_free=observed_auto(mode,od)
+                assert projected_free['final_price_toman']==0 and projected_free['payment']['wallet_sufficient'] is True,projected_free
+                ledger_before=sql('CHECKSUM TABLE wallet_entries')
                 r=php(mode,'auto',order=od,bot_state={'renewAutoState':'on'});assert r['status']=='funded',r
                 sql("UPDATE setting SET value='"+saved_states+"' WHERE type='BOT_STATES'")
                 aid=r['id'];step(mode,aid,'progressed');step(mode,aid,'applied');step(mode,aid,'completed')
                 assert finance()==before and len(writes())==n+2
                 assert sql(f"SELECT price_toman,debit_entry_id FROM service_operations WHERE id={aid}")=='0\tNULL'
+                assert sql('CHECKSUM TABLE wallet_entries')==ledger_before and sql("SELECT wallet FROM users WHERE userid=1001")=='-10'
+                cases.append(mode+'_commercial_quote_auto_wallet_sufficiency_native_oracle')
                 did=int(sql(f"SELECT id FROM payment_delivery_intents WHERE service_operation_id={aid}"))
                 assert php(mode,'deliver',id=did)=='acknowledged'
                 sql(f"UPDATE users SET wallet={saved},is_agent=0,discount_percent='' WHERE userid=1001")
@@ -4780,6 +4802,13 @@ DELIMITER ;
                     ]:
                         rid=promo_rule(route,[route],bonus)
                         quota=native(target)['data_limit'];expiry=promo_epoch(native(target)['expire'])
+                        spec=dict(customer_id=9002,route=route,order_id=target)
+                        if route!='renew':spec['offer_id']=int(callback.rsplit('_',1)[1])
+                        traffic=len(requests);financial=sql("CHECKSUM TABLE pays,orders_list,service_operations,wallet_entries,discount_redemptions,discounts")
+                        read=php(mode,'commercial_quote',request=spec)['ordinary']
+                        assert len(requests)==traffic and sql("CHECKSUM TABLE pays,orders_list,service_operations,wallet_entries,discount_redemptions,discounts")==financial
+                        assert read['status']==('qualified' if route=='renew' else 'conditional'),read
+                        assert read['final_price_toman']==80,read
                         r=php(mode,'telegram_addon_quote',actor=9002,callback=callback)
                         assert r['messages'],r
                         h,pid,price=sql("SELECT hash_id,id,price FROM pays WHERE user_id=9002 ORDER BY id DESC LIMIT 1").split('\t')
@@ -4798,6 +4827,8 @@ DELIMITER ;
                         q=promo_quote(op)
                         expected={'renew':(3,33),'day':(0,99),'volume':(100,0)}[route]
                         assert (q['volume'],q['days'])==expected,q
+                        assert read['units']['volume_bytes']['effective_per_item']==expected[0]*1073741824,read
+                        assert read['units']['duration_seconds']['effective_per_item']==expected[1]*86400,read
                         promo_pause(rid);promo_complete(op);promo_one_usage(rid,op)
                         if route=='renew':assert native(target)['data_limit']==3*1073741824
                         elif route=='volume':assert native(target)['data_limit']==quota+100*1073741824
@@ -4813,6 +4844,11 @@ DELIMITER ;
                         rid=promo_rule('cross-'+route,[route],{'days':{'kind':'fixed','value':2},'volume':{'kind':'fixed','value':3}})
                         n=native(subject);oldquota=n['data_limit'];oldexpiry=promo_epoch(n['expire'])
                         oldwallet=int(sql("SELECT wallet FROM users WHERE userid=9002"))
+                        traffic=len(requests);financial=sql("CHECKSUM TABLE pays,orders_list,service_operations,wallet_entries,discount_redemptions,discounts")
+                        observed=php(mode,'commercial_quote',request=dict(customer_id=9002,route=route,order_id=subject,offer_id=int(offer)))['ordinary']
+                        assert observed['status']=='conditional' and observed['final_price_toman'] is None,observed
+                        assert 'promotion_cross_addon_native_unavailable' in observed['conditional_reasons'],observed
+                        assert len(requests)==traffic and sql("CHECKSUM TABLE pays,orders_list,service_operations,wallet_entries,discount_redemptions,discounts")==financial
                         r=php(mode,'telegram_addon_quote',actor=9002,callback=callback)
                         assert r['messages'],r
                         h,pid,price=sql("SELECT hash_id,id,price FROM pays WHERE user_id=9002 ORDER BY id DESC LIMIT 1").split('\t')
@@ -4864,14 +4900,21 @@ DELIMITER ;
                     rid=promo_rule('auto',['auto_renew'],{'volume':{'kind':'fixed','value':2},'days':{'kind':'fixed','value':4}})
                     sql(f"UPDATE orders_list SET notif=1,autoRenew='on' WHERE id={target}")
                     native(target)['used_traffic']=native(target)['data_limit']
+                    traffic=len(requests);financial=sql("CHECKSUM TABLE pays,orders_list,service_operations,wallet_entries,discount_redemptions,discounts")
+                    observed=php(mode,'commercial_quote',request=dict(customer_id=9002,route='auto_renew',order_id=target))['ordinary']
+                    assert observed['status']=='conditional' and observed['final_price_toman']==80,observed
+                    assert len(requests)==traffic and sql("CHECKSUM TABLE pays,orders_list,service_operations,wallet_entries,discount_redemptions,discounts")==financial
                     r=php(mode,'auto',order=target,owner=9002,bot_state={'renewAutoState':'on','agencyState':'off'})
                     assert r['status']=='funded',r
                     op=r['id'];q=promo_quote(op)
+                    assert observed['units']['volume_bytes']['effective_per_item']==q['volume']*1073741824,observed
+                    assert observed['units']['duration_seconds']['effective_per_item']==q['days']*86400,observed
                     assert (q['price'],q['volume'],q['days'])==(80,4,34),q
                     promo_pause(rid);promo_complete(op);promo_one_usage(rid,op)
                     assert native(target)['data_limit']==4*1073741824
                     assert sql("SELECT CONCAT(price,':',volume_bytes,':',duration_seconds) FROM server_plans WHERE id=7")=='100:2147483648:2592000'
                     cases.append(mode+'_campaign_auto_renewal_uses_same_funding_and_native_pipeline')
+                    cases.append(mode+'_commercial_quote_managed_and_automatic_native_oracle_no_provider_reads_or_writes')
                     pid=php(mode,'checkout_insert',hash=mode+'-receipt-labels',type='BUY_SUB',price=100)
                     assert pid>0 and php(mode,'checkout_manual',pay=pid,submit=False)
                     quote=php(mode,'original_receipt_quote',pay=pid,mode='standard')

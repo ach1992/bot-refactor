@@ -180,7 +180,7 @@ function achbotPromotionDraftFacts(mysqli $db,array $row,int $actor,string $acti
         if ($id!==null && (!$current || !hash_equals(achbotPromotionRuleRevision($current),$revision)))
             throw new DomainException('promotion_draft_target_changed');
         $candidate=achbotPromotionAdminValidationRow($draft,$current,$now);
-        if ($id===null && in_array($mode,['coupon','gift'],true) && achbotProviderRow($db,"SELECT id FROM discounts WHERE hash_id=? AND rule_mode IN ('coupon','gift') AND archived_at IS NULL LIMIT 1",'s',[$candidate['hash_id']])) throw new DomainException('discount_code_exists');
+        if ($id===null && in_array($mode,['coupon','gift'],true) && achbotDiscountCodeConflict($db,$candidate['hash_id'])) throw new DomainException('discount_code_exists');
         $config=achbotPromotionRuleConfig($candidate,$now);
         $targets=achbotPromotionAdminTargets($db,$config,$locked,$inspect);
         if ($locked && $id!==null) {

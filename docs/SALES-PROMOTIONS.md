@@ -146,6 +146,168 @@ A zero-price legitimate commercial confirmation does not create a fake
 debit. Wallet recharge, trials, manual grants and unrelated operations
 are not automatically promoted.
 
+## Native read-only commercial quote and offer simulation
+
+The trusted application adapter can import
+`src/Finance/CommercialQuote.php`. It exposes the following PHP read
+contract; this is not a public HTTP endpoint, an admission token, a new
+database or a separate pricing service. The caller supplies an authorized
+bot-instance connection and its trusted primary administrator identity.
+The normal checkout keeps ownership of all writes, reservation and
+admission-time validation.
+
+- `achbotCommercialQuoteRead($db, $primary, $request, $scenario = null,
+  $configuration = null)` returns one observed quote.
+- `achbotCommercialQuoteVisit($db, $primary, $requests, $visit,
+  $scenario = null, $configuration = null)` streams an iterable of
+  requests to a callback and returns counts. It shares one consistent
+  read-only SQL snapshot and the active campaign lookup, reuses immutable
+  observed campaign definitions, ordering, hold totals and normalized
+  payment configuration within the snapshot. Internal work pages share
+  native audience selection, unique owner reads, indexed allowance
+  aggregation and matching plan lookups. Explicit coupon lookup and
+  shared-code owner facts are reused only within the work page, retaining
+  the Native code collation and ambiguity behavior. Each customer retains its own
+  eligibility, price, capacity and payment evidence; repeated requests
+  are returned in their original order. Page observations are released
+  as the stream advances. An existing caller-owned transaction must
+  already be a consistent read-only snapshot. The visitor may buffer an
+  internal page of requests; it does not impose a record count limit or
+  retain the results. A failing input iterator preserves the produced
+  prefix and propagates the failure rather than returning a complete
+  summary. The caller owns external
+  delivery, authorization, pagination, deduplication and batch failure
+  handling. Optional configuration is trusted local configuration, never
+  a client-supplied credential; missing hosted evidence stays unknown.
+- The observation creates no pay row, draft, invoice, order, operation,
+  allowance hold, wallet movement or promotion rule. It does not call
+  PasarGuard, Telegram or payment providers, even for add-ons and automatic
+  renewal. No simulated ID is usable in a real checkout.
+
+Example request (illustrative identities):
+
+```json
+{"customer_id":1001,"route":"standard","plan_id":7,"quantity":3,"purchase_mode":"much"}
+```
+
+Every request has the customer numeric ID and route. Standard uses an
+actual saleable plan, optional exact server/category selectors, quantity
+(default 1) and purchase mode (`none`, `one`, `much`; default
+`much` for bulk, otherwise `none`). Custom additionally needs whole
+positive `days` and `volume` in GB, and uses its native single-purchase
+mode and configured rates. Renewal and automatic renewal use the
+customer-owned `order_id`; the `day` and `volume` routes also need
+the exact configured `offer_id`. `coupon_code` is optional and
+explicit; the engine never silently searches for the best coupon and
+automatic renewal cannot apply one.
+
+The response includes `observed_at`, `evaluated_at`, `ordinary`
+and optionally `prospective`. Each result distinguishes:
+
+- `qualified`: the price and benefits are known from current local
+  source facts. This does not grant admission or prove payment/provider
+  availability.
+- `conditional`: a stated scenario or unavailable condition prevents
+  an unconditional conclusion. `final_price_toman` is null when a
+  missing fact can change the payable amount or units; a separately
+  labeled `conditional_price_toman` is an illustrative candidate, not
+  the final checkout price. Known local prices can still accompany
+  automatic-renewal trigger uncertainty or explicit future-policy
+  assumptions.
+- `ineligible` or `unavailable`: respectively a rejected local
+  condition or evidence that cannot be resolved. Invalid requests and
+  invalid scenario definitions raise validation errors; source storage
+  failure is not converted into a negative eligibility fact. A known
+  unsupported/disabled offering is distinct from missing or inconsistent
+  Native identity evidence; the latter remains unavailable. A failed
+  storage observation interrupts the result stream rather than completing
+  it with a false negative or an invented summary.
+
+The quote projects base after native agency pricing, final amount,
+catalogue reference, selected rule and group revisions, monetary savings,
+configured caps that bind the calculated grant, and observed remaining
+allowance/holds. Payment-method evidence distinguishes allowance,
+additional action, denial and deferral. Units include per-item purchased,
+effective and bonus duration in seconds and volume in bytes; bulk totals
+are exact decimal strings so large aggregate units do not overflow.
+Unlimited renewal volume is represented explicitly. Conditional units
+and candidate campaigns/coupons are labeled. Private coupon codes,
+provider connection data and payment hashes are not returned.
+
+For an add-on, Native resolves the selected row and local scope
+precedence. A price can be known when no possible stronger scope can
+change that selection, while execution remains conditional on Native
+entitlement. A possibly stronger group-specific offer or unresolved
+cross-dimensional benefit makes the price conditional. No fabricated
+Native observation is used to qualify that price. Payment projection
+carries the same price qualification. Automatic renewal reports local
+price and wallet sufficiency, not whether the actual renewal cycle is due or claimable. A valid
+zero-price renewal needs no debit even for a customer with existing
+signed debt; positive-price renewal requires sufficient Wallet balance.
+Actual checkout/admission still obtains its required authenticated evidence
+and revalidates all current policies. The read contract does not require
+a separate provider check by the CRM.
+
+A prospective campaign is supplied as an optional scenario; for example:
+
+```json
+{
+  "mode": "campaign",
+  "terms": {
+    "title": "Illustrative proposal",
+    "type": "percent",
+    "amount": 30,
+    "priority": 10,
+    "remaining": 100,
+    "limit": 1,
+    "config": {"routes": ["standard"], "stack": true}
+  },
+  "prospective_group": {"kind": "users", "ids": [1001]}
+}
+```
+
+The scenario uses the same authoring validation row and typed rule/group
+owner. It may name an existing `rule_id` with optional
+`expected_revision` to compare an edit against its current policy,
+retaining original usage and holds. Existing coupon codes are immutable;
+an ambiguous existing code remains ambiguous in the scenario, just as
+in actual Checkout. New coupon scenarios use `mode: "coupon"` and a new `terms.code`,
+entered explicitly in the quote request to apply. Accepted terms are the
+native title, config, monetary type/amount/min/cap, schedule start/end,
+priority and remaining/per-user limit. A new scenario may specify
+`relative_duration` (seconds). Other terms retain their current/default
+native values. `prospective_group` is an optional transient typed
+definition OR-composed with the named groups; it creates no saved group.
+The observation resolves its reachable saved-group definitions once.
+`prospective_group_revisions` records their actual revisions (null for
+unavailable dependencies); the scenario revision binds both named and
+transitive prospective group evidence.
+A new campaign has no persisted ID: when priorities tie, the scenario
+assumes it sorts after existing rules. Optional future `evaluation_at`
+uses current observed facts with hypothetical time, not a future
+database snapshot or guarantee of eligibility.
+
+Ordinary and prospective prices are independently evaluated at the same
+instant with the same current inputs. `incremental_saving_toman` is null
+when either final amount is unknown. Once the shared offering and
+customer facts are resolved, an unavailable ordinary rule does not
+prevent independent evaluation of the proposed terms, or vice versa.
+A failed shared base remains unavailable or ineligible on both sides.
+`offer_outcome` distinguishes an applied, displaced, ineligible, unknown
+or not explicitly requested proposal, and includes eligibility evidence and binding caps. A higher
+priority uncertain candidate is not misrepresented as a definitive
+lower-priority winner. Stream counts count requests, not unique people;
+each hypothetical request observes the same available allowance. They do
+not allocate or promise collective capacity. CRM can aggregate price and
+unit distributions from the stream without a second eligibility engine.
+
+The disposable source-real regression is
+`python3 tools/test_current_commercial_quote.py`, also part of the
+commercial regression suite. It compares current quote output with the
+real checkout, tests hypothetical rules and unknown evidence, and checks
+business-table checksums using a SELECT-only source user. The CRM's
+transport/discovery adapter is separately owned by its integration work.
+
 ## Build reusable audiences
 
 Customer groups are reusable, dynamically evaluated definitions. The

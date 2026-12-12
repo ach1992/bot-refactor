@@ -275,6 +275,8 @@ function achbotProviderLegacyCutoverMutationValid(mysqli $db,array $e,array $acc
             if (!array_key_exists($field,$held['identity']) ||
                 $held['identity'][$field]!==$value) return false;
         return true;
+    } catch (AchbotProviderStorageException $error) {
+        throw $error;
     } catch (Throwable $error) {
         return false;
     }
@@ -365,6 +367,8 @@ function achbotProviderLegacyCutoverEvidence(mysqli $db,array $e,array $account)
             $e['order_id']!==null || (int)$e['plan_id']!==0)
             throw new RuntimeException();
         return $refs;
+    } catch (AchbotProviderStorageException $exception) {
+        throw $exception;
     } catch (Throwable $exception) {
         throw new RuntimeException('provider_legacy_cutover_provenance_invalid');
     }

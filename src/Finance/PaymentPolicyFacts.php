@@ -95,15 +95,24 @@ function achbotMethodPolicyRoute(string $type): ?string {
 }
 
 /** Use the same caller-owned transaction and one unique current actor.
- * Memoization belongs only to this locked evaluation snapshot; never
+ * Memoization belongs only to this evaluation snapshot; never
  * store this context in globals or reuse it after a write/commit. */
-function achbotMethodPolicyContext(mysqli $db,int $actor,int $amount,?string $route,int $now,bool $final=true): ?array {
+function achbotMethodPolicyContext(mysqli $db,int $actor,int $amount,?string $route,int $now,bool $final=true,?array $observedUser=null): ?array {
     if ($actor<=0 || $amount<0 || $now<=0) return null;
-    $s=achbotProviderStatement($db,'SELECT * FROM users'.($final?' FORCE INDEX (idx_users_userid_v1)':'').
-        ' WHERE userid=? LIMIT 2'.($final?' FOR UPDATE':''),'i',[$actor]);
-    $rows=$s->get_result()->fetch_all(MYSQLI_ASSOC);$s->close();
-    if (count($rows)!==1) return null;
-    $row=$rows[0];$id=(int)$row['id'];
+    if ($observedUser!==null) {
+        // Only the read-side owner of this same snapshot supplies a
+        // source-verified unique row. Never substitute it at admission.
+        if ($final||(int)$observedUser['userid']!==$actor||(int)$observedUser['id']<=0)
+            throw new LogicException('payment_policy_observation_context');
+        $row=$observedUser;
+    } else {
+        $s=achbotProviderStatement($db,'SELECT * FROM users'.($final?' FORCE INDEX (idx_users_userid_v1)':'').
+            ' WHERE userid=? LIMIT 2'.($final?' FOR UPDATE':''),'i',[$actor]);
+        $rows=$s->get_result()->fetch_all(MYSQLI_ASSOC);$s->close();
+        if (count($rows)!==1) return null;
+        $row=$rows[0];
+    }
+    $id=(int)$row['id'];
     $customerMemo=[];$historyMemo=[];
     $customer=static function(array $args) use ($db,$id,$now,$final,&$customerMemo): ?bool {
         $key=achbotMethodPolicyFingerprint($args);

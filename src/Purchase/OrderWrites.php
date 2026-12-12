@@ -169,10 +169,8 @@ if (!function_exists('achbotImportedOrderOrigin')) {
     /** Absent is legacy; malformed or duplicate present evidence is never legacy. */
     function achbotImportedOrderOrigin(mysqli $db,int $orderId,bool $lock=false): ?array {
         $key=achbotServiceOriginKey($orderId);
-        $q=$db->prepare('SELECT id,type,value FROM setting WHERE type=? LIMIT 2'.($lock?' FOR UPDATE':''));
-        if (!$q) throw new RuntimeException('service_origin_read_unavailable');
-        $q->bind_param('s',$key);
-        if (!$q->execute()) {$q->close();throw new RuntimeException('service_origin_read_unavailable');}
+        require_once __DIR__.'/../Panel/ProviderStorage.php';
+        $q=achbotProviderStatement($db,'SELECT id,type,value FROM setting WHERE type=? LIMIT 2'.($lock?' FOR UPDATE':''),'s',[$key]);
         $rows=$q->get_result()->fetch_all(MYSQLI_ASSOC);$q->close();
         if (!$rows) return null;
         if (count($rows)!==1 || $rows[0]['type']!==$key || !is_string($rows[0]['value']) || strlen($rows[0]['value'])>4096)
@@ -219,16 +217,24 @@ if (!function_exists('achbotImportedOrderOrigin')) {
      * Verified imported/relocated references keep their own origin; historical
      * migrated paid references and explicitly created administrator bulk
      * accounts retain their previously established paid-plan eligibility. */
-    function achbotOrderMayUsePaidPlan(mysqli $db,array $order,bool $lock=false): bool {
-        if ((int)($order['status']??0)!==1 || (int)($order['provider_effect_id']??0)<=0) return false;
+    function achbotOrderMayUsePaidPlan(mysqli $db,array $order,bool $lock=false,bool $strictObservation=false): bool {
+        if ((int)($order['status']??0)!==1) return false;
+        if ((int)($order['provider_effect_id']??0)<=0) {
+            if ($strictObservation) throw new RuntimeException('provider_order_identity_unavailable');
+            return false;
+        }
         require_once __DIR__.'/../Services/Ownership.php';
         $id=(int)$order['id'];
         $account=achbotProviderAccountByOrder($db,$id,$lock);
-        if (!$account || !in_array($account['state'],['linked','mutating'],true) ||
+        if (!$account ||
             $account['effect_id']!==(int)$order['provider_effect_id'] ||
             $account['remote_user_id']!==(int)$order['provider_remote_user_id'] ||
             $account['remote_created_at']!==$order['provider_remote_created_at'] ||
-            $account['remote_username']!==$order['remark']) return false;
+            $account['remote_username']!==$order['remark']) {
+            if ($strictObservation) throw new RuntimeException('provider_order_identity_unavailable');
+            return false;
+        }
+        if (!in_array($account['state'],['linked','mutating'],true)) return false;
         // Importing a link cannot turn an ordinary trial into a commercial service.
         if ($account['source_kind']==='free_trial') return false;
         // An imported local reference has its own proven origin, even when
@@ -307,41 +313,60 @@ if (!function_exists('achbotImportedOrderOrigin')) {
  * retain their original plan only within the already verified physical panel.
  */
 function achbotValidPlanForOrder(\mysqli $db,array $order,int $planId,bool $lock=false,
-    bool $sameLogicalServer=true,bool $allowCurrentInactive=false,bool $allowUnlimitedVolume=false): ?array {
+    bool $sameLogicalServer=true,bool $allowCurrentInactive=false,bool $allowUnlimitedVolume=false,bool $strictObservation=false): ?array {
     if ($planId<=0 || (int)($order['status']??0)!==1) return null;
     $historical=$allowCurrentInactive && (int)($order['fileid']??0)===$planId;
-    $stmt=$db->prepare('SELECT p.*,c.type AS provider_type,i.active AS server_active,i.state AS server_state
-        FROM server_plans p JOIN server_info i ON i.id=p.server_id
-        JOIN server_config c ON c.id=p.server_id
-        WHERE p.id=? AND p.price>0'.($historical?'':' AND p.active=1').($lock?' FOR UPDATE':''));
-    $stmt->bind_param('i',$planId);$stmt->execute();$plan=$stmt->get_result()->fetch_assoc();$stmt->close();
-    if (!$plan || (int)$plan['server_active']!==1 ||
-        !achbotSupportsProviderType($plan['provider_type']) ||
+    $join=$strictObservation?'LEFT JOIN':'JOIN';
+    $plan=achbotProviderRow($db,'SELECT p.*,c.type AS provider_type,i.active AS server_active,i.state AS server_state
+        FROM server_plans p '.$join.' server_info i ON i.id=p.server_id
+        '.$join.' server_config c ON c.id=p.server_id
+        WHERE p.id=? AND p.price>0'.($historical?'':' AND p.active=1').($lock?' FOR UPDATE':''),'i',[$planId]);
+    if (!$plan || ($plan['server_active']!==null &&
+        ((int)$plan['server_active']!==1 || !in_array((int)$plan['server_state'],[1,2],true))) ||
         achbotPlanUnit($plan,'days')===null ||
-        achbotPlanUnit($plan,'volume',$allowUnlimitedVolume)===null ||
-        !achbotSupportsPlan($db,$planId,(int)$plan['server_id'],$lock,$historical) ||
-        !in_array((int)$plan['server_state'],[1,2],true))
-        return null;
+        achbotPlanUnit($plan,'volume',$allowUnlimitedVolume)===null) return null;
     $orderServer=(int)($order['server_id']??0);$planServer=(int)$plan['server_id'];
+    // A relocated reference must still have both its historical plan and
+    // its current logical server observed. Observe known local exclusions
+    // before missing registry evidence; the ordinary lock/read order stays
+    // unchanged for admission.
+    $readServer=static fn()=>achbotProviderRow($db,'SELECT i.active,i.state,c.type FROM server_info i '.
+        $join.' server_config c ON c.id=i.id WHERE i.id=?'.($lock?' FOR UPDATE':''),'i',[$orderServer]);
+    $server=null;
+    if ($strictObservation) {
+        if ($sameLogicalServer && $orderServer!==$planServer) return null;
+        $server=$orderServer===$planServer?
+            ['active'=>$plan['server_active'],'state'=>$plan['server_state'],'type'=>$plan['provider_type']]:$readServer();
+        if ($server!==null && $server['active']!==null &&
+            ((int)$server['active']!==1 || !in_array((int)$server['state'],[1,2],true))) return null;
+    }
+    if (!achbotSupportsProviderType($plan['provider_type'],$strictObservation)) return null;
+    if ($strictObservation) {
+        if ($server===null || $server['active']===null || $plan['server_active']===null)
+            throw new RuntimeException('provider_server_identity_unavailable');
+        if ($orderServer!==$planServer && !achbotSupportsProviderType($server['type'],true)) return null;
+    }
+    if (!achbotSupportsPlan($db,$planId,$planServer,$lock,$historical,$strictObservation)) return null;
     if ($orderServer!==$planServer &&
-        ($sameLogicalServer || !achbotSameProviderPanel($db,$orderServer,$planServer))) return null;
-    $stmt=$db->prepare('SELECT i.active,i.state,c.type FROM server_info i JOIN server_config c ON c.id=i.id WHERE i.id=?'.($lock?' FOR UPDATE':''));
-    $stmt->bind_param('i',$orderServer);$stmt->execute();$server=$stmt->get_result()->fetch_assoc();$stmt->close();
-    if (!$server || (int)$server['active']!==1 ||
-        !achbotSupportsProviderType($server['type']) ||
-        !in_array((int)$server['state'],[1,2],true)) return null;
+        ($sameLogicalServer || !achbotSameProviderPanel($db,$orderServer,$planServer,$strictObservation))) return null;
+    if (!$strictObservation) {
+        $server=$readServer();
+        if (!$server || (int)$server['active']!==1 ||
+            !achbotSupportsProviderType($server['type']) ||
+            !in_array((int)$server['state'],[1,2],true)) return null;
+    }
     return $plan;
 }
 function achbotPaidPlanForOrder(\mysqli $db,array $order,int $planId,bool $lock=false,
-    bool $sameLogicalServer=true,bool $allowCurrentInactive=false,bool $allowUnlimitedVolume=false): ?array {
+    bool $sameLogicalServer=true,bool $allowCurrentInactive=false,bool $allowUnlimitedVolume=false,bool $strictObservation=false): ?array {
     if ($planId<=0 || (int)($order['status']??0)!==1 ||
-        !achbotOrderMayUsePaidPlan($db,$order,$lock)) return null;
-    return achbotValidPlanForOrder($db,$order,$planId,$lock,$sameLogicalServer,$allowCurrentInactive,$allowUnlimitedVolume);
+        !achbotOrderMayUsePaidPlan($db,$order,$lock,$strictObservation)) return null;
+    return achbotValidPlanForOrder($db,$order,$planId,$lock,$sameLogicalServer,$allowCurrentInactive,$allowUnlimitedVolume,$strictObservation);
 }
 /** A selected existing plan may retain unlimited volume. Individual
  * operations still validate their actual Native entitlement and units. */
-function achbotSelectedPaidPlan(\mysqli $db,array $order,bool $lock=false): ?array {
-    return achbotPaidPlanForOrder($db,$order,(int)($order['fileid']??0),$lock,false,true,true);
+function achbotSelectedPaidPlan(\mysqli $db,array $order,bool $lock=false,bool $strictObservation=false): ?array {
+    return achbotPaidPlanForOrder($db,$order,(int)($order['fileid']??0),$lock,false,true,true,$strictObservation);
 }
 
 /** One operation-policy switch used by both presentation and new admission.
@@ -358,11 +383,11 @@ function achbotManagedServicePolicyAllows(string $kind,array $states,bool $autom
 
 /** New managed commands use an eligible commercial subject and selected
  * plan. Current locking state is supplied by the caller, never by a callback. */
-function achbotManagedServicePlan(mysqli $db,array $order,string $kind,array $states,bool $lock=false,bool $automatic=false): ?array {
+function achbotManagedServicePlan(mysqli $db,array $order,string $kind,array $states,bool $lock=false,bool $automatic=false,bool $strictObservation=false): ?array {
     if (!achbotManagedServicePolicyAllows($kind,$states,$automatic)) return null;
     if ($lock) {
         $owner=achbotProviderRow($db,'SELECT step FROM users FORCE INDEX (idx_users_userid_v1) WHERE userid=? FOR UPDATE','i',[(int)$order['userid']]);
         if (!$owner || $owner['step']==='banned') return null;
     }
-    return achbotSelectedPaidPlan($db,$order,$lock);
+    return achbotSelectedPaidPlan($db,$order,$lock,$strictObservation);
 }

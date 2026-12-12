@@ -119,9 +119,12 @@ function achbotAddonBeginRangeTransaction(mysqli $db): bool {
     return $db->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ') && $db->begin_transaction();
 }
 function achbotAddonQuantityRowsLocked(mysqli $db,string $kind,int $units): array {
+    return achbotAddonQuantityRows($db,$kind,$units,true);
+}
+function achbotAddonQuantityRows(mysqli $db,string $kind,int $units,bool $locked=false): array {
     $table=achbotAddonTable($kind);
     $index=$kind==='day'?'uq_addon_day_units_scope':'uq_addon_volume_units_scope';
-    $q=achbotProviderStatement($db,"SELECT * FROM $table FORCE INDEX ($index) WHERE volume=? FOR UPDATE",
+    $q=achbotProviderStatement($db,"SELECT * FROM $table FORCE INDEX ($index) WHERE volume=?".($locked?' FOR UPDATE':''),
         'i',[$units]);
     try {
         $result=$q->get_result();
@@ -160,6 +163,49 @@ function achbotAddonCheckWriteLocked(mysqli $db,string $kind,?array $original,ar
     }
 }
 
+/** Same local candidate validity and scope precedence for actual checkout
+ * and a read-only observation. Provider authority is a separate fact. */
+function achbotAddonCandidateRow(string $kind,array $row,int $serverId,?int $now=null): ?array {
+    $units=achbotWholeServiceUnits($row['volume'],$kind==='day'?achbotServiceDaysMax($now):achbotServiceVolumeMax());
+    if ($units===null||!is_numeric($row['price'])||(int)$row['price']<0||(int)$row['price']>2147483647) return null;
+    // An invalid offer for another known server must not poison this one.
+    if ($row['server_id']!==null&&ctype_digit((string)$row['server_id'])&&
+        (int)$row['server_id']>0&&(int)$row['server_id']!==$serverId) return null;
+    try {$scope=achbotAddonScopeRow($row);}
+    catch (RuntimeException $e) {return ['units'=>$units,'error'=>$e];}
+    if ($scope['server_id']!==null&&$scope['server_id']!==$serverId) return null;
+    $rank=$scope['server_id']===null?1:($scope['groups']===null?2:3);
+    return ['units'=>$units,'rank'=>$rank,'offer'=>[
+        'id'=>(int)$row['id'],'volume'=>$units,'price'=>(int)$row['price'],
+        'scope_hash'=>$scope['scope_hash'],'scope_server_id'=>$scope['server_id'],'scope_groups'=>$scope['groups']]];
+}
+/** Observe the exact chosen local offer without inventing a Group-set.
+ * A known stronger or ambiguous applicable scope cannot win. A possible
+ * stronger Group scope makes the selected price conditional; unrelated
+ * Group sets cannot defeat a selected exact Group match. */
+function achbotAddonLocalSelection(mysqli $db,string $kind,int $serverId,int $offerId,int $now): ?array {
+    achbotAddonSchema($db);
+    $table=achbotAddonTable($kind);
+    $row=achbotProviderRow($db,"SELECT * FROM $table WHERE id=?",'i',[$offerId]);
+    $selected=$row===null?null:achbotAddonCandidateRow($kind,$row,$serverId,$now);
+    if ($selected===null||isset($selected['error'])) return null;
+    $conditional=$selected['rank']===3;$revisions=[];
+    foreach (achbotAddonQuantityRows($db,$kind,$selected['units']) as $other) {
+        $candidate=achbotAddonCandidateRow($kind,$other,$serverId,$now);
+        if ($candidate===null) continue;
+        if (isset($candidate['error'])) return null;
+        $revisions[(int)$other['id']]=achbotAddonOfferRevision($kind,$other);
+        if ((int)$other['id']===$offerId) continue;
+        if ($candidate['rank']<3) {
+            if ($candidate['rank']>=$selected['rank']) return null;
+        } elseif ($selected['rank']<3) $conditional=true;
+        elseif ($candidate['offer']['scope_groups']===$selected['offer']['scope_groups']) return null;
+    }
+    ksort($revisions,SORT_NUMERIC);
+    return ['row'=>$row,'offer'=>$selected['offer'],'scope_conditional'=>$conditional,
+        'scope_revision'=>hash('sha256',json_encode($revisions,JSON_THROW_ON_ERROR))];
+}
+
 /** Fetching every candidate also detects duplicated/conflicting offers; no lowest-price selection. */
 function achbotAddonCatalog(mysqli $db,string $kind,array $context,?array $rows=null): array {
     $table=achbotAddonTable($kind);
@@ -171,47 +217,33 @@ function achbotAddonCatalog(mysqli $db,string $kind,array $context,?array $rows=
     }
     $found=[];$blocked=[];$verifiedPgGroups=null;
     foreach($rows as $r) {
-        $units=achbotWholeServiceUnits($r['volume'],$kind==='day'?achbotServiceDaysMax():achbotServiceVolumeMax());
-        if ($units===null || !is_numeric($r['price']) || (int)$r['price']<0 ||
-            (int)$r['price']>2147483647) continue;
-        // Do not let an invalid offer for another server poison this list.
-        if ($r['server_id']!==null && ctype_digit((string)$r['server_id']) &&
-            (int)$r['server_id']>0 && (int)$r['server_id']!==$context['server_id']) continue;
-        try { $scope=achbotAddonScopeRow($r); }
-        catch (RuntimeException $error) {
-            // A malformed potentially applicable row blocks only its own
-            // quantity, not other valid quantities. Never guess its price/scope.
+        $candidate=achbotAddonCandidateRow($kind,$r,$context['server_id']);
+        if ($candidate===null) continue;
+        $units=$candidate['units'];
+        if (isset($candidate['error'])) {
             $blocked[$units]=true;
             achbotDiagnosticEvent('achbot.addon.catalog_deferred',[
                 'operational_ref'=>'addon:'.$kind.':'.(int)$r['id'],
-                'server_id'=>(int)$context['server_id']]+achbotDiagnosticLocalFailure($error),'warning');
+                'server_id'=>(int)$context['server_id']]+achbotDiagnosticLocalFailure($candidate['error']),'warning');
             continue;
         }
-        $rank=0;
-        if ($scope['server_id']===null) $rank=1;
-        elseif ($scope['server_id']!==$context['server_id']) continue;
-        elseif ($scope['groups']===null) $rank=2;
-        elseif ($context['provider']==='pasarguard' && $scope['groups']===$context['groups']) {
+        $rank=$candidate['rank'];$offer=$candidate['offer'];
+        if ($rank===3) {
+            if ($context['provider']!=='pasarguard'||$offer['scope_groups']!==$context['groups']) continue;
             if ($verifiedPgGroups===null) {
-                if (is_array($context['pg_groups_checked']??null)) {
-                    $verifiedPgGroups=$context['pg_groups_checked'];
-                } else {
+                if (is_array($context['pg_groups_checked']??null)) $verifiedPgGroups=$context['pg_groups_checked'];
+                else {
                     if (!is_array($context['pg_panel']??null))
                         throw new RuntimeException('addon_native_group_catalog_unavailable');
-                    // The same provider-authorized Group set governs scope
-                    // creation, catalog visibility, quote and settlement.
+                    // The same authorized Group set governs actual selection.
                     $check=achbotPgCheck($context['pg_panel']);
                     if (($check['success']??false)!==true)
                         throw new RuntimeException('addon_native_group_catalog_unverified');
                     $verifiedPgGroups=achbotPgEligibleGroupIds($check);
                 }
             }
-            if (array_diff($scope['groups'],$verifiedPgGroups)) continue;
-            $rank=3;
-        } else continue;
-        $offer=['id'=>(int)$r['id'],'volume'=>$units,'price'=>(int)$r['price'],
-            'scope_hash'=>$scope['scope_hash'],'scope_server_id'=>$scope['server_id'],
-            'scope_groups'=>$scope['groups']];
+            if (array_diff($offer['scope_groups'],$verifiedPgGroups)) continue;
+        }
         if (!isset($found[$units]) || $rank>$found[$units]['rank'])
             $found[$units]=['rank'=>$rank,'offer'=>$offer,'ambiguous'=>false];
         elseif ($rank===$found[$units]['rank'])

@@ -118,13 +118,20 @@ function achbotDiscountCodeLease(mysqli $db,string $code): string {
     if (!preg_match('/\A[A-Za-z0-9_]{1,100}\z/D',$code)) throw new InvalidArgumentException('discount_code_invalid');
     return achbotDatabaseLockName($db,'discount-code:'.strtolower($code));
 }
+/** Observe the shared case-insensitive namespace without taking a
+ * lease or mutating allowance. Creation still holds its existing lease
+ * and uses the locking form at the definitive write. */
+function achbotDiscountCodeConflict(mysqli $db,string $code,bool $locked=false): bool {
+    return achbotProviderRow($db,"SELECT id FROM discounts WHERE hash_id=? AND rule_mode IN ('coupon','gift')
+        AND archived_at IS NULL LIMIT 1".($locked?' FOR UPDATE':''),'s',[$code])!==null;
+}
 function achbotDiscountInsertCouponLocked(mysqli $db,array $c): int {
     $lease=achbotDiscountCodeLease($db,$c['hash_id']);
     if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==1 ||
         (int)(achbotProviderRow($db,'SELECT IS_USED_LOCK(?)=CONNECTION_ID() AS held','s',[$lease])['held']??0)!==1)
         throw new DomainException('discount_code_lease_required');
     if (achbotDiscountTerms($c)===null) throw new DomainException('discount_configuration_invalid');
-    if (achbotProviderRow($db,"SELECT id FROM discounts WHERE hash_id=? AND rule_mode IN ('coupon','gift') AND archived_at IS NULL LIMIT 1 FOR UPDATE",'s',[$c['hash_id']]))
+    if (achbotDiscountCodeConflict($db,$c['hash_id'],true))
         throw new DomainException('discount_code_exists');
     $q=achbotProviderStatement($db,"INSERT INTO discounts
         (hash_id,type,amount,expire_date,expire_count,can_use,audience_type,audience_user_id,target_type,target_id,min_price,max_discount,
@@ -183,15 +190,52 @@ function achbotDiscountUserGrantLocked(mysqli $db,int $rule,int $uid,bool $locke
     return (int)achbotProviderRow($db,"SELECT COALESCE(SUM(amount),0) AS n FROM discount_allowance_adjustments FORCE INDEX (idx_discount_allowance_user)
         WHERE discount_id=? AND userid=? AND kind='user_grant'".($locked?' FOR UPDATE':''),'ii',[$rule,$uid])['n'];
 }
-function achbotDiscountCapacityLocked(mysqli $db,array $rule,int $uid,bool $locked=true): ?string {
+/** The same capacity decision for the original locked path and read-side
+ * observations. Finite remaining allowance includes live holds; restored
+ * or released entries do not use a customer's current allowance. */
+function achbotDiscountGlobalCapacity(int $remaining,int $held): ?string {
+    return $remaining!==-1&&$remaining<=$held?'discount_not_found':null;
+}
+function achbotDiscountUserCapacity(int $limit,int $used,int $grant): ?string {
+    return $limit!==-1&&$used>=$limit&&$used-$limit>=$grant?'discount_user_limit':null;
+}
+function achbotDiscountCapacityLocked(mysqli $db,array $rule,int $uid,bool $locked=true,?int $observedHeld=null): ?string {
+    if ($locked&&$observedHeld!==null) throw new LogicException('discount_observation_capacity');
     $id=(int)$rule['id'];$remaining=(int)$rule['expire_count'];$limit=(int)$rule['can_use'];
-    if ($remaining!==-1 && $remaining<=achbotDiscountHeldLocked($db,$id,$locked)) return 'discount_not_found';
+    if ($remaining!==-1 && ($reason=achbotDiscountGlobalCapacity($remaining,$observedHeld??achbotDiscountHeldLocked($db,$id,$locked)))!==null)
+        return $reason;
     if ($limit===-1) return null;
     $used=(int)achbotProviderRow($db,"SELECT COUNT(*) AS n FROM discount_redemptions FORCE INDEX (idx_discount_user_quota)
         WHERE discount_id=? AND userid=? AND state IN ('held','consumed')".($locked?' FOR UPDATE':''),'ii',[$id,$uid])['n'];
     $used+=achbotDiscountLegacyCount($rule,$uid);
     $grant=achbotDiscountUserGrantLocked($db,$id,$uid,$locked);
-    return $used>=$limit && $used-$limit>=$grant?'discount_user_limit':null;
+    return achbotDiscountUserCapacity($limit,$used,$grant);
+}
+
+/** Observe a bounded page of independent customers in the caller's one
+ * read-only snapshot. No counter is reserved or assigned to a request.
+ * Aggregate the same indexed journal/grant facts once per rule and page. */
+function achbotDiscountCapacityPage(mysqli $db,array $rule,array $uids,int $held): array {
+    $remaining=(int)$rule['expire_count'];$limit=(int)$rule['can_use'];$id=(int)$rule['id'];
+    $reason=achbotDiscountGlobalCapacity($remaining,$held);
+    $result=array_fill_keys($uids,$reason);
+    if (!$uids||$reason!==null||$limit===-1) return $result;
+    require_once __DIR__.'/../Customers/Audience.php';
+    [$where,$params]=achbotAudienceIn('userid',$uids);
+    $values=[$id,...$params];$types=str_repeat('i',count($values));
+    $used=array_fill_keys($uids,0);$grants=$used;
+    $q=achbotProviderStatement($db,"SELECT userid,COUNT(*) AS n FROM discount_redemptions
+        WHERE discount_id=? AND ".$where." AND state IN ('held','consumed') GROUP BY userid",$types,$values);
+    try {foreach ($q->get_result() as $row) $used[(int)$row['userid']]=(int)$row['n'];}
+    finally {$q->close();}
+    foreach (achbotDiscountLegacyUses($rule) as $uid)
+        if (array_key_exists((string)$uid,$used)) ++$used[(string)$uid];
+    $q=achbotProviderStatement($db,"SELECT userid,COALESCE(SUM(amount),0) AS n FROM discount_allowance_adjustments
+        WHERE discount_id=? AND ".$where." AND kind='user_grant' GROUP BY userid",$types,$values);
+    try {foreach ($q->get_result() as $row) $grants[(int)$row['userid']]=(int)$row['n'];}
+    finally {$q->close();}
+    foreach ($uids as $uid) $result[$uid]=achbotDiscountUserCapacity($limit,$used[$uid],$grants[$uid]);
+    return $result;
 }
 
 /** The quote policy is immutable and operation-bound, including for later

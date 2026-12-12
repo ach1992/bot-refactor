@@ -106,16 +106,25 @@ function achbotMethodPolicyCurrent(array $states,int $now): array {
 /** Current settings and actor facts belong to this transaction snapshot;
  * all method projections share the same clock and memoized facts. */
 function achbotCheckoutPolicySnapshotLocked(mysqli $db,int $actor,string $type,int $amount,array $states,int $now): ?array {
+    return achbotCheckoutPolicySnapshot($db,$actor,$type,$amount,$states,$now,true);
+}
+function achbotCheckoutPolicySnapshot(mysqli $db,int $actor,string $type,int $amount,array $states,int $now,bool $locked,
+    ?array $observedUser=null,?array &$readMemo=null): ?array {
+    if ($locked&&($observedUser!==null||$readMemo!==null)) throw new LogicException('payment_policy_observation_context');
     $route=achbotMethodPolicyRoute($type);
     if ($route===null || $amount<=0) return null;
-    $context=achbotMethodPolicyContext($db,$actor,$amount,$route,$now,true);
+    $context=achbotMethodPolicyContext($db,$actor,$amount,$route,$now,$locked,$observedUser);
     if ($context===null) return null;
-    try {$document=achbotMethodPolicyCurrent($states,$now);}
-    catch (InvalidArgumentException $error) {
-        return ['invalid'=>$error->getMessage()];
+    // The normalized policy is source-global within this read snapshot;
+    // the actor, amount, route and their fact memo always remain local.
+    if ($readMemo!==null&&array_key_exists('policy',$readMemo)) $policy=$readMemo['policy'];
+    else {
+        try {$policy=['document'=>achbotMethodPolicyCurrent($states,$now),'definitions'=>achbotMethodPolicyDefinitions($now)];}
+        catch (InvalidArgumentException $error) {$policy=['invalid'=>$error->getMessage()];}
+        if ($readMemo!==null) $readMemo['policy']=$policy;
     }
-    return ['type'=>$type,'states'=>$states,'context'=>$context,
-        'document'=>$document,'definitions'=>achbotMethodPolicyDefinitions($now)];
+    if (isset($policy['invalid'])) return $policy;
+    return ['type'=>$type,'states'=>$states,'context'=>$context]+$policy;
 }
 /** Flag and route capability are mandatory and cannot be granted by an
  * alternative policy path. Merchant/network availability is checked by

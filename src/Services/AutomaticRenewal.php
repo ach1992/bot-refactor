@@ -119,7 +119,7 @@ function achbotServiceAutoRenewAdmit(mysqli $db,int $orderId,int $userId,array $
             if ((int)$old['userid']!==$userId) throw new RuntimeException('service_auto_cycle_owner');
             $db->rollback();return ['status'=>'already_claimed','id'=>(int)$old['id']];
         }
-        if ($amount>0 && $owner['wallet']<$amount) {
+        if (!achbotServiceWalletSufficient($owner['wallet'],$amount)) {
             // A real refused command records this committed disable event.
             // Do not consume the funded-cycle identity: a later deliberate
             // re-enable can renew the same subscription when balance suffices.

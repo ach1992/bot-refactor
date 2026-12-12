@@ -499,29 +499,44 @@ function achbotCheckoutDraftRequestLocked(mysqli $db,array $pay,array $states): 
  * network names only. The same pure configuration/quote builders are used
  * when issuing the original invoice, with no provider HTTP under locks. */
 function achbotCheckoutPaymentOptionsLocked(mysqli $db,int $actor,string $type,int $price,?array &$phoneNeeded=null): array {
+    return achbotCheckoutPaymentOptions($db,$actor,$type,$price,time(),true,$phoneNeeded);
+}
+function achbotCheckoutPaymentOptions(mysqli $db,int $actor,string $type,int $price,int $now,bool $locked,?array &$phoneNeeded=null,?array $states=null,?array $configuration=null,?array &$evidence=null,
+    ?array $observedUser=null,?array &$readMemo=null): array {
+    if ($locked&&($observedUser!==null||$readMemo!==null)) throw new LogicException('payment_policy_observation_context');
+    $collect=$evidence!==null;if ($collect) $evidence=[];
     $projectPhone=$phoneNeeded!==null;
     if ($projectPhone) $phoneNeeded=[];
     if ($price<=0) return [];
-    $states=achbotPayUxCurrentStatesLocked($db)??[];
-    $snapshot=achbotCheckoutPolicySnapshotLocked($db,$actor,$type,$price,$states,time());
-    $keys=null;$methods=[];
+    $states??=achbotPayUxCurrentDocument($db,'BOT_STATES',$locked)??[];
+    $snapshot=achbotCheckoutPolicySnapshot($db,$actor,$type,$price,$states,$now,$locked,$observedUser,$readMemo);
+    $keys=$readMemo['keys']??null;$methods=[];
     foreach (achbotCheckoutMethodRegistry() as $method=>$definition) {
         $decision=achbotCheckoutPolicyDecision($snapshot,$method);
+        if ($collect) $evidence[$method]=['status'=>$decision['status'],'reason'=>$decision['reason'],
+            'policy_fingerprint'=>$decision['fingerprint']??null];
         if (!in_array($decision['status'],['ALLOW','NEEDS_ACTION'],true)) continue;
         if ($decision['status']==='NEEDS_ACTION' && achbotCheckoutPolicyPhoneAction($decision)===null) continue;
         $networks=[];
         if ($definition['kind']!=='wallet') {
-            $keys??=achbotPayUxCurrentDocumentLocked($db,'PAYMENT_KEYS')??[];
+            if ($keys===null) {
+                $keys=achbotPayUxCurrentDocument($db,'PAYMENT_KEYS',$locked)??[];
+                if ($readMemo!==null) $readMemo['keys']=$keys;
+            }
             $def=$definition['receipt'];
             if (isset($def['manual_quote'])) {
                 $configured=achbotManualConfigurations($method,$keys);
-                if (!$configured) continue;
+                if (!$configured) {if ($collect) $evidence[$method]=array_replace($evidence[$method],['status'=>'DENY','reason'=>'payment_method_unconfigured']);continue;}
                 $networks=array_values(array_filter(array_keys($configured),static fn($network)=>$network!==''));
             } elseif (isset($def['hosted'])) {
                 try {
-                    $inputs=achbotHostedCheckoutInputs($def['hosted'],$price,$keys,$GLOBALS);
+                    $inputs=achbotHostedCheckoutInputs($def['hosted'],$price,$keys,$configuration??($locked?$GLOBALS:[]));
                     ($def['hosted']['quote'])(['price'=>$price],$inputs['quote']);
-                } catch (DomainException $e) {continue;}
+                } catch (DomainException $e) {
+                    if ($collect) $evidence[$method]=array_replace($evidence[$method],['status'=>(!$locked && $configuration===null &&
+                        $e->getMessage()==='checkout_ipn_secret_unavailable')?'DEFERRED':'DENY','reason'=>$e->getMessage()]);
+                    continue;
+                }
             } else continue;
         }
         $methods[$method]=$networks;
