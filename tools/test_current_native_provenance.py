@@ -141,10 +141,15 @@ def run():
                 raw=json.loads(sql("SELECT provider_snapshot FROM service_effects WHERE id="+effect_id))
                 raw["migration"]["tenant"]=value
                 encoded=json.dumps(raw,separators=(",",":"),ensure_ascii=False)
-                digest=hashlib.sha256(encoded.encode()).hexdigest()
+                # Match PHP's original canonical snapshot digest, including
+                # slash and Unicode escaping; the stored input stays unchanged.
+                canonical=subprocess.run(
+                    ["php","-r","echo json_encode(json_decode(stream_get_contents(STDIN),true,64,JSON_THROW_ON_ERROR),JSON_THROW_ON_ERROR);"],
+                    input=encoded,text=True,capture_output=True,check=True).stdout
+                digest=hashlib.sha256(canonical.encode()).hexdigest()
                 sql("UPDATE service_effects SET provider_snapshot="+sqlquote(encoded)+
                     ",request_sha256="+sqlquote(digest)+" WHERE id="+effect_id)
-            for label in ("independent-installation", "Original Brand / 2026"):
+            for label in ("independent-installation", "Original Brand / 2026", "Installation \u03b1"):
                 set_tenant(label)
                 assert check("existing")["shared"] is True
             for invalid in (None, 42, "", "   "):
