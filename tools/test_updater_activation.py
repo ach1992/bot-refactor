@@ -19,6 +19,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import socket
 import ssl
 import subprocess
@@ -140,6 +141,16 @@ def database_cases(work,env,checks):
             'schema_after'=>AchBot\Updater\Database::schema($db),'rollback'=>$m->rollbackCompatible($db)],JSON_THROW_ON_ERROR);
     ''',str(ROOT),str(instance),str(stage),str(backup))
     receipt=json.loads(out);assert receipt['before']=='before' and receipt['after']=='after'
+    # A snapshot must never overwrite an existing recovery artifact.
+    prior=sha((backup/'database.sql').read_bytes())
+    out=php(env,'-d','mysqli.default_socket='+str(work/'mysql.sock'),'-r',r'''
+        require $argv[1].'/src/Updater/Database.php';
+        $cfg=AchBot\Updater\Database::read($argv[2]);$db=$cfg->connect();
+        try { $cfg->snapshot($db,$argv[3],$argv[1]);echo 'unexpected'; }
+        catch (RuntimeException $e) { echo $e->getMessage(); }
+    ''',str(ROOT),str(instance),str(backup))
+    assert out=='database_dump_create_failed' and sha((backup/'database.sql').read_bytes())==prior
+    checks.append('failed_snapshot_preserves_prior_recovery')
     assert receipt['schema']!=receipt['schema_after'] and not receipt['rollback']
     assert set(p.name for p in backup.iterdir())=={'database.sql'}
     assert receipt['backup']['sha256']==sha((backup/'database.sql').read_bytes())
@@ -291,7 +302,9 @@ def web_cases(work,env,checks):
             m['candidate']=sha(identifier.encode())[:40];m['tree']=sha((identifier+'tree').encode())[:40]
             m['update']['predecessor']='v99.0.0'
             m['update']['predecessor_schema_sha256']=before['update']['target_schema_sha256']
-            if kind!='plain':
+            if kind=='postflight_failure':
+                hp.write_text('<?php http_response_code(503);echo "owned fixture failed health";')
+            if kind in ('migration','partial'):
                 payload=stage/'update/migration.php'
                 payload.write_text(MIGRATION.replace('/* FIXTURE_EFFECT */',"throw new RuntimeException('fixture_partial_ddl');" if kind=='partial' else ''))
                 m['update']['migration']='update/migration.php'
@@ -336,6 +349,36 @@ def web_cases(work,env,checks):
             assert req('alpha','pay/checkout.php')[0]==503
             assert sql(work,env,alpha,'SELECT COUNT(*) FROM payment_transactions')=='0'
             assert 'fencing' in req('alpha','update/')[1]
+            # A second click while this worker owns the operation does not
+            # create another worker or operation. Then interrupt the owned
+            # worker at the durable fence, not a real host process.
+            assert action('alpha','recover')[0]==200
+            assert state('alpha')['id']==a
+            entry=str(roots['alpha']/'.achbot-updater'/('operation-'+a)/'backup/update/cli.php').encode()
+            workers=[]
+            for proc in Path('/proc').iterdir():
+                if not proc.name.isdecimal():continue
+                try:
+                    cmd=(proc/'cmdline').read_bytes().split(b'\0')
+                    if entry in cmd and b'recover-worker' in cmd and a.encode() in cmd and proc.stat().st_uid==os.getuid():
+                        workers.append(int(proc.name))
+                except (FileNotFoundError,PermissionError,ProcessLookupError):pass
+            assert len(workers)==1,workers
+            os.kill(workers[0],signal.SIGKILL)
+            lock=roots['alpha']/'.achbot-updater/operation.lock'
+            with lock.open('rb') as operation_lease:
+                deadline=time.monotonic()+10
+                while True:
+                    try:
+                        fcntl.flock(operation_lease,fcntl.LOCK_EX|fcntl.LOCK_NB);break
+                    except BlockingIOError:
+                        assert time.monotonic()<deadline
+                        time.sleep(.05)
+                assert marker.exists() and state('alpha')['id']==a
+                fcntl.flock(operation_lease,fcntl.LOCK_UN)
+            assert req('alpha','pay/back.php?nowpayment_ipn=1',raw,{'X-NOWPAYMENTS-SIG':sig})[0]==503
+            assert action('alpha','recover')[0]==200
+            checks.append('actual_worker_interruption_and_same_operation_recovery')
             # Second installation completes while the first is still draining.
             assert action('beta','recover')[0]==200
             assert wait('beta',{'complete'})['serving']['opcache_enabled']
@@ -361,6 +404,19 @@ def web_cases(work,env,checks):
             assert (roots[n]/'custom.php').is_file()
         assert digest_rows(work,env,alpha)==after_ipn
         checks.append('actual_compatible_rollback_without_stale_database_restore')
+        # A real serving postflight failure must not publish an installed
+        # identity or release ingress. Recover by compatible runtime rollback.
+        a,am=prepare('alpha','postflight_failure')
+        assert action('alpha','recover')[0]==200
+        failed=wait('alpha',{'recovery_required'})
+        assert failed['error']=='serving_http_failed:http_503',failed.get('error')
+        assert state('alpha','installed.json')['manifest']['candidate']==before['candidate']
+        assert (roots['alpha']/'.achbot-updater/activation.pending').exists()
+        assert action('alpha','rollback')[0]==200
+        wait('alpha',{'rolled_back'})
+        assert req('alpha','health.php')[0]==200
+        assert digest_rows(work,env,alpha)==after_ipn
+        checks.append('actual_failed_postflight_and_compatible_recovery')
         # Full adjacent migration with actual backup and restore evidence,
         # plus interruption after implicit-commit DDL on the other instance.
         a,am=prepare('alpha','migration');b,bm=prepare('beta','partial')

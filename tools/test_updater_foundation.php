@@ -123,6 +123,11 @@ try {
     $target['file_count']=count($target['files']);
     mkdir($root.'/backup',0700);
     RuntimeFiles::prepare($active,$m,$target);
+    $capacity=$target;
+    $size=(int)(disk_free_space($active)*0.6);
+    foreach (['src/Updater/GrowthOne.php','src/Updater/GrowthTwo.php'] as $name)
+        $capacity['files'][$name]=['size'=>$size,'sha256'=>str_repeat('1',64)];
+    rejected(fn()=>RuntimeFiles::prepare($active,$m,$capacity,false),'aggregate_growth_capacity_preflight');
     $modes=RuntimeFiles::backup($active,$m,$root.'/backup');
     file_put_contents($active.'/src/Updater/New.php','<?php /* unmanaged collision */');
     rejected(fn()=>RuntimeFiles::prepare($active,$m,$target),'unmanaged_collision');

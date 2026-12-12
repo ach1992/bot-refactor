@@ -59,7 +59,11 @@ final class RuntimeFiles
             if ($record['size'] > PHP_INT_MAX-$need) throw new \RuntimeException('backup_size_overflow');
             $need += $record['size'];
         }
-        $largest = 0;
+        // Runtime replacement creates one temporary new file before replacing
+        // its previous inode. Include accumulated growth/additions before any
+        // obsolete member is retired, not only the largest individual file.
+        $growth = 0;
+        $peak = 0;
         foreach (self::changed($before,$after) as $name) {
             $existing = self::existing($root,$name);
             if ($existing !== null && !isset($before['files'][$name])) {
@@ -68,10 +72,14 @@ final class RuntimeFiles
             $parent = dirname($root.'/'.$name);
             while (!is_dir($parent)) $parent = dirname($parent);
             if (!is_writable($parent)) throw new \RuntimeException('runtime_directory_unwritable:'.$name);
-            $largest = max($largest,$after['files'][$name]['size'] ?? 0);
+            if (!isset($after['files'][$name])) continue;
+            $size = $after['files'][$name]['size'];
+            if ($growth > PHP_INT_MAX-$size) throw new \RuntimeException('runtime_capacity_overflow');
+            $peak = max($peak,$growth+$size);
+            $growth += $size-($before['files'][$name]['size']??0);
         }
         $free = disk_free_space($root);
-        if ($free === false || $free < $need || $free-$need < $largest) {
+        if ($free === false || $free < $need || $free-$need < $peak) {
             throw new \RuntimeException('runtime_backup_capacity_unavailable');
         }
     }
