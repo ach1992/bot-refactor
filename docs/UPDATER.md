@@ -7,60 +7,105 @@ next published Stable only; it does not automatically chain releases.
 
 ## Adopt a trusted installation
 
-A release predating the updater cannot run it or participate in its
-activation barrier. For first adoption, obtain the exact official runtime
-ZIP, manifest and SHA256SUMS. Verify the actual installed predecessor with
-the matching source diagnostics. Use the existing trusted local
-installation procedure for the first updater-capable Stable, under a
-separately authorized short ingress/Cron maintenance window; preserve
-pending deliveries, the original private config and external Cron lease.
-Follow the release's adjacent migration instructions if any. Do not copy a
-new updater into an old runtime and assume it can fence the old code.
-Thereafter adopt the exact installed Stable using the PHP CLI under the
-web application's filesystem account; a manual first transition is not
-an automatic legacy executor.
+For a fresh bot, complete the [host/runtime/DB setup](FRESH-INSTALL.md)
+first. For a moved bot, use [Server migration](SERVER-MIGRATION.md).
+This is initial setup and host qualification, not a version upgrade.
 
-In the existing private baseInfo.php, add a dedicated updaterUsername and
-updaterPasswordHash generated using PHP password_hash through the trusted
-local administration path. Never use a default password or put the
-plaintext password in shell history or a public file. The updater does not
-modify baseInfo.php. Its HTTPS URL is the existing botUrl.
+For a bot predating the updater, verify its actual predecessor with
+matching [release diagnostics](INSTALL-DIAGNOSTICS.md). Follow the
+trusted local transition to the first updater-capable Stable under a
+coordinated ingress/Cron maintenance window; preserve original private
+config, pending deliveries and external Cron lease. Follow applicable
+adjacent migration instructions. Do not copy a new updater into an old
+runtime and assume its old writers can be fenced.
 
-Run the matching PHP CLI from the actual bot root as the same application
-account that owns the private updater storage, replacing VERSION with the
-actual published installed tag:
+### 1. Configure login and HTTPS privacy
 
-```sh
-php update/cli.php doctor
-# From the ACTUAL configured Cron account, using its normal PHP and
-# ACHBOT_CRON_LOCK_DIR (or wait for its real scheduled coordinator tick):
-php settings/cronRunner.php --updater-doctor
-# Return to the web application's filesystem account:
-php update/cli.php doctor
-php update/cli.php adopt VERSION
-php update/cli.php status
-php update/cli.php check
+Use the actual HTTPS `$botUrl` and configure
+[private-path denial](FRESH-INSTALL.md#protect-private-paths).
+Generate a password hash in a trusted local Bash terminal using the
+actual PHP CLI, without putting the password in command history/argv:
+
+```bash
+read -rsp 'Updater password: ' pw
+echo
+printf '%s' "$pw" | php -r 'echo password_hash(stream_get_contents(STDIN), PASSWORD_DEFAULT), PHP_EOL;'
+unset pw
 ```
 
-The doctor checks the actual HTTPS denial of non-secret static and PHP
-probes under .achbot-updater and the detached PHP CLI capabilities, and
-provisions the shared instance lease. The real Cron coordinator records
-its participation only after acquiring that lease and its existing system
-lease. The explicit Cron doctor performs no business jobs. Require
-cron_participation_qualified=true before adoption; a different execution
-account that cannot reach the private gate is not an unadopted bot.
-Requalify after changing the scheduler account or PHP/lease arrangement.
-If qualification fails, stop initial adoption and resolve the concrete
-host capability in the authorized maintenance window, not by weakening
-private directory or system lock permissions. Ensure
-the server denies the entire private updater directory (including PHP
-execution, directory indexes and aliases), not merely files with a
-particular extension. The dot prefix and Unix mode alone do not protect
-against a PHP/webserver account that can read the files. On a host without
-a qualified private directory or independently executable CLI, do not
-enable the updater. Do not weaken access permissions or restart shared
-services to bypass a failed check. OLS/LSAPI, Nginx/FPM and other actual
-hosting arrangements require their own qualification.
+Add these inside the existing private `baseInfo.php`:
+
+```php
+$updaterUsername = 'YOUR_PRIVATE_USERNAME';
+$updaterPasswordHash = 'GENERATED_PASSWORD_HASH';
+```
+
+Do not overwrite other settings or use default credentials. The updater
+does not modify baseInfo.php. Preserve these values when moving a bot.
+
+### 2. Qualify the host
+
+Example for aaPanel with verified web owner `www`, PHP CLI
+`/www/server/php/85/bin/php` and scheduler account `root`. Use a trusted
+administrator terminal, replacing paths/account with actual values.
+If the scheduler is not root, run the Cron doctor as its actual account,
+using its normal PHP and ACHBOT_CRON_LOCK_DIR environment. When already
+using the web account, omit runuser for its commands.
+
+```sh
+cd /absolute/bot/path
+PHP_BIN=/www/server/php/85/bin/php
+WEB_USER=www
+
+runuser -u "$WEB_USER" -- "$PHP_BIN" update/cli.php doctor
+"$PHP_BIN" settings/cronRunner.php --updater-doctor
+runuser -u "$WEB_USER" -- "$PHP_BIN" update/cli.php doctor
+```
+
+The first doctor prepares private storage and the shared lease. Cron
+doctor records participation after acquiring the existing system lease;
+it runs no business jobs. A real scheduled coordinator tick can also
+record this proof, but do not start business Cron just as a test.
+The second doctor must report:
+
+- `storage_http_denied: true`
+- `credentials_configured: true`
+- `detached_worker_capability: true`
+- `cron_participation_qualified: true`
+
+The HTTPS probes test both static and PHP files. For
+`private_storage_http_unproven:http_200`, check the real HTTPS route and
+Nginx precedence in [private-path denial](FRESH-INSTALL.md#protect-private-paths).
+For unproven Cron participation, check the real account, PHP and lock
+path. Requalify after a host/scheduler/PHP/lease change; an inaccessible
+gate does not mean unadopted. Never weaken permissions or restart shared
+services to bypass a check. Qualify the actual OLS/LSAPI, Nginx/FPM or
+other hosting arrangement.
+
+### 3. Adopt or resume
+
+For first adoption, use the **actual installed published tag**, not
+merely the latest available tag. Adoption verifies official installed
+members, actual storage and serving handler, and Cron participation
+before recording the baseline. In the same terminal:
+
+```sh
+runuser -u "$WEB_USER" -- "$PHP_BIN" update/cli.php adopt VERSION
+runuser -u "$WEB_USER" -- "$PHP_BIN" update/cli.php status
+runuser -u "$WEB_USER" -- "$PHP_BIN" update/cli.php check
+```
+
+If already adopted, including coherent restored state, skip adopt; run
+status and check after qualification. Do not delete state to repeat
+adoption. Expect the actual installed tag/commit, `legacy:false`,
+`can_update:true` and no incomplete operation/pending activation. Check
+reports latest and next Stable (next is null when up to date).
+Rollback is available only when a compatible recovery point exists.
+
+### 4. Open the panel
+
+Open `https://YOUR_HOST/YOUR_BOT_DIRECTORY/update/` and log in.
+Routine later updates use this panel, without repeating adoption.
 
 ## Update and recovery
 
