@@ -211,7 +211,7 @@ function achbotPromotionDraftFacts(mysqli $db,array $row,int $actor,string $acti
         'draft'=>$draft,'candidate'=>$candidate,'action'=>$action,'groups'=>$references,'config'=>$config,
         'required'=>$required,'targets'=>$targets['references'],'display_remaining'=>$remaining,'dependencies'=>$dependencies,
         'previous'=>$inspect && !$locked && $current!==null?
-            ($mode==='segment'?['mode'=>'segment','id'=>$id,'title'=>$current['title'],'definition'=>$current['source_definition']??$current['definition']]:
+            ($mode==='segment'?['mode'=>'segment','id'=>$id,'title'=>$current['title'],'definition'=>achbotSegmentSourceDefinition($current)]:
                 achbotPromotionAdminDraft($current,$mode,$now,true)):null];
 }
 function achbotPromotionDraftPreview(mysqli $db,int $actor,int $primary,string $key,string $action,int $now,bool $measure=true,bool $inspect=false): array {

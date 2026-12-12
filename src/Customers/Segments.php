@@ -50,10 +50,15 @@ function achbotSegmentResolvedSnapshot(mysqli $db,array $row,int $now,bool $lock
     $s=achbotSegmentSnapshot($row,$now);
     if (!achbotAudienceHasReferences($s['definition'])) return $s;
     $graph=achbotSegmentResolveGraph($db,$s['definition'],$now,$locked,$row['archived_at']===null?$s['id']:null);
-    $s['source_definition']=$s['definition'];
     $s['definition']=$graph['definition'];$s['dependencies']=$graph['dependencies'];
     $s['revision']=hash('sha256',json_encode([$s['revision'],$s['dependencies']],JSON_THROW_ON_ERROR));
     return $s;
+}
+/** A frozen graph already carries its editable root. Do not duplicate it
+ * in persisted consumer snapshots or promotion attribution evidence. */
+function achbotSegmentSourceDefinition(array $snapshot): array {
+    $definition=$snapshot['definition'];
+    return $definition['kind']==='segment_frozen'?$definition['root']:$definition;
 }
 function achbotSegmentRecord(mysqli $db,int $id,int $now,bool $locked,bool $admin): ?array {
     $read=static fn()=>achbotProviderRow($db,'SELECT * FROM customer_segments WHERE id=?'.
@@ -71,9 +76,9 @@ function achbotSegmentRecord(mysqli $db,int $id,int $now,bool $locked,bool $admi
             return $snapshot;
         });
     } elseif ($admin) $s['archived']=$row['archived_at']!==null;
-    if ($admin&&isset($s['source_definition'])) {
-        $s['resolved_definition']=$s['definition'];$s['definition']=$s['source_definition'];
-        unset($s['source_definition']);
+    if ($admin&&isset($s['definition'])&&$s['definition']['kind']==='segment_frozen') {
+        $s['resolved_definition']=$s['definition'];
+        $s['definition']=achbotSegmentSourceDefinition($s);
     }
     return $s;
 }

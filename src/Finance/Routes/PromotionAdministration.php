@@ -671,7 +671,7 @@ try {
             $s=$id?achbotSegmentRead($connection,$id,$promoNow):null;
             if ($id && !$s) throw new DomainException('promotion_missing');
             $draft=['mode'=>'segment','id'=>$id?:null,'revision'=>$s['revision']??null,'title'=>$s['title']??'',
-                'definition'=>$s['source_definition']??$s['definition']??['kind'=>'everyone']];
+                'definition'=>$s===null?['kind'=>'everyone']:achbotSegmentSourceDefinition($s)];
         } else {
             $r=$id?achbotPromotionAdminRule($connection,$id,$mode):null;
             if ($id && !$r) throw new DomainException('promotion_missing');

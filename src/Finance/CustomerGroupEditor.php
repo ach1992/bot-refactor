@@ -16,7 +16,7 @@ function achbotGroupWorking(array $draft,?array $saved=null,?array $nav=null,str
 }
 function achbotGroupDraft(array $record, bool $similar=false): array {
     return ['mode'=>'segment','id'=>$similar?null:$record['id'],'revision'=>$similar?null:$record['revision'],
-        'title'=>$similar?'':$record['title'],'definition'=>$record['source_definition']??$record['definition']];
+        'title'=>$similar?'':$record['title'],'definition'=>achbotSegmentSourceDefinition($record)];
 }
 function achbotGroupSaveLocked(mysqli $db,int $actor,int $primary,array $e): void {
     $draft=$e['draft'];

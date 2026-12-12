@@ -402,7 +402,7 @@ def main():
         second=new_group('Graph parent',ref(first['id']))
         third=new_group('Graph root',dict(kind='all',conditions=[ref(second['id']),ref(first['id'])]))
         root=third['id'];leaf=first['id']
-        assert third['source_definition']['kind']=='all'
+        assert third['definition']['root']['kind']=='all' and 'source_definition' not in third
         assert third['definition']['kind']=='segment_frozen'
         assert len(third['definition']['groups'])==2 and len(third['dependencies'])==2
         assert fact_for(ref(root),ref(root,negated=True),third['definition'])==[[True,False],[False,True],[True,False]]
@@ -424,7 +424,7 @@ def main():
         assert fact_for(dict(kind='any',conditions=[ref(root),third['definition']]))==[[True,True]]
         assert run('sets',definitions=[ref(root)],recipients=True)==[[2001]]
         assert run('segment_preview',definition=ref(root))['token']!=preview['token']
-        stale=run('segment',actor=9001,id=root,expected=third['revision'],title='Stale',definition=third['source_definition'])
+        stale=run('segment',actor=9001,id=root,expected=third['revision'],title='Stale',definition=third['definition']['root'])
         assert stale=={'denied':'segment_editor_stale'},stale
         arc=run('segment',actor=9001,id=leaf,expected=leaf_now['revision'],title='Changed',definition=leaf_now['definition'],archive=True)
         assert run('segment_read',id=root)['revision']!=root_now['revision']

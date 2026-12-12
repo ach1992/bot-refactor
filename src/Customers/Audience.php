@@ -204,12 +204,7 @@ function achbotAudienceCompile(array $node,int $now,bool $final=false): array {
                 ($final?' LIMIT 1 FOR UPDATE':'').')',[]];
         case 'net_spend':
             achbotAudienceFields($node,['kind','operator','amount'],['days']);
-            $sources=achbotServiceSalesSources($final);
-            // Sales reports retain their established historical inclusion.
-            // New commercial segments are expressly about known service types.
-            $sources[0]['predicate'].=' AND ('.implode(' OR ',array_column(achbotServiceHistoryTypes(),0)).')';
-            $sources[0]['unknown']=$sources[0]['predicate'].' AND p.price<0';
-            $sources[0]['predicate'].=' AND p.price>=0';
+            $sources=achbotServiceSalesSources($final,array_keys(achbotServiceHistoryTypes()));
             return achbotAudienceAggregate($sources,$node['operator'],achbotAudienceInt($node['amount']),
                 achbotAudienceDays($node['days']??0),$now,$final,true,true);
         case 'abandoned_buy':
@@ -270,10 +265,7 @@ function achbotAudienceExecutionPlan(array $definition,int $now,bool $final=fals
             throw new InvalidArgumentException('segment_snapshot_invalid');
         $groups=[];$uses=[];
         $build=static function(array $node) use($now,$final,$overhead,&$uses):array {
-            achbotAudienceMapReferences($node,static function(array $ids) use(&$uses):array {
-                foreach ($ids as $id) $uses[$id]=($uses[$id]??0)+1;
-                return ['kind'=>'everyone'];
-            });
+            achbotAudienceCollectReferences($node,$uses);
             return achbotAudienceExecutionPlan($node,$now,$final,$overhead,true);
         };
         foreach ($definition['groups'] as $id=>$node) {
@@ -353,35 +345,29 @@ function achbotAudienceExecutionPlan(array $definition,int $now,bool $final=fals
 /** Validate a typed definition, including facts that need a bounded
  * execution plan rather than one correlated SQL scalar. */
 function achbotAudienceValidate(array $definition,int $now): void {
-    // Validate the source tree without reading the database or pretending a
-    // reference has a known membership. Evaluation resolves it separately.
-    $shape=achbotAudienceMapReferences($definition,static fn($ids)=>['kind'=>'everyone'],true);
-    achbotAudienceExecutionPlan($shape,$now);
+    // Source validation can compile reference nodes without resolving their
+    // membership. Frozen graphs are internal evaluation evidence only.
+    $references=[];
+    achbotAudienceCollectReferences($definition,$references,true);
+    achbotAudienceExecutionPlan($definition,$now,false,1,true);
 }
-/** Visit only condition nodes, never potentially large scalar ID lists.
- * A selected list of saved groups means ANY; inversion belongs to the
- * outer leaf, including when an observed dependency is unavailable. */
-function achbotAudienceMapReferences(array $node,callable $resolve,bool $authoring=false): array {
+/** Count reference occurrences without copying or rewriting condition trees.
+ * Only condition children are visited, not potentially large scalar lists. */
+function achbotAudienceCollectReferences(array $node,array &$counts,bool $authoring=false): void {
     $kind=$node['kind']??null;
     if ($kind==='segment_ref') {
         achbotAudienceFields($node,['kind','segments'],['negated']);
         if (array_key_exists('negated',$node)&&$node['negated']!==true)
             throw new InvalidArgumentException('audience_negation');
-        $result=$resolve(achbotAudienceIds($node['segments']));
-        if (isset($node['negated'])) {
-            // The resolved root can itself be inverted.
-            if (isset($result['negated'])) unset($result['negated']);
-            else $result['negated']=true;
-        }
-        return $result;
+        foreach (achbotAudienceIds($node['segments']) as $id)
+            $counts[$id]=($counts[$id]??0)+1;
+        return;
     }
     if ($authoring && $kind==='segment_frozen')
         throw new InvalidArgumentException('audience_kind');
-    if (($kind==='all'||$kind==='any') && is_array($node['conditions']??null)) {
-        foreach ($node['conditions'] as $i=>$child)
-            if (is_array($child)) $node['conditions'][$i]=achbotAudienceMapReferences($child,$resolve,$authoring);
-    }
-    return $node;
+    if (($kind==='all'||$kind==='any') && is_array($node['conditions']??null))
+        foreach ($node['conditions'] as $child)
+            if (is_array($child)) achbotAudienceCollectReferences($child,$counts,$authoring);
 }
 function achbotAudienceRichConditionKind(string $kind): bool {
     return $kind==='segment_ref'||achbotAudienceRichFactKind($kind);
@@ -394,12 +380,9 @@ function achbotAudienceHasReferences(array $node): bool {
     return false;
 }
 function achbotAudienceReferenceIds(array $node): array {
-    $ids=[];
-    achbotAudienceMapReferences($node,static function(array $selected) use (&$ids):array {
-        foreach ($selected as $id) $ids[$id]=$id;
-        return ['kind'=>'everyone'];
-    });
-    return array_values($ids);
+    $counts=[];
+    achbotAudienceCollectReferences($node,$counts);
+    return array_keys($counts);
 }
 /** Lazy load the existing segment owner only for definitions that need it.
  * The caller owns the same observation/admission transaction as the facts. */
