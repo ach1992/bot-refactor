@@ -503,6 +503,7 @@ REQUIRED_SCENARIOS = {
         "rule_archive_retains_origin_search_list_after_state_change",
         "mixed_general_draft_cursor_exit_apply_and_physical_delete",
         "composer_role_and_actor_private_draft_approval_isolation",
+        "legacy_dispatch_copy_preserves_only_explicit_supported_audience",
         "pre_cutover_pinned_maintenance_continues_without_reinterpreting_removed_target",
     ),
     "broadcast_automation": (
@@ -515,6 +516,9 @@ REQUIRED_SCENARIOS = {
         "campaign_stage_completion_since_actual_ack_and_current_capacity",
         "campaign_stage_cancel_in_flight_actual_ack_review_and_archived_removal",
         "campaign_stage_smart_deep_cleanup_retained_ack_and_unknown",
+        "campaign_stage_waiting_edit_reconciles_grace_conditions_and_pause",
+        "campaign_stage_group_dependencies_transitive_private_history_and_native_navigation",
+        "campaign_stage_timeline_native_delivery_outcomes_and_compacted_history",
         "campaign_stage_native_composer_condition_tree_private_preview_and_atomic_confirm",
         "campaign_stage_copy_selection_review_and_stale_source",
         "oversized_broadcast_preview_exact_frozen_rows_purpose_revision_and_rollback",

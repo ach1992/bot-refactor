@@ -493,9 +493,12 @@ function achbotPromotionListLabel(string $title,array $health,?string $kind=null
 }
 function achbotPromotionDependencyLines(array $deps): array {
     $counts=[];
-    foreach ($deps['references'] as $r) if ($r['future']) $counts[$r['kind']]=($counts[$r['kind']]??0)+1;
+    foreach ($deps['references'] as $r) if ($r['future']) {
+        $kind=isset($r['campaign_id'])?'campaign_stage':$r['kind'];
+        $counts[$kind]=($counts[$kind]??0)+1;
+    }
     $lines=[];
-    foreach ($counts as $kind=>$n) $lines[]=achbotPromotionKindLabel($kind).': '.number_format($n);
+    foreach ($counts as $kind=>$n) $lines[]=($kind==='campaign_stage'?achbotMessage('payment.campaigns.stages'):achbotPromotionKindLabel($kind)).': '.number_format($n);
     if ($deps['private_drafts']) $lines[]=achbotMessage('payment.promotions.drafts').': '.number_format($deps['private_drafts']);
     $history=count(array_filter($deps['references'],static fn($r)=>!$r['future']));
     if ($history) $lines[]=achbotMessage('payment.promotions.dependency_history',['count'=>number_format($history)]);

@@ -321,7 +321,14 @@ function achbotCampaignStageApplyLocked(mysqli $db,int $actor,int $primary,int $
             $config===achbotAutomationRuleConfig($rule) && $position===(int)$rule['campaign_stage_position']) continue;
         if (achbotProviderRow($db,'SELECT id FROM send_list WHERE automation_id=? LIMIT 1 FOR UPDATE','i',[(int)$rule['id']]))
             throw new DomainException('campaign_stage_terminal');
-        $next=$config['start_at']===(int)$rule['start_at']?(int)$rule['next_due']:$config['start_at'];
+        // Re-evaluate revised waiting work at its original slot or the
+        // current instant, never beyond a newly shortened deadline. The
+        // scheduler still owns expiration and the immutable occurrence slot.
+        $scheduleChanged=$config['start_at']!==(int)$rule['start_at'];
+        $waitingChanged=$config['grace_seconds']!==(int)$rule['grace_seconds'] ||
+            $snapshot['condition']!==$record['snapshot']['condition'];
+        $next=$scheduleChanged?$config['start_at']:($waitingChanged?
+            max($config['start_at'],min($now,$config['start_at']+$config['grace_seconds'])):(int)$rule['next_due']);
         $job['id']=(int)$rule['template_job_id'];
         $approval=substr(hash('sha256',achbotBroadcastSnapshotJson([achbotBroadcastConfirmToken($job,$snapshot,$actor),$owner,$config])),0,24);
         $keys=['type','title','text','text_html','file_id','chat_id','message_id','target_group','audience_snapshot','delivery_purpose',

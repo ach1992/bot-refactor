@@ -163,7 +163,8 @@ function achbotPromotionListView(mysqli $db,string $mode,int $after,?string $sea
     throw new LogicException('promotion_editor_kind');
 }
 function achbotPromotionDependencyReferenceLabel(array $ref): string {
-    return \AchBot\Presentation\Text\namedReference((int)$ref['id'],achbotPromotionKindLabel($ref['kind']).' — '.$ref['title']);
+    $kind=isset($ref['campaign_id'])?achbotMessage('payment.campaigns.stages'):achbotPromotionKindLabel($ref['kind']);
+    return \AchBot\Presentation\Text\namedReference((int)$ref['id'],$kind.' — '.$ref['title']);
 }
 function achbotPromotionDependencyReferenceStatus(array $ref): string {
     return $ref['future']?achbotMessage('payment.promotions.dependency_future'):achbotMessage('payment.promotions.dependency_historical');

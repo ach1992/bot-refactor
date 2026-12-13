@@ -304,6 +304,25 @@ function achbotCampaignStagePreviewSections(mysqli $db,array $plan,array $draft,
     return $sections;
 }
 
+/** The one-shot rule is finished after admission, not after delivery.
+ * Project the native outcome snapshot, including retained aggregates. */
+function achbotCampaignStageDeliveryStatus(int $state,array $report): string {
+    $c=$report['counts'];
+    if ($state===4) $status=stateFa($state);
+    elseif ($state===1 || $state===2 || $c['pending'] || $c['sending'] || $c['deferred'])
+        $status=achbotMessage($state===1?'payment.campaigns.stage_delivery_pending':'payment.campaigns.stage_delivery_running');
+    elseif ($report['total']===null || ($c['unknown'] && !$c['acknowledged']))
+        $status=achbotMessage('payment.campaigns.stage_delivery_unknown');
+    elseif ($report['total']===0) $status=achbotMessage('payment.campaigns.stage_delivery_empty');
+    elseif ($c['acknowledged']===$report['total']) $status=achbotMessage('payment.campaigns.stage_delivery_complete');
+    elseif ($c['acknowledged']>0) $status=achbotMessage('payment.campaigns.stage_delivery_partial');
+    else $status=achbotMessage('payment.campaigns.stage_delivery_none');
+    if (($c['unknown'] || $report['total']===null) && $status!==achbotMessage('payment.campaigns.stage_delivery_unknown'))
+        $status.=' — '.achbotMessage('payment.campaigns.stage_delivery_unknown');
+    if ($state===4 && $c['sending']) $status.=' — '.achbotMessage('payment.campaigns.stage_delivery_running');
+    return $status;
+}
+
 function achbotCampaignStageTimeline(mysqli $db,int $id,int $page,int $now): array {
     $parent=achbotPromotionAdminRule($db,$id,'campaign');
     if (!$parent) throw new DomainException('promotion_missing');
@@ -317,7 +336,7 @@ function achbotCampaignStageTimeline(mysqli $db,int $id,int $page,int $now): arr
         $lines=[$status,achbotAutomationDate((int)$rule['start_at'])];
         $occ=achbotProviderRow($db,'SELECT id,state,audience_snapshot FROM send_list WHERE automation_id=? ORDER BY id DESC LIMIT 1','i',[(int)$rule['id']]);
         if ($occ) {
-            $lines[]=stateFa((int)$occ['state']);
+            $lines[0]=achbotCampaignStageDeliveryStatus((int)$occ['state'],achbotBroadcastOutcomeCounts($db,(int)$occ['id']));
             $ob=achbotBroadcastDraftSnapshot($occ)['observations']??null;
             if ($ob!==null) $lines[]=achbotMessage('payment.campaigns.stage_unknown_count',['count'=>$ob['unknown']]);
         } elseif ($rule['reason']!==null) $lines[]=achbotMessage(match($rule['reason']){

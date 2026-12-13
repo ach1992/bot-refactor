@@ -41,10 +41,16 @@ Private preview and saving never enqueue customer messages. Final campaign
 confirmation materializes linked automation templates in the same transaction;
 the native automation scheduler admits a one-shot occurrence and freezes its
 audience using the actual prerequisite occurrence, not the template ID.
-A stage can wait for a prerequisite until its grace expires. Manual campaign
+A stage can wait for a prerequisite until its grace expires. Editing an
+unadmitted stage's grace or prerequisite condition reconciles its pending
+evaluation with the revised window; the original occurrence slot and pause
+state are preserved. Manual campaign
 pause gates future admissions; permanent end stops future stages. Natural
 commercial expiry alone does not stop a separately scheduled post-end message.
-The campaign timeline links to native automation details. Preview shows
+The campaign timeline distinguishes admission and delivery progress from
+complete, partial or unknown delivery using the native outcome projection,
+including compacted aggregates. It links to native automation details.
+Preview shows
 Tehran resolved dates (estimates for activation-relative anchors), elapsed
 dates and after-expiry offer warnings without adding an admission restriction.
 Cleanup preview identifies dependent future stages and their affected
@@ -534,7 +540,11 @@ is not a proven zero. A locally date/status-valid subscription
 is not a live provider-quota claim. Saved definitions have content-bound
 revisions and stale edits are rejected. Existing audience meanings in
 coupons, gateway eligibility and broadcasts are preserved. Group detail
-lists referencing rules and draft/automation dependencies. Opening an
+lists referencing rules and draft/automation dependencies, including
+campaign-linked stages with their captured and current direct/transitive
+group references. Future linked stages remain future even after natural
+campaign expiry; private drafts are counted once without exposing actor,
+title or content. Opening an
 advertising dependency preserves the group's originating list/search cursor
 and dependency page in the actor's temporary navigation state, including
 while editing its draft, including staged future automation edits. A

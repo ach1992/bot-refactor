@@ -49,6 +49,7 @@ try {
         'slice'=>achbotAutomationSlice($db,9001,$now),
         'probe'=>tx($db,fn()=>achbotAudienceRichFactRead($db,$s['node'],$now,$s['uids'],true)),
         'cleanup_dependencies'=>achbotCampaignStageCleanupDependencies($db,$s['jobs']),
+        'group_dependencies'=>achbotPromotionSegmentDependencies($db,$id,$now),
         'cleanup_preview'=>achbotBroadcastCleanupPreview($db,$actor,9001,$s['mode'],'j'.$id),
         'cleanup_confirm'=>achbotBroadcastCleanupConfirm($db,$actor,9001,$s['mode'],'j'.$id,$s['token']),
         'cleanup_slice'=>achbotBroadcastCleanupSlice($db,9001,100),
@@ -394,6 +395,148 @@ def verify_campaign_stages():
         assert call('slice',now=t6+300) is True
         assert recipients(occurrence(fr))==[]
         cases.append('campaign_stage_smart_deep_cleanup_retained_ack_and_unknown')
+
+        # Reviewed edits of an unadmitted waiting stage must reconcile
+        # the poll coordinate without altering the one-shot slot.
+        for index,(original_grace,new_grace,change_condition,pause,expire) in enumerate([
+                (300,20,False,False,False),(20,300,False,True,False),
+                (300,300,True,False,False),(300,5,False,False,True)]):
+            base=t6+1000+index*1000
+            initial=stage('Grace source')
+            follow=stage('Edited wait',value=10,grace=original_grace,previous=initial['key'])
+            key=save(campaign([initial,follow],title='Grace edit fixture',start=base,end=base+600))
+            cid=apply(key,preview(key,now=base-30),now=base-30)
+            ir,fr=[rule(cid,x) for x in (initial,follow)]
+            assert call('slice',now=base) is True
+            j=occurrence(ir)
+            assert call('slice',now=base+10) is True
+            old_next=min(base+10+original_grace,base+70)
+            assert state(fr)==f'active:stage_waiting_prerequisite:{old_next}:0'
+            if pause: assert call('stage_state',id=fr,action='pause',now=base+11) is True
+            edited=call('edit',id=cid,now=base+16)
+            edited['stages'][1]['timing']['grace_seconds']=new_grace
+            if change_condition: edited['stages'][1]['conditions']=None
+            key=save(edited);assert apply(key,preview(key,'apply',base+16),'apply',base+16)==cid
+            next_due=min(base+16,base+10+new_grace)
+            assert state(fr)==f"{'paused' if pause else 'active'}:-:{next_due}:0",state(fr)
+            if pause:
+                assert call('slice',now=base+16) is False
+                assert call('stage_state',id=fr,action='resume',now=base+17) is True
+            if expire:
+                assert call('slice',now=base+16) is True
+                assert state(fr)=='finished:stage_grace_expired:0:1' and occurrence(fr) is None
+            elif change_condition:
+                assert call('slice',now=base+16) is True and occurrence(fr)
+                assert recipients(occurrence(fr))==[str(u) for u in range(1001,1007)]
+            else:
+                now=base+17 if pause else base+16
+                assert call('slice',now=now) is True and occurrence(fr) is None
+                expected=min(base+10+new_grace,now+60)
+                assert state(fr)==f'active:stage_waiting_prerequisite:{expected}:0',state(fr)
+                sql(f"UPDATE broadcast_recipients SET delivery_state='acknowledged',attempted_at=FROM_UNIXTIME({now}),resolved_at=FROM_UNIXTIME({now}) WHERE broadcast_id={j}; UPDATE send_list SET state=3 WHERE id={j}")
+                assert call('slice',now=expected) is True and occurrence(fr)
+            if not expire:
+                assert sql(f'SELECT occurrence_at FROM send_list WHERE automation_id={fr}')==str(base+10)
+            assert call('slice',now=base+400) is False
+            assert sql(f'SELECT COUNT(*) FROM send_list WHERE automation_id={fr}')==('0' if expire else '1')
+        cases.append('campaign_stage_waiting_edit_reconciles_grace_conditions_and_pause')
+
+        # One named graph can be referenced via the parent audience,
+        # explicit stage audience, stage conditions and eligibility.
+        base=t6+6000
+        leaf=int(sql("INSERT INTO customer_segments(title,definition,revision) VALUES ('Leaf fixture','{\"kind\":\"everyone\"}',REPEAT('a',32)); SELECT LAST_INSERT_ID()"))
+        ref={'kind':'segment_ref','segments':[leaf]}
+        encoded=json.dumps(ref,separators=(',',':'))
+        root=int(sql(f"INSERT INTO customer_segments(title,definition,revision) VALUES ('Root fixture','{encoded}',REPEAT('b',32)); SELECT LAST_INSERT_ID()"))
+        initial=stage('Historical inherited')
+        inherited=stage('Future inherited',anchor='end',value=50)
+        named=stage('Future named',anchor='end',value=60);named['message']['group']=f'seg_{root}'
+        conditional=stage('Future conditional',anchor='end',value=70);conditional['message']['group']='all';conditional['conditions']=ref
+        eligibility=stage('Future eligible',anchor='end',value=80);eligibility['message']['group']='all';eligibility['conditions']={'kind':'campaign_eligible'}
+        unrelated=stage('Unrelated',anchor='end',value=90);unrelated['message']['group']='all'
+        d=campaign([initial,inherited,named,conditional,eligibility,unrelated],title='Group graph fixture',start=base,end=base+100)
+        d['config']['segments']=[root]
+        key=save(d);cid=apply(key,preview(key,now=base-30),now=base-30)
+        assert isinstance(cid,int),cid
+        ir,hr,nr,cr,er,ur=[rule(cid,x) for x in (initial,inherited,named,conditional,eligibility,unrelated)]
+        assert call('slice',now=base) is True
+        j=occurrence(ir)
+        assert j
+        # Private draft with repeated nested references is counted once;
+        # none of its actor/title/content is exposed.
+        pstage=stage('Private stage title');pstage['message']['group']=f'seg_{root}';pstage['conditions']=ref
+        saved=campaign([pstage],title='Private draft title',start=base+200,end=base+500)
+        before_private=call('group_dependencies',id=leaf,now=base+101)['private_drafts']
+        save(saved)
+        history=sql(f'SELECT audience_snapshot FROM send_list WHERE id={j}')
+        deps=call('group_dependencies',id=leaf,now=base+101)
+        assert deps['private_drafts']==before_private+1,deps
+        assert 'Private stage title' not in json.dumps(deps) and 'Private draft title' not in json.dumps(deps)
+        linked={x['id']:x for x in deps['references'] if x.get('campaign_id')==cid}
+        assert set(linked)=={ir,hr,nr,cr,er},linked
+        assert not linked[ir]['future'] and all(linked[x]['future'] for x in (hr,nr,cr,er))
+        assert len([x for x in deps['references'] if x['kind']=='segment' and x['id']==root])==1
+        direct=call('group_dependencies',id=root,now=base+101)
+        assert {x['id'] for x in direct['references'] if x.get('campaign_id')==cid}=={ir,hr,nr,er}
+        # Change the current transitive edge; the approved snapshot still
+        # identifies captured leaf dependencies and remains immutable.
+        sql(f"UPDATE customer_segments SET definition='{{\"kind\":\"everyone\"}}',revision=REPEAT('c',32) WHERE id={root}")
+        after=call('group_dependencies',id=leaf,now=base+101)
+        assert {x['id'] for x in after['references'] if x.get('campaign_id')==cid}==set(linked),after
+        assert sql(f'SELECT audience_snapshot FROM send_list WHERE id={j}')==history
+
+        # Existing route and dependency-origin return. No live transport.
+        import itertools
+        from customer_route_driver import write_route_driver
+        sql("INSERT INTO setting(type,value) VALUES ('BOT_STATES','{}'),('PAYMENT_KEYS','{}') ON DUPLICATE KEY UPDATE value=VALUES(value)")
+        route_driver=w/'stage-regression-routes.php';write_route_driver(route_driver)
+        route_updates=itertools.count(990000)
+        def route(callback):
+            r=subprocess.run(['php','-d','allow_url_fopen=0','-d','disable_functions=curl_exec,fsockopen,pfsockopen,stream_socket_client,mail,exec,shell_exec,system,passthru,popen,proc_open',str(route_driver),str(ROOT),str(w/'mysql.sock'),DB,json.dumps(dict(op='broadcast',actor=9001,update_id=next(route_updates),callback=callback))],env=env,text=True,capture_output=True,timeout=25)
+            assert r.returncode==0,(callback,r.stdout,r.stderr)
+            return json.loads(r.stdout)
+        def buttons(r):
+            return [b['callback_data'] for ev in r['events'] if ev[0] in ('send','edit') and ev[2]
+                for row in json.loads(ev[2]).get('inline_keyboard',[]) for b in row if 'callback_data' in b]
+        r=route(f'promoDep_{leaf}_0')
+        target=f'promoDO_{leaf}_0_automation_{nr}'
+        assert target in buttons(r),r
+        r=route(target)
+        back=next(b for b in buttons(r) if b.startswith('promoDepReturn_'))
+        assert target in buttons(route(back))
+        assert sql(f'SELECT audience_snapshot FROM send_list WHERE id={j}')==history
+        cases.append('campaign_stage_group_dependencies_transitive_private_history_and_native_navigation')
+
+        # Actual admitted occurrence and native outcome projection through
+        # timeline route; synthetic recipient transitions are fixture-only.
+        def timeline():
+            r=route(f'promoStageTimeline_{cid}_0')
+            return json.dumps(r,ensure_ascii=False)
+        assert 'پذیرش انجام شد؛ در صف ارسال' in timeline()
+        sql(f'UPDATE send_list SET state=2 WHERE id={j}')
+        assert 'تحویل در حال انجام' in timeline()
+        sql(f"UPDATE broadcast_recipients SET delivery_state='acknowledged',attempted_at=UTC_TIMESTAMP(6),resolved_at=UTC_TIMESTAMP(6) WHERE broadcast_id={j}; UPDATE send_list SET state=3 WHERE id={j}")
+        assert 'تحویل کامل (تأیید تلگرام)' in timeline()
+        sql(f"UPDATE broadcast_recipients SET delivery_state='unknown' WHERE broadcast_id={j} AND userid=1001; UPDATE broadcast_recipients SET delivery_state='rejected' WHERE broadcast_id={j} AND userid=1002")
+        rendered=timeline();assert 'تحویل ناقص' in rendered and 'نتیجه تحویل نامعلوم' in rendered,rendered
+        sql(f"UPDATE broadcast_recipients SET delivery_state='unknown' WHERE broadcast_id={j}")
+        rendered=timeline();assert 'نتیجه تحویل نامعلوم' in rendered and 'تحویل کامل' not in rendered
+        sql(f"UPDATE broadcast_recipients SET delivery_state='skipped' WHERE broadcast_id={j}")
+        assert 'بدون تحویل تأییدشده' in timeline()
+        sql(f"UPDATE broadcast_recipients SET delivery_state='sending',resolved_at=NULL WHERE broadcast_id={j} AND userid=1001; UPDATE send_list SET state=2 WHERE id={j}")
+        assert call('cancel',id=j,now=base+10) is True
+        rendered=timeline();assert 'تحویل در حال انجام' in rendered,rendered
+        assert call('resolve_ack',id=j,uid=1001) is True
+        sql(f'UPDATE send_list SET state=3 WHERE id={j}')
+        rendered=timeline();assert 'تحویل ناقص' in rendered,rendered
+        p=call('cleanup_preview',id=j,mode=2)
+        assert p and p['jobs'],p
+        assert call('cleanup_confirm',id=j,mode=2,token=p['token'])['status']=='queued'
+        for i in range(10):
+            if not call('cleanup_slice'):break
+        assert sql(f'SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id={j}')=='0'
+        assert 'تحویل ناقص' in timeline()
+        cases.append('campaign_stage_timeline_native_delivery_outcomes_and_compacted_history')
 
     cases.extend(verify_campaign_stage_routes())
     return cases

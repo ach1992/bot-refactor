@@ -57,7 +57,7 @@ function achbotBroadcastDraftSnapshot(array $job): ?array {
 /** Project only reusable authored fields. Historical occurrence settings
  * belong to that occurrence, not the current automation template. */
 function achbotBroadcastCopyFingerprint(array $job): string {
-    $keys=['id','type','title','text','text_html','chat_id','message_id','file_id','copy_origin','audience_snapshot',
+    $keys=['id','type','title','text','text_html','chat_id','message_id','file_id','copy_origin','audience_snapshot','target_group',
         'delivery_purpose','button_definition','automation_id','automation_draft_config','tracking_seconds','attribution_seconds'];
     return substr(hash('sha256',achbotBroadcastSnapshotJson(array_intersect_key($job,array_flip($keys)))),0,24);
 }

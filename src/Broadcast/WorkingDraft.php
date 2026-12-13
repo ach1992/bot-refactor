@@ -35,6 +35,15 @@ function achbotBroadcastCopyDraft(array $job,?array $rule=null): array {
     if ((achbotBroadcastDraftSnapshot($job)['kind']??null)==='campaign_stage')
         throw new DomainException('campaign_stage_owner');
     $d=achbotBroadcastWorkingDraft(null,$job);
+    if ($d['group']===null && ($job['audience_snapshot']??null)===null &&
+        is_string($job['target_group']??null)) {
+        // Legacy admitted jobs used the explicit built-in predicate. Do
+        // not copy the delivery fallback for an absent/invalid group.
+        try {
+            achbotBroadcastAudienceDefinition($job['target_group']);
+            $d['group']=$job['target_group'];
+        } catch (InvalidArgumentException $e) {}
+    }
     $d['title']=achbotPromotionDraftCopyTitle($d['title']!==''?$d['title']:achbotMessage('payment.promotions.draft_untitled'));
     $d['copy_new']=true;
     if ($rule!==null) $d['schedule']=achbotAutomationRuleConfig($rule);
