@@ -193,6 +193,9 @@ if ($isMenu || $isPick) {
                 require_once __DIR__.'/../WalletPromotions.php';
                 $offers=achbotWalletTopupMethodOffersText($pay,$available,null,array_keys($options));
                 if ($offers!=='') $body.="\n\n".$offers;
+            } else {
+                $offers=achbotServicePaymentOffersText($pay,$available,null,array_keys($options));
+                if ($offers!=='') $body.="\n\n".$offers;
             }
             $keys=json_encode(['inline_keyboard'=>$keyboard],JSON_UNESCAPED_UNICODE);
             $result=achbotPayUxApplyProjection($connection,$ref,$body,$keys);

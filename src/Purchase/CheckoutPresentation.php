@@ -12,12 +12,16 @@ function achbotPhoneCheckoutChoice(string $tag): ?array {
     $choice=achbotCheckoutChoiceDefinition($tag);
     return $choice===null?null:['method'=>$choice['method'],'network'=>$choice['network']];
 }
+function achbotPhoneCheckoutChoiceNeeds(array $needed,string $tag): bool {
+    $choice=achbotPhoneCheckoutChoice($tag);
+    return $choice!==null&&(isset($needed['tag:'.$tag])||isset($needed[$choice['method']]));
+}
 function achbotPhoneCheckoutButton(string $tag,string $hash,string $botUrl,array $needed): ?array {
     $choice=achbotCheckoutChoiceDefinition($tag);
     if (!$choice) return null;
     $method=$choice['method'];
     $label=($choice['label'])();
-    if (isset($needed[$method]))
+    if (achbotPhoneCheckoutChoiceNeeds($needed,$tag))
         return ['text'=>$label.achbotMessage('phone_assurance.required_suffix'),'callback_data'=>'pv_'.$tag.'_'.$hash];
     if ($choice['kind']==='hosted') {
         $url=achbotPayUxHostedLink($method,$hash,$botUrl);
@@ -30,7 +34,7 @@ function achbotPhoneCheckoutButton(string $tag,string $hash,string $botUrl,array
  * and every established route. Only an eligible, unsatisfied method gets
  * the authenticated step-up action; a resumed selection uses its original
  * payment button and requires a new explicit click, not contact-as-payment. */
-function achbotCheckoutPaymentKeyboard(string $mode,string $hash,int $amount,array $methods,string $botUrl,array $needed=[],?string $selected=null): array {
+function achbotCheckoutPaymentKeyboard(string $mode,string $hash,int $amount,array $methods,string $botUrl,array $needed=[],?string $selected=null,array $choicePrices=[]): array {
     if (!in_array($mode,['standard','custom','renew','day','volume','topup'],true)) throw new InvalidArgumentException('checkout_mode_invalid');
     if ($amount===0 && $mode!=='topup') {
         $label=match($mode) {
@@ -45,7 +49,7 @@ function achbotCheckoutPaymentKeyboard(string $mode,string $hash,int $amount,arr
     if ($selected!==null) {
         $choice=achbotPhoneCheckoutChoice($selected);
         if ($choice && in_array($choice['method'],$methods,true) &&
-            !isset($needed[$choice['method']]) && ($mode!=='topup' || achbotCheckoutMethodDefinition($choice['method'])['topup'])) {
+            !achbotPhoneCheckoutChoiceNeeds($needed,$selected) && ($mode!=='topup' || achbotCheckoutMethodDefinition($choice['method'])['topup'])) {
             $button=achbotPhoneCheckoutButton($selected,$hash,$botUrl,$needed);
             if ($button!==null) return [[$button],[['text'=>achbotMessage('phone_assurance.back_methods'),'callback_data'=>'pv_back_'.$hash]]];
         }
@@ -69,7 +73,11 @@ function achbotCheckoutPaymentKeyboard(string $mode,string $hash,int $amount,arr
         } else {
             foreach ($definition['choices'] as $tag=>$unused) {
                 $button=achbotPhoneCheckoutButton($tag,$hash,$botUrl,$needed);
-                if ($button!==null) $keyboard[]=[$button];
+                if ($button!==null) {
+                    if ($definition['kind']==='wallet'&&($choicePrices[$tag]['price']??null)===0)
+                        $button['text']=achbotMessage('payment.discounts.confirm_free_method');
+                    $keyboard[]=[$button];
+                }
             }
         }
     }
@@ -162,12 +170,42 @@ function achbotCheckoutPublishSelector(mysqli $db,array $pay,string $body,string
     }
 }
 
+/** Each visible alternative has an exact total; the original base
+ * price is not the payable amount until a method is selected. */
+function achbotServicePaymentOffersText(array $pay,array $available,?string $selected=null,?array $onlyTags=null): string {
+    $offers=achbotServicePaymentDraftOffers($pay);
+    if ($offers===null) return '';
+    $context=json_decode((string)$pay['checkout_draft_context'],true,32,JSON_THROW_ON_ERROR);
+    $base=achbotPromotionDraftBase($pay,$context);$lines=[];
+    foreach (achbotCheckoutMenuMethods() as $method=>$def) {
+        if (!isset($available[$method])) continue;
+        foreach ($def['choices'] as $tag=>$meta) {
+            if (($selected!==null&&$tag!==$selected)||($onlyTags!==null&&!in_array($tag,$onlyTags,true))||
+                ($meta['network']!==null&&!in_array($meta['network'],$available[$method],true))) continue;
+            $choice=achbotSelectedPaymentMethodFacts($method,$meta['network']);
+            $offer=$offers[achbotPaymentChoiceKey($choice)];
+            $price=achbotServicePaymentOfferPrice($offer,$base['price']);
+            $units=achbotPromotionComposeUnits(array_values(array_filter([$offer['campaign'],$offer['coupon']])),$base);
+            $label=($meta['label'])();
+            if ($method==='wallet'&&$price===0) $label=achbotMessage('payment.discounts.confirm_free_method');
+            $line=achbotMessageHtml('payment.discounts.method_offer_line',['method'=>$label,'amount'=>achbotPurchaseCardMoney($price)]);
+            foreach (['days','volume'] as $field) if ($units[$field]!==$base[$field])
+                $line.=achbotMessageHtml($field==='days'?'payment.discounts.method_offer_days':'payment.discounts.method_offer_volume',
+                    ['total'=>achbotUnitLabel($units[$field],$field)]);
+            if ($offer['coupon']!==null) $line.=achbotMessage('payment.discounts.method_offer_coupon');
+            $lines[]=$line;
+        }
+    }
+    return $lines?achbotMessage('payment.discounts.method_offer_heading')."\n".implode("\n",$lines):'';
+}
+
 /** Render one commercial summary from the already checked original quote.
  * Price and final units have one authoritative display; per-source savings
  * are informational and never a second calculator or eligibility rule. */
-function achbotCheckoutBenefitCard(array $view,bool $noMethod,bool $rejectionShown): string {
+function achbotCheckoutBenefitCard(array $view,bool $noMethod,bool $rejectionShown,?string $selected=null): string {
     $q=$view['quote'];$pay=$view['pay'];$ctx=$view['context'];$mode=$view['mode'];
     $campaign=$ctx['campaign']??null;$coupon=$ctx['discounts'][0]??null;
+    $methodOffers=achbotServicePaymentDraftOffers($pay)!==null;
     $buy=in_array($mode,['standard','custom'],true);
     $title=match($mode) {
         'standard','custom'=>achbotMessage('payment.discounts.card_buy'),
@@ -186,7 +224,7 @@ function achbotCheckoutBenefitCard(array $view,bool $noMethod,bool $rejectionSho
     if ($units!=='') $spec[]=$units;
     $prices=[];$offers=[];
     $base=achbotPromotionBasePrice($ctx,$amount);
-    if ($base!==$amount)
+    if ($base!==$amount||$methodOffers)
         $prices[]=achbotMessageHtml('purchase.catalogue.detail_base',['price'=>achbotPurchaseCardMoney($base)]);
     if ($campaign!==null) {
         $offerName=$campaign['terms']['config']['public_title']??achbotMessage('payment.discounts.public_offer');
@@ -204,14 +242,15 @@ function achbotCheckoutBenefitCard(array $view,bool $noMethod,bool $rejectionSho
             $prices[]=achbotMessageHtml($name===null?'payment.discounts.card_coupon':'payment.discounts.card_coupon_named',$args);
         } else $offers[]=achbotMessageHtml($name===null?'payment.discounts.card_coupon_gift':'payment.discounts.card_coupon_gift_named',$args);
     }
-    if ($q['quantity']>1) {
+    if ($q['quantity']>1&&!$methodOffers) {
         $qty=$q['quantity'];
         $exact=$amount%$qty===0;
         $unit=$exact?achbotPurchaseCardMoney(intdiv($amount,$qty)):
             number_format($amount/$qty,2).achbotMessage('labels.currency_toman_suffix');
         $prices[]=achbotMessageHtml($exact?'payment.discounts.card_unit_price':'payment.discounts.card_average_price',['amount'=>$unit]);
     }
-    $prices[]=achbotMessageHtml('payment.discounts.card_payable',['amount'=>achbotPurchaseCardMoney($amount)]);
+    if ($methodOffers) $prices[]=achbotServicePaymentOffersText($pay,$view['payment_networks'],$selected);
+    else $prices[]=achbotMessageHtml('payment.discounts.card_payable',['amount'=>achbotPurchaseCardMoney($amount)]);
     if ($gifts!=='') $offers[]=$gifts;
     $msg=achbotPurchaseCardSections([$title,implode("\n",$spec),implode("\n",$offers),implode("\n",$prices)]);
     $prompt=$amount===0?achbotMessage('payment.discounts.card_confirm'):
@@ -237,19 +276,19 @@ function achbotRenderCheckoutDraft(mysqli $db,array $view,string $botUrl,bool $o
     $methods=$view['payment_methods'];
     if ($selected!==null) {
         $choice=achbotPhoneCheckoutChoice($selected);
-        if (!$choice || $amount<=0 || !in_array($choice['method'],$methods,true) || isset($view['phone_needed'][$choice['method']]) ||
+        if (!$choice || $amount<=0 || !in_array($choice['method'],$methods,true) || achbotPhoneCheckoutChoiceNeeds($view['phone_needed']??[],$selected) ||
             ($choice['network']!==null && !in_array($choice['network'],$view['payment_networks'][$choice['method']]??[],true))) $selected=null;
     }
-    $keyboard=achbotCheckoutPaymentKeyboard($mode,$hash_id,$amount,$methods,$botUrl,$view['phone_needed']??[],$selected);
+    $keyboard=achbotCheckoutPaymentKeyboard($mode,$hash_id,$amount,$methods,$botUrl,$view['phone_needed']??[],$selected,$view['service_payment_choices']??[]);
     $noMethod=$amount>0 && !$keyboard;
     $discount=$view['context']['discounts'][0]??null;
     $campaign=$view['context']['campaign']??null;
-    if ($selected===null && $discount!==null) {
+    if ($selected===null && achbotServicePaymentDraftHasCoupon($pay)) {
         $keyboard[]=[
             ['text'=>achbotMessage('payment.discounts.change_code'),'callback_data'=>'dsc_'.$hash_id],
             ['text'=>achbotMessage('payment.discounts.remove_code'),'callback_data'=>'dsr_'.$hash_id]
         ];
-    } elseif ($selected===null && ($offerDiscount || $noMethod || $discountRejectionAlreadyShown) && ($campaign===null || ($campaign['terms']['config']['stack']??false)===true))
+    } elseif ($selected===null && ($offerDiscount || $noMethod || $discountRejectionAlreadyShown) && achbotServicePaymentDraftCanCoupon($pay))
         $keyboard[]=[['text'=>achbotMessage('purchase.catalogue.button.05c3a1e3f4'),'callback_data'=>'dsc_'.$hash_id]];
     if ($selected===null && $mode==='standard') {
         $buyType=(int)$pay['agent_bought']===1?((int)$pay['agent_count']>0?'much':'one'):'none';
@@ -259,12 +298,12 @@ function achbotRenderCheckoutDraft(mysqli $db,array $view,string $botUrl,bool $o
         $keyboard[]=[['text'=>achbotMessage('legacy_buttons.cancel'),'callback_data'=>'dc_'.$hash_id]];
     }
     $notice=achbotMessage('payment.discounts.no_monetary_method');
-    if (!$renew && !$addon || $campaign!==null || $discount!==null) {
+    if (!$renew && !$addon || $campaign!==null || $discount!==null || achbotServicePaymentDraftOffers($pay)!==null) {
         if (!$renew && !$addon) {
             $service=achbotProviderRow($db,'SELECT title FROM server_info WHERE id=?','i',[(int)$q['server_id']]);
             $view['server_title']=$service['title']??null;
         }
-        $msg=achbotCheckoutBenefitCard($view,$noMethod,$discountRejectionAlreadyShown);
+        $msg=achbotCheckoutBenefitCard($view,$noMethod,$discountRejectionAlreadyShown,$selected);
     }
     elseif ($renew) $msg=$amount===0?achbotMessage('renewal.free_confirmation.prompt'):
         (achbotMessageHtml('renewal.renewal_checkout.message.24ae8c4399',['amount'=>number_format($amount)]) . ($noMethod && !$discountRejectionAlreadyShown?"\n\n".$notice:''));

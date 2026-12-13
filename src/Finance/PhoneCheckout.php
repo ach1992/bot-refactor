@@ -38,14 +38,15 @@ function achbotPhoneDraftStateLocked(mysqli $db,array $pay,int $actor,string $ta
     if (achbotPayUxReceiptCancelled($db,(int)$pay['id']))
         throw new DomainException('checkout_view_closed');
     $states=achbotPayUxCurrentStatesLocked($db)??[];
-    $options=achbotCheckoutPaymentOptionsLocked($db,$actor,$pay['type'],(int)$pay['price']);
     $method=$choice['method'];
+    $selected=achbotServicePaymentSelectLocked($db,$pay,$method,$choice['network']);
+    $options=achbotCheckoutPaymentOptionsLocked($db,$actor,$pay['type'],(int)$selected['price']);
     if (!array_key_exists($method,$options) ||
         ($choice['network']!==null && !in_array($choice['network'],$options[$method],true)))
         throw new DomainException('checkout_method_unavailable');
     if ($pay['type']!=='INCREASE_WALLET') achbotCheckoutDraftViewLocked($db,$pay,$actor,$states);
     return achbotCheckoutPolicyPhoneState(achbotCheckoutPolicyDecisionLocked(
-        $db,$actor,$pay['type'],(int)$pay['price'],$states,$method,time()));
+        $db,$actor,$pay['type'],(int)$selected['price'],$states,$method,time()));
 }
 
 /** Refresh only the original draft. If it was replaced in place by a

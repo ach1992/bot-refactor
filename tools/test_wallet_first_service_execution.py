@@ -581,6 +581,14 @@ try {
         achbotCheckoutSealDraftLocked($db,$x['pay'],$p,$plan,['remark'=>'digits']);
         $db->commit();$r=true;
     }
+    elseif ($x['op']==='checkout_method_view') {
+        require_once $argv[1].'/src/Purchase/CheckoutPresentation.php';
+        $view=achbotCheckoutDraftView($db,(int)$x['pay'],(int)($x['actor']??1001),[]);
+        if (!$view) throw new RuntimeException('fixture_method_view_unavailable');
+        $r=['choices'=>$view['service_payment_choices']??null,'networks'=>$view['payment_networks'],
+            'context'=>$view['context'],'body'=>achbotCheckoutBenefitCard($view,false,false),
+            'historical'=>achbotCheckoutHistoricalContext($view['pay'])];
+    }
     elseif ($x['op']==='checkout_discount') {
         require_once $argv[1].'/src/Finance/Discounts.php';
         $r=achbotDiscountApplyCode($db,(int)$x['pay'],$x['code'],(int)($x['actor']??1001),[]);
@@ -1557,6 +1565,117 @@ def main():
                 sql(f"INSERT INTO pays(hash_id,user_id,type,price,request_date,state) VALUES ('{mode}-lifecycle-legacy',{uid},'INCREASE_WALLET',100,1700000000,'paid')")
                 facts([condition('credited',value=2),condition('credited','event',value=2,period=recent)],[None,None])
                 cases.append(mode+'_payment_lifecycle_actual_receipt_and_retained_event_clocks')
+            def service_payment_choice_cases(mode):
+                old_states=sql("SELECT value FROM setting WHERE type='BOT_STATES'")
+                old_keys=sql("SELECT value FROM setting WHERE type='PAYMENT_KEYS'")
+                states=json.loads(old_states);keys=json.loads(old_keys)
+                states.update(walletState='on',cartToCartState='on',zarinpal='on',manualUsdtState='on')
+                keys.update(manualUsdtWalletBEP20='0x'+'a'*40,manualUsdtWalletTRC20='TNPeeaaFB7K9cmo4uQpcU32zGK8G1NYqeL',manualUsdtRateToman='100',zarinpal='fixture-merchant')
+                sql("UPDATE setting SET value='"+json.dumps(states)+"' WHERE type='BOT_STATES'; UPDATE setting SET value='"+json.dumps(keys)+"' WHERE type='PAYMENT_KEYS'")
+                ids={}
+                def rule(suffix,amount,priority,condition=None,kind='campaign',effect=None):
+                    name=mode+'-method-'+suffix
+                    cfg=dict(routes=['standard'],stack=True,scope=dict(plans=[7]))
+                    if condition is not None:cfg['transaction_conditions']=condition
+                    if effect is not None:cfg['volume']=dict(kind='fixed',value=effect)
+                    sql(f"INSERT INTO discounts(hash_id,rule_mode,title,rule_config,type,amount,expire_date,expire_count,can_use,priority) VALUES ('{name}','{kind}','{name}','{json.dumps(cfg)}','amount',{amount},0,50,-1,{priority})")
+                    ids[suffix]=int(sql(f"SELECT id FROM discounts WHERE hash_id='{name}'"))
+                    return name
+                def draft(suffix):
+                    h=mode+'-method-buy-'+suffix
+                    pid=php(mode,'checkout_insert',hash=h,type='BUY_SUB',price=100)
+                    assert pid>0,(suffix,last_diagnostics)
+                    return pid,h
+                def check(pid,expected):
+                    before=finance();r=php(mode,'checkout_method_view',pay=pid)
+                    assert r['historical'] and finance()==before,r
+                    assert {k:v['price'] for k,v in r['choices'].items()}==expected,r
+                    assert sql(f"SELECT COUNT(*) FROM discount_redemptions d JOIN service_operations o ON o.id=d.service_operation_id WHERE o.command_kind='checkout' AND o.command_ref='{pid}'")=='0'
+                    return r
+                def original(pid,method,network,price,expected):
+                    row=json.loads(sql(f"SELECT checkout_draft_context FROM pays WHERE id={pid}"))
+                    assert 'service_offers' not in row and row['service_payment']['method']==method and row['service_payment']['network']==network,row
+                    assert sql(f"SELECT price FROM pays WHERE id={pid}")==str(price)
+                    op=int(sql(f"SELECT checkout_operation_id FROM pays WHERE id={pid}"))
+                    payload=json.loads(sql(f"SELECT quote_payload FROM service_operations WHERE id={op}"))['request']
+                    assert payload['price']==price and payload['policy']['service_payment']==row['service_payment'],payload
+                    actual={int(i) for i in sql(f"SELECT discount_id FROM discount_redemptions WHERE service_operation_id={op}").splitlines()}
+                    assert actual=={ids[x] for x in expected},(actual,expected)
+                    return op
+                def complete(op):
+                    for stage in ('applied','completed'):step(mode,op,stage)
+                try:
+                    method=lambda name:dict(kind='transaction_method',value=[name])
+                    trc=dict(kind='all',conditions=[method('manual_usdt'),dict(kind='transaction_network',value=['TRC20'])])
+                    rule('bank',20,1030,method('bank_transfer'),effect=2)
+                    rule('hosted',10,1020,method('zarinpal'))
+                    rule('trc',30,1010,trc)
+                    rule('ordinary',5,1000)
+                    code=rule('coupon',10,0,dict(kind='any',conditions=[method('bank_transfer'),trc]),'coupon')
+                    prices={'B':80,'Z':90,'b':95,'c':70,'W':95}
+                    pid,h=draft('bank')
+                    check(pid,prices)
+                    r=php(mode,'checkout_discount',pay=pid,code=code)
+                    assert r['success'] and r['conditional'],r
+                    with_coupon=dict(prices,B=70,c=60)
+                    check(pid,with_coupon)
+                    changed=sql(f"SELECT hash_id FROM pays WHERE id={pid}")
+                    assert changed!=h
+                    assert php(mode,'checkout_discount_remove',pay=pid,hash=changed)
+                    check(pid,prices)
+                    r=php(mode,'checkout_discount',pay=pid,code=code);assert r['success'],r
+                    h=sql(f"SELECT hash_id FROM pays WHERE id={pid}")
+                    assert php(mode,'checkout_manual',pay=pid,submit=True)
+                    op=original(pid,'bank_transfer',None,70,['bank','coupon'])
+                    sql(f"UPDATE discounts SET amount=25 WHERE id={ids['bank']}")
+                    assert php(mode,'checkout_manual',pay=pid,submit=False)==False # receipt is already in review
+                    r=php(mode,'checkout_approve',hash=h)
+                    assert r['funding']=='funded',r
+                    assert php(mode,'checkout_approve',hash=h)['credit']['replayed']
+                    complete(op)
+                    assert sql(f"SELECT COUNT(*) FROM discount_redemptions WHERE service_operation_id={op} AND state='consumed'")=='2'
+                    # Changed original offer is rejected before any hold or debit.
+                    sql(f"UPDATE discounts SET amount=20 WHERE id={ids['bank']}")
+                    pid,h=draft('stale')
+                    check(pid,prices);money=finance()
+                    sql(f"UPDATE discounts SET amount=25 WHERE id={ids['bank']}")
+                    php(mode,'checkout_manual',pay=pid,expect_error='discount_quote_changed')
+                    assert finance()==money and sql(f"SELECT COUNT(*) FROM payment_attempts WHERE pay_row_id={pid}")=='0'
+                    # Ordinary method remains available at its own frozen price.
+                    r=php(mode,'checkout_wallet',hash=h)
+                    assert r['status']=='funded',r
+                    op=original(pid,'wallet',None,95,['ordinary'])
+                    assert php(mode,'checkout_wallet',hash=h)['status']=='already_funded'
+                    complete(op)
+                    sql(f"UPDATE discounts SET amount=20 WHERE id={ids['bank']}")
+                    pid,h=draft('network')
+                    check(pid,prices)
+                    assert php(mode,'checkout_manual',pay=pid,method='manual_usdt',network='TRC20',submit=True)
+                    op=original(pid,'manual_usdt','TRC20',70,['trc'])
+                    r=php(mode,'checkout_approve',hash=h);assert r['funding']=='funded',r
+                    complete(op)
+                    pid,h=draft('hosted')
+                    check(pid,prices)
+                    assert php(mode,'checkout_hosted_issue',pay=pid,actor=1001)['status']=='issued'
+                    op=original(pid,'zarinpal',None,90,['hosted'])
+                    assert sql("SELECT amount FROM fixture_addon_merchant WHERE action='issue' ORDER BY id DESC LIMIT 1")=='90'
+                    r=php(mode,'checkout_hosted_verify',pay=pid,actor=1001);assert r['funding']=='funded',r
+                    assert php(mode,'checkout_hosted_verify',pay=pid,actor=1001)['credit']['replayed']
+                    complete(op)
+                    # A selected Wallet-only zero offer retains free
+                    # confirmation even if the monetary Wallet method is off.
+                    rule('free',100,1100,method('wallet'))
+                    states['walletState']='off'
+                    sql("UPDATE setting SET value='"+json.dumps(states)+"' WHERE type='BOT_STATES'")
+                    pid,h=draft('free')
+                    check(pid,dict(prices,W=0))
+                    r=php(mode,'checkout_wallet',hash=h);assert r['status']=='funded',r
+                    op=original(pid,'wallet',None,0,['free']);complete(op)
+                    assert sql(f"SELECT COUNT(*) FROM wallet_entries WHERE source_kind='service_debit' AND source_ref='{op}'")=='0'
+                finally:
+                    if ids:sql("UPDATE discounts SET is_active=0 WHERE id IN ("+','.join(map(str,ids.values()))+")")
+                    sql("UPDATE setting SET value='"+old_states.replace("'","''")+"' WHERE type='BOT_STATES'; UPDATE setting SET value='"+old_keys.replace("'","''")+"' WHERE type='PAYMENT_KEYS'")
+                cases.append(mode+'_service_payment_choice_actual_campaign_coupon_wallet_manual_hosted')
             def subject_history_cases(mode):
                 def subscription(suffix):
                     buy=issue(mode,'history-'+suffix);fund(mode,buy)
@@ -2756,6 +2875,7 @@ def main():
                     original_subject_cases(mode)
                     original_subject_receipt_cases(mode)
                     payment_lifecycle_cases(mode)
+                    service_payment_choice_cases(mode)
                     subject_history_cases(mode)
                     commercial_condition_cases(mode)
                     verified_subject_cycle_cases(mode)

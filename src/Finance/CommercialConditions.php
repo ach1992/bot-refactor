@@ -22,7 +22,8 @@ function achbotCommercialConditionKinds(string $domain): array {
             'subject_topup_activity'=>'activity'],
         'transaction'=>[
             'transaction_quantity'=>'number','transaction_price'=>'toman',
-            'transaction_time'=>'seconds','transaction_volume'=>'bytes'],
+            'transaction_time'=>'seconds','transaction_volume'=>'bytes',
+            'transaction_method'=>'methods','transaction_network'=>'networks'],
         'topup'=>['transaction_price'=>'toman','transaction_method'=>'methods','transaction_network'=>'networks'],
         default=>throw new InvalidArgumentException('commercial_condition_domain')
     };
@@ -75,7 +76,7 @@ function achbotCommercialConditionValidate(array $node,string $domain): void {
     }
     if (in_array($type,['methods','networks'],true)) {
         achbotAudienceFields($node,['kind','value'],['negated']);
-        achbotPaymentScopeValidate([$type=>$node['value']]);
+        achbotPaymentScopeValidate([$type=>$node['value']],$domain==='topup');
         return;
     }
     if ($type==='bool') {

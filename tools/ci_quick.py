@@ -174,6 +174,7 @@ SERVICE_REQUIRED_CASES = {
         'renewal_original_receipt_subject_proof_and_replay',
         'success_payment_history_original_receipt_wallet_and_unknown',
         'payment_lifecycle_actual_receipt_and_retained_event_clocks',
+        'service_payment_choice_actual_campaign_coupon_wallet_manual_hosted',
         'same_subscription_history_actual_quote_admission_continuity',
         'verified_topup_original_credit_continuity_and_reconsent',
         'same_reference_explicit_route_reset_and_requalification',

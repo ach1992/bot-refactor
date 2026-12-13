@@ -194,6 +194,7 @@ function achbotHostedReceiptIssue(mysqli $db,int $payId,int $userId,string $meth
                 achbotCheckoutContinueAttemptLocked($db,$pay,$a,$method);
             $credential='';$quote=[];
             if ($a===null) {
+                $pay=achbotCheckoutPayLocked($db,$payId,$userId);
                 $keys=achbotPayUxCurrentDocumentLocked($db,'PAYMENT_KEYS')??[];
                 $inputs=achbotHostedCheckoutInputs($def,(int)$pay['price'],$keys,
                     ['nowpaymentsIpnSecret'=>$ipnSecret]+$GLOBALS);

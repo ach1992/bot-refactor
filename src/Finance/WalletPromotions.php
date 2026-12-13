@@ -240,21 +240,6 @@ function achbotWalletGiftRedeemLocked(mysqli $db,int $uid,int $messageId,string 
     return achbotWalletPromotionCreditLocked($db,$rule,$row,$fact,$owner,0,$primary);
 }
 
-/** Resolve an omitted manual network only by the existing configured
- * destination contract: an exact single option, never a guessed chain. */
-function achbotWalletTopupPaymentChoiceLocked(mysqli $db,string $method,?string $network): array {
-    $choice=achbotSelectedPaymentMethodFacts($method,$network);
-    if ($choice===null && $network===null && achbotCreditMethodHas($method,'manual_quote')) {
-        require_once __DIR__.'/ReceiptHelpers.php';
-        $configured=achbotManualConfigurations($method,achbotPayUxCurrentDocumentLocked($db,'PAYMENT_KEYS')??[]);
-        if (count($configured)===1) {
-            $network=array_key_first($configured);
-            $choice=achbotSelectedPaymentMethodFacts($method,$network===''?null:$network);
-        }
-    }
-    if ($choice===null) throw new DomainException('manual_quote_unavailable');
-    return $choice;
-}
 /** The source is the actual original top-up draft. No quota for preview. */
 function achbotWalletTopupAdmitLocked(mysqli $db,array $pay,int $now,string $method,?string $network): void {
     if ($pay['type']!=='INCREASE_WALLET') throw new LogicException('wallet_promotion_source_invalid');
@@ -262,7 +247,7 @@ function achbotWalletTopupAdmitLocked(mysqli $db,array $pay,int $now,string $met
     $owner=achbotWalletLockOwnerLocked($db,$uid);
     $context=json_decode((string)$pay['checkout_draft_context'],true,512,JSON_THROW_ON_ERROR);
     if (!is_array($context)) throw new DomainException('checkout_draft_unavailable');
-    $payment=achbotWalletTopupPaymentChoiceLocked($db,$method,$network);
+    $payment=achbotPromotionPaymentChoiceLocked($db,$method,$network);
     $offers=achbotWalletTopupDraftOffers($pay);
     $shown=$offers===null?achbotWalletTopupDraftFact($pay):($offers[achbotPaymentChoiceKey($payment)]??null);
     $fact=achbotWalletPromotionChooseLocked($db,$uid,(int)$pay['price'],$now,$payment);

@@ -87,9 +87,10 @@ if (preg_match('/\AdiscountCheckout_([1-9][0-9]*)\z/D',(string)($userInfo['step'
         $unit=achbotMessage('labels.currency_toman_suffix');
         $discountText=$result['success']?number_format($result['discount_value']).$unit:'';
         $notice=match($reason) {
-            'applied'=>($result['bonus_days']>0 || $result['bonus_volume']>0)?
+            'applied'=>!empty($result['conditional'])?achbotMessage('payment.discounts.code_method_offers_applied'):
+                (($result['bonus_days']>0 || $result['bonus_volume']>0)?
                 achbotMessage('payment.discounts.benefit_code_applied'):
-                strtr(achbotMessage('legacy_messages.valid_discount_code'),['AMOUNT'=>$discountText]),
+                strtr(achbotMessage('legacy_messages.valid_discount_code'),['AMOUNT'=>$discountText])),
             'discount_not_found'=>achbotMessage('legacy_messages.discount_not_found'),
             'discount_not_for_user'=>achbotMessage('legacy_messages.discount_not_for_user'),
             'discount_not_for_service'=>achbotMessage('legacy_messages.discount_not_for_service'),

@@ -52,7 +52,7 @@ function achbotDiscountApplyCode(mysqli $db,int $id,string $code,int $actor,arra
                 if (achbotDiscountCodeAvailable($discount,time()))
                     $result=achbotDiscountApplyLocked($db,$pay,$view,$discount,$actor);
                 if (!$result['success'])
-                    $result['view']=array_replace($result['view'],achbotCheckoutPaymentProjectionLocked($db,$actor,$pay['type'],$price));
+                    $result['view']=array_replace($result['view'],achbotCheckoutDraftPaymentProjectionLocked($db,$pay,$actor));
             }
         }
         if ($ownedEditor!==null)
@@ -102,6 +102,10 @@ function achbotDiscountCouponTerms(array $rule,?array $campaign,int $now,?string
 /** Original owner, quote and discount are already locked. No messaging or
  * independent transaction; evaluate current policy, counters and quote. */
 function achbotDiscountApplyLocked(mysqli $db,array $pay,array $view,array $discount,int $actor): array {
+    $terms=achbotPromotionTerms($discount,time());
+    if (achbotServicePaymentDraftOffers($pay)!==null ||
+        (isset($terms['config']['transaction_conditions'])&&achbotCommercialConditionNeedsPayment($terms['config']['transaction_conditions'])))
+        return achbotDiscountApplyPaymentChoicesLocked($db,$pay,$view,$discount,$actor);
     $price=achbotPromotionCouponBase($view['context'],(int)$pay['price']);
     $result=['success'=>false,'price'=>(int)$pay['price'],'view'=>$view];
     $now=time();$campaign=$view['context']['campaign']??null;$reason=null;
@@ -129,6 +133,59 @@ function achbotDiscountApplyLocked(mysqli $db,array $pay,array $view,array $disc
         'bonus_volume'=>achbotUnitWholeDelta($fact['volume']??0,$fact['base_volume']??0,'volume')];
 }
 
+/** Apply one explicitly entered code to the already shown campaign
+ * alternatives. A choice not qualifying for this code retains its original
+ * campaign and ordinary method. Every payable amount is shown before issue. */
+function achbotDiscountApplyPaymentChoicesLocked(mysqli $db,array $pay,array $view,array $discount,int $actor): array {
+    $old=achbotServicePaymentDraftOffers($pay);
+    $base=achbotPromotionBasePrice($view['context'],(int)$pay['price']);
+    $choices=achbotPromotionPaymentChoices(false);
+    $old??=array_fill_keys(array_keys($choices),achbotServicePaymentOfferFields($view['context']['campaign']??null,$view['context']['discounts'][0]??null));
+    $q=array_replace($view['quote'],achbotPromotionOriginalQuoteUnits($view['quote']));
+    $result=['success'=>false,'price'=>(int)$pay['price'],'view'=>$view];
+    $now=time();$offers=[];$memo=[];$reason='discount_not_for_service';
+    foreach ($choices as $key=>$payment) {
+        $campaign=$old[$key]['campaign'];$offers[$key]=achbotServicePaymentOfferFields($campaign);
+        $why=null;$terms=achbotDiscountCouponTerms($discount,$campaign,$now,$why);
+        if ($terms===null) {$reason=$why;continue;}
+        $price=$base-($campaign['saving']??0);
+        $candidate=array_replace($q,['price'=>$price,'_payment'=>$payment]);
+        $dependent=isset($terms['config']['transaction_conditions'])&&achbotCommercialConditionNeedsPayment($terms['config']['transaction_conditions']);
+        $memoKey=(string)$price.($dependent?':'.$key:'');
+        if (!array_key_exists($memoKey,$memo)) {
+            $fact=achbotPromotionEvaluateLocked($db,$discount,$actor,$candidate,$view['plan'],$now,false,$why);
+            $memo[$memoKey]=[$fact,$why];
+        }
+        [$fact,$why]=$memo[$memoKey];
+        if ($fact===null) {$reason=$why;continue;}
+        if ($price-$fact['saving']===0&&$payment['method']!=='wallet'&&($dependent||achbotServicePaymentDependent($campaign))) continue;
+        try {achbotPromotionProjectUnits($q,array_values(array_filter([$campaign,$fact])),$now);}
+        catch (DomainException|InvalidArgumentException $e) {continue;}
+        $offers[$key]['coupon']=$fact;
+    }
+    [$context,$price]=achbotServicePaymentOfferContext($view['context'],$base,$offers);
+    $projected=$pay;$projected['price']=$price;$projected['checkout_draft_context']=achbotServiceJson($context);
+    $projection=achbotCheckoutDraftPaymentProjectionLocked($db,$projected,$actor);
+    $applicable=[];
+    foreach ($choices as $key=>$payment) {
+        $fact=$offers[$key]['coupon'];if ($fact===null) continue;
+        $available=$projection['payment_networks'];
+        $isAvailable=($price===0&&!isset($context['service_offers'])&&$payment['method']==='wallet')||
+            (isset($available[$payment['method']])&&($payment['network']===null||in_array($payment['network'],$available[$payment['method']],true)));
+        if ($isAvailable) $applicable[]=$fact;
+    }
+    if (!$applicable) return $result+['reason'=>$reason,'minimum'=>achbotPromotionTerms($discount,$now)['min']??0];
+    if ($view['context']!==$context) {
+        $view['context']=$context;
+        $view=achbotDiscountWriteDraftLocked($db,$pay,$view,$price,$projection['payment_methods']);
+    }
+    $fact=$applicable[0];
+    return ['success'=>true,'reason'=>'applied','price'=>$price,'view'=>array_replace($view,$projection),
+        'conditional'=>isset($context['service_offers']),'discount_value'=>$fact['saving'],
+        'bonus_days'=>achbotUnitWholeDelta($fact['days']??0,$fact['base_days']??0,'days'),
+        'bonus_volume'=>achbotUnitWholeDelta($fact['volume']??0,$fact['base_volume']??0,'volume')];
+}
+
 /** Unadmitted quote replacement rotates its payment reference: old payment
  * callbacks/hosted links cannot silently authorize the changed amount. */
 function achbotDiscountWriteDraftLocked(mysqli $db,array $pay,array $view,int $price,array $methods): array {
@@ -136,6 +193,8 @@ function achbotDiscountWriteDraftLocked(mysqli $db,array $pay,array $view,int $p
     // rules. Replacing/removing a coupon must not retain its old gift.
     $quote=array_replace($view['quote'],achbotPromotionOriginalQuoteUnits($view['quote']));
     $quote['price']=$price;
+    if (isset($view['context']['campaign'])) $quote['policy']['campaign']=$view['context']['campaign'];
+    else unset($quote['policy']['campaign']);
     if (isset($view['context']['discounts'])) $quote['policy']['discounts']=$view['context']['discounts'];
     else unset($quote['policy']['discounts']);
     $quote=achbotServiceQuoteRequest(achbotPromotionApplyQuoteUnits($quote));
@@ -160,11 +219,20 @@ function achbotDiscountRemove(mysqli $db,int $id,int $uid,array $states,string $
         $pay=achbotProviderRow($db,'SELECT * FROM pays WHERE id=? AND user_id=? FOR UPDATE','ii',[$id,$uid]);
         if (!$pay || $pay['hash_id']!==$hash) throw new DomainException('discount_draft_changed');
         $view=achbotCheckoutDraftViewLocked($db,$pay,$uid,$states);
-        $f=$view['context']['discounts'][0]??null;
-        if (!$f) throw new DomainException('discount_draft_changed');
-        unset($view['context']['discounts']);
-        $projection=achbotCheckoutPaymentProjectionLocked($db,$uid,$pay['type'],$f['base']);
-        $view=array_replace(achbotDiscountWriteDraftLocked($db,$pay,$view,$f['base'],$projection['payment_methods']),$projection);
+        $offers=achbotServicePaymentDraftOffers($pay);
+        if ($offers!==null) {
+            if (!achbotServicePaymentDraftHasCoupon($pay)) throw new DomainException('discount_draft_changed');
+            foreach ($offers as &$offer) $offer['coupon']=null;
+            unset($offer);
+            [$view['context'],$price]=achbotServicePaymentOfferContext($view['context'],(int)$pay['price'],$offers);
+        } else {
+            $f=$view['context']['discounts'][0]??null;
+            if (!$f) throw new DomainException('discount_draft_changed');
+            unset($view['context']['discounts']);$price=$f['base'];
+        }
+        $projected=$pay;$projected['price']=$price;$projected['checkout_draft_context']=achbotServiceJson($view['context']);
+        $projection=achbotCheckoutDraftPaymentProjectionLocked($db,$projected,$uid);
+        $view=array_replace(achbotDiscountWriteDraftLocked($db,$pay,$view,$price,$projection['payment_methods']),$projection);
         if (!$db->commit()) throw new RuntimeException('discount_remove_commit');
         return $view;
     } catch (Throwable $e) {

@@ -22,16 +22,33 @@ function achbotPaymentChoiceKey(array $fact): string {
 }
 /** Available registry identities, independent of live eligibility. The
  * method selector still owns the actual enabled/configured choices. */
-function achbotReceiptPromotionChoices(): array {
+function achbotPromotionPaymentChoices(bool $receiptOnly): array {
     $out=[];
     foreach (achbotCheckoutMethodRegistry() as $method=>$def) {
-        if (empty($def['topup'])||!isset($def['receipt'])) continue;
+        if ($receiptOnly && (empty($def['topup'])||!isset($def['receipt']))) continue;
         foreach ($def['choices'] as $choice) {
             $fact=achbotSelectedPaymentMethodFacts($method,$choice['network']);
             if ($fact!==null) $out[achbotPaymentChoiceKey($fact)]=$fact;
         }
     }
     return $out;
+}
+function achbotReceiptPromotionChoices(): array {return achbotPromotionPaymentChoices(true);}
+
+/** Resolve a manual network only through the actual registered choice or
+ * the configured single destination, never a guessed chain. */
+function achbotPromotionPaymentChoiceLocked(mysqli $db,string $method,?string $network): array {
+    $choice=achbotSelectedPaymentMethodFacts($method,$network);
+    if ($choice===null && $network===null && achbotCreditMethodHas($method,'manual_quote')) {
+        require_once __DIR__.'/ReceiptHelpers.php';
+        $configured=achbotManualConfigurations($method,achbotPayUxCurrentDocumentLocked($db,'PAYMENT_KEYS')??[]);
+        if (count($configured)===1) {
+            $network=array_key_first($configured);
+            $choice=achbotSelectedPaymentMethodFacts($method,$network===''?null:$network);
+        }
+    }
+    if ($choice===null) throw new DomainException('manual_quote_unavailable');
+    return $choice;
 }
 function achbotPaymentScopeOptions(string $field,bool $receiptOnly=true): array {
     if ($field==='origins' && !$receiptOnly) return [

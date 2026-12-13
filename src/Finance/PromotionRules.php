@@ -240,6 +240,10 @@ function achbotPromotionEvaluate(mysqli $db,array $rule,int $uid,array $q,array 
     $terms=achbotPromotionQuoteTerms($rule,$q,$plan,$now,$automatic,$reason);
     if ($terms===null) return null;
     $config=$terms['config'];$route=achbotPromotionRoute($q,$automatic);
+    // Proposed payment selection is separate from historical verified
+    // funding. Automatic renewal uses its existing internal Wallet route.
+    if ($automatic) $q['_payment']=achbotSelectedPaymentMethodFacts('wallet',null);
+    elseif (isset($q['policy']['service_payment'])) $q['_payment']=$q['policy']['service_payment'];
     $memo=[];$identity=$q['_subject_identity']??null;$identityRead=$locked||$identity!==null;
     $history=static function(array $node) use ($db,$q,$uid,$now,$locked,&$memo,&$identity,&$identityRead): ?bool {
         if (($q['order_id']??0)<=0) return null;
@@ -400,7 +404,7 @@ function achbotPromotionQuoteNeedsSubjectContext(mysqli $db,string $route,int $n
 function achbotPromotionPriorityCompare(array $a,array $b): int {
     return ((int)$b['priority']<=>(int)$a['priority'])?:((int)$a['id']<=>(int)$b['id']);
 }
-function achbotPromotionChooseLocked(mysqli $db,int $uid,array $q,array $plan,int $now,bool $automatic=false): ?array {
+function achbotPromotionCandidateRulesLocked(mysqli $db,array $q,array $plan,int $now,bool $automatic=false): array {
     $candidates=achbotPromotionActiveCandidates($db,$now);
     $rules=[];$route=achbotPromotionRoute($q,$automatic);
     // Narrow by the source-owned commercial route/target before acquiring
@@ -415,7 +419,10 @@ function achbotPromotionChooseLocked(mysqli $db,int $uid,array $q,array $plan,in
         if ($r) $rules[]=$r;
     }
     usort($rules,'achbotPromotionPriorityCompare');
-    foreach ($rules as $rule) {
+    return $rules;
+}
+function achbotPromotionChooseLocked(mysqli $db,int $uid,array $q,array $plan,int $now,bool $automatic=false): ?array {
+    foreach (achbotPromotionCandidateRulesLocked($db,$q,$plan,$now,$automatic) as $rule) {
         $fact=achbotPromotionEvaluateLocked($db,$rule,$uid,$q,$plan,$now,$automatic);
         if ($fact!==null) return $fact;
     }

@@ -264,7 +264,7 @@ function achbotPromoGuideCommercialLabels(): array {
 }
 function achbotPromoGuideCommercialValue(string $type,mixed $value): string {
     if (in_array($type,['methods','networks'],true)) {
-        $options=achbotPaymentScopeOptions($type);
+        $options=achbotPaymentScopeOptions($type,false);
         return implode(' / ',array_map(static fn($id)=>$options[$id]??$id,$value));
     }
     return match($type) {
@@ -989,7 +989,7 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
     } elseif ($screen==='commercial_choice') {
         $field=achbotPromoGuideCommercialType($n['metric']);
         $title=achbotPromoGuideCommercialLabels()[$n['metric']]."\n\n".achbotMessage('payment.promotions.commercial_payment_choice_help');
-        foreach (achbotRichPaymentScopeActions($field) as $token=>$choice)
+        foreach (achbotRichPaymentScopeActions($field,achbotPromoGuideConditionDomain($n['field'],$d)==='topup') as $token=>$choice)
             $rows[]=achbotPromoGuideRow($e,(in_array($choice['id'],$n['choice_ids'],true)?'✓ ':'').$choice['label'],'commercial_toggle_'.$token);
         if ($n['choice_ids']) $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.customer_groups.group_confirm'),'commercial_confirm');
         $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.customer_groups.back'),'previous');
@@ -1358,7 +1358,7 @@ function achbotPromoGuideAction(mysqli $db,array &$e,string $action,int $now): b
         if ($action==='commercial_confirm' && $n['choice_ids']) {
             achbotPromoGuideSetLeaf($d,$n,['kind'=>$n['metric'],'value'=>$n['choice_ids']],$now);$write=true;
         } elseif (str_starts_with($action,'commercial_toggle_')) {
-            $n['choice_ids']=achbotRichPaymentScopeToggle($field,$n['choice_ids'],substr($action,strlen('commercial_toggle_')));
+            $n['choice_ids']=achbotRichPaymentScopeToggle($field,$n['choice_ids'],substr($action,strlen('commercial_toggle_')),achbotPromoGuideConditionDomain($n['field'],$d)==='topup');
         } else throw new DomainException('promotion_editor_stale');
     } elseif ($screen==='operators' && preg_match('/^pick_([a-z_]+)$/D',$action,$m) && isset(achbotPromoGuideOps()[$m[1]])) {
         if (!empty($n['direct_edit'])) {

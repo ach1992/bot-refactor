@@ -50,6 +50,16 @@ function achbotCreditInvoiceFingerprint(array $pay,array $attempt): string {
             achbotWalletTopupVerifyMethod($bonus,$attempt);
             $facts[]=$bonus;
         }
+    } else {
+        require_once __DIR__.'/ServicePaymentOffers.php';
+        if (achbotServicePaymentDraftOffers($pay)!==null)
+            throw new RuntimeException('service_payment_unselected_quote');
+        $choice=achbotServicePaymentOriginalChoice($pay);
+        if ($choice!==null) {
+            if (achbotOriginalReceiptMethodFacts($attempt)!==$choice)
+                throw new RuntimeException('service_payment_original_method_conflict');
+            $facts[]=$choice;
+        }
     }
     return hash('sha256',json_encode($facts,JSON_THROW_ON_ERROR));
 }
