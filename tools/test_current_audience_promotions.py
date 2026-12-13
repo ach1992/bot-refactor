@@ -312,6 +312,17 @@ if ($x['op']==='sets') {
         try {$result[]=achbotPromotionBenefits($case[0],$case[1],$case[2]*86400,$case[3]*1073741824);}
         catch (DomainException|InvalidArgumentException $e) {$result[]=$e->getMessage();}
     }
+} elseif ($x['op']==='benefit_patterns') {
+    require_once $root.'/src/Finance/PromotionEditor.php';
+    $result=[];
+    foreach ($x['cases'] as [$mode,$pattern,$base,$cap]) {
+        try {
+            $terms=['mode'=>$mode,'config'=>['routes'=>['standard'],'benefit_pattern'=>$pattern],'max'=>$cap];
+            $selected=achbotBenefitPatternResolve($terms,$base);
+            $result[]=['selected'=>$selected,'money'=>achbotBenefitPatternMoney($terms,$selected)];
+        } catch (DomainException|InvalidArgumentException $e) {$result[]=$e->getMessage();}
+    }
+    $result[]=achbotBenefitPatternThresholdLabel(PHP_INT_MAX,'quantity');
 } elseif ($x['op']==='routes') {
     $result=[];
     foreach ($x['cases'] as $case) {
@@ -1036,6 +1047,40 @@ def main():
             {'price':80,'days':'s:129600','volume':'b:1598029824','saving':20,'bonus_days':1,'bonus_volume':1},
             {'price':100,'days':'s:43200','volume':'b:524288000','saving':0,'bonus_days':0,'bonus_volume':0},
             {'price':100,'days':'s:129600','volume':'b:1598029824','saving':0,'bonus_days':1,'bonus_volume':1}],subunits
+        # The typed pattern uses exact native units and one highest row,
+        # never a rounded display value or an accumulation of prior effects.
+        first={'money':{'type':'amount','amount':10}}
+        second={'money':{'type':'percent','amount':20,'cap':30}}
+        def pattern(metric,low,high,maximum=None):
+            p={'kind':'tiers','metric':metric,'tiers':[{'threshold':low,'effects':first},{'threshold':high,'effects':second}]}
+            if maximum is not None: p['maximum']=maximum
+            return p
+        def chosen(metric,value,threshold,effects,cap):
+            m=dict(effects['money'])
+            m['cap']=cap
+            return {'selected':{'metric':metric,'value':value,'threshold':threshold,'effects':effects},'money':m}
+        q=pattern('quantity',2,5,8)
+        d=pattern('days',43200,86400)
+        v=pattern('volume',524288000,1073741824)
+        unknown={'selected':None,'money':None}
+        assert run('benefit_patterns',cases=[
+            ['campaign',q,{'quantity':1},0],['campaign',q,{'quantity':2},0],
+            ['campaign',q,{'quantity':5},25],['campaign',q,{'quantity':8},0],
+            ['campaign',q,{'quantity':9},0],['campaign',q,{},0],
+            ['coupon',d,{'days':'s:43199'},0],['coupon',d,{'days':'s:43200'},0],
+            ['campaign',d,{'days':1},0],['campaign',v,{'volume':'b:524287999'},0],
+            ['campaign',v,{'volume':'b:524288000'},0],['campaign',v,{'volume':1},0],
+            ['campaign',pattern('quantity',2,2),{'quantity':2},0],
+            ['campaign',pattern('price',2,5,4),{'price':5},0],
+            ['topup',q,{'quantity':5},0],
+        ])==[unknown,chosen('quantity',2,2,first,0),
+            chosen('quantity',5,5,second,25),chosen('quantity',8,5,second,30),unknown,unknown,
+            unknown,chosen('days',43200,43200,first,0),chosen('days',86400,86400,second,30),
+            unknown,chosen('volume',524288000,524288000,first,0),
+            chosen('volume',1073741824,1073741824,second,30),
+            'benefit_pattern_threshold_order','benefit_pattern_maximum_below_tier',
+            'benefit_pattern_shape','9,223,372,036,854,775,807']
+        cases.append('current_transaction_tier_native_metric_boundaries_and_exact_labels')
         cases.append('subunit_base_preserves_existing_whole_bonus_rounding')
         cases.append('fixed_cross_addon_arithmetic_without_ratio_on_absent_dimension')
         cases.extend(['combined_money_volume_days_exact_and_per_item','explicit_caps_zero_unlimited_and_real_native_bound',

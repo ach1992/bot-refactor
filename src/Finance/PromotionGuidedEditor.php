@@ -17,7 +17,7 @@ function achbotPromoGuideSections(array $d): array {
         return $sections+[
             'name'=>[achbotMessage('payment.coupons.name_change'),['title']],
             'copy'=>[achbotMessage('payment.campaigns.copy'),['publictitle','publicdescription']],
-            'benefits'=>[achbotMessage('payment.coupons.benefits'),['money','volume','days']],
+            'benefits'=>[achbotMessage('payment.coupons.benefits'),isset($d['config']['benefit_pattern'])?['pattern']:['money','volume','days','pattern']],
             'eligibility'=>[achbotMessage('payment.campaigns.eligibility'),['segments']],
             'subject'=>[achbotMessage('payment.promotions.commercial_subject'),['subject']],
             'transaction'=>[achbotMessage('payment.promotions.commercial_transaction'),['transaction']],
@@ -30,7 +30,7 @@ function achbotPromoGuideSections(array $d): array {
         return [
             'name'=>[achbotMessage('payment.campaigns.name'),['title']],
             'copy'=>[achbotMessage('payment.campaigns.copy'),['publictitle','publicdescription']],
-            'benefits'=>[achbotMessage('payment.campaigns.benefits'),['money','volume','days']],
+            'benefits'=>[achbotMessage('payment.campaigns.benefits'),isset($d['config']['benefit_pattern'])?['pattern']:['money','volume','days','pattern']],
             'eligibility'=>[achbotMessage('payment.campaigns.eligibility'),['segments']],
             'subject'=>[achbotMessage('payment.promotions.commercial_subject'),['subject']],
             'transaction'=>[achbotMessage('payment.promotions.commercial_transaction'),['transaction']],
@@ -45,7 +45,7 @@ function achbotPromoGuideSections(array $d): array {
         if ($gift && $d['id']===null) $sections['code']=[achbotMessage('payment.promotions.guide_gift_code'),['code']];
         return $sections+[
             'name'=>[achbotMessage('payment.campaigns.name'),['title']],
-            'benefits'=>[achbotMessage($gift?'payment.promotions.wallet_benefits':'payment.promotions.wallet_topup_benefits'),$gift?['money']:['money','min','cap']],
+            'benefits'=>[achbotMessage($gift?'payment.promotions.wallet_benefits':'payment.promotions.wallet_topup_benefits'),$gift?['money']:(isset($d['config']['benefit_pattern'])?['pattern','min','cap']:['money','min','cap','pattern'])],
             'eligibility'=>[achbotMessage('payment.campaigns.eligibility'),['segments']]
         ]+($gift?[]:['transaction'=>[achbotMessage('payment.promotions.commercial_transaction'),['transaction']]])+[
             'schedule'=>[achbotMessage('payment.promotions.guide_schedule'),['start','end']],
@@ -642,6 +642,7 @@ function achbotPromoGuideCommercialFieldAction(array $d,string $field): string {
         'stack'=>achbotMessage($d['mode']==='coupon'?'payment.coupons.set_stack':'payment.campaigns.set_stack'),
         'publictitle'=>achbotMessage('payment.campaigns.set_publictitle'),
         'publicdescription'=>achbotMessage('payment.campaigns.set_publicdescription'),
+        'pattern'=>achbotMessage('payment.promotions.benefit_pattern'),
         'money'=>achbotMessage(match($d['mode']){'gift'=>'payment.promotions.wallet_gift_amount','topup'=>'payment.promotions.wallet_bonus_amount',default=>'payment.coupons.money'}),
         'volume'=>achbotMessage('payment.coupons.volume'),
         'days'=>achbotMessage('payment.coupons.days')
@@ -702,10 +703,11 @@ function achbotPromoGuideCommercialSettings(mysqli $db,array $e,array $fields,ar
             $rows[]=achbotPromoGuideRow($e,achbotPromoGuideCommercialFieldAction($d,$f),'field_'.$f);
             $v=achbotPromoGuideValue($db,$d,$f);
             if ($f==='money' && $d['mode']!=='topup' && $d['type']!=='percent' && $d['amount']>0) $v.=achbotMessage('labels.currency_toman_suffix');
-            $facts[]=[$fields[$f],$v];
+            if ($f!=='pattern'||isset($d['config']['benefit_pattern'])) $facts[]=[$fields[$f],$v];
         }
         $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.customer_groups.back'),'home');
-        return achbotPromoGuideCommercialRich($e,[achbotPromotionSavedFactSection($heading,$facts)],$rows);
+        $lines=isset($d['config']['benefit_pattern'])?achbotBenefitPatternLines($d['config']['benefit_pattern']):[];
+        return achbotPromoGuideCommercialRich($e,[achbotPromotionSavedFactSection($heading,$facts,$lines)],$rows);
     }
     foreach ($fs as $f) {
         $rows[]=achbotPromoGuideRow($e,achbotPromoGuideCommercialFieldAction($d,$f),'field_'.$f);
@@ -894,6 +896,27 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
         $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.guide_done'),$leaf?'leafdone':'return');
         if ($leaf) $rows[]=achbotPromoGuideRow($e,achbotMessage('legacy_buttons.back_button'),
             in_array($n['list_purpose']??null,['users','referrer'],true)?'previous':'tree');
+    } elseif ($screen==='pattern') {
+        $p=$d['config']['benefit_pattern']??null;
+        $title=achbotMessage('payment.promotions.benefit_pattern')."\n".achbotMessage('payment.promotions.pattern_semantics');
+        if ($p===null) {
+            foreach (achbotBenefitPatternMetrics($d['mode']) as $metric)
+                $rows[]=achbotPromoGuideRow($e,achbotBenefitPatternMetricLabel($metric),'pattern_metric_'.$metric);
+        } else {
+            $title.="\n".achbotBenefitPatternSummary($d)."\n".achbotMessage('payment.promotions.cap').': '.(isset($p['maximum'])?achbotBenefitPatternThresholdLabel($p['maximum'],$p['metric']):achbotMessage('payment.promotions.pattern_final'));
+            $from=$n['after']??0;
+            foreach (array_slice($p['tiers'],$from,12,true) as $i=>$tier) {
+                $rows[]=[achbotPromotionButton(achbotPromotionEditorLabel(achbotBenefitPatternRowLabel($tier,$p['metric']),64),achbotPromoGuideCallback($e,'pattern_edit_'.$i)),
+                    achbotPromotionButton(achbotMessage('payment.promotions.pattern_remove_row'),achbotPromoGuideCallback($e,'pattern_remove_'.$i))];
+            }
+            if ($from>0) $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.previous_page'),'pattern_page_'.max(0,$from-12));
+            if ($from+12<count($p['tiers'])) $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.next'),'pattern_page_'.($from+12));
+            $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.pattern_add'),'pattern_add');
+            $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.pattern_maximum'),'pattern_max');
+            if (isset($p['maximum'])) $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.pattern_final'),'pattern_unlimited');
+            $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.pattern_simple'),'pattern_clear');
+        }
+        $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.customer_groups.back'),'return');
     } elseif ($screen==='choice') {
         $f=$n['field'];$title=$fields[$f]."\n";
         if ($commercial && $f==='stack') $title.=achbotMessage($coupon?'payment.coupons.stack_help':'payment.campaigns.stack_help')."\n";
@@ -1025,7 +1048,11 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
         $title=achbotMessage($n['choice']==='exact'?'payment.promotions.guide_date_input':
             (in_array($n['choice'],['text','advanced'],true)?'payment.promotions.guide_text_input':'payment.promotions.guide_numeric_input'));
         if ($n['choice']==='advanced' || ($n['choice']==='text' && $n['field']==='code')) $title=achbotPromotionEditorPrompt($n['field'],$d['mode']);
-        if ($n['choice']==='search') $title=achbotMessage(($n['list_field']??null)==='users'?'payment.promotions.search_customer_prompt':'payment.promotions.search_prompt');
+        if (in_array($n['choice'],['pattern_row','pattern_max'],true)) {
+            $title=achbotBenefitPatternMetricLabel($n['pattern_metric'])."\n".achbotMessage($n['choice']==='pattern_max'?'payment.promotions.pattern_maximum_input':($d['mode']==='topup'?'payment.promotions.pattern_topup_input':'payment.promotions.pattern_row_input'));
+            if (in_array($n['pattern_metric'],['days','volume'],true)) $title.="\n".achbotMessage('payment.promotions.pattern_native_input');
+            if (isset($n['pattern_index'])) $title.="\n".achbotBenefitPatternRowLabel($d['config']['benefit_pattern']['tiers'][$n['pattern_index']],$n['pattern_metric']);
+        } elseif ($n['choice']==='search') $title=achbotMessage(($n['list_field']??null)==='users'?'payment.promotions.search_customer_prompt':'payment.promotions.search_prompt');
         elseif ($n['choice']==='audience_check') $title=achbotMessage('payment.promotions.check_input');
         elseif (in_array($n['choice'],['numeric_ids','numeric_add','numeric_remove','numeric_replace'],true)) {
             $title=achbotMessage('method_policy.ids_prompt',['count'=>count($n['leaf_ids']??[])])."\n\n".
@@ -1074,6 +1101,7 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
         if ($coupon && $n['field']==='code' && $n['choice']==='text')
             $title=achbotMessage('payment.coupons.code_prompt')."\n".achbotMessage('payment.promotions.guide_code_input');
         $back=match($n['choice']) {
+            'pattern_row','pattern_max'=>'pattern_back',
             'search','numeric_ids','numeric_add','numeric_remove','numeric_replace'=>'searchback',
             'editvalue','audience_check'=>'tree',
             'advanced'=>'tree',
@@ -1133,6 +1161,30 @@ function achbotPromoGuideAction(mysqli $db,array &$e,string $action,int $now): b
         $n['content_page']=achbotPromotionInputInt($m[1]);$e['guide']=$n;return false;
     }
     unset($n['content_page']);
+    if ($screen==='pattern' && str_starts_with($action,'pattern_')) {
+        $p=$d['config']['benefit_pattern']??null;
+        if ($p===null && preg_match('/^pattern_metric_([a-z]+)$/D',$action,$m)&&in_array($m[1],achbotBenefitPatternMetrics($d['mode']),true))
+            $n=['screen'=>'input','section'=>'benefits','field'=>'pattern','choice'=>'pattern_row','pattern_metric'=>$m[1]];
+        elseif ($p!==null) {
+            if ($action==='pattern_add'||$action==='pattern_max')
+                $n=['screen'=>'input','section'=>'benefits','field'=>'pattern','choice'=>$action==='pattern_add'?'pattern_row':'pattern_max','pattern_metric'=>$p['metric']];
+            elseif (preg_match('/^pattern_(edit|remove)_([0-9]+)$/D',$action,$m) && isset($p['tiers'][$i=achbotPromotionInputInt($m[2])])) {
+                if ($m[1]==='edit') $n=['screen'=>'input','section'=>'benefits','field'=>'pattern','choice'=>'pattern_row','pattern_metric'=>$p['metric'],'pattern_index'=>$i];
+                else {
+                    array_splice($p['tiers'],$i,1);
+                    if ($p['tiers']) {$d['config']['benefit_pattern']=$p;}else unset($d['config']['benefit_pattern']);
+                    $n['after']=0;$write=true;
+                }
+            } elseif ($action==='pattern_clear') {unset($d['config']['benefit_pattern']);$n['after']=0;$write=true;}
+            elseif ($action==='pattern_unlimited') {unset($p['maximum']);$d['config']['benefit_pattern']=$p;$write=true;}
+            elseif (preg_match('/^pattern_page_([0-9]+)$/D',$action,$m)) $n['after']=achbotPromotionInputInt($m[1],0,count($p['tiers'])-1);
+            else throw new DomainException('promotion_editor_stale');
+        } else throw new DomainException('promotion_editor_stale');
+        $e['guide']=$n;$e['field']=$n['screen']==='input'?'guide':null;return $write;
+    }
+    if ($screen==='input'&&in_array($n['choice']??null,['pattern_row','pattern_max'],true)&&$action==='pattern_back') {
+        $e['guide']=['screen'=>'pattern','section'=>'benefits','field'=>'pattern'];$e['field']=null;return false;
+    }
     if ($screen==='rich_fact') {
         if (!empty($e['numeric_user_ids'])) throw new DomainException('promotion_editor_stale');
         $result=achbotRichConditionAction($db,$n['rich'],$action,$now);
@@ -1184,7 +1236,8 @@ function achbotPromoGuideAction(mysqli $db,array &$e,string $action,int $now): b
         $n=['screen'=>'section','section'=>$m[1]];
     elseif ($screen==='section' && preg_match('/^field_([a-z]+)$/D',$action,$m) && in_array($m[1],$sections[$n['section']][1],true)) {
         $f=$m[1];$n['field']=$f;
-        if ($f==='stack' && $commercial) $n['screen']='choice';
+        if ($f==='pattern') $n['screen']='pattern';
+        elseif ($f==='stack' && $commercial) $n['screen']='choice';
         elseif ($f==='stack') {$d['config']['stack']=!$d['config']['stack'];$write=true;}
         elseif (in_array($f,['servers','plans','categories','segments'],true)) {$n['screen']='scope';$n['after']=0;}
         elseif ($f==='routes') $n['screen']='routes';
@@ -1407,6 +1460,21 @@ function achbotPromoGuideInput(array &$e,string $text,int $now): bool {
     }
     if (!$n || $n['screen']!=='input') throw new DomainException('promotion_editor_stale');
     $f=$n['field'];$choice=$n['choice'];$v=$choice==='search'?trim($text):achbotPromoGuideDigits($text);$write=false;
+    if (in_array($choice,['pattern_row','pattern_max'],true)) {
+        $p=$d['config']['benefit_pattern']??['kind'=>'tiers','metric'=>$n['pattern_metric'],'tiers'=>[]];
+        if ($p['metric']!==$n['pattern_metric']) throw new DomainException('promotion_editor_stale');
+        if ($choice==='pattern_max') $p['maximum']=achbotBenefitPatternThresholdInput($v,$p['metric']);
+        else {
+            $row=achbotBenefitPatternRowInput($v,$p['metric'],$d['mode']);
+            if (isset($n['pattern_index'])) {
+                if (!isset($p['tiers'][$n['pattern_index']])) throw new DomainException('promotion_editor_stale');
+                $p['tiers'][$n['pattern_index']]=$row;
+            } else $p['tiers'][]=$row;
+            usort($p['tiers'],static fn($a,$b)=>$a['threshold']<=>$b['threshold']);
+        }
+        achbotBenefitPatternValidate($p,$d['mode'],$d['config']['routes']??[]);
+        $d['config']['benefit_pattern']=$p;$e['guide']=['screen'=>'pattern','section'=>'benefits','field'=>'pattern'];$e['field']=null;return true;
+    }
     if ($choice==='audience_check' && empty($e['numeric_user_ids'])) {
         $n['check_uid']=achbotPromotionInputInt(\AchBot\Presentation\Text\copiedNumericRuns($v),1);$n['screen']='audience_check';$n['tree_after']=$n['tree_after']??$n['after']??0;$n['after']=0;unset($n['choice']);
     } elseif ($choice==='search') {

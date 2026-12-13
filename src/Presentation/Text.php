@@ -12,6 +12,11 @@ function decimalDigits(string $value): string {
         str_split('01234567890123456789')));
 }
 
+/** Group an exact integer without converting BIGINT to float. */
+function groupedInteger(int $value): string {
+    return preg_replace('/\B(?=(?:[0-9]{3})+(?![0-9]))/',',',(string)$value);
+}
+
 /** Isolate a generated LTR display run inside Persian/RTL text.
  * Do not pass stored strings or transport identifiers through this helper. */
 function isolateLtr(string $value): string {

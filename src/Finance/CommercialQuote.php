@@ -198,10 +198,12 @@ function achbotCommercialRuleProjection(mysqli $db,array $rule,array $fact,bool 
         strcasecmp($terms['title'],$terms['code'])===0)) $terms['title']='';
     unset($terms['code']);
     $capped=[];
-    if ($terms['max']>0&&achbotPromotionPriceSaving($fact['base'],$terms['type'],$terms['amount'],$terms['min'],0)>$fact['saving'])
+    $effects=achbotPromotionEffects($terms,$terms['config'],$fact['pattern']??null);
+    $money=$effects['price']??null;
+    if (($money['cap']??0)>0&&achbotPromotionPriceSaving($fact['base'],$money['type'],$money['amount'],$terms['min'],0)>$fact['saving'])
         $capped[]='price';
     foreach (['days','volume'] as $field) {
-        $effect=$terms['config'][$field]??null;
+        $effect=$effects[$field]??null;
         if (($effect['cap']??0)<=0) continue;
         $base=achbotUnitNative($fact['base_'.$field],$field);
         $max=$field==='days'?achbotUnitDurationLimit($now):achbotQuoteVolumeLimit($q);
@@ -224,7 +226,8 @@ function achbotCommercialRuleProjection(mysqli $db,array $rule,array $fact,bool 
         'terms'=>$terms,'saving_toman'=>$fact['saving'],'capped_fields'=>$capped,
         'group_revisions'=>array_map(static fn($s)=>['id'=>$s['id'],'revision'=>$s['revision']],$fact['segments']),
         'capacity'=>['remaining'=>$remaining,'held'=>$held,'available'=>$remaining===-1?-1:max(0,$remaining-$held),
-            'per_user_limit'=>(int)$rule['can_use']]];
+            'per_user_limit'=>(int)$rule['can_use']]]+
+        (isset($fact['pattern'])?['pattern'=>$fact['pattern']]:[]);
 }
 
 /** Native authoring's validation row is the hypothetical policy model.

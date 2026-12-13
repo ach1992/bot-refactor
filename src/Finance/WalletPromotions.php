@@ -15,9 +15,12 @@ function achbotWalletPromotionAmount(array $terms,int $principal): int {
     }
     if ($mode!=='topup' || $principal<=0) throw new LogicException('wallet_topup_terms');
     if ($principal<$terms['min']) return 0;
-    $bonus=$terms['type']==='percent'?achbotPromotionRatio($principal,$terms['amount'],100,PHP_INT_MAX):$terms['amount'];
+    $selected=achbotBenefitPatternResolve($terms,['price'=>$principal]);
+    $money=achbotBenefitPatternMoney($terms,$selected);
+    if ($money===null) return 0;
+    $bonus=$money['type']==='percent'?achbotPromotionRatio($principal,$money['amount'],100,PHP_INT_MAX):$money['amount'];
     if ($bonus===null) throw new DomainException('wallet_promotion_amount_out_of_range');
-    if ($terms['max']>0) $bonus=min($bonus,$terms['max']);
+    if ($money['cap']>0) $bonus=min($bonus,$money['cap']);
     // Maximum delta representable between the actual signed INT endpoints.
     // Current balance at settlement may require deferred recovery.
     if ($bonus>4294967295) throw new DomainException('wallet_promotion_amount_out_of_range');
@@ -39,7 +42,8 @@ function achbotWalletPromotionBaseFactLocked(mysqli $db,array $rule,int $uid,int
     if (($capacity=achbotDiscountCapacityLocked($db,$rule,$uid))!==null) {$reason=$capacity;return null;}
     $reason=null;
     return ['version'=>1,'rule_id'=>(int)$rule['id'],'revision'=>achbotPromotionRuleRevision($rule),
-        'mode'=>$terms['mode'],'principal'=>$principal,'bonus'=>$bonus,'terms'=>$terms,'segments'=>$segments,'audience'=>$attribution];
+        'mode'=>$terms['mode'],'principal'=>$principal,'bonus'=>$bonus,'terms'=>$terms,'segments'=>$segments,'audience'=>$attribution]+
+        (isset($terms['config']['benefit_pattern'])?['pattern'=>achbotBenefitPatternResolve($terms,['price'=>$principal])]:[]);
 }
 
 function achbotWalletPromotionQualified(array $fact,?array $payment): ?array {
@@ -115,7 +119,8 @@ function achbotWalletPromotionValidateFact(array $fact,int $ruleId,string $mode)
         ($fact['mode']??null)!==$mode ||
         !is_int($fact['principal']??null) || !is_int($fact['bonus']??null) || $fact['bonus']<=0 ||
         !is_array($fact['terms']??null) || ($fact['terms']['mode']??null)!==$fact['mode'] ||
-        achbotWalletPromotionAmount($fact['terms'],$fact['principal'])!==$fact['bonus'])
+        achbotWalletPromotionAmount($fact['terms'],$fact['principal'])!==$fact['bonus'] ||
+        ($fact['pattern']??null)!==achbotBenefitPatternResolve($fact['terms'],['price'=>$fact['principal']]))
         throw new RuntimeException('wallet_promotion_fact_conflict');
     $payment=$fact['payment']??null;
     if ($payment!==null && ($mode!=='topup'||!is_array($payment)||

@@ -235,7 +235,7 @@ function achbotCommercialRoute(array $cached,?array $e,bool $callback,string $da
         achbotCommercialExit($cached,$e,true,$now);return true;
     }
     if ($callback && $screen==='home' && $action==='preview') {
-        if (empty($e['draft']['stage_only']) && !$e['draft']['amount'] && !isset($e['draft']['config']['volume']) && !isset($e['draft']['config']['days']))
+        if (empty($e['draft']['stage_only']) && !achbotPromotionHasConfiguredBenefit($e['draft']['amount'],$e['draft']['config']))
             throw new InvalidArgumentException(match($e['draft']['mode']){'coupon'=>'coupon_no_benefit','campaign'=>'campaign_no_benefit',default=>'wallet_no_benefit'});
         $p=achbotCommercialPreviewSnapshot($connection,$actor,$primary,$e,$now,true);
         if ($p['token']!==null) foreach ($p['stage_jobs'] as $job) if (!achbotBroadcastPresentContent($job,$actor))

@@ -983,6 +983,28 @@ case 'credited_activity_fixture':
             sql(f"UPDATE discounts SET is_active=0 WHERE id={rid}")
         cases.append('wallet_inline_reference_graph_revision_original_gift_and_topup')
 
+        # The same tier model credits only the highest qualifying benefit
+        # on the verified principal, never the sum of the earlier tiers.
+        rid=rule('topup','topup:tier',0,quota=4,limit=-1,priority=30000)
+        pattern=dict(kind='tiers',metric='price',maximum=200000,tiers=[
+            dict(threshold=50000,effects=dict(money=dict(type='amount',amount=1000))),
+            dict(threshold=100000,effects=dict(money=dict(type='percent',amount=20,cap=15000))),
+            dict(threshold=150000,effects=dict(money=dict(type='amount',amount=25000)))])
+        cfg=dict(benefit_pattern=pattern)
+        sql(f"UPDATE discounts SET rule_config='{json.dumps(cfg)}' WHERE id={rid}")
+        pid,h,r=draft()
+        assert '115,000' in body(r),r
+        assert run('discount_issue_fixture',pay=pid,hash=h,mode='topup')['events'][0]==['issue','issued']
+        original=json.loads(sql(f"SELECT wallet_facts FROM discount_redemptions WHERE wallet_pay_id={pid}"))
+        assert original['pattern']['threshold']==100000 and original['bonus']==15000,original
+        sql(f"UPDATE discounts SET is_active=0 WHERE id={rid}")
+        assert run('discount_evidence_fixture',pay=pid,mode='topup')['events'][0]==['admit',True]
+        before=balance();run('settle_fixture',pay=pid)
+        assert balance()==before+115000
+        assert run('settle_fixture',pay=pid)['events'][0][1]['credit']['replayed'] and balance()==before+115000
+        assert json.loads(sql(f"SELECT wallet_facts FROM discount_redemptions WHERE wallet_pay_id={pid}"))==original
+        cases.append('tiered topup highest threshold capped original principal and replay')
+
         # One more-than-page historical list exercises native paging, archived
         # search by numeric ID, and report Back from the selected list cursor.
         for n in range(23):

@@ -98,6 +98,27 @@ use the normal activation owner.
   are accepted for numeric entry. Fractional
   results round downward. Unsupported or overflowing grants are ineligible;
   unlimited dimensions are not converted to finite allowances.
+- Optional current-transaction benefit tiers: use **پلکان مزایا** in the
+  same benefits editor. Choose the metric (stage price, order quantity,
+  purchased duration or purchased volume; recharge uses principal only),
+  add/edit/delete threshold rows, and optionally set a highest eligible
+  metric value. Thresholds are inclusive, strictly ascending and unique.
+  Select exactly the highest reached row, never accumulate earlier rows.
+  Below the first threshold or above an authored ceiling, this rule offers
+  no benefit; ordinary purchase and other eligible rules remain available.
+  Row money accepts fixed Toman or integer percent and an optional cap;
+  service rows can also use the ordinary fixed/ratio unit grants and caps.
+  The existing rule-level monetary cap remains an additional ceiling.
+  Seconds/bytes use native exact thresholds, not rounded catalogue labels.
+  While tiers are selected, simple benefits are inactive; clearing the
+  tiers restores the editable simple configuration. Nothing is activated
+  by editing a draft or viewing an example. Campaign price precedes coupon
+  price, and units are based on the original purchased dimensions. The
+  original quote and recharge claim pin the chosen tier, exact metric
+  value and effects; admission revalidates the selected offer. Issued
+  terms and verified credits are not repriced or repeated after edits.
+  Historical counting/cadence and post-success service rewards require
+  their own verified event and durable award evidence.
 - Routes: `standard`, `custom`, `renew`, `volume`, `day`, `auto_renew`
   (campaign only); toggle each route or select all explicitly. Standard covers
   ordinary and representative single/bulk buys. A paid add-on may grant
@@ -628,8 +649,8 @@ method/network, not a subsequently configured destination or an assumed
 hosted incoming chain. Settlement/recovery uses the original principal
 and held claim exactly once. These conditions do not restrict access to
 payment methods. Neither credit-history measure supports service-target
-scope. Direct service method-specific pricing/reward and service
-post-success payout are separate implementation work.
+scope. Direct method-specific service pricing is described above;
+post-success service payout is distinct from the original price.
 The same activity editor also offers verified full-original success:
 `success_buy`, `success_manual_renew`, `success_auto_renew`,
 `success_volume` and `success_time`. Each original service operation
@@ -1005,7 +1026,8 @@ one redemption per customer, and credit the existing Wallet without
 manufacturing a sale, service or payment. Both credit kinds are fungible.
 A recharge reward uses the original nominal amount (not a bank transfer
 suffix), with either a fixed amount or a floored percentage and optional
-cap. Only one eligible reward is selected by priority; it is not stacked.
+cap, or the shared highest reached current-principal tier. Only one eligible
+reward is selected by priority; it is not stacked.
 No-reward checkout presentation stays unchanged apart from explicitly
 approved profile navigation.
 

@@ -75,7 +75,10 @@ function achbotPromotionPagedView(mysqli $db,string $mode,int $page,?string $sea
         }
         $rows[]=$row;
         if (!$report && $kind==='topup') {
-            $benefit=number_format((int)$r['amount']).($r['type']==='percent'?'%':achbotMessage('labels.currency_toman_suffix'));
+            $terms=achbotPromotionTerms($r,$now);
+            $benefit=$terms===null?achbotMessage('payment.promotions.guide_unset'):
+                (isset($terms['config']['benefit_pattern'])?achbotBenefitPatternSummary(['config'=>$terms['config']]):
+                    number_format((int)$r['amount']).($r['type']==='percent'?'%':achbotMessage('labels.currency_toman_suffix')));
             $blocks[]=\AchBot\Presentation\AdminRich\paragraph(achbotPromotionLiteralExcerpt($name,120).' — '.$benefit.' — '.achbotMessage('payment.promotions.priority').': '.(int)$r['priority']);
         }
     }
@@ -815,6 +818,9 @@ try {
         }
     }
     $reasonText=match($error->getMessage()) {
+        'benefit_pattern_threshold_order'=>achbotMessage('payment.promotions.pattern_duplicate_threshold'),
+        'benefit_pattern_maximum_below_tier'=>achbotMessage('payment.promotions.pattern_maximum_below_tier'),
+        'benefit_pattern_row_input','benefit_pattern_money','benefit_pattern_effects'=>achbotMessage('payment.promotions.pattern_invalid_row'),
         'campaign_empty_selection'=>achbotMessage('payment.campaigns.empty_selection'),
         'wallet_no_benefit'=>achbotMessage('payment.promotions.wallet_no_benefit'),
         'campaign_no_benefit'=>achbotMessage('payment.campaigns.no_benefit'),

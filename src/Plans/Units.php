@@ -141,8 +141,7 @@ function achbotUnitFormatParts(string $key,string $number): string {
 function achbotUnitLabel(mixed $value,string $field,bool $short=false,bool $group=false): string {
     $p=achbotUnitDisplayParts($value,$field,$short);
     // Group the decimal string without passing BIGINT through a float.
-    $number=(string)$p['value'];
-    if ($group) $number=preg_replace('/\\B(?=(?:[0-9]{3})+(?![0-9]))/',',',$number);
+    $number=$group?\AchBot\Presentation\Text\groupedInteger($p['value']):(string)$p['value'];
     return achbotUnitFormatParts($p['key'],$number);
 }
 function achbotUnitTransitionLabel(mixed $before,mixed $after,string $field): string {

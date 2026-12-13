@@ -459,6 +459,49 @@ def verify_campaigns():
         assert '\t1\t1\t' in inv,inv
         assert business()==before
         cases.append('campaign_upgrade_inventory_readonly_legacy_classification_and_inline')
+        # Actual native authoring uses the same typed draft/approval owner.
+        # A failed duplicate or invalid ceiling cannot mutate the draft.
+        r=open_campaign('Tiered campaign fixture')
+        before=business()
+        r=tap(r,'section_benefits','field_pattern','pattern_metric_price')
+        r=run(text='۵۰۰ | ۵% | ۰ | ۱')
+        r=tap(r,'pattern_add');r=run(text='1000 | 20% 150 | 2 | 0')
+        pattern=state()['draft']['config']['benefit_pattern']
+        expected=dict(kind='tiers',metric='price',tiers=[
+            dict(threshold=500,effects=dict(money=dict(type='percent',amount=5),volume=dict(kind='fixed',value=1))),
+            dict(threshold=1000,effects=dict(money=dict(type='percent',amount=20,cap=150),days=dict(kind='fixed',value=2)))])
+        assert pattern==expected,(pattern,expected)
+        prompt=tap(r,'pattern_add');r=run(text='1000 | 30% | 0 | 0')
+        assert state()['draft']['config']['benefit_pattern']==expected,r
+        assert message('payment.promotions.pattern_duplicate_threshold') in body(r),r
+        # The existing editor keeps the original prompt and token on invalid
+        # input; the error notice does not replace its keyboard.
+        r=tap(prompt,'pattern_back','pattern_max');r=run(text='999')
+        assert state()['draft']['config']['benefit_pattern']==expected,r
+        assert message('payment.promotions.pattern_maximum_below_tier') in body(r),r
+        r=run(text='1500');expected['maximum']=1500
+        assert state()['draft']['config']['benefit_pattern']==expected,r
+        r=tap(r,'pattern_edit_0');r=run(text='500 | 10% | 0 | 1')
+        expected['tiers'][0]['effects']['money']['amount']=10
+        assert state()['draft']['config']['benefit_pattern']==expected,r
+        r=tap(r,'return','home','preview')
+        assert business()==before
+        assert 'confirm' in actions(r),r
+        assert '500' in rich(r) and '1,000' in rich(r) and '1,500' in rich(r),rich(r)
+        r=tap(r,'confirm')
+        tier_id=int(sql("SELECT id FROM discounts WHERE title='Tiered campaign fixture'"))
+        assert json.loads(sql(f"SELECT rule_config FROM discounts WHERE id={tier_id}"))['benefit_pattern']==expected
+        # Editing and discarding simple/tier mode cannot mutate saved terms.
+        r=run(callback=f'promoEdit_campaign_{tier_id}')
+        r=tap(r,'section_benefits','field_pattern','pattern_clear','return')
+        assert 'benefit_pattern' not in state()['draft']['config']
+        assert 'field_money' in actions(r)
+        assert json.loads(sql(f"SELECT rule_config FROM discounts WHERE id={tier_id}"))['benefit_pattern']==expected
+        r=tap(r,'home')
+        exit=actions(r)['exit']['callback_data']
+        run(callback=exit);run(callback=exit)
+        cases.append('campaign_native_tier_editor_exact_validation_preview_and_save')
+
     return cases
 
 if __name__=='__main__':

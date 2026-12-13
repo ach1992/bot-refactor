@@ -1723,6 +1723,72 @@ def main():
                     if ids:sql("UPDATE discounts SET is_active=0 WHERE id IN ("+','.join(map(str,ids.values()))+")")
                     sql("UPDATE setting SET value='"+old_states.replace("'","''")+"' WHERE type='BOT_STATES'; UPDATE setting SET value='"+old_keys.replace("'","''")+"' WHERE type='PAYMENT_KEYS'")
                 cases.append(mode+'_service_payment_choice_actual_campaign_coupon_wallet_manual_hosted')
+            def current_benefit_pattern_cases(mode):
+                uid=9401 if mode=='strict' else 9402
+                sql(f"INSERT INTO users(userid,name,username,wallet,date,isAdmin,first_start) VALUES ({uid},'Pattern fixture','pattern_{uid}',10000,'1700000000',0,'sent')")
+                old_price=int(sql('SELECT price FROM server_plans WHERE id=7'))
+                ids=[]
+                def rule(kind,label,pattern,priority=0):
+                    code=mode+'-tier-'+label
+                    cfg=dict(routes=['standard'],stack=True,scope=dict(plans=[7]),benefit_pattern=pattern)
+                    sql(f"INSERT INTO discounts(hash_id,rule_mode,title,rule_config,type,amount,expire_date,expire_count,can_use,priority) VALUES ('{code}','{kind}','{code}','{json.dumps(cfg)}','amount',0,0,-1,-1,{priority})")
+                    rid=int(sql(f"SELECT id FROM discounts WHERE hash_id='{code}'"));ids.append(rid)
+                    return rid,code
+                def draft(label,price):
+                    sql(f"UPDATE server_plans SET price={price} WHERE id=7")
+                    h=mode+'-tier-order-'+label
+                    pid=php(mode,'checkout_insert',hash=h,type='BUY_SUB',price=price,actor=uid)
+                    assert pid>0,(pid,price,last_diagnostics)
+                    return pid,h
+                def view(pid):
+                    before=finance()
+                    r=php(mode,'checkout_method_view',pay=pid,actor=uid)
+                    assert r['historical'] and finance()==before,r
+                    return r['context']
+                money=lambda amount,typ='amount',**kw:dict(type=typ,amount=amount,**kw)
+                tier=lambda t,**e:dict(threshold=t,effects=e)
+                pattern=dict(kind='tiers',metric='price',maximum=150,tiers=[
+                    tier(50,money=money(5)),tier(100,money=money(20,'percent',cap=15),volume=dict(kind='fixed',value=2)),
+                    tier(125,money=money(25),days=dict(kind='fixed',value=3))])
+                try:
+                    rid,_=rule('campaign','campaign',pattern,20000)
+                    for amount,price,threshold in [(49,49,None),(50,45,50),(99,94,50),(100,85,100),(124,109,100),(125,100,125),(150,125,125),(151,151,None)]:
+                        pid,h=draft(str(amount),amount)
+                        c=view(pid);f=c.get('campaign')
+                        assert (f['pattern']['threshold'] if f else None)==threshold,c
+                        assert int(sql(f"SELECT price FROM pays WHERE id={pid}"))==price,c
+                    # Same engine, coupon stage uses price after campaign.
+                    cid,code=rule('coupon','coupon',dict(kind='tiers',metric='price',tiers=[
+                        tier(85,days=dict(kind='fixed',value=2))]))
+                    pid,h=draft('stack',100)
+                    r=php(mode,'checkout_discount',pay=pid,code=code,actor=uid)
+                    assert r['success'] and r['price']==85 and r['bonus_days']==2,r
+                    c=view(pid);assert c['campaign']['pattern']['value']==100 and c['discounts'][0]['pattern']['value']==85,c
+                    h=sql(f"SELECT hash_id FROM pays WHERE id={pid}")
+                    # Edit after display: fail before holds/debit; restore
+                    # terms to issue and prove original grants survive edits.
+                    changed=dict(pattern,tiers=[*pattern['tiers'][:1],tier(100,money=money(16)),*pattern['tiers'][2:]])
+                    sql(f"UPDATE discounts SET rule_config=JSON_SET(rule_config,'$.benefit_pattern',JSON_EXTRACT('{json.dumps(changed)}','$')) WHERE id={rid}")
+                    before=finance()
+                    php(mode,'checkout_wallet',hash=h,actor=uid,expect_error='discount_quote_changed')
+                    assert finance()==before and sql(f"SELECT checkout_operation_id IS NULL FROM pays WHERE id={pid}")=='1'
+                    sql(f"UPDATE discounts SET rule_config=JSON_SET(rule_config,'$.benefit_pattern',JSON_EXTRACT('{json.dumps(pattern)}','$')) WHERE id={rid}")
+                    r=php(mode,'checkout_wallet',hash=h,actor=uid);assert r['status']=='funded',r
+                    op=r['operation']
+                    q=json.loads(sql(f"SELECT quote_payload FROM service_operations WHERE id={op}"))['request']
+                    assert (q['price'],q['days'],q['volume'])==(85,32,4),q
+                    assert q['policy']['campaign']['pattern']==c['campaign']['pattern']
+                    assert q['policy']['discounts'][0]['pattern']==c['discounts'][0]['pattern']
+                    sql(f"UPDATE discounts SET is_active=0 WHERE id IN ({rid},{cid})")
+                    assert php(mode,'checkout_wallet',hash=h,actor=uid)['status']=='already_funded'
+                    for stage in ('applied','completed'):step(mode,op,stage)
+                    assert sql(f"SELECT COUNT(*) FROM discount_redemptions WHERE service_operation_id={op} AND state='consumed'")=='2'
+                    assert sql(f"SELECT wallet FROM users WHERE userid={uid}")=='9915'
+                finally:
+                    if ids:sql("UPDATE discounts SET is_active=0 WHERE id IN ("+','.join(map(str,ids))+")")
+                    sql(f"UPDATE server_plans SET price={old_price} WHERE id=7")
+                cases.append(mode+'_current_transaction_tier_original_quote_and_coupon_stage')
+
             def subject_history_cases(mode):
                 def subscription(suffix):
                     buy=issue(mode,'history-'+suffix);fund(mode,buy)
@@ -2926,6 +2992,7 @@ def main():
                     subject_history_cases(mode)
                     commercial_condition_cases(mode)
                     verified_subject_cycle_cases(mode)
+                    current_benefit_pattern_cases(mode)
             if 'core' in active:
                 # Old prepaid claims are historical only. Neither the current
                 # wallet callback nor a worker may adopt/replay them. Keep the
