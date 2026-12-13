@@ -31,6 +31,9 @@ require_once $root.'/src/Customers/Segments.php';
 require_once $root.'/src/Finance/Discounts.php';
 require_once $root.'/src/Broadcast/Storage.php';
 $x=json_decode($argv[4],true,512,JSON_THROW_ON_ERROR);
+if (isset($x['collation'])) {
+    $stmt=$db->prepare('SET collation_connection=?');$stmt->bind_param('s',$x['collation']);$stmt->execute();$stmt->close();
+}
 $now=$x['now'];
 if ($x['op']==='sets') {
     $result=[];
@@ -288,6 +291,94 @@ echo json_encode($result,JSON_THROW_ON_ERROR);
 def activity(metrics,measure,operator,value,**kw):
     return dict(kind='activity',metrics=metrics,measure=measure,operator=operator,value=value,**kw)
 
+def verify_full_success_activity(run,sql,now,day):
+    """Independently authored original rows, including unknowns and a
+    partial refund. The Native lifecycle suite separately proves real writes."""
+    users=list(range(21001,21007))
+    owner_list=','.join(map(str,users))
+    sql("INSERT INTO users(userid,name,username,date) VALUES "+','.join(
+        f"({uid},'Verified service fixture','','{now-100*day}')" for uid in users))
+    def original(uid,kind,route,price,qty=1,days=1,stage='completed',old=False,partial=False,bad=None,plan=11):
+        ref=f'full-fixture-{uid}-{kind}-{route}-{stage}-{bad or "valid"}-{days}-{int(old)}-{int(partial)}'
+        owner=int(sql(f'SELECT id FROM users WHERE userid={uid}'))
+        request=dict(kind=kind,price=price,quantity=qty,server_id=2,plan_id=plan,order_id=0 if kind=='BUY' else 987)
+        quote=dict(request=request,target=dict(provider='fixture',physical='fixture-physical'))
+        payload=json.dumps(quote,separators=(',',':'))
+        digest=hashlib.sha256(payload.encode()).hexdigest() if bad!='hash' else '0'*64
+        sql(f"""INSERT INTO service_operations(command_kind,command_ref,user_row_id,userid,kind,quote_payload,quote_sha256,price_toman,stage,created_at,updated_at)
+            VALUES ('{route}','{ref}',{owner},{uid},'{kind}',UNHEX('{payload.encode().hex()}'),'{digest}',{price},'awaiting_funds',
+            DATE_ADD('1970-01-01 00:00:00',INTERVAL {now-100*day} SECOND),NOW(6))""")
+        op=int(sql(f"SELECT id FROM service_operations WHERE command_ref='{ref}'"))
+        debit='NULL';refund='NULL'
+        if price:
+            delta=price if bad!='debit' else price+1
+            sql(f"""INSERT INTO wallet_entries(source_kind,source_ref,leg,user_row_id,userid,delta_toman,balance_before,balance_after,actor_userid,created_at)
+                VALUES ('service_debit','{op}',0,{owner},{uid},-{delta},{delta},0,0,NOW(6))""")
+            debit=sql(f"SELECT id FROM wallet_entries WHERE source_kind='service_debit' AND source_ref='{op}'")
+        if partial:
+            sql(f"""INSERT INTO wallet_entries(source_kind,source_ref,leg,user_row_id,userid,delta_toman,balance_before,balance_after,actor_userid,created_at)
+                VALUES ('service_refund','{op}',0,{owner},{uid},50,0,50,9001,NOW(6))""")
+            refund=sql(f"SELECT id FROM wallet_entries WHERE source_kind='service_refund' AND source_ref='{op}'")
+        at='NULL' if old or partial or stage!='completed' else str((now-days*day)*1000000+987654)
+        resolution=f",resolution_kind='refunded',resolved_by=9001,resolved_at=NOW(6),refund_entry_id={refund},cancelled_count=1" if partial else ''
+        sql(f"UPDATE service_operations SET stage='{stage}',debit_entry_id={debit},reserved_count={qty if kind=='BUY' else 0},successful_at_us={at}{resolution} WHERE id={op}")
+        return op
+    try:
+        buy=original(users[0],'BUY','checkout',300,qty=3,days=10)
+        original(users[0],'RENEW','checkout',90,days=5)
+        original(users[0],'RENEW','automatic_renewal',0,days=2)
+        original(users[0],'ADD_VOLUME','checkout',40)
+        original(users[0],'ADD_TIME','checkout',0)
+        original(users[0],'BUY','checkout',100,qty=2,days=4,partial=True)
+        original(users[0],'BUY','checkout',0,stage='funded')
+        original(users[0],'BUY','checkout',0,stage='cancelled')
+        original(users[1],'RENEW','checkout',50,old=True)
+        original(users[3],'BUY','checkout',100,bad='hash')
+        original(users[4],'BUY','checkout',100,bad='debit')
+        sql(f"""INSERT INTO pays(hash_id,user_id,type,price,request_date,state,plan_id,server_id,agent_count,checkout_operation_id) VALUES
+            ('full-original-linked',{users[0]},'BUY_SUB',300,{now-100*day},'paid_with_wallet',11,2,3,{buy}),
+            ('full-unbound-legacy',{users[2]},'BUY_SUB',300,{now-20*day},'paid',11,2,1,NULL),
+            ('full-unbound-renew',{users[2]},'RENEW_ACCOUNT',100,{now-20*day},'paid',11,2,1,NULL)""")
+        all_types=['success_buy','success_manual_renew','success_auto_renew','success_volume','success_time']
+        renew=['success_manual_renew','success_auto_renew']
+        recent=dict(kind='rolling',seconds=7*day)
+        def act(metrics,measure,value,op='exactly',**extra):
+            return activity(metrics,measure,op,value,**extra)
+        cases=[
+            (act(all_types,'count',5),[True,False,None,None,None,False]),
+            (act(all_types,'count',1,op='at_least'),[True,True,None,None,None,False]),
+            (act(all_types,'sum',430),[True,False,None,None,None,False]),
+            (act(['success_buy'],'quantity',3),[True,False,None,None,None,False]),
+            (act(renew,'count',2),[True,False,None,False,False,False]),
+            (act(['success_manual_renew'],'count',1),[True,True,None,False,False,False]),
+            (act(['success_auto_renew'],'count',1),[True,False,None,False,False,False]),
+            (act(renew,'count',0,period=recent),[False,None,None,True,True,True]),
+            (act(renew,'last_time',now-2*day),[True,None,None,None,None,None]),
+            (act(all_types,'count',4,period=recent),[True,None,None,None,None,False]),
+            (act(['success_buy'],'count',1,scope={'servers':[2],'plans':[11],'categories':[5]}),[True,False,None,None,None,False]),
+            (act(['success_buy'],'count',0,scope={'plans':[12]}),[True,True,True,None,None,True]),
+            (act(['success_buy'],'count',1,period=dict(kind='absolute',**{'from':now-10*day,'to':now-10*day})),[True,False,None,None,None,False]),
+            (act(['success_buy'],'count',0,period=recent),[True,True,None,None,None,True]),
+            (dict(act(['success_buy'],'count',0),negated=True),[True,False,None,None,None,False]),
+        ]
+        defs=[d for d,_ in cases];expected=[e for _,e in cases]
+        before=sql('CHECKSUM TABLE users,pays,wallet_entries,service_operations')
+        for collation in ('utf8mb4_general_ci','utf8mb4_unicode_ci','utf8mb4_bin'):
+            got=run('facts',definitions=defs,users=users,collation=collation)
+            assert got==expected,[(defs[i],v,expected[i]) for i,v in enumerate(got) if v!=expected[i]]
+        # The old history and new outcome can be independently composed,
+        # not double-counted within one measure.
+        assert run('invalid',definitions=[
+            act(['buy','success_buy'],'count',1),
+            act(['renew','success_auto_renew'],'count',1),
+            act(['renew','success_manual_renew'],'count',1),
+            act(['success_auto_renew'],'quantity',1),
+            act(['success_buy','credited_topup'],'sum',1)
+        ])==[True]*5
+        assert sql('CHECKSUM TABLE users,pays,wallet_entries,service_operations')==before
+    finally:
+        sql(f"DELETE FROM pays WHERE user_id IN ({owner_list}); DELETE FROM service_operations WHERE userid IN ({owner_list}); DELETE FROM wallet_entries WHERE userid IN ({owner_list}); DELETE FROM users WHERE userid IN ({owner_list})")
+
 def measure_history_scale(run,sql,now,day,fixture_rows):
     def h(metric,op,count,days=0):
         return dict(kind='history',metric=metric,operator=op,count=count,days=days)
@@ -379,14 +470,15 @@ def measure_journal_scale(run,sql,now):
     tables=('discounts','discount_redemptions','service_operations','orders_list')
     def counts():return [sql(f'SELECT COUNT(*) FROM {table}') for table in tables]
     before=counts()
-    payload='{"request":{"order_id":0,"server_id":2,"plan_id":11,"quantity":1,"kind":"BUY","price":0}}'
+    payload='{"request":{"order_id":0,"server_id":2,"plan_id":11,"quantity":1,"kind":"BUY","price":0},"target":{"provider":"fixture","physical":"scale-account"}}'
     sql(f"""INSERT INTO discounts(id,hash_id,type,amount,expire_date,expire_count,used_by)
         VALUES ({rule},'scale-journal','percent',5,0,-1,'[60000,60001,60001]'),
         ({rule+1},'scale-malformed','percent',5,0,-1,'{{"unexpected":1}}');
-        INSERT INTO service_operations(command_kind,command_ref,user_row_id,userid,kind,quote_payload,quote_sha256,price_toman,stage,created_at,updated_at)
+        INSERT INTO service_operations(command_kind,command_ref,user_row_id,userid,kind,quote_payload,quote_sha256,price_toman,stage,created_at,updated_at,reserved_count,successful_at_us)
         SELECT 'checkout',CONCAT('scale-journal-',p.id),u.id,u.userid,'BUY','{payload}',SHA2('{payload}',256),0,
             CASE MOD(u.userid,4) WHEN 2 THEN 'funded' WHEN 3 THEN 'cancelled' ELSE 'completed' END,
-            FROM_UNIXTIME({now-86400}),FROM_UNIXTIME({now-3600})
+            FROM_UNIXTIME({now-86400}),FROM_UNIXTIME({now-3600}),1,
+            IF(MOD(u.userid,4)=0,{(now-3600)*1000000},NULL)
         FROM pays p JOIN users u ON u.userid=p.user_id WHERE p.user_id BETWEEN {first} AND {last};
         INSERT INTO discount_redemptions(discount_id,service_operation_id,userid,state,held_at,consumed_at,released_at,restored_at,terminal_reason)
         SELECT {rule},id,userid,CASE MOD(userid,4) WHEN 0 THEN 'consumed' WHEN 1 THEN 'restored' WHEN 2 THEN 'held' ELSE 'released' END,
@@ -400,7 +492,9 @@ def measure_journal_scale(run,sql,now):
     def usage(status,**kw):return dict(kind='promotion_use',rules=[rule],status=status,operator='at_least',value=12,**kw)
     definitions=[usage('consumed'),dict(usage('ever_consumed'),rules=[rule,rule+1,rule+2]),
         usage('restored'),dict(usage('ever_consumed',period={'kind':'rolling','seconds':172800}),operator='exactly'),
-        dict(kind='subscription_count',status='valid',operator='at_least',value=12)]
+        dict(kind='subscription_count',status='valid',operator='at_least',value=12),
+        dict(kind='activity',metrics=['success_buy'],measure='count',operator='at_least',value=12,
+             period={'kind':'rolling','seconds':7200})]
     seeded=counts()
     measured=[run('measure',first=first,last=last,definitions=[d])[0] for d in definitions]
     for i,observation in enumerate(measured):
@@ -410,7 +504,8 @@ def measure_journal_scale(run,sql,now):
             elif i==1:state='true' if uid%4 in (0,1) else 'unknown'
             elif i==2:state='true' if uid%4==1 else 'false'
             elif i==3:state='unknown' if uid in (60000,60001) else ('true' if uid%4 in (0,1) else 'false')
-            else:state='true' if uid%3==0 else 'false'
+            elif i==4:state='true' if uid%3==0 else 'false'
+            else:state='true' if uid%4==0 else 'unknown'
             expected[state]+=1;digest.update(f"{uid}:{state}\n".encode())
         assert observation['counts']==expected and observation['digest']==digest.hexdigest() and observation['pages']==2,observation
     assert counts()==seeded
@@ -598,6 +693,8 @@ def main():
             activity(['buy'],'count','at_least',1,period={'kind':'rolling','seconds':0})
         ])==[True]*6
         cases.append('advanced_activity_measures_and_negation_match_set_and_locked_individual')
+        verify_full_success_activity(run,sql,now,day)
+        cases.append('full_success_history_original_routes_scope_time_net_quantity_and_unknown')
         sql(f"""INSERT INTO discounts(id,hash_id,type,amount,expire_date,expire_count,used_by,title) VALUES
           (101,'old-history','percent',5,{now+day},10,'[1001,"1001",2001]','Old'),
           (102,'bad-history','percent',5,{now+day},10,'{{"unexpected":1}}','Invalid');

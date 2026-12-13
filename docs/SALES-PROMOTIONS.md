@@ -543,7 +543,26 @@ adjustments and uncredited invoices do not contribute. A legacy paid-looking
 invoice without verifiable original evidence is unknown, not a proven credit
 or a proven zero. Do not select both representations of the same recharge
 in one activity measure. They may be used independently in composed
-conditions. Neither representation supports service-target scope. Promotion history distinguishes consumed,
+conditions. Neither representation supports service-target scope.
+The same activity editor also offers verified full-original success:
+`success_buy`, `success_manual_renew`, `success_auto_renew`,
+`success_volume` and `success_time`. Each original service operation
+contributes at most once, independently of the original receipt or message
+delivery. Manual and automatic renewal can be selected separately or together.
+Only full completion without administrative partial/refund resolution and
+with a valid original quote, current owner and original debit binding
+contributes. Zero-price successes count without a synthetic debit.
+Amounts are verified net original service spending; purchase quantity is
+the original full quantity. Time windows use the retained UTC full-success
+instant (at the existing seconds resolution), not request, update or
+message ACK time. An older complete original can prove all-time count and
+amount without proving its exact success time. Unbound paid-looking legacy
+receipts and contradictory originals are unknown, not successful or zero.
+Known partial, refunded, cancelled and nonfinal operations are excluded.
+Do not select the historical and verified representation of the same
+operation type in one measure; compose separate conditions if needed.
+Existing history and sales reporting semantics are unchanged.
+Promotion history distinguishes consumed,
 ever-consumed and restored redemptions; advertising uses acknowledged
 Telegram delivery, not message reading. Missing or compacted evidence
 is not a proven zero. A locally date/status-valid subscription

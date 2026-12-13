@@ -6,12 +6,18 @@ if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(40
  * original service, ledger and durable delivery facts. No receipt amounts
  * or marketing metadata are a second financial authority. SQL aliases
  * o,d,f belong to these source-owned reporting queries. */
+function achbotServiceConversionLedgerProjection(): array {
+    $fields=[];
+    foreach (['debit'=>'d','refund'=>'f'] as $leg=>$alias)
+        foreach (['id'=>'id','kind'=>'source_kind','ref'=>'source_ref','leg'=>'leg',
+            'owner'=>'user_row_id','uid'=>'userid','delta'=>'delta_toman'] as $name=>$column)
+            $fields[$leg.'_'.$name]=$alias.'.'.$column;
+    return $fields;
+}
 function achbotServiceConversionColumns(): string {
-    return "o.*,
-        d.id AS debit_id,d.source_kind AS debit_kind,d.source_ref AS debit_ref,d.leg AS debit_leg,
-        d.user_row_id AS debit_owner,d.userid AS debit_uid,d.delta_toman AS debit_delta,
-        f.id AS refund_id,f.source_kind AS refund_kind,f.source_ref AS refund_ref,f.leg AS refund_leg,
-        f.user_row_id AS refund_owner,f.userid AS refund_uid,f.delta_toman AS refund_delta,
+    $columns=[];
+    foreach (achbotServiceConversionLedgerProjection() as $name=>$expression) $columns[]=$expression.' AS '.$name;
+    return "o.*,".implode(',',$columns).",
         (SELECT COUNT(*) FROM payment_delivery_intents i WHERE i.service_operation_id=o.id
             AND i.user_id=o.userid AND i.server_id=o.target_server_id AND i.sealed_payload NOT LIKE 'achdr1:%' AND i.sealed_payload NOT LIKE 'achpm1:%' AND SHA2(i.sealed_payload,256)=i.payload_sha256) AS recorded,
         (SELECT COUNT(*) FROM payment_delivery_intents i WHERE i.service_operation_id=o.id
@@ -69,7 +75,7 @@ function achbotServiceConversionQuote(array $row): array {
 }
 /** Funding can happen after admission, expiry of a marketing window or
  * history compaction. A zero original has no artificial money entry. */
-function achbotServiceConversionFacts(array $row,array $quote): array {
+function achbotServiceConversionMoneyFacts(array $row,array $quote): array {
     $req=$quote['request'];$price=(int)$row['price_toman'];
     if (($req['price']??null)!==$price || !in_array($row['command_kind'],['checkout','automatic_renewal'],true) ||
         ($req['kind']??null)!==$row['kind'] || !is_int($req['quantity']??null) || $req['quantity']<=0 || $price<0)
@@ -91,13 +97,52 @@ function achbotServiceConversionFacts(array $row,array $quote): array {
         (int)($row['debit_delta']??0)!==-$paid || $refund<0 || $refund>$paid ||
         ($row['refund_entry_id']!==null && ($refund===0 || $row['resolution_kind']!=='refunded')))
         throw new DomainException('service_conversion_amount');
-    $count=$req['quantity'];$recorded=(int)$row['recorded'];$ack=(int)$row['acknowledged'];
+    return ['funded'=>(int)$funded,'paid'=>$paid,'refunded'=>$refund,'net'=>$paid-$refund];
+}
+function achbotServiceConversionFacts(array $row,array $quote): array {
+    $money=achbotServiceConversionMoneyFacts($row,$quote);
+    $funded=$money['funded']===1;$price=(int)$row['price_toman'];
+    $count=$quote['request']['quantity'];$recorded=(int)$row['recorded'];$ack=(int)$row['acknowledged'];
     if ($recorded<0 || $ack<0 || $recorded>$count || $ack>$recorded || (!$funded && $recorded>0))
         throw new DomainException('service_conversion_delivery');
     return ['funded'=>(int)$funded,'completed'=>$row['stage']==='completed'?1:0,
         'paid_operations'=>$funded && $price>0?1:0,'zero_operations'=>$funded && $price===0?1:0,
-        'recorded'=>$recorded,'acknowledged'=>$ack,'paid'=>$paid,'refunded'=>$refund,'net'=>$paid-$refund];
+        'recorded'=>$recorded,'acknowledged'=>$ack,'paid'=>$money['paid'],'refunded'=>$money['refunded'],'net'=>$money['net']];
 }
+/** A full original success is local finality, not delivery ACK, an invoice,
+ * or a partially retained resolution. Older complete originals may prove
+ * the operation/amount without proving the instant of completion. */
+function achbotServiceFullSuccessFact(array $row): ?array {
+    try {
+        if ($row['stage']!=='completed' || $row['resolution_kind']!==null ||
+            $row['refund_entry_id']!==null || (int)$row['cancelled_count']!==0 ||
+            (int)$row['id']<=0 || (int)$row['user_row_id']<=0 ||
+            (int)$row['owner_row']!==(int)$row['user_row_id'] ||
+            (int)$row['userid']<=0 ||
+            ($row['command_kind']==='automatic_renewal' && $row['kind']!=='RENEW')) return null;
+        $quote=achbotServiceConversionQuote($row);
+        $money=achbotServiceConversionMoneyFacts($row,$quote);
+        $q=$quote['request'];$target=$quote['target']??null;
+        if ($money['funded']!==1 || $money['refunded']!==0 ||
+            ($q['server_id']??null)!==(int)$row['target_server_id'] ||
+            ($q['order_id']??null)!==(int)$row['subject_order_id'] ||
+            !is_int($q['plan_id']??null) || $q['plan_id']<0 ||
+            !is_array($target) || !is_string($target['provider']??null) ||
+            !is_string($target['physical']??null) || $target['physical']==='' ||
+            ($row['kind']==='BUY'
+                ?($q['order_id']!==0 || (int)$row['reserved_count']!==$q['quantity'])
+                :($q['order_id']<=0 || $q['quantity']!==1 || (int)$row['reserved_count']!==0))) return null;
+        $raw=$row['successful_at_us'];
+        $instant=$raw===null?null:filter_var($raw,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if ($instant===false) return null;
+        return ['operation_id'=>(int)$row['id'],'owner_row'=>(int)$row['user_row_id'],
+            'userid'=>(int)$row['userid'],'kind'=>$row['kind'],'command_kind'=>$row['command_kind'],
+            'order_id'=>$q['order_id'],'server_id'=>$q['server_id'],'plan_id'=>$q['plan_id'],
+            'quantity'=>$q['quantity'],'net'=>$money['net'],'successful_at_us'=>$instant,
+            'target'=>$target];
+    } catch (DomainException|JsonException|RuntimeException $e) {return null;}
+}
+
 function achbotServiceConversionAdd(array &$result,array $add): void {
     foreach ($add as $k=>$v)
         if (!isset($result[$k]) || !is_int($v) || $v<0 || $result[$k]>PHP_INT_MAX-$v)

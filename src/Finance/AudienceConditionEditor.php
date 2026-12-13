@@ -35,7 +35,12 @@ function achbotRichConditionMeasures(): array {
 }
 function achbotRichConditionMetrics(): array {
     return array_intersect_key(achbotPromoGuideMetrics(),array_fill_keys(['buy','renew','volume','time','topup'],true))+
-        ['credited_topup'=>achbotMessage('payment.promotions.rich_metric_credited_topup')];
+        ['credited_topup'=>achbotMessage('payment.promotions.rich_metric_credited_topup'),
+         'success_buy'=>achbotMessage('payment.promotions.rich_metric_success_buy'),
+         'success_manual_renew'=>achbotMessage('payment.promotions.rich_metric_success_manual_renew'),
+         'success_auto_renew'=>achbotMessage('payment.promotions.rich_metric_success_auto_renew'),
+         'success_volume'=>achbotMessage('payment.promotions.rich_metric_success_volume'),
+         'success_time'=>achbotMessage('payment.promotions.rich_metric_success_time')];
 }
 function achbotRichConditionStatuses(string $kind): array {
     if ($kind==='subscription_count') return array_intersect_key(achbotPromoGuideStatuses(),array_fill_keys(['stored','valid','expired','expiring'],true));

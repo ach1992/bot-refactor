@@ -262,6 +262,20 @@ try {
     elseif ($x['op']==='resolve') $r=achbotServiceResolve($db,$x['id'],(int)($x['actor']??9001),9001,$x['decision'],$x['token']);
     elseif ($x['op']==='service_attention') $r=achbotServiceAttentionCaseOpen($db,$x['id']);
     elseif ($x['op']==='auto') $r=achbotServiceAutoRenewAdmit($db,$x['order'],(int)($x['owner']??1001),$x['bot_state']??['renewAutoState'=>'on']);
+    elseif ($x['op']==='success_audience_fact') {
+        require_once $argv[1].'/src/Customers/Audience.php';
+        $row=achbotProviderRow($db,'SELECT id FROM users WHERE userid=?','i',[$x['owner']??1001]);
+        $now=(int)$x['now'];$r=[];
+        foreach ($x['definitions'] as $definition) {
+            $observed=achbotAudienceMatchFact($db,(int)$row['id'],$definition,$now);
+            $db->begin_transaction();
+            try {
+                $definitive=achbotAudienceMatchFact($db,(int)$row['id'],$definition,$now,true);
+                if ($observed!==$definitive) throw new RuntimeException('fixture_success_fact_parity');
+            } finally {$db->rollback();}
+            $r[]=$observed;
+        }
+    }
     elseif ($x['op']==='commercial_quote') {
         require_once $argv[1].'/src/Finance/CommercialQuote.php';
         $r=achbotCommercialQuoteRead($db,9001,$x['request'],null,[]);
@@ -3016,6 +3030,50 @@ DELIMITER ;
                 assert finance()==before and len(writes())==n
                 cases.append(mode+'_followup_post_send_sql_rollback_never_auto_replays')
                 cases.append(mode+'_automatic_renewal_full_discount_signed_debt_no_wallet_write')
+                # The actual completed automatic-renewal events qualify
+                # an ordinary shared group and campaign. No fake payments,
+                # no delivery ACK prerequisite and no history-side writes.
+                buy=issue(mode,'verified-history-benefit');fund(mode,buy)
+                step(mode,buy,'applied');step(mode,buy,'completed')
+                history_order=int(sql(f"SELECT order_id FROM service_effects WHERE source_kind='service_operation' AND source_ref='{buy}'"))
+                sql(f"UPDATE orders_list SET autoRenew='on' WHERE id={history_order}")
+                native(history_order)['used_traffic']=native(history_order)['data_limit']
+                count=int(sql("SELECT COUNT(*) FROM service_operations WHERE userid=1001 AND command_kind='automatic_renewal' AND stage='completed' AND resolution_kind IS NULL AND successful_at_us IS NOT NULL"))
+                assert count>0
+                definition=dict(kind='activity',metrics=['success_auto_renew'],measure='count',operator='at_least',value=count)
+                later=dict(definition,value=count+1)
+                def history_facts():
+                    before=sql('CHECKSUM TABLE users,pays,wallet_entries,service_operations,discounts,discount_redemptions')
+                    reqs=len(requests)
+                    out=php(mode,'success_audience_fact',definitions=[definition,later],now=int(time.time()))
+                    assert sql('CHECKSUM TABLE users,pays,wallet_entries,service_operations,discounts,discount_redemptions')==before and len(requests)==reqs
+                    return out
+                facts=history_facts()
+                assert facts[0] is True and facts[1] is not True,facts
+                baseline=observed_auto(mode,history_order)['final_price_toman']
+                assert baseline>=10
+                name=mode+'_verified_history_benefit'
+                sql(f"INSERT INTO customer_segments(title,definition,revision) VALUES ('{name}','{json.dumps(definition)}',REPEAT('a',32))")
+                group=int(sql(f"SELECT id FROM customer_segments WHERE title='{name}'"))
+                cfg=json.dumps(dict(routes=['auto_renew'],stack=False,segments=[group],scope=dict(plans=[7])))
+                sql(f"INSERT INTO discounts(hash_id,rule_mode,title,rule_config,type,amount,expire_date,expire_count,can_use,priority) VALUES ('{name}','campaign','{name}','{cfg}','amount',10,0,2,1,1000)")
+                rule=int(sql(f"SELECT id FROM discounts WHERE hash_id='{name}'"))
+                projected=observed_auto(mode,history_order)
+                assert projected['campaign']['rule_id']==rule and projected['final_price_toman']==baseline-10,projected
+                # The actual admission revalidates the same evidence, not
+                # the hypothetical quote or a counted pending reservation.
+                r=php(mode,'auto',order=history_order);assert r['status']=='funded',r
+                history_op=r['id']
+                assert int(sql(f"SELECT price_toman FROM service_operations WHERE id={history_op}"))==baseline-10
+                assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id={history_op} AND discount_id={rule}")=='consumed'
+                facts=history_facts();assert facts[0] is True and facts[1] is not True,facts
+                step(mode,history_op,'progressed');step(mode,history_op,'applied');step(mode,history_op,'completed')
+                assert sql(f"SELECT COUNT(*) FROM payment_delivery_intents WHERE service_operation_id={history_op} AND state='pending'")=='1'
+                assert history_facts()==[True,True]
+                assert sql(f"SELECT COUNT(*) FROM wallet_entries WHERE source_kind='service_debit' AND source_ref='{history_op}' AND delta_toman=-{baseline-10}")=='1'
+                step(mode,history_op,'completed');assert history_facts()==[True,True]
+                sql(f"UPDATE discounts SET is_active=0 WHERE id={rule}")
+                cases.append(mode+'_full_success_activity_actual_auto_campaign_quote_admission_and_completion')
                 # A funded edit owns the original subject even BEFORE a
                 # Native mutation journal exists. Shared plan/transfer and
                 # deletion must consult that same durable ownership.
@@ -4326,6 +4384,14 @@ DELIMITER ;
                 assert [sql(q) for q in (quote_query,pay_query,proof_query,delivery_query)]==originals
                 from legacy_281_schema_plan import statements as retire_legacy
                 for statement in retire_legacy():sql(statement)
+                # The current finalizer requires the actual adjacent
+                # release-owned success/consent/stage schema. Rehearse it
+                # before switching the historical source fixture to ROOT.
+                service_columns=owned.surviving_table_columns(work,env,DB,'service_operations',set())
+                prior_service=owned.table_value_projection(work,env,DB,'service_operations',service_columns)
+                owned.apply_current_adjacent_migration(work,env,DB)
+                assert owned.table_value_projection(work,env,DB,'service_operations',service_columns)==prior_service
+                assert sql(f"SELECT IFNULL(successful_at_us,'NULL') FROM service_operations WHERE id={paid_op}")=='NULL'
                 execution_root=ROOT
                 assert php(mode,'historical_checkout',pay=unissued) is True
                 assert php(mode,'original_receipt_quote',pay=awaiting,mode='standard')==old_quote
@@ -4341,6 +4407,8 @@ DELIMITER ;
                 r=php(mode,'checkout_approve',hash=await_hash)
                 assert r['funding']=='funded' and r['operation']==await_op,r
                 finish(await_op)
+                assert int(sql(f"SELECT successful_at_us FROM service_operations WHERE id={await_op}"))>0
+                assert sql(f"SELECT IFNULL(successful_at_us,'NULL') FROM service_operations WHERE id={paid_op}")=='NULL'
                 assert php(mode,'checkout_approve',hash=await_hash)['credit']['replayed']
                 assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id={await_op}")=='consumed'
                 assert sql(f"SELECT COUNT(*) FROM wallet_entries WHERE source_kind='service_debit' AND source_ref='{await_op}'")=='1'

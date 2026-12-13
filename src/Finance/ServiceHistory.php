@@ -234,11 +234,67 @@ function achbotServiceSalesSources(bool $final=false,?array $metrics=null): arra
     return $sources;
 }
 
+/** These are non-overlapping routes over the ORIGINAL service operation.
+ * The old receipt-history metrics remain unchanged for installed rules.
+ * A legacy receipt cannot prove an exact full-success event or its time. */
+function achbotServiceSuccessMetrics(): array {
+    return [
+        'success_buy'=>['buy','BUY','checkout'],
+        'success_manual_renew'=>['renew','RENEW','checkout'],
+        'success_auto_renew'=>['renew','RENEW','automatic_renewal'],
+        'success_volume'=>['volume','ADD_VOLUME','checkout'],
+        'success_time'=>['time','ADD_TIME','checkout']
+    ];
+}
+function achbotServiceSuccessActivitySources(array $metrics,bool $locked): array {
+    $selected=array_intersect_key(achbotServiceSuccessMetrics(),array_fill_keys($metrics,true));
+    if (!$selected) return [];
+    require_once __DIR__.'/ServiceConversionFacts.php';
+    $predicates=[];$legacy=[];
+    foreach ($selected as [$metric,$kind,$command]) {
+        $predicates[]="(o.kind='$kind' AND o.command_kind='$command')";
+        $legacy[$metric]=achbotServiceHistoryTypes()[$metric][0];
+    }
+    // Project just the source-owned financial and identity fields in one
+    // query per page, not a per-operation lookup or a second event journal.
+    $columns=[];
+    foreach (['id','user_row_id','userid','kind','command_kind','quote_payload','quote_sha256',
+        'subject_order_id','target_server_id','price_toman','stage','reserved_count',
+        'resolution_kind','refund_entry_id','debit_entry_id','cancelled_count','successful_at_us'] as $field)
+        $columns[$field]='o.'.$field;
+    $columns+=achbotServiceConversionLedgerProjection()+['owner_row'=>'u.id'];
+    $json=[];
+    foreach ($columns as $name=>$expression) {
+        $json[]="'".$name."'";
+        // Preserve original quote bytes and the VARBINARY journal identity,
+        // including on MariaDB 10.11's JSON expression type handling.
+        $json[]=in_array($name,['command_kind','quote_payload','debit_kind','debit_ref','refund_kind','refund_ref'],true)?
+            'CAST('.$expression.' AS CHAR CHARACTER SET utf8mb4)':$expression;
+    }
+    $from='service_operations o'.($locked?' FORCE INDEX (idx_service_owner)':'').
+        achbotServiceConversionJoins().' LEFT JOIN users u ON u.userid=o.userid';
+    return [
+        ['from'=>$from,'owner'=>'o.userid',
+            'predicate'=>"o.stage='completed' AND o.resolution_kind IS NULL AND o.refund_entry_id IS NULL AND o.cancelled_count=0 AND (".implode(' OR ',$predicates).')',
+            'date'=>'o.successful_at_us DIV 1000000','amount'=>'NULL','quantity'=>'NULL',
+            'server'=>'o.target_server_id','plan'=>"CAST(JSON_VALUE(o.quote_payload,'$.request.plan_id') AS UNSIGNED)",
+            'evidence'=>"JSON_OBJECT(".implode(',',$json).")",'proof_kind'=>2],
+        // Legacy paid-looking receipts could be successes, but do not
+        // prove full outcome, route or actual completion time. Include
+        // each once as unknown, even if both renewal routes are selected.
+        ['from'=>'pays p'.($locked?' FORCE INDEX (idx_pays_user_v1)':''),
+            'owner'=>'p.user_id','predicate'=>"p.checkout_operation_id IS NULL
+                AND p.state IN ('paid','approved','auto_cart_approved','paid_with_wallet')
+                AND (".implode(' OR ',$legacy).')',
+            'date'=>'NULL','amount'=>'NULL','quantity'=>'NULL','server'=>'p.server_id','plan'=>'p.plan_id','proof_kind'=>3]
+    ];
+}
+
 /** The sales owner supplies both completed originals and net-amount proof.
  * Retain a proven operation when its monetary evidence is incomplete;
  * never substitute the invoice amount or gross debit for that evidence. */
 function achbotServiceActivitySources(array $metrics,bool $final=false,bool $amountProof=true): array {
-    $serviceMetrics=array_values(array_diff($metrics,['topup','credited_topup']));
+    $serviceMetrics=array_values(array_intersect($metrics,array_keys(achbotServiceHistoryTypes())));
     $out=[];
     if ($serviceMetrics) {
         foreach (achbotServiceSalesSources($final,$serviceMetrics) as $source) {
@@ -257,9 +313,9 @@ function achbotServiceActivitySources(array $metrics,bool $final=false,bool $amo
             $out[]=$source+['amount'=>$amountProof?'CASE WHEN p.price>=0 THEN p.price ELSE NULL END':'NULL','quantity'=>'NULL','server'=>'NULL','plan'=>'NULL'];
     if (in_array('credited_topup',$metrics,true)) {
         require_once __DIR__.'/PaymentCredit.php';
-        $out[]=achbotVerifiedTopupActivitySource($final);
+        $out[]=achbotVerifiedTopupActivitySource($final)+['proof_kind'=>1];
     }
-    return $out;
+    return array_merge($out,achbotServiceSuccessActivitySources($metrics,$final));
 }
 
 function achbotServiceSalesSql(array $excluded=[]): string {

@@ -15,13 +15,17 @@ function achbotAudienceActivityDefinition(array $node,int $now): array {
     $metrics=$node['metrics'];
     if (!is_array($metrics)||!array_is_list($metrics)||!$metrics ||
         count(array_filter($metrics,'is_string'))!==count($metrics) ||
-        array_diff($metrics,array_merge(array_keys(achbotServiceHistoryTypes()),['topup','credited_topup'])) ||
+        array_diff($metrics,array_merge(array_keys(achbotServiceHistoryTypes()),array_keys(achbotServiceSuccessMetrics()),['topup','credited_topup'])) ||
         count(array_unique($metrics))!==count($metrics))
         throw new InvalidArgumentException('audience_activity_metrics');
     if (!is_string($node['measure']) || !in_array($node['measure'],achbotAudienceActivityMeasures(),true))
         throw new InvalidArgumentException('audience_activity_measure');
     $measure=$node['measure'];
-    if ($measure==='quantity' && $metrics!==['buy']) throw new InvalidArgumentException('audience_activity_quantity');
+    if ($measure==='quantity' && $metrics!==['buy'] && $metrics!==['success_buy'])
+        throw new InvalidArgumentException('audience_activity_quantity');
+    foreach (achbotServiceSuccessMetrics() as $metric=>[$legacy])
+        if (in_array($metric,$metrics,true) && in_array($legacy,$metrics,true))
+            throw new InvalidArgumentException('audience_activity_duplicate_original');
     // Incoming Wallet credit and outgoing service expenditure are distinct
     // economic measures; adding them is not a meaningful net amount.
     $incoming=array_intersect($metrics,['topup','credited_topup']);
@@ -186,7 +190,10 @@ function achbotAudienceActivityFacts(mysqli $db,array $node,int $now,array $uids
         [$owner,$values]=achbotAudienceIn($source['owner'],$uids);
         $category=isset($scope['categories'])?
             '(SELECT sp.catid FROM server_plans sp WHERE sp.id=('.$source['plan'].')'.($locked?' FOR UPDATE':'').')':'NULL';
-        $date=$timed?'FLOOR('.$source['date'].')':'NULL';
+        // MariaDB can expose FLOOR of an unsigned BIGINT expression as
+        // a binary-protocol DOUBLE. Normalize the common timestamp to the
+        // signed integer seconds domain before UNION and PHP observation.
+        $date=$timed?'CAST(FLOOR('.$source['date'].') AS SIGNED)':'NULL';
         $server=isset($scope['servers'])?$source['server']:'NULL';
         $plan=isset($scope['plans'])?$source['plan']:'NULL';
         $quantity=$measure==='quantity'?$source['quantity']:'NULL';
@@ -195,16 +202,17 @@ function achbotAudienceActivityFacts(mysqli $db,array $node,int $now,array $uids
         // explicit charset/collation, independent of session defaults and
         // MariaDB's version-specific JSON expression coercibility.
         $evidence="CAST(".($source['evidence']??'NULL')." AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_bin";
+        $proofKind=(int)($source['proof_kind']??0);
         $sql[]='(SELECT '.$source['owner'].' AS uid,'.$date.' AS ts,'.
             $server.' AS server_id,'.$plan.' AS plan_id,'.$category.' AS category_id,'.
-            $source['amount'].' AS amount,'.$quantity.' AS quantity,'.$evidence.' AS evidence FROM '.$source['from'].
+            $source['amount'].' AS amount,'.$quantity.' AS quantity,'.$proofKind.' AS proof_kind,'.$evidence.' AS evidence FROM '.$source['from'].
             ' WHERE ('.$owner.') AND ('.$source['predicate'].')'.($locked?' FOR UPDATE':'').')';
         array_push($params,...$values);
     }
     $stmt=achbotProviderStatement($db,implode(' UNION ALL ',$sql).' ORDER BY uid'.($chronological?',ts':''),str_repeat('i',count($params)),$params);
     $last=null;$a=achbotAudienceActivityAccumulator();
     try {
-        if (!$stmt->bind_result($uid,$ts,$server,$plan,$category,$amount,$quantity,$evidence))
+        if (!$stmt->bind_result($uid,$ts,$server,$plan,$category,$amount,$quantity,$proofKind,$evidence))
             throw new RuntimeException('audience_activity_read');
         while (($ok=$stmt->fetch())===true) {
             $id=(int)$uid;
@@ -214,10 +222,24 @@ function achbotAudienceActivityFacts(mysqli $db,array $node,int $now,array $uids
                 $last=$id;$a=achbotAudienceActivityAccumulator();
             }
             $proven=true;
-            if ($evidence!==null) {
-                $amount=achbotVerifiedTopupActivityFact($evidence);
+            if ((int)$proofKind===1) {
+                $amount=is_string($evidence)?achbotVerifiedTopupActivityFact($evidence):null;
                 $proven=$amount!==null;
                 if (!$proven) $ts=null;
+            } elseif ((int)$proofKind===2) {
+                try {$row=is_string($evidence)?json_decode($evidence,true,64,JSON_THROW_ON_ERROR):null;}
+                catch (JsonException $e) {$row=null;}
+                $fact=is_array($row)?achbotServiceFullSuccessFact($row):null;
+                $proven=$fact!==null;
+                if ($proven) {
+                    $amount=$fact['net'];$quantity=$fact['quantity'];
+                } else {
+                    // A corrupt original quote cannot establish even a
+                    // negative target/window match from its JSON fields.
+                    $ts=$server=$plan=$category=null;
+                }
+            } elseif ((int)$proofKind===3) {
+                $proven=false;
             }
             achbotAudienceActivityObserve($a,$node,$now,$scope,achbotAudienceActivityInteger($ts),$server,$plan,$category,$amount,$quantity,$proven);
         }

@@ -391,6 +391,25 @@ def verify_groups():
         r=tap(r,'confirm')
         assert json.loads(sql("SELECT definition FROM customer_segments WHERE title='Verified recharge fixture'"))==verified
         cases.append('group_verified_recharge_shared_editor_preview_confirm')
+        before=no_writes()
+        r=tap(open_group('Full successful renewal fixture'),'conditions','add','activity','rich_activity')
+        r=tap(r,'rich_measure','rich_pick_count','rich_metrics')
+        for metric in ('success_buy','success_manual_renew','success_auto_renew','success_volume','success_time'):
+            assert actions(r)['rich_pick_'+metric]['text']==message('payment.promotions.rich_metric_'+metric)
+        r=tap(r,'rich_pick_success_manual_renew','rich_pick_success_auto_renew','rich_done')
+        r=tap(r,'rich_operator','rich_pick_at_least','rich_value');r=submit('۳')
+        r=tap(r,'rich_period','rich_rolling');r=submit('90d')
+        r=tap(r,'rich_confirm')
+        full={'kind':'activity','measure':'count','metrics':['success_manual_renew','success_auto_renew'],
+              'operator':'at_least','value':3,'period':{'kind':'rolling','seconds':90*86400}}
+        assert definition()==full
+        r=tap(r,'back','preview')
+        assert 'confirm' in actions(r) and state()['preview']['stats']['proposed_count']==0,r
+        assert_unchanged(before)
+        r=tap(r,'confirm')
+        assert json.loads(sql("SELECT definition FROM customer_segments WHERE title='Full successful renewal fixture'"))==full
+        cases.append('group_full_success_shared_editor_preview_confirm')
+
         # Earlier lifecycle cases renamed/archived the original fixture.
         # Use an independent, currently active source group here.
         sql("""INSERT INTO customer_segments(title,definition,revision)
