@@ -215,7 +215,7 @@ function achbotDiscountCapacityLocked(mysqli $db,array $rule,int $uid,bool $lock
 /** Observe a bounded page of independent customers in the caller's one
  * read-only snapshot. No counter is reserved or assigned to a request.
  * Aggregate the same indexed journal/grant facts once per rule and page. */
-function achbotDiscountCapacityPage(mysqli $db,array $rule,array $uids,int $held): array {
+function achbotDiscountCapacityPage(mysqli $db,array $rule,array $uids,int $held,bool $locked=false): array {
     $remaining=(int)$rule['expire_count'];$limit=(int)$rule['can_use'];$id=(int)$rule['id'];
     $reason=achbotDiscountGlobalCapacity($remaining,$held);
     $result=array_fill_keys($uids,$reason);
@@ -225,13 +225,13 @@ function achbotDiscountCapacityPage(mysqli $db,array $rule,array $uids,int $held
     $values=[$id,...$params];$types=str_repeat('i',count($values));
     $used=array_fill_keys($uids,0);$grants=$used;
     $q=achbotProviderStatement($db,"SELECT userid,COUNT(*) AS n FROM discount_redemptions
-        WHERE discount_id=? AND ".$where." AND state IN ('held','consumed') GROUP BY userid",$types,$values);
+        WHERE discount_id=? AND ".$where." AND state IN ('held','consumed') GROUP BY userid".($locked?' FOR UPDATE':''),$types,$values);
     try {foreach ($q->get_result() as $row) $used[(int)$row['userid']]=(int)$row['n'];}
     finally {$q->close();}
     foreach (achbotDiscountLegacyUses($rule) as $uid)
         if (array_key_exists((string)$uid,$used)) ++$used[(string)$uid];
     $q=achbotProviderStatement($db,"SELECT userid,COALESCE(SUM(amount),0) AS n FROM discount_allowance_adjustments
-        WHERE discount_id=? AND ".$where." AND kind='user_grant' GROUP BY userid",$types,$values);
+        WHERE discount_id=? AND ".$where." AND kind='user_grant' GROUP BY userid".($locked?' FOR UPDATE':''),$types,$values);
     try {foreach ($q->get_result() as $row) $grants[(int)$row['userid']]=(int)$row['n'];}
     finally {$q->close();}
     foreach ($uids as $uid) $result[$uid]=achbotDiscountUserCapacity($limit,$used[$uid],$grants[$uid]);

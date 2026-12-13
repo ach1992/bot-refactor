@@ -671,14 +671,22 @@ try {
     }
     if ($promoCallback && preg_match('/^promoCopy_campaign_([1-9][0-9]*)_([a-f0-9]{24})$/D',$data,$m)) {
         $id=achbotPromotionInputInt($m[1],1);
-        $row=achbotPromotionAdminRule($connection,$id,'campaign');
-        if (!$row || !hash_equals(substr(achbotPromotionRuleRevision($row),0,24),$m[2]))
-            throw new DomainException('promotion_editor_stale');
+        require_once __DIR__.'/../../Broadcast/CampaignStages.php';
+        [$row,$draft]=achbotAudienceConsistent($connection,false,static function() use($connection,$id,$m,$promoNow):array {
+            $row=achbotPromotionAdminRule($connection,$id,'campaign');
+            if (!$row) throw new DomainException('promotion_editor_stale');
+            $stages=achbotCampaignStageDrafts($connection,$id);
+            if (!hash_equals(achbotCampaignCopyFingerprint($connection,$row,$stages),$m[2]))
+                throw new DomainException('promotion_editor_stale');
+            return [$row,achbotCampaignCopyDraft($connection,$row,$promoNow,$stages)];
+        });
         $source=achbotPromotionUserNavigation($userInfo,'campaign',$id)??
             achbotPromotionConfirmationNavigation('campaign',$id,null,null);
         if (($source['back']['kind']??null)==='list') $source['back']['archived']=$row['archived_at']!==null;
-        $e=achbotCommercialWorking(achbotCampaignCopyDraft($connection,$row,$promoNow));
+        $e=achbotCommercialWorking($draft);
         $e['copy_return']=$source;
+        if (!empty($draft['stages'])) $e['guide']=['screen'=>'campaign_stage_copy_select','page'=>0,
+            'selected'=>array_column($draft['stages'],'key')];
         achbotCommercialShow($userInfo,$e,true,$promoNow);return;
     }
     if ($promoCallback && preg_match('/^promoEdit_(campaign|coupon|gift|topup|segment)_([0-9]+)(?:_([0-9]+)_(n|[a-f0-9]{16}))?$/D',$data,$m)) {

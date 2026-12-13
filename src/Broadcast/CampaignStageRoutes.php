@@ -29,6 +29,8 @@ function achbotCampaignStageConditionLabel(?array $c,array $stages): array {
     $names=[];
     foreach ($stages as $i=>$s) $names[$s['key']]=achbotCampaignStageLabel($s,$i);
     $lines=achbotGroupTreeLines($c);
+    foreach (achbotCampaignStageReferences($c) as $key)
+        $names[$key]??=achbotMessage('payment.campaigns.stage_reference_unresolved');
     foreach ($names as $key=>$label) $lines=array_map(static fn($line)=>str_replace($key,$label,$line),$lines);
     return $lines;
 }
@@ -44,7 +46,20 @@ function achbotCampaignStageListView(mysqli $db,array $e,int $now): array {
         $rows[]=achbotPromoGuideRow($e,achbotPromotionEditorLabel($label,64),$action);
     };
     $page=min($n['page']??0,max(0,intdiv(count($stages)-1,10)));
-    if (($n['screen']??'')==='campaign_stage_list' || ($n['screen']??'')==='campaign_stage_reminder') {
+    if ($n['screen']==='campaign_stage_copy_select') {
+        $selected=array_fill_keys($n['selected'],true);
+        $blocks[]=Rich\paragraph(achbotMessage('payment.campaigns.copy_stage_select'));
+        foreach (array_slice($stages,$page*10,10,true) as $i=>$s) {
+            $label=achbotCampaignStageLabel($s,$i);
+            $blocks[]=Rich\paragraph($label."\n".achbotCampaignStageTimingLabel($s['timing']));
+            if (isset($selected[$s['key']])) foreach (achbotCampaignStageReferences($s['conditions']) as $key)
+                if (!isset($selected[$key])) {$blocks[]=Rich\paragraph(achbotMessage('payment.campaigns.stage_reference_unresolved'));break;}
+            $add((isset($selected[$s['key']])?'✅ ':'◻️ ').$label,'stage_copy_toggle_'.$i);
+        }
+        if ($page>0) $add('‹ '.($page),'stage_page_'.($page-1));
+        if (($page+1)*10<count($stages)) $add(($page+2).' ›','stage_page_'.($page+1));
+        $add(achbotMessage('payment.campaigns.copy_stage_confirm'),'stage_copy_confirm');
+    } elseif (in_array($n['screen'],['campaign_stage_list','campaign_stage_reminder'],true)) {
         foreach (array_slice($stages,$page*10,10,true) as $i=>$s) {
             $label=achbotCampaignStageLabel($s,$i);$state=achbotCampaignStageRecordState($records,$s);
             $blocks[]=Rich\paragraph($label."\n".achbotCampaignStageTimingLabel($s['timing']).' — '.
@@ -98,12 +113,22 @@ function achbotCampaignStageListRoute(mysqli $db,array $cached,array $e,string $
     $record=($i!==null && isset($stages[$i]) && $e['draft']['id']!==null)?
         (achbotCampaignStageRecords($db,$e['draft']['id'])[$stages[$i]['key']]??null):null;
     $terminal=in_array($record['rule']['state']??null,['finished','ended','archived'],true);
-    if ($action==='stage_back') {
+    if ($screen==='campaign_stage_copy_select' && preg_match('/^stage_copy_toggle_([0-9]+)$/D',$action,$m) && isset($stages[(int)$m[1]])) {
+        $key=$stages[(int)$m[1]]['key'];$selected=$e['guide']['selected'];
+        $e['guide']['selected']=in_array($key,$selected,true)?array_values(array_diff($selected,[$key])):[...$selected,$key];
+    } elseif ($screen==='campaign_stage_copy_select' && $action==='stage_copy_confirm') {
+        $selected=array_fill_keys($e['guide']['selected'],true);
+        $e['draft']['stages']=array_values(array_filter($stages,static fn($s)=>isset($selected[$s['key']])));
+        $e['draft']['copy_stage_selection']=['included'=>count($e['draft']['stages']),'omitted'=>count($stages)-count($e['draft']['stages'])];
+        $e['working_revision']=bin2hex(random_bytes(16));$e['guide']=['screen'=>'home'];
+    } elseif ($action==='stage_back' && $screen==='campaign_stage_copy_select') {
+        achbotCommercialExit($cached,$e,false,$now);return true;
+    } elseif ($action==='stage_back') {
         $e['guide']=match($screen) {
             'campaign_stage_list'=>['screen'=>'home'],
             'campaign_stage_remove'=>['screen'=>'campaign_stage_detail','index'=>$i],
             default=>['screen'=>'campaign_stage_list','page'=>0]};
-    } elseif (in_array($screen,['campaign_stage_list','campaign_stage_reminder'],true) && preg_match('/^stage_page_([0-9]+)$/D',$action,$m)) {
+    } elseif (in_array($screen,['campaign_stage_list','campaign_stage_reminder','campaign_stage_copy_select'],true) && preg_match('/^stage_page_([0-9]+)$/D',$action,$m)) {
         $e['guide']['page']=min((int)$m[1],max(0,intdiv(count($stages)-1,10)));
     } elseif ($screen==='campaign_stage_list' && $action==='stage_add') {
         achbotCampaignStageOpen($cached,$e,achbotCampaignStageNew(),null,$now);return true;
@@ -232,16 +257,21 @@ function achbotCampaignStagePrior(array $e): array {
     $parent=$e['campaign_stage_parent'];
     return array_slice($parent['campaign_parent']['draft']['stages']??[],0,$parent['stage_index']??PHP_INT_MAX);
 }
-function achbotCampaignStagePreviewSections(mysqli $db,array $plan,array $draft,int $now,array $counts): array {
+function achbotCampaignStagePreviewSections(mysqli $db,array $plan,array $draft,int $now,array $counts,array $times): array {
     $sections=[];$stages=$draft['stages']??[];
     foreach ($plan['items'] as $item) {
         $s=$item['stage'];
+        $time=$times[$s['key']];
+        $date=['date'=>achbotAutomationDate($time['start'])];
         $lines=[achbotCampaignStageTimingLabel($s['timing']),
+            $time['relative']?achbotMessage('payment.campaigns.stage_estimated_date',$date):achbotMessage('payment.campaigns.stage_resolved_date',$date),
             achbotMessage('admin_rich.broadcast_grace').': '.achbotAutomationDuration($s['timing']['grace_seconds']),
             achbotBroadcastWorkingPurpose($s['message']['purpose']),
             Rich\label('audience').': '.achbotBroadcastWorkingGroup($db,$s['message']['group'],$now),
             isset($counts[$s['key']])?achbotMessage('payment.campaigns.stage_estimate',['count'=>number_format($counts[$s['key']])]):achbotMessage('payment.campaigns.stage_count_pending'),
             ...achbotCampaignStageConditionLabel($s['conditions'],$stages)];
+        if (!$item['terminal'] && $time['after_end']) $lines[]=achbotMessage('payment.campaigns.stage_expired_offer_warning');
+        if (!$item['terminal'] && $time['elapsed']) $lines[]=achbotMessage('payment.promotions.copy_past_schedule');
         $sections[]=['heading'=>achbotCampaignStageLabel($s,$item['position']),'lines'=>$lines];
     }
     return $sections;

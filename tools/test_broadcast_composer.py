@@ -575,6 +575,7 @@ def main():
         d=state()['draft'];key=state()['working_key']
         assert d['id'] is None and d['revision'] is None and d['copy_new']
         assert d['content']['text']=='Future content' and d['schedule']['mode']=='condition' and d['schedule']['cooldown_seconds']==172800,d
+        assert d['schedule']['start_at']==0,d
         assert sql('CHECKSUM TABLE send_list,broadcast_automations,broadcast_recipients,broadcast_ad_entries,broadcast_ad_attributions,promotion_admin_drafts')==before
         # Copy is unsaved even if no fields were edited.
         tap('back')
@@ -586,6 +587,7 @@ def main():
         r=call(callback=copy_cb)
         d=state()['draft'];assert d['id'] is None and d['revision'] is None and d['copy_new']
         assert d['content']['text']!='Future content' # source occurrence, not later template
+        assert d['schedule']['start_at']==0,d
         assert not {'history_summary','confirmed_by','occurrence_at','automation_id','sample_userid'} & d.keys()
         assert sql('CHECKSUM TABLE send_list,broadcast_automations,broadcast_recipients,broadcast_ad_entries,broadcast_ad_attributions,promotion_admin_drafts')==before
         tap('back');tap('back')

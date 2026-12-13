@@ -304,6 +304,8 @@ function achbotAudienceExecutionPlan(array $definition,int $now,bool $final=fals
         if (count($children)===1) return $children[0];
         return ['kind'=>$kind,'children'=>$children];
     }
+    if (achbotAudienceCampaignFactKind($kind))
+        return ['kind'=>'fact','definition'=>achbotAudienceCampaignFactDefinition($definition,$now),'now'=>$now];
     if (achbotAudienceRichFactKind($kind))
         return ['kind'=>'fact','definition'=>achbotAudienceRichFactDefinition($definition,$now),'now'=>$now];
     $compiled=achbotAudienceCompile($definition,$now,$final);
@@ -363,7 +365,7 @@ function achbotAudienceCollectReferences(array $node,array &$counts,bool $author
             $counts[$id]=($counts[$id]??0)+1;
         return;
     }
-    if ($authoring && $kind==='segment_frozen')
+    if ($authoring && ($kind==='segment_frozen'||(is_string($kind)&&achbotAudienceCampaignFactKind($kind))))
         throw new InvalidArgumentException('audience_kind');
     if (($kind==='all'||$kind==='any') && is_array($node['conditions']??null))
         foreach ($node['conditions'] as $child)

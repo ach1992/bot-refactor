@@ -47,7 +47,7 @@ function achbotAutomationFacts(mysqli $db,int $actor,int $primary,int $draft,arr
         ($rule!==null && $job['automation_draft_config']===null))
         throw new DomainException('automation_template_unavailable');
     if ($job['automation_draft_config']!==null &&
-        achbotAutomationConfig(json_decode($job['automation_draft_config'],true,32,JSON_THROW_ON_ERROR))!==$config)
+        achbotAutomationDraftConfig($job)!==$config)
         throw new DomainException('automation_draft_changed');
     $snapshot=achbotBroadcastDraftSnapshot($job);
     if ($snapshot===null) throw new DomainException('automation_template_preview_required');
@@ -118,7 +118,7 @@ function achbotAutomationApplyEditLocked(mysqli $db,int $actor,array $facts,int 
     if (!$template) throw new DomainException('automation_template_unavailable');
     $job=$draft;$job['id']=$templateId;$job['edit_automation_id']=null;
     $job['audience_snapshot']=achbotBroadcastSnapshotJson($facts['snapshot']);
-    $job['automation_draft_config']=achbotBroadcastSnapshotJson($config);
+    $job['automation_draft_config']=achbotAutomationStoredConfig($config,achbotAutomationStartOnActivation($draft));
     $approval=substr(hash('sha256',achbotBroadcastSnapshotJson([
         achbotBroadcastConfirmToken($job,$facts['snapshot'],$actor),$facts['owner'],$config
     ])),0,24);
@@ -248,7 +248,7 @@ function achbotAutomationOccurrenceLocked(mysqli $db,array $rule,array $job,int 
         audience_snapshot,audience_frozen_at,confirmed_by,delivery_purpose,automation_id,occurrence_at,automation_actor_row_id,tracking_seconds,attribution_seconds,button_definition,copy_origin,automation_draft_config)
         VALUES (?,?,?,?,?,?,?,1,?,?,UTC_TIMESTAMP(6),?,?,?,?,?,?,?,?,?,?)",[
         $job['type'],$job['title'],$job['text'],$job['text_html'],$job['chat_id'],$job['message_id'],$job['file_id'],
-        $job['target_group'],$resolved===null?$job['audience_snapshot']:achbotBroadcastSnapshotJson($snapshot),(int)$rule['actor'],$purpose,$id,$slot,(int)$rule['actor_row_id'],$job['tracking_seconds'],$job['attribution_seconds'],$job['button_definition'],$job['copy_origin'],achbotBroadcastSnapshotJson(achbotAutomationRuleConfig($rule))]);
+        $job['target_group'],$resolved===null?$job['audience_snapshot']:achbotBroadcastSnapshotJson($snapshot),(int)$rule['actor'],$purpose,$id,$slot,(int)$rule['actor_row_id'],$job['tracking_seconds'],$job['attribution_seconds'],$job['button_definition'],$job['copy_origin'],achbotAutomationStoredConfig(achbotAutomationRuleConfig($rule),achbotAutomationStartOnActivation($job))]);
     $dispatch=(int)$db->insert_id;
     if ($dispatch<=0 || $db->affected_rows!==1 || $db->warning_count!==0) throw new RuntimeException('automation_occurrence_insert');
     $observations=$resolved===null?null:['matched'=>0,'excluded'=>0,'unknown'=>0];
@@ -329,8 +329,29 @@ function achbotAutomationSlice(mysqli $db,int $primary,int $now): bool {
     } catch (Throwable $e) {$db->rollback();throw $e;}
 }
 
+/** Stored schedule keeps the reviewed resolved time and optional known
+ * original activation-relative intent. No legacy inference or schema copy. */
+function achbotAutomationStoredConfig(array $config,bool $activation=false): string {
+    $config=achbotAutomationConfig($config);
+    if ($activation && $config['mode']!=='condition') throw new InvalidArgumentException('automation_config');
+    if ($activation) $config['start_on_activation']=true;
+    return achbotBroadcastSnapshotJson($config);
+}
+function achbotAutomationStoredDefinition(array $job): ?array {
+    if ($job['automation_draft_config']===null) return null;
+    $config=json_decode($job['automation_draft_config'],true,32,JSON_THROW_ON_ERROR);
+    $activation=$config['start_on_activation']??false;
+    if (!is_bool($activation)) throw new InvalidArgumentException('automation_config');
+    unset($config['start_on_activation']);
+    $config=achbotAutomationConfig($config);
+    if ($activation && $config['mode']!=='condition') throw new InvalidArgumentException('automation_config');
+    return ['config'=>$config,'activation'=>$activation];
+}
 function achbotAutomationDraftConfig(array $job): ?array {
-    return $job['automation_draft_config']===null?null:json_decode($job['automation_draft_config'],true,32,JSON_THROW_ON_ERROR);
+    return achbotAutomationStoredDefinition($job)['config']??null;
+}
+function achbotAutomationStartOnActivation(array $job): bool {
+    return achbotAutomationStoredDefinition($job)['activation']??false;
 }
 function achbotAutomationRuleConfig(array $rule): array {
     return achbotAutomationConfig(['mode'=>$rule['mode'],'start_at'=>(int)$rule['start_at'],

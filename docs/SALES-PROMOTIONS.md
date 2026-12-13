@@ -29,8 +29,13 @@ campaign stage editor adds exact dates or signed offsets from campaign
 start/end and an admission grace period. A reminder can reference an
 earlier stage's acknowledged delivery and require no historical consumption
 of this campaign. Holds do not count as consumption, while restored uses
-still count as historical consumption. Conditions use the shared tree;
-unknown evidence does not establish a positive match.
+still count as historical consumption. Optional conditions independently
+test no successful selected service operation since the actual Telegram ACK
+and current customer membership/capacity for this campaign (not a checkout
+quote or a reservation). Native service operation completion evidence and
+retained ACKs are used; ambiguous or compacted evidence is not known zero.
+Conditions use the shared tree; unknown evidence does not establish a
+positive match.
 
 Private preview and saving never enqueue customer messages. Final campaign
 confirmation materializes linked automation templates in the same transaction;
@@ -39,10 +44,17 @@ audience using the actual prerequisite occurrence, not the template ID.
 A stage can wait for a prerequisite until its grace expires. Manual campaign
 pause gates future admissions; permanent end stops future stages. Natural
 commercial expiry alone does not stop a separately scheduled post-end message.
-The campaign timeline links to native automation details. Cleanup preview
-warns when selected occurrences have dependent future stages; the existing
-cleanup policy is unchanged. Copy-as-new remaps included stage keys without
-copying occurrence or financial history.
+The campaign timeline links to native automation details. Preview shows
+Tehran resolved dates (estimates for activation-relative anchors), elapsed
+dates and after-expiry offer warnings without adding an admission restriction.
+Cleanup preview identifies dependent future stages and their affected
+occurrence IDs, with paging; the existing manual and automatic cleanup
+policy is unchanged. Copy-as-new selects stages (all selected initially),
+remaps included keys and flags omitted prerequisites for explicit review,
+without copying occurrence or financial history. Copy source confirmation
+includes the stage definition revisions. Independent condition automations
+retain known start-on-activation intent in their reviewed template and
+occurrence timing projection; legacy resolved dates are not guessed.
 
 The additive schema transition from v0.18.3 preserves the existing
 automation rows and adds nullable campaign association fields. The predecessor

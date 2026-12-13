@@ -124,7 +124,12 @@ function achbotPromotionDraftWriteLocked(mysqli $db,int $actor,int $primary,stri
 function achbotPromotionDraftCopyTitle(string $title): string {
     return mb_substr(achbotMessage('payment.promotions.copy_title',['title'=>$title]),0,255,'UTF-8');
 }
-function achbotCampaignCopyDraft(mysqli $db,array $row,int $now): array {
+function achbotCampaignCopyFingerprint(mysqli $db,array $row,?array $stages=null): string {
+    require_once __DIR__.'/../Broadcast/CampaignStages.php';
+    $stages??=achbotCampaignStageDrafts($db,(int)$row['id']);
+    return substr(hash('sha256',achbotServiceJson([achbotPromotionRuleRevision($row),$stages])),0,24);
+}
+function achbotCampaignCopyDraft(mysqli $db,array $row,int $now,?array $stages=null): array {
     $draft=achbotPromotionAdminDraft($row,'campaign',$now,true);
     $draft['id']=$draft['revision']=null;
     $draft['title']=achbotPromotionDraftCopyTitle($draft['title']);
@@ -140,15 +145,17 @@ function achbotCampaignCopyDraft(mysqli $db,array $row,int $now): array {
     $draft['schedule_changed']=true;
     $draft['copy_new']=true;
     require_once __DIR__.'/../Broadcast/CampaignStages.php';
-    $stages=achbotCampaignStageDrafts($db,(int)$row['id']);
+    $stages??=achbotCampaignStageDrafts($db,(int)$row['id']);
     if ($stages) $draft['stages']=achbotCampaignStageCopy($stages);
     return $draft;
 }
 function achbotPromotionCopyReviewLines(array $draft,int $now): array {
     if (empty($draft['copy_new'])) return [];
     $lines=[achbotMessage('payment.promotions.copy_review')];
-    if ($draft['mode']==='campaign' && $draft['remaining']===null)
-        $lines[]=achbotMessage('payment.promotions.copy_quota_unknown');
+    if ($draft['mode']==='campaign') {
+        if ($draft['remaining']===null) $lines[]=achbotMessage('payment.promotions.copy_quota_unknown');
+        if (isset($draft['copy_stage_selection'])) $lines[]=achbotMessage('payment.campaigns.copy_stage_summary',$draft['copy_stage_selection']);
+    }
     $past=$draft['mode']==='broadcast'
         ? (($draft['schedule']['start_at']??0)>0 && $draft['schedule']['start_at']<=$now)
         : (($draft['start']??0)>0 && $draft['start']<=$now || isset($draft['end']) && $draft['end']<=$now);

@@ -77,7 +77,7 @@ function achbotBroadcastOpenInlinePrompt(mysqli $db,int $actor,int $primary,arra
         \AchBot\Telegram\Conversation\retireTransientControls($actor,$previous);
     return true;
 }
-function achbotBroadcastCleanupShowPreview(mysqli $db,int $actor,int $primary,?int $message,int $mode,string $scope): void {
+function achbotBroadcastCleanupShowPreview(mysqli $db,int $actor,int $primary,?int $message,int $mode,string $scope,int $page=0): void {
     $p=achbotBroadcastCleanupPreview($db,$actor,$primary,$mode,$scope);
     $rows=[];$label=achbotBroadcastCleanupModeLabel($mode);
     $scopeText=$scope[0]==='j'?
@@ -102,7 +102,19 @@ function achbotBroadcastCleanupShowPreview(mysqli $db,int $actor,int $primary,?i
             'tracked'=>number_format($p['tracked_entries']),'automated'=>number_format($p['automated'])]));
         require_once __DIR__.'/CampaignStages.php';
         $dependent=achbotCampaignStageCleanupDependencies($db,array_column($p['jobs'],'id'));
-        if ($dependent>0) $blocks[]=Rich\paragraph(achbotMessage('payment.campaigns.stage_cleanup_warning',['count'=>number_format($dependent)]));
+        if ($dependent) {
+            $blocks[]=Rich\paragraph(achbotMessage('payment.campaigns.stage_cleanup_warning',['count'=>number_format(count($dependent))]));
+            $pairs=[];
+            foreach ($dependent as $stage) foreach ($stage['occurrences'] as $occurrence)
+                $pairs[]=[$stage['id'],$stage['title'],$occurrence];
+            $page=min($page,intdiv(count($pairs)-1,10));
+            foreach (array_slice($pairs,$page*10,10) as [$stage,$title,$occurrence])
+                $blocks[]=Rich\paragraph(achbotMessage('payment.campaigns.stage_cleanup_pair',
+                    ['stage'=>$stage,'title'=>mb_strimwidth($title,0,64,'…','UTF-8'),'occurrence'=>$occurrence]));
+            $prefix='broadcastCleanPreview_'.$mode.'_'.$scope.'_p';
+            if ($page>0) $rows[]=achbotBroadcastCleanupButton('‹ '.$page,$prefix.($page-1));
+            if (($page+1)*10<count($pairs)) $rows[]=achbotBroadcastCleanupButton(($page+2).' ›',$prefix.($page+1));
+        }
         if ($mode===2) {
             $blocks[]=Rich\paragraph(achbotMessage('broadcast.routes.cleanup_deep_warning'));
             $blocks[]=Rich\facts([
@@ -164,8 +176,8 @@ function achbotBroadcastCleanupHandle(mysqli $db,int $actor,int $primary,array $
                     if (!achbotAdminCanLocked($db,$actor,$primary,'bot_settings')) throw new DomainException('broadcast_cleanup_denied');
                 },$update)===null) return true;
         achbotBroadcastCleanupShowPreview($db,$actor,$primary,$message,(int)$d[1],$scope);
-    } elseif ($callback && preg_match('/^broadcastCleanPreview_([12])_(j[1-9][0-9]*|d[0-9]{8})$/D',$action,$m)) {
-        achbotBroadcastCleanupShowPreview($db,$actor,$primary,$message,(int)$m[1],$m[2]);
+    } elseif ($callback && preg_match('/^broadcastCleanPreview_([12])_(j[1-9][0-9]*|d[0-9]{8})(?:_p([0-9]+))?$/D',$action,$m)) {
+        achbotBroadcastCleanupShowPreview($db,$actor,$primary,$message,(int)$m[1],$m[2],(int)($m[3]??0));
     } elseif ($callback && preg_match('/^broadcastCleanGo_([12])_(j[1-9][0-9]*|d[0-9]{8})_([a-f0-9]{24})$/D',$action,$m)) {
         $result=achbotBroadcastCleanupConfirm($db,$actor,$primary,(int)$m[1],$m[2],$m[3]);
         $body=$result['status']==='queued'?achbotMessageHtml('broadcast.routes.cleanup_queued',['count'=>$result['jobs']]):

@@ -15,13 +15,16 @@ function achbotBroadcastWorkingDraft(?array $rule=null,?array $job=null): array 
             throw new DomainException('automation_template_unavailable');
     }
     if ($job!==null) $fields=array_intersect_key($job,$fields)+$fields;
-    return ['mode'=>'broadcast','id'=>$rule===null?null:(int)$rule['id'],
+    $draft=['mode'=>'broadcast','id'=>$rule===null?null:(int)$rule['id'],
         'revision'=>$rule===null?null:hash('sha256',$rule['revision']),
         'title'=>(string)($job['title']??''),'group'=>$job===null || ($snapshot=achbotBroadcastDraftSnapshot($job))===null || $snapshot['kind']==='campaign_stage'?null:achbotBroadcastSnapshotGroup($snapshot),
         'purpose'=>$job===null?'marketing':($job['delivery_purpose']??null),'content'=>$fields,
         'buttons'=>achbotBroadcastButtonDefinition($job['button_definition']??null),
         'schedule'=>$rule===null?null:achbotAutomationRuleConfig($rule),
         'tracking'=>$job['tracking_seconds']??null,'attribution'=>$job['attribution_seconds']??null];
+    if ($rule!==null && achbotAutomationDraftConfig($job)===$draft['schedule'] && achbotAutomationStartOnActivation($job))
+        $draft['schedule_start_on_activation']=true;
+    return $draft;
 }
 
 function achbotBroadcastCopyDraft(array $job,?array $rule=null): array {
@@ -43,6 +46,9 @@ function achbotBroadcastCopyDraft(array $job,?array $rule=null): array {
         // The legacy row cannot establish the originally reviewed delivery mode.
         $d['copy_schedule_unknown']=true;
     }
+    if (($d['schedule']['mode']??null)==='condition' &&
+        achbotAutomationDraftConfig($job)===$d['schedule'] && achbotAutomationStartOnActivation($job))
+        $d['schedule']['start_at']=0;
     if (!achbotBroadcastDispatchContentAvailable($job))
         $d['content']=achbotBroadcastWorkingDraft()['content'];
     return $d;
@@ -57,11 +63,13 @@ function achbotBroadcastWorkingTarget(mysqli $db,array $draft,bool $locked=false
     return $rule;
 }
 function achbotBroadcastWorkingJob(array $d,?array $snapshot=null,?array $config=null,?string $revision=null): array {
+    $activation=$config!==null && $config['mode']==='condition' &&
+        (($d['schedule']['start_at']??null)===0 || !empty($d['schedule_start_on_activation']));
     return ['id'=>0,'state'=>0,'title'=>$d['title'],'target_group'=>$snapshot===null?null:
         match($snapshot['kind']){'segment'=>'segment','campaign_stage'=>'campaign',default=>$snapshot['group']},
         'audience_snapshot'=>$snapshot===null?null:achbotBroadcastSnapshotJson($snapshot),
         'delivery_purpose'=>$d['purpose'],'tracking_seconds'=>$d['tracking'],'attribution_seconds'=>$d['attribution'],
-        'automation_draft_config'=>$config===null?null:achbotBroadcastSnapshotJson($config),
+        'automation_draft_config'=>$config===null?null:achbotAutomationStoredConfig($config,$activation),
         'button_definition'=>$d['buttons']===null?null:achbotBroadcastSnapshotJson($d['buttons']),
         'draft_revision'=>$revision,'edit_automation_id'=>$d['id']]+$d['content'];
 }

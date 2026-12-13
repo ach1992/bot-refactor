@@ -44,16 +44,27 @@ function achbotCommercialPreviewFacts(mysqli $db,int $actor,int $primary,array $
     $sections=achbotPromotionPreviewSections($db,$e['draft'],$facts['candidate'],$facts,$now,
         $resume?achbotPromotionStatusLabel(achbotPromotionAdminStatus($facts['candidate'],$now)):
             achbotMessage($e['draft']['mode']==='coupon' && $e['draft']['id']===null?'payment.coupons.creation_status':'payment.promotions.guide_draft_status'),true);
-    $jobs=[];$stageCounts=[];
+    $jobs=[];$stageCounts=[];$stageTimes=[];
     if (($facts['stage_plan']??null)!==null) {
         require_once __DIR__.'/../../Broadcast/ComposerRoutes.php';
-        foreach ($facts['stage_plan']['items'] as $item) $stageCounts[$item['stage']['key']]=$measure?$item['count']:($e['preview']['stage_counts'][$item['stage']['key']]??null);
-        array_push($sections,...achbotCampaignStagePreviewSections($db,$facts['stage_plan'],$e['draft'],$now,$stageCounts));
+        foreach ($facts['stage_plan']['items'] as $item) {
+            $key=$item['stage']['key'];$start=$item['config']['start_at'];
+            $stageCounts[$key]=$measure?$item['count']:($e['preview']['stage_counts'][$key]??null);
+            $relative=!$item['terminal'] && $e['draft']['id']===null && $e['draft']['start']===0 &&
+                ($item['stage']['timing']['anchor']==='start' ||
+                    ($item['stage']['timing']['anchor']==='end' && isset($e['draft']['relative_duration'])));
+            $end=$facts['candidate']['ends_at'];
+            // The displayed estimates belong to the original preview. The
+            // activation-relative definition is resolved again at approval.
+            $stageTimes[$key]=$measure?['start'=>$start,'relative'=>$relative,'elapsed'=>$start<$now,
+                'after_end'=>$end!==null && $start>=(int)$end]:($e['preview']['stage_times'][$key]??throw new DomainException('promotion_preview_stale'));
+        }
+        array_push($sections,...achbotCampaignStagePreviewSections($db,$facts['stage_plan'],$e['draft'],$now,$stageCounts,$stageTimes));
         foreach ($facts['stage_plan']['items'] as $item) if (!$item['terminal']) $jobs[]=$item['job'];
     }
     $pages=achbotPromotionRichPreviewPages($sections);
     return ['token'=>$facts['token'],'identity'=>$facts['identity'],'count'=>$facts['count'],'pages'=>$pages,
-        'projection'=>hash('sha256',achbotServiceJson([$facts['identity'],$pages,$facts['count']])),'stage_jobs'=>$jobs,'stage_counts'=>$stageCounts];
+        'projection'=>hash('sha256',achbotServiceJson([$facts['identity'],$pages,$facts['count']])),'stage_jobs'=>$jobs,'stage_counts'=>$stageCounts,'stage_times'=>$stageTimes];
 }
 function achbotCommercialPreviewSnapshot(mysqli $db,int $actor,int $primary,array $e,int $now,bool $measure): array {
     if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==0 ||
@@ -173,7 +184,7 @@ function achbotCommercialOpenResume(array $cached,int $id,string $expected,int $
     $e['resume']=true;$e['guide']=['screen'=>'preview'];$e['field']=null;
     $p=achbotCommercialPreviewSnapshot($connection,(int)$from_id,(int)$admin,$e,$now,true);
     if ($p['token']===null || !hash_equals($expected,$p['token'])) throw new DomainException('promotion_preview_stale');
-    $e['preview']=array_intersect_key($p,array_flip(['token','identity','count','projection','stage_counts']));
+    $e['preview']=array_intersect_key($p,array_flip(['token','identity','count','projection','stage_counts','stage_times']));
     $view=achbotCommercialPreviewView($e,$p);
     achbotGroupRouteTransition($cached,$e);achbotPromotionEmit($view,true);
 }
@@ -224,7 +235,7 @@ function achbotCommercialRoute(array $cached,?array $e,bool $callback,string $da
         $p=achbotCommercialPreviewSnapshot($connection,$actor,$primary,$e,$now,true);
         if ($p['token']!==null) foreach ($p['stage_jobs'] as $job) if (!achbotBroadcastPresentContent($job,$actor))
             throw new DomainException('broadcast_preview_content_unconfirmed');
-        $e['preview']=array_intersect_key($p,array_flip(['token','identity','count','projection','stage_counts']));
+        $e['preview']=array_intersect_key($p,array_flip(['token','identity','count','projection','stage_counts','stage_times']));
         $e['guide']=['screen'=>'preview'];$e['field']=null;$e['token']=bin2hex(random_bytes(8));
         $view=achbotCommercialPreviewView($e,$p);
         achbotGroupRouteTransition($cached,$e);achbotPromotionEmit($view,true);return true;

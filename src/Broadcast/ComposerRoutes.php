@@ -137,6 +137,7 @@ function achbotBroadcastWorkingDurationSet(array &$e,int $value): void {
 }
 function achbotBroadcastWorkingSelectMode(array &$d,string $mode): void {
     unset($d['copy_schedule_unknown']);
+    if ($mode!=='condition') unset($d['schedule_start_on_activation']);
     if ($mode==='now') {
         if ($d['id']!==null) throw new DomainException('automation_edit_requires_schedule');
         $d['schedule']=null;return;
@@ -425,7 +426,8 @@ function achbotBroadcastWorkingInput(array &$e,object $message): void {
         if (!mb_check_encoding($text,'UTF-8')) throw new DomainException('promotion_search');
         achbotGroupListReset($e['picker'],trim($text));$e['screen']=$screen==='audience_search'?'audience':'button_plans';
     } elseif ($screen==='date') {
-        $e['draft']['schedule']['start_at']=achbotAutomationInputValue('date',$text);$e['screen']='schedule';
+        $e['draft']['schedule']['start_at']=achbotAutomationInputValue('date',$text);
+        unset($e['draft']['schedule_start_on_activation']);$e['screen']='schedule';
     } elseif ($screen==='duration_input') achbotBroadcastWorkingDurationSet($e,achbotBroadcastWorkingDurationValue($e['duration'],$e['unit'],$text));
     elseif ($screen==='button_label') {
         if (trim($text)==='' || str_contains($text,"\n") || !mb_check_encoding($text,'UTF-8')) throw new DomainException('broadcast_buttons_invalid');

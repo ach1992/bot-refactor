@@ -55,11 +55,12 @@ function achbotCampaignStageCondition(mysqli $db,array $node,int $now,bool $lock
             $children[]=achbotCampaignStageCondition($db,$child,$now,$locked,$dependencies,$references);
         }
         $result=['kind'=>$kind,'conditions'=>$children];
-    } elseif ($kind==='stage_ack') {
-        achbotAudienceFields($node,['kind','stage']);
+    } elseif (in_array($kind,['stage_ack','stage_no_success'],true)) {
+        achbotAudienceFields($node,$kind==='stage_ack'?['kind','stage']:['kind','stage','metrics']);
+        if ($kind==='stage_no_success') achbotServiceCompletionMetrics($node['metrics']);
         $key=achbotCampaignStageKey($node['stage']);
         $references[$key]=true;$result=$node;
-    } elseif ($kind==='campaign_unused') {
+    } elseif (in_array($kind,['campaign_unused','campaign_eligible'],true)) {
         achbotAudienceFields($node,['kind']);$result=$node;
     } else {
         achbotAudienceValidate($node,$now);
@@ -72,7 +73,7 @@ function achbotCampaignStageCondition(mysqli $db,array $node,int $now,bool $lock
 }
 function achbotCampaignStageReferences(?array $node): array {
     if ($node===null) return [];
-    if (($node['kind']??null)==='stage_ack') return [achbotCampaignStageKey($node['stage'])];
+    if (in_array($node['kind']??null,['stage_ack','stage_no_success'],true)) return [achbotCampaignStageKey($node['stage'])];
     $ids=[];
     foreach ($node['conditions']??[] as $child) foreach (achbotCampaignStageReferences($child) as $key) $ids[$key]=true;
     return array_keys($ids);
@@ -84,25 +85,30 @@ function achbotCampaignStageSnapshot(mysqli $db,array $campaign,string $key,arra
     achbotAudienceFields($source,['group','timing','conditions']);
     $group=$source['group'];
     if (!is_string($group)) throw new DomainException('broadcast_group_unavailable');
-    if ($group==='campaign') {
-        $aud=achbotPromotionAudienceDefinition($db,$campaign,achbotPromotionRuleConfig($campaign,$now),$now,$locked);
-        if ($aud===null || $aud['definition']===null) throw new DomainException('promotion_group_unavailable');
-        $base=['definition'=>$aud['definition'],'groups'=>array_map(static fn($s)=>['id'=>$s['id'],'revision'=>$s['revision']],$aud['segments'])];
-        if (!empty($aud['inline_dependencies'])) $base['dependencies']=$aud['inline_dependencies'];
-    } else {
-        $base=achbotBroadcastSnapshot($db,$group,$now,$locked);
-        if ($base===null) throw new DomainException('broadcast_group_unavailable');
-    }
     $deps=[];$refs=[];$condition=null;
     if ($source['conditions']!==null) {
         if (!is_array($source['conditions'])) throw new InvalidArgumentException('audience_condition');
         $condition=achbotCampaignStageCondition($db,$source['conditions'],$now,$locked,$deps,$refs);
         ksort($deps,SORT_NUMERIC);
     }
+    $campaignBase=null;
+    if ($group==='campaign' || achbotCampaignStageHasKind($condition,'campaign_eligible')) {
+        $aud=achbotPromotionAudienceDefinition($db,$campaign,achbotPromotionRuleConfig($campaign,$now),$now,$locked);
+        if ($aud===null || $aud['definition']===null) throw new DomainException('promotion_group_unavailable');
+        $campaignBase=['definition'=>$aud['definition'],'groups'=>array_map(static fn($s)=>['id'=>$s['id'],'revision'=>$s['revision']],$aud['segments'])];
+        if (!empty($aud['inline_dependencies'])) $campaignBase['dependencies']=$aud['inline_dependencies'];
+    }
+    if ($group==='campaign') $base=$campaignBase;
+    else {
+        $base=achbotBroadcastSnapshot($db,$group,$now,$locked);
+        if ($base===null) throw new DomainException('broadcast_group_unavailable');
+    }
     $definition=$base['definition'];unset($base['definition']);
-    return ['kind'=>'campaign_stage','campaign_id'=>(int)($campaign['id']??0),'stage_key'=>$key,
+    $snapshot=['kind'=>'campaign_stage','campaign_id'=>(int)($campaign['id']??0),'stage_key'=>$key,
         'definition'=>$definition,'base'=>$base,'source'=>$source,'condition'=>$condition,
         'dependencies'=>$deps,'stage_references'=>array_keys($refs)];
+    if (achbotCampaignStageHasKind($condition,'campaign_eligible')) $snapshot['eligibility']=$campaignBase;
+    return $snapshot;
 }
 function achbotCampaignStageJob(array $stage,array $snapshot,array $config,string $revision,int $now): array {
     $message=$stage['message'];
@@ -146,7 +152,7 @@ function achbotCampaignStageDrafts(mysqli $db,int $campaign): array {
 }
 function achbotCampaignStageRemap(?array $node,array $keys): ?array {
     if ($node===null) return null;
-    if (($node['kind']??null)==='stage_ack') $node['stage']=$keys[$node['stage']]??$node['stage'];
+    if (in_array($node['kind']??null,['stage_ack','stage_no_success'],true)) $node['stage']=$keys[$node['stage']]??$node['stage'];
     if (isset($node['conditions'])) $node['conditions']=array_map(static fn($n)=>achbotCampaignStageRemap($n,$keys),$node['conditions']);
     return $node;
 }
@@ -197,9 +203,11 @@ function achbotCampaignStagePlan(mysqli $db,array $draft,array $candidate,int $n
             $job=achbotCampaignStageJob($stage,$snapshot,$config,$stage['revision']??str_repeat('0',32),$now);
             $count=null;
             if (!$locked && $measure && !$snapshot['stage_references']) {
-                $resolved=achbotCampaignStageResolvedSnapshot($snapshot,[]);
-                if ($id!==null || $snapshot['condition']===null || !achbotCampaignStageHasUnused($snapshot['condition']))
+                if (!achbotCampaignStageHasKind($snapshot['condition'],'campaign_eligible') &&
+                    ($id!==null || !achbotCampaignStageHasKind($snapshot['condition'],'campaign_unused'))) {
+                    $resolved=achbotCampaignStageResolvedSnapshot($snapshot,[]);
                     $count=achbotAudienceCountWhere($db,$resolved['definition'],$now,achbotBroadcastAudienceQuery($job['delivery_purpose'],$now));
+                }
             }
             $items[$key]=['stage'=>$stage,'record'=>$record,'terminal'=>false,'position'=>$position,'snapshot'=>$snapshot,
                 'config'=>$config,'job'=>$job,'count'=>$count];
@@ -216,20 +224,25 @@ function achbotCampaignStagePlan(mysqli $db,array $draft,array $candidate,int $n
     }
     return ['items'=>$items,'removals'=>$removals,'proof'=>$proof];
 }
-function achbotCampaignStageHasUnused(?array $node): bool {
+function achbotCampaignStageHasKind(?array $node,string $kind): bool {
     if ($node===null) return false;
-    if (($node['kind']??null)==='campaign_unused') return true;
-    foreach ($node['conditions']??[] as $child) if (achbotCampaignStageHasUnused($child)) return true;
+    if (($node['kind']??null)===$kind) return true;
+    foreach ($node['conditions']??[] as $child) if (achbotCampaignStageHasKind($child,$kind)) return true;
     return false;
 }
-function achbotCampaignStageResolveCondition(array $node,int $campaign,array $occurrences): array {
+function achbotCampaignStageResolveCondition(array $node,int $campaign,array $occurrences,?array $eligibility=null): array {
     $kind=$node['kind'];
     if ($kind==='stage_ack') {
         $result=['kind'=>'broadcast_delivery','broadcasts'=>[$occurrences[$node['stage']]],'operator'=>'at_least','value'=>1];
+    } elseif ($kind==='stage_no_success') {
+        $result=['kind'=>'campaign_no_success_after_ack','broadcast'=>$occurrences[$node['stage']],'metrics'=>$node['metrics']];
     } elseif ($kind==='campaign_unused') {
         $result=['kind'=>'promotion_use','rules'=>[$campaign],'status'=>'ever_consumed','operator'=>'exactly','value'=>0];
+    } elseif ($kind==='campaign_eligible') {
+        if ($eligibility===null) throw new LogicException('campaign_stage_eligibility_missing');
+        $result=['kind'=>'all','conditions'=>[$eligibility['definition'],['kind'=>'campaign_customer_capacity','campaign'=>$campaign]]];
     } elseif (in_array($kind,['all','any'],true)) {
-        $result=['kind'=>$kind,'conditions'=>array_map(static fn($n)=>achbotCampaignStageResolveCondition($n,$campaign,$occurrences),$node['conditions'])];
+        $result=['kind'=>$kind,'conditions'=>array_map(static fn($n)=>achbotCampaignStageResolveCondition($n,$campaign,$occurrences,$eligibility),$node['conditions'])];
     } else return $node;
     if (!empty($node['negated'])) $result['negated']=true;
     return $result;
@@ -237,7 +250,7 @@ function achbotCampaignStageResolveCondition(array $node,int $campaign,array $oc
 function achbotCampaignStageResolvedSnapshot(array $snapshot,array $occurrences): array {
     if ($snapshot['condition']!==null)
         $snapshot['definition']=['kind'=>'all','conditions'=>[$snapshot['definition'],
-            achbotCampaignStageResolveCondition($snapshot['condition'],$snapshot['campaign_id'],$occurrences)]];
+            achbotCampaignStageResolveCondition($snapshot['condition'],$snapshot['campaign_id'],$occurrences,$snapshot['eligibility']??null)]];
     $snapshot['resolved_occurrences']=$occurrences;
     return $snapshot;
 }
@@ -343,24 +356,31 @@ function achbotCampaignStageHasFuture(mysqli $db,array $parent): bool {
 
 /** Advisory only: keep the native cleanup policy and use remaining evidence
  * at admission. Never retain or delete history on the basis of this warning. */
-function achbotCampaignStageCleanupDependencies(mysqli $db,array $jobs): int {
+function achbotCampaignStageCleanupDependencies(mysqli $db,array $jobs): array {
     $parents=[];$affected=[];
     foreach (array_chunk(array_unique(array_map('intval',$jobs)),500) as $ids) {
         [$where,$params]=achbotAudienceIn('s.id',$ids);
-        $q=achbotBroadcastQuery($db,'SELECT a.campaign_id,a.campaign_stage_key FROM send_list s
+        $q=achbotBroadcastQuery($db,'SELECT s.id,a.campaign_id,a.campaign_stage_key FROM send_list s
             JOIN broadcast_automations a ON a.id=s.automation_id WHERE a.campaign_id IS NOT NULL AND '.$where,$params);
-        foreach ($q->fetch_all(MYSQLI_ASSOC) as $row) $parents[(int)$row['campaign_id']][$row['campaign_stage_key']]=true;
+        foreach ($q->fetch_all(MYSQLI_ASSOC) as $row) $parents[(int)$row['campaign_id']][$row['campaign_stage_key']][]=(int)$row['id'];
     }
     foreach (array_chunk(array_keys($parents),500) as $ids) {
         [$where,$params]=achbotAudienceIn('a.campaign_id',$ids);
-        $q=achbotBroadcastQuery($db,"SELECT a.id,a.campaign_id,s.audience_snapshot FROM broadcast_automations a
+        $q=achbotBroadcastQuery($db,"SELECT a.id,a.campaign_id,s.title,s.audience_snapshot FROM broadcast_automations a
             JOIN send_list s ON s.id=a.template_job_id WHERE a.state IN ('active','paused','review') AND ".$where,$params);
         foreach ($q->fetch_all(MYSQLI_ASSOC) as $row) {
             $snapshot=achbotBroadcastDraftSnapshot($row);
             foreach ($snapshot['stage_references']??[] as $key) {
-                if (isset($parents[(int)$row['campaign_id']][$key])) {$affected[(int)$row['id']]=true;break;}
+                foreach ($parents[(int)$row['campaign_id']][$key]??[] as $job) {
+                    $id=(int)$row['id'];
+                    $affected[$id]??=['id'=>$id,'title'=>$row['title'],'occurrences'=>[]];
+                    $affected[$id]['occurrences'][$job]=$job;
+                }
             }
         }
     }
-    return count($affected);
+    ksort($affected,SORT_NUMERIC);
+    foreach ($affected as &$item) {$item['occurrences']=array_values($item['occurrences']);sort($item['occurrences'],SORT_NUMERIC);}
+    unset($item);
+    return array_values($affected);
 }

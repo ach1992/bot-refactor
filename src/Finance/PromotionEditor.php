@@ -982,7 +982,7 @@ function achbotPromotionDetailSnapshot(mysqli $db,string $mode,int $id,int $page
             array_unshift($rows,[achbotPromotionButton(achbotMessage('payment.campaigns.report'),'promoReport_'.$id)]);
             if ($stageCount>0) $rows[]=[achbotPromotionButton(achbotMessage('payment.campaigns.stages'),'promoStageTimeline_'.$id.'_0')];
             if (isset($draft)) $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.copy_to_draft'),
-                'promoCopy_campaign_'.$id.'_'.substr(achbotPromotionRuleRevision($r),0,24))];
+                'promoCopy_campaign_'.$id.'_'.achbotCampaignCopyFingerprint($db,$r))];
         } elseif (in_array($mode,['gift','topup'],true)) {
             array_unshift($rows,[achbotPromotionButton(achbotMessage('payment.promotions.reports'),'promoReport_'.$id)]);
             if ($mode==='gift') $rows[]=[achbotPromotionButton(achbotMessage('payment.coupons.copy'),'copyHashId'.$id)];
