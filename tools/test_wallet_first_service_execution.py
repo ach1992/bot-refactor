@@ -2298,18 +2298,9 @@ def main():
                 assert int(sql('SELECT wallet FROM users WHERE userid=1001'))==bal+100
                 assert finance()[2]==before[2] and len(requests)==wire
                 assert sql(f"SELECT COUNT(*) FROM wallet_entries WHERE source_kind='service_refund' AND source_ref='{op}' AND delta_toman=100")=='1'
-                def life(basis,status,value,**extra):
-                    return dict(kind='service_lifecycle',basis=basis,status=status,operator='at_least',value=value,**extra)
-                proven_refund=life('event','refunded',1,routes=['buy'],scope={'servers':[sid]},
-                                   period={'kind':'rolling','seconds':86400})
-                no_full_success=life('current','completed',1,routes=['buy'],scope={'servers':[sid]})
-                assert php(mode,'success_audience_fact',definitions=[proven_refund,no_full_success],now=int(time.time()))==[True,False]
                 cases.append(mode+'_resolution_refund_after_logical_server_delete')
 
                 # A failed second ordinal does not strand or refund the first.
-                partial_before=int(sql("SELECT COUNT(*) FROM service_operations WHERE userid=1001 AND kind='BUY' AND stage='completed' AND resolution_kind='refunded'"))
-                new_partial=life('current','partial_retained',partial_before+1,routes=['buy'])
-                assert php(mode,'success_audience_fact',definitions=[new_partial],now=int(time.time()))[0] is not True
                 op=issue(mode,'resolution-partial',3);fund(mode,op)
                 step(mode,op,'applied');step(mode,op,'progressed')
                 faults.append('get_unavailable');step(mode,op,'pending','pg_vendor_unavailable')
@@ -2347,8 +2338,6 @@ def main():
                 assert 'تعیین تکلیف شد' in stored and 'نیازمند بررسی است' not in stored,stored
                 assert rows(op)[0].split('\t')[2] in wire,wire
                 cases.append(mode+'_resolution_partial_buy_exact_allocation_and_delivery')
-                assert php(mode,'success_audience_fact',definitions=[new_partial],now=int(time.time()))==[True]
-                cases.append(mode+'_resolution_actual_lifecycle_facts')
 
                 # Verified remote existence cannot be silently refunded.
                 op=issue(mode,'resolution-created');fund(mode,op)
@@ -4175,6 +4164,11 @@ DELIMITER ;
                 assert php(mode,'sales_snapshot')==external_sales
                 cases.append(mode+'_actual_external_sale_not_double_counted_as_wallet_or_delivery')
                 cases.append(mode+'_receipt_projection_original_funding_service_and_delivery')
+                def life(basis,status,value,**extra):
+                    return dict(kind='service_lifecycle',basis=basis,status=status,operator='at_least',value=value,**extra)
+                n=int(sql("SELECT COUNT(*) FROM service_operations WHERE userid=1001 AND command_kind='checkout' AND kind='BUY' AND resolution_kind='refunded'"))
+                new_refund=life('event','refunded',n+1,routes=['buy'],period={'kind':'rolling','seconds':86400})
+                assert php(mode,'success_audience_fact',definitions=[new_refund],now=int(time.time()))[0] is not True
                 rh,rpid=insert_checkout('receipt-resolution','BUY_SUB')
                 assert php(mode,'checkout_manual',pay=rpid,submit=True)
                 rr=php(mode,'checkout_approve',hash=rh)
@@ -4186,6 +4180,8 @@ DELIMITER ;
                 assert php(mode,'checkout_approve',hash=rh)['credit']['replayed']
                 assert php(mode,'receipt_outcome',pay=rpid)=='resolved_refunded'
                 assert php(mode,'sales_snapshot')==external_sales
+                observed=php(mode,'success_audience_fact',definitions=[new_refund],now=int(time.time()))
+                assert observed==[True],(new_refund,observed)
                 cases.append(mode+'_actual_full_refund_not_service_sale')
                 cases.append(mode+'_receipt_projection_resolved_original_never_reopened')
                 h,pid=insert_checkout('bulk','BUY_SUB',quantity=2)
@@ -4198,6 +4194,11 @@ DELIMITER ;
                 # The same real current checkout can keep one of three
                 # originally allocated accounts and refund the exact rest.
                 sales_before=php(mode,'sales_snapshot')
+                partial_before=int(sql("SELECT COUNT(*) FROM service_operations WHERE userid=1001 AND command_kind='checkout' AND kind='BUY' AND stage='completed' AND resolution_kind='refunded'"))
+                new_partial=life('current','partial_retained',partial_before+1,routes=['buy'])
+                full_before=int(sql("SELECT COUNT(*) FROM service_operations WHERE userid=1001 AND command_kind='checkout' AND kind='BUY' AND stage='completed' AND resolution_kind IS NULL"))
+                extra_full=life('current','completed',full_before+1,routes=['buy'])
+                assert not any(f is True for f in php(mode,'success_audience_fact',definitions=[new_partial,extra_full],now=int(time.time())))
                 ph,ppid=insert_checkout('sales-partial','BUY_SUB',quantity=3)
                 pr=php(mode,'checkout_wallet',hash=ph);assert pr['status']=='funded',pr
                 pop=pr['operation'];step(mode,pop,'applied');step(mode,pop,'progressed')
@@ -4215,6 +4216,9 @@ DELIMITER ;
                 step(mode,pop,'completed')
                 assert php(mode,'sales_snapshot')==partial_sales
                 cases.append(mode+'_actual_partial_checkout_sale_uses_exact_original_refund')
+                observed=php(mode,'success_audience_fact',definitions=[new_partial,extra_full],now=int(time.time()))
+                assert observed[0] is True and observed[1] is not True,(new_partial,extra_full,observed)
+                cases.append(mode+'_actual_checkout_lifecycle_refund_and_retained_partial')
 
                 h,pid=insert_checkout('renew','RENEW_ACCOUNT',order=order)
                 r=php(mode,'checkout_wallet',hash=h)
