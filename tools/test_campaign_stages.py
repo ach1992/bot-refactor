@@ -102,12 +102,15 @@ def verify_campaign_stages():
             sql(f"""INSERT INTO send_list(type,state,title,text,text_html) VALUES ('text',5,'Unrelated fixture','fixture','fixture');
                 INSERT INTO broadcast_automations(template_job_id,actor,actor_row_id,revision,approval_token,mode,start_at,period_seconds,grace_seconds,cooldown_seconds,next_due)
                 VALUES (1,9001,{actor},REPEAT('a',32),REPEAT('b',24),'schedule',{t},0,300,0,{t})""")
-            before=sql('CHECKSUM TABLE send_list,discounts,users,pays,wallet_entries,service_operations')
+            before=sql('CHECKSUM TABLE send_list,discounts,users,wallet_entries,service_operations')
+            pay_columns=owned.surviving_table_columns(w,env,DB,'pays',set())
+            old_pays=owned.table_value_projection(w,env,DB,'pays',pay_columns)
             original=sql('SELECT * FROM broadcast_automations')
             assert call('migration')=='before'
             assert call('migration',apply=True)==['before','after',False]
             assert sql('SELECT * FROM broadcast_automations')==original+'\tNULL\tNULL\tNULL'
-            assert sql('CHECKSUM TABLE send_list,discounts,users,pays,wallet_entries,service_operations')==before
+            assert sql('CHECKSUM TABLE send_list,discounts,users,wallet_entries,service_operations')==before
+            assert owned.table_value_projection(w,env,DB,'pays',pay_columns)==old_pays
             migrated=owned.normalized_create_table(sql('SHOW CREATE TABLE broadcast_automations').split('\t',1)[1])
     cases.append('campaign_stage_adjacent_migration_preserves_independent_originals')
     with owned.owned_database(databases=(DB,)) as (w,env):

@@ -84,6 +84,7 @@ def verify():
         with owned.owned_database(old,databases=(DB,),seed_sql=owned.seed_at_revision('v0.18.3')) as (w,env):
             call,sql=fixture(w,env);seed(sql)
             original=sql('SELECT * FROM orders_list ORDER BY id')
+            sql("INSERT INTO pays(hash_id,user_id,type,price,request_date,state) VALUES ('old-clock',1001,'INCREASE_WALLET',100,1700000000,'expired')")
             # A migrated historical completed service is not assigned a
             # fictitious completion time. Preserve every original field.
             payload=json.dumps({'request':{'order_id':0,'server_id':2}},separators=(',',':'))
@@ -93,7 +94,9 @@ def verify():
                 sql(f"INSERT INTO service_operations(command_kind,command_ref,user_row_id,userid,kind,quote_payload,quote_sha256,price_toman,stage,created_at,updated_at) VALUES ('checkout','old-{stage}',1,1001,'BUY','{payload}','{digest}',0,'{stage}','2025-01-01','2025-01-02')")
             service_columns=owned.surviving_table_columns(w,env,DB,'service_operations',set())
             original_services=owned.table_value_projection(w,env,DB,'service_operations',service_columns)
-            checksum=sql('CHECKSUM TABLE users,pays,wallet_entries')
+            checksum=sql('CHECKSUM TABLE users,wallet_entries')
+            pay_columns=owned.surviving_table_columns(w,env,DB,'pays',set())
+            old_pays=owned.table_value_projection(w,env,DB,'pays',pay_columns)
             before=int(sql('SELECT '+CLOCK))
             assert call('migration',apply=True)==['before','after']
             after=int(sql('SELECT '+CLOCK))
@@ -104,13 +107,17 @@ def verify():
                 assert state(sql,id)['auto_renew_since_us'] is None
             migrated=sql('SELECT * FROM orders_list ORDER BY id')
             assert ['\t'.join(row.split('\t')[:-2]) for row in migrated.splitlines()]==original.splitlines()
-            assert sql('CHECKSUM TABLE users,pays,wallet_entries')==checksum
+            assert sql('CHECKSUM TABLE users,wallet_entries')==checksum
+            assert owned.table_value_projection(w,env,DB,'pays',pay_columns)==old_pays
+            assert sql("SELECT CONCAT(local_transition_known,':',IFNULL(local_expired_at_us,'NULL'),':',IFNULL(local_declined_at_us,'NULL')) FROM pays WHERE hash_id='old-clock'")=='0:NULL:NULL'
+            sql("INSERT INTO pays(hash_id,user_id,type,price,request_date,state) VALUES ('new-clock',1001,'INCREASE_WALLET',100,1700000000,'pending')")
+            assert sql("SELECT local_transition_known FROM pays WHERE hash_id='new-clock'")=='1'
             assert owned.table_value_projection(w,env,DB,'service_operations',service_columns)==original_services
             assert sql('SELECT COUNT(*) FROM service_operations WHERE successful_at_us IS NULL')=='2'
             assert call('fact',row=state(sql,91),**{'from':baseline-1,'now':after})==[True,None]
             assert call('fact',row=state(sql,91),**{'from':baseline,'now':after})==[True,True]
             ddl={table:owned.normalized_create_table(sql('SHOW CREATE TABLE '+table).split('\t',1)[1])
-                for table in ('orders_list','service_operations')}
+                for table in ('orders_list','service_operations','pays','payment_attempts')}
     with owned.owned_database(databases=(DB,)) as (w,env):
         call,sql=fixture(w,env);seed(sql)
         assert call('migration')=='after'

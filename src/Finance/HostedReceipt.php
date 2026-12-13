@@ -132,7 +132,7 @@ function achbotHostedReceiptBindLocked(mysqli $db,int $payId,int $userId,array $
     // pay.state after HTTP. A late receipt remains creditable.
     $a['provider_reference']=$reference;$a['checkout_url']=$url;$a['stage']='pending';$pay['payid']=$reference;
     $pin=achbotCreditInvoiceFingerprint($pay,$a);
-    $s=achbotProviderStatement($db,"UPDATE payment_attempts SET wallet_invoice_sha256=? WHERE id=? AND wallet_invoice_sha256=''",'si',[$pin,(int)$a['id']]);
+    $s=achbotProviderStatement($db,"UPDATE payment_attempts SET wallet_invoice_sha256=?,issued_at_us=TIMESTAMPDIFF(MICROSECOND,'1970-01-01 00:00:00',UTC_TIMESTAMP(6)) WHERE id=? AND wallet_invoice_sha256=''",'si',[$pin,(int)$a['id']]);
     $n=$s->affected_rows;$s->close();
     if ($n!==1) throw new RuntimeException('hosted_invoice_pin_write');
     $a['wallet_invoice_sha256']=$pin;

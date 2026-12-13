@@ -437,6 +437,14 @@ try {
         $p=achbotProviderRow($db,'SELECT * FROM pays WHERE id=?','i',[$x['pay']]);
         $r=achbotCheckoutHistoricalContext($p);
     }
+    elseif ($x['op']==='checkout_expire_draft') {
+        require_once $argv[1].'/src/Finance/PaymentLifecycle.php';
+        $r=achbotPayUxExpireDraft($db,(int)$x['pay']);
+    }
+    elseif ($x['op']==='checkout_expire_invoice') {
+        require_once $argv[1].'/src/Finance/PaymentLifecycle.php';
+        $r=achbotPayUxExpireInvoice($db,(int)$x['pay'],(int)$x['clock']);
+    }
     elseif ($x['op']==='historical_checkout_retention') {
         require_once $argv[1].'/src/Finance/DraftRetention.php';
         $id=(int)$x['pay'];$p=achbotProviderRow($db,'SELECT * FROM pays WHERE id=?','i',[$id]);
@@ -1537,7 +1545,7 @@ def main():
                 assert r['funding']=='wallet_only',r
                 assert php(mode,'checkout_approve',hash=h)['credit']['replayed']
                 facts([condition('credited'),condition('verified'),condition('credited','event',period=recent,payment=bank),
-                       condition('verified','event',period=recent),condition('receipt_review',value=0)],[True,True,True,None,True])
+                       condition('verified','event',period=recent),condition('receipt_review',value=0)],[True,True,True,True,True])
                 # Original credit time is not the request or update time.
                 old=int(time.time())-600
                 sql(f"UPDATE pays SET request_date={old},updated_at=FROM_UNIXTIME({old}) WHERE id={pid}")
@@ -1545,15 +1553,43 @@ def main():
                 h2,p2=draft('hosted')
                 assert php(mode,'checkout_hosted_issue',pay=p2,actor=uid)['status']=='issued'
                 facts([condition('issued','event',payment=hosted),condition('issued','event',payment=hosted,period=recent),
-                       condition('awaiting_payment',payment=hosted),condition('credited',payment=hosted,value=0)],[True,None,True,True])
+                       condition('awaiting_payment',payment=hosted),condition('credited',payment=hosted,value=0)],[True,True,True,True])
                 r=php(mode,'checkout_hosted_verify',pay=p2,actor=uid)
                 assert r['funding']=='wallet_only',r
                 facts([condition('credited',value=2),condition('credited','event',period=recent,payment=hosted),
-                       condition('verified','event',value=2),condition('verified','event',period=recent,payment=hosted)],[True,True,True,None])
+                       condition('verified','event',value=2),condition('verified','event',period=recent,payment=hosted)],[True,True,True,True])
                 h3,p3=draft('decline')
                 assert php(mode,'checkout_manual',pay=p3,actor=uid,submit=True)
                 assert php(mode,'checkout_reject',pay=p3,hash=h3,owner=uid)
-                facts([condition('declined',payment=bank),condition('credited',value=2)],[True,True])
+                facts([condition('declined',payment=bank),condition('credited',value=2),
+                       condition('declined','event',payment=bank,period=recent),condition('expired','event',value=0)],[True,True,True,True])
+                # The actual writer's expiry is not a synthetic event at
+                # the scheduled deadline or a later mutable update.
+                h4,p4=draft('expired')
+                sql(f"UPDATE pays SET draft_expires_at=UNIX_TIMESTAMP()-1 WHERE id={p4}")
+                assert php(mode,'checkout_expire_draft',pay=p4)
+                facts([condition('expired','event',period=recent),condition('expired','event',payment=bank,value=0)],[True,True])
+                # Expiry by newer replacement alone is not elapsed timeout.
+                h5,p5=draft('replaced');h6,p6=draft('newer')
+                assert php(mode,'checkout_expire_draft',pay=p5)
+                assert sql(f"SELECT IFNULL(local_expired_at_us,'NULL') FROM pays WHERE id={p5}")=='NULL'
+                facts([condition('expired','event',value=1)],[True])
+                # Legacy original terminal state retains unknown time.
+                sql(f"UPDATE pays SET local_transition_known=0,local_declined_at_us=NULL,local_declined_by=NULL WHERE id={p3}")
+                facts([condition('declined','event',payment=bank),condition('declined','event',payment=bank,period=recent)],[True,None])
+                # A late verified receipt changes current payment state
+                # without erasing the original local expiry event.
+                h7,p7=draft('late')
+                assert php(mode,'checkout_hosted_issue',pay=p7,actor=uid)['status']=='issued'
+                assert php(mode,'checkout_expire_invoice',pay=p7,clock=int(time.time())+86400*365)
+                expire_clock=sql(f"SELECT local_expired_at_us FROM pays WHERE id={p7}")
+                assert expire_clock.isdigit()
+                facts([condition('expired',payment=hosted),condition('expired','event',payment=hosted,period=recent)],[True,True])
+                assert php(mode,'checkout_hosted_verify',pay=p7,actor=uid)['funding']=='wallet_only'
+                assert php(mode,'checkout_hosted_verify',pay=p7,actor=uid)['credit']['replayed']
+                assert sql(f"SELECT local_expired_at_us FROM pays WHERE id={p7}")==expire_clock
+                facts([condition('expired',payment=hosted,value=0),condition('expired','event',payment=hosted,period=recent),
+                       condition('credited',payment=hosted,value=2)],[True,True,True])
                 # A contradictory pin is unknown, including on an exact-zero
                 # query; it never becomes an admitted negative observation.
                 pin=sql(f'SELECT wallet_invoice_sha256 FROM payment_attempts WHERE pay_row_id={pid}')
@@ -1563,7 +1599,7 @@ def main():
                 finally:sql(f"UPDATE payment_attempts SET wallet_invoice_sha256='{pin}' WHERE pay_row_id={pid}")
                 facts([condition('credited',payment=bank)],[True])
                 sql(f"INSERT INTO pays(hash_id,user_id,type,price,request_date,state) VALUES ('{mode}-lifecycle-legacy',{uid},'INCREASE_WALLET',100,1700000000,'paid')")
-                facts([condition('credited',value=2),condition('credited','event',value=2,period=recent)],[None,None])
+                facts([condition('credited',value=3),condition('credited','event',value=3,period=recent)],[None,None])
                 cases.append(mode+'_payment_lifecycle_actual_receipt_and_retained_event_clocks')
             def service_payment_choice_cases(mode):
                 old_states=sql("SELECT value FROM setting WHERE type='BOT_STATES'")

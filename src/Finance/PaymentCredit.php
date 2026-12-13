@@ -102,7 +102,7 @@ function achbotCreditPinIssuedLocked(mysqli $db,int $payId,int $userId): void {
     $attempt=achbotPayUxSealInvoiceLocked($db,$attempt,achbotPayUxCurrentStatesLocked($db)??[]);
     $fingerprint=achbotCreditInvoiceFingerprint($pay,$attempt);
     $id=(int)$attempt['id'];
-    $q=$db->prepare("UPDATE payment_attempts SET wallet_invoice_sha256=?
+    $q=$db->prepare("UPDATE payment_attempts SET wallet_invoice_sha256=?,issued_at_us=TIMESTAMPDIFF(MICROSECOND,'1970-01-01 00:00:00',UTC_TIMESTAMP(6))
         WHERE id=? AND wallet_invoice_sha256=''");
     if (!$q) throw new RuntimeException('payment_credit_pin_prepare');
     $q->bind_param('si',$fingerprint,$id);
@@ -171,9 +171,9 @@ function achbotPaymentCreditLocked(mysqli $db,int $payId,int $userId,
     $entry=achbotWalletApplyLocked($db,$userId,'payment_credit',(string)$payId,0,$amount,$actor);
     if ($entry['replayed']) throw new RuntimeException('payment_credit_orphan_entry');
     $id=$entry['id'];
-    $q=$db->prepare('UPDATE payment_attempts SET wallet_credit_entry_id=?,
-        wallet_credit_basis=?,wallet_credit_transaction_id=?
-        WHERE id=? AND wallet_credit_entry_id IS NULL AND wallet_invoice_sha256=?');
+    $q=$db->prepare("UPDATE payment_attempts SET wallet_credit_entry_id=?,
+        wallet_credit_basis=?,wallet_credit_transaction_id=?,local_verified_at_us=TIMESTAMPDIFF(MICROSECOND,'1970-01-01 00:00:00',UTC_TIMESTAMP(6))
+        WHERE id=? AND wallet_credit_entry_id IS NULL AND wallet_invoice_sha256=?");
     if (!$q) throw new RuntimeException('payment_credit_link_prepare');
     $q->bind_param('isiis',$id,$basis,$tid,$aid,$pin);
     if (!$q->execute() || $q->affected_rows!==1)

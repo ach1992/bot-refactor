@@ -18,7 +18,7 @@ function achbotAudienceLifecycleStatuses(string $kind,string $basis): array {
         'current'=>['awaiting_payment','awaiting_receipt','receipt_review','receipt_uncertain','receipt_invalid',
             'hosted_waiting','hosted_confirming','needs_review','draft_closed','service_superseded','expired','declined',
             'provider_failed_observed','provider_partial_observed','provider_refund_observed','verified','credited'],
-        'event'=>['issued','receipt_started','verified','credited'],
+        'event'=>['issued','receipt_started','verified','credited','expired','declined'],
         default=>[]
     };
     return [];

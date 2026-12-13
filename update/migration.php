@@ -9,8 +9,8 @@ if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(40
 $check="((campaign_id IS NULL AND campaign_stage_key IS NULL AND campaign_stage_position IS NULL) OR (campaign_id IS NOT NULL AND campaign_id>0 AND campaign_stage_key IS NOT NULL AND campaign_stage_key REGEXP '^[a-f0-9]{32}$' AND campaign_stage_position IS NOT NULL AND mode='schedule' AND period_seconds=0 AND cooldown_seconds=0))";
 $successCheck="(successful_at_us IS NULL OR successful_at_us>0 AND stage='completed' AND resolution_kind IS NULL AND refund_entry_id IS NULL AND cancelled_count=0)";
 $inspect=static function(mysqli $db) use($check,$successCheck): string {
-    $table=$db->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('broadcast_automations','orders_list','service_operations') AND ENGINE='InnoDB'")->fetch_row();
-    if ((int)$table[0]!==3) return 'incompatible';
+    $table=$db->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('broadcast_automations','orders_list','service_operations','pays','payment_attempts') AND ENGINE='InnoDB'")->fetch_row();
+    if ((int)$table[0]!==5) return 'incompatible';
     $columns=$db->query("SELECT COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT,COLLATION_NAME FROM information_schema.COLUMNS
         WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='broadcast_automations' AND COLUMN_NAME IN
         ('campaign_id','campaign_stage_key','campaign_stage_position') ORDER BY COLUMN_NAME")->fetch_all(MYSQLI_ASSOC);
@@ -24,8 +24,22 @@ $inspect=static function(mysqli $db) use($check,$successCheck): string {
         WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='service_operations' AND COLUMN_NAME='successful_at_us'")->fetch_assoc();
     $successClause=$db->query("SELECT CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS
         WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='service_operations' AND CONSTRAINT_NAME='ck_service_success_at'")->fetch_row()[0]??null;
-    if (!$columns && !$constraints && !$consent && !$success && $successClause===null) return 'before';
-    if (count($columns)!==3 || count($constraints)!==3 || count($consent)!==2 || !$success || $successClause===null) return 'partial';
+    $paymentClocks=$db->query("SELECT TABLE_NAME,COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT,COLLATION_NAME
+        FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND
+        ((TABLE_NAME='pays' AND COLUMN_NAME IN ('local_transition_known','local_expired_at_us','local_declined_at_us','local_declined_by'))
+        OR (TABLE_NAME='payment_attempts' AND COLUMN_NAME IN ('issued_at_us','local_verified_at_us')))
+        ORDER BY TABLE_NAME,COLUMN_NAME")->fetch_all(MYSQLI_ASSOC);
+    if (!$columns && !$constraints && !$consent && !$success && $successClause===null && !$paymentClocks) return 'before';
+    if (count($columns)!==3 || count($constraints)!==3 || count($consent)!==2 || !$success || $successClause===null || count($paymentClocks)!==6) return 'partial';
+    foreach ($paymentClocks as $c) {
+        [$type,$nullable,$default]=match($c['COLUMN_NAME']) {
+            'local_transition_known'=>['tinyint(1)','NO','1'],
+            'local_declined_by'=>['bigint(20)','YES','NULL'],
+            default=>['bigint(20) unsigned','YES','NULL']
+        };
+        if ($c['COLUMN_TYPE']!==$type || $c['IS_NULLABLE']!==$nullable ||
+            (string)($c['COLUMN_DEFAULT']??'NULL')!==$default || $c['COLLATION_NAME']!==null) return 'incompatible';
+    }
     $normalizedCheck=static fn(string $s):string=>strtolower(preg_replace('/[\s`]+/','',$s));
     if ($success['COLUMN_TYPE']!=='bigint(20) unsigned' || $success['IS_NULLABLE']!=='YES' ||
         !in_array($success['COLUMN_DEFAULT'],[null,'NULL'],true) || $success['COLLATION_NAME']!==null ||
@@ -85,6 +99,17 @@ return [
         $db->query("ALTER TABLE service_operations
             ADD COLUMN successful_at_us bigint(20) unsigned DEFAULT NULL,
             ADD CONSTRAINT ck_service_success_at CHECK ".$successCheck);
+        // Old terminal rows may have an unrecorded earlier local transition.
+        // New rows have a known observation baseline from their creation.
+        $db->query("ALTER TABLE pays
+            ADD COLUMN local_transition_known tinyint(1) NOT NULL DEFAULT 0,
+            ADD COLUMN local_expired_at_us bigint(20) unsigned DEFAULT NULL,
+            ADD COLUMN local_declined_at_us bigint(20) unsigned DEFAULT NULL,
+            ADD COLUMN local_declined_by bigint(20) DEFAULT NULL");
+        $db->query("ALTER TABLE pays ALTER COLUMN local_transition_known SET DEFAULT 1");
+        $db->query("ALTER TABLE payment_attempts
+            ADD COLUMN issued_at_us bigint(20) unsigned DEFAULT NULL,
+            ADD COLUMN local_verified_at_us bigint(20) unsigned DEFAULT NULL");
         $db->query("ALTER TABLE broadcast_automations
             ADD COLUMN campaign_id int(11) DEFAULT NULL,
             ADD COLUMN campaign_stage_key char(32) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,

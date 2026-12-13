@@ -792,7 +792,7 @@ def main():
         cases.append('service_lifecycle_current_event_resolution_and_editor')
         assert run('invalid',definitions=[
             dict(kind='payment_lifecycle',basis='current',status='credited',operator='at_least',value=1,period=rolling),
-            dict(kind='payment_lifecycle',basis='event',status='declined',operator='at_least',value=1),
+            dict(kind='payment_lifecycle',basis='event',status='receipt_review',operator='at_least',value=1),
             dict(kind='payment_lifecycle',basis='event',status='credited',operator='at_least',value=1,payment=dict(origins=['wallet'])),
             dict(kind='payment_lifecycle',basis='event',status='credited',operator='at_least',value=1,routes=['auto_renew'])
         ])==[True]*4

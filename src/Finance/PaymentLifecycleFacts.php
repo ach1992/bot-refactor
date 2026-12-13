@@ -14,8 +14,28 @@ function achbotReceiptLifecycleFact(array $proof,string $basis,string $status,in
     $owner=(int)$proof['receipt']['owner'];
     if ($owner<=0 || (int)$p['id']<=0 || (int)$p['user_id']<=0) return null;
     $paid=in_array($state,['paid','approved','auto_cart_approved','paid_with_wallet'],true);
+    // These local transition clocks belong to the original pay row.
+    // An old row's lack of a clock does not establish nonoccurrence.
+    $known=achbotPaymentEvidenceInteger($p['local_transition_known']??null,true);
+    $expired=achbotPaymentEvidenceInteger($p['local_expired_at_us']??null);
+    $declined=achbotPaymentEvidenceInteger($p['local_declined_at_us']??null);
+    $decliner=achbotPaymentEvidenceInteger($p['local_declined_by']??null);
+    $clockValid=in_array($known,[0,1],true)&&
+        (($p['local_expired_at_us']??null)===null||($expired!==null&&$expired>0))&&
+        (($p['local_declined_at_us']??null)===null||($declined!==null&&$declined>0))&&
+        (($declined===null&&($p['local_declined_by']??null)===null)||($declined!==null&&$decliner!==null&&$decliner>0));
     // A row with a contradictory journal must not prove even a negative.
     if (!$attempt) {
+        if ($basis==='event'&&in_array($status,['expired','declined'],true)) {
+            if (!$clockValid||$paid||!(bool)$proof['draft_clean']||$declined!==null) return null;
+            if ($status==='declined') return $state==='declined'?null:false;
+            if ($expired!==null) {
+                if ($state!=='expired') return null;
+                $eventAt=intdiv($expired,1000000);return true;
+            }
+            if ($state==='expired'&&$known===0) return null;
+            return achbotPayUxCurrentDraft($p)||$state==='expired'?false:null;
+        }
         if ($paid || !achbotPayUxCurrentDraft($p) || !(bool)$proof['draft_clean']) return null;
         if ($basis==='event') return false;
         $p['superseded']=(bool)$proof['newer'];
@@ -55,8 +75,26 @@ function achbotReceiptLifecycleFact(array $proof,string $basis,string $status,in
             $proof['merchant_verified_ts']!==null)
             $verifiedAt=achbotPaymentEvidenceInteger($proof['merchant_verified_ts']);
         if ($basis==='event') {
+            if (in_array($status,['expired','declined'],true)) {
+                if (!$clockValid) return null;
+                if ($status==='expired') {
+                    if ($expired!==null) {$eventAt=intdiv($expired,1000000);return true;}
+                    return $known===1?false:null;
+                }
+                if ($declined!==null) {
+                    $eventAt=intdiv($declined,1000000);return true;
+                }
+                if ($state==='declined'&&$a['stage']==='done'&&$a['provider_status']==='operator_rejected'&&
+                    (int)$p['approved_by']>0&&!$verified) return true;
+                return $known===1?false:null;
+            }
+            $issued=achbotPaymentEvidenceInteger($a['issued_at_us']??null);
+            $localVerified=achbotPaymentEvidenceInteger($a['local_verified_at_us']??null);
+            if ($verified&&$verifiedAt===null&&$localVerified!==null&&$localVerified>0)
+                $verifiedAt=intdiv($localVerified,1000000);
             $eventAt=match($status) {
-                'issued'=>achbotPayUxManualProvider($a['provider'])?achbotPaymentEvidenceInteger($proof['created_ts']):null,
+                'issued'=>$issued!==null&&$issued>0?intdiv($issued,1000000):
+                    (achbotPayUxManualProvider($a['provider'])?achbotPaymentEvidenceInteger($proof['created_ts']):null),
                 'receipt_started'=>achbotPaymentEvidenceInteger($a['receipt_started_at']),
                 'verified'=>$verifiedAt,
                 'credited'=>achbotPaymentEvidenceInteger($proof['credited_ts']),
@@ -122,8 +160,9 @@ function achbotReceiptLifecycleProjection(bool $locked): string {
     $base='x.attempt_id=a.id AND x.provider=a.provider';
     $observed=static fn(string $states):string=>"EXISTS (SELECT 1 FROM payment_transactions x WHERE $base AND x.observed_status IN ($states)$lock)";
     $proven="SELECT COUNT(*) FROM payment_transactions x WHERE $base AND x.evidence_state='proven'";
-    $pay=achbotCreditHistoryJson('p',['approved_by','draft_expires_at','message_id','chat_id']);
-    $attempt=achbotCreditHistoryJson('a',['payment_id','provider_status','evidence_state','receipt_started_at','evidence_code','evidence_code_sha256']);
+    $pay=achbotCreditHistoryJson('p',['approved_by','draft_expires_at','message_id','chat_id',
+        'local_transition_known','local_expired_at_us','local_declined_at_us','local_declined_by']);
+    $attempt=achbotCreditHistoryJson('a',['payment_id','provider_status','evidence_state','receipt_started_at','evidence_code','evidence_code_sha256','issued_at_us','local_verified_at_us']);
     $verified=achbotCreditHistoryJson('v',['id','attempt_id','provider','evidence_operation','evidence_state','evidence_payload','evidence_proven_at'],['evidence_payload']);
     $creditExists="EXISTS (SELECT 1 FROM wallet_entries z WHERE z.source_kind='payment_credit' AND z.source_ref=CAST(p.id AS CHAR)$lock)";
     $childCount="SELECT COUNT(*) FROM payment_transactions x WHERE $base";

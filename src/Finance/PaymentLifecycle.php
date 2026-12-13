@@ -179,12 +179,14 @@ function achbotPayUxExpireDraft(mysqli $db, int $payId, ?int $clock = null): boo
         if (!$overdue && !$newer) { $db->rollback(); return false; }
 
         $stmt = $db->prepare(
-            "UPDATE pays SET state='expired',updated_at=NOW()
+            "UPDATE pays SET state='expired',updated_at=NOW(),
+             local_expired_at_us=IF(?,COALESCE(local_expired_at_us,TIMESTAMPDIFF(MICROSECOND,'1970-01-01 00:00:00',UTC_TIMESTAMP(6))),local_expired_at_us)
              WHERE id=? AND state='pending' AND (payid IS NULL OR payid='')
              AND NOT EXISTS (SELECT 1 FROM payment_attempts a
                              WHERE a.pay_row_id=pays.id)"
         );
-        $stmt->bind_param('i', $payId);
+        $elapsed=$overdue?1:0;
+        $stmt->bind_param('ii', $elapsed,$payId);
         if (!$stmt->execute()) throw new RuntimeException('draft_expiry_failed');
         $changed = $stmt->affected_rows;
         $stmt->close();
@@ -446,7 +448,8 @@ function achbotPayUxCloseInvoiceLocked(mysqli $db,array &$pay,array $a,?int $clo
         require_once __DIR__.'/WalletPromotions.php';
         achbotWalletTopupReleaseLocked($db,$pay,'invoice_expired');
     }
-    $q=achbotProviderStatement($db,"UPDATE pays SET state='expired',updated_at=NOW() WHERE id=? AND state='pending'",
+    $q=achbotProviderStatement($db,"UPDATE pays SET state='expired',updated_at=NOW(),
+        local_expired_at_us=COALESCE(local_expired_at_us,TIMESTAMPDIFF(MICROSECOND,'1970-01-01 00:00:00',UTC_TIMESTAMP(6))) WHERE id=? AND state='pending'",
         'i',[(int)$pay['id']]);
     $n=$q->affected_rows;$q->close();
     if ($n!==1) throw new RuntimeException('invoice_deadline_close_race');

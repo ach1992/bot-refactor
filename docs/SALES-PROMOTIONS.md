@@ -1253,14 +1253,19 @@ credited Wallet principal are separate facts; a later provider observation
 cannot undo a proven original credit.
 
 Historical events include issued invoice, recorded receipt start, verified
-settlement and credited principal. Use the original retained issue/start,
-settlement proof or credit journal clock. Hosted creation reservation is
-not a retained issuance timestamp; older manual/hosted verification can
-also lack its own event clock. Missing event time makes time-window
-membership unknown, even when all-time occurrence is proven. A mutable
-invoice update, request time or provider check time never substitutes for
-that clock. Local decline/expiry and provider observations are currently
-state conditions, not reconstructed historical transitions. Missing or
+settlement, credited principal, actual local timeout and operator decline.
+The original issued pin, local acceptance, decline actor and deadline-close
+writer retain UTC event clocks. Verified merchant/proof time takes precedence
+over the local acceptance clock. A hosted creation reservation or recovered
+signed creation is not proof of the original issuance timestamp. Replacement
+or explicit cancellation of a draft alone is not a timeout event. A later
+credit retains the earlier timeout or decline event; it changes only the
+current state. The additive migration marks old rows' transition baseline
+unknown, without backdating or inventing events. Missing event time makes
+time-window membership unknown, even when all-time occurrence is proven.
+A mutable invoice update, request time or provider check time never
+substitutes for that clock. Provider observations remain current facts,
+not reconstructed historical transitions. Missing or
 contradictory original proof is unknown. No receipt is issued, verified or
 credited by evaluating the condition; existing admission locks and
 read-only batched evaluation are reused.
