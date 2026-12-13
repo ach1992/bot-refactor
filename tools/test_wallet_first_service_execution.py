@@ -1784,6 +1784,37 @@ def main():
                     for stage in ('applied','completed'):step(mode,op,stage)
                     assert sql(f"SELECT COUNT(*) FROM discount_redemptions WHERE service_operation_id={op} AND state='consumed'")=='2'
                     assert sql(f"SELECT wallet FROM users WHERE userid={uid}")=='9915'
+                    # Retained customer history is separate from the
+                    # proposed transaction and from already-held operations.
+                    history=dict(kind='activity',metrics=['success_buy'],measure='count')
+                    historical=dict(kind='tiers',metric='history',history=history,tiers=[
+                        tier(1,money=money(10)),tier(2,money=money(20))])
+                    hid,_=rule('campaign','history',historical,20001)
+                    first,hfirst=draft('history-first',100)
+                    c=view(first)
+                    assert c['campaign']['pattern']['value']==1 and c['campaign']['pattern']['threshold']==1,c
+                    assert sql(f"SELECT price FROM pays WHERE id={first}")=='90'
+                    r=php(mode,'checkout_wallet',hash=hfirst,actor=uid);assert r['status']=='funded',r
+                    hop=r['operation']
+                    # Another draft may replace an unissued draft, but not
+                    # the already funded original service command.
+                    second,hsecond=draft('history-pending',100)
+                    c=view(second)
+                    assert c['campaign']['pattern']['value']==1 and c['campaign']['pattern']['threshold']==1,c
+                    assert sql(f"SELECT price FROM pays WHERE id={second}")=='90'
+                    for stage in ('applied','completed'):step(mode,hop,stage)
+                    # Historical viewing is still the original offer;
+                    # new admission cannot silently reprice it.
+                    assert view(second)['campaign']['pattern']['value']==1
+                    before=finance()
+                    php(mode,'checkout_wallet',hash=hsecond,actor=uid,expect_error='discount_quote_changed')
+                    assert finance()==before
+                    fourth,hfourth=draft('history-next',100)
+                    c=view(fourth)
+                    assert c['campaign']['pattern']['value']==2 and c['campaign']['pattern']['threshold']==2,c
+                    assert sql(f"SELECT price FROM pays WHERE id={fourth}")=='80'
+                    assert php(mode,'checkout_wallet',hash=hfirst,actor=uid)['status']=='already_funded'
+                    sql(f"UPDATE discounts SET is_active=0 WHERE id={hid}")
                 finally:
                     if ids:sql("UPDATE discounts SET is_active=0 WHERE id IN ("+','.join(map(str,ids))+")")
                     sql(f"UPDATE server_plans SET price={old_price} WHERE id=7")
@@ -1835,6 +1866,30 @@ def main():
                 h,_=draft(order,'restarted',100)
                 sql(f"UPDATE discounts SET is_active=0 WHERE id={rule}")
                 cases.append(mode+'_same_subscription_history_actual_quote_admission_continuity')
+
+                # The same numerical basis, pinned to this reference,
+                # must not count a different subscription's successes.
+                basis=dict(kind='subject_activity',identity='reference',
+                    value=dict(kind='activity',metrics=['success_manual_renew'],measure='count'))
+                pattern=dict(kind='tiers',metric='history',history=basis,tiers=[
+                    dict(threshold=1,effects=dict(money=dict(type='amount',amount=10))),
+                    dict(threshold=2,effects=dict(money=dict(type='amount',amount=20)))])
+                name=mode+'-same-subscription-tier'
+                cfg=json.dumps(dict(routes=['renew'],stack=False,scope=dict(plans=[7]),benefit_pattern=pattern))
+                sql(f"INSERT INTO discounts(hash_id,rule_mode,title,rule_config,type,amount,expire_date,expire_count,can_use,priority) VALUES ('{name}','campaign','{name}','{cfg}','amount',0,0,20,-1,1000)")
+                rule=int(sql(f"SELECT id FROM discounts WHERE hash_id='{name}'"))
+                money=finance();before=len(requests)
+                for oid,price in ((order,80),(other,100)):
+                    quote=php(mode,'commercial_quote',request=dict(customer_id=1001,route='renew',order_id=oid))['ordinary']
+                    assert quote['final_price_toman']==price,quote
+                assert len(requests)==before and finance()==money
+                h,pid=draft(order,'reference-tier',80)
+                hother,_=draft(other,'reference-tier-other',100)
+                op=complete(h)
+                original=json.loads(sql(f"SELECT quote_payload FROM service_operations WHERE id={op}"))['request']['policy']['campaign']
+                assert original['pattern']['value']==2 and original['pattern']['threshold']==2,original
+                sql(f"UPDATE discounts SET is_active=0 WHERE id={rule}")
+                cases.append(mode+'_retained_history_tiers_customer_and_subject')
 
                 # The top-up is a customer Wallet credit, not a subscription
                 # debit. Consent must predate its actual ledger posting, not

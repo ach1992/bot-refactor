@@ -3,6 +3,7 @@ declare(strict_types=1);
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/PromotionBenefits.php';
 require_once __DIR__.'/../Customers/Audience.php';
+require_once __DIR__.'/CommercialConditions.php';
 
 /** Authoring presence only; validated terms still check all effect domains. */
 function achbotPromotionHasConfiguredBenefit(int $amount,array $config): bool {
@@ -13,7 +14,36 @@ function achbotPromotionHasConfiguredBenefit(int $amount,array $config): bool {
  * eligibility conditions or allowance. The highest reached threshold is
  * the whole applicable effect; rows are never accumulated. */
 function achbotBenefitPatternMetrics(string $mode): array {
-    return $mode==='topup'?['price']:['price','quantity','days','volume'];
+    return $mode==='topup'?['price','history']:['price','quantity','days','volume','history'];
+}
+/** A historical basis is the same typed verified activity leaf, without
+ * a Boolean comparison. Threshold rows, not the activity query, own the
+ * numerical comparison. Retained history excludes the proposed operation. */
+function achbotBenefitHistoryNode(array $history,string $mode): array {
+    $kind=$history['kind']??null;
+    if ($kind==='activity') $leaf=$history;
+    elseif ($mode!=='topup'&&in_array($kind,['subject_activity','subject_topup_activity'],true)&&
+        is_array($history['value']??null)) $leaf=$history['value'];
+    else throw new InvalidArgumentException('benefit_pattern_history');
+    if (($leaf['kind']??null)!=='activity'||array_intersect_key($leaf,['operator'=>true,'value'=>true,'upper'=>true,'negated'=>true])||
+        array_key_exists('negated',$history)||!is_array($leaf['metrics']??null)||
+        achbotActivityPaymentScopeMode($leaf['metrics'])===null||
+        !in_array($leaf['measure']??null,['count','quantity','sum','streak'],true))
+        throw new InvalidArgumentException('benefit_pattern_history');
+    $leaf+=['operator'=>'exactly','value'=>0];
+    achbotAudienceActivityDefinition($leaf,time());
+    if ($kind==='activity') return $leaf;
+    $history['value']=$leaf;
+    achbotCommercialConditionValidate($history,'subject');
+    return $history;
+}
+function achbotBenefitPatternHistory(array $config): ?array {
+    return ($config['benefit_pattern']['metric']??null)==='history'?($config['benefit_pattern']['history']??null):null;
+}
+function achbotBenefitHistoryValue(mysqli $db,array $history,string $mode,int $uid,int $now,bool $locked,?array $subject=null): ?int {
+    $node=achbotBenefitHistoryNode($history,$mode);
+    if ($node['kind']!=='activity'&&$subject===null) return null;
+    return achbotAudienceActivityValues($db,$node['kind']==='activity'?$node:$node['value'],$now,[$uid],$locked,$subject)[$uid];
 }
 function achbotBenefitPatternUnitValidate(array $effect): void {
     $kind=$effect['kind']??null;
@@ -29,10 +59,14 @@ function achbotBenefitPatternUnitValidate(array $effect): void {
 }
 function achbotBenefitPatternValidate(array $pattern,string $mode,array $routes=[]): void {
     if (!in_array($mode,['campaign','coupon','topup'],true)) throw new InvalidArgumentException('benefit_pattern_mode');
-    achbotAudienceFields($pattern,['kind','metric','tiers'],['maximum']);
+    achbotAudienceFields($pattern,['kind','metric','tiers'],['maximum','history']);
     if ($pattern['kind']!=='tiers'||!in_array($pattern['metric'],achbotBenefitPatternMetrics($mode),true)||
         !is_array($pattern['tiers'])||!array_is_list($pattern['tiers'])||!$pattern['tiers'])
         throw new InvalidArgumentException('benefit_pattern_shape');
+    if ($pattern['metric']==='history') {
+        if (!is_array($pattern['history']??null)) throw new InvalidArgumentException('benefit_pattern_history');
+        achbotBenefitHistoryNode($pattern['history'],$mode);
+    } elseif (array_key_exists('history',$pattern)) throw new InvalidArgumentException('benefit_pattern_history');
     $previous=-1;
     foreach ($pattern['tiers'] as $tier) {
         if (!is_array($tier)) throw new InvalidArgumentException('benefit_pattern_tier');
@@ -80,12 +114,24 @@ function achbotBenefitPatternSelect(array $pattern,int $value): ?array {
     }
     return $chosen===null?null:['metric'=>$pattern['metric'],'value'=>$value,'threshold'=>$chosen['threshold'],'effects'=>$chosen['effects']];
 }
-function achbotBenefitPatternResolve(array $terms,array $base): ?array {
+function achbotBenefitPatternResolve(array $terms,array $base,?int $historyValue=null): ?array {
     $pattern=$terms['config']['benefit_pattern']??null;
     if ($pattern===null) return null;
     achbotBenefitPatternValidate($pattern,$terms['mode'],$terms['config']['routes']??[]);
-    $value=achbotBenefitPatternCurrentValue($pattern,$base);
+    $value=$pattern['metric']==='history'?$historyValue:achbotBenefitPatternCurrentValue($pattern,$base);
     return $value===null?null:achbotBenefitPatternSelect($pattern,$value);
+}
+/** Historical quote/receipt replay uses the retained original value, not
+ * a fresh query of a rolling window. Admission independently evaluates
+ * the actual current value under the original owner lock. */
+function achbotBenefitPatternOriginalSelection(array $terms,array $base,mixed $selected): ?array {
+    $history=achbotBenefitPatternHistory($terms['config']??[]);
+    $value=$history!==null&&is_array($selected)?($selected['value']??null):null;
+    if ($value!==null&&(!is_int($value)||$value<0)) throw new InvalidArgumentException('benefit_pattern_value');
+    $actual=achbotBenefitPatternResolve($terms,$base,$value);
+    if ($actual!==$selected || (isset($terms['config']['benefit_pattern'])&&$actual===null))
+        throw new InvalidArgumentException('benefit_pattern_original_selection');
+    return $actual;
 }
 /** Common money effect vocabulary, irrespective of whether the owner
  * later applies it as savings or credit on verified principal. */

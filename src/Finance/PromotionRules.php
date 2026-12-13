@@ -227,6 +227,19 @@ function achbotPromotionEvaluateLocked(mysqli $db,array $rule,int $uid,array $q,
     return achbotPromotionEvaluate($db,$rule,$uid,$q,$plan,$now,$automatic,true,null,$reason,$uncertain,$attribution,$capture);
 }
 
+/** Resolve one actual target context for Boolean conditions and numerical
+ * history alike. A missing exact identity cannot qualify a subject basis. */
+function achbotPromotionSubjectHistoryContext(mysqli $db,array $q,int $uid,array $node,bool $locked,?array &$identity,bool &$identityRead): ?array {
+    if (($q['order_id']??0)<=0) return null;
+    if (!$identityRead) {
+        $identity=achbotServiceSubjectHistoryRead($db,$uid,$q['order_id'],$q['server_id']);
+        $identityRead=true;
+    }
+    if ($identity===null) return null;
+    return ['userid'=>$uid,'order_id'=>$q['order_id'],'identity'=>$identity,
+        'mode'=>$node['kind']==='subject_topup_activity'?'topup_anchor':$node['identity'],
+        'current'=>$q['_subject']??[]]+array_intersect_key($node,['admission'=>true,'continuous'=>true,'reset_on_end'=>true]);
+}
 /** The same policy sequence is used in admission and observation. A
  * prospective group is transient and is OR-composed with named groups,
  * just as a future additional saved group would be. Only observation
@@ -246,20 +259,11 @@ function achbotPromotionEvaluate(mysqli $db,array $rule,int $uid,array $q,array 
     elseif (isset($q['policy']['service_payment'])) $q['_payment']=$q['policy']['service_payment'];
     $memo=[];$identity=$q['_subject_identity']??null;$identityRead=$locked||$identity!==null;
     $history=static function(array $node) use ($db,$q,$uid,$now,$locked,&$memo,&$identity,&$identityRead): ?bool {
-        if (($q['order_id']??0)<=0) return null;
-        if (!$identityRead) {
-            $identity=achbotServiceSubjectHistoryRead($db,$uid,$q['order_id'],$q['server_id']);
-            $identityRead=true;
-        }
-        if ($identity===null) return null;
+        $subject=achbotPromotionSubjectHistoryContext($db,$q,$uid,$node,$locked,$identity,$identityRead);
+        if ($subject===null) return null;
         $key=achbotServiceJson(array_diff_key($node,['negated'=>true]));
-        if (!array_key_exists($key,$memo)) {
-            $subject=['userid'=>$uid,'order_id'=>$q['order_id'],'identity'=>$identity,
-                'mode'=>$node['kind']==='subject_topup_activity'?'topup_anchor':$node['identity'],
-                'current'=>$q['_subject']??[]]+
-                array_intersect_key($node,['admission'=>true,'continuous'=>true,'reset_on_end'=>true]);
+        if (!array_key_exists($key,$memo))
             $memo[$key]=achbotAudienceActivityFacts($db,$node['value'],$now,[$uid],$locked,$subject)[$uid];
-        }
         return $memo[$key];
     };
     $condition=achbotCommercialConditionsFact($config,$q,$history);
@@ -336,8 +340,22 @@ function achbotPromotionEvaluate(mysqli $db,array $rule,int $uid,array $q,array 
             ((int)$rule['can_use']===0?'discount_user_limit':null);
     }
     if ($capacity!==null) {$reason=$capacity;return null;}
+    $historyValue=null;
+    $basis=achbotBenefitPatternHistory($config);
+    if ($basis!==null) {
+        $subject=$basis['kind']==='activity'?null:achbotPromotionSubjectHistoryContext($db,$q,$uid,$basis,$locked,$identity,$identityRead);
+        if ($basis['kind']==='activity'&&$cache) {
+            $basisKey=achbotServiceJson($basis);
+            if (!array_key_exists($basisKey,$ruleMemo['benefit_values']??[]))
+                $ruleMemo['benefit_values'][$basisKey]=achbotAudienceActivityValues($db,achbotBenefitHistoryNode($basis,$terms['mode']),$now,$ruleMemo['uids'],false);
+            $historyValue=$ruleMemo['benefit_values'][$basisKey][$uid]??null;
+        } else $historyValue=achbotBenefitHistoryValue($db,$basis,$terms['mode'],$uid,$now,$locked,$subject);
+        if ($historyValue===null) {
+            $uncertain=!$locked;$reason=$locked?'discount_not_for_service':'promotion_benefit_history_unknown';return null;
+        }
+    }
     $detail=null;
-    $fact=achbotPromotionEligibleFact($rule,$terms,$config,$route,$q,$segments,$now,$reason,$detail);
+    $fact=achbotPromotionEligibleFact($rule,$terms,$config,$route,$q,$segments,$now,$reason,$detail,$historyValue);
     if (!$locked && $audienceUnknown!==null && ($fact!==null || $detail==='promotion_cross_addon_native_unavailable')) {
         $uncertain=true;$reason=$audienceUnknown;return null;
     }
@@ -352,10 +370,10 @@ function achbotPromotionEvaluate(mysqli $db,array $rule,int $uid,array $q,array 
 
 /** Pure shared fact composition after the same target, audience and
  * capacity policy is established. Browsing never reserves allowance. */
-function achbotPromotionEligibleFact(array $rule,array $terms,array $config,string $route,array $q,array $segments,int $now,?string &$reason=null,?string &$detail=null): ?array {
+function achbotPromotionEligibleFact(array $rule,array $terms,array $config,string $route,array $q,array $segments,int $now,?string &$reason=null,?string &$detail=null,?int $historyValue=null): ?array {
     $detail=null;
     $mode=$rule['rule_mode']??'coupon';
-    $selected=achbotBenefitPatternResolve($terms,$q);
+    $selected=achbotBenefitPatternResolve($terms,$q,$historyValue);
     if (isset($config['benefit_pattern'])&&$selected===null) {$detail='promotion_no_effect';return null;}
     $effects=achbotPromotionEffects($terms,$config,$selected);
     try {
@@ -382,7 +400,7 @@ function achbotPromotionActiveCandidates(mysqli $db,int $now): array {
 }
 function achbotPromotionHasSubjectConditions(array $q): bool {
     foreach (array_filter([$q['policy']['campaign']??null,...($q['policy']['discounts']??[])]) as $fact)
-        if (isset($fact['terms']['config']['subject_conditions'])) return true;
+        if (achbotPromotionConfigNeedsSubject($fact['terms']['config']??[])) return true;
     return false;
 }
 function achbotPromotionQuoteHasSubjectObservation(array $q,string $route): bool {
@@ -390,17 +408,21 @@ function achbotPromotionQuoteHasSubjectObservation(array $q,string $route): bool
         if (achbotPromotionNeedsSubjectObservation($fact['terms']??[],$route)) return true;
     return false;
 }
+function achbotPromotionConfigNeedsSubject(array $c,bool $nativeOnly=false): bool {
+    if (isset($c['subject_conditions'])&&(!$nativeOnly||achbotCommercialConditionNeedsNative($c['subject_conditions']))) return true;
+    $basis=achbotBenefitPatternHistory($c);
+    return $basis!==null&&$basis['kind']!=='activity'&&(!$nativeOnly||achbotCommercialConditionNeedsNative($basis));
+}
 function achbotPromotionNeedsSubjectObservation(array $terms,string $route): bool {
     $c=$terms['config']??[];
     return in_array($route,$c['routes']??[],true) &&
-        isset($c['subject_conditions']) && achbotCommercialConditionNeedsNative($c['subject_conditions']);
+        achbotPromotionConfigNeedsSubject($c,true);
 }
 function achbotPromotionQuoteNeedsSubjectContext(mysqli $db,string $route,int $now,bool $nativeOnly=false): bool {
     foreach (achbotPromotionActiveCandidates($db,$now) as $r) {
         $terms=achbotPromotionTerms($r,$now);
         if ($terms!==null && achbotPromotionRuleActive($r,$terms,$now) &&
-            in_array($route,$terms['config']['routes'],true) && isset($terms['config']['subject_conditions']) &&
-            (!$nativeOnly || achbotCommercialConditionNeedsNative($terms['config']['subject_conditions']))) return true;
+            in_array($route,$terms['config']['routes'],true) && achbotPromotionConfigNeedsSubject($terms['config'],$nativeOnly)) return true;
     }
     return false;
 }
@@ -464,12 +486,14 @@ function achbotPromotionCatalogue(mysqli $db,int $uid,int $primary,array $user,a
         $aud=achbotPromotionAudienceDefinition($db,$rule,$config,$now);
         if ($aud===null || !achbotAudienceMatches($db,$uid,$aud['definition'],$now) ||
             achbotDiscountCapacityLocked($db,$rule,$uid,false)!==null) continue;
+        $basis=achbotBenefitPatternHistory($config);
+        $historyValue=$basis===null?null:achbotBenefitHistoryValue($db,$basis,$terms['mode'],$uid,$now,false);
         foreach ($matching as $id) {
             $q=$pending[$id]['quote'];
             $condition=achbotCommercialConditionsFact($config,$q);
             if ($condition===false) continue;
-            $candidateConditional=$conditional||$condition===null;
-            $fact=$candidateConditional?null:achbotPromotionEligibleFact($rule,$terms,$config,$variant,$q,$aud['segments'],$now);
+            $candidateConditional=$conditional||$condition===null||($basis!==null&&$historyValue===null);
+            $fact=$candidateConditional?null:achbotPromotionEligibleFact($rule,$terms,$config,$variant,$q,$aud['segments'],$now,$reason,$detail,$historyValue);
             if (!$candidateConditional && $fact===null) continue;
             $results[$id]=['conditional'=>$candidateConditional,'fact'=>$fact];
             unset($pending[$id]);

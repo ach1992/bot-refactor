@@ -374,7 +374,11 @@ OTHER_DB = {"wallet_transfer", "current_native_provenance", "updater_database"}
 # Declarative scheduling weights do not change test selection or proof
 # semantics. Only the planner test consumes a timing-data-only change.
 TIMING_DATA = "tools/ci_timings.json"
-HISTORY_SUITES = {"wallet_first_fresh_schema", "message_storage_migration", "order_receipt_storage", "payment_storage_migration", "broadcast_composer"}
+# Include transitive historical-schema fixtures: broadcast automation
+# imports campaign stage migration, and renewal consent imports the
+# released original schema and its matching seed.
+HISTORY_SUITES = {"wallet_first_fresh_schema", "message_storage_migration", "order_receipt_storage",
+                  "payment_storage_migration", "broadcast_composer", "broadcast_automation", "renewal_consent"}
 
 # Existing opt-in tools are not production or registered regression inputs.
 # A real transitive suite dependency always takes precedence over this fallback.

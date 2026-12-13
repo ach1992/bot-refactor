@@ -1005,6 +1005,38 @@ case 'credited_activity_fixture':
         assert json.loads(sql(f"SELECT wallet_facts FROM discount_redemptions WHERE wallet_pay_id={pid}"))==original
         cases.append('tiered topup highest threshold capped original principal and replay')
 
+        # A fresh customer has exactly zero verified recharge history.
+        # The pending principal is not part of its own retained basis.
+        uid=29401
+        sql(f"INSERT INTO users(userid,name,username,wallet,date,isAdmin,first_start) VALUES ({uid},'History fixture','history_fixture',1000000,'1700000000',0,'sent')")
+        rid=rule('topup','topup:history-tier',0,quota=-1,limit=-1,priority=40000)
+        cfg=dict(benefit_pattern=dict(kind='tiers',metric='history',
+            history=dict(kind='activity',metrics=['credited_topup'],measure='sum'),
+            tiers=[dict(threshold=0,effects=dict(money=dict(type='amount',amount=1000))),
+                   dict(threshold=100000,effects=dict(money=dict(type='percent',amount=20,cap=15000)))]))
+        sql(f"UPDATE discounts SET rule_config='{json.dumps(cfg)}' WHERE id={rid}")
+        # Existing fixture settlement owner is 2001, so use an exact
+        # original payment belonging to the new customer only through
+        # the fixture's actor-bound command path.
+        pid,h,r=draft(uid)
+        assert '101,000' in body(r),r
+        assert run('discount_issue_fixture',pay=pid,hash=h,mode='topup',actor=uid)['events'][0]==['issue','issued']
+        original=json.loads(sql(f"SELECT wallet_facts FROM discount_redemptions WHERE wallet_pay_id={pid}"))
+        assert original['pattern']['value']==0 and original['bonus']==1000,original
+        sql(f"UPDATE discounts SET is_active=0 WHERE id={rid}")
+        assert run('discount_evidence_fixture',pay=pid,mode='topup',actor=uid)['events'][0]==['admit',True]
+        before=balance(uid);run('settle_fixture',pay=pid,actor=uid)
+        assert balance(uid)==before+101000
+        assert run('settle_fixture',pay=pid,actor=uid)['events'][0][1]['credit']['replayed'] and balance(uid)==before+101000
+        sql(f"UPDATE discounts SET is_active=1 WHERE id={rid}")
+        pid2,h2,r=draft(uid)
+        assert '115,000' in body(r),r
+        assert run('discount_issue_fixture',pay=pid2,hash=h2,mode='topup',actor=uid)['events'][0]==['issue','issued']
+        next_fact=json.loads(sql(f"SELECT wallet_facts FROM discount_redemptions WHERE wallet_pay_id={pid2}"))
+        assert next_fact['pattern']['value']==100000 and next_fact['bonus']==15000,next_fact
+        sql(f"UPDATE discounts SET is_active=0 WHERE id={rid}")
+        cases.append('historical topup tier original verified principal only and frozen replay')
+
         # One more-than-page historical list exercises native paging, archived
         # search by numeric ID, and report Back from the selected list cursor.
         for n in range(23):

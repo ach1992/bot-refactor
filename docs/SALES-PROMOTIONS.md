@@ -98,11 +98,18 @@ use the normal activation owner.
   are accepted for numeric entry. Fractional
   results round downward. Unsupported or overflowing grants are ineligible;
   unlimited dimensions are not converted to finite allowances.
-- Optional current-transaction benefit tiers: use **پلکان مزایا** in the
-  same benefits editor. Choose the metric (stage price, order quantity,
-  purchased duration or purchased volume; recharge uses principal only),
-  add/edit/delete threshold rows, and optionally set a highest eligible
-  metric value. Thresholds are inclusive, strictly ascending and unique.
+- Optional benefit tiers: use **پلکان مزایا** in the same benefits
+  editor. Choose a current metric (stage price, order quantity, purchased
+  duration or purchased volume; recharge uses principal only) or a retained
+  verified activity measure. Historical bases use the shared activity form
+  for completed count, quantity, sum or streak, including the existing
+  period, scope, verified funding and applicable reset options. Service
+  tiers can use the same subscription or the verified top-up/continuous
+  consent anchor; customer-wide history is also available for recharge.
+  A numerical history basis has no separate Boolean comparison. The
+  proposed or merely held action is excluded; unknown evidence is not
+  zero or a guessed lower bound. Add/edit/delete threshold rows, and
+  optionally set a highest eligible metric value. Thresholds are inclusive, strictly ascending and unique.
   Select exactly the highest reached row, never accumulate earlier rows.
   Below the first threshold or above an authored ceiling, this rule offers
   no benefit; ordinary purchase and other eligible rules remain available.
@@ -117,8 +124,10 @@ use the normal activation owner.
   original quote and recharge claim pin the chosen tier, exact metric
   value and effects; admission revalidates the selected offer. Issued
   terms and verified credits are not repriced or repeated after edits.
-  Historical counting/cadence and post-success service rewards require
-  their own verified event and durable award evidence.
+  A historical tier uses the retained exact measure at quote/admission;
+  issued terms retain the original selected value. Candidate-inclusive
+  cadence, uniquely earned milestones and post-success service rewards
+  are separate remaining work and are not enabled by retained tiers.
 - Routes: `standard`, `custom`, `renew`, `volume`, `day`, `auto_renew`
   (campaign only); toggle each route or select all explicitly. Standard covers
   ordinary and representative single/bulk buys. A paid add-on may grant
@@ -1026,8 +1035,10 @@ one redemption per customer, and credit the existing Wallet without
 manufacturing a sale, service or payment. Both credit kinds are fungible.
 A recharge reward uses the original nominal amount (not a bank transfer
 suffix), with either a fixed amount or a floored percentage and optional
-cap, or the shared highest reached current-principal tier. Only one eligible
-reward is selected by priority; it is not stacked.
+cap, or the shared highest reached current-principal or retained verified
+history tier. Historical recharge sums use the verified original credited
+principal, not prior promotional credits. Only one eligible reward is
+selected by priority; it is not stacked.
 No-reward checkout presentation stays unchanged apart from explicitly
 approved profile navigation.
 

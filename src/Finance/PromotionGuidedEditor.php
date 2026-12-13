@@ -900,10 +900,16 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
         $p=$d['config']['benefit_pattern']??null;
         $title=achbotMessage('payment.promotions.benefit_pattern')."\n".achbotMessage('payment.promotions.pattern_semantics');
         if ($p===null) {
-            foreach (achbotBenefitPatternMetrics($d['mode']) as $metric)
+            foreach (achbotBenefitPatternMetrics($d['mode']) as $metric) if ($metric!=='history')
                 $rows[]=achbotPromoGuideRow($e,achbotBenefitPatternMetricLabel($metric),'pattern_metric_'.$metric);
+            foreach (achbotPromoGuideHistoryScopes($d['mode']) as $kind=>$label)
+                $rows[]=achbotPromoGuideRow($e,$label,'pattern_history_'.$kind);
         } else {
             $title.="\n".achbotBenefitPatternSummary($d)."\n".achbotMessage('payment.promotions.cap').': '.(isset($p['maximum'])?achbotBenefitPatternThresholdLabel($p['maximum'],$p['metric']):achbotMessage('payment.promotions.pattern_final'));
+            if ($p['metric']==='history') {
+                $title.="\n".achbotRichBenefitHistoryLabel($p['history']);
+                $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.promotions.pattern_history_edit'),'pattern_history_edit');
+            }
             $from=$n['after']??0;
             foreach (array_slice($p['tiers'],$from,12,true) as $i=>$tier) {
                 $rows[]=[achbotPromotionButton(achbotPromotionEditorLabel(achbotBenefitPatternRowLabel($tier,$p['metric']),64),achbotPromoGuideCallback($e,'pattern_edit_'.$i)),
@@ -1050,6 +1056,10 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
         if ($n['choice']==='advanced' || ($n['choice']==='text' && $n['field']==='code')) $title=achbotPromotionEditorPrompt($n['field'],$d['mode']);
         if (in_array($n['choice'],['pattern_row','pattern_max'],true)) {
             $title=achbotBenefitPatternMetricLabel($n['pattern_metric'])."\n".achbotMessage($n['choice']==='pattern_max'?'payment.promotions.pattern_maximum_input':($d['mode']==='topup'?'payment.promotions.pattern_topup_input':'payment.promotions.pattern_row_input'));
+            if ($n['pattern_metric']==='history') {
+                $basis=$n['pattern_history']??$d['config']['benefit_pattern']['history'];
+                $title.="\n".achbotRichBenefitHistoryLabel($basis);
+            }
             if (in_array($n['pattern_metric'],['days','volume'],true)) $title.="\n".achbotMessage('payment.promotions.pattern_native_input');
             if (isset($n['pattern_index'])) $title.="\n".achbotBenefitPatternRowLabel($d['config']['benefit_pattern']['tiers'][$n['pattern_index']],$n['pattern_metric']);
         } elseif ($n['choice']==='search') $title=achbotMessage(($n['list_field']??null)==='users'?'payment.promotions.search_customer_prompt':'payment.promotions.search_prompt');
@@ -1147,6 +1157,11 @@ function achbotPromoGuideTypedLeaf(string $metric,string $op,int $v): array {
 function achbotPromoGuideDigits(string $value): string {
     return \AchBot\Presentation\Text\decimalDigits(trim($value));
 }
+function achbotPromoGuideHistoryScopes(string $mode): array {
+    return ['activity'=>achbotMessage('payment.promotions.pattern_history_customer')]+
+        ($mode==='topup'?[]:['subject_activity'=>achbotMessage('payment.promotions.pattern_history_subject'),
+            'subject_topup_activity'=>achbotMessage('payment.promotions.pattern_history_anchor')]);
+}
 /** Returns whether business content changed; no write is performed here.
  * Caller commits the typed draft and navigation through the original
  * revision-bound actor/editor transaction, not an independent UI store. */
@@ -1163,10 +1178,17 @@ function achbotPromoGuideAction(mysqli $db,array &$e,string $action,int $now): b
     unset($n['content_page']);
     if ($screen==='pattern' && str_starts_with($action,'pattern_')) {
         $p=$d['config']['benefit_pattern']??null;
-        if ($p===null && preg_match('/^pattern_metric_([a-z]+)$/D',$action,$m)&&in_array($m[1],achbotBenefitPatternMetrics($d['mode']),true))
+        if ($p===null&&str_starts_with($action,'pattern_history_')&&isset(achbotPromoGuideHistoryScopes($d['mode'])[substr($action,16)])) {
+            $kind=substr($action,16);
+            $n=['screen'=>'rich_fact','section'=>'benefits','field'=>'pattern',
+                'rich'=>achbotRichBenefitHistoryStart($d['mode'],$kind),'rich_return'=>'pattern'];
+        } elseif ($p===null && preg_match('/^pattern_metric_([a-z]+)$/D',$action,$m)&&$m[1]!=='history'&&in_array($m[1],achbotBenefitPatternMetrics($d['mode']),true))
             $n=['screen'=>'input','section'=>'benefits','field'=>'pattern','choice'=>'pattern_row','pattern_metric'=>$m[1]];
         elseif ($p!==null) {
-            if ($action==='pattern_add'||$action==='pattern_max')
+            if ($action==='pattern_history_edit'&&$p['metric']==='history') {
+                $n=['screen'=>'rich_fact','section'=>'benefits','field'=>'pattern',
+                    'rich'=>achbotRichBenefitHistoryStart($d['mode'],$p['history']['kind'],$p['history']),'rich_return'=>'pattern'];
+            } elseif ($action==='pattern_add'||$action==='pattern_max')
                 $n=['screen'=>'input','section'=>'benefits','field'=>'pattern','choice'=>$action==='pattern_add'?'pattern_row':'pattern_max','pattern_metric'=>$p['metric']];
             elseif (preg_match('/^pattern_(edit|remove)_([0-9]+)$/D',$action,$m) && isset($p['tiers'][$i=achbotPromotionInputInt($m[2])])) {
                 if ($m[1]==='edit') $n=['screen'=>'input','section'=>'benefits','field'=>'pattern','choice'=>'pattern_row','pattern_metric'=>$p['metric'],'pattern_index'=>$i];
@@ -1188,9 +1210,20 @@ function achbotPromoGuideAction(mysqli $db,array &$e,string $action,int $now): b
     if ($screen==='rich_fact') {
         if (!empty($e['numeric_user_ids'])) throw new DomainException('promotion_editor_stale');
         $result=achbotRichConditionAction($db,$n['rich'],$action,$now);
-        if ($result==='commit') {achbotPromoGuideSetLeaf($d,$n,achbotRichConditionResult($n['rich']),$now);$write=true;}
+        if ($result==='commit'&&$n['field']==='pattern') {
+            $basis=achbotRichConditionResult($n['rich']);
+            $pattern=$d['config']['benefit_pattern']??null;
+            $n=['screen'=>'pattern','section'=>'benefits','field'=>'pattern'];
+            if ($pattern===null) $n=array_replace($n,['screen'=>'input','choice'=>'pattern_row','pattern_metric'=>'history','pattern_history'=>$basis]);
+            else {
+                if ($pattern['metric']!=='history') throw new DomainException('promotion_editor_stale');
+                $pattern['history']=$basis;
+                achbotBenefitPatternValidate($pattern,$d['mode'],$d['config']['routes']??[]);
+                $d['config']['benefit_pattern']=$pattern;$write=true;
+            }
+        } elseif ($result==='commit') {achbotPromoGuideSetLeaf($d,$n,achbotRichConditionResult($n['rich']),$now);$write=true;}
         elseif ($result==='cancel') {$n['screen']=$n['rich_return'];unset($n['rich'],$n['rich_return']);}
-        $e['guide']=$n;$e['field']=$n['screen']==='rich_fact'&&achbotRichConditionInputStep($n['rich'])?'guide':null;
+        $e['guide']=$n;$e['field']=($n['screen']==='input'||($n['screen']==='rich_fact'&&achbotRichConditionInputStep($n['rich'])))?'guide':null;
         return $write&&empty($n['stages']);
     }
     if (in_array($d['mode'],['coupon','gift'],true) && $d['id']===null && $screen==='home' && $action==='section_code') {
@@ -1463,6 +1496,7 @@ function achbotPromoGuideInput(array &$e,string $text,int $now): bool {
     if (in_array($choice,['pattern_row','pattern_max'],true)) {
         $p=$d['config']['benefit_pattern']??['kind'=>'tiers','metric'=>$n['pattern_metric'],'tiers'=>[]];
         if ($p['metric']!==$n['pattern_metric']) throw new DomainException('promotion_editor_stale');
+        if (isset($n['pattern_history'])&&$p['metric']==='history'&&!isset($p['history'])) $p['history']=$n['pattern_history'];
         if ($choice==='pattern_max') $p['maximum']=achbotBenefitPatternThresholdInput($v,$p['metric']);
         else {
             $row=achbotBenefitPatternRowInput($v,$p['metric'],$d['mode']);

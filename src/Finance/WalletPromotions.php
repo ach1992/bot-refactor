@@ -7,7 +7,7 @@ require_once __DIR__.'/WalletReports.php';
 
 /** The existing promotion rule owns eligibility/allowance. Wallet benefits
  * are credits, not savings against a fictitious service or external receipt. */
-function achbotWalletPromotionAmount(array $terms,int $principal): int {
+function achbotWalletPromotionAmount(array $terms,int $principal,?int $historyValue=null): int {
     $mode=$terms['mode']??null;
     if ($mode==='gift') {
         if ($principal!==0 || $terms['type']!=='amount') throw new LogicException('wallet_gift_terms');
@@ -15,7 +15,7 @@ function achbotWalletPromotionAmount(array $terms,int $principal): int {
     }
     if ($mode!=='topup' || $principal<=0) throw new LogicException('wallet_topup_terms');
     if ($principal<$terms['min']) return 0;
-    $selected=achbotBenefitPatternResolve($terms,['price'=>$principal]);
+    $selected=achbotBenefitPatternResolve($terms,['price'=>$principal],$historyValue);
     $money=achbotBenefitPatternMoney($terms,$selected);
     if ($money===null) return 0;
     $bonus=$money['type']==='percent'?achbotPromotionRatio($principal,$money['amount'],100,PHP_INT_MAX):$money['amount'];
@@ -35,7 +35,9 @@ function achbotWalletPromotionBaseFactLocked(mysqli $db,array $rule,int $uid,int
     $terms=achbotPromotionTerms($rule,$now);
     if (!$terms || !in_array($terms['mode']??null,['gift','topup'],true) ||
         !achbotPromotionRuleActive($rule,$terms,$now)) return null;
-    $bonus=achbotWalletPromotionAmount($terms,$principal);
+    $basis=achbotBenefitPatternHistory($terms['config']);
+    $historyValue=$basis===null?null:achbotBenefitHistoryValue($db,$basis,$terms['mode'],$uid,$now,true);
+    $bonus=achbotWalletPromotionAmount($terms,$principal,$historyValue);
     if ($bonus<=0) return null;
     $segments=achbotPromotionAudienceLocked($db,$rule,$terms['config'],$uid,$now,$attribution,true);
     if ($segments===null) {$reason='discount_not_for_user';return null;}
@@ -43,7 +45,7 @@ function achbotWalletPromotionBaseFactLocked(mysqli $db,array $rule,int $uid,int
     $reason=null;
     return ['version'=>1,'rule_id'=>(int)$rule['id'],'revision'=>achbotPromotionRuleRevision($rule),
         'mode'=>$terms['mode'],'principal'=>$principal,'bonus'=>$bonus,'terms'=>$terms,'segments'=>$segments,'audience'=>$attribution]+
-        (isset($terms['config']['benefit_pattern'])?['pattern'=>achbotBenefitPatternResolve($terms,['price'=>$principal])]:[]);
+        (isset($terms['config']['benefit_pattern'])?['pattern'=>achbotBenefitPatternResolve($terms,['price'=>$principal],$historyValue)]:[]);
 }
 
 function achbotWalletPromotionQualified(array $fact,?array $payment): ?array {
@@ -119,8 +121,12 @@ function achbotWalletPromotionValidateFact(array $fact,int $ruleId,string $mode)
         ($fact['mode']??null)!==$mode ||
         !is_int($fact['principal']??null) || !is_int($fact['bonus']??null) || $fact['bonus']<=0 ||
         !is_array($fact['terms']??null) || ($fact['terms']['mode']??null)!==$fact['mode'] ||
-        achbotWalletPromotionAmount($fact['terms'],$fact['principal'])!==$fact['bonus'] ||
-        ($fact['pattern']??null)!==achbotBenefitPatternResolve($fact['terms'],['price'=>$fact['principal']]))
+        $fact['principal']<0)
+        throw new RuntimeException('wallet_promotion_fact_conflict');
+    try {$selected=achbotBenefitPatternOriginalSelection($fact['terms'],['price'=>$fact['principal']],$fact['pattern']??null);}
+    catch (InvalidArgumentException|TypeError $e) {throw new RuntimeException('wallet_promotion_fact_conflict',0,$e);}
+    $historyValue=achbotBenefitPatternHistory($fact['terms']['config']??[])===null?null:$selected['value'];
+    if (achbotWalletPromotionAmount($fact['terms'],$fact['principal'],$historyValue)!==$fact['bonus'])
         throw new RuntimeException('wallet_promotion_fact_conflict');
     $payment=$fact['payment']??null;
     if ($payment!==null && ($mode!=='topup'||!is_array($payment)||

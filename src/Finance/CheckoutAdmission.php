@@ -432,8 +432,7 @@ function achbotCheckoutHistoricalContext(array $pay): bool {
                     ($payment===null||achbotCommercialConditionFact($condition,array_replace($base,['price'=>$amount,'_payment'=>$payment]))!==true))
                     return false;
                 $stage=array_replace($base,['price'=>$amount]);
-                $selected=achbotBenefitPatternResolve($terms,$stage);
-                if (($f['pattern']??null)!==$selected || (isset($terms['config']['benefit_pattern'])&&$selected===null)) return false;
+                $selected=achbotBenefitPatternOriginalSelection($terms,$stage,$f['pattern']??null);
                 $benefit=achbotPromotionBenefits($stage,
                     achbotPromotionEffects($terms,$terms['config']??[],$selected),achbotUnitDurationLimit(0),achbotQuoteVolumeLimit($base));
                 if ($benefit['saving']!==$f['saving'] ||

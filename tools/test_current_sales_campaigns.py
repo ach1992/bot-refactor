@@ -502,6 +502,29 @@ def verify_campaigns():
         run(callback=exit);run(callback=exit)
         cases.append('campaign_native_tier_editor_exact_validation_preview_and_save')
 
+        r=open_campaign('History tier fixture')
+        before=business()
+        r=tap(r,'section_benefits','field_pattern','pattern_history_activity')
+        assert 'rich_operator' not in actions(r) and 'rich_value' not in actions(r)
+        r=tap(r,'rich_measure','rich_pick_count','rich_metrics','rich_pick_success_buy','rich_done')
+        assert 'rich_confirm' in actions(r),r
+        r=tap(r,'rich_confirm')
+        assert 'benefit_pattern' not in state()['draft']['config']
+        r=run(text='۱ | ۵% | ۰ | ۰')
+        expected=dict(kind='tiers',metric='history',
+            history=dict(kind='activity',metrics=['success_buy'],measure='count'),
+            tiers=[dict(threshold=1,effects=dict(money=dict(type='percent',amount=5)))])
+        assert state()['draft']['config']['benefit_pattern']==expected,r
+        r=tap(r,'pattern_history_edit','rich_measure','rich_pick_sum','rich_back')
+        assert state()['draft']['config']['benefit_pattern']==expected,r
+        r=tap(r,'return','home','preview')
+        assert business()==before and 'confirm' in actions(r),r
+        assert message('payment.promotions.pattern_history_help') in rich(r),rich(r)
+        r=tap(r,'confirm')
+        rid=int(sql("SELECT id FROM discounts WHERE title='History tier fixture'"))
+        assert json.loads(sql(f"SELECT rule_config FROM discounts WHERE id={rid}"))['benefit_pattern']==expected
+        cases.append('campaign_native_verified_history_basis_tier_editor')
+
     return cases
 
 if __name__=='__main__':

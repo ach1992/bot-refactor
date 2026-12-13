@@ -402,7 +402,8 @@ function achbotBenefitPatternMetricLabel(string $metric): string {
         'price'=>achbotMessage('payment.promotions.pattern_price'),
         'quantity'=>achbotMessage('payment.promotions.pattern_quantity'),
         'days'=>achbotMessage('payment.promotions.pattern_days'),
-        'volume'=>achbotMessage('payment.promotions.pattern_volume')
+        'volume'=>achbotMessage('payment.promotions.pattern_volume'),
+        'history'=>achbotMessage('payment.promotions.pattern_history')
     };
 }
 function achbotBenefitPatternThresholdInput(string $input,string $metric): int {
@@ -452,6 +453,11 @@ function achbotBenefitPatternSummary(array $d): string {
 }
 function achbotBenefitPatternLines(array $p): array {
     $lines=[achbotBenefitPatternMetricLabel($p['metric']),achbotMessage('payment.promotions.pattern_semantics')];
+    if ($p['metric']==='history') {
+        require_once __DIR__.'/PromotionGuidedEditor.php';
+        $lines[]=achbotRichBenefitHistoryLabel($p['history']);
+        $lines[]=achbotMessage('payment.promotions.pattern_history_help');
+    }
     foreach ($p['tiers'] as $row) $lines[]=achbotBenefitPatternRowLabel($row,$p['metric']);
     $lines[]=achbotMessage('payment.promotions.cap').': '.(isset($p['maximum'])?achbotBenefitPatternThresholdLabel($p['maximum'],$p['metric']):achbotMessage('payment.promotions.pattern_final'));
     return $lines;
@@ -600,6 +606,7 @@ function achbotPromotionCurrentRuleQuota(array $row,int $now): string {
 function achbotPromotionSample(mysqli $db,array $row,array $config,int $now): string {
     $terms=achbotPromotionTerms($row,$now);
     if ($terms===null) throw new DomainException('promotion_policy_invalid');
+    if (achbotBenefitPatternHistory($config)!==null) return achbotMessage('payment.promotions.pattern_history_sample');
     if (in_array($terms['mode']??null,['gift','topup'],true)) {
         require_once __DIR__.'/WalletPromotions.php';
         $principal=$terms['mode']==='gift'?0:max(100000,$terms['min']);

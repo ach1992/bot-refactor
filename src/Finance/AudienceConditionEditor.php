@@ -128,6 +128,23 @@ function achbotRichConditionResult(array $f): array {
         ($f['admission']!==null?['admission'=>$f['admission']]:[])+($f['continuous']?['continuous'=>true]:[])+
         (!empty($f['reset_on_end'])?['reset_on_end'=>true]:[]);
 }
+/** Reuse the existing verified activity form to author a numerical
+ * benefit basis. No redundant comparison/threshold is written. */
+function achbotRichBenefitHistoryStart(string $mode,string $kind,?array $existing=null): array {
+    $form=$kind==='activity'?achbotRichConditionStart('activity',$existing):achbotRichSubjectActivityStart($existing,$kind);
+    return $form+['benefit_history'=>$mode];
+}
+function achbotRichBenefitHistoryLabel(array $history): string {
+    return $history['kind']==='activity'?achbotRichConditionLabel($history):achbotRichSubjectActivityLabel($history);
+}
+function achbotRichBenefitHistoryChoices(array $f,string $step,array $choices): array {
+    if (!isset($f['benefit_history'])) return $choices;
+    return match($step) {
+        'measure'=>array_intersect_key($choices,array_fill_keys(['count','quantity','sum','streak'],true)),
+        'metrics'=>array_intersect_key($choices,achbotServiceSuccessMetrics()+['credited_topup'=>true,'credited_payment'=>true]),
+        default=>$choices
+    };
+}
 function achbotRichSubjectIdentityLabel(string $identity): string {
     return achbotMessage($identity==='reference'?'payment.promotions.rich_same_reference':'payment.promotions.rich_same_physical');
 }
@@ -289,6 +306,10 @@ function achbotRichPaymentScopeFields(array $n): array {
 function achbotRichConditionListReset(array &$f): void {$f['after']=0;$f['history']=[];}
 function achbotRichConditionReady(array $n,int $now,?array $f=null): bool {
     try {
+        if (isset($f['benefit_history'])) {
+            if (!isset($n['metrics'],$n['measure'])) return false;
+            achbotBenefitHistoryNode(achbotRichConditionResult($f),$f['benefit_history']);return true;
+        }
         if ($n['kind']==='segment_ref') {
             if (empty($n['segments'])) return false;
             achbotAudienceValidate($n,$now);return true;
@@ -309,7 +330,7 @@ function achbotRichConditionView(mysqli $db,array $f,int $now): array {
     $add=static function(string $label,string $action)use(&$rows):void{$rows[]=[$label,$action];};
     if ($step==='home') {
         $lines[]=(!empty($f['subject_activity'])||!empty($f['subject_topup_activity']))?achbotRichSubjectActivityLabel(achbotRichConditionResult($f)):achbotRichConditionLabel($n);
-        $lines[]=achbotRichConditionHelp($n['kind']);
+        $lines[]=isset($f['benefit_history'])?achbotMessage('payment.promotions.pattern_history_help'):achbotRichConditionHelp($n['kind']);
         if (!empty($f['subject_activity'])) {
             $lines[]=achbotMessage('payment.promotions.rich_subject_history_help');
             $add(achbotMessage('payment.promotions.rich_subject_history_identity'),'rich_subject_identity');
@@ -340,8 +361,8 @@ function achbotRichConditionView(mysqli $db,array $f,int $now): array {
             (achbotAudienceLifecycleKind($n['kind'])&&isset($n['basis'])))
             $add(achbotMessage('payment.promotions.rich_choose_status'),'rich_status');
         if (($n['status']??null)==='expiring') $add(achbotMessage('payment.promotions.rich_expiry'),'rich_expiry');
-        if ($n['kind']!=='segment_ref') $add(achbotMessage('payment.promotions.rich_choose_operator'),'rich_operator');
-        if (isset($n['operator']) && ($n['kind']!=='activity'||isset($n['measure']))) $add(achbotMessage('payment.promotions.rich_choose_value'),'rich_value');
+        if (!isset($f['benefit_history'])&&$n['kind']!=='segment_ref') $add(achbotMessage('payment.promotions.rich_choose_operator'),'rich_operator');
+        if (!isset($f['benefit_history'])&&isset($n['operator']) && ($n['kind']!=='activity'||isset($n['measure']))) $add(achbotMessage('payment.promotions.rich_choose_value'),'rich_value');
         if (achbotRichLifecyclePeriodAvailable($n)) $add(achbotMessage('payment.promotions.rich_choose_period'),'rich_period');
         foreach (achbotRichConditionListFields($n) as $k) $add(achbotPromoGuideScopeLabel($k).' ('.count(achbotRichConditionListIds($n,$k)).')','rich_list_'.$k);
         foreach (achbotRichPaymentScopeFields($n) as $k) $add(achbotRichPaymentScopeLabel($k).' ('.count($n['payment'][$k]??[]).')','rich_payment_'.$k);
@@ -364,6 +385,7 @@ function achbotRichConditionView(mysqli $db,array $f,int $now): array {
         if (!empty($f['subject_activity'])&&$step==='metrics')
             $choices=array_intersect_key($choices,array_diff_key(achbotServiceSuccessMetrics(),['success_buy'=>true]));
         if (!empty($f['subject_topup_activity'])&&$step==='measure') unset($choices['quantity']);
+        $choices=achbotRichBenefitHistoryChoices($f,$step,$choices);
         foreach ($choices as $k=>$label) {
             $selected=in_array($step,['metrics','break_metrics','routes'],true)?in_array($k,$n[$step]??[],true):($n[$step]??null)===$k;
             $add(($selected?'✓ ':'').$label,'rich_pick_'.$k);
@@ -446,7 +468,8 @@ function achbotRichConditionAction(mysqli $db,array &$f,string $action,int $now)
     }
     if ($step==='home') {
         if ($action==='rich_confirm') {
-            if (!empty($f['subject_activity'])||!empty($f['subject_topup_activity'])) achbotCommercialConditionValidate(achbotRichConditionResult($f),'subject');
+            if (isset($f['benefit_history'])) achbotBenefitHistoryNode(achbotRichConditionResult($f),$f['benefit_history']);
+            elseif (!empty($f['subject_activity'])||!empty($f['subject_topup_activity'])) achbotCommercialConditionValidate(achbotRichConditionResult($f),'subject');
             else achbotAudienceValidate($n,$now);
             return 'commit';
         }
@@ -470,8 +493,8 @@ function achbotRichConditionAction(mysqli $db,array &$f,string $action,int $now)
             $f['step']='list';$f['list']=$m[1];$f['query']='';$f['selected']=false;achbotRichConditionListReset($f);return 'stay';
         }
         $next=substr($action,5);
-        $allowed=$n['kind']==='segment_ref'?[]:['operator'];
-        if (isset($n['operator'])&&($n['kind']!=='activity'||isset($n['measure']))) $allowed[]='value';
+        $allowed=$n['kind']==='segment_ref'||isset($f['benefit_history'])?[]:['operator'];
+        if (!isset($f['benefit_history'])&&isset($n['operator'])&&($n['kind']!=='activity'||isset($n['measure']))) $allowed[]='value';
         if ($n['kind']==='activity') {
             $allowed[]='measure';
             if (empty($f['subject_topup_activity'])) $allowed[]='metrics';
@@ -495,6 +518,7 @@ function achbotRichConditionAction(mysqli $db,array &$f,string $action,int $now)
         if (!empty($f['subject_activity'])&&$step==='metrics')
             $choices=array_intersect_key($choices,array_diff_key(achbotServiceSuccessMetrics(),['success_buy'=>true]));
         if (!empty($f['subject_topup_activity'])&&$step==='measure') unset($choices['quantity']);
+        $choices=achbotRichBenefitHistoryChoices($f,$step,$choices);
         $k=substr($action,10);
         if (str_starts_with($action,'rich_pick_')&&isset($choices[$k])) {
             if (in_array($step,['metrics','break_metrics','routes'],true)) {
