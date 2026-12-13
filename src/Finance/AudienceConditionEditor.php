@@ -119,13 +119,14 @@ function achbotRichSubjectActivityStart(?array $existing=null,string $kind='subj
             +['subject_topup_activity'=>true];
     return achbotRichConditionStart('activity',$existing['value']??null)+['subject_activity'=>true,
         'identity'=>$existing['identity']??'reference','admission'=>$existing['admission']??null,
-        'continuous'=>$existing['continuous']??false];
+        'continuous'=>$existing['continuous']??false,'reset_on_end'=>$existing['reset_on_end']??false];
 }
 function achbotRichConditionResult(array $f): array {
     if (!empty($f['subject_topup_activity'])) return ['kind'=>'subject_topup_activity','value'=>$f['leaf']];
     if (empty($f['subject_activity'])) return $f['leaf'];
     return ['kind'=>'subject_activity','value'=>$f['leaf'],'identity'=>$f['identity']]+
-        ($f['admission']!==null?['admission'=>$f['admission']]:[])+($f['continuous']?['continuous'=>true]:[]);
+        ($f['admission']!==null?['admission'=>$f['admission']]:[])+($f['continuous']?['continuous'=>true]:[])+
+        (!empty($f['reset_on_end'])?['reset_on_end'=>true]:[]);
 }
 function achbotRichSubjectIdentityLabel(string $identity): string {
     return achbotMessage($identity==='reference'?'payment.promotions.rich_same_reference':'payment.promotions.rich_same_physical');
@@ -137,7 +138,8 @@ function achbotRichSubjectActivityLabel(array $n): string {
     if ($n['kind']==='subject_topup_activity') return achbotRichConditionLabel($n['value']).' — '.achbotMessage('payment.promotions.rich_subject_topup_activity');
     return achbotRichConditionLabel($n['value']).' — '.achbotRichSubjectIdentityLabel($n['identity']).
         (isset($n['admission'])?' — '.achbotRichSubjectAdmissionLabel($n['admission']):'').
-        (!empty($n['continuous'])?' — '.achbotMessage('payment.promotions.rich_since_success_consent'):'');
+        (!empty($n['continuous'])?' — '.achbotMessage('payment.promotions.rich_since_success_consent'):'').
+        (!empty($n['reset_on_end'])?' — '.achbotMessage('payment.promotions.rich_reset_on_end'):'');
 }
 function achbotRichConditionInputStep(array $f): bool {
     return in_array($f['step'],['value','rolling','absolute','expiry','search','ids','gap','calendar_tz','calendar_hours'],true);
@@ -314,6 +316,10 @@ function achbotRichConditionView(mysqli $db,array $f,int $now): array {
             $add(achbotMessage('payment.promotions.rich_subject_history_admission'),'rich_subject_admission');
             if ($f['identity']==='reference'||$f['continuous'])
                 $add(($f['continuous']?'✓ ':'').achbotMessage('payment.promotions.rich_since_success_consent'),'rich_subject_continuous');
+            if (($n['measure']??null)==='streak'||!empty($f['reset_on_end'])) {
+                $lines[]=achbotMessage('payment.promotions.rich_reset_on_end_help');
+                $add((!empty($f['reset_on_end'])?'✓ ':'').achbotMessage('payment.promotions.rich_reset_on_end'),'rich_subject_reset_on_end');
+            }
         }
         if (!empty($f['subject_topup_activity'])) $lines[]=achbotMessage('payment.promotions.rich_subject_topup_help');
         if ($n['kind']==='activity') {
@@ -448,6 +454,9 @@ function achbotRichConditionAction(mysqli $db,array &$f,string $action,int $now)
             if (in_array($action,['rich_subject_identity','rich_subject_admission'],true)) {$f['step']=substr($action,5);return 'stay';}
             if ($action==='rich_subject_continuous'&&($f['identity']==='reference'||$f['continuous'])) {
                 $f['continuous']=!$f['continuous'];return 'stay';
+            }
+            if ($action==='rich_subject_reset_on_end'&&(($n['measure']??null)==='streak'||!empty($f['reset_on_end']))) {
+                $f['reset_on_end']=empty($f['reset_on_end']);return 'stay';
             }
         }
         if ($n['kind']==='activity'&&$action==='rich_calendar'&&

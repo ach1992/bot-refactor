@@ -654,6 +654,16 @@ scope and period boundary; nonmatching other subscriptions are excluded.
 These metrics are disjoint from the qualifying metrics, and do not turn
 failed/partial/uncertain attempts into proven breaks. Ordinary counts
 remain cumulative, independent of streak breaks.
+The optional subscription-only `reset_on_end` policy additionally resets
+the suffix to zero when the current authenticated entitlement has ended
+by time or quota. A retained ended admission within the selected verified
+success/reset stream resets the preceding suffix before that operation;
+a successful qualifying operation can start a new suffix. Unknown end
+evidence cannot prove uninterrupted history. Read-only previews without
+Native evidence retain conditional terms when that uncertainty matters.
+A proven current opt-out excludes all historical continuous-consent
+anchors, even if an older event has no usable timestamp. This is optional
+benefit eligibility, not a new renewal or purchase restriction.
 
 Subscription conditions can also evaluate verified managed-service history
 for the current owner and exact subscription. The reference scope requires

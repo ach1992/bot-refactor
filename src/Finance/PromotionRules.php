@@ -253,7 +253,7 @@ function achbotPromotionEvaluate(mysqli $db,array $rule,int $uid,array $q,array 
             $subject=['userid'=>$uid,'order_id'=>$q['order_id'],'identity'=>$identity,
                 'mode'=>$node['kind']==='subject_topup_activity'?'topup_anchor':$node['identity'],
                 'current'=>$q['_subject']??[]]+
-                array_intersect_key($node,['admission'=>true,'continuous'=>true]);
+                array_intersect_key($node,['admission'=>true,'continuous'=>true,'reset_on_end'=>true]);
             $memo[$key]=achbotAudienceActivityFacts($db,$node['value'],$now,[$uid],$locked,$subject)[$uid];
         }
         return $memo[$key];

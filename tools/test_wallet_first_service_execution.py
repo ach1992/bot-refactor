@@ -1680,6 +1680,40 @@ def main():
                 assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id={op} AND discount_id={rule}")=='consumed'
                 sql(f"UPDATE discounts SET is_active=0 WHERE id={rule}")
                 cases.append(mode+'_same_reference_explicit_route_reset_and_requalification')
+
+                # An optional ended-entitlement reset breaks the current
+                # streak and the retained successful stream, not purchases.
+                order=subscription('end-reset')
+                for suffix in ('end-first','end-second'):
+                    h,_=draft(order,suffix,100);complete(h)
+                subject=dict(kind='subject_activity',identity='reference',reset_on_end=True,
+                    value=dict(kind='activity',metrics=['success_manual_renew'],measure='streak',operator='at_least',value=2))
+                name=mode+'-entitlement-end-reset'
+                cfg=json.dumps(dict(routes=['renew'],stack=False,scope=dict(plans=[7]),subject_conditions=subject))
+                sql(f"INSERT INTO discounts(hash_id,rule_mode,title,rule_config,type,amount,expire_date,expire_count,can_use,priority) VALUES ('{name}','campaign','{name}','{cfg}','amount',10,0,20,-1,1000)")
+                rule=int(sql(f"SELECT id FROM discounts WHERE hash_id='{name}'"))
+                # No fan-out for read-only previews; actual admission proves
+                # the current endpoint and revalidates a previously shown offer.
+                anchor_price(order,None)
+                h,pid=draft(order,'end-active',90)
+                u=native(order);u['used_traffic']=u['data_limit']
+                money=finance()
+                php(mode,'checkout_wallet',hash=h,expect_error='discount_quote_changed')
+                assert finance()==money and sql(f"SELECT checkout_operation_id IS NULL FROM pays WHERE id={pid}")=='1'
+                h,_=draft(order,'end-quota-new',100);op=complete(h)
+                assert php(mode,'subject_original',id=op)['success']['entitlement']['ended'] is True
+                h,_=draft(order,'end-quota-one',100);complete(h)
+                h,_=draft(order,'end-quota-two',90)
+                # The same reset applies to actual expiry, independently
+                # of volume and the provider's textual status label.
+                u=native(order);u['expire']=int(time.time())-10
+                h,_=draft(order,'end-time-new',100);op=complete(h)
+                assert php(mode,'subject_original',id=op)['success']['entitlement']['ended'] is True
+                h,_=draft(order,'end-time-one',100);complete(h)
+                h,_=draft(order,'end-time-two',90);op=complete(h)
+                assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id={op} AND discount_id={rule}")=='consumed'
+                sql(f"UPDATE discounts SET is_active=0 WHERE id={rule}")
+                cases.append(mode+'_same_reference_ended_entitlement_resets_and_requalifies')
             def commercial_condition_cases(mode):
                 buy=issue(mode,'subject-rule-buy');fund(mode,buy)
                 for stage in ('applied','completed'):step(mode,buy,stage)

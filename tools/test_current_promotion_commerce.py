@@ -1053,7 +1053,7 @@ def main():
             r=guide(r,action)
         r=admin(text='3')
         for action in ('rich_break_metrics','rich_pick_success_volume','rich_done',
-                       'rich_subject_admission','rich_subject_before_end','rich_subject_continuous','rich_confirm'):
+                       'rich_subject_admission','rich_subject_before_end','rich_subject_continuous','rich_subject_reset_on_end','rich_confirm'):
             r=guide(r,action)
         r=guide(guide(guide(r,'metric_add'),'metric_category_commercial'),'pick_subject_topup_activity')
         for action in ('rich_measure','rich_pick_sum','rich_operator','rich_pick_at_least','rich_value'):
@@ -1064,7 +1064,7 @@ def main():
             {'kind':'subject_before_end','value':True},
             {'kind':'subject_remaining_volume','operator':'at_least','value':524288000},
             {'kind':'subject_continuous','operator':'at_least','value':2592000},
-            {'kind':'subject_activity','identity':'reference','continuous':True,
+            {'kind':'subject_activity','identity':'reference','continuous':True,'reset_on_end':True,
              'admission':{'kind':'subject_before_end','value':True},
              'value':{'kind':'activity','measure':'streak','metrics':['success_manual_renew','success_auto_renew'],
                       'operator':'at_least','value':3,'break_metrics':['success_volume']}},

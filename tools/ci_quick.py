@@ -177,6 +177,7 @@ SERVICE_REQUIRED_CASES = {
         'same_subscription_history_actual_quote_admission_continuity',
         'verified_topup_original_credit_continuity_and_reconsent',
         'same_reference_explicit_route_reset_and_requalification',
+        'same_reference_ended_entitlement_resets_and_requalifies',
         'exact_subject_conditions_manual_coupon_automatic_revalidation_and_unknown',
         'verified_current_cycle_purchase_renewal_extension_and_external_unknown',
     ),

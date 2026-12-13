@@ -270,7 +270,7 @@ function achbotAudienceActivityObserve(array &$a,array $node,int $now,array $sco
  * leave only a lower bound until a later proven break. A proven time
  * gap resets that ambiguity. Unknown untimed events remain unplaced. */
 function achbotAudienceStreakObserve(array &$a,array $node,int $now,array $scope,?int $ts,?int $us,
-    mixed $server,mixed $plan,mixed $category,bool $proven,?bool $matched): void {
+    mixed $server,mixed $plan,mixed $category,bool $proven,?bool $matched,?bool $breakBefore=false): void {
     $s=achbotAudienceScopeFact($scope,$server,$plan,$category);
     $p=achbotAudiencePeriodFact($node['period']??null,$ts,$now);
     if ($s===false||$p===false) return;
@@ -283,6 +283,14 @@ function achbotAudienceStreakObserve(array &$a,array $node,int $now,array $scope
         if (isset($node['max_gap_seconds'])&&$us-$previous>$node['max_gap_seconds']*1000000) {
             $a['count']=0;$a['unknown']=false;
         }
+    }
+    // The retained admission may prove an ended entitlement before
+    // this success. Reset prior successes, not the success itself.
+    // An unknown boundary cannot prove continuity through that event.
+    if ($breakBefore!==false) {
+        $possiblePrior=$a['count']>0||$a['unknown'];
+        $a['count']=0;
+        $a['unknown']=($breakBefore===null||$s!==true||$p!==true)&&$possiblePrior;
     }
     $a['streak_previous_us']=$us;
     $qualified=$s===true&&$p===true?
@@ -313,6 +321,13 @@ function achbotAudienceActivityFacts(mysqli $db,array $node,int $now,array $uids
     $scope=[];foreach ($node['scope']??[] as $field=>$ids) $scope[$field]=array_fill_keys($ids,true);
     $measure=$node['measure'];$chronological=achbotAudienceActivityChronological($measure);$streak=$measure==='streak';
     $topupAnchor=($subject['mode']??null)==='topup_anchor';
+    // A proven opt-out invalidates every historical consent anchor.
+    // It cannot be contradicted by an unpositioned historical event.
+    if (($topupAnchor||!empty($subject['continuous']))&&
+        achbotRenewConsentCurrentFact($subject['current']['consent']??[])===false) return $result;
+    $resetOnEnd=$streak&&!empty($subject['reset_on_end']);
+    $currentEnded=$resetOnEnd?($subject['current']['entitlement']['ended']??null):false;
+    if ($currentEnded===true) return $result;
     if ($topupAnchor && $node['metrics']!==['credited_topup']) throw new LogicException('audience_topup_anchor_metrics');
     $timed=$chronological||$streak||isset($node['period'])||isset($node['calendar']);
     $sources=achbotServiceActivitySources([...$node['metrics'],...($node['break_metrics']??[])],$locked,in_array($measure,['sum','mean'],true),isset($node['payment']));
@@ -354,7 +369,7 @@ function achbotAudienceActivityFacts(mysqli $db,array $node,int $now,array $uids
                 if ($last!==null) $result[$last]=achbotAudienceActivityResult($a,$node,$now);
                 $last=$id;$a=achbotAudienceActivityAccumulator();
             }
-            $proven=true;$matched=true;$membership=true;$fact=null;
+            $proven=true;$matched=true;$membership=true;$fact=null;$breakBefore=false;
             if ((int)$proofKind===1) {
                 $receipt=is_string($evidence)?achbotVerifiedReceiptActivityFact($evidence,in_array('credited_topup',$node['metrics'],true)):null;
                 $amount=$receipt['amount']??null;$proven=$receipt!==null;
@@ -407,11 +422,12 @@ function achbotAudienceActivityFacts(mysqli $db,array $node,int $now,array $uids
                     $matched=achbotAudienceCombineFact('all',$matched,
                         achbotAudienceSubjectContinuousAt($subject,$fact['successful_at_us']));
                 }
+                if ($resetOnEnd) $breakBefore=$membership===true?($fact['subject']['entitlement']['ended']??null):null;
                 if ($membership===null) $matched=null;
             }
             if ($streak) {
                 achbotAudienceStreakObserve($a,$node,$now,$scope,achbotAudienceActivityInteger($ts),
-                    achbotAudienceActivityInteger($eventUs),$server,$plan,$category,$proven,$matched);
+                    achbotAudienceActivityInteger($eventUs),$server,$plan,$category,$proven,$matched,$breakBefore);
             } else {
                 if ($matched===false) continue;
                 achbotAudienceActivityObserve($a,$node,$now,$scope,achbotAudienceActivityInteger($ts),$server,$plan,$category,$amount,$quantity,$proven&&$matched===true);
@@ -420,5 +436,12 @@ function achbotAudienceActivityFacts(mysqli $db,array $node,int $now,array $uids
         if ($ok===false || $stmt->errno) throw new RuntimeException('audience_activity_read');
         if ($last!==null) $result[$last]=achbotAudienceActivityResult($a,$node,$now);
     } finally {$stmt->close();}
+    if ($resetOnEnd&&$currentEnded===null) {
+        // Either the current entitlement is ended (zero streak), or
+        // the retained suffix applies. Only their common truth is proven.
+        $empty=achbotAudienceActivityResult(achbotAudienceActivityAccumulator(),$node,$now);
+        foreach ($result as &$fact) if ($fact!==$empty) $fact=null;
+        unset($fact);
+    }
     return $result;
 }

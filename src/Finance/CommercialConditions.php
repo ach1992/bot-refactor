@@ -54,7 +54,7 @@ function achbotCommercialConditionValidate(array $node,string $domain): void {
             achbotAudienceActivityDefinition($leaf,time());
             return;
         }
-        achbotAudienceFields($node,['kind','value','identity'],['negated','admission','continuous']);
+        achbotAudienceFields($node,['kind','value','identity'],['negated','admission','continuous','reset_on_end']);
         if (!in_array($node['identity'],['reference','physical'],true)||!is_array($node['value']))
             throw new InvalidArgumentException('commercial_subject_activity');
         $leaf=$node['value'];
@@ -65,6 +65,8 @@ function achbotCommercialConditionValidate(array $node,string $domain): void {
             throw new InvalidArgumentException('commercial_subject_activity');
         if (array_key_exists('continuous',$node)&&($node['continuous']!==true||$node['identity']!=='reference'))
             throw new InvalidArgumentException('commercial_subject_continuity');
+        if (array_key_exists('reset_on_end',$node)&&($node['reset_on_end']!==true||$leaf['measure']!=='streak'))
+            throw new InvalidArgumentException('commercial_subject_end_reset');
         if (array_key_exists('admission',$node)) {
             if (!is_array($node['admission'])) throw new InvalidArgumentException('commercial_subject_activity');
             achbotCommercialHistoricalAdmissionValidate($node['admission']);
@@ -121,6 +123,7 @@ function achbotCommercialConditionNeedsNative(array $node): bool {
         foreach ($node['conditions'] as $child) if (achbotCommercialConditionNeedsNative($child)) return true;
         return false;
     }
+    if ($node['kind']==='subject_activity'&&!empty($node['reset_on_end'])) return true;
     return in_array($node['kind'],['subject_ended','subject_before_end','subject_time_unlimited','subject_volume_unlimited',
         'subject_remaining_time','subject_remaining_volume','subject_time_percent','subject_volume_percent'],true);
 }
