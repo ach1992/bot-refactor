@@ -1288,6 +1288,7 @@ def main():
             # not from the retention selection or an expected aggregate.
             ambiguous_followups={}
             ambiguous_deliveries={}
+            historical_auto_retained={}
             def age_followups(op,ids):
                 targets=','.join(map(str,ids))
                 sql(f"UPDATE service_operations SET updated_at=updated_at-INTERVAL 100 DAY WHERE id={op}; "
@@ -3326,10 +3327,27 @@ DELIMITER ;
                     before_ids={i:sql(f"SELECT sealed_payload,payload_sha256,state,COALESCE(body_source_intent_id,0) FROM payment_followup_intents WHERE id={i}") for i in [first,*old_ids[:4]]}
                     before_source=sql('CHECKSUM TABLE service_operations,wallet_entries,payment_followup_attempts')
                     wire=sql('SELECT COUNT(*) FROM fixture_followup');native_before=len(requests)
+                    # The default both-mode run deliberately retains the
+                    # previous mode's original history. Reconcile that history
+                    # by identity, not by assuming an empty retention population.
+                    # Role revocation preserves earlier staff packets but makes
+                    # their current retention proof unavailable.
+                    expected_prior_blocked=sum(v['blocked'] for v in historical_auto_retained.values())
+                    for retained_id,expected in historical_auto_retained.items():
+                        assert followup_packet(retained_id)==expected['packet'],(mode,retained_id)
+                        fact=php(mode,'historical_followup_fact',id=retained_id,preview=True)
+                        assert fact==dict(eligible=False,payload_bytes=0,
+                            reason='followup_evidence_unconfirmed' if expected['blocked'] else None),(mode,retained_id,fact)
+                    cutoff=int(time.time())-90*86400
+                    candidates={int(x) for x in sql(f"SELECT id FROM payment_followup_intents WHERE updated_at<=FROM_UNIXTIME({cutoff}) AND state IN ('acknowledged','superseded') AND sealed_payload NOT LIKE 'achfr1:%' AND sealed_payload NOT LIKE 'achfs1:%' AND sealed_payload NOT LIKE 'achfo1:%'").splitlines()}
+                    assert candidates==set(historical_auto_retained)|{first,old_ids[0],old_ids[2],old_ids[3],tail},(mode,candidates,historical_auto_retained.keys())
+                    expected_blocked=2+expected_prior_blocked
+                    expected_excluded=4+len(historical_auto_retained)
                     p=php(mode,'delivery_retention',preview=True)
-                    assert int(p['preview_eligible'])==1 and int(p['preview_blocked'])==2 and int(p['preview_excluded'])==4,p
+                    assert int(p['preview_eligible'])==1 and int(p['preview_blocked'])==expected_blocked and int(p['preview_excluded'])==expected_excluded,p
                     done=php(mode,'delivery_retention')['done']
-                    assert int(done['processed_count'])==1 and int(done['blocked_targets'])==2 and int(done['excluded_count'])==4,done
+                    assert int(done['processed_count'])==1 and int(done['blocked_targets'])==expected_blocked and int(done['excluded_count'])==expected_excluded,done
+                    assert all(followup_packet(i)==v['packet'] for i,v in historical_auto_retained.items())
                     assert before_ids=={i:sql(f"SELECT sealed_payload,payload_sha256,state,COALESCE(body_source_intent_id,0) FROM payment_followup_intents WHERE id={i}") for i in before_ids}
                     assert int(sql(f"SELECT body_source_intent_id FROM payment_followup_intents WHERE id={tail}"))==old_ids[0]
                     kept_size=int(sql(f"SELECT OCTET_LENGTH(sealed_payload) FROM payment_followup_intents WHERE id={tail}"))
@@ -3348,6 +3366,11 @@ DELIMITER ;
                 audit_followups(mode,winner,{first:'canonical'},'valid_elapsed_auto_report_retry')
                 # Subsequent business scenarios use the original audience.
                 sql("UPDATE users SET isAdmin=0 WHERE userid IN ("+','.join(map(str,staff))+")")
+                for retained_id,blocked in [(first,False),(old_ids[0],True),(old_ids[2],True),(old_ids[3],True)]:
+                    fact=php(mode,'historical_followup_fact',id=retained_id,preview=True)
+                    assert fact==dict(eligible=False,payload_bytes=0,
+                        reason='followup_evidence_unconfirmed' if blocked else None),(mode,retained_id,fact)
+                    historical_auto_retained[retained_id]=dict(packet=followup_packet(retained_id),blocked=blocked)
                 cases.append(mode+'_historical_automatic_report_duplicate_original_restore_and_blocked_source')
                 cases.append(mode+'_terminal_automatic_renewal_and_low_wallet_report_retention')
                 cases.append(mode+'_auto_low_wallet_durable_notice_and_deliberate_reenable')
