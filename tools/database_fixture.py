@@ -241,8 +241,10 @@ def apply_current_adjacent_migration(work:Path,env:dict,dbname:str):
     assert (work/'.achbot-access-db').is_file() and (work/'mysql.sock').is_socket()
     # Compare original service bytes across the additive completion-clock
     # migration. A checksum across different DDL is not a data proof.
-    columns=surviving_table_columns(work,env,dbname,'service_operations',set())
-    services=table_value_projection(work,env,dbname,'service_operations',columns)
+    originals={}
+    for table in ('service_operations','pays','payment_attempts'):
+        columns=surviving_table_columns(work,env,dbname,table,set())
+        originals[table]=(columns,table_value_projection(work,env,dbname,table,columns))
     transition=json.loads((ROOT/'update/transition.json').read_text())
     migration=transition['migration']
     assert migration == 'update/migration.php', transition
@@ -259,7 +261,14 @@ echo 'PASS';
     result=subprocess.run(['php','-r',code,str(work/'mysql.sock'),dbname,str(ROOT/migration)],
         env=env,capture_output=True,text=True,timeout=60)
     assert result.returncode==0 and result.stdout=='PASS' and not result.stderr,(result.stdout,result.stderr)
-    assert table_value_projection(work,env,dbname,'service_operations',columns)==services
+    for table,(columns,values) in originals.items():
+        assert table_value_projection(work,env,dbname,table,columns)==values,table
+    # New clocks on migrated originals remain unobserved, never inferred
+    # from a receipt's current state or mutable timestamp.
+    for table,predicate in (
+        ('pays','local_transition_known<>0 OR local_expired_at_us IS NOT NULL OR local_declined_at_us IS NOT NULL OR local_declined_by IS NOT NULL'),
+        ('payment_attempts','issued_at_us IS NOT NULL OR local_verified_at_us IS NOT NULL')):
+        assert sql_command(work,env,'SELECT COUNT(*) FROM '+table+' WHERE '+predicate,dbname).strip()=='0',table
     assert sql_command(work,env,'SELECT COUNT(*) FROM service_operations WHERE successful_at_us IS NOT NULL',dbname).strip()=='0'
 
 def sql_command(work:Path,env:dict,sql:str,dbname=None):
@@ -285,6 +294,12 @@ def table_value_projection(work,env,database,table,columns):
     # Hex and explicit NULL preserve original bytes, including whitespace.
     expressions=','.join("IFNULL(HEX(CAST(`"+column+"` AS BINARY)),'NULL')" for column in columns)
     return sql_command(work,env,'SELECT '+expressions+' FROM '+table+' ORDER BY id',database).rstrip('\n')
+
+
+def payment_transition_values(work,env,database):
+    return {table:table_value_projection(work,env,database,table,columns) for table,columns in (
+        ('pays',('id','local_transition_known','local_expired_at_us','local_declined_at_us','local_declined_by')),
+        ('payment_attempts',('id','issued_at_us','local_verified_at_us')))}
 
 
 def renewal_consent_values(work,env,database):

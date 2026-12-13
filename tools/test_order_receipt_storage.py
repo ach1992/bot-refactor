@@ -236,22 +236,30 @@ def main():
                 p=measured(['mariadb','--no-defaults','--socket='+str(w/'mysql.sock'),'-uroot',db],env,'retire_legacy',stdin=f)
                 assert p.returncode==0,p.stderr
             assert stable_facts(db)==stable and other_checks(db)==checksums
+            # Measure the actual historical compaction independently of
+            # unrelated additive columns in the current adjacent release.
+            compact_dump=dump()
             migrated_consent=owned.apply_and_verify_renewal_consent_migration(w,env,db)
+            migrated_payment=owned.payment_transition_values(w,env,db)
             assert stable_facts(db)==stable and other_checks(db)==checksums
             new_dump=dump()
             restore_database(w,env,restored_db,new_dump)
             assert consent_facts(restored_db)==migrated_consent
+            assert owned.payment_transition_values(w,env,restored_db)==migrated_payment
             new_zip,new_sql=application_backup(w,env,restored_db,ROOT,'receipt-after')
             metrics=dict(rows=plan['stats']['rows'],converted=plan['stats']['dispositions']['converted'],
                 logical_before=plan['stats']['before_bytes'],logical_after=plan['stats']['after_bytes'],
-                dump_before=len(old_dump),dump_after=len(new_dump),gzip_before=len(gzip.compress(old_dump,mtime=0)),
-                gzip_after=len(gzip.compress(new_dump,mtime=0)),preview_seconds=preview,apply_seconds=elapsed,
+                dump_before=len(old_dump),dump_after=len(compact_dump),gzip_before=len(gzip.compress(old_dump,mtime=0)),
+                gzip_after=len(gzip.compress(compact_dump,mtime=0)),
+                current_dump_after=len(new_dump),current_gzip_after=len(gzip.compress(new_dump,mtime=0)),
+                preview_seconds=preview,apply_seconds=elapsed,
                 app_zip_before=old_zip,app_zip_after=new_zip)
             assert metrics['logical_after']<metrics['logical_before'] and metrics['gzip_after']<metrics['gzip_before'],metrics
             restore_database(w,env,restored_db,new_sql)
             assert sql("SELECT id,IFNULL(HEX(admins_messages),'NULL') FROM pays ORDER BY id",restored_db)==after
             assert stable_facts(restored_db)==stable and other_checks(restored_db)==checksums
             assert consent_facts(restored_db)==migrated_consent
+            assert owned.payment_transition_values(w,env,restored_db)==migrated_payment
             assert php(ROOT,'read',database=restored_db)==original
             assert php(ROOT,'authorize',database=restored_db)==authorization
             checks.append('compact_receipt_backup_restores_exact_reader_targets')

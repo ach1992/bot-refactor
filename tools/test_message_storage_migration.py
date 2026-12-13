@@ -654,11 +654,11 @@ def real_lifecycle(prior):
         # exact separately reviewed payment transition before current replay.
         # Compare every surviving payment-attempt value with the original
         # profile bytes, not a misleading checksum across different DDL.
+        attempt_columns=owned.surviving_table_columns(w,env,source,'payment_attempts',{'wallet_merchant_profile','order_hash','local_amount_toman'})
         def payment_attempt_facts(database):
-            cols=sql("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='payment_attempts' ORDER BY ORDINAL_POSITION",database).splitlines()
-            old='wallet_merchant_profile' in cols
+            old='wallet_merchant_profile' in owned.surviving_table_columns(w,env,database,'payment_attempts',set())
             expr=[('COALESCE(wallet_merchant_profile,evidence_profile)' if old and c=='evidence_profile' else '`'+c+'`')
-                for c in cols if c not in ('wallet_merchant_profile','order_hash','local_amount_toman')]
+                for c in attempt_columns]
             return sql('SELECT '+','.join("IFNULL(HEX(CAST("+c+" AS BINARY)),'NULL')" for c in expr)+' FROM payment_attempts ORDER BY id',database)
         original_attempts=payment_attempt_facts(source)
         other=protected_checksums(w,env,source,('payment_attempts',))
@@ -695,6 +695,8 @@ def real_lifecycle(prior):
         # evidence. Qualify the actual current adjacent schema before the
         # current-runtime replay, without copying its DDL into the fixture.
         migrated_consent=owned.apply_and_verify_renewal_consent_migration(w,env,source)
+        migrated_payment=owned.payment_transition_values(w,env,source)
+        assert payment_attempt_facts(source)==original_attempts
         assert surviving_original_facts(source)==old_surviving_facts
         surviving_other=[(t,c) for t,c in surviving_other if t!='service_operations']
         assert protected_checksums(w,env,source,('payment_attempts','users','orders_list','pays','service_operations'))==surviving_other
@@ -718,6 +720,7 @@ def real_lifecycle(prior):
         assert dump_database(w,env,source)==final_dump
         restore_database(w,env,restored,final_dump)
         assert owned.renewal_consent_values(w,env,restored)==migrated_consent
+        assert owned.payment_transition_values(w,env,restored)==migrated_payment
         new_zip,new_sql=application_backup(w,env,restored,ROOT,'real-after')
 
         def recover(root,backup,expected,expected_receipts,expected_consent=None):
@@ -728,6 +731,7 @@ def real_lifecycle(prior):
             assert surviving_original_facts(restored)==old_surviving_facts
             if expected_consent is not None:
                 assert owned.renewal_consent_values(w,env,restored)==expected_consent
+                assert owned.payment_transition_values(w,env,restored)==migrated_payment
                 assert sql("SELECT COUNT(*) FROM service_operations WHERE successful_at_us IS NOT NULL",restored)=='0'
             assert table_facts(restored,'pays',pay_columns)==original_pays
             assert receipt_bodies(restored)==expected_receipts
