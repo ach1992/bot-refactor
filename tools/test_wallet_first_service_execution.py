@@ -319,6 +319,25 @@ try {
             'wrong_target'=>achbotServiceSubjectFacts($wrongTarget,(int)$row['userid']),
             'missing'=>achbotServiceSubjectFacts($missing,(int)$row['userid'])];
     }
+    elseif ($x['op']==='subject_history_identity') {
+        require_once $argv[1].'/src/Finance/ServiceConversionFacts.php';
+        $row=achbotProviderRow($db,'SELECT '.achbotServiceConversionColumns().',u.id AS owner_row
+            FROM service_operations o JOIN users u ON u.id=o.user_row_id
+            LEFT JOIN wallet_entries d ON d.id=o.debit_entry_id LEFT JOIN wallet_entries f ON f.id=o.refund_entry_id WHERE o.id=?','i',[$x['id']]);
+        $f=achbotServiceFullSuccessFact($row);
+        $current=['userid'=>$f['userid'],'order_id'=>$f['order_id'],'identity'=>achbotServiceSubjectHistoryIdentity($f['target'])];
+        if ($current['identity']===null) throw new RuntimeException('fixture_missing_history_identity');
+        $alias=$f;$alias['order_id']++;
+        $replacement=$f;$replacement['target']['account']['native']['remote_user_id']++;
+        $foreign=$f;$foreign['userid']++;
+        $unknown=$f;unset($unknown['target']['account']['native']);
+        $r=[achbotServiceSubjectHistoryMatch($current,$f,'reference'),
+            achbotServiceSubjectHistoryMatch($current,$alias,'reference'),
+            achbotServiceSubjectHistoryMatch($current,$alias,'physical'),
+            achbotServiceSubjectHistoryMatch($current,$replacement,'reference'),
+            achbotServiceSubjectHistoryMatch($current,$foreign,'physical'),
+            achbotServiceSubjectHistoryMatch($current,$unknown,'reference')];
+    }
     elseif ($x['op']==='gateway_history') {
         require_once $argv[1].'/src/Finance/PaymentLifecycle.php';
         $r=achbotCustomerHistoryCount($db,(int)$x['owner'],(string)$x['metric'],0,'older',false,time());
@@ -1474,6 +1493,52 @@ def main():
                     assert finance()==before and len(requests)==calls
                 cases.append(mode+'_renewal_original_receipt_subject_proof_and_replay')
                 cases.append(mode+'_success_payment_history_original_receipt_wallet_and_unknown')
+            def subject_history_cases(mode):
+                def subscription(suffix):
+                    buy=issue(mode,'history-'+suffix);fund(mode,buy)
+                    for stage in ('applied','completed'):step(mode,buy,stage)
+                    order=int(sql(f"SELECT order_id FROM service_effects WHERE source_kind='service_operation' AND source_ref='{buy}'"))
+                    u=native(order);u['expire']=int(time.time())+7200
+                    u['data_limit']=1000;u['used_traffic']=333;u['status']='active'
+                    sql(f"UPDATE orders_list SET autoRenew='on',auto_renew_since_us=UNIX_TIMESTAMP()*1000000-86400000000,auto_renew_start_known=1 WHERE id={order}")
+                    return order
+                def draft(order,suffix,price):
+                    h=mode+'-history-'+suffix
+                    pid=php(mode,'checkout_insert',hash=h,type='RENEW_ACCOUNT',price=100,order=order)
+                    assert pid>0 and sql(f"SELECT price FROM pays WHERE id={pid}")==str(price),(pid,last_diagnostics)
+                    return h,pid
+                def complete(h):
+                    r=php(mode,'checkout_wallet',hash=h);assert r['status']=='funded',r
+                    for stage in ('progressed','progressed','applied','completed'):step(mode,r['operation'],stage)
+                    return r['operation']
+                order=subscription('target')
+                other=subscription('other')
+                h,_=draft(order,'original',100);op=complete(h)
+                assert php(mode,'subject_original',id=op)['success']['entitlement']['ended'] is False
+                assert php(mode,'subject_history_identity',id=op)==[True,False,True,False,False,None]
+                subject=dict(kind='subject_activity',identity='reference',continuous=True,
+                    admission=dict(kind='subject_before_end',value=True),
+                    value=dict(kind='activity',metrics=['success_manual_renew'],measure='streak',operator='at_least',value=1))
+                name=mode+'-same-subscription'
+                cfg=json.dumps(dict(routes=['renew'],stack=False,scope=dict(plans=[7]),subject_conditions=subject))
+                sql(f"INSERT INTO discounts(hash_id,rule_mode,title,rule_config,type,amount,expire_date,expire_count,can_use,priority) VALUES ('{name}','campaign','{name}','{cfg}','amount',10,0,20,-1,1000)")
+                rule=int(sql(f"SELECT id FROM discounts WHERE hash_id='{name}'"))
+                before=len(requests);money=finance()
+                for oid,price in ((order,90),(other,100)):
+                    quote=php(mode,'commercial_quote',request=dict(customer_id=1001,route='renew',order_id=oid))['ordinary']
+                    assert quote['final_price_toman']==price,quote
+                assert len(requests)==before and finance()==money
+                h,pid=draft(other,'unrelated',100)
+                h,pid=draft(order,'qualified',90);op=complete(h)
+                assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id={op} AND discount_id={rule}")=='consumed'
+                h,pid=draft(order,'stale',90);money=finance()
+                sql(f"UPDATE orders_list SET autoRenew='off',auto_renew_since_us=NULL,auto_renew_start_known=0 WHERE id={order}")
+                php(mode,'checkout_wallet',hash=h,expect_error='discount_quote_changed')
+                assert finance()==money and sql(f"SELECT checkout_operation_id IS NULL FROM pays WHERE id={pid}")=='1'
+                sql(f"UPDATE orders_list SET autoRenew='on',auto_renew_since_us=CAST(UNIX_TIMESTAMP(NOW(6))*1000000 AS UNSIGNED),auto_renew_start_known=1 WHERE id={order}")
+                h,_=draft(order,'restarted',100)
+                sql(f"UPDATE discounts SET is_active=0 WHERE id={rule}")
+                cases.append(mode+'_same_subscription_history_actual_quote_admission_continuity')
             def commercial_condition_cases(mode):
                 buy=issue(mode,'subject-rule-buy');fund(mode,buy)
                 for stage in ('applied','completed'):step(mode,buy,stage)
@@ -2515,6 +2580,7 @@ def main():
                 for mode in modes:
                     original_subject_cases(mode)
                     original_subject_receipt_cases(mode)
+                    subject_history_cases(mode)
                     commercial_condition_cases(mode)
                     verified_subject_cycle_cases(mode)
             if 'core' in active:

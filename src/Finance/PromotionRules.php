@@ -240,7 +240,24 @@ function achbotPromotionEvaluate(mysqli $db,array $rule,int $uid,array $q,array 
     $terms=achbotPromotionQuoteTerms($rule,$q,$plan,$now,$automatic,$reason);
     if ($terms===null) return null;
     $config=$terms['config'];$route=achbotPromotionRoute($q,$automatic);
-    $condition=achbotCommercialConditionsFact($config,$q);
+    $memo=[];$identity=$q['_subject_identity']??null;$identityRead=$locked||$identity!==null;
+    $history=static function(array $node) use ($db,$q,$uid,$now,$locked,&$memo,&$identity,&$identityRead): ?bool {
+        if (($q['order_id']??0)<=0) return null;
+        if (!$identityRead) {
+            $identity=achbotServiceSubjectHistoryRead($db,$uid,$q['order_id'],$q['server_id']);
+            $identityRead=true;
+        }
+        if ($identity===null) return null;
+        $key=achbotServiceJson(array_diff_key($node,['negated'=>true]));
+        if (!array_key_exists($key,$memo)) {
+            $subject=['userid'=>$uid,'order_id'=>$q['order_id'],'identity'=>$identity,
+                'mode'=>$node['identity'],'current'=>$q['_subject']??[]]+
+                array_intersect_key($node,['admission'=>true,'continuous'=>true]);
+            $memo[$key]=achbotAudienceActivityFacts($db,$node['value'],$now,[$uid],$locked,$subject)[$uid];
+        }
+        return $memo[$key];
+    };
+    $condition=achbotCommercialConditionsFact($config,$q,$history);
     if ($condition===false || ($locked && $condition===null)) {
         $reason='discount_not_for_service';return null;
     }

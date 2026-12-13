@@ -3,6 +3,26 @@ declare(strict_types=1);
 
 if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '')===__FILE__) {http_response_code(404);exit;}
 
+/** Canonical incarnation for commercial history. The target has already
+ * been authenticated/pinned by its owner. Mutable local order aliases,
+ * usernames, credential rotations and endpoints are not incarnation IDs. */
+function achbotPgServiceHistoryIdentity(array $target): ?array {
+    achbotPgLoad();
+    $native=$target['account']['native']??null;
+    if (($target['provider']??null)!=='pasarguard'||!is_string($target['physical']??null)||
+        !preg_match('/^pg:[a-f0-9]{32}$/D',$target['physical'])||
+        !is_array($native)||!achbotPgIdentityValid($native)) return null;
+    try {$created=achbotPgDate($native['remote_created_at']);}
+    catch (RuntimeException $e) {return null;}
+    return ['physical'=>$target['physical'],'remote_user_id'=>$native['remote_user_id'],
+        'remote_created_at'=>$created,'operation_marker'=>$native['operation_marker']];
+}
+function achbotPgServiceHistoryTarget(mysqli $db,int $uid,int $orderId): ?array {
+    $ctx=achbotPgObserveOrderContext($db,$orderId);
+    if ((int)$ctx['order']['userid']!==$uid) return null;
+    return achbotPgServiceOrderTarget($ctx);
+}
+
 function achbotPgServiceOrderTarget(array $ctx): array {
     $p=$ctx['panel'];$o=$ctx['order'];
     return ['provider'=>'pasarguard','endpoint'=>hash('sha256',rtrim($p['api_url'],'/')),

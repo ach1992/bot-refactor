@@ -13,6 +13,38 @@ function achbotServiceSubjectReference(array $order): array {
         'status'=>(int)$order['status'],'remark'=>$order['remark'],
         'uuid'=>(string)$order['uuid'],'expire_date'=>(int)$order['expire_date']];
 }
+/** Provider-owned, stable physical incarnation. Only a verified original
+ * target or a current locally validated target may enter this projection. */
+function achbotServiceSubjectHistoryIdentity(array $target): ?array {
+    require_once __DIR__.'/../Panel/ProviderRuntime.php';
+    $adapter=achbotProviderDefinition($target['provider']??null);
+    if (!isset($adapter['service_history_identity'])) return null;
+    $identity=($adapter['service_history_identity'])($target);
+    return $identity===null?null:['provider'=>$target['provider']]+$identity;
+}
+/** Read-only quote path. No Native I/O or money-lock acquisition. Current
+ * proof must still be reconstructed in the admission transaction. */
+function achbotServiceSubjectHistoryRead(mysqli $db,int $uid,int $orderId,int $sid): ?array {
+    if ($orderId<=0||$sid<=0) return null;
+    require_once __DIR__.'/../Panel/ProviderRuntime.php';
+    try {
+        $adapter=achbotProviderDefinition(achbotProviderType($db,$sid));
+        if (!isset($adapter['service_history_target'])) return null;
+        $target=($adapter['service_history_target'])($db,$uid,$orderId);
+        return $target===null?null:achbotServiceSubjectHistoryIdentity($target);
+    } catch (RuntimeException $e) {
+        if ($e instanceof AchbotProviderStorageException) throw $e;
+        return null;
+    }
+}
+function achbotServiceSubjectHistoryMatch(array $current,array $fact,string $mode): ?bool {
+    if ($fact['userid']!==$current['userid']) return false;
+    if ($mode==='reference'&&$fact['order_id']!==$current['order_id']) return false;
+    $a=$current['identity']??null;
+    $b=achbotServiceSubjectHistoryIdentity($fact['target']);
+    if ($a===null||$b===null) return null;
+    return $a===$b;
+}
 function achbotServiceSubjectTargetDigest(array $target): string {
     return hash('sha256',json_encode($target,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE));
 }
@@ -104,6 +136,7 @@ function achbotServiceSubjectContextLocked(mysqli $db,int $uid,array &$q,array $
     if (!$o || (int)$o['status']!==1) return;
     $now=achbotServiceSubjectClock($db);
     $q['_subject']=achbotServiceSubjectLocalContext($o,$now);
+    $q['_subject_identity']=achbotServiceSubjectHistoryIdentity($target);
     $e=achbotServiceSubjectEvidenceLocked($db,$uid,$q,$target,$handle);
     if ($e!==null) {
         if ($seal) $q['policy']['subject_evidence']=$e;

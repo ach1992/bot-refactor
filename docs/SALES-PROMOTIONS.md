@@ -649,6 +649,20 @@ does not prove a streak. Known later breaks may resolve uncertainty from
 earlier positioned events; an unpositionable possible event remains
 unknown. Ordinary counts remain cumulative, independent of streak breaks.
 
+Subscription conditions can also evaluate verified managed-service history
+for the current owner and exact subscription. The reference scope requires
+both the original local reference and the verified physical incarnation;
+physical scope may include another reference to that same incarnation for
+the same owner. The provider owns canonical incarnation comparison;
+current credentials, labels, aliases and mutable endpoints are not identity.
+Optional historical admission predicates use immutable entitlement evidence
+from the successful operation (for example, renewal before expiry or quota
+exhaustion). Continuous opt-in since a historical success uses the current
+reference's exact consent clock; it cannot be inferred across physical
+aliases. Missing evidence remains unknown. Read-only quotes perform no
+Native requests, and definitive admission reuses the same activity reader
+with the locked current target.
+
 Do not select the historical and verified representation of the same
 operation type in one measure; compose separate conditions if needed.
 Existing history and sales reporting semantics are unchanged.

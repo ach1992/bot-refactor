@@ -18,7 +18,7 @@ function achbotCommercialConditionKinds(string $domain): array {
             'subject_remaining_time'=>'seconds','subject_remaining_volume'=>'bytes',
             'subject_time_percent'=>'percent','subject_volume_percent'=>'percent',
             'subject_auto_renew'=>'bool','subject_continuous'=>'seconds',
-            'subject_consent_anchor'=>'instant'],
+            'subject_consent_anchor'=>'instant','subject_activity'=>'activity'],
         'transaction'=>[
             'transaction_quantity'=>'number','transaction_price'=>'toman',
             'transaction_time'=>'seconds','transaction_volume'=>'bytes'],
@@ -44,6 +44,23 @@ function achbotCommercialConditionValidate(array $node,string $domain): void {
     }
     $type=achbotCommercialConditionKinds($domain)[$kind]??null;
     if ($type===null) throw new InvalidArgumentException('commercial_condition_kind');
+    if ($type==='activity') {
+        achbotAudienceFields($node,['kind','value','identity'],['negated','admission','continuous']);
+        if (!in_array($node['identity'],['reference','physical'],true)||!is_array($node['value']))
+            throw new InvalidArgumentException('commercial_subject_activity');
+        $leaf=$node['value'];
+        if (($leaf['kind']??null)!=='activity') throw new InvalidArgumentException('commercial_subject_activity');
+        achbotAudienceActivityDefinition($leaf,time());
+        if (achbotActivityPaymentScopeMode($leaf['metrics'])!=='service'||in_array('success_buy',$leaf['metrics'],true))
+            throw new InvalidArgumentException('commercial_subject_activity');
+        if (array_key_exists('continuous',$node)&&($node['continuous']!==true||$node['identity']!=='reference'))
+            throw new InvalidArgumentException('commercial_subject_continuity');
+        if (array_key_exists('admission',$node)) {
+            if (!is_array($node['admission'])) throw new InvalidArgumentException('commercial_subject_activity');
+            achbotCommercialHistoricalAdmissionValidate($node['admission']);
+        }
+        return;
+    }
     if (in_array($type,['methods','networks'],true)) {
         achbotAudienceFields($node,['kind','value'],['negated']);
         achbotPaymentScopeValidate([$type=>$node['value']]);
@@ -69,6 +86,18 @@ function achbotCommercialConditionValidate(array $node,string $domain): void {
         achbotAudienceInt($node['value'],0,intdiv(PHP_INT_MAX,1000000));
         if (isset($node['upper'])) achbotAudienceInt($node['upper'],$node['value'],intdiv(PHP_INT_MAX,1000000));
     }
+}
+/** Historical qualifiers reuse the base subject predicates, never a
+ * recursively evaluated subject-history query. */
+function achbotCommercialHistoricalAdmissionValidate(array $node): void {
+    if (($node['kind']??null)==='subject_activity') throw new InvalidArgumentException('commercial_subject_activity_recursive');
+    if (in_array($node['kind']??null,['all','any'],true)) {
+        foreach ($node['conditions']??[] as $child) {
+            if (!is_array($child)) throw new InvalidArgumentException('commercial_subject_activity');
+            achbotCommercialHistoricalAdmissionValidate($child);
+        }
+    }
+    achbotCommercialConditionValidate($node,'subject');
 }
 function achbotCommercialConditionNeedsPayment(array $node): bool {
     if (isset($node['conditions'])) {
@@ -110,16 +139,17 @@ function achbotCommercialContinuousFact(array $subject,array $node): ?bool {
     if ($node['operator']==='between' && $ucmp>0) return false;
     return null;
 }
-function achbotCommercialConditionFact(array $node,array $q): ?bool {
+function achbotCommercialConditionFact(array $node,array $q,?callable $history=null): ?bool {
     $kind=$node['kind'];$result=null;
     if ($kind==='everyone') $result=true;
     elseif (in_array($kind,['all','any'],true)) {
         $result=$kind==='all';
         foreach ($node['conditions'] as $child) {
-            $result=achbotAudienceCombineFact($kind,$result,achbotCommercialConditionFact($child,$q));
+            $result=achbotAudienceCombineFact($kind,$result,achbotCommercialConditionFact($child,$q,$history));
             if ($result===($kind==='any')) break;
         }
-    } elseif (str_starts_with($kind,'subject_')) {
+    } elseif ($kind==='subject_activity') $result=$history===null?null:$history($node);
+    elseif (str_starts_with($kind,'subject_')) {
         $s=$q['_subject']??[];$e=$s['entitlement']??[];
         if (in_array($kind,['subject_continuous','subject_consent_anchor'],true))
             $result=achbotCommercialContinuousFact($s,$node);
@@ -152,10 +182,10 @@ function achbotCommercialConditionFact(array $node,array $q): ?bool {
     }
     return isset($node['negated']) && $result!==null?!$result:$result;
 }
-function achbotCommercialConditionsFact(array $config,array $q): ?bool {
+function achbotCommercialConditionsFact(array $config,array $q,?callable $history=null): ?bool {
     $result=true;
     foreach (['subject_conditions','transaction_conditions'] as $key)
         if (isset($config[$key]))
-            $result=achbotAudienceCombineFact('all',$result,achbotCommercialConditionFact($config[$key],$q));
+            $result=achbotAudienceCombineFact('all',$result,achbotCommercialConditionFact($config[$key],$q,$history));
     return $result;
 }

@@ -286,7 +286,7 @@ function achbotAudienceStreakObserve(array &$a,array $node,int $now,array $scope
  * the requested owners in definitive admission. SQL sorting merges native
  * checkout and automatic renewal events. The PHP stream retains one
  * customer's interval distribution, never a second membership store. */
-function achbotAudienceActivityFacts(mysqli $db,array $node,int $now,array $uids,bool $locked): array {
+function achbotAudienceActivityFacts(mysqli $db,array $node,int $now,array $uids,bool $locked,?array $subject=null): array {
     if (!$uids) return [];
     $uids=achbotAudienceIds(array_values(array_unique($uids,SORT_REGULAR)));
     $result=array_fill_keys($uids,achbotAudienceActivityResult(achbotAudienceActivityAccumulator(),$node,$now));
@@ -332,7 +332,7 @@ function achbotAudienceActivityFacts(mysqli $db,array $node,int $now,array $uids
                 if ($last!==null) $result[$last]=achbotAudienceActivityResult($a,$node,$now);
                 $last=$id;$a=achbotAudienceActivityAccumulator();
             }
-            $proven=true;$matched=true;
+            $proven=true;$matched=true;$membership=true;$fact=null;
             if ((int)$proofKind===1) {
                 $receipt=is_string($evidence)?achbotVerifiedReceiptActivityFact($evidence,in_array('credited_topup',$node['metrics'],true)):null;
                 $amount=$receipt['amount']??null;$proven=$receipt!==null;
@@ -347,6 +347,10 @@ function achbotAudienceActivityFacts(mysqli $db,array $node,int $now,array $uids
                 $proven=$fact!==null;
                 if ($proven) {
                     $amount=$fact['net'];$quantity=$fact['quantity'];
+                    if ($subject!==null) {
+                        $membership=achbotServiceSubjectHistoryMatch($subject,$fact,$subject['mode']);
+                        if ($membership===false) continue;
+                    }
                     if (isset($node['payment'])) {
                         $matched=achbotPaymentScopeFact($node['payment'],achbotServiceSuccessPaymentFact($row,$fact));
                     }
@@ -357,6 +361,19 @@ function achbotAudienceActivityFacts(mysqli $db,array $node,int $now,array $uids
                 }
             } elseif ((int)$proofKind===3) {
                 $proven=false;
+            }
+            if ($subject!==null&&$fact!==null&&$proven&&((int)$proofKind===2)) {
+                if (isset($subject['admission']))
+                    $matched=achbotAudienceCombineFact('all',$matched,
+                        achbotCommercialConditionFact($subject['admission'],['_subject'=>$fact['subject']]));
+                if (!empty($subject['continuous'])) {
+                    $clock=$subject['current']['admitted_at_us']??null;
+                    $instant=$fact['successful_at_us'];
+                    $continuous=is_int($clock)&&is_int($instant)?
+                        achbotRenewConsentContinuousFact($subject['current']['consent']??[],$instant,$clock):null;
+                    $matched=achbotAudienceCombineFact('all',$matched,$continuous);
+                }
+                if ($membership===null) $matched=null;
             }
             if ($streak) {
                 achbotAudienceStreakObserve($a,$node,$now,$scope,achbotAudienceActivityInteger($ts),

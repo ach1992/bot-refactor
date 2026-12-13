@@ -1047,10 +1047,21 @@ def main():
         r=guide(r,'pick_at_least');r=admin(text='۵۰۰MB')
         r=guide(guide(guide(r,'metric_add'),'metric_category_commercial'),'pick_subject_continuous')
         r=guide(r,'pick_at_least');r=admin(text='30d')
+        r=guide(guide(guide(r,'metric_add'),'metric_category_commercial'),'pick_subject_activity')
+        for action in ('rich_measure','rich_pick_streak','rich_metrics','rich_pick_success_manual_renew',
+                'rich_pick_success_auto_renew','rich_done','rich_operator','rich_pick_at_least','rich_value'):
+            r=guide(r,action)
+        r=admin(text='3')
+        for action in ('rich_subject_admission','rich_subject_before_end','rich_subject_continuous','rich_confirm'):
+            r=guide(r,action)
         expected_subject={'kind':'all','conditions':[
             {'kind':'subject_before_end','value':True},
             {'kind':'subject_remaining_volume','operator':'at_least','value':524288000},
-            {'kind':'subject_continuous','operator':'at_least','value':2592000}]}
+            {'kind':'subject_continuous','operator':'at_least','value':2592000},
+            {'kind':'subject_activity','identity':'reference','continuous':True,
+             'admission':{'kind':'subject_before_end','value':True},
+             'value':{'kind':'activity','measure':'streak','metrics':['success_manual_renew','success_auto_renew'],
+                      'operator':'at_least','value':3}}]}
         assert working()['draft']['config']['subject_conditions']==expected_subject,working()
         r=guide_home(guide(r,'return'))
         r=guide(guide(r,'section_transaction'),'field_transaction')
