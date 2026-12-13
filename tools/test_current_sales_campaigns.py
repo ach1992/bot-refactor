@@ -209,7 +209,7 @@ def verify_campaigns():
         assert facts[message('payment.promotions.plans')]==message('payment.promotions.all')
         assert all(k in facts for k in [message('payment.promotions.start'),message('payment.promotions.end'),message('payment.promotions.priority'),message('payment.promotions.limit'),message('payment.promotions.routes')])
         assert all(x in rich(r) for x in ['زمان باقی‌مانده تا پایان','عنوان <literal>',long_copy,'Group one','Group two','Changed group'])
-        assert [b['callback_data'].split('_')[0] for b in controls(r)]==['promoReport','promoEdit','promoState','promoAsk','promoBack'],controls(r)
+        assert [b['callback_data'].split('_')[0] for b in controls(r)]==['promoReport','promoEdit','promoState','promoAsk','promoCopy','promoBack'],controls(r)
         assert business()==before
         original=sql(f"SELECT starts_at,ends_at,expire_count FROM discounts WHERE id={ident}")
         # The fixture changes only its stored start to exercise a future
@@ -252,8 +252,55 @@ def verify_campaigns():
         assert controls(r)
         assert sql(f"SELECT starts_at,ends_at,expire_count FROM discounts WHERE id={ident}")==original
         cases.append('campaign_explicit_resume_end_archive_and_retained_report')
-        # Deletion is explicit and never changes the saved campaign.
+        # A historical rule can seed a new private working draft. Its live
+        # remaining capacity is deliberately not the original total.
+        r=run(callback=f'promoView_campaign_{ident}')
+        clone_cb=next(b['callback_data'] for b in controls(r) if b['callback_data'].startswith('promoCopy_campaign_'))
+        before=business()
+        r=run(callback=clone_cb)
+        d=state()['draft']
+        assert d['remaining']==-1 and d['start']==0 and d['end'] is None and d['relative_duration']==259200,d
+        assert 'authoring' not in d['config'] and business()==before
+        cb=actions(r)['exit']['callback_data'];run(callback=cb);r=run(callback=cb)
+        assert business()==before
+        cases.append('campaign_copy_known_original_quota_and_relative_schedule')
+        # A pre-upgrade source lacks authoring provenance; do not infer it.
+        sql(f"UPDATE discounts SET rule_config=JSON_REMOVE(rule_config,'$.authoring') WHERE id={ident}")
+        assert not controls(run(callback=clone_cb))
+        r=run(callback=f'promoView_campaign_{ident}')
+        clone_cb=next(b['callback_data'] for b in controls(r) if b['callback_data'].startswith('promoCopy_campaign_'))
+        before=business();source=sql(f"SELECT * FROM discounts WHERE id={ident}")
+        r=run(callback=clone_cb)
+        e=state();d=e['draft'];clone_key=e['working_key']
+        assert d['id'] is None and d['revision'] is None and d['remaining'] is None
+        assert d['title']==message('payment.promotions.copy_title',title='Campaign one')
+        assert d['config']['segments']==[1,2,3] and d['amount']==35 and d['limit']==-1,d
+        assert d['copy_new'] is True and e['saved_revision'] is None
+        assert message('payment.promotions.copy_quota_unknown') in rich(r)
+        assert business()==before
+        r=tap(r,'preview')
+        assert not controls(r) and business()==before,r
+        # The incomplete copy can be explicitly saved and resumed.
+        r=run(callback='promoSC_'+state()['token']+'_save')
+        payload=json.loads(sql(f"SELECT payload FROM promotion_admin_drafts WHERE draft_key='{clone_key}'"))
+        assert payload==d and sql(f"SELECT * FROM discounts WHERE id={ident}")==source
         r=run(callback='promoCampaignDrafts')
+        r=tap(r,'draft_'+clone_key,'resume')
+        assert state()['working_key']==clone_key and state()['draft']==d
+        r=tap(r,'section_limits','field_remaining','choose_unlimited','home')
+        assert state()['draft']['remaining']==-1
+        r=tap(r,'preview')
+        assert 'confirm' in actions(r),r
+        # Discard the pending edit, then remove only the saved copy.
+        r=tap(r,'preview_back','exit')
+        r=run(callback='promoSC_'+state()['token']+'_exit')
+        assert state()['screen']=='draft_list',r
+        r=tap(r,'draft_'+clone_key,'delete','delete_confirm')
+        assert sql(f"SELECT COUNT(*) FROM promotion_admin_drafts WHERE draft_key='{clone_key}'")=='0'
+        assert business()==before
+        cases.append('campaign_copy_archived_source_fresh_identity_unknown_quota_save_resume')
+
+        # Deletion is explicit and never changes the saved campaign.
         assert message('payment.campaigns.draft_empty') in body(r),r
         r=tap(r,'back')
         r=follow(r,'promoEdit_campaign_0_');r=run(text='Temporary deletion fixture')

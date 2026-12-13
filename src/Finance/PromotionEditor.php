@@ -414,7 +414,7 @@ function achbotPromotionEditorValue(array $d,string $field): string {
         'volume','days'=>isset($c[$field])?achbotPromotionBonusLabel($c[$field],$field):achbotMessage('payment.promotions.guide_no_gift'),
         'min'=>(int)$d['min']===0?achbotMessage('payment.promotions.guide_no_min'):(string)$d['min'],
         'cap'=>(int)$d['cap']===0?achbotMessage('payment.promotions.guide_no_cap'):(string)$d['cap'],
-        'remaining','limit'=>$d[$field]===-1?$none:(string)$d[$field],
+        'remaining','limit'=>$d[$field]===null?achbotMessage('payment.promotions.copy_quota_unset'):($d[$field]===-1?$none:(string)$d[$field]),
         default=>(string)($d[$field]??'')
     };
 }
@@ -648,6 +648,7 @@ function achbotPromotionPreviewSections(mysqli $db,array $draft,?array $row,arra
             $d['end']=$d['end']===null?(int)$row['expire_date']:min($d['end'],(int)$row['expire_date']);
     }
     $introLines=[$intro];
+    if (!empty($draft['copy_new'])) array_push($introLines,...achbotPromotionCopyReviewLines($draft,$now));
     if ($row!==null && $facts['token']===null) $introLines[]=achbotMessage('payment.promotions.preview_unavailable');
     $heading=achbotMessage($wallet&&!$campaignWorking&&$draft['id']!==null?'payment.promotions.wallet_view':($coupon?($campaignWorking||$draft['id']===null?'payment.coupons.preview':'payment.coupons.saved_title'):($mode==='campaign'?($campaignWorking||$draft['id']===null?'payment.campaigns.preview':'payment.campaigns.saved_title'):'payment.promotions.preview')));
     if (($coupon||$mode==='gift') && $savedCampaignFacts===null) {
@@ -968,6 +969,8 @@ function achbotPromotionDetailSnapshot(mysqli $db,string $mode,int $id,int $page
             // Report, edit, pause/resume, end/archive, Back.
             usort($rows,static fn($a,$b)=>(int)str_starts_with($b[0]['callback_data'],'promoEdit_')<=>(int)str_starts_with($a[0]['callback_data'],'promoEdit_'));
             array_unshift($rows,[achbotPromotionButton(achbotMessage('payment.campaigns.report'),'promoReport_'.$id)]);
+            if (isset($draft)) $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.copy_to_draft'),
+                'promoCopy_campaign_'.$id.'_'.substr(achbotPromotionRuleRevision($r),0,24))];
         } elseif (in_array($mode,['gift','topup'],true)) {
             array_unshift($rows,[achbotPromotionButton(achbotMessage('payment.promotions.reports'),'promoReport_'.$id)]);
             if ($mode==='gift') $rows[]=[achbotPromotionButton(achbotMessage('payment.coupons.copy'),'copyHashId'.$id)];

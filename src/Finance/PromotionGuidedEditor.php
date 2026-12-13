@@ -654,6 +654,8 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
         $rich=[\AchBot\Presentation\AdminRich\heading($heading.' — '.($d['title']?:achbotMessage('payment.promotions.draft_untitled')),1),
             \AchBot\Presentation\AdminRich\paragraph(achbotMessage(($coupon||$campaign)&&$d['id']===null?($coupon?'payment.coupons.creation_status':'payment.campaigns.activation_status'):'payment.promotions.guide_draft_status')),
             \AchBot\Presentation\AdminRich\paragraph($title)];
+        if (!empty($d['copy_new'])) foreach (achbotPromotionCopyReviewLines($d,time()) as $line)
+            $rich[]=\AchBot\Presentation\AdminRich\paragraph($line);
         if ($d['mode']!=='segment' && $d['id']!==null) {
             $current=achbotPromotionAdminRule($db,$d['id'],$d['mode']);
             if ($commercial && $current!==null) $rich[]=\AchBot\Presentation\AdminRich\paragraph(

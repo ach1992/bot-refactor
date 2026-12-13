@@ -566,6 +566,31 @@ def main():
         r=call(callback='broadcastAutoArchived_0')
         r=call(callback='broadcastAutoList_0')
         assert 'message2All' in buttons(r),r
+        # Archived automation and historical occurrence copy into the same
+        # actor-private composer, without registering new jobs or rules.
+        r=call(callback='broadcastAutoRule_'+rule)
+        copy_cb=next(b for b in buttons(r) if b.startswith('broadcastAutoCopy_'))
+        before=sql('CHECKSUM TABLE send_list,broadcast_automations,broadcast_recipients,broadcast_ad_entries,broadcast_ad_attributions,promotion_admin_drafts')
+        r=call(callback=copy_cb)
+        d=state()['draft'];key=state()['working_key']
+        assert d['id'] is None and d['revision'] is None and d['copy_new']
+        assert d['content']['text']=='Future content' and d['schedule']['mode']=='condition' and d['schedule']['cooldown_seconds']==172800,d
+        assert sql('CHECKSUM TABLE send_list,broadcast_automations,broadcast_recipients,broadcast_ad_entries,broadcast_ad_attributions,promotion_admin_drafts')==before
+        # Copy is unsaved even if no fields were edited.
+        tap('back')
+        assert state()['exit_confirm']
+        r=tap('back')
+        assert copy_cb in buttons(r),r
+        r=call(callback='broadcastDispatch_'+occurrence)
+        copy_cb=next(b for b in buttons(r) if b.startswith('broadcastCopyDispatch_'))
+        r=call(callback=copy_cb)
+        d=state()['draft'];assert d['id'] is None and d['revision'] is None and d['copy_new']
+        assert d['content']['text']!='Future content' # source occurrence, not later template
+        assert not {'history_summary','confirmed_by','occurrence_at','automation_id','sample_userid'} & d.keys()
+        assert sql('CHECKSUM TABLE send_list,broadcast_automations,broadcast_recipients,broadcast_ad_entries,broadcast_ad_attributions,promotion_admin_drafts')==before
+        tap('back');tap('back')
+        assert sql('CHECKSUM TABLE send_list,broadcast_automations,broadcast_recipients,broadcast_ad_entries,broadcast_ad_attributions,promotion_admin_drafts')==before
+        cases.append('archived_automation_and_historical_occurrence_copy_only_authored_definition')
         cases.append('rule_archive_retains_origin_search_list_after_state_change')
         cases.append('rule_pause_private_reapproval_changed_group_dependency_end_archive')
 

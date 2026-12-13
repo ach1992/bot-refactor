@@ -15,8 +15,9 @@ function achbotBroadcastWorkingSession(array $draft,?array $saved=null,?array $o
 function achbotBroadcastWorkingRow(array $e,string $label,string $action): array {
     return achbotBroadcastCleanupButton(achbotPromotionEditorLabel($label,64),'broadcastW_'.$e['token'].'_'.$action);
 }
-function achbotBroadcastWorkingPurpose(string $purpose): string {
-    return achbotMessage($purpose==='marketing'?'broadcast.auto.purpose_marketing_label':'broadcast.auto.purpose_service_label');
+function achbotBroadcastWorkingPurpose(?string $purpose): string {
+    return achbotMessage(match($purpose){'marketing'=>'broadcast.auto.purpose_marketing_label',
+        'service'=>'broadcast.auto.purpose_service_label',default=>'broadcast.auto.unset'});
 }
 function achbotBroadcastWorkingMode(?array $c): string {
     return $c===null?achbotMessage('broadcast.auto.immediate'):achbotAutomationModeLabel($c);
@@ -24,7 +25,7 @@ function achbotBroadcastWorkingMode(?array $c): string {
 function achbotBroadcastWorkingGroup(mysqli $db,?string $group,int $now): string {
     if ($group===null) return achbotMessage('broadcast.auto.unset');
     $snapshot=achbotBroadcastSnapshot($db,$group,$now);
-    return $snapshot===null?achbotMessage('broadcast.auto.audience_unavailable'):achbotBroadcastAudienceLabel($snapshot);
+    return $snapshot===null?achbotMessage('broadcast.auto.audience_unavailable').(str_starts_with($group,'seg_')?' — #'.substr($group,4):''):achbotBroadcastAudienceLabel($snapshot);
 }
 function achbotBroadcastWorkingTitle(array $d): string {
     return $d['title']!==''?$d['title']:achbotMessage('payment.promotions.draft_untitled');
@@ -66,11 +67,13 @@ function achbotBroadcastWorkingSummary(mysqli $db,array $d,int $now,?array $fact
         [Rich\label('title'),achbotBroadcastWorkingTitle($d)],
         [Rich\label('audience'),$facts===null?achbotBroadcastWorkingGroup($db,$d['group'],$now):achbotBroadcastAudienceLabel($facts['snapshot'])],
         [Rich\label('type'),achbotBroadcastWorkingPurpose($d['purpose'])],
-        [achbotMessage('admin_rich.broadcast_mode'),achbotBroadcastWorkingMode($d['schedule'])],
+        [achbotMessage('admin_rich.broadcast_mode'),!empty($d['copy_schedule_unknown'])?achbotMessage('broadcast.auto.unset'):achbotBroadcastWorkingMode($d['schedule'])],
         [achbotMessage('broadcast.composer.content'),achbotMessage($job['type']==='draft'?'broadcast.auto.content_missing':'broadcast.auto.content_saved').($job['type']==='draft'?'':' — '.achbotMessage('broadcast.composer.type_'.$job['type']))]
     ];
     if ($facts!==null) $rows[]=[achbotMessage('admin_rich.broadcast_eligible'),number_format($facts['count'])];
     $blocks=[Rich\facts($rows,'right'),...achbotBroadcastWorkingScheduleBlocks($d['schedule'])];
+    foreach (achbotPromotionCopyReviewLines($d,$now) as $line) $blocks[]=Rich\paragraph($line);
+    if (!empty($d['copy_schedule_unknown'])) $blocks[]=Rich\paragraph(achbotMessage('broadcast.composer.schedule_required'));
     if ($job['type']!=='draft') {
         $blocks[]=Rich\paragraph(achbotBroadcastButtonSummary($job));
         if ($facts!==null && ($buttons=achbotBroadcastButtonRows($job))) {
@@ -131,6 +134,7 @@ function achbotBroadcastWorkingDurationSet(array &$e,int $value): void {
     unset($e['duration'],$e['unit']);
 }
 function achbotBroadcastWorkingSelectMode(array &$d,string $mode): void {
+    unset($d['copy_schedule_unknown']);
     if ($mode==='now') {
         if ($d['id']!==null) throw new DomainException('automation_edit_requires_schedule');
         $d['schedule']=null;return;
@@ -198,7 +202,7 @@ function achbotBroadcastWorkingView(mysqli $db,array $e,int $now): array {
         $add(achbotMessage('broadcast.auto.confirm_transition'),'purpose_confirm');
     } elseif ($screen==='schedule') {
         $title=achbotMessage('broadcast.composer.schedule');$c=$d['schedule'];
-        $blocks[]=Rich\paragraph(achbotBroadcastWorkingMode($c));
+        $blocks[]=Rich\paragraph(!empty($d['copy_schedule_unknown'])?achbotMessage('broadcast.composer.schedule_required'):achbotBroadcastWorkingMode($c));
         array_push($blocks,...achbotBroadcastWorkingScheduleBlocks($c));
         $add(achbotMessage('broadcast.composer.choose_mode'),'mode');
         if ($c!==null) {
@@ -215,7 +219,7 @@ function achbotBroadcastWorkingView(mysqli $db,array $e,int $now): array {
         }
     } elseif ($screen==='mode') {
         $title=achbotMessage('broadcast.composer.choose_mode');
-        $c=$d['schedule'];$selected=$e['choice']??($c===null?'now':($c['mode']==='condition'?'condition':($c['period_seconds']>0?'repeat':'once')));
+        $c=$d['schedule'];$selected=$e['choice']??(!empty($d['copy_schedule_unknown'])?null:($c===null?'now':($c['mode']==='condition'?'condition':($c['period_seconds']>0?'repeat':'once'))));
         foreach (['now'=>'immediate','once'=>'once','repeat'=>'repeat','condition'=>'condition'] as $choice=>$label) {
             if ($d['id']!==null && $choice==='now') continue;
             $add(($choice===$selected?'✅ ':'').achbotMessage('broadcast.auto.'.$label),'pick_'.$choice);
@@ -317,6 +321,12 @@ function achbotBroadcastWorkingExit(array $cached,array $e,bool $save,int $now):
             achbotBroadcastRequireOperationsLocked($db,$actor,$primary);
             if ($save) achbotPromotionWorkingSaveLocked($db,$actor,$primary,$e);
         },$update)===null) throw new DomainException('broadcast_draft_stale');
+    if (!$save && isset($e['copy_return'])) {
+        $source=$e['copy_return'];
+        if ($source['kind']==='rule') achbotAutomationRuleView($connection,$actor,(int)$message_id,$source['id']);
+        else achbotBroadcastDispatchDetail($connection,$actor,(int)$message_id,$source['id'],achbotBroadcastDispatchBack($connection,$actor,$source['id']));
+        return;
+    }
     if (!$save && ($e['draft']['id']??null)!==null) {
         achbotAutomationRuleView($connection,$actor,(int)$message_id,$e['draft']['id']);return;
     }
@@ -550,7 +560,8 @@ function achbotBroadcastWorkingAction(mysqli $db,array &$e,string $action,int $n
 function achbotBroadcastWorkingHandle(mysqli $db,int $actor,int $primary,array $cached,$update): bool {
     $cb=isset($update->callback_query);$action=$update->callback_query->data??null;
     $working=($cached['step']??'')==='broadcastCompose';$entry=$cb&&is_string($action)&&
-        ($action==='broadcastStart'||$action==='broadcastAutoDrafts_0'||preg_match('/^broadcastAutoEdit_[1-9][0-9]*_[a-f0-9]{32}$/D',$action)||
+        ($action==='broadcastStart'||$action==='broadcastAutoDrafts_0'||preg_match('/^broadcastAuto(?:Edit|Copy)_[1-9][0-9]*_[a-f0-9]{32}$/D',$action)||
+            preg_match('/^broadcastCopyDispatch_[1-9][0-9]*_[a-f0-9]{24}$/D',$action)||
             preg_match('/^broadcastDraftReturn_[a-f0-9]{16}$/D',$action));
     $own=$cb&&is_string($action)&&str_starts_with($action,'broadcastW_');
     if (!$entry&&!$own&&!$working) return false;
@@ -607,8 +618,21 @@ function achbotBroadcastWorkingHandle(mysqli $db,int $actor,int $primary,array $
             $browser=achbotGroupDraftBrowse(null,'broadcast');$browser['broadcast_origin']=$origin;
             achbotGroupRouteShow($cached,$browser,true,$now);return true;
         }
-        $draft=achbotBroadcastWorkingDraft();
-        if (preg_match('/^broadcastAutoEdit_([1-9][0-9]*)_([a-f0-9]{32})$/D',$action,$m)) {
+        $draft=achbotBroadcastWorkingDraft();$copyReturn=null;
+        if (preg_match('/^broadcastCopyDispatch_([1-9][0-9]*)_([a-f0-9]{24})$/D',$action,$m)) {
+            $id=(int)$m[1];$job=achbotBroadcastDispatchRead($db,$id);
+            if (!$job || !hash_equals(achbotBroadcastCopyFingerprint($job),$m[2])) throw new DomainException('broadcast_draft_stale');
+            $draft=achbotBroadcastCopyDraft($job);
+            $copyReturn=['kind'=>'dispatch','id'=>$id];
+        } elseif (preg_match('/^broadcastAutoCopy_([1-9][0-9]*)_([a-f0-9]{32})$/D',$action,$m)) {
+            $id=(int)$m[1];$rule=achbotProviderRow($db,'SELECT * FROM broadcast_automations WHERE id=?','i',[$id]);
+            if (!$rule || !hash_equals($rule['revision'],$m[2])) throw new DomainException('automation_state_stale');
+            $job=achbotProviderRow($db,'SELECT * FROM send_list WHERE id=?','i',[(int)$rule['template_job_id']]);
+            if (!$job) throw new DomainException('automation_template_unavailable');
+            $draft=achbotBroadcastCopyDraft($job,$rule);
+            $origin=achbotAutomationRuleOrigin($origin??['kind'=>'admin'],$id,achbotAutomationRuleCursor($origin,$id),$rule['state']);
+            $copyReturn=['kind'=>'rule','id'=>$id];
+        } elseif (preg_match('/^broadcastAutoEdit_([1-9][0-9]*)_([a-f0-9]{32})$/D',$action,$m)) {
             $rule=achbotProviderRow($db,'SELECT * FROM broadcast_automations WHERE id=?','i',[(int)$m[1]]);
             if (!$rule||!hash_equals($rule['revision'],$m[2])) throw new DomainException('automation_state_stale');
             $job=achbotProviderRow($db,'SELECT * FROM send_list WHERE id=?','i',[(int)$rule['template_job_id']]);
@@ -616,7 +640,9 @@ function achbotBroadcastWorkingHandle(mysqli $db,int $actor,int $primary,array $
             $origin=achbotAutomationRuleOrigin($origin??['kind'=>'admin'],$id,achbotAutomationRuleCursor($origin,$id),$rule['state']);
             $draft=achbotBroadcastWorkingDraft($rule,$job);
         }
-        achbotBroadcastWorkingShow($cached,achbotBroadcastWorkingSession($draft,null,$origin),true,$now);
+        $e=achbotBroadcastWorkingSession($draft,null,$origin);
+        if ($copyReturn!==null) $e['copy_return']=$copyReturn;
+        achbotBroadcastWorkingShow($cached,$e,true,$now);
     } catch (Throwable $error) {
         if (!$error instanceof DomainException && !$error instanceof InvalidArgumentException)
             error_log('achbot_broadcast_composer_unconfirmed actor='.$actor.' class='.get_class($error));
@@ -624,6 +650,7 @@ function achbotBroadcastWorkingHandle(mysqli $db,int $actor,int $primary,array $
             'broadcast_title_invalid','broadcast_title_too_long'=>'broadcast.composer.title_prompt',
             'broadcast_content_invalid'=>'broadcast.composer.content_required',
             'broadcast_group_unavailable'=>'broadcast.composer.audience_required',
+            'broadcast_purpose_invalid'=>'broadcast.composer.purpose',
             'automation_date'=>'broadcast.auto.date_invalid',
             'automation_minutes'=>'broadcast.auto.minutes_invalid',
             'automation_config'=>'broadcast.composer.schedule_required',

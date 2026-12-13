@@ -12,15 +12,37 @@ function achbotBroadcastWorkingDraft(?array $rule=null,?array $job=null): array 
         if ($job===null || (int)$job['state']!==5 || (int)$job['id']!==(int)$rule['template_job_id'] ||
             !in_array($rule['state'],['active','paused','review'],true))
             throw new DomainException('automation_template_unavailable');
-        $fields=array_intersect_key($job,$fields);
     }
+    if ($job!==null) $fields=array_intersect_key($job,$fields)+$fields;
     return ['mode'=>'broadcast','id'=>$rule===null?null:(int)$rule['id'],
         'revision'=>$rule===null?null:hash('sha256',$rule['revision']),
-        'title'=>(string)($job['title']??''),'group'=>$job===null?null:achbotBroadcastSnapshotGroup(achbotBroadcastDraftSnapshot($job)),
-        'purpose'=>$job['delivery_purpose']??'marketing','content'=>$fields,
+        'title'=>(string)($job['title']??''),'group'=>$job===null || ($snapshot=achbotBroadcastDraftSnapshot($job))===null?null:achbotBroadcastSnapshotGroup($snapshot),
+        'purpose'=>$job===null?'marketing':($job['delivery_purpose']??null),'content'=>$fields,
         'buttons'=>achbotBroadcastButtonDefinition($job['button_definition']??null),
         'schedule'=>$rule===null?null:achbotAutomationRuleConfig($rule),
         'tracking'=>$job['tracking_seconds']??null,'attribution'=>$job['attribution_seconds']??null];
+}
+
+function achbotBroadcastCopyDraft(array $job,?array $rule=null): array {
+    if ($rule!==null && ((int)$job['state']!==5 || (int)$job['id']!==(int)$rule['template_job_id']))
+        throw new DomainException('automation_template_unavailable');
+    if ($rule===null && !in_array((int)$job['state'],[1,2,3,4],true))
+        throw new DomainException('broadcast_copy_unavailable');
+    $d=achbotBroadcastWorkingDraft(null,$job);
+    $d['title']=achbotPromotionDraftCopyTitle($d['title']!==''?$d['title']:achbotMessage('payment.promotions.draft_untitled'));
+    $d['copy_new']=true;
+    if ($rule!==null) $d['schedule']=achbotAutomationRuleConfig($rule);
+    elseif ($job['automation_id']!==null) {
+        $config=achbotAutomationDraftConfig($job);
+        if ($config===null) $d['copy_schedule_unknown']=true;
+        else $d['schedule']=achbotAutomationConfig($config);
+    } elseif ($job['audience_frozen_at']===null) {
+        // The legacy row cannot establish the originally reviewed delivery mode.
+        $d['copy_schedule_unknown']=true;
+    }
+    if (!achbotBroadcastDispatchContentAvailable($job))
+        $d['content']=achbotBroadcastWorkingDraft()['content'];
+    return $d;
 }
 
 function achbotBroadcastWorkingTarget(mysqli $db,array $draft,bool $locked=false): ?array {
@@ -60,6 +82,7 @@ function achbotBroadcastWorkingFacts(mysqli $db,int $actor,int $primary,array $e
     $snapshot=achbotBroadcastSnapshot($db,$d['group'],$now,$locked);
     if ($snapshot===null) throw new DomainException('broadcast_group_unavailable');
     if (!in_array($d['purpose'],['marketing','service'],true)) throw new DomainException('broadcast_purpose_invalid');
+    if (!empty($d['copy_schedule_unknown'])) throw new DomainException('automation_config');
     $config=$d['schedule'];
     if ($config!==null) {
         if (($config['mode']??null)==='condition' && ($config['start_at']??null)===0) $config['start_at']=$now;

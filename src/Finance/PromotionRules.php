@@ -24,7 +24,17 @@ function achbotPromotionRuleConfig(array $rule,int $now): array {
         throw new InvalidArgumentException($mode==='coupon'?'promotion_coupon_audience_migration':'promotion_campaign_audience_migration');
     if ($mode==='coupon' && achbotCouponTargetMigrationRequired($rule))
         throw new InvalidArgumentException('promotion_coupon_target_migration');
+    if ($mode==='campaign') $optional[]='authoring';
     achbotAudienceFields($c,['routes','stack'],$optional);
+    if (array_key_exists('authoring',$c)) {
+        $a=$c['authoring'];
+        if (!is_array($a)) throw new InvalidArgumentException('promotion_authoring');
+        achbotAudienceFields($a,[],['initial_quota','start_on_activation','relative_duration']);
+        if (array_key_exists('initial_quota',$a)) achbotAudienceInt($a['initial_quota'],-1,2147483647);
+        if (array_key_exists('start_on_activation',$a) && !is_bool($a['start_on_activation']))
+            throw new InvalidArgumentException('promotion_authoring');
+        if (array_key_exists('relative_duration',$a)) achbotAudienceInt($a['relative_duration'],1);
+    }
     foreach (['public_title','public_description'] as $key) if (array_key_exists($key,$c)) {
         if (!is_string($c[$key]) || !mb_check_encoding($c[$key],'UTF-8') ||
             trim($c[$key])==='' || mb_strlen($c[$key],'UTF-8')>($key==='public_title'?255:4096))

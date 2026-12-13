@@ -118,13 +118,47 @@ function achbotPromotionDraftWriteLocked(mysqli $db,int $actor,int $primary,stri
     $n=$q->affected_rows;$q->close();
     if ($n!==1 || $db->warning_count!==0) throw new RuntimeException('promotion_draft_write');
 }
+/** A clone is authored content, not a replay of the source's admission,
+ * remaining allowance, or history. Legacy rows may retain only resolved
+ * instants and remaining quota; never invent missing authoring intent. */
+function achbotPromotionDraftCopyTitle(string $title): string {
+    return mb_substr(achbotMessage('payment.promotions.copy_title',['title'=>$title]),0,255,'UTF-8');
+}
+function achbotCampaignCopyDraft(array $row,int $now): array {
+    $draft=achbotPromotionAdminDraft($row,'campaign',$now,true);
+    $draft['id']=$draft['revision']=null;
+    $draft['title']=achbotPromotionDraftCopyTitle($draft['title']);
+    $authoring=$draft['config']['authoring']??[];
+    unset($draft['config']['authoring']);
+    // expire_count is live remaining allowance, not the original configured total.
+    $draft['remaining']=$draft['original_remaining']=$authoring['initial_quota']??null;
+    if (!empty($authoring['start_on_activation'])) $draft['start']=0;
+    if (isset($authoring['relative_duration'])) {
+        $draft['relative_duration']=$authoring['relative_duration'];$draft['end']=null;
+    }
+    $draft['remaining_changed']=false;
+    $draft['schedule_changed']=true;
+    $draft['copy_new']=true;
+    return $draft;
+}
+function achbotPromotionCopyReviewLines(array $draft,int $now): array {
+    if (empty($draft['copy_new'])) return [];
+    $lines=[achbotMessage('payment.promotions.copy_review')];
+    if ($draft['mode']==='campaign' && $draft['remaining']===null)
+        $lines[]=achbotMessage('payment.promotions.copy_quota_unknown');
+    $past=$draft['mode']==='broadcast'
+        ? (($draft['schedule']['start_at']??0)>0 && $draft['schedule']['start_at']<=$now)
+        : (($draft['start']??0)>0 && $draft['start']<=$now || isset($draft['end']) && $draft['end']<=$now);
+    if ($past) $lines[]=achbotMessage('payment.promotions.copy_past_schedule');
+    return $lines;
+}
 /** Explicit-save editors keep the working definition and its last saved
  * identity separate. The working row is only a preview input; it is not
  * a durable draft until the editor explicitly saves or confirms it. */
 function achbotPromotionWorkingState(array $draft,?array $saved=null): array {
     return ['draft'=>$draft,'working_key'=>$saved['draft_key']??bin2hex(random_bytes(16)),
         'working_revision'=>bin2hex(random_bytes(16)),'saved_revision'=>$saved['revision']??null,
-        'baseline'=>achbotPromotionWorkingHash($draft)];
+        'baseline'=>$saved===null && !empty($draft['copy_new'])?'':achbotPromotionWorkingHash($draft)];
 }
 function achbotPromotionWorkingHash(array $draft): string {
     return hash('sha256',achbotServiceJson($draft));

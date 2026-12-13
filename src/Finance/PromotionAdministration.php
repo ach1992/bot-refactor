@@ -42,7 +42,8 @@ function achbotPromotionAdminDraft(?array $row,string $mode,int $now,bool $inspe
 function achbotPromotionAdminValidationRow(array $draft,?array $current,int $now): array {
     // New relative starts describe activation, not the time the editor opened.
     // Resolve only a local candidate, leaving the preview token/draft stable.
-    if ($draft['id']===null && $draft['start']===0) $draft['start']=$now;
+    $startOnActivation=$draft['id']===null && $draft['start']===0;
+    if ($startOnActivation) $draft['start']=$now;
     if (isset($draft['relative_duration'])) {
         $duration=achbotAudienceInt($draft['relative_duration'],1,PHP_INT_MAX-$draft['start']);
         $draft['end']=$draft['start']+$duration;
@@ -54,6 +55,23 @@ function achbotPromotionAdminValidationRow(array $draft,?array $current,int $now
     if ($mode==='coupon' && (achbotCouponTargetMigrationRequired($draft) ||
         ($current!==null && achbotCouponTargetMigrationRequired($current))))
         throw new InvalidArgumentException('promotion_coupon_target_migration');
+    if ($mode==='campaign') {
+        // Preserve known authoring intent independently of live counters.
+        // Never infer initial quota or a relative date from a legacy row.
+        $authoring=$current===null?[]:(achbotPromotionRuleConfig($current,$now)['authoring']??[]);
+        if ($current===null) {
+            if (is_int($draft['remaining'])) $authoring['initial_quota']=$draft['remaining'];
+            $authoring['start_on_activation']=$startOnActivation;
+            if (isset($draft['relative_duration'])) $authoring['relative_duration']=$draft['relative_duration'];
+        } elseif (!empty($draft['schedule_changed'])) {
+            if ((int)$current['starts_at']!==$draft['start']) $authoring['start_on_activation']=false;
+            $oldEnd=$current['ends_at']===null?null:(int)$current['ends_at'];
+            if ((int)$current['starts_at']!==$draft['start'] || $oldEnd!==$draft['end'])
+                unset($authoring['relative_duration']);
+        }
+        unset($draft['config']['authoring']);
+        if ($authoring) $draft['config']['authoring']=$authoring;
+    }
     $config=json_encode($draft['config'],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
     if ($mode==='coupon' && $current!==null) {
         if ($current['rule_mode']!=='coupon') throw new DomainException('promotion_editor_closed');
@@ -81,6 +99,8 @@ function achbotPromotionAdminValidationRow(array $draft,?array $current,int $now
     if ($title==='' || !mb_check_encoding($title,'UTF-8') || mb_strlen($title,'UTF-8')>255)
         throw new InvalidArgumentException('promotion_title');
     foreach (['amount','min','cap'] as $key) achbotAudienceInt($draft[$key],0,2147483647);
+    if ($mode==='campaign' && $draft['id']===null && $draft['remaining']===null)
+        throw new DomainException('promotion_copy_quota_unknown');
     foreach (['remaining','limit'] as $key) achbotAudienceInt($draft[$key],-1,2147483647);
     achbotAudienceInt($draft['priority'],-2147483648,2147483647);
     achbotAudienceInt($draft['start']);

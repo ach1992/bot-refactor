@@ -83,6 +83,10 @@ function achbotCommercialExit(array $cached,array $e,bool $save,int $now): void 
     } elseif (isset($e['return_draft'])) {
         $next=achbotGroupDraftListState($connection,$actor,$primary,$e['return_draft']);
         $view=achbotGroupView($connection,$next,$actor,$primary,$now);
+    } elseif (isset($e['copy_return'])) {
+        $source=$e['copy_return'];
+        $next=achbotPromotionBrowseState($source);
+        $view=achbotPromotionDetailView($connection,$mode,$source['id'],nav:$source);
     } elseif ($e['draft']['id']!==null) {
         $next=achbotPromotionBrowseState($nav);
         $view=achbotPromotionDetailView($connection,$mode,$e['draft']['id'],nav:$nav);

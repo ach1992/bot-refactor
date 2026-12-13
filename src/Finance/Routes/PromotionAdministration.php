@@ -665,6 +665,18 @@ try {
         if (!achbotPromotionEditorTransition($userInfo,$e)) throw new DomainException('promotion_editor_stale');
         achbotPromotionEmit($view,true);return;
     }
+    if ($promoCallback && preg_match('/^promoCopy_campaign_([1-9][0-9]*)_([a-f0-9]{24})$/D',$data,$m)) {
+        $id=achbotPromotionInputInt($m[1],1);
+        $row=achbotPromotionAdminRule($connection,$id,'campaign');
+        if (!$row || !hash_equals(substr(achbotPromotionRuleRevision($row),0,24),$m[2]))
+            throw new DomainException('promotion_editor_stale');
+        $source=achbotPromotionUserNavigation($userInfo,'campaign',$id)??
+            achbotPromotionConfirmationNavigation('campaign',$id,null,null);
+        if (($source['back']['kind']??null)==='list') $source['back']['archived']=$row['archived_at']!==null;
+        $e=achbotCommercialWorking(achbotCampaignCopyDraft($row,$promoNow));
+        $e['copy_return']=$source;
+        achbotCommercialShow($userInfo,$e,true,$promoNow);return;
+    }
     if ($promoCallback && preg_match('/^promoEdit_(campaign|coupon|gift|topup|segment)_([0-9]+)(?:_([0-9]+)_(n|[a-f0-9]{16}))?$/D',$data,$m)) {
         $mode=$m[1];$id=achbotPromotionInputInt($m[2]);
         if ($mode==='segment') {
@@ -781,6 +793,7 @@ try {
         'promotion_target_unavailable'=>achbotMessage('payment.promotions.health_unavailable_target'),
         'discount_code_exists'=>achbotMessage('payment.promotions.error_code_exists'),
         'promotion_draft_target_changed','promotion_editor_stale','promotion_draft_stale','promotion_preview_stale'=>achbotMessage('payment.promotions.error_stale'),
+        'promotion_copy_quota_unknown'=>achbotMessage('payment.promotions.copy_quota_unknown'),
         'promotion_capacity_changed','promotion_capacity_below_holds_or_restore'=>achbotMessage('payment.promotions.error_capacity_changed'),
         'audience_empty_group'=>achbotMessage('payment.promotions.empty_group_error'),
         'promotion_user_ids'=>achbotMessage('payment.promotions.ids_invalid'),

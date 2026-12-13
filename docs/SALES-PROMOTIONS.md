@@ -23,6 +23,18 @@ pausing is never a modification of an issued invoice or funded service.
 
 ## Configure a campaign
 
+The campaign detail action «کپی به پیش‌نویس جدید» opens a fresh, actor-private
+working definition using the existing campaign editor. No source rule, live
+quota, redemption, reservation or activation is changed. Authored benefits,
+customer copy, target and group references remain editable and are revalidated
+before confirmation. New campaign authoring retains the original configured
+quota and known relative scheduling intent in the campaign configuration;
+subsequent consumption is not a new original limit. Legacy rows without that
+provenance keep their resolved dates visible and require explicit quota entry,
+not an inferred initial total from remaining capacity. Past dates are flagged.
+Saving the new definition creates a draft only; final review and confirmation
+use the normal activation owner.
+
 - The administrative title is private; optional public title and description
   are displayed as literal customer copy for eligible offers. Catalogue
   previews use the same campaign calculation and batched membership/capacity
@@ -549,6 +561,16 @@ gain retrospective marketing classification. The Package 4 cutover retires
 obsolete unadmitted legacy drafts rather than migrating them into the new editor.
 
 ## Broadcasts and notifications
+
+The same copy-to-new-draft action is available on independent dispatch and
+automation details (including retained history). An automation copy takes the
+current authored template and schedule; an occurrence copy takes that
+occurrence's locally recorded content and configuration, not a later template
+or remote message readback. It never carries delivery history, attributed
+operations, previous recipients, confirmation identity or tracking tokens into
+the new definition. Missing legacy audience/purpose or original scheduling
+evidence remains unresolved for review; no automatic send or live rule change.
+The existing actor-private composer owns editing, saving and confirmation.
 
 The shared actor-private working composer opens without a durable draft or
 dispatch. It edits title, original content, audience, purpose, delivery mode,
