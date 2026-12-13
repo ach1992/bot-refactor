@@ -273,6 +273,13 @@ try {
             'historical'=>achbotAutoRenewQuoteThresholds(['policy'=>['automatic_renewal'=>[]]]),
             'bad_pinned'=>achbotAutoRenewQuoteThresholds(['policy'=>['automatic_renewal'=>['thresholds'=>null]]])];
     }
+    elseif ($x['op']==='subject_facts') {
+        $obs=achbotServiceObservation((object)$x['remote'],$x['username']??'subject');
+        $facts=achbotServiceEntitlementFacts($obs,(int)$x['now']);
+        $r=['facts'=>$facts,'volume_comparisons'=>array_map(
+            static fn($p)=>achbotServiceRemainingPercentCompare($facts['volume_ratio'],$p),$x['percentages']??[]),
+            'lifecycle'=>achbotServiceLifecycle($obs,(int)$x['now'],['time_seconds'=>0,'volume_bytes'=>0])];
+    }
     elseif ($x['op']==='gateway_history') {
         require_once $argv[1].'/src/Finance/PaymentLifecycle.php';
         $r=achbotCustomerHistoryCount($db,(int)$x['owner'],(string)$x['metric'],0,'older',false,time());
@@ -2316,6 +2323,41 @@ def main():
                 b=threshold({'autoRenewHours':'0','autoRenewGiB':'0'},now+7200,214748365)['lifecycle']
                 assert {k:v for k,v in a.items() if k!='renew'}=={k:v for k,v in b.items() if k!='renew'}
                 cases.append(mode+'_auto_threshold_exact_bounds_zero_unlimited_and_warning_independence')
+                # The original normalized provider observation, not a local
+                # plan, proves current finite/unlimited entitlement. Commercial
+                # facts must not turn missing or inconsistent evidence into a
+                # positive before-end fact or a zero percentage.
+                def subject(*,status='active',expiry=now+60,quota=3,used=2,username='subject',percentages=(0,33,34,100)):
+                    return php(mode,'subject_facts',now=now,remote={'username':username,'status':status,
+                        'expire':expiry,'data_limit':quota,'used_traffic':used},percentages=list(percentages))
+                f=subject()
+                assert f['facts']=={'ended':False,'time_unlimited':False,'volume_unlimited':False,
+                    'remaining_time':60,'remaining_volume':1,'time_ratio':None,'volume_ratio':[1,3]},f
+                assert f['volume_comparisons']==[1,1,-1,-1] and not f['lifecycle']['renew'],f
+                f=subject(quota=100,used=67,percentages=(32,33,34))
+                assert f['volume_comparisons']==[1,0,-1],f
+                f=subject(quota=9223372036854775807,used=0,percentages=(99,100))
+                assert f['volume_comparisons']==[1,0],f
+                f=subject(expiry=now,quota=100,used=0)
+                assert f['facts']['ended'] is True and f['facts']['remaining_time']==0 and f['lifecycle']['ended'],f
+                f=subject(expiry=now-1)
+                assert f['facts']['ended'] is True and f['facts']['remaining_time']==0,f
+                f=subject(expiry=None,quota=3,used=4,percentages=(0,1))
+                assert f['facts']['ended'] is True and f['facts']['remaining_volume']==0 and f['volume_comparisons']==[0,-1],f
+                for unlimited in (None,0):
+                    f=subject(expiry=unlimited,quota=unlimited)
+                    assert f['facts']=={'ended':False,'time_unlimited':True,'volume_unlimited':True,
+                        'remaining_time':None,'remaining_volume':None,'time_ratio':None,'volume_ratio':None},f
+                    assert all(v is None for v in f['volume_comparisons']) and not f['lifecycle']['renew'],f
+                for bad in (dict(status='disabled'),dict(status='on_hold'),dict(username='other'),
+                    dict(quota=-1),dict(used=-1),dict(expiry='invalid')):
+                    f=subject(**bad)
+                    assert all(v is None for v in f['facts'].values()) and all(v is None for v in f['volume_comparisons']),f
+                    assert not f['lifecycle']['renew'],f
+                for inconsistent in ('expired','limited'):
+                    f=subject(status=inconsistent)
+                    assert f['facts']['ended'] is None and not f['lifecycle']['ended'],f
+                cases.append(mode+'_subject_entitlement_native_units_unknown_unlimited_and_exact_percent')
                 # Isolate each test mode's scheduler from previously deferred
                 # conflict fixtures; no terminal evidence is changed.
                 sql("UPDATE service_operations SET next_attempt_at=DATE_ADD(NOW(6),INTERVAL 1 DAY) WHERE stage IN ('funded','prepared','dispatching','applied')")

@@ -88,17 +88,66 @@ function achbotAutoRenewQuoteThresholds(array $request): ?array {
     return is_array($p) && is_int($p['time_seconds']??null) && $p['time_seconds']>=0 &&
         is_int($p['volume_bytes']??null) && $p['volume_bytes']>=0?$p:null;
 }
-/** Warning and expiry/grace rules are independent of renewal thresholds. */
-function achbotServiceLifecycle(array $observation,int $now,?array $thresholds=null): array {
-    $out=['warning'=>'','renew'=>false,'ended'=>false];
+/** The numeric boundary owner is shared by ordinary scheduling and
+ * exact-subscription commercial facts. Null dimensions are unlimited;
+ * a null projection means that the observation cannot establish boundaries. */
+function achbotServiceBoundaries(array $observation,int $now): ?array {
     if (($observation['verified']??false)!==true ||
-        !in_array($observation['status']??null,['active','expired','limited'],true)) return $out;
+        !in_array($observation['status']??null,['active','expired','limited'],true)) return null;
     $expiry=$observation['expire']??null;$remaining=$observation['remaining']??null;
     if (!array_key_exists('expire',$observation) || !array_key_exists('remaining',$observation) ||
         ($expiry!==null && (!is_int($expiry) || $expiry<=0)) ||
-        ($remaining!==null && (!is_int($remaining) || $remaining<0))) return $out;
-    $endedTime=$expiry!==null && $expiry<=$now;
-    $endedQuota=$remaining!==null && $remaining===0;
+        ($remaining!==null && (!is_int($remaining) || $remaining<0))) return null;
+    return ['expiry'=>$expiry,'remaining_time'=>$expiry===null?null:max(0,$expiry-$now),
+        'remaining_volume'=>$remaining,'ended_time'=>$expiry!==null&&$expiry<=$now,
+        'ended_volume'=>$remaining!==null&&$remaining===0];
+}
+
+/** Read-only facts for one authenticated, identity-pinned subject.
+ * The caller must prove that the observation belongs to that exact
+ * current owner/reference/incarnation. Never construct it from a plan or
+ * orders_list.expire_date. A missing measurement is distinct from unlimited.
+ * Time percentage stays unknown without verified current-cycle evidence.
+ * An expired/limited status with inconsistent positive boundaries cannot
+ * establish that the subscription is still before its end. */
+function achbotServiceEntitlementFacts(array $observation,int $now): array {
+    $unknown=['ended'=>null,'time_unlimited'=>null,'volume_unlimited'=>null,
+        'remaining_time'=>null,'remaining_volume'=>null,'time_ratio'=>null,'volume_ratio'=>null];
+    if ($now<=0 || ($b=achbotServiceBoundaries($observation,$now))===null) return $unknown;
+    $quota=$observation['quota']??null;$used=$observation['used']??null;
+    if (!array_key_exists('quota',$observation) || !is_int($used) || $used<0 ||
+        ($quota!==null && (!is_int($quota) || $quota<=0)) ||
+        ($quota===null && $b['remaining_volume']!==null) ||
+        ($quota!==null && $b['remaining_volume']!==max(0,$quota-$used))) return $unknown;
+    $ended=$b['ended_time']||$b['ended_volume'];
+    return ['ended'=>$ended?true:($observation['status']==='active'?false:null),
+        'time_unlimited'=>$b['expiry']===null,'volume_unlimited'=>$quota===null,
+        'remaining_time'=>$b['remaining_time'],'remaining_volume'=>$b['remaining_volume'],
+        'time_ratio'=>null,'volume_ratio'=>$quota===null?null:[$b['remaining_volume'],$quota]];
+}
+
+/** Exact comparison of a finite remaining/entitlement ratio to a whole
+ * percentage. Do not round the observed fraction before comparison.
+ * The existing percentage arithmetic avoids a wide multiplication. */
+function achbotServiceRemainingPercentCompare(?array $ratio,int $percent): ?int {
+    if ($percent<0 || $percent>100) throw new InvalidArgumentException('service_percentage_invalid');
+    if ($ratio===null) return null;
+    if (!array_is_list($ratio) || count($ratio)!==2 || !is_int($ratio[0]) || !is_int($ratio[1]) ||
+        $ratio[0]<0 || $ratio[1]<=0 || $ratio[0]>$ratio[1]) return null;
+    require_once __DIR__.'/../Purchase/AgentPricing.php';
+    [$remaining,$total]=$ratio;
+    $floor=achbotPercentageAmount($total,$percent);
+    return ($remaining<=>$floor) ?: ((($total%100)*$percent)%100===0?0:-1);
+}
+
+/** Warning and expiry/grace rules are independent of renewal thresholds.
+ * Preserve the existing scheduler/deletion policy: only numeric due
+ * boundaries authorize a command, never an ambiguous status alone. */
+function achbotServiceLifecycle(array $observation,int $now,?array $thresholds=null): array {
+    $out=['warning'=>'','renew'=>false,'ended'=>false];
+    if (($b=achbotServiceBoundaries($observation,$now))===null) return $out;
+    $expiry=$b['expiry'];$remaining=$b['remaining_volume'];
+    $endedTime=$b['ended_time'];$endedQuota=$b['ended_volume'];
     $out['ended']=$endedTime || $endedQuota;
     if ($expiry!==null && $expiry<$now+129600) $out['warning']='time';
     elseif ($remaining!==null && $remaining<0.5*1073741824) $out['warning']='quota';

@@ -50,6 +50,24 @@ separate facts. No change to the existing auto-renew thresholds or
 ordinary renewal availability. Direct out-of-product edits to consent
 state are not supported evidence of uninterrupted consent.
 
+## Exact subscription entitlement evidence
+
+The existing lifecycle owner also provides a read-only projection of current
+entitlement from an authenticated, identity-pinned Native observation.
+Numeric expiry and quota boundaries are shared with ordinary scheduling.
+Current finite remaining seconds and bytes, unlimited flags and the exact
+remaining-volume fraction are separate facts. Unverified, disabled or
+on-hold observations cannot establish a positive before-end fact. An
+expired/limited status inconsistent with positive boundaries does not prove
+that the subject is still before end. Percentage comparisons use exact
+integer arithmetic; unlimited and unknown dimensions have no percentage.
+Time percentage remains unknown until the actual current cycle denominator
+can be proved. A plan duration or original account creation date is not that
+proof. The projection neither discovers the subject nor authorizes a renewal:
+its caller must establish the current owner, reference and Native
+incarnation. This foundation is not an enabled commercial condition or a
+change to ordinary eligibility, scheduling or customer presentation.
+
 ## Funding and execution
 
 Under the original physical account lease, revalidate owner, order, current

@@ -148,6 +148,7 @@ SERVICE_REQUIRED_CASES = {
         'actual_scoped_volume_manual_checkout_draft',
         'historical_prepaid_claim_no_adoption_or_new_effect',
         'automatic_renewal_without_historical_table',
+        'subject_entitlement_native_units_unknown_unlimited_and_exact_percent',
         'commercial_quote_auto_wallet_sufficiency_native_oracle',
         'automatic_renewal_alias_single_charge_original_notice',
         'terminal_automatic_renewal_and_low_wallet_report_retention',
