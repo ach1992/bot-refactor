@@ -2798,10 +2798,9 @@ if (preg_match('/^(toggleAutoRenew|adminToggleAutoRenew)(\d+)$/', $data, $match)
             alert(\achbotMessage('admin_settings.config.get_order_detail_keys.alert.8338c921ca'),true);return;
         }
         $owner=(int)$order['userid'];
-        $stmt=$connection->prepare('UPDATE orders_list SET autoRenew=? WHERE id=? AND userid=? AND autoRenew=? AND status=1');
-        $stmt->bind_param('siis',$new,$orderId,$owner,$current);
-        if (!$stmt->execute() || $stmt->affected_rows!==1) {$stmt->close();throw new RuntimeException('renew_consent_update_unconfirmed');}
-        $stmt->close();$commitAttempted=true;
+        require_once __DIR__.'/src/Subscription/RenewalConsent.php';
+        $new=achbotRenewConsentToggleLocked($connection,$orderId,$owner,$current);
+        $commitAttempted=true;
         if (!$connection->commit()) throw new RuntimeException('renew_consent_commit_unknown');
         $begun=false;
     } catch (Throwable $error) {

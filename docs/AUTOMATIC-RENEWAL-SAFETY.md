@@ -32,6 +32,24 @@ and grace policy is unchanged. A threshold exceeding the renewed entitlement
 can make a later cycle due again. Unverified observations or malformed
 explicit settings do not authorize a new command.
 
+## Continuous per-subscription consent evidence
+
+The existing on/off setting remains the scheduling authority. Native
+customer/admin enable transitions record the actual UTC epoch-microsecond
+start of the uninterrupted local opt-in. Explicit disable, low-wallet
+refusal, refunded automatic renewal, deletion fences and plan transitions
+that clear consent also clear the start evidence atomically. A renewal or
+compatible change that retains consent does not restart the interval.
+The adjacent upgrade records a conservative observation baseline for
+already enabled active references, not an invented original enable date.
+A requested earlier interval remains unknown unless the start is known.
+The fact refers to the current owned reference; verified Native incarnation
+is a separate requirement for a same-subscription incentive. The global
+renewal switch, actual successful cycles and Wallet funding remain
+separate facts. No change to the existing auto-renew thresholds or
+ordinary renewal availability. Direct out-of-product edits to consent
+state are not supported evidence of uninterrupted consent.
+
 ## Funding and execution
 
 Under the original physical account lease, revalidate owner, order, current

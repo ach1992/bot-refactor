@@ -6,6 +6,7 @@ require_once __DIR__.'/Ownership.php';
 require_once __DIR__.'/../Panel/ServiceLifecycle.php';
 require_once __DIR__.'/../Purchase/AgentPricing.php';
 require_once __DIR__.'/../Finance/PromotionRules.php';
+require_once __DIR__.'/../Subscription/RenewalConsent.php';
 
 /** Same existing cycle and discount policy; no payment invoice or second
  * renewal executor. The scheduler receives a durable service operation ID. */
@@ -137,7 +138,7 @@ function achbotServiceAutoRenewAdmit(mysqli $db,int $orderId,int $userId,array $
             $s=achbotProviderStatement($db,"UPDATE service_operations SET failure_code='wallet_balance_insufficient'
                 WHERE id=? AND stage='cancelled'",'i',[$refusal]);$n=$s->affected_rows;$s->close();
             if ($n!==1) throw new RuntimeException('service_auto_refusal_write');
-            $s=achbotProviderStatement($db,"UPDATE orders_list SET autoRenew='off' WHERE id=? AND userid=? AND autoRenew='on'",
+            $s=achbotProviderStatement($db,'UPDATE orders_list SET '.achbotRenewConsentAssignment('off')." WHERE id=? AND userid=? AND autoRenew='on'",
                 'ii',[$orderId,$userId]);$n=$s->affected_rows;$s->close();
             if ($n!==1) throw new RuntimeException('service_auto_disable_unconfirmed');
             [$refused,$original]=achbotServiceReadLocked($db,$userId,$refusal);

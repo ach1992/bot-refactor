@@ -14,6 +14,7 @@ require_once __DIR__.'/PaymentLifecycle.php';
 require_once __DIR__.'/../Panel/ProviderRuntime.php';
 require_once __DIR__.'/../Purchase/OrderWrites.php';
 require_once __DIR__.'/../Services/Ownership.php';
+require_once __DIR__.'/../Subscription/RenewalConsent.php';
 
 
 if (!function_exists('payTypeToDescription')) {
@@ -737,8 +738,8 @@ function achbotAutoRenewPrepareDeletion(mysqli $db, int $orderId,?array $expecte
         if ($nativeClaim!==null) $nativeClaim($db,$order,$expiredPhysical?$subjects:null);
         // Durable deletion fence before remote DELETE. Any uncertain remote
         // result cannot cause an unattended repeated delete or new renewal.
-        $stmt=$db->prepare("UPDATE orders_list SET status=0,autoRenew='off'
-            WHERE id=? AND status=1");
+        $stmt=$db->prepare('UPDATE orders_list SET status=0,'.achbotRenewConsentAssignment('off').
+            ' WHERE id=? AND status=1');
         foreach ($subjects as $subject) {
             $id=(int)$subject['id'];
             $stmt->bind_param('i',$id);

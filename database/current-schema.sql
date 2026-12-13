@@ -248,6 +248,8 @@ CREATE TABLE `orders_list` (
   `provider_effect_id` bigint(20) unsigned DEFAULT NULL,
   `provider_remote_user_id` bigint(20) unsigned DEFAULT NULL,
   `provider_remote_created_at` varchar(40) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
+  `auto_renew_since_us` bigint(20) unsigned DEFAULT NULL,
+  `auto_renew_start_known` tinyint(1) NOT NULL DEFAULT 0,
   PRIMARY KEY (`id`),
   KEY `idx_remark_userid` (`remark`,`userid`),
   KEY `idx_orders_status_notif` (`status`,`notif`),

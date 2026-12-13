@@ -61,6 +61,7 @@ NATIVE_TESTS = (
     ("current_support", "test_current_support.py"),
     ("current_channel_exemption", "test_current_channel_exemption.py"),
     ("current_subscription_actions", "test_current_subscription_actions.py"),
+    ("renewal_consent", "test_renewal_consent.py"),
     ("native_import_name_reuse", "test_post_v9_import_name_reuse.py"),
     ("native_import_alias_duplicate", "test_post_v9_import_alias_duplicate.py"),
     ("operational_report_fanout", "test_operational_report_fanout.py"),
@@ -481,6 +482,13 @@ REQUIRED_CURRENT_CASES = {
 
 # These suites expose single-scenario evidence rather than strict/off pairs.
 REQUIRED_SCENARIOS = {
+    "renewal_consent": (
+        "migration_observed_baseline_and_fresh_schema",
+        "continuous_fact_exact_boundary_and_unknown",
+        "toggle_owner_cas_and_transaction_rollback",
+        "re_enable_new_interval_and_independent_reference",
+        "ordinary_change_preserves_and_clear_ends_interval",
+    ),
     "broadcast_composer": (
         "migration_rejects_conflict_and_preserves_admitted_unknown_history",
         "working_editor_does_not_create_draft_or_job",

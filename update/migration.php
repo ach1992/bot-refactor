@@ -3,19 +3,30 @@ declare(strict_types=1);
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 
 /** Adjacent v0.18.3 transition. Existing automation/template/occurrence
- * identities and all original financial/delivery evidence stay in place. */
+ * identities and all original financial/delivery evidence stay in place.
+ * Establish conservative subscription opt-in continuity evidence. */
 $check="((campaign_id IS NULL AND campaign_stage_key IS NULL AND campaign_stage_position IS NULL) OR (campaign_id IS NOT NULL AND campaign_id>0 AND campaign_stage_key IS NOT NULL AND campaign_stage_key REGEXP '^[a-f0-9]{32}$' AND campaign_stage_position IS NOT NULL AND mode='schedule' AND period_seconds=0 AND cooldown_seconds=0))";
 $inspect=static function(mysqli $db) use($check): string {
-    $table=$db->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='broadcast_automations' AND ENGINE='InnoDB'")->fetch_row();
-    if ((int)$table[0]!==1) return 'incompatible';
+    $table=$db->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('broadcast_automations','orders_list') AND ENGINE='InnoDB'")->fetch_row();
+    if ((int)$table[0]!==2) return 'incompatible';
     $columns=$db->query("SELECT COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT,COLLATION_NAME FROM information_schema.COLUMNS
         WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='broadcast_automations' AND COLUMN_NAME IN
         ('campaign_id','campaign_stage_key','campaign_stage_position') ORDER BY COLUMN_NAME")->fetch_all(MYSQLI_ASSOC);
     $constraints=$db->query("SELECT CONSTRAINT_NAME,CONSTRAINT_TYPE FROM information_schema.TABLE_CONSTRAINTS
         WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='broadcast_automations' AND CONSTRAINT_NAME IN
         ('uq_broadcast_campaign_stage','fk_broadcast_campaign_stage','ck_broadcast_campaign_stage') ORDER BY CONSTRAINT_NAME")->fetch_all(MYSQLI_ASSOC);
-    if (!$columns && !$constraints) return 'before';
-    if (count($columns)!==3 || count($constraints)!==3) return 'partial';
+    $consent=$db->query("SELECT COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT,COLLATION_NAME FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='orders_list' AND COLUMN_NAME IN
+        ('auto_renew_since_us','auto_renew_start_known') ORDER BY COLUMN_NAME")->fetch_all(MYSQLI_ASSOC);
+    if (!$columns && !$constraints && !$consent) return 'before';
+    if (count($columns)!==3 || count($constraints)!==3 || count($consent)!==2) return 'partial';
+    $consentExpected=['auto_renew_since_us'=>['bigint(20) unsigned','YES','NULL'],
+        'auto_renew_start_known'=>['tinyint(1)','NO','0']];
+    foreach ($consent as $c) {
+        [$type,$nullable,$default]=$consentExpected[$c['COLUMN_NAME']];
+        if ($c['COLUMN_TYPE']!==$type || $c['IS_NULLABLE']!==$nullable ||
+            (string)($c['COLUMN_DEFAULT']??'NULL')!==$default || $c['COLLATION_NAME']!==null) return 'incompatible';
+    }
     $expected=['campaign_id'=>['int(11)',null],'campaign_stage_key'=>['char(32)','ascii_bin'],
         'campaign_stage_position'=>['int(10) unsigned',null]];
     foreach ($columns as $c) {
@@ -49,6 +60,15 @@ $inspect=static function(mysqli $db) use($check): string {
 return [
     'inspect'=>$inspect,
     'apply'=>static function(mysqli $db) use($check):void {
+        // The local consent baseline is observed at upgrade, not backdated
+        // to account creation. Complete it before the final stage DDL so
+        // interrupted migration is detected as partial, never as complete.
+        $db->query("ALTER TABLE orders_list
+            ADD COLUMN auto_renew_since_us bigint(20) unsigned DEFAULT NULL,
+            ADD COLUMN auto_renew_start_known tinyint(1) NOT NULL DEFAULT 0");
+        $db->query("UPDATE orders_list
+            SET auto_renew_since_us=TIMESTAMPDIFF(MICROSECOND,'1970-01-01 00:00:00',UTC_TIMESTAMP(6))
+            WHERE status=1 AND BINARY autoRenew='on'");
         $db->query("ALTER TABLE broadcast_automations
             ADD COLUMN campaign_id int(11) DEFAULT NULL,
             ADD COLUMN campaign_stage_key char(32) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,

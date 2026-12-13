@@ -1996,7 +1996,7 @@ def main():
 
                 # A scheduled renewal has no pays row, yet appears in the
                 # same admin inbox and can be explicitly finalized.
-                sql(f"UPDATE orders_list SET notif=1,autoRenew='on' WHERE id={oid}")
+                sql(f"UPDATE orders_list SET notif=1,autoRenew='on',auto_renew_since_us=1700000000000000,auto_renew_start_known=1 WHERE id={oid}")
                 native(oid)['used_traffic']=native(oid)['data_limit']
                 r=php(mode,'auto',order=oid);assert r['status']=='funded',r
                 aid=r['id'];faults.append('reset_unavailable')
@@ -2009,7 +2009,7 @@ def main():
                 confirm=confirmation(card,'attentionServiceCloseC_')
                 assert confirm==f'attentionServiceCloseC_{aid}'
                 r=resolve_op(aid);assert r['status']=='refunded',r
-                assert sql(f'SELECT autoRenew FROM orders_list WHERE id={oid}')=='off'
+                assert sql(f'SELECT autoRenew,auto_renew_since_us,auto_renew_start_known FROM orders_list WHERE id={oid}')=='off\tNULL\t0'
                 assert php(mode,'auto',order=oid)['status']=='ineligible'
                 sql(f"UPDATE orders_list SET autoRenew='on' WHERE id={oid}")
                 r=php(mode,'auto',order=oid);assert r['status']=='funded',r
@@ -2632,7 +2632,7 @@ DELIMITER ;
                 alias=php(mode,'alias',order=ao)
                 # Real admission and first dispatch must agree on the original
                 # configured threshold, including before any warning is sent.
-                sql(f"UPDATE orders_list SET fileid=7,notif=0,autoRenew='on' WHERE id IN ({ao},{alias})")
+                sql(f"UPDATE orders_list SET fileid=7,notif=0,autoRenew='on',auto_renew_since_us=1700000000000000,auto_renew_start_known=1 WHERE id IN ({ao},{alias})")
                 native(ao)['used_traffic']=native(ao)['data_limit']-1073741824
                 assert native(ao)['used_traffic']>=0
                 native(ao)['expire']=int(time.time())+7*86400
@@ -2684,6 +2684,7 @@ DELIMITER ;
                 retry(winner);php(mode,'step',id=winner,lost_ack=True)
                 step(mode,winner,'completed')
                 assert finance()==before and len(writes())==n+2 and len(requests)==reqs
+                assert sql(f'SELECT DISTINCT autoRenew,auto_renew_since_us,auto_renew_start_known FROM orders_list WHERE id IN ({ao},{alias})')=='on\t1700000000000000\t1'
                 cases.append(mode+'_auto_report_rollback_local_only_recovery')
                 assert sql("SELECT COUNT(*) FROM pays")==pays and sql("SELECT COUNT(*) FROM payment_attempts")==attempts
                 assert sql(f"SELECT COUNT(*) FROM wallet_entries WHERE source_kind='service_debit' AND source_ref='{winner}'")== '1'
@@ -2756,7 +2757,7 @@ DELIMITER ;
                 # and no synthetic paid invoice or remote write.
                 buy=issue(mode,'auto-low');fund(mode,buy);step(mode,buy,'applied');step(mode,buy,'completed')
                 lo=int(sql(f"SELECT order_id FROM service_effects WHERE source_kind='service_operation' AND source_ref='{buy}'"))
-                sql(f"UPDATE orders_list SET notif=1,autoRenew='on' WHERE id={lo}")
+                sql(f"UPDATE orders_list SET notif=1,autoRenew='on',auto_renew_since_us=1700000000000000,auto_renew_start_known=1 WHERE id={lo}")
                 native(lo)['used_traffic']=native(lo)['data_limit']
                 saved=sql("SELECT wallet FROM users WHERE userid=1001")
                 sql("UPDATE users SET wallet=0 WHERE userid=1001")
@@ -2766,13 +2767,13 @@ DELIMITER ;
                 sql("CREATE TRIGGER fixture_low_report_fail BEFORE INSERT ON payment_followup_intents FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture rollback'")
                 try:
                     assert php(mode,'auto',order=lo)['status']=='deferred'
-                    assert sql(f"SELECT autoRenew FROM orders_list WHERE id={lo}")=='on'
+                    assert sql(f"SELECT autoRenew,auto_renew_since_us,auto_renew_start_known FROM orders_list WHERE id={lo}")=='on\t1700000000000000\t1'
                     assert sql(f"SELECT COUNT(*) FROM service_operations WHERE command_kind='automatic_renewal_refusal' AND subject_order_id={lo}")=='0'
                     assert finance()==before and len(writes())==n
                 finally:sql('DROP TRIGGER fixture_low_report_fail')
                 php(mode,'auto',order=lo,lost_ack=True)
                 cases.append(mode+'_auto_low_wallet_report_rollback_and_lost_commit_ack')
-                assert sql(f"SELECT autoRenew FROM orders_list WHERE id={lo}")=='off'
+                assert sql(f"SELECT autoRenew,auto_renew_since_us,auto_renew_start_known FROM orders_list WHERE id={lo}")=='off\tNULL\t0'
                 assert finance()==before and len(writes())==n
                 sql(f"UPDATE users SET wallet={saved} WHERE userid=1001")
                 refusal=int(sql(f"SELECT id FROM service_operations WHERE command_kind='automatic_renewal_refusal' AND subject_order_id={lo}"))
