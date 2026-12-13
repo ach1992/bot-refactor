@@ -517,9 +517,9 @@ def verify_campaign_stages():
         assert 'تحویل در حال انجام' in timeline()
         sql(f"UPDATE broadcast_recipients SET delivery_state='acknowledged',attempted_at=UTC_TIMESTAMP(6),resolved_at=UTC_TIMESTAMP(6) WHERE broadcast_id={j}; UPDATE send_list SET state=3 WHERE id={j}")
         assert 'تحویل کامل (تأیید تلگرام)' in timeline()
-        sql(f"UPDATE broadcast_recipients SET delivery_state='unknown' WHERE broadcast_id={j} AND userid=1001; UPDATE broadcast_recipients SET delivery_state='rejected' WHERE broadcast_id={j} AND userid=1002")
+        sql(f"UPDATE broadcast_recipients SET delivery_state='unknown' WHERE broadcast_id={j} AND userid=1001; UPDATE broadcast_recipients SET delivery_state='rejected',error_code=403 WHERE broadcast_id={j} AND userid=1002")
         rendered=timeline();assert 'تحویل ناقص' in rendered and 'نتیجه تحویل نامعلوم' in rendered,rendered
-        sql(f"UPDATE broadcast_recipients SET delivery_state='unknown' WHERE broadcast_id={j}")
+        sql(f"UPDATE broadcast_recipients SET delivery_state='unknown',error_code=NULL WHERE broadcast_id={j}")
         rendered=timeline();assert 'نتیجه تحویل نامعلوم' in rendered and 'تحویل کامل' not in rendered
         sql(f"UPDATE broadcast_recipients SET delivery_state='skipped' WHERE broadcast_id={j}")
         assert 'بدون تحویل تأییدشده' in timeline()

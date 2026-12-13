@@ -329,17 +329,19 @@ function achbotPromotionSegmentDependencies(mysqli $db,int $id,int $now): array 
         }
     } finally {$q->close();}
     require_once __DIR__.'/../Broadcast/CampaignStages.php';
-    $q=achbotProviderStatement($db,"SELECT a.id,a.state,a.campaign_id,s.title,s.audience_snapshot
+    $q=achbotProviderStatement($db,"SELECT a.id,a.state,a.campaign_id,s.title,
+        JSON_VALUE(s.audience_snapshot,'$.id') AS group_id,
+        IF(JSON_VALUE(s.audience_snapshot,'$.kind')='campaign_stage',s.audience_snapshot,NULL) AS audience_snapshot
         FROM broadcast_automations a JOIN send_list s ON s.id=a.template_job_id
         WHERE JSON_VALUE(s.audience_snapshot,'$.kind') IN ('segment','campaign_stage') ORDER BY a.id");
     try {
         foreach ($q->get_result() as $r) {
-            $snapshot=achbotBroadcastDraftSnapshot($r);
             $future=in_array($r['state'],['active','paused','review'],true);
-            $linked=$snapshot['kind']==='campaign_stage';
+            $linked=$r['audience_snapshot']!==null;
             $found=false;
-            if (!$linked) $found=isset($affected[(int)$snapshot['id']]);
+            if (!$linked) $found=isset($affected[(int)$r['group_id']]);
             else {
+                $snapshot=achbotBroadcastDraftSnapshot($r);
                 $source=$snapshot['source'];
                 // Captured graph evidence retains historical dependencies
                 // even when the current group graph has since changed.
