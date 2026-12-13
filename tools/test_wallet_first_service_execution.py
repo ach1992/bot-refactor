@@ -1920,9 +1920,9 @@ def main():
                 review(confirm)
                 assert sql(f"SELECT CONCAT(stage,':',resolution_kind,':',cancelled_count) FROM service_operations WHERE id={op}")=='completed:refunded:2'
                 assert sql(f"SELECT IFNULL(successful_at_us,'NULL') FROM service_operations WHERE id={op}")=='NULL'
-                try:sql(f"UPDATE service_operations SET successful_at_us=1 WHERE id={op}")
-                except RuntimeError as error:assert 'ck_service_success_at' in str(error),error
-                else:raise AssertionError('partial resolution accepted a full-success clock')
+                rejected=subprocess.run(client,input=f"UPDATE service_operations SET successful_at_us=1 WHERE id={op}",text=True,encoding="utf-8",env=env,capture_output=True,timeout=15)
+                assert rejected.returncode!=0 and 'ck_service_success_at' in rejected.stderr,rejected
+                assert sql(f"SELECT IFNULL(successful_at_us,'NULL') FROM service_operations WHERE id={op}")=='NULL'
                 assert int(sql('SELECT ucount FROM server_info WHERE id=2'))==cap+2
                 assert int(sql('SELECT wallet FROM users WHERE userid=1001'))==bal+66
                 assert posts()==n
