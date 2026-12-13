@@ -127,7 +127,7 @@ function achbotStorageShowInventory(mysqli $db,int $actor,int $primary,int $mess
     if ($page<$last) $rows[]=achbotStorageButton(achbotMessage('broadcast.routes.broadcast_start.button.876ba507e6'),'st|i|'.($page+1));
     $rows[]=achbotStorageBack();achbotStorageEmit($actor,$message,$body,$rows);
 }
-function achbotStorageShowRequest(mysqli $db,int $actor,int $primary,int $message,array $r,string $notice=''): void {
+function achbotStorageShowRequest(mysqli $db,int $actor,int $primary,int $message,array $r,string $notice='',int $page=0): void {
     $role=achbotStorageRole($db,$actor,$primary,false);
     if (!achbotStorageCategoryAllowed($role,$r['category'])) return;
     $token=$r['token'];$version=$r['control_version'];$state=$r['state'];$rows=[];
@@ -172,7 +172,12 @@ function achbotStorageShowRequest(mysqli $db,int $actor,int $primary,int $messag
         } catch (RuntimeException $e) {/* An unsupported plan keeps its diagnostic and controls. */}
     }
     if ($r['last_reason']!==null) $blocks[]=Rich\paragraph(Rich\catalogLiteral(achbotMessageHtml('storage.reason',['code'=>$r['last_reason']])));
-    if ($state==='ready') $blocks[]=Rich\paragraph(achbotMessage('storage.confirm_note'));
+    if ($state==='ready') {
+        $advisory=achbotBroadcastCleanupDependencyPage(achbotStorageAdvertisingCleanupDependencies($db,$r),
+            $page,'st|r|'.$token.'|');
+        array_push($blocks,...$advisory['blocks']);array_push($rows,...$advisory['rows']);
+        $blocks[]=Rich\paragraph(achbotMessage('storage.confirm_note'));
+    }
     elseif (in_array($state,['previewing','queued'],true)) $blocks[]=Rich\paragraph(achbotMessage('storage.running_note'));
     $own=$actor===(int)$r['actor'];$stop=$own||achbotStorageAllowed($role);
     $actions=[];
@@ -276,9 +281,10 @@ function achbotStorageHandle(mysqli $db,int $actor,int $primary,array $cached,$u
                 if ($m[1]==='i') achbotStorageShowInventory($db,$actor,$primary,$message,$n);
                 else achbotStorageShowHistory($db,$actor,$primary,$message,$n);
             }
-        } elseif (preg_match('/^st\|r\|([a-f0-9]{32})$/D',$action,$m)) {
+        } elseif (preg_match('/^st\|r\|([a-f0-9]{32})(?:\|([0-9]+))?$/D',$action,$m)) {
             $r=achbotStorageReadAuthorized($db,$actor,$primary,$m[1]);
-            if ($r) achbotStorageShowRequest($db,$actor,$primary,$message,$r);
+            $page=filter_var($m[2]??'0',FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
+            if ($r && $page!==false) achbotStorageShowRequest($db,$actor,$primary,$message,$r,'',$page);
         } elseif (preg_match('/^st\|x\|([a-f0-9]{32})\|([0-9]+)\|([cprx])$/D',$action,$m)) {
             $version=filter_var($m[2],FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
             if ($version!==false) {

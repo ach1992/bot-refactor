@@ -77,6 +77,24 @@ function achbotBroadcastOpenInlinePrompt(mysqli $db,int $actor,int $primary,arra
         \AchBot\Telegram\Conversation\retireTransientControls($actor,$previous);
     return true;
 }
+/** Shared advisory presentation; cleanup eligibility and authorization remain
+ * with the calling domain. Paging is not a limit on affected definitions. */
+function achbotBroadcastCleanupDependencyPage(array $dependent,int $page,string $prefix): array {
+    $blocks=[];$rows=[];
+    if ($dependent) {
+        $blocks[]=Rich\paragraph(achbotMessage('payment.campaigns.stage_cleanup_warning',['count'=>number_format(count($dependent))]));
+        $pairs=[];
+        foreach ($dependent as $stage) foreach ($stage['occurrences'] as $occurrence)
+            $pairs[]=[$stage['id'],$stage['title'],$occurrence];
+        $page=min($page,intdiv(count($pairs)-1,10));
+        foreach (array_slice($pairs,$page*10,10) as [$stage,$title,$occurrence])
+            $blocks[]=Rich\paragraph(achbotMessage('payment.campaigns.stage_cleanup_pair',
+                ['stage'=>$stage,'title'=>mb_strimwidth($title,0,64,'…','UTF-8'),'occurrence'=>$occurrence]));
+        if ($page>0) $rows[]=achbotBroadcastCleanupButton('‹ '.$page,$prefix.($page-1));
+        if (($page+1)*10<count($pairs)) $rows[]=achbotBroadcastCleanupButton(($page+2).' ›',$prefix.($page+1));
+    }
+    return ['blocks'=>$blocks,'rows'=>$rows];
+}
 function achbotBroadcastCleanupShowPreview(mysqli $db,int $actor,int $primary,?int $message,int $mode,string $scope,int $page=0): void {
     $p=achbotBroadcastCleanupPreview($db,$actor,$primary,$mode,$scope);
     $rows=[];$label=achbotBroadcastCleanupModeLabel($mode);
@@ -102,19 +120,8 @@ function achbotBroadcastCleanupShowPreview(mysqli $db,int $actor,int $primary,?i
             'tracked'=>number_format($p['tracked_entries']),'automated'=>number_format($p['automated'])]));
         require_once __DIR__.'/CampaignStages.php';
         $dependent=achbotCampaignStageCleanupDependencies($db,array_column($p['jobs'],'id'));
-        if ($dependent) {
-            $blocks[]=Rich\paragraph(achbotMessage('payment.campaigns.stage_cleanup_warning',['count'=>number_format(count($dependent))]));
-            $pairs=[];
-            foreach ($dependent as $stage) foreach ($stage['occurrences'] as $occurrence)
-                $pairs[]=[$stage['id'],$stage['title'],$occurrence];
-            $page=min($page,intdiv(count($pairs)-1,10));
-            foreach (array_slice($pairs,$page*10,10) as [$stage,$title,$occurrence])
-                $blocks[]=Rich\paragraph(achbotMessage('payment.campaigns.stage_cleanup_pair',
-                    ['stage'=>$stage,'title'=>mb_strimwidth($title,0,64,'…','UTF-8'),'occurrence'=>$occurrence]));
-            $prefix='broadcastCleanPreview_'.$mode.'_'.$scope.'_p';
-            if ($page>0) $rows[]=achbotBroadcastCleanupButton('‹ '.$page,$prefix.($page-1));
-            if (($page+1)*10<count($pairs)) $rows[]=achbotBroadcastCleanupButton(($page+2).' ›',$prefix.($page+1));
-        }
+        $advisory=achbotBroadcastCleanupDependencyPage($dependent,$page,'broadcastCleanPreview_'.$mode.'_'.$scope.'_p');
+        array_push($blocks,...$advisory['blocks']);array_push($rows,...$advisory['rows']);
         if ($mode===2) {
             $blocks[]=Rich\paragraph(achbotMessage('broadcast.routes.cleanup_deep_warning'));
             $blocks[]=Rich\facts([

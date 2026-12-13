@@ -18,6 +18,7 @@ $db->set_charset('utf8mb4');$db->query("SET time_zone='+00:00'");
 require_once $root.'/src/Broadcast/CampaignStages.php';
 require_once $root.'/messages/loader.php';
 require_once $root.'/src/Broadcast/HistoryCleanup.php';
+require_once $root.'/src/Storage/Maintenance.php';
 $s=json_decode($argv[4],true,512,JSON_THROW_ON_ERROR);
 if (($s['zone']??null)==='non_utc') $db->query("SET time_zone='+05:30'");
 $now=$s['now']??1700000000;$actor=$s['actor']??9001;$id=$s['id']??null;
@@ -51,10 +52,15 @@ try {
         'cleanup_preview'=>achbotBroadcastCleanupPreview($db,$actor,9001,$s['mode'],'j'.$id),
         'cleanup_confirm'=>achbotBroadcastCleanupConfirm($db,$actor,9001,$s['mode'],'j'.$id,$s['token']),
         'cleanup_slice'=>achbotBroadcastCleanupSlice($db,9001,100),
+        'storage_begin'=>achbotStorageBeginPreview($db,$actor,9001,'advertising'),
+        'storage_slice'=>achbotStorageSlice($db,9001,100),
+        'storage_request'=>achbotStorageRequest($db,$s['token']),
+        'storage_dependencies'=>achbotStorageAdvertisingCleanupDependencies($db,achbotStorageRequest($db,$s['token'])),
+        'storage_confirm'=>achbotStorageControl($db,$actor,9001,$s['token'],$s['version'],'confirm'),
         'cancel'=>tx($db,fn()=>achbotBroadcastCancelLocked($db,$actor,9001,$id)),
         'resolve_ack'=>(function() use($db,$id,$s) {
             $r=achbotProviderRow($db,'SELECT user_row_id FROM broadcast_recipients WHERE broadcast_id=? AND userid=?','ii',[$id,$s['uid']]);
-            achbotBroadcastResolveRecipient($db,$id,(int)$r['user_row_id'],$s['uid'],'acknowledged',null,987654);return true;
+            achbotBroadcastResolveRecipient($db,$id,(int)$r['user_row_id'],$s['uid'],'acknowledged',null,987654,0,$s['ad_token']??null,$s['ack_at']??null);return true;
         })(),
         'review'=>achbotAutomationReviewFacts($db,$actor,9001,$id,$now,false),
         'reapprove'=>tx($db,function() use($db,$actor,$id,$now,$s) {
@@ -345,6 +351,48 @@ def verify_campaign_stages():
             occ=occurrence(target);assert recipients(occ)==expected
             snap=json.loads(sql(f'SELECT audience_snapshot FROM send_list WHERE id={occ}'))
             assert snap['observations']['unknown']==(5 if mode==1 else 6),snap
+        # Advertising retention is a second authorized way to remove the
+        # last positive identity after Deep cleanup. The manual preview
+        # must expose the affected future stage, without a new deletion gate.
+        t6=t5+1000
+        initial=stage('Tracked history source')
+        initial['message'].update(tracking=60,attribution=60,buttons=[[{'kind':'buy','text':'Buy'}]])
+        follow=stage('Tracked retained then unknown',value=300,previous=initial['key'])
+        key=save(campaign([initial,follow],title='Advertising retention fixture',start=t6,end=t6+600))
+        c6=apply(key,preview(key,now=t6-30),now=t6-30)
+        ir,fr=[rule(c6,x) for x in (initial,follow)]
+        assert call('slice',now=t6) is True
+        j=occurrence(ir)
+        sql(f"UPDATE broadcast_recipients SET delivery_state='skipped',attempted_at=FROM_UNIXTIME({t6}),resolved_at=FROM_UNIXTIME({t6}) WHERE broadcast_id={j} AND userid<>1001; UPDATE broadcast_recipients SET delivery_state='sending',attempted_at=FROM_UNIXTIME({t6}) WHERE broadcast_id={j} AND userid=1001; UPDATE send_list SET state=2 WHERE id={j}")
+        assert call('resolve_ack',id=j,uid=1001,ad_token='a'*32,ack_at=t6) is True
+        sql(f"UPDATE send_list SET state=3 WHERE id={j}")
+        p=call('cleanup_preview',id=j,mode=2)
+        assert p and p['jobs'],p
+        assert call('cleanup_confirm',id=j,mode=2,token=p['token'])['status']=='queued'
+        for i in range(10):
+            if not call('cleanup_slice'):break
+        assert sql(f"SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id={j}")=='0'
+        assert sql(f"SELECT COUNT(*) FROM bc_messages WHERE broadcast_id={j}")=='0'
+        node={'kind':'broadcast_delivery','broadcasts':[j],'operator':'at_least','value':1}
+        assert call('probe',node=node,uids=[1001],now=t6+100)=={'1001':True}
+        r=call('storage_begin')['request'];token=r['token']
+        assert call('storage_dependencies',token=token)==[]
+        for i in range(100):
+            r=call('storage_request',token=token)
+            if r['state']=='ready':break
+            result=call('storage_slice');assert 'error' not in result,result
+        assert r['state']=='ready',r
+        assert call('storage_dependencies',token=token)==[{'id':fr,'title':'Tracked retained then unknown','occurrences':[j]}]
+        assert call('storage_confirm',token=token,version=int(r['control_version']))['status']=='queued'
+        for i in range(100):
+            r=call('storage_request',token=token)
+            if r['state']=='done':break
+            result=call('storage_slice');assert 'error' not in result,result
+        assert r['state']=='done' and r['processed_count']==1,r
+        assert sql(f"SELECT COUNT(*) FROM broadcast_ad_entries WHERE broadcast_id={j}")=='0'
+        assert call('probe',node=node,uids=[1001],now=t6+200)=={'1001':None}
+        assert call('slice',now=t6+300) is True
+        assert recipients(occurrence(fr))==[]
         cases.append('campaign_stage_smart_deep_cleanup_retained_ack_and_unknown')
 
     cases.extend(verify_campaign_stage_routes())
