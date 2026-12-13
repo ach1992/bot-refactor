@@ -146,6 +146,32 @@ function achbotServiceFullSuccessFact(array $row): ?array {
     } catch (DomainException|JsonException|RuntimeException $e) {return null;}
 }
 
+/** Optional method projection over a proven full-success operation. The
+ * activity SQL attaches the original checkout/credit journal only when a
+ * consumer actually requests payment attribution. An arbitrary debit or
+ * later receipt does not identify the original funding route. */
+function achbotServiceSuccessPaymentFact(array $row,array $fact): ?array {
+    try {
+        $funding=$row['funding']??null;
+        if (!is_array($funding)||!is_array($funding['pay']??null)||
+            !is_array($funding['attempt']??null)||!isset($row['funded_receipts'])) return null;
+        $pay=$funding['pay'];$attempt=$funding['attempt'];$n=(int)$row['funded_receipts'];
+        $wallet=['method'=>$fact['net']>0?'wallet':null,'network'=>null,'network_known'=>true];
+        if ($fact['command_kind']==='automatic_renewal')
+            return $n===0 && $pay['id']===null?$wallet+['origin'=>'automatic']:null;
+        require_once __DIR__.'/CheckoutAdmission.php';
+        if (!achbotCheckoutOriginalBinding($row,achbotServiceConversionQuote($row),$pay)) return null;
+        if ($n===0 && $attempt['id']===null && $pay['state']==='paid_with_wallet')
+            return $wallet+['origin'=>$fact['net']>0?'wallet':'free'];
+        if ($n!==1 || (int)$funding['owner']!==$fact['owner_row']) return null;
+        require_once __DIR__.'/PaymentCredit.php';
+        $e=achbotReceiptActivityEvidence($funding);
+        if ($e===null || !achbotServiceFundingReceiptMatches($row,$e)) return null;
+        require_once __DIR__.'/PaymentMethodFacts.php';
+        return achbotOriginalReceiptMethodFacts($e['attempt'])+['origin'=>'direct'];
+    } catch (DomainException|InvalidArgumentException|JsonException|RuntimeException $e) {return null;}
+}
+
 function achbotServiceConversionAdd(array &$result,array $add): void {
     foreach ($add as $k=>$v)
         if (!isset($result[$k]) || !is_int($v) || $v<0 || $result[$k]>PHP_INT_MAX-$v)

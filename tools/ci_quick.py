@@ -171,6 +171,7 @@ SERVICE_REQUIRED_CASES = {
     'subject-evidence': (
         'renewal_original_subject_proof_and_unknown_fallback',
         'renewal_original_receipt_subject_proof_and_replay',
+        'success_payment_history_original_receipt_wallet_and_unknown',
         'exact_subject_conditions_manual_coupon_automatic_revalidation_and_unknown',
         'verified_current_cycle_purchase_renewal_extension_and_external_unknown',
     ),

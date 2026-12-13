@@ -276,6 +276,15 @@ try {
             $r[]=$observed;
         }
     }
+    elseif ($x['op']==='success_payment_original') {
+        require_once $argv[1].'/src/Finance/ServiceHistory.php';
+        $source=achbotServiceSuccessActivitySources(array_keys(achbotServiceSuccessMetrics()),false,true)[0];
+        $raw=achbotProviderRow($db,'SELECT '.$source['evidence'].' AS evidence FROM '.$source['from'].
+            ' WHERE o.id=? AND ('.$source['predicate'].')','i',[$x['id']]);
+        $row=$raw?json_decode($raw['evidence'],true,64,JSON_THROW_ON_ERROR):null;
+        $fact=$row?achbotServiceFullSuccessFact($row):null;
+        $r=$fact?achbotServiceSuccessPaymentFact($row,$fact):null;
+    }
     elseif ($x['op']==='commercial_quote') {
         require_once $argv[1].'/src/Finance/CommercialQuote.php';
         $r=achbotCommercialQuoteRead($db,9001,$x['request'],null,[]);
@@ -1396,6 +1405,7 @@ def main():
                 assert 0<observed['subject']['observed_at_us']<=observed['subject']['admitted_at_us']
                 for stage in ('progressed','progressed','applied','completed'):step(mode,op,stage)
                 assert php(mode,'subject_original',id=op)['success']==observed['subject']
+                assert php(mode,'success_payment_original',id=op)==dict(method='wallet',network=None,network_known=True,origin='wallet')
                 before=len(requests);money=finance()
                 assert php(mode,'checkout_wallet',hash=h)['status']=='already_funded'
                 assert len(requests)==before and finance()==money
@@ -1442,7 +1452,28 @@ def main():
                     assert len(requests)==before
                     for stage in ('progressed','progressed','applied','completed'):step(mode,op,stage)
                     assert php(mode,'subject_original',id=op)['success']==observed['subject']
+                    expected='bank_transfer' if method=='manual' else 'zarinpal'
+                    assert php(mode,'success_payment_original',id=op)==dict(method=expected,network=None,network_known=True,origin='direct')
+                    # The same locked and preview history readers count
+                    # actual funded completed services, not their credit
+                    # events or prior unrelated Wallet deposits.
+                    n=int(sql(f"SELECT COUNT(*) FROM service_operations o JOIN payment_attempts a ON a.service_operation_id=o.id WHERE o.userid=1001 AND o.kind='RENEW' AND o.stage='completed' AND a.wallet_funding_result='funded' AND a.provider='{expected}'"))
+                    condition=dict(kind='activity',metrics=['success_manual_renew'],measure='count',operator='exactly',value=n,
+                                   payment=dict(methods=[expected],origins=['direct']))
+                    before=finance();calls=len(requests)
+                    assert php(mode,'success_audience_fact',definitions=[condition],now=int(time.time()))==[True]
+                    # Original quote/receipt identity and correct ledger
+                    # proof remain essential even after actual completion.
+                    pin=sql(f"SELECT wallet_invoice_sha256 FROM payment_attempts WHERE pay_row_id={pid}")
+                    try:
+                        sql(f"UPDATE payment_attempts SET wallet_invoice_sha256=REPEAT('0',64) WHERE pay_row_id={pid}")
+                        assert php(mode,'success_payment_original',id=op) is None
+                        assert php(mode,'success_audience_fact',definitions=[condition],now=int(time.time()))==[None]
+                    finally:sql(f"UPDATE payment_attempts SET wallet_invoice_sha256='{pin}' WHERE pay_row_id={pid}")
+                    assert php(mode,'success_audience_fact',definitions=[condition],now=int(time.time()))==[True]
+                    assert finance()==before and len(requests)==calls
                 cases.append(mode+'_renewal_original_receipt_subject_proof_and_replay')
+                cases.append(mode+'_success_payment_history_original_receipt_wallet_and_unknown')
             def commercial_condition_cases(mode):
                 buy=issue(mode,'subject-rule-buy');fund(mode,buy)
                 for stage in ('applied','completed'):step(mode,buy,stage)
@@ -1497,6 +1528,12 @@ def main():
                 op=r['id']
                 assert sql(f"SELECT price_toman FROM service_operations WHERE id={op}")=='90',r
                 step(mode,op,'progressed');step(mode,op,'applied');step(mode,op,'completed')
+                assert php(mode,'success_payment_original',id=op)==dict(method='wallet',network=None,network_known=True,origin='automatic')
+                count=int(sql("SELECT COUNT(*) FROM service_operations WHERE userid=1001 AND command_kind='automatic_renewal' AND stage='completed' AND price_toman>0 AND resolution_kind IS NULL"))
+                condition=dict(kind='activity',metrics=['success_auto_renew'],measure='count',operator='exactly',value=count,
+                               payment=dict(methods=['wallet'],origins=['automatic']))
+                wrong=dict(condition,payment=dict(methods=['wallet'],origins=['direct']),value=0)
+                assert php(mode,'success_audience_fact',definitions=[condition,wrong],now=int(time.time()))==[True,True]
                 sql(f"UPDATE discounts SET is_active=0 WHERE id={rule}")
                 # Explicit code is evaluated with the same exact facts.
                 entitlement();h=mode+'-condition-coupon'

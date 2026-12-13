@@ -402,9 +402,12 @@ def verify_groups():
         r=tap(r,'rich_pick_success_manual_renew','rich_pick_success_auto_renew','rich_done')
         r=tap(r,'rich_operator','rich_pick_at_least','rich_value');r=submit('۳')
         r=tap(r,'rich_period','rich_rolling');r=submit('90d')
+        r=tap(r,'rich_payment_methods','rich_payment_toggle_wallet','rich_done')
+        r=tap(r,'rich_payment_origins','rich_payment_toggle_wallet','rich_payment_toggle_automatic','rich_done')
         r=tap(r,'rich_confirm')
         full={'kind':'activity','measure':'count','metrics':['success_manual_renew','success_auto_renew'],
-              'operator':'at_least','value':3,'period':{'kind':'rolling','seconds':90*86400}}
+              'operator':'at_least','value':3,'period':{'kind':'rolling','seconds':90*86400},
+              'payment':{'methods':['wallet'],'origins':['wallet','automatic']}}
         assert definition()==full
         r=tap(r,'back','preview')
         assert 'confirm' in actions(r) and state()['preview']['stats']['proposed_count']==0,r

@@ -246,7 +246,7 @@ function achbotServiceSuccessMetrics(): array {
         'success_time'=>['time','ADD_TIME','checkout']
     ];
 }
-function achbotServiceSuccessActivitySources(array $metrics,bool $locked): array {
+function achbotServiceSuccessActivitySources(array $metrics,bool $locked,bool $paymentProof=false): array {
     $selected=array_intersect_key(achbotServiceSuccessMetrics(),array_fill_keys($metrics,true));
     if (!$selected) return [];
     require_once __DIR__.'/ServiceConversionFacts.php';
@@ -263,16 +263,26 @@ function achbotServiceSuccessActivitySources(array $metrics,bool $locked): array
         'resolution_kind','refund_entry_id','debit_entry_id','cancelled_count','successful_at_us'] as $field)
         $columns[$field]='o.'.$field;
     $columns+=achbotServiceConversionLedgerProjection()+['owner_row'=>'u.id'];
+    if ($paymentProof) $columns['command_ref']='o.command_ref';
     $json=[];
     foreach ($columns as $name=>$expression) {
         $json[]="'".$name."'";
         // Preserve original quote bytes and the VARBINARY journal identity,
         // including on MariaDB 10.11's JSON expression type handling.
-        $json[]=in_array($name,['command_kind','quote_payload','debit_kind','debit_ref','refund_kind','refund_ref'],true)?
+        $json[]=in_array($name,['command_kind','command_ref','quote_payload','debit_kind','debit_ref','refund_kind','refund_ref'],true)?
             'CAST('.$expression.' AS CHAR CHARACTER SET utf8mb4)':$expression;
     }
     $from='service_operations o'.($locked?' FORCE INDEX (idx_service_owner)':'').
         achbotServiceConversionJoins().' LEFT JOIN users u ON u.userid=o.userid';
+    if ($paymentProof) {
+        require_once __DIR__.'/PaymentCredit.php';
+        // Original checkout is unique by operation. Other attempts that
+        // claim to have funded it are a conflict, never another history row.
+        $from.=' LEFT JOIN pays p ON p.checkout_operation_id=o.id'.achbotReceiptActivityJoins();
+        $json[]="'funding'";$json[]=achbotReceiptActivityProjection(true);
+        $json[]="'funded_receipts'";
+        $json[]="(SELECT COUNT(*) FROM payment_attempts fa WHERE fa.service_operation_id=o.id AND fa.wallet_funding_result='funded')";
+    }
     return [
         ['from'=>$from,'owner'=>'o.userid',
             'predicate'=>"o.stage='completed' AND o.resolution_kind IS NULL AND o.refund_entry_id IS NULL AND o.cancelled_count=0 AND (".implode(' OR ',$predicates).')',
@@ -293,7 +303,7 @@ function achbotServiceSuccessActivitySources(array $metrics,bool $locked): array
 /** The sales owner supplies both completed originals and net-amount proof.
  * Retain a proven operation when its monetary evidence is incomplete;
  * never substitute the invoice amount or gross debit for that evidence. */
-function achbotServiceActivitySources(array $metrics,bool $final=false,bool $amountProof=true): array {
+function achbotServiceActivitySources(array $metrics,bool $final=false,bool $amountProof=true,bool $paymentProof=false): array {
     $serviceMetrics=array_values(array_intersect($metrics,array_keys(achbotServiceHistoryTypes())));
     $out=[];
     if ($serviceMetrics) {
@@ -315,7 +325,7 @@ function achbotServiceActivitySources(array $metrics,bool $final=false,bool $amo
         require_once __DIR__.'/PaymentCredit.php';
         $out[]=achbotVerifiedReceiptActivitySource($final,in_array('credited_topup',$metrics,true))+['proof_kind'=>1];
     }
-    return array_merge($out,achbotServiceSuccessActivitySources($metrics,$final));
+    return array_merge($out,achbotServiceSuccessActivitySources($metrics,$final,$paymentProof));
 }
 
 function achbotServiceSalesSql(array $excluded=[]): string {

@@ -34,6 +34,11 @@ function achbotReceiptPromotionChoices(): array {
     return $out;
 }
 function achbotPaymentScopeOptions(string $field,bool $receiptOnly=true): array {
+    if ($field==='origins' && !$receiptOnly) return [
+        'direct'=>achbotMessage('payment.promotions.funding_direct'),
+        'wallet'=>achbotMessage('payment.promotions.funding_wallet'),
+        'automatic'=>achbotMessage('payment.promotions.funding_automatic'),
+        'free'=>achbotMessage('payment.promotions.funding_free')];
     $methods=achbotCheckoutMethodRegistry();$out=[];
     foreach ($methods as $key=>$m) {
         if ($receiptOnly && !isset($m['receipt'])) continue;
@@ -45,7 +50,7 @@ function achbotPaymentScopeOptions(string $field,bool $receiptOnly=true): array 
     return $out;
 }
 function achbotPaymentScopeValidate(array $scope,bool $receiptOnly=true): void {
-    if (!$scope || array_diff(array_keys($scope),['methods','networks']))
+    if (!$scope || array_diff(array_keys($scope),$receiptOnly?['methods','networks']:['methods','networks','origins']))
         throw new InvalidArgumentException('payment_scope_fields');
     foreach ($scope as $field=>$ids) {
         $options=achbotPaymentScopeOptions($field,$receiptOnly);
@@ -79,10 +84,15 @@ function achbotOriginalReceiptMethodFacts(array $attempt): array {
 function achbotPaymentScopeFact(array $scope,?array $fact): ?bool {
     if (!$scope) return true;
     if ($fact===null) return null;
-    if (isset($scope['methods']) && !in_array($fact['method'],$scope['methods'],true)) return false;
-    if (isset($scope['networks'])) {
-        if ($fact['network_known']!==true) return null;
-        if (!in_array($fact['network'],$scope['networks'],true)) return false;
+    $unknown=false;
+    foreach (['methods'=>'method','origins'=>'origin','networks'=>'network'] as $field=>$key) {
+        if (!isset($scope[$field])) continue;
+        if (!array_key_exists($key,$fact) || ($key==='network' && ($fact['network_known']??null)!==true)) {
+            $unknown=true;continue;
+        }
+        // A proven mismatch dominates an independent unknown field.
+        // NULL method/network can also mean a known absence of money.
+        if (!in_array($fact[$key],$scope[$field],true)) return false;
     }
-    return true;
+    return $unknown?null:true;
 }

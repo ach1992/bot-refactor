@@ -228,9 +228,15 @@ function achbotCreditHistoryJson(string $alias,array $fields,array $asText=[]): 
     return 'JSON_OBJECT('.implode(',',$parts).')';
 }
 
-function achbotVerifiedReceiptActivitySource(bool $locked,bool $topupOnly): array {
-    $pay=achbotCreditHistoryJson('p',['id','user_id','hash_id','price','type','state','payid',
-        'checkout_draft_context','checkout_operation_id'],['checkout_draft_context']);
+function achbotReceiptActivityProjection(bool $includeCheckout=false): string {
+    $fields=['id','user_id','hash_id','price','type','state','payid','checkout_draft_context','checkout_operation_id'];
+    $text=['checkout_draft_context'];
+    if ($includeCheckout) {
+        array_push($fields,'server_id','plan_id','order_id','day','volume','description','agent_bought','agent_count',
+            'provider_snapshot','addon_scope_snapshot');
+        array_push($text,'provider_snapshot','addon_scope_snapshot');
+    }
+    $pay=achbotCreditHistoryJson('p',$fields,$text);
     $attempt=achbotCreditHistoryJson('a',['id','pay_row_id','provider','provider_reference','quote_amount',
         'quote_currency','settlement_currency','minimum_settlement_amount','checkout_url','stage',
         'evidence_profile','invoice_expires_at','receipt_grace_seconds','wallet_invoice_sha256',
@@ -238,39 +244,60 @@ function achbotVerifiedReceiptActivitySource(bool $locked,bool $topupOnly): arra
         'service_operation_id','wallet_funding_result'],['quote_amount','minimum_settlement_amount','checkout_url','evidence_profile']);
     $entry=achbotCreditHistoryJson('w',['id','user_row_id','userid','delta_toman','balance_before','balance_after','actor_userid']);
     $transaction=achbotCreditHistoryJson('t',['id','attempt_id','provider']);
-    $from='pays p'.($locked?' FORCE INDEX (idx_pays_user_v1)':'').
-        " LEFT JOIN payment_attempts a ON a.pay_row_id=p.id
+    return "JSON_OBJECT('pay',$pay,'attempt',$attempt,'entry',$entry,'owner',u.id,'transaction',$transaction)";
+}
+function achbotReceiptActivityJoins(): string {
+    return " LEFT JOIN payment_attempts a ON a.pay_row_id=p.id
           LEFT JOIN wallet_entries w ON w.id=a.wallet_credit_entry_id AND w.source_kind='payment_credit'
             AND w.source_ref=CAST(p.id AS CHAR) AND w.leg=0
-          LEFT JOIN users u ON u.userid=p.user_id
           LEFT JOIN payment_transactions t ON t.id=a.wallet_credit_transaction_id";
+}
+function achbotVerifiedReceiptActivitySource(bool $locked,bool $topupOnly): array {
+    $from='pays p'.($locked?' FORCE INDEX (idx_pays_user_v1)':'').
+        " LEFT JOIN users u ON u.userid=p.user_id".achbotReceiptActivityJoins();
     return ['from'=>$from,'owner'=>'p.user_id',
         'predicate'=>($topupOnly?"p.type='INCREASE_WALLET' AND ":"")."(p.state IN ('paid','approved','auto_cart_approved','paid_with_wallet')
             OR a.wallet_credit_entry_id IS NOT NULL)".($topupOnly?"":" AND (a.wallet_credit_entry_id IS NOT NULL OR p.state<>'paid_with_wallet')"),
         'date'=>"TIMESTAMPDIFF(SECOND,'1970-01-01 00:00:00',w.created_at)",'amount'=>'w.delta_toman','quantity'=>'NULL',
         'server'=>'NULL','plan'=>'NULL',
-        'evidence'=>"JSON_OBJECT('pay',$pay,'attempt',$attempt,'entry',$entry,'owner',u.id,'transaction',$transaction)"];
+        'evidence'=>achbotReceiptActivityProjection()];
 }
 
 /** A paid-looking historical invoice without original committed credit
  * proof is UNKNOWN, not a positive credit and not a known absence. */
-function achbotVerifiedReceiptActivityFact(string $raw,bool $topupOnly): ?array {
+function achbotReceiptActivityEvidence(array $proof,bool $topupOnly=false): ?array {
     try {
-        $proof=json_decode($raw,true,64,JSON_THROW_ON_ERROR);
         $pay=$proof['pay']??null;$attempt=$proof['attempt']??null;$owner=(int)($proof['owner']??0);
         if (!is_array($pay)||!is_array($attempt)||!is_array($proof['entry']??null)||$owner<=0) return null;
         if ($topupOnly && ($pay['type']!=='INCREASE_WALLET' || $pay['checkout_operation_id']!==null ||
             $attempt['service_operation_id']!==null || $attempt['wallet_funding_result']!=='wallet_only')) return null;
         $entry=achbotWalletEntryProjection($proof['entry'],$owner,(int)$pay['user_id'],(int)$pay['price']);
-        achbotReceiptCreditEvidenceFact($pay,$attempt,$owner,$entry,$proof['transaction']);
-        require_once __DIR__.'/PaymentMethodFacts.php';
-        // A historical network may not be representable even though the
-        // method and credit are valid. Preserve the proven amount/method.
-        $method=achbotOriginalReceiptMethodFacts($attempt);
-        return ['amount'=>(int)$pay['price'],'pay_id'=>(int)$pay['id'],'credit_id'=>$entry['id']]+$method;
+        return achbotReceiptCreditEvidenceFact($pay,$attempt,$owner,$entry,$proof['transaction']);
     } catch (RuntimeException|InvalidArgumentException|JsonException $e) {
         return null;
     }
+}
+function achbotVerifiedReceiptActivityFact(string $raw,bool $topupOnly): ?array {
+    try {
+        $proof=json_decode($raw,true,64,JSON_THROW_ON_ERROR);
+        $e=is_array($proof)?achbotReceiptActivityEvidence($proof,$topupOnly):null;
+        if ($e===null) return null;
+        require_once __DIR__.'/PaymentMethodFacts.php';
+        // A historical network may not be representable even though the
+        // method and credit are valid. Preserve the proven amount/method.
+        $method=achbotOriginalReceiptMethodFacts($e['attempt']);
+        return ['amount'=>(int)$e['pay']['price'],'pay_id'=>(int)$e['pay']['id'],'credit_id'=>$e['entry']['id']]+$method;
+    } catch (RuntimeException|InvalidArgumentException|JsonException $e) {
+        return null;
+    }
+}
+/** Both locked settlement reporting and the set-based success reader
+ * require the original receipt that actually funded this service. */
+function achbotServiceFundingReceiptMatches(array $op,array $e): bool {
+    return (int)$op['price_toman']>0 && (int)$e['attempt']['service_operation_id']===(int)$op['id'] &&
+        $e['attempt']['wallet_funding_result']==='funded' &&
+        (int)$e['pay']['user_id']===(int)$op['userid'] &&
+        (int)$e['pay']['price']===(int)$op['price_toman'];
 }
 
 /** The original receipt that actually admitted the operation, not a late
@@ -285,9 +312,7 @@ function achbotServiceFundingReceiptLocked(mysqli $db,array $op): ?array {
     if (count($rows)!==1 || (int)$op['price_toman']<=0)
         throw new RuntimeException('service_funding_receipt_conflict');
     $e=achbotReceiptCreditEvidenceLocked($db,(int)$rows[0]['pay_row_id'],$user);
-    if ((int)$e['attempt']['service_operation_id']!==$id ||
-        $e['attempt']['wallet_funding_result']!=='funded' ||
-        (int)$e['pay']['price']!==(int)$op['price_toman'])
+    if (!achbotServiceFundingReceiptMatches($op,$e))
         throw new RuntimeException('service_funding_receipt_evidence_conflict');
     return $e;
 }

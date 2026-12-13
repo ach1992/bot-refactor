@@ -10,6 +10,10 @@ require_once __DIR__.'/../Finance/ServiceHistory.php';
 function achbotAudienceActivityMeasures(): array {
     return ['count','quantity','sum','mean','first_age','last_age','first_time','last_time','last_gap','mean_gap','median_gap'];
 }
+function achbotActivityPaymentScopeMode(array $metrics): ?string {
+    if (in_array($metrics,[['credited_topup'],['credited_payment']],true)) return 'receipt';
+    return $metrics&&!array_diff($metrics,array_keys(achbotServiceSuccessMetrics()))?'service':null;
+}
 function achbotAudienceActivityDefinition(array $node,int $now): array {
     achbotAudienceFields($node,['kind','metrics','measure','operator','value'],['upper','period','scope','payment']);
     $metrics=$node['metrics'];
@@ -32,10 +36,11 @@ function achbotAudienceActivityDefinition(array $node,int $now): array {
     if (in_array('credited_payment',$metrics,true)&&count($metrics)!==1)
         throw new InvalidArgumentException('audience_activity_duplicate_original');
     if (array_key_exists('payment',$node)) {
-        if (!in_array($metrics,[['credited_topup'],['credited_payment']],true)||!is_array($node['payment']))
+        $mode=achbotActivityPaymentScopeMode($metrics);
+        if ($mode===null||!is_array($node['payment']))
             throw new InvalidArgumentException('audience_activity_payment_scope');
         require_once __DIR__.'/../Finance/PaymentMethodFacts.php';
-        achbotPaymentScopeValidate($node['payment']);
+        achbotPaymentScopeValidate($node['payment'],$mode==='receipt');
     }
     // These are two different evidence bases for the SAME original
     // recharge invoice; do not count a single receipt twice.
@@ -192,7 +197,7 @@ function achbotAudienceActivityFacts(mysqli $db,array $node,int $now,array $uids
     $scope=[];foreach ($node['scope']??[] as $field=>$ids) $scope[$field]=array_fill_keys($ids,true);
     $measure=$node['measure'];$chronological=achbotAudienceActivityChronological($measure);
     $timed=$chronological||isset($node['period']);
-    $sources=achbotServiceActivitySources($node['metrics'],$locked,in_array($measure,['sum','mean'],true));
+    $sources=achbotServiceActivitySources($node['metrics'],$locked,in_array($measure,['sum','mean'],true),isset($node['payment']));
     $sql=[];$params=[];
     foreach ($sources as $source) {
         [$owner,$values]=achbotAudienceIn($source['owner'],$uids);
@@ -246,6 +251,11 @@ function achbotAudienceActivityFacts(mysqli $db,array $node,int $now,array $uids
                 $proven=$fact!==null;
                 if ($proven) {
                     $amount=$fact['net'];$quantity=$fact['quantity'];
+                    if (isset($node['payment'])) {
+                        $matched=achbotPaymentScopeFact($node['payment'],achbotServiceSuccessPaymentFact($row,$fact));
+                        if ($matched===false) continue;
+                        if ($matched===null) $proven=false;
+                    }
                 } else {
                     // A corrupt original quote cannot establish even a
                     // negative target/window match from its JSON fields.

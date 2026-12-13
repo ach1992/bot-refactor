@@ -622,6 +622,18 @@ message ACK time. An older complete original can prove all-time count and
 amount without proving its exact success time. Unbound paid-looking legacy
 receipts and contradictory originals are unknown, not successful or zero.
 Known partial, refunded, cancelled and nonfinal operations are excluded.
+Full-success metrics also accept a payment scope with registry methods,
+incoming networks and funding origins (direct receipt, Wallet, automatic
+renewal, or zero-price confirmation). The original completed checkout
+must match its sealed quote and original funding proof. An external
+receipt qualifies only if its verified credit actually funded that
+operation; a later credit, an earlier recharge, or a receipt with an
+unfunded/cancelled target does not attribute a successful service to a
+gateway. Manual Wallet checkout is distinct from automatic renewal.
+A zero-price success has no monetary method, even when it was confirmed
+using the Wallet action. Missing or conflicting original funding proof
+is unknown for scoped history, not absence. Unscoped full-success history
+does not require this additional proof or load the payment joins.
 Do not select the historical and verified representation of the same
 operation type in one measure; compose separate conditions if needed.
 Existing history and sales reporting semantics are unchanged.

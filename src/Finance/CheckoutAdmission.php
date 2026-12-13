@@ -66,15 +66,20 @@ function achbotCheckoutDraftFingerprint(array $p): string {
     ]));
 }
 
+function achbotCheckoutOriginalBinding(array $op,array $quote,array $pay): bool {
+    $original=$quote['request']['policy']['checkout']??null;
+    return (int)($pay['id']??0)>0 && (int)($pay['checkout_operation_id']??0)===(int)$op['id'] &&
+        (int)($pay['user_id']??0)===(int)$op['userid'] &&
+        $op['command_kind']==='checkout' && $op['command_ref']===(string)$pay['id'] &&
+        is_array($original) && ($original['hash']??null)===$pay['hash_id'] &&
+        ($original['type']??null)===$pay['type'] &&
+        hash_equals((string)($original['fingerprint']??''),achbotCheckoutDraftFingerprint($pay));
+}
 function achbotCheckoutOriginalCommandLocked(mysqli $db,array $pay): array {
     $id=(int)($pay['checkout_operation_id']??0);
     if ($id<=0) throw new RuntimeException('checkout_original_command_missing');
     [$op,$quote,$owner]=achbotServiceReadLocked($db,(int)$pay['user_id'],$id);
-    $original=$quote['request']['policy']['checkout']??null;
-    if ($op['command_kind']!=='checkout' || $op['command_ref']!==(string)$pay['id'] ||
-        !is_array($original) || ($original['hash']??null)!==$pay['hash_id'] ||
-        ($original['type']??null)!==$pay['type'] ||
-        !hash_equals((string)($original['fingerprint']??''),achbotCheckoutDraftFingerprint($pay)))
+    if (!achbotCheckoutOriginalBinding($op,$quote,$pay))
         throw new RuntimeException('checkout_original_command_changed');
     return [$op,$quote,$owner];
 }
