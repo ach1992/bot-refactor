@@ -131,6 +131,12 @@ function achbotRichPaymentScopeActions(string $field): array {
     }
     return $out;
 }
+function achbotRichPaymentScopeToggle(string $field,array $ids,string $token): array {
+    $choice=achbotRichPaymentScopeActions($field)[$token]??null;
+    if ($choice===null) throw new DomainException('promotion_editor_stale');
+    $id=$choice['id'];
+    return in_array($id,$ids,true)?array_values(array_diff($ids,[$id])):[...$ids,$id];
+}
 function achbotRichPaymentScopeFields(array $n): array {
     return $n['kind']==='activity' && (in_array($n['metrics']??[],[['credited_topup'],['credited_payment']],true) ||
         isset($n['payment']))?['methods','networks']:[];
@@ -270,10 +276,8 @@ function achbotRichConditionAction(mysqli $db,array &$f,string $action,int $now)
         $field=$f['payment_field'];
         if ($action==='rich_done') {$f['step']='home';unset($f['payment_field']);return 'stay';}
         $prefix='rich_payment_toggle_';
-        $choice=achbotRichPaymentScopeActions($field)[substr($action,strlen($prefix))]??null;
-        if (str_starts_with($action,$prefix)&&$choice!==null) {
-            $id=$choice['id'];$ids=$n['payment'][$field]??[];
-            $ids=in_array($id,$ids,true)?array_values(array_diff($ids,[$id])):[...$ids,$id];
+        if (str_starts_with($action,$prefix)) {
+            $ids=achbotRichPaymentScopeToggle($field,$n['payment'][$field]??[],substr($action,strlen($prefix)));
             if ($ids) $n['payment'][$field]=$ids;else unset($n['payment'][$field]);
             if (empty($n['payment'])) unset($n['payment']);
             return 'stay';

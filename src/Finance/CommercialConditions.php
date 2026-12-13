@@ -4,6 +4,7 @@ if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(40
 require_once __DIR__.'/../Customers/Audience.php';
 require_once __DIR__.'/../Services/SubjectFacts.php';
 require_once __DIR__.'/../Plans/Units.php';
+require_once __DIR__.'/PaymentMethodFacts.php';
 
 /** One typed condition tree for actual commercial subjects and proposed
  * transaction inputs. Named customer groups remain a separate domain.
@@ -21,6 +22,7 @@ function achbotCommercialConditionKinds(string $domain): array {
         'transaction'=>[
             'transaction_quantity'=>'number','transaction_price'=>'toman',
             'transaction_time'=>'seconds','transaction_volume'=>'bytes'],
+        'topup'=>['transaction_price'=>'toman','transaction_method'=>'methods','transaction_network'=>'networks'],
         default=>throw new InvalidArgumentException('commercial_condition_domain')
     };
 }
@@ -42,6 +44,11 @@ function achbotCommercialConditionValidate(array $node,string $domain): void {
     }
     $type=achbotCommercialConditionKinds($domain)[$kind]??null;
     if ($type===null) throw new InvalidArgumentException('commercial_condition_kind');
+    if (in_array($type,['methods','networks'],true)) {
+        achbotAudienceFields($node,['kind','value'],['negated']);
+        achbotPaymentScopeValidate([$type=>$node['value']]);
+        return;
+    }
     if ($type==='bool') {
         achbotAudienceFields($node,['kind','value'],['negated']);
         if (!is_bool($node['value'])) throw new InvalidArgumentException('commercial_condition_boolean');
@@ -62,6 +69,13 @@ function achbotCommercialConditionValidate(array $node,string $domain): void {
         achbotAudienceInt($node['value'],0,intdiv(PHP_INT_MAX,1000000));
         if (isset($node['upper'])) achbotAudienceInt($node['upper'],$node['value'],intdiv(PHP_INT_MAX,1000000));
     }
+}
+function achbotCommercialConditionNeedsPayment(array $node): bool {
+    if (isset($node['conditions'])) {
+        foreach ($node['conditions'] as $child) if (achbotCommercialConditionNeedsPayment($child)) return true;
+        return false;
+    }
+    return in_array($node['kind'],['transaction_method','transaction_network'],true);
 }
 function achbotCommercialConditionNeedsNative(array $node): bool {
     if (isset($node['conditions'])) {
@@ -124,6 +138,9 @@ function achbotCommercialConditionFact(array $node,array $q): ?bool {
             if (is_bool($value)) $result=$value===$node['value'];
             elseif (is_int($value)) $result=achbotAudienceRatioCompare($value,1,$node);
         }
+    } elseif (in_array($kind,['transaction_method','transaction_network'],true)) {
+        $field=$kind==='transaction_method'?'methods':'networks';
+        $result=achbotPaymentScopeFact([$field=>$node['value']],$q['_payment']??null);
     } else {
         $value=match($kind) {
             'transaction_quantity'=>$q['quantity']??null,'transaction_price'=>$q['price']??null,

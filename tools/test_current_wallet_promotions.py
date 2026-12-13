@@ -397,6 +397,54 @@ case 'credited_activity_fixture':
         cases.append('verified payment and recharge history method network and unknown proof')
         sql(f"UPDATE discounts SET is_active=0 WHERE id={manual}")
         cases.append('all registered manual methods preserve nominal reward and original replay')
+        # Current method/network conditions pin only the chosen original.
+        specific=rule('topup','topup:method-specific',25,'percent',-1,-1,priority=20)
+        condition={'kind':'all','conditions':[
+            {'kind':'transaction_price','operator':'at_least','value':100000},
+            {'kind':'any','conditions':[
+                {'kind':'transaction_method','value':['bank_transfer']},
+                {'kind':'all','conditions':[
+                    {'kind':'transaction_method','value':['manual_usdt']},
+                    {'kind':'transaction_network','value':['BEP20']}]}]}]}
+        sql(f"UPDATE discounts SET rule_config='{json.dumps({'transaction_conditions':condition})}' WHERE id={specific}")
+        def choice_context(pid):
+            return json.loads(sql(f"SELECT checkout_draft_context FROM pays WHERE id={pid}"))
+        pid,h,r=draft()
+        assert '125,000' in body(r) and 'BEP20' in body(r),r
+        c=choice_context(pid)
+        assert 'wallet_bonus' not in c and set(c['wallet_bonus_choices'])=={'bank_transfer:','manual_usdt:BEP20'},c
+        assert sql(f"SELECT COUNT(*) FROM discount_redemptions WHERE wallet_pay_id={pid}")=='0'
+        sql(f"UPDATE discounts SET amount=30 WHERE id={specific}")
+        r=run('discount_issue_fixture',pay=pid,hash=h,mode='topup')
+        assert r['events'][0]==['denied','discount_wallet_topup_quote_changed'],r
+        assert sql(f"SELECT COUNT(*) FROM payment_attempts WHERE pay_row_id={pid}")=='0'
+        assert sql(f"SELECT COUNT(*) FROM discount_redemptions WHERE wallet_pay_id={pid}")=='0'
+        # An unrelated choice whose actual terms did not change remains valid.
+        assert run('discount_issue_fixture',pay=pid,hash=h,mode='topup',method='gift_card')['events'][0]==['issue','issued']
+        assert not set(choice_context(pid)) & {'wallet_bonus_choices','wallet_bonus'}
+        assert run('discount_evidence_fixture',pay=pid,mode='topup',method='gift_card')['events'][0]==['admit',True]
+        a=balance();run('settle_fixture',pay=pid);assert balance()==a+100000
+        assert sql(f"SELECT COUNT(*) FROM discount_redemptions WHERE wallet_pay_id={pid}")=='0'
+        sql(f"UPDATE discounts SET amount=25 WHERE id={specific}")
+        for method,network in [('bank_transfer',None),('manual_usdt','BEP20')]:
+            pid,h,r=draft()
+            if method=='bank_transfer':
+                r=run('manual_checkout',callback='pm_b_'+h,message_id=current_message(pid))
+                assert '125,000' in body(r),r
+            else:
+                assert run('discount_issue_fixture',pay=pid,hash=h,mode='topup',method=method,network=network)['events'][0]==['issue','issued']
+            c=choice_context(pid)
+            assert 'wallet_bonus_choices' not in c and c['wallet_bonus']['payment']=={'method':method,'network':network,'network_known':True},c
+            assert sql(f"SELECT state FROM discount_redemptions WHERE wallet_pay_id={pid}")=='held'
+            sql(f"UPDATE discounts SET is_active=0,amount=30 WHERE id={specific}")
+            assert run('discount_evidence_fixture',pay=pid,mode='topup',method=method)['events'][0]==['admit',True]
+            a=balance();run('settle_fixture',pay=pid)
+            assert balance()==a+125000
+            assert run('settle_fixture',pay=pid)['events'][0][1]['credit']['replayed'] and balance()==a+125000
+            assert sql(f"SELECT CONCAT(r.state,':',w.delta_toman) FROM discount_redemptions r JOIN wallet_entries w ON w.id=r.wallet_entry_id WHERE r.wallet_pay_id={pid}")=='consumed:25000'
+            sql(f"UPDATE discounts SET is_active=1,amount=25 WHERE id={specific}")
+        sql(f"UPDATE discounts SET is_active=0 WHERE id={specific}")
+        cases.append('method-specific recharge selection admission settlement and replay')
         # Unknown prompt delivery cannot arm a typed gift redemption.
         g2=rule('gift','NEXTGIFT',1500,quota=1,limit=-1)
         run('wallet_gift',callback='walletGift',edit_result={})
@@ -598,21 +646,30 @@ case 'credited_activity_fixture':
         r=click(r,'toggle_'+str(extra));r=click(r,'confirm_selection')
         assert working()['draft']['config']['segments']==[sid]
         assert 'audience' not in working()['draft']['config']
+        r=click(r,'section_transaction');r=click(r,'field_transaction')
+        r=click(r,'metric_replace');r=click(r,'metric_category_commercial')
+        r=click(r,'pick_transaction_method');r=click(r,'commercial_toggle_bank_transfer')
+        r=click(r,'commercial_confirm')
+        method_condition={'kind':'transaction_method','value':['bank_transfer']}
+        assert working()['draft']['config']['transaction_conditions']==method_condition
+        r=click(r,'return');r=click(r,'home')
         topup_draft=working()['draft']
         r=preview(r,['Wallet Topup','25%','15,000','115,000','Wallet recipients','تعداد دریافت قطعی هدیه'])
         topup_view=preview_sections(r)
         assert topup_view[msg('wallet_topup_benefits')]=='\n'.join([value('wallet_bonus_amount','25%'),value('wallet_min',50000),value('wallet_cap',15000)]),topup_view
         assert topup_view[msg('guide_schedule')]==schedule(topup_draft),topup_view
         assert topup_view[msg('wallet_topup_limits')]=='\n'.join([catalog_message('payment.campaigns.quota_total')+': 2',value('limit',1),value('priority',10)]),topup_view
-        assert topup_view[msg('preview_estimate_title')]=='\n'.join([msg('wallet_estimate',count='1'),msg('wallet_topup_sample',principal='100,000',bonus='15,000',total='115,000'),msg('wallet_priority_note')]),topup_view
+        assert topup_view[msg('preview_estimate_title')]=='\n'.join([msg('wallet_estimate',count='1'),msg('commercial_preview_note'),msg('wallet_topup_sample',principal='100,000',bonus='15,000',total='115,000'),msg('wallet_priority_note')]),topup_view
         assert msg('preview_any_named_group') in topup_view[catalog_message('payment.campaigns.eligibility')] and 'Wallet recipients revised' in topup_view[catalog_message('payment.campaigns.eligibility')],topup_view
         assert msg('wallet_benefits') not in topup_view and msg('wallet_limits') not in topup_view,topup_view
         r=click(r,'confirm')
         tid=int(sql("SELECT id FROM discounts WHERE title='Wallet Topup'"))
         assert sql(f'SELECT CONCAT(rule_mode,":",type,":",amount,":",is_active,":",min_price,":",max_discount,":",priority,":",expire_count,":",can_use) FROM discounts WHERE id={tid}')=='topup:percent:25:1:50000:15000:10:2:1',r
         r=admin(callback='promoList_topup_0')
-        assert next(b for b in buttons(r) if b.startswith('promoO_topup_')).startswith('promoO_topup_'+str(tid)+'_'),r
+        assert [int(b.split('_')[2]) for b in buttons(r) if b.startswith('promoO_topup_')][:2]==[specific,tid],r
         assert not any(b.startswith('copyHashId') for b in buttons(r)),r
+        assert json.loads(sql(f"SELECT rule_config FROM discounts WHERE id={tid}"))['transaction_conditions']==method_condition
+        cases.append('method-specific recharge shared editor preview and exact saved terms')
         cases.append('top-up guided preview and activation')
         cases.append('rich_wallet_gift_and_topup_mode_specific_terms_and_samples')
         # Saved recharge quota uses the same mode-aware copy and original facts.

@@ -166,7 +166,8 @@ if ($isMenu || $isPick) {
             }
             if (!achbotPayUxCurrentDraft($pay)) return false;
             $needed=[];
-            $options=achbotManualCryptoOptions(achbotCheckoutDraftPaymentOptions($connection,$payId,$actor,$needed));
+            $available=achbotCheckoutDraftPaymentOptions($connection,$payId,$actor,$needed);
+            $options=achbotManualCryptoOptions($available);
             if (!$isMenu) {
                 $option=$options[$pickMatch[1]]??null;
                 if (!$option) {
@@ -188,6 +189,11 @@ if ($isMenu || $isPick) {
             $body=achbotMessage('manual_payment.manual_crypto.message.d05b7cfc7d').
                 achbotMessage('manual_payment.manual_crypto.text.0a49531de8').
                 achbotMessage('manual_payment.manual_crypto.text.ee4ae4b0c7');
+            if ($pay['type']==='INCREASE_WALLET') {
+                require_once __DIR__.'/../WalletPromotions.php';
+                $offers=achbotWalletTopupMethodOffersText($pay,$available,null,array_keys($options));
+                if ($offers!=='') $body.="\n\n".$offers;
+            }
             $keys=json_encode(['inline_keyboard'=>$keyboard],JSON_UNESCAPED_UNICODE);
             $result=achbotPayUxApplyProjection($connection,$ref,$body,$keys);
             if ($result==='retired' && !achbotPayUxSelectorReplacementPending($connection,$payId,$actor)) {

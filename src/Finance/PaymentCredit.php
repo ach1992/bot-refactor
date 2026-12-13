@@ -45,7 +45,11 @@ function achbotCreditInvoiceFingerprint(array $pay,array $attempt): string {
     if ($pay['type']==='INCREASE_WALLET') {
         require_once __DIR__.'/WalletPromotions.php';
         $bonus=achbotWalletTopupDraftFact($pay);
-        if ($bonus!==null) $facts[]=$bonus;
+        if (achbotWalletTopupDraftOffers($pay)!==null) throw new RuntimeException('wallet_promotion_unselected_quote');
+        if ($bonus!==null) {
+            achbotWalletTopupVerifyMethod($bonus,$attempt);
+            $facts[]=$bonus;
+        }
     }
     return hash('sha256',json_encode($facts,JSON_THROW_ON_ERROR));
 }

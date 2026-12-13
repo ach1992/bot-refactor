@@ -48,6 +48,8 @@ return [
         'gift_pending' => '⚠️ نتیجه دریافت هدیه هنوز تأیید نشده است. وضعیت موجودی را بررسی کنید.',
         'gift_success' => ['text'=>"✅ هدیه کیف پول: <b>{bonus} تومان</b>\nموجودی پس از دریافت: <b>{balance} تومان</b>", 'parameters'=>['bonus','balance']],
         'topup_quote' => ['text'=>"مبلغ شارژ: {principal} تومان\n🎁 هدیه شارژ: {bonus} تومان\n<b>اعتبار دریافتی: {total} تومان</b>", 'parameters'=>['principal','bonus','total']],
+        'topup_method_offers' => '<b>پاداش روش‌های پرداخت</b>',
+        'topup_method_offer' => ['text'=>'{method}: هدیه {bonus} تومان؛ اعتبار دریافتی {total} تومان', 'parameters'=>['method','bonus','total']],
         'topup_invoice_price' => ['text'=>'<b>مبلغ فاکتور: {amount} {currency}</b>', 'parameters'=>['amount','currency']],
         'topup_terms' => 'هدیه با تأیید پرداخت همین درخواست و اعتبار سهمیه ثبت می‌شود. پس از پایان مهلت و آزادشدن سهمیه، فقط اصل پرداخت قابل بازیابی است.',
         'topup_changed' => '⚠️ شرایط جایزه شارژ تغییر کرده است. لطفاً شارژ را دوباره انتخاب کنید.',

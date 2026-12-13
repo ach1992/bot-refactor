@@ -591,9 +591,22 @@ comes from its validated original pinned intent. A hosted merchant payout
 currency is not the customer's incoming chain. Unobserved network or
 unverified original evidence stays UNKNOWN; a known mismatching method
 excludes the event. Actual credit time and nominal credited amount retain
-the existing proof semantics. Method-specific benefit selection at
-checkout and post-success payout are separate implementation work.
-Neither credit measure supports service-target scope.
+the existing proof semantics. A top-up rule can also combine current
+principal, selected receipt method and incoming network using the shared
+transaction condition tree (including nested AND/OR/NOT). The selector
+advertises the reward for the actually available alternatives; a common
+reward keeps the ordinary compact presentation. No allowance is held at
+preview. At admission the selected alternative is re-evaluated under the
+owner and rule locks, only its original reward is retained, and the
+original invoice and held claim are issued atomically. Changed selected
+terms require a fresh quote; unrelated choices with unchanged terms
+remain available. The payment-bound reward verifies the original receipt
+method/network, not a subsequently configured destination or an assumed
+hosted incoming chain. Settlement/recovery uses the original principal
+and held claim exactly once. These conditions do not restrict access to
+payment methods. Neither credit-history measure supports service-target
+scope. Direct service method-specific pricing/reward and service
+post-success payout are separate implementation work.
 The same activity editor also offers verified full-original success:
 `success_buy`, `success_manual_renew`, `success_auto_renew`,
 `success_volume` and `success_time`. Each original service operation

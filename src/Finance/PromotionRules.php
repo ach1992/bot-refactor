@@ -15,7 +15,11 @@ function achbotPromotionRuleConfig(array $rule,int $now): array {
     $c=json_decode((string)$rule['rule_config'],true,512,JSON_THROW_ON_ERROR);
     if (!is_array($c)) throw new InvalidArgumentException('promotion_rule_config');
     if (in_array($mode,['gift','topup'],true)) {
-        achbotAudienceFields($c,[],['audience','segments']);
+        achbotAudienceFields($c,[],['audience','segments',...($mode==='topup'?['transaction_conditions']:[])]);
+        if (array_key_exists('transaction_conditions',$c)) {
+            if (!is_array($c['transaction_conditions'])) throw new InvalidArgumentException('commercial_condition_tree');
+            achbotCommercialConditionValidate($c['transaction_conditions'],'topup');
+        }
         if (isset($c['audience'])) achbotAudienceValidate($c['audience'],$now);
         if (isset($c['segments'])) $c['segments']=achbotAudienceIds($c['segments']);
         return $c;

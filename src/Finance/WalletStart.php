@@ -132,8 +132,7 @@ function startWalletPayment(mysqli $connection, $botUrl,
         require_once __DIR__.'/WalletPromotions.php';
         achbotDiscountRequireStorage($connection);
         $context=['version'=>1,'topup_prompt'=>(int)explode(':',$expectedStep)[3]];
-        $bonus=achbotWalletPromotionChooseLocked($connection,$actor,$amount,$time);
-        if ($bonus!==null) $context['wallet_bonus']=$bonus;
+        $context+=achbotWalletTopupQuoteFieldsLocked($connection,$actor,$amount,$time);
         $payload=json_encode($context,JSON_THROW_ON_ERROR);
         $stmt = $connection->prepare("INSERT INTO pays
             (hash_id,user_id,type,plan_id,volume,day,price,request_date,state,checkout_draft_context,draft_expires_at)
@@ -179,8 +178,10 @@ function achbotWalletTopupSelectorProjection(mysqli $db,array $pay,string $botUr
             ($choice['network']!==null && !in_array($choice['network'],$options[$choice['method']],true))) $selected=null;
     }
     $keyboard=achbotCheckoutPaymentKeyboard('topup',$hash,$amount,array_keys($options),$botUrl,$needed,$selected);
-    $body=(achbotWalletTopupQuoteText($pay)?:achbotMessageHtml('wallet.wallet_start.selector_amount',['amount'=>number_format($amount)]))."\n\n".
-        achbotMessage($keyboard?'payment.select_method':'payment.no_available_method');
+    $body=achbotWalletTopupQuoteText($pay)?:achbotMessageHtml('wallet.wallet_start.selector_amount',['amount'=>number_format($amount)]);
+    $offers=achbotWalletTopupMethodOffersText($pay,$options,$selected);
+    if ($offers!=='') $body.="\n\n".$offers;
+    $body.="\n\n".achbotMessage($keyboard?'payment.select_method':'payment.no_available_method');
     if ($selected===null) $keyboard[]=[['text'=>achbotMessage('legacy_buttons.cancel'),'callback_data'=>'dc_'.$hash]];
     return [$body,$keyboard];
 }

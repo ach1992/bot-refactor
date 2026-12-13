@@ -100,10 +100,11 @@ try {
         require_once $argv[1].'/src/Finance/WalletPromotions.php';
         $db->begin_transaction();
         $p=achbotCheckoutPayLocked($db,$id,$owner);
-        $f=achbotWalletPromotionChooseLocked($db,$owner,(int)$p['price'],time());
-        if ($f===null) throw new RuntimeException('fixture_missing_bonus');
+        $fields=achbotWalletTopupQuoteFieldsLocked($db,$owner,(int)$p['price'],time());
+        $f=$fields['wallet_bonus']??$fields;
+        if (!$fields) throw new RuntimeException('fixture_missing_bonus');
         $q=achbotProviderStatement($db,'UPDATE pays SET checkout_draft_context=? WHERE id=?','si',[
-            json_encode(['version'=>1,'topup_prompt'=>101,'wallet_bonus'=>$f],JSON_THROW_ON_ERROR),$id]);$q->close();
+            json_encode(['version'=>1,'topup_prompt'=>101]+$fields,JSON_THROW_ON_ERROR),$id]);$q->close();
         $db->commit();
         echo json_encode(['ok'=>true,'result'=>$f],JSON_THROW_ON_ERROR);
         exit;
@@ -835,6 +836,47 @@ $id=achbotServiceIssueLocked($db,1001,'fixture',$argv[4],$q);$db->commit();echo 
                 assert len(calls)==start+1 and sql(f"SELECT state FROM discount_redemptions WHERE wallet_pay_id={pid}")=='held'
                 checks.append(mode+':wallet_bonus_hosted_uncertain_retains_claim')
                 sql(f"UPDATE discounts SET is_active=0 WHERE hash_id='{rule}'")
+                method_rule=mode+'-wallet-method'
+                unknown_rule=mode+'-wallet-unknown-network'
+                config=json.dumps({'transaction_conditions':{'kind':'transaction_method','value':['nowpayments','nextpay']}})
+                unknown=json.dumps({'transaction_conditions':{'kind':'all','conditions':[
+                    {'kind':'transaction_method','value':['nowpayments']},
+                    {'kind':'transaction_network','value':['BEP20'],'negated':True}]}})
+                # NOT cannot make unobserved hosted incoming chain a proven match.
+                for key,cfg,amount,priority in [(method_rule,config,25,10),(unknown_rule,unknown,50,20)]:
+                    sql(f"INSERT INTO discounts(hash_id,rule_mode,title,rule_config,type,amount,expire_date,expire_count,can_use,is_active,starts_at,priority) VALUES ('{key}','topup','Fixture','{cfg}','percent',{amount},0,-1,-1,1,0,{priority})")
+                for method,flag,bonus in [('nextpay','nextpay',50),('zarinpal','zarinpal',0),('nowpayments','nowpayment',50)]:
+                    name=mode+'-choice-'+method;pid=seed(name,price=200)
+                    f=result(mode,'wallet_bonus_draft',id=pid)
+                    assert set(f['wallet_bonus_choices'])=={'nextpay:','nowpayments:'},f
+                    assert all(x['bonus']==50 for x in f['wallet_bonus_choices'].values()),f
+                    ref=name+'-ref';child=ref+'-child'
+                    if method=='nextpay':
+                        responses['/next/issue']=(200,dict(code=-1,trans_id=ref))
+                        responses['/next/verify']=(200,dict(code=0))
+                    elif method=='zarinpal':
+                        responses['/soap/issue']=(200,dict(Status=100,Authority=ref))
+                        responses['/soap/verify']=(200,dict(Status=100,RefID=123))
+                    else:
+                        responses['/np/issue']=(200,dict(id=ref,invoice_url='https://nowpayments.io/payment/'+ref))
+                    b=bal();assert result(mode,'browser_issue',flag=flag,hash=name)['status']==302
+                    c=json.loads(sql(f"SELECT checkout_draft_context FROM pays WHERE id={pid}"))
+                    assert 'wallet_bonus_choices' not in c
+                    if bonus:
+                        assert c['wallet_bonus']['payment']=={'method':method,'network':None,'network_known':method!='nowpayments'},c
+                        assert sql(f"SELECT state FROM discount_redemptions WHERE wallet_pay_id={pid}")=='held'
+                    else:
+                        assert 'wallet_bonus' not in c and sql(f"SELECT COUNT(*) FROM discount_redemptions WHERE wallet_pay_id={pid}")=='0'
+                    if method=='nowpayments':
+                        payload=dict(payment_id=child,invoice_id=ref,order_id=name,price_amount='2.0',price_currency='usd',payment_status='finished')
+                        assert result(mode,'ipn',**sign(payload))==200
+                        responses['/np/payment/'+child]=(200,payload);ref=child
+                    sql(f"UPDATE discounts SET is_active=0 WHERE hash_id IN ('{method_rule}','{unknown_rule}')")
+                    assert verify(mode,pid,method,ref)['funding']=='wallet_only' and bal()==b+200+bonus
+                    assert verify(mode,pid,method,ref)['credit']['replayed'] and bal()==b+200+bonus
+                    sql(f"UPDATE discounts SET is_active=1 WHERE hash_id IN ('{method_rule}','{unknown_rule}')")
+                sql(f"UPDATE discounts SET is_active=0 WHERE hash_id IN ('{method_rule}','{unknown_rule}')")
+                checks.append(mode+':method_specific_hosted_bonus_selection_and_unknown_network')
             assert not errors,errors
         finally:server.shutdown();server.server_close();thread.join(timeout=5)
     report=dict(complete=True,cases=len(checks),checks=checks,owned_loopback_requests=len(calls),

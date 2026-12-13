@@ -174,7 +174,7 @@ function achbotPromotionEditorFields(string $mode,bool $newCoupon=false): array 
         'start'=>achbotMessage('payment.promotions.start'),'end'=>achbotMessage('payment.promotions.end'),
         'remaining'=>achbotMessage('payment.promotions.remaining'),'limit'=>achbotMessage('payment.promotions.limit'),
         'segments'=>achbotMessage('payment.promotions.segments')]+
-        ($mode==='topup'?['min'=>achbotMessage('payment.promotions.wallet_min'),'cap'=>achbotMessage('payment.promotions.wallet_cap'),'priority'=>achbotMessage('payment.promotions.priority')]:[]);
+        ($mode==='topup'?['min'=>achbotMessage('payment.promotions.wallet_min'),'cap'=>achbotMessage('payment.promotions.wallet_cap'),'priority'=>achbotMessage('payment.promotions.priority'),'transaction'=>achbotMessage('payment.promotions.commercial_transaction')]:[]);
     if ($mode==='coupon') return ($newCoupon?['code'=>achbotMessage('payment.promotions.guide_code')]:[])+
         ['title'=>achbotMessage('payment.promotions.title'),'publictitle'=>achbotMessage('payment.promotions.public_title'),
         'publicdescription'=>achbotMessage('payment.promotions.public_description'),'start'=>achbotMessage('payment.promotions.start'),'end'=>achbotMessage('payment.promotions.end'),
@@ -355,7 +355,7 @@ function achbotPromotionEditorApply(array $draft,string $field,string $input,int
                 try {$tree=json_decode($v,true,512,JSON_THROW_ON_ERROR);}
                 catch (JsonException $e) {throw new InvalidArgumentException('commercial_condition_json',0,$e);}
                 if (!is_array($tree)) throw new InvalidArgumentException('commercial_condition_json');
-                achbotCommercialConditionValidate($tree,$field);
+                achbotCommercialConditionValidate($tree,$draft['mode']==='topup'?'topup':$field);
                 $c[$field.'_conditions']=$tree;
             }
             break;

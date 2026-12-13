@@ -22,6 +22,7 @@ function achbotCheckoutValidateOriginalLocked(mysqli $db,array $pay,int $userId,
         $owner=achbotWalletLockOwnerLocked($db,$userId);
         $claim=achbotWalletPromotionReadLocked($db,$userId,$owner,'topup',(int)$pay['id']);
         $shown=achbotWalletTopupDraftFact($pay);
+        if (achbotWalletTopupDraftOffers($pay)!==null) throw new DomainException('wallet_promotion_unselected_quote');
         if (($claim[2]??null)!==$shown || ($claim && $claim[1]['state']!=='held'))
             throw new DomainException('wallet_promotion_original_claim_conflict');
         return;

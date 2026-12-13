@@ -7,6 +7,32 @@ require_once __DIR__.'/ReceiptMethods.php';
  * keys, not translated labels, are the stable authored identities. The
  * existing invoice/proof owners validate an original before projecting it.
  * This module neither performs payment nor changes method availability. */
+function achbotSelectedPaymentMethodFacts(string $method,?string $network): ?array {
+    $def=achbotCheckoutMethodDefinition($method);
+    if ($def===null) return null;
+    foreach ($def['choices'] as $choice) {
+        if (($choice['network']??null)!==$network) continue;
+        return ['method'=>$method,'network'=>$network,
+            'network_known'=>$network!==null || empty($def['receipt']['incoming_network_unobserved'])];
+    }
+    return null;
+}
+function achbotPaymentChoiceKey(array $fact): string {
+    return $fact['method'].':'.($fact['network']??'');
+}
+/** Available registry identities, independent of live eligibility. The
+ * method selector still owns the actual enabled/configured choices. */
+function achbotReceiptPromotionChoices(): array {
+    $out=[];
+    foreach (achbotCheckoutMethodRegistry() as $method=>$def) {
+        if (empty($def['topup'])||!isset($def['receipt'])) continue;
+        foreach ($def['choices'] as $choice) {
+            $fact=achbotSelectedPaymentMethodFacts($method,$choice['network']);
+            if ($fact!==null) $out[achbotPaymentChoiceKey($fact)]=$fact;
+        }
+    }
+    return $out;
+}
 function achbotPaymentScopeOptions(string $field,bool $receiptOnly=true): array {
     $methods=achbotCheckoutMethodRegistry();$out=[];
     foreach ($methods as $key=>$m) {

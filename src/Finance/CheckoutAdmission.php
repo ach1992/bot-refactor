@@ -353,6 +353,11 @@ function achbotCheckoutHistoricalContext(array $pay): bool {
                         'discount_id'=>$f['rule_id'],'wallet_pay_id'=>$pay['id']])!==$f) return false;
                 $keys[]='wallet_bonus';
             }
+            if (array_key_exists('wallet_bonus_choices',$c)) {
+                require_once __DIR__.'/WalletPromotions.php';
+                if (achbotWalletTopupDraftOffers($pay)===null) return false;
+                $keys[]='wallet_bonus_choices';
+            }
             return !array_diff(array_keys($c),$keys);
         }
         if ((int)$pay['plan_id']<=0 || (int)$pay['server_id']<=0) return false;
@@ -739,7 +744,7 @@ function achbotCheckoutAdmitDraftLocked(mysqli $db,array $pay,string $method,?ar
     $plan=achbotCheckoutAdmissionPlanLocked($db,$pay,$method);
     if (!empty($plan['topup'])) {
         require_once __DIR__.'/WalletPromotions.php';
-        achbotWalletTopupAdmitLocked($db,$pay,time());
+        achbotWalletTopupAdmitLocked($db,$pay,time(),$method,$network);
         return null;
     }
     if (isset($plan['existing'])) return $plan['existing'];

@@ -69,7 +69,7 @@ function achbotManualReceiptIssue(mysqli $db,int $payId,int $userId,string $meth
         if ($expectedMode!==null && !achbotCheckoutModeMatchesRequest($pay,$expectedMode))
             throw new DomainException('checkout_draft_unavailable');
         $a=achbotProviderRow($db,'SELECT * FROM payment_attempts WHERE pay_row_id=? FOR UPDATE','i',[$payId]);
-        $operationId=$a===null?achbotCheckoutAdmitDraftLocked($db,$pay,$method,$subject):
+        $operationId=$a===null?achbotCheckoutAdmitDraftLocked($db,$pay,$method,$subject,$network):
             achbotCheckoutContinueAttemptLocked($db,$pay,$a,$method);
         $pay=achbotCheckoutPayLocked($db,$payId,$userId);
         $keys=$a===null?(achbotPayUxCurrentDocumentLocked($db,'PAYMENT_KEYS')??[]):[];
