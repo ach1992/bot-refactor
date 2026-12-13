@@ -246,6 +246,11 @@ function achbotServiceSuccessMetrics(): array {
         'success_time'=>['time','ADD_TIME','checkout']
     ];
 }
+function achbotServiceSuccessMetric(string $kind,string $command): ?string {
+    foreach (achbotServiceSuccessMetrics() as $metric=>[, $k,$c])
+        if ($k===$kind&&$c===$command) return $metric;
+    return null;
+}
 function achbotServiceSuccessActivitySources(array $metrics,bool $locked,bool $paymentProof=false): array {
     $selected=array_intersect_key(achbotServiceSuccessMetrics(),array_fill_keys($metrics,true));
     if (!$selected) return [];

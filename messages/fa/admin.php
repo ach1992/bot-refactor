@@ -1518,6 +1518,8 @@ return [
         'promotions.rich_all_weekdays' => 'همه روزها',
         'promotions.rich_all_hours' => 'همه ساعت‌ها',
         'promotions.rich_clear_calendar' => 'حذف شرط روز و ساعت',
+        'promotions.rich_break_metrics' => 'عملیات قطع‌کننده توالی',
+        'promotions.rich_break_metrics_help' => 'عملیات موفقی را انتخاب کنید که به‌جای شمارش، توالی را قطع می‌کنند؛ مانند تمدید دستی در توالی تمدید خودکار. عملیات انتخاب‌شده برای شمارش باید جدا باشند. انتخاب نکردن یعنی فقط رویدادهای جریان فعلی بررسی می‌شوند.',
         'promotions.rich_gap' => 'حداکثر فاصله توالی',
         'promotions.rich_gap_input' => 'بیشترین فاصله مجاز بین موفقیت‌ها و از آخرین موفقیت تا پایان بازه؛ مانند 7d، 12h یا 30m.',
         'promotions.rich_clear_gap' => 'بدون محدودیت فاصله',

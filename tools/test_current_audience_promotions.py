@@ -351,6 +351,9 @@ def verify_full_success_activity(run,sql,now,day):
             (act(['success_buy'],'quantity',3),[True,False,None,None,None,False]),
             (act(renew,'count',2),[True,False,None,False,False,False]),
             (act(renew,'streak',2),[True,None,None,False,False,False]),
+            (act(['success_manual_renew'],'streak',1),[True,None,None,False,False,False]),
+            (act(['success_manual_renew'],'streak',0,break_metrics=['success_auto_renew']),[True,None,None,True,True,True]),
+            (act(['success_auto_renew'],'streak',1,break_metrics=['success_manual_renew']),[True,None,None,False,False,False]),
             (act(renew,'streak',2,max_gap_seconds=3*day),[True,None,None,False,False,False]),
             (act(renew,'streak',1,max_gap_seconds=3*day-1),[True,None,None,False,False,False]),
             (act(renew,'streak',0,max_gap_seconds=day),[True,None,None,True,True,True]),
@@ -384,10 +387,14 @@ def verify_full_success_activity(run,sql,now,day):
             act(['renew'],'streak',1),
             act(renew,'count',1,max_gap_seconds=day),
             act(renew,'streak',1,max_gap_seconds=0),
+            act(renew,'count',1,break_metrics=['success_volume']),
+            act(renew,'streak',1,break_metrics=['success_manual_renew']),
+            act(renew,'streak',1,break_metrics=['renew']),
+            act(['credited_topup'],'streak',1,break_metrics=['success_auto_renew']),
             act(renew,'count',1,calendar={'timezone':'not/a-zone'}),
             act(renew,'count',1,calendar={'timezone':'UTC','start':3600,'end':3600}),
             act(renew,'count',1,calendar={'timezone':'UTC','weekdays':[1,1]})
-        ])==[True]*11
+        ])==[True]*15
         assert sql('CHECKSUM TABLE users,pays,wallet_entries,service_operations')==before
     finally:
         sql(f"DELETE FROM pays WHERE user_id IN ({owner_list}); DELETE FROM service_operations WHERE userid IN ({owner_list}); DELETE FROM wallet_entries WHERE userid IN ({owner_list}); DELETE FROM users WHERE userid IN ({owner_list})")

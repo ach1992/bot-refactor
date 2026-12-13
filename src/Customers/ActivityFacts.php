@@ -15,7 +15,7 @@ function achbotActivityPaymentScopeMode(array $metrics): ?string {
     return $metrics&&!array_diff($metrics,array_keys(achbotServiceSuccessMetrics()))?'service':null;
 }
 function achbotAudienceActivityDefinition(array $node,int $now): array {
-    achbotAudienceFields($node,['kind','metrics','measure','operator','value'],['upper','period','scope','payment','calendar','max_gap_seconds']);
+    achbotAudienceFields($node,['kind','metrics','measure','operator','value'],['upper','period','scope','payment','calendar','max_gap_seconds','break_metrics']);
     $metrics=$node['metrics'];
     if (!is_array($metrics)||!array_is_list($metrics)||!$metrics ||
         count(array_filter($metrics,'is_string'))!==count($metrics) ||
@@ -27,6 +27,15 @@ function achbotAudienceActivityDefinition(array $node,int $now): array {
     $measure=$node['measure'];$verified=achbotActivityPaymentScopeMode($metrics)!==null;
     if (($measure==='streak'||array_key_exists('calendar',$node))&&!$verified)
         throw new InvalidArgumentException('audience_activity_verified_event_required');
+    if (array_key_exists('break_metrics',$node)) {
+        $breaks=$node['break_metrics'];
+        if ($measure!=='streak'||achbotActivityPaymentScopeMode($metrics)!=='service'||
+            !is_array($breaks)||!array_is_list($breaks)||!$breaks||
+            count(array_filter($breaks,'is_string'))!==count($breaks)||
+            count(array_unique($breaks))!==count($breaks)||
+            array_diff($breaks,array_keys(achbotServiceSuccessMetrics()))||array_intersect($breaks,$metrics))
+            throw new InvalidArgumentException('audience_activity_break_metrics');
+    }
     if (array_key_exists('max_gap_seconds',$node)) {
         if ($measure!=='streak') throw new InvalidArgumentException('audience_activity_gap_measure');
         achbotAudienceInt($node['max_gap_seconds'],1,intdiv(PHP_INT_MAX,1000000));
@@ -306,7 +315,7 @@ function achbotAudienceActivityFacts(mysqli $db,array $node,int $now,array $uids
     $topupAnchor=($subject['mode']??null)==='topup_anchor';
     if ($topupAnchor && $node['metrics']!==['credited_topup']) throw new LogicException('audience_topup_anchor_metrics');
     $timed=$chronological||$streak||isset($node['period'])||isset($node['calendar']);
-    $sources=achbotServiceActivitySources($node['metrics'],$locked,in_array($measure,['sum','mean'],true),isset($node['payment']));
+    $sources=achbotServiceActivitySources([...$node['metrics'],...($node['break_metrics']??[])],$locked,in_array($measure,['sum','mean'],true),isset($node['payment']));
     $sql=[];$params=[];
     foreach ($sources as $source) {
         [$owner,$values]=achbotAudienceIn($source['owner'],$uids);
@@ -372,8 +381,15 @@ function achbotAudienceActivityFacts(mysqli $db,array $node,int $now,array $uids
                         $membership=achbotServiceSubjectHistoryMatch($subject,$fact,$subject['mode']);
                         if ($membership===false) continue;
                     }
+                    if (isset($node['break_metrics'])) {
+                        // Only verified outcomes of explicitly selected reset
+                        // routes enter the sequence as a known nonqualification.
+                        $metric=achbotServiceSuccessMetric($fact['kind'],$fact['command_kind']);
+                        $matched=$metric===null?null:in_array($metric,$node['metrics'],true);
+                    }
                     if (isset($node['payment'])) {
-                        $matched=achbotPaymentScopeFact($node['payment'],achbotServiceSuccessPaymentFact($row,$fact));
+                        $matched=achbotAudienceCombineFact('all',$matched,
+                            achbotPaymentScopeFact($node['payment'],achbotServiceSuccessPaymentFact($row,$fact)));
                     }
                 } else {
                     // A corrupt original quote cannot establish even a

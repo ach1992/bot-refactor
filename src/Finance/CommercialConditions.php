@@ -60,7 +60,8 @@ function achbotCommercialConditionValidate(array $node,string $domain): void {
         $leaf=$node['value'];
         if (($leaf['kind']??null)!=='activity') throw new InvalidArgumentException('commercial_subject_activity');
         achbotAudienceActivityDefinition($leaf,time());
-        if (achbotActivityPaymentScopeMode($leaf['metrics'])!=='service'||in_array('success_buy',$leaf['metrics'],true))
+        if (achbotActivityPaymentScopeMode($leaf['metrics'])!=='service'||
+            in_array('success_buy',[...$leaf['metrics'],...($leaf['break_metrics']??[])],true))
             throw new InvalidArgumentException('commercial_subject_activity');
         if (array_key_exists('continuous',$node)&&($node['continuous']!==true||$node['identity']!=='reference'))
             throw new InvalidArgumentException('commercial_subject_continuity');

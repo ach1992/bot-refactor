@@ -647,7 +647,13 @@ Actual credit/completion instants determine ordering; equal instants use
 the original durable operation identity. Missing chronological evidence
 does not prove a streak. Known later breaks may resolve uncertainty from
 earlier positioned events; an unpositionable possible event remains
-unknown. Ordinary counts remain cumulative, independent of streak breaks.
+unknown. Explicit successful reset metrics can extend the verified service
+stream without counting those events: for example, an automatic-renewal
+streak may explicitly reset on manual renewal. They use the same subject,
+scope and period boundary; nonmatching other subscriptions are excluded.
+These metrics are disjoint from the qualifying metrics, and do not turn
+failed/partial/uncertain attempts into proven breaks. Ordinary counts
+remain cumulative, independent of streak breaks.
 
 Subscription conditions can also evaluate verified managed-service history
 for the current owner and exact subscription. The reference scope requires
