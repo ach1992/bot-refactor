@@ -15,7 +15,7 @@ function achbotAudienceActivityDefinition(array $node,int $now): array {
     $metrics=$node['metrics'];
     if (!is_array($metrics)||!array_is_list($metrics)||!$metrics ||
         count(array_filter($metrics,'is_string'))!==count($metrics) ||
-        array_diff($metrics,array_merge(array_keys(achbotServiceHistoryTypes()),['topup'])) ||
+        array_diff($metrics,array_merge(array_keys(achbotServiceHistoryTypes()),['topup','credited_topup'])) ||
         count(array_unique($metrics))!==count($metrics))
         throw new InvalidArgumentException('audience_activity_metrics');
     if (!is_string($node['measure']) || !in_array($node['measure'],achbotAudienceActivityMeasures(),true))
@@ -24,14 +24,17 @@ function achbotAudienceActivityDefinition(array $node,int $now): array {
     if ($measure==='quantity' && $metrics!==['buy']) throw new InvalidArgumentException('audience_activity_quantity');
     // Incoming Wallet credit and outgoing service expenditure are distinct
     // economic measures; adding them is not a meaningful net amount.
-    if (in_array($measure,['sum','mean'],true) && in_array('topup',$metrics,true) && count($metrics)!==1)
+    $incoming=array_intersect($metrics,['topup','credited_topup']);
+    // These are two different evidence bases for the SAME original
+    // recharge invoice; do not count a single receipt twice.
+    if (count($incoming)>1 || (in_array($measure,['sum','mean'],true) && $incoming && count($metrics)!==1))
         throw new InvalidArgumentException('audience_activity_money_basis');
     achbotAudienceMeasureFields($node);
     if (isset($node['scope'])) {
         if (!is_array($node['scope'])) throw new InvalidArgumentException('audience_activity_scope');
         achbotAudienceFields($node['scope'],[],['servers','plans','categories']);
         foreach ($node['scope'] as $ids) achbotAudienceIds($ids);
-        if (in_array('topup',$metrics,true)) throw new InvalidArgumentException('audience_activity_scope');
+        if ($incoming) throw new InvalidArgumentException('audience_activity_scope');
     } elseif (array_key_exists('scope',$node)) throw new InvalidArgumentException('audience_activity_scope');
     return $node;
 }
@@ -141,14 +144,14 @@ function achbotAudienceActivityResult(array $a,array $node,int $now): ?bool {
 /** A known mismatch dominates incomplete scope or time evidence; an
  * otherwise possible event is UNKNOWN, not proof of absence. Historical
  * category is explicitly the current category of the original plan ID. */
-function achbotAudienceActivityObserve(array &$a,array $node,int $now,array $scope,?int $ts,mixed $server,mixed $plan,mixed $category,mixed $amount,mixed $quantity): void {
+function achbotAudienceActivityObserve(array &$a,array $node,int $now,array $scope,?int $ts,mixed $server,mixed $plan,mixed $category,mixed $amount,mixed $quantity,bool $proven=true): void {
     $measure=$node['measure'];$period=$node['period']??null;
     $scopeFact=achbotAudienceScopeFact($scope,$server,$plan,$category);
     $periodFact=achbotAudiencePeriodFact($period,$ts,$now);
     if ($scopeFact===false||$periodFact===false) return;
     $chronological=achbotAudienceActivityChronological($measure);$timed=$period!==null||$chronological;
     $validTime=$ts!==null&&$ts>0&&$ts<=$now;
-    if ($scopeFact===null||$periodFact===null||($timed&&!$validTime)) {$a['unknown']=true;return;}
+    if (!$proven||$scopeFact===null||$periodFact===null||($timed&&!$validTime)) {$a['unknown']=true;return;}
     $a['count']=achbotAudienceActivityAdd($a['count'],1);
     if (in_array($measure,['sum','mean','quantity'],true)) {
         $v=achbotAudienceActivityInteger($measure==='quantity'?$quantity:$amount);
@@ -187,16 +190,17 @@ function achbotAudienceActivityFacts(mysqli $db,array $node,int $now,array $uids
         $server=isset($scope['servers'])?$source['server']:'NULL';
         $plan=isset($scope['plans'])?$source['plan']:'NULL';
         $quantity=$measure==='quantity'?$source['quantity']:'NULL';
+        $evidence=$source['evidence']??'NULL';
         $sql[]='(SELECT '.$source['owner'].' AS uid,'.$date.' AS ts,'.
             $server.' AS server_id,'.$plan.' AS plan_id,'.$category.' AS category_id,'.
-            $source['amount'].' AS amount,'.$quantity.' AS quantity FROM '.$source['from'].
+            $source['amount'].' AS amount,'.$quantity.' AS quantity,'.$evidence.' AS evidence FROM '.$source['from'].
             ' WHERE ('.$owner.') AND ('.$source['predicate'].')'.($locked?' FOR UPDATE':'').')';
         array_push($params,...$values);
     }
     $stmt=achbotProviderStatement($db,implode(' UNION ALL ',$sql).' ORDER BY uid'.($chronological?',ts':''),str_repeat('i',count($params)),$params);
     $last=null;$a=achbotAudienceActivityAccumulator();
     try {
-        if (!$stmt->bind_result($uid,$ts,$server,$plan,$category,$amount,$quantity))
+        if (!$stmt->bind_result($uid,$ts,$server,$plan,$category,$amount,$quantity,$evidence))
             throw new RuntimeException('audience_activity_read');
         while (($ok=$stmt->fetch())===true) {
             $id=(int)$uid;
@@ -205,7 +209,13 @@ function achbotAudienceActivityFacts(mysqli $db,array $node,int $now,array $uids
                 if ($last!==null) $result[$last]=achbotAudienceActivityResult($a,$node,$now);
                 $last=$id;$a=achbotAudienceActivityAccumulator();
             }
-            achbotAudienceActivityObserve($a,$node,$now,$scope,achbotAudienceActivityInteger($ts),$server,$plan,$category,$amount,$quantity);
+            $proven=true;
+            if ($evidence!==null) {
+                $amount=achbotVerifiedTopupActivityFact($evidence);
+                $proven=$amount!==null;
+                if (!$proven) $ts=null;
+            }
+            achbotAudienceActivityObserve($a,$node,$now,$scope,achbotAudienceActivityInteger($ts),$server,$plan,$category,$amount,$quantity,$proven);
         }
         if ($ok===false || $stmt->errno) throw new RuntimeException('audience_activity_read');
         if ($last!==null) $result[$last]=achbotAudienceActivityResult($a,$node,$now);

@@ -14,7 +14,34 @@ def exercise():
         def sql(q):
             return owned.sql_command(w,env,q,DB).strip()
         seed(sql)
-        driver=w/'wallet-promotion.php';write_route_driver(driver, DRIVER)
+        # Use the installed common audience tree and both real read paths.
+        probe=r'''
+case 'credited_activity_fixture':
+    require_once $root.'/src/Customers/Audience.php';
+    $now=(int)$spec['now'];$results=[];
+    if (!empty($spec['tz'])) {
+        $z=$connection->prepare('SET time_zone=?');$zone=$spec['tz'];
+        $z->bind_param('s',$zone);$z->execute();$z->close();
+    }
+    foreach ($spec['definitions'] as $definition) {
+        $facts=[];
+        achbotAudienceVisit($connection,$definition,$now,[],static function(array $page)use(&$facts):bool {
+            foreach ($page as $row) $facts[$row['userid']]=$row['matched'];
+            return true;
+        });
+        $connection->begin_transaction();
+        try {
+            foreach ($spec['users'] as $uid) {
+                $owner=achbotWalletLockOwnerLocked($connection,$uid);
+                if (achbotAudienceMatchFact($connection,$owner['id'],$definition,$now,true)!==$facts[$uid])
+                    throw new RuntimeException('credited_activity_locked_parity');
+            }
+        } finally {$connection->rollback();}
+        $results[]=array_map(static fn($uid)=>$facts[$uid],$spec['users']);
+    }
+    $events[]=['credited_activity',$results];break;
+'''
+        driver=w/'wallet-promotion.php';write_route_driver(driver,DRIVER.replace("case 'promotion_report':",probe+"case 'promotion_report':"))
         seq=100000
         cases=[]
         def run(op,expected_dispatch=None,**kw):
@@ -27,7 +54,7 @@ def exercise():
             diagnostics=[]
             for line in p.stderr.splitlines():
                 if not line.startswith('[AChBot] '):
-                    raise RuntimeError(f'{op}: unexpected diagnostic {line}')
+                    raise RuntimeError(f'{op}: unexpected diagnostic {p.stderr[-5000:]}')
                 event=json.loads(line[9:])
                 if event.get('level')!='info':
                     assert op=='dispatch_fixture' and expected_dispatch is not None and event.get('event')=='achbot.delivery.followup_result' and event.get('followup_id')==spec['intent'] and (event.get('state'),event.get('result'),event.get('telegram_error_code'))==expected_dispatch,event
@@ -120,6 +147,53 @@ def exercise():
         assert '120,000' in notice and '20,000' in notice,notice
         assert recovery_notices(pid)==0
         cases.append('top-up preview, exact admission, original receipt, principal+bonus and replay')
+        # Current credit proof is based on the original receipt + ledger,
+        # not a terminal-looking legacy invoice, bonus, transfer or balance.
+        def credited(measure,value,operator='exactly',**extra):
+            return dict(kind='activity',metrics=['credited_topup'],measure=measure,operator=operator,value=value,**extra)
+        credit_time=int(sql(f"SELECT TIMESTAMPDIFF(SECOND,'1970-01-01 00:00:00',w.created_at) FROM wallet_entries w JOIN payment_attempts a ON a.wallet_credit_entry_id=w.id WHERE a.pay_row_id={pid}"))
+        clock=max(int(time.time()),credit_time)
+        def facts(definitions,zone=None):
+            before=sql("CHECKSUM TABLE users,pays,payment_attempts,payment_transactions,wallet_entries,discount_redemptions")
+            result=run('credited_activity_fixture',definitions=definitions,users=[2001,2002],now=clock,tz=zone)['events']
+            assert len(result)==1 and result[0][0]=='credited_activity',result
+            assert sql("CHECKSUM TABLE users,pays,payment_attempts,payment_transactions,wallet_entries,discount_redemptions")==before
+            return result[0][1]
+        at_credit={'kind':'absolute','from':credit_time,'to':credit_time}
+        before_credit={'kind':'absolute','from':credit_time-2,'to':credit_time-1}
+        defs=[credited('count',1),credited('sum',100000),credited('sum',120000),
+              credited('count',1,period=at_credit),credited('count',0,period=before_credit),
+              credited('first_time',credit_time),credited('last_time',credit_time),
+              credited('sum',1,'at_least'),credited('count',0)]
+        expected=[[True,False],[True,False],[False,False],[True,False],[True,True],
+                  [True,None],[True,None],[True,False],[False,True]]
+        assert facts(defs)==expected,facts(defs)
+        # The ledger writes UTC independent of session timezone.
+        assert facts(defs,'+03:30')==expected
+        pin=sql(f"SELECT wallet_invoice_sha256 FROM payment_attempts WHERE pay_row_id={pid}")
+        sql(f"UPDATE payment_attempts SET wallet_invoice_sha256=REPEAT('0',64) WHERE pay_row_id={pid}")
+        try:
+            assert facts([credited('count',1),credited('sum',1,'at_least'),
+                          dict(credited('count',0),negated=True)])==[[None,False],[None,False],[None,False]]
+        finally:
+            sql(f"UPDATE payment_attempts SET wallet_invoice_sha256='{pin}' WHERE pay_row_id={pid}")
+        sql("INSERT INTO pays(hash_id,user_id,type,price,request_date,state) VALUES ('legacy-credit-fixture',2001,'INCREASE_WALLET',50000,1700000000,'approved')")
+        try:
+            assert facts([credited('count',1),credited('count',1,'at_least'),credited('sum',100000,'at_least'),
+                          credited('sum',150000),credited('count',0,period=before_credit)])==[
+                            [None,False],[True,False],[True,False],[None,False],[None,True]]
+        finally:
+            sql("DELETE FROM pays WHERE hash_id='legacy-credit-fixture'")
+        # Combining different original activity types still uses the shared
+        # stream. A verified top-up is not duplicated as a service purchase.
+        sql("INSERT INTO pays(hash_id,user_id,type,price,request_date,state) VALUES ('mixed-credit-buy-fixture',2001,'BUY_SUB',100,1700000000,'approved')")
+        try:
+            mixed=dict(credited('count',2),metrics=['buy','credited_topup'])
+            assert facts([mixed])==[[True,False]]
+        finally:
+            sql("DELETE FROM pays WHERE hash_id='mixed-credit-buy-fixture'")
+        cases.append('verified recharge activity principal actual UTC instant and unknown original evidence')
+
         def report(id):
             return run('promotion_report',rule=id)['events'][0][1]
         rep=report(g)
@@ -270,7 +344,10 @@ def exercise():
         sql(f"UPDATE discounts SET is_active=0 WHERE id={t2}")
         manual=rule('topup','topup:manual-all',10,'percent',-1,-1)
         sql("UPDATE setting SET value=JSON_SET(value,'$.manualTrxWallet','TJRabPrwbZy45sbavfcjinPJC18kjpRTv8','$.manualTrxRateToman',1000) WHERE type='PAYMENT_KEYS'")
+        def credited_total():
+            return int(sql("SELECT COALESCE(SUM(delta_toman),0) FROM wallet_entries WHERE userid=2001 AND source_kind='payment_credit'"))
         for method,network in [('gift_card',None),('manual_usdt','BEP20'),('manual_trx','TRON')]:
+            original_total=credited_total()
             pid,h,_=draft()
             r=run('discount_issue_fixture',pay=pid,hash=h,mode='topup',method=method,network=network)
             assert r['events'][0]==['issue','issued'],(method,r)
@@ -281,6 +358,8 @@ def exercise():
             assert balance()==a+110000
             assert run('settle_fixture',pay=pid)['events'][0][1]['credit']['replayed'] and balance()==a+110000
             assert sql(f"SELECT CONCAT(r.state,':',w.delta_toman) FROM discount_redemptions r JOIN wallet_entries w ON w.id=r.wallet_entry_id WHERE r.wallet_pay_id={pid}")=='consumed:10000'
+            assert credited_total()==original_total+100000
+            assert facts([credited('sum',original_total+100000)])==[[True,False]]
         sql(f"UPDATE discounts SET is_active=0 WHERE id={manual}")
         cases.append('all registered manual methods preserve nominal reward and original replay')
         # Unknown prompt delivery cannot arm a typed gift redemption.

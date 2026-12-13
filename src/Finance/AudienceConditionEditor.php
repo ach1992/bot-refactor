@@ -34,7 +34,8 @@ function achbotRichConditionMeasures(): array {
         'median_gap'=>achbotMessage('payment.promotions.rich_measure_median_gap')];
 }
 function achbotRichConditionMetrics(): array {
-    return array_intersect_key(achbotPromoGuideMetrics(),array_fill_keys(['buy','renew','volume','time','topup'],true));
+    return array_intersect_key(achbotPromoGuideMetrics(),array_fill_keys(['buy','renew','volume','time','topup'],true))+
+        ['credited_topup'=>achbotMessage('payment.promotions.rich_metric_credited_topup')];
 }
 function achbotRichConditionStatuses(string $kind): array {
     if ($kind==='subscription_count') return array_intersect_key(achbotPromoGuideStatuses(),array_fill_keys(['stored','valid','expired','expiring'],true));
@@ -91,7 +92,7 @@ function achbotRichConditionListIds(array $n,string $field): array {
 }
 function achbotRichConditionListFields(array $n): array {
     return match($n['kind']){
-        'activity'=>in_array('topup',$n['metrics']??[],true)&&empty($n['scope'])?[]:['servers','categories','plans'],
+        'activity'=>array_intersect(['topup','credited_topup'],$n['metrics']??[])&&empty($n['scope'])?[]:['servers','categories','plans'],
         'subscription_count'=>['servers','categories','plans'],
         'promotion_use'=>['rules'],'broadcast_delivery'=>['broadcasts'],'segment_ref'=>['segments']};
 }

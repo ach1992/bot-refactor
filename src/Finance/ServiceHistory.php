@@ -238,7 +238,7 @@ function achbotServiceSalesSources(bool $final=false,?array $metrics=null): arra
  * Retain a proven operation when its monetary evidence is incomplete;
  * never substitute the invoice amount or gross debit for that evidence. */
 function achbotServiceActivitySources(array $metrics,bool $final=false,bool $amountProof=true): array {
-    $serviceMetrics=array_values(array_diff($metrics,['topup']));
+    $serviceMetrics=array_values(array_diff($metrics,['topup','credited_topup']));
     $out=[];
     if ($serviceMetrics) {
         foreach (achbotServiceSalesSources($final,$serviceMetrics) as $source) {
@@ -255,6 +255,10 @@ function achbotServiceActivitySources(array $metrics,bool $final=false,bool $amo
     if (in_array('topup',$metrics,true))
         foreach (achbotCustomerHistorySources('topup',$final) as $source)
             $out[]=$source+['amount'=>$amountProof?'CASE WHEN p.price>=0 THEN p.price ELSE NULL END':'NULL','quantity'=>'NULL','server'=>'NULL','plan'=>'NULL'];
+    if (in_array('credited_topup',$metrics,true)) {
+        require_once __DIR__.'/PaymentCredit.php';
+        $out[]=achbotVerifiedTopupActivitySource($final);
+    }
     return $out;
 }
 

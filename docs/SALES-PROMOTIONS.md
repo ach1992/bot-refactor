@@ -533,7 +533,17 @@ A rolling period uses seconds; an absolute period uses inclusive Unix
 seconds. Historical server/plan scope refers to the original recorded
 identities; category scope uses the current category of the original plan,
 not a fabricated historical category snapshot. Wallet credits are separate
-from service expenditure. Promotion history distinguishes consumed,
+from service expenditure. The existing `topup` metric retains its recorded
+invoice-history meaning. Choose `credited_topup` in the same activity
+editor when an actual recharge is required: only the original principal,
+verified against the admitted invoice, original credit link and Wallet
+journal, contributes. Its time is the actual journal credit instant (UTC),
+not the invoice request date. Gifts, top-up bonuses, transfers, staff
+adjustments and uncredited invoices do not contribute. A legacy paid-looking
+invoice without verifiable original evidence is unknown, not a proven credit
+or a proven zero. Do not select both representations of the same recharge
+in one activity measure. They may be used independently in composed
+conditions. Neither representation supports service-target scope. Promotion history distinguishes consumed,
 ever-consumed and restored redemptions; advertising uses acknowledged
 Telegram delivery, not message reading. Missing or compacted evidence
 is not a proven zero. A locally date/status-valid subscription

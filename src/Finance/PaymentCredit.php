@@ -173,12 +173,22 @@ function achbotPaymentCreditLocked(mysqli $db,int $payId,int $userId,
 function achbotReceiptCreditEvidenceLocked(mysqli $db,int $payId,int $userId): array {
     [$pay,$attempt]=achbotCreditInvoiceLocked($db,$payId,$userId);
     $owner=achbotWalletLockOwnerLocked($db,$userId);
-    $pin=$attempt['wallet_invoice_sha256'];
-    $method=achbotCreditMethodDefinition((string)$attempt['provider']);
-    $basis=(string)($attempt['wallet_credit_basis']??'');
     $entry=achbotWalletFindEntryLocked($db,$owner['id'],$userId,
         'payment_credit',(string)$payId,0,(int)$pay['price']);
-    if ($pay['state']!=='paid' || $attempt['stage']!=='done' ||
+    $tid=$attempt['wallet_credit_transaction_id'];
+    $transaction=$tid===null?null:achbotProviderRow($db,
+        'SELECT id,attempt_id,provider FROM payment_transactions WHERE id=? FOR UPDATE','i',[(int)$tid]);
+    return achbotReceiptCreditEvidenceFact($pay,$attempt,$owner['id'],$entry,$transaction);
+}
+
+/** One proof contract for report/replay and read-only commercial history.
+ * The source reader establishes the current owner and original journal
+ * source identity; no network call or monetary write belongs here. */
+function achbotReceiptCreditEvidenceFact(array $pay,array $attempt,int $ownerRow,?array $entry,?array $transaction): array {
+    $pin=$attempt['wallet_invoice_sha256']??null;
+    $method=achbotCreditMethodDefinition((string)($attempt['provider']??''));
+    $basis=(string)($attempt['wallet_credit_basis']??'');
+    if ($ownerRow<=0 || $pay['state']!=='paid' || $attempt['stage']!=='done' ||
         !$method || !isset($method['proofs'][$basis]) || !achbotCurrentReceiptPin($attempt) ||
         !hash_equals($pin,achbotCreditInvoiceFingerprint($pay,$attempt)) ||
         !$entry || $entry['id']!==(int)$attempt['wallet_credit_entry_id'] ||
@@ -188,19 +198,71 @@ function achbotReceiptCreditEvidenceLocked(mysqli $db,int $payId,int $userId): a
         ($basis==='manual')!==($entry['actor']>0))
         throw new RuntimeException('payment_credit_report_evidence_conflict');
     $tid=$attempt['wallet_credit_transaction_id'];
-    if ($tid!==null) {
-        $t=achbotProviderRow($db,'SELECT attempt_id,provider FROM payment_transactions WHERE id=? FOR UPDATE',
-            'i',[(int)$tid]);
-        if (!$t || (int)$t['attempt_id']!==(int)$attempt['id'] || $t['provider']!==$attempt['provider'])
-            throw new RuntimeException('payment_credit_report_transaction_conflict');
-    }
+    if ($tid!==null && (!$transaction || (int)$transaction['id']!==(int)$tid ||
+        (int)$transaction['attempt_id']!==(int)$attempt['id'] || $transaction['provider']!==$attempt['provider']))
+        throw new RuntimeException('payment_credit_report_transaction_conflict');
     $fingerprint=hash('sha256',json_encode([
-        'invoice'=>$pin,'entry'=>$entry['id'],'owner_row'=>$owner['id'],
+        'invoice'=>$pin,'entry'=>$entry['id'],'owner_row'=>$ownerRow,
         'before'=>$entry['before'],'after'=>$entry['after'],'actor'=>$entry['actor'],
         'basis'=>$basis,'funding'=>$attempt['wallet_funding_result'],
         'transaction'=>$tid===null?null:(int)$tid,
     ],JSON_THROW_ON_ERROR));
     return ['pay'=>$pay,'attempt'=>$attempt,'entry'=>$entry,'fingerprint'=>$fingerprint];
+}
+
+/** Project only the original fields that the proof owner consumes into the
+ * common activity stream. CAST DECIMAL and JSON-backed text to CHAR to
+ * preserve original scale and bytes in the immutable fingerprint.
+ * All fields/aliases are source-owned. */
+function achbotCreditHistoryJson(string $alias,array $fields,array $asText=[]): string {
+    $parts=[];
+    foreach ($fields as $field) {
+        $column=$alias.'.'.$field;
+        $parts[]="'".$field."'";
+        $parts[]=in_array($field,$asText,true)?'CAST('.$column.' AS CHAR)':$column;
+    }
+    return 'JSON_OBJECT('.implode(',',$parts).')';
+}
+
+function achbotVerifiedTopupActivitySource(bool $locked): array {
+    $pay=achbotCreditHistoryJson('p',['id','user_id','hash_id','price','type','state','payid',
+        'checkout_draft_context','checkout_operation_id'],['checkout_draft_context']);
+    $attempt=achbotCreditHistoryJson('a',['id','pay_row_id','provider','provider_reference','quote_amount',
+        'quote_currency','settlement_currency','minimum_settlement_amount','checkout_url','stage',
+        'evidence_profile','invoice_expires_at','receipt_grace_seconds','wallet_invoice_sha256',
+        'wallet_credit_entry_id','wallet_credit_basis','wallet_credit_transaction_id',
+        'service_operation_id','wallet_funding_result'],['quote_amount','minimum_settlement_amount','checkout_url','evidence_profile']);
+    $entry=achbotCreditHistoryJson('w',['id','user_row_id','userid','delta_toman','balance_before','balance_after','actor_userid']);
+    $transaction=achbotCreditHistoryJson('t',['id','attempt_id','provider']);
+    $from='pays p'.($locked?' FORCE INDEX (idx_pays_user_v1)':'').
+        " LEFT JOIN payment_attempts a ON a.pay_row_id=p.id
+          LEFT JOIN wallet_entries w ON w.id=a.wallet_credit_entry_id AND w.source_kind='payment_credit'
+            AND w.source_ref=CAST(p.id AS CHAR) AND w.leg=0
+          LEFT JOIN users u ON u.userid=p.user_id
+          LEFT JOIN payment_transactions t ON t.id=a.wallet_credit_transaction_id";
+    return ['from'=>$from,'owner'=>'p.user_id',
+        'predicate'=>"p.type='INCREASE_WALLET' AND (p.state IN ('paid','approved','auto_cart_approved','paid_with_wallet')
+            OR a.wallet_credit_entry_id IS NOT NULL)",
+        'date'=>"TIMESTAMPDIFF(SECOND,'1970-01-01 00:00:00',w.created_at)",'amount'=>'w.delta_toman','quantity'=>'NULL',
+        'server'=>'NULL','plan'=>'NULL',
+        'evidence'=>"JSON_OBJECT('pay',$pay,'attempt',$attempt,'entry',$entry,'owner',u.id,'transaction',$transaction)"];
+}
+
+/** A paid-looking historical invoice without original committed credit
+ * proof is UNKNOWN, not a positive credit and not a known absence. */
+function achbotVerifiedTopupActivityFact(string $raw): ?int {
+    try {
+        $proof=json_decode($raw,true,64,JSON_THROW_ON_ERROR);
+        $pay=$proof['pay'];$attempt=$proof['attempt'];$owner=(int)$proof['owner'];
+        if ($pay['type']!=='INCREASE_WALLET' || $pay['checkout_operation_id']!==null ||
+            $attempt['service_operation_id']!==null || $attempt['wallet_funding_result']!=='wallet_only' ||
+            $owner<=0) return null;
+        $entry=achbotWalletEntryProjection($proof['entry'],$owner,(int)$pay['user_id'],(int)$pay['price']);
+        achbotReceiptCreditEvidenceFact($pay,$attempt,$owner,$entry,$proof['transaction']);
+        return (int)$pay['price'];
+    } catch (RuntimeException|InvalidArgumentException|JsonException $e) {
+        return null;
+    }
 }
 
 /** The original receipt that actually admitted the operation, not a late

@@ -371,6 +371,26 @@ def verify_groups():
         saved=json.loads(sql("SELECT definition FROM customer_segments WHERE title='Advanced native history fixture'"))
         assert saved==dict(rich,negated=True),saved
         cases.append('group_advanced_native_form_multiselect_range_scope_not_cancel_confirm')
+        # Verified recharge is another measure in the same condition
+        # editor, with the same private draft and explicit save boundary.
+        before=no_writes()
+        r=tap(open_group('Verified recharge fixture'),'conditions','add','activity','rich_activity')
+        r=tap(r,'rich_measure','rich_pick_sum','rich_metrics')
+        assert actions(r)['rich_pick_credited_topup']['text']==message('payment.promotions.rich_metric_credited_topup')
+        r=tap(r,'rich_pick_credited_topup','rich_done')
+        assert not any(k.startswith('rich_list_') for k in actions(r)),r
+        r=tap(r,'rich_operator','rich_pick_at_least','rich_value');r=submit('۱۰۰۰۰۰')
+        r=tap(r,'rich_period','rich_rolling');r=submit('30d')
+        r=tap(r,'rich_confirm')
+        verified={'kind':'activity','measure':'sum','metrics':['credited_topup'],'operator':'at_least',
+                  'value':100000,'period':{'kind':'rolling','seconds':2592000}}
+        assert definition()==verified,definition()
+        r=tap(r,'back','preview')
+        assert 'confirm' in actions(r) and state()['preview']['stats']['proposed_count']==0,r
+        assert_unchanged(before)
+        r=tap(r,'confirm')
+        assert json.loads(sql("SELECT definition FROM customer_segments WHERE title='Verified recharge fixture'"))==verified
+        cases.append('group_verified_recharge_shared_editor_preview_confirm')
         # Earlier lifecycle cases renamed/archived the original fixture.
         # Use an independent, currently active source group here.
         sql("""INSERT INTO customer_segments(title,definition,revision)
