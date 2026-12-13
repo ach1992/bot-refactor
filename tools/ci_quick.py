@@ -685,6 +685,7 @@ REQUIRED_SCENARIOS = {
         "advanced_fact_invalid_negation_rejected_before_text_not",
         "guided_promotion_frozen_condition_results_current_proposed_and_unknown",
         "full_success_history_original_routes_scope_time_net_quantity_and_unknown",
+        "service_lifecycle_current_event_resolution_and_editor",
     ),
     "current_native_provenance": ("full_schema_shared_legacy_refs_and_native_identity",
         "historical_marzban_import_origin_survives_transfer","foreign_provider_origin_refused",

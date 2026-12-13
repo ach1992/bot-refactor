@@ -262,21 +262,8 @@ function achbotServiceSuccessActivitySources(array $metrics,bool $locked,bool $p
     }
     // Project just the source-owned financial and identity fields in one
     // query per page, not a per-operation lookup or a second event journal.
-    $columns=[];
-    foreach (['id','user_row_id','userid','kind','command_kind','quote_payload','quote_sha256',
-        'subject_order_id','target_server_id','price_toman','stage','reserved_count',
-        'resolution_kind','refund_entry_id','debit_entry_id','cancelled_count','successful_at_us'] as $field)
-        $columns[$field]='o.'.$field;
-    $columns+=achbotServiceConversionLedgerProjection()+['owner_row'=>'u.id'];
+    $columns=achbotServiceOriginalProjection();
     if ($paymentProof) $columns['command_ref']='o.command_ref';
-    $json=[];
-    foreach ($columns as $name=>$expression) {
-        $json[]="'".$name."'";
-        // Preserve original quote bytes and the VARBINARY journal identity,
-        // including on MariaDB 10.11's JSON expression type handling.
-        $json[]=in_array($name,['command_kind','command_ref','quote_payload','debit_kind','debit_ref','refund_kind','refund_ref'],true)?
-            'CAST('.$expression.' AS CHAR CHARACTER SET utf8mb4)':$expression;
-    }
     $from='service_operations o'.($locked?' FORCE INDEX (idx_service_owner)':'').
         achbotServiceConversionJoins().' LEFT JOIN users u ON u.userid=o.userid';
     if ($paymentProof) {
@@ -284,9 +271,8 @@ function achbotServiceSuccessActivitySources(array $metrics,bool $locked,bool $p
         // Original checkout is unique by operation. Other attempts that
         // claim to have funded it are a conflict, never another history row.
         $from.=' LEFT JOIN pays p ON p.checkout_operation_id=o.id'.achbotReceiptActivityJoins();
-        $json[]="'funding'";$json[]=achbotReceiptActivityProjection(true);
-        $json[]="'funded_receipts'";
-        $json[]="(SELECT COUNT(*) FROM payment_attempts fa WHERE fa.service_operation_id=o.id AND fa.wallet_funding_result='funded')";
+        $columns['funding']=achbotReceiptActivityProjection(true);
+        $columns['funded_receipts']="(SELECT COUNT(*) FROM payment_attempts fa WHERE fa.service_operation_id=o.id AND fa.wallet_funding_result='funded')";
     }
     return [
         ['from'=>$from,'owner'=>'o.userid',
@@ -294,7 +280,7 @@ function achbotServiceSuccessActivitySources(array $metrics,bool $locked,bool $p
             'date'=>'o.successful_at_us DIV 1000000','event_us'=>'o.successful_at_us','event_id'=>'o.id',
             'amount'=>'NULL','quantity'=>'NULL',
             'server'=>'o.target_server_id','plan'=>"CAST(JSON_VALUE(o.quote_payload,'$.request.plan_id') AS UNSIGNED)",
-            'evidence'=>"JSON_OBJECT(".implode(',',$json).")",'proof_kind'=>2],
+            'evidence'=>achbotServiceOriginalEvidenceJson($columns),'proof_kind'=>2],
         // Legacy paid-looking receipts could be successes, but do not
         // prove full outcome, route or actual completion time. Include
         // each once as unknown, even if both renewal routes are selected.

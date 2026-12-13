@@ -14,6 +14,27 @@ function achbotServiceConversionLedgerProjection(): array {
             $fields[$leg.'_'.$name]=$alias.'.'.$column;
     return $fields;
 }
+/** Shared original-operation evidence projection for batched history.
+ * Optional expressions are defined only by the owning readers. */
+function achbotServiceOriginalProjection(): array {
+    $columns=[];
+    foreach (['id','user_row_id','userid','kind','command_kind','quote_payload','quote_sha256',
+        'subject_order_id','target_server_id','price_toman','stage','reserved_count',
+        'resolution_kind','refund_entry_id','debit_entry_id','cancelled_count','successful_at_us'] as $field)
+        $columns[$field]='o.'.$field;
+    return $columns+achbotServiceConversionLedgerProjection()+['owner_row'=>'u.id'];
+}
+function achbotServiceOriginalEvidenceJson(array $columns): string {
+    $json=[];
+    foreach ($columns as $name=>$expression) {
+        $json[]="'".$name."'";
+        // MariaDB binary journal identity and original quote bytes remain
+        // the same under all supported connection collations.
+        $json[]=in_array($name,['command_kind','command_ref','quote_payload','debit_kind','debit_ref','refund_kind','refund_ref'],true)?
+            'CAST('.$expression.' AS CHAR CHARACTER SET utf8mb4)':$expression;
+    }
+    return 'JSON_OBJECT('.implode(',',$json).')';
+}
 function achbotServiceConversionColumns(): string {
     $columns=[];
     foreach (achbotServiceConversionLedgerProjection() as $name=>$expression) $columns[]=$expression.' AS '.$name;
@@ -109,32 +130,51 @@ function achbotServiceConversionFacts(array $row,array $quote): array {
         'paid_operations'=>$funded && $price>0?1:0,'zero_operations'=>$funded && $price===0?1:0,
         'recorded'=>$recorded,'acknowledged'=>$ack,'paid'=>$money['paid'],'refunded'=>$money['refunded'],'net'=>$money['net']];
 }
+/** Shared original operation identity and journal proof. State observation
+ * never manufactures a receipt or upgrades a partial resolution to success. */
+function achbotServiceOriginalFacts(array $row): ?array {
+    try {
+        if ((int)$row['id']<=0 || (int)$row['user_row_id']<=0 ||
+            (int)$row['owner_row']!==(int)$row['user_row_id'] || (int)$row['userid']<=0 ||
+            ($row['command_kind']==='automatic_renewal' && $row['kind']!=='RENEW')) return null;
+        $quote=achbotServiceConversionQuote($row);
+        $money=achbotServiceConversionMoneyFacts($row,$quote);
+        $q=$quote['request'];$target=$quote['target']??null;
+        if (($q['server_id']??null)!==(int)$row['target_server_id'] ||
+            ($q['order_id']??null)!==(int)$row['subject_order_id'] ||
+            !is_int($q['plan_id']??null) || $q['plan_id']<0 ||
+            !is_array($target) || !is_string($target['provider']??null) ||
+            !is_string($target['physical']??null) || $target['physical']==='' ||
+            ($row['kind']==='BUY'
+                ?($q['order_id']!==0 || (int)$row['reserved_count']!==($money['funded']?$q['quantity']:0))
+                :($q['order_id']<=0 || $q['quantity']!==1 || (int)$row['reserved_count']!==0))) return null;
+        return ['quote'=>$quote,'money'=>$money];
+    } catch (DomainException|JsonException|RuntimeException $e) {return null;}
+}
+
+/** NULL instant is a retained legacy full success without a known clock;
+ * NULL result means the recorded clock itself is inconsistent. */
+function achbotServiceSuccessfulInstant(array $row): ?array {
+    $raw=$row['successful_at_us'];
+    $instant=$raw===null?null:filter_var($raw,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+    return $instant===false?null:['instant'=>$instant];
+}
+
 /** A full original success is local finality, not delivery ACK, an invoice,
  * or a partially retained resolution. Older complete originals may prove
  * the operation/amount without proving the instant of completion. */
 function achbotServiceFullSuccessFact(array $row): ?array {
     try {
         if ($row['stage']!=='completed' || $row['resolution_kind']!==null ||
-            $row['refund_entry_id']!==null || (int)$row['cancelled_count']!==0 ||
-            (int)$row['id']<=0 || (int)$row['user_row_id']<=0 ||
-            (int)$row['owner_row']!==(int)$row['user_row_id'] ||
-            (int)$row['userid']<=0 ||
-            ($row['command_kind']==='automatic_renewal' && $row['kind']!=='RENEW')) return null;
-        $quote=achbotServiceConversionQuote($row);
-        $money=achbotServiceConversionMoneyFacts($row,$quote);
-        $q=$quote['request'];$target=$quote['target']??null;
-        if ($money['funded']!==1 || $money['refunded']!==0 ||
-            ($q['server_id']??null)!==(int)$row['target_server_id'] ||
-            ($q['order_id']??null)!==(int)$row['subject_order_id'] ||
-            !is_int($q['plan_id']??null) || $q['plan_id']<0 ||
-            !is_array($target) || !is_string($target['provider']??null) ||
-            !is_string($target['physical']??null) || $target['physical']==='' ||
-            ($row['kind']==='BUY'
-                ?($q['order_id']!==0 || (int)$row['reserved_count']!==$q['quantity'])
-                :($q['order_id']<=0 || $q['quantity']!==1 || (int)$row['reserved_count']!==0))) return null;
-        $raw=$row['successful_at_us'];
-        $instant=$raw===null?null:filter_var($raw,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
-        if ($instant===false) return null;
+            $row['refund_entry_id']!==null || (int)$row['cancelled_count']!==0) return null;
+        $original=achbotServiceOriginalFacts($row);
+        if ($original===null) return null;
+        ['quote'=>$quote,'money'=>$money]=$original;
+        $q=$quote['request'];$target=$quote['target'];
+        if ($money['funded']!==1 || $money['refunded']!==0) return null;
+        $clock=achbotServiceSuccessfulInstant($row);
+        if ($clock===null) return null;
+        $instant=$clock['instant'];
         require_once __DIR__.'/../Services/SubjectFacts.php';
         $subject=$row['kind']!=='BUY'?achbotServiceSubjectFacts($quote,(int)$row['userid']):null;
         if ($subject!==null && ($instant===null || $subject['admitted_at_us']>$instant)) $subject=null;

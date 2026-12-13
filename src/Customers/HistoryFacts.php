@@ -2,15 +2,17 @@
 declare(strict_types=1);
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/ActivityFacts.php';
+require_once __DIR__.'/LifecycleFacts.php';
 
 /** Additional facts reuse the domain journals and the same page evaluator.
  * An observed result is not a new reservation, send, or entitlement. */
 function achbotAudienceRichFactKind(string $kind): bool {
-    return in_array($kind,['activity','subscription_count','promotion_use','broadcast_delivery'],true);
+    return achbotAudienceLifecycleKind($kind)||in_array($kind,['activity','subscription_count','promotion_use','broadcast_delivery'],true);
 }
 function achbotAudienceRichFactDefinition(array $node,int $now): array {
     $kind=$node['kind'];
     if ($kind==='activity') return achbotAudienceActivityDefinition($node,$now);
+    if (achbotAudienceLifecycleKind($kind)) return achbotAudienceLifecycleDefinition($node,$now);
     $base=['kind','operator','value'];$optional=['upper'];
     if ($kind==='subscription_count') {
         achbotAudienceFields($node,[...$base,'status'],[...$optional,'days','scope']);
@@ -41,6 +43,7 @@ function achbotAudienceRichFactRead(mysqli $db,array $node,int $now,array $uids,
     if (achbotAudienceCampaignFactKind($node['kind'])) return achbotAudienceCampaignFactRead($db,$node,$now,$uids,$locked);
     return match($node['kind']) {
         'activity'=>achbotAudienceActivityFacts($db,$node,$now,$uids,$locked),
+        'service_lifecycle'=>achbotAudienceServiceLifecycleCounts($db,$node,$now,$uids,$locked),
         'subscription_count'=>achbotAudienceSubscriptionCounts($db,$node,$now,$uids,$locked),
         'promotion_use'=>achbotAudiencePromotionUses($db,$node,$now,$uids,$locked),
         'broadcast_delivery'=>achbotAudienceBroadcastDelivery($db,$node,$now,$uids,$locked)

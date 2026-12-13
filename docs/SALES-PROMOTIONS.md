@@ -1185,3 +1185,19 @@ The retained token/entry and episode rows explain the smaller compressed
 reduction than the untracked fixture. It is not a production throughput
 claim or a reason to discard required evidence. Rerun:
 `python3 tools/benchmark_broadcast_storage.py --run-disposable --users 50000 --jobs 5 --tracked-automation --cleanup`.
+
+
+### Service lifecycle conditions
+
+The existing customer condition tree also supports `service_lifecycle`:
+select a current state or an evidenced historical event, a count
+comparison, optional service routes and original server/plan scope.
+Historical event filters use the retained original admission, ledger debit,
+full-success or operator resolution clock, as appropriate. A zero-price
+funding event or uncharged cancellation without a retained event clock is
+unknown for a time-window test; the mutable last-update timestamp is not
+a historical event. Partial retained purchases and explicit refunds are
+not full success, even if the original operation's stage is completed.
+Legacy unlinked paid-looking receipts and inconsistent ownership/ledger
+proof remain unknown. Evaluation is batched and read-only; the condition
+does not change service availability or trigger any service operation.

@@ -596,7 +596,7 @@ function achbotPromoGuideMetricCategories(bool $rich=true,?string $domain=null):
         'other'=>[achbotMessage('payment.promotions.metrics_other'),['trial','abandoned']]
     ];
     if ($rich) {
-        $categories['activity'][1][]='activity';$categories['subscription'][1][]='subscription_count';
+        array_push($categories['activity'][1],'activity','service_lifecycle');$categories['subscription'][1][]='subscription_count';
         $categories['promotions']=[achbotMessage('payment.promotions.rich_promotions'),['promotion_use']];
         $categories['broadcasts']=[achbotMessage('payment.promotions.rich_broadcasts'),['broadcast_delivery']];
         $categories['segments']=[achbotMessage('payment.promotions.groups'),['segment_ref']];

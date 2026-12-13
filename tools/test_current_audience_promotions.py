@@ -88,6 +88,33 @@ if ($x['op']==='sets') {
         }
         $result[]=array_map(static fn($uid)=>$facts[$uid],$x['users']);
     }
+} elseif ($x['op']==='lifecycle_editor') {
+    require_once $root.'/src/Finance/PromotionGuidedEditor.php';
+    if (!in_array('service_lifecycle',achbotPromoGuideMetricCategories()['activity'][1],true))
+        throw new RuntimeException('lifecycle_metric_not_discoverable');
+    $f=achbotRichConditionStart('service_lifecycle');
+    $controls=static function() use($db,&$f,$now):array {
+        return array_column(achbotRichConditionView($db,$f,$now)[2],1);
+    };
+    $act=static function(string $a,string $expected='stay')use($db,&$f,$now,$controls):void {
+        if (!in_array($a,$controls(),true)||achbotRichConditionAction($db,$f,$a,$now)!==$expected)
+            throw new RuntimeException('lifecycle_editor_action_'.$a);
+    };
+    $act('rich_basis');$act('rich_pick_event');
+    $act('rich_status');$act('rich_pick_refunded');
+    $act('rich_routes');$act('rich_pick_buy');$act('rich_pick_renew');$act('rich_done');
+    $act('rich_operator');$act('rich_pick_at_least');$act('rich_value');
+    achbotRichConditionInput($f,'2',$now);
+    $act('rich_period');$act('rich_rolling');achbotRichConditionInput($f,'7d',$now);
+    $act('rich_confirm','commit');
+    $event=achbotRichConditionResult($f);
+    $act('rich_basis');$act('rich_pick_current');
+    if (array_intersect(['rich_period','rich_confirm'],$controls()))
+        throw new RuntimeException('lifecycle_current_inherited_event');
+    $act('rich_status');$act('rich_pick_partial_retained');$act('rich_value');
+    achbotRichConditionInput($f,'1',$now);$act('rich_confirm','commit');
+    $current=achbotRichConditionResult($f);
+    $result=[$event,$current];
 } elseif ($x['op']==='roundtrip') {
     require_once $root.'/src/Finance/PromotionEditor.php';
     $result=[];
@@ -321,7 +348,7 @@ def verify_full_success_activity(run,sql,now,day):
             refund=sql(f"SELECT id FROM wallet_entries WHERE source_kind='service_refund' AND source_ref='{op}'")
         at='NULL' if old or partial or stage!='completed' else str((now-days*day)*1000000+987654)
         resolution=f",resolution_kind='refunded',resolved_by=9001,resolved_at=NOW(6),refund_entry_id={refund},cancelled_count=1" if partial else ''
-        sql(f"UPDATE service_operations SET stage='{stage}',debit_entry_id={debit},reserved_count={qty if kind=='BUY' else 0},successful_at_us={at}{resolution} WHERE id={op}")
+        sql(f"UPDATE service_operations SET stage='{stage}',debit_entry_id={debit},reserved_count={qty if kind=='BUY' and stage!='cancelled' else 0},successful_at_us={at}{resolution} WHERE id={op}")
         return op
     try:
         buy=original(users[0],'BUY','checkout',300,qty=3,days=10)
@@ -371,6 +398,23 @@ def verify_full_success_activity(run,sql,now,day):
             (act(['success_buy'],'count',0,period=recent),[True,True,None,None,None,True]),
             (dict(act(['success_buy'],'count',0),negated=True),[True,False,None,None,None,False]),
         ]
+
+        def life(basis,status,value,**extra):
+            return dict(kind='service_lifecycle',basis=basis,status=status,operator='exactly',value=value,**extra)
+        cases += [
+            (life('current','completed',5),[True,False,None,None,None,False]),
+            (life('current','partial_retained',1),[True,False,None,None,None,False]),
+            (life('current','refunded',1),[True,False,None,None,None,False]),
+            (life('current','resolved',1),[True,False,None,None,None,False]),
+            (life('current','funded',1),[True,False,None,None,None,False]),
+            (life('event','funded',7),[True,False,None,None,None,False]),
+            (life('current','unresolved',1),[True,False,None,None,None,False]),
+            (life('current','cancelled',1),[True,False,None,None,None,False]),
+            (life('event','cancelled',0,period=recent),[None,True,None,None,None,True]),
+            (life('event','completed',4,period=recent),[True,None,None,None,None,False]),
+            (life('event','completed',1,routes=['auto_renew']),[True,False,None,False,False,False]),
+            (life('current','partial_retained',0,routes=['buy'],scope={'plans':[12]}),[True,True,True,None,None,True]),
+        ]
         defs=[d for d,_ in cases];expected=[e for _,e in cases]
         before=sql('CHECKSUM TABLE users,pays,wallet_entries,service_operations')
         for collation in ('utf8mb4_general_ci','utf8mb4_unicode_ci','utf8mb4_bin'):
@@ -387,6 +431,10 @@ def verify_full_success_activity(run,sql,now,day):
             act(['renew'],'streak',1),
             act(renew,'count',1,max_gap_seconds=day),
             act(renew,'streak',1,max_gap_seconds=0),
+            life('current','funded',1,period=recent),
+            life('event','dispatching',1),
+            life('current','funded',1,routes=['unsupported']),
+            life('event','completed',1,routes=['renew','renew']),
             act(renew,'count',1,break_metrics=['success_volume']),
             act(renew,'streak',1,break_metrics=['success_manual_renew']),
             act(renew,'streak',1,break_metrics=['renew']),
@@ -394,7 +442,7 @@ def verify_full_success_activity(run,sql,now,day):
             act(renew,'count',1,calendar={'timezone':'not/a-zone'}),
             act(renew,'count',1,calendar={'timezone':'UTC','start':3600,'end':3600}),
             act(renew,'count',1,calendar={'timezone':'UTC','weekdays':[1,1]})
-        ])==[True]*15
+        ])==[True]*19
         assert sql('CHECKSUM TABLE users,pays,wallet_entries,service_operations')==before
     finally:
         sql(f"DELETE FROM pays WHERE user_id IN ({owner_list}); DELETE FROM service_operations WHERE userid IN ({owner_list}); DELETE FROM wallet_entries WHERE userid IN ({owner_list}); DELETE FROM users WHERE userid IN ({owner_list})")
@@ -715,6 +763,13 @@ def main():
         cases.append('advanced_activity_measures_and_negation_match_set_and_locked_individual')
         verify_full_success_activity(run,sql,now,day)
         cases.append('full_success_history_original_routes_scope_time_net_quantity_and_unknown')
+        assert run('lifecycle_editor')==[
+            dict(kind='service_lifecycle',basis='event',status='refunded',routes=['buy','renew'],
+                 operator='at_least',value=2,period=dict(kind='rolling',seconds=7*day)),
+            dict(kind='service_lifecycle',basis='current',status='partial_retained',routes=['buy','renew'],
+                 operator='at_least',value=1),
+        ]
+        cases.append('service_lifecycle_current_event_resolution_and_editor')
         sql(f"""INSERT INTO discounts(id,hash_id,type,amount,expire_date,expire_count,used_by,title) VALUES
           (101,'old-history','percent',5,{now+day},10,'[1001,"1001",2001]','Old'),
           (102,'bad-history','percent',5,{now+day},10,'{{"unexpected":1}}','Invalid');
