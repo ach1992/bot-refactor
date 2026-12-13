@@ -3,6 +3,7 @@ declare(strict_types=1);
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/Execution.php';
 require_once __DIR__.'/Ownership.php';
+require_once __DIR__.'/ResolutionFacts.php';
 require_once __DIR__.'/../Admin/Access.php';
 require_once __DIR__.'/../Purchase/OrderWrites.php';
 
@@ -63,8 +64,7 @@ function achbotServiceResolutionPlanLocked(mysqli $db,array $op,array $quote,arr
     $count=$buy?$q['quantity']-$retained:1;
     // Exact same allocation as order persistence, without iterating over
     // uncreated units. Original discount/price cannot be recomputed.
-    $refund=$buy?$q['price']-intdiv($q['price'],$q['quantity'])*$retained-
-        min($retained,$q['price']%$q['quantity']):$q['price'];
+    $refund=$buy?achbotServiceUnretainedAmount($q['price'],$q['quantity'],$retained):$q['price'];
     return ['id'=>$id,'quote'=>$op['quote_sha256'],'kind'=>$op['kind'],'stage'=>$op['stage'],
         'debit'=>$op['debit_entry_id'],'retained'=>$retained,'cancel_count'=>$count,'refund'=>$refund,
         'unlinked'=>$unlinked,'mutation'=>$mutation,

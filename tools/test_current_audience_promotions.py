@@ -444,6 +444,12 @@ def verify_full_success_activity(run,sql,now,day):
             act(renew,'count',1,calendar={'timezone':'UTC','weekdays':[1,1]})
         ])==[True]*19
         assert sql('CHECKSUM TABLE users,pays,wallet_entries,service_operations')==before
+        # A resolution's retained shape and its exact refund actor are
+        # both original evidence, not merely a terminal-looking stage.
+        sql(f"UPDATE wallet_entries SET actor_userid=9002 WHERE userid={users[0]} AND source_kind='service_refund'")
+        assert run('facts',definitions=[life('current','partial_retained',1)],users=users)[0][0] is None
+        sql(f"UPDATE wallet_entries SET actor_userid=9001 WHERE userid={users[0]} AND source_kind='service_refund'")
+        assert sql('CHECKSUM TABLE users,pays,wallet_entries,service_operations')==before
     finally:
         sql(f"DELETE FROM pays WHERE user_id IN ({owner_list}); DELETE FROM service_operations WHERE userid IN ({owner_list}); DELETE FROM wallet_entries WHERE userid IN ({owner_list}); DELETE FROM users WHERE userid IN ({owner_list})")
 

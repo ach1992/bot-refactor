@@ -2298,9 +2298,18 @@ def main():
                 assert int(sql('SELECT wallet FROM users WHERE userid=1001'))==bal+100
                 assert finance()[2]==before[2] and len(requests)==wire
                 assert sql(f"SELECT COUNT(*) FROM wallet_entries WHERE source_kind='service_refund' AND source_ref='{op}' AND delta_toman=100")=='1'
+                def life(basis,status,value,**extra):
+                    return dict(kind='service_lifecycle',basis=basis,status=status,operator='at_least',value=value,**extra)
+                proven_refund=life('event','refunded',1,routes=['buy'],scope={'servers':[sid]},
+                                   period={'kind':'rolling','seconds':86400})
+                no_full_success=life('current','completed',1,routes=['buy'],scope={'servers':[sid]})
+                assert php(mode,'success_audience_fact',definitions=[proven_refund,no_full_success],now=int(time.time()))==[True,False]
                 cases.append(mode+'_resolution_refund_after_logical_server_delete')
 
                 # A failed second ordinal does not strand or refund the first.
+                partial_before=int(sql("SELECT COUNT(*) FROM service_operations WHERE userid=1001 AND kind='BUY' AND stage='completed' AND resolution_kind='refunded'"))
+                new_partial=life('current','partial_retained',partial_before+1,routes=['buy'])
+                assert php(mode,'success_audience_fact',definitions=[new_partial],now=int(time.time()))[0] is not True
                 op=issue(mode,'resolution-partial',3);fund(mode,op)
                 step(mode,op,'applied');step(mode,op,'progressed')
                 faults.append('get_unavailable');step(mode,op,'pending','pg_vendor_unavailable')
@@ -2338,6 +2347,8 @@ def main():
                 assert 'تعیین تکلیف شد' in stored and 'نیازمند بررسی است' not in stored,stored
                 assert rows(op)[0].split('\t')[2] in wire,wire
                 cases.append(mode+'_resolution_partial_buy_exact_allocation_and_delivery')
+                assert php(mode,'success_audience_fact',definitions=[new_partial],now=int(time.time()))==[True]
+                cases.append(mode+'_resolution_actual_lifecycle_facts')
 
                 # Verified remote existence cannot be silently refunded.
                 op=issue(mode,'resolution-created');fund(mode,op)

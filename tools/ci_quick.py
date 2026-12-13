@@ -193,6 +193,7 @@ SERVICE_REQUIRED_CASES = {
         'resolution_full_refund_once_and_reports',
         'stalled_funded_worker_visible_without_failure_code',
         'resolution_partial_buy_exact_allocation_and_delivery',
+        'resolution_actual_lifecycle_facts',
         'resolution_existing_native_blocks_refund_and_immediate_retry',
         'resolution_independent_native_state_and_unrelated_field',
         'resolution_close_releases_account_and_next_operation',

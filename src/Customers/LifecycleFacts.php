@@ -2,6 +2,7 @@
 declare(strict_types=1);
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/../Finance/ServiceConversionFacts.php';
+require_once __DIR__.'/../Services/ResolutionFacts.php';
 
 /** Current state and retained events deliberately have different vocabularies.
  * The latter cannot be inferred from mutable updated_at or from request age. */
@@ -56,13 +57,10 @@ function achbotAudienceServiceLifecycleFact(array $row,array $node,int $now,?arr
     $cancelled=(int)$row['cancelled_count'];
     $resolved=$resolution!==null;
     if ($resolved) {
-        if (!in_array($resolution,['closed','refunded'],true)||!in_array($stage,['completed','cancelled'],true)||
-            (int)$row['resolved_by']<=0||$row['resolved_at']===null||$cancelled<0||$cancelled>$q['quantity']||
-            ($resolution==='closed'&&($row['kind']==='BUY'||$cancelled!==0||$money['refunded']!==0))||
-            ($resolution==='refunded'&&($cancelled===0||($stage==='completed')!==($cancelled<$q['quantity'])))||
-            ($resolution==='refunded'&&$row['kind']==='BUY'&&$money['refunded']!==(
-                intdiv($money['paid'],$q['quantity'])*$cancelled+max(0,$money['paid']%$q['quantity']-($q['quantity']-$cancelled))))||
-            ($resolution==='refunded'&&$row['kind']!=='BUY'&&$money['refunded']!==$money['paid'])) return null;
+        try {$shape=achbotServiceResolutionShape($row,$q);}
+        catch (RuntimeException|InvalidArgumentException $e) {return null;}
+        if ($money['refunded']!==$shape['amount']||
+            ($shape['amount']>0&&(int)$row['refund_actor']!==(int)$row['resolved_by'])) return null;
     } elseif ($cancelled!==0||$row['resolved_at']!==null||$row['resolved_by']!==null||$money['refunded']!==0) return null;
     $status=$node['status'];$event=$node['basis']==='event';
     $full=$stage==='completed'&&!$resolved;
@@ -108,7 +106,7 @@ function achbotAudienceServiceLifecycleCounts(mysqli $db,array $node,int $now,ar
     }
     [$owner,$params]=achbotAudienceIn('o.userid',$uids);
     $columns=achbotServiceOriginalProjection()+['resolved_by'=>'o.resolved_by','resolved_at'=>'o.resolved_at',
-        'failure_code'=>'o.failure_code','admitted_ts'=>"FLOOR(UNIX_TIMESTAMP(o.created_at))",
+        'failure_code'=>'o.failure_code','refund_actor'=>'f.actor_userid','admitted_ts'=>"FLOOR(UNIX_TIMESTAMP(o.created_at))",
         'funded_ts'=>"TIMESTAMPDIFF(SECOND,'1970-01-01 00:00:00',d.created_at)",
         'resolved_ts'=>"FLOOR(UNIX_TIMESTAMP(o.resolved_at))"];
     $plan="CAST(JSON_VALUE(o.quote_payload,'$.request.plan_id') AS UNSIGNED)";
