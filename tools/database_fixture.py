@@ -269,6 +269,47 @@ def sql_command(work:Path,env:dict,sql:str,dbname=None):
 
 
 
+def surviving_table_columns(work,env,database,table,retired):
+    # Capture the predecessor projection once, not after additive DDL.
+    columns=sql_command(work,env,"SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='"+table+"' ORDER BY ORDINAL_POSITION",database).splitlines()
+    return [column for column in columns if column not in retired]
+
+
+def table_value_projection(work,env,database,table,columns):
+    # Hex and explicit NULL preserve original bytes, including whitespace.
+    expressions=','.join("IFNULL(HEX(CAST(`"+column+"` AS BINARY)),'NULL')" for column in columns)
+    return sql_command(work,env,'SELECT '+expressions+' FROM '+table+' ORDER BY id',database).rstrip('\n')
+
+
+def renewal_consent_values(work,env,database):
+    return table_value_projection(work,env,database,'orders_list',
+        ('id','auto_renew_since_us','auto_renew_start_known'))
+
+
+def apply_and_verify_renewal_consent_migration(work,env,database):
+    # The original fields are compared independently by the caller. Check
+    # every new value, the observed baseline against database UTC, and both
+    # positive and negative source eligibility in these migration fixtures.
+    def sql(query):return sql_command(work,env,query,database).rstrip('\n')
+    observed=dict(row.split('\t') for row in sql(
+        "SELECT id,COALESCE(status=1 AND BINARY autoRenew='on',0) FROM orders_list ORDER BY id").splitlines())
+    assert set(observed.values())=={'0','1'},observed
+    clock="SELECT TIMESTAMPDIFF(MICROSECOND,'1970-01-01 00:00:00',UTC_TIMESTAMP(6))"
+    before=int(sql(clock))
+    apply_current_adjacent_migration(work,env,database)
+    after=int(sql(clock))
+    migrated=[row.split('\t') for row in sql(
+        "SELECT id,IFNULL(auto_renew_since_us,'NULL'),auto_renew_start_known FROM orders_list ORDER BY id").splitlines()]
+    assert [row[0] for row in migrated]==list(observed)
+    for ident,since,known in migrated:
+        assert known=='0',(ident,known)
+        if observed[ident]=='1':
+            assert since!='NULL' and before<=int(since)<=after,(ident,since,before,after)
+        else:
+            assert since=='NULL',(ident,since)
+    return renewal_consent_values(work,env,database)
+
+
 # Only test database identity; keep both fixture names for paired proofs.
 DBS=tuple(NAMES)
 SIDE=DBS

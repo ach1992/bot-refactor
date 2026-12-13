@@ -601,10 +601,12 @@ def real_lifecycle(prior):
                 env=env,capture_output=True,text=True,timeout=60)
             assert p.returncode==0,p.stderr
             return json.loads(p.stdout)
-        def table_facts(database,table,retired):
-            cols=sql("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='"+table+"' ORDER BY ORDINAL_POSITION",database).splitlines()
-            expressions=["IFNULL(HEX(CAST("+chr(96)+c+chr(96)+" AS BINARY)),'NULL')" for c in cols if c not in retired]
-            return sql('SELECT '+','.join(expressions)+' FROM '+table+' ORDER BY id',database)
+        def table_facts(database,table,columns):
+            return owned.table_value_projection(w,env,database,table,columns)
+        # Synthetic consent on one existing active reference; capture it
+        # before every original-value and application-backup observation.
+        sql("UPDATE orders_list SET autoRenew='on' WHERE status=1 ORDER BY id LIMIT 1")
+        pay_columns=owned.surviving_table_columns(w,env,source,'pays',{'admins_messages'})
         def receipt_bodies(database):
             return dict(row.split('\t',1) for row in sql("SELECT id,IFNULL(HEX(admins_messages),'NULL') FROM pays ORDER BY id",database).splitlines())
         def counters(database):
@@ -612,7 +614,7 @@ def real_lifecycle(prior):
         original=message_snapshot(w,env,source)
         protected=protected_checksums(w,env,source)
         before=migration_evidence(w,env,evidence_driver,prior,source)
-        original_pays=table_facts(source,'pays',{'admins_messages'})
+        original_pays=table_facts(source,'pays',pay_columns)
         original_receipts=receipt_bodies(source)
         original_targets=receipt_targets(prior,source)
         original_counters=counters(source)
@@ -672,12 +674,13 @@ def real_lifecycle(prior):
         # The previous source's mandatory writer slots do not exist in the
         # new schema. Preserve every surviving value across this distinct
         # retirement before restoring the complete current schema.
+        original_columns={t:owned.surviving_table_columns(w,env,source,t,{c}) for t,c in (('users','refcode'),('orders_list','transid'))}
         def surviving_order_user_facts(database):
-            return {t:table_facts(database,t,{c}) for t,c in (('users','refcode'),('orders_list','transid'))}
+            return {t:table_facts(database,t,c) for t,c in original_columns.items()}
         old_user_order=surviving_order_user_facts(source)
         receipt_applied=receipt_cli('apply',receipt_plan['plan_sha256'])
         assert receipt_applied['stats']==receipt_plan['stats']
-        assert table_facts(source,'pays',{'admins_messages'})==original_pays
+        assert table_facts(source,'pays',pay_columns)==original_pays
         assert receipt_targets(ROOT,source)==original_targets
         converted_receipts=receipt_bodies(source)
         assert original_receipts.keys()==converted_receipts.keys()
@@ -690,7 +693,8 @@ def real_lifecycle(prior):
         # The historical representation transitions preserve their original
         # evidence. Qualify the actual current adjacent schema before the
         # current-runtime replay, without copying its DDL into the fixture.
-        owned.apply_current_adjacent_migration(w,env,source)
+        migrated_consent=owned.apply_and_verify_renewal_consent_migration(w,env,source)
+        assert surviving_order_user_facts(source)==old_user_order
         assert protected_checksums(w,env,source,('payment_attempts','users','orders_list','pays'))==surviving_other
         assert counters(source)==original_counters
         canonical_tables=owned.current_schema_tables()
@@ -711,15 +715,18 @@ def real_lifecycle(prior):
         assert remaining_receipt['before_bytes']==remaining_receipt['after_bytes']
         assert dump_database(w,env,source)==final_dump
         restore_database(w,env,restored,final_dump)
+        assert owned.renewal_consent_values(w,env,restored)==migrated_consent
         new_zip,new_sql=application_backup(w,env,restored,ROOT,'real-after')
 
-        def recover(root,backup,expected,expected_receipts):
+        def recover(root,backup,expected,expected_receipts,expected_consent=None):
             restore_database(w,env,restored,backup)
             assert message_snapshot(w,env,restored)==expected
             assert payment_attempt_facts(restored)==original_attempts
             assert protected_checksums(w,env,restored,('payment_attempts','users','orders_list','pays'))==surviving_other
             assert surviving_order_user_facts(restored)==old_user_order
-            assert table_facts(restored,'pays',{'admins_messages'})==original_pays
+            if expected_consent is not None:
+                assert owned.renewal_consent_values(w,env,restored)==expected_consent
+            assert table_facts(restored,'pays',pay_columns)==original_pays
             assert receipt_bodies(restored)==expected_receipts
             assert receipt_targets(root,restored)==original_targets
             assert counters(restored)==original_counters
@@ -787,7 +794,7 @@ def real_lifecycle(prior):
                 "SELECT intent_id,attempt_no,actor_userid,wire_action,wire_recipient,wire_message_id,result,ack_chat_id,ack_message_id FROM payment_followup_attempts ORDER BY id")]
         with nonpaid.PEER.lock:trace=list(nonpaid.PEER.trace)
         old_result=recover(prior,old_sql,original,original_receipts)
-        new_result=recover(ROOT,new_sql,converted,converted_receipts)
+        new_result=recover(ROOT,new_sql,converted,converted_receipts,migrated_consent)
         assert old_result==new_result,'real_source_restored_wire_or_journal_changed'
         with nonpaid.PEER.lock:
             assert nonpaid.PEER.trace==trace and not nonpaid.PEER.errors
@@ -797,7 +804,8 @@ def real_lifecycle(prior):
             'receipt_rows_converted':receipt_applied['stats']['dispositions']['converted'],
             'canonical_tables':len(canonical_tables),
             'all_previews_read_only':True,'final_previews_no_change':True,
-            'all_identity_counters_preserved':True}
+            'all_identity_counters_preserved':True,
+            'adjacent_consent_evidence_preserved':True}
 
 
 def main():

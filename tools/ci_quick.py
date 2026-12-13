@@ -1334,7 +1334,8 @@ def validate_proof(name: str, raw: str) -> dict:
                 or metrics["real_lifecycle"].get("receipt_rows_converted")!=2
                 or metrics["real_lifecycle"].get("canonical_tables")!=len(schema_contract())
                 or not all(metrics["real_lifecycle"].get(k) is True for k in
-                    ("all_previews_read_only","final_previews_no_change","all_identity_counters_preserved"))):
+                    ("all_previews_read_only","final_previews_no_change","all_identity_counters_preserved",
+                     "adjacent_consent_evidence_preserved"))):
             raise ValueError(f"{name}: missing original migration, recovery or storage evidence")
         return {"cases": len(checks), "case_names": checks, "metrics": metrics}
     if name == "order_receipt_storage":
@@ -1344,6 +1345,7 @@ def validate_proof(name: str, raw: str) -> dict:
             "repeat_conversion_is_exact_noop", "both_nondefault_legacy_values_block_before_any_ddl",
             "retired_slots_exact_schema_and_all_surviving_values", "original_schema_backup_restores_retired_slots",
             "compact_receipt_backup_restores_exact_reader_targets",
+            "adjacent_consent_baseline_and_backup_preserved",
             "actual_ack_journal_and_per_payment_target_authorization_preserved",
             "representative_matched_storage_query_and_resource_benchmark",
             "interrupted_legacy_ddl_recovers_original_backup"}

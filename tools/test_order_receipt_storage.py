@@ -151,14 +151,20 @@ def main():
             sql("""INSERT INTO orders_list(userid,token,transid,fileid,server_id,remark,expire_date,link,amount,status,date)
                 SELECT 200000000+seq,CONCAT('fixture-token-',seq),'',7,2,CONCAT('fixture-order-',seq),
                 1900000000,JSON_ARRAY(CONCAT('fixture-original-',seq)),100,1,'1700000000' FROM seq_1_to_"""+str(orders))
+            # Include genuine observed and non-observed consent states in
+            # the predecessor fixture, before recording any original values.
+            sql("UPDATE orders_list SET autoRenew='on' ORDER BY id LIMIT 1")
+            sql("UPDATE orders_list SET autoRenew='on',status=0 ORDER BY id DESC LIMIT 1")
             assert php(prior,'journal') is True
-            def table_facts(database,table,retired):
-                columns=sql("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='"+table+"' ORDER BY ORDINAL_POSITION",database).splitlines()
-                expressions=','.join("IFNULL(HEX(CAST("+chr(96)+c+chr(96)+" AS BINARY)),'NULL')" for c in columns if c not in retired)
-                return sql('SELECT '+expressions+' FROM '+table+' ORDER BY id',database)
+            def table_facts(database,table,columns):
+                return owned.table_value_projection(w,env,database,table,columns)
+            def original_columns(database,retired):
+                return {t:owned.surviving_table_columns(w,env,database,t,c) for t,c in retired.items()}
+            stable_columns=original_columns(db,{'pays':{'admins_messages'},'users':{'refcode'},'orders_list':{'transid'}})
             def stable_facts(database):
-                return {t:table_facts(database,t,c) for t,c in
-                    (('pays',{'admins_messages'}),('users',{'refcode'}),('orders_list',{'transid'}))}
+                return {t:table_facts(database,t,c) for t,c in stable_columns.items()}
+            def consent_facts(database):
+                return owned.renewal_consent_values(w,env,database)
             def other_checks(database):
                 remaining=[t for t in sql('SHOW TABLES',database).splitlines() if t not in ('pays','users','orders_list')]
                 return [(name.split('.')[-1],value) for name,value in
@@ -173,7 +179,7 @@ def main():
                 query=re.search(r'achbotProviderStatement\(\$db,"(SELECT a\.ack_chat_id,.*?ORDER BY a\.id)"',reader,re.S).group(1).replace('f.pay_row_id=?','f.pay_row_id=1')
                 return {name:dict(sql=q,explain=json.loads(sql('EXPLAIN FORMAT=JSON '+q,database))) for name,q in
                     [('pay','SELECT * FROM pays WHERE id=1'),('journal',query)]}
-            def original_facts():return table_facts(db,'pays',{'admins_messages'})
+            def original_facts():return table_facts(db,'pays',stable_columns['pays'])
             def bodies():return sql("SELECT id,IFNULL(HEX(admins_messages),'NULL') FROM pays ORDER BY id")
             def dump():return dump_database(w,env,db)
             facts=original_facts();before=bodies();old_dump=dump()
@@ -230,10 +236,11 @@ def main():
                 p=measured(['mariadb','--no-defaults','--socket='+str(w/'mysql.sock'),'-uroot',db],env,'retire_legacy',stdin=f)
                 assert p.returncode==0,p.stderr
             assert stable_facts(db)==stable and other_checks(db)==checksums
-            owned.apply_current_adjacent_migration(w,env,db)
+            migrated_consent=owned.apply_and_verify_renewal_consent_migration(w,env,db)
             assert stable_facts(db)==stable and other_checks(db)==checksums
             new_dump=dump()
             restore_database(w,env,restored_db,new_dump)
+            assert consent_facts(restored_db)==migrated_consent
             new_zip,new_sql=application_backup(w,env,restored_db,ROOT,'receipt-after')
             metrics=dict(rows=plan['stats']['rows'],converted=plan['stats']['dispositions']['converted'],
                 logical_before=plan['stats']['before_bytes'],logical_after=plan['stats']['after_bytes'],
@@ -244,6 +251,7 @@ def main():
             restore_database(w,env,restored_db,new_sql)
             assert sql("SELECT id,IFNULL(HEX(admins_messages),'NULL') FROM pays ORDER BY id",restored_db)==after
             assert stable_facts(restored_db)==stable and other_checks(restored_db)==checksums
+            assert consent_facts(restored_db)==migrated_consent
             assert php(ROOT,'read',database=restored_db)==original
             assert php(ROOT,'authorize',database=restored_db)==authorization
             checks.append('compact_receipt_backup_restores_exact_reader_targets')
@@ -276,11 +284,14 @@ def main():
                        (2,1002,'Second','second','','1700000001',300,1001);
                 INSERT INTO orders_list(id,userid,token,transid,fileid,server_id,remark,uuid,expire_date,link,amount,status,date)
                 VALUES (1,1001,'original-token','',7,2,'original-account','original-uuid',1900000000,'["vless://fixture"]',100,1,'1700000000');
+                UPDATE orders_list SET autoRenew='on' WHERE id=1;
+                INSERT INTO orders_list(id,userid,token,transid,fileid,server_id,remark,uuid,expire_date,link,amount,status,date,autoRenew)
+                VALUES (2,1002,'second-token','',7,2,'second-account','second-uuid',1900000000,'[]',100,0,'1700000000','on');
                 ALTER TABLE users AUTO_INCREMENT=300;
                 ALTER TABLE orders_list AUTO_INCREMENT=400;""")
-            def facts_projection():
-                return {t:table_facts(old_db,t,c) for t,c in
-                    (('users',{'refcode'}),('orders_list',{'transid'}))}
+            historical_columns=original_columns(old_db,{'users':{'refcode'},'orders_list':{'transid'}})
+            def facts_projection(database=old_db):
+                return {t:table_facts(database,t,c) for t,c in historical_columns.items()}
             original=facts_projection()
             def assert_guard(column,table,reason):
                 legacy("UPDATE "+table+" SET "+column+"='historical-nondefault' WHERE id=1")
@@ -302,7 +313,7 @@ def main():
             assert facts_projection()==original
             assert legacy("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND COLUMN_NAME IN ('refcode','transid')")=='0'
             assert legacy("SELECT TABLE_NAME,AUTO_INCREMENT FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('users','orders_list') ORDER BY TABLE_NAME")=='orders_list\t400\nusers\t300'
-            owned.apply_current_adjacent_migration(w,env,old_db)
+            owned.apply_and_verify_renewal_consent_migration(w,env,old_db)
             assert facts_projection()==original
             assert legacy("SELECT TABLE_NAME,AUTO_INCREMENT FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('users','orders_list') ORDER BY TABLE_NAME")=='orders_list\t400\nusers\t300'
             actual={k:owned.normalized_create_table(v) for k,v in defs(old_db).items()}
@@ -313,12 +324,13 @@ def main():
             assert {k:owned.normalized_create_table(v) for k,v in defs(db).items()}==expected
             assert actual==expected,[t for t in sorted(set(actual)|set(expected)) if actual.get(t)!=expected.get(t)]
             checks.append('retired_slots_exact_schema_and_all_surviving_values')
+            checks.append('adjacent_consent_baseline_and_backup_preserved')
             restored='fixture_retired_restore'
             sql('CREATE DATABASE '+restored+' CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
             subprocess.run(['mariadb','--no-defaults','--socket='+str(w/'mysql.sock'),'-uroot',restored],
                 input=backup,env=env,check=True,capture_output=True,timeout=60)
             assert owned.sql_command(w,env,"SELECT refcode,wallet FROM users ORDER BY id",restored).rstrip('\n')=='0\t-120\n\t300'
-            assert owned.sql_command(w,env,"SELECT transid,token FROM orders_list",restored).rstrip('\n')=='\toriginal-token'
+            assert owned.sql_command(w,env,"SELECT transid,token FROM orders_list ORDER BY id",restored).rstrip('\n')=='\toriginal-token\n\tsecond-token'
             checks.append('original_schema_backup_restores_retired_slots')
             # DDL autocommits: stop at a verified partial state and recover
             # the entire original snapshot, not an old writer on mixed DDL.
@@ -326,8 +338,8 @@ def main():
             assert sql("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND COLUMN_NAME IN ('refcode','transid')",restored)=='transid'
             restore_database(w,env,restored,backup)
             assert sql("SELECT refcode,wallet FROM users ORDER BY id",restored)=='0\t-120\n\t300'
-            assert sql("SELECT transid,token FROM orders_list",restored)=='\toriginal-token'
-            assert {t:table_facts(restored,t,c) for t,c in (('users',{'refcode'}),('orders_list',{'transid'}))}==original
+            assert sql("SELECT transid,token FROM orders_list ORDER BY id",restored)=='\toriginal-token\n\tsecond-token'
+            assert facts_projection(restored)==original
             assert sql("SELECT TABLE_NAME,AUTO_INCREMENT FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('users','orders_list') ORDER BY TABLE_NAME",restored)=='orders_list\t400\nusers\t300'
             checks.append('interrupted_legacy_ddl_recovers_original_backup')
 
