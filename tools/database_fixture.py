@@ -235,6 +235,27 @@ def owned_database(schema_path=ROOT/'database/current-schema.sql', *, databases=
                 except subprocess.TimeoutExpired:server.kill();server.wait(timeout=5)
 
 
+def apply_current_adjacent_migration(work:Path,env:dict,dbname:str):
+    """Advance a disposable predecessor fixture using the declared release-owned transition."""
+    import json
+    assert (work/'.achbot-access-db').is_file() and (work/'mysql.sock').is_socket()
+    transition=json.loads((ROOT/'update/transition.json').read_text())
+    migration=transition['migration']
+    assert migration == 'update/migration.php', transition
+    code = r"""
+mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
+$db=new mysqli('localhost','root','',$argv[2],0,$argv[1]);
+$db->set_charset('utf8mb4');$db->query("SET time_zone='+00:00'");
+$m=require $argv[3];
+if (($m['inspect'])($db)!=='before') throw new RuntimeException('fixture_predecessor_schema');
+($m['apply'])($db);
+if (($m['inspect'])($db)!=='after') throw new RuntimeException('fixture_target_schema');
+echo 'PASS';
+"""
+    result=subprocess.run(['php','-r',code,str(work/'mysql.sock'),dbname,str(ROOT/migration)],
+        env=env,capture_output=True,text=True,timeout=60)
+    assert result.returncode==0 and result.stdout=='PASS' and not result.stderr,(result.stdout,result.stderr)
+
 def sql_command(work:Path,env:dict,sql:str,dbname=None):
     # Older MariaDB clients may default to utf8mb3 despite a utf8mb4 schema.
     # Pin the same encoding as the application for both input and readback.

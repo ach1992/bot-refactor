@@ -687,6 +687,12 @@ def real_lifecycle(prior):
         surviving_other=[(t,c) for t,c in other if t not in ('users','orders_list','pays')]
         assert protected_checksums(w,env,source,('payment_attempts','users','orders_list','pays'))==surviving_other
         assert counters(source)==original_counters
+        # The historical representation transitions preserve their original
+        # evidence. Qualify the actual current adjacent schema before the
+        # current-runtime replay, without copying its DDL into the fixture.
+        owned.apply_current_adjacent_migration(w,env,source)
+        assert protected_checksums(w,env,source,('payment_attempts','users','orders_list','pays'))==surviving_other
+        assert counters(source)==original_counters
         canonical_tables=owned.current_schema_tables()
         # The restored database is disposable and owned by this fixture.
         # Compare actual migrated definitions against a fresh empty schema.

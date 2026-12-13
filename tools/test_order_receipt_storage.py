@@ -230,6 +230,8 @@ def main():
                 p=measured(['mariadb','--no-defaults','--socket='+str(w/'mysql.sock'),'-uroot',db],env,'retire_legacy',stdin=f)
                 assert p.returncode==0,p.stderr
             assert stable_facts(db)==stable and other_checks(db)==checksums
+            owned.apply_current_adjacent_migration(w,env,db)
+            assert stable_facts(db)==stable and other_checks(db)==checksums
             new_dump=dump()
             restore_database(w,env,restored_db,new_dump)
             new_zip,new_sql=application_backup(w,env,restored_db,ROOT,'receipt-after')
@@ -299,6 +301,9 @@ def main():
             for statement in legacy_plan():legacy(statement)
             assert facts_projection()==original
             assert legacy("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND COLUMN_NAME IN ('refcode','transid')")=='0'
+            assert legacy("SELECT TABLE_NAME,AUTO_INCREMENT FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('users','orders_list') ORDER BY TABLE_NAME")=='orders_list\t400\nusers\t300'
+            owned.apply_current_adjacent_migration(w,env,old_db)
+            assert facts_projection()==original
             assert legacy("SELECT TABLE_NAME,AUTO_INCREMENT FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('users','orders_list') ORDER BY TABLE_NAME")=='orders_list\t400\nusers\t300'
             actual={k:owned.normalized_create_table(v) for k,v in defs(old_db).items()}
             canonical='fixture_current_schema'
