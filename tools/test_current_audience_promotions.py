@@ -329,6 +329,7 @@ def measure_delivery_scale(run,sql,now,fixture_rows):
     # Reuse the multi-page customer population from the history fixture.
     # Complete original jobs, retained recipient, advertising and legacy
     # ACK evidence, unknown delivery, and incomplete compacted history.
+    # Recipient journals store UTC DATETIME; legacy bc_messages uses session time.
     first=60000;last=64199;ids=list(range(50000,50128));compacted=50128
     before=fixture_rows()
     sql("INSERT INTO send_list(id,type,title,state,audience_frozen_at,audience_snapshot,confirmed_by) VALUES "+",".join(
@@ -336,7 +337,7 @@ def measure_delivery_scale(run,sql,now,fixture_rows):
     for bid in ids[:12]:
         if bid%3==0:
             sql(f"""INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid,delivery_state,attempted_at,resolved_at)
-                SELECT {bid},id,userid,'acknowledged',FROM_UNIXTIME({now-3600}),FROM_UNIXTIME({now-3500})
+                SELECT {bid},id,userid,'acknowledged',DATE_ADD('1970-01-01 00:00:00',INTERVAL {now-3600} SECOND),DATE_ADD('1970-01-01 00:00:00',INTERVAL {now-3500} SECOND)
                 FROM users WHERE userid BETWEEN {first} AND {last} AND MOD(userid,3)=0""")
         elif bid%3==1:
             sql(f"""INSERT INTO broadcast_ad_entries(broadcast_id,user_row_id,userid,token_sha256,ack_at,track_until)
@@ -347,7 +348,7 @@ def measure_delivery_scale(run,sql,now,fixture_rows):
                 SELECT {bid},userid,id,FROM_UNIXTIME({now-3500})
                 FROM users WHERE userid BETWEEN {first} AND {last} AND MOD(userid,3)=0""")
     sql(f"""INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid,delivery_state,attempted_at,resolved_at)
-        SELECT {ids[12]},id,userid,'unknown',FROM_UNIXTIME({now-3600}),FROM_UNIXTIME({now-3500})
+        SELECT {ids[12]},id,userid,'unknown',DATE_ADD('1970-01-01 00:00:00',INTERVAL {now-3600} SECOND),DATE_ADD('1970-01-01 00:00:00',INTERVAL {now-3500} SECOND)
         FROM users WHERE userid BETWEEN {first} AND {last} AND MOD(userid,3)=2;
         INSERT INTO bc_messages(broadcast_id,userid,message_id,sent_at)
         SELECT {compacted},userid,id,FROM_UNIXTIME({now-3500}) FROM users
@@ -605,7 +606,7 @@ def main():
           (102,'text','Compacted',3,FROM_UNIXTIME({now-day}),'{{"kind":"everyone"}}',9001);
           INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid,delivery_state,attempted_at,resolved_at)
           SELECT 101,id,userid,CASE WHEN userid=1001 THEN 'acknowledged' ELSE 'unknown' END,
-            FROM_UNIXTIME({now-3600}),FROM_UNIXTIME({now-3500}) FROM users WHERE userid IN (1001,2001);
+            DATE_ADD('1970-01-01 00:00:00',INTERVAL {now-3600} SECOND),DATE_ADD('1970-01-01 00:00:00',INTERVAL {now-3500} SECOND) FROM users WHERE userid IN (1001,2001);
           INSERT INTO bc_messages(broadcast_id,userid,message_id,sent_at) VALUES
           (102,1001,101,FROM_UNIXTIME({now-3500}));
           UPDATE send_list SET history_summary='{{"total":2,"counts":{{"pending":0,"sending":0,"deferred":0,"acknowledged":2,"rejected":0,"unknown":0,"skipped":0,"cancelled":0}}}}' WHERE id=102;
@@ -614,7 +615,7 @@ def main():
           (104,'text','Historical ACK',3,FROM_UNIXTIME({now-day}),'{{"kind":"everyone"}}',9001),
           (105,'text','Complete summary',3,FROM_UNIXTIME({now-day}),'{{"kind":"everyone"}}',9001);
           INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid,delivery_state,attempted_at,resolved_at)
-          SELECT 103,id,userid,'unknown',FROM_UNIXTIME({now-3600}),FROM_UNIXTIME({now-3500}) FROM users WHERE userid=1001;
+          SELECT 103,id,userid,'unknown',DATE_ADD('1970-01-01 00:00:00',INTERVAL {now-3600} SECOND),DATE_ADD('1970-01-01 00:00:00',INTERVAL {now-3500} SECOND) FROM users WHERE userid=1001;
           INSERT INTO broadcast_ad_entries(broadcast_id,user_row_id,userid,token_sha256,ack_at,track_until)
           SELECT 103,id,userid,SHA2(CONCAT('conflict:',userid),256),{now-3500},{now}
           FROM users WHERE userid=1001;
@@ -627,7 +628,7 @@ def main():
           INSERT INTO bc_messages(broadcast_id,userid,message_id,sent_at) VALUES
           (104,1001,104,FROM_UNIXTIME({now-3500}));
           INSERT INTO broadcast_recipients(broadcast_id,user_row_id,userid,delivery_state,attempted_at,resolved_at)
-          SELECT 105,id,userid,'acknowledged',FROM_UNIXTIME({now-3600}),FROM_UNIXTIME({now-3500})
+          SELECT 105,id,userid,'acknowledged',DATE_ADD('1970-01-01 00:00:00',INTERVAL {now-3600} SECOND),DATE_ADD('1970-01-01 00:00:00',INTERVAL {now-3500} SECOND)
           FROM users WHERE userid=2002;
           UPDATE send_list SET history_summary='{{"total":1,"counts":{{"pending":0,"sending":0,"deferred":0,"acknowledged":1,"rejected":0,"unknown":0,"skipped":0,"cancelled":0}}}}' WHERE id=105;""")
         hist=[
