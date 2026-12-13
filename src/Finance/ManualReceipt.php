@@ -61,7 +61,7 @@ function achbotManualReceiptIssue(mysqli $db,int $payId,int $userId,string $meth
     require_once __DIR__.'/../Plans/Addons.php';
     achbotCheckoutRequireSchema($db);
     if (!achbotCreditMethodHas($method,'manual_quote')) throw new DomainException('manual_method_unavailable');
-    $subject=achbotCheckoutSubjectObservation($db,$userId,$expectedHash,$payId);
+    $subject=achbotCheckoutSubjectObservation($db,$userId,$expectedHash,$method,$payId);
     try {
         if (!achbotAddonBeginRangeTransaction($db)) throw new RuntimeException('manual_issue_begin');
         $pay=achbotCheckoutPayLocked($db,$payId,$userId);

@@ -671,9 +671,10 @@ function achbotCheckoutContinueAttemptLocked(mysqli $db,array $pay,array $attemp
     elseif ($pay['type']!=='INCREASE_WALLET') throw new DomainException('checkout_original_command_missing');
     return $pay['checkout_operation_id']===null?null:(int)$pay['checkout_operation_id'];
 }
-/** First admission. No existing attempt, stale caller policy or supplied
- * operation identifier can authorize a new invoice. */
-function achbotCheckoutAdmitDraftLocked(mysqli $db,array $pay,string $method,?array $subject=null): ?int {
+/** Shared SQL-only first-admission validation. This does not reserve
+ * a quote, debit, hold a promotion or call a Native provider. An optional
+ * observation may run only after this same current local validation. */
+function achbotCheckoutAdmissionPlanLocked(mysqli $db,array $pay,string $method): array {
     $uid=(int)$pay['user_id'];$id=(int)$pay['id'];
     if (!achbotPayUxCurrentDraft($pay))
         throw new DomainException('checkout_draft_unavailable');
@@ -699,9 +700,7 @@ function achbotCheckoutAdmitDraftLocked(mysqli $db,array $pay,string $method,?ar
     if ($pay['type']==='INCREASE_WALLET') {
         if ($method==='wallet' || $pay['checkout_operation_id']!==null)
             throw new DomainException('checkout_topup_method_invalid');
-        require_once __DIR__.'/WalletPromotions.php';
-        achbotWalletTopupAdmitLocked($db,$pay,time());
-        return null;
+        return ['topup'=>true];
     }
     // New service admission must be able to journal and protect its original
     // result before taking money. Existing issued receipts remain creditable
@@ -720,7 +719,7 @@ function achbotCheckoutAdmitDraftLocked(mysqli $db,array $pay,string $method,?ar
     if ($pay['checkout_operation_id']!==null) {
         [$op]=achbotCheckoutOriginalCommandLocked($db,$pay);
         if ($op['stage']!=='awaiting_funds') throw new DomainException('checkout_original_command_closed');
-        return (int)$op['id'];
+        return ['existing'=>(int)$op['id']];
     }
     $local=achbotServiceLocalTargetLocked($db,$uid,$q,true);
     if ($method!=='wallet' && $q['kind']==='BUY' && (int)$local['capacity']<$q['quantity'])
@@ -730,6 +729,21 @@ function achbotCheckoutAdmitDraftLocked(mysqli $db,array $pay,string $method,?ar
     if (!isset($adapter['service_checkout_pin']) ||
         !($adapter['service_checkout_pin'])($pay,$target,$q))
         throw new DomainException('checkout_original_target_changed');
+    return ['request'=>$q,'target'=>$target];
+}
+
+/** First admission repeats all local checks under the actual money lock.
+ * A preliminary observation never confers permission to issue. */
+function achbotCheckoutAdmitDraftLocked(mysqli $db,array $pay,string $method,?array $subject=null,?string $network=null): ?int {
+    $uid=(int)$pay['user_id'];$id=(int)$pay['id'];
+    $plan=achbotCheckoutAdmissionPlanLocked($db,$pay,$method);
+    if (!empty($plan['topup'])) {
+        require_once __DIR__.'/WalletPromotions.php';
+        achbotWalletTopupAdmitLocked($db,$pay,time());
+        return null;
+    }
+    if (isset($plan['existing'])) return $plan['existing'];
+    $q=$plan['request'];$target=$plan['target'];
     require_once __DIR__.'/Discounts.php';
     if (($subject['pay_id']??null)!==$id || ($subject['hash']??null)!==$pay['hash_id']) $subject=null;
     if ($q['kind']==='RENEW' || achbotPromotionHasSubjectConditions($q))
@@ -775,7 +789,7 @@ function achbotManualApprovalCallbackData(array $pay): string {
 
 /** Resolve only a first, exact owner-bound renewal draft. A missing or
  * ambiguous row and any existing original skip optional observation. */
-function achbotCheckoutSubjectObservation(mysqli $db,int $uid,string $hash,?int $payId=null): ?array {
+function achbotCheckoutSubjectObservation(mysqli $db,int $uid,string $hash,string $method,?int $payId=null): ?array {
     $sql='SELECT * FROM pays WHERE hash_id=? AND user_id=?';
     $types='si';$values=[$hash,$uid];
     if ($payId!==null) {$sql.=' AND id=?';$types.='i';$values[]=$payId;}
@@ -795,7 +809,22 @@ function achbotCheckoutSubjectObservation(mysqli $db,int $uid,string $hash,?int 
     // A missing required evidence key already denies the actual command.
     // Do not start even an optional provider read for that rejected path.
     try {achbotPaymentEvidenceKey();} catch (RuntimeException $e) {return null;}
-    $handle=achbotServiceSubjectObserve($db,$uid,(int)$p['order_id']);
+    // Validate the same owner-bound draft, monetary method, zero-price
+    // authorization, current local offer and physical pin as actual
+    // admission. Release the brief SQL locks before any optional I/O.
+    // A normal refusal is handled by the actual admission path, with
+    // its existing error contract. No effects are reserved in preflight.
+    if (!achbotAddonBeginRangeTransaction($db)) throw new RuntimeException('checkout_subject_preflight_begin');
+    try {
+        $current=achbotCheckoutPayLocked($db,$id,$uid);
+        if (!hash_equals($hash,(string)$current['hash_id']) ||
+            $current['checkout_operation_id']!==null) return null;
+        $plan=achbotCheckoutAdmissionPlanLocked($db,$current,$method);
+        if (!isset($plan['target'],$plan['request']['order_id'])) return null;
+        $orderId=$plan['request']['order_id'];
+    } catch (DomainException $e) {return null;}
+    finally {$db->rollback();}
+    $handle=achbotServiceSubjectObserve($db,$uid,$orderId);
     return $handle===null?null:$handle+['pay_id'=>$id,'hash'=>$hash];
 }
 
@@ -807,7 +836,7 @@ function achbotCheckoutWallet(mysqli $db,string $hash,int $actor,array $states):
     achbotCheckoutRequireSchema($db);
     // The preliminary observation is not admission authority. All first
     // admissions revalidate under owner/pay locks and RR.
-    $subject=achbotCheckoutSubjectObservation($db,$actor,$hash);
+    $subject=achbotCheckoutSubjectObservation($db,$actor,$hash,'wallet');
     try {
         if (!achbotAddonBeginRangeTransaction($db)) throw new RuntimeException('checkout_wallet_begin');
         $owner=achbotWalletLockOwnerLocked($db,$actor);

@@ -183,7 +183,7 @@ function achbotHostedReceiptIssue(mysqli $db,int $payId,int $userId,string $meth
     if (!in_array($lease,['owned','borrowed'],true)) return ['status'=>'admission_busy'];
     $subject=null;
     try {
-        $subject=achbotCheckoutSubjectObservation($db,$userId,$expectedHash,$payId);
+        $subject=achbotCheckoutSubjectObservation($db,$userId,$expectedHash,$method,$payId);
         if (!achbotAddonBeginRangeTransaction($db)) throw new RuntimeException('hosted_issue_begin');
         try {
             $pay=achbotCheckoutPayLocked($db,$payId,$userId);
