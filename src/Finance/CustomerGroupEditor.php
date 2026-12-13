@@ -107,7 +107,7 @@ function achbotGroupLeafLabel(array $node): string {
     if ($kind==='stage_no_success') {
         $labels=achbotPaymentHistoryLabels();
         return achbotMessage('payment.campaigns.stage_no_success_label',['stage'=>$node['stage'],
-            'operations'=>implode('، ',array_map(static fn($m)=>$labels[$m],$node['metrics']))]);
+            'operations'=>implode(' / ',array_map(static fn($m)=>$labels[$m],$node['metrics']))]);
     }
     if (achbotAudienceRichConditionKind($kind)) return achbotRichConditionLabel($node);
     $metric=achbotPromoGuideMetricForNode($node);
