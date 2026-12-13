@@ -39,6 +39,8 @@ return [
         'bytes'=>['text'=>'{value} بایت','parameters'=>['value']],
     ],
     'wallet_promotion' => [
+        'service_reward_promised' => ['text'=>'پاداش کیف پول پس از موفقیت سرویس: {bonus} تومان','parameters'=>['bonus']],
+        'service_reward_credited' => ['text'=>'🎁 پاداش سرویس به کیف پول شما اضافه شد: {bonus} تومان\nموجودی: {balance} تومان','parameters'=>['bonus','balance']],
         'gift_menu' => '🎁 ورود کد هدیه',
         'gift_prompt' => '🎁 کد هدیه کیف پول را ارسال کنید. این کد با کد تخفیف خرید و گیفت‌کارت پرداخت متفاوت است.',
         'gift_invalid' => '⚠️ کد هدیه معتبر یا قابل استفاده نیست. کد دیگری وارد کنید یا بازگردید.',
@@ -606,6 +608,7 @@ return [
         'discounts.card_coupon_named' => ['text'=>'🏷 <b>کد تخفیف {code}:</b> {saving} تومان ({name})','parameters'=>['code','name','saving']],
         'discounts.card_payable' => ['text'=>'💳 <b>مبلغ قابل پرداخت:</b> {amount}','parameters'=>['amount']],
         'discounts.method_offer_heading' => '<b>مبلغ نهایی هر روش پرداخت</b>',
+        'discounts.method_offer_reward' => ['text'=>' | پاداش پس از موفقیت: {bonus} تومان','parameters'=>['bonus']],
         'discounts.method_offer_line' => ['text'=>'{method}: {amount}','parameters'=>['method','amount']],
         'discounts.method_offer_days' => ['text'=>'؛ مدت نهایی {total}','parameters'=>['total']],
         'discounts.method_offer_volume' => ['text'=>'؛ حجم نهایی {total}','parameters'=>['total']],

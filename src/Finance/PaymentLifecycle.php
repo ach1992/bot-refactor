@@ -1032,7 +1032,11 @@ function achbotPayUxMaintain(mysqli $db, int $maxRows=45): array {
     }
     try {
         require_once __DIR__.'/WalletPromotions.php';
-        if (achbotDiscountStorageReady($db)) achbotWalletTopupRecoverBatch($db,(int)($GLOBALS['admin']??0),$maxRows);
+        if (achbotDiscountStorageReady($db)) {
+            achbotWalletTopupRecoverBatch($db,(int)($GLOBALS['admin']??0),$maxRows);
+            require_once __DIR__.'/ServiceRewards.php';
+            achbotServiceRewardRecoverBatch($db,(int)($GLOBALS['admin']??0),$maxRows);
+        }
     } catch (Throwable $ignored) {error_log('achbot_wallet_bonus_recovery_batch_deferred');}
     return ['expired'=>$expired,'edited'=>$updated];
 }

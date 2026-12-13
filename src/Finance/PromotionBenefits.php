@@ -49,6 +49,22 @@ function achbotPromotionRatio(int $a,int $b,int $d,int $bound): ?int {
     return $whole;
 }
 
+/** The Wallet stores a signed INT balance; a credit may span the full
+ * difference between its endpoints. Explicit authored caps are applied
+ * BEFORE deciding representability. No implicit percentage truncation. */
+function achbotPromotionCreditAmount(int $principal,?array $money): int {
+    if ($principal<0) throw new InvalidArgumentException('promotion_credit_basis');
+    if ($money===null) return 0;
+    $cap=$money['cap']??0;
+    $bonus=$money['type']==='percent'?achbotPromotionRatio($principal,$money['amount'],100,PHP_INT_MAX):$money['amount'];
+    if ($bonus===null) {
+        if ($cap>0) return $cap;
+        throw new DomainException('wallet_promotion_amount_out_of_range');
+    }
+    if ($cap>0) $bonus=min($bonus,$cap);
+    if ($bonus>4294967295) throw new DomainException('wallet_promotion_amount_out_of_range');
+    return $bonus;
+}
 /** The installed coupon and automatic campaign use one price-saving
  * policy: floor percentage of current stage amount, fixed Toman, optional
  * ceiling. A positive cap is configured policy; 0 explicitly means none. */

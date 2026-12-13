@@ -9,7 +9,9 @@ if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(40
 $check="((campaign_id IS NULL AND campaign_stage_key IS NULL AND campaign_stage_position IS NULL) OR (campaign_id IS NOT NULL AND campaign_id>0 AND campaign_stage_key IS NOT NULL AND campaign_stage_key REGEXP '^[a-f0-9]{32}$' AND campaign_stage_position IS NOT NULL AND mode='schedule' AND period_seconds=0 AND cooldown_seconds=0))";
 $successCheck="(successful_at_us IS NULL OR successful_at_us>0 AND stage='completed' AND resolution_kind IS NULL AND refund_entry_id IS NULL AND cancelled_count=0)";
 $awardCheck="((award_key IS NULL AND award_state IS NULL) OR (award_key IS NOT NULL AND award_key REGEXP '^[a-f0-9]{64}$' AND award_state IS NOT NULL AND ((award_state IN ('reserved','earned') AND state IN ('held','consumed')) OR (award_state='released' AND state IN ('released','restored','consumed')))))";
-$inspect=static function(mysqli $db) use($check,$successCheck,$awardCheck): string {
+$rewardSource="((service_operation_id IS NOT NULL AND wallet_pay_id IS NULL AND gift_message_id IS NULL AND wallet_owner_row_id IS NULL AND wallet_facts IS NULL AND ((service_reward_toman IS NULL AND wallet_entry_id IS NULL) OR (service_reward_toman IS NOT NULL AND service_reward_toman>0 AND service_reward_toman<=4294967295 AND ((state='consumed' AND wallet_entry_id IS NOT NULL) OR (state IN ('held','released') AND wallet_entry_id IS NULL))))) OR (service_operation_id IS NULL AND service_reward_toman IS NULL AND ((wallet_pay_id IS NULL) <> (gift_message_id IS NULL)) AND wallet_owner_row_id IS NOT NULL AND wallet_owner_row_id>0 AND wallet_facts IS NOT NULL AND json_valid(wallet_facts) AND ((state='consumed' AND wallet_entry_id IS NOT NULL) OR (state IN ('held','released') AND wallet_entry_id IS NULL))))";
+$rewardModes="(rule_mode IN ('coupon','campaign','gift','topup','reward'))";
+$inspect=static function(mysqli $db) use($check,$successCheck,$awardCheck,$rewardSource,$rewardModes): string {
     $table=$db->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('broadcast_automations','orders_list','service_operations','pays','payment_attempts','discount_redemptions') AND ENGINE='InnoDB'")->fetch_row();
     if ((int)$table[0]!==6) return 'incompatible';
     $columns=$db->query("SELECT COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT,COLLATION_NAME FROM information_schema.COLUMNS
@@ -37,8 +39,16 @@ $inspect=static function(mysqli $db) use($check,$successCheck,$awardCheck): stri
         WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='discount_redemptions' AND INDEX_NAME='uq_discount_award_active'")->fetch_all(MYSQLI_ASSOC);
     $awardClause=$db->query("SELECT CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS
         WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='discount_redemptions' AND CONSTRAINT_NAME='ck_discount_award'")->fetch_row()[0]??null;
+    $rewardColumn=$db->query("SELECT COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT,COLLATION_NAME FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='discount_redemptions' AND COLUMN_NAME='service_reward_toman'")->fetch_assoc();
+    $rewardClauses=[];
+    foreach ($db->query("SELECT CONSTRAINT_NAME,CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS
+        WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_NAME IN ('ck_discount_mode','ck_discount_redemption_source','ck_promotion_drafts_identity')") as $r)
+        $rewardClauses[$r['CONSTRAINT_NAME']]=$r['CHECK_CLAUSE'];
+    $rewardChanged=str_contains($rewardClauses['ck_discount_mode']??'','reward') ||
+        str_contains($rewardClauses['ck_discount_redemption_source']??'','service_reward_toman') || str_contains($rewardClauses['ck_promotion_drafts_identity']??'','reward');
     if (!$columns && !$constraints && !$consent && !$success && $successClause===null && !$paymentClocks &&
-        !$awards && !$awardIndex && $awardClause===null) return 'before';
+        !$awards && !$awardIndex && $awardClause===null && !$rewardColumn && !$rewardChanged) return 'before';
     if (count($awards)!==3||count($awardIndex)!==1||$awardClause===null) return 'partial';
     $normalizeAward=static fn(string $s):string=>strtolower(preg_replace('/[\s\`]+/','',$s));
     foreach ($awards as $c) {
@@ -55,6 +65,11 @@ $inspect=static function(mysqli $db) use($check,$successCheck,$awardCheck): stri
     $index=$awardIndex[0];
     if ((int)$index['NON_UNIQUE']!==0||$index['COLUMN_NAME']!=='award_active_key'||(int)$index['SEQ_IN_INDEX']!==1||$index['SUB_PART']!==null ||
         $normalizeAward($awardClause)!==$normalizeAward("award_key IS NULL AND award_state IS NULL OR award_key IS NOT NULL AND award_key REGEXP '^[a-f0-9]{64}$' AND award_state IS NOT NULL AND (award_state IN ('reserved','earned') AND state IN ('held','consumed') OR award_state='released' AND state IN ('released','restored','consumed'))")) return 'incompatible';
+    if (!$rewardColumn || !$rewardChanged || !str_contains($rewardClauses['ck_promotion_drafts_identity']??'','reward')) return 'partial';
+    if ($rewardColumn['COLUMN_TYPE']!=='bigint(20) unsigned' || $rewardColumn['IS_NULLABLE']!=='YES' ||
+        !in_array($rewardColumn['COLUMN_DEFAULT'],[null,'NULL'],true) || $rewardColumn['COLLATION_NAME']!==null ||
+        $normalizeAward($rewardClauses['ck_discount_mode']??'')!==$normalizeAward(substr($rewardModes,1,-1)) ||
+        $normalizeAward($rewardClauses['ck_discount_redemption_source']??'')!==$normalizeAward("service_operation_id IS NOT NULL AND wallet_pay_id IS NULL AND gift_message_id IS NULL AND wallet_owner_row_id IS NULL AND wallet_facts IS NULL AND (service_reward_toman IS NULL AND wallet_entry_id IS NULL OR service_reward_toman IS NOT NULL AND service_reward_toman>0 AND service_reward_toman<=4294967295 AND (state='consumed' AND wallet_entry_id IS NOT NULL OR state IN ('held','released') AND wallet_entry_id IS NULL)) OR service_operation_id IS NULL AND service_reward_toman IS NULL AND wallet_pay_id IS NULL <> (gift_message_id IS NULL) AND wallet_owner_row_id IS NOT NULL AND wallet_owner_row_id>0 AND wallet_facts IS NOT NULL AND json_valid(wallet_facts) AND (state='consumed' AND wallet_entry_id IS NOT NULL OR state IN ('held','released') AND wallet_entry_id IS NULL)")) return 'incompatible';
     if (count($columns)!==3 || count($constraints)!==3 || count($consent)!==2 || !$success || $successClause===null || count($paymentClocks)!==6) return 'partial';
     foreach ($paymentClocks as $c) {
         [$type,$nullable,$default]=match($c['COLUMN_NAME']) {
@@ -108,7 +123,7 @@ $inspect=static function(mysqli $db) use($check,$successCheck,$awardCheck): stri
 };
 return [
     'inspect'=>$inspect,
-    'apply'=>static function(mysqli $db) use($check,$successCheck,$awardCheck):void {
+    'apply'=>static function(mysqli $db) use($check,$successCheck,$awardCheck,$rewardSource,$rewardModes):void {
         // The local consent baseline is observed at upgrade, not backdated
         // to account creation. Complete it before the final stage DDL so
         // interrupted migration is detected as partial, never as complete.
@@ -141,8 +156,13 @@ return [
             ADD COLUMN award_key varchar(64) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
             ADD COLUMN award_state enum('reserved','earned','released') CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
             ADD COLUMN award_active_key varchar(64) CHARACTER SET ascii COLLATE ascii_bin GENERATED ALWAYS AS (IF(award_state IN ('reserved','earned'),award_key,NULL)) STORED,
+            ADD COLUMN service_reward_toman bigint(20) unsigned DEFAULT NULL,
+            DROP CONSTRAINT ck_discount_redemption_source,
+            ADD CONSTRAINT ck_discount_redemption_source CHECK ".$rewardSource.",
             ADD UNIQUE KEY uq_discount_award_active (award_active_key),
             ADD CONSTRAINT ck_discount_award CHECK ".$awardCheck);
+        $db->query("ALTER TABLE discounts DROP CONSTRAINT ck_discount_mode, ADD CONSTRAINT ck_discount_mode CHECK ".$rewardModes);
+        $db->query("ALTER TABLE promotion_admin_drafts DROP CONSTRAINT ck_promotion_drafts_identity, ADD CONSTRAINT ck_promotion_drafts_identity CHECK (actor>0 AND actor_row_id>0 AND mode IN ('campaign','coupon','segment','gift','topup','reward','broadcast') AND (subject_id IS NULL OR subject_id>0))");
         $db->query("ALTER TABLE broadcast_automations
             ADD COLUMN campaign_id int(11) DEFAULT NULL,
             ADD COLUMN campaign_stage_key char(32) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,

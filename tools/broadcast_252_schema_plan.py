@@ -53,7 +53,9 @@ def pre_cutover_schema():
 
 
 def constraint(table,name):
-    schema=(ROOT/'database/current-schema.sql').read_text()
+    # Historical cutover must not absorb constraints from later releases.
+    schema=subprocess.check_output(['git','show',PRE_CUTOVER_SCHEMA_REVISION+':database/current-schema.sql'],
+        cwd=ROOT,text=True)
     ddl=re.search(r'^CREATE TABLE `'+table+r'` \(\n.*?^\) ENGINE=.*?;',schema,re.M|re.S)
     clause=re.search(r'^  (CONSTRAINT `'+name+r'` [^\n]+?)(?:,)?$',ddl[0],re.M)
     if not clause: raise ValueError('broadcast_252_constraint')

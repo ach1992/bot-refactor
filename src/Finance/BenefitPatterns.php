@@ -58,7 +58,7 @@ function achbotBenefitCandidateSupported(array $pattern,string $mode): bool {
     $domain=achbotActivityPaymentScopeMode($leaf['metrics']??[]);
     return $mode==='topup'?
         $domain==='receipt'&&in_array($leaf['measure']??null,['count','sum','streak'],true):
-        $domain==='service'&&in_array($leaf['measure']??null,['count','quantity','streak'],true);
+        $domain==='service'&&in_array($leaf['measure']??null,$mode==='reward'?['count','quantity','streak','sum']:['count','quantity','streak'],true);
 }
 function achbotBenefitOccurrenceValidate(array $pattern,string $mode): void {
     if (array_key_exists('candidate',$pattern) &&
@@ -236,7 +236,7 @@ function achbotBenefitPatternUnitValidate(array $effect): void {
     elseif (array_key_exists('cap',$effect)) throw new InvalidArgumentException('promotion_unit_cap');
 }
 function achbotBenefitPatternValidate(array $pattern,string $mode,array $routes=[]): void {
-    if (!in_array($mode,['campaign','coupon','topup'],true)) throw new InvalidArgumentException('benefit_pattern_mode');
+    if (!in_array($mode,['campaign','coupon','topup','reward'],true)) throw new InvalidArgumentException('benefit_pattern_mode');
     achbotAudienceFields($pattern,['kind','metric','tiers'],['maximum','history','candidate','cadence']);
     if ($pattern['kind']!=='tiers'||!in_array($pattern['metric'],achbotBenefitPatternMetrics($mode),true)||
         !is_array($pattern['tiers'])||!array_is_list($pattern['tiers'])||!$pattern['tiers'])
@@ -255,13 +255,13 @@ function achbotBenefitPatternValidate(array $pattern,string $mode,array $routes=
         $previous=$threshold;
         $effects=$tier['effects'];
         if (!is_array($effects)||!$effects) throw new InvalidArgumentException('benefit_pattern_effects');
-        achbotAudienceFields($effects,[],$mode==='topup'?['money']:['money','days','volume']);
+        achbotAudienceFields($effects,[],in_array($mode,['topup','reward'],true)?['money']:['money','days','volume']);
         if (array_key_exists('money',$effects)) {
             $m=$effects['money'];
             if (!is_array($m)) throw new InvalidArgumentException('benefit_pattern_money');
             achbotAudienceFields($m,['type','amount'],['cap']);
             if (!in_array($m['type'],['amount','percent'],true)) throw new InvalidArgumentException('promotion_price_domain');
-            achbotAudienceInt($m['amount'],1,$m['type']==='percent'&&$mode!=='topup'?100:2147483647);
+            achbotAudienceInt($m['amount'],1,$m['type']==='percent'&&!in_array($mode,['topup','reward'],true)?100:2147483647);
             if (array_key_exists('cap',$m)) achbotAudienceInt($m['cap'],0,2147483647);
         }
         foreach (['days','volume'] as $field) if (array_key_exists($field,$effects)) {

@@ -93,6 +93,10 @@ function achbotServiceExecuteStep(mysqli $db,int $id,array $presentation=[],bool
             }
             achbotServiceExecutionAdvanceLocked($db,$id,$stage);
             if (!$db->commit()) throw new RuntimeException('service_worker_commit');
+            if ($stage==='completed'&&isset($quote['request']['policy']['service_reward'])) {
+                require_once __DIR__.'/../Finance/ServiceRewards.php';
+                achbotServiceRewardTrySettle($db,$owner,$id,(int)($GLOBALS['admin']??0));
+            }
             return ['status'=>$stage];
         }
         $s=achbotProviderStatement($db,"UPDATE service_operations SET stage=?,
@@ -122,6 +126,10 @@ function achbotServiceExecuteStep(mysqli $db,int $id,array $presentation=[],bool
             }
             achbotServiceExecutionAdvanceLocked($db,$id,$stage,$token,$claimStage);
             if (!$db->commit()) throw new RuntimeException('service_worker_result_commit');
+            if ($stage==='completed'&&isset($original['request']['policy']['service_reward'])) {
+                require_once __DIR__.'/../Finance/ServiceRewards.php';
+                achbotServiceRewardTrySettle($db,$owner,$id,(int)($GLOBALS['admin']??0));
+            }
             return ['status'=>$done?$stage:'progressed'];
         }
         $reason=$result['reason']??'service_native_unconfirmed';

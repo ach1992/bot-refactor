@@ -10,7 +10,7 @@ require_once __DIR__.'/BenefitPatterns.php';
  * must be reconciled before cutover, never inferred at admission. */
 function achbotPromotionRuleConfig(array $rule,int $now): array {
     $mode=$rule['rule_mode']??'coupon';
-    if (!in_array($mode,['coupon','campaign','gift','topup'],true)) throw new InvalidArgumentException('promotion_rule_mode');
+    if (!in_array($mode,['coupon','campaign','gift','topup','reward'],true)) throw new InvalidArgumentException('promotion_rule_mode');
     if (($rule['rule_config']??null)===null)
         throw new InvalidArgumentException('promotion_rule_config_missing');
     $c=json_decode((string)$rule['rule_config'],true,512,JSON_THROW_ON_ERROR);
@@ -35,6 +35,7 @@ function achbotPromotionRuleConfig(array $rule,int $now): array {
     if ($mode==='coupon' && achbotCouponTargetMigrationRequired($rule))
         throw new InvalidArgumentException('promotion_coupon_target_migration');
     if ($mode==='campaign') $optional[]='authoring';
+    if ($mode==='reward' && (isset($c['days'])||isset($c['volume']))) throw new InvalidArgumentException('promotion_reward_money_only');
     achbotAudienceFields($c,['routes','stack'],$optional);
     foreach (['subject','transaction'] as $domain) if (array_key_exists($domain.'_conditions',$c)) {
         $tree=$c[$domain.'_conditions'];
@@ -109,7 +110,7 @@ function achbotPromotionTargetAllowed(array $rule,array $q,array $plan,array $co
 /** Retired audience forms are valid historical evidence, not a future
  * coupon/campaign authoring contract. Other modes keep their own policy. */
 function achbotCommercialAudienceMigrationRequired(array $rule,array $config): bool {
-    return in_array($rule['rule_mode']??$rule['mode']??'coupon',['campaign','coupon'],true) &&
+    return in_array($rule['rule_mode']??$rule['mode']??'coupon',['campaign','coupon','reward'],true) &&
         (($rule['audience_type']??'all')!=='all' || (int)($rule['audience_user_id']??0)!==0 ||
             array_key_exists('audience',$config));
 }
@@ -271,7 +272,7 @@ function achbotPromotionEvaluate(mysqli $db,array $rule,int $uid,array $q,array 
         $reason='discount_not_for_service';return null;
     }
     $audienceUnknown=$condition===null?'promotion_commercial_condition_unknown':null;$held=null;
-    $cache=!$locked&&$ruleMemo!==null&&in_array($rule['rule_mode']??null,['campaign','coupon'],true);
+    $cache=!$locked&&$ruleMemo!==null&&in_array($rule['rule_mode']??null,['campaign','coupon','reward'],true);
     $key=$rule['id']??'prospective';
     if ($locked) {
         $segments=achbotPromotionAudienceLocked($db,$rule,$config,$uid,$now,$attribution,$capture);
@@ -399,6 +400,15 @@ function achbotPromotionEligibleFact(array $rule,array $terms,array $config,stri
     $mode=$rule['rule_mode']??'coupon';
     $selected=achbotBenefitPatternResolve($terms,$q,$historyValue);
     if (isset($config['benefit_pattern'])&&$selected===null) {$detail='promotion_no_effect';return null;}
+    if ($mode==='reward') {
+        try {$reward=achbotPromotionCreditAmount($q['price'],achbotBenefitPatternMoney($terms,$selected));}
+        catch (DomainException $e) {$reason='discount_not_for_service';$detail=$e->getMessage();return null;}
+        if ($reward<=0) {$detail='promotion_no_effect';return null;}
+        require_once __DIR__.'/PromotionAdministration.php';
+        return (isset($rule['id'])?['id'=>(int)$rule['id'],'revision'=>achbotPromotionRuleRevision($rule)]:[])+
+            ['base'=>$q['price'],'saving'=>0,'reward'=>$reward,'terms'=>$terms,'route'=>$route,'segments'=>$segments]+
+            ($selected===null?[]:['pattern'=>$selected]);
+    }
     $effects=achbotPromotionEffects($terms,$config,$selected);
     try {
         $benefits=achbotPromotionBenefits($q,$effects,achbotUnitDurationLimit($now),achbotQuoteVolumeLimit($q));
@@ -416,19 +426,20 @@ function achbotPromotionEligibleFact(array $rule,array $terms,array $config,stri
 /** Locate currently enabled campaign candidates using indexed mode/active
  * fields. Lock in ID order (same order as multi-rule hold/consume), then
  * evaluate in explicit priority order. No arbitrary count limit. */
-function achbotPromotionActiveCandidates(mysqli $db,int $now): array {
-    $s=achbotProviderStatement($db,"SELECT * FROM discounts WHERE rule_mode='campaign' AND is_active=1
-        AND archived_at IS NULL AND ended_at IS NULL AND starts_at<=? AND (ends_at IS NULL OR ends_at>?) ORDER BY id",'ii',[$now,$now]);
+function achbotPromotionActiveCandidates(mysqli $db,int $now,string $mode='campaign'): array {
+    if (!in_array($mode,['campaign','reward'],true)) throw new LogicException('promotion_candidate_mode');
+    $s=achbotProviderStatement($db,"SELECT * FROM discounts WHERE rule_mode=? AND is_active=1
+        AND archived_at IS NULL AND ended_at IS NULL AND starts_at<=? AND (ends_at IS NULL OR ends_at>?) ORDER BY id",'sii',[$mode,$now,$now]);
     $candidates=$s->get_result()->fetch_all(MYSQLI_ASSOC);$s->close();
     return $candidates;
 }
 function achbotPromotionHasSubjectConditions(array $q): bool {
-    foreach (array_filter([$q['policy']['campaign']??null,...($q['policy']['discounts']??[])]) as $fact)
+    foreach (array_filter([$q['policy']['campaign']??null,...($q['policy']['discounts']??[]),$q['policy']['service_reward']??null]) as $fact)
         if (achbotPromotionConfigNeedsSubject($fact['terms']['config']??[])) return true;
     return false;
 }
 function achbotPromotionQuoteHasSubjectObservation(array $q,string $route): bool {
-    foreach (array_filter([$q['policy']['campaign']??null,...($q['policy']['discounts']??[])]) as $fact)
+    foreach (array_filter([$q['policy']['campaign']??null,...($q['policy']['discounts']??[]),$q['policy']['service_reward']??null]) as $fact)
         if (achbotPromotionNeedsSubjectObservation($fact['terms']??[],$route)) return true;
     return false;
 }
@@ -448,7 +459,7 @@ function achbotPromotionNeedsSubjectObservation(array $terms,string $route): boo
         achbotPromotionConfigNeedsSubject($c,true);
 }
 function achbotPromotionQuoteNeedsSubjectContext(mysqli $db,string $route,int $now,bool $nativeOnly=false): bool {
-    foreach (achbotPromotionActiveCandidates($db,$now) as $r) {
+    foreach (array_merge(achbotPromotionActiveCandidates($db,$now),achbotPromotionActiveCandidates($db,$now,'reward')) as $r) {
         $terms=achbotPromotionTerms($r,$now);
         if ($terms!==null && achbotPromotionRuleActive($r,$terms,$now) &&
             in_array($route,$terms['config']['routes'],true) && achbotPromotionConfigNeedsSubject($terms['config'],$nativeOnly)) return true;
@@ -458,8 +469,8 @@ function achbotPromotionQuoteNeedsSubjectContext(mysqli $db,string $route,int $n
 function achbotPromotionPriorityCompare(array $a,array $b): int {
     return ((int)$b['priority']<=>(int)$a['priority'])?:((int)$a['id']<=>(int)$b['id']);
 }
-function achbotPromotionCandidateRulesLocked(mysqli $db,array $q,array $plan,int $now,bool $automatic=false): array {
-    $candidates=achbotPromotionActiveCandidates($db,$now);
+function achbotPromotionCandidateRulesLocked(mysqli $db,array $q,array $plan,int $now,bool $automatic=false,string $mode='campaign'): array {
+    $candidates=achbotPromotionActiveCandidates($db,$now,$mode);
     $rules=[];$route=achbotPromotionRoute($q,$automatic);
     // Narrow by the source-owned commercial route/target before acquiring
     // rule locks. The locked evaluation still checks the current policy,
@@ -469,7 +480,7 @@ function achbotPromotionCandidateRulesLocked(mysqli $db,array $q,array $plan,int
         if ($terms===null || $q['price']<$terms['min'] ||
             !in_array($route,$terms['config']['routes'],true) ||
             !achbotPromotionTargetAllowed($candidate,$q,$plan,$terms['config'])) continue;
-        $r=achbotProviderRow($db,"SELECT * FROM discounts WHERE id=? AND rule_mode='campaign' FOR UPDATE",'i',[(int)$candidate['id']]);
+        $r=achbotProviderRow($db,"SELECT * FROM discounts WHERE id=? AND rule_mode=? FOR UPDATE",'is',[(int)$candidate['id'],$mode]);
         if ($r) $rules[]=$r;
     }
     usort($rules,'achbotPromotionPriorityCompare');

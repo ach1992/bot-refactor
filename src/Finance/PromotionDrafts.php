@@ -21,7 +21,7 @@ function achbotPromotionDraftActor(mysqli $db,int $actor,int $primary,bool $lock
 }
 function achbotPromotionDraftIdentity(array $draft): array {
     $mode=$draft['mode']??null;$id=$draft['id']??null;$revision=$draft['revision']??null;
-    if (!in_array($mode,['campaign','coupon','segment','gift','topup','broadcast'],true) ||
+    if (!in_array($mode,['campaign','coupon','segment','gift','topup','reward','broadcast'],true) ||
         ($id===null ? $revision!==null :
             !is_int($id) || $id<=0 || !is_string($revision) || !preg_match('/^[a-f0-9]{64}$/D',$revision)))
         throw new InvalidArgumentException('promotion_draft_identity');

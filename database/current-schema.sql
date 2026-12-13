@@ -129,7 +129,7 @@ CREATE TABLE `promotion_admin_drafts` (
   `updated_at` datetime(6) NOT NULL DEFAULT current_timestamp(6),
   PRIMARY KEY (`draft_key`),
   KEY `idx_promotion_drafts_actor` (`actor_row_id`,`state`,`updated_at`,`draft_key`),
-  CONSTRAINT `ck_promotion_drafts_identity` CHECK (`actor`>0 AND `actor_row_id`>0 AND `mode` IN ('campaign','coupon','segment','gift','topup','broadcast') AND (`subject_id` IS NULL OR `subject_id`>0)),
+  CONSTRAINT `ck_promotion_drafts_identity` CHECK (`actor`>0 AND `actor_row_id`>0 AND `mode` IN ('campaign','coupon','segment','gift','topup','reward','broadcast') AND (`subject_id` IS NULL OR `subject_id`>0)),
   CONSTRAINT `ck_promotion_drafts_state` CHECK ((`state`='open' AND `payload` IS NOT NULL AND json_valid(`payload`) AND `result_id` IS NULL AND `completion_token` IS NULL AND `completion_action` IS NULL) OR (`state`='discarded' AND `payload` IS NULL AND `result_id` IS NULL AND `completion_token` IS NULL AND `completion_action` IS NULL) OR (`state`='applied' AND `payload` IS NULL AND `result_id` IS NOT NULL AND `result_id`>0 AND `completion_token` IS NOT NULL AND `completion_action` IS NOT NULL AND `completion_action` IN ('apply','activate')))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE `discounts` (
@@ -161,7 +161,7 @@ CREATE TABLE `discounts` (
   PRIMARY KEY (`id`),
   KEY `idx_discount_code` (`hash_id`),
   KEY `idx_discount_mode_active` (`rule_mode`,`is_active`,`archived_at`,`id`),
-  CONSTRAINT `ck_discount_mode` CHECK (`rule_mode` IN ('coupon','campaign','gift','topup')),
+  CONSTRAINT `ck_discount_mode` CHECK (`rule_mode` IN ('coupon','campaign','gift','topup','reward')),
   CONSTRAINT `ck_discount_rule_config` CHECK (`rule_config` IS NULL OR json_valid(`rule_config`)),
   CONSTRAINT `ck_discount_schedule` CHECK (`ends_at` IS NULL OR `ends_at`>`starts_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -1010,6 +1010,7 @@ CREATE TABLE `discount_redemptions` (
   `award_key` varchar(64) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
   `award_state` enum('reserved','earned','released') CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
   `award_active_key` varchar(64) CHARACTER SET ascii COLLATE ascii_bin GENERATED ALWAYS AS (if(`award_state` in ('reserved','earned'),`award_key`,NULL)) STORED,
+  `service_reward_toman` bigint(20) unsigned DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_discount_service` (`discount_id`,`service_operation_id`),
   UNIQUE KEY `uq_discount_wallet_pay` (`wallet_pay_id`),
@@ -1025,7 +1026,7 @@ CREATE TABLE `discount_redemptions` (
   CONSTRAINT `fk_discount_redemption_wallet_pay` FOREIGN KEY (`wallet_pay_id`) REFERENCES `pays` (`id`),
   CONSTRAINT `fk_discount_redemption_wallet_entry` FOREIGN KEY (`wallet_entry_id`) REFERENCES `wallet_entries` (`id`),
   CONSTRAINT `ck_discount_award` CHECK ((award_key IS NULL AND award_state IS NULL) OR (award_key IS NOT NULL AND award_key REGEXP '^[a-f0-9]{64}$' AND award_state IS NOT NULL AND ((award_state IN ('reserved','earned') AND state IN ('held','consumed')) OR (award_state='released' AND state IN ('released','restored','consumed'))))),
-  CONSTRAINT `ck_discount_redemption_source` CHECK ((`service_operation_id` IS NOT NULL AND `wallet_pay_id` IS NULL AND `gift_message_id` IS NULL AND `wallet_owner_row_id` IS NULL AND `wallet_facts` IS NULL AND `wallet_entry_id` IS NULL) OR (`service_operation_id` IS NULL AND ((`wallet_pay_id` IS NULL) <> (`gift_message_id` IS NULL)) AND `wallet_owner_row_id` IS NOT NULL AND `wallet_owner_row_id`>0 AND `wallet_facts` IS NOT NULL AND json_valid(`wallet_facts`) AND ((`state`='consumed' AND `wallet_entry_id` IS NOT NULL) OR (`state` IN ('held','released') AND `wallet_entry_id` IS NULL))))
+  CONSTRAINT `ck_discount_redemption_source` CHECK ((service_operation_id IS NOT NULL AND wallet_pay_id IS NULL AND gift_message_id IS NULL AND wallet_owner_row_id IS NULL AND wallet_facts IS NULL AND ((service_reward_toman IS NULL AND wallet_entry_id IS NULL) OR (service_reward_toman IS NOT NULL AND service_reward_toman>0 AND service_reward_toman<=4294967295 AND ((state='consumed' AND wallet_entry_id IS NOT NULL) OR (state IN ('held','released') AND wallet_entry_id IS NULL))))) OR (service_operation_id IS NULL AND service_reward_toman IS NULL AND ((wallet_pay_id IS NULL) <> (gift_message_id IS NULL)) AND wallet_owner_row_id IS NOT NULL AND wallet_owner_row_id>0 AND wallet_facts IS NOT NULL AND json_valid(wallet_facts) AND ((state='consumed' AND wallet_entry_id IS NOT NULL) OR (state IN ('held','released') AND wallet_entry_id IS NULL))))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE `discount_allowance_adjustments` (

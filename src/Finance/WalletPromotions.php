@@ -16,15 +16,7 @@ function achbotWalletPromotionAmount(array $terms,int $principal,?int $historyVa
     if ($mode!=='topup' || $principal<=0) throw new LogicException('wallet_topup_terms');
     if ($principal<$terms['min']) return 0;
     $selected=achbotBenefitPatternResolve($terms,['price'=>$principal],$historyValue);
-    $money=achbotBenefitPatternMoney($terms,$selected);
-    if ($money===null) return 0;
-    $bonus=$money['type']==='percent'?achbotPromotionRatio($principal,$money['amount'],100,PHP_INT_MAX):$money['amount'];
-    if ($bonus===null) throw new DomainException('wallet_promotion_amount_out_of_range');
-    if ($money['cap']>0) $bonus=min($bonus,$money['cap']);
-    // Maximum delta representable between the actual signed INT endpoints.
-    // Current balance at settlement may require deferred recovery.
-    if ($bonus>4294967295) throw new DomainException('wallet_promotion_amount_out_of_range');
-    return $bonus;
+    return achbotPromotionCreditAmount($principal,achbotBenefitPatternMoney($terms,$selected));
 }
 
 /** Current amount, audience and allowance are evaluated once for a rule.
@@ -212,9 +204,8 @@ function achbotWalletPromotionReadLocked(mysqli $db,int $uid,array $owner,string
 
 /** Grant one exact, already-held entitlement. A paid principal can remain
  * committed with a held bonus if the current signed balance cannot fit it. */
-function achbotWalletPromotionCreditLocked(mysqli $db,array $rule,array $row,array $fact,array $owner,int $actor,int $primary): array {
-    $uid=(int)$row['userid'];$id=(int)$row['id'];$bonus=$fact['bonus'];
-    $kind=$fact['mode']==='gift'?'wallet_gift':'wallet_topup_bonus';
+function achbotWalletPromotionPostLocked(mysqli $db,array $rule,array $row,array $owner,int $bonus,string $kind,int $actor,int $primary): array {
+    $uid=(int)$row['userid'];$id=(int)$row['id'];
     if ($row['state']==='released') return ['status'=>'released','bonus'=>$bonus];
     if ($row['state']==='consumed') {
         $entry=achbotWalletFindEntryLocked($db,$owner['id'],$uid,$kind,(string)$id,0,$bonus);
@@ -222,13 +213,9 @@ function achbotWalletPromotionCreditLocked(mysqli $db,array $rule,array $row,arr
         return ['status'=>'credited','bonus'=>$bonus,'entry'=>$entry];
     }
     if ($row['state']!=='held' || $row['wallet_entry_id']!==null) throw new RuntimeException('wallet_promotion_state_conflict');
-    // The top-up caller already proved its original principal. Earned
-    // identity remains claimed even when the separate credit must recover.
-    achbotDiscountAwardStateLocked($db,$row,$fact,$uid,'earned');
-    // Read after principal/other movement in this same transaction.
     $owner=achbotWalletLockOwnerLocked($db,$uid);
     if ($bonus>2147483647-$owner['wallet']) {
-        if ($fact['mode']==='gift') throw new DomainException('wallet_promotion_balance_overflow');
+        if ($kind==='wallet_gift') throw new DomainException('wallet_promotion_balance_overflow');
         return ['status'=>'pending','bonus'=>$bonus];
     }
     $entry=achbotWalletApplyLocked($db,$uid,$kind,(string)$id,0,$bonus,$actor);
@@ -239,6 +226,15 @@ function achbotWalletPromotionCreditLocked(mysqli $db,array $rule,array $row,arr
     $n=$q->affected_rows;$q->close();
     if ($n!==1) throw new RuntimeException('wallet_promotion_credit_link');
     achbotWalletReportStageLocked($db,$entry['id'],$primary);
+    return ['status'=>'credited','bonus'=>$bonus,'entry'=>$entry];
+}
+function achbotWalletPromotionCreditLocked(mysqli $db,array $rule,array $row,array $fact,array $owner,int $actor,int $primary): array {
+    $uid=(int)$row['userid'];$bonus=$fact['bonus'];
+    $kind=$fact['mode']==='gift'?'wallet_gift':'wallet_topup_bonus';
+    if ($row['state']==='held') achbotDiscountAwardStateLocked($db,$row,$fact,$uid,'earned');
+    $result=achbotWalletPromotionPostLocked($db,$rule,$row,$owner,$bonus,$kind,$actor,$primary);
+    if ($row['state']!=='held'||$result['status']!=='credited') return $result;
+    $entry=$result['entry'];
     $notify=$fact['mode']==='gift' || achbotProviderRow($db,"SELECT id FROM payment_attempts WHERE pay_row_id=? AND wallet_funding_result='wallet_only'",'i',[$row['wallet_pay_id']]);
     if ($notify && $fact['mode']==='topup') {
         // If the original customer credit notice is still pending, its

@@ -270,7 +270,7 @@ echo 'PASS';
         ('payment_attempts','issued_at_us IS NOT NULL OR local_verified_at_us IS NOT NULL')):
         assert sql_command(work,env,'SELECT COUNT(*) FROM '+table+' WHERE '+predicate,dbname).strip()=='0',table
     assert sql_command(work,env,'SELECT COUNT(*) FROM service_operations WHERE successful_at_us IS NOT NULL',dbname).strip()=='0'
-    assert sql_command(work,env,'SELECT COUNT(*) FROM discount_redemptions WHERE award_key IS NOT NULL OR award_state IS NOT NULL OR award_active_key IS NOT NULL',dbname).strip()=='0'
+    assert sql_command(work,env,'SELECT COUNT(*) FROM discount_redemptions WHERE award_key IS NOT NULL OR award_state IS NOT NULL OR award_active_key IS NOT NULL OR service_reward_toman IS NOT NULL',dbname).strip()=='0'
 
 def sql_command(work:Path,env:dict,sql:str,dbname=None):
     # Older MariaDB clients may default to utf8mb3 despite a utf8mb4 schema.

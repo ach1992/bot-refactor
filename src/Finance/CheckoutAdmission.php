@@ -443,8 +443,19 @@ function achbotCheckoutHistoricalContext(array $pay): bool {
             }
             $keys[]=$key;
         }
+        if (isset($c['service_reward'])) {
+            $rewardRequest=$base;$rewardRequest['policy']??=[];
+            if (isset($c['campaign'])) $rewardRequest['policy']['campaign']=$c['campaign'];
+            if (isset($c['discounts'])) $rewardRequest['policy']['discounts']=$c['discounts'];
+            $rewardRequest['policy']['service_reward']=$c['service_reward'];
+            $rewardRequest['price']=$price;$rewardRequest['_payment']=$payment;
+            if ($units!==null) {$rewardRequest['days']=$units['days'];$rewardRequest['volume']=$units['volume'];}
+            achbotServiceRewardQuoteFact($rewardRequest,(int)$pay['user_id']);
+            $keys[]='service_reward';
+        }
         if ($amount!==$price || ($payment!==null && $payment['method']!=='wallet' && $price===0 &&
-            (achbotServicePaymentDependent($c['campaign']??null)||achbotServicePaymentDependent($c['discounts'][0]??null)))) return false;
+            (achbotServicePaymentDependent($c['campaign']??null)||achbotServicePaymentDependent($c['discounts'][0]??null)||
+             achbotServicePaymentDependent($c['service_reward']??null)))) return false;
         $zeroKey=match($mode) {'standard'=>'zero_commercial','custom'=>'zero_custom',default=>'zero_managed'};
         $zeroValues=match($mode) {
             'standard'=>['primary_admin','agency'],'custom'=>['configured_rates','agency'],
@@ -532,6 +543,7 @@ function achbotCheckoutDraftRequestLocked(mysqli $db,array $pay,array $states): 
     if (($context['discount_applied']??false)===true) throw new DomainException('discount_legacy_draft_requires_requote');
     if (isset($context['discounts'])) $q['policy']['discounts']=$context['discounts'];
     if (isset($context['campaign'])) $q['policy']['campaign']=$context['campaign'];
+    if (isset($context['service_reward'])) $q['policy']['service_reward']=$context['service_reward'];
     if (($payment=achbotServicePaymentOriginalChoice($pay))!==null) $q['policy']['service_payment']=$payment;
     return achbotServiceQuoteRequest(achbotPromotionApplyQuoteUnits($q));
 }
@@ -811,6 +823,11 @@ function achbotCheckoutAdmitDraftLocked(mysqli $db,array $pay,string $method,?ar
     if ($q['kind']==='RENEW' || achbotPromotionHasSubjectConditions($q))
         achbotServiceSubjectContextLocked($db,$uid,$q,$target,$subject,true,achbotPromotionHasSubjectConditions($q));
     $facts=achbotDiscountRevalidateLocked($db,$pay,$q);
+    if (isset($q['policy']['service_reward'])) {
+        $rewardPlan=achbotProviderRow($db,'SELECT * FROM server_plans WHERE id=? FOR UPDATE','i',[$q['plan_id']]);
+        if (!$rewardPlan) throw new DomainException('discount_quote_changed');
+        $facts[]=achbotServiceRewardRevalidateLocked($db,$uid,$q,$rewardPlan);
+    }
     achbotServicePaymentCommitLocked($db,$original,$pay);
     $operation=achbotServiceIssueLocked($db,$uid,'checkout',(string)$id,$q);
     require_once __DIR__.'/../Broadcast/Attribution.php';

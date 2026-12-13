@@ -18,7 +18,7 @@ function achbotPromotionAdminRule(mysqli $db,int $id,string $mode,bool $locked=f
         ($locked?' FOR UPDATE':''),'is',[$id,$mode]);
 }
 function achbotPromotionAdminDraft(?array $row,string $mode,int $now,bool $inspect=false): array {
-    if (!in_array($mode,['campaign','coupon','gift','topup'],true))
+    if (!in_array($mode,['campaign','coupon','gift','topup','reward'],true))
         throw new InvalidArgumentException('promotion_editor_kind');
     if ($row!==null && ($row['rule_mode']!==$mode || (!$inspect &&
         ($row['archived_at']!==null || $row['ended_at']!==null || ($mode!=='coupon' && achbotPromotionAdminStatus($row,$now)==='ended')))))
@@ -49,7 +49,7 @@ function achbotPromotionAdminValidationRow(array $draft,?array $current,int $now
         $draft['end']=$draft['start']+$duration;
     }
     $mode=$draft['mode'];
-    if (!in_array($mode,['coupon','campaign','gift','topup'],true)) throw new InvalidArgumentException('promotion_editor_kind');
+    if (!in_array($mode,['coupon','campaign','gift','topup','reward'],true)) throw new InvalidArgumentException('promotion_editor_kind');
     if (achbotCommercialAudienceMigrationRequired($draft,$draft['config']))
         throw new InvalidArgumentException($mode==='coupon'?'promotion_coupon_audience_migration':'promotion_campaign_audience_migration');
     if ($mode==='coupon' && (achbotCouponTargetMigrationRequired($draft) ||
@@ -411,7 +411,7 @@ function achbotPromotionAdminPreview(mysqli $db,array $r,int $now,bool $locked=f
 }
 function achbotPromotionAdminStateLocked(mysqli $db,int $actor,int $primary,int $id,string $action,string $expected,int $now): void {
     achbotPromotionAdminRequireActor($db,$actor,$primary);
-    $before=achbotProviderRow($db,"SELECT * FROM discounts WHERE id=? AND rule_mode IN ('campaign','gift','topup')",'i',[$id]);
+    $before=achbotProviderRow($db,"SELECT * FROM discounts WHERE id=? AND rule_mode IN ('campaign','gift','topup','reward')",'i',[$id]);
     if (!$before || $before['archived_at']!==null) throw new DomainException('promotion_editor_closed');
     if ($action==='enable') achbotPromotionAdminTargets($db,achbotPromotionRuleConfig($before,$now),true);
     $r=achbotPromotionAdminRule($db,$id,$before['rule_mode'],true);

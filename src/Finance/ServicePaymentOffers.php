@@ -2,6 +2,7 @@
 declare(strict_types=1);
 if (realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__) {http_response_code(404);exit;}
 require_once __DIR__.'/PromotionRules.php';
+require_once __DIR__.'/ServiceRewards.php';
 
 /** The unissued service selector owns the original base and a set of
  * mutually exclusive advertised alternatives. Only the selected original
@@ -12,7 +13,8 @@ function achbotServicePaymentDependent(?array $fact): bool {
 function achbotServicePaymentOfferUsable(array $offer,int $base,array $payment): bool {
     $price=achbotServicePaymentOfferPrice($offer,$base);
     if ($price===0&&$payment['method']!=='wallet'&&
-        (achbotServicePaymentDependent($offer['campaign'])||achbotServicePaymentDependent($offer['coupon']))) return false;
+        (achbotServicePaymentDependent($offer['campaign'])||achbotServicePaymentDependent($offer['coupon'])||
+         achbotServicePaymentDependent($offer['reward']??null))) return false;
     foreach ($offer as $fact) if ($fact!==null&&
         achbotBenefitCandidatePaymentFact($fact['terms']['config']??[],['price'=>$price,'_payment'=>$payment],$fact['terms']['mode'])!==true) return false;
     return true;
@@ -33,15 +35,16 @@ function achbotServicePaymentOfferPrice(array $offer,int $base): int {
 /** Prefer the existing compact common offer whenever the choice makes no
  * difference and no winning predicate depends on it. */
 function achbotServicePaymentOfferContext(array $context,int $base,array $offers): array {
-    unset($context['service_offers'],$context['service_payment'],$context['campaign'],$context['discounts']);
+    unset($context['service_offers'],$context['service_payment'],$context['campaign'],$context['discounts'],$context['service_reward']);
     $first=reset($offers);
     if ($first===false) throw new LogicException('service_payment_offers_empty');
-    $different=achbotServicePaymentDependent($first['campaign'])||achbotServicePaymentDependent($first['coupon'])||
+    $different=achbotServicePaymentDependent($first['campaign'])||achbotServicePaymentDependent($first['coupon'])||achbotServicePaymentDependent($first['reward']??null)||
         array_diff_key(achbotPromotionPaymentChoices(false),$offers)!==[];
     foreach ($offers as $offer) if ($offer!==$first) {$different=true;break;}
     if ($different) {$context['service_offers']=$offers;return [$context,$base];}
     if ($first['campaign']!==null) $context['campaign']=$first['campaign'];
     if ($first['coupon']!==null) $context['discounts']=[$first['coupon']];
+    if (isset($first['reward'])) $context['service_reward']=$first['reward'];
     return [$context,achbotServicePaymentOfferPrice($first,$base)];
 }
 function achbotServicePaymentCampaignFieldsLocked(mysqli $db,int $uid,array $q,array $plan,int $now,array $context): array {
@@ -64,7 +67,47 @@ function achbotServicePaymentCampaignFieldsLocked(mysqli $db,int $uid,array $q,a
             $offers[$key]=achbotServicePaymentOfferFields($fact);unset($remaining[$key]);
         }
     }
+    $offers=achbotServicePaymentRewardOffersLocked($db,$uid,$q,$plan,$now,$offers);
     return achbotServicePaymentOfferContext($context,$q['price'],$offers);
+}
+
+/** Preserve the selected ordinary campaign/coupon; Cashback is a second
+ * economic stage evaluated only after their payable amount is known. */
+function achbotServicePaymentRewardRequest(array $q,array $offer,array $payment): array {
+    $base=$q['price'];$q['policy']??=[];
+    unset($q['policy']['campaign'],$q['policy']['discounts'],$q['policy']['service_reward'],$q['policy']['service_payment']);
+    if ($offer['campaign']!==null) $q['policy']['campaign']=$offer['campaign'];
+    if ($offer['coupon']!==null) $q['policy']['discounts']=[$offer['coupon']];
+    $q['price']=achbotServicePaymentOfferPrice($offer,$base);
+    $q['_payment']=$payment;
+    $units=achbotPromotionComposeUnits(achbotDiscountQuoteFacts(['request'=>$q]),$q);
+    $q['days']=$units['days'];$q['volume']=$units['volume'];
+    if (isset($offer['reward'])) $q['policy']['service_reward']=$offer['reward'];
+    return $q;
+}
+function achbotServicePaymentRewardOffersLocked(mysqli $db,int $uid,array $q,array $plan,int $now,array $offers): array {
+    $rules=achbotPromotionCandidateRulesLocked($db,$q,$plan,$now,false,'reward');
+    $choices=achbotPromotionPaymentChoices(false);$memo=[];
+    foreach ($offers as $key=>&$offer) {
+        unset($offer['reward']);
+        if (!$rules) continue;
+        $payment=$choices[$key];$request=achbotServicePaymentRewardRequest($q,$offer,$payment);
+        // All choices may share the same final payable and discount/unit
+        // facts. The method is part of the memo only when predicates need it.
+        foreach ($rules as $rule) {
+            $terms=achbotPromotionTerms($rule,$now);
+            if ($terms===null||!achbotServiceRewardStackAllowed($request,$terms)) continue;
+            $id=(int)$rule['id'];$base=achbotServiceRewardBase($request);
+            $memoKey=achbotServiceJson([$id,$base['price'],$base['days'],$base['volume'],
+                achbotPromotionConfigNeedsPayment($terms['config'])?$payment:null]);
+            if (!array_key_exists($memoKey,$memo)) $memo[$memoKey]=achbotPromotionEvaluateLocked($db,$rule,$uid,$base,$plan,$now);
+            if ($memo[$memoKey]!==null && achbotServicePaymentOfferUsable($offer+['reward'=>$memo[$memoKey]],$q['price'],$payment)) {
+                $offer['reward']=$memo[$memoKey];break;
+            }
+        }
+    }
+    unset($offer);
+    return $offers;
 }
 
 /** Validate source-owned facts without consulting mutable rule or provider
@@ -74,14 +117,14 @@ function achbotServicePaymentDraftOffers(array $pay): ?array {
     $context=json_decode((string)($pay['checkout_draft_context']??''),true);
     if (!is_array($context)||!array_key_exists('service_offers',$context)) return null;
     $offers=$context['service_offers'];$choices=achbotPromotionPaymentChoices(false);
-    if (isset($context['campaign'])||isset($context['discounts'])||isset($context['service_payment'])||
+    if (isset($context['campaign'])||isset($context['discounts'])||isset($context['service_payment'])||isset($context['service_reward'])||
         !is_array($offers)||!$offers||array_diff_key($offers,$choices))
         throw new RuntimeException('service_payment_offers_invalid');
     $base=achbotPromotionDraftBase($pay,$context);
     foreach ($offers as $key=>$offer) {
-        if (!is_array($offer)||count($offer)!==2||!array_key_exists('campaign',$offer)||!array_key_exists('coupon',$offer)||
+        if (!is_array($offer)||array_diff(array_keys($offer),['campaign','coupon','reward'])||!array_key_exists('campaign',$offer)||!array_key_exists('coupon',$offer)||
             ($offer['campaign']!==null&&!is_array($offer['campaign']))||
-            ($offer['coupon']!==null&&!is_array($offer['coupon'])))
+            ($offer['coupon']!==null&&!is_array($offer['coupon']))||(array_key_exists('reward',$offer)&&!is_array($offer['reward'])))
             throw new RuntimeException('service_payment_offer_invalid');
         $policy=[];
         if ($offer['campaign']!==null) $policy['campaign']=$offer['campaign'];
@@ -100,6 +143,7 @@ function achbotServicePaymentDraftOffers(array $pay): ?array {
         }
         // Composition checks exact original dimensions and capacity.
         achbotPromotionComposeUnits($facts,$base);
+        if (isset($offer['reward'])) achbotServiceRewardQuoteFact(achbotServicePaymentRewardRequest($base,$offer,$choices[$key]),(int)$pay['user_id']);
     }
     return $offers;
 }
@@ -131,6 +175,7 @@ function achbotServicePaymentSelect(array $pay,array $payment): array {
     $context['service_payment']=$payment;
     if ($offer['campaign']!==null) $context['campaign']=$offer['campaign'];
     if ($offer['coupon']!==null) $context['discounts']=[$offer['coupon']];
+    if (isset($offer['reward'])) $context['service_reward']=$offer['reward'];
     $pay['price']=achbotServicePaymentOfferPrice($offer,(int)$pay['price']);
     $pay['checkout_draft_context']=achbotServiceJson($context);
     return $pay;

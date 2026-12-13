@@ -12,7 +12,7 @@ function achbotDiscountStorageReady(mysqli $db): bool {
         $tables=[
             'discounts'=>['id,hash_id,type,amount,expire_date,expire_count,used_by,can_use,audience_type,audience_user_id,target_type,target_id,min_price,max_discount,is_active,archived_at,admin_state_token,rule_mode,title,rule_config,starts_at,ends_at,priority,enabled_at,ended_at',
                 ['PRIMARY'=>[true,['id']],'idx_discount_code'=>[false,['hash_id']],'idx_discount_mode_active'=>[false,['rule_mode','is_active','archived_at','id']]]],
-            'discount_redemptions'=>['discount_id,service_operation_id,userid,state,held_at,consumed_at,released_at,restored_at,terminal_reason,id,wallet_pay_id,gift_message_id,wallet_owner_row_id,wallet_facts,wallet_entry_id,award_key,award_state,award_active_key',
+            'discount_redemptions'=>['discount_id,service_operation_id,userid,state,held_at,consumed_at,released_at,restored_at,terminal_reason,id,wallet_pay_id,gift_message_id,wallet_owner_row_id,wallet_facts,wallet_entry_id,award_key,award_state,award_active_key,service_reward_toman',
                 ['PRIMARY'=>[true,['id']],
                  'uq_discount_service'=>[true,['discount_id','service_operation_id']],
                  'uq_discount_wallet_pay'=>[true,['wallet_pay_id']],
@@ -100,7 +100,7 @@ function achbotDiscountTerms(array $rule): ?array {
         $config=json_decode($rule['rule_config'],true);
         $allowsZero=is_array($config) && (isset($config['volume']) || isset($config['days']) || isset($config['benefit_pattern']));
     }
-    $amount=achbotDiscountInteger($rule['amount']??null,$allowsZero?0:1,$type==='percent' && ($rule['rule_mode']??'coupon')!=='topup'?100:2147483647);
+    $amount=achbotDiscountInteger($rule['amount']??null,$allowsZero?0:1,$type==='percent' && !in_array($rule['rule_mode']??'coupon',['topup','reward'],true)?100:2147483647);
     $min=achbotDiscountInteger($rule['min_price']??0,0,2147483647);
     $max=achbotDiscountInteger($rule['max_discount']??0,0,2147483647);
     $expires=achbotDiscountInteger($rule['expire_date']??null,0,2147483647);
@@ -281,9 +281,10 @@ function achbotDiscountHoldLocked(mysqli $db,int $operation,int $uid,array $fact
         $key=achbotBenefitAwardKey($f,$uid);
         if ($key!==null&&!achbotBenefitAwardAvailable($db,$f,$uid,true))
             throw new DomainException('discount_quote_changed');
+        $reward=($f['terms']['mode']??null)==='reward'?$f['reward']:null;
         $q=achbotProviderStatement($db,"INSERT INTO discount_redemptions
-            (discount_id,service_operation_id,userid,state,held_at,award_key,award_state) VALUES (?,?,?,'held',NOW(6),?,?)",
-            'iiiss',[$f['id'],$operation,$uid,$key,$key===null?null:'reserved']);
+            (discount_id,service_operation_id,userid,state,held_at,award_key,award_state,service_reward_toman) VALUES (?,?,?,'held',NOW(6),?,?,?)",
+            'iiissi',[$f['id'],$operation,$uid,$key,$key===null?null:'reserved',$reward]);
         $n=$q->affected_rows;$q->close();
         if ($n!==1) throw new RuntimeException('discount_hold_write');
     }
@@ -307,6 +308,13 @@ function achbotDiscountVerifyStateLocked(mysqli $db,array $op,array $quote,strin
         };
         achbotDiscountVerifyAward($f,(int)$op['userid'],$row,$awardStates);
         $states[$f['id']]=$row['state'];
+    }
+    if (isset($quote['request']['policy']['service_reward'])) {
+        require_once __DIR__.'/ServiceRewards.php';
+        [, $reward]=achbotServiceRewardClaimLocked($db,$op,$quote);
+        $terminal=($op['stage']??null)==='cancelled'||($op['resolution_kind']??null)!==null;
+        $allowed=$terminal?['released']:(($op['stage']??null)==='completed'?['held','consumed']:['held']);
+        if (!in_array($reward['state'],$allowed,true)) throw new RuntimeException('service_reward_original_state');
     }
     return $states;
 }
@@ -345,6 +353,10 @@ function achbotDiscountServiceAwardsFinalizeLocked(mysqli $db,array $op,array $q
             ($earned?$row['state']!=='consumed':!in_array($row['state'],['consumed','restored'],true)))
             throw new RuntimeException('discount_award_original_conflict');
         achbotDiscountAwardStateLocked($db,$row,$f,(int)$op['userid'],$earned?'earned':'released');
+    }
+    if (isset($quote['request']['policy']['service_reward'])) {
+        require_once __DIR__.'/ServiceRewards.php';
+        achbotServiceRewardFinalizeLocked($db,$op,$quote,$earned);
     }
 }
 /** The rule lock owns allowance for every source (service or Wallet). */
@@ -397,6 +409,10 @@ function achbotDiscountTransitionLocked(mysqli $db,array $op,array $quote,string
             ]+achbotDiagnosticLocalFailure($error),'error');
             throw $error;
         }
+    }
+    if ($to==='released'&&isset($quote['request']['policy']['service_reward'])) {
+        require_once __DIR__.'/ServiceRewards.php';
+        achbotServiceRewardFinalizeLocked($db,$op,$quote,false);
     }
 }
 

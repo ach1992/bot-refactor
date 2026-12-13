@@ -68,6 +68,25 @@ function achbotWalletReportContextLocked(mysqli $db,array $e): array {
             $label=achbotMessage('operational_reports.source_onboarding');
             $extra=achbotMessageHtml('operational_reports.invited',['user'=>$m[1]]);
             break;
+        case 'wallet_service_reward':
+            require_once __DIR__.'/ServiceRewards.php';
+            if ($delta<=0||(int)$e['leg']!==0||(int)$e['actor_userid']!==0||
+                !preg_match('/^[1-9][0-9]*$/D',(string)$e['source_ref']))
+                throw new RuntimeException('wallet_report_service_reward_invalid');
+            $claim=achbotProviderRow($db,'SELECT * FROM discount_redemptions WHERE id=? AND wallet_entry_id=?',
+                'ii',[(int)$e['source_ref'],(int)$e['id']]);
+            if (!$claim||$claim['state']!=='consumed'||(int)$claim['userid']!==(int)$e['userid']||
+                (int)$claim['service_reward_toman']!==$delta||$claim['service_operation_id']===null)
+                throw new RuntimeException('wallet_report_service_reward_link');
+            [$op,$quote,$owner]=achbotServiceReadLocked($db,(int)$e['userid'],(int)$claim['service_operation_id']);
+            [, $row,$fact]=achbotServiceRewardClaimLocked($db,$op,$quote)??throw new RuntimeException('wallet_report_service_reward_link');
+            if ((int)$row['id']!==(int)$claim['id']||$owner['id']!==(int)$e['user_row_id']||$fact['reward']!==$delta)
+                throw new RuntimeException('wallet_report_service_reward_link');
+            achbotServiceRewardSuccessLocked($db,$op,$quote,$owner,$fact);
+            $label=achbotMessage('operational_reports.source_wallet_service_reward');
+            $extra=achbotMessageHtml('operational_reports.service_reward_context',['rule'=>$fact['id'],'service'=>$op['id']]);
+            $pair=hash('sha256',achbotServiceJson([$op['quote_sha256'],$row['id'],$fact]));
+            break;
         case 'wallet_gift':
         case 'wallet_topup_bonus':
             require_once __DIR__.'/WalletPromotions.php';
@@ -110,12 +129,12 @@ function achbotWalletReportValidateLocked(mysqli $db,array $e,array $r): ?array 
         (int)$r['wallet_entry_id']!==(int)$e['id']) return null;
     $context=achbotWalletReportContextLocked($db,$e);
     if ($r['role']==='customer') {
-        if (!in_array($e['source_kind'],['wallet_gift','wallet_topup_bonus'],true) ||
+        if (!in_array($e['source_kind'],['wallet_gift','wallet_topup_bonus','wallet_service_reward'],true) ||
             $r['recipient']!==(string)$e['userid'] || $r['kind']!=='send') return null;
         $u=achbotProviderRow($db,'SELECT id FROM users WHERE userid=? AND id=?','ii',[(int)$e['userid'],(int)$e['user_row_id']]);
         if (!$u) return null;
         return achbotFollowupDecodePacket($db,null,$r,$context['fingerprint']);
     }
-    if (!achbotFollowupAdminReportAllowed($db,$r,$context['actor'],$e['source_kind']==='wallet_topup_bonus'?'payments':'operations')) return null;
+    if (!achbotFollowupAdminReportAllowed($db,$r,$context['actor'],in_array($e['source_kind'],['wallet_topup_bonus','wallet_service_reward'],true)?'payments':'operations')) return null;
     return achbotFollowupDecodePacket($db,null,$r,$context['fingerprint']);
 }

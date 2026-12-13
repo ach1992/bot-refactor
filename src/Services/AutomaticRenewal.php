@@ -148,6 +148,12 @@ function achbotServiceAutoRenewAdmit(mysqli $db,int $orderId,int $userId,array $
             return ['status'=>'insufficient_funds','user_id'=>$userId,'remark'=>$o['remark'],
                 'amount'=>$amount,'wallet'=>$owner['wallet']];
         }
+        require_once __DIR__.'/../Finance/ServiceRewards.php';
+        $reward=achbotServiceRewardChooseLocked($db,$userId,$q,$p,time(),true);
+        if ($reward!==null) {
+            $q['policy']['service_reward']=$reward;
+            $facts[]=achbotServiceRewardRevalidateLocked($db,$userId,$q,$p,true);
+        }
         $id=achbotServiceIssueLocked($db,$userId,'automatic_renewal',$cycle,$q);
         achbotDiscountHoldLocked($db,$id,$userId,$facts);
         if (achbotServiceFundLocked($db,$userId,$id)!=='funded')

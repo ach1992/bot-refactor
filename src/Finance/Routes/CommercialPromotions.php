@@ -82,7 +82,7 @@ function achbotCommercialPreviewSnapshot(mysqli $db,int $actor,int $primary,arra
 }
 function achbotCommercialPreviewView(array $e,array $p,int $page=0,?string $expected=null): array {
     $rows=[];
-    if ($p['token']!==null) $rows[]=achbotPromoGuideRow($e,achbotMessage(in_array($e['draft']['mode'],['gift','topup'],true)?
+    if ($p['token']!==null) $rows[]=achbotPromoGuideRow($e,achbotMessage(in_array($e['draft']['mode'],['gift','topup','reward'],true)?
         ($e['draft']['id']===null||!empty($e['resume'])?'payment.promotions.draft_activate':'payment.promotions.draft_apply'):($e['draft']['mode']==='coupon'?
         ($e['draft']['id']===null?'payment.coupons.confirm_create':'payment.coupons.confirm_apply'):
         ($e['draft']['id']===null||!empty($e['resume'])?'payment.campaigns.confirm_activate':'payment.campaigns.confirm_apply'))),'confirm');
@@ -94,7 +94,7 @@ function achbotCommercialExit(array $cached,array $e,bool $save,int $now): void 
     $actor=(int)$from_id;$primary=(int)$admin;$next=null;$nav=$e['nav']??null;$mode=$e['draft']['mode'];
     if ($save) {
         achbotPromotionEditorApply($e['draft'],'title',$e['draft']['title'],$now);
-        if (in_array($mode,['coupon','gift','topup'],true) && ($nav['back']['kind']??null)==='list')
+        if (in_array($mode,['coupon','gift','topup','reward'],true) && ($nav['back']['kind']??null)==='list')
             [$next,$view]=achbotPromotionReturnView($connection,$nav,$actor,$primary);
         else {
             if (achbotPromotionPagedMode($mode)) $next=achbotPromotionPagedState($mode,0,null,false);
@@ -157,7 +157,7 @@ function achbotCommercialConfirm(array $cached,array $e,int $now): void {
     if (!$row) throw new RuntimeException('promotion_missing');
     $status=achbotPromotionAdminStatus($row,time());
     $created=$e['draft']['id']===null||!empty($e['resume']);
-    $notice=achbotMessage(in_array($mode,['gift','topup'],true)?'payment.promotions.wallet_saved':($mode==='coupon'?($created?($status==='scheduled'?'payment.coupons.scheduled':'payment.coupons.created'):'payment.coupons.updated'):
+    $notice=achbotMessage(in_array($mode,['gift','topup','reward'],true)?'payment.promotions.wallet_saved':($mode==='coupon'?($created?($status==='scheduled'?'payment.coupons.scheduled':'payment.coupons.created'):'payment.coupons.updated'):
         (!$created?'payment.campaigns.updated':(match($status){'scheduled'=>'payment.campaigns.scheduled','active'=>'payment.campaigns.activated',default=>'payment.campaigns.updated'}))));
     $saved=achbotPromotionAdminDraft($row,$mode,time(),true);
     $blocks=[\AchBot\Presentation\AdminRich\heading($notice,1),
@@ -194,9 +194,9 @@ function achbotCommercialOpenResume(array $cached,int $id,string $expected,int $
 function achbotCommercialRoute(array $cached,?array $e,bool $callback,string $data,string $input,int $now): bool {
     global $connection,$from_id,$admin;
     $actor=(int)$from_id;$primary=(int)$admin;
-    if ($callback && in_array($data,['promoCampaignDrafts','promoCouponDrafts','promoGiftDrafts','promoTopupDrafts'],true)) {
+    if ($callback && in_array($data,['promoCampaignDrafts','promoCouponDrafts','promoGiftDrafts','promoTopupDrafts','promoRewardDrafts'],true)) {
         if (!empty($e['commercial_session'])) throw new DomainException('promotion_editor_stale');
-        achbotGroupRouteShow($cached,achbotGroupDraftBrowse(null,match($data){'promoCouponDrafts'=>'coupon','promoGiftDrafts'=>'gift','promoTopupDrafts'=>'topup',default=>'campaign'}),true,$now);return true;
+        achbotGroupRouteShow($cached,achbotGroupDraftBrowse(null,match($data){'promoCouponDrafts'=>'coupon','promoGiftDrafts'=>'gift','promoTopupDrafts'=>'topup','promoRewardDrafts'=>'reward',default=>'campaign'}),true,$now);return true;
     }
     $session=!empty($e['commercial_session']);
     if (!$session) {

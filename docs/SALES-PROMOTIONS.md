@@ -139,9 +139,11 @@ use the normal activation owner.
   it, while terminal unearned cancellation releases it. Ordinary rule
   capacity still follows the existing funding/restoration contract.
   Recharge earns the identity on verified original principal even if
-  credit recovery remains pending. Post-success service Wallet cashback,
-  additional quota/partial-delivery policies and cashback-specific
-  progress/presets are separate remaining work.
+  credit recovery remains pending. Post-success service Wallet cashback
+  uses the same cadence and verified history, including the projected
+  final net service debit for a spending-sum tier. Additional quota,
+  explicit partial-delivery policies and cashback-specific progress/presets
+  are tracked separately in the combined work item.
 - Routes: `standard`, `custom`, `renew`, `volume`, `day`, `auto_renew`
   (campaign only); toggle each route or select all explicitly. Standard covers
   ordinary and representative single/bulk buys. A paid add-on may grant
@@ -1081,6 +1083,36 @@ Gift reports count successful credit-backed redemptions, not paid orders.
 Current whole-rule capacity is separate from the filtered journal.
 Inconsistent original evidence is unknown, not a confirmed zero-value
 credit or a proven sale.
+
+## Service-success Wallet rewards
+
+The reward rule (`rule_mode=reward`) shares the commercial condition,
+scope, schedule, priority, tier and cadence editor. It selects one
+eligible reward after the original campaign/coupon price and agency
+pricing are resolved. Fixed Toman and floored percentage rewards may use
+an explicit cap; the financial base is the final original service debit,
+not the external receipt amount or Wallet top-up. Stacking with an
+immediate benefit is explicit in the reward rule. Method-bound offers
+use the existing payment selector and the chosen original receipt;
+a nonexistent zero-price external receipt never qualifies.
+
+A displayed promise is not a ledger credit. Admission revalidates its
+exact sealed rule revision, tier, beneficiary and scope, and reserves
+the existing redemption journal entry. No claim is created for an
+unselected offer. Normal funding does not consume the reward; full
+verified service success earns the stable award identity. The separate
+local settlement transaction verifies the original operation, exact
+debit and payment binding, posts one `wallet_service_reward` movement
+keyed by its original redemption, consumes allowance and stages the
+existing outbox notification. A post-success credit failure or Wallet
+overflow leaves the earned claim available for payment-maintenance
+recovery without repeating Native service work. Unfunded cancellation,
+definitive failure and nonqualifying terminal resolution release the
+unearned hold. This implementation awards only full original success;
+the separately approved optional per-verified-item partial policy is
+not implemented in this increment. Reports distinguish reserved before
+success, earned but pending credit, actually credited, released and
+unknown evidence. No automatic clawback or retroactive payout.
 
 ## Upgrade and validation
 

@@ -547,6 +547,27 @@ def verify_campaigns():
         assert json.loads(sql(f"SELECT rule_config FROM discounts WHERE id={rid}"))['benefit_pattern']==expected
         cases.append('campaign_native_candidate_cadence_cycle_editor')
 
+        # The service reward uses the same draft, condition and tier editor.
+        r=run(callback='promoList_reward_0');r=follow(r,'promoEdit_reward_0_')
+        r=run(text='Service reward fixture')
+        before=business()
+        r=tap(r,'section_benefits','field_pattern','pattern_metric_price')
+        r=run(text='1000 | 12% 200')
+        pattern=dict(kind='tiers',metric='price',tiers=[dict(threshold=1000,effects=dict(money=dict(type='percent',amount=12,cap=200)))])
+        assert state()['draft']['config']['benefit_pattern']==pattern,r
+        r=tap(r,'return','home','preview')
+        assert business()==before and 'confirm' in actions(r),r
+        assert message('payment.promotions.reward_policy_help') in rich(r),rich(r)
+        r=tap(r,'confirm')
+        reward_id=int(sql("SELECT id FROM discounts WHERE title='Service reward fixture' AND rule_mode='reward' AND is_active=1"))
+        assert json.loads(sql(f"SELECT rule_config FROM discounts WHERE id={reward_id}"))['benefit_pattern']==pattern
+        r=run(callback=f'promoView_reward_{reward_id}')
+        r=follow(r,'promoReport_')
+        assert controls(r),r
+        assert message('admin_rich.promised_bonus') in rich(r),rich(r)
+        cases.append('reward_native_tier_editor_activation_and_empty_report')
+
+
     return cases
 
 if __name__=='__main__':

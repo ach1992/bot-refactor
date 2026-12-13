@@ -37,7 +37,7 @@ function achbotGroupRouteExit(array $cached,array $e,bool $save,int $now): void 
         require_once __DIR__.'/../../Broadcast/ComposerRoutes.php';
         achbotBroadcastWorkingExit($cached,$e,false,$now);return;
     }
-    if (!empty($e['draft_browse']) && in_array($e['draft']['mode'],['campaign','coupon','gift','topup'],true)) {
+    if (!empty($e['draft_browse']) && in_array($e['draft']['mode'],['campaign','coupon','gift','topup','reward'],true)) {
         $mode=$e['draft']['mode'];$next=achbotPromotionPagedMode($mode)?achbotPromotionPagedState($mode,0,null,false):null;
         $view=achbotPromotionListView($connection,$mode,0,null,$next['token']??null);
         achbotGroupRouteTransition($cached,$next);achbotPromotionEmit($view,true);return;
@@ -133,7 +133,7 @@ function achbotGroupRouteDraft(array $cached,array $e,string $action,?string $in
             $working['return_draft']=$e;
             achbotBroadcastWorkingShow($cached,$working,true,$now);return;
         }
-        if (in_array($row['mode'],['campaign','coupon','gift','topup'],true)) {
+        if (in_array($row['mode'],['campaign','coupon','gift','topup','reward'],true)) {
             $working=achbotCommercialWorking($row['draft'],$row);$working['return_draft']=$e;
             achbotCommercialShow($cached,$working,true,$now);return;
         }
