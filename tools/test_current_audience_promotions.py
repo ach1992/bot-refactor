@@ -88,6 +88,20 @@ if ($x['op']==='sets') {
         }
         $result[]=array_map(static fn($uid)=>$facts[$uid],$x['users']);
     }
+} elseif ($x['op']==='history_values') {
+    $result=[];
+    foreach ($x['definitions'] as $definition) {
+        $values=achbotAudienceActivityValues($db,$definition,$now,$x['users'],false);
+        foreach ($x['users'] as $uid) {
+            $db->begin_transaction();
+            try {
+                $db->query('SELECT id FROM users WHERE userid='.(int)$uid.' FOR UPDATE');
+                $actual=achbotAudienceActivityValues($db,$definition,$now,[$uid],true);
+                if ($actual[$uid]!==$values[$uid]) throw new RuntimeException('history_exact_locked_mismatch');
+            } finally {$db->rollback();}
+        }
+        $result[]=array_map(static fn($uid)=>$values[$uid],$x['users']);
+    }
 } elseif ($x['op']==='lifecycle_editor') {
     require_once $root.'/src/Finance/PromotionGuidedEditor.php';
     if (!in_array('service_lifecycle',achbotPromoGuideMetricCategories()['activity'][1],true))
@@ -442,6 +456,24 @@ def verify_full_success_activity(run,sql,now,day):
         for collation in ('utf8mb4_general_ci','utf8mb4_unicode_ci','utf8mb4_bin'):
             got=run('facts',definitions=defs,users=users,collation=collation)
             assert got==expected,[(defs[i],v,expected[i]) for i,v in enumerate(got) if v!=expected[i]]
+        # Exact numeric values reuse the same original-event scanner and
+        # locks, not a guessed threshold or a second financial history.
+        # A true lower-bound comparison must not turn UNKNOWN into a tier.
+        values=[
+            (act(all_types,'count',1,op='at_least'),[5,1,None,None,None,0]),
+            (act(all_types,'sum',0),[430,50,None,None,None,0]),
+            (act(['success_buy'],'quantity',0),[3,0,None,None,None,0]),
+            (act(renew,'count',0),[2,1,None,0,0,0]),
+            (act(renew,'streak',0),[2,None,None,0,0,0]),
+            (act(renew,'streak',0,max_gap_seconds=day),[0,None,None,0,0,0]),
+            (act(['success_manual_renew'],'streak',0,break_metrics=['success_auto_renew']),[0,None,None,0,0,0]),
+            (act(renew,'streak',1,op='at_least',payment={'origins':['automatic']}),[None,None,None,0,0,0]),
+            (act(renew,'count',0,period=recent),[2,None,None,0,0,0]),
+            (act(['success_buy'],'count',0,scope={'plans':[12]}),[0,0,0,None,None,0]),
+        ]
+        for collation in ('utf8mb4_general_ci','utf8mb4_unicode_ci','utf8mb4_bin'):
+            got=run('history_values',definitions=[d for d,_ in values],users=users,collation=collation)
+            assert got==[e for _,e in values],[(values[i],v) for i,v in enumerate(got) if v!=values[i][1]]
         # The old history and new outcome can be independently composed,
         # not double-counted within one measure.
         assert run('invalid',definitions=[

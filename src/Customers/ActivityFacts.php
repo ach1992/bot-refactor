@@ -197,20 +197,35 @@ function achbotAudienceActivityAccumulator(): array {
     return ['unknown'=>false,'count'=>0,'total'=>0,'first'=>null,'last'=>null,'last_gap'=>null,'gaps'=>[],
         'streak_previous_us'=>null,'streak_unplaced'=>false];
 }
-function achbotAudienceActivityResult(array $a,array $node,int $now): ?bool {
-    $n=$a['count'];$m=$node['measure'];
+/** Integral history is shared by comparisons and exact benefit bases.
+ * A provable lower bound is enough for some audience predicates, but
+ * must never be mistaken for the exact next tier or milestone. */
+function achbotAudienceActivityIntegralBound(array $a,array $node,int $now): array {
+    $m=$node['measure'];
     if ($m==='streak') {
         // A legacy/corrupt possible event without a known position can
         // break a suffix anywhere. Never turn that into an exact streak.
-        if ($a['streak_unplaced']) return achbotAudienceLowerBoundFact(0,true,$node);
+        if ($a['streak_unplaced']) return [0,true];
         $end=min($now,$node['period']['to']??$now);
         if (isset($node['max_gap_seconds']) && $a['streak_previous_us']!==null &&
             $end-intdiv($a['streak_previous_us'],1000000)>$node['max_gap_seconds'])
-            return achbotAudienceLowerBoundFact(0,false,$node);
-        return achbotAudienceLowerBoundFact($n,$a['unknown'],$node);
+            return [0,false];
+        return [$a['count'],$a['unknown']];
     }
-    if (in_array($m,['count','quantity','sum'],true))
-        return achbotAudienceLowerBoundFact($m==='count'?$n:$a['total'],$a['unknown'],$node);
+    if (!in_array($m,['count','quantity','sum'],true))
+        throw new LogicException('audience_activity_integral_measure');
+    return [$m==='count'?$a['count']:$a['total'],$a['unknown']];
+}
+function achbotAudienceActivityExactValue(array $a,array $node,int $now): ?int {
+    [$value,$unknown]=achbotAudienceActivityIntegralBound($a,$node,$now);
+    return $unknown?null:$value;
+}
+function achbotAudienceActivityResult(array $a,array $node,int $now): ?bool {
+    $n=$a['count'];$m=$node['measure'];
+    if (in_array($m,['count','quantity','sum','streak'],true)) {
+        [$value,$unknown]=achbotAudienceActivityIntegralBound($a,$node,$now);
+        return achbotAudienceLowerBoundFact($value,$unknown,$node);
+    }
     if ($a['unknown']) return null;
     $den=1;$value=null;
     switch ($m) {
@@ -315,9 +330,23 @@ function achbotAudienceSubjectContinuousAt(array $subject,?int $instant): ?bool 
  * checkout and automatic renewal events. The PHP stream retains one
  * customer's interval distribution, never a second membership store. */
 function achbotAudienceActivityFacts(mysqli $db,array $node,int $now,array $uids,bool $locked,?array $subject=null): array {
+    return achbotAudienceActivityRead($db,$node,$now,$uids,$locked,$subject,'achbotAudienceActivityResult');
+}
+/** Exact, verified retained values, independent of a comparison threshold.
+ * A missing/corrupt possible event remains UNKNOWN even if a lower bound
+ * could prove a Boolean predicate. No speculative candidate is counted. */
+function achbotAudienceActivityValues(mysqli $db,array $node,int $now,array $uids,bool $locked,?array $subject=null): array {
+    achbotAudienceActivityDefinition($node,$now);
+    if (achbotActivityPaymentScopeMode($node['metrics'])===null ||
+        !in_array($node['measure'],['count','quantity','sum','streak'],true))
+        throw new InvalidArgumentException('audience_activity_verified_integral_measure');
+    return achbotAudienceActivityRead($db,$node,$now,$uids,$locked,$subject,'achbotAudienceActivityExactValue');
+}
+function achbotAudienceActivityRead(mysqli $db,array $node,int $now,array $uids,bool $locked,?array $subject,callable $project): array {
     if (!$uids) return [];
     $uids=achbotAudienceIds(array_values(array_unique($uids,SORT_REGULAR)));
-    $result=array_fill_keys($uids,achbotAudienceActivityResult(achbotAudienceActivityAccumulator(),$node,$now));
+    $empty=$project(achbotAudienceActivityAccumulator(),$node,$now);
+    $result=array_fill_keys($uids,$empty);
     $scope=[];foreach ($node['scope']??[] as $field=>$ids) $scope[$field]=array_fill_keys($ids,true);
     $measure=$node['measure'];$chronological=achbotAudienceActivityChronological($measure);$streak=$measure==='streak';
     $topupAnchor=($subject['mode']??null)==='topup_anchor';
@@ -366,7 +395,7 @@ function achbotAudienceActivityFacts(mysqli $db,array $node,int $now,array $uids
             $id=(int)$uid;
             if (!array_key_exists($id,$result)) throw new RuntimeException('audience_activity_identity');
             if ($last!==$id) {
-                if ($last!==null) $result[$last]=achbotAudienceActivityResult($a,$node,$now);
+                if ($last!==null) $result[$last]=$project($a,$node,$now);
                 $last=$id;$a=achbotAudienceActivityAccumulator();
             }
             $proven=true;$matched=true;$membership=true;$fact=null;$breakBefore=false;
@@ -434,12 +463,11 @@ function achbotAudienceActivityFacts(mysqli $db,array $node,int $now,array $uids
             }
         }
         if ($ok===false || $stmt->errno) throw new RuntimeException('audience_activity_read');
-        if ($last!==null) $result[$last]=achbotAudienceActivityResult($a,$node,$now);
+        if ($last!==null) $result[$last]=$project($a,$node,$now);
     } finally {$stmt->close();}
     if ($resetOnEnd&&$currentEnded===null) {
         // Either the current entitlement is ended (zero streak), or
         // the retained suffix applies. Only their common truth is proven.
-        $empty=achbotAudienceActivityResult(achbotAudienceActivityAccumulator(),$node,$now);
         foreach ($result as &$fact) if ($fact!==$empty) $fact=null;
         unset($fact);
     }
