@@ -678,6 +678,11 @@ function achbotPromoGuideView(mysqli $db,array $e): array {
                 $rich[]=\AchBot\Presentation\AdminRich\paragraph(achbotMessage('payment.promotions.wallet_retained_conditions'));
             $rows[]=achbotPromoGuideRow($e,$label,'section_'.$key);
         }
+        if ($campaign && !empty($e['commercial_session'])) {
+            $rich[]=\AchBot\Presentation\AdminRich\heading(achbotMessage('payment.campaigns.stages'));
+            $rich[]=\AchBot\Presentation\AdminRich\paragraph(achbotMessage('payment.campaigns.stage_count',['count'=>count($d['stages']??[])]));
+            $rows[]=achbotPromoGuideRow($e,achbotMessage('payment.campaigns.stages'),'section_stages');
+        }
         $title=\AchBot\Presentation\AdminRich\document($rich);
         $prefix='promoE_'.$e['token'].'_';
         if ($commercial) {

@@ -100,6 +100,9 @@ function achbotBroadcastCleanupShowPreview(mysqli $db,int $actor,int $primary,?i
         ],'right'),Rich\paragraph($labelKey('cleanup_note'))];
         if ($p['tracked_entries'] || $p['automated']) $blocks[]=Rich\paragraph(achbotMessage('broadcast.auto.cleanup_preserved',[
             'tracked'=>number_format($p['tracked_entries']),'automated'=>number_format($p['automated'])]));
+        require_once __DIR__.'/CampaignStages.php';
+        $dependent=achbotCampaignStageCleanupDependencies($db,array_column($p['jobs'],'id'));
+        if ($dependent>0) $blocks[]=Rich\paragraph(achbotMessage('payment.campaigns.stage_cleanup_warning',['count'=>number_format($dependent)]));
         if ($mode===2) {
             $blocks[]=Rich\paragraph(achbotMessage('broadcast.routes.cleanup_deep_warning'));
             $blocks[]=Rich\facts([

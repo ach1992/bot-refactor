@@ -124,7 +124,7 @@ function achbotPromotionDraftWriteLocked(mysqli $db,int $actor,int $primary,stri
 function achbotPromotionDraftCopyTitle(string $title): string {
     return mb_substr(achbotMessage('payment.promotions.copy_title',['title'=>$title]),0,255,'UTF-8');
 }
-function achbotCampaignCopyDraft(array $row,int $now): array {
+function achbotCampaignCopyDraft(mysqli $db,array $row,int $now): array {
     $draft=achbotPromotionAdminDraft($row,'campaign',$now,true);
     $draft['id']=$draft['revision']=null;
     $draft['title']=achbotPromotionDraftCopyTitle($draft['title']);
@@ -139,6 +139,9 @@ function achbotCampaignCopyDraft(array $row,int $now): array {
     $draft['remaining_changed']=false;
     $draft['schedule_changed']=true;
     $draft['copy_new']=true;
+    require_once __DIR__.'/../Broadcast/CampaignStages.php';
+    $stages=achbotCampaignStageDrafts($db,(int)$row['id']);
+    if ($stages) $draft['stages']=achbotCampaignStageCopy($stages);
     return $draft;
 }
 function achbotPromotionCopyReviewLines(array $draft,int $now): array {
@@ -192,7 +195,7 @@ function achbotPromotionDraftFacts(mysqli $db,array $row,int $actor,string $acti
     $draft=$row['draft'];[$mode,$id,$revision]=achbotPromotionDraftIdentity($draft);
     if ($mode==='broadcast') throw new LogicException('broadcast_draft_owner');
     $groups=[];$count=null;$candidate=null;$config=null;$required=null;$remaining=null;
-    $references=[];$targets=['references'=>[],'complete'=>true];$complete=true;$dependencies=null;$referenceRevisions=[];
+    $references=[];$targets=['references'=>[],'complete'=>true];$complete=true;$dependencies=null;$referenceRevisions=[];$stagePlan=null;
     if ($mode==='segment') {
         if ($action!=='apply') throw new InvalidArgumentException('promotion_draft_action');
         if (!is_string($draft['title']??null) || trim($draft['title'])==='' ||
@@ -237,13 +240,18 @@ function achbotPromotionDraftFacts(mysqli $db,array $row,int $actor,string $acti
             ?achbotPromotionAdminRemainingValue($db,$current,$draft,$locked)
             :$draft['remaining'];
         if (!$locked && $measure && $complete) $count=achbotAudienceCount($db,$aud['definition'],$now);
+        if ($mode==='campaign' && $complete && $targets['complete']) {
+            require_once __DIR__.'/../Broadcast/CampaignStages.php';
+            $stagePlan=achbotCampaignStagePlan($db,$draft,$candidate,$now,$locked,$measure);
+        }
     }
     $identity=[$row['draft_key'],$row['revision'],$actor,$action,$draft,$groups];
     if ($referenceRevisions) $identity[]=$referenceRevisions;
+    if ($stagePlan!==null) $identity[]=$stagePlan['proof'];
     $token=substr(hash('sha256',achbotServiceJson($identity)),0,24);
     return ['token'=>$complete && $targets['complete']?$token:null,'identity'=>$token,'count'=>$count,'count_available'=>$complete,
         'draft'=>$draft,'candidate'=>$candidate,'action'=>$action,'groups'=>$references,'config'=>$config,
-        'required'=>$required,'targets'=>$targets['references'],'display_remaining'=>$remaining,'dependencies'=>$dependencies,
+        'required'=>$required,'targets'=>$targets['references'],'display_remaining'=>$remaining,'dependencies'=>$dependencies,'stage_plan'=>$stagePlan,
         'previous'=>$inspect && !$locked && $current!==null?
             ($mode==='segment'?['mode'=>'segment','id'=>$id,'title'=>$current['title'],'definition'=>achbotSegmentSourceDefinition($current)]:
                 achbotPromotionAdminDraft($current,$mode,$now,true)):null];
@@ -284,6 +292,8 @@ function achbotPromotionDraftApplyLocked(mysqli $db,int $actor,int $primary,stri
             if (!$preview) throw new DomainException('promotion_preview_stale');
             achbotPromotionAdminStateLocked($db,$actor,$primary,$id,'enable',$preview['token'],$now);
         }
+        if ($draft['mode']==='campaign' && $facts['stage_plan']!==null)
+            achbotCampaignStageApplyLocked($db,$actor,$primary,$id,$facts['stage_plan'],$now);
     }
     achbotPromotionDraftCompleteLocked($db,$key,$row['revision'],$action,$token,$id);
     return $id;

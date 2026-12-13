@@ -610,6 +610,10 @@ try {
             achbotPromotionInputInt($m[3]),$m[4]==='x'?null:achbotPromotionInputInt($m[4]),$m[5],
             achbotPromotionNavigation($promoEditor,$mode,achbotPromotionInputInt($m[2],1))),true);return;
     }
+    if ($promoCallback && preg_match('/^promoStageTimeline_([1-9][0-9]*)_([0-9]+)$/D',$data,$m)) {
+        require_once __DIR__.'/../../Broadcast/ComposerRoutes.php';
+        achbotPromotionEmit(achbotCampaignStageTimeline($connection,achbotPromotionInputInt($m[1],1),achbotPromotionInputInt($m[2]),$promoNow),true);return;
+    }
     if ($promoCallback && preg_match('/^promoView_(campaign|coupon|gift|topup|segment)_([1-9][0-9]*)$/D',$data,$m)) {
         $id=achbotPromotionInputInt($m[2],1);$nav=achbotPromotionUserNavigation($userInfo,$m[1],$id);
         if ($nav===null && $m[1]!=='segment') {
@@ -673,7 +677,7 @@ try {
         $source=achbotPromotionUserNavigation($userInfo,'campaign',$id)??
             achbotPromotionConfirmationNavigation('campaign',$id,null,null);
         if (($source['back']['kind']??null)==='list') $source['back']['archived']=$row['archived_at']!==null;
-        $e=achbotCommercialWorking(achbotCampaignCopyDraft($row,$promoNow));
+        $e=achbotCommercialWorking(achbotCampaignCopyDraft($connection,$row,$promoNow));
         $e['copy_return']=$source;
         achbotCommercialShow($userInfo,$e,true,$promoNow);return;
     }
@@ -688,6 +692,11 @@ try {
             $r=$id?achbotPromotionAdminRule($connection,$id,$mode):null;
             if ($id && !$r) throw new DomainException('promotion_missing');
             $draft=achbotPromotionAdminDraft($r,$mode,$promoNow);
+            if ($mode==='campaign' && $r!==null) {
+                require_once __DIR__.'/../../Broadcast/CampaignStages.php';
+                $stages=achbotCampaignStageDrafts($connection,$id);
+                if ($stages) $draft['stages']=$stages;
+            }
         }
         $e=['token'=>bin2hex(random_bytes(8)),'draft'=>$draft,'field'=>null];
         if (isset($m[3])) {
@@ -799,6 +808,9 @@ try {
         'promotion_user_ids'=>achbotMessage('payment.promotions.ids_invalid'),
         'audience_ids'=>achbotMessage('payment.promotions.selection_not_empty'),
         'promotion_schedule'=>achbotMessage('payment.promotions.error_schedule'),
+        'campaign_stage_anchor_missing'=>achbotMessage('payment.campaigns.stage_anchor_missing'),
+        'campaign_stage_dependency_unresolved'=>achbotMessage('payment.campaigns.stage_dependency_missing'),
+        'broadcast_preview_content_unconfirmed'=>achbotMessage('broadcast.routes.preview_unavailable'),
         default=>achbotMessage('payment.promotions.invalid')
     };
     if ($promoCallback) alert($reasonText,true);

@@ -364,17 +364,22 @@ function achbotPromotionAdminStateLocked(mysqli $db,int $actor,int $primary,int 
     if (!$r || $r['archived_at']!==null || achbotPromotionRuleRevision($before)!==achbotPromotionRuleRevision($r))
         throw new DomainException('promotion_editor_stale');
     $status=achbotPromotionAdminStatus($r,$now);
+    $postEnd=false;
+    if ($status==='ended' && $r['rule_mode']==='campaign') {
+        require_once __DIR__.'/../Broadcast/CampaignStages.php';
+        $postEnd=achbotCampaignStageHasFuture($db,$r);
+    }
     if ($action==='enable') {
         $preview=achbotPromotionAdminPreview($db,$r,$now,true);
-        if ($preview===null || $status==='ended' || !hash_equals($preview['token'],$expected))
+        if ($preview===null || ($status==='ended' && !$postEnd) || $preview['token']===null || !hash_equals($preview['token'],$expected))
             throw new DomainException('promotion_preview_stale');
         $set='is_active=1,enabled_at=COALESCE(enabled_at,UTC_TIMESTAMP(6))';
     } else {
         if (!hash_equals(substr(achbotPromotionRuleRevision($r),0,24),$expected))
             throw new DomainException('promotion_editor_stale');
         $set=match($action) {
-            'pause'=>$status==='ended'?throw new DomainException('promotion_editor_closed'):'is_active=0',
-            'end'=>$status==='ended'?throw new DomainException('promotion_editor_closed'):'is_active=0,ended_at=UTC_TIMESTAMP(6)',
+            'pause'=>$status==='ended'&&!$postEnd?throw new DomainException('promotion_editor_closed'):'is_active=0',
+            'end'=>$status==='ended'&&!$postEnd?throw new DomainException('promotion_editor_closed'):'is_active=0,ended_at=UTC_TIMESTAMP(6)',
             'archive'=>$status!=='ended'?throw new DomainException('promotion_editor_closed'):'is_active=0,archived_at=UTC_TIMESTAMP(6)',
             default=>throw new InvalidArgumentException('promotion_admin_action')
         };
@@ -383,6 +388,10 @@ function achbotPromotionAdminStateLocked(mysqli $db,int $actor,int $primary,int 
         'sis',[bin2hex(random_bytes(8)),$id,$before['rule_mode']]);
     $n=$q->affected_rows;$q->close();
     if ($n!==1) throw new RuntimeException('promotion_admin_state');
+    if ($r['rule_mode']==='campaign' && in_array($action,['end','archive'],true)) {
+        require_once __DIR__.'/../Broadcast/CampaignStages.php';
+        achbotCampaignStageEndAllLocked($db,$id);
+    }
 }
 
 

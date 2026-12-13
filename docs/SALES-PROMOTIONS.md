@@ -23,6 +23,32 @@ pausing is never a modification of an issued invoice or funded service.
 
 ## Configure a campaign
 
+Campaign drafts can contain ordered, optional message stages. The same
+advertising composer owns content, audience, purpose and tracking; the
+campaign stage editor adds exact dates or signed offsets from campaign
+start/end and an admission grace period. A reminder can reference an
+earlier stage's acknowledged delivery and require no historical consumption
+of this campaign. Holds do not count as consumption, while restored uses
+still count as historical consumption. Conditions use the shared tree;
+unknown evidence does not establish a positive match.
+
+Private preview and saving never enqueue customer messages. Final campaign
+confirmation materializes linked automation templates in the same transaction;
+the native automation scheduler admits a one-shot occurrence and freezes its
+audience using the actual prerequisite occurrence, not the template ID.
+A stage can wait for a prerequisite until its grace expires. Manual campaign
+pause gates future admissions; permanent end stops future stages. Natural
+commercial expiry alone does not stop a separately scheduled post-end message.
+The campaign timeline links to native automation details. Cleanup preview
+warns when selected occurrences have dependent future stages; the existing
+cleanup policy is unchanged. Copy-as-new remaps included stage keys without
+copying occurrence or financial history.
+
+The additive schema transition from v0.18.3 preserves the existing
+automation rows and adds nullable campaign association fields. The predecessor
+does not understand linked-stage snapshots, so automatic source rollback
+after this transition is not supported.
+
 The campaign detail action «کپی به پیش‌نویس جدید» opens a fresh, actor-private
 working definition using the existing campaign editor. No source rule, live
 quota, redemption, reservation or activation is changed. Authored benefits,

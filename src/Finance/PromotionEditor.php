@@ -877,6 +877,12 @@ function achbotPromotionDetailSnapshot(mysqli $db,string $mode,int $id,int $page
     } else {
         $r=achbotPromotionAdminRule($db,$id,$mode);if (!$r) throw new DomainException('promotion_missing');
         $status=achbotPromotionAdminStatus($r,$now);$archived=$status==='archived';
+        $postEnd=false;$stageCount=0;
+        if ($mode==='campaign') {
+            require_once __DIR__.'/../Broadcast/CampaignStages.php';
+            $postEnd=$status==='ended' && achbotCampaignStageHasFuture($db,$r);
+            $stageCount=(int)achbotProviderRow($db,'SELECT COUNT(*) AS n FROM broadcast_automations WHERE campaign_id=?','i',[$id])['n'];
+        }
         $health=achbotPromotionHealthLabel(achbotPromotionAdminHealth($db,$r,$now));
         // Observation-only countdown. Reserve native page capacity, but never
         // bind elapsed time into the definition or the pagination fingerprint.
@@ -941,8 +947,8 @@ function achbotPromotionDetailSnapshot(mysqli $db,string $mode,int $id,int $page
                     $sections[]=achbotPromotionSavedFactSection(achbotMessage('payment.promotions.reports'),$facts);
                 }
                 $pages=achbotPromotionRichPreviewPages($sections,$durationNote===null?[]:[\AchBot\Presentation\AdminRich\paragraph(str_repeat('0',200))]);
-                if ($mode!=='coupon' && !in_array($status,['ended','archived'],true) && $preview['token']!==null && !(int)$r['is_active'])
-                    $rows[]=[achbotPromotionButton(achbotMessage($mode==='campaign'?($status==='paused'?'payment.campaigns.resume':'payment.campaigns.enable'):'payment.promotions.enable'),'promoState_enable_'.$id.'_'.$preview['token'])];
+                if ($mode!=='coupon' && (!in_array($status,['ended','archived'],true)||$postEnd) && $preview['token']!==null && !(int)$r['is_active'])
+                    $rows[]=[achbotPromotionButton(achbotMessage($mode==='campaign'?($status==='paused'||$postEnd?'payment.campaigns.resume':'payment.campaigns.enable'):'payment.promotions.enable'),'promoState_enable_'.$id.'_'.$preview['token'])];
             } catch (DomainException|InvalidArgumentException|JsonException $e) {
                 $body.="\n".achbotPromotionCurrentRuleQuota($r,$now)."\n".achbotMessage('payment.promotions.invalid');
             }
@@ -963,12 +969,18 @@ function achbotPromotionDetailSnapshot(mysqli $db,string $mode,int $id,int $page
             if ((int)$r['is_active']) $rows[]=[achbotPromotionButton(achbotMessage($mode==='campaign'?'payment.campaigns.pause':'payment.promotions.pause'),'promoState_pause_'.$id.'_'.$token)];
             $rows[]=[achbotPromotionButton(achbotMessage($mode==='campaign'?'payment.campaigns.end':'payment.promotions.end_now'),'promoAsk_'.$mode.'_end_'.$id.'_'.$token)];
         } elseif ($status==='ended') {
+            if ($postEnd) {
+                $token=substr(achbotPromotionRuleRevision($r),0,24);
+                if ((int)$r['is_active']) $rows[]=[achbotPromotionButton(achbotMessage('payment.campaigns.pause'),'promoState_pause_'.$id.'_'.$token)];
+                $rows[]=[achbotPromotionButton(achbotMessage('payment.campaigns.end'),'promoAsk_campaign_end_'.$id.'_'.$token)];
+            }
             $rows[]=[achbotPromotionButton(achbotMessage($mode==='campaign'?'payment.campaigns.archive_rule':'payment.promotions.archive'),'promoAsk_'.$mode.'_archive_'.$id.'_'.substr(achbotPromotionRuleRevision($r),0,24))];
         }
         if ($mode==='campaign') {
             // Report, edit, pause/resume, end/archive, Back.
             usort($rows,static fn($a,$b)=>(int)str_starts_with($b[0]['callback_data'],'promoEdit_')<=>(int)str_starts_with($a[0]['callback_data'],'promoEdit_'));
             array_unshift($rows,[achbotPromotionButton(achbotMessage('payment.campaigns.report'),'promoReport_'.$id)]);
+            if ($stageCount>0) $rows[]=[achbotPromotionButton(achbotMessage('payment.campaigns.stages'),'promoStageTimeline_'.$id.'_0')];
             if (isset($draft)) $rows[]=[achbotPromotionButton(achbotMessage('payment.promotions.copy_to_draft'),
                 'promoCopy_campaign_'.$id.'_'.substr(achbotPromotionRuleRevision($r),0,24))];
         } elseif (in_array($mode,['gift','topup'],true)) {

@@ -38,7 +38,7 @@ function achbotAutomationFacts(mysqli $db,int $actor,int $primary,int $draft,arr
     if ($initial && $initial['edit_automation_id']!==null) {
         $rule=achbotProviderRow($db,"SELECT * FROM broadcast_automations WHERE id=? AND state IN ('active','paused','review')".
             ($locked?' FOR UPDATE':''),'i',[(int)$initial['edit_automation_id']]);
-        if (!$rule) throw new DomainException('automation_state_stale');
+        if (!$rule || ($rule['campaign_id']??null)!==null) throw new DomainException('automation_state_stale');
     }
     $job=achbotBroadcastReadDraft($db,$draft,$locked);
     if (!$job || $job['edit_automation_id']!==($initial['edit_automation_id']??null) ||
@@ -70,14 +70,23 @@ function achbotAutomationConfirmLocked(mysqli $db,int $actor,int $primary,int $d
     $f=achbotAutomationFacts($db,$actor,$primary,$draft,$config,$now,true);$c=$f['config'];
     if (!hash_equals($f['token'],$token)) throw new DomainException('automation_preview_stale');
     if ($f['rule']!==null) return achbotAutomationApplyEditLocked($db,$actor,$f,$now);
+    return achbotAutomationInsertLocked($db,$actor,$f['owner'],$draft,$c,$f['token']);
+}
+/** One automation owner for reviewed independent and campaign-linked templates.
+ * The campaign owner locks and validates its parent and exact stage first. */
+function achbotAutomationInsertLocked(mysqli $db,int $actor,int $owner,int $draft,array $c,string $approval,?array $stage=null): int {
+    if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==1)
+        throw new LogicException('automation_transaction_required');
+    $c=achbotAutomationConfig($c);
     achbotBroadcastQuery($db,"INSERT INTO broadcast_automations(template_job_id,actor,actor_row_id,revision,approval_token,mode,
-        start_at,period_seconds,grace_seconds,cooldown_seconds,next_due)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?)",[$draft,$actor,$f['owner'],bin2hex(random_bytes(16)),$f['token'],$c['mode'],
-        $c['start_at'],$c['period_seconds'],$c['grace_seconds'],$c['cooldown_seconds'],$c['start_at']]);
+        start_at,period_seconds,grace_seconds,cooldown_seconds,next_due,campaign_id,campaign_stage_key,campaign_stage_position)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",[$draft,$actor,$owner,bin2hex(random_bytes(16)),$approval,$c['mode'],
+        $c['start_at'],$c['period_seconds'],$c['grace_seconds'],$c['cooldown_seconds'],$c['start_at'],
+        $stage['campaign_id']??null,$stage['key']??null,$stage['position']??null]);
     $id=(int)$db->insert_id;
     if ($id<=0 || $db->affected_rows!==1 || $db->warning_count!==0) throw new RuntimeException('automation_insert');
     achbotBroadcastQuery($db,'UPDATE send_list SET state=5 WHERE id=? AND state=0',[$draft]);
-    if ($db->affected_rows!==1) throw new RuntimeException('automation_template_claim');
+    if ($db->affected_rows!==1 || $db->warning_count!==0) throw new RuntimeException('automation_template_claim');
     return $id;
 }
 /** When timing changes, align a new future slot to the reviewed schedule.
@@ -132,7 +141,7 @@ function achbotAutomationApplyEditLocked(mysqli $db,int $actor,array $facts,int 
     return $id;
 }
 
-function achbotAutomationTemplate(mysqli $db,array $rule,int $now): ?array {
+function achbotAutomationTemplate(mysqli $db,array $rule,int $now,?array $campaign=null): ?array {
     $job=achbotProviderRow($db,'SELECT * FROM send_list WHERE id=? AND state=5 FOR UPDATE','i',[(int)$rule['template_job_id']]);
     if (!$job) return null;
     $snapshot=achbotBroadcastDraftSnapshot($job);
@@ -143,6 +152,11 @@ function achbotAutomationTemplate(mysqli $db,array $rule,int $now): ?array {
     $template=achbotBroadcastConfirmToken($job,$snapshot,(int)$rule['actor']);
     if (!hash_equals($rule['approval_token'],substr(hash('sha256',achbotBroadcastSnapshotJson(
         [$template,(int)$rule['actor_row_id'],$c])),0,24))) return null;
+    if (($rule['campaign_id']??null)!==null) {
+        require_once __DIR__.'/CampaignStages.php';
+        return achbotCampaignStageTemplateCurrent($db,$rule,$job,$snapshot,$campaign,$now)?$job:null;
+    }
+    if ($snapshot['kind']==='campaign_stage') return null;
     $current=achbotBroadcastSnapshot($db,achbotBroadcastSnapshotGroup($snapshot),$now,true);
     return $current===$snapshot?$job:null;
 }
@@ -150,7 +164,15 @@ function achbotAutomationTemplate(mysqli $db,array $rule,int $now): ?array {
 function achbotAutomationStateLocked(mysqli $db,int $actor,int $primary,int $id,string $revision,string $action,int $now): void {
     if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==1 ||
         achbotAutomationActor($db,$actor,$primary,true)===null) throw new DomainException('automation_denied');
+    $before=achbotProviderRow($db,'SELECT campaign_id FROM broadcast_automations WHERE id=?','i',[$id]);
+    $campaign=null;
+    if (($before['campaign_id']??null)!==null) {
+        require_once __DIR__.'/CampaignStages.php';
+        $campaign=achbotPromotionAdminRule($db,(int)$before['campaign_id'],'campaign',true);
+        if (!$campaign) throw new DomainException('automation_state_stale');
+    }
     $rule=achbotProviderRow($db,'SELECT * FROM broadcast_automations WHERE id=? FOR UPDATE','i',[$id]);
+    if (!$rule || $rule['campaign_id']!==($before['campaign_id']??null)) throw new DomainException('automation_state_stale');
     $state=$rule['state']??null;
     $next=match($action) {
         'pause'=>$state==='active'?'paused':null,
@@ -161,7 +183,7 @@ function achbotAutomationStateLocked(mysqli $db,int $actor,int $primary,int $id,
     };
     if (!$rule || !hash_equals($rule['revision'],$revision) || $next===null)
         throw new DomainException('automation_state_stale');
-    if ($action==='resume' && (achbotAutomationTemplate($db,$rule,$now)===null ||
+    if ($action==='resume' && (achbotAutomationTemplate($db,$rule,$now,$campaign)===null ||
         achbotAutomationActor($db,(int)$rule['actor'],$primary,true)!==(int)$rule['actor_row_id']))
         throw new DomainException('automation_review_required');
     $due=in_array($next,['ended','archived'],true)?null:(int)$rule['next_due'];
@@ -214,9 +236,9 @@ function achbotAutomationObserveLocked(mysqli $db,int $id,array $snapshot,string
     achbotBroadcastQuery($db,'DELETE FROM broadcast_automation_members WHERE automation_id=? AND eligible=0
         AND (last_admitted_at IS NULL OR ?=0 OR last_admitted_at<=?)',[$id,$cooldown,$now-$cooldown]);
 }
-function achbotAutomationOccurrenceLocked(mysqli $db,array $rule,array $job,int $slot,int $now): ?int {
+function achbotAutomationOccurrenceLocked(mysqli $db,array $rule,array $job,int $slot,int $now,?array $resolved=null): ?int {
     $id=(int)$rule['id'];$condition=$rule['mode']==='condition';$cooldown=(int)$rule['cooldown_seconds'];
-    $snapshot=achbotBroadcastDraftSnapshot($job);
+    $snapshot=$resolved??achbotBroadcastDraftSnapshot($job);
     $purpose=$job['delivery_purpose'];
     if ($condition) {
         achbotAutomationObserveLocked($db,$id,$snapshot,$purpose,$now,$cooldown);
@@ -226,10 +248,18 @@ function achbotAutomationOccurrenceLocked(mysqli $db,array $rule,array $job,int 
         audience_snapshot,audience_frozen_at,confirmed_by,delivery_purpose,automation_id,occurrence_at,automation_actor_row_id,tracking_seconds,attribution_seconds,button_definition,copy_origin,automation_draft_config)
         VALUES (?,?,?,?,?,?,?,1,?,?,UTC_TIMESTAMP(6),?,?,?,?,?,?,?,?,?,?)",[
         $job['type'],$job['title'],$job['text'],$job['text_html'],$job['chat_id'],$job['message_id'],$job['file_id'],
-        $job['target_group'],$job['audience_snapshot'],(int)$rule['actor'],$purpose,$id,$slot,(int)$rule['actor_row_id'],$job['tracking_seconds'],$job['attribution_seconds'],$job['button_definition'],$job['copy_origin'],achbotBroadcastSnapshotJson(achbotAutomationRuleConfig($rule))]);
+        $job['target_group'],$resolved===null?$job['audience_snapshot']:achbotBroadcastSnapshotJson($snapshot),(int)$rule['actor'],$purpose,$id,$slot,(int)$rule['actor_row_id'],$job['tracking_seconds'],$job['attribution_seconds'],$job['button_definition'],$job['copy_origin'],achbotBroadcastSnapshotJson(achbotAutomationRuleConfig($rule))]);
     $dispatch=(int)$db->insert_id;
     if ($dispatch<=0 || $db->affected_rows!==1 || $db->warning_count!==0) throw new RuntimeException('automation_occurrence_insert');
-    $n=achbotBroadcastFreezeRecipientsLocked($db,$dispatch,$snapshot,$purpose,$now,$condition?$id:null,$cooldown);
+    $observations=$resolved===null?null:['matched'=>0,'excluded'=>0,'unknown'=>0];
+    $n=achbotBroadcastFreezeRecipientsLocked($db,$dispatch,$snapshot,$purpose,$now,$condition?$id:null,$cooldown,$observations);
+    if ($observations!==null) {
+        if ($n!==$observations['matched']) throw new RuntimeException('campaign_stage_recipient_count');
+        $snapshot['observations']=$observations;
+        achbotBroadcastQuery($db,'UPDATE send_list SET audience_snapshot=? WHERE id=?',
+            [achbotBroadcastSnapshotJson($snapshot),$dispatch]);
+        if ($db->affected_rows!==1 || $db->warning_count!==0) throw new RuntimeException('campaign_stage_observation_write');
+    }
     if ($condition) {
         achbotBroadcastQuery($db,'UPDATE broadcast_automation_members m JOIN broadcast_recipients r
             ON r.broadcast_id=? AND r.user_row_id=m.user_row_id AND r.userid=m.userid
@@ -257,23 +287,37 @@ function achbotAutomationDue(array $rule,int $now): array {
  * share one transaction. Restart before commit has no effect; after commit
  * next_due has advanced and the existing queue owns delivery. */
 function achbotAutomationSlice(mysqli $db,int $primary,int $now): bool {
-    $pick=achbotProviderRow($db,"SELECT id,actor FROM broadcast_automations WHERE state='active' AND next_due<=?
-        ORDER BY next_due,id LIMIT 1",'i',[$now]);
+    $pick=achbotProviderRow($db,"SELECT a.id,a.actor,a.campaign_id FROM broadcast_automations a
+        LEFT JOIN discounts c ON c.id=a.campaign_id
+        WHERE a.state='active' AND a.next_due<=? AND (a.campaign_id IS NULL OR
+            (c.rule_mode='campaign' AND c.is_active=1 AND c.ended_at IS NULL AND c.archived_at IS NULL))
+        ORDER BY a.next_due,a.id LIMIT 1",'i',[$now]);
     if (!$pick) return false;
     if ((int)achbotProviderRow($db,'SELECT @@in_transaction AS active')['active']!==0 ||
         !$db->begin_transaction()) throw new RuntimeException('automation_slice_begin');
     try {
         $actor=(int)$pick['actor'];$owner=achbotAutomationActor($db,$actor,$primary,true);
+        $campaign=null;
+        if ($pick['campaign_id']!==null) {
+            require_once __DIR__.'/CampaignStages.php';
+            // Actor -> parent -> stage is shared with campaign apply.
+            $campaign=achbotPromotionAdminRule($db,(int)$pick['campaign_id'],'campaign',true);
+            if (!$campaign || !(int)$campaign['is_active'] || $campaign['ended_at']!==null || $campaign['archived_at']!==null) {
+                $db->rollback();return false;
+            }
+        }
         $rule=achbotProviderRow($db,"SELECT * FROM broadcast_automations WHERE id=? AND state='active' AND next_due<=? FOR UPDATE",
             'ii',[(int)$pick['id'],$now]);
         if (!$rule) {$db->rollback();return false;}
         // The picked owner can change through a concurrent reviewed revision.
         // Retry from a fresh pick instead of invalidating that revision.
-        if ((int)$rule['actor']!==$actor) {$db->rollback();return false;}
+        if ((int)$rule['actor']!==$actor || $rule['campaign_id']!==$pick['campaign_id']) {$db->rollback();return false;}
         if ($owner!==(int)$rule['actor_row_id'] ||
-            ($job=achbotAutomationTemplate($db,$rule,$now))===null) {
+            ($job=achbotAutomationTemplate($db,$rule,$now,$campaign))===null) {
             achbotBroadcastQuery($db,"UPDATE broadcast_automations SET state='review',reason=?,revision=?,updated_at=UTC_TIMESTAMP(6) WHERE id=?",
                 [$owner!==(int)$rule['actor_row_id']?'authorization_changed':'definition_changed',bin2hex(random_bytes(16)),(int)$rule['id']]);
+        } elseif ($campaign!==null) {
+            achbotCampaignStageAdmitDueLocked($db,$campaign,$rule,$job,$now);
         } else {
             $due=achbotAutomationDue($rule,$now);
             if ($due['send']) achbotAutomationOccurrenceLocked($db,$rule,$job,$due['slot'],$now);
@@ -298,19 +342,32 @@ function achbotAutomationRuleConfig(array $rule): array {
 function achbotAutomationReviewFacts(mysqli $db,int $actor,int $primary,int $id,int $now,bool $locked): array {
     $owner=achbotAutomationActor($db,$actor,$primary,$locked);
     if ($owner===null) throw new DomainException('automation_denied');
+    $before=achbotProviderRow($db,'SELECT campaign_id FROM broadcast_automations WHERE id=?','i',[$id]);
+    $campaign=null;
+    if (($before['campaign_id']??null)!==null) {
+        require_once __DIR__.'/CampaignStages.php';
+        $campaign=achbotPromotionAdminRule($db,(int)$before['campaign_id'],'campaign',$locked);
+        if (!$campaign) throw new DomainException('automation_state_stale');
+    }
     $rule=achbotProviderRow($db,"SELECT * FROM broadcast_automations WHERE id=? AND state IN ('paused','review')".
         ($locked?' FOR UPDATE':''),'i',[$id]);
-    if (!$rule) throw new DomainException('automation_state_stale');
+    if (!$rule || $rule['campaign_id']!==($before['campaign_id']??null)) throw new DomainException('automation_state_stale');
     $job=achbotProviderRow($db,'SELECT * FROM send_list WHERE id=? AND state=5'.($locked?' FOR UPDATE':''),'i',[(int)$rule['template_job_id']]);
     $snapshot=$job?achbotBroadcastDraftSnapshot($job):null;
     if (!$snapshot || !in_array($job['delivery_purpose'],['marketing','service'],true)) throw new DomainException('automation_template_unavailable');
-    $current=achbotBroadcastSnapshot($db,achbotBroadcastSnapshotGroup($snapshot),$now,$locked);
-    if (!$current) throw new DomainException('automation_audience_changed');
     $config=achbotAutomationRuleConfig($rule);
+    if ($campaign!==null) {
+        if ($snapshot['kind']!=='campaign_stage' || $snapshot['campaign_id']!==(int)$campaign['id'] ||
+            $snapshot['stage_key']!==$rule['campaign_stage_key'] ||
+            achbotCampaignStageTiming($snapshot['source']['timing'],$campaign)!==$config)
+            throw new DomainException('automation_audience_changed');
+        $current=achbotCampaignStageSnapshot($db,$campaign,$rule['campaign_stage_key'],$snapshot['source'],$now,$locked);
+    } else $current=achbotBroadcastSnapshot($db,achbotBroadcastSnapshotGroup($snapshot),$now,$locked);
+    if (!$current) throw new DomainException('automation_audience_changed');
     $template=achbotBroadcastConfirmToken($job,$current,$actor);
     $approval=substr(hash('sha256',achbotBroadcastSnapshotJson([$template,$owner,$config])),0,24);
     $token=substr(hash('sha256',achbotBroadcastSnapshotJson([$id,$rule['revision'],$approval])),0,24);
-    $count=$locked?null:achbotAudienceCountWhere($db,$current['definition'],$now,achbotBroadcastAudienceQuery($job['delivery_purpose'],$now));
+    $count=$locked||$campaign!==null?null:achbotAudienceCountWhere($db,$current['definition'],$now,achbotBroadcastAudienceQuery($job['delivery_purpose'],$now));
     return ['rule'=>$rule,'job'=>$job,'snapshot'=>$current,'config'=>$config,'token'=>$token,'approval'=>$approval,'owner'=>$owner,'count'=>$count];
 }
 function achbotAutomationReapproveLocked(mysqli $db,int $actor,int $primary,int $id,string $token,int $now): void {

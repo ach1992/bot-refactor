@@ -162,6 +162,21 @@ function achbotGroupRouteDraft(array $cached,array $e,string $action,?string $in
 function achbotGroupRouteSession(array $cached,array $e,string $action,?string $input,int $now): void {
     global $connection,$from_id,$admin;
     $screen=$e['screen'];
+    if (isset($e['campaign_stage_parent'])) {
+        require_once __DIR__.'/../../Broadcast/ComposerRoutes.php';
+        if ($input===null && $screen==='home' && in_array($action,['stage_conditions_apply','back'],true)) {
+            $parent=$e['campaign_stage_parent'];
+            if ($action==='stage_conditions_apply') {
+                achbotGroupValidateWorking($e,$e['draft']['definition'],$now);
+                $parent['campaign_stage']['conditions']=$e['draft']['definition']===['kind'=>'everyone']?null:$e['draft']['definition'];
+            } elseif (achbotPromotionWorkingDirty($e)&&empty($e['exit_confirm'])) {
+                $e['exit_confirm']=true;achbotGroupRouteTransition($cached,$e);
+                alert(achbotMessage('payment.customer_groups.unsaved_exit'),true);return;
+            }
+            achbotBroadcastWorkingShow($cached,$parent,true,$now);return;
+        }
+        if (in_array($action,['save','preview','confirm','name','check'],true) && in_array($screen,['home','preview'],true)) throw new DomainException('promotion_editor_stale');
+    }
     if (!empty($e['draft_browse'])) {achbotGroupRouteDraft($cached,$e,$action,$input,$now);return;}
     $read=!empty($e['read_only']);
     if ($read) {

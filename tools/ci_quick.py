@@ -506,6 +506,13 @@ REQUIRED_SCENARIOS = {
         "pre_cutover_pinned_maintenance_continues_without_reinterpreting_removed_target",
     ),
     "broadcast_automation": (
+        "campaign_stage_adjacent_migration_preserves_independent_originals",
+        "campaign_stage_atomic_draft_confirm_replay_and_native_queue",
+        "campaign_stage_actual_ack_nonredemption_hold_restore_unknown_grace_post_end",
+        "campaign_stage_copy_remaps_and_omitted_dependency_unresolved",
+        "campaign_stage_parent_pause_resume_end_and_no_late_replay",
+        "campaign_stage_missing_end_is_draft_only",
+        "campaign_stage_native_composer_condition_tree_private_preview_and_atomic_confirm",
         "oversized_broadcast_preview_exact_frozen_rows_purpose_revision_and_rollback",
         "oversized_marketing_group_exact_revision_and_recipient_policy",
         "oversized_automation_observe_true_false_unknown_review_and_atomic_occurrence",

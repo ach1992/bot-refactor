@@ -1,0 +1,292 @@
+#!/usr/bin/env python3
+"""Campaign stages share the native draft, automation and recipient owners.
+All DB effects are on private socket-only synthetic fixtures; no transport."""
+import argparse
+import json
+import subprocess
+import tempfile
+from pathlib import Path
+import database_fixture as owned
+
+ROOT=owned.ROOT
+DB=owned.NAMES[1]
+DRIVER=r'''<?php
+declare(strict_types=1);
+mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
+$root=$argv[1];$db=new mysqli('localhost','root','',$argv[3],0,$argv[2]);
+$db->set_charset('utf8mb4');$db->query("SET time_zone='+00:00'");
+require_once $root.'/src/Broadcast/CampaignStages.php';
+require_once $root.'/messages/loader.php';
+$s=json_decode($argv[4],true,512,JSON_THROW_ON_ERROR);
+$now=$s['now']??1700000000;$actor=$s['actor']??9001;$id=$s['id']??null;
+function tx(mysqli $db,callable $f): mixed {
+    $db->begin_transaction();
+    try {$r=$f();$db->commit();return $r;} catch(Throwable $e) {$db->rollback();throw $e;}
+}
+try {
+    $out=match($s['op']) {
+        'migration'=>(function() use($db,$root,$s) {
+            $m=require $root.'/update/migration.php';$before=$m['inspect']($db);
+            if (!empty($s['apply'])) {$m['apply']($db);return [$before,$m['inspect']($db),$m['rollbackCompatible']($db)];}
+            return $before;
+        })(),
+        'new'=>achbotPromotionAdminDraft(null,'campaign',$now),
+        'stage'=>achbotCampaignStageNew($s['reminder']??false,$s['previous']??null),
+        'edit'=>(function() use($db,$id,$now) {
+            $d=achbotPromotionAdminDraft(achbotPromotionAdminRule($db,$id,'campaign'),'campaign',$now,true);
+            $d['stages']=achbotCampaignStageDrafts($db,$id);return $d;
+        })(),
+        'copy'=>achbotCampaignCopyDraft($db,achbotPromotionAdminRule($db,$id,'campaign'),$now),
+        'copy_selected'=>achbotCampaignStageCopy(achbotCampaignStageDrafts($db,$id),$s['selected']),
+        'save'=>tx($db,function() use($db,$actor,$s) {
+            achbotPromotionDraftWriteLocked($db,$actor,9001,$s['key'],$s['expected']??null,$s['revision'],$s['draft']);return true;
+        }),
+        'preview'=>achbotPromotionDraftPreview($db,$actor,9001,$s['key'],$s['action'],$now),
+        'apply'=>tx($db,fn()=>achbotPromotionDraftApplyLocked($db,$actor,9001,$s['key'],$s['action'],$s['token'],$now)),
+        'slice'=>achbotAutomationSlice($db,9001,$now),
+        'cleanup_dependencies'=>achbotCampaignStageCleanupDependencies($db,$s['jobs']),
+        'stage_state'=>tx($db,function() use($db,$actor,$id,$now,$s) {
+            $r=achbotProviderRow($db,'SELECT revision FROM broadcast_automations WHERE id=?','i',[$id]);
+            achbotAutomationStateLocked($db,$actor,9001,$id,$r['revision'],$s['action'],$now);return true;
+        }),
+        'state'=>tx($db,function() use($db,$actor,$id,$now,$s) {
+            $r=achbotPromotionAdminRule($db,$id,'campaign');
+            $token=$s['action']==='enable'?achbotPromotionAdminPreview($db,$r,$now)['token']:substr(achbotPromotionRuleRevision($r),0,24);
+            achbotPromotionAdminStateLocked($db,$actor,9001,$id,$s['action'],$token,$now);return true;
+        }),
+        default=>throw new InvalidArgumentException('fixture_op'),
+    };
+} catch(Throwable $e) {$out=['error'=>$e->getMessage(),'class'=>get_class($e)];}
+echo json_encode($out,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+'''
+
+def verify_campaign_stages():
+    cases=[];t=1700000000;sequence=0
+    def fixture(w,env):
+        driver=w/'campaign-stage.php';driver.write_text(DRIVER)
+        def call(op,**kw):
+            r=subprocess.run(['php','-d','allow_url_fopen=0','-d','disable_functions=curl_exec,fsockopen,pfsockopen,stream_socket_client,mail,exec,shell_exec,system,passthru,popen,proc_open',str(driver),str(ROOT),str(w/'mysql.sock'),DB,json.dumps(dict(op=op,**kw))],env=env,text=True,capture_output=True,timeout=35)
+            assert r.returncode==0 and not r.stderr.strip(),(op,r.stdout,r.stderr)
+            return json.loads(r.stdout)
+        return call
+    # Actual release predecessor, with a populated unrelated automation.
+    with tempfile.TemporaryDirectory(prefix='campaign-stage-schema-') as tmp:
+        old=Path(tmp)/'prior.sql'
+        old.write_bytes(subprocess.check_output(['git','show','v0.18.3:database/current-schema.sql'],cwd=ROOT))
+        with owned.owned_database(old,databases=(DB,),seed_sql=owned.seed_at_revision('v0.18.3')) as (w,env):
+            sql=lambda q:owned.sql_command(w,env,q,DB).strip()
+            call=fixture(w,env)
+            actor=sql('SELECT id FROM users WHERE userid=9001')
+            sql(f"""INSERT INTO send_list(type,state,title,text,text_html) VALUES ('text',5,'Unrelated fixture','fixture','fixture');
+                INSERT INTO broadcast_automations(template_job_id,actor,actor_row_id,revision,approval_token,mode,start_at,period_seconds,grace_seconds,cooldown_seconds,next_due)
+                VALUES (1,9001,{actor},REPEAT('a',32),REPEAT('b',24),'schedule',{t},0,300,0,{t})""")
+            before=sql('CHECKSUM TABLE send_list,discounts,users,pays,wallet_entries,service_operations')
+            original=sql('SELECT * FROM broadcast_automations')
+            assert call('migration')=='before'
+            assert call('migration',apply=True)==['before','after',False]
+            assert sql('SELECT * FROM broadcast_automations')==original+'\tNULL\tNULL\tNULL'
+            assert sql('CHECKSUM TABLE send_list,discounts,users,pays,wallet_entries,service_operations')==before
+            migrated=owned.normalized_create_table(sql('SHOW CREATE TABLE broadcast_automations').split('\t',1)[1])
+    cases.append('campaign_stage_adjacent_migration_preserves_independent_originals')
+    with owned.owned_database(databases=(DB,)) as (w,env):
+        sql=lambda q:owned.sql_command(w,env,q,DB).strip()
+        call=fixture(w,env)
+        assert call('migration')=='after'
+        assert owned.normalized_create_table(sql('SHOW CREATE TABLE broadcast_automations').split('\t',1)[1])==migrated
+        sql("UPDATE users SET marketing_consent=0,marketing_revision=1,marketing_changed_at=UTC_TIMESTAMP(6),step='none'")
+        sql("UPDATE users SET marketing_consent=1 WHERE userid=1001")
+        sql("INSERT INTO users(userid,name,username,wallet,date,first_start,step,marketing_consent,marketing_revision,marketing_changed_at) VALUES "+','.join(f"({u},'Fixture','fixture',0,'1700000000','sent','none',{1 if u!=1007 else 0},1,UTC_TIMESTAMP(6))" for u in range(1002,1008)))
+        def stage(title,anchor='start',value=0,grace=300,previous=None):
+            s=call('stage',reminder=previous is not None,previous=previous)
+            assert 'error' not in s,s
+            s['message'].update(title=title,content=dict(type='text',text=title,text_html=title,chat_id=None,message_id=None,file_id=None,copy_origin=None))
+            s['timing']=dict(anchor=anchor,value=value,grace_seconds=grace)
+            return s
+        def save(d):
+            nonlocal sequence
+            sequence+=1;key=f'{sequence:032x}';rev=f'{sequence+1000:032x}'
+            assert call('save',draft=d,key=key,revision=rev) is True
+            return key
+        def preview(key,action='activate',now=t):
+            return call('preview',key=key,action=action,now=now)
+        def apply(key,f,action='activate',now=t):
+            assert f.get('token'),f
+            return call('apply',key=key,token=f['token'],action=action,now=now)
+        def rule(c,s):
+            return int(sql(f"SELECT id FROM broadcast_automations WHERE campaign_id={c} AND campaign_stage_key='{s['key']}'"))
+        def occurrence(r):
+            raw=sql(f'SELECT id FROM send_list WHERE automation_id={r}')
+            return int(raw) if raw else None
+        def recipients(j):
+            return sql(f'SELECT userid FROM broadcast_recipients WHERE broadcast_id={j} ORDER BY userid').splitlines()
+        def state(r):
+            return sql(f"SELECT CONCAT_WS(':',state,COALESCE(reason,'-'),COALESCE(next_due,0),skipped_occurrences) FROM broadcast_automations WHERE id={r}")
+        def campaign(stages,title='Campaign fixture',start=t+60,end=t+240):
+            d=call('new');d.update(title=title,type='percent',amount=10,start=start,end=end,remaining=8,stages=stages)
+            return d
+        first=stage('Initial')
+        reminder=stage('Reminder',value=120,previous=first['key'])
+        after=stage('After expiry',anchor='end',value=60)
+        d=campaign([first,reminder,after])
+        before=sql('CHECKSUM TABLE discounts,send_list,broadcast_automations,broadcast_recipients')
+        key=save(d)
+        f=preview(key)
+        assert f.get('token') and len(f['stage_plan']['items'])==3 and f['stage_plan']['items'][first['key']]['count']==6,f
+        assert f['stage_plan']['items'][reminder['key']]['count'] is None
+        assert sql('CHECKSUM TABLE discounts,send_list,broadcast_automations,broadcast_recipients')==before
+        assert 'error' in call('apply',key=key,action='activate',token=f['token'],actor=1001,now=t)
+        # A failed stage insertion must roll back the entire campaign and its templates.
+        sql("CREATE TRIGGER fixture_stage_failure BEFORE INSERT ON broadcast_automations FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture rollback'")
+        try:
+            assert 'error' in apply(key,f)
+            assert sql('CHECKSUM TABLE discounts,send_list,broadcast_automations,broadcast_recipients')==before
+        finally:sql('DROP TRIGGER fixture_stage_failure')
+        c=apply(key,f)
+        assert isinstance(c,int),c
+        assert apply(key,f)==c
+        a,b,z=[rule(c,s) for s in (first,reminder,after)]
+        assert sql('SELECT COUNT(*) FROM send_list WHERE state=5')=='3'
+        assert sql('SELECT COUNT(*) FROM broadcast_recipients')=='0'
+        assert call('slice',now=t+59) is False
+        assert call('slice',now=t+60) is True
+        j=occurrence(a);assert recipients(j)==[str(u) for u in range(1001,1007)]
+        assert call('slice',now=t+60) is False
+        cases.append('campaign_stage_atomic_draft_confirm_replay_and_native_queue')
+        assert call('slice',now=t+180) is True
+        assert occurrence(b) is None and state(b)==f'active:stage_waiting_prerequisite:{t+240}:0'
+        # Real journal shapes: held is not use; restored is still historical consumption.
+        sql(f"""UPDATE broadcast_recipients SET delivery_state='acknowledged',attempted_at=FROM_UNIXTIME({t+80}),resolved_at=FROM_UNIXTIME({t+80}) WHERE broadcast_id={j} AND userid IN (1001,1002,1005,1006);
+            UPDATE broadcast_recipients SET delivery_state='unknown',attempted_at=FROM_UNIXTIME({t+80}),resolved_at=FROM_UNIXTIME({t+80}) WHERE broadcast_id={j} AND userid=1003;
+            UPDATE broadcast_recipients SET delivery_state='rejected',attempted_at=FROM_UNIXTIME({t+80}),resolved_at=FROM_UNIXTIME({t+80}),error_code=403 WHERE broadcast_id={j} AND userid=1004;
+            UPDATE send_list SET state=3 WHERE id={j}""")
+        payload='{"request":{"order_id":0,"server_id":2,"plan_id":11,"quantity":1,"kind":"BUY","price":0}}'
+        sql(f"""INSERT INTO service_operations(command_kind,command_ref,user_row_id,userid,kind,quote_payload,quote_sha256,price_toman,stage,created_at,updated_at)
+            SELECT 'checkout',CONCAT('fixture-',userid),id,userid,'BUY','{payload}',SHA2('{payload}',256),0,
+                IF(userid=1006,'funded','completed'),FROM_UNIXTIME({t+80}),FROM_UNIXTIME({t+100})
+            FROM users WHERE userid IN (1002,1005,1006);
+            INSERT INTO discount_redemptions(discount_id,service_operation_id,userid,state,held_at,consumed_at,restored_at,terminal_reason)
+            SELECT {c},id,userid,CASE userid WHEN 1002 THEN 'consumed' WHEN 1005 THEN 'restored' ELSE 'held' END,
+                created_at,IF(userid=1006,NULL,created_at),IF(userid=1005,updated_at,NULL),IF(userid=1005,'fixture',NULL)
+            FROM service_operations WHERE command_ref LIKE 'fixture-%'""")
+        assert call('cleanup_dependencies',jobs=[j])==1
+        assert call('slice',now=t+240) is True
+        k=occurrence(b);assert recipients(k)==['1001','1006']
+        snap=json.loads(sql(f'SELECT audience_snapshot FROM send_list WHERE id={k}'))
+        assert snap['resolved_occurrences']=={first['key']:j}
+        assert snap['observations']==dict(matched=2,excluded=3,unknown=1),snap
+        assert sql(f'SELECT occurrence_at FROM send_list WHERE id={k}')==str(t+180)
+        assert call('slice',now=t+241) is False
+        assert call('cleanup_dependencies',jobs=[j])==0
+        assert call('state',id=c,action='pause',now=t+250) is True
+        assert call('slice',now=t+300) is False
+        assert call('state',id=c,action='enable',now=t+300) is True
+        assert call('stage_state',id=z,action='pause',now=t+300) is True
+        assert call('slice',now=t+300) is False
+        assert call('stage_state',id=z,action='resume',now=t+300) is True
+        assert call('slice',now=t+300) is True and occurrence(z)
+        cases.append('campaign_stage_actual_ack_nonredemption_hold_restore_unknown_grace_post_end')
+        # Copy remaps stage references even when the originals were admitted.
+        copied=call('copy',id=c,now=t+301)
+        assert copied['id'] is None and len(copied['stages'])==3
+        new_first,new_reminder=copied['stages'][:2]
+        assert new_first['key']!=first['key'] and new_reminder['revision'] is None
+        assert new_reminder['conditions']['conditions'][0]['stage']==new_first['key']
+        selected=call('copy_selected',id=c,selected=[reminder['key']])
+        incomplete=campaign(selected,title='Unresolved copy')
+        p=preview(save(incomplete))
+        assert p.get('error')=='campaign_stage_dependency_unresolved',p
+        cases.append('campaign_stage_copy_remaps_and_omitted_dependency_unresolved')
+        # Explicit manual pause blocks only future admissions, and an
+        # unresolved prerequisite never replays after its approved grace.
+        t2=t+1000
+        start=stage('Waiting initial',anchor='absolute',value=t2)
+        late=stage('Expired reminder',anchor='absolute',value=t2+10,grace=20,previous=start['key'])
+        future=stage('Future',anchor='end',value=30)
+        d=campaign([start,late,future],title='Lifecycle fixture',start=t2,end=t2+100)
+        key=save(d);c2=apply(key,preview(key,now=t2-60),now=t2-60)
+        assert isinstance(c2,int),c2
+        ar,br,zr=[rule(c2,s) for s in (start,late,future)]
+        assert call('state',id=c2,action='pause',now=t2-10) is True
+        assert call('slice',now=t2) is False
+        assert call('state',id=c2,action='enable',now=t2) is True
+        assert call('slice',now=t2) is True
+        assert call('slice',now=t2+10) is True and occurrence(br) is None
+        assert call('slice',now=t2+30) is True and state(br)=='finished:stage_prerequisite_unavailable:0:1'
+        oj=occurrence(ar)
+        sql(f"UPDATE send_list SET state=4 WHERE id={oj}")
+        assert call('slice',now=t2+31) is False and occurrence(br) is None
+        assert call('state',id=c2,action='end',now=t2+40) is True
+        assert state(zr)=='ended:campaign_ended:0:0'
+        assert call('slice',now=t2+130) is False
+        cases.append('campaign_stage_parent_pause_resume_end_and_no_late_replay')
+        # Save unresolved anchor, with no guessed date and no template.
+        missing=stage('Missing end',anchor='end',value=0)
+        d=campaign([missing],title='No end',start=t2+200,end=None)
+        assert preview(save(d),now=t2).get('error')=='campaign_stage_anchor_missing'
+        cases.append('campaign_stage_missing_end_is_draft_only')
+    cases.extend(verify_campaign_stage_routes())
+    return cases
+
+def verify_campaign_stage_routes():
+    import itertools
+    from customer_route_driver import write_route_driver
+    with owned.owned_database(databases=(DB,)) as (w,env):
+        def sql(q): return owned.sql_command(w,env,q,DB).strip()
+        sql("INSERT INTO setting(type,value) VALUES ('BOT_STATES','{}'),('PAYMENT_KEYS','{}') ON DUPLICATE KEY UPDATE value=VALUES(value)")
+        driver=w/'campaign-stage-routes.php'
+        write_route_driver(driver)
+        updates=itertools.count(980000)
+        def run(**kw):
+            p=subprocess.run(['php','-d','allow_url_fopen=0','-d','disable_functions=curl_exec,fsockopen,pfsockopen,stream_socket_client,mail,exec,shell_exec,system,passthru,popen,proc_open',str(driver),str(ROOT),str(w/'mysql.sock'),DB,json.dumps(dict(op='broadcast',actor=9001,update_id=next(updates),**kw))],env=env,capture_output=True,text=True,timeout=25)
+            assert p.returncode==0,(kw,p.stdout[-3000:],p.stderr[-3000:])
+            return json.loads(p.stdout)
+        def actions(r):
+            return {b['callback_data'].split('_',2)[2]:b['callback_data'] for ev in r['events'] if ev[0] in ('send','edit') and ev[2]
+                for row in json.loads(ev[2]).get('inline_keyboard',[]) for b in row if b.get('callback_data','').startswith(('promoSC_','promoSG_','broadcastW_'))}
+        def tap(r,*aa):
+            for a in aa:
+                assert a in actions(r),(a,actions(r),r)
+                r=run(callback=actions(r)[a])
+            return r
+        def state(): return json.loads(sql('SELECT temp FROM users WHERE userid=9001'))
+        def business(): return sql('CHECKSUM TABLE discounts,send_list,broadcast_automations,broadcast_recipients,customer_segments,promotion_admin_drafts')
+        original=business()
+        r=run(callback='promoEdit_campaign_0');r=run(text='Route campaign fixture')
+        r=tap(r,'section_benefits','field_money','choose_percent');r=run(text='10');r=tap(r,'home')
+        r=tap(r,'section_schedule','field_end','choose_hours');r=run(text='72');r=tap(r,'home')
+        r=tap(r,'section_stages','stage_add','title');r=run(text='Initial fixture')
+        r=tap(r,'content','content_input');r=run(text='Initial message');r=tap(r,'back','save')
+        assert len(state()['draft'].get('stages',[]))==1,(state(),r)
+        r=tap(r,'stage_reminder','stage_reminder_0','title');r=run(text='Reminder fixture')
+        r=tap(r,'content','content_input');r=run(text='Reminder message')
+        r=tap(r,'back','stage_schedule','stage_anchor_start','stage_offset_after','stage_unit_hour')
+        r=run(text='24');r=tap(r,'back','stage_conditions','conditions','add','customer_type','everyone','back','stage_conditions_apply')
+        assert state()['campaign_stage']['timing']['value']==86400,state()
+        r=tap(r,'save','stage_back')
+        assert business()==original
+        stages=state()['draft']['stages'];assert len(stages)==2 and stages[1]['conditions']['conditions'][0]['stage']==stages[0]['key']
+        preview=actions(r)['preview']
+        failed=run(callback=preview,content_result={'ok':False})
+        assert 'confirm' not in actions(failed) and business()==original,failed
+        r=run(callback=preview)
+        assert len([ev for ev in r['events'] if ev[0]=='transport'])==2,r
+        assert 'confirm' in actions(r),r
+        assert business()==original
+        r=tap(r,'confirm')
+        assert sql("SELECT COUNT(*) FROM discounts WHERE title='Route campaign fixture'")=='1',r
+        assert sql('SELECT COUNT(*) FROM broadcast_automations WHERE campaign_id IS NOT NULL')=='2'
+        assert sql('SELECT COUNT(*) FROM send_list WHERE state=5')=='2'
+        assert sql('SELECT COUNT(*) FROM broadcast_recipients')=='0'
+        assert sql('SELECT COUNT(*) FROM customer_segments')=='0'
+        c=int(sql("SELECT id FROM discounts WHERE title='Route campaign fixture'"))
+        before=business()
+        r=run(callback=f'promoStageTimeline_{c}_0')
+        assert sum(1 for ev in r['events'] if ev[0] in ('send','edit') and ev[2]
+            for row in json.loads(ev[2]).get('inline_keyboard',[]) for b in row
+            if b.get('callback_data','').startswith('broadcastAutoRule_'))==2,r
+        assert business()==before
+    return ['campaign_stage_native_composer_condition_tree_private_preview_and_atomic_confirm']
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser();p.add_argument('--run-disposable',action='store_true',required=True);p.parse_args()
+    cases=verify_campaign_stages();print(json.dumps(dict(status='PASS',complete=True,cases=len(cases),scenarios=cases)))
