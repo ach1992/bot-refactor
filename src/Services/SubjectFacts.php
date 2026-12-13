@@ -77,16 +77,46 @@ function achbotServiceSubjectEvidenceLocked(mysqli $db,int $uid,array $q,array $
     $observed=$live['observed_at_us']??null;$now=achbotServiceSubjectClock($db);
     if (!is_int($observed) || $observed<=0 || $observed>$now ||
         ($live['observation']['verified']??false)!==true) return null;
-    $since=filter_var($o['auto_renew_since_us']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
-    $on=achbotRenewConsentCurrentFact($o);
-    $known=in_array($o['auto_renew_start_known']??null,[1,'1'],true);
     return ['version'=>1,'userid'=>$uid,'order_id'=>$q['order_id'],
         'target_sha256'=>achbotServiceSubjectTargetDigest($target),
         'observed_at_us'=>$observed,'admitted_at_us'=>$now,
-        'observation'=>$live['observation'],
-        'consent'=>['status'=>1,'autoRenew'=>$on===true?'on':($on===false?'off':null),
-            'auto_renew_since_us'=>$on===true && $since!==false && $since<=$now?$since:null,
-            'auto_renew_start_known'=>$known?1:0]];
+        'observation'=>$live['observation'],'consent'=>achbotServiceSubjectConsent($o,$now)]
+        + (isset($live['cycle'])?['cycle'=>$live['cycle']]:[]);
+}
+
+/** Normalize a current local consent observation. This requires no Native
+ * call; exact order and local physical incarnation validation belong to
+ * the existing caller-owned target boundary. */
+function achbotServiceSubjectConsent(array $o,int $now): array {
+    $since=filter_var($o['auto_renew_since_us']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+    $on=achbotRenewConsentCurrentFact($o);
+    $known=$o['auto_renew_start_known']??null;
+    return ['status'=>(int)$o['status'],'autoRenew'=>$on===true?'on':($on===false?'off':null),
+        'auto_renew_since_us'=>$on===true && $since!==false && $since<=$now?$since:null,
+        'auto_renew_start_known'=>in_array($known,[0,1,'0','1'],true)?(int)$known:null];
+}
+function achbotServiceSubjectLocalContext(array $order,int $now): array {
+    return ['entitlement'=>[],'consent'=>achbotServiceSubjectConsent($order,$now),'admitted_at_us'=>$now];
+}
+function achbotServiceSubjectContextLocked(mysqli $db,int $uid,array &$q,array $target,?array $handle,bool $seal=false,bool $captureLocal=false): void {
+    if (($q['order_id']??0)<=0) return;
+    $o=achbotProviderRow($db,'SELECT * FROM orders_list WHERE id=? AND userid=? FOR UPDATE','ii',[$q['order_id'],$uid]);
+    if (!$o || (int)$o['status']!==1) return;
+    $now=achbotServiceSubjectClock($db);
+    $q['_subject']=achbotServiceSubjectLocalContext($o,$now);
+    $e=achbotServiceSubjectEvidenceLocked($db,$uid,$q,$target,$handle);
+    if ($e!==null) {
+        if ($seal) $q['policy']['subject_evidence']=$e;
+        $q['_subject']=achbotServiceSubjectProjection($e);
+    } elseif ($seal && $captureLocal) {
+        $q['policy']['subject_evidence']=['version'=>1,'userid'=>$uid,'order_id'=>$q['order_id'],
+            'target_sha256'=>achbotServiceSubjectTargetDigest($target),'observed_at_us'=>null,
+            'admitted_at_us'=>$now,'observation'=>null,'consent'=>$q['_subject']['consent']];
+    }
+}
+function achbotServiceSubjectProjection(array $e): array {
+    return ['entitlement'=>achbotServiceEntitlementFacts($e['observation']??[],intdiv($e['admitted_at_us'],1000000),is_array($e['cycle']??null)?$e['cycle']:null),
+        'consent'=>$e['consent'],'observed_at_us'=>$e['observed_at_us'],'admitted_at_us'=>$e['admitted_at_us']];
 }
 
 /** Historical readers use the sealed original, not today's subscription.
@@ -98,10 +128,13 @@ function achbotServiceSubjectFacts(array $quote,int $uid): ?array {
         ($q['order_id']??0)<=0 || ($e['order_id']??null)!==$q['order_id'] ||
         !is_array($target) || !is_string($e['target_sha256']??null) ||
         !hash_equals($e['target_sha256'],achbotServiceSubjectTargetDigest($target)) ||
-        !is_int($e['observed_at_us']??null) || $e['observed_at_us']<=0 ||
-        !is_int($e['admitted_at_us']??null) || $e['admitted_at_us']<$e['observed_at_us'] ||
-        !is_array($e['observation']??null) || ($e['observation']['verified']??false)!==true ||
+        !is_int($e['admitted_at_us']??null) || $e['admitted_at_us']<=0 ||
+        !array_key_exists('observation',$e) || !array_key_exists('observed_at_us',$e) ||
         !is_array($e['consent']??null)) return null;
-    return ['entitlement'=>achbotServiceEntitlementFacts($e['observation'],intdiv($e['admitted_at_us'],1000000)),
-        'consent'=>$e['consent'],'observed_at_us'=>$e['observed_at_us'],'admitted_at_us'=>$e['admitted_at_us']];
+    if ($e['observation']===null) {
+        if ($e['observed_at_us']!==null) return null;
+    } elseif (!is_array($e['observation']) || ($e['observation']['verified']??false)!==true ||
+        !is_int($e['observed_at_us']) || $e['observed_at_us']<=0 ||
+        $e['admitted_at_us']<$e['observed_at_us']) return null;
+    return achbotServiceSubjectProjection($e);
 }

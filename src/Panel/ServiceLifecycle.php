@@ -110,7 +110,7 @@ function achbotServiceBoundaries(array $observation,int $now): ?array {
  * Time percentage stays unknown without verified current-cycle evidence.
  * An expired/limited status with inconsistent positive boundaries cannot
  * establish that the subscription is still before its end. */
-function achbotServiceEntitlementFacts(array $observation,int $now): array {
+function achbotServiceEntitlementFacts(array $observation,int $now,?array $cycle=null): array {
     $unknown=['ended'=>null,'time_unlimited'=>null,'volume_unlimited'=>null,
         'remaining_time'=>null,'remaining_volume'=>null,'time_ratio'=>null,'volume_ratio'=>null];
     if ($now<=0 || ($b=achbotServiceBoundaries($observation,$now))===null) return $unknown;
@@ -119,11 +119,16 @@ function achbotServiceEntitlementFacts(array $observation,int $now): array {
         ($quota!==null && (!is_int($quota) || $quota<=0)) ||
         ($quota===null && $b['remaining_volume']!==null) ||
         ($quota!==null && $b['remaining_volume']!==max(0,$quota-$used))) return $unknown;
-    $ended=$b['ended_time']||$b['ended_volume'];
+    $ended=$b['ended_time']||$b['ended_volume'];$timeRatio=null;
+    if ($cycle!==null && is_int($cycle['start']??null) && $cycle['start']>0 &&
+        $cycle['start']<=$now && is_int($cycle['end']??null) && $cycle['end']>$cycle['start'] &&
+        $cycle['end']===$b['expiry'] && is_int($b['remaining_time']) &&
+        $b['remaining_time']<=$cycle['end']-$cycle['start'])
+        $timeRatio=[$b['remaining_time'],$cycle['end']-$cycle['start']];
     return ['ended'=>$ended?true:($observation['status']==='active'?false:null),
         'time_unlimited'=>$b['expiry']===null,'volume_unlimited'=>$quota===null,
         'remaining_time'=>$b['remaining_time'],'remaining_volume'=>$b['remaining_volume'],
-        'time_ratio'=>null,'volume_ratio'=>$quota===null?null:[$b['remaining_volume'],$quota]];
+        'time_ratio'=>$timeRatio,'volume_ratio'=>$quota===null?null:[$b['remaining_volume'],$quota]];
 }
 
 /** Exact comparison of a finite remaining/entitlement ratio to a whole

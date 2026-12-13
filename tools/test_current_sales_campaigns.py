@@ -80,7 +80,7 @@ def verify_campaigns():
         assert message('payment.campaigns.list_empty') not in body(r)
         run(callback='promoList_campaign_0')
         r=open_campaign('Campaign one')
-        assert list(actions(r))==['section_name','section_copy','section_benefits','section_eligibility','section_scope','section_schedule','section_limits','section_stages','preview','save','exit'],r
+        assert list(actions(r))==['section_name','section_copy','section_benefits','section_eligibility','section_subject','section_transaction','section_scope','section_schedule','section_limits','section_stages','preview','save','exit'],r
         assert business()==before
         assert state()['draft']['config']=={'routes':['standard','custom','renew'],'stack':False}
         # The four native settings views must be complete even when no

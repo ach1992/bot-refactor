@@ -61,12 +61,16 @@ on-hold observations cannot establish a positive before-end fact. An
 expired/limited status inconsistent with positive boundaries does not prove
 that the subject is still before end. Percentage comparisons use exact
 integer arithmetic; unlimited and unknown dimensions have no percentage.
-Time percentage remains unknown until the actual current cycle denominator
-can be proved. A plan duration or original account creation date is not that
-proof. The projection neither discovers the subject nor authorizes a renewal:
-its caller must establish the current owner, reference and Native
-incarnation. This foundation is not an enabled commercial condition or a
-change to ordinary eligibility, scheduling or customer presentation.
+Time percentage uses the actual current finite cycle only. PasarGuard
+reconstructs it from the original verified purchase or replacement renewal
+and a contiguous chain of verified time extensions for that same owner,
+reference and Native incarnation. The original request, effect, mutation
+and result bindings must agree with the authenticated current expiry.
+An extension after expiry starts a new cycle. A missing original,
+management-mutation boundary, changed identity, or unmatched external
+expiry leaves the denominator unknown. Neither today's plan nor account
+age establishes a denominator. The projection does not authorize a
+renewal or change ordinary eligibility or scheduling.
 
 ## Funding and execution
 
@@ -130,13 +134,19 @@ establish real installed provider, payment, scheduler or Telegram acceptance.
 
 Manual Wallet/receipt admission and automatic renewal share the provider's
 identity-pinned observation capability and physical session lease. First
-manual admission attempts one optional read before starting the financial
-transaction; existing issued/funded originals do not re-observe. Under
-the owner/order locks the proof must still match the same reference,
-Native incarnation, target and session lease. The original quote seals
-the normalized observation, UTC observation/admission instants and local
-continuous-consent evidence. A read failure or changed subject leaves
-optional evidence unknown without introducing a new ordinary-checkout
-restriction. A full-success history reader uses the original sealed
+manual admission attempts an optional read before starting the financial
+transaction; existing issued/funded originals do not re-observe.
+Interactive quote selection and explicit coupon application request Native
+facts only when the relevant authored condition needs them. Local-only
+consent conditions need no provider request. Managed add-ons capture
+subject evidence when the selected offer requires it. Under the
+owner/order locks the proof must still match the same reference, Native
+incarnation, target and session lease. The original quote seals the
+normalized observation, proven cycle, UTC observation/admission instants
+and local continuous-consent evidence. A read failure or changed subject
+leaves optional evidence unknown without introducing a new ordinary
+checkout restriction. If the selected benefit is no longer justified,
+unissued terms require a fresh customer quote rather than silent
+repricing. A full-success history reader uses the original sealed
 observation and only exposes it as a successful fact after local finality.
 No plan-derived duration ratio or retrospective measurement is inferred.

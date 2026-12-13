@@ -136,7 +136,7 @@ function achbotServiceFullSuccessFact(array $row): ?array {
         $instant=$raw===null?null:filter_var($raw,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
         if ($instant===false) return null;
         require_once __DIR__.'/../Services/SubjectFacts.php';
-        $subject=$row['kind']==='RENEW'?achbotServiceSubjectFacts($quote,(int)$row['userid']):null;
+        $subject=$row['kind']!=='BUY'?achbotServiceSubjectFacts($quote,(int)$row['userid']):null;
         if ($subject!==null && ($instant===null || $subject['admitted_at_us']>$instant)) $subject=null;
         return ['operation_id'=>(int)$row['id'],'owner_row'=>(int)$row['user_row_id'],
             'userid'=>(int)$row['userid'],'kind'=>$row['kind'],'command_kind'=>$row['command_kind'],

@@ -166,7 +166,8 @@ function achbotPromotionEditorFields(string $mode,bool $newCoupon=false): array 
         'routes'=>achbotMessage('payment.promotions.routes'),'stack'=>achbotMessage('payment.promotions.stack'),
         'servers'=>achbotMessage('payment.promotions.servers'),'categories'=>achbotMessage('payment.promotions.categories'),
         'plans'=>achbotMessage('payment.promotions.plans'),'segments'=>achbotMessage('payment.promotions.segments'),
-        'audience'=>achbotMessage('payment.promotions.audience')];
+        'audience'=>achbotMessage('payment.promotions.audience'),
+        'subject'=>achbotMessage('payment.promotions.commercial_subject'),'transaction'=>achbotMessage('payment.promotions.commercial_transaction')];
     if ($mode==='segment') return ['title'=>achbotMessage('payment.promotions.title'),'definition'=>achbotMessage('payment.promotions.audience')];
     if (in_array($mode,['gift','topup'],true)) return ($mode==='gift' && $newCoupon?['code'=>achbotMessage('payment.promotions.guide_gift_code')]:[])+
         ['title'=>achbotMessage('payment.promotions.title'),'money'=>achbotMessage($mode==='gift'?'payment.promotions.wallet_gift_amount':'payment.promotions.wallet_bonus_amount'),
@@ -301,6 +302,7 @@ function achbotPromotionEditorPrompt(string $field,string $mode='coupon'): strin
         'stack'=>achbotMessage('payment.promotions.input_stack'),
         'servers','categories','plans','segments'=>achbotMessage('payment.promotions.input_scope'),
         'definition','audience'=>achbotPromotionAudienceGuide(),
+        'subject','transaction'=>achbotMessage('payment.promotions.commercial_advanced_help'),
         'remaining','limit'=>achbotMessage('payment.promotions.input_quota'),
         'priority'=>achbotMessage('payment.promotions.input_priority'),
         'min','cap'=>achbotMessage('payment.promotions.input_amount'),
@@ -347,6 +349,16 @@ function achbotPromotionEditorApply(array $draft,string $field,string $input,int
             if (empty($c['scope'])) unset($c['scope']);break;
         case 'segments':
             if ($v==='all') unset($c['segments']);else $c['segments']=achbotPromotionInputIds($v);break;
+        case 'subject':case 'transaction':
+            if ($v==='everyone') unset($c[$field.'_conditions']);
+            else {
+                try {$tree=json_decode($v,true,512,JSON_THROW_ON_ERROR);}
+                catch (JsonException $e) {throw new InvalidArgumentException('commercial_condition_json',0,$e);}
+                if (!is_array($tree)) throw new InvalidArgumentException('commercial_condition_json');
+                achbotCommercialConditionValidate($tree,$field);
+                $c[$field.'_conditions']=$tree;
+            }
+            break;
         case 'audience':
             if ($v==='everyone') unset($c['audience']);else $c['audience']=achbotPromotionInputAudience($v,$now);break;
         case 'volume':case 'days':
@@ -410,6 +422,7 @@ function achbotPromotionEditorValue(array $d,string $field): string {
         'servers','plans','categories'=>isset($c['scope'][$field])?implode(', ',$c['scope'][$field]):$all,
         'segments'=>isset($c['segments'])?implode(', ',$c['segments']):$all,
         'audience'=>isset($c['audience'])?achbotPromotionAudienceInputText($c['audience']):$all,
+        'subject','transaction'=>isset($c[$field.'_conditions'])?json_encode($c[$field.'_conditions'],JSON_THROW_ON_ERROR):$all,
         'definition'=>achbotPromotionAudienceInputText($d['definition']),
         'volume','days'=>isset($c[$field])?achbotPromotionBonusLabel($c[$field],$field):achbotMessage('payment.promotions.guide_no_gift'),
         'min'=>(int)$d['min']===0?achbotMessage('payment.promotions.guide_no_min'):(string)$d['min'],
@@ -595,13 +608,14 @@ function achbotPromotionChangeValue(array $d,string $field): mixed {
         'routes','stack','volume','days'=>$c[$field]??null,
         'servers','categories','plans','segments'=>achbotPromoGuideScopeIds($d,$field),
         'audience'=>$c['audience']??['kind'=>'everyone'],'definition'=>$d['definition'],
+        'subject','transaction'=>$c[$field.'_conditions']??['kind'=>'everyone'],
         default=>$d[$field]??null
     };
 }
 function achbotPromotionChangeLines(mysqli $db,array $d,string $field,mixed $value,?array &$details=null): array {
     if (in_array($field,['servers','categories','plans','segments'],true) && $value!==null && $value)
         $lines=achbotAudienceProjectionIds($db,$field,$value,true);
-    elseif ($field==='audience' || $field==='definition')
+    elseif (in_array($field,['audience','definition','subject','transaction'],true))
         $lines=achbotAudienceProjectionLines($db,$value,'',true,true,$details);
     else {
         $shown=achbotPromoGuideValue($db,$d,$field);
@@ -668,11 +682,12 @@ function achbotPromotionPreviewSections(mysqli $db,array $draft,?array $row,arra
     if ($commercial) {
         $fields['remaining']=achbotMessage($draft['id']===null?'payment.campaigns.quota_total':'payment.promotions.remaining');
         // Approval order follows commercial meaning, with literal copy last.
-        $groups=array_intersect_key(array_replace(array_flip(['code','name','benefits','eligibility','scope','schedule','limits','copy']),$groups),$groups);
+        $groups=array_intersect_key(array_replace(array_flip(['code','name','benefits','eligibility','subject','transaction','scope','schedule','limits','copy']),$groups),$groups);
         if ($coupon||$mode==='gift') unset($groups['code'],$groups['name']);
     }
     foreach ($groups as $key=>[$heading,$fs]) {
-        if ($commercial && !$wallet && $key!=='name') $heading=achbotMessage(match($key) {
+        if (in_array($key,['subject','transaction'],true) && !isset($d['config'][$key.'_conditions'])) continue;
+        if ($commercial && !$wallet && !in_array($key,['name','subject','transaction'],true)) $heading=achbotMessage(match($key) {
             'benefits'=>$coupon?'payment.coupons.preview_benefits':'payment.campaigns.preview_benefits','eligibility'=>'payment.campaigns.preview_eligibility',
             'scope'=>'payment.campaigns.preview_scope','schedule'=>'payment.campaigns.preview_schedule',
             'limits'=>'payment.campaigns.preview_limits','copy'=>'payment.campaigns.preview_copy'
@@ -690,6 +705,8 @@ function achbotPromotionPreviewSections(mysqli $db,array $draft,?array $row,arra
                 else $lines[]=$label.($ids===null?': '.achbotMessage('payment.promotions.all'):($ids?':':': '.achbotMessage('payment.promotions.guide_no_selection')));
                 foreach ($facts['targets'][$field]??[] as $ref)
                     $lines[]=achbotAudienceProjectionReferenceLine($ref['id'],$ref['title'],$ref['available'],true);
+            } elseif (in_array($field,['subject','transaction'],true)) {
+                array_push($lines,...achbotAudienceProjectionLines($db,$d['config'][$field.'_conditions']??['kind'=>'everyone'],'',true,true,$details));
             } elseif ($field==='definition' || $field==='audience' || ($commercial && $field==='segments')) {
                 $lines[]=$label.':';
                 if ($mode==='segment') array_push($lines,...achbotAudienceProjectionLines($db,$d['definition'],'',true,true,$details));
@@ -739,6 +756,8 @@ function achbotPromotionPreviewSections(mysqli $db,array $draft,?array $row,arra
     $estimate=$facts['count']===null?achbotMessage('payment.promotions.preview_estimate_unavailable'):achbotPromotionPreviewLiteral(achbotMessageHtml(in_array($mode,['gift','topup'],true)?'payment.promotions.wallet_estimate':'payment.promotions.estimate',
         ['count'=>number_format($facts['count'])]));
     $lines=[$estimate];
+    if (isset($d['config']['subject_conditions'])||isset($d['config']['transaction_conditions']))
+        $lines[]=achbotMessage('payment.promotions.commercial_preview_note');
     if ($row!==null) {
         $lines[]=$facts['token']===null?achbotMessage('payment.promotions.sample_unavailable'):achbotPromotionPreviewLiteral(achbotPromotionSample($db,$row,$facts['config'],$now));
         if ($mode==='coupon') $lines[]=achbotMessage('payment.promotions.coupon_scope_note');

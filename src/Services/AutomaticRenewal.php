@@ -100,6 +100,11 @@ function achbotServiceAutoRenewAdmit(mysqli $db,int $orderId,int $userId,array $
             'policy'=>['automatic_renewal'=>['cycle'=>$cycle,'reference'=>'rn_'.bin2hex(random_bytes(16)),
                 'wallet_before'=>$owner['wallet'],'wallet_after'=>$owner['wallet']-$amount,
                 'thresholds'=>$thresholds]]]);
+        $local=achbotServiceLocalTargetLocked($db,$userId,$q,true);
+        if ($local['identity']!==$live['target'] || !achbotServiceSubjectOwnsLease($db,$lock)) {
+            $db->rollback();return ['status'=>'deferred','reason'=>'service_auto_target_changed'];
+        }
+        achbotServiceSubjectContextLocked($db,$userId,$q,$local['identity'],['lease'=>$lock,'live'=>$live],true);
         $campaign=achbotPromotionChooseLocked($db,$userId,$q,$p,time(),true);
         if ($campaign!==null) {
             $q=achbotPromotionApplyCampaign($q,$campaign);
@@ -107,14 +112,6 @@ function achbotServiceAutoRenewAdmit(mysqli $db,int $orderId,int $userId,array $
             $q['policy']['automatic_renewal']['wallet_after']=$owner['wallet']-$amount;
         }
         $facts=achbotPromotionRevalidateLocked($db,$userId,$q,$p,true);
-        $local=achbotServiceLocalTargetLocked($db,$userId,$q,true);
-        // A stale observation must never authorize a different account.
-        if ($local['identity']!==$live['target'] ||
-            !achbotServiceSubjectOwnsLease($db,$lock)) {
-            $db->rollback();return ['status'=>'deferred','reason'=>'service_auto_target_changed'];
-        }
-        $subject=achbotServiceSubjectEvidenceLocked($db,$userId,$q,$local['identity'],['lease'=>$lock,'live'=>$live]);
-        if ($subject!==null) $q['policy']['subject_evidence']=$subject;
         // Serialize against a concurrent cycle through the physical lease;
         // even if an earlier COMMIT reply was lost, never reissue/reprice.
         $old=achbotProviderRow($db,"SELECT id,userid FROM service_operations

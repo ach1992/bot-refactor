@@ -531,7 +531,9 @@ try {
         $pricingUser=achbotProviderRow($db,'SELECT is_agent,discount_percent FROM users WHERE userid=?','i',[$uid]);
         $pricingStates=json_decode(achbotProviderRow($db,"SELECT value FROM setting WHERE type='BOT_STATES'")['value'],true);
         $pricing=$x['pricing_policy']??achbotAgencyQuotePolicy($pricingUser,$pricingStates,$plan,$sid);
-        $r=achbotPayUxInsertDraft($db,$uid,$stmt,$pricing,$scoped,$display,['remark'=>$x['naming_mode']??'digits']);
+        $route=$type==='RENEW_ACCOUNT'?'renew':($scoped?($x['addon_kind']??null):null);
+        $managed=$route===null?null:['route'=>$route,'order_id'=>$order];
+        $r=achbotPayUxInsertDraft($db,$uid,$stmt,$pricing,$scoped,$display,['remark'=>$x['naming_mode']??'digits'],null,$managed);
         $stmt->close();
     }
     elseif ($x['op']==='attention_receipt') {
@@ -1441,6 +1443,114 @@ def main():
                     for stage in ('progressed','progressed','applied','completed'):step(mode,op,stage)
                     assert php(mode,'subject_original',id=op)['success']==observed['subject']
                 cases.append(mode+'_renewal_original_receipt_subject_proof_and_replay')
+            def commercial_condition_cases(mode):
+                buy=issue(mode,'subject-rule-buy');fund(mode,buy)
+                for stage in ('applied','completed'):step(mode,buy,stage)
+                order=int(sql(f"SELECT order_id FROM service_effects WHERE source_kind='service_operation' AND source_ref='{buy}'"))
+                u=native(order)
+                def entitlement(used=333):
+                    u['expire']=int(time.time())+7200
+                    u['data_limit']=1000;u['used_traffic']=used;u['status']='active'
+                entitlement()
+                sql(f"UPDATE orders_list SET autoRenew='on',auto_renew_since_us=UNIX_TIMESTAMP()*1000000-172800000000,auto_renew_start_known=1 WHERE id={order}")
+                subject=dict(kind='all',conditions=[
+                    dict(kind='subject_before_end',value=True),
+                    dict(kind='subject_remaining_volume',operator='at_least',value=667),
+                    dict(kind='subject_volume_percent',operator='at_least',value=66),
+                    dict(kind='subject_auto_renew',value=True),
+                    dict(kind='subject_continuous',operator='at_least',value=86400)])
+                transaction=dict(kind='all',conditions=[
+                    dict(kind='transaction_quantity',operator='exactly',value=1),
+                    dict(kind='transaction_price',operator='at_least',value=100)])
+                name=mode+'-exact-subject-rule'
+                cfg=json.dumps(dict(routes=['renew','auto_renew'],stack=False,scope=dict(plans=[7]),subject_conditions=subject,transaction_conditions=transaction))
+                sql(f"INSERT INTO discounts(hash_id,rule_mode,title,rule_config,type,amount,expire_date,expire_count,can_use,priority) VALUES ('{name}','campaign','{name}','{cfg}','amount',10,0,20,-1,1000)")
+                rule=int(sql(f"SELECT id FROM discounts WHERE hash_id='{name}'"))
+                before=len(requests);money=finance()
+                quote=php(mode,'commercial_quote',request=dict(customer_id=1001,route='renew',order_id=order))['ordinary']
+                assert len(requests)==before and finance()==money,quote
+                assert quote['final_price_toman'] is None or quote['final_price_toman']==100,quote
+                h=mode+'-condition-renew'
+                pid=php(mode,'checkout_insert',hash=h,type='RENEW_ACCOUNT',price=100,order=order)
+                assert pid>0 and sql(f"SELECT price FROM pays WHERE id={pid}")=='90',(pid,last_diagnostics)
+                before=len(requests);money=finance()
+                php(mode,'telegram_wallet',callback='pw_'+h,missing_key=True)
+                assert len(requests)==before and finance()==money
+                entitlement(334)
+                php(mode,'checkout_wallet',hash=h,expect_error='discount_quote_changed')
+                assert finance()==money and sql(f"SELECT checkout_operation_id IS NULL FROM pays WHERE id={pid}")=='1'
+                entitlement()
+                r=php(mode,'checkout_wallet',hash=h);assert r['status']=='funded',r
+                op=r['operation']
+                assert sql(f"SELECT price_toman FROM service_operations WHERE id={op}")=='90'
+                assert sql(f"SELECT state FROM discount_redemptions WHERE service_operation_id={op} AND discount_id={rule}")=='consumed'
+                for stage in ('progressed','progressed','applied','completed'):step(mode,op,stage)
+                assert php(mode,'subject_original',id=op)['success']['entitlement']['remaining_volume']==667
+                entitlement();h=mode+'-condition-outage';faults.append('get_unavailable')
+                pid=php(mode,'checkout_insert',hash=h,type='RENEW_ACCOUNT',price=100,order=order)
+                assert pid>0 and sql(f"SELECT price FROM pays WHERE id={pid}")=='100',(pid,last_diagnostics)
+                r=php(mode,'checkout_wallet',hash=h);assert r['status']=='funded',r
+                op=r['operation']
+                for stage in ('progressed','progressed','applied','completed'):step(mode,op,stage)
+                entitlement()
+                r=php(mode,'auto',order=order);assert r['status']=='funded',r
+                op=r['id']
+                assert sql(f"SELECT price_toman FROM service_operations WHERE id={op}")=='90',r
+                step(mode,op,'progressed');step(mode,op,'applied');step(mode,op,'completed')
+                sql(f"UPDATE discounts SET is_active=0 WHERE id={rule}")
+                # Explicit code is evaluated with the same exact facts.
+                entitlement();h=mode+'-condition-coupon'
+                pid=php(mode,'checkout_insert',hash=h,type='RENEW_ACCOUNT',price=100,order=order);assert pid>0
+                code=mode+'-subject-coupon';cfg=json.dumps(dict(routes=['renew'],stack=False,subject_conditions=subject,transaction_conditions=transaction))
+                sql(f"INSERT INTO discounts(rule_config,hash_id,type,amount,expire_date,expire_count,can_use) VALUES ('{cfg}','{code}','percent',10,0,1,1)")
+                r=php(mode,'checkout_discount',pay=pid,code=code);assert r['success'] and r['price']==90,r
+                h=sql(f"SELECT hash_id FROM pays WHERE id={pid}")
+                entitlement(334);money=finance()
+                php(mode,'checkout_wallet',hash=h,expect_error='discount_quote_changed')
+                assert finance()==money
+                entitlement()
+                r=php(mode,'checkout_wallet',hash=h);assert r['status']=='funded',r
+                for stage in ('progressed','progressed','applied','completed'):step(mode,r['operation'],stage)
+                cases.append(mode+'_exact_subject_conditions_manual_coupon_automatic_revalidation_and_unknown')
+            def verified_subject_cycle_cases(mode):
+                h=mode+'-subject-cycle-buy'
+                pid=php(mode,'checkout_insert',hash=h,type='BUY_SUB',price=100);assert pid>0
+                r=php(mode,'checkout_wallet',hash=h);assert r['status']=='funded',r
+                buy=r['operation']
+                for stage in ('applied','completed'):step(mode,buy,stage)
+                order=int(sql(f"SELECT order_id FROM service_effects WHERE source_kind='service_operation' AND source_ref='{buy}'"))
+                u=native(order)
+                # The unmodified original purchase proves a real cycle, not
+                # the local order's current plan or assumed age.
+                def renew(label,expected_total):
+                    h=mode+'-cycle-'+label
+                    pid=php(mode,'checkout_insert',hash=h,type='RENEW_ACCOUNT',price=100,order=order);assert pid>0
+                    r=php(mode,'checkout_wallet',hash=h);assert r['status']=='funded',r
+                    op=r['operation']
+                    subject=php(mode,'subject_original',id=op)['subject']
+                    ratio=subject['entitlement']['time_ratio']
+                    if expected_total is None:assert ratio is None,subject
+                    else:assert ratio is not None and ratio[1]==expected_total and 0<=ratio[0]<=ratio[1],subject
+                    for stage in ('progressed','progressed','applied','completed'):step(mode,op,stage)
+                    return subject
+                duration=int(sql("SELECT duration_seconds FROM server_plans WHERE id=7"))
+                renew('initial',duration)
+                # Extend the real current cycle rather than use the purchased
+                # extension's duration as the denominator.
+                sql("INSERT INTO increase_day(volume,price) VALUES (1,100) ON DUPLICATE KEY UPDATE price=VALUES(price)")
+                offer=int(sql("SELECT MAX(id) FROM increase_day WHERE volume=1 AND server_id IS NULL"))
+                h=mode+'-cycle-add-time'
+                pid=php(mode,'checkout_insert',hash=h,type=f'INCREASE_DAY_{order}_{offer}',price=100,order=order,days=1,addon_kind='day',offer=offer);assert pid>0
+                r=php(mode,'checkout_wallet',hash=h);assert r['status']=='funded',r
+                op=r['operation']
+                for stage in ('progressed','applied','completed'):step(mode,op,stage)
+                renew('extended',duration+86400)
+                # An unjournaled external entitlement change does not supply
+                # a denominator; a completed replacement then establishes one.
+                expiry=u['expire'];u['expire']=(int(datetime.fromisoformat(expiry.replace('Z','+00:00')).timestamp()) if isinstance(expiry,str) else int(expiry))-60
+                renew('changed',None)
+                renew('replacement',duration)
+                cases.append(mode+'_verified_current_cycle_purchase_renewal_extension_and_external_unknown')
             def report_revision_cases(mode):
                 nonlocal fixture_report_channel
                 def stage_id(op,stage,role='service_admin'):
@@ -2368,6 +2478,8 @@ def main():
                 for mode in modes:
                     original_subject_cases(mode)
                     original_subject_receipt_cases(mode)
+                    commercial_condition_cases(mode)
+                    verified_subject_cycle_cases(mode)
             if 'core' in active:
                 # Old prepaid claims are historical only. Neither the current
                 # wallet callback nor a worker may adopt/replay them. Keep the
@@ -3920,6 +4032,9 @@ DELIMITER ;
                 for stage in ('progressed','progressed','applied','completed'):step(mode,op,stage)
                 cases.append(mode+'_actual_renew_checkout_draft')
                 original_subject_cases(mode)
+                original_subject_receipt_cases(mode)
+                commercial_condition_cases(mode)
+                verified_subject_cycle_cases(mode)
                 # A submitted current receipt is a financial claim, not
                 # physical ownership. Supersede its original unpaid quote
                 # on a verified plan change; preserve and credit late proof.

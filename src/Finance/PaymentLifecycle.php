@@ -229,9 +229,14 @@ function achbotPayUxLockDraftOwner(mysqli $db, int $userId, bool $required=true)
 }
 
 /** Execute a NEW customer draft under the same lock held by all issuers. */
-function achbotPayUxInsertDraft(mysqli $db, int $actor, mysqli_stmt $insert, array $pricingPolicy, bool $scopedAddon = false, array $display = [], array $states = [], ?array $editor = null): int {
-    $started=false;
+function achbotPayUxInsertDraft(mysqli $db, int $actor, mysqli_stmt $insert, array $pricingPolicy, bool $scopedAddon = false, array $display = [], array $states = [], ?array $editor = null, ?array $managedSubject = null): int {
+    $started=false;$subject=null;
     try {
+        if ($managedSubject!==null) {
+            require_once __DIR__.'/CheckoutAdmission.php';
+            if (achbotPromotionQuoteNeedsSubjectContext($db,$managedSubject['route'],time(),true))
+                $subject=achbotServiceSubjectObserve($db,$actor,$managedSubject['order_id']);
+        }
         if ($scopedAddon) require_once __DIR__.'/../Plans/Addons.php';
         if (!($scopedAddon?achbotAddonBeginRangeTransaction($db):$db->begin_transaction()))
             throw new RuntimeException('draft_begin_failed');
@@ -303,7 +308,7 @@ function achbotPayUxInsertDraft(mysqli $db, int $actor, mysqli_stmt $insert, arr
         }
         require_once __DIR__.'/CheckoutAdmission.php';
         achbotCheckoutRequireSchema($db);
-        achbotCheckoutSealDraftLocked($db,$draftId,$pay,$display,$states);
+        achbotCheckoutSealDraftLocked($db,$draftId,$pay,$display,$states,$subject);
         if ($editorRow!==null)
             \AchBot\Telegram\Conversation\writeEditorLocked($db,$editorRow,'none',null);
         if ($draftId<=0 || !$db->commit())
@@ -321,6 +326,8 @@ function achbotPayUxInsertDraft(mysqli $db, int $actor, mysqli_stmt $insert, arr
         // A lost COMMIT ack is ambiguous. The caller must not retry this
         // potentially committed invoice or advertise an unverified hash.
         return 0;
+    } finally {
+        if ($subject!==null) achbotServiceSubjectRelease($db,$subject);
     }
 }
 

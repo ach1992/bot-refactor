@@ -1033,6 +1033,40 @@ def main():
         sql(f"DELETE FROM discounts WHERE id={dependency}")
         cases.append('read_only_unavailable_proposed_group_keeps_saved_result')
         cases.append('segment_dependency_archive_restore_and_stale_revision')
+        # Author both typed commercial domains through the actual Telegram
+        # editor. The draft stays a draft; no eligible count is fabricated.
+        r=open_edit('campaign')
+        r=field(r,'title','Exact subject conditions fixture')
+        r=field(r,'money','10')
+        r=field(r,'routes','renew,auto_renew')
+        r=guide(guide(r,'section_subject'),'field_subject')
+        assert not any(b.endswith('_check_user') for b in buttons(r))
+        r=guide(r,'group_all')
+        r=guide(guide(guide(r,'metric_add'),'metric_category_commercial'),'pick_subject_before_end')
+        r=guide(guide(guide(r,'metric_add'),'metric_category_commercial'),'pick_subject_remaining_volume')
+        r=guide(r,'pick_at_least');r=admin(text='۵۰۰MB')
+        r=guide(guide(guide(r,'metric_add'),'metric_category_commercial'),'pick_subject_continuous')
+        r=guide(r,'pick_at_least');r=admin(text='30d')
+        expected_subject={'kind':'all','conditions':[
+            {'kind':'subject_before_end','value':True},
+            {'kind':'subject_remaining_volume','operator':'at_least','value':524288000},
+            {'kind':'subject_continuous','operator':'at_least','value':2592000}]}
+        assert working()['draft']['config']['subject_conditions']==expected_subject,working()
+        r=guide_home(guide(r,'return'))
+        r=guide(guide(r,'section_transaction'),'field_transaction')
+        r=guide(guide(guide(r,'metric_replace'),'metric_category_commercial'),'pick_transaction_price')
+        r=guide(r,'pick_at_least');r=admin(text='100')
+        expected_transaction={'kind':'transaction_price','operator':'at_least','value':100}
+        assert working()['draft']['config']['transaction_conditions']==expected_transaction,working()
+        r=guide_home(guide(r,'return'));r=guide(r,'preview')
+        assert any(b.endswith('_confirm') for b in buttons(r)),r
+        assert catalog_message('payment.promotions.commercial_subject') in preview_text(r) or any(b.startswith('promoCP_') for b in buttons(r)),r
+        r=guide(r,'preview_back')
+        assert working()['draft']['config']['subject_conditions']==expected_subject
+        assert working()['draft']['config']['transaction_conditions']==expected_transaction
+        r=campaign_discard(r)
+        assert sql("SELECT COUNT(*) FROM discounts WHERE title='Exact subject conditions fixture'")=='0'
+        cases.append('actual_typed_subject_transaction_editor_draft_preview_and_discard')
         # One representative commercial projection covers the complete
         # policy, including literal long text and all reference dimensions.
         # Use real guided route entry, not a parallel renderer or test writer.

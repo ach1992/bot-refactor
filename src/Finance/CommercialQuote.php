@@ -90,7 +90,7 @@ function achbotCommercialQuoteUsers(mysqli $db,array $requests): array {
  * Provider-dependent add-on conditions deliberately stay conditional.
  * Native local selection proves the price when scope precedence is
  * decisive; otherwise the selected offer is a conditional candidate. */
-function achbotCommercialQuoteBase(mysqli $db,array $r,array $u,array $states,int $primary,int $now,array &$planMemo): array {
+function achbotCommercialQuoteBase(mysqli $db,array $r,array $u,array $states,int $primary,int $now,array &$planMemo,int $subjectClock): array {
     $uid=$r['customer_id'];$route=$r['route'];
     $buy=in_array($route,['standard','custom'],true);$automatic=$route==='auto_renew';
     $kind=match($route){'standard','custom'=>'BUY','renew','auto_renew'=>'RENEW','day'=>'ADD_TIME','volume'=>'ADD_VOLUME'};
@@ -165,6 +165,7 @@ function achbotCommercialQuoteBase(mysqli $db,array $r,array $u,array $states,in
         throw new DomainException('commercial_quote_amount_or_units_invalid');
     $q=['kind'=>$kind,'variant'=>$buy?$route:'managed','price'=>$price,'server_id'=>$sid,'plan_id'=>$pid,
         'order_id'=>$order===null?0:(int)$order['id'],'quantity'=>$quantity,'days'=>$days,'volume'=>$volume];
+    if ($order!==null) $q['_subject']=achbotServiceSubjectLocalContext($order,$subjectClock);
     if (!achbotQuoteUnitValid($q,$days,'days',$now)||!achbotQuoteUnitValid($q,$volume,'volume',$now)||
         ($buy&&($days===0||$volume===0))||($kind==='RENEW'&&$days===0))
         throw new DomainException('checkout_units_invalid');
@@ -456,7 +457,7 @@ function achbotCommercialQuoteTerms(mysqli $db,array $r,array $u,array $base,arr
 function achbotCommercialQuoteVisit(mysqli $db,int $primary,iterable $requests,callable $visit,
     ?array $scenario=null,?array $configuration=null): array {
     return achbotAudienceConsistent($db,false,static function()use($db,$primary,$requests,$visit,$scenario,$configuration):array {
-        $observed=time();$states=achbotPayUxCurrentDocument($db,'BOT_STATES',false);
+        $observed=time();$subjectClock=achbotServiceSubjectClock($db);$states=achbotPayUxCurrentDocument($db,'BOT_STATES',false);
         if ($states===null) throw new RuntimeException('commercial_settings_unavailable');
         achbotDiscountRequireStorage($db);
         $hypothetical=$scenario===null?null:achbotCommercialScenario($db,$scenario,$observed);
@@ -492,7 +493,7 @@ function achbotCommercialQuoteVisit(mysqli $db,int $primary,iterable $requests,c
                 try {
                     $u=$users[$uid]??null;
                     if ($u===null) throw new RuntimeException('commercial_customer_identity_unavailable');
-                    $base=achbotCommercialQuoteBase($db,$r,$u,$states,$primary,$at,$planMemo);
+                    $base=achbotCommercialQuoteBase($db,$r,$u,$states,$primary,$at,$planMemo,$subjectClock);
                     if ($at!==$observed) $base['conditional'][]='future_current_facts_assumption';
                     // Reuse equal price/payment projections only for this
                     // actual source owner/route/request and observation.

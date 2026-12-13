@@ -14,11 +14,20 @@ require_once __DIR__.'/PromotionRules.php';
 function achbotDiscountApplyCode(mysqli $db,int $id,string $code,int $actor,array $states,?array $editor=null,?string $expectedHash=null,$update=null): array {
     require_once __DIR__.'/CheckoutAdmission.php';
     require_once __DIR__.'/../Telegram/Conversation.php';
-    $begun=false;$result=['success'=>false,'reason'=>'invalid_draft','view'=>null];
+    $begun=false;$subject=null;$result=['success'=>false,'reason'=>'invalid_draft','view'=>null];
     try {
         achbotCheckoutRequireSchema($db);
         achbotDiscountRequireStorage($db);
         achbotPaymentEvidenceRequireAutocommit($db);
+        $pre=achbotProviderRow($db,'SELECT * FROM pays WHERE id=? AND user_id=?','ii',[$id,$actor]);
+        if ($pre && ($expectedHash===null || hash_equals($pre['hash_id'],$expectedHash)) &&
+            $pre['checkout_operation_id']===null && achbotPayUxCurrentDraft($pre) &&
+            achbotPayUxUnclaimedDraftUsable($db,$pre) && (int)$pre['order_id']>0) {
+            $rule=achbotDiscountResolveCode($db,$code,false);
+            $terms=$rule===null?null:achbotPromotionTerms($rule,time());
+            if ($terms!==null && achbotPromotionNeedsSubjectObservation($terms,achbotCheckoutMode($pre)??''))
+                $subject=achbotServiceSubjectObserve($db,$actor,(int)$pre['order_id']);
+        }
         if (!$db->begin_transaction()) throw new RuntimeException('discount_begin_failed');
         $begun=true;
         $ownedEditor=null;
@@ -31,7 +40,7 @@ function achbotDiscountApplyCode(mysqli $db,int $id,string $code,int $actor,arra
         } else achbotPayUxLockDraftOwner($db,$actor);
         $pay=achbotProviderRow($db,'SELECT * FROM pays WHERE id=? AND user_id=? FOR UPDATE','ii',[$id,$actor]);
         if ($pay && ($expectedHash===null || hash_equals($pay['hash_id'],$expectedHash))) {
-            try {$view=achbotCheckoutDraftViewLocked($db,$pay,$actor,$states);}
+            try {$view=achbotCheckoutDraftViewLocked($db,$pay,$actor,$states,$subject,true);}
             catch (DomainException $e) {$view=null;}
             if ($view!==null && empty($view['context']['discount_applied'])) {
                 // Resolve all non-archived matches before checking eligibility.
@@ -60,7 +69,7 @@ function achbotDiscountApplyCode(mysqli $db,int $id,string $code,int $actor,arra
             achbotDiagnosticEvent('achbot.finance.discount_deferred',
                 ['pay_id'=>$id,'actor_id'=>$actor]+achbotDiagnosticLocalFailure($e),'warning');
         return ['success'=>false,'reason'=>'unconfirmed','view'=>null];
-    }
+    } finally {achbotServiceSubjectRelease($db,$subject);}
 }
 
 /** Coupon code resolution shares actual Checkout's ambiguity policy. */

@@ -202,6 +202,42 @@ A zero-price legitimate commercial confirmation does not create a fake
 debit. Wallet recharge, trials, manual grants and unrelated operations
 are not automatically promoted.
 
+## Target subscription and transaction conditions
+
+Campaigns and coupons can independently compose named customer groups,
+the exact subscription subject and the proposed transaction. The same
+condition tree supports AND, OR and NOT. In the optional subscription and
+transaction sections, the shared editor renders the typed values rather
+than a different eligibility engine. Their advanced structured input is
+the canonical JSON tree (not the customer-audience text grammar).
+
+`subject_conditions` includes ended/before-end, time/volume unlimited,
+remaining seconds/bytes, remaining time/volume percentage, current
+auto-renew opt-in, uninterrupted consent duration and consent since an
+explicit instant. `transaction_conditions` includes quantity, original
+stage price in toman and finite original purchased seconds/bytes (before
+unit gifts). Numeric leaves use the existing at-least, at-most, exactly
+and between operators; the same optional negation preserves UNKNOWN.
+The Boolean leaves have an explicit true/false value. Transaction scope
+is the particular proposed purchase or managed action, never the
+customer's unrelated orders. These rules share the actual quote,
+coupon and first-admission evaluation, including the existing price
+stages and immutable original quote. A selected benefit that becomes
+invalid before admission requires reconfirmation, not silent repricing.
+
+Subject facts use the existing authenticated lifecycle and physical
+identity owner. Optional Native measurements occur outside the money
+transaction. The time percentage is available only from the original
+verified cycle and contiguous time-extension evidence described in
+[AUTOMATIC-RENEWAL-SAFETY.md](AUTOMATIC-RENEWAL-SAFETY.md).
+The exact current local consent may be evaluated without Native I/O.
+Bulk read-only commercial previews never fan out provider reads; missing
+live evidence makes the relevant quote conditional, and the audience
+count is not the number of eligible subscription/transaction combinations.
+Unknown conditions do not grant an optional benefit or prohibit the
+ordinary service. No new global renewal threshold or mandatory payment
+is introduced.
+
 ## Native read-only commercial quote and offer simulation
 
 The trusted application adapter can import
