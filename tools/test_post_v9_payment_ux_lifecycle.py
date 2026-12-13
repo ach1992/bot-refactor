@@ -201,7 +201,9 @@ def run(w,e,s,database=DB):
         raise RuntimeError('Missing expected categorized Telegram edit diagnostic: '+str(expected_diagnostic))
     if p.returncode or unexpected:
         raise RuntimeError('PHP native failure: '+repr((p.returncode,p.stdout[-400:],unexpected[-8:])))
-    return json.loads(p.stdout)
+    try: return json.loads(p.stdout)
+    except json.JSONDecodeError as ex:
+        raise RuntimeError('Invalid PHP fixture response: '+repr(p.stdout[-2400:])) from ex
 
 def add(w,e,h,who=1001,kind='BUY_SUB',old=1700000000,order='NULL',sealed=True):
     sql(w,e,f"INSERT INTO pays "
@@ -253,7 +255,8 @@ def main():
             pid=add(w,e,h,old=int(time.time()))
             context=json.dumps({'version':1})
             sql(w,e,f"UPDATE pays SET checkout_draft_context='{context}',agent_bought={int(bool(agents))},agent_count={agents} WHERE id={pid}")
-            view=dict(pay=dict(hash_id=h,user_id=1001,price=100,id=pid,agent_bought=int(bool(agents)),agent_count=agents),
+            view=dict(pay=dict(hash_id=h,user_id=1001,price=100,id=pid,type='BUY_SUB',
+                               checkout_draft_context=context,agent_bought=int(bool(agents)),agent_count=agents),
                       quote=dict(server_id=2,quantity=2,days=30,volume=3),plan=dict(title='<b>PRICE &</b>',descr='سلام <tag> DESCRIPTION &'),
                       category=dict(title='🔥 PLAN-NAME'),mode=checkout_mode,payment_methods=['wallet'],context=dict(category_id=1))
             note='<a href="https://t.me/PRICE_support?x=PLAN-NAME&amp;y=DESCRIPTION">SUPPORTID</a> <b>PRICE VOLUME DAYS ACCOUNT-COUNT TOTAL-PRICE</b> userid'
